@@ -54,18 +54,18 @@ async function readBalance() {
     if (!/^0x[0-9a-fA-F]+$/.test(block || '')) throw new Error('Block unavailable');
     const call = (c) => rpc('eth_call', [c, block]);
     const data = `0x70a08231${'0'.repeat(24)}${who.slice(2).toLowerCase()}`;
-    const [wallet, farm, contract] = await Promise.allSettled([
+    // beside the balances, never in their way: an account with a key is verified whether or not this read comes back
+    readContract(who, block).then((c) => { if (seq === S.readSeq && who === W.account) { S.contract = c; render(); } }, () => {});
+    const [wallet, farm] = await Promise.allSettled([
       call({ to: TAC_ERC20, data }).then((raw) => {
         if (!/^0x[0-9a-fA-F]{64}$/.test(raw || '')) throw new Error('Balance unavailable');
         return BigInt(raw);
       }),
       readPrecisionTacStake(call, who, { farm: FARM, pool: POOL }),
-      readContract(who, block),
     ]);
     if (seq !== S.readSeq || who !== W.account) return;
     S.bal = wallet.status === 'fulfilled' ? wallet.value : null;
     S.farmBal = farm.status === 'fulfilled' ? farm.value : null;
-    S.contract = contract.status === 'fulfilled' ? contract.value : null;   // unread: asked again on Verify
     if (S.bal === null || S.farmBal === null) say('Some holdings could not be read. You can retry, or verify if either balance qualifies.', true);
   } catch {
     if (seq === S.readSeq && who === W.account) { S.bal = null; S.farmBal = null; say('Could not read your TAC holdings. Try again in a moment.', true); }
@@ -153,8 +153,8 @@ async function go() {
   const who = W.account;
   S.busy = true; say(''); render();
   try {
-    if (S.contract === null) S.contract = await readContract(who);
-    if (S.contract) await verifyContract(who);
+    // still unread: asked once more, and if that fails too the account is taken for one with a key, as before smart accounts
+    if (S.contract ?? await readContract(who).catch(() => false)) await verifyContract(who);
     else {
       const sig = await conn.wallet.signMessage(discordGateMessage(S.nonce), who);
       say('Checking your TAC…');

@@ -14,6 +14,7 @@ import { DISCORD_VERIFY_BUTTON_ID } from '../discord/panel.js';
 import { TAC as TAC_TOKEN, POOL } from '../dapp/trade/farm-read.js';
 
 const { encodeFunctionData, parseAbi, hashMessage, hashTypedData, getAddress, concatHex } = await import('../worker-relay/node_modules/viem/_esm/index.js');
+const { privateKeyToAccount, generatePrivateKey } = await import('../worker-relay/node_modules/viem/_esm/accounts/index.js');
 
 let pass = 0, fail = 0;
 const ok = (name, cond, detail) => {
@@ -191,6 +192,25 @@ for (const release of Object.keys(RELEASES)) {
   const p = await link(USER);
   const short = await verify(p.nonce, poor.address, await safeSignature(poor.address, [D], p.text));
   ok('a Safe a wei under 100 TAC is told so, and the link stays good', short.status === 403 && !short.code && /less than the TAC required/.test(short.error) && (await env.REGISTRY_KV.get(`dgate:${p.nonce}`, 'json')).status === 'pending', short);
+}
+
+console.log('\nAccounts with a key, as before');
+{
+  const send1 = async (nonce, eth_sig) => { const r = await fetch(`${API}/discord/verify`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ nonce, eth_sig }) }); return { status: r.status, ...(await r.json()) }; };
+  const holder = async (amount) => { const k = privateKeyToAccount(generatePrivateKey()); if (amount) await giveTac(k.address, amount); return k; };
+  const rich = await holder(150n * TAC), poor = await holder(100n * TAC - 1n);
+  let t = await link(USER);
+  const before = roles.length;
+  let r = await send1(t.nonce, await rich.signMessage({ message: discordGateMessage(t.nonce) }));
+  ok('a key account with 150 TAC gets the role', r.status === 200 && r.ok === true && roles.length === before + 1, r);
+  ok('and the record names it', (await env.REGISTRY_KV.get(`dgate:${t.nonce}`, 'json')).holder === `eth:${rich.address.toLowerCase()}`);
+  t = await link(USER);
+  r = await send1(t.nonce, await poor.signMessage({ message: discordGateMessage(t.nonce) }));
+  ok('a key account a wei under 100 TAC does not', r.status === 403 && /less than the TAC required/.test(r.error), r);
+  // EIP-7702: the same key, now with delegated code on its address
+  await rpc('anvil_setCode', [rich.address, '0xef0100' + '11'.repeat(20)]);
+  r = await send1(t.nonce, await rich.signMessage({ message: discordGateMessage(t.nonce) }));
+  ok('a key account with delegated code is still verified by its key', r.status === 200, r);
 }
 
 console.log('\nAddresses that are not smart accounts');

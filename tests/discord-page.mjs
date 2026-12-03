@@ -74,7 +74,7 @@ globalThis.fetch = (url, init) => {                    // the worker's own reads
 // a stand-in Safe: it has code, and says yes to the one long signature over the one message it was shown, or to none once it has signed on chain
 const SAFE = '0x' + '5afe'.repeat(10), DELEGATED = new Set();
 const SAFE_SIG = '0x' + '1b'.repeat(130);
-let safeHash = null, safeOnChain = null;
+let safeHash = null, safeOnChain = null, codeDown = false;
 const eip191 = (text) => bytesToHex(keccak_256(new TextEncoder().encode(`\x19Ethereum Signed Message:\n${new TextEncoder().encode(text).length}${text}`)));
 const safeSays = (data) => {
   const hash = data.slice(10, 74), len = Number(BigInt('0x' + data.slice(138, 202))), sig = '0x' + data.slice(202, 202 + len * 2);
@@ -84,6 +84,7 @@ const balanceAnswer = (body) => {
   const one = (q) => {
     if (q.method === 'eth_blockNumber') return { jsonrpc: '2.0', id: q.id, result: '0x123456' };
     if (q.method === 'eth_getCode') {
+      if (codeDown) return { jsonrpc: '2.0', id: q.id, error: { code: -32000, message: 'code read unavailable' } };
       const a = q.params[0].toLowerCase();
       return { jsonrpc: '2.0', id: q.id, result: a === SAFE ? '0x6080' : DELEGATED.has(a) ? '0xef0100' + '11'.repeat(20) : '0x' };
     }
@@ -383,6 +384,19 @@ const done = (page) => page.waitForFunction(() => document.querySelector('#gate 
   await done(page);
   ok(signed.length === 1 && signed[0].message === discordGateMessage(nonce), 'and signs the link message');
   DELEGATED.clear();
+  await page.context().close();
+}
+
+// 12. an account with a key does not depend on the read that tells a Safe apart
+{
+  roles.length = 0; codeDown = true;
+  const nonce = await discordVerify();
+  const { page, signed } = await open(rich, `#gate=${nonce}`);
+  await ready(page);
+  await page.click('#go');
+  await done(page);
+  ok(signed.length === 1 && signed[0].message === discordGateMessage(nonce) && (await record(nonce)).holder === `eth:${rich.addr}`, 'with the code read failing, a key account still signs the link message and gets the role');
+  codeDown = false;
   await page.context().close();
 }
 
