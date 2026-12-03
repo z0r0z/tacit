@@ -3502,7 +3502,7 @@ async function readWrapTip(wei) {
   if (!r.ok) throw new Error('The relay could not quote. Try again in a moment.');
   const j = await r.json();
   const own = ownNow(['wrap']);
-  if (!own && !/^\d+$/.test(String(j.recommendedWrapTipWei ?? ''))) throw new Error('Could not get the relay’s tip, so nothing was sent. Try again in a moment.');
+  if (!own && !/^\d+$/.test(String(j.recommendedWrapTipWei ?? ''))) throw new Error('Could not get the proof fee, so nothing was sent. Try again in a moment.');
   const full = own ? 0n : BigInt(j.recommendedWrapTipWei), tip = own ? 0n : selfTip(j), named = String(j.tipSplitter || j.recommendedTipRecipient || '').toLowerCase();
   const to = [ADDR.tipOps, ADDR.tipSplitter].find((a) => a.toLowerCase() === named);
   if (!to) throw new Error('The relay named a tip address this page does not know, so nothing will be sent. Try again in a moment.');
@@ -3513,7 +3513,7 @@ async function wrapNow({ run, x, via = payer(), status, line, anchor, sheet = 'e
   const after = () => { paint(); const s = P.scanning; if (s) s.then(() => paint(), () => {}); };
   if (Date.now() - x.at > 60e3) {
     const fresh = await readWrapTip(x.wei).catch(() => null);
-    if (fresh && fresh.tip * 2n > x.tip * 3n) { say(status, 'The relay’s tip moved while this was open. It is shown again: check it and press once more.'); moved(); return; }
+    if (fresh && fresh.tip * 2n > x.tip * 3n) { say(status, 'The proof fee moved while this was open. It is shown again: check it and press once more.'); moved(); return; }
   }
   run.go({ label: `Shield ${fmt(x.wei, 18, 6)} ETH`, status: line, clear });
   let hash = null, landed = false, t = null, priv = null, w = null;
@@ -10584,8 +10584,13 @@ function hxWrapVia(units = hxUnits()) {
 const hxWrapConnect = (units = hxUnits()) => hxWrapVia(units) === 'wallet' && !S.wallet;
 const hxWrapBal = (units = hxUnits()) => (hxWrapConnect(units) ? null : hxEthOf(hxWrapVia(units) === 'tacit' ? S.acct?.address : S.wallet || S.address));
 const hxWrapOver = (units, tip) => { const bal = units ? hxWrapBal(units) : null; return bal != null && units * E10 + (ownNow(['wrap']) || typeof tip !== 'bigint' ? 0n : tip) > bal; };
+// Why a shield cannot go from what is held there. `fee` is the proof fee paid on top (0 with your own proof). Max is only offered when it would leave something to shield.
+const hxShortSay = (bal, fee, via) => {
+  const who = your(via), Who = who[0].toUpperCase() + who.slice(1);
+  return bal === 0n ? `${Who} holds no ETH. Add some, then shield.` : bal <= fee ? `${Who} holds too little ETH to shield.` : `More ETH than ${who} holds${fee ? ', with the proof fee' : ''}. Try Max.`;
+};
 const hxWrapSay = (units, tip) => ({ out: units ? fmt(units, 8, 6) : null, go: hxWrapConnect(units) ? 'Connect wallet and shield' : 'Shield ETH', pk: 'wrap', tip,
-  ...(hxWrapOver(units, tip) ? { warn: true, line: `More ETH than ${your(hxWrapVia(units))} holds, with the relay’s tip. Try Max.` } : {}),
+  ...(hxWrapOver(units, tip) ? { warn: true, line: hxShortSay(hxWrapBal(units), ownNow(['wrap']) || typeof tip !== 'bigint' ? 0n : tip, hxWrapVia(units)) } : {}),
   rc: units ? [ownNow(['wrap']) ? ['Proof fee', 'none: your own proof'] : ['Proof fee', tip ? `${fmt(tip, 18, 6)} ETH` : tip === undefined ? 'shown next' : tip == null ? '…' : 'none', '', 'Paid on top, to Tacit’s prover for the proof. You send the one transaction yourself, so there is no relay gas to pay'],
     hxPrivIn(S.key ? proofRow(hxWrapReady(units), hxWrapMaking(units)) : proofRow(false)),
     ...(anonRow('teth') ? [anonRow('teth')] : []),
@@ -12807,7 +12812,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener('click', (e) => { if (e.target.closest('#hx-copy')) { const u = hxShareLink(); if (u) copy(u, 'Link copied'); } });
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-hxcopy]'); if (b) copy(b.dataset.hxcopy, 'Link copied'); });
 function paintHxQ() {
-  if (HX.tab === 'swap') { if (HXM.key) { HXM.cb?.(HX.q); if (!HX.q?.busy) hxPtsPaint(HX.q || {}); hxHave(); } return; }
+  if (HX.tab === 'swap') { if (HXM.key) { if (HX.q?.warn) HX.mz?.querySelector('[data-short]')?.remove(); HXM.cb?.(HX.q); if (!HX.q?.busy) hxPtsPaint(HX.q || {}); hxHave(); } return; }
   const q = HX.q || {}, out = $('#hx-out');
   if (!$('#hx-panel')) return;
   { const way = $('#hx-way'); if (way && !way.hidden && HX.tab === 'send') { const t = hxWayText(hxSendWay()); if (way.textContent !== t) way.textContent = t; } }
@@ -13305,12 +13310,13 @@ async function hxWrapGo(units) {
   return busy(go, async (run) => {
     try {
       const fresh = await readWrapTip(wei);
-      if (!fresh.own && shown != null && fresh.tip * 2n > shown * 3n) { say(st, 'The relay’s tip moved while this was open. It is shown again: check it and press once more.'); HXT.m.delete(key); HX.q = null; hxQuote(); return; }
+      if (!fresh.own && shown != null && fresh.tip * 2n > shown * 3n) { say(st, 'The proof fee moved while this was open. It is shown again: check it and press once more.'); HXT.m.delete(key); HX.q = null; hxQuote(); return; }
       let via = hxWrapVia(units);
       if (via === 'wallet' && !S.wallet) { say(st, 'Connect your wallet: the ETH comes from it…'); await connect({ key: false }); via = hxWrapVia(units); }
       const who = via === 'tacit' ? S.acct?.address : S.wallet;
       const x = { wei, tip: fresh.own ? 0n : shown != null && fresh.tip < shown ? fresh.tip : shown ?? fresh.tip, to: fresh.to, at: Date.now() }, bal = who ? await rpc('eth_getBalance', [who, 'latest']).then(BigInt, () => null) : null;
-      if (bal != null && wei + x.tip > bal) { say(st, html`<span class="err">More than ${your(via)} holds, with the relay’s tip.</span>`); return; }
+      // said once: the line under the button when it already says so, this one only until it does (paintHxQ takes it down)
+      if (bal != null && wei + x.tip > bal) { say(st, HX.q?.warn ? '' : html`<span class="err" data-short>${hxShortSay(bal, x.tip, via)}</span>`); return; }
       say(st, '');
       await wrapNow({ run, x, via, status: st, line: () => st, anchor: go, sheet: '', clear: () => SWC.card?.clear?.(), moved: () => { HX.q = null; hxQuote(); }, after: hxMoveAfter });
     } catch (e) { run.fail(st, e); }
@@ -14509,6 +14515,12 @@ function hxPromoShrink() {
   new IntersectionObserver((es, io) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); go(); } }).observe(hx);
 }
 function hxPromoOff() { if (SWC.promo !== 'shown') return; SWC.promo = 'off'; SWC.promoFree?.(); store.set(HX_PROMO_OFF, 1); }
+function hxPromoLeave() {
+  if (SWC.promo !== 'shown') return;
+  hxPromoOff();
+  if (!SWC.card) SWC.ask = null;
+  else if (!SWC.card.busy) SWC.card.load(new URLSearchParams(HX.swq));
+}
 function hxRemember() {
   if (!HX.recalled || SWC.promo === 'shown') return;
   const was = HX.placeAuto || HX;
@@ -14690,7 +14702,17 @@ function hxLeadPaint() {
   else if (hk === 'send') t = HX.ask ? 'A link anyone can pay you with.' : hxBtcX(HX.send) ? `${hxSendOf()[1]} on Bitcoin, to any tacit1 address or name.` : hxSendBtc() ? 'Sats to any Bitcoin or tacit1 address.' : hxIsLp() ? 'A share of a farm, sent privately.' : hxSendWallet() ? 'tacit1 is paid privately, 0x in the open.' : 'tacit1 stays private. An 0x address leaves the pool.';
   else if (hk === 'earn') t = SPXP ? 'Farm with SPX, ETH or TAC, privately. This supports the Tacit privacy protocol.' : HX.from === 'ether' ? 'ETH into a farm, privately. TAC every day.' : 'Private tETH into a farm. TAC every day.';
   else t = HX.tab === 'borrow' ? 'Lock BTC or deposit TAC, then borrow.' : 'Between Bitcoin and Ethereum, both ways.';
-  if (el.textContent !== t) el.textContent = t;
+  const way = hk === 'swap' && SWC.card?.atomic && !/^chains/.test(document.documentElement.dataset.sec || '') && SWC.card.params().get('from-at') === 'btc' ? 'No BTC? Swap on Ethereum' : '';
+  if (el.textContent === (way ? `${t} ${way}` : t)) return;
+  el.textContent = way ? `${t} ` : t;
+  if (way) el.append(Object.assign(document.createElement('button'), { type: 'button', className: 'link', textContent: way, onclick: hxEthSwap }));
+}
+// the card's own Ethereum swap: the pair it remembers, or its usual one when what it remembers is itself the Bitcoin lane
+function hxEthSwap() {
+  if (!SWC.card || SWC.card.busy) return;
+  hxPromoOff(); SWC.touched = true;
+  const kept = new URLSearchParams(HX.swq), btc = ['from', 'to'].some((k) => kept.get(k) === 'BTC' || kept.get(`${k}-at`) === 'btc');
+  SWC.card.load(btc ? new URLSearchParams(HX_SWQ0) : kept);
 }
 function swcAsk() { if (SWC.ask && SWC.card?.busy) SWC.ask = null; else if (SWC.ask && SWC.card?.load(SWC.ask)) SWC.ask = null; }
 function hxSwap() {
@@ -14713,7 +14735,7 @@ function hxSwap() {
               const d = await devProver({ fresh: true }).catch(() => null); if (!d) return false; d.allowLive?.(true); const r = (await getUx()).relay; r.useProver?.(d.prove); r.useSealer?.(null); return true; },
             off: async () => { LOCAL.prover?.allowLive?.(false); (await getUx()).relay.useProver?.(null); spApply(); } } },
         atomicFirst: SWC.promo === 'shown', onAtomic: (yes) => { SWC.promoKnown = true; if (!yes) hxPromoBack(); },
-        onChange: () => { hxLeadPaint(); if (SWC.promo === 'shown') { if (SWC.card?.atomic) SWC.promoOpen = true; else if (SWC.promoOpen && SWC.touched && !SWC.card?.busy) hxPromoOff(); }      if (SWC.auto || SWC.card?.flow) return; const p = SWC.card.params(), amt = p.get('amt') || ''; p.delete('amt'); HX.swq = p.toString(); hxRemember(); try { sessionStorage.setItem(HX_AMT, JSON.stringify({ sig: 'swap', amt })); } catch { } },
+        onChange: () => { hxLeadPaint(); if (SWC.promo === 'shown') { if (SWC.card?.atomic) SWC.promoOpen = true; else if (SWC.promoOpen && SWC.touched && !SWC.card?.busy) hxPromoOff(); }      if (SWC.auto || SWC.card?.flow) return; const p = SWC.card.params(), amt = p.get('amt') || ''; p.delete('amt'); if (SWC.promo === 'shown' && (SWC.card.atomic || p.get('from') === 'BTC')) return; HX.swq = p.toString(); hxRemember(); try { sessionStorage.setItem(HX_AMT, JSON.stringify({ sig: 'swap', amt })); } catch { } },
         pace: (k) => swcBar(k),
         onDone: () => { HXW.clear(); HXWB.at = 0; hxBalPaint(); if (S.key) scanPrivate(true).catch(() => {}); dashSoon(); },
         onIdle: () => { if (SWC.el?.isConnected) { swcFlow(); swcAsk(); hxLeadPaint(); } },
@@ -14860,7 +14882,7 @@ function paintHx() {
     if (SPXP && k === 'swap') { if (!spxPooled()) return; if (hxTabKey() !== 'swap') { hxKeepAmt(() => { hxSetTab('swap'); HX.q = null; SWC.ask = new URLSearchParams({ from: 'teth', to: SPX_A, private: 'both' }); }); paintHx(); if (focusIt) $('[data-hxm="swap"]')?.focus(); } return; }
     if (SPXP && (k === 'send' || k === 'more') && hxTabKey() !== k) { hxPreset(k === 'send' ? `send:xp${SPX_A}` : `bridge:xp${SPX_A}`, undefined, true); if (focusIt) $(`[data-hxm="${k}"]`)?.focus(); return; }
     if (HX.via && hxTabKey() === k) { hxSetTab(hxHeadKey()); paintHx(); return; }
-    if (hxTabKey() !== k) hxPromoOff();
+    if (hxTabKey() !== k) hxPromoLeave();
     if (hxTabKey() === k || ((k === 'bridge' || k === 'borrow') && HX.tab === k)) return;
     if (HX.tab === 'swap' && ['shield', 'swap', 'withdraw'].includes(k) && SWC.card?.busy) return; hxKeepAmt(() => { hxSetTab(k); HX.q = null; }); paintHx(); if (focusIt) $(`[data-hxm="${k}"]`)?.focus(); };
   for (const b of $$('[data-hxm]', el)) b.onclick = () => pickTab(b.dataset.hxm);

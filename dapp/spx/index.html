@@ -37,7 +37,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=291b286a">
+<link rel="modulepreload" href="/front/main.js?cb=07b441f2">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -645,9 +645,9 @@ html:not([data-page="spx"]) .bound-mkt .bb-opt b { display: block; margin-bottom
 html[data-hx-first="lane"] .hx:has(#hx-body) { min-height: 696px; }
 @media (max-width: 640px) { html[data-hx-first="earn"] .hx:has(#hx-body) { min-height: min(900px, calc(100vh - 100px)); } }
 @media (max-width: 640px) { html[data-hx-first="lane"] .hx:has(#hx-body) { min-height: 690px; } }
-@media (max-width: 402px) { html[data-hx-first="lane"] .hx:has(#hx-body) { min-height: 707px; } }
-@media (max-width: 386px) { html[data-hx-first="lane"] .hx:has(#hx-body) { min-height: 726px; } }
-@media (max-width: 344px) { html[data-hx-first="lane"] .hx:has(#hx-body) { min-height: 727px; } }
+@media (max-width: 483px) { html[data-hx-first="lane"] .hx:has(#hx-body) { min-height: 708px; } }
+@media (max-width: 379px) { html[data-hx-first="lane"] .hx:has(#hx-body) { min-height: 727px; } }
+@media (max-width: 364px) { html[data-hx-first="lane"] .hx:has(#hx-body) { min-height: 745px; } }
 @media (max-width: 322px) { html[data-hx-first="lane"] .hx:has(#hx-body) { min-height: 746px; } }
 /* Earn's own positions: a row each, its pair (in a ring while farming), what it is worth and has earned, and its presses */
 .hx-pos { margin: 14px 0 0; padding-top: 10px; border-top: 1px solid var(--hair); }
@@ -802,6 +802,7 @@ a.hx-pr:hover .rt b { text-decoration: underline; text-decoration-color: var(--h
 /* one line under the tabs: what the tab does, and the step it suggests */
 .hx-lead { margin: 0 2px 12px; font-size: 12.5px; line-height: 1.5; color: var(--mute); text-wrap: balance; }
 .hx-lead:empty { display: none; }
+.hx-lead .link { position: relative; font-size: inherit; }
 /* The button follows the screen on a phone, where the card is taller than the window; on a wide one it stays where the form ends (pinned there it sat over the last row on the first screen). The padding keeps what a key lands on clear of it. */
 @media (min-width: 641px) { .hx .swc .act { position: static; background: none; } }
 @media (max-width: 640px) { html { scroll-padding-bottom: 96px; } }
@@ -3269,6 +3270,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=291b286a"></script>
+<script type="module" src="/front/main.js?cb=07b441f2"></script>
 </body>
 </html>
