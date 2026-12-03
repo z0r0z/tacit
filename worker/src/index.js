@@ -14800,17 +14800,6 @@ async function _handleChainProxyUncached(req, env, network, cors) {
   });
 }
 
-async function handleBalance(env, cors) {
-  let f;
-  try { f = faucetKeys(env); }
-  catch { return jsonResponse({ error: 'faucet unavailable' }, 500, cors); }
-  let utxos;
-  try { utxos = await apiJson(env, `/address/${f.address}/utxo`); }
-  catch { return jsonResponse({ error: 'upstream unavailable' }, 502, cors); }
-  const balance = utxos.reduce((s, u) => s + u.value, 0);
-  return jsonResponse({ address: f.address, balance, utxos: utxos.length }, 200, cors);
-}
-
 async function handleDrip(req, env, cors) {
   let body;
   try { body = await req.json(); } catch { return jsonResponse({ error: 'expected JSON body' }, 400, cors); }
@@ -19754,7 +19743,7 @@ function verifySchnorr(sig64, msgHash, pubXonly32) {
 // a deployment can point at its own. '' where no pool runs.
 function btcPoolApi(env, network) {
   const v = network === 'mainnet' ? env?.BTC_POOL_API_MAINNET || 'https://tacit-btc-pool-mainnet.onrender.com'
-    : network === 'signet' ? env?.BTC_POOL_API_SIGNET || 'https://tacit-btc-pool.onrender.com'
+    : network === 'signet' ? env?.BTC_POOL_API_SIGNET || ''
       : '';
   return String(v).replace(/\/+$/, '');
 }
@@ -30335,7 +30324,6 @@ async function _routeFetch(req, env, ctx) {
       const m = url.pathname.match(/^\/ceremony\/([0-9a-f]{64})\/drain$/i);
       if (m && req.method === 'POST') return handleCeremonyDrain(req, env, m[1].toLowerCase(), cors, ctx);
     }
-    if (url.pathname === '/balance' && req.method === 'GET')   return handleBalance(env, cors);
     if (url.pathname === '/drip' && req.method === 'POST')     return handleDrip(req, env, cors);
     if (url.pathname === '/discord/interaction' && req.method === 'POST') return handleDiscordInteraction(req, env, cors);
     if (url.pathname === '/discord/nonce' && req.method === 'POST')  return handleDiscordNonce(req, env, cors);
