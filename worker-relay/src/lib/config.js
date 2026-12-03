@@ -345,6 +345,9 @@ export const CFG = {
   treasuryTargetDays: num('TREASURY_TARGET_DAYS', 3),
   settleFloorSettles: num('SETTLE_FLOOR_SETTLES', 6),
   settleFloorWei: BigInt(opt('SETTLE_FLOOR_WEI', '0')),                    // 0 = from settleFloorSettles at live gas
+  // What the ordinary moves leave in the settle wallet whatever its floor says (lib/treasury-plan.js): room for a gas spike. 0.03 ETH
+  // pays for a settle up to about 20 gwei.
+  settleCushionWei: BigInt(opt('SETTLE_CUSHION_WEI', '30000000000000000')),
   relayFloorCycles: num('RELAY_FLOOR_CYCLES', 2),
   relayFloorWei: BigInt(opt('RELAY_FLOOR_WEI', '0')),                      // 0 = from relayFloorCycles at live gas
   // The relay wallet's gas a day when the books cannot say (headers and attests): 36M gas, the 2026-10-09..16 measurement.
