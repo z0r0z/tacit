@@ -25,7 +25,7 @@ import { confidentialJob, confidentialWake, confidentialBatch, confidentialAck, 
 import { makeBatchWindow } from './lib/batch-window.js';
 import { memoSafeOrder } from './lib/memo-order.js';
 import { makeJobPicker } from './lib/job-picker.js';
-import { proveSettle, proveMixed, proveSealed, proveStdin, boardAlive, withStageReport } from './lib/prover.js';
+import { proveSettle, proveMixed, proveSealed, boardAlive, withStageReport } from './lib/prover.js';
 import { makeSerial } from './lib/serial.js';
 import { runLoops } from './lib/worker-loops.js';
 import { quoteTacForEth, deepest } from './lib/tac-quote.js';

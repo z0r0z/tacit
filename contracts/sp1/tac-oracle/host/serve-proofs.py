@@ -28,6 +28,7 @@ POLL = int(os.environ.get("POLL", "15"))
 BIND = os.environ.get("BIND", "0.0.0.0")
 RPCS = [u.strip() for u in os.environ.get("RPC", "https://ethereum-rpc.publicnode.com,https://eth.drpc.org").split(",") if u.strip()]
 PUSH_URL = os.environ.get("PUSH_URL", "").strip()
+INPUT_RPC = os.environ.get("INPUT_RPC", "").strip()  # the node the input is read through (rpc-cache.py on this box)
 STEP_SEL = "0x53d0f255"  # STEP()
 
 state = {"proof": None, "x": -1, "madeAt": None, "proving": False, "lastError": None, "lastSeconds": None, "provable": None,
@@ -91,7 +92,7 @@ def make_proof(anchor=None):
     os.makedirs(DIR, exist_ok=True)
     env = dict(os.environ, SP1_PROVER=os.environ.get("SP1_PROVER", "cuda"))
     t0 = time.time()
-    subprocess.run([HOST, "input", "--oracle", ORACLE, "--dir", DIR] + (["--anchor", str(anchor)] if anchor else []), check=True, env=env, stdout=subprocess.DEVNULL, timeout=1500)
+    subprocess.run([HOST, "input", "--oracle", ORACLE, "--dir", DIR] + (["--anchor", str(anchor)] if anchor else []) + (["--rpc", INPUT_RPC + ",https://ethereum-rpc.publicnode.com", "--proof-rpc", INPUT_RPC + ",https://rpc.mevblocker.io"] if INPUT_RPC else []), check=True, env=env, stdout=subprocess.DEVNULL, timeout=1500)
     reap_gpu_servers()
     try:
         subprocess.run([HOST, "prove", "--elf", ELF, "--dir", DIR], check=True, env=env, stdout=subprocess.DEVNULL, timeout=3000)

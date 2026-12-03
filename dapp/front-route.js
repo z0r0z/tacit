@@ -44,15 +44,23 @@
     // the front page is cross-origin isolated (threaded proving) only when served at '/': from any other path it loads '/' itself
     if (path !== '/' && window.crossOriginIsolated === false) return away(front);
     if (path !== '/') window.history.replaceState(null, '', front);
+    // The card on the plain address opens on the Bitcoin and ETH swap (front/main.js hxPromoStart), which is taller than the card's skeleton: the height is held
+    // from the first paint, so nothing under the card moves when it is drawn. The page's module lets it go if it opens the card on something else.
+    try {
+      if (loc.pathname === '/' && !loc.hash && !/[?&](from|to|private)=/.test(loc.search) && !window.localStorage.getItem('tacit-hx-promo-off-v1')) {
+        var card = JSON.parse(window.localStorage.getItem('tacit-hx-card-v1') || 'null');
+        if (!card || ['bridge', 'send', 'earn', 'borrow', 'private'].indexOf(card.tab) === -1) document.documentElement.setAttribute('data-hx-first', 'lane');
+      }
+    } catch (e) { }
     // a link that opens a sheet: the sheets' code is asked for now, beside the page's module, not once the module reaches the link
     if (window.location.hash.length > 1) {
       var pre = document.createElement('link');
-      pre.rel = 'modulepreload'; pre.href = '/front/sheets.js?cb=ac83404d';
+      pre.rel = 'modulepreload'; pre.href = '/front/sheets.js?cb=fc93e3e2';
       document.head.appendChild(pre);
       // and a link to TAC's page (its card, the bridge, a claim) the TAC page's code too
       if (/^#(?:tac|bridge)(?:\/|$)|^#tacclaim=/.test(window.location.hash)) {
         var tac = document.createElement('link');
-        tac.rel = 'modulepreload'; tac.href = '/front/tac.js?cb=7747e9f3';
+        tac.rel = 'modulepreload'; tac.href = '/front/tac.js?cb=bf9bd02d';
         document.head.appendChild(tac);
       }
     }

@@ -69,7 +69,7 @@ import { CONFIDENTIAL_DEPLOYMENTS as CROSSLANE_DEPLOYMENTS, setActiveNetwork as 
 import { notifyPendingWrapsOnce } from './confidential-scan-health.js';
 import { makeCrossLaneGuard } from './confidential-crosslane-guard.js';
 import { makeNoteOpener } from './note-opening.js';
-import { btcHoldText } from './btchold-claim.js';
+import { btcHoldText, btcPoolText } from './btchold-claim.js';
 import { makeCrossChainAssets } from './cross-chain-asset-resolver.js';
 import { makeTacitAddress } from './tacit-address.js';
 import {
@@ -2760,6 +2760,11 @@ function _markAssetNotesSpent(notes) {
     const u = n && n.utxo;
     if (u && typeof u.txid === 'string') _spentAssetNotes.set(`${u.txid}:${u.vout | 0}`, Date.now() + _RECENT_SPENT_TTL_MS);
   }
+}
+// Notes a transaction built elsewhere has just spent (the fast bridge's bind and return): hidden and not picked again, as after a send of this module's own.
+function markNotesSpent(notes) {
+  _markAssetNotesSpent((notes || []).map((n) => ({ utxo: { txid: n.txid, vout: Number(n.vout) } })));
+  invalidateHoldingsCache();
 }
 function _assetNoteJustSpent(txid, vout) {
   const key = `${txid}:${vout | 0}`;
@@ -13810,7 +13815,7 @@ function _trackedNotesReady(ms) { return Promise.race([_trackedNotesLoad(), new 
 const _trackedNow = () => (_tracked.net === currentNetworkName() ? _tracked.set : null);
 // Credits `txid:vout` when the checked set holds it at the commitment and asset its own transaction carries: unbound, or bound by a bound transfer to an
 // address with no Taproot key (a bridged token's note held at P2WPKH, which the fast lane cannot spend).
-async function _trackedCredit(tracked, txid, vout, tx, validatedSet) {
+async function _trackedCredit(tracked, txid, vout, tx, validatedSet, { anyAsset = false } = {}) {
   const t = tracked.get(txid, vout);
   if (!t) return false;
   const outEnv = _txOutputEnvelope(tx);
@@ -13821,7 +13826,7 @@ async function _trackedCredit(tracked, txid, vout, tx, validatedSet) {
   try { pd = await getParentEnvelopeData(outEnv, vout, txid); } catch { pd = null; }
   if (!pd || String(pd.assetIdHex).toLowerCase() !== t.asset) return false;
   // A walk learns an asset's name from its etch; one that is skipped knows TAC's, and walks any other asset it has no name for.
-  if (!getAssetMeta(pd.assetIdHex)) {
+  if (!getAssetMeta(pd.assetIdHex) && !anyAsset) {
     if (t.asset !== CANONICAL_TAC_ASSET_ID_HEX) return false;
     registerAsset({ assetIdHex: CANONICAL_TAC_ASSET_ID_HEX, ticker: 'TAC', decimals: 8, etchTxid: TAC_ETCH_TXID, etchVout: 0 });
   }
@@ -13831,6 +13836,30 @@ async function _trackedCredit(tracked, txid, vout, tx, validatedSet) {
   if (bytesToHex(keccak_256(hexToBytes(be(a.x) + be(a.y)))) !== t.commitmentHash) return false;
   validatedSet.set(`${txid}:${vout}`, true);
   return true;
+}
+// A note a Bitcoin pool or farm op paid out, where a reflection runs: it is the note the reflection's checked set holds. Nothing in its own transaction
+// says where the value came from, so a record of the op is not enough. One the set has not reached yet is asked again later. True when it is credited,
+// a reason when it is not, null where no reflection runs (the op's own checks decide, as before).
+const _POOL_OUTPUT_OPCODES = new Set([T_LP_ADD, T_LP_REMOVE, T_PROTOCOL_FEE_CLAIM, T_SWAP_VAR, T_SWAP_ROUTE]);
+const _isPoolOutputOp = (opcode) => _POOL_OUTPUT_OPCODES.has(opcode) || _FARM_KIND_BY_OPCODE.has(opcode);
+// Mainnet ops confirmed up to this height were credited from the pool's records, some to notes the reflection does not track; they stay as they were.
+const POOL_OUTPUT_TRACKED_AFTER = 978512;
+const _needsTracked = (tx) => currentNetworkName() === 'mainnet' && !!(CROSSLANE_DEPLOYMENTS.mainnet || {}).pool && !(_confirmedHeight(tx) <= POOL_OUTPUT_TRACKED_AFTER);
+async function _poolOutputCredit(env, txidHex, vout, tx, validatedSet) {
+  if (!_isPoolOutputOp(env.opcode) || !_needsTracked(tx)) return null;
+  const set = (await _trackedNotesReady(8000)) || _trackedNow();
+  if (!set) { _strictUnavailable(`pool output ${txidHex}:${vout}: tracked notes unavailable`); return _REASON_FETCH_FAILED; }
+  if (await _trackedCredit(set, txidHex, vout, tx, validatedSet, { anyAsset: true })) return true;
+  if (set.get(txidHex, vout)) {
+    // the set holds a note here that the op's record could not be matched to: a farm receipt says why; otherwise it is read again later
+    if (_FARM_KIND_BY_OPCODE.has(env.opcode)) { const { reason } = await _farmMintNote(env, txidHex, vout, tx); if (reason) return reason; }
+    else { _strictUnavailable(`pool output ${txidHex}:${vout}: record not matched yet`); return _REASON_FETCH_FAILED; }
+    return _REASON_INVALID;
+  }
+  const h = _confirmedHeight(tx);
+  if (Number.isFinite(h) && Number(set.height) >= h) return _REASON_INVALID;
+  _strictUnavailable(`pool output ${txidHex}:${vout}: not reached yet`);
+  return _REASON_FETCH_FAILED;
 }
 async function _boundSpendPending(tx, label, validatedSet) {
   const bound = tx.vin.slice(1).map(v => `${v.txid}:${v.vout}`).filter(k => _boundOutpointKeys.has(k));
@@ -14093,6 +14122,11 @@ async function validateOutpoint(rootTxid, rootVout, validatedSet, fetchTx, _dept
       expanding = node.key;
       const { tx, env } = decodedMap.get(node.txid) || { tx: null, env: null };
       if (!tx || !env) continue;
+      // A pool output is judged against the checked set (_poolOutputCredit), and so is every note between it and the root: a walk
+      // that started without the set starts again with it, so it stops at a later note the set holds rather than at a spent output.
+      if (!tracked && _isPoolOutputOp(env.opcode) && _needsTracked(tx) && await _trackedNotesReady(8000)) {
+        return validateOutpoint(rootTxid, rootVout, validatedSet, fetchTx, _depthUnused, metadataOut, rpBatch, pmintStatusOut, validatedReasons);
+      }
       // A note the reflection tracks is valid as attested on Ethereum: its history is not walked.
       if (tracked && await _trackedCredit(tracked, node.txid, node.vout, tx, validatedSet)) continue;
       if (env.opcode === T_CXFER || env.opcode === T_BURN || env.opcode === T_CXFER_BPP || env.opcode === T_CXFER_BOUND) {
@@ -14951,6 +14985,12 @@ async function _validateOutpointSingle(txidHex, vout, validatedSet, fetchTx, met
     }
     validatedSet.set(key, true);
     return true;
+  }
+
+  {
+    const po = await _poolOutputCredit(env, txidHex, vout, tx, validatedSet);
+    if (po === true) return true;
+    if (po) { _markInvalid(validatedSet, validatedReasons, key, po); return false; }
   }
 
   if (env.opcode === T_PROTOCOL_FEE_CLAIM) {
@@ -15948,7 +15988,7 @@ function _testInjectHoldingsCache(c) { _holdingsCache = c && c.pubHex === undefi
 
 let _scanHoldingsOverride = null;
 function _testSetScanHoldingsOverride(fn) { _scanHoldingsOverride = fn; }
-function _testForgetAmmPools() { _lpAssetIdLookup = new Map(); _lpAssetIdLookupLoadedAt = 0; }        // as a page that has not read the pool list yet
+function _testForgetAmmPools() { _lpAssetIdLookup = new Map(); _lpAssetIdLookupLoadedAt = 0; _poolListCache = null; _poolListCacheUntil = 0; }        // as a page that has not read the pool list yet
 function _testClearRecentSpends() { _recentlySpentUtxos.clear(); _ownChange.clear(); invalidateUtxoCache(); }
 function _testSetTrackedNotes(set) { Object.assign(_tracked, { set, at: Date.now(), net: currentNetworkName(), p: null }); }
 const _persistedValidatedTrue = new Map();
@@ -16352,7 +16392,9 @@ async function bridgedNotes(assetIdHex = CANONICAL_TAC_ASSET_ID_HEX) {
   await ensurePrivkey();
   // a mint the worker has decided is not its bridge's (a second mint of a claim, or a rejected one) is not a note to list or move
   const found = await _bridgedOpen(asset);
-  const notes = found.filter((n) => n.credited !== false).map((n) => ({ txid: n.txid, vout: n.vout, sats: n.sats, amount: n.amount, confirmed: !!n.confirmed, openErr: n.openErr || null }));
+  const notes = found.filter((n) => n.credited !== false).map((n) => ({ txid: n.txid, vout: n.vout, sats: n.sats, amount: n.amount, confirmed: !!n.confirmed, openErr: n.openErr || null, ...(n.source ? { source: n.source } : {}),
+    // the API answers for a mint only once it is a few blocks deep, and it cannot be moved before that
+    ...(!n.source && n.confirmed && n.credited !== true ? { pending: true } : {}) }));
   return { notes, unread: found.unread || 0 };
 }
 const bridgedTacNotes = () => bridgedNotes(CANONICAL_TAC_ASSET_ID_HEX);
@@ -16363,6 +16405,18 @@ async function signBtcHoldClaim({ address, notes }) {
   const list = notes.map((n) => ({ txid: String(n.txid).toLowerCase(), vout: Number(n.vout), amount: String(BigInt(n.amount)), blinding: bytesToHex(bigintToBytes32(BigInt(n.blinding))) }));
   const sig = signSchnorr(sha256(new TextEncoder().encode(btcHoldText({ address, notes: list }))), wallet.priv);
   return { address: String(address).toLowerCase(), pubkey: bytesToHex(wallet.pub), notes: list, sig: bytesToHex(sig) };
+}
+// The same for tETH put in the Bitcoin tETH pool: signs the address that earns and each add's txid, by this key, which holds each add's share note.
+async function signBtcPoolClaim({ address, deposits }) {
+  await ensurePrivkey();
+  const list = deposits.map((d) => String(d).toLowerCase());
+  const sig = signSchnorr(sha256(new TextEncoder().encode(btcPoolText({ address, deposits: list }))), wallet.priv);
+  return { address: String(address).toLowerCase(), pubkey: bytesToHex(wallet.pub), deposits: list, sig: bytesToHex(sig) };
+}
+// The Ethereum address this key controls on mainnet (the "key address" the pages show), which earns the points for what the key holds on Bitcoin.
+async function keyAccountAddress() {
+  await ensurePrivkey();
+  return makeEvmAccount({ secp, keccak256: keccak_256, sha256 }).deriveEvmAccount(wallet.priv, 'mainnet').address.toLowerCase();
 }
 // A bridged token's notes (other than TAC) at the key's own P2WPKH address: sent or moved there by the bound transfer, or change from one. The Bridge tab
 // lists them beside the notes the bridge minted and burns them home the same way (a bound note's burn names its bound leaf), and a seller offers them.
@@ -16398,10 +16452,12 @@ async function swapReceiptNotes() {
       const tx = await getTx(u.txid), env = tx && _txOutputEnvelope(tx);
       if (!env || env.opcode !== T_SWAP_VAR) continue;
       const dec = decodeTSwapVarPayload(env.payload), rec = dec && await _fetchSwapAccepted(u.txid);
-      if (!rec || !rec.accepted || rec.outcome !== 'execute' || rec.deltaOutActual == null || !rec.receipt) continue;
+      // a filled swap pays what it got, a refunded one what it put in: the same output, told apart by the pool's record and checked against its commitment
+      const amount = !rec || !rec.accepted || !rec.receipt ? null : rec.outcome === 'execute' ? rec.deltaOutActual : rec.outcome === 'passthrough' ? rec.refundAmount : null;
+      if (amount == null) continue;
       const r = bytes32ToBigint(dec.rReceipt) % SECP_N;
-      if (!(rec.deltaOutActual > 0n) || !pedersenCommit(rec.deltaOutActual, r).equals(bytesToPoint(hexToBytes(rec.receipt.commitment)))) continue;
-      out.push({ txid: u.txid, vout: 1, sats: Number(u.value), amount: rec.deltaOutActual, blinding: r, assetIdHex: String(rec.receipt.asset_id).toLowerCase(), confirmed: !!u.status?.confirmed, source: 'swap' });
+      if (!(amount > 0n) || !pedersenCommit(amount, r).equals(bytesToPoint(hexToBytes(rec.receipt.commitment)))) continue;
+      out.push({ txid: u.txid, vout: 1, sats: Number(u.value), amount, blinding: r, assetIdHex: String(rec.receipt.asset_id).toLowerCase(), confirmed: !!u.status?.confirmed, source: 'swap' });
     } catch { /* a note that cannot be read is not listed */ }
   }
   return out;
@@ -16423,6 +16479,7 @@ async function moveBridgedNote({ txid, vout = 0, assetIdHex = CANONICAL_TAC_ASSE
   const at = Number(n.vout);
   if (n.amount == null || n.blinding == null) throw new Error(n.openErr ? 'its amount could not be read just now: try again in a minute' : 'its amount could not be worked out from this key and the chain');
   if (!n.confirmed) throw new Error('it is waiting for its Bitcoin confirmation');
+  if (!swap && !n.source && n.credited !== true) throw new Error('it is waiting for a few more Bitcoin confirmations (3 in all): try again shortly');
   const os = await getOutspend(id, at);
   if (os && os.spent === true) throw new Error('that note is already spent');
   await requireValidatedLot(id, at, 'this note');
@@ -21559,10 +21616,10 @@ async function buildAndBroadcastLpAddVariant0({
   const lpAssetIdBytes = ammAssetMod.deriveLpAssetId(poolIdBytes);
 
   _progress('carve:assetA');
-  const utxoA = await carveExactAmount({ assetIdHex: canonAHex, amount: dA, walletKeyOnly: true, feeTier, onProgress: (s) => _progress(`${s}:assetA`) });
+  const utxoA = await carveExactAmount({ assetIdHex: canonAHex, amount: dA, walletKeyOnly: true, feeTier, trackedOnly: true, onProgress: (s) => _progress(`${s}:assetA`) });
   if (!utxoA?.utxo) throw new Error('failed to carve asset-A input');
   _progress('carve:assetB');
-  const utxoB = await carveExactAmount({ assetIdHex: bytesToHex(canonB), amount: dB, walletKeyOnly: true, feeTier, onProgress: (s) => _progress(`${s}:assetB`) });
+  const utxoB = await carveExactAmount({ assetIdHex: bytesToHex(canonB), amount: dB, walletKeyOnly: true, feeTier, trackedOnly: true, onProgress: (s) => _progress(`${s}:assetB`) });
   if (!utxoB?.utxo) throw new Error('failed to carve asset-B input');
 
   _progress('shares:derive-blindings');
@@ -22361,13 +22418,15 @@ async function buildAndBroadcastSwapVarSelfFulfill({
   _progress('tx:commit:build');
   const satsChange = total - commitValue - commitFee;
   const commitOutputs = [{ value: commitValue, script: commitSpk }];
-  if (satsChange >= DUST) commitOutputs.push({ value: satsChange, script: changeSpk });
+  // The sats change goes back to the key's own address, where every other transaction pays it. `changeSpk` (Taproot) is the token change note's,
+  // bound by the intent; sats sent there were counted and spent by nothing (mainnet, until 2026-12-02: strandedSwapSats brings those back).
+  const wpkhSpk = p2wpkhScript(wallet.pub);
+  if (satsChange >= DUST) commitOutputs.push({ value: satsChange, script: wpkhSpk });
   const commitTx = {
     version: 2, locktime: 0,
     inputs: picked.map(u => ({ txid: u.txid, vout: u.vout, sequence: 0xfffffffd, witness: [] })),
     outputs: commitOutputs,
   };
-  const wpkhSpk = p2wpkhScript(wallet.pub);
   signCommitInputs(commitTx, picked, wpkhSpk);
   const commitHex = bytesToHex(serializeTx(commitTx));
   const commitTxidHex = txid(commitTx);
@@ -24184,6 +24243,32 @@ async function scanAssetForStealthReceipts(assetIdHex, { onProgress = null, maxP
 }
 
 let _tacTrackedCache = null;
+// Notes of one asset are spent together only when they are all in the reflection's checked set or all outside it (outside includes a note newer than
+// the set). A transfer that joins the two kinds leaves no note the set follows, so the one that was in it is lost to it. `notes` are holdings entries
+// ({ utxo: { txid, vout }, amount }) in the order a picker would take them; returns the ones to spend for `need`, or throws. `tracked` is for tests.
+const _NOTE_MIX_MSG = (sym) => `These ${sym} notes can't be combined right now. Send from one note at a time.`;
+const _POOL_NOTES_MSG = "These notes can't be used in the pool right now.";
+async function _pickUnmixed(assetIdHex, notes, need, { tracked = undefined } = {}) {
+  need = BigInt(need);
+  const greedy = (list) => { const out = []; let sum = 0n; for (const x of list) { out.push(x); sum += BigInt(x.amount); if (sum >= need) return out; } return null; };
+  const first = greedy(notes);
+  if (!first || first.length < 2) return first;
+  const set = tracked !== undefined ? tracked : ((await _trackedNotesReady(8000)) || _trackedNow());
+  const sym = (getAssetMeta(assetIdHex)?.ticker) || 'token';
+  if (!set) throw Object.assign(new Error(`${_NOTE_MIX_MSG(sym)} (the list of notes could not be read just now; try again in a minute)`), { noteMix: true });
+  const isIn = (x) => !!(x && x.utxo && set.get(x.utxo.txid, Number(x.utxo.vout)));
+  if (first.every(isIn) || !first.some(isIn)) return first;
+  const ins = notes.filter(isIn), outs = notes.filter((x) => !isIn(x));
+  const pick = greedy(ins) || greedy(outs);
+  if (pick) return pick;
+  const total = (l) => l.reduce((t, x) => t + BigInt(x.amount), 0n);
+  throw Object.assign(new Error(_NOTE_MIX_MSG(sym)), { noteMix: true, inAmount: total(ins), outAmount: total(outs) });
+}
+function _assertUnmixedForced(assetIdHex, notes, set) {
+  if (!Array.isArray(notes) || notes.length < 2 || !set) return;
+  const isIn = (x) => !!(x && x.utxo && set.get(x.utxo.txid, Number(x.utxo.vout)));
+  if (notes.some(isIn) && !notes.every(isIn)) throw Object.assign(new Error(_NOTE_MIX_MSG((getAssetMeta(assetIdHex)?.ticker) || 'token')), { noteMix: true });
+}
 async function tacPickCandidates(assetIdHex, sorted, amount) {
   if (String(assetIdHex || '').toLowerCase().replace(/^0x/, '') !== CANONICAL_TAC_ASSET_ID_HEX || !WORKER_BASE) return sorted;
   if (!sorted.length || sorted[0].amount >= amount) return sorted;
@@ -24284,6 +24369,7 @@ async function _buildAndBroadcastCXferMulti({ assetIdHex, recipients, forceUtxos
     }
     if (inAmt < totalSendAmt) throw new Error(`forced utxos provide ${inAmt}, need ${totalSendAmt}`);
     if (pickedAssetUtxos.some((x) => x.utxo && _assetNoteJustSpent(x.utxo.txid, x.utxo.vout))) throw new Error(_XFER_SETTLING_MSG);
+    if (pickedAssetUtxos.length > 1) _assertUnmixedForced(assetIdHex, pickedAssetUtxos, (await _trackedNotesReady(8000)) || _trackedNow());
   } else {
     const holdings = await scanHoldings();
     const h = holdings.get(assetIdHex);
@@ -24292,11 +24378,8 @@ async function _buildAndBroadcastCXferMulti({ assetIdHex, recipients, forceUtxos
     const unspent = h.utxos.filter((x) => !(x.utxo && _assetNoteJustSpent(x.utxo.txid, x.utxo.vout)));
     if (unspent.length !== h.utxos.length && unspent.reduce((s, x) => s + x.amount, 0n) < totalSendAmt) throw new Error(_XFER_SETTLING_MSG);
     const sortedUtxos = await tacPickCandidates(assetIdHex, [...unspent].sort((a, b) => a.amount < b.amount ? 1 : a.amount > b.amount ? -1 : 0), totalSendAmt);
-    pickedAssetUtxos = [];
-    for (const x of sortedUtxos) {
-      pickedAssetUtxos.push(x); inAmt += x.amount; inBlindingSum = modN(inBlindingSum + BigInt(x.blinding));
-      if (inAmt >= totalSendAmt) break;
-    }
+    pickedAssetUtxos = (await _pickUnmixed(assetIdHex, sortedUtxos, totalSendAmt)) || [];
+    for (const x of pickedAssetUtxos) { inAmt += x.amount; inBlindingSum = modN(inBlindingSum + BigInt(x.blinding)); }
   }
   const changeAmt = inAmt - totalSendAmt;
   if (changeAmt < 0n) throw new Error('internal: change negative');
@@ -24660,7 +24743,7 @@ async function _buildAndBroadcastCXfer({ assetIdHex, recipientPubHex, stealthAdd
   };
 }
 
-async function carveExactAmount({ assetIdHex, amount, recipientPubHex = null, walletKeyOnly = false, onProgress = null, feeTier = null }) {
+async function carveExactAmount({ assetIdHex, amount, recipientPubHex = null, walletKeyOnly = false, onProgress = null, feeTier = null, trackedOnly = false }) {
   await ensurePrivkey();
   amount = BigInt(amount);
   if (amount <= 0n) throw new Error('amount must be > 0');
@@ -24680,8 +24763,14 @@ async function carveExactAmount({ assetIdHex, amount, recipientPubHex = null, wa
   const isListed = u => listedTags.has(`${u.utxo.txid}:${u.utxo.vout | 0}`);
   // A note that a transaction sent a moment ago spends may still be listed (the indexer is behind); spending it again is a replacement that is refused.
   const settling = u => _isRecentlySpent(u.utxo.txid, u.utxo.vout);
+  // trackedOnly (pool ops): only notes the reflection already tracks are used, so what the pool returns can be tracked too
+  const trackedSet = trackedOnly ? ((await _trackedNotesReady(8000)) || _trackedNow()) : null;
+  if (trackedOnly && !trackedSet) throw Object.assign(new Error(_POOL_NOTES_MSG), { poolNotes: true });
+  const usable = u => !trackedOnly || !!trackedSet.get(u.utxo.txid, Number(u.utxo.vout));
   const free = h.utxos.filter(u => !isListed(u));
+  if (trackedOnly && free.length && !free.some(usable)) throw Object.assign(new Error(_POOL_NOTES_MSG), { poolNotes: true });
   const available = free
+    .filter(usable)
     .filter(u => !settling(u))
     .sort((a, b) => a.amount < b.amount ? 1 : a.amount > b.amount ? -1 : 0);
   const stillSettling = available.length < free.length;
@@ -24699,13 +24788,7 @@ async function carveExactAmount({ assetIdHex, amount, recipientPubHex = null, wa
     if (!single) throw new Error('no UTXO large enough (should not happen — guarded above)');
     coverUtxos = [single];
   } else {
-    coverUtxos = [];
-    let sum = 0n;
-    for (const u of await tacPickCandidates(assetIdHex, available, amount)) {
-      coverUtxos.push(u);
-      sum += u.amount;
-      if (sum >= amount) break;
-    }
+    coverUtxos = (await _pickUnmixed(assetIdHex, await tacPickCandidates(assetIdHex, available, amount), amount)) || [];
   }
   if (!await ensureBurnerBackedUp('Prepare exact amount (one extra Bitcoin tx from your active wallet)')) {
     throw new Error('cancelled');
@@ -38673,9 +38756,10 @@ const AMM_MIN_LIQUIDITY_DAPP = 1000n;
 
 async function _ammCurrentTip() {
   try {
-    const v = await api('/blocks/tip/height');
-    const n = typeof v === 'number' ? v : parseInt(String(v).trim(), 10);
-    return Number.isInteger(n) ? n : null;
+    // `api` answers with the Response: the height is its text. Read as the value itself it was never a number, so the pool replay gave up before it
+    // started and every swap, add and remove went ahead unverified (found 2026-12-02).
+    const n = parseInt((await apiText('/blocks/tip/height')).trim(), 10);
+    return Number.isInteger(n) && n > 0 ? n : null;
   } catch { return null; }
 }
 
@@ -39233,7 +39317,7 @@ export async function bitcoinSwap({ fromAid, toAid, amountIn, minOut, onProgress
   say('prepare');
   let carved = null;
   try {
-    carved = await carveExactAmount({ assetIdHex: fromAid, amount: din, walletKeyOnly: true, feeTier: POOL_FEE_TIER, onProgress: say });
+    carved = await carveExactAmount({ assetIdHex: fromAid, amount: din, walletKeyOnly: true, feeTier: POOL_FEE_TIER, trackedOnly: true, onProgress: say });
     if (!carved?.utxo) throw new Error('there is not enough of this token to swap');
     const live = await bitcoinSwapQuote({ fromAid, toAid, amountIn: din, fresh: true });
     if (!live || live.kind !== 'direct' || live.deltaOut < floor) throw new Error('the pool moved past your floor: quote it again (the amount you cut stays in your wallet)');
@@ -39258,6 +39342,58 @@ export async function bitcoinSwap({ fromAid, toAid, amountIn, minOut, onProgress
     throw e;
   }
 }
+// ── Sats an earlier swap left at the key's Taproot address ──────────────────────────────────────────────────────────────────────────
+// Until 2026-12-02 a swap's first transaction paid its sats change to the key's Taproot address, which nothing counts or spends. That address also
+// holds token notes, and spending one as fees destroys the token, so an output is taken for sats only on proof, never on its size: its transaction
+// carries no envelope (so none of its outputs can be a token), spends nothing but the key's own plain address, has exactly the two outputs a swap's
+// first transaction has, and its first output was spent by a swap (T_SWAP_VAR). Only confirmed ones.
+const _strandedVbytes = (n) => Math.ceil(10.5 + 57.5 * n + 31);
+export async function strandedSwapSats() {
+  await ensurePrivkey();
+  const xonly = wallet.pub.slice(1), spk = bytesToHex(p2trScript(xonly)), own = bytesToHex(p2wpkhScript(wallet.pub));
+  const listed = await apiJson(`/address/${_crossoutP2trAddress(bytesToHex(xonly), NET.hrp)}/utxo`);
+  const outputs = [];
+  for (const u of (Array.isArray(listed) ? listed : [])) {
+    if (Number(u.vout) !== 1 || !(Number(u.value) > DUST) || !u.status?.confirmed) continue;
+    if (_isProtectedOutpoint(u.txid, 1) || _isRecentlySpent(u.txid, 1) || _burndepReserved(u.txid, 1) || _crossoutReserved(u.txid, 1)) continue;
+    try {
+      const tx = await apiJson(`/tx/${u.txid}`);
+      if (!tx || tx.vout?.length !== 2 || _txOutputEnvelope(tx)) continue;
+      if (String(tx.vout[1].scriptpubkey).toLowerCase() !== spk || Number(tx.vout[1].value) !== Number(u.value)) continue;
+      if (!tx.vin?.length || !tx.vin.every((v) => String(v.prevout?.scriptpubkey || '').toLowerCase() === own && v.witness?.length === 2)) continue;
+      const spent = await apiJson(`/tx/${u.txid}/outspend/0`);
+      if (!spent?.spent || !/^[0-9a-f]{64}$/.test(String(spent.txid))) continue;
+      const reveal = await apiJson(`/tx/${spent.txid}`), env = reveal && _txOutputEnvelope(reveal);
+      if (!env || env.opcode !== T_SWAP_VAR || reveal.vin?.[0]?.txid !== u.txid || Number(reveal.vin[0].vout) !== 0) continue;
+      outputs.push({ txid: u.txid, vout: 1, value: Number(u.value) });
+    } catch { /* one that cannot be read is not taken */ }
+  }
+  const total = outputs.reduce((a, o) => a + o.value, 0);
+  const fee = outputs.length ? feeFor(_strandedVbytes(outputs.length), await getFeeRate()) : 0;
+  return { outputs, total, fee };
+}
+// One transaction: those outputs in, the key's own address out, signed by the key at its Taproot address.
+export async function recoverStrandedSwapSats() {
+  const { outputs, total, fee } = await strandedSwapSats();
+  if (!outputs.length) throw new Error('there are no sats from earlier swaps left at your Taproot address');
+  if (!(total - fee > DUST)) throw new Error(`those ${total} sats are less than it costs to move them`);
+  const spk = p2trScript(wallet.pub.slice(1));
+  const tx = {
+    version: 2, locktime: 0,
+    inputs: outputs.map((o) => ({ txid: o.txid, vout: o.vout, sequence: 0xfffffffd, witness: [] })),
+    outputs: [{ value: total - fee, script: p2wpkhScript(wallet.pub) }],
+  };
+  const prevouts = outputs.map((o) => ({ value: o.value, script: spk }));
+  for (let i = 0; i < tx.inputs.length; i++) {
+    tx.inputs[i].witness = signTaprootKeyPathInputWithKey(tx, i, prevouts, wallet.priv);
+    if (!verifySchnorr(tx.inputs[i].witness[0], tapSighashKeyPath(tx, i, prevouts, 0x00), wallet.pub.slice(1))) throw new Error('the Taproot signature does not verify, so nothing was sent');
+  }
+  const id = txid(tx);
+  await broadcast(bytesToHex(serializeTx(tx)));
+  try { invalidateHoldingsCache(); } catch { }
+  return { txid: id, value: total - fee, fee, from: outputs.length };
+}
+
 // Where a sent swap stands: waiting, filled (with what it got) or refunded back (with why).
 export async function bitcoinSwapOutcome(revealTxid) {
   try {
@@ -39660,7 +39796,7 @@ function _wirePoolSwapForm() {
     const best = previewSwapRoute({ fromAid, toAid, amountIn: deltaIn, pools: _poolListCache || [] });
     if (!best) { _setPoolOut(out, '✗ no pool or multi-hop route for this pair', 'error'); return; }
     let carved;
-    try { carved = await carveExactAmount({ assetIdHex: fromAid, amount: deltaIn, walletKeyOnly: true }); }
+    try { carved = await carveExactAmount({ assetIdHex: fromAid, amount: deltaIn, walletKeyOnly: true, trackedOnly: true }); }
     catch (e) { _setPoolOut(out, `✗ carve failed: ${e.message}${await _bridgedSwapHint(fromAid, tFrom)}`, 'error'); return; }
     if (!carved?.utxo) { _setPoolOut(out, `✗ insufficient balance to carve input${await _bridgedSwapHint(fromAid, tFrom)}`, 'error'); return; }
 
@@ -63075,7 +63211,7 @@ export {
   buildAndBroadcastCXferMulti,
   buildAndBroadcastCBurn,
   carveExactAmount,
-  scanHoldings, invalidateHoldingsCache,
+  scanHoldings, invalidateHoldingsCache, markNotesSpent, _assetNoteJustSpent as noteJustSpent,
   governanceApi,      // TAC governance for pages that load tacit.js under a key (dapp/govern/): Bitcoin votes and proposals
   _burndepUxSingleton as bridgeUx, _crossoutUxSingleton as crossoutUx, addBridgedAsset, _crossoutNotesSingleton as crossoutNotes, pickSafeCommitSats,
   discoverStealthFromTxid, scanAssetForStealthReceipts,
@@ -63093,7 +63229,7 @@ export {
   getFeeRate, getFeeTierPref, setFeeTierPref, FEE_TIERS,
   broadcast, broadcastWithRetry, getTx,
   validateOutpoint, requireValidatedLot, _explorerTx, _crossCheckedFetcher, _lotProvedSession, verifyDiscoverAsset, enrichDiscoverMints, getCachedDiscoverMint,
-  bridgedAtTaproot, bridgedAtTaprootCount, bridgedNotes, bridgedTacNotes, bridgedHeldNotes, signBtcHoldClaim, swapReceiptNotes, moveBridgedNote, sendBridged, sendBridgedTac, _pickBridgedTacInputs, _testSetBridgedOpenOverride, _bridgedSwapHint, _bridgedNonLegacy as boundAssetTicker,
+  bridgedAtTaproot, bridgedAtTaprootCount, bridgedNotes, bridgedTacNotes, bridgedHeldNotes, signBtcHoldClaim, signBtcPoolClaim, keyAccountAddress, swapReceiptNotes, moveBridgedNote, sendBridged, sendBridgedTac, _pickBridgedTacInputs, _testSetBridgedOpenOverride, _bridgedSwapHint, _bridgedNonLegacy as boundAssetTicker,
   getParentEnvelopeData, clearBtcPoolExitCache, _txOutputEnvelope as txOutputEnvelope,
   setStrictValidation, clearValidatorCaches, ValidationUnavailableError, rememberValidated,
   _txMarkNotFound as txMarkNotFound, _txIsRecentlyNotFound as txIsRecentlyNotFound,
@@ -63207,7 +63343,7 @@ export {
   watchtowerBidFinished, returnWatchtowerBidFunds, scheduleBidWalletReturn,
   deriveWatchtowerBidKey, encryptWatchtowerBidKey, watchtowerRegisterMsg, watchtowerCancelMsg,
   _govPostWeightProof as _testGovPostWeightProof,
-  _testInjectHoldingsCache, setHoldingsAwaitMixer, _testSetScanHoldingsOverride, _testForgetAmmPools, _testClearRecentSpends, _testSetTrackedNotes, openTransferOutput, firstInputSenderKey, firstInputNeedsPrevScript,
+  _testInjectHoldingsCache, setHoldingsAwaitMixer, _testSetScanHoldingsOverride, _pickUnmixed, _testForgetAmmPools, _testClearRecentSpends, _testSetTrackedNotes, openTransferOutput, firstInputSenderKey, firstInputNeedsPrevScript,
   recordActivity, renderActivity, renderHoldings, activityKey, _resolveActivityBuyers,
   _preauthSaleAuthMsg as preauthSaleAuthMsg,
   _preauthSaleCancelMsg as preauthSaleCancelMsg,

@@ -1,6 +1,6 @@
 // The Tacit Praxis ceremony page: the wall of contributors (each receipt's signature checked in the browser against the coordinator's key,
 // each face the zOrgz invader its address picks, as on the prover pool page), the stats, the rewards, and the command to take part.
-import { cleanName, hasName, addressOf, rewardProgress, COORDINATOR, COORDINATOR_KEY, SUCCINCT_CONTRIBUTORS, verifyReceipt, brokenLink, when, shareUrl, runCommand, waitText, platformGuess, rewardView, tac, POINTS_VIEW, faceKey, nameOf, label, isProver, isHouse, isAddress, ago, findReceipt, pageShareUrl, SUCCINCT_LINKS } from '/praxis/receipt.js?cb=469f69bd';
+import { cleanName, hasName, addressOf, rewardProgress, COORDINATOR, COORDINATOR_KEY, SUCCINCT_CONTRIBUTORS, verifyReceipt, brokenLink, when, shareUrl, runCommand, waitText, platformGuess, rewardView, tac, POINTS_VIEW, faceKey, nameOf, label, isProver, isHouse, isAddress, ago, findReceipt, pageShareUrl, SUCCINCT_LINKS } from '/praxis/receipt.js?cb=f98646c9';
 import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { watchPfps } from '/pfp.js?cb=2d28dd31';
 import { chime } from '/reward-pop.js?cb=88973dac';
@@ -156,7 +156,20 @@ function drawStrip() {
   strip.scrollLeft = strip.scrollWidth;      // the newest end
 }
 
+// ── closed: one way only (a stale saved copy that still says open must not reopen the page)
+let isClosed = false;
+function shut() {
+  if (isClosed) return;
+  isClosed = true;
+  document.documentElement.setAttribute('data-closed', '');
+}
+
 function drawChain(t) {
+  if (t.closed === true) {
+    shut();
+    $('done-file').textContent = `phase2-${t.head_index}`;
+    $('done-sha').textContent = t.receipts.at(-1)?.file_sha256 || '';
+  }
   const ours = t.receipts.length;
   setNum($('n-total'), SUCCINCT_CONTRIBUTORS + ours);
   setNum($('n-ours'), ours);
@@ -198,7 +211,7 @@ function celebrate(r) {
   celebrated.add(r.index);
   try { localStorage.setItem(CELE, JSON.stringify([...celebrated])); } catch { /* private window: it can show again */ }
   $('cele-h').textContent = `You are #${r.index}`;
-  $('cele-share').href = shareUrl(r.contribution_hash, r.index);
+  $('cele-share').href = shareUrl(r.contribution_hash, r.index, isClosed);
   $('cele-amt').hidden = eachWei === null;
   if (eachWei !== null) $('cele-n').textContent = tac(eachWei);
   dlg.showModal();
@@ -226,7 +239,7 @@ function drawYou() {
   box.append(el('span', null, `You are #${mine.index}${hasName(mine) && !isAddress(mine.name) ? `, ${mine.name}` : ''}. Thank you.`));
   const a = el('a', 'btn');
   a.textContent = 'Share on X';
-  a.href = shareUrl(mine.contribution_hash, mine.index);
+  a.href = shareUrl(mine.contribution_hash, mine.index, isClosed);
   a.target = '_blank';
   a.rel = 'noopener noreferrer';
   box.append(a);
@@ -373,6 +386,7 @@ async function drawQueue() {
     if (/^https?:\/\/[A-Za-z0-9.\-]+(:\d{1,5})?$/.test(v.coordinator || '') || /^https?:\/\/\[[0-9A-Fa-f:]+\](:\d{1,5})?$/.test(v.coordinator || '')) { coordinator = v.coordinator; drawCommand(); }
     const dayAgo = Date.now() - 86400000;
     const perDay = receipts.filter((r) => Date.parse(r.at) > dayAgo).length;
+    if (v.open === false) shut();
     $('queue').textContent = v.open === false ? 'Closed.' : waitText(v.queue, perDay);
     if (Number.isInteger(v.queue)) setNum($('n-queue'), v.queue);
     $('community').hidden = !(v.browser === true && v.community === true && v.open !== false);

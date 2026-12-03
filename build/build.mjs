@@ -634,8 +634,6 @@ const PINNED_PAGES = [
   { name: 'tacit-v1/index.html', file: TACIT_V1_HTML, script: INLINE_CLASSIC, ...HASH_ONLY },
   // the token pools' admin page: one classic inline script, which sends what the owner presses from their wallet
   { name: 'admin/token-pools/index.html', file: join(DAPP_DIR, 'admin', 'token-pools', 'index.html'), script: INLINE_CLASSIC, ...HASH_ONLY },
-  // the proof market's deploy page: one classic inline script, which sends the CreateX deployment the owner presses from their wallet
-  { name: 'admin/proof-market/index.html', file: join(DAPP_DIR, 'admin', 'proof-market', 'index.html'), script: INLINE_CLASSIC, ...HASH_ONLY },
   // the gas relay's deploy page: the same shape, for an ownerless contract with no arguments
   { name: 'admin/gas-relay/index.html', file: join(DAPP_DIR, 'admin', 'gas-relay', 'index.html'), script: INLINE_CLASSIC, ...HASH_ONLY },
   // the small redirect pages and the chain admin page: each pins its one classic inline script the same way

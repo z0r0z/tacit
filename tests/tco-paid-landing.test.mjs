@@ -19,6 +19,6 @@ const paint = src.slice(src.indexOf('function tcoPaidPaint'), src.indexOf('const
 ok(/in Tacit block <b class="num">\$\{p\.height\}<\/b>/.test(paint), 'the block is named as the Tacit chain’s');
 ok(/\$\{p\.tx \? html` \$\{txLink\(p\.tx\)\}` : ''\}/.test(paint), 'the transaction is shown as a link when it is known');
 ok(/html`<span>Settled on Ethereum[\s\S]*?<\/span>`/.test(paint), 'the whole settled line is one element: the step row is a flex row, and loose pieces in it drew as three columns on a phone');
-ok(/[ ,]txLink[ ,][^\n]*\} = ctx;/.test(src.split('\n')[3]) && /, txLink[ ,][^\n]*get CH\(\)/.test(main), 'txLink is handed to the TAC page by the page’s context');
+ok(/[ ,]txLink[ ,][^\n]*\} = ctx;/.test(src.split('\n').find((l) => / = ctx;$/.test(l)) || '') && /, txLink[ ,][^\n]*get CH\(\)/.test(main), 'txLink is handed to the TAC page by the page’s context');
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

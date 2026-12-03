@@ -8,7 +8,7 @@ import { makeHeaderRelayAdvance } from '/header-relay-advance.js?cb=36b781bc';
 import { addrView } from '/address-view.js?cb=58dd4914';
 import { POOL, SEL_ANCESTRY, ATTEST_GAS, SETTLE_GAS, readProof, attestRefusal, encodeAttest, needsAncestry, ancestryCalls, ethText, ethFeeWei, feeWeiOf, readPrices, boardSummary, sendable, pickSettle, readBoard, reportLanded, settleCalldata } from '/community-ops.js';
 import { bodyType } from '/rpc-body.js';
-import { secp, keccak_256, sha256 } from '/vendor/tacit-deps.min.js';
+import { secp, keccak_256, sha256, hmac, concatBytes } from '/vendor/tacit-deps.min.js';
 import { makeEvmAccount } from '/evm-account.js?cb=282a0d33';
 import { makeEvmTx } from '/evm-tx.js?cb=3c688d83';
 import { makeNostrBoard, mergeBoards } from '/nostr-board.js?cb=da974721';
@@ -513,6 +513,8 @@ async function doSendOne() {
 // popup, so it holds only gas money. Its key never leaves this browser; Take out sends what it holds to the connected wallet.
 const RELAY_KEY = 'tacit-relay-account-v1', AUTO_ON = 'tacit-relay-auto-v1', AUTO_DAY = 'tacit-relay-day-v1';
 const PROTECT = 'https://rpc.flashbots.net/fast?hint=hash';
+// The curve library signs only once it is handed HMAC-SHA256: without it the relay account can neither send a settle nor Take out.
+if (!secp.etc.hmacSha256Sync) secp.etc.hmacSha256Sync = (k, ...m) => hmac(sha256, k, concatBytes(...m));
 const evmAcct = makeEvmAccount({ secp, keccak256: keccak_256, sha256 }), evmTx = makeEvmTx({ secp, keccak256: keccak_256 });
 const ls = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch {} } };
 const A = { acct: null, relay: null, on: false, running: false, said: '', bal: null, adding: false, taking: false };

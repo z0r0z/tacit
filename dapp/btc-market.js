@@ -372,7 +372,7 @@ function createMarket(host, ctx) {
     const slow = side === 'bid' && lv.flag === 'manual';
     const pieces = lv.count > 1 ? `${lv.count} ${side === 'ask' ? 'pieces' : 'bids'} · ` : '';
     return `<button type="button" class="bm-row ${side}${slow ? ' slow' : ''}" data-act="row" data-side="${side}" data-key="${esc(lv.key)}" style="--w:${depthPct}%" title="${esc(pieces + why + ' Click to ' + (side === 'ask' ? 'buy' : 'sell') + ' up to this price.')}">
-      <span class="p">${fmtUnit(lv.unit)}</span><span class="a">${tag}${fmtAmount(lv.amount, dec, 4)}</span><span class="t">${fmtSats(lv.sats)}</span></button>`;
+      <span class="p">${fmtUnit(lv.unit)}${lv.count > 1 ? `<i class="bm-n">×${lv.count}</i>` : ''}</span><span class="a${tag ? ' tagged' : ''}">${tag ? `<span class="mk">${tag}</span>` : ''}${fmtAmount(lv.amount, dec, 4)}</span><span class="t">${fmtSats(lv.sats)}</span></button>`;
   }
 
   function foldRowHtml(f) {
@@ -394,17 +394,17 @@ function createMarket(host, ctx) {
     const bidShown = S.showAllBids ? bidLv : bidLv.slice(0, LADDER_ROWS);
     const cum = (ls) => { let t = 0; return ls.map((l) => (t += l.sats)); };
     const askCum = cum(askShown), bidCum = cum(bidShown);
-    const maxCum = Math.max(askCum[askCum.length - 1] || 0, bidCum[bidCum.length - 1] || 0, 1);
-    const pct = (v) => Math.max(1, Math.round((v / maxCum) * 100));
+    // each side shaded on its own scale, so a thin side still reads
+    const pct = (v, cum) => Math.max(1, Math.round((v / (cum[cum.length - 1] || 1)) * 100));
     const foldRow = fold.far && (S.showAllAsks || askLv.length <= LADDER_ROWS) ? foldRowHtml(fold.far) : '';   // (only when every nearer level is drawn: it stands past the last of them)
     const sig = [askShown, bidShown].map((ls) => ls.map((l) => l.key + ':' + l.amount + ':' + l.count).join(',')).join('|') + S.showAllAsks + S.showAllBids + S.showFarAsks + (foldRow ? fold.far.count + ':' + fold.far.amount : '');
     if (sig !== S.levelsSig) {
       S.levelsSig = sig;
       el.asks.innerHTML = askShown.length
-        ? foldRow + askShown.map((l, i) => rowHtml(l, 'ask', pct(askCum[i]))).reverse().join('')
+        ? foldRow + askShown.map((l, i) => rowHtml(l, 'ask', pct(askCum[i], askCum))).reverse().join('')
         : `<div class="bm-empty">No one is selling right now.${S.side === 'buy' ? ' Place a limit bid and sellers can fill it.' : ''}</div>`;
       el.bids.innerHTML = bidShown.length
-        ? bidShown.map((l, i) => rowHtml(l, 'bid', pct(bidCum[i]))).join('')
+        ? bidShown.map((l, i) => rowHtml(l, 'bid', pct(bidCum[i], bidCum))).join('')
         : `<div class="bm-empty">No one is bidding right now.${S.side === 'sell' ? ' List at your price and buyers can take it.' : ''}</div>`;
       S.ladder = { ask: new Map(askLv.map((l) => [l.key, l])), bid: new Map(bidLv.map((l) => [l.key, l])) };
     }

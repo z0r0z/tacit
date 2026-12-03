@@ -302,16 +302,22 @@ async function fresh({ path = '/btc/', ads = [ad()], viewport = { width: 1200, h
   await page.route(/\/teth\/read\.js/, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: READ_STUB }));
   await page.route(/\/trade\/wallet\.js/, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: WALLET_STUB }));
   await page.route(/\/trade\/poolux\.js/, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: UX_STUB }));
+  let walletAsked = false; page.on('request', (r) => { if (/\/trade\/btc\.js/.test(r.url())) walletAsked = true; });
   await page.goto(`${BASE}${path}`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => document.querySelector('#a-go') && document.querySelector('#a-go').textContent !== 'Loading…', null, { timeout: 30000 });
-  return { page, errs, csp };
+  // the wallet's modules are read once there is a key or the lane is touched: touched here, so the steps below find the stand-in wallet
+  const untouched = !walletAsked;
+  await page.dispatchEvent('#atomic', 'pointerdown');
+  await page.waitForFunction(() => window.__btc, null, { timeout: 15000 });
+  return { page, errs, csp, untouched };
 }
 const listed = (page) => page.waitForFunction(() => document.querySelectorAll('#pv-list li').length > 0 && /1 BTC =/.test(document.querySelector('#live').textContent), null, { timeout: 20000 });
 const atom = (page, expr) => page.evaluate((e) => new Function('A', `return (${e})`)(window.__atom), expr);
 
 console.log('the page: the marks, the line, the lane');
 {
-  const { page, errs, csp } = await fresh();
+  const { page, errs, csp, untouched } = await fresh();
+  ok(untouched, 'a visitor who only looks does not fetch the wallet\'s modules');
   ok((await page.title()) === 'tacit btc', `the title is "tacit btc" (${await page.title()})`);
   const marks = await page.$$eval('.hero .mk use', (us) => us.map((u) => u.getAttribute('href')));
   const size = await page.$eval('.hero .mk .tk', (e) => e.getBoundingClientRect().width);
@@ -333,7 +339,7 @@ console.log('the page: the marks, the line, the lane');
   const fundLine = await text(page, '#pv-fund');
   ok(/back into its capacity until it holds 10 ETH and as much in BTC\. Past that, they go to TAC buybacks\./.test(fundLine) && /3\.6 of 20 ETH/.test(fundLine) && /0\.01234567 ETH of fees reinvested since Nov 2\d/.test(fundLine) && !/TAC bought/.test(fundLine), `the house provider's fees: the rule, capacity against its target, what was reinvested; no buyback figure before buybacks start (${fundLine})`);
   ok(/Tacit’s provider has finished 4 swaps \(3 BTC to ETH, 1 ETH to BTC\) since Nov 2\d\./.test(fundLine) && !/refunded/.test(fundLine), `the track record: swaps finished by direction, without a refund counter (${fundLine.slice(0, 140)})`);
-  await page.waitForFunction(() => !document.querySelector('#rec').hidden, null, { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector('#rec .rt') && !document.querySelector('#rec').hidden, null, { timeout: 10000 });
   const recTxt = await text(page, '#rec');
   ok(/4\s*swaps finished\s*3\s*BTC → ETH\s*1\s*ETH → BTC\s*0\.015\s*BTC traversed\s*0\.065\s*ETH traversed\s*~22\s*min, typical swap/.test(recTxt) && !/refunded/.test(recTxt), `the track record at the top: swaps, both assets traversed, and no refund counter (${recTxt})`);
   ok(await page.$eval('#rec', (e) => getComputedStyle(e).display === 'grid' && getComputedStyle(e).gridTemplateColumns.split(' ').length === 3), 'the track record uses a balanced three-column grid');

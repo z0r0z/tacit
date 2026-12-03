@@ -5,7 +5,7 @@
 //   node tests/fastbridge-exit-note.test.mjs        (Node 22)
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { loadTacit } from '../worker-relay/src/lib/btc-pool-transparent.js';
 import { makeBtcWallet } from '../dapp/bitcoin-taproot-wallet.js';
 import { makeEsploraBtcChain } from '../dapp/fastbridge-btc.js';
@@ -64,7 +64,12 @@ test('an exit the pool service does not know is no note, and neither is one it c
 
 test('the reference provider never looks at a note\'s history with the bridge\'s trace, which is what its `anyTac` claim rests on', () => {
   for (const f of ['../dapp/fastbridge-el.js', '../dapp/fastbridge-bl.js', '../dapp/fastbridge-provider.js', '../dapp/fastbridge-btc.js', '../dapp/fastbridge-evm.js']) {
-    assert.doesNotMatch(readFileSync(here(f), 'utf8'), /burndep|reflection\/burndep|lineage/i, `${f} screens notes: its ad must not say anyTac`);
+    assert.doesNotMatch(readFileSync(here(f), 'utf8'), /burndep/i, `${f} traces notes: its ad must not say anyTac`);
+  }
+  // the provider machine screens only with a `policy.screen` it is handed (a browser provider that asks for one, fast/wire.js): the daemon hands it none
+  const lib = readdirSync(here('../fastbridge-lp/lib/')).map((n) => `../fastbridge-lp/lib/${n}`);
+  for (const f of ['../fastbridge-lp/server.mjs', ...lib]) {
+    assert.doesNotMatch(readFileSync(here(f), 'utf8'), /screen|burndep|lineage/i, `${f} screens notes: its ad must not say anyTac`);
   }
 });
 

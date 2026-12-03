@@ -1,25 +1,25 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-closed>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' https://tacit-praxis-ceremony.onrender.com https://tacit-points.onrender.com https://api.tacit.finance; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>tacit praxis</title>
-<meta name="description" content="Smart contracts on Bitcoin, no fork, no waiting. Add your randomness to the key they run on and earn up to 5 TAC.">
+<meta name="description" content="Smart contracts on Bitcoin, without changing Bitcoin. The ceremony for their key is closed: 265 contributions on top of Succinct's 18.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="tacit">
 <link rel="canonical" href="https://tacit.finance/praxis/">
 <meta property="og:url" content="https://tacit.finance/praxis/">
 <meta property="og:title" content="tacit praxis">
-<meta property="og:description" content="Smart contracts on Bitcoin, no fork, no waiting. Add your randomness to the key they run on and earn up to 5 TAC.">
+<meta property="og:description" content="Smart contracts on Bitcoin, without changing Bitcoin. The ceremony for their key is closed: 265 contributions on top of Succinct's 18.">
 <meta property="og:image" content="https://tacit.finance/praxis/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Tacit Praxis in orange pixels: smart contracts on Bitcoin, no fork, no waiting. A Bitcoin lock, a chain of contributors, add yours, 5 TAC each.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="tacit praxis">
-<meta name="twitter:description" content="Smart contracts on Bitcoin, no fork, no waiting. Add your randomness to the key they run on and earn up to 5 TAC.">
+<meta name="twitter:description" content="Smart contracts on Bitcoin, without changing Bitcoin. The ceremony for their key is closed: 265 contributions on top of Succinct's 18.">
 <meta name="twitter:image" content="https://tacit.finance/praxis/og.png">
 <meta name="twitter:image:alt" content="Tacit Praxis in orange pixels: smart contracts on Bitcoin, no fork, no waiting. A Bitcoin lock, a chain of contributors, add yours, 5 TAC each.">
 <meta name="theme-color" content="#E8E0CC" media="(prefers-color-scheme: light)">
@@ -27,8 +27,8 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /praxis/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/praxis/app.js?cb=515a4436">
-<link rel="modulepreload" href="/praxis/receipt.js?cb=469f69bd">
+<link rel="modulepreload" href="/praxis/app.js?cb=dd4120f7">
+<link rel="modulepreload" href="/praxis/receipt.js?cb=f98646c9">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/pfp.js?cb=2d28dd31">
@@ -73,6 +73,10 @@ a:hover { text-decoration-thickness: 2px; }
 button, input { font: inherit; color: inherit; letter-spacing: inherit; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 [hidden] { display: none !important; }
+/* closed: the page turns itself over when the transcript or the window says the ceremony is closed (app.js sets data-closed on the root) */
+:root[data-closed] [data-open], :root[data-closed] .tile.slot { display: none !important; }
+:root:not([data-closed]) [data-shut] { display: none !important; }
+.done code { overflow-wrap: anywhere; }
 code { font: inherit; }
 .num { font-variant-numeric: tabular-nums; }
 .mute { color: var(--mute); }
@@ -642,24 +646,31 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   <main>
     <section class="hero" aria-labelledby="h">
       <h1 id="h">Tacit <em>Praxis</em> ceremony</h1>
-      <p class="lede">Smart contracts on Bitcoin, without changing Bitcoin. Help make the key they run on.</p>
+      <p class="lede">Smart contracts on Bitcoin, without changing Bitcoin. <span data-open>Help make the key they run on.</span><span data-shut>The chain for their key is complete.</span></p>
       <div class="why">
         <p>Praxis lets you lock a secret, like the key to a Bitcoin wallet, so that only someone who proves a condition can open it. The condition can be any program. Nobody holds the key and nobody has to be trusted. That is how you get things like covenants and bridges with no custodian on Bitcoin. It comes from a new paper (ePrint 2026/2971).</p>
-        <p>To work, it needs a setup key made by a chain of people. If even one of them throws away their secret, the key can't be faked. Add yours.</p>
+        <p>To work, it needs a setup key made by a chain of people. If even one of them throws away their secret, the key can't be faked.<span data-open> Add yours.</span></p>
       </div>
       <p class="fine">A Groth16 setup for the SP1 v6.1.0 verifier circuit, continuing Succinct's 18 contributions. We are building Praxis on this key.</p>
       <noscript><p class="note">The wall of contributors needs JavaScript; the commands below work without it.</p></noscript>
       <div class="cta">
-        <a class="btn big" href="#join" id="cta-go">Contribute</a>
-        <a class="btn big ghost" id="share-page" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg>Share</a>
-        <span class="reward-chip" id="cta-reward" hidden><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><span><b id="cta-each">…</b> TAC each</span></span>
+        <a class="btn big" href="#join" id="cta-go" data-open>Contribute</a>
+        <a class="btn big ghost" id="share-page" data-open target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg>Share</a>
+        <span class="reward-chip" id="cta-reward" data-open hidden><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><span><b id="cta-each">…</b> TAC each</span></span>
       </div>
       <ul class="stats" aria-label="The ceremony so far">
         <li><b id="n-total" class="num">…</b><span>contributions in the chain</span></li>
         <li><b id="n-ours" class="num">…</b><span>joined here</span></li>
         <li><b id="n-prover" class="num">…</b><span>by provers</span></li>
-        <li><b id="n-queue" class="num">…</b><span>waiting</span></li>
+        <li data-open><b id="n-queue" class="num">…</b><span>waiting</span></li>
       </ul>
+    </section>
+
+    <section class="sec done" id="done" data-shut aria-labelledby="h-done">
+      <h2 id="h-done">The ceremony is closed</h2>
+      <p>No new contributions are taken. Thank you to everyone who added theirs, and to those who were still in line.</p>
+      <p>Final file <b id="done-file">phase2-282</b>, sha256 <code id="done-sha">fae64faf8c14aeda28900a58bf138c4cb8da7e190c4b9aec93e666689a8a0000</code></p>
+      <p class="note">Sealed with Bitcoin block 978520. The keys are published: the <a href="https://ipfs.filebase.io/ipfs/Qmc4NTHitHaenq2k8nC2nEVJR6c7H5kmqrQ6PrmSGLub2E" target="_blank" rel="noopener noreferrer">proving key on IPFS</a>, and the <a href="https://github.com/src-company/tacit/blob/main/ceremony-phase2/CLOSE.md" target="_blank" rel="noopener noreferrer">verifying key, verifier and full record</a>.</p>
     </section>
 
     <section class="sec" id="chainview" aria-labelledby="h-chain">
@@ -676,8 +687,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       </div>
       <div class="rw-bar" id="rw-bar" role="img" aria-label="How much of the pot is paid out"><i id="rw-fill"></i><i id="rw-pend" class="pend"></i></div>
       <p class="rw-earned" id="rw-earned" hidden></p>
-      <div class="rw-line"><span id="rw-left">…</span><span id="rw-pot" class="mute">…</span></div>
-      <p class="note">Add your 0x address when you contribute. One reward for each address, paid once the UTC day it landed in is over.</p>
+      <div class="rw-line"><span id="rw-left" data-open>…</span><span id="rw-pot" class="mute">…</span></div>
+      <p class="note" data-open>Add your 0x address when you contribute. One reward for each address, paid once the UTC day it landed in is over.</p>
+      <p class="note" data-shut>One reward for each address, paid once the UTC day it landed in is over.</p>
     </section>
 
     <section class="sec" id="wall" aria-labelledby="h-wall">
@@ -689,7 +701,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <div class="succ"><span class="dots" id="strip" role="img" aria-label="18 contributions by Succinct's setup"></span><span id="head-line">Succinct's 18 came first.</span></div>
     </section>
 
-    <section class="join" id="join" aria-labelledby="h-join">
+    <section class="join" id="join" data-open aria-labelledby="h-join">
       <h2 id="h-join">Contribute</h2>
       <p class="queue-line"><b id="queue" class="queue">…</b></p>
       <div class="who">
@@ -769,10 +781,11 @@ chmod +x tacit-ceremony-darwin-arm64
       <div>
         <p>From phase2-17 onward every contribution can be checked from the files alone. Each file is also pinned on IPFS: <a href="https://tacit-praxis-ceremony.onrender.com/api/mirror" target="_blank" rel="noopener noreferrer">the list with their CIDs</a>. This page checks each receipt's signature in your browser, and <a id="live-link" href="https://tacit-praxis-ceremony.onrender.com/api/transcript" target="_blank" rel="noopener noreferrer">the transcript</a> is the coordinator's own record.</p>
         <span class="lbl">The files</span>
-        <div class="cmd"><pre>for n in $(seq 17 <span data-head>18</span>); do
-  curl -fO http://143.55.45.86:53874/f/phase2-$n
-done
+        <div class="cmd"><pre>curl -s https://tacit-praxis-ceremony.onrender.com/api/mirror |
+  jq -r '.files | to_entries[] | "\(.value.cid) phase2-\(.key)"' |
+  while read cid file; do curl -fL -o "$file" "https://ipfs.filebase.io/ipfs/$cid"; done
 shasum -a 256 phase2-*</pre></div>
+        <p class="note">phase2-17 to phase2-<span data-head>18</span> from IPFS, about 1 GB each (needs <code>jq</code>).</p>
         <span class="lbl">One contribution</span>
         <div class="cmd"><pre>./tacit-ceremony verify phase2-17 phase2-18</pre></div>
         <span class="lbl">The whole chain, from Succinct's phase2-17 to the head</span>
@@ -793,7 +806,7 @@ shasum -a 256 phase2-*</pre></div>
       <summary>What it rests on</summary>
       <div>
         <p>The key is sound if at least one Phase 2 contributor (Succinct's 18 or ours) was honest, at least one of the first 54 Perpetual Powers of Tau contributors was honest, and the starting files were derived correctly from Phase 1 and the circuit.</p>
-        <p class="plain">Where it stands: the ceremony is open, and Praxis is being built on this key.</p>
+        <p class="plain">Where it stands: <span data-open>the ceremony is open</span><span data-shut>the ceremony is closed</span>, and Praxis is being built on this key.</p>
         <p class="note">The ceremony makes a new key (a new delta) for the circuit. It does not change Succinct's deployed SP1 verifier, which keeps its own key. Names and handles are self-declared: each is as its contributor typed it, and the coordinator does not check them. A contributor's own attestation is what ties a contribution to them.</p>
       </div>
     </details>
@@ -837,6 +850,6 @@ shasum -a 256 phase2-*</pre></div>
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/praxis/app.js?cb=515a4436"></script>
+<script type="module" src="/praxis/app.js?cb=dd4120f7"></script>
 </body>
 </html>
