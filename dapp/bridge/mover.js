@@ -10,9 +10,9 @@ import { parseUnits } from '/trade/util.js?cb=9c8b4133';
 import { forgetUx } from '/trade/poolux.js?cb=59d125e5';
 import { relayWords } from '/relay-outcome.js?cb=ad7c898d';
 import { secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { btcWay, btcSeen } from '/trade/btc-way.js?cb=4f06a69d';
+import { btcWay, btcSeen } from '/trade/btc-way.js?cb=cd13804c';
 
-const TACIT_URL = '/tacit.js?cb=56664f6d';
+const TACIT_URL = '/tacit.js?cb=bcca0668';
 const SELF_PROVE = 'tacit-lite-prove-self-v1:';
 const EVERY = 75e3;                                                                  // as often as the front page's pass
 const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };

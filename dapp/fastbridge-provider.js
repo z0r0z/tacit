@@ -8,6 +8,7 @@ import { makeEthereumLocker, confValue } from './fastbridge-el.js';
 import { isSats } from './adaptor-xswap.js';
 import { deriveLock } from './adaptor-btc-lock.js';
 import { secp, sha256, hmac, bytesToHex, hexToBytes } from './vendor/tacit-deps.min.js';
+import { lineageCapAllows, lineageClassOf, lineageInfo, lineageTerms, normalizeLineageInputs, sameLineageInputs } from './fastbridge-lineage-pricing.js';
 
 const randomHex = (n) => [...crypto.getRandomValues(new Uint8Array(n))].map((b) => b.toString(16).padStart(2, '0')).join('');
 const te = new TextEncoder();
@@ -15,7 +16,7 @@ const te = new TextEncoder();
 // A quote whose id carries its own terms: a version, when it was made and until when it stands, the fee of the take, the two amounts and a nonce, then a MAC over
 // those and this side's fixed terms under a key of its seed. Such a quote is stored only once it holds something (a hold, a lock seen for it), and is read back
 // from its id until then; a quote id of 32 hex digits is one stored when it was given (as every quote was before), and is read from the store.
-export const SEALED_QUOTE = /^0[12][0-9a-f]{120}$/;      // version 02 is a quote priced for a history the bridge's proof cannot follow (lineage)
+export const SEALED_QUOTE = /^0[1-5][0-9a-f]{120}$/;      // 02 is priced for proof-unfollowable history; 03/04/05 are clean, long and pool-exit class prices
 const LEGACY_QUOTE = /^[0-9a-f]{32}$/;
 export const isQuoteId = (v) => LEGACY_QUOTE.test(String(v)) || SEALED_QUOTE.test(String(v));
 const WIDTHS = [8, 8, 8, 16, 32];                                     // created, validUntil, takeSats, btcValue, evmAmount (hex digits)
@@ -35,21 +36,34 @@ export function makeQuoter({ store, now, params, macKey = null }) {
     return { num: BigInt(r?.num ?? 1), den: BigInt(r?.den ?? 1) };
   };
 
+  // Two optional lineage vocabularies meet here. `lineage: true` is the older single surcharge (`lineageBps`) for
+  // proof-unfollowable history. A class string (`clean`, `long`, `pool-exit`) is the schedule in `lineageFees`; a bool
+  // true asked of such a provider is priced as pool-exit so an older caller never underpays for the worst class.
   function price(amount, { lineage = false } = {}) {
-    const a = BigInt(amount);
-    if (lineage && !lineageBps) throw Object.assign(new Error('this provider does not take TAC with a history the bridge does not follow'), { status: 400 });
+    const a = BigInt(amount), legacy = lineage === true;
     if (a < min || a > max) throw Object.assign(new Error(`the amount must be between ${min} and ${max}`), { status: 400 });
     const { num, den } = rateNow();
-    const fee = (a * bps) / 10000n + flatNow() + (lineage ? (a * lineageBps) / 10000n : 0n);
+    const base = { feeBps: bps, flatFee: flatNow() };
+    let fee, outClass = null;
+    if (p.lineageFees) {
+      const cls = legacy ? 'pool-exit' : lineageClassOf(lineage === false || lineage == null || lineage === '' ? null : lineage, p.lineageFees);
+      const terms = lineageTerms(base, p.lineageFees, cls);
+      fee = (a * terms.feeBps) / 10000n + terms.flatFee;
+      outClass = legacy ? true : terms.class;
+    } else {
+      if (legacy && !lineageBps) throw Object.assign(new Error('this provider does not take TAC with a history the bridge does not follow'), { status: 400 });
+      fee = (a * bps) / 10000n + base.flatFee + (legacy ? (a * lineageBps) / 10000n : 0n);
+      outClass = legacy ? true : null;
+    }
     const out = ((a - fee) * num) / den;
     if (a <= fee || out <= 0n) throw Object.assign(new Error('the amount does not cover the fee'), { status: 400 });
-    return { btcValue: a, evmAmount: out, fee };
+    return { btcValue: a, evmAmount: out, fee, lineage: outClass };
   }
 
   const inLock = (takeSats) => p.takeInLock === true && Number(takeSats) > 0;
   const macOf = (body) => bytesToHex(hmac(sha256, macKey, te.encode(['tacit-fastbridge-quote-v1', body, p.claimPub, p.btcAsset, p.evmAsset, p.csvBlocks, p.evmWindowSecs].join('|')))).slice(0, 32);
   const sealedId = (q) => {
-    const ver = q.lineage ? '02' : '01';
+    const ver = q.lineage === true ? '02' : ({ clean: '03', long: '04', 'pool-exit': '05' }[q.lineage] || '01');
     const parts = [q.created, q.validUntil, q.takeSats, q.btcValue, q.evmAmount].map((v, i) => BigInt(v).toString(16).padStart(WIDTHS[i], '0'));
     if (parts.some((h, i) => h.length !== WIDTHS[i])) return null;
     const body = ver + parts.join('') + randomHex(8);
@@ -71,24 +85,28 @@ export function makeQuoter({ store, now, params, macKey = null }) {
     if (inLock(q.takeSats)) q.takeInLock = true;
     q.legVouts = 1;      // (as the quote given says)
     if (id.startsWith('02')) q.lineage = true;
+    const cls = ({ '03': 'clean', '04': 'long', '05': 'pool-exit' })[id.slice(0, 2)];
+    if (cls) q.lineage = cls;
     return q;
   }
 
-  async function quote(amount, { lineage = false } = {}) {
-    const { btcValue, evmAmount } = price(amount, { lineage });
+  async function quote(amount, { lineage = null, inputs = null } = {}) {
+    const priced = price(amount, { lineage }), exact = normalizeLineageInputs(inputs);
+    const { btcValue, evmAmount } = priced;
     const q = {
       id: randomHex(16), btcAsset: p.btcAsset, btcValue: String(btcValue), evmAsset: p.evmAsset, evmAmount: String(evmAmount),
       claimPub: p.claimPub, csvBlocks: p.csvBlocks, evmWindowSecs: p.evmWindowSecs, minConfs: p.minConfsFor(btcValue),
       takeSats: p.takeSats ? await p.takeSats() : 0, created: now(), validUntil: now() + (p.validSecs ?? 600),
+      ...(priced.lineage ? { lineage: priced.lineage } : {}),
+      ...(exact ? { inputs: exact } : {}),
     };
     // a provider that takes the fee of its take from a second output of the lock's own script says so; a page that does not know the word locks as it always did
     if (inLock(q.takeSats)) q.takeInLock = true;
-    if (lineage) q.lineage = true;      // the price is for a history the bridge's proof cannot follow: the lock is let through the screen (fastbridge-el.js)
     // this side answers a lock at any output of a transaction that holds several (the swap id names the output: adaptor-xswap.js legSwapId), and weighs its confirmations by
     // the total the transaction locks (fastbridge-el.js confValue): a page splits a swap across providers only among those that say so
     q.legVouts = 1;
-    // (sealed, it costs this side nothing to give: nothing is stored until it is used)
-    const sealed = macKey ? sealedId(q) : null;
+    // Exact-input quotes are stored because the sealed id format cannot carry the inputs; the class itself is carried by versions 03-05.
+    const sealed = !exact && macKey ? sealedId(q) : null;
     if (sealed) { q.id = sealed; return q; }
     await store.put(q);
     return q;
@@ -107,7 +125,14 @@ export function makeQuoter({ store, now, params, macKey = null }) {
     const q = unseal(id);
     return q ? (await store.get(id)) || q : null;
   };
-  return { price, quote, get, maxAmountFor, flat: flatNow, sealed: (id) => !!unseal(id), lineageBps: Number(lineageBps) };
+  // a quote priced for one class may pay no more than the class the lock really spends: anything less (a cleaner class,
+  // or a client that asked for the conservative default) stands, since the holder already accepted that price.
+  const allows = (q, lineage) => {
+    if (!p.lineageFees) return true;
+    try { return BigInt(q.evmAmount) <= price(q.btcValue, { lineage }).evmAmount; } catch { return false; }
+  };
+  const inputsMatch = (q, inputs) => !q.inputs || sameLineageInputs(q.inputs, inputs || []);
+  return { price, quote, get, maxAmountFor, allows, inputsMatch, flat: flatNow, sealed: (id) => !!unseal(id), lineageBps: Number(lineageBps) };
 }
 
 const TERMINAL = new Set(['done', 'refunded', 'rejected', 'aborted', 'lost']);
@@ -172,13 +197,54 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
       return q;
     },
   };
+  // Caps cover face value of stuck TAC already taken or committed to: active reservations, in-flight swaps, and completed
+  // swaps the operator has not listed as recovered. A refunded/rejected/aborted/lost swap did not leave the note with the provider.
+  const lineageFees = config.quote.lineageFees || null;
+  const recoveredSwaps = new Set((config.recoveredSwaps || config.lineageRecoveredSwaps || []).map((x) => String(x).toLowerCase()));
+  const quoteClass = (q) => {
+    if (!lineageFees) return null;
+    const cls = q && q.lineage === true ? 'pool-exit' : (q && typeof q.lineage === 'string' ? q.lineage : lineageFees.defaultClass);
+    return cls === 'poolExit' ? 'pool-exit' : cls;
+  };
+  async function lineageExposure(excludeQuoteId = null) {
+    const out = { long: 0n, poolExit: 0n };
+    const add = (cls, value) => {
+      const key = cls === 'poolExit' ? 'pool-exit' : cls;
+      if (key === 'long') out.long += BigInt(value);
+      else if (key === 'pool-exit') out.poolExit += BigInt(value);
+    };
+    for (const [id, r] of reservations) if (id !== excludeQuoteId && r.until > now()) {
+      const q = await quoter.get(id);
+      if (q) add(quoteClass(q), q.btcValue);
+    }
+    for (const rec of await swaps.list()) {
+      if (['refunded', 'rejected', 'aborted', 'lost'].includes(rec.phase)) continue;
+      if (rec.phase === 'done' && (recoveredSwaps.has(String(rec.id).toLowerCase()) || rec.stuckRecoveredAt != null)) continue;
+      const q = rec.quoteId ? await quoter.get(rec.quoteId) : null;
+      add(quoteClass(q), q ? q.btcValue : (rec.offer && rec.offer.btc && rec.offer.btc.value) || 0);
+    }
+    return out;
+  }
+  async function lineageFits(cls, value, excludeQuoteId = null) {
+    if (!lineageFees || !lineageFees.caps || cls === 'clean') return true;
+    return lineageCapAllows(lineageFees, await lineageExposure(excludeQuoteId), cls, value);
+  }
+
   // (an early record waits for its confirmations no longer than an extended reservation holds the payout)
-  const el = makeEthereumLocker({ seed, now, store: swaps, quotes, btc, evm, counter, policy: { earlyConfirmWaitSecs: hold.extendSecs, ...config.policy } });
+  const policy = { earlyConfirmWaitSecs: hold.extendSecs, ...config.policy };
+  if (lineageFees) policy.lineageQuote = async ({ quote: q, class: cls, inputs }) => {
+    if (!quoter.inputsMatch(q, inputs)) return 'the lock does not spend the notes its quote names';
+    if (!quoter.allows(q, cls)) return `the note's history is ${cls}, which this quote was not priced for`;
+    if (!(await lineageFits(cls, q.btcValue, q.id))) return `the provider already holds its configured cap of ${cls} TAC`;
+    return null;
+  };
+  const el = makeEthereumLocker({ seed, now, store: swaps, quotes, btc, evm, counter, policy });
   const health = { ok: true, lastTick: 0, lastError: null };
   const reported = new Set(), lastAlert = new Map(), unreadSince = new Map();
 
-  let chain = Promise.resolve();
+  let chain = Promise.resolve(), offerChain = Promise.resolve();
   const exclusive = (fn) => { const run = chain.then(fn, fn); chain = run.catch(() => {}); return run; };
+  const offerExclusive = (fn) => { const run = offerChain.then(fn, fn); offerChain = run.catch(() => {}); return run; };
 
   const inv = { at: -Infinity, held: null, p: null };
   function readInventory(maxAge = refreshSecs) {
@@ -439,7 +505,9 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
           try { await exclusive(async () => { await capacity(BigInt(q.evmAmount)); pending.set(sid, { amount: BigInt(q.evmAmount), until: now() + hold.reserveSecs }); held = true; }); } catch (e) { if (e.status) return { ok: false, retry: !!e.retry, why: e.message }; throw e; }
         }
       }
-      const r = await el.receive({ quoteId: body.quoteId, offer: body.offer, early });
+      // With caps, offers are judged one at a time: the first accepted record must be visible before the next cap check.
+      const receive = () => el.receive({ quoteId: body.quoteId, offer: body.offer, early });
+      const r = await (lineageFees && lineageFees.caps ? offerExclusive(receive) : receive());
       const res = q ? reservations.get(q.id) : null;
       if (r.ok && res && res.swapId === sid && reservations.delete(q.id)) await keep(q.id);
       if (r.ok) stale();
@@ -470,12 +538,20 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
       if (method === 'GET' && path === '/health') return reply({ ok: health.ok, lastTick: health.lastTick, error: health.lastError }, health.ok ? 200 : 503);
       if (method === 'GET' && path === '/info') {
         const q = config.quote, a = await availableAmount();
-        return reply({ v: 1, ...(quoter.lineageBps ? { lineageBps: quoter.lineageBps } : {}), claimPub: config.claimPub, btcAsset: q.btcAsset, evmAsset: q.evmAsset, minAmount: String(q.minAmount), maxAmount: String(q.maxAmount), available: a == null ? null : String(a), feeBps: q.feeBps, flatFee: String(quoter.flat()), csvBlocks: config.csvBlocks, evmWindowSecs: config.policy.evmWindowSecs, minClaimSecs: config.policy.minClaimSecs, reserveSecs: hold.reserveSecs, anyTac: config.anyTac !== false });
+        const li = q.lineageFees ? lineageInfo(q.lineageFees) : null;
+        if (li && li.caps) { try { const e = await lineageExposure(); li.exposure = { long: String(e.long), poolExit: String(e.poolExit), total: String(e.long + e.poolExit) }; } catch { /* terms still answer if exposure cannot be read */ } }
+        return reply({ v: 1, ...(quoter.lineageBps ? { lineageBps: quoter.lineageBps } : {}), claimPub: config.claimPub, btcAsset: q.btcAsset, evmAsset: q.evmAsset, minAmount: String(q.minAmount), maxAmount: String(q.maxAmount), available: a == null ? null : String(a), feeBps: q.feeBps, flatFee: String(quoter.flat()), csvBlocks: config.csvBlocks, evmWindowSecs: config.policy.evmWindowSecs, minClaimSecs: config.policy.minClaimSecs, reserveSecs: hold.reserveSecs, anyTac: config.anyTac !== false, ...(li ? { lineagePricing: li } : {}) });
       }
       if (method === 'POST' && path === '/quote') {
         if (!body || !amountOk(body.amount)) return reply({ error: 'amount must be a whole number' }, 400);
-        const lineage = body.lineage === true;
-        return reply(await exclusive(async () => { await capacity(quoter.price(body.amount, { lineage }).evmAmount); const made = await quoter.quote(body.amount, { lineage }); if (quotesHeld !== null && !quoter.sealed(made.id)) quotesHeld++; return made; }));
+        return reply(await exclusive(async () => {
+          const cls = lineageFees ? (body.lineage === true ? 'pool-exit' : lineageClassOf(typeof body.lineage === 'string' ? body.lineage : null, lineageFees)) : null;
+          if (cls && !(await lineageFits(cls, body.amount))) throw Object.assign(new Error(`the provider already holds its configured cap of ${cls} TAC`), { status: 400 });
+          await capacity(quoter.price(body.amount, { lineage: body.lineage }).evmAmount);
+          const made = await quoter.quote(body.amount, { lineage: body.lineage, inputs: body.inputs });
+          if (quotesHeld !== null && !quoter.sealed(made.id)) quotesHeld++;
+          return made;
+        }));
       }
       if (method === 'POST' && path === '/reserve') {
         if (!body || !isId(body.quoteId)) return reply({ error: 'quoteId is required' }, 400);
@@ -490,7 +566,11 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
           const mine = [...reservations].filter(([, r]) => r.who === who && !r.txid && r.until > now()).sort((a, b) => a[1].seq - b[1].seq);
           const out = cap > 0 ? mine.slice(0, Math.max(0, mine.length - cap + 1)) : [];
           for (const [id] of out) reservations.delete(id);
-          try { await capacity(BigInt(q.evmAmount)); if (!(await unbackedFits(BigInt(q.evmAmount)))) throw cannotTake(); } catch (e) {
+          try {
+            await capacity(BigInt(q.evmAmount));
+            if (!(await unbackedFits(BigInt(q.evmAmount)))) throw cannotTake();
+            if (lineageFees && !(await lineageFits(quoteClass(q), q.btcValue))) throw Object.assign(new Error('the provider already holds its configured cap of that class of TAC'), { status: 400 });
+          } catch (e) {
             for (const [id, r] of out) reservations.set(id, r);
             if (e.status) return no(e.message);
             throw e;
@@ -562,7 +642,11 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
             await keep(body.quoteId, { seenTxid: body.txid, seenAt: q.seenTxid === body.txid ? q.seenAt : now() });
             const whoLock = client ? `ip:${client}` : 'lock';
             if (overLocks(whoLock)) return no(tooManyLocks, true);
-            try { await capacity(BigInt(q.evmAmount)); if (!(await unbackedFits(BigInt(q.evmAmount)))) throw cannotTake(); } catch (e) { if (e.status) return no(e.message, !!e.retry); throw e; }
+            try {
+              await capacity(BigInt(q.evmAmount));
+              if (!(await unbackedFits(BigInt(q.evmAmount)))) throw cannotTake();
+              if (lineageFees && !(await lineageFits(quoteClass(q), q.btcValue))) throw Object.assign(new Error('the provider already holds its configured cap of that class of TAC'), { status: 400 });
+            } catch (e) { if (e.status) return no(e.message, !!e.retry); throw e; }
             const until = now() + hold.extendSecs;
             reservations.set(body.quoteId, { amount: BigInt(q.evmAmount), until, txid: body.txid, who: whoLock, seq: ++holdSeq, extendedAt: now() });
             stale();
