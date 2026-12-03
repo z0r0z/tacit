@@ -37,7 +37,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=a526322d">
+<link rel="modulepreload" href="/front/main.js?cb=7e197555">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -56,7 +56,7 @@
 <link rel="modulepreload" href="/tab-key.js?cb=18dd5b40">
 <link rel="modulepreload" href="/tacit-address.js">
 <link rel="modulepreload" href="/bip352.js">
-<link rel="modulepreload" href="/evm-wallet.js?cb=997f4b15">
+<link rel="modulepreload" href="/evm-wallet.js?cb=f5c85841">
 <link rel="modulepreload" href="/identity-message.js">
 <link rel="modulepreload" href="/walletconnect.js?cb=78b82b3e">
 <link rel="modulepreload" href="/evm-account.js">
@@ -2433,6 +2433,13 @@ html:not([data-page="spx"]) {
 #sheet-wallet #ws-in .ws-action { min-height: 48px; margin: 0; justify-content: flex-start; text-align: start; }
 #ws-in :is(.ws-action, .ws-import #ws-paste) > svg { flex: none; width: 21px; height: 21px; }
 #ws-in .ws-action > span { margin-inline-start: auto; }
+#ws-providers .ws-provider { display: grid; grid-template-columns: 27px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 48px; margin: 0; padding: 8px 12px; text-align: start; }
+#ws-providers .ws-provider svg { display: block; width: 18px; height: 18px; }
+#ws-providers .ws-provider-mark { display: grid; place-items: center; width: 27px; height: 27px; border-radius: 8px; background: var(--field); }
+#ws-providers .ws-provider-name { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+#ws-providers .ws-provider small { color: var(--mute); font-size: 12px; }
+#ws-providers .ws-provider .ws-provider-badge { padding: 2px 6px; border-radius: 999px; background: var(--field); font-size: 11px; font-weight: 500; line-height: 1.3; white-space: nowrap; }
+#ws-providers .ws-provider-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 #ws-in .ws-avatar { border-radius: 50%; }
 #ws-in #ws-remembered .opt-m { padding-inline-start: 0; }
 #ws-in #ws-remembered .opt.mine:not([aria-busy="true"]) .opt-t::after { content: none; }
@@ -3478,6 +3485,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=a526322d"></script>
+<script type="module" src="/front/main.js?cb=7e197555"></script>
 </body>
 </html>

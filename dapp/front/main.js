@@ -17,7 +17,7 @@ import { btcAddressOf, pubHexOf, elsewhere } from '/pub-address.js?cb=cb1da32d';
 import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyWatch, onTabKey } from '/tab-key.js?cb=18dd5b40';
 import { makeTacitAddress, poolKeysOf } from '/tacit-address.js';
 import { bip352TaggedHash } from '/bip352.js';
-import { makeEvmWallet, declinedWords, stillWaiting } from '/evm-wallet.js?cb=997f4b15';
+import { makeEvmWallet, declinedWords, stillWaiting } from '/evm-wallet.js?cb=f5c85841';
 import { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID } from '/walletconnect.js?cb=78b82b3e';
 import { makeEvmAccount } from '/evm-account.js';
 import { makeEvmTx } from '/evm-tx.js';
@@ -2217,7 +2217,7 @@ const chainSaid = (m) => Object.assign(new Error(m), { said: true });
 const CHAIN_PROVE_S = globalThis.crossOriginIsolated ? 8 : 30;
 const chainProveSay = () => (globalThis.crossOriginIsolated ? 'a few seconds' : 'about half a minute');
 
-const TACIT_URL = '/tacit.js?cb=4501151f';
+const TACIT_URL = '/tacit.js?cb=5f314813';
 let T = null;
 const TS = makeTacitSession({ url: TACIT_URL, key: () => S.key, secp, bytesToHex, hexToBytes, onLoad: (m) => { T = m; m.setHoldingsAwaitMixer?.(false); try { xtEngines(m); } catch { } } });
 const loadTacit = TS.load, tacitTurn = TS.turn, withKey = TS.withKey, dropTacitKey = TS.drop, tPriv = TS.tPriv;
@@ -2227,8 +2227,8 @@ const mainnetBtc = (a) => { if (!/^(bc1|[13])/i.test(String(a || ''))) throw new
 // (a signature that arrives late, a passkey or Bitcoin wallet that answers after Cancel).
 const stopped = (signal) => { if (signal?.aborted) throw Object.assign(new Error('Cancelled in your wallet.'), { code: 4001, unlockCancelled: true }); };
 const open = {
-  async eth(k, { wc = false, signal } = {}) {
-    const id = await evm.deriveIdentity({ pick: pickWallet, expect: k?.address, wc, signal, onStep: (x, i) => signStep?.(x, i) });
+  async eth(k, { wc = false, uuid, signal } = {}) {
+    const id = await evm.deriveIdentity({ pick: pickWallet, expect: k?.address, wc, uuid, signal, onStep: (x, i) => signStep?.(x, i) });
     stopped(signal);
     const was = S.wallet;
     S.provider = id.provider; S.wallet = '0x' + id.address;
@@ -2260,12 +2260,13 @@ const open = {
     setKey({ mode: 'passkey', priv, pubHex: r.pubHex, label, credentialId: r.credentialId });
     pqNudge(priv, r.pubHex);
   },
-  async btc(k, { signal } = {}) {
+  async btc(k, { wallet, signal } = {}) {
     const opened = await tacitTurn(async () => {
       T.wallet.priv = null; T.wallet.pub = null; T.wallet.mode = null;
       const av = T.extWallet.available();
       if (!av.satsConnect && !av.unisat) throw new Error('No Bitcoin wallet found in this browser. Install Xverse, Leather or UniSat.');
-      const st = await T.extWallet.connectDefault();
+      const st = wallet === 'unisat' ? await T.extWallet.connectUnisat()
+        : wallet ? await T.extWallet.connectSatsConnect(wallet) : await T.extWallet.connectDefault();
       mainnetBtc(st.address);
       if (k?.address && st.address !== k.address) { T.extWallet.state = null; throw new Error(`Switch your Bitcoin wallet to ${short(k.address, 6)}, the account this Tacit wallet was opened with.`); }
       const ext = { ...T.extWallet.state };
@@ -2304,15 +2305,36 @@ const open = {
 
 const viaMark =(k) => html`<svg class="tk" aria-hidden="true"><use href="#${k.mode === 'eth' ? 'tk-eth' : k.mode === 'btc' || k.mode === 'ext' ? 'tk-btc' : 'i-key'}"/></svg>`;
 const openerOn = (k) => !!(k?.mode === 'eth' && S.wallet && S.provider && String(k.address || '').toLowerCase() === S.wallet.toLowerCase());
+function walletProviders() {
+  evm.soleWallet();
+  const ethereum = evm.listProviders().filter((w) => !w.walletConnect);
+  const detected = ethereum.map((w) => ({ name: w.name || 'Browser wallet', chain: 'eth', id: w.uuid }));
+  if (!ethereum.length && evm.hasBrowserWallet()) detected.push({ name: 'Browser wallet', chain: 'eth', id: 'injected' });
+  const missing = [];
+  for (const [name, rdns] of [['MetaMask', 'io.metamask'], ['Rabby Wallet', 'io.rabby']]) {
+    if (!ethereum.some((w) => w.rdns === rdns || (name === 'Rabby Wallet' && w.name === 'Rabby') || w.name === name)) missing.push({ name, chain: 'eth' });
+  }
+  for (const [name, id, present] of [
+    ['UniSat', 'unisat', window.unisat],
+    ['Xverse', 'XverseProviders.BitcoinProvider', window.XverseProviders?.BitcoinProvider],
+    ['Leather', 'LeatherProvider', window.LeatherProvider],
+  ]) {
+    if (present) detected.push({ name, chain: 'btc', id });
+    else missing.push({ name, chain: 'btc' });
+  }
+  if (window.btc_providers?.length && !window.XverseProviders?.BitcoinProvider && !window.LeatherProvider) {
+    detected.push({ name: 'Bitcoin wallet', chain: 'btc', id: '' });
+  }
+  return [...detected, ...missing];
+}
 function walletSignIn(known, other) {
-  const sole = evm.soleWallet(), pk = isPasskeyAvailable(), browser = evm.hasBrowserWallet();
+  const pk = isPasskeyAvailable();
   const providers = $('#sheet-wallet').open && $('#ws-providers:not([hidden])');
   const returning = known || other;
   const choosing = returning && (!$('#sheet-wallet').open || !$('#ws-entry:not([hidden]), #ws-providers:not([hidden])'));
   const saved = known?.mode !== 'local' && other?.mode !== 'local' && isPub(readJson('tacit-wallet-v1:mainnet')?.pub);
   const importing = $('#sheet-wallet').open && $('#ws-paste:not([hidden])');
   const icon = (id) => html`<svg aria-hidden="true"><use href="#${id}"/></svg>`;
-  const row = (method, label, mark, sub) => html`<button class="opt" type="button" data-in="${method}"><span class="opt-t">${mark}${label}</span><span class="opt-m">${sub}</span></button>`;
   const remembered = [['known', known], ['other', other]].filter(([, wallet]) => wallet);
   if (other && openerOn(other) && !openerOn(known)) remembered.reverse();
   return html`<div class="opts wallet-sign-entry" id="ws-in">
@@ -2346,9 +2368,16 @@ function walletSignIn(known, other) {
       ${saved ? html`<button class="link ws-passkey" type="button" data-in="local">Open saved wallet</button>` : ''}
     </div>
     <div class="ws-view" id="ws-providers"${providers ? '' : ' hidden'}>
-      ${browser ? row('eth', sole?.named ? sole.name : 'Ethereum wallet', html`<svg class="tk sm" aria-hidden="true"><use href="#tk-eth"/></svg>`, sole ? 'Detected Ethereum wallet' : 'Choose a browser wallet.') : ''}
-      ${row('btc', 'Bitcoin wallet', html`<svg class="tk sm" aria-hidden="true"><use href="#tk-btc"/></svg>`, 'Xverse, Leather or UniSat.')}
-      <button class="btn ghost ws-action" type="button" data-in="wc">WalletConnect · Scan a QR code</button>
+      ${walletProviders().map(({ name, chain, id }, index) => {
+        const detected = id !== undefined;
+        return html`<button class="btn ghost ws-provider" type="button" data-in="${detected ? chain : 'missing'}" data-provider="${id ?? ''}" id="ws-provider-${index}" aria-label="${name}, ${chain === 'eth' ? 'Ethereum' : 'Bitcoin'}${detected ? ', Detected' : ''}">
+          <span class="ws-provider-mark" aria-hidden="true">${detected ? name[0] : icon('g-wallet')}</span>
+          <span class="ws-provider-name"><span>${name}</span>${detected ? '' : html`<small class="ws-provider-badge" hidden>Not detected</small>`}</span>
+          ${icon('tk-' + chain)}
+        </button>`;
+      })}
+      <button class="btn ghost ws-provider" type="button" data-in="wc" aria-label="WalletConnect, Scan a QR code"><span class="ws-provider-mark">${icon('g-wallet')}</span><span>WalletConnect</span><small>Scan a QR code</small></button>
+      <p class="ws-provider-announcement" role="status"></p>
     </div>
   </div>`;
 }
@@ -2412,6 +2441,12 @@ function wireSignIn(root, id, after) {
   const known = knownWallet(), other = otherWallet();
   const entry = box.querySelector('#ws-entry');
   const input = box.querySelector(`#${id}-hex`);
+  const announcement = box.querySelector('.ws-provider-announcement');
+  const clearProviderBadge = () => {
+    const badge = box.querySelector('.ws-provider-badge:not([hidden])');
+    if (badge) badge.hidden = true;
+    if (announcement) announcement.textContent = '';
+  };
   if (entry) {
     const providers = box.querySelector('#ws-providers'), connect = box.querySelector('#ws-connect');
     const remembered = box.querySelector('#ws-remembered'), otherWays = box.querySelector('#ws-other');
@@ -2434,6 +2469,7 @@ function wireSignIn(root, id, after) {
       if (signing) return;
       for (const panel of [remembered, entry, providers].filter(Boolean)) panel.hidden = panel !== view;
       status.replaceChildren();
+      clearProviderBadge();
       if (view === remembered) {
         clearField(input);
         box.querySelector('#ws-paste').hidden = true;
@@ -2460,6 +2496,15 @@ function wireSignIn(root, id, after) {
       return;
     }
     if (signing || midAction()) return;
+    if (k === 'missing') {
+      const badge = b.querySelector('.ws-provider-badge');
+      if (!badge.hidden) return;
+      clearProviderBadge();
+      badge.hidden = false;
+      announcement.textContent = `${b.querySelector('.ws-provider-name > span').textContent} wasn’t detected in this browser.`;
+      return;
+    }
+    clearProviderBadge();
     status?.replaceChildren();
     busy(b, async () => {
       signing = true;
@@ -2494,7 +2539,7 @@ function wireSignIn(root, id, after) {
           else if (k === 'new') await open.newPasskey({ signal });
           else if (k === 'local') await open.local({ pubHex: readJson('tacit-wallet-v1:mainnet')?.pub }, { signal });
           else if (k === 'wc') await open.eth(undefined, { wc: true, signal });
-          else await open[k](undefined, { signal });
+          else await open[k](undefined, { signal, uuid: b.dataset.provider || undefined, wallet: b.dataset.provider });
         })(), stop]);
         after?.();
       } catch (e) {
@@ -2506,7 +2551,7 @@ function wireSignIn(root, id, after) {
           mount(status, html`<p class="status${cancelled ? '' : ' err'}">${cancelled ? 'Sign-in cancelled. Try again when you’re ready.' : message}
             ${retry ? html` <button class="link" type="button" data-ws-retry="${k}">Try again</button>` : ''}</p>`);
           if (restoreFocus) requestAnimationFrame(() => {
-            if (dlg.open) (dlg.querySelector('[data-ws-retry]') || dlg.querySelector(`[data-in="${k}"]`))?.focus({ preventScroll: true });
+            if (dlg.open) (dlg.querySelector('[data-ws-retry]') || (b.isConnected ? b : dlg.querySelector(`[data-in="${k}"]`)))?.focus({ preventScroll: true });
           });
         } else if (!cancelled && !status) toast(message, true);
       } finally {
@@ -14914,7 +14959,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=874446c8').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=3c4eb1bc').catch((e) => { SWC.p = null; throw e; }));
 // Intent on Shield or Swap is a useful head start: fetch both the card and the
 // private action engine, and warm the fee/log reads they need before submit.
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
@@ -15946,7 +15991,7 @@ async function hxBtcMarket(addr) {
   const r = xtOf(addr), b = r && xtBridge(r);
   if (!b) return;
   try {
-    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=b7ed013c')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
+    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=a39a83cb')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
     await BTC_MKT.get(b.hex).open();
   } catch (e) { toast(`The ${b.name} market on Bitcoin did not open: ${errText(e)}`, true); }
 }
