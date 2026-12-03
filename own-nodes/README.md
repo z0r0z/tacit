@@ -241,13 +241,14 @@ On the box, `docker compose down` stops everything without touching chain data.
 
 `checkpoint.sh` publishes what any operator can recompute on their own node: Bitcoin's tip, its block hash and the UTXO-set hash at that block
 (`hash_serialized_3`, the hash `dumptxoutset` and assumeutxo use), and Ethereum's finalized block number, hash and state root.
-Caddy serves them as static files at `https://<NODE_HOST>/checkpoints/latest.json`, one `YYYY-MM-DD.json` per run, and `index.json`.
+Caddy serves them as static files at `https://<NODE_HOST>/checkpoints/latest.json`, one dated file per run (never overwritten), and `index.json`.
 
 **Reproduce the UTXO hash** for a published height `H` (Core refuses `gettxoutsetinfo hash_serialized_3` for any block but the tip):
 
     bitcoin-cli -rpcclienttimeout=0 -named dumptxoutset utxo.dat rollback=H      # txoutset_hash = utxo_hash_serialized_3
 
-It needs the blocks back to `H`, writes a file the size of the UTXO set, and on Core 31 pauses the node's networking while it runs.
+It needs Core 29 or newer (`rollback`) and the blocks back to `H`, writes a file the size of the UTXO set, and on Core 31 pauses the node's
+networking while it runs.
 
 **The block record** (`block-hashes.py`) answers "if SHA-256 became completely broken": agree on the honest chain from before the trouble,
 lock it in, continue with a new hash function. `checkpoints/btc-block-sha3-256.bin` holds a SHA3-256 of every Bitcoin block from genesis
