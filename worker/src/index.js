@@ -3695,7 +3695,7 @@ async function ethCallVerdict(env, call) {
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: call }), signal: AbortSignal.timeout(10000) });
       if (!r.ok) continue;
       const j = await r.json();
-      if (j && typeof j.result === 'string') return { ok: true };
+      if (j && typeof j.result === 'string') return { ok: true, result: j.result };
       const e = j && j.error;
       if (!e) continue;
       const d = typeof e.data === 'string' ? e.data : (e.data && typeof e.data.data === 'string' ? e.data.data : '');
@@ -4438,7 +4438,7 @@ async function handleOracleProof(req, env, cors) {
   const nostore = { ...cors, 'Cache-Control': 'no-store' };
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
   const op = buildOracleProof(env, {
-    verify: ({ publicValues, proof, vkey, verifier }) => ethCallVerdict(env, [{ to: verifier, data: verifyCalldata({ vkey, publicValues, proof }) }, 'latest']),
+    verify: (call) => ethCallVerdict(env, [call, 'latest']),
   });
   if (!op) return jsonResponse({ error: 'not found' }, 404, cors);
   if (req.method === 'GET') { const r = await op.get(); return jsonResponse(r.body, r.status, r.status === 200 ? { ...cors, 'Cache-Control': 'max-age=5' } : nostore); }
