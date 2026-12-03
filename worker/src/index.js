@@ -91,7 +91,7 @@ import { hexToBytes, bytesToHex, concatBytes } from '@noble/hashes/utils';
 import { bech32, bech32m } from '@scure/base';
 import { buildScanReflectionAttester } from './reflection-attest.js';
 import { buildTreeLevels } from './merkle-levels.js';
-import { burnsAwaitingBundle } from './pending-burns.js';
+import { burnsAwaitingBundle, burnSweepOrder, mintsHere } from './pending-burns.js';
 import { makeOwnBlockReads } from './own-blocks.js';
 import { handleFarm, farmActivityTick } from './farm-program.js';
 import { buildConfidentialSettler, FREE_POSTED_TYPES } from './confidential-settle.js';
@@ -2052,7 +2052,8 @@ async function readReflectionStatus(env, network) {
   let awaiting = { count: null, oldestHeight: null };
   try {
     const norm = (t) => String(t || '').replace(/^0x/, '').toLowerCase();
-    const open = (Array.isArray(snap.pendingDepositRecords) ? snap.pendingDepositRecords : []).filter((r) => r && !r.completed && r.burnTxidDisplay);
+    const binding = burnBinding(env, network);
+    const open = (Array.isArray(snap.pendingDepositRecords) ? snap.pendingDepositRecords : []).filter((r) => r && !r.completed && r.burnTxidDisplay && mintsHere(r, binding));
     // one listing of the registered bundles, not one read per open burn
     const prefix = `reflection:burndep:${network}:`, registered = new Set();
     for (let cursor, more = open.length > 0; more;) {
@@ -2061,7 +2062,7 @@ async function readReflectionStatus(env, network) {
       cursor = page.list_complete ? undefined : page.cursor;
       more = !!cursor;
     }
-    awaiting = burnsAwaitingBundle(snap.pendingDepositRecords, open.filter((r) => registered.has(norm(r.burnTxidDisplay))).map((r) => r.burnTxidDisplay));
+    awaiting = burnsAwaitingBundle(snap.pendingDepositRecords, open.filter((r) => registered.has(norm(r.burnTxidDisplay))).map((r) => r.burnTxidDisplay), binding);
   } catch { /* the rest of the status stands without it */ }
   const body = {
     network,
@@ -3157,6 +3158,9 @@ export async function burnDepositCheckOutcome(env, network, body, hooks = null) 
   } });
 }
 
+// The configured binding is the mainnet pool's, so only mainnet burns are judged by it.
+function burnBinding(env, network) { return (network === 'mainnet' && env.REFLECTION_CHAIN_BINDING) || null; }
+
 // Auto-completes pending burn-deposits from pure on-chain data — the same two steps a holder would run
 // themselves (trace, then register), run here so a burn's completion never depends on its original
 // broadcaster's browser session coming back. burndep-broadcast.js's own journal is a convenience for THAT
@@ -3172,16 +3176,19 @@ export async function burnDepositCheckOutcome(env, network, body, hooks = null) 
 // now runs it from the tick, on a waitUntil of its own so a slow trace never holds up the other stages.
 // Options: `checkStored: false` leaves a burn that has any registration alone (the automatic pass, which would otherwise repeat the checks of
 // registrations waiting for the next fold on every tick); `skip(txid)` passes over a burn the caller has just failed on; `build` stands in
-// for buildBurndepBundle in tests.
-async function sweepPendingBurnDeposits(env, network, { maxCount = 3, checkStored = true, skip = null, build = buildBurndepBundle } = {}) {
-  const result = { network, attempted: 0, registered: 0, skipped: 0, checked: 0, errors: [] };
+// for buildBurndepBundle in tests; `lookedAt(txid)` says when a burn was last read, and
+// `looked` in the answer names those read this time (see burnSweepOrder).
+async function sweepPendingBurnDeposits(env, network, { maxCount = 3, checkStored = true, skip = null, lookedAt = null, build = buildBurndepBundle } = {}) {
+  const result = { network, attempted: 0, registered: 0, skipped: 0, checked: 0, errors: [], looked: [] };
   if (!env.REGISTRY_KV) return result;
   const snap = await getReflectionSnapshotForStatus(env, network);
   if (!snap || !Number.isInteger(snap.attestedHeight)) return result;
-  for (const rec of snap.pendingDepositRecords) {
+  const txidOf = (rec) => String(rec.burnTxidDisplay || '').replace(/^0x/, '').toLowerCase();
+  const binding = burnBinding(env, network);
+  const open = snap.pendingDepositRecords.filter((r) => r && !r.completed && r.burnedTxid && mintsHere(r, binding));
+  for (const rec of burnSweepOrder(open, lookedAt ? (r) => lookedAt(txidOf(r)) : undefined)) {
     if (result.attempted >= maxCount) break;
-    if (!rec || rec.completed || !rec.burnedTxid) continue;
-    const revealTxidDisplay = String(rec.burnTxidDisplay || '').replace(/^0x/, '').toLowerCase();
+    const revealTxidDisplay = txidOf(rec);
     if (!/^[0-9a-f]{64}$/.test(revealTxidDisplay)) { result.skipped++; continue; }
     const regKey = `reflection:burndep:${network}:${revealTxidDisplay}`;
     if (skip && skip(revealTxidDisplay)) { result.skipped++; continue; }
@@ -3191,11 +3198,13 @@ async function sweepPendingBurnDeposits(env, network, { maxCount = 3, checkStore
     if (stored) {
       if (!checkStored || result.checked >= maxCount) { result.skipped++; continue; }
       result.checked++;
+      result.looked.push(revealTxidDisplay);
       let storedBundle = null;
       try { storedBundle = JSON.parse(stored); } catch { /* replaced below */ }
       if (storedBundle && await burndepReplacementAdmitted(env, network, revealTxidDisplay, storedBundle)) { result.skipped++; continue; }
     }
     result.attempted++;
+    result.looked.push(revealTxidDisplay);
     try {
       const assetIdHex = String(rec.asset || '').replace(/^0x/, '').toLowerCase();
       const asset = await env.REGISTRY_KV.get(assetKey(network, assetIdHex), 'json');
@@ -3229,9 +3238,11 @@ async function sweepPendingBurnDeposits(env, network, { maxCount = 3, checkStore
 //  - one pass at a time in this process, and a short lease in the store so the two API services that both run the cron do not trace the
 //    same burn twice (a lease that outlives a crashed pass costs four minutes);
 //  - a burn that fails is not tried again for half an hour, so a lineage that cannot be built is not read from the chain every tick;
+//  - what was read and what failed is kept in the store, so the turn passes along across restarts and between the two API services;
 //  - BURNDEP_AUTOSWEEP=0 turns it off.
-const _burnAuto = { running: false, failedAt: new Map() };
+const _burnAuto = { running: false };
 const BURN_AUTO_RETRY_MS = 30 * 60_000;
+const BURN_AUTO_SEEN_MS = 30 * 86400_000;
 async function autoSweepStrandedBurns(env, network, { now = Date.now, maxCount = 2, tickIdx = 0, checkStoredEvery = 12, sweep = sweepPendingBurnDeposits } = {}) {
   if (env.BURNDEP_AUTOSWEEP === '0' || !env.REGISTRY_KV || _burnAuto.running) return null;
   _burnAuto.running = true;
@@ -3240,12 +3251,22 @@ async function autoSweepStrandedBurns(env, network, { now = Date.now, maxCount =
     if (await env.REGISTRY_KV.get(lease)) return null;
     await env.REGISTRY_KV.put(lease, String(now()), { expirationTtl: 240 });
     const t = now();
+    // txid -> { at: last read, failedAt: last failure, absent once it has not failed }
+    const seenKey = `reflection:burndep-seen:${network}`;
+    let seen = {};
+    try { seen = JSON.parse(await env.REGISTRY_KV.get(seenKey)) || {}; } catch { /* start the turns over */ }
     const r = await sweep(env, network, {
       maxCount, checkStored: tickIdx % checkStoredEvery === 0,
-      skip: (txid) => (_burnAuto.failedAt.get(txid) || 0) > t - BURN_AUTO_RETRY_MS,
+      skip: (txid) => (seen[txid]?.failedAt || 0) > t - BURN_AUTO_RETRY_MS,
+      lookedAt: (txid) => seen[txid]?.at || 0,
     });
-    for (const e of r.errors) _burnAuto.failedAt.set(String(e.burnTxidDisplay || '').replace(/^0x/, '').toLowerCase(), t);
-    for (const [k, at] of _burnAuto.failedAt) if (at <= t - BURN_AUTO_RETRY_MS) _burnAuto.failedAt.delete(k);
+    const failed = r.errors.map((e) => String(e.burnTxidDisplay || '').replace(/^0x/, '').toLowerCase());
+    if (failed.length || r.looked?.length) {
+      for (const txid of r.looked || []) seen[txid] = { at: t };
+      for (const txid of failed) seen[txid] = { at: t, failedAt: t };
+      for (const [txid, v] of Object.entries(seen)) if (!(v?.at > t - BURN_AUTO_SEEN_MS)) delete seen[txid];
+      await env.REGISTRY_KV.put(seenKey, JSON.stringify(seen), { expirationTtl: BURN_AUTO_SEEN_MS / 1000 });
+    }
     if (r.attempted || r.registered || r.errors.length) {
       console.log(`[burn-autosweep] ${network}: attempted ${r.attempted}, registered ${r.registered}, checked ${r.checked}, errors ${r.errors.length}${r.errors.length ? ` (${r.errors.map((e) => `${String(e.burnTxidDisplay || '').replace(/^0x/, '').slice(0, 10)}: ${e.error}`).join('; ').slice(0, 400)})` : ''}`);
     }
