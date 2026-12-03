@@ -28,8 +28,8 @@ verified etch, and DAG-derived entries only from the verifying functions (§6.0)
 `(outpoint, asset, commitment)` and that the outpoint is absent from the fast lane's consumed-outpoint set. The
 per-hop cryptography and the DAG rule are the existing `burn_deposit` code, called unchanged.
 
-**What it fixes.** The histories over 255 transfers that the bounty counted (230 of 4,546 unspent notes on
-2026-11-22). Most come from transfers the reflection's starting state left out
+**What it fixes.** Histories over 255 transfers: 129 of 3,922 unspent notes at attested height 978,544 (§9; the bounty
+counted 230 of 4,546 on 2026-11-22). Most come from transfers the reflection's starting state left out
 ([issue #61](https://github.com/z0r0z/tacit/issues/61)), not from very large histories. They become bridgeable once
 their history is checkpointed. A history whose untracked part starts at a tracked note needs no checkpoint at all:
 the walk stops at the frontier.
@@ -46,11 +46,11 @@ proof-of-work header chain) are refused as one history under today's cap, accept
 2-transfer anchored burn, and refused at every corrupted commitment, signature, transaction, witness, header or
 anchor.
 
-**Numbers.** §9. With the rule in place and the backlog checkpointed, the long-history share of a provider's
-Bitcoin TAC goes from permanently stranded to bridgeable. The residual is not measured here; §9 gives the
-read-only commands that measure it on mainnet.
+**Numbers.** §9, measured on mainnet, in notes. All 129 over-limit notes become bridgeable once checkpointed, which is
+35% of the 368 untracked notes that cannot bridge today. The other 239 have ancestry that leaves the transfer graph
+and stay stranded: 6.09% of unspent notes, down from 9.38%. These are projected note counts, not TAC amounts.
 
-**Risks and what was not tested.** §10. In short: no guest wiring, no in-guest cycle measurement, no live-data run.
+**Risks and what was not tested.** §10. In short: no guest wiring, no in-guest cycle measurement, coverage measured in notes rather than value.
 
 ## 1. Why the walk stops
 
@@ -305,36 +305,106 @@ single-entry writer constructible from outside (caught by the compile-fail tests
 `cargo clippy --all-targets` reports nothing for this crate; its `Cargo.lock` pins exactly the versions
 `cxfer-core`'s lockfile pins, and adds no crate. `npm run build:verify` passes. No tracked file changes.
 
-## 9. What a provider holds after N bridges
+## 9. Measured coverage on mainnet
 
-The bounty's own count, assumed at par value (it counts notes, not value): 230 of 4,546 unspent notes, 5.06%, are
-over the history limit, pool exits not counted. A provider takes `L = 100` TAC per bridge and screens nothing.
+Everything in this section counts **notes**. Amounts are hidden by the commitments, so no figure here is a TAC amount
+unless it is stated as one under an explicit assumption (§9.4). Every recovery figure is **projected**: nothing has
+been recovered, because recovery needs a successor generation that wires §6. Every cycle figure is an **estimate**
+from the repo's measured per-transfer cost (§1), not a measurement in the reflection guest.
 
-- Without this rule: `0.0506 · L · N` is stranded on Bitcoin permanently.
-- With it, after a successor generation ships and the backlog is checkpointed: `r · 0.0506 · L · N`, where `r` is
-  the share of long histories that pass through a hop the DAG cannot parse (a pool exit, an AMM or farm output, a
-  cross-out mint) with no anchor after it.
+### 9.1 Method
 
-| Bridges | Taken on Bitcoin (TAC) | Stuck without (TAC) | Stuck with, r = 0 | Stuck with, r = 0.2 (illustrative) |
-| --- | --- | --- | --- | --- |
-| 10 | 1,000 | 50.6 | 0 | 10.1 |
-| 100 | 10,000 | 506 | 0 | 101 |
-| 500 | 50,000 | 2,530 | 0 | 506 |
+1. `node tools/tac-history-index.mjs --out tac-index.json` walks every TAC note forward from the etch over public
+   Bitcoin data, then reads the reflection's tracked set from `/reflection/dump`. The run finished on 2026-12-03
+   (UTC) with 10,628 transactions fetched and **0 failed fetches**, against the reflection's attested height
+   **978,544**. It is read-only: no transaction, no key, no write anywhere but the output file.
+2. For each unspent note the reflection does not track, it records the distinct transfers between the note and the
+   etch. If any transaction in that ancestry is not a transfer, or any input of one is a TAC output the walk did not
+   reach from the etch, the note is marked unprovable with the cause, and it is never counted as recoverable.
+3. `node tools/voa-coverage.mjs --index tac-index.json` reads that file only. It recomputes each provable note's
+   ancestry, throws if the size differs from the indexer's hop count, and reports the bands below and the one-time
+   catch-up (the union of the ancestries).
+4. An independent re-walk of the index, written for this check and not part of the PR, agreed on all 1,606 untracked
+   notes: 1,367 provable, 239 unprovable, 0 hop-count mismatches, 0 disagreements. Every transfer in a provable
+   ancestry is opcode `0x22`, `0x23` or `0x26`, all of which the existing DAG parser accepts. The index holds no
+   `0x39` (generation-bound) or `0x3C` transfer, and no untracked note is generation-bound.
 
-`r` is not measured here: the sandbox this entry was built in could not reach the explorers or the Tacit API. Two
-read-only commands measure it on mainnet:
+The index file holds holder addresses and is not part of this entry. The commands reproduce it.
 
-```sh
-npm ci
-node tools/tac-history-index.mjs --out tac-index.json   # public esplora mirrors + /reflection/dump; paced, cached
-node tools/voa-coverage.mjs --index tac-index.json      # offline: reads that file only
-```
+### 9.2 Results (notes, at attested height 978,544)
 
-`voa-coverage.mjs` reports the untracked notes that are bridgeable today, the ones over the limit, the ones whose
-history passes through a pool, farm, shielded-pool or cross-out output (`r`, by cause), the distinct transfers the
-one-time catch-up would ingest, and the batches that takes at 512 transfers per batch. It counts notes, not value
-(amounts are hidden), and it cannot count histories the frontier hook would recover, because the index does not
-record which spent notes were once tracked.
+| Unspent TAC notes | Notes | Share of unspent |
+| --- | ---: | ---: |
+| Tracked by the reflection | 2,314 | 59.0% |
+| Untracked, history ≤ 63 transfers | 676 | 17.2% |
+| Untracked, 64–255 transfers | 562 | 14.3% |
+| Untracked, over 255 transfers | **129** | **3.29%** |
+| Untracked, ancestry leaves the transfer graph | **239** | **6.09%** |
+| Created after the attested height (not classified) | 2 | 0.05% |
+| **Total** | **3,922** | 100% |
+
+All 239 unprovable notes have the same cause: an input in their ancestry was created by a transfer the forward walk
+never reached from the etch (`cxfer-off-graph`). The index does not tell whether that transfer's own ancestry runs
+through a pool exit, a cross-out mint or something else, so all 239 are counted as not recoverable by this design.
+
+**Projected recovery, by denominator:**
+
+| Denominator | Recovered by checkpoints | Share |
+| --- | ---: | ---: |
+| Over-limit notes (129) | 129 | 100% |
+| Untracked notes that cannot bridge today (129 + 239 = 368) | 129 | 35.1% |
+| All unspent notes (3,922): stranded before → after | 368 → 239 | 9.38% → 6.09% |
+
+The over-limit histories range from 258 to 1,141 transfers (median 361). The deepest one needs at least three
+batches at the default budget, and the persistence tests (§8) cover a history checkpointed across batches.
+
+### 9.3 One-time catch-up (estimated cost)
+
+| Scope | Distinct transfers | Batches at 512 | Estimated cycles |
+| --- | ---: | ---: | ---: |
+| Only the 129 over-limit notes | at most 1,782 | at least 4 | about 4.5B |
+| Every provable untracked note (1,367) | 4,248 | 9 | about 10.8B |
+
+Cycles are `transfers × 2.48M + batches × 25M`, from the repo's measured burn-deposit cost. They are not measured
+in-guest, and they leave out VOA inserts, anchors and header chains (§6.6, §10). The first row is an upper bound on
+the transfers needed, because a history only needs to be checkpointed until the remaining walk is at most 255. The
+second row is what `voa-coverage.mjs` reports; ingesting it lets every provable untracked note burn from a nearby
+anchor instead of walking up to 255 transfers.
+
+### 9.4 What a provider holds after N bridges (stated assumptions)
+
+Assumptions, all explicit:
+
+- A provider takes `L = 100` TAC per bridge and screens nothing.
+- The notes it receives are drawn like today's unspent notes, so the shares in §9.2 apply.
+- **Par value:** a stranded note carries the same TAC as an average note. This is an assumption, not a measurement.
+  If stranded notes carry `k` times the average, every stranded figure below scales by `k`; `k` cannot be measured
+  without the amounts.
+
+| Bridges | Taken on Bitcoin (TAC) | Stranded today, 9.38% | Stranded with checkpoints, 6.09% | Projected recovered, 3.29% |
+| --- | ---: | ---: | ---: | ---: |
+| 10 | 1,000 | 93.8 | 60.9 | 32.9 |
+| 100 | 10,000 | 938 | 609 | 329 |
+| 500 | 50,000 | 4,692 | 3,047 | 1,645 |
+
+These are note shares applied to a TAC amount. They are not value-weighted recovery.
+
+### 9.5 Limitations
+
+- **Not value-weighted.** Every share is a share of notes.
+- **Kernels and range proofs are not re-verified by the indexer.** It classifies transactions and follows spends.
+  The crate's tests verify the cryptography on the authentic fixture, not on mainnet notes.
+- **The frontier hook is not measured.** The index does not record which spent notes were once tracked, so it
+  cannot count histories that would stop at a tracked note. Shorter walks from that hook are not in these figures.
+- **Not comparable with the bounty's count.** The bounty counted 230 of 4,546 unspent notes over the limit on
+  2026-11-22. This run is later, uses a different snapshot, and separates over-limit histories (129) from
+  histories that leave the graph (239).
+- **An upstream observation, not part of this entry.** The reflection's live set holds 3,139 entries, of which 2,314
+  match unspent notes. Of the rest, 780 were spent on Bitcoin at heights 949,098–956,635 by transactions the
+  pre-launch seed does not contain, and 44 are not on the walked graph. None of this changes the counts above,
+  which classify notes by what Bitcoin shows. The index also saw 74 TAC notes destroyed by plain spends and
+  162 envelopes it could not decode.
+- **Point in time.** The figures hold at height 978,544 and will drift as notes move.
 
 ## 10. Risks, and what was not tested
 
@@ -348,8 +418,8 @@ record which spent notes were once tracked.
 1. **No guest wiring.** §6 is a specification. No reflection ELF, digest or verifying key changes, and the stdin
    layout and assembler parity for the new sections are not exercised end to end.
 2. **No in-guest cycle measurement.** The per-hop figure is the repo's own; insert and anchor costs are estimates.
-3. **No live data.** The catch-up size, `r`, and how many stuck notes have a tracked frontier are unmeasured; §9
-   gives the commands.
+3. **Coverage is measured in notes, not value.** §9 measures it on mainnet; the frontier hook's effect and the
+   value of stranded notes stay unmeasured.
 7. **Fixture size.** The authentic fixture is 357 KB (258 range proofs of 591 bytes, hex). It can be regenerated
    with the script; the range prover is randomized, so a regenerated fixture differs byte for byte and verifies
    just the same.
