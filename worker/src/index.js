@@ -92,6 +92,7 @@ import { bech32, bech32m } from '@scure/base';
 import { buildScanReflectionAttester } from './reflection-attest.js';
 import { buildTreeLevels } from './merkle-levels.js';
 import { burnsAwaitingBundle } from './pending-burns.js';
+import { makeOwnBlockReads } from './own-blocks.js';
 import { handleFarm, farmActivityTick } from './farm-program.js';
 import { buildConfidentialSettler, FREE_POSTED_TYPES } from './confidential-settle.js';
 import { pvDeadline, pvFees, settleCalldata as openSettleCalldata, carriesPublicValues, checkPostedShape } from './confidential-open.js';
@@ -896,8 +897,8 @@ function scanReflectionAttesterFor(env, network) {
   let lastEthContentHash = null, lastEthCandidate = null;
   const att = buildScanReflectionAttester(env, {
     deps: { secp, keccak256: keccak_256, sha256 },
-    api: apiText,
-    apiRawBytes,
+    api: _blockReads.text,
+    apiRawBytes: _blockReads.raw,
     network,
     classifyTx: ({ rawHex }) => classifyConfidentialTx(rawHex),
     ethBundleSource: async ({ from, to, blocks }) => {
@@ -2693,7 +2694,7 @@ async function buildBurndepBundle({ env, network, noteTxid, noteVout, asset, max
   // where a request that failed at once would be read as a failed trace. A longer rest still ends it (handleBurnDepositTrace answers 202).
   const patient = { waitCoolingMs: 12_000 };
   const res = await traceBurnDepositProvenance({
-    env, apiText: (e, p, o = {}, n) => apiText(e, p, { ...patient, ...o }, n), apiRawBytes: (e, p, n, o = {}) => apiRawBytes(e, p, n, { ...patient, ...o }),
+    env, apiText: (e, p, o = {}, n) => _blockReads.text(e, p, { ...patient, ...o }, n), apiRawBytes: (e, p, n, o = {}) => _blockReads.raw(e, p, n, { ...patient, ...o }),
     network, outpointKey: pool.outpointKey, sha256, trace, maxDepth, deadline,
     note: { txid: noteTxid, vout: noteVout },
     leaves: [{ txid: asset.etch_txid, vout: asset.etch_vout || 0 }],
@@ -3108,7 +3109,7 @@ export async function burnDepositCheckOutcome(env, network, body, hooks = null) 
   const anchorHeight = snap && Number.isInteger(snap.attestedHeight) ? snap.attestedHeight : null;
   if (anchorHeight == null) return { status: 409, body: { ok: false, error: 'no reflection state available yet to check against' } };
 
-  const admission = makeBurndepAdmission({ env, api: apiText, apiRawBytes, network, kit, deps });
+  const admission = makeBurndepAdmission({ env, api: _blockReads.text, apiRawBytes: _blockReads.raw, network, kit, deps });
   let enriched, withHeaders;
   const t0 = Date.now();
   let tEnriched = t0, tHeaders = t0;
@@ -10959,6 +10960,8 @@ async function apiRawBytes(env, path, network = 'signet', opts = {}) {
   }
   throw new Error(`raw ${path} — all sources failed [${errs.join(', ')}]`);
 }
+// the reflection's and the burn-deposit admission's block reads: our own node first (own-blocks.js)
+const _blockReads = makeOwnBlockReads({ apiText, apiRawBytes });
 async function apiJson(env, path, opts = {}, network = 'signet') {
   const r = await apiFetch(env, network, path, opts);
   if (!r.ok) throw new Error(`${network} ${r.status}: ${(await r.text()).slice(0, 200)}`);
