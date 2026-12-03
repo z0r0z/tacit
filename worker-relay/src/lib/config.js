@@ -166,6 +166,8 @@ export const CFG = {
   // from the relay wallet that holds the subname, at gas no dearer than SNAPSHOT_POINTER_MAX_GWEI.
   snapshotPointer: process.env.SNAPSHOT_POINTER === '1',
   snapshotPointerMaxGwei: num('SNAPSHOT_POINTER_MAX_GWEI', 3),
+  // The node box's checkpoint that the same record dates (lib/checkpoint-stamp.js); SNAPSHOT_CHECKPOINT_URL=off leaves it out.
+  snapshotCheckpointUrl: opt('SNAPSHOT_CHECKPOINT_URL', 'https://node.tacit.finance/checkpoints/latest.json'),
   // The same step appends the tacit chain's next header (TacitHeaders.append) every TACIT_HEADERS_EVERY_SECS when TACIT_HEADERS names the
   // deployed contract, at the same gas ceiling; off until then.
   tacitHeaders: opt('TACIT_HEADERS', ''),
