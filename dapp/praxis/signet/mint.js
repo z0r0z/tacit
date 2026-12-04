@@ -1,7 +1,7 @@
 // Minting txBTC on signet: where an account's mint of one listed lock stands, and the calls that finish it.
 // No DOM and no wallet here, so tests/praxis-mint.test.mjs can run all of it offline.
 import {
-  SELECTOR, encodeCall, parseLock, taprootAddress, relayView, claimPlan, advanceData, bookData, depositData,
+  SELECTOR, CONFIRMATIONS, encodeCall, parseLock, taprootAddress, relayView, claimPlan, advanceData, bookData, depositData,
 } from '/praxis/signet/gate.js?cb=2cd6f6f6';
 
 export const SEPOLIA = '0xaa36a7';
@@ -55,7 +55,10 @@ export async function mintState({ view, locks, chain, outputKey, account, size, 
   if (!same(await view.bookedBy(outputKey, 'finalized'), account)) return { ...at, step: 'booking' };
   const paid = await paymentTo({ chain, address, size });
   if (!paid) return { ...at, step: 'pay' };
-  return { ...at, step: paid.confirmed ? 'ready' : 'seen', paid };
+  if (!paid.confirmed) return { ...at, step: 'seen', paid };
+  // claimPlan proves a payment only once signet has built on its block: do not offer to mint before then
+  const needs = paid.height + CONFIRMATIONS - (await chain.tipHeight());
+  return { ...at, step: needs > 0 ? 'seen' : 'ready', paid: { ...paid, needs: Math.max(needs, 0) } };
 }
 
 /**

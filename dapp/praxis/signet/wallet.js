@@ -22,6 +22,8 @@ export function injectedWallet(provider = globalThis.ethereum, { every = 3000, w
     chain: () => ask('eth_chainId'),
     switchTo: (chainId) => ask('wallet_switchEthereumChain', [{ chainId }]),
     send: ({ from, to, data }) => ask('eth_sendTransaction', [{ from, to, data }]),
+    /** EIP-747. Its parameters are an object, not an array, unlike every other call here. */
+    watch: ({ address, symbol, decimals }) => ask('wallet_watchAsset', { type: 'ERC20', options: { address, symbol, decimals } }),
     /** waits for the receipt and tells a reverted transaction from a mined one */
     mined: async (hash) => {
       for (;;) {

@@ -37,7 +37,9 @@ const caller = ({ booked = NONE, final = booked, locks = lock(), supply = 0n, ba
     return '0x' + answers[selector];
   };
 
-const utxoChain = (utxos) => ({ utxos: async (a) => (assert.equal(a, ADDRESS), utxos) });
+// signet, with one block already built on the payment's
+const TIP = 333747;
+const utxoChain = (utxos, tip = TIP) => ({ utxos: async (a) => (assert.equal(a, ADDRESS), utxos), tipHeight: async () => tip });
 const paid = (value, confirmed, height = 333746) => ({ txid: 'f0'.repeat(32), value, status: { confirmed, block_height: confirmed ? height : undefined } });
 const state = (over = {}, chain = utxoChain([]), account = ME) =>
   mintState({ view: poolView(caller(over), POOL), locks: GATE, chain, outputKey: KEY, account, size: SIZE });
@@ -74,7 +76,18 @@ await test('a final booking asks for the payment, and sees it arrive', async () 
   assert.equal((await state({ booked: ME }, utxoChain([paid(10000, false)]))).step, 'seen');
   const ready = await state({ booked: ME }, utxoChain([paid(10000, true)]));
   assert.equal(ready.step, 'ready');
-  assert.deepEqual(ready.paid, { txid: 'f0'.repeat(32), sats: 10000, confirmed: true, height: 333746 });
+  assert.deepEqual(ready.paid, { txid: 'f0'.repeat(32), sats: 10000, confirmed: true, height: 333746, needs: 0 });
+});
+
+await test('a payment with no block on top of it is not ready to mint', async () => {
+  // the live page offered to mint the moment the payment confirmed, and claimPlan then wanted another block
+  const flat = await state({ booked: ME }, utxoChain([paid(10000, true, 333746)], 333746));
+  assert.equal(flat.step, 'seen');
+  assert.equal(flat.paid.needs, 1);
+  assert.equal(flat.paid.confirmed, true);
+  const deep = await state({ booked: ME }, utxoChain([paid(10000, true, 333740)], 333747));
+  assert.equal(deep.step, 'ready');
+  assert.equal(deep.paid.needs, 0);
 });
 
 await test('a confirmed payment wins over one still in the mempool', async () => {
@@ -90,7 +103,7 @@ await test('a claimed lock is minted, and stays so whoever booked it', async () 
 
 // three listed locks: the first already minted, the second booked by somebody else, the third open
 const THREE = ['01'.repeat(32), '02'.repeat(32), '03'.repeat(32)];
-const anyAddress = (utxos) => ({ utxos: async () => utxos });
+const anyAddress = (utxos) => ({ utxos: async () => utxos, tipHeight: async () => TIP });
 const shelf = (over) => ({
   ...poolView(caller(), POOL),
   lock: async (_locks, key) => ({ claimed: key === THREE[0], sats: 10000n, holder: POOL, ...(over?.lock?.(key) || {}) }),

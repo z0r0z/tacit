@@ -35,6 +35,8 @@ const ME = '0xaAaAaaAAaaaaAAaAAAAAaaaaAaAaaAAAaaAaAAaA', OTHER = '0x' + 'bb'.rep
 const KEY = '08c337dabb1a2411cb50d54b03dd594f2f10963dbcc636c81fb6a4f72ef2339c';
 const ADDRESS = 'tb1pprpn0k4mrgjprj6s649s8h2efuh3p93ahnrrdjqlk6j0wthjxwwq7jurxt';
 const PAYMENT = 'f0'.repeat(32), HEIGHT = 333746;
+// a second listed lock, so a shelf with something still open can be tested
+const KEY2 = 'a1'.repeat(32);
 const RECORD = {
   mint: { size: 10000, keys: [KEY] },
   contracts: { pool: POOL, locks: GATE, relay: RELAY, token: TOKEN },
@@ -50,18 +52,26 @@ const b = await chromium.launch();
 async function fresh({
   wallet = { accounts: [ME], chainId: '0xaa36a7' }, booked = NONE, final = booked, claimed = false,
   utxos = [], relayTip = HEIGHT + 1, viewport = { width: 1280, height: 900 }, scheme = 'light', balance = 0n,
+  supply = 0n, signetTip = HEIGHT + 1, keys = null,
 } = {}) {
   const ctx = await b.newContext({ viewport, colorScheme: scheme });
   const page = await ctx.newPage();
   const errs = [], csp = [], sent = [];
+  // the chain changes when a deposit lands, so the stand-in has to as well
+  let claimedNow = claimed, supplyNow = supply, balanceNow = balance;
   page.on('pageerror', (e) => errs.push(e.message));
   page.on('console', (m) => { const t = m.text(); if (/Content Security Policy|Refused to/i.test(t)) csp.push(t.slice(0, 200)); });
   await page.route(/^https?:\/\/(?!127\.0\.0\.1)/, (route) => route.abort());
-  await page.route(`${BASE}/praxis/signet/rounds.json`, (route) => route.fulfill(json(RECORD)));
+  const record = keys ? { ...RECORD, mint: { ...RECORD.mint, keys } } : RECORD;
+  await page.route(`${BASE}/praxis/signet/rounds.json`, (route) => route.fulfill(json(record)));
 
   // a wallet the test drives: it records what the page asks it to send and answers with a receipt
   if (wallet) {
-    await page.exposeFunction('__sent', (tx) => { sent.push(tx); return '0x' + 'ab'.repeat(32); });
+    await page.exposeFunction('__sent', (tx) => {
+      sent.push(tx);
+      if (tx.data?.startsWith('0x' + SELECTOR.deposit)) { claimedNow = true; supplyNow += 10n ** 14n; balanceNow += 10n ** 14n; }
+      return '0x' + 'ab'.repeat(32);
+    });
     await page.addInitScript(({ accounts, chainId }) => {
       window.ethereum = {
         request: async ({ method, params }) => {
@@ -70,6 +80,7 @@ async function fresh({
           if (method === 'eth_chainId') return chainId;
           if (method === 'wallet_switchEthereumChain') return null;
           if (method === 'eth_sendTransaction') return window.__sent(params[0]);
+          if (method === 'wallet_watchAsset') { window.__watched = params; return true; }
           if (method === 'eth_getTransactionReceipt') return { status: '0x1' };
           throw Object.assign(new Error('unsupported ' + method), { code: -32601 });
         },
@@ -80,7 +91,7 @@ async function fresh({
   await page.route('https://mempool.space/signet/api/**', (route) => {
     const path = new URL(route.request().url()).pathname.replace('/signet/api', '');
     if (path === `/address/${ADDRESS}/utxo`) return route.fulfill(json(utxos));
-    if (path === '/blocks/tip/height') return route.fulfill(plain(HEIGHT + 1));
+    if (path === '/blocks/tip/height') return route.fulfill(plain(signetTip));
     if (path === `/tx/${PAYMENT}`) return route.fulfill(json({ status: { confirmed: true, block_height: HEIGHT }, vout: [{ scriptpubkey: '5120' + KEY, value: 10000 }] }));
     if (path === `/tx/${PAYMENT}/hex`) return route.fulfill(plain('02000000' + '00'.repeat(60)));
     if (path === `/tx/${PAYMENT}/merkle-proof`) return route.fulfill(json({ block_height: HEIGHT, merkle: [], pos: 0 }));
@@ -91,11 +102,13 @@ async function fresh({
   await page.route('https://ethereum-sepolia-rpc.publicnode.com/**', (route) => {
     const q = JSON.parse(route.request().postData() || '{}');
     const [{ to, data }, tag] = q.params;
-    const selector = data.slice(2, 10);
+    const selector = data.slice(2, 10), askedKey = data.slice(10, 74);
+    const other = askedKey === KEY2;
     const answers = {
       [SELECTOR.poolLocks]: word(GATE), [SELECTOR.token]: word(TOKEN), [SELECTOR.size]: word(10000),
-      [SELECTOR.bookedBy]: word(tag === 'finalized' ? final : booked), [SELECTOR.balanceOf]: word(balance),
-      [SELECTOR.locks]: lockWords({ claimed }).slice(2),
+      [SELECTOR.bookedBy]: word(other ? NONE : tag === 'finalized' ? final : booked), [SELECTOR.balanceOf]: word(balanceNow),
+      [SELECTOR.totalSupply]: word(supplyNow),
+      [SELECTOR.locks]: lockWords({ claimed: other ? false : claimedNow }).slice(2),
       [SELECTOR.tipHeight]: word(relayTip), [SELECTOR.blockHeight]: word(1),
     };
     if (!(selector in answers)) return route.fulfill(json({ jsonrpc: '2.0', id: q.id, error: { message: 'unexpected ' + selector + ' to ' + to } }));
@@ -125,6 +138,7 @@ console.log('a wallet that has not been connected');
 {
   const { ctx, text, button, shot, errs } = await fresh();
   ok(/1 lock is listed for minting/.test(await text('#mint-say')), 'the listed locks are counted before connecting');
+  ok((await text('#mint-size')) === '10,000' && (await text('#mint-done')) === '0/1' && (await text('#mint-supply')) === '0', 'the figures come off the pool');
   ok((await button()) === 'Connect a wallet', 'the button connects');
   ok(errs.length === 0, 'no errors ' + JSON.stringify(errs));
   await shot('mint-before-connect');
@@ -151,6 +165,28 @@ console.log('taking a lock');
   await page.waitForTimeout(900);
   ok(sent.length === 1 && sent[0].to.toLowerCase() === POOL && sent[0].data === '0x' + SELECTOR.book + KEY, 'it sends book(outputKey) to the pool ' + JSON.stringify(sent));
   await shot('mint-book');
+  await ctx.close();
+}
+
+console.log('adding the token to the wallet');
+{
+  const { ctx, page, connect } = await fresh();
+  await connect();
+  ok(await page.isVisible('#mint-add'), 'the offer is there once a wallet is on Sepolia');
+  await page.click('#mint-add');
+  await page.waitForTimeout(400);
+  const asked = await page.evaluate(() => window.__watched);
+  // EIP-747 takes an object, not an array: a wallet rejects the array form
+  ok(asked && !Array.isArray(asked) && asked.type === 'ERC20', 'it asks the EIP-747 way ' + JSON.stringify(asked));
+  ok(asked?.options?.address?.toLowerCase() === TOKEN && asked.options.symbol === 'txBTC' && asked.options.decimals === 18, 'with the pool\'s own token');
+  await ctx.close();
+}
+
+console.log('no wallet on the wrong network');
+{
+  const { ctx, page, connect } = await fresh({ wallet: { accounts: [ME], chainId: '0x1' } });
+  await connect();
+  ok(!(await page.isVisible('#mint-add')), 'nothing to add while the network is wrong');
   await ctx.close();
 }
 
@@ -185,6 +221,19 @@ console.log('a payment still in the mempool');
   await ctx.close();
 }
 
+console.log('a payment with no block on top of it');
+{
+  // signet has not built on the payment's block yet, so claimPlan could not prove it: do not offer to mint
+  const { ctx, text, button, connect } = await fresh({
+    booked: ME, final: ME, signetTip: HEIGHT,
+    utxos: [{ txid: PAYMENT, vout: 0, value: 10000, status: { confirmed: true, block_height: HEIGHT } }],
+  });
+  await connect();
+  ok(/needs 1 more block on top of it/.test(await text('#mint-say')), 'it says how many blocks are wanted: ' + (await text('#mint-say')));
+  ok((await button()) === null, 'and offers no mint it cannot carry out');
+  await ctx.close();
+}
+
 console.log('a payment under the size');
 {
   const { ctx, text, connect } = await fresh({ booked: ME, final: ME, utxos: [{ txid: PAYMENT, vout: 0, value: 9999, status: { confirmed: true, block_height: HEIGHT } }] });
@@ -201,10 +250,27 @@ console.log('minting');
   ok((await button()) === 'Mint 0.0001 txBTC', 'the button mints the size ' + (await button()));
   ok(/has its block/.test(await text('#mint-say')), 'it says the payment is ready');
   await page.click('#mint-do');
-  await page.waitForTimeout(1200);
+  await page.waitForTimeout(4000);
   ok(sent.length === 1 && sent[0].to.toLowerCase() === POOL, 'one transaction, to the pool ' + JSON.stringify(sent.map((s) => s.to)));
   ok(sent[0]?.data.startsWith('0x' + SELECTOR.deposit), 'and it is deposit(...)');
+  // the panel moves on to the next open lock, so it has to say what just happened
+  ok(/Minted 0.0001 txBTC/.test(await text('#mint-say')), 'the mint that landed is said: ' + (await text('#mint-say')));
   await shot('mint-ready');
+  await ctx.close();
+}
+
+console.log('a mint that lands while another lock is open');
+{
+  const paid = [{ txid: PAYMENT, vout: 0, value: 10000, status: { confirmed: true, block_height: HEIGHT } }];
+  const { ctx, page, text, button, connect } = await fresh({ booked: ME, final: ME, utxos: paid, keys: [KEY, KEY2] });
+  await connect();
+  await page.click('#mint-do');
+  await page.waitForTimeout(4000);
+  // the panel has moved on to the open lock, so it has to say what just happened rather than go quiet
+  ok(/Minted 0.0001 txBTC to your wallet/.test(await text('#mint-say')), 'the mint is said: ' + (await text('#mint-say')));
+  ok(/Take another lock/.test(await text('#mint-say')), 'and it points at the next one');
+  ok((await button()) === 'Take this lock', 'which is ready to take');
+  ok((await text('#mint-done')) === '1/2', 'the figures move with it');
   await ctx.close();
 }
 
@@ -214,7 +280,8 @@ console.log('a relay left behind sends its headers first');
   const { ctx, page, sent, connect } = await fresh({ booked: ME, final: ME, utxos: paid, relayTip: HEIGHT - 30 });
   await connect();
   await page.click('#mint-do');
-  await page.waitForTimeout(1500);
+  // thirty-one headers come in one at a time through the intercepted routes
+  await page.waitForTimeout(8000);
   // 31 headers short: one batch of twenty is sent on its own and the last eleven ride inside the deposit
   ok(sent.length === 2, 'a header batch and then the mint, ' + sent.length);
   ok(sent[0]?.to.toLowerCase() === RELAY && sent[0].data.startsWith('0x' + SELECTOR.advanceTip), 'the headers go to the relay');
@@ -224,9 +291,10 @@ console.log('a relay left behind sends its headers first');
 
 console.log('a lock already minted');
 {
-  const { ctx, text, button, shot, connect } = await fresh({ booked: ME, final: ME, claimed: true, balance: 10n ** 14n });
+  const { ctx, text, button, shot, connect } = await fresh({ booked: ME, final: ME, claimed: true, balance: 10n ** 14n, supply: 10n ** 14n });
   await connect();
   ok(/Minted 0.0001 txBTC/.test(await text('#mint-say')), 'it says so ' + (await text('#mint-say')));
+  ok((await text('#mint-supply')) === '0.0001' && (await text('#mint-done')) === '1/1', 'the figures count the mint ' + (await text('#mint-done')));
   ok(/0.0001/.test(await text('#mint-facts')), 'and shows the balance');
   ok((await button()) === null, 'nothing open to take');
   await shot('mint-minted');

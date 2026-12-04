@@ -1,6 +1,6 @@
 // The mint panel on the Praxis signet page. It draws the four steps in the page's own list style and leaves exactly
 // one thing to do at a time. Every dependency is given to it, so tests drive it without a wallet.
-import { SEPOLIA, poolView, pickLock, bookCall, mintCalls } from '/praxis/signet/mint.js?cb=0310e36f';
+import { SEPOLIA, poolView, pickLock, bookCall, mintCalls } from '/praxis/signet/mint.js?cb=3cf66293';
 
 const SIGNET = 'https://mempool.space/signet';
 const STEPS = [
@@ -53,11 +53,18 @@ export function mintPanel({ doc, world, wallet, every = 20_000, timer = setTimeo
     if (!wallet.available()) return `${some}. Open this page in a browser with an Ethereum wallet to take one.`;
     if (!at.account) return `${some}. Connect a wallet to take one.`;
     if (at.chain !== SEPOLIA) return 'This mint is on Sepolia. Switch the wallet’s network to go on.';
+    if (at.minted && (!lock || lock.step === 'open')) {
+      return `Minted ${asToken(at.minted)} txBTC to your wallet. Take another lock whenever you like.`;
+    }
     if (!lock) return 'Every listed lock has been taken. More are listed as the test goes on.';
     if (lock.step === 'open') return `${some}. Take this one and it is yours to pay.`;
     if (lock.step === 'booking') return 'The lock is yours. Wait for the booking to be final before paying it — about thirteen minutes. The page watches for it.';
     if (lock.step === 'pay') return `Send exactly ${num(size)} sats to the address below, from any signet wallet. The page watches the address.`;
-    if (lock.step === 'seen') return `A payment of ${num(lock.paid.sats)} sats is in signet’s mempool. Minting needs a block on it.`;
+    if (lock.step === 'seen' && !lock.paid.confirmed) return `A payment of ${num(lock.paid.sats)} sats is in signet’s mempool. Minting needs a block on it.`;
+    if (lock.step === 'seen') {
+      const n = lock.paid.needs;
+      return `The payment is in signet block ${num(lock.paid.height)}. Minting needs ${n} more block${n === 1 ? '' : 's'} on top of it.`;
+    }
     if (lock.step === 'ready') return `The payment has its block. Mint ${asToken(size)} txBTC.`;
     if (lock.step === 'minted') return `Minted ${asToken(lock.sats)} txBTC against this lock.`;
     return '';
@@ -87,7 +94,18 @@ export function mintPanel({ doc, world, wallet, every = 20_000, timer = setTimeo
     return rows;
   }
 
+  /** the three figures at the head of the panel: all of it is read off the pool, none of it is counted here */
+  function drawFigures() {
+    const size = Number(at.size || 0);
+    const supply = at.supply === undefined || at.supply === null ? null : Number(at.supply) / 1e18;
+    $('mint-supply').textContent = supply === null ? '…' : supply.toFixed(8).replace(/0+$/, '').replace(/\.$/, '');
+    // every lock mints the pool's size exactly once, so the supply says how many have been minted
+    $('mint-done').textContent = supply === null || !size ? '…' : `${Math.round((supply * 1e8) / size)}/${world.keys.length}`;
+    $('mint-size').textContent = size ? num(size) : '…';
+  }
+
   function draw() {
+    drawFigures();
     $('mint-steps').replaceChildren(...drawSteps());
     $('mint-say').textContent = message();
     $('mint-say').className = at.trouble ? 'mint-say bad' : 'mint-say';
@@ -96,6 +114,8 @@ export function mintPanel({ doc, world, wallet, every = 20_000, timer = setTimeo
     button.hidden = !act;
     button.disabled = !act;
     if (act) { button.textContent = act.label; pending = act.run; }
+    const add = $('mint-add');
+    add.hidden = !(at.account && at.token && at.chain === SEPOLIA);
     const copy = $('mint-copy');
     const payable = at.lock && ['pay', 'seen'].includes(at.lock.step);
     copy.hidden = !payable;
@@ -117,6 +137,7 @@ export function mintPanel({ doc, world, wallet, every = 20_000, timer = setTimeo
     at.lock = state;
     at.shelf = states.concat(state && !states.includes(state) ? [state] : []);
     at.balance = at.account ? await view.balanceOf(at.token, at.account) : null;
+    at.supply = await view.totalSupply(at.token);
   }
 
   /** a read that fails leaves the panel as it was and says so, rather than emptying it */
@@ -152,6 +173,7 @@ export function mintPanel({ doc, world, wallet, every = 20_000, timer = setTimeo
   };
 
   async function book() {
+    at.minted = null;
     try { await sent('Taking the lock', [bookCall(world.pool, at.lock.outputKey)]); await refresh(); }
     catch (e) { at.busy = ''; say(e.message); }
   }
@@ -162,6 +184,7 @@ export function mintPanel({ doc, world, wallet, every = 20_000, timer = setTimeo
       const plan = await mintCalls({ call: world.call, chain: world.chain, pool: world.pool, relay: world.relay, outputKey: at.lock.outputKey, txid: at.lock.paid.txid });
       if (plan.wait) { at.busy = ''; return say(`The payment needs ${plan.wait} more signet block${plan.wait === 1 ? '' : 's'}.`); }
       await sent('Minting', plan.calls);
+      at.minted = at.size;
       await refresh();
     } catch (e) { at.busy = ''; say(e.message); }
   }
@@ -188,6 +211,10 @@ export function mintPanel({ doc, world, wallet, every = 20_000, timer = setTimeo
   async function start() {
     $('mint-do').addEventListener('click', () => pending?.());
     $('mint-copy').addEventListener('click', copyAddress);
+    $('mint-add').addEventListener('click', async () => {
+      try { await wallet.watch({ address: at.token, symbol: 'txBTC', decimals: 18 }); }
+      catch (e) { say(e.message); }
+    });
     $('mint').hidden = false;
     at.chain = wallet.available() ? await wallet.chain().catch(() => null) : null;
     at.account = await wallet.accountIfKnown();
