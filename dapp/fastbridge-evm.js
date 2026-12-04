@@ -849,11 +849,13 @@ export function makeOwnLockFinder({ ux, hmacSha256, walletPriv }) {
   return async ({ events = null } = {}) => {
     const set = (!events && (await shared())) || await (async () => {
       const evs = events || (await ux.fetchEvents({ toBlock: 'latest' }));
-      const need = [...new Set(evs.filter((e) => e && e.type === 'LockLeavesInserted' && e.txHash).map((e) => e.txHash))].filter((h) => !inputs.has(h));
+      // (the pool module says how a lock's transaction is read, where it can; else the input is read here)
+      const reads = typeof ux.lockReaders === 'function' ? await ux.lockReaders(evs) : null;
+      const need = reads ? [] : [...new Set(evs.filter((e) => e && e.type === 'LockLeavesInserted' && e.txHash).map((e) => e.txHash))].filter((h) => !inputs.has(h));
       if (need.length > 1 && typeof ux.readTxs === 'function') {
         try { const m = await ux.readTxs(need); for (const h of need) { const t = m.get(String(h).toLowerCase()); if (t && t.input) inputs.set(h, t.input); } } catch { /* one by one in the scan */ }
       }
-      return ux.lockScan.scanLockLeaves({ events: evs, getTxInput });
+      return ux.lockScan.scanLockLeaves({ events: evs, getTxInput, ...(reads || {}) });
     })();
     const out = [];
     set.lockLeaves.forEach((leaf, i) => {
