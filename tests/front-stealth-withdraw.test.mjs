@@ -116,7 +116,7 @@ await test('the send hands a meta-address, or an 0x address with the toggle on, 
 await test('the Send button passes the typed text through, and the toggle is drawn for TAC on the Tacit chain and keeps its state', async () => {
   ok(/if \(k === 'ctac'\) return S\.key && u \? hxChainPayGo\(u, hxRcptKind\(\) === 'eth' \? hxTo\(\) : HX\.rcpt\)/.test(page), 'the ctac send does not pass HX.rcpt');
   ok(/id="hx-stealth-l"\$\{HX\.send === 'ctac' \? '' : html` hidden`\}><input type="checkbox" id="hx-stealth"\$\{HX\.stealth \? html` checked` : ''\}>/.test(page), 'the toggle markup');
-  ok(/sx\.onchange = \(e\) => \{ HX\.stealth = !!e\.target\.checked; hxQuoteSoon\(true\); \}/.test(page), 'the toggle does not keep its state');
+  ok(/sx\.onchange = \(e\) => \{ HX\.stealth = !!e\.target\.checked; hxStealthNote\(\); hxQuoteSoon\(true\); \}/.test(page), 'the toggle does not keep its state, or does not show the note');
   ok(/import \{ isMeta as isStealthMeta, parseMeta as parseStealthMeta \} from '\/stealth-withdraw\.js'/.test(page), 'the import');
 });
 
@@ -139,6 +139,30 @@ await test('a stealth send with the PQ toggle on passes { pq: true } to withdraw
   ok(c[0][0] === 'stealth' && !c[0][3]?.pq, 'PQ stays off when the toggle is off: ' + J(c));
   c = await payRun({ stealth: false, stealthPq: true, pqExits: true }, ADDR);
   ok(c.some((x) => x[0] === 'plain') && !c.some((x) => x[0] === 'stealth'), 'PQ does not turn a plain withdrawal into a stealth one: ' + J(c));
+});
+
+await test('the privacy note shows for a meta-address, and for an 0x address only with the toggle on, and only for TAC on the Tacit chain', async () => {
+  const src = cut(page, 'const HX_STEALTH_NOTE = ', '// Private receive (stealth-inbox.js');
+  const at = (HX) => { const el = { hidden: true }; const f = run(src, { HX, isStealthMeta: isMeta, $: (q) => (q === '#hx-stealth-note' ? el : null) }, 'hxStealthOn, hxStealthNote, HX_STEALTH_NOTE'); f.hxStealthNote(); return { on: f.hxStealthOn(), shown: !el.hidden, note: f.HX_STEALTH_NOTE }; };
+  let r = at({ send: 'ctac', rcpt: META_OK });
+  ok(r.on && r.shown, J(r));
+  ok(/one-time address/.test(r.note) && /amount and the time stay public/.test(r.note) && /ERC-6538/.test(r.note) && /nothing is sent/.test(r.note), 'the note does not say what stays public and what happens with no registration');
+  ok(!/[\u2013\u2014]/.test(r.note), 'no dashes in the copy');
+  ok(at({ send: 'ctac', rcpt: ADDR, stealth: true }).shown, 'an 0x address with the toggle on');
+  ok(!at({ send: 'ctac', rcpt: ADDR, stealth: false }).shown, 'an 0x address with the toggle off is a plain withdrawal');
+  ok(!at({ send: 'ctac', rcpt: 'tacit1abc', stealth: true }).shown, 'a payment on the chain');
+  ok(!at({ send: 'eth', rcpt: META_OK }).shown, 'another asset');
+  ok(/id="hx-stealth-note"\$\{hxStealthOn\(\) \? '' : html` hidden`\}>\$\{HX_STEALTH_NOTE\} <a href="#private-receive">Private receive<\/a>/.test(page), 'the note markup and its link');
+  ok(/hxRcptCheck\(\); hxRecentPaint\(\); hxHave\(\); hxStealthNote\(\); \}/.test(page), 'typing does not update the note');
+});
+
+await test('#private-receive opens the recipient\'s view (stealth-inbox.js), loaded only then, and asks for the wallet first', async () => {
+  const opened = [], toasts = [], sheets = [];
+  const f = run(cut(page, 'async function stealthInboxOpen(', 'var CH = null;'), { S: { key: null }, toast: (t) => toasts.push(t), openSheet: (n) => sheets.push(n) }, 'stealthInboxOpen');
+  await f.stealthInboxOpen();
+  ok(toasts.length === 1 && sheets[0] === 'wallet' && !opened.length, 'a locked wallet is not asked to open first');
+  ok(/if \(h === 'private-receive'\) \{ history\.replaceState\(null, '', location\.pathname \+ location\.search\); stealthInboxOpen\(\)/.test(page), 'the route');
+  ok(/import\('\/stealth-inbox\.js\?cb=[0-9a-f]{8}'\)/.test(page) && !/^import .*stealth-inbox/m.test(page), 'stealth-inbox.js is loaded only when opened');
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
