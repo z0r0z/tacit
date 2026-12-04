@@ -6,7 +6,7 @@ Status: design with tests, no deploy. Entry for [`docs/STUCK-TAC-BOUNTY.md`](STU
 - JS mirror: [`dapp/burn-deposit-voa.js`](../dapp/burn-deposit-voa.js), tested in [`tests/burn-deposit-voa.test.mjs`](../tests/burn-deposit-voa.test.mjs)
 - Parity vector: [`contracts/sp1/confidential/fixtures/voa_anchor_vector.json`](../contracts/sp1/confidential/fixtures/voa_anchor_vector.json)
 - Authentic long history: [`contracts/sp1/confidential/fixtures/voa_long_history.txt`](../contracts/sp1/confidential/fixtures/voa_long_history.txt), written by [`tests/gen-voa-long-history.mjs`](../tests/gen-voa-long-history.mjs)
-- Coverage measurement: [`tools/voa-coverage.mjs`](../tools/voa-coverage.mjs), over the output of `tools/tac-history-index.mjs`; break-even: [`tools/voa-breakeven.mjs`](../tools/voa-breakeven.mjs)
+- Coverage measurement: [`tools/voa-coverage.mjs`](../tools/voa-coverage.mjs), over the output of `tools/tac-history-index.mjs` (`--inventory` for one provider's notes, §9.6); break-even: [`tools/voa-breakeven.mjs`](../tools/voa-breakeven.mjs)
 - SP1 execution bench (research only): [`contracts/sp1/confidential/provenance-voa/bench/`](../contracts/sp1/confidential/provenance-voa/bench), results in §11
 - Nothing else changes: `cxfer-core`, `reflect.rs`, the reflection digest, every verifying key and every contract are untouched.
 
@@ -426,6 +426,41 @@ These are note shares applied to a TAC amount. They are not value-weighted recov
   which classify notes by what Bitcoin shows. The index also saw 74 TAC notes destroyed by plain spends and
   162 envelopes it could not decode.
 - **Point in time.** The figures hold at height 978,544 and will drift as notes move.
+
+### 9.6 For providers
+
+**Today, without this entry.** A provider already has what it needs to sort what it holds. `lineageScreen` refuses, or
+prices through `lineageBps`, a lock whose notes the proof cannot follow. `tools/fastbridge-lp-inventory.mjs` opens the
+provider's own notes with its key (so it knows their amounts), asks the live trace about each, and splits them into
+bridgeable, shielded-pool exit, pool or farm trade, arrived from Ethereum, too long, and other. Then
+`tools/fastbridge-lp-bridge-home.mjs` brings home the bridgeable ones. This entry changes none of that, and nothing in
+it brings home a note that cannot go home today.
+
+**What VOA would add, under a successor generation.** The notes that tool classes `too long` split into two kinds: a
+history that reaches the etch by transfers but is over the limit, which checkpoints would recover, and a history
+that leaves the transfer graph, which they would not. `tools/voa-coverage.mjs --inventory` reads the inventory
+tool's output file as it is, and reports the first kind for that provider:
+
+```sh
+node tools/voa-coverage.mjs --index tac-index.json --inventory "$TMPDIR/fastbridge-lp-inventory.json"
+```
+
+The `provider` section gives the candidate notes and the sum of their amounts as the inventory file holds them. It
+also gives the reasons the other `too long` notes are not candidates, and the recovery workload: distinct transfers,
+how much ancestry the notes share, VOA inserts from real output counts, lower bounds on checkpoints and batches, and
+projected execution cycles (§11.2). It does not classify notes again: the inventory's `cls` stands, and a value that
+tool does not write is refused. A generation-bound note, or one with a generation-bound transfer in its history, is
+never a candidate.
+
+The section is aggregate only: counts, sums and workload, with no outpoint from the inventory. The summed amount is
+the operator's own figure and is sensitive, so the output should be kept private. The `--json` file is not anonymous
+as a whole, because its population list still holds the index's public outpoints, as it always has. Candidates are
+judged against the index's snapshot (its timestamp and attested height are in the section), not against live,
+verified unspent inventory. The figures are projections for a successor generation, not something a provider can act
+on today.
+
+Run over every over-limit note in the index, it reproduces §9.3: 129 candidates whose histories sum to 47,265
+transfers but share all but 1,782 of them (a 96% reduction), 4,971 inserts and about 9.3B projected execution cycles.
 
 ## 10. Risks, and what was not tested
 
