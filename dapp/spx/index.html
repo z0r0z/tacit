@@ -14,8 +14,8 @@
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-keepers.onrender.com" crossorigin>
 <script async src="/front-guard.js?cb=6924ffa7"></script>
-<script src="/front-route.js?cb=e8f268e3"></script>
-<script type="module" src="/px-strip.js?cb=e591019d" async fetchpriority="high"></script>
+<script src="/front-route.js?cb=b05de311"></script>
+<script type="module" src="/px-strip.js?cb=a9d5dc44" async fetchpriority="high"></script>
 <link rel="preload" href="/swap/card.css?cb=6be4f890" as="style">
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
@@ -37,7 +37,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=c683a2d0">
+<link rel="modulepreload" href="/front/main.js?cb=2481de88">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -72,8 +72,8 @@
 <link rel="modulepreload" href="/address-id.js?cb=01f14d36">
 <link rel="modulepreload" href="/address-view.js?cb=58dd4914">
 <link rel="modulepreload" href="/wallet-balances.js?cb=1cd3e7a4">
-<link rel="modulepreload" href="/portfolio.js?cb=e405a3be">
-<link rel="modulepreload" href="/px-strip.js?cb=e591019d">
+<link rel="modulepreload" href="/portfolio.js?cb=7f4a025e">
+<link rel="modulepreload" href="/px-strip.js?cb=a9d5dc44">
 <link rel="modulepreload" href="/lp-zap.js?cb=1cc6342a">
 <link rel="modulepreload" href="/lockmint-auto.js?cb=596b11e2">
 <link rel="modulepreload" href="/chain-received.js">
@@ -91,8 +91,12 @@
 <link rel="modulepreload" href="/bridge-in.js?cb=5414e5a9">
 <link rel="modulepreload" href="/bridge-tick.js?cb=8f677598">
 <link rel="modulepreload" href="/tacit-session.js?cb=4636e436">
-<link rel="modulepreload" href="/activity.js?cb=ca969f85">
-<link rel="modulepreload" href="/swap/card.js?cb=0197f427">
+<link rel="modulepreload" href="/activity.js?cb=ae939f76">
+<link rel="modulepreload" href="/activity-preview.js?cb=7aa373c2">
+<link rel="modulepreload" href="/wallet-avatar.js?cb=434041ab">
+<link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
+<link rel="modulepreload" href="/sheet.js?cb=243e0ad1">
+<link rel="modulepreload" href="/swap/card.js?cb=4f79c4df">
 <link rel="modulepreload" href="/trade/wallet.js?cb=497e124b">
 <link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
 <link rel="modulepreload" href="/trade/fmt.js?cb=172824e5">
@@ -171,6 +175,7 @@
 /* Graphite: grey ground and cards, a raised plate for what is chosen, the serif Newsreader and the grotesk Schibsted for words (figures stay in the mono) */
 :root {
   --paper: #E6E6E4; --card: #F1F1EF; --field: #E9E9E7; --raise: #FFFFFF;
+  --card-highlight: color-mix(in srgb, var(--card) 93%, #fff);
   --ink: #17181B; --mute: #5C5D62; --faint: #636468; --hair: rgba(23,24,27,.10); --hair-2: rgba(23,24,27,.24);
   --scrim: rgba(23,24,27,.36); --lift: 0 22px 44px -28px rgba(23,24,27,.45); --skel: rgba(23,24,27,.08); --skel-hi: rgba(23,24,27,.02); --bar: #8B8C91;
   --float: 0 1px 2px rgba(23,24,27,.05), 0 30px 70px -50px rgba(23,24,27,.45);
@@ -290,7 +295,14 @@ main:focus { outline: none; }
 .dash-h .dash-worth { font-size: 13px; color: var(--mute); }
 .dash-h .dash-worth b { font: 400 22px/1 var(--serif); color: var(--ink); }
 .chip.tot b { font-weight: 500; }
-@media (max-width: 640px) { .chip.tot { display: none; } }
+@media (max-width: 640px) {
+  :root:not([data-page="spx"]) header.top .chip.tot {
+    min-height: var(--tap, 44px); padding-inline: 8px; background: transparent; border: 0;
+  }
+  @media (hover: hover) {
+    :root:not([data-page="spx"]) header.top .chip.tot:hover { text-decoration: underline; text-underline-offset: 3px; }
+  }
+}
 .dash .callout { margin: 0 0 10px; }
 /* Your Tacit on the front page: what each place holds, one press from the Portfolio page that lists it. */
 .dash-go { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 0; }
@@ -369,15 +381,6 @@ main:focus { outline: none; }
 
 /* ── hero ── */
 .hero { padding: 48px 0 28px; }
-/* a quiet line above the title that leads to the Tacit Praxis ceremony */
-.pxb { display: flex; align-items: center; gap: 10px; width: fit-content; max-width: 100%; margin: -18px auto 26px; padding: 6px 14px 6px 6px; border: 1px solid var(--hair-2); border-radius: 99px; font-size: 12px; line-height: 1.35; text-decoration: none; color: var(--mute); transition: border-color .15s, color .15s; }
-.pxb .tk { width: 24px; height: 24px; flex: none; }
-.pxb b { font-weight: 500; color: var(--ink); }
-.pxb i { font-style: normal; color: var(--ink); flex: none; }
-@media (hover: hover) { .pxb:hover { border-color: var(--ink); color: var(--ink); } }
-.pxb:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-@media (max-width: 480px) { .pxb { margin-top: -26px; font-size: 11.5px; } }
-.hero-t { margin: 0 auto 40px; text-align: center; }
 /* What is new, under the count: the chain and, while it is open, the airdrop. Two quiet pills of one make, each opening its page; side by side where they fit. */
 .says { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px 12px; margin: 36px 0 0; }
 .says:not(:has(.news:not([hidden]))) { display: none; }
@@ -403,17 +406,6 @@ main:focus { outline: none; }
 @media (prefers-reduced-motion: reduce) { .news { transition: none; } }
 /* the airdrop's pill goes when its chip does: once the airdrop closes, or signed in, where the Airdrop card in Your Tacit already shows it */
 .newsl.below:not(:has(> .news:not([hidden]))), .hero:has(~ #dash:not([hidden]) [data-dash-open="airdrop"]) .newsl.below { display: none; }
-/* the banner over the headline is the ceremony's, with how much of its TAC pot is earned so far (the points service's figure, read once the page is up) */
-.pxb { border-color: color-mix(in srgb, var(--orange) 45%, var(--hair-2)); background: color-mix(in srgb, var(--orange) 5%, transparent); border-radius: 22px; }
-.pxb-c { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
-.pxb-p { display: flex; align-items: center; gap: 10px; font: 400 11px/1 var(--mono); color: var(--mute); }
-.pxb-p { min-height: 11px; }
-.pxb-p[hidden] { display: flex !important; visibility: hidden; }      /* (its room is kept until it is read, so the page does not move) */
-.pxb-bar { flex: 1 1 auto; max-width: 240px; height: 4px; border-radius: 2px; background: var(--hair-2); overflow: hidden; }
-#pxb-fill { display: block; height: 100%; width: 0; background: var(--orange); border-radius: inherit; transition: width .6s ease; }
-@media (prefers-reduced-motion: reduce) { #pxb-fill { transition: none; } }
-.pxb-m { display: none; }
-@media (max-width: 560px) { .pxb-p { min-height: 21px; } .pxb-w { display: none; } .pxb-m { display: inline; } .pxb-p { flex-wrap: wrap; gap: 6px 10px; } .pxb-bar { flex: 1 0 100%; max-width: none; } }
 /* the front page under the card: the farms and their APR, and of the pills only the airdrop's;
    the card's pool line waits for an amount, and its Bitcoin and Ethereum switch is the Swap tab's (Shield's From lists Bitcoin's coins) */
 :root:not([data-page]) #hx .swc:has(#amt:placeholder-shown) #homes:has(> .one) { display: none; }
@@ -466,7 +458,7 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 .hero-t > .sub { font: 400 clamp(19px, 2.4vw, 22px)/1.3 var(--serif); letter-spacing: -.005em; max-width: 34em; margin: 0 auto; color: color-mix(in srgb, var(--ink) 72%, var(--mute)); text-wrap: balance; }
 .hero-t > .sub b { font: 400 .72em var(--mono); letter-spacing: -.03em; color: var(--ink); }
 /* wide screens: the card's button should come up the page, not sit under the fold of a laptop */
-@media (min-width: 641px) { .hero { padding-top: 20px; } .hero-t { margin-bottom: 18px; } .hero h1 { font-size: clamp(54px, 6.2vw, 76px); margin-bottom: 12px; } }
+@media (min-width: 641px) { .hero { padding-top: 20px; } .hero-t { margin: 0 auto 18px; text-align: center; } .hero h1 { font-size: clamp(54px, 6.2vw, 76px); margin-bottom: 12px; } }
 /* A plain text link, as the quiet kind of call to action. */
 .tl { font-weight: 500; text-decoration: underline; text-underline-offset: 4px; }
 
@@ -502,6 +494,7 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 .hx-sk i { display: block; border-radius: 16px; background: color-mix(in srgb, var(--ink) 4.5%, transparent); }
 .hx-sk .t { height: 24px; margin: 0 -8px 8px; border-radius: 12px; background: color-mix(in srgb, var(--ink) 3%, transparent); }
 .hx-sk .f { height: 130px; }
+:where(:root:not([data-page="spx"])) .hx-sk .f { height: 122px; }
 .hx-sk .p { height: 81px; }
 :where(:root:not([data-page="spx"])) .hx-sk .p { height: 70px; }
 @media (max-width: 640px) { :where(:root:not([data-page="spx"])) .hx-sk .p { height: 67px; } }
@@ -2099,7 +2092,7 @@ a.opt { color: inherit; text-decoration: none; }
 @media (prefers-reduced-motion: reduce) { .opt[aria-busy="true"] .opt-t::after { animation-duration: 1.8s; } .way[aria-busy="true"] .tk { animation: none; } .status.wait { animation: none; } }
 .more { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 18px; margin: 6px 0 0; }
 .more-in { margin-top: 10px; }
-.more-in > summary { cursor: pointer; text-align: center; font-size: 13px; color: var(--mute); margin: 6px 0 10px; }
+.more-in > summary { cursor: pointer; text-align: center; color: var(--mute); margin: 6px 0 10px; }
 .lockmore { margin-top: 8px; }
 .lockmore > summary { cursor: pointer; font-size: 13px; color: var(--mute); text-decoration: underline; text-underline-offset: 3px; }
 .lockmore[open] > summary { margin-bottom: 8px; }
@@ -2244,7 +2237,7 @@ html:not([data-page="spx"]) {
   & .hero-t > .sub { font: 400 16px/1.5 var(--sans); letter-spacing: 0; color: var(--mute); }
   & .hero-t > .sub b { font: 400 .88em var(--mono); color: var(--ink); }
   & .hero-t { margin-bottom: 26px; }
-  & .hx { border-radius: 20px; border-color: var(--hair); background: linear-gradient(180deg, color-mix(in srgb, var(--card) 93%, #fff) 0, var(--card) 140px); }
+  & .hx { border-radius: 20px; border-color: var(--hair); background: linear-gradient(180deg, var(--card-highlight) 0, var(--card) 140px); }
   /* the tabs: one plate, the chosen tab raised on it */
   & .hx-h { margin: 12px 12px 4px; padding: 3px; border: 0; border-radius: 12px; background: var(--field); }
   & .hx-h::after { display: none; }
@@ -2314,6 +2307,7 @@ html:not([data-page="spx"]) {
 html[data-page="spx"] .sec-a { display: none; }
 html:not([data-page="spx"]) {
   --serif: 'Instrument Serif', 'Instrument Serif Fallback', 'Instrument Serif Fallback T', 'Instrument Serif Fallback N', Georgia, serif;
+  &.mobile-home { --serif: 'Newsreader', 'Newsreader Fallback', 'Newsreader Fallback T', Georgia, serif; }
   & .hero h1 { font-size: clamp(50px, 13vw, 84px); line-height: .98; }
   /* the count, set as the crowd's is: a big figure with its words in italic beside it */
   & .proof-row { margin-top: 52px; gap: 14px; }
@@ -2400,6 +2394,213 @@ html:not([data-page="spx"]) {
   }
   @media (max-width: 360px) { & .cw-h h2 { font-size: 26px; } & .cw-h { gap: 6px; } & .cw-h > a { padding: 6px 9px; font-size: 11px; } & .tc-facts { gap: 6px; } & .tc-facts div { padding: 9px 6px; } & .tc-facts dd { font-size: 17px; } }
 }
+
+.dash-due-masked { display: none; }
+.mobile-home[data-wallet-masked] .dash-due-detail { display: none; }
+.mobile-home[data-wallet-masked] .dash-due-masked { display: inline; }
+.wallet-avatar { display: none; width: 32px; height: 32px; border-radius: 50%; image-rendering: pixelated; }
+@media (max-width: 640px) {
+  .mobile-home .hero > :is(.hero-t, #hx, .starts, .proof-row, .says, .tape),
+  .mobile-home :is(#how, #tac, .pg, .sx.pi) { display: none; }
+  .mobile-home :is(#hold-tot, #pxs),
+  .mobile-home #dash:not(:has(#dash-due > *)),
+  .mobile-home #dash :is(#dash-worth, #dash-go) { display: none; }
+  :root:not([data-page="spx"]) header.top #wallet:has(> #wallet-avatar[src]) {
+    width: var(--tap); height: var(--tap); padding: 0; border-radius: 50%;
+  }
+  :root:not([data-page="spx"]) #wallet-avatar[src] { display: block; }
+  :root[data-wallet-masked]:not([data-page="spx"]) #wallet-avatar { display: none; }
+  :root[data-wallet-masked]:not([data-page="spx"]) #wallet-avatar-placeholder[src] { display: block; }
+  :root:not([data-page="spx"]) #wallet:has(> #wallet-avatar[src]) :is(#wallet-dot, #wallet-label) { display: none; }
+}
+.mh { width: 100%; max-width: 480px; margin: 0 auto; color: var(--ink); font: 500 14px/1.4 var(--sans); }
+.mh :is(button, a):focus-visible, #mobile-transaction :is([data-sheet-close], [data-mh-back], [data-mh-launch]):focus-visible {
+  outline: 2px solid var(--orange); outline-offset: 3px;
+}
+.mh-balance { padding: 0 2px 8px; }
+.mh-balance h2 { margin: 0; padding: 11px 0 12px; font: 600 16px/1.3 var(--sans); }
+.mh-estimate {
+  --mh-estimate-size: clamp(36px, 11vw, 50px);
+  display: block; max-width: 100%; margin: 0 0 4px; padding: 0; border: 0; background: none;
+  color: var(--ink); text-align: left; cursor: pointer; overflow-wrap: anywhere;
+  font: 500 var(--mh-estimate-size)/calc(var(--mh-estimate-size) * 1.05) var(--serif);
+  font-variant-numeric: tabular-nums;
+}
+.mh-estimate[data-masked] { font-size: calc(var(--mh-estimate-size) * 2.1); }
+.mh-estimate[data-masked] > span { position: relative; top: calc(var(--mh-estimate-size) * .5); color: var(--mute); pointer-events: none; }
+.mh-muted { display: block; color: var(--mute); font-size: 12px; font-weight: 400; }
+.mh-breakdown { margin-top: 12px; }
+.mh-detail {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px;
+  border-top: 1px solid var(--hair); color: var(--ink); text-decoration: none;
+}
+.mh-detail:last-child { border-bottom: 1px solid var(--hair); }
+.mh-detail > span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.mh-detail .mh-arrow { margin-left: 4px; color: var(--orange); }
+.mh-portfolio-badge {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin-top: 12px; padding: 7px 12px;
+  border: 1px solid var(--hair); border-radius: 999px; background: var(--card); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer;
+}
+.mh-portfolio-badge:hover { border-color: var(--hair-2); }
+.mh-portfolio-badge svg { width: 15px; height: 15px; color: var(--mute); }
+.mh-portfolio-ring { position: relative; flex: none; width: 24px; height: 24px; border-radius: 50%; }
+.mh-portfolio-ring::after { content: ''; position: absolute; inset: 4px; border-radius: 50%; background: var(--card); }
+.mh-portfolio-ring[data-empty] { border: 1px dashed var(--faint); }
+.mh-portfolio-ring[data-empty]::after { display: none; }
+.mh-portfolio-list { margin: 0 0 12px; padding: 0; list-style: none; }
+.mh-portfolio-list .mh-detail { min-height: 48px; padding-block: 6px; }
+.mh-portfolio-group { display: flex; align-items: center; gap: 8px; }
+.mh-portfolio-group i { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.mh-portfolio-list b { font-weight: 600; }
+.mh-icon { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.mh-actions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; margin: 18px 0; }
+.mh-tabs { display: flex; gap: 18px; }
+.mh-tabs button {
+  min-height: 44px; padding: 8px 2px 0; border: 0;
+  background: none; color: var(--mute); font: inherit; font-weight: 600; cursor: pointer;
+}
+.mh-tabs button[aria-selected="true"] { color: var(--ink); }
+.mh-assets { display: grid; margin: 0; padding: 0; list-style: none; }
+.mh-assets a {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px;
+  min-height: 48px; padding: 6px 2px; color: var(--ink); text-decoration: none;
+}
+.mh-assets .tk { width: 28px; height: 28px; }
+.mh-asset-copy { display: grid; min-width: 0; }
+.mh-asset-copy :is(b, small) { overflow-wrap: anywhere; }
+.mh-asset-quantity { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; }
+.mh-shield-share {
+  display: inline-flex; align-items: center; gap: 3px; padding: 1px 5px; border-radius: 999px;
+  color: var(--blue); background: color-mix(in srgb, var(--blue) 12%, transparent);
+  font-size: 10px; font-weight: 600; white-space: nowrap;
+}
+.mh-shield-share .mh-icon { width: 11px; height: 11px; }
+.mh-asset-value { text-align: right; font-variant-numeric: tabular-nums; }
+.mh-assets [data-mh-price] { font-variant-numeric: tabular-nums; }
+.mh-assets [data-mh-price][title] { color: var(--mute); }
+@media (hover: hover) { .mh-assets a:hover b { text-decoration: underline; text-underline-offset: 3px; } }
+.mh .mh-actions button:focus-visible { outline-offset: -4px; }
+.mh-actions button {
+  display: grid; justify-items: center; align-content: center; gap: 6px; min-width: 0; min-height: 68px; padding: 10px 4px; text-align: center; font-size: 13px;
+  border: 1px solid var(--hair); border-radius: 13px;
+  background: linear-gradient(180deg, var(--card-highlight), var(--card)); color: var(--ink); font: inherit; font-size: 13px; text-decoration: none; cursor: pointer;
+}
+#mobile-transaction { padding: 0 0 max(20px, env(safe-area-inset-bottom)); font-family: var(--sans); }
+dialog.mobile-drawer[data-sheet-exiting] { pointer-events: none; }
+.mobile-drawer-handle { display: none; }
+@media (max-width: 640px) {
+  dialog.mobile-drawer, .swc .pk-s.mobile-drawer[data-drawer-height] {
+    --drawer-viewport: 100dvh;
+    --drawer-top-gap: max(24px, env(safe-area-inset-top));
+    --drawer-limit: calc(var(--drawer-viewport) - var(--drawer-top-gap));
+    --drawer-height: auto;
+    box-sizing: border-box; width: 100%; min-height: 0; height: var(--drawer-height, auto); max-height: var(--drawer-limit);
+    color: var(--ink); background: var(--card); border: 0;
+    border-top: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
+    border-radius: 20px 20px 0 0;
+    box-shadow: 0 -18px 40px -28px rgba(0,0,0,.45);
+  }
+  :is(dialog, .swc .pk-s).mobile-drawer[data-drawer-height="full"] {
+    --drawer-top-gap: 0px; --drawer-height: var(--drawer-limit);
+  }
+  :is(dialog, .swc .pk-s).mobile-drawer[data-drawer-height="tall"] {
+    --drawer-height: var(--drawer-limit);
+  }
+  dialog.mobile-drawer {
+    position: fixed; inset: auto 0 0; max-width: none; margin: 0 auto; overflow: auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: calc(68px + env(safe-area-inset-top)) calc(68px + env(safe-area-inset-bottom));
+  }
+  dialog.mobile-drawer::backdrop {
+    background: var(--scrim); backdrop-filter: blur(3px);
+  }
+  #mobile-transaction.mobile-drawer {
+    padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
+  }
+  dialog.mobile-drawer .sheet-in {
+    padding: 0 max(16px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+  #mh-portfolio-sheet.mobile-drawer { max-width: 480px; }
+  #mh-portfolio-sheet.mobile-drawer[open] { animation: none; }
+  html:has(dialog.mobile-drawer[open]) { overflow: hidden; }
+  .mobile-drawer[data-drawer-height] .mobile-drawer-head {
+    display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; width: 100%; max-width: 480px;
+    margin: 0 auto 8px; padding: 4px 0; background: var(--card);
+    touch-action: none; user-select: none; cursor: grab;
+  }
+  .mobile-drawer-head > .mobile-drawer-handle {
+    display: grid; place-items: center; flex-basis: 100%; height: 16px;
+  }
+  .mobile-drawer-head:active { cursor: grabbing; }
+  .mobile-drawer-handle::before {
+    content: ''; width: 36px; height: 4px; border-radius: 4px; background: var(--mute);
+  }
+  #mobile-transaction > .mobile-drawer-head { padding-top: max(4px, env(safe-area-inset-top)); }
+  .mobile-drawer[data-drawer-height] .mobile-drawer-head :is(h2, b) {
+    margin: 0 auto 0 0; font: italic 400 26px/1.1 var(--serif); color: var(--ink);
+  }
+  .mobile-drawer[data-drawer-height] .mobile-drawer-head :is(.mobile-drawer-close, [data-mh-back]) {
+    display: grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0;
+    color: var(--mute); background: transparent; border: 0; border-radius: 50%;
+    font: 24px/1 var(--sans); cursor: pointer;
+  }
+  .mobile-drawer[data-drawer-height] .mobile-drawer-head button:focus-visible {
+    outline: 2px solid var(--orange); outline-offset: -2px;
+  }
+  @media (hover: hover) {
+    .mobile-drawer[data-drawer-height] .mobile-drawer-head button:hover { color: var(--ink); background: var(--field); }
+  }
+  #mobile-transaction > #tpg-card { margin: 0 auto; padding: 4px 0 0; max-width: 480px; background: none; border: 0; border-radius: 0; box-shadow: none; }
+  #mobile-transaction > #tpg-card :is(#tcd-seg, #tcd-tabs, #tcd-head, #tcd-steps) { display: none; }
+  #mh-stake-status { max-width: 480px; margin: 4px auto 0; }
+  #mobile-transaction #hx { background: none; border: 0; border-radius: 0; box-shadow: none; }
+  #mobile-transaction #hx :is(.hx-h, .hx-more),
+  #mobile-transaction:has(> #mh-action-menu:not([hidden])) > :is(#hx, #hx-fback) { display: none; }
+  #mobile-transaction:has([data-mobile-picker]) { overflow: hidden; }
+  #mobile-transaction .pk[data-mobile-picker] {
+    position: fixed; inset: var(--picker-top, 0px) 0 auto; z-index: 5;
+    height: 100dvh; height: var(--picker-height, 100dvh); border-radius: 0;
+  }
+  #mobile-transaction [data-mobile-picker] .mobile-drawer {
+    --drawer-viewport: var(--picker-height, 100dvh);
+    max-width: 480px; margin: 0 auto; overflow: hidden;
+    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    animation: none;
+  }
+  #mobile-transaction [data-mobile-picker] .mobile-drawer-head { margin-bottom: 0; padding-inline: 16px 8px; }
+  #mobile-transaction [data-mobile-picker] .pk-q { flex: none; font-size: 16px; }
+  #mobile-transaction [data-mobile-picker] .pk-l { flex: 1; min-height: 0; overscroll-behavior: contain; }
+  #mobile-transaction [data-mobile-picker][data-picker-exiting] .pk-s { pointer-events: none; }
+  #mobile-transaction .hx-b { padding: 4px 0 0; }
+  #mobile-transaction .hx-b .act { bottom: 0; margin-inline: 0; padding-inline: 0; }
+  #mobile-transaction .hx-b .act:not(:has(.go:disabled)) {
+    background: linear-gradient(to bottom, transparent, var(--card) 8px);
+  }
+}
+.mh-sheet-head {
+  position: sticky; top: 0; z-index: 2; display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  width: 100%; max-width: 480px; margin: 0 auto 8px; padding: max(8px, env(safe-area-inset-top)) 4px 8px;
+  background: var(--paper);
+}
+.mh-sheet-head h2 { margin: 0 auto 0 0; font: 500 32px/1.1 var(--serif); }
+.mh-sheet-head :is([data-sheet-close], [data-mh-back]) {
+  width: 44px; height: 44px; padding: 0; border: 1px solid var(--hair); border-radius: 100%; background: var(--card);
+  color: var(--ink); font: 24px/1 var(--sans); cursor: pointer;
+}
+.mh-sheet-head [data-mh-back] svg { width: 20px; height: 20px; vertical-align: middle; }
+.mh-sheet-head h2:focus { outline: none; }
+#mh-action-menu { width: 100%; max-width: 480px; margin: 0 auto; }
+#mh-action-menu:not([hidden]) { display: grid; gap: 8px; }
+#mh-action-menu button {
+  display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 10px 14px;
+  border: 1px solid var(--hair); border-radius: 13px; background: var(--card); color: var(--ink);
+  font: 500 15px/1.4 var(--sans); text-align: left; cursor: pointer;
+}
+#mh-action-menu button::after {
+  content: ''; margin-left: auto; width: 7px; height: 7px; border-top: 1.5px solid var(--mute);
+  border-right: 1.5px solid var(--mute); transform: rotate(45deg);
+}
+#mh-action-menu button[data-due]::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--orange); }
 </style>
 <!-- the hero tile is drawn with the swap card's parts (swap/card.js, which the Swap tab mounts): its styles, after the page's own -->
 <link rel="stylesheet" href="/swap/card.css?cb=6be4f890" media="print">
@@ -2502,6 +2703,7 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
 /* the phone's bar: the first four sections and More, fixed to the foot of the window; the footer keeps clear of it */
 .bn { display: none; }
 @media (max-width: 539px) {
+  header.top .sn > .sm { display: none; }
   .bn { position: fixed; z-index: 29; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(5, 1fr); padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
     background: color-mix(in srgb, var(--paper, var(--bg, #fff)) 92%, transparent); border-top: 1px solid var(--hair); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
   .bn a { display: grid; justify-items: center; gap: 3px; min-height: 44px; padding: 5px 2px 3px; border-radius: 12px; color: var(--mute); font: 500 10.5px/1.1 var(--mono); text-decoration: none; -webkit-tap-highlight-color: transparent; }
@@ -2509,6 +2711,10 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
   .bn a[aria-current="page"] { color: var(--ink); background: var(--hair); }
   .bn a { position: relative; }
   .bn a > .bd { position: absolute; top: 4px; left: calc(50% + 7px); width: 7px; height: 7px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--paper, transparent); pointer-events: none; }      /* a vote open (chrome.js): at the glyph's corner */
+  body:has(header.top .sn[data-owed]) .bn a[href="/#/menu"]::after {
+    content: ''; position: absolute; top: 5px; left: calc(50% + 7px); width: 7px; height: 7px; border-radius: 50%;
+    background: var(--orange); box-shadow: 0 0 0 2px var(--paper, transparent);
+  }
   .bn a:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
   footer.sf { margin-bottom: calc(64px + env(safe-area-inset-bottom)); }
   #hw { bottom: calc(76px + env(safe-area-inset-bottom)) !important; }      /* the help button, clear of the bar */
@@ -2646,6 +2852,10 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   footer.sf nav a.fw + a:not(.fw) { margin-left: 8px; }
 }
 @media (hover: hover) { footer.sf nav a:hover { color: var(--ink); background: var(--hair); } }
+@media (max-width: 539px) {
+  footer.sf nav a:not([data-foot-mobile]) { display: none; }
+  footer.sf nav a { flex: 0 0 44px; min-height: 44px; }
+}
 @media (max-width: 480px) { footer.sf nav { margin: 0 0 0 -11px; } }
 
 /* what only one page has to point at (papers, the pool on each chain): a quiet line above the footer */
@@ -2725,6 +2935,12 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <symbol id="lg-zfi" viewBox="0 0 400 400"><rect width="400" height="400" fill="#000"/><path fill="#fff" d="M-60-20H460V90L80 310H460V420H-60V310L320 90H-60Z"/></symbol>
     <symbol id="lg-wns" viewBox="0 0 64 64"><rect width="64" height="64" fill="#0A0A0A"/><defs><path id="wns-t" d="M4,4H60"/><path id="wns-r" d="M60,4V60"/><path id="wns-b" d="M60,60H4"/><path id="wns-l" d="M4,60V4"/></defs><g font-family="'Courier New',monospace" font-size="4.2" fill="#2D5FE8" fill-opacity=".6" letter-spacing="-.3"><text><textPath href="#wns-t">//////////////////////////////</textPath></text><text><textPath href="#wns-r">//////////////////////////////</textPath></text><text><textPath href="#wns-b">//////////////////////////////</textPath></text><text><textPath href="#wns-l">//////////////////////////////</textPath></text></g><path d="M16,16V48H22L32,32L42,48H48V16H42V38L32,22L22,38V16Z" fill="#2D5FE8"/></symbol>
     <symbol id="lg-nani" viewBox="0 0 128 128"><rect width="128" height="128" fill="#000"/><image width="128" height="128" href="data:image/webp;base64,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"/></symbol>
+    <!-- chrome:home-glyphs:begin -->
+    <symbol id="g-payments" viewBox="0 0 24 24"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></symbol>
+    <symbol id="g-defi" viewBox="0 0 24 24"><path d="M7 7h10l-3-3"/><path d="M17 17H7l3 3"/></symbol>
+    <symbol id="g-tac" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M8.1 9.3h7.2"/><path d="M13 6.1L10 16.3Q10 17.9 13.3 17.2"/></symbol>
+    <symbol id="g-more" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.7"/></symbol>
+    <!-- chrome:home-glyphs:end -->
     <symbol id="g-shield" viewBox="0 0 24 24"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8-7.5 9.5-4.3-1.5-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></symbol>
     <symbol id="g-swap" viewBox="0 0 24 24"><path d="M4 8h15l-4-4"/><path d="M20 16H5l4 4"/></symbol>
     <symbol id="g-bridge" viewBox="0 0 24 24"><path d="M3 17h18"/><path d="M5 17v-3a7 7 0 0 1 14 0v3"/><path d="M9 17v-4.5M15 17v-4.5M12 17v-6"/></symbol>
@@ -2777,7 +2993,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       </button>
       <button class="chip tot" id="hold-tot" type="button" hidden title="What you hold, private and public, on both chains"><b>$0</b></button>
       <div class="acm" id="acct">
-        <button class="chip" id="wallet" type="button"><span class="dot" id="wallet-dot"></span><span id="wallet-label">Sign in</span></button>
+        <button class="chip" id="wallet" type="button"><span class="dot" id="wallet-dot"></span><img id="wallet-avatar" class="wallet-avatar" alt="Wallet menu" width="32" height="32"><img id="wallet-avatar-placeholder" class="wallet-avatar" alt="Wallet menu" width="32" height="32"><span id="wallet-label">Sign in</span></button>
         <div class="acm-p" id="acct-pop" role="menu" aria-label="Your account" hidden>
           <div class="acm-k"><span>Your Tacit ID</span><b class="num" id="acct-id"></b></div>
           <button type="button" role="menuitem" data-acct="wallet" title="Your tacit1 address, the key's backup, where gas comes from"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h15a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11"/><path d="M16 14h.01"/></svg>Wallet and key</button>
@@ -2882,6 +3098,40 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <p class="cpg-note"><span>TAC already on Bitcoin, in notes? See them, merge or split them, or follow ones still moving.</span><a href="/tac/?v=notes#bridge">Bitcoin notes →</a></p>
   </section>
   <section class="hero" aria-labelledby="hero-h">
+    <section id="mobile-home" class="mh" aria-labelledby="mh-title" hidden>
+      <div class="mh-balance">
+        <h2 id="mh-title">Total balance</h2>
+        <button type="button" id="mh-portfolio-value" class="mh-estimate"><span></span></button>
+        <div id="mh-deposits"></div>
+        <button type="button" class="mh-portfolio-badge" id="mh-portfolio-badge" aria-label="Portfolio balance breakdown" aria-haspopup="dialog" aria-controls="mh-portfolio-sheet">
+          <span class="mh-portfolio-ring" aria-hidden="true" data-empty></span>
+          <span class="mh-portfolio-caption">Balance breakdown</span>
+          <svg class="mh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 9 4-4 4 4m-8 6 4 4 4-4"/></svg>
+        </button>
+      </div>
+      <div class="mh-actions" role="group" aria-label="Wallet actions">
+        <button type="button" data-mh-mode="send" aria-haspopup="dialog"><svg class="mh-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#g-payments"/></svg><span>Send</span></button>
+        <button type="button" data-mh-mode="swap" aria-haspopup="dialog"><svg class="mh-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#g-defi"/></svg><span>Swap</span></button>
+        <button type="button" data-mh-mode="shield" aria-haspopup="dialog"><svg class="mh-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#g-shield"/></svg><span>Shield</span></button>
+        <button type="button" data-mh-mode="stake" aria-label="Stake TAC" aria-haspopup="dialog"><svg class="mh-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#g-tac"/></svg><span>Stake</span></button>
+        <button type="button" data-mh-mode="more" aria-haspopup="dialog"><svg class="mh-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#g-more"/></svg><span>More</span></button>
+      </div>
+      <div id="mh-overview">
+        <div class="mh-tabs" role="tablist" aria-label="Wallet overview">
+          <button type="button" role="tab" id="mh-tab-assets" aria-controls="mh-assets" aria-selected="true">Assets</button>
+          <button type="button" role="tab" id="mh-tab-activity" aria-controls="mh-activity" aria-selected="false" tabindex="-1">Activity</button>
+        </div>
+        <div id="mh-assets" role="tabpanel" aria-labelledby="mh-tab-assets" tabindex="0">
+          <ul class="mh-assets" id="mh-holdings" aria-label="Your holdings" role="list" hidden></ul>
+          <ul class="mh-assets" id="mh-market" aria-label="Asset prices in US dollars" role="list">
+            <li><a href="/cbtc/"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg><b>BTC</b><span data-mh-price="btc" title="Price unavailable">—</span></a></li>
+            <li><a href="/teth/"><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg><b>ETH</b><span data-mh-price="eth" title="Price unavailable">—</span></a></li>
+            <li><a href="/trade/tac/"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><b>TAC</b><span data-mh-price="tac" title="Price unavailable">—</span></a></li>
+          </ul>
+        </div>
+        <div id="mh-activity" role="tabpanel" aria-labelledby="mh-tab-activity" tabindex="0" hidden></div>
+      </div>
+    </section>
     <div class="spx-top">
       <p class="spx-tick" aria-hidden="true"><span>PROXY.TERMINAL // V.6900</span><span>BLOCK.SYNC//OK</span><span>LUMINA.SIG&gt;&gt;STABLE</span><span>AEON.NET::ONLINE</span><span>TRADFI&gt;&gt;FLIPPING</span></p>
       <div class="spx-copy">
@@ -3119,14 +3369,14 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <a class="fw" href="/tacit-v1.pdf" title="Whitepaper" aria-label="Whitepaper"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg><span>Whitepaper</span></a>
       <a class="fw" href="/build/" title="Build" aria-label="Build"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7l-5 5 5 5"/><path d="M16 7l5 5-5 5"/><path d="M14 4l-4 16"/></svg><span>Build</span></a>
       <a class="fw" href="https://github.com/src-company/tacit/blob/main/SECURITY.md" title="Security" aria-label="Security" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span>Security</span></a>
-      <a class="fw" href="https://github.com/src-company/tacit" title="Source" aria-label="Source" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg><span>Source</span></a>
+      <a class="fw" data-foot-mobile href="https://github.com/src-company/tacit" title="Source" aria-label="Source" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg><span>Source</span></a>
       <a class="fw" href="https://etherscan.io/address/0x000000000Ed1eabD231Be41d93b719056F7febFC" title="Pool contract" aria-label="Pool contract" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5"/><path d="M12 12v9"/></svg><span>Contract</span></a>
       <a class="fw" href="/weld/stats/" title="Stats" aria-label="Stats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-6"/><path d="M12 20V5"/><path d="M19 20v-10"/></svg><span>Stats</span></a>
       <a href="/nodes/" title="Nodes" aria-label="Nodes"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="M11 7l-5 10M13 7l5 10M7 19h10"/></svg></a>
-      <a href="https://defillama.com/protocol/tacit" title="DefiLlama" aria-label="DefiLlama" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><g transform="translate(2.2 1) scale(.34375)"><path d="M17.62 51.872 17.21 64H5.786a5.8 5.8 0 0 1-4.09-1.691A5.77 5.77 0 0 1 0 58.23v-2.58a42.7 42.7 0 0 0 17.62-3.78"/><path d="M14.08 20.449a1.46 1.46 0 0 1-.121 1.149 1.46 1.46 0 0 1-.938.677 1.43 1.43 0 0 1-1.137-.234l-3.618-2.605a.973.973 0 0 1 .976-1.675l4.067 1.821a1.43 1.43 0 0 1 .772.867m0 23.74a1.42 1.42 0 0 1-.776.861l-4.067 1.826a.98.98 0 0 1-1.267-.39.97.97 0 0 1 .29-1.29l3.619-2.6a1.434 1.434 0 0 1 1.997.322c.029.039.053.083.078.122a1.46 1.46 0 0 1 .122 1.149M6.752 33.72 5.2 33.19a1.19 1.19 0 0 1-.804-1.12 1.18 1.18 0 0 1 .804-1.12l1.552-.531a1.75 1.75 0 0 1 1.892.49 1.742 1.742 0 0 1-.769 2.81 1.77 1.77 0 0 1-1.123 0M24.763 0H15.79a15.73 15.73 0 0 1-4.625 11.134A15.82 15.82 0 0 1 0 15.75v39.9a42.7 42.7 0 0 0 17.62-3.779l.698-20.623c-1.235-.609-2.118-2.226-2.118-4.114 0-2.128 1.113-3.896 2.582-4.295.2-1.28.655-2.509 1.338-3.612a2.13 2.13 0 0 1-1.567-1.013c-1.328-1.947-3.12-3.944-4.492-7.172a1.71 1.71 0 0 1 .186-1.728.855.855 0 0 1 1.303-.063c2.124 2.006 4.677 2.604 6.089 4.528q.155-.36.405-.663a2.96 2.96 0 0 1 3.496-.915 3 3 0 0 1 1.089-1.559 3.028 3.028 0 0 1 4.706 1.56 2.8 2.8 0 0 1 2.03-.098A42.2 42.2 0 0 1 39.372 3.5 32 32 0 0 0 24.763 0"/><path d="m51.668 33.185-1.557.53a1.75 1.75 0 0 1-2.197-1.097 1.74 1.74 0 0 1 1.074-2.204 1.77 1.77 0 0 1 1.123 0l1.557.531a1.19 1.19 0 0 1 .804 1.12 1.18 1.18 0 0 1-.804 1.12m-3.286 13.282a.976.976 0 0 1-1.245.404l-4.067-1.826a1.42 1.42 0 0 1-.722-1.87l.073-.14a1.42 1.42 0 0 1 1.425-.704c.186.025.366.087.528.182l.122.078 3.618 2.6a.973.973 0 0 1 .273 1.276m-6.093-26.019a1.43 1.43 0 0 1 .776-.862l4.067-1.82a.98.98 0 0 1 1.247.397.97.97 0 0 1-.27 1.277l-3.618 2.605a1.44 1.44 0 0 1-2.002-.336l-.068-.107a1.43 1.43 0 0 1-.132-1.154m-.161-15.356A32 32 0 0 0 39.37 3.5a42.2 42.2 0 0 0-6.006 8.603 3.05 3.05 0 0 1 1.465 1.013q.244.305.405.662c1.323-1.806 3.652-2.215 5.693-4.153a1.198 1.198 0 0 1 1.816.112 1.17 1.17 0 0 1 .142 1.217l-.059.136c-1.367 3.165-3.149 5.18-4.467 7.123a2.14 2.14 0 0 1-1.592 1.013 9.6 9.6 0 0 1 1.314 3.613c1.323.36 2.353 1.82 2.548 3.66q.036.316.034.634c0 1.777-.78 3.315-1.909 3.992a1.3 1.3 0 0 1-.21.122v.307l.977 28.852A32.05 32.05 0 0 0 52.163 48.62a31.93 31.93 0 0 0 4.666-16.618 31.9 31.9 0 0 0-3.906-15.325 32 32 0 0 0-10.79-11.585"/><path d="M15.79 0a15.73 15.73 0 0 1-4.626 11.134A15.82 15.82 0 0 1 0 15.75V5.77A5.77 5.77 0 0 1 1.696 1.69 5.8 5.8 0 0 1 5.786 0z"/><path d="M34.535 30.187a1.91 1.91 0 0 1-.107 2.03c-1.392 2.025-3.34 3.564-5.82 3.564h-.527c-2.144-.185-4.395-1.582-5.786-3.262a1.945 1.945 0 0 1-.18-2.206 5.83 5.83 0 0 0 .834-3.004c0-.993-.244-1.971-.713-2.848a1.9 1.9 0 0 1 .108-2.01q.16.212.366.384a2.856 2.856 0 0 0 3.462.049c0 1.105 1.118 2 2.49 2q.187.015.376 0c1.2-.146 2.118-.973 2.118-1.976a2.86 2.86 0 0 0 3.51-.073l.138-.122a1.94 1.94 0 0 1-.181 1.631 5.8 5.8 0 0 0-.82 2.985 6 6 0 0 0 .732 2.872m8.197-20.463a1 1 0 0 0-.268-.263 1.2 1.2 0 0 0-1.528.151c-2.041 1.947-4.394 2.347-5.693 4.153a3.2 3.2 0 0 0-.405-.662 3.05 3.05 0 0 0-1.465-1.013 2.8 2.8 0 0 0-2.031.098 3 3 0 0 0-1.09-1.56 3.028 3.028 0 0 0-4.705 1.56 2.966 2.966 0 0 0-3.496.915q-.25.302-.405.662c-1.411-1.923-3.965-2.522-6.089-4.528a.85.85 0 0 0-1.206-.063.7.7 0 0 0-.117.126 1.71 1.71 0 0 0-.185 1.729c1.372 3.228 3.163 5.214 4.492 7.171a2.13 2.13 0 0 0 1.586 1.013 9.7 9.7 0 0 0-1.337 3.613c-1.465.399-2.583 2.166-2.583 4.294 0 1.889.883 3.505 2.119 4.114l-.698 20.624L17.218 64h7.547a32 32 0 0 0 14.608-3.5l.171-.093-.971-28.852v-.307q.11-.051.21-.122c1.127-.677 1.909-2.215 1.909-3.992q0-.318-.035-.633c-.195-1.84-1.225-3.301-2.548-3.661a9.5 9.5 0 0 0-1.338-3.613 2.15 2.15 0 0 0 1.592-1.013c1.318-1.947 3.1-3.958 4.467-7.122l.059-.137a1.17 1.17 0 0 0-.142-1.217" fill-opacity="0.3"/><path d="m31.334 27.854-1.626 1.49c-.14.131-.24.3-.288.486-.107.429-.317 1.271-.488 2.07a.49.49 0 0 1-.488.37.49.49 0 0 1-.489-.37l-.517-2.07a.97.97 0 0 0-.288-.487l-1.626-1.49a.486.486 0 0 1 0-.686.49.49 0 0 1 .415-.15l2.441.33h.132l.19-.024 2.251-.307a.49.49 0 0 1 .488.273.485.485 0 0 1-.112.565m2.441-.546a5.8 5.8 0 0 1 .85-2.965 1.94 1.94 0 0 0 .156-1.611l-.112.102a2.86 2.86 0 0 1-3.486.03c0 .992-.908 1.83-2.12 1.966q-.187.015-.375 0c-1.372 0-2.49-.896-2.49-2.001a2.856 2.856 0 0 1-3.486-.03 2.3 2.3 0 0 1-.366-.384 1.9 1.9 0 0 0-.108 2.011 6 6 0 0 1 .713 2.882 5.8 5.8 0 0 1-.81 2.975 1.94 1.94 0 0 0-.255 1.13c.033.395.137.788.388 1.094 1.4 1.68 3.69 3.059 5.833 3.244h.527c2.48 0 4.428-1.539 5.82-3.564a1.91 1.91 0 0 0 .083-2.001 6 6 0 0 1-.732-2.873" fill-rule="evenodd" fill-opacity="0.3"/><path d="m31.337 27.854-1.626 1.49c-.14.131-.24.3-.288.486a64 64 0 0 0-.488 2.07.486.486 0 0 1-.488.37.49.49 0 0 1-.488-.37l-.518-2.07a.97.97 0 0 0-.288-.486l-1.626-1.49a.486.486 0 0 1 0-.687.49.49 0 0 1 .415-.15l2.441.33h.132l.19-.024 2.251-.307a.49.49 0 0 1 .489.273.485.485 0 0 1-.113.565" fill-rule="evenodd"/></g></svg></a>
+      <a data-foot-mobile href="https://defillama.com/protocol/tacit" title="DefiLlama" aria-label="DefiLlama" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><g transform="translate(2.2 1) scale(.34375)"><path d="M17.62 51.872 17.21 64H5.786a5.8 5.8 0 0 1-4.09-1.691A5.77 5.77 0 0 1 0 58.23v-2.58a42.7 42.7 0 0 0 17.62-3.78"/><path d="M14.08 20.449a1.46 1.46 0 0 1-.121 1.149 1.46 1.46 0 0 1-.938.677 1.43 1.43 0 0 1-1.137-.234l-3.618-2.605a.973.973 0 0 1 .976-1.675l4.067 1.821a1.43 1.43 0 0 1 .772.867m0 23.74a1.42 1.42 0 0 1-.776.861l-4.067 1.826a.98.98 0 0 1-1.267-.39.97.97 0 0 1 .29-1.29l3.619-2.6a1.434 1.434 0 0 1 1.997.322c.029.039.053.083.078.122a1.46 1.46 0 0 1 .122 1.149M6.752 33.72 5.2 33.19a1.19 1.19 0 0 1-.804-1.12 1.18 1.18 0 0 1 .804-1.12l1.552-.531a1.75 1.75 0 0 1 1.892.49 1.742 1.742 0 0 1-.769 2.81 1.77 1.77 0 0 1-1.123 0M24.763 0H15.79a15.73 15.73 0 0 1-4.625 11.134A15.82 15.82 0 0 1 0 15.75v39.9a42.7 42.7 0 0 0 17.62-3.779l.698-20.623c-1.235-.609-2.118-2.226-2.118-4.114 0-2.128 1.113-3.896 2.582-4.295.2-1.28.655-2.509 1.338-3.612a2.13 2.13 0 0 1-1.567-1.013c-1.328-1.947-3.12-3.944-4.492-7.172a1.71 1.71 0 0 1 .186-1.728.855.855 0 0 1 1.303-.063c2.124 2.006 4.677 2.604 6.089 4.528q.155-.36.405-.663a2.96 2.96 0 0 1 3.496-.915 3 3 0 0 1 1.089-1.559 3.028 3.028 0 0 1 4.706 1.56 2.8 2.8 0 0 1 2.03-.098A42.2 42.2 0 0 1 39.372 3.5 32 32 0 0 0 24.763 0"/><path d="m51.668 33.185-1.557.53a1.75 1.75 0 0 1-2.197-1.097 1.74 1.74 0 0 1 1.074-2.204 1.77 1.77 0 0 1 1.123 0l1.557.531a1.19 1.19 0 0 1 .804 1.12 1.18 1.18 0 0 1-.804 1.12m-3.286 13.282a.976.976 0 0 1-1.245.404l-4.067-1.826a1.42 1.42 0 0 1-.722-1.87l.073-.14a1.42 1.42 0 0 1 1.425-.704c.186.025.366.087.528.182l.122.078 3.618 2.6a.973.973 0 0 1 .273 1.276m-6.093-26.019a1.43 1.43 0 0 1 .776-.862l4.067-1.82a.98.98 0 0 1 1.247.397.97.97 0 0 1-.27 1.277l-3.618 2.605a1.44 1.44 0 0 1-2.002-.336l-.068-.107a1.43 1.43 0 0 1-.132-1.154m-.161-15.356A32 32 0 0 0 39.37 3.5a42.2 42.2 0 0 0-6.006 8.603 3.05 3.05 0 0 1 1.465 1.013q.244.305.405.662c1.323-1.806 3.652-2.215 5.693-4.153a1.198 1.198 0 0 1 1.816.112 1.17 1.17 0 0 1 .142 1.217l-.059.136c-1.367 3.165-3.149 5.18-4.467 7.123a2.14 2.14 0 0 1-1.592 1.013 9.6 9.6 0 0 1 1.314 3.613c1.323.36 2.353 1.82 2.548 3.66q.036.316.034.634c0 1.777-.78 3.315-1.909 3.992a1.3 1.3 0 0 1-.21.122v.307l.977 28.852A32.05 32.05 0 0 0 52.163 48.62a31.93 31.93 0 0 0 4.666-16.618 31.9 31.9 0 0 0-3.906-15.325 32 32 0 0 0-10.79-11.585"/><path d="M15.79 0a15.73 15.73 0 0 1-4.626 11.134A15.82 15.82 0 0 1 0 15.75V5.77A5.77 5.77 0 0 1 1.696 1.69 5.8 5.8 0 0 1 5.786 0z"/><path d="M34.535 30.187a1.91 1.91 0 0 1-.107 2.03c-1.392 2.025-3.34 3.564-5.82 3.564h-.527c-2.144-.185-4.395-1.582-5.786-3.262a1.945 1.945 0 0 1-.18-2.206 5.83 5.83 0 0 0 .834-3.004c0-.993-.244-1.971-.713-2.848a1.9 1.9 0 0 1 .108-2.01q.16.212.366.384a2.856 2.856 0 0 0 3.462.049c0 1.105 1.118 2 2.49 2q.187.015.376 0c1.2-.146 2.118-.973 2.118-1.976a2.86 2.86 0 0 0 3.51-.073l.138-.122a1.94 1.94 0 0 1-.181 1.631 5.8 5.8 0 0 0-.82 2.985 6 6 0 0 0 .732 2.872m8.197-20.463a1 1 0 0 0-.268-.263 1.2 1.2 0 0 0-1.528.151c-2.041 1.947-4.394 2.347-5.693 4.153a3.2 3.2 0 0 0-.405-.662 3.05 3.05 0 0 0-1.465-1.013 2.8 2.8 0 0 0-2.031.098 3 3 0 0 0-1.09-1.56 3.028 3.028 0 0 0-4.705 1.56 2.966 2.966 0 0 0-3.496.915q-.25.302-.405.662c-1.411-1.923-3.965-2.522-6.089-4.528a.85.85 0 0 0-1.206-.063.7.7 0 0 0-.117.126 1.71 1.71 0 0 0-.185 1.729c1.372 3.228 3.163 5.214 4.492 7.171a2.13 2.13 0 0 0 1.586 1.013 9.7 9.7 0 0 0-1.337 3.613c-1.465.399-2.583 2.166-2.583 4.294 0 1.889.883 3.505 2.119 4.114l-.698 20.624L17.218 64h7.547a32 32 0 0 0 14.608-3.5l.171-.093-.971-28.852v-.307q.11-.051.21-.122c1.127-.677 1.909-2.215 1.909-3.992q0-.318-.035-.633c-.195-1.84-1.225-3.301-2.548-3.661a9.5 9.5 0 0 0-1.338-3.613 2.15 2.15 0 0 0 1.592-1.013c1.318-1.947 3.1-3.958 4.467-7.122l.059-.137a1.17 1.17 0 0 0-.142-1.217" fill-opacity="0.3"/><path d="m31.334 27.854-1.626 1.49c-.14.131-.24.3-.288.486-.107.429-.317 1.271-.488 2.07a.49.49 0 0 1-.488.37.49.49 0 0 1-.489-.37l-.517-2.07a.97.97 0 0 0-.288-.487l-1.626-1.49a.486.486 0 0 1 0-.686.49.49 0 0 1 .415-.15l2.441.33h.132l.19-.024 2.251-.307a.49.49 0 0 1 .488.273.485.485 0 0 1-.112.565m2.441-.546a5.8 5.8 0 0 1 .85-2.965 1.94 1.94 0 0 0 .156-1.611l-.112.102a2.86 2.86 0 0 1-3.486.03c0 .992-.908 1.83-2.12 1.966q-.187.015-.375 0c-1.372 0-2.49-.896-2.49-2.001a2.856 2.856 0 0 1-3.486-.03 2.3 2.3 0 0 1-.366-.384 1.9 1.9 0 0 0-.108 2.011 6 6 0 0 1 .713 2.882 5.8 5.8 0 0 1-.81 2.975 1.94 1.94 0 0 0-.255 1.13c.033.395.137.788.388 1.094 1.4 1.68 3.69 3.059 5.833 3.244h.527c2.48 0 4.428-1.539 5.82-3.564a1.91 1.91 0 0 0 .083-2.001 6 6 0 0 1-.732-2.873" fill-rule="evenodd" fill-opacity="0.3"/><path d="m31.337 27.854-1.626 1.49c-.14.131-.24.3-.288.486a64 64 0 0 0-.488 2.07.486.486 0 0 1-.488.37.49.49 0 0 1-.488-.37l-.518-2.07a.97.97 0 0 0-.288-.486l-1.626-1.49a.486.486 0 0 1 0-.687.49.49 0 0 1 .415-.15l2.441.33h.132l.19-.024 2.251-.307a.49.49 0 0 1 .489.273.485.485 0 0 1-.113.565" fill-rule="evenodd"/></g></svg></a>
       <a href="https://ethbeat.org/privacy/projects/tacit-pay" title="Listed on ETHBeat" aria-label="Listed on ETHBeat" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><g transform="scale(.03785) translate(0 36.5)"><mask id="eb-cut" maskUnits="userSpaceOnUse" x="0" y="-36.5" width="634" height="634"><path fill="#fff" d="M307.096 560.329C215.105 476.865 24.6334 315.428 2.25121 198.915C-19.4595 86.099 120.653 13.5025 216.336 34.6765C272.292 47.112 272.18 64.9251 307.655 97.5263C315.489 89.572 320.525 79.4892 327.911 71.1988C353.763 42.2947 388.903 18.3199 426.169 7.34079C533.156 -24.0281 640.926 48.2323 633.651 165.081C627.944 255.379 414.183 471.709 414.183 471.709C384.863 499.605 343.019 545.205 307.096 560.329Z"/><path fill="#000" d="M253.41 202.969C236.176 199.72 199.917 216.189 189.062 196.247C180.109 179.667 210.884 175.522 220.061 172.945C256.208 162.75 310.037 143.929 346.184 141.24C381.436 138.439 369.797 166.559 347.415 176.978C337.343 181.683 325.928 183.14 316.192 188.629C310.149 221.342 318.227 266.099 319.905 299.709C321.472 332.086 321 362.08 322.347 394.992C323.866 432.098 335.231 492.294 293.633 492.294C252.034 492.294 259.851 428.828 257.999 399.361C255.984 367.32 257.887 217.757 253.41 202.969Z M148.071 279.359C158.436 280.844 229.014 270.225 224.199 292.285C220.132 310.727 163.131 310.927 148.792 319.134C147.668 335.55 148.759 392.688 154.905 406.118C173.918 410.952 215.29 395.48 229.142 413.866C238.258 425.941 214.156 436.451 205.726 438.475C181.765 444.158 117.892 457.181 96.8035 445.367C79.8402 435.853 81.4586 390.265 80.3631 371.585C77.4223 324.051 64.1845 199.571 77.436 159.116C80.4219 149.913 88.946 141.942 96.9131 136.797C116.893 124.1 177.327 111.89 200.192 117.801C205.963 119.248 215.006 124.039 212.837 131.303C207.438 150.023 161.915 146.042 148.826 157.449C139.314 165.909 142.997 264.765 148.071 279.359Z M502.421 243.903C484.11 247.936 466.595 246.062 449.151 248.415C447.249 215.453 455.642 151.844 448.927 125.516C445.57 112.52 432.812 100.421 418.711 104.118C390.062 111.4 389.055 143.889 386.481 167.752C383.236 197.44 384.131 227.129 383.124 256.705C381.781 291.995 369.023 364.144 382.676 395.4C399.239 433.379 438.296 411.645 442.213 366.048C444.115 342.409 445.796 317.216 447.249 292.443C461.122 288.634 474.258 288.634 502.421 288.634C504.91 317.216 498.859 342.384 502.421 363.359C508.128 396.969 548.536 397.319 557.455 366.048C562.929 351.138 569.231 164.055 566.322 135.823C563.972 112.744 565.762 77.2305 537.673 69.1642C519.095 63.7867 504.883 78.3508 501.078 95.6037C498.341 135.823 507.099 222.797 502.421 243.903Z"/></mask><path mask="url(#eb-cut)" d="M307.096 560.329C215.105 476.865 24.6334 315.428 2.25121 198.915C-19.4595 86.099 120.653 13.5025 216.336 34.6765C272.292 47.112 272.18 64.9251 307.655 97.5263C315.489 89.572 320.525 79.4892 327.911 71.1988C353.763 42.2947 388.903 18.3199 426.169 7.34079C533.156 -24.0281 640.926 48.2323 633.651 165.081C627.944 255.379 414.183 471.709 414.183 471.709C384.863 499.605 343.019 545.205 307.096 560.329Z"/></g></svg></a>
-      <a href="https://x.com/tacitfi" title="@tacitfi on X" aria-label="@tacitfi on X" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg></a>
-      <a href="https://discord.gg/VxYx9XSBrM" title="Tacit Discord community" aria-label="Tacit Discord community" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></a>
+      <a data-foot-mobile href="https://x.com/tacitfi" title="@tacitfi on X" aria-label="@tacitfi on X" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg></a>
+      <a data-foot-mobile href="https://discord.gg/VxYx9XSBrM" title="Tacit Discord community" aria-label="Tacit Discord community" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></a>
     </nav>
   </footer>
   <nav class="bn" aria-label="Sections">
@@ -3134,12 +3384,33 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <a href="/trade/tac/?src=menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.1 9.3h7.2"/><path d="M13 6.1L10 16.3Q10 17.9 13.3 17.2"/></svg><span>$TAC</span></a>
     <a href="/#/defi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10l-3-3"/><path d="M17 17H7l3 3"/></svg><span>DeFi</span></a>
     <a href="/#/payments"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg><span>Pay</span></a>
-    <a href="/#/menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg><span>More</span></a>
+    <a href="/#/menu"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.7"/></svg><span>More</span></a>
   </nav>
   <!-- chrome:foot:end -->
 </div>
 
 <!-- ── wallet ── -->
+<dialog id="mh-portfolio-sheet" class="sheet layer mobile-drawer" data-drawer-height="fit" aria-labelledby="mh-portfolio-title">
+  <div class="sheet-in">
+    <div class="sheet-head mobile-drawer-head"><h2 id="mh-portfolio-title" tabindex="-1" autofocus>Balance breakdown</h2><button class="x mobile-drawer-close" type="button" data-sheet-close aria-label="Close balance breakdown">×</button></div>
+    <div id="mh-portfolio-body"></div>
+    <a class="link" href="/#portfolio" data-link="portfolio">Open Portfolio →</a>
+  </div>
+</dialog>
+<dialog id="mobile-transaction" class="mobile-drawer" data-drawer-height="full" aria-labelledby="mh-mode-title">
+  <div class="mh-sheet-head mobile-drawer-head">
+    <button type="button" data-mh-back aria-label="Back to More" hidden><svg class="mh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
+    <h2 id="mh-mode-title" tabindex="-1">Transaction</h2>
+    <button type="button" class="mobile-drawer-close" data-sheet-close aria-label="Close transaction" autofocus>×</button>
+  </div>
+  <p class="note" id="mh-stake-status" role="status" hidden></p>
+  <div id="mh-action-menu" hidden>
+    <button type="button" data-mh-launch="earn">Earn</button>
+    <button type="button" data-mh-launch="bridge">Bridge</button>
+    <button type="button" data-mh-launch="borrow">Borrow</button>
+    <button type="button" data-mh-launch="withdraw">Withdraw</button>
+  </div>
+</dialog>
 <dialog class="sheet" id="sheet-wallet" aria-labelledby="wallet-h">
   <div class="sheet-in">
     <div class="sheet-head"><h2 id="wallet-h" tabindex="-1" autofocus>Wallet</h2><button class="x" type="button" data-close aria-label="Close">×</button></div>
@@ -3280,6 +3551,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=c683a2d0"></script>
+<script type="module" src="/front/main.js?cb=2481de88"></script>
 </body>
 </html>

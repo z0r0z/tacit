@@ -114,8 +114,8 @@ async function main() {
     $('notes').hidden = false;
   }
 
-  const { locks, relay } = data.contracts;
-  const rows = [['Claims', locks], ['Signet headers', relay]].filter(([, a]) => a);
+  const { locks, relay, pool, token } = data.contracts;
+  const rows = [['Claims', locks], ['Signet headers', relay], ['Pool', pool], ['txBTC', token]].filter(([, a]) => a);
   if (rows.length) {
     $('contracts').replaceChildren(...rows.flatMap(([k, a]) => [el('dt', {}, k), el('dd', {}, out(`${SEPOLIA_SCAN}/address/${a}`, a))]));
     $('onchain').hidden = false;

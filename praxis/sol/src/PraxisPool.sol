@@ -56,7 +56,7 @@ interface ICanonicalToken {
 ///   block signature. It is for testing.
 /// - The encryption, which is new, the ceremony behind its statement, and the program that will open locks.
 contract PraxisPool {
-    string private constant SYMBOL = "pxBTC";
+    string private constant SYMBOL = "txBTC";
     /// token units to a satoshi: 8 decimals on Bitcoin, 18 here
     uint256 public constant UNIT_SCALE = 1e10;
 

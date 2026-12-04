@@ -8,15 +8,17 @@ import { hexOf, bytesOf } from './abi.mjs';
 const OWN = /execution reverted|nonce too low|already known|replacement transaction|insufficient funds|intrinsic gas|max fee per gas|invalid argument|invalid params/i;
 // An endpoint named by its domain alone: its path and query are where a key lives, and never go to a log.
 const hostOf = (u) => { try { return new URL(u).hostname.split('.').slice(-2).join('.'); } catch { return 'endpoint'; } };
-export function makeRpc(urls, { retries = 2, fetchImpl = (...a) => fetch(...a) } = {}) {
+// `timeoutMs` bounds each request: a caller with a deadline of seconds (the seed keeper) asks with a short one and no retries, so an endpoint that
+// hangs is passed over in seconds, not minutes.
+export function makeRpc(urls, { retries = 2, timeoutMs: waitMs = 45_000, fetchImpl = (...a) => fetch(...a) } = {}) {
   const list = (Array.isArray(urls) ? urls : String(urls).split(',')).map((u) => u.trim()).filter(Boolean);
   if (!list.length) throw new Error('an RPC endpoint is required');
   let id = 0, at = 0;
-  async function one(url, method, params) {
+  async function one(url, method, params, { tries = retries, timeoutMs = waitMs } = {}) {
     let last;
-    for (let i = 0; i <= retries; i++) {
+    for (let i = 0; i <= tries; i++) {
       try {
-        const r = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }), signal: AbortSignal.timeout(45_000) });
+        const r = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }), signal: AbortSignal.timeout(timeoutMs) });
         // a gateway or rate limiter in front of a node can answer with a web page: said as that, with the status, not as a parse error
         const j = await r.json().catch(() => { throw new Error(`answered ${method} with a web page, not JSON (HTTP ${r.status ?? '?'})`); });
         if (j.error) {
@@ -42,10 +44,24 @@ export function makeRpc(urls, { retries = 2, fetchImpl = (...a) => fetch(...a) }
     if (last && typeof last === 'object') last.attempts = tried;
     throw last;
   }
-  return { call, urls: list };
+  return { call, ask: one, urls: list };
 }
 
 export const num = (h) => Number(BigInt(h));
+
+// Sends a signed transaction to every endpoint at once: → its hash as soon as one takes it (or says it already has it); throws once all refuse.
+function sendEverywhere(rpc, raw, hash) {
+  return new Promise((resolve, reject) => {
+    let left = rpc.urls.length, err = null;
+    for (const u of rpc.urls) {
+      rpc.ask(u, 'eth_sendRawTransaction', [raw], { tries: 0, timeoutMs: 10_000 }).then(() => resolve(hash), (e) => {
+        if (/already known/i.test(String((e && e.message) || ''))) return resolve(hash);
+        err ||= e;
+        if (--left === 0) reject(err);
+      });
+    }
+  });
+}
 // the secp library signs synchronously only once it is given an HMAC (RFC 6979 nonces)
 secp.etc.hmacSha256Sync = (k, ...m) => hmac(sha256, k, concatBytes(...m));
 const evmTx = makeEvmTx({ secp, keccak256: keccak_256 });
@@ -70,7 +86,8 @@ export async function suggestedTip(rpc) {
 
 /// Signs and sends a call to `to` with `data` from `priv`, waits for its receipt: → the receipt. Its gas limit is the node's estimate times
 /// `gasPad`, or `gas` as given: for a call whose cost at the block it is estimated on is not its cost at the block it is mined in.
-export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = null, wait = true, gas = null } = {}) {
+/// `everywhere`: the transaction goes to every endpoint at once, not to the first that answers (a call that must be mined within a few blocks).
+export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = null, wait = true, gas = null, everywhere = false } = {}) {
   const from = addressOf(priv);
   const [nonce, block, est, suggested] = await Promise.all([
     rpc.call('eth_getTransactionCount', [from, 'pending']),
@@ -81,8 +98,8 @@ export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = 
   tip ??= suggested;
   const base = BigInt(block.baseFeePerGas || 0);
   const maxFee = base * 2n + tip;
-  const { raw, hash } = evmTx.signEip1559({ chainId, nonce: BigInt(nonce), maxPriorityFeePerGas: tip, maxFeePerGas: maxFee, gasLimit: gas == null ? BigInt(Math.ceil(num(est) * gasPad)) : BigInt(gas), to, value: 0n, data: hexOf(data) }, hexOf(bytesOf(priv)).slice(2));
-  const txHash = await rpc.call('eth_sendRawTransaction', [raw]);
+  const { raw, txHash: signed } = evmTx.signEip1559({ chainId, nonce: BigInt(nonce), maxPriorityFeePerGas: tip, maxFeePerGas: maxFee, gasLimit: gas == null ? BigInt(Math.ceil(num(est) * gasPad)) : BigInt(gas), to, value: 0n, data: hexOf(data) }, hexOf(bytesOf(priv)).slice(2));
+  const txHash = everywhere && rpc.ask && rpc.urls.length > 1 ? await sendEverywhere(rpc, raw, signed) : await rpc.call('eth_sendRawTransaction', [raw]);
   if (!wait) return { hash: txHash };
   // looked for each second: a block lands (and its payouts follow) as soon as Ethereum includes it
   for (let i = 0; i < 360; i++) {

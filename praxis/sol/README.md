@@ -21,7 +21,7 @@ Whoever burns a lock's claim is to get the lock's key, and with it everything ev
 
 One token over many locks of one size: `size` satoshis' worth redeems against any lock the pool holds, not only the one it came from.
 
-`pxBTC` is one of Tacit's canonical ERC-20s, issued by `CanonicalAssetFactory` with the pool as its only minter: 18 decimals, 1e10 units to a satoshi, as for `tacBTC`. The factory is on mainnet and not yet on Sepolia.
+`txBTC` is one of Tacit's canonical ERC-20s, issued by `CanonicalAssetFactory` with the pool as its only minter: 18 decimals, 1e10 units to a satoshi, as for `tacBTC`. The factory is `0x0000000042c2D57499Df64BAF81bfA2C6E100535` on mainnet and `0x00000000dF5b1e2237F59C52B9954467aCd5059c` on Sepolia — different addresses, the same code.
 
 1. The curator calls `list(outputKey)`: the pool reserves the lock.
 2. `book(outputKey)`: take a listed lock to deposit into.
@@ -53,6 +53,10 @@ node tools/praxis-gate.mjs pool-redeem  --pool 0x.. --output-key .. --redeem .. 
 |---|---|
 | PraxisLocks | `0x000000000005fb0093b26898f37B09CB97F17Ab1` |
 | Signet relay | `0xa6A1072527111133d3653CbA4738f66B6fC17dAE` |
+| PraxisPool | `0xcdcc309831cEFBF3C0Cb91D18012f35432d503F2` |
+| txBTC | `0x595A87F1d67B0399DC5e11d8E1e6F16E53a620dB` |
+
+The pool holds 10,000-satoshi locks and its curator is `0x6967e9196cFEdA6502d0910b66c528922411304F`; both are set at deployment and cannot change. Deploying it cost 9,346,518 gas — about seven times what a fork estimates, because Sepolia prices the token's code deposit as new storage. Estimate there, not on a fork.
 
 The relay starts at signet block 333593. Each header costs about 700k gas there, so one transaction takes about 20 and a day of signet about 100M gas.
 

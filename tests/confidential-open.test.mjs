@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { keccak_256 } from '../node_modules/@noble/hashes/sha3.js';
 import { makeConfidentialSettler, OPEN_TYPES } from '../worker/src/confidential-settle.js';
-import { pvDeadline, pvFees, settleCalldata, carriesPublicValues, checkPostedShape, SETTLE_SELECTOR } from '../worker/src/confidential-open.js';
+import { pvDeadline, pvFees, settleCalldata, carriesPublicValues, ranBy, checkPostedShape, SETTLE_SELECTOR } from '../worker/src/confidential-open.js';
 
 const hash = (s) => '0x' + Buffer.from(keccak_256(new TextEncoder().encode(s))).toString('hex');
 const instantSleep = () => Promise.resolve();
@@ -211,4 +211,21 @@ test('one landing closes every job on the board that carries the same proof', as
   assert.equal((await q.openList()).length, 0);
   assert.equal((await q.jobStatus(j.jobId)).status, 'settled');
   assert.equal((await q.jobStatus(j.jobId)).txHash, '0x' + '55'.repeat(32));
+});
+
+test('a transaction closes a job only when it ran the proof: sent to the pool, a relayer batch that ran every call, or one whose pool logs carry the memos', () => {
+  const POOL = '0x000000000Ed1eabD231Be41d93b719056F7febFC', RELAYER = '0x000000009C28617AC88B52Eae5EFaAcdD4aC34c3', OTHER = '0x' + '77'.repeat(20);
+  const topic = hash('Relayed(address,address,uint256,uint256)'), w = (x) => BigInt(x).toString(16).padStart(64, '0');
+  const pv = '0x' + 'ab'.repeat(96), memo = '0x' + '5a'.repeat(145), ctx = { pool: POOL, relayer: RELAYER, relayedTopic: topic, memos: [memo] };
+  const relayIn = (n) => '0xfcccb833' + w(160) + w(0).repeat(4) + w(n) + pv.slice(2);
+  const relayed = (a, b, at = RELAYER) => ({ address: at, topics: [topic], data: '0x' + w(a) + w(b) });
+  assert.equal(ranBy({ to: POOL, input: SETTLE_SELECTOR + pv.slice(2) }, { logs: [] }, ctx), true);
+  assert.equal(ranBy({ to: RELAYER, input: relayIn(2) }, { logs: [relayed(2, 2)] }, ctx), true);
+  assert.equal(ranBy({ to: RELAYER, input: relayIn(2) }, { logs: [relayed(2, 1)] }, ctx), false, 'one call of the batch did not land');
+  assert.equal(ranBy({ to: RELAYER, input: relayIn(2) }, { logs: [relayed(2, 2, OTHER)] }, ctx), false, 'the event from another contract');
+  assert.equal(ranBy({ to: OTHER, input: '0x12345678' + pv.slice(2) }, { logs: [{ address: POOL, data: '0x' + '00'.repeat(64) }] }, ctx), false, 'calldata alone through another contract');
+  assert.equal(ranBy({ to: OTHER, input: '0x12345678' + pv.slice(2) }, { logs: [{ address: OTHER, data: memo }] }, ctx), false, 'the memos logged by another contract');
+  assert.equal(ranBy({ to: OTHER, input: '0x12345678' + pv.slice(2) }, { logs: [{ address: POOL, data: '0x' + w(64) + memo.slice(2) }] }, ctx), true);
+  assert.equal(ranBy({ to: OTHER, input: '0x12345678' + pv.slice(2) }, { logs: [{ address: POOL, data: memo }] }, { ...ctx, memos: [] }), false, 'a job with no memos is not shown run this way');
+  assert.equal(carriesPublicValues('0x1' + pv.slice(2) + '0', pv), false, 'only at a byte boundary');
 });
