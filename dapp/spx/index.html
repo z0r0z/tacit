@@ -893,8 +893,8 @@ html.hx-pin .hw:not(:has(#hw-p:not([hidden]))) { opacity: 0; visibility: hidden;
 .tc-links button.tl { padding: 0; background: none; border: 0; font-size: 14px; cursor: pointer; }
 .tc-links a.btn { text-decoration: none; }
 .tc-more { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 22px; margin: 14px 0 0; font-size: 12px; }
-.tc-ix { color: var(--mute); }
-.tc-ix a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.tc-ix { align-self: center; color: var(--mute); }
+.tc-more .tc-ix a { display: inline; min-height: 0; color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .tc-more a, .tc-more button { display: inline-flex; align-items: center; min-height: 28px; padding: 0; font: inherit; color: var(--mute); background: none; border: 0; text-decoration: none; cursor: pointer; transition: color .15s; }
 @media (hover: hover) { .tc-more a:hover, .tc-more button:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; } }
 .tc-more a:focus-visible, .tc-more button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 4px; }
