@@ -11,9 +11,9 @@ import { selector } from './abi.mjs';
 /// is about 27,000 and the call mined a block later, which writes the seed, needs about 50,000. Only the gas used is paid for.
 export const TURN_GAS = 120_000;
 
-/// Sends `turn()` to the seats at `turns` from `key`: → the receipt.
+/// Sends `turn()` to the seats at `turns` from `key`, through every endpoint: → the receipt.
 export async function sendTurnCall(rpc, key, turns, { chainId }) {
-  return send(rpc, key, turns, selector('turn()'), { chainId, tip: seedTip(await suggestedTip(rpc)), gas: TURN_GAS });
+  return send(rpc, key, turns, selector('turn()'), { chainId, tip: seedTip(await suggestedTip(rpc)), gas: TURN_GAS, everywhere: true });
 }
 
 /// Where block `b` (the latest) stands for an epoch of `len` blocks whose seed is kept in its blocks 1 to `seedBlocks`: 'send' (b is one of
