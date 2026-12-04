@@ -59,6 +59,7 @@ export function buildFlow({ reading, status, series, now = Date.now() / 1000, wi
     ...(Array.isArray(r.dev) ? r.dev : []).flatMap((d) => (d && d.series && d.series.ins) || []),
   ];
   const tacTimes = (r.tac && r.tac.times) || {};
+  const lists = { attests: times.attests, settles: times.settles, deposits, tacOut: tacTimes.out, tacIn: tacTimes.in };
   const pt = flowPoint({ reading: r, status, now });
   return {
     asOf: Math.floor(now),
@@ -70,12 +71,8 @@ export function buildFlow({ reading, status, series, now = Date.now() / 1000, wi
       tacSupply: decimal(r.tac && r.tac.supply),
     },
     series: (Array.isArray(series) ? series : []).filter((p) => p && p.t > since - FLOW_SERIES_MIN_GAP_SEC),
-    events: {
-      attests: recentTimes(times.attests, since, now),
-      settles: recentTimes(times.settles, since, now),
-      deposits: recentTimes(deposits, since, now),
-      tacOut: recentTimes(tacTimes.out, since, now),
-      tacIn: recentTimes(tacTimes.in, since, now),
-    },
+    events: Object.fromEntries(Object.entries(lists).map(([k, xs]) => [k, recentTimes(xs, since, now)])),
+    // each list's full count in the window: a busy day passes the cap on the times above
+    counts: Object.fromEntries(Object.entries(lists).map(([k, xs]) => [k, recentTimes(xs, since, now, Infinity).length])),
   };
 }

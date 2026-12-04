@@ -72,7 +72,7 @@ export function diffFeed(prev, next, { maxEach = 12 } = {}) {
 export function summarize(feed) {
   if (!feed) return null;
   const win = feed.windowSec || DAY, start = feed.asOf - win;
-  const ev = feed.events || {}, n = (k) => (ev[k] || []).length;
+  const ev = feed.events || {}, counts = feed.counts || {}, n = (k) => finite(counts[k]) ?? (ev[k] || []).length;
   const s = (Array.isArray(feed.series) ? feed.series : []).filter((p) => p && finite(p.t) != null);
   const base = [...s].reverse().find((p) => p.t <= start) || s[0], last = s[s.length - 1];
   const moved = (k) => (base && last && finite(base[k]) != null && finite(last[k]) != null && last[k] >= base[k] ? last[k] - base[k] : null);

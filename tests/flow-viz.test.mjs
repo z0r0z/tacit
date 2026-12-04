@@ -89,6 +89,9 @@ test('the numbers under the picture are the window\'s, and a missing figure is a
   const bare = summarize({ asOf: ASOF, windowSec: WIN, now: {}, series: [], events: {} });
   assert.equal(bare.attested, null); assert.equal(bare.behind, null); assert.equal(bare.burns, null); assert.equal(bare.minted, null);
   assert.equal(summarize(null), null);
+  const busy = summarize({ ...feed(), counts: { settles: 849 } });
+  assert.equal(busy.settles, 849, 'the feed\'s full count wins over its capped list of times');
+  assert.equal(busy.proofs, 3, 'a list without a count is counted from its times');
 });
 
 test('the words for a screen reader carry the same numbers and say nothing for what is not known', () => {
