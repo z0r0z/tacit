@@ -152,15 +152,7 @@ export async function foldSwapBatch(pool, state, env, txidHex, spends, { vk, ver
   if (env.intents.length !== ni || env.receipts.length !== ni) return null;
   const receiptAuths = receiptSpks.map((s) => pool.p2trXonly(s));
   const refundAuths = refundSpks.map((s) => pool.p2trXonly(s));
-  {
-    const seen = new Set();
-    for (const a of refundAuths) {
-      if (!a) continue;
-      const k = String(a).replace(/^0x/, '').toLowerCase();
-      if (seen.has(k)) throw new Error('swap-batch: two intents share a refund key — both refunds would hash to the same leaf and nullifier, so only one could ever be spent');
-      seen.add(k);
-    }
-  }
+  // Which refund keys a batch pays to is the builder's concern (amm-refund-key.js). The guest folds either way, so this does too.
   const peekN = () => Array.from({ length: ni }, () => state.notePathPeek());
   const [aLo, aHi] = pool.ammCanonicalPair(env.assetA, env.assetB);
   if (!aLo) return null;

@@ -17,6 +17,7 @@ for (const file of ['../dapp/confidential-pool.js', '../dapp/confidential-swapba
 const CASES = [
   ['swapvar', 'a filled swap'], ['swapvar', 'a swap with change', { SWAPVAR_CHANGE: '5' }], ['swapvar', 'a swap with a settler tip', { SWAPVAR_TIP: '5' }],
   ['swapvar', 'a swap handed back', { SWAPVAR_SCENARIO: 'overslip' }], ['swapvar', 'an expired swap', { SWAPVAR_SCENARIO: 'expired' }],
+  ['swapvar', 'a swap written with compact points', { SWAPVAR_COMPACT: '1', SWAPVAR_CHANGE: '5' }], ['swapvar', 'one of those handed back', { SWAPVAR_COMPACT: '1', SWAPVAR_SCENARIO: 'overslip' }],
   ['swaproute', 'a two-pool swap'], ['swaproute', 'a two-pool swap handed back', { SWAPROUTE_SCENARIO: 'overslip' }],
   ['lp-poolinit', 'a pool founding'], ['lp-add', 'an add'], ['lp-add-refund', 'an add handed back'],
   ['lpremove', 'a remove'], ['lpremove', 'a remove paid to P2WPKH outputs, as the app sends it', { LPREMOVE_SCENARIO: 'wpkh-recv' }],

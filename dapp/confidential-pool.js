@@ -7,6 +7,10 @@ import { txOutputScript, noteSpendsBindOutputs } from './burn-deposit-bitcoin.js
 
 export const TREE_DEPTH = 32;
 
+// A wire point may use the compact SEC1 form (05 ‖ x, the even-y point), which the guest reads. Only the parse maps it;
+// signed messages and challenges that hash the encoding keep the bytes as they came.
+const sec1 = (h) => String(h).replace(/^(0x)?05(?=[0-9a-fA-F]{64}$)/, (_, x) => (x || '') + '02');
+
 export const LEGACY_BRIDGE_ASSETS = ['0xf0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b'];
 export function isLegacyBridgeAsset(assetId) {
   const a = (assetId instanceof Uint8Array
@@ -389,7 +393,7 @@ export function makeConfidentialPool({ secp, keccak256, sha256 }) {
   const commitmentHash = (cx, cy) => hx(keccak(cx, cy));
   const decompressCommitment = (compressed) => {
     const h = (typeof compressed === 'string') ? compressed.replace(/^0x/, '') : bytesToHex(compressed);
-    const a = secp.ProjectivePoint.fromHex(h).toAffine();
+    const a = secp.ProjectivePoint.fromHex(sec1(h)).toAffine();
     return { cx: hx(beBytes(a.x)), cy: hx(beBytes(a.y)) };
   };
   const compressXY = (cx, cy) => hx(secp.ProjectivePoint.fromAffine({ x: BigInt(cx), y: BigInt(cy) }).toRawBytes(true));
@@ -1229,6 +1233,15 @@ export function makeConfidentialPool({ secp, keccak256, sha256 }) {
       if (!lpAddKernelVerify(la.variant, pid, ca, daC, la.shareAmount, la.shareCsecp, aOps, aPts, kaC, la.expiryHeight, rxonlyAC, rblindAC)) return null;
       if (!lpAddKernelVerify(la.variant, pid, cb, dbC, la.shareAmount, la.shareCsecp, bOps, bPts, kbC, la.expiryHeight, rxonlyBC, rblindBC)) return null;
       let lpShares;
+      // Both refund commitments are formed before either is appended, as in the guest: if one is no curve point,
+      // nothing folds.
+      const refundPair = () => {
+        const empty = (v, r) => BigInt(v) === 0n && mod(BigInt(r), N) === 0n;
+        if (empty(daC, rblindAC) || empty(dbC, rblindBC)) return null;
+        const wa = onboardLpRefund(ca, daC, rblindAC, rxonlyAC, routAC);
+        const wb = onboardLpRefund(cb, dbC, rblindBC, rxonlyBC, routBC);
+        return { path0: wa.notePath, path1: wb.notePath };
+      };
       if (la.variant === 1) {
         if (hx(b32(rxonlyAC)) === hx(ZERO32) || hx(b32(rxonlyBC)) === hx(ZERO32)) return null;
         const totalShares = (BigInt(daC) === 0n || BigInt(dbC) === 0n) ? 0n : isqrt(BigInt(daC) * BigInt(dbC));
@@ -1237,12 +1250,8 @@ export function makeConfidentialPool({ secp, keccak256, sha256 }) {
           || totalShares <= AMM_MINIMUM_LIQUIDITY || BigInt(la.shareAmount) !== founder
           || Number(la.protocolFeeBps || 0) >= 10000 || Number(la.feeBps || 0) > Number(AMM_MAX_POOL_FEE_BPS);
         const expired = Number(la.expiryHeight) === 0 || Number(la.expiryHeight) < Number(height);
-        if (pools.get(pid) || expired || malformed) {
-          const wa = onboardLpRefund(ca, daC, rblindAC, rxonlyAC, routAC);
-          const wb = onboardLpRefund(cb, dbC, rblindBC, rxonlyBC, routBC);
-          return { path0: wa.notePath, path1: wb.notePath };
-        }
-        pools.set(pid, { assetA: ca, assetB: cb, reserveA: BigInt(daC), reserveB: BigInt(dbC), totalShares, c0Backed: true, feeBps: Number(la.feeBps || 0), protocolFeeBps: Number(la.protocolFeeBps || 0), kLast: BigInt(daC) * BigInt(dbC), protocolFeeAccrued: 0n, capabilityFlags: Number(la.capabilityFlags || 0) });
+        if (pools.get(pid) || expired || malformed) return refundPair();
+        pools.set(pid, { assetA: ca,assetB: cb, reserveA: BigInt(daC), reserveB: BigInt(dbC), totalShares, c0Backed: true, feeBps: Number(la.feeBps || 0), protocolFeeBps: Number(la.protocolFeeBps || 0), kLast: BigInt(daC) * BigInt(dbC), protocolFeeAccrued: 0n, capabilityFlags: Number(la.capabilityFlags || 0) });
         lpShares = founder;
       } else if (la.variant === 0) {
         const pool = pools.get(pid);
@@ -1254,14 +1263,11 @@ export function makeConfidentialPool({ secp, keccak256, sha256 }) {
         const minted = lpAddShares(work.totalShares, daC, dbC, work.reserveA, work.reserveB);
         if (minted > U64_MAX) return null;
         const expired = Number(la.expiryHeight) === 0 || Number(la.expiryHeight) < Number(height);
-        if (expired || minted <= 0n || minted < BigInt(la.shareAmount)) {
-          const wa = onboardLpRefund(ca, daC, rblindAC, rxonlyAC, routAC);
-          const wb = onboardLpRefund(cb, dbC, rblindBC, rxonlyBC, routBC);
-          return { path0: wa.notePath, path1: wb.notePath };
-        }
+        if (expired || minted <= 0n || minted < BigInt(la.shareAmount)) return refundPair();
         work.reserveA = BigInt(work.reserveA) + BigInt(daC);
         work.reserveB = BigInt(work.reserveB) + BigInt(dbC);
         work.totalShares = BigInt(work.totalShares) + minted;
+        if (work.reserveA > U64_MAX || work.reserveB > U64_MAX || work.totalShares > U64_MAX) return null; // u64 in the guest
         work.kLast = work.reserveA * work.reserveB;
         pools.set(pid, work);
         lpShares = minted;
@@ -1319,7 +1325,7 @@ export function makeConfidentialPool({ secp, keccak256, sha256 }) {
     parts.push(u64leBytes(burned));
     return sha256(concat(parts));
   }
-  const cxferOutPoints = (outsCompressed) => outsCompressed.map((c) => secp.ProjectivePoint.fromHex(c.replace(/^0x/, '')));
+  const cxferOutPoints = (outsCompressed) => outsCompressed.map((c) => secp.ProjectivePoint.fromHex(sec1(c.replace(/^0x/, ''))));
   function cxferKernelVerify({ asset, inputOutpoints, inputPoints, outsCompressed, kernelSig, burned = 0 }) {
     if (asset == null || kernelSig == null || !Array.isArray(outsCompressed) || outsCompressed.some((c) => c == null)) {
       throw new Error('cxfer kernel: missing asset/kernelSig/commitments');
@@ -1339,11 +1345,11 @@ export function makeConfidentialPool({ secp, keccak256, sha256 }) {
   function swapVarKernelVerify(asset, inputOutpoint, cInHex, cChangeHex, deltaInTotal, kernelSigHex) {
     const [txid, vout] = inputOutpoint;
     const msg = sha256(concat([CXFER_KERNEL_DOMAIN, b32(asset), Uint8Array.of(1), b32(txid), u32le(vout), Uint8Array.of(1), hexToBytes(cChangeHex), u64leBytes(deltaInTotal)]));
-    let cInPt; try { cInPt = secp.ProjectivePoint.fromHex(cInHex.replace(/^0x/, '')); } catch { return false; }
+    let cInPt; try { cInPt = secp.ProjectivePoint.fromHex(sec1(cInHex.replace(/^0x/, ''))); } catch { return false; }
     const isSentinel = /^(0x)?0*$/i.test(cChangeHex);
     const Z = secp.ProjectivePoint.ZERO;
     let cChangePt = Z;
-    if (!isSentinel) { try { cChangePt = secp.ProjectivePoint.fromHex(cChangeHex.replace(/^0x/, '')); } catch { return false; } }
+    if (!isSentinel) { try { cChangePt = secp.ProjectivePoint.fromHex(sec1(cChangeHex.replace(/^0x/, ''))); } catch { return false; } }
     let P = cInPt.add(cChangePt.negate());
     if (BigInt(deltaInTotal) !== 0n) P = P.add(prover.H.multiply(BigInt(deltaInTotal)).negate());
     if (P.equals(Z)) return false;
@@ -1353,7 +1359,7 @@ export function makeConfidentialPool({ secp, keccak256, sha256 }) {
     return verifySchnorr(sig, msg, px);
   }
   function verifyPedersenOpening(cHex, amount, rHex) {
-    let C; try { C = secp.ProjectivePoint.fromHex(cHex.replace(/^0x/, '')); } catch { return false; }
+    let C; try { C = secp.ProjectivePoint.fromHex(sec1(cHex.replace(/^0x/, ''))); } catch { return false; }
     return C.equals(prover.commit(BigInt(amount), mod(BigInt(rHex), N)));
   }
   const U64_MAX = (1n << 64n) - 1n;
@@ -1485,6 +1491,7 @@ export function makeConfidentialPool({ secp, keccak256, sha256 }) {
   const AMM_MINIMUM_LIQUIDITY = 1000n;
   const AMM_MAX_POOL_FEE_BPS = 1000n;
   function lpAddShares(sharesPre, dA, dB, reserveA, reserveB) {
+    if (BigInt(reserveA) === 0n || BigInt(reserveB) === 0n) return 0n; // mirrors the guest
     const sp = BigInt(sharesPre);
     const a = (sp * BigInt(dA)) / BigInt(reserveA), b = (sp * BigInt(dB)) / BigInt(reserveB);
     return a < b ? a : b;
@@ -1492,7 +1499,7 @@ export function makeConfidentialPool({ secp, keccak256, sha256 }) {
   function swapBatchAggregateIdentity(intents, receiptsCOut, assetXIsA, deltaXSign, deltaXMag, tipXCSecp, rNetX) {
     if (intents.length !== receiptsCOut.length) return false;
     const Z = secp.ProjectivePoint.ZERO;
-    const pt = (h) => secp.ProjectivePoint.fromHex(String(h).replace(/^0x/, ''));
+    const pt = (h) => secp.ProjectivePoint.fromHex(sec1(String(h).replace(/^0x/, '')));
     let sum = Z;
     try {
       for (let i = 0; i < intents.length; i++) {
@@ -1834,7 +1841,7 @@ export function makeConfidentialPool({ secp, keccak256, sha256 }) {
           const svTipSpk = txOutputScript(tx.txData, 4);
           let sw = null;
           for (let k = 0; k < openings.length && !sw; k++) {
-            if (compressXY(openings[k].cx, openings[k].cy).toLowerCase() !== String(tx.env.cIn).toLowerCase()) continue;
+            if (compressXY(openings[k].cx, openings[k].cy).toLowerCase() !== sec1(tx.env.cIn).toLowerCase()) continue;
             sw = state.foldSwapVar(tx.env, inOutpoints[k], inAssets[k], outpointKey(tx.txid, 1), outpointKey(tx.txid, 2), outpointKey(tx.txid, 3), svReceiveSpk, svChangeSpk, svRefundSpk, outpointKey(tx.txid, 4), svTipSpk, (batch.anchorHeight | 0) + blockIndex);
           }
           swapVar = { receiptPath: sw ? sw.notePath : state.notePathPeek() };
@@ -1845,7 +1852,7 @@ export function makeConfidentialPool({ secp, keccak256, sha256 }) {
           const rtRefundSpk = txOutputScript(tx.txData, 2);
           let rw = null;
           for (let k = 0; k < openings.length && !rw; k++) {
-            if (compressXY(openings[k].cx, openings[k].cy).toLowerCase() !== String(tx.env.cIn).toLowerCase()) continue;
+            if (compressXY(openings[k].cx, openings[k].cy).toLowerCase() !== sec1(tx.env.cIn).toLowerCase()) continue;
             rw = state.foldSwapRoute(tx.env, inOutpoints[k], inAssets[k], outpointKey(tx.txid, 1), outpointKey(tx.txid, 2), rtReceiveSpk, rtRefundSpk, (batch.anchorHeight | 0) + blockIndex);
           }
           swapRoute = { receiptPath: rw ? rw.receiptPath : state.notePathPeek() };
