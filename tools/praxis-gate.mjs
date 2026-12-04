@@ -24,6 +24,7 @@
 //
 // Common: --rpc <url> --key <file> [--key-name <NAME>] [--esplora <url>] [--chain-id 11155111]
 //   The key file holds the 0x private key alone, or, with --key-name, is an env file with a NAME=0x... line.
+//   --key-from-env <NAME> takes the key from that environment variable instead, for a scheduled run with no key on disk.
 import { readFileSync } from 'node:fs';
 import { secp, sha256, keccak_256, hmac, bytesToHex, hexToBytes, concatBytes } from '../dapp/vendor/tacit-deps.min.js';
 import { makeEvmTx } from '../dapp/evm-tx.js';
@@ -58,7 +59,10 @@ const call = (to, data) => rpc('eth_call', [{ to, data }, 'latest']);
 let signer;
 function account() {
   if (signer) return signer;
-  let text = readFileSync(arg('key'), 'utf8');
+  // --key-from-env names an environment variable holding the key, so a scheduled run never writes one to disk
+  const fromEnv = arg('key-from-env', '');
+  let text = fromEnv ? (process.env[fromEnv] || '') : readFileSync(arg('key'), 'utf8');
+  if (fromEnv && !text) throw new Error(`${fromEnv} is empty`);
   const name = arg('key-name', '');
   if (name) text = text.match(new RegExp(`^\\s*(?:export\\s+)?${name}\\s*=\\s*["']?([0-9a-fA-Fx]+)`, 'm'))?.[1] || '';
   const key = text.trim().replace(/^0x/, '');

@@ -124,7 +124,7 @@ console.log('no wallet in the browser');
 console.log('a wallet that has not been connected');
 {
   const { ctx, text, button, shot, errs } = await fresh();
-  ok(/1 of 1 listed locks are open/.test(await text('#mint-say')), 'the shelf is counted before connecting');
+  ok(/1 lock is listed for minting/.test(await text('#mint-say')), 'the listed locks are counted before connecting');
   ok((await button()) === 'Connect a wallet', 'the button connects');
   ok(errs.length === 0, 'no errors ' + JSON.stringify(errs));
   await shot('mint-before-connect');
@@ -145,6 +145,7 @@ console.log('taking a lock');
   const { ctx, page, text, button, sent, shot, connect } = await fresh();
   await connect();
   ok((await button()) === 'Take this lock', 'the button books');
+  ok(!/are open/.test(await text('#mint-say')), 'it claims no open count it has not established');
   ok(/Connect|Take a lock/.test(await text('#mint-steps li.now b')), 'the step list is at taking a lock');
   await page.click('#mint-do');
   await page.waitForTimeout(900);

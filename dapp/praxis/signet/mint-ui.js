@@ -45,16 +45,16 @@ export function mintPanel({ doc, world, wallet, every = 20_000, timer = setTimeo
 
   /** the one line that says where this account stands */
   function message() {
-    const { lock, shelf, size } = at;
-    const open = shelf.filter((s) => s.step === 'open').length;
-    const minted = shelf.filter((s) => s.step === 'minted').length;
+    const { lock, size } = at;
+    const listed = world.keys.length;
+    const some = `${listed} lock${listed === 1 ? ' is' : 's are'} listed for minting`;
     if (at.trouble) return at.trouble;
     if (at.busy) return at.busy;
-    if (!wallet.available()) return 'Open this page in a browser with an Ethereum wallet to mint.';
-    if (!at.account) return `${open} of ${shelf.length} listed locks are open${minted ? `, ${minted} already minted` : ''}. Connect a wallet to take one.`;
+    if (!wallet.available()) return `${some}. Open this page in a browser with an Ethereum wallet to take one.`;
+    if (!at.account) return `${some}. Connect a wallet to take one.`;
     if (at.chain !== SEPOLIA) return 'This mint is on Sepolia. Switch the wallet’s network to go on.';
     if (!lock) return 'Every listed lock has been taken. More are listed as the test goes on.';
-    if (lock.step === 'open') return `${open} of ${shelf.length} listed locks are open. Take one and it is yours to pay.`;
+    if (lock.step === 'open') return `${some}. Take this one and it is yours to pay.`;
     if (lock.step === 'booking') return 'The lock is yours. Wait for the booking to be final before paying it — about thirteen minutes. The page watches for it.';
     if (lock.step === 'pay') return `Send exactly ${num(size)} sats to the address below, from any signet wallet. The page watches the address.`;
     if (lock.step === 'seen') return `A payment of ${num(lock.paid.sats)} sats is in signet’s mempool. Minting needs a block on it.`;
