@@ -61,6 +61,7 @@ await t('scan: ranges a node refuses are halved; every payment to these keys is 
   const asked = [], progress = [];
   const rpcCall = async (m, [f]) => {
     if (m === 'eth_blockNumber') return '0x' + (9_999).toString(16);
+    assert.ok(/^0x[0-9a-f]+$/.test(f.fromBlock) && /^0x[0-9a-f]+$/.test(f.toBlock), `block numbers go out as hex quantities: ${JSON.stringify(f)}`);
     const lo = Number(BigInt(f.fromBlock)), hi = Number(BigInt(f.toBlock));
     asked.push([lo, hi]);
     if (hi - lo + 1 > 2_000) throw new Error('eth_getLogs block range is too wide (max 2000)');
