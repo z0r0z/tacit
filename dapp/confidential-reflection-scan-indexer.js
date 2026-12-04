@@ -219,6 +219,11 @@ export function makeScanReflectionIndexer({ secp, keccak256, sha256, ownerTag, b
       pendingDepositRecords: state.pendingDepositRecords(),
     };
   }
+  // Points of notes saved without them: [outpoint key, x, y, txid, vout]. Each is public, and taken only where the live set holds that outpoint and the
+  // point hashes to the commitment it holds there.
+  const COORDS_BACKFILL = [
+    ['0xe0cc1d18028765a6a15103a33b0c730269b09a96ef0133cad771d053086e3a47', '0x17fe2ce079e2c81ec08362d66b0374c9f32e2b4f9bf07941e29f19a603ccd76b', '0xddcd1a799213956b70b7da0b6a4d155c6fdf8eb405c3f7a14b6a43f6394a4cb7', '0xd6e039847eec646b3bb2bf0ac990bac9a6f229239e2fb0a69900fee2f1ca474f', 1],
+  ];
   function load(snap) {
     state = pool.makeScanReflectionState();
     coords = new Map();
@@ -232,6 +237,10 @@ export function makeScanReflectionIndexer({ secp, keccak256, sha256, ownerTag, b
     state.pools.load(snap.pools || []);
     if (snap.height) state.setHeight(snap.height);
     for (const [k, v] of (snap.coords || [])) coords.set(k, v);
+    for (const [key, cx, cy, txid, vout] of COORDS_BACKFILL) {
+      const hit = state.live.get(key);
+      if (hit != null && !coords.has(key) && pool.commitmentHash(cx, cy) === hit[0]) coords.set(key, { cx, cy, txid, vout });
+    }
     if (snap.consumedCount != null) state.setConsumedCount(snap.consumedCount);
     if (snap.ethReflDigest) state.setEthReflDigest(snap.ethReflDigest);
     if ((snap.consumedCrossoutLinks || []).length) state.setConsumedCrossoutLinks(snap.consumedCrossoutLinks);
