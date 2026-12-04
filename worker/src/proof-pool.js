@@ -571,7 +571,10 @@ export function makeProofPool({ kv, cfg = PROOF_POOL, verify, now, lock, random,
         L[e.id] = l;
         askers.delete(`${m}|${client}`);          // proving now: not asking again until it asks
         await save();
-        return reply(200, { ok: true, id: e.id, type: job.type, stdin: job.stdin, lease: l.lease, leaseMs: cfg.leaseMs, points: house || belowMinimum(job) ? 0 : earns(rec, m), ...(!house && dailyCapReached(rec, m) ? { dailyCapReached: true } : {}) });
+        return reply(200, { ok: true, id: e.id, type: job.type, stdin: job.stdin, lease: l.lease, leaseMs: cfg.leaseMs,
+          points: house || belowMinimum(job) ? 0 : earns(rec, m),
+          ...(!house && dailyCapReached(rec, m) ? { dailyCapReached: true } : {}),
+          ...(!house && cfg.pointsPerProof === 0 ? { rewardsDisabled: true } : {}) });
       }
       // Nothing waiting: Tacit's own prover, free, takes over the lease that has been held the longest past `houseTakeoverMs` without a proof, so a page's wrap does
       // not wait out the whole lease for a miner that is not proving it (a lease taken and sat on). The miner's lease is gone (its late proof is not taken) and the

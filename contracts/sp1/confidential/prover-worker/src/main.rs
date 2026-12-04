@@ -732,6 +732,8 @@ struct PoolLease {
     points: i64,
     #[serde(default, rename = "dailyCapReached")]
     daily_cap_reached: bool,
+    #[serde(default, rename = "rewardsDisabled")]
+    rewards_disabled: bool,
 }
 
 enum Leased {
@@ -743,14 +745,14 @@ enum Leased {
 }
 
 // The reward on one voucher says nothing about the next one. The pool explicitly
-// marks an exhausted address cap, or refuses leases for the rest of the day.
-fn poll_voucher(rest_day: &mut Option<u64>, today: u64, stop_at_cap: bool, request: impl FnOnce() -> Leased) -> Leased {
+// signals disabled rewards, an exhausted address cap, or a daily lease denial.
+fn poll_voucher(rest_day: &mut Option<u64>, today: u64, paid_only: bool, request: impl FnOnce() -> Leased) -> Leased {
     if *rest_day == Some(today) {
         return Leased::Nothing;
     }
     let lease = request();
     if matches!(&lease, Leased::DoneForToday(_))
-        || matches!(&lease, Leased::Job(job) if stop_at_cap && job.daily_cap_reached)
+        || matches!(&lease, Leased::Job(job) if paid_only && (job.daily_cap_reached || job.rewards_disabled))
     {
         *rest_day = Some(today);
     }
@@ -862,13 +864,28 @@ mod voucher_tests {
     }
 
     #[test]
-    fn reward_cap_is_optional_and_an_unrecognized_403_does_not_pause() {
-        for stop_at_cap in [true, false] {
+    fn disabled_rewards_finish_the_current_lease_and_respect_the_unpaid_override() {
+        for paid_only in [true, false] {
             let mut rest = None;
-            poll_voucher(&mut rest, 10, stop_at_cap, || pool_forbidden("Forbidden"));
-            let lease = poll_voucher(&mut rest, 10, stop_at_cap, || job(serde_json::json!({"dailyCapReached": true})));
+            let disabled = || job(serde_json::json!({"rewardsDisabled": true}));
+            assert!(matches!(poll_voucher(&mut rest, 10, paid_only, disabled), Leased::Job(_)));
+            if paid_only {
+                assert!(matches!(poll_voucher(&mut rest, 10, true, || panic!("polled while paused")), Leased::Nothing));
+                assert!(matches!(poll_voucher(&mut rest, 11, true, disabled), Leased::Job(_)));
+            } else {
+                assert!(matches!(poll_voucher(&mut rest, 10, false, disabled), Leased::Job(_)));
+            }
+        }
+    }
+
+    #[test]
+    fn reward_cap_is_optional_and_an_unrecognized_403_does_not_pause() {
+        for paid_only in [true, false] {
+            let mut rest = None;
+            poll_voucher(&mut rest, 10, paid_only, || pool_forbidden("Forbidden"));
+            let lease = poll_voucher(&mut rest, 10, paid_only, || job(serde_json::json!({"dailyCapReached": true})));
             assert!(matches!(lease, Leased::Job(_)));
-            assert_eq!(rest, stop_at_cap.then_some(10));
+            assert_eq!(rest, paid_only.then_some(10));
         }
     }
 }
