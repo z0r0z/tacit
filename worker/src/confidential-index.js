@@ -31,7 +31,7 @@
 // keeps the leaves of every lock row, so the lock check reads no pages.
 
 import { makeConfidentialEvmLog } from '../../dapp/confidential-evm-log.js';
-import { makeConfidentialLockScan } from '../../dapp/confidential-lock-scan.js';
+import { makeConfidentialLockScan, POOL_SETTLE_SELECTORS } from '../../dapp/confidential-lock-scan.js';
 
 export const INDEX_PAGE = 256;
 export const INDEX_MAX_LIMIT = 1000;
@@ -40,7 +40,6 @@ const CONFIRMATIONS = 6;
 const FRESH_MS = 12000; // refresh at most this often
 const BUDGET_MS = 8000; // wall clock per refresh; the next one resumes from the stored block
 
-const SEL_SETTLE = '717fd7f2';
 const SEL_RELAY_SETTLE = 'fcccb833';
 const SEL_RELAY_SETTLE_SEEDED = 'e2b28725';
 const SEL_SETTLE_WITH_TIP = '70b16a7d'; // SettleTipForwarder.settleWithTip — same head layout as settle()
@@ -104,7 +103,7 @@ export function makeConfidentialIndex({
 
   function settleCalls(input) {
     const sel = String(input).replace(/^0x/, '').slice(0, 8).toLowerCase();
-    if (sel === SEL_SETTLE || sel === SEL_SETTLE_WITH_TIP) return [calldata.decodeSettleCalldata(input)];
+    if (POOL_SETTLE_SELECTORS.includes(sel) || sel === SEL_SETTLE_WITH_TIP) return [calldata.decodeSettleCalldata(input)];
     if (sel === SEL_RELAY_SETTLE || sel === SEL_RELAY_SETTLE_SEEDED) return calldata.decodeRelaySettleCalldata(input);
     return calldata.decodeNestedSettles(input);
   }
@@ -114,7 +113,7 @@ export function makeConfidentialIndex({
   function viaOf(tx) {
     const to = String(tx.to || '').toLowerCase();
     const sel = String(tx.input).replace(/^0x/, '').slice(0, 8).toLowerCase();
-    if (to === poolTo && sel === SEL_SETTLE) return 'pool';
+    if (to === poolTo && POOL_SETTLE_SELECTORS.includes(sel)) return 'pool';
     if (to === relayerTo && (sel === SEL_RELAY_SETTLE || sel === SEL_RELAY_SETTLE_SEEDED)) return 'relayer';
     return 'nested';
   }

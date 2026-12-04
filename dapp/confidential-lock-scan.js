@@ -1,5 +1,10 @@
 
 const SELECTOR_SETTLE = '717fd7f2';
+// createPairAndSettle(bytes32,bytes32,uint32,bytes,bytes,bytes[]): a settle with the pair ahead of the same three arguments
+const SELECTOR_CREATE_PAIR_AND_SETTLE = '6adfa454';
+export const POOL_SETTLE_SELECTORS = Object.freeze([SELECTOR_SETTLE, SELECTOR_CREATE_PAIR_AND_SETTLE]);
+// where each entry's three offsets start among its head words, in bytes
+const headAt = (selector) => (selector === SELECTOR_CREATE_PAIR_AND_SETTLE ? 96 : 0);
 const SELECTOR_RELAY_SETTLE = 'fcccb833';
 const SELECTOR_RELAY_SETTLE_SEEDED = 'e2b28725';
 const SELECTOR_SETTLE_WITH_TIP = '70b16a7d';
@@ -42,10 +47,11 @@ export function makeConfidentialLockScan({ pool }) {
 
   function decodeSettleCalldata(inputHex) {
     const data = strip0x(inputHex).slice(8);
+    const at = headAt(strip0x(inputHex).slice(0, 8).toLowerCase());
     const readBytes = readBytesIn(data);
-    const offPv = Number(u256At(data, 0));
-    const offProof = Number(u256At(data, 32));
-    const offMemos = Number(u256At(data, 64));
+    const offPv = Number(u256At(data, at));
+    const offProof = Number(u256At(data, at + 32));
+    const offMemos = Number(u256At(data, at + 64));
     const publicValues = readBytes(offPv);
     const proof = readBytes(offProof);
     const count = Number(u256At(data, offMemos));
@@ -56,6 +62,13 @@ export function makeConfidentialLockScan({ pool }) {
       memos.push(readBytes(offMemos + 32 + rel));
     }
     return { publicValues, proof, memos };
+  }
+
+  // The public values of a settle sent to the pool, without its proof and memos: all that a claim's reader needs.
+  function decodeSettlePublicValues(inputHex) {
+    const raw = strip0x(inputHex), selector = raw.slice(0, 8).toLowerCase(), data = raw.slice(8);
+    if (!POOL_SETTLE_SELECTORS.includes(selector)) return null;
+    try { return { calls: [{ publicValues: readBytesIn(data)(Number(u256At(data, headAt(selector)))), proof: '0x', memos: [] }], direct: true }; } catch { return null; }
   }
 
   function decodeSettleTuple(data, byteOff, room = null) {
@@ -104,20 +117,22 @@ export function makeConfidentialLockScan({ pool }) {
     const raw = strip0x(inputHex).toLowerCase();
     const out = [];
     if (raw.length > MAX_NESTED_INPUT_BYTES * 2) return out;
-    for (let i = raw.indexOf(SELECTOR_SETTLE, 8); i >= 0 && out.length < MAX_NESTED_SETTLES; i = raw.indexOf(SELECTOR_SETTLE, i + 1)) {
-      if (i % 2) continue;
-      const data = raw.slice(i + 8);
-      const size = BigInt(Math.floor(data.length / 2));
-      const fits = (off) => off + 32n <= size && off + 32n + u256At(data, Number(off)) <= size;
-      const heads = [0, 32, 64].map((o) => u256At(data, o));
-      if (heads.some((h) => h + 32n > size)) continue;
-      if (!fits(heads[0]) || !fits(heads[1])) continue;
-      const count = u256At(data, Number(heads[2]));
-      if (heads[2] + 32n + count * 32n > size) continue;
-      let memosFit = true;
-      for (let k = 0n; k < count && memosFit; k++) memosFit = fits(heads[2] + 32n + u256At(data, Number(heads[2] + 32n + k * 32n)));
-      if (!memosFit) continue;
-      try { out.push(decodeSettleCalldata('0x' + raw.slice(i))); } catch { }
+    for (const selector of POOL_SETTLE_SELECTORS) {
+      for (let i = raw.indexOf(selector, 8); i >= 0 && out.length < MAX_NESTED_SETTLES; i = raw.indexOf(selector, i + 1)) {
+        if (i % 2) continue;
+        const data = raw.slice(i + 8);
+        const size = BigInt(Math.floor(data.length / 2));
+        const fits = (off) => off + 32n <= size && off + 32n + u256At(data, Number(off)) <= size;
+        const heads = [0, 32, 64].map((o) => u256At(data, headAt(selector) + o));
+        if (heads.some((h) => h + 32n > size)) continue;
+        if (!fits(heads[0]) || !fits(heads[1])) continue;
+        const count = u256At(data, Number(heads[2]));
+        if (heads[2] + 32n + count * 32n > size) continue;
+        let memosFit = true;
+        for (let k = 0n; k < count && memosFit; k++) memosFit = fits(heads[2] + 32n + u256At(data, Number(heads[2] + 32n + k * 32n)));
+        if (!memosFit) continue;
+        try { out.push(decodeSettleCalldata('0x' + raw.slice(i))); } catch { }
+      }
     }
     return out;
   }
@@ -126,7 +141,7 @@ export function makeConfidentialLockScan({ pool }) {
     const selector = strip0x(inputHex).slice(0, 8).toLowerCase();
     let calls, direct = true;
     try {
-      if (selector === SELECTOR_SETTLE) calls = [decodeSettleCalldata(inputHex)];
+      if (POOL_SETTLE_SELECTORS.includes(selector)) calls = [decodeSettleCalldata(inputHex)];
       else if (selector === SELECTOR_RELAY_SETTLE || selector === SELECTOR_RELAY_SETTLE_SEEDED) calls = decodeRelaySettleCalldata(inputHex);
       else if (selector === SELECTOR_SETTLE_WITH_TIP) { direct = false; calls = [decodeSettleCalldata(inputHex)]; }
       else { direct = false; calls = decodeNestedSettles(inputHex); }
@@ -186,7 +201,7 @@ export function makeConfidentialLockScan({ pool }) {
       if (!input) return null;
       const selector = strip0x(input).slice(0, 8).toLowerCase();
       let calls, direct = true;
-      if (selector === SELECTOR_SETTLE) {
+      if (POOL_SETTLE_SELECTORS.includes(selector)) {
         try { calls = [decodeSettleCalldata(input)]; } catch { return null; }
       } else if (selector === SELECTOR_RELAY_SETTLE || selector === SELECTOR_RELAY_SETTLE_SEEDED) {
         try { calls = decodeRelaySettleCalldata(input); } catch { return null; }
@@ -198,7 +213,7 @@ export function makeConfidentialLockScan({ pool }) {
         calls = decodeNestedSettles(input);
         if (!calls.length) return null;
       }
-      const trusted = direct && (!getTx || String(to || '').toLowerCase() === (selector === SELECTOR_SETTLE ? poolTo : relayerTo));
+      const trusted = direct && (!getTx || String(to || '').toLowerCase() === (POOL_SETTLE_SELECTORS.includes(selector) ? poolTo : relayerTo));
       return { calls, trusted };
     }
 
@@ -323,5 +338,5 @@ export function makeConfidentialLockScan({ pool }) {
     return { ...all, verified: false, excluded: [] };
   }
 
-  return { decodeSettleCalldata, decodeRelaySettleCalldata, decodeNestedSettles, decodeSettleCalls, decodePublicValuesLockFields, decodePublicValuesAdaptorFields, scanLockLeaves };
+  return { decodeSettleCalldata, decodeRelaySettleCalldata, decodeNestedSettles, decodeSettleCalls, decodeSettlePublicValues, decodePublicValuesLockFields, decodePublicValuesAdaptorFields, scanLockLeaves };
 }

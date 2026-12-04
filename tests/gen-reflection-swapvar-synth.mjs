@@ -195,5 +195,17 @@ if (SCENARIO === 'unknown-pool') {
   if (EXTRA && state.counts().live !== 1) { console.error('FATAL: extra-input swap left a spent input live'); process.exit(1); }
   if (state.counts().note !== expectedNotes) { console.error(`FATAL: note count ${state.counts().note} != expected ${expectedNotes} (change/tip onboarding)`); process.exit(1); }
 }
+// Every note the fold left live keeps its point, and what the swap paid (or handed back) can be spent by a later transaction.
+for (const [key, hash] of state._acc.live.triples()) {
+  const co = coords.get(String(key).toLowerCase()) || coords.get(key);
+  if (!co || pool.commitmentHash(co.cx, co.cy).toLowerCase() !== String(hash).toLowerCase()) { console.error(`FATAL: a live note has no coordinates: ${key}`); process.exit(1); }
+}
+if (SCENARIO !== 'unknown-pool') {
+  const vout = willRefund ? 3 : 1;
+  const spend = { txData: txSpec.txData, txid: '0x' + 'cd'.repeat(32), vins: [{ prevTxid: txSpec.txid, vout }, ...(CHANGE > 0n && !willRefund ? [{ prevTxid: txSpec.txid, vout: 2 }] : [])], env: null };
+  const before = state.counts().live;
+  await pool.assembleReflectionScanInput(state, { anchorHeight: BLOCK_HEIGHT + 1, headers: ['0x' + Buffer.from(header).toString('hex')], blocks: [{ txs: [spend] }] }, coords);
+  if (state.counts().live !== before - spend.vins.length) { console.error('FATAL: spending the swap\'s output did not retire it'); process.exit(1); }
+}
 console.error(`swap_var[${SCENARIO}]: dIn=${deltaIn} clearedOut=${clearedOut} minOut=${minOut} refund=${willRefund} reservesPost=A:${p.reserveA} B:${p.reserveB} newDigest=${input.newDigest}`);
 console.log(JSON.stringify(input));
