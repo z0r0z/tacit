@@ -792,11 +792,7 @@ fn pool_prove(
         Ok((pv, proof)) => serde_json::json!({ "id": l.id, "lease": l.lease, "publicValues": format!("0x{}", hex::encode(pv)), "proof": format!("0x{}", hex::encode(proof)) }),
         Err(e) => serde_json::json!({ "id": l.id, "lease": l.lease, "error": e.chars().take(300).collect::<String>() }),
     };
-    if outcome.is_ok() {
-        delivery.start(agent.clone(), base.to_owned(), body, file.to_owned());
-    } else {
-        // Deliver a proving error before the existing GPU recovery logic can exit.
-        delivery::submit(agent, base, &body, file);
-    }
+    // Keep proving-error reports synchronous before GPU recovery can exit.
+    delivery.submit(agent, base, body, file, outcome.is_ok());
     outcome.map(|_| t.elapsed().as_secs_f64())
 }
