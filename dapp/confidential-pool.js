@@ -680,10 +680,12 @@ export function makeConfidentialPool({ secp, keccak256, sha256 }) {
       spent.insert(nu);
       return w;
     }
-    function foldOutput(noteLeaf, outpoint, commitmentHash, asset, authKey) {
+    let outputSink = null;
+    function foldOutput(noteLeaf, outpoint, commitmentHash, asset, authKey, xy) {
       const w = { noteLeaf, notePath: notes.rootAndPath(noteCount()).path };
       notes.insert(noteLeaf);
       live.insert(outpoint, commitmentHash, asset, authKey || ZERO32);
+      if (xy && outputSink) outputSink(outpoint, xy);
       return w;
     }
     function foldOutputBound(noteLeaf, outpoint, commitmentHash, asset, authKey) {
@@ -795,7 +797,7 @@ export function makeConfidentialPool({ secp, keccak256, sha256 }) {
       if (spent.contains(farmReceiptNullifier(lf))) return null;
       const sw = foldSpent(farmReceiptNullifier(lf));
       const { cx, cy } = commitXY(BigInt(shares), mod(BigInt(lpReturnR), N));
-      const rw = foldOutput(btcNoteLeaf(st.lpAsset, cx, cy, retAuth), lpReturnOutpoint, commitmentHash(cx, cy), st.lpAsset, retAuth);
+      const rw = foldOutput(btcNoteLeaf(st.lpAsset, cx, cy, retAuth), lpReturnOutpoint, commitmentHash(cx, cy), st.lpAsset, retAuth, { cx, cy });
       farmRewards.accrue(st, height);
       st.totalShares -= BigInt(shares);
       st.totalRewardDebt = (st.totalRewardDebt || 0n) - retiredDebt;
@@ -862,7 +864,7 @@ export function makeConfidentialPool({ secp, keccak256, sha256 }) {
       const consumedInsert = { sLowValue: low.lowValue, sLowNext: low.lowNext, sLowIndex: low.lowIndex, sLowPath: low.path, sNewPath: merklePath(interm, ccLeaves.length) };
       consumedCrossout.insert(claimId);
       foldedCrossoutCount += 1n;
-      const noteW = foldOutput(destCommitment, outpointKey(txid, vout), commitmentHash(cx, cy), asset, destAuthKey);
+      const noteW = foldOutput(destCommitment, outpointKey(txid, vout), commitmentHash(cx, cy), asset, destAuthKey, { cx, cy });
       return { ...presence, notePath: noteW.notePath, consumedInsert };
     }
     function foldEthMessage(msgId, record, msgSetLeaves, ethMsgSetRoot) {
@@ -980,7 +982,7 @@ export function makeConfidentialPool({ secp, keccak256, sha256 }) {
       const receiptAuth = p2trXonly(receiveSpk), changeAuth = p2trXonly(changeSpk), refundAuth = p2trXonly(refundSpk);
       const onboardRefund = () => {
         const { cx, cy } = decompressCommitment(sv.cIn);
-        const w = foldOutput(btcNoteLeaf(inputAsset, cx, cy, refundAuth), refundOutpoint, commitmentHash(cx, cy), inputAsset, refundAuth);
+        const w = foldOutput(btcNoteLeaf(inputAsset, cx, cy, refundAuth), refundOutpoint, commitmentHash(cx, cy), inputAsset, refundAuth, { cx, cy });
         return { notePath: w.notePath };
       };
       const isSentinel = /^(0x)?0+$/.test(String(sv.cChangeOrSentinel));
@@ -1030,11 +1032,11 @@ export function makeConfidentialPool({ secp, keccak256, sha256 }) {
       const rOutPost = rOutPre - deltaOut;
       if (rInPost * rOutPost < rInPre * rOutPre) return null;
       const { cx, cy } = commitXY(deltaOut, mod(BigInt(sv.rReceipt), N));
-      const w = foldOutput(btcNoteLeaf(assetOut, cx, cy, receiptAuth), receiptOutpoint, commitmentHash(cx, cy), assetOut, receiptAuth);
+      const w = foldOutput(btcNoteLeaf(assetOut, cx, cy, receiptAuth), receiptOutpoint, commitmentHash(cx, cy), assetOut, receiptAuth, { cx, cy });
       let changePath;
       if (!isSentinel) {
         const ch = decompressCommitment(sv.cChangeOrSentinel);
-        const cw = foldOutput(btcNoteLeaf(assetIn, ch.cx, ch.cy, changeAuth), changeOutpoint, commitmentHash(ch.cx, ch.cy), assetIn, changeAuth);
+        const cw = foldOutput(btcNoteLeaf(assetIn, ch.cx, ch.cy, changeAuth), changeOutpoint, commitmentHash(ch.cx, ch.cy), assetIn, changeAuth, { cx: ch.cx, cy: ch.cy });
         changePath = cw.notePath;
       }
       let tipPath;
@@ -1042,7 +1044,7 @@ export function makeConfidentialPool({ secp, keccak256, sha256 }) {
         const tipAuth = p2trXonly(tipSpk) || ZERO_AUTH_HEX;
         const rTip = mod(BigInt(hx(keccak256(concat([SWAP_VAR_TIP_BLINDING_DOMAIN, b32(sv.rReceipt), beBytes(BigInt(sv.tipAmount), 8)])))), N);
         const { cx: tcx, cy: tcy } = commitXY(BigInt(sv.tipAmount), rTip);
-        const tw = foldOutput(btcNoteLeaf(assetIn, tcx, tcy, tipAuth), tipOutpoint, commitmentHash(tcx, tcy), assetIn, tipAuth);
+        const tw = foldOutput(btcNoteLeaf(assetIn, tcx, tcy, tipAuth), tipOutpoint, commitmentHash(tcx, tcy), assetIn, tipAuth, { cx: tcx, cy: tcy });
         tipPath = tw.notePath;
       }
       const upd = { ...pool };
@@ -1056,7 +1058,7 @@ export function makeConfidentialPool({ secp, keccak256, sha256 }) {
       const receiptAuth = p2trXonly(receiveSpk), refundAuth = p2trXonly(refundSpk);
       const onboardRefund = () => {
         const { cx, cy } = decompressCommitment(env.cIn);
-        const w = foldOutput(btcNoteLeaf(inputAsset, cx, cy, refundAuth), refundOutpoint, commitmentHash(cx, cy), inputAsset, refundAuth);
+        const w = foldOutput(btcNoteLeaf(inputAsset, cx, cy, refundAuth), refundOutpoint, commitmentHash(cx, cy), inputAsset, refundAuth, { cx, cy });
         return { receiptPath: w.notePath };
       };
       if (!receiveSpk || spkBytes(receiveSpk).length === 0) return null;
@@ -1102,7 +1104,7 @@ export function makeConfidentialPool({ secp, keccak256, sha256 }) {
       if (clearedToNothing || curAmount < BigInt(env.minOut || 0)) return onboardRefund();
       if (hx(b32(curAsset)) !== hx(b32(env.traderOutputAsset))) return null;
       const { cx, cy } = commitXY(curAmount, mod(BigInt(env.rReceipt), N));
-      const w = foldOutput(btcNoteLeaf(env.traderOutputAsset, cx, cy, receiptAuth), receiptOutpoint, commitmentHash(cx, cy), env.traderOutputAsset, receiptAuth);
+      const w = foldOutput(btcNoteLeaf(env.traderOutputAsset, cx, cy, receiptAuth), receiptOutpoint, commitmentHash(cx, cy), env.traderOutputAsset, receiptAuth, { cx, cy });
       for (const [pid, pool] of staged) pools.set(pid, pool);
       return { receiptPath: w.notePath };
     }
@@ -1115,7 +1117,7 @@ export function makeConfidentialPool({ secp, keccak256, sha256 }) {
       const { cx, cy } = commitXY(amt, mod(BigInt(rHex), N));
       const auth = p2trXonly(destSpk);
       if (authZero(auth)) return null;
-      const w = foldOutput(btcNoteLeaf(farm.assetA, cx, cy, auth), outpoint, commitmentHash(cx, cy), farm.assetA, auth);
+      const w = foldOutput(btcNoteLeaf(farm.assetA, cx, cy, auth), outpoint, commitmentHash(cx, cy), farm.assetA, auth, { cx, cy });
       const upd = { ...farm }; upd.reserveA = BigInt(farm.reserveA) - amt;
       pools.set(farmId, upd);
       return { notePath: w.notePath };
@@ -1139,7 +1141,7 @@ export function makeConfidentialPool({ secp, keccak256, sha256 }) {
       const { cx, cy } = decompressCommitment(claimCSecp);
       const claimAuth = p2trXonly(destSpk);
       if (authZero(claimAuth)) return null;
-      const w = foldOutput(btcNoteLeaf(lpAsset, cx, cy, claimAuth), outpoint, commitmentHash(cx, cy), lpAsset, claimAuth);
+      const w = foldOutput(btcNoteLeaf(lpAsset, cx, cy, claimAuth), outpoint, commitmentHash(cx, cy), lpAsset, claimAuth, { cx, cy });
       pools.set(poolId, { ...pool, protocolFeeAccrued: 0n });
       return { notePath: w.notePath };
     }
@@ -1188,8 +1190,8 @@ export function makeConfidentialPool({ secp, keccak256, sha256 }) {
           return { recvAPath: peekPath(), recvBPath: peekPath(), refundPath: wr.notePath };
         }
         const A = commitXY(payA, mod(BigInt(rca), N)), B = commitXY(payB, mod(BigInt(rcb), N));
-        const wa = foldOutput(btcNoteLeaf(pool.assetA, A.cx, A.cy, recvAAuth), recvAOutpoint, commitmentHash(A.cx, A.cy), pool.assetA, recvAAuth);
-        const wb = foldOutput(btcNoteLeaf(pool.assetB, B.cx, B.cy, recvBAuth), recvBOutpoint, commitmentHash(B.cx, B.cy), pool.assetB, recvBAuth);
+        const wa = foldOutput(btcNoteLeaf(pool.assetA, A.cx, A.cy, recvAAuth), recvAOutpoint, commitmentHash(A.cx, A.cy), pool.assetA, recvAAuth, { cx: A.cx, cy: A.cy });
+        const wb = foldOutput(btcNoteLeaf(pool.assetB, B.cx, B.cy, recvBAuth), recvBOutpoint, commitmentHash(B.cx, B.cy), pool.assetB, recvBAuth, { cx: B.cx, cy: B.cy });
         const upd = { ...pool };
         upd.reserveA = BigInt(pool.reserveA) - payA;
         upd.reserveB = BigInt(pool.reserveB) - payB;
@@ -1266,15 +1268,16 @@ export function makeConfidentialPool({ secp, keccak256, sha256 }) {
       } else { return null; }
       const lpAsset = ammDeriveLpAssetId(pid);
       const { cx, cy } = commitXY(lpShares, mod(BigInt(shareR), N));
-      const w = foldOutput(btcNoteLeaf(lpAsset, cx, cy, shareAuth), shareOutpoint, commitmentHash(cx, cy), lpAsset, shareAuth);
+      const w = foldOutput(btcNoteLeaf(lpAsset, cx, cy, shareAuth), shareOutpoint, commitmentHash(cx, cy), lpAsset, shareAuth, { cx, cy });
       return { path0: w.notePath, path1: peekPath() };
     }
     function onboardLpRefund(asset, value, blinding, auth, outpoint) {
       const { cx, cy } = commitXY(value, mod(BigInt(blinding), N));
-      return foldOutput(btcNoteLeaf(asset, cx, cy, auth), outpoint, commitmentHash(cx, cy), asset, auth);
+      return foldOutput(btcNoteLeaf(asset, cx, cy, auth), outpoint, commitmentHash(cx, cy), asset, auth, { cx, cy });
     }
 
     return {
+      setOutputSink: (fn) => { outputSink = fn; },
       commit, digest, digestParts, foldSpent, foldOutput, foldOutputBound, foldNoteAppend, foldBurn, foldCbtcLock, foldCbtcLockSpends, foldCbtcRedeem, foldSwapVar, foldSwapRoute, foldHarvest, foldProtocolFeeClaim, foldFarmInit, foldLpRemove, foldLpAdd, foldConsumed, foldCrossout, setConsumedCount, getConsumedCount, setEthReflDigest, getEthReflDigest, setHeight, cbtcLocks, getCbtcBackingSats: () => cbtcBackingSats, setCbtcBackingSats: (n) => { cbtcBackingSats = BigInt(n); },
       foldFarmInitRewards, foldLpBond, foldLpHarvest, foldLpUnbond, foldFarmRefund, farmRewards, farmEntries,
       consumedCrossoutRoot, consumedCrossoutCount, getFoldedCrossoutCount, setFoldedCrossoutCount, rebase,
@@ -1668,6 +1671,8 @@ export function makeConfidentialPool({ secp, keccak256, sha256 }) {
       state.setHeight((batch.anchorHeight | 0) + blockIndex);
       const txsOut = [];
       for (const tx of block.txs) {
+        const made = [];
+        if (state.setOutputSink) state.setOutputSink((op, xy) => made.push([op, xy]));
         const openings = [];
         const inOutpoints = [];
         const inAssets = [];
@@ -1991,6 +1996,13 @@ export function makeConfidentialPool({ secp, keccak256, sha256 }) {
               isMember: 0, mNext: ZW, mLowValue: ZW, mIndex: 0, mPath: Array(32).fill(ZW),
               notePath: state.notePathPeek(), consumedInsert: bogusConsumedInsert,
             };
+          }
+        }
+        if (state.setOutputSink) state.setOutputSink(null);
+        for (const [op, xy] of made) {
+          if (coords.has(norm(op))) continue;
+          for (let v = 0; v < 256; v++) {
+            if (norm(outpointKey(tx.txid, v)) === norm(op)) { coords.set(norm(op), { cx: norm(xy.cx), cy: norm(xy.cy), txid: tx.txid, vout: v }); break; }
           }
         }
         txsOut.push({ txData: tx.txData, openings, spentInserts, burnInsert, outputs, burnDeposit, cbtcLock, swapVar, swapRoute, harvest, protocolFee, lpRemove, lpAdd, swapBatch, crossoutMint, ethCall, lpBond, lpUnbond, farmRefund, farmInit });

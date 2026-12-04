@@ -207,7 +207,7 @@ export async function foldSwapBatch(pool, state, env, txidHex, spends, { vk, ver
     for (let i = 0; i < ni; i++) {
       const asset = intentInAssets[i];
       const { cx, cy } = pool.decompressCommitment(env.intents[i].cInSecp);
-      const w = state.foldOutput(pool.btcNoteLeaf(asset, cx, cy, refundAuths[i]), pool.outpointKey(txidHex, ni + 1 + i), pool.commitmentHash(cx, cy), asset, refundAuths[i]);
+      const w = state.foldOutput(pool.btcNoteLeaf(asset, cx, cy, refundAuths[i]), pool.outpointKey(txidHex, ni + 1 + i), pool.commitmentHash(cx, cy), asset, refundAuths[i], { cx, cy });
       refundPaths.push(w.notePath);
     }
     return { receiptPaths: peekN(), refundPaths };
@@ -246,7 +246,7 @@ export async function foldSwapBatch(pool, state, env, txidHex, spends, { vk, ver
   for (let i = 0; i < ni; i++) {
     const outAsset = Number(env.intents[i].direction) === 0 ? p.assetB : p.assetA;
     const { cx, cy } = pool.decompressCommitment(env.receipts[i].cOutSecp);
-    const w = state.foldOutput(pool.btcNoteLeaf(outAsset, cx, cy, receiptAuths[i]), pool.outpointKey(txidHex, i + 1), pool.commitmentHash(cx, cy), outAsset, receiptAuths[i]);
+    const w = state.foldOutput(pool.btcNoteLeaf(outAsset, cx, cy, receiptAuths[i]), pool.outpointKey(txidHex, i + 1), pool.commitmentHash(cx, cy), outAsset, receiptAuths[i], { cx, cy });
     receiptPaths.push(w.notePath);
   }
   state.pools.set(poolId, { ...p, reserveA: newA, reserveB: newB });
