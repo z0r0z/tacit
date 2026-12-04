@@ -165,7 +165,16 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 @media (pointer: coarse) { .assets a { min-height: 36px; } }
 
 /* what TAC costs, and where */
-.hero { padding: 26px 0 18px; position: relative; }
+.hero { padding: 6px 0 14px; position: relative; }
+/* wide: the price with its figures beside it, so the chart and the ticket start higher */
+@media (min-width: 981px) {
+  .hero > div { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 36px; align-content: start; }
+  .hero > div > .assets { grid-column: 1 / -1; justify-self: start; }
+  .hero > div > h1 { grid-column: 1; grid-row: 2 / span 2; align-self: center; min-width: 4.4em; }
+  .hero > div > .sub { grid-column: 2; grid-row: 2; align-self: end; margin-top: 0; }
+  .hero > div > .hints { grid-column: 2; grid-row: 3; justify-self: start; align-self: start; margin-top: 4px; }
+  .hero > div > noscript { grid-column: 1 / -1; }
+}
 .hero h1 { font: 400 clamp(46px, 8vw, 84px)/.92 var(--serif); letter-spacing: -.025em; margin: 0; display: flex; align-items: center; gap: .2em; }
 .hero h1 .tk { width: .68em; height: .68em; margin-top: .04em; }
 .hero h1 em { font-style: italic; }
@@ -683,6 +692,12 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
 @media (prefers-reduced-motion: reduce) { .sh-t .sh-i { transition: none; } }
 .sh p.sh-n { margin-top: 14px; max-width: 52em; font-size: 12.5px; color: var(--faint, var(--mute)); min-height: 1.5em; }
 .sh p.sh-n:empty { display: none; }      /* a view that has no line of its own (DeFi's Swap: the card says it) */
+/* $TAC's views open on their own figures: the section's name and tabs say where this is, so the head is short (the same on every view, so the tabs stay put) */
+.sh[data-of="tac"] { margin-top: 14px; }
+.sh[data-of="tac"] h1 { font-size: clamp(34px, 4vw, 42px); }
+.sh[data-of="tac"] > p:not(.sh-n) { display: none; }
+.sh[data-of="tac"] .sh-t { margin-top: 12px; }
+html[data-sec="tac/price"] .sh[data-of="tac"] p.sh-n { display: none; }
 .sh.sh-l { max-width: 560px; text-align: left; } .sh.sh-l .sh-more { margin-top: 18px; }
 @media (hover: hover) { .sh-t a:hover { color: var(--ink); } }
 @media (max-width: 520px) { .sh { margin-top: 18px; } .sh-t { display: grid; grid-auto-columns: 1fr; } .sh-t a { padding: 6px 6px; font-size: 12px; } }
