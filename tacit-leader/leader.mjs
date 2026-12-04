@@ -62,12 +62,14 @@ const OVERLAP = process.env.OVERLAP_SWEEP !== '0';
 async function minedAll() {
   for (const [h, box] of [...unmined]) {
     try {
-      for (let i = 0; i < 360; i++) {
-        const r = await rpc.call('eth_getTransactionReceipt', [h]);
-        if (r) { if (r.status !== '0x1') { log({ sweepReverted: h }); swept.delete(box); } break; }
-        await new Promise((ok) => setTimeout(ok, 1000));
+      let r = null;
+      for (let i = 0; i < 360 && !r; i++) {
+        r = await rpc.call('eth_getTransactionReceipt', [h]);
+        if (!r) await new Promise((ok) => setTimeout(ok, 1000));
       }
-    } catch (e) { log({ sweepUnread: h, error: String(e?.message || e).slice(0, 160) }); }
+      // (one that reverted, or that was never mined, leaves its inbox to be swept again)
+      if (!r || r.status !== '0x1') { log(r ? { sweepReverted: h } : { sweepNotMined: h }); swept.delete(box); }
+    } catch (e) { log({ sweepUnread: h, error: String(e?.message || e).slice(0, 160) }); swept.delete(box); }      // (an inbox already swept holds nothing, so no sweep of it is sent again)
     unmined.delete(h);
   }
 }
