@@ -36,7 +36,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=50dde5ed">
+<link rel="modulepreload" href="/front/main.js?cb=c683a2d0">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -47,6 +47,7 @@
 <link rel="modulepreload" href="/community-nodes.js">
 <link rel="modulepreload" href="/nodes-pin.js">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
+<link rel="modulepreload" href="/stealth-withdraw.js">
 <link rel="modulepreload" href="/prf-wallet.js">
 <link rel="modulepreload" href="/tacit-chain-root.js">
 <link rel="modulepreload" href="/tacit-wallet-known.js?cb=ec5b5193">
@@ -90,7 +91,7 @@
 <link rel="modulepreload" href="/bridge-tick.js?cb=8f677598">
 <link rel="modulepreload" href="/tacit-session.js?cb=4636e436">
 <link rel="modulepreload" href="/activity.js?cb=ca969f85">
-<link rel="modulepreload" href="/swap/card.js?cb=91dfe515">
+<link rel="modulepreload" href="/swap/card.js?cb=0197f427">
 <link rel="modulepreload" href="/trade/wallet.js?cb=497e124b">
 <link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
 <link rel="modulepreload" href="/trade/fmt.js?cb=172824e5">
@@ -695,6 +696,9 @@ a.hx-pr:hover .rt b { text-decoration: underline; text-decoration-color: var(--h
 @media (prefers-reduced-motion: reduce) { .hx-brs li::after { animation: none; } }
 .hx-q .link, .hx-q button { color: var(--ink); }
 .hx-rc { margin: 6px 0 0; font-size: 12px; line-height: 1.5; color: var(--mute); overflow-wrap: anywhere; }
+.hx-stealth:not([hidden]) { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0 0; font-size: 12px; line-height: 1.45; color: var(--mute); cursor: pointer; }
+.hx-stealth input { width: 16px; height: 16px; margin: 1px 0 0; accent-color: var(--ink); flex: none; }
+.hx-stealth input:disabled { opacity: .45; }
 .hx-rc.warn { color: var(--warn); }
 /* what the send does, by its coin and its recipient: a private one with the lock */
 .hx-way[data-k="private"], .hx-way[data-k="deposit"] { color: var(--ink); }
@@ -3215,6 +3219,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=50dde5ed"></script>
+<script type="module" src="/front/main.js?cb=c683a2d0"></script>
 </body>
 </html>
