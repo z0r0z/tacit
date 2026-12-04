@@ -3,6 +3,7 @@ import { poseidon2, poseidon3, poseidon4, poseidon5 } from './vendor/tacit-posei
 import { makeChainWallet, hopOp, poolOp, worthOf, sharesFor, sharesToPay, poolShare, VIRTUAL, voteBodyBytes, proposeBodyBytes, needShares } from './tacit-chain-wallet.js';
 import { makeChainMemoWorkers } from './confidential-chain-memo-workers.js';
 import { chainSeed, rootSeed, keptRoot, keepRoot } from './tacit-chain-lane.js';
+import { stealthExit, resolveTarget } from './stealth-withdraw.js';
 
 export const UNIT = 10n ** 10n;
 const te = new TextEncoder();
@@ -541,15 +542,29 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     const ins = inputs(shares + pool + (out[0]?.value ?? 0n));
     return { kind: 'pay', units: amount, at: Date.now(), base: f.base, until: f.until, spent: await spend({ inputs: ins, outputs: [{ to, value: shares }, ...out], exit: { v: pool, amount: 0n, op: poolOp() }, onProgress: o.onProgress }) };
   }
+  // `o.stealth`: a scheme 1 meta-address (st:eth:0x… or 0x + 132 hex). The exit then goes to a fresh one-time ERC-5564 address derived from it,
+  // the spend carries the announcement's public half for the leader to emit (stealth-withdraw.js), and the wallet keeps the same fields so it
+  // can be announced again by anyone. `to` is then only what the person typed, for the record.
   async function prepareWithdraw(to, amount, o = {}) {
+    const st = o.stealth ? stealthExit(o.stealth) : null;
+    if (st) to = st.to;
     if (!/^0x[0-9a-fA-F]{40}$/.test(to)) throw new Error('an Ethereum address');
     await ready();
     const [r, f] = await Promise.all([rate(), feeNow()]);
     const shares = sharesToPay(amount, r), out = feeOut(f, r);
-    return { kind: 'withdraw', units: amount, meta: { to }, at: Date.now(), base: f.base, until: f.until, spent: await spend({ inputs: inputs(shares + (out[0]?.value ?? 0n)), outputs: out, exit: { v: shares, amount: BigInt(amount), to }, onProgress: o.onProgress }) };
+    const meta = st ? { to, stealth: { meta: st.kept.meta, ephemeralPublicKey: st.announce.ephemeralPublicKey, viewTag: st.announce.viewTag } } : { to };
+    return { kind: 'withdraw', units: amount, meta, ...(st ? { extra: { announce: st.announce } } : {}), at: Date.now(), base: f.base, until: f.until, spent: await spend({ inputs: inputs(shares + (out[0]?.value ?? 0n)), outputs: out, exit: { v: shares, amount: BigInt(amount), to }, onProgress: o.onProgress }) };
+  }
+  /// The withdraw form's input → a stealth withdrawal: a meta-address as given, or the one an 0x address registered (ERC-6538). With none
+  /// registered it throws with `noMeta` set, so the page asks before an ordinary withdrawal.
+  async function withdrawStealth(input, amount, o = {}) {
+    const t = await resolveTarget(input, rpcCall);
+    if (!t.meta) throw Object.assign(new Error('That address has no stealth meta-address registered (ERC-6538). Withdraw to it as usual, or ask for their st:eth: address.'), { noMeta: true });
+    await combine('withdraw', amount, o);
+    return send(await prepareWithdraw(t.address || '0x' + '0'.repeat(40), amount, { ...o, stealth: t.meta }), o);
   }
   const fresh = (p) => !!p?.spent && Date.now() - p.at < AHEAD_MS && Date.now() < (p.until ?? Infinity) && (p.spent.nullifiers || []).every((nf) => owned().some((n) => strip(n.nullifier) === strip(nf)));
-  const send = (p, o = {}) => submit(p.spent, {}, { ...o, kind: p.kind, units: p.units, base: p.base || cfg.leader, ...(p.meta ? { meta: p.meta } : {}) });
+  const send = (p, o = {}) => submit(p.spent, p.extra || {}, { ...o, kind: p.kind, units: p.units, base: p.base || cfg.leader, ...(p.meta ? { meta: p.meta } : {}) });
 
   async function forcePayload(submission) {
     let last = new Error('no node could make the posting');
@@ -842,7 +857,7 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
       + strip(p.back).padStart(64, '0') + strip(p.owner).padStart(64, '0') + word(p.fee) + word(p.deadline) + word(p.v) + strip(p.r).padStart(64, '0') + strip(p.s).padStart(64, '0'),
     pay: async (to, amount, o = {}) => { await combine('pay', amount, o); return send(await preparePay(to, amount, o), o); },
     withdraw: async (to, amount, o = {}) => { await combine('withdraw', amount, o); return send(await prepareWithdraw(to, amount, o), o); },
-    preparePay, prepareWithdraw, fresh, send, combine,
+    preparePay, prepareWithdraw, withdrawStealth, fresh, send, combine,
     warm: async () => { await ready(); const s = await Promise.resolve(system()); await s.ready?.(); },
     async hop(commit, amount, o = {}) {
       await combine('hop', amount, o);

@@ -43,6 +43,7 @@ import { feeTerms, readPrice, makeFeeDesk, admitPaying, blockReady, landCover } 
 import { archiveEntry, loadArchive } from './archive.mjs';
 import { hopsIn, hopKey, makeHopLedger, sweepHops } from './hops.mjs';
 import { exitsIn, makeExitLedger, payExits as payExitsPass } from './exits.mjs';
+import { makeAnnounceBook, withAnnounce, ANNOUNCER } from './announce.mjs';
 import { makeLooks, pickLooks } from './look.mjs';
 import { nodeEnv } from './node-env.mjs';
 import { makeBoardProver } from '../worker-relay/src/lib/board-prover.js';
@@ -169,13 +170,22 @@ function hopsFromArchive(upTo) {
 const PAY_OUT = env.PAY_OUT_EXITS !== '0';
 const EXIT_RECENT = Number(env.EXIT_ARCHIVE_BLOCKS || 1000);
 const exitLedger = makeExitLedger({ rest: Number(env.EXIT_REST_SECS || 300) * 1000 });
+// Stealth exits (announce.mjs): a spend that carried an ERC-5564 announcement has it sent before its payout. ANNOUNCE_EXITS=0 leaves them out.
+const ANNOUNCE = env.ANNOUNCE_EXITS !== '0';
+const announceBook = makeAnnounceBook();
+const owedOf = async (to) => (await view('owed(address)', ['uint256'], [to]))[0];
+const payOut = async (to) => {
+  const chainId = num(await rpc.call('eth_chainId'));
+  return (await send(rpc, KEY, BLOCKS, new Uint8Array([...selector('withdraw(address)'), ...encode(['address'], [to])]), { chainId })).transactionHash;
+};
+const announceOut = async (data) => {
+  const chainId = num(await rpc.call('eth_chainId'));
+  return (await send(rpc, KEY, env.ANNOUNCER || ANNOUNCER, data, { chainId })).transactionHash;
+};
 const payExits = () => (PAY_OUT ? payExitsPass({
   ledger: exitLedger, log,
-  owed: async (to) => (await view('owed(address)', ['uint256'], [to]))[0],
-  pay: async (to) => {
-    const chainId = num(await rpc.call('eth_chainId'));
-    return (await send(rpc, KEY, BLOCKS, new Uint8Array([...selector('withdraw(address)'), ...encode(['address'], [to])]), { chainId })).transactionHash;
-  },
+  owed: owedOf,
+  pay: ANNOUNCE ? withAnnounce({ book: announceBook, owed: owedOf, announce: announceOut, pay: payOut, log }) : payOut,
 }).catch((e) => log({ payExitsFailed: String(e?.message || e).slice(0, 200) })) : null);
 /// What the archive's files say landed: exits of the last EXIT_RECENT blocks are listed (the contract is asked before any is paid, so one long since paid costs a read).
 function exitsFromArchive(upTo) {
@@ -489,6 +499,7 @@ async function step() {
   // (a deposit already on Ethereum is not refused for a fee that moved a little: see fees.mjs desk.check)
   if (desk) await admitPaying({ desk, node, paying, ids, funded: async (d) => BigInt((await pendingOf(d))[0]) !== 0n, log });
   const pool = await node('POST', '/pending', {});
+  if (ANNOUNCE) announceBook.take(pool.spends);
   // the launch cap, before any inbox is swept for a shield over it
   const over = SHIELD_CAP > 0n ? pool.spends.filter((d) => d.deposit && BigInt('0x' + String(d.deposit).replace(/^0x/, '').slice(320, 384)) > SHIELD_CAP).map((d) => d.id) : [];
   if (over.length) {

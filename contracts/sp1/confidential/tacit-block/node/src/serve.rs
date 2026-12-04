@@ -77,6 +77,27 @@ const FORCED_MAX: usize = FORCED_MIN + 2 * (8 + 32 + 8) + 1 + 265 + MEMO_LEN;
 /// What GET /fee holds at most (a chain address and a few numbers).
 const MAX_FEE_QUOTE: usize = 8 << 10;
 
+/// An ERC-5564 announcement a spend may carry for its exit (optional): the one-time address is the exit's own address, so all that rides
+/// along is the sender's ephemeral public key (33 bytes, compressed secp256k1) and the view tag (1 byte). The leader emits
+/// `Announcer.announce(1, exitTo, ephemeralPublicKey, metadata)` when it pays the exit out. One that does not read is refused here.
+fn clean_announce(p: &Value) -> Result<Value, String> {
+    let bad = || "the announcement does not read".to_string();
+    let o = p.as_object().ok_or_else(bad)?;
+    let bytes = |k: &str| -> Result<Vec<u8>, String> {
+        let s = o.get(k).and_then(|v| v.as_str()).ok_or_else(bad)?;
+        hex::decode(s.trim_start_matches("0x")).map_err(|_| bad())
+    };
+    let eph = bytes("ephemeralPublicKey")?;
+    if eph.len() != 33 || !(eph[0] == 2 || eph[0] == 3) {
+        return Err(bad());
+    }
+    let tag = bytes("viewTag")?;
+    if tag.len() != 1 {
+        return Err(bad());
+    }
+    Ok(json!({ "ephemeralPublicKey": hx(&eph), "viewTag": hx(&tag) }))
+}
+
 /// A holder's permit as a spend carries it, read and written out in one form: the leader hands each field to the chain's ABI as it is, so
 /// one that does not read (a word that is not hex, a number that is not digits) is refused here, where it can do no more than refuse its own spend.
 fn clean_permit(p: &Value) -> Result<Value, String> {
@@ -145,6 +166,8 @@ struct Entry {
     back: Vec<String>,
     /// A holder's permit for the shield's inbox (`TacitBlocks.sweepWithPermit`): { owner, fee, deadline, v, r, s, back }.
     permit: Option<Value>,
+    /// An ERC-5564 announcement for its exit (`clean_announce`): { ephemeralPublicKey, viewTag }.
+    announce: Option<Value>,
     /// What was submitted (POST /spend's body), kept so a restart can admit it again.
     raw: Value,
     /// The client address it came from (none for the leader's own, or one admitted again after a restart).
@@ -556,6 +579,15 @@ impl Leader {
             Some(p) if !p.is_null() => Some(clean_permit(p)?),
             _ => None,
         };
+        let announce = match b.get("announce") {
+            Some(a) if !a.is_null() => {
+                if data.op.is_some() || data.exit.is_none() || data.exit_to == [0u8; 20] {
+                    return Err("an announcement goes only with an exit to an address".into());
+                }
+                Some(clean_announce(a)?)
+            }
+            _ => None,
+        };
         let (hints, memos, op_memos) = match self.check_spend(&publics, &proof, &data, b) {
             Ok(x) => x,
             Err(e) => {
@@ -568,8 +600,8 @@ impl Leader {
         };
         let keys: Vec<[u8; 32]> = blk::Spend::from_publics(&tacit_block_agg_publics(&publics)?).spent_keys().iter().map(blk::fr_be).collect();
         // what is kept to admit it again is the submission's own fields and no more (a body can carry up to MAX_BODY of anything else)
-        let raw = json!({ "publics": b["publics"], "proof": b["proof"], "data": b["data"], "memos": b["memos"], "opMemos": b["opMemos"], "back": b["back"], "permit": permit });
-        let entry = Entry { id: id.clone(), spend: SpendIn { publics, proof, hints, data }, memos, op_memos, keys, back: backs, permit, raw, from };
+        let raw = json!({ "publics": b["publics"], "proof": b["proof"], "data": b["data"], "memos": b["memos"], "opMemos": b["opMemos"], "back": b["back"], "permit": permit, "announce": announce });
+        let entry = Entry { id: id.clone(), spend: SpendIn { publics, proof, hints, data }, memos, op_memos, keys, back: backs, permit, announce, raw, from };
         if entry.shield() && self.pending.iter().filter(|e| e.shield()).count() >= MAX_SHIELDS {
             return Err("too many shields wait on their deposits".into());
         }
@@ -822,6 +854,10 @@ impl Leader {
                 let deposit = p.and_then(|p| blk::deposit_record(&blk::Spend::from_publics(&p), &e.spend.data)).map(|d| hx(&d));
                 let leaves = out_leaves(&e.spend.publics);
                 let mut v = json!({ "id": e.id, "deposit": deposit, "backs": e.back, "permit": e.permit, "leaves": leaves.iter().map(|l| hx(l)).collect::<Vec<_>>() });
+                if let Some(a) = &e.announce {
+                    v["announce"] = a.clone();
+                    v["exitTo"] = json!(hx(&e.spend.data.exit_to));
+                }
                 if memos_for.contains(&e.id) {
                     let mut slot = e.memos.iter();
                     v["memos"] = json!(leaves.iter().map(|l| if *l == [0u8; 32] { Value::Null } else { slot.next().map(|m| Value::String(hx(m))).unwrap_or(Value::Null) }).collect::<Vec<_>>());
