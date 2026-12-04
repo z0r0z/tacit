@@ -327,6 +327,11 @@ html[data-sec="tac/price"] .sh[data-of="tac"] p.sh-n { display: none; }
   .sh[data-of="chains"] .sh-t::-webkit-scrollbar { display: none; }
   .sh[data-of="chains"] .sh-t a { flex: none; padding-inline: 12px; }
 }
+/* wider than a phone, Bridge's head is as wide as on its other pages even where the page itself is a narrow column, and each tab is as wide as its name */
+@media (min-width: 641px) {
+  .bx > .sh[data-of="chains"] { --shw: min(776px, calc(100vw - 32px)); width: var(--shw); margin-left: calc(50% - var(--shw) / 2); margin-right: 0; }
+  .sh[data-of="chains"] .sh-t { grid-auto-columns: auto; }
+}
 /* seven tabs need about 720px in one row: below that, four and three */
 @media (max-width: 719px) {
   .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }
@@ -464,7 +469,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=0200f2e8" defer></script>
+<script src="/chrome.js?cb=8bc01e7b" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>

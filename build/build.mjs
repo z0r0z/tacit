@@ -233,7 +233,7 @@ const BRIDGE_CB_FILES = ['bridge/track.js', 'bridge/mover.js', 'bridge/app.js', 
 // over them), the private swaps (later.js reads the aggregated route), then the card.
 const SWAP_CB_FILES = ['gas-relay.js', 'swap/route.js', 'swap/aggregate.js', 'swap/solvers.js', 'swap/bitcoin-pool.js', 'swap/bitcoin.js','swap/atomic-probe.js', 'swap/atomic-market.js', 'swap/atomic.js', 'swap/private.js', 'swap/later.js', 'swap/link.js', 'swap/route-name.js', 'swap/card.js'];
 // dapp/btc/ is the BTC and ETH page: the swap card's lane (swapped above, so its tokens are final), then app.js, then the page.
-const BTC_CB_FILES = ['btc/send.js', 'btc/add-eth.js', 'btc/panel.js', 'btc/app.js', 'btc/index.html'];
+const BTC_CB_FILES = ['btc/send.js', 'btc/add-eth.js', 'btc/panel.js', 'btc/app.js', 'btc/index.html', 'providers/app.js', 'providers/index.html'];
 // tests/swap-harness/ is the swap card's test page. It names the card's modules by their tokens, which must be the ones the card's own imports carry or the page
 // loads a second copy of each module, so it is swept last, after every file it names has its own.
 const HARNESS_CB_FILES = ['../tests/swap-harness/app.js', '../tests/swap-harness/index.html'];
@@ -461,7 +461,7 @@ function pageCacheBust(files, write) {
 // Generated here so it cannot go stale; --verify-only reports a block that no longer matches.
 // The front page's module is a file (front/main.js), so its preload-later and preload-intent blocks are written there.
 const PRELOAD_CODE = { 'index.html': 'front/main.js' };
-const PRELOAD_PAGES = ['recover/index.html', 'face/index.html', 'index.html', 'pay/index.html', 'pay/eth/index.html', 'trade/index.html', 'teth/index.html', 'cbtc/index.html', 'vault/index.html', 'tasks/index.html', 'splitter/index.html', 'relay/index.html', 'etch/index.html', 'assets/index.html', 'rewards/index.html', 'bridge/index.html', 'discord/index.html', 'govern/index.html', 'shop/index.html', 'fast/index.html', 'prove/index.html', 'help/index.html', 'nodes/index.html', 'farm/index.html', 'btc/index.html', 'praxis/index.html'];
+const PRELOAD_PAGES = ['providers/index.html', 'recover/index.html', 'face/index.html', 'index.html', 'pay/index.html', 'pay/eth/index.html', 'trade/index.html', 'teth/index.html', 'cbtc/index.html', 'vault/index.html', 'tasks/index.html', 'splitter/index.html', 'relay/index.html', 'etch/index.html', 'assets/index.html', 'rewards/index.html', 'bridge/index.html', 'discord/index.html', 'govern/index.html', 'shop/index.html', 'fast/index.html', 'prove/index.html', 'help/index.html', 'nodes/index.html', 'farm/index.html', 'btc/index.html', 'praxis/index.html'];
 const STATIC_IMPORT = /(?:^|[\n;}])\s*(?:import|export)\s*(?:[^'"();]*?\sfrom\s*)?(['"])([^'"]+)\1/g;
 const WARM_BLOCK = /<!-- warm:begin -->[\s\S]*?<!-- warm:end -->/;
 const HEAD_BLOCK = /<!-- preload:begin -->[\s\S]*?<!-- preload:end -->/, LATER_BLOCK = /\/\/ preload-later:begin\n[\s\S]*?\/\/ preload-later:end/, INTENT_BLOCK = /\/\/ preload-intent:begin\n[\s\S]*?\/\/ preload-intent:end/;

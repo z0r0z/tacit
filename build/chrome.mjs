@@ -21,7 +21,7 @@ export const CHROME_PAGES = {
   'build/index.html': '', 'etch/index.html': 'etch', 'weld/stats/index.html': '', 'relay/index.html': '',
   'splitter/index.html': '', 'sats/index.html': '', 'bridge/index.html': 'chains',
   'discord/index.html': '', 'govern/index.html': 'govern', 'recover/index.html': '', 'shop/index.html': 'shop', 'face/index.html': 'face', 'fast/index.html': 'chains', 'prove/index.html': 'prove', 'help/index.html': '', 'nodes/index.html': '', 'docs/chain/index.html': '', 'docs/btc/index.html': '',
-  'farm/index.html': 'defi', 'btc/index.html': 'chains', 'praxis/index.html': 'praxis', 'praxis/signet/index.html': 'praxis',
+  'farm/index.html': 'defi', 'btc/index.html': 'chains', 'providers/index.html': 'chains', 'praxis/index.html': 'praxis', 'praxis/signet/index.html': 'praxis',
   'crowd/index.html': 'crowd', 'quantum/index.html': '',
 };
 
@@ -149,7 +149,7 @@ export const headHtml = (dapp, inline = false) => `${inline ? `<style>\n${readFi
 // drawn by chrome.js once it runs, the head pushed the whole page down under the reader (tools/layout-shift-check.mjs). The vault is two views,
 // told apart by the address's #btc, which chrome.js reads: it is stamped as its section alone, with the head of its first view.
 //   <!-- chrome:sec:begin -->…<!-- chrome:sec:end -->     the section's head, first in <main>
-export const SEC_PAGES = { 'farm/index.html': 'defi/farm', 'trade/index.html': 'tac/price', 'fast/index.html': 'chains/fast', 'btc/index.html': 'chains/btc', 'rewards/index.html': 'rewards/', 'vault/index.html': 'borrow' };
+export const SEC_PAGES = { 'farm/index.html': 'defi/farm', 'trade/index.html': 'tac/price', 'fast/index.html': 'chains/fast', 'btc/index.html': 'chains/btc', 'providers/index.html': 'chains/providers', 'rewards/index.html': 'rewards/', 'vault/index.html': 'borrow' };
 // A page that is a section's view only when its address says so (Govern: the menu's page, and $TAC's Vote tab at /govern/?in=tac). The head is
 // stamped all the same, marked data-also and hidden by chrome.css until <html data-sec> is set, which /sec-early.js does from the address before
 // the first paint; the page's <html> is left without the mark, since opened plainly it is no view. chrome.js takes the head over or takes it out.
