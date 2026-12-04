@@ -12,6 +12,9 @@ Bitcoin-native AMM pool, founded directly on Bitcoin with no Ethereum contract, 
 of 2026-09-25 ([pool and reserves](./docs/DEPLOYMENTS.md#bitcoin-native-amm-pool)). The Tacit chain, a zk-rollup for
 private TAC payments settled on Ethereum, is live on mainnet ([contracts](./docs/DEPLOYMENTS.md#tacit-chain-ethereum)).
 
+**Production V1 is what [`docs/DEPLOYMENTS.md`](./docs/DEPLOYMENTS.md) lists.** This repository also holds tooling,
+tests, drafts and a few legacy paths kept for reference; the [repository map](#repository) says which is which.
+
 Tacit is a Bitcoin metaprotocol. Assets are issued and transferred in Taproot envelopes. Amounts are
 hidden by Pedersen commitments and range proofs, and any indexer running the spec reaches the same state
 from the chain alone.
@@ -40,11 +43,8 @@ or attestor set signs a bridge message.
   [`docs/BUILD-A-TACIT-DAPP.md`](./docs/BUILD-A-TACIT-DAPP.md) for the confidential pool (DeFi,
   farms, the Bitcoin bridge); [`docs/EVM-POOL.md`](./docs/EVM-POOL.md) for private ETH on Ethereum, Base
   and Robinhood Chain
-- **Security:** [`SECURITY.md`](./SECURITY.md) for reporting issues and the bug bounty; [`audit/AUDITS.md`](./audit/AUDITS.md) — full review history. The v1 release's agentic audits:
-  [Fable 5.1 lock checkpoint](./audit/AUDIT-2026-09-16-17-fable51-lock-checkpoint.md) (the review that gated
-  the deploy), an [external automated review](./audit/AUDIT-2026-09-21-gpt-astra-external-review.md), and the
-  [Pashov `solidity-auditor` v4 round](./audit/AUDIT-2026-09-24-pashov-solidity-auditor-v4.md) (24-agent,
-  post-deploy, extended to the zkVM guest) — run after a week of live mainnet use.
+- **Security:** [`SECURITY.md`](./SECURITY.md) for the production contract list, reporting issues and the bug bounty;
+  [`audit/AUDITS.md`](./audit/AUDITS.md) for the full review history
 
 ---
 
@@ -173,23 +173,7 @@ replace it.
   hashes, so a private transfer costs about 340k gas. A standing private address takes ETH from any wallet or
   exchange, and a withdrawal can run a swap, a bridge or a move into a V1 note in the same transaction.
 - **Sats in and out.** Atomic swaps move sats in and out with no custodian. A BitVM peg and, once Bitcoin
-  allows them, covenants can back the same pool unchanged. Secret Sats Join mixes real sats in an
-  equal-amount join to silent-payment outputs, with no coordinator and no custody.
-
-**Try it on signet** at [tacit.finance/sats](https://tacit.finance/sats). There, cBTC is a test token: a
-regular Tacit etch (`17619b4c…66c5`, ticker cBTC, 8 decimals, fixed supply, no BTC behind it). A faucet
-keeps small lots listed as pre-authorized sales at 1,000 signet sats each, so getting test cBTC is itself
-an atomic swap, and it also drips signet sats for fees. Pool spends are proved in the browser.
-
-Seen on signet: a
-[buy-and-shield](https://mempool.space/signet/tx/300c35da02c324d777cbc46ee515c7b29f96b0b403c82fe7f171600317dab40a),
-a [relayed private payment](https://mempool.space/signet/tx/822485be7674e55c785aeddaab0b65c5fb2f64f11b49e6d37da35c4e8ed5c73a)
-and an [exit to sats](https://mempool.space/signet/tx/88e213ce5c8db508e73e3415c6517ed76b8e49acccd10b7523e7f5ebc391586c),
-each proved on the payer's device, and a
-[silent payment](https://mempool.space/signet/tx/a5c4b2a02883550cfe06fec646fe6569a0e92823c972700a729d080c7187c899)
-found through the tweak index with no txid shared, and an
-[eight-wallet join](https://mempool.space/signet/tx/c792b4522a6da9a2877ff2568837c5e5434ae4503c186023922210d69961ab0f)
-that mixes plain sats into equal outputs.
+  allows them, covenants can back the same pool unchanged.
 
 **Private ETH is live** on Ethereum, Base and Robinhood Chain at the same addresses: pool
 `0x000000c2A20657CE25f2Ba99737933D031AFBEE9`, router `0x0000006C96Afa6f1cD4DF8FE19bc0d8B6A6Cd7B5`, verifier
@@ -203,8 +187,7 @@ that mixes plain sats into equal outputs.
 Specification: [SPEC §3.10](./SPEC.md#310-bitcoin-native-shielded-pool-live-on-mainnet-experimental). Design:
 [pool](./contracts/sp1/confidential/DESIGN-btc-shielded-pool.md),
 [security](./contracts/sp1/confidential/DESIGN-btc-shielded-pool-security.md),
-[BTC boundary](./contracts/sp1/confidential/DESIGN-btc-pool-native-peg.md),
-[join](./contracts/sp1/confidential/DESIGN-secret-sats-join.md).
+[BTC boundary](./contracts/sp1/confidential/DESIGN-btc-pool-native-peg.md).
 
 ## Privacy and trust
 
@@ -253,21 +236,40 @@ return from chain data alone.
 
 ## Repository
 
+**Production V1**
+
 ```
 dapp/            the app: protocol core (tacit.js), pool client (confidential-*.js), circuits, ceremony bundle
-contracts/       Solidity (src/, script/, test/) and SP1 guests (sp1/confidential, sp1/eth-reflection),
+contracts/       Solidity (src/, script/, test/) and the SP1 guests (sp1/confidential, sp1/eth-reflection),
                  the Tacit chain's block program among them (sp1/confidential/tacit-block)
-worker/          indexer + API (served by server/ on Node); reads Bitcoin from public Esplora endpoints
-                 with fallbacks; never proves, never holds funds
+worker/          indexer + API; reads Bitcoin from public Esplora endpoints, never proves, never holds funds
+server/          runs the worker on plain Node (this is how api.tacit.finance runs)
 worker-relay/    hosted relay: settle, reflection, header relay, monitoring, EVM pool keepers
 tacit-leader/    the Tacit chain's leader: follows TacitBlocks, builds, proves and lands blocks
-tests/           cross-implementation vectors and test suites
-tools/ scripts/  operational and verification tools
-docs/            integrator guides: build a dapp, deployments, ceremony artifacts, farms, airdrop, recovery,
-                 reproducible builds, live verification, the Tacit chain's spec
-audit/           security reviews
-whitepaper/      the papers: the Tacit whitepaper (.md, .tex, .pdf) and Secret Sats (.tex, .pdf)
+SPEC.md          the normative protocol
 ```
+
+**Supporting**
+
+```
+docs/            integrator guides, deployments, ceremony artifacts, farms, airdrop, recovery, reproducible builds
+whitepaper/      the Tacit whitepaper and the Secret Sats paper
+audit/           security reviews (AUDITS.md is the index)
+tests/           cross-implementation vectors and test suites
+build/ tools/    dev-time build, verification and operational tooling
+scripts/         one-off operational scripts
+ops/             runbooks
+```
+
+**Side services and records.** `fulfiller/` (headless watchtowers and the airdrop fulfiller), `discord/`
+(community bot), `verify-service/` (ceremony contribution checks), `ipfs-gateway/` (self-hosted loader
+gateway) and `airdrop/` (the TAC distribution snapshot). They support the app and are not part of the
+contracts.
+
+Research code is marked as such: the `evm-client-pool-*spike` crates under `contracts/sp1/confidential/` are
+measurements behind a design note, not production code.
+
+Anything not named in [`docs/DEPLOYMENTS.md`](./docs/DEPLOYMENTS.md) is not a deployed production contract.
 
 ## Brand assets
 

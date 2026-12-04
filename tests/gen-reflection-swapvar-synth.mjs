@@ -31,6 +31,7 @@ import { bppRangeProve } from '../dapp/bulletproofs-plus.js';
 import { computeTxid, computeMerkleRoot, mineHeader, varint, cat, makeCoinbaseForEnvTx } from './btc-mini.mjs';
 import { swapVarKernelSig } from './_swapvar-kernel.mjs';
 import { readFileSync } from 'node:fs';
+import { assertSpendable } from './_reflection-spendable.mjs';
 
 const sha256 = (b) => new Uint8Array(createHash('sha256').update(Buffer.from(b)).digest());
 const pool = makeConfidentialPool({ secp, keccak256: keccak_256, sha256 });
@@ -195,5 +196,7 @@ if (SCENARIO === 'unknown-pool') {
   if (EXTRA && state.counts().live !== 1) { console.error('FATAL: extra-input swap left a spent input live'); process.exit(1); }
   if (state.counts().note !== expectedNotes) { console.error(`FATAL: note count ${state.counts().note} != expected ${expectedNotes} (change/tip onboarding)`); process.exit(1); }
 }
+// Every note the fold left live keeps its point, and what the swap paid (or handed back) can be spent by a later transaction.
+await assertSpendable({ pool, state, coords, header, tx: txSpec, height: BLOCK_HEIGHT, vouts: SCENARIO === 'unknown-pool' ? [] : willRefund ? [3] : CHANGE > 0n ? [1, 2] : [1] });
 console.error(`swap_var[${SCENARIO}]: dIn=${deltaIn} clearedOut=${clearedOut} minOut=${minOut} refund=${willRefund} reservesPost=A:${p.reserveA} B:${p.reserveB} newDigest=${input.newDigest}`);
 console.log(JSON.stringify(input));

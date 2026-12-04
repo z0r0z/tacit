@@ -99,6 +99,7 @@ import { pvDeadline, pvFees, settleCalldata as openSettleCalldata, carriesPublic
 import { passesFloor, feeAssetOf, floorInFeeUnits, totalFee, decodePoolState, ammUsdPerUnitBest, AMM_PRICE_DEFAULTS, FEELESS_TYPES } from './relay-quote.js';
 import { makeMetrics, handleMetricEvent, handleMetricsGet } from './metrics.js';
 import { makeConfidentialIndex } from './confidential-index.js';
+import { callsRan } from '../../dapp/confidential-lock-scan.js';
 import { makePoolAnonymity } from './pool-anonymity.js';
 import { makeChainAnonymity } from './chain-anonymity.js';
 import { buildFlow, appendSeries, flowPoint } from './flow-feed.js';
@@ -1022,6 +1023,8 @@ async function recordCrossBlock(env, { jobId, attestedTo, txHash, eth }) {
 // refuses logs up to another's head), and kept newest last in tc:recent ({ to, list }).
 const TACIT_BLOCKS = '0x00000000000a9147ffd8d41d152d730ca5f84e6c', TACIT_BLOCKS_FROM = 26366005;
 const T_TACIT_LANDED = '0x' + bytesToHex(keccak_256(new TextEncoder().encode('Landed(uint256,bytes32,bytes32,address)')));
+// Public nodes that serve debug_traceTransaction.
+const ETH_TRACE_NODES = ['https://eth.drpc.org', 'https://eth-mainnet.nodereal.io/v1/1659dfb40aa24bbb8153a677b98064d7'];
 // A week of blocks has to fit (the chain page's 7-day figures read it back; a busy day lands ~150): 1200 holds more than a week at that pace.
 export const ROLLUP_KEEP = 1200;
 // The pool and shares a landed block left (public word 18 of its land call: pool ‖ shares, 64 bits each, in units of 1e-8 TAC), from its
@@ -1088,7 +1091,12 @@ export async function rollupList(env) {
     if (missing.length) {
       for (const x of missing) {
         for (const rpc of ETH_LOG_NODES.slice(0, 3)) {
-          try { const ps = tacitPoolSharesOf((await _ethRpcOrThrow(rpc, 'eth_getTransactionByHash', [x.tx]))?.input); if (ps) Object.assign(x, ps); break; } catch { /* the next node */ }
+          try {
+            const t = await _ethRpcOrThrow(rpc, 'eth_getTransactionByHash', [x.tx]);
+            const ps = String(t?.to || '').toLowerCase() === TACIT_BLOCKS ? tacitPoolSharesOf(t.input) : null;
+            if (ps) Object.assign(x, ps);
+            break;
+          } catch { /* the next node */ }
         }
       }
       if (missing.some((x) => x.pool != null)) await kv.put('tc:recent', JSON.stringify(st));
@@ -5470,6 +5478,11 @@ function confIndex(env) {
       rpcs: CONFIDENTIAL_INDEX_RPCS.map((rpc) => (method, params) => _ethRpcOrThrow(rpc, method, params)),
       pool: d.pool, deployBlock: Number(d.deployBlock) || 0, keccak256: keccak_256,
       lockRootOf: (leaves) => { const t = new LockTree(); for (const l of leaves) t.insert(l); return t.root(); },
+      trace: async (hash) => {
+        let last = null;
+        for (const rpc of ETH_TRACE_NODES) { try { return callsRan(await _ethRpcOrThrow(rpc, 'debug_traceTransaction', [hash, { tracer: 'callTracer' }])); } catch (e) { last = e; } }
+        throw last || new Error('no Ethereum node could trace it');
+      },
     });
   }
   return _confIndex;
@@ -30094,6 +30107,11 @@ function _getGovernance() {
         throw last || new Error('no Ethereum node answered');
       },
       ethCallAt: _ethCallAt, ethCall: _ethCall,
+      trace: async (_env, hash) => {
+        let last = null;
+        for (const rpc of ETH_TRACE_NODES) { try { return await _ethRpcOrThrow(rpc, 'debug_traceTransaction', [hash, { tracer: 'callTracer' }]); } catch (e) { last = e; } }
+        throw last || new Error('no Ethereum node could trace it');
+      },
       verify: async (env, args) => (typeof env.chainSpendVerify === 'function' ? env.chainSpendVerify(args) : null),
       verifyReady: (env) => typeof env.chainSpendVerify === 'function',
     },

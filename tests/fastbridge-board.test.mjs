@@ -406,7 +406,12 @@ test('the reverse terms of an ad have only theirs, and every member the provider
   assert.equal(checkAd(ad, c.now()), ad); assert.equal(board.ads().length, 1);
   assert.deepEqual(Object.keys(ad).filter((k) => !AD_MEMBERS.includes(k)), [], 'nothing it posts is a member the board refuses');
   assert.deepEqual(Object.keys(ad.reverse).filter((k) => !REVERSE_MEMBERS.includes(k)), []);
-  assert.deepEqual(AD_MEMBERS.filter((k) => !(k in ad)), [], 'and the list has no member the publisher never posts');
+  // a provider that screens by history posts its price for the rest (lineageBps) where the one above posts anyTac
+  const Q = providerOf(2, async (req) => (req.path === '/info' ? { status: 200, body: { ...info, anyTac: false, lineageBps: 150 } } : { status: 404, body: {} }), c);
+  const priced = await makeAdPublisher({ board, handle: Q.handle, claimPriv: Q.p, claimPub: Q.claimPub, keys: Q.keys, name: 'Priced one', now: c.now, everySecs: 60 }).publish();
+  assert.equal(priced.lineageBps, 150); assert.equal(checkAd(priced, c.now()), priced);
+  assert.deepEqual(Object.keys(priced).filter((k) => !AD_MEMBERS.includes(k)), []);
+  assert.deepEqual(AD_MEMBERS.filter((k) => !(k in ad) && !(k in priced)), [], 'and the list has no member the publisher never posts');
   assert.deepEqual(REVERSE_MEMBERS.filter((k) => !(k in ad.reverse)), []);
 });
 

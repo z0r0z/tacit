@@ -14,7 +14,7 @@ import assert from 'node:assert';
 import { createHash } from 'node:crypto';
 import { keccak_256 } from '../node_modules/@noble/hashes/sha3.js';
 import * as secp from '../node_modules/@noble/secp256k1/index.js';
-import { makeConfidentialIndex } from '../worker/src/confidential-index.js';
+import { makeConfidentialIndex, TRACE_TRIES } from '../worker/src/confidential-index.js';
 import { makeConfidentialLockScan } from '../dapp/confidential-lock-scan.js';
 import { makeConfidentialPool } from '../dapp/confidential-pool.js';
 
@@ -141,7 +141,8 @@ const LOGS = [
 const LOCKS = [{ block: 150, leaf: b32('L1') }, { block: 700, leaf: b32('L3') }, { block: 700, leaf: b32('L4') }];
 const BASE = LOCKS.map((l) => l.leaf);
 
-function chain({ head = 1100, fail = null, extraLogs = [], extraTxs = {}, extraLocks = [] } = {}) {
+const reader = makeConfidentialLockScan({ pool: null });
+function chain({ head = 1100, fail = null, extraLogs = [], extraTxs = {}, extraLocks = [], landed = {} } = {}) {
   const logs = LOGS.concat(extraLogs), txs = { ...TXS, ...extraTxs }, locks = LOCKS.concat(extraLocks);
   const c = { head, seen: [] };
   c.rpc = async (method, params) => {
@@ -157,6 +158,13 @@ function chain({ head = 1100, fail = null, extraLogs = [], extraTxs = {}, extraL
       return logs.filter((l) => { const b = Number(BigInt(l.blockNumber)); return b >= lo && b <= hi; }).reverse();
     }
     if (method === 'eth_getTransactionByHash') return txs[params[0]] ? { hash: params[0], input: txs[params[0]], to: toOf(txs[params[0]]) } : null;
+    // a relayer batch's Relayed event: how many calls it had and how many ran (all of them, unless `landed` says otherwise)
+    if (method === 'eth_getTransactionReceipt') {
+      const input = txs[params[0]];
+      if (!input || toOf(input) !== RELAYER) return { status: '0x1', logs: [] };
+      const n = reader.decodeRelaySettleCalldata(input).length;
+      return { status: '0x1', logs: [{ address: RELAYER, topics: [kh('Relayed(address,address,uint256,uint256)')], data: '0x' + word(n) + word(landed[params[0]] ?? n) }] };
+    }
     if (method === 'eth_getStorageAt') {
       const [addr, slot, tag] = params, at = Number(BigInt(tag));
       assert.strictEqual(addr, POOL);
@@ -176,8 +184,8 @@ function memStore() {
 }
 let clockT = 1000;
 const now = () => clockT;
-const mk = ({ rpcs, storage = memStore(), budgetMs = 1e9, page = 4, lockRootOf = lockRoot }) =>
-  makeConfidentialIndex({ storage, rpcs, pool: POOL, deployBlock: DEPLOY, keccak256: keccak_256, now, page, budgetMs, lockRootOf });
+const mk = ({ rpcs, storage = memStore(), budgetMs = 1e9, page = 4, lockRootOf = lockRoot, trace = null }) =>
+  makeConfidentialIndex({ storage, rpcs, pool: POOL, deployBlock: DEPLOY, keccak256: keccak_256, now, page, budgetMs, lockRootOf, trace });
 
 assert.strictEqual(selector(SIG.settle), '717fd7f2');
 assert.strictEqual(selector(SIG.relay), 'fcccb833');
@@ -535,6 +543,73 @@ const keptLeaves = (r) => lockRows(r).filter((e) => !e.excluded).flatMap((e) => 
   assert.ok(!JSON.stringify(r.entries).includes(strip(b32('LP'))), 'the skipped call adds no lock');
   assert.deepStrictEqual(r.lockSet, { count: 5, root: lockRoot([...BASE, b32('LM'), b32('LU')]), verified: true, block: 1094 });
   ok('lock leaves come from LockLeavesInserted: a settle that also mints notes is indexed, a skipped call is not, an unreadable call keeps its position');
+}
+
+// ───────────────── createPairAndSettle is read like settle ─────────────────
+{
+  const TP = txh('paired'), L = b32('LP');
+  const call = { publicValues: encPv({ nullifiers: [b32('np')], lockLeaves: [L] }), memos: [memo('paired')] };
+  const body = settleInput(call).slice(10), moved = [0, 1, 2].map((i) => word(BigInt('0x' + body.slice(i * 64, (i + 1) * 64)) + 96n)).join('');
+  const input = '0x6adfa454' + word(b32('assetA')) + word(b32('assetB')) + word(30) + moved + body.slice(192);
+  const c = chain({ extraTxs: { [TP]: input }, extraLogs: [lockLog(900, 0, TP, BASE.length, [L])], extraLocks: [{ block: 900, leaf: L }] });
+  const to = (r) => async (m, params) => { const out = await r(m, params); return m === 'eth_getTransactionByHash' && out && params[0] === TP ? { ...out, to: POOL } : out; };
+  const idx = mk({ rpcs: [to(c.rpc)] });
+  await idx.refresh();
+  const row = (await idx.read({})).entries.find((e) => e.tx === TP && e.type === 'locks');
+  assert.deepStrictEqual([row.lockMemos, row.via], [[memo('paired')], 'pool']);
+  ok('createPairAndSettle sent to the pool is read like settle');
+}
+
+// ───────────────── a settle sent through another contract is read from the transaction's trace ─────────────────
+{
+  const TN = txh('traced'), L = b32('LT');
+  const call = (m) => ({ publicValues: encPv({ nullifiers: [b32('nt')], lockLeaves: [L] }), memos: [memo(m)] });
+  const outer = '0x' + selector('execute(bytes)') + word(32) + encBytes(settleInput(call('outer')));
+  const c = chain({ extraTxs: { [TN]: outer }, extraLogs: [lockLog(900, 0, TN, BASE.length, [L])], extraLocks: [{ block: 900, leaf: L }] });
+  const ran = [{ to: WRAPPER, input: outer }, { to: POOL.toLowerCase(), input: settleInput(call('ran')) }];
+  const storage = memStore();
+  let asked = [];
+  const down = mk({ rpcs: [c.rpc], storage, trace: async (h) => { asked.push(h); throw new Error('no node'); } });
+  await assert.rejects(down.refresh(), /no node/, 'with no trace the refresh stops there');
+  assert.deepStrictEqual(asked, [TN], 'only the transaction sent elsewhere is traced');
+  assert.ok(!(await down.read({})).entries.some((e) => e.tx === TN), 'and nothing of it is stored');
+  const idx = mk({ rpcs: [c.rpc], storage, trace: async () => ran });
+  await idx.refresh();
+  const r = await idx.read({});
+  const row = r.entries.find((e) => e.tx === TN && e.type === 'locks');
+  assert.deepStrictEqual([row.lockMemos, row.via], [[memo('ran')], 'nested'], 'the settle the pool was given');
+  assert.strictEqual(r.lockSet.verified, true);
+  ok('a settle sent through another contract is read from the trace; one sent to the pool needs none');
+}
+
+// ───────────────── a relayer batch is read from its input only while that says what ran ─────────────────
+{
+  const TB = txh('batched'), L = b32('LB');
+  const call = (m, over = {}) => ({ publicValues: encPv({ nullifiers: [b32('nb2')], lockLeaves: [L], ...over }), memos: [memo(m)] });
+  const ran = [{ to: POOL.toLowerCase(), input: settleInput(call('ran')) }];
+  const read = async (input, landed, trace) => {
+    const c = chain({ extraTxs: { [TB]: input }, extraLogs: [lockLog(900, 0, TB, BASE.length, [L])], extraLocks: [{ block: 900, leaf: L }], landed });
+    const idx = mk({ rpcs: [c.rpc], trace });
+    await idx.refresh();
+    const row = (await idx.read({})).entries.find((e) => e.tx === TB && e.type === 'locks');
+    return [row.lockMemos, row.via];
+  };
+  let asked = 0;
+  const trace = async () => { asked++; return ran; };
+  assert.deepStrictEqual(await read(relayInput([call('listed')]), {}, trace), [[memo('listed')], 'relayer'], 'every call ran');
+  assert.strictEqual(asked, 0);
+  assert.deepStrictEqual(await read(relayInput([call('listed')]), { [TB]: 0 }, trace), [[memo('ran')], 'relayer'], 'a call did not run');
+  assert.strictEqual(asked, 1);
+  const other = relayInput([{ publicValues: encPv({ nullifiers: [b32('nz')] }), memos: [] }]);
+  assert.deepStrictEqual(await read(other, {}, trace), [[memo('ran')], 'relayer'], 'no call of the batch appended the lock');
+  assert.strictEqual(asked, 2);
+  // a transaction no node will trace stops the index a few times, then is read from its input
+  const c = chain({ extraTxs: { [TB]: relayInput([call('listed')]) }, extraLogs: [lockLog(900, 0, TB, BASE.length, [L])], extraLocks: [{ block: 900, leaf: L }], landed: { [TB]: 0 } });
+  const idx = mk({ rpcs: [c.rpc], trace: async () => { throw new Error('no node'); } });
+  for (let i = 1; i < TRACE_TRIES; i++) await assert.rejects(idx.refresh(), /no node/);
+  await idx.refresh();
+  assert.deepStrictEqual((await idx.read({})).entries.find((e) => e.tx === TB && e.type === 'locks').lockMemos, [memo('listed')]);
+  ok('a relayer batch is traced when a call did not run or none appended the lock; an untraceable one does not stop the index for good');
 }
 
 console.log(`\n${n} confidential-index checks passed.`);
