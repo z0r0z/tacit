@@ -82,15 +82,18 @@ const signedFor = (sig, digest, m) => {
 const scalar32 = (priv) => (priv instanceof Uint8Array ? priv : typeof priv === 'bigint' ? bigintToBytes32(priv) : hexToBytes(strip(priv)));
 
 // A provider's ad, signed with its claim key: what it takes and charges, what it can take now, and for how long the ad stands.
+// AD_VERSION is the provider code's: an ad from code before it is not listed, and its board answer says to update.
+export const AD_VERSION = 2;
 export function signAd(ad, claimPriv) {
-  const body = { v: 1, ...ad };
+  const body = { v: AD_VERSION, ...ad };
   return { ...body, sig: bytesToHex(signSchnorr(adDigest(body), scalar32(claimPriv))) };
 }
 
 // Throws a BoardError for an ad that is not whole, not signed by its claim key, or not current.
 export function checkAd(ad, now) {
   const bad = (m) => { throw new BoardError(400, m); };
-  if (!ad || typeof ad !== 'object' || ad.v !== 1) bad('not an ad');
+  if (!ad || typeof ad !== 'object' || !Number.isInteger(ad.v) || ad.v > AD_VERSION) bad('not an ad');
+  if (ad.v < AD_VERSION) bad('the ad is from an older provider: update it (pull the repository and restart)');
   for (const k of ['claimPub', 'gateway']) if (!isStr(ad[k]) || !hex(66).test(ad[k])) bad(`the ad's ${k} is not a key`);
   for (const k of ['btcAsset', 'evmAsset']) if (!isStr(ad[k]) || !hex(64).test(strip(ad[k]))) bad(`the ad's ${k} is not an asset`);
   for (const k of ['minAmount', 'maxAmount', 'flatFee']) if (!isAmount(ad[k])) bad(`the ad's ${k} is not an amount`);
