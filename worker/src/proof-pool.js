@@ -374,7 +374,8 @@ export function makeProofPool({ kv, cfg = PROOF_POOL, verify, now, lock, random,
   const write = (key, v, ttlSecs) => kv.put(key, JSON.stringify(v), ttlSecs ? { expirationTtl: ttlSecs } : undefined);
   const dayRec = async (d) => { const r = await read(K.day(d), null); return { done: 0, points: 0, miners: {}, clients: {}, ...(r && typeof r === 'object' ? r : {}) }; };
   const minerIn = (rec, m) => rec.miners[m] || (rec.miners[m] = { proofs: 0, credited: 0, points: 0 });
-  const earns = (rec, m) => ((rec.miners[m]?.credited || 0) < cfg.proofsPerMinerDay ? cfg.pointsPerProof : 0);
+  const dailyCapReached = (rec, m) => (rec.miners[m]?.credited || 0) >= cfg.proofsPerMinerDay;
+  const earns = (rec, m) => dailyCapReached(rec, m) ? 0 : cfg.pointsPerProof;
   // Of a proof's `points`, the part paid when it is proved while its deposit is waited for: workPct of them, whole points, at least one. Never all of them (a proof that
   // would be paid in full at the proof is not waited for, see `waiting`), and none when there is no landing rule or no work share.
   const workOf = (points) => (landing && cfg.workPct > 0 && points > 0 ? Math.max(1, Math.round((points * cfg.workPct) / 100)) : 0);
@@ -617,7 +618,9 @@ export function makeProofPool({ kv, cfg = PROOF_POOL, verify, now, lock, random,
         L[e.id] = l;
         askers.delete(`${m}|${client}`);          // proving now: not asking again until it asks
         await save();
-        return reply(200, { ok: true, id: e.id, type: job.type, stdin: job.stdin, lease: l.lease, leaseMs: cfg.leaseMs, points: house || unpriced(job) ? 0 : earns(rec, m) });
+        return reply(200, { ok: true, id: e.id, type: job.type, stdin: job.stdin, lease: l.lease, leaseMs: cfg.leaseMs,
+          points: house || unpriced(job) ? 0 : earns(rec, m),
+          ...(!house && dailyCapReached(rec, m) ? { dailyCapReached: true } : {}) });
       }
       // Nothing waiting: Tacit's own prover, free, takes over the lease that has been held the longest past `houseTakeoverMs` without a proof, so a page's wrap does
       // not wait out the whole lease for a miner that is not proving it (a lease taken and sat on). The miner's lease is gone (its late proof is not taken) and the
