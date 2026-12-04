@@ -13,11 +13,21 @@ for (const file of ['../dapp/confidential-pool.js', '../dapp/confidential-swapba
   ok(calls.length > 0 && bare.length === 0, `every fold in ${file.split('/').pop()} hands its note's coordinates on (${calls.length})`, bare.map((l) => l.trim().slice(0, 90)).join(' | '));
 }
 
-const gen = fileURLToPath(new URL('./gen-reflection-swapvar-synth.mjs', import.meta.url));
-for (const [name, env] of [['a filled swap', {}], ['one with change', { SWAPVAR_CHANGE: '5' }], ['one with a settler tip', { SWAPVAR_TIP: '5' }], ['a swap handed back', { SWAPVAR_SCENARIO: 'overslip' }], ['an expired one', { SWAPVAR_SCENARIO: 'expired' }]]) {
+// Each generator folds one op and then spends, in the next block, the outputs it paid (tests/_reflection-spendable.mjs).
+const CASES = [
+  ['swapvar', 'a filled swap'], ['swapvar', 'a swap with change', { SWAPVAR_CHANGE: '5' }], ['swapvar', 'a swap with a settler tip', { SWAPVAR_TIP: '5' }],
+  ['swapvar', 'a swap handed back', { SWAPVAR_SCENARIO: 'overslip' }], ['swapvar', 'an expired swap', { SWAPVAR_SCENARIO: 'expired' }],
+  ['swaproute', 'a two-pool swap'], ['swaproute', 'a two-pool swap handed back', { SWAPROUTE_SCENARIO: 'overslip' }],
+  ['lp-poolinit', 'a pool founding'], ['lp-add', 'an add'], ['lp-add-refund', 'an add handed back'],
+  ['lpremove', 'a remove'], ['lpremove', 'a remove paid to P2WPKH outputs, as the app sends it', { LPREMOVE_SCENARIO: 'wpkh-recv' }],
+  ['lpremove', 'a remove too small to pay both tokens', { LPREMOVE_SCENARIO: 'dust' }],
+  ['protofee', 'a protocol fee claim'],
+];
+for (const [gen, name, env = {}] of CASES) {
   let err = '';
-  try { execFileSync(process.execPath, [gen], { env: { ...process.env, ...env }, stdio: ['ignore', 'ignore', 'pipe'] }); } catch (e) { err = String(e.stderr || e.message).split('\n').filter(Boolean).slice(-2).join(' '); }
-  ok(!err, `${name}: its outputs keep their coordinates and the next block can spend them`, err.slice(0, 200));
+  try { execFileSync(process.execPath, [fileURLToPath(new URL(`./gen-reflection-${gen}-synth.mjs`, import.meta.url))], { env: { ...process.env, ...env }, stdio: ['ignore', 'ignore', 'pipe'] }); }
+  catch (e) { const lines = String(e.stderr || e.message).split('\n').filter(Boolean); err = lines.find((l) => /FATAL|Error/.test(l)) || lines.at(-1) || 'failed'; }
+  ok(!err, `${name}: what it pays keeps its coordinates and the next block can spend it`, err.slice(0, 200));
 }
 
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
