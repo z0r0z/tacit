@@ -1687,7 +1687,11 @@ async function tcardShieldSay(units) {
   const sf = way === 'permit' ? await chainSweepFee().catch(() => 0n) : 0n, cap = CHAIN_SWEEP.cap ?? ctx.CH.cap ?? null;
   tcdHave(held != null ? `${fmt(held, 18, 2)} in ${payer() === 'tacit' ? 'this key’s address' : 'your wallet'}` : '');
   if (TCD_FILL.at && held != null) { const fresh = Date.now() - TCD_FILL.at < 20e3; TCD_FILL.at = 0; if (fresh) tcardStakeFill().then(tcardStakeFocus, () => {}); }
-  if (held === 0n) return [html`No TAC in ${your()}. <button class="link" type="button" data-hx="swap:ether:tac">Buy with ETH</button> · <a class="link" href="/trade/tac/#btc=buy">Buy with sats</a> · <a class="link" href="/rewards/">Claim your airdrop</a>`, false];
+  if (held === 0n) {
+    const staked = key ? chainHeld() : null, buy = html`<button class="link" type="button" data-hx="swap:ether:tac">Buy with ETH</button> · <a class="link" href="/trade/tac/#btc=buy">Buy with sats</a>`;
+    return [staked ? html`Your ${fmt(staked, 8, 2)} TAC on the Tacit chain is already staked and earning. To stake more, add TAC to ${your()}: ${buy}`
+      : html`Staking uses TAC in ${your()}, and there is none there now. ${buy} · <a class="link" href="/rewards/">Claim your airdrop</a>`, false];
+  }
   const feeRow = (q) => (q?.holders != null && q?.fee != null ? tcdRow('Fee', html`<span><span class="num">${fmt(q.holders + q.fee, 8, 4)}</span> TAC <span class="mute">(${fmt(q.holders, 8, 4)} stays with the chain’s holders, ${fmt(q.fee, 8, 4)} to the leader that lands it)</span></span>`) : null);
   const rows = (arrives, q = null, cost = null) => tcdRows(tcdRow('Arrives', arrives), feeRow(q), tcdRow('Earns', ctx.TACP.yld ? html`<span class="tcd-up num">${tpgYield(ctx.TACP.yld)}</span> <span class="mute">${ctx.TACP.yld.young ? 'so far' : 'from fees'}, no lock</span>` : html`<span class="mute">a share of every fee, no lock</span>`), key ? tcdGas(way, sf, units) : tcdRow('Gas', html`<span><span class="num">${t4(sf)}</span> TAC, or your own ETH</span>`), cost?.dear ? tcdRow('Fees in all', html`<span><span class="num">${fmt(cost.cost, 8, 4)}</span> TAC <span class="warn">${chainCostPct(cost)} of this shield</span></span><span class="mute">Mostly fixed.${chainCostWorth(cost)}</span>`) : null, tcdRow('Takes', html`${key ? tcdTakes(way) : 'One signature'} · about a minute`));
   if (!units) return [html`${rows(html`<span class="mute">private, on the Tacit chain</span>`)}${cap != null && held != null && held > cap * E10 ? html`<p class="tcd-cap">Up to ${fmt(cap, 8, 0)} TAC a shield for now.</p>` : ''}`, true];
