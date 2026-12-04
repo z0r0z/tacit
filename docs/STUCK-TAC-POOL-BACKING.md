@@ -372,8 +372,10 @@ larger than average loses more than this column says; one whose stuck notes are 
 measure the value split, so read the numbers below as "5.06% *of notes*, valued at par", not as a measured
 haircut.
 
-The last column is what the entry can close **if** every stuck note is a covered class and an anchor is in
-reach. It is not `0`, because neither condition holds for every note.
+The last column is what the entry can close **if** every stuck note is a covered class, an anchor is in
+reach, **and the genesis choice in §0.5 feeds the ledger before the first exit**. Under option 3 (start
+empty), this entry closes nothing that is stuck today — the column applies only from the first shield after
+the fork onward. It is not `0`, because neither condition holds for every note.
 
 | Bridges | Taken on Bitcoin | Stuck without this entry | Stuck this entry can close |
 | --- | --- | --- | --- |
@@ -525,7 +527,7 @@ Stated the way the brief asks, worst first.
    unresolved outpoint is a dangling input the DAG already rejects. I believe the argument, but it is an
    argument, not a machine-checked proof, and the re-anchoring path is exercised only on synthetic
    lineages in this crate — not against the real DAG.
-5. **Scope.** 3 277 lines of Rust (1 195 `lib.rs`, 2 082 `tests.rs`) for a design entry is more than the
+5. **Scope.** 3 350 lines of Rust (1 198 `lib.rs`, 2 152 `tests.rs`) for a design entry is more than the
    brief needs. If a maintainer wants less surface to review, the survivable cut is the whole `Lineage`
    half (§5), leaving the ledger and the exit reader: that is the part that is specific to pool exits, and
    it stands alone.
