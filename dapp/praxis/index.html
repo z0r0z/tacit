@@ -360,6 +360,11 @@ details.more[open] > summary::before { content: '\2212'; }
 .uses dt { font: 400 clamp(22px, 2.6vw, 27px)/1.1 var(--serif); }
 .uses dd { margin: 0; font-size: 13px; color: var(--mute); max-width: 56ch; }
 @media (max-width: 640px) { .uses > div { grid-template-columns: minmax(0, 1fr); } }
+.tracker-card { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin: 0 0 18px; padding: 16px 18px; background: var(--card); border: 1px solid var(--hair); border-radius: 14px; }
+.tracker-card p { margin: 0; color: var(--mute); font-size: 13px; }
+.tracker-card b { display: block; margin-bottom: 3px; color: var(--ink); font: 400 20px/1.15 var(--serif); }
+.tracker-card .btn { width: auto; min-width: 170px; margin: 0; flex: none; }
+@media (max-width: 560px) { .tracker-card { align-items: stretch; flex-direction: column; } .tracker-card .btn { width: 100%; } }
 .prog { list-style: none; margin: 0; padding: 0; }
 .prog li { display: grid; grid-template-columns: 132px minmax(0, 220px) minmax(0, 1fr); gap: 4px 20px; align-items: baseline; padding: 15px 0; border-top: 1px solid var(--hair); }
 .prog li:last-child { border-bottom: 1px solid var(--hair); }
@@ -840,6 +845,10 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
     <section class="sec" id="progress" aria-labelledby="h-progress">
       <h2 id="h-progress">Track our progress</h2>
+      <div class="tracker-card">
+        <p><b>Praxis on signet</b>Follow completed rounds, every lock-to-spend step, and live checks against Signet and Sepolia.</p>
+        <a class="btn ghost" href="/praxis/signet/">Open the live tracker</a>
+      </div>
       <ol class="prog">
         <li class="done-step"><em>Done, 24 Nov</em><b>First test locks</b><span>The core of Praxis locks and unlocks a message on the BN254 curve, with small test equations. <a href="https://github.com/src-company/tacit/tree/main/praxis" target="_blank" rel="noopener noreferrer">The code</a> is public.</span></li>
         <li class="done-step"><em>Done, 25 Nov</em><b>The spec</b><span>What a Praxis lock encrypts to, <a href="https://github.com/src-company/tacit/blob/main/ceremony-phase2/STATEMENT.md" target="_blank" rel="noopener noreferrer">written down in public</a>.</span></li>

@@ -85,6 +85,21 @@ async function checkClaim(contracts, round) {
 
 async function main() {
   const data = await (await fetch('/praxis/signet/rounds.json', { cache: 'no-cache' })).json();
+  const steps = data.rounds.flatMap((round) => round.steps || []);
+  const doneSteps = steps.filter((step) => step.state === 'done').length;
+  const completeRounds = data.rounds.filter((round) => (round.steps || []).length > 0 && round.steps.every((step) => step.state === 'done')).length;
+  const openMilestones = (data.status || []).filter((row) => row.state !== 'done-step').length;
+  const percent = steps.length ? Math.round(doneSteps * 100 / steps.length) : 0;
+  $('metric-rounds').textContent = `${completeRounds}/${data.rounds.length}`;
+  $('metric-steps').textContent = `${doneSteps}/${steps.length}`;
+  $('metric-next').textContent = String(openMilestones);
+  $('overview-copy').textContent = completeRounds === data.rounds.length
+    ? `Every recorded step in ${data.rounds.length === 1 ? 'the current round is' : 'the current rounds are'} complete. Work continues through the roadmap below.`
+    : `${completeRounds} of ${data.rounds.length} recorded rounds complete.`;
+  $('meter-fill').style.width = `${percent}%`;
+  const meter = document.querySelector('.meter');
+  meter.setAttribute('aria-valuenow', String(percent));
+  $('meter-label').textContent = `${percent}% of recorded round steps complete`;
   $('rounds').replaceChildren(...data.rounds.map((round) => el('section', { class: 'sec', id: `round-${round.n}`, 'aria-label': `Round ${round.n}` },
     el('h2', {}, `Round ${round.n}`),
     el('ol', { class: 'prog' }, ...round.steps.map(drawStep)))));

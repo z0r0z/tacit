@@ -2931,19 +2931,47 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     if (shared) { _lockSetAt = { head, p }; p.catch(() => { if (_lockSetAt && _lockSetAt.p === p) _lockSetAt = null; }); }
     return p;
   }
+  // How the lock scan reads a lock's transaction: from the input where that says what ran (sent to the pool, or a relayer batch whose every call ran; only those
+  // inputs are kept), else from its trace.
+  let _tracer = null;
+  const _trace = cfg.trace || (Number(cfg.chainId) === 1 ? async (txHash) => {
+    _tracer ||= (await import('./fastbridge-evm.js')).makeTxTracer({ pool: cfg.pool });
+    return _tracer(txHash);
+  } : null);
+  const _lockTxElsewhere = new Map();
+  async function lockReaders(events) {
+    await _loadTxInputs();
+    const take = async (h, tx) => {
+      if (!tx || !tx.input) return null;
+      let straight;
+      try { straight = await _lockScan.readsStraight(tx.input, tx.to, () => rpc('eth_getTransactionReceipt', [h]), _topic('Relayed(address,address,uint256,uint256)'), { pool: cfg.pool }); }
+      catch { return { input: tx.input, to: tx.to ?? null, straight: false }; }   // (a receipt that could not be read is asked for again at the next look)
+      if (straight) { _txInputs.set(h, tx.input); return { input: tx.input }; }
+      const kept = { input: tx.input, to: tx.to ?? null, straight: false };
+      _lockTxElsewhere.set(h, kept);
+      return kept;
+    };
+    // the lock transactions not held yet (from the snapshot, or an earlier scan) are read together first, so the scan finds them all here
+    const need = [...new Set((events || []).filter((e) => e && e.type === 'LockLeavesInserted' && e.txHash).map((e) => String(e.txHash).toLowerCase()))].filter((h) => !_txInputs.has(h) && !_lockTxElsewhere.has(h));
+    if (need.length > 1) {
+      try {
+        const read = [...(await readTxs(need))];
+        let k = 0;
+        await Promise.all(Array.from({ length: Math.min(6, read.length) }, async () => { while (k < read.length) { const [h, t] = read[k++]; await take(h, t); } }));
+      } catch { /* the scan reads them one by one */ }
+    }
+    const getTx = async (txHash) => {
+      const k = String(txHash).toLowerCase();
+      if (_txInputs.has(k)) return { input: _txInputs.get(k) };
+      if (_lockTxElsewhere.has(k)) return _lockTxElsewhere.get(k);
+      return take(k, await rpc('eth_getTransactionByHash', [txHash]));
+    };
+    return { getTx, trace: _trace, poolAddress: cfg.pool };
+  }
   async function _readLockSet(opts, head) {
     await _loadTxInputs();
     const events = (opts && opts.events) || await fetchEvents({ ...opts, toBlock: head });
-    // the lock transactions not held yet (from the snapshot, or an earlier scan) are read together first, so the scan below finds them all here
-    const need = [...new Set(events.filter((e) => e && e.type === 'LockLeavesInserted' && e.txHash).map((e) => String(e.txHash).toLowerCase()))].filter((h) => !_txInputs.has(h));
-    if (need.length > 1) { try { for (const [h, t] of await readTxs(need)) if (t && t.input) _txInputs.set(h, t.input); } catch { /* the scan reads them one by one */ } }
-    const getTxInput = async (txHash) => {
-      const k = String(txHash).toLowerCase();
-      if (_txInputs.has(k)) return _txInputs.get(k);
-      const tx = await rpc('eth_getTransactionByHash', [txHash]);
-      if (tx && tx.input) _txInputs.set(k, tx.input);
-      return tx && tx.input;
-    };
+    const reads = await lockReaders(events);
     const getLockState = async () => {
       const tag = '0x' + head.toString(16);
       const [count, root] = await Promise.all([
@@ -2952,7 +2980,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
       ]);
       return { count, root };
     };
-    const set = await _lockScan.scanLockLeaves({ events, getTxInput, getLockState, strict: true });
+    const set = await _lockScan.scanLockLeaves({ events, ...reads, getLockState, strict: true });
     _keepTxInputs();
     return set;
   }
@@ -4133,7 +4161,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
   });
 
   return { cfg, assets: _poolAssets, assetByTicker, addAsset, externalAsset, externalAssets, readAsset, registerTokenCall, tokenTicker, registeredTokens, pooledTokens, lpShareId: (poolId) => String(_lp.lpShareId(poolId)).toLowerCase(), account, identity, rpc, useWallet: (get) => { _walletGet = typeof get === 'function' ? get : null; }, ethCall, fetchEvents, balance, poolStatsFromEvents, tickerOf, poolTickerOf,
-    deriveOutput, receiveCode, parseReceiveCode, buildWrap, buildShareWrap, nextShareIndex, releaseShareIndex, shareDeposits, nextWrapIndex, warmWrapLogs, releaseWrapIndex, wrap, submitWrapSettle, buildRouterWrap, routerWrap, routerConfigured, buildWrapTransferOp, wrapAndSend, wrapAndMintCusdCall, resumeWrapAndSend, proveWrap, wrapProofFits, wrapSettleCall, sendPreparedTx, buildTransferOp, transfer, stealthSend, scanStealthLocks, scanLockSet, readTxs, stealthClaim, stealthRefund, stealthLockPosition, forgetLockSet, crossOut, payInvoice, quoteUnwrapFee, ladderFee: _ladderFee, poolLeafCount, refreshFarmPending, holderFeeBps, setPublicTacHeld, quoteTransferFee, quoteOpFee: gasAwareMinFee, feeUsdFor, relayFeeEligible, buildUnwrap, unwrap, sendUnwrap, sendUnwrapExitOp: _sendUnwrapExit, exitAhead, exitAheadSend, exitForAnyone, watchSpent, cutForAnyone, lockForAnyone, addBridgeAmountHint, buildAttestMeta, chainBindingHex,
+    deriveOutput, receiveCode, parseReceiveCode, buildWrap, buildShareWrap, nextShareIndex, releaseShareIndex, shareDeposits, nextWrapIndex, warmWrapLogs, releaseWrapIndex, wrap, submitWrapSettle, buildRouterWrap, routerWrap, routerConfigured, buildWrapTransferOp, wrapAndSend, wrapAndMintCusdCall, resumeWrapAndSend, proveWrap, wrapProofFits, wrapSettleCall, sendPreparedTx, buildTransferOp, transfer, stealthSend, scanStealthLocks, scanLockSet, lockReaders, readTxs, stealthClaim, stealthRefund, stealthLockPosition, forgetLockSet, crossOut, payInvoice, quoteUnwrapFee, ladderFee: _ladderFee, poolLeafCount, refreshFarmPending, holderFeeBps, setPublicTacHeld, quoteTransferFee, quoteOpFee: gasAwareMinFee, feeUsdFor, relayFeeEligible, buildUnwrap, unwrap, sendUnwrap, sendUnwrapExitOp: _sendUnwrapExit, exitAhead, exitAheadSend, exitForAnyone, watchSpent, cutForAnyone, lockForAnyone, addBridgeAmountHint, buildAttestMeta, chainBindingHex,
     settleFromAccount, erc2612Nonce: _erc2612Nonce, waitReceipt: _waitReceipt, poolReserves, poolFeeApr, poolCurrentRoot, sameRoot, routePoolId, quoteRoute, route, routeMoved, swapRetry, routeAhead, routeAheadSend, transferAhead, transferAheadSend, stealthSendAhead, stealthSendAheadSend, swapBatched, swapBatchPending, swapBatchFlush, lpBondPosition, buildLpBondOp, lpBond, farmProgram, farmBond, farmPositions, importFarmPosition, lpBondRecord, keepFarmPosition, recoverSoloFarmPositions, decodeCdpMints: (pv) => recovery().decodeCdpFields(pv).mints, recover, recoverCdpPositions, scanSentLocks, farmHarvest, farmUnbond, farmRedeem, buildFastlaneExitOp, fastlaneExit, lpAdd, lpRemove, quoteLpAdd, wrapLp, wrapSwap, buildWrapSwap, submitWrapSwap, proveWrapSwap, ensureExactNote, mintCbtc, defiActions, cdp: _cdp, cdpPositionTree, submitSettle, settleCalldata,
     cbtcLockState, syncCbtcLockReservations, cbtcBonds, forgetKeys: forget,
     relay, indexer, evmLog, evmTx, pool, memo, router: _router, stealth: _stealth, bridgeMint: _bridgeMint, bridgeBurn: _bridgeBurn, bridgeBurnToPool, airdrop: _airdrop, tacAirdrop: _tacAirdrop, lockScan: _lockScan };

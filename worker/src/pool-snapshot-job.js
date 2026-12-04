@@ -8,6 +8,7 @@
 // Storage (KV): snap:state ({ v, to, pieces: [{ cid, n, from, to }], frontiers, at }), snap:pub ({ cid, to, at, trees }: the newest manifest),
 // snap:txin ({ v, scanned, hashes, inputs, pinned }: the calldata of the transactions that inserted lock leaves, see dapp/pool-snapshot.js `txInputs`).
 import { SNAPSHOT, cutPieces, encodePiece, unpackPiece, gunzip, fetchBlock, emptyFrontiers, addToFrontiers, treesOfFrontiers, byChainOrder, rawCid, cutInputs, encodeInputs } from '../../dapp/pool-snapshot.js';
+import { makeConfidentialLockScan, RELAYED_SIG } from '../../dapp/confidential-lock-scan.js';
 
 export const SNAPSHOT_JOB = Object.freeze({
   final: 64,            // blocks behind the head the snapshot stops at
@@ -29,6 +30,8 @@ export function makePoolSnapshotJob({ kv, rpcs, pin, fetchImpl, sha256, keccak25
   const addresses = [pool, ...(manager ? [manager] : [])];
   const read = async (k) => { const s = await kv.get(k); try { return s == null ? null : JSON.parse(s); } catch { return null; } };
   let tail = null; // { cid, logs }: the last piece's logs, kept between runs in this process
+  const calldata = makeConfidentialLockScan({ pool: null }); // its calldata readers need no tree
+  const relayedTopic = '0x' + Array.from(keccak256(new TextEncoder().encode(RELAYED_SIG)), (b) => b.toString(16).padStart(2, '0')).join('');
   let spanNow = cfg.span;
 
   async function call(method, params) {
@@ -67,12 +70,19 @@ export function makePoolSnapshotJob({ kv, rpcs, pin, fetchImpl, sha256, keccak25
       add(lockHashes(logs)); t.scanned++;
     }
     if (t.scanned >= sealedPieces.length) add(lockHashes(tailLogsNow));
-    const missing = t.hashes.filter((h) => !t.inputs[h]);
+    // only inputs that say what ran are published (sent to the pool, or a relayer batch whose every call ran): a page reads the others itself
+    const other = t.other || (t.other = {});
+    const missing = t.hashes.filter((h) => !t.inputs[h] && !other[h]);
     let k = 0;
     await Promise.all(Array.from({ length: Math.min(cfg.inputsConcurrency || 4, missing.length) }, async () => {
       while (k < missing.length && now() < until) {
         const h = missing[k++];
-        try { const tx = await call('eth_getTransactionByHash', [h]); if (tx && typeof tx.input === 'string' && tx.input.length > 2) t.inputs[h] = lc(tx.input); } catch { /* read again next run */ }
+        try {
+          const tx = await call('eth_getTransactionByHash', [h]);
+          if (tx && typeof tx.input === 'string' && tx.input.length > 2) {
+            if (await calldata.readsStraight(tx.input, tx.to, () => call('eth_getTransactionReceipt', [h]), relayedTopic, { pool })) t.inputs[h] = lc(tx.input); else other[h] = 1;
+          }
+        } catch { /* read again next run */ }
       }
     }));
     const rows = t.hashes.filter((h) => t.inputs[h]).map((h) => [h, t.inputs[h]]);

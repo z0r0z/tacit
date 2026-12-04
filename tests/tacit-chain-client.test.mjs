@@ -14,7 +14,7 @@ import { makeChainClient, sharesWorth, keyMessage } from '../dapp/tacit-chain-cl
 import { secp } from '../dapp/vendor/tacit-deps.min.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const BIN = join(HERE, '../contracts/sp1/confidential/tacit-block/node/target/release/tacit-block-node');
+const BIN = process.env.CHAIN_NODE_BIN || join(HERE, '../contracts/sp1/confidential/tacit-block/node/target/release/tacit-block-node');
 const D = join(HERE, '../dapp/btc-pool/');
 const PORT = 19900 + Math.floor(Math.random() * 90);
 const LEADER = `http://127.0.0.1:${PORT}`;

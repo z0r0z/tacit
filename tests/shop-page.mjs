@@ -4,7 +4,7 @@
 // signed, a price that changed or an address that went while the page was open, a wallet that cannot sign a permit (approval first), a wallet that says no, a sale lost in
 // the moment of signing, a shelf that cannot be read, and a phone. The ops multisig is impersonated on the fork to list and unlist.
 //
-//   PLAYWRIGHT=/Users/z/zFi/node_modules/playwright-core node tests/vanity-page.mjs        (Node 22; needs anvil and cast; SHOTS=<dir> saves screenshots)
+//   PLAYWRIGHT=/Users/z/zFi/node_modules/playwright-core node tests/shop-page.mjs          (Node 22; needs anvil and cast; SHOTS=<dir> saves screenshots)
 import { createRequire } from 'node:module';
 import http from 'node:http';
 import { spawn, execFileSync } from 'node:child_process';
