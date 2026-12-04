@@ -2046,7 +2046,7 @@ const hxStealthNote = () => { const n = $('#hx-stealth-note'); if (n) n.hidden =
 // Private receive (stealth-inbox.js, loaded when opened): the recipient's meta-address, its registration, the scan, and moving each payment on.
 async function stealthInboxOpen() {
   if (!S.key) { toast('Open your Tacit wallet first, then Private receive.', false); openSheet('wallet'); return; }
-  const [m, [cf]] = await Promise.all([import('/stealth-inbox.js?cb=2d27274e'), chainMods()]);
+  const [m, [cf]] = await Promise.all([import('/stealth-inbox.js?cb=2d18750d'), chainMods()]);
   const cfg = cf.tacitChain();
   m.openStealthInbox({
     walletPriv, pubHex: S.key.pubHex,
