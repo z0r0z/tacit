@@ -427,6 +427,15 @@ test('submit: a verifier that cannot be asked leaves the lease held for another 
   assert.deepEqual((await h.pool.results([a.id, 'f'.repeat(32), 'nonsense'])).body.results, { [a.id]: { status: 'gone' }, ['f'.repeat(32)]: { status: 'gone' }, nonsense: { status: 'gone' } });
 });
 
+test('points: disabled pool rewards are explicit even before the miner has earned any credit', async () => {
+  const h = harness({ cfg: { pointsPerProof: 0 } });
+  const j = wrapJob();
+  await h.pool.request({ type: 'wrap', stdin: j.stdin, expect: j.expect, client: 'page' });
+  const { status, body } = await h.pool.lease({ miner: MINER, client: 'm1' });
+  assert.equal(status, 200);
+  assert.deepEqual([body.id, body.points, body.rewardsDisabled, body.dailyCapReached], [j.id, 0, true, undefined]);
+});
+
 test('points: each passing proof earns its address the day\'s points up to the cap, after which proofs are still kept for nothing; stats and the day\'s tally', async () => {
   const h = harness({ cfg: { proofsPerMinerDay: 2, pointsPerProof: 20 } });
   const jobs = [0, 1, 2, 3].map((i) => wrapJob(i));
@@ -439,6 +448,7 @@ test('points: each passing proof earns its address the day\'s points up to the c
   assert.equal((await prove(MINER, 'm1')).r.body.points, 20);
   assert.equal((await prove(MINER, 'm1')).r.body.points, 20);
   const third = await prove(MINER, 'm1');
+  assert.equal(third.lease.dailyCapReached, true);
   assert.equal(third.lease.points, 0, 'the lease says it would earn nothing');
   assert.deepEqual(third.r.body, { ok: true, points: 0 }, 'past the cap: kept, not credited');
   assert.equal((await prove(MINER2, 'm2')).r.body.points, 20);
@@ -1396,6 +1406,8 @@ test('minimum: the lease says a wrap below the floor would earn nothing, and the
   const kept = JSON.parse(h.store.m.get(`pp:job:${small.id}`));
   assert.deepEqual([kept.asset, kept.value], [TEST_ASSET, '1500']);
   let l = (await h.pool.lease({ miner: MINER, client: 'm1' })).body;
+  assert.equal(l.dailyCapReached, undefined);
+  assert.equal(l.rewardsDisabled, undefined);
   assert.deepEqual([l.id, l.points], [small.id, 0], 'the oldest job is the small one: it would earn nothing');
   await h.pool.submit({ id: l.id, lease: l.lease, publicValues: pvFor(small.expect), proof: PROOF });
   l = (await h.pool.lease({ miner: MINER, client: 'm1' })).body;

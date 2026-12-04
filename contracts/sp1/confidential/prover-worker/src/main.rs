@@ -412,13 +412,14 @@ fn main() {
                 }
                 while pool_hour.front().map_or(false, |t| t.elapsed() >= Duration::from_secs(3600)) { pool_hour.pop_front(); }
                 let today = now_secs() / 86_400;
-                if pool_on && pool_rest_day != Some(today) && board_last.elapsed() >= pool_idle && pool_hour.len() < pool_max_hour && pool_last.map_or(true, |t| t.elapsed() >= pool_every) {
-                    pool_last = Some(Instant::now());
-                    match pool_lease(&agent, &base, &auth, community.as_deref(), pool_min_age_ms) {
+                if pool_on && board_last.elapsed() >= pool_idle && pool_hour.len() < pool_max_hour && pool_last.map_or(true, |t| t.elapsed() >= pool_every) {
+                    let lease = poll_voucher(&mut pool_rest_day, today, !pool_unpaid && community.is_some(), || {
+                        pool_last = Some(Instant::now());
+                        pool_lease(&agent, &base, &auth, community.as_deref(), pool_min_age_ms)
+                    });
+                    match lease {
                         Leased::Job(l) => {
-                            // past the day's paid proofs the pool pays the address nothing: the one leased is proved, then no more today
-                            if community.is_some() && l.points <= 0 && !pool_unpaid {
-                                pool_rest_day = Some(today);
+                            if pool_rest_day == Some(today) {
                                 println!("[{name}] the pool pays this address nothing more today: proving the wrap in hand, then none until 00:00 UTC");
                             }
                             let hold = helpdesk::hold();   // the review model gives the GPU back before the proof starts
@@ -445,7 +446,6 @@ fn main() {
                             continue;
                         }
                         Leased::DoneForToday(why) => {
-                            pool_rest_day = Some(today);
                             println!("[{name}] the pool leases nothing more here today: {why}");
                         }
                         Leased::Nothing => {}
@@ -730,6 +730,10 @@ struct PoolLease {
     stdin: String,
     #[serde(default)]
     points: i64,
+    #[serde(default, rename = "dailyCapReached")]
+    daily_cap_reached: bool,
+    #[serde(default, rename = "rewardsDisabled")]
+    rewards_disabled: bool,
 }
 
 enum Leased {
@@ -738,6 +742,29 @@ enum Leased {
     Nothing,
     // this place may lease nothing more today (403: proofs that did not pass, or leases let run out)
     DoneForToday(String),
+}
+
+// The reward on one voucher says nothing about the next one. The pool explicitly
+// signals disabled rewards, an exhausted address cap, or a daily lease denial.
+fn poll_voucher(rest_day: &mut Option<u64>, today: u64, paid_only: bool, request: impl FnOnce() -> Leased) -> Leased {
+    if *rest_day == Some(today) {
+        return Leased::Nothing;
+    }
+    let lease = request();
+    if matches!(&lease, Leased::DoneForToday(_))
+        || matches!(&lease, Leased::Job(job) if paid_only && (job.daily_cap_reached || job.rewards_disabled))
+    {
+        *rest_day = Some(today);
+    }
+    lease
+}
+
+fn pool_forbidden(body: &str) -> Leased {
+    let response = serde_json::from_str::<serde_json::Value>(body).unwrap_or_default();
+    match response["code"].as_str() {
+        Some("struck_out" | "lapsed_out") => Leased::DoneForToday(body.chars().take(200).collect()),
+        _ => Leased::Nothing,
+    }
 }
 
 // A lease from the proof pool: a community worker asks as a miner, in its address's name; Tacit's own box with its token, for a job that
@@ -751,7 +778,7 @@ fn pool_lease(agent: &ureq::Agent, base: &str, auth: &str, miner: Option<&str>, 
     match r {
         Ok(r) if r.status() == 200 => r.into_json::<PoolLease>().map_or(Leased::Nothing, Leased::Job),
         Ok(_) => Leased::Nothing,
-        Err(ureq::Error::Status(403, r)) => Leased::DoneForToday(r.into_string().unwrap_or_default().chars().take(200).collect()),
+        Err(ureq::Error::Status(403, r)) => pool_forbidden(&r.into_string().unwrap_or_default()),
         Err(_) => Leased::Nothing,
     }
 }
@@ -803,4 +830,62 @@ fn pool_prove(
     }
     let _ = std::fs::remove_file(file);
     outcome.map(|_| t.elapsed().as_secs_f64())
+}
+
+#[cfg(test)]
+mod voucher_tests {
+    use super::*;
+
+    fn job(fields: serde_json::Value) -> Leased {
+        let mut body = serde_json::json!({"id": "job", "lease": "token", "stdin": "", "points": 0});
+        body.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        Leased::Job(serde_json::from_value(body).unwrap())
+    }
+
+    #[test]
+    fn unpaid_voucher_then_paid_voucher_on_the_same_day() {
+        let mut rest = None;
+        let mut offers = [job(serde_json::json!({})), job(serde_json::json!({"points": 20}))].into_iter();
+        for expected in [0, 20] {
+            let lease = poll_voucher(&mut rest, 10, true, || offers.next().unwrap());
+            assert!(matches!(lease, Leased::Job(job) if job.points == expected));
+        }
+    }
+
+    #[test]
+    fn daily_denial_skips_requests_until_the_next_utc_day() {
+        for code in ["struck_out", "lapsed_out"] {
+            let mut rest = None;
+            let denial = serde_json::json!({"code": code}).to_string();
+            assert!(matches!(poll_voucher(&mut rest, 10, false, || pool_forbidden(&denial)), Leased::DoneForToday(_)));
+            assert!(matches!(poll_voucher(&mut rest, 10, false, || panic!("polled while denied")), Leased::Nothing));
+            assert!(matches!(poll_voucher(&mut rest, 11, false, || job(serde_json::json!({}))), Leased::Job(_)));
+        }
+    }
+
+    #[test]
+    fn disabled_rewards_finish_the_current_lease_and_respect_the_unpaid_override() {
+        for paid_only in [true, false] {
+            let mut rest = None;
+            let disabled = || job(serde_json::json!({"rewardsDisabled": true}));
+            assert!(matches!(poll_voucher(&mut rest, 10, paid_only, disabled), Leased::Job(_)));
+            if paid_only {
+                assert!(matches!(poll_voucher(&mut rest, 10, true, || panic!("polled while paused")), Leased::Nothing));
+                assert!(matches!(poll_voucher(&mut rest, 11, true, disabled), Leased::Job(_)));
+            } else {
+                assert!(matches!(poll_voucher(&mut rest, 10, false, disabled), Leased::Job(_)));
+            }
+        }
+    }
+
+    #[test]
+    fn reward_cap_is_optional_and_an_unrecognized_403_does_not_pause() {
+        for paid_only in [true, false] {
+            let mut rest = None;
+            poll_voucher(&mut rest, 10, paid_only, || pool_forbidden("Forbidden"));
+            let lease = poll_voucher(&mut rest, 10, paid_only, || job(serde_json::json!({"dailyCapReached": true})));
+            assert!(matches!(lease, Leased::Job(_)));
+            assert_eq!(rest, paid_only.then_some(10));
+        }
+    }
 }
