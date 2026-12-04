@@ -21,7 +21,7 @@ Whoever burns a lock's claim is to get the lock's key, and with it everything ev
 
 One token over many locks of one size: `size` satoshis' worth redeems against any lock the pool holds, not only the one it came from.
 
-`pxBTC` is one of Tacit's canonical ERC-20s, issued by `CanonicalAssetFactory` with the pool as its only minter: 18 decimals, 1e10 units to a satoshi, as for `tacBTC`. The factory is on mainnet and not yet on Sepolia.
+`txBTC` is one of Tacit's canonical ERC-20s, issued by `CanonicalAssetFactory` with the pool as its only minter: 18 decimals, 1e10 units to a satoshi, as for `tacBTC`. The factory is `0x0000000042c2D57499Df64BAF81bfA2C6E100535` on mainnet and `0x00000000dF5b1e2237F59C52B9954467aCd5059c` on Sepolia — different addresses, the same code.
 
 1. The curator calls `list(outputKey)`: the pool reserves the lock.
 2. `book(outputKey)`: take a listed lock to deposit into.

@@ -2,12 +2,12 @@
   "contracts": { "relay": "0xa6A1072527111133d3653CbA4738f66B6fC17dAE", "locks": "0x000000000005fb0093b26898f37B09CB97F17Ab1" },
   "status": [
     {"label": "Done", "state": "done-step", "title": "A full-size lock", "text": "Paid on signet, claimed on Sepolia, opened with the ceremony's sample proof and spent."},
-    {"label": "Built", "state": "now", "title": "A pooled token", "text": "pxBTC, one ERC-20 over many locks, tested on a Sepolia fork with real signet payments."},
+    {"label": "Built", "state": "now", "title": "A pooled token", "text": "txBTC, one ERC-20 over many locks, tested on a Sepolia fork with real signet payments."},
     {"label": "Next", "state": "next", "title": "Open on a burn", "text": "A program whose proof says that a claim was burned and names your Bitcoin key. Locks made for it open on the burn, and anyone can make one or claim one."},
     {"label": "Open", "state": "next", "title": "Checking a lock", "text": "A way to check that a lock's file holds its key, so nobody has to take its maker's word."}
   ],
   "notes": [
-    {"when": "3 Dec", "title": "A pooled token", "text": "pxBTC is one ERC-20 over many locks, issued the way tacBTC is: 18 decimals, 1e10 units to a sat. A curator lists locks. You book one, pay it the pool's size and receive pxBTC. Burning it names your Bitcoin key on a lock the pool holds. Tested on a Sepolia fork with real signet payments; not deployed yet.", "code": ["praxis/sol/src/PraxisPool.sol"]},
+    {"when": "3 Dec", "title": "A pooled token", "text": "txBTC is one ERC-20 over many locks, issued the way tacBTC is: 18 decimals, 1e10 units to a sat. A curator lists locks. You book one, pay it the pool's size and receive txBTC. Burning it names your Bitcoin key on a lock the pool holds. Tested on a Sepolia fork with real signet payments; not deployed yet.", "code": ["praxis/sol/src/PraxisPool.sol"]},
     {"when": "3 Dec", "title": "Round 1 done", "text": "A lock was paid on signet, claimed on Sepolia, opened and spent."},
     {"when": "3 Dec", "title": "Claims on Sepolia", "text": "The claims contract and a signet header relay are deployed and verified.", "code": ["praxis/sol/src/PraxisLocks.sol"]}
   ],
