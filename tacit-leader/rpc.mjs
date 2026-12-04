@@ -8,11 +8,13 @@ import { hexOf, bytesOf } from './abi.mjs';
 const OWN = /execution reverted|nonce too low|already known|replacement transaction|insufficient funds|intrinsic gas|max fee per gas|invalid argument|invalid params/i;
 // An endpoint named by its domain alone: its path and query are where a key lives, and never go to a log.
 const hostOf = (u) => { try { return new URL(u).hostname.split('.').slice(-2).join('.'); } catch { return 'endpoint'; } };
-export function makeRpc(urls, { retries = 2, fetchImpl = (...a) => fetch(...a) } = {}) {
+// `timeoutMs` bounds each request: a caller with a deadline of seconds (the seed keeper) asks with a short one and no retries, so an endpoint that
+// hangs is passed over in seconds, not minutes.
+export function makeRpc(urls, { retries = 2, timeoutMs: waitMs = 45_000, fetchImpl = (...a) => fetch(...a) } = {}) {
   const list = (Array.isArray(urls) ? urls : String(urls).split(',')).map((u) => u.trim()).filter(Boolean);
   if (!list.length) throw new Error('an RPC endpoint is required');
   let id = 0, at = 0;
-  async function one(url, method, params, { tries = retries, timeoutMs = 45_000 } = {}) {
+  async function one(url, method, params, { tries = retries, timeoutMs = waitMs } = {}) {
     let last;
     for (let i = 0; i <= tries; i++) {
       try {

@@ -133,4 +133,16 @@ assert.equal(seedTip(9_000_000_000n), 5_000_000_000n, 'at most 5 gwei');
   behave = { 'https://slow': 'refuse', 'https://quick': 'refuse', 'https://known': 'refuse' };
   await assert.rejects(send(r, key, to, new Uint8Array([1]), { chainId: 1, wait: false, gas: 50_000, everywhere: true }), /underpriced/);
 }
+// an endpoint that hangs is passed over once the client's own time bound runs out, so a client made with a short one moves on in moments
+{
+  const hang = async (url, o) => {
+    if (url === 'https://hang') return new Promise((_, no) => o.signal.addEventListener('abort', () => no(o.signal.reason)));
+    return { json: async () => ({ result: '0x2a' }) };
+  };
+  const quick = makeRpc('https://hang,https://fine', { retries: 0, timeoutMs: 150, fetchImpl: hang });
+  const t0 = Date.now(), alive = setTimeout(() => {}, 5000);   // (a time-bound signal does not keep the process up on its own; the leader's loop does)
+  assert.equal(await quick.call('eth_blockNumber'), '0x2a');
+  clearTimeout(alive);
+  assert.ok(Date.now() - t0 < 1000, 'the hung endpoint cost about its time bound, not the default 45 seconds');
+}
 console.log('leader rpc: all passed');

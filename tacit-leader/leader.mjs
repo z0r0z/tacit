@@ -127,9 +127,9 @@ const topic = (sig) => hexOf(keccak_256(new TextEncoder().encode(sig)));
 const T_LANDED = topic('Landed(uint256,bytes32,bytes32,address)');
 const T_FORCED = topic('Forced(uint256,address,bytes)');
 
-async function view(sig, types, args = [], to = BLOCKS) {
+async function view(sig, types, args = [], to = BLOCKS, via = rpc) {
   const data = hexOf(new Uint8Array([...selector(sig), ...encode(args.map(() => 'uint256'), args)]));
-  const r = await rpc.call('eth_call', [{ to, data }, 'latest']);
+  const r = await via.call('eth_call', [{ to, data }, 'latest']);
   return decode(types, bytesOf(r));
 }
 
@@ -398,29 +398,29 @@ let firstSeen = null;
 
 // An epoch's turns are drawn from the beacon randomness of the first block of its first SEED_BLOCKS in which anyone keeps it
 // (TacitSeats.turn): kept by no one in time, the epoch has no leader. A leader keeps it as the epoch begins (seed.mjs).
+// Its window is a few blocks, so it reads and sends through its own client: each endpoint is given 5 seconds and no retries before the next
+// is asked (the leader's own client waits 45 seconds and tries again, which is right for a landing and outlasts this window).
+const seedRpc = makeRpc(RPC_URL, { retries: 0, timeoutMs: 5_000 });
 let seedChain = null;
 let seedTurnsAt = null;
-const seedTurns = async () => (seedTurnsAt ??= (await view('TURNS()', ['address']))[0]);
+const seedTurns = async () => (seedTurnsAt ??= (await view('TURNS()', ['address'], [], BLOCKS, seedRpc))[0]);
+const seedView = async (sig, types, args = []) => view(sig, types, args, await seedTurns(), seedRpc);
 const seedKeeper = makeSeedKeeper({
-  blockNumber: async () => num(await rpc.call('eth_blockNumber')),
+  blockNumber: async () => num(await seedRpc.call('eth_blockNumber')),
   terms: async () => {
-    const turns = await seedTurns();
     const [[slot], [epochSlots], [seedBlocks]] = await Promise.all([
-      view('SLOT_BLOCKS()', ['uint256'], [], turns), view('EPOCH_SLOTS()', ['uint256'], [], turns), view('SEED_BLOCKS()', ['uint256'], [], turns),
+      seedView('SLOT_BLOCKS()', ['uint256']), seedView('EPOCH_SLOTS()', ['uint256']), seedView('SEED_BLOCKS()', ['uint256']),
     ]);
     return { len: Number(slot) * Number(epochSlots), seedBlocks: Number(seedBlocks) };
   },
-  hasSeats: async (next) => {
-    const turns = await seedTurns();
-    return next ? BigInt((await view('seatAt(uint256,bool)', ['address'], [0, 1], turns))[0]) !== 0n : BigInt((await view('seats()', ['uint256'], [], turns))[0]) !== 0n;
-  },
-  seedOf: async (e) => (await view('seedAt(uint256)', ['bytes32'], [e], await seedTurns()))[0],
+  hasSeats: async (next) => (next ? BigInt((await seedView('seatAt(uint256,bool)', ['address'], [0, 1]))[0]) !== 0n : BigInt((await seedView('seats()', ['uint256']))[0]) !== 0n),
+  seedOf: async (e) => (await seedView('seedAt(uint256)', ['bytes32'], [e]))[0],
   withLock: withTxLock,
   // the call has a few blocks to land in: its tip follows the going rate, from 1 gwei (a landing is paid more by the call's cost than this),
   // and its gas limit is fixed (seed.mjs)
   sendTurn: async () => {
-    seedChain ??= num(await rpc.call('eth_chainId'));
-    return sendTurnCall(rpc, KEY, await seedTurns(), { chainId: seedChain });
+    seedChain ??= num(await seedRpc.call('eth_chainId'));
+    return sendTurnCall(seedRpc, KEY, await seedTurns(), { chainId: seedChain });
   },
   log,
 });
