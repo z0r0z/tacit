@@ -1313,6 +1313,12 @@ document.addEventListener('click', (e) => {
 });
 $('#tac-req')?.addEventListener('close', () => { if (ctx.TREQ.open) treqClose(); });
 $('#tac-req')?.addEventListener('click', (e) => { if (e.target === e.currentTarget) treqClose(); });
+const homeStakeCard = () => $('#mobile-transaction[data-home-stake] > #tpg-card');
+function openHomeStake() {
+  tcardGo('chain', 'shield');
+  chainWarm();
+  loadHeld().then(() => rerender('tac'), () => {});
+}
 function tcardSide() {
   if (!chainOn()) return 'btc';
   if (ctx.TCARD.side) return ctx.TCARD.side;
@@ -1435,7 +1441,7 @@ function tcardForm() {
       <div class="tcd-rcv" id="tcd-rcv" aria-live="polite"></div>
       ${chainOn() ? html`<div class="tpq" id="tcd-pq"></div>` : ''}`;
   }
-  const go = !key ? 'Sign in' : { shield: 'Shield TAC', send: 'Send privately', withdraw: { wallet: 'Withdraw to your wallet', pool: 'Move to the private pool', btc: 'Move toward Bitcoin' }[ctx.TCARD.dest] }[tab];
+  const go = !key ? 'Sign in' : { shield: homeStakeCard() ? 'Stake TAC' : 'Shield TAC', send: 'Send privately', withdraw: { wallet: 'Withdraw to your wallet', pool: 'Move to the private pool', btc: 'Move toward Bitcoin' }[ctx.TCARD.dest] }[tab];
   return html`${line}
     ${tab === 'withdraw' ? html`<div class="tcd-dest" role="radiogroup" aria-label="Where it goes">${TCD_DEST.map(([k, t]) => html`<button type="button" role="radio" aria-checked="${String(ctx.TCARD.dest === k)}" tabindex="${ctx.TCARD.dest === k ? 0 : -1}" data-tcd-dest="${k}">${t}</button>`)}</div>` : ''}
     ${tcdAmt()}
@@ -1609,7 +1615,8 @@ async function tpqShow() {
   tpqPaint();
 }
 function tcard() {
-  if (!$('#tpg-card') || !ctx.TACP.on) return;
+  const homeStake = !!homeStakeCard();
+  if (!$('#tpg-card') || (!ctx.TACP.on && !homeStake)) return;
   const side = tcardSide(), chain = side === 'chain';
   tpgMount($('#tcd-seg'), chainOn() ? html`<div class="tcd-seg" role="group" aria-label="Where the private TAC is">${[['chain', 'Tacit chain'], ['btc', 'Bitcoin']].map(([k, t]) => html`<button type="button" aria-pressed="${String(side === k)}" data-tcd-side="${k}">${t}</button>`)}</div>` : html``);
   tcardNet(side);
@@ -1618,7 +1625,13 @@ function tcard() {
   tabs.hidden = p.hidden = !chain; pool.hidden = chain;
   if (chain) {
     tpgMount(tabs, html`<div class="tcd-tabs" role="tablist" aria-label="Private TAC on the Tacit chain">${TCD_TABS.map(([k, t]) => html`<button type="button" role="tab" id="tcd-t-${k}" aria-controls="tpg-p" aria-selected="${String(ctx.TCARD.tab === k)}" tabindex="${ctx.TCARD.tab === k ? 0 : -1}" data-tcd-tab="${k}">${k === 'shield' && document.documentElement.dataset.sec?.endsWith('/stake') ? 'Stake' : t}</button>`)}</div>`);
-    p.setAttribute('aria-labelledby', `tcd-t-${ctx.TCARD.tab}`);
+    if (homeStake) {
+      p.removeAttribute('role');
+      p.removeAttribute('aria-labelledby');
+    } else {
+      p.setAttribute('role', 'tabpanel');
+      p.setAttribute('aria-labelledby', `tcd-t-${ctx.TCARD.tab}`);
+    }
     const was = $('#tcd-amt')?.value || '';
     if (tpgMount(p, tcardForm(), tcardWire) && was && $('#tcd-amt')) $('#tcd-amt').value = was;
     if (ctx.TCARD.link) tcardFillLink();
@@ -1840,7 +1853,7 @@ async function tcardPress(go) {
 }
 document.addEventListener('click', (e) => {
   const b = e.target.closest?.('[data-tpg], [data-tcd-side], [data-tcd-tab], [data-tcd-dest], [data-tcd-way], [data-tcd-fill], [data-tcd-step]');
-  if (!b || !ctx.TACP.on) return;
+  if (!b || (!ctx.TACP.on && !homeStakeCard()?.contains(b))) return;
   e.preventDefault();
   const d = b.dataset;
   if (d.tcdFill != null) { const a = $('#tcd-amt'); if (a) { a.value = d.tcdFill; tcardQuote(); a.focus(); } return; }
@@ -2271,5 +2284,5 @@ $('#tac-notes')?.addEventListener('change', (e) => {
   tnPaint();
 });
 $('#tpg-notes')?.addEventListener('click', (e) => { if (e.target.closest?.('[data-tn-open]')) tacNotesOpen(); });
-return { tpgPayLink, tpgStakeLink, tpgTab, tacPoolOpen, tacPool, tcardQuote, tacNotesOpen };
+return { tpgPayLink, tpgStakeLink, tpgTab, tacPoolOpen, tacPool, tcard, tcardQuote, tacNotesOpen, openHomeStake };
 }

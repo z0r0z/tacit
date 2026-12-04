@@ -1,3 +1,4 @@
+import { mountMobilePicker } from '/sheet.js?cb=243e0ad1';
 import { keccak_256 } from '/vendor/tacit-deps.min.js';
 import { makeEvmTradeVenues, _internal as V, MULTICALL3, SPLIT_EXTRA_GAS } from '/evm-trade-venues.js?cb=9aac0fac';
 import { UserStopped } from '/trade/wallet.js?cb=497e124b';
@@ -2278,7 +2279,7 @@ async function exitGo() {
 
 let PVP = null, PV = null;
 const pickWallet = (list) => { const mine = wallet.available().find((w) => w.provider === W.prov)?.info?.uuid; return mine && list.some((x) => x.uuid === mine) ? mine : list[0]?.uuid; };
-const pvLoad = () => (PVP ||= import('/swap/private.js?cb=d5c0fd10').then((m) => {
+const pvLoad = () => (PVP ||= import('/swap/private.js?cb=664131cf').then((m) => {
   PV = m.makePrivate({ getUx, pick: pickWallet, ...H.key, now: () => (S.chainT ? (S.chainT + (now() - S.chainAt)) * 1000 : Date.now()), onKey: (why) => { if (why) say(esc(why), 'err', true); else { PV.read().then(paint, () => {}); if (plans().some((x) => x.state === 'waiting')) ltLoad().then(readBlend, () => {}); } paint(); } });
   PV.mod = m;
   return PV;
@@ -2681,19 +2682,24 @@ async function pinGo(r) {
   }
 }
 
-let pkClose = null, pkIO = null;
+let pkClose = null, pkIO = null, pkOpener = null, pkDrawer = null;
 const ATK = /^@(pay|btc|defi|wallet|chain):(.+)$/;
 let PKKIND = null;
-function openPicker(side, again = false) {
-  pkClose?.({ keep: true });
-  if (!again) PKKIND = null;
+function openPicker(side, again = false, trigger = null, animate = false) {
+  const keptDrawer = again ? pkDrawer : null;
+  pkClose?.({ keep: true, keepDrawer: !!keptDrawer });
+  if (!again) { PKKIND = null; pkOpener = trigger; }
   if (!TL.at) loadList().then(() => {
-    if ($('#pk').hidden || !TL.rows.length) return;
+    if ($('#pk').hidden || $('#pk').hasAttribute('data-picker-exiting') || pkSide !== side || !TL.rows.length) return;
     const a = document.activeElement, v = $('#pk-q')?.value || '', k = $('#pk').contains(a) ? (a.id === 'pk-q' ? 'q' : a.dataset?.k || (a.classList.contains('pk-x') ? 'x' : '')) : '';
     openPicker(side, true);
     const qe = $('#pk-q');
     if (v && qe) { qe.value = v; qe.oninput?.(); }
-    if (k) setTimeout(() => (k === 'q' ? qe : k === 'x' ? $('#pk .pk-x') : $(`#pk [data-k="${k}"]`))?.focus(), 0);
+    if (k) setTimeout(() => {
+      const control = k === 'q' ? qe : k === 'x' ? $('#pk .pk-x') : $(`#pk [data-k="${k}"]`);
+      if (pkDrawer) pkDrawer.focus(control);
+      else control?.focus();
+    }, 0);
   });
   const pk = $('#pk'), at = atOf(side), cur = side === 'pay' ? S.pay : S.get;
   const wl = held(listed().map((t) => t.addr)), top = wl.filter((k) => tacitPooled(k) || S.bal[k] > 0n), rest = wl.filter((k) => !top.includes(k));
@@ -2738,21 +2744,43 @@ function openPicker(side, again = false) {
     return `${stay}${groups.some((g) => g[2] === 'bitcoin') ? '' : `<p class="pk-g kh" data-g="xb" data-kind="bitcoin"${hide}>Bitcoin</p><p class="pk-d" data-kind="bitcoin"${hide}>${esc(note)}</p>`}${XB.map((r) => `<button type="button" class="pk-r" data-k="@xb:${esc(r.k)}" data-xb="${esc(r.k)}"${r.dir ? ` data-dir="${r.dir}"` : ''} data-kind="bitcoin"${hide}>${r.icon || ''}<span><b>${esc(r.sym)}<i class="pk-t pk-t-btc" data-t="Bitcoin"></i></b><small>${esc(r.name || '')}</small></span><em></em></button>`).join('')}`;
   })() : '');
   const kindBtn = (kd) => `<button type="button" role="radio" data-kind="${kd}" aria-checked="${kd === kind}" tabindex="${kd === kind ? 0 : -1}" title="${esc(KIND_TIP[kd])}">${kd === 'wallet' ? WALLET_MARK : kd === 'bitcoin' ? placeMark('btc') : '<span class="lock" aria-hidden="true"></span>'}${KIND_NAME[kd]}</button>`;
-  pk.innerHTML = `<div class="pk-s" role="dialog" aria-modal="true" aria-label="${title}"><div class="pk-h"><b>${title}</b><button type="button" class="pk-x" aria-label="Close">×</button></div>${FLOW !== 'withdraw' && !ONLY && keys.some((k) => !inPool(k) && !/^@/.test(k)) ? '<input class="pk-q" id="pk-q" placeholder="Search tokens, or paste an address" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" aria-label="Search tokens or paste an address">' : ''}${kinds.length > 1 ? `<div class="pk-kind" id="pk-kind" role="radiogroup" aria-label="Where it is held">${kinds.map(kindBtn).join('')}</div>` : ''}<div class="pk-l" id="pk-l">${list}<p class="pk-n" id="pk-n"></p></div></div>`;
+  const contents = `${FLOW !== 'withdraw' && !ONLY && keys.some((k) => !inPool(k) && !/^@/.test(k)) ? '<input class="pk-q" id="pk-q" placeholder="Search tokens, or paste an address" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" aria-label="Search tokens or paste an address">' : ''}${kinds.length > 1 ? `<div class="pk-kind" id="pk-kind" role="radiogroup" aria-label="Where it is held">${kinds.map(kindBtn).join('')}</div>` : ''}<div class="pk-l" id="pk-l">${list}<p class="pk-n" id="pk-n"></p></div>`;
+  if (keptDrawer) {
+    const panel = pk.firstElementChild;
+    panel.replaceChildren(panel.firstElementChild);
+    panel.insertAdjacentHTML('beforeend', contents);
+  } else {
+    pk.innerHTML = `<div class="pk-s" role="dialog" aria-modal="true" aria-label="${title}"><div class="pk-h"><b>${title}</b><button type="button" class="pk-x" aria-label="Close">×</button></div>${contents}</div>`;
+  }
   pk.hidden = false;
+  const drawer = pkDrawer = keptDrawer || mountMobilePicker(pk, { animate, onDismiss: () => pkClose?.() });
   if ($('#pk-kind')) arrows($('#pk-kind'), 'data-kind');
   pkIO?.disconnect();
   pkIO = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) { const i = e.target; i.src = i.dataset.src; i.removeAttribute('data-src'); pkIO.unobserve(i); } }, { root: $('#pk-l'), rootMargin: '160px 0px' });
   for (const i of pk.querySelectorAll('img[data-src]')) pkIO.observe(i);
   const onKey = (e) => {
-    if (e.key === 'Escape') { e.stopPropagation(); close(); return; }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
+    if (drawer?.exiting) { e.preventDefault(); e.stopPropagation(); return; }
     if (e.key !== 'Tab') return;
-    const f = [...pk.querySelectorAll('button, input')].filter((x) => !x.hidden), a = document.activeElement;
+    const f = [...pk.querySelectorAll('button, input')].filter((x) => drawer ? x.tabIndex >= 0 && !x.closest('[hidden]') : !x.hidden), a = document.activeElement;
     if (!f.length) return;
     if (e.shiftKey ? a === f[0] || !pk.contains(a) : a === f[f.length - 1] || !pk.contains(a)) { e.preventDefault(); f[e.shiftKey ? f.length - 1 : 0].focus(); }
   };
   const away = (e) => { if (!pk.contains(e.target)) close({ quiet: true }); };
-  const close = ({ keep = false, quiet = false } = {}) => { if (!keep) { pkIO?.disconnect(); pkIO = null; PKAT = null; } document.removeEventListener('keydown', onKey, true); document.removeEventListener('pointerdown', away, true); if (pkClose === close) pkClose = null; if (keep) return; pk.hidden = true; pk.innerHTML = ''; if (!quiet) $(side === 'pay' ? '#pay-coin' : '#get-coin').focus(); };
+  const close = ({ keep = false, keepDrawer = false, quiet = false } = {}) => {
+    if (!keep) { pkIO?.disconnect(); pkIO = null; PKAT = null; }
+    document.removeEventListener('keydown', onKey, true);
+    document.removeEventListener('pointerdown', away, true);
+    if (pkClose === close) pkClose = null;
+    if (!keepDrawer) { drawer?.release(); pkDrawer = null; }
+    if (keep) return;
+    pk.hidden = true;
+    pk.innerHTML = '';
+    const opener = drawer && pkOpener?.isConnected ? pkOpener : $(side === 'pay' ? '#pay-coin' : '#get-coin');
+    pkOpener = null;
+    if (!quiet) opener.focus({ preventScroll: !!drawer });
+  };
+  const dismiss = (event) => { if (drawer) drawer.dismiss(event, close); else close(); };
   document.addEventListener('keydown', onKey, true); document.addEventListener('pointerdown', away, true);
   pkClose = close;
   const applyKind = (kd) => {
@@ -2761,9 +2789,10 @@ function openPicker(side, again = false) {
     for (const b of pk.querySelectorAll('#pk-kind [data-kind]')) { const on = b.dataset.kind === kd; b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1; }
     $('#pk-l').scrollTop = 0;
   };
-  pk.querySelector('.pk-x').onclick = () => close();
+  pk.querySelector('.pk-x').onclick = dismiss;
   pk.onclick = (e) => {
-    if (e.target === pk) return close();
+    if (drawer?.exiting) return;
+    if (e.target === pk) return dismiss(e);
     const kb = e.target.closest('#pk-kind [data-kind]');
     if (kb) { applyKind(kb.dataset.kind); return; }
     const b = e.target.closest('[data-k]');
@@ -2801,7 +2830,7 @@ function openPicker(side, again = false) {
       l.querySelectorAll('.pk-r:not([data-add])').forEach((b) => { b.hidden = true; });
       $('#pk-n').textContent = 'Reading the token…';
       const t = await R.readToken({ ethCall, keccak256: keccak_256, address: k }).catch(() => null);
-      if (my !== seq) return;
+      if (my !== seq || !qEl.isConnected || drawer?.exiting) return;
       if (!t) { $('#pk-n').textContent = 'No token at that address on Ethereum.'; return; }
       const add = { addr: k, sym: t.sym, name: t.name, dec: t.dec, permit: t.permit, icon: null, custom: true };
       $('#pk-n').insertAdjacentHTML('beforebegin', `<button type="button" class="pk-r" data-k="${esc(k)}" data-add="${esc(JSON.stringify(add))}">${letter(add, '')}<span><b>${esc(t.sym)}</b><small>${esc(t.name)}</small></span><em>Add</em></button>`);
@@ -2810,7 +2839,12 @@ function openPicker(side, again = false) {
   }
   { const l = $('#pk-l'), c = [...pk.querySelectorAll('.pk-r[aria-current="true"]')].find((b) => !b.hidden); if (c && c.offsetTop - l.offsetTop > l.clientHeight * .6) l.scrollTop = c.offsetTop - l.offsetTop - l.clientHeight / 3; }
   const touch = matchMedia('(pointer: coarse)').matches, seen = (sel) => [...pk.querySelectorAll(sel)].find((b) => !b.hidden);
-  setTimeout(() => ((touch ? null : qEl) || seen('.pk-r[aria-current="true"]') || seen('.pk-r'))?.focus(), 0);
+  setTimeout(() => {
+    if (pkClose !== close || drawer?.exiting) return;
+    const control = (touch ? null : qEl) || seen('.pk-r[aria-current="true"]') || seen('.pk-r');
+    if (drawer) drawer.focus(control);
+    else control?.focus();
+  }, 0);
 }
 let pkSide = null;
 let PKAT = null;
@@ -2998,7 +3032,7 @@ let lane = null, laneP = null, POOLASK = false;
 const pageWallet = () => (W.account && W.prov && !W.prov.isWalletConnect ? { uuid: W.uuid, address: W.account } : null);
 async function openLane() {
   try {
-    laneP ||= import('/swap/bitcoin.js?cb=0b2c8c02').then((mod) => (lane = mod.makeBitcoinLane({ host: $('#btc'), notify: (m) => live(m), wallet: pageWallet, onBridged: paintNudge, onView: changed, market: () => ({ perEth: S.px.perEth ?? null, ethUsd: S.px.ethUsd ?? null }), readMarket: () => readPrices(), from: moving() && S.pay === lc(R.TAC) ? 'tac' : 'teth' })));
+    laneP ||= import('/swap/bitcoin.js?cb=a5171698').then((mod) => (lane = mod.makeBitcoinLane({ host: $('#btc'), notify: (m) => live(m), wallet: pageWallet, onBridged: paintNudge, onView: changed, market: () => ({ perEth: S.px.perEth ?? null, ethUsd: S.px.ethUsd ?? null }), readMarket: () => readPrices(), from: moving() && S.pay === lc(R.TAC) ? 'tac' : 'teth' })));
     await laneP;
     if (POOLASK) { POOLASK = false; lane.view('pool'); }
     if (S.btc) await lane.show();
@@ -3032,7 +3066,7 @@ function paintAtomic() {
 }
 async function openAtomic() {
   try {
-    atomicP ||= Promise.all([import('/swap/atomic.js?cb=7bfeb2d9'), import('/btc/add-eth.js?cb=989b1293'), import('/btc/payout.js?cb=3b028d52')]).then(([mod, ae, po]) => (atomic = mod.makeAtomicLane({ host: $('#atomic'), notify: (m) => live(m), wallet: pageWallet, provider: () => (W.account && W.prov ? W.prov : null), getUx, onState: () => changed(), dir: ATOM.ask?.dir ,
+    atomicP ||= Promise.all([import('/swap/atomic.js?cb=b8d2ed2e'), import('/btc/add-eth.js?cb=989b1293'), import('/btc/payout.js?cb=3b028d52')]).then(([mod, ae, po]) => (atomic = mod.makeAtomicLane({ host: $('#atomic'), notify: (m) => live(m), wallet: pageWallet, provider: () => (W.account && W.prov ? W.prov : null), getUx, onState: () => changed(), dir: ATOM.ask?.dir ,
       shield: ae.makeAddEth({ getUx }), payout: po.makePayout({ getUx }),
       onNext: ({ act }) => { if (act === 'send') location.href = '/btc/?dir=e2b#mybtc'; else if (act === 'withdraw') location.href = '/btc/#myeth'; } })));
     await atomicP;
@@ -3138,13 +3172,13 @@ function wire() {
   $('#amt').addEventListener('input', (e) => { S.amt = fitAmt(e.target.value.trim()); S.note = ''; fitSize(e.target); changed(); paintSides(); requote(); });
   $('#amt').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !$('#go').disabled) $('#go').click(); });
   ROOT.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault(); });
-  $('#pay-coin').addEventListener('click', () => { PKAT = null; openPicker('pay'); });
+  $('#pay-coin').addEventListener('click', (event) => { PKAT = null; openPicker('pay', false, event.currentTarget, event.detail > 0); });
   for (const id of ['#pay-coin', '#get-coin', '#amt']) for (const ev of ['pointerenter', 'focus', 'touchstart']) $(id).addEventListener(ev, () => { loadList(); }, { once: true, passive: true });
-  $('#get-coin').addEventListener('click', () => { if (FLOW && !toPick() && !ROOT.classList.contains('xto')) return; PKAT = null; openPicker('get'); });
+  $('#get-coin').addEventListener('click', (event) => { if (FLOW && !toPick() && !ROOT.classList.contains('xto')) return; PKAT = null; openPicker('get', false, event.currentTarget, event.detail > 0); });
   for (const s of ['pay', 'get']) {
-    const open = () => { if (!moving() || S.busy || (FLOW && s === 'get' && !toPick() && !H.moves?.bridges?.(FLOW, 'get')?.length)) return; PKAT = atOf(s); openPicker(s); };
+    const open = (event) => { if (!moving() || S.busy || (FLOW && s === 'get' && !toPick() && !H.moves?.bridges?.(FLOW, 'get')?.length)) return; PKAT = atOf(s); openPicker(s, false, event.currentTarget, event.detail > 0); };
     $(`#${s}-at`).addEventListener('click', open);
-    $(`#${s}-at`).addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+    $(`#${s}-at`).addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(e); } });
   }
   $('#flip').addEventListener('click', () => {
     if (S.busy || !payOk(S.get)) return;
@@ -3189,7 +3223,7 @@ function wire() {
     }, 400);
     paint();
   });
-  $('#to-in').addEventListener('keydown', (e) => { if (e.key === 'Escape') { S.toOpen = false; paintSides(); $('#get-where').focus(); } });
+  $('#to-in').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); S.toOpen = false; paintSides(); $('#get-where').focus(); } });
   $('#go').addEventListener('click', go);
   $('#homes')?.addEventListener('click', (e) => { const b = e.target.closest('[data-home]') || (!HOMES_OPEN && e.target.closest('.chg') ? $('#homes [data-home]') : null); if (!b) return; if (!HOMES_OPEN && !$('#homes [data-open]')) { HOMES_OPEN = true; paint(); return; } HOMES_OPEN = false; if (b.dataset.home === atOf('get')) paint(); else setHome(b.dataset.home); });
   if ($('#homes')) arrows($('#homes'), 'data-home');

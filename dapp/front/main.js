@@ -30,8 +30,8 @@ import { poolNote } from '/pool-hint.js?cb=a5413c70';
 import { addressId } from '/address-id.js?cb=01f14d36';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 import { balanceRows } from '/wallet-balances.js?cb=1cd3e7a4';
-import { portfolio, byAsset } from '/portfolio.js?cb=e405a3be';
-import { PXS_KEY, PX_CALLS, pxFigures, paintPx, pxState, pxEarly } from '/px-strip.js?cb=e591019d';
+import { PLACES, portfolio, byAsset } from '/portfolio.js?cb=7f4a025e';
+import { PXS_KEY, PXS_MS, PX_CALLS, pxFigures, pxUsd, paintPx, pxState, pxEarly } from '/px-strip.js?cb=a9d5dc44';
 import { zapPlan, zapPlanFor, zapCalldata, zapSettleCalldata, zapSplitSearch, zapPlanExt, zapPlanExtFor, addRoute, zapWorth, foundingPlan, zapEntry, farmPick, offMarket, ackFor, pairCost, payback, streamDays } from '/lp-zap.js?cb=1cc6342a';
 import { newIntent, autoNext, afterStep, stageOf, autoLine } from '/lockmint-auto.js?cb=596b11e2';
 import { recvLoad, recvSave, recvSee, recvRows, recvCsv } from '/chain-received.js';
@@ -49,7 +49,10 @@ import { SERVED as SERVED_POOLS, keeperIdOf, makeTokenPools, KEEPERS as POOL_KEE
 import { bridgeError, checkText, listNotes as listBridgeNotes, begin as beginBridge, toSelf as noteToSelf, through as brThrough, transfers as brTransfers, longCount as brLongCount, longReason as brLongReason, needsSend as brNeedsSend, firstStep as brFirst, haltText as bridgeHaltText, halts as brHalts, mergeSend, startNote, tryAgain, bulkFee, prepsAfterPass, runMerge as bridgeRunMerge, runAll as bridgeRunAll, proofWait as brProofWait, whyText as brWhy, splitTag as brSplitTag, waitFor as brWaitFor, splitFee as brSplitFeeOf, PREP_KEY as BR_PREP } from '/bridge-in.js?cb=5414e5a9';
 import { stepIn, stepOut, advanceOut, outPubs, discoverIn, unsearched, discoverEvery, IN_DONE, IN_HELD, IN_BURN_SENT, waitRanOut } from '/bridge-tick.js?cb=8f677598';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
-import { actCsv, ACT_KEY, ACT_MAX, JOB_LABEL, ENDS, ended, listed as listedOf, actBridge, actOpen, actDone, makeJournal, makeFollow, makeOffers, makeRelayState, makePace, WAIT_WHY, OPENISH, ahead, fastItem, lookReplaced, landedHash, traceTx, guessSeen, REPLACED_TEXT } from '/activity.js?cb=ca969f85';
+import { actCsv, ACT_KEY, ACT_MAX, JOB_LABEL, ENDS, ended, listed as listedOf, activityHistory, actBridge, actOpen, actDone, makeJournal, makeFollow, makeOffers, makeRelayState, makePace, WAIT_WHY, OPENISH, ahead, fastItem, lookReplaced, landedHash, traceTx, guessSeen, REPLACED_TEXT } from '/activity.js?cb=ae939f76';
+import { mountActivityPreview } from '/activity-preview.js?cb=7aa373c2';
+import { maskedAvatarSeed, walletAvatarSrc, walletMasked, setWalletMasked } from '/wallet-avatar.js?cb=434041ab';
+import { backdropClose, mountMobilePicker, mountSheet } from '/sheet.js?cb=243e0ad1';
 import('/private-route.js?cb=6c16db65').then((m) => { globalThis.__tacitRelayFetch ||= m.apiFetch(); }, () => {});
 if (window.__tacitAway) await new Promise(() => {});
 document.querySelector('link[rel="stylesheet"][href^="/swap/card.css"]')?.setAttribute('media', 'all');
@@ -420,7 +423,7 @@ function sayLive(el, view) {
 const idRow = (a) => (/^(tacit1|bp1|sp1|bc1)/i.test(a || '') ? html`<div class="kv"><span>ID</span><b class="num">${addressId(a)}</b></div>` : '');
 
 const INFLIGHT = {}, deferred = new Set();
-const sheetOf = (el) => (el.closest?.('#hx') ? '' : el.closest?.('dialog.sheet:not(.layer), #sheet-tac')?.id.replace(/^sheet-/, '') || '');
+const sheetOf = (el) => (el.closest?.('#hx') ? '' : el.closest?.('#tpg-card') ? 'tac' : el.closest?.('dialog.sheet:not(.layer), #sheet-tac')?.id.replace(/^sheet-/, '') || '');
 const shown = (name) => (name === 'tac' ? !!TACP.on : !!$(`#sheet-${name}`)?.open);
 const running = (name) => (INFLIGHT[name] || 0) > 0;
 async function busy(btn, fn) {
@@ -1726,11 +1729,22 @@ function proveBar(status, secs) {
   paceTick();
   return () => { if (el.__bar === bar) el.__bar = null; bar.remove(); };
 }
+let homeActivity = null, homeActivityPub = null;
+function paintHomeActivity(items) {
+  if (!homeActivity || !S.key) return;
+  const pub = S.key.pubHex;
+  const history = activityHistory(items.filter((item) => item.pub === pub));
+  const active = history.find((item) => !actDone(item));
+  const item = active || history[0];
+  homeActivity.update(item && HMH.balanceHidden ? { ...item, label: 'Transaction' } : item, { inProgress: !!active });
+  homeActivityPub = pub;
+}
 function hxLivePaint(items) {
   const hx = $('#hx');
   if (!hx) return;
   let el = hx.querySelector(':scope > .hx-live');
   const on = items.filter((x) => !actDone(x));
+  paintHomeActivity(items);
   if (!on.length) { el?.remove(); return; }
   if (!el) { el = Object.assign(document.createElement('button'), { type: 'button', className: 'hx-live' }); el.onclick = () => openAct(); hx.prepend(el); }
   const it = on[0], more = on.length - 1, eta = it.kind === 'job' ? boardEta() : null;
@@ -1826,7 +1840,7 @@ const render = {}, load = {};
 const tacCtx = () => ({ $, $$, xbCompact, ADDR, chainRecvRows, chainRecvCsv, BR, BRM, BR_SEEN, BR_TO_ON, BSW, BTC, BTC_TOKENS, CETH_POOL_ASSET_ID, CHAIN_HOP_WAIT, CHAIN_SWEEP, CSEND, E10, FLASH, HELD, HX, HXWB, MEMPOOL, NOTIFY_KEY, P, PERMIT_WAIT, S, TACB, TACSEND, TAC_BOOK, TAC_BTC_ID, TAC_POOL_ASSET_ID, TK, TPG_FLOOR, TPG_KNOWN, TPG_KNOWN_AT, TPX, XA, acctUsed, actBtc, addressId, ago, assetSendForm, brAct, brBridgeNow, brCheckText, brDiscover, brFail, brFirst, brId, brList, brLineWaiting, brHolds, brLongReason, brMarked, brPaid, brPrepSet, brPrepState, brPrepTick, brPreps, brRecords, brRow, brSplitDone, brSplitFee, brSplitLooking, brTagged, brTk, brTransfers, brTry, brUx, brWhy, bridgeRunAll, bridgeRunMerge, bswHas, bswMod, bswOpen, bswTick, bulkFee, busy, byValue, bytesToHex, calmMotion, chainAhead, chainCap, chainCapLine, chainClient, chainHeld, chainHopRun, chainInRun, chainMark, chainMods, chainNotTo, chainOn, chainOutRun, chainOverCap, chainPayRun, chainQuote, chainRecipient, chainSaid, chainScan, chainSentLine, chainSettle, chainShieldAhead, chainShieldRun, chainSweepFee, chainWarm, chainWayOf, chainWrapWarm, clearField, connect, copy, countAll, dashSoon, decodeTacitAddress, depositCallout, devBal, devOn, errText, ethCall, evm, fastRoute, fmt, freeNotes, gasNow, getDeviceMods, getUx, hexToBytes, html, hxChainEth, hxDevAny, hxLive, hxPreset, hxUsd, hxWalletBal, hxWalletBals, hxWays, keep, keyRow, load, loadBridge, loadBtc, loadHeld, loadTacHoldings, loadTacPrice, loadTacit, mergeSend, mount, multicall, nameAddrM, needKey, onEdit, openAddresses, openSheet, opsCompared, ownNow, parseUnits, payer, payingAccount, plain, planAll, planMerge, planPick, privateOf, qrModule, quoteErr, readPublicTac, render, rerender, resolveTo, resolveToM, satsFmt, say, sayErr, scanPrivate, segSub, setNotify, setPayer, heldParts, shLookingNote, short, shown, shownAs, sig, sleep, spendable, startNote, stepLi, store, strip, syncLink, tacPageOpen, tacPublicNow, tacWrapNow, tacitIsMine, tacitLanes, takeDraft, tcardQuoteSoon, toSelf, toast, tokOutNow, tokenSync, tokenWallet, tpgAct, tpgBusy, tpgPrice, viewAddr, vouchers, walletPriv, warn, wireFinish, wireSub, withKey, xoOn, xoOut, xoShown, your, txLink, chainShieldCost, chainCostPct, chainCostWorth, chainCostBlockLine, get CH() { return CH; }, get T() { return T; }, get TACP() { return TACP; }, get TCARD() { return TCARD; }, get TCO() { return TCO; }, get TPOOL() { return TPOOL; }, get TREQ() { return TREQ; }, get brLooking() { return brLooking; } });
 // front-tac:end
 let TAC_CODE = null;
-const tacReady = lazy(() => import('/front/tac.js?cb=c80edcc7').then((m) => { TAC_CODE ||= m.default(tacCtx()); }));
+const tacReady = lazy(() => import('/front/tac.js?cb=31b3421d').then((m) => { TAC_CODE ||= m.default(tacCtx()); }));
 const withTac = (f) => (TAC_CODE ? f() : tacReady().then(f, () => {}));
 for (const k of ["tac"]) render[k] = () => { if (!TAC_CODE) withTac(() => rerender(k)); };
 for (const k of ["tac"]) load[k] = () => tacReady().then(() => load[k]());
@@ -1835,6 +1849,8 @@ function tpgPayLink(...a) { if (TAC_CODE) return TAC_CODE.tpgPayLink(...a); with
 function tpgTab(...a) { if (TAC_CODE) return TAC_CODE.tpgTab(...a); withTac(() => { tpgTab(...a); }); }
 function tacPoolOpen(...a) { if (TAC_CODE) return TAC_CODE.tacPoolOpen(...a); withTac(() => { tacPoolOpen(...a); }); }
 function tacPool(...a) { if (TAC_CODE) return TAC_CODE.tacPool(...a); return tacReady().then(() => TAC_CODE.tacPool(...a)); }
+function tcard() { if (TAC_CODE) return TAC_CODE.tcard(); }
+function openHomeStake() { return TAC_CODE.openHomeStake(); }
 function tcardQuote(...a) { if (TAC_CODE) return TAC_CODE.tcardQuote(...a); }
 function tacNotesOpen(...a) { if (TAC_CODE) return TAC_CODE.tacNotesOpen(...a); withTac(() => { tacNotesOpen(...a); }); }
 const tacWarm = (e) => { if (!TAC_CODE && e.target.closest?.('a[href^="/tac/"], a[href^="/chain/"]')) tacReady().catch(() => {}); };
@@ -1843,7 +1859,7 @@ for (const t of ['pointerover', 'focusin']) document.addEventListener(t, tacWarm
 const sheetsCtx = () => ({ $, $$, OWNNODE, actCsv, SWPAY, loadSwapPayouts, ACT, ADDR, ASSET_SEND_SATS, BASE_NODES, BF, BR_DONE, BTC, BTC_NOTE_ASSETS, BTC_TOKENS, BWB, BWX, riskNote, CETH_ID, CHAIN_ASSETS, CHAIN_META, CSEND, CS_ASSETS, DEV, DEVICE_CHAINS, DEV_JOB, DEV_PREF, DISTRIBUTOR, E10, ETHERSCAN, ETH_DP, ETH_LOG_NODES, EVM_POOL, EVM_ROUTER, EXIT_AHEAD, FARM, FLASH, HARVEST_WORTH, HOLD, HOLD_CONSENT, HX, HX_FLIGHT, JOBS, JOIN, KEEP_READY, KEPT, L2BAL, LK, LOCAL, LOCK, LOGO, farmIcons, icoHtml, LP_KEEP_ETH, MEMPOOL, NOTIFY_KEY, OFFERED, OPENISH, OPEN_OFFERED, OUT, P, PGM, POOL_TK, PTS, PTS_BOARD, REDEEM, RETRY, REVERTS, REWARD_PAID, RS, RUNS, Raw, S, SATS_DUST, SEALED, SEL, SELF, SELFDO, SP, SP_PREF, SP_SEAL, SWAP_ASSETS, TAB, TAC_BTC_ID, TAC_DP, TK, TOKEN_POOLS, US, V1, VOUCH, WAIT_WHY, WAL, WNS, WTAC, XA, XA_REDEEM, XO_AT, XO_STEPS, ZAP_SETTLE_GAS, ZROUTER, ZSWAP, aFor, aboutEth, acked, actBridge, actBtc, actDone, actGet, actSave, addrFlat, addrWord, addressFor, addressId, ago, alts, aprLong, aprOf, aprShort, assetById, assetSendForm, bFor, badStatus, big, bondAck, bondDue, bondElsewhere, bondFunds, bondNoWallet, bondNotes, bondVia, bondsNow, brJournal, btcQr, btcRouteM, btcSendNow, busy, bwCanWst, byValue, bytesToHex, chainFull, chainMark, chainMarks, chainNow, chainOwed, chainRpc, chainTag, clearField, clock, concatBytes, connect, copy, cutAhead, dashGo, dashSoon, dayFmt, dayShort, deadline, debounce, depositCallout, devBal, devDepositSend, devNow, devOn, devOutSend, devProver, devResolve, devSaid, deviceSync, deviceWallet, dfmt, earnRows, earnedNow, ended, errText, etaWords, ethBalance, ethBase, ethCall, ethKeep, ethOfTac, evm, exitAheadFor, exitGo, exitKind, exitPosition, failText, farmLinkOf, feeRoom, feesLine, fmt, freeNotes, getDeviceMods, getUx, heldLabel, hexToBytes, hmac, holdBehind, holdConsented, holdPayTo, holderTier, holdingRound, html, hxBwInflight, hxDraft, hxLive, hxPts, hxWarmWrap, idRow, inUse, joinAhead, joinMax, joinNow, joinOnePlan, joinPairPlan, joinSides, joinTerms, kLock, kNote, kOfAsset, kPos, keccak_256, keep, keepKey, keepReady, keepSizes, keeperDown, keeperRead, keeperTrouble, keeperTx, keyRow, knownWallet, lastEnd, lastSeen, leftWords, linkNote, linked, listed, loadBonds, loadBorrow, loadBtc, loadBridged, tacTaproot, loadFarms, loadHeld, loadLocks, loadPoints, loadPositions, loadUnified, loadUsdtBal, lockAhead, lockId, lockLine, lockList, lockNext, lossGate, lossOk, lpCost, lpKeep, lpPoolFor, lpSays, lpSendNow, lpShare, lpTicker, lsKv, maxAria, lockWallet, midAction, mine, mount, multicall, needKey, nfmt, noRelayFee, noteFor, noteKeep, now, offerMore, offerSelf, okStatus, onEdit, onTheWay, opParts, openLink, openOf, openProve, openSheet, openerOn, otherKey, otherSelf, otherWallet, overBalance, ownAccount, ownJob, ownNow, ownOn, ownWord, paceOf, paintAct, paintProve, paintSp, paintWallet, paintWalletBal, pairName, parseUnits, payFrom, payFromTok, payer, payingAccount, pct, pctFmt, pendingFor, pendingSent, perProof, permitSig, plain, pointsWho, poolLine, poolMaking, poolVsMarket, poolWorth, potTac, precisionApr, privateOf, proofsBusy, proofsFor, proveAhead, proveFmt, proveFor, proveOr, proveOwn, prover, provingNote, ptChain, ptsDays, ptsEnd, ptsFmt, ptsWhy, pubExitSend, pubOutData, pubPreview, pubSend, quoteErr, rankRows, rateStr, reProve, readOutlook, readPublicTac, readRow, readWrapTip, recipientOf, redeemBuild, redeemOn, redeemRefresh, redeemSend, redeemSent, redeemStep, refreshAll, refreshFarm, refreshWalletBal, relayDeposit, relayProving, relayWhy, render, rerender, resetPrivate, resolveToM, revertText, rewardPop, rewardWorth, rpc, running, samePos, say, sayErr, sayLive, scanIfNew, scanPrivate, scanShielded, scheduled, sealOn, secp, segSub, selfDo, selfOffer, selfWork, sendTx, setDeviceChain, setNotify, setPayer, settleBorrow, shLookingNote, sha256, sharePct, sharesEth, sheetOf, shieldedApr, short, shown, shownAs, sig, signIn, sizesNow, sleep, spApply, spMod, spOn, spRead, spSaid, spendable, stealthSendNow, stepBond, stepHarvest, stepLi, stepOf, stepRedeem, stepTakeOut, stepUnbond, store, strip, swapAsset, syncAccount, syncLink, tacOf, tacShort, tacitShort, takeBond, takeDraft, takenByOther, tickerOf, lockDec, tkPin, toSelf, toast, tokDepositSend, tokRecipient, tokenSync, tokenWallet, tooFine, txFail, txLink, txMark, txSite, txUrl, unharvested, unitOf, unwrapNow, usdtExitFee, usdtOwner, usdtWrapNow, utcDay, viaText, viewAddr, vouchers, waitRanOut, waitTx, walletBalances, walletPriv, warn, wireAck, wireFinish, wireSignIn, wireSub, withKey, word, wordAt, wrapMax, wrapNow, wtacHere, xaOf, xbHeld, xbOf, xoCovered, xoDue, xoErr, xoFundRow, xoJournal, xoKeyOpen, xoLink, xoNoteText, xoOut, xoRecords, xoShown, your, zapAhead, zapNow, zapQuote, zapUnit, zapsFinish, zapsMine, zapsRead, offMarket, offSay, offRow, offBetter, payback, streamDays, btcAddressOf, elsewhere, pubHexOf, newRun, endRun, autoClaimPick, autoClaimOff, lockWhat, autoClaimSet, autoClaimHint, sealedTo, tsLink, get PTSINFO() { return PTSINFO; }, get T() { return T; }, get UNI() { return UNI; } });
 // front-sheets:end
 let SHEET_CODE = null;
-const sheetsReady = lazy(() => import('/front/sheets.js?cb=30ba0a76').then((m) => { SHEET_CODE ||= m.default(sheetsCtx()); }));
+const sheetsReady = lazy(() => import('/front/sheets.js?cb=e8f08450').then((m) => { SHEET_CODE ||= m.default(sheetsCtx()); }));
 const withSheets = (f) => (SHEET_CODE ? f() : sheetsReady().then(f, () => {}));
 for (const k of ["wallet","eth","usdt","btc","pts","farm","borrow"]) render[k] = () => { if (!SHEET_CODE) withSheets(() => rerender(k)); };
 function renderProve(...a) { if (SHEET_CODE) return SHEET_CODE.renderProve(...a); withSheets(() => { if ($('#sheet-prove').open) reProve(); }); }
@@ -2047,7 +2063,7 @@ function chainScan(force = false) {
   const p = mine.scanP = chainClient().then((c) => c.scan().then(() => { mine.settling = !!c.settling?.(); mine.sh = c.balance?.() ?? null; return Promise.all([c.worth(), c.incoming ? c.incoming().catch(() => null) : null]); }))
     .then(([b, inc]) => { mine.bal = b; mine.err = null; chainIncoming(mine, inc); chainClient().then((c) => chainRecvLook(mine, c, { notes: true, pending: c.incomingLast?.() })); return b; }, (e) => { mine.err = e; return null; })
     .finally(() => { mine.scanP = null; mine.at = Date.now(); if (CH === mine) { try { if (hxSendChainAuto() || hxSendAuto()) { const f = document.activeElement?.id; paintHx(); if (f) document.getElementById(f)?.focus(); } hxBalPaint(); dashSoon();
-      if (!!mine.settling !== !!mine.settlingSeen || mine.sh !== mine.shSeen) { mine.settlingSeen = !!mine.settling; mine.shSeen = mine.sh; mine.qs?.clear?.(); HX.q = null; hxQuote(); if (TACP.on) tcardQuoteSoon(); } } catch { } } });
+      if (!!mine.settling !== !!mine.settlingSeen || mine.sh !== mine.shSeen) { mine.settlingSeen = !!mine.settling; mine.shSeen = mine.sh; mine.qs?.clear?.(); HX.q = null; hxQuote(); if (TACP.on || homeStakeActive()) tcardQuoteSoon(); } } catch { } } });
   return p;
 }
 function chainIncoming(mine, inc) {
@@ -2571,12 +2587,24 @@ function btcSend(to, sats) {
   });
 }
 
+let walletAvatarAddress = null;
 function paintWallet() {
   try { hxPathPaint(); } catch { }
+  const avatarAddress = S.key ? S.acct?.address ?? null : null;
+  if (avatarAddress !== walletAvatarAddress) {
+    const avatar = $('#wallet-avatar');
+    if (avatarAddress) {
+      avatar.src = walletAvatarSrc(avatarAddress);
+      const placeholder = $('#wallet-avatar-placeholder');
+      if (!placeholder.hasAttribute('src')) placeholder.src = walletAvatarSrc(maskedAvatarSeed);
+    } else avatar.removeAttribute('src');
+    walletAvatarAddress = avatarAddress;
+  }
   $('#wallet-dot').className = 'dot' + (S.key ? ' on' : S.address ? ' live' : '');
   $('#wallet').setAttribute('aria-haspopup', S.key ? 'menu' : 'dialog');
   if (ACM) acctMenu(ACM.open);
   const wid = $('#wd-id'); if (wid) wid.textContent = S.key?.tacit ? short(S.key.tacit, 6) : 'tacit1…';
+  hxHomePaint();
   mount($('#wallet-label'), S.key ? (S.key.tacit ? chipView(S.key.tacit) : html`Opening…`) : html`${knownWallet() || otherWallet() ? 'Open wallet' : S.address ? short(S.address) : 'Sign in'}`);
 }
 var ACM = { open: false };
@@ -2662,6 +2690,7 @@ function paintPortfolio() { paintPfPage(); }
 const PFP = { on: false, open: null };
 const SECV = { hash: '' };
 const PF_HUE = { private: 'var(--blue)', pay: 'var(--green)', lp: 'var(--ok)', public: 'var(--faint)', bitcoin: 'var(--orange)' };
+const pfHeldGroups = (groups) => groups.filter((g) => PF_HUE[g.id] && Number.isFinite(g.usd) && g.usd > 0);
 const PF_FULL = { eth: 'Ether', btc: 'Bitcoin' };
 const PF_ACTS = { tac: [['Send', '/#/payments/send'], ['Bridge', '/#/chains/bridge'], ['Swap', '/#/defi/swap'], ['Stake', '/tac/?v=stake#private']], eth: [['Send', '/#/payments/send'], ['Make private', '/#card=shield'], ['Swap', '/#/defi/swap']],
   btc: [['Send', '/#/payments/send'], ['Lock for cBTC', '/vault/#btc']], usd: [['Send', '/#/payments/send'], ['Move', '/#card=shield']] };
@@ -2671,7 +2700,7 @@ function pfPageView() {
   const row = (r) => wbRow({ ...r, delta: isTac(r) ? (tacRows === 1 ? DASH.delta?.tac : null) : DASH.delta?.[r.key] });
   const dot = (id) => html`<i style="background:${PF_HUE[id] || 'var(--faint)'}"></i>`;
   const empty = !!w && w.all === 0 && !wbReading && !!S.key && !!P.scan && !P.scan.reading && !!DASH.items?.every((it) => it.key === 'pts' || (!it.v && (!it.core || it.v != null)));
-  const held = groups.filter((g) => PF_HUE[g.id] && g.usd != null && g.usd >= 0.005);
+  const held = pfHeldGroups(groups).filter((g) => g.usd >= 0.005);
   const total = html`<div class="ppg-card ppg-o1"><div class="ppg-lbl"><span role="heading" aria-level="2">Total</span>${w?.all > 0 ? html`<span>${w.priv >= w.all * 0.999 ? 'all private' : `${Math.round(w.priv / w.all * 100)}% private`}</span>` : ''}</div>
     ${w?.all > 0 ? html`<p class="ppg-big num">${usdFmt(w.all)}</p><div class="ppg-bar" aria-hidden="true">${held.map((g) => html`<i style="flex:${g.usd.toFixed(2)};background:${PF_HUE[g.id]}"></i>`)}</div><div class="ppg-tags">${held.map((g) => html`<span class="ppg-tag">${dot(g.id)}${g.name} ${usdFmt(g.usd)}</span>`)}</div>`
       : empty ? html`<p class="ppg-big num">${usdFmt(0)}</p><p class="note">Nothing held yet.</p>`
@@ -2734,7 +2763,7 @@ function secView() {
   if (spec) { hxPreset(spec, ''); if (ask) { HX.ask = true; paintHx(); } window.scrollTo(0, 0); }
   return true;
 }
-document.addEventListener('tacit:sec', () => { viewTitle(); if (SECV.hash !== location.hash) secView(); if (TACP.on && TPG_PATH.test(location.pathname) && !running('tac')) keep($('#sheet-tac'), render.tac); });
+document.addEventListener('tacit:sec', () => { hxHomePaint(); viewTitle(); if (SECV.hash !== location.hash) secView(); if (TACP.on && TPG_PATH.test(location.pathname) && !running('tac')) keep($('#sheet-tac'), render.tac); });
 document.addEventListener('click', (e) => {
   if (!SECV.hash || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   const a = e.target.closest?.('a[href^="#"]:not([data-link], [data-asset])'), h = a?.getAttribute('href').slice(1) || '', head = h.split('/')[0];
@@ -2745,6 +2774,7 @@ document.addEventListener('click', (e) => {
 function pfPageSet(on) {
   if (PFP.on === on) { if (on) paintPfPage(); return; }
   PFP.on = on;
+  hxHomePaint();
   if (on) document.documentElement.dataset.view = 'portfolio'; else delete document.documentElement.dataset.view;
   viewTitle();
   for (const a of $$('a[href="/#portfolio"]')) { if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
@@ -3112,17 +3142,17 @@ function openSheet(name) {
   load[sheet]?.().then(() => rerender(sheet)).catch(() => {});
 }
 function rerender(name) {
+  if (name === 'tac' && homeStakeActive()) {
+    if (running(name)) { deferred.add(name); return; }
+    if ($('#tpg-card', transactionDialog) && TAC_CODE) keep($('#tpg-card'), tcard);
+    return;
+  }
   const d = $(`#sheet-${name}`);
   if (!d || !shown(name) || !render[name]) return;
   if (running(name)) { deferred.add(name); return; }
   keep(d, render[name]);
   syncLink();
 }
-const backdropClose = (d) => {
-  let down = null;
-  d.addEventListener('pointerdown', (e) => { down = e.target; });
-  d.addEventListener('click', (e) => { const hit = e.target === d && down === d; down = null; if (hit) d.close(); });
-};
 for (const d of $$('dialog.sheet:not(.layer)')) {
   backdropClose(d);
   d.addEventListener('close', () => {
@@ -6388,6 +6418,10 @@ function loadTacPrice(force = false, book = false) {
 function paintPxs(v = TPX.v) {
   const el = $('#pxs');
   if (el) paintPx(el, v);
+  if (hxHomeOn()) {
+    paintHomePrices(v);
+    if (v) dashSoon();
+  }
 }
 const sig = (x, n = 3) => (x >= 1 ? nfmt({ maximumFractionDigits: 2 }).format(x) : nfmt({ maximumSignificantDigits: n, maximumFractionDigits: 20 }).format(x));
 const satsFmt = (n) => (n >= 100 ? Math.round(n).toLocaleString('en-US') : nfmt({ maximumFractionDigits: 1 }).format(n));
@@ -9835,7 +9869,7 @@ const dashId = () => (S.key || S.wallet ? `tacit-lite-dash-v1:${S.key?.pubHex ||
 const lastSeen = (key) => { const id = dashId(); return id ? big(store.get(id)?.v?.[key]?.v) : null; };
 const sharePct = (f) => (f * 100 < 0.1 ? 'under 0.1%' : pctFmt(f * 100));
 let dashQ = 0, dashSaveT = 0;
-function dashSoon() { if (!dashQ) dashQ = requestAnimationFrame(() => { dashQ = 0; paintDash(); hxSync(); if (TACP.on) rerender('tac'); }); }
+function dashSoon() { if (!dashQ) dashQ = requestAnimationFrame(() => { dashQ = 0; paintDash(); hxSync(); if (TACP.on || homeStakeActive()) rerender('tac'); }); }
 const noteVals = (g, scale = 1n) => (g?.notes ? g.notes.map((n) => BigInt(n.value) * scale).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0)) : null);
 function dashItems() {
   const k = S.key?.pubHex, s = k ? P.scan : null, scanErr = !!(k && !s && P.err), out = [];
@@ -10040,7 +10074,7 @@ function dashWorth(items) {
 const usdFmt = (n) => `$${n >= 1000 ? Math.round(n).toLocaleString('en-US') : n.toFixed(2)}`;
 const usdSmall = (n) => (n > 0 && n < 0.005 ? '<$0.01' : usdFmt(n));
 function paintDash() {
-  try { return paintDash0(); } finally { paintHints(); try { hxFinishPaint(); } catch { } }
+  try { return paintDash0(); } finally { hxHomePaint(); paintHints(); try { hxFinishPaint(); } catch { } }
 }
 function paintDash0() {
   const id = dashId(), sec = $('#dash');
@@ -10048,7 +10082,10 @@ function paintDash0() {
   if (DASH.id !== id) { if (!(id in DASH.bases)) DASH.bases[id] = store.get(id); Object.assign(DASH, { id, base: DASH.bases[id], cur: {} }); }
   const base = DASH.base?.v || {}, k = S.key?.pubHex;
   const items = dashItems().filter((it) => it.core || it.show || Number(base[it.key]?.v || 0) > 0);
-  const worth = id ? dashWorth(items) : null, tot = $('#hold-tot'), delta = {};
+  // A connected public wallet has a complete public portfolio even when its
+  // Tacit key is still locked. Do not leave the aggregate blank while the
+  // individual public rows are already priced.
+  const worth = dashWorth(items), delta = {};
   for (const it of items) {
     const raw = base[it.key]?.v, prev = it.noDelta || raw == null ? null : it.num ? (Number.isFinite(Number(raw)) ? Number(raw) : null) : big(raw);
     if (it.v != null && prev != null) {
@@ -10063,7 +10100,6 @@ function paintDash0() {
   if ($('#sheet-wallet').open) paintWalletBal();
   paintPortfolio();
   mount($('#dash-worth'), worth && worth.all > 0 ? html`≈ <b>${usdFmt(worth.all)}</b>${worth.priv > 0 ? html` · ${worth.priv >= worth.all * 0.999 ? 'all private' : `${usdFmt(worth.priv)} private`}` : ''}` : html``);
-  if (tot) { tot.hidden = !(worth && worth.all > 0); if (worth) tot.querySelector('b').textContent = usdFmt(worth.all); }
   const due = [];
   if (k) { const stuck = listed().filter((x) => x.self?.exit && selfWork(x)); if (stuck.length) due.push([stuck.length === 1 ? `${stuck[0].label} has been in line for a few minutes. You can send it now from ${your()}, with no relay fee.` : `${stuck.length} withdrawals have been in line for a few minutes. You can send them now from ${your()}, with no relay fee.`, 'act', 'See how']); }
   if (k && P.scan) for (const sheet of ['eth', 'tac', 'borrow', 'usdt']) { const ps = pendingFor(sheet); if (ps.some((p) => p.ticker)) due.push([waitingText(ps), sheet, 'Finish']); }
@@ -10135,7 +10171,7 @@ function paintDash0() {
     const n = window.tacitBridges?.().under || 0;
     if (n) due.push([n === 1 ? 'A bridge is under way in this browser. Open your Tacit wallet to follow it and send its next step.' : `${n} bridges are under way in this browser. Open your Tacit wallet to follow them and send their next steps.`, 'key', 'Open your Tacit wallet']);
   }
-  const dueHtml = html`${due.map(([t, go, label, href]) => html`<div class="callout${Array.isArray(go) ? ' claim' : ''}"><span>${t}</span>${Array.isArray(go) ? html`<span class="cl-do">${go.map(([g, l]) => html`<button class="btn ghost" type="button" data-dash-do="${g}">${l}</button>`)}</span>`
+  const dueHtml = html`${due.map(([t, go, label, href]) => html`<div class="callout${Array.isArray(go) ? ' claim' : ''}"><span class="dash-due-detail">${t}</span><span class="dash-due-masked">Wallet action needs attention.</span>${Array.isArray(go) ? html`<span class="cl-do">${go.map(([g, l]) => html`<button class="btn ghost" type="button" data-dash-do="${g}">${l}</button>`)}</span>`
     : href ? html`<a class="btn ghost" href="${href}" target="_blank" rel="noopener">${label}</a>`
     : String(go).startsWith('hop:') ? html`<button class="btn ghost" type="button" data-chainhop="${go.slice(4)}">${label}</button>`
     : label ? html`<button class="btn ghost" type="button" data-dash-do="${go}">${label}</button>` : html``}</div>`)}`.s;
@@ -10453,7 +10489,7 @@ function hxWalletBals(force = false) {
       HXWB.at = Date.now() - 60e3 + Math.min(3e3 * HXWB.miss, 15e3);
       if (HXWB.miss <= 6) setTimeout(() => { if (HXWB.who === who && S.address === who) hxWalletBals(); }, Math.min(3e3 * HXWB.miss, 15e3) + 50);
     })
-    .finally(() => { if (HXWB.who === who) HXWB.p = null; dashSoon(); try { chainWayPaint(); if (TACP.on) tcardQuoteSoon(); } catch { } });
+    .finally(() => { if (HXWB.who === who) HXWB.p = null; dashSoon(); try { chainWayPaint(); if (TACP.on || homeStakeActive()) tcardQuoteSoon(); } catch { } });
   dashSoon();
   return HXWB.p;
 }
@@ -11919,6 +11955,7 @@ function hxPreset(spec, amt, inCard = false, route = null, lp = false) {
   if (amt != null && !bare && HX.tab !== 'swap') { HX.amt = amt; HX.max = false; }
   paintHx();
   if (inCard) { if (HX.tab === 'swap') SWC.card?.focus(); else $('#hx-amt')?.focus(); return; }
+  if (hxHomeRequest()) return;
   const card = $('#hx'), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   card.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'center' });
   if (!calm) card.animate([{ outline: '2px solid var(--orange)', outlineOffset: '2px' }, { outline: '2px solid transparent', outlineOffset: '12px' }], { duration: 1100, easing: 'ease-out' });
@@ -12718,7 +12755,7 @@ const hxChainMarks = () => {
   const names = DEVICE_CHAINS.map((c) => chainFull(c.chainId)).join(', ');
   return DEVICE_CHAINS.length > 1 ? html`<span class="cm" role="img" aria-label="${names}" title="${names}">${DEVICE_CHAINS.map((c) => html`<svg class="tk" aria-hidden="true"><use href="#${CHAIN_MARK[c.chainId] || 'c-eth'}"/></svg>`)}</span>` : names;
 };
-function hxPick(sel, opener) {
+function hxPick(sel, opener, animate = false) {
   const card = $('#hx'), panel = $('#hx-panel');
   card.__pkClose?.();
   const os = [...sel.options];
@@ -12753,7 +12790,10 @@ function hxPick(sel, opener) {
   const kindBtn = (p) => html`<button type="button" role="radio" data-kind="${p}" aria-checked="${String(p === kind)}" tabindex="${p === kind ? 0 : -1}" title="${HX_KIND[p].tip}">${p === 'wallet' ? HX_WALLET_MARK : p === 'bitcoin' ? html`<svg class="tk" aria-hidden="true"><use href="#c-btc"/></svg>` : html`<span class="lock" aria-hidden="true"></span>`}${HX_PLACE[p]}</button>`;
   box.innerHTML = html`<div class="pk-s" role="dialog" aria-modal="true" aria-label="${title}"><div class="pk-h"><b>${title}</b><button type="button" class="pk-x" aria-label="Close">×</button></div>${tabbed ? html`<div class="pk-kind" role="radiogroup" aria-label="Where it is held">${kinds.map(kindBtn)}</div>` : ''}<div class="pk-l">${rows}</div></div>`.s;
   panel.append(box);
-  {
+  const id = sel.id, back = () => $(`[data-pk="${id}"]`)?.focus({ preventScroll: !!drawer });
+  const dismiss = () => { close(); back(); };
+  const drawer = mountMobilePicker(box, { animate, onDismiss: dismiss });
+  if (!drawer) {
     const sheet = box.firstElementChild, around = box.getBoundingClientRect();
     if (around.bottom > innerHeight || around.top < 0) {
       const most = `${Math.round(Math.min(innerHeight * .8, around.height * .92))}px`;
@@ -12763,7 +12803,6 @@ function hxPick(sel, opener) {
       sheet.style.marginTop = `${Math.round(Math.max(0, Math.min(around.height - tall, Math.max(wanted, 8) - around.top)))}px`;
     }
   }
-  const id = sel.id, back = () => $(`[data-pk="${id}"]`)?.focus();
   const applyKind = (p) => {
     kind = p;
     for (const el of $$('.pk-l [data-kind]', box)) el.hidden = el.dataset.kind !== p;
@@ -12772,6 +12811,7 @@ function hxPick(sel, opener) {
   };
   const onKey = (e) => {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); back(); return; }
+    if (drawer?.exiting) { e.preventDefault(); e.stopPropagation(); return; }
     const rows = $$('.pk-r', box).filter((b) => !b.hidden), on = box.querySelector('.pk-kind [aria-checked="true"]'), all = [$('.pk-x', box), ...(on ? [on] : []), ...rows];
     const i = all.indexOf(document.activeElement), r = rows.indexOf(document.activeElement);
     if (e.key === 'Tab') { e.preventDefault(); all[(i + (e.shiftKey ? -1 : 1) + all.length) % all.length].focus(); return; }
@@ -12783,7 +12823,7 @@ function hxPick(sel, opener) {
     if (j != null) { e.preventDefault(); rows[(j + rows.length) % rows.length].focus(); }
   };
   const away = (e) => { if (!card.contains(e.target)) close(); };
-  const close = () => { box.remove(); document.removeEventListener('keydown', onKey, true); document.removeEventListener('pointerdown', away, true); if (card.__pkClose === close) { card.__pkClose = null; card.__pkBals = null; } };
+  const close = () => { drawer?.release(); box.remove(); document.removeEventListener('keydown', onKey, true); document.removeEventListener('pointerdown', away, true); if (card.__pkClose === close) { card.__pkClose = null; card.__pkBals = null; } };
   card.__pkClose = close;
   card.__pkBals = () => {
     if (sel.id === 'hx-to') return;
@@ -12796,15 +12836,20 @@ function hxPick(sel, opener) {
   if (sel.id !== 'hx-to') hxWarmBals(os.map((o) => o.value));
   document.addEventListener('keydown', onKey, true); document.addEventListener('pointerdown', away, true);
   box.onclick = (e) => {
+    if (drawer?.exiting) return;
     const k = e.target.closest('.pk-kind [data-kind]');
     if (k) { applyKind(k.dataset.kind); return; }
     const r = e.target.closest('.pk-r');
     if (r) { close(); if (sel.value !== r.dataset.v) { sel.value = r.dataset.v; sel.dispatchEvent(new Event('change')); } back(); return; }
-    if (e.target === box || e.target.closest('.pk-x')) { close(); back(); }
+    if (e.target === box || e.target.closest('.pk-x')) {
+      if (drawer) drawer.dismiss(e, dismiss);
+      else dismiss();
+    }
   };
   const now = box.querySelector('.pk-r[aria-current="true"]:not([hidden])') || box.querySelector('.pk-r:not([hidden])');
   if (tabbed && now) { const l = $('.pk-l', box); if (now.offsetTop - l.offsetTop > l.clientHeight * .6) l.scrollTop = now.offsetTop - l.offsetTop - l.clientHeight / 3; }
-  now?.focus({ preventScroll: true });
+  if (drawer) drawer.focus(now);
+  else now?.focus({ preventScroll: true });
 }
 function hxPrivOut() {
   const m = HX.mode;
@@ -13450,7 +13495,7 @@ function chainAcctKind(who) {
     const code = strip(c || '');
     if (!code || code.startsWith('ef0100')) return;
     CHAIN_NO_PERMIT.add(a);
-    try { HX.q = null; hxQuote(); if (TACP.on) tcardQuoteSoon(); } catch { }
+    try { HX.q = null; hxQuote(); if (TACP.on || homeStakeActive()) tcardQuoteSoon(); } catch { }
   }, () => { CHAIN_KIND.delete(a); });
 }
 const chainWrapWarm = () => { if (!S.key || Date.now() - (CH.wrapWarm || 0) < 60e3) return; CH.wrapWarm = Date.now(); getUx().then((t) => t.warmWrapLogs?.({ ticker: 'TAC' })).catch(() => {}); };
@@ -13503,11 +13548,11 @@ async function chainShieldInbox(run, c, s, units, held, st, way = hxChainWay(), 
       const own = way === 'own', sweepFee = own ? 0n : BigInt(s.sweepFee ?? 0n), value = s.permitValue(sweepFee);
       const shown = !own && CHAIN_SWEEP.at ? (CHAIN_SWEEP.v ?? 0n) : null;
       if (shown != null && sweepFee > shown + shown / 5n + E10) {
-        CHAIN_SWEEP.at = 0; try { HX.q = null; hxQuote(); if (TACP.on) tcardQuoteSoon(); } catch { }
+        CHAIN_SWEEP.at = 0; try { HX.q = null; hxQuote(); if (TACP.on || homeStakeActive()) tcardQuoteSoon(); } catch { }
         throw chainSaid(`The leader’s fee is now ${fmt(sweepFee, 18, 4)} TAC, up from ${fmt(shown, 18, 4)} (it follows Ethereum’s gas). Check the quote and press again.`);
       }
       if (held != null && value > held) {
-        CHAIN_SWEEP.at = 0; try { HX.q = null; hxQuote(); if (TACP.on) tcardQuoteSoon(); } catch { }
+        CHAIN_SWEEP.at = 0; try { HX.q = null; hxQuote(); if (TACP.on || homeStakeActive()) tcardQuoteSoon(); } catch { }
         const fits = held > sweepFee ? held - sweepFee : 0n;
         throw chainSaid(own ? `More than the ${fmt(held, 18, 4)} TAC in ${your(via)}.`
           : fits ? `The leader’s fee is ${fmt(sweepFee, 18, 4)} TAC now (it follows Ethereum’s gas), so up to ${fmt(fits, 18, 4)} TAC fits in ${your(via)}. Press Max${hxChainEth() ? ', or pay the gas in ETH: no fee' : ''}.`
@@ -13519,7 +13564,7 @@ async function chainShieldInbox(run, c, s, units, held, st, way = hxChainWay(), 
       catch (e) {
         if (!permitUnsupported(e)) throw e;
         CHAIN_NO_PERMIT.add(owner.toLowerCase());
-        try { HX.q = null; hxQuote(); if (TACP.on) tcardQuoteSoon(); } catch { }
+        try { HX.q = null; hxQuote(); if (TACP.on || homeStakeActive()) tcardQuoteSoon(); } catch { }
         if (!hxChainEth()) throw chainSaid(`${via === 'tacit' ? 'This key’s address' : 'Your wallet'} cannot sign a permit. With a little ETH in it, the TAC goes in as one transaction.`);
         way = 'tx';
         phase?.('transfer');
@@ -14661,7 +14706,14 @@ function swcKey() {
   if (S.key) return Promise.resolve();
   return new Promise((ok, no) => {
     const d = $('#sheet-wallet'), w = { ok: () => { done(); if (d.open) d.close(); ok(); } };
-    const shut = () => { if (!S.key) { done(); no(Object.assign(new Error('Cancelled.'), { unlockCancelled: true })); } };
+    const resumeCard = hxHomePhone() && !HMH.requested;
+    if (resumeCard) hxHomeRequest();
+    const shut = () => {
+      if (S.key) return;
+      if (resumeCard) HMH.requested = false;
+      done();
+      no(Object.assign(new Error('Cancelled.'), { unlockCancelled: true }));
+    };
     const done = () => { SWC.keyw.delete(w); d.removeEventListener('close', shut); };
     SWC.keyw.add(w); d.addEventListener('close', shut);
     openSheet('wallet');
@@ -14683,7 +14735,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=91dfe515').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=c4e9d81b').catch((e) => { SWC.p = null; throw e; }));
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
 const LBT = { p: null, at: 0 };
 const lbToday = () => {
@@ -14738,6 +14790,7 @@ function hxHeadSync() {
   hxWhereSync(); hxLeadPaint();
 }
 function hxLeadPaint() {
+  hxHomeTitle();
   const el = $('#hx-lead');
   if (!el) return;
   const hk = hxHeadKey(), br = HX.tab === 'bridge', mk = HX.tab === 'swap' && chainOn() ? HXM.key : null;
@@ -14805,6 +14858,392 @@ function hxSwap() {
     if (HX.tab === 'swap') put();
   }, () => { const s = $('#hx-swap'); if (s && !SWC.el) mount(s, html`<p class="hx-q warn">The swap could not be loaded. <a href="${location.pathname + location.search}">Try again →</a></p>`); });
 }
+
+const HMH = { home: $('#mobile-home'), phone: matchMedia('(max-width: 640px)'), requested: false, balancePub: null, balanceHidden: false };
+const hxHomePhone = () => HMH.home && HMH.phone.matches && location.pathname === '/' && !document.documentElement.hasAttribute('data-sec') && !PFP.on && !TACP.on;
+const hxHomeOn = () => hxHomePhone() && !!S.key;
+const transactionDialog = $('#mobile-transaction');
+const homeLauncher = $('#mh-action-menu');
+const homeTransactionBack = $('[data-mh-back]', transactionDialog);
+let homeLauncherTrigger;
+const homeStakeActive = () => transactionDialog.open && transactionDialog.hasAttribute('data-home-stake');
+const homeStakeStatus = $('#mh-stake-status');
+let homeStakeSession = 0;
+function homeStakeRestore() {
+  homeStakeSession++;
+  transactionDialog.removeAttribute('data-home-stake');
+  homeStakeStatus.hidden = true;
+  const card = $('#tpg-card', transactionDialog);
+  if (card) $('#tpg-side').append(card);
+}
+async function homeStakeLoad() {
+  const session = ++homeStakeSession;
+  homeStakeStatus.textContent = 'Loading TAC staking…';
+  homeStakeStatus.hidden = false;
+  try {
+    await tacReady();
+    if (session !== homeStakeSession || !homeStakeActive()) return;
+    if (!chainOn()) throw new Error('Tacit chain unavailable');
+    transactionDialog.append($('#tpg-card'));
+    openHomeStake();
+    homeStakeStatus.hidden = true;
+  } catch {
+    if (session !== homeStakeSession || !homeStakeActive()) return;
+    mount(homeStakeStatus, html`TAC staking is unavailable here. <a class="link" href="/tac/?v=stake&amp;in=tac#private">Open the Stake page</a>`);
+  }
+}
+const homeTransaction = mountSheet(transactionDialog, {
+  slide: true,
+  beforeOpen(trigger) {
+    homeLauncher.hidden = trigger?.dataset.mhMode !== 'more';
+    transactionDialog.toggleAttribute('data-home-more', !homeLauncher.hidden);
+    const stake = trigger?.dataset.mhMode === 'stake';
+    transactionDialog.toggleAttribute('data-home-stake', stake);
+    if (!stake) transactionDialog.append($('#hx'), $('#hx-fback'));
+    hxHomeTitle();
+  },
+  onClose() {
+    HMH.requested = false;
+    if (transactionDialog.hasAttribute('data-home-stake')) homeStakeRestore();
+    else {
+      $('#hx').__pkClose?.();
+      SWC.card?.closePicker();
+      $('.hero-t').after($('#hx'), $('#hx-fback'));
+    }
+    homeLauncher.hidden = true;
+    homeLauncherTrigger = null;
+    transactionDialog.removeAttribute('data-home-more');
+    hxHomeTitle();
+  },
+  canRestoreFocus: hxHomeOn,
+});
+const homeBreakdown = mountSheet($('#mh-portfolio-sheet'), {
+  dismissOnBackdrop: true,
+  slide: true,
+  onClose() {
+    const body = $('#mh-portfolio-body');
+    body.replaceChildren();
+    body.__view = '';
+  },
+  canRestoreFocus: hxHomeOn,
+});
+function hxHomeTitle() {
+  const head = hxHeadKey(), mode = head === 'more' ? HX.tab : head;
+  const title = $('#mh-mode-title');
+  const label = transactionDialog.hasAttribute('data-home-stake') ? 'Stake TAC' : homeLauncher.hidden ? mode[0].toUpperCase() + mode.slice(1) : 'More';
+  if (title.textContent !== label) title.textContent = label;
+  homeTransactionBack.hidden = !homeLauncher.hidden || !transactionDialog.hasAttribute('data-home-more');
+  const panel = $('#hx-panel');
+  if (transactionDialog.contains(panel)) {
+    panel.removeAttribute('role');
+    panel.removeAttribute('aria-labelledby');
+  } else if (panel && !panel.hasAttribute('role')) {
+    panel.setAttribute('role', 'tabpanel');
+    panel.setAttribute('aria-labelledby', `hx-tab-${head === 'more' ? mode : hxTabKey()}`);
+  }
+}
+function hxHomeShowLauncher() {
+  homeLauncher.hidden = false;
+  for (const [mode, description, due] of [
+    ['bridge', 'A bridge waits for you', (window.tacitBridges?.().needs || 0) > 0],
+    ['borrow', 'A step of your lock waits for you', hxBwDue()],
+  ]) {
+    const button = $(`[data-mh-launch="${mode}"]`, homeLauncher);
+    button.toggleAttribute('data-due', !!due);
+    if (due) button.setAttribute('aria-description', description);
+    else button.removeAttribute('aria-description');
+  }
+  transactionDialog.scrollTop = 0;
+  hxHomeTitle();
+}
+function hxHomeOpen(opener, animate = false) {
+  if (!hxHomeOn()) return;
+  if (!opener && homeStakeActive()) {
+    homeStakeRestore();
+    transactionDialog.append($('#hx'), $('#hx-fback'));
+    transactionDialog.scrollTop = 0;
+    hxHomeTitle();
+    $('#mh-mode-title').focus();
+    return;
+  }
+  if (!opener && homeTransaction.isOpen && !homeLauncher.hidden) {
+    homeLauncher.hidden = true;
+    hxHomeTitle();
+    $('#mh-mode-title').focus();
+    return;
+  }
+  if (homeTransaction.open(opener || $('[data-mh-mode="swap"]', HMH.home), { animate })) {
+    if (homeStakeActive()) homeStakeLoad();
+    else if (!homeLauncher.hidden) hxHomeShowLauncher();
+  }
+}
+function hxHomeRequest() {
+  if (!hxHomePhone()) return false;
+  HMH.requested = true;
+  if (!hxHomeOn()) return false;
+  hxHomeOpen(null);
+  return true;
+}
+function mobilePortfolioSummary() {
+  const groups = DASH.id === dashId() ? DASH.groups : null;
+  const held = pfHeldGroups(groups || []).sort((a, b) => b.usd - a.usd);
+  const total = held.reduce((sum, group) => sum + group.usd, 0);
+  const pub = S.key.pubHex;
+  const scanned = !!P.scan && !P.scan.partial && !P.scan.reading && !P.scan.cbtcUnread;
+  const payIds = [...DEVICE_CHAINS.map((c) => c.chainId), ...TOKEN_POOLS.map((p) => p.slug)];
+  const who = [...new Set([S.wallet, S.acct?.address].filter(Boolean).map((a) => a.toLowerCase()))].join();
+  const read = {
+    private: scanned,
+    pay: payIds.every((id) => devBal(id, pub) != null && !devBehind(id, pub)),
+    lp: scanned && Array.isArray(FARM.positions ?? P.scan?.farmPositions) && (!S.address || FARM.precision?.who === S.address),
+    public: !who || (TACB.who === who && TACB.erc != null && PUBX.who === who),
+    bitcoin: BTC.pub === pub && BTC.got === 3 && !BTC.part && !BTC.unread,
+  };
+  const categories = PLACES.filter(([id]) => PF_HUE[id]).map(([id, name]) => {
+    const group = groups?.find((g) => g.id === id);
+    const unknown = !groups || !read[id] || group?.rows.some((row) => row.v == null || (row.v > 0n && row.usd == null));
+    const usd = group?.usd > 0 ? group.usd : unknown ? null : 0;
+    return { id, name, usd, unknown };
+  });
+  const partial = categories.some((category) => category.unknown);
+  const amount = total > 0 || !partial ? usdSmall(total) : '—';
+  return { held, total, categories, partial, amount };
+}
+function paintHeaderTotal(summary) {
+  const button = $('#hold-tot');
+  const worth = DASH.id === dashId() ? DASH.worth : null;
+  const masked = !!summary && HMH.balanceHidden;
+  button.hidden = !summary && !(worth?.all > 0);
+  document.documentElement.toggleAttribute('data-wallet-masked', masked);
+  $('b', button).textContent = masked ? '****' : summary?.amount ?? (worth ? usdFmt(worth.all) : '—');
+  if (masked) button.setAttribute('aria-label', 'Total balance hidden, open Portfolio');
+  else button.removeAttribute('aria-label');
+}
+function hxHomePortfolioPaint({ held, total, categories, partial, amount } = mobilePortfolioSummary()) {
+  const badge = $('#mh-portfolio-badge'), value = $('#mh-portfolio-value');
+  const shownAmount = HMH.balanceHidden ? '****' : amount;
+  value.toggleAttribute('data-masked', HMH.balanceHidden);
+  const label = $('span', value);
+  if (label.textContent !== shownAmount) label.textContent = shownAmount;
+  value.setAttribute('aria-label', HMH.balanceHidden ? 'Show total balance' : `Hide total balance, ${amount === '—' ? 'unavailable' : amount}`);
+  const shareText = (usd) => {
+    const share = usd > 0 ? usd / total * 100 : 0;
+    return share > 0 && share < 0.1 ? '<0.1%' : `${Number(share.toFixed(1))}%`;
+  };
+  const lead = HMH.balanceHidden ? null : held.find((group) => group.id === 'private') || held[0];
+  const caption = lead ? `${lead.name} ${shareText(lead.usd)}` : 'Balance breakdown';
+  const badgeLabel = $('.mh-portfolio-caption', badge);
+  if (badgeLabel.textContent !== caption) badgeLabel.textContent = caption;
+  badge.setAttribute('aria-label', lead ? `Portfolio balance breakdown, ${caption}` : 'Portfolio balance breakdown');
+
+  let end = 0;
+  const stops = HMH.balanceHidden ? [] : held.map((group, i) => {
+    const start = end;
+    end = i === held.length - 1 ? 100 : end + (group.usd / total) * 100;
+    return `${PF_HUE[group.id]} ${start}% ${end}%`;
+  });
+  const ring = $('.mh-portfolio-ring', badge);
+  ring.toggleAttribute('data-empty', !stops.length);
+  ring.style.background = stops.length ? `conic-gradient(${stops.join(', ')})` : '';
+  if (!homeBreakdown.isOpen) return;
+
+  const body = $('#mh-portfolio-body');
+  const view = html`
+    ${partial ? html`<p class="note">${total > 0 ? 'Some balances or prices are unavailable.' : 'Portfolio estimate unavailable.'}</p>` : ''}
+    <ul class="mh-portfolio-list">${categories.map((category) => html`<li class="mh-detail">
+      <span class="mh-portfolio-group"><i style="background:${PF_HUE[category.id]}" aria-hidden="true"></i><span>${category.name}</span></span>
+      <span>${HMH.balanceHidden ? html`<b aria-label="Balance hidden">****</b>`
+        : category.usd == null ? html`<b aria-label="Unavailable">—</b>`
+        : html`<b>${usdSmall(category.usd)}</b><small class="mh-muted">${shareText(category.usd)}</small>`}</span>
+    </li>`)}</ul>`;
+  if (body.__view !== view.s) { body.__view = view.s; mount(body, view); }
+}
+function homeShieldShare(asset) {
+  if (asset.v == null || asset.v <= 0n || asset.rows.some((r) => r.err)) return '';
+  const shielded = asset.rows.reduce((total, row) => {
+    return row.place === 'private' || row.place === 'pay'
+      ? total + row.v * 10n ** BigInt(asset.dec - (row.dec ?? 18))
+      : total;
+  }, 0n);
+  if (shielded <= 0n) return '';
+  const share = shielded * 100n / asset.v;
+  const label = share === 0n ? '<1%' : `${share}%`;
+  return html`<span class="mh-shield-share" title="Share held in Private and Pay pools">
+    <svg class="mh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 4 2 7 7 10 5-3 7-6 7-10V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></svg>
+    <span>${label}<span class="sr"> shielded</span></span>
+  </span>`;
+}
+function paintHomeHoldings() {
+  const list = $('#mh-holdings');
+  const groups = S.key && DASH.id === dashId() ? DASH.groups : null;
+  const masked = HMH.balanceHidden;
+  const assets = byAsset(groups, { kind: dashKind }).assets.filter((a) => a.rows.some((r) => r.v > 0n));
+  const mask = html`<span aria-label="Balance hidden">****</span>`;
+  const view = html`${assets.map((a) => {
+    const rounded = a.v == null ? null : fmt(a.v, a.dec, a.max);
+    const amount = rounded === '0' && a.v > 0n ? fmt(a.v, a.dec, a.dec) : rounded;
+    const icon = a.id === 'eth' ? icoHtml('tk-teth') : pfMark(a);
+    return html`<li><a href="/#portfolio" data-link="portfolio" data-mh-holding="${a.id}">
+      <span class="ppg-ic">${icon}</span>
+      <span class="mh-asset-copy"><b>${a.name}</b><small class="mh-muted mh-asset-quantity">${masked ? mask
+        : amount == null ? html`<span title="Balance unavailable">—</span>`
+        : html`<span>${amount} ${a.name}</span>${homeShieldShare(a)}`}</small></span>
+      <span class="mh-asset-value">${masked ? mask
+        : a.usd == null ? html`<span class="mh-muted" title="USD value unavailable">—</span>` : usdSmall(a.usd)}</span>
+    </a></li>`;
+  })}`;
+  if (list.__view !== view.s) {
+    const focused = list.contains(document.activeElement) ? document.activeElement.dataset.mhHolding : null;
+    list.__view = view.s;
+    mount(list, view);
+    if (focused) (list.querySelector(`[data-mh-holding="${CSS.escape(focused)}"]`) || $('#mh-assets')).focus({ preventScroll: true });
+  }
+  list.hidden = !assets.length;
+  $('#mh-market').hidden = !!assets.length;
+}
+function paintHomePrices(v = TPX.v) {
+  const saved = v ? null : store.get(PXS_KEY);
+  const prices = pxUsd(v ?? (Date.now() - (saved?.at ?? 0) < PXS_MS ? saved.v : null));
+  for (const price of $$('[data-mh-price]', HMH.home)) {
+    const asset = price.dataset.mhPrice, usd = prices[asset];
+    const known = Number.isFinite(usd) && usd > 0;
+    const text = !known ? '—' : asset === 'tac' && usd < 1 ? '$' + usd.toFixed(3) : usdFmt(usd);
+    if (price.textContent !== text) price.textContent = text;
+    if (known) price.removeAttribute('title');
+    else price.title = 'Price unavailable';
+  }
+}
+function hxHomePaint() {
+  if (!HMH.home) return;
+  const depositRow = $('#mh-deposits');
+  const on = hxHomeOn(), was = !HMH.home.hidden;
+  const pub = S.key?.pubHex ?? null;
+  if (pub !== HMH.balancePub) {
+    HMH.balancePub = pub;
+    HMH.balanceHidden = !!pub && walletMasked(pub);
+  }
+  HMH.home.hidden = !on;
+  document.documentElement.classList.toggle('mobile-home', on);
+  const summary = S.key && HMH.phone.matches && !SPXP ? mobilePortfolioSummary() : null;
+  paintHeaderTotal(summary);
+  if (!on) {
+    homeBreakdown.close();
+    if (!S.key) {
+      homeActivity?.update(null);
+      homeActivityPub = null;
+      paintHomeHoldings();
+      if (depositRow.__view) { depositRow.replaceChildren(); depositRow.__view = ''; }
+      HMH.balanceHidden = false;
+      const value = $('#mh-portfolio-value');
+      $('span', value).textContent = '';
+      value.removeAttribute('data-masked');
+      value.removeAttribute('aria-label');
+      const badge = $('#mh-portfolio-badge');
+      const ring = $('.mh-portfolio-ring', badge);
+      ring.setAttribute('data-empty', '');
+      ring.style.background = '';
+      $('.mh-portfolio-caption', badge).textContent = 'Balance breakdown';
+      badge.setAttribute('aria-label', 'Portfolio balance breakdown');
+    }
+    if (!hxHomePhone()) HMH.requested = false;
+    homeTransaction.close();
+    return;
+  }
+  if (!was) {
+    SWC.promoFree?.();
+    hxPromoBack();
+    homeActivity ||= mountActivityPreview($('#mh-activity'), { controls: 'sheet-act', onOpen: openAct, showHeading: false });
+    paintHomePrices();
+    payBals([...DEVICE_CHAINS.map((c) => c.chainId), ...TOKEN_POOLS.map((p) => p.slug)]).catch(() => {});
+  }
+  if (!was || homeActivityPub !== S.key.pubHex) hxLivePaint(listed());
+  hxHomePortfolioPaint(summary);
+  paintHomeHoldings();
+  const deposits = ['eth', 'tac', 'borrow', 'usdt'].flatMap(pendingFor).filter((p) => p.ticker);
+  const first = deposits[0], link = first && DASH_DO[first.sheet][0];
+  const view = first ? html`<div class="mh-breakdown"><a class="mh-detail" href="#${link}" data-link="${link}"><span>${deposits.length === 1 ? 'Deposit to finish' : 'Deposits to finish'}</span><span>${HMH.balanceHidden ? '' : deposits.length === 1 ? `${fmt(first.value, first.dec, 6)} ${first.shown}` : deposits.length}<span class="mh-arrow" aria-hidden="true">→</span></span></a></div>` : html``;
+  if (depositRow.__view !== view.s) {
+    const focused = depositRow.contains(document.activeElement);
+    depositRow.__view = view.s;
+    mount(depositRow, view);
+    if (focused) ($('a', depositRow) || $('#mh-portfolio-badge')).focus({ preventScroll: true });
+  }
+  if (HMH.requested && !$('dialog[open]')) hxHomeOpen(null);
+}
+function hxHomeInit() {
+  if (!HMH.home) return;
+  HMH.requested = !!SWC.url;
+  HMH.phone.addEventListener('change', hxHomePaint);
+  const tablist = $('.mh-tabs', HMH.home);
+  const tabs = [...$$('[role="tab"]', tablist)];
+  const selectTab = (tab) => {
+    for (const button of tabs) {
+      const on = button === tab;
+      button.setAttribute('aria-selected', String(on));
+      button.tabIndex = on ? 0 : -1;
+      document.getElementById(button.getAttribute('aria-controls')).hidden = !on;
+    }
+  };
+  tablist.addEventListener('click', (event) => {
+    const tab = event.target.closest('[role="tab"]');
+    if (tab) selectTab(tab);
+  });
+  tablist.addEventListener('keydown', (event) => {
+    const index = tabs.indexOf(event.target);
+    const next = { ArrowRight: (index + 1) % tabs.length, ArrowLeft: (index + tabs.length - 1) % tabs.length, Home: 0, End: tabs.length - 1 }[event.key];
+    if (index < 0 || next == null) return;
+    event.preventDefault();
+    selectTab(tabs[next]);
+    tabs[next].focus();
+  });
+  HMH.home.addEventListener('click', (e) => {
+    const opener = e.target.closest('[data-mh-mode]');
+    if (!opener) return;
+    const mode = opener.dataset.mhMode;
+    if (mode === 'shield' && hxHeadKey() === 'withdraw' && !SWC.card?.busy) hxPreset('shield', undefined, true);
+    else if (mode !== 'more' && mode !== 'stake' && hxHeadKey() !== mode) hxPickTab(mode);
+    hxHomeOpen(opener, e.detail > 0);
+  });
+  $('#mh-portfolio-value').onclick = () => {
+    HMH.balanceHidden = !HMH.balanceHidden;
+    setWalletMasked(HMH.balancePub, HMH.balanceHidden);
+    hxHomePaint();
+    paintHomeActivity(listed());
+  };
+  const portfolioBadge = $('#mh-portfolio-badge');
+  portfolioBadge.onclick = (event) => {
+    if (hxHomeOn() && homeBreakdown.open(portfolioBadge, { animate: event.detail > 0 })) hxHomePortfolioPaint();
+  };
+  $('#sheet-wallet').addEventListener('close', hxHomePaint);
+  homeLauncher.onclick = (event) => {
+    const option = event.target.closest('[data-mh-launch]');
+    if (!option) return;
+    homeLauncherTrigger = option;
+    const mode = option.dataset.mhLaunch;
+    if (mode === 'withdraw') hxPreset('withdraw', undefined, true);
+    else hxPickTab(mode);
+    homeLauncher.hidden = true;
+    transactionDialog.scrollTop = 0;
+    hxHomeTitle();
+    $('#mh-mode-title').focus();
+  };
+  homeTransactionBack.onclick = () => {
+    $('#hx').__pkClose?.();
+    SWC.card?.closePicker();
+    hxHomeShowLauncher();
+    homeLauncherTrigger?.focus({ preventScroll: true });
+  };
+}
+
+function hxPickTab(k, focusIt) {
+  if (SPXP && k === 'swap') { if (!spxPooled()) return; if (hxTabKey() !== 'swap') { hxKeepAmt(() => { hxSetTab('swap'); HX.q = null; SWC.ask = new URLSearchParams({ from: 'teth', to: SPX_A, private: 'both' }); }); paintHx(); if (focusIt) $('[data-hxm="swap"]')?.focus(); } return; }
+  if (SPXP && (k === 'send' || k === 'more') && hxTabKey() !== k) { hxPreset(k === 'send' ? `send:xp${SPX_A}` : `bridge:xp${SPX_A}`, undefined, true); if (focusIt) $(`[data-hxm="${k}"]`)?.focus(); return; }
+  if (HX.via && hxTabKey() === k) { hxSetTab(hxHeadKey()); paintHx(); return; }
+  if (hxTabKey() !== k) hxPromoLeave();
+  if (hxTabKey() === k || ((k === 'bridge' || k === 'borrow') && HX.tab === k)) return;
+  if (HX.tab === 'swap' && ['shield', 'swap', 'withdraw'].includes(k) && SWC.card?.busy) return; hxKeepAmt(() => { hxSetTab(k); HX.q = null; }); paintHx(); if (focusIt) $(`[data-hxm="${k}"]`)?.focus();
+}
+
 function paintHx() {
   const el = $('#hx-body');
   if (!el) return;
@@ -14928,26 +15367,19 @@ function paintHx() {
   hxWhereSync(); hxLeadPaint();
   if (m === 'borrow' && HX.bsrc === 'btc') hxBwHold();
   for (const c of $$('.coin[data-pk]:not(.one)', el)) {
-    c.onclick = (e) => { e.preventDefault(); hxPick($('#' + c.dataset.pk), c); };
+    c.onclick = (e) => { e.preventDefault(); hxPick($('#' + c.dataset.pk), c, e.detail > 0); };
     c.onkeydown = (e) => { if (['Enter', ' ', 'ArrowDown'].includes(e.key)) { e.preventDefault(); hxPick($('#' + c.dataset.pk), c); } };
   }
-  const pickTab = (k, focusIt) => {
-    if (SPXP && k === 'swap') { if (!spxPooled()) return; if (hxTabKey() !== 'swap') { hxKeepAmt(() => { hxSetTab('swap'); HX.q = null; SWC.ask = new URLSearchParams({ from: 'teth', to: SPX_A, private: 'both' }); }); paintHx(); if (focusIt) $('[data-hxm="swap"]')?.focus(); } return; }
-    if (SPXP && (k === 'send' || k === 'more') && hxTabKey() !== k) { hxPreset(k === 'send' ? `send:xp${SPX_A}` : `bridge:xp${SPX_A}`, undefined, true); if (focusIt) $(`[data-hxm="${k}"]`)?.focus(); return; }
-    if (HX.via && hxTabKey() === k) { hxSetTab(hxHeadKey()); paintHx(); return; }
-    if (hxTabKey() !== k) hxPromoLeave();
-    if (hxTabKey() === k || ((k === 'bridge' || k === 'borrow') && HX.tab === k)) return;
-    if (HX.tab === 'swap' && ['shield', 'swap', 'withdraw'].includes(k) && SWC.card?.busy) return; hxKeepAmt(() => { hxSetTab(k); HX.q = null; }); paintHx(); if (focusIt) $(`[data-hxm="${k}"]`)?.focus(); };
-  for (const b of $$('[data-hxm]', el)) b.onclick = () => pickTab(b.dataset.hxm);
+  for (const b of $$('[data-hxm]', el)) b.onclick = () => hxPickTab(b.dataset.hxm);
   for (const b of $$('[data-hxm="send"]', el)) for (const ev of ['pointerenter', 'pointerdown', 'focus']) b.addEventListener(ev, hxWarm, { once: true });
   for (const b of $$('[data-hxm="swap"], [data-hxm="shield"]', el)) for (const ev of ['pointerenter', 'pointerdown', 'focus']) b.addEventListener(ev, hxActionWarm, { once: true });
   for (const b of $$('[data-hxm="more"]', el)) for (const ev of ['pointerenter', 'pointerdown', 'focus']) b.addEventListener(ev, () => hxBwLoad(), { once: true });
   const mt = $('.hx-more', el);
-  if (mt) mt.onkeydown = (e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d) return; e.preventDefault(); const i = HX_MORE.findIndex(([x]) => x === HX.tab); pickTab(HX_MORE[(i + d + HX_MORE.length) % HX_MORE.length][0], true); };
+  if (mt) mt.onkeydown = (e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d) return; e.preventDefault(); const i = HX_MORE.findIndex(([x]) => x === HX.tab); hxPickTab(HX_MORE[(i + d + HX_MORE.length) % HX_MORE.length][0], true); };
   $('.hx-h', el).onkeydown = (e) => {
     const i = HX_HEAD.findIndex(([k]) => k === hxTabKey()), j = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: HX_HEAD.length - 1 }[e.key];
     if (j == null) return;
-    e.preventDefault(); pickTab(HX_HEAD[(j + HX_HEAD.length) % HX_HEAD.length][0], true);
+    e.preventDefault(); hxPickTab(HX_HEAD[(j + HX_HEAD.length) % HX_HEAD.length][0], true);
   };
   if (focus) { const f = (focus.id && document.getElementById(focus.id)) || (focus.pk && $(`.coin[data-pk="${focus.pk}"]`, el)) || (focus.hxd && $(`[data-hxd="${focus.hxd}"]`, el)) || (focus.hxm && $(`[data-hxm="${focus.hxm}"]`, el)); if (f && f !== document.activeElement) f.focus(); }
   if (m === 'swap') { el.onclick = (e) => { const g = e.target.closest?.('[data-hxin]'); if (g) hxPreset(g.dataset.hxin, undefined, true); }; hxSwap(); return; }
@@ -15330,7 +15762,7 @@ async function hxBtcMarket(addr) {
   const r = xtOf(addr), b = r && xtBridge(r);
   if (!b) return;
   try {
-    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=2bc3183f')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
+    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=1e0a15fe')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
     await BTC_MKT.get(b.hex).open();
   } catch (e) { toast(`The ${b.name} market on Bitcoin did not open: ${errText(e)}`, true); }
 }
@@ -15371,6 +15803,7 @@ function hxSync() {
 hxRecall();
 hxAskFromUrl();
 hxPromoStart();
+hxHomeInit();
 paintHx();
 paintHints();
 if (!TACP.on) refreshTape();
