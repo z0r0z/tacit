@@ -1,6 +1,7 @@
 // Stealth withdrawals through the leader's real node (tacit-block-node serve), with real Halo2 proofs: a withdrawal whose exit is a one-time
 // ERC-5564 address carries `announce` on POST /spend; the node hands it back on /pending with the exit address; the block's exit list pays that
-// address; an announcement that does not read, or one on a spend with no exit to an address, is refused; the leader's book takes /pending as is.
+// address; an announcement that does not read, or one on a spend with no exit to an address, is refused; the leader's book takes /pending as is;
+// and the recipient re-shields what the one-time address holds with a permit its one-time key signs (stealth-receive.js), which the node takes.
 //   cargo build --release (contracts/sp1/confidential/tacit-block/node), then node tests/tacit-stealth-withdraw-node.test.mjs
 import assert from 'node:assert';
 import { spawn } from 'node:child_process';
@@ -13,6 +14,7 @@ import { assetField } from '../dapp/tacit-chain-wallet.js';
 import { makeChainClient } from '../dapp/tacit-chain-client.js';
 import { secp } from '../dapp/vendor/tacit-deps.min.js';
 import * as SW from '../dapp/stealth-withdraw.js';
+import * as SR from '../dapp/stealth-receive.js';
 import { makeAnnounceBook, announceCalldata } from '../tacit-leader/announce.mjs';
 import { hexOf } from '../tacit-leader/abi.mjs';
 
@@ -81,11 +83,14 @@ try {
   assert.ok(!bad.ok && /announcement does not read/.test(bad.error), bad.error);
   const bad2 = await api('POST', '/spend', { ...p.spent.submission, announce: { ephemeralPublicKey: p.extra.announce.ephemeralPublicKey, viewTag: '0x0102' } });
   assert.ok(!bad2.ok && /announcement does not read/.test(bad2.error), bad2.error);
+  // a compressed key whose x is not on the curve (x >= p): well formed, but no recipient could ever scan it
+  const bad4 = await api('POST', '/spend', { ...p.spent.submission, announce: { ephemeralPublicKey: '0x02' + 'ff'.repeat(32), viewTag: '0x01' } });
+  assert.ok(!bad4.ok && /announcement does not read/.test(bad4.error), bad4.error);
   const pay = await alice.preparePay(await alice.address(), 1n * T);
   const bad3 = await api('POST', '/spend', { ...pay.spent.submission, announce: p.extra.announce });
   assert.ok(!bad3.ok && /only with an exit to an address/.test(bad3.error), bad3.error);
   assert.equal((await api('GET', '/mempool')).spends.length, 0);
-  pass('the node refuses an announcement that does not read, and one with no exit to an address');
+  pass('the node refuses an announcement that does not read (wrong length, prefix, or a key off the curve), and one with no exit to an address');
 
   // 2. the stealth withdrawal: the form's 0x address, looked up in the registry, through withdrawStealth → POST /spend with announce
   let pending = null;
@@ -102,7 +107,9 @@ try {
   // 3. the leader's book takes /pending as is, and its announcement is one the recipient (and only the recipient) opens
   const book = makeAnnounceBook();
   assert.equal(book.take(pending.spends), 1);
+  assert.equal(book.landed(b.lists.exits), 1, 'the landed block names the book\'s entry');
   const a = book.get(to[0]), amount = 25n * T * SW.TAC_UNIT;
+  assert.equal(a.amount, String(amount), 'the book keeps the exit\'s own amount, in TAC wei');
   const data = hexOf(announceCalldata(to[0], a, amount));
   const tail = (h) => { const x = h.replace(/^0x/, ''); return word(x.length / 2) + x.padEnd(Math.ceil(x.length / 64) * 64, '0'); };
   const e = tail(a.ephemeralPublicKey);
@@ -115,10 +122,42 @@ try {
   assert.equal(SW.scanStealth([log], { pView: hx(secp.utils.randomPrivateKey()), pSpend: hx(secp.utils.randomPrivateKey()) }).length, 0);
   pass('the leader book takes the node\'s /pending; the recipient opens the announcement, another key does not');
 
-  // 4. an address with no meta-address registered: refused before anything is proved
+  // 4. the recipient re-shields the one-time address's TAC with no ETH there: its one-time key permits the shield's inbox, and the node takes the
+  // permit with the shield and hands it to the leader on /pending (the leader then sends sweepWithPermit, as for any permit shield)
+  const DS = '0x' + 'd5'.repeat(32), INBOX = '0x' + '1b'.repeat(20);
+  const bobRpc = async (m, [{ to: at, data: d }]) => {
+    if (at?.toLowerCase() === TAC.toLowerCase() && d.startsWith('0x70a08231')) return d.endsWith(to[0].slice(2).toLowerCase()) ? '0x' + word(amount) : '0x' + word(0);
+    if (at?.toLowerCase() === TAC.toLowerCase() && d === '0x3644e515') return DS;
+    if (at?.toLowerCase() === TAC.toLowerCase() && d.startsWith('0x7ecebe00')) return '0x' + word(0);
+    if (d.startsWith('0x' + sel('inbox(uint256,uint256,bytes32,bytes32,bytes32,bytes32)'))) return '0x' + word(BigInt(INBOX));
+    return rpcCall(m, [{ to: at, data: d }]);
+  };
+  const bob = makeChainClient({ cfg, rpcCall: bobRpc, priv: new Uint8Array(32).fill(0x22), system, storage: store() });
+  const back = '0x' + 'bc'.repeat(32);
+  const re = await SR.reshieldStealth({ client: bob, rpcCall: bobRpc, hit: hits[0], back, submitOpts: { timeoutMs: 20_000 } });
+  re.submitted.catch(() => {});
+  let held = null;
+  for (let i = 0; i < 100 && !held; i++) { held = (await api('POST', '/pending', {})).spends.find((x) => x.permit); if (!held) await new Promise((r) => setTimeout(r, 300)); }
+  assert.ok(held, 'the node holds the permit shield');
+  assert.equal(held.permit.owner, to[0].toLowerCase(), 'the permit is the one-time address\'s');
+  assert.equal(held.permit.back, back);
+  assert.equal(BigInt(held.permit.fee), re.fee);
+  assert.equal(re.value, re.units * SW.TAC_UNIT + re.fee);
+  assert.ok(re.value <= amount, 'never more than the one-time address holds');
+  const digest = SR.permitDigestWith(DS, { owner: to[0], spender: INBOX, value: re.value, nonce: 0n, deadline: BigInt(held.permit.deadline) });
+  const signer = new secp.Signature(BigInt(held.permit.r), BigInt(held.permit.s)).addRecoveryBit(held.permit.v - 27).recoverPublicKey(digest).toRawBytes(false);
+  assert.equal(SW.checksum(Buffer.from(keccak_256(signer.slice(1)).slice(12)).toString('hex')), to[0], 'signed by the one-time key');
+  pass(`the recipient re-shields ${re.units} units from the one-time address by permit; the node holds it for the leader's sweepWithPermit`);
+
+  // 5. an address with no meta-address registered: refused before anything is proved
   await assert.rejects(alice.withdrawStealth('0x' + '43'.repeat(20), 1n * T), (er) => er.noMeta === true);
   pass('an address with no registered meta-address is refused with noMeta');
   console.log(`${ok} passed`);
+} catch (e) {
+  console.error(e);
+  process.exitCode = 1;
 } finally {
   server.kill();
+  // the re-shield's submit waits for a landing no test block makes: do not let it hold the process
+  setTimeout(() => process.exit(), 200).unref();
 }
