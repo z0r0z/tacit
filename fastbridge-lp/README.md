@@ -412,6 +412,9 @@ The same swap in the log: `swap` lines show each phase change (`accepted`, `lock
   makes another, which covers every case but a Bitcoin reorganisation of the user's lock in the same window.
 - **Restarting is safe.** The process reads its records and goes on from the stored step; a lock that was sent just before
   the stop is found by its leaf, not sent again.
+- **Update the code by pulling and restarting.** In the checkout, `git pull` (and `npm ci --omit=dev --ignore-scripts` again in `worker-relay/` and
+  `worker/` when their lock files changed), then restart. With Docker, `git pull`, build the image again with the same `docker build` line, stop the old
+  container and `run` the new image on the same volume. The records carry over, so open swaps go on.
 - **Update `config.json` by restarting.** Quotes already given keep the terms they carry; a changed fee or limit applies to
   new quotes. To stop taking swaps, set `quote.maxAmount` below `quote.minAmount` and restart; open swaps finish.
 - **Do not run two processes on one key.**

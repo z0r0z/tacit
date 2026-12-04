@@ -99,6 +99,7 @@ import { pvDeadline, pvFees, settleCalldata as openSettleCalldata, carriesPublic
 import { passesFloor, feeAssetOf, floorInFeeUnits, totalFee, decodePoolState, ammUsdPerUnitBest, AMM_PRICE_DEFAULTS, FEELESS_TYPES } from './relay-quote.js';
 import { makeMetrics, handleMetricEvent, handleMetricsGet } from './metrics.js';
 import { makeConfidentialIndex } from './confidential-index.js';
+import { callsRan } from '../../dapp/confidential-lock-scan.js';
 import { makePoolAnonymity } from './pool-anonymity.js';
 import { makeChainAnonymity } from './chain-anonymity.js';
 import { buildFlow, appendSeries, flowPoint } from './flow-feed.js';
@@ -5477,6 +5478,11 @@ function confIndex(env) {
       rpcs: CONFIDENTIAL_INDEX_RPCS.map((rpc) => (method, params) => _ethRpcOrThrow(rpc, method, params)),
       pool: d.pool, deployBlock: Number(d.deployBlock) || 0, keccak256: keccak_256,
       lockRootOf: (leaves) => { const t = new LockTree(); for (const l of leaves) t.insert(l); return t.root(); },
+      trace: async (hash) => {
+        let last = null;
+        for (const rpc of ETH_TRACE_NODES) { try { return callsRan(await _ethRpcOrThrow(rpc, 'debug_traceTransaction', [hash, { tracer: 'callTracer' }])); } catch (e) { last = e; } }
+        throw last || new Error('no Ethereum node could trace it');
+      },
     });
   }
   return _confIndex;

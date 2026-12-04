@@ -271,7 +271,7 @@ function page({ chain, head, snap, snapTo, storage, lie = false, txs = null, swa
     if (method === 'eth_call' && String(params[0].to).toLowerCase() === SNAPSHOT.wns.toLowerCase()) return record;
     if (method === 'eth_call') return '0x' + W(treesFor(chain).note.count);
     if (method === 'eth_getStorageAt') return storage['0x' + W(BigInt(params[1]))] ?? '0x' + W(0);   // (a slot as the lock scan names it, 0x54, or as a word)
-    if (method === 'eth_getTransactionByHash') { txAsked.push(params[0]); const i = txs && txs(params[0]); return i ? { hash: params[0], input: i } : null; }
+    if (method === 'eth_getTransactionByHash') { txAsked.push(params[0]); const i = txs && txs(params[0]); return i ? { hash: params[0], input: i, to: cfg.pool } : null; }
     if (method === 'eth_getLogs') {
       const a = parseInt(params[0].fromBlock, 16), b = parseInt(params[0].toBlock, 16);
       asked.push([a, b]);
@@ -530,13 +530,14 @@ test('a snapshot loads with its transaction inputs; one it cannot reach, or one 
 });
 
 // the job over a stood-in chain that also knows transactions
-function jobWorld2(chain, { cfg: over = {}, failHash = null } = {}) {
+function jobWorld2(chain, { cfg: over = {}, failHash = null, toFor = () => cfg.pool, receiptFor = () => null, inputOf = () => null } = {}) {
   const kvm = new Map(), files = new Map(), pinned = [], txCalls = [];
   let head = 0;
   const rpc = async (method, params) => {
     if (method === 'eth_blockNumber') return '0x' + head.toString(16);
     if (method === 'eth_getLogs') { const a = parseInt(params[0].fromBlock, 16), b = parseInt(params[0].toBlock, 16); return selectLogs(chain, params[0]).filter((l) => { const n = Number(BigInt(l.blockNumber)); return n >= a && n <= b; }); }
-    if (method === 'eth_getTransactionByHash') { txCalls.push(params[0]); if (failHash && failHash(params[0])) throw new Error('node down'); return { input: inputFor(params[0]) }; }
+    if (method === 'eth_getTransactionByHash') { txCalls.push(params[0]); if (failHash && failHash(params[0])) throw new Error('node down'); return { input: inputOf(params[0]) || inputFor(params[0]), to: toFor(params[0]) }; }
+    if (method === 'eth_getTransactionReceipt') return receiptFor(params[0]);
     throw new Error(method);
   };
   const topics = [T.LeavesInserted, T.NullifiersSpent, T.LockLeavesInserted, T.Wrap, T.CdpPositionInserted, T.CrossOutRecorded, T.Bonded, T.Harvested];
@@ -688,6 +689,33 @@ test('the lock transactions are read in JSON-RPC batches; an answer that names a
   const set = await p.ux.scanLockSet();
   assert.equal(set.lockLeaves.length, chain.filter((l) => l.topics[0] === T.LockLeavesInserted).length, 'the lock set checks out against the pool');
   assert.ok(p.txAsked.length - asked <= 4, `the lock set takes the transactions already read from memory, not the nodes (${p.txAsked.length - asked} asked, ${p.batches.length - before} batches)`);
+});
+
+test('a relayer batch\'s input is published only when every call of it ran', async () => {
+  const chain = history(60), all = lockTxs(chain), [ran, skipped] = [all[1], all[2]];
+  const RELAYER = '0x000000009C28617AC88B52Eae5EFaAcdD4aC34c3';
+  // relaySettle with one call whose three parts are empty: calls at 160, the call at 224, its parts at 96, 128 and 160 from there
+  const one = '0x' + 'fcccb833' + [160, 0, 0, 0, 0, 1, 32, 96, 128, 160, 0, 0, 0].map((v) => W(v)).join('');
+  const receipt = (n, landed) => ({ status: '0x1', logs: [{ address: RELAYER, topics: ['0x' + Buffer.from(keccak_256(new TextEncoder().encode('Relayed(address,address,uint256,uint256)'))).toString('hex')], data: '0x' + W(n) + W(landed) }] });
+  const w = jobWorld2(chain, { toFor: (h) => (h === ran || h === skipped ? RELAYER : cfg.pool), receiptFor: (h) => receipt(1, h === ran ? 1 : 0), inputOf: (h) => (h === ran || h === skipped ? one : null) });
+  w.setHead(Number(BigInt(chain[chain.length - 1].blockNumber)) + 400);
+  await w.job(() => Date.now()).run();
+  const kept = JSON.parse(w.kvm.get('snap:txin'));
+  assert.ok(kept.inputs[ran] === one && !kept.inputs[skipped] && kept.other[skipped], 'the batch whose call ran is published, the other is not');
+});
+
+test('the job publishes only the inputs of transactions sent straight to the pool, and asks for each once', async () => {
+  const chain = history(150), all = lockTxs(chain), other = all[3];
+  const w = jobWorld2(chain, { toFor: (h) => (h === other ? '0x' + '22'.repeat(20) : cfg.pool) });
+  w.setHead(Number(BigInt(chain[chain.length - 1].blockNumber)) + 400);
+  const t0 = Date.now();
+  const first = await w.job(() => t0).run();
+  const kept = JSON.parse(w.kvm.get('snap:txin'));
+  assert.ok(first.status !== 'idle' && !kept.inputs[other] && Object.keys(kept.inputs).length === all.length - 1, `every one but the one sent elsewhere (${Object.keys(kept.inputs).length} of ${all.length})`);
+  const asked = w.txCalls.length;
+  w.setHead(Number(BigInt(chain[chain.length - 1].blockNumber)) + 900);
+  await w.job(() => t0 + 600_000).run();
+  assert.equal(w.txCalls.length, asked, 'none is asked again');
 });
 
 test('a returning page takes the lock transactions it read on an earlier visit from its store, not from the nodes; a kept copy that was damaged is read from the nodes again and replaced', async () => {

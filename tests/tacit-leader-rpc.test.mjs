@@ -99,4 +99,38 @@ assert.equal(seedTip(9_000_000_000n), 5_000_000_000n, 'at most 5 gwei');
   assert.ok(!asked.includes('eth_estimateGas'));
   assert.ok(TURN_GAS >= 2 * 50_000, 'twice what a turn that writes the seed uses');
 }
+// a call sent everywhere goes to every endpoint at once and is taken as soon as one has it: a slow one does not hold it up, one that already has
+// it counts, and it throws only once all refuse
+{
+  const key = `0x${'11'.repeat(32)}`, to = `0x${'22'.repeat(20)}`, urls = ['https://slow', 'https://quick', 'https://known'];
+  const sent = [];
+  let behave = { 'https://slow': 'hang', 'https://quick': 'ok', 'https://known': 'known' };
+  const answer = (url, m, p) => {
+    if (m === 'eth_sendRawTransaction') {
+      sent.push(url);
+      const b = behave[url];
+      if (b === 'hang') return new Promise(() => {});
+      if (b === 'known') return { error: { code: -32000, message: 'already known' } };
+      if (b === 'refuse') return { error: { code: -32000, message: 'transaction underpriced' } };
+      return { result: p[0] };
+    }
+    if (m === 'eth_getTransactionCount') return { result: '0x7' };
+    if (m === 'eth_getBlockByNumber') return { result: { baseFeePerGas: '0x3b9aca00' } };
+    if (m === 'eth_maxPriorityFeePerGas') return { result: '0x5f5e100' };
+    return { error: { code: -32601, message: m } };
+  };
+  const fetchAll = async (url, o) => { const { method, params } = JSON.parse(o.body); const a = await answer(url, method, params); return { json: async () => a }; };
+  const r = makeRpc(urls.join(','), { retries: 0, fetchImpl: fetchAll });
+  const t0 = Date.now();
+  const { hash } = await send(r, key, to, new Uint8Array([1]), { chainId: 1, wait: false, gas: 50_000, everywhere: true });
+  assert.ok(Date.now() - t0 < 2000, 'not held up by the endpoint that does not answer');
+  assert.match(hash, /^0x[0-9a-f]{64}$/);
+  assert.deepEqual([...sent].sort(), [...urls].sort(), 'every endpoint was given it');
+  sent.length = 0;
+  behave['https://slow'] = 'ok';
+  await send(r, key, to, new Uint8Array([1]), { chainId: 1, wait: false, gas: 50_000 });
+  assert.equal(sent.length, 1, 'any other call goes to one endpoint, as before');
+  behave = { 'https://slow': 'refuse', 'https://quick': 'refuse', 'https://known': 'refuse' };
+  await assert.rejects(send(r, key, to, new Uint8Array([1]), { chainId: 1, wait: false, gas: 50_000, everywhere: true }), /underpriced/);
+}
 console.log('leader rpc: all passed');

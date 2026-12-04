@@ -13,7 +13,33 @@ export const MAX_NESTED_INPUT_BYTES = 256 * 1024;
 
 const READ_AHEAD = 6;
 const MAINNET_POOL = '0x000000000Ed1eabD231Be41d93b719056F7febFC';
-const MAINNET_RELAYER = '0x000000009C28617AC88B52Eae5EFaAcdD4aC34c3';
+export const MAINNET_RELAYER = '0x000000009C28617AC88B52Eae5EFaAcdD4aC34c3';
+
+// The relayer passes over a call the pool refuses; its event says how many of how many ran.
+export const RELAYED_SIG = 'Relayed(address,address,uint256,uint256)';
+export function relayedAll(receipt, n, topic, relayer = MAINNET_RELAYER) {
+  const ev = (receipt?.logs || []).find((l) => String(l?.address || '').toLowerCase() === String(relayer).toLowerCase() && String(l?.topics?.[0] || '').toLowerCase() === String(topic).toLowerCase());
+  const d = String(ev?.data || '').replace(/^0x/, '');
+  return d.length >= 128 && BigInt('0x' + d.slice(0, 64)) === BigInt(n) && BigInt('0x' + d.slice(64, 128)) === BigInt(n);
+}
+
+// Whether a transaction went to the pool, or is a relayer batch sent to the relayer: only then can its input say what the pool was given (a batch's, when every call of it ran: readsStraight).
+export function sentStraight(input, to, pool = MAINNET_POOL, relayer = MAINNET_RELAYER) {
+  const sel = String(input).replace(/^0x/, '').slice(0, 8).toLowerCase(), t = String(to).toLowerCase();
+  return t === String(pool).toLowerCase() || ((sel === SELECTOR_RELAY_SETTLE || sel === SELECTOR_RELAY_SETTLE_SEEDED) && t === String(relayer).toLowerCase());
+}
+
+// The calls of a callTracer trace that took effect, as [{ to, input }]: plain CALLs, under no frame that reverted.
+export function callsRan(trace) {
+  const out = [];
+  const walk = (f, depth) => {
+    if (!f || typeof f !== 'object' || f.error || depth > 1024) return;
+    if (!f.type || String(f.type).toUpperCase() === 'CALL') out.push({ to: f.to, input: f.input });
+    for (const c of Array.isArray(f.calls) ? f.calls : []) walk(c, depth + 1);
+  };
+  walk(trace, 0);
+  return out;
+}
 
 export function makeConfidentialLockScan({ pool }) {
   const strip0x = (h) => String(h == null ? '' : h).replace(/^0x/, '');
@@ -149,6 +175,25 @@ export function makeConfidentialLockScan({ pool }) {
     return calls && calls.length ? { calls, direct } : null;
   }
 
+  // Whether an input says what the pool was given. `receiptOf()` is asked only for a relayer batch.
+  async function readsStraight(input, to, receiptOf, topic, { pool = MAINNET_POOL, relayer = MAINNET_RELAYER } = {}) {
+    if (!sentStraight(input, to, pool, relayer)) return false;
+    if (String(to).toLowerCase() === String(pool).toLowerCase()) return true;
+    let n;
+    try { n = decodeRelaySettleCalldata(input).length; } catch { return false; }
+    return relayedAll(await receiptOf(), n, topic, relayer);
+  }
+
+  // the settles the pool was given among the calls that ran
+  function settlesRan(ran, pool = MAINNET_POOL) {
+    const poolTo = String(pool).toLowerCase(), out = [];
+    for (const c of ran || []) {
+      if (String(c.to || '').toLowerCase() !== poolTo || !POOL_SETTLE_SELECTORS.includes(strip0x(c.input).slice(0, 8).toLowerCase())) continue;
+      try { out.push(decodeSettleCalldata(c.input)); } catch { }
+    }
+    return out;
+  }
+
   function readBytes32Array(data, headByteOff) {
     const arrOff = Number(u256At(data, headByteOff));
     const count = Number(u256At(data, arrOff));
@@ -187,18 +232,29 @@ export function makeConfidentialLockScan({ pool }) {
     };
   }
 
-  async function scanLockLeaves({ events, getTxInput, getTx, getLockState, strict = false, poolAddress = MAINNET_POOL, relayerAddress = MAINNET_RELAYER }) {
+  // `getTx(hash) -> { input, to, straight }` (to left out for an input already known to say what ran; straight, when given, says whether it does) and
+  // `trace(hash) -> [{ to, input }]`, the calls that ran. Without them, or while no trace can be had, the settles are read from the input.
+  async function scanLockLeaves({ events, getTxInput, getTx, trace = null, getLockState, strict = false, poolAddress = MAINNET_POOL, relayerAddress = MAINNET_RELAYER }) {
     const sameArray = (a, b) => a.length === b.length && a.every((x, i) => String(x).toLowerCase() === String(b[i]).toLowerCase());
     const poolTo = String(poolAddress).toLowerCase();
     const relayerTo = String(relayerAddress).toLowerCase();
 
+    const traced = async (txHash) => {
+      const ran = trace ? await Promise.resolve().then(() => trace(txHash)).catch(() => null) : null;
+      return ran ? { calls: settlesRan(ran, poolTo), trusted: true, traced: true } : null;
+    };
+
     async function callsOf(txHash) {
-      let input, to;
+      let input, to, straight;
       try {
-        if (getTx) { const tx = await getTx(txHash); input = tx && tx.input; to = tx && tx.to; }
+        if (getTx) { const tx = await getTx(txHash); input = tx && tx.input; to = tx && tx.to; straight = tx && tx.straight; }
         else input = await getTxInput(txHash);
       } catch { return null; }
       if (!input) return null;
+      if (trace && !(straight ?? (to === undefined || sentStraight(input, to, poolTo, relayerTo)))) {
+        const read = await traced(txHash);
+        if (read) return read;
+      }
       const selector = strip0x(input).slice(0, 8).toLowerCase();
       let calls, direct = true;
       if (POOL_SETTLE_SELECTORS.includes(selector)) {
@@ -213,7 +269,7 @@ export function makeConfidentialLockScan({ pool }) {
         calls = decodeNestedSettles(input);
         if (!calls.length) return null;
       }
-      const trusted = direct && (!getTx || String(to || '').toLowerCase() === (POOL_SETTLE_SELECTORS.includes(selector) ? poolTo : relayerTo));
+      const trusted = direct && (!getTx || to === undefined || String(to || '').toLowerCase() === (POOL_SETTLE_SELECTORS.includes(selector) ? poolTo : relayerTo));
       return { calls, trusted };
     }
 
@@ -245,18 +301,28 @@ export function makeConfidentialLockScan({ pool }) {
         if (first !== next) throw new Error(`stealth lock stream is not contiguous: expected lock index ${next}, found ${first} (tx ${e.txHash}) — a LockLeavesInserted log was missed`);
         next += e.lockLeaves.length;
         const candidates = e.lockLeaves.map(() => []);
-        if (e.txHash) {
-          if (!cache.has(e.txHash)) cache.set(e.txHash, await callsOf(e.txHash));
-          const info = cache.get(e.txHash);
+        // adds the memos of every call that appended these locks; false when no call did
+        const take = (info) => {
+          let found = false;
           for (const decoded of (info && info.calls) || []) {
             let fields;
             try { fields = decodePublicValuesLockFields(decoded.publicValues); } catch { continue; }
             if (!sameArray(fields.lockLeaves, e.lockLeaves) || decoded.memos.length !== fields.leavesCount + fields.lockLeaves.length) continue;
+            found = true;
             const tail = decoded.memos.slice(fields.leavesCount);
             e.lockLeaves.forEach((_, i) => {
               addCandidate(candidates[i], tail[i]);
               for (const m of strayLockMemos(decoded.memos, fields.leavesCount + i)) addCandidate(candidates[i], m);
             });
+          }
+          return found;
+        };
+        if (e.txHash) {
+          if (!cache.has(e.txHash)) cache.set(e.txHash, await callsOf(e.txHash));
+          // an input that does not account for the locks the pool appended does not say what ran: the trace does
+          if (!take(cache.get(e.txHash)) && !cache.get(e.txHash)?.traced) {
+            const read = await traced(e.txHash);
+            if (read) { cache.set(e.txHash, read); take(read); }
           }
         }
         found.push({ txHash: e.txHash, trusted: true, lockLeaves: e.lockLeaves, lockMemos: candidates.map((c) => (c.length ? c[0] : null)), lockMemoCandidates: candidates });
@@ -338,5 +404,5 @@ export function makeConfidentialLockScan({ pool }) {
     return { ...all, verified: false, excluded: [] };
   }
 
-  return { decodeSettleCalldata, decodeRelaySettleCalldata, decodeNestedSettles, decodeSettleCalls, decodeSettlePublicValues, decodePublicValuesLockFields, decodePublicValuesAdaptorFields, scanLockLeaves };
+  return { decodeSettleCalldata, decodeRelaySettleCalldata, decodeNestedSettles, decodeSettleCalls, decodeSettlePublicValues, sentStraight, readsStraight, settlesRan, decodePublicValuesLockFields, decodePublicValuesAdaptorFields, scanLockLeaves };
 }

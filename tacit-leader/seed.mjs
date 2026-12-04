@@ -11,9 +11,9 @@ import { selector } from './abi.mjs';
 /// is about 27,000 and the call mined a block later, which writes the seed, needs about 50,000. Only the gas used is paid for.
 export const TURN_GAS = 120_000;
 
-/// Sends `turn()` to the seats at `turns` from `key`: → the receipt.
+/// Sends `turn()` to the seats at `turns` from `key`, through every endpoint: → the receipt.
 export async function sendTurnCall(rpc, key, turns, { chainId }) {
-  return send(rpc, key, turns, selector('turn()'), { chainId, tip: seedTip(await suggestedTip(rpc)), gas: TURN_GAS });
+  return send(rpc, key, turns, selector('turn()'), { chainId, tip: seedTip(await suggestedTip(rpc)), gas: TURN_GAS, everywhere: true });
 }
 
 /// Where block `b` (the latest) stands for an epoch of `len` blocks whose seed is kept in its blocks 1 to `seedBlocks`: 'send' (b is one of
@@ -48,8 +48,9 @@ export function makeSeedKeeper({ blockNumber, terms, hasSeats, seedOf, withLock,
       await withLock(async () => {
         // the call goes out on the epoch's first block seen (or at once, inside the window); past the window there is nothing to send
         const until = Date.now() + (lead + seedBlocks + 2) * slotSecs * 1000;
+        let now;
         for (;;) {
-          const now = await blockNumber();
+          now = await blockNumber();
           const ep = Math.floor(now / len);
           if (ep > e || (ep === e && seedPhase(now, len, seedBlocks, lead) !== 'send')) { done = e; log({ seedWindowPassed: e, block: now }); return; }
           if (ep === e) break;
@@ -60,7 +61,8 @@ export function makeSeedKeeper({ blockNumber, terms, hasSeats, seedOf, withLock,
         const receipt = await sendTurn();
         done = e;
         const kept = BigInt(await seedOf(e)) !== 0n;
-        log(kept ? { seedKept: e, tx: receipt.transactionHash } : { seedMissed: e, tx: receipt.transactionHash, block: Number(receipt.blockNumber) });
+        // (`sent`: the latest block when it went out; `block`: where it was mined)
+        log({ [kept ? 'seedKept' : 'seedMissed']: e, tx: receipt.transactionHash, sent: now, block: Number(receipt.blockNumber) });
       });
     } finally {
       busy = false;
