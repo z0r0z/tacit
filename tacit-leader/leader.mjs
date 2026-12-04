@@ -172,9 +172,11 @@ function hopsFromArchive(upTo) {
 const PAY_OUT = env.PAY_OUT_EXITS !== '0';
 const EXIT_RECENT = Number(env.EXIT_ARCHIVE_BLOCKS || 1000);
 const exitLedger = makeExitLedger({ rest: Number(env.EXIT_REST_SECS || 300) * 1000 });
+// what is owed is read through its own client: 8 seconds an endpoint and no retries before the next is asked, so a slow node does not outlast the pass's 30 s for the read
+const owedRpc = makeRpc(RPC_URL, { retries: 0, timeoutMs: 8_000 });
 const payExits = () => (PAY_OUT ? payExitsPass({
   ledger: exitLedger, log,
-  owed: async (to) => (await view('owed(address)', ['uint256'], [to]))[0],
+  owed: async (to) => (await view('owed(address)', ['uint256'], [to], BLOCKS, owedRpc))[0],
   pay: async (to) => {
     const chainId = num(await rpc.call('eth_chainId'));
     return (await send(rpc, KEY, BLOCKS, new Uint8Array([...selector('withdraw(address)'), ...encode(['address'], [to])]), { chainId })).transactionHash;
