@@ -2684,6 +2684,11 @@ function pfPageView() {
   };
   const go = (r, word) => (r.href ? html`<a class="ppg-go" href="${r.href}">${word}</a>` : r.open ? html`<button class="ppg-go" type="button" data-dash-open="${r.open}">${word}</button>` : '');
   const needs = [];
+  // Payments sent to this key, and its own that were never claimed: the front page's lines and presses.
+  if (S.key && LK.pub === S.key.pubHex) for (const [kind, act, word] of [['claim', 'claim', 'Claim'], ['refund', 'back', 'Take back']]) {
+    const ls = lockList(kind);
+    if (ls.length) needs.push(html`<div class="ppg-need hot"><span>${lockLine(ls, kind)}</span><button class="ppg-go" type="button" data-dash-do="${act}">${word}</button></div>`);
+  }
   for (const g of groups) for (const r of g.rows) {
     const dust = r.key === 'farm' && dashPx()?.tac && Number(r.v ?? 0n) / 1e18 * dashPx().tac < 1;
     if (r.live && !dust && typeof r.meta === 'string' && /to claim|^claim by/.test(r.meta)) needs.push(html`<div class="ppg-need hot"><span><b>${r.label}</b> · ${r.meta}</span>${go(r, 'Claim')}</div>`);
@@ -2751,6 +2756,8 @@ $('#ppg-body').onclick = (e) => {
   const a = e.target.closest('[data-pf-open]');
   if (a) { PFP.open = PFP.open === a.dataset.pfOpen ? null : a.dataset.pfOpen; paintPfPage(); return; }
   if (e.target.closest('[data-pf-act]')) return openAct();
+  const d = e.target.closest('[data-dash-do]');
+  if (d) return dashDo(d.dataset.dashDo);
   const b = e.target.closest('[data-dash-open]');
   if (!b) return;
   e.preventDefault(); e.stopPropagation();
