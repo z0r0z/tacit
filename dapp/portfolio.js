@@ -85,7 +85,8 @@ export function byAsset(groups, { kind = () => null } = {}) {
         a = { id, name: one ? one[0] : r.label, icon: one ? one[1] : r.icon, icons: one ? undefined : r.icons, mark: one ? undefined : r.mark, markId: one ? undefined : r.markId, rows: [], v: 0n, dec: 18, max: 0, usd: null };
         seen.set(id, a); out.assets.push(a);
       }
-      a.rows.push({ ...r, placeName: g.name });
+      // the Tacit chain is private too, and is named so that its part is not read as a second helping of "Private"
+      a.rows.push(r.key === 'ctac' ? { ...r, placeName: 'Tacit chain', note: '' } : { ...r, placeName: g.name });
       a.max = Math.max(a.max, r.max ?? 0);
       if (r.usd != null) a.usd = (a.usd ?? 0) + r.usd;
       if (r.v == null || r.num || a.v == null) a.v = null; else a.v += r.v * 10n ** BigInt(18 - (r.dec ?? 18));

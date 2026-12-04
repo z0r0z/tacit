@@ -103,7 +103,7 @@ ok('nothing held is no groups', portfolio([], {}).length === 0 && portfolio(null
   ok('ether is one asset however it is wrapped, and so is bitcoin', places(a.ETH) === 'private:teth,pay:dev,bitcoin:tethbtc' && places(a.BTC) === 'private:cbtc,public:tacbtc,bitcoin:btc');
   ok('each dollar token is its own asset: two different dollars are never added together', a.cUSD.rows.length === 1 && a.USDT.rows.length === 1 && a.USDC.rows.length === 1 && a.TACD.rows.length === 1);
   ok('a token the page does not price is its own asset too', a.RUNE.rows.length === 1 && a.RUNE.usd === null);
-  ok('every row says which place it is in, by name', a.TAC.rows.map((r) => r.placeName).join() === 'Private,Private,Pay pool,Public,On Bitcoin');
+  ok('every row says which place it is in, by name, and the Tacit chain by its own', a.TAC.rows.map((r) => r.placeName).join() === 'Private,Tacit chain,Pay pool,Public,On Bitcoin');
   ok("an asset's amount is its rows' added up, whatever places each is kept to", a.ETH.v === 125n * E18 / 100n + 4n * E18 / 10n + 7n * E18 / 1000n && a.ETH.dec === 18 && a.ETH.max === 4);
   ok('and it is worth its rows', Math.abs(a.ETH.usd - (1.25 + 0.4 + 0.007) * 3400) < 1e-6 && Math.abs(a.TAC.usd - (12000 + 1500 + 800) * 0.5) < 1e-6);
   ok('the most valuable asset comes first, and what has no worth comes last', pf.assets[0].name === 'TAC' && pf.assets.at(-1).usd === null && pf.assets.findIndex((x) => x.usd === null) > pf.assets.findIndex((x) => x.name === 'cUSD'));

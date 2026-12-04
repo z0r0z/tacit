@@ -340,13 +340,11 @@ function setAt(side, at) {
 }
 function mend(changed) {
   if (pairOk(S.pay, atOf('pay'), S.get, atOf('get'))) return true;
-  const o = changed === 'pay' ? 'get' : 'pay', at = atOf(o), cur = o === 'pay' ? S.pay : S.get;
-  for (const a of [at, ...PLACES.filter((x) => x !== at)]) {
-    for (const k of [coinAt(cur, a), ...placeCoins(o, a)]) {
-      if (o === 'pay' ? pairOk(k, a, S.get, atOf('get')) : pairOk(S.pay, atOf('pay'), k, a)) { setAt(o, a); if (o === 'pay') S.pay = k; else S.get = k; return true; }
-    }
-  }
-  return false;
+  const o = changed === 'pay' ? 'get' : 'pay', at = atOf(o), cur = o === 'pay' ? S.pay : S.get, places = [at, ...PLACES.filter((x) => x !== at)];
+  const take = (k, a) => { if (!(o === 'pay' ? pairOk(k, a, S.get, atOf('get')) : pairOk(S.pay, atOf('pay'), k, a))) return false; setAt(o, a); if (o === 'pay') S.pay = k; else S.get = k; return true; };
+  // On the Swap tab the other side keeps its coin, moved if need be, before it becomes another coin: private ETH picked to buy TAC buys private TAC, not "Withdraw ETH".
+  if (!FLOW && places.some((a) => take(coinAt(cur, a), a))) return true;
+  return places.some((a) => [coinAt(cur, a), ...placeCoins(o, a)].some((k) => take(k, a)));
 }
 function setHome(home) {
   if (S.busy || atOf('get') === home) return;
@@ -851,6 +849,9 @@ function paintMode() {
 }
 const shownAt = (k, at) => { const t = tokenOf(k, at === 'defi'); return at === 'chain' && t ? { ...t, pvt: true } : at === 'pay' && t ? (isEth(k) ? { ...t, icon: 'peth' } : { ...t, pvt: true }) : at === 'defi' && t && (k === lc(R.TAC) || ownForm(k)) ? { ...t, pvt: true } : t; };
 let PAYWARM = 0;
+// What a running action holds of the balance shown (8 decimals): said beside it, so it does not read as gone.
+const goingSay = (k, at) => { const v = H.moves?.inUse?.(k, at) || 0n; return v > 0n ? ` · ${esc(balFmt(v, 8))} in use` : ''; };
+
 function paintSides() {
   ROOT.classList.toggle('buy', toPick());
   let pay = shownAt(S.pay, atOf('pay')), get = shownAt(S.get, atOf('get'));
@@ -897,7 +898,7 @@ function paintSides() {
   const side = $('#pay-side'), mk = !S.amt && !fixed ? moveOf() : null, sizes = mk ? H.moves?.sizes?.(mk) || null : !S.amt && !fixed ? keptChips() : null;
   if (payPriv && bal == null && !S.at.pay && !moveOf()) setHtml(side, PV?.unlocked ? `<span>Reading your private balance…${PV.readFailed ? ' <button type="button" id="pv-read">Read again</button>' : ''}</span>` : '<button type="button" id="pv-open">Sign in to see your private balance</button>');
   else if (moving() && isPrivAt(atOf('pay')) && bal == null && !fixed && !H.key?.session?.unlocked) setHtml(side, '<button type="button" id="pv-sign">Sign in to see your private balance</button>');
-  else if (bal != null) setHtml(side, fixed ? `<span>Balance ${esc(balFmt(bal, pay.dec))}</span>` : `<button type="button" id="max" class="${wei && wei > bal ? 'over' : ''}">Balance ${esc(balFmt(bal, pay.dec))}${bal > 0n ? ' <span class="mx">Max</span>' : ''}</button>`);
+  else if (bal != null) setHtml(side, fixed ? `<span>Balance ${esc(balFmt(bal, pay.dec))}</span>` : `<button type="button" id="max" class="${wei && wei > bal ? 'over' : ''}">Balance ${esc(balFmt(bal, pay.dec))}${goingSay(S.pay, atOf('pay'))}${bal > 0n ? ' <span class="mx">Max</span>' : ''}</button>`);
   else if (!S.amt && !fixed && !sizes) setHtml(side, `<span class="quick">${((poolUnits() ? QUICK_PRIV : QUICK)[pay.sym] || []).map((v) => `<button type="button" data-quick="${v}">${v}</button>`).join('')}</span>`);
   else setHtml(side, '');
   if (moving() && atOf('pay') === 'pay' && Date.now() - PAYWARM > 30e3) { PAYWARM = Date.now(); H.moves.warm?.(); }
@@ -979,7 +980,9 @@ function quotePaint() {
   fitSize(out);
   const vo = r && !q.busy ? usdOf(S.get, r.out) : null;
   const m = q && !q.busy ? vsMarket(q, r) : null;
-  $('#get-usd').innerHTML = vo != null ? `≈ ${usd(vo)}${m != null && Math.abs(m) >= 0.0005 ? ` <span class="${m <= BAD ? 'warn' : m > 0.02 ? 'ok' : 'mute'}">(${m > 0 ? '+' : '−'}${Math.abs(m * 100).toFixed(Math.abs(m) >= 0.1 ? 0 : 2)}%)</span>` : ''}` : '';
+  // Beside what is received: against everything paid, the relay's fee too. `m` (the gate and the rows below) leaves the fee out.
+  const paid = r?.priv && !r.pin && !r.via && !r.any && !r.buy && !r.sell && q?.fee != null ? usdOf(S.pay, q.wei) : null, all = paid && vo != null ? vo / paid - 1 : m;
+  $('#get-usd').innerHTML = vo != null ? `≈ ${usd(vo)}${all != null && Math.abs(all) >= 0.0005 ? ` <span class="${all <= BAD ? 'warn' : all > 0.02 ? 'ok' : 'mute'}"${paid ? ' title="Against all you put in, fees included"' : ''}>(${all > 0 ? '+' : '−'}${Math.abs(all * 100).toFixed(Math.abs(all) >= 0.1 ? 0 : 2)}%)</span>` : ''}` : '';
   const busy = !!q?.busy, first = busy && !r;
   rows.classList.toggle('stale', busy); rc.classList.toggle('stale', busy);
   const list = first && kind === 'tac' && !laterOn(kind) ? [{ k: 'precision', name: 'Precision pool' }, { k: 'tacit-amm', name: 'Tacit pool' }, { k: 'split', name: 'Both pools' }] : (q?.rows || []);
@@ -2275,7 +2278,7 @@ async function exitGo() {
 
 let PVP = null, PV = null;
 const pickWallet = (list) => { const mine = wallet.available().find((w) => w.provider === W.prov)?.info?.uuid; return mine && list.some((x) => x.uuid === mine) ? mine : list[0]?.uuid; };
-const pvLoad = () => (PVP ||= import('/swap/private.js?cb=ec552c9e').then((m) => {
+const pvLoad = () => (PVP ||= import('/swap/private.js?cb=d5c0fd10').then((m) => {
   PV = m.makePrivate({ getUx, pick: pickWallet, ...H.key, now: () => (S.chainT ? (S.chainT + (now() - S.chainAt)) * 1000 : Date.now()), onKey: (why) => { if (why) say(esc(why), 'err', true); else { PV.read().then(paint, () => {}); if (plans().some((x) => x.state === 'waiting')) ltLoad().then(readBlend, () => {}); } paint(); } });
   PV.mod = m;
   return PV;
@@ -2981,6 +2984,7 @@ function setFlow(f) {
   FLOW_WANT = undefined;
   if (f === FLOW) return;
   setFlowNow(f);
+  S.note = ''; say('');
   if (!f) return;
   if (S.atomic) setAtomic(false);
   if (S.btc) setBtc(false);

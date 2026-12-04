@@ -212,10 +212,11 @@ function farms() {
 const pairName = (pair) => { const k = String(pair).split('/').map((x) => (x === 'cETH' ? 'tETH' : x)); if (k[1] === 'tETH') k.reverse(); return k.join(' / '); };
 const stakeHeld = () => !!S.stake && (S.stake.staked > 0n || S.stake.earned > 0n || S.stake.loose > 0n);
 // The farm the chef would pick: the most TAC over a week for a tenth of an ETH once the way in is paid, among those that stream now.
+// A pool priced off the market is never the pick: what it costs to leave is not in the way-in figure.
 function chefsPick(list) {
   let best = null;
   for (const f of list) {
-    if (!f.live || f.apr == null || f.cost == null) continue;
+    if (!f.live || f.off || f.apr == null || f.cost == null) continue;
     const days = f.finish ? Math.min(7, streamDays({ end: f.finish, run: f.epoch?.fundedRunwaySeconds }) ?? 0) : 7;
     const net = f.apr * days / 365 - f.cost;
     if (net > 0 && (!best || net > best.net)) best = { id: f.id, net };
