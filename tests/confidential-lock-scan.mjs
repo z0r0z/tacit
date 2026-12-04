@@ -614,4 +614,19 @@ function encodePublicValuesPrefix({ leaves, lockSetRoot, lockLeaves, nullifiers 
   ok('settle calldata: parts that lie on the same bytes are not each read in full, in a settle or in a relay\'s calls; honest ones are read as before');
 }
 
+// ── createPairAndSettle(assetA, assetB, feeBps, publicValues, proof, memos) ──
+{
+  const zero = '0x' + '00'.repeat(32), L = ['0x' + '9d'.repeat(32)], MEMO = '0x' + '41'.repeat(6);
+  const call = { publicValues: encodePublicValuesPrefix({ leaves: [], lockSetRoot: zero, lockLeaves: L }), proof: '0x01', memos: [MEMO] };
+  const body = encodeSettleCall(call).slice(10), w = (v) => BigInt(v).toString(16).padStart(64, '0');
+  const input = '0x6adfa454' + w('0x' + 'a1'.repeat(32)) + w('0x' + 'b2'.repeat(32)) + w(30) + [0, 1, 2].map((i) => w(BigInt('0x' + body.slice(i * 64, (i + 1) * 64)) + 96n)).join('') + body.slice(192);
+  const got = scan.decodeSettleCalls(input);
+  assert.deepStrictEqual([got.direct, got.calls.map((c) => c.memos)], [true, [[MEMO]]]);
+  assert.deepStrictEqual(scan.decodeSettleCalls('0x12345678' + w(32) + w((input.length - 2) / 2) + input.slice(2)).calls.map((c) => c.memos), [[MEMO]], 'inside another call');
+  const events = [{ type: 'LockLeavesInserted', txHash: '0xp', blockNumber: 90, logIndex: 0, firstLockIndex: 0, lockLeaves: L }];
+  const set = await scan.scanLockLeaves({ events, getTx: async () => ({ input, to: '0x000000000ed1eabd231be41d93b719056f7febfc' }) });
+  assert.deepStrictEqual(set.lockMemoCandidates, [[MEMO]]);
+  ok('decodeSettleCalls: createPairAndSettle is read like settle');
+}
+
 console.log(`\n${n}/${n} confidential-lock-scan checks passed`);

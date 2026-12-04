@@ -537,4 +537,19 @@ const keptLeaves = (r) => lockRows(r).filter((e) => !e.excluded).flatMap((e) => 
   ok('lock leaves come from LockLeavesInserted: a settle that also mints notes is indexed, a skipped call is not, an unreadable call keeps its position');
 }
 
+// ───────────────── createPairAndSettle is read like settle ─────────────────
+{
+  const TP = txh('paired'), L = b32('LP');
+  const call = { publicValues: encPv({ nullifiers: [b32('np')], lockLeaves: [L] }), memos: [memo('paired')] };
+  const body = settleInput(call).slice(10), moved = [0, 1, 2].map((i) => word(BigInt('0x' + body.slice(i * 64, (i + 1) * 64)) + 96n)).join('');
+  const input = '0x6adfa454' + word(b32('assetA')) + word(b32('assetB')) + word(30) + moved + body.slice(192);
+  const c = chain({ extraTxs: { [TP]: input }, extraLogs: [lockLog(900, 0, TP, BASE.length, [L])], extraLocks: [{ block: 900, leaf: L }] });
+  const to = (r) => async (m, params) => { const out = await r(m, params); return m === 'eth_getTransactionByHash' && out && params[0] === TP ? { ...out, to: POOL } : out; };
+  const idx = mk({ rpcs: [to(c.rpc)] });
+  await idx.refresh();
+  const row = (await idx.read({})).entries.find((e) => e.tx === TP && e.type === 'locks');
+  assert.deepStrictEqual([row.lockMemos, row.via], [[memo('paired')], 'pool']);
+  ok('createPairAndSettle sent to the pool is read like settle');
+}
+
 console.log(`\n${n} confidential-index checks passed.`);
