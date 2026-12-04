@@ -485,8 +485,9 @@ Line counts: 3 350 lines of Rust (1 198 `lib.rs`, 2 152 `tests.rs`).
 Run: `cd contracts/sp1/confidential/provenance-anchor && cargo test`
 Result: `test result: ok. 33 passed; 0 failed; 0 ignored` (rust 1.100.0, 20 s).
 
-This crate is not a workspace member, so `cargo test -p provenance-anchor` from
-`contracts/sp1/confidential/` fails with `did not match any packages`. Run it from the crate directory.
+`cxfer-core` and `btc-pool-core` are tested the same way: no workspace membership, `cargo test` from the
+crate's own directory. `cargo test -p <crate>` from `contracts/sp1/confidential/` fails for all three —
+that is the repo's pattern for crates a guest does not link, not something this entry introduced.
 
 ## 9. What this does not do
 
