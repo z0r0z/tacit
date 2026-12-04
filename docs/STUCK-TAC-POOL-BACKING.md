@@ -3,7 +3,7 @@
 Status: design + tests. No deployed contract, verifying key or ELF changes. Entry for
 `docs/STUCK-TAC-BOUNTY.md` option D.
 
-- Code: `contracts/sp1/confidential/provenance-anchor/` (crate `provenance-anchor`, 32 offline tests)
+- Code: `contracts/sp1/confidential/provenance-anchor/` (crate `provenance-anchor`, 33 offline tests)
 - Read first: `docs/STUCK-TAC-BOUNTY.md` §1, `contracts/sp1/confidential/DESIGN-btc-shielded-pool.md` §3
 - Fold it changes: `contracts/sp1/confidential/cxfer-core/src/burn_deposit.rs`
   (`fold_burn_deposit`, the `ncx > 256` bound), `contracts/sp1/confidential/src/reflect.rs` step 4
@@ -439,11 +439,11 @@ What *is* additive is the state, not the digest: the ledger is a new field, and 
 already exist in the reflection. That is what makes the change reviewable — but reviewable is not
 digest-compatible.
 
-## 8. What the 32 tests cover
+## 8. What the 33 tests cover
 
 All offline: `cargo +stable test -p provenance-anchor` (no prover, no network, no pool).
 
-Line counts: 3 277 lines of Rust (1 195 `lib.rs`, 2 082 `tests.rs`).
+Line counts: 3 350 lines of Rust (1 198 `lib.rs`, 2 152 `tests.rs`).
 
 | Test | What it pins |
 | --- | --- |
@@ -471,6 +471,7 @@ Line counts: 3 277 lines of Rust (1 195 `lib.rs`, 2 082 `tests.rs`).
 | `read_exit_binds_vout_to_a_real_output_and_its_script` | `exit_vout` must name a real output and `dest_spk_hash` must be that output's script, both directions |
 | `admit_exit_refuses_an_anchor_in_another_asset` | one asset's backing cannot pay another asset's exit |
 | `valid_leaves_adds_each_anchor_once` | dedupe; the base set is never re-pointed |
+| `real_prover_envelope_parses_and_reads_the_same_as_the_dapp` | an envelope built by the dapp's own `buildSpendBody` + `assembleSpendEnvelope` — prover `proveBoundary` (cross-curve sigma + BPP), not this crate's stub — parses canonically, and its boundary opens to 500 with the prover's own blinding, refused at 501. The first fixture this crate does not generate itself |
 | `witness_reading_is_panic_free_on_every_truncation` | every prefix of a carrier; missing `OP_ENDIF`; trailing bytes; foreign magic |
 | `boundary_opens_verifies_a_real_prover_output_and_refuses_a_doctored_one` | the JS prover's own 825-byte boundary, pinned: accepted for its value and blinding, refused for a different value, a different blinding, a zero value, one flipped byte in the range proof, one flipped byte in the sigma, and a one-byte-short proof |
 | `read_exit_refuses_a_carrier_whose_vin0_holds_a_transparent_op` | `ctx.vin0TacitOp`: a transparent `0x39` in vin[0] refuses the exit; a pool op in vin[0] does not |
@@ -482,7 +483,7 @@ Line counts: 3 277 lines of Rust (1 195 `lib.rs`, 2 082 `tests.rs`).
 | `valid_leaves_refuses_an_anchor_of_another_asset` | the leaf set of one fold cannot bottom out at another asset's exit |
 
 Run: `cd contracts/sp1/confidential/provenance-anchor && cargo test`
-Result: `test result: ok. 32 passed; 0 failed; 0 ignored` (rust 1.100.0, 19 s).
+Result: `test result: ok. 33 passed; 0 failed; 0 ignored` (rust 1.100.0, 20 s).
 
 This crate is not a workspace member, so `cargo test -p provenance-anchor` from
 `contracts/sp1/confidential/` fails with `did not match any packages`. Run it from the crate directory.

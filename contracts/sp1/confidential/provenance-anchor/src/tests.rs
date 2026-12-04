@@ -2095,3 +2095,58 @@ fn valid_leaves_refuses_an_anchor_of_another_asset() {
         "an exit of another asset is not a leaf of this fold"
     );
 }
+
+// ═══════════ FIXTURE DARI PROVER DAPP ASLI ═══════════
+//
+/// Envelope T_BTC_SPEND yang dibangkitkan oleh `dapp/btc-shielded-pool.js` `buildSpendBody` +
+/// `assembleSpendEnvelope` — prover boundary-nya `proveBoundary` (amm-sigma.js cross-curve
+/// Camenisch–Stadler + bulletproofs-plus.js range proof), bukan stub crate ini. Ini jalur yang
+/// sama yang dilalui transaksi mainnet: body 0x6D dengan satu exit, `proof_len = 0`.
+///
+/// Semua parser crate harus membacanya identik dengan cara indexer membaca transaksi nyata.
+fn real_prover_envelope() -> Vec<u8> {
+    use std::fmt::Write as _;
+    const HEX: &str = include_str!("real_prover_envelope.hex");
+    let mut out = Vec::with_capacity(HEX.len() / 2);
+    for i in (0..HEX.len()).step_by(2) {
+        let mut b = String::new();
+        write!(&mut b, "{}", &HEX[i..i + 2]).unwrap();
+        out.push(u8::from_str_radix(&b, 16).unwrap());
+    }
+    out
+}
+
+#[test]
+fn real_prover_envelope_parses_and_reads_the_same_as_the_dapp() {
+    let env = real_prover_envelope();
+    assert_eq!(env[0], 0x6D, "opcode T_BTC_SPEND");
+    // 1. parse body — harus canonical
+    let body = parse_spend(&env).expect("the dapp's own envelope parses");
+    assert_eq!(body.asset, [0xB7; 32]);
+    assert_eq!(body.nullifiers.len(), 1);
+    // 2. boundary-nya harus terbaca di panjang persis §3
+    let exit = body.exit.expect("the envelope carries an exit");
+    assert_eq!(exit.exit_vout, 0);
+    assert_eq!(exit.dest_spk_hash, [0x22; 32]);
+    // 3. boundary itu harus membuka ke nilai yang dabel dapp (500), dengan blinding prover yang
+    //    sama. Ini jalur penuh sigma + BPP + Pedersen — bukan stub, bukan closure permisif.
+    let blinding_bytes: [u8; 32] = {
+        // blinding prover, big-endian, dari meta yang diberikan dapp saat membangun fixture
+        const BLINDING: &str = "0x763d074479473e50ebdd2944fdcc0099137e55ae8f30e9b33730ae9bf7c9078d";
+        let h = BLINDING.trim_start_matches("0x");
+        let mut b = [0u8; 32];
+        for i in 0..32 {
+            b[i] = u8::from_str_radix(&h[i * 2..i * 2 + 2], 16).unwrap();
+        }
+        b
+    };
+    assert!(
+        boundary_opens(&exit.boundary, 500, &blinding_bytes),
+        "the dapp's boundary must open to 500 with its own blinding — if not, the Rust verifier and the JS prover disagree"
+    );
+    // 4. dan harus menolak nilai yang salah, dengan alasan yang sama
+    assert!(
+        !boundary_opens(&exit.boundary, 501, &blinding_bytes),
+        "a one-sat difference must not open"
+    );
+}
