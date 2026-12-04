@@ -12,9 +12,33 @@ pub(super) enum BeforeClaim {
 }
 
 impl VoucherDelivery {
-    pub(super) fn start(&mut self, agent: ureq::Agent, base: String, body: serde_json::Value, file: String) {
+    pub(super) fn submit(&mut self, agent: &ureq::Agent, base: &str, body: serde_json::Value, file: &str, background_retry: bool) {
         assert!(self.0.is_none(), "a voucher delivery already owns the lease file");
-        self.0 = Some(thread::spawn(move || submit(&agent, &base, &body, &file)));
+        let url = format!("{base}/prover/pool/submit");
+        let Some(mut delay) = submit_once(agent, &url, &body) else {
+            let _ = std::fs::remove_file(file);
+            return;
+        };
+        let agent = agent.clone();
+        let file = file.to_owned();
+        let retry = move || {
+            for attempt in 2..=6 {
+                thread::sleep(delay);
+                match submit_once(&agent, &url, &body) {
+                    None => break,
+                    Some(wait) => delay = wait,
+                }
+                if attempt == 6 {
+                    println!("pool job {}: submission retries exhausted", body["id"]);
+                }
+            }
+            let _ = std::fs::remove_file(file);
+        };
+        if background_retry {
+            self.0 = Some(thread::spawn(retry));
+        } else {
+            retry();
+        }
     }
 
     pub(super) fn pending(&self) -> bool {
@@ -31,28 +55,19 @@ impl VoucherDelivery {
     }
 }
 
-// Only delivery owns the lease file until the final response or retry exhaustion.
-// A process that dies mid-delivery leaves the lease for the normal startup recovery.
-pub(super) fn submit(agent: &ureq::Agent, base: &str, body: &serde_json::Value, file: &str) {
-    let url = format!("{base}/prover/pool/submit");
-    for attempt in 1..=6 {
-        let delay = match agent.post(&url).send_json(body) {
-            Ok(_) => break,
-            Err(ureq::Error::Status(503, _)) | Err(ureq::Error::Transport(_)) => 20,
-            Err(ureq::Error::Status(429, response)) => response.header("Retry-After")
-                .and_then(|s| s.trim().parse::<u64>().ok()).unwrap_or(20).clamp(1, 120),
-            Err(ureq::Error::Status(code, response)) => {
-                println!("pool job {}: not taken ({code}): {}", body["id"], response.into_string().unwrap_or_default().chars().take(200).collect::<String>());
-                break;
-            }
-        };
-        if attempt < 6 {
-            thread::sleep(Duration::from_secs(delay));
-        } else {
-            println!("pool job {}: submission retries exhausted", body["id"]);
+// A terminal response finishes delivery. A transient failure supplies the wait before another attempt.
+fn submit_once(agent: &ureq::Agent, url: &str, body: &serde_json::Value) -> Option<Duration> {
+    let seconds = match agent.post(url).send_json(body) {
+        Ok(_) => return None,
+        Err(ureq::Error::Status(503, _)) | Err(ureq::Error::Transport(_)) => 20,
+        Err(ureq::Error::Status(429, response)) => response.header("Retry-After")
+            .and_then(|s| s.trim().parse::<u64>().ok()).unwrap_or(20).clamp(1, 120),
+        Err(ureq::Error::Status(code, response)) => {
+            println!("pool job {}: not taken ({code}): {}", body["id"], response.into_string().unwrap_or_default().chars().take(200).collect::<String>());
+            return None;
         }
-    }
-    let _ = std::fs::remove_file(file);
+    };
+    Some(Duration::from_secs(seconds))
 }
 
 #[cfg(test)]
