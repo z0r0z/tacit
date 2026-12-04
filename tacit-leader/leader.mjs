@@ -2,6 +2,8 @@
 // step with it, and when it is this leader's turn builds a block from what is waiting and the forced queue, proves it, and lands it.
 //
 //   RPC_URL         an Ethereum JSON-RPC endpoint
+//   TRACE_URL       endpoints that serve debug_traceTransaction (comma apart), for a block landed through another contract
+//                   (default: RPC_URL's, then two public ones)
 //   BLOCKS          the TacitBlocks contract
 //   FROM_BLOCK      the block it was deployed in (where history is read from)
 //   LEADER_KEY      the key that lands blocks (a seat holder's, or any key once the window has passed); needs a little ETH
@@ -35,7 +37,7 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync, renameSync } from '
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { keccak_256 } from '../dapp/vendor/tacit-deps.min.js';
-import { decode, decodeLand, landInputFromTrace, landCalldata, selector, encode, hexOf, bytesOf } from './abi.mjs';
+import { decode, readLand, landCalldata, selector, encode, hexOf, bytesOf } from './abi.mjs';
 import { makeRpc, send as sendTx, addressOf, num, suggestedTip } from './rpc.mjs';
 import { feeTerms, readPrice, makeFeeDesk, admitPaying, blockReady, landCover } from './fees.mjs';
 import { archiveEntry, loadArchive } from './archive.mjs';
@@ -117,6 +119,8 @@ const blobReader = makeBlobReader({
 const blobRetry = makeRetries({ firstMs: Number(env.BLOB_RETRY_SECS || 15) * 1000 });
 
 const rpc = makeRpc(RPC_URL);
+// Traces have their own client, so a node that traces does not become the one every other call goes to.
+const tracer = makeRpc(env.TRACE_URL || [...rpc.urls, 'https://eth.drpc.org', 'https://eth-mainnet.nodereal.io/v1/1659dfb40aa24bbb8153a677b98064d7']);
 const me = addressOf(KEY);
 const log = (o) => console.log(JSON.stringify({ t: new Date().toISOString(), ...o }));
 const topic = (sig) => hexOf(keccak_256(new TextEncoder().encode(sig)));
@@ -298,15 +302,8 @@ async function sync() {
     // the call that landed is the one the contract's own Landed event describes (state, then note root)
     const data = String(lg.data || '');
     const expect = data.length >= 130 ? { state: '0x' + data.slice(2, 66), noteRoot: '0x' + data.slice(66, 130) } : null;
-    let call = decodeLand(tx.input, expect);
-    // landed from a contract whose calldata does not carry the land call as it is: the call itself, from a trace of the transaction (a node
-    // that serves debug_traceTransaction is needed for these)
-    if (!call && expect) {
-      try {
-        const trace = await rpc.call('debug_traceTransaction', [lg.transactionHash, { tracer: 'callTracer' }]);
-        for (const input of landInputFromTrace(trace, BLOCKS)) { call = decodeLand(input, expect); if (call) break; }
-      } catch (e) { log({ landTraceUnread: lg.transactionHash, error: String(e?.message || e).slice(0, 160) }); }
-    }
+    // (a landing made through another contract is read from its trace)
+    const call = await readLand(tx, expect, { blocks: BLOCKS, traceOf: () => tracer.call('debug_traceTransaction', [lg.transactionHash, { tracer: 'callTracer' }]) });
     if (!call) throw new Error(`block ${height} was landed by a call this leader cannot read (${lg.transactionHash})`);
     let lists = call.lists;
     if (lists.blobs.length) {

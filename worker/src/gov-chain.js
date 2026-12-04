@@ -22,9 +22,9 @@
 // or were unspent. All of those are checked here, from Ethereum, not from the leader:
 //
 //   • the snapshot (root, leaf count, nullifier set, pool, shares at an Ethereum block B) is derived from the
-//     contract's own `Landed` logs and the `land` calldata, each block's lists checked against the proof-committed
-//     public values by the leader's decoder (abi.mjs decodeLand), then cross-checked with archive reads of
-//     noteRoot(), height(), pool() and shares() at B;
+//     contract's own `Landed` logs and the `land` calls (abi.mjs readLand), each block's lists checked against
+//     the proof-committed public values, then cross-checked with archive reads of noteRoot(), height(), pool()
+//     and shares() at B;
 //   • a nullifier counts as spent at the snapshot when the index has it at a height at or below the snapshot's.
 //
 // A block that landed in blob mode (its lists are not in calldata) cannot be indexed: a snapshot at or after one
@@ -82,7 +82,8 @@ const fail = (status, reason, extra = {}) => ({ ok: false, status, reason, ...ex
 // deps: { tiers, blocks (TacitBlocks address), from (its first Ethereum block), landedTopic, keccak256,
 //         rpc(env, method, params) → result (throws when no node answers), ethCallAt(env, network, to, data, tag),
 //         ethCall(network, to, data), verify(env, { proof: Uint8Array, publics: string[12] }) → true | false | null (null: no verifier here),
-//         decodeLand(input, expect) → { publicValues, lists } | null  (default: the leader's abi.mjs) }
+//         trace(env, txHash) → its callTracer trace (throws when no node answers),
+//         decodeLand(input, expect) → { publicValues, lists } | null  (a test's stand-in; default: abi.mjs readLand) }
 export function buildGovChain(deps) {
   const { tiers, blocks, from, landedTopic, keccak256, rpc, ethCallAt, ethCall, verify } = deps;
   const nowS = deps.now || (() => Math.floor(Date.now() / 1000));
@@ -93,10 +94,14 @@ export function buildGovChain(deps) {
   const csKey = (net, b) => `gov:cs:${net}:${b}`;
   const ccKey = (net) => `gov:cc:${net}`;
   let decodeP = null;
-  const decode = async (input, expect) => {
-    if (deps.decodeLand) return deps.decodeLand(input, expect);
+  const decode = async (env, tx, hash, expect) => {
+    if (deps.decodeLand) return deps.decodeLand(tx.input, expect);
     decodeP ||= import('../../tacit-leader/abi.mjs');
-    return (await decodeP).decodeLand(input, expect);
+    const traceOf = async () => {
+      if (!deps.trace) throw new Error('no node to trace with');
+      return deps.trace(env, hash);
+    };
+    return (await decodeP).readLand(tx, expect, { blocks, traceOf });
   };
   const enabled = (env, network) => network === 'mainnet' && !!blocks && typeof verify === 'function' && (deps.verifyReady ? deps.verifyReady(env) : true);
 
@@ -151,13 +156,18 @@ export function buildGovChain(deps) {
             const expectH = ix.last ? ix.last.h + 1 : 1;
             if (l.h !== expectH) { ix.stop = { h: l.h, eb: l.eb, why: `block ${l.h} follows ${expectH - 1}` }; dirty = true; broke = true; break; }
             if (l.data.length < 128) { ix.stop = { h: l.h, eb: l.eb, why: 'a Landed log without its words' }; dirty = true; broke = true; break; }
-            const call = await decode(tx.input, { state: '0x' + l.data.slice(0, 64), noteRoot: '0x' + l.data.slice(64, 128) });
+            const call = await decode(env, tx, l.tx, { state: '0x' + l.data.slice(0, 64), noteRoot: '0x' + l.data.slice(64, 128) });
             if (!call) { ix.stop = { h: l.h, eb: l.eb, why: 'its land call could not be read from the transaction' }; dirty = true; broke = true; break; }
             const pv = call.publicValues;
             if (ix.last && word(pv, 0) !== ix.last.state) { ix.stop = { h: l.h, eb: l.eb, why: 'it does not start from the state the block before it ended in' }; dirty = true; broke = true; break; }
             if (BigInt(word(pv, 15)) !== 0n) { ix.stop = { h: l.h, eb: l.eb, why: 'it landed in blob mode, its lists are not in calldata' }; dirty = true; broke = true; break; }
             const nfs = call.lists.nullifiers.map((x) => String(x).toLowerCase());
-            for (let k = 0; k < nfs.length; k += 16) await Promise.all(nfs.slice(k, k + 16).map((nf) => env.REGISTRY_KV.put(nfKey(net, nf), String(l.h))));
+            // keeps the earliest height
+            const spentAt = async (nf) => {
+              const had = await env.REGISTRY_KV.get(nfKey(net, nf));
+              if (had === null || had === undefined || Number(had) > l.h) await env.REGISTRY_KV.put(nfKey(net, nf), String(l.h));
+            };
+            for (let k = 0; k < nfs.length; k += 16) await Promise.all(nfs.slice(k, k + 16).map(spentAt));
             const prev = ix.rows.length ? ix.rows[ix.rows.length - 1] : null;
             const w18 = BigInt(word(pv, 18)), m = U64 - 1n;
             ix.rows.push([l.h, l.eb, word(pv, 3), (prev ? prev[3] : 0) + call.lists.leaves.length / 32, (prev ? prev[4] : 0) + nfs.length, String((w18 >> 64n) & m), String(w18 & m)]);
