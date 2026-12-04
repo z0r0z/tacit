@@ -62,7 +62,7 @@ await t('ERC-6538 lookup: registered, not registered, a meta-address as given', 
   const who = '0x' + '42'.repeat(20);
   const ret = '0x' + word(32) + word(66) + META.slice(2) + '0'.repeat(60);
   const rpc = async (m, [tx]) => { assert.equal(m, 'eth_call'); assert.equal(tx.to, SW.REGISTRY); return tx.data.includes('42'.repeat(20)) ? ret : '0x' + word(32) + word(0); };
-  assert.deepEqual(await SW.resolveTarget(who, rpc), { meta: META, from: 'registry', address: SW.checksum(who) });
+  assert.deepEqual(await SW.resolveTarget(who, rpc), { meta: META, from: 'registry', address: SW.checksum(who), scheme: 1 });
   assert.equal((await SW.resolveTarget('0x' + '43'.repeat(20), rpc)).meta, null);
   assert.equal((await SW.resolveTarget('st:eth:' + META, rpc)).meta, META);
   await assert.rejects(() => SW.resolveTarget('tacit1xyz', rpc));

@@ -80,6 +80,7 @@ const MAX_FEE_QUOTE: usize = 8 << 10;
 /// An ERC-5564 announcement a spend may carry for its exit (optional): the one-time address is the exit's own address, so all that rides
 /// along is the sender's ephemeral public key (33 bytes, compressed secp256k1) and the view tag (1 byte). The leader emits
 /// `Announcer.announce(1, exitTo, ephemeralPublicKey, metadata)` when it pays the exit out. One that does not read is refused here.
+/// With `scheme: 3` (ERC-8441, post-quantum, only when TACIT_PQ_EXITS=1) the key is epk (33) || ML-KEM-768 ciphertext (1088).
 fn clean_announce(p: &Value) -> Result<Value, String> {
     let bad = || "the announcement does not read".to_string();
     let o = p.as_object().ok_or_else(bad)?;
@@ -87,15 +88,38 @@ fn clean_announce(p: &Value) -> Result<Value, String> {
         let s = o.get(k).and_then(|v| v.as_str()).ok_or_else(bad)?;
         hex::decode(s.trim_start_matches("0x")).map_err(|_| bad())
     };
+    let scheme = match o.get("scheme") {
+        None => 1,
+        Some(v) => v.as_u64().ok_or_else(bad)?,
+    };
     let eph = bytes("ephemeralPublicKey")?;
-    if eph.len() != 33 || !(eph[0] == 2 || eph[0] == 3) {
-        return Err(bad());
-    }
     let tag = bytes("viewTag")?;
     if tag.len() != 1 {
         return Err(bad());
     }
-    Ok(json!({ "ephemeralPublicKey": hx(&eph), "viewTag": hx(&tag) }))
+    match scheme {
+        1 => {
+            if eph.len() != 33 || !(eph[0] == 2 || eph[0] == 3) {
+                return Err(bad());
+            }
+            Ok(json!({ "ephemeralPublicKey": hx(&eph), "viewTag": hx(&tag) }))
+        }
+        // ERC-8441 scheme 3 (hybrid ML-KEM-768 + secp256k1): epk (33) || ct (1088). Off unless the node runs with TACIT_PQ_EXITS=1.
+        3 => {
+            if !pq_exits() {
+                return Err("post-quantum exits are off on this node".into());
+            }
+            if eph.len() != 1121 || !(eph[0] == 2 || eph[0] == 3) {
+                return Err(bad());
+            }
+            Ok(json!({ "scheme": 3, "ephemeralPublicKey": hx(&eph), "viewTag": hx(&tag) }))
+        }
+        _ => Err(bad()),
+    }
+}
+
+fn pq_exits() -> bool {
+    std::env::var("TACIT_PQ_EXITS").map(|v| v == "1").unwrap_or(false)
 }
 
 /// A holder's permit as a spend carries it, read and written out in one form: the leader hands each field to the chain's ABI as it is, so

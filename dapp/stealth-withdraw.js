@@ -60,11 +60,17 @@ export function erc20Metadata(viewTag, token, amount) {
   return '0x' + hex(t) + ERC20_TRANSFER + checksum(token).slice(2).toLowerCase() + word(amount);
 }
 
-/// Announcer.announce(1, stealth, ephemeralPublicKey, metadata) calldata: anyone may send it, with no value.
-export function announceCalldata(stealthAddress, ephemeralPublicKey, metadata) {
+/// ERC-5564 metadata for ETH: view tag ‖ 0xeeeeeeee ‖ 0xeeee…ee (20 bytes) ‖ amount (wei), 57 bytes.
+export function ethMetadata(viewTag, amount) {
+  const t = unhex(viewTag); if (t.length !== 1) throw new Error('stealth: a view tag is one byte');
+  return '0x' + hex(t) + 'eeeeeeee' + 'ee'.repeat(20) + word(amount);
+}
+
+/// Announcer.announce(scheme, stealth, ephemeralPublicKey, metadata) calldata: anyone may send it, with no value. Scheme 1 here, 3 for ERC-8441.
+export function announceCalldata(stealthAddress, ephemeralPublicKey, metadata, scheme = SCHEME_ID) {
   const tail = (h) => { const b = String(h).replace(/^0x/, ''); return word(b.length / 2) + b.padEnd(Math.ceil(b.length / 64) * 64, '0'); };
   const a = tail(ephemeralPublicKey);
-  return '0x' + sel('announce(uint256,address,bytes,bytes)') + word(SCHEME_ID) + word(BigInt(checksum(stealthAddress))) + word(128) + word(128 + a.length / 2) + a + tail(metadata);
+  return '0x' + sel('announce(uint256,address,bytes,bytes)') + word(scheme) + word(BigInt(checksum(stealthAddress))) + word(128) + word(128 + a.length / 2) + a + tail(metadata);
 }
 
 /// ERC-6538: what an address registered under scheme 1, or null. `rpcCall(method, params)` is any JSON-RPC call (the client's own).
@@ -79,11 +85,28 @@ export async function metaOf(address, rpcCall) {
 
 /// What the withdraw form was given → { meta } to pay by stealth, or { meta: null } when an address has registered none. Never falls back silently:
 /// the caller says so and asks before an ordinary withdrawal.
-export async function resolveTarget(input, rpcCall) {
+/// With `pq` (ERC-8441 scheme 3, stealth-pq.js, loaded only then) a 1,250-byte meta-address is taken too, and an address's scheme 3 registration
+/// is preferred to its scheme 1. Without it a scheme 3 meta-address is refused rather than read as something else.
+export async function resolveTarget(input, rpcCall, { pq = false } = {}) {
   const v = String(input || '').trim();
-  if (isMeta(v)) return { meta: parseMeta(v).meta, from: 'meta' };
+  if (isMeta(v)) return { meta: parseMeta(v).meta, from: 'meta', scheme: 1 };
+  if (isPqMeta(v)) {
+    if (!pq) throw new Error('stealth: that is a post-quantum (ERC-8441) meta-address, and post-quantum exits are off');
+    return { meta: (await import('./stealth-pq.js')).parsePqMeta(v).meta, from: 'meta', scheme: 3 };
+  }
   if (!/^0x[0-9a-fA-F]{40}$/.test(v)) throw new Error('stealth: an 0x address or a meta-address (st:eth:0x…)');
-  return { meta: await metaOf(v, rpcCall), from: 'registry', address: checksum(v) };
+  if (pq) {
+    const m3 = await (await import('./stealth-pq.js')).pqMetaOf(v, rpcCall);
+    if (m3) return { meta: m3, from: 'registry', address: checksum(v), scheme: 3 };
+  }
+  return { meta: await metaOf(v, rpcCall), from: 'registry', address: checksum(v), scheme: 1 };
+}
+export const isPqMeta = (s) => /^(st:eth:)?(0x)?[0-9a-fA-F]{2500}$/i.test(String(s || '').trim());
+
+/// stealthExit for either scheme: a scheme 3 meta-address goes through stealth-pq.js (loaded only then).
+export async function stealthExitFor(meta, test = null) {
+  if (isPqMeta(meta)) return (await import('./stealth-pq.js')).stealthExitPq(meta, test || {});
+  return stealthExit(meta, test);
 }
 
 /// The fields a spend carries to its leader (POST /spend `announce`), and what the wallet keeps to send the announcement again itself.

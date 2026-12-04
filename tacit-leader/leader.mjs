@@ -167,8 +167,9 @@ const PAY_OUT = env.PAY_OUT_EXITS !== '0';
 const EXIT_RECENT = Number(env.EXIT_ARCHIVE_BLOCKS || 1000);
 const exitLedger = makeExitLedger({ rest: Number(env.EXIT_REST_SECS || 300) * 1000 });
 // Stealth exits (announce.mjs): a spend that carried an ERC-5564 announcement has it sent before its payout. ANNOUNCE_EXITS=0 leaves them out.
+// ANNOUNCE_PQ=1 also sends ERC-8441 scheme 3 (post-quantum) ones, which the node takes only with TACIT_PQ_EXITS=1.
 const ANNOUNCE = env.ANNOUNCE_EXITS !== '0';
-const announceBook = makeAnnounceBook();
+const announceBook = makeAnnounceBook({ pq: env.ANNOUNCE_PQ === '1' });
 const owedOf = async (to) => (await view('owed(address)', ['uint256'], [to]))[0];
 const payOut = async (to) => {
   const chainId = num(await rpc.call('eth_chainId'));

@@ -20,6 +20,7 @@ import { poolAsset, extDataHash } from './evm-pool-zk.js';
 import { L_BJJ } from './btc-pool-zk.js';
 import { sharedSecrets } from './evm-pool-scan.js';
 import { relaysOf, orderQuotes, QUOTE_MS } from './evm-pool-relays.js';
+import { resolveTarget, stealthExitFor, ethMetadata, announceCalldata, ANNOUNCER as STEALTH_ANNOUNCER } from './stealth-withdraw.js';
 import { collectQuotes } from './evm-pool-open-relays.js';
 export { jsonRpc } from './json-rpc.js';
 import { depositIntent, receiveKeys, receivedNote, receiveBoxAddress, sweepWitness, callIntent, callEscrowAddress, callIntentJson, callIntentAbi, CALL_INTENT_SIG, calldata, selector, abiEncode, bridgeEthCall, L2_BRIDGES, RECEIVE_FEE_BPS, RECEIVE_INDEX } from './evm-pool-gateway.js';
@@ -390,6 +391,13 @@ function routerBoxAt(router, salt) {
 export const wrapBoxAddress = (intent, router) => routerBoxAt(router, keccak_256(abiEncode(['bytes32', { tuple: WRAP_TYPES }], [WRAP_TAG, wrapValues(intent)])));
 export const depositBoxAddress = (intent, router) => routerBoxAt(router, keccak_256(abiEncode(['bytes32', { tuple: DEPOSIT_TYPES }], [DEPOSIT_TAG, depositValues(intent)])));
 // V1's tETH (native ETH) asset id and its unit: a wrap amount is a whole number of 1e10 wei.
+// The call intent of a stealth withdrawal from an ETH pool (api.withdrawStealth): pay `amount` wei to the one-time address, then announce it
+// (ERC-5564, scheme 1 or ERC-8441 scheme 3, ETH metadata) from the escrow. `ex` is stealthExitFor's answer.
+export function stealthCallIntent(ex, amount, { refund, deadline, nonce }) {
+  const a = BigInt(amount), scheme = ex.announce.scheme ?? 1;
+  const data = announceCalldata(ex.to, ex.announce.ephemeralPublicKey, ethMetadata(ex.announce.viewTag, a), scheme);
+  return callIntent({ calls: [{ target: ex.to, value: a }, { target: STEALTH_ANNOUNCER, data }], refund, deadline, nonce });
+}
 export const V1_TETH_ASSET_ID = '0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
 const V1_UNIT = 10n ** 10n;
 const sweepData = (npk, feeBps, t) => calldata(`sweepReceive(uint256,uint16,${TX_SIG})`, ['uint256', 'uint16', { tuple: TX_TYPES }], [npk, feeBps, txValues(t)]);
@@ -1544,6 +1552,25 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
         const change = ins.reduce((s, n) => s + BigInt(n.v), 0n) - a - fee;
         return transact({ ins, outs: [change > 0n ? { to: self, value: change } : null, null], extAmount: -a, recipient: to, q, onStep, onSend, onSent });
       }, onStep);
+    },
+
+    // A stealth withdrawal (stealth-withdraw.js): `to` is a meta-address (st:eth:0x…, scheme 1; with `pq` also an ERC-8441 scheme 3 one, stealth-pq.js)
+    // or an 0x address that registered one (ERC-6538). One withdraw-and-call: the escrow pays `amount` wei to a fresh one-time address and announces it
+    // on the ERC-5564 Announcer in the same transaction, so the announcement's caller is the escrow, never a wallet of the sender's, and the ETH never
+    // sits at the one-time address unannounced. With no meta-address registered it throws with `noMeta` set and nothing is sent. `now` as for
+    // bridgeOut. → { hash, to, announce, kept }: `kept` is what announces it again, should that ever be needed.
+    async withdrawStealth({ to, amount, pq = false, via = 'relay', maxFee = null, now = null, test = null, onStep = () => {} }) {
+      ethOnly('A stealth withdrawal');
+      const a = BigInt(amount);
+      if (a <= 0n) throw new Error('enter an amount');
+      const t = await resolveTarget(to, (m, p) => chain.rpc(m, p), { pq });
+      if (!t.meta) throw Object.assign(new Error('That address has no stealth meta-address registered (ERC-6538). Withdraw to it as usual, or ask for their st:eth: address.'), { noMeta: true });
+      const ex = await stealthExitFor(t.meta, test);
+      const refund = await api.refundBox();
+      const nonce = BigInt(hex(globalThis.crypto.getRandomValues(new Uint8Array(16))));
+      const intent = stealthCallIntent(ex, a, { refund, deadline: BigInt((now ?? (await chainNow())) + 3600), nonce });
+      const hash = await api.withdrawAndCall({ intent, amount: a, via, maxFee, onStep });
+      return { hash, to: ex.to, announce: ex.announce, kept: ex.kept };
     },
 
     // Watches receive boxes through `index`, e.g. a payment-request box a payment reached on another chain, so a payment

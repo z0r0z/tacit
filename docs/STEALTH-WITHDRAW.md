@@ -16,6 +16,18 @@ A Tacit chain exit can go to a one-time address, so the wallet that receives it 
 
 **Receiver.** `scanStealth(logs, { pView, pSpend }, { token: TAC })` over the announcer's scheme 1 logs finds the payment and its one-time key. There is no ETH at that address, so the key signs an ERC-2612 permit (`signPermit`) and the TAC moves on with `sweepWithPermit` (re-shield into the Tacit chain) or TacitGasRelay. Any ERC-5564 wallet or `@ephmoney/stealth-receive` finds it too.
 
-**What it hides and what it does not.** It hides who receives. The amount and time of the exit stay public, so use round amounts and let time pass. The announcement is not bound to the block body: a leader that skips it costs the recipient finding the payment, never the TAC. Scheme 1 is not post-quantum: a future quantum computer could link announcements to a meta-address. ERC-8441 scheme 3 (hybrid ML-KEM-768 + secp256k1, the primitive Tacit already uses for memos) is the planned next step.
+**What it hides and what it does not.** It hides who receives. The amount and time of the exit stay public, so use round amounts and let time pass. The announcement is not bound to the block body: a leader that skips it costs the recipient finding the payment, never the TAC. Scheme 1 is not post-quantum: a future quantum computer could link announcements to a meta-address. ERC-8441 scheme 3 (below) is the post-quantum option.
 
-**Tests.** `node tests/tacit-stealth-withdraw.test.mjs` (offline; vectors cross-checked with `@ephmoney/stealth-receive` 0.2.0, an independent implementation).
+**ETH pools.** `api.withdrawStealth({ to, amount, pq? })` in `dapp/evm-pool-wallet.js` is one withdraw-and-call (router section 7). The call intent (`stealthCallIntent`) pays `amount` wei to the one-time address, then calls `Announcer.announce` with ETH metadata (view tag, `0xeeeeeeee`, `0xee` x 20, amount). Both run from the escrow box in the same transaction, so the announcement's caller is the escrow, not a wallet of the sender's, and the ETH is never at the one-time address unannounced. Relayed by default, or `via: 'self'`. ETH pools only; a token pool refuses it.
+
+**Post-quantum exits (ERC-8441 scheme 3), behind flags.** `dapp/stealth-pq.js`: hybrid ML-KEM-768 + secp256k1, the same ML-KEM-768 the pools' post-quantum memos use (`vendor/tacit-pq.min.js`). Meta-address 1,250 bytes (spending key, viewing key, ML-KEM key), announcement key 1,121 bytes (ephemeral key, ML-KEM ciphertext), shared secret `SHA3-256("pq-stealth/hybrid-payment/v1" || ss_ec || ss_pq || epk || ct || viewing_pk_ec || ek)` (`dapp/sha3.js`, since the bundle has only Keccak). A recorder who later breaks secp256k1 still cannot link the announcement to the meta-address without breaking ML-KEM-768 as well.
+- Wallet: `withdrawStealth(input, amount, { pq: true })` on the chain client, or `api.withdrawStealth({ ..., pq: true })` on a pool. With `pq` an address's ERC-6538 scheme 3 entry is preferred to its scheme 1 entry; without it a scheme 3 meta-address is refused rather than read as something else.
+- Node: takes `announce: { scheme: 3, ephemeralPublicKey, viewTag }` only when run with `TACIT_PQ_EXITS=1`; otherwise "post-quantum exits are off on this node".
+- Leader: `ANNOUNCE_PQ=1` sends them as `announce(3, ...)`; without it they are left alone.
+- Receiver: `pqScanner(trackingKey, spendingPk)` and `scanStealthPq(logs, scanner, spendingSk)`.
+- Vectors: `tests/vectors/erc8441-scheme3-exit.json`, made with the erc8441-ts reference.
+
+**Tests.**
+- `node tests/tacit-stealth-withdraw.test.mjs` (offline; vectors cross-checked with `@ephmoney/stealth-receive` 0.2.0, an independent implementation).
+- `node tests/stealth-pq.test.mjs` (offline: SHA3-256, the ERC-8441 reference vector, skips, leader gating, the ETH pool call intent).
+- `node tests/tacit-stealth-withdraw-node.test.mjs` and `node tests/tacit-stealth-withdraw-pq-node.test.mjs` (the real node with Halo2 proofs; `cargo build --release` first).
