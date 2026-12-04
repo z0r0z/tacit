@@ -629,7 +629,12 @@ impl Leader {
         };
         let keys: Vec<[u8; 32]> = blk::Spend::from_publics(&tacit_block_agg_publics(&publics)?).spent_keys().iter().map(blk::fr_be).collect();
         // what is kept to admit it again is the submission's own fields and no more (a body can carry up to MAX_BODY of anything else)
-        let raw = json!({ "publics": b["publics"], "proof": b["proof"], "data": b["data"], "memos": b["memos"], "opMemos": b["opMemos"], "back": b["back"], "permit": permit, "announce": announce });
+        let raw = json!({ "publics": b["publics"], "proof": b["proof"], "data": b["data"], "memos": b["memos"], "opMemos": b["opMemos"], "back": b["back"], "permit": permit });
+        // an announcement is written down only when the spend carries one, so a spend without it is kept exactly as before
+        let mut raw = raw;
+        if let Some(a) = &announce {
+            raw["announce"] = a.clone();
+        }
         let entry = Entry { id: id.clone(), spend: SpendIn { publics, proof, hints, data }, memos, op_memos, keys, back: backs, permit, announce, raw, from };
         if entry.shield() && self.pending.iter().filter(|e| e.shield()).count() >= MAX_SHIELDS {
             return Err("too many shields wait on their deposits".into());
