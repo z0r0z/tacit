@@ -36,7 +36,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=a699b9cb">
+<link rel="modulepreload" href="/front/main.js?cb=2b4c3dcd">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -94,7 +94,7 @@
 <link rel="modulepreload" href="/wallet-avatar.js?cb=434041ab">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
 <link rel="modulepreload" href="/sheet.js?cb=243e0ad1">
-<link rel="modulepreload" href="/swap/card.js?cb=c4e9d81b">
+<link rel="modulepreload" href="/swap/card.js?cb=649f2d89">
 <link rel="modulepreload" href="/trade/wallet.js?cb=497e124b">
 <link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
 <link rel="modulepreload" href="/trade/fmt.js?cb=172824e5">
@@ -456,8 +456,6 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 .hero-t > .sub { font: 400 clamp(19px, 2.4vw, 22px)/1.3 var(--serif); letter-spacing: -.005em; max-width: 34em; margin: 0 auto; color: color-mix(in srgb, var(--ink) 72%, var(--mute)); text-wrap: balance; }
 .hero-t > .sub b { font: 400 .72em var(--mono); letter-spacing: -.03em; color: var(--ink); }
 /* wide screens: the card's button should come up the page, not sit under the fold of a laptop */
-/* from 513px the card stops filling the width, so the hero centres over it */
-@media (min-width: 513px) { .hero-t { margin-inline: auto; text-align: center; } }
 @media (min-width: 641px) { .hero { padding-top: 20px; } .hero-t { margin: 0 auto 18px; text-align: center; } .hero h1 { font-size: clamp(54px, 6.2vw, 76px); margin-bottom: 12px; } }
 /* A plain text link, as the quiet kind of call to action. */
 .tl { font-weight: 500; text-decoration: underline; text-underline-offset: 4px; }
@@ -3488,6 +3486,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=a699b9cb"></script>
+<script type="module" src="/front/main.js?cb=2b4c3dcd"></script>
 </body>
 </html>
