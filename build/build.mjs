@@ -195,8 +195,12 @@ const DISCORD_CB_FILES = ['discord/message.js', 'discord/holdings.js', 'discord/
 const RECOVER_CB_FILES = ['recover/core.js', 'recover/ui.js', 'recover/app.js', 'recover/index.html'];
 // dapp/praxis/ is the Tacit Praxis ceremony's page: the receipts' check and share link, then app.js, then the page.
 const PRAXIS_CB_FILES = ['pfp.js', 'praxis/browser/core.js', 'praxis/browser/pool.js', 'praxis/browser/flow.js', 'praxis/browser/worker.js', 'praxis/browser/beat.js', 'praxis/receipt.js', 'praxis/web.js', 'praxis/app.js', 'praxis/index.html'];
-// dapp/praxis/signet/ is the record of Praxis locks on signet: the claim calls, then app.js, then the page.
-const PRAXIS_SIGNET_CB_FILES = ['praxis/signet/gate.js', 'praxis/signet/app.js', 'praxis/signet/index.html'];
+// dapp/praxis/signet/ is the record of Praxis locks on signet and the mint over them: the claim calls, the mint's
+// own reads and its wallet, then the panel, then app.js, then the page.
+const PRAXIS_SIGNET_CB_FILES = [
+  'praxis/signet/gate.js', 'praxis/signet/mint.js', 'praxis/signet/wallet.js', 'praxis/signet/mint-ui.js',
+  'praxis/signet/app.js', 'praxis/signet/index.html',
+];
 // dapp/face/ is the FACE RACE sale page: its config and drawing helpers, the catch-up recorder, then app.js, then the page.
 // dapp/shop/ is where a buyer takes an address from the shop: the shelf (its events and calls), then app.js, then the page.
 const SHOP_CB_FILES = ['pfp.js', 'shop/shelf.js', 'shop/cards.js', 'shop/cards-private.js', 'shop/offers.js', 'shop/market-core.js', 'shop/market.js', 'shop/cards-app.js', 'shop/app.js', 'shop/index.html'];

@@ -1,4 +1,10 @@
 {
+  "mint": {
+    "size": 10000,
+    "keys": [
+      "08c337dabb1a2411cb50d54b03dd594f2f10963dbcc636c81fb6a4f72ef2339c"
+    ]
+  },
   "contracts": { "relay": "0xa6A1072527111133d3653CbA4738f66B6fC17dAE", "locks": "0x000000000005fb0093b26898f37B09CB97F17Ab1", "pool": "0xcdcc309831cEFBF3C0Cb91D18012f35432d503F2", "token": "0x595A87F1d67B0399DC5e11d8E1e6F16E53a620dB" },
   "status": [
     {"label": "Done", "state": "done-step", "title": "A full-size lock", "text": "Paid on signet, claimed on Sepolia, opened with the ceremony's sample proof and spent."},

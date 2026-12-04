@@ -29,7 +29,7 @@ import { secp, sha256, keccak_256, hmac, bytesToHex, hexToBytes, concatBytes } f
 import { makeEvmTx } from '../dapp/evm-tx.js';
 import {
   SELECTOR, encodeCall, reverseHex, reserveData, burnData, advanceData, publishData, claimData, claimPlan, parseLock, esplora,
-  sharedHeight, headerBatches, depositData, listData, bookData, redeemData,
+  sharedHeight, headerBatches, depositData, listData, bookData, redeemData, relayView as relayViewOf,
 } from '../dapp/praxis/signet/gate.js';
 import { taprootAddress } from './praxis-signet.mjs';
 
@@ -101,10 +101,7 @@ async function send(label, to, data) {
 }
 
 const relayOf = async (gate) => '0x' + (await call(gate, '0x' + SELECTOR.relay)).slice(-40);
-const relayView = (relay) => ({
-  tipHeight: async () => Number(BigInt(await call(relay, '0x' + SELECTOR.tipHeight))),
-  knows: async (hash) => BigInt(await call(relay, encodeCall(SELECTOR.blockHeight, [['bytes32', hash]]))) !== 0n,
-});
+const relayView = (relay) => relayViewOf(call, relay);
 
 const CREATEX = '0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed';
 const codeAt = (address) => rpc('eth_getCode', [address, 'latest']);
