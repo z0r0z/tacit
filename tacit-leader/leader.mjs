@@ -48,7 +48,7 @@ import { nodeEnv } from './node-env.mjs';
 import { makeBoardProver } from '../worker-relay/src/lib/board-prover.js';
 import { blobLists, makeBlobReader, makeRetries, MAINNET_GENESIS } from './blobs.mjs';
 import { queueTake, backlogged } from './queue.mjs';
-import { makeSeedKeeper, sendTurnCall } from './seed.mjs';
+import { makeSeedKeeper, sendTurnCall, readyTurnCall } from './seed.mjs';
 
 // one transaction at a time from the leader's key, so the seed's, a sweep's, a landing's and the hops' never take the same nonce
 let txLock = Promise.resolve();
@@ -427,6 +427,11 @@ const seedKeeper = makeSeedKeeper({
   sendTurn: async () => {
     seedChain ??= num(await seedRpc.call('eth_chainId'));
     return sendTurnCall(seedRpc, KEY, await seedTurns(), { chainId: seedChain });
+  },
+  // the same call, read for while the epoch ends, so it goes out on the epoch's first block with no read first
+  readyTurn: async () => {
+    seedChain ??= num(await seedRpc.call('eth_chainId'));
+    return readyTurnCall(seedRpc, KEY, await seedTurns(), { chainId: seedChain });
   },
   log,
 });

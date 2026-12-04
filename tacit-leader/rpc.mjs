@@ -87,11 +87,12 @@ export async function suggestedTip(rpc) {
 /// Signs and sends a call to `to` with `data` from `priv`, waits for its receipt: → the receipt. Its gas limit is the node's estimate times
 /// `gasPad`, or `gas` as given: for a call whose cost at the block it is estimated on is not its cost at the block it is mined in.
 /// `everywhere`: the transaction goes to every endpoint at once, not to the first that answers (a call that must be mined within a few blocks).
-export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = null, wait = true, gas = null, everywhere = false } = {}) {
+/// `nonce` and `baseFee`, when given, were read beforehand (seed.mjs readyTurnCall): the call is then signed and sent with no read first.
+export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = null, wait = true, gas = null, everywhere = false, nonce: atNonce = null, baseFee = null } = {}) {
   const from = addressOf(priv);
   const [nonce, block, est, suggested] = await Promise.all([
-    rpc.call('eth_getTransactionCount', [from, 'pending']),
-    rpc.call('eth_getBlockByNumber', ['latest', false]),
+    atNonce ?? rpc.call('eth_getTransactionCount', [from, 'pending']),
+    baseFee != null ? { baseFeePerGas: baseFee } : rpc.call('eth_getBlockByNumber', ['latest', false]),
     gas == null ? rpc.call('eth_estimateGas', [{ from, to, data: hexOf(data) }]) : null,
     tip == null ? suggestedTip(rpc) : null,
   ]);
