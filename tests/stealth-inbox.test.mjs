@@ -23,6 +23,8 @@ const LOGS = [
   logOf(tacPay.to, tacPay.announce, SW.erc20Metadata(tacPay.announce.viewTag, SW.TAC_TOKEN, 40n * E18), 120, '0x' + 'a1'.repeat(32)),
   logOf(ethPay.to, ethPay.announce, SW.ethMetadata(ethPay.announce.viewTag, E18 / 100n), 150, '0x' + 'a2'.repeat(32)),
   logOf(noise.to, noise.announce, SW.erc20Metadata(noise.announce.viewTag, SW.TAC_TOKEN, 9n * E18), 160, '0x' + 'a3'.repeat(32)),
+  // a second leader announces the TAC exit again: still one row
+  logOf(tacPay.to, tacPay.announce, SW.erc20Metadata(tacPay.announce.viewTag, SW.TAC_TOKEN, 40n * E18), 170, '0x' + 'a4'.repeat(32)),
 ];
 
 function world() {
@@ -81,7 +83,7 @@ await t('opens as a layer with the meta-address, the privacy note and the regist
   assert.match(w.doc.getElementById('st-note').textContent, /Registered/);
 });
 
-await t('scan lists the two payments to these keys (not the third), with what each holds and the right action', async () => {
+await t('scan lists the two payments to these keys (not the third, and one row for an exit announced twice), with what each holds and the right action', async () => {
   const w = world(), root = w.doc.createElement('div'); w.doc.body.appendChild(root);
   const ui = makeInbox(w.ctx, root); ui.paint();
   await ui.scan();

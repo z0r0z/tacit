@@ -76,9 +76,10 @@ export function makeInbox(ctx, root) {
       say(`${said(e)}. What was read is kept; scan again to go on.`, true);
     } finally { S.busy = ''; S.progress = ''; paint(); }
   }
+  // one row a one-time address: two leaders may both announce one exit, and the address is what holds the funds
   const merge = (hits) => {
-    const have = new Set(S.hits.map((h) => `${h.tx}:${h.stealthAddress}`));
-    for (const h of hits) { const k = SR.keptOf(h); if (!have.has(`${k.tx}:${k.stealthAddress}`)) S.hits.push(k); }
+    const have = new Set(S.hits.map((h) => h.stealthAddress.toLowerCase()));
+    for (const h of hits) { const k = SR.keptOf(h), a = k.stealthAddress.toLowerCase(); if (!have.has(a)) { have.add(a); S.hits.push(k); } }
   };
   async function readHeld() {
     if (!S.hits.length) return;
