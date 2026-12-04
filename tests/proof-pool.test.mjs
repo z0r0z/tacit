@@ -439,6 +439,7 @@ test('points: each passing proof earns its address the day\'s points up to the c
   assert.equal((await prove(MINER, 'm1')).r.body.points, 20);
   assert.equal((await prove(MINER, 'm1')).r.body.points, 20);
   const third = await prove(MINER, 'm1');
+  assert.equal(third.lease.dailyCapReached, true);
   assert.equal(third.lease.points, 0, 'the lease says it would earn nothing');
   assert.deepEqual(third.r.body, { ok: true, points: 0 }, 'past the cap: kept, not credited');
   assert.equal((await prove(MINER2, 'm2')).r.body.points, 20);
@@ -1396,6 +1397,7 @@ test('minimum: the lease says a wrap below the floor would earn nothing, and the
   const kept = JSON.parse(h.store.m.get(`pp:job:${small.id}`));
   assert.deepEqual([kept.asset, kept.value], [TEST_ASSET, '1500']);
   let l = (await h.pool.lease({ miner: MINER, client: 'm1' })).body;
+  assert.equal(l.dailyCapReached, undefined);
   assert.deepEqual([l.id, l.points], [small.id, 0], 'the oldest job is the small one: it would earn nothing');
   await h.pool.submit({ id: l.id, lease: l.lease, publicValues: pvFor(small.expect), proof: PROOF });
   l = (await h.pool.lease({ miner: MINER, client: 'm1' })).body;
