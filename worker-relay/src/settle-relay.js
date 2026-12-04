@@ -348,7 +348,9 @@ async function sendCall(base, label, { gasLimit = null, landed = null, competiti
   const finishReverted = async (h) => {
     const other = await elsewhere();
     if (other) return other;
-    throw new Error(`${base.functionName} reverted ${h}`);
+    // The same call asked again names why, so the ack can say it (a moved pool is proved again, not shown as a bare hash).
+    const why = await wouldRevert().catch(() => null);
+    throw Object.assign(new Error(`${base.functionName} reverted ${h}`), why?.revertSelector ? { revertSelector: why.revertSelector } : {});
   };
   // Nothing we could send would succeed any more: our own landing, another sender's, or the revert itself.
   const settledOrDead = async (revert) => {
