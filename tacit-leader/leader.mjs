@@ -55,7 +55,8 @@ let txLock = Promise.resolve();
 // A sweep is sent without waiting for it to be mined (OVERLAP_SWEEP, on unless 0): the block that takes its deposit is built and proved meanwhile (the
 // proof is what takes the time), and nothing else is sent, and no proof is accepted, before it is mined, so a nonce is never shared and a block never
 // lands on a deposit that is not there. One that reverted leaves the block unlandable (the landing is estimated first and not sent): the next step builds
-// again without it.
+// again without it. Only a sweep of TAC already in its inbox overlaps: a permit's pull takes TAC its holder can still move until it is mined, so it is
+// mined before its deposit counts and a block is built on it.
 const unmined = new Map();                                // tx hash → the inbox it sweeps
 const OVERLAP = process.env.OVERLAP_SWEEP !== '0';
 async function minedAll() {
@@ -188,7 +189,7 @@ function exitsFromArchive(upTo) {
 
 // TacitBlocks.sweep for a deposit record (asset ‖ shares ‖ cx ‖ cy ‖ body ‖ amount) whose inbox holds its TAC, or, with a holder's
 // permit for the inbox, TacitBlocks.sweepWithPermit, which pulls it (the leader pays the gas and takes the permit's fee); false if
-// neither can be done yet.
+// neither can be done yet; 'sent' when it was sent and not waited for (OVERLAP_SWEEP), true when it is mined.
 const swept = new Set(), permitRefused = new Set();
 async function sweepInbox(record, back, permit = null) {
   const r = bytesOf(record);
@@ -200,7 +201,7 @@ async function sweepInbox(record, back, permit = null) {
   if (swept.has(box)) return false;
   const [tac] = await view('TAC()', ['address']);
   const [held] = decode(['uint256'], bytesOf(await rpc.call('eth_call', [{ to: tac, data: hexOf(new Uint8Array([...selector('balanceOf(address)'), ...encode(['address'], [box])])) }, 'latest'])));
-  let data;
+  let data, permitPull = false;
   if (BigInt(held) >= amount * 10n ** 10n) {
     data = new Uint8Array([...selector('sweep(uint256,uint256,bytes32,bytes32,bytes32,bytes32)'), ...encode(types, args)]);
   } else if (permit && permit.back === back) {
@@ -214,13 +215,14 @@ async function sweepInbox(record, back, permit = null) {
     // (the first refusal of each inbox is logged, with why: the same one is tried again each round, quietly)
     try { await rpc.call('eth_call', [{ from: me, to: BLOCKS, data: hexOf(data) }, 'latest']); }
     catch (e) { if (!permitRefused.has(box)) { permitRefused.add(box); log({ permitRefused: box, owner: permit.owner, error: String(e?.message || e).slice(0, 240) }); } return false; }
+    permitPull = true;
   } else return false;
   swept.add(box);
   try {
-    if (OVERLAP) {
+    if (OVERLAP && !permitPull) {
       const hash = await sendNoWait(rpc, KEY, BLOCKS, data, { chainId: num(await rpc.call('eth_chainId')) }, box);
       log({ swept: box, shares: String(shareCount), amount: String(amount), permit: !!permit, tx: hash, sent: true });
-      return true;
+      return 'sent';
     }
     const receipt = await send(rpc, KEY, BLOCKS, data, { chainId: num(await rpc.call('eth_chainId')) });
     log({ swept: box, shares: String(shareCount), amount: String(amount), permit: !!permit, tx: receipt.transactionHash });
@@ -519,7 +521,7 @@ async function step() {
       // (a permit with bad fields, or a failing read, leaves this one unfunded, to be dropped in time: it must not stop the block for the rest)
       let ok = false;
       try { ok = await sweepInbox(d.deposit, back, d.permit); } catch (e) { log({ sweepError: d.id, error: String(e?.message || e).slice(0, 200) }); }
-      if (ok) { [from] = await pendingOf(d); if (BigInt(from) === 0n && OVERLAP) from = 1n; break; }          // (sent, not yet mined: its block is proved meanwhile and lands after it)
+      if (ok) { [from] = await pendingOf(d); if (BigInt(from) === 0n && ok === 'sent') from = 1n; break; }          // (sent, not yet mined: its block is proved meanwhile and lands after it)
     }
     if (BigInt(from) === 0n) {
       exclude.push(d.id);
