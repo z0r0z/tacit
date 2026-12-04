@@ -48,8 +48,9 @@ export function makeSeedKeeper({ blockNumber, terms, hasSeats, seedOf, withLock,
       await withLock(async () => {
         // the call goes out on the epoch's first block seen (or at once, inside the window); past the window there is nothing to send
         const until = Date.now() + (lead + seedBlocks + 2) * slotSecs * 1000;
+        let now;
         for (;;) {
-          const now = await blockNumber();
+          now = await blockNumber();
           const ep = Math.floor(now / len);
           if (ep > e || (ep === e && seedPhase(now, len, seedBlocks, lead) !== 'send')) { done = e; log({ seedWindowPassed: e, block: now }); return; }
           if (ep === e) break;
@@ -60,7 +61,8 @@ export function makeSeedKeeper({ blockNumber, terms, hasSeats, seedOf, withLock,
         const receipt = await sendTurn();
         done = e;
         const kept = BigInt(await seedOf(e)) !== 0n;
-        log(kept ? { seedKept: e, tx: receipt.transactionHash } : { seedMissed: e, tx: receipt.transactionHash, block: Number(receipt.blockNumber) });
+        // (`sent`: the latest block when it went out; `block`: where it was mined)
+        log({ [kept ? 'seedKept' : 'seedMissed']: e, tx: receipt.transactionHash, sent: now, block: Number(receipt.blockNumber) });
       });
     } finally {
       busy = false;

@@ -49,6 +49,7 @@ function chain({ head, seats = true, lockFor = 0, keptBy = null }) {
   assert.deepEqual(c.sent, [26552801], 'sent once, mined in block 1 of the new epoch');
   assert.ok(c.seeds.get(33191), 'the seed is kept');
   assert.ok(c.logs.some((l) => l.seedKept === 33191));
+  assert.ok(c.logs.some((l) => l.seedKept === 33191 && Number.isInteger(l.sent) && Math.floor(l.sent / 800) === 33191), 'it says the block it went out at');
   await c.k.keep();
   assert.equal(c.sent.length, 1, 'not again for the same epoch');
 }
