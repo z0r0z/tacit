@@ -24,8 +24,8 @@ concurrency:
 
 jobs:
   advance:
-    # the secret is only set on the repository itself, so a fork's scheduled run would do nothing
-    if: github.repository == 'src-company/tacit'
+    # this repo, not the public mirror at src-company/tacit, and not a fork: those hold no secret anyway
+    if: github.repository == 'z0r0z/tacit'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
