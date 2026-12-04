@@ -26,7 +26,7 @@ watchWeiNames();  // and the .wei names of the proposer, voters and delegates (w
 //   Opening a proposal from an Ethereum wallet that holds under the floor takes the same kind of proof for the rest: the API records the tier, not the notes.
 // Each chain's vote is its own, counted in one tally; this page shows the sides apart.
 const TACIT_URL = '/tacit.js?cb=7e51f18b';
-const CHAIN_URL = '/govern/chain.js?cb=48863ae2';
+const CHAIN_URL = '/govern/chain.js?cb=0d030303';
 const TAC_BASE = 10n ** 8n;
 const q = (p) => `${API}/governance${p}${p.includes('?') ? '&' : '?'}network=${GOV_NETWORK}`;
 const S = {

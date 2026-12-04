@@ -72,6 +72,7 @@ const quoteRun = async (HX) => {
     chainQuote: async (k) => { kinds.push(k); return { most: 10n ** 10n, holders: 0n, fee: 0n }; }, chainAhead: (...a) => ahead.push(a),
     hxRcptKind: () => (/^0x[0-9a-fA-F]{40}$/.test(HX.rcpt) ? 'eth' : ''), hxTo: () => HX.rcpt, fmt: String, chainFeeRow: () => null,
     feeShareRow: () => null, hxSendSees: () => [], chainMergeRow: () => null, chainProveSay: () => 'about a minute',
+    chainPqExits: () => !!HX.pqExits,
   }, 'hxSendChainQuote');
   const r = await q.hxSendChainQuote(25n * 10n ** 8n);
   return { kinds, ahead, they: r.rc[0]?.[1] || '' };
@@ -84,15 +85,20 @@ await test('the quote is a withdrawal for a meta-address and for an 0x address w
   ok(r.kinds[0] === 'withdraw' && !r.ahead.length && /one-time/.test(r.they), J(r));
   r = await quoteRun({ rcpt: ADDR, send: 'ctac', stealth: false });
   ok(r.kinds[0] === 'withdraw' && r.ahead.length === 1 && /public/.test(r.they) && !/one-time/.test(r.they), J(r));
+  r = await quoteRun({ rcpt: META_OK, send: 'ctac', stealthPq: true, pqExits: true });
+  ok(r.kinds[0] === 'withdraw' && !r.ahead.length && /post-quantum/.test(r.they) && /scheme 3/.test(r.they), J(r));
+  r = await quoteRun({ rcpt: META_OK, send: 'ctac', stealthPq: true, pqExits: false });
+  ok(/one-time/.test(r.they) && !/post-quantum/.test(r.they), 'PQ copy without the node flag: ' + J(r));
 });
 
 const payRun = async (HX, raw) => {
   const calls = [];
-  const c = { withdrawStealth: async (input, units, o) => { calls.push(['stealth', input, units]); return { landing: null }; } };
+  const c = { withdrawStealth: async (input, units, o) => { calls.push(['stealth', input, units, o]); return { landing: null }; } };
   const f = run(cut(page, 'async function chainPayRun(', 'async function hxChainInGo('), {
     HX, html, isStealthMeta: isMeta, chainClient: async () => c, chainNotTo: (a) => calls.push(['notTo', a]), say: () => {}, proveBar: () => () => {},
     CHAIN_PROVE_S: 1, chainHanded: async (fn, st, b, l) => fn({}), viewAddr: (a) => a, fmt: String, toast: () => {}, chainScan: () => {},
     chainSentLine: () => {}, chainAheadFlush: () => { calls.push(['plain']); throw new Error('plain path'); }, chainFailed: () => {},
+    chainPqExits: () => !!HX.pqExits,
   }, 'chainPayRun');
   await f.chainPayRun({ go: () => {}, fail: (st, e) => calls.push(['fail', e.message]) }, {}, 25n * 10n ** 8n, raw);
   return calls;
@@ -112,6 +118,27 @@ await test('the Send button passes the typed text through, and the toggle is dra
   ok(/id="hx-stealth-l"\$\{HX\.send === 'ctac' \? '' : html` hidden`\}><input type="checkbox" id="hx-stealth"\$\{HX\.stealth \? html` checked` : ''\}>/.test(page), 'the toggle markup');
   ok(/sx\.onchange = \(e\) => \{ HX\.stealth = !!e\.target\.checked; hxQuoteSoon\(true\); \}/.test(page), 'the toggle does not keep its state');
   ok(/import \{ isMeta as isStealthMeta, parseMeta as parseStealthMeta \} from '\/stealth-withdraw\.js'/.test(page), 'the import');
+});
+
+await test('the PQ toggle is off by default, hidden unless the node advertises pqExits, and keeps its state', async () => {
+  ok(/id="hx-pq-l"\$\{HX\.send === 'ctac' && chainPqExits\(\) \? '' : html` hidden`\}><input type="checkbox" id="hx-pq"\$\{HX\.stealthPq \? html` checked` : ''\}\$\{chainPqExits\(\) \? '' : html` disabled`\}>/.test(page), 'the PQ toggle markup');
+  ok(/Use a post-quantum one-time address \(ERC-8441 scheme 3\)/.test(page), 'the PQ toggle label');
+  ok(/pq\.onchange = \(e\) => \{ HX\.stealthPq = !!e\.target\.checked; hxQuoteSoon\(true\); \}/.test(page), 'the PQ toggle does not keep its state');
+  ok(/pqExits === true/.test(page) && /function chainPqWarm\(/.test(page), 'the front does not wait for GET /state pqExits');
+  ok(/const chainPqExits = \(\) => !!CHP\.on;/.test(page), 'pqExits does not start off');
+});
+
+await test('a stealth send with the PQ toggle on passes { pq: true } to withdrawStealth, and without it pq stays off', async () => {
+  let c = await payRun({ stealth: false, stealthPq: true, pqExits: true }, META_OK);
+  ok(c.length === 1 && c[0][0] === 'stealth' && c[0][1] === META_OK && c[0][3]?.pq === true, J(c));
+  c = await payRun({ stealth: true, stealthPq: true, pqExits: true }, ADDR);
+  ok(c[0][0] === 'notTo' && c[1][0] === 'stealth' && c[1][1] === ADDR && c[1][3]?.pq === true, J(c));
+  c = await payRun({ stealth: false, stealthPq: true, pqExits: false }, META_OK);
+  ok(c[0][0] === 'stealth' && !c[0][3]?.pq, 'PQ stays off when the node does not advertise: ' + J(c));
+  c = await payRun({ stealth: false, stealthPq: false, pqExits: true }, META_OK);
+  ok(c[0][0] === 'stealth' && !c[0][3]?.pq, 'PQ stays off when the toggle is off: ' + J(c));
+  c = await payRun({ stealth: false, stealthPq: true, pqExits: true }, ADDR);
+  ok(c.some((x) => x[0] === 'plain') && !c.some((x) => x[0] === 'stealth'), 'PQ does not turn a plain withdrawal into a stealth one: ' + J(c));
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

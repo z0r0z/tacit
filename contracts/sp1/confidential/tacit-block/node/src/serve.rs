@@ -3,7 +3,7 @@
 //! events, proving, sending `land`) is the caller's: it tells this process what landed (`POST /landed`) and asks for the next block
 //! (`POST /build`).
 //!
-//!   GET  /state                  height, state digest, note root, counts, queue position, chain binding
+//!   GET  /state                  height, state digest, note root, counts, queue position, chain binding, pqExits (true when TACIT_PQ_EXITS=1)
 //!   GET  /notes?from=N&limit=M   leaves and their memos from leaf N on (what a wallet scans)
 //!   GET  /pending-notes          the new notes of the payments this leader holds, before their block lands: { leaves, memos }, sorted by leaf
 //!                                (a wallet opens them with its key, as it does /notes, to show what is coming to it)
@@ -511,6 +511,8 @@ impl Leader {
             "pending": self.pending.len(), "settles": self.settles.len(), "spends": self.spends,
             // a share is worth pool / shares units of 1e-8 TAC (each counted with the program's virtual units)
             "pool": s.pool.to_string(), "shares": s.shares.to_string(),
+            // post-quantum stealth exits (ERC-8441 scheme 3): the node takes announce.scheme = 3 only when this is true
+            "pqExits": pq_exits(),
         })
     }
 

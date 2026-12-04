@@ -68,7 +68,10 @@ const regAnswer = (m) => { const b = m.slice(2), n = b.length / 2; return '0x' +
 
 try {
   for (const u of [LEADER, OFF]) for (let i = 0; i < 60; i++) { try { await fetch(u + '/state'); break; } catch { await new Promise((r) => setTimeout(r, 500)); } }
-  const { chain } = await api('GET', '/state');
+  const on = await api('GET', '/state'), off = await (await fetch(OFF + '/state')).json();
+  assert.equal(on.pqExits, true, 'GET /state advertises pqExits when TACIT_PQ_EXITS=1');
+  assert.equal(off.pqExits, false, 'GET /state does not advertise pqExits without the flag');
+  const { chain } = on;
   const rpcCall = async (m, [{ to, data }]) => {
     if (to?.toLowerCase() === SW.REGISTRY.toLowerCase()) {
       if (!data.includes(RECIPIENT.slice(2).toLowerCase())) return '0x' + word(32) + word(0);

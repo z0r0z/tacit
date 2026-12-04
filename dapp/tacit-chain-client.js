@@ -759,6 +759,8 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     incomingLast: () => incomingList,
     // the chain's height as the leader reads it, or null: a page dates what it first saw by it
     height: async () => { const s = await leader.state().catch(() => null); return Number.isSafeInteger(s?.height) ? s.height : null; },
+    // whether this leader's node advertises post-quantum stealth exits (GET /state pqExits, TACIT_PQ_EXITS=1)
+    pqExits: async () => { const s = await leader.state().catch(() => null); return s?.pqExits === true; },
     async noteList() {
       await ready();
       const r = await rate();

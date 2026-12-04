@@ -2005,6 +2005,24 @@ var CHAIN_ON = (() => {
   return !!(TACIT_CHAIN_PAGE.blocks && TACIT_CHAIN_PAGE.leader);
 })();
 function chainOn() { return !!CHAIN_ON; }
+// The node's GET /state.pqExits (TACIT_PQ_EXITS=1). Off until the leader says otherwise, so the front's PQ toggle stays hidden on a node without it.
+const CHP = { asked: false, on: false };
+const chainPqExits = () => !!CHP.on;
+function chainPqWarm() {
+  if (CHP.asked || !chainOn()) return;
+  const base = CH?.cfg?.leader || TACIT_CHAIN_PAGE.leader;
+  if (!base) return;
+  CHP.asked = true;
+  fetch(base + '/state', { signal: AbortSignal.timeout(8000) }).then((r) => r.json()).then((s) => {
+    const on = s?.pqExits === true;
+    if (on === CHP.on) return;
+    CHP.on = on;
+    if (!on) HX.stealthPq = false;
+    const el = $('#hx-pq-l'), i = $('#hx-pq');
+    if (el) { el.hidden = !(HX.send === 'ctac' && on); if (i) { i.disabled = !on; if (!on) i.checked = false; } }
+    else if (HX.tab === 'send' && HX.send === 'ctac') paintHx();
+  }).catch(() => { CHP.asked = false; });
+}
 var CH = null;
 const chainOwed = () => (S.key && CH.pub === S.key.pubHex ? CH.owed ?? 0n : 0n);
 function chainReset(pub = null) { CH = { pub, cfg: null, p: null, bal: null, at: 0, scanP: null, err: null, lane: null, pubd: false, kept: [], hops: [], qs: new Map(), delay: null, cap: null, capAt: 0 }; }
@@ -2020,7 +2038,7 @@ function pqNudge(privHex, pubHex) {
 const CHAIN_HOP_WAIT = 5 * 60e3;
 const chainHopsStuck = () => (chainOn() && S.key && CH.pub === S.key.pubHex ? CH.hops.filter((h) => Date.now() - h.at > CHAIN_HOP_WAIT) : []);
 function chainLaneOf(privHex) { try { return LANE && chainOn() ? LANE.chainLane(privHex) : undefined; } catch { return undefined; } }
-const chainMods = lazy(() => Promise.all([import('/tacit-chain-config.js?cb=74171404'), import('/tacit-chain-client.js?cb=6511f401'), import('/btc-pool-client.js?cb=59199aee'), import('/tacit-chain-route.js?cb=518fd1f3')]));
+const chainMods = lazy(() => Promise.all([import('/tacit-chain-config.js?cb=74171404'), import('/tacit-chain-client.js?cb=c6a7d195'), import('/btc-pool-client.js?cb=59199aee'), import('/tacit-chain-route.js?cb=518fd1f3')]));
 function chainClient() {
   if (!chainOn() || !S.key) return Promise.reject(Object.assign(new Error('Open your Tacit wallet first.'), { said: true }));
   if (CH.pub !== S.key.pubHex) chainReset(S.key.pubHex);
@@ -10908,12 +10926,13 @@ async function hxSendChainQuote(units) {
   chainWarm();
   // a st:eth: meta-address, or an 0x address with the one-time toggle on, is a withdrawal to a fresh ERC-5564 address (stealth-withdraw.js)
   const stealth = isStealthMeta(HX.rcpt) || (hxRcptKind() === 'eth' && !!HX.stealth);
+  const pq = stealth && !!HX.stealthPq && chainPqExits();
   const out = hxRcptKind() === 'eth' || stealth, held = chainHeld(), q = await chainQuote(out ? 'withdraw' : 'pay', units).catch(() => null), most = q?.most ?? held;
   const wait = CH.settling && held != null && units < held, over = most != null && units > most && !wait;
   if (!over && !wait && units && HX.rcpt && !stealth) chainAhead(HX.rcChain?.raw === HX.rcpt ? HX.rcChain.to : hxTo(), units);
   return { warn: over, line: over ? (held != null && units <= held && most > 0n ? `With its fees, up to ${fmt(most, 8, 4)} TAC.` : `You hold ${fmt(held ?? 0n, 8, 4)} TAC on the Tacit chain.`)
     : wait && most != null && units > most ? 'Your last payment is settling: this one goes once it lands, in about a minute.' : '',
-    rc: over ? [] : [['They get', `${fmt(units, 8, 4)} TAC ${stealth ? 'at a one-time address only they can open; the amount is public' : out ? 'at that address, public' : 'on the Tacit chain'}`],
+    rc: over ? [] : [['They get', `${fmt(units, 8, 4)} TAC ${stealth ? (pq ? 'at a post-quantum one-time address only they can open (ERC-8441 scheme 3); the amount is public' : 'at a one-time address only they can open; the amount is public') : out ? 'at that address, public' : 'on the Tacit chain'}`],
       chainFeeRow(q, out ? 'the exit fee, 0.1% and at least 0.002 TAC' : 'a pool share, at least 0.002 TAC') || ['Fees', out ? 'the exit fee and the leader’s fee' : 'a pool share and the leader’s fee'],
       chainMergeRow(q), ['Proof', `on this device, ${chainProveSay()}`], out ? ['Sent out', 'by the leader once its block lands, no ETH from you'] : null, ...hxSendSees()],
     note: !over && q ? `Fees about ${fmt(q.holders + q.fee + (q.merge?.fee ?? 0n), 8, 4)} TAC.` : '' };
@@ -13728,7 +13747,7 @@ function chainShieldTail(st, lead, arrives, hash, landing, was, after, done = ()
   });
 }
 const chainAheadKey = (raw, units) => `${S.key?.pubHex}|${String(raw).trim().toLowerCase()}|${units}`;
-const chainWarm = () => { if (!CHA.warmed && chainOn() && S.key) { CHA.warmed = true; chainClient().then((c) => c.warm?.()).catch(() => { CHA.warmed = false; }); } };
+const chainWarm = () => { chainPqWarm(); if (!CHA.warmed && chainOn() && S.key) { CHA.warmed = true; chainClient().then((c) => c.warm?.()).catch(() => { CHA.warmed = false; }); } };
 function chainAhead(raw, units) {
   chainWarm();
   if (!chainOn() || !S.key || !units || !raw) return;
@@ -13868,8 +13887,9 @@ async function chainPayRun(run, st, units, raw, { status = () => st, clear = nul
     if (isStealthMeta(raw) || (/^0x[0-9a-fA-F]{40}$/.test(raw) && HX.stealth)) {
       const c = await chainClient();
       if (!isStealthMeta(raw)) chainNotTo(raw);
-      bar(); say(st, 'Looking up their stealth address, then proving it on this device…'); bar = proveBar(st, CHAIN_PROVE_S);
-      const { landing } = await chainHanded((o) => c.withdrawStealth(raw, units, o), st, () => bar(), run.to?.label);
+      const pq = !!HX.stealthPq && chainPqExits();
+      bar(); say(st, pq ? 'Looking up their post-quantum stealth address, then proving it on this device…' : 'Looking up their stealth address, then proving it on this device…'); bar = proveBar(st, CHAIN_PROVE_S);
+      const { landing } = await chainHanded((o) => c.withdrawStealth(raw, units, pq ? { ...o, pq: true } : o), st, () => bar(), run.to?.label);
       bar();
       sent(st, html`<span class="ok">Sent.</span> ${fmt(units, 8, 4)} TAC to a one-time address for <span class="mono">${viewAddr(isStealthMeta(raw) ? raw.replace(/^st:eth:/i, '').slice(0, 42) : raw, 8)}</span>, announced and paid out there by the leader. The amount and time stay public.`, landing, raw);
       toast('Sent from the Tacit chain to a one-time address');
@@ -14940,7 +14960,7 @@ function paintHx() {
       ${button(HX.askFor ? (hxCanShare() ? 'Share payment link' : 'Copy payment link') : 'Sign in to make the link')}`
     : html`${sw}${what('You send', 'Asset to send')}
       ${mid()}
-      ${field('To', html`<span class="where">${btcPay ? 'anyone with a Bitcoin address' : hxBtcX(HX.send) ? 'anyone with a tacit1 address' : 'anyone, on either chain'}</span>`, html`<input class="addr" id="hx-rcpt" placeholder="${btcPay ? 'tacit1…, sp1… or bc1…' : HX.send === 'tacb' || hxBtcX(HX.send) ? 'tacit1… or name.wei' : hxSendWallet() ? '0x…, tacit1… or a name' : 'tacit1…, name.wei or 0x…'}" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Recipient" value="${HX.rcpt}">`, '', false, false, html`<label class="hx-stealth" id="hx-stealth-l"${HX.send === 'ctac' ? '' : html` hidden`}><input type="checkbox" id="hx-stealth"${HX.stealth ? html` checked` : ''}> Withdraw to a one-time address (ERC-5564). The amount and time stay public.</label><div class="hx-rc" id="hx-rc" aria-live="polite" hidden></div><div class="hx-recent" id="hx-recent" hidden></div><p class="hx-way" id="hx-way" hidden></p>`)}
+      ${field('To', html`<span class="where">${btcPay ? 'anyone with a Bitcoin address' : hxBtcX(HX.send) ? 'anyone with a tacit1 address' : 'anyone, on either chain'}</span>`, html`<input class="addr" id="hx-rcpt" placeholder="${btcPay ? 'tacit1…, sp1… or bc1…' : HX.send === 'tacb' || hxBtcX(HX.send) ? 'tacit1… or name.wei' : hxSendWallet() ? '0x…, tacit1… or a name' : 'tacit1…, name.wei or 0x…'}" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Recipient" value="${HX.rcpt}">`, '', false, false, html`<label class="hx-stealth" id="hx-stealth-l"${HX.send === 'ctac' ? '' : html` hidden`}><input type="checkbox" id="hx-stealth"${HX.stealth ? html` checked` : ''}> Withdraw to a one-time address (ERC-5564). The amount and time stay public.</label><label class="hx-stealth" id="hx-pq-l"${HX.send === 'ctac' && chainPqExits() ? '' : html` hidden`}><input type="checkbox" id="hx-pq"${HX.stealthPq ? html` checked` : ''}${chainPqExits() ? '' : html` disabled`}> Use a post-quantum one-time address (ERC-8441 scheme 3).</label><div class="hx-rc" id="hx-rc" aria-live="polite" hidden></div><div class="hx-recent" id="hx-recent" hidden></div><p class="hx-way" id="hx-way" hidden></p>`)}
       ${chainRow}<dl class="rcpt" id="hx-receipt" hidden></dl>
       <div class="hx-have" id="hx-have" hidden></div>
       ${button(hxSendLabel())}
@@ -15010,6 +15030,8 @@ function paintHx() {
     if (sa) sa.onchange = (e) => { HX.sendPick = true; hxKeepAmt(() => { HX.send = e.target.value; }); paintHx(); };
     const r = $('#hx-rcpt');
     { const sx = $('#hx-stealth'); if (sx) sx.onchange = (e) => { HX.stealth = !!e.target.checked; hxQuoteSoon(true); }; }
+    { const pq = $('#hx-pq'); if (pq) pq.onchange = (e) => { HX.stealthPq = !!e.target.checked; hxQuoteSoon(true); }; }
+    chainPqWarm();
     if (r) { r.oninput = (e) => { HX.rcpt = e.target.value.trim(); if (e.isTrusted) hxSelfOff(); if (hxSendChainAuto()) { paintHx(); const f = $('#hx-rcpt'); f?.focus(); f?.setSelectionRange?.(f.value.length, f.value.length); return; } hxRcptChanged(); hxRcptCheck(); hxRecentPaint(); hxHave(); }; r.onkeydown = enter; }
     $('#hx-ask')?.addEventListener('click', () => { HX.ask = true; paintHx(); $('#hx-amt')?.focus(); });
     $('#hx-pay')?.addEventListener('click', () => { HX.ask = false; paintHx(); $('#hx-amt')?.focus(); });
