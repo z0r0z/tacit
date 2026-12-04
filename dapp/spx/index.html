@@ -457,6 +457,8 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 .hero-t > .sub { font: 400 clamp(19px, 2.4vw, 22px)/1.3 var(--serif); letter-spacing: -.005em; max-width: 34em; margin: 0 auto; color: color-mix(in srgb, var(--ink) 72%, var(--mute)); text-wrap: balance; }
 .hero-t > .sub b { font: 400 .72em var(--mono); letter-spacing: -.03em; color: var(--ink); }
 /* wide screens: the card's button should come up the page, not sit under the fold of a laptop */
+/* from 513px the card stops filling the width, so the hero centres over it */
+@media (min-width: 513px) { .hero-t { margin-inline: auto; text-align: center; } }
 @media (min-width: 641px) { .hero { padding-top: 20px; } .hero-t { margin: 0 auto 18px; text-align: center; } .hero h1 { font-size: clamp(54px, 6.2vw, 76px); margin-bottom: 12px; } }
 /* A plain text link, as the quiet kind of call to action. */
 .tl { font-weight: 500; text-decoration: underline; text-underline-offset: 4px; }
