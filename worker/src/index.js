@@ -165,6 +165,7 @@ import { makeShopMarket } from './shop-market.js';
 import { edgeServe } from './edge-cache.js';
 import { COLLECTIONS as SHOP_COLLECTIONS, WIDE as SHOP_WIDE } from '../../dapp/shop/cards.js';
 import { makeGovernFeed } from './govern-feed.js';
+import { handleQday } from './qday-board.js';
 import { sendBotMessageTo as sendBotMessageToChannel, createBotThread } from './nudger.js';
 import { makeShopShelf } from './shop-shelf.js';
 import { SHOP as VANITY_SHOP, FROM_BLOCK as VANITY_FROM } from '../../dapp/shop/shelf.js';
@@ -695,7 +696,7 @@ const reverseBytes = b => { const r = new Uint8Array(b); r.reverse(); return r; 
 // caller (curl, another server) could already do. This is what lets a third-party page with no fixed
 // origin (an IPFS/web3-gateway-hosted frontend, e.g.) use the relay directly from a browser instead of
 // needing its own backend proxy or a per-deploy entry in ALLOWED_ORIGINS.
-const OPEN_ORIGIN_PATHS = new Set(['/shop/listings', '/shop/sales', '/shop/market', '/shop/market/history', '/stats', '/flow', '/relay/economics', '/bridge/recover', '/reflection/proof', '/confidential/submit', '/confidential/cancel', '/confidential/status', '/confidential/open', '/confidential/landed', '/confidential/quote', '/confidential/index', '/confidential/relay', '/reflection/dump', '/reflection/live', '/reflection/status', '/reflection/note-witness', '/reflection/wait', '/reflection/burndep', '/reflection/eth-state/covers', '/reflection/eth-state/proof', '/reflection/open', '/reflection/open/job', '/reflection/landed', '/reflection/burndep-list', '/crossout/minted', '/farm/program', '/farm/health', '/prover/upload', '/prover/download', '/prover/board', '/prover/board/credits', '/prover/community/claim', '/prover/community/result', '/prover/community/beat', '/prover/pool', '/prover/pool/request', '/prover/pool/lease', '/prover/pool/hold', '/prover/pool/submit', '/prover/pool/result', '/prover/pool/credits', '/prover/pool/recent', '/prover/blocks', '/prover/rollup', '/pool/snapshot', '/prover/salt', '/prover/salt/share', '/prover/salt/credits', '/prover/salt/bank', '/oracle/proof', '/gas/order', '/gas/orders', '/shop/order', '/shop/orders', '/shop/done', '/nft/holdings', '/nft/rarity', '/nodes/list', '/nodes/status', '/nodes/records', '/nodes/relay', '/nodes/ad', '/nodes/credits', '/gas/done', '/outpoints/classify', '/metrics', '/metrics/event']);
+const OPEN_ORIGIN_PATHS = new Set(['/shop/listings', '/shop/sales', '/shop/market', '/shop/market/history', '/stats', '/flow', '/qday/top', '/qday/score', '/relay/economics', '/bridge/recover', '/reflection/proof', '/confidential/submit', '/confidential/cancel', '/confidential/status', '/confidential/open', '/confidential/landed', '/confidential/quote', '/confidential/index', '/confidential/relay', '/reflection/dump', '/reflection/live', '/reflection/status', '/reflection/note-witness', '/reflection/wait', '/reflection/burndep', '/reflection/eth-state/covers', '/reflection/eth-state/proof', '/reflection/open', '/reflection/open/job', '/reflection/landed', '/reflection/burndep-list', '/crossout/minted', '/farm/program', '/farm/health', '/prover/upload', '/prover/download', '/prover/board', '/prover/board/credits', '/prover/community/claim', '/prover/community/result', '/prover/community/beat', '/prover/pool', '/prover/pool/request', '/prover/pool/lease', '/prover/pool/hold', '/prover/pool/submit', '/prover/pool/result', '/prover/pool/credits', '/prover/pool/recent', '/prover/blocks', '/prover/rollup', '/pool/snapshot', '/prover/salt', '/prover/salt/share', '/prover/salt/credits', '/prover/salt/bank', '/oracle/proof', '/gas/order', '/gas/orders', '/shop/order', '/shop/orders', '/shop/done', '/nft/holdings', '/nft/rarity', '/nodes/list', '/nodes/status', '/nodes/records', '/nodes/relay', '/nodes/ad', '/nodes/credits', '/gas/done', '/outpoints/classify', '/metrics', '/metrics/event']);
 // Usage counts (worker/src/metrics.js): one instance per environment, writing to the same store as the rest.
 const _metricsOfEnv = new WeakMap();
 function metricsOf(env) { let m = _metricsOfEnv.get(env); if (!m) { m = makeMetrics({ kv: env.REGISTRY_KV }); _metricsOfEnv.set(env, m); } return m; }
@@ -30222,6 +30223,7 @@ async function _routeFetch(req, env, ctx) {
 
     if (url.pathname === '/stats' && req.method === 'GET') return handleStats(env, cors, url);
     if (url.pathname === '/flow' && req.method === 'GET') return handleFlow(env, cors);
+    if (url.pathname.startsWith('/qday/')) return handleQday(req, env, url, cors, { ip: req.headers.get('CF-Connecting-IP') || 'anon' });
     if (url.pathname === '/metrics/event' && req.method === 'POST') return handleMetricEvent(req, metricsOf(env), cors);
     if (url.pathname === '/metrics' && req.method === 'GET') return handleMetricsGet(url, metricsOf(env), cors);
     if (url.pathname === '/relay/economics' && req.method === 'GET') return handleRelayEconomics(env, cors);

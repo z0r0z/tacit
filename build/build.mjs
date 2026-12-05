@@ -244,7 +244,7 @@ const HARNESS_CB_FILES = ['../tests/swap-harness/app.js', '../tests/swap-harness
 // dapp/splitter/ is the tip splitter page: its encodings and the contract's creation code first, then app.js, then the page.
 const SPLITTER_CB_FILES = ['splitter/abi.js', 'splitter/bytecode.js', 'splitter/app.js', 'splitter/index.html'];
 // dapp/pq/ is the quantum backup page: its core first, then app.js, then the page.
-const PQ_CB_FILES = ['pq/core.js', 'pq/app.js', 'pq/index.html'];
+const PQ_CB_FILES = ['pq/core.js', 'pq/sim.js', 'pq/invaders.js', 'pq/app.js', 'pq/index.html'];
 // dapp/relay/ is the public page on what the relay earns and spends and what the buyback has bought, the settles it holds for any sender, and
 // paying for its proofs: the encodings first, then the open board and the proofs panel, then app.js, then the page.
 const RELAY_CB_FILES = ['relay/abi.js', 'relay/open.js', 'relay/prove.js', 'relay/app.js', 'relay/index.html'];
