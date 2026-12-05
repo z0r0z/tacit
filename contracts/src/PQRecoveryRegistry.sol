@@ -20,18 +20,19 @@ pragma solidity 0.8.39;
 /// is never derived from the secp256k1 key. The secret is spent through seal-then-reveal:
 ///  1. `seal(keccak256(abi.encode(SEAL_TAG, chainid, account, alg, commitment, nextRotationHash, secret)))`.
 ///     Anyone may submit it, and it reveals nothing.
-///  2. After `ROTATION_DELAY` blocks, `rotate(...)` reveals the secret.
+///  2. After `ROTATION_DELAY`, `rotate(...)` reveals the secret.
 /// Seeing the secret in the mempool does not help an attacker: their own seal would be newer than the owner's
 /// and would still have to wait the full delay, by which time the owner's reveal has spent the secret.
 ///
 /// No owner, no upgrade, no pause, no fees.
 contract PQRecoveryRegistry {
-    /// @dev `alg` is an ERC-8801 scheme byte (0x01-0x03 ML-DSA-44/65/87, 0x11-0x13 SLH-DSA-SHA2-128s/192s/256s),
-    /// so `commitment` is keccak256 of an ERC-8801 credential. 0 is invalid. The registry does not restrict the
-    /// byte further, so schemes added later need no new registry.
+    // `alg` is a scheme byte: 0x01-0x03 ML-DSA-44/65/87, 0x11-0x13 SLH-DSA-SHA2-128s/192s/256s (the same bytes as the
+    // Post-Quantum Account ERC draft, so `commitment` is keccak256 of its `scheme || publicKey` credential). 0 is
+    // invalid. The registry does not restrict the byte further, so schemes added later need no new registry.
 
-    /// @notice Blocks a seal must age before it can be revealed: about one day of 12-second slots.
-    uint256 public constant ROTATION_DELAY = 7200;
+    /// @notice Seconds a seal must age before it can be revealed. Timestamps, not blocks, so the delay is the
+    /// same on every chain and the cutoff matches a timestamp-based freeze (EIP-8425 `QUANTUM_FREEZE_TIME`).
+    uint256 public constant ROTATION_DELAY = 1 days;
 
     bytes32 public constant ROTATION_TAG = keccak256("PQRecoveryRegistry/rotation/v1");
     bytes32 public constant SEAL_TAG = keccak256("PQRecoveryRegistry/seal/v1");
@@ -39,14 +40,14 @@ contract PQRecoveryRegistry {
     struct Entry {
         bytes32 commitment; // keccak256(alg || pk) of the current PQ key
         bytes32 rotationHash; // keccak256(abi.encode(ROTATION_TAG, chainid, account, secret))
-        uint64 registeredAt; // block of the first registration; what a fork cutoff compares against
-        uint64 updatedAt; // block of the latest change (registration or rotation)
+        uint64 registeredAt; // timestamp of the first registration; what a fork cutoff compares against
+        uint64 updatedAt; // timestamp of the latest change (registration or rotation)
         uint32 nonce; // number of rotations
         uint8 alg;
     }
 
     mapping(address account => Entry) internal _entries;
-    /// @notice seal hash => block it was first submitted (0 = never).
+    /// @notice seal hash => timestamp it was first submitted (0 = never).
     mapping(bytes32 seal => uint256) public sealedAt;
 
     event Registered(address indexed account, uint8 alg, bytes32 commitment, bytes32 rotationHash);
@@ -70,8 +71,8 @@ contract PQRecoveryRegistry {
         e.commitment = commitment;
         e.rotationHash = rotationHash;
         e.alg = alg;
-        e.registeredAt = uint64(block.number);
-        e.updatedAt = uint64(block.number);
+        e.registeredAt = uint64(block.timestamp);
+        e.updatedAt = uint64(block.timestamp);
         emit Registered(msg.sender, alg, commitment, rotationHash);
     }
 
@@ -79,7 +80,7 @@ contract PQRecoveryRegistry {
     function seal(bytes32 sealHash) external {
         if (sealHash == 0) revert BadInput();
         if (sealedAt[sealHash] != 0) revert AlreadySealed();
-        sealedAt[sealHash] = block.number;
+        sealedAt[sealHash] = block.timestamp;
         emit Sealed(sealHash);
     }
 
@@ -99,7 +100,7 @@ contract PQRecoveryRegistry {
 
         bytes32 s = sealOf(account, alg, commitment, nextRotationHash, secret);
         uint256 at = sealedAt[s];
-        if (at == 0 || block.number < at + ROTATION_DELAY) revert SealTooYoung();
+        if (at == 0 || block.timestamp < at + ROTATION_DELAY) revert SealTooYoung();
         // A seal made before the last change belongs to an older secret epoch. Rejecting it means a seal made
         // and left alone can never be replayed after a later rotation.
         if (at < e.updatedAt) revert SealPredatesUpdate();
@@ -107,7 +108,7 @@ contract PQRecoveryRegistry {
         e.commitment = commitment;
         e.rotationHash = nextRotationHash;
         e.alg = alg;
-        e.updatedAt = uint64(block.number);
+        e.updatedAt = uint64(block.timestamp);
         unchecked {
             ++e.nonce;
         }
@@ -118,7 +119,7 @@ contract PQRecoveryRegistry {
         return _entries[account];
     }
 
-    /// @notice True if `account` had an entry at or before block `cutoff`. This is what a fork or verifier checks.
+    /// @notice True if `account` had an entry at or before timestamp `cutoff`. This is what a fork or verifier checks.
     function registeredBy(address account, uint256 cutoff) external view returns (bool) {
         uint64 r = _entries[account].registeredAt;
         return r != 0 && r <= cutoff;

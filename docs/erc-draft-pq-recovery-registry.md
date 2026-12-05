@@ -8,20 +8,32 @@ status: Draft
 type: Standards Track
 category: ERC
 created: 2026-12-05
-requires: 7702, 8425, 8801
+requires: 7702
 ---
 
 ## Abstract
 
-A singleton registry where any account (EOA, [EIP-7702](./eip-7702.md) EOA, or smart account) commits to a post-quantum key now, while secp256k1 still holds. The commitment is `keccak256` of an [ERC-8801](./eip-8801.md) credential. The block it was registered in is stored forever. After that, ECDSA can never touch the entry: rotation takes the preimage of a hash secret, revealed through seal-then-reveal so it can't be front-run. The registry has no owner, no upgrade path and no fees.
+This ERC defines a singleton registry. Any account (an EOA, an [EIP-7702](./eip-7702.md) EOA, or a smart account) can use it to commit to a post-quantum (PQ) key now, while secp256k1 is still safe. The entry records when it was registered, and that time never changes. After registration, ECDSA can never change the entry: rotation needs the preimage of a hash secret, revealed through seal-then-reveal so it can't be front-run. The registry has no owner, no upgrade path and no fees.
 
 ## Motivation
 
-Once a quantum computer can run Shor's algorithm, every secp256k1 key with a public key on chain is gone, and so is any way of proving who owns that account.
+A quantum computer running Shor's algorithm recovers any secp256k1 key whose public key is on chain. From then on, a signature proves nothing about who owns the account.
 
-[EIP-8425](./eip-8425.md) recovers accounts with a seed proof. That covers wallets derived from a seed, but not raw keys, exchanges, HSMs or MPC setups. The other approach, committing to a PQ key before a cutoff, only lives inside the protocol in current proposals, so it doesn't exist until a fork happens.
+[EIP-8425](./eip-8425.md) plans for that day. It freezes secp256k1 and lets owners recover by proving knowledge of their wallet seed. Before the freeze, owners migrate to PQ code through [EIP-8298](./eip-8298.md). That leaves two gaps:
 
-Commitments are worth most if they are made early and all in one place, so a fork can set a cutoff well before any quantum threat, and wallets have a single address to read. This ERC is that place. It records commitments and nothing else. Verifying signatures or seed proofs is left to whatever reads it: fork rules, ERC-8801 accounts or 4337 validators.
+1. **Owners without a seed.** Raw keys, exchanges, HSMs and MPC setups cannot make a seed proof. They have to migrate before the freeze, and until they do, their migration is authorized by the same key that is about to break.
+2. **The race before the freeze.** In EIP-8425, installing regular code ends seed recovery, "including when a compromised signer migrates first". If an attacker can forge signatures before the freeze takes effect, the attacker migrates first, and the owner has nothing on chain that shows the account was theirs.
+
+Both gaps close if every account can commit early, in a place that secp256k1 can never change afterwards, with a timestamp a fork can compare against its cutoff. Validators already get this: [EIP-8483](./eip-8483.md) has them commit PQ material long before BLS breaks, through a channel that does not depend on BLS. This ERC does the same for accounts. It needs no fork, and it works today.
+
+The registry only records commitments. Checking signatures or proofs against them is left to whatever reads the registry: a fork rule, a PQ smart account, or a 4337 validator. One shared address matters because a commitment is only useful if forks and wallets know where to find it.
+
+### Prior work
+
+- **Michael Connor's 2024 proposal.** In December 2024, Michael Connor proposed on Ethereum Magicians a registry where each address stores the hash of a secret, later proven with a STARK. He disallowed overwrites, left rotation and front-running open, and planned an ERC if the idea gained traction. This ERC is that registry, with rotation and front-running solved.
+- **Commitment format.** The `keccak256(alg || pk)` commitment matches the one in the "Correctable Enrollment" design for a protocol-level registry, so a fork can import entries made before its cutoff unchanged.
+- **[ERC-8373](./eip-8373.md).** It binds classical keys to PQ keys through anchored statements, for signed artifacts and identity. This ERC covers recovering accounts, and is complementary.
+- **Owner-managed key registries.** Registries that let the address itself rotate or revoke keys break along with the key: after Shor, a forged signature rotates them. Here that cannot happen.
 
 ## Specification
 
@@ -29,14 +41,25 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 ### Values
 
-- `alg`: an ERC-8801 scheme byte. `0` is invalid.
-- `commitment = keccak256(abi.encodePacked(alg, pk))`, which is `keccak256` of the ERC-8801 credential.
+- `alg`: a scheme byte from the table below. `0` is invalid.
+- `commitment = keccak256(abi.encodePacked(alg, pk))`
 - `secret`: 32 random bytes. It MUST NOT be derived from the account's secp256k1 key.
 - `rotationHash = keccak256(abi.encode(ROTATION_TAG, block.chainid, account, secret))`
 - `seal = keccak256(abi.encode(SEAL_TAG, block.chainid, account, alg, commitment, nextRotationHash, secret))`
 - `ROTATION_TAG = keccak256("PQRecoveryRegistry/rotation/v1")`
 - `SEAL_TAG = keccak256("PQRecoveryRegistry/seal/v1")`
-- `ROTATION_DELAY = 7200` blocks
+- `ROTATION_DELAY = 86400` seconds
+
+| `alg` | Scheme | `pk` |
+|---|---|---|
+| `0x01` | ML-DSA-44 (FIPS 204) | 1312 bytes |
+| `0x02` | ML-DSA-65 (FIPS 204) | 1952 bytes |
+| `0x03` | ML-DSA-87 (FIPS 204) | 2592 bytes |
+| `0x11` | SLH-DSA-SHA2-128s (FIPS 205) | 32 bytes |
+| `0x12` | SLH-DSA-SHA2-192s (FIPS 205) | 48 bytes |
+| `0x13` | SLH-DSA-SHA2-256s (FIPS 205) | 64 bytes |
+
+These bytes match the open Post-Quantum Account ERC draft, so `commitment` is the `keccak256` of that draft's `scheme || publicKey` credential. The registry accepts any non-zero byte, so schemes added later need no new registry.
 
 ### Interface
 
@@ -67,37 +90,34 @@ interface IPQRecoveryRegistry {
 
 ### Rules
 
-- `register` MUST revert on any zero argument, or if `msg.sender` already has an entry. Otherwise it MUST store the entry, set `registeredAt = updatedAt = block.number`, and emit `Registered`.
-- `seal` MUST revert on zero or on a seal already recorded. Otherwise it MUST record `sealedAt[sealHash] = block.number` and emit `Sealed`. Anyone MAY call it.
-- `rotate` MUST revert on any zero argument, if `account` has no entry, or if the secret does not match the stored `rotationHash`. Let `at = sealedAt[seal(...)]`. It MUST revert unless `at != 0`, `block.number >= at + ROTATION_DELAY`, and `at >= updatedAt`. Otherwise it MUST replace `alg`, `commitment` and `rotationHash`, set `updatedAt = block.number`, increment `nonce`, and emit `Rotated`. It MUST NOT change `registeredAt`. Anyone MAY call it.
+All times are `block.timestamp`.
+
+- `register` MUST revert on any zero argument, or if `msg.sender` already has an entry. Otherwise it MUST store the entry, set `registeredAt = updatedAt = block.timestamp`, and emit `Registered`.
+- `seal` MUST revert on zero or on a seal already recorded. Otherwise it MUST record `sealedAt[sealHash] = block.timestamp` and emit `Sealed`. Anyone MAY call it.
+- `rotate` MUST revert on any zero argument, if `account` has no entry, or if the secret does not match the stored `rotationHash`.
+  - Let `at = sealedAt[seal(...)]`. It MUST revert unless `at != 0`, `block.timestamp >= at + ROTATION_DELAY`, and `at >= updatedAt`.
+  - Otherwise it MUST replace `alg`, `commitment` and `rotationHash`, set `updatedAt = block.timestamp`, increment `nonce`, and emit `Rotated`.
+  - It MUST NOT change `registeredAt`. Anyone MAY call it.
 - `registeredBy(account, cutoff)` MUST return `registeredAt != 0 && registeredAt <= cutoff`.
 - The registry MUST have no owner, admin, upgrade path or fees. It SHOULD be deployed at the same address on every chain.
 
 ### Consumers
 
-- A fork that honors the registry SHOULD pick a cutoff block and accept only entries where `registeredBy` is true.
+- A fork SHOULD pick a cutoff timestamp and accept only entries where `registeredBy` is true. When a frozen account has such an entry, the fork MAY let a signature from the committed key install successor code, and SHOULD give the entry priority over a migration made after the cutoff.
 - An account or validator MAY accept `pk` for `account` when `keccak256(abi.encodePacked(alg, pk)) == entryOf(account).commitment`.
 
 ## Rationale
 
-### How it fits with other proposals
-
-This ERC is the on-chain commitment layer the post-quantum proposals assume, deployable today with no fork:
-
-- **[EIP-8425](./eip-8425.md), Quantum Freeze and Account Recovery.** It recovers frozen accounts by seed proof and has no path for keys committed in advance. A fork can add one rule: an account with `registeredBy(account, cutoff)` may install code that verifies the committed key. That covers accounts a seed proof can't recover.
-- **[ERC-8801](./eip-8801.md), Post-Quantum Account.** It uses the same scheme bytes and the same credential. An account can register `keccak256(credential)` here before it migrates, and later check its ERC-8801 credential against the entry.
-- **Protocol-level enrollment registries,** such as the "Correctable Enrollment" design for EOAs. They use the same `keccak256(alg || pk)` commitment, so a fork can import pre-cutoff entries from this contract as they are.
-- **ML-DSA and SLH-DSA verification precompiles.** Consumers use these to verify signatures from the committed key. The registry itself never calls them.
-
-- **Registering once, never changed by ECDSA.** If a secp256k1 signature could overwrite an entry, a quantum attacker would overwrite all of them. The first registration does use ECDSA, which is why `registeredAt` exists: a fork only trusts entries made before its cutoff.
-- **Hash secret, not a PQ signature.** Verifying a PQ signature in the EVM costs millions of gas today, and the precompiles are still drafts. A preimage is post-quantum and cheap. Wallets can derive it from the seed along a hardened, hash-only path, so there is nothing extra to back up.
-- **Seal then reveal.** A bare preimage sitting in the mempool can be copied. The seal fixes the new key to the secret before the secret is public. An attacker's seal made after the reveal is newer and still has to wait out the delay, and by then the secret has been spent. `at >= updatedAt` kills seals left over from an earlier epoch.
-- **ERC-8801 scheme bytes and credentials.** No second scheme table to maintain, and an ERC-8801 account can check its credential against this registry directly.
-- **Chain id and account in every hash.** The registry has the same address on every chain, so these stop a secret being replayed on another chain or another account.
+- **Registering once, never changed by ECDSA.** If a secp256k1 signature could overwrite an entry, a quantum attacker would overwrite all of them. Registration itself uses ECDSA, which is why `registeredAt` exists: a fork trusts only entries made before its cutoff.
+- **Rotation is needed.** People lose keys and make mistakes. Without rotation, a wrong entry is stuck forever, because a second registration is not allowed.
+- **A hash secret, not a PQ signature, for rotation.** Verifying a PQ signature in the EVM costs over a million gas today, and the precompiles are drafts. A preimage is post-quantum, cheap, and works with any scheme. A wallet can derive the secret from the seed along a hardened, hash-only path, so there is no extra backup.
+- **Seal then reveal.** A bare preimage in the mempool can be copied. The seal fixes the new key to the secret before the secret is public. An attacker's seal, made after the reveal, is newer and still has to wait the delay, and by then the secret has been spent. The rule `at >= updatedAt` stops seals left over from an earlier epoch.
+- **Timestamps.** The cutoffs in EIP-8425 and related designs are timestamps, and block times differ between chains, so a time-based delay is the same everywhere.
+- **Chain id and account in every hash.** The registry has the same address on every chain, so a secret can't be replayed on another chain or for another account.
 
 ## Backwards Compatibility
 
-This ERC adds a new contract and changes nothing existing.
+This ERC adds a new contract and changes nothing existing. Contracts that cannot call `register` cannot use it.
 
 ## Test Cases
 
@@ -109,22 +129,23 @@ With `chainid = 1`, `account = 0x0000000000000000000000000000000000000001`, `sec
 - `rotationHash(account, secret) = 0xb7dba42c0b0c1af7906201d9e251eb503e20b181a4343dff083ad3e7309c52b1`
 - `seal(account, 0x02, 0xb22c…fdcf, nextRotationHash, secret) = 0x242e64a5f905c83e12e1e652ab4d107d620dc1e767d8ae66a49863060c3998e8`
 
-The reference tests also check:
-- a second `register` reverts;
-- `rotate` reverts on a wrong secret, a missing or too-young seal, and a seal older than the last update;
+The reference tests also check that:
+- a second `register` reverts, and registering from another address never touches an entry;
+- `rotate` reverts on a wrong secret (fuzzed), on a missing or too-young seal, and on a seal older than the last update;
 - a front-running seal is useless;
 - the hashes differ across accounts and chains.
 
 ## Reference Implementation
 
-See [`PQRecoveryRegistry.sol`](../assets/erc-8810/PQRecoveryRegistry.sol) and [its tests](../assets/erc-8810/PQRecoveryRegistry.t.sol).
+See [`PQRecoveryRegistry.sol`](../assets/erc-8810/PQRecoveryRegistry.sol) (Solidity 0.8.39, no dependencies) and [its tests](../assets/erc-8810/PQRecoveryRegistry.t.sol).
 
 ## Security Considerations
 
 - **Register early.** An entry made after quantum attackers exist could be theirs. Consumers MUST check `registeredAt` against a cutoff they trust.
-- **Censorship.** If the owner's reveal is censored for `ROTATION_DELAY` blocks after an attacker has seen the secret, the attacker's seal can mature first. Send reveals privately.
-- **Secrets are single-use.** One that leaks before its reveal lets an attacker seal first. A secret derived from the secp256k1 key is worthless.
+- **Censorship.** If the owner's reveal is censored for `ROTATION_DELAY` after an attacker has seen the secret, the attacker's seal can mature first. Send reveals privately.
+- **Secrets are single-use.** A secret that leaks before its reveal lets an attacker seal first. A secret derived from the secp256k1 key is worthless.
 - **Rotation changes the key.** A consumer that caches `pk` SHOULD re-check that the commitment is still current.
+- **Timestamps.** Block proposers can shift `block.timestamp` by a few seconds, which is negligible next to a cutoff or a one-day delay.
 - **The registry moves no funds.** Protection comes from a fork rule or an account that honors it. Assets moved before a freeze are out of scope.
 
 ## Copyright

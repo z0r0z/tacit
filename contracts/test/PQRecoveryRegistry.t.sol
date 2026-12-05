@@ -14,7 +14,7 @@ contract PQRecoveryRegistryTest is Test {
 
     function setUp() public {
         reg = new PQRecoveryRegistry();
-        vm.roll(100);
+        vm.warp(1_000_000);
     }
 
     function _register() internal returns (bytes32 c) {
@@ -33,9 +33,9 @@ contract PQRecoveryRegistryTest is Test {
         PQRecoveryRegistry.Entry memory e = reg.entryOf(alice);
         assertEq(e.commitment, c);
         assertEq(e.alg, 1);
-        assertEq(e.registeredAt, 100);
-        assertTrue(reg.registeredBy(alice, 100));
-        assertFalse(reg.registeredBy(alice, 99));
+        assertEq(e.registeredAt, 1_000_000);
+        assertTrue(reg.registeredBy(alice, 1_000_000));
+        assertFalse(reg.registeredBy(alice, 999_999));
         assertFalse(reg.registeredBy(attacker, 1e9));
     }
 
@@ -62,14 +62,14 @@ contract PQRecoveryRegistryTest is Test {
         bytes32 c2 = reg.commitmentOf(2, hex"1234");
         bytes32 next = reg.rotationHashOf(alice, S2);
         reg.seal(reg.sealOf(alice, 2, c2, next, S1));
-        vm.roll(block.number + reg.ROTATION_DELAY());
+        vm.warp(block.timestamp + reg.ROTATION_DELAY());
         vm.prank(attacker); // a sponsor may submit; the secret is the authority
         reg.rotate(alice, 2, c2, next, S1);
         PQRecoveryRegistry.Entry memory e = reg.entryOf(alice);
         assertEq(e.commitment, c2);
         assertEq(e.alg, 2);
         assertEq(e.nonce, 1);
-        assertEq(e.registeredAt, 100); // the cutoff anchor never moves
+        assertEq(e.registeredAt, 1_000_000); // the cutoff anchor never moves
         assertEq(e.rotationHash, next);
     }
 
@@ -78,7 +78,7 @@ contract PQRecoveryRegistryTest is Test {
         bytes32 c2 = reg.commitmentOf(2, hex"1234");
         bytes32 next = reg.rotationHashOf(alice, S2);
         reg.seal(reg.sealOf(alice, 2, c2, next, S2));
-        vm.roll(block.number + reg.ROTATION_DELAY());
+        vm.warp(block.timestamp + reg.ROTATION_DELAY());
         vm.expectRevert(PQRecoveryRegistry.WrongSecret.selector);
         reg.rotate(alice, 2, c2, next, S2);
     }
@@ -90,7 +90,7 @@ contract PQRecoveryRegistryTest is Test {
         vm.expectRevert(PQRecoveryRegistry.SealTooYoung.selector);
         reg.rotate(alice, 2, c2, next, S1);
         reg.seal(reg.sealOf(alice, 2, c2, next, S1));
-        vm.roll(block.number + reg.ROTATION_DELAY() - 1);
+        vm.warp(block.timestamp + reg.ROTATION_DELAY() - 1);
         vm.expectRevert(PQRecoveryRegistry.SealTooYoung.selector);
         reg.rotate(alice, 2, c2, next, S1);
     }
@@ -102,7 +102,7 @@ contract PQRecoveryRegistryTest is Test {
         bytes32 c2 = reg.commitmentOf(2, hex"1234");
         bytes32 next = reg.rotationHashOf(alice, S2);
         reg.seal(reg.sealOf(alice, 2, c2, next, S1));
-        vm.roll(block.number + reg.ROTATION_DELAY());
+        vm.warp(block.timestamp + reg.ROTATION_DELAY());
 
         bytes32 cA = reg.commitmentOf(2, hex"dead");
         bytes32 nextA = reg.rotationHashOf(alice, keccak256("attacker"));
@@ -111,7 +111,7 @@ contract PQRecoveryRegistryTest is Test {
         reg.rotate(alice, 2, cA, nextA, S1);
 
         reg.rotate(alice, 2, c2, next, S1);
-        vm.roll(block.number + reg.ROTATION_DELAY());
+        vm.warp(block.timestamp + reg.ROTATION_DELAY());
         vm.expectRevert(PQRecoveryRegistry.WrongSecret.selector);
         reg.rotate(alice, 2, cA, nextA, S1);
     }
@@ -126,10 +126,10 @@ contract PQRecoveryRegistryTest is Test {
         bytes32 c2 = reg.commitmentOf(2, hex"1234");
         bytes32 next = reg.rotationHashOf(alice, S2);
         reg.seal(reg.sealOf(alice, 2, c2, next, S1));
-        vm.roll(block.number + reg.ROTATION_DELAY());
+        vm.warp(block.timestamp + reg.ROTATION_DELAY());
         reg.rotate(alice, 2, c2, next, S1);
 
-        vm.roll(block.number + reg.ROTATION_DELAY());
+        vm.warp(block.timestamp + reg.ROTATION_DELAY());
         vm.expectRevert(PQRecoveryRegistry.SealPredatesUpdate.selector);
         reg.rotate(alice, 3, c3, next3, S2);
     }
@@ -139,6 +139,28 @@ contract PQRecoveryRegistryTest is Test {
         bytes32 h = reg.rotationHashOf(alice, S1);
         vm.chainId(10);
         assertTrue(reg.rotationHashOf(alice, S1) != h);
+    }
+
+    /// No secret other than the registered one rotates the entry, even with a correctly aged seal.
+    function testFuzz_wrongSecretNeverRotates(bytes32 guess) public {
+        vm.assume(guess != S1);
+        _register();
+        bytes32 c2 = reg.commitmentOf(2, hex"1234");
+        bytes32 next = reg.rotationHashOf(alice, S2);
+        reg.seal(reg.sealOf(alice, 2, c2, next, guess));
+        vm.warp(block.timestamp + reg.ROTATION_DELAY());
+        vm.expectRevert(PQRecoveryRegistry.WrongSecret.selector);
+        reg.rotate(alice, 2, c2, next, guess);
+    }
+
+    /// Registering from any other address never touches alice's entry.
+    function testFuzz_registerOnlyWritesSender(address other, bytes32 c, bytes32 r) public {
+        vm.assume(other != alice && c != 0 && r != 0);
+        bytes32 mine = _register();
+        vm.prank(other);
+        reg.register(3, c, r);
+        assertEq(reg.entryOf(alice).commitment, mine);
+        assertEq(reg.entryOf(other).commitment, c);
     }
 
     function test_doubleSeal() public {
