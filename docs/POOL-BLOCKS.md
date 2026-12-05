@@ -62,6 +62,12 @@ The execution state root is what makes the rest checkable from proofs alone: any
 nullifier is spent) is checked against it with one storage proof (`eth_getProof`), and the root itself is the sync committee's, carried by a
 proof the Bitcoin side checks inside its own.
 
+The same record also dates the Bitcoin and Ethereum checkpoint our own nodes publish (`own-nodes/checkpoint.sh`,
+`https://node.tacit.finance/checkpoints/`), as `ck`: `at` (when it was taken), `btc` and `eth` (its block heights), `rec` and `recSha3` (the
+SHA3-256 of a record of every Bitcoin block from genesis to `rec`, each hashed with SHA3-256) and `fileSha3` (the SHA3-256 of the checkpoint
+file). The relay compares its Bitcoin and Ethereum blocks with its own sources before writing it. The first Ethereum block that carries a
+digest shows the checkpoint existed by then.
+
 ## Who proved a block
 
 A block names its prover when a community prover made the proof of one of its notes: the proof pool records, for each proof it takes, the

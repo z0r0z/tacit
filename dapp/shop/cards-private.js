@@ -15,13 +15,13 @@
 //    would show the buyer's holder tier); the order's deadline is rounded to ten minutes.
 //
 // The key, the pool module, the route and the API are loaded or reached through what is passed in, so a test can stand in for them.
-import { ownerOfData, boxOfData, decodeAddress, pinFee, privateOrder, boardEntry, TETH_ID, UNIT, amountText, sameAddress, cardName, boxAddress, probeOrder, recipientProblem,
-  pickPrivateNote, coarseDeadline } from '/shop/cards.js?cb=22e88ad2';
+import { owedData, nftBalanceData, chainPayLink, CARDS_CHAIN, ownerOfData, boxOfData, decodeAddress, pinFee, privateOrder, boardEntry, TETH_ID, UNIT, amountText, sameAddress, cardName, boxAddress, probeOrder, recipientProblem,
+  pickPrivateNote, coarseDeadline } from '/shop/cards.js?cb=d89ad07e';
 
 const API = 'https://api.tacit.finance';
 const NODE = 'https://ethereum-rpc.publicnode.com';      // where a chain read goes when the route cannot carry it (public data only: nothing of the order)
 
-export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/key.js?cb=28497f62'), loadUx = () => import('/trade/poolux.js?cb=59d125e5'),
+export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/key.js?cb=362e21c4'), loadUx = () => import('/trade/poolux.js?cb=59d125e5'),
   loadRoute = () => import('/private-route.js?cb=6c16db65'), loadSeal = () => Promise.all([import('/sp1-stdin.js'), import('/sealed-input.js?cb=e46f5303'), import('/vendor/tacit-deps.min.js')]),
   loadHash = () => import('/vendor/tacit-deps.min.js'), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = () => Math.floor(Date.now() / 1000) }) {
   let session = null, keyMod = null, boxChecked = false, routeP = null;
@@ -143,5 +143,51 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
     return { recipient: to, box, order, arrived };
   }
 
-  return { buy, plan, openKey, used };
+  // Paying from the Tacit chain: the order is made and posted here (the card to `to`, the price a TAC exit to the order's box), and the buyer pays it from their Tacit
+  // wallet on the page the link opens, with the address and amount filled in. Nothing is paid by this call. -> { box, order, recipient, link, watch }
+  // `watch(onState, stop)`: reads, through the same private route, whether the box's TAC has landed (state 'landed': owed by the chain or already in the box) and whether
+  // the card is at the recipient (state 'arrived'), until the order's deadline; resolves with the last state ('arrived' or 'expired').
+  async function prepareChain({ x, shop, to, tac, say, check = null, origin = location.origin }) {
+    const L = x.listing, price = BigInt(L.priceTac);
+    if (price === 0n || price % UNIT !== 0n) throw new Error('This card has no TAC price to pay from the Tacit chain.');
+    const connected = [conn.W.account, ...(conn.W.accounts || [])].filter(Boolean);
+    const why = recipientProblem(to, { shop, collection: L.collection, connected, used });
+    if (why) throw new Error(why);
+    const R = await route();
+    if (check && !(await check(R.read))) throw new Error('That one is gone: sold, taken off sale, or no longer in the seller\'s wallet. Nothing was paid.');
+    const order = { ...privateOrder({ id: x.id, recipient: to, price, eth: false, now: now() }), deadline: coarseDeadline(now()) };
+    const box = await boxFor(shop, order, R.read);
+    say('Making the order, through the private route.');
+    let res = null;
+    try { res = await (await R.api(`${API}/shop/order`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(boardEntry(L, x.sig, order)) })).json(); }
+    catch (e) { throw new Error(`${e?.message || 'The relay could not be reached.'} Nothing was paid.`); }
+    if (!res?.ok) throw new Error(`The relay's order board did not take it (${res?.error || 'no answer'}). Nothing was paid.`);
+    used.push(to);
+    const until = Number(order.deadline);
+    const word = (r) => (typeof r === 'string' && r.length > 2 ? BigInt(r) : 0n);
+    // each read: through the private route, bounded to 8 s, and if that does not answer, the page's own node (these are public facts about the card and the box)
+    const look = (method, params) => Promise.race([R.read(method, params), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 8000))]).catch(() => rpc(method, params));
+    async function watch(onState, stop = () => false) {
+      let last = '';
+      while (now() < until && !stop()) {
+        let state = 'waiting';
+        try {
+          const owner = decodeAddress(await look('eth_call', [{ to: L.collection, data: ownerOfData(L.tokenId) }, 'latest']));
+          if (sameAddress(owner, to)) state = 'arrived';
+          else {
+            const [owed, held] = await Promise.all([look('eth_call', [{ to: CARDS_CHAIN, data: owedData(box) }, 'latest']), look('eth_call', [{ to: tac, data: nftBalanceData(box) }, 'latest'])]);
+            if (word(owed) + word(held) >= price) state = 'landed';
+          }
+        } catch { state = last || 'waiting'; /* a read that failed is asked again */ }
+        // the page's reaction is outside the reads' try: a fault there must not look like a failed read and loop for ever
+        if (state !== last) { last = state; try { onState(state); } catch (e) { console.warn('chain order watcher:', e?.message || e); } }
+        if (state === 'arrived') return 'arrived';
+        await sleep(10000);
+      }
+      return stop() ? 'stopped' : 'expired';
+    }
+    return { box, order, recipient: to, link: chainPayLink(origin, box, price), watch };
+  }
+
+  return { buy, prepareChain, plan, openKey, used };
 }

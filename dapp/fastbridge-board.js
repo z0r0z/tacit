@@ -48,7 +48,7 @@ const canonical = (o) => JSON.stringify(Object.fromEntries(Object.keys(o).sort()
 // The members an ad, its reverse terms and a want may have, and no others: the board and every page that reads an ad check them (checkAd, checkWant), so a
 // signed ad with a member of its own (a name like __proto__, junk, a field no reader looks for) is not listed, and a new member reaches the board and the pages
 // that read it together. A provider whose ad carries one a page does not yet know is not shown by that page until it is updated.
-export const AD_MEMBERS = ['v', 'claimPub', 'gateway', 'btcAsset', 'evmAsset', 'minAmount', 'maxAmount', 'available', 'feeBps', 'flatFee', 'csvBlocks', 'evmWindowSecs', 'anyTac', 'reverse', 'name', 'at', 'until', 'sig'];
+export const AD_MEMBERS = ['v', 'claimPub', 'gateway', 'btcAsset', 'evmAsset', 'minAmount', 'maxAmount', 'available', 'feeBps', 'flatFee', 'csvBlocks', 'evmWindowSecs', 'anyTac', 'lineageBps', 'reverse', 'name', 'at', 'until', 'sig'];
 export const REVERSE_MEMBERS = ['minAmount', 'maxAmount', 'available', 'feeBps', 'flatFee', 'csvBlocks', 'evmWindowSecs'];
 export const WANT_MEMBERS = ['v', 'pub', 'btcAsset', 'amount', 'maxFeeBps', 'at', 'until', 'sig'];
 // a name is shown as it is written: no markup brackets, no control, line or paragraph separator characters, and no marks that turn the direction of text
@@ -68,6 +68,7 @@ export const dropDigest = (id) => sha256(concatBytes(te.encode('tacit-fast-drop-
 export const OWN_PROVIDERS = Object.freeze({
   '0328522a56ebeba820c4bcf23ed102026702b711caea618e32f8a050e4b25b7d84': 'Tacit',      // TAC for TAC (fastbridge-lp/config.render.json)
   '028bfd499e1c84805a3d8ceaf671e6bb46507fb13c02102f27f65f1682a2cf4171': 'Tacit',      // Bitcoin and ETH (fastbridge-lp/config.btc-eth.render.json)
+  '034bc299e3e857961e5e9a4a0206ca1ad39101a4639b5751bc2f79f48290fc72fe': 'Tacit',      // tETH (fastbridge-lp/config.teth.render.json)
 });
 export const adLabel = (ad) => OWN_PROVIDERS[String(ad.claimPub || '').replace(/^0x/, '').toLowerCase()] || `Provider ${bytesToHex(sha256(te.encode(`${String(ad.claimPub || '').replace(/^0x/, '').toLowerCase()}:${String(ad.name || '')}`))).slice(0, 12)}`;
 
@@ -82,20 +83,24 @@ const signedFor = (sig, digest, m) => {
 const scalar32 = (priv) => (priv instanceof Uint8Array ? priv : typeof priv === 'bigint' ? bigintToBytes32(priv) : hexToBytes(strip(priv)));
 
 // A provider's ad, signed with its claim key: what it takes and charges, what it can take now, and for how long the ad stands.
+// AD_VERSION is the provider code's: an ad from code before it is not listed, and its board answer says to update.
+export const AD_VERSION = 2;
 export function signAd(ad, claimPriv) {
-  const body = { v: 1, ...ad };
+  const body = { v: AD_VERSION, ...ad };
   return { ...body, sig: bytesToHex(signSchnorr(adDigest(body), scalar32(claimPriv))) };
 }
 
 // Throws a BoardError for an ad that is not whole, not signed by its claim key, or not current.
 export function checkAd(ad, now) {
   const bad = (m) => { throw new BoardError(400, m); };
-  if (!ad || typeof ad !== 'object' || ad.v !== 1) bad('not an ad');
+  if (!ad || typeof ad !== 'object' || !Number.isInteger(ad.v) || ad.v > AD_VERSION) bad('not an ad');
+  if (ad.v < AD_VERSION) bad('the ad is from an older provider: update it (pull the repository and restart)');
   for (const k of ['claimPub', 'gateway']) if (!isStr(ad[k]) || !hex(66).test(ad[k])) bad(`the ad's ${k} is not a key`);
   for (const k of ['btcAsset', 'evmAsset']) if (!isStr(ad[k]) || !hex(64).test(strip(ad[k]))) bad(`the ad's ${k} is not an asset`);
   for (const k of ['minAmount', 'maxAmount', 'flatFee']) if (!isAmount(ad[k])) bad(`the ad's ${k} is not an amount`);
   if (ad.available != null && !isAmount(ad.available)) bad('the ad\'s available is not an amount');
   if (ad.anyTac != null && typeof ad.anyTac !== 'boolean') bad('the ad\'s anyTac is not true or false');
+  if (ad.lineageBps != null && (!Number.isInteger(ad.lineageBps) || ad.lineageBps < 1 || ad.lineageBps > 10000)) bad('the ad\'s lineageBps is out of range');
   for (const [k, max] of [['feeBps', 10000], ['csvBlocks', 4032], ['evmWindowSecs', 86400 * 7]]) if (!Number.isInteger(ad[k]) || ad[k] < 0 || ad[k] > max) bad(`the ad's ${k} is out of range`);
   // A provider that also sells the other way (TAC on Bitcoin for private TAC in the pool) says so with the terms of that direction. The assets are the ad's own.
   if (ad.reverse != null) {

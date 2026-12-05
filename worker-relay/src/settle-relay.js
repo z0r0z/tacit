@@ -25,7 +25,7 @@ import { confidentialJob, confidentialWake, confidentialBatch, confidentialAck, 
 import { makeBatchWindow } from './lib/batch-window.js';
 import { memoSafeOrder } from './lib/memo-order.js';
 import { makeJobPicker } from './lib/job-picker.js';
-import { proveSettle, proveMixed, proveSealed, proveStdin, boardAlive, withStageReport } from './lib/prover.js';
+import { proveSettle, proveMixed, proveSealed, boardAlive, withStageReport } from './lib/prover.js';
 import { makeSerial } from './lib/serial.js';
 import { runLoops } from './lib/worker-loops.js';
 import { quoteTacForEth, deepest } from './lib/tac-quote.js';
@@ -206,10 +206,13 @@ async function submitSettle(proof, memos, label, { competitive = false, jobs = [
   assertMemosMatchProof(proof.publicValues, memos);
   // And they must land on the leaves they were sealed for: the pool pairs the list by place and takes any order that hashes right (lib/memo-pairing.js).
   assertMemoPairing(proof.publicValues, memos, jobs);
-  // Whoever lands this proof settles the op (see lib/landed-elsewhere.js), so a transaction carrying these public
-  // values is this job's result even when another sender landed it first.
+  // Whoever lands this proof settles the op (see lib/landed-elsewhere.js), so a transaction that ran these public
+  // values is this job's result even when another sender landed it first. Sent through another contract, only the
+  // pool's logs show what ran, and they carry the memos, not the public values: those are looked for second.
   const fromBlock = (await publicClient.getBlockNumber()) - LANDED_MARGIN_BLOCKS;
-  const landed = () => findCarrier({ client: publicClient, pool: POOL, needles: [proof.publicValues], fromBlock });
+  const logged = (memos || []).filter((m) => String(m || '').replace(/^0x/i, '').length >= 64);
+  const landed = async () => (await findCarrier({ client: publicClient, pool: POOL, needles: [proof.publicValues], fromBlock }))
+    || (logged.length ? findCarrier({ client: publicClient, pool: POOL, needles: logged, fromBlock }) : null);
   return submitCall({ address: POOL, abi: POOL_ABI, functionName: 'settle', args: [proof.publicValues, proof.proof, memos] }, label, { landed, competitive });
 }
 
@@ -348,7 +351,9 @@ async function sendCall(base, label, { gasLimit = null, landed = null, competiti
   const finishReverted = async (h) => {
     const other = await elsewhere();
     if (other) return other;
-    throw new Error(`${base.functionName} reverted ${h}`);
+    // The same call asked again names why, so the ack can say it (a moved pool is proved again, not shown as a bare hash).
+    const why = await wouldRevert().catch(() => null);
+    throw Object.assign(new Error(`${base.functionName} reverted ${h}`), why?.revertSelector ? { revertSelector: why.revertSelector } : {});
   };
   // Nothing we could send would succeed any more: our own landing, another sender's, or the revert itself.
   const settledOrDead = async (revert) => {
@@ -624,16 +629,16 @@ async function skipConsumed(job) {
 // A relayed wrap whose deposit the pool has not recorded can only revert. The dapp sends the job once the deposit
 // has a receipt, so a node a block behind is the usual cause: look again for a few blocks before failing it, and
 // fail it without proving.
-async function skipUnlanded(job) {
+export async function skipUnlanded(job, { client = publicClient, wait = sleep, ack = confidentialAck } = {}) {
   for (let i = 0; ; i++) {
-    const missing = await unlandedDeposits(job, { client: publicClient, pool: POOL });
+    const missing = await unlandedDeposits(job, { client, pool: POOL });
     if (!missing.length) return false;
     if (i >= 8) {
       log(`job ${job.jobId} type=${job.type} not proved: deposit ${missing[0]} is not on chain`);
-      await confidentialAck({ jobId: job.jobId, error: 'the deposit for this wrap is not on chain, so nothing was taken. If the deposit transaction has confirmed, the relay has not seen it yet: try Finish again in a minute, and do not send the deposit twice' });
+      await ack({ jobId: job.jobId, error: 'the deposit for this wrap is not on chain, so nothing was taken. If the deposit transaction has confirmed, the relay has not seen it yet: try Finish again in a minute, and do not send the deposit twice' });
       return true;
     }
-    await sleep(8);
+    await wait(8);
   }
 }
 
@@ -1194,6 +1199,15 @@ async function freeProveAllowed(type) {
 const pickJob = makeJobPicker({ confidentialJob, proveTurnEvery: CFG.proveTurnEvery, proveTurnSecs: CFG.proveTurnSecs, proveHoldSecs: CFG.proveHoldSecs });
 let pinnedNotedAt = 0;
 
+// The open-board sender loop's pass: the board is read at its poll, a job found is sent (openCycle takes the wallet's turn for the send), and an empty look waits out the poll.
+async function openSenderStep() {
+  try {
+    if (!(await fundsShort()) && await openCycle()) return;
+  } catch (e) {
+    log('open-board sender error (continuing):', e.message);
+  }
+  await sleep(Math.max(1, CFG.openBoardPollSecs));
+}
 async function cycle() {
   const short = await fundsShort();
   const paused = await pause.check();
@@ -1473,11 +1487,16 @@ async function main() {
   // and the top-up runs inside the wallet's turn so it never shares a nonce with another loop's settle.
   const count = Math.max(1, Math.min(4, Math.floor(CFG.settleConcurrency) || 1));
   if (count > 1) log(`running ${count} settle loops side by side; settles take turns on the wallet`);
+  // One more loop that only SENDS proofs from the open board and never proves: the loops above each sit in a prove for 25-43 s, and a holder's posted proof waited behind them
+  // (2026-12-01: 17 s on the board while all three were proving), then a send. Its sends take the wallet's turn like every other; the board's claim keeps two loops from sending one job.
+  const sender = CFG.openBoard && CFG.openSenderLoop;
+  if (sender) log('running a loop that only sends from the open board (OPEN_SENDER_LOOP=0 turns it off)');
   await runLoops({
-    count,
+    count: count + (sender ? 1 : 0),
     stopping: () => stopping,
     stopped: async () => { log('stopped cleanly'); process.exit(0); },
     step: async (i) => {
+      if (sender && i === count) return openSenderStep();
       try {
         let worked = await cycle();
         if (i > 0) { if (!worked) await idleWait(); return; }

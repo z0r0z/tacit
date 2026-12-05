@@ -1,8 +1,6 @@
-// TAC's page. index.html imports this when TAC's page opens (its address, /tac/, preloads it) or a link to it is pointed at, and calls
-// install() with what this code reads from its module: let and var bindings are read as ctx.X, so their changes there are seen here.
 export default function install(ctx) {
-const { $, $$, ADDR, BR, BRM, BR_SEEN, BR_TO_ON, BSW, BTC, BTC_TOKENS, CETH_POOL_ASSET_ID, CHAIN_HOP_WAIT, CHAIN_SWEEP, CSEND, E10, FLASH, HELD, HX, HXWB, MEMPOOL, NOTIFY_KEY, P, PERMIT_WAIT, S, TACB, TACSEND, TAC_BOOK, TAC_BTC_ID, TAC_POOL_ASSET_ID, TK, TPG_FLOOR, TPG_KNOWN, TPG_KNOWN_AT, TPX, XA, acctUsed, actBtc, addressId, ago, assetSendForm, brAct, brBridgeNow, brCheckText, brDiscover, brFail, brFirst, brId, brList, brLineWaiting, brHolds, brLongReason, brMarked, brPaid, brPrepSet, brPrepState, brPrepTick, brPreps, brRecords, brRow, brSplitDone, brSplitFee, brSplitLooking, brTagged, brTk, brTransfers, brTry, brUx, brWhy, bridgeRunAll, bridgeRunMerge, bswHas, bswMod, bswOpen, bswTick, bulkFee, busy, byValue, bytesToHex, calmMotion, chainAhead, chainCap, chainCapLine, chainClient, chainHeld, chainHopRun, chainInRun, chainMark, chainMods, chainNotTo, chainOn, chainOutRun, chainOverCap, chainPayRun, chainQuote, chainRecipient, chainSaid, chainScan, chainSentLine, chainSettle, chainShieldAhead, chainShieldRun, chainSweepFee, chainWarm, chainWayOf, chainWrapWarm, clearField, connect, copy, countAll, dashSoon, decodeTacitAddress, depositCallout, devBal, devOn, errText, ethCall, evm, fastRoute, fmt, freeNotes, gasNow, getDeviceMods, getUx, hexToBytes, html, hxChainEth, hxDevAny, hxLive, hxPreset, hxUsd, hxWalletBal, hxWalletBals, hxWays, keep, keyRow, load, loadBridge, loadBtc, loadHeld, loadTacHoldings, loadTacPrice, loadTacit, mergeSend, mount, multicall, nameAddrM, needKey, onEdit, openAddresses, openSheet, opsCompared, ownNow, parseUnits, payer, payingAccount, plain, planAll, planMerge, planPick, privateOf, qrModule, quoteErr, readPublicTac, render, rerender, resolveTo, resolveToM, satsFmt, say, sayErr, scanPrivate, segSub, setNotify, setPayer, heldParts, shLookingNote, short, shown, shownAs, sig, sleep, spendable, startNote, stepLi, store, strip, syncLink, tacPageOpen, tacPublicNow, tacWrapNow, tacitIsMine, tacitLanes, takeDraft, tcardQuoteSoon, toSelf, toast, tokOutNow, tokenSync, tokenWallet, tpgAct, tpgBusy, tpgPrice, viewAddr, vouchers, walletPriv, warn, wireFinish, wireSub, withKey, xoOn, xoOut, xoShown, your, txLink, chainShieldCost, chainCostPct, chainCostWorth, chainCostBlockLine } = ctx;
-const TCD_FILL = { at: 0 };   // (a Stake press made before the wallet's TAC was read: see tcardStakeFill)
+const { $, $$, xbCompact, ADDR, chainRecvRows, chainRecvCsv, BR, BRM, BR_SEEN, BR_TO_ON, BSW, BTC, BTC_TOKENS, CETH_POOL_ASSET_ID, CHAIN_HOP_WAIT, CHAIN_SWEEP, CSEND, E10, FLASH, HELD, HX, HXWB, MEMPOOL, NOTIFY_KEY, P, PERMIT_WAIT, S, TACB, TACSEND, TAC_BOOK, TAC_BTC_ID, TAC_POOL_ASSET_ID, TK, TPG_FLOOR, TPG_KNOWN, TPG_KNOWN_AT, TPX, XA, acctUsed, actBtc, addressId, ago, assetSendForm, brAct, brBridgeNow, brCheckText, brDiscover, brFail, brFirst, brId, brList, brLineWaiting, brHolds, brLongReason, brMarked, brPaid, brPrepSet, brPrepState, brPrepTick, brPreps, brRecords, brRow, brSplitDone, brSplitFee, brSplitLooking, brTagged, brTk, brTransfers, brTry, brUx, brWhy, bridgeRunAll, bridgeRunMerge, bswHas, bswMod, bswOpen, bswTick, bulkFee, busy, byValue, bytesToHex, calmMotion, chainAhead, chainCap, chainCapLine, chainClient, chainHeld, chainHopRun, chainInRun, chainMark, chainMods, chainNotTo, chainOn, chainOutRun, chainOverCap, chainPayRun, chainQuote, chainRecipient, chainSaid, chainScan, chainSentLine, chainSettle, chainShieldAhead, chainShieldRun, chainSweepFee, chainWarm, chainWayOf, chainWrapWarm, clearField, connect, copy, countAll, dashSoon, decodeTacitAddress, depositCallout, devBal, devOn, errText, ethCall, evm, fastRoute, fmt, freeNotes, gasNow, getDeviceMods, getUx, hexToBytes, html, hxChainEth, hxDevAny, hxLive, hxPreset, hxUsd, hxWalletBal, hxWalletBals, hxWays, keep, keyRow, load, loadBridge, loadBtc, loadHeld, loadTacHoldings, loadTacPrice, loadTacit, mergeSend, mount, multicall, nameAddrM, needKey, onEdit, openAddresses, openSheet, opsCompared, ownNow, parseUnits, payer, payingAccount, plain, planAll, planMerge, planPick, privateOf, qrModule, quoteErr, readPublicTac, render, rerender, resolveTo, resolveToM, satsFmt, say, sayErr, scanPrivate, segSub, setNotify, setPayer, heldParts, shLookingNote, short, shown, shownAs, sig, sleep, spendable, startNote, stepLi, store, strip, syncLink, tacPageOpen, tacPublicNow, tacWrapNow, tacitIsMine, tacitLanes, takeDraft, tcardQuoteSoon, toSelf, toast, tokOutNow, tokenSync, tokenWallet, tpgAct, tpgBusy, tpgPrice, viewAddr, vouchers, walletPriv, warn, wireFinish, wireSub, withKey, xoOn, xoOut, xoShown, your, txLink, chainShieldCost, chainCostPct, chainCostWorth, chainCostBlockLine } = ctx;
+const TCD_FILL = { at: 0 };
 function idMark(a, size = 40) {
   const h = addressId(a).replace(/·/g, ''), hue = Math.round((parseInt(h.slice(0, 2), 16) / 256) * 360);
   let bits = parseInt(h.slice(2, 10), 16), d = '';
@@ -67,8 +65,6 @@ render.tac = () => {
   tacPoolPlace();
 };
 load.tac = () => {
-  // The live panel can paint without the action modules, but every primary TAC
-  // action needs them. Fetch them once the first paint has had an idle turn.
   if (chainOn()) (window.requestIdleCallback || setTimeout)(() => chainMods().catch(() => {}));
   loadTacPrice(false, !!$('#tac-px')?.open).then(paintTacPrice).catch(() => {});
   if (S.key) loadHeld().then(() => rerender('tac'), () => {});
@@ -141,7 +137,7 @@ function renderBridge(el) {
   wireSub(el, 'brm', (m) => { BRM.mode = m; delete FLASH['bt-status']; keep($('#sheet-tac'), render.tac); });
   if (BRM.mode !== 'out') return renderBridgeIn($('#brm-form'));
   if (!P.scan && !P.scanning && !P.err) scanPrivate().then(() => rerender('tac')).catch(() => rerender('tac'));
-  xoOut($('#brm-form'), $('#bt-status'), XA.tac);
+  xoOut($('#brm-form'), $('#bt-status'), XA.tac, 'out');
 }
 function renderBridgeIn(el) {
   if (!needKey(el, BRM.mode === 'out' ? 'Burn private TAC on Ethereum and it arrives at your own Bitcoin address.'
@@ -162,16 +158,18 @@ function renderBridgeIn(el) {
   if (BR.act && (!bulk || (BR.act === 'merge' && !bulk.merge.groups.length))) BR.act = null;
   if (BR.act) BR.pick = null;
   mount(el, html`
-    <p class="lede-s">TAC on your Bitcoin address becomes private TAC on Ethereum. You pay a Bitcoin fee, in sats. It arrives once Bitcoin’s proof on Ethereum records the burn, usually a few hours, up to a day. Tick the receipt’s choice to arrive as public TAC (ERC20), or press Withdraw after. <a href="/bridge/">How the bridge is proven</a></p>
+    <p class="lede-s">TAC on your Bitcoin address becomes private TAC on Ethereum, usually within a few hours, up to a day. You pay the Bitcoin fee in sats. <a href="/bridge/">How the bridge is proven</a></p>
     ${ctx.brLooking === pub ? html`<p class="note">Checking your Bitcoin history once for bridges this device has not seen. This can take a minute.</p>` : ''}
     ${preps.length || swaps.length ? html`<div class="lbl"><span>Getting ready</span></div><ul class="acts brs">${preps.map(brPrepRow)}${swaps.map(bswRow)}</ul>` : ''}
     ${recs.length ? html`<div class="lbl"><span>On the way</span></div><ul class="acts brs">${recs.map(brRow)}</ul>` : ''}
     ${done.length ? html`<div class="lbl"><span>Arrived</span></div><ul class="acts brs">${done.map(brRow)}</ul>` : ''}
     ${recs.length || done.length ? html`<div class="status" role="status" id="br-rstatus"></div>` : ''}
     ${recs.length && notifyOffer() ? html`<div class="actr-f"><button class="link" type="button" id="br-notify">Tell me when a bridge arrives or needs me</button>: a notice from this browser while this tab is in the background.</div>` : ''}
+    <div id="br-back"></div>
+    <div id="br-native">
     <div class="lbl"><span>TAC on Bitcoin</span>${b?.notes ? html`<button type="button" id="br-re">refresh</button>` : ''}</div>
     ${!b?.notes ? (b?.err ? html`<p class="note err">${errText(b.err)} <button class="link" type="button" id="br-re">Try again</button></p>` : html`<p class="note">Reading your TAC on Bitcoin…</p>`)
-      : !notes.length ? (brSplitLooking(pub) ? html`<p class="note">${brSplitLooking(pub)}</p>` : html`<p class="note">No TAC on this key’s Bitcoin address. <a href="#bitcoin/receive" data-link="bitcoin/receive">Receive TAC on Bitcoin</a>${xoShown(pub, XA.tac) ? ' TAC bridged from Ethereum is listed under To Bitcoin.' : ''}</p>`)
+      : !notes.length ? (brSplitLooking(pub) ? html`<p class="note">${brSplitLooking(pub)}</p>` : html`<p class="note">No TAC on this key’s Bitcoin address. <a href="#bitcoin/receive" data-link="bitcoin/receive">Receive TAC on Bitcoin</a></p>`)
       : html`<div class="brns" role="radiogroup" aria-label="TAC to bridge">${notes.map(brNote)}</div>${notes.length > 1 ? html`<p class="note">Each amount is one note on Bitcoin and goes whole.</p>` : ''}
         ${[brLineWaiting(notes), brSplitLooking(pub)].filter(Boolean).map((t) => html`<p class="note">${t}</p>`)}
         ${bulk ? html`<div class="brr-a brall">${bulk.merge.groups.length ? html`<button class="btn ghost" type="button" id="br-merge" aria-pressed="false">Merge notes</button>` : ''}<button class="btn ghost" type="button" id="br-all" aria-pressed="false">Bridge all</button></div>
@@ -184,6 +182,7 @@ function renderBridgeIn(el) {
     <button class="btn" type="button" id="br-go" disabled>Bridge to Ethereum</button>
     <div class="status" role="status" id="br-status"></div>
     <p class="note">A bridge from Bitcoin needs no Ethereum gas: the relay sends the Ethereum side. The Bitcoin fee is paid in sats from your Bitcoin address. <button class="link" type="button" id="br-addrs">Your addresses and what each is for</button></p>
+    </div>
     <details class="lockmore"><summary>A bridge you started is not listed</summary>
       <p class="note">One started on another device, or in the classic app, is rebuilt from its burn or move transaction and this key.</p>
       <div class="amt text"><input id="br-txid" placeholder="Burn or move transaction id" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Burn or move transaction id"></div>
@@ -192,6 +191,7 @@ function renderBridgeIn(el) {
       <button class="btn ghost" type="button" id="br-find">Find it</button>
       <div class="status" role="status" id="br-fstatus"></div>
     </details>`);
+  if (xoShown(pub, XA.tac) && xbCompact($('#br-back', el), $('#bt-status'), XA.tac) && b?.notes && !notes.length) $('#br-native', el).hidden = true;
   for (const r of $$('#br-re', el)) r.onclick = () => busy(r, async () => { BR.err = null; BR.rv = null; await Promise.allSettled([loadBridge(true), loadBtc(true)]); rerender('tac'); });
   $$('[data-bract]', el).forEach((x) => x.onclick = () => busy(x, (run) => brAct(run, x.dataset.bract, x.dataset.brid)));
   $('#br-addrs', el).onclick = () => openAddresses();
@@ -398,8 +398,6 @@ async function brSend(run, n, plan = null) {
     Promise.allSettled([loadBridge(true), loadBtc(true)]).then(() => rerender('tac'));
   } catch (e) { run.fail(status, brNoSats(e)); }
 }
-// The move spends one coin whole. When this key's coins (and silent payments, which sit apart from the address) add up to what it needs after one fee, say so and offer to make them one coin.
-// The sweep goes to this key's own address and nowhere else; the preview is read first, and the send stops if the fee has risen past it.
 const brSatsText = (v) => `${Number(v).toLocaleString('en-US')} sats`;
 async function brCombine(rc, pub, need, alive, again) {
   const plan = await withKey((t) => t.buildAndBroadcastSatsSend({ sweep: { minOut: need }, preview: true }), pub).catch(() => null);
@@ -435,7 +433,6 @@ const brMergeSend = (pub, ns, plan) => mergeSend({ withKey: (fn) => withKey(fn, 
   return r;
 });
 const brStartNote = async (pub, n, publicTo) => startNote(await loadTacit(), { withKey: (fn) => withKey(fn, pub), mem: store, pub, walletPub: hexToBytes(pub), priv: () => walletPriv(), note: n, publicTo, errText });
-// The coins this key's Bitcoin address can pay a fee from, and what else is there that does not count as free (sats): held for a bridge in progress, locked as collateral, in coins that carry tokens or are not checked yet, in coins under the 546-sat dust line, or in silent payments (the Bitcoin sheet's balance counts those; they are not coins at the address, so no fee can come from them).
 const brFree = (pub) => withKey(async (t) => {
   const { free, held } = await t.getUtxos(t.wallet.address(), null, { split: true }), coins = await t.pickSafeCommitSats(free);
   const usable = new Set(coins.map((u) => `${u.txid}:${u.vout}`)), hold = { bridge: 0n, lock: 0n, other: 0n, dust: 0n, silent: BTC.pub === pub ? BigInt(BTC.silent || 0n) : 0n };
@@ -564,9 +561,7 @@ function tacSeenKeep(k, places) {
   } catch { }
 }
 const tacSeenOn = (k, places) => { const seen = k ? tacSeen(k) : null; return seen ? places.map((p) => (p.v == null && seen[p.key] != null ? { ...p, v: BigInt(seen[p.key]), bad: false, seen: true } : p)) : places; };
-// TAC in a shield that is waiting for its block: out of the public list, not yet in the pool's. From the pool card's own read when it is up, else the page's holdings read.
 const tacJoining = (k) => (ctx.TPOOL.api?.totals().joining || 0n) || (HELD.pub === k ? HELD.sats?.find((a) => a.ticker === 'TAC')?.joining ?? 0n : 0n);
-// Where those shields are, in a clause (secret.js shieldLine), and the shields the pool read the block of and did not take: from the pool card's read when it is up, else the page's holdings read.
 const TAC_JOIN_DEFAULT = 'counts after 3 Bitcoin confirmations';
 function tacWait(k) {
   const t = ctx.TPOOL.api?.totals();
@@ -594,7 +589,6 @@ function tacPlaces(k, who) {
     { key: 'pool', t: 'Bitcoin pool', s: 'shielded', m: 'btc', v: pool == null ? null : pool * E10,
       acts: (v) => [...(v > 0n ? [ch && way('tac', 'chain') && { t: 'Withdraw to the Tacit chain', go: 'btc', title: TAC_MOVE_BTC }, { t: 'Send', th: 'pool:send' }, { t: 'Withdraw', th: 'pool:withdraw' }] : []), { t: 'Receive', th: 'pool:receive' }] },
     ...(k && tacJoining(k) > 0n ? [{ key: 'joining', t: 'Joining the pool', s: 'shielded, waiting for a block', m: 'btc', v: tacJoining(k) * E10, acts: () => [] }] : []),
-    // taken out of the pool to sell: at the wallet's own sale keys, listed or waiting to be, until sold or put back
     ...(forSale > 0n ? [{ key: 'sale', t: 'For sale', s: 'taken out, on Bitcoin', m: 'btc', v: forSale * E10, acts: () => [{ t: 'List or put back', th: 'pool:withdraw:sats' }] }] : []),
   ];
   if (payV > 0n) out.push({ key: 'pay', t: 'Pay pool', s: 'private', m: 1, v: payV, acts: () => [ch && way('wtac', 'chain') && { t: 'Move to the Tacit chain', go: 'pay', title: TAC_MOVE_PAY }, hx('Send', 'send:ptac'), { t: 'Withdraw', link: 'device/tac/withdraw' }] });
@@ -618,12 +612,6 @@ function tacPlaceGo(what) {
   tacPageOpen('bridge');
   load.tac().then(() => rerender('tac')).catch(() => {});
 }
-// Two older private balances reach the Tacit chain from the lists of where a key's TAC is, each as one press.
-//   Pay pool: its TAC goes out to this wallet and straight in as a shield (tacPayChainRun).
-//   Bitcoin pool: all of it comes out to this key's Bitcoin address, and the bridge opens for it (tacBtcChain). Pool TAC reaches Ethereum by the fast bridge,
-//   which needs a provider, a quote to approve and about fifteen minutes, so it cannot go on by itself; its Tacit chain press is the DeFi pool line's.
-// What one press of the Pay pool's button moves, in the chain's 8-decimal units. `most` is the most one withdrawal can take (18 decimals), `sweepFee` the leader's fee
-// when the leader pays the shield's gas (a tenth is left over for it to move), `cap` the most a shield takes. `amount` is what to withdraw so the wallet holds it all.
 function tacPayChainSize({ most, sweepFee = 0n, cap = null }) {
   const room = sweepFee + sweepFee / 10n;
   let units = most > room ? (most - room) / E10 : 0n;
@@ -666,7 +654,6 @@ async function tacPayChainRun(run, st, way) {
   if (!failed && capped) toast(`The Tacit chain takes up to ${fmt(cap, 8, 4)} TAC a shield, so the rest is still in the Pay pool. Press it again for that.`, false, 12000);
   return !failed;
 }
-// Where the press was made decides where its progress shows: the card's own line, or the list's. From the card the card is put on the chain side first.
 function tacMoveGo(kind, btn) {
   if (!S.key) return openSheet('wallet');
   if (kind === 'btc') return tacBtcChain();
@@ -694,7 +681,7 @@ document.addEventListener('click', (e) => {
   tacMoveGo(b.dataset.tacMove, b);
 });
 function tacPool() {
-  return (ctx.TPOOL.p ||= import('/tac/pool.js?cb=dd8fb2d2').then((m) => {
+  return (ctx.TPOOL.p ||= import('/tac/pool.js?cb=b443446a').then((m) => {
     const api = m.makeTacPool({
       key: () => (S.key ? { pubHex: S.key.pubHex } : null),
       priv: () => walletPriv(),
@@ -769,15 +756,12 @@ function renderTacBal(el) {
   $$('[data-th]', el).forEach((b) => b.onclick = () => tacPlaceGo(b.dataset.th));
 }
 const tacWho = () => [...new Set([S.wallet, S.acct?.address].filter(Boolean).map((a) => a.toLowerCase()))].join();
-// Public TAC (wei) split by account: what the paying account holds (what a shield can spend) and what sits at the other one (the connected wallet or
-// this key's own address); null while the read is not in
 function tacPubSplit() {
   if (TACB.who !== tacWho() || TACB.erc == null || (S.acct && TACB.acct == null)) return null;
   const acct = TACB.acct ?? 0n, wal = TACB.erc - acct, onKey = payer() === 'tacit';
   return { mine: onKey ? acct : S.wallet ? wal : 0n, other: onKey ? wal : acct, otherAs: onKey ? 'wallet' : 'tacit' };
 }
 const tacPubMine = () => tacPubSplit()?.mine ?? null;
-// Pay from the account that holds the TAC, then open Shield on it
 async function tacPayFromGo(as) {
   if (!S.key) return openSheet('wallet');
   if (as === 'wallet' && !S.wallet) { await connect().catch((e) => toast(e?.message || 'The wallet did not connect.')); if (!S.wallet) return; }
@@ -809,7 +793,6 @@ function tpgTop(el) {
   const rows = TPG_ROWS.filter(([key]) => by[key] && ((by[key].v || 0n) > 0n || (key === 'chain' && chainOn())));
   const seg = rows.filter(([key]) => (by[key].v || 0n) > 0n);
   const nudge = chainOn() && (by.defi?.v || 0n) > 0n && hxWays('tac').includes('chain');
-  // (a hop has landed: what is kept here has not, and a hop still waiting is TAC that is on neither side until someone sends it into the pool)
   const mine = k && chainOn() && ctx.CH.pub === k, kept = mine ? ctx.CH.kept : [], stuck = mine ? ctx.CH.hops.filter((x) => Date.now() - x.at > CHAIN_HOP_WAIT) : [];
   mount(el, html`
     <h2 class="tpg-h" id="tpg-top-h">All your TAC</h2>
@@ -879,7 +862,6 @@ function tpgPayLink(p) {
   chainWarm();
   requestAnimationFrame(() => { tcardFillLink(); tcoPaint(); window.scrollTo(0, 0); });
 }
-// /tac/#private?amt=100: the Stake tab with that amount in the field (a bad or empty amount opens the tab alone)
 function tpgStakeLink(amt) {
   tpgTab('priv');
   const a = /^\d{1,12}(\.\d{1,8})?$/.test(amt || '') && Number(amt) > 0 ? amt : '';
@@ -1331,6 +1313,12 @@ document.addEventListener('click', (e) => {
 });
 $('#tac-req')?.addEventListener('close', () => { if (ctx.TREQ.open) treqClose(); });
 $('#tac-req')?.addEventListener('click', (e) => { if (e.target === e.currentTarget) treqClose(); });
+const homeStakeCard = () => $('#mobile-transaction[data-home-stake] > #tpg-card');
+function openHomeStake() {
+  tcardGo('chain', 'shield');
+  chainWarm();
+  loadHeld().then(() => rerender('tac'), () => {});
+}
 function tcardSide() {
   if (!chainOn()) return 'btc';
   if (ctx.TCARD.side) return ctx.TCARD.side;
@@ -1385,7 +1373,6 @@ const tcdAmt = () => html`<div class="lbl"><label for="tcd-amt">Amount</label><s
   <div class="amt"><input id="tcd-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-tac"/></svg>TAC</span></div>`;
 const tcdRow = (k, v) => html`<div><dt>${k}</dt><dd>${v}</dd></div>`;
 const tcdRows = (...rows) => html`<dl class="tcd-rows">${rows.filter(Boolean)}</dl>`;
-// a send takes two notes at most, so notes it cannot reach are merged first (the quote counts the merges)
 const tcdMerge = (q) => (q?.merge ? tcdRow('Combines notes', html`<span>${q.merge.steps} ${q.merge.steps === 1 ? 'step' : 'steps'} first</span><span class="mute">about <span class="num">${fmt(q.merge.fee, 8, 4)}</span> TAC, a minute each</span>`) : null);
 const tcdHave = (text) => { const el = $('#tcd-have'); if (el && el.textContent !== text) el.textContent = text; };
 function tcdGas(way, sf, units) {
@@ -1416,6 +1403,26 @@ function tcdFlow(way) {
     wrap: (run) => { const fail = run.fail; run.fail = (el, e) => { if (ctx.TCARD.flow === f) { ctx.TCARD.flow = null; tcdFlowPaint(); } return fail(el, e); }; },
   };
 }
+const RCV_SHOW = 8;
+const rcvWhen = (at) => new Date(at).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+function tcardRecvPaint() {
+  const el = $('#tcd-rcv');
+  if (!el || !S.key) return;
+  const rows = chainRecvRows(), more = rows.length - RCV_SHOW;
+  const v = !rows.length
+    ? html`<p class="note">Payments sent to you on the Tacit chain are listed here as this device sees them, with the amount, the time and the block. Keep this page open while you wait for one, or open it afterwards.</p>`
+    : html`<p class="tcd-rcv-h">Paid to you <small>as this device saw them</small></p>
+      <ul class="tcd-rcv-l">${rows.slice(0, RCV_SHOW).map((r) => html`<li><b class="num">+${fmt(r.units, 8, 4)}</b> TAC <span>${rcvWhen(r.at)}${r.h != null ? html` · Tacit block <span class="num">${r.h}</span>` : ' · landing'}</span></li>`)}</ul>
+      ${more > 0 ? html`<p class="note">and ${more} earlier</p>` : ''}
+      <button class="link" type="button" id="tcd-rcv-csv">Download all ${rows.length} as a CSV</button>
+      <p class="note">The time is when this device first saw the payment; the block is the Tacit block it was seen in. A payment made while this page was closed is listed the next time it is open, with that later time.</p>`;
+  if (el.__h !== v.s) { el.__h = v.s; mount(el, v); const b = $('#tcd-rcv-csv', el); if (b) b.onclick = tcardRecvCsv; }
+}
+function tcardRecvCsv() {
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([chainRecvCsv()], { type: 'text/csv' })), download: 'tacit-chain-received.csv' });
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4e3);
+}
+document.addEventListener('tacit-chain-received', () => tcardRecvPaint());
 function tcardForm() {
   const tab = ctx.TCARD.tab, key = !!S.key, line = TCD_LINE[tab] ? html`<p class="tcd-line">${TCD_LINE[tab]}</p>` : '';
   if (tab === 'receive') {
@@ -1431,9 +1438,10 @@ function tcardForm() {
       ${navigator.share ? html`<button class="btn ghost tcd-go" type="button" id="tcd-share">Share your pay link</button>` : ''}
       ${keyRow('Your Tacit address', S.key.tacit || '', 'Tacit address', '', { fold: 44, qr: true })}
       <button class="btn ghost tcd-go" type="button" id="tcd-scan">Scan for payments</button><div class="status" role="status" id="tcd-st"></div>
+      <div class="tcd-rcv" id="tcd-rcv" aria-live="polite"></div>
       ${chainOn() ? html`<div class="tpq" id="tcd-pq"></div>` : ''}`;
   }
-  const go = !key ? 'Sign in' : { shield: 'Shield TAC', send: 'Send privately', withdraw: { wallet: 'Withdraw to your wallet', pool: 'Move to the private pool', btc: 'Move toward Bitcoin' }[ctx.TCARD.dest] }[tab];
+  const go = !key ? 'Sign in' : { shield: homeStakeCard() ? 'Stake TAC' : 'Shield TAC', send: 'Send privately', withdraw: { wallet: 'Withdraw to your wallet', pool: 'Move to the private pool', btc: 'Move toward Bitcoin' }[ctx.TCARD.dest] }[tab];
   return html`${line}
     ${tab === 'withdraw' ? html`<div class="tcd-dest" role="radiogroup" aria-label="Where it goes">${TCD_DEST.map(([k, t]) => html`<button type="button" role="radio" aria-checked="${String(ctx.TCARD.dest === k)}" tabindex="${ctx.TCARD.dest === k ? 0 : -1}" data-tcd-dest="${k}">${t}</button>`)}</div>` : ''}
     ${tcdAmt()}
@@ -1463,6 +1471,7 @@ function tcardWire(el) {
   if (ln) { ln.value = TCL.name; let t = 0; ln.oninput = () => { clearTimeout(t); t = setTimeout(() => tcardLinkName(ln.value), 500); }; }
   if (share) share.onclick = () => navigator.share({ title: 'Pay me in TAC', url: tcardLinkUrl() }).catch(() => {});
   if ($('#tcd-linkrow', el)) { $('#tcd-linkrow', el).__h = null; tcardLinkPaint(); }
+  if ($('#tcd-rcv', el)) { $('#tcd-rcv', el).__h = null; tcardRecvPaint(); }
   const scan = $('#tcd-scan', el);
   if (scan) scan.onclick = () => busy(scan, async () => {
     const st = $('#tcd-st'), api = await tacPool();
@@ -1471,11 +1480,6 @@ function tcardWire(el) {
   });
   if ($('#tcd-pq', el)) { $('#tcd-pq', el).__h = null; tpqPaint(); tpqRead(); }
 }
-// PQ ID (experimental): the Tacit chain's keys made from a passkey's own output, which no published key leads to (tacit-chain-lane.js rootSeed),
-// so memos recorded today stay closed to whoever later solves the Tacit key. The Tacit address stays the same: payers find the PQ ID's address in
-// the record the key signs. A passkey wallet uses its own passkey; a wallet opened another way makes one for it. A PQ ID turns on only once its
-// backup phrase (the root as 24 words, tacit-chain-phrase.js) is written down, so its TAC always opens two ways: the passkey, or the phrase.
-// step: a root waiting for its phrase to be written down; view: 'show' (the phrase shown) or 'restore' (a phrase being typed in)
 const TPQ = { pub: null, st: null, err: '', step: null, view: null, phrase: '' };
 const tpqBackedKey = (k) => `tacit-pq-backed-v1:${k}`;
 function tpqRead(force = false) {
@@ -1510,7 +1514,7 @@ function tpqPaint() {
     : s.on ? html`${head(true)}<p class="note">Payments to your Tacit address are sealed to keys no published key leads to, so they stay private even against a future quantum computer.${s.olderUnits > 0n ? html` ${fmt(s.olderUnits, 8, 4)} TAC from before moves over with your next payment. <button class="link" type="button" id="tpq-move">Move it now</button>` : ''}</p>
       <p class="note"><b>Keep this passkey and your backup phrase.</b> Your TAC on the Tacit chain opens with either one, not with ${alone} alone.</p>
       ${TPQ.view === 'show' && TPQ.phrase ? html`${words(TPQ.phrase)}${backed ? html`<p class="note"><button class="link" type="button" id="tpq-hide">Hide the words</button></p>` : html`<label class="tpq-saved"><input type="checkbox" id="tpq-saved"> I wrote down the 24 words</label><button class="btn tcd-go" type="button" id="tpq-done" disabled>Done</button>`}`
-        : backed ? html`<p class="note"><button class="link" type="button" id="tpq-show">Show backup phrase</button></p>` : html`<button class="btn ghost tcd-go" type="button" id="tpq-show">Back up your PQ ID</button>`}${err}${fine}`
+        : backed ? html`<p class="note"><button class="link" type="button" id="tpq-show">Show backup phrase</button></p><p class="note"><a href="/pq/">Back up your Ethereum account with your PQ ID</a></p>` : html`<button class="btn ghost tcd-go" type="button" id="tpq-show">Back up your PQ ID</button>`}${err}${fine}`
     : s.elsewhere ? html`${head(false)}<p class="note">This wallet has a PQ ID made on another device. Open it with that passkey, or its backup phrase, to see all of your TAC on the Tacit chain.</p><button class="btn ghost tcd-go" type="button" id="tpq-go">Open with your passkey</button>${restoreLink}${err}${fine}`
     : html`${head(false)}<p class="note">Seals the payments you get on the Tacit chain to keys made from ${own ? 'your passkey' : 'a passkey'}, which no published key leads to, so payments recorded today stay private even against a future quantum computer. Your Tacit address stays the same.</p>
       <p class="note">Before it turns on you write down a 24-word backup phrase. From then on your TAC on the Tacit chain opens with ${own ? 'your passkey' : 'the passkey'} or that phrase, not with ${alone} alone.</p>
@@ -1534,7 +1538,6 @@ function tpqPaint() {
     try { await (await chainClient()).moveOlder(); toast('Moved to your PQ ID.'); chainScan(true); tpqRead(true); } catch (e) { TPQ.err = errText(e); tpqPaint(); }
   }));
 }
-// Generate: the passkey's root, then its phrase to write down before anything changes. Open (a PQ ID made on another device): its passkey.
 async function tpqGo(btn) {
   const k = S.key?.pubHex;
   if (!k) return;
@@ -1600,7 +1603,6 @@ async function tpqRestore(btn) {
     } finally { root?.fill(0); }
   });
 }
-// the phrase of the PQ ID this device keeps (sealed under the Tacit key: tacit-chain-root.js)
 async function tpqShow() {
   TPQ.err = '';
   try {
@@ -1613,7 +1615,8 @@ async function tpqShow() {
   tpqPaint();
 }
 function tcard() {
-  if (!$('#tpg-card') || !ctx.TACP.on) return;
+  const homeStake = !!homeStakeCard();
+  if (!$('#tpg-card') || (!ctx.TACP.on && !homeStake)) return;
   const side = tcardSide(), chain = side === 'chain';
   tpgMount($('#tcd-seg'), chainOn() ? html`<div class="tcd-seg" role="group" aria-label="Where the private TAC is">${[['chain', 'Tacit chain'], ['btc', 'Bitcoin']].map(([k, t]) => html`<button type="button" aria-pressed="${String(side === k)}" data-tcd-side="${k}">${t}</button>`)}</div>` : html``);
   tcardNet(side);
@@ -1621,8 +1624,14 @@ function tcard() {
   const tabs = $('#tcd-tabs'), p = $('#tpg-p'), pool = $('#tcd-pool');
   tabs.hidden = p.hidden = !chain; pool.hidden = chain;
   if (chain) {
-    tpgMount(tabs, html`<div class="tcd-tabs" role="tablist" aria-label="Private TAC on the Tacit chain">${TCD_TABS.map(([k, t]) => html`<button type="button" role="tab" id="tcd-t-${k}" aria-controls="tpg-p" aria-selected="${String(ctx.TCARD.tab === k)}" tabindex="${ctx.TCARD.tab === k ? 0 : -1}" data-tcd-tab="${k}">${k === 'shield' && document.documentElement.dataset.sec === 'defi/stake' ? 'Stake' : t}</button>`)}</div>`);
-    p.setAttribute('aria-labelledby', `tcd-t-${ctx.TCARD.tab}`);
+    tpgMount(tabs, html`<div class="tcd-tabs" role="tablist" aria-label="Private TAC on the Tacit chain">${TCD_TABS.map(([k, t]) => html`<button type="button" role="tab" id="tcd-t-${k}" aria-controls="tpg-p" aria-selected="${String(ctx.TCARD.tab === k)}" tabindex="${ctx.TCARD.tab === k ? 0 : -1}" data-tcd-tab="${k}">${k === 'shield' && document.documentElement.dataset.sec?.endsWith('/stake') ? 'Stake' : t}</button>`)}</div>`);
+    if (homeStake) {
+      p.removeAttribute('role');
+      p.removeAttribute('aria-labelledby');
+    } else {
+      p.setAttribute('role', 'tabpanel');
+      p.setAttribute('aria-labelledby', `tcd-t-${ctx.TCARD.tab}`);
+    }
     const was = $('#tcd-amt')?.value || '';
     if (tpgMount(p, tcardForm(), tcardWire) && was && $('#tcd-amt')) $('#tcd-amt').value = was;
     if (ctx.TCARD.link) tcardFillLink();
@@ -1678,8 +1687,11 @@ async function tcardShieldSay(units) {
   const sf = way === 'permit' ? await chainSweepFee().catch(() => 0n) : 0n, cap = CHAIN_SWEEP.cap ?? ctx.CH.cap ?? null;
   tcdHave(held != null ? `${fmt(held, 18, 2)} in ${payer() === 'tacit' ? 'this key’s address' : 'your wallet'}` : '');
   if (TCD_FILL.at && held != null) { const fresh = Date.now() - TCD_FILL.at < 20e3; TCD_FILL.at = 0; if (fresh) tcardStakeFill().then(tcardStakeFocus, () => {}); }
-  if (held === 0n) return [html`No TAC in ${your()}. <button class="link" type="button" data-hx="swap:ether:tac">Buy with ETH</button> · <a class="link" href="/trade/tac/#btc=buy">Buy with sats</a> · <a class="link" href="/rewards/">Claim your airdrop</a>`, false];
-  // what comes off the shield, named: the chain's holders keep a small margin and the leader that lands it takes its fee, in TAC whichever way the gas is paid
+  if (held === 0n) {
+    const staked = key ? chainHeld() : null, buy = html`<button class="link" type="button" data-hx="swap:ether:tac">Buy with ETH</button> · <a class="link" href="/trade/tac/#btc=buy">Buy with sats</a>`;
+    return [staked ? html`Your ${fmt(staked, 8, 2)} TAC on the Tacit chain is already staked and earning. To stake more, add TAC to ${your()}: ${buy}`
+      : html`Staking uses TAC in ${your()}, and there is none there now. ${buy} · <a class="link" href="/rewards/">Claim your airdrop</a>`, false];
+  }
   const feeRow = (q) => (q?.holders != null && q?.fee != null ? tcdRow('Fee', html`<span><span class="num">${fmt(q.holders + q.fee, 8, 4)}</span> TAC <span class="mute">(${fmt(q.holders, 8, 4)} stays with the chain’s holders, ${fmt(q.fee, 8, 4)} to the leader that lands it)</span></span>`) : null);
   const rows = (arrives, q = null, cost = null) => tcdRows(tcdRow('Arrives', arrives), feeRow(q), tcdRow('Earns', ctx.TACP.yld ? html`<span class="tcd-up num">${tpgYield(ctx.TACP.yld)}</span> <span class="mute">${ctx.TACP.yld.young ? 'so far' : 'from fees'}, no lock</span>` : html`<span class="mute">a share of every fee, no lock</span>`), key ? tcdGas(way, sf, units) : tcdRow('Gas', html`<span><span class="num">${t4(sf)}</span> TAC, or your own ETH</span>`), cost?.dear ? tcdRow('Fees in all', html`<span><span class="num">${fmt(cost.cost, 8, 4)}</span> TAC <span class="warn">${chainCostPct(cost)} of this shield</span></span><span class="mute">Mostly fixed.${chainCostWorth(cost)}</span>`) : null, tcdRow('Takes', html`${key ? tcdTakes(way) : 'One signature'} · about a minute`));
   if (!units) return [html`${rows(html`<span class="mute">private, on the Tacit chain</span>`)}${cap != null && held != null && held > cap * E10 ? html`<p class="tcd-cap">Up to ${fmt(cap, 8, 0)} TAC a shield for now.</p>` : ''}`, true];
@@ -1761,8 +1773,6 @@ async function tcardOutSay(units) {
   return [html`<p class="tcd-say">${where}</p>${tcdRows(tcdRow('Arrives', html`<span><b class="num">${t4(units)} TAC</b>${dest === 'wallet' ? ` in ${your()}` : ', private'}</span>`),
     tcdRow('Fee', q ? html`<span><span class="num">${t4(q.holders + q.fee)}</span> TAC on top</span>` : 'a small fee, on top'), tcdMerge(q), tcdRow('Takes', dest === 'btc' ? 'Two steps, about 10 minutes' : 'About a minute'))}`, true];
 }
-// The most the open tab can take, in the chain's units (null while what the account holds is not read): what a shield can bring in with the leader's fee
-// and room for it moving, up to the cap; what the chain holds, less its fees, for the other tabs.
 async function tcardMaxOf() {
   if (ctx.TCARD.tab === 'shield') {
     const held = hxWalletBal('wtac') ?? tacPubMine();
@@ -1782,8 +1792,6 @@ async function tcardMax() {
   const a = $('#tcd-amt');
   if (a && v != null && v > 0n) { a.value = plain(v, 8); tcardQuote(); }
 }
-// Stake TAC: the amount filled with that most, for someone signed in whose wallet holds TAC and whose field is empty (what is typed stays). A press made
-// before the wallet's TAC is read fills it when it is, unless the person types or leaves the Shield tab first. Resolves true when it filled.
 async function tcardStakeFill() {
   const a = $('#tcd-amt');
   if (!S.key || !a || a.value.trim() || ctx.TCARD.tab !== 'shield') return false;
@@ -1795,8 +1803,6 @@ async function tcardStakeFill() {
   now.value = plain(v, 8); tcardQuote();
   return true;
 }
-// Where a Stake press leaves the cursor: in the amount to type it (the filled one selected, so typing replaces it); on a touch screen, a filled card has
-// no cursor, so the keyboard stays down and its button stays in view
 function tcardStakeFocus(filled) {
   const a = $('#tcd-amt');
   if (!a) return;
@@ -1805,8 +1811,6 @@ function tcardStakeFocus(filled) {
   if (filled) a.select();
 }
 const tcardClear = () => { const a = $('#tcd-amt'); if (a) clearField(a); };
-// The line under the button is how the last press ended. It stays across the redraws a run makes (the page keeps it by the element's id), and goes when the card
-// moves on to another action, so a Send tab never says "Shielded." under its own button. The progress steps above it already belong to one tab.
 const tcardStatusClear = () => { delete FLASH['tcd-st']; const st = $('#tcd-st'); if (st) st.textContent = ''; };
 const tcardAfter = () => {
   if (ctx.TCARD.link && ctx.TCARD.tab === 'send') { ctx.TCARD.link = null; if (/^#to=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search); }
@@ -1853,14 +1857,13 @@ async function tcardPress(go) {
 }
 document.addEventListener('click', (e) => {
   const b = e.target.closest?.('[data-tpg], [data-tcd-side], [data-tcd-tab], [data-tcd-dest], [data-tcd-way], [data-tcd-fill], [data-tcd-step]');
-  if (!b || !ctx.TACP.on) return;
+  if (!b || (!ctx.TACP.on && !homeStakeCard()?.contains(b))) return;
   e.preventDefault();
   const d = b.dataset;
   if (d.tcdFill != null) { const a = $('#tcd-amt'); if (a) { a.value = d.tcdFill; tcardQuote(); a.focus(); } return; }
   if (d.tcdStep === 'shield') { const gap = ctx.TCARD.linkGap; tcardGo('chain', 'shield'); requestAnimationFrame(() => { const a = $('#tcd-amt'); if (a && gap) { a.value = gap; tcardQuote(); } }); return; }
   if (d.tpg) {
     tpgTab(d.tpg);
-    // Stake: the amount is filled with the most a shield can take when it can be (the cursor then waits for it, see tcardStakeFocus), else it is typed
     const filling = d.tpg === 'priv' ? tcardStakeFill().catch(() => false) : null;
     requestAnimationFrame(() => { $('#tpg-card')?.scrollIntoView({ block: 'nearest', behavior: calmMotion() ? 'auto' : 'smooth' }); if (!filling) $(d.tpg === 'pay' ? '#tcd-to' : '#tcd-amt')?.focus({ preventScroll: true }); });
     if (filling) filling.then(tcardStakeFocus);
@@ -1875,9 +1878,6 @@ document.addEventListener('click', (e) => {
   ctx.TCARD.way = d.tcdWay; tcardQuote().then(() => { if (e.detail === 0) $(`#tcd-q [data-tcd-way="${d.tcdWay}"]`)?.focus(); }, () => {});
   if (busyNow) toast(d.tcdWay === 'own' ? 'Switched to gas in ETH. Press Shield again.' : 'Switched to gas in TAC. Press Shield again.');
 });
-// A clear move toward Stake, Pay or Withdraw is enough to start the shared
-// chain client. Shield also warms its existing proof-log read. These calls are
-// idempotent and never construct, sign or submit a transaction.
 const tcardIntentWarm = (e) => {
   if (!ctx.TACP.on) return;
   const b = e.target.closest?.('[data-tpg], [data-tcd-tab], [data-tcd-step], [data-tcd-fill]');
@@ -2071,30 +2071,32 @@ function tacSend(el, status) {
   assetSendForm(el, status, { prefix: 'ts', sheet: 'tac', statusId: 'tac-bal-status', sources, pick: TACSEND });
 }
 
-// The TAC notes sheet (#tac-notes, opened from the card's "Manage notes", the Bitcoin address row of All your TAC, More → Bridge and
-// /tac/#notes): the key's TAC on Bitcoin note by note, ticked for one of three actions, each shown on a short card before anything is
-// signed. Bridge takes each ticked note across as Bridge all does (planAll), Merge sends the ticked notes to the key's own address in one
-// transfer (planPick: one note of them all), Split sends part of one note there and keeps the rest.
-// Notes Bitcoin's proof does not track merge only once each note's history is read: the merged note's history is at most theirs
-// together plus the merge, and the bridge proves up to MAX_HOPS_SOURCE transfers of it.
 const TN = { open: false, picks: [], step: null, seq: 0, empty: false };
-const tnCap = () => (ctx.T ? BigInt(ctx.T.bridgeUx().NOTE_MAX_RAW) : 0n);   // what one note holds: there is no per-bridge cap
+const tnCap = () => (ctx.T ? BigInt(ctx.T.bridgeUx().NOTE_MAX_RAW) : 0n);
 const tnList = () => { const pub = S.key?.pubHex; return pub && BR.pub === pub && BR.notes ? BR.notes.filter((n) => n.reason !== 'already bridging').map(brMarked) : null; };
 const tnSats = (v) => { const u = hxUsd('sats', Number(v)); return `${Number(v).toLocaleString('en-US')} sats${u ? ` (${u})` : ''}`; };
 function tnState(n) {
   if (BigInt(n.amount) === 0n) return { text: 'holds no TAC', can: false, empty: true };
   if (n.eligible) return { text: n.tracking === 'untracked' ? 'ready · bridges in two steps' : n.form === 'old' ? 'ready · older form' : 'ready', can: true };
+  if (tnStays(n)) return { text: n.reason, can: true, stay: true };
   if (n.reason === 'proof') { const gap = Number(n.height) - Number(BR.refl); return { text: gap > 0 ? `proof in ~${gap} block${gap === 1 ? '' : 's'}` : 'waiting for the proof', can: false }; }
   if (n.reason === 'unconfirmed') return { text: 'waiting for its confirmation', can: false };
   return { text: n.reason || 'not available now', can: false };
 }
+const tnStays = (n) => !!n.deep && n.tracking !== 'tracked' && n.tracking !== 'bound';
+const tnForMerge = (n) => (tnStays(n) ? { ...n, eligible: true, tracking: 'untracked' } : n);
+const TN_STAYS = 'The regular bridge does not follow this history, so it will not take the merged note either. It can still be sent, traded and voted with, and the fast bridge may take it when a provider does.';
+const TN_STAYS_THEN = 'The regular bridge will not take it';
 function tnActs(list, picked) {
-  const cap = tnCap(), k = picked.length, all = k ? planAll(picked, { capRaw: cap }) : null, merge = k > 1 ? planPick(list, picked.map(brId), { capRaw: cap }) : null;
-  const lost = all ? picked.length - countAll(all) : 0;
-  const bridge = !k ? { ok: false } : lost ? { ok: false, why: `${brNotes(lost)} of these can’t be bridged right now.` } : { ok: true, plan: all };
+  const cap = tnCap(), k = picked.length, all = k ? planAll(picked, { capRaw: cap }) : null, merge = k > 1 ? planPick(list.map(tnForMerge), picked.map(brId), { capRaw: cap }) : null;
+  const lost = all ? picked.length - countAll(all) : 0, stay = picked.filter(tnStays).length;
+  const bridge = !k ? { ok: false } : stay ? { ok: false, why: `The regular bridge does not take ${stay < k ? `${brNotes(stay)} of these` : k === 1 ? 'this note' : 'these notes'}.${stay < k ? '' : k === 1 ? ' It can still be split.' : ' They can still be merged.'}` }
+    : lost ? { ok: false, why: `${brNotes(lost)} of these can’t be bridged right now.` } : { ok: true, plan: all };
   const priv = (n) => !!n.stealthTweakedSk || n.form === 'private', untracked = merge?.why === 'mixed' ? merge.notes.filter((n) => n.tracking === 'untracked') : [];
+  const refusedIn = untracked.filter((n) => n.deep), takenIn = merge?.why === 'mixed' ? merge.notes.filter((n) => n.tracking === 'tracked') : [];
   const mergeWhy = !merge || merge.ok ? '' : merge.why === 'inputs' ? `One merge takes up to ${merge.max} notes.`
     : merge.why === 'over' ? `These come to ${brTac(merge.total)}, more than one note holds.`
+    : merge.why === 'mixed' && refusedIn.length ? `The regular bridge takes ${brAnd(takenIn.map((n) => brTac(n.amount)))} and not ${brAnd(refusedIn.map((n) => brTac(n.amount)))}: merged together, it would take none of it. Tick only one kind.`
     : merge.why === 'mixed' ? `Bitcoin’s proof does not track ${brAnd(untracked.map((n) => brTac(n.amount)))} but tracks the others, and one merge takes one kind only. Tick only the notes that say “two steps”, or only the others.`
     : merge.why === 'unmergeable' ? `${brTac(merge.bad.amount)} can’t go in a merge${priv(merge.bad) ? ': it was received privately' : ''}.` : '';
   const split = k === 1 && BigInt(picked[0].amount) > 1n ? { ok: true } : { ok: false, why: k > 1 ? 'Split takes one note.' : '' };
@@ -2119,7 +2121,7 @@ function tnEntry() {
   const pub = S.key?.pubHex, list = tnList(), notes = (list || []).filter((n) => BigInt(n.amount) > 0n);
   el.hidden = !notes.length;
   if (el.hidden) return;
-  const sts = notes.map(tnState), ready = sts.filter((x) => x.can).length, wait = sts.length - ready, preps = brPreps(pub).length;
+  const sts = notes.map(tnState), ready = sts.filter((x) => x.can && !x.stay).length, wait = sts.length - ready, preps = brPreps(pub).length;
   const say = [ready ? `${ready} ready to bridge` : '', wait ? `${wait} waiting` : '', preps ? `${preps} getting ready` : ''].filter(Boolean).join(' · ');
   const h = html`<h2 class="tcd-k" id="tpgn-h"><svg class="tk sm" aria-hidden="true"><use href="#tk-tac"/></svg><b>Manage your TAC</b><span>on Bitcoin</span></h2>
     <p class="tpgn-amt num">${fmt(notes.reduce((s, n) => s + BigInt(n.amount), 0n), 8, 2)}<small>TAC</small></p>
@@ -2150,7 +2152,7 @@ function tnPaint() {
       ${why ? html`<p class="tn-why">${why}</p>` : ''}</div>`}
     <div class="status" role="status" id="tn-st"></div>
     ${preps || recs ? html`<p class="tn-follow">${[preps ? `${preps} getting ready` : '', recs ? `${recs} on the way` : ''].filter(Boolean).join(' · ')}. <button class="link" type="button" data-tn-follow>Follow them</button></p>` : ''}`);
-  if (FLASH['tn-st']) mount($('#tn-st', el), FLASH['tn-st']);   // what the last action said stays through the redraw
+  if (FLASH['tn-st']) mount($('#tn-st', el), FLASH['tn-st']);
   if (lock) tnConfirm(list, picked);
 }
 async function tnConfirm(list, picked) {
@@ -2162,27 +2164,40 @@ async function tnConfirm(list, picked) {
   const gate = () => { const go = $('#tn-go', cf); if (go) go.disabled = lack || !ready.fee || !ready.more; };
   const noSats = (q) => { lack = true; (q.hold ? Promise.resolve(q.hold) : brFree(pub).then((g) => g && g.hold)).then((hold) => { if (live()) warn(cf, html`This key’s Bitcoin address has ${tnSats(q.free || 0)} free for fees, short of the about ${tnSats(q.need)} this needs.${brHeldNote(hold)} <a href="#bitcoin/receive" data-link="bitcoin/receive">Add bitcoin to it</a>`); }); };
   if (kind === 'merge') {
-    const plan = planPick(list, TN.picks, { capRaw: tnCap() }), tracked = plan.kind === 'tracked', count = plan.notes.length;
+    const plan = planPick(list.map(tnForMerge), TN.picks, { capRaw: tnCap() }), tracked = plan.kind === 'tracked', count = plan.notes.length;
+    const refused = plan.notes.filter(tnStays), unread = plan.notes.filter((n) => !tnStays(n));
+    let stays = !tracked && refused.length > 0 && !unread.length;
     mount(cf, html`<h3>Merge ${count} notes → 1 note of ${brTac(plan.total)}</h3>
       ${kv('Bitcoin fee', 'Checking…', 'tn-fee')}
-      ${tracked ? '' : kv('History', 'Reading each note’s history…', 'tn-hist')}
-      ${kv('Then', tracked ? 'It can be bridged once Bitcoin’s proof has seen it, usually a few hours' : 'Bridged in two steps, a move and a burn, usually within a day')}
+      ${tracked ? '' : kv('History', stays ? TN_STAYS : 'Reading each note’s history…', 'tn-hist')}
+      ${kv('Then', tracked ? 'It can be bridged once Bitcoin’s proof has seen it, usually a few hours' : stays ? TN_STAYS_THEN : refused.length ? '—' : 'Bridged in two steps, a move and a burn, usually within a day', 'tn-then')}
       ${tracked ? html`<label class="pick"><input type="checkbox" id="tn-auto" ${BR.opts.prepauto ? 'checked' : ''}><span>Bridge it for me once ready, while this page is open with my wallet</span></label>` : ''}
       ${buttons(`Merge ${count} notes`)}`);
-    ready.more = tracked;
+    ready.more = tracked || stays;
     let quote = null;
     brBulkFee(pub, { merge: { groups: [{ notes: plan.notes }] } }, 'merge').catch(() => null).then((q) => {
       if (!live()) return;
       quote = q; $('#tn-fee', cf).textContent = q ? `≈ ${tnSats(q.fee)}` : 'not quoted right now';
       ready.fee = !!q; if (q?.short) noSats(q); gate();
     });
-    if (!tracked) brUx().then(async (ux) => {
-      const pfs = await Promise.all(plan.notes.map((n) => ux.preflight({ note: n, walletPub: hexToBytes(pub) }).catch((e) => ({ ok: false, err: e }))));
+    if (!tracked && !stays) brUx().then(async (ux) => {
+      const pfs = await Promise.all(unread.map((n) => ux.preflight({ note: n, walletPub: hexToBytes(pub) }).catch((e) => ({ ok: false, err: e }))));
       if (!live()) return;
-      const h = $('#tn-hist', cf), max = Number(ux.MAX_HOPS_SOURCE) || 0, at = pfs.findIndex((pf) => !pf.ok || pf.path === 'reflected' || !Number.isInteger(pf.hops));
-      if (at >= 0) { const pf = pfs[at], step = pf.steps?.find((x) => !x.ok); h.classList.add('err'); mount(h, html`${brTac(plan.notes[at].amount)}: ${pf.err ? errText(pf.err) : step ? brCheckText(step) : 'Bitcoin’s proof tracks it now. Close this and open it again.'}`); return; }
+      const failed = (pf) => !pf.ok || pf.path === 'reflected' || !Number.isInteger(pf.hops);
+      const verdict = (pf) => { const x = pf.err ? null : pf.steps?.find((y) => !y.ok); return x && x.name === 'trace' && (x.unprovable || x.tooLong) ? x : null; };
+      const h = $('#tn-hist', cf), then = $('#tn-then', cf), max = Number(ux.MAX_HOPS_SOURCE) || 0;
+      const shut = (text) => { h.classList.add('err'); h.textContent = text; then.textContent = 'Not merged'; };
+      const at = pfs.findIndex((pf) => failed(pf) && !verdict(pf));
+      if (at >= 0) { const pf = pfs[at], step = pf.steps?.find((x) => !x.ok); shut(`${brTac(unread[at].amount)}: ${pf.err ? errText(pf.err) : step ? brCheckText(step) : 'Bitcoin’s proof tracks it now. Close this and open it again.'}`); return; }
+      const found = unread.filter((n, i) => verdict(pfs[i])), clean = unread.filter((n, i) => !verdict(pfs[i]));
+      found.forEach((n) => { const v = verdict(pfs[unread.indexOf(n)]); if (!BR.deep.has(brId(n))) BR.deep.set(brId(n), v); });
+      if ((refused.length || found.length) && clean.length) {
+        shut(`The regular bridge can take ${brAnd(clean.map((n) => brTac(n.amount)))} and not ${brAnd([...refused, ...found].map((n) => brTac(n.amount)))}. Merged together, it could take none of it. Go back and tick only one kind.`);
+        return;
+      }
+      if (found.length) { stays = true; h.textContent = TN_STAYS; then.textContent = TN_STAYS_THEN; ready.more = true; gate(); return; }
       const hops = pfs.reduce((s, pf) => s + pf.hops, 0) + 1;
-      if (!max || hops > max) { h.classList.add('err'); h.textContent = `Up to ${hops} transfers together, over the ${max || 'limit'} the bridge proves. Merge fewer.`; return; }
+      if (!max || hops > max) { shut(`Up to ${hops} transfers together, over the ${max || 'limit'} the bridge proves. Merge fewer.`); return; }
       h.textContent = `${hops} transfers at most, of the ${max} the bridge proves`;
       ready.more = true; gate();
     }).catch((e) => { if (live()) { const h = $('#tn-hist', cf); h.classList.add('err'); h.textContent = errText(e); } });
@@ -2192,9 +2207,9 @@ async function tnConfirm(list, picked) {
         run.say(st, `Merging ${count} notes…`);
         const { txid } = await toSelf(pub, TAC_BTC_ID, plan.notes, null);
         actBtc(txid, `Merged ${brNotes(count)} (${brTac(plan.total)})`, undefined, true);
-        brPrepAdd(pub, { txid, amount: String(plan.total), merged: count, at: Date.now(), ...(auto ? { plan: { at: Date.now(), auto: { maxFee: quote?.autoMaxFee || 6000 } } } : {}) });
+        if (!stays) brPrepAdd(pub, { txid, amount: String(plan.total), merged: count, at: Date.now(), ...(auto ? { plan: { at: Date.now(), auto: { maxFee: quote?.autoMaxFee || 6000 } } } : {}) });
         toast(`${brNotes(count)} merged`);
-        done(html`<span class="ok">✓ Merged into one note of ${brTac(plan.total)}</span> <a href="${MEMPOOL}/tx/${txid}" target="_blank" rel="noopener">${short(txid, 6)} ↗</a>. ${auto ? 'Bridged for you once ready.' : 'Bridge it from here once ready.'}`);
+        done(html`<span class="ok">✓ Merged into one note of ${brTac(plan.total)}</span> <a href="${MEMPOOL}/tx/${txid}" target="_blank" rel="noopener">${short(txid, 6)} ↗</a>. ${stays ? 'The regular bridge will not take it.' : auto ? 'Bridged for you once ready.' : 'Bridge it from here once ready.'}`);
       } catch (err) { run.fail(st, brNoSats(err)); }
     });
   } else if (kind === 'split') {
@@ -2203,7 +2218,7 @@ async function tnConfirm(list, picked) {
       <div class="amt"><input id="tn-amt" inputmode="decimal" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" placeholder="TAC to split off" aria-label="TAC to split off"><span class="u">TAC</span></div>
       ${kv('Keeps', '—', 'tn-keep')}
       ${kv('Bitcoin fee', 'Checking…', 'tn-fee')}
-      ${kv('Then', 'Both notes can be bridged once Bitcoin’s proof has seen them, usually a few hours')}
+      ${kv('Then', tnStays(n) ? 'The regular bridge will not take either note' : 'Both notes can be bridged once Bitcoin’s proof has seen them, usually a few hours')}
       ${buttons('Split')}`);
     const inp = $('#tn-amt', cf), keep = $('#tn-keep', cf);
     const read = () => { const v = parseUnits(inp.value, 8); const okv = !!v && v > 0n && v < amt; keep.textContent = okv ? brTac(amt - v) : inp.value.trim() ? 'enter more than 0 and less than the note holds' : '—'; ready.more = okv; gate(); return okv ? v : null; };
@@ -2220,6 +2235,7 @@ async function tnConfirm(list, picked) {
         run.say(st, `Splitting ${brTac(v)} off…`);
         const { txid } = await toSelf(pub, TAC_BTC_ID, [n], v);
         actBtc(txid, `Split off ${brTac(v)}`, undefined, true);
+        if (tnStays(n)) { toast(`Split off ${brTac(v)}`); done(html`<span class="ok">✓ Split into ${brTac(v)} and ${brTac(amt - v)}</span> <a href="${MEMPOOL}/tx/${txid}" target="_blank" rel="noopener">${short(txid, 6)} ↗</a>. The regular bridge will not take either note.`); return; }
         TN.picks = []; TN.step = null;
         brSplitDone({ pub, txid, sent: v, rest: amt - v, said: (m) => say(st, m), after: () => { rerender('tac'); tnPaint(); } });
         tnPaint(); dashSoon();
@@ -2272,5 +2288,5 @@ $('#tac-notes')?.addEventListener('change', (e) => {
   tnPaint();
 });
 $('#tpg-notes')?.addEventListener('click', (e) => { if (e.target.closest?.('[data-tn-open]')) tacNotesOpen(); });
-return { tpgPayLink, tpgStakeLink, tpgTab, tacPoolOpen, tacPool, tcardQuote, tacNotesOpen };
+return { tpgPayLink, tpgStakeLink, tpgTab, tacPoolOpen, tacPool, tcard, tcardQuote, tacNotesOpen, openHomeStake };
 }

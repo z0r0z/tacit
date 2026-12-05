@@ -174,7 +174,7 @@ const SATS_CB_FILES = ['sats/secret.js', 'sats/eth.js', 'sats/app.js', 'sats/ind
 // Weld's stats and keeper pages keep their imports in their inline module, so their tokens are rewritten before those modules' CSP hashes are
 // taken (updatePinnedCsp below). The front page's module is front/main.js, hashed before dapp/index.html (and /tac/ and /spx/) that load it.
 // (TAC's Bitcoin pool, tac/pool.js and what it loads, the sheets, front/sheets.js, and TAC's page, front/tac.js, are hashed before the front page that loads them)
-const WELD_CB_FILES = ['btc-borrow.js', 'btcswap-page.js', 'walletconnect.js', 'evm-pool-sync-worker.js', 'holding-prove-worker.js', 'tac/sats.js', 'tac/claim.js', 'tac/pool.js', 'front/sheets.js', 'front/tac.js', 'front-route.js', 'front/main.js', 'index.html', 'weld/stats/index.html'];
+const WELD_CB_FILES = ['activity-preview.js', 'sheet.js', 'wallet-avatar.js', 'btc-borrow.js', 'btcswap-page.js', 'walletconnect.js', 'evm-pool-sync-worker.js', 'holding-prove-worker.js', 'tac/sats.js', 'tac/claim.js', 'tac/pool.js', 'front/sheets.js', 'front/tac.js', 'front-route.js', 'front/main.js', 'index.html', 'weld/stats/index.html'];
 // dapp/pay/ and dapp/pay/eth/ are built the same way as weld: one page each, every import in its inline module.
 const PAY_CB_FILES = ['private-route.js', 'relay-route.js', 'sign-wait.js', 'pay-with.js', 'pay/index.html', 'pay/eth/index.html'];
 // dapp/tac/ holds TAC's Bitcoin pool, which TAC's page draws: pool.js lazy-imports sats.js and claim.js, so those are hashed first, then pool.js
@@ -182,33 +182,42 @@ const PAY_CB_FILES = ['private-route.js', 'relay-route.js', 'sign-wait.js', 'pay
 const TAC_CB_FILES = ['tac/sats.js', 'tac/claim.js', 'tac/pool.js'];
 // dapp/trade/ is the TAC trade page: its modules are hashed first (the venues module and the order book it imports are the shared ones the
 // front page uses, so their tokens come out the same), then app.js, then the page that loads it.
-const TRADE_CB_FILES = ['sign-wait.js', 'trade/tape.js', 'trade/chart.js', 'trade/book.js', 'trade/depth.js', 'trade/wallet.js', 'trade/sheet.js', 'trade/util.js', 'trade/sign-in.js', 'trade/btc-session.js', 'trade/btc-way.js', 'trade/btc.js', 'trade/farm.js', 'trade/app.js', 'trade/index.html',
-  'trade/poolux.js', 'trade/key.js', 'trade/connect.js', 'trade/rewards-dot.js', 'teth/read.js', 'teth/wrap.js', 'teth/prover.js', 'teth/market.js', 'teth/app.js', 'teth/index.html',
+const TRADE_CB_FILES = ['sign-wait.js', 'trade/tape.js', 'trade/chart.js', 'trade/book.js', 'trade/depth.js', 'trade/wallet.js', 'trade/sheet.js', 'trade/util.js', 'trade/sign-in.js', 'trade/btc-session.js', 'trade/btc-way.js', 'trade/btc.js', 'trade/farm.js', 'trade/limit.js', 'trade/app.js', 'trade/index.html',
+  'trade/poolux.js', 'trade/key.js', 'pfp.js', 'pfp-ui.js', 'trade/connect.js', 'trade/rewards-dot.js', 'teth/read.js', 'teth/wrap.js', 'teth/prover.js', 'teth/market.js', 'teth/app.js', 'teth/index.html',
   'cbtc/events.js', 'cbtc/history-base.js', 'cbtc/read.js', 'cbtc/app.js', 'cbtc/index.html'];
 // dapp/vault/ is the borrow page: the same walk, leaves first (its arithmetic, its chain reads and its addresses), then app.js, then the page.
-const VAULT_CB_FILES = ['vault/math.js', 'vault/deployments.js', 'vault/chain.js', 'vault/feed.js', 'vault/batch.js', 'vault/router.js', 'vault/engine.js', 'vault/reopen.js', 'vault/pools.js', 'vault/quote.js', 'vault/mine.js', 'vault/app.js', 'vault/index.html'];
+const VAULT_CB_FILES = ['vault/math.js', 'vault/deployments.js', 'vault/chain.js', 'vault/feed.js', 'vault/batch.js', 'vault/router.js', 'vault/engine.js', 'vault/reopen.js', 'vault/close.js', 'vault/pools.js', 'vault/quote.js', 'vault/mine.js', 'vault/app.js', 'vault/index.html'];
 // dapp/tasks/ is the page of jobs paid in TAC: the check of a job's transactions first, then app.js, then the page.
 const TASKS_CB_FILES = ['tasks/verify.js', 'tasks/app.js', 'tasks/index.html'];
 // dapp/discord/ is where the verification panel sends a holder: shared message/holdings helpers, then app.js, then the page.
-const GOVERN_CB_FILES = ['govern/message.js', 'govern/chain.js', 'govern/app.js', 'govern/index.html'];
+const GOVERN_CB_FILES = ['pfp.js', 'wei-names.js', 'govern/message.js', 'govern/chain.js', 'govern/app.js', 'govern/index.html'];
 const DISCORD_CB_FILES = ['discord/message.js', 'discord/holdings.js', 'discord/app.js', 'discord/index.html'];
 const RECOVER_CB_FILES = ['recover/core.js', 'recover/ui.js', 'recover/app.js', 'recover/index.html'];
 // dapp/praxis/ is the Tacit Praxis ceremony's page: the receipts' check and share link, then app.js, then the page.
-const PRAXIS_CB_FILES = ['praxis/browser/core.js', 'praxis/browser/pool.js', 'praxis/browser/flow.js', 'praxis/browser/worker.js', 'praxis/browser/beat.js', 'praxis/receipt.js', 'praxis/web.js', 'praxis/app.js', 'praxis/index.html'];
+const PRAXIS_CB_FILES = ['pfp.js', 'praxis/browser/core.js', 'praxis/browser/pool.js', 'praxis/browser/flow.js', 'praxis/browser/worker.js', 'praxis/browser/beat.js', 'praxis/receipt.js', 'praxis/web.js', 'praxis/app.js', 'praxis/index.html'];
+// dapp/praxis/signet/ is the record of Praxis locks on signet and the mint over them: the claim calls, the mint's
+// own reads and its wallet, then the panel, then app.js, then the page.
+const PRAXIS_SIGNET_CB_FILES = [
+  'praxis/signet/gate.js', 'praxis/signet/mint.js', 'praxis/signet/wallet.js', 'praxis/signet/mint-ui.js',
+  'praxis/signet/app.js', 'praxis/signet/index.html',
+];
 // dapp/face/ is the FACE RACE sale page: its config and drawing helpers, the catch-up recorder, then app.js, then the page.
 // dapp/shop/ is where a buyer takes an address from the shop: the shelf (its events and calls), then app.js, then the page.
-const SHOP_CB_FILES = ['shop/shelf.js', 'shop/cards.js', 'shop/cards-private.js', 'shop/cards-app.js', 'shop/app.js', 'shop/index.html'];
+const SHOP_CB_FILES = ['pfp.js', 'shop/shelf.js', 'shop/cards.js', 'shop/cards-private.js', 'shop/offers.js', 'shop/market-core.js', 'shop/market.js', 'shop/cards-app.js', 'shop/app.js', 'shop/index.html'];
 const FACE_CB_FILES = ['face/config.js', 'face/pixel.js', 'face/catchup.js', 'face/app.js', 'face/index.html'];
 // dapp/fast/ is where TAC on Bitcoin goes to the private balance through a provider: its wiring and its page logic first, then app.js, then the page.
-const FAST_CB_FILES = ['fastbridge-price.js', 'fastbridge-reverse-client.js', 'fast/want.js', 'fast/discover.js', 'fast/sweep.js', 'fast/wire.js', 'fast/pair-keep.js', 'fast/pair-wire.js', 'fast/ui.js', 'fast/provide.js', 'fast/reverse.js', 'fast/app.js', 'fast/index.html'];
+const FAST_CB_FILES = ['pfp.js', 'fastbridge-price.js', 'fastbridge-reverse-client.js', 'fast/want.js', 'fast/discover.js', 'fast/sweep.js', 'fast/wire.js', 'fast/pair-keep.js', 'fast/pair-wire.js', 'fast/ui.js', 'fast/provide.js', 'fast/reverse.js', 'fast/app.js', 'fast/index.html'];
 // dapp/chain/: the old /chain/ address, which app.js sends on to TAC's page, and live.js and ui.js, which TAC's page reads.
 const CHAIN_CB_FILES = ['chain/ui.js', 'chain/live.js', 'chain/app.js', 'chain/index.html'];
 // dapp/prove/ starts and pauses proving on this computer: its words, then app.js (which also takes community-prove.js), then the page.
-const PROVE_CB_FILES = ['community-prove.js', 'prove/view.js', 'prove/chain.js', 'prove/invader.js', 'prove/ops.js', 'prove/review.js', 'prove/saltcore.js', 'prove/saltgpu.js', 'prove/tabmine.js', 'prove/salt-worker.js', 'prove/app.js', 'prove/index.html'];   // an importer after what it imports: a file's token is of its bytes once its own imports are stamped
+const PROVE_CB_FILES = ['pfp.js', 'community-prove.js', 'prove/view.js', 'prove/chain.js', 'prove/invader.js', 'prove/ops.js', 'prove/review.js', 'prove/saltcore.js', 'prove/saltgpu.js', 'prove/tabmine.js', 'prove/salt-worker.js', 'prove/app.js', 'prove/index.html'];   // an importer after what it imports: a file's token is of its bytes once its own imports are stamped
 // dapp/help/ asks the community help desk: its page logic first, then app.js, then the page.
 const HELP_CB_FILES = ['help/ui.js', 'help/embed.js', 'help/app.js', 'help/index.html'];
 // dapp/nodes/ is the status page for the community nodes: the page logic, the shared document rules, then app.js and the page.
 const NODES_CB_FILES = ['nodes/ui.js', 'nodes-list.js', 'nodes/app.js', 'nodes/index.html'];
+// dapp/crowd/ is who builds and backs Tacit (tools/crowd-snapshot.mjs writes it): app.js, then the page.
+const CROWD_CB_FILES = ['crowd/app.js', 'crowd/index.html'];
+const QUANTUM_CB_FILES = ['quantum/praxis-wall.js', 'quantum/index.html'];
 // dapp/build/ is the page for builders and dapp/docs/ the docs pages, which share its one script: the script, then the pages.
 const BUILD_CB_FILES = ['build/app.js', 'build/index.html', 'docs/chain/index.html', 'docs/btc/index.html'];
 // dapp/assets/ lists Tacit's own assets and the farms under them: the farms' reading first, then app.js, then the page.
@@ -226,14 +235,16 @@ const LARGE_POOL_CB_FILES = ['fixed-pool-notes.js', 'fixed-pool-flow.js', 'fixed
 const BRIDGE_CB_FILES = ['bridge/track.js', 'bridge/mover.js', 'bridge/app.js', 'bridge/index.html'];
 // dapp/swap/ is the swap card the front page's Swap tab draws (its own address only forwards there): its routes first (and the aggregated route
 // over them), the private swaps (later.js reads the aggregated route), then the card.
-const SWAP_CB_FILES = ['gas-relay.js', 'swap/route.js', 'swap/aggregate.js', 'swap/solvers.js', 'swap/bitcoin.js', 'swap/atomic-probe.js', 'swap/atomic-market.js', 'swap/atomic.js', 'swap/private.js', 'swap/later.js', 'swap/link.js', 'swap/route-name.js', 'swap/card.js'];
+const SWAP_CB_FILES = ['gas-relay.js', 'swap/route.js', 'swap/aggregate.js', 'swap/solvers.js', 'swap/bitcoin-pool.js', 'swap/bitcoin.js','swap/atomic-probe.js', 'swap/atomic-market.js', 'swap/atomic.js', 'swap/private.js', 'swap/later.js', 'swap/link.js', 'swap/route-name.js', 'swap/card.js'];
 // dapp/btc/ is the BTC and ETH page: the swap card's lane (swapped above, so its tokens are final), then app.js, then the page.
-const BTC_CB_FILES = ['btc/send.js', 'btc/add-eth.js', 'btc/panel.js', 'btc/app.js', 'btc/index.html'];
+const BTC_CB_FILES = ['btc/send.js', 'btc/add-eth.js', 'btc/panel.js', 'btc/app.js', 'btc/index.html', 'providers/app.js', 'providers/index.html'];
 // tests/swap-harness/ is the swap card's test page. It names the card's modules by their tokens, which must be the ones the card's own imports carry or the page
 // loads a second copy of each module, so it is swept last, after every file it names has its own.
 const HARNESS_CB_FILES = ['../tests/swap-harness/app.js', '../tests/swap-harness/index.html'];
 // dapp/splitter/ is the tip splitter page: its encodings and the contract's creation code first, then app.js, then the page.
 const SPLITTER_CB_FILES = ['splitter/abi.js', 'splitter/bytecode.js', 'splitter/app.js', 'splitter/index.html'];
+// dapp/pq/ is the quantum backup page: its core first, then app.js, then the page.
+const PQ_CB_FILES = ['pq/core.js', 'pq/sim.js', 'pq/invaders.js', 'pq/app.js', 'pq/index.html'];
 // dapp/relay/ is the public page on what the relay earns and spends and what the buyback has bought, the settles it holds for any sender, and
 // paying for its proofs: the encodings first, then the open board and the proofs panel, then app.js, then the page.
 const RELAY_CB_FILES = ['relay/abi.js', 'relay/open.js', 'relay/prove.js', 'relay/app.js', 'relay/index.html'];
@@ -456,7 +467,7 @@ function pageCacheBust(files, write) {
 // Generated here so it cannot go stale; --verify-only reports a block that no longer matches.
 // The front page's module is a file (front/main.js), so its preload-later and preload-intent blocks are written there.
 const PRELOAD_CODE = { 'index.html': 'front/main.js' };
-const PRELOAD_PAGES = ['recover/index.html', 'face/index.html', 'index.html', 'pay/index.html', 'pay/eth/index.html', 'trade/index.html', 'teth/index.html', 'cbtc/index.html', 'vault/index.html', 'tasks/index.html', 'splitter/index.html', 'relay/index.html', 'etch/index.html', 'assets/index.html', 'rewards/index.html', 'bridge/index.html', 'discord/index.html', 'govern/index.html', 'shop/index.html', 'fast/index.html', 'prove/index.html', 'help/index.html', 'nodes/index.html', 'farm/index.html', 'btc/index.html', 'praxis/index.html'];
+const PRELOAD_PAGES = ['providers/index.html', 'recover/index.html', 'face/index.html', 'index.html', 'pay/index.html', 'pay/eth/index.html', 'trade/index.html', 'teth/index.html', 'cbtc/index.html', 'vault/index.html', 'tasks/index.html', 'splitter/index.html', 'pq/index.html', 'relay/index.html', 'etch/index.html', 'assets/index.html', 'rewards/index.html', 'bridge/index.html', 'discord/index.html', 'govern/index.html', 'shop/index.html', 'fast/index.html', 'prove/index.html', 'help/index.html', 'nodes/index.html', 'farm/index.html', 'btc/index.html', 'praxis/index.html'];
 const STATIC_IMPORT = /(?:^|[\n;}])\s*(?:import|export)\s*(?:[^'"();]*?\sfrom\s*)?(['"])([^'"]+)\1/g;
 const WARM_BLOCK = /<!-- warm:begin -->[\s\S]*?<!-- warm:end -->/;
 const HEAD_BLOCK = /<!-- preload:begin -->[\s\S]*?<!-- preload:end -->/, LATER_BLOCK = /\/\/ preload-later:begin\n[\s\S]*?\/\/ preload-later:end/, INTENT_BLOCK = /\/\/ preload-intent:begin\n[\s\S]*?\/\/ preload-intent:end/;
@@ -632,8 +643,6 @@ const PINNED_PAGES = [
   { name: 'tacit-v1/index.html', file: TACIT_V1_HTML, script: INLINE_CLASSIC, ...HASH_ONLY },
   // the token pools' admin page: one classic inline script, which sends what the owner presses from their wallet
   { name: 'admin/token-pools/index.html', file: join(DAPP_DIR, 'admin', 'token-pools', 'index.html'), script: INLINE_CLASSIC, ...HASH_ONLY },
-  // the proof market's deploy page: one classic inline script, which sends the CreateX deployment the owner presses from their wallet
-  { name: 'admin/proof-market/index.html', file: join(DAPP_DIR, 'admin', 'proof-market', 'index.html'), script: INLINE_CLASSIC, ...HASH_ONLY },
   // the gas relay's deploy page: the same shape, for an ownerless contract with no arguments
   { name: 'admin/gas-relay/index.html', file: join(DAPP_DIR, 'admin', 'gas-relay', 'index.html'), script: INLINE_CLASSIC, ...HASH_ONLY },
   // the small redirect pages and the chain admin page: each pins its one classic inline script the same way
@@ -705,7 +714,7 @@ async function main() {
     if (gotCb !== wantCb) drift.push(`classic.html tacit.js ?cb=${gotCb} but sha256(dapp/tacit.js)=${wantCb}`);
     if (gotPreboot !== wantPreboot) drift.push(`classic.html preboot.js ?cb=${gotPreboot} but sha256(dapp/preboot.js)=${wantPreboot}`);
     if (gotSw !== wantSw) drift.push(`sw.js CACHE_VERSION suffix ${gotSw} but sha256(vendor‖prf-wallet)=${wantSw}`);
-    drift.push(...siteChrome(false), ...frontSheets(false), ...pageCacheBust(SATS_CB_FILES, false), ...pageCacheBust(REWARDS_CB_FILES, false), ...pageCacheBust(FARM_CB_FILES, false), ...pageCacheBust(LARGE_POOL_CB_FILES, false), ...pageCacheBust(BRIDGE_CB_FILES, false), ...pageCacheBust(WELD_CB_FILES, false), ...pageCacheBust(TAC_CB_FILES, false), ...btcMarketCss(false), ...tethPageStyle(false), ...pageCacheBust(TRADE_CB_FILES, false), ...tradeAssetPages(false), ...pageCacheBust(VAULT_CB_FILES, false), ...pageCacheBust(TASKS_CB_FILES, false), ...pageCacheBust(DISCORD_CB_FILES, false), ...pageCacheBust(GOVERN_CB_FILES, false), ...pageCacheBust(PRAXIS_CB_FILES, false), ...pageCacheBust(SHOP_CB_FILES, false), ...pageCacheBust(FACE_CB_FILES, false), ...pageCacheBust(FAST_CB_FILES, false), ...pageCacheBust(CHAIN_CB_FILES, false), ...pageCacheBust(PROVE_CB_FILES, false), ...pageCacheBust(HELP_CB_FILES, false), ...pageCacheBust(NODES_CB_FILES, false), ...pageCacheBust(BUILD_CB_FILES, false), ...pageCacheBust(SWAP_CB_FILES, false), ...pageCacheBust(BTC_CB_FILES, false), ...pageCacheBust(ETCH_CB_FILES, false), ...pageCacheBust(ASSETS_CB_FILES, false), ...pageCacheBust(SPLITTER_CB_FILES, false), ...pageCacheBust(RELAY_CB_FILES, false), ...pageCacheBust(PAY_CB_FILES, false));
+    drift.push(...siteChrome(false), ...frontSheets(false), ...pageCacheBust(SATS_CB_FILES, false), ...pageCacheBust(REWARDS_CB_FILES, false), ...pageCacheBust(FARM_CB_FILES, false), ...pageCacheBust(LARGE_POOL_CB_FILES, false), ...pageCacheBust(BRIDGE_CB_FILES, false), ...pageCacheBust(WELD_CB_FILES, false), ...pageCacheBust(TAC_CB_FILES, false), ...btcMarketCss(false), ...tethPageStyle(false), ...pageCacheBust(TRADE_CB_FILES, false), ...tradeAssetPages(false), ...pageCacheBust(VAULT_CB_FILES, false), ...pageCacheBust(TASKS_CB_FILES, false), ...pageCacheBust(DISCORD_CB_FILES, false), ...pageCacheBust(GOVERN_CB_FILES, false), ...pageCacheBust(PRAXIS_CB_FILES, false), ...pageCacheBust(PRAXIS_SIGNET_CB_FILES, false), ...pageCacheBust(SHOP_CB_FILES, false), ...pageCacheBust(FACE_CB_FILES, false), ...pageCacheBust(FAST_CB_FILES, false), ...pageCacheBust(CHAIN_CB_FILES, false), ...pageCacheBust(PROVE_CB_FILES, false), ...pageCacheBust(HELP_CB_FILES, false), ...pageCacheBust(CROWD_CB_FILES, false), ...pageCacheBust(QUANTUM_CB_FILES, false), ...pageCacheBust(NODES_CB_FILES, false), ...pageCacheBust(BUILD_CB_FILES, false), ...pageCacheBust(SWAP_CB_FILES, false), ...pageCacheBust(BTC_CB_FILES, false), ...pageCacheBust(ETCH_CB_FILES, false), ...pageCacheBust(ASSETS_CB_FILES, false), ...pageCacheBust(SPLITTER_CB_FILES, false), ...pageCacheBust(PQ_CB_FILES, false), ...pageCacheBust(RELAY_CB_FILES, false), ...pageCacheBust(PAY_CB_FILES, false));
     drift.push(...pageCacheBust(RECOVER_CB_FILES, false), ...pageImportMaps(false), ...pagePreloads(false), ...pageCacheBust(HARNESS_CB_FILES, false), ...tacPage(false), ...spxPage(false));
     if (drift.length) {
       console.error('✗ cache-bust tokens or preload links are stale — run `npm run build` and commit the result:');
@@ -756,6 +765,7 @@ async function main() {
     const recoverDrift = pageCacheBust(RECOVER_CB_FILES, true);
     const praxisDrift = pageCacheBust(PRAXIS_CB_FILES, true);
     console.log(`• praxis page cache-bust: ${praxisDrift.length ? `${praxisDrift.length} token(s) updated` : 'unchanged'}`);
+    console.log(`• praxis signet page cache-bust: ${pageCacheBust(PRAXIS_SIGNET_CB_FILES, true).length} token(s) updated`);
     const shopDrift = pageCacheBust(SHOP_CB_FILES, true);
     const faceDrift = pageCacheBust(FACE_CB_FILES, true);
     console.log(`• face page cache-bust: ${faceDrift.length ? `${faceDrift.length} token(s) updated` : 'unchanged'}`);
@@ -763,6 +773,8 @@ async function main() {
     const chainDrift = pageCacheBust(CHAIN_CB_FILES, true);
     const proveDrift = pageCacheBust(PROVE_CB_FILES, true);
     const helpDrift = pageCacheBust(HELP_CB_FILES, true);
+    console.log(`• crowd page cache-bust: ${pageCacheBust(CROWD_CB_FILES, true).length} token(s) updated`);
+    console.log(`• quantum page cache-bust: ${pageCacheBust(QUANTUM_CB_FILES, true).length} token(s) updated`);
     const nodesDrift = pageCacheBust(NODES_CB_FILES, true);
     console.log(`• nodes page cache-bust: ${nodesDrift.length ? `${nodesDrift.length} token(s) updated` : 'unchanged'}`);
     console.log(`• help page cache-bust: ${helpDrift.length ? `${helpDrift.length} token(s) updated` : 'unchanged'}`);
@@ -797,6 +809,8 @@ async function main() {
     console.log(`• relay page cache-bust: ${relayDrift.length ? `${relayDrift.length} token(s) updated` : 'unchanged'}`);
     const splitterDrift = pageCacheBust(SPLITTER_CB_FILES, true);
     console.log(`• splitter page cache-bust: ${splitterDrift.length ? `${splitterDrift.length} token(s) updated` : 'unchanged'}`);
+    const pqDrift = pageCacheBust(PQ_CB_FILES, true);
+    console.log(`• pq page cache-bust: ${pqDrift.length ? `${pqDrift.length} token(s) updated` : 'unchanged'}`);
     const payDrift = pageCacheBust(PAY_CB_FILES, true);
     console.log(`• pay page cache-bust: ${payDrift.length ? `${payDrift.length} token(s) updated` : 'unchanged'}`);
     const mapDrift = pageImportMaps(true);

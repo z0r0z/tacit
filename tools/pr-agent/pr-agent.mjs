@@ -21,6 +21,9 @@ import { runAgent, runReview, NO_WRITE, NO_READ, isTestPath, insideRepo } from '
 import { checkPatch } from './gates.mjs';
 import { findGap, findTargets } from './mutants.mjs';
 import { deliverPr, postReport, reportPayload, prTitle, withRetry } from './deliver.mjs';
+import { encodePrText } from './netspek.mjs';
+import { cleanExtras } from './extras.mjs';
+import { readScreenshots } from './vision.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
@@ -110,6 +113,7 @@ async function main() {
   else if (has('--auto-touchup')) { const files = recentFiles(Number(flag('--days', 3))); task = { id: `t-${Date.now().toString(36)}`, kind: 'touchup', files, source: { via: 'autonomous pass' } }; if (!files.length) { writeFileSync(join(out, 'result.json'), JSON.stringify({ id: task.id, kind: 'touchup', status: 'nothing', summary: 'NOTHING: no recently changed files', gates: [] }, null, 1)); say('no recently changed files'); return; } }
   else { try { task = JSON.parse(readFileSync(flag('--task', 'task.json'), 'utf8')); } catch (e) { console.error(`cannot read the task: ${e.message}`); process.exit(2); } }
   if (!task || !/^[A-Za-z0-9-]{3,40}$/.test(task.id || '') || !['request', 'finding', 'touchup', 'review', 'testgap'].includes(task.kind)) { console.error('task needs an id (3-40 letters, digits, dashes) and a kind: request, finding, touchup, review or testgap'); process.exit(2); }
+  task = cleanExtras(task);   // (what a request carries besides its text, the messages around it and its pictures, is cut down to the shape and size the prompt and the picture reader take)
   if (task.kind === 'review' && !validTarget(task.target)) { console.error('a review needs a target: { type: pr | commit | file, value }'); process.exit(2); }
   if (task.kind === 'request' && !String(task.text || '').trim()) { console.error('a request needs text'); process.exit(2); }
   if (task.kind === 'testgap' && task.gap ? !validGap(task.gap) : task.kind === 'testgap' && !has('--auto-testgap')) { console.error('a test-gap task needs a gap: { file, line, old, new } (or run it with --auto-testgap)'); process.exit(2); }
@@ -119,7 +123,11 @@ async function main() {
   const finishUp = async () => {
     writeFileSync(join(out, 'result.json'), JSON.stringify(result, null, 1));
     let prUrl;
-    if (!dry && (deliver === 'pr' || deliver === 'both') && result.status === 'pr') { const d = deliverPr({ repo, task, result }); if (d.error) { result.deliverError = d.error; say(d.error); } else { prUrl = d.url; result.prUrl = prUrl; say(`draft PR: ${prUrl}`); } writeFileSync(join(out, 'result.json'), JSON.stringify(result, null, 1)); }
+    if (!dry && (deliver === 'pr' || deliver === 'both') && result.status === 'pr') {
+      // the PR's title, body and commit line are written in the team's pidgin by the API (it holds the translator); plain when it cannot
+      const plain = deliverPr({ repo, task, result, dryRun: true }), apiBase = flag('--report-api', process.env.PR_AGENT_REPORT_API || ''), apiSecret = process.env[flag('--report-secret-env', 'NUDGER_SECRET')] || '';
+      const encoded = await encodePrText({ api: apiBase, secret: apiSecret, title: plain.title, body: plain.body }); say(`pull request text: ${encoded ? 'written in netspek' : 'plain'}`);
+      const d = deliverPr({ repo, task, result, encoded }); if (d.error) { result.deliverError = d.error; say(d.error); } else { prUrl = d.url; result.prUrl = prUrl; say(`draft PR: ${prUrl}`); } writeFileSync(join(out, 'result.json'), JSON.stringify(result, null, 1)); }
     if (dry && result.status === 'pr') { const d = deliverPr({ repo, task, result, dryRun: true }); writeFileSync(join(out, 'pr-body.md'), `# ${d.title}\nbranch: ${d.branch}\n\n${d.body}\n`); }
     if (deliver === 'report' || deliver === 'both') {
       const api = flag('--report-api', process.env.PR_AGENT_REPORT_API || ''), secret = process.env[flag('--report-secret-env', 'NUDGER_SECRET')] || '';
@@ -146,6 +154,12 @@ async function main() {
   }
   reset(base);
   say(`task ${task.id} (${task.kind}) on ${git('rev-parse', '--short', 'HEAD').stdout.trim()}`);
+  if (task.images?.length) {   // (cleanExtras left pictures on a request only)
+    // the pictures that came with the report (a ✅ on it read them from the channel) are read by an image model before the run, and the run is told what they say (and how many it could not see)
+    const v = await readScreenshots({ task, chatUrl, token, say });
+    task = { ...task, screenshots: v.screenshots, unread: v.unread };
+    result.vision = { pictures: task.images.length, read: v.screenshots.length, why: v.why, ...(v.screenshots.length ? { excerpt: v.screenshots[0].text.replace(/\s+/g, ' ').slice(0, 200) } : {}) };
+  }
   if (task.kind === 'testgap' && !task.gap) {
     // look for a bug the tests do not notice (no model is asked anything here); when there is none, fall back to the touch-up pass
     const days = Number(flag('--gap-days', 3));
@@ -187,7 +201,7 @@ async function main() {
   const check = checkPatch({ repo, noweb, buildCmd: flag('--build-cmd', ''), limits: { maxLines: Number(flag('--max-lines', 150)), maxFiles: Number(flag('--max-files', 5)), maxTestLines: Number(flag('--max-test-lines', 300)), maxTestFiles: Number(flag('--max-test-files', 3)), requireFailBefore: !has('--allow-weak-test') }, say, mutant: task.kind === 'testgap' ? task.gap : null });
   if (check.patch) writeFileSync(join(out, 'patch.diff'), check.patch);
   const d = decide(agent, check);
-  Object.assign(result, { status: d.status, note: d.note, summary: agent.summary || (d.status === 'error' ? agent.error : ''), title: prTitle(agent.summary), gates: check.gates, files: check.files, lines: check.lines, weakTest: check.weakTest,
+  Object.assign(result, { status: d.status, note: d.note, summary: agent.summary || (d.status === 'error' ? agent.error : ''), ...(agent.admin ? { admin: agent.admin } : {}), title: prTitle(agent.summary), gates: check.gates, files: check.files, lines: check.lines, weakTest: check.weakTest,
     turns: agent.turns, tokens: agent.tokens, calls: agent.calls, finish: agent.finish, repeats: agent.repeats, toolErrors: agent.toolErrors, compactions: agent.compactions, cutOff: agent.cutOff, badCalls: agent.badCalls, node: agent.node, wallMs: agent.wallMs,
     ...(agent.error ? { error: agent.error } : {}), ...(task.kind === 'testgap' ? { gap: { file: task.gap.file, line: task.gap.line, op: task.gap.op, tests: (task.gap.tests || []).slice(0, 4), targets: (task.gap.targets || []).map(({ n, op, line }) => ({ n, op, line })), equivalent: task.gap.equivalent || [], ...(agent.equivalentWhy ? { equivalentWhy: agent.equivalentWhy } : {}) } } : {}) });   // (the reason a run ended in error was thrown away: a run that had written a change could not say why it stopped)
   say(`${d.status}${d.note ? ` (${d.note})` : ''}: ${result.summary.slice(0, 100)}`);

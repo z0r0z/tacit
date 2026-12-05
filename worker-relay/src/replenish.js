@@ -531,7 +531,7 @@ async function runTreasury(earner, sink, { credit, convertToProve }) {
       relay: toSink ? { wei: relayWei, burnPerDayWei: relayBurn, floorWei: relayFloor, hardMinWei: CFG.attestGasBudget * (gasPrice * 2n) * BigInt(CFG.relayHardMinAttests) } : { wei: 0n, burnPerDayWei: 0n, floorWei: 0n },
       prove: { wei: credit ?? 0n, burnPerDayWei: credit == null ? 0n : proveBurn, floorWei: CFG.proveCreditFloorWei,
         urgentBelowWei: credit == null ? 0n : CFG.proveUrgentBelowWei, urgentToWei: CFG.proveUrgentToWei },
-      targetDays: CFG.treasuryTargetDays, minMoveWei: CFG.treasuryMinMoveWei, minSwapWei, urgentMinSwapWei, maxSwapWei: CFG.proveTopUpMaxWei,
+      targetDays: CFG.treasuryTargetDays, cushionWei: toSink ? CFG.settleCushionWei : 0n, minMoveWei: CFG.treasuryMinMoveWei, minSwapWei, urgentMinSwapWei, maxSwapWei: CFG.proveTopUpMaxWei,
       proveWeiPerEth: credit == null ? null : proveWeiPerEth,
     });
     const d = (x) => daysText(x);

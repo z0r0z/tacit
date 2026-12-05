@@ -13,7 +13,12 @@
 // GET /api/coordinator tells a prover-pool machine where to contribute: { open, coordinator, key, queue } (COORDINATOR_PUBLIC_URL,
 // default COORDINATOR_URL); browser: true (BROWSER_CONTRIBUTE=1) tells the page to offer the in-browser path. The machine pins the key and the tool's hashes itself; only the address comes from here, so the
 // coordinator can move without a new release.
+//
+// COORDINATOR_URL=final: the ceremony is over and no coordinator is left. The same read-only answers come from the record
+// committed in ../final/ (transcript.json, files.json): head and transcript say closed, mirror lists every file with its
+// CID, the credits feed is tallied from the record, and nothing can be written.
 import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
 import { startMirror } from './mirror.mjs';
 import { dayTally, DAY_MS } from './credits.mjs';
 import { handleWrite, isWrite, WRITE_METHODS, WRITE_HEADERS } from './write.mjs';
@@ -23,9 +28,23 @@ const UPSTREAM = String(process.env.COORDINATOR_URL || '').replace(/\/$/, '');
 const PORT = Number(process.env.PORT || 10000);
 const ORIGINS = String(process.env.ALLOWED_ORIGINS || 'https://tacit.finance,https://tacit-ioq0.onrender.com').split(',').map((s) => s.trim());
 const TTL_MS = Number(process.env.CACHE_MS || 10_000);
-if (!/^https?:\/\//.test(UPSTREAM)) { console.error('COORDINATOR_URL is required'); process.exit(1); }
+const FINAL = UPSTREAM === 'final';
+if (!FINAL && !/^https?:\/\//.test(UPSTREAM)) { console.error('COORDINATOR_URL is required'); process.exit(1); }
 
-const mirror = process.env.MIRROR_BUCKET
+const record = FINAL ? finalRecord() : null;
+function finalRecord() {
+  const read = (name) => JSON.parse(readFileSync(new URL(`../final/${name}`, import.meta.url), 'utf8'));
+  const t = read('transcript.json'), files = read('files.json');
+  const head = { closed: true, index: t.head_index, queue: 0, sha256: t.head_sha256, size: 1040779531, url: `/f/phase2-${t.head_index}` };
+  return {
+    '/api/head': JSON.stringify(head),
+    '/api/transcript': JSON.stringify(t),
+    '/api/mirror': JSON.stringify({ bucket: process.env.MIRROR_BUCKET || 'tacit-praxis-ceremony', files }),
+    '/api/coordinator': JSON.stringify({ open: false, coordinator: null, key: t.coordinator_pubkey, queue: 0, index: t.head_index, browser: false, community: false }),
+  };
+}
+
+const mirror = !FINAL && process.env.MIRROR_BUCKET
   ? startMirror({ upstream: UPSTREAM, bucket: process.env.MIRROR_BUCKET, endpoint: process.env.MIRROR_ENDPOINT || 'https://s3.filebase.com',
       key: process.env.MIRROR_KEY, secret: process.env.MIRROR_SECRET })
   : null;
@@ -61,6 +80,8 @@ createServer(async (req, res) => {
   const cors = origin && ORIGINS.includes(origin) ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : {};
   if (req.method === 'OPTIONS') { res.writeHead(204, { ...cors, 'Access-Control-Allow-Methods': WRITE_METHODS, 'Access-Control-Allow-Headers': WRITE_HEADERS, 'Access-Control-Max-Age': '600' }); return res.end(); }
   const path = (req.url || '').split('?')[0];
+  if (record && (COMMUNITY_PATHS.has(path) || isWrite(path))) { res.writeHead(410, { 'Content-Type': 'application/json', ...cors }); return res.end('{"error":"the ceremony is closed"}'); }
+  if (record && req.method === 'GET' && Object.hasOwn(record, path)) { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300', ...cors }); return res.end(record[path]); }
   if (COMMUNITY_PATHS.has(path)) return handleCommunity(req, res, { upstream: UPSTREAM, cors, rpcURL: process.env.ETH_RPC_URL, priorityKey: process.env.COMMUNITY_PRIORITY_KEY, enabled: process.env.COMMUNITY_ENABLED === '1' });
   if (isWrite(path)) return handleWrite(req, res, { upstream: UPSTREAM, cors, ipHeaders: process.env.CLIENT_IP_HEADERS ? process.env.CLIENT_IP_HEADERS.split(',').map((x) => x.trim().toLowerCase()) : undefined });
   if (req.method === 'GET' && path === '/health') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end('{"ok":true}'); }
@@ -80,7 +101,7 @@ createServer(async (req, res) => {
     const today = Math.floor(Date.now() / DAY_MS);
     const send = (code, v) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...cors }); res.end(JSON.stringify(v)); };
     if (!Number.isSafeInteger(day) || day < 0 || day > today) return send(400, { error: 'day must be a UTC day number, today or before' });
-    const v = await upstream('/api/transcript');
+    const v = record ? { status: 200, body: record['/api/transcript'] } : await upstream('/api/transcript');
     if (v.status !== 200 || v.stale) return send(502, { error: 'the coordinator did not answer' });
     return send(200, await dayTally(JSON.parse(v.body), day, { points: CREDIT_POINTS, exclude: EXCLUDE }));
   }

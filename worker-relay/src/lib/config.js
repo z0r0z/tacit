@@ -96,9 +96,12 @@ export const ADDR = {
   // PM — zfi's parimutuel prediction-market singleton (Created/Bet/Transfer — see points-indexer.js's
   // scanPmCycle). Mainnet only.
   pm: opt('PM_ADDR', '0x0000003b32cDD39bc950e56093df98aF220aB5C5'),
-  // NameNFT — .wei name registrations via zRouter's revealName (NameRegistered/Transfer — see
+  // NameNFT — .wei name registrations via zRouter's revealName or WeiTerms (NameRegistered/Transfer — see
   // points-indexer.js's scanWeinameCycle). Mainnet only.
   nameNft: opt('NAME_NFT_ADDR', '0x0000000000696760E15f265e828DB644A0c242EB'),
+  // WeiTerms — wei.domains' helper for registering a name for several years in one transaction (verified source): it reveals as
+  // itself, hands the name on, renews the extra years and refunds the rest.
+  weiTerms: opt('WEI_TERMS_ADDR', '0x0000002ba1dd65dBe75388F6672826FaC6Ec69fe'),
   // Routes an EscrowPosted whose `from` is any of these helpers back to the real depositor via the
   // helper's own HelperEscrowPosted event — see points-indexer.js. Comma-separated: every CbtcEscrowHelper
   // ever deployed stays here, since old ones keep taking reclaimEscrow calls (and, in principle, further
@@ -163,6 +166,8 @@ export const CFG = {
   // from the relay wallet that holds the subname, at gas no dearer than SNAPSHOT_POINTER_MAX_GWEI.
   snapshotPointer: process.env.SNAPSHOT_POINTER === '1',
   snapshotPointerMaxGwei: num('SNAPSHOT_POINTER_MAX_GWEI', 3),
+  // The node box's checkpoint that the same record dates (lib/checkpoint-stamp.js); SNAPSHOT_CHECKPOINT_URL=off leaves it out.
+  snapshotCheckpointUrl: opt('SNAPSHOT_CHECKPOINT_URL', 'https://node.tacit.finance/checkpoints/latest.json'),
   // The same step appends the tacit chain's next header (TacitHeaders.append) every TACIT_HEADERS_EVERY_SECS when TACIT_HEADERS names the
   // deployed contract, at the same gas ceiling; off until then.
   tacitHeaders: opt('TACIT_HEADERS', ''),
@@ -323,6 +328,8 @@ export const CFG = {
   shopMaxGasWei: BigInt(opt('SHOP_MAX_GAS_WEI', '3000000000000000')),
   openBoard: opt('OPEN_BOARD', '1') === '1',
   openBoardPollSecs: num('OPEN_BOARD_POLL_SECS', 5),
+  // A loop that only sends proofs from the open board and never proves, so a posted proof does not wait behind the proving loops (OPEN_SENDER_LOOP=0 turns it off).
+  openSenderLoop: num('OPEN_SENDER_LOOP', 1) !== 0,
   // Relay fees paid in cTAC are never sold (TAC is never in FEE_ASSETS), so they pile up on the earning wallet.
   // When set, each replenish pass moves that TAC to this reserve once it reaches tacReserveMinWei. Empty = hold.
   tacReserveAddr: opt('TAC_RESERVE_ADDR', ''),
@@ -340,6 +347,9 @@ export const CFG = {
   treasuryTargetDays: num('TREASURY_TARGET_DAYS', 3),
   settleFloorSettles: num('SETTLE_FLOOR_SETTLES', 6),
   settleFloorWei: BigInt(opt('SETTLE_FLOOR_WEI', '0')),                    // 0 = from settleFloorSettles at live gas
+  // What the ordinary moves leave in the settle wallet whatever its floor says (lib/treasury-plan.js): room for a gas spike. 0.03 ETH
+  // pays for a settle up to about 20 gwei.
+  settleCushionWei: BigInt(opt('SETTLE_CUSHION_WEI', '30000000000000000')),
   relayFloorCycles: num('RELAY_FLOOR_CYCLES', 2),
   relayFloorWei: BigInt(opt('RELAY_FLOOR_WEI', '0')),                      // 0 = from relayFloorCycles at live gas
   // The relay wallet's gas a day when the books cannot say (headers and attests): 36M gas, the 2026-10-09..16 measurement.
@@ -807,7 +817,7 @@ export const CFG = {
   pmDeployBlock: num('PM_DEPLOY_BLOCK', 26033835),
 
   // ── .wei name registration activity (src/points-indexer.js's scanWeinameCycle) ──
-  // A sixth way to earn points: registering a .wei name through zRouter (NameNFT). Mainnet only. Unlike
+  // A sixth way to earn points: registering a .wei name through zRouter or, for several years at once, WeiTerms. Mainnet only. Unlike
   // wrap/sweep, this ETH is spent for good — NameNFT keeps it, there's no round trip — so it's scored
   // immediately with no gaming mitigation needed. A free .id.wei name costs 0 and so earns 0 automatically.
   pointsBasePerWeiname: num('POINTS_BASE_PER_WEINAME', 1000),
@@ -1000,6 +1010,21 @@ export const CFG = {
   pointsCeremonySchedule: opt('POINTS_CEREMONY_SCHEDULE', ''),
   pointsCeremonyPocket: opt('POINTS_CEREMONY_POCKET_WEI', ''),
   pointsCeremonyEndSec: opt('POINTS_CEREMONY_END_SEC', ''),
+  // tETH held on Bitcoin (lib/points-btchold-service.js): the same shape as proof mining with its own pocket and credit ids (tb:), off unless the schedule, the
+  // pocket and the end time are set. POINTS_TETHBTC_SCHEDULE is "<day>:daily=<TAC>,cap=<TAC per point>;<day>:off", a point being 0.001 tETH held for a day.
+  // POINTS_TETHBTC_API is tacit-api: the reflection's live set and the Bitcoin reads that check registered notes.
+  pointsTethbtcSchedule: opt('POINTS_TETHBTC_SCHEDULE', ''),
+  pointsTethbtcPocket: opt('POINTS_TETHBTC_POCKET_WEI', ''),
+  pointsTethbtcEndSec: opt('POINTS_TETHBTC_END_SEC', ''),
+  pointsTethbtcApi: opt('POINTS_TETHBTC_API', 'https://api.tacit.finance'),
+  // Back pay, once, for tETH already held there before the campaign: "<day>:daily=<TAC budget>,cap=<TAC per point>". Holders join by the end of that UTC day and still
+  // hold through it; each whole day a note was held before the campaign's first earning day is a point per 0.001 tETH. Paid after the day, from a budget of its own.
+  pointsTethbtcBack: opt('POINTS_TETHBTC_BACK', ''),
+  // tETH put in the Bitcoin tETH pool (lib/points-btcpool.js): the same shape again with its own schedule, pocket and credit ids (tbl:), ending when the held-tETH
+  // campaign does (POINTS_TETHBTC_END_SEC) and reading through POINTS_TETHBTC_API. A point is 0.001 tETH a deposit's share can take out, held for a day.
+  pointsTethbtcLpSchedule: opt('POINTS_TETHBTC_LP_SCHEDULE', ''),
+  pointsTethbtcLpPocket: opt('POINTS_TETHBTC_LP_POCKET_WEI', ''),
+  pointsTethbtcLpPool: opt('POINTS_TETHBTC_LP_POOL', 'aa3eab26215844c32ba27ed51413c48f881b4c605a233a5ccd169517bf33eb79'),
   // Where the balance monitor reads the points service's /rewards funding report.
   pointsApiBase: opt('POINTS_API_BASE', 'https://tacit-points.onrender.com'),
   pointsSettleMaxWaitSecs: num('POINTS_SETTLE_MAX_WAIT_SECS', 21600),

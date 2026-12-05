@@ -11,15 +11,16 @@
 //                              why: 'none' (no provider online), 'size' (none takes that amount now), 'dear' (every quote is dearer than
 //                              the page accepts), 'busy' (the providers did not answer), 'error'
 //   fr.cost(offer, note)    -> { fee, take, total, have, short, need } what the lock costs on Bitcoin, and whether the address can pay it
-//   fr.fit(offer, note)     -> the offer led by the first of its providers that takes this note, with its `cost`; { ok: false, why:
-//                              'lineage' } when every one of them turns the note's history away
+//   fr.fit(offer, note)     -> the offer led by the first of its providers that takes this note, with its `cost`; when every one of them turns the
+//                              note's history away, the offer of a provider that names a price for it (`lineage: true`, its quotes asked with that price),
+//                              else { ok: false, why: 'lineage' }
 //   fr.start(offer, note, confirmed?) -> the bridge, begun with that note and the best provider that will hold the payout, among the quotes no
 //                              worse than the confirmed offer's (a throw with code 'quote-changed' when there is none)
 //   fr.records()            -> the bridges, newest first, in words (fastbridge-client.js describe)
 //   fr.run(onChange)        -> stop(): the steps taken while the page is open
 
 import { fmtTac, highFee, highTake, lineageText, timelockText } from './fmt.js';
-import { noWorse } from '../fastbridge-price.js';
+import { noWorse, offersLineage } from '../fastbridge-price.js';
 import { sweepRoom } from './sweep.js';
 
 // What a provider takes now: its most, or less when it says so.
@@ -81,6 +82,18 @@ export function makeFastRoute({ discover, open, ownId = () => null, refreshMs = 
       try { return { ...led, cost: await s.cost({ quote: x.quote, provider: x.provider, only }) }; }
       catch (e) { if (!e || e.code !== 'lineage') return { ...led, cost: null }; }
     }
+    // every provider asked turned the history away: those that name a price for it (`lineageBps`) are asked for that, and the note goes to one of them
+    const u = BigInt(o.quote.btcValue), priced = others(await providers()).filter((p) => offersLineage(p.terms) && takes(p.terms, u));
+    if (priced.length) {
+      let r = null;
+      try { r = await s.quoteAll(priced, u, { lineage: true }); } catch { /* the refusal stands */ }
+      const fair = r ? r.quotes.filter((x) => !highFee(x.quote) && !highTake(x.quote) && !x.quote.takeAbove && !x.quote.aboveTerms) : [];
+      for (let i = 0; i < fair.length; i++) {
+        const x = fair[i], led = { ...o, lineage: true, quotes: fair.slice(i), quote: x.quote, provider: x.provider, minutes: minutesFor(x.quote.minConfs) };
+        try { return { ...led, cost: await s.cost({ quote: x.quote, provider: x.provider, only }) }; }
+        catch (e) { if (!e || e.code !== 'lineage') return { ...led, cost: null }; }
+      }
+    }
     return { ok: false, why: 'lineage', min: o.min, max: o.max };
   }
   // Only quotes no worse than the one the holder confirmed are started: a re-quote or another provider that asks more needs another press.
@@ -118,6 +131,7 @@ export function shown(o) {
     out: fmtTac(q.evmAmount), go: 'Bridge fast', fast: true, warn: !!(c && c.short), line: c && c.short ? shortText(c) : '',
     rc: [['Arrives', `${fmtTac(q.evmAmount)} private TAC on Ethereum`], ['Provider fee', `${fmtTac(q.fee)} TAC (${pct(q.fee, q.btcValue)})`, '', (o.provider && o.provider.name) || ''],
       ['Bitcoin fee', c && c.total ? `≈ ${sats(c.total)}` : 'in sats', '', c && c.take ? `${sats(c.take)} of it is the provider’s take${c.takeInLock ? ', and it comes back to you if the bridge does not go through' : ', and the provider keeps it if the bridge does not go through'}` : ''],
+      ...(q.lineage ? [['Why more', 'this TAC came out of the shielded pool: the provider takes it for a higher fee', 'warn']] : []),
       ['Time', `about ${o.minutes} minutes`], ['If it stalls', `the lock returns to your address after ${timelockText(q.csvBlocks)}`]],
   };
 }

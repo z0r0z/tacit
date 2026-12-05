@@ -50,6 +50,15 @@ const forwarded = (data) => '0x12345678' + word('0x' + '0e'.repeat(20)) + word(6
 // one that does not: the settle's bytes are scrambled in its calldata and put together by the contract
 const scrambled = (data) => '0x87654321' + strip(data).split('').map((c) => (parseInt(c, 16) ^ 0x5).toString(16)).join('');
 
+// the same settle as createPairAndSettle(assetA, assetB, feeBps, publicValues, proof, memos): three more head words, so each offset moves by 96
+const pairEntry = (data) => {
+  const body = data.slice(10), moved = [0, 1, 2].map((i) => word(BigInt('0x' + body.slice(i * 64, (i + 1) * 64)) + 96n));
+  return '0x6adfa454' + word('0x' + 'a1'.repeat(32)) + word('0x' + 'b2'.repeat(32)) + word(30) + moved.join('') + body.slice(192);
+};
+
+// a settle laid out compactly
+const compactSettle = (pv) => { const a = encBytes(pv), b = encBytes('0x' + 'cc'.repeat(32)); return '0x717fd7f2' + word(96) + word(96 + a.length / 2) + word(96 + a.length / 2 + b.length / 2) + a + b + word(2) + word(64) + word(64) + encBytes('0x' + '42'.repeat(2000)); };
+
 const POOL = '0x000000000Ed1eabD231Be41d93b719056F7febFC', FWD = '0x' + 'f0'.repeat(20);
 const t = 0x1234567890abcdefn % SECP_N, T = G.multiply(t);
 const sTilde = 0xabcdef0123456789n % SECP_N, z = (sTilde + t) % SECP_N;
@@ -85,6 +94,26 @@ test('a claim settled through a forwarder that carries the settle is read, and i
   assert.deepEqual(await evmFor({ ...decoys, '0xa': viaFwd['0xa'] }).findClaim(lockNu, { check: opens }), [zHex], 'the real one among decoys');
 });
 
+test('a claim is read from settle and createPairAndSettle alike', async () => {
+  const claim = pairEntry(settleData(lockNu, [zHex])), straight = { '0xa': { input: claim, to: POOL.toLowerCase() } };
+  assert.deepEqual(await evmFor(straight).findClaim(lockNu), [zHex], 'sent straight to the pool');
+  assert.deepEqual(await evmFor(straight).findClaim(lockNu, { check: opens }), [zHex]);
+  assert.deepEqual(await evmFor({ '0xa': { input: forwarded(claim), to: FWD } }).findClaim(lockNu, { check: opens }), [zHex], 'inside a forwarder\'s call');
+  const txs = { '0xa': { input: scrambled(claim), to: FWD } };
+  const trace = async () => [{ to: FWD, input: txs['0xa'].input }, { to: POOL.toLowerCase(), input: claim }];
+  assert.deepEqual(await evmFor(txs, { trace }).findClaim(lockNu, { check: opens }), [zHex], 'from the trace of what the pool ran');
+});
+
+test('a claim is read from its public values alone', async () => {
+  const input = compactSettle(publicValues({ lockNullifiers: [lockNu], adaptorClaimS: [zHex] }));
+  assert.equal(lockScan.decodeSettleCalls(input), null);
+  for (const sent of [input, pairEntry(input)]) {
+    assert.deepEqual(await evmFor({ '0xa': { input: sent, to: POOL.toLowerCase() } }).findClaim(lockNu), [zHex], 'sent straight to the pool');
+    const txs = { '0xa': { input: scrambled(sent), to: FWD } };
+    assert.deepEqual(await evmFor(txs, { trace: async () => [{ to: POOL.toLowerCase(), input: sent }] }).findClaim(lockNu, { check: opens }), [zHex], 'from the trace');
+  }
+});
+
 test('a claim settled through a contract that does not carry the settle is read from the trace of what the pool ran; a call that reverted is not', async () => {
   const txs = { '0xa': { input: scrambled(settleData(lockNu, [zHex])), to: FWD } };
   await assert.rejects(() => evmFor(txs).findClaim(lockNu, { check: opens }), /not found yet/, 'with no trace, nothing in the calldata says it');
@@ -110,8 +139,9 @@ test('a claim settled through a contract that does not carry the settle is read 
   await assert.rejects(() => evmFor(txs, { trace: lying }).findClaim(lockNu, { check: opens }), /not found yet/);
 });
 
-test('the Ethereum locker reads t from a claim sent through a forwarder and goes on to take the Bitcoin lock', async () => {
-  const evm = evmFor({ '0xa': { input: forwarded(settleData(lockNu, [zHex])), to: FWD } });
+test('the Ethereum locker reads t from a claim, forwarded or sent to the pool, and goes on to take the Bitcoin lock', async () => {
+ for (const sent of [{ input: forwarded(settleData(lockNu, [zHex])), to: FWD }, { input: pairEntry(settleData(lockNu, [zHex])), to: POOL.toLowerCase() }]) {
+  const evm = evmFor({ '0xa': sent });
   const rec = { id: 'aa'.repeat(36), role: 'el', phase: 'offered', created: 1_700_000_000, lock: { lockLeaf: '0x' + '11'.repeat(32), lockNu }, deadline: 4_000_000_000, evmOffer: { presign: { sTilde: '0x' + sTilde.toString(16).padStart(64, '0') } }, offer: { T: bytesToHex(T.toRawBytes(true)), btc: {} }, csvBlocks: 144 };
   const recs = new Map([[rec.id, rec]]);
   const store = { get: async (id) => recs.get(id) || null, put: async (r) => { recs.set(r.id, r); } };
@@ -119,6 +149,7 @@ test('the Ethereum locker reads t from a claim sent through a forwarder and goes
   const after = await el.step(rec);
   assert.equal(after.phase, 'taking');
   assert.equal(BigInt(after.t), t);
+ }
 });
 
 test('a lock the provider holds, spent by a claim it cannot read, is alerted after a few minutes and again every quarter hour', async () => {

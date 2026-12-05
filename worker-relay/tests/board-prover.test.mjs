@@ -353,3 +353,50 @@ test('unclaimedMs: an unreadable status is not "unclaimed", 0 turns it off, and 
   const past = clocked(() => ({ status: 'queued' }), { waitMs: 300_000 });
   await assert.rejects(makeBoardProver(past.api).prove({ stdin, cycleLimit: 1, gasLimit: 1, unclaimedMs: 600_000 }), (e) => !e.unclaimed && /within 300 s/.test(e.message));
 });
+
+// A post the gateway could not pass on (HTTP 502) is tried again before the job is handed to the prover network (about 100 s instead of 3-20 s on the board).
+function postScript(answers) {
+  const { api, calls } = fakeBoard({ script: [{ status: 'proved', worker: 'gpu1', publicValues: PV, proof: PROOF }] });
+  let n = 0;
+  api.post = async (b) => { calls.post.push(b); const a = answers[Math.min(n++, answers.length - 1)]; if (a instanceof Error) throw a; return a; };
+  return { api, calls };
+}
+const GOOD = { ok: true, jobId: '0xjob1234567890', status: 'queued' };
+
+test('a post that gets HTTP 502 is posted again and the proof comes from the board', async () => {
+  const { api, calls } = postScript([{ ok: false, error: 'HTTP 502' }, GOOD]);
+  const logs = [];
+  const r = await makeBoardProver({ ...api, log: (m) => logs.push(m) }).prove({ stdin, cycleLimit: 1n, gasLimit: 1n, cls: 'private', label: 'wrap' });
+  assert.equal(r.worker, 'gpu1');
+  assert.equal(calls.post.length, 2);
+  assert.ok(logs.some((m) => /the post failed \(HTTP 502\); trying again in 1500 ms \(1 of 2\)/.test(m)), logs.join('\n'));
+});
+
+test('a dropped connection is posted again too, and the pause grows', async () => {
+  const { api, calls } = postScript([new Error('fetch failed'), { ok: false, error: 'HTTP 503' }, GOOD]);
+  const logs = [];
+  const r = await makeBoardProver({ ...api, log: (m) => logs.push(m) }).prove({ stdin, cycleLimit: 1n, gasLimit: 1n });
+  assert.equal(r.worker, 'gpu1');
+  assert.equal(calls.post.length, 3);
+  assert.ok(logs.some((m) => /trying again in 3000 ms \(2 of 2\)/.test(m)), logs.join('\n'));
+});
+
+test('after two more tries a 502 still hands the job on, as it did before', async () => {
+  const { api, calls } = postScript([{ ok: false, error: 'HTTP 502' }]);
+  await assert.rejects(() => makeBoardProver(api).prove({ stdin, cycleLimit: 1n, gasLimit: 1n }), (e) => e.code === 'board_miss' && /not posted: HTTP 502/.test(e.message));
+  assert.equal(calls.post.length, 3);
+});
+
+test('an answer from the API itself is final: a full board or a bad input is not posted again', async () => {
+  for (const error of ['the board is full', 'HTTP 400', 'HTTP 413', 'stdin too large']) {
+    const { api, calls } = postScript([{ ok: false, error }]);
+    await assert.rejects(() => makeBoardProver(api).prove({ stdin, cycleLimit: 1n, gasLimit: 1n }), (e) => e.code === 'board_miss' && e.message.includes(error));
+    assert.equal(calls.post.length, 1, error);
+  }
+});
+
+test('postRetries: 0 turns the retry off', async () => {
+  const { api, calls } = postScript([{ ok: false, error: 'HTTP 502' }]);
+  await assert.rejects(() => makeBoardProver({ ...api, postRetries: 0 }).prove({ stdin, cycleLimit: 1n, gasLimit: 1n }), (e) => e.code === 'board_miss');
+  assert.equal(calls.post.length, 1);
+});

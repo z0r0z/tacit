@@ -21,6 +21,8 @@
 //   * TAC on Ethereum against its backing (mainnet): the ERC-20 over the 21M etched or wTAC under one TAC per wTAC
 //     (critical); a second pool registration over a canonical token, or a retired TAC token changing supply
 //     (warning) — lib/tac-supply.js; TAC_SUPPLY_CHECK=off skips it
+//   * a keeper wallet outside the relay (the vault oracle recorder, the chain leader) that cannot pay its next send, or has under a day of
+//     its usual pace left — lib/keeper-wallets.js; KEEPER_WALLETS adds wallets, or set it to "off" to skip the check
 //   * the vast.ai credit the GPU box and the help desk node rent on: under VAST_HOURS_WARN / VAST_HOURS_CRITICAL hours of rent, or zero (vast
 //     then stops every instance), and an instance asked to run that vast has not started — lib/board-health.js; needs VAST_API_KEY
 //
@@ -54,6 +56,7 @@ import { tacitChainVerdict, paymentsWaiting } from './lib/tacit-chain-health.js'
 import { peripheryVerdict } from './lib/periphery-guards.js';
 import { praxisVerdict } from './lib/praxis-health.js';
 import { nodeBoxVerdict, nodeGatewayVerdict, fetchHealth } from './lib/node-box-health.js';
+import { keeperList, keeperVerdict } from './lib/keeper-wallets.js';
 
 const log = (...a) => console.log(`[monitor ${new Date().toISOString()}]`, ...a);
 
@@ -234,15 +237,13 @@ async function checkPointsFunding() {
   }
 }
 
-// Contract states the periphery relies on: ProofMarket's claim bond, TacFarmFunder's balance, and the PointsDistributor's root against the ones the points service
+// Contract states the periphery relies on: TacFarmFunder's balance, and the PointsDistributor's root against the ones the points service
 // reports sending (GET /rewards). Each read that fails is skipped, not alerted: it says nothing about the contract.
-const PROOF_MARKET = process.env.PROOF_MARKET_ADDR || '0x0000000033Dd45B1686Ba37e5F6e4ABDdaC17609';
 const FARM_FUNDER = process.env.TAC_FARM_FUNDER_ADDR || '0x7fc40b13c7a99a1d2c41f8b5382978363d18525a';
-const PERIPHERY_ABI = parseAbi(['function claimBond() view returns (uint256)', 'function WTAC() view returns (address)', 'function root() view returns (bytes32)']);
+const PERIPHERY_ABI = parseAbi(['function WTAC() view returns (address)', 'function root() view returns (bytes32)']);
 async function checkPeripheryGuards() {
   const rd = (address, functionName) => publicClient.readContract({ address, abi: PERIPHERY_ABI, functionName }).catch(() => null);
   const bal = (token, who) => publicClient.readContract({ address: token, abi: ERC20_ABI, functionName: 'balanceOf', args: [who] }).catch(() => null);
-  const claimBond = await rd(PROOF_MARKET, 'claimBond');
   const wtac = await rd(FARM_FUNDER, 'WTAC');
   const [tac, w] = wtac ? await Promise.all([bal(CFG.tacToken, FARM_FUNDER), bal(wtac, FARM_FUNDER)]) : [null, null];
   let points = null;
@@ -253,7 +254,7 @@ async function checkPeripheryGuards() {
     const onchainRoot = dist ? await rd(dist, 'root') : null;
     if (j && onchainRoot) points = { onchainRoot, publishedRoot: j.publishedRoot ?? null, rootsSent: j.rootsSent || [] };
   } catch { points = null; }
-  const v = peripheryVerdict({ claimBond, funder: tac != null && w != null ? { tac, wtac: w } : null, points });
+  const v = peripheryVerdict({ funder: tac != null && w != null ? { tac, wtac: w } : null, points });
   log(`periphery = ${v.level}: ${v.why.join('; ')}`);
   if (v.level !== 'ok') await alert(v.level, v.why.join('; '));
 }
@@ -823,9 +824,26 @@ async function checkNodeBox() {
   log(v.log); if (g.log) log(g.log);
 }
 
+// The keepers' own wallets (lib/keeper-wallets.js): mainnet only, read with the base fee and tip of the moment.
+async function checkKeepers() {
+  if (CFG.network !== 'mainnet') return;
+  const list = keeperList(process.env.KEEPER_WALLETS);
+  if (!list.length) return;
+  const [baseFee, tip] = await Promise.all([
+    publicClient.getBlock({ blockTag: 'latest' }).then((b) => b.baseFeePerGas ?? 0n),
+    publicClient.estimateMaxPriorityFeePerGas().catch(() => 10n ** 8n),
+  ]);
+  for (const k of list) {
+    let balance;
+    try { balance = await publicClient.getBalance({ address: k.address }); } catch (e) { log(`keeper ${k.name}: balance unread (${e?.message || e})`); continue; }
+    const v = keeperVerdict(k, { balance, baseFee, tip });
+    if (v.level === 'ok') log(`keeper ${v.msg}`); else await alert(v.level, v.msg, { address: k.address, ethWei: balance.toString() });
+  }
+}
+
 async function main() {
   log(`monitor run — worker=${CFG.workerBase} relay=${relayWallet ? relayWallet.account.address : '(no key on this service — watching by address)'}`);
-  const results = await Promise.allSettled([checkProve(), checkEth(), checkReflectionLag(), checkProverKinds(), checkRunPod(), checkVast(), checkPraxis(), checkNodeBox(), checkSnapshotCapacity(), checkFarmHealth(), checkPointsFunding(), checkReflectionStall(), checkBurnsAwaitingBundle(), checkQueue(), checkEthStatePending(), checkCrossOutFold(), checkEvmPoolKeepers(), checkTacSupply(), checkBitcoinScan(), checkBtcKeepers(), checkProverBoard(), checkTacitChain(), checkPoolReplay(), checkPeripheryGuards()]);
+  const results = await Promise.allSettled([checkProve(), checkEth(), checkKeepers(), checkReflectionLag(), checkProverKinds(), checkRunPod(), checkVast(), checkPraxis(), checkNodeBox(), checkSnapshotCapacity(), checkFarmHealth(), checkPointsFunding(), checkReflectionStall(), checkBurnsAwaitingBundle(), checkQueue(), checkEthStatePending(), checkCrossOutFold(), checkEvmPoolKeepers(), checkTacSupply(), checkBitcoinScan(), checkBtcKeepers(), checkProverBoard(), checkTacitChain(), checkPoolReplay(), checkPeripheryGuards()]);
   for (const r of results) if (r.status === 'rejected') log('check threw:', r.reason?.message || r.reason);
   log(`monitor done — ${criticals} critical${criticals === 1 ? '' : 's'}`);
   // Exit non-zero so the cron run is marked failed even with no webhook configured. A check that THREW is

@@ -389,7 +389,8 @@ async function openBatchPopup(p, choice) {
           const sel = overlay.querySelector('.gov-src-tier[data-key="btc"]');
           const tier = BigInt(sel.value);
           setStatus('btc', 'Building threshold proof (balance hidden)…');
-          const res = await _gov.votePrivate(p.id, choice, tier);
+          // a long history takes the API more than one request (the wallet asks again by itself): say so, or this sits on "Building…" for minutes
+          const res = await _gov.votePrivate(p.id, choice, tier, { onWait: (n) => setStatus('btc', `Reading the history of your notes${n > 1 ? `, asked ${n} times` : ''}. A long one can take many minutes the first time, and is quick ever after…`) });
           setStatus('btc', `<span class="gov-ok">✓ Voted at ${tierLabel(_gov, tier)}${res.revote ? ' (updated)' : ''}.</span>`); anyOk = true;
         } else if (key === 'ceth') {
           const sel = overlay.querySelector('.gov-src-tier[data-key="ceth"]');
@@ -549,7 +550,7 @@ async function renderCreate(body) {
         snapshot_height: 0, quorum,
         exec_target: el('gp-exec-target').value.trim(),
         exec_note: el('gp-exec-note').value.trim(),
-      });
+      }, { onWait: (n) => { status.textContent = `Reading the history of your notes${n > 1 ? `, asked ${n} times` : ''}. A long one can take many minutes the first time, and is quick ever after…`; } });
       _tacBalance = null; // force re-read on next ballot
       _view.mode = 'detail'; _view.id = res.id;
       renderGovernTab(_wallet, _gov);

@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { CARD_TOPICS, TRANSMUTED, ZOMBI, ZORGZ, HYBRID_OFFSET, UNIT, listingWords, listingTyped, postData, buyData, buyWithTacData, fillData, cancelData, listingIdData, boxOfData, cancelBelowData,
-  setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
+  setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, MILADY, AEON, FACE, allowedData, collectionOf, KINDS, agoText, VANITY_MARKET, WIDE, vanitySvg, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, staleListings, amountSafe, priceGuide, salesSummary, listingsFromApi, listingRows, DEFAULT_DAYS, LASTS, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
   untilText, expiryIn } from '../dapp/shop/cards.js';
 
 const G = Object.fromEntries(readFileSync(new URL('./fixtures/shop-cards-calldata.txt', import.meta.url), 'utf8').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(' ')));
@@ -210,4 +210,164 @@ test('a card priced in both: the swap path is suggested only when it saves 3% or
   assert.equal(swapSaving(E / 50n, E / 40n), null, 'dearer by swap: the ETH price stands');
   assert.equal(swapSaving(E / 50n, E / 50n), null);
   assert.equal(swapSaving(0n, E), null); assert.equal(swapSaving(E, 0n), null);
+});
+
+test('Milady Maker is a collection like the others: its kind, name, ids and the shop\'s allow check', () => {
+  assert.equal(kindOf(MILADY, 0), 'milady'); assert.equal(kindOf(MILADY.toLowerCase(), 9999), 'milady');
+  assert.equal(cardName(MILADY, 0), 'Milady #0'); assert.equal(cardName(MILADY, 4321), 'Milady #4321');
+  assert.equal(collectionOf(MILADY)?.name, 'Milady Maker');
+  assert.deepEqual(scanIds(MILADY).slice(0, 2), [0n, 1n]); assert.equal(scanIds(MILADY).length, 10000);
+  assert.ok(KINDS.some(([k]) => k === 'milady'));
+  assert.equal(allowedData(MILADY), '0xd63a8e11' + '0'.repeat(24) + MILADY.slice(2).toLowerCase());
+  assert.equal(kindOf('0x' + '9'.repeat(40), 1), 'other');
+});
+
+test('Project AEON is a collection like the others: its kind, name, ids and the shop\'s allow check', () => {
+  assert.equal(kindOf(AEON, 1), 'aeon'); assert.equal(kindOf(AEON.toLowerCase(), 3333), 'aeon');
+  assert.equal(cardName(AEON, 1), 'AEON #1'); assert.equal(cardName(AEON, 3333), 'AEON #3333');
+  assert.equal(collectionOf(AEON)?.name, 'Project AEON');
+  assert.deepEqual(scanIds(AEON).slice(0, 2), [1n, 2n]); assert.equal(scanIds(AEON).length, 3333);
+  assert.ok(KINDS.some(([k]) => k === 'aeon'));
+  assert.equal(allowedData(AEON), '0xd63a8e11' + '0'.repeat(24) + AEON.slice(2).toLowerCase());
+});
+
+test('how long ago a sale was, in a short phrase', () => {
+  const now = 1_800_000_000;
+  assert.equal(agoText(now - 30, now), 'just now'); assert.equal(agoText(now - 600, now), '10 min ago'); assert.equal(agoText(now - 3 * 3600, now), '3 h ago');
+  assert.equal(agoText(now - 2 * 86400, now), '2 days ago'); assert.equal(agoText(now - 86400, now), '1 day ago'); assert.match(agoText(now - 30 * 86400, now), /^[A-Z][a-z]{2} \d{1,2}$/);
+  assert.equal(agoText(0, now), ''); assert.equal(agoText(now + 500, now), 'just now', 'a clock a little ahead is not a negative time');
+});
+
+test('staleListings: only the wallet\'s own listings for cards it no longer holds; nothing until the cards are known', () => {
+  const me = '0x' + '1'.repeat(40), you = '0x' + '2'.repeat(40), c = MILADY.address ?? MILADY;
+  const L = (seller, id) => ({ id: '0x' + String(id).padStart(64, '0'), listing: { seller, collection: typeof c === 'string' ? c : MILADY, tokenId: BigInt(id) } });
+  const live = [L(me, 1), L(me, 2), L(you, 3)];
+  assert.deepEqual(staleListings(live, me, null), []);
+  assert.deepEqual(staleListings(live, null, []), []);
+  assert.deepEqual(staleListings(live, me, [{ collection: live[0].listing.collection, tokenId: 1 }]).map((y) => y.listing.tokenId), [2n]);
+  assert.deepEqual(staleListings(live, me.toUpperCase().replace('0X', '0x'), []).map((y) => y.listing.tokenId), [1n, 2n]);
+});
+test('listings start short: a three day default, and no life over thirty days', () => {
+  assert.equal(DEFAULT_DAYS, 3); assert.ok(LASTS.some(([d]) => d === DEFAULT_DAYS)); assert.ok(Math.max(...LASTS.map(([d]) => d)) <= 30);
+});
+
+test('FACE Contributors is a collection like the others: its kind, name, ids and the shop\'s allow check', () => {
+  assert.equal(FACE, '0x000000EfFDC3c95de4385781007BB89467182050');
+  assert.equal(kindOf(FACE, 1), 'face'); assert.equal(kindOf(FACE.toLowerCase(), 93), 'face');
+  assert.equal(cardName(FACE, 1), 'FACE #1'); assert.equal(cardName(FACE, 93), 'FACE #93');
+  assert.equal(collectionOf(FACE)?.name, 'FACE Contributors');
+  assert.deepEqual(scanIds(FACE).slice(0, 2), [1n, 2n]); assert.equal(scanIds(FACE).length, 1000);
+  assert.ok(KINDS.some(([k]) => k === 'face'));
+  assert.equal(allowedData(FACE), '0xd63a8e11' + '0'.repeat(24) + FACE.slice(2).toLowerCase());
+  assert.equal(kindOf('0x' + '9'.repeat(40), 1), 'other', 'any other collection is still not one of ours');
+});
+
+test('the vanity market: its tokens are cards, named and drawn from the address, with calldata cast agrees with', () => {
+  assert.equal(collectionOf(VANITY_MARKET).key, 'vanity'); assert.equal(WIDE.length, 1);
+  assert.equal(kindOf(VANITY_MARKET, 309421054820797419522793658475n), 'vanity');
+  assert.equal(cardName(VANITY_MARKET, 5n), 'Vanity address');
+  assert.ok(KINDS.some(([k]) => k === 'vanity'));
+  assert.equal(getTokenDataData(309421054820797419522793658475n), '0xb09afec10000000000000000000000000000000000000003e7cb19007926ac53b023d86b');
+  assert.equal(computeAddressData(309421054820797419522793658475n, 7), '0xe7139a090000000000000000000000000000000000000003e7cb19007926ac53b023d86b0000000000000000000000000000000000000000000000000000000000000007');
+  assert.equal(leadingZeroBits('0x000000000000b361194cfe6312EE3210d53C15AA'), 48);
+  assert.equal(leadingZeroBits('0x0000000000013C24454E1172517f8aEa9856711f'), 47);
+  assert.equal(leadingZeroBits('0xf000000000000000000000000000000000000000'), 0);
+  assert.equal(leadingZeroBits('0x0000000000000000000000000000000000000000'), 160);
+  assert.equal(leadingZeroBits('nonsense'), 0);
+  const svg = vanitySvg('0x000000000000b361194cfe6312EE3210d53C15AA');
+  assert.match(svg, /^<svg /); assert.match(svg, /12 zeros · 48 bits/); assert.match(svg, /<tspan fill="#ffc533">0000000000<\/tspan>/); assert.match(svg, /<tspan fill="#ffc533">00<\/tspan><tspan fill="#f1eadb">b361194c<\/tspan>/, 'the zeros that end inside a row');
+  for (const bad of ['', 'nope', '0x12', '0x' + 'g'.repeat(40), '<script>']) assert.equal(vanitySvg(bad), '', bad);
+  assert.ok(!/<script|onload|href=/i.test(svg), 'nothing but drawing');
+});
+
+test('the vanity picture is an image address a browser can read: UTF-8, no base64 (the middle dot would break it)', () => {
+  const a = '0x000000000000b361194cfe6312EE3210d53C15AA', url = vanityArtUrl(a);
+  assert.match(url, /^data:image\/svg\+xml;charset=utf-8,%3Csvg/);
+  assert.equal(decodeURIComponent(url.slice(url.indexOf(',') + 1)), vanitySvg(a));
+  assert.ok(!/base64/.test(url)); assert.equal(vanityArtUrl('nope'), '');
+});
+
+test('the API shelf becomes the page\'s listings and back, and a row that is not whole is left out', () => {
+  const x = { id: idOf(1), listing: { ...L, tokenId: 7n, expiry: 1900000000n }, sig: SIG, block: 5 };
+  const rows = listingRows([x]);
+  assert.deepEqual(Object.keys(rows[0]).sort(), ['collection', 'ethCommit', 'expiry', 'id', 'nonce', 'payTo', 'priceEth', 'priceTac', 'seller', 'sig', 'tacCommit', 'tokenId']);
+  assert.equal(rows[0].tokenId, '7'); assert.equal(typeof rows[0].priceTac, 'string');
+  const back = listingsFromApi(JSON.parse(JSON.stringify(rows)));
+  assert.equal(back.length, 1); assert.equal(back[0].id, x.id); assert.equal(back[0].sig, SIG);
+  for (const k of ['tokenId', 'priceTac', 'priceEth', 'expiry', 'nonce']) assert.equal(back[0].listing[k], x.listing[k], k);
+  for (const k of ['collection', 'seller', 'payTo', 'tacCommit', 'ethCommit']) assert.equal(back[0].listing[k].toLowerCase(), x.listing[k].toLowerCase(), k);
+  const bad = (m) => listingsFromApi([{ ...rows[0], ...m }]).length;
+  assert.equal(bad({}), 1);
+  assert.equal(bad({ id: '0x12' }), 0); assert.equal(bad({ collection: '0x' + '77'.repeat(20) }), 0, 'not a collection the shop shows');
+  assert.equal(bad({ tokenId: '1.5' }), 0); assert.equal(bad({ priceTac: '-1' }), 0); assert.equal(bad({ sig: '0x1234' }), 0); assert.equal(bad({ seller: 'nope' }), 0);
+  assert.deepEqual(listingsFromApi(null), []); assert.deepEqual(listingsFromApi([null, 5]), []);
+});
+
+test('price guidance: the floor and the last sale of the same kind of card, in the currency asked, with one-tap prices', () => {
+  const Z = ZOMBI, hyb = BigInt(HYBRID_OFFSET) + 5n;
+  const mk = (id, tac, eth, coll = Z, sid = 1) => ({ id: idOf(sid), listing: { ...L, collection: coll, tokenId: BigInt(id), priceTac: BigInt(tac), priceEth: BigInt(eth) } });
+  const list = [mk(1, 12n * E18, 0, Z, 1), mk(2, 10n * E18, 0, Z, 2), mk(3, 0, 5n * 10n ** 16n, Z, 3), mk(Number(hyb), 90n * E18, 0, Z, 4), mk(7, 3n * E18, 0, ZORGZ, 5)];
+  const sales = [{ c: Z, id: '9', eth: false, price: String(11n * E18), at: 100 }, { c: Z, id: '8', eth: false, price: String(9n * E18), at: 300 }, { c: Z, id: '8', eth: true, price: String(4n * 10n ** 16n), at: 400 }, { c: ZORGZ, id: '1', eth: false, price: String(2n * E18), at: 500 }];
+  const g = priceGuide({ list, sales, collection: Z, tokenId: 5n });
+  assert.equal(g.kind, 'zombi'); assert.equal(g.floor, 10n * E18, 'the Zorgified 90 and the zOrg 3 are other kinds'); assert.equal(g.last.price, 9n * E18); assert.equal(g.last.at, 300);
+  assert.deepEqual(g.fills.map(([t, v]) => [t, v]), [['Match the cheapest', 10n * E18], ['5% under', 95n * E18 / 10n], ['Last sale', 9n * E18]]);
+  assert.ok(g.fills.every(([, v]) => v % UNIT === 0n), 'every one-tap price is a whole number of units');
+  assert.equal(priceGuide({ list, sales, collection: Z, tokenId: 5n, own: idOf(2) }).floor, 12n * E18, 'this card\'s own listing is not the floor');
+  const e = priceGuide({ list, sales, collection: Z, tokenId: 5n, eth: true });
+  assert.equal(e.floor, 5n * 10n ** 16n); assert.equal(e.last.price, 4n * 10n ** 16n);
+  assert.equal(priceGuide({ list: [], sales: [], collection: Z, tokenId: 5n }), null);
+  assert.equal(priceGuide({ list, sales, collection: VANITY_MARKET, tokenId: 5n }), null, 'a vanity address is priced by its zeros');
+  const tiny = priceGuide({ list: [mk(1, UNIT, 0)], sales: [], collection: Z, tokenId: 5n });
+  assert.deepEqual(tiny.fills.map(([t]) => t), ['Match the cheapest'], '5% under a one-unit floor would be zero: not offered');
+  const v = mk(1, 5n * E18, 0, VANITY_MARKET);
+  assert.equal(priceGuide({ list: [v], sales: [{ c: VANITY_MARKET, id: '1', eth: false, price: String(5n * E18), at: 1 }], collection: VANITY_MARKET, tokenId: 1n }), null, 'even with vanity listings and sales on the page');
+  const onlySale = priceGuide({ list: [], sales, collection: ZORGZ, tokenId: 4n });
+  assert.equal(onlySale.floor, null); assert.deepEqual(onlySale.fills.map(([t]) => t), ['Last sale']);
+  const same = priceGuide({ list: [mk(1, 10n * E18, 0)], sales: [{ c: Z, id: '9', eth: false, price: String(10n * E18), at: 1 }], collection: Z, tokenId: 5n });
+  assert.deepEqual(same.fills.map(([t]) => t), ['Match the cheapest', '5% under'], 'the last sale is not offered when it equals the floor');
+});
+
+test('the sales as a price guide: median, range, count and sum for each currency, of one kind or all', () => {
+  const Z = ZOMBI, rows = [
+    { c: Z, id: '1', eth: false, price: String(10n * E18), at: 500 }, { c: Z, id: '2', eth: false, price: String(12n * E18), at: 400 }, { c: Z, id: '3', eth: false, price: String(9n * E18), at: 300 },
+    { c: Z, id: '4', eth: true, price: String(2n * 10n ** 16n), at: 450 }, { c: ZORGZ, id: '5', eth: false, price: String(3n * E18), at: 600 }];
+  const all = salesSummary(rows);
+  assert.equal(all.n, 5); assert.equal(all.last.id, '5');
+  assert.equal(all.tac.n, 4); assert.equal(all.tac.min, 3n * E18); assert.equal(all.tac.max, 12n * E18); assert.equal(all.tac.volume, 34n * E18); assert.equal(all.tac.median, 19n * E18 / 2n, 'even count: the middle two averaged');
+  assert.equal(all.eth.n, 1); assert.equal(all.eth.median, 2n * 10n ** 16n);
+  const z = salesSummary(rows, 'zombi');
+  assert.equal(z.n, 4); assert.equal(z.tac.n, 3); assert.equal(z.tac.median, 10n * E18, 'odd count: the middle one'); assert.equal(z.last.id, '1'); assert.equal(z.tac.min, 9n * E18);
+  assert.equal(salesSummary(rows, 'milady'), null);
+  assert.equal(salesSummary([]), null); assert.equal(salesSummary(null), null);
+  assert.equal(salesSummary([{ c: Z, id: '1', eth: false, price: '0', at: 1 }, { c: Z, id: '2', eth: false, price: 'x', at: 1 }, null]), null, 'a zero or bad price is not a sale');
+  assert.equal(salesSummary([{ c: Z, id: '1', eth: true, price: '5', at: 1 }]).tac, null, 'no TAC sale: no TAC figures');
+});
+
+test('cards-app.js: nothing indented is declared before the component starts (a function pasted above it cannot see the page state)', () => {
+  const src = readFileSync(new URL('../dapp/shop/cards-app.js', import.meta.url), 'utf8').split('\n');
+  const at = src.findIndex((l) => l.startsWith('export function mountCards'));
+  assert.ok(at > 0, 'the component is there');
+  const stray = src.slice(0, at).filter((l) => /^\s+(async\s+)?(function|const|let)\s/.test(l));
+  assert.deepEqual(stray, [], 'only imports, comments and top-level declarations above mountCards');
+  assert.ok(src.slice(at).some((l) => l.startsWith('  function salesStats')) && src.slice(at).some((l) => l.startsWith('  function justSoldHtml')), 'the sales summary and the just-sold line live inside it');
+});
+
+test('the NFTs tab does not pay for the Addresses tab or the swap code: they load on demand', () => {
+  const app = readFileSync(new URL('../dapp/shop/app.js', import.meta.url), 'utf8'), html = readFileSync(new URL('../dapp/shop/index.html', import.meta.url), 'utf8'), cards = readFileSync(new URL('../dapp/shop/cards-app.js', import.meta.url), 'utf8');
+  assert.ok(!/^import .*evm-trade-venues/m.test(app) && !/from '\/evm-trade-venues/.test(app), 'the swap code is not a static import');
+  assert.match(app, /import\('\/evm-trade-venues\.js\?cb=[0-9a-f]{8}'\)/, 'it is imported when first asked for');
+  assert.match(html, /<template id="warm">[\s\S]*\/evm-trade-venues\.js[\s\S]*\/zrouter-guard\.js[\s\S]*<\/template>/, 'its links are in the lazy template, not the head');
+  assert.ok(!/<link rel="modulepreload" href="\/evm-trade-venues/.test(html.split('<template id="warm">')[0]), 'and not preloaded at startup');
+  assert.ok(!/^readShelf\(\);$/m.test(app), 'the Addresses shelf is not read on load');
+  assert.match(app, /addEventListener\('shop-tab'/); assert.match(cards, /dispatchEvent\(new CustomEvent\('shop-tab'/);
+  assert.match(app, /setInterval\(\(\) => \{ if \(vanityOn && vanityTab === 'addresses'[^\n]*readShelf\(\)/, 'the 60 s refresh runs only while that tab is showing');
+});
+
+test('a tiny amount shows its digits and is never "0"', () => {
+  assert.equal(amountSafe(10n ** 13n, 4), '0.00001', '0.00001 ETH at four decimals would read 0');
+  assert.equal(amountSafe(12340000000000n, 4), '0.00001234');
+  assert.equal(amountSafe(5n * 10n ** 9n, 4), '<0.00000001', 'below the smallest unit it says so');
+  assert.equal(amountSafe(10n * E18, 4), '10'); assert.equal(amountSafe(8660000000000000000n, 2), '8.66');
+  assert.equal(amountSafe(0n, 4), '0', 'nothing is nothing');
+  assert.equal(amountSafe(10n ** 15n, 4), '0.001');
 });

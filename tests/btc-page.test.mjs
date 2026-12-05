@@ -147,7 +147,7 @@ const FAKE = `
     arriving: async (txid) => (S.arrive === false ? [] : [{ txid, vout: 0, value: Number(window.__btc.sent?.at(-1) || 0) }]),
     start: async (q, o) => { calls.start.push(q); (calls.coming ||= []).push(o && o.coming != null ? String(o.coming) : null); (calls.coins ||= []).push(o && o.coins ? o.coins : null);
       if (q.dir === 'b2e' && o && o.coins) { S.recs = [{ id: 'swB', dir: 'b2e', state: 'working', title: 'Waiting for Bitcoin', detail: 'Your lock waits for a Bitcoin block, about ten minutes, some sooner, some later.', pay: q.pay, get: q.get, steps: steps('b2e', 0, 'working'), etaSecs: 1080, at: now(), refundAt: now() + 86000, backBy: null }, ...S.recs]; return { id: 'swB' }; }
-      if (q.dir === 'e2b') S.recs = [{ id: 'sw9', dir: 'e2b', state: 'working', title: 'The provider is locking BTC for you', detail: 'Its lock goes out first and waits for one Bitcoin confirmation, about ten minutes. Your ETH is locked only after that.', pay: q.pay, get: q.get, steps: steps('e2b', 0, 'working'), etaSecs: 1710, at: now(), refundAt: null, backBy: null }, ...S.recs];
+      if (q.dir === 'e2b') S.recs = [{ id: 'sw9', dir: 'e2b', state: 'working', title: 'The provider is locking BTC for you', detail: 'Its lock goes out first and waits for one Bitcoin confirmation, about ten minutes.', unsent: true, pay: q.pay, get: q.get, steps: steps('e2b', 0, 'working'), etaSecs: 1710, at: now(), refundAt: null, backBy: null }, ...S.recs];
       return { id: 'sw9' }; },
     pump: async () => { calls.pump++; return S.recs; },
     records: async () => { calls.records++; return S.recs; },
@@ -302,16 +302,22 @@ async function fresh({ path = '/btc/', ads = [ad()], viewport = { width: 1200, h
   await page.route(/\/teth\/read\.js/, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: READ_STUB }));
   await page.route(/\/trade\/wallet\.js/, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: WALLET_STUB }));
   await page.route(/\/trade\/poolux\.js/, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: UX_STUB }));
+  let walletAsked = false; page.on('request', (r) => { if (/\/trade\/btc\.js/.test(r.url())) walletAsked = true; });
   await page.goto(`${BASE}${path}`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => document.querySelector('#a-go') && document.querySelector('#a-go').textContent !== 'Loading…', null, { timeout: 30000 });
-  return { page, errs, csp };
+  // the wallet's modules are read once there is a key or the lane is touched: touched here, so the steps below find the stand-in wallet
+  const untouched = !walletAsked;
+  await page.dispatchEvent('#atomic', 'pointerdown');
+  await page.waitForFunction(() => window.__btc, null, { timeout: 15000 });
+  return { page, errs, csp, untouched };
 }
 const listed = (page) => page.waitForFunction(() => document.querySelectorAll('#pv-list li').length > 0 && /1 BTC =/.test(document.querySelector('#live').textContent), null, { timeout: 20000 });
 const atom = (page, expr) => page.evaluate((e) => new Function('A', `return (${e})`)(window.__atom), expr);
 
 console.log('the page: the marks, the line, the lane');
 {
-  const { page, errs, csp } = await fresh();
+  const { page, errs, csp, untouched } = await fresh();
+  ok(untouched, 'a visitor who only looks does not fetch the wallet\'s modules');
   ok((await page.title()) === 'tacit btc', `the title is "tacit btc" (${await page.title()})`);
   const marks = await page.$$eval('.hero .mk use', (us) => us.map((u) => u.getAttribute('href')));
   const size = await page.$eval('.hero .mk .tk', (e) => e.getBoundingClientRect().width);
@@ -333,7 +339,7 @@ console.log('the page: the marks, the line, the lane');
   const fundLine = await text(page, '#pv-fund');
   ok(/back into its capacity until it holds 10 ETH and as much in BTC\. Past that, they go to TAC buybacks\./.test(fundLine) && /3\.6 of 20 ETH/.test(fundLine) && /0\.01234567 ETH of fees reinvested since Nov 2\d/.test(fundLine) && !/TAC bought/.test(fundLine), `the house provider's fees: the rule, capacity against its target, what was reinvested; no buyback figure before buybacks start (${fundLine})`);
   ok(/Tacit’s provider has finished 4 swaps \(3 BTC to ETH, 1 ETH to BTC\) since Nov 2\d\./.test(fundLine) && !/refunded/.test(fundLine), `the track record: swaps finished by direction, without a refund counter (${fundLine.slice(0, 140)})`);
-  await page.waitForFunction(() => !document.querySelector('#rec').hidden, null, { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector('#rec .rt') && !document.querySelector('#rec').hidden, null, { timeout: 10000 });
   const recTxt = await text(page, '#rec');
   ok(/4\s*swaps finished\s*3\s*BTC → ETH\s*1\s*ETH → BTC\s*0\.015\s*BTC traversed\s*0\.065\s*ETH traversed\s*~22\s*min, typical swap/.test(recTxt) && !/refunded/.test(recTxt), `the track record at the top: swaps, both assets traversed, and no refund counter (${recTxt})`);
   ok(await page.$eval('#rec', (e) => getComputedStyle(e).display === 'grid' && getComputedStyle(e).gridTemplateColumns.split(' ').length === 3), 'the track record uses a balanced three-column grid');
@@ -596,7 +602,7 @@ console.log('One press: a swap of ETH the private balance is short of (the ETH m
   const steps = await page.$$eval('#mine-list [data-rec="sw9"] .stp li', (ls) => ls.map((l) => `${l.textContent}:${l.className}`));
   ok(steps.length === 5 && steps[0] === 'Adding ETH:active' && steps[1] === 'They send BTC:active', `one view of the whole swap: its ETH being made private, alongside the provider's lock (${steps})`);
   ok(/20\u2060–\u206030 min/.test(card) && /The provider is locking BTC for you/.test(card), `one time for all of it, as a range (${card.slice(0, 160)})`);
-  ok(/Can’t be cancelled now\./.test(card) && !(await page.$('#mine-list [data-press-cancel]')) && !(await page.$('#a-q [data-press-cancel]')), 'the provider has been asked: no Cancel, and the card says it is locked in');
+  ok(/Keep this page open: it sends your ETH after Bitcoin confirms\. Nothing has gone to the provider yet\./.test(card) && !(await page.$('#mine-list [data-press-cancel]')) && !(await page.$('#a-q [data-press-cancel]')), 'the provider has been asked: no Cancel, and the card says what the open page is for');
   ok((await page.inputValue('#a-amt')) === '' && /^Adding ETH…$/.test(await text(page, '#a-go')), 'the lane is cleared for the next swap, which waits while the deposit lands');
   await SHOT(page, 'oneclick-started');
   await page.setViewportSize({ width: 390, height: 900 });

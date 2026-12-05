@@ -202,5 +202,19 @@ await test('the page starts at most one transfer read in each interval, however 
   dapp.setTxReadSpacingMs(0);
 });
 
+await test('a walk taken a page per call, carrying `resume`, checks every transfer one call would', async () => {
+  globalThis.localStorage.clear();
+  const bob = hexToBytes('ef'.repeat(32)); dapp.wallet.priv = bob; dapp.wallet.pub = secp.getPublicKey(bob, true);
+  let resume = null, calls = 0, scanned = 0, r;
+  do {
+    r = await dapp.scanAssetForStealthReceipts(ASSET, { pageLimit: 200, maxPages: 1, resume, gapMs: 0 });
+    calls++; scanned += r.txsScanned;
+    assert(r.complete === (r.resume === null), 'resume is given exactly while the walk is unfinished');
+  } while ((resume = r.resume) && calls < 20);
+  assert(calls === 8 && r.complete === true, `expected 8 calls to the end, took ${calls} (complete ${r.complete})`);
+  assert(scanned === N, `expected ${N} checked, got ${scanned}`);
+  assert(txids.every((t) => dapp.isStealthTxidSeen(ASSET, t)), 'a transfer was passed over');
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

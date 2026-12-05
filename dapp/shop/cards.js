@@ -10,14 +10,18 @@ export const CARDS_FROM_BLOCK = 26526996;         // the block the shop was depl
 // swap and the buy together. Unset (null), the page swaps through zRouter into the buyer's wallet and buys with the TAC instead.
 export const CARD_ZAP = '0x000000000001968e12a4669d9929d7f95103b096';   // tx 0x3bbe0643a5bf86660e34f27acb1fa6e1dfdf64db5158a7a2b95894c3bd058f51
 // who holds which card, kept by tacit-api from our own node (worker/src/nft-holdings.js): one read for a wallet's cards, the scan only if it does not answer
+export const ART_API = 'https://api.tacit.finance/nft/art';   // a card's metadata, read once from its contract by the server and cached for a day
 export const HOLDINGS_API = 'https://api.tacit.finance/nft/holdings';
 // OpenRarity ranks (as OpenSea ranks cards: 1 is the rarest), worked out by tacit-api from each card's own traits; Zombis, Zorgified and zOrgz ranked apart
 export const RARITY_API = 'https://api.tacit.finance/nft/rarity';
-export const RARITY_GROUPS = ['zombi', 'zorgified', 'zorgz'];
+export const RARITY_GROUPS = ['zombi', 'zorgified', 'zorgz', 'milady'];
 // rank r of n as a share (smaller is rarer), comparable across groups for sorting; Infinity when not ranked
 export const rarityShare = (r, n) => (r > 0 && n > 0 ? r / n : Infinity);
 export const ZOMBI = '0x000000000000765241e6295cd414deabd647a1a1';
 export const ZORGZ = '0x00000000008835cef3e0d2333695f288ee6b63a6';
+export const MILADY = '0x5Af0D9827E0c53E4799BB226655A1de152A425a5';        // Milady Maker: 10,000 cards, ids 0 to 9999, pictures on its own web server
+export const AEON = '0xc374a204334d4edd4c6a62f0867c752d65e9579c';          // Project AEON: 3,333 cards, ids 1 to 3333, pictures pinned to IPFS
+export const FACE = '0x000000EfFDC3c95de4385781007BB89467182050';          // FACE Contributors: the vanity-address sale's own cards (VanityTacSale), one for each address that bought, ids 1 up, pictures on chain
 export const ZOMBI_FROM_BLOCK = 26522755;          // Project Zombi's deploy: its transmutations start there
 export const HYBRID_OFFSET = 1000000n;            // a Zorgified Zombi's id is this plus the id of the zOrg it wears
 export const UNIT = 10n ** 10n;                   // the pool's grain for TAC and ETH: every price is a whole number of these
@@ -26,7 +30,14 @@ export const MAX_DECIMALS = 8;                    // what a price can say below 
 export const COLLECTIONS = [
   { address: ZOMBI, key: 'zombi', name: 'Project Zombi', first: 1, last: 10000 },
   { address: ZORGZ, key: 'zorgz', name: 'zOrgz', first: 0, last: 9999 },
+  { address: MILADY, key: 'milady', name: 'Milady Maker', first: 0, last: 9999 },
+  { address: AEON, key: 'aeon', name: 'Project AEON', first: 1, last: 3333 },
+  { address: FACE, key: 'face', name: 'FACE Contributors', first: 1, last: 1000 },   // (a scan for a holder's cards reads ids up to `last`; the holdings API reads the logs, so it finds any id)
 ];
+// Collections whose ids are 256-bit salts, not a numbered run: the vanity-address market (VanityMarket, philogy's CREATE3 address tokens: a token is the right to deploy any
+// contract to one address). They are never scanned by id (a holder's tokens come from Blockscout) and their picture is drawn from the address itself.
+export const VANITY_MARKET = '0x000000000000b361194cfe6312EE3210d53C15AA';
+export const WIDE = [{ address: VANITY_MARKET, key: 'vanity', name: 'Vanity addresses' }];
 export const CARD_TOPICS = {
   listed: '0x994ee91d875bbbcd86345e050147e06ad32c80413116267269f5c813f74883fc',    // Listed(bytes32 indexed listing, address indexed collection, uint256 indexed tokenId, Listing l, bytes sig)
   sold: '0x355a0781c6b4df8ad26af209e2e9b083bc0f17116f577b338b2157ceb7305cc6',      // Sold(bytes32 indexed listing, address indexed collection, uint256 indexed tokenId, bytes32 order, address recipient, bool eth, uint256 price, uint256 fee, bool shielded)
@@ -59,7 +70,7 @@ export function checksumOk(a, keccak) {
 }
 export const isId = (h) => /^0x[0-9a-f]{64}$/.test(String(h));
 export const sameAddress = (a, b) => isAddress(a) && isAddress(b) && a.toLowerCase() === b.toLowerCase();
-export const collectionOf = (address) => COLLECTIONS.find((c) => sameAddress(c.address, address)) || null;
+export const collectionOf = (address) => COLLECTIONS.find((c) => sameAddress(c.address, address)) || WIDE.find((c) => sameAddress(c.address, address)) || null;
 
 // ── a listing ──
 // The struct the seller signs, in the shop's order. Prices are TAC wei and ETH wei (0: not sold for that); the two commitments are the pool notes the proceeds go to (zero: paid to
@@ -99,6 +110,31 @@ export const ownerOfData = (id) => SEL.ownerOf + word(id);
 export const isApprovedForAllData = (owner, op) => SEL.isApprovedForAll + addrWord(owner) + addrWord(op);
 export const setApprovalForAllData = (op, yes = true) => SEL.setApprovalForAll + addrWord(op) + word(yes ? 1 : 0);
 export const tokenURIData = (id) => SEL.tokenURI + word(id);
+// The vanity market's own reads: a token's nonce (which of its addresses it stands for) and the address a salt and nonce give.
+export const getTokenDataData = (id) => '0xb09afec1' + word(id);
+export const computeAddressData = (id, nonce) => '0xe7139a09' + word(id) + word(nonce);
+// Leading zero bits of an address: what a vanity address is priced and ranked by.
+export function leadingZeroBits(address) {
+  let bits = 0;
+  for (const ch of String(address).replace(/^0x/, '').toLowerCase()) { const n = parseInt(ch, 16); if (!(n >= 0)) return 0; if (n === 0) bits += 4; else return bits + Math.clz32(n) - 28; }
+  return bits;
+}
+// The card's picture, drawn from the address alone (no network): the address in four rows, its leading zeros in gold, and what they are worth. '' for anything that is not an address.
+export function vanitySvg(address) {
+  if (!/^0x[0-9a-fA-F]{40}$/.test(String(address))) return '';
+  const h = address.slice(2).toLowerCase(), zeros = h.match(/^0*/)[0].length, bits = leadingZeroBits(address);
+  const rows = [0, 1, 2, 3].map((r) => {
+    const part = h.slice(r * 10, r * 10 + 10), z = Math.max(0, Math.min(10, zeros - r * 10));
+    return `<text x="22" y="${112 + r * 30}" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="21" letter-spacing="1.5">${z ? `<tspan fill="#ffc533">${part.slice(0, z)}</tspan>` : ''}${z < 10 ? `<tspan fill="#f1eadb">${part.slice(z)}</tspan>` : ''}</text>`;
+  }).join('');
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1b160c"/><stop offset="1" stop-color="#0c0a06"/></linearGradient></defs>`
+    + `<rect width="256" height="256" fill="url(#g)"/><rect x="8" y="8" width="240" height="240" rx="14" fill="none" stroke="#ffc533" stroke-opacity=".35"/>`
+    + `<text x="22" y="48" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="11" letter-spacing="3" fill="#ffc533" fill-opacity=".8">VANITY ADDRESS</text>`
+    + `<text x="22" y="86" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="21" fill="#f1eadb" fill-opacity=".45">0x</text>${rows}`
+    + `<text x="22" y="236" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="12" fill="#f1eadb" fill-opacity=".7">${zeros} zeros · ${bits} bits</text></svg>`;
+}
+// The picture as an image address: UTF-8, percent-encoded (base64 of btoa would break the "·" in it).
+export const vanityArtUrl = (address) => { const svg = vanitySvg(address); return svg ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}` : ''; };
 export const nftBalanceData = (who) => SEL.balanceOf + addrWord(who);
 
 // ── reading answers ──
@@ -184,9 +220,13 @@ export function sortCards(list, { ethPerTac = null } = {}) {
   const tacOf = (x) => (x.listing.priceTac > 0n ? Number(x.listing.priceTac) / 1e18 : ethPerTac > 0 ? Number(x.listing.priceEth) / 1e18 / ethPerTac : Infinity);
   return [...list].sort((a, b) => tacOf(a) - tacOf(b) || b.block - a.block || (a.id < b.id ? -1 : 1));
 }
-export const KINDS = [['all', 'All'], ['zombi', 'Zombis'], ['zorgified', 'Zorgified'], ['zorgz', 'zOrgz']];
+export const KINDS = [['all', 'All'], ['zombi', 'Zombis'], ['zorgified', 'Zorgified'], ['zorgz', 'zOrgz'], ['milady', 'Miladys'], ['aeon', 'AEON'], ['face', 'FACE'], ['vanity', 'Addresses']];
 export function kindOf(collection, tokenId) {
   if (sameAddress(collection, ZORGZ)) return 'zorgz';
+  if (sameAddress(collection, MILADY)) return 'milady';
+  if (sameAddress(collection, AEON)) return 'aeon';
+  if (sameAddress(collection, FACE)) return 'face';
+  if (sameAddress(collection, VANITY_MARKET)) return 'vanity';
   if (sameAddress(collection, ZOMBI)) return BigInt(tokenId) >= HYBRID_OFFSET ? 'zorgified' : 'zombi';
   return 'other';
 }
@@ -198,6 +238,10 @@ export function cardName(collection, tokenId) {
   if (k === 'zorgified') return `Zorgified #${id - HYBRID_OFFSET}`;
   if (k === 'zombi') return `Zombi #${id}`;
   if (k === 'zorgz') return `zOrg #${id}`;
+  if (k === 'milady') return `Milady #${id}`;
+  if (k === 'aeon') return `AEON #${id}`;
+  if (k === 'face') return `FACE #${id}`;
+  if (k === 'vanity') return 'Vanity address';
   return `#${id}`;
 }
 export const cardUrl = (collection, tokenId) => `https://etherscan.io/nft/${String(collection).toLowerCase()}/${BigInt(tokenId)}`;
@@ -237,7 +281,16 @@ export function amountText(wei, dp = 4) {
   const g = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   return frac ? `${g}.${frac}` : g;
 }
-export const LASTS = [[1, '1 day'], [7, '7 days'], [30, '30 days'], [90, '90 days']];
+// amountText, but an amount that would show as nothing (a tiny ETH price at four decimals) shows its digits: 0.00001, not 0
+export function amountSafe(wei, dp = 4) {
+  const t = amountText(wei, dp);
+  if (BigInt(wei) <= 0n || /[1-9]/.test(t)) return t;
+  const f = amountText(wei, 8);
+  return /[1-9]/.test(f) ? f : '<0.00000001';
+}
+export const LASTS = [[1, '1 day'], [3, '3 days'], [7, '7 days'], [30, '30 days']];
+// a signed listing stays good until it ends or is called back, so the page offers short lives and starts at three days
+export const DEFAULT_DAYS = 3;
 export const expiryIn = (days, now = Math.floor(Date.now() / 1000)) => BigInt(now + Math.round(Number(days) * 86400));
 export function untilText(expiry, now = Math.floor(Date.now() / 1000)) {
   const s = Number(BigInt(expiry)) - now;
@@ -303,8 +356,8 @@ export function pickNote(notes, need) {
   return [...(notes || [])].filter((x) => BigInt(x.value) >= n).sort((a, b) => (BigInt(a.value) < BigInt(b.value) ? -1 : BigInt(a.value) > BigInt(b.value) ? 1 : 0))[0] || null;
 }
 // The order a private buyer pays: the card to `recipient`, a refund (if it cannot fill) to `refundTo` in public.
-export function privateOrder({ id, recipient, refundTo = recipient, price, now = Math.floor(Date.now() / 1000), ttl = ORDER_TTL }) {
-  return { listing: id, recipient: String(recipient).toLowerCase(), eth: true, pay: BigInt(price), refundCommit: ZERO32, refundTo: String(refundTo).toLowerCase(), deadline: BigInt(now + ttl) };
+export function privateOrder({ id, recipient, refundTo = recipient, price, eth = true, now = Math.floor(Date.now() / 1000), ttl = ORDER_TTL }) {
+  return { listing: id, recipient: String(recipient).toLowerCase(), eth: !!eth, pay: BigInt(price), refundCommit: ZERO32, refundTo: String(refundTo).toLowerCase(), deadline: BigInt(now + ttl) };
 }
 // What the API's board takes: every number as a decimal string.
 export function boardEntry(listing, sig, order) {
@@ -355,3 +408,96 @@ export const coarseDeadline = (now, ttl = ORDER_TTL) => BigInt(Math.ceil((now + 
 
 // CardZap's buyWithEth(bytes swapData, Listing l, bytes sig, address to): the swap call, the listing inline, the signature, the card's recipient
 export const zapBuyData = (swapData, l, sig, to) => '0x3e2a9095' + word(13 * 32) + listingWords(l) + word(13 * 32 + (tail(swapData).length / 2)) + addrWord(to) + tail(swapData) + tail(sig);
+
+// ── paying from the Tacit chain ──
+// The chain's exits credit an address (TacitBlocks.owed) and the shop takes in what the chain owes an order's box when it fills, so a buyer pays by exiting exactly the
+// price to the box from their shielded TAC: the Send card of tacit.finance does that (a link opens it with the address and amount filled in).
+export const CARDS_CHAIN = '0x00000000000A9147fFd8d41D152d730cA5F84E6c';       // TacitBlocks, the Tacit chain's contract on Ethereum
+export const owedData = (who) => '0x' + OWED_SEL + String(who).replace(/^0x/, '').toLowerCase().padStart(64, '0');
+const OWED_SEL = 'df18e047';
+// the Send card for chain TAC, filled in: `box` receives exactly `price` (wei) TAC
+export function chainPayLink(origin, box, price) {
+  const tac = amountText(price, 8).replace(/,/g, '');
+  return `${origin}/#card=send:ctac&to=${String(box).toLowerCase()}&amt=${tac}`;
+}
+
+// Whether the shop has been told to take a collection (TacitShop.allowed): the ops multisig allows collections one at a time, so a collection can be tracked here before it can be sold.
+export const allowedData = (collection) => '0xd63a8e11' + String(collection).replace(/^0x/, '').toLowerCase().padStart(64, '0');
+
+// ── sales ──
+export const LISTINGS_API = 'https://api.tacit.finance/shop/listings';   // the validated shelf in one read (worker/src/shop-listings.js)
+export const HISTORY_API = 'https://api.tacit.finance/nft/history';   // a card's transfers, oldest first: who held it and when
+export const SALES_API = 'https://api.tacit.finance/shop/sales';       // the shop's Sold events, kept by our node: recent sales, totals, a card's own history
+// how long ago, as a short phrase (`at` and `now` in seconds)
+// The wallet's signed listings (foldCards with all: true) for cards it no longer holds: they still sell if the card ever comes back to it while the shop is approved.
+// `held` is the wallet's cards ({ collection, tokenId }); nothing is returned until that list is known.
+export function staleListings(live, who, held) {
+  if (!Array.isArray(held) || !who) return [];
+  const have = new Set(held.map((m) => `${String(m.collection).toLowerCase()}:${BigInt(m.tokenId)}`));
+  return (Array.isArray(live) ? live : []).filter((y) => String(y.listing.seller).toLowerCase() === String(who).toLowerCase()
+    && !have.has(`${String(y.listing.collection).toLowerCase()}:${BigInt(y.listing.tokenId)}`));
+}
+// The API's listings (decimal strings) as the page holds them (BigInt), and back, for the copy kept between visits. A row that is not whole, or of a collection the
+// shop does not show, is left out.
+export function listingsFromApi(rows) {
+  const out = [], A = /^0x[0-9a-fA-F]{40}$/, N = /^\d{1,78}$/, H = /^0x[0-9a-fA-F]{64}$/;
+  for (const r of Array.isArray(rows) ? rows : []) {
+    if (!r || !H.test(r.id || '') || !A.test(r.collection || '') || !A.test(r.seller || '') || !A.test(r.payTo || '') || !collectionOf(r.collection)) continue;
+    if (![r.tokenId, r.priceTac, r.priceEth, r.expiry, r.nonce].every((v) => N.test(String(v))) || !H.test(r.tacCommit || '') || !H.test(r.ethCommit || '')) continue;
+    if (!/^0x([0-9a-fA-F]{2}){65,2048}$/.test(r.sig || '')) continue;
+    out.push({ id: r.id.toLowerCase(), listing: { collection: r.collection, tokenId: BigInt(r.tokenId), seller: r.seller, priceTac: BigInt(r.priceTac), priceEth: BigInt(r.priceEth), tacCommit: r.tacCommit,
+      ethCommit: r.ethCommit, payTo: r.payTo, expiry: BigInt(r.expiry), nonce: BigInt(r.nonce) }, sig: r.sig, block: 0 });
+  }
+  return out;
+}
+export const listingRows = (list) => list.map((x) => ({ id: x.id, collection: x.listing.collection, tokenId: x.listing.tokenId.toString(), seller: x.listing.seller, priceTac: x.listing.priceTac.toString(), priceEth: x.listing.priceEth.toString(),
+  tacCommit: x.listing.tacCommit, ethCommit: x.listing.ethCommit, payTo: x.listing.payTo, expiry: x.listing.expiry.toString(), nonce: x.listing.nonce.toString(), sig: x.sig }));
+// What a seller can look at when naming a price: the cheapest live listing and the latest sale of the same kind of card (a Zombi against Zombis, a zOrg against zOrgz), in the
+// currency being priced, and a few one-tap prices from them. `own` is the id of this card's listing already on the shelf (left out of the floor). Vanity addresses are priced
+// by their zeros, not by their kind, so they get none. null when there is nothing to say.
+export function priceGuide({ list = [], sales = [], collection, tokenId, eth = false, own = null }) {
+  const kind = kindOf(collection, tokenId);
+  if (kind === 'vanity') return null;
+  let floor = null, last = null;
+  for (const x of Array.isArray(list) ? list : []) {
+    const L = x.listing;
+    if (kindOf(L.collection, L.tokenId) !== kind || (own && x.id === own)) continue;
+    const p = eth ? L.priceEth : L.priceTac;
+    if (p > 0n && (floor === null || p < floor)) floor = p;
+  }
+  for (const r of Array.isArray(sales) ? sales : []) {
+    if (!r || kindOf(r.c, r.id) !== kind || !!r.eth !== !!eth || !/^\d+$/.test(String(r.price))) continue;
+    if (!last || r.at > last.at) last = { price: BigInt(r.price), at: r.at };
+  }
+  if (floor === null && !last) return null;
+  const fills = [];
+  if (floor !== null) {
+    fills.push(['Match the cheapest', floor]);
+    const under = floor * 95n / 100n; const u = under - (under % UNIT);
+    if (u > 0n && u < floor) fills.push(['5% under', u]);
+  }
+  if (last && last.price % UNIT === 0n && last.price > 0n && last.price !== floor) fills.push(['Last sale', last.price]);
+  return { kind, floor, last, fills };
+}
+// The recent sales as a price guide, optionally of one kind of card (a Zombi against Zombis): for each currency the median, the lowest, the highest, the count and the sum, and the
+// newest sale. `sales` are the API's rows ({ c, id, eth, price, at }, newest first). null when there are none.
+export function salesSummary(sales, kind = 'all') {
+  const rows = (Array.isArray(sales) ? sales : []).filter((r) => r && /^\d+$/.test(String(r.price)) && BigInt(r.price) > 0n && (kind === 'all' || kindOf(r.c, r.id) === kind));
+  if (!rows.length) return null;
+  const by = (eth) => {
+    const p = rows.filter((r) => !!r.eth === eth).map((r) => BigInt(r.price)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    if (!p.length) return null;
+    const mid = p.length >> 1, median = p.length % 2 ? p[mid] : (p[mid - 1] + p[mid]) / 2n;
+    return { n: p.length, median, min: p[0], max: p[p.length - 1], volume: p.reduce((a, b) => a + b, 0n) };
+  };
+  return { n: rows.length, tac: by(false), eth: by(true), last: rows.reduce((a, r) => (!a || r.at > a.at ? r : a), null) };
+}
+export function agoText(at, now = Math.floor(Date.now() / 1000)) {
+  const d = Math.max(0, now - Number(at));
+  if (!Number.isFinite(d) || !at) return '';
+  if (d < 90) return 'just now';
+  if (d < 3600) return `${Math.round(d / 60)} min ago`;
+  if (d < 86400) return `${Math.round(d / 3600)} h ago`;
+  if (d < 14 * 86400) { const n = Math.round(d / 86400); return `${n} ${n === 1 ? 'day' : 'days'} ago`; }
+  return new Date(Number(at) * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}

@@ -4,8 +4,8 @@
 //   const list = await discoverProviders({ providers, boards })                         who there is to bridge with
 
 import { makeHttpCounter } from '/fastbridge-http.js';
-import { termsOf } from '/fastbridge-client.js?cb=61d3b079';
-import { readProviders } from '/fastbridge-mailbox.js?cb=c40eb660';
+import { termsOf } from '/fastbridge-client.js?cb=50dcff07';
+import { readProviders } from '/fastbridge-mailbox.js?cb=ac593593';
 import { makeBoardClient } from '/fastbridge-board-client.js?cb=b3c3ac03';
 
 // The terms of the other direction (private TAC sent for TAC on Bitcoin), from an ad that has them. A provider that sells only the one way has no `reverse`.
@@ -23,6 +23,7 @@ export const TAC_PAIR = { btcAsset: 'f0bbe868af10c6c67652a99709bf32048d1aa7194ef
 const bare = (h) => String(h == null ? '' : h).replace(/^0x/, '').toLowerCase();
 const assetsOf = (x, want) => {
   const a = { btcAsset: bare(x.btcAsset), evmAsset: bare(x.evmAsset) };
+  if (want.named && (!a.btcAsset || !a.evmAsset)) return null;   // a pair that is not TAC's takes only a provider that names both
   return (!a.btcAsset || a.btcAsset === bare(want.btcAsset)) && (!a.evmAsset || a.evmAsset === bare(want.evmAsset)) ? { btcAsset: a.btcAsset || bare(want.btcAsset), evmAsset: a.evmAsset || bare(want.evmAsset) } : null;
 };
 

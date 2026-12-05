@@ -14,13 +14,17 @@
 //   • no deposit.
 // What a vote shows: the tier, the choice and the notes' real nullifiers. Not the amount.
 //
+// Opening a proposal takes the same kind of proof, under its own domain, so Tacit chain TAC can count toward the floor. Its body binds the signed
+// proposal text, the address opening it and the snapshot (govChainProposeId), so a proof counts for that one opening and is never a vote. The API keeps
+// only the tier it showed, never the nullifiers.
+//
 // The circuit proves none of: that the root is a root of this chain, that the asset is TAC, that the nullifiers differ
 // or were unspent. All of those are checked here, from Ethereum, not from the leader:
 //
 //   • the snapshot (root, leaf count, nullifier set, pool, shares at an Ethereum block B) is derived from the
-//     contract's own `Landed` logs and the `land` calldata, each block's lists checked against the proof-committed
-//     public values by the leader's decoder (abi.mjs decodeLand), then cross-checked with archive reads of
-//     noteRoot(), height(), pool() and shares() at B;
+//     contract's own `Landed` logs and the `land` calls (abi.mjs readLand), each block's lists checked against
+//     the proof-committed public values, then cross-checked with archive reads of noteRoot(), height(), pool()
+//     and shares() at B;
 //   • a nullifier counts as spent at the snapshot when the index has it at a height at or below the snapshot's.
 //
 // A block that landed in blob mode (its lists are not in calldata) cannot be indexed: a snapshot at or after one
@@ -33,6 +37,7 @@ import { bodyHash as zkBodyHash, pedersenBJJ, BJJ_IDENTITY, publicsAcceptable, P
 
 const te = new TextEncoder();
 export const GOV_CHAIN_BODY_DOMAIN = te.encode('tacit-gov-chain-vote-v1');
+export const GOV_CHAIN_PROPOSE_DOMAIN = te.encode('tacit-gov-chain-propose-v1');
 export const GOV_CHAIN_MAX_PROOFS = 4;
 export const GOV_CHAIN_SKEW_S = 600;               // how far a ballot's signed time may be from now
 export const GOV_CHAIN_PROOF_LEN = 2080;
@@ -47,11 +52,19 @@ const hex32 = (x) => '0x' + BigInt(x).toString(16).padStart(64, '0');
 
 // What a vote proof's owners sign (through bodyHash). Mirrored in dapp/tacit-chain-wallet.js voteBodyBytes; tests/gov-chain-parity.test.mjs
 // compares the two.
-export function govChainBodyBytes({ chain, id, choice, issued, exitShares }) {
+export function govChainBodyBytes({ chain, id, choice, issued, exitShares }, domain = GOV_CHAIN_BODY_DOMAIN) {
   const c = typeof chain === 'string' ? hexToBytes(chain.replace(/^0x/, '')) : chain;
   const i = typeof id === 'string' ? hexToBytes(id.replace(/^0x/, '')) : id;
   if (c.length !== 32 || i.length !== 32) throw new Error('gov-chain: chain and proposal id are 32 bytes');
-  return concatBytes(GOV_CHAIN_BODY_DOMAIN, c, i, Uint8Array.of(choice & 0xff), u64be(issued), u64be(exitShares));
+  return concatBytes(domain, c, i, Uint8Array.of(choice & 0xff), u64be(issued), u64be(exitShares));
+}
+// The same layout for opening a proposal: `id` is govChainProposeId, the choice byte is 0. Mirrored in dapp/tacit-chain-wallet.js proposeBodyBytes.
+export const govChainProposeBodyBytes = ({ chain, id, issued, exitShares }) => govChainBodyBytes({ chain, id, choice: 0, issued, exitShares }, GOV_CHAIN_PROPOSE_DOMAIN);
+
+// What a proposal-opening proof is bound to: the text the Ethereum wallet signed, that address, and the snapshot the proof is made against.
+// Mirrored in dapp/govern/message.js proposeBindId.
+export function govChainProposeId({ message, proposer, snapshotHeight, ethBlock }) {
+  return bytesToHex(sha256(te.encode(`${message}\nProposer: ${String(proposer).toLowerCase()}\nSnapshot: ${snapshotHeight | 0} ${ethBlock | 0}`)));
 }
 
 // The fewest shares worth at least `units` of TAC at a rate (pool, shares): a share is worth (pool + V) / (shares + V) units, rounded down.
@@ -69,7 +82,8 @@ const fail = (status, reason, extra = {}) => ({ ok: false, status, reason, ...ex
 // deps: { tiers, blocks (TacitBlocks address), from (its first Ethereum block), landedTopic, keccak256,
 //         rpc(env, method, params) → result (throws when no node answers), ethCallAt(env, network, to, data, tag),
 //         ethCall(network, to, data), verify(env, { proof: Uint8Array, publics: string[12] }) → true | false | null (null: no verifier here),
-//         decodeLand(input, expect) → { publicValues, lists } | null  (default: the leader's abi.mjs) }
+//         trace(env, txHash) → its callTracer trace (throws when no node answers),
+//         decodeLand(input, expect) → { publicValues, lists } | null  (a test's stand-in; default: abi.mjs readLand) }
 export function buildGovChain(deps) {
   const { tiers, blocks, from, landedTopic, keccak256, rpc, ethCallAt, ethCall, verify } = deps;
   const nowS = deps.now || (() => Math.floor(Date.now() / 1000));
@@ -80,10 +94,14 @@ export function buildGovChain(deps) {
   const csKey = (net, b) => `gov:cs:${net}:${b}`;
   const ccKey = (net) => `gov:cc:${net}`;
   let decodeP = null;
-  const decode = async (input, expect) => {
-    if (deps.decodeLand) return deps.decodeLand(input, expect);
+  const decode = async (env, tx, hash, expect) => {
+    if (deps.decodeLand) return deps.decodeLand(tx.input, expect);
     decodeP ||= import('../../tacit-leader/abi.mjs');
-    return (await decodeP).decodeLand(input, expect);
+    const traceOf = async () => {
+      if (!deps.trace) throw new Error('no node to trace with');
+      return deps.trace(env, hash);
+    };
+    return (await decodeP).readLand(tx, expect, { blocks, traceOf });
   };
   const enabled = (env, network) => network === 'mainnet' && !!blocks && typeof verify === 'function' && (deps.verifyReady ? deps.verifyReady(env) : true);
 
@@ -138,13 +156,18 @@ export function buildGovChain(deps) {
             const expectH = ix.last ? ix.last.h + 1 : 1;
             if (l.h !== expectH) { ix.stop = { h: l.h, eb: l.eb, why: `block ${l.h} follows ${expectH - 1}` }; dirty = true; broke = true; break; }
             if (l.data.length < 128) { ix.stop = { h: l.h, eb: l.eb, why: 'a Landed log without its words' }; dirty = true; broke = true; break; }
-            const call = await decode(tx.input, { state: '0x' + l.data.slice(0, 64), noteRoot: '0x' + l.data.slice(64, 128) });
+            const call = await decode(env, tx, l.tx, { state: '0x' + l.data.slice(0, 64), noteRoot: '0x' + l.data.slice(64, 128) });
             if (!call) { ix.stop = { h: l.h, eb: l.eb, why: 'its land call could not be read from the transaction' }; dirty = true; broke = true; break; }
             const pv = call.publicValues;
             if (ix.last && word(pv, 0) !== ix.last.state) { ix.stop = { h: l.h, eb: l.eb, why: 'it does not start from the state the block before it ended in' }; dirty = true; broke = true; break; }
             if (BigInt(word(pv, 15)) !== 0n) { ix.stop = { h: l.h, eb: l.eb, why: 'it landed in blob mode, its lists are not in calldata' }; dirty = true; broke = true; break; }
             const nfs = call.lists.nullifiers.map((x) => String(x).toLowerCase());
-            for (let k = 0; k < nfs.length; k += 16) await Promise.all(nfs.slice(k, k + 16).map((nf) => env.REGISTRY_KV.put(nfKey(net, nf), String(l.h))));
+            // keeps the earliest height
+            const spentAt = async (nf) => {
+              const had = await env.REGISTRY_KV.get(nfKey(net, nf));
+              if (had === null || had === undefined || Number(had) > l.h) await env.REGISTRY_KV.put(nfKey(net, nf), String(l.h));
+            };
+            for (let k = 0; k < nfs.length; k += 16) await Promise.all(nfs.slice(k, k + 16).map(spentAt));
             const prev = ix.rows.length ? ix.rows[ix.rows.length - 1] : null;
             const w18 = BigInt(word(pv, 18)), m = U64 - 1n;
             ix.rows.push([l.h, l.eb, word(pv, 3), (prev ? prev[3] : 0) + call.lists.leaves.length / 32, (prev ? prev[4] : 0) + nfs.length, String((w18 >> 64n) & m), String(w18 & m)]);
@@ -216,14 +239,45 @@ export function buildGovChain(deps) {
   async function verifyBallot(env, net, p, idHex, body) {
     const snap = await snapshotFor(env, net, p);
     if (!snap.ok) return snap;
+    const s = snap.snapshot, choice = body.choice;
+    return verifyProofs(env, net, s, body, {
+      none: 'the Tacit chain held no notes at this proposal\'s snapshot',
+      skew: 'the signed time is too far from now, check your clock and vote again',
+      count: 'a chain vote',
+      bound: 'the proof was not made for this proposal, choice and time',
+      deposit: 'a vote cannot carry a deposit',
+      spent: 'a note was spent by the snapshot, so it has no vote here',
+      check: () => (!Number.isInteger(choice) || choice < 0 || choice > 255 ? fail(400, 'choice out of range') : null),
+      body: (issued, exitShares) => govChainBodyBytes({ chain: s.chain, id: idHex, choice, issued, exitShares }),
+    });
+  }
+
+  // The weight a proposal opener shows from the chain, at an Ethereum snapshot block. `bindId`: govChainProposeId. body: { issued, proofs }.
+  async function verifyOpening(env, net, ethBlock, bindId, body) {
+    const snap = await snapshotFor(env, net, { eth_snapshot_block: ethBlock });
+    if (!snap.ok) return snap;
     const s = snap.snapshot;
-    if (!s.note_root || !s.leaves) return fail(403, 'the Tacit chain held no notes at this proposal\'s snapshot');
+    return verifyProofs(env, net, s, body, {
+      none: 'the Tacit chain held no notes at the snapshot',
+      skew: 'the signed time is too far from now, check your clock and try again',
+      count: 'opening a proposal',
+      bound: 'the proof was not made for this proposal, address, snapshot and time',
+      deposit: 'a weight proof cannot carry a deposit',
+      spent: 'a note was spent by the snapshot, so it does not count',
+      check: () => null,
+      body: (issued, exitShares) => govChainProposeBodyBytes({ chain: s.chain, id: bindId, issued, exitShares }),
+    });
+  }
+
+  // Every rule a set of proofs must hold against a snapshot `s`. `w` is what differs between a vote and an opening: its words and its signed body.
+  async function verifyProofs(env, net, s, body, w) {
+    if (!s.note_root || !s.leaves) return fail(403, w.none);
     const now = nowS(), issued = body.issued;
-    if (!Number.isSafeInteger(issued) || Math.abs(now - issued) > GOV_CHAIN_SKEW_S) return fail(400, 'the signed time is too far from now, check your clock and vote again');
+    if (!Number.isSafeInteger(issued) || Math.abs(now - issued) > GOV_CHAIN_SKEW_S) return fail(400, w.skew);
     const proofs = body.proofs;
-    if (!Array.isArray(proofs) || proofs.length < 1 || proofs.length > GOV_CHAIN_MAX_PROOFS) return fail(400, `a chain vote carries 1 to ${GOV_CHAIN_MAX_PROOFS} proofs`);
-    const choice = body.choice;
-    if (!Number.isInteger(choice) || choice < 0 || choice > 255) return fail(400, 'choice out of range');
+    if (!Array.isArray(proofs) || proofs.length < 1 || proofs.length > GOV_CHAIN_MAX_PROOFS) return fail(400, `${w.count} carries 1 to ${GOV_CHAIN_MAX_PROOFS} proofs`);
+    const bad = w.check();
+    if (bad) return bad;
     const root = BigInt(s.note_root), asset = BigInt(s.asset), minTier = tiers[0];
     const seen = new Set(), nfs = [], plan = [];
     let weight = 0n, topTier = 0n;
@@ -246,11 +300,11 @@ export function buildGovChain(deps) {
       // publics: root, bodyHash, asset, nf0, nf1, outLeaf0..2, exitC.x, exitC.y, depC.x, depC.y
       if (P[0] !== root) return fail(403, `${at}: proved against a root other than the snapshot's`);
       let want;
-      try { want = zkBodyHash(govChainBodyBytes({ chain: s.chain, id: idHex, choice, issued, exitShares: v })); } catch (e) { return fail(400, `${at}: ${e.message}`); }
-      if (P[1] !== want) return fail(403, `${at}: the proof was not made for this proposal, choice and time`);
+      try { want = zkBodyHash(w.body(issued, v)); } catch (e) { return fail(400, `${at}: ${e.message}`); }
+      if (P[1] !== want) return fail(403, `${at}: ${w.bound}`);
       if (P[2] !== asset) return fail(403, `${at}: not TAC`);
       if (!publicsAcceptable({ nf: [P[3], P[4]] })) return fail(403, `${at}: the notes' nullifiers are empty, repeated or outside the field`);
-      if (P[10] !== BJJ_IDENTITY[0] || P[11] !== BJJ_IDENTITY[1]) return fail(403, `${at}: a vote cannot carry a deposit`);
+      if (P[10] !== BJJ_IDENTITY[0] || P[11] !== BJJ_IDENTITY[1]) return fail(403, `${at}: ${w.deposit}`);
       const c = pedersenBJJ(v, r);
       if (c[0] !== P[8] || c[1] !== P[9]) return fail(403, `${at}: the exit does not open to the shares claimed`);
       if (v < govChainNeedShares(tier, s.pool, s.shares)) return fail(403, `${at}: ${v} shares are worth less than ${tier} at the snapshot`);
@@ -267,7 +321,7 @@ export function buildGovChain(deps) {
     for (const nf of nfs) {
       let h = null;
       try { h = await env.REGISTRY_KV.get(nfKey(net, nf)); } catch { return fail(502, 'the nullifier index could not be read, try again'); }
-      if (h !== null && Number(h) <= s.height) return fail(403, 'a note was spent by the snapshot, so it has no vote here');
+      if (h !== null && Number(h) <= s.height) return fail(403, w.spent);
     }
     // the proofs last, once everything cheap has held
     for (const [i, x] of plan.entries()) {
@@ -282,5 +336,5 @@ export function buildGovChain(deps) {
   // the label a chain vote shows: not a key, a hash of its smallest nullifier
   const voterLabel = (nfs) => 'note-' + bytesToHex(sha256(hexToBytes(nfs[0].replace(/^0x/, '')))).slice(0, 16);
 
-  return { enabled, snapshotFor, verifyBallot, advance, voterLabel, loadIndex };
+  return { enabled, snapshotFor, verifyBallot, verifyOpening, advance, voterLabel, loadIndex };
 }

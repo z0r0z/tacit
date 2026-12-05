@@ -1,27 +1,29 @@
-import { openBtcWallet } from '/trade/btc-session.js?cb=6e826cee';
+import { openBtcWallet } from '/trade/btc-session.js?cb=0d598ab1';
 import { isPasskeyAvailable } from '/prf-wallet.js';
-import { makeKeySession, signInSheet } from '/trade/key.js?cb=28497f62';
+import { makeKeySession, signInSheet } from '/trade/key.js?cb=362e21c4';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { getUx as loadUx, forgetUx } from '/trade/poolux.js?cb=59d125e5';
 import { onMainnet, connectedInjected } from '/eth-nodes.js';
-import { mountFast } from '/fast/ui.js?cb=d83aa0c1';
-import { mountProvide } from '/fast/provide.js?cb=cb0cf7d2';
+import { mountFast } from '/fast/ui.js?cb=73054c3b';
+import { mountProvide } from '/fast/provide.js?cb=f61834e1';
 import { mountBound } from '/fast/bound.js?cb=646fbfb0';
-import { mountReverse } from '/fast/reverse.js?cb=826337bd';
-import { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=b56b6419';
+import { mountReverse } from '/fast/reverse.js?cb=68f3fe67';
+import { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=6873210f';
 import { makeWants } from '/fast/want.js?cb=41285a3e';
 import { secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { invaderSvg } from '/prove/invader.js';
+import { watchPfps } from '/pfp.js?cb=2d28dd31';
+watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 
 // The fast bridge page: TAC held on Bitcoin goes to the key's private balance through a provider, and any key can be a provider
 // (docs/FAST-BRIDGE.md). The providers are the ones /fast/lp.json names, each with the key it signs for, and the ones that post
 // their ads on the boards it names. A provider run on this machine can be named in the address
 // (?lp=<url>&claimPub=<hex>&board=<url>) when the page is open from localhost.
-const TACIT_URL = '/tacit.js?cb=9a3724a4';
+const TACIT_URL = '/tacit.js?cb=3bd2b968';
 // the bridge itself (the lock, the settle, the key's own provider) loads when a key opens; a touch on the page fetches its modules ahead
 let warmed = false;
 const warm = () => { if (warmed) return; warmed = true; const t = document.getElementById('warm'); if (t) document.head.append(t.content.cloneNode(true)); };
-const wire = () => { warm(); return import('/fast/wire.js?cb=3316ec59'); };
+const wire = () => { warm(); return import('/fast/wire.js?cb=ae905463'); };
 for (const ev of ['pointerdown', 'focusin']) document.querySelector('main')?.addEventListener(ev, warm, { once: true });
 
 async function lists() {
@@ -103,11 +105,13 @@ const faces = new Map();
 const face = (id) => {
   try {
     if (!faces.has(id)) faces.set(id, `data:image/svg+xml;base64,${btoa(invaderSvg(BigInt('0x' + String(id).replace(/^0x/, '')), 64))}`);
-    return `<img class="inv" src="${faces.get(id)}" width="18" height="18" alt="">`;
+    return `<img class="inv" src="${faces.get(id)}"${/^(0x)?[0-9a-fA-F]{40}$/.test(String(id)) ? ` data-pfp="0x${String(id).replace(/^0x/, '')}"` : ''} width="18" height="18" alt="">`;
   } catch { return ''; }
 };
 ui = mountFast({
   face,
+  // what the Bitcoin market pays now for the TAC a refusal names: its module is loaded when the card first asks
+  sellEstimate: async (units) => (await import('/fast/via-estimate.js?cb=8c0d99db')).sellEstimate({ units }),
   root: document.getElementById('gate'), keyS, wants, notify, pinned: () => PIN, signIn,
   discover: async () => discoverProviders(await LISTS),
   open: async () => {

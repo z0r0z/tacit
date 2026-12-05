@@ -3,7 +3,9 @@
 // (POST /confidential/landed) so the holder's page reads it settled. The pool pays each fee leg the proof binds to the
 // sender inside the same settle, and the proof fixes every other effect, so a sender can earn the fee and do nothing
 // else. Two senders racing for one job cost the slower one a reverted simulation, never a reverted transaction: each
-// settle is simulated first, and a private endpoint keeps it out of the public mempool.
+// settle is simulated first, and a private endpoint keeps it out of the public mempool. A send is waited on for up to 3 minutes,
+// and not at all once the settle would revert (another sender got there first). One not included is skipped for a minute, and the
+// next send at that unused nonce offers higher fees (lib/nonce-slot.js).
 //
 //   RELAYER_KEY=0x… RPC_URL=https://… node src/open-relayer.js
 //
@@ -16,7 +18,8 @@
 import { createPublicClient, createWalletClient, http, parseAbi, encodeFunctionData, getAddress } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { mainnet } from 'viem/chains';
-import { pickOpen } from './lib/open-board.js';
+import { pickOpen, ethFeeWei } from './lib/open-board.js';
+import { makeNonceSlot, findLanded, awaitSend } from './lib/nonce-slot.js';
 
 const env = (k, d) => (process.env[k] && process.env[k].trim()) || d;
 const API = env('API_BASE', 'https://api.tacit.finance').replace(/\/$/, '');
@@ -35,7 +38,31 @@ if (!k || !env('RPC_URL')) { console.error('set RELAYER_KEY and RPC_URL'); proce
 const account = privateKeyToAccount(k.startsWith('0x') ? k : `0x${k}`);
 const reader = createPublicClient({ chain: mainnet, transport: http(env('RPC_URL')) });
 const sender = createWalletClient({ chain: mainnet, account, transport: http(env('SEND_RPC_URL', 'https://rpc.flashbots.net/fast?hint=hash')) });
-const tried = new Map(); // jobId -> when it last failed here, so one bad proof is not simulated every pass
+// jobId -> { until, why }: skipped here until then, so one bad proof is not simulated every pass
+const tried = new Map();
+const SKIP_REFUSED_MS = 10 * 60_000, SKIP_UNLANDED_MS = 60_000;
+const clock = (ms) => `${new Date(ms).toISOString().slice(11, 19)} UTC`;
+function skip(jobId, ms, why) {
+  tried.set(jobId, { until: Date.now() + ms, why });
+  log(`job ${jobId}: skipped here until ${clock(Date.now() + ms)} (${why})`);
+}
+// The sends at the nonce still unused (lib/nonce-slot.js), and the job each carried.
+const slot = makeNonceSlot();
+const getReceipt = (hash) => reader.getTransactionReceipt({ hash });
+const getNonce = () => reader.getTransactionCount({ address: account.address, blockTag: 'latest' });
+
+async function landedJob(jobId, hash, receipt) {
+  if (receipt.status !== 'success') { log(`job ${jobId}: ${hash} reverted`); skip(jobId, SKIP_REFUSED_MS, 'its send reverted'); return; }
+  const res = await fetch(`${API}/confidential/landed`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jobId, txHash: hash }) });
+  log(`job ${jobId}: settled in block ${receipt.blockNumber}; reported ${res.ok ? 'and recorded' : `(the API answered ${res.status})`}`);
+}
+// A send that was given up on and has landed since.
+async function reconcile() {
+  if (slot.nonce() == null || BigInt(await getNonce()) <= slot.nonce()) return;
+  const found = await findLanded(slot.sends(), getReceipt);
+  slot.clear();
+  if (found) await landedJob(found.tag, found.hash, found.receipt);
+}
 
 async function board() {
   const res = await fetch(`${API}/confidential/open?limit=64`);
@@ -43,31 +70,56 @@ async function board() {
   return res.json();
 }
 
+let said = '';
 async function pass() {
+  await reconcile();
   const { pool, jobs } = await board();
   if (!pool || !jobs?.length) return false;
   if (getAddress(pool) !== POOL) { log(`the board names pool ${pool}, not ${POOL}; nothing is sent`); return false; }
   const gasPrice = await reader.getGasPrice();
-  const fresh = jobs.filter((j) => !(tried.get(j.jobId) > Date.now() - 10 * 60_000));
+  for (const [id, t] of tried) if (t.until <= Date.now()) tried.delete(id);
   // The board's own jobs carry no "posted" preference here: every job is priced by the fee it pays this sender.
-  const pick = pickOpen(fresh.map((j) => ({ ...j, posted: true })), {
-    settleCostWei: SETTLE_GAS * gasPrice, ethAssetId: ETH_ASSET_ID, ethUnitScale: ETH_UNIT_SCALE, marginBps: MARGIN_BPS,
-  });
-  if (!pick) return false;
+  const priced = { settleCostWei: SETTLE_GAS * gasPrice, ethAssetId: ETH_ASSET_ID, ethUnitScale: ETH_UNIT_SCALE, marginBps: MARGIN_BPS };
+  const asPosted = jobs.map((j) => ({ ...j, posted: true }));
+  const pick = pickOpen(asPosted.filter((j) => !tried.has(j.jobId)), priced);
+  if (!pick) {
+    const held = tried.size ? pickOpen(asPosted, priced) : null, t = held && tried.get(held.jobId);
+    const why = t ? `job ${held.jobId} pays but is skipped here until ${clock(t.until)} (${t.why})` : '';
+    if (why && why !== said) log(why);
+    said = why;
+    return false;
+  }
   const call = { address: POOL, abi: POOL_ABI, functionName: 'settle', args: [pick.publicValues, pick.proof, pick.memos || []], account };
+  const data = encodeFunctionData(call);
   let gas;
   try { await reader.simulateContract(call); gas = await reader.estimateContractGas(call); }
-  catch (e) { tried.set(pick.jobId, Date.now()); log(`job ${pick.jobId}: the pool would refuse it now (${(e.shortMessage || e.message).slice(0, 120)})`); return true; }
+  catch (e) { log(`job ${pick.jobId}: the pool would refuse it now (${(e.shortMessage || e.message).slice(0, 120)})`); skip(pick.jobId, SKIP_REFUSED_MS, 'the pool refused it'); return true; }
   const block = await reader.getBlock({ blockTag: 'latest' });
-  const tip = 10n ** 8n; // 0.1 gwei
-  const h = await sender.sendTransaction({ to: call.address, data: encodeFunctionData(call), gas: (gas * 12n) / 10n,
-    maxFeePerGas: (block.baseFeePerGas ?? gasPrice) * 2n + tip, maxPriorityFeePerGas: tip });
-  log(`job ${pick.jobId} (${pick.type}): sent ${h}`);
-  const r = await reader.waitForTransactionReceipt({ hash: h, timeout: 180_000 }).catch(() => null);
-  if (!r) { log(`job ${pick.jobId}: ${h} not included yet; it may still land`); tried.set(pick.jobId, Date.now()); return true; }
-  if (r.status !== 'success') { log(`job ${pick.jobId}: ${h} reverted`); tried.set(pick.jobId, Date.now()); return true; }
-  const res = await fetch(`${API}/confidential/landed`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jobId: pick.jobId, txHash: h }) });
-  log(`job ${pick.jobId}: settled in block ${r.blockNumber}; reported ${res.ok ? 'and recorded' : `(the API answered ${res.status})`}`);
+  const base = block.baseFeePerGas ?? gasPrice, tip = 10n ** 8n; // 0.1 gwei
+  const nonce = await getNonce();
+  const fees = slot.fees(nonce, { maxFeePerGas: base * 2n + tip, maxPriorityFeePerGas: tip });
+  const raised = fees.maxPriorityFeePerGas > tip;
+  // A raised tip has to be covered by the fee too.
+  if (raised && !pick.free && ethFeeWei(pick.publicValues, priced) < gas * (base + fees.maxPriorityFeePerGas)) { skip(pick.jobId, SKIP_REFUSED_MS, 'its fee does not cover the raised tip'); return true; }
+  const h = await sender.sendTransaction({ to: call.address, data, gas: (gas * 12n) / 10n, nonce, ...fees });
+  log(`job ${pick.jobId} (${pick.type}): sent ${h}${raised ? ` (tip raised over the one not included)` : ''}`);
+  slot.sent(nonce, fees, h, pick.jobId);
+  const r = await awaitSend({
+    sends: slot.sends(), nonce, getReceipt, getNonce,
+    // The call would revert if mined now (a node that cannot say is not a revert).
+    wouldRevert: () => reader.call({ account, to: POOL, data }).then(() => false, (e) => /execution reverted/i.test(`${e.shortMessage || ''} ${e.details || ''} ${e.message}`)),
+  });
+  if (r.state === 'landed') {
+    slot.clear();
+    await landedJob(r.tag, r.hash, r.receipt);        // an earlier send at this nonce can be the one that landed
+  } else if (r.state === 'dead') {
+    log(`job ${pick.jobId}: ${h} would revert now (another sender got there first, or the chain moved): not waiting for it`);
+    skip(pick.jobId, SKIP_REFUSED_MS, 'it would revert');
+  } else {
+    if (r.state === 'taken') slot.clear();
+    log(`job ${pick.jobId}: ${h} ${r.state === 'taken' ? 'was not included: another transaction used its nonce' : 'not included within 3 minutes; it may still land'}`);
+    skip(pick.jobId, SKIP_UNLANDED_MS, 'its send was not included');
+  }
   return true;
 }
 

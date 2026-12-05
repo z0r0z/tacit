@@ -20,6 +20,7 @@
 
 import { ipBucket } from './ip-bucket.js';
 import { bytesToHex, concatBytes } from '@noble/hashes/utils';
+import { reserve, credit } from './kv-counter.js';
 
 const enc = (s) => new TextEncoder().encode(s);
 
@@ -107,15 +108,16 @@ export function buildZombiSupport(deps) {
     const day = new Date().toISOString().slice(0, 10);
     const rlKey = `zombi:rl:${day}:${ipBucket(env, ip)}`;
     const dailyLimit = safeInt(env.ZOMBI_DAILY_LIMIT, 30, { min: 0 });
-    const prior = safeInt(await env.UPLOAD_KV.get(rlKey), 0, { min: 0 });
-    if (prior >= dailyLimit) return jsonResponse({ error: 'too many signatures from this connection today, try again tomorrow' }, 429, { ...c, 'Retry-After': '3600' });
-    // and one cap for everyone, so throwaway keys behind many connections cannot grow the list without end
+    // and one cap for everyone, so throwaway keys behind many connections cannot grow the list without end. It counts the signatures that VERIFY (below), so
+    // junk from a few connections cannot use up the day's places; here it is only looked at, so a full roll call turns a request away before any work.
     const allKey = `zombi:rl:${day}:all`;
     const globalLimit = safeInt(env.ZOMBI_GLOBAL_DAILY_LIMIT, 5000, { min: 0 });
-    const allPrior = safeInt(await env.UPLOAD_KV.get(allKey), 0, { min: 0 });
-    if (allPrior >= globalLimit) return jsonResponse({ error: 'the roll call is full for today, try again tomorrow' }, 429, { ...c, 'Retry-After': '3600' });
-    await env.UPLOAD_KV.put(rlKey, String(prior + 1), { expirationTtl: 90000 });
-    await env.UPLOAD_KV.put(allKey, String(allPrior + 1), { expirationTtl: 90000 });
+    const full = { error: 'the roll call is full for today, try again tomorrow' };
+    // the connection's own count is taken here, as one step with the look at the day's (kv-counter.js): a burst from one connection cannot all read the same count
+    const slot = await reserve(env.UPLOAD_KV, [{ key: rlKey, limit: dailyLimit, reason: 'ip' }, { key: allKey, limit: globalLimit, reason: 'all' }], { peek: true });
+    if (!slot.ok) return slot.reason === 'all' ? jsonResponse(full, 429, { ...c, 'Retry-After': '3600' }) : jsonResponse({ error: 'too many signatures from this connection today, try again tomorrow' }, 429, { ...c, 'Retry-After': '3600' });
+    const mine = await reserve(env.UPLOAD_KV, [{ key: rlKey, limit: dailyLimit, reason: 'ip' }]);
+    if (!mine.ok) return jsonResponse({ error: 'too many signatures from this connection today, try again tomorrow' }, 429, { ...c, 'Retry-After': '3600' });
 
     let body;
     try { body = await req.json(); } catch { return jsonResponse({ error: 'expected a JSON body' }, 400, c); }
@@ -155,6 +157,9 @@ export function buildZombiSupport(deps) {
     try { signer = recoverEthAddr(message, signature); }
     catch (e) { return jsonResponse({ error: 'the signature could not be read: ' + (e.message || 'unknown') }, 400, c); }
     if (signer !== address.toLowerCase()) return jsonResponse({ error: 'the signature is not from this address' }, 400, c);
+    // a signature that verifies takes one of the day's places, as one step with the check that there is one
+    const place = await reserve(env.UPLOAD_KV, [{ key: allKey, limit: globalLimit, reason: 'all' }]);
+    if (!place.ok) return jsonResponse(full, 429, { ...c, 'Retry-After': '3600' });
 
     const kv = env.REGISTRY_KV;
     const key = sKey('eth', signer);
@@ -167,7 +172,7 @@ export function buildZombiSupport(deps) {
     await kv.put(tKey(rec), '1', { metadata: view(rec) });
     firstPage = null;
     if (old) { const ok = tKey(old); if (ok !== tKey(rec)) await kv.delete(ok); }
-    else await kv.put(COUNT_KEY, String(safeInt(await kv.get(COUNT_KEY), 0, { min: 0 }) + 1));
+    else await credit(kv, COUNT_KEY, 0);
     return jsonResponse({ ok: true, supporter: view(rec), count: await count(env) }, 200, c);
   }
 

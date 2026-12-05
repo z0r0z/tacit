@@ -63,18 +63,20 @@ export function normalHash(s) {
 }
 
 // The post that shares a contribution: its number in the chain and its hash, an invitation to add one, the tags, and the page.
-export function shareUrl(hash, index) {
-  const text = `I contributed to the Tacit Praxis ceremony${Number.isInteger(index) ? `, #${index} in the chain` : ''}.\n\nMy contribution:\n${hash}\n\nAdd yours and earn TAC:\n\n#TAC #Praxis`;
+export function shareUrl(hash, index, closed = false) {
+  const text = `I contributed to the Tacit Praxis ceremony${Number.isInteger(index) ? `, #${index} in the chain` : ''}.\n\nMy contribution:\n${hash}\n\n${closed ? '' : 'Add yours and earn TAC:\n\n'}#TAC #Praxis`;
   return `https://twitter.com/intent/tweet?${new URLSearchParams({ text, url: PAGE_URL })}`;
 }
 
 // The post anyone can make about the ceremony, before or without contributing.
-export function pageShareUrl() {
-  const text = 'The Tacit Praxis ceremony is open: add your randomness to a shared key and earn TAC for it.\n\n#TAC #Praxis';
+export function pageShareUrl(closed = false) {
+  const text = closed
+    ? 'Smart contracts on Bitcoin, without changing Bitcoin.\n\nThe Tacit Praxis ceremony is done: 283 contributions, sealed with Bitcoin block 978520, and the key is public.\n\n#TAC #Praxis'
+    : 'The Tacit Praxis ceremony is open: add your randomness to a shared key and earn TAC for it.\n\n#TAC #Praxis';
   return `https://twitter.com/intent/tweet?${new URLSearchParams({ text, url: PAGE_URL })}`;
 }
 
-export const RELEASE = 'https://github.com/src-company/tacit/releases/download/ceremony-v1.1.0';
+export const RELEASE = 'https://github.com/src-company/tacit/releases/download/ceremony-v1.2.0';
 export const MINUTES_PER_SLOT = 20;
 const ADDR40 = /^0x[0-9a-fA-F]{40}$/;
 export const shQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;

@@ -13,14 +13,17 @@
 // leg's party before it locks; the claim the block publishes then gives that party t = s − s̃, and no one else anything.
 //
 // A block names a time T and lands only within TIME_WINDOW of it: a claim is taken while T + TIME_WINDOW is at most the deadline, a
-// refund from the deadline on. A claim posted to the landing contract's queue (`forcedSettle`) is taken within its FORCE_DELAY, so a
-// wallet claims with at least FORCE_DELAY + TIME_WINDOW to spare (`claimTooLate`).
+// refund from the deadline on. A claim posted to the landing contract's queue (`forcedSettle`) is reached within its FORCE_DELAY, up to
+// WINDOW later by a block anyone may land, and that block lands TIME_WINDOW before the deadline: a wallet claims with at least
+// FORCE_DELAY + WINDOW + TIME_WINDOW and a day (CLAIM_MARGIN) to spare (`claimTooLate`), and posts a refund from TIME_WINDOW after
+// the deadline.
 
 import { sha256, concatBytes } from './vendor/tacit-deps.min.js';
 import * as adaptor from './adaptor-signature.js';
 
 export const P_FR = 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001n;
 export const TIME_WINDOW = 3600;
+export const CLAIM_MARGIN = 86400;
 export const MEMO_LEN = 1152;
 export const TREE_DEPTH = 32;
 export const OP_LOCK = 2;
@@ -119,5 +122,9 @@ export function secretFromClaim(sig, { sTilde, R, T }) {
   return adaptor.extract(sTilde, fromBe(bytes(sig, 64, 'signature').slice(32)), R, T);
 }
 
-/// Whether a claim made now could miss its deadline even through the queue.
-export const claimTooLate = (deadline, nowSecs, forceDelaySecs) => nowSecs + forceDelaySecs + TIME_WINDOW > Number(deadline);
+/// Whether a claim made now could miss its deadline even through the queue. FORCE_DELAY and WINDOW are the landing contract's.
+export function claimTooLate(deadline, nowSecs, forceDelaySecs, windowSecs) {
+  const until = Number(deadline), by = nowSecs + forceDelaySecs + windowSecs + TIME_WINDOW + CLAIM_MARGIN;
+  if (!Number.isFinite(until) || !Number.isFinite(by)) throw new Error('tacit-chain-lock: claimTooLate takes the deadline, the time, FORCE_DELAY and WINDOW');
+  return by > until;
+}

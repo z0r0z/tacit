@@ -40,6 +40,7 @@ contract TacitShopForkTest is Test {
     address constant ZOMBI = 0x000000000000765241E6295cd414DEaBd647A1a1;
     address constant ZORGZ = 0x00000000008835ceF3E0D2333695f288Ee6b63A6;
     uint256 constant HYBRID = 1_001_410;
+    address constant MILADY = 0x5Af0D9827E0c53E4799BB226655A1de152A425a5;      // Milady Maker: a plain ERC-721, 10,000 cards, pictures off chain
 
     TacitShop shop;
     address seller;
@@ -193,5 +194,53 @@ contract TacitShopForkTest is Test {
         shop.buy{value: 0.3 ether}(l, sig, b);
         assertEq(IForkNft(ZORGZ).ownerOf(2), b);
         assertTrue(_deposited(TETH, 0.297 ether, l.ethCommit));
+    }
+
+    // ── Milady Maker, a collection the shop is not built around ──
+    function test_fork_milady_waits_for_the_owner_then_sells_for_eth() public forked {
+        _take(MILADY, 7);
+        TacitShop.Listing memory l = _listing(MILADY, 7, 0, 2 ether);
+        bytes memory sig = _sign(l);
+        address b = vm.addr(uint256(keccak256("tacit shop fork buyer")));
+        vm.deal(b, 3 ether);
+        vm.prank(b);
+        vm.expectRevert(TacitShop.NotAllowed.selector);
+        shop.buy{value: 2 ether}(l, sig, b);                         // refused until the owner allows the collection
+        assertEq(IForkNft(MILADY).ownerOf(7), seller);
+        shop.allow(MILADY);
+        uint256 buybackBefore = BUYBACK.balance;
+        vm.prank(b);
+        shop.buy{value: 2 ether}(l, sig, b);
+        assertEq(IForkNft(MILADY).ownerOf(7), b, "the real Milady contract moved the card to the buyer");
+        assertTrue(_deposited(TETH, 1.98 ether, l.ethCommit), "the seller's 99% is a live pool deposit");
+        assertEq(BUYBACK.balance - buybackBefore, 0.02 ether, "1% to the buyback");
+    }
+
+    function test_fork_milady_for_tac_from_a_chain_exit() public forked {
+        shop.allow(MILADY);
+        _take(MILADY, 9999);                                         // the last id
+        TacitShop.Listing memory l = _listing(MILADY, 9999, 40e18, 0);
+        TacitShop.Order memory o = _order(l, false);
+        address box = shop.boxOf(o);
+        vm.store(CHAIN, keccak256(abi.encode(box, uint256(7))), bytes32(uint256(40e18)));   // a landed exit to the box
+        shop.fill(l, _sign(l), o);
+        assertEq(IForkNft(MILADY).ownerOf(9999), recipient);
+        assertEq(IForkChain(CHAIN).owed(box), 0);
+        assertTrue(_deposited(CTAC, 39.6e18, l.tacCommit));
+    }
+
+    function test_fork_milady_sale_stops_when_the_seller_moves_the_card() public forked {
+        shop.allow(MILADY);
+        _take(MILADY, 123);
+        TacitShop.Listing memory l = _listing(MILADY, 123, 0, 1 ether);
+        bytes memory sig = _sign(l);
+        vm.prank(seller);
+        IForkNft(MILADY).transferFrom(seller, address(0xbeef), 123);   // sold elsewhere, after listing
+        address b = vm.addr(uint256(keccak256("tacit shop fork buyer")));
+        vm.deal(b, 2 ether);
+        vm.prank(b);
+        vm.expectRevert();
+        shop.buy{value: 1 ether}(l, sig, b);
+        assertEq(b.balance, 2 ether, "the buyer keeps the ETH");
     }
 }

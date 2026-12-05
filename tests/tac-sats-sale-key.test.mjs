@@ -468,7 +468,7 @@ assert.equal(r.revealTxid, null); assert.equal(log.opened.length, 0);
     throw new Error('unexpected fetch ' + url);
   };
   const walletPriv = new Uint8Array(32).fill(2), walletPub = secp.getPublicKey(walletPriv, true);
-  const L = { built: [], proofs: 0, bySale: [], byWallet: [], sent: [] };
+  const L = { built: [], proofs: 0, bySale: [], byWallet: [], sent: [], asked: [] };
   const isCommit = (tx) => tx.outputs.some((o) => o.script.length === 34);
   pool.buildShieldEnvelope = (a) => { L.built.push(a); return { total: a.inputs[0].value, note: { value: a.inputs[0].value, npk: 1n, rho: 1n, cm: '0xcm' } }; };
   pool.prove = async () => { L.proofs++; return { payload: new Uint8Array([0x6c]), payloadHex: '6c' }; };
@@ -492,8 +492,13 @@ assert.equal(r.revealTxid, null); assert.equal(log.opened.length, 0);
     serializeTx: () => new Uint8Array(1),
     broadcast: async () => { L.sent.push('commit'); }, broadcastWithRetry: async () => { L.sent.push('reveal'); },
     recordPreauthTakePending: () => {},
+    requireShieldInput: async (txid, vout) => { L.asked.push([txid, vout]); if (L.refuse) throw new Error('not taken, so nothing was sent'); },
   };
   const back = () => secret.shieldFromSaleKey(t, { key: k, note, asset: ASSET, poolWallet: pw });
+  L.refuse = true;
+  await assert.rejects(back(), /not taken/, 'a note the pool would not take is refused');
+  assert.deepEqual([L.asked, L.proofs, L.sent.length], [[[note.txid, 0]], 0, 0], 'before a proof or a send');
+  L.refuse = false;
   const r = await back();
   assert.equal(r.revealTxid, 'd0'.repeat(32));
   assert.deepEqual(L.sent, ['commit', 'reveal']);

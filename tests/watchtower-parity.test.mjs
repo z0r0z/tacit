@@ -90,7 +90,7 @@ await test('service key decrypts what the dapp encrypted (custody round-trip)', 
 const bidKey = dapp.deriveWatchtowerBidKey(MAIN_SK, ASSET, BID);
 const bidPub = secp.getPublicKey(bidKey, true);
 const enc = dapp.encryptWatchtowerBidKey(bidKey, MAIN_SK, SERVICE_PUB, ASSET, BID);
-const expiry = 2_000_000_000;
+const expiry = Math.floor(Date.now() / 1000) + 30 * 86400;   // the page's longest order: the worker refuses an expiry past 40 days
 const regFields = {
   network: 'signet', assetIdHex: ASSET, bidIdHex: BID, bidPubHex: bytesToHex(bidPub),
   ownerPubHex: bytesToHex(MAIN_PUB), encBidPrivkeyHex: enc, bidPriceSats: 50000,

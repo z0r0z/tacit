@@ -1,0 +1,1205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta name="color-scheme" content="light dark">
+<title>tacit quantum</title>
+<meta name="description" content="Tacit seals private payments with ML-KEM-768 and the curve together, so with a PQ ID they stay private past the quantum break. Tacit Starfish, our V2 preview, moves every proof to quantum-safe math next.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="tacit">
+<link rel="canonical" href="https://tacit.finance/quantum/">
+<meta property="og:url" content="https://tacit.finance/quantum/">
+<meta property="og:title" content="tacit quantum">
+<meta property="og:description" content="Tacit seals private payments with ML-KEM-768 and the curve together, so with a PQ ID they stay private past the quantum break. Tacit Starfish, our V2 preview, moves every proof to quantum-safe math next.">
+<meta property="og:image" content="https://tacit.finance/tacit-card.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://tacit.finance/tacit-card.png">
+<meta name="theme-color" content="#E8E0CC" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#15130E" media="(prefers-color-scheme: dark)">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<style>
+@font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
+@font-face { font-family: 'IBM Plex Mono'; font-weight: 500; font-display: swap; src: url('/fonts/ibm-plex-mono-500-latin.woff2') format('woff2'); }
+@font-face { font-family: 'Instrument Serif'; font-weight: 400; font-display: swap; src: url('/fonts/instrument-serif-400-latin.woff2') format('woff2'); }
+@font-face { font-family: 'Instrument Serif'; font-weight: 400; font-style: italic; font-display: swap; src: url('/fonts/instrument-serif-400i-latin.woff2') format('woff2'); }
+
+:root {
+  --paper: #E8E0CC; --card: #F2EBD4; --field: #FAF6EA;
+  --ink: #1A1A1A; --mute: #625C4F;
+  --hair: rgba(26,26,26,.12); --hair-2: rgba(26,26,26,.28);
+  --orange: #f7931a; --kem: #3F6B5A;
+  --mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --serif: 'Instrument Serif', 'Instrument Serif Fallback', 'Instrument Serif Fallback T', 'Instrument Serif Fallback N', Georgia, serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #15130E; --card: #1F1C15; --field: #191711;
+    --ink: #EDE5CF; --mute: #A39B85;
+    --hair: rgba(237,229,207,.12); --hair-2: rgba(237,229,207,.28);
+    --kem: #8FC2AC;
+    color-scheme: dark;
+  }
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+html, body { margin: 0; background: var(--paper); color: var(--ink); }
+body {
+  font: 14px/1.6 var(--mono); letter-spacing: -.01em; overflow-x: clip;
+  background-image: radial-gradient(var(--hair) 1px, transparent 1px); background-size: 24px 24px;
+  padding: 0 max(16px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(16px, env(safe-area-inset-left));
+}
+a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.tk { width: 28px; height: 28px; display: block; flex: none; border-radius: 50%; }
+.shell { max-width: 1120px; margin: 0 auto; padding-bottom: 56px; }
+
+/* header */
+.top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 22px 0 8px; }
+.brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; flex: none; }
+.brand b { font: italic 400 30px/1 var(--serif); letter-spacing: -.01em; }
+.brand i { font-style: normal; font-size: 12px; color: var(--mute); text-transform: uppercase; letter-spacing: .12em; }
+
+/* the head */
+.hero { padding: 34px 0 10px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 380px); gap: 40px; align-items: center; }
+.emblem { display: block; width: 100%; height: auto; overflow: visible; }
+.emblem .em-disc { fill: var(--card); stroke: var(--hair); stroke-width: 1; }
+.emblem .em-dial { transform-box: view-box; transform-origin: 180px 180px; animation: dial 240s linear infinite; }
+.emblem .em-dial path { fill: none; stroke: var(--hair-2); stroke-width: 1; stroke-linecap: round; }
+.emblem .em-lat circle { fill: var(--kem); }
+.emblem .em-lat g { opacity: .4; animation: fizz 5s ease-in-out infinite alternate; }
+.emblem .em-lat .nz0 { --ax: -1px; --ay: .8px; --bx: 1.1px; --by: -.6px; }
+.emblem .em-lat .nz1 { --ax: .9px; --ay: 1px; --bx: -1px; --by: -1px; animation-duration: 6.3s; animation-delay: -2s; }
+.emblem .em-lat .nz2 { --ax: 1.2px; --ay: -.7px; --bx: -.8px; --by: .9px; animation-duration: 7.1s; animation-delay: -4s; }
+.emblem .em-lat .nz3 { --ax: -.6px; --ay: -1.1px; --bx: .8px; --by: 1.2px; animation-duration: 5.6s; animation-delay: -1s; }
+.emblem .em-rim { fill: none; stroke: var(--kem); stroke-width: 1.2; opacity: .5; transform-box: fill-box; transform-origin: center; animation: em-rim 10s 1s ease-out infinite; }
+.emblem .em-core { fill: var(--kem); transform-box: fill-box; transform-origin: center; animation: em-core 10s 1s ease-out infinite; }
+.emblem .em-ring { transform-box: view-box; transform-origin: 180px 180px; animation: dial 90s linear infinite; }
+.emblem .em-arc { fill: none; stroke: var(--orange); stroke-width: 3; stroke-linecap: round; transform-box: fill-box; transform-origin: center; animation: em-crack 10s 1s cubic-bezier(.2,.7,.2,1) infinite; }
+.emblem .em-hit { fill: none; stroke: var(--orange); stroke-width: 1; opacity: 0; transform-box: fill-box; transform-origin: center; animation: em-hit 10s 1s ease-out infinite; }
+.emblem .em-key text { font: 11px var(--mono); fill: var(--mute); }
+.emblem .em-key circle { fill: var(--kem); }
+.emblem .em-key path { stroke: var(--orange); stroke-width: 2; stroke-linecap: round; }
+@keyframes fizz { from { transform: translate(var(--ax), var(--ay)); opacity: .26; } to { transform: translate(var(--bx), var(--by)); opacity: .62; } }
+@keyframes em-crack { 0%, 36% { transform: none; opacity: 1; } 42% { transform: translate(var(--dx), var(--dy)) rotate(var(--rot)); opacity: .5; } 76% { transform: translate(calc(var(--dx) * 1.35), calc(var(--dy) * 1.35)) rotate(calc(var(--rot) * 1.5)); opacity: .28; } 90%, 100% { transform: none; opacity: 1; } }
+@keyframes em-hit { 0%, 35% { opacity: 0; transform: scale(1); } 37% { opacity: .8; } 50%, 100% { opacity: 0; transform: scale(1.18); } }
+@keyframes em-rim { 0%, 37% { opacity: .5; stroke-width: 1.2; } 42% { opacity: 1; stroke-width: 2.4; } 60%, 100% { opacity: .5; stroke-width: 1.2; } }
+@keyframes em-core { 0%, 37% { transform: scale(1); } 42% { transform: scale(1.6); } 56%, 100% { transform: scale(1); } }
+@keyframes dial { to { transform: rotate(360deg); } }
+.kick { margin: 0 0 14px; font-size: 12px; color: var(--mute); text-transform: uppercase; letter-spacing: .14em; }
+.hero h1 { font: 400 clamp(44px, 8.4vw, 96px)/.92 var(--serif); letter-spacing: -.03em; margin: 0; }
+.hero h1 em { font-style: italic; }
+.hero .sub { margin: 18px 0 0; color: var(--mute); font-size: 14px; max-width: 62ch; }
+.marks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 26px 0 0; border-top: 1px solid var(--hair-2); }
+.marks div { padding: 14px 16px 2px 0; }
+.marks div + div { padding-left: 16px; border-left: 1px solid var(--hair); }
+.marks dt { display: flex; align-items: center; gap: 9px; font: 400 clamp(26px, 3vw, 34px)/1 var(--serif); letter-spacing: -.015em; }
+.marks dd { margin: 6px 0 0; color: var(--mute); font-size: 12px; line-height: 1.4; }
+.marks a { text-decoration: none; }
+.marks dd a { text-decoration: underline; text-decoration-color: var(--hair-2); }
+.marks .live { width: 9px; height: 9px; border-radius: 50%; background: var(--kem); box-shadow: 0 0 0 0 var(--kem); animation: live 2.4s ease-out infinite; }
+@keyframes live { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--kem) 55%, transparent); } 100% { box-shadow: 0 0 0 9px transparent; } }
+@media (max-width: 520px) { .marks { grid-template-columns: repeat(2, minmax(0, 1fr)); } .marks div:nth-child(3) { padding-left: 0; border-left: 0; } }
+.dot { display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: var(--kem); vertical-align: 1px; }
+.dot.o { background: var(--orange); }
+.dot.n { background: none; box-shadow: inset 0 0 0 1px var(--mute); }
+
+/* why now */
+.now { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 18px; align-items: baseline; margin: 34px 0 0; padding: 18px 20px; background: var(--card); border: 1px solid var(--hair); border-left: 3px solid var(--orange); border-radius: 14px; }
+.now time { font: italic 400 26px/1 var(--serif); white-space: nowrap; }
+.now p { margin: 0; font-size: 13px; line-height: 1.6; }
+.now p + p { grid-column: 2; color: var(--mute); }
+
+/* calm */
+.calm { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 16px; }
+.calm div { padding: 18px 18px 16px; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
+.calm svg { width: 26px; height: 26px; fill: none; stroke: var(--kem); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.calm b { display: block; margin: 10px 0 4px; font: italic 400 24px/1.1 var(--serif); }
+.calm p { margin: 0; color: var(--mute); font-size: 12.5px; line-height: 1.55; }
+
+/* sections */
+.cat { margin-top: 64px; min-width: 0; content-visibility: auto; contain-intrinsic-size: auto 900px; }
+.sec { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0 0 18px; padding-bottom: 10px; border-bottom: 1px solid var(--hair-2); }
+.cat h2 { font: 400 clamp(30px, 4.4vw, 44px)/1.05 var(--serif); letter-spacing: -.02em; margin: 0; scroll-margin-top: 64px; }
+.cat h2 em { font-style: italic; }
+.sec small { color: var(--mute); font-size: 12px; text-transform: uppercase; letter-spacing: .12em; white-space: nowrap; }
+.lede { margin: 0 0 22px; max-width: 64ch; color: var(--mute); }
+.lede b { color: var(--ink); font-weight: 500; }
+a.act { display: inline-flex; align-items: center; gap: 8px; flex: none; min-height: 36px; padding: 0 16px; font: 500 13px/1 var(--sans); letter-spacing: -.005em; color: var(--ink); text-decoration: none; white-space: nowrap; background: transparent; border: 1px solid var(--hair-2); border-radius: 999px; transition: background-color .2s, border-color .2s, color .2s; }
+a.act span { padding-top: 1px; }
+a.act i { font-style: normal; font-size: 14px; line-height: 1; transition: transform .25s cubic-bezier(.3,.7,.4,1); }
+a.act.solid { color: var(--card); background: var(--ink); border-color: var(--ink); }
+@media (hover: hover) {
+  a.act:not(.solid):hover { border-color: var(--ink); background: color-mix(in srgb, var(--ink) 5%, transparent); }
+  a.act.solid:hover { background: color-mix(in srgb, var(--ink) 84%, var(--kem)); border-color: color-mix(in srgb, var(--ink) 84%, var(--kem)); }
+  a.act:hover i.r { transform: translateX(3px); }
+  a.act:hover i.o { transform: translate(2px, -2px); }
+  a.act:hover i.d { transform: translateY(3px); }
+}
+a.act:focus-visible { outline: 2px solid var(--kem); outline-offset: 2px; }
+@media (max-width: 600px) { a.act { min-height: 42px; padding: 0 18px; font-size: 14px; } }
+
+.panel { background: var(--card); border: 1px solid var(--hair); border-radius: 20px; padding: 22px; }
+.fig { display: block; width: 100%; height: auto; overflow: visible; }
+.fig text { font-family: var(--mono); font-size: 11px; fill: var(--mute); letter-spacing: -.01em; }
+.fig .big { font: italic 400 20px var(--serif); fill: var(--ink); }
+.fig .ln { fill: none; stroke: var(--hair-2); stroke-width: 1.2; }
+.fig .ln.k { stroke: var(--kem); stroke-opacity: .55; }
+.fig .ink { fill: none; stroke: var(--ink); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.fig .bg { fill: var(--field); stroke: var(--hair-2); stroke-width: 1.2; }
+.fig .kem { stroke: var(--kem); }
+.fig .kemf { fill: var(--kem); }
+.fig .or { fill: var(--orange); }
+
+/* the two locks */
+.lock-c, .lock-k, .shk-c, .comet, .comet2, .halo, .crack, .nz { transform-box: fill-box; transform-origin: center; }
+.wp { fill: none; stroke: var(--orange); stroke-width: 1.7; stroke-linecap: round; stroke-dasharray: 3 2.2; animation: wp .5s linear infinite; }
+@keyframes wp { to { stroke-dashoffset: -5.2; } }
+.nz { fill: var(--orange); opacity: 0; animation: nz 9s ease-out infinite; }
+@keyframes nz { 0%, 57% { opacity: 0; transform: translate(0, 0); } 59% { opacity: .9; } 72%, 100% { opacity: 0; transform: translate(var(--sx), var(--sy)) scale(.4); } }
+.fig .pu { fill: none; stroke: var(--ink); stroke-width: 2.4; stroke-linecap: round; stroke-dasharray: 10 110; stroke-dashoffset: 12; }
+.fig .pu.k { stroke: var(--kem); }
+.pu.in-a { animation: in-a 9s linear infinite; } .pu.out-a { animation: out-a 9s linear infinite; }
+.pu.in-b { animation: in-b 9s linear infinite; } .pu.out-b { animation: out-b 9s linear infinite; }
+@keyframes in-a { 0% { stroke-dashoffset: 12; } 8%, 100% { stroke-dashoffset: -104; } }
+@keyframes out-a { 0%, 8% { stroke-dashoffset: 12; } 16%, 100% { stroke-dashoffset: -104; } }
+@keyframes in-b { 0%, 64% { stroke-dashoffset: 12; } 72%, 100% { stroke-dashoffset: -104; } }
+@keyframes out-b { 0%, 72% { stroke-dashoffset: 12; } 80%, 100% { stroke-dashoffset: -104; } }
+.fig .ln.cu { animation: cu 9s ease-in-out infinite; }
+@keyframes cu { 0%, 27% { opacity: 1; } 31%, 88% { opacity: .25; } 96%, 100% { opacity: 1; } }
+.shk-c { animation: shk 9s ease-in-out infinite; }
+.lock-c { animation: fade 9s ease-in-out infinite; }
+.crack { opacity: 0; animation: crack 9s ease-in-out infinite; }
+.comet { animation: comet 9s cubic-bezier(.5,0,.9,.6) infinite; }
+.comet2 { animation: comet2 9s cubic-bezier(.5,0,.9,.6) infinite; }
+.halo { opacity: 0; animation: halo 9s ease-out infinite; }
+.seal { animation: seal 9s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes comet { 0%, 12% { transform: translate(260px, -70px); opacity: 0; } 15% { opacity: 1; } 26% { transform: translate(0, 0); opacity: 1; } 27.5%, 100% { transform: translate(0, 0); opacity: 0; } }
+@keyframes shk { 0%, 26% { transform: translateY(0); } 32%, 88% { transform: translateY(-9px) rotate(-14deg); } 96%, 100% { transform: translateY(0); } }
+@keyframes fade { 0%, 26% { opacity: 1; } 32%, 88% { opacity: .38; } 96%, 100% { opacity: 1; } }
+@keyframes crack { 0%, 27% { opacity: 0; } 31%, 88% { opacity: 1; } 96%, 100% { opacity: 0; } }
+@keyframes comet2 { 0%, 44% { transform: translate(260px, 90px); opacity: 0; } 47% { opacity: 1; } 58% { transform: translate(0, 0) scale(1); opacity: 1; } 59.5%, 100% { transform: translate(0, 0) scale(.3); opacity: 0; } }
+@keyframes halo { 0%, 57% { opacity: 0; transform: scale(.7); } 60% { opacity: .9; transform: scale(1); } 80%, 100% { opacity: 0; transform: scale(1.5); } }
+@keyframes seal { 0%, 15% { transform: scale(1); } 18% { transform: scale(1.08); } 23%, 79% { transform: scale(1); } 82% { transform: scale(1.1); } 88%, 100% { transform: scale(1); } }
+
+.steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 18px; }
+.steps div { padding: 16px 18px; border: 1px solid var(--hair); border-radius: 16px; background: var(--field); }
+.steps b { display: block; font: italic 400 24px/1.1 var(--serif); margin-bottom: 6px; }
+.steps p { margin: 0; color: var(--mute); font-size: 12.5px; line-height: 1.55; }
+.tls { margin: 16px 0 0; font-size: 12.5px; color: var(--mute); }
+.tls b { color: var(--ink); font-weight: 500; }
+
+/* where it is */
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.two .wide { grid-column: 1 / -1; }
+.place { display: flex; flex-direction: column; gap: 14px; }
+.place header { display: flex; align-items: center; gap: 12px; }
+.logos { display: flex; flex: none; }
+.logos svg { width: 38px; height: 38px; border-radius: 50%; box-shadow: 0 0 0 2px var(--card); }
+.logos svg + svg { margin-left: -10px; }
+.place h3 { margin: 0; font: 400 30px/1 var(--serif); letter-spacing: -.015em; }
+.place h3 small { display: block; margin-top: 4px; font: 12px var(--mono); color: var(--mute); letter-spacing: 0; }
+.place p { margin: 0; font-size: 13px; color: var(--mute); }
+.place p b { color: var(--ink); font-weight: 500; }
+.spec { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 16px; margin: 0; padding: 14px 0 0; border-top: 1px dashed var(--hair-2); font-size: 12px; }
+.spec dt { color: var(--mute); }
+.spec dd { margin: 0; font-variant-numeric: tabular-nums; }
+@media (max-width: 520px) { .spec { grid-template-columns: minmax(0, 1fr); gap: 2px; } .spec dd + dt { margin-top: 8px; } }
+.place .act { align-self: flex-start; margin-top: auto; }
+.sealed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 18px 0 0; padding: 14px 18px; border: 1px solid var(--hair); border-radius: 16px; font-size: 12.5px; }
+.sealed > span:first-child { font: italic 400 20px/1 var(--serif); margin-right: 6px; }
+.sealed i { font-style: normal; padding: 3px 10px; border-radius: 999px; background: var(--field); border: 1px solid var(--hair); }
+.zk { margin: 12px 0 0; font-size: 12.5px; color: var(--mute); max-width: 72ch; }
+.zk b { color: var(--ink); font-weight: 500; }
+
+/* turn it on */
+.turn { margin-top: 16px; padding: 22px; border: 1px solid var(--kem); border-radius: 20px; background: linear-gradient(var(--card), var(--card)) padding-box; }
+.turn h3 { margin: 0 0 14px; font: 400 30px/1 var(--serif); letter-spacing: -.015em; }
+.turn h3 em { font-style: italic; color: var(--kem); }
+.turn ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; counter-reset: st; }
+.turn li { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 2px 10px; align-items: baseline; }
+.turn li::before { counter-increment: st; content: counter(st); grid-row: span 2; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--kem); color: var(--card); font: 500 13px/1 var(--mono); align-self: start; }
+.turn b { font-weight: 500; }
+.turn span { color: var(--mute); font-size: 12.5px; line-height: 1.55; }
+
+/* questions */
+.faq { display: grid; gap: 10px; }
+.faq details { background: var(--card); border: 1px solid var(--hair); border-radius: 16px; }
+.faq summary { cursor: pointer; list-style: none; display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 16px 20px; font: 400 22px/1.2 var(--serif); }
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary::after { content: '+'; font: 400 20px/1 var(--mono); color: var(--mute); transition: transform .2s; }
+.faq details[open] summary::after { transform: rotate(45deg); }
+.faq details p { margin: 0; padding: 0 20px 18px; color: var(--mute); font-size: 13px; max-width: 76ch; }
+.faq details p a { color: var(--ink); }
+
+/* V2 and Zombi */
+.v2 { display: inline-block; vertical-align: middle; margin: -6px 12px 0 0; padding: 3px 10px; font: 500 11px/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--card); background: var(--kem); border-radius: 999px; }
+.zombi { margin-top: 16px; background: linear-gradient(135deg, var(--card), var(--field)); }
+.zb-h { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }
+.zb-k { margin: 0 0 2px; font-size: 11.5px; color: var(--mute); text-transform: uppercase; letter-spacing: .14em; }
+.zombi h3 { margin: 0; font: 400 34px/1 var(--serif); letter-spacing: -.015em; }
+.zombi h3 em { font-style: italic; }
+.zb-p { margin: 0 0 16px; color: var(--mute); font-size: 13px; max-width: 72ch; }
+.zb-p b { color: var(--ink); font-weight: 500; }
+.zb-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; counter-reset: zb; }
+.zb-steps li { padding: 14px 14px 12px; border: 1px solid var(--hair); border-radius: 14px; background: var(--card); }
+.zb-steps li::before { counter-increment: zb; content: counter(zb, decimal-leading-zero); display: block; font: 11px var(--mono); color: var(--orange); margin-bottom: 6px; }
+.zb-steps b { display: block; font: italic 400 22px/1.1 var(--serif); margin-bottom: 4px; }
+.zb-steps span { color: var(--mute); font-size: 12.5px; line-height: 1.5; }
+.zombi .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+
+/* the third way */
+.tw .fig { max-width: 760px; margin: 4px auto 18px; }
+.tw-ring { fill: none; stroke: var(--kem); stroke-width: 1.2; stroke-dasharray: 2 6; opacity: .7; }
+.tw-crowd { transform-box: view-box; transform-origin: 340px 52px; animation: ring 36s linear infinite; }
+.tw-crowd circle { fill: var(--mute); }
+.tw-d { opacity: 0; transform-box: fill-box; }
+.tw-d.r { fill: var(--orange); } .tw-d.l { fill: #627EEA; }
+.tw-d.r { animation: tw-r 4.2s ease-in-out infinite; }
+.tw-d.l { animation: tw-l 4.2s ease-in-out infinite; animation-delay: 1s; }
+.tw-d.b { animation-delay: 2.1s; }
+.tw-d.l.b { animation-delay: 3.1s; }
+@keyframes tw-r { 0% { transform: translateX(0); opacity: 0; } 12%, 80% { opacity: 1; } 88% { fill: var(--orange); } 100% { transform: translateX(164px); opacity: 0; fill: var(--mute); } }
+@keyframes tw-l { 0% { transform: translateX(0); opacity: 0; } 12%, 80% { opacity: 1; } 88% { fill: #627EEA; } 100% { transform: translateX(-164px); opacity: 0; fill: var(--mute); } }
+@keyframes ring { to { transform: rotate(360deg); } }
+.tw-l { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.tw-l li { display: flex; flex-direction: column; gap: 4px; padding: 14px 14px 12px; border: 1px solid var(--hair); border-radius: 14px; background: var(--field); }
+.tw-l b { font: italic 400 22px/1.1 var(--serif); }
+.tw-l span { color: var(--mute); font-size: 12.5px; line-height: 1.5; }
+.tw-l a { margin-top: auto; padding-top: 6px; font-size: 12px; }
+.lede .act { margin-left: 6px; vertical-align: 1px; }
+@media (max-width: 600px) { .sec > a.act { display: none; } }
+.haven .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+
+/* Praxis */
+.px { margin-top: 14px; }
+.px-h { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.px-tk { width: 46px; height: 46px; flex: none; }
+.px-h h3 { margin: 0; font: 400 32px/1.05 var(--serif); letter-spacing: -.015em; }
+.px-h h3 em { font-style: italic; color: var(--orange); }
+.px-h .zb-k { margin: 0 0 2px; }
+.px-done { margin-left: auto; display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; border: 1px solid color-mix(in srgb, var(--orange) 55%, transparent); border-radius: 999px; }
+.px-done i { width: 7px; height: 7px; border-radius: 50%; background: var(--orange); }
+.px-p { margin: 14px 0 0; color: var(--mute); font-size: 13px; max-width: 74ch; }
+.px-p b { color: var(--ink); font-weight: 500; }
+.px-wall { position: relative; display: grid; grid-template-columns: repeat(auto-fill, minmax(24px, 1fr)); gap: 4px; min-height: 120px; margin: 16px 0 0; padding: 12px; overflow: hidden; background: var(--field); border: 1px solid var(--hair); border-radius: 14px; }
+.px-wall img { display: block; width: 100%; aspect-ratio: 1; border-radius: 5px; image-rendering: pixelated; }
+.px-wall img.sg { filter: grayscale(.85); opacity: .6; }
+.px-wall img.last { box-shadow: 0 0 0 2px var(--orange); animation: px-ping 2.6s ease-out infinite; }
+.px-wall.in img { animation: px-in .45s cubic-bezier(.2,.8,.3,1) both; animation-delay: calc(var(--i) * 5ms); }
+.px-wall::after { content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 22%; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--orange) 22%, transparent), transparent); transform: translateX(-100%); animation: px-sweep 7s linear infinite; pointer-events: none; }
+@keyframes px-in { from { opacity: 0; transform: translateY(6px) scale(.8); } }
+@keyframes px-ping { 0% { box-shadow: 0 0 0 2px var(--orange); } 70%, 100% { box-shadow: 0 0 0 9px transparent; } }
+@keyframes px-sweep { to { transform: translateX(560%); } }
+.px-facts { list-style: none; margin: 14px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.px-facts li { padding-top: 10px; border-top: 1px solid var(--hair-2); }
+.px-facts b { display: block; font: 400 clamp(24px, 3vw, 30px)/1 var(--serif); font-variant-numeric: tabular-nums; }
+.px-facts span { display: block; margin-top: 4px; color: var(--mute); font-size: 12px; }
+.px .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+@media (max-width: 600px) { .px-wall { grid-template-columns: repeat(auto-fill, minmax(17px, 1fr)); gap: 3px; padding: 10px; } .px-done { margin-left: 0; } .px-facts { gap: 10px; } .px-facts b { font-size: 21px; } .px-facts span { font-size: 11px; } }
+
+/* the haven */
+.haven { margin-top: 26px; }
+.haven h3 { margin: 0 0 6px; font: 400 34px/1 var(--serif); letter-spacing: -.015em; }
+.haven h3 em { font-style: italic; color: var(--kem); }
+.hv-p { margin: 0 0 16px; color: var(--mute); font-size: 13px; max-width: 72ch; }
+.hv-p b { color: var(--ink); font-weight: 500; }
+.hv { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 12px; }
+.hv li { padding: 14px 14px 12px; border-left: 2px solid var(--kem); background: var(--field); border-radius: 4px 14px 14px 4px; }
+.hv b { display: block; font: italic 400 21px/1.15 var(--serif); margin-bottom: 4px; }
+.hv span { color: var(--mute); font-size: 12.5px; line-height: 1.5; }
+
+/* starfish */
+.star-wrap { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 28px; align-items: center; }
+.star { max-width: 420px; margin: 0 auto; }
+.star .sf-edge { fill: var(--card); stroke: var(--hair-2); stroke-width: 2.6; stroke-linejoin: round; }
+.star .sf-arm { fill: var(--card); stroke: none; }
+.star .sf-skin { fill: url(#sf-dots); stroke: none; }
+.star .sf-pd { fill: var(--hair-2); }
+.star .sf-feet circle { fill: var(--hair-2); }
+.star .sf-disc { fill: var(--card); }
+.star .sf-core { fill: none; stroke: var(--hair-2); stroke-width: 1; stroke-dasharray: 2 4; }
+.star .sf-tip { fill: var(--kem); animation: sf-tip 3.2s ease-in-out infinite; }
+.star .sf-new { fill: var(--orange); opacity: 0; animation: sf-new 9s ease-in-out infinite; }
+.star .sf-ghost { fill: none; stroke: var(--mute); stroke-width: 1.1; stroke-dasharray: 3 4; opacity: .5; }
+.star .sf-sway { transform-box: view-box; transform-origin: 160px 160px; animation: sf-sway 7s ease-in-out infinite; }
+.star .sf-grow { transform-box: view-box; transform-origin: 160px 160px; animation: sf-grow 9s cubic-bezier(.45,0,.2,1) infinite; }
+.star .sf-body { transform-box: view-box; transform-origin: 160px 160px; animation: sf-breathe 11s ease-in-out infinite; }
+.star .sf-ripple { fill: none; stroke: var(--kem); stroke-width: 1; vector-effect: non-scaling-stroke; transform-box: fill-box; transform-origin: center; opacity: 0; animation: sf-ripple 6s ease-out infinite; }
+.star .num { font: italic 400 22px var(--serif); fill: var(--mute); }
+@keyframes sf-tip { 50% { opacity: .35; } }
+@keyframes sf-sway { 0%, 100% { transform: rotate(-2.4deg); } 50% { transform: rotate(2.4deg); } }
+@keyframes sf-grow { 0% { transform: scale(.48); opacity: 1; } 48% { transform: scale(1); } 84% { transform: scale(1); opacity: 1; } 92% { transform: scale(1.02); opacity: 0; } 93% { transform: scale(.48); opacity: 0; } 100% { transform: scale(.48); opacity: 1; } }
+@keyframes sf-new { 0%, 44% { opacity: 0; } 54%, 84% { opacity: 1; } 92%, 100% { opacity: 0; } }
+@keyframes sf-breathe { 0%, 100% { transform: rotate(0) scale(1); } 50% { transform: rotate(3deg) scale(1.015); } }
+@keyframes sf-ripple { 0% { opacity: .45; transform: scale(1); } 100% { opacity: 0; transform: scale(4.4); } }
+.arms { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; counter-reset: arm; }
+.arms li { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 2px 12px; align-items: baseline; padding: 12px 16px; background: var(--card); border: 1px solid var(--hair); border-radius: 14px; }
+.arms li::before { counter-increment: arm; content: counter(arm); grid-row: span 2; font: italic 400 28px/1 var(--serif); color: var(--mute); }
+.arms b { font-weight: 500; }
+.arms span { grid-column: 2 / 4; color: var(--mute); font-size: 12.5px; line-height: 1.5; }
+.arms em { font-style: normal; font-size: 11.5px; white-space: nowrap; color: var(--mute); }
+.arms li.next { background: none; border-style: dashed; }
+
+.fig.tall { display: none; max-width: 420px; margin: 0 auto; }
+@media (max-width: 600px) { .fig.wide { display: none; } .fig.tall { display: block; } }
+/* migration */
+.mig { margin-top: 26px; }
+.mig h3 { margin: 0 0 6px; font: 400 32px/1.05 var(--serif); letter-spacing: -.015em; }
+.mig h3 em { font-style: italic; }
+.mig > p { margin: 0 0 16px; color: var(--mute); font-size: 13px; max-width: 70ch; }
+.mv { transform-box: fill-box; animation: mv 5.4s cubic-bezier(.45,0,.55,1) infinite; opacity: 0; }
+.mv.b { animation-delay: 1.8s; }
+.mv.c { animation-delay: 3.6s; }
+.mvv { transform-box: fill-box; animation: mvv 5.4s cubic-bezier(.45,0,.55,1) infinite; opacity: 0; }
+.mvv.b { animation-delay: 1.8s; } .mvv.c { animation-delay: 3.6s; }
+@keyframes mvv { 0% { transform: translateY(0); opacity: 0; } 10% { opacity: 1; } 85% { opacity: 1; } 100% { transform: translateY(80px); opacity: 0; } }
+@keyframes mv { 0% { transform: translateX(0); opacity: 0; } 10% { opacity: 1; } 85% { opacity: 1; } 100% { transform: translateX(300px); opacity: 0; } }
+.set circle { fill: var(--ink); opacity: .55; }
+.set circle { animation: crowd-c 1.8s ease-out infinite; }
+@keyframes crowd-c { 0%, 100% { opacity: .5; } 7% { opacity: .95; } 40% { opacity: .5; } }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 16px; }
+.facts div { padding: 14px 16px; border-top: 2px solid var(--ink); }
+.facts b { display: block; font: italic 400 22px/1.15 var(--serif); margin-bottom: 4px; }
+.facts p { margin: 0; color: var(--mute); font-size: 12.5px; line-height: 1.55; }
+
+/* SRC CO vault */
+.vault { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 22px; align-items: stretch; }
+.vault .who { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
+.vault .who img { width: 52px; height: 52px; border-radius: 13px; box-shadow: 0 0 0 1px var(--hair-2); }
+.vault .who img + img { margin-left: -24px; box-shadow: 0 0 0 2px var(--card), 0 0 0 3px var(--hair-2); }
+.vault h3 { margin: 0; font: 400 30px/1.05 var(--serif); letter-spacing: -.015em; }
+.vault h3 small { display: block; margin-top: 4px; font: 12px var(--mono); color: var(--mute); letter-spacing: 0; }
+.vault p { margin: 0 0 12px; color: var(--mute); font-size: 13px; }
+.vault p b { color: var(--ink); font-weight: 500; }
+.schemes { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.schemes li { display: flex; justify-content: space-between; gap: 12px; padding: 10px 14px; border: 1px solid var(--hair); border-radius: 12px; background: var(--field); font-size: 12.5px; }
+.schemes li span { color: var(--mute); text-align: right; }
+.vault .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.tree { display: block; width: 100%; height: auto; margin-bottom: 12px; }
+.tree .nd { fill: var(--field); stroke: var(--hair-2); stroke-width: 1.2; }
+.tree .ed { stroke: var(--hair-2); stroke-width: 1.2; fill: none; }
+.tree .path { stroke: var(--kem); stroke-width: 2; fill: none; stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0; animation: 14s ease-in-out infinite; }
+.tree .lf { animation: 14s linear infinite; }
+.tree .p0 { animation-name: climb0; }
+@keyframes climb0 { 0%, 0% { stroke-dashoffset: 1; opacity: 1; } 10% { stroke-dashoffset: 0; opacity: 1; } 18%, 100% { stroke-dashoffset: 0; opacity: 0; } }
+.tree .l0 { animation-name: leaf0; }
+@keyframes leaf0 { 0%, 0% { opacity: 1; stroke: var(--hair-2); } 1%, 10% { stroke: var(--kem); opacity: 1; } 13%, 97% { stroke: var(--hair-2); opacity: .3; } 100% { opacity: 1; } }
+.tree .p1 { animation-name: climb1; }
+@keyframes climb1 { 0%, 25% { stroke-dashoffset: 1; opacity: 1; } 35% { stroke-dashoffset: 0; opacity: 1; } 43%, 100% { stroke-dashoffset: 0; opacity: 0; } }
+.tree .l1 { animation-name: leaf1; }
+@keyframes leaf1 { 0%, 25% { opacity: 1; stroke: var(--hair-2); } 26%, 35% { stroke: var(--kem); opacity: 1; } 38%, 97% { stroke: var(--hair-2); opacity: .3; } 100% { opacity: 1; } }
+.tree .p2 { animation-name: climb2; }
+@keyframes climb2 { 0%, 50% { stroke-dashoffset: 1; opacity: 1; } 60% { stroke-dashoffset: 0; opacity: 1; } 68%, 100% { stroke-dashoffset: 0; opacity: 0; } }
+.tree .l2 { animation-name: leaf2; }
+@keyframes leaf2 { 0%, 50% { opacity: 1; stroke: var(--hair-2); } 51%, 60% { stroke: var(--kem); opacity: 1; } 63%, 97% { stroke: var(--hair-2); opacity: .3; } 100% { opacity: 1; } }
+.tree .p3 { animation-name: climb3; }
+@keyframes climb3 { 0%, 75% { stroke-dashoffset: 1; opacity: 1; } 85% { stroke-dashoffset: 0; opacity: 1; } 93%, 100% { stroke-dashoffset: 0; opacity: 0; } }
+.tree .l3 { animation-name: leaf3; }
+@keyframes leaf3 { 0%, 75% { opacity: 1; stroke: var(--hair-2); } 76%, 85% { stroke: var(--kem); opacity: 1; } 88%, 97% { stroke: var(--hair-2); opacity: .3; } 100% { opacity: 1; } }
+
+.tree .rt { fill: var(--kem); }
+
+/* close */
+.close { margin-top: 64px; padding: 34px 26px; text-align: center; background: var(--card); border: 1px solid var(--hair); border-radius: 22px; }
+.close p { margin: 0 auto; font: 400 clamp(28px, 4.4vw, 46px)/1.08 var(--serif); letter-spacing: -.02em; max-width: 22ch; }
+.close p em { font-style: italic; }
+.close .close-s { margin: 14px auto 0; font: 13px var(--mono); color: var(--mute); max-width: none; letter-spacing: 0; }
+.close .row { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 22px; }
+
+@media (max-width: 820px) {
+  .steps, .facts, .two, .vault, .star-wrap, .calm, .turn ol, .hero { grid-template-columns: minmax(0, 1fr); }
+  .zb-steps, .tw-l { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hero { gap: 18px; }
+  .emblem { max-width: 280px; margin: 0 auto; }
+  .star { max-width: 300px; }
+  .now { grid-template-columns: minmax(0, 1fr); }
+  .now p + p { grid-column: 1; }
+  .cat { margin-top: 48px; }
+  .panel { padding: 16px; }
+}
+@media (max-width: 520px) { .sec small { display: none; } .hero { padding-top: 22px; } }
+
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } .mv { opacity: 1; } .mv.b, .mv.c { opacity: 0; } .mvv { opacity: 1; } .mvv.b, .mvv.c { opacity: 0; } .tree .p1 { opacity: 1; stroke-dashoffset: 0; } }
+</style>
+<!-- chrome:head:begin inline -->
+<style>
+/* The header's page links and the footer, as every page that wears them draws them. The markup is made by build/chrome.mjs and stamped
+   into the pages (`npm run build`); a page keeps only its own tokens (--ink --mute --card --hair --hair-2 --orange --mono --spring)
+   and its brand, chips and spacing. Nothing here is a size the page has to agree with: the header's width is read from the header. */
+
+header.top { position: relative; z-index: 30; container: top / inline-size; }
+/* one header on every page, so moving between a section's views (some are the front page, some pages of their own) moves nothing: the same height,
+   and, where the sections are named, the same place for them whatever the page's label beside the mark */
+header.top { padding-top: 22px; padding-bottom: 8px; }
+@container top (min-width: 900px) { header.top .brand { min-width: 160px; } }
+header.top .top-r { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; }
+
+/* the sections: seven in the header, beside the mark (glyphs, then names as the header gets wide), every other page in the menu at the far end; on a phone
+   the sections are the bar at the foot of the window */
+header.top .top-r { flex: 1 1 auto; margin-left: 14px; }
+.sn { display: flex; align-items: center; gap: 2px; flex: 1 1 auto; min-width: 0; }
+header.top .sn > .sm { margin-left: auto; }
+.sn > a, .sn summary {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 8px; box-sizing: border-box; flex: none;
+  height: 40px; min-width: 40px; padding: 0 9px; border-radius: 12px; color: var(--mute);
+  font: 500 12.5px/1 var(--mono); text-decoration: none; list-style: none; cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent;
+  transition: color .15s, background-color .15s, transform .25s var(--spring, ease);
+}
+/* the look's own rules each sit under the rule they restyle, at the same weight */
+.sn > a, .sn summary { font: 400 14px/1 var(--sans, var(--mono)); }
+.sn summary::-webkit-details-marker { display: none; }
+/* the menu is a <details>: a page's own rules for details and summary (a border, a "+", a margin) are not for it */
+header.top .sm { margin: 0; padding: 0; border: 0; font: inherit; }
+header.top .sm > summary { display: flex; min-height: 0; }
+header.top .sm > summary::before, header.top .sm > summary::after { content: none; }
+.sn svg, .sf svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.sn svg.fill, .sf svg.fill { fill: currentColor; stroke: none; }
+.sn > a { display: none; }
+.sn > a span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.sn > a[aria-current="page"], .sn summary.here, .sm[open] > summary { color: var(--ink); background: var(--hair); }
+/* (a menu page shown as a section's view, Govern as $TAC's Vote tab: the section's entry is the one lit, not the menu's button beside it) */
+html[data-sec] .sn .sm:not([open]) > summary.here { color: inherit; background: none; }
+@media (hover: hover) { .sn > a:hover, .sn summary:hover { color: var(--ink); background: var(--hair); } }
+.sn > a:active, .sn summary:active { transform: scale(.93); }
+.sn a:focus-visible, .sn summary:focus-visible, .sf a:focus-visible { outline: 2px solid var(--orange); outline-offset: 1px; }
+@container top (min-width: 540px) { .sn > a { display: inline-flex; } }
+.sn > a[href="/rewards/"], .sn .sm > summary { position: relative; }
+.sn[data-owed] > a[href="/rewards/"]::after, .sn[data-owed] .sm > summary::after { content: ''; position: absolute; top: 8px; left: 26px; width: 7px; height: 7px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--paper, transparent); }
+@container top (min-width: 540px) { .sn[data-owed] .sm > summary::after { display: none; } }
+@container top (max-width: 539px) { .sn[data-owed] > a[href="/rewards/"]::after { display: none; } }
+/* a bridge under way: a dot on the header's Bridge link, or on the menu button where the links are in the menu (chrome.js adds both) */
+.sn .bd { position: absolute; top: 5px; right: 3px; width: 8px; height: 8px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--paper, transparent); pointer-events: none; }
+.sn > a > .bd { top: 8px; right: auto; left: 26px; width: 7px; height: 7px; }
+@container top (min-width: 540px) { .sn .sm > summary > .bd { display: none; } }
+/* the Activity link chrome.js adds on a page without its own chip: at every width, once there is something in it, with the count still going */
+.sn > a.sa:not([hidden]) { display: inline-flex; }
+.sn > a.sa[hidden] { display: none; }
+.sn > a.sa .n { position: absolute; top: 3px; right: 1px; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px; background: var(--orange); color: #fff; font: 600 10px/16px var(--mono); text-align: center; }
+@container top (min-width: 900px) {
+  .sn > a { padding: 0 13px; }
+  .sn > a span { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+  .sn > a:not(.sa) > svg { display: none; }      /* named, the sections need no glyph (Activity is a glyph alone) */
+  .sn[data-owed] > a[href="/rewards/"]::after, .sn > a > .bd { left: auto; right: 4px; top: 9px; }      /* a dot at the name's corner: the glyph's corner is where the name now is */
+}
+
+/* a very narrow header keeps the mark and the name; the page's label, and the Activity and total chips' room, go first */
+@container top (max-width: 340px) { header.top .brand i { display: none; } }
+@container top (max-width: 539px) { header.top .sn { flex-shrink: 0; } }      /* a phone: the chip shortens before the menu button beside it would run under it */
+
+/* the account chip (and, on the front page, Activity and the total): a quiet outline on the page's own ground, not a block; the dot says whether a wallet is open */
+header.top .chip {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; box-sizing: border-box; flex: 0 1 auto; min-width: 0; height: 40px; margin: 0; padding: 0 16px 0 13px;
+  color: var(--ink); background: transparent; border: 1px solid var(--hair-2, var(--hair-strong, var(--hair))); border-radius: 999px;
+  font: 500 12.5px/1 var(--mono); white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  transition: border-color .15s, background-color .15s, transform .25s var(--spring, ease);
+}
+header.top .chip { background: var(--card, transparent); border-radius: 10px; font: 500 14px/1 var(--sans, var(--mono)); }
+header.top .chip > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+header.top .chip .dot { width: 7px; height: 7px; margin: 0; border-radius: 50%; background: var(--hair-2, var(--hair-strong, var(--hair))); flex: none; vertical-align: 0; }
+header.top .chip .dot.on { background: var(--ok); }
+header.top .chip .dot.warn, header.top .chip .dot.live { background: var(--orange); }
+header.top .chip.act { position: relative; width: 40px; padding: 0; color: var(--mute); border-color: transparent; }
+header.top .chip.act { background: transparent; }
+header.top .chip.act[aria-expanded="true"], header.top .chip.act:hover { color: var(--ink); }
+@media (hover: hover) { header.top .chip:hover { border-color: var(--mute); background: var(--hair); } header.top .chip.act:hover { border-color: transparent; } }
+header.top .chip:active { transform: scale(.97); }
+header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+@container top (max-width: 480px) { header.top .chip { padding: 0 12px 0 11px; } header.top .chip.act { padding: 0; } }
+@media (pointer: coarse) { .sn > a, .sn summary, header.top .chip, footer.sf nav a { height: var(--tap, 44px); } }
+/* Touch, on every page that wears this: a quick double tap on a control does not zoom the page, and a text button takes a press a thumb can land (its box does not
+   change: the target reaches past it). */
+@media (pointer: coarse) {
+  a, button, summary, input, select, textarea, label, [role="button"], [role="tab"] { touch-action: manipulation; }
+  button.link, .linkbtn { position: relative; }
+  button.link::after, .linkbtn::after { content: ''; position: absolute; inset: -8px -6px; }
+  /* the mark and name at the header's left are 26-30px tall: the target reaches to the chips' 44 */
+  header.top a.brand { position: relative; }
+  header.top a.brand::after { content: ''; position: absolute; inset: -8px -6px; }
+}
+
+/* the phone's bar: the first four sections and More, fixed to the foot of the window; the footer keeps clear of it */
+.bn { display: none; }
+@media (max-width: 539px) {
+  header.top .sn > .sm { display: none; }
+  .bn { position: fixed; z-index: 29; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(5, 1fr); padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+    background: color-mix(in srgb, var(--paper, var(--bg, #fff)) 92%, transparent); border-top: 1px solid var(--hair); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+  .bn a { display: grid; justify-items: center; gap: 3px; min-height: 44px; padding: 5px 2px 3px; border-radius: 12px; color: var(--mute); font: 500 10.5px/1.1 var(--mono); text-decoration: none; -webkit-tap-highlight-color: transparent; }
+  .bn a svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .bn a[aria-current="page"] { color: var(--ink); background: var(--hair); }
+  .bn a { position: relative; }
+  .bn a > .bd { position: absolute; top: 4px; left: calc(50% + 7px); width: 7px; height: 7px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--paper, transparent); pointer-events: none; }      /* a vote open (chrome.js): at the glyph's corner */
+  body:has(header.top .sn[data-owed]) .bn a[href="/#/menu"]::after {
+    content: ''; position: absolute; top: 5px; left: calc(50% + 7px); width: 7px; height: 7px; border-radius: 50%;
+    background: var(--orange); box-shadow: 0 0 0 2px var(--paper, transparent);
+  }
+  .bn a:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
+  footer.sf { margin-bottom: calc(64px + env(safe-area-inset-bottom)); }
+  #hw { bottom: calc(76px + env(safe-area-inset-bottom)) !important; }      /* the help button, clear of the bar */
+  /* what a page pins to the foot of the window stands on the bar (57 px: its padding and a 44 px row), not under it: the buy bar of cBTC, tETH and
+     TAC's market (.stick), and the card's button row, sticky at the foot of a long card */
+  .stick:not([hidden]) { bottom: calc(57px + env(safe-area-inset-bottom)); }
+  body:has(.stick) footer.sf { margin-bottom: calc(137px + env(safe-area-inset-bottom)); }
+  .swc .act { bottom: calc(57px + env(safe-area-inset-bottom)); }
+}
+
+/* a section's head (chrome.js): its name and line, centred, and its views as a row of tabs with the one shown raised */
+.sh { margin: 28px auto 18px; text-align: center; }
+.sh h1 { margin: 0; font: 400 clamp(40px, 6vw, 56px)/1 var(--serif, Georgia, serif); letter-spacing: -.02em; color: var(--ink); }
+.sh h1:focus { outline: none; }
+.sh p { margin: 8px auto 0; max-width: 46em; color: var(--mute); font: 400 13.5px/1.5 var(--mono); }
+.sh-t { display: inline-grid; grid-auto-flow: column; grid-auto-columns: minmax(96px, 1fr); gap: 2px; margin: 18px auto 0; padding: 3px; max-width: 100%; border-radius: 15px; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.sh-t a { display: flex; align-items: center; justify-content: center; min-height: 38px; padding: 6px 16px; border-radius: 12px; color: var(--mute); font: 500 13px/1.2 var(--mono); text-decoration: none; white-space: nowrap; transition: background-color .15s, color .15s; }
+.sh-t a[aria-current="page"] { color: var(--ink); background: var(--card); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); }
+.sh-t a:focus-visible { outline: 2px solid var(--orange); outline-offset: 1px; }
+/* a vote open that the holder has not looked at (chrome.js): a dot after the Vote tab's name */
+.sh-t a > .bd { display: inline-block; width: 6px; height: 6px; margin: 0 0 1px 6px; border-radius: 50%; background: var(--orange); vertical-align: middle; }
+/* the pill under the current tab: chrome.js places it and, between two views of one document, slides it; unplaced, the tab wears it itself */
+.sh-t { position: relative; }
+/* (the row is marked "pill" once its pill is placed, and a page may have a .pill of its own: Govern's badges, with a dot before each. None of that is the row's:
+   the dot took the first place in $TAC's grid there and pushed the tabs to three and four) */
+.sh-t.pill { align-items: stretch; border: 0; font-size: inherit; letter-spacing: normal; color: inherit; }
+.sh-t.pill::before, .sh-t.pill::after { content: none; }
+/* (until chrome.js has placed it the pill has no width, and in a row of two lines it stood the row's whole height: it is not there to be seen, so not there to be measured as moving) */
+.sh-t:not(.pill) .sh-i { display: none; }
+.sh-t a { position: relative; }
+.sh-t .sh-i { position: absolute; top: 3px; bottom: 3px; left: 0; width: 0; border-radius: 12px; background: var(--card); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); pointer-events: none; transition: transform .24s cubic-bezier(.2,.7,.2,1), width .24s cubic-bezier(.2,.7,.2,1); }
+.sh-t.pill a[aria-current="page"] { background: none; box-shadow: none; }
+@media (prefers-reduced-motion: reduce) { .sh-t .sh-i { transition: none; } }
+.sh p.sh-n { margin-top: 14px; max-width: 52em; font-size: 12.5px; color: var(--faint, var(--mute)); min-height: 1.5em; }
+.sh p.sh-n:empty { display: none; }      /* a view that has no line of its own (DeFi's Swap: the card says it) */
+/* $TAC's views open on their own figures: the section's name and tabs say where this is, so the head is short (the same on every view, so the tabs stay put) */
+.sh[data-of="tac"] { margin-top: 14px; }
+.sh[data-of="tac"] h1 { font-size: clamp(34px, 4vw, 42px); }
+.sh[data-of="tac"] > p:not(.sh-n) { display: none; }
+.sh[data-of="tac"] .sh-t { margin-top: 12px; }
+html[data-sec="tac/price"] .sh[data-of="tac"] p.sh-n { display: none; }
+.sh.sh-l { max-width: 560px; text-align: left; } .sh.sh-l .sh-more { margin-top: 18px; }
+@media (hover: hover) { .sh-t a:hover { color: var(--ink); } }
+@media (max-width: 520px) { .sh { margin-top: 18px; } .sh-t { display: grid; grid-auto-columns: 1fr; } .sh-t a { padding: 6px 6px; font-size: 12px; } }
+/* Bridge's tabs carry longer names: on a phone they are one row that scrolls sideways, each name whole, rather than a squeezed grid.
+   $TAC has seven short ones: there they are a legible map in two rows, four and three, not seven squeezed labels in one row. */
+@media (max-width: 640px) {
+  .sh[data-of="chains"] .sh-t { display: flex; justify-content: flex-start; width: 100%; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+  .sh[data-of="chains"] .sh-t::-webkit-scrollbar { display: none; }
+  .sh[data-of="chains"] .sh-t a { flex: none; padding-inline: 12px; }
+}
+/* wider than a phone, Bridge's head is as wide as on its other pages even where the page itself is a narrow column, and each tab is as wide as its name */
+@media (min-width: 641px) {
+  .bx > .sh[data-of="chains"] { --shw: min(776px, calc(100vw - 32px)); width: var(--shw); margin-left: calc(50% - var(--shw) / 2); margin-right: 0; }
+  .sh[data-of="chains"] .sh-t { grid-auto-columns: auto; }
+}
+/* seven tabs need about 720px in one row: below that, four and three */
+@media (max-width: 719px) {
+  .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }
+  .sh[data-of="tac"] .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
+}
+.sh-more { list-style: none; margin: 22px auto 0; padding: 4px 18px; max-width: 560px; text-align: left; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
+.sh-more li + li { border-top: 1px solid var(--hair); }
+.sh-more a { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 2px 14px; padding: 14px 2px; color: var(--ink); font: 400 14px/1.3 var(--mono); text-decoration: none; }
+.sh-more a svg { grid-column: 1; grid-row: 1 / span 2; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; color: var(--mute); } .sh-more a svg.fill { fill: currentColor; stroke: none; }
+.sh-more a b { grid-column: 2; font-weight: 500; } .sh-more a small { grid-column: 2; font-size: 12px; color: var(--mute); } .sh-more a i { grid-column: 3; grid-row: 1 / span 2; font-style: normal; color: var(--mute); }
+/* in Graphite the sections' words are set in the grotesk, as the header's are; a page that has no --sans keeps its own face */
+.sh p, .sh-t a, .sh-more a, .bn a { font-family: var(--sans, var(--mono)); }
+.sh-t { border-radius: 10px; background: var(--field, color-mix(in srgb, var(--ink) 6%, transparent)); }
+.sh-t a { border-radius: 8px; }
+.sh-t a[aria-current="page"] { background: var(--raise, var(--card)); }
+.sh-t .sh-i { border-radius: 8px; background: var(--raise, var(--card)); }
+/* each page of its own, as the view of its section: its own heading (and the switch the section's tabs now are) gives way to the section's head; everything
+   else the page has stays, its notes, explainers and status lines included, and what belongs to the other view is out of the way */
+/* (the vault is stamped with its section alone, data-sec="borrow", until chrome.js names the side from the address; the page's own rules already keep
+   each side's blocks to that side from the first paint) */
+html[data-sec^="borrow"] .hero :is(h1, nav.via, .sub) { display: none !important; }
+html[data-sec^="borrow"] .hero { padding-top: 0; text-align: center; }      /* what the hero still holds (the explainer, a promo line) sits under the head */
+html[data-sec^="borrow"] .hero .how { margin-inline: auto; text-align: left; } html[data-sec^="borrow"] .hero .how summary { margin-inline: auto; }      /* (opened, it reads left to right) */
+html[data-sec="borrow/btc"] :is(#app, #how), html[data-sec="borrow/tac"] .btc-side { display: none !important; }
+:root:has(#pools:target) #sec-head { display: none; }
+/* opened on #btc, the head stamped for the first view shows the Bitcoin tab as the current one until chrome.js has said so (as the page's own switch does) */
+:root:has(#btc:target) .sh-t:not(.pill) a[data-side="tac"] { color: var(--mute); background: none; box-shadow: none; }
+:root:has(#btc:target) .sh-t:not(.pill) a[data-side="btc"] { color: var(--ink); background: var(--raise, var(--card)); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); }      /* /vault/#pools is the whole page (chrome.js takes the head away) */
+html:is([data-sec="chains/fast"], [data-sec="tac/fast"]) .hero :is(h1, .sub) { display: none !important; }
+/* (a head stamped into a page that is a view only by its address: there, and shown once the address has said so, /sec-early.js) */
+#sec-head[data-also] { display: none; }
+html[data-sec] #sec-head[data-also] { display: block; }
+/* Govern as TAC's Vote tab: the section's head is the heading, so the page's own name and line step aside (opened from the menu it keeps them) */
+html[data-sec="tac/vote"] .hero :is(h1, .sub) { display: none !important; }
+html[data-sec="tac/vote"] .hero { padding: 0; }
+html:is([data-sec="chains/fast"], [data-sec="tac/fast"]) .hero { padding: 0; }      /* (its status line, when it shows, keeps its own margin) */
+html[data-sec="defi/farm"] .hero :is(#farm-h1, .lede) { display: none !important; }
+html[data-sec="rewards/"] #find-h { display: none !important; }
+
+/* the menu: under the header's right edge, whatever the width */
+.sm-p {
+  position: absolute; z-index: 5; top: calc(100% + 8px); right: 0; display: grid; gap: 1px; box-sizing: border-box;
+  width: max-content; min-width: 220px; max-width: calc(100vw - 32px); padding: 6px;
+  background: var(--card); border: 1px solid var(--hair-2, var(--hair)); border-radius: 16px;
+  box-shadow: 0 24px 48px -26px rgba(0,0,0,.5), 0 2px 8px rgba(0,0,0,.06);
+  transform-origin: 100% 0; animation: sm-in .16s ease-out;
+}
+@keyframes sm-in { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
+.sm-p a { display: flex; align-items: center; gap: 12px; box-sizing: border-box; min-height: 42px; padding: 0 12px; border-radius: 10px; color: var(--ink); font: 400 13px/1 var(--mono); text-decoration: none; }
+.sm-p a { font: 400 14px/1 var(--sans, var(--mono)); }
+.sm-p a svg { width: 18px; height: 18px; color: var(--mute); }
+.sm-p a[aria-current="page"] { background: var(--hair); }
+.sm-p a:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
+.sm-p hr { margin: 4px 8px; border: 0; border-top: 1px solid var(--hair); }
+.sm-p .smg { margin: 10px 12px 4px; font: 500 10.5px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
+.sm-p .smg:first-of-type { margin-top: 6px; }
+.sm-p .pr { display: flex; }
+@container top (min-width: 540px) { .sm-p .pr { display: none; } }
+@media (hover: hover) { .sm-p a:hover { background: var(--hair); } }
+/* The glyph layer (glyphs.js). The field is fixed behind a page, so it is there wherever the page is scrolled to. It is behind everything, so a
+   page's ground has to be on <html> for it to be seen: <body> keeps its own pattern and gives up only its colour. The menu's panel has Tacit's mark struck
+   across its foot. Neither is there on a page the script leaves alone, or when the script does not load. */
+canvas.gx-field { position: fixed; top: 0; left: 0; z-index: -1; max-width: 100%; pointer-events: none; }
+:root:has(> body > canvas.gx-field) { background-color: var(--paper, var(--bg)); }
+:root:has(> body > canvas.gx-field) > body { background-color: transparent; }
+.sm-p canvas.gx-stamp { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; border-radius: inherit; opacity: .24; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .sm-p { animation: none; } .sn > a, .sn summary, header.top .chip { transition: none; } }
+
+/* a page with little on it still reaches the bottom of the window, so its footer is not left floating under a few lines (a page that sets a height for its own <main> keeps it) */
+:where(.shell > main) { min-height: calc(100vh - 300px); min-height: calc(100svh - 300px); }
+
+/* the footer: where it is said to be, then the places outside the app. In a wide footer the protocol's own (paper, build, security, source, contract, stats) are words and the
+   places that have a mark of their own are that mark; in a narrow one every place is an icon that says its name on hover and to a screen reader (they narrow a little on a small
+   phone before they would run off the page) */
+footer.sf { container: foot / inline-size; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 20px; margin-top: 56px; padding: 10px 0 22px; border-top: 1px solid var(--hair); color: var(--mute); font: 400 12px/1.4 var(--mono); }
+footer.sf { font: 400 13px/1.4 var(--sans, var(--mono)); }
+footer.sf nav { display: flex; align-items: center; max-width: 100%; margin: 0 -10px 0 auto; }
+footer.sf nav a { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; flex: 0 1 40px; min-width: 28px; height: 40px; border-radius: 12px; color: var(--mute); text-decoration: none; transition: color .15s, background-color .15s, transform .25s var(--spring, ease); }
+footer.sf nav a:active { transform: scale(.92); }
+footer.sf svg { width: 18px; height: 18px; }
+footer.sf svg.fill { width: 16px; height: 16px; }
+footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@container foot (min-width: 840px) {
+  footer.sf nav a.fw { flex: none; padding: 0 10px; }
+  footer.sf nav a.fw svg { display: none; }
+  footer.sf nav a.fw span { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+  footer.sf nav a.fw + a:not(.fw) { margin-left: 8px; }
+}
+@media (hover: hover) { footer.sf nav a:hover { color: var(--ink); background: var(--hair); } }
+@media (max-width: 539px) {
+  footer.sf nav a:not([data-foot-mobile]) { display: none; }
+  footer.sf nav a { flex: 0 0 44px; min-height: 44px; }
+}
+@media (max-width: 480px) { footer.sf nav { margin: 0 0 0 -11px; } }
+
+/* what only one page has to point at (papers, the pool on each chain): a quiet line above the footer */
+.sf-x { display: flex; flex-wrap: wrap; align-items: center; gap: 0 18px; margin-top: 48px; color: var(--mute); font: 400 12px/1.4 var(--mono); }
+.sf-x { font: 400 13px/1.4 var(--sans, var(--mono)); }
+.sf-x + footer.sf { margin-top: 12px; }
+.sf-x span { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+.sf-x a { display: inline-flex; align-items: center; min-height: 32px; color: var(--mute); text-decoration: underline; text-decoration-color: var(--hair-2, var(--hair)); text-underline-offset: 3px; }
+@media (hover: hover) { .sf-x a:hover { color: var(--ink); text-decoration-color: currentColor; } }
+
+/* Graphite's palette, for every page that wears the header: each page names its ground, card, field, ink and hairlines the same way and this sheet comes last in
+   its head, so the one block recolours them all and a page's own styles are untouched. The values are the front page's (index.html keeps them with the rest of its
+   tokens). --bg and --hair-strong are the two names /sats/ has for --paper and --hair-2. Two pages have a ground of their own and are left out: the SPX page, by
+   its mark on <html>, and FACE (black, white and one orange), told by its own link in the menu being the current one, the only mark the build gives it. */
+:root:not([data-page="spx"], :has(.sm-p a[href="/face/"][aria-current="page"])) {
+  --paper: #E6E6E4; --bg: #E6E6E4; --card: #F1F1EF; --field: #E9E9E7; --ink: #17181B; --mute: #5C5D62;
+  --hair: rgba(23,24,27,.10); --hair-2: rgba(23,24,27,.24); --hair-strong: rgba(23,24,27,.24); --skel: rgba(23,24,27,.08);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-page="spx"], :has(.sm-p a[href="/face/"][aria-current="page"])) {
+    --paper: #131417; --bg: #131417; --card: #1A1B1F; --field: #15161A; --ink: #E4E4E1; --mute: #9A9BA1;
+    --hair: rgba(228,228,225,.09); --hair-2: rgba(228,228,225,.22); --hair-strong: rgba(228,228,225,.22); --skel: rgba(228,228,225,.07);
+  }
+}
+
+/* Graphite's grotesk, for the header, the menu and the footer of every page that wears them (the front page names it in its own head as well, for its first paint), and a
+   local face scaled to its width and line metrics that shows until it arrives; the same for Newsreader, the front page's serif. Measured against each font's own
+   advances. */
+@font-face { font-family: 'Schibsted Grotesk'; font-weight: 400 600; font-display: swap; src: url('/fonts/schibsted-grotesk-latin.woff2') format('woff2'); }
+:root { --sans: 'Schibsted Grotesk', 'Schibsted Grotesk Fallback', system-ui, sans-serif; }
+@font-face { font-family: 'Schibsted Grotesk Fallback'; src: local('Arial'), local('Helvetica'), local('Liberation Sans'), local('Arimo'); size-adjust: 103.5%; ascent-override: 94.7%; descent-override: 25.1%; line-gap-override: 0%; }
+@font-face { font-family: 'Newsreader Fallback'; src: local('Georgia'); size-adjust: 96.1%; ascent-override: 77%; descent-override: 27.1%; line-gap-override: 0%; }
+@font-face { font-family: 'Newsreader Fallback'; font-style: italic; src: local('Georgia Italic'), local('Georgia-Italic'); size-adjust: 89.1%; ascent-override: 83.1%; descent-override: 29.2%; line-gap-override: 0%; }
+@font-face { font-family: 'Newsreader Fallback T'; src: local('Times New Roman'), local('TimesNewRomanPSMT'), local('Liberation Serif'), local('Tinos'); size-adjust: 105%; ascent-override: 70.5%; descent-override: 24.8%; line-gap-override: 0%; }
+@font-face { font-family: 'Newsreader Fallback T'; font-style: italic; src: local('Times New Roman Italic'), local('TimesNewRomanPS-ItalicMT'), local('Liberation Serif Italic'), local('Tinos Italic'); size-adjust: 98.9%; ascent-override: 74.8%; descent-override: 26.3%; line-gap-override: 0%; }
+
+/* A serif scaled to Instrument Serif's width and line metrics (Georgia, Times or Noto Serif, whichever the device has) shows until the font arrives, so the swap moves nothing */
+@font-face { font-family: 'Instrument Serif Fallback'; src: local('Georgia'); size-adjust: 75.8%; ascent-override: 130.6%; descent-override: 40.9%; line-gap-override: 0%; }
+@font-face { font-family: 'Instrument Serif Fallback'; font-style: italic; src: local('Georgia Italic'), local('Georgia-Italic'); size-adjust: 78.8%; ascent-override: 125.6%; descent-override: 39.3%; line-gap-override: 0%; }
+@font-face { font-family: 'Instrument Serif Fallback T'; src: local('Times New Roman'), local('TimesNewRomanPSMT'), local('Liberation Serif'), local('Tinos'); size-adjust: 83.1%; ascent-override: 119.1%; descent-override: 37.3%; line-gap-override: 0%; }
+@font-face { font-family: 'Instrument Serif Fallback T'; font-style: italic; src: local('Times New Roman Italic'), local('TimesNewRomanPS-ItalicMT'), local('Liberation Serif Italic'), local('Tinos Italic'); size-adjust: 87.8%; ascent-override: 112.8%; descent-override: 35.3%; line-gap-override: 0%; }
+@font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
+@font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
+</style>
+<script src="/chrome.js?cb=8bc01e7b" defer></script>
+<!-- chrome:head:end -->
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <symbol id="tk-tac" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M17.5 7L13 22.5Q13 25 18 24" fill="none" stroke="#f7931a" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 11L21 11" stroke="#f7931a" stroke-width="2.4" stroke-linecap="round"/></symbol>
+    <symbol id="tk-eth" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#627EEA"/><g fill="#FFF"><path fill-opacity=".602" d="M16.498 4v8.87l7.497 3.35z"/><path d="M16.498 4L9 16.22l7.498-3.35z"/><path fill-opacity=".602" d="M16.498 21.968v6.027L24 17.616z"/><path d="M16.498 27.995v-6.028L9 17.616z"/><path fill-opacity=".2" d="M16.498 20.573l7.497-4.353-7.497-3.348z"/><path fill-opacity=".602" d="M9 16.22l7.498 4.353v-7.701z"/></g></symbol>
+    <symbol id="tk-btc" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#F7931A"/><path fill="#FFF" d="M23.189 14.02c.314-2.096-1.283-3.223-3.465-3.975l.708-2.84-1.728-.43-.69 2.765c-.454-.114-.92-.22-1.385-.326l.695-2.783L15.596 6l-.708 2.839c-.376-.086-.746-.17-1.104-.26l.002-.009-2.384-.595-.46 1.846s1.283.294 1.256.312c.7.175.826.638.805 1.006l-.806 3.235c.048.012.11.03.18.057l-.183-.045-1.13 4.532c-.086.212-.303.531-.793.41.018.025-1.256-.313-1.256-.313l-.858 1.978 2.25.561c.418.105.828.215 1.231.318l-.715 2.872 1.727.43.708-2.84c.472.127.93.245 1.378.357l-.706 2.828 1.728.43.715-2.866c2.948.558 5.164.333 6.097-2.333.752-2.146-.037-3.385-1.588-4.192 1.13-.26 1.98-1.003 2.207-2.538zm-3.95 5.538c-.533 2.147-4.148.986-5.32.695l.95-3.805c1.172.293 4.929.872 4.37 3.11zm.535-5.569c-.487 1.953-3.495.96-4.47.717l.86-3.45c.975.243 4.118.696 3.61 2.733z"/></symbol>
+  </defs>
+</svg>
+<div class="shell">
+
+  <header class="top">
+    <a class="brand" href="/" aria-label="tacit quantum"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><b>tacit</b><i>quantum</i></a>
+    <div class="top-r">
+      <!-- chrome:nav:begin -->
+      <nav class="sn" aria-label="Sections">
+          <a href="/#portfolio" title="Portfolio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h15a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11"/><path d="M16 14h.01"/></svg><span>Portfolio</span></a>
+          <a href="/trade/tac/?src=menu" title="$TAC"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.1 9.3h7.2"/><path d="M13 6.1L10 16.3Q10 17.9 13.3 17.2"/></svg><span>$TAC</span></a>
+          <a href="/#/defi" title="DeFi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10l-3-3"/><path d="M17 17H7l3 3"/></svg><span>DeFi</span></a>
+          <a href="/#/payments" title="Pay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg><span>Pay</span></a>
+          <a href="/#/chains" title="Bridge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12h6"/><path d="M7 8a4 4 0 0 0 0 8"/><path d="M17 8a4 4 0 0 1 0 8"/></svg><span>Bridge</span></a>
+          <a href="/vault/" title="Borrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5L12 4l9 5.5"/><path d="M5.5 10v8M10 10v8M14 10v8M18.5 10v8"/><path d="M3 20.5h18"/></svg><span>Borrow</span></a>
+          <a href="/rewards/" title="Rewards"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8"/><path d="M7.5 8a2.5 2.5 0 1 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 1 1 0 5"/></svg><span>Rewards</span></a>
+          <details class="sm">
+            <summary aria-label="More pages" title="More"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.7"/></svg></summary>
+            <div class="sm-p">
+            <a class="pr" href="/#/chains"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12h6"/><path d="M7 8a4 4 0 0 0 0 8"/><path d="M17 8a4 4 0 0 1 0 8"/></svg>Bridge</a>
+            <a class="pr" href="/vault/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5L12 4l9 5.5"/><path d="M5.5 10v8M10 10v8M14 10v8M18.5 10v8"/><path d="M3 20.5h18"/></svg>Borrow</a>
+            <a class="pr" href="/rewards/"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8"/><path d="M7.5 8a2.5 2.5 0 1 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 1 1 0 5"/></svg>Rewards</a>
+            <hr class="pr">
+            <p class="smg">Yours</p>
+            <a href="/assets/"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6.5" rx="7.5" ry="3"/><path d="M4.5 6.5v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6.5"/><path d="M4.5 12v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V12"/></svg>Assets</a>
+            <a href="/tac/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8-7.5 9.5-4.3-1.5-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></svg>Tacit chain</a>
+            <a href="/pay/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3L10.5 13.5"/><path d="M21 3l-6.5 18-4-7.5L3 9.5z"/></svg>Pay pool</a>
+            <p class="smg">Make</p>
+            <a href="/etch/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4.2-1 10.6-10.6a2.1 2.1 0 0 0-3-3L5.2 16z"/><path d="M13.6 7.4l3 3"/></svg>Etch</a>
+            <a href="/shop/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 4h11L21 9l-9 11L3 9z"/><path d="M3 9h18"/><path d="M9.5 4L8 9l4 11 4-11-1.5-5"/></svg>Shop</a>
+            <a href="/face/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20V10a6 6 0 0 1 12 0v10l-2-2-2 2-2-2-2 2-2-2z"/><path d="M9.5 11.5h1M13.5 11.5h1"/></svg>FACE</a>
+            <p class="smg">Help build</p>
+            <a href="/prove/"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>Prove</a>
+            <a href="/tasks/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg>Tasks</a>
+            <a href="/praxis/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15.5" r="4.5"/><path d="M11.2 12.3L20 3.5"/><path d="M17 6.5l2.5 2.5"/><path d="M14.5 9l2 2"/></svg>Praxis</a>
+            <a href="/govern/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 14h14v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 14V4.5h8V14"/><path d="M10.2 8.7l1.3 1.3 2.4-2.6"/></svg>Govern</a>
+            <a href="/crowd/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20v-1a6 6 0 0 1 12 0v1"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4"/><path d="M18 14.2a6 6 0 0 1 3 5.2v.6"/></svg>Crowd</a>
+            </div>
+          </details>
+        </nav>
+      <!-- chrome:nav:end -->
+    </div>
+  </header>
+
+  <main>
+    <section class="hero" aria-labelledby="h">
+      <div class="hero-t">
+      <p class="kick">tacit / quantum</p>
+      <h1 id="h">Quantum<br><em>ready today.</em></h1>
+      <p class="sub">Tacit seals private payments with two locks: the curve Bitcoin and Ethereum run on, and ML-KEM-768, NIST's post-quantum standard. With a PQ ID, what's recorded today stays private for good. Next, Tacit Starfish moves every proof to quantum-safe math, and your coins move with it, privately.</p>
+      <dl class="marks" aria-label="At a glance">
+        <div><dt>2 locks</dt><dd>today's curve + ML-KEM</dd></div>
+        <div><dt><i class="live" aria-hidden="true"></i>Live</dt><dd>pay pool &amp; tacit chain, on mainnet</dd></div>
+        <div><dt>FIPS 203</dt><dd>NIST's post-quantum standard</dd></div>
+        <div><dt><a href="#starfish">V2</a></dt><dd><a href="#starfish">Tacit Starfish preview ↓</a></dd></div>
+      </dl>
+      </div>
+      <svg class="emblem" viewBox="0 0 360 400" role="img" aria-labelledby="em-t"><title id="em-t">A seal: a core of lattice points, ML-KEM, ringed by the secp256k1 curve. The curve ring cracks and drifts apart; the lattice core holds.</title><defs><radialGradient id="em-g"><stop offset="0" stop-color="#fff"/><stop offset=".72" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient><mask id="em-m" maskUnits="userSpaceOnUse" x="0" y="0" width="360" height="360"><circle cx="180" cy="180" r="94" fill="url(#em-g)"/></mask></defs><circle class="em-disc" cx="180" cy="180" r="158"/><g class="em-dial"><path d="M346 180L356 180M345.4 194.5L349.4 194.8M343.5 208.8L347.4 209.5M340.3 223L344.2 224M336 236.8L339.7 238.1M330.4 250.2L334.1 251.8M323.8 263L332.4 268M316 275.2L319.3 277.5M307.2 286.7L310.2 289.3M297.4 297.4L300.2 300.2M286.7 307.2L289.3 310.2M275.2 316L277.5 319.3M263 323.8L268 332.4M250.2 330.4L251.8 334.1M236.8 336L238.1 339.7M223 340.3L224 344.2M208.8 343.5L209.5 347.4M194.5 345.4L194.8 349.4M180 346L180 356M165.5 345.4L165.2 349.4M151.2 343.5L150.5 347.4M137 340.3L136 344.2M123.2 336L121.9 339.7M109.8 330.4L108.2 334.1M97 323.8L92 332.4M84.8 316L82.5 319.3M73.3 307.2L70.7 310.2M62.6 297.4L59.8 300.2M52.8 286.7L49.8 289.3M44 275.2L40.7 277.5M36.2 263L27.6 268M29.6 250.2L25.9 251.8M24 236.8L20.3 238.1M19.7 223L15.8 224M16.5 208.8L12.6 209.5M14.6 194.5L10.6 194.8M14 180L4 180M14.6 165.5L10.6 165.2M16.5 151.2L12.6 150.5M19.7 137L15.8 136M24 123.2L20.3 121.9M29.6 109.8L25.9 108.2M36.2 97L27.6 92M44 84.8L40.7 82.5M52.8 73.3L49.8 70.7M62.6 62.6L59.8 59.8M73.3 52.8L70.7 49.8M84.8 44L82.5 40.7M97 36.2L92 27.6M109.8 29.6L108.2 25.9M123.2 24L121.9 20.3M137 19.7L136 15.8M151.2 16.5L150.5 12.6M165.5 14.6L165.2 10.6M180 14L180 4M194.5 14.6L194.8 10.6M208.8 16.5L209.5 12.6M223 19.7L224 15.8M236.8 24L238.1 20.3M250.2 29.6L251.8 25.9M263 36.2L268 27.6M275.2 44L277.5 40.7M286.7 52.8L289.3 49.8M297.4 62.6L300.2 59.8M307.2 73.3L310.2 70.7M316 84.8L319.3 82.5M323.8 97L332.4 92M330.4 109.8L334.1 108.2M336 123.2L339.7 121.9M340.3 137L344.2 136M343.5 151.2L347.4 150.5M345.4 165.5L349.4 165.2"/></g><circle class="em-hit" cx="180" cy="180" r="132"/><g class="em-ring"><path class="em-arc" style="--dx:5px;--dy:-13.7px;--rot:-9.5deg" d="M186.9 48.2A132 132 0 0 1 259.4 74.6"/><path class="em-arc" style="--dx:15.6px;--dy:-9px;--rot:5.2deg" d="M270 83.5A132 132 0 0 1 308.6 150.3"/><path class="em-arc" style="--dx:15.2px;--dy:2.7px;--rot:-5.6deg" d="M311 163.9A132 132 0 0 1 297.6 239.9"/><path class="em-arc" style="--dx:9.2px;--dy:10.9px;--rot:4.4deg" d="M290.7 251.9A132 132 0 0 1 231.6 301.5"/><path class="em-arc" style="--dx:0px;--dy:20.8px;--rot:-9.3deg" d="M218.6 306.2A132 132 0 0 1 141.4 306.2"/><path class="em-arc" style="--dx:-10.6px;--dy:12.6px;--rot:7.3deg" d="M128.4 301.5A132 132 0 0 1 69.3 251.9"/><path class="em-arc" style="--dx:-18.2px;--dy:3.2px;--rot:-9.2deg" d="M62.4 239.9A132 132 0 0 1 49 163.9"/><path class="em-arc" style="--dx:-12.8px;--dy:-7.4px;--rot:4.3deg" d="M51.4 150.3A132 132 0 0 1 90 83.5"/><path class="em-arc" style="--dx:-6.1px;--dy:-16.7px;--rot:-5.7deg" d="M100.6 74.6A132 132 0 0 1 173.1 48.2"/></g><circle class="em-rim" cx="180" cy="180" r="102"/><g mask="url(#em-m)"><g class="em-lat"><g class="nz0"><circle cx="146.3" cy="98.2" r="1.6"/><circle cx="200.3" cy="98.2" r="1.6"/><circle cx="153" cy="109.9" r="1.6"/><circle cx="207" cy="109.9" r="1.6"/><circle cx="132.8" cy="121.5" r="1.6"/><circle cx="186.8" cy="121.5" r="1.6"/><circle cx="240.8" cy="121.5" r="1.6"/><circle cx="153" cy="133.2" r="1.6"/><circle cx="207" cy="133.2" r="1.6"/><circle cx="105.8" cy="144.9" r="1.6"/><circle cx="159.8" cy="144.9" r="1.6"/><circle cx="213.8" cy="144.9" r="1.6"/><circle cx="99" cy="156.6" r="1.6"/><circle cx="153" cy="156.6" r="1.6"/><circle cx="207" cy="156.6" r="1.6"/><circle cx="261" cy="156.6" r="1.6"/><circle cx="132.8" cy="168.3" r="1.6"/><circle cx="186.8" cy="168.3" r="1.6"/><circle cx="240.8" cy="168.3" r="1.6"/><circle cx="112.5" cy="180" r="1.6"/><circle cx="166.5" cy="180" r="1.6"/><circle cx="234" cy="180" r="1.6"/><circle cx="105.8" cy="191.7" r="1.6"/><circle cx="159.8" cy="191.7" r="1.6"/><circle cx="213.8" cy="191.7" r="1.6"/><circle cx="267.8" cy="191.7" r="1.6"/><circle cx="139.5" cy="203.4" r="1.6"/><circle cx="193.5" cy="203.4" r="1.6"/><circle cx="247.5" cy="203.4" r="1.6"/><circle cx="132.8" cy="215.1" r="1.6"/><circle cx="186.8" cy="215.1" r="1.6"/><circle cx="240.8" cy="215.1" r="1.6"/><circle cx="139.5" cy="226.8" r="1.6"/><circle cx="193.5" cy="226.8" r="1.6"/><circle cx="247.5" cy="226.8" r="1.6"/><circle cx="159.8" cy="238.5" r="1.6"/><circle cx="213.8" cy="238.5" r="1.6"/><circle cx="139.5" cy="250.1" r="1.6"/><circle cx="193.5" cy="250.1" r="1.6"/><circle cx="146.3" cy="261.8" r="1.6"/><circle cx="200.3" cy="261.8" r="1.6"/></g><g class="nz1"><circle cx="186.8" cy="98.2" r="1.6"/><circle cx="139.5" cy="109.9" r="1.6"/><circle cx="193.5" cy="109.9" r="1.6"/><circle cx="119.3" cy="121.5" r="1.6"/><circle cx="173.3" cy="121.5" r="1.6"/><circle cx="227.3" cy="121.5" r="1.6"/><circle cx="139.5" cy="133.2" r="1.6"/><circle cx="193.5" cy="133.2" r="1.6"/><circle cx="247.5" cy="133.2" r="1.6"/><circle cx="146.3" cy="144.9" r="1.6"/><circle cx="200.3" cy="144.9" r="1.6"/><circle cx="254.3" cy="144.9" r="1.6"/><circle cx="139.5" cy="156.6" r="1.6"/><circle cx="193.5" cy="156.6" r="1.6"/><circle cx="247.5" cy="156.6" r="1.6"/><circle cx="119.3" cy="168.3" r="1.6"/><circle cx="173.3" cy="168.3" r="1.6"/><circle cx="227.3" cy="168.3" r="1.6"/><circle cx="99" cy="180" r="1.6"/><circle cx="153" cy="180" r="1.6"/><circle cx="220.5" cy="180" r="1.6"/><circle cx="92.3" cy="191.7" r="1.6"/><circle cx="146.3" cy="191.7" r="1.6"/><circle cx="200.3" cy="191.7" r="1.6"/><circle cx="254.3" cy="191.7" r="1.6"/><circle cx="126" cy="203.4" r="1.6"/><circle cx="180" cy="203.4" r="1.6"/><circle cx="234" cy="203.4" r="1.6"/><circle cx="119.3" cy="215.1" r="1.6"/><circle cx="173.3" cy="215.1" r="1.6"/><circle cx="227.3" cy="215.1" r="1.6"/><circle cx="126" cy="226.8" r="1.6"/><circle cx="180" cy="226.8" r="1.6"/><circle cx="234" cy="226.8" r="1.6"/><circle cx="146.3" cy="238.5" r="1.6"/><circle cx="200.3" cy="238.5" r="1.6"/><circle cx="126" cy="250.1" r="1.6"/><circle cx="180" cy="250.1" r="1.6"/><circle cx="234" cy="250.1" r="1.6"/><circle cx="186.8" cy="261.8" r="1.6"/></g><g class="nz2"><circle cx="173.3" cy="98.2" r="1.6"/><circle cx="126" cy="109.9" r="1.6"/><circle cx="180" cy="109.9" r="1.6"/><circle cx="234" cy="109.9" r="1.6"/><circle cx="159.8" cy="121.5" r="1.6"/><circle cx="213.8" cy="121.5" r="1.6"/><circle cx="126" cy="133.2" r="1.6"/><circle cx="180" cy="133.2" r="1.6"/><circle cx="234" cy="133.2" r="1.6"/><circle cx="132.8" cy="144.9" r="1.6"/><circle cx="186.8" cy="144.9" r="1.6"/><circle cx="240.8" cy="144.9" r="1.6"/><circle cx="126" cy="156.6" r="1.6"/><circle cx="180" cy="156.6" r="1.6"/><circle cx="234" cy="156.6" r="1.6"/><circle cx="105.8" cy="168.3" r="1.6"/><circle cx="159.8" cy="168.3" r="1.6"/><circle cx="213.8" cy="168.3" r="1.6"/><circle cx="267.8" cy="168.3" r="1.6"/><circle cx="139.5" cy="180" r="1.6"/><circle cx="207" cy="180" r="1.6"/><circle cx="261" cy="180" r="1.6"/><circle cx="132.8" cy="191.7" r="1.6"/><circle cx="186.8" cy="191.7" r="1.6"/><circle cx="240.8" cy="191.7" r="1.6"/><circle cx="112.5" cy="203.4" r="1.6"/><circle cx="166.5" cy="203.4" r="1.6"/><circle cx="220.5" cy="203.4" r="1.6"/><circle cx="105.8" cy="215.1" r="1.6"/><circle cx="159.8" cy="215.1" r="1.6"/><circle cx="213.8" cy="215.1" r="1.6"/><circle cx="112.5" cy="226.8" r="1.6"/><circle cx="166.5" cy="226.8" r="1.6"/><circle cx="220.5" cy="226.8" r="1.6"/><circle cx="132.8" cy="238.5" r="1.6"/><circle cx="186.8" cy="238.5" r="1.6"/><circle cx="240.8" cy="238.5" r="1.6"/><circle cx="166.5" cy="250.1" r="1.6"/><circle cx="220.5" cy="250.1" r="1.6"/><circle cx="173.3" cy="261.8" r="1.6"/></g><g class="nz3"><circle cx="159.8" cy="98.2" r="1.6"/><circle cx="213.8" cy="98.2" r="1.6"/><circle cx="166.5" cy="109.9" r="1.6"/><circle cx="220.5" cy="109.9" r="1.6"/><circle cx="146.3" cy="121.5" r="1.6"/><circle cx="200.3" cy="121.5" r="1.6"/><circle cx="112.5" cy="133.2" r="1.6"/><circle cx="166.5" cy="133.2" r="1.6"/><circle cx="220.5" cy="133.2" r="1.6"/><circle cx="119.3" cy="144.9" r="1.6"/><circle cx="173.3" cy="144.9" r="1.6"/><circle cx="227.3" cy="144.9" r="1.6"/><circle cx="112.5" cy="156.6" r="1.6"/><circle cx="166.5" cy="156.6" r="1.6"/><circle cx="220.5" cy="156.6" r="1.6"/><circle cx="92.3" cy="168.3" r="1.6"/><circle cx="146.3" cy="168.3" r="1.6"/><circle cx="200.3" cy="168.3" r="1.6"/><circle cx="254.3" cy="168.3" r="1.6"/><circle cx="126" cy="180" r="1.6"/><circle cx="193.5" cy="180" r="1.6"/><circle cx="247.5" cy="180" r="1.6"/><circle cx="119.3" cy="191.7" r="1.6"/><circle cx="173.3" cy="191.7" r="1.6"/><circle cx="227.3" cy="191.7" r="1.6"/><circle cx="99" cy="203.4" r="1.6"/><circle cx="153" cy="203.4" r="1.6"/><circle cx="207" cy="203.4" r="1.6"/><circle cx="261" cy="203.4" r="1.6"/><circle cx="146.3" cy="215.1" r="1.6"/><circle cx="200.3" cy="215.1" r="1.6"/><circle cx="254.3" cy="215.1" r="1.6"/><circle cx="153" cy="226.8" r="1.6"/><circle cx="207" cy="226.8" r="1.6"/><circle cx="119.3" cy="238.5" r="1.6"/><circle cx="173.3" cy="238.5" r="1.6"/><circle cx="227.3" cy="238.5" r="1.6"/><circle cx="153" cy="250.1" r="1.6"/><circle cx="207" cy="250.1" r="1.6"/><circle cx="159.8" cy="261.8" r="1.6"/><circle cx="213.8" cy="261.8" r="1.6"/></g></g></g><circle class="em-core" cx="180" cy="180" r="4"/><g class="em-key" transform="translate(28 384)"><circle cx="0" cy="-4" r="3"/><text x="10" y="0">lattice · ML-KEM</text><path d="M178 -4h18"/><text x="204" y="0">curve · secp256k1</text></g></svg>
+    </section>
+
+    <aside class="now" aria-label="Why now">
+      <time datetime="2026-12-02">2 Dec 2026</time>
+      <p>The NSA told national security systems to move to post-quantum cryptography now. Amazon, Anthropic, Apple, Cloudflare, Google, Microsoft, OpenAI and Oracle backed the call the same day.</p>
+      <p>Their assessment: no immediate, widespread threat. The time to move is while it is calm. Tacit already has. <a href="https://www.nsa.gov/Cybersecurity/Post-Quantum-Cybersecurity-Resources/" target="_blank" rel="noopener noreferrer">NSA post-quantum guidance ↗</a></p>
+    </aside>
+
+    <section class="calm" aria-label="What this means for you">
+      <div>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="5" rx="1.5"/><path d="M5 9v9.5a1.5 1.5 0 0 0 1.5 1.5h11a1.5 1.5 0 0 0 1.5-1.5V9"/><path d="M10 13h4"/></svg>
+        <b>Recorded today, private tomorrow</b>
+        <p>A blockchain is a public record, kept forever. With a PQ ID, your quantum-safe key, your part of it stays unreadable, today and after quantum computers arrive.</p>
+      </div>
+      <div>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="11" width="8.5" height="7.5" rx="1.6"/><path d="M4.4 11V8.6a2.35 2.35 0 0 1 4.7 0V11"/><rect x="13" y="11" width="8.5" height="7.5" rx="1.6"/><path d="M14.9 11V8.6a2.35 2.35 0 0 1 4.7 0V11"/></svg>
+        <b>No single bet</b>
+        <p>Two locks built on two different kinds of math. If one ever breaks, the other still keeps your payment private.</p>
+      </div>
+      <div>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.2 12.3l2.6 2.6 5-5.4"/></svg>
+        <b>Already shipped</b>
+        <p>Live on Ethereum mainnet, shipped before the call. A passkey and 24 words turn it on.</p>
+      </div>
+    </section>
+
+    <section class="cat" aria-labelledby="locks">
+      <div class="sec"><h2 id="locks">Two locks, <em>one secret</em></h2><small>How a payment is sealed</small></div>
+      <div class="panel">
+        <svg class="fig wide" viewBox="0 0 680 240" role="img" aria-labelledby="locks-t">
+          <title id="locks-t">A payment's secret comes from two locks, secp256k1 and ML-KEM-768. A quantum attack breaks the curve lock; the one that hits ML-KEM dissolves into noise, and the secret still arrives through ML-KEM.</title>
+          <text x="676" y="22" text-anchor="end">a quantum computer, later</text>
+          <path class="ln" d="M128 120 C200 120 200 66 276 66"/>
+          <path class="ln k" d="M128 120 C200 120 200 172 276 172"/>
+          <path class="ln cu" d="M336 66 C420 66 420 120 492 120"/>
+          <path class="ln k" d="M336 172 C420 172 420 120 492 120"/>
+          <path class="pu in-a" pathLength="100" d="M128 120 C200 120 200 66 276 66"/><path class="pu out-a cu" pathLength="100" d="M336 66 C420 66 420 120 492 120"/><path class="pu k in-a" pathLength="100" d="M128 120 C200 120 200 172 276 172"/><path class="pu k out-a" pathLength="100" d="M336 172 C420 172 420 120 492 120"/><path class="pu k in-b" pathLength="100" d="M128 120 C200 120 200 172 276 172"/><path class="pu k out-b" pathLength="100" d="M336 172 C420 172 420 120 492 120"/>
+          <rect class="bg" x="24" y="78" width="104" height="84" rx="10"/>
+          <path class="ln" d="M40 100h56M40 114h72M40 128h44M40 142h64"/>
+          <text x="76" y="184" text-anchor="middle">your payment</text>
+          <g class="lock-c">
+            <g class="shk-c"><path class="ink" d="M292 46 v-10 a14 14 0 0 1 28 0 v10"/></g>
+            <rect class="bg" x="276" y="46" width="60" height="42" rx="9"/>
+            <circle cx="306" cy="64" r="3.6" fill="currentColor"/><path class="ink" d="M306 66v8"/>
+          </g>
+          <path class="crack or" style="fill:none;stroke:var(--orange);stroke-width:1.8;stroke-linejoin:round" d="M300 46 l7 11 l-6 9 l8 10 l-4 12"/>
+          <text x="306" y="110" text-anchor="middle">today's lock · secp256k1</text>
+          <circle class="halo" cx="306" cy="164" r="46" style="fill:none;stroke:var(--kem);stroke-width:1.5"/>
+          <g class="lock-k">
+            <path class="ink kem" d="M292 152 v-10 a14 14 0 0 1 28 0 v10"/>
+            <rect class="bg kem" x="276" y="152" width="60" height="42" rx="9" style="stroke:var(--kem);stroke-width:1.6"/>
+            <circle class="kemf" cx="306" cy="170" r="3.6"/><path class="ink kem" d="M306 172v8"/>
+          </g>
+          <text x="306" y="216" text-anchor="middle" style="fill:var(--kem)">quantum-safe lock · ML-KEM</text>
+          <g class="comet"><g transform="translate(340 34) rotate(-15)"><path class="wp" d="M-27 0q3.4-8 6.75 0t6.75 0t6.75 0t6.75 0t6.75 0t6.75 0t6.75 0t6.75 0"/></g></g>
+          <g class="comet2"><g transform="translate(362 177) rotate(19)"><path class="wp" d="M-27 0q3.4-8 6.75 0t6.75 0t6.75 0t6.75 0t6.75 0t6.75 0t6.75 0t6.75 0"/></g></g>
+          <g class="nzs"><circle class="nz" style="--sx:-14px;--sy:-10px" cx="340" cy="172" r="1.8"/><circle class="nz" style="--sx:-16px;--sy:6px" cx="340" cy="172" r="1.8"/><circle class="nz" style="--sx:-6px;--sy:15px" cx="340" cy="172" r="1.8"/><circle class="nz" style="--sx:10px;--sy:13px" cx="340" cy="172" r="1.8"/><circle class="nz" style="--sx:15px;--sy:-4px" cx="340" cy="172" r="1.8"/><circle class="nz" style="--sx:4px;--sy:-15px" cx="340" cy="172" r="1.8"/></g>
+          <g class="seal"><circle class="bg" cx="520" cy="120" r="28"/><text class="big" x="520" y="127" text-anchor="middle">s</text></g>
+          <text x="520" y="78" text-anchor="middle">one secret</text>
+          <path class="ln" d="M548 120 H570"/>
+          <text x="578" y="104">who owns it</text>
+          <text x="578" y="124">when it's spent</text>
+          <text x="578" y="144">what it says</text>
+        </svg>
+        <svg class="fig tall" viewBox="0 0 340 404" aria-hidden="true">
+          <text x="330" y="16" text-anchor="end">a quantum computer, later</text>
+          <path class="ln" d="M170 94 C170 128 90 118 90 152"/>
+          <path class="ln k" d="M170 94 C170 128 250 118 250 152"/>
+          <path class="ln cu" d="M90 268 C90 300 112 316 142 316"/>
+          <path class="ln k" d="M250 268 C250 300 228 316 198 316"/>
+          <path class="pu in-a" pathLength="100" d="M170 94 C170 128 90 118 90 152"/><path class="pu out-a cu" pathLength="100" d="M90 268 C90 300 112 316 142 316"/><path class="pu k in-a" pathLength="100" d="M170 94 C170 128 250 118 250 152"/><path class="pu k out-a" pathLength="100" d="M250 268 C250 300 228 316 198 316"/><path class="pu k in-b" pathLength="100" d="M170 94 C170 128 250 118 250 152"/><path class="pu k out-b" pathLength="100" d="M250 268 C250 300 228 316 198 316"/>
+          <rect class="bg" x="130" y="30" width="80" height="64" rx="10"/>
+          <path class="ln" d="M144 48h40M144 60h52M144 72h32"/>
+          <text x="222" y="66">your payment</text>
+          <g class="lock-c">
+            <g class="shk-c"><path class="ink" d="M76 176 v-10 a14 14 0 0 1 28 0 v10"/></g>
+            <rect class="bg" x="60" y="176" width="60" height="42" rx="9"/>
+            <circle cx="90" cy="194" r="3.6" fill="currentColor"/><path class="ink" d="M90 196v8"/>
+          </g>
+          <path class="crack" style="fill:none;stroke:var(--orange);stroke-width:1.8;stroke-linejoin:round" d="M84 176 l7 11 l-6 9 l8 10 l-4 12"/>
+          <text x="90" y="242" text-anchor="middle">today's lock</text><text x="90" y="258" text-anchor="middle">secp256k1</text>
+          <circle class="halo" cx="250" cy="192" r="46" style="fill:none;stroke:var(--kem);stroke-width:1.5"/>
+          <g class="lock-k">
+            <path class="ink kem" d="M236 176 v-10 a14 14 0 0 1 28 0 v10"/>
+            <rect class="bg kem" x="220" y="176" width="60" height="42" rx="9" style="stroke:var(--kem);stroke-width:1.6"/>
+            <circle class="kemf" cx="250" cy="194" r="3.6"/><path class="ink kem" d="M250 196v8"/>
+          </g>
+          <text x="250" y="242" text-anchor="middle" style="fill:var(--kem)">quantum-safe</text><text x="250" y="258" text-anchor="middle" style="fill:var(--kem)">ML-KEM</text>
+          <g class="comet"><g transform="translate(124 164) rotate(-15)"><path class="wp" d="M-27 0q3.4-8 6.75 0t6.75 0t6.75 0t6.75 0t6.75 0t6.75 0t6.75 0t6.75 0"/></g></g>
+          <g class="comet2"><g transform="translate(306 207) rotate(19)"><path class="wp" d="M-27 0q3.4-8 6.75 0t6.75 0t6.75 0t6.75 0t6.75 0t6.75 0t6.75 0t6.75 0"/></g></g>
+          <g class="nzs"><circle class="nz" style="--sx:-14px;--sy:-10px" cx="284" cy="198" r="1.8"/><circle class="nz" style="--sx:-16px;--sy:6px" cx="284" cy="198" r="1.8"/><circle class="nz" style="--sx:-6px;--sy:15px" cx="284" cy="198" r="1.8"/><circle class="nz" style="--sx:10px;--sy:13px" cx="284" cy="198" r="1.8"/><circle class="nz" style="--sx:15px;--sy:-4px" cx="284" cy="198" r="1.8"/><circle class="nz" style="--sx:4px;--sy:-15px" cx="284" cy="198" r="1.8"/></g>
+          <g class="seal"><circle class="bg" cx="170" cy="316" r="28"/><text class="big" x="170" y="323" text-anchor="middle">s</text></g>
+          <text x="170" y="364" text-anchor="middle">one secret</text>
+          <text x="170" y="388" text-anchor="middle">who owns it · when it's spent · what it says</text>
+        </svg>
+        <div class="steps">
+          <div><b>Two locks</b><p>Each private payment is sealed twice at once: with today's standard lock and with a quantum-safe one, ML-KEM.</p></div>
+          <div><b>One secret</b><p>The two are blended into a single secret. Everything that owns, spends or reads the payment comes from it.</p></div>
+          <div><b>Either one holds</b><p>Today's lock has protected Bitcoin for over fifteen years. ML-KEM stands up to quantum computers. Each covers the other, and either one alone keeps the payment private.</p></div>
+        </div>
+        <p class="tls">It's the same two-lock design the web now uses: most human traffic through Cloudflare is already protected this way (<b>X25519MLKEM768</b>).</p>
+      </div>
+    </section>
+
+    <section class="cat" aria-labelledby="live">
+      <div class="sec"><h2 id="live">Live on <em>mainnet</em></h2><small>Shipped before the call</small></div>
+      <div class="two">
+        <article class="panel place">
+          <header>
+            <span class="logos"><svg aria-hidden="true"><use href="#tk-eth"/></svg><svg aria-hidden="true"><use href="#tk-tac"/></svg></span>
+            <h3>Pay pool<small>Ethereum · ETH and TAC</small></h3>
+          </header>
+          <p>Switch on quantum-safe payments and you get a <b>PQ ID</b>: 24 words that hold all your private keys. Lose your device, keep the words, and everything comes back.</p>
+          <dl class="spec">
+            <dt>Each payment to a PQ ID</dt><dd>carries a hidden note, sealed with both locks</dd>
+            <dt>Your address</dt><dd>points payers to your quantum-safe key</dd>
+            <dt>Your change</dt><dd>sealed the same way, so it looks like any payment</dd>
+          </dl>
+          <a class="act solid" href="/pay/eth/"><span>Turn on post-quantum notes</span><i class="r" aria-hidden="true">→</i></a>
+        </article>
+        <article class="panel place">
+          <header>
+            <span class="logos"><svg aria-hidden="true"><use href="#tk-tac"/></svg></span>
+            <h3>Tacit chain<small>Private TAC in blocks, proven on Ethereum</small></h3>
+          </header>
+          <p>Every payment on the chain carries a hidden note of exactly <b>the same size</b>, so its size gives nothing away. Sign in with a <b>PQ ID</b> passkey and your keys come from nothing anyone can see.</p>
+          <dl class="spec">
+            <dt>Each payment</dt><dd>sealed with both locks: secp256k1 + ML-KEM-768</dd>
+            <dt>Recovery</dt><dd>your PQ ID brings everything back</dd>
+            <dt>Every note</dt><dd>1,152 bytes, change included</dd>
+          </dl>
+          <a class="act solid" href="/tac/"><span>Open the tacit chain</span><i class="r" aria-hidden="true">→</i></a>
+        </article>
+        <article class="panel place wide">
+          <header>
+            <span class="logos"><svg aria-hidden="true"><use href="#tk-btc"/></svg><svg aria-hidden="true"><use href="#tk-tac"/></svg></span>
+            <h3>TAC on Bitcoin<small>A metaprotocol · taproot envelopes, open indexers</small></h3>
+          </header>
+          <p>TAC is issued and sent on Bitcoin itself. Its ops ride in <b>taproot envelopes</b> that Bitcoin nodes never interpret, and open indexers read the chain to work out who holds what. <b>No contract anywhere fixes which cryptography a note uses.</b></p>
+          <dl class="spec">
+            <dt>What an indexer checks</dt><dd>that the math balances, never how a note was sealed</dd>
+            <dt>So the sealing</dt><dd>moves to post-quantum keys in a wallet release</dd>
+            <dt>What that move costs</dt><dd>no migration, no fork, no change to the rules</dd>
+          </dl>
+          <p>Where a pool's verifier is cast into a contract, or a chain's note format into its consensus, new cryptography means moving the whole network at once. Here the sealing is the sender's own business and the indexer's arithmetic is untouched, so <b>the asset outlives the cryptography it launched with</b>.</p>
+          <a class="act" href="https://github.com/src-company/tacit/blob/main/SPEC.md#3-the-bitcoin-metaprotocol" target="_blank" rel="noopener noreferrer"><span>Read the metaprotocol spec</span><i class="r" aria-hidden="true">→</i></a>
+        </article>
+      </div>
+      <div class="sealed" aria-label="What stays sealed">
+        <span>Sealed for good with a PQ ID</span>
+        <i>amounts</i><i>who paid whom</i><i>which coins you spent</i><i>which payments are yours</i>
+      </div>
+      <div class="turn" aria-labelledby="turn-h">
+        <h3 id="turn-h">Turn it <em>on</em></h3>
+        <ol>
+          <li><b>Create your PQ ID</b><span>Your quantum-safe key. On the <a href="/tac/">TAC page</a>, open Private TAC, then Receive; your device's passkey makes it.</span></li>
+          <li><b>Write down 24 words</b><span>They bring your PQ ID back on any device if the passkey is ever lost. Keep them private.</span></li>
+          <li><b>Use it in the pay pool</b><span>In the <a href="/pay/eth/">pay pool</a>, under Post-quantum notes, the same 24 words seal your new payments too.</span></li>
+        </ol>
+      </div>
+      <p class="zk"><b>The proofs give nothing away.</b> Tacit proves each payment is valid without revealing it, with proofs (Groth16) that hide by pure randomness, so even a quantum computer finds nothing in them to decode. <b>Unforgeable comes next.</b> No computer that exists can fake today's proofs, and V2 moves every one to hashing alone before a quantum computer could. <a href="#starfish">Tacit Starfish ↓</a></p>
+    </section>
+
+    <section class="cat" aria-labelledby="third">
+      <div class="sec"><h2 id="third">The <em>third way</em></h2><small>The chain for private DeFi</small></div>
+      <p class="lede">Bitcoin holds value. Ethereum runs programs. Tacit is the third way: <b>private DeFi across both, rooted in TAC</b>. Live on both chains today, and in V2 the one place they meet, private and quantum-safe end to end.</p>
+      <div class="panel tw">
+        <svg class="fig" viewBox="0 0 680 130" role="img" aria-labelledby="tw-t">
+          <title id="tw-t">Bitcoin and Ethereum, joined privately through Tacit.</title>
+          <path class="ln" d="M126 52 H302"/><path class="ln" d="M378 52 H554"/>
+          <circle class="tw-d r" cx="132" cy="52" r="4"/><circle class="tw-d r b" cx="132" cy="52" r="4"/>
+          <circle class="tw-d l" cx="548" cy="52" r="4"/><circle class="tw-d l b" cx="548" cy="52" r="4"/>
+          <circle class="tw-ring" cx="340" cy="52" r="40"/>
+          <g class="tw-crowd"><circle cx="380" cy="52" r="2.4"/><circle cx="370.6" cy="77.7" r="2.4"/><circle cx="346.9" cy="91.4" r="2.4"/><circle cx="320" cy="86.6" r="2.4"/><circle cx="302.4" cy="65.7" r="2.4"/><circle cx="302.4" cy="38.3" r="2.4"/><circle cx="320" cy="17.4" r="2.4"/><circle cx="346.9" cy="12.6" r="2.4"/><circle cx="370.6" cy="26.3" r="2.4"/></g>
+          <use href="#tk-btc" x="62" y="20" width="64" height="64"/>
+          <use href="#tk-tac" x="308" y="20" width="64" height="64"/>
+          <use href="#tk-eth" x="554" y="20" width="64" height="64"/>
+          <text class="big" x="94" y="118" text-anchor="middle">Bitcoin</text>
+          <text class="big" x="340" y="118" text-anchor="middle" style="fill:var(--kem)">Tacit</text>
+          <text class="big" x="586" y="118" text-anchor="middle">Ethereum</text>
+        </svg>
+        <ul class="tw-l">
+          <li><b>Bitcoin programs</b><span>The Praxis ceremony closed on 2 December and its key is published. Built on it next: coins on Bitcoin that unlock on a Tacit proof, for bridges with no middleman, coins with spending rules, and Bitcoin's road into V2.</span><a href="#praxis">Praxis ↓</a></li>
+          <li><b>Ethereum programs</b><span>Private payments and private swaps, with borrowing and bridges beside them, all live on Ethereum mainnet.</span><a href="/">Open the app →</a></li>
+          <li><b>Cross-chain today</b><span>TAC already moves between Bitcoin and Ethereum, and the tacit chain is proven on Ethereum.</span><a href="/tac/">Tacit chain →</a></li>
+          <li><b>V2 by migration</b><span>The tacit chain's migrate step carries your coins into V2, where Bitcoin and Ethereum assets share one crowd, quantum-safe.</span><a href="#starfish">Tacit Starfish ↓</a></li>
+        </ul>
+      </div>
+      <div class="panel px" id="praxis">
+        <div class="px-h">
+          <svg class="px-tk" aria-hidden="true"><use href="#tk-tac"/></svg>
+          <div><p class="zb-k">Bitcoin's way in</p><h3>Tacit <em>Praxis</em></h3></div>
+          <span class="px-done"><i aria-hidden="true"></i>Ceremony complete</span>
+        </div>
+        <p class="px-p">Praxis lets a secret, like the key to a Bitcoin wallet, open only for a valid proof: programs on Bitcoin, without changing Bitcoin. Its key was made in public by <b><span id="px-n">283</span> contributions</b>, Succinct's 18 first. If even one contributor threw their secret away, the key can't be faked.</p>
+        <div class="px-wall" id="px-wall" role="img" aria-label="A mask for every contribution to the Praxis key, in order, Succinct's 18 first"></div>
+        <ul class="px-facts">
+          <li><b>283</b><span>contributions, in public</span></li>
+          <li><b>978,520</b><span>the Bitcoin block that sealed it</span></li>
+          <li><b>2 Dec</b><span>closed, key published</span></li>
+        </ul>
+        <div class="row"><a class="act solid" href="/praxis/"><span>See the ceremony</span><i class="r" aria-hidden="true">→</i></a></div>
+      </div>
+    </section>
+
+    <section class="cat" aria-labelledby="starfish">
+      <div class="sec"><h2 id="starfish"><span class="v2">V2 preview</span>Tacit <em>Starfish</em></h2><a class="act" href="/starfish/"><span>Tacit Starfish</span><i class="r" aria-hidden="true">→</i></a></div>
+      <p class="lede">A starfish can lose an arm and grow it back. Tacit Starfish, our V2 preview, does the same for cryptography, as <b>a chain of chains</b>. Its root is the tacit chain live today, with the migrate step already in place: TAC holders carry their coins across in one private step, PQ ID and privacy intact. Each chain is immutable, and when the science moves, the next one launches with the new piece. No one holds a master key: you decide when to move, or to withdraw.</p>
+      <div class="star-wrap">
+        <svg class="fig star" viewBox="0 0 320 320" role="img" aria-labelledby="star-t">
+          <title id="star-t">Tacit Starfish: four arms grown (privacy, keys, migration, custody) and a fifth, post-quantum proofs, regrowing.</title>
+    <defs><pattern id="sf-dots" width="6" height="6" patternUnits="userSpaceOnUse"><circle class="sf-pd" cx="3" cy="3" r=".75"/></pattern></defs><g class="sf-ripples"><circle class="sf-ripple" cx="160" cy="160" r="34"/><circle class="sf-ripple" style="animation-delay:3s" cx="160" cy="160" r="34"/></g><g class="sf-body"><g class="sf-sway" style="animation-delay:-5.6s"><path class="sf-ghost" d="M172.9 133.8 L169.4 132.7 L165.9 131.6 L162.3 130.6 L158.8 129.5 L155.2 128.4 L151.6 127.4 L148 126.3 L144.3 125.3 L140.7 124.3 L137 123.3 L133.3 122.4 L129.6 121.5 L125.9 120.7 L122.1 119.9 L118.4 119.1 L114.6 118.4 L110.9 117.7 L107.1 117.1 L103.3 116.5 L99.6 116 L95.8 115.5 L92 115.1 L88.3 114.8 L84.5 114.5 L80.8 114.2 L77 114 L73.3 113.9 L69.6 113.7 L65.9 113.7 L62.2 113.7 L58.5 113.7 L54.8 113.7 L51.1 113.8 L47.4 114 L43.7 114.2 L40 114.4 A5.6 5.6 0 0 0 38.1 125.6 L38.1 125.6 L41.4 127.1 L44.8 128.5 L48.1 129.9 L51.5 131.4 L54.8 132.8 L58.1 134.2 L61.3 135.6 L64.6 137 L67.8 138.4 L71 139.8 L74.2 141.3 L77.3 142.8 L80.4 144.3 L83.5 145.8 L86.5 147.4 L89.5 148.9 L92.5 150.5 L95.5 152.2 L98.4 153.8 L101.3 155.5 L104.2 157.2 L107.1 159 L110 160.8 L112.8 162.6 L115.6 164.4 L118.5 166.3 L121.3 168.2 L124.1 170.1 L127 172 L129.8 174 L132.7 176 L135.5 178 L138.4 180 L141.3 182.1 L144.2 184.1 L147.1 186.2Z"/></g><g class="sf-sway" style="animation-delay:0.0s"><path class="sf-edge" d="M188.8 164.8 L188.8 161.1 L188.9 157.5 L188.9 153.7 L188.9 150 L188.9 146.2 L188.9 142.5 L188.8 138.6 L188.7 134.8 L188.6 131 L188.5 127.1 L188.3 123.3 L188 119.4 L187.7 115.6 L187.4 111.7 L187 107.9 L186.5 104.1 L186 100.2 L185.5 96.4 L184.8 92.6 L184.2 88.9 L183.4 85.1 L182.6 81.4 L181.8 77.7 L180.9 74 L179.9 70.3 L178.9 66.7 L177.8 63.1 L176.7 59.5 L175.6 56 L174.4 52.4 L173.2 48.9 L171.9 45.4 L170.6 42 L169.2 38.5 L167.8 35.1 L166.3 31.7 A5.6 5.6 0 0 0 155.2 33.5 L155.2 33.5 L154.9 37.2 L154.6 40.9 L154.4 44.5 L154.2 48.1 L153.9 51.7 L153.7 55.3 L153.4 58.8 L153.1 62.3 L152.8 65.8 L152.5 69.3 L152.1 72.8 L151.7 76.2 L151.3 79.6 L150.8 82.9 L150.3 86.3 L149.7 89.6 L149.1 92.9 L148.5 96.2 L147.8 99.5 L147.1 102.7 L146.3 106 L145.5 109.2 L144.7 112.4 L143.8 115.6 L142.9 118.9 L142 122.1 L141 125.3 L140 128.6 L139 131.8 L137.9 135.1 L136.8 138.4 L135.7 141.7 L134.6 145 L133.5 148.4 L132.3 151.8 L131.2 155.2Z"/></g><g class="sf-sway" style="animation-delay:-1.4s"><path class="sf-edge" d="M172.9 186.2 L175.8 184.1 L178.7 182.1 L181.6 180 L184.5 178 L187.3 176 L190.2 174 L193 172 L195.9 170.1 L198.7 168.2 L201.5 166.3 L204.4 164.4 L207.2 162.6 L210 160.8 L212.9 159 L215.8 157.2 L218.7 155.5 L221.6 153.8 L224.5 152.2 L227.5 150.5 L230.5 148.9 L233.5 147.4 L236.5 145.8 L239.6 144.3 L242.7 142.8 L245.8 141.3 L249 139.8 L252.2 138.4 L255.4 137 L258.7 135.6 L261.9 134.2 L265.2 132.8 L268.5 131.4 L271.9 129.9 L275.2 128.5 L278.6 127.1 L281.9 125.6 A5.6 5.6 0 0 0 280 114.4 L280 114.4 L276.3 114.2 L272.6 114 L268.9 113.8 L265.2 113.7 L261.5 113.7 L257.8 113.7 L254.1 113.7 L250.4 113.7 L246.7 113.9 L243 114 L239.2 114.2 L235.5 114.5 L231.7 114.8 L228 115.1 L224.2 115.5 L220.4 116 L216.7 116.5 L212.9 117.1 L209.1 117.7 L205.4 118.4 L201.6 119.1 L197.9 119.9 L194.1 120.7 L190.4 121.5 L186.7 122.4 L183 123.3 L179.3 124.3 L175.7 125.3 L172 126.3 L168.4 127.4 L164.8 128.4 L161.2 129.5 L157.7 130.6 L154.1 131.6 L150.6 132.7 L147.1 133.8Z"/></g><g class="sf-sway" style="animation-delay:-2.8s"><path class="sf-edge" d="M134.2 173.7 L136.4 176.6 L138.6 179.5 L140.8 182.4 L143 185.4 L145.3 188.4 L147.6 191.3 L149.9 194.3 L152.3 197.3 L154.7 200.2 L157.1 203.2 L159.5 206.1 L162 209 L164.5 211.9 L167.1 214.8 L169.6 217.6 L172.2 220.4 L174.9 223.1 L177.6 225.8 L180.3 228.5 L183 231.1 L185.8 233.7 L188.6 236.3 L191.4 238.8 L194.3 241.2 L197.2 243.6 L200.1 246 L203 248.3 L206 250.6 L208.9 252.8 L211.9 255 L214.9 257.2 L217.9 259.3 L221 261.4 L224.1 263.4 L227.1 265.4 L230.3 267.4 A5.6 5.6 0 0 0 238.4 259.5 L238.4 259.5 L236.6 256.3 L234.7 253.2 L232.8 250.1 L231 247 L229.1 243.9 L227.3 240.8 L225.5 237.8 L223.7 234.7 L221.9 231.7 L220.2 228.6 L218.5 225.6 L216.8 222.6 L215.2 219.5 L213.6 216.5 L212 213.4 L210.5 210.4 L209 207.3 L207.6 204.3 L206.2 201.2 L204.8 198.1 L203.5 195 L202.2 191.9 L200.9 188.8 L199.7 185.7 L198.5 182.5 L197.3 179.3 L196.1 176.1 L194.9 172.9 L193.8 169.7 L192.7 166.4 L191.5 163.1 L190.4 159.8 L189.3 156.5 L188.1 153.1 L187 149.8 L185.8 146.3Z"/></g><g class="sf-sway" style="animation-delay:-4.2s"><path class="sf-edge" d="M133.9 147 L132.8 150.4 L131.7 153.8 L130.7 157.2 L129.6 160.5 L128.6 163.9 L127.5 167.2 L126.4 170.4 L125.3 173.7 L124.3 176.9 L123.1 180.1 L122 183.3 L120.8 186.4 L119.7 189.5 L118.4 192.6 L117.2 195.7 L115.9 198.8 L114.6 201.8 L113.2 204.9 L111.8 207.9 L110.3 210.9 L108.8 213.9 L107.3 217 L105.7 220 L104 223 L102.4 226 L100.6 229 L98.9 232 L97.1 235 L95.2 238 L93.3 241 L91.4 244 L89.5 247.1 L87.6 250.1 L85.6 253.2 L83.7 256.3 L81.8 259.5 A5.6 5.6 0 0 0 89.7 267.5 L89.7 267.5 L92.9 265.6 L96.1 263.7 L99.2 261.7 L102.3 259.7 L105.4 257.6 L108.4 255.5 L111.5 253.3 L114.5 251.1 L117.5 248.9 L120.5 246.6 L123.4 244.2 L126.3 241.9 L129.2 239.4 L132.1 236.9 L134.9 234.4 L137.7 231.8 L140.5 229.1 L143.2 226.4 L145.9 223.7 L148.6 220.9 L151.2 218 L153.8 215.1 L156.3 212.2 L158.8 209.3 L161.3 206.3 L163.7 203.3 L166.1 200.3 L168.4 197.3 L170.8 194.2 L173 191.2 L175.3 188.1 L177.5 185.1 L179.7 182 L181.9 179 L184 176 L186.1 173Z"/></g><g class="sf-sway" style="animation-delay:-5.6s"><g class="sf-grow"><path class="sf-edge" d="M172.9 133.8 L169.4 132.7 L165.9 131.6 L162.3 130.6 L158.8 129.5 L155.2 128.4 L151.6 127.4 L148 126.3 L144.3 125.3 L140.7 124.3 L137 123.3 L133.3 122.4 L129.6 121.5 L125.9 120.7 L122.1 119.9 L118.4 119.1 L114.6 118.4 L110.9 117.7 L107.1 117.1 L103.3 116.5 L99.6 116 L95.8 115.5 L92 115.1 L88.3 114.8 L84.5 114.5 L80.8 114.2 L77 114 L73.3 113.9 L69.6 113.7 L65.9 113.7 L62.2 113.7 L58.5 113.7 L54.8 113.7 L51.1 113.8 L47.4 114 L43.7 114.2 L40 114.4 A5.6 5.6 0 0 0 38.1 125.6 L38.1 125.6 L41.4 127.1 L44.8 128.5 L48.1 129.9 L51.5 131.4 L54.8 132.8 L58.1 134.2 L61.3 135.6 L64.6 137 L67.8 138.4 L71 139.8 L74.2 141.3 L77.3 142.8 L80.4 144.3 L83.5 145.8 L86.5 147.4 L89.5 148.9 L92.5 150.5 L95.5 152.2 L98.4 153.8 L101.3 155.5 L104.2 157.2 L107.1 159 L110 160.8 L112.8 162.6 L115.6 164.4 L118.5 166.3 L121.3 168.2 L124.1 170.1 L127 172 L129.8 174 L132.7 176 L135.5 178 L138.4 180 L141.3 182.1 L144.2 184.1 L147.1 186.2Z"/></g></g><g class="sf-sway" style="animation-delay:0.0s"><path class="sf-arm" d="M188.8 164.8 L188.8 161.1 L188.9 157.5 L188.9 153.7 L188.9 150 L188.9 146.2 L188.9 142.5 L188.8 138.6 L188.7 134.8 L188.6 131 L188.5 127.1 L188.3 123.3 L188 119.4 L187.7 115.6 L187.4 111.7 L187 107.9 L186.5 104.1 L186 100.2 L185.5 96.4 L184.8 92.6 L184.2 88.9 L183.4 85.1 L182.6 81.4 L181.8 77.7 L180.9 74 L179.9 70.3 L178.9 66.7 L177.8 63.1 L176.7 59.5 L175.6 56 L174.4 52.4 L173.2 48.9 L171.9 45.4 L170.6 42 L169.2 38.5 L167.8 35.1 L166.3 31.7 A5.6 5.6 0 0 0 155.2 33.5 L155.2 33.5 L154.9 37.2 L154.6 40.9 L154.4 44.5 L154.2 48.1 L153.9 51.7 L153.7 55.3 L153.4 58.8 L153.1 62.3 L152.8 65.8 L152.5 69.3 L152.1 72.8 L151.7 76.2 L151.3 79.6 L150.8 82.9 L150.3 86.3 L149.7 89.6 L149.1 92.9 L148.5 96.2 L147.8 99.5 L147.1 102.7 L146.3 106 L145.5 109.2 L144.7 112.4 L143.8 115.6 L142.9 118.9 L142 122.1 L141 125.3 L140 128.6 L139 131.8 L137.9 135.1 L136.8 138.4 L135.7 141.7 L134.6 145 L133.5 148.4 L132.3 151.8 L131.2 155.2Z"/><path class="sf-skin" d="M188.8 164.8 L188.8 161.1 L188.9 157.5 L188.9 153.7 L188.9 150 L188.9 146.2 L188.9 142.5 L188.8 138.6 L188.7 134.8 L188.6 131 L188.5 127.1 L188.3 123.3 L188 119.4 L187.7 115.6 L187.4 111.7 L187 107.9 L186.5 104.1 L186 100.2 L185.5 96.4 L184.8 92.6 L184.2 88.9 L183.4 85.1 L182.6 81.4 L181.8 77.7 L180.9 74 L179.9 70.3 L178.9 66.7 L177.8 63.1 L176.7 59.5 L175.6 56 L174.4 52.4 L173.2 48.9 L171.9 45.4 L170.6 42 L169.2 38.5 L167.8 35.1 L166.3 31.7 A5.6 5.6 0 0 0 155.2 33.5 L155.2 33.5 L154.9 37.2 L154.6 40.9 L154.4 44.5 L154.2 48.1 L153.9 51.7 L153.7 55.3 L153.4 58.8 L153.1 62.3 L152.8 65.8 L152.5 69.3 L152.1 72.8 L151.7 76.2 L151.3 79.6 L150.8 82.9 L150.3 86.3 L149.7 89.6 L149.1 92.9 L148.5 96.2 L147.8 99.5 L147.1 102.7 L146.3 106 L145.5 109.2 L144.7 112.4 L143.8 115.6 L142.9 118.9 L142 122.1 L141 125.3 L140 128.6 L139 131.8 L137.9 135.1 L136.8 138.4 L135.7 141.7 L134.6 145 L133.5 148.4 L132.3 151.8 L131.2 155.2Z"/><g class="sf-feet"><circle cx="165.7" cy="120.4" r="2.6"/><circle cx="166.9" cy="101.9" r="2.3"/><circle cx="166.8" cy="84.8" r="2.0"/><circle cx="165.8" cy="68.9" r="1.7"/><circle cx="164.1" cy="54.4" r="1.4"/></g><circle class="sf-tip" style="animation-delay:0.0s" cx="161.5" cy="37.2" r="3.6"/></g><g class="sf-sway" style="animation-delay:-1.4s"><path class="sf-arm" d="M172.9 186.2 L175.8 184.1 L178.7 182.1 L181.6 180 L184.5 178 L187.3 176 L190.2 174 L193 172 L195.9 170.1 L198.7 168.2 L201.5 166.3 L204.4 164.4 L207.2 162.6 L210 160.8 L212.9 159 L215.8 157.2 L218.7 155.5 L221.6 153.8 L224.5 152.2 L227.5 150.5 L230.5 148.9 L233.5 147.4 L236.5 145.8 L239.6 144.3 L242.7 142.8 L245.8 141.3 L249 139.8 L252.2 138.4 L255.4 137 L258.7 135.6 L261.9 134.2 L265.2 132.8 L268.5 131.4 L271.9 129.9 L275.2 128.5 L278.6 127.1 L281.9 125.6 A5.6 5.6 0 0 0 280 114.4 L280 114.4 L276.3 114.2 L272.6 114 L268.9 113.8 L265.2 113.7 L261.5 113.7 L257.8 113.7 L254.1 113.7 L250.4 113.7 L246.7 113.9 L243 114 L239.2 114.2 L235.5 114.5 L231.7 114.8 L228 115.1 L224.2 115.5 L220.4 116 L216.7 116.5 L212.9 117.1 L209.1 117.7 L205.4 118.4 L201.6 119.1 L197.9 119.9 L194.1 120.7 L190.4 121.5 L186.7 122.4 L183 123.3 L179.3 124.3 L175.7 125.3 L172 126.3 L168.4 127.4 L164.8 128.4 L161.2 129.5 L157.7 130.6 L154.1 131.6 L150.6 132.7 L147.1 133.8Z"/><path class="sf-skin" d="M172.9 186.2 L175.8 184.1 L178.7 182.1 L181.6 180 L184.5 178 L187.3 176 L190.2 174 L193 172 L195.9 170.1 L198.7 168.2 L201.5 166.3 L204.4 164.4 L207.2 162.6 L210 160.8 L212.9 159 L215.8 157.2 L218.7 155.5 L221.6 153.8 L224.5 152.2 L227.5 150.5 L230.5 148.9 L233.5 147.4 L236.5 145.8 L239.6 144.3 L242.7 142.8 L245.8 141.3 L249 139.8 L252.2 138.4 L255.4 137 L258.7 135.6 L261.9 134.2 L265.2 132.8 L268.5 131.4 L271.9 129.9 L275.2 128.5 L278.6 127.1 L281.9 125.6 A5.6 5.6 0 0 0 280 114.4 L280 114.4 L276.3 114.2 L272.6 114 L268.9 113.8 L265.2 113.7 L261.5 113.7 L257.8 113.7 L254.1 113.7 L250.4 113.7 L246.7 113.9 L243 114 L239.2 114.2 L235.5 114.5 L231.7 114.8 L228 115.1 L224.2 115.5 L220.4 116 L216.7 116.5 L212.9 117.1 L209.1 117.7 L205.4 118.4 L201.6 119.1 L197.9 119.9 L194.1 120.7 L190.4 121.5 L186.7 122.4 L183 123.3 L179.3 124.3 L175.7 125.3 L172 126.3 L168.4 127.4 L164.8 128.4 L161.2 129.5 L157.7 130.6 L154.1 131.6 L150.6 132.7 L147.1 133.8Z"/><g class="sf-feet"><circle cx="196.2" cy="143.1" r="2.6"/><circle cx="213.4" cy="136.4" r="2.3"/><circle cx="229.7" cy="131.2" r="2.0"/><circle cx="245.1" cy="127.1" r="1.7"/><circle cx="259.3" cy="124" r="1.4"/></g><circle class="sf-tip" style="animation-delay:0.7s" cx="276.3" cy="120.8" r="3.6"/></g><g class="sf-sway" style="animation-delay:-2.8s"><path class="sf-arm" d="M134.2 173.7 L136.4 176.6 L138.6 179.5 L140.8 182.4 L143 185.4 L145.3 188.4 L147.6 191.3 L149.9 194.3 L152.3 197.3 L154.7 200.2 L157.1 203.2 L159.5 206.1 L162 209 L164.5 211.9 L167.1 214.8 L169.6 217.6 L172.2 220.4 L174.9 223.1 L177.6 225.8 L180.3 228.5 L183 231.1 L185.8 233.7 L188.6 236.3 L191.4 238.8 L194.3 241.2 L197.2 243.6 L200.1 246 L203 248.3 L206 250.6 L208.9 252.8 L211.9 255 L214.9 257.2 L217.9 259.3 L221 261.4 L224.1 263.4 L227.1 265.4 L230.3 267.4 A5.6 5.6 0 0 0 238.4 259.5 L238.4 259.5 L236.6 256.3 L234.7 253.2 L232.8 250.1 L231 247 L229.1 243.9 L227.3 240.8 L225.5 237.8 L223.7 234.7 L221.9 231.7 L220.2 228.6 L218.5 225.6 L216.8 222.6 L215.2 219.5 L213.6 216.5 L212 213.4 L210.5 210.4 L209 207.3 L207.6 204.3 L206.2 201.2 L204.8 198.1 L203.5 195 L202.2 191.9 L200.9 188.8 L199.7 185.7 L198.5 182.5 L197.3 179.3 L196.1 176.1 L194.9 172.9 L193.8 169.7 L192.7 166.4 L191.5 163.1 L190.4 159.8 L189.3 156.5 L188.1 153.1 L187 149.8 L185.8 146.3Z"/><path class="sf-skin" d="M134.2 173.7 L136.4 176.6 L138.6 179.5 L140.8 182.4 L143 185.4 L145.3 188.4 L147.6 191.3 L149.9 194.3 L152.3 197.3 L154.7 200.2 L157.1 203.2 L159.5 206.1 L162 209 L164.5 211.9 L167.1 214.8 L169.6 217.6 L172.2 220.4 L174.9 223.1 L177.6 225.8 L180.3 228.5 L183 231.1 L185.8 233.7 L188.6 236.3 L191.4 238.8 L194.3 241.2 L197.2 243.6 L200.1 246 L203 248.3 L206 250.6 L208.9 252.8 L211.9 255 L214.9 257.2 L217.9 259.3 L221 261.4 L224.1 263.4 L227.1 265.4 L230.3 267.4 A5.6 5.6 0 0 0 238.4 259.5 L238.4 259.5 L236.6 256.3 L234.7 253.2 L232.8 250.1 L231 247 L229.1 243.9 L227.3 240.8 L225.5 237.8 L223.7 234.7 L221.9 231.7 L220.2 228.6 L218.5 225.6 L216.8 222.6 L215.2 219.5 L213.6 216.5 L212 213.4 L210.5 210.4 L209 207.3 L207.6 204.3 L206.2 201.2 L204.8 198.1 L203.5 195 L202.2 191.9 L200.9 188.8 L199.7 185.7 L198.5 182.5 L197.3 179.3 L196.1 176.1 L194.9 172.9 L193.8 169.7 L192.7 166.4 L191.5 163.1 L190.4 159.8 L189.3 156.5 L188.1 153.1 L187 149.8 L185.8 146.3Z"/><g class="sf-feet"><circle cx="179.3" cy="194.9" r="2.6"/><circle cx="189.4" cy="210.5" r="2.3"/><circle cx="199.5" cy="224.3" r="2.0"/><circle cx="209.5" cy="236.6" r="1.7"/><circle cx="219.2" cy="247.5" r="1.4"/></g><circle class="sf-tip" style="animation-delay:1.4s" cx="231.1" cy="260.1" r="3.6"/></g><g class="sf-sway" style="animation-delay:-4.2s"><path class="sf-arm" d="M133.9 147 L132.8 150.4 L131.7 153.8 L130.7 157.2 L129.6 160.5 L128.6 163.9 L127.5 167.2 L126.4 170.4 L125.3 173.7 L124.3 176.9 L123.1 180.1 L122 183.3 L120.8 186.4 L119.7 189.5 L118.4 192.6 L117.2 195.7 L115.9 198.8 L114.6 201.8 L113.2 204.9 L111.8 207.9 L110.3 210.9 L108.8 213.9 L107.3 217 L105.7 220 L104 223 L102.4 226 L100.6 229 L98.9 232 L97.1 235 L95.2 238 L93.3 241 L91.4 244 L89.5 247.1 L87.6 250.1 L85.6 253.2 L83.7 256.3 L81.8 259.5 A5.6 5.6 0 0 0 89.7 267.5 L89.7 267.5 L92.9 265.6 L96.1 263.7 L99.2 261.7 L102.3 259.7 L105.4 257.6 L108.4 255.5 L111.5 253.3 L114.5 251.1 L117.5 248.9 L120.5 246.6 L123.4 244.2 L126.3 241.9 L129.2 239.4 L132.1 236.9 L134.9 234.4 L137.7 231.8 L140.5 229.1 L143.2 226.4 L145.9 223.7 L148.6 220.9 L151.2 218 L153.8 215.1 L156.3 212.2 L158.8 209.3 L161.3 206.3 L163.7 203.3 L166.1 200.3 L168.4 197.3 L170.8 194.2 L173 191.2 L175.3 188.1 L177.5 185.1 L179.7 182 L181.9 179 L184 176 L186.1 173Z"/><path class="sf-skin" d="M133.9 147 L132.8 150.4 L131.7 153.8 L130.7 157.2 L129.6 160.5 L128.6 163.9 L127.5 167.2 L126.4 170.4 L125.3 173.7 L124.3 176.9 L123.1 180.1 L122 183.3 L120.8 186.4 L119.7 189.5 L118.4 192.6 L117.2 195.7 L115.9 198.8 L114.6 201.8 L113.2 204.9 L111.8 207.9 L110.3 210.9 L108.8 213.9 L107.3 217 L105.7 220 L104 223 L102.4 226 L100.6 229 L98.9 232 L97.1 235 L95.2 238 L93.3 241 L91.4 244 L89.5 247.1 L87.6 250.1 L85.6 253.2 L83.7 256.3 L81.8 259.5 A5.6 5.6 0 0 0 89.7 267.5 L89.7 267.5 L92.9 265.6 L96.1 263.7 L99.2 261.7 L102.3 259.7 L105.4 257.6 L108.4 255.5 L111.5 253.3 L114.5 251.1 L117.5 248.9 L120.5 246.6 L123.4 244.2 L126.3 241.9 L129.2 239.4 L132.1 236.9 L134.9 234.4 L137.7 231.8 L140.5 229.1 L143.2 226.4 L145.9 223.7 L148.6 220.9 L151.2 218 L153.8 215.1 L156.3 212.2 L158.8 209.3 L161.3 206.3 L163.7 203.3 L166.1 200.3 L168.4 197.3 L170.8 194.2 L173 191.2 L175.3 188.1 L177.5 185.1 L179.7 182 L181.9 179 L184 176 L186.1 173Z"/><g class="sf-feet"><circle cx="141.3" cy="195.4" r="2.6"/><circle cx="131.4" cy="211" r="2.3"/><circle cx="121.3" cy="224.9" r="2.0"/><circle cx="111.1" cy="237.1" r="1.7"/><circle cx="101.3" cy="247.9" r="1.4"/></g><circle class="sf-tip" style="animation-delay:2.1s" cx="89.1" cy="260.2" r="3.6"/></g><g class="sf-sway" style="animation-delay:-5.6s"><g class="sf-grow"><path class="sf-arm" d="M172.9 133.8 L169.4 132.7 L165.9 131.6 L162.3 130.6 L158.8 129.5 L155.2 128.4 L151.6 127.4 L148 126.3 L144.3 125.3 L140.7 124.3 L137 123.3 L133.3 122.4 L129.6 121.5 L125.9 120.7 L122.1 119.9 L118.4 119.1 L114.6 118.4 L110.9 117.7 L107.1 117.1 L103.3 116.5 L99.6 116 L95.8 115.5 L92 115.1 L88.3 114.8 L84.5 114.5 L80.8 114.2 L77 114 L73.3 113.9 L69.6 113.7 L65.9 113.7 L62.2 113.7 L58.5 113.7 L54.8 113.7 L51.1 113.8 L47.4 114 L43.7 114.2 L40 114.4 A5.6 5.6 0 0 0 38.1 125.6 L38.1 125.6 L41.4 127.1 L44.8 128.5 L48.1 129.9 L51.5 131.4 L54.8 132.8 L58.1 134.2 L61.3 135.6 L64.6 137 L67.8 138.4 L71 139.8 L74.2 141.3 L77.3 142.8 L80.4 144.3 L83.5 145.8 L86.5 147.4 L89.5 148.9 L92.5 150.5 L95.5 152.2 L98.4 153.8 L101.3 155.5 L104.2 157.2 L107.1 159 L110 160.8 L112.8 162.6 L115.6 164.4 L118.5 166.3 L121.3 168.2 L124.1 170.1 L127 172 L129.8 174 L132.7 176 L135.5 178 L138.4 180 L141.3 182.1 L144.2 184.1 L147.1 186.2Z"/><path class="sf-skin" d="M172.9 133.8 L169.4 132.7 L165.9 131.6 L162.3 130.6 L158.8 129.5 L155.2 128.4 L151.6 127.4 L148 126.3 L144.3 125.3 L140.7 124.3 L137 123.3 L133.3 122.4 L129.6 121.5 L125.9 120.7 L122.1 119.9 L118.4 119.1 L114.6 118.4 L110.9 117.7 L107.1 117.1 L103.3 116.5 L99.6 116 L95.8 115.5 L92 115.1 L88.3 114.8 L84.5 114.5 L80.8 114.2 L77 114 L73.3 113.9 L69.6 113.7 L65.9 113.7 L62.2 113.7 L58.5 113.7 L54.8 113.7 L51.1 113.8 L47.4 114 L43.7 114.2 L40 114.4 A5.6 5.6 0 0 0 38.1 125.6 L38.1 125.6 L41.4 127.1 L44.8 128.5 L48.1 129.9 L51.5 131.4 L54.8 132.8 L58.1 134.2 L61.3 135.6 L64.6 137 L67.8 138.4 L71 139.8 L74.2 141.3 L77.3 142.8 L80.4 144.3 L83.5 145.8 L86.5 147.4 L89.5 148.9 L92.5 150.5 L95.5 152.2 L98.4 153.8 L101.3 155.5 L104.2 157.2 L107.1 159 L110 160.8 L112.8 162.6 L115.6 164.4 L118.5 166.3 L121.3 168.2 L124.1 170.1 L127 172 L129.8 174 L132.7 176 L135.5 178 L138.4 180 L141.3 182.1 L144.2 184.1 L147.1 186.2Z"/><g class="sf-feet"><circle cx="123.8" cy="143.1" r="2.6"/><circle cx="106.6" cy="136.4" r="2.3"/><circle cx="90.3" cy="131.2" r="2.0"/><circle cx="74.9" cy="127.1" r="1.7"/><circle cx="60.7" cy="124" r="1.4"/></g><circle class="sf-new" cx="43.7" cy="120.8" r="4"/></g></g><circle class="sf-disc" cx="160" cy="160" r="31"/><circle class="sf-disc sf-skin" cx="160" cy="160" r="31"/><circle class="sf-core" cx="160" cy="160" r="24"/><use href="#tk-tac" x="144" y="144" width="32" height="32"/></g><text class="num" x="160" y="8" text-anchor="middle" dominant-baseline="central">1</text><text class="num" x="304.6" y="113" text-anchor="middle" dominant-baseline="central">2</text><text class="num" x="249.3" y="283" text-anchor="middle" dominant-baseline="central">3</text><text class="num" x="70.7" y="283" text-anchor="middle" dominant-baseline="central">4</text><text class="num" x="15.4" y="113" text-anchor="middle" dominant-baseline="central">5</text>
+  </svg>
+        <ol class="arms">
+          <li><b>Privacy</b><em><span class="dot"></span>live</em><span>Payments sealed with two locks at once, classical and post-quantum. Breaking either one alone opens nothing.</span></li>
+          <li><b>Keys</b><em><span class="dot"></span>live</em><span>PQ ID: a passkey or 24 words that nothing public leads back to.</span></li>
+          <li><b>Migration</b><em><span class="dot"></span>live</em><span>Built into the live chain: one step carries your coins to the next one, still private.</span></li>
+          <li><b>Custody</b><em><span class="dot o"></span>SRC CO</em><span>Vaults signed with quantum-safe signatures, from a Tacit node (below).</span></li>
+          <li class="next"><b>Proofs</b><em><span class="dot n"></span>regrowing</em><span>No computer that exists can forge today's proofs. V2 moves them to hashing alone (STARKs), which quantum computers can't forge either.</span></li>
+        </ol>
+      </div>
+
+      <div class="panel haven" aria-labelledby="haven-h">
+        <p class="zb-k">Where Starfish leads</p>
+        <h3 id="haven-h">A safe <em>haven</em></h3>
+        <p class="hv-p">V2 makes the tacit chain the meeting point for Bitcoin and Ethereum: <b>many assets, one crowd, rooted in TAC</b>, with no key a quantum computer could break and no proof it could forge.</p>
+        <ul class="hv">
+          <li><b>Many assets, one crowd</b><span>TAC, ETH, BTC and dollars in one private pool. Every payment hides among all of them, whatever it moves.</span></li>
+          <li><b>Rooted in TAC</b><span>TAC pays for blocks and earns their fees, across every asset the chain holds.</span></li>
+          <li><b>One upgrade covers all</b><span>Pay pool, bridge and tacit chain all move onto V2's hash-based proofs (STARKs). Today's proofs rest on elliptic curves, and hashing does not, so no quantum computer forges them. Praxis brings Bitcoin in, upgraded the same way.</span></li>
+          <li><b>Nothing pins the cryptography</b><span>TAC lives on Bitcoin as an indexed metaprotocol: open indexers read the chain, and no contract fixes which cryptography a note uses. Sealing moves to post-quantum keys in a wallet release, with no migration, no fork, and no change to the rules themselves.</span></li>
+          <li><b>No key to steal</b><span>No owner, no upgrade key, no admin. Nothing anyone else holds can move your coins.</span></li>
+          <li><b>Open doors</b><span>Today's coins move in with their privacy intact, and Project Zombi keeps a door open for Bitcoin and Ethereum holders too.</span></li>
+        </ul>
+        <div class="row"><a class="act solid" href="/starfish/"><span>Follow Tacit Starfish</span><i class="r" aria-hidden="true">→</i></a></div>
+      </div>
+
+      <div class="panel mig">
+        <h3>Migrate, <em>privately</em></h3>
+        <p>No owner, no upgrade key, nothing to trust. The next design, quantum-safe proofs included, launches as a new chain, and <b>you move your own coins to it</b> in one step: the migrate operation, already built into the live chain.</p>
+        <svg class="fig wide" viewBox="0 0 680 170" role="img" aria-labelledby="mig-t">
+          <title id="mig-t">Coins move from the tacit chain to a successor chain. At every move the whole set answers together, so no coin is singled out, and only a total per block is visible.</title>
+          <rect class="bg" x="20" y="24" width="190" height="110" rx="14"/>
+          <g class="set">
+            <circle cx="46" cy="50" r="4"/><circle cx="68" cy="50" r="4"/><circle cx="90" cy="50" r="4"/><circle cx="112" cy="50" r="4"/><circle cx="134" cy="50" r="4"/><circle cx="156" cy="50" r="4"/><circle cx="178" cy="50" r="4"/>
+            <circle cx="46" cy="70" r="4"/><circle cx="68" cy="70" r="4"/><circle cx="90" cy="70" r="4"/><circle cx="112" cy="70" r="4"/><circle cx="134" cy="70" r="4"/><circle cx="156" cy="70" r="4"/><circle cx="178" cy="70" r="4"/>
+            <circle cx="46" cy="90" r="4"/><circle cx="68" cy="90" r="4"/><circle cx="90" cy="90" r="4"/><circle cx="112" cy="90" r="4"/><circle cx="134" cy="90" r="4"/><circle cx="156" cy="90" r="4"/><circle cx="178" cy="90" r="4"/>
+            <circle cx="46" cy="110" r="4"/><circle cx="68" cy="110" r="4"/><circle cx="90" cy="110" r="4"/><circle cx="112" cy="110" r="4"/><circle cx="134" cy="110" r="4"/><circle cx="156" cy="110" r="4"/><circle cx="178" cy="110" r="4"/>
+          </g>
+          <text x="115" y="156" text-anchor="middle">tacit chain · everyone's coins</text>
+          <path class="ln" d="M210 79 H470"/>
+          <text x="340" y="66" text-anchor="middle" style="fill:var(--ink)">migrate</text>
+          <text x="340" y="102" text-anchor="middle">only block totals are visible</text>
+          <circle class="mv" cx="190" cy="79" r="5" fill="currentColor"/>
+          <circle class="mv b" cx="190" cy="79" r="5" fill="currentColor"/>
+          <circle class="mv c" cx="190" cy="79" r="5" fill="currentColor"/>
+          <rect x="470" y="24" width="190" height="110" rx="14" style="fill:none;stroke:var(--kem);stroke-width:1.4;stroke-dasharray:5 5"/>
+          <text x="565" y="84" text-anchor="middle" class="big" style="fill:var(--kem)">successor</text>
+          <text x="565" y="156" text-anchor="middle">the next chain · quantum-safe</text>
+        </svg>
+        <svg class="fig tall" viewBox="0 0 340 330" aria-hidden="true">
+          <rect class="bg" x="20" y="16" width="300" height="96" rx="14"/>
+          <g class="set"><circle cx="50" cy="40" r="4"/><circle cx="80" cy="40" r="4"/><circle cx="110" cy="40" r="4"/><circle cx="140" cy="40" r="4"/><circle cx="170" cy="40" r="4"/><circle cx="200" cy="40" r="4"/><circle cx="230" cy="40" r="4"/><circle cx="260" cy="40" r="4"/><circle cx="290" cy="40" r="4"/><circle cx="50" cy="64" r="4"/><circle cx="80" cy="64" r="4"/><circle cx="110" cy="64" r="4"/><circle cx="140" cy="64" r="4"/><circle cx="170" cy="64" r="4"/><circle class="p" cx="200" cy="64" r="4"/><circle cx="230" cy="64" r="4"/><circle cx="260" cy="64" r="4"/><circle cx="290" cy="64" r="4"/><circle cx="50" cy="88" r="4"/><circle cx="80" cy="88" r="4"/><circle cx="110" cy="88" r="4"/><circle cx="140" cy="88" r="4"/><circle cx="170" cy="88" r="4"/><circle cx="200" cy="88" r="4"/><circle cx="230" cy="88" r="4"/><circle cx="260" cy="88" r="4"/><circle cx="290" cy="88" r="4"/></g>
+          <text x="170" y="130" text-anchor="middle">tacit chain · everyone's coins</text>
+          <path class="ln" d="M170 140 V218"/>
+          <text x="184" y="172" style="fill:var(--ink)">migrate</text>
+          <text x="184" y="188">only totals show</text>
+          <circle class="mvv" cx="170" cy="140" r="5" fill="currentColor"/>
+          <circle class="mvv b" cx="170" cy="140" r="5" fill="currentColor"/>
+          <circle class="mvv c" cx="170" cy="140" r="5" fill="currentColor"/>
+          <rect x="20" y="218" width="300" height="80" rx="14" style="fill:none;stroke:var(--kem);stroke-width:1.4;stroke-dasharray:5 5"/>
+          <text x="170" y="264" text-anchor="middle" class="big" style="fill:var(--kem)">successor</text>
+          <text x="170" y="318" text-anchor="middle">the next chain · quantum-safe</text>
+        </svg>
+        <div class="facts">
+          <div><b>Same crowd</b><p>A move proves only that your coins are somewhere in the whole chain, so moving never singles you out.</p></div>
+          <div><b>Amount hidden</b><p>Each move hides its amount. The chain shows only a block's total, and your wallet moves in a block where others move too.</p></div>
+          <div><b>Your choice</b><p>No admin, no switch. You pick where your coins go, and when.</p></div>
+        </div>
+      </div>
+
+      <div class="panel zombi" aria-labelledby="zombi-h">
+        <div class="zb-h">
+          <span class="logos"><svg aria-hidden="true"><use href="#tk-btc"/></svg><svg aria-hidden="true"><use href="#tk-eth"/></svg><svg aria-hidden="true"><use href="#tk-tac"/></svg></span>
+          <div><p class="zb-k">If all else fails</p><h3 id="zombi-h">Project <em>Zombi</em></h3></div>
+        </div>
+        <p class="zb-p">Starfish carries Tacit forward. Zombi is the backstop for the chains around it: should Bitcoin or Ethereum ever need a rescue before they upgrade, <b>Tacit leads it</b>, recovering holders' coins and folding both chains into its V2 rollup.</p>
+        <ol class="zb-steps">
+          <li><b>Register</b><span>Link a quantum-safe key to your coins ahead of time, while things are calm. It reveals nothing.</span></li>
+          <li><b>Checkpoint</b><span>Live today: Tacit's own Bitcoin and Ethereum nodes publish a checkpoint every week, and anyone can recompute it.</span></li>
+          <li><b>Recover</b><span>Owners prove the coins are theirs, with that quantum-safe key or with proof of their recovery phrase.</span></li>
+          <li><b>Fold in</b><span>A rescue chain starts from the last checkpoint with every balance carried over, and joins V2.</span></li>
+        </ol>
+        <div class="row"><a class="act solid" href="/zombi/"><span>Explore Project Zombi</span><i class="r" aria-hidden="true">→</i></a><a class="act" href="/zombi/#fork"><span>The rescue fork</span><i class="r" aria-hidden="true">→</i></a><a class="act" href="/zombi/#chain"><span>Play the chain</span><i class="r" aria-hidden="true">→</i></a></div>
+      </div>
+    </section>
+
+    <section class="cat" aria-labelledby="vault">
+      <div class="sec"><h2 id="vault">Quantum-safe <em>custody</em></h2><small>From a Tacit node</small></div>
+      <div class="vault">
+        <div class="panel">
+          <div class="who">
+            <img src="/crowd/logos/src-co.svg" alt="" width="52" height="52" decoding="async"><img src="/crowd/logos/multisig.svg" alt="" width="52" height="52" decoding="async">
+            <h3>SRC CO vault<small>multisig.software · PQExecutor</small></h3>
+          </div>
+          <p><b>SRC CO</b>, one of Tacit's contributing nodes, built a self-custody vault that signs with <b>hash-based signatures</b>: they rely on hashing alone, math that stays strong against quantum computers.</p>
+          <p>A vault can require both today's signature and a quantum-safe one, so an attacker has to break both. Lockdown then hands control to the quantum-safe keys alone.</p>
+          <div class="row">
+            <a class="act solid" href="https://www.multisig.software" target="_blank" rel="noopener noreferrer"><span>Open a vault</span><i class="o" aria-hidden="true">↗</i></a>
+            <a class="act" href="https://github.com/src-company/multisig/blob/main/src/mods/PQExecutor.sol" target="_blank" rel="noopener noreferrer"><span>PQExecutor.sol</span><i class="o" aria-hidden="true">↗</i></a>
+          </div>
+        </div>
+        <div class="panel">
+          <svg class="tree" viewBox="0 0 300 130" role="img" aria-labelledby="tree-t">
+            <title id="tree-t">A hash tree: one-time keys at the leaves, the public key at the root. Each signature climbs from one leaf, and that leaf is then spent.</title>
+            <path class="ed" d="M150 20 L80 58 M150 20 L220 58 M80 58 L45 98 M80 58 L115 98 M220 58 L185 98 M220 58 L255 98"/>
+            <path class="path p0" pathLength="1" d="M45 98 L80 58 L150 20"/><path class="path p1" pathLength="1" d="M115 98 L80 58 L150 20"/><path class="path p2" pathLength="1" d="M185 98 L220 58 L150 20"/><path class="path p3" pathLength="1" d="M255 98 L220 58 L150 20"/>
+            <circle class="rt" cx="150" cy="20" r="7"/>
+            <circle class="nd" cx="80" cy="58" r="6"/><circle class="nd" cx="220" cy="58" r="6"/>
+            <rect class="nd lf l0" x="37" y="92" width="16" height="12" rx="3"/><rect class="nd lf l1" x="107" y="92" width="16" height="12" rx="3"/><rect class="nd lf l2" x="177" y="92" width="16" height="12" rx="3"/><rect class="nd lf l3" x="247" y="92" width="16" height="12" rx="3"/>
+            <text x="164" y="24" style="font:11px var(--mono);fill:var(--mute)">public key</text>
+            <text x="150" y="124" text-anchor="middle" style="font:11px var(--mono);fill:var(--mute)">one-time keys</text>
+          </svg>
+          <ul class="schemes">
+            <li>SLH-DSA <span>FIPS 205 · stateless</span></li>
+            <li>WOTS / XMSS <span>hash tree · one-time</span></li>
+            <li>Target-sum XMSS <span>hash tree · one-time</span></li>
+            <li>Hybrid <span>+ ECDSA signers</span></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="cat" aria-labelledby="faq">
+      <div class="sec"><h2 id="faq">Good <em>questions</em></h2><small>Plainly answered</small></div>
+      <div class="faq">
+        <details open>
+          <summary>Why two locks, and not just ML-KEM?</summary>
+          <p>Because together they are stronger than either. ML-KEM is the new quantum-safe standard; today's lock has decades of testing behind it. Tacit's classic lock is secp256k1, Bitcoin's own curve, whose settings are as plain as they come: y² = x³ + 7.</p>
+        </details>
+        <details>
+          <summary>What could a quantum computer learn from Tacit's history?</summary>
+          <p>From payments sealed to a PQ ID, nothing private: not the amounts, not who paid whom, not which payments are yours. Only what was always public, like money entering and leaving on Ethereum.</p>
+        </details>
+        <details>
+          <summary>Could a quantum computer fake a Tacit proof?</summary>
+          <p>No computer that exists can. It would take a quantum computer far beyond today's, and V2 moves every proof to hashing alone ahead of that day, with the migrate step carrying your coins across.</p>
+        </details>
+        <details>
+          <summary>Does a PQ ID depend on the passkey's own curve?</summary>
+          <p>No. Passkeys sign with a different curve (P-256), but your PQ ID isn't that signing key: it's a separate secret your device produces and never shares. Your 24 words open it without any passkey.</p>
+        </details>
+        <details>
+          <summary>What happens when better cryptography arrives?</summary>
+          <p>That's Tacit Starfish, our V2 preview. Your coins move to a newer chain in one step, keeping their privacy and their hidden amounts. No one can force it: you move when you choose.</p>
+        </details>
+        <details>
+          <summary>What about Bitcoin and Ethereum themselves?</summary>
+          <p>That's <a href="/zombi/">Project Zombi</a>: weekly checkpoints from Tacit's nodes, live today; a quantum-safe key linked early; a way for owners to prove their coins; and a rescue chain that carries every balance into Tacit V2.</p>
+        </details>
+        <details>
+          <summary>Can I check this myself?</summary>
+          <p>Every line is open source: the <a href="https://github.com/src-company/tacit/blob/main/dapp/tacit-chain-memo.js" target="_blank" rel="noopener noreferrer">chain's memo</a>, the <a href="https://github.com/src-company/tacit/blob/main/dapp/evm-pool-pq.js" target="_blank" rel="noopener noreferrer">pay pool's keys</a>, the <a href="https://github.com/src-company/tacit/blob/main/docs/TACIT-BLOCKS.md" target="_blank" rel="noopener noreferrer">block program's spec</a> and the <a href="https://github.com/src-company/multisig/blob/main/src/mods/PQExecutor.sol" target="_blank" rel="noopener noreferrer">vault's contract</a>.</p>
+        </details>
+      </div>
+    </section>
+
+    <section class="close" aria-label="Get started">
+      <p>Your history stays <em>yours</em>.</p>
+      <p class="close-s">Turn on your PQ ID. It takes a passkey and 24 words.</p>
+      <div class="row">
+        <a class="act solid" href="/tac/"><span>Turn on PQ ID</span><i class="r" aria-hidden="true">→</i></a>
+        <a class="act" href="/pay/eth/"><span>Pay pool</span><i class="r" aria-hidden="true">→</i></a>
+        <a class="act" href="/zombi/"><span>Project Zombi</span><i class="r" aria-hidden="true">→</i></a>
+      </div>
+    </section>
+  </main>
+
+  <!-- chrome:foot:begin -->
+  <footer class="sf">
+    <span>tacit.finance · mainnet</span>
+    <nav aria-label="Elsewhere">
+      <a class="fw" href="/tacit-v1.pdf" title="Whitepaper" aria-label="Whitepaper"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg><span>Whitepaper</span></a>
+      <a class="fw" href="/build/" title="Build" aria-label="Build"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7l-5 5 5 5"/><path d="M16 7l5 5-5 5"/><path d="M14 4l-4 16"/></svg><span>Build</span></a>
+      <a class="fw" href="https://github.com/src-company/tacit/blob/main/SECURITY.md" title="Security" aria-label="Security" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span>Security</span></a>
+      <a class="fw" data-foot-mobile href="https://github.com/src-company/tacit" title="Source" aria-label="Source" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg><span>Source</span></a>
+      <a class="fw" href="https://etherscan.io/address/0x000000000Ed1eabD231Be41d93b719056F7febFC" title="Pool contract" aria-label="Pool contract" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5"/><path d="M12 12v9"/></svg><span>Contract</span></a>
+      <a class="fw" href="/weld/stats/" title="Stats" aria-label="Stats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-6"/><path d="M12 20V5"/><path d="M19 20v-10"/></svg><span>Stats</span></a>
+      <a href="/nodes/" title="Nodes" aria-label="Nodes"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="M11 7l-5 10M13 7l5 10M7 19h10"/></svg></a>
+      <a data-foot-mobile href="https://defillama.com/protocol/tacit" title="DefiLlama" aria-label="DefiLlama" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><g transform="translate(2.2 1) scale(.34375)"><path d="M17.62 51.872 17.21 64H5.786a5.8 5.8 0 0 1-4.09-1.691A5.77 5.77 0 0 1 0 58.23v-2.58a42.7 42.7 0 0 0 17.62-3.78"/><path d="M14.08 20.449a1.46 1.46 0 0 1-.121 1.149 1.46 1.46 0 0 1-.938.677 1.43 1.43 0 0 1-1.137-.234l-3.618-2.605a.973.973 0 0 1 .976-1.675l4.067 1.821a1.43 1.43 0 0 1 .772.867m0 23.74a1.42 1.42 0 0 1-.776.861l-4.067 1.826a.98.98 0 0 1-1.267-.39.97.97 0 0 1 .29-1.29l3.619-2.6a1.434 1.434 0 0 1 1.997.322c.029.039.053.083.078.122a1.46 1.46 0 0 1 .122 1.149M6.752 33.72 5.2 33.19a1.19 1.19 0 0 1-.804-1.12 1.18 1.18 0 0 1 .804-1.12l1.552-.531a1.75 1.75 0 0 1 1.892.49 1.742 1.742 0 0 1-.769 2.81 1.77 1.77 0 0 1-1.123 0M24.763 0H15.79a15.73 15.73 0 0 1-4.625 11.134A15.82 15.82 0 0 1 0 15.75v39.9a42.7 42.7 0 0 0 17.62-3.779l.698-20.623c-1.235-.609-2.118-2.226-2.118-4.114 0-2.128 1.113-3.896 2.582-4.295.2-1.28.655-2.509 1.338-3.612a2.13 2.13 0 0 1-1.567-1.013c-1.328-1.947-3.12-3.944-4.492-7.172a1.71 1.71 0 0 1 .186-1.728.855.855 0 0 1 1.303-.063c2.124 2.006 4.677 2.604 6.089 4.528q.155-.36.405-.663a2.96 2.96 0 0 1 3.496-.915 3 3 0 0 1 1.089-1.559 3.028 3.028 0 0 1 4.706 1.56 2.8 2.8 0 0 1 2.03-.098A42.2 42.2 0 0 1 39.372 3.5 32 32 0 0 0 24.763 0"/><path d="m51.668 33.185-1.557.53a1.75 1.75 0 0 1-2.197-1.097 1.74 1.74 0 0 1 1.074-2.204 1.77 1.77 0 0 1 1.123 0l1.557.531a1.19 1.19 0 0 1 .804 1.12 1.18 1.18 0 0 1-.804 1.12m-3.286 13.282a.976.976 0 0 1-1.245.404l-4.067-1.826a1.42 1.42 0 0 1-.722-1.87l.073-.14a1.42 1.42 0 0 1 1.425-.704c.186.025.366.087.528.182l.122.078 3.618 2.6a.973.973 0 0 1 .273 1.276m-6.093-26.019a1.43 1.43 0 0 1 .776-.862l4.067-1.82a.98.98 0 0 1 1.247.397.97.97 0 0 1-.27 1.277l-3.618 2.605a1.44 1.44 0 0 1-2.002-.336l-.068-.107a1.43 1.43 0 0 1-.132-1.154m-.161-15.356A32 32 0 0 0 39.37 3.5a42.2 42.2 0 0 0-6.006 8.603 3.05 3.05 0 0 1 1.465 1.013q.244.305.405.662c1.323-1.806 3.652-2.215 5.693-4.153a1.198 1.198 0 0 1 1.816.112 1.17 1.17 0 0 1 .142 1.217l-.059.136c-1.367 3.165-3.149 5.18-4.467 7.123a2.14 2.14 0 0 1-1.592 1.013 9.6 9.6 0 0 1 1.314 3.613c1.323.36 2.353 1.82 2.548 3.66q.036.316.034.634c0 1.777-.78 3.315-1.909 3.992a1.3 1.3 0 0 1-.21.122v.307l.977 28.852A32.05 32.05 0 0 0 52.163 48.62a31.93 31.93 0 0 0 4.666-16.618 31.9 31.9 0 0 0-3.906-15.325 32 32 0 0 0-10.79-11.585"/><path d="M15.79 0a15.73 15.73 0 0 1-4.626 11.134A15.82 15.82 0 0 1 0 15.75V5.77A5.77 5.77 0 0 1 1.696 1.69 5.8 5.8 0 0 1 5.786 0z"/><path d="M34.535 30.187a1.91 1.91 0 0 1-.107 2.03c-1.392 2.025-3.34 3.564-5.82 3.564h-.527c-2.144-.185-4.395-1.582-5.786-3.262a1.945 1.945 0 0 1-.18-2.206 5.83 5.83 0 0 0 .834-3.004c0-.993-.244-1.971-.713-2.848a1.9 1.9 0 0 1 .108-2.01q.16.212.366.384a2.856 2.856 0 0 0 3.462.049c0 1.105 1.118 2 2.49 2q.187.015.376 0c1.2-.146 2.118-.973 2.118-1.976a2.86 2.86 0 0 0 3.51-.073l.138-.122a1.94 1.94 0 0 1-.181 1.631 5.8 5.8 0 0 0-.82 2.985 6 6 0 0 0 .732 2.872m8.197-20.463a1 1 0 0 0-.268-.263 1.2 1.2 0 0 0-1.528.151c-2.041 1.947-4.394 2.347-5.693 4.153a3.2 3.2 0 0 0-.405-.662 3.05 3.05 0 0 0-1.465-1.013 2.8 2.8 0 0 0-2.031.098 3 3 0 0 0-1.09-1.56 3.028 3.028 0 0 0-4.705 1.56 2.966 2.966 0 0 0-3.496.915q-.25.302-.405.662c-1.411-1.923-3.965-2.522-6.089-4.528a.85.85 0 0 0-1.206-.063.7.7 0 0 0-.117.126 1.71 1.71 0 0 0-.185 1.729c1.372 3.228 3.163 5.214 4.492 7.171a2.13 2.13 0 0 0 1.586 1.013 9.7 9.7 0 0 0-1.337 3.613c-1.465.399-2.583 2.166-2.583 4.294 0 1.889.883 3.505 2.119 4.114l-.698 20.624L17.218 64h7.547a32 32 0 0 0 14.608-3.5l.171-.093-.971-28.852v-.307q.11-.051.21-.122c1.127-.677 1.909-2.215 1.909-3.992q0-.318-.035-.633c-.195-1.84-1.225-3.301-2.548-3.661a9.5 9.5 0 0 0-1.338-3.613 2.15 2.15 0 0 0 1.592-1.013c1.318-1.947 3.1-3.958 4.467-7.122l.059-.137a1.17 1.17 0 0 0-.142-1.217" fill-opacity="0.3"/><path d="m31.334 27.854-1.626 1.49c-.14.131-.24.3-.288.486-.107.429-.317 1.271-.488 2.07a.49.49 0 0 1-.488.37.49.49 0 0 1-.489-.37l-.517-2.07a.97.97 0 0 0-.288-.487l-1.626-1.49a.486.486 0 0 1 0-.686.49.49 0 0 1 .415-.15l2.441.33h.132l.19-.024 2.251-.307a.49.49 0 0 1 .488.273.485.485 0 0 1-.112.565m2.441-.546a5.8 5.8 0 0 1 .85-2.965 1.94 1.94 0 0 0 .156-1.611l-.112.102a2.86 2.86 0 0 1-3.486.03c0 .992-.908 1.83-2.12 1.966q-.187.015-.375 0c-1.372 0-2.49-.896-2.49-2.001a2.856 2.856 0 0 1-3.486-.03 2.3 2.3 0 0 1-.366-.384 1.9 1.9 0 0 0-.108 2.011 6 6 0 0 1 .713 2.882 5.8 5.8 0 0 1-.81 2.975 1.94 1.94 0 0 0-.255 1.13c.033.395.137.788.388 1.094 1.4 1.68 3.69 3.059 5.833 3.244h.527c2.48 0 4.428-1.539 5.82-3.564a1.91 1.91 0 0 0 .083-2.001 6 6 0 0 1-.732-2.873" fill-rule="evenodd" fill-opacity="0.3"/><path d="m31.337 27.854-1.626 1.49c-.14.131-.24.3-.288.486a64 64 0 0 0-.488 2.07.486.486 0 0 1-.488.37.49.49 0 0 1-.488-.37l-.518-2.07a.97.97 0 0 0-.288-.486l-1.626-1.49a.486.486 0 0 1 0-.687.49.49 0 0 1 .415-.15l2.441.33h.132l.19-.024 2.251-.307a.49.49 0 0 1 .489.273.485.485 0 0 1-.113.565" fill-rule="evenodd"/></g></svg></a>
+      <a href="https://ethbeat.org/privacy/projects/tacit-pay" title="Listed on ETHBeat" aria-label="Listed on ETHBeat" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><g transform="scale(.03785) translate(0 36.5)"><mask id="eb-cut" maskUnits="userSpaceOnUse" x="0" y="-36.5" width="634" height="634"><path fill="#fff" d="M307.096 560.329C215.105 476.865 24.6334 315.428 2.25121 198.915C-19.4595 86.099 120.653 13.5025 216.336 34.6765C272.292 47.112 272.18 64.9251 307.655 97.5263C315.489 89.572 320.525 79.4892 327.911 71.1988C353.763 42.2947 388.903 18.3199 426.169 7.34079C533.156 -24.0281 640.926 48.2323 633.651 165.081C627.944 255.379 414.183 471.709 414.183 471.709C384.863 499.605 343.019 545.205 307.096 560.329Z"/><path fill="#000" d="M253.41 202.969C236.176 199.72 199.917 216.189 189.062 196.247C180.109 179.667 210.884 175.522 220.061 172.945C256.208 162.75 310.037 143.929 346.184 141.24C381.436 138.439 369.797 166.559 347.415 176.978C337.343 181.683 325.928 183.14 316.192 188.629C310.149 221.342 318.227 266.099 319.905 299.709C321.472 332.086 321 362.08 322.347 394.992C323.866 432.098 335.231 492.294 293.633 492.294C252.034 492.294 259.851 428.828 257.999 399.361C255.984 367.32 257.887 217.757 253.41 202.969Z M148.071 279.359C158.436 280.844 229.014 270.225 224.199 292.285C220.132 310.727 163.131 310.927 148.792 319.134C147.668 335.55 148.759 392.688 154.905 406.118C173.918 410.952 215.29 395.48 229.142 413.866C238.258 425.941 214.156 436.451 205.726 438.475C181.765 444.158 117.892 457.181 96.8035 445.367C79.8402 435.853 81.4586 390.265 80.3631 371.585C77.4223 324.051 64.1845 199.571 77.436 159.116C80.4219 149.913 88.946 141.942 96.9131 136.797C116.893 124.1 177.327 111.89 200.192 117.801C205.963 119.248 215.006 124.039 212.837 131.303C207.438 150.023 161.915 146.042 148.826 157.449C139.314 165.909 142.997 264.765 148.071 279.359Z M502.421 243.903C484.11 247.936 466.595 246.062 449.151 248.415C447.249 215.453 455.642 151.844 448.927 125.516C445.57 112.52 432.812 100.421 418.711 104.118C390.062 111.4 389.055 143.889 386.481 167.752C383.236 197.44 384.131 227.129 383.124 256.705C381.781 291.995 369.023 364.144 382.676 395.4C399.239 433.379 438.296 411.645 442.213 366.048C444.115 342.409 445.796 317.216 447.249 292.443C461.122 288.634 474.258 288.634 502.421 288.634C504.91 317.216 498.859 342.384 502.421 363.359C508.128 396.969 548.536 397.319 557.455 366.048C562.929 351.138 569.231 164.055 566.322 135.823C563.972 112.744 565.762 77.2305 537.673 69.1642C519.095 63.7867 504.883 78.3508 501.078 95.6037C498.341 135.823 507.099 222.797 502.421 243.903Z"/></mask><path mask="url(#eb-cut)" d="M307.096 560.329C215.105 476.865 24.6334 315.428 2.25121 198.915C-19.4595 86.099 120.653 13.5025 216.336 34.6765C272.292 47.112 272.18 64.9251 307.655 97.5263C315.489 89.572 320.525 79.4892 327.911 71.1988C353.763 42.2947 388.903 18.3199 426.169 7.34079C533.156 -24.0281 640.926 48.2323 633.651 165.081C627.944 255.379 414.183 471.709 414.183 471.709C384.863 499.605 343.019 545.205 307.096 560.329Z"/></g></svg></a>
+      <a data-foot-mobile href="https://x.com/tacitfi" title="@tacitfi on X" aria-label="@tacitfi on X" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg></a>
+      <a data-foot-mobile href="https://discord.gg/VxYx9XSBrM" title="Tacit Discord community" aria-label="Tacit Discord community" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></a>
+    </nav>
+  </footer>
+  <nav class="bn" aria-label="Sections">
+    <a href="/#portfolio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h15a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11"/><path d="M16 14h.01"/></svg><span>Portfolio</span></a>
+    <a href="/trade/tac/?src=menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.1 9.3h7.2"/><path d="M13 6.1L10 16.3Q10 17.9 13.3 17.2"/></svg><span>$TAC</span></a>
+    <a href="/#/defi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10l-3-3"/><path d="M17 17H7l3 3"/></svg><span>DeFi</span></a>
+    <a href="/#/payments"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg><span>Pay</span></a>
+    <a href="/#/menu"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.7"/></svg><span>More</span></a>
+  </nav>
+  <!-- chrome:foot:end -->
+</div>
+<script type="module" src="/quantum/praxis-wall.js?cb=0f11a550"></script>
+</body>
+</html>

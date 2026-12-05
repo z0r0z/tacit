@@ -13,11 +13,10 @@
 // memos, so the tree never loses a leaf. For a transaction whose logs carry no LockLeavesInserted at all, the call's
 // lock leaves are corroborated by the note leaves or nullifiers instead.
 //
-// Which memos and lock nullifiers a row carries is still read from a settle blob, and another contract's calldata can
-// hold a blob ahead of its real call with the same lock leaves and other memos. So each lock row names where its
-// transaction went (`via`: 'pool' for a settle sent straight to the pool, 'relayer' for TacitRelayer.relaySettle,
-// whose calldata is exactly what it tried, 'nested' for a call decoded out of any
-// other contract's calldata), and once a refresh reaches its target the lock tree rebuilt from the rows is checked
+// Each lock row names where its transaction went (`via`: 'pool' for a settle sent straight to the pool, 'relayer' for
+// TacitRelayer.relaySettle, 'nested' for one sent through another contract). The settles are read from the input where it
+// says what ran (sent to the pool, or a relayer batch whose every call ran), else from the transaction's trace.
+// Once a refresh reaches its target the lock tree rebuilt from the rows is checked
 // against the pool's own lockNextLeafIndex and lockRoot (storage slots 84 and 85) at that block. If they differ,
 // the nested rows no earlier match covered are set aside; if the tree then matches, those rows are marked
 // `excluded` — kept in the stream, but out of the counts, the lock positions (`first`) and the tree. `lockSet`
@@ -31,7 +30,7 @@
 // keeps the leaves of every lock row, so the lock check reads no pages.
 
 import { makeConfidentialEvmLog } from '../../dapp/confidential-evm-log.js';
-import { makeConfidentialLockScan } from '../../dapp/confidential-lock-scan.js';
+import { makeConfidentialLockScan, POOL_SETTLE_SELECTORS, RELAYED_SIG } from '../../dapp/confidential-lock-scan.js';
 
 export const INDEX_PAGE = 256;
 export const INDEX_MAX_LIMIT = 1000;
@@ -40,7 +39,6 @@ const CONFIRMATIONS = 6;
 const FRESH_MS = 12000; // refresh at most this often
 const BUDGET_MS = 8000; // wall clock per refresh; the next one resumes from the stored block
 
-const SEL_SETTLE = '717fd7f2';
 const SEL_RELAY_SETTLE = 'fcccb833';
 const SEL_RELAY_SETTLE_SEEDED = 'e2b28725';
 const SEL_SETTLE_WITH_TIP = '70b16a7d'; // SettleTipForwarder.settleWithTip — same head layout as settle()
@@ -49,15 +47,18 @@ const RELAYER = '0x000000009C28617AC88B52Eae5EFaAcdD4aC34c3'; // TacitRelayer on
 // this constant directly or lock-leaf scanning silently reads the retired generation's relayer.
 const SLOT_LOCK_COUNT = 84; // ConfidentialPool.lockNextLeafIndex
 const SLOT_LOCK_ROOT = 85; // ConfidentialPool.lockRoot
+export const TRACE_TRIES = 5;
 
 export function makeConfidentialIndex({
-  storage, rpcs, pool, deployBlock, keccak256, now, relayer = RELAYER, lockRootOf = null,
+  storage, rpcs, pool, deployBlock, keccak256, now, relayer = RELAYER, lockRootOf = null, trace = null,
   page = INDEX_PAGE, window = LOG_WINDOW, confirmations = CONFIRMATIONS, budgetMs = BUDGET_MS, freshMs = FRESH_MS,
 }) {
   // storage: { get(key) -> string|null, put(key, string) }. rpcs: [(method, params) -> result], each throwing on
   // any error rather than answering empty — an empty eth_getLogs is indistinguishable from "no events".
   // lockRootOf(leaves) -> hex root of the pool's incremental tree over `leaves` in append order; without it the
   // lock set is not checked.
+  // trace(txHash) -> the calls that ran, [{ to, input }]: where a transaction's input does not say what ran, its settles are
+  // read from it, and a refresh that cannot have it stops there and asks again (TRACE_TRIES times). Without it they are read from the input.
   const clock = now || (() => Date.now());
   const evm = makeConfidentialEvmLog({ keccak256 });
   const calldata = makeConfidentialLockScan({ pool: null }); // its calldata decoders need no tree
@@ -68,6 +69,8 @@ export function makeConfidentialIndex({
   const same = (a, b) => a.length === b.length && a.every((x, i) => String(x).toLowerCase() === String(b[i]).toLowerCase());
   const poolTo = String(pool).toLowerCase();
   const relayerTo = String(relayer).toLowerCase();
+  const relayedTopic = '0x' + Array.from(keccak256(new TextEncoder().encode(RELAYED_SIG)), (b) => b.toString(16).padStart(2, '0')).join('');
+  const traceFails = new Map();
   const unread = (block) => ({ count: null, root: null, verified: null, block });
 
   // locks: one { seq, leaves, nullifiers (how many lock nullifiers the row spends), via } per lock row that adds
@@ -104,7 +107,7 @@ export function makeConfidentialIndex({
 
   function settleCalls(input) {
     const sel = String(input).replace(/^0x/, '').slice(0, 8).toLowerCase();
-    if (sel === SEL_SETTLE || sel === SEL_SETTLE_WITH_TIP) return [calldata.decodeSettleCalldata(input)];
+    if (POOL_SETTLE_SELECTORS.includes(sel) || sel === SEL_SETTLE_WITH_TIP) return [calldata.decodeSettleCalldata(input)];
     if (sel === SEL_RELAY_SETTLE || sel === SEL_RELAY_SETTLE_SEEDED) return calldata.decodeRelaySettleCalldata(input);
     return calldata.decodeNestedSettles(input);
   }
@@ -114,7 +117,7 @@ export function makeConfidentialIndex({
   function viaOf(tx) {
     const to = String(tx.to || '').toLowerCase();
     const sel = String(tx.input).replace(/^0x/, '').slice(0, 8).toLowerCase();
-    if (to === poolTo && sel === SEL_SETTLE) return 'pool';
+    if (to === poolTo && POOL_SETTLE_SELECTORS.includes(sel)) return 'pool';
     if (to === relayerTo && (sel === SEL_RELAY_SETTLE || sel === SEL_RELAY_SETTLE_SEEDED)) return 'relayer';
     return 'nested';
   }
@@ -133,10 +136,25 @@ export function makeConfidentialIndex({
       const tx = await rpc('eth_getTransactionByHash', [txHash]);
       if (!tx || typeof tx.input !== 'string') throw new Error(`transaction ${txHash} was not served`);
       const via = viaOf(tx);
-      let calls;
-      try { calls = settleCalls(tx.input); } catch { calls = []; }
-      const used = new Set();
       const lockEvents = group.filter((ev) => ev.type === 'LockLeavesInserted');
+      // The input says what ran when it went to the pool, or to the relayer with every call of the batch run, and accounts for the locks appended; else the trace does.
+      const straight = () => String(tx.to || '').toLowerCase() === poolTo
+        || calldata.readsStraight(tx.input, tx.to, () => rpc('eth_getTransactionReceipt', [txHash]), relayedTopic, { pool, relayer });
+      const accounts = (calls) => lockEvents.every((ev) => calls.some((c) => { try { return same(pvFields(c.publicValues).lockLeaves, ev.lockLeaves); } catch { return false; } }));
+      let calls = null;
+      if (!trace || await straight()) {
+        try { calls = settleCalls(tx.input); } catch { calls = []; }
+        if (trace && !accounts(calls)) calls = null;
+      }
+      if (!calls) {
+        try { calls = calldata.settlesRan(await trace(txHash), pool); } catch (e) {
+          // asked again at the next refresh; a transaction no node will trace does not stop the index for good
+          traceFails.set(txHash, (traceFails.get(txHash) || 0) + 1);
+          if (traceFails.get(txHash) < TRACE_TRIES) throw e;
+          try { calls = settleCalls(tx.input); } catch { calls = []; }
+        }
+      }
+      const used = new Set();
       const push = (hit, lock) => { (hit.locks || (hit.locks = [])).push({ ...lock, via }); };
       for (const call of calls) {
         let f;

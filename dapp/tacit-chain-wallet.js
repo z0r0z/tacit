@@ -57,7 +57,7 @@ export const poolOp = () => Uint8Array.of(OP_POOL);
 // from the same notes replaces an earlier one only if its time is later), `exitShares` the shares the proof's exit opens to. The API builds the
 // same bytes (worker/src/gov-chain.js); tests/gov-chain-parity.test.mjs compares them.
 export const VOTE_BODY_DOMAIN = new TextEncoder().encode('tacit-gov-chain-vote-v1');
-export function voteBodyBytes({ chain, id, choice, issued, exitShares }) {
+export function voteBodyBytes({ chain, id, choice, issued, exitShares }, domain = VOTE_BODY_DOMAIN) {
   const c = Number(choice);
   if (!Number.isInteger(c) || c < 0 || c > 255) throw new Error('tacit-chain-wallet: a choice is 0 to 255');
   const t = BigInt(issued), e = BigInt(exitShares);
@@ -67,16 +67,20 @@ export function voteBodyBytes({ chain, id, choice, issued, exitShares }) {
     if (!/^[0-9a-f]*$/.test(x) || x.length !== 2 * n) throw new Error(`tacit-chain-wallet: ${what} is not ${n} bytes`);
     return Uint8Array.from(x.match(/../g) || [], (b) => parseInt(b, 16));
   };
-  const out = new Uint8Array(VOTE_BODY_DOMAIN.length + 32 + 32 + 1 + 8 + 8);
+  const out = new Uint8Array(domain.length + 32 + 32 + 1 + 8 + 8);
   let at = 0;
   const put = (b) => { out.set(b, at); at += b.length; };
   if (chain instanceof Uint8Array && chain.length !== 32) throw new Error('tacit-chain-wallet: chain is not 32 bytes');
-  put(VOTE_BODY_DOMAIN); put(chain instanceof Uint8Array ? chain : hexB(chain, 32, 'chain'));
+  put(domain); put(chain instanceof Uint8Array ? chain : hexB(chain, 32, 'chain'));
   put(hexB(id, 32, 'proposal id')); put(Uint8Array.of(c));
   const be8 = (v) => { const o = new Uint8Array(8); let x = v; for (let i = 7; i >= 0; i--) { o[i] = Number(x & 0xffn); x >>= 8n; } return o; };
   put(be8(t)); put(be8(e));
   return out;
 }
+// The body of a proof that counts toward opening a proposal: the same layout under its own domain, so it is neither a vote nor a spend. `id` is
+// what the opening is bound to (dapp/govern/message.js proposeBindId), the choice byte is 0. worker/src/gov-chain.js govChainProposeBodyBytes.
+export const PROPOSE_BODY_DOMAIN = new TextEncoder().encode('tacit-gov-chain-propose-v1');
+export const proposeBodyBytes = ({ chain, id, issued, exitShares }) => voteBodyBytes({ chain, id, choice: 0, issued, exitShares }, PROPOSE_BODY_DOMAIN);
 // The fewest shares worth at least `tierUnits` (TAC units, 1e-8) at the rate: what a vote proof's exit must open to for its tier.
 export const needShares = (tierUnits, rate) => { const [p, s] = rateOf(rate); return ceilDiv(BigInt(tierUnits) * s, p); };
 const hx = (b) => '0x' + Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
@@ -342,14 +346,19 @@ export function makeChainWallet({ poseidon, prover, chain, asset, network = 'mai
     };
   }
 
-  async function scan(k, leader, { from = 0, known = [], keep = true } = {}) {
+  async function scan(k, leader, { from = 0, known = [], keep = true, onPage = null } = {}) {
     const mine = [...known];
     const record = keep && typeof leader.state === 'function';
     let next = from, rounds = 0;
+    // while a page is opened the next ones are already on their way (the list is long, and each page is a round trip)
+    const ahead = new Map();
+    const pageAt = (at) => { let p = ahead.get(at); if (!p) { p = leader.notes(at, 200); p.catch?.(() => {}); ahead.set(at, p); } return p; };
     for (;;) {
       // The pages come from a leader (any seat holder names the endpoint a visitor is sent to): one that never ends, or whose `next` does not move on, is not read for ever.
       if (++rounds > SCAN_PAGES_MAX) throw new Error('the leader\'s note list does not end');
-      const page = await leader.notes(next, 200);
+      const page = await pageAt(next);
+      ahead.delete(next);
+      if (page.leaves.length === 200 && page.next === next + 200) for (let at = page.next; at < page.total && at < page.next + 600; at += 200) pageAt(at);
       if (record && treeLeaves.length === next && page.leaves.length) { for (const leaf of page.leaves) treeLeaves.push(BigInt(leaf)); built = null; }
       const memos = page.leaves.map((_, i) => bytes(page.memos[i], MEMO_LEN, 'memo'));
       let said = null;
@@ -365,6 +374,7 @@ export function makeChainWallet({ poseidon, prover, chain, asset, network = 'mai
       if (page.next >= page.total || page.leaves.length === 0) { next = page.total; break; }
       if (!(page.next > next)) throw new Error('the leader\'s note pages do not move on');
       next = page.next;
+      if (onPage) try { onPage({ next, mine, pages: rounds }); } catch { }
     }
     const notes = [];
     const spent = [];

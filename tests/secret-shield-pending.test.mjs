@@ -43,7 +43,7 @@ let sent, refuseReveal = false;
 const tacit = {
   NET: { api: 'https://esplora.test', api2: null, name: 'mainnet' }, DUST: 546, TAP_NUMS: new Uint8Array(32),
   txOutputEnvelope: () => ({ opcode: 0x01 }), getParentEnvelopeData: async () => ({ assetIdHex: ASSET, commitment }),
-  requireValidatedLot: async () => {},
+  requireValidatedLot: async () => {}, requireShieldInput: async () => {},
   wallet: { pub: new Uint8Array(33), xonly: () => new Uint8Array(32), address: () => 'bc1qmine' },
   encodeEnvelopeScript: () => new Uint8Array(40), tweakedOutputKey: () => ({ Q_xonly: new Uint8Array(32), parity: 0 }), tapLeafHash: () => new Uint8Array(32),
   p2trScript: () => new Uint8Array(34), controlBlock: () => new Uint8Array(33), p2wpkhScript: () => new Uint8Array(22),
@@ -61,6 +61,16 @@ const sale = {
   seller_pubkey: '02' + '11'.repeat(32), seller_asset_spend_sig: '00'.repeat(70), seller_payout_script: '0014' + '22'.repeat(20), min_price_sats: 1000,
 };
 const listed = { asset: '0x' + ASSET, value: String(7n * 10n ** 8n), nf: '0x01', txid: 'a1'.repeat(32), leafIndex: 0 };
+
+// ── a note the pool would not take (tacit.requireShieldInput): both ways in ask before anything is proved or sent ──
+{
+  sent = false; const asked = [];
+  const no = { ...tacit, requireShieldInput: async (txid, vout) => { asked.push([txid, vout]); throw new Error('not taken, so nothing was sent'); } };
+  await assert.rejects(() => shieldNote(no, { note, poolWallet: pw }), /not taken/);
+  await assert.rejects(() => buyAndShield(no, { status: { asset_id: ASSET }, sale, poolWallet: pw }), /not taken/);
+  assert.deepEqual(asked, [[TXID, 0], [TXID, 0]]); assert.equal(sent, false);
+  assert.equal(pendingView([], ASSET, pw).settling, 0n);
+}
 
 // ── shieldNote ──
 mem.clear(); sent = false;

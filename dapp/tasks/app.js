@@ -1,6 +1,6 @@
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=c880746c';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=644623fa';
 import { declinedWords } from '/wallet-prompts.js';
-import { esc } from '/trade/sheet.js?cb=9e48db86';
+import { esc } from '/trade/sheet.js?cb=dc9667e1';
 import { rpc, RPCS, $, short, fmtUnits } from '/trade/util.js?cb=9c8b4133';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 import { bodyType } from '/trade/rpc.js';
@@ -85,7 +85,7 @@ async function esplora(path, text = false) {
   throw new Error('explorers');
 }
 let burnKit = null;
-const readKit = () => (burnKit ||= Promise.all([import('/burn-deposit-bitcoin.js?cb=5a017049'), import('/confidential-crosslane-guard.js?cb=1f92a331')]));
+const readKit = () => (burnKit ||= Promise.all([import('/burn-deposit-bitcoin.js?cb=6a848b1f'), import('/confidential-crosslane-guard.js?cb=1f92a331')]));
 const tripDeps = {
   look: async (txid) => {
     const j = await esplora(`/tx/${txid}`);

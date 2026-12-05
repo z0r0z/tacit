@@ -98,7 +98,7 @@ export function makeBitcoinSim(clock, { baseHeight = 800_000 } = {}) {
   // The note the validator derives from an output, as the Ethereum locker reads it.
   sim.resolveNote = async (txid, vout) => {
     const fetchTx = async (id) => { const e = sim.txs.get(id); return e ? { ...e.esplora, status: { confirmed: true, block_height: e.height ?? sim.tip } } : null; };
-    return makeNoteResolver({ validateOutpoint: (a, b, c, f) => tacit.validateOutpoint(a, b, c, f), txOutputEnvelope: tacit.txOutputEnvelope, getParentEnvelopeData: tacit.getParentEnvelopeData, fetchTx })(txid, vout);
+    return makeNoteResolver({ validateOutpoint: (a, b, c, f) => tacit.validateOutpoint(a, b, c, f), txOutputEnvelope: tacit.txOutputEnvelope, getParentEnvelopeData: tacit.getParentEnvelopeData, fetchTx, bound: !!sim.boundNotes })(txid, vout);
   };
   sim.crossLaneBlocked = async (tx) => { for (const i of tx.vin.slice(1)) if (sim.consumed.has(`${i.txid}:${i.vout}`)) return `${i.txid}:${i.vout}`; return null; };
   // the seam both machines use; `builder` is a makeAdaptorBtcTx whose pairs the sim records, `sats()` the wallet's plain coins

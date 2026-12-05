@@ -63,7 +63,12 @@ export const G = secp.ProjectivePoint.BASE;
 export const ZERO = secp.ProjectivePoint.ZERO;
 
 export function pointToBytes(P) { return P.toRawBytes(true); }
-export function bytesToPoint(b) { return secp.ProjectivePoint.fromHex(bytesToHex(b)); }
+
+// A wire point may use the compact SEC1 form (05 ‖ x, the even-y point), which the guest reads. Only the parse maps it;
+// signed messages and challenges that hash the encoding keep the bytes as they came.
+const sec1 = (h) => String(h).replace(/^(0x)?05(?=[0-9a-fA-F]{64}$)/, (_, x) => (x || '') + '02');
+
+export function bytesToPoint(b) { return secp.ProjectivePoint.fromHex(sec1(bytesToHex(b))); }
 
 export function safeMult(P, s) {
   const x = modN(s);

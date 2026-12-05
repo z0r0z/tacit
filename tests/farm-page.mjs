@@ -130,6 +130,7 @@ function chain(st) {
       for (const out of items) { const d = out ? out.slice(2) : '', body = W(out ? 1 : 0) + W(64) + W(d.length / 2) + d.padEnd(Math.ceil(d.length / 64) * 64, '0'); head += W(off); tail += body; off += body.length / 2; }
       return '0x' + W(32) + W(k) + head + tail;
     }
+    if ((st.poolDown && to === POOL && sel === '0xb5217bb4') || (st.pubDown && to === PRECISION_FARM)) throw Object.assign(new Error('execution reverted'), { code: 3 });      // the pool, or the public farm, not answering
     if (to === POOL && sel === '0xb5217bb4') {                                         // pools(bytes32): a private pool's reserves, as the program has them
       const p = st.prog.pools.find((x) => lc(x.poolId) === '0x' + data.slice(10, 74));
       if (!p) return '0x' + W(0).repeat(7);
@@ -198,7 +199,7 @@ const t = {
     const made = window.__zapSent && !T().bonded ? [{ leaf: LEAF, asset: T().lpAsset || '${LPA[0]}', value: '1', owner: '0x02' }] : [];
     return { notes: [...loose.filter(() => !T().bonded), ...made, ...(T().joined ? [] : T().privNotes || [])], spentNotes: [] };
   },
-  async lpBond({ aNote, bNote, controller, waitOpts }) { note('lpbond', aNote.value + '+' + bNote.value + '@' + controller.slice(0, 8)); await sleep(150);
+  async lpBond({ aNote, bNote, controller, waitOpts }) { note('lpbond', aNote.value + '+' + bNote.value + '@' + controller.slice(0, 8)); await sleep(T().lpMs ?? 150);
     // a trade lands while it is proved: the relay holds the proof open and the pool refuses it as moved (rpc below), for the first bondMoved presses
     if (T().bondMoved > 0) { T().bondMoved--; T().deadProof = true; waitOpts?.onJob?.('job-dead', 'lpbond'); throw Object.assign(new Error('settle held: proved and waiting for a sender (job job-dead); it can be sent from any account now'), { code: 'open', open: { jobId: 'job-dead', publicValues: '0x01', proof: '0x02', memos: [] } }); }
     T().deadProof = false; if (T().joinFail) throw Object.assign(new Error('relay 503: temporarily unavailable'), { code: 'relay_held' }); T().joined = true; T().bonded = true; return { jobId: 'job-lpbond', txHash: '0x' + '33'.repeat(32) }; },
@@ -921,8 +922,8 @@ try {
       await page.fill('#pz-amt', '0.002');
       ok(await quoted(page), 'a deposit is priced');
       const m = zapMath({ res, wei: 2n * 10n ** 15n, market: rate, unitB: 1n, decimals: 8 }), rc = await text(page, '#pz-rcpt');
-      ok(m.checked && m.against > 5 && new RegExp(`Against the market${pctTxt(m.against)} of this deposit`).test(rc) && /price for SPX is \d+% above the market’s/.test(rc), `checked against SPX’s public market: the pool’s price is over it, and that is said (${m.against.toFixed(2)}%): ${rc.slice(0, 200)}`);
-      ok(!/could not be read/.test(rc) && await page.evaluate(() => !document.querySelector('#pz-ack')), 'with the market read there is no “could not be read” tick');
+      ok(m.checked && m.against > 5 && new RegExp(`Against the market${pctTxt(m.against)} of this deposit`).test(rc) && /this pool is priced \d+% off the market/.test(rc), `checked against SPX’s public market: the pool’s price is over it, and that is said (${m.against.toFixed(2)}%): ${rc.slice(0, 200)}`);
+      ok(!/could not be read/.test(rc) && await page.evaluate(() => document.querySelector('#pz-ack')?.type === 'checkbox' && /accept losing about/.test(document.querySelector('#pz-ack').parentElement.textContent)), 'with the market read there is no “could not be read” tick; the pool being off it, the loss is what is ticked');
       ok(/Your share\d+(\.\d+)?% of the pool/.test(rc), `the quote says what share of the pool the deposit would be: ${rc.match(/Your share[^A-Z]*/)?.[0]}`);
       ok(st.spxReads >= 1, `the price came from the public pools (${st.spxReads} read)`);
       const mm = zapMath({ res, wei: 10n ** 17n, market: rate, unitB: 1n, decimals: 8 });
@@ -957,7 +958,9 @@ try {
       const r = await openPage({ hash: '#teth-spx', prog: sp, fake: true, wallet: true }), { page, st } = r;
       await until(page, () => /Enter an amount/.test(document.querySelector('#pz-go').textContent));
       await page.fill('#pz-amt', '0.002'); await quoted(page);
-      ok(await until(page, () => !document.querySelector('#pz-go').disabled && document.querySelector('#pz-go').textContent === 'Farm privately'), 'priced against the market, it needs no tick: the button is ready');
+      ok(await until(page, () => !!document.querySelector('#pz-ack') && document.querySelector('#pz-go').disabled), 'a pool off the market holds the button until the loss is ticked');
+      await page.check('#pz-ack');
+      ok(await until(page, () => !document.querySelector('#pz-go').disabled && document.querySelector('#pz-go').textContent === 'Farm privately'), 'ticked, the button is ready');
       await page.click('#pz-go');
       ok(await sayIs(page, /In the farm/), `the deposit ends in the farm (${await text(page, '#pz-say')})`);
       const tx = st.sent[0], word = (i) => BigInt('0x' + tx.data.slice(10 + i * 64, 74 + i * 64)), m = zapMath({ res, wei: 2n * 10n ** 15n, market: rate, unitB: 1n, decimals: 8 });
@@ -965,6 +968,60 @@ try {
       ok(st.sent.length === 1 && lc(tx.to) === ROUTER && tx.data.startsWith('0xc4294fac') && BigInt(tx.value) === plan.value, 'one transaction to the router, for the legs sized at the pool as it stands');
       ok(word(0) === BigInt(SPX) && word(3) === plan.bLeg && plan.bLeg < 10n ** 12n && word(4) === m.plan.shares, `it names SPX from the pool’s own row, with SPX’s leg in its own units (${plan.bLeg} of 1e-8 SPX) and exactly the shares proved`);
       clean(r, 'a tETH / SPX deposit');
+      await r.browser.close();
+    }
+  }
+
+  // 4c. States a person can be left in: a read that failed, a first sign-in, an amount the join cannot take, a step under way.
+  if (runs('states')) {
+    {
+      const r = await openPage({ hash: '#teth-tac', fake: true, wallet: true, st: { poolDown: true } }), { page, st } = r;
+      await until(page, () => /Enter an amount/.test(document.querySelector('#pz-go').textContent));
+      await page.fill('#pz-amt', '0.1');
+      await sleep(900);                                                          // past the typing delay's own quote
+      ok(await until(page, () => !!document.querySelector('#pz-rcpt [data-alt="retry"]')), 'a pool that cannot be read offers Try again');
+      st.poolDown = false;
+      await page.click('#pz-rcpt [data-alt="retry"]');
+      ok(await until(page, () => /Network fee/.test(document.querySelector('#pz-rcpt').textContent)), 'and the press prices the same amount');
+      await r.browser.close();
+    }
+    {
+      const r = await openPage({ hash: '#tac-eth', wallet: true, st: { pubDown: true } }), { page, st } = r;
+      ok(await until(page, () => /Could not read the farm/.test(document.querySelector('#farm-host')?.textContent || '')), 'the TAC/ETH farm says when it cannot be read');
+      st.pubDown = false;
+      await page.click('#bk');
+      await until(page, () => !document.querySelector('#menu').hidden);
+      await page.click('#d-tac-eth');
+      await page.fill('#fm-amt', '0.1');
+      ok(await until(page, () => /Earns about/.test(document.querySelector('#fm-rcpt')?.textContent || '') && !document.querySelector('#fm-go').disabled), 'opened again, it is read again and takes a deposit');
+      await r.browser.close();
+    }
+    {
+      const r = await openPage({ hash: '#teth-tac', fake: true, wallet: true }), { page } = r;
+      await until(page, () => /Enter an amount/.test(document.querySelector('#pz-go').textContent));
+      await page.click('#pf-mine [data-pf="open"]');
+      ok(await until(page, () => window.__keyOpens === 1 && document.querySelector('#pz-cook').hidden), 'after Show mine signs in, no “Sign in your wallet” line is left running');
+      clean(r, 'show mine, signed in');
+      await r.browser.close();
+    }
+    {
+      const a = 10000000n, b = a * 10000000000000n / 1000000000n;
+      const privNotes = [{ leaf: '0x' + 'c1'.repeat(32), asset: CETH, value: String(a), owner: '0x03' }, { leaf: '0x' + 'c2'.repeat(32), asset: A_TAC, value: String(b), owner: '0x04' }];
+      const r = await openPage({ hash: '#teth-tac', fake: true, wallet: true, t: { keyOpen: true, privNotes, lpMs: 4000 } }), { page } = r;
+      await until(page, () => document.querySelector('#pz-both')?.textContent === 'tETH + TAC');
+      await page.click('#pz-both');
+      await until(page, () => /Max 0\.1/.test(document.querySelector('#pz-join [data-pf="max"]')?.textContent || ''));
+      ok(await page.evaluate(() => document.querySelector('#pz-join [data-pf="join"]').disabled), 'the join waits for an amount');
+      await page.fill('#pz-join #pf-a', '0.123456789012');
+      ok(await until(page, () => /Could not read that amount/.test(document.querySelector('#pf-info').textContent) && document.querySelector('#pz-join [data-pf="join"]').disabled), 'and says when it cannot read one');
+      await page.fill('#pz-join #pf-a', '0.1');
+      await until(page, () => !document.querySelector('#pz-join [data-pf="join"]').disabled);
+      await page.press('#pz-join #pf-a', 'Enter');
+      ok(await until(page, () => (window.__ux || []).some((x) => x.startsWith('lpbond'))), 'Enter in the field presses it');
+      await page.click('[data-pm="eth"]');
+      ok(await until(page, () => document.querySelector('#pz-go').textContent === 'Waiting for the step under way' && document.querySelector('#pz-go').disabled), 'while it runs, the ETH button says it is waiting');
+      ok(await until(page, () => document.querySelector('#pz-go').textContent === 'Enter an amount', null, 20000), 'and is itself again once it ends');
+      clean(r, 'a join under way');
       await r.browser.close();
     }
   }

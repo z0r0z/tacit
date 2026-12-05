@@ -68,23 +68,35 @@ test('a token held at Taproot is listed under Bitcoin in Send (xtTaprootHeld) an
 });
 
 test('the Send picker says where a token held at Taproot is, since the balance on the right counts the Bitcoin address only', () => {
-  ok(/id === 'hx-sa' && \/\^xb0x\/\.test\(k\)/.test(page) && /bridged, at your Taproot address · move it in Notes to send/.test(page), 'no Taproot line in hxSubOf');
+  ok(/id === 'hx-sa' && hxIsXb\(k\)/.test(page) && /includes \$\{fmt\(v, bx\.tdec, 4\)\} just arrived from Ethereum · sent from there, no move needed/.test(page), 'no Taproot line in hxSubOf');
 });
 
 test('a token\'s portfolio rows (the held row and the Bitcoin-notes row) open its card, not the TAC page', () => {
-  ok(!/href: '#bridge'/.test(page), 'a row still links to #bridge, which the front page sends to /tac/');
+  // TAC's own row (key 'tacbridged') is meant to go to #bridge: the TAC page is TAC's bridge, as brBack('tac') says. Every OTHER token's row must not.
+  const other = page.split('\n').filter((l) => /href: '#bridge'/.test(l) && !/key: 'tacbridged'/.test(l));
+  ok(other.length === 0, 'a token row other than TAC\'s still links to #bridge, which the front page sends to /tac/');
+  ok(/key: 'tacbridged'[^\n]*href: '#bridge'/.test(page) && /k === 'tac' \? 'bridge'/.test(page), 'TAC\'s row and its way back agree on the TAC page');
   ok(/href: `#card=bridge:xb\$\{a\.key\.slice\(1\)\}`/.test(page) && /CHAIN_ASSETS\[c\] === x\)\.slice\(1\)/.test(page), 'the rows do not name the token\'s card');
 });
 
 test('a token moved to the Bitcoin address stops saying it is at Taproot: a read of this visit is trusted, and a kept one is not when the address already holds some', () => {
   ok(/function xtTaprootAmt\(r\)/.test(page) && /if \(XB\.pub === pub && XB\.notes\) return hxTaproot\(r\)\.v;/.test(page), 'no live-read rule');
   ok(/!\(\(BTC\.held \|\| \[\]\)\.some\(\(h\) => h\.id === r\.bridge\.hex && h\.balance > 0n\)\)/.test(page), 'a stale kept read still wins over the address balance');
-  ok(/const bx = hxBtcX\(k\), v = bx \? xtTaprootAmt\(bx\) : 0n;/.test(page), 'the Send picker line does not use it');
+  ok(/const bx = hxBtcX\(k\), v = bx \? bridgedTaproot\(XA\[bx\.bridge\.key\]\)\.v : 0n;/.test(page), 'the Send picker line reads only this visit\'s notes (a moved one is no longer at Taproot)');
+});
+
+test('tETH, cBTC, cUSD and cUSDT on Bitcoin have a Send key of their own (xbteth…), listed once the key holds some there, sent from Taproot like TAC', () => {
+  ok(/const HX_XB_BUILTIN = \{ xbteth: 'teth', xbcbtc: 'cbtc', xbcusd: 'cusd', xbcusdt: 'cusdt' \};/.test(page), 'no key table');
+  ok(/Object\.entries\(HX_XB_BUILTIN\)\.filter\(\(\[k, key\]\) => hxOnBitcoin\(XA\[key\]\) \|\| \(HX\.tab === 'send' && HX\.send === k\)\)/.test(page), 'xtSends does not list them');
+  ok(/const jobs = .*\.concat\(Object\.values\(HX_XB_BUILTIN\)\.map\(\(key\) => XA\[key\]\)\.filter\(\(a\) => crossed\(a\) \|\| xbCacheGet\(pub, a\)\)/s.test(page), 'the Send list does not read the built-in tokens');
+  ok(/Object\.hasOwn\(HX_XB_BUILTIN, k\) \? hxXbBuiltin\(k\) : null/.test(page), 'hxBtcX does not know them');
+  ok(/const hxXbSendTok = \(k\) =>/.test(page) && /const tokenOf = \(\) => \(tac \? hxTacSendTok\(\) : bx \? hxXbSendTok\(k\) : null\);/.test(page), 'the send does not use the Taproot-aware token');
+  ok(!/Move it to your Bitcoin address first, from the Bitcoin wallet’s Notes, then send it/.test(page), 'a token at Taproot still has to be moved first');
 });
 
 test('a moved note is counted once: the bridged read already lists the notes at the key\'s own address (every token but TAC), so the bridge tab and the portfolio do not add the address read', () => {
   ok(/xh && xa !== XA\.tac \? xh\.v : \(a\?\.balance \?\? 0n\) \+ \(xh\?\.v \?\? 0n\)/.test(page), 'the bridge tab adds both reads');
-  ok(/q\.runtime && q\.id === '0x' \+ a\.id && xbHeld\(k, q\)\?\.n\)\) continue;/.test(page), 'the portfolio lists a bridged token twice');
+  ok(/\(q\.runtime \|\| q === XA\.teth \|\| q === XA\.cusdt\) && q\.id === '0x' \+ a\.id && xbHeld\(k, q\)\?\.n\)\) continue;/.test(page), 'the portfolio lists a bridged token twice (tETH and cUSDT as much as a runtime one)');
 });
 
 test('the Send list reads the crossed tokens when Send is drawn, and never draws over an open picker', () => {

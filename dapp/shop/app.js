@@ -1,13 +1,13 @@
-import { makeConnect } from '/trade/connect.js?cb=c880746c';
-import { esc } from '/trade/sheet.js?cb=9e48db86';
+import { makeConnect } from '/trade/connect.js?cb=644623fa';
+import { esc } from '/trade/sheet.js?cb=dc9667e1';
 import { $, rpc } from '/trade/util.js?cb=9c8b4133';
 import { MULTICALL3, encodeBatch, decodeBatch } from '/trade/batch.js';
 import { readSpot, readPrecision } from '/trade/farm-read.js?cb=fb6ec72f';
-import { makeEvmTradeVenues, ZROUTER } from '/evm-trade-venues.js?cb=9aac0fac';
-import { SHOP, MARKET, TAC, TAC_NAME, FROM_BLOCK, TOPICS, foldShelf, sortShelf, filterShelf, zeroTiers, zerosOf, zerosText, zeroBits, addressParts, tacText, usdText, priceUsd, tacUsdFrom, tokenNumber,
+import { SHOP, MARKET, TAC, TAC_NAME, FROM_BLOCK, TOPICS, SNAPSHOT_URL, SHELF_API, shelfSnapshot, validSnapshot, logsFromSnapshot, foldShelf, sortShelf, filterShelf, zeroTiers, zerosOf, zerosText, zeroBits, addressParts, tacText, usdText, priceUsd, tacUsdFrom, tokenNumber,
   tokenUrl, buyData, buyWithPermitData, approveData, listingsData, balanceOfData, allowanceData, noncesData, ownerOfData, addressOfData, deployData, initcodeOf, parseTokenId, soldTo, forwarderInit,
-  forwardRefusal, decodeAddress, decodeListing, decodeWord, refusalWords, deployRefusal, deployFailed, ETH_AT_DEPLOY_ADDRESS, badRecipient, isAddress, ZAP, ZAP_MARGIN_BPS, buyWithEthData, retryAmountIn, pickVenue, ethText } from '/shop/shelf.js?cb=0182afe8';
-import { mountCards } from '/shop/cards-app.js?cb=2223f649';
+  forwardRefusal, decodeAddress, decodeListing, decodeWord, refusalWords, deployRefusal, deployFailed, ETH_AT_DEPLOY_ADDRESS, badRecipient, isAddress, ZAP, ZAP_MARGIN_BPS, buyWithEthData, retryAmountIn, pickVenue, ethText } from '/shop/shelf.js?cb=8191833d';
+import { mountCards } from '/shop/cards-app.js?cb=c89c3ccf';
+let vanityOn = false, vanityTab = null;               // whether the Addresses tab has been shown, and which tab is showing
 
 // The shop's shelf (contracts/src/VanityShop.sol): addresses that start with zeros, each a token the buyer can deploy a contract to on Ethereum. The page reads the shelf
 // from the shop's events, checks the one a buyer picks against the shop again, and sends one transaction: the buy, with a TAC permit signed first when the shop has no
@@ -16,7 +16,7 @@ import { mountCards } from '/shop/cards-app.js?cb=2223f649';
 // Where TAC is bought: the front page's swap, with ETH to TAC already chosen (its own "Buy TAC" button opens the same one).
 const BUY_TAC_URL = '/?from=ETH&to=TAC';
 const BUY_TAC = `<a href="${BUY_TAC_URL}">Buy TAC</a>`;
-const S = { shelf: [], logs: [], loaded: false, failed: false, bal: null, busy: null, note: '', bad: false, noteAt: null, to: '', done: null, tacUsd: null, tacEth: null, ethUsd: null, zeros: null, q: '' };
+const S = { shelf: [], logs: [], loaded: false, failed: false, stale: false, bal: null, busy: null, note: '', bad: false, noteAt: null, to: '', done: null, tacUsd: null, tacEth: null, ethUsd: null, zeros: null, q: '' };
 // the section at the bottom: the addresses this wallet holds, and what to put at the one chosen (a contract that passes ETH on, or the bytecode someone pastes)
 const U = { tokens: [], sel: '', otherId: '', kind: 'forward', to: '', init: '', busy: false, note: '', bad: false, result: null };
 const hex = (n) => '0x' + n.toString(16);
@@ -35,7 +35,7 @@ const ETH_MARK = '<svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg>
 const conn = makeConnect({
   describe: 'Buy an address that starts with zeros, for TAC', name: 'tacit shop', rewards: false,
   say: (t, b) => say(t, b), busy: () => !!S.busy,
-  onChange: () => { S.bal = null; S.to = ''; U.tokens = []; U.result = null; U.note = ''; render(); renderAfter(); renderUse(); readBalance(); readTokens(); },
+  onChange: () => { S.bal = null; S.to = ''; U.tokens = []; U.result = null; U.note = ''; render(); renderAfter(); renderUse(); if (vanityOn) { readBalance(); readTokens(); } },
 });
 const W = conn.W;
 $('#wallet-chip').hidden = false;
@@ -51,15 +51,40 @@ async function logsBetween(from, to) {
 }
 // the logs up to a few blocks under the head are kept, so a refresh reads only the blocks after them
 const SETTLE = 12, kept = { to: FROM_BLOCK - 1, logs: [] };
+// The shelf is not read from the shop's first block each visit: the site's snapshot and this browser's own copy (the newer of the two) stand for everything up to their block, and
+// only the blocks after it are asked for. The list is drawn from them at once, then again once the newest blocks are read. A snapshot that is behind shows an old price for a
+// moment; a buy asks the shop itself before it sends anything.
+const CACHE_KEY = 'tacit-shop-shelf-v1';
+let seeded = false;
+async function seedShelf() {
+  if (seeded) return;
+  seeded = true;
+  const found = [];
+  try { const c = validSnapshot(JSON.parse(localStorage.getItem(CACHE_KEY))); if (c) found.push(c); } catch { /* no copy here, or storage is shut: the site's copy and the chain remain */ }
+  // the API's copy (kept current by its cron) and the site's own file, asked together: the newer stands. Either is a shortcut: with neither, the chain is read from the shop's first block
+  await Promise.all([SHELF_API, SNAPSHOT_URL].map(async (u) => {
+    try { const r = await fetch(u, { cache: 'no-cache', signal: AbortSignal.timeout(4000) }); if (r.ok) { const s = validSnapshot(await r.json()); if (s) found.push(s); } } catch { /* not there, or not in time */ }
+  }));
+  const best = found.sort((a, b) => b.to - a.to)[0];
+  if (best && best.to > kept.to) {
+    kept.to = best.to; kept.logs = logsFromSnapshot(best);
+    S.logs = kept.logs; S.shelf = sortShelf(foldShelf(S.logs)); S.loaded = true; S.failed = false;
+    render();
+  }
+}
 async function readShelf() {
   try {
+    await seedShelf();
     const head = Number(BigInt(await rpc('eth_blockNumber', []))), settled = head - SETTLE, at = (l) => Number(BigInt(l.blockNumber));
     const fresh = kept.to < head ? await logsBetween(kept.to + 1, head) : [];
-    if (settled > kept.to) { kept.logs.push(...fresh.filter((l) => at(l) <= settled)); kept.to = settled; }
+    if (settled > kept.to) {
+      kept.logs.push(...fresh.filter((l) => at(l) <= settled)); kept.to = settled;
+      try { localStorage.setItem(CACHE_KEY, JSON.stringify(shelfSnapshot(kept.logs, kept.to))); } catch { /* a full or shut store only costs the next visit a longer read */ }
+    }
     S.logs = [...kept.logs, ...fresh.filter((l) => at(l) > kept.to)];
     S.shelf = sortShelf(foldShelf(S.logs));
-    S.loaded = true; S.failed = false;
-  } catch { S.failed = true; }
+    S.loaded = true; S.failed = false; S.stale = false;
+  } catch { S.stale = S.loaded; S.failed = !S.loaded; }       // a list already drawn from a snapshot stays, with a note that it may be behind: only a page with nothing to show says it failed
   render();
   if (W.account) readTokens();
 }
@@ -182,7 +207,17 @@ async function buy(id) {
 // ShopZap (contracts/src/ShopZap.sol) takes the ETH, swaps it into TAC through zRouter with the call built here (the legs the TAC tile builds, with the zap as the buyer and the
 // receiver of the TAC) and buys the address in the same transaction. The page finds the ETH that buys the price with a small margin over (the pool's quote for an amount, scaled
 // until it pays that), makes the whole call as a read first, and only then asks the wallet. The swap is held to the price itself, so a pool that moved too far reverts it all.
-const venues = makeEvmTradeVenues({ ethCall: (to, data, block = 'latest') => rpc('eth_call', [{ to, data }, block]) });
+// The swap code (evm-trade-venues.js and the guard it brings, 50 KB) is loaded when an ETH price is first asked for, and fetched ahead at idle a few seconds after the page starts
+// (its links are in the page's #warm template, written by the build), so a page that is only browsed never waits on it.
+let venuesP = null;
+function loadVenues() {
+  return (venuesP ||= (async () => {
+    const t = $('#warm');
+    if (t) document.head.append(t.content.cloneNode(true));
+    const m = await import('/evm-trade-venues.js?cb=9aac0fac');
+    return { ZROUTER: m.ZROUTER, venues: m.makeEvmTradeVenues({ ethCall: (to, data, block = 'latest') => rpc('eth_call', [{ to, data }, block]) }) };
+  })().catch((e) => { venuesP = null; throw e; }));
+}
 let zapLive = null;
 async function zapOn() {
   if (!ZAP) return false;
@@ -194,6 +229,7 @@ async function zapOn() {
 // A split between the two is not tried: it costs about 116,000 gas more, and at the size of a purchase here (a few dollars) no split pays that.
 // `to` receives the TAC: the zap (which spends it on the address in the same call), or the buyer's own wallet (the Zombis tab's ETH way, which then pays the shop).
 async function zapQuote(price, who, deadline, skip = [], to = ZAP) {
+  const { venues, ZROUTER } = await loadVenues();
   const target = (price * (10000n + ZAP_MARGIN_BPS)) / 10000n;
   let amountIn = S.tacEth ? BigInt(Math.ceil(Number(price) * S.tacEth * 1.03)) : 0n;
   if (amountIn <= 0n) amountIn = 10n ** 15n;
@@ -358,6 +394,7 @@ function render() {
   const anchored = !!S.noteAt && shown.some((x) => x.id === S.noteAt);
   let out = `<p class="eyebrow"><span>For sale${S.loaded ? ` · ${shown.length}${shown.length === S.shelf.length ? '' : ` of ${S.shelf.length}`}` : ''}</span><span class="who num">${W.account && S.bal !== null ? `${TAC_MARK}${esc(tacText(S.bal))} TAC` : ''}</span></p>`;
   out += `<p class="note need">Need TAC? <a href="${BUY_TAC_URL}">Buy it</a>.</p>`;     // at the top: a shelf of sixty rows would bury it
+  if (S.stale && S.loaded) out += `<p class="empty" id="stale">The newest changes could not be read, so this list may be a little behind. <button class="linkbtn" type="button" id="again">Try again</button></p>`;
   if (S.failed && !S.loaded) out += `<p class="empty">The list could not be read. <button class="linkbtn" type="button" id="again">Try again</button></p>`;
   else if (!S.loaded) out += `<p class="empty">Reading the shop.</p>`;
   else if (!S.shelf.length) out += `<p class="empty">Nothing for sale right now.</p>`;
@@ -440,9 +477,16 @@ $('#shelf').addEventListener('click', (e) => { const b = e.target.closest?.('[da
 render();
 renderAfter();
 renderUse();
-readShelf();
 readPrice();
-setInterval(() => { if (!S.busy && !document.hidden) readShelf(); }, 60_000);
+// The Addresses tab's shelf (the snapshot, the API's copy, the logs after them, the wallet's balance and addresses) is read when that tab is first shown, and kept fresh only while it
+// is the one on screen: the NFTs tab, the shop's first page, has no use for any of it. shop/cards-app.js announces each tab as it shows.
+setInterval(() => { if (vanityOn && vanityTab === 'addresses' && !S.busy && !document.hidden) readShelf(); }, 60_000);
 setInterval(() => { if (!document.hidden) readPrice(); }, 5 * 60_000);
+document.addEventListener('shop-tab', (e) => {
+  vanityTab = e.detail;
+  if (vanityTab === 'addresses' && !vanityOn) { vanityOn = true; readShelf(); readBalance(); }
+});
 // the second tab: Zombis and zOrgz (shop/cards-app.js), on the same wallet, node and prices
 mountCards({ conn, rpc, $, esc, prices: () => ({ tacUsd: S.tacUsd, ethUsd: S.ethUsd }), quoteEthToTac: (price, who, deadline, skip, to = who) => zapQuote(price, who, deadline, skip, to), TAC, TAC_NAME, balanceOfData, allowanceData, noncesData, approveData, MULTICALL3, encodeBatch, decodeBatch, usdText });
+// the swap code is fetched ahead once the page has settled, so the first ETH price does not wait on it
+setTimeout(() => { loadVenues().catch(() => {}); }, 4000);

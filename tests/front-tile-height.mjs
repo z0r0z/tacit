@@ -41,6 +41,9 @@ try {
     const page = await ctx.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(String(e)));
+    // (the card measured here is the page's own, the one a visitor has once they have chosen for themselves: while the landing opens on the Bitcoin and ETH swap, hxPromoStart,
+    // that swap's height is held instead, which tests/front-promo.mjs measures)
+    await page.addInitScript(() => { try { localStorage.setItem('tacit-hx-promo-off-v1', '1'); } catch { } });
     await page.addInitScript(() => { window.__held = 0; new MutationObserver(() => { const e = document.querySelector('#hx'); if (e && !window.__held) window.__held = Math.round(e.getBoundingClientRect().height); }).observe(document, { childList: true, subtree: true }); });
     await page.goto(`http://127.0.0.1:${PORT}/`, { waitUntil: 'commit' });
     await page.waitForSelector('#hx-swap #amt', { timeout: 60000 });

@@ -309,6 +309,31 @@ test('the next block\'s rate is read from the explorers\' target 1, apart from t
   assert.equal(await btc.nextFeeRate(), 10, 'the next block (target 1), rounded up');
 });
 
+test('ownBase: a fee estimate asks our own node alone, and the shared explorers only when it fails, gives nothing, is over the solo ceiling, or is cooling', async () => {
+  const fees = { 1: 9.2, 3: 2.1, 6: 1.5 };
+  const hosts = ['a.test', 'own.test', 'c.test'];
+  const ok = chainOf(hosts, (u) => (u.pathname.endsWith('/fee-estimates') ? json(fees) : gone()), { feeTarget: '3', ownBase: 'https://own.test/api/' });
+  assert.equal(await ok.btc.feeRate(), 3);
+  assert.deepEqual(ok.seen, ['own.test'], 'only the own node was asked');
+  // it fails: the others answer, and it is left alone for a while (not asked again at once)
+  const down = chainOf(hosts, (u) => (u.hostname === 'own.test' ? json('busy', 503) : u.pathname.endsWith('/fee-estimates') ? json(fees) : gone()), { feeTarget: '3', ownBase: 'https://own.test/api', feeFreshMs: 0 });
+  assert.equal(await down.btc.feeRate(), 3);
+  assert.equal(down.seen.filter((h) => h === 'own.test').length, 1);
+  assert.ok(down.seen.includes('a.test') && down.seen.includes('c.test'), 'the others were asked');
+  const mark = down.seen.length;
+  await down.btc.feeRate(0);
+  assert.notEqual(down.seen[mark], 'own.test', 'a node that just failed is not asked first, alone, again at once');
+  assert.ok(down.seen.slice(mark).includes('a.test'), 'the others answer that estimate');
+  // it says something over the solo ceiling: the others are asked and the median stands
+  const high = chainOf(hosts, (u) => (u.pathname.endsWith('/fee-estimates') ? json({ 3: u.hostname === 'own.test' ? 900 : 12 }) : gone()), { feeTarget: '3', ownBase: 'https://own.test/api' });
+  assert.equal(await high.btc.feeRate(), 12, 'one word of 900 is not taken alone');
+  assert.equal(high.seen.filter((h) => h === 'own.test').length, 1, 'the own node is not asked twice for one estimate');
+  // no ownBase: as before, three explorers are asked
+  const none = chainOf(hosts, (u) => (u.pathname.endsWith('/fee-estimates') ? json(fees) : gone()), { feeTarget: '3' });
+  await none.btc.feeRate();
+  assert.equal(none.seen.length, 3);
+});
+
 test('a quick look for a transaction stops at two that agree it is not there, and a full read under way at the same time still asks every explorer', async () => {
   const q = chainOf(['a.test', 'b.test', 'c.test', 'd.test'], () => gone());
   assert.equal(await q.btc.fetchTx(tid(11), { quick: true }), null);

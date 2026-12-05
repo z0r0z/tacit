@@ -30,3 +30,7 @@ overflow-checks = true
 
 [dev-dependencies]
 sha2 = "0.10"
+
+[[bin]]
+name = "bench-cycles"
+path = "src/bin/bench_cycles.rs"

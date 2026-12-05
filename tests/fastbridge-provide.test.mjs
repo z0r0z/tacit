@@ -162,6 +162,39 @@ test('Bridgers see you: the panel says whether the offer stands on a board, why 
   assert.equal(m.$('pv-run').querySelector('img'), null);
 });
 
+test('a price for TAC that came out of the shielded pool: the field shows only while that TAC is refused, blank keeps refusing, a bad one is said, a good one is kept for the key and sent with the start', async () => {
+  const m = mount({ refreshMs: 20 });
+  await m.load();
+  assert.equal(m.$('pv-lin-f').hidden, true, 'taking any TAC needs no price');
+  m.$('pv-any').checked = false; m.$('pv-any').dispatchEvent(new m.dom.window.Event('change', { bubbles: true }));
+  assert.equal(m.$('pv-lin-f').hidden, false, 'refusing it, the price can be named');
+  assert.match(text(m.$('pv-set')), /Leave it blank to keep refusing/);
+  for (const bad of ['abc', '0', '0.001', '51', '-2']) {
+    m.$('pv-lin').value = bad; m.$('pv-go').click();
+    await until(() => /The extra fee is a percentage from 0\.01 to 50/.test(m.$('pv-st').textContent), `refused: ${bad}`);
+    assert.equal(m.stub.calls.starts.length, 0, `nothing started for ${bad}`);
+  }
+  m.$('pv-lin').value = '2'; m.$('pv-go').click();
+  await until(() => m.stub.calls.starts.length === 1, 'the start');
+  assert.equal(m.stub.calls.starts[0].settings.anyTac, false);
+  assert.equal(m.stub.calls.starts[0].settings.lineageBps, 200);
+  assert.equal(m.saved.at(-1).lineageBps, 200, 'kept for the key');
+  const again = mount({ refreshMs: 20, kept: [['03' + 'cd'.repeat(32), { feeBps: 30, maxAmount: String(100n * TAC), anyTac: false, lineageBps: 150 }]] });
+  await again.load();
+  assert.equal(again.$('pv-lin').value, '1.50'); assert.equal(again.$('pv-lin-f').hidden, false);
+  // a price kept from before the key took any TAC is not sent: it has no use then
+  const back = mount({ refreshMs: 20, kept: [['03' + 'cd'.repeat(32), { feeBps: 30, maxAmount: String(100n * TAC), anyTac: true, lineageBps: 150 }]] });
+  await back.load();
+  assert.equal(back.$('pv-lin').value, ''); back.$('pv-go').click();
+  await until(() => back.stub.calls.starts.length === 1, 'the start');
+  assert.ok(!('lineageBps' in back.stub.calls.starts[0].settings));
+  // blank while refusing is no price: the key refuses, as it did
+  const none = mount({ refreshMs: 20 }); await none.load();
+  none.$('pv-any').checked = false; none.$('pv-go').click();
+  await until(() => none.stub.calls.starts.length === 1, 'the start');
+  assert.ok(!('lineageBps' in none.stub.calls.starts[0].settings));
+});
+
 test('taking TAC that came out of the shielded pool is on unless it is switched off: the panel says what it means, keeps the choice for the key and sends it with the start', async () => {
   const m = mount({ refreshMs: 20 });
   await m.load();

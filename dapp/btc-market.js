@@ -105,6 +105,7 @@ function createMarket(host, ctx) {
     lastOk: 0, lastErr: null, timer: null, statsAt: 0,
     lane: ctx.initialLane === 'eth' && ctx.mountEth ? 'eth' : 'btc',
     quote: null,
+    track: new Map(), trackSig: '', trackBusy: false, trackRead: false, trackedOnly: false,
     sells: new Map(Object.entries(LS.get(`tacit-btc-market-sells-v1:${aid}`, {}))),
   };
   const savePref = () => LS.set(prefKey, {
@@ -122,7 +123,7 @@ function createMarket(host, ctx) {
     live: $('[data-k=live]'), price: $('[data-k=price]'), usd: $('[data-k=usd]'), chg: $('[data-k=chg]'),
     stats: $('[data-k=stats]'), chart: $('[data-k=chart]'), chartWrap: $('[data-k=chart-wrap]'), chartSum: $('[data-k=chart-sum]'), avail: $('[data-k=avail]'),
     asks: $('[data-k=asks]'), bids: $('[data-k=bids]'), spread: $('[data-k=spread]'), bookNote: $('[data-k=book-note]'),
-    bidMore: $('[data-k=bid-more]'),
+    bidMore: $('[data-k=bid-more]'), bidKinds: $('[data-k=bid-kinds]'), askKinds: $('[data-k=ask-kinds]'),
     ticket: $('[data-k=ticket]'), amount: $('[data-k=amount]'), price2: $('[data-k=limit-price]'), total: $('[data-k=total]'), modeNote: $('[data-k=mode-note]'),
     unitBtn: $('[data-k=unit]'), chips: $('[data-k=chips]'), bal: $('[data-k=bal]'), quote: $('[data-k=quote]'),
     go: $('[data-k=go]'), fine: $('[data-k=fine]'), opts: $('[data-k=opts]'),
@@ -202,8 +203,10 @@ function createMarket(host, ctx) {
           </div>
           <div class="bm-book">
             <div class="bm-book-head"><span>Price <em>sats</em></span><span>Amount <em>${T}</em></span><span>Total <em>sats</em></span></div>
+            <div class="bm-kinds" data-k="ask-kinds"></div>
             <div class="bm-asks" data-k="asks"></div>
             <div class="bm-spread" data-k="spread"></div>
+            <div class="bm-kinds" data-k="bid-kinds"></div>
             <div class="bm-bids" data-k="bids"></div>
             <button type="button" class="bm-more" data-k="bid-more" data-act="more-bids" hidden></button>
             <div class="bm-book-note" data-k="book-note"></div>
@@ -233,6 +236,34 @@ function createMarket(host, ctx) {
 
   const eligibleAsks = () => S.book.asks.filter((a) => !a.mine && (S.includeMaker || a.instant));
   const eligibleBids = () => S.book.bids.filter((b) => !b.mine && (S.includeManual || b.auto));
+  // Which lots the bridge to Ethereum can carry (ctx.tracking, where the host has it): a lot whose note the bridge's proof does not track is
+  // 'untracked'. It is valid and trades here, and it may never be able to cross, so the book marks it and a buy says so before it is made.
+  // S.track is by the lot's outpoint. A lot the host has said nothing certain of is 'not checked': made since the bridge last looked (its
+  // block can be half a day ahead of the bridge), not read yet, or an offer that names no note. It is marked as its own thing, so that a lot
+  // with no mark is one the bridge tracks, and a buy of only what the bridge tracks takes neither kind. Nothing is marked until the host has
+  // told something of some lot (S.trackRead): an asset with no bridge, or a host that could not read the bridge's list, marks none.
+  const trackOf = (a) => { const o = a?.raw?.asset_outpoint; return o ? S.track.get(`${o.txid}:${Number(o.vout)}`) : undefined; };
+  const stays = (a) => trackOf(a) === 'untracked';
+  const crosses = (a) => { const t = trackOf(a); return t === 'tracked' || t === 'bound'; };
+  const unsure = (a) => S.trackRead && !a.mine && !stays(a) && !crosses(a);
+  const onlyCrossing = () => ({ ...S.book, asks: S.book.asks.filter(crosses) });
+  const buyBook = () => (S.trackedOnly ? onlyCrossing() : S.book);
+  async function readTracking() {
+    if (!ctx.tracking || S.trackBusy || S.destroyed) return;
+    S.trackBusy = true;
+    try {
+      const raws = S.book.asks.filter((a) => !a.mine && a.raw?.asset_outpoint).map((a) => a.raw);
+      const got = await ctx.tracking(raws);
+      if (!got || S.destroyed) return;
+      // what the host says is added to what is known, for the lots still on the book: while the host reloads the bridge's list it can say
+      // nothing for a moment, and a lot that was marked must not lose its mark (or a buy its warning) for that
+      const here = new Set(raws.map((r) => `${r.asset_outpoint.txid}:${Number(r.asset_outpoint.vout)}`));
+      const m = new Map([...S.track].filter(([k]) => here.has(k)));
+      for (const [k, v] of got) m.set(k, v);
+      const sig = [...m].map(([k, v]) => `${k}=${v}`).sort().join(',');
+      if (sig !== S.trackSig) { S.trackSig = sig; S.track = m; if (m.size) S.trackRead = true; S.levelsSig = ''; paintBook(); paintQuote(); }
+    } catch { } finally { S.trackBusy = false; }
+  }
   const refUnit = () => {
     const a = ctx.asset();
     return (S.side === 'buy' ? eligibleAsks()[0]?.unit : eligibleBids()[0]?.unit) || a.markUnit || null;
@@ -330,10 +361,18 @@ function createMarket(host, ctx) {
       : (lv.flag === 'auto' ? 'A watchtower settles this bid for the bidder, usually within a couple of minutes.' : 'Settles only while the bidder\'s wallet is online.');
     if (lv.flag === 'mine') { tag = '<i class="bm-tag you">you</i>'; why = 'Your order — manage it under Your orders.'; }
     else if (side === 'ask' && lv.flag === 'maker') tag = '<i class="bm-dot wait" aria-label="seller confirms"></i>';
+    const stay = side === 'ask' && lv.flag !== 'mine' ? lv.rows.filter(stays).length : 0;
+    const open = side === 'ask' && lv.flag !== 'mine' ? lv.rows.filter(unsure).length : 0, all = lv.rows.length;
+    // (a price with both kinds says the worse, and its title counts both: what is left is what the bridge tracks)
+    const openSaid = open ? `${open === all ? 'The' : `${open} of these pieces: the`} bridge to Ethereum has not checked this ${T} yet (it is new, or not read yet), so it cannot say whether it will be able to cross. ` : '';
+    if (stay) { tag += `<i class="bm-tag stay" aria-label="the bridge does not track this TAC">${stay === all ? 'no bridge' : 'part no bridge'}</i>`; why = `${stay === all ? 'The' : `${stay} of these pieces: the`} bridge to Ethereum does not track this ${T}. It trades on Bitcoin and may never be able to cross. ${openSaid}${why}`; }
+    else if (open) { tag += `<i class="bm-tag young" aria-label="the bridge has not checked this TAC yet">${open === all ? 'not checked' : 'part not checked'}</i>`; why = `${openSaid}${why}`; }
     else if (side === 'bid' && lv.flag === 'auto') tag = '<i class="bm-dot auto" aria-label="auto-settles"></i>';
+    else if (side === 'bid' && lv.flag === 'manual') tag = '<i class="bm-tag slow" aria-label="waits for the bidder to be online">slow</i>';
+    const slow = side === 'bid' && lv.flag === 'manual';
     const pieces = lv.count > 1 ? `${lv.count} ${side === 'ask' ? 'pieces' : 'bids'} · ` : '';
-    return `<button type="button" class="bm-row ${side}" data-act="row" data-side="${side}" data-key="${esc(lv.key)}" style="--w:${depthPct}%" title="${esc(pieces + why + ' Click to ' + (side === 'ask' ? 'buy' : 'sell') + ' up to this price.')}">
-      <span class="p">${fmtUnit(lv.unit)}</span><span class="a">${tag}${fmtAmount(lv.amount, dec, 4)}</span><span class="t">${fmtSats(lv.sats)}</span></button>`;
+    return `<button type="button" class="bm-row ${side}${slow ? ' slow' : ''}" data-act="row" data-side="${side}" data-key="${esc(lv.key)}" style="--w:${depthPct}%" title="${esc(pieces + why + ' Click to ' + (side === 'ask' ? 'buy' : 'sell') + ' up to this price.')}">
+      <span class="p">${fmtUnit(lv.unit)}${lv.count > 1 ? `<i class="bm-n">×${lv.count}</i>` : ''}</span><span class="a${tag ? ' tagged' : ''}">${tag ? `<span class="mk">${tag}</span>` : ''}${fmtAmount(lv.amount, dec, 4)}</span><span class="t">${fmtSats(lv.sats)}</span></button>`;
   }
 
   function foldRowHtml(f) {
@@ -355,17 +394,17 @@ function createMarket(host, ctx) {
     const bidShown = S.showAllBids ? bidLv : bidLv.slice(0, LADDER_ROWS);
     const cum = (ls) => { let t = 0; return ls.map((l) => (t += l.sats)); };
     const askCum = cum(askShown), bidCum = cum(bidShown);
-    const maxCum = Math.max(askCum[askCum.length - 1] || 0, bidCum[bidCum.length - 1] || 0, 1);
-    const pct = (v) => Math.max(1, Math.round((v / maxCum) * 100));
+    // each side shaded on its own scale, so a thin side still reads
+    const pct = (v, cum) => Math.max(1, Math.round((v / (cum[cum.length - 1] || 1)) * 100));
     const foldRow = fold.far && (S.showAllAsks || askLv.length <= LADDER_ROWS) ? foldRowHtml(fold.far) : '';   // (only when every nearer level is drawn: it stands past the last of them)
     const sig = [askShown, bidShown].map((ls) => ls.map((l) => l.key + ':' + l.amount + ':' + l.count).join(',')).join('|') + S.showAllAsks + S.showAllBids + S.showFarAsks + (foldRow ? fold.far.count + ':' + fold.far.amount : '');
     if (sig !== S.levelsSig) {
       S.levelsSig = sig;
       el.asks.innerHTML = askShown.length
-        ? foldRow + askShown.map((l, i) => rowHtml(l, 'ask', pct(askCum[i]))).reverse().join('')
+        ? foldRow + askShown.map((l, i) => rowHtml(l, 'ask', pct(askCum[i], askCum))).reverse().join('')
         : `<div class="bm-empty">No one is selling right now.${S.side === 'buy' ? ' Place a limit bid and sellers can fill it.' : ''}</div>`;
       el.bids.innerHTML = bidShown.length
-        ? bidShown.map((l, i) => rowHtml(l, 'bid', pct(bidCum[i]))).join('')
+        ? bidShown.map((l, i) => rowHtml(l, 'bid', pct(bidCum[i], bidCum))).join('')
         : `<div class="bm-empty">No one is bidding right now.${S.side === 'sell' ? ' List at your price and buyers can take it.' : ''}</div>`;
       S.ladder = { ask: new Map(askLv.map((l) => [l.key, l])), bid: new Map(bidLv.map((l) => [l.key, l])) };
     }
@@ -404,8 +443,18 @@ function createMarket(host, ctx) {
     }
     if (b.asks.some((x) => !x.mine && x.whole)) legend.push('Asks sell as whole pieces');
     if (b.asks.some((x) => !x.mine && !x.instant)) legend.push('<i class="bm-dot wait"></i> the seller confirms your claim');
-    if (b.bids.some((x) => !x.mine && x.auto)) legend.push('<i class="bm-dot auto"></i> settles automatically');
-    if (b.bids.some((x) => !x.mine && !x.auto)) legend.push('some bids need the bidder online');
+    // the two kinds of bid are told apart where the bids are, not under the book: a holder who is selling reads the bids first
+    const anyAuto = b.bids.some((x) => !x.mine && x.auto), anySlow = b.bids.some((x) => !x.mine && !x.auto);
+    const kinds = anySlow
+      ? `${anyAuto ? '<span><i class="bm-dot auto"></i>sells in about a minute</span>' : ''}<span><i class="bm-tag slow">slow</i>sells only when the bidder is online · can take hours</span>`
+      : '';
+    if (el.bidKinds.innerHTML !== kinds) el.bidKinds.innerHTML = kinds;
+    const anyStay = b.asks.some((x) => !x.mine && stays(x)), anyOpen = b.asks.some(unsure);
+    const askKinds = (anyStay ? `<span><i class="bm-tag stay">no bridge</i>the bridge to Ethereum does not track this ${T} · it may have to stay on Bitcoin</span>` : '')
+      + (anyOpen ? `<span><i class="bm-tag young">not checked</i>the bridge has not checked this ${T} yet · it cannot say if it will cross</span>` : '')
+      + (S.trackedOnly ? `<span><button type="button" class="bm-link" data-act="all-lots">buying only ${T} the bridge tracks · undo</button></span>` : '');
+    if (el.askKinds.innerHTML !== askKinds) el.askKinds.innerHTML = askKinds;
+    if (anyAuto && !anySlow) legend.push('<i class="bm-dot auto"></i> settles automatically');
     const nb = [...legend, ...notes.map(esc)].map((t) => `<span>${t}</span>`).join('');
     if (el.bookNote.innerHTML !== nb) el.bookNote.innerHTML = nb;
   }
@@ -536,7 +585,7 @@ function createMarket(host, ctx) {
     if (!o || o.incomplete) return { order: o, empty: true };
     if (o.type === 'market' && o.side === 'buy') {
       const maxUnit = maxBuyUnit();
-      const plan = planBuy(S.book, { spendSats: o.spendSats ?? null, receiveBase: o.receiveBase ?? null, maxUnit, includeIntents: S.includeMaker });
+      const plan = planBuy(buyBook(), { spendSats: o.spendSats ?? null, receiveBase: o.receiveBase ?? null, maxUnit, includeIntents: S.includeMaker });
       return { order: o, plan, maxUnit };
     }
     if (o.type === 'market' && o.side === 'sell') {
@@ -545,7 +594,7 @@ function createMarket(host, ctx) {
       return { order: o, plan, minUnit };
     }
     if (o.side === 'buy') {
-      const now = planBuy(S.book, { spendSats: o.totalSats, maxBase: o.base, maxUnit: o.unit, includeIntents: S.includeMaker });
+      const now = planBuy(buyBook(), { spendSats: o.totalSats, maxBase: o.base, maxUnit: o.unit, includeIntents: S.includeMaker });
       return { order: o, plan: now, limit: true };
     }
     const bestSellable = eligibleBids()[0]?.unit;
@@ -602,6 +651,20 @@ function createMarket(host, ctx) {
     if (el.avail.innerHTML !== h) el.avail.innerHTML = h;
   }
 
+  // What of a buy is TAC the bridge does not track, said before the buy with the way to leave it out; and, once it is left out, that it is
+  function stayNote(p) {
+    const lots = (p?.fills || []).filter((f) => stays(f.ask)), fresh = (p?.fills || []).filter((f) => unsure(f.ask));
+    if (lots.length || fresh.length) {
+      const said = (fs) => `${fmtAmount(fs.reduce((x, f) => x + f.amount, 0n), dec, 4)} ${T} of this (${fs.length === 1 ? 'one piece' : `${fs.length} pieces`})`;
+      return (lots.length ? `<div class="bm-q bm-warn">${said(lots)} is ${T} the bridge to Ethereum does not track. It trades on Bitcoin, and may never be able to cross.</div>` : '')
+        + (fresh.length ? `<div class="bm-q bm-warn">${said(fresh)} is ${T} the bridge to Ethereum has not checked yet. It cannot say whether it will be able to cross.</div>` : '')
+        + `<div class="bm-actions"><button type="button" class="bm-btn" data-act="tracked-only">Buy only ${T} the bridge tracks</button></div>`;
+    }
+    return trackedOnlyNote();
+  }
+  // (said wherever a buy is planned while the option is on, the plan that finds nothing among them: the way back is never out of reach)
+  const trackedOnlyNote = () => (S.trackedOnly ? `<div class="bm-q bm-muted">Buying only ${T} the bridge to Ethereum tracks. <button type="button" class="bm-link" data-act="all-lots">Include the rest</button></div>` : '');
+
   function offMarketNote(p, side) {
     const mark = ctx.asset().markUnit;
     if (!(mark > 0) || !p?.avgUnit) return '';
@@ -637,7 +700,7 @@ function createMarket(host, ctx) {
         if (!S.book.asks.some((a) => !a.mine)) why = 'No one is selling right now.';
         else if (cheapBig && o.spendSats != null) why = `The cheapest offer is one piece of ${fmtAmount(cheapBig.ask.amount, dec, 4)} ${T} for ${fmtSats(cheapBig.ask.sats)} sats — more than you entered.`;
         else if (cheapBig) why = `Offers at this price come in larger pieces than you asked for (smallest: ${fmtAmount(cheapBig.ask.amount, dec, 4)} ${T}).`;
-        const wide = S.book.asks.some((a) => !a.mine) ? planBuy(S.book, { spendSats: o.spendSats ?? null, receiveBase: o.receiveBase ?? null, maxUnit: Infinity, includeIntents: S.includeMaker }) : null;
+        const wide = S.book.asks.some((a) => !a.mine) ? planBuy(buyBook(), { spendSats: o.spendSats ?? null, receiveBase: o.receiveBase ?? null, maxUnit: Infinity, includeIntents: S.includeMaker }) : null;
         const best = eligibleAsks()[0]?.unit;
         const bid = bidOutcome(o);
         const bidLabel = bid ? `Bid ${fmtAmount(bid.base, dec, 4)} ${T} at ${fmtUnit(bid.unit)}` : 'Bid at my price';
@@ -650,7 +713,7 @@ function createMarket(host, ctx) {
         } else {
           offer = `<div class="bm-actions"><button type="button" class="bm-btn" data-act="to-limit">${bid ? bidLabel : 'Place a bid at my price'}</button></div>`;
         }
-        html = `<div class="bm-q">${why}</div>${offer}`;
+        html = `<div class="bm-q">${why}</div>${offer}${trackedOnlyNote()}`;
         el.quote.innerHTML = html;
         setGo('No match at this price', false);
         return;
@@ -660,6 +723,7 @@ function createMarket(host, ctx) {
       html += row('Average price', `${fmtUnit(p.avgUnit)} sats/${T}`);
       html += row('Network fees', `≈ ${fmtSats(p.feesEst)} sats`, 'muted');
       html += offMarketNote(p, 'buy');
+      html += stayNote(p);
       if (p.leftoverSats >= DUST && o.spendSats != null) html += `<div class="bm-q bm-note">${fmtSats(p.leftoverSats)} sats can't fill at this price and stay in your wallet.</div>`;
       if (p.shortBase > 0n) html += `<div class="bm-q bm-note">Only ${fmtAmount(p.amount, dec, 4)} ${T} is for sale within your max price.</div>`;
       if (p.overBase > 0n) html += `<div class="bm-q bm-note">Includes ${fmtAmount(p.overBase, dec, 4)} ${T} extra — offers are sold in whole pieces.</div>`;
@@ -700,15 +764,25 @@ function createMarket(host, ctx) {
         return;
       }
       html += row('You get', `<b>${fmtSats(p.sats)} sats</b>${usd(p.sats)}`, 'big');
-      html += row('You sell', `${fmtAmount(p.amount, dec, 6)} ${T}`);
+      const part = p.leftoverBase > 0n;
+      html += row('You sell', `${fmtAmount(p.amount, dec, 6)} ${T}${part ? ` <em>of ${fmtAmount(o.sellBase, dec, 6)}</em>` : ''}`);
       html += row('Average price', `${fmtUnit(p.avgUnit)} sats/${T}`);
       html += row('Network fees', `≈ ${fmtSats(p.feesEst)} sats`, 'muted');
       html += offMarketNote(p, 'sell');
-      if (p.leftoverBase > 0n) html += `<div class="bm-q bm-note">${fmtAmount(p.leftoverBase, dec, 4)} ${T} has no matching bid and stays in your wallet.</div>`;
+      // Bids this sale passes over because their bidder has to be online: named with their price, so a sale at a worse price than the book
+      // shows, or of less than was typed, says why, and the choice to offer to them is beside it
+      const floor = minSellUnit();
+      const over = S.includeManual ? [] : S.book.bids.filter((b) => !b.mine && !b.auto && b.unit >= floor && (part || b.unit > p.worstUnit));
+      if (over.length) {
+        const top = over.reduce((x, b) => Math.max(x, b.unit), 0), sum = over.reduce((x, b) => x + b.amount, 0n);
+        const which = `${over.length === 1 ? 'A bid' : `${over.length} bids`} ${over.length === 1 ? 'at' : 'up to'} <b>${fmtUnit(top)}</b> sats/${T} (${fmtAmount(sum, dec, 4)} ${T}) ${over.length === 1 ? 'is' : 'are'} left out: ${over.length === 1 ? 'it sells' : 'they sell'} only when the bidder is online, which can take hours.`;
+        html += `<div class="bm-q bm-note">${part ? `Only ${fmtAmount(p.amount, dec, 4)} of your ${fmtAmount(o.sellBase, dec, 4)} ${T} sells now; ${fmtAmount(p.leftoverBase, dec, 4)} ${T} stays in your wallet. ` : ''}${which}</div>`;
+        html += `<div class="bm-actions"><button type="button" class="bm-btn" data-act="inc-manual-now">Include ${over.length === 1 ? 'that bid' : 'those bids'}</button><button type="button" class="bm-btn ghost" data-act="to-limit">List at my price</button></div>`;
+      } else if (part) html += `<div class="bm-q bm-note">Only ${fmtAmount(p.amount, dec, 4)} of your ${fmtAmount(o.sellBase, dec, 4)} ${T} sells now: no other bid is within your min price. ${fmtAmount(p.leftoverBase, dec, 4)} ${T} stays in your wallet.</div>`;
       html += `<div class="bm-q bm-muted">${p.needsBidder ? 'Completes when each bidder\'s wallet settles — some may take hours.' : 'Completes in about a minute — keep this tab open until it does.'}</div>`;
       el.quote.innerHTML = html;
       if (m && m.unlocked && m.sats != null && m.sats < p.feesEst) { needSats(p.feesEst, m.sats); return; }
-      setGo('Review sell', true, 'review');
+      setGo(part ? `Review sell of ${fmtAmount(p.amount, dec, 4)} ${T}` : 'Review sell', true, 'review');
       return;
     }
     if (o.side === 'buy') {
@@ -718,7 +792,9 @@ function createMarket(host, ctx) {
       const bidBase = limitBidBase(o, nowFill, restSats);
       html += row('Total', `<b>up to ${fmtSats(o.totalSats)} sats</b>${usd(o.totalSats)}`, 'big');
       if (nowFill) html += row('Fills now', `${fmtAmount(nowFill.amount, dec, 4)} ${T} for ${fmtSats(nowFill.sats)} sats`);
+      if (nowFill) html += stayNote(nowFill);
       if (bidBase > 0n) html += row(nowFill ? 'Rest becomes a bid' : 'Your bid', `${fmtAmount(bidBase, dec, 4)} ${T} at ${fmtUnit(o.unit)}`);
+      if (bidBase > 0n && S.trackedOnly) html += `<div class="bm-q bm-note">A bid is filled by whoever sells into it, with ${T} the bridge tracks or not: only what is bought now is chosen.</div>`;
       if (bidBase > 0n) html += existingOrderNote('buy', o.unit);
       const bidSats = bidBase > 0n ? satsForAmount(bidBase, o.unit, dec) : 0;
       const wt = watchtowerState(bidSats);
@@ -1072,6 +1148,7 @@ function createMarket(host, ctx) {
       rebuildBook();
       paintAll();
       paintChart();
+      readTracking();
       loadFeeRate();
     })().finally(() => { inflight = null; });
     return inflight;
@@ -1303,6 +1380,7 @@ function createMarket(host, ctx) {
     const steps = [];
     const stepFor = (f) => { const s = { status: 'queued', label: fillLabel(f), fill: f }; steps.push(s); return s; };
     plan0.fills.forEach(stepFor);
+    const keepTracked = S.trackRead && plan0.fills.length > 0 && plan0.fills.every((f) => crosses(f.ask));
     let stop = false;
     const paint = (title) => {
       md.set(`<h2>${title}</h2>${stepsHtml(steps)}`);
@@ -1370,7 +1448,8 @@ function createMarket(host, ctx) {
         ? { spendSats: Math.min(order.spendSats, bounds.maxSats) - spent }
         : { receiveBase: order.receiveBase - got };
       if ((left.spendSats != null && left.spendSats < DUST) || (left.receiveBase != null && left.receiveBase <= 0n)) break;
-      const np = planBuy(S.book, { ...left, maxUnit: bounds.maxUnit, includeIntents: S.includeMaker, excludeIds: tried });
+      // (a buy that was planned from lots the bridge tracks alone, with no warning to give, is not carried on with lots it does not: the buyer was told nothing of them)
+      const np = planBuy(S.trackedOnly || keepTracked ? onlyCrossing() : S.book, { ...left, maxUnit: bounds.maxUnit, includeIntents: S.includeMaker, excludeIds: tried });
       const ok = np.fills.length && withinBounds(np, { maxSats: bounds.maxSats - spent, maxUnit: bounds.maxUnit });
       if (!ok) { steps.push({ status: 'skipped', label: 'No other offers within your price limit — stopped here' }); break; }
       np.fills.forEach((f) => { const s = stepFor(f); s.note = 're-routed'; s.rerouted = true; queue.push(s); });
@@ -1751,6 +1830,7 @@ function createMarket(host, ctx) {
     }
     if (act === 'allow-price') { S.limitAt = { side: S.side, unit: Number(t.dataset.v) }; paintOpts(); paintQuote(); return; }
     if (act === 'inc-manual-now') { S.includeManual = true; savePref(); paintOpts(); paintQuote(); return; }
+    if (act === 'tracked-only' || act === 'all-lots') { S.trackedOnly = act === 'tracked-only'; S.levelsSig = ''; paintBook(); paintQuote(); return; }
     if (act === 'to-market') { S.type = 'market'; prime({ type: 'market', sellBase: parseAmount(el.amount.value, dec) || undefined }); return; }
     if (act === 'unit') {
       if (S.side !== 'buy' || S.type !== 'market') return;

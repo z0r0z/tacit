@@ -65,8 +65,33 @@ export function settleCalldata({ publicValues, proof, memos = [] }) {
 // True when a transaction's input carries these public values whole: a settle sent straight to the pool, or through
 // a forwarder, a relayer contract or a smart account, all carry the bytes contiguously.
 export function carriesPublicValues(input, publicValues) {
-  const pv = strip(publicValues);
-  return pv.length >= 64 && strip(input).includes(pv);
+  const pv = strip(publicValues), x = strip(input);
+  if (pv.length < 64) return false;
+  for (let i = x.indexOf(pv); i !== -1; i = x.indexOf(pv, i + 1)) if (i % 2 === 0) return true;   // at a byte boundary
+  return false;
+}
+
+// Whether a successful transaction that carries a job's public values ran them: sent to the pool itself, or a TacitRelayer batch whose
+// Relayed event (`relayedTopic`, from the relayer) counts every call as landed. Through any other contract the calldata need not be what the
+// pool was given, so the pool's own logs in the receipt must carry each of the job's memos (a settle logs them).
+const RELAY_CALLS_AT = { fcccb833: 0, e2b28725: 1 };   // relaySettle(calls, ...) and relaySettle(pairs, calls, ...)
+export function ranBy(tx, receipt, { pool, relayer, relayedTopic, memos = [] }) {
+  const lc = (v) => String(v || '').toLowerCase(), input = strip(tx?.input), to = lc(tx?.to), logs = receipt?.logs || [];
+  if (to === lc(pool)) return true;
+  if (relayer && to === lc(relayer) && relayedTopic) {
+    const at = RELAY_CALLS_AT[input.slice(0, 8)];
+    if (at !== undefined) {
+      const w = (i) => BigInt('0x' + (input.slice(8 + i * 64, 8 + i * 64 + 64) || '0'));
+      const off = w(at), n = off % 32n === 0n && off * 2n < BigInt(input.length) ? w(Number(off / 32n)) : 0n;
+      const ev = logs.find((l) => lc(l.address) === lc(relayer) && lc(l.topics?.[0]) === lc(relayedTopic));
+      const d = strip(ev?.data);
+      if (n > 0n && d.length >= 128 && BigInt('0x' + d.slice(0, 64)) === n && BigInt('0x' + d.slice(64, 128)) === n) return true;
+    }
+  }
+  const want = memos.map(strip).filter((m) => m.length >= 64);
+  if (!want.length) return false;
+  const logged = logs.filter((l) => lc(l.address) === lc(pool)).map((l) => strip(l.data));
+  return want.every((m) => logged.some((d) => carriesPublicValues(d, m)));
 }
 
 // A posted proof's shape, before anything reads the chain: hex everywhere and bounded sizes.

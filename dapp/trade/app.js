@@ -6,14 +6,18 @@ import {
 } from '/evm-trade-venues.js?cb=9aac0fac';
 import { DEPLOY_OVERRIDES } from '/confidential-deployments.generated.js';
 import { buildBook, planBuy, planSell as planBtcSell, ladderLevels, foldFarAsks, FAR_ASK_RATIO } from '/btc-book.js';
+import { makeLotHistory, traceAsk, withHistory, LOT_HISTORY_GAP_MS } from '/lot-history.js';
 import { decodeTape, chartBars, continuous, invert, ethLaneUsd, btcLaneUsd, candlesFromTrades, tradePrices, lastTrade, closeAt, volumeSince, gap, lastTradeView, ageWords, TAPE_FINE, TAPE_COARSE, TAPE_WORDS } from '/trade/tape.js?cb=337da1f0';
 import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=c0b1d232';
 import { mountDepth } from '/trade/depth.js?cb=4f87419e';
 import { precisionPool, tacitPool, poolBook, perLevel, roundDown, CHART_STEPS } from '/trade/pools.js?cb=8f983ea2';
 import { readBook, planBuy as planBoardBuy, planSell as planBoardSell, refine as refineBoards, buildFill as buildBoardFill, BOARD_NAMES } from '/zboards.js?cb=e8d21aec';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=c880746c';
+import { maskedAvatarSeed, walletAvatarSrc, walletMasked } from '/wallet-avatar.js?cb=434041ab';
+import { tabKeyRead } from '/tab-key.js?cb=18dd5b40';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=644623fa';
 import { takeEarly, hedgedRpc, nodeHealth, shareReads } from '/trade/rpc.js';
-import { mountFarm } from '/trade/farm.js?cb=6111c81f';
+import { mountFarm } from '/trade/farm.js?cb=a9799094';
+import { mountLimit } from '/trade/limit.js?cb=a4f079fd';
 import { grp, sig, group, satsFmt, day as dayFmt, warm as warmFormatters } from '/trade/fmt.js?cb=172824e5';
 import { makePointsNote } from '/points-note.js?cb=40738db7';
 import { addrFlat } from '/address-view.js?cb=58dd4914';
@@ -58,7 +62,7 @@ const PRIV_TIERS = [30, 5, 100, 1];
 
 const D = { gasPrice: null, chainFailed: false, tapeFailed: false, btcFailed: false, bookFailed: false, ethUsd: null, btcUsd: null, perEth: null, root: null, range: null, precFee: null, priv: null, precision: null, ethSupply: null, btc: null, book: null, bidsRead: false, zb: null, zbFailed: false, tape: { fine: [], coarse: [] }, readAt: 0 };
 const ME = { pub: null, how: '', pageKey: null };
-const S = { side: 'buy', amt: '', book: null, pin: null, via: null, lane: 'eth', unit: 'usd', range: null, log: false, slip: 50, bal: null, busy: false, tf: { eth: null, btc: null }, kind: 'line', quote: null, seq: 0, zq: null, pending: null, farAsks: false };
+const S = { type: 'market', side: 'buy', amt: '', book: null, pin: null, via: null, lane: 'eth', unit: 'usd', range: null, log: false, slip: 50, bal: null, busy: false, tf: { eth: null, btc: null }, kind: 'line', quote: null, seq: 0, zq: null, pending: null, farAsks: false };
 const TF = { eth: [['5m', 300], ['15m', 900], ['1h', 3600], ['4h', 14400], ['1d', 86400]], btc: [['1h', 3600], ['4h', 14400], ['1d', 86400], ['1w', 604800]] };
 const CHART_KEY = 'tacit-trade-chart-v1';
 try {
@@ -828,7 +832,7 @@ function notify(msg, kind = '', ms = 5000) {
 const pageWallet = () => (W.account && W.prov && !W.prov.isWalletConnect ? { uuid: W.uuid, address: W.account } : null);
 let bitcoinP = null;
 function getBitcoin() {
-  return (bitcoinP ||= import('/trade/btc.js?cb=2ca024a9').then((m) => (bitcoin = m.makeBitcoin({
+  return (bitcoinP ||= import('/trade/btc.js?cb=2c95ad16').then((m) => (bitcoin = m.makeBitcoin({
     notify, wallet: pageWallet, onChange: () => syncMe(),
     onTraded: (t) => { noteBitcoinTrade(t); loadBitcoin().then(paintAll).catch(() => {}); },
   }))).catch((e) => { bitcoinP = null; throw e; }));
@@ -850,11 +854,27 @@ function ethKeyFor(account) {
 }
 // The Tacit key is locked when the page's wallet moves to another account, as everywhere on the site: but only a key that wallet opened. A key
 // opened another way (the sheet's own sign-in, before a wallet was connected here, or with another wallet) is not the page wallet's to lock.
+let headerAvatarSeed = null;
+function paintTradeAvatar(key) {
+  const address = key ? bitcoin.session.evmAddress : null;
+  const seed = address && walletMasked(key.pubHex) ? maskedAvatarSeed : address;
+  const chip = $('#wallet-chip');
+  chip.toggleAttribute('data-tacit-avatar', !!seed && !!W.account);
+  chip.parentElement.toggleAttribute('data-tacit-wallet-link', !!seed && !W.account);
+  if (seed === headerAvatarSeed) return;
+  headerAvatarSeed = seed;
+  const src = seed ? walletAvatarSrc(seed) : null;
+  for (const image of chip.parentElement.querySelectorAll('.trade-wallet-avatar')) {
+    if (src) image.src = src;
+    else image.removeAttribute('src');
+  }
+}
 function syncMe() {
   const k = bitcoin?.session.unlocked ? bitcoin.session.key : null;
   if (!k) ME.pageKey = null;
   else if (k.mode === 'eth' && W.account && lc(k.address) === lc(W.account)) ME.pageKey = lc(k.pubHex);
   if (k?.mode === 'eth' && W.account && lc(k.address) !== lc(W.account) && ME.pageKey === lc(k.pubHex)) { ME.pageKey = null; bitcoin.lock(); return; }
+  paintTradeAvatar(k);
   const open = k ? lc(k.pubHex) : null, pub = open || ethKeyFor(W.account), how = open ? 'open' : pub ? 'record' : '';
   if (pub === ME.pub && how === ME.how) { renderBook(); return; }
   ME.pub = pub; ME.how = how; rebuildBook();
@@ -902,7 +922,7 @@ function myOrders() {
     for (const a of b.asks) if (a.mine) out.push({ lane: 'btc', side: 'sell', tac: Number(a.amount) / 1e8, px: btcPxFmt(btcPx(a.unit)), alt: D.btcUsd ? `${satsFmt(a.unit)} sats` : '', expiry: a.expiry, note: 'taken whole' });
     for (const x of b.bids) if (x.mine) out.push({ lane: 'btc', side: 'buy', tac: Number(x.amount) / 1e8, px: btcPxFmt(btcPx(x.unit)), alt: D.btcUsd ? `${satsFmt(x.unit)} sats` : '', expiry: x.expiry, note: x.auto ? 'settles on its own' : 'settles while you are online' });
   }
-  for (const o of [...(D.zb?.asks || []), ...(D.zb?.bids || [])]) if (isMine(o)) out.push({ lane: 'eth', side: o.side === 'ask' ? 'sell' : 'buy', tac: Number(o.base) / 1e18, px: ethPxFmt(ethPx(o.price)), alt: D.ethUsd ? `${sig(o.price)} ETH` : '', expiry: o.expiry || 0, note: `${BOARD_NAMES[o.board]} #${o.id}` });
+  for (const o of [...(D.zb?.asks || []), ...(D.zb?.bids || [])]) if (isMine(o) && o.board !== 'v2') out.push({ lane: 'eth', side: o.side === 'ask' ? 'sell' : 'buy', tac: Number(o.base) / 1e18, px: ethPxFmt(ethPx(o.price)), alt: D.ethUsd ? `${sig(o.price)} ETH` : '', expiry: o.expiry || 0, note: `${BOARD_NAMES[o.board]} #${o.id}` });
   return out;
 }
 const showMine = () => !!(W.account || ME.pub);
@@ -927,7 +947,7 @@ function mineHtml(orders) {
     return `<tr><td>${lane(e.lane)}${esc(ago(e.t))}</td><td>${esc(what)} <b>${esc(tacFmt(e.tac))}</b> TAC${esc(pay)}</td><td class="go">${href ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer" aria-label="Open the transaction">↗</a>` : ''}</td></tr>`;
   }).join('')}</tbody></table>` : '';
   const eth = W.account && S.bal && S.bal.eth != null ? `<div class="mine-eth">${esc(fmtUnits(S.bal.eth, 18, 4))} ETH · ${esc(fmtUnits(S.bal.tac ?? 0n, 18, 2))} TAC on Ethereum</div>` : '';
-  return `<div class="mine-head"><div class="mine-who"><b>Your Tacit wallet</b> ${who ? `<span>${esc(who)}</span>` : ''}</div><div class="mine-bal">${bal}</div><div class="mine-acts">${acts}</div>${eth}</div>${ord}${recent}`;
+  return `<div class="mine-head"><div class="mine-who"><b>Your Tacit wallet</b> ${who ? `<span>${esc(who)}</span>` : ''}</div><div class="mine-bal">${bal}</div><div class="mine-acts">${acts}</div>${eth}</div>${ord}${LIM.mineHtml()}${recent}`;
 }
 async function mineAct(act, btn) {
   const b = btn ? { el: btn, text: btn.textContent } : null;
@@ -1010,16 +1030,24 @@ const ethPxFmt = (v) => (D.ethUsd ? usd(v) : `${sig(v)} ETH`);
 const btcPx = (sats) => (D.btcUsd ? (sats * D.btcUsd) / 1e8 : sats);
 const btcPxFmt = (v) => (D.btcUsd ? usd(v) : `${satsFmt(v)} sats`);
 const tacFmt = (n) => grp(n, n >= 100 ? 0 : 2);
+// Each level's price as the ladder shows it. In dollars, three figures can name two neighbouring levels alike ($0.896 for both 1,499 and 1,500 sats):
+// those levels get one more figure, up to three more, until they read apart. In sats every level already reads apart.
+const usdMore = (x, k) => (!k ? usd(x) : x >= 1000 ? `$${grp(x, k)}` : x >= 1 ? `$${x.toFixed(2 + k)}` : `$${x.toPrecision(3 + k)}`);
+function btcLevelPx(units) {
+  if (!D.btcUsd) return units.map((u) => btcPxFmt(btcPx(u)));
+  const at = (j, k) => usdMore(btcPx(units[j]), k);
+  return units.map((u, i) => { let k = 0; while (k < 3 && [i - 1, i + 1].some((j) => j >= 0 && j < units.length && units[j] !== u && at(j, k) === at(i, k))) k++; return at(i, k); });
+}
 const left = (t) => { const d = t - now(); return d <= 0 ? 'now' : d < 3600 ? `${Math.ceil(d / 60)} min` : d < 172800 ? `${Math.round(d / 3600)} h` : `${Math.round(d / 86400)} days`; };
 const ZSWAP_LINK = `<a href="${ZSWAP_HOST}" target="_blank" rel="noopener noreferrer">Place an order on zSwap ↗</a>`;
 const BOOK_ROWS = 8;
 function stackBook({ asks, bids, totalHead, mid, levels = false, kind = '', fold = null, askTotal = asks.length }) {
   const show = (l) => (S.bookAll ? l : l.slice(0, BOOK_ROWS)), a = show(asks), b = show(bids);
   const cum = (l) => { let t = 0; return l.map((x) => (t += x.depth)); };
-  const ac = cum(a), bc = cum(b), max = Math.max(ac.at(-1) || 0, bc.at(-1) || 0) || 1;
+  const ac = cum(a), bc = cum(b), most = { ask: ac.at(-1) || 1, bid: bc.at(-1) || 1 };          // each side shaded on its own scale, so a thin side still reads
   const row = (x, side, c) => {
-    const inner = `<span class="p">${esc(x.price)}${x.small ? `<small>${esc(x.small)}</small>` : ''}</span><span class="a">${x.mine ? '<i class="ob-tag">yours</i>' : ''}${esc(x.amount)}</span><span class="t">${esc(x.total)}</span>`;
-    const cls = `ob-row ${side}${x.take ? ' take' : ''}${x.mine ? ' mine' : ''}`, style = `--w:${Math.max(1, Math.round((c / max) * 100))}%`;
+    const inner = `<span class="p">${esc(x.price)}${x.small ? `<small>${esc(x.small)}</small>` : ''}${x.n ? `<i class="ob-n" title="${esc(x.nTitle || '')}">${esc(x.n)}</i>` : ''}</span><span class="a${x.tag && !x.mine ? ' tagged' : ''}">${x.mine ? '<i class="ob-tag">yours</i>' : x.tag ? `<i class="ob-tag ${x.tagKind}">${esc(x.tag)}</i>` : ''}${esc(x.amount)}</span><span class="t">${esc(x.total)}</span>`;
+    const cls = `ob-row ${side}${x.take ? ' take' : ''}${x.mine ? ' mine' : ''}${x.tagKind === 'slow' ? ' slow' : ''}`, style = `--w:${Math.max(1, Math.round((c / most[side]) * 100))}%`;
     return x.attrs && !x.mine ? `<button type="button" class="${cls}" style="${style}" title="${esc(x.title)}" aria-label="${esc(x.label)}" ${x.attrs}>${inner}</button>` : `<div class="${cls}" style="${style}" title="${esc(x.title)}">${inner}</div>`;
   };
   const hidden = asks.length - a.length + bids.length - b.length;
@@ -1075,6 +1103,73 @@ function useLevel(side, amt) {
   renderBalance(); renderPin(); requote();
   $('.p-ticket').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
+// Which of the Bitcoin book's listings the bridge to Ethereum can carry, by the book's row id: 'tracked' when the reflection holds the lot's
+// note (GET /reflection/live, keyed keccak(txid in internal order ‖ vout LE)), 'untracked' when it does not and the note's block is one the
+// reflection has passed (its proof did not follow the note's history: the TAC trades on Bitcoin and may never cross), 'new' when the note was
+// made since. A mark on the ladder and no more: nothing is credited from this, so the set is read as the API gives it and not checked against
+// Ethereum as the wallet's is. The page's own listings carry no outpoint, so the full listings are read for them once a new row appears; a
+// confirmed transaction's block does not change, so each is read from the explorer once and kept in this browser, a few in a pass.
+const LOTS_KEY = 'tacit-trade-lot-blocks-v1', LOT_READS = 6, LIVE_TTL = 600;
+// A lot made since the reflection last looked ('new') is asked about with the bridge's own trace, rarely and only while this book is shown
+// (lot-history.js): a history through the shielded pool marks the lot now, and not half a day later when the reflection reaches its block.
+const lotHistory = makeLotHistory({ ask: traceAsk(API), storage: (() => { try { return localStorage; } catch { return null; } })() });
+const lots = { op: new Map(), blocks: new Map(), fresh: new Map(), live: null, fullAt: 0, state: new Map(), sig: '', busy: false, again: null };      // fresh: a transaction not in a block when last asked, and when that was
+try { for (const [t, h] of Object.entries(JSON.parse(localStorage.getItem(LOTS_KEY) || '{}'))) if (/^[0-9a-f]{64}$/.test(t) && Number.isInteger(h)) lots.blocks.set(t, h); } catch { }
+function lotKey(txid, vout) {
+  const b = new Uint8Array(36); b.set(Uint8Array.from(txid.match(/../g).reverse().map((x) => parseInt(x, 16))), 0); new DataView(b.buffer).setUint32(32, vout, true);
+  return Array.from(keccak_256(b), (x) => x.toString(16).padStart(2, '0')).join('');
+}
+async function readLots() {
+  const rows = (D.book?.asks || []).filter((a) => !a.mine && a.kind === 'preauth');
+  if (lots.busy || !rows.length || bookTab() !== 'btc' || document.hidden) return;
+  lots.busy = true; clearTimeout(lots.again);
+  let more = false;
+  try {
+    if (rows.some((a) => !lots.op.has(a.id)) && now() - lots.fullAt > 30) {
+      lots.fullAt = now();
+      const full = await api(`/assets/${TAC_BTC_ID}/preauth-sales?network=mainnet`);
+      for (const x of full?.sales || []) {
+        const txid = String(x?.asset_outpoint?.txid || '').toLowerCase(), vout = Number(x?.asset_outpoint?.vout);
+        if (x?.sale_id && /^[0-9a-f]{64}$/.test(txid) && Number.isInteger(vout) && vout >= 0) lots.op.set(`p:${x.sale_id}`, { txid, vout, key: lotKey(txid, vout) });
+      }
+    }
+    if (!lots.live || now() - lots.live.at > LIVE_TTL) {
+      const l = await api('/reflection/live?network=mainnet');
+      if (Number.isInteger(l?.height) && Array.isArray(l.liveTriples)) lots.live = { at: now(), height: l.height, keys: new Set(l.liveTriples.map((t) => strip(t?.[0] ?? '').toLowerCase().padStart(64, '0'))) };
+      else if (lots.live) lots.live.at = now() - LIVE_TTL + 60;      // the set last read stands; asked again in a minute
+    }
+    if (!lots.live) return;
+    const unread = [...new Set(rows.map((a) => lots.op.get(a.id)).filter((o) => o && !lots.live.keys.has(o.key) && !lots.blocks.has(o.txid) && !(now() - lots.fresh.get(o.txid) < 600)).map((o) => o.txid))];      // nearest the market first, as the book is
+    let got = 0;
+    await Promise.all(unread.slice(0, LOT_READS).map(async (txid) => {
+      const st = await fetch(`https://mempool.space/api/tx/${txid}/status`, { signal: AbortSignal.timeout(10e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      if (!st) return;
+      got++;
+      if (st.confirmed && Number.isInteger(st.block_height)) { lots.blocks.set(txid, st.block_height); lots.fresh.delete(txid); } else lots.fresh.set(txid, now());
+    }));
+    more = got > 0 && unread.length > LOT_READS;      // an explorer that does not answer is not asked again until the book next refreshes
+    const state = new Map();
+    for (const a of rows) {
+      const o = lots.op.get(a.id); if (!o) continue;
+      if (lots.live.keys.has(o.key)) { state.set(a.id, 'tracked'); continue; }
+      const h = lots.blocks.get(o.txid);
+      if (h != null) state.set(a.id, withHistory(h <= lots.live.height ? 'untracked' : 'new', o.txid, lotHistory)); else if (lots.fresh.has(o.txid)) state.set(a.id, 'new');
+    }
+    // (the slow answer, for the confirmed lots still 'new', nearest the market first; a 'no' draws the book again)
+    const young = rows.filter((a) => state.get(a.id) === 'new' && lots.blocks.has(lots.op.get(a.id)?.txid)).map((a) => lots.op.get(a.id));
+    if (young.length) {
+      lotHistory.step(young).then((v) => { if (v === 'no') readLots().catch(() => {}); }).catch(() => {});
+      clearTimeout(lots.slow); lots.slow = setTimeout(() => readLots().catch(() => {}), LOT_HISTORY_GAP_MS + 2000);      // the next one, as soon as it may be asked (readLots does nothing while the book is not shown)
+    }
+    if (got) { const here = new Set(rows.map((a) => lots.op.get(a.id)?.txid)); try { localStorage.setItem(LOTS_KEY, JSON.stringify(Object.fromEntries([...lots.blocks].filter(([t]) => here.has(t))))); } catch { } }
+    const sig = [...state].map(([k, v]) => `${k}=${v}`).sort().join(',');
+    lots.state = state;
+    if (sig !== lots.sig) { lots.sig = sig; if (bookTab() === 'btc') renderBook(); }
+  } finally {
+    lots.busy = false;
+    if (more) lots.again = setTimeout(() => readLots().catch(() => {}), 1500);
+  }
+}
 // The ladder's last-trade mark: a trade more than a day old is dimmed and carries its age, so it is not read as today's price.
 function lastSpan() {
   const lv = lastView(), px = esc(btcPxFmt(btcPx(D.btc.mark)));
@@ -1084,17 +1179,27 @@ function lastSpan() {
 }
 function btcStack(b, live) {
   // (`pre`: the levels already made, so the asks can be drawn without the far ones; they sort last, so each drawn level keeps its index for the press that primes the sheet)
-  const lvs = (rows, ask, pre = null) => { let upTo = 0; return (pre || ladderLevels(rows, ask ? 'ask' : 'bid')).map((l, i) => {
-    const amt = Number(l.amount) / 1e8, px = btcPxFmt(btcPx(l.unit)), ends = ask ? Math.min(...l.rows.map((r) => r.expiry).filter(Boolean)) : 0;
-    const why = ask ? (l.flag === 'maker' ? `${l.count > 1 ? `${l.count} offers` : 'one offer'}, each taken whole once its seller confirms (usually seconds)` : l.count > 1 ? `${l.count} listings, each taken whole` : 'one listing, taken whole') : l.flag === 'auto' ? 'settles within minutes' : 'settles when the bidder is online';
+  const lvs = (rows, ask, pre = null) => { let upTo = 0; const ls = pre || ladderLevels(rows, ask ? 'ask' : 'bid'), pxs = btcLevelPx(ls.map((l) => l.unit)); return ls.map((l, i) => {
+    const amt = Number(l.amount) / 1e8, px = pxs[i], ends = ask ? Math.min(...l.rows.map((r) => r.expiry).filter(Boolean)) : 0;
+    // the same two marks the Bitcoin market's own book carries: a bid that waits for its bidder, and TAC the bridge to Ethereum does not track
+    const slow = !ask && l.flag === 'manual', stay = ask && l.flag !== 'mine' ? l.rows.filter((r) => lots.state.get(r.id) === 'untracked').length : 0;
+    // (and a third: TAC nothing certain is known of yet, made since the bridge last looked, which can be half a day ago, or not read yet. It is marked as its own thing, once the
+    // bridge's list has been read, so that a row with no mark is TAC the bridge tracks. A price with both kinds says the worse, and its title counts both. An offer its seller
+    // confirms names no TAC until then, so it is not checked either, and says why.)
+    const open = ask && l.flag !== 'mine' && lots.live ? l.rows.filter((r) => { const s = lots.state.get(r.id); return s !== 'tracked' && s !== 'untracked'; }).length : 0;
+    const openSaid = !open ? '' : l.flag === 'maker' ? `${open === l.count ? 'The' : `${open} of these offers: the`} seller picks which TAC to send when they confirm, so the bridge to Ethereum cannot say yet whether it will be able to cross. `
+      : `${open === l.count ? 'The' : `${open} of these listings: the`} bridge to Ethereum has not checked this TAC yet (it is new, or not read yet), so it cannot say whether it will be able to cross. `;
+    const why = (stay ? `${stay === l.count ? 'The' : `${stay} of these listings: the`} bridge to Ethereum does not track this TAC. It trades on Bitcoin and may never be able to cross. ${openSaid}` : openSaid)
+      + (ask ? (l.flag === 'maker' ? `${l.count > 1 ? `${l.count} offers` : 'one offer'}, each taken whole once its seller confirms (usually seconds)` : l.count > 1 ? `${l.count} listings, each taken whole` : 'one listing, taken whole') : l.flag === 'auto' ? 'settles within minutes' : 'sells only when the bidder is online, which can take hours');
     if (l.flag !== 'mine') upTo += amt;
-    return { price: px, small: [D.btcUsd ? `${satsFmt(l.unit)} sats` : '', l.count > 1 ? `${l.count} listings` : ''].filter(Boolean).join(' · '), amount: tacFmt(amt), total: satsFmt(l.sats), depth: l.sats, mine: l.flag === 'mine',
+    return { price: px, small: D.btcUsd ? `${satsFmt(l.unit)} sats` : '', n: l.count > 1 ? `×${l.count}` : '', nTitle: `${l.count} listings`, amount: tacFmt(amt), total: satsFmt(l.sats), depth: l.sats, mine: l.flag === 'mine',
+      tag: slow ? 'slow' : stay ? (stay === l.count ? 'no bridge' : 'part no bridge') : open ? (open === l.count ? 'not checked' : 'part not checked') : '', tagKind: slow ? 'slow' : stay ? 'stay' : open ? 'young' : '',
       attrs: live ? `data-btc="${ask ? 'buy' : 'sell'}" data-i="${i}"` : '', title: `${why}${Number.isFinite(ends) && ends ? ` · ends in ${left(ends)}` : ''}.${live ? ` Click to ${ask ? 'buy' : 'sell'} up to this price.` : ''}`,
       label: `${ask ? 'Buy' : 'Sell'} ${tacFmt(upTo)} TAC in all, ${ask ? 'up' : 'down'} to ${px} each` };
   }); };
   const askLvls = ladderLevels(b.asks, 'ask'), fold = foldFarAsks(askLvls), f = fold.far;
   const summary = f && { price: btcPxFmt(btcPx(f.from)), amount: tacFmt(Number(f.amount) / 1e8), count: `${f.count} ask${f.count === 1 ? '' : 's'}`, title: `${f.count} ask${f.count === 1 ? '' : 's'} priced more than ${FAR_ASK_RATIO} times the cheapest, from ${satsFmt(f.from)} sats a TAC: ${tacFmt(Number(f.amount) / 1e8)} TAC in all. Click to ${S.farAsks ? 'fold' : 'show'} ${f.count === 1 ? 'it' : 'them'}.` };
-  return stackBook({ asks: lvs(b.asks, true, f && !S.farAsks ? fold.near : askLvls), bids: lvs(b.bids, false), fold: summary, askTotal: askLvls.length, totalHead: 'Sats', levels: true,
+  return stackBook({ asks: lvs(b.asks, true, f && !S.farAsks ? fold.near : askLvls), bids: lvs(b.bids, false), fold: summary, askTotal: askLvls.length, totalHead: 'Sats', levels: true, kind: 'btc',
     mid: `${D.btc?.mark ? lastSpan() : '<span></span>'}${spreadTxt(b.bestAsk, b.bestBid, ' A bid settles when its bidder is online, and a listing is taken whole.', ladderLevels(b.bids, 'bid')[0]?.flag === 'manual')}` });
 }
 const setHtml = (el, h) => { if (el.__h !== h) { el.__h = h; el.innerHTML = h; } };
@@ -1153,9 +1258,16 @@ function renderBook() {
   const live = btcOn();
   setHtml(box, btcStack(b, live) + (live ? `<div class="btc-actions"><button class="fillbtn primary" type="button" data-btc="open">Trade on Bitcoin</button><button class="fillbtn" type="button" data-btc="list">List a sale</button></div>` : ''));
   const total = b.asks.reduce((a, r) => a + r.amount, 0n), want = b.bids.reduce((a, r) => a + r.amount, 0n);
-  const bidsTxt = !D.bidsRead ? 'Could not read the bids.' : b.bids.length ? `${count(b.bids.length, 'bid')} (${grp(Number(want) / 1e8, 0)} TAC) ${b.bids.length === 1 ? 'settles' : 'settle'} when the bidder is online.` : 'No bids.';
+  // a bid the watchtower settles sells within minutes; one that waits for its bidder is marked slow on the ladder, and the note says what the mark means
+  const nSlow = b.bids.filter((r) => !r.mine && !r.auto).length, nStay = b.asks.filter((r) => lots.state.get(r.id) === 'untracked').length, nYoung = lots.live ? b.asks.filter((r) => { const s = lots.state.get(r.id); return !r.mine && s !== 'tracked' && s !== 'untracked'; }).length : 0;
+  const bidsTxt = !D.bidsRead ? 'Could not read the bids.' : !b.bids.length ? 'No bids.'
+    : `${count(b.bids.length, 'bid')} (${grp(Number(want) / 1e8, 0)} TAC)${nSlow === b.bids.length ? ` ${nSlow === 1 ? 'settles' : 'settle'} when the bidder is online.` : nSlow ? '.' : ` ${b.bids.length === 1 ? 'settles' : 'settle'} within minutes.`}`
+      + (nSlow ? ` <span class="ob-key"><i class="ob-tag slow">slow</i>sells only when the bidder is online, which can take hours.</span>` : '');
+  const stayTxt = (nStay ? ` <span class="ob-key"><i class="ob-tag stay">no bridge</i>the bridge to Ethereum does not track this TAC: it may have to stay on Bitcoin.</span>` : '')
+    + (nYoung ? ` <span class="ob-key"><i class="ob-tag young">not checked</i>the bridge has not checked this TAC yet: it cannot say if it will cross.</span>` : '');
+  readLots().catch(() => {});
   const nMine = orders.filter((o) => o.lane === 'btc').length, yours = nMine ? `<button type="button" class="linkbtn" data-goto="mine">You have ${nMine} open order${nMine === 1 ? '' : 's'} here</button>. ` : '';
-  note.innerHTML = b.asks.length ? `${yours}${count(b.asks.length, 'listing')} (${grp(Number(total) / 1e8, 0)} TAC), taken whole. ${bidsTxt}${live ? '' : ` <a href="/classic.html#tab=market&aid=${TAC_BTC_ID}&lane=btc">List a sale →</a>`}` : bidsTxt;
+  note.innerHTML = b.asks.length ? `${yours}${count(b.asks.length, 'listing')} (${grp(Number(total) / 1e8, 0)} TAC), taken whole. ${bidsTxt}${stayTxt}${live ? '' : ` <a href="/classic.html#tab=market&aid=${TAC_BTC_ID}&lane=btc">List a sale →</a>`}` : bidsTxt;
 }
 function renderPin() {
   const el = $('#pin'), o = pinnedOrder();
@@ -1246,7 +1358,7 @@ function renderBorrow() {
   if (BW.q && BW.key === key) setHtml(el, borrowHtml(BW.q, tac));
   if ((BW.key === key && now() - BW.at < 60) || BW.busy) return;
   BW.busy = true;
-  (BW.mod ||= import('/vault/quote.js?cb=62144198').catch((e) => { BW.mod = null; throw e; })).then((m) => m.quoteBorrow({ tac, account: who, rpc }))
+  (BW.mod ||= import('/vault/quote.js?cb=347209ee').catch((e) => { BW.mod = null; throw e; })).then((m) => m.quoteBorrow({ tac, account: who, rpc }))
     .then((q) => { BW.q = q; }, (e) => { console.warn('borrow quote:', e?.message || e); BW.q = null; })
     .then(() => { BW.key = key; BW.at = now(); })
     .finally(() => { BW.busy = false; if (W.account && `${lc(W.account)}:${S.bal?.tac}` === key) setHtml(el, borrowHtml(BW.q, tac)); else renderBorrow(); });
@@ -1254,6 +1366,7 @@ function renderBorrow() {
 function renderGo() {
   const go = $('#go'), q = S.quote, buy = S.side === 'buy', wei = getAmount();
   go.disabled = false; go.title = '';
+  if (S.type === 'limit') { const g = LIM.goState(); go.textContent = g.text; go.disabled = g.disabled || S.busy; return; }
   if (!W.account) { go.textContent = 'Connect wallet'; return; }
   if (S.busy) { go.textContent = 'Working…'; go.disabled = true; return; }
   if (!wei) { go.textContent = 'Enter an amount'; go.disabled = true; return; }
@@ -1308,6 +1421,44 @@ function wireWalletSheet(root, close) {
   root.querySelector('[data-btc-open]')?.addEventListener('click', (e) => { close(); S.book = 'mine'; mineAct('open', null); renderBook(); e.stopPropagation(); });
 }
 
+// Limit orders: the ticket's Market | Limit switch, and the Limit tab's price field and Go button (trade/limit.js). The tab shows with Ethereum's ticket only; Bitcoin has its own list-a-sale flow.
+const LIM = mountLimit($('#limit'), {
+  side: () => S.side, amountWei: () => getAmount(), account: () => W.account, bal: () => S.bal, spendable: () => spendable(),
+  marketEthPerTac: () => (D.perEth ? 1 / D.perEth : null), ethUsd: () => D.ethUsd, gasPrice: () => D.gasPrice,
+  ethCall, wallet, say, txLink, esc, fmtUnits, parseUnits, usd, connect: () => connectWallet(), readBalances: () => readBalances().then(renderBalance),
+  busy: () => S.busy, setBusy: (b) => { S.busy = b; lockTicket(); },
+  clearAmount: () => { S.amt = ''; $('#amt').value = ''; fitAmt(); keepInHash(); renderBalance(); },
+  changed: () => limitChanged(), go: () => $('#go').click(),
+});
+function limitChanged() {
+  if (S.type === 'limit') { LIM.paint(); renderGo(); }
+  if (S.book === 'mine' && !S.busy) renderBook();
+}
+function setType(t) {
+  if (t === S.type || S.busy) return;
+  S.type = t;
+  try { localStorage.setItem('tacit-trade-type', t); } catch { }
+  const lim = t === 'limit';
+  document.querySelectorAll('#tk-type [data-type]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.type === t)));
+  $('.p-ticket').classList.toggle('on-lim', lim);
+  $('#limit').hidden = !lim;
+  say('');
+  if (lim) { LIM.refresh(); LIM.paint(); } else requote();
+  renderGo();
+}
+$('#tk-type').addEventListener('click', (e) => { const b = e.target.closest('[data-type]'); if (b) setType(b.dataset.type); });
+$('#side-seg').addEventListener('click', () => { if (S.type === 'limit') { LIM.resetPrice(); limitChanged(); } });
+$('#chips').addEventListener('click', () => { if (S.type === 'limit') limitChanged(); });
+$('#in-bal').addEventListener('click', () => { if (S.type === 'limit') limitChanged(); });
+$('#status').addEventListener('click', (e) => { if (e.target.closest('[data-lim-yours]')) { S.book = 'mine'; renderBook(); $('#depthchart')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); } });
+$('#ladders').addEventListener('click', (e) => {
+  const x = e.target.closest('[data-lim-cancel]'); if (x) { LIM.cancel(x.dataset.limCancel); return; }
+  if (e.target.closest('[data-lim-retry]')) LIM.refresh();
+});
+setInterval(() => { if (!document.hidden && W.account) LIM.refresh(); }, 30000);
+{ let last = null; setInterval(() => { if (W.account !== last) { last = W.account; LIM.refresh(); if (S.type === 'limit') limitChanged(); } }, 1500); }
+try { if (localStorage.getItem('tacit-trade-type') === 'limit') setType('limit'); } catch { }
+
 const farm = mountFarm($('#farm'), {
   ethCall, batch, rpc, api, wallet, W, connect: () => connectWallet(), fmtUnits, parseUnits, esc, usd, ethUsd: () => D.ethUsd, txLink, gasPrice: () => D.gasPrice,
   eager: false,
@@ -1325,6 +1476,13 @@ if ('IntersectionObserver' in window) {
 setTimeout(startFarm, 2500);
 
 connect.restore();
+const mobileHeader = matchMedia('(max-width: 640px)');
+function restoreHeaderWallet() {
+  if (mobileHeader.matches && tabKeyRead()) getBitcoin().catch(() => {});
+}
+mobileHeader.addEventListener('change', restoreHeaderWallet);
+addEventListener('pageshow', () => { restoreHeaderWallet(); if (bitcoin) syncMe(); });
+restoreHeaderWallet();
 
 {
   const stick = $('#stick'), ticket = $('.p-ticket');
@@ -1493,6 +1651,7 @@ async function execute(P) {
 }
 $('#go').addEventListener('click', () => {
   if (!W.account) { connectWallet(); return; }
+  if (S.type === 'limit') { LIM.place(); return; }
   const wei = getAmount();
   if (!wei) return;
   if (!S.quote || S.quote.wei !== wei || S.quote.dir !== dirOf()) { clearTimeout(amtTimer); requote(); return; }
@@ -1525,7 +1684,7 @@ $('#in-bal').addEventListener('click', () => {
 S.slip = (() => { try { const v = Number(localStorage.getItem('tacit-trade-slip')); return [50, 100, 300].includes(v) ? v : 50; } catch { return 50; } })();
 
 let amtTimer = 0;
-$('#amt').addEventListener('input', (e) => { S.amt = e.target.value; fitAmt(); clearTimeout(amtTimer); amtTimer = setTimeout(requote, 180); $('.p-ticket').classList.add('stale'); });
+$('#amt').addEventListener('input', (e) => { S.amt = e.target.value; fitAmt(); if (S.type === 'limit') { limitChanged(); return; } clearTimeout(amtTimer); amtTimer = setTimeout(requote, 180); $('.p-ticket').classList.add('stale'); });
 $('#amt').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !$('#go').disabled && !$('#go').hidden) $('#go').click(); });
 $('#flip').addEventListener('click', () => {
   if (S.busy) return;

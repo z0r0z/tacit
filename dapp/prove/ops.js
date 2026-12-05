@@ -2,13 +2,13 @@
 // published proof, send a waiting settle from the open board, each from the visitor's own wallet, which pays the network fee and keeps any
 // fee the settle pays. Every call is permissionless on chain; no Tacit key touches this page. Moved here from the community ops page
 // (/weld/keeper/ now sends its visitors to these tabs), with the same modules doing the planning and building.
-import { makeEvmWallet, declinedWords } from '/evm-wallet.js?cb=ed67f38d';
+import { makeEvmWallet, declinedWords } from '/evm-wallet.js?cb=997f4b15';
 import { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID } from '/walletconnect.js?cb=4740866f';
 import { makeHeaderRelayAdvance } from '/header-relay-advance.js?cb=36b781bc';
 import { addrView } from '/address-view.js?cb=58dd4914';
 import { POOL, SEL_ANCESTRY, ATTEST_GAS, SETTLE_GAS, readProof, attestRefusal, encodeAttest, needsAncestry, ancestryCalls, ethText, ethFeeWei, feeWeiOf, readPrices, boardSummary, sendable, pickSettle, readBoard, reportLanded, settleCalldata } from '/community-ops.js';
 import { bodyType } from '/rpc-body.js';
-import { secp, keccak_256, sha256 } from '/vendor/tacit-deps.min.js';
+import { secp, keccak_256, sha256, hmac, concatBytes } from '/vendor/tacit-deps.min.js';
 import { makeEvmAccount } from '/evm-account.js?cb=282a0d33';
 import { makeEvmTx } from '/evm-tx.js?cb=3c688d83';
 import { makeNostrBoard, mergeBoards } from '/nostr-board.js?cb=da974721';
@@ -513,6 +513,8 @@ async function doSendOne() {
 // popup, so it holds only gas money. Its key never leaves this browser; Take out sends what it holds to the connected wallet.
 const RELAY_KEY = 'tacit-relay-account-v1', AUTO_ON = 'tacit-relay-auto-v1', AUTO_DAY = 'tacit-relay-day-v1';
 const PROTECT = 'https://rpc.flashbots.net/fast?hint=hash';
+// The curve library signs only once it is handed HMAC-SHA256: without it the relay account can neither send a settle nor Take out.
+if (!secp.etc.hmacSha256Sync) secp.etc.hmacSha256Sync = (k, ...m) => hmac(sha256, k, concatBytes(...m));
 const evmAcct = makeEvmAccount({ secp, keccak256: keccak_256, sha256 }), evmTx = makeEvmTx({ secp, keccak256: keccak_256 });
 const ls = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch {} } };
 const A = { acct: null, relay: null, on: false, running: false, said: '', bal: null, adding: false, taking: false };
@@ -670,7 +672,7 @@ let payStarted = false;
 export function startPay() {
   if (payStarted) return;
   payStarted = true;
-  Promise.all([import('/prove/pay-relays.js?cb=6a3fca14'), import('/private-route.js?cb=6c16db65')])
+  Promise.all([import('/prove/pay-relays.js?cb=337f5377'), import('/private-route.js?cb=6c16db65')])
     .then(([m, r]) => m.startPayRelays({ $, esc, short, toast, rpc, send, waitReceipt, landed, txLink, S, connect, busy }, { forwarders: r.ROUTE.forwarders }))
     .catch(() => { payStarted = false; });
 }

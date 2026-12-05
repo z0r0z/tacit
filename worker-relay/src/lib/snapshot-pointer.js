@@ -3,7 +3,9 @@
 // manifest itself (a raw IPFS block, so its CID is the sha256 of its bytes) and checks that each of its three tree roots is a root the pool has
 // had (everKnownRoot, everKnownLockRoot, everKnownCdpRoot) and each count no more than the pool's now, so a manifest the API got wrong is never
 // named. A page checks every snapshot again, against the pool's storage at the block it reads to; this keeps the record from naming junk.
+// The same write dates the node box's newest checkpoint (checkpoint-stamp.js) as `ck`; one that fails its checks leaves the last on the record.
 import { createHash } from 'node:crypto';
+import { cleanStamp } from './checkpoint-stamp.js';
 
 export const POINTER = Object.freeze({
   wns: '0x0000000000696760E15f265e828DB644A0c242EB',
@@ -51,8 +53,8 @@ export async function treesKnown(trees, { getStorageAt, keccak256, slots = POINT
 }
 
 // One check → { status: 'current' | 'none' | 'dear' | 'refused' | 'set', ... }. deps: { apiBase, fetchImpl, readText, getStorageAt, keccak256,
-// gasGwei, setText(value) → tx hash, everyBlocks, maxGasGwei, log }.
-export async function pointSnapshot({ apiBase, fetchImpl = fetch, readText, getStorageAt, keccak256, gasGwei, setText, everyBlocks = POINTER.everyBlocks, maxGasGwei = POINTER.maxGasGwei, gateway = POINTER.gateway }) {
+// gasGwei, setText(value) → tx hash, stamp() → ck (optional), everyBlocks, maxGasGwei, log }.
+export async function pointSnapshot({ apiBase, fetchImpl = fetch, readText, getStorageAt, keccak256, gasGwei, setText, stamp = null, everyBlocks = POINTER.everyBlocks, maxGasGwei = POINTER.maxGasGwei, gateway = POINTER.gateway }) {
   const r = await fetchImpl(`${apiBase}/pool/snapshot`, { signal: AbortSignal.timeout(10000) });
   if (!r.ok) return { status: 'none' };
   const pub = await r.json();
@@ -68,6 +70,11 @@ export async function pointSnapshot({ apiBase, fetchImpl = fetch, readText, getS
   const manifest = JSON.parse(bytes.toString('utf8'));
   if (manifest.to !== pub.to) return { status: 'refused', why: 'the manifest is for another block' };
   if (!(await treesKnown(manifest.trees, { getStorageAt, keccak256 }))) return { status: 'refused', why: 'its trees are not the pool\'s' };
-  const value = JSON.stringify({ v: 1, cid: pub.cid, to: pub.to });
-  return { status: 'set', value, txHash: await setText(value) };
+  // the checkpoint rides along: a newer one that checks out replaces the record's, anything else keeps it
+  let ck = cleanStamp(now?.ck), ckError = null;
+  if (stamp) {
+    try { const next = await stamp(); if (!ck || next.at >= ck.at) ck = next; } catch (e) { ckError = String(e.message || e).slice(0, 160); }
+  }
+  const value = JSON.stringify({ v: 1, cid: pub.cid, to: pub.to, ...(ck ? { ck } : {}) });
+  return { status: 'set', value, ckError, txHash: await setText(value) };
 }

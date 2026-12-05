@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import { makeConfidentialPool } from '../dapp/confidential-pool.js';
 import { signSchnorr, G } from '../dapp/bulletproofs.js';
 import { computeTxid, computeMerkleRoot, mineHeader, varint, cat, makeCoinbaseForEnvTx } from './btc-mini.mjs';
+import { assertSpendable } from './_reflection-spendable.mjs';
 
 const sha256 = (b) => new Uint8Array(createHash('sha256').update(Buffer.from(b)).digest());
 const pool = makeConfidentialPool({ secp, keccak256: keccak_256, sha256 });
@@ -75,9 +76,10 @@ const txSpec = {
 };
 const poolsRoot0 = state.pools.root(); // pre-fold registry root
 const noteCount0 = state.counts().note; // pre-fold note count (the claim mints an LP-share note)
+const coords = new Map();
 const input = await pool.assembleReflectionScanInput(state, {
   anchorHeight: BLOCK_HEIGHT, headers: ['0x' + Buffer.from(header).toString('hex')], blocks: [{ txs: [coinbaseSpec, txSpec] }],
-}, new Map());
+}, coords);
 
 const pf = input.blocks[0].txs[1].protocolFee;
 console.error(`protocol-fee claim: accrued=${accrued} folded=${!!pf} newDigest=${input.newDigest}`);
@@ -88,4 +90,5 @@ if (!pf) { console.error('FATAL: protocol-fee claim was not folded (a gate faile
 if (state.pools.root() === poolsRoot0 || state.counts().note !== noteCount0 + 1) {
   console.error('FATAL: protocol-fee claim did not crystallize + mint (fold skipped — would be a both-skip false pass)'); process.exit(1);
 }
+await assertSpendable({ pool, state, coords, header, tx: txSpec, height: BLOCK_HEIGHT, vouts: [0] });   // the claimed shares
 console.log(JSON.stringify(input));

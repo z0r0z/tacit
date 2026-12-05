@@ -19,12 +19,20 @@ export function makeEvmWallet({ secp, sha256, keccak256, bytesToHex, hexToBytes,
   let selected = null;
   let active = null;
   const heard = new WeakSet();
+  // Brave's own wallet is not always announced: with another wallet installed it is only at window.braveEthereum, and a Brave that does not announce leaves it as window.ethereum.
+  // It is listed with the announced wallets, unless one of them already is it.
+  function addBrave() {
+    for (const b of [window.braveEthereum, window.ethereum?.isBraveWallet ? window.ethereum : null]) {
+      if (typeof b?.request === 'function' && !providers.some((p) => p.provider === b || /brave/i.test(`${p.info?.rdns} ${p.info?.name}`))) providers.push({ info: { uuid: 'brave-wallet', name: 'Brave Wallet', icon: '', rdns: 'com.brave.wallet' }, provider: b });
+    }
+  }
+  function refresh() { try { window.dispatchEvent(new Event('eip6963:requestProvider')); } catch { } addBrave(); }
   if (typeof window !== 'undefined') {
     window.addEventListener('eip6963:announceProvider', (e) => {
       const d = e.detail; if (!d || !d.info || !d.provider) return;
       if (!providers.find((p) => p.info.uuid === d.info.uuid || p.provider === d.provider)) providers.push(d);
     });
-    try { window.dispatchEvent(new Event('eip6963:requestProvider')); } catch { }
+    refresh();
   }
   const injected = () => (typeof window !== 'undefined' ? window.ethereum : null);
   const currentProvider = () => guardProvider(selected || injected());
@@ -40,7 +48,7 @@ export function makeEvmWallet({ secp, sha256, keccak256, bytesToHex, hexToBytes,
     if (!own.length && !providers.length && injected()) return { info: { name: BARE }, provider: injected() };
     return null;
   }
-  const hear = () => { if (typeof window !== 'undefined') { try { window.dispatchEvent(new Event('eip6963:requestProvider')); } catch { } } };
+  const hear = () => { if (typeof window !== 'undefined') refresh(); };
   const soleWallet = () => { hear(); const p = sole(); return p ? { name: p.info.name || BARE, icon: p.info.icon || null, named: !!p.info.name && p.info.name !== BARE } : null; };
   const canPair = () => { hear(); const s = sole(); return !!s && !s.provider.isWalletConnect && !!pairing(); };
   function selectProvider(uuid) { const p = providers.find((x) => x.info.uuid === uuid); if (p) selected = p.provider; return !!p; }
@@ -158,7 +166,7 @@ export function makeEvmWallet({ secp, sha256, keccak256, bytesToHex, hexToBytes,
     const find = () => ordered().find((p) => idOf(p.info) === id)?.provider || (id === BARE ? injected() : null);
     let provider = find();
     for (let i = 0; !provider && i < 6; i++) {
-      try { window.dispatchEvent(new Event('eip6963:requestProvider')); } catch { }
+      refresh();
       await new Promise((r) => setTimeout(r, 100));
       provider = find();
     }

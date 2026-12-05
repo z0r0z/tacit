@@ -107,6 +107,28 @@ test('a verified ancestry walk reports the asset; walk errors and an exhausted b
   assert.equal(Object.values(res).filter((x) => x.status === 'plain').length, 0);
 });
 
+test('one long history cannot hold the request: the walk is given the request\'s deadline, and out of time is "retry"', async () => {
+  const asset = 'ab'.repeat(32);
+  const twoOut = { vin: [{ witness: taprootWitness(0x22) }], vout: [{}, {}] };
+  const seen = [];
+  const before = Date.now();
+  const c = makeOutpointClassifier({
+    apiJson: async () => twoOut,
+    decodeEnvelopeScript: (b) => (b.length > 40 ? { opcode: 0x22, payload: b } : null),
+    hexToBytes: (h) => Buffer.from(h, 'hex'),
+    // vout 0: a history the walk could not finish in time; vout 1: one it could
+    verifyTacAncestry: async (_e, _t, vout, _n, opts) => {
+      seen.push(opts);
+      return vout === 0 ? { ok: false, reason: `input ${T(9)}:0: ancestry walk ran out of time — the hops verified so far are kept, ask again` } : { ok: true, assetIdHex: asset };
+    },
+    ancestryOutOfTime: (r) => !!r && !r.ok && /ancestry walk ran out of time/.test(r.reason),
+  });
+  const out = await c.classifyOutpoints({}, 'mainnet', [`${T(8)}:0`, `${T(8)}:1`]);
+  assert.deepEqual(out[`${T(8)}:0`], { status: 'unverified', reason: 'request over budget, retry' }, 'never plain: the coin may be a note');
+  assert.deepEqual(out[`${T(8)}:1`], { status: 'asset', asset_ids: [asset] });
+  assert.ok(seen.every((o) => Number.isFinite(o?.deadline) && o.deadline > before && o.deadline <= Date.now() + 20_000), 'every walk has the request\'s 20 s deadline');
+});
+
 test('a proven asset keeps answering when the explorer is down; plain, unconfirmed and unproven coins do not', async () => {
   const asset = 'ab'.repeat(32);
   const kv = new Map();

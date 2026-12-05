@@ -75,10 +75,14 @@ ok('POST body reaches worker (auth-gated, not 5xx)', hb.status >= 400 && hb.stat
   const req2 = toWebRequest(fakeReq, { ...env, TRUST_PROXY: '1' });
   ok('TRUST_PROXY=1 ignores a client-written single X-Forwarded-For hop',
     req2.headers.get('CF-Connecting-IP') === '127.0.0.1');
-  // Render: <client-sent…>, <client>, <edge>, <internal>; True-Client-IP is set by its edge.
-  const render = { ...fakeReq, headers: { host: 'h', 'x-forwarded-for': '9.9.9.9, 81.97.145.24, 172.71.195.123, 10.226.90.65' } };
-  ok('TRUST_PROXY=1 takes the third hop from the right',
+  // Render now: <client-sent…>, <client>, <edge>; True-Client-IP is set by its edge. It used to add an internal hop (TRUST_PROXY_HOPS=3).
+  const render = { ...fakeReq, headers: { host: 'h', 'x-forwarded-for': '9.9.9.9, 81.97.145.24, 172.71.195.123' } };
+  ok('TRUST_PROXY=1 takes the second hop from the right (the client\'s address as Render records it)',
     toWebRequest(render, { ...env, TRUST_PROXY: '1' }).headers.get('CF-Connecting-IP') === '81.97.145.24');
+  ok('a forged forwarded list cannot move it: only what the platform appended counts', toWebRequest({ ...render, headers: { host: 'h', 'x-forwarded-for': '1.1.1.1, 2.2.2.2, 3.3.3.3, 81.97.145.24, 172.71.195.123' } }, { ...env, TRUST_PROXY: '1' }).headers.get('CF-Connecting-IP') === '81.97.145.24');
+  const old3 = { ...fakeReq, headers: { host: 'h', 'x-forwarded-for': '9.9.9.9, 81.97.145.24, 172.71.195.123, 10.226.90.65' } };
+  ok('TRUST_PROXY_HOPS=3 reads the older layout, and a bad value falls back to 2', toWebRequest(old3, { ...env, TRUST_PROXY: '1', TRUST_PROXY_HOPS: '3' }).headers.get('CF-Connecting-IP') === '81.97.145.24' && toWebRequest(old3, { ...env, TRUST_PROXY: '1', TRUST_PROXY_HOPS: '99' }).headers.get('CF-Connecting-IP') === '172.71.195.123');
+  ok('one entry is not enough to take a hop from', clientIpFrom({ ...fakeReq, headers: { host: 'h', 'x-forwarded-for': '7.7.7.7' } }, { ...env, TRUST_PROXY: '1' }) === '127.0.0.1');
   const edge = { ...render, headers: { ...render.headers, 'true-client-ip': '81.97.145.25' } };
   ok('TRUST_PROXY=1 prefers True-Client-IP',
     toWebRequest(edge, { ...env, TRUST_PROXY: '1' }).headers.get('CF-Connecting-IP') === '81.97.145.25');
@@ -94,7 +98,7 @@ ok('POST body reaches worker (auth-gated, not 5xx)', hb.status >= 400 && hb.stat
   const v6 = (ip) => ({ ...fakeReq, headers: { ...fakeReq.headers, 'true-client-ip': ip } });
   const trust = { ...env, TRUST_PROXY: '1' };
   ok('a True-Client-IP that is not an address is not taken for one', clientIpFrom(v6('anon'), trust) === '127.0.0.1' && clientIpFrom(v6('<script>'), trust) === '127.0.0.1' && clientIpFrom(v6('1'.repeat(60)), trust) === '127.0.0.1');
-  ok('the forwarded list is used when True-Client-IP is not an address', clientIpFrom({ ...fakeReq, headers: { ...fakeReq.headers, 'true-client-ip': 'x', 'x-forwarded-for': 'a, b, 7.7.7.7, 8.8.8.8, 9.9.9.9' } }, trust) === '7.7.7.7');
+  ok('the forwarded list is used when True-Client-IP is not an address', clientIpFrom({ ...fakeReq, headers: { ...fakeReq.headers, 'true-client-ip': 'x', 'x-forwarded-for': 'a, b, 7.7.7.7, 8.8.8.8' } }, trust) === '7.7.7.7');
   ok('an IPv6 client is keyed by its /64', clientIpFrom(v6('2001:db8:1234:5678:aaaa:bbbb:cccc:dddd'), trust) === '2001:db8:1234:5678::/64');
   ok('every address of a /64 is one client', clientIpFrom(v6('2001:db8:1234:5678:1::2'), trust) === clientIpFrom(v6('2001:DB8:1234:5678:ffff:ffff:ffff:ffff'), trust));
   ok('another /64 is another client', clientIpFrom(v6('2001:db8:1234:5679::1'), trust) !== clientIpFrom(v6('2001:db8:1234:5678::1'), trust));

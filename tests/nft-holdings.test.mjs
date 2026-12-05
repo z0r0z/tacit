@@ -119,3 +119,82 @@ test('logs from another contract, removed by a reorg, or for an id out of the co
   await h.tick();
   assert.deepEqual((await h.holdings(A)).cards.map((c) => c.tokenId), ['3']);
 });
+
+// ── a collection served over http (Milady Maker): traits from its own server ──
+const SET_HTTP = { key: 'milady', address: '0x' + '3'.repeat(40), ids: [0, 5], ranges: [[0, 5]], metaUrl: (id) => `https://m.example/json/${id}` };
+const httpHolder = (httpJson, extra = {}) => {
+  const owners = { 0: A, 1: A, 2: B, 3: B, 4: C, 5: C };
+  const kv = memKv();
+  return { kv, h: makeNftHoldings({ kv, rpc: (m, p) => node({ head: 500, owners }).rpc(m, p), sets: [SET_HTTP], confirm: 3, batch: 3, httpJson, httpGapMs: 0, sleep: async () => {}, ...extra }) };
+};
+const jsonOf = (id) => ({ attributes: [{ trait_type: 'Hat', value: id < 2 ? 'crown' : 'cap' }, { trait_type: 'Level', value: 3 }, { trait_type: 'Tier', value: 2, display_type: 'number' }] });
+
+test('traits come from the collection\'s server (text ones only), and the group is ranked once every card has its traits', async () => {
+  const asked = [];
+  const { h, kv } = httpHolder(async (url) => { asked.push(url); return jsonOf(Number(url.split('/').pop())); });
+  await h.tick();
+  assert.equal(asked.length, 6); assert.ok(asked.every((u) => u.startsWith('https://m.example/json/')));
+  assert.deepEqual(JSON.parse(kv.m.get('nft:traits:milady'))[0], [['Hat', 'crown']], 'the numeric traits are left out');
+  const r = await h.ranks('milady');
+  assert.equal(r.n, 6); assert.ok(r.ranks[0] < r.ranks[5], 'the rarer hat ranks higher (the crown is on 2 of 6, the cap on 4 of 6)');
+});
+
+test('a tick reads at most httpPerTick cards, and the next tick goes on from there without asking again', async () => {
+  const asked = [];
+  const { h } = httpHolder(async (url) => { asked.push(url); return jsonOf(Number(url.split('/').pop())); }, { httpPerTick: 4, httpConcurrency: 2 });
+  await h.tick(); assert.equal(asked.length, 4); assert.equal(await h.ranks('milady'), null, 'not ranked while cards are missing');
+  await h.tick(); assert.equal(asked.length, 6, 'only the two left were asked'); assert.equal((await h.ranks('milady')).n, 6);
+});
+
+test('a server that refuses is not counted against the cards, and a run of refusals ends the tick', async () => {
+  let down = true, calls = 0;
+  const { h, kv } = httpHolder(async (url) => { calls++; if (down) throw Object.assign(new Error('HTTP 429'), { transient: true }); return jsonOf(Number(url.split('/').pop())); }, { httpConcurrency: 1 });
+  await h.tick();
+  assert.ok(calls <= 9, `the tick stopped after a run of refusals (${calls} calls)`);
+  assert.equal(kv.m.get('nft:traitfail:milady') ?? null, null, 'no card was marked as failing');
+  down = false; await h.tick();
+  assert.equal((await h.ranks('milady')).n, 6, 'once it answers, every card is read');
+});
+
+test('a card whose JSON is not usable fails a few times and is then left out of the ranking, not holding it up', async () => {
+  const { h } = httpHolder(async (url) => { const id = Number(url.split('/').pop()); return id === 3 ? { name: 'no attributes' } : jsonOf(id); }, { maxFails: 2 });
+  await h.tick(); assert.equal(await h.ranks('milady'), null, 'card 3 is not out yet');
+  await h.tick(); assert.equal((await h.ranks('milady')).n, 5, 'after its second failure the other five are ranked');
+});
+
+test('a collection not read yet holds nothing back for the others: its wallet answer names it as pending', async () => {
+  const cfg = { head: 500, owners: { 0: A, 2: B } };
+  const NEW = { key: 'later', address: '0x' + '4'.repeat(40), ids: [0, 1], ranges: [[0, 1]] };
+  let tick = 0;
+  const rpc = async (m, p) => { if ((m === 'eth_call' && String(p?.[0]?.data || '').toLowerCase().includes(NEW.address.slice(2))) || (m === 'eth_getLogs' && p[0].address === NEW.address)) throw new Error('not yet'); return node(cfg).rpc(m, p); };
+  const h = makeNftHoldings({ kv: memKv(), rpc, sets: [SET_SNAP, NEW], confirm: 3, batch: 2 });
+  assert.equal(await h.holdings(A), null, 'nothing read at all yet');
+  await h.tick(); void tick;
+  const r = await h.holdings(A);
+  assert.deepEqual(r.cards.map((c) => c.tokenId), ['0'], 'the collection that was read answers');
+  assert.deepEqual(r.pending, ['later']);
+  assert.equal(await h.heldBy(NEW.address, 0, A), null, 'and the unread one says it does not know');
+});
+
+test('a collection marked noRarity (FACE: each tokenURI costs about 7M gas) has its owners read from the logs and its traits never asked for; the same set without the mark is asked', async () => {
+  const mk = (extra) => {
+    const set = { key: 'f', address: '0x' + '3'.repeat(40), deployBlock: 100, ranges: [[1, 100000]], ...extra };
+    const logs = [log(ZERO, A, 1, 101), log(ZERO, B, 2, 102)].map((l) => ({ ...l, address: set.address }));
+    const n = node({ head: 120, logs }), asked = [];
+    const rpc = async (m, p) => { if (m === 'eth_call') asked.push(p[0].data); return n.rpc(m, p); };
+    return { h: makeNftHoldings({ kv: memKv(), rpc, sets: [set], confirm: 3 }), asked };
+  };
+  const marked = mk({ noRarity: true }), plain = mk({});
+  await marked.h.tick(); await plain.h.tick();
+  assert.deepEqual((await marked.h.holdings(B)).cards.map((c) => c.tokenId), ['2'], 'its cards are still found');
+  assert.equal(marked.asked.filter((d) => d.includes('c87b56dd')).length, 0, 'no tokenURI is asked for');
+  assert.ok(plain.asked.some((d) => d.includes('c87b56dd')), 'the control: the same set without the mark is asked for its tokenURIs');
+});
+
+test('FACE Contributors is in the set list: the sale contract, read from its deploy block, with no ranks', async () => {
+  const { NFT_SETS } = await import('../worker/src/nft-holdings.js');
+  const f = NFT_SETS.find((x) => x.key === 'face');
+  assert.equal(f?.address, '0x000000effdc3c95de4385781007bb89467182050');
+  assert.equal(f.deployBlock, 26388200); assert.equal(f.noRarity, true); assert.deepEqual(f.ranges, [[1, 100000]]);
+  assert.equal(new Set(NFT_SETS.map((x) => x.address)).size, NFT_SETS.length, 'no address twice');
+});
