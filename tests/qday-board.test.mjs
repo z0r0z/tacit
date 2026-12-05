@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import { newSim, step, replay, inputsOk, dayOf, limiter, CAP, MAX_STEPS } from '../dapp/pq/sim.js';
 import { handleQday } from '../worker/src/qday-board.js';
+import { createKVNamespace } from '../server/kv-store.mjs';
+import { createMemDriver } from '../server/driver-mem.mjs';
 
 const NOW = Date.UTC(2026, 11, 6, 12), SEED = dayOf(new Date(NOW));
 // A scripted player: sweeps left and right, fires always, records its inputs the way the page does.
@@ -14,7 +16,9 @@ function play(seed, { sweep = 140, maxSteps = 40000 } = {}) {
   }
   return { S, log };
 }
-const kv = () => { const m = new Map(); return { get: async (k) => m.get(k) ?? null, put: async (k, v) => { m.set(k, v); }, m }; };
+// The real KV shim (mem driver), not a bespoke mock: these tests exercise the same withJsonLock path
+// production runs on the Postgres driver, so a lock bug here would actually fail here.
+const kv = () => createKVNamespace(createMemDriver(), 'REGISTRY_KV');
 const post = (env, body, opts = {}) => handleQday(new Request('https://x/qday/score', { method: 'POST', body: JSON.stringify(body) }), env, new URL('https://x/qday/score'), {}, { now: NOW, ...opts });
 const top = (env, seed) => handleQday(new Request(`https://x/qday/top?seed=${seed}`), env, new URL(`https://x/qday/top?seed=${seed}`), {}, { now: NOW });
 const allTime = (env) => handleQday(new Request('https://x/qday/alltime'), env, new URL('https://x/qday/alltime'), {}, { now: NOW });
@@ -147,6 +151,19 @@ const ok = (name) => { n++; console.log('ok', name); };
   assert.equal(e.s, best.S.score, 'a worse run still does not move the kept score');
   assert.equal(e.addr, addrB, 'the address shown moves to wherever the name is posting from now');
   ok('a repost refreshes the shown address without ever lowering the kept score');
+}
+{ // several posts landing at once all make it onto both boards: none is lost to another's read-then-write
+  const env = { REGISTRY_KV: kv() };
+  const runs = Array.from({ length: 12 }, (_, i) => ({ name: `racer${i}`, ...play(SEED, { sweep: 40 + i * 7 }) }));
+  await Promise.all(runs.map((r) => post(env, { seed: SEED, name: r.name, log: r.log }, { ip: `9.9.9.${r.name.slice(5)}` })));
+  // the public views only show the top 10; read the full kept lists back to check every racer landed
+  const kept = JSON.parse(await env.REGISTRY_KV.get(`qday:day:${SEED}`));
+  const keptAll = JSON.parse(await env.REGISTRY_KV.get('qday:alltime:v1'));
+  for (const r of runs) {
+    assert.ok(kept.some((e) => e.n === r.name && e.s === r.S.score), `${r.name} kept on the day board`);
+    assert.ok(keptAll.some((e) => e.n === r.name && e.s === r.S.score), `${r.name} kept on the all-time board`);
+  }
+  ok('concurrent posts to the shared day and all-time boards all survive');
 }
 { // the rate limit
   const env = { REGISTRY_KV: kv() };

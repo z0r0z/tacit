@@ -61,15 +61,13 @@ export async function handleQday(req, env, url, cors, { now = Date.now(), ip = '
   const S = await withKeyLock('qday:replay', async () => replay(seed, body.log));
   if (!S.over) return json({ error: 'the run did not finish' }, 400);
   if (!S.score) return json({ error: 'no score' }, 400);
-  const top = await withKeyLock(dayKey(seed), async () => {
-    const list = merged((await readList(env, dayKey(seed))).filter((e) => e && Number.isFinite(e.s)), { n: name, s: S.score, w: S.wave, at: now, addr });
-    await env.REGISTRY_KV.put(dayKey(seed), JSON.stringify(list), { expirationTtl: TTL });
-    return list;
-  });
-  const allTop = await withKeyLock(ALL_KEY, async () => {
-    const list = merged((await readList(env, ALL_KEY)).filter((e) => e && Number.isFinite(e.s)), { n: name, s: S.score, w: S.wave, at: now, d: String(seed), addr });
-    await env.REGISTRY_KV.put(ALL_KEY, JSON.stringify(list));
-    return list;
-  });
+  // Both boards are one key every poster that day (or ever) shares, so a plain read-then-put races: two
+  // posts landing close enough together can each write back a copy that never saw the other's. withKeyLock
+  // only ever stopped that within the one process handling it — no help across a redeploy's old and new
+  // instance briefly running together, which is exactly how the all-time board lost rows once. withJsonLock
+  // is the real lock: the database enforces it, not this process's memory.
+  const mergeIn = (entry) => (list) => merged((Array.isArray(list) ? list : []).filter((e) => e && Number.isFinite(e.s)), entry);
+  const top = await env.REGISTRY_KV.withJsonLock(dayKey(seed), [], mergeIn({ n: name, s: S.score, w: S.wave, at: now, addr }), { expirationTtl: TTL });
+  const allTop = await env.REGISTRY_KV.withJsonLock(ALL_KEY, [], mergeIn({ n: name, s: S.score, w: S.wave, at: now, d: String(seed), addr }));
   return json({ rank: rankOf(top, name) || null, allRank: rankOf(allTop, name) || null, score: S.score, wave: S.wave, top: viewDay(top), allTop: viewAll(allTop) });
 }

@@ -6,6 +6,7 @@ import { dedupBatch } from './kv-store.mjs';
 
 export function createMemDriver() {
   const spaces = new Map(); // ns -> Map(key -> { value: Buffer, metadata, expiresAt })
+  const locks = new Map(); // ns\0key -> tail promise of that key's lock queue, process-lifetime
 
   const space = (ns) => {
     let m = spaces.get(ns);
@@ -16,6 +17,25 @@ export function createMemDriver() {
   const live = (row) => row && (row.expiresAt == null || row.expiresAt > Date.now());
 
   return {
+    // Real mutual exclusion here, same technique as worker/src/kv-counter.js's withKeyLock — fine since
+    // tests never run this driver as more than one process. driver-pg.mjs's version is the one that has
+    // to survive two processes sharing the one thing a process-local lock can't reach: the database.
+    async withLock(ns, key, fn, { expiresAt = null } = {}) {
+      const lockKey = ns + '\u0000' + key;
+      const prev = locks.get(lockKey) || Promise.resolve();
+      const step = async () => {
+        const row = space(ns).get(key);
+        const value = await fn(live(row) ? row.value : null);
+        space(ns).set(key, { value, metadata: null, expiresAt });
+        return value;
+      };
+      const run = prev.then(step, step);
+      const settled = run.then(() => {}, () => {});
+      locks.set(lockKey, settled);
+      settled.then(() => { if (locks.get(lockKey) === settled) locks.delete(lockKey); });
+      return run;
+    },
+
     async get(ns, key) {
       const row = space(ns).get(key);
       if (!row) return null;
