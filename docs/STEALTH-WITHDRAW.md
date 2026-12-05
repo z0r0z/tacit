@@ -38,6 +38,7 @@ A Tacit chain exit can go to a one-time address, so the wallet that receives it 
 - Leader: `ANNOUNCE_PQ=1` sends them as `announce(3, ...)`; without it they are left alone.
 - Receiver: `pqScanner(trackingKey, spendingPk)` and `scanStealthPq(logs, scanner, spendingSk)`.
 - Vectors: `tests/vectors/erc8441-scheme3-exit.json`, made with the erc8441-ts reference.
+- Official vectors: `tests/erc8441-official-vectors.test.mjs` runs `dapp/stealth-pq.js` against the ERC's own `section-1.json` and `section-2.json` (ethereum/ERCs, `assets/erc-8441/vectors`, copied to `tests/vectors/erc8441-official/`): 25 of 29 rows run, the 4 keygen rows (V3-01, V3-02, V3-02a, V3-10) do not apply because the wallet derives its own keys.
 
 **Tests.**
 - `node tests/tacit-stealth-withdraw.test.mjs` (offline; vectors cross-checked with ScopeLift stealth-address-sdk 1.0.0-beta.5, an independent implementation).
