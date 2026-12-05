@@ -13,9 +13,9 @@
 // to exactly the on-chain leaf.
 
 import { bppH, G } from './bulletproofs-plus.js';
-import { makeMemoProbe } from './confidential-memo-probe.js';
+import { makeMemoProbe, HYBRID_MEMO_BYTES } from './confidential-memo-probe.js';
 
-export function makeConfidentialMemo({ secp, sha256, keccak256 }) {
+export function makeConfidentialMemo({ secp, sha256, keccak256, kem = null }) {
   const H = bppH();
   const bytesToHex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
   const hexToBytes = (h) => Uint8Array.from((String(h).replace(/^0x/, '').match(/../g) || []).map((x) => parseInt(x, 16)));
@@ -38,7 +38,7 @@ export function makeConfidentialMemo({ secp, sha256, keccak256 }) {
   // leaf = keccak(asset ‖ Cx ‖ Cy ‖ owner) — mirror of confidential-pool.leaf() and the contract.
   const leafHash = (asset, cx, cy, owner) => '0x' + bytesToHex(keccak256(concat([b32(asset), b32(cx), b32(cy), b32(owner)])));
   // The decrypt-and-owner-check half of opening a memo is shared with the worker that tries a pool's memos off the page's thread.
-  const { unseal, decodeMemo, RECEIVE_TAG } = makeMemoProbe({ secp, sha256, keccak256 });
+  const { unseal, decodeMemo, memoSecret, keyOf, RECEIVE_TAG } = makeMemoProbe({ secp, sha256, keccak256, kem });
 
   // A receive memo: a payment to an owner the receiver gave out (its receive code) carries, where a note's nk goes, a tag and the receive
   // index the receiver derives that nk from. The sender never knows the nk, so only the receiver can spend the note. openMemo returns such
@@ -47,17 +47,28 @@ export function makeConfidentialMemo({ secp, sha256, keccak256 }) {
   const receiveSecret = (index) => '0x' + bytesToHex(RECEIVE_TAG) + BigInt(index).toString(16).padStart(16, '0');
 
   // Seal a note's opening to ownerPub. note = {value, blinding, secret, asset,
-  // owner}; ephRand() → a fresh scalar.
-  function sealMemo(ownerPubHex, note, ephRand) {
+  // owner}; ephRand() → a fresh scalar. With `kemPk` (the owner's 1,184-byte ML-KEM-768 key) the memo is hybrid
+  // (confidential-memo-probe.js): its key depends on both exchanges. `kemSeed` (32 bytes) makes the encapsulation
+  // deterministic, for tests; leave it out.
+  function sealMemo(ownerPubHex, note, ephRand, { kemPk = null, kemSeed = null } = {}) {
     const e = BigInt(ephRand());
     const shared = pt(ownerPubHex).multiply(e);
-    const ss = sha256(compress(shared));
+    const ephemeralPub = compress(G.multiply(e));
+    let ss, kemCt = null;
+    if (kemPk) {
+      if (!kem) throw new Error('confidential-memo: a hybrid memo needs the ML-KEM module');
+      const r = kemSeed ? kem.encapsulate(kemPk, kemSeed) : kem.encapsulate(kemPk);
+      kemCt = r.cipherText;
+      ss = memoSecret(shared, r.sharedSecret, kemCt, ephemeralPub);
+    } else ss = memoSecret(shared);
     const plain = concat([beBytes(note.value, 8), beBytes(note.blinding, 32), beBytes(note.secret, 32), b32(note.asset), b32(note.owner)]);
-    return { ephemeralPub: '0x' + bytesToHex(compress(G.multiply(e))), ciphertext: '0x' + bytesToHex(xor(plain, ss)) };
+    const out = { ephemeralPub: '0x' + bytesToHex(ephemeralPub), ciphertext: '0x' + bytesToHex(xor(plain, ss)) };
+    if (kemCt) out.kemCt = '0x' + bytesToHex(kemCt);
+    return out;
   }
 
-  // Wire form for the on-chain `bytes` memo: ephemeralPub(33) ‖ ciphertext(136).
-  function encodeMemo(memo) { return '0x' + String(memo.ephemeralPub).replace(/^0x/, '') + String(memo.ciphertext).replace(/^0x/, ''); }
+  // Wire form for the on-chain `bytes` memo: [kemCt(1,088) ‖] ephemeralPub(33) ‖ ciphertext(136).
+  function encodeMemo(memo) { return '0x' + (memo.kemCt ? String(memo.kemCt).replace(/^0x/, '') : '') + String(memo.ephemeralPub).replace(/^0x/, '') + String(memo.ciphertext).replace(/^0x/, ''); }
 
   // A settle's memo list is its note leaves' memos and then its lock leaves' (the pool pairs them by place and emits the whole list with LeavesInserted). A batch whose ops went in
   // an order the pool pairs wrong (an op that makes locks ahead of one that makes notes, before the relay ordered them) left a lock's memo on a note leaf and the notes' memos one place
@@ -155,7 +166,9 @@ export function makeConfidentialMemo({ secp, sha256, keccak256 }) {
   async function scanSliced(myPriv, events, spentNullifiers, nullifierOf, { sliceMs = 12, covered = null, filter = null, onProgress = null, batch = 1500 } = {}) {
     const known = covered ? new Set(covered.mine) : null;
     const spent = new Set((spentNullifiers || []).map((n) => n.toLowerCase()));
-    const kid = bytesToHex(sha256(utf8.encode('tacit-memo-tried-v1:' + String(myPriv).toLowerCase())));
+    // a key with its ML-KEM key opens memos the bare key does not, so the two keep separate verdicts
+    const k = keyOf(myPriv);
+    const kid = bytesToHex(sha256(utf8.encode('tacit-memo-tried-v1:' + String(k.priv).toLowerCase() + (k.kemSk ? ':pq:' + bytesToHex(sha256(k.kemSk)) : ''))));
     let tried = _tried.get(kid);
     if (!tried || tried.size > TRIED_CAP) _tried.set(kid, tried = new Map());
     const mine = [];
@@ -179,7 +192,8 @@ export function makeConfidentialMemo({ secp, sha256, keccak256 }) {
     for (let from = 0; from < plan.length; from += batch) {
       const part = plan.slice(from, from + batch);
       if (filter) {
-        const asked = part.filter((p) => p.id && !p.alts);   // the filter speaks of a leaf's own memo only; a shifted settle's leaves are opened in full
+        // the filter speaks of a leaf's own memo only; a shifted settle's leaves are opened in full, and so are hybrid memos (its workers hold no ML-KEM key)
+        const asked = part.filter((p) => p.id && !p.alts && memoBytes(p.text) !== HYBRID_MEMO_BYTES);
         if (asked.length) {
           let said = null;
           try { said = await filter(myPriv, asked.map((p) => p.text)); } catch { said = null; }

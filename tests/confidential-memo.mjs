@@ -14,6 +14,8 @@ import { randomScalar, G } from '../dapp/bulletproofs-plus.js';
 import { makeConfidentialMemo } from '../dapp/confidential-memo.js';
 import { makeConfidentialPool } from '../dapp/confidential-pool.js';
 import assert from 'node:assert';
+import { ml_kem768 } from '../dapp/vendor/tacit-pq.min.js';
+import { makeMemoProbe, HYBRID_MEMO_BYTES, CLASSIC_MEMO_BYTES } from '../dapp/confidential-memo-probe.js';
 
 const sha256 = (b) => new Uint8Array(createHash('sha256').update(Buffer.from(b)).digest());
 const keccak256 = (b) => keccak_256(b);
@@ -201,4 +203,48 @@ ok('balance scan recovers my active notes only (stranger + spent filtered)');
   ok('an owner that does not bind its secret is refused');
 }
 
-console.log(`\n${n}/10 confidential-memo checks passed`);
+// ── hybrid (ML-KEM-768 + secp256k1) memos ──
+{
+  const mh = makeConfidentialMemo({ secp, sha256, keccak256, kem: ml_kem768 });
+  const kp = ml_kem768.keygen(new Uint8Array(64).fill(9));
+  const me = { priv: rPriv, kemSk: kp.secretKey };
+  const wire = mh.encodeMemo(mh.sealMemo(rPub, note, randomScalar, { kemPk: kp.publicKey }));
+  assert.strictEqual((wire.length - 2) / 2, HYBRID_MEMO_BYTES);
+  assert.notStrictEqual(HYBRID_MEMO_BYTES, CLASSIC_MEMO_BYTES);
+  ok('a hybrid memo is 1,257 bytes on the wire');
+
+  const got = mh.openMemo(me, leaf, wire);
+  assert.ok(got && got.value === note.value && got.secret.toLowerCase() === NK.toLowerCase(), 'owner with both keys opens it');
+  ok('the owner with the secp256k1 and ML-KEM keys opens a hybrid memo');
+
+  assert.strictEqual(mh.openMemo(rPriv, leaf, wire), null, 'the secp256k1 key alone opens nothing');
+  assert.strictEqual(m.openMemo(rPriv, leaf, wire), null, 'a page without the ML-KEM module opens nothing');
+  ok('the secp256k1 key alone (what a curve-breaker would have) does not open a hybrid memo');
+
+  const other = ml_kem768.keygen(new Uint8Array(64).fill(3));
+  assert.strictEqual(mh.openMemo({ priv: rPriv, kemSk: other.secretKey }, leaf, wire), null);
+  assert.strictEqual(mh.openMemo({ priv: sPriv, kemSk: kp.secretKey }, leaf, wire), null);
+  ok('the ML-KEM key with the wrong secp256k1 key, or the reverse, opens nothing');
+
+  const classic = m.encodeMemo(m.sealMemo(rPub, note, randomScalar));
+  assert.ok(mh.openMemo(me, leaf, classic), 'a key with an ML-KEM key still opens classical memos');
+  ok('classical memos still open with a key that also holds an ML-KEM key');
+
+  const seed = new Uint8Array(32).fill(5), e = randomScalar();
+  const a = mh.encodeMemo(mh.sealMemo(rPub, note, () => e, { kemPk: kp.publicKey, kemSeed: seed }));
+  const b = mh.encodeMemo(mh.sealMemo(rPub, note, () => e, { kemPk: kp.publicKey, kemSeed: seed }));
+  assert.strictEqual(a, b);
+  ok('a hybrid memo is deterministic in its ephemeral scalar and KEM seed');
+
+  const probe = makeMemoProbe({ secp, sha256, keccak256 });
+  assert.strictEqual(probe.maybeMine(rPriv, wire), false);
+  ok('a probe without the ML-KEM module rules a hybrid memo out (why scanSliced opens hybrid memos itself)');
+
+  const ev = [{ leaf, leafIndex: 0, memo: wire }];
+  const mine = await mh.scanSliced(me, ev, [], nullifierOf, { filter: async (_k, ms) => new Int8Array(ms.length) });
+  assert.strictEqual(mine.length, 1);
+  ok('scanSliced finds a hybrid note even when the filter says no to everything it is asked');
+}
+
+console.log(`\n${n}/18 confidential-memo checks passed`);
+if (n !== 18) process.exit(1);

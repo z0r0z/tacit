@@ -62,6 +62,12 @@ test('the size rule: a stealth-sized memo on a note place, a note-sized one on a
   assert.equal(memoPairingProblem(pv, memos([[1, 169], [2, 169], [3, 33]])), null, 'a size this check has no view on is left to the pool');
 });
 
+test('a hybrid note memo (1,257 bytes, ML-KEM-768 + secp256k1) is a note\'s: right on a note place, refused on a lock place', () => {
+  const pv = publicValues({ leaves: [leaf(1), leaf(2)], lockLeaves: [leaf(3)] });
+  assert.equal(memoPairingProblem(pv, memos([[1, 1257], [2, 169], [3, 322]])), null);
+  assert.match(memoPairingProblem(pv, memos([[1, 1257], [2, 1257], [3, 1257]])), /memo 2 is 1257 bytes, a note's.*lock leaf 0/);
+});
+
 test('a stealth send claimed ahead of a transfer: the list in claim order is refused, in the order the rule gives it is taken', () => {
   const pv = publicValues({ leaves: [leaf(1), leaf(2)], lockLeaves: [leaf(3)] });
   const lock = [[9, 322]], transfer = [[1, 169], [2, 169]];

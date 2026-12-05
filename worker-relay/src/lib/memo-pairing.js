@@ -11,7 +11,8 @@
 // lock places, whose memos were 0, 322 or, once, 169 bytes).
 // And for an op that names the lock leaf it makes (stealth lock, and each op of a batch of them), the memo at that lock's place in the proof must be its own.
 
-const NOTE_MEMO_BYTES = 169;
+// A note's memo: 169 bytes classical, 1,257 hybrid (ML-KEM-768 ciphertext first; dapp/confidential-memo-probe.js).
+const NOTE_MEMO_BYTES = new Set([169, 1257]);
 const STEALTH_MEMO_BYTES = new Set([145, 322]);
 const HEX32 = /^0x[0-9a-fA-F]{64}$/;
 
@@ -60,7 +61,7 @@ export function memoPairingProblem(publicValues, memos, jobs = []) {
   for (let i = 0; i < list.length; i++) {
     const b = bytesOf(list[i]);
     if (i < notes && STEALTH_MEMO_BYTES.has(b)) return `memo ${i} is ${b} bytes, a stealth lock's, but the pool will put it on note leaf ${i}`;
-    if (i >= notes && b === NOTE_MEMO_BYTES) return `memo ${i} is ${b} bytes, a note's, but the pool will put it on lock leaf ${i - notes}`;
+    if (i >= notes && NOTE_MEMO_BYTES.has(b)) return `memo ${i} is ${b} bytes, a note's, but the pool will put it on lock leaf ${i - notes}`;
   }
   const locks = sets.lockLeaves.map((l) => l.toLowerCase());
   for (const job of jobs || []) {
@@ -87,7 +88,7 @@ export function memoClassOrderProblem(memos) {
   for (let i = 0; i < list.length; i++) {
     const b = bytesOf(list[i]);
     if (STEALTH_MEMO_BYTES.has(b) && lockAt < 0) lockAt = i;
-    else if (b === NOTE_MEMO_BYTES && lockAt >= 0) return `a note's memo (${i}) comes after a stealth lock's (${lockAt}) in the batch's list`;
+    else if (NOTE_MEMO_BYTES.has(b) && lockAt >= 0) return `a note's memo (${i}) comes after a stealth lock's (${lockAt}) in the batch's list`;
   }
   return null;
 }
