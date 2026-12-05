@@ -1,6 +1,6 @@
 # Hash-only Bitcoin pool generation (prototype)
 
-Status: **prototype**. Built, tested and executed in the SP1 zkVM; not deployed, not indexed, and its opcode
+Status: **prototype**. Built, tested and executed in the SP1 zkVM (including the swap's joint-note spends); not deployed, not indexed, and its opcode
 is a prototype assignment until the DAO agrees to it. Code: `btc-pool-pq/` (relation crate `core`, guest
 `program`), host `btc-pool-host/src/bin/btc_pool_pq_prove.rs`, wallet side `dapp/btc-pool-pq.js`, vectors
 `tests/vectors/btc-pool-pq-vectors.json`.
@@ -95,19 +95,39 @@ For a witness `(body, root, inputs, openings)`:
    that layer's format; the hash-only property covers what is inside the pool.
 5. `Σ inputs = Σ outputs + exit` in `u128`.
 
-## 6. The key-share swap on this generation (designed, not built)
+## 6. The hash-lock swap on this generation
 
-The live key-share swap (DESIGN-btc-pool-native-peg.md §1.2) uses a MuSig2 adaptor whose adaptor point is a
-pool key share; that needs a curve point in the note. On this generation the same no-custody trade is a
-**hash-lock**, which Bitcoin Script checks natively:
+The live key-share swap (DESIGN-btc-pool-native-peg.md §1.2) uses a MuSig2 adaptor whose adaptor point is a pool
+key share; that needs a curve point in the note. On this generation the same no-custody trade is a
+**hash-lock**, which Bitcoin Script checks natively. Code: `dapp/pq-swap-btc.js` (the Bitcoin leg),
+`dapp/pq-swap-session.js` (order and deadlines), the pool side in `btc-pool-pq/core` (authority kind 2).
 
-- authority kind 2, a joint note: `H("tacit-pqpool-auth-v1" ‖ 0x02 ‖ auth_B ‖ h_N ‖ auth_N ‖ h_B)`, spendable
-  by B with B's one-time signature plus the preimage of `h_N`, or by N with N's signature plus the preimage
-  of `h_B`;
-- the Bitcoin leg: `redeem` requires `SHA256(x_N) = h_N` (`OP_SHA256 <h_N> OP_EQUALVERIFY`), so N taking
-  the BTC publishes `x_N`; `refund` after the timelock publishes `x_B` the same way.
+**The joint note** (authority kind 2): `auth = H("tacit-pqpool-auth-v1" ‖ 0x02 ‖ auth_0 ‖ lock_0 ‖ auth_1 ‖ lock_1)`.
+Slot 0 is B's one-time key with N's lock `h_N`; slot 1 is N's one-time key with B's lock `h_B`. A spend names its
+slot and supplies the key's signature plus a 32-byte preimage `x` with `SHA-256(x) = lock`; the relation
+rebuilds the kind-2 authority from them and proves the leaf is in the tree, so a wrong slot, key or preimage
+gives no membership. Both sides compute one leaf, so there is one nullifier: whichever spend lands first,
+the other is a double spend.
 
-No MuSig2 and no adaptor pre-signature are needed. The Bitcoin outputs' own keys remain ordinary Bitcoin keys.
+**The Bitcoin lock**: one P2TR output under the NUMS key (no key path), two leaves:
+
+- `redeem`: `SIZE 32 EQUALVERIFY SHA256 <h_N> EQUALVERIFY <K_B> CHECKSIGVERIFY <K_N> CHECKSIG`. N takes the BTC
+  and its witness carries `x_N`.
+- `refund`: `<t1> CSV DROP SIZE 32 EQUALVERIFY SHA256 <h_B> EQUALVERIFY <K_B> CHECKSIG`. B takes it back after
+  `t1` blocks and its witness carries `x_B`.
+
+Exactly one of the two spends confirms, so exactly one of `x_N` / `x_B` is published: N redeems and B sweeps the
+joint note with `x_N`, or B refunds and N recovers it with `x_B`. No adaptor signatures, nonces, cancel or
+punish transactions are needed. B's signature in the redeem leaf is its acceptance: N funds the joint note only
+after the lock is deep, so B signs the finished redeem transaction after checking the note against its own tree
+root, and that signature is the only gate B has. Both spends carry a P2A anchor for child-pays-for-parent; the
+transactions are version 2 for BIP-68.
+
+**Order**: B locks first (only Bitcoin has timelocks). N waits for the lock to reach its chosen depth and
+funds the joint note. B checks the note (`checkJointNote` rebuilds the leaf from the shared opening and B's own
+terms and finds it in B's own tree), then signs `redeem`. N redeems before `t_r = lockHeight + t1 - delta`; a
+redeem that loses to the refund has published `x_N` for nothing, so the session refuses to broadcast it from
+`t_r` on. Past `t1`, B refunds. The note's recovery has no deadline.
 
 ## 7. Cost (measured)
 
@@ -122,6 +142,7 @@ an inflated output, a wrong root and a wrong nullifier key.
 | 1 in, exit | 940,475 | 1,234,528 |
 | 2 in, 1 out, exit, want | 1,649,261 | 2,148,708 |
 | 2 in, 2 out, exit, 1,153-byte memo (built by `dapp/btc-pool-pq.js`) | 1,754,167 | 2,297,847 |
+| joint note, sweep (slot 0) or recovery (slot 1), 1 in 1 out | about 0.82M–0.89M | about 1.07M–1.16M |
 
 For comparison, the live `btc-pool-prover` costs 679,166 gas for 1 in / 2 out and 1,202,924 for 2 in /
 3 out: this generation costs about **1.7–1.8×** per spend. Nearly all of it is the one-time signature
@@ -140,8 +161,8 @@ because nothing deploys or verifies this guest yet.
 ## 9. Not done
 
 - Indexer support: nothing reads `0x70` yet, and the opcode needs the DAO.
-- The swap of §6.
-- A network Groth16 proof of a prototype spend (the host supports it; only local execution has run).
+- A Bitcoin regtest or signet run of the swap of §6: the leaves are validated in this repo by a small evaluator of the opcodes they use plus BIP-341 control-block and BIP-340 checks, which is not consensus code. No `bitcoind` was available.
+- A network Groth16 proof of the kind-2 spends (they execute in the guest). The kind-1 spend was proved on the network against the earlier build of this guest; the guest has changed since (a new vkey), so a proof of the current build is still owed.
 - Wallet UI, note scanning and the memo format (the relation treats the memo as opaque bytes).
 - Moving existing notes: this is a new pool with a new root; notes from the live pool would arrive through a
   migration path, not a relation change.
