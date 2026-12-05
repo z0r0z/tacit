@@ -1,9 +1,10 @@
 // The /pq/ page: back an Ethereum account up to a post-quantum key in the PQ Recovery Registry (ERC-8810), and look entries up.
-// The phrase is made in this tab from the browser's random source, shown once, and never stored, copied or sent: only the
-// registration's hashes leave the page. Reads go to Ethereum's nodes one after another; the wallet signs and sends.
+// The phrase is made in this tab from the browser's random source, or is the person's Tacit PQ ID phrase (the passkey gives its root,
+// and the person types three of its words back from their copy). It is never stored, copied or sent: only the registration's hashes
+// leave the page. Reads go to Ethereum's nodes one after another; the wallet signs and sends.
 import { ml_dsa44, keccak_256, sha256 } from '/vendor/tacit-mldsa.min.js';
 import { WORDS } from '/vendor/bip39-english.js';
-import { makePqCore, REGISTRY, DEADLINE_SECONDS } from '/pq/core.js?cb=11ddd524';
+import { makePqCore, REGISTRY, DEADLINE_SECONDS } from '/pq/core.js?cb=a00cb3e0';
 import { bodyType } from '../rpc-body.js';
 import { guardProvider, declinedWords } from '../wallet-prompts.js';
 import { ETH_NODES } from '/eth-nodes.js';
@@ -65,7 +66,7 @@ async function ensureChain() {
 
 // ── state ──
 // phase: idle (no phrase) → phrase (shown) → confirm (three words asked back) → sending → done
-const S = { account: null, kind: null, entry: null, phase: 'idle', E: null, words: null, ask: null, tx: null, busy: false };
+const S = { account: null, kind: null, entry: null, phase: 'idle', source: 'new', E: null, words: null, ask: null, tx: null, busy: false };
 const OUT = { make: h('div', { class: 'status', role: 'status' }), look: h('div', { class: 'status', role: 'status' }) };
 function forget() { if (S.E) S.E.fill(0); S.E = null; S.words = null; S.ask = null; }
 
@@ -94,9 +95,32 @@ function newPhrase() {
   forget();
   S.E = C.freshEntropy();
   S.words = C.entropyToPhrase(S.E);
+  S.source = 'new';
   S.phase = 'phrase';
   say(OUT.make, '');
   paint();
+}
+const hasPasskeys = () => !!window.isSecureContext && !!window.PublicKeyCredential;
+// The PQ ID's root is what its 24 words write down, so the backup made from it opens with the same phrase. The words typed back show both
+// that the passkey picked is the PQ ID's and that the person holds its phrase.
+async function usePqId() {
+  if (S.busy) return;
+  S.busy = true; paint();
+  try {
+    say(OUT.make, 'Choose your PQ ID passkey…');
+    const m = await import('/prf-wallet.js');
+    const r = await m.prfChainRoot({});
+    forget();
+    S.E = r.root;
+    S.words = C.entropyToPhrase(S.E);
+    S.source = 'pqid';
+    say(OUT.make, '');
+    askBack();
+  } catch (e) {
+    say(OUT.make, e?.name === 'NotAllowedError' ? 'No passkey was chosen.' : walletWords(e), 'err');
+  } finally {
+    S.busy = false; paint();
+  }
 }
 function askBack() {
   const pick = new Set();
@@ -106,7 +130,7 @@ function askBack() {
   paint();
   $('#ask-0')?.focus();
 }
-const confirmed = () => S.ask && S.ask.every((i, k) => lc($(`#ask-${k}`)?.value.trim()) === S.words[i]);
+const confirmed = () => S.ask && S.ask.every((i, k) => C.fullWord($(`#ask-${k}`)?.value) === S.words[i]);
 
 async function register() {
   if (S.busy || !confirmed()) return;
@@ -224,21 +248,22 @@ function makePanel() {
         kv('Made by', e.keyAuthorized ? 'your key' : 'contract code'),
         e.contestedAt ? kv('Disputed', h('span', { class: 'err' }, day(e.contestedAt))) : null,
         S.tx ? kv('Transaction', scan(`tx/${S.tx}`, short(S.tx, 8))) : null),
-      S.phase === 'done' ? h('div', { class: 'callout good' }, h('b', {}, 'Keep your 24 words safe. '), 'They are the only way to use this backup.') : null,
+      S.phase === 'done' ? h('div', { class: 'callout good' }, h('b', {}, 'Keep your 24 words safe. '), S.source === 'pqid' ? 'Your PQ ID phrase opens this backup too.' : 'They are the only way to use this backup.') : null,
       OUT.make];
   }
   if (S.phase === 'idle') {
     return [head,
       h('p', { class: 'room' }, 'Not backed ', h('em', {}, 'up')),
-      h('button', { class: 'btn', type: 'button', onclick: newPhrase }, 'Create backup phrase'),
+      h('button', { class: 'btn', type: 'button', onclick: newPhrase, disabled: S.busy }, 'Create backup phrase'),
+      hasPasskeys() ? h('button', { class: 'btn ghost', type: 'button', onclick: usePqId, disabled: S.busy, 'aria-busy': S.busy ? 'true' : null }, 'Use my PQ ID') : null,
       OUT.make];
   }
   if (S.phase === 'phrase') {
     return [head,
-      h('p', { class: 'lbl' }, 'Write these 24 words down, in order. Anyone with them controls this backup.'),
+      h('p', { class: 'lbl' }, S.source === 'pqid' ? 'Your PQ ID phrase. Write these 24 words down, in order.' : 'Write these 24 words down, in order. Anyone with them controls this backup.'),
       h('ol', { class: 'words', translate: 'no' }, S.words.map((w) => h('li', {}, w))),
       h('button', { class: 'btn', type: 'button', onclick: askBack }, 'I wrote them down'),
-      h('button', { class: 'linkbtn', type: 'button', onclick: newPhrase }, 'Make a different phrase'),
+      S.source === 'pqid' ? null : h('button', { class: 'linkbtn', type: 'button', onclick: newPhrase }, 'Make a different phrase'),
       OUT.make];
   }
   // confirm / sending
@@ -247,10 +272,11 @@ function makePanel() {
   const btn = h('button', { id: 'reg', class: 'btn', type: 'button', onclick: register, disabled: true, 'aria-busy': S.busy ? 'true' : null }, S.kind === '7702' ? 'Sign and register' : 'Register');
   queueMicrotask(() => { if ($('#reg')) $('#reg').disabled = !confirmed() || S.busy; });
   return [head,
-    h('p', { class: 'lbl' }, 'Type these words from your copy.'),
+    h('p', { class: 'lbl' }, S.source === 'pqid' ? 'Type these words from your PQ ID phrase.' : 'Type these words from your copy.'),
     h('div', { class: 'asks' }, inputs),
     btn,
-    S.phase === 'sending' ? null : h('button', { class: 'linkbtn', type: 'button', onclick: () => { S.phase = 'phrase'; paint(); } }, 'Show the words again'),
+    S.phase === 'sending' ? null : h('button', { class: 'linkbtn', type: 'button', onclick: () => { S.phase = 'phrase'; paint(); } }, S.source === 'pqid' ? 'I don’t have it written down' : 'Show the words again'),
+    S.phase === 'sending' || S.source !== 'pqid' ? null : h('button', { class: 'linkbtn', type: 'button', onclick: () => { forget(); S.phase = 'idle'; paint(); } }, 'Use a new phrase instead'),
     OUT.make];
 }
 

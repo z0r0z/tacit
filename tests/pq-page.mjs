@@ -1,6 +1,7 @@
 // Drives /pq/ in headless Chromium against a local mainnet fork (anvil): a stand-in wallet signs with throwaway keys, and the page's
 // Ethereum node requests are answered by the fork. Checks the stored entry against what the shown words derive, independently.
-// Two runs: a plain key on a desktop window (register), and a key with an EIP-7702 delegation on a phone window (registerFor).
+// Three runs: a plain key on a desktop window (register), a key with an EIP-7702 delegation on a phone window (registerFor), and a
+// Tacit PQ ID's root from a stand-in passkey (the backup opens with the PQ ID's own phrase).
 //   PLAYWRIGHT=/path/to/node_modules/playwright-core [RPC=<mainnet node>] [SHOTS=<dir>] node tests/pq-page.mjs
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -12,6 +13,7 @@ import { createRequire } from 'node:module';
 import { ml_dsa44, keccak_256, sha256 } from '../dapp/vendor/tacit-mldsa.min.js';
 import { WORDS } from '../dapp/vendor/bip39-english.js';
 import { makePqCore, REGISTRY } from '../dapp/pq/core.js';
+import { rootToPhrase } from '../dapp/tacit-chain-phrase.js';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const C = makePqCore({ ml_dsa44, keccak_256, sha256, words: WORDS });
@@ -43,7 +45,7 @@ if (await rpc('eth_chainId').then(() => true, () => false)) throw new Error(`som
 const anvil = spawn('anvil', ['--fork-url', MAINNET, '--port', '8549', '--silent'], { stdio: 'ignore' });
 process.on('exit', () => anvil.kill());
 
-async function run(browser, { label, delegate, viewport }) {
+async function run(browser, { label, delegate, viewport, pqid = null }) {
   const w = JSON.parse(cast('wallet', 'new', '--json'))[0];
   await rpc('anvil_setBalance', [w.address, '0xde0b6b3a7640000']);
   await rpc('anvil_impersonateAccount', [w.address]);
@@ -73,6 +75,13 @@ async function run(browser, { label, delegate, viewport }) {
   await page.addInitScript(() => {
     window.ethereum = { isMetaMask: true, on() {}, removeListener() {}, request: ({ method, params }) => window.__wallet(method, params || []) };
   });
+  // A stand-in passkey: its PRF output for any salt is the PQ ID root given (authenticator data with the backed-up bit set).
+  if (pqid) await page.addInitScript((rootHex) => {
+    const root = Uint8Array.from(rootHex.match(/../g).map((x) => parseInt(x, 16)));
+    const auth = new Uint8Array(37); auth[32] = 0x1d;
+    window.__passkeyAsks = 0;
+    navigator.credentials.get = async () => { window.__passkeyAsks++; return { rawId: Uint8Array.of(7, 7, 7).buffer, response: { authenticatorData: auth.buffer }, getClientExtensionResults: () => ({ prf: { results: { first: root.slice().buffer } } }) }; };
+  }, C.hex(pqid).slice(2));
   await page.route((u) => NODE_HOSTS.includes(new URL(String(u)).host), async (route) => {
     const body = route.request().postData();
     const r = await fetch(ANVIL, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
@@ -83,13 +92,25 @@ async function run(browser, { label, delegate, viewport }) {
   await page.goto(`${BASE}/pq/`);
   await page.getByText('Not backed', { exact: false }).waitFor({ timeout: 20000 });
   if (SHOTS) await page.screenshot({ path: join(SHOTS, `${label}-1-start.png`), fullPage: true });
-  await page.getByRole('button', { name: 'Create backup phrase' }).click();
-  const words = await page.locator('ol.words li').allTextContents();
-  assert.equal(words.length, 24);
-  const E = C.phraseToEntropy(words.join(' '));
-  assert.ok(E, 'shown words are a valid BIP-39 phrase');
-  if (SHOTS) await page.screenshot({ path: join(SHOTS, `${label}-2-words.png`), fullPage: true });
-  await page.getByRole('button', { name: 'I wrote them down' }).click();
+  let words, E;
+  if (pqid) {
+    // The PQ ID's phrase, as the Tacit chain's own code writes it, is what the person types back from.
+    words = rootToPhrase(pqid).split(' ');
+    E = pqid;
+    await page.getByRole('button', { name: 'Use my PQ ID' }).click();
+    await page.locator('.askw').first().waitFor({ timeout: 20000 });
+    assert.equal(await page.evaluate(() => window.__passkeyAsks), 1);
+    assert.equal(await page.locator('ol.words').count(), 0, 'the PQ ID phrase is not shown unless asked for');
+    assert.match(await page.locator('#p-make .lbl').textContent(), /PQ ID phrase/);
+  } else {
+    await page.getByRole('button', { name: 'Create backup phrase' }).click();
+    words = await page.locator('ol.words li').allTextContents();
+    assert.equal(words.length, 24);
+    E = C.phraseToEntropy(words.join(' '));
+    assert.ok(E, 'shown words are a valid BIP-39 phrase');
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, `${label}-2-words.png`), fullPage: true });
+    await page.getByRole('button', { name: 'I wrote them down' }).click();
+  }
   const reg = page.locator('#reg');
   assert.equal(await reg.isDisabled(), true);
   const labels = await page.locator('.askw span').allTextContents();
@@ -97,7 +118,8 @@ async function run(browser, { label, delegate, viewport }) {
   // A wrong word keeps the button off.
   await page.fill('#ask-0', 'zzz');
   assert.equal(await reg.isDisabled(), true);
-  for (let k = 0; k < 3; k++) await page.fill(`#ask-${k}`, words[Number(labels[k].replace('Word ', '')) - 1]);
+  // (the PQ ID run types each word's first four letters, as people do with a BIP-39 phrase)
+  for (let k = 0; k < 3; k++) { const word = words[Number(labels[k].replace('Word ', '')) - 1]; await page.fill(`#ask-${k}`, pqid ? word.slice(0, 4).toUpperCase() : word); }
   assert.equal(await reg.isDisabled(), false);
   assert.equal((await reg.textContent()).trim(), delegate ? 'Sign and register' : 'Register');
   await page.waitForTimeout(600);
@@ -149,6 +171,7 @@ try {
   try {
     await run(browser, { label: 'eoa-desktop', delegate: false, viewport: { width: 1280, height: 900 } });
     await run(browser, { label: '7702-phone', delegate: true, viewport: { width: 390, height: 844 } });
+    await run(browser, { label: 'pqid-desktop', delegate: false, viewport: { width: 1280, height: 900 }, pqid: C.freshEntropy() });
   } finally { await browser.close(); }
 } finally {
   anvil.kill(); server.close();

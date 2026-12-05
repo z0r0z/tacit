@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { ml_dsa44, keccak_256, sha256 } from '../dapp/vendor/tacit-mldsa.min.js';
 import { WORDS } from '../dapp/vendor/bip39-english.js';
 import { makePqCore, REGISTRY, ALG_MLDSA44 } from '../dapp/pq/core.js';
+import { rootToPhrase, phraseToRoot } from '../dapp/tacit-chain-phrase.js';
 
 const C = makePqCore({ ml_dsa44, keccak_256, sha256, words: WORDS });
 let n = 0;
@@ -33,11 +34,28 @@ ok('BIP-39 vectors both ways', () => {
 ok('phrase checks: count, unknown word, checksum', () => {
   const p = BIP39[4][1].split(' ');
   assert.equal(C.phraseToEntropy(p.slice(0, 23).join(' ')), null);
-  assert.equal(C.phraseToEntropy([...p.slice(0, 23), 'notaword'].join(' ')), null);
-  assert.deepEqual(C.unknownWords([...p.slice(0, 23), 'notaword'].join(' ')), ['notaword']);
+  assert.equal(C.phraseToEntropy([...p.slice(0, 23), 'qqqq'].join(' ')), null);
+  assert.deepEqual(C.unknownWords([...p.slice(0, 23), 'qqqq'].join(' ')), ['qqqq']);
   const swapped = [...p]; [swapped[0], swapped[1]] = [swapped[1], swapped[0]];
   assert.equal(C.phraseToEntropy(swapped.join(' ')), null);
   assert.equal(C.phraseToEntropy([...p.slice(0, 23), 'abandon'].join(' ')), null);
+});
+ok('four letters stand for a word, as the PQ ID phrase reads them', () => {
+  const p = BIP39[4][1].split(' ');
+  assert.equal(C.hex(C.phraseToEntropy(p.map((w) => w.slice(0, 4)).join(' '))), '0x' + BIP39[4][0]);
+  assert.equal(C.hex(C.phraseToEntropy(p.map((w) => w.slice(0, 4).toUpperCase()).join(', '))), '0x' + BIP39[4][0]);
+  assert.equal(C.fullWord('hams'), 'hamster'); assert.equal(C.fullWord(' Zoo '), 'zoo'); assert.equal(C.fullWord('ham'), null); assert.equal(C.fullWord('qqqq'), null);
+  const first4 = new Set(WORDS.map((w) => w.slice(0, 4)));
+  assert.equal(first4.size, 2048);
+});
+ok('a Tacit PQ ID phrase is this page\'s phrase for the same 32 bytes', () => {
+  for (let i = 0; i < 64; i++) {
+    const root = C.freshEntropy();
+    const p = C.entropyToPhrase(root).join(' ');
+    assert.equal(rootToPhrase(root), p);
+    assert.deepEqual(phraseToRoot(p), root);
+    assert.deepEqual(C.phraseToEntropy(rootToPhrase(root)), root);
+  }
 });
 ok('fresh entropy is 32 random bytes', () => {
   const a = C.freshEntropy(), b = C.freshEntropy();

@@ -20,6 +20,10 @@ const enc = (s) => new TextEncoder().encode(s);
 export function makePqCore({ ml_dsa44, keccak_256, sha256, words }) {
   if (!Array.isArray(words) || words.length !== 2048) throw new Error('word list');
   const index = new Map(words.map((w, i) => [w, i]));
+  // BIP-39's English words differ in their first four letters, so four are enough (as the PQ ID's phrase reads them too).
+  const prefix = new Map(words.map((w, i) => [w.slice(0, 4), i]));
+  const wordAt = (w) => index.get(w) ?? (w.length >= 4 ? prefix.get(w.slice(0, 4)) : undefined);
+  const split = (text) => String(text || '').toLowerCase().split(/[^a-z]+/).filter(Boolean);
 
   const hex = (b) => '0x' + Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
   const unhex = (h) => {
@@ -71,15 +75,17 @@ export function makePqCore({ ml_dsa44, keccak_256, sha256, words }) {
   }
   // The 32 bytes behind a typed phrase, or null (unknown word, wrong count or a checksum that does not match).
   function phraseToEntropy(text) {
-    const ws = String(text || '').toLowerCase().trim().split(/\s+/).filter(Boolean);
+    const ws = split(text);
     if (ws.length !== 24) return null;
     let bits = '';
-    for (const w of ws) { const i = index.get(w); if (i === undefined) return null; bits += i.toString(2).padStart(11, '0'); }
+    for (const w of ws) { const i = wordAt(w); if (i === undefined) return null; bits += i.toString(2).padStart(11, '0'); }
     const E = new Uint8Array(32);
     for (let i = 0; i < 32; i++) E[i] = parseInt(bits.slice(8 * i, 8 * i + 8), 2);
     return parseInt(bits.slice(256), 2) === sha256(E)[0] ? E : null;
   }
-  const unknownWords = (text) => String(text || '').toLowerCase().trim().split(/\s+/).filter((w) => w && !index.has(w));
+  const unknownWords = (text) => split(text).filter((w) => wordAt(w) === undefined);
+  // The word a typed one stands for (a whole word or its first four letters), or null.
+  const fullWord = (w) => { const i = wordAt(String(w || '').toLowerCase().trim()); return i === undefined ? null : words[i]; };
   function freshEntropy(rng = globalThis.crypto) {
     const E = new Uint8Array(32);
     rng.getRandomValues(E);
@@ -162,7 +168,7 @@ export function makePqCore({ ml_dsa44, keccak_256, sha256, words }) {
   }
 
   return {
-    hex, unhex, checksum, isAddress, entropyToPhrase, phraseToEntropy, unknownWords, freshEntropy, derive,
+    hex, unhex, checksum, isAddress, entropyToPhrase, phraseToEntropy, unknownWords, fullWord, freshEntropy, derive,
     encRegister, encRegisterFor, encEntryOf, decodeEntry, codeKind, typedData, matches, SEL: Object.fromEntries(Object.entries(SEL).map(([k, v]) => [k, hex(v)])),
   };
 }
