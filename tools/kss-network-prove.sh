@@ -33,6 +33,29 @@ KEY_FILE=${3:-${KEY_FILE:-$HOME/.tacit-validation/spn-network-key.txt}}
 echo "kss-network-prove: proving $WITNESS" >&2
 PROVE_MODE=execute "$BIN" < "$WITNESS" >&2 || { echo "kss-network-prove: the ELF refuses this witness; nothing was sent" >&2; exit 1; }
 
-NETWORK_PRIVATE_KEY="$(tr -d ' \t\r\n' < "$KEY_FILE")" PROVE_MODE=network "$BIN" < "$WITNESS" > "$OUT.part"
+# The key is resolved HERE, inside this process, and goes straight into the child's environment: a plain
+# file is taken as the key itself, and a .json file has its first key-shaped field read out. Either way
+# the value is never echoed, never put on a command line, and never written to the output, so whoever
+# runs this script never has to handle it.
+read_key() {
+  case $1 in
+    *.json)
+      node -e '
+        const j = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+        const names = ["NETWORK_PRIVATE_KEY", "networkPrivateKey", "network_private_key", "privateKey", "private_key", "secretKey", "sk", "key"];
+        const walk = (o) => {
+          for (const n of names) if (typeof o[n] === "string" && o[n].trim()) return o[n].trim();
+          for (const v of Object.values(o)) if (v && typeof v === "object") { const r = walk(v); if (r) return r; }
+          return null;
+        };
+        const k = walk(j);
+        if (!k) { process.stderr.write("kss-network-prove: that json holds no key-shaped field\n"); process.exit(3); }
+        process.stdout.write(k);
+      ' "$1" ;;
+    *) tr -d ' \t\r\n' < "$1" ;;
+  esac
+}
+
+NETWORK_PRIVATE_KEY="$(read_key "$KEY_FILE")" PROVE_MODE=network "$BIN" < "$WITNESS" > "$OUT.part"
 mv "$OUT.part" "$OUT"
 echo "kss-network-prove: wrote $OUT" >&2
