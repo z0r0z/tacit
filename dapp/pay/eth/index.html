@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- One page, one inline module. The module's sha256 is pinned in script-src (build/build.mjs recomputes it and
      the ?cb= tokens on every build), so nothing else can run on this origin from here. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-8iC5qjWY33tDrp9P5nHNGENtMhAtBWshJmZQorhZXTg=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' http://*.onion https://api.0xbow.io https://api.routescan.io https://fastrelay.xyz https://v1.privacypools.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://aggregator-api.kyberswap.com https://tacit-points.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://ethereum-rpc.publicnode.com https://mainnet.gateway.tenderly.co https://eth.drpc.org https://1rpc.io https://rpc.flashbots.net https://mainnet.base.org https://base-rpc.publicnode.com https://base-mainnet.public.blastapi.io https://base.drpc.org https://rpc.mainnet.chain.robinhood.com https://robinhood.drpc.org https://robinhood-rpc.publicnode.com https://tacit-evm-pool-keepers.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://public.pimlico.io https://api.candide.dev https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-rtAYCbK4gwowN4SwwZOIBlnqxj/paxUcYOS76U90z9Q=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' http://*.onion https://api.0xbow.io https://api.routescan.io https://fastrelay.xyz https://v1.privacypools.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://aggregator-api.kyberswap.com https://tacit-points.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://ethereum-rpc.publicnode.com https://mainnet.gateway.tenderly.co https://eth.drpc.org https://1rpc.io https://rpc.flashbots.net https://mainnet.base.org https://base-rpc.publicnode.com https://base-mainnet.public.blastapi.io https://base.drpc.org https://rpc.mainnet.chain.robinhood.com https://robinhood.drpc.org https://robinhood-rpc.publicnode.com https://tacit-evm-pool-keepers.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://public.pimlico.io https://api.candide.dev https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
@@ -4161,17 +4161,71 @@ function formWithdraw(f) {
       ${chainShown(CHAINS[2]) ? html`<button type="button" role="tab" id="dest-4663" data-dest="4663" aria-selected="${l2?.chainId === 4663 ? 'true' : 'false'}" tabindex="${l2?.chainId === 4663 ? '0' : '-1'}" aria-label="Your Robinhood Chain balance" title="Your Robinhood Chain balance">${cname(CHAINS[2], true)}</button>` : ''}
     </div>` : ''}
     ${l2 ? '' : html`<div class="lbl"><span>To</span>${S.wallet ? html`<button type="button" id="f-me">My wallet</button>` : ''}</div>
-      <div class="amt text"><input id="f-wto" placeholder="0x… or name.wei, a fresh address" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" autocapitalize="off" spellcheck="false" aria-label="Recipient address"></div>`}
+      <div class="amt text"><input id="f-wto" placeholder="${S.oneTime && c.chainId === 1 ? 'st:eth:… or an 0x address that registered one' : '0x… or name.wei, a fresh address'}" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" autocapitalize="off" spellcheck="false" aria-label="Recipient address"></div>
+      ${c.chainId === 1 ? html`<label class="chk" id="f-otl"><input type="checkbox" id="f-ot"${S.oneTime ? ' checked' : ''}>Withdraw to a one-time address (ERC-5564). The amount and time stay public.</label>` : ''}`}
     ${amountField('f-wamt', 'Amount', html`<button type="button" id="f-max">Max</button>`)}
     ${!l2 && c.chainId === 1 ? html`<div class="lbl" id="f-woutrow"><span>Receive as<select id="f-wout" aria-label="Receive as"><option value="">ETH</option></select></span></div>` : ''}
-    ${l2 ? '' : routeSeg(tab, quoteFee(c))}
+    ${l2 ? '' : routeSeg(tab, S.oneTime && c.chainId === 1 ? null : quoteFee(c))}
     <div class="rcpt" id="f-rcpt" role="status" hidden></div>
     <button class="btn" type="button" id="f-go" aria-describedby="f-rcpt" disabled>${l2 ? `Move to ${l2.full}` : 'Withdraw'}</button>
     <p class="note">${l2 ? `Moves ETH over ${l2.full}’s canonical bridge into your private balance there, usually within minutes. The move, its amount and your deposit address there show on Ethereum; which of your notes paid does not.`
+      : S.oneTime && c.chainId === 1 ? html`The amount and the fresh address it lands at show on chain, ${routeNote(tab, 'but nothing links them to you or to the recipient’s own address.', 'and so does your wallet as the sender; nothing links the address to the recipient’s own.')}`
       : html`The address and the amount show on chain, ${routeNote(tab, 'but nothing links them to you, and the relay cannot change them.', 'and so does your wallet as the sender.')}`}</p>${wdOn ? html`<div id="lg-wd"></div><div id="lg-in"></div>` : ''}`);
   wireRoute(f, tab);
   $$('[data-dest]', f).forEach((b) => b.onclick = () => { S.dest = b.dataset.dest; renderForm(); if (S.dest !== 'addr') bridgeQuote(S.dest); });
   const to = $('#f-wto'), amt = $('#f-wamt'), go = $('#f-go'), rc = $('#f-rcpt');
+  // A one-time address (dapp/pay-stealth.js; Ethereum): a st:eth: meta-address, or an 0x address with the option on that registered one (ERC-6538), is paid by the
+  // wallet's withdrawStealth: one withdraw-and-call whose escrow pays a fresh address and announces it, so the recipient's own address is not linked to it.
+  if (c.chainId === 1 && !l2) loadOneTime();
+  const otBox = $('#f-ot');
+  if (otBox) otBox.onchange = () => { S.oneTime = otBox.checked; renderForm(); };
+  const oneOn = () => !!S.oneTime && c.chainId === 1;
+  const oneWay = () => (!l2 && OT ? OT.oneTimeWay(wto(to), oneOn()) : null);
+  const oneFee = () => (routeOf(tab) !== 'relay' ? 0n : OTQ.chain === c.chainId ? OTQ.fee : null);
+  // an 0x address's registration, kept for a minute (eight seconds when it could not be read, so it is asked again)
+  const oneReg = (raw) => {
+    const k = `${c.chainId}:${lc(raw)}`;
+    let v = OTQ.reg.get(k);
+    if (!v) {
+      OTQ.reg.set(k, v = { state: 'wait' });
+      rpcOn(c).then((rpc) => OT.lookupTarget(raw, rpc)).then((t) => OTQ.reg.set(k, { state: t.ok ? 'ok' : t.why }), () => OTQ.reg.set(k, { state: 'read' }))
+        .finally(() => { setTimeout(() => OTQ.reg.delete(k), OTQ.reg.get(k)?.state === 'read' ? 8_000 : 60_000); FORM.check?.(); });
+    }
+    return v;
+  };
+  // the relay's fee for the gas a one-time withdrawal needs (more than an ordinary one: the escrow makes two calls), read again after 45 s, or 10 s after a failure
+  const oneQuote = () => {
+    const q = OTQ;
+    if (q.busy || routeOf(tab) !== 'relay' || !relayUp()) return;
+    if (q.chain === c.chainId && q.at && Date.now() - q.at < (q.failed ? 10_000 : 45_000)) return;
+    q.busy = true;
+    walletOn(c).then((W) => W.spendQuote(OT.ONE_TIME_GAS)).then(
+      (x) => Object.assign(q, { fee: x?.fee != null ? BigInt(x.fee) : null, failed: x?.fee == null, at: Date.now(), chain: c.chainId }),
+      () => Object.assign(q, { fee: null, failed: true, at: Date.now(), chain: c.chainId }),
+    ).finally(() => { q.busy = false; FORM.check?.(); if (q.failed) setTimeout(() => FORM.check?.(), 10_100); });
+  };
+  const oneCheck = (says, raw, a, fee, bal, bad) => {
+    if (says.err) return bad(says.err);
+    if (says.wait || says.note) return R.set(html`<p class="note">${says.wait || says.note}</p>`);
+    // a pasted meta-address is a one-time payment whatever the option says: the option follows it, so the form reads as what it does
+    if (!S.oneTime) queueMicrotask(() => { if (!S.oneTime && !S.busy) { S.oneTime = true; renderForm(); } });
+    go.textContent = 'Withdraw to a one-time address';
+    $('#f-max').hidden = false;
+    oneQuote();
+    if (!a) return;
+    if (fee == null) return R.set(html`<p class="note">${relayUp() ? 'Reading the relay’s fee…' : 'The relay can’t take this one right now. Send it from your wallet instead, or try again in a moment.'}</p>`);
+    const cap = atCap(fee), plan = spendPlan(a, cap), self = routeOf(tab) === 'wallet';
+    if (bal != null && !plan) return bad(tooSpread(a, cap) ? spreadText(c, cur(), maxSpend(cap, 0n), 'Withdraw up to') : 'More than your private balance covers with the fee.');
+    const change = bal != null && plan ? bal - plan.total : null, name = wtoName(to) || nameFor(raw);
+    R.set(html`${kvRow('To', says.ok === 'meta' ? html`<span class="mono">${OT.metaShort(raw)}</span>` : html`${name ? html`${name} ` : ''}<span class="mute">${short(raw)}</span>`)}
+      ${kvRow('They get', html`${fmt(a, 18, 6)} ETH at a fresh one-time address`)}
+      ${feeRow(fee, self)}
+      ${mergeRow(fee, plan?.merges, self)}
+      ${change != null ? keptRow(change, fee) : ''}
+      ${privacyView(c, a, null, self ? 'self' : null)}
+      <p class="note">${OT.WORDS.how} They find it in <a href="/#private-receive">Private receive</a> on tacit.finance.</p>`);
+    go.disabled = false;
+  };
   // Receive as a token (Ethereum): the withdrawal's ETH is sold through zRouter in the same transaction, paying the token to the address (dapp/pay-with.js)
   const outSel = $('#f-wout');
   let outToks = [], wq = { key: '', q: null, fee: null, busy: false, failed: false, at: 0 }, wqT = 0;
@@ -4200,9 +4254,9 @@ function formWithdraw(f) {
   };
   // whole notes in the large pools: an amount of a whole note or more takes these first, the rest comes from the private balance
   let wd = null, wdPlan = null, wdWarn = null, wdList = [], wdFeePct = MAX_NOTE_FEE_PERCENT;
-  const notesFor = (a) => (!l2 && !outTok() && wdPlan && wdList.length && a ? wdPlan(a, wdList.map((x) => x.den)) : null);
+  const notesFor = (a) => (!l2 && !outTok() && !oneWay() && wdPlan && wdList.length && a ? wdPlan(a, wdList.map((x) => x.den)) : null);
   $('#f-me')?.addEventListener('click', () => { to.value = S.wallet; to.dispatchEvent(new Event('input')); });
-  const feeNow = () => (l2 ? (BRIDGE_Q.fee[S.dest] ?? null) : relayFee(tab));
+  const feeNow = () => (l2 ? (BRIDGE_Q.fee[S.dest] ?? null) : oneWay() ? oneFee() : relayFee(tab));
   const prepay = () => (l2 ? BRIDGE_Q.prepay[S.dest] || 0n : 0n);
   $('#f-max').onclick = () => {
     const fee = feeNow(); if (fee == null || cur().bal == null) return;
@@ -4223,6 +4277,11 @@ function formWithdraw(f) {
     const bad = (t) => R.set(html`<p class="note err" role="alert">${t}</p>`);
     const nm = !l2 ? wtoSay(to) : null;
     if (nm) return nm.err ? bad(nm.err) : R.set(html`<p class="note">${nm.wait}</p>`);
+    if (!l2 && !OT && oneOn() && raw) { loadOneTime(); return R.set(html`<p class="note">${OTERR >= 3 ? 'The one-time address option did not load. Reload this page, or turn the option off.' : OTERR ? 'The one-time address option did not load. Trying again…' : 'Loading the one-time address option…'}</p>`); }
+    const ots = !l2 && OT ? OT.recipientSays({ raw, on: oneOn(), chainId: c.chainId, reg: oneOn() && OT.isAddress(raw) ? oneReg(raw) : undefined }) : null;
+    const orow = $('#f-woutrow'); if (orow) orow.hidden = !!ots;      // a one-time payment is in ETH: no token to receive as
+    if (otBox) otBox.disabled = ots?.ok === 'meta';                   // a meta-address is paid this way only: the option stays ticked while one is in the field
+    if (ots) return oneCheck(ots, raw, a, fee, bal, bad);
     if (!l2 && raw && !isAddr(raw)) return /^0x[0-9a-fA-F]{0,39}$/.test(raw) ? R.set(html`<p class="note">An address is 0x and 40 more characters.</p>`) : bad(/^bp1/i.test(raw) ? 'That is a pool address. Use Send to pay it privately.' : /^0x/i.test(raw) ? NOT_ADDR : 'Withdraw takes a 0x address. To pay a Tacit address or a name, use Send.');
     if (!l2 && raw && badSum(raw)) return bad(SUM_MSG);
     if (!l2 && raw && (BigInt(raw) === 0n || [lc(POOL), lc(ROUTER)].includes(lc(raw)))) return bad('That address cannot receive a withdrawal.');
@@ -4297,6 +4356,23 @@ function formWithdraw(f) {
     act(go, async (step) => {
     const a = parseUnits(amt.value);
     if (!a) throw new Error('Enter an amount.');
+    if (!l2 && !OT && oneOn()) throw new Error('The one-time address option is still loading. Try again in a moment.');
+    const way = oneWay();
+    if (way) {
+      const raw = wto(to), fee = feeNow(), via = viaFor(tab);
+      if (via) await signerFor(c).ready();
+      const [W, rpc] = await Promise.all([walletOn(c), rpcOn(c)]), found = await OT.lookupTarget(raw, rpc);
+      if (!found.ok) throw Object.assign(new Error(found.text), { said: true });
+      let r;
+      try { r = await W.withdrawStealth({ to: raw, amount: a, via, maxFee: via ? null : capOf(fee), onStep: step }); }
+      catch (e) { if (e?.feeMoved != null) Object.assign(OTQ, { fee: BigInt(e.feeMoved), failed: false, at: Date.now(), chain: c.chainId }); throw e; }
+      clearDraft('f-wamt');
+      const who = wtoName(to) || nameFor(raw) || (way === 'meta' ? OT.metaShort(raw) : short(raw));
+      rememberOneTime(r.hash, { to: r.to, who });
+      await finish(c, r.hash, via, `Paid ${who} ${exact(a)} ETH at a one-time address.`);
+      $('#status').insertAdjacentHTML('beforeend', html` <span class="mute">It went to ${viewAddr(r.to)}. They find it in <a href="/#private-receive">Private receive</a>.</span>`.s);
+      return;
+    }
     const tOut = !l2 ? outTok() : null;
     if (tOut) {
       const raw = wto(to), shown = wq.q, fee = wq.fee;
@@ -4372,6 +4448,30 @@ function formWithdraw(f) {
 }
 const MAX_NOTE_FEE_PERCENT = 3;
 const BRIDGE_Q = { fee: {}, prepay: {}, busy: {}, failed: {} };
+// The one-time address option of the Withdraw form (dapp/pay-stealth.js, loaded when the form first draws on Ethereum): `OT` is the module; OTQ keeps the relay's fee for its
+// gas and each 0x address's registration across the form's redraws. A payment made here is remembered by its transaction, so Activity names it
+// (the chain shows a withdrawal to a call escrow, not to the one-time address) and who it was for.
+let OT = null, OTERR = 0, OTBUSY = false, OTAT = 0;
+const OTQ = { fee: null, at: 0, busy: false, failed: false, chain: 0, reg: new Map() };
+const ONE_TIME_AT = '/pay-stealth.js?cb=c6db4882';
+// a module that failed to load stays failed for its address in the browser, so each new try asks for a fresh one
+const ONE_TIME = lazy(() => import(OTERR ? `${ONE_TIME_AT}&r=${OTERR}` : ONE_TIME_AT));
+// Read when the form draws on Ethereum, and again, six seconds after a failure and three tries in all, while it cannot be. Until it is in, a form with the option on is held
+// (check()) and sends nothing: an 0x address typed with the option on is never withdrawn to as an ordinary one.
+function loadOneTime() {
+  if (OT || OTBUSY || OTERR >= 3 || (OTERR && Date.now() - OTAT < 6_000)) return;
+  OTBUSY = true;
+  ONE_TIME().then((m) => { OT = m; OTERR = 0; }, () => { OTERR++; OTAT = Date.now(); })
+    .finally(() => { OTBUSY = false; FORM.check?.(); if (OTERR && OTERR < 3) setTimeout(() => FORM.check?.(), 6_100); });
+}
+const ONE_SENT = 'tacit-pay-onetime-v1';
+const oneSent = () => readJson(ONE_SENT) || {};
+function rememberOneTime(h, v) {
+  const all = oneSent(), keys = Object.keys(all);
+  if (keys.length >= 100) delete all[keys[0]];
+  all[lc(h)] = v;
+  writeJson(ONE_SENT, all);
+}
 async function bridgeQuote(dest) {
   if (BRIDGE_Q.busy[dest]) return;
   BRIDGE_Q.busy[dest] = true;
@@ -4926,11 +5026,11 @@ function paintRecover() {
     </details>
     ${all.length ? html`<div class="foot-a"><span class="mute">Latest first</span><button class="link" type="button" id="rc-csv">Download as CSV</button></div>` : ''}
     ${all.length ? html`<ul class="rows">${all.slice(0, 50).map((r) => {
-      const [label, isIn] = KIND[r.kind];
+      const [label, isIn] = KIND[r.kind], one = r.kind === 'out' && oneSent()[lc(r.tx)];
       const dest = r.kind === 'bridge' && CHAINS.find((x) => x.full === r.dest);
       const bits = [r.time ? ago(r.time) : null, r.fee ? `fee ${fmt(r.fee, 18, 6)}` : null, (r.kind === 'sent' || r.kind === 'out' || r.kind === 'bridge' || r.kind === 'gift') && r.kept ? `kept ${eth(r.kept)}` : null,
         r.kind === 'gift' ? (r.taken === 'taken' ? 'taken' : r.taken === 'back' ? 'taken back' : 'not taken yet') : null].filter(Boolean).join(' · ');
-      return html`<li><div class="h"><b>${label}${r.kind === 'out' ? html` to <span class="nw">${viewAddr(r.to)}</span>` : r.kind === 'bridge' ? html` to ${dest ? cname(dest, true) : r.dest}` : ''}</b><span class="${isIn ? 'in' : ''}">${isIn ? '+' : r.kind === 'self' ? '' : '−'}${fmt(r.v, 18, 6)} ETH</span></div>
+      return html`<li><div class="h"><b>${one ? 'Paid a one-time address' : label}${one ? html` for <span class="nw">${one.who}</span>` : r.kind === 'out' ? html` to <span class="nw">${viewAddr(r.to)}</span>` : r.kind === 'bridge' ? html` to ${dest ? cname(dest, true) : r.dest}` : ''}</b><span class="${isIn ? 'in' : ''}">${isIn ? '+' : r.kind === 'self' ? '' : '−'}${fmt(r.v, 18, 6)} ETH</span></div>
         <div class="f">${cmark(r.chain)}${bits ? ` · ${bits}` : ''} · ${txLink(r.chain, r.tx)}${r.proof ? html` · <button class="link" type="button" id="prove-${r.chain.chainId}-${r.tx}-${r.proof.k}" data-proof="${r.chain.key}:${r.tx}:${r.proof.k}:${r.proof.e.toString(16).padStart(64, '0')}">copy proof</button>` : ''}</div></li>`;
     })}</ul>
     <p class="note">Only you and the recipient know who a private payment went to: the chain holds the amount sealed to their key.</p>` : CHAINS.every((c) => CH[c.chainId].hist) ? html`<p class="note">No payments yet. Deposit to start.</p>` : ''}`));
