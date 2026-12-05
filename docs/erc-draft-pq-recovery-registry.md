@@ -80,6 +80,15 @@ interface IPQRecoveryRegistry {
 
 ## Rationale
 
+### How it fits with other proposals
+
+This ERC is the on-chain commitment layer the post-quantum proposals assume, deployable today with no fork:
+
+- **[EIP-8425](./eip-8425.md), Quantum Freeze and Account Recovery.** It recovers frozen accounts by seed proof and has no path for keys committed in advance. A fork can add one rule: an account with `registeredBy(account, cutoff)` may install code that verifies the committed key. That covers accounts a seed proof can't recover.
+- **[ERC-8801](./eip-8801.md), Post-Quantum Account.** It uses the same scheme bytes and the same credential. An account can register `keccak256(credential)` here before it migrates, and later check its ERC-8801 credential against the entry.
+- **Protocol-level enrollment registries,** such as the "Correctable Enrollment" design for EOAs. They use the same `keccak256(alg || pk)` commitment, so a fork can import pre-cutoff entries from this contract as they are.
+- **ML-DSA and SLH-DSA verification precompiles.** Consumers use these to verify signatures from the committed key. The registry itself never calls them.
+
 - **Registering once, never changed by ECDSA.** If a secp256k1 signature could overwrite an entry, a quantum attacker would overwrite all of them. The first registration does use ECDSA, which is why `registeredAt` exists: a fork only trusts entries made before its cutoff.
 - **Hash secret, not a PQ signature.** Verifying a PQ signature in the EVM costs millions of gas today, and the precompiles are still drafts. A preimage is post-quantum and cheap. Wallets can derive it from the seed along a hardened, hash-only path, so there is nothing extra to back up.
 - **Seal then reveal.** A bare preimage sitting in the mempool can be copied. The seal fixes the new key to the secret before the secret is public. An attacker's seal made after the reveal is newer and still has to wait out the delay, and by then the secret has been spent. `at >= updatedAt` kills seals left over from an earlier epoch.
