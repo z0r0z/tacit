@@ -710,17 +710,19 @@ export function makeConfidentialRecovery({ pool, memo, keccak256, secp, hmac, sh
     return out;
   }
 
-  function openSentLocks({ senderPriv, lockLeaves, lockMemos, lockMemoCandidates }) {
-    const RECIPIENT_MEMO = 33 + 112;
+  // `selfKey`: the sender's post-quantum tail key (a tail sealed with the root opens only with it); classical tails open without.
+  function openSentLocks({ senderPriv, lockLeaves, lockMemos, lockMemoCandidates, selfKey = null }) {
     const out = [];
     for (let i = 0; i < lockLeaves.length; i++) {
       const cand = lockMemoCandidates && lockMemoCandidates[i];
       for (const m of (cand && cand.length ? cand : [lockMemos[i]])) {
         if (!m) continue;
         const b = hexToBytes(m);
-        if (b.length < RECIPIENT_MEMO + 177) continue;
-        const opened = airdrop.openStealthSenderTail({ senderPriv, ephemeralPub: '0x' + bytesToHex(b.subarray(0, 33)), leaf: lockLeaves[i], tailHex: '0x' + bytesToHex(b.subarray(RECIPIENT_MEMO)) });
-        if (opened) { out.push({ ...opened, leaf: lockLeaves[i], lIndex: i, ephemeralPub: '0x' + bytesToHex(b.subarray(0, 33)) }); break; }
+        const { E, tailAt } = airdrop.lockMemoParts(b);       // a hybrid memo's E sits after its ML-KEM ciphertext
+        if (b.length !== tailAt + 177) continue;
+        const ephemeralPub = '0x' + bytesToHex(E);
+        const opened = airdrop.openStealthSenderTail({ senderPriv, ephemeralPub, leaf: lockLeaves[i], tailHex: '0x' + bytesToHex(b.subarray(tailAt)), selfKey });
+        if (opened) { out.push({ ...opened, leaf: lockLeaves[i], lIndex: i, ephemeralPub }); break; }
       }
     }
     return out;

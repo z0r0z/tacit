@@ -102,6 +102,8 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
   const _ownPq = new Map(), _peerKem = new Map();
   const _openKey = (pub) => { const priv = _ownKeys.get(lc(pub)); if (!priv) return null; const pq = _ownPq.get(lc(pub)); return pq ? { priv, decaps: pq.decaps } : priv; };
   const _kemFor = (pub) => { const pq = _ownPq.get(lc(pub)); return pq ? (pq.write !== false ? pq.ek : null) : _peerKem.get(lc(pub)) || null; };
+  // The key for a stealth lock's sender tail, from the root (pq.self) where there is one: sealing only where you write with it, opening always.
+  const _tailKey = (pub, reading = false) => { const pq = _ownPq.get(lc(pub)); return pq && pq.self && (reading || pq.write !== false) ? sha256(new Uint8Array([...new TextEncoder().encode('tacit-stealth-sender-key-v1'), ...pq.self])) : null; };
   const _loadKem = async () => { if (!memo.hasKem()) memo.setKem((await import('./vendor/tacit-pq.min.js')).ml_kem768); };
   // setPq(walletPriv, pq): pq is pq-keys.js pqFor(priv) (or null to drop it). Read with it always; write with it where pq.write.
   async function setPq(walletPriv, pq) {
@@ -2871,7 +2873,11 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     if (deadlineB <= 0n) throw new Error('stealthSend: deadline required');
 
     const ephemeralPriv = randomScalar();
-    const { ownerPub } = _stealth.oneTimeAddress({ recipientSpendPub: recipientPubHex, ephemeralPriv });
+    // a recipient with an ML-KEM key (setRecipientKem, or this wallet's own where it writes with its root) gets a hybrid lock
+    const kemPk = _kemFor(recipientPubHex);
+    if (kemPk && !memo.hasKem()) throw new Error('stealthSend: the recipient has a post-quantum key but the ML-KEM module is not loaded; nothing was sent');
+    const hybrid = kemPk ? _airdrop.stealthHybrid({ recipientSpendPub: recipientPubHex, ephemeralPriv, kemPk, kem: memo.kem() }) : null;
+    const { ownerPub } = _stealth.oneTimeAddress({ recipientSpendPub: recipientPubHex, ephemeralPriv, hybrid: hybrid && hybrid.K });
     const lBlinding = _scalarHex(randomScalar());
     const refundPriv = randomScalar();
     const refundPub = _bytesHex(secp.ProjectivePoint.BASE.multiply(refundPriv).toRawBytes(true).slice(1));
@@ -2880,12 +2886,12 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
       chainBinding: chainBindingHex(), asset, locker: note.owner, refundPub, ownerPub, amount,
       deadline: deadlineB, spendRoot: note.root, nNote: note, lBlinding,
     });
-    const recipientMemo = _airdrop.sealStealthMemo({ recipientSpendPub: recipientPubHex, ephemeralPriv, asset, amount, lBlinding, deadline: deadlineB, refundPub });
+    const recipientMemo = _airdrop.sealStealthMemo({ recipientSpendPub: recipientPubHex, ephemeralPriv, asset, amount, lBlinding, deadline: deadlineB, refundPub, hybrid });
     const refundPrivHex = _scalarHex(refundPriv);
     const ephemeralPub = _bytesHex(secp.ProjectivePoint.BASE.multiply(ephemeralPriv).toRawBytes(true));
     const senderTail = _airdrop.sealStealthSenderTail({
       senderPriv: _bytesHex(id.priv), ephemeralPub,
-      asset, amount, lBlinding, deadline: deadlineB, refundPriv: refundPrivHex, ownerPub, recipientPub: recipientPubHex,
+      asset, amount, lBlinding, deadline: deadlineB, refundPriv: refundPrivHex, ownerPub, recipientPub: recipientPubHex, selfKey: _tailKey(id.pubHex),
     });
     const memo = recipientMemo + senderTail.replace(/^0x/, '');
     const built = { lockLeaf: op.lockLeaf, asset, amount: amount.toString(), deadline: deadlineB.toString(), refundPriv: refundPrivHex, refundPub, recipientPubHex, memo, lCx: op.lCx, lCy: op.lCy, ownerPub, lBlinding };
@@ -3035,14 +3041,14 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
   };
   function _openReceivedLocks(walletPriv, set) {
     const { tree, lockLeaves } = set;
-    const recipientSpendPrivHex = _bytesHex(identity(walletPriv).priv);
+    const me = identity(walletPriv), recipientSpendPrivHex = _bytesHex(me.priv), pq = _ownPq.get(lc(me.pubHex));
     const mine = [];
     for (let i = 0; i < lockLeaves.length; i++) {
       for (const memoHex of _lockMemosAt(set, i)) {
         try {
-          const m = _airdrop.openStealthMemo({ recipientSpendPriv: recipientSpendPrivHex, leaf: lockLeaves[i], memoHex });
+          const m = _airdrop.openStealthMemo({ recipientSpendPriv: recipientSpendPrivHex, leaf: lockLeaves[i], memoHex, decaps: pq ? pq.decaps : null });
           if (!m) continue;
-          const { oneTimePriv } = _stealth.recoverOneTimeKey({ recipientSpendPriv: recipientSpendPrivHex, ephemeralPub: m.ephemeralPub });
+          const { oneTimePriv } = _stealth.recoverOneTimeKey({ recipientSpendPriv: recipientSpendPrivHex, ephemeralPub: m.ephemeralPub, hybrid: m.hybrid || null });
           const { path } = tree.rootAndPath(i);
           mine.push({ ...m, oneTimePriv, leaf: lockLeaves[i], lIndex: i, lPath: path });
           break;
@@ -3073,7 +3079,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     return BigInt(v || '0x0') !== 0n;
   }
   async function _openSentLocks(walletPriv, { tree, lockLeaves, lockMemos, lockMemoCandidates }) {
-    const opened = recovery().openSentLocks({ senderPriv: _bytesHex(identity(walletPriv).priv), lockLeaves, lockMemos, lockMemoCandidates });
+    const opened = recovery().openSentLocks({ senderPriv: _bytesHex(identity(walletPriv).priv), lockLeaves, lockMemos, lockMemoCandidates, selfKey: _tailKey(identity(walletPriv).pubHex, true) });
     const out = [];
     for (const o of opened) {
       let spent = null;

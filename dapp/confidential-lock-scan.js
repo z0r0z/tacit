@@ -50,7 +50,7 @@ export function makeConfidentialLockScan({ pool }) {
   // left a lock's memo on a note's place in the same settle, and the note memos one place on. The other memos of that settle are offered for the lock too: the openers check the
   // lock's own leaf, so a memo that is not for it opens nothing. Only a memo of a stealth lock's size is offered (the recipient's 145 bytes, or with the sender's tail 322), which a
   // note's memo is not, so an ordinary settle offers nothing more and a scan of the whole set costs no more than before.
-  const STEALTH_MEMO_BYTES = new Set([33 + 112, 33 + 112 + 177]);
+  const STEALTH_MEMO_BYTES = new Set([33 + 112, 33 + 112 + 177, 1088 + 33 + 112, 1088 + 33 + 112 + 177]);   // classical, and hybrid (confidential-airdrop.js)
   const strayLockMemos = (memos, own) => (memos || []).filter((m, k) => k !== own && m != null && STEALTH_MEMO_BYTES.has(strip0x(m).length / 2));
   const addCandidate = (list, m) => { if (m != null && !list.some((c) => String(c).toLowerCase() === String(m).toLowerCase())) list.push(m); };
 

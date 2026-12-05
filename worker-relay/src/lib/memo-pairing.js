@@ -13,7 +13,8 @@
 
 // A note's memo: 169 bytes classical, 1,257 hybrid (ML-KEM-768 ciphertext first; dapp/confidential-memo-probe.js).
 const NOTE_MEMO_BYTES = new Set([169, 1257]);
-const STEALTH_MEMO_BYTES = new Set([145, 322]);
+// A stealth lock's: 145 / 322 classical, 1,233 / 1,410 hybrid (dapp/confidential-airdrop.js).
+const STEALTH_MEMO_BYTES = new Set([145, 322, 1233, 1410]);
 const HEX32 = /^0x[0-9a-fA-F]{64}$/;
 
 const strip = (h) => String(h == null ? '' : h).replace(/^0x/, '');

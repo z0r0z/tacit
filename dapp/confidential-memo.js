@@ -43,6 +43,7 @@ export function makeConfidentialMemo({ secp, sha256, keccak256, kem: kem0 = null
   const { unseal, decodeMemo, memoSecret, keyOf, RECEIVE_TAG } = probe;
   const setKem = (k) => { kem = k || null; probe.setKem(kem); };
   const hasKem = () => !!kem;
+  const kemModule = () => kem;
 
   // A receive memo: a payment to an owner the receiver gave out (its receive code) carries, where a note's nk goes, a tag and the receive
   // index the receiver derives that nk from. The sender never knows the nk, so only the receiver can spend the note. openMemo returns such
@@ -78,7 +79,7 @@ export function makeConfidentialMemo({ secp, sha256, keccak256, kem: kem0 = null
   // an order the pool pairs wrong (an op that makes locks ahead of one that makes notes, before the relay ordered them) left a lock's memo on a note leaf and the notes' memos one place
   // on, some of them on the lock places. What a memo is can be told by its size alone: a stealth lock's is 145 bytes (the recipient's) or 322 (with the sender's tail), a swap's cut lock
   // has none, and a note's is neither. So a settle is shifted when a note place holds a stealth-sized or empty memo, or a lock place holds a note-sized one.
-  const STEALTH_MEMO_BYTES = new Set([33 + 112, 33 + 112 + 177]);
+  const STEALTH_MEMO_BYTES = new Set([33 + 112, 33 + 112 + 177, 1088 + 33 + 112, 1088 + 33 + 112 + 177]);   // classical, and hybrid (confidential-airdrop.js)
   const memoBytes = (m) => String(m == null ? '' : m).replace(/^0x/, '').length / 2;
   const isEmptyMemo = (m) => memoBytes(m) === 0;
   const isStealthMemo = (m) => STEALTH_MEMO_BYTES.has(memoBytes(m));
@@ -226,5 +227,5 @@ export function makeConfidentialMemo({ secp, sha256, keccak256, kem: kem0 = null
     return mine;
   }
 
-  return { setKem, hasKem, keyOf, sealMemo, openMemo, scan, scanSliced, commitXY, leafHash, encodeMemo, decodeMemo, receiveSecret, shiftedMemos, altsOf };
+  return { setKem, hasKem, kem: kemModule, keyOf, sealMemo, openMemo, scan, scanSliced, commitXY, leafHash, encodeMemo, decodeMemo, receiveSecret, shiftedMemos, altsOf };
 }
