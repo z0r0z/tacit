@@ -10,6 +10,9 @@ export async function fetchStuckBook({ base, assetId, network, myPubHex, fetchIm
   const root = String(base || '').replace(/\/$/, '');
   if (!/^https:\/\//.test(root)) throw new Error('stuckLoop.bookBase must be an https URL');
   const aid = clean(assetId);
+  // the same key in another spelling (upper case, or x-only) is still mine
+  const mine = String(myPubHex || '').toLowerCase(), xOnly = mine.length === 66 ? mine.slice(2) : mine;
+  const asMine = (k) => { const v = typeof k === 'string' ? k.toLowerCase() : ''; return mine && (v === mine || v === xOnly) ? myPubHex : k; };
   const get = async (path, what) => json(await fetchImpl(`${root}${path}`, { signal: AbortSignal.timeout(15000) }), what);
   const [salesRaw, bidsRaw, marketRaw] = await Promise.all([
     get(`/assets/${aid}/preauth-sales?network=${encodeURIComponent(network)}&view=book`, 'preauth sales'),
@@ -19,7 +22,7 @@ export async function fetchStuckBook({ base, assetId, network, myPubHex, fetchIm
   const sales = Array.isArray(salesRaw) ? salesRaw : salesRaw?.sales || salesRaw?.listings || [];
   const bids = Array.isArray(bidsRaw) ? bidsRaw : bidsRaw?.intents || bidsRaw?.bids || [];
   const intents = (marketRaw?.listings || []).filter((l) => l?.kind === 'intent' && clean(l.asset_id) === aid);
-  return buildBook({ assetId: aid, decimals: 8, nowSec, myPubHex, listings: [...sales.map((x) => ({ ...x, asset_id: clean(x.asset_id || aid), kind: x.kind || 'preauth' })), ...intents.map((x) => ({ ...x, asset_id: clean(x.asset_id) }))], bids: bids.map((x) => ({ ...x, asset_id: clean(x.asset_id || aid) })) });
+  return buildBook({ assetId: aid, decimals: 8, nowSec, myPubHex, listings: [...sales.map((x) => ({ ...x, asset_id: clean(x.asset_id || aid), kind: x.kind || 'preauth', seller_pubkey: asMine(x.seller_pubkey) })), ...intents.map((x) => ({ ...x, asset_id: clean(x.asset_id), maker_pubkey: asMine(x.maker_pubkey) }))], bids: bids.map((x) => ({ ...x, asset_id: clean(x.asset_id || aid), buyer_pubkey: asMine(x.buyer_pubkey) })) });
 }
 
 export function verdictFromTrace(body) {
@@ -52,9 +55,11 @@ export function makeStuckLive({ cfg, C, tacit, key, prims, btc, inventory, netwo
         method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(60000),
         body: JSON.stringify({ note: { txid: n.txid, vout: n.vout }, assetId: C.btcAsset, maxDepth: 256 }),
       });
-      const v = r.status === 429 ? { cls: 'unknown', why: 'rate limited' } : verdictFromTrace(await r.json().catch(() => null));
+      const answered = r.status >= 200 && r.status < 300;
+      const v = r.status === 429 ? { cls: 'unknown', why: 'rate limited' } : !answered ? { cls: 'unknown', why: `trace answered ${r.status}` } : verdictFromTrace(await r.json().catch(() => null));
       out[k] = v;
-      if (v.cls !== 'unknown') storage.setItem(`stuck-verdict:${k}`, JSON.stringify(v));
+      // only an answer is kept: a server error or a busy service is asked again
+      if (answered && v.cls !== 'unknown') storage.setItem(`stuck-verdict:${k}`, JSON.stringify(v));
     }
     storage.flush?.();
     return out;
@@ -88,7 +93,7 @@ export function makeStuckLive({ cfg, C, tacit, key, prims, btc, inventory, netwo
     const by = await btc.outspend(txid, vout);
     if (!by) return { status: 'waiting' };
     const tx = await btc.fetchTx(by);
-    if (!tx?.status?.confirmed) return { status: 'waiting' };
+    if (!tx?.status?.confirmed) return { status: 'waiting', spent: true }; // the buyer's payment is in the mempool: the record must stay
     const own = (tx.vout || []).filter((o) => String(o.scriptpubkey || '').toLowerCase() === mainSpk).map((o) => Number(o.value || 0));
     const sats = expectedSats == null ? Math.max(0, ...own) : (own.includes(Number(expectedSats)) ? Number(expectedSats) : 0);
     if (!Number.isSafeInteger(sats) || sats < 546) return { status: 'failed' };

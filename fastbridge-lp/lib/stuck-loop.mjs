@@ -1,6 +1,6 @@
 // Turns this provider's unbridgeable Bitcoin TAC into clean TAC, then drives that TAC home.
 // All chain writes are adapters: the daemon wires the existing book and bridge-home implementations.
-import { planBuy, planSell, satsForAmount } from '../../dapp/btc-book.js';
+import { planBuy, planSell } from '../../dapp/btc-book.js';
 
 const DAY = 86400;
 const TAC = 100_000_000n;
@@ -15,7 +15,7 @@ export const STUCK_LOOP_DEFAULTS = Object.freeze({
 
 export function stuckLoopConfig(C = {}, env = process.env) {
   const raw = { ...STUCK_LOOP_DEFAULTS, ...((C && typeof C.stuckLoop === 'object' && C.stuckLoop) || {}) };
-  const mode = String(env.FB_LP_STUCK_LOOP ?? raw.mode ?? 'off').trim().toLowerCase();
+  const mode = (String(env.FB_LP_STUCK_LOOP ?? '').trim() || String(raw.mode ?? 'off').trim()).toLowerCase();
   if (!MODES.has(mode)) throw new Error(`FB_LP_STUCK_LOOP must be off, dry, or on (got "${env.FB_LP_STUCK_LOOP}")`);
   if (mode !== 'off' && !(Number(raw.floorUnit) > 0)) throw new Error('stuckLoop.floorUnit is required and must be positive when enabled');
   const out = {
@@ -47,6 +47,10 @@ const sellable = (c, cfg) => c === 'long' || c === 'pool-exit' || (c === 'other-
 const amountOf = (n) => BigInt(n.amount ?? n.amountBase ?? 0);
 const utcDay = (t) => Math.floor(t / DAY);
 const RECEIPTS_KEPT = 200;
+const BRIDGE_STALL_SECS = DAY;
+// The sats a listing asks for are rounded up, so a sale at that price is never under the floor; a fill within one sat of rounding is not under it either.
+const listPrice = (amount, unit, decimals) => { const scaled = BigInt(Math.max(1, Math.round(unit * 1e8))), d = 10n ** BigInt(decimals) * 100_000_000n; return Number((amount * scaled + d - 1n) / d); };
+const underFloor = (fillUnit, amount, floor) => Number(fillUnit) < floor - (amount > 0n ? 1e8 / Number(amount) : 0) - 1e-9;
 // A sale's sats are added to the buyback budget once: the receipt's key (the sold note's outpoint) is kept, so a replayed record cannot add them twice.
 function creditSale(st, receiptKey, sats, amount) {
   const seen = st.receipts || (st.receipts = []);
@@ -55,6 +59,10 @@ function creditSale(st, receiptKey, sats, amount) {
   st.daySold = String(BigInt(st.daySold || 0) + BigInt(amount || 0));
   if (receiptKey) { seen.push(receiptKey); if (seen.length > RECEIPTS_KEPT) seen.splice(0, seen.length - RECEIPTS_KEPT); }
   return true;
+}
+function watchBridge(b, stage, nowSec, alert) {
+  if (stage !== b.stage || !b.movedAt) { b.stage = stage; b.movedAt = nowSec; return; }
+  if (nowSec - b.movedAt >= BRIDGE_STALL_SECS && nowSec - Number(b.alertedAt || 0) >= BRIDGE_STALL_SECS) { b.alertedAt = nowSec; alert({ level: 'warn', msg: 'stuck loop: a bridge-home has made no progress for a day', key: b.key, stage }); }
 }
 const bridgeRef = (n) => ({ key: keyOf(n), txid: String(n.txid), vout: Number(n.vout), amount: String(amountOf(n)) });
 
@@ -71,10 +79,12 @@ export function planTick({ cfg, notes = [], verdicts = {}, book, state = {}, bus
   if (cfg.mode === 'off') return { action: 'off' };
   if (state.halted) return { action: 'halted', why: state.halted };
   const open = state.open || [];
-  const stale = open.find((x) => now - x.at >= cfg.listingTtlSecs);
+  const stale = open.find((x) => now - x.at >= cfg.listingTtlSecs && !x.spent); // a listing whose buyer payment is in the mempool is kept until it confirms
   if (stale) return { action: 'cancel', listing: stale, why: 'listing TTL elapsed' };
   const clean = notes.find((n) => !busy.has(keyOf(n)) && classOfVerdict(verdicts[keyOf(n)] || n.verdict) === 'clean' && !(state.bridged || []).includes(keyOf(n)) && !(state.bridging || []).some((b) => b.key === keyOf(n)));
   if (clean) return { action: 'bridge-home', note: clean };
+  // a sale whose payment is not yet seen: nothing new is sold, listed or bought until it is, but bridging and cancelling go on
+  if (state.saleWaiting) return { action: 'pending', why: 'a sale is waiting for its payment' };
   if ((state.proceedsSats || 0) >= 546) {
     const buy = planBuy(book, { spendSats: state.proceedsSats, maxUnit: cfg.maxBuyUnit, includeIntents: false });
     return buy.fills.length ? { action: 'buy', plan: buy } : { action: 'hold-proceeds', sats: state.proceedsSats };
@@ -83,14 +93,16 @@ export function planTick({ cfg, notes = [], verdicts = {}, book, state = {}, bus
   const daySold = state.day === utcDay(now) ? BigInt(state.daySold || 0) + open.reduce((s, x) => s + BigInt(x.amount || 0), 0n) : 0n;
   const tickRoom = BigInt(cfg.maxPerTickTac) * TAC, dayRoom = BigInt(cfg.maxPerDayTac) * TAC - daySold;
   if (dayRoom <= 0n) return { action: 'cap', why: 'maxPerDayTac' };
-  const note = notes.find((n) => { const a = amountOf(n); return a > 0n && a <= tickRoom && a <= dayRoom && !busy.has(keyOf(n)) && sellable(classOfVerdict(verdicts[keyOf(n)] || n.verdict), cfg) && !(state.quarantined || []).includes(keyOf(n)); });
+  const listed = new Set(open.map((x) => x.note || `${String(x.txid || '').toLowerCase()}:${Number(x.vout)}`));
+  if (state.pending?.note) listed.add(state.pending.note);
+  const note = notes.find((n) => { const a = amountOf(n); return !listed.has(keyOf(n)) && a > 0n && a <= tickRoom && a <= dayRoom && !busy.has(keyOf(n)) && sellable(classOfVerdict(verdicts[keyOf(n)] || n.verdict), cfg) && !(state.quarantined || []).includes(keyOf(n)); });
   if (!note) return { action: 'nothing' };
   const amount = amountOf(note), sell = planSell(book, { sellBase: amount, minUnit: cfg.floorUnit, includeManual: false });
   if (sell.amount === amount && sell.fills.length === 1) {
     const recovery = recoveryFor({ amount, sellSats: sell.sats, sellFees: sell.feesEst, book, cfg });
     if (recovery.ok) return { action: 'sell', note, plan: sell, recovery };
   }
-  const listedSats = satsForAmount(amount, cfg.floorUnit, book.decimals);
+  const listedSats = listPrice(amount, cfg.floorUnit, book.decimals);
   const recovery = recoveryFor({ amount, sellSats: listedSats, sellFees: 1600, book, cfg });
   return recovery.ok ? { action: 'list', note, unit: cfg.floorUnit, sats: listedSats, recovery } : { action: 'hold', note, why: `recovery ${recovery.bps} bps is below ${cfg.minRecoverBps}` };
 }
@@ -110,21 +122,26 @@ export function makeStuckLoop({ cfg, load, save, notes, verdicts, book, swaps = 
       if (ref?.txid && !st.bridging.some((b) => b.key === st.pending.note)) st.bridging.push(bridgeRef({ txid: ref.txid, vout: ref.vout, amount: ref.amount }));
       st.pending = null; await save(st);
     }
+    let saleWaiting = false;
     if (st.pending?.possibleLand) {
-      if (typeof reconcile !== 'function') return { did: 'pending', why: 'waiting for reconciliation' };
-      const r = await reconcile(st.pending);
-      if (!r || r.status === 'waiting') { await save(st); return { did: 'pending' }; }
-      if (r.status !== 'filled') { st.halted = `pending ${st.pending.action} could not be reconciled`; await save(st); return { did: 'halted', why: st.halted }; }
-      if (Number(r.fillUnit) < cfg.floorUnit) { st.halted = `fill ${r.fillUnit} was below floor ${cfg.floorUnit}`; await save(st); alert({ level: 'alert', msg: 'stuck loop halted on under-floor fill' }); return { did: 'halted', why: st.halted }; }
-      creditSale(st, st.pending.note, r.sats, st.pending.amount); st.pending = null; await save(st);
+      const r = typeof reconcile === 'function' ? await reconcile(st.pending) : { status: 'waiting' };
+      if (!r || r.status === 'waiting') {
+        saleWaiting = true;
+        if (now() - Number(st.pending.alertedAt || st.pending.at || 0) >= cfg.listingTtlSecs) { st.pending.alertedAt = now(); alert({ level: 'warn', msg: `stuck loop: a ${st.pending.action} has waited over ${Math.round(cfg.listingTtlSecs / 3600)} h for its payment`, note: st.pending.note }); }
+        await save(st);
+      } else {
+        if (r.status !== 'filled') { st.halted = `pending ${st.pending.action} could not be reconciled`; await save(st); return { did: 'halted', why: st.halted }; }
+        if (underFloor(r.fillUnit, BigInt(st.pending.amount || 0), cfg.floorUnit)) { st.halted = `fill ${r.fillUnit} was below floor ${cfg.floorUnit}`; await save(st); alert({ level: 'alert', msg: 'stuck loop halted on under-floor fill' }); return { did: 'halted', why: st.halted }; }
+        creditSale(st, st.pending.note, r.sats, st.pending.amount); st.pending = null; await save(st);
+      }
     }
     if (st.open.length && typeof reconcileOpen === 'function') {
       for (const o of [...st.open]) {
         const r = await reconcileOpen(o);
-        if (!r || r.status === 'waiting') continue;
+        if (!r || r.status === 'waiting') { o.spent = !!r?.spent; continue; }
         if (r.status === 'filled') {
           // the record stays on an under-floor halt, so the receipt is not forgotten
-          if (Number(r.fillUnit) < cfg.floorUnit) { st.halted = `listing fill ${r.fillUnit} was below floor ${cfg.floorUnit}`; await save(st); return { did: 'halted', why: st.halted }; }
+          if (underFloor(r.fillUnit, BigInt(o.amount || 0), cfg.floorUnit)) { st.halted = `listing fill ${r.fillUnit} was below floor ${cfg.floorUnit}`; await save(st); return { did: 'halted', why: st.halted }; }
           creditSale(st, o.note || (o.txid ? `${String(o.txid).toLowerCase()}:${Number(o.vout)}` : o.id), r.sats, o.amount);
         }
         st.open = st.open.filter((x) => x.id !== o.id);
@@ -139,18 +156,20 @@ export function makeStuckLoop({ cfg, load, save, notes, verdicts, book, swaps = 
         catch (e) {
           if (e?.held === true) { st.halted = `bridge-home of ${b.key} halted: ${String(e.message || e).slice(0, 160)}`; await save(st); alert({ level: 'alert', msg: 'stuck loop halted on a held bridge-home', error: st.halted }); return { did: 'halted', why: st.halted }; }
           alert({ level: 'warn', msg: 'stuck loop: a bridge-home step did not finish, tried again next look', key: b.key, error: String(e?.message || e).slice(0, 160) });
+          watchBridge(b, b.stage || 'error', now(), alert);
           continue;
         }
         if (r?.minted) { st.bridging = st.bridging.filter((x) => x.key !== b.key); st.bridged.push(b.key); }
         else if (r?.missing) { st.bridging = st.bridging.filter((x) => x.key !== b.key); alert({ level: 'warn', msg: 'stuck loop: no bridge record was found for a note, it is looked at again', key: b.key }); }
+        else watchBridge(b, r?.stage || 'unknown', now(), alert);
       }
       await save(st);
     }
     const ns = await notes(), vs = await verdicts(ns), bk = await book();
     const busy = busyOutpoints(await swaps(), await reverseSwaps());
-    const p = planTick({ cfg, notes: ns, verdicts: vs, book: bk, state: st, busy, now: now() });
+    const p = planTick({ cfg, notes: ns, verdicts: vs, book: bk, state: { ...st, saleWaiting }, busy, now: now() });
     last = { mode: cfg.mode, floorUnit: cfg.floorUnit, open: st.open, bridging: st.bridging.length, toBridge: ns.filter((n) => classOfVerdict(vs[keyOf(n)] || n.verdict) === 'clean').length, halted: st.halted || null, action: p.action };
-    if (['off', 'nothing', 'hold', 'hold-proceeds', 'cap', 'halted'].includes(p.action)) { await save(st); return { did: p.action, plan: p }; }
+    if (['off', 'nothing', 'hold', 'hold-proceeds', 'cap', 'halted', 'pending'].includes(p.action)) { await save(st); return { did: p.action, plan: p }; }
     if (cfg.mode === 'dry') { await save(st); alert({ level: 'info', msg: `stuck loop (dry): would ${p.action}`, action: p.action }); return { did: 'dry', plan: p }; }
     const send = adapters[p.action];
     if (typeof send !== 'function') { st.halted = `no ${p.action} sign/broadcast adapter`; await save(st); alert({ level: 'alert', msg: 'stuck loop halted: no send adapter', action: p.action }); return { did: 'halted', why: st.halted }; }
@@ -165,7 +184,7 @@ export function makeStuckLoop({ cfg, load, save, notes, verdicts, book, swaps = 
       if (e?.held === true) { st.pending = null; st.halted = `${p.action} halted: ${String(e.message || e).slice(0, 160)}`; await save(st); alert({ level: 'alert', msg: 'stuck loop halted on a held bridge-home', action: p.action, error: st.halted }); return { did: 'halted', why: st.halted }; }
       st.halted = `${p.action} reply was lost or failed after send: ${String(e.message || e).slice(0, 160)}`; await save(st); alert({ level: 'alert', msg: 'stuck loop halted after uncertain send', action: p.action, error: st.halted }); return { did: 'halted', why: st.halted };
     }
-    if (result && result.fillUnit != null && Number(result.fillUnit) < cfg.floorUnit) { st.halted = `fill ${result.fillUnit} was below floor ${cfg.floorUnit}`; await save(st); alert({ level: 'alert', msg: 'stuck loop halted on under-floor fill' }); return { did: 'halted', why: st.halted }; }
+    if (result && result.fillUnit != null && underFloor(result.fillUnit, p.note ? amountOf(p.note) : 0n, cfg.floorUnit)) { st.halted = `fill ${result.fillUnit} was below floor ${cfg.floorUnit}`; await save(st); alert({ level: 'alert', msg: 'stuck loop halted on under-floor fill' }); return { did: 'halted', why: st.halted }; }
     if (result?.pending) { st.pending = { ...st.pending, ref: result.ref || null }; await save(st); return { did: 'pending', result }; }
     st.pending = null;
     if (p.action === 'list') st.open.push({ id: result.id, saleId: result.saleId || result.id, at: now(), note: keyOf(p.note), txid: p.note.txid, vout: Number(p.note.vout), amount: String(amountOf(p.note)), unit: p.unit, sats: p.sats, expectedSats: p.sats });

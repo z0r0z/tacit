@@ -20,6 +20,22 @@ export function stuckTacAsset(C, { pair = false } = {}) {
   return tac;
 }
 
+// A call that never answers must not hold the loop's look forever. A read that times out fails the look (it is made again next time); a send that times out is
+// an uncertain send, which the loop already halts on, with its record kept. The call itself is not cancelled (the wallet and chain calls take no signal).
+const READS = new Set(['notes', 'verdicts', 'book', 'reconcile', 'reconcileOpen']);
+export function withDeadlines(deps, { readMs = 5 * 60_000, sendMs = 30 * 60_000, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+  const out = {};
+  for (const [name, fn] of Object.entries(deps)) {
+    if (typeof fn !== 'function') { out[name] = fn; continue; }
+    const ms = READS.has(name) ? readMs : sendMs;
+    out[name] = (...a) => new Promise((resolve, reject) => {
+      const t = setTimer(() => reject(new Error(`${name} did not answer within ${Math.round(ms / 1000)} s`)), ms);
+      Promise.resolve().then(() => fn(...a)).then(resolve, reject).finally(() => clearTimer(t));
+    });
+  }
+  return out;
+}
+
 // The adapters for the loop, or null when it is off, or in a dry run of the daemon (which sends nothing).
 // A standard provider's reverse side holds the process's wallet for its own key, which the loop's signing would take over: the two are not run together.
 export function stuckDepsFor({ C, pair = false, dry = false, env = process.env, tacit, key, prims, btc, network, storage, log = () => {}, reverseOn = false, makeLive = makeStuckLive }) {
@@ -30,7 +46,7 @@ export function stuckDepsFor({ C, pair = false, dry = false, env = process.env, 
   tacit.wallet.priv = key; tacit.wallet.pub = prims.wallet.pub;
   const live = makeLive({ cfg, C: { ...C, btcAsset: tac }, tacit, key, prims, btc, inventory: makeReverseInventory({ tacit, asset: tac, log }), network, storage });
   log({ level: 'info', msg: 'the stuck loop is bound to the TAC asset', mode: cfg.mode, asset: tac });
-  return { notes: live.notes, verdicts: live.verdicts, book: live.book, sell: live.sell, list: live.list, cancel: live.cancel, buy: live.buy, bridgeHome: live.bridgeHome, reconcile: live.reconcile, reconcileOpen: live.reconcileOpen };
+  return withDeadlines({ notes: live.notes, verdicts: live.verdicts, book: live.book, sell: live.sell, list: live.list, cancel: live.cancel, buy: live.buy, bridgeHome: live.bridgeHome, reconcile: live.reconcile, reconcileOpen: live.reconcileOpen });
 }
 
 // Builds the loop over a durable store and schedules it (first look after 25 s, then every `everySecs`, one look at a time).
