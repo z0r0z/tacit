@@ -1,0 +1,152 @@
+// Drives /pq/ in headless Chromium against a local mainnet fork (anvil): a stand-in wallet signs with throwaway keys, and the page's
+// Ethereum node requests are answered by the fork. Checks the stored entry against what the shown words derive, independently.
+// Two runs: a plain key on a desktop window (register), and a key with an EIP-7702 delegation on a phone window (registerFor).
+//   PLAYWRIGHT=/path/to/node_modules/playwright-core [RPC=<mainnet node>] [SHOTS=<dir>] node tests/pq-page.mjs
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { readFileSync, existsSync, writeFileSync, mkdtempSync, mkdirSync } from 'node:fs';
+import { join, extname } from 'node:path';
+import { tmpdir } from 'node:os';
+import { spawn, execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { ml_dsa44, keccak_256, sha256 } from '../dapp/vendor/tacit-mldsa.min.js';
+import { WORDS } from '../dapp/vendor/bip39-english.js';
+import { makePqCore, REGISTRY } from '../dapp/pq/core.js';
+
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
+const C = makePqCore({ ml_dsa44, keccak_256, sha256, words: WORDS });
+const SITE = new URL('../dapp/', import.meta.url).pathname;
+const SHOTS = process.env.SHOTS || null;
+const MAINNET = process.env.RPC || 'https://ethereum-rpc.publicnode.com';
+const ANVIL = 'http://127.0.0.1:8549';
+const NODE_HOSTS = ['tacit-node-gw.onrender.com', '1.rpc.thirdweb.com', 'ethereum-json-rpc.stakely.io', 'rpc.mevblocker.io', 'eth-mainnet.nodereal.io'];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const cast = (...a) => execFileSync('cast', a, { encoding: 'utf8' }).trim();
+const rpc = async (method, params = []) => {
+  const r = await (await fetch(ANVIL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json();
+  if (r.error) throw Object.assign(new Error(r.error.message), { rpc: r.error });
+  return r.result;
+};
+
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
+const server = http.createServer((req, res) => {
+  let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  if (p.endsWith('/')) p += 'index.html';
+  const f = join(SITE, p);
+  if (!f.startsWith(SITE) || !existsSync(f)) { res.writeHead(404); res.end(); return; }
+  res.writeHead(200, { 'content-type': TYPES[extname(f)] || 'application/octet-stream' });
+  res.end(readFileSync(f));
+}).listen(0);
+const BASE = `http://127.0.0.1:${server.address().port}`;
+const anvil = spawn('anvil', ['--fork-url', MAINNET, '--port', '8549', '--silent'], { stdio: 'ignore' });
+
+async function run(browser, { label, delegate, viewport }) {
+  const w = JSON.parse(cast('wallet', 'new', '--json'))[0];
+  await rpc('anvil_setBalance', [w.address, '0xde0b6b3a7640000']);
+  await rpc('anvil_impersonateAccount', [w.address]);
+  if (delegate) await rpc('anvil_setCode', [w.address, '0xef0100' + '22'.repeat(20)]);
+  const ctx = await browser.newContext({ viewport });
+  const page = await ctx.newPage();
+  const problems = [];
+  page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+  // Any failed load of the page's own files, error or CSP refusal fails the run.
+  const missing = [];
+  page.on('response', (r) => { if (r.status() === 404) missing.push(new URL(r.url()).pathname); });
+  page.on('console', (m) => { if (m.type() === 'error' || /Refused to/.test(m.text())) problems.push(`console: ${m.text()}`); });
+  const asked = [];
+  await page.exposeFunction('__wallet', async (method, params) => {
+    asked.push(method);
+    if (method === 'eth_requestAccounts' || method === 'eth_accounts') return [w.address];
+    if (method === 'eth_chainId') return '0x1';
+    if (method === 'wallet_switchEthereumChain') return null;
+    if (method === 'eth_signTypedData_v4') {
+      assert.equal(params[0].toLowerCase(), w.address.toLowerCase());
+      const f = join(mkdtempSync(join(tmpdir(), 'pq-td-')), 'td.json'); writeFileSync(f, params[1]);
+      return cast('wallet', 'sign', '--private-key', w.private_key, '--data', '--from-file', f);
+    }
+    if (method === 'eth_sendTransaction') return rpc('eth_sendTransaction', [{ from: params[0].from, to: params[0].to, data: params[0].data }]);
+    throw new Error(`wallet: ${method}`);
+  });
+  await page.addInitScript(() => {
+    window.ethereum = { isMetaMask: true, on() {}, removeListener() {}, request: ({ method, params }) => window.__wallet(method, params || []) };
+  });
+  await page.route((u) => NODE_HOSTS.includes(new URL(String(u)).host), async (route) => {
+    const body = route.request().postData();
+    const r = await fetch(ANVIL, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+    await route.fulfill({ status: 200, headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*' }, body: await r.text() });
+  });
+  await page.route((u) => !String(u).startsWith(BASE) && !NODE_HOSTS.includes(new URL(String(u)).host), (route) => route.fulfill({ status: 204, body: '' }));
+
+  await page.goto(`${BASE}/pq/`);
+  await page.getByText('Not backed', { exact: false }).waitFor({ timeout: 20000 });
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, `${label}-1-start.png`), fullPage: true });
+  await page.getByRole('button', { name: 'Create backup phrase' }).click();
+  const words = await page.locator('ol.words li').allTextContents();
+  assert.equal(words.length, 24);
+  const E = C.phraseToEntropy(words.join(' '));
+  assert.ok(E, 'shown words are a valid BIP-39 phrase');
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, `${label}-2-words.png`), fullPage: true });
+  await page.getByRole('button', { name: 'I wrote them down' }).click();
+  const reg = page.locator('#reg');
+  assert.equal(await reg.isDisabled(), true);
+  const labels = await page.locator('.askw span').allTextContents();
+  assert.equal(labels.length, 3);
+  // A wrong word keeps the button off.
+  await page.fill('#ask-0', 'zzz');
+  assert.equal(await reg.isDisabled(), true);
+  for (let k = 0; k < 3; k++) await page.fill(`#ask-${k}`, words[Number(labels[k].replace('Word ', '')) - 1]);
+  assert.equal(await reg.isDisabled(), false);
+  assert.equal((await reg.textContent()).trim(), delegate ? 'Sign and register' : 'Register');
+  await page.waitForTimeout(600);
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, `${label}-3-confirm.png`), fullPage: true });
+  await reg.click();
+  await page.locator('#p-make .room', { hasText: 'Backed' }).waitFor({ timeout: 60000 });
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, `${label}-4-done.png`), fullPage: true });
+
+  // Independent check: what the shown words derive is what the registry holds.
+  const e = C.decodeEntry(await rpc('eth_call', [{ to: REGISTRY, data: C.encEntryOf(w.address) }, 'latest']));
+  const d = C.derive({ entropy: E, account: w.address });
+  assert.equal(e.commitment, d.commitment);
+  assert.equal(e.rotationHash, d.rotationHash);
+  assert.equal(e.alg, 0xd1);
+  assert.equal(e.keyAuthorized, true);
+  assert.equal(await page.locator('ol.words').count(), 0, 'words are gone from the page');
+  assert.ok(asked.includes(delegate ? 'eth_signTypedData_v4' : 'eth_sendTransaction'));
+  if (!delegate) assert.ok(!asked.includes('eth_signTypedData_v4'));
+
+  // Look up + phrase check.
+  await page.locator('#look-out .kv', { hasText: 'Scheme' }).waitFor({ timeout: 20000 });
+  await page.locator('#p-look summary').click();
+  await page.fill('#check-in', words.join(' '));
+  await page.getByRole('button', { name: 'Check against this backup' }).click();
+  await page.locator('#check-out', { hasText: 'matches the backup' }).waitFor({ timeout: 10000 });
+  assert.equal(await page.inputValue('#check-in'), '', 'the phrase box is cleared');
+  const other = C.entropyToPhrase(C.freshEntropy()).join(' ');
+  await page.fill('#check-in', other);
+  await page.getByRole('button', { name: 'Check against this backup' }).click();
+  await page.locator('#check-out', { hasText: 'does not match' }).waitFor({ timeout: 10000 });
+  await page.fill('#check-in', words.slice(0, 23).join(' ') + ' qqq');
+  await page.getByRole('button', { name: 'Check against this backup' }).click();
+  await page.locator('#check-out', { hasText: 'Not in the word list' }).waitFor({ timeout: 10000 });
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, `${label}-5-look.png`), fullPage: true });
+
+  // Storage holds nothing of the phrase.
+  const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
+  for (const word of new Set(words)) if (word.length > 4) assert.ok(!stored.includes(word), 'no phrase word in storage');
+  assert.deepEqual(problems, []);
+  assert.deepEqual(missing, [], 'a file the page loads is missing');
+  await ctx.close();
+  console.log(`ok ${label}: registered, entry matches the words, phrase check, no console errors`);
+}
+
+try {
+  if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+  for (let i = 0; i < 60; i++) { try { await rpc('eth_chainId'); break; } catch { await sleep(1000); } }
+  const browser = await chromium.launch();
+  try {
+    await run(browser, { label: 'eoa-desktop', delegate: false, viewport: { width: 1280, height: 900 } });
+    await run(browser, { label: '7702-phone', delegate: true, viewport: { width: 390, height: 844 } });
+  } finally { await browser.close(); }
+} finally {
+  anvil.kill(); server.close();
+}

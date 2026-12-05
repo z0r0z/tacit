@@ -63,6 +63,7 @@
 /swap     /     301
 /swap/*   /     301
 /splitter  /splitter/  301
+/pq  /pq/  301
 /relay  /relay/  301
 /pay      /pay/      301
 /assets   /assets/   301
