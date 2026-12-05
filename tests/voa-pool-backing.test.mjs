@@ -328,6 +328,22 @@ test('finding 6: clean feeds pass every check', () => {
   assert.equal(c.checks.tipMovedDuringRead.moved, true);
 });
 
+test('a replay height that falls during the read blocks completeness; stable and advancing heights do not', async () => {
+  const run = (after) => checkFeeds({ statusBefore: st(), statusAfter: after, notes: notes3, nullifiers: nfOk, coverage: cov });
+  const stable = run(st());
+  assert.deepEqual([stable.failed, stable.checks.tipMovedDuringRead.moved, stable.checks.tipMovedDuringRead.fell], [[], false, false]);
+  const advancing = run(st({ height: 103, tip: 103 }));
+  assert.deepEqual([advancing.failed, advancing.checks.tipMovedDuringRead.moved], [[], true]);
+  const fell = run(st({ height: 98, tip: 98 }));
+  assert.deepEqual(fell.failed, ['tipMovedDuringRead']);
+  assert.equal(fell.checks.tipMovedDuringRead.fell, true);
+  assert.deepEqual(run(st({ height: null })).failed, ['tipMovedDuringRead'], 'an unreadable height after the read');
+  // No successful completeness after a detected rollback, in either mode.
+  const r = await assess({ events: [], completeness: fell }, () => ({ class: 'provable' }));
+  for (const mode of ['strict', 'candidate']) assert.equal(r[mode].verdict.status, 'incomplete', mode);
+  assert.deepEqual(r.completeness.blocking, ['tipMovedDuringRead']);
+});
+
 test('finding 6: a pagination gap, a conflicting duplicate, a count mismatch, a stuck cursor all fail', () => {
   const base = { statusBefore: st(), statusAfter: st(), nullifiers: nfOk, coverage: cov };
   assert.ok(checkFeeds({ ...base, notes: [notes3[0], notes3[2]] }).failed.includes('notesContiguous'));

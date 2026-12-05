@@ -71,22 +71,24 @@ These are execution measurements and derived projections,
 not proving prices or end-to-end reflection costs.
 
 **Validation.** The authentic 258-transfer fixture exercises
-checkpoint recovery and corrupted witnesses. Phase 5 adds
-117 passing regression tests and detects 76 of 78 mutations,
-with four passing controls. Two surviving aggregate-guard
-mutations preserve the tested fail-closed outcome individually;
-their classification remains subject to independent review.
+checkpoint recovery and corrupted witnesses. The research
+suites hold 130 passing regression tests after the Phase 6
+remediation (A.4). The Phase 5 mutation campaign (76 of 78
+detected) applies to the previous revision and has not been
+rerun on the Phase 6 changes.
 
 **Limitations.** This is a design with tests, not a deployed
-recovery mechanism. A2 is not integrated into Track B or the
-reflection guest. Aggregate statement agreement and separate
-guest execution are demonstrated, but wrapped aggregate
-verification inside the successor is unimplemented.
-Historical unknown inputs and unsupported aggregates can halt
-the scan. The successor shield rule requires coordinated
-pool adoption. Production resource bounds, full historical
-cryptographic replay, proof generation, settlement costs
-and actual recoverable TAC amounts remain unverified.
+recovery mechanism. A2 is Track B's pool transition in native
+research code; neither is linked into the reflection guest.
+Wrapped aggregate verification inside the successor is
+unimplemented, so a well-formed historical aggregate and an
+unknown shield input halt the scan. The successor shield and
+aggregate rules require synchronized pool adoption. The pool
+start height is supplied at migration, and the fast lane's
+own block scan is not modelled. Production resource bounds,
+full historical cryptographic replay, proof generation,
+settlement costs and actual recoverable TAC amounts remain
+unverified.
 
 ## 1. Why the walk stops
 
@@ -251,22 +253,28 @@ change its attested value and fail the contract's first-cycle comparison.
 
 The isolated [Track B research harness](../contracts/sp1/confidential/successor-migration-research/README.md)
 proposes a **new V1 digest**, not a replacement for the predecessor's encoding:
-`keccak256("tacit-reflection-voa-v1" || bitcoin_network[4] || generation[32] || chain_binding[32] || exact ScanReflection::digest()[32] || PoolFoldState::digest()[32])`.
-The pool-fold digest commits the VOA, the pool nullifier set, note tree, anchor roots, position and carrier claims
-(Appendix A.2). There is **one** consumed set: the scan's `consumed_outpoints_root/count`, the fast lane's
-double-mint gate. The fold's copy must equal it on resume, and every cycle writes the fold's shield consumes back
-into it, so a note consumed in either lane is refused in the other. The Bitcoin network and generation are
+`keccak256("tacit-reflection-voa-v1" || bitcoin_network[4] || generation[32] || chain_binding[32] || exact ScanReflection::digest()[32] || ScanState::digest()[32] || continues_height[4] || continues_hash[32] || tip_flag[1] [|| tip[32]])`.
+`ScanState` is A2's pool state (Appendix A.3): the VOA, nullifiers, unbacked exits, note tree, anchor roots,
+heights, backing latches and activation height. There is **one** consumed set: the scan's
+`consumed_outpoints_root/count`, the fast lane's double-mint gate. The pool's copy must equal it on resume, and
+every cycle writes the pool's shield consumes back into it, so a note consumed in either lane is refused in the
+other. The Bitcoin network and generation are
 compile-time constants of the successor guest; `chain_binding` stays a runtime input the contract checks.
 
 The successor genesis is **not** pinned in deployment configuration. The deployed generational constructor
 requires `reflectionResumeDigest_ = 0` (`ConfidentialPool.sol`); the guest derives the successor's first state, and
 the contract binds it to the predecessor through `rebasedFromDigest`, tried against the predecessor's handoff record
-first and then its live state, as `ReflectionLib.attest` does. The successor's header chain must continue from the
-matching tip. Resume is mandatory: a successor state exists only through `migrate()` and advances only through
-`cycle()`, which authenticates the prior state (pinned context, shared set, pool validity, digest, consumed root,
-tip) before any operation. The harness tests both anchor paths, legacy-to-V1 initialization, V1-to-V1 carry-over
-of the pool state, cross-lane refusal in both directions and stale-state substitution (16 tests). No production
-guest or contract uses this format, and no SP1 proof was generated or verified.
+first and then its live state, as `ReflectionLib.attest` does. Resume is mandatory: a successor state exists only
+through `migrate()` and advances only through `cycle()`, which first authenticates the prior state (pinned context
+and activation height, shared set, pool validity, digest, consumed root, committed tip). `cycle()` then takes a
+header chain that continues the committed tip (on the first cycle, passes through the predecessor's tip at its
+height), runs A2 over every transaction of every block of it, requires A2 to reach the chain's end, and commits the
+chain's last header as the new tip. No caller-chosen carrier or tip enters the state, and any failure leaves the
+prior state unchanged. The contract must still check the new tip against the relay, as it does today. The pool's
+start height is supplied at migration, not pinned, and the scan reflection's own block scan (the fast lane) is not
+modelled: only its consumed set is shared. The harness has 20 tests, including legacy migration followed by two
+authenticated cycles, substituted state and tips, incomplete blocks and both anchor paths. No production guest or
+contract uses this format, and no SP1 proof was generated or verified.
 
 ### 6.2 Scan hooks
 
@@ -463,7 +471,7 @@ untracked note burn from a nearby anchor instead of walking up to 255 transfers.
 ### 9.4 Provider balance-sheet model
 
 The deterministic offline simulator
-[\`voa-provider-economics.mjs\`](../tools/voa-provider-economics.mjs)
+[`voa-provider-economics.mjs`](../tools/voa-provider-economics.mjs)
 models provider inventory on both Bitcoin and Ethereum.
 
 Assumptions:
@@ -534,10 +542,10 @@ proof generation, settlement fees and checkpoint scheduling.
 
 #### Reproduction
 
-\`\`\`sh
+```sh
 node tools/voa-provider-economics.mjs
 node --test tests/voa-provider-economics.test.mjs
-\`\`\`
+```
 
 Twelve regression tests cover population reconciliation, capital
 conservation, rounding, fee accounting, liquidity exhaustion,
@@ -856,7 +864,8 @@ SP1 reflection guest. `btc-pool-zk-core`'s in-guest verifier is Groth16 for the 
 that relation would require a new generation and a circuit ceremony (`ceremony-phase2/`). A0 found no structural
 backing boundary in the observed pool history under its assumptions, but did not cryptographically verify it.
 Most critically, A1's per-carrier proofs do not establish that the fold saw *every* accepted pool envelope in a
-canonical block. A2 (A.3) closes that gap in native research code; no guest links it yet.
+canonical block. A2 (A.3) closes that gap in native research code and is Track B's pool transition; no guest links
+it yet.
 
 ### A.1 A0: structural backing survey
 
@@ -901,7 +910,7 @@ canonical encoding of every one of those fields, with explicit lengths and prese
 structurally impossible state before any envelope is read, and `resume()` accepts a prior state only if it is well
 formed and matches the attested digest. The tests show what that prevents: a nullifier set rolled back at a batch
 boundary would otherwise let a spent note exit twice. It is still a research commitment, not a production state
-digest; Track B carries it inside the proposed successor V1 digest (§6.1).
+digest; the successor commits A2's state instead (§6.1).
 
 - **Canonical carrier.** A proof-of-work header chain ends at the relay anchor. A transaction is proven at its
   block height and index by a txid Merkle path and a BIP141 witness commitment, which binds its Taproot envelope
@@ -911,8 +920,10 @@ digest; Track B carries it inside the proposed successor V1 digest (§6.1).
   fast lane checks. The BIP340 kernel binds the input-commitment sum to the pool commitment; the boundary proof
   and pinned Halo2-KZG proof bind that value to new private notes. Their leaves enter the note tree
   ([`fold_shield`](../contracts/sp1/confidential/btc-pool-fold/src/fold.rs)).
-- **Spend and exit.** A spend proof uses the fold's root at its stated height inside the 144-block window, and
-  each nullifier is inserted once. The exit boundary and destination script hash bind its commitment and exact
+- **Spend and exit.** A spend proof uses the fold's root at its stated height, which must lie in the 144-block
+  window below the spending block (`h_anchor < height` and `h_anchor >= height - 144`, written without arithmetic
+  that can wrap); the root lookup itself refuses the spending block and anything above it. Each nullifier is
+  inserted once. The exit boundary and destination script hash bind its commitment and exact
   carrier output. Only then does the exit enter the VOA; output claims cannot be reused in that carrier
   ([`fold_spend`](../contracts/sp1/confidential/btc-pool-fold/src/fold.rs)).
 - **Ordering and rollback.** Envelopes advance by `(height, transaction index, input index)`. Provenance
@@ -924,13 +935,13 @@ replay-root agreement after each step, cross-lane consumption, nullifier uniquen
 binding, canonical ordering, malformed envelopes and rollback. Generated parity vectors
 ([`gen-a1-parity.mjs`](../tests/gen-a1-parity.mjs)) add real envelopes for bind/want/exit spends, cross-asset
 shields and spends and multi-envelope carriers, each with the canonical replay's recorded decision, and the tests
-check header-chain anchor substitution against them (40 tests in total;
+check header-chain anchor substitution against them. Overflowing, future, same-block and boundary anchor heights
+are regression-tested (43 tests in total;
 [`tests/fold.rs`](../contracts/sp1/confidential/btc-pool-fold/tests/fold.rs),
 [`tests/units.rs`](../contracts/sp1/confidential/btc-pool-fold/tests/units.rs)). The verifier artifacts are
 SHA-256 pinned in the spike. This is native execution of the proof checks, **not** a successor SP1 execution,
-proof-generation benchmark, or deployed recovery path. Its individual carrier witnesses rely on the reflection's
-relay-anchored header tip and base height; prior fold state and consumed roots would need authentication by the
-versioned successor digest.
+proof-generation benchmark, or deployed recovery path. Its carrier witnesses rely on the relay-anchored header tip
+and base height, and it cannot see an omitted envelope; the successor uses A2 instead.
 
 ### A.3 A2: the fold driven by complete blocks
 
@@ -955,8 +966,13 @@ prover's choice.
   in `ScanState::digest()`, and `resume()` refuses any other state.
 - **Fail closed.** Under the historical rule, a shield input the reflection knows nothing about makes acceptance
   undecidable (the live resolver may accept it): unless an input-independent check already refuses the shield, the
-  scan halts. A proofless spend whose carrier has an aggregate halts; one without an aggregate is refused, as the
-  live pool refuses it.
+  scan halts.
+- **Aggregates as the replay decides them.** Aggregates are parsed canonically (`parseAggregate`: wrap PLONK or
+  Groth16, n ≥ 1, proof length 1–4096, nothing trailing). Before any envelope of a carrier, its proofless spends are
+  refused, and replay continues, unless the carrier holds exactly one canonical aggregate whose n matches and whose
+  covered spends' publics are derivable (`aggregateFor`). Such a potentially valid aggregate can only be decided by
+  verifying its wrapped proof, which A2 cannot do, so under the historical rule the batch halts and nothing of it is
+  kept.
 
 **Successor rule.** From an activation height fixed at genesis and committed in the state, shield acceptance *is*
 reflection eligibility: every input must be a VOA note of the shield's asset that is fresh in the consumed set
@@ -964,7 +980,9 @@ shared with the fast lane. Unknown inputs, unbacked exits and fast-lane-consumed
 undecidable and none can trip a latch; fresh-set claims are verified whatever the outcome. Below the activation
 height the historical rule, its decisions and its latches are unchanged. This is a pool-protocol rule: it is sound
 only if the pool's own validators adopt it at the same height (a new pool generation or a coordinated activation),
-and nothing here changes the live pool.
+and nothing here changes the live pool. From the same height a potentially valid aggregate and its covered spends
+are refused instead of halting the scan; that too is sound only if the successor pool refuses aggregate-covered
+spends from the same height, and it disables aggregates there until a wrap verifier exists.
 
 **Aggregate statement.** An aggregate (`0x6E`) commits SHA-256(`tacit-btc-pool-agg-v1` ‖ BLAKE2b-512 of the pinned
 spend key ‖ n ‖ the twelve publics of each covered spend, in carrier input order). `aggregate_statement` recomputes it
@@ -974,32 +992,35 @@ n = 1, 2, 4, 8 and 16. Order, n, each of the twelve publics and the spend key al
 the spends' own envelopes (four of the eight carriers are stored in the A1 fixtures). The statement does not
 contain the aggregate program's key or the wrap: a verifier must pin both, as the relay does through `pin.agg`.
 The repository's `dapp/btc-pool/pin.json` pins no aggregate key, so the in-tree indexer has no aggregate verifier
-and halts at the first carrier whose aggregate it would have to check. The replay first refuses a carrier with no
-aggregate, more than one, a wrong `n` or a covered spend with no derivable publics; A2 halts in all of those but the
-first, a conservative divergence that costs liveness, not safety. Checking a wrapped proof inside a guest would mean running
-`sp1-verifier` (PLONK or Groth16) there; that cost is not measured.
+and halts at the first carrier whose aggregate it would have to check, where A2 halts too. Checking a wrapped proof
+inside a guest would mean running `sp1-verifier` (PLONK or Groth16) there; that cost is not measured.
 
-The [tests](../contracts/sp1/confidential/btc-pool-scan/tests/) (20) cover the real history from complete blocks,
+The [tests](../contracts/sp1/confidential/btc-pool-scan/tests/) (25) cover the real history from complete blocks,
 omitted and substituted envelopes, incomplete or altered blocks, forged backing failures, the fast-lane latch,
-per-asset latches, unknown-input halts, aggregate halts, parity with every replay world, state substitution across
-batches, the relay-anchored header chain, the successor rule from its activation height and the statement binding.
+per-asset latches, unknown-input halts, canonical aggregate syntax and refusals with continued replay, atomic halts
+on unresolved aggregates, parity with every replay world, state substitution across batches, the relay-anchored
+header chain, the successor rules from their activation height and the statement binding. Track B's tests drive
+the same scan through the successor `cycle()` (§6.1).
 
 ### A.4 Validation and execution cost
 
-Local macOS validation on 2026-12-05:
+Passing tests after the Phase 6 remediation (A1, A2, Track B and economics validated locally on macOS; A0 includes
+the replay-rollback regression added with this revision):
 
 | Research suite | Passing tests |
 | --- | ---: |
-| A0 structural backing | 29 |
-| A1 native pool fold | 40 |
-| A2 authenticated block scan | 20 |
-| Track B successor migration | 16 |
+| A0 structural backing | 30 |
+| A1 native pool fold | 43 |
+| A2 authenticated block scan | 25 |
+| Track B successor migration | 20 |
 | Track D provider economics | 12 |
-| Total | 117 |
+| Total | 130 |
 
-All 117 tests passed without failures or skips.
+The mutation results below were measured on the Phase 5 revision and do not validate the Phase 6 changes. Several
+mutation sites they name (the A2 aggregate guards, Track B's cycle) were rewritten in Phase 6, so the runner's
+table must be updated before a rerun.
 
-The initial mutation campaign detected 71 of 78 mutations.
+The initial Phase 5 mutation campaign detected 71 of 78 mutations.
 Five additional adversarial tests addressed surviving guards
 for coinbase structure, authenticated VOA absence, spent
 nullifier membership, unset predecessor handoff and Bitcoin
@@ -1027,8 +1048,8 @@ remains 76/78, not 100% security coverage.
 
 #### Aggregate guest execution
 
-The committed btc-pool-agg ELF was executed locally using
-real Halo2 proof fixtures. All five executions returned
+The committed btc-pool-agg ELF (unchanged in Phase 6) was
+executed locally using real Halo2 proof fixtures. All five executions returned
 exit code zero and matched the expected aggregate statement.
 
 | Proofs | Cycles | Cycles/proof | Seconds | Peak RSS (GiB) |
@@ -1041,11 +1062,11 @@ exit code zero and matched the expected aggregate statement.
 
 Guest ELF SHA-256:
 
-\`5de5d5e04891329cf43531edfee497c3840241196eea411956aa36aff4f4c717\`
+`5de5d5e04891329cf43531edfee497c3840241196eea411956aa36aff4f4c717`
 
 The least-squares fit over these five cases is:
 
-\`cycles = 14,615,561 + 2,014,004 * n\`
+`cycles = 14,615,561 + 2,014,004 * n`
 
 At n=16, batching reduces execution cycles by 82.3%
 relative to sixteen independent single-proof executions.
@@ -1056,14 +1077,14 @@ proof-generation benchmark or an end-to-end reflection cost.
 
 From the repository root:
 
-\`\`\`sh
+```sh
 tools/phase5/validate.sh tests
 node --test tests/voa-pool-backing.test.mjs
 node --test tests/voa-provider-economics.test.mjs
 tools/phase5/validate.sh mutation
 tools/phase5/validate.sh sp1-check
 tools/phase5/validate.sh sp1-measure 1 2 4 8 16
-\`\`\`
+```
 
 The mutation runner uses fingerprinted disposable inputs,
 preserves earlier results and stops on unsuccessful controls.
@@ -1075,7 +1096,9 @@ locally with SHA-256 checksums. Independent reproduction
 of the final research revision remains outstanding.
 
 **Limitations.** Nothing in A0, A1, A2 or Track B is linked into a guest, deployed or proven. The pool's Halo2-KZG
-proofs are verified natively in the research fold and inside the separate aggregate guest. Verification of wrapped aggregate proofs inside the successor reflection remains unmeasured. The A2
-scan is not yet wired into the Track B successor transition. Under the historical rule an unknown input halts the
-scan, which an attacker can trigger cheaply; the successor rule removes that, but only for a pool that adopts it.
-No pool exit is recoverable through the current reflection.
+proofs are verified natively in the research code and inside the separate aggregate guest; verification of wrapped
+aggregate proofs inside the successor reflection is unimplemented and unmeasured. Under the historical rule an
+unknown shield input or a well-formed aggregate halts the scan, which an attacker can trigger cheaply; the successor
+rules remove that, but only for a pool that adopts them at the same height. The successor's new tip must still be
+relay-checked by the contract, its pool start height is a migration input, and the fast lane's block scan is not
+modelled. No pool exit is recoverable through the current reflection.

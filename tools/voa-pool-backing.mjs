@@ -256,7 +256,11 @@ export function checkFeeds({ statusBefore, statusAfter, notes, pages = {}, nulli
     put('replayCanonicalShieldValidation', statusBefore.shieldInputValidation === 'canonical', {});
     put('replayNoLastError', !statusBefore.lastError && !statusAfter.lastError, {}, false);
     put('replayCaughtUp', statusBefore.tip !== null && statusBefore.tip !== undefined && statusBefore.height === statusBefore.tip, { behind: (statusBefore.tip ?? 0) - (statusBefore.height ?? 0) }, false);
-    checks.tipMovedDuringRead = { ok: true, moved: statusAfter.height !== statusBefore.height, note: 'data above the first height read is cut' };
+    // Advancing is fine (data above the first height read is cut). Falling means the replay rolled back under the read:
+    // what was read may include blocks that are no longer canonical, so it blocks; so does a height that cannot be read.
+    const hb = statusBefore.height, ha = statusAfter.height;
+    const readable = Number.isInteger(hb) && Number.isInteger(ha);
+    put('tipMovedDuringRead', readable && ha >= hb, { moved: readable ? ha !== hb : null, fell: readable ? ha < hb : null, note: 'data above the first height read is cut; a fall means a rollback during the read' });
   }
   // the note feed: contiguous, no duplicates, as long as the replay says at the cut
   const seen = new Map();
