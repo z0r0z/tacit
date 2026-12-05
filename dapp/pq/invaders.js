@@ -9,6 +9,7 @@ const ZORGS = [7, 42, 100, 1337, 2500, 0, 69, 420, 777, 1000, 3000, 6969, 9999].
 const ZOMBIS = ['era-1', 'era-500', 'era-2500', 'era-7777', 'era-10000', 'zorg-1', 'zorg-5', 'zorg-11', 'zorg-14', 'zorg-15', 'zorg-57', 'zorgified'].map((n) => `/zombi/assets/nft/${n}.png`);
 import { LW, LH, STEP, newSim, step, at, mult, limiter } from '/pq/sim.js?cb=a51dc947';
 import { walletAvatarSrc, walletMasked } from '/wallet-avatar.js?cb=434041ab';
+import { watchPfps } from '/pfp.js?cb=2d28dd31';
 const HI = 'pq-qday-hi', RUNS = 'pq-qday-runs', NAME = 'pq-qday-name';
 // Where the daily board lives. The run's seed is the day's date, so everyone plays the same waves; the server replays a posted run before it lists it.
 const BOARD = 'https://api.tacit.finance/qday';
@@ -341,6 +342,7 @@ export async function play(account = null, nameOf = null) {
   const touch = matchMedia('(pointer: coarse)').matches;
   $('[data-keys]').textContent = touch ? 'Drag to move. Hold to fire.' : '← → to move · Space to fire · P to pause';
   const { zorgs, zombis } = await art();
+  watchPfps(); // a connected wallet's board picture is the same Zombi, Zorgified Zombi or zOrg it has chosen everywhere else on the site, once it resolves
   // (a browser that blocks storage plays on, without a saved best)
   const saved = () => { try { const n = Number(localStorage.getItem(HI)); return Number.isFinite(n) && n > 0 ? n : 0; } catch { return 0; } };
   let best = saved();
@@ -422,7 +424,7 @@ export async function play(account = null, nameOf = null) {
     ol.replaceChildren(...list.map((r, i) => {
       const li = document.createElement('li');
       li.className = i === mine ? 'me' : '';
-      if (r.addr) li.append(Object.assign(document.createElement('img'), { className: 'avatar', alt: '', src: walletAvatarSrc(r.addr) }));
+      if (r.addr) { const av = Object.assign(document.createElement('img'), { className: 'avatar', alt: '', src: walletAvatarSrc(r.addr) }); av.dataset.pfp = r.addr; li.append(av); }
       li.append(document.createTextNode(r.n
         ? `${i + 1}. ${r.n} · ${r.s.toLocaleString('en-US')} · wave ${r.w}${withDate && r.d ? ` · ${fmtDay(r.d)}` : ''}`
         : `${i + 1}. ${r.s.toLocaleString('en-US')} · wave ${r.w} · ${r.d}`));
@@ -454,7 +456,7 @@ export async function play(account = null, nameOf = null) {
     keepName(name);
     form.hidden = true; posted.hidden = false;
     const av = $('[data-posted-avatar]');
-    if (addr) { av.src = walletAvatarSrc(addr); av.hidden = false; } else av.hidden = true;
+    if (addr) { av.src = walletAvatarSrc(addr); av.dataset.pfp = addr; av.hidden = false; } else { av.hidden = true; delete av.dataset.pfp; }
     $('[data-posted-name]').textContent = name;
     $('[data-posted-rank]').textContent = ' · posting…';
     try {
