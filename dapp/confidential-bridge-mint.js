@@ -221,28 +221,34 @@ export function makeConfidentialBridgeMint({ pool, ct, relay = null, fetchImpl =
     const day = Math.floor(Number(burnSec) / 86400);
     return [-3, -2, -1, 0, 1, 2].map((d) => (day + d + days) * 86400);
   };
-  function stealthDestFor({ asset, lockerScanPriv, nullifier, recipientSpendPub, value, deadline }) {
+  // `pq` ({ kemPk, ent, kem }): the recipient's ML-KEM-768 key, the burner's root secret `ent` (pq-keys.js) and ml_kem768. With it the lock is
+  // hybrid (confidential-airdrop.js): its one-time address depends on an encapsulation seeded from `ent` and the nullifier, so the burner's key
+  // and root rebuild it, and a curve-breaker who has only the burner's secp256k1 key cannot. Without it, the lock is as before.
+  function stealthDestFor({ asset, lockerScanPriv, nullifier, recipientSpendPub, value, deadline, pq = null }) {
     const { S, A } = needStealth();
     const v = BigInt(value), dl = BigInt(deadline);
     if (v <= 0n || v > U64_MAX) throw new Error('bridge-mint: stealth value out of range');
     if (dl <= 0n) throw new Error('bridge-mint: a stealth lock needs a deadline');
     if (!/^0x0[23][0-9a-fA-F]{64}$/.test(String(recipientSpendPub))) throw new Error('bridge-mint: the recipient must be a 33-byte compressed public key');
     const ePriv = A.ephPriv(lockerScanPriv, recipientSpendPub, 0, nullifier);
-    const { ephemeralPub, ownerPub } = S.oneTimeAddress({ recipientSpendPub, ephemeralPriv: ePriv });
+    if (pq && !(pq.kemPk && pq.ent && pq.kem)) throw new Error('bridge-mint: a hybrid lock needs the recipient key, the root secret and the ML-KEM module');
+    const hybrid = pq ? A.stealthHybrid({ recipientSpendPub, ephemeralPriv: ePriv, kemPk: pq.kemPk, kem: pq.kem, kemSeed: A.bridgeKemSeed(pq.ent, nullifier) }) : null;
+    const { ephemeralPub, ownerPub } = S.oneTimeAddress({ recipientSpendPub, ephemeralPriv: ePriv, hybrid: hybrid && hybrid.K });
     const lBlinding = A.lockBlinding(lockerScanPriv, 0, nullifier);
     const rPriv = A.refundPriv(lockerScanPriv, 0, nullifier);
     const refundPub = A.refundPubOf(rPriv);
     const { cx, cy } = pool.commitXY(v, BigInt(lBlinding));
     const lockLeaf = S.stealthLockLeafBlind(asset, cx, cy, ownerPub, dl, refundPub);
-    return { asset: lc(asset), recipientSpendPub: lc(recipientSpendPub), ephemeralPriv: hex32(ePriv), ephemeralPub, ownerPub, lBlinding, refundPriv: hex32(rPriv), refundPub, deadline: dl, value: v, cx, cy, lockLeaf };
+    return { asset: lc(asset), recipientSpendPub: lc(recipientSpendPub), ephemeralPriv: hex32(ePriv), ephemeralPub, ownerPub, lBlinding, refundPriv: hex32(rPriv), refundPub, deadline: dl, value: v, cx, cy, lockLeaf, ...(hybrid ? { hybrid } : {}) };
   }
 
   // Memo for the lock: the recipient's half (the opening they need to claim) and the burner's tail (so "take back a private send"
   // finds the lock from the key alone). The contract wants one memo per lock leaf.
-  function sealStealthLockMemo({ lockerScanPriv, stealthDest: sd }) {
+  // `selfKey`: the burner's tail key from its root (confidential-airdrop.js), so the tail, which names the recipient, is not read with the secp256k1 key alone.
+  function sealStealthLockMemo({ lockerScanPriv, stealthDest: sd, selfKey = null }) {
     const { A } = needStealth();
-    const recipientMemo = A.sealStealthMemo({ recipientSpendPub: sd.recipientSpendPub, ephemeralPriv: sd.ephemeralPriv, asset: sd.asset, amount: sd.value, lBlinding: sd.lBlinding, deadline: sd.deadline, refundPub: sd.refundPub });
-    const tail = A.sealStealthSenderTail({ senderPriv: lockerScanPriv, ephemeralPub: sd.ephemeralPub, asset: sd.asset, amount: sd.value, lBlinding: sd.lBlinding, deadline: sd.deadline, refundPriv: sd.refundPriv, ownerPub: sd.ownerPub, recipientPub: sd.recipientSpendPub });
+    const recipientMemo = A.sealStealthMemo({ recipientSpendPub: sd.recipientSpendPub, ephemeralPriv: sd.ephemeralPriv, asset: sd.asset, amount: sd.value, lBlinding: sd.lBlinding, deadline: sd.deadline, refundPub: sd.refundPub, hybrid: sd.hybrid || null });
+    const tail = A.sealStealthSenderTail({ senderPriv: lockerScanPriv, ephemeralPub: sd.ephemeralPub, asset: sd.asset, amount: sd.value, lBlinding: sd.lBlinding, deadline: sd.deadline, refundPriv: sd.refundPriv, ownerPub: sd.ownerPub, recipientPub: sd.recipientSpendPub, selfKey });
     return recipientMemo + String(tail).replace(/^0x/, '');
   }
 
@@ -301,13 +307,13 @@ export function makeConfidentialBridgeMint({ pool, ct, relay = null, fetchImpl =
 
   // Settle a stealth mint: the same loop as bridgeMint (a stale burn root is rebuilt from a fresh dump), with the lock memo in place
   // of a note memo. `lockerScanPriv` is the burner's key as the sent-lock scan reads it (identity(walletPriv).priv, hex).
-  async function bridgeStealthMint({ network = 'mainnet', snapshot = null, lockerScanPriv, stealthDest: sd, waitOpts, selfSettle = null, staleDelayMs = 4000, ...args }) {
+  async function bridgeStealthMint({ network = 'mainnet', snapshot = null, lockerScanPriv, stealthDest: sd, selfKey = null, waitOpts, selfSettle = null, staleDelayMs = 4000, ...args }) {
     if (!relay) throw new Error('bridge-mint: no relay wired');
     if (!lockerScanPriv) throw new Error('bridge-mint: the burner\'s key is needed to seal the lock memo');
     for (let attempt = 0; ; attempt++) {
       const snap = snapshot && attempt === 0 ? snapshot : await fetchReflectionSnapshot({ network });
       const built = buildBridgeStealthMintOp({ ...args, stealthDest: sd, snapshot: snap });
-      const memo = sealStealthLockMemo({ lockerScanPriv, stealthDest: sd });
+      const memo = sealStealthLockMemo({ lockerScanPriv, stealthDest: sd, selfKey });
       const spec = { type: 'bridgestealthmint', op: built.op, lockMemos: [memo] };
       try {
         if (!selfSettle) return { ...(await relay.settle(spec, waitOpts)), ...built, lockMemo: memo };

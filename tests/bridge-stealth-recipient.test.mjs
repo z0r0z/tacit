@@ -27,6 +27,7 @@ import { makeBtcWallet } from '../dapp/bitcoin-taproot-wallet.js';
 import { makeScanReflectionIndexer } from '../dapp/confidential-reflection-scan-indexer.js';
 import { makeBurnDepositKit, classifyConfidentialTx, extractInputs } from '../dapp/burn-deposit-bitcoin.js';
 import { stdinFor } from '../dapp/sp1-stdin.js';
+import { ml_kem768 } from '../dapp/vendor/tacit-pq.min.js';
 import { computeTxid, computeMerkleRoot, mineHeader, makeCoinbaseForEnvTx } from './btc-mini.mjs';
 import { secp as vsecp, hmac, sha256 as vsha256, concatBytes } from '../dapp/vendor/tacit-deps.min.js';
 
@@ -268,6 +269,38 @@ let mint;
   const bare = makeConfidentialBridgeMint({ pool, ct });
   assert.throws(() => bare.stealthDestFor({ asset: ASSET, lockerScanPriv: LOCKER_SCAN_PRIV, nullifier: nu, recipientSpendPub: RECIPIENT_PUB, value: 1n, deadline: DEADLINE }), /stealth and airdrop helpers/, 'unwired helpers refuse');
   ok('bridgeStealthMint submits type bridgestealthmint with the one lock memo, rebuilds on a stale root, self-settles with the memo, and refuses without a key');
+}
+
+// ── hybrid (ML-KEM-768) bridge locks ──
+{
+  const kp = ml_kem768.keygen(new Uint8Array(64).fill(2));
+  const decaps = (c) => ml_kem768.decapsulate(c, kp.secretKey);
+  const ent = new Uint8Array(32).fill(7), otherEnt = new Uint8Array(32).fill(8);
+  const nu = '0x' + '41'.repeat(32), v = 10_000n;
+  const pq = { kemPk: kp.publicKey, ent, kem: ml_kem768 };
+  const sd = bm.stealthDestFor({ asset: ASSET, lockerScanPriv: LOCKER_SCAN_PRIV, nullifier: nu, recipientSpendPub: RECIPIENT_PUB, value: v, deadline: DEADLINE, pq });
+  const again = bm.stealthDestFor({ asset: ASSET, lockerScanPriv: LOCKER_SCAN_PRIV, nullifier: nu, recipientSpendPub: RECIPIENT_PUB, value: v, deadline: DEADLINE, pq });
+  assert.strictEqual(sd.lockLeaf, again.lockLeaf);
+  ok('a hybrid bridge lock is rebuilt exactly from the key, the root secret and the nullifier');
+
+  const classic = bm.stealthDestFor({ asset: ASSET, lockerScanPriv: LOCKER_SCAN_PRIV, nullifier: nu, recipientSpendPub: RECIPIENT_PUB, value: v, deadline: DEADLINE });
+  const wrongRoot = bm.stealthDestFor({ asset: ASSET, lockerScanPriv: LOCKER_SCAN_PRIV, nullifier: nu, recipientSpendPub: RECIPIENT_PUB, value: v, deadline: DEADLINE, pq: { ...pq, ent: otherEnt } });
+  assert.notStrictEqual(sd.ownerPub, classic.ownerPub);
+  assert.notStrictEqual(sd.lockLeaf, wrongRoot.lockLeaf);
+  ok('the burner\'s secp256k1 key alone (a curve-breaker\'s view) does not rebuild the hybrid lock, nor does another root');
+
+  const selfKey = new Uint8Array(32).fill(9);
+  const memo = bm.sealStealthLockMemo({ lockerScanPriv: LOCKER_SCAN_PRIV, stealthDest: sd, selfKey });
+  assert.strictEqual((memo.length - 2) / 2, 1410);
+  const m = airdrop.openStealthMemo({ recipientSpendPriv: RECIPIENT_PRIV, leaf: sd.lockLeaf, memoHex: memo, decaps });
+  assert.ok(m && m.amount === v && m.hybrid);
+  const { ownerPub } = stealth.recoverOneTimeKey({ recipientSpendPriv: RECIPIENT_PRIV, ephemeralPub: m.ephemeralPub, hybrid: m.hybrid });
+  assert.strictEqual(ownerPub.toLowerCase(), sd.ownerPub.toLowerCase());
+  assert.strictEqual(airdrop.openStealthMemo({ recipientSpendPriv: RECIPIENT_PRIV, leaf: sd.lockLeaf, memoHex: memo }), null);
+  ok('the recipient opens the 1,410-byte hybrid lock memo and recovers the one-time key only with its ML-KEM key');
+
+  assert.throws(() => bm.stealthDestFor({ asset: ASSET, lockerScanPriv: LOCKER_SCAN_PRIV, nullifier: nu, recipientSpendPub: RECIPIENT_PUB, value: v, deadline: DEADLINE, pq: { kemPk: kp.publicKey } }), /root secret/);
+  ok('a hybrid lock without the root secret or the ML-KEM module is refused, not built classically');
 }
 
 console.log(`\n${n} bridge-stealth-recipient checks passed`);

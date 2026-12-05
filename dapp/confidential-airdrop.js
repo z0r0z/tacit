@@ -53,6 +53,10 @@ export function makeConfidentialAirdrop({ stealth, secp, sha256, keccak256, curv
     const r = kemSeed ? kem.encapsulate(kemPk, kemSeed) : kem.encapsulate(kemPk);
     return { K: hybridK(pt(recipientSpendPub).multiply(e), r.sharedSecret, r.cipherText, G.multiply(e).toRawBytes(true)), kemCt: r.cipherText };
   };
+  // A deterministic ML-KEM encapsulation seed for a lock that must be rebuilt later (a bridge mint): from the sender's root secret `ent` (never from a
+  // secp256k1 key: encapsulation is a function of its seed, so a seed a curve-breaker can recompute gives it the shared secret too) and the lock's tag.
+  const BRIDGE_KEM_M = enc.encode('tacit-bridge-stealth-kem-m-v1');
+  const bridgeKemSeed = (ent, nullifier) => sha256(cat([BRIDGE_KEM_M, ent, b32(nullifier)]));
   const sealStealthMemo = ({ recipientSpendPub, ephemeralPriv, asset, amount, lBlinding, deadline, refundPub, hybrid = null }) => {
     const plain = cat([b32(asset), be(amount, 8), b32(lBlinding), be(deadline, 8), b32(refundPub)]);
     const E = G.multiply(BigInt(ephemeralPriv)).toRawBytes(true);
@@ -258,7 +262,7 @@ export function makeConfidentialAirdrop({ stealth, secp, sha256, keccak256, curv
     return { chainBinding, spendRoot, ops: ops.map(pick) };
   }
 
-  return { buildAirdrop, scanAirdrop, sealStealthMemo, openStealthMemo, sealStealthSenderTail, openStealthSenderTail, stealthHybrid, lockMemoParts, isHybridLockMemo,
+  return { buildAirdrop, scanAirdrop, sealStealthMemo, openStealthMemo, sealStealthSenderTail, openStealthSenderTail, stealthHybrid, bridgeKemSeed, lockMemoParts, isHybridLockMemo,
     ephPriv, lockBlinding, refundPriv, refundPubOf,
     planFunding, buildFunding, fundingNotesFor, runAirdrop, packStealthLockBatch };
 }

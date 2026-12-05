@@ -78,6 +78,25 @@ export function makeBurnDepositUx(deps) {
   const assetOf = (id) => ASSETS.find((a) => lc(stripHex(a.assetId)) === lc(stripHex(id || ''))) || null;
   const storage = storageIn || defaultStorage();
   const cryptoDeps = { secp, keccak256, sha256 };
+  // The burner's post-quantum set (pq-keys.js), where this device keeps a root for the key, and ml_kem768: a burn that pays someone whose address
+  // names an ML-KEM key (recipient.kemPk) makes a hybrid lock only where the burner writes with its root, since the root rebuilds the lock later.
+  // In Node (no localStorage) there is none unless a test hands one in (deps.pqFor, deps.kem).
+  const _pqCache = new Map();
+  async function burnerPq(walletPriv) {
+    const hex = '0x' + bytesToHexLocal(walletPriv);
+    if (!_pqCache.has(hex)) _pqCache.set(hex, (async () => {
+      const pq = deps.pqFor ? await deps.pqFor(hex) : typeof globalThis.localStorage === 'undefined' ? null : await (await import('./pq-keys.js')).pqFor(hex);
+      if (!pq) return null;
+      const kem = deps.kem || (await import('./vendor/tacit-pq.min.js')).ml_kem768;
+      return { ...pq, kem };
+    })().catch(() => null));
+    return _pqCache.get(hex);
+  }
+  const TAIL_KEY_TAG = new TextEncoder().encode('tacit-stealth-sender-key-v1');
+  const toBytesKem = (k) => { const b = k instanceof Uint8Array ? k : Uint8Array.from((String(k).replace(/^0x/, '').match(/../g) || []).map((x) => parseInt(x, 16))); if (b.length !== 1184) throw new Error('burndep-ux: an ML-KEM-768 key is 1184 bytes'); return b; };
+  // the tail key confidential-pool-ux.js reads sent locks with (_tailKey): sealing only where the burner writes with its root
+  const tailKeyOf = (pq) => (pq && pq.self && pq.write !== false ? sha256(new Uint8Array([...TAIL_KEY_TAG, ...pq.self])) : null);
+  const hybridArg = (pq, kemPk) => (kemPk && pq && pq.write !== false && pq.ent ? { kemPk, ent: pq.ent, kem: pq.kem } : null);
   const kit = makeBurnDepositKit(cryptoDeps);
   const reveal = makeBurnDepositReveal({ pool, secp });
   const broadcaster = makeBurnDepositBroadcaster({ workerBase, fetchImpl });
@@ -587,6 +606,8 @@ export function makeBurnDepositUx(deps) {
       if (recipientPub === '0x' + bytesToHexLocal(walletPub)) throw new Error('burndep-ux: that is this key’s own address; bridge without a recipient to receive it yourself');
     }
     const lockDeadline = recipient ? bridgeMint.stealthDeadline(Math.floor(now() / 1000)) : null;
+    const recipientKem = recipient && recipient.kemPk ? toBytesKem(recipient.kemPk) : null;
+    const lockPq = recipientKem ? hybridArg(await burnerPq(walletPriv), recipientKem) : null;
     const lockerScanPriv = recipient ? '0x' + bytesToHexLocal(walletPriv) : null;
     const p2tr = !!note.p2tr;
     if (p2tr && !allowHighFee) {
@@ -605,7 +626,7 @@ export function makeBurnDepositUx(deps) {
       // the class (unbound 1, bound 2) is the reflected note's own, read from the snapshot by the planner
       notePriv: walletPriv, chainBinding: withHex(chainBindingHex()), sourceClass: null, fee: 0n,
       ...(recipient
-        ? { stealthDest: (nu, v) => bridgeMint.stealthDestFor({ asset: asset.assetId, lockerScanPriv, nullifier: nu, recipientSpendPub: recipientPub, value: v, deadline: lockDeadline }) }
+        ? { stealthDest: (nu, v) => bridgeMint.stealthDestFor({ asset: asset.assetId, lockerScanPriv, nullifier: nu, recipientSpendPub: recipientPub, value: v, deadline: lockDeadline, pq: lockPq }) }
         : {
           dest: { owner: pickDestOwner(walletPriv, asset.assetId).owner },
           deriveDestBlinding: (nu) => mintRecovery.deriveBridgeMintBlinding({ privkey: walletPriv, nullifier: nu }),
@@ -619,7 +640,7 @@ export function makeBurnDepositUx(deps) {
       source: { txid: stripHex(note.txid).toLowerCase(), vout: Number(note.vout), sats: Number(note.sats), assetId: asset.assetId, ticker: asset.ticker, ...(p2tr ? { p2tr: true } : {}), amount: BigInt(note.amount), blinding: BigInt(note.blinding) },
       burn: { txid: built.revealTxid, hex: built.revealHex, commitTxid: built.commitTxid, commitHex: built.commitHex, fee: built.commitFee + built.revealFee, feeRate: built.feeRate, fundingUtxo: funding[0], fundingUtxos: funding },
       envelope: { destLeaf: p.destLeaf, nullifier: p.nullifier, burnId: p.burnId },
-      ...(p.stealth ? { stealth: stealthRecord(p.stealth, recipient) } : {}),
+      ...(p.stealth ? { stealth: stealthRecord(p.stealth, recipient, lockPq) } : {}),
       mint: {
         sourceClass: p.sourceClass, spentTxid: p.spentTxid, spentVout: p.spentVout, chainBinding: p.chainBinding,
         burned: { value: p.burned.value, blinding: p.burned.blinding, owner: p.burned.owner },
@@ -628,16 +649,23 @@ export function makeBurnDepositUx(deps) {
     });
   }
 
-  function stealthRecord(sd, recipient) {
+  // a hybrid lock keeps the recipient's ML-KEM key, which the mint needs to rebuild it (with the burner's root)
+  function stealthRecord(sd, recipient, lockPq = null) {
     return {
       recipientPub: sd.recipientSpendPub, ...(recipient && recipient.name ? { recipientName: String(recipient.name) } : {}),
+      ...(lockPq ? { kemPk: '0x' + bytesToHexLocal(lockPq.kemPk) } : {}),
       deadline: String(sd.deadline), ownerPub: sd.ownerPub, lockLeaf: sd.lockLeaf, refundPub: sd.refundPub, ephemeralPub: sd.ephemeralPub,
     };
   }
-  function stealthDestOf(rec, walletPriv) {
+  async function stealthDestOf(rec, walletPriv) {
+    let pq = null;
+    if (rec.stealth.kemPk) {
+      pq = hybridArg(await burnerPq(walletPriv), toBytesKem(rec.stealth.kemPk));
+      if (!pq) throw new Error('burndep-ux: this burn pays a post-quantum lock, and this device does not have the post-quantum ID (24 words) that rebuilds it; add them, then mint');
+    }
     const sd = bridgeMint.stealthDestFor({
       asset: withHex((rec.source && rec.source.assetId) || tacAssetId), lockerScanPriv: '0x' + bytesToHexLocal(walletPriv), nullifier: rec.envelope.nullifier,
-      recipientSpendPub: rec.stealth.recipientPub, value: BigInt(rec.mint.dest.value), deadline: BigInt(rec.stealth.deadline),
+      recipientSpendPub: rec.stealth.recipientPub, value: BigInt(rec.mint.dest.value), deadline: BigInt(rec.stealth.deadline), pq,
     });
     if (lc(sd.lockLeaf) !== lc(rec.envelope.destLeaf)) throw new Error('burndep-ux: this key does not rebuild the stealth lock this burn named, so it cannot mint it');
     return sd;
@@ -878,7 +906,7 @@ export function makeBurnDepositUx(deps) {
           waitOpts: { timeoutMs: MINT_WAIT_MS, onJob: (jobId) => { noteJob(rec, jobId); say('submitted', { jobId }); }, onUpdate: (st) => say('status', { status: st.status }) },
         };
         minted = rec.stealth
-          ? await bridgeMint.bridgeStealthMint({ ...common, stealthDest: stealthDestOf(rec, walletPriv), lockerScanPriv: '0x' + bytesToHexLocal(walletPriv) })
+          ? await bridgeMint.bridgeStealthMint({ ...common, stealthDest: await stealthDestOf(rec, walletPriv), lockerScanPriv: '0x' + bytesToHexLocal(walletPriv), selfKey: tailKeyOf(await burnerPq(walletPriv)) })
           : await bridgeMint.bridgeMint({
             ...common,
             dest: { value: BigInt(m.dest.value), blinding: BigInt(m.dest.blinding), owner: m.dest.owner },
@@ -1205,14 +1233,20 @@ export function makeBurnDepositUx(deps) {
     const owner = pickDestOwner(walletPriv, asset.assetId).owner;
     const destBlinding = mintRecovery.deriveBridgeMintBlinding({ privkey: walletPriv, nullifier: env.nullifier });
     const { cx: dx, cy: dy } = pool.commitXY(BigInt(opened.amount), destBlinding);
-    let stealth = null;
+    let stealth = null, stealthPq = null;
     if (lc(pool.leaf(asset.assetId, dx, dy, owner)) !== lc(env.dest)) {
       const recipientPub = recipient ? lc(withHex(String(recipient.pubHex))) : null;
       if (recipientPub) {
         const at = Number(burnTx.status.block_time) || Math.floor(now() / 1000);
-        for (const deadline of bridgeMint.stealthDeadlineCandidates(at)) {
-          const sd = bridgeMint.stealthDestFor({ asset: asset.assetId, lockerScanPriv: '0x' + bytesToHexLocal(walletPriv), nullifier: env.nullifier, recipientSpendPub: recipientPub, value: BigInt(opened.amount), deadline });
-          if (lc(sd.lockLeaf) === lc(env.dest)) { stealth = sd; break; }
+        // a classical lock, and, where the recipient's ML-KEM key is given and this device has the root, a hybrid one
+        const rk = recipient.kemPk ? toBytesKem(recipient.kemPk) : null;
+        const hy = rk ? hybridArg(await burnerPq(walletPriv), rk) : null;
+        for (const pq of hy ? [null, hy] : [null]) {
+          for (const deadline of bridgeMint.stealthDeadlineCandidates(at)) {
+            const sd = bridgeMint.stealthDestFor({ asset: asset.assetId, lockerScanPriv: '0x' + bytesToHexLocal(walletPriv), nullifier: env.nullifier, recipientSpendPub: recipientPub, value: BigInt(opened.amount), deadline, pq });
+            if (lc(sd.lockLeaf) === lc(env.dest)) { stealth = sd; stealthPq = pq; break; }
+          }
+          if (stealth) break;
         }
       }
       if (!stealth) throw new Error(recipient ? 'burndep-ux: that burn does not name a stealth lock for that address' : 'burndep-ux: that burn names a destination that is not this wallet’s, so it is not this wallet’s bridge. If it paid someone else, give their address');
@@ -1231,7 +1265,7 @@ export function makeBurnDepositUx(deps) {
       burn: { txid: id, hex: null },
       burnHeight: Number(burnTx.status.block_height),
       envelope: { destLeaf: env.dest, nullifier: env.nullifier, burnId: pool.bridgeBurnId(1, spentTxid, Number(note.vout), srcLeaf, env.target) },
-      ...(stealth ? { stealth: stealthRecord(stealth, recipient) } : {}),
+      ...(stealth ? { stealth: stealthRecord(stealth, recipient, stealthPq) } : {}),
       mint: {
         sourceClass, spentTxid, spentVout: Number(note.vout), chainBinding: env.target,
         burned: { value: BigInt(opened.amount), blinding: BigInt(opened.blinding), owner: burnedOwner },
