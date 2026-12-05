@@ -710,7 +710,7 @@ await step('links', async () => {
   await page.goto(url + '#bridge');
   await page.waitForSelector('html[data-page="tac"] #tpg-where[open] #bridge-body', { timeout: 60000 });
   // TAC's page is one card now (Private TAC, with its tabs), signed out until a key opens. The old Get TAC block and its Buy with ETH button are gone from it:
-  // "No TAC in your wallet. Buy with ETH · Buy with sats · Claim your airdrop" shows in the card's Shield tab once a wallet is connected, which this check does not do.
+  // "Staking uses TAC in your wallet, and there is none there now. Buy with ETH · Buy with sats · Claim your airdrop" shows in the card's Shield tab once a wallet is connected, which this check does not do.
   ok(new URL(page.url()).pathname === '/tac/' && !!(await page.$('#tpg-card')) && (await page.$$eval('#tcd-tabs button, #tcd-seg button', (b) => b.map((x) => x.textContent.trim()))).includes('Shield'),
     'links: #bridge opens TAC\'s page (/tac/) on its bridge, with its card and its Shield tab');
   await page.goto(url + '#points');
@@ -10959,7 +10959,7 @@ await step('tacbuy', async () => {
     await p.goto(r.url + '#bridge');
     await p.waitForSelector('html[data-page="tac"] #tpg-card', { timeout: 120000 });
     await ethIn(p);
-    await until(p, () => /No TAC in your wallet/.test(document.querySelector('#tpg-card')?.innerText || ''), null, 180000);
+    await until(p, () => /Staking uses TAC in your wallet, and there is none there now/.test(document.querySelector('#tpg-card')?.innerText || ''), null, 180000);
     const hint = await p.$eval('#tpg-card', (c) => ({ buy: !!c.querySelector('button[data-hx="swap:ether:tac"]'), sats: c.querySelector('a[href="/trade/tac/#btc=buy"]')?.getAttribute('href'), claim: c.querySelector('a[href="/rewards/"]')?.getAttribute('href') }));
     ok(hint.buy && hint.sats === '/trade/tac/#btc=buy' && hint.claim === '/rewards/', `tacbuy: with no TAC in the wallet the Shield tab says so, with Buy with ETH, Buy with sats and Claim your airdrop (${JSON.stringify(hint)})`);
     await p.click('#tpg-card button[data-hx="swap:ether:tac"]');

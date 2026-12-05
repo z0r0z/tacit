@@ -8,7 +8,7 @@ import { selector, encode, hexOf, bytesOf } from './abi.mjs';
 
 export const ANNOUNCER = '0x55649E01B5Df198D18D95b5cc5051630cfD45564';
 export const TAC_TOKEN = '0xa1313eb9f3a445606d9583bcac3ebeb56a858279';
-const MAX_BOOK = 4096;
+const MAX_BOOK = 65536;
 
 /// { ephemeralPublicKey (33 B, 02/03), viewTag (1 B) } in its one form, or null when it does not read. With `pq`, also ERC-8441 scheme 3:
 /// { scheme: 3, ephemeralPublicKey: epk (33) ‖ ML-KEM-768 ciphertext (1,088), viewTag }; without it a scheme 3 one is left alone.
@@ -34,9 +34,20 @@ export function announceCalldata(to, a, amount, token = TAC_TOKEN) {
   return new Uint8Array([...selector('announce(uint256,address,bytes,bytes)'), ...encode(['uint256', 'address', 'bytes', 'bytes'], [BigInt(a.scheme ?? 1), to, bytesOf(a.ephemeralPublicKey), bytesOf(metadataOf(a.viewTag, amount, token))])]);
 }
 
-/// Exit address → announcement, from what /pending hands over. Kept until it is sent (or the book is full: the oldest goes first).
-export function makeAnnounceBook({ pq = false } = {}) {
+/// Exit address → announcement, from what /pending hands over. Kept until it is sent. `store` ({ read() → text | null, write(text) }) keeps the
+/// book across restarts: the leader takes an announcement from /pending as it builds the block that lands the spend, and the payout may
+/// come after a restart, so a book only in memory would pay that exit unannounced (the TAC arrives, but its recipient's scan never finds it).
+/// When the book is full a new announcement is refused and logged rather than an older one dropped.
+export function makeAnnounceBook({ pq = false, store = null, max = MAX_BOOK, log = () => {} } = {}) {
   const m = new Map();
+  try {
+    const t = store?.read();
+    for (const e of (t ? JSON.parse(t) : [])) {
+      const a = cleanAnnounce(e?.announce, { pq }), to = String(e?.exitTo || '').toLowerCase();
+      if (a && /^0x[0-9a-f]{40}$/.test(to) && m.size < max) m.set(to, { ...a, sent: !!e.sent });
+    }
+  } catch (e) { log({ announceBookUnread: String(e?.message || e).slice(0, 200) }); }
+  const save = () => { if (store) try { store.write(JSON.stringify([...m].map(([exitTo, a]) => ({ exitTo, announce: { ...(a.scheme ? { scheme: a.scheme } : {}), ephemeralPublicKey: a.ephemeralPublicKey, viewTag: a.viewTag }, sent: a.sent })))); } catch (e) { log({ announceBookUnsaved: String(e?.message || e).slice(0, 200) }); } };
   return {
     size: () => m.size,
     /// the waiting spends of a /pending answer; → how many were new
@@ -45,13 +56,15 @@ export function makeAnnounceBook({ pq = false } = {}) {
       for (const s of spends || []) {
         const a = s?.announce && cleanAnnounce(s.announce, { pq }), to = String(s?.exitTo || '').toLowerCase();
         if (!a || !/^0x[0-9a-f]{40}$/.test(to) || m.has(to)) continue;
-        if (m.size >= MAX_BOOK) m.delete(m.keys().next().value);
+        if (m.size >= max) { log({ announceBookFull: to }); continue; }
         m.set(to, { ...a, sent: false }); n++;
       }
+      if (n) save();
       return n;
     },
     get: (to) => m.get(String(to).toLowerCase()) || null,
-    done: (to) => m.delete(String(to).toLowerCase()),
+    sent: (to) => { const a = m.get(String(to).toLowerCase()); if (a) { a.sent = true; save(); } },
+    done: (to) => { const had = m.delete(String(to).toLowerCase()); if (had) save(); return had; },
     dump: () => [...m].map(([to, a]) => ({ exitTo: to, announce: { ...(a.scheme ? { scheme: a.scheme } : {}), ephemeralPublicKey: a.ephemeralPublicKey, viewTag: a.viewTag } })),
   };
 }
@@ -65,7 +78,7 @@ export function withAnnounce({ book, owed, announce, pay, token = TAC_TOKEN, log
       const amount = BigInt(await owed(to));
       if (amount > 0n) {
         const tx = await announce(announceCalldata(to, a, amount, token));
-        a.sent = true;
+        if (book.sent) book.sent(to); else a.sent = true;
         log({ announced: to, tx });
       }
     }

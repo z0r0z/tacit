@@ -50,6 +50,8 @@ const ANCHOR_HEIGHT = 500000;
   ok('a cxfer envelope with an off-curve commitment does not throw');
   assert.strictEqual(result.blocks[0].txs[0].outputs.length, 0, 'no cxfer outputs are folded — treated as ordinary, unrecognized traffic');
   ok('it is treated as ordinary, unrecognized Bitcoin traffic — not a confidential transfer');
+  assert.strictEqual(result.unsupportedEnvelopes.length, 0, 'the batch is not refused for it');
+  ok('the batch is not refused for it');
 }
 
 // ───────────────── 2. cxfer_bound with an off-curve commitment must not throw ─────────────────
@@ -71,6 +73,16 @@ const ANCHOR_HEIGHT = 500000;
   ok('a cxfer_bound envelope with an off-curve commitment does not throw');
   assert.strictEqual(result.blocks[0].txs[0].outputs.length, 0, 'no cxfer outputs are folded — treated as ordinary, unrecognized traffic');
   ok('it is treated as ordinary, unrecognized Bitcoin traffic — not a confidential transfer');
+  assert.strictEqual(result.unsupportedEnvelopes.length, 0, 'the batch is not refused for it');
+  ok('the batch is not refused for it');
+}
+
+// ───────────────── 3. the compact SEC1 form names the even-y point, as the guest reads it ─────────────────
+{
+  const x = secp.ProjectivePoint.BASE.toRawBytes(true).slice(1); // G has an even y
+  const hex = Array.from(x, (b) => b.toString(16).padStart(2, '0')).join('');
+  assert.deepStrictEqual(pool.decompressCommitment('0x05' + hex), pool.decompressCommitment('0x02' + hex));
+  ok('05 ‖ x parses as 02 ‖ x');
 }
 
 console.log(`\n${n} cxfer off-curve-commitment isolation checks passed.`);

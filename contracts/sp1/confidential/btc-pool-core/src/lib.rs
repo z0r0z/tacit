@@ -1505,6 +1505,74 @@ mod tests {
         })
     }
 
+    /// Replays one witness in the shape btc-pool-host reads on stdin (and tools/kss-spend-witness.mjs
+    /// prints) through the relation itself. This is the relation the committed btc-pool-prover ELF runs, so
+    /// a witness can be checked against the guest's own source with no SP1 toolchain and no prover:
+    ///
+    ///   BTC_POOL_REPLAY=/path/witness.json cargo test --release btc_pool_replay -- --nocapture
+    ///
+    /// BTC_POOL_REPLAY_EXPECT, when set, is the 96-byte public values the spend must commit, so a client
+    /// that built the witness elsewhere can be held to the guest's answer rather than trusted for it.
+    /// Unset, the test is a no-op: it is a harness, not a fixture.
+    #[test]
+    fn btc_pool_replay_witness() {
+        let Ok(path) = std::env::var("BTC_POOL_REPLAY") else { return };
+        let text = std::fs::read_to_string(&path).expect("witness file");
+        let w: serde_json::Value = serde_json::from_str(&text).expect("witness json");
+        let b = |v: &serde_json::Value, f: &str| -> Vec<u8> {
+            let s = v[f].as_str().unwrap_or_else(|| panic!("{f} is not a hex string"));
+            hex::decode(s.strip_prefix("0x").unwrap_or(s)).expect("hex field")
+        };
+        let n = |v: &serde_json::Value, f: &str| -> u64 {
+            match &v[f] {
+                serde_json::Value::String(s) => s.parse().expect("u64 decimal"),
+                serde_json::Value::Number(x) => x.as_u64().expect("u64"),
+                _ => panic!("missing {f}"),
+            }
+        };
+        let a32 = |v: &serde_json::Value, f: &str| -> [u8; 32] { <[u8; 32]>::try_from(b(v, f)).expect(f) };
+        let inputs: Vec<BtcPoolSpendInput> = w["inputs"]
+            .as_array()
+            .expect("inputs")
+            .iter()
+            .map(|i| BtcPoolSpendInput {
+                cx: a32(i, "cx"),
+                cy: a32(i, "cy"),
+                value: n(i, "value"),
+                blinding: a32(i, "blinding"),
+                spend_key: a32(i, "spend_key"),
+                nk_pub: <[u8; 33]>::try_from(b(i, "nk_pub")).expect("nk_pub"),
+                nk_note: a32(i, "nk_note"),
+                leaf_index: n(i, "leaf_index"),
+                path: i["path"]
+                    .as_array()
+                    .expect("path")
+                    .iter()
+                    .map(|p| {
+                        let s = p.as_str().expect("path entry");
+                        <[u8; 32]>::try_from(hex::decode(s.strip_prefix("0x").unwrap_or(s)).expect("path hex")).expect("path entry is 32 bytes")
+                    })
+                    .collect(),
+                sig: <[u8; 64]>::try_from(b(i, "sig")).expect("sig"),
+            })
+            .collect();
+        let outputs: Vec<BtcPoolOpening> = w["outputs"]
+            .as_array()
+            .expect("outputs")
+            .iter()
+            .map(|o| BtcPoolOpening { value: n(o, "value"), blinding: a32(o, "blinding") })
+            .collect();
+        let st = verify_btc_pool_spend(&BtcPoolSpendWitness { body: b(&w, "body"), root: a32(&w, "root"), inputs, outputs })
+            .expect("the relation refused this witness");
+        let pv = hx(&st.abi_encode());
+        println!("REPLAY {path}");
+        println!("  public_values {pv}");
+        println!("  root {} body_hash {}", hx(&st.root), hx(&st.body_hash));
+        if let Ok(want) = std::env::var("BTC_POOL_REPLAY_EXPECT") {
+            assert_eq!(pv, want.to_lowercase(), "the public values are not the ones the client expected");
+        }
+    }
+
     /// Writes the vectors when BTC_POOL_WRITE_VECTORS=1, otherwise checks the committed file matches.
     #[test]
     fn btc_pool_vectors_file() {

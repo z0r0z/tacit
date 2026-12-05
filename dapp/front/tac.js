@@ -1313,6 +1313,12 @@ document.addEventListener('click', (e) => {
 });
 $('#tac-req')?.addEventListener('close', () => { if (ctx.TREQ.open) treqClose(); });
 $('#tac-req')?.addEventListener('click', (e) => { if (e.target === e.currentTarget) treqClose(); });
+const homeStakeCard = () => $('#mobile-transaction[data-home-stake] > #tpg-card');
+function openHomeStake() {
+  tcardGo('chain', 'shield');
+  chainWarm();
+  loadHeld().then(() => rerender('tac'), () => {});
+}
 function tcardSide() {
   if (!chainOn()) return 'btc';
   if (ctx.TCARD.side) return ctx.TCARD.side;
@@ -1435,7 +1441,7 @@ function tcardForm() {
       <div class="tcd-rcv" id="tcd-rcv" aria-live="polite"></div>
       ${chainOn() ? html`<div class="tpq" id="tcd-pq"></div>` : ''}`;
   }
-  const go = !key ? 'Sign in' : { shield: 'Shield TAC', send: 'Send privately', withdraw: { wallet: 'Withdraw to your wallet', pool: 'Move to the private pool', btc: 'Move toward Bitcoin' }[ctx.TCARD.dest] }[tab];
+  const go = !key ? 'Sign in' : { shield: homeStakeCard() ? 'Stake TAC' : 'Shield TAC', send: 'Send privately', withdraw: { wallet: 'Withdraw to your wallet', pool: 'Move to the private pool', btc: 'Move toward Bitcoin' }[ctx.TCARD.dest] }[tab];
   return html`${line}
     ${tab === 'withdraw' ? html`<div class="tcd-dest" role="radiogroup" aria-label="Where it goes">${TCD_DEST.map(([k, t]) => html`<button type="button" role="radio" aria-checked="${String(ctx.TCARD.dest === k)}" tabindex="${ctx.TCARD.dest === k ? 0 : -1}" data-tcd-dest="${k}">${t}</button>`)}</div>` : ''}
     ${tcdAmt()}
@@ -1609,7 +1615,8 @@ async function tpqShow() {
   tpqPaint();
 }
 function tcard() {
-  if (!$('#tpg-card') || !ctx.TACP.on) return;
+  const homeStake = !!homeStakeCard();
+  if (!$('#tpg-card') || (!ctx.TACP.on && !homeStake)) return;
   const side = tcardSide(), chain = side === 'chain';
   tpgMount($('#tcd-seg'), chainOn() ? html`<div class="tcd-seg" role="group" aria-label="Where the private TAC is">${[['chain', 'Tacit chain'], ['btc', 'Bitcoin']].map(([k, t]) => html`<button type="button" aria-pressed="${String(side === k)}" data-tcd-side="${k}">${t}</button>`)}</div>` : html``);
   tcardNet(side);
@@ -1618,7 +1625,13 @@ function tcard() {
   tabs.hidden = p.hidden = !chain; pool.hidden = chain;
   if (chain) {
     tpgMount(tabs, html`<div class="tcd-tabs" role="tablist" aria-label="Private TAC on the Tacit chain">${TCD_TABS.map(([k, t]) => html`<button type="button" role="tab" id="tcd-t-${k}" aria-controls="tpg-p" aria-selected="${String(ctx.TCARD.tab === k)}" tabindex="${ctx.TCARD.tab === k ? 0 : -1}" data-tcd-tab="${k}">${k === 'shield' && document.documentElement.dataset.sec?.endsWith('/stake') ? 'Stake' : t}</button>`)}</div>`);
-    p.setAttribute('aria-labelledby', `tcd-t-${ctx.TCARD.tab}`);
+    if (homeStake) {
+      p.removeAttribute('role');
+      p.removeAttribute('aria-labelledby');
+    } else {
+      p.setAttribute('role', 'tabpanel');
+      p.setAttribute('aria-labelledby', `tcd-t-${ctx.TCARD.tab}`);
+    }
     const was = $('#tcd-amt')?.value || '';
     if (tpgMount(p, tcardForm(), tcardWire) && was && $('#tcd-amt')) $('#tcd-amt').value = was;
     if (ctx.TCARD.link) tcardFillLink();
@@ -1674,7 +1687,11 @@ async function tcardShieldSay(units) {
   const sf = way === 'permit' ? await chainSweepFee().catch(() => 0n) : 0n, cap = CHAIN_SWEEP.cap ?? ctx.CH.cap ?? null;
   tcdHave(held != null ? `${fmt(held, 18, 2)} in ${payer() === 'tacit' ? 'this key’s address' : 'your wallet'}` : '');
   if (TCD_FILL.at && held != null) { const fresh = Date.now() - TCD_FILL.at < 20e3; TCD_FILL.at = 0; if (fresh) tcardStakeFill().then(tcardStakeFocus, () => {}); }
-  if (held === 0n) return [html`No TAC in ${your()}. <button class="link" type="button" data-hx="swap:ether:tac">Buy with ETH</button> · <a class="link" href="/trade/tac/#btc=buy">Buy with sats</a> · <a class="link" href="/rewards/">Claim your airdrop</a>`, false];
+  if (held === 0n) {
+    const staked = key ? chainHeld() : null, buy = html`<button class="link" type="button" data-hx="swap:ether:tac">Buy with ETH</button> · <a class="link" href="/trade/tac/#btc=buy">Buy with sats</a>`;
+    return [staked ? html`Your ${fmt(staked, 8, 2)} TAC on the Tacit chain is already staked and earning. To stake more, add TAC to ${your()}: ${buy}`
+      : html`Staking uses TAC in ${your()}, and there is none there now. ${buy} · <a class="link" href="/rewards/">Claim your airdrop</a>`, false];
+  }
   const feeRow = (q) => (q?.holders != null && q?.fee != null ? tcdRow('Fee', html`<span><span class="num">${fmt(q.holders + q.fee, 8, 4)}</span> TAC <span class="mute">(${fmt(q.holders, 8, 4)} stays with the chain’s holders, ${fmt(q.fee, 8, 4)} to the leader that lands it)</span></span>`) : null);
   const rows = (arrives, q = null, cost = null) => tcdRows(tcdRow('Arrives', arrives), feeRow(q), tcdRow('Earns', ctx.TACP.yld ? html`<span class="tcd-up num">${tpgYield(ctx.TACP.yld)}</span> <span class="mute">${ctx.TACP.yld.young ? 'so far' : 'from fees'}, no lock</span>` : html`<span class="mute">a share of every fee, no lock</span>`), key ? tcdGas(way, sf, units) : tcdRow('Gas', html`<span><span class="num">${t4(sf)}</span> TAC, or your own ETH</span>`), cost?.dear ? tcdRow('Fees in all', html`<span><span class="num">${fmt(cost.cost, 8, 4)}</span> TAC <span class="warn">${chainCostPct(cost)} of this shield</span></span><span class="mute">Mostly fixed.${chainCostWorth(cost)}</span>`) : null, tcdRow('Takes', html`${key ? tcdTakes(way) : 'One signature'} · about a minute`));
   if (!units) return [html`${rows(html`<span class="mute">private, on the Tacit chain</span>`)}${cap != null && held != null && held > cap * E10 ? html`<p class="tcd-cap">Up to ${fmt(cap, 8, 0)} TAC a shield for now.</p>` : ''}`, true];
@@ -1840,7 +1857,7 @@ async function tcardPress(go) {
 }
 document.addEventListener('click', (e) => {
   const b = e.target.closest?.('[data-tpg], [data-tcd-side], [data-tcd-tab], [data-tcd-dest], [data-tcd-way], [data-tcd-fill], [data-tcd-step]');
-  if (!b || !ctx.TACP.on) return;
+  if (!b || (!ctx.TACP.on && !homeStakeCard()?.contains(b))) return;
   e.preventDefault();
   const d = b.dataset;
   if (d.tcdFill != null) { const a = $('#tcd-amt'); if (a) { a.value = d.tcdFill; tcardQuote(); a.focus(); } return; }
@@ -2271,5 +2288,5 @@ $('#tac-notes')?.addEventListener('change', (e) => {
   tnPaint();
 });
 $('#tpg-notes')?.addEventListener('click', (e) => { if (e.target.closest?.('[data-tn-open]')) tacNotesOpen(); });
-return { tpgPayLink, tpgStakeLink, tpgTab, tacPoolOpen, tacPool, tcardQuote, tacNotesOpen };
+return { tpgPayLink, tpgStakeLink, tpgTab, tacPoolOpen, tacPool, tcard, tcardQuote, tacNotesOpen, openHomeStake };
 }

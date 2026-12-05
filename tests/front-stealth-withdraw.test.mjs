@@ -80,13 +80,13 @@ const quoteRun = async (HX) => {
 
 await test('the quote is a withdrawal for a meta-address and for an 0x address with the toggle on, and nothing is proved ahead for them', async () => {
   let r = await quoteRun({ rcpt: META_OK, send: 'ctac' });
-  ok(r.kinds[0] === 'withdraw' && !r.ahead.length && /one-time/.test(r.they), J(r));
+  ok(r.kinds[0] === 'withdraw-stealth' && !r.ahead.length && /one-time/.test(r.they), J(r));
   r = await quoteRun({ rcpt: ADDR, send: 'ctac', stealth: true });
-  ok(r.kinds[0] === 'withdraw' && !r.ahead.length && /one-time/.test(r.they), J(r));
+  ok(r.kinds[0] === 'withdraw-stealth' && !r.ahead.length && /one-time/.test(r.they), J(r));
   r = await quoteRun({ rcpt: ADDR, send: 'ctac', stealth: false });
   ok(r.kinds[0] === 'withdraw' && r.ahead.length === 1 && /public/.test(r.they) && !/one-time/.test(r.they), J(r));
   r = await quoteRun({ rcpt: META_OK, send: 'ctac', stealthPq: true, pqExits: true });
-  ok(r.kinds[0] === 'withdraw' && !r.ahead.length && /post-quantum/.test(r.they) && /scheme 3/.test(r.they), J(r));
+  ok(r.kinds[0] === 'withdraw-stealth-pq' && !r.ahead.length && /post-quantum/.test(r.they) && /scheme 3/.test(r.they), J(r));
   r = await quoteRun({ rcpt: META_OK, send: 'ctac', stealthPq: true, pqExits: false });
   ok(/one-time/.test(r.they) && !/post-quantum/.test(r.they), 'PQ copy without the node flag: ' + J(r));
 });
@@ -117,7 +117,7 @@ await test('the Send button passes the typed text through, and the toggle is dra
   ok(/if \(k === 'ctac'\) return S\.key && u \? hxChainPayGo\(u, hxRcptKind\(\) === 'eth' \? hxTo\(\) : HX\.rcpt\)/.test(page), 'the ctac send does not pass HX.rcpt');
   ok(/id="hx-stealth-l"\$\{HX\.send === 'ctac' \? '' : html` hidden`\}><input type="checkbox" id="hx-stealth"\$\{HX\.stealth \? html` checked` : ''\}>/.test(page), 'the toggle markup');
   ok(/sx\.onchange = \(e\) => \{ HX\.stealth = !!e\.target\.checked; hxQuoteSoon\(true\); \}/.test(page), 'the toggle does not keep its state');
-  ok(/import \{ isMeta as isStealthMeta, parseMeta as parseStealthMeta \} from '\/stealth-withdraw\.js'/.test(page), 'the import');
+  ok(/import \{ isMeta as isStealthMeta, parseMeta as parseStealthMeta \} from '\/stealth-withdraw\.js(\?cb=[0-9a-f]+)?'/.test(page), 'the import');
 });
 
 await test('the PQ toggle is off by default, hidden unless the node advertises pqExits, and keeps its state', async () => {

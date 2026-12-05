@@ -68,8 +68,12 @@ const regAnswer = (m) => { const b = m.slice(2), n = b.length / 2; return '0x' +
 
 try {
   for (const u of [LEADER, OFF]) for (let i = 0; i < 60; i++) { try { await fetch(u + '/state'); break; } catch { await new Promise((r) => setTimeout(r, 500)); } }
+  // scheme 3 is live only when the leader's quote says it announces them too (ANNOUNCE_PQ): before that, the flagged node does not advertise it
+  assert.equal((await api('GET', '/state')).pqExits, false, 'no pqExits before the leader quotes it');
+  await api('POST', '/fee', { fee: '0', pqExits: true });
+  await fetch(OFF + '/fee', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ fee: '0', pqExits: true }) }).catch(() => {});
   const on = await api('GET', '/state'), off = await (await fetch(OFF + '/state')).json();
-  assert.equal(on.pqExits, true, 'GET /state advertises pqExits when TACIT_PQ_EXITS=1');
+  assert.equal(on.pqExits, true, 'GET /state advertises pqExits when TACIT_PQ_EXITS=1 and the leader announces scheme 3');
   assert.equal(off.pqExits, false, 'GET /state does not advertise pqExits without the flag');
   const { chain } = on;
   const rpcCall = async (m, [{ to, data }]) => {

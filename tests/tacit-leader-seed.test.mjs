@@ -49,6 +49,7 @@ function chain({ head, seats = true, lockFor = 0, keptBy = null }) {
   assert.deepEqual(c.sent, [26552801], 'sent once, mined in block 1 of the new epoch');
   assert.ok(c.seeds.get(33191), 'the seed is kept');
   assert.ok(c.logs.some((l) => l.seedKept === 33191));
+  assert.ok(c.logs.some((l) => l.seedKept === 33191 && Number.isInteger(l.sent) && Math.floor(l.sent / 800) === 33191), 'it says the block it went out at');
   await c.k.keep();
   assert.equal(c.sent.length, 1, 'not again for the same epoch');
 }
@@ -81,3 +82,59 @@ function chain({ head, seats = true, lockFor = 0, keptBy = null }) {
 { const c = chain({ head: 26552795, lockFor: 2 }); await c.k.keep(); assert.equal(c.sent.length, 1); assert.ok(c.seeds.get(33191)); }
 
 console.log('tacit-leader seed: ok');
+
+// made ready while the epoch ends: the ready call is what goes out, and on the epoch's first block the seed is not read first
+{
+  const c = chain({ head: 26552796 });
+  let readied = 0, seedReads = 0;
+  const seedOf0 = async (e) => { seedReads++; return c.seeds.get(e) ?? 0n; };
+  let lock = Promise.resolve();
+  const k = makeSeedKeeper({
+    blockNumber: async () => c.head, terms: async () => ({ len: LEN, seedBlocks: SEED }), hasSeats: async () => true, seedOf: seedOf0,
+    withLock: (fn) => { const r = lock.then(fn); lock = r.catch(() => {}); return r; },
+    sendTurn: async () => { throw new Error('the ready call should be used'); },
+    readyTurn: async () => { readied++; assert.ok(c.head % LEN >= LEN - 5, 'readied before the epoch begins'); return async () => { const mined = ++c.head; c.sent.push(mined); c.seeds.set(Math.floor(mined / LEN), 1n); return { transactionHash: '0x1', blockNumber: mined }; }; },
+    log: (o) => c.logs.push(o), sleep: async () => { c.head++; },
+  });
+  await k.keep();
+  assert.equal(readied, 1);
+  assert.deepEqual(c.sent, [26552801]);
+  assert.equal(seedReads, 1, 'read once, after it was sent (to say kept or missed), not before');
+  assert.ok(c.logs.some((l) => l.seedKept === 33191));
+}
+
+// one that cannot be made ready falls back to sendTurn, and says why
+{
+  const c = chain({ head: 26552797 });
+  const k = makeSeedKeeper({
+    blockNumber: async () => c.head, terms: async () => ({ len: LEN, seedBlocks: SEED }), hasSeats: async () => true, seedOf: async (e) => c.seeds.get(e) ?? 0n,
+    withLock: (fn) => fn(),
+    sendTurn: async () => { const mined = ++c.head; c.sent.push(mined); c.seeds.set(Math.floor(mined / LEN), 1n); return { transactionHash: '0x2', blockNumber: mined }; },
+    readyTurn: async () => { throw new Error('node down'); },
+    log: (o) => c.logs.push(o), sleep: async () => { c.head++; },
+  });
+  await k.keep();
+  assert.deepEqual(c.sent, [26552801]);
+  assert.ok(c.logs.some((l) => /node down/.test(l.seedNotReady || '')));
+}
+
+// the ready call reads its nonce, the base fee and the tip once, then signs and sends with no read: its fee cap allows a base fee 1.5 times higher
+{
+  const { readyTurnCall } = await import('../tacit-leader/seed.mjs');
+  const calls = [];
+  let sentRaw = null;
+  const rpc = {
+    urls: ['a', 'b'],
+    call: async (m, p) => { calls.push(m); if (m === 'eth_getTransactionCount') return '0x7'; if (m === 'eth_getBlockByNumber') return { baseFeePerGas: '0x' + (4n * 10n ** 9n).toString(16) }; if (m === 'eth_maxPriorityFeePerGas') return '0x' + (3n * 10n ** 8n).toString(16); if (m === 'eth_getTransactionReceipt') return { status: '0x1', transactionHash: '0xab', blockNumber: '0x1' }; throw new Error(m); },
+    ask: async (u, m, p) => { calls.push(m); sentRaw = p[0]; return '0xab'; },
+  };
+  const go = await readyTurnCall(rpc, '0x' + '11'.repeat(32), '0x' + '22'.repeat(20), { chainId: 1 });
+  const before = calls.length;
+  await go();
+  assert.deepEqual(calls.slice(before).filter((m) => m !== 'eth_getTransactionReceipt'), ['eth_sendRawTransaction', 'eth_sendRawTransaction'], 'sent to every endpoint, nothing read first');
+  assert.ok(sentRaw && sentRaw.startsWith('0x02'), 'an EIP-1559 transaction');
+  // nonce 7, tip 1 gwei (twice 0.3 gwei, raised to the floor), fee cap 2 × 6 gwei + 1 gwei
+  const hex = sentRaw.slice(4);
+  assert.ok(hex.includes('07843b9aca0085' + (13n * 10n ** 9n).toString(16).padStart(10, '0')), `nonce 7, tip 1 gwei, cap 13 gwei (${hex.slice(0, 40)})`);
+}
+console.log('seed: ready call ok');

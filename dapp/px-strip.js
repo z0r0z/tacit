@@ -24,12 +24,19 @@ export function pxFigures([sp, wst, usd, rate]) {
   };
 }
 
+export function pxUsd(v) {
+  const btc = v?.usdBtc ?? null;
+  const eth = btc && v.ethBtc ? btc / v.ethBtc : null;
+  const tac = eth && v.mid ? v.mid * eth : null;
+  return { btc, eth, tac };
+}
+
 function pxHtml(v) {
-  const eth = v?.usdBtc && v.ethBtc ? v.usdBtc / v.ethBtc : null, tac = eth && v.mid ? v.mid * eth : null;
+  const { btc, eth, tac } = pxUsd(v);
   const usd0 = (x, dp = 0) => `$${x.toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp })}`;
   const item = (id, name, val, link, title) => (val ? `<${link ? `a href="${link}" title="${title}"` : 'span'} class="px"><svg class="tk" aria-hidden="true"><use href="#tk-${id}"/></svg><b>${name}</b><span class="num">${val}</span></${link ? 'a' : 'span'}>` : '');
   // Bitcoin with its own mark (its page is where bitcoin is locked and borrowed against), Ether with tETH's mark and page, TAC with its trade page.
-  return (v?.usdBtc ? item('btc', 'BTC', usd0(v.usdBtc), '/cbtc/', 'Bitcoin: lock it as cBTC, borrow against it') : '') + (eth ? item('teth', 'ETH', usd0(eth), '/teth/', 'ETH: private ETH (tETH), its pool and farms') : '') + (tac ? item('tac', 'TAC', usd0(tac, tac < 1 ? 3 : 2), '/trade/tac/', 'Trade TAC') : '');
+  return (btc ? item('btc', 'BTC', usd0(btc), '/cbtc/', 'Bitcoin: lock it as cBTC, borrow against it') : '') + (eth ? item('teth', 'ETH', usd0(eth), '/teth/', 'ETH: private ETH (tETH), its pool and farms') : '') + (tac ? item('tac', 'TAC', usd0(tac, tac < 1 ? 3 : 2), '/trade/tac/', 'Trade TAC') : '');
 }
 export function paintPx(el, v) {
   const out = pxHtml(v);

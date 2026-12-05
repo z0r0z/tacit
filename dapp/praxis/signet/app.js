@@ -1,5 +1,7 @@
 // The Praxis signet page: the rounds from rounds.json, checked live against signet and Sepolia.
-import { esplora, encodeCall, parseLock, SELECTOR } from '/praxis/signet/gate.js?cb=f05cf94f';
+import { esplora, encodeCall, parseLock, SELECTOR } from '/praxis/signet/gate.js?cb=2cd6f6f6';
+import { mintPanel } from '/praxis/signet/mint-ui.js?cb=4effa5ca';
+import { injectedWallet } from '/praxis/signet/wallet.js?cb=a84366b5';
 
 const SIGNET = 'https://mempool.space/signet';
 const SEPOLIA_RPC = 'https://ethereum-sepolia-rpc.publicnode.com';
@@ -31,8 +33,8 @@ const drawNote = (note) => el('li', {},
   el('span', {}, note.text),
   note.code ? el('span', { class: 'refs' }, ...note.code.map(source)) : null);
 
-async function ethCall(to, data) {
-  const res = await fetch(SEPOLIA_RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to, data }, 'latest'] }), signal: AbortSignal.timeout(20_000) });
+async function ethCall(to, data, tag = 'latest') {
+  const res = await fetch(SEPOLIA_RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to, data }, tag] }), signal: AbortSignal.timeout(20_000) });
   const j = await res.json();
   if (j.error) throw new Error(j.error.message);
   return j.result;
@@ -114,12 +116,25 @@ async function main() {
     $('notes').hidden = false;
   }
 
-  const { locks, relay } = data.contracts;
-  const rows = [['Claims', locks], ['Signet headers', relay]].filter(([, a]) => a);
+  const { locks, relay, pool, token } = data.contracts;
+  const rows = [['Claims', locks], ['Signet headers', relay], ['Pool', pool], ['txBTC', token]].filter(([, a]) => a);
   if (rows.length) {
     $('contracts').replaceChildren(...rows.flatMap(([k, a]) => [el('dt', {}, k), el('dd', {}, out(`${SEPOLIA_SCAN}/address/${a}`, a))]));
     $('onchain').hidden = false;
   }
+  // the mint is shown only where the record lists locks to mint from
+  if (data.mint?.keys?.length && data.contracts.pool) {
+    const panel = mintPanel({
+      doc: document,
+      wallet: injectedWallet(),
+      world: {
+        call: ethCall, chain, pool: data.contracts.pool, relay: data.contracts.relay,
+        keys: data.mint.keys, size: data.mint.size ?? null, hrp: 'tb',
+      },
+    });
+    panel.start().catch(() => { document.getElementById('mint-say').textContent = 'The mint could not be read. Reload to try again.'; });
+  }
+
   for (const round of data.rounds) {
     // a live read that fails leaves the recorded line as it is
     checkSignet(round).catch(() => {});
