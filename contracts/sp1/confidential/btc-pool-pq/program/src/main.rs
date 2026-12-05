@@ -4,7 +4,8 @@
 //!
 //! Witness order (each byte string is a bincode Vec<u8>):
 //!   body, root[32], n_in u32,
-//!   per input:   value u64, blinding[32], pub_seed[32], nk[32], leaf_index u64, path 32×[32], sig[67×32]
+//!   per input:   value u64, blinding[32], pub_seed[32], nk[32], leaf_index u64, path 32×[32], sig[67×32],
+//!                is_joint u8, then when 1: slot u8, preimage[32], other_auth[32], other_lock[32]
 //!   n_open u32,
 //!   per opening: value u64, blinding[32]     (one per pool output in body order, then the exit's)
 
@@ -12,7 +13,7 @@ sp1_zkvm::entrypoint!(main);
 
 use alloy_sol_types::{sol, SolValue};
 use btc_pool_pq_core::{
-    verify_spend, Opening, SpendInput, SpendWitness, MAX_IN, MAX_OUT, PV_VERSION, TREE_DEPTH, WOTS_LEN, WOTS_N,
+    verify_spend, JointSlot, Opening, SpendInput, SpendWitness, MAX_IN, MAX_OUT, PV_VERSION, TREE_DEPTH, WOTS_LEN, WOTS_N,
 };
 use sp1_zkvm::io;
 
@@ -45,7 +46,13 @@ pub fn main() {
             let raw: Vec<u8> = io::read();
             assert!(raw.len() == WOTS_LEN * WOTS_N, "pq-pool: signature length");
             let sig = raw.chunks_exact(WOTS_N).map(|c| c.try_into().unwrap()).collect();
-            SpendInput { value, blinding, pub_seed, nk, leaf_index, path, sig }
+            let is_joint: u8 = io::read();
+            let joint = match is_joint {
+                0 => None,
+                1 => Some(JointSlot { slot: io::read(), preimage: r_n(), other_auth: r_n(), other_lock: r_n() }),
+                _ => panic!("pq-pool: bad is_joint"),
+            };
+            SpendInput { value, blinding, pub_seed, nk, leaf_index, path, sig, joint }
         })
         .collect();
     let n_open: u32 = io::read();

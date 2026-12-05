@@ -1,7 +1,8 @@
 //! Proves one hash-only pool spend (DESIGN-btc-pool-pq.md) with the btc-pool-pq-prover ELF.
 //!
-//! stdin: {"body","root","inputs":[{"value","blinding","pub_seed","nk","leaf_index","path":[32],"sig"}],
-//!         "outputs":[{"value","blinding"}]}   (sig is the 67×32-byte W-OTS signature, concatenated)
+//! stdin: {"body","root","inputs":[{"value","blinding","pub_seed","nk","leaf_index","path":[32],"sig",
+//!         "joint"?:{"slot","preimage","other_auth","other_lock"}}], "outputs":[{"value","blinding"}]}
+//!         (sig is the 67×32-byte W-OTS signature, concatenated; joint only for a kind-2 note)
 //! PROVE_MODE=execute (default): {"public_values","cycles","gas"}
 //! PROVE_MODE=network: Groth16 on the Succinct network, {"proof","public_values","vkey"}, checked locally first.
 
@@ -69,6 +70,17 @@ fn build_stdin(w: &Value) -> SP1Stdin {
             stdin.write(&b);
         }
         stdin.write(&bytes(i, "sig", Some(SIG_LEN)));
+        match i.get("joint") {
+            None | Some(Value::Null) => stdin.write(&0u8),
+            Some(j) => {
+                let slot = j.get("slot").and_then(Value::as_u64).filter(|&s| s <= 1).unwrap_or_else(|| fail("joint.slot is 0 or 1"));
+                stdin.write(&1u8);
+                stdin.write(&(slot as u8));
+                stdin.write(&bytes(j, "preimage", Some(32)));
+                stdin.write(&bytes(j, "other_auth", Some(32)));
+                stdin.write(&bytes(j, "other_lock", Some(32)));
+            }
+        }
     }
     let outputs = array(w, "outputs");
     stdin.write(&(outputs.len() as u32));

@@ -32,9 +32,13 @@ pub const TAG_PK: &[u8] = b"tacit-pqpool-pk-v1";
 pub const TAG_SPEND: &[u8] = b"tacit-pqpool-spend-v1";
 pub const TAG_SK: &[u8] = b"tacit-pqpool-sk-v1";
 
-/// Authority kind 1: one W-OTS key. Other kinds (a joint key for the swap) slot in without a leaf change,
-/// because the leaf commits only to the hash of the descriptor.
+/// Authority kind 1: one W-OTS key. Other kinds slot in without a leaf change, because the leaf commits only
+/// to the hash of the descriptor.
 pub const AUTH_KIND_WOTS: u8 = 0x01;
+/// Authority kind 2: two (key, hash-lock) slots, either of which spends. Slot k is spent by the one-time key
+/// whose kind-1 authority is `auth_k` together with a 32-byte `x` with SHA-256(x) = `lock_k`. The hash-lock
+/// swap (DESIGN-btc-pool-pq.md §6) puts B's key with N's lock in slot 0 and N's key with B's lock in slot 1.
+pub const AUTH_KIND_JOINT: u8 = 0x02;
 
 // W-OTS over SHA-256, tweakable-hash form (as SPHINCS+-SHA2 "simple"): n = 32 bytes, w = 16.
 pub const WOTS_N: usize = 32;
@@ -66,6 +70,16 @@ pub fn nk_tag(nk: &[u8; 32]) -> [u8; 32] {
 /// auth = SHA-256(tag ‖ kind ‖ pub_seed ‖ pk_root) for a single W-OTS key.
 pub fn auth_wots(pub_seed: &[u8; 32], pk_root: &[u8; 32]) -> [u8; 32] {
     h(&[TAG_AUTH, &[AUTH_KIND_WOTS], pub_seed, pk_root])
+}
+
+/// auth = SHA-256(tag ‖ 0x02 ‖ auth_0 ‖ lock_0 ‖ auth_1 ‖ lock_1), the joint authority of kind 2.
+pub fn auth_joint(auth_0: &[u8; 32], lock_0: &[u8; 32], auth_1: &[u8; 32], lock_1: &[u8; 32]) -> [u8; 32] {
+    h(&[TAG_AUTH, &[AUTH_KIND_JOINT], auth_0, lock_0, auth_1, lock_1])
+}
+
+/// The hash-lock of a preimage: SHA-256(x), untagged, because it is the value Bitcoin's OP_SHA256 checks.
+pub fn hash_lock(x: &[u8; 32]) -> [u8; 32] {
+    Sha256::digest(x).into()
 }
 
 /// leaf = SHA-256(tag ‖ asset ‖ vc ‖ auth ‖ nk_tag). The memo is not in the leaf, as in the outer layer.
@@ -371,6 +385,30 @@ pub struct SpendInput {
     pub leaf_index: u64,
     pub path: Vec<[u8; 32]>,
     pub sig: Vec<[u8; 32]>,
+    /// None for a kind-1 note; for a kind-2 note, the slot this spend uses.
+    pub joint: Option<JointSlot>,
+}
+
+/// How a kind-2 note is spent: the slot, the preimage of that slot's lock, and the OTHER slot's two hashes
+/// (this slot's authority comes from the signature, its lock from the preimage).
+#[derive(Clone, Debug)]
+pub struct JointSlot {
+    pub slot: u8,
+    pub preimage: [u8; 32],
+    pub other_auth: [u8; 32],
+    pub other_lock: [u8; 32],
+}
+
+/// The authority an input proves: its key's kind-1 authority, or the kind-2 authority that key and the
+/// preimage open in their slot.
+pub fn input_auth(key_auth: &[u8; 32], joint: Option<&JointSlot>) -> Result<[u8; 32], &'static str> {
+    let Some(j) = joint else { return Ok(*key_auth) };
+    let lock = hash_lock(&j.preimage);
+    match j.slot {
+        0 => Ok(auth_joint(key_auth, &lock, &j.other_auth, &j.other_lock)),
+        1 => Ok(auth_joint(&j.other_auth, &j.other_lock, key_auth, &lock)),
+        _ => Err("pq-pool: joint slot"),
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -410,7 +448,7 @@ impl Statement {
 ///
 /// An input's signature is checked by recomputing its `auth` from the signature and proving the leaf built
 /// with that `auth` is in the tree: a signature over any other body implies a different key root, a different
-/// leaf, and no membership.
+/// leaf, and no membership. A kind-2 input also supplies its slot's preimage, checked the same way.
 pub fn verify_spend(w: &SpendWitness) -> Result<Statement, &'static str> {
     let body = Body::parse(&w.body)?;
     if w.inputs.len() != body.nullifiers.len() {
@@ -432,7 +470,9 @@ pub fn verify_spend(w: &SpendWitness) -> Result<Statement, &'static str> {
             return Err("pq-pool: input membership");
         }
         let pk_root = wots_pk_from_sig(&inp.pub_seed, &msg, &inp.sig).ok_or("pq-pool: signature length")?;
-        let auth = auth_wots(&inp.pub_seed, &pk_root);
+        // A joint note's leaf commits to the kind-2 descriptor: a wrong preimage, a wrong slot or a key that
+        // is not the slot's gives a different authority, a different leaf, and no membership.
+        let auth = input_auth(&auth_wots(&inp.pub_seed, &pk_root), inp.joint.as_ref())?;
         let vc = value_commitment(inp.value, &inp.blinding);
         let leaf = note_leaf(&body.asset, &vc, &auth, &nk_tag(&inp.nk));
         if root_from_path(&leaf, inp.leaf_index, &inp.path) != w.root {

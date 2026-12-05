@@ -26,6 +26,8 @@ export const EXIT_LEN = 100;
 export const BIND_LEN = 36;
 export const WANT_LEN = 44;
 export const AUTH_KIND_WOTS = 0x01;
+/** Two (key, hash-lock) slots, either of which spends: the joint note of the hash-lock swap. */
+export const AUTH_KIND_JOINT = 0x02;
 export const WOTS_N = 32;
 export const WOTS_W = 16;
 export const WOTS_LEN1 = 64;
@@ -79,6 +81,21 @@ export function fromHex(s) {
 export const valueCommitment = (value, blinding) => h(T.vc, be64(u64(value, 'value')), len(blinding, 32, 'blinding'));
 export const nkTag = (nk) => h(T.nk, len(nk, 32, 'nk'));
 export const authWots = (pubSeed, pkRoot) => h(T.auth, Uint8Array.of(AUTH_KIND_WOTS), len(pubSeed, 32, 'pub_seed'), len(pkRoot, 32, 'pk_root'));
+/** auth = H(tag ‖ 0x02 ‖ auth_0 ‖ lock_0 ‖ auth_1 ‖ lock_1). In the swap, slot 0 is (B's key, N's lock), slot 1 (N's key, B's lock). */
+export const authJoint = (auth0, lock0, auth1, lock1) => h(T.auth, Uint8Array.of(AUTH_KIND_JOINT), len(auth0, 32, 'auth_0'), len(lock0, 32, 'lock_0'), len(auth1, 32, 'auth_1'), len(lock1, 32, 'lock_1'));
+/** SHA-256(x), untagged: the value Bitcoin's OP_SHA256 checks. A preimage is exactly 32 bytes. */
+export const hashLock = (x) => sha256(len(x, 32, 'preimage'));
+/**
+ * The authority an input proves: its key's own (kind 1), or the kind-2 authority its key and preimage open
+ * in `joint.slot`, given the other slot's { otherAuth, otherLock }.
+ */
+export function inputAuth(keyAuth, joint) {
+  if (!joint) return len(keyAuth, 32, 'auth');
+  const lock = hashLock(joint.preimage);
+  if (joint.slot === 0) return authJoint(keyAuth, lock, joint.otherAuth, joint.otherLock);
+  if (joint.slot === 1) return authJoint(joint.otherAuth, joint.otherLock, keyAuth, lock);
+  throw new Error('btc-pool-pq: joint slot');
+}
 export const noteLeaf = (asset, vc, auth, nkt) => h(T.leaf, len(asset, 32, 'asset'), len(vc, 32, 'vc'), len(auth, 32, 'auth'), len(nkt, 32, 'nk_tag'));
 export const nullifier = (leaf, nk, index) => h(T.nf, len(leaf, 32, 'leaf'), len(nk, 32, 'nk'), be64(u64(index, 'leaf_index')));
 export const spendMsg = (body) => h(T.spend, asBytes(body));
@@ -149,7 +166,8 @@ export function noteKeys(root, counter) {
   const c = le(u64(counter, 'counter'), 8);
   const part = (name) => h(te.encode(WALLET_TAG), te.encode(name), r, c);
   const skSeed = part('sk'), pubSeed = part('ps');
-  return { skSeed, pubSeed, nk: part('nk'), blinding: part('r'), auth: authWots(pubSeed, wotsKeygen(skSeed, pubSeed)) };
+  // `preimage` is the hash-lock secret this counter would put in a swap; a plain note never uses it.
+  return { skSeed, pubSeed, nk: part('nk'), blinding: part('r'), preimage: part('x'), auth: authWots(pubSeed, wotsKeygen(skSeed, pubSeed)) };
 }
 
 /** A note's public pieces from its value and keys. */
@@ -259,7 +277,7 @@ export function publicValues(root, body) {
 
 /**
  * The spend relation, check for check with btc-pool-pq-core::verify_spend. `w` is the host format
- * ({ body, root, inputs:[{ value, blinding, pubSeed, nk, leafIndex, path, sig }], outputs:[{ value, blinding }] }),
+ * ({ body, root, inputs:[{ value, blinding, pubSeed, nk, leafIndex, path, sig, joint? }], outputs:[{ value, blinding }] }),
  * bytes or hex. Throws on any refusal; returns the public values the guest would commit.
  */
 export function verifySpend(w) {
@@ -278,7 +296,9 @@ export function verifySpend(w) {
     const pubSeed = B(inp.pubSeed ?? inp.pub_seed), nk = B(inp.nk), value = u64(inp.value, 'input value');
     const pkRoot = wotsPkFromSig(pubSeed, msg, B(inp.sig));
     if (!pkRoot) throw new Error('btc-pool-pq: signature length');
-    const leaf = noteLeaf(parsed.asset, valueCommitment(value, B(inp.blinding)), authWots(pubSeed, pkRoot), nkTag(nk));
+    const j = inp.joint;
+    const joint = j ? { slot: j.slot, preimage: B(j.preimage), otherAuth: B(j.otherAuth ?? j.other_auth), otherLock: B(j.otherLock ?? j.other_lock) } : null;
+    const leaf = noteLeaf(parsed.asset, valueCommitment(value, B(inp.blinding)), inputAuth(authWots(pubSeed, pkRoot), joint), nkTag(nk));
     if (!eq(rootFromPath(leaf, idx, path), root)) throw new Error('btc-pool-pq: input membership or signature');
     if (!eq(nullifier(leaf, nk, idx), parsed.nullifiers[k])) throw new Error('btc-pool-pq: nullifier mismatch');
     sumIn += value;
@@ -302,10 +322,15 @@ export function verifySpend(w) {
 /**
  * Builds and signs a spend in the host format. `inputs` are notes the wallet owns:
  * { keys, value, index } with `keys` from noteKeys(); `outputs` are { value, blinding, auth, nkTag, memo }.
+ * A joint (kind-2) input adds `joint: { slot, preimage, otherAuth, otherLock }`, and its `keys` hold this
+ * side's one-time key (skSeed, pubSeed) with the joint note's shared `blinding` and `nk`.
  * `exit`, when given, is { exitVout, cx, cy, destSpkHash, value, blinding }.
  */
 export function buildSpend({ asset, hAnchor, bind = NO_BIND, tree: t, inputs, outputs = [], exit = null, want = null }) {
-  const notesIn = inputs.map((i) => ({ ...i, n: note({ asset, value: i.value, keys: i.keys }) }));
+  const notesIn = inputs.map((i) => {
+    const auth = i.joint ? inputAuth(authWots(i.keys.pubSeed, wotsKeygen(i.keys.skSeed, i.keys.pubSeed)), i.joint) : i.keys.auth;
+    return { ...i, n: note({ asset, value: i.value, keys: { ...i.keys, auth } }) };
+  });
   const nullifiers = notesIn.map((i) => nullifier(i.n.leaf, i.keys.nk, i.index));
   const outs = outputs.map((o) => ({ vc: valueCommitment(o.value, o.blinding), auth: o.auth, nkTag: o.nkTag, memo: o.memo ?? new Uint8Array(0) }));
   const body = encodeBody({ asset, hAnchor, bind, nullifiers, outputs: outs, exit, want });
@@ -315,6 +340,7 @@ export function buildSpend({ asset, hAnchor, bind = NO_BIND, tree: t, inputs, ou
     inputs: notesIn.map((i) => ({
       value: String(i.value), blinding: toHex(i.keys.blinding), pub_seed: toHex(i.keys.pubSeed), nk: toHex(i.keys.nk),
       leaf_index: String(i.index), path: t.path(i.index).map(toHex), sig: toHex(wotsSign(i.keys.skSeed, i.keys.pubSeed, msg)),
+      ...(i.joint ? { joint: { slot: i.joint.slot, preimage: toHex(i.joint.preimage), other_auth: toHex(i.joint.otherAuth), other_lock: toHex(i.joint.otherLock) } } : {}),
     })),
     outputs: [...outputs.map((o) => ({ value: String(o.value), blinding: toHex(o.blinding) })),
       ...(exit ? [{ value: String(exit.value), blinding: toHex(exit.blinding) }] : [])],

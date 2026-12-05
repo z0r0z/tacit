@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import {
   OPCODE, PV_VERSION, TAGS, WOTS_LEN, WOTS_SIG_LEN, MAX_MEMO, ZEROS, TREE_DEPTH, NO_BIND,
-  valueCommitment, nkTag, authWots, noteLeaf, nullifier, spendMsg,
+  valueCommitment, nkTag, authWots, authJoint, hashLock, inputAuth, noteLeaf, nullifier, spendMsg,
   wotsDigits, wotsKeygen, wotsSign, wotsPkFromSig, noteKeys, note, tree, rootFromPath,
   encodeBody, decodeBody, verifySpend, buildSpend, publicValues, toHex, fromHex,
 } from '../dapp/btc-pool-pq.js';
@@ -93,6 +93,71 @@ console.log('\nwhat the relation refuses');
   const e = clone(V.spends[2].witness);
   e.outputs[0].blinding = flipHex(e.outputs[0].blinding, 3);
   throws('an exit opening that does not open', () => verifySpend(e), 'exit opening');
+}
+
+console.log('\nthe joint note (kind 2) of the hash-lock swap');
+{
+  const J = V.joint;
+  const kb = J.key_b, kn = J.key_n;
+  ok('each key\'s own authority', H(authWots(fromHex(kb.pub_seed), wotsKeygen(fromHex(kb.sk_seed), fromHex(kb.pub_seed)))) === kb.auth
+    && H(authWots(fromHex(kn.pub_seed), wotsKeygen(fromHex(kn.sk_seed), fromHex(kn.pub_seed)))) === kn.auth);
+  ok('a lock is plain SHA-256 of its preimage', H(hashLock(fromHex(J.x_n))) === J.lock_n && H(sha256(fromHex(J.x_b))) === J.lock_b);
+  const auth = authJoint(fromHex(kb.auth), fromHex(J.lock_n), fromHex(kn.auth), fromHex(J.lock_b));
+  ok('the joint authority: B\'s key with N\'s lock, then N\'s key with B\'s lock', H(auth) === J.auth);
+  ok('the joint leaf', H(noteLeaf(ASSET, valueCommitment(BigInt(J.value), fromHex(J.blinding)), auth, nkTag(fromHex(J.nk)))) === J.leaf);
+  ok('B\'s slot and N\'s slot open the same authority',
+    H(inputAuth(fromHex(kb.auth), { slot: 0, preimage: fromHex(J.x_n), otherAuth: fromHex(kn.auth), otherLock: fromHex(J.lock_b) })) === J.auth
+    && H(inputAuth(fromHex(kn.auth), { slot: 1, preimage: fromHex(J.x_b), otherAuth: fromHex(kb.auth), otherLock: fromHex(J.lock_n) })) === J.auth);
+
+  const sweep = V.spends.find((s) => s.name === 'joint_sweep_slot0').witness;
+  const recover = V.spends.find((s) => s.name === 'joint_recover_slot1').witness;
+  ok('sweep and recovery spend one nullifier, so only one can land',
+    H(decodeBody(fromHex(sweep.body)).nullifiers[0]) === H(decodeBody(fromHex(recover.body)).nullifiers[0]));
+  const t = (name, base, mut, m) => { const w = clone(base); mut(w); throws(name, () => verifySpend(w), m); };
+  t('B with its own preimage in its slot', sweep, (w) => { w.inputs[0].joint.preimage = J.x_b; }, 'membership');
+  t('a preimage one bit off', sweep, (w) => { w.inputs[0].joint.preimage = flipHex(J.x_n, 63); }, 'membership');
+  t('N\'s key with x_N in B\'s slot', recover, (w) => { w.inputs[0].joint = { slot: 0, preimage: J.x_n, other_auth: kn.auth, other_lock: J.lock_b }; }, 'membership');
+  t('a slot that does not exist', sweep, (w) => { w.inputs[0].joint.slot = 2; }, 'joint slot');
+  t('a joint note spent as kind 1', sweep, (w) => { delete w.inputs[0].joint; }, 'membership');
+  t('a kind-1 note spent as joint', V.spends[0].witness, (w) => { w.inputs[0].joint = { slot: 0, preimage: J.x_n, other_auth: kn.auth, other_lock: J.lock_b }; }, 'membership');
+}
+
+console.log('\na hash-lock swap\'s joint note built from scratch in JS');
+{
+  const wallet = (s) => sha256(new TextEncoder().encode(s));
+  const N = noteKeys(wallet('N'), 0), Nkey = noteKeys(wallet('N'), 1), Bkey = noteKeys(wallet('B'), 0), Bx = noteKeys(wallet('B'), 1);
+  const lockN = hashLock(N.preimage), lockB = hashLock(Bx.preimage);
+  // N funds: its plain note pays into the joint note; value, blinding and nk of the joint note are N's to pick and share
+  const share = { value: 250_000n, blinding: noteKeys(wallet('N'), 2).blinding, nk: noteKeys(wallet('N'), 2).nk };
+  const jointAuth = authJoint(Bkey.auth, lockN, Nkey.auth, lockB);
+  const mine = note({ asset: ASSET, value: 250_000n, keys: N });
+  const t0 = tree([sha256(Uint8Array.of(1)), mine.leaf]);
+  const fund = buildSpend({ asset: ASSET, hAnchor: 930_001, tree: t0, inputs: [{ keys: N, value: 250_000n, index: 1 }],
+    outputs: [{ value: share.value, blinding: share.blinding, auth: jointAuth, nkTag: nkTag(share.nk) }] });
+  ok('N\'s funding spend verifies', H(verifySpend(fund.witness)) === H(publicValues(t0.root, fund.body)));
+  // the joint note lands at index 2
+  const jleaf = noteLeaf(ASSET, valueCommitment(share.value, share.blinding), jointAuth, nkTag(share.nk));
+  { const o = decodeBody(fund.body).outputs[0]; ok('the funded output carries the joint authority, and B rebuilds its leaf from the shared opening and its own terms', H(o.auth) === H(jointAuth) && H(o.vc) === H(valueCommitment(share.value, share.blinding)) && H(jleaf) === H(noteLeaf(ASSET, o.vc, o.auth, o.nkTag))); }
+  const t1 = tree([sha256(Uint8Array.of(1)), mine.leaf, jleaf]);
+  const bOut = noteKeys(wallet('B'), 7), nOut = noteKeys(wallet('N'), 7);
+  const sweep = buildSpend({ asset: ASSET, hAnchor: 930_010, tree: t1,
+    inputs: [{ keys: { ...Bkey, blinding: share.blinding, nk: share.nk }, value: share.value, index: 2, joint: { slot: 0, preimage: N.preimage, otherAuth: Nkey.auth, otherLock: lockB } }],
+    outputs: [{ value: share.value, blinding: bOut.blinding, auth: bOut.auth, nkTag: nkTag(bOut.nk) }] });
+  ok('B sweeps with x_N once the redeem published it', H(verifySpend(sweep.witness)) === H(publicValues(t1.root, sweep.body)));
+  const recover = buildSpend({ asset: ASSET, hAnchor: 930_020, tree: t1,
+    inputs: [{ keys: { ...Nkey, blinding: share.blinding, nk: share.nk }, value: share.value, index: 2, joint: { slot: 1, preimage: Bx.preimage, otherAuth: Bkey.auth, otherLock: lockN } }],
+    outputs: [{ value: share.value, blinding: nOut.blinding, auth: nOut.auth, nkTag: nkTag(nOut.nk) }] });
+  ok('N recovers with x_B once the refund published it', H(verifySpend(recover.witness)) === H(publicValues(t1.root, recover.body)));
+  ok('and the two are one nullifier', H(sweep.nullifiers[0]) === H(recover.nullifiers[0]));
+  throws('B cannot sweep without x_N (using its own x_B)', () => verifySpend(buildSpend({ asset: ASSET, hAnchor: 930_010, tree: t1,
+    inputs: [{ keys: { ...Bkey, blinding: share.blinding, nk: share.nk }, value: share.value, index: 2, joint: { slot: 0, preimage: Bx.preimage, otherAuth: Nkey.auth, otherLock: lockB } }],
+    outputs: [{ value: share.value, blinding: bOut.blinding, auth: bOut.auth, nkTag: nkTag(bOut.nk) }] }).witness), 'membership');
+  ok('preimages are recoverable from the wallet root', H(noteKeys(wallet('N'), 0).preimage) === H(N.preimage));
+  if (process.env.PQ_POOL_WRITE_JS_JOINT) {
+    const { writeFileSync } = await import('node:fs');
+    writeFileSync(process.env.PQ_POOL_WRITE_JS_JOINT, JSON.stringify({ sweep: sweep.witness, recover: recover.witness,
+      pv_sweep: H(publicValues(t1.root, sweep.body)), pv_recover: H(publicValues(t1.root, recover.body)) }));
+  }
 }
 
 console.log('\na spend built from scratch in JS');
