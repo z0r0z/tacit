@@ -20,7 +20,8 @@ import { makeAutomation } from './automation.mjs';
 import { shieldConfig, makeShield } from './shield.mjs';
 import { watchConfig, makeRefillWatch } from './refill-watch.mjs';
 import { rebalanceConfig, makeRebalancer } from './rebalance.mjs';
-import { stuckLoopConfig, makeStuckLoop } from './stuck-loop.mjs';
+import { stuckLoopConfig } from './stuck-loop.mjs';
+import { startStuckLoop } from './stuck-wire.mjs';
 
 const hex = (b) => Buffer.from(b).toString('hex');
 const lc = (h) => String(h || '').toLowerCase();
@@ -31,18 +32,7 @@ export async function wireAutomation({ C, key, prims, btc, tacit, ux, evm, servi
   if (!rside) { cfg.recycle.enabled = false; cfg.skew.enabled = false; }
   const kv = makeFileStore(resolve(data, 'upkeep'));
   let stuckLoop = null;
-  if (cfg.stuckLoop.mode !== 'off') {
-    if (!stuckDeps) throw new Error('stuck loop is enabled but its book, inventory, signing and bridge-home adapters are not wired');
-    stuckLoop = makeStuckLoop({
-      cfg: cfg.stuckLoop, load: () => kv.get('stuck-loop'), save: (r) => kv.put({ ...r, id: 'stuck-loop' }),
-      swaps: () => swapStore.list(), reverseSwaps: () => rside ? rside.swaps.list() : [], busyOutpoints,
-      log, alert, ...stuckDeps,
-    });
-    let stuckBusy = false;
-    const stuckGo = () => { if (stuckBusy) return; stuckBusy = true; stuckLoop.step().catch((e) => alert({ level: 'alert', msg: 'stuck loop: a look failed', error: String(e.message || e).slice(0, 180) })).finally(() => { stuckBusy = false; }); };
-    setTimeout(stuckGo, 25000).unref();
-    setInterval(stuckGo, cfg.stuckLoop.everySecs * 1000).unref();
-  }
+  if (cfg.stuckLoop.mode !== 'off') stuckLoop = startStuckLoop({ cfg: cfg.stuckLoop, stuckDeps, kv, swapStore, rside, log, alert }).loop;
   const asset = lc(C.evmAsset);
   const mainSpk = hex(prims.p2wpkhScript(prims.wallet.pub));
 

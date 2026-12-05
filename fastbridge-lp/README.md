@@ -6,6 +6,8 @@
 
 The loop never sells a clean or unread note and never sells or lists below `floorUnit`. Long-lineage and shielded-pool-exit notes may be sold whole, subject to recovery, per-tick, daily and open-listing caps. Listings expire after `listingTtlSecs`. Proceeds are held for a qualifying clean-TAC ask at or below `maxBuyUnit`; while proceeds are held no second stuck note is sold. A bought note is classified again and quarantined if still stuck.
 
+The loop recovers TAC, so it is bound to an explicit TAC asset: a standard provider's `btcAsset`, started by the daemon itself; a pair provider's `btcAsset` is sats, so it must name `stuckLoop.tacAsset` (startup stops without it, and never falls back to sats). A standard provider cannot run the loop together with the reverse side (they share the process wallet). A bridge-home that has not finished is kept in the loop's own state and serviced every look, also after a restart, whether or not its source note is still unspent. Each sale receipt is added to the buyback budget once.
+
 Clean Bitcoin TAC is not counted as Ethereum inventory. It becomes lendable only after the existing bridge-home routine reports a successful pool mint. Every external action is journalled before it is sent, and an uncertain reply or under-floor fill halts the loop for operator review.
 
 After posting a watchtower-bid fulfilment or preauth listing, the daemon waits until the note outpoint is spent and a confirmed payout of exactly the planned sats reaches its own script. Only then may those proceeds fund a buyback. Set `bookBase` and `traceBase` to the same Tacit services the trade and Bridge pages use; no private key is sent to either service.

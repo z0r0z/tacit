@@ -278,18 +278,12 @@ else if (ropts) {
   handle = routed(service.handle, reverse.handle);
   log({ level: 'info', msg: 'the reverse side is on: the TAC and the sats at this Bitcoin address are what it sells and what it pays fees from', reverseAddress: rbtc.address, maxOpen: ropts.maxOpen, maxTac: String(ropts.maxLocked), csvBlocks: ropts.csvBlocks, feeBps: ropts.quote.feeBps });
 }
+// The stuck TAC loop (lib/stuck-wire.mjs): bound to an explicit TAC asset. A standard provider starts it here; a pair provider's upkeep starts it below, with the TAC asset it names.
+const { stuckDepsFor, startStandardStuckLoop } = await import('./lib/stuck-wire.mjs');
+if (!PAIR) startStandardStuckLoop({ C, dry: DRY, tacit, key, prims, btc, network, storage: globalThis.localStorage, log, alert, data, swapStore, reverseOn: !!rside });
 if (PAIR && !DRY) {
   const { wireAutomation } = await import('./lib/automation-wire.mjs');
-  let stuckDeps = null;
-  const stuckMode = String(process.env.FB_LP_STUCK_LOOP ?? C.stuckLoop?.mode ?? 'off').toLowerCase();
-  if (stuckMode !== 'off') {
-    const { makeReverseInventory } = await import('./lib/reverse.mjs');
-    const { stuckLoopConfig } = await import('./lib/stuck-loop.mjs');
-    const { makeStuckLive } = await import('./lib/stuck-live.mjs');
-    tacit.wallet.priv = key; tacit.wallet.pub = prims.wallet.pub;
-    const live = makeStuckLive({ cfg: stuckLoopConfig(C, process.env), C, tacit, key, prims, btc, inventory: makeReverseInventory({ tacit, asset: C.btcAsset, log }), network, storage: globalThis.localStorage });
-    stuckDeps = { notes: live.notes, verdicts: live.verdicts, book: live.book, sell: live.sell, list: live.list, cancel: live.cancel, buy: live.buy, bridgeHome: live.bridgeHome, reconcile: live.reconcile, reconcileOpen: live.reconcileOpen };
-  }
+  const stuckDeps = stuckDepsFor({ C, pair: true, tacit, key, prims, btc, network, storage: globalThis.localStorage, log });
   const auto = await wireAutomation({ C, key, prims, btc, tacit, ux, evm, service, swapStore, quoteStore, rside, rateFeed, poolTurn, turn, data, keccak256: keccak_256, log, alert, setLean: (b) => { leanBps = b; }, stuckDeps });
   if (auto) handle = auto.wrap(handle);
 }

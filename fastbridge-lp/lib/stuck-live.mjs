@@ -70,13 +70,14 @@ export function makeStuckLive({ cfg, C, tacit, key, prims, btc, inventory, netwo
   const cancel = async (p) => { setWallet(); await tacit.cancelPreauthSale({ assetIdHex: clean(C.btcAsset), saleIdHex: p.listing.saleId || p.listing.id }); return { id: p.listing.id }; };
   const buy = async (p) => {
     const f = p.plan.fills[0];
-    if (!f || f.ask.kind !== 'preauth') throw new Error('stuck loop buys only an instant preauth sale');
+    // nothing was sent: a known refusal, not an uncertain broadcast
+    if (!f || f.ask.kind !== 'preauth') throw Object.assign(new Error('stuck loop buys only an instant preauth sale'), { preflight: true });
     setWallet();
     const r = await tacit.takePreauthSale({ assetIdHex: clean(C.btcAsset), saleIdHex: f.ask.raw.sale_id, sale: f.ask.raw, _skipApiFailurePrompt: true });
     return { sats: f.sats, note: { txid: r.reveal_txid, vout: 0, amount: f.amount } };
   };
   const sell = async (p) => {
-    if (p.plan.fills.length !== 1) throw new Error('a stuck note is never split across bids');
+    if (p.plan.fills.length !== 1) throw Object.assign(new Error('a stuck note is never split across bids'), { preflight: true });
     const f = p.plan.fills[0];
     setWallet();
     const posted = await tacit.fulfilBidIntent({ bid: f.bid.raw, sellerUtxo: { utxo: { txid: p.note.txid, vout: Number(p.note.vout), value: Number(p.note.sats || 546) }, amount: BigInt(p.note.amount), blinding: BigInt(p.note.blinding) }, fillAmount: f.amount });
@@ -100,6 +101,7 @@ export function makeStuckLive({ cfg, C, tacit, key, prims, btc, inventory, netwo
     setWallet();
     const ux = tacit.bridgeUx(), id = noteKey(p.note);
     let rec = ux.list(pubHex).find((x) => x.id === id);
+    if (!rec && p.resume) return { minted: false, stage: 'missing', missing: true };
     if (!rec) {
       const coins = await tacit.pickSafeCommitSats(await tacit.getUtxos(tacit.wallet.address()));
       const rv = await review(tacit, { note: p.note, walletPub: prims.wallet.pub, coins });
@@ -112,7 +114,7 @@ export function makeStuckLive({ cfg, C, tacit, key, prims, btc, inventory, netwo
     }
     if (!IN_DONE.includes(rec.stage) && !IN_HELD.includes(rec.stage)) await stepIn({ ux, pub: pubHex, withKey: async (fn) => fn(tacit), priv: () => key, planOf, alive: () => true });
     rec = ux.list(pubHex).find((x) => x.id === id) || rec;
-    if (IN_HELD.includes(rec.stage)) throw new Error(`bridge-home halted at ${rec.stage}`);
+    if (IN_HELD.includes(rec.stage)) throw Object.assign(new Error(`bridge-home halted at ${rec.stage}`), { held: true });
     return { minted: rec.stage === 'minted', stage: rec.stage };
   };
   return { notes, verdicts, book, list, cancel, buy, sell, bridgeHome, reconcile, reconcileOpen };

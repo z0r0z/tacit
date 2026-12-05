@@ -46,10 +46,21 @@ const keyOf = (n) => `${String(n.txid || '').toLowerCase()}:${Number(n.vout)}`;
 const sellable = (c, cfg) => c === 'long' || c === 'pool-exit' || (c === 'other-unprovable' && cfg.sellOtherUnprovable);
 const amountOf = (n) => BigInt(n.amount ?? n.amountBase ?? 0);
 const utcDay = (t) => Math.floor(t / DAY);
+const RECEIPTS_KEPT = 200;
+// A sale's sats are added to the buyback budget once: the receipt's key (the sold note's outpoint) is kept, so a replayed record cannot add them twice.
+function creditSale(st, receiptKey, sats, amount) {
+  const seen = st.receipts || (st.receipts = []);
+  if (receiptKey && seen.includes(receiptKey)) return false;
+  st.proceedsSats = Number(st.proceedsSats || 0) + Number(sats);
+  st.daySold = String(BigInt(st.daySold || 0) + BigInt(amount || 0));
+  if (receiptKey) { seen.push(receiptKey); if (seen.length > RECEIPTS_KEPT) seen.splice(0, seen.length - RECEIPTS_KEPT); }
+  return true;
+}
+const bridgeRef = (n) => ({ key: keyOf(n), txid: String(n.txid), vout: Number(n.vout), amount: String(amountOf(n)) });
 
 export function recoveryFor({ amount, sellSats, sellFees = 0, book, cfg }) {
   const budget = Math.max(0, Math.floor(sellSats - sellFees));
-  const buy = planBuy(book, { spendSats: budget, maxUnit: cfg.maxBuyUnit, maxBase: amount });
+  const buy = planBuy(book, { spendSats: budget, maxUnit: cfg.maxBuyUnit, maxBase: amount, includeIntents: false });
   const recovered = buy.amount > amount ? amount : buy.amount;
   const bps = amount > 0n ? Number((recovered * 10000n) / amount) : 0;
   return { ok: bps >= cfg.minRecoverBps, bps, buy, recovered };
@@ -62,10 +73,10 @@ export function planTick({ cfg, notes = [], verdicts = {}, book, state = {}, bus
   const open = state.open || [];
   const stale = open.find((x) => now - x.at >= cfg.listingTtlSecs);
   if (stale) return { action: 'cancel', listing: stale, why: 'listing TTL elapsed' };
-  const clean = notes.find((n) => !busy.has(keyOf(n)) && classOfVerdict(verdicts[keyOf(n)] || n.verdict) === 'clean' && !(state.bridged || []).includes(keyOf(n)));
+  const clean = notes.find((n) => !busy.has(keyOf(n)) && classOfVerdict(verdicts[keyOf(n)] || n.verdict) === 'clean' && !(state.bridged || []).includes(keyOf(n)) && !(state.bridging || []).some((b) => b.key === keyOf(n)));
   if (clean) return { action: 'bridge-home', note: clean };
   if ((state.proceedsSats || 0) >= 546) {
-    const buy = planBuy(book, { spendSats: state.proceedsSats, maxUnit: cfg.maxBuyUnit });
+    const buy = planBuy(book, { spendSats: state.proceedsSats, maxUnit: cfg.maxBuyUnit, includeIntents: false });
     return buy.fills.length ? { action: 'buy', plan: buy } : { action: 'hold-proceeds', sats: state.proceedsSats };
   }
   if (open.length >= cfg.maxOpen) return { action: 'cap', why: 'maxOpen' };
@@ -90,33 +101,55 @@ export function makeStuckLoop({ cfg, load, save, notes, verdicts, book, swaps = 
   const adapters = { sell, list, cancel, buy, 'bridge-home': bridgeHome };
   async function step() {
     if (cfg.mode === 'off') return { did: 'off' };
-    const st = { open: [], bridged: [], quarantined: [], ...((await load()) || {}) };
+    const st = { open: [], bridged: [], bridging: [], quarantined: [], receipts: [], ...((await load()) || {}) };
     if (st.day !== utcDay(now())) { st.day = utcDay(now()); st.daySold = '0'; }
     if (st.halted) return { did: 'halted', why: st.halted };
+    // A bridge-home that was begun and not seen finishing is an in-flight record to service, never a sale to reconcile.
+    if (st.pending?.possibleLand && st.pending.action === 'bridge-home') {
+      const ref = st.pending.ref;
+      if (ref?.txid && !st.bridging.some((b) => b.key === st.pending.note)) st.bridging.push(bridgeRef({ txid: ref.txid, vout: ref.vout, amount: ref.amount }));
+      st.pending = null; await save(st);
+    }
     if (st.pending?.possibleLand) {
       if (typeof reconcile !== 'function') return { did: 'pending', why: 'waiting for reconciliation' };
       const r = await reconcile(st.pending);
       if (!r || r.status === 'waiting') { await save(st); return { did: 'pending' }; }
       if (r.status !== 'filled') { st.halted = `pending ${st.pending.action} could not be reconciled`; await save(st); return { did: 'halted', why: st.halted }; }
       if (Number(r.fillUnit) < cfg.floorUnit) { st.halted = `fill ${r.fillUnit} was below floor ${cfg.floorUnit}`; await save(st); alert({ level: 'alert', msg: 'stuck loop halted on under-floor fill' }); return { did: 'halted', why: st.halted }; }
-      st.proceedsSats = Number(r.sats); st.daySold = String(BigInt(st.daySold || 0) + BigInt(st.pending.amount || 0)); st.pending = null; await save(st);
+      creditSale(st, st.pending.note, r.sats, st.pending.amount); st.pending = null; await save(st);
     }
     if (st.open.length && typeof reconcileOpen === 'function') {
       for (const o of [...st.open]) {
         const r = await reconcileOpen(o);
         if (!r || r.status === 'waiting') continue;
-        st.open = st.open.filter((x) => x.id !== o.id);
         if (r.status === 'filled') {
+          // the record stays on an under-floor halt, so the receipt is not forgotten
           if (Number(r.fillUnit) < cfg.floorUnit) { st.halted = `listing fill ${r.fillUnit} was below floor ${cfg.floorUnit}`; await save(st); return { did: 'halted', why: st.halted }; }
-          st.proceedsSats = Number(r.sats); st.daySold = String(BigInt(st.daySold || 0) + BigInt(o.amount || 0));
+          creditSale(st, o.note || (o.txid ? `${String(o.txid).toLowerCase()}:${Number(o.vout)}` : o.id), r.sats, o.amount);
         }
+        st.open = st.open.filter((x) => x.id !== o.id);
+      }
+      await save(st);
+    }
+    // Bridges in flight are serviced from the loop's own record, whether or not their source note is still unspent, and again after a restart.
+    if (st.bridging.length && cfg.mode === 'on' && typeof bridgeHome === 'function') {
+      for (const b of [...st.bridging]) {
+        let r;
+        try { r = await bridgeHome({ note: { txid: b.txid, vout: b.vout, amount: BigInt(b.amount) }, resume: true }); }
+        catch (e) {
+          if (e?.held === true) { st.halted = `bridge-home of ${b.key} halted: ${String(e.message || e).slice(0, 160)}`; await save(st); alert({ level: 'alert', msg: 'stuck loop halted on a held bridge-home', error: st.halted }); return { did: 'halted', why: st.halted }; }
+          alert({ level: 'warn', msg: 'stuck loop: a bridge-home step did not finish, tried again next look', key: b.key, error: String(e?.message || e).slice(0, 160) });
+          continue;
+        }
+        if (r?.minted) { st.bridging = st.bridging.filter((x) => x.key !== b.key); st.bridged.push(b.key); }
+        else if (r?.missing) { st.bridging = st.bridging.filter((x) => x.key !== b.key); alert({ level: 'warn', msg: 'stuck loop: no bridge record was found for a note, it is looked at again', key: b.key }); }
       }
       await save(st);
     }
     const ns = await notes(), vs = await verdicts(ns), bk = await book();
     const busy = busyOutpoints(await swaps(), await reverseSwaps());
     const p = planTick({ cfg, notes: ns, verdicts: vs, book: bk, state: st, busy, now: now() });
-    last = { mode: cfg.mode, floorUnit: cfg.floorUnit, open: st.open, toBridge: ns.filter((n) => classOfVerdict(vs[keyOf(n)] || n.verdict) === 'clean').length, halted: st.halted || null, action: p.action };
+    last = { mode: cfg.mode, floorUnit: cfg.floorUnit, open: st.open, bridging: st.bridging.length, toBridge: ns.filter((n) => classOfVerdict(vs[keyOf(n)] || n.verdict) === 'clean').length, halted: st.halted || null, action: p.action };
     if (['off', 'nothing', 'hold', 'hold-proceeds', 'cap', 'halted'].includes(p.action)) { await save(st); return { did: p.action, plan: p }; }
     if (cfg.mode === 'dry') { await save(st); alert({ level: 'info', msg: `stuck loop (dry): would ${p.action}`, action: p.action }); return { did: 'dry', plan: p }; }
     const send = adapters[p.action];
@@ -129,6 +162,7 @@ export function makeStuckLoop({ cfg, load, save, notes, verdicts, book, swaps = 
     catch (e) {
       if (e?.wait === true) { st.pending = null; await save(st); alert({ level: 'warn', msg: `stuck loop waits before ${p.action}`, error: String(e.message || e).slice(0, 160) }); return { did: 'wait', why: String(e.message || e) }; }
       if (e?.preflight === true) { st.pending = null; st.halted = `${p.action} preflight refused: ${String(e.message || e).slice(0, 160)}`; await save(st); alert({ level: 'alert', msg: 'stuck loop halted on preflight refusal', action: p.action, error: st.halted }); return { did: 'halted', why: st.halted }; }
+      if (e?.held === true) { st.pending = null; st.halted = `${p.action} halted: ${String(e.message || e).slice(0, 160)}`; await save(st); alert({ level: 'alert', msg: 'stuck loop halted on a held bridge-home', action: p.action, error: st.halted }); return { did: 'halted', why: st.halted }; }
       st.halted = `${p.action} reply was lost or failed after send: ${String(e.message || e).slice(0, 160)}`; await save(st); alert({ level: 'alert', msg: 'stuck loop halted after uncertain send', action: p.action, error: st.halted }); return { did: 'halted', why: st.halted };
     }
     if (result && result.fillUnit != null && Number(result.fillUnit) < cfg.floorUnit) { st.halted = `fill ${result.fillUnit} was below floor ${cfg.floorUnit}`; await save(st); alert({ level: 'alert', msg: 'stuck loop halted on under-floor fill' }); return { did: 'halted', why: st.halted }; }
@@ -136,9 +170,12 @@ export function makeStuckLoop({ cfg, load, save, notes, verdicts, book, swaps = 
     st.pending = null;
     if (p.action === 'list') st.open.push({ id: result.id, saleId: result.saleId || result.id, at: now(), note: keyOf(p.note), txid: p.note.txid, vout: Number(p.note.vout), amount: String(amountOf(p.note)), unit: p.unit, sats: p.sats, expectedSats: p.sats });
     if (p.action === 'cancel') st.open = st.open.filter((x) => x.id !== p.listing.id);
-    if (p.action === 'sell') { st.proceedsSats = Number(result.sats ?? p.plan.sats); st.daySold = String(BigInt(st.daySold || 0) + amountOf(p.note)); }
+    if (p.action === 'sell') creditSale(st, keyOf(p.note), result.sats ?? p.plan.sats, amountOf(p.note));
     if (p.action === 'buy') { st.proceedsSats = Math.max(0, Number(st.proceedsSats || 0) - Number(result.sats ?? p.plan.sats)); if (result.note && classOfVerdict(result.verdict) !== 'clean') st.quarantined.push(keyOf(result.note)); }
-    if (p.action === 'bridge-home' && result.minted) st.bridged.push(keyOf(p.note));
+    if (p.action === 'bridge-home') {
+      if (result.minted) st.bridged.push(keyOf(p.note));
+      else if (!st.bridging.some((b) => b.key === keyOf(p.note))) st.bridging.push(bridgeRef(p.note));
+    }
     await save(st); log({ level: 'info', msg: `stuck loop: ${p.action} complete` });
     return { did: p.action, result };
   }
