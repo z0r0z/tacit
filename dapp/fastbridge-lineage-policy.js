@@ -26,14 +26,19 @@ const RANK = { clean: 0, 'long-warn': 1, 'long-stuck': 2, 'pool-exit': 3, unknow
 // leaves 500 bps over its haircut, so a provider that prices at the defaults is paid for the risk it carries, and no more
 // than that is asked of the holder. The share caps bound how much of a provider's book any one stuck kind may become, so a
 // run of stuck notes stops at the cap instead of draining the whole inventory (the failure the brief describes).
+// A class may also name a `utilizationSlopeBps`: an optional surcharge on its fee that rises with how full that class's
+// share of the book already is — nothing while the class is empty, the whole slope when this lock would fill the class
+// to its cap (the dynamic fee of the provider daemon's stuck policy, kept here in share terms). Zero or absent, as in
+// these defaults: no surcharge, and the fee is the class's `feeBps` alone. The surcharge only ever raises the fee; it
+// never takes it under the fee, and so never under the haircut the fee covers.
 export const DEFAULT_LINEAGE_POLICY = Object.freeze({
   warnHops: WARN_HOPS,
   historyLimit: HISTORY_LIMIT,
   classes: Object.freeze({
-    clean: Object.freeze({ feeBps: 0, haircutBps: 0, maxShareBps: 10000 }),
-    'long-warn': Object.freeze({ feeBps: 100, haircutBps: 50, maxShareBps: 5000 }),
-    'long-stuck': Object.freeze({ feeBps: 2000, haircutBps: 1500, maxShareBps: 1000 }),
-    'pool-exit': Object.freeze({ feeBps: 3000, haircutBps: 2500, maxShareBps: 500 }),
+    clean: Object.freeze({ feeBps: 0, haircutBps: 0, maxShareBps: 10000, utilizationSlopeBps: 0 }),
+    'long-warn': Object.freeze({ feeBps: 100, haircutBps: 50, maxShareBps: 5000, utilizationSlopeBps: 0 }),
+    'long-stuck': Object.freeze({ feeBps: 2000, haircutBps: 1500, maxShareBps: 1000, utilizationSlopeBps: 0 }),
+    'pool-exit': Object.freeze({ feeBps: 3000, haircutBps: 2500, maxShareBps: 500, utilizationSlopeBps: 0 }),
     unknown: null, // no price: a note nobody could classify is never taken
   }),
   // the least a provider sells stuck TAC for, as a share of its face (bps): never below the floor its own config names
@@ -91,10 +96,14 @@ export function policyFrom(raw) {
   for (const cls of LINEAGE_CLASSES) {
     if (cls === 'unknown') { classes[cls] = null; continue; }
     const e = raw.classes && raw.classes[cls];
-    if (e == null) { classes[cls] = cls === 'clean' ? { feeBps: 0, haircutBps: 0, maxShareBps: 10000 } : null; continue; }
+    if (e == null) { classes[cls] = cls === 'clean' ? { feeBps: 0, haircutBps: 0, maxShareBps: 10000, utilizationSlopeBps: 0 } : null; continue; }
+    // a slope that does not read (not an integer, or outside 0..10000) disables the class, as any other bad field does:
+    // a surcharge nobody can predict is not charged on a guess
+    const slope = e && e.utilizationSlopeBps;
     const ok = e && Number.isInteger(e.feeBps) && Number.isInteger(e.haircutBps) && Number.isInteger(e.maxShareBps)
-      && e.haircutBps >= 0 && e.feeBps >= e.haircutBps && e.feeBps <= 10000 && e.maxShareBps >= 1 && e.maxShareBps <= 10000;
-    classes[cls] = ok ? { feeBps: e.feeBps, haircutBps: e.haircutBps, maxShareBps: e.maxShareBps } : null;
+      && e.haircutBps >= 0 && e.feeBps >= e.haircutBps && e.feeBps <= 10000 && e.maxShareBps >= 1 && e.maxShareBps <= 10000
+      && (slope == null || (Number.isInteger(slope) && slope >= 0 && slope <= 10000));
+    classes[cls] = ok ? { feeBps: e.feeBps, haircutBps: e.haircutBps, maxShareBps: e.maxShareBps, utilizationSlopeBps: slope ?? 0 } : null;
   }
   const resaleFloorBps = {};
   for (const cls of LINEAGE_CLASSES) {
@@ -105,7 +114,9 @@ export function policyFrom(raw) {
 }
 
 // The fee a class must pay on an amount, rounded up so a small amount never rounds under its haircut; null when the
-// class has no price under this policy (unknown, or a kind the provider's config does not enable).
+// class has no price under this policy (unknown, or a kind the provider's config does not enable). This is the class's
+// own fee alone: `decide` may require more on top when the class names a utilization slope and what the provider
+// already holds is said (see `slopeBpsFor`).
 export function requiredFee(amount, cls, policy = DEFAULT_LINEAGE_POLICY) {
   const e = policy && policy.classes && policy.classes[cls];
   if (!e) return null;
@@ -117,6 +128,22 @@ export function expectedHaircut(amount, cls, policy = DEFAULT_LINEAGE_POLICY) {
   const e = policy && policy.classes && policy.classes[cls];
   if (!e) return null;
   return (BigInt(amount) * BigInt(e.haircutBps)) / 10000n;
+}
+
+// The utilization surcharge a class charges on a lock, in bps over its fee: its `utilizationSlopeBps` scaled by how
+// full the class's share of the book this lock would leave it — the held share counted with this lock in, against the
+// share the class's cap allows. Nothing (0) when the class names no slope, when nothing is said of what is held (the
+// utilization cannot be read, so none is charged), or for the clean class; null when the class has no price at all.
+// Rounded up, and never more than the slope itself: at the cap the whole slope is charged, and the cap refuses beyond.
+export function slopeBpsFor({ cls, policy = DEFAULT_LINEAGE_POLICY, held = null, amount } = {}) {
+  const e = policy && policy.classes && policy.classes[cls];
+  if (!e) return null;
+  const slope = e.utilizationSlopeBps ?? 0;
+  if (!slope || !held || held.total == null || !held.byClass) return 0;
+  const total = BigInt(held.total) + BigInt(amount), mine = BigInt(held.byClass[cls] ?? 0) + BigInt(amount);
+  const num = BigInt(slope) * mine * 10000n, den = BigInt(e.maxShareBps) * total;
+  const applied = Number((num + den - 1n) / den);
+  return applied > slope ? slope : applied;
 }
 
 // The rule itself. `verdicts`: the lineage verdicts of the notes a lock would spend (an array, or the Map the walk
@@ -142,20 +169,25 @@ export function decide({ verdicts, amount, lineageFee = null, policy = DEFAULT_L
   if (cls === 'clean') return { ok: true, cls, requiredFee: 0n, haircut: 0n };
   const e = policy && policy.classes && policy.classes[cls];
   if (!e) return { ok: false, cls, why: `this provider's policy names no price for ${cls} TAC, so it does not take it` };
-  const need = requiredFee(a, cls, policy);
-  if (lineageFee == null) return { ok: false, cls, why: `the price of this lock could not be read, so its ${cls} fee cannot be checked` };
-  let fee;
-  try { fee = BigInt(lineageFee); } catch { return { ok: false, cls, why: `the price of this lock could not be read, so its ${cls} fee cannot be checked` }; }
-  if (fee < need) return { ok: false, cls, why: `this lock is priced under the ${cls} fee in this provider's policy (${e.feeBps} bps of the amount covers the expected ${e.haircutBps} bps haircut)` };
+  // the share cap first, judged with this lock counted in; the utilization slope is read off the same numbers
+  let slopeBps = 0;
   if (held && held.total != null && held.byClass) {
     const total = BigInt(held.total) + a, mine = BigInt(held.byClass[cls] ?? 0) + a;
     if (mine * 10000n > BigInt(e.maxShareBps) * total) return { ok: false, cls, why: `this lock would put more of this provider's book in ${cls} TAC than its policy allows (${e.maxShareBps / 100}% at most)` };
+    slopeBps = slopeBpsFor({ cls, policy, held, amount: a }) ?? 0;
   }
+  const feeBps = e.feeBps + slopeBps;
+  if (feeBps > 10000) return { ok: false, cls, why: `the ${cls} fee in this provider's policy, with its utilization surcharge, would take more than the whole amount` };
+  const need = (a * BigInt(feeBps) + 9999n) / 10000n;
+  if (lineageFee == null) return { ok: false, cls, why: `the price of this lock could not be read, so its ${cls} fee cannot be checked` };
+  let fee;
+  try { fee = BigInt(lineageFee); } catch { return { ok: false, cls, why: `the price of this lock could not be read, so its ${cls} fee cannot be checked` }; }
+  if (fee < need) return { ok: false, cls, why: `this lock is priced under the ${cls} fee in this provider's policy (${feeBps} bps of the amount${slopeBps ? `, ${e.feeBps} and a utilization surcharge of ${slopeBps}` : ''} covers the expected ${e.haircutBps} bps haircut)` };
   if (resaleBps != null) {
     const floor = policy.resaleFloorBps && policy.resaleFloorBps[cls];
     if (floor != null && (!Number.isInteger(resaleBps) || resaleBps < floor)) return { ok: false, cls, why: `stuck TAC of this kind would sell under the floor in this provider's policy (${floor / 100}% of face)` };
   }
-  return { ok: true, cls, requiredFee: need, haircut: expectedHaircut(a, cls, policy) };
+  return { ok: true, cls, requiredFee: need, haircut: expectedHaircut(a, cls, policy), slopeBps };
 }
 
 // A `policy.screen` for fastbridge-el.js, in the shape of the one in fast/wire.js: { why, retry } to refuse a lock, null
