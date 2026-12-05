@@ -2,6 +2,7 @@
   "pair": "btc-eth",
   "network": "mainnet",
   "dataDir": "fastbridge-lp/data-btc-eth",
+  "stuckLoop": { "mode": "off", "tacAsset": "f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b", "floorUnit": 100, "maxBuyUnit": 110, "minRecoverBps": 9000, "maxOpen": 1, "maxPerTickTac": 100, "maxPerDayTac": 500, "everySecs": 300, "listingTtlSecs": 21600, "maxFee": 20, "bookBase": "https://api.tacit.finance" },
   "port": 8788,
   "name": "Bitcoin and ETH",
   "boards": ["https://tacit-fast-board.onrender.com"],
