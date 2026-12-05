@@ -40,11 +40,40 @@ contract PQRecoveryRegistryTest is Test {
     }
 
     function test_registerOnce_ecdsaCannotOverwrite() public {
-        _register();
-        // Models a quantum attacker who can sign as alice: a second register always fails.
+        bytes32 c = _register();
+        bytes32 r = reg.entryOf(alice).rotationHash;
+        // Models a quantum attacker who can sign as alice: a second register never changes the entry. A different
+        // commitment is only recorded as a dispute; the same one is refused.
+        vm.warp(block.timestamp + 5);
+        vm.prank(alice);
+        reg.register(1, bytes32(uint256(1)), bytes32(uint256(2)));
+        PQRecoveryRegistry.Entry memory e = reg.entryOf(alice);
+        assertEq(e.commitment, c);
+        assertEq(e.rotationHash, r);
+        assertEq(e.registeredAt, 1_000_000);
+        assertEq(e.contestedAt, 1_000_005);
+        // Later disputes keep the first dispute time.
+        vm.warp(block.timestamp + 5);
+        vm.prank(alice);
+        reg.register(2, bytes32(uint256(3)), 0);
+        assertEq(reg.entryOf(alice).contestedAt, 1_000_005);
         vm.prank(alice);
         vm.expectRevert(PQRecoveryRegistry.AlreadyRegistered.selector);
-        reg.register(1, bytes32(uint256(1)), bytes32(uint256(2)));
+        reg.register(1, c, 0);
+    }
+
+    function test_keyAuthorized_directTx() public {
+        // tx.origin == msg.sender: the account's own key signed the transaction.
+        vm.prank(alice, alice);
+        reg.register(1, bytes32(uint256(1)), 0);
+        assertTrue(reg.entryOf(alice).keyAuthorized);
+    }
+
+    function test_keyAuthorized_viaContractCode() public {
+        // A call that reaches register through code (tx.origin != account) is recorded as not key-authorized.
+        vm.prank(alice, attacker);
+        reg.register(1, bytes32(uint256(1)), 0);
+        assertFalse(reg.entryOf(alice).keyAuthorized);
     }
 
     function test_badInput() public {
@@ -66,7 +95,7 @@ contract PQRecoveryRegistryTest is Test {
         vm.warp(block.timestamp + reg.ROTATION_DELAY());
         vm.expectRevert(PQRecoveryRegistry.WrongSecret.selector);
         reg.rotate(alice, 2, c2, next, S1);
-        vm.expectRevert(PQRecoveryRegistry.BadInput.selector);
+        vm.expectRevert(PQRecoveryRegistry.WrongSecret.selector);
         reg.rotate(alice, 2, c2, 0, S1);
     }
 
@@ -100,6 +129,7 @@ contract PQRecoveryRegistryTest is Test {
         vm.prank(attacker); // a relayer pays
         reg.registerFor(bob, 1, c, r, dl, sig);
         assertEq(reg.entryOf(bob).commitment, c);
+        assertTrue(reg.entryOf(bob).keyAuthorized);
         // Replay is impossible: the account is registered.
         vm.expectRevert(PQRecoveryRegistry.AlreadyRegistered.selector);
         reg.registerFor(bob, 1, c, r, dl, sig);
@@ -123,7 +153,7 @@ contract PQRecoveryRegistryTest is Test {
         (address bob, uint256 pk) = makeAddrAndKey("bob");
         uint256 dl = block.timestamp - 1;
         bytes memory sig = _sign(pk, _digest(bob, 1, bytes32(uint256(5)), bytes32(uint256(6)), dl));
-        vm.expectRevert(PQRecoveryRegistry.Expired.selector);
+        vm.expectRevert(PQRecoveryRegistry.BadDeadline.selector);
         reg.registerFor(bob, 1, bytes32(uint256(5)), bytes32(uint256(6)), dl, sig);
     }
 
@@ -153,6 +183,7 @@ contract PQRecoveryRegistryTest is Test {
         w.approve(_digest(address(w), 1, bytes32(uint256(5)), bytes32(uint256(6)), dl));
         reg.registerFor(address(w), 1, bytes32(uint256(5)), bytes32(uint256(6)), dl, hex"");
         assertEq(reg.entryOf(address(w)).commitment, bytes32(uint256(5)));
+        assertFalse(reg.entryOf(address(w)).keyAuthorized);
         // A digest the wallet did not approve is refused.
         vm.expectRevert(PQRecoveryRegistry.BadSignature.selector);
         reg.registerFor(address(w), 1, bytes32(uint256(5)), bytes32(uint256(6)), dl + 1, hex"");
@@ -167,6 +198,66 @@ contract PQRecoveryRegistryTest is Test {
         Revert1271 w = new Revert1271();
         vm.expectRevert(PQRecoveryRegistry.BadSignature.selector);
         reg.registerFor(address(w), 1, bytes32(uint256(5)), bytes32(uint256(6)), block.timestamp, hex"");
+    }
+
+    function test_registerFor_deadlineCap() public {
+        (address bob, uint256 pk) = makeAddrAndKey("bob");
+        uint256 dl = block.timestamp + reg.MAX_SIGNATURE_LIFETIME() + 1;
+        bytes memory sig = _sign(pk, _digest(bob, 1, bytes32(uint256(5)), bytes32(uint256(6)), dl));
+        vm.expectRevert(PQRecoveryRegistry.BadDeadline.selector);
+        reg.registerFor(bob, 1, bytes32(uint256(5)), bytes32(uint256(6)), dl, sig);
+        dl = block.timestamp + reg.MAX_SIGNATURE_LIFETIME();
+        sig = _sign(pk, _digest(bob, 1, bytes32(uint256(5)), bytes32(uint256(6)), dl));
+        reg.registerFor(bob, 1, bytes32(uint256(5)), bytes32(uint256(6)), dl, sig);
+    }
+
+    function test_registerFor_7702EoaUsesItsKey() public {
+        (address bob, uint256 pk) = makeAddrAndKey("bob");
+        Wallet1271 delegate = new Wallet1271();
+        vm.etch(bob, abi.encodePacked(hex"ef0100", address(delegate)));
+        uint256 dl = block.timestamp + 1 hours;
+        bytes32 d = _digest(bob, 1, bytes32(uint256(5)), bytes32(uint256(6)), dl);
+        // The delegate approving the digest is not enough: a 7702 EOA must sign with its own key.
+        Wallet1271(bob).approve(d);
+        vm.expectRevert(PQRecoveryRegistry.BadSignature.selector);
+        reg.registerFor(bob, 1, bytes32(uint256(5)), bytes32(uint256(6)), dl, hex"");
+        reg.registerFor(bob, 1, bytes32(uint256(5)), bytes32(uint256(6)), dl, _sign(pk, d));
+        assertTrue(reg.entryOf(bob).keyAuthorized);
+    }
+
+    function test_spentHashMarked() public {
+        _register();
+        bytes32 h1 = reg.rotationHashOf(alice, S1);
+        bytes32 c2 = reg.commitmentOf(2, hex"1234");
+        bytes32 next = reg.rotationHashOf(alice, S2);
+        reg.seal(reg.sealOf(alice, 2, c2, next, S1));
+        vm.warp(block.timestamp + reg.ROTATION_DELAY());
+        reg.rotate(alice, 2, c2, next, S1);
+        assertTrue(reg.spent(h1));
+        assertFalse(reg.spent(next));
+    }
+
+    /// The layout a fork reads from state, exactly as the ERC specifies it.
+    function test_storageLayoutPacked() public {
+        vm.prank(alice, alice);
+        reg.register(0x11, bytes32(uint256(0xc0)), bytes32(uint256(0xd0)));
+        vm.warp(block.timestamp + 3);
+        vm.prank(alice);
+        reg.register(0x12, bytes32(uint256(0xc1)), 0); // dispute
+        bytes32 base = keccak256(abi.encode(alice, uint256(0)));
+        assertEq(vm.load(address(reg), base), bytes32(uint256(0xc0)));
+        assertEq(vm.load(address(reg), bytes32(uint256(base) + 1)), bytes32(uint256(0xd0)));
+        uint256 w = uint256(vm.load(address(reg), bytes32(uint256(base) + 2)));
+        assertEq(uint64(w), 1_000_000); // registeredAt, bits 0-63
+        assertEq(uint64(w >> 64), 1_000_000); // updatedAt, bits 64-127
+        assertEq(uint32(w >> 128), 0); // nonce, bits 128-159
+        assertEq(uint8(w >> 160), 0x11); // alg, bits 160-167
+        assertEq(uint8(w >> 168), 1); // keyAuthorized, bits 168-175
+        assertEq(uint64(w >> 176), 1_000_003); // contestedAt, bits 176-239
+        assertEq(w >> 240, 0);
+        bytes32 sh = bytes32(uint256(0x5ea1));
+        reg.seal(sh);
+        assertEq(uint256(vm.load(address(reg), keccak256(abi.encode(sh, uint256(1))))), block.timestamp);
     }
 
     function test_entriesOf() public {
@@ -264,7 +355,7 @@ contract PQRecoveryRegistryTest is Test {
 
     /// No secret other than the registered one rotates the entry, even with a correctly aged seal.
     function testFuzz_wrongSecretNeverRotates(bytes32 guess) public {
-        vm.assume(guess != S1);
+        vm.assume(guess != S1 && guess != 0);
         _register();
         bytes32 c2 = reg.commitmentOf(2, hex"1234");
         bytes32 next = reg.rotationHashOf(alice, S2);

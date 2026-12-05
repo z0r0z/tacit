@@ -8,12 +8,12 @@ status: Draft
 type: Standards Track
 category: ERC
 created: 2026-12-05
-requires: 7702
+requires: 712, 1271, 7702
 ---
 
 ## Abstract
 
-This ERC defines a singleton registry. Any account (an EOA, an [EIP-7702](./eip-7702.md) EOA, or a smart account) can use it to commit to a post-quantum (PQ) key now, while secp256k1 is still safe. The entry records when it was registered, and that time never changes. After registration, ECDSA can never change the entry: rotation needs the preimage of a hash secret, revealed through seal-then-reveal so it can't be front-run. The registry has no owner, no upgrade path and no fees.
+This ERC defines a singleton registry. Any account (an EOA, an [EIP-7702](./eip-7702.md) EOA, or a smart account) can use it to commit to a post-quantum (PQ) key now, while secp256k1 is still safe. The account can register itself, or sign an [EIP-712](./eip-712.md) message so that anyone can pay the gas. The entry records when it was registered, and that time never changes. After registration, ECDSA can never change the entry: rotation needs the preimage of a hash secret, sealed first and revealed after a delay. The entry can also be made permanent. The registry has no owner, no upgrade path and no fees.
 
 ## Motivation
 
@@ -44,12 +44,13 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 - `alg`: a scheme byte from the table below. `0` is invalid.
 - `commitment = keccak256(abi.encodePacked(alg, pk))`
-- `secret`: 32 random bytes. It MUST NOT be derived from the account's secp256k1 key.
-- `rotationHash = keccak256(abi.encode(ROTATION_TAG, block.chainid, account, secret))`
+- `secret`: 32 bytes, non-zero. It MUST NOT be derived from the account's secp256k1 key, and MUST be unique per chain, account and rotation epoch. Revealing a secret makes it public, so one secret shared between two accounts or two chains hands the other to anyone watching. A wallet MAY derive it from the seed, for example `keccak256(abi.encode("PQRecoveryRegistry/secret/v1", seedSecret, chainid, account, nonce))` along a hardened, hash-only path.
+- `rotationHash = keccak256(abi.encode(ROTATION_TAG, block.chainid, account, secret))`, or `0` for a permanent entry that can never be rotated
 - `seal = keccak256(abi.encode(SEAL_TAG, block.chainid, account, alg, commitment, nextRotationHash, secret))`
 - `ROTATION_TAG = keccak256("PQRecoveryRegistry/rotation/v1")`
 - `SEAL_TAG = keccak256("PQRecoveryRegistry/seal/v1")`
-- `ROTATION_DELAY = 86400` seconds
+- `ROTATION_DELAY = 604800` seconds (7 days)
+- `REGISTER_TYPEHASH = keccak256("Register(address account,uint8 alg,bytes32 commitment,bytes32 rotationHash,uint256 deadline)")`, with the EIP-712 domain `name = "PQRecoveryRegistry"`, `version = "1"`, `chainId`, and `verifyingContract` = the registry
 
 | `alg` | Scheme | `pk` |
 |---|---|---|
@@ -60,7 +61,7 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 | `0x12` | SLH-DSA-SHA2-192s (FIPS 205) | 48 bytes |
 | `0x13` | SLH-DSA-SHA2-256s (FIPS 205) | 64 bytes |
 
-These bytes match the open Post-Quantum Account ERC draft, so `commitment` is the `keccak256` of that draft's `scheme || publicKey` credential. The registry accepts any non-zero byte, so schemes added later need no new registry.
+These bytes match the open Post-Quantum Account ERC draft, so `commitment` is the `keccak256` of that draft's `scheme || publicKey` credential. The registry accepts any non-zero byte, so schemes added later need no new registry. Bytes `0x80`-`0xff` are reserved for commitments to things other than a single key, such as a set of keys, for later ERCs to define. A consumer MUST check a key against the stored `alg` and `commitment` together, and MUST ignore an `alg` it does not know.
 
 ### Interface
 
@@ -80,10 +81,20 @@ interface IPQRecoveryRegistry {
     event Rotated(address indexed account, uint32 nonce, uint8 alg, bytes32 commitment, bytes32 rotationHash);
 
     function register(uint8 alg, bytes32 commitment, bytes32 rotationHash) external;
+    function registerFor(
+        address account,
+        uint8 alg,
+        bytes32 commitment,
+        bytes32 rotationHash,
+        uint256 deadline,
+        bytes calldata signature
+    ) external;
     function seal(bytes32 sealHash) external;
     function rotate(address account, uint8 alg, bytes32 commitment, bytes32 nextRotationHash, bytes32 secret) external;
 
     function entryOf(address account) external view returns (Entry memory);
+    function entriesOf(address[] calldata accounts) external view returns (Entry[] memory);
+    function domainSeparator() external view returns (bytes32);
     function registeredBy(address account, uint256 cutoff) external view returns (bool);
     function sealedAt(bytes32 sealHash) external view returns (uint256);
 }
@@ -93,14 +104,25 @@ interface IPQRecoveryRegistry {
 
 All times are `block.timestamp`.
 
-- `register` MUST revert on any zero argument, or if `msg.sender` already has an entry. Otherwise it MUST store the entry, set `registeredAt = updatedAt = block.timestamp`, and emit `Registered`.
+- `register` MUST revert if `alg` or `commitment` is zero, or if `msg.sender` already has an entry. Otherwise it MUST store the entry, set `registeredAt = updatedAt = block.timestamp`, and emit `Registered`. A zero `rotationHash` is allowed and makes the entry permanent.
+- `registerFor` MUST revert if `block.timestamp > deadline`. It MUST revert unless `signature` is `account`'s secp256k1 signature of the EIP-712 digest of `Register(account, alg, commitment, rotationHash, deadline)`, with `s` at most `secp256k1n / 2` and `v` 27 or 28, or `account` has code and returns the ERC-1271 magic value for that digest and signature. Otherwise it MUST behave as `register` for `account`. Anyone MAY call it. Since an account registers only once, a signature cannot be replayed.
 - `seal` MUST revert on zero or on a seal already recorded. Otherwise it MUST record `sealedAt[sealHash] = block.timestamp` and emit `Sealed`. Anyone MAY call it.
-- `rotate` MUST revert on any zero argument, if `account` has no entry, or if the secret does not match the stored `rotationHash`.
+- `rotate` MUST revert if `alg`, `commitment` or `secret` is zero, if `account` has no entry, if `nextRotationHash` equals the stored `rotationHash`, or if the secret does not match the stored `rotationHash`. A zero `nextRotationHash` is allowed and makes the entry permanent.
   - Let `at = sealedAt[seal(...)]`. It MUST revert unless `at != 0`, `block.timestamp >= at + ROTATION_DELAY`, and `at >= updatedAt`.
   - Otherwise it MUST replace `alg`, `commitment` and `rotationHash`, set `updatedAt = block.timestamp`, increment `nonce`, and emit `Rotated`.
   - It MUST NOT change `registeredAt`. Anyone MAY call it.
 - `registeredBy(account, cutoff)` MUST return `registeredAt != 0 && registeredAt <= cutoff`.
 - The registry MUST have no owner, admin, upgrade path or fees. It SHOULD be deployed at the same address on every chain.
+
+### Storage layout
+
+So that a fork can read entries directly from state, the registry's layout is part of this standard:
+
+- `_entries` is a `mapping(address => Entry)` at slot `0`. For an account, let `base = keccak256(abi.encode(account, uint256(0)))`.
+  - `base` holds `commitment`.
+  - `base + 1` holds `rotationHash`.
+  - `base + 2` packs, from the least significant bits: `registeredAt` (bits 0-63), `updatedAt` (64-127), `nonce` (128-159) and `alg` (160-167).
+- `sealedAt` is a `mapping(bytes32 => uint256)` at slot `1`. `sealedAt[seal]` is at `keccak256(abi.encode(seal, uint256(1)))`.
 
 ### Consumers
 
@@ -133,21 +155,27 @@ With `chainid = 1`, `account = 0x0000000000000000000000000000000000000001`, `sec
 
 The reference tests also check that:
 - a second `register` reverts, and registering from another address never touches an entry;
-- `rotate` reverts on a wrong secret (fuzzed), on a missing or too-young seal, and on a seal older than the last update;
+- `rotate` reverts on a wrong secret (fuzzed), on a missing or too-young seal, on a seal older than the last update, on a zero secret, and on keeping the same rotation hash;
+- `registerFor` accepts an EOA signature and an ERC-1271 approval, and rejects the wrong signer, changed fields, an expired deadline, a high-`s` copy, another chain, and a reverting wallet;
+- an invariant run of 128,000 random calls, with the victim as `msg.sender`, never changes a registered entry;
 - a front-running seal is useless;
 - the hashes differ across accounts and chains.
 
 ## Reference Implementation
 
-See [`PQRecoveryRegistry.sol`](../assets/erc-8810/PQRecoveryRegistry.sol) (Solidity 0.8.39, no dependencies) and [its tests](../assets/erc-8810/PQRecoveryRegistry.t.sol).
+See [`PQRecoveryRegistry.sol`](../assets/erc-8810/PQRecoveryRegistry.sol) (Solidity 0.8.39, no dependencies; built with `via_ir`, optimizer runs 200, EVM version `cancun`) and [its tests](../assets/erc-8810/PQRecoveryRegistry.t.sol).
 
 ## Security Considerations
 
 - **Register early.** An entry made after quantum attackers exist could be theirs. Consumers MUST check `registeredAt` against a cutoff they trust.
-- **Censorship.** If the owner's reveal is censored for `ROTATION_DELAY` after an attacker has seen the secret, the attacker's seal can mature first. Send reveals privately.
+- **Reveal carefully.** Calldata is public even when a transaction reverts. A reveal that fails, for example because its seal never landed, still publishes the secret, and an attacker can then seal first. Wallets MUST check with `eth_call` that the reveal will succeed, and SHOULD send it privately.
+- **Censorship.** If the owner's reveal is censored for `ROTATION_DELAY` after an attacker has seen the secret, the attacker's seal can mature first. Seven days is chosen to make that impractical.
+- **Unique secrets.** A secret reused across accounts or chains is exposed by its first reveal. See `secret` above.
+- **Signed registrations.** A `registerFor` signature authorizes exactly one registration with the stated values, until its deadline. A leaked signature can only register what the owner chose. ERC-1271 accounts decide for themselves what they approve.
+- **Chain splits.** Stored hashes include the chain id, so on a split chain with a new chain id, entries keep working for consumers but cannot be rotated.
 - **Secrets are single-use.** A secret that leaks before its reveal lets an attacker seal first. A secret derived from the secp256k1 key is worthless.
 - **Rotation changes the key.** A consumer that caches `pk` SHOULD re-check that the commitment is still current.
-- **Timestamps.** Block proposers can shift `block.timestamp` by a few seconds, which is negligible next to a cutoff or a one-day delay.
+- **Timestamps.** Block proposers can shift `block.timestamp` by a few seconds, which is negligible next to a cutoff or a seven-day delay.
 - **The registry moves no funds.** Protection comes from a fork rule or an account that honors it. Assets moved before a freeze are out of scope.
 
 ## Copyright

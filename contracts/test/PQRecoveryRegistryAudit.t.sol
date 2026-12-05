@@ -4,6 +4,13 @@ pragma solidity 0.8.39;
 import {Test} from "forge-std/Test.sol";
 import {PQRecoveryRegistry} from "../src/PQRecoveryRegistry.sol";
 
+
+/// Everything that decides who controls the entry. `contestedAt` is excluded on purpose: a dispute may be recorded,
+/// but it never changes the commitment, the key, the secret or the registration time.
+function coreOf(PQRecoveryRegistry.Entry memory e) pure returns (bytes32) {
+    return keccak256(abi.encode(e.commitment, e.rotationHash, e.registeredAt, e.updatedAt, e.nonce, e.alg, e.keyAuthorized));
+}
+
 contract AuditTest is Test {
     PQRecoveryRegistry reg;
     address alice = makeAddr("alice");
@@ -36,8 +43,11 @@ contract AuditTest is Test {
         assertEq(reg.SEAL_TAG(), 0xceab92070aa4aa79d2d6cd2b5a28e03c653dd3a4f8ab777f40f64e590ed5832d);
         bytes32 c = reg.commitmentOf(1, hex"aabbccdd");
         assertEq(c, 0xb22c9c1b6aa397011057df77b9353dcf86a8f3ea68a1c71e5070ed941a08fdcf);
-        assertEq(reg.rotationHashOf(a, s), 0xb7dba42c0b0c1af7906201d9e251eb503e20b181a4343dff083ad3e7309c52b1);
-        assertEq(reg.sealOf(a, 2, c, n, s), 0x242e64a5f905c83e12e1e652ab4d107d620dc1e767d8ae66a49863060c3998e8);
+        // The rotation and seal hashes include the registry's address: check them at the real deployment address.
+        PQRecoveryRegistry live = PQRecoveryRegistry(0x0000000000002128fD14004c9f5EA831e93f2022);
+        vm.etch(address(live), address(reg).code);
+        assertEq(live.rotationHashOf(a, s), 0xbba4c63cd84a5354ae49b8b8d6e18ba1e41da24df60005bbb1bfa88eeb6f9c79);
+        assertEq(live.sealOf(a, 2, c, n, s), 0x4ec1740b4c43a1b041681baafd88e84a7f5fefb324570951eca4e212e2241395);
     }
 
     // ---- storage layout, as a fork would read it ----
@@ -209,7 +219,7 @@ contract AuditTest is Test {
         vm.warp(block.timestamp + uint256(dt) + D);
         try reg.rotate(alice, alg, c, r, guess) {} catch {}
         vm.stopPrank();
-        assertEq(keccak256(abi.encode(reg.entryOf(alice))), keccak256(abi.encode(before)));
+        assertEq(coreOf(reg.entryOf(alice)), coreOf(before));
     }
 }
 
@@ -264,12 +274,12 @@ contract AuditInvariant is Test {
         bytes32 r = reg.rotationHashOf(alice, keccak256("secret-1"));
         vm.prank(alice);
         reg.register(1, keccak256("c1"), r);
-        snap = keccak256(abi.encode(reg.entryOf(alice)));
+        snap = coreOf(reg.entryOf(alice));
         h = new Handler(reg, alice);
         targetContract(address(h));
     }
 
     function invariant_entryUnchangedWithoutSecret() public view {
-        assertEq(keccak256(abi.encode(reg.entryOf(alice))), snap);
+        assertEq(coreOf(reg.entryOf(alice)), snap);
     }
 }

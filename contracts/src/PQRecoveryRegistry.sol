@@ -7,56 +7,75 @@ pragma solidity 0.8.39;
 /// without secp256k1.
 ///
 /// What it is for:
-///  - A future quantum-freeze fork (see EIP-8425 and "Correctable Enrollment" arXiv:2611.25663) can honor an
-///    entry whose `registeredAt` precedes its cutoff, as the account's recovery anchor.
-///  - Smart accounts can read it today and accept the committed PQ key as a signer.
+///  - A future quantum-freeze fork can import entries registered before its cutoff as recovery evidence.
+///  - Smart accounts and wallets can read it today and accept the committed PQ key.
 ///
-/// Commitment format, following arXiv:2611.25663:
-///    commitment = keccak256(abi.encodePacked(uint8 alg, bytes pk))
-/// The public key never needs to touch the chain until it is used.
+/// The registry records facts and leaves policy to its readers:
+///  - `registeredAt`: when the entry was first written. It never changes.
+///  - `keyAuthorized`: whether the account's own secp256k1 key authorized that write (a direct transaction from the
+///    account, or its EIP-712 signature), as opposed to contract code (a contract account, an EIP-7702 delegate, a
+///    session key or a module acting for it).
+///  - `contestedAt`: when the account first tried to register a different commitment. That never replaces the
+///    entry; it records a dispute. A fork may honor first-wins, exclude contested entries (an order-independent
+///    rule), or ignore contests made after a date by which it presumes ECDSA forgeable.
 ///
-/// Why changes never use ECDSA: once secp256k1 falls, anyone can sign as the account. Here a signature can only
-/// make the first registration. Every later change needs the preimage of `rotationHash`, a 32-byte secret that
-/// is never derived from the secp256k1 key. The secret is spent through seal-then-reveal:
-///  1. `seal(keccak256(abi.encode(SEAL_TAG, chainid, account, alg, commitment, nextRotationHash, secret)))`.
-///     Anyone may submit it, and it reveals nothing.
-///  2. After `ROTATION_DELAY` (7 days), `rotate(...)` reveals the secret. Each secret must be unique per chain,
-///     account and epoch, and a reveal should be sent privately only once an eth_call shows it will succeed: a
-///     reverted reveal still makes the secret public.
-/// Seeing the secret in the mempool does not help an attacker: their own seal would be newer than the owner's
-/// and would still have to wait the full delay, by which time the owner's reveal has spent the secret.
+/// Commitment format: commitment = keccak256(abi.encodePacked(uint8 alg, bytes pk)). The key stays off chain.
 ///
-/// Registration: `register` from the account itself, or `registerFor` with the account's EIP-712 signature (or
-/// ERC-1271 approval) so anyone can pay the gas. A zero `rotationHash` makes an entry permanent.
+/// Changing an entry never uses ECDSA. Rotation needs the preimage of `rotationHash`, a 32-byte secret that is not
+/// derived from the secp256k1 key and is unique per chain, account and epoch, spent through seal-then-reveal:
+///  1. `seal(sealOf(account, alg, commitment, nextRotationHash, secret))`. Anyone may submit it; it reveals nothing.
+///  2. After `ROTATION_DELAY` (7 days), `rotate(...)` reveals the secret. Wallets should check with eth_call that
+///     the reveal will succeed and send it privately: a reverted reveal still makes the secret public.
+/// A zero `rotationHash` makes an entry permanent. A rotation hash once spent can never be used again.
+///
+/// Registration: `register` from the account itself, or `registerFor` with the account's EIP-712 signature (or,
+/// for contract accounts other than EIP-7702 EOAs, ERC-1271 approval) so anyone can pay the gas.
 ///
 /// No owner, no upgrade, no pause, no fees.
 contract PQRecoveryRegistry {
-    // `alg` is a scheme byte: 0x01-0x03 ML-DSA-44/65/87, 0x11-0x13 SLH-DSA-SHA2-128s/192s/256s (the same bytes as the
-    // Post-Quantum Account ERC draft, so `commitment` is keccak256 of its `scheme || publicKey` credential). 0 is
-    // invalid. The registry does not restrict the byte further, so schemes added later need no new registry.
+    // `alg` is a scheme byte: 0x01-0x03 ML-DSA-44/65/87, 0x11-0x13 SLH-DSA-SHA2-128s/192s/256s. 0 is invalid. The
+    // registry does not restrict the byte further, so schemes added later need no new registry.
 
     /// @notice Seconds a seal must age before it can be revealed: the window an owner has to get a reveal included
-    /// if builders censor it. Timestamps, not blocks, so the delay is the same on every chain and the cutoff matches
-    /// a timestamp-based freeze (EIP-8425 `QUANTUM_FREEZE_TIME`).
+    /// if builders censor it. Timestamps, so the delay is the same on every chain.
     uint256 public constant ROTATION_DELAY = 7 days;
+    /// @notice The latest a `registerFor` signature may expire, counted from its submission.
+    uint256 public constant MAX_SIGNATURE_LIFETIME = 7 days;
 
     bytes32 public constant ROTATION_TAG = keccak256("PQRecoveryRegistry/rotation/v1");
     bytes32 public constant SEAL_TAG = keccak256("PQRecoveryRegistry/seal/v1");
+    /// @notice EIP-712 type of a signed registration, for `registerFor`.
+    bytes32 public constant REGISTER_TYPEHASH =
+        keccak256("Register(address account,uint8 alg,bytes32 commitment,bytes32 rotationHash,uint256 deadline)");
+
+    bytes32 internal constant _DOMAIN_TYPEHASH =
+        keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
+    bytes32 internal constant _NAME_HASH = keccak256("PQRecoveryRegistry");
+    bytes32 internal constant _VERSION_HASH = keccak256("1");
+    /// @dev secp256k1n / 2: signatures with a higher `s` are malleable copies and are refused.
+    uint256 internal constant _HALF_N = 0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0;
+    bytes4 internal constant _ERC1271_MAGIC = 0x1626ba7e;
 
     struct Entry {
         bytes32 commitment; // keccak256(alg || pk) of the current PQ key
-        bytes32 rotationHash; // keccak256(abi.encode(ROTATION_TAG, chainid, account, secret))
-        uint64 registeredAt; // timestamp of the first registration; what a fork cutoff compares against
+        bytes32 rotationHash; // see rotationHashOf; 0 = permanent
+        uint64 registeredAt; // timestamp of the first write; what a fork cutoff compares against
         uint64 updatedAt; // timestamp of the latest change (registration or rotation)
         uint32 nonce; // number of rotations
         uint8 alg;
+        bool keyAuthorized; // the account's own secp256k1 key authorized the first write
+        uint64 contestedAt; // timestamp of the first attempt to register a different commitment (0 = never)
     }
 
+    /// @dev Slot 0. The layout is normative in the ERC so a fork can read entries straight from state.
     mapping(address account => Entry) internal _entries;
-    /// @notice seal hash => timestamp it was first submitted (0 = never).
+    /// @notice Slot 1. seal hash => timestamp it was first submitted (0 = never).
     mapping(bytes32 seal => uint256) public sealedAt;
+    /// @notice Slot 2. Rotation hashes already revealed; they can never be used again.
+    mapping(bytes32 rotationHash => bool) public spent;
 
-    event Registered(address indexed account, uint8 alg, bytes32 commitment, bytes32 rotationHash);
+    event Registered(address indexed account, uint8 alg, bytes32 commitment, bytes32 rotationHash, bool keyAuthorized);
+    event Contested(address indexed account, uint8 alg, bytes32 commitment, bool keyAuthorized);
     event Sealed(bytes32 indexed seal);
     event Rotated(address indexed account, uint32 nonce, uint8 alg, bytes32 commitment, bytes32 rotationHash);
 
@@ -67,30 +86,21 @@ contract PQRecoveryRegistry {
     error SealTooYoung();
     error SealPredatesUpdate();
     error WrongSecret();
-    error Expired();
+    error BadDeadline();
     error BadSignature();
 
-    /// @notice EIP-712 type of a signed registration, for `registerFor`.
-    bytes32 public constant REGISTER_TYPEHASH =
-        keccak256("Register(address account,uint8 alg,bytes32 commitment,bytes32 rotationHash,uint256 deadline)");
-    bytes32 internal constant _DOMAIN_TYPEHASH =
-        keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
-    bytes32 internal constant _NAME_HASH = keccak256("PQRecoveryRegistry");
-    bytes32 internal constant _VERSION_HASH = keccak256("1");
-    /// @dev secp256k1n / 2: signatures with a higher `s` are malleable copies and are refused.
-    uint256 internal constant _HALF_N = 0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0;
+    // ---------------------------------------------------------------- registration
 
-    /// @notice Commit `msg.sender` to a post-quantum key. Allowed once: an ECDSA signature can never change it.
-    /// @param rotationHash keccak256(abi.encode(ROTATION_TAG, block.chainid, msg.sender, secret)); see
-    /// `rotationHashOf`. Zero makes the entry permanent: it can never be rotated.
+    /// @notice Commit `msg.sender` to a post-quantum key. The first registration creates the entry; ECDSA can never
+    /// change it afterwards. A later call with a different commitment only records a dispute (`contestedAt`).
     function register(uint8 alg, bytes32 commitment, bytes32 rotationHash) external {
-        _register(msg.sender, alg, commitment, rotationHash);
+        // The account's own key signed this transaction only if the account is the transaction's origin.
+        _register(msg.sender, alg, commitment, rotationHash, tx.origin == msg.sender);
     }
 
     /// @notice The same as `register`, authorized by `account`'s EIP-712 signature so anyone can pay the gas: a
-    /// wallet, a relayer, or a batch for accounts that hold no ETH. An EOA signs with its key; a contract account
-    /// (including an EIP-7702 EOA) may instead approve through ERC-1271. Registration is once per account, so a
-    /// signature cannot be replayed; it is bound to this chain and contract and expires at `deadline`.
+    /// wallet, a relayer, or a batch for accounts that hold no ETH. Contract accounts other than EIP-7702 EOAs may
+    /// approve through ERC-1271 instead.
     function registerFor(
         address account,
         uint8 alg,
@@ -99,7 +109,7 @@ contract PQRecoveryRegistry {
         uint256 deadline,
         bytes calldata signature
     ) external {
-        if (block.timestamp > deadline) revert Expired();
+        if (block.timestamp > deadline || deadline > block.timestamp + MAX_SIGNATURE_LIFETIME) revert BadDeadline();
         bytes32 digest = keccak256(
             abi.encodePacked(
                 "\x19\x01",
@@ -107,44 +117,67 @@ contract PQRecoveryRegistry {
                 keccak256(abi.encode(REGISTER_TYPEHASH, account, alg, commitment, rotationHash, deadline))
             )
         );
-        if (!_validSignature(account, digest, signature)) revert BadSignature();
-        _register(account, alg, commitment, rotationHash);
+        if (account != address(0) && _ecdsaSigner(digest, signature) == account) {
+            _register(account, alg, commitment, rotationHash, true);
+        } else if (_approvedBy1271(account, digest, signature)) {
+            _register(account, alg, commitment, rotationHash, false);
+        } else {
+            revert BadSignature();
+        }
     }
 
-    function _register(address account, uint8 alg, bytes32 commitment, bytes32 rotationHash) internal {
+    function _register(address account, uint8 alg, bytes32 commitment, bytes32 rotationHash, bool keyAuthorized)
+        internal
+    {
         if (account == address(0) || alg == 0 || commitment == 0) revert BadInput();
         Entry storage e = _entries[account];
-        if (e.registeredAt != 0) revert AlreadyRegistered();
+        if (e.registeredAt != 0) {
+            // Same commitment: nothing to record. A different one is a dispute, recorded once and never applied.
+            if (e.commitment == commitment && e.alg == alg) revert AlreadyRegistered();
+            if (e.contestedAt == 0) e.contestedAt = uint64(block.timestamp);
+            emit Contested(account, alg, commitment, keyAuthorized);
+            return;
+        }
         e.commitment = commitment;
         e.rotationHash = rotationHash;
         e.alg = alg;
+        e.keyAuthorized = keyAuthorized;
         e.registeredAt = uint64(block.timestamp);
         e.updatedAt = uint64(block.timestamp);
-        emit Registered(account, alg, commitment, rotationHash);
+        emit Registered(account, alg, commitment, rotationHash, keyAuthorized);
     }
 
-    /// @dev True if `signature` is `account`'s ECDSA signature of `digest` (low `s`, v 27/28), or, when `account`
-    /// has code, if `account` approves `digest` through ERC-1271. A contract has no private key, so the ECDSA branch
-    /// can only ever match an EOA (or an EIP-7702 EOA's own key).
-    function _validSignature(address account, bytes32 digest, bytes calldata signature) internal view returns (bool) {
-        if (signature.length == 65) {
-            bytes32 r = bytes32(signature[0:32]);
-            bytes32 s = bytes32(signature[32:64]);
-            uint8 v = uint8(signature[64]);
-            if (uint256(s) <= _HALF_N && (v == 27 || v == 28)) {
-                address signer = ecrecover(digest, v, r, s);
-                if (signer != address(0) && signer == account) return true;
-            }
+    /// @dev The secp256k1 signer of `digest`, or 0. Only 65-byte signatures with low `s` and v 27/28.
+    function _ecdsaSigner(bytes32 digest, bytes calldata signature) internal pure returns (address) {
+        if (signature.length != 65) return address(0);
+        bytes32 r = bytes32(signature[0:32]);
+        bytes32 s = bytes32(signature[32:64]);
+        uint8 v = uint8(signature[64]);
+        if (uint256(s) > _HALF_N || (v != 27 && v != 28)) return address(0);
+        return ecrecover(digest, v, r, s);
+    }
+
+    /// @dev True if `account` is a contract (not an EIP-7702 EOA) that approves `digest` through ERC-1271. A 7702
+    /// EOA always has its own key, so its delegate never speaks for it here. Reads at most 32 bytes of the reply.
+    function _approvedBy1271(address account, bytes32 digest, bytes calldata signature) internal view returns (bool) {
+        bytes memory code = account.code;
+        if (code.length == 0 || (code.length == 23 && bytes3(code) == 0xef0100)) return false;
+        bytes memory data = abi.encodeWithSelector(_ERC1271_MAGIC, digest, signature);
+        bool ok;
+        bytes32 word;
+        assembly ("memory-safe") {
+            ok := staticcall(gas(), account, add(data, 32), mload(data), 0, 32)
+            word := mload(0)
+            ok := and(ok, gt(returndatasize(), 31))
         }
-        if (account.code.length == 0) return false;
-        (bool ok, bytes memory ret) =
-            account.staticcall(abi.encodeWithSelector(0x1626ba7e, digest, signature));
-        return ok && ret.length >= 32 && abi.decode(ret, (bytes32)) == bytes32(bytes4(0x1626ba7e));
+        return ok && word == bytes32(_ERC1271_MAGIC);
     }
 
     function domainSeparator() public view returns (bytes32) {
         return keccak256(abi.encode(_DOMAIN_TYPEHASH, _NAME_HASH, _VERSION_HASH, block.chainid, address(this)));
     }
+
+    // ---------------------------------------------------------------- rotation
 
     /// @notice Step 1 of a rotation: record an opaque seal. Anyone may call it.
     function seal(bytes32 sealHash) external {
@@ -154,30 +187,26 @@ contract PQRecoveryRegistry {
         emit Sealed(sealHash);
     }
 
-    /// @notice Step 2: reveal the secret and move the account to a new key and a new rotation secret.
-    /// Anyone may submit it, such as a sponsor paying gas for an account whose ECDSA key is no longer safe.
-    function rotate(
-        address account,
-        uint8 alg,
-        bytes32 commitment,
-        bytes32 nextRotationHash,
-        bytes32 secret
-    ) external {
-        // nextRotationHash may be zero: the entry then becomes permanent. A zero secret is guessable, and keeping
-        // the same hash would leave a secret that this call makes public still able to rotate.
+    /// @notice Step 2: reveal the secret and move the account to a new key and a new rotation hash (0 = make the
+    /// entry permanent). Anyone may submit it, such as a sponsor paying gas for an account that can no longer send
+    /// ECDSA transactions.
+    function rotate(address account, uint8 alg, bytes32 commitment, bytes32 nextRotationHash, bytes32 secret)
+        external
+    {
         if (alg == 0 || commitment == 0 || secret == 0) revert BadInput();
         Entry storage e = _entries[account];
         if (e.registeredAt == 0) revert NotRegistered();
-        if (nextRotationHash == e.rotationHash) revert BadInput();
-        if (rotationHashOf(account, secret) != e.rotationHash) revert WrongSecret();
+        bytes32 current = e.rotationHash;
+        if (rotationHashOf(account, secret) != current) revert WrongSecret();
+        // A revealed hash is public forever; reusing one (directly or as A -> B -> A) would hand the entry over.
+        if (nextRotationHash != 0 && (nextRotationHash == current || spent[nextRotationHash])) revert BadInput();
 
-        bytes32 s = sealOf(account, alg, commitment, nextRotationHash, secret);
-        uint256 at = sealedAt[s];
-        if (at == 0 || block.timestamp < at + ROTATION_DELAY) revert SealTooYoung();
-        // A seal made before the last change belongs to an older secret epoch. Rejecting it means a seal made
-        // and left alone can never be replayed after a later rotation.
-        if (at < e.updatedAt) revert SealPredatesUpdate();
+        uint256 sealTime = sealedAt[sealOf(account, alg, commitment, nextRotationHash, secret)];
+        if (sealTime == 0 || block.timestamp < sealTime + ROTATION_DELAY) revert SealTooYoung();
+        // A seal made before the last change belongs to an older epoch.
+        if (sealTime < e.updatedAt) revert SealPredatesUpdate();
 
+        spent[current] = true;
         e.commitment = commitment;
         e.rotationHash = nextRotationHash;
         e.alg = alg;
@@ -187,6 +216,8 @@ contract PQRecoveryRegistry {
         }
         emit Rotated(account, e.nonce, alg, commitment, nextRotationHash);
     }
+
+    // ---------------------------------------------------------------- reads
 
     function entryOf(address account) external view returns (Entry memory) {
         return _entries[account];
@@ -200,7 +231,8 @@ contract PQRecoveryRegistry {
         }
     }
 
-    /// @notice True if `account` had an entry at or before timestamp `cutoff`. This is what a fork or verifier checks.
+    /// @notice True if `account` had an entry at or before timestamp `cutoff`. Readers apply their own policy to
+    /// `keyAuthorized` and `contestedAt`.
     function registeredBy(address account, uint256 cutoff) external view returns (bool) {
         uint64 r = _entries[account].registeredAt;
         return r != 0 && r <= cutoff;
@@ -211,7 +243,7 @@ contract PQRecoveryRegistry {
     }
 
     function rotationHashOf(address account, bytes32 secret) public view returns (bytes32) {
-        return keccak256(abi.encode(ROTATION_TAG, block.chainid, account, secret));
+        return keccak256(abi.encode(ROTATION_TAG, block.chainid, address(this), account, secret));
     }
 
     function sealOf(address account, uint8 alg, bytes32 commitment, bytes32 nextRotationHash, bytes32 secret)
@@ -219,6 +251,8 @@ contract PQRecoveryRegistry {
         view
         returns (bytes32)
     {
-        return keccak256(abi.encode(SEAL_TAG, block.chainid, account, alg, commitment, nextRotationHash, secret));
+        return keccak256(
+            abi.encode(SEAL_TAG, block.chainid, address(this), account, alg, commitment, nextRotationHash, secret)
+        );
     }
 }
