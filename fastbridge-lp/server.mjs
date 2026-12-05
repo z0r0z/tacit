@@ -323,7 +323,17 @@ if (TETH && !DRY) {
 }
 if (PAIR && !DRY) {
   const { wireAutomation } = await import('./lib/automation-wire.mjs');
-  const auto = await wireAutomation({ C, key, prims, btc, tacit, ux, evm, service, swapStore, quoteStore, rside, rateFeed, poolTurn, turn, data, keccak256: keccak_256, log, alert, setLean: (b) => { leanBps = b; } });
+  let stuckDeps = null;
+  const stuckMode = String(process.env.FB_LP_STUCK_LOOP ?? C.stuckLoop?.mode ?? 'off').toLowerCase();
+  if (stuckMode !== 'off') {
+    const { makeReverseInventory } = await import('./lib/reverse.mjs');
+    const { stuckLoopConfig } = await import('./lib/stuck-loop.mjs');
+    const { makeStuckLive } = await import('./lib/stuck-live.mjs');
+    tacit.wallet.priv = key; tacit.wallet.pub = prims.wallet.pub;
+    const live = makeStuckLive({ cfg: stuckLoopConfig(C, process.env), C, tacit, key, prims, btc, inventory: makeReverseInventory({ tacit, asset: C.btcAsset, log }), network, storage: globalThis.localStorage });
+    stuckDeps = { notes: live.notes, verdicts: live.verdicts, book: live.book, sell: live.sell, list: live.list, cancel: live.cancel, buy: live.buy, bridgeHome: live.bridgeHome, reconcile: live.reconcile, reconcileOpen: live.reconcileOpen };
+  }
+  const auto = await wireAutomation({ C, key, prims, btc, tacit, ux, evm, service, swapStore, quoteStore, rside, rateFeed, poolTurn, turn, data, keccak256: keccak_256, log, alert, setLean: (b) => { leanBps = b; }, stuckDeps });
   if (auto) handle = auto.wrap(handle);
 }
 // /info says what the flat fees follow
