@@ -77,6 +77,13 @@ ok('derivation follows the recipe in the header', () => {
   assert.equal(d.rotationHash, C.hex(rh));
   assert.equal(d.alg, ALG_MLDSA44);
 });
+ok('the ERC-8810 seed vector', () => {
+  const d = C.derive({ entropy: E, account: A });
+  assert.equal(C.hex(sha256(d.publicKey)), '0x684431a8574eedb0808095a1783caa1c44a6b4db41aa466a55a3ac43302995a8');
+  assert.equal(d.commitment, '0xc251c642014d96a4e928a3df1daa6fe84bb3809946e8356133303f16876a270e');
+  assert.equal(d.secret, '0x65dc925a47735651a83ecad741612d4dee4988489c8588047191bc695fcd4558');
+  assert.equal(d.rotationHash, '0x2806ebe5525632616a296ea98737df76ed1e1a0bdcef0b3fa71fb6b7d49a3c4e');
+});
 ok('keys and secrets differ by account, chain and nonce, not by address case', () => {
   const d0 = C.derive({ entropy: E, account: A });
   const d1 = C.derive({ entropy: E, account: '0x70997970C51812dc3A010C7d01b50e0d17dc79C8' });

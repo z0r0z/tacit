@@ -38,7 +38,10 @@ const server = http.createServer((req, res) => {
   res.end(readFileSync(f));
 }).listen(0);
 const BASE = `http://127.0.0.1:${server.address().port}`;
+// A fork already on the port (say, left by an interrupted run) would answer instead of a fresh one: stop rather than test against it.
+if (await rpc('eth_chainId').then(() => true, () => false)) throw new Error(`something already answers on ${ANVIL}: stop it first`);
 const anvil = spawn('anvil', ['--fork-url', MAINNET, '--port', '8549', '--silent'], { stdio: 'ignore' });
+process.on('exit', () => anvil.kill());
 
 async function run(browser, { label, delegate, viewport }) {
   const w = JSON.parse(cast('wallet', 'new', '--json'))[0];
