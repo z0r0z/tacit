@@ -422,9 +422,29 @@ function checkPhrase() {
 
 // ── paint ──
 // Q-Day, the page's game, and the formation behind the page: loaded after the page is up, and quiet whenever words are on screen.
-const arcade = () => import('/pq/invaders.js?cb=88da247b');
+const arcade = () => import('/pq/invaders.js?cb=ba558c7b');
 const playQDay = () => arcade().then((m) => m.play()).catch(() => {});
+// On a phone the site's help button (a round button fixed at the bottom right) steps aside, as it already does while the page scrolls down,
+// whenever it would sit over a button or a field of this page: the Connect button above all, which it covers on the first screen. (Rows and
+// links have a wide area to tap, so they do not make it step aside.)
+const phoneWidth = matchMedia('(max-width: 560px)');
+let dodging = false;
+function dodge() {
+  dodging = false;
+  const hw = document.getElementById('hw');
+  let hit = false;
+  if (hw && phoneWidth.matches && document.getElementById('hw-p')?.hidden !== false) {
+    const r = hw.getBoundingClientRect(), pad = 10;
+    for (const el of document.querySelectorAll('main button, main input, main textarea')) {
+      const b = el.getBoundingClientRect();
+      if (b.width && b.bottom > r.top - pad && b.top < r.bottom + pad && b.right > r.left - pad && b.left < r.right + pad) { hit = true; break; }
+    }
+  }
+  document.documentElement.classList.toggle('pq-dodge', hit);
+}
+const dodgeSoon = () => { if (!dodging) { dodging = true; requestAnimationFrame(dodge); } };
 function paint() {
+  dodgeSoon();
   document.documentElement.dataset.quiet = S.words || rotating() ? '1' : '';
   const chip = $('#wallet-chip');
   chip.hidden = false;
@@ -471,7 +491,7 @@ function makePanel() {
         e.contestedAt ? kv('Disputed', h('span', { class: 'err' }, day(e.contestedAt))) : null,
         S.tx ? kv('Transaction', scan(`tx/${S.tx}`, short(S.tx, 8))) : null),
       S.phase === 'done' ? h('div', { class: 'callout good' }, h('b', {}, 'Keep your 24 words safe. '), S.source === 'pqid' ? 'Your PQ ID phrase opens this backup too.' : 'They are the only way to use or change this backup.') : null,
-      S.phase === 'done' ? h('button', { class: 'btn ghost', type: 'button', onclick: playQDay }, 'Celebrate: play Q-Day') : null,
+      S.phase === 'done' ? h('button', { class: 'btn ghost', type: 'button', onclick: playQDay }, 'Play Q-Day') : null,
       e.permanent ? null : h('button', { class: 'linkbtn', type: 'button', onclick: rotStart }, 'Change the backup key'),
       OUT.make];
   }
@@ -573,10 +593,17 @@ function boot() {
   // A wallet that already trusts this site gives the account without a prompt.
   p?.request?.({ method: 'eth_accounts' }).then((a) => { if (a?.[0] && !chosen) { chosen = p; useAccount(a[0]).catch(() => {}); } }).catch(() => {});
   window.addEventListener('pagehide', forget);
+  addEventListener('scroll', dodgeSoon, { passive: true });
+  addEventListener('resize', dodgeSoon);
+  // (the help button is added after the page loads)
+  if (document.getElementById('hw')) dodgeSoon();
+  else { const seen = new MutationObserver(() => { if (document.getElementById('hw')) { seen.disconnect(); dodgeSoon(); } }); seen.observe(document.body, { childList: true }); }
   $('#play').addEventListener('click', playQDay);
   paint();
   // a shared score links to /pq/#qday, which opens the game
   if (location.hash === '#qday') playQDay();
-  setTimeout(() => arcade().then((m) => m.sky()).catch(() => {}), 1500);
+  // The faint sky is decoration: it waits until the page has been idle a while, and is skipped on slow or data-saving phones.
+  const lean = navigator.connection?.saveData || (navigator.deviceMemory || 8) <= 2 || (navigator.hardwareConcurrency || 8) <= 2;
+  if (!lean) setTimeout(() => (self.requestIdleCallback || setTimeout)(() => arcade().then((m) => m.sky()).catch(() => {}), { timeout: 4000 }), 5000);
 }
 boot();

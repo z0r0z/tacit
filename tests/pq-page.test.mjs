@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { ml_dsa44, keccak_256, sha256 } from '../dapp/vendor/tacit-mldsa.min.js';
 import { WORDS } from '../dapp/vendor/bip39-english.js';
-import { makePqCore, REGISTRY, ALG_MLDSA44 } from '../dapp/pq/core.js';
+import { makePqCore, REGISTRY, ALG_MLDSA44, ROTATION_DELAY } from '../dapp/pq/core.js';
 import { rootToPhrase, phraseToRoot } from '../dapp/tacit-chain-phrase.js';
 
 const C = makePqCore({ ml_dsa44, keccak_256, sha256, words: WORDS });
@@ -195,5 +195,25 @@ ok('the offline tool prints what the page registers, and a key change the regist
   assert.ok(ch.includes(C.encSeal(r.seal)) && ch.includes(C.encRotate(r)));
   assert.throws(() => run(['words', A], 'zzz '.repeat(24)), /not in the word list/);
   assert.throws(() => run(['change', A, '0'], `${phrase}\n${phrase}\n`), /the new phrase is the one the backup has now/);
+});
+ok('the questions on the page are all answered, and the week they name is the registry\'s', () => {
+  const html = readFileSync(new URL('../dapp/pq/index.html', import.meta.url), 'utf8');
+  const faq = html.slice(html.indexOf('id="p-faq"'), html.indexOf('class="after"'));
+  const qa = [...faq.matchAll(/<summary>([^<]+)<\/summary>\s*<p>([^<]+)<\/p>/g)];
+  assert.ok(qa.length >= 8, 'at least eight questions');
+  assert.equal(qa.length, (faq.match(/<details>/g) || []).length, 'every question has an answer in one paragraph');
+  assert.ok(qa.every(([, q]) => q.trim().endsWith('?')));
+  assert.equal(ROTATION_DELAY, 7 * 24 * 3600);
+  assert.ok(qa.some(([, , a]) => /at least 7 days later/.test(a)), 'the change question names the registry\'s week');
+  assert.ok(!/audit|guarantee|insured/i.test(faq), 'no promise the page cannot keep');
+});
+
+ok('the game touches no storage but its best score, inside try, and never the phrase', () => {
+  const game = readFileSync(new URL('../dapp/pq/invaders.js', import.meta.url), 'utf8');
+  for (const line of game.split('\n')) if (/localStorage/.test(line)) assert.ok(/try \{/.test(line), `a storage call outside try: ${line.trim()}`);
+  assert.ok(!/sessionStorage|indexedDB|clipboard|document\.cookie/.test(game));
+  assert.ok(!/\bS\.words\b|entropy|mnemonic|\.E\b/.test(game), 'the game never reaches the phrase');
+  const text = game.split('\n').find((l) => /const text = /.test(l));
+  assert.ok(text && !/zorg|zombi|👾/i.test(text) && /Back up your keys, play qday, and chill/.test(text), 'the shared text says what was scored, then the line');
 });
 console.log(`${n} checks passed`);
