@@ -131,6 +131,23 @@ const ok = (name) => { n++; console.log('ok', name); };
   assert.ok(!('addr' in j.top.find((e) => e.n === 'anon')), 'no address is fine: it is optional');
   ok('an address is shown only when it is a real one, and is never required');
 }
+{ // a later post under the same name updates who it is posting as now, without ever moving the kept best score
+  const env = { REGISTRY_KV: kv() };
+  const best = play(SEED, { sweep: 50 });
+  const addrA = '0x' + '2'.repeat(40), addrB = '0x' + '3'.repeat(40);
+  await post(env, { seed: SEED, name: 'returning', addr: addrA, log: best.log });
+  const worse = play(SEED, { sweep: 90 });
+  assert.ok(worse.S.score < best.S.score, 'the second run must actually be worse for this test to mean anything');
+  let j = await (await post(env, { seed: SEED, name: 'returning', log: worse.log })).json(); // a worse run, no address this time
+  let e = j.top.find((x) => x.n === 'returning');
+  assert.equal(e.s, best.S.score, 'the kept score is still the better run');
+  assert.equal(e.addr, addrA, 'an address already attached is not taken away by an anonymous repost');
+  j = await (await post(env, { seed: SEED, name: 'returning', addr: addrB, log: worse.log })).json(); // worse again, from a different address
+  e = j.top.find((x) => x.n === 'returning');
+  assert.equal(e.s, best.S.score, 'a worse run still does not move the kept score');
+  assert.equal(e.addr, addrB, 'the address shown moves to wherever the name is posting from now');
+  ok('a repost refreshes the shown address without ever lowering the kept score');
+}
 { // the rate limit
   const env = { REGISTRY_KV: kv() };
   const { log } = play(SEED);
