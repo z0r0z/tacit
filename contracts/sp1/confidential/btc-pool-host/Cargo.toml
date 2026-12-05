@@ -34,3 +34,7 @@ sha2 = "0.10"
 [[bin]]
 name = "bench-cycles"
 path = "src/bin/bench_cycles.rs"
+
+[[bin]]
+name = "btc-pool-pq-prove"
+path = "src/bin/btc_pool_pq_prove.rs"
