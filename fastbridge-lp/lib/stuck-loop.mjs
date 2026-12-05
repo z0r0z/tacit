@@ -84,7 +84,7 @@ export function planTick({ cfg, notes = [], verdicts = {}, book, state = {}, bus
   const clean = notes.find((n) => !busy.has(keyOf(n)) && classOfVerdict(verdicts[keyOf(n)] || n.verdict) === 'clean' && !(state.bridged || []).includes(keyOf(n)) && !(state.bridging || []).some((b) => b.key === keyOf(n)));
   if (clean) return { action: 'bridge-home', note: clean };
   // a sale whose payment is not yet seen: nothing new is sold, listed or bought until it is, but bridging and cancelling go on
-  if (state.saleWaiting) return { action: 'pending', why: 'a sale is waiting for its payment' };
+  if (state.saleWaiting || (state.sales || []).length) return { action: 'pending', why: 'a sale is waiting for its payment' };
   if ((state.proceedsSats || 0) >= 546) {
     const buy = planBuy(book, { spendSats: state.proceedsSats, maxUnit: cfg.maxBuyUnit, includeIntents: false });
     return buy.fills.length ? { action: 'buy', plan: buy } : { action: 'hold-proceeds', sats: state.proceedsSats };
@@ -95,6 +95,7 @@ export function planTick({ cfg, notes = [], verdicts = {}, book, state = {}, bus
   if (dayRoom <= 0n) return { action: 'cap', why: 'maxPerDayTac' };
   const listed = new Set(open.map((x) => x.note || `${String(x.txid || '').toLowerCase()}:${Number(x.vout)}`));
   if (state.pending?.note) listed.add(state.pending.note);
+  for (const x of state.sales || []) if (x.note) listed.add(x.note);
   const note = notes.find((n) => { const a = amountOf(n); return !listed.has(keyOf(n)) && a > 0n && a <= tickRoom && a <= dayRoom && !busy.has(keyOf(n)) && sellable(classOfVerdict(verdicts[keyOf(n)] || n.verdict), cfg) && !(state.quarantined || []).includes(keyOf(n)); });
   if (!note) return { action: 'nothing' };
   const amount = amountOf(note), sell = planSell(book, { sellBase: amount, minUnit: cfg.floorUnit, includeManual: false });
@@ -113,8 +114,33 @@ export function makeStuckLoop({ cfg, load, save, notes, verdicts, book, swaps = 
   const adapters = { sell, list, cancel, buy, 'bridge-home': bridgeHome };
   async function step() {
     if (cfg.mode === 'off') return { did: 'off' };
-    const st = { open: [], bridged: [], bridging: [], quarantined: [], receipts: [], ...((await load()) || {}) };
+    const st = { open: [], bridged: [], bridging: [], quarantined: [], receipts: [], sales: [], ...((await load()) || {}) };
+    if (!Array.isArray(st.sales)) st.sales = [];
     if (st.day !== utcDay(now())) { st.day = utcDay(now()); st.daySold = '0'; }
+    // Sales waiting for their payment are a record of their own (st.sales), apart from st.pending, the journal of the one action now being sent.
+    // A sale found in the journal (a send begun before a restart, or a state saved by an earlier version) is moved over first, so no other action can replace it.
+    if (st.pending?.action === 'sell' && st.pending.note) {
+      if (!st.sales.some((x) => x.note === st.pending.note)) st.sales.push(st.pending);
+      st.pending = null; await save(st);
+    }
+    // Every waiting sale is looked at each tick, whatever else is in flight and whether or not the loop is halted: reading a receipt sends nothing.
+    for (const sale of [...st.sales]) {
+      let r;
+      // a receipt that cannot be read now is read again next look; it must not stop the other sales, bridging or cancelling
+      try { r = typeof reconcile === 'function' ? await reconcile(sale) : { status: 'waiting' }; }
+      catch (e) { alert({ level: 'warn', msg: 'stuck loop: a waiting sale could not be checked, tried again next look', note: sale.note, error: String(e?.message || e).slice(0, 160) }); continue; }
+      if (!r || r.status === 'waiting') {
+        if (now() - Number(sale.alertedAt || sale.at || 0) >= cfg.listingTtlSecs) { sale.alertedAt = now(); alert({ level: 'warn', msg: `stuck loop: a sell has waited over ${Math.round(cfg.listingTtlSecs / 3600)} h for its payment`, note: sale.note }); }
+        continue;
+      }
+      if (r.status !== 'filled') { if (!st.halted) st.halted = `pending sell could not be reconciled`; await save(st); return { did: 'halted', why: st.halted }; }
+      // the record stays on an under-floor halt, so the receipt is not forgotten
+      if (underFloor(r.fillUnit, BigInt(sale.amount || 0), cfg.floorUnit)) { if (!st.halted) { st.halted = `fill ${r.fillUnit} was below floor ${cfg.floorUnit}`; alert({ level: 'alert', msg: 'stuck loop halted on under-floor fill' }); } await save(st); return { did: 'halted', why: st.halted }; }
+      creditSale(st, sale.note, r.sats, sale.amount);
+      st.sales = st.sales.filter((x) => x !== sale && x.note !== sale.note);
+      await save(st);
+    }
+    if (st.sales.length) await save(st);
     if (st.halted) return { did: 'halted', why: st.halted };
     // A bridge-home that was begun and not seen finishing is an in-flight record to service, never a sale to reconcile.
     if (st.pending?.possibleLand && st.pending.action === 'bridge-home') {
@@ -122,19 +148,17 @@ export function makeStuckLoop({ cfg, load, save, notes, verdicts, book, swaps = 
       if (ref?.txid && !st.bridging.some((b) => b.key === st.pending.note)) st.bridging.push(bridgeRef({ txid: ref.txid, vout: ref.vout, amount: ref.amount }));
       st.pending = null; await save(st);
     }
-    let saleWaiting = false;
+    // Any other action that was begun and not seen finishing is asked about, as before.
     if (st.pending?.possibleLand) {
       const r = typeof reconcile === 'function' ? await reconcile(st.pending) : { status: 'waiting' };
       if (!r || r.status === 'waiting') {
-        saleWaiting = true;
-        if (now() - Number(st.pending.alertedAt || st.pending.at || 0) >= cfg.listingTtlSecs) { st.pending.alertedAt = now(); alert({ level: 'warn', msg: `stuck loop: a ${st.pending.action} has waited over ${Math.round(cfg.listingTtlSecs / 3600)} h for its payment`, note: st.pending.note }); }
+        if (now() - Number(st.pending.alertedAt || st.pending.at || 0) >= cfg.listingTtlSecs) { st.pending.alertedAt = now(); alert({ level: 'warn', msg: `stuck loop: a ${st.pending.action} has waited over ${Math.round(cfg.listingTtlSecs / 3600)} h to be confirmed`, note: st.pending.note }); }
         await save(st);
-      } else {
-        if (r.status !== 'filled') { st.halted = `pending ${st.pending.action} could not be reconciled`; await save(st); return { did: 'halted', why: st.halted }; }
-        if (underFloor(r.fillUnit, BigInt(st.pending.amount || 0), cfg.floorUnit)) { st.halted = `fill ${r.fillUnit} was below floor ${cfg.floorUnit}`; await save(st); alert({ level: 'alert', msg: 'stuck loop halted on under-floor fill' }); return { did: 'halted', why: st.halted }; }
-        creditSale(st, st.pending.note, r.sats, st.pending.amount); st.pending = null; await save(st);
+        return { did: 'pending', plan: { action: 'pending', why: `a ${st.pending.action} is unconfirmed` } };
       }
+      st.halted = `pending ${st.pending.action} could not be reconciled`; await save(st); return { did: 'halted', why: st.halted };
     }
+    const saleWaiting = st.sales.length > 0;
     if (st.open.length && typeof reconcileOpen === 'function') {
       for (const o of [...st.open]) {
         const r = await reconcileOpen(o);
@@ -168,7 +192,7 @@ export function makeStuckLoop({ cfg, load, save, notes, verdicts, book, swaps = 
     const ns = await notes(), vs = await verdicts(ns), bk = await book();
     const busy = busyOutpoints(await swaps(), await reverseSwaps());
     const p = planTick({ cfg, notes: ns, verdicts: vs, book: bk, state: { ...st, saleWaiting }, busy, now: now() });
-    last = { mode: cfg.mode, floorUnit: cfg.floorUnit, open: st.open, bridging: st.bridging.length, toBridge: ns.filter((n) => classOfVerdict(vs[keyOf(n)] || n.verdict) === 'clean').length, halted: st.halted || null, action: p.action };
+    last = { mode: cfg.mode, floorUnit: cfg.floorUnit, open: st.open, selling: st.sales.length, bridging: st.bridging.length, toBridge: ns.filter((n) => classOfVerdict(vs[keyOf(n)] || n.verdict) === 'clean').length, halted: st.halted || null, action: p.action };
     if (['off', 'nothing', 'hold', 'hold-proceeds', 'cap', 'halted', 'pending'].includes(p.action)) { await save(st); return { did: p.action, plan: p }; }
     if (cfg.mode === 'dry') { await save(st); alert({ level: 'info', msg: `stuck loop (dry): would ${p.action}`, action: p.action }); return { did: 'dry', plan: p }; }
     const send = adapters[p.action];
@@ -185,7 +209,12 @@ export function makeStuckLoop({ cfg, load, save, notes, verdicts, book, swaps = 
       st.halted = `${p.action} reply was lost or failed after send: ${String(e.message || e).slice(0, 160)}`; await save(st); alert({ level: 'alert', msg: 'stuck loop halted after uncertain send', action: p.action, error: st.halted }); return { did: 'halted', why: st.halted };
     }
     if (result && result.fillUnit != null && underFloor(result.fillUnit, p.note ? amountOf(p.note) : 0n, cfg.floorUnit)) { st.halted = `fill ${result.fillUnit} was below floor ${cfg.floorUnit}`; await save(st); alert({ level: 'alert', msg: 'stuck loop halted on under-floor fill' }); return { did: 'halted', why: st.halted }; }
-    if (result?.pending) { st.pending = { ...st.pending, ref: result.ref || null }; await save(st); return { did: 'pending', result }; }
+    if (result?.pending) {
+      // a send that is waiting for its payment leaves the journal for the sales record in one save, so there is no moment when neither holds it
+      const rec = { ...st.pending, ref: result.ref || null };
+      if (p.action === 'sell' && rec.note) { st.sales = st.sales.filter((x) => x.note !== rec.note); st.sales.push(rec); st.pending = null; } else st.pending = rec;
+      await save(st); return { did: 'pending', result };
+    }
     st.pending = null;
     if (p.action === 'list') st.open.push({ id: result.id, saleId: result.saleId || result.id, at: now(), note: keyOf(p.note), txid: p.note.txid, vout: Number(p.note.vout), amount: String(amountOf(p.note)), unit: p.unit, sats: p.sats, expectedSats: p.sats });
     if (p.action === 'cancel') st.open = st.open.filter((x) => x.id !== p.listing.id);
