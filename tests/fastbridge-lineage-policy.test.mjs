@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   HISTORY_LIMIT, WARN_HOPS, DEFAULT_LINEAGE_POLICY, classifyVerdict, classifyNote, worstClass,
-  policyFrom, requiredFee, expectedHaircut, decide, makeLineagePolicyScreen,
+  policyFrom, requiredFee, expectedHaircut, slopeBpsFor, decide, makeLineagePolicyScreen,
 } from '../dapp/fastbridge-lineage-policy.js';
 
 let ran = 0, passed = 0;
@@ -146,12 +146,47 @@ await test('the screen: as policy.screen it takes priced stuck locks, refuses th
   assert.equal(unread.retry, true, 'a note with no verdict asks again, as the old screen did');
 });
 
+await test('the utilization slope: the fee rises as the class fills toward its cap, and only then', () => {
+  const long = [{ state: 'long' }];
+  const sloped = policyFrom({ classes: { 'long-stuck': { feeBps: 2000, haircutBps: 1500, maxShareBps: 1000, utilizationSlopeBps: 200 } } });
+  assert.equal(sloped.classes['long-stuck'].utilizationSlopeBps, 200);
+  // at the cap: held 9,000 with none of it long-stuck, a 1,000 lock fills the class's 10% share exactly — the whole slope
+  const atCap = { total: 9000n * TAC, byClass: { 'long-stuck': 0n } };
+  assert.equal(slopeBpsFor({ cls: 'long-stuck', policy: sloped, held: atCap, amount: A }), 200);
+  assert.equal(decide({ verdicts: long, amount: A, lineageFee: 200n * TAC, policy: sloped, held: atCap }).ok, false, 'the base fee no longer buys it at the cap');
+  const full = decide({ verdicts: long, amount: A, lineageFee: 220n * TAC, policy: sloped, held: atCap });
+  assert.equal(full.ok, true); assert.equal(full.requiredFee, 220n * TAC); assert.equal(full.slopeBps, 200);
+  // half full: held 19,000, the same lock leaves the class at half its 10% share — half the slope, a 21% fee
+  const half = { total: 19000n * TAC, byClass: { 'long-stuck': 0n } };
+  assert.equal(slopeBpsFor({ cls: 'long-stuck', policy: sloped, held: half, amount: A }), 100);
+  assert.equal(decide({ verdicts: long, amount: A, lineageFee: 210n * TAC, policy: sloped, held: half }).requiredFee, 210n * TAC);
+  assert.equal(decide({ verdicts: long, amount: A, lineageFee: 209n * TAC, policy: sloped, held: half }).ok, false);
+  // the surcharge never lowers the price: with a slope the fee is never under the base fee, nor under the haircut
+  assert.ok(full.requiredFee >= requiredFee(A, 'long-stuck', sloped) && full.requiredFee >= expectedHaircut(A, 'long-stuck', sloped));
+  // no slope named, a slope of zero, and no word of what is held: the price is the class fee alone, as before
+  assert.equal(policyFrom({ classes: { 'long-stuck': { feeBps: 2000, haircutBps: 1500, maxShareBps: 1000 } } }).classes['long-stuck'].utilizationSlopeBps, 0, 'absent: no slope');
+  assert.equal(decide({ verdicts: long, amount: A, lineageFee: 200n * TAC, policy: P, held: atCap }).requiredFee, 200n * TAC, 'the defaults name no slope');
+  assert.equal(decide({ verdicts: long, amount: A, lineageFee: 220n * TAC, policy: sloped }).slopeBps, 0, 'held not said: no utilization is charged on a guess');
+  assert.equal(slopeBpsFor({ cls: 'unknown', policy: sloped, held: atCap, amount: A }), null, 'no price, no slope');
+  // a slope that does not read disables the class, like any other bad field: it is not taken at any price
+  for (const bad of [-1, 1.5, '200', 10001]) {
+    const p = policyFrom({ classes: { 'long-stuck': { feeBps: 2000, haircutBps: 1500, maxShareBps: 1000, utilizationSlopeBps: bad } } });
+    assert.equal(p.classes['long-stuck'], null, `slope ${JSON.stringify(bad)}`);
+    assert.equal(decide({ verdicts: long, amount: A, lineageFee: 900n * TAC, policy: p, held: atCap }).ok, false);
+  }
+});
+
 await test('compatibility in the wiring: the locker passes its quote to the screen, and the page provider takes a policy only from settings that name one', () => {
   const el = readFileSync(new URL('../dapp/fastbridge-el.js', import.meta.url), 'utf8');
   assert.match(el, /policy\.screen\(tx\.vin\.slice\(1\)\.map\(\(i\) => \(\{ txid: i\.txid, vout: i\.vout \}\)\), \{ lineage: quote\.lineage === true, quote, tx, vout: offer\.btc\.vout \}\)/, 'the quote is one more optional field: a screen written before it reads the call as it always did');
   const wire = readFileSync(new URL('../dapp/fast/wire.js', import.meta.url), 'utf8');
   assert.match(wire, /s\.lineagePolicy \? policyFrom\(s\.lineagePolicy\) : null/, 'no policy in the settings: the screen the provider has today');
   assert.match(wire, /makeLineagePolicyScreen\(\{/);
+  // the share caps and the slope are fed, not left to the library: the screen is given what the provider already holds,
+  // read from its own Bitcoin notes and its pool balance
+  assert.match(wire, /held: opts\.held \?\? \(await heldOf\(\)\)/, 'the page provider supplies held to the policy screen');
+  assert.match(wire, /notesOf\(t, asset\.btcAsset\)/, 'held is read from the provider\'s own notes');
+  assert.match(wire, /evm\.available\(\)/, 'and its pool balance counts in the book');
 });
 
 console.log(`\n${passed}/${ran} lineage policy checks passed`);
