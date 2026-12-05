@@ -75,7 +75,9 @@ async function run(browser, { label, delegate, viewport, pqid = null, used = fal
     throw new Error(`wallet: ${method}`);
   });
   await page.addInitScript(() => {
-    window.ethereum = { isMetaMask: true, on() {}, removeListener() {}, request: ({ method, params }) => window.__wallet(method, params || []) };
+    // a Proxy that passes no unknown keys through, as MetaMask's window.ethereum is (a guard mark left on it once broke connecting)
+    const target = { isMetaMask: true, on() {}, removeListener() {}, request: ({ method, params }) => window.__wallet(method, params || []) };
+    window.ethereum = new Proxy(target, { get: (t, k) => (typeof k === 'symbol' ? undefined : t[k]) });
   });
   // A stand-in passkey: its PRF output for any salt is the PQ ID root given (authenticator data with the backed-up bit set).
   if (pqid) await page.addInitScript((rootHex) => {
