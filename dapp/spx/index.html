@@ -386,6 +386,7 @@ main:focus { outline: none; }
 .says:not(:has(.news:not([hidden]))) { display: none; }
 .news { display: inline-flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 10px; min-height: 34px; padding: 6px 16px; border: 1px solid var(--hair-2); border-radius: 17px; font-size: 12.5px; line-height: 1.4; color: var(--mute); text-decoration: none; transition: border-color .15s; }
 .newsl { display: flex; justify-content: center; }
+.qdn { margin: 0 0 18px; }
 /* the Bitcoin pool's note: a pill of the same make, with a way to put it away for good */
 .pooln { align-items: center; gap: 4px; max-width: 100%; }
 .pooln[hidden] { display: none; }
@@ -2400,7 +2401,7 @@ html:not([data-page="spx"]) {
 .mobile-home[data-wallet-masked] .dash-due-masked { display: inline; }
 .wallet-avatar { display: none; width: 32px; height: 32px; border-radius: 50%; image-rendering: pixelated; }
 @media (max-width: 640px) {
-  .mobile-home .hero > :is(.hero-t, #hx, .starts, .proof-row, .says, .tape),
+  .mobile-home .hero > :is(.hero-t, .qdn, #hx, .starts, .proof-row, .says, .tape),
   .mobile-home :is(#how, #tac, .pg, .sx.pi) { display: none; }
   .mobile-home :is(#hold-tot, #pxs),
   .mobile-home #dash:not(:has(#dash-due > *)),

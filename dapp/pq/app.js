@@ -422,7 +422,7 @@ function checkPhrase() {
 
 // ── paint ──
 // Q-Day, the page's game, and the formation behind the page: loaded after the page is up, and quiet whenever words are on screen.
-const arcade = () => import('/pq/invaders.js?cb=ba558c7b');
+const arcade = () => import('/pq/invaders.js?cb=9e6f4714');
 const playQDay = () => arcade().then((m) => m.play()).catch(() => {});
 // On a phone the site's help button (a round button fixed at the bottom right) steps aside, as it already does while the page scrolls down,
 // whenever it would sit over a button or a field of this page: the Connect button above all, which it covers on the first screen. (Rows and
@@ -598,7 +598,14 @@ function boot() {
   // (the help button is added after the page loads)
   if (document.getElementById('hw')) dodgeSoon();
   else { const seen = new MutationObserver(() => { if (document.getElementById('hw')) { seen.disconnect(); dodgeSoon(); } }); seen.observe(document.body, { childList: true }); }
-  $('#play').addEventListener('click', playQDay);
+  for (const b of [$('#play'), $('#play-top')]) b?.addEventListener('click', playQDay);
+  // How many accounts have a backup (the API counts the registry's events on every chain; it answers nothing until it has caught up)
+  fetch('https://api.tacit.finance/pq/stats').then((r) => (r.ok ? r.json() : null)).then((j) => {
+    if (!j || j.behind || !(j.accounts > 0)) return;
+    const n = j.accounts, c = $('#count');
+    c.replaceChildren(h('b', {}, n.toLocaleString('en-US')), ` account${n === 1 ? ' has' : 's have'} a quantum-safe backup on the registry`);
+    c.hidden = false;
+  }).catch(() => {});
   paint();
   // a shared score links to /pq/#qday, which opens the game
   if (location.hash === '#qday') playQDay();

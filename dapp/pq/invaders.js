@@ -278,6 +278,7 @@ const STYLE = `
 .qd-card .post button:disabled { opacity: .6; cursor: default; }
 .qd-card .runs { margin: 0; padding: 0; list-style: none; color: #A39B85; font: 13px/1.7 var(--mono); }
 .qd-card .runs li.me { color: #EDE5CF; }
+.qd-card .back { color: #EDE5CF; font: 500 13px/1 var(--mono); text-underline-offset: 3px; }
 .qd-card .keys { font-size: 12px; opacity: .8; }
 .qd-card .share { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-width: 200px; min-height: 48px; padding: 0 20px; border: 1px solid rgba(237,229,207,.3); border-radius: 14px; color: #EDE5CF; font: 500 14px/1 var(--sans, var(--mono)); text-decoration: none; }
 .qd-card .share:hover { border-color: #EDE5CF; }
@@ -304,12 +305,13 @@ export async function play() {
     <div class="qd-card" data-card><h2>Q-<em>Day</em></h2><p data-say>Hold the line for Ethereum.</p>
       <p class="boardhead" data-boardhead hidden>Today’s board</p>
       <ol class="runs" data-runs hidden></ol>
-      <div class="post" data-posting hidden><input data-name maxlength="16" autocomplete="off" placeholder="Your name for the board" aria-label="Your name for the board"><button type="button" data-post>Post to today’s board</button></div>
+      <div class="post" data-posting hidden><input data-name maxlength="16" autocomplete="off" placeholder="Your name" aria-label="Your name for the board"><button type="button" data-post>Post to today’s board</button></div>
       <img data-shot alt="" hidden>
       <button class="go" type="button" data-go>Start</button>
       <a class="share" data-share target="_blank" rel="noopener noreferrer" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg>Share your score</a>
       <a class="save" data-save download="qday-score.png" hidden>Save the picture</a>
-      <p class="keys" data-keys></p></div></div>`;
+      <p class="keys" data-keys></p>
+      <a class="back" href="#p-make" data-back>Create your quantum-safe key →</a></div></div>`;
   document.body.append(d);
   open = d;
   const $ = (s) => d.querySelector(s);
@@ -551,6 +553,7 @@ export async function play() {
     navigator.share({ files: [pic], text: `${a.dataset.text} ${SHARE_URL}` }).catch((err) => { if (err?.name !== 'AbortError') window.open(a.href, '_blank', 'noopener'); });
   });
   $('[data-close]').addEventListener('click', () => d.close());
+  $('[data-back]').addEventListener('click', (e) => { e.preventDefault(); d.close(); document.getElementById('p-make')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' }); });
   $('[data-sound]').addEventListener('click', (e) => {
     const on = sfx.toggle(), b = e.currentTarget;
     b.innerHTML = on ? ICON.on : ICON.off;
