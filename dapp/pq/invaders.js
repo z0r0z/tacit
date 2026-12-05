@@ -8,6 +8,7 @@
 const ZORGS = [7, 42, 100, 1337, 2500].map((n) => `/crowd/art/zorg-${n}.svg`);
 const ZOMBIS = ['era-1', 'era-500', 'era-2500', 'era-7777', 'era-10000', 'zorg-5', 'zorg-14', 'zorg-57', 'zorgified'].map((n) => `/zombi/assets/nft/${n}.png`);
 import { LW, LH, STEP, newSim, step, at, mult, limiter } from '/pq/sim.js?cb=d3f4411c';
+import { walletAvatarSrc, walletMasked } from '/wallet-avatar.js?cb=434041ab';
 const HI = 'pq-qday-hi', RUNS = 'pq-qday-runs', NAME = 'pq-qday-name';
 // Where the daily board lives. The run's seed is the day's date, so everyone plays the same waves; the server replays a posted run before it lists it.
 const BOARD = 'https://api.tacit.finance/qday';
@@ -271,13 +272,22 @@ const STYLE = `
 .qd-card h2 em { color: #A39B85; }
 .qd-card p { margin: 0; max-width: 26em; color: #A39B85; font: 14px/1.5 var(--mono); }
 .qd-card .go { min-width: 200px; min-height: 52px; margin-top: 8px; padding: 0 22px; border: 0; border-radius: 14px; background: #EDE5CF; color: #07090c; font: 500 15px/1 var(--sans, var(--mono)); cursor: pointer; }
-.qd-card .boardhead { color: #EDE5CF; font: 500 12px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
-.qd-card .post { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
-.qd-card .post input { min-width: 0; width: 190px; min-height: 44px; padding: 0 12px; border: 1px solid rgba(237,229,207,.3); border-radius: 12px; background: none; color: #EDE5CF; font: 14px/1 var(--mono); }
-.qd-card .post button { min-height: 44px; padding: 0 16px; border: 1px solid rgba(237,229,207,.3); border-radius: 12px; background: none; color: #EDE5CF; font: 500 14px/1 var(--sans, var(--mono)); cursor: pointer; }
-.qd-card .post button:disabled { opacity: .6; cursor: default; }
+.qd-card .tabs { display: flex; gap: 6px; }
+.qd-card .tab { padding: 5px 13px; border: 1px solid rgba(237,229,207,.25); border-radius: 999px; background: none; color: #A39B85; font: 500 11px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; cursor: pointer; }
+.qd-card .tab[aria-pressed="true"] { color: #07090c; background: #EDE5CF; border-color: #EDE5CF; }
+.qd-card .post { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.qd-card .posted-as { margin: 0; color: #A39B85; font: 13px/1.5 var(--mono); }
+.qd-card .posted-as b { color: #EDE5CF; font-weight: 500; }
+.qd-card .posted-as img.avatar { width: 16px; height: 16px; margin-right: 5px; border-radius: 4px; image-rendering: pixelated; vertical-align: -3px; }
+.qd-card .linklike { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.qd-card .post-form { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.qd-card .post-form input { min-width: 0; width: 190px; min-height: 44px; padding: 0 12px; border: 1px solid rgba(237,229,207,.3); border-radius: 12px; background: none; color: #EDE5CF; font: 14px/1 var(--mono); }
+.qd-card .post-form button { min-height: 44px; padding: 0 16px; border: 1px solid rgba(237,229,207,.3); border-radius: 12px; background: none; color: #EDE5CF; font: 500 14px/1 var(--sans, var(--mono)); cursor: pointer; }
+.qd-card .post-form button:disabled { opacity: .6; cursor: default; }
 .qd-card .runs { margin: 0; padding: 0; list-style: none; color: #A39B85; font: 13px/1.7 var(--mono); }
+.qd-card .runs li { display: flex; align-items: center; justify-content: center; gap: 6px; }
 .qd-card .runs li.me { color: #EDE5CF; }
+.qd-card .runs .avatar { flex: none; width: 15px; height: 15px; border-radius: 4px; image-rendering: pixelated; }
 .qd-card .back { color: #EDE5CF; font: 500 13px/1 var(--mono); text-underline-offset: 3px; }
 .qd-card .keys { font-size: 12px; opacity: .8; }
 .qd-card .share { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-width: 200px; min-height: 48px; padding: 0 20px; border: 1px solid rgba(237,229,207,.3); border-radius: 14px; color: #EDE5CF; font: 500 14px/1 var(--sans, var(--mono)); text-decoration: none; }
@@ -290,9 +300,16 @@ const ICON = {
   on: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>',
 };
 
-let open = null;
+let open = null, acct = null, weiNameOf = () => '';
 const SHARE_URL = `${location.origin}/pq/#qday`;
-export async function play() {
+// A shared score carries a challenge in the link's own hash, read only the first time the game opens on a page load: `#qday?beat=1234`.
+const beatHash = /^#qday\?(.+)/.exec(location.hash);
+const beatScore = beatHash ? Number(new URLSearchParams(beatHash[1]).get('beat')) || 0 : 0;
+// account: the connected address, if any (its pfp is the same invader the rest of the site draws for it, nothing fetched over the network).
+// nameOf: () => its .wei name once resolved, or '' (a first-time player's default name, never typed for them again after they keep or change it).
+export async function play(account = null, nameOf = null) {
+  acct = account || null;
+  weiNameOf = typeof nameOf === 'function' ? nameOf : () => '';
   if (open) { open.showModal(); open.dispatchEvent(new Event('qd-open')); return; }
   if (!document.getElementById('qd-style')) document.head.append(Object.assign(document.createElement('style'), { id: 'qd-style', textContent: STYLE }));
   const d = document.createElement('dialog');
@@ -303,9 +320,12 @@ export async function play() {
       <button type="button" data-sound aria-label="Sound on" aria-pressed="false">${ICON.off}</button><button type="button" data-close aria-label="Close">×</button></div>
     <canvas></canvas>
     <div class="qd-card" data-card><h2>Q-<em>Day</em></h2><p data-say>Hold the line for Ethereum.</p>
-      <p class="boardhead" data-boardhead hidden>Today’s board</p>
+      <div class="tabs" data-tabs hidden><button type="button" class="tab" data-tab="today" aria-pressed="true">Today</button><button type="button" class="tab" data-tab="all" aria-pressed="false">All-time</button></div>
       <ol class="runs" data-runs hidden></ol>
-      <div class="post" data-posting hidden><input data-name maxlength="16" autocomplete="off" placeholder="Your name" aria-label="Your name for the board"><button type="button" data-post>Post to today’s board</button></div>
+      <div class="post" data-posting hidden>
+        <p class="posted-as" data-posted-as hidden><img class="avatar" data-posted-avatar alt="" hidden>Posted as <b data-posted-name></b><span data-posted-rank></span> · <button type="button" class="linklike" data-change>change name</button></p>
+        <div class="post-form" data-post-form><input data-name maxlength="16" autocomplete="off" placeholder="Your name" aria-label="Your name for the board"><button type="button" data-post>Post to today’s board</button></div>
+      </div>
       <img data-shot alt="" hidden>
       <button class="go" type="button" data-go>Start</button>
       <a class="share" data-share target="_blank" rel="noopener noreferrer" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg>Share your score</a>
@@ -328,11 +348,15 @@ export async function play() {
   let W = LW, H = LH;
   let S = newSim(DAY), bits = [], stars = [], banner = null, keys = new Set(), aim = null, firing = false, last = 0, raf = 0, acc = 0, ox = 0, oy = 0, k = 1, log = [], lastIn = '', held = { dir: 0, aim: -1, fire: 0 }, hold = limiter();
   const now0 = new Date(), DAYS = now0.toISOString().slice(0, 10);
-  $('[data-say]').textContent = `Daily run ${DAYS}: the same waves for everyone. Chain hits for a bigger multiplier, catch the drops.`;
+  $('[data-say]').textContent = beatScore
+    ? `Today's to beat: ${beatScore.toLocaleString('en-US')}. Same waves for everyone.`
+    : `Daily run ${DAYS}: the same waves for everyone. Chain hits for a bigger multiplier, catch the drops.`;
   const loadRuns = () => { try { const a = JSON.parse(localStorage.getItem(RUNS) || '[]'); return Array.isArray(a) ? a.filter((r) => r && Number.isFinite(r.s)).slice(0, 5) : []; } catch { return []; } };
   const saveRuns = (a) => { try { localStorage.setItem(RUNS, JSON.stringify(a)); } catch { } };
   const savedName = () => { try { return String(localStorage.getItem(NAME) || '').slice(0, 16); } catch { return ''; } };
   const keepName = (v) => { try { localStorage.setItem(NAME, v); } catch { } };
+  const cleanName = (v) => String(v || '').trim().replace(/[^\w .-]/g, '').slice(0, 16);
+  const fmtDay = (d) => (/^\d{8}$/.test(String(d)) ? String(d).replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3') : d);
   const artFor = (a) => (a.top ? zombis[(a.k + a.wave - 1) % zombis.length] : zorgs[(4 - a.r + a.wave - 1) % zorgs.length]);
 
   function size() {
@@ -373,10 +397,10 @@ export async function play() {
   }
   // pic: the score picture, a PNG File (shared from a phone's share sheet, or saved on a computer to attach to the post)
   let pic = null, state = 'title';
-  function say(title, line, button, share = null, shot = null) {
+  function say(title, line, button, share = null, shot = null, challenge = null) {
     const a = $('[data-share]');
     a.hidden = !share;
-    if (share) a.href = `https://x.com/intent/post?${new URLSearchParams({ text: share, url: SHARE_URL })}`;
+    if (share) a.href = `https://x.com/intent/post?${new URLSearchParams({ text: share, url: challenge ? `${SHARE_URL}?beat=${challenge}` : SHARE_URL })}`;
     a.dataset.text = share || '';
     $('[data-shot]').hidden = !shot;
     $('[data-save]').hidden = !shot || touch;
@@ -387,13 +411,28 @@ export async function play() {
     $('[data-card]').hidden = false;
     $('[data-go]').focus();
   }
-  // ── the daily board (the server replays the run, so only a score the rules really give is listed) ──
-  const rows = (list, mine) => {
+  // ── the boards (the server replays the run, so only a score the rules really give is listed): today's, and the best ever, one per name ──
+  let tab = 'today', todayCache = null, allCache = null, postedName = null, currentRun = null;
+  // The address a run is posted under, when a wallet is connected and the site's own balance-masking choice for it is not on (the same
+  // choice the rest of the site already honours): never required, only a label next to the name, exactly as the site draws it elsewhere.
+  const addrFor = () => (acct && !walletMasked(acct) ? acct.toLowerCase() : null);
+  const rows = (list, mine, withDate = false) => {
     const ol = $('[data-runs]');
-    ol.replaceChildren(...list.map((r, i) => Object.assign(document.createElement('li'), { className: i === mine ? 'me' : '', textContent: r.n ? `${i + 1}. ${r.n} · ${r.s.toLocaleString('en-US')} · wave ${r.w}` : `${i + 1}. ${r.s.toLocaleString('en-US')} · wave ${r.w} · ${r.d}` })));
+    ol.replaceChildren(...list.map((r, i) => {
+      const li = document.createElement('li');
+      li.className = i === mine ? 'me' : '';
+      if (r.addr) li.append(Object.assign(document.createElement('img'), { className: 'avatar', alt: '', src: walletAvatarSrc(r.addr) }));
+      li.append(document.createTextNode(r.n
+        ? `${i + 1}. ${r.n} · ${r.s.toLocaleString('en-US')} · wave ${r.w}${withDate && r.d ? ` · ${fmtDay(r.d)}` : ''}`
+        : `${i + 1}. ${r.s.toLocaleString('en-US')} · wave ${r.w} · ${r.d}`));
+      return li;
+    }));
     ol.hidden = !list.length;
   };
-  async function board(init) {
+  const paintTabs = () => { for (const b of d.querySelectorAll('[data-tab]')) b.setAttribute('aria-pressed', String(b.dataset.tab === tab)); };
+  const mineIn = (list) => (postedName ? (list || []).findIndex((e) => e.n.toLowerCase() === postedName.toLowerCase()) : -1);
+  const showTab = () => rows(tab === 'today' ? todayCache || [] : allCache || [], mineIn(tab === 'today' ? todayCache : allCache), tab === 'all');
+  async function board() {
     try {
       const r = await fetch(`${BOARD}/top?seed=${DAY}`, { cache: 'no-store' });
       if (!r.ok) return null;
@@ -401,19 +440,35 @@ export async function play() {
       return Array.isArray(j.top) ? j.top.filter((e) => e && Number.isFinite(e.s)).slice(0, 10) : null;
     } catch { return null; }
   }
-  async function post(run) {
-    const b = $('[data-post]'), name = $('[data-name]').value.trim().replace(/[^\w .-]/g, '').slice(0, 16);
-    if (!name) { $('[data-name]').focus(); return; }
-    keepName(name);
-    b.disabled = true; b.textContent = 'Posting…';
+  async function boardAll() {
     try {
-      const r = await fetch(`${BOARD}/score`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ seed: DAY, name, log: run.log }) });
+      const r = await fetch(`${BOARD}/alltime`, { cache: 'no-store' });
+      if (!r.ok) return null;
+      const j = await r.json();
+      return Array.isArray(j.top) ? j.top.filter((e) => e && Number.isFinite(e.s)).slice(0, 10) : null;
+    } catch { return null; }
+  }
+  async function post(run, name) {
+    const form = $('[data-post-form]'), posted = $('[data-posted-as]'), b = $('[data-post]'), addr = addrFor();
+    keepName(name);
+    form.hidden = true; posted.hidden = false;
+    const av = $('[data-posted-avatar]');
+    if (addr) { av.src = walletAvatarSrc(addr); av.hidden = false; } else av.hidden = true;
+    $('[data-posted-name]').textContent = name;
+    $('[data-posted-rank]').textContent = ' · posting…';
+    try {
+      const r = await fetch(`${BOARD}/score`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ seed: DAY, name, log: run.log, ...(addr ? { addr } : {}) }) });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok || !j.top) throw new Error(j.error || 'no');
-      b.textContent = j.rank ? `Posted: rank ${j.rank} today` : 'Posted';
-      $('[data-boardhead]').hidden = false;
-      rows(j.top.slice(0, 10), j.rank ? j.rank - 1 : -1);
-    } catch { b.disabled = false; b.textContent = 'Could not post: try again'; }
+      if (!r.ok || !Array.isArray(j.top)) throw new Error(j.error || 'no');
+      postedName = name;
+      todayCache = j.top; if (Array.isArray(j.allTop)) allCache = j.allTop;
+      $('[data-posted-rank]').textContent = j.rank ? ` · rank ${j.rank} today` : ' · posted';
+      $('[data-tabs]').hidden = false;
+      tab = 'today'; paintTabs(); showTab();
+    } catch {
+      posted.hidden = true; form.hidden = false;
+      b.disabled = false; b.textContent = 'Could not post: try again';
+    }
   }
   function start() {
     if (state === 'over' || state === 'title') reset();
@@ -440,21 +495,28 @@ export async function play() {
     const text = S.score ? `${top ? 'New best' : 'Score'}: ${n} on Q-Day (wave ${S.wave}${combo}).\n\nBack up your keys, play qday, and chill:` : null;
     const runs = S.score ? [...loadRuns(), { s: S.score, w: S.wave, d: DAYS }].sort((a, b) => b.s - a.s).slice(0, 5) : loadRuns();
     if (S.score) saveRuns(runs);
+    currentRun = { score: S.score, wave: S.wave, log };
+    $('[data-tabs]').hidden = true;
     rows(runs, runs.findIndex((r) => r.s === S.score && r.d === DAYS));
-    $('[data-boardhead]').hidden = true;
-    const run = { score: S.score, wave: S.wave, log };
-    const posting = $('[data-posting]');
-    posting.hidden = !S.score;
-    $('[data-name]').value = savedName();
-    Object.assign($('[data-post]'), { disabled: false, textContent: 'Post to today’s board' });
-    $('[data-post]').onclick = () => post(run);
-    say(`Q-<em>Day</em>`, line, 'Play again', text);
+    $('[data-posting]').hidden = !S.score;
+    // a saved profile is sticky and comes first; a first-time player with a connected .wei name gets that as their profile instead of typing one
+    const nm = S.score ? savedName() || weiNameOf() || '' : '';
+    if (nm) {
+      // a known name (saved, or the connected account's .wei name): post this run under it straight away, nothing to type
+      post(currentRun, nm);
+    } else if (S.score) {
+      $('[data-post-form]').hidden = false;
+      $('[data-posted-as]').hidden = true;
+      $('[data-name]').value = '';
+      Object.assign($('[data-post]'), { disabled: false, textContent: 'Post to today’s board' });
+    }
+    say(`Q-<em>Day</em>`, line, 'Play again', text, null, S.score || null);
     if (!S.score) return;
-    const c = await poster({ score: run.score, wave: run.wave }).catch(() => null);
-    if (!c || state !== 'over' || S.score !== run.score) return;
+    const c = await poster({ score: S.score, wave: S.wave }).catch(() => null);
+    if (!c || state !== 'over' || S.score !== currentRun.score) return;
     const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
     if (blob) pic = new File([blob], 'qday-score.png', { type: 'image/png' });
-    say(`Q-<em>Day</em>`, line, 'Play again', text, c.toDataURL('image/png'));
+    say(`Q-<em>Day</em>`, line, 'Play again', text, c.toDataURL('image/png'), S.score || null);
   }
 
   // The player's inputs for one step, recorded (when they change) so the server can replay the run. The aim is rounded to 6 px: what the ship follows is what is recorded.
@@ -554,6 +616,24 @@ export async function play() {
   });
   $('[data-close]').addEventListener('click', () => d.close());
   $('[data-back]').addEventListener('click', (e) => { e.preventDefault(); d.close(); document.getElementById('p-make')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' }); });
+  $('[data-post]').addEventListener('click', () => {
+    const name = cleanName($('[data-name]').value);
+    if (!name) { $('[data-name]').focus(); return; }
+    if (currentRun) post(currentRun, name);
+  });
+  $('[data-change]').addEventListener('click', () => {
+    $('[data-posted-as]').hidden = true;
+    $('[data-post-form]').hidden = false;
+    $('[data-name]').value = postedName || savedName();
+    $('[data-name]').focus();
+    Object.assign($('[data-post]'), { disabled: false, textContent: 'Post to today’s board' });
+  });
+  for (const b of d.querySelectorAll('[data-tab]')) b.addEventListener('click', async () => {
+    const kind = b.dataset.tab;
+    if (kind === tab) return;
+    if (kind === 'all' && allCache === null) { b.disabled = true; allCache = (await boardAll()) || []; b.disabled = false; }
+    tab = kind; paintTabs(); showTab();
+  });
   $('[data-sound]').addEventListener('click', (e) => {
     const on = sfx.toggle(), b = e.currentTarget;
     b.innerHTML = on ? ICON.on : ICON.off;
@@ -585,5 +665,5 @@ export async function play() {
   reset();
   draw(performance.now(), 0);
   $('[data-go]').focus();
-  board().then((list) => { if (list?.length && state === 'title') { $('[data-boardhead]').hidden = false; rows(list, -1); } });
+  board().then((list) => { if (list?.length && state === 'title') { todayCache = list; tab = 'today'; paintTabs(); $('[data-tabs]').hidden = false; rows(list, -1); } });
 }

@@ -17,6 +17,7 @@ function play(seed, { sweep = 140, maxSteps = 40000 } = {}) {
 const kv = () => { const m = new Map(); return { get: async (k) => m.get(k) ?? null, put: async (k, v) => { m.set(k, v); }, m }; };
 const post = (env, body, opts = {}) => handleQday(new Request('https://x/qday/score', { method: 'POST', body: JSON.stringify(body) }), env, new URL('https://x/qday/score'), {}, { now: NOW, ...opts });
 const top = (env, seed) => handleQday(new Request(`https://x/qday/top?seed=${seed}`), env, new URL(`https://x/qday/top?seed=${seed}`), {}, { now: NOW });
+const allTime = (env) => handleQday(new Request('https://x/qday/alltime'), env, new URL('https://x/qday/alltime'), {}, { now: NOW });
 
 let n = 0;
 const ok = (name) => { n++; console.log('ok', name); };
@@ -69,6 +70,7 @@ const ok = (name) => { n++; console.log('ok', name); };
   let j = await r.json();
   assert.equal(r.status, 200); assert.equal(j.rank, 1); assert.equal(j.score, S.score, 'the score is the replay\'s');
   assert.deepEqual(j.top, [{ n: 'ada', s: S.score, w: S.wave }]);
+  assert.deepEqual(j.allTop, [{ n: 'ada', s: S.score, w: S.wave, d: String(SEED) }]);
   // a number the player claims is not read
   r = await post(env, { seed: SEED, name: 'liar', score: 9999999, log });
   j = await r.json(); assert.equal(j.score, S.score);
@@ -78,8 +80,29 @@ const ok = (name) => { n++; console.log('ok', name); };
   const best = Math.max(S.score, worse.S.score);
   assert.equal(j.top.filter((e) => e.n.toLowerCase() === 'ada').length, 1);
   assert.equal(j.top.find((e) => e.n.toLowerCase() === 'ada').s, best);
+  assert.equal(j.allTop.find((e) => e.n.toLowerCase() === 'ada').s, best, 'the all-time entry keeps the best too');
   assert.equal((await (await top(env, SEED)).json()).top.length, 2);
   ok('the board lists the replay\'s score, one entry per name');
+}
+{ // the all-time board spans days, and a worse run never lowers it
+  const env = { REGISTRY_KV: kv() };
+  const a = play(SEED - 1, { sweep: 90 }), b = play(SEED, { sweep: 33 });
+  await post(env, { seed: SEED - 1, name: 'mo', log: a.log });
+  const r2 = await post(env, { seed: SEED, name: 'mo', log: b.log });
+  const j2 = await r2.json();
+  const best = Math.max(a.S.score, b.S.score), bestDay = String(a.S.score >= b.S.score ? SEED - 1 : SEED);
+  assert.equal(j2.allTop.find((e) => e.n === 'mo').s, best, 'the all-time entry survives across days');
+  const worse = play(SEED, { sweep: 140 });
+  if (worse.S.score < best) {
+    const r3 = await post(env, { seed: SEED, name: 'mo', log: worse.log });
+    const j3 = await r3.json();
+    assert.equal(j3.allTop.find((e) => e.n === 'mo').s, best, 'a worse run does not overwrite the kept best');
+    assert.equal(j3.allTop.find((e) => e.n === 'mo').d, bestDay, 'the day kept is the day the best run was played');
+  }
+  const j = await (await allTime(env)).json();
+  assert.equal(j.top.find((e) => e.n === 'mo').s, best);
+  assert.ok(j.top.every((e) => typeof e.d === 'string'), 'each all-time entry names the day of its best run');
+  ok('the all-time board keeps the best score across days');
 }
 { // refusals
   const env = { REGISTRY_KV: kv() };
@@ -94,6 +117,19 @@ const ok = (name) => { n++; console.log('ok', name); };
   const j = await (await post(env, { seed: SEED, name: '<b>ev"il</b> name that is much too long', log })).json();
   assert.match(j.top[0].n, /^[\w .-]{1,16}$/, 'a name is cleaned to plain characters');
   ok('closed days, empty names, empty runs and big bodies are refused; names are cleaned');
+}
+{ // an optional address: shown when it is a real one, dropped when it is not, and never required
+  const env = { REGISTRY_KV: kv() };
+  const { log } = play(SEED);
+  const addr = '0x' + '1'.repeat(40);
+  let j = await (await post(env, { seed: SEED, name: 'wally', addr, log })).json();
+  assert.equal(j.top.find((e) => e.n === 'wally').addr, addr, 'a real address is kept');
+  assert.equal(j.allTop.find((e) => e.n === 'wally').addr, addr);
+  j = await (await post(env, { seed: SEED, name: 'nobody', addr: '0xnot-an-address', log: play(SEED, { sweep: 50 }).log })).json();
+  assert.ok(!('addr' in j.top.find((e) => e.n === 'nobody')), 'a malformed address is dropped, not stored as given');
+  j = await (await post(env, { seed: SEED, name: 'anon', log: play(SEED, { sweep: 70 }).log })).json();
+  assert.ok(!('addr' in j.top.find((e) => e.n === 'anon')), 'no address is fine: it is optional');
+  ok('an address is shown only when it is a real one, and is never required');
 }
 { // the rate limit
   const env = { REGISTRY_KV: kv() };

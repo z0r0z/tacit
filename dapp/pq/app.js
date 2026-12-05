@@ -10,6 +10,7 @@ import { bodyType } from '../rpc-body.js';
 import { guardProvider, declinedWords } from '../wallet-prompts.js';
 import { announceWalletConnect, wcSheets, overlayHost, WC_PROJECT_ID } from '/walletconnect.js?cb=4740866f';
 import { ETH_NODES } from '/eth-nodes.js';
+import { ensureWeiNames, weiName } from '/wei-names.js?cb=5c01b5fc';
 
 const WORDS_SHA256 = '2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda';
 const C = makePqCore({ ml_dsa44, keccak_256, sha256, words: WORDS });
@@ -139,6 +140,7 @@ async function useAccount(a) {
   S.entry = null; S.kind = null; S.sent = null;
   paint();
   if (!S.account) return;
+  ensureWeiNames([S.account]); // so Q-Day can offer the connected account's .wei name as a default, once it resolves
   const at = S.account;
   const [entry, kind, count] = await Promise.all([readEntry(at), readKind(at), rpc('eth_getTransactionCount', [at, 'latest'])]);
   if (at !== S.account) return;
@@ -422,8 +424,8 @@ function checkPhrase() {
 
 // ── paint ──
 // Q-Day, the page's game, and the formation behind the page: loaded after the page is up, and quiet whenever words are on screen.
-const arcade = () => import('/pq/invaders.js?cb=9e6f4714');
-const playQDay = () => arcade().then((m) => m.play()).catch(() => {});
+const arcade = () => import('/pq/invaders.js?cb=2acd6090');
+const playQDay = () => arcade().then((m) => m.play(S.account, () => (S.account ? weiName(S.account) : ''))).catch(() => {});
 // On a phone the site's help button (a round button fixed at the bottom right) steps aside, as it already does while the page scrolls down,
 // whenever it would sit over a button or a field of this page: the Connect button above all, which it covers on the first screen. (Rows and
 // links have a wide area to tap, so they do not make it step aside.)
@@ -608,7 +610,7 @@ function boot() {
   }).catch(() => {});
   paint();
   // a shared score links to /pq/#qday, which opens the game
-  if (location.hash === '#qday') playQDay();
+  if (location.hash === '#qday' || location.hash.startsWith('#qday?')) playQDay();
   // The faint sky is decoration: it waits until the page has been idle a while, and is skipped on slow or data-saving phones.
   const lean = navigator.connection?.saveData || (navigator.deviceMemory || 8) <= 2 || (navigator.hardwareConcurrency || 8) <= 2;
   if (!lean) setTimeout(() => (self.requestIdleCallback || setTimeout)(() => arcade().then((m) => m.sky()).catch(() => {}), { timeout: 4000 }), 5000);
