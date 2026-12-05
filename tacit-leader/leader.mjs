@@ -49,25 +49,28 @@ import { nodeEnv } from './node-env.mjs';
 import { makeBoardProver } from '../worker-relay/src/lib/board-prover.js';
 import { blobLists, makeBlobReader, makeRetries, MAINNET_GENESIS } from './blobs.mjs';
 import { queueTake, backlogged } from './queue.mjs';
-import { makeSeedKeeper, sendTurnCall } from './seed.mjs';
+import { makeSeedKeeper, sendTurnCall, readyTurnCall } from './seed.mjs';
 
 // one transaction at a time from the leader's key, so the seed's, a sweep's, a landing's and the hops' never take the same nonce
 let txLock = Promise.resolve();
 // A sweep is sent without waiting for it to be mined (OVERLAP_SWEEP, on unless 0): the block that takes its deposit is built and proved meanwhile (the
 // proof is what takes the time), and nothing else is sent, and no proof is accepted, before it is mined, so a nonce is never shared and a block never
 // lands on a deposit that is not there. One that reverted leaves the block unlandable (the landing is estimated first and not sent): the next step builds
-// again without it.
+// again without it. Only a sweep of TAC already in its inbox overlaps: a permit's pull takes TAC its holder can still move until it is mined, so it is
+// mined before its deposit counts and a block is built on it.
 const unmined = new Map();                                // tx hash → the inbox it sweeps
 const OVERLAP = process.env.OVERLAP_SWEEP !== '0';
 async function minedAll() {
   for (const [h, box] of [...unmined]) {
     try {
-      for (let i = 0; i < 360; i++) {
-        const r = await rpc.call('eth_getTransactionReceipt', [h]);
-        if (r) { if (r.status !== '0x1') { log({ sweepReverted: h }); swept.delete(box); } break; }
-        await new Promise((ok) => setTimeout(ok, 1000));
+      let r = null;
+      for (let i = 0; i < 360 && !r; i++) {
+        r = await rpc.call('eth_getTransactionReceipt', [h]);
+        if (!r) await new Promise((ok) => setTimeout(ok, 1000));
       }
-    } catch (e) { log({ sweepUnread: h, error: String(e?.message || e).slice(0, 160) }); }
+      // (one that reverted, or that was never mined, leaves its inbox to be swept again)
+      if (!r || r.status !== '0x1') { log(r ? { sweepReverted: h } : { sweepNotMined: h }); swept.delete(box); }
+    } catch (e) { log({ sweepUnread: h, error: String(e?.message || e).slice(0, 160) }); swept.delete(box); }      // (an inbox already swept holds nothing, so no sweep of it is sent again)
     unmined.delete(h);
   }
 }
@@ -128,9 +131,9 @@ const topic = (sig) => hexOf(keccak_256(new TextEncoder().encode(sig)));
 const T_LANDED = topic('Landed(uint256,bytes32,bytes32,address)');
 const T_FORCED = topic('Forced(uint256,address,bytes)');
 
-async function view(sig, types, args = [], to = BLOCKS) {
+async function view(sig, types, args = [], to = BLOCKS, via = rpc) {
   const data = hexOf(new Uint8Array([...selector(sig), ...encode(args.map(() => 'uint256'), args)]));
-  const r = await rpc.call('eth_call', [{ to, data }, 'latest']);
+  const r = await via.call('eth_call', [{ to, data }, 'latest']);
   return decode(types, bytesOf(r));
 }
 
@@ -173,7 +176,9 @@ const exitLedger = makeExitLedger({ rest: Number(env.EXIT_REST_SECS || 300) * 10
 // Stealth exits (announce.mjs): a spend that carried an ERC-5564 announcement has it sent before its payout. ANNOUNCE_EXITS=0 leaves them out.
 const ANNOUNCE = env.ANNOUNCE_EXITS !== '0';
 const announceBook = makeAnnounceBook();
-const owedOf = async (to) => (await view('owed(address)', ['uint256'], [to]))[0];
+// what is owed is read through its own client: 8 seconds an endpoint and no retries before the next is asked, so a slow node does not outlast the pass's 30 s for the read
+const owedRpc = makeRpc(RPC_URL, { retries: 0, timeoutMs: 8_000 });
+const owedOf = async (to) => (await view('owed(address)', ['uint256'], [to], BLOCKS, owedRpc))[0];
 const payOut = async (to) => {
   const chainId = num(await rpc.call('eth_chainId'));
   return (await send(rpc, KEY, BLOCKS, new Uint8Array([...selector('withdraw(address)'), ...encode(['address'], [to])]), { chainId })).transactionHash;
@@ -198,7 +203,7 @@ function exitsFromArchive(upTo) {
 
 // TacitBlocks.sweep for a deposit record (asset ‖ shares ‖ cx ‖ cy ‖ body ‖ amount) whose inbox holds its TAC, or, with a holder's
 // permit for the inbox, TacitBlocks.sweepWithPermit, which pulls it (the leader pays the gas and takes the permit's fee); false if
-// neither can be done yet.
+// neither can be done yet; 'sent' when it was sent and not waited for (OVERLAP_SWEEP), true when it is mined.
 const swept = new Set(), permitRefused = new Set();
 async function sweepInbox(record, back, permit = null) {
   const r = bytesOf(record);
@@ -210,7 +215,7 @@ async function sweepInbox(record, back, permit = null) {
   if (swept.has(box)) return false;
   const [tac] = await view('TAC()', ['address']);
   const [held] = decode(['uint256'], bytesOf(await rpc.call('eth_call', [{ to: tac, data: hexOf(new Uint8Array([...selector('balanceOf(address)'), ...encode(['address'], [box])])) }, 'latest'])));
-  let data;
+  let data, permitPull = false;
   if (BigInt(held) >= amount * 10n ** 10n) {
     data = new Uint8Array([...selector('sweep(uint256,uint256,bytes32,bytes32,bytes32,bytes32)'), ...encode(types, args)]);
   } else if (permit && permit.back === back) {
@@ -224,13 +229,14 @@ async function sweepInbox(record, back, permit = null) {
     // (the first refusal of each inbox is logged, with why: the same one is tried again each round, quietly)
     try { await rpc.call('eth_call', [{ from: me, to: BLOCKS, data: hexOf(data) }, 'latest']); }
     catch (e) { if (!permitRefused.has(box)) { permitRefused.add(box); log({ permitRefused: box, owner: permit.owner, error: String(e?.message || e).slice(0, 240) }); } return false; }
+    permitPull = true;
   } else return false;
   swept.add(box);
   try {
-    if (OVERLAP) {
+    if (OVERLAP && !permitPull) {
       const hash = await sendNoWait(rpc, KEY, BLOCKS, data, { chainId: num(await rpc.call('eth_chainId')) }, box);
       log({ swept: box, shares: String(shareCount), amount: String(amount), permit: !!permit, tx: hash, sent: true });
-      return true;
+      return 'sent';
     }
     const receipt = await send(rpc, KEY, BLOCKS, data, { chainId: num(await rpc.call('eth_chainId')) });
     log({ swept: box, shares: String(shareCount), amount: String(amount), permit: !!permit, tx: receipt.transactionHash });
@@ -408,29 +414,34 @@ let firstSeen = null;
 
 // An epoch's turns are drawn from the beacon randomness of the first block of its first SEED_BLOCKS in which anyone keeps it
 // (TacitSeats.turn): kept by no one in time, the epoch has no leader. A leader keeps it as the epoch begins (seed.mjs).
+// Its window is a few blocks, so it reads and sends through its own client: each endpoint is given 5 seconds and no retries before the next
+// is asked (the leader's own client waits 45 seconds and tries again, which is right for a landing and outlasts this window).
+const seedRpc = makeRpc(RPC_URL, { retries: 0, timeoutMs: 5_000 });
 let seedChain = null;
 let seedTurnsAt = null;
-const seedTurns = async () => (seedTurnsAt ??= (await view('TURNS()', ['address']))[0]);
+const seedTurns = async () => (seedTurnsAt ??= (await view('TURNS()', ['address'], [], BLOCKS, seedRpc))[0]);
+const seedView = async (sig, types, args = []) => view(sig, types, args, await seedTurns(), seedRpc);
 const seedKeeper = makeSeedKeeper({
-  blockNumber: async () => num(await rpc.call('eth_blockNumber')),
+  blockNumber: async () => num(await seedRpc.call('eth_blockNumber')),
   terms: async () => {
-    const turns = await seedTurns();
     const [[slot], [epochSlots], [seedBlocks]] = await Promise.all([
-      view('SLOT_BLOCKS()', ['uint256'], [], turns), view('EPOCH_SLOTS()', ['uint256'], [], turns), view('SEED_BLOCKS()', ['uint256'], [], turns),
+      seedView('SLOT_BLOCKS()', ['uint256']), seedView('EPOCH_SLOTS()', ['uint256']), seedView('SEED_BLOCKS()', ['uint256']),
     ]);
     return { len: Number(slot) * Number(epochSlots), seedBlocks: Number(seedBlocks) };
   },
-  hasSeats: async (next) => {
-    const turns = await seedTurns();
-    return next ? BigInt((await view('seatAt(uint256,bool)', ['address'], [0, 1], turns))[0]) !== 0n : BigInt((await view('seats()', ['uint256'], [], turns))[0]) !== 0n;
-  },
-  seedOf: async (e) => (await view('seedAt(uint256)', ['bytes32'], [e], await seedTurns()))[0],
+  hasSeats: async (next) => (next ? BigInt((await seedView('seatAt(uint256,bool)', ['address'], [0, 1]))[0]) !== 0n : BigInt((await seedView('seats()', ['uint256']))[0]) !== 0n),
+  seedOf: async (e) => (await seedView('seedAt(uint256)', ['bytes32'], [e]))[0],
   withLock: withTxLock,
   // the call has a few blocks to land in: its tip follows the going rate, from 1 gwei (a landing is paid more by the call's cost than this),
   // and its gas limit is fixed (seed.mjs)
   sendTurn: async () => {
-    seedChain ??= num(await rpc.call('eth_chainId'));
-    return sendTurnCall(rpc, KEY, await seedTurns(), { chainId: seedChain });
+    seedChain ??= num(await seedRpc.call('eth_chainId'));
+    return sendTurnCall(seedRpc, KEY, await seedTurns(), { chainId: seedChain });
+  },
+  // the same call, read for while the epoch ends, so it goes out on the epoch's first block with no read first
+  readyTurn: async () => {
+    seedChain ??= num(await seedRpc.call('eth_chainId'));
+    return readyTurnCall(seedRpc, KEY, await seedTurns(), { chainId: seedChain });
   },
   log,
 });
@@ -530,7 +541,7 @@ async function step() {
       // (a permit with bad fields, or a failing read, leaves this one unfunded, to be dropped in time: it must not stop the block for the rest)
       let ok = false;
       try { ok = await sweepInbox(d.deposit, back, d.permit); } catch (e) { log({ sweepError: d.id, error: String(e?.message || e).slice(0, 200) }); }
-      if (ok) { [from] = await pendingOf(d); if (BigInt(from) === 0n && OVERLAP) from = 1n; break; }          // (sent, not yet mined: its block is proved meanwhile and lands after it)
+      if (ok) { [from] = await pendingOf(d); if (BigInt(from) === 0n && ok === 'sent') from = 1n; break; }          // (sent, not yet mined: its block is proved meanwhile and lands after it)
     }
     if (BigInt(from) === 0n) {
       exclude.push(d.id);

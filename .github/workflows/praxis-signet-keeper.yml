@@ -1,0 +1,47 @@
+# Keeps the Praxis signet header relay on Sepolia near signet's tip, so that minting txBTC stays one transaction.
+#
+# Every mint carries the headers from the relay's tip up to its payment's block. advanceTip holds 20 headers per
+# transaction and signet makes about 144 blocks a day, so a relay left alone soon costs a visitor several header
+# transactions before their own mint, and past some 1,500 headers the proof no longer fits one transaction at all
+# and the payment mints nothing (PraxisPool's own note). Running this every two hours keeps the gap near 12.
+#
+# PRAXIS_KEEPER_KEY is a throwaway Sepolia key that needs nothing but gas: advanceTip takes no privilege, so this
+# key can do no more than anyone else could. Do NOT give it the curator key. It spends roughly 0.001 Sepolia ETH a
+# day at present gas prices, so top it up now and then.
+name: praxis signet relay keeper
+
+on:
+  schedule:
+    - cron: '41 */2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: praxis-signet-keeper
+  cancel-in-progress: false
+
+jobs:
+  advance:
+    # this repo, not the public mirror at src-company/tacit, and not a fork: those hold no secret anyway
+    if: github.repository == 'z0r0z/tacit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: advance the signet relay
+        env:
+          PRAXIS_KEEPER_KEY: ${{ secrets.PRAXIS_KEEPER_KEY }}
+        run: |
+          if [ -z "$PRAXIS_KEEPER_KEY" ]; then
+            echo "PRAXIS_KEEPER_KEY is not set: nothing to do"
+            exit 0
+          fi
+          node tools/praxis-gate.mjs advance \
+            --rpc https://ethereum-sepolia-rpc.publicnode.com \
+            --gate 0x000000000005fb0093b26898f37B09CB97F17Ab1 \
+            --key-from-env PRAXIS_KEEPER_KEY

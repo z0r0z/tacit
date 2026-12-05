@@ -312,5 +312,32 @@ const burnBlock = (txidDisplay) => ({ txs: [
   eq(after.burn, before.burn, 'mismatched burn: burn set unchanged');
 }
 
+// ── 8. The burn tx's witness path comes from the scanned block. ──
+{
+  const scan = async (bundle) => {
+    const idx = makeScanReflectionIndexer({ ...deps, burnDepositKit: makeKit(true).kit });
+    const input = await idx.assembleBlocks([burnBlock(dtx(0x90))], { headers: [BATCH_HDR], anchorHeight: 707, burnDeposits: new Map([[dtx(0x90), bundle]]) });
+    const bd = input.blocks[0].txs[1].burnDeposit;
+    return JSON.stringify([bd.burnWtxidSiblings, bd.burnCbTxidSiblings]);
+  };
+  const plain = await scan(mkBundle());
+  const named = await scan({ ...mkBundle(), burnTxWitness: { ...mined(0x91), tx: '0x' + 'cc'.repeat(60) } });
+  ok(plain !== JSON.stringify([[], []]) && named === plain, 'witness: taken from the block being read');
+}
+
+// ── 9. A bundle the admission cannot judge is not admitted, and the scan carries on. ──
+{
+  const kit = { assembler: makeKit(true).kit.assembler, admitBurnDeposit: () => { throw new Error('cannot read'); } };
+  const idx = makeScanReflectionIndexer({ ...deps, burnDepositKit: kit });
+  const before = idx.state().counts();
+  let input, threw = false;
+  try { input = await idx.assembleBlocks([burnBlock(dtx(0x92))], { headers: [BATCH_HDR], anchorHeight: 708, burnDeposits: new Map([[dtx(0x92), mkBundle()]]) }); }
+  catch { threw = true; }
+  ok(!threw, 'unjudged: assembleBlocks does not throw');
+  const bd = input && input.blocks[0].txs[1].burnDeposit;
+  ok(bd && bd.provHeaders.length === 0 && bd.blob === '0x', 'unjudged: an empty-provenance witness is emitted');
+  eq(idx.state().counts().note, before.note, 'unjudged: no note appended');
+}
+
 console.log(failures ? `\n${failures} FAILURES` : '\nall burn-deposit wiring checks passed');
 process.exit(failures ? 1 : 0);

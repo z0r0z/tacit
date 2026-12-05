@@ -55,12 +55,18 @@ export function makeScanReflectionIndexer({ secp, keccak256, sha256, ownerTag, b
       blob = bytesToHex(assembler.serializeProvenanceBlob(stat));
     } catch { stat = null; blob = '0x'; }
     const vin0 = (burn.vins && burn.vins[0]) || { prevTxid: Z, vout: 0 };
-    const verdict = (stat && !bundle.unbundled && burnDepositKit.admitBurnDeposit)
-      ? burnDepositKit.admitBurnDeposit({
-        burnTxHex: withHex(burn.rawHex), envAsset: burn.env.assetId, envNu: burn.env.nullifier, blobHex: blob, provHeaders,
-        burnedCx: hex32(bundle.burned && bundle.burned.cx), burnedCy: hex32(bundle.burned && bundle.burned.cy), batchPrevHash,
-      })
-      : { admitted: false, burnedTxid: vin0.prevTxid, burnedVout: vin0.vout, burnedNoteLeaf: null };
+    const refused = { admitted: false, burnedTxid: vin0.prevTxid, burnedVout: vin0.vout, burnedNoteLeaf: null };
+    let verdict = refused;
+    if (stat && !bundle.unbundled && burnDepositKit.admitBurnDeposit) {
+      try {
+        verdict = burnDepositKit.admitBurnDeposit({
+          burnTxHex: withHex(burn.rawHex), envAsset: burn.env.assetId, envNu: burn.env.nullifier, blobHex: blob, provHeaders,
+          burnedCx: hex32(bundle.burned && bundle.burned.cx), burnedCy: hex32(bundle.burned && bundle.burned.cy), batchPrevHash,
+        });
+      } catch (e) {
+        verdict = { ...refused, reason: String(e && e.message || e).slice(0, 200) };
+      }
+    }
     const valid = !!verdict.admitted;
     const bw = bundle.burnTxWitness ? assembler.witnessPath(bundle.burnTxWitness, 'burn') : { wtxidSiblings: [], coinbaseTxidSiblings: [] };
     return {
@@ -89,6 +95,10 @@ export function makeScanReflectionIndexer({ secp, keccak256, sha256, ownerTag, b
     const vins = (tx.vins || []).map((vi) => ({ prevTxid: internal(vi.prevTxidDisplay), vout: vi.vout }));
     const txid = internal(tx.txidDisplay);
     let env = null;
+    // A transfer with a commitment that is not a curve point folds nothing: the guest skips it too. Any other failure
+    // to read one still refuses the batch below.
+    const offCurve = (c) => { try { pool.decompressCommitment(c); return false; } catch { return true; } };
+    const unusable = !!tx.decode && (tx.decode.type === 'cxfer' || tx.decode.type === 'cxfer_bound') && (tx.decode.commitments || []).some(offCurve);
     if (tx.decode && tx.decode.type === 'cxfer') {
       try {
         env = {
@@ -135,7 +145,8 @@ export function makeScanReflectionIndexer({ secp, keccak256, sha256, ownerTag, b
       const burnTxWitness = blockCtx ? { blockTxids: blockCtx.blockTxids, blockWtxids: blockCtx.blockWtxids, coinbase: blockCtx.coinbase, tx: withHex(tx.rawHex), index: txIndex } : null;
       const burnFacts = { rawHex: tx.rawHex, env, vins };
       if (bundle) {
-        env.burnDeposit = buildBurnDepositCtx({ ...bundle, burnTxWitness: bundle.burnTxWitness || burnTxWitness }, burnFacts);
+        // The witness path is that of this transaction in the block being read.
+        env.burnDeposit = buildBurnDepositCtx({ ...bundle, burnTxWitness }, burnFacts);
       } else if (burnTxWitness) {
         env.burnDeposit = buildBurnDepositCtx({
           assetId: env.assetId, etch: null, cmints: [], cxfers: [], poolMemberships: [],
@@ -150,7 +161,7 @@ export function makeScanReflectionIndexer({ secp, keccak256, sha256, ownerTag, b
     } else if (tx.decode && tx.decode.type === 'unsupported') {
       env = { type: 'unsupported', opcode: tx.decode.opcode };
     }
-    if (tx.decode && env == null) env = { type: 'unsupported', opcode: tx.decode.opcode };
+    if (tx.decode && env == null && !unusable) env = { type: 'unsupported', opcode: tx.decode.opcode };
     return { txData: withHex(tx.rawHex), txid, txidDisplay: tx.txidDisplay, vins, env };
   }
 

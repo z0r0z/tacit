@@ -51,6 +51,7 @@
 /face    /face/    301
 /fast       /fast/       301
 /btc        /btc/        301
+/providers  /providers/  301
 /chain      /chain/      301
 /prove      /prove/      301
 /help       /help/       301
@@ -62,6 +63,7 @@
 /swap     /     301
 /swap/*   /     301
 /splitter  /splitter/  301
+/pq  /pq/  301
 /relay  /relay/  301
 /pay      /pay/      301
 /assets   /assets/   301

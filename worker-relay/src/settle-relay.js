@@ -206,10 +206,13 @@ async function submitSettle(proof, memos, label, { competitive = false, jobs = [
   assertMemosMatchProof(proof.publicValues, memos);
   // And they must land on the leaves they were sealed for: the pool pairs the list by place and takes any order that hashes right (lib/memo-pairing.js).
   assertMemoPairing(proof.publicValues, memos, jobs);
-  // Whoever lands this proof settles the op (see lib/landed-elsewhere.js), so a transaction carrying these public
-  // values is this job's result even when another sender landed it first.
+  // Whoever lands this proof settles the op (see lib/landed-elsewhere.js), so a transaction that ran these public
+  // values is this job's result even when another sender landed it first. Sent through another contract, only the
+  // pool's logs show what ran, and they carry the memos, not the public values: those are looked for second.
   const fromBlock = (await publicClient.getBlockNumber()) - LANDED_MARGIN_BLOCKS;
-  const landed = () => findCarrier({ client: publicClient, pool: POOL, needles: [proof.publicValues], fromBlock });
+  const logged = (memos || []).filter((m) => String(m || '').replace(/^0x/i, '').length >= 64);
+  const landed = async () => (await findCarrier({ client: publicClient, pool: POOL, needles: [proof.publicValues], fromBlock }))
+    || (logged.length ? findCarrier({ client: publicClient, pool: POOL, needles: logged, fromBlock }) : null);
   return submitCall({ address: POOL, abi: POOL_ABI, functionName: 'settle', args: [proof.publicValues, proof.proof, memos] }, label, { landed, competitive });
 }
 

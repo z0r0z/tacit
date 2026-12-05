@@ -19,9 +19,9 @@ export const CHROME_PAGES = {
   'index.html': '', 'assets/index.html': 'assets', 'rewards/index.html': 'rewards', 'trade/index.html': 'tac', 'teth/index.html': 'assets', 'cbtc/index.html': 'assets',
   'vault/index.html': 'borrow', 'pay/index.html': 'pay', 'pay/eth/index.html': 'pay', 'tasks/index.html': 'tasks',
   'build/index.html': '', 'etch/index.html': 'etch', 'weld/stats/index.html': '', 'relay/index.html': '',
-  'splitter/index.html': '', 'sats/index.html': '', 'bridge/index.html': 'chains',
+  'splitter/index.html': '', 'pq/index.html': '', 'sats/index.html': '', 'bridge/index.html': 'chains',
   'discord/index.html': '', 'govern/index.html': 'govern', 'recover/index.html': '', 'shop/index.html': 'shop', 'face/index.html': 'face', 'fast/index.html': 'chains', 'prove/index.html': 'prove', 'help/index.html': '', 'nodes/index.html': '', 'docs/chain/index.html': '', 'docs/btc/index.html': '',
-  'farm/index.html': 'defi', 'btc/index.html': 'chains', 'praxis/index.html': 'praxis', 'praxis/signet/index.html': 'praxis',
+  'farm/index.html': 'defi', 'btc/index.html': 'chains', 'providers/index.html': 'chains', 'praxis/index.html': 'praxis', 'praxis/signet/index.html': 'praxis',
   'crowd/index.html': 'crowd', 'quantum/index.html': '',
 };
 
@@ -45,7 +45,6 @@ const G = {
   payments: '<path d="M4 12h14"/><path d="M13 6l6 6-6 6"/>',
   defi: '<path d="M7 7h10l-3-3"/><path d="M17 17H7l3 3"/>',
   chains: '<path d="M9 12h6"/><path d="M7 8a4 4 0 0 0 0 8"/><path d="M17 8a4 4 0 0 1 0 8"/>',
-  menu: '<path d="M5 7h14M5 12h14M5 17h14"/>',
   tasks: '<path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/>',
   trade: '<path d="M4 17l5-6 4 4 7-8"/><path d="M15 7h5v5"/>',
   build: '<path d="M8 7l-5 5 5 5"/><path d="M16 7l5 5-5 5"/><path d="M14 4l-4 16"/>',
@@ -126,11 +125,12 @@ export function barHtml(key) {
   const rest = MAIN.slice(BAR).some(([k]) => k === key) || MORE_ALL.some(([k]) => k === key);
   return `<nav class="bn" aria-label="Sections">
   ${tabs}
-  <a href="/#/menu"${rest ? ' aria-current="page"' : ''}>${svg('menu')}<span>More</span></a>
+  <a href="/#/menu"${rest ? ' aria-current="page"' : ''}>${svg('more')}<span>More</span></a>
 </nav>`;
 }
+const PHONE_FOOT_LINKS = new Set(['github', 'x', 'discord', 'llama']);
 export function footHtml(label = 'tacit.finance · mainnet', id = '') {
-  const links = OUT.map(([k, name, href, word]) => `<a${word ? ' class="fw"' : ''} href="${href}" title="${name}" aria-label="${name}"${href.startsWith('/') ? '' : ' target="_blank" rel="noopener noreferrer"'}>${svg(k)}${word ? `<span>${word}</span>` : ''}</a>`).join('\n    ');
+  const links = OUT.map(([k, name, href, word]) => `<a${word ? ' class="fw"' : ''}${PHONE_FOOT_LINKS.has(k) ? ' data-foot-mobile' : ''} href="${href}" title="${name}" aria-label="${name}"${href.startsWith('/') ? '' : ' target="_blank" rel="noopener noreferrer"'}>${svg(k)}${word ? `<span>${word}</span>` : ''}</a>`).join('\n    ');
   return `<footer class="sf">
   <span${id ? ` id="${id}"` : ''}>${label}</span>
   <nav aria-label="Elsewhere">
@@ -149,7 +149,7 @@ export const headHtml = (dapp, inline = false) => `${inline ? `<style>\n${readFi
 // drawn by chrome.js once it runs, the head pushed the whole page down under the reader (tools/layout-shift-check.mjs). The vault is two views,
 // told apart by the address's #btc, which chrome.js reads: it is stamped as its section alone, with the head of its first view.
 //   <!-- chrome:sec:begin -->…<!-- chrome:sec:end -->     the section's head, first in <main>
-export const SEC_PAGES = { 'farm/index.html': 'defi/farm', 'trade/index.html': 'tac/price', 'fast/index.html': 'chains/fast', 'btc/index.html': 'chains/btc', 'rewards/index.html': 'rewards/', 'vault/index.html': 'borrow' };
+export const SEC_PAGES = { 'farm/index.html': 'defi/farm', 'trade/index.html': 'tac/price', 'fast/index.html': 'chains/fast', 'btc/index.html': 'chains/btc', 'providers/index.html': 'chains/providers', 'rewards/index.html': 'rewards/', 'vault/index.html': 'borrow' };
 // A page that is a section's view only when its address says so (Govern: the menu's page, and $TAC's Vote tab at /govern/?in=tac). The head is
 // stamped all the same, marked data-also and hidden by chrome.css until <html data-sec> is set, which /sec-early.js does from the address before
 // the first paint; the page's <html> is left without the mark, since opened plainly it is no view. chrome.js takes the head over or takes it out.
@@ -181,6 +181,8 @@ export function chromePage(text, rel, dapp) {
   out = out.replace(BLOCK('nav'), (m, ind, begin) => block('nav', ind, begin, navHtml(key)));
   out = out.replace(BLOCK('foot'), (m, ind, begin, params) => block('foot', ind, begin, `${footHtml(attr(params, 'label'), attr(params, 'id'))}\n${barHtml(key)}`));
   out = out.replace(BLOCK('head'), (m, ind, begin, params) => block('head', ind, begin, headHtml(dapp, /\binline\b/.test(params))));
+  out = out.replace(BLOCK('home-glyphs'), (m, ind, begin) => block('home-glyphs', ind, begin,
+    ['payments', 'defi', 'tac', 'more'].map((k) => `<symbol id="g-${k}" viewBox="0 0 24 24">${G[k]}</symbol>`).join('\n')));
   const sec = SEC_PAGES[rel], HTML = /<html lang="en"(?: data-sec="[^"]*")?>/;
   if (sec) {
     if (!BLOCK('sec').test(out) || !HTML.test(out)) throw new Error(`${rel} is a section's view: it should have chrome:sec markers first in <main>, and <html lang="en">`);
