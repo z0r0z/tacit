@@ -19,8 +19,11 @@
 //!
 //! **Fail closed.** A shield input the reflection knows nothing about (absent from the VOA and the unbacked-exit set)
 //! makes the shield undecidable under the historical rule (the live pool's resolver may or may not accept it): unless
-//! an input-independent check already refuses the shield, the scan halts. A proofless spend in a carrier with an
-//! aggregate is unsupported and halts.
+//! an input-independent check already refuses the shield, the scan halts. A carrier's proofless spends are decided as
+//! the replay's `aggregateFor` decides them: refused unless the carrier holds exactly one canonical aggregate whose n
+//! and publics fit. Such an aggregate can only be decided by verifying its wrapped proof, which this scan cannot do:
+//! the batch halts under the historical rule, and from the successor activation height the aggregate and its spends
+//! are refused (a synchronized rule the successor pool must also apply).
 //!
 //! **Successor rule.** From the activation height committed in the state ([`ScanState::activation`]), shield acceptance
 //! is reflection eligibility: every input must be a VOA note of the shield's asset that is fresh in the consumed set
@@ -426,20 +429,24 @@ fn scan_block(s: &mut ScanState, ctx: &Context, b: &ScanBlock, rep: &mut Report)
             }
             let txid = bitcoin::compute_txid(raw).ok_or(Invalid("block: malformed transaction"))?;
             let parsed: Vec<Option<Parsed>> = items.iter().map(|(_, e)| Parsed::of(e)).collect();
-            let has_agg = items.iter().any(|(_, e)| e[0] == T_BTC_AGG);
-            let has_proofless = parsed.iter().any(|p| matches!(p, Some(Parsed::Spend(sp)) if sp.proof.is_empty()));
+            // The carrier's aggregate is decided before any of its envelopes, from earlier blocks only (`aggregateFor`).
+            let agg = aggregate_for(s, &parsed, b.height);
+            if matches!(agg, Some(AggStatus::Unresolved)) && !s.successor_at(b.height) {
+                let vin = items.iter().zip(&parsed).find(|(_, p)| matches!(p, Some(Parsed::Aggregate(_)))).map_or(0, |((v, _), _)| *v);
+                return Err(Halt { height: b.height, tx_index: ti as u32, vin, reason: "aggregate verification is not supported: acceptance undecidable" });
+            }
+            let agg_refusal = match agg {
+                None => None,
+                Some(AggStatus::Refused(r)) => Some(r),
+                Some(AggStatus::Unresolved) => Some(AGG_SUCCESSOR_REFUSAL),
+            };
             let mut wants: Vec<u32> = vec![];
             let mut claimed: Vec<u32> = vec![];
             for ((vin, env), p) in items.iter().zip(&parsed) {
                 let at = (b.height, ti as u32, *vin);
                 let outcome = match p {
-                    None if env[0] == T_BTC_AGG => {
-                        if has_proofless {
-                            return Err(Halt { height: at.0, tx_index: at.1, vin: at.2, reason: "aggregate-covered spends are not supported" });
-                        }
-                        (Outcome::Rejected("aggregate covers no proofless spend"), None)
-                    }
                     None => (Outcome::Rejected("non-canonical envelope"), None),
+                    Some(Parsed::Aggregate(_)) => (Outcome::Rejected(agg_refusal.unwrap_or("aggregate covers no proofless spend")), None),
                     Some(Parsed::Shield(sh)) => {
                         if *vin != 0 {
                             (Outcome::Rejected("T_BTC_SHIELD must ride vin[0]"), None)
@@ -450,10 +457,7 @@ fn scan_block(s: &mut ScanState, ctx: &Context, b: &ScanBlock, rep: &mut Report)
                     }
                     Some(Parsed::Spend(sp)) => {
                         let Some(EventWitness::Spend { nullifiers, exit }) = w.next() else { return Err(Invalid("witness: a spend witness expected")) };
-                        if sp.proof.is_empty() && has_agg {
-                            return Err(Halt { height: at.0, tx_index: at.1, vin: at.2, reason: "aggregate-covered spends are not supported" });
-                        }
-                        decide_spend(s, ctx, &tx, &txid, vin0_op, sp, nullifiers, exit.as_ref(), &mut wants, &mut claimed, b.height, rep)?
+                        decide_spend(s, ctx, &tx, &txid, vin0_op, sp, agg_refusal, nullifiers, exit.as_ref(), &mut wants, &mut claimed, b.height, rep)?
                     }
                 };
                 rep.decisions.push(Decision { height: at.0, tx_index: at.1, vin: at.2, opcode: env[0], outcome: outcome.0, backed: outcome.1 });
@@ -471,15 +475,83 @@ fn scan_block(s: &mut ScanState, ctx: &Context, b: &ScanBlock, rep: &mut Report)
 enum Parsed {
     Shield(Shield),
     Spend(Spend),
+    Aggregate(Aggregate),
 }
 impl Parsed {
     fn of(e: &[u8]) -> Option<Self> {
         match e[0] {
             T_BTC_SHIELD => parse_shield(e).map(Parsed::Shield),
             T_BTC_SPEND => parse_spend(e).map(Parsed::Spend),
+            T_BTC_AGG => parse_aggregate(e).map(Parsed::Aggregate),
             _ => None,
         }
     }
+}
+
+/// `AGG_WRAP_PLONK`, `AGG_WRAP_GROTH16`, `AGG_PROOF_MAX` of the replay.
+pub const AGG_WRAP_PLONK: u8 = 1;
+pub const AGG_WRAP_GROTH16: u8 = 2;
+pub const AGG_PROOF_MAX: usize = 4096;
+/// Refusal of an aggregate whose validity this scan cannot establish, from the successor activation height.
+pub const AGG_SUCCESSOR_REFUSAL: &str = "aggregate-covered spends are refused (successor rule)";
+
+/// A canonical aggregate envelope.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Aggregate {
+    pub wrap: u8,
+    pub n: u8,
+    pub proof: Vec<u8>,
+}
+
+/// `parseAggregate`: `0x6E ‖ wrap(1) ‖ n(1) ‖ proof_len(2, LE) ‖ proof`, wrap PLONK or Groth16, n ≥ 1,
+/// 1 ≤ proof_len ≤ AGG_PROOF_MAX, nothing after the proof. Anything else is not an aggregate to the replay.
+pub fn parse_aggregate(e: &[u8]) -> Option<Aggregate> {
+    if e.len() < 5 || e[0] != T_BTC_AGG {
+        return None;
+    }
+    let (wrap, n) = (e[1], e[2]);
+    if (wrap != AGG_WRAP_PLONK && wrap != AGG_WRAP_GROTH16) || n < 1 {
+        return None;
+    }
+    let len = u16::from_le_bytes([e[3], e[4]]) as usize;
+    if len < 1 || len > AGG_PROOF_MAX || e.len() != 5 + len {
+        return None;
+    }
+    Some(Aggregate { wrap, n, proof: e[5..].to_vec() })
+}
+
+/// A carrier's aggregate, when it has proofless spends.
+enum AggStatus {
+    /// Refused for a reason that needs no aggregate verifier (the replay's `aggregateFor` refusals).
+    Refused(&'static str),
+    /// One canonical aggregate whose n and publics fit: only verifying its wrapped proof can decide it.
+    Unresolved,
+}
+
+/// `aggregateFor` without the verifier: `None` when no canonical spend of the carrier is proofless. Publics are
+/// derivable as in `spendPublicsNow` (anchor in the window, a retained root, an exit boundary that verifies).
+fn aggregate_for(s: &ScanState, parsed: &[Option<Parsed>], h: u32) -> Option<AggStatus> {
+    let covered: Vec<&Spend> = parsed.iter().filter_map(|p| match p { Some(Parsed::Spend(sp)) if sp.proof.is_empty() => Some(sp), _ => None }).collect();
+    if covered.is_empty() {
+        return None;
+    }
+    let aggs: Vec<&Aggregate> = parsed.iter().filter_map(|p| match p { Some(Parsed::Aggregate(a)) => Some(a), _ => None }).collect();
+    if aggs.len() != 1 {
+        return Some(AggStatus::Refused(if aggs.is_empty() { "proofless spend without an aggregate" } else { "more than one aggregate in the carrier" }));
+    }
+    if aggs[0].n as usize != covered.len() {
+        return Some(AggStatus::Refused("aggregate n differs from the proofless spends"));
+    }
+    let derivable = |sp: &Spend| {
+        sp.h_anchor < h
+            && sp.h_anchor >= h.saturating_sub(ANCHOR_WINDOW)
+            && s.root_at(sp.h_anchor).is_some()
+            && sp.exit.as_ref().map_or(true, |x| boundary::verify_bytes(&x.boundary).is_some())
+    };
+    if !covered.iter().all(|sp| derivable(sp)) {
+        return Some(AggStatus::Refused("a covered spend has no derivable public inputs"));
+    }
+    Some(AggStatus::Unresolved)
 }
 
 fn append(s: &mut ScanState, outs: &[PoolNote]) -> Result<(), ScanError> {
@@ -624,6 +696,7 @@ fn decide_spend(
     txid: &Hash,
     vin0_op: bool,
     sp: &Spend,
+    agg_refusal: Option<&'static str>,
     nfw: &[NfWitness],
     exit_w: Option<&ExitInsert>,
     wants: &mut Vec<u32>,
@@ -691,7 +764,9 @@ fn decide_spend(
         }
     }
     if sp.proof.is_empty() {
-        return rej("no proof and no aggregate");
+        // Covered by the carrier's aggregate, which is never accepted here: refused (aggregate_for), or the batch has
+        // already halted (historical rule, unresolved aggregate).
+        return rej(agg_refusal.unwrap_or("proofless spend without an aggregate"));
     }
     if !ctx.verifier.verify(&envelope_publics(&root, &sp.body, &sp.asset, &sp.nullifiers, &sp.outputs, exit_c, None), &sp.proof) {
         return rej("proof does not verify");
@@ -752,7 +827,8 @@ pub fn publics_be(dec: &[String]) -> Option<Vec<u8>> {
 /// the covered spends in carrier input order (`btc-pool-agg-common::statement`, the replay's `aggregateStatement`).
 /// A reflection verifying a carrier's aggregate recomputes this from the publics it derived itself; the wrapped proof
 /// on Bitcoin is then checked against it and the pinned aggregate program key. Not wired into the scan: an
-/// aggregate-covered spend still halts (no in-guest wrap verifier, and the repository pins no aggregate key).
+/// aggregate the scan cannot refuse halts it, or is refused under the successor rule (no in-guest wrap verifier, and
+/// the repository pins no aggregate key).
 pub fn aggregate_statement(vk_digest: &[u8; 64], publics: &[Vec<u8>]) -> Option<Hash> {
     if publics.is_empty() || publics.len() > u8::MAX as usize || publics.iter().any(|p| p.len() != 12 * 32) {
         return None;

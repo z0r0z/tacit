@@ -7,6 +7,7 @@
 mod common;
 
 use btc_pool_fold::envelope::{input_envelope, parse_shield, parse_spend, parse_tx};
+use btc_pool_fold::fold::ANCHOR_WINDOW;
 use btc_pool_fold::{ConfirmedBlocks, ImtInsert, PoolVerifier};
 use btc_pool_scan::*;
 use common::{block, mine, roots_of, witness_in, Block, Chain};
@@ -767,38 +768,135 @@ fn carrier(env0: &[u8], others: &[([u8; 32], u32, Option<Vec<u8>>)], outs: &[(u6
     t
 }
 
-#[test]
-fn aggregate_covered_spends_halt_and_proofless_spends_without_one_are_refused() {
+/// X1's spend with its proof removed (proof_len 0), and X1's outputs.
+fn proofless_x1() -> (Vec<u8>, Vec<(u64, Vec<u8>)>) {
     let env = input_envelope(&parse_tx(&tx_of("X1")).unwrap(), 0).unwrap();
     let sp = parse_spend(&env).unwrap();
     let mut proofless = env[..env.len() - 2 - sp.proof.len()].to_vec();
     proofless.extend_from_slice(&[0, 0]);
-    let outs = parse_tx(&tx_of("X1")).unwrap().outputs;
-    // Without an aggregate in the carrier: refused, as the replay does ("no proof and no aggregate").
-    let lone = carrier(&proofless, &[], &outs);
-    let w = world(&[(h_of("S1"), vec![tx_of("S1")]), (h_of("X1"), vec![lone])]);
+    (proofless, parse_tx(&tx_of("X1")).unwrap().outputs)
+}
+fn agg_env(wrap: u8, n: u8, proof_len: usize) -> Vec<u8> {
+    let mut e = vec![0x6e, wrap, n];
+    e.extend_from_slice(&(proof_len as u16).to_le_bytes());
+    e.extend(std::iter::repeat(0xab).take(proof_len));
+    e
+}
+/// S1, then at X1's height a carrier of the proofless X1 spend with `aggs` on vin 1.., then the real X1 one block later.
+fn covered_world(aggs: &[Vec<u8>]) -> World {
+    let (proofless, outs) = proofless_x1();
+    let others: Vec<([u8; 32], u32, Option<Vec<u8>>)> = aggs.iter().enumerate().map(|(i, a)| ([0x78 + i as u8; 32], 0, Some(a.clone()))).collect();
+    let covered = carrier(&proofless, &others, &outs);
+    world(&[(h_of("S1"), vec![tx_of("S1")]), (h_of("X1"), vec![covered]), (h_of("X1") + 1, vec![tx_of("X1")])])
+}
+fn covered_run(aggs: &[Vec<u8>], activation: Option<u32>) -> (Result<Report, ScanError>, ScanState, Prover) {
+    let w = covered_world(aggs);
+    let mut p = Prover::new();
+    let mut steps = p.long_history();
+    steps.extend(p.steps(&w, START, h_of("X1") + 1, &[true, false, true]));
+    let mut s = genesis();
+    s.activation = activation;
+    let r = apply(&mut s, &ctx(&w), &steps);
+    (r, s, p)
+}
+
+#[test]
+fn aggregate_syntax_is_the_replays() {
+    assert_eq!(parse_aggregate(&agg_env(1, 1, 1)).map(|a| (a.wrap, a.n, a.proof.len())), Some((1, 1, 1)));
+    assert!(parse_aggregate(&agg_env(2, 255, AGG_PROOF_MAX)).is_some());
+    let mut trailing = agg_env(1, 1, 8);
+    trailing.push(0);
+    let mut short = agg_env(1, 1, 8);
+    short.pop();
+    for (name, e) in [
+        ("zero-length proof", agg_env(1, 1, 0)),
+        ("wrap 0", agg_env(0, 1, 8)),
+        ("wrap 3", agg_env(3, 1, 8)),
+        ("n 0", agg_env(1, 0, 8)),
+        ("proof longer than AGG_PROOF_MAX", agg_env(1, 1, AGG_PROOF_MAX + 1)),
+        ("trailing byte", trailing),
+        ("truncated proof", short),
+        ("header only", vec![0x6e, 1, 1, 1]),
+        ("another opcode", { let mut e = agg_env(1, 1, 8); e[0] = 0x6d; e }),
+    ] {
+        assert!(parse_aggregate(&e).is_none(), "{name}");
+    }
+}
+
+#[test]
+fn a_malformed_aggregate_is_refused_and_later_blocks_replay() {
+    // The finding: a zero-length aggregate halted the scan; the replay does not read it as an aggregate at all.
+    for (name, agg) in [("zero-length proof", agg_env(1, 1, 0)), ("wrap 0", agg_env(0, 1, 8)), ("n 0", agg_env(1, 0, 8)), ("too long", agg_env(1, 1, AGG_PROOF_MAX + 1))] {
+        let (r, s, p) = covered_run(&[agg], None);
+        let r = r.unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let out: Vec<Outcome> = r.decisions.iter().map(|d| d.outcome.clone()).collect();
+        assert_eq!(out, vec![Outcome::Accepted, Outcome::Rejected("proofless spend without an aggregate"), Outcome::Rejected("non-canonical envelope"), Outcome::Accepted], "{name}");
+        assert_eq!(r.credited_exits, 1, "{name}: only the real X1's exit");
+        assert_eq!(s.next_height, h_of("X1") + 2, "{name}");
+        assert_eq!(s.voa, p.voa.state(), "{name}");
+    }
+}
+
+#[test]
+fn carrier_level_aggregate_refusals_need_no_verifier() {
+    let n2 = covered_run(&[agg_env(1, 2, 8)], None).0.unwrap();
+    assert_eq!(n2.decisions[1].outcome, Outcome::Rejected("aggregate n differs from the proofless spends"));
+    assert_eq!(n2.decisions[2].outcome, Outcome::Rejected("aggregate n differs from the proofless spends"));
+    let two = covered_run(&[agg_env(1, 1, 8), agg_env(2, 1, 8)], None).0.unwrap();
+    assert_eq!(two.decisions[1].outcome, Outcome::Rejected("more than one aggregate in the carrier"));
+    assert_eq!((&two.decisions[2].outcome, &two.decisions[3].outcome), (&Outcome::Rejected("more than one aggregate in the carrier"), &Outcome::Rejected("more than one aggregate in the carrier")));
+    assert_eq!(two.decisions[4].outcome, Outcome::Accepted);
+    // A covered spend anchored outside the window: its publics are not derivable, so the aggregate is refused too.
+    let (proofless, outs) = proofless_x1();
+    let late = h_of("S1") + ANCHOR_WINDOW + 1;
+    let covered = carrier(&proofless, &[([0x78; 32], 0, Some(agg_env(1, 1, 8)))], &outs);
+    let w = world(&[(h_of("S1"), vec![tx_of("S1")]), (late, vec![covered])]);
+    let mut p = Prover::new();
+    let mut steps = p.long_history();
+    steps.extend(p.steps(&w, START, late, &[true, false]));
+    let r = apply(&mut genesis(), &ctx(&w), &steps).unwrap();
+    assert_eq!(r.decisions[1].outcome, Outcome::Rejected("h_anchor outside window"));
+    assert_eq!(r.decisions[2].outcome, Outcome::Rejected("a covered spend has no derivable public inputs"));
+}
+
+#[test]
+fn a_potentially_valid_aggregate_halts_the_historical_scan_atomically() {
+    // One canonical aggregate whose n and publics fit: the live pool decides it by verifying the wrapped proof, which
+    // this scan cannot do. Nothing of the batch is kept, including the blocks before the carrier.
+    let (r, s, _) = covered_run(&[agg_env(1, 1, 260)], None);
+    match r {
+        Err(ScanError::Halt { height, vin, reason, .. }) => {
+            assert_eq!((height, vin), (h_of("X1"), 1));
+            assert!(reason.contains("aggregate"), "{reason}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(s.digest(), genesis().digest(), "the batch is atomic");
+}
+
+#[test]
+fn from_the_successor_activation_height_an_unresolved_aggregate_is_refused() {
+    // Synchronized rule: from the activation height the successor pool refuses aggregate-covered spends, and so does
+    // the scan. Its spend creates no exit, credited or not, and later blocks replay.
+    let (r, s, p) = covered_run(&[agg_env(1, 1, 260)], Some(h_of("X1")));
+    let r = r.unwrap();
+    let out: Vec<Outcome> = r.decisions.iter().map(|d| d.outcome.clone()).collect();
+    assert_eq!(out, vec![Outcome::Accepted, Outcome::Rejected(AGG_SUCCESSOR_REFUSAL), Outcome::Rejected(AGG_SUCCESSOR_REFUSAL), Outcome::Accepted]);
+    assert_eq!((r.credited_exits, r.unbacked_exits), (1, 0));
+    assert_eq!(s.voa, p.voa.state());
+    // One block below the activation height the historical rule still applies: the same carrier halts.
+    assert!(matches!(covered_run(&[agg_env(1, 1, 260)], Some(h_of("X1") + 1)).0, Err(ScanError::Halt { .. })));
+}
+
+#[test]
+fn a_proofless_spend_without_an_aggregate_is_refused() {
+    let (proofless, outs) = proofless_x1();
+    let w = world(&[(h_of("S1"), vec![tx_of("S1")]), (h_of("X1"), vec![carrier(&proofless, &[], &outs)])]);
     let mut p = Prover::new();
     let mut steps = p.long_history();
     steps.extend(p.steps(&w, START, h_of("X1"), &[true, false]));
-    let mut s = genesis();
-    let r = apply(&mut s, &ctx(&w), &steps).unwrap();
-    assert_eq!(r.decisions[1].outcome, Outcome::Rejected("no proof and no aggregate"));
-    // With an aggregate envelope on vin 1: the live pool may accept it; this scan cannot decide it, so it halts.
-    let agg = vec![0x6e, 0x01, 0x01, 0x00, 0x00];
-    let covered = carrier(&proofless, &[([0x78; 32], 0, Some(agg))], &outs);
-    let w = world(&[(h_of("S1"), vec![tx_of("S1")]), (h_of("X1"), vec![covered])]);
-    let mut p = Prover::new();
-    let mut steps = p.long_history();
-    steps.extend(p.steps(&w, START, START, &[true]));
-    let x1h = h_of("X1");
-    let txs = w.body[&x1h].clone();
-    let mut q = p.clone();
-    let wit = q.block_witnesses(&txs, &mut [false].into_iter());
-    steps.push(Step::Block(ScanBlock { height: x1h, txs, witnesses: wit }));
-    match refused(&genesis(), &w, &steps) {
-        ScanError::Halt { reason, .. } => assert!(reason.contains("aggregate")),
-        e => panic!("{e:?}"),
-    }
+    let r = apply(&mut genesis(), &ctx(&w), &steps).unwrap();
+    assert_eq!(r.decisions[1].outcome, Outcome::Rejected("proofless spend without an aggregate"));
 }
 
 // ───────────────────────────── state across batches ─────────────────────────────
