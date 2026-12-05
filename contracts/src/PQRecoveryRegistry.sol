@@ -26,12 +26,9 @@ pragma solidity 0.8.39;
 ///
 /// No owner, no upgrade, no pause, no fees.
 contract PQRecoveryRegistry {
-    /// @dev Algorithm ids. 0 is invalid. Ids 1-5 name NIST schemes; 0x80 and above are left to future drafts.
-    uint8 public constant ALG_ML_DSA_44 = 1;
-    uint8 public constant ALG_ML_DSA_65 = 2;
-    uint8 public constant ALG_ML_DSA_87 = 3;
-    uint8 public constant ALG_FALCON_512 = 4;
-    uint8 public constant ALG_SLH_DSA_SHA2_128S = 5;
+    /// @dev `alg` is an ERC-8801 scheme byte (0x01-0x03 ML-DSA-44/65/87, 0x11-0x13 SLH-DSA-SHA2-128s/192s/256s),
+    /// so `commitment` is keccak256 of an ERC-8801 credential. 0 is invalid. The registry does not restrict the
+    /// byte further, so schemes added later need no new registry.
 
     /// @notice Blocks a seal must age before it can be revealed: about one day of 12-second slots.
     uint256 public constant ROTATION_DELAY = 7200;
