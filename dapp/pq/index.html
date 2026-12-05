@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://tacit-node-gw.onrender.com" crossorigin>
 <!-- preload-roots: /pq/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/pq/app.js?cb=815ad0f3">
+<link rel="modulepreload" href="/pq/app.js?cb=fd5c617c">
 <link rel="modulepreload" href="/vendor/tacit-mldsa.min.js">
 <link rel="modulepreload" href="/vendor/bip39-english.js">
 <link rel="modulepreload" href="/pq/core.js?cb=e2156938">
@@ -157,6 +157,13 @@ ol.words li::before { content: counter(w); color: var(--mute); font-size: 10.5px
 .check textarea { min-height: 96px; margin-top: 0; }
 .check button { min-height: 42px; }
 .about { margin: 0; font-size: 14px; line-height: 1.55; }
+/* Q-Day: the formation behind the page (invaders.js draws it) and the way into the game */
+#pq-sky { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; opacity: .1; transition: opacity .6s; }
+html[data-quiet="1"] #pq-sky { opacity: 0; }
+html.sky body { background-color: transparent; }
+.play { display: inline-flex; align-items: center; gap: 7px; margin: 18px auto 0; padding: 7px 14px 7px 11px; border: 1px solid var(--hair-2); border-radius: 999px; background: transparent; color: var(--mute); font: 500 11px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; cursor: pointer; }
+.play svg { width: 11px; height: 11px; fill: currentColor; }
+.play:hover { color: var(--ink); border-color: var(--ink); }
 .chains-l { margin: 18px 0 0; font: 500 10.5px/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
 .chains { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 12px; }
 .linkbtn.inl { display: inline; margin: 0; font: inherit; text-transform: none; letter-spacing: 0; }
@@ -539,6 +546,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <section class="hero">
       <h1>Your account, <em>after quantum</em></h1>
       <p class="sub">Commit to a post-quantum key now, while your signatures are still safe. One transaction, 24 words.</p>
+      <button class="play" id="play" type="button"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z"/></svg>Play Q-Day</button>
     </section>
 
     <div class="stack">
@@ -621,6 +629,6 @@ seal(sealOf(account, 0xD1, commitment′, rotationHash′ at n + 1, secret at n)
   <!-- chrome:foot:end -->
 
 </div>
-<script type="module" src="/pq/app.js?cb=815ad0f3"></script>
+<script type="module" src="/pq/app.js?cb=fd5c617c"></script>
 </body>
 </html>

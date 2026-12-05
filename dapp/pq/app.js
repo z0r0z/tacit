@@ -421,7 +421,11 @@ function checkPhrase() {
 }
 
 // ── paint ──
+// Q-Day, the page's game, and the formation behind the page: loaded after the page is up, and quiet whenever words are on screen.
+const arcade = () => import('/pq/invaders.js?cb=d6a01053');
+const playQDay = () => arcade().then((m) => m.play()).catch(() => {});
 function paint() {
+  document.documentElement.dataset.quiet = S.words || rotating() ? '1' : '';
   const chip = $('#wallet-chip');
   chip.hidden = false;
   $('#wallet-label').textContent = S.account ? short(S.account, 4) : 'Connect';
@@ -467,6 +471,7 @@ function makePanel() {
         e.contestedAt ? kv('Disputed', h('span', { class: 'err' }, day(e.contestedAt))) : null,
         S.tx ? kv('Transaction', scan(`tx/${S.tx}`, short(S.tx, 8))) : null),
       S.phase === 'done' ? h('div', { class: 'callout good' }, h('b', {}, 'Keep your 24 words safe. '), S.source === 'pqid' ? 'Your PQ ID phrase opens this backup too.' : 'They are the only way to use or change this backup.') : null,
+      S.phase === 'done' ? h('button', { class: 'btn ghost', type: 'button', onclick: playQDay }, 'Celebrate: play Q-Day') : null,
       e.permanent ? null : h('button', { class: 'linkbtn', type: 'button', onclick: rotStart }, 'Change the backup key'),
       OUT.make];
   }
@@ -566,6 +571,8 @@ function boot() {
   // A wallet that already trusts this site gives the account without a prompt.
   p?.request?.({ method: 'eth_accounts' }).then((a) => { if (a?.[0] && !chosen) { chosen = p; useAccount(a[0]).catch(() => {}); } }).catch(() => {});
   window.addEventListener('pagehide', forget);
+  $('#play').addEventListener('click', playQDay);
   paint();
+  setTimeout(() => arcade().then((m) => m.sky()).catch(() => {}), 1500);
 }
 boot();
