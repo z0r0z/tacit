@@ -7,7 +7,10 @@
 
 const ZORGS = [7, 42, 100, 1337, 2500].map((n) => `/crowd/art/zorg-${n}.svg`);
 const ZOMBIS = ['era-1', 'era-500', 'era-2500', 'era-7777', 'era-10000', 'zorg-5', 'zorg-14', 'zorg-57', 'zorgified'].map((n) => `/zombi/assets/nft/${n}.png`);
-const HI = 'pq-qday-hi';
+const HI = 'pq-qday-hi', RUNS = 'pq-qday-runs';
+// The field is the same size on every screen (480 x 720, fitted to the window), and the game runs in fixed steps from a seed that is the day's date,
+// so a score means the same thing on a phone and a computer, and everyone gets the same waves, bombs and drops on a given day.
+const LW = 480, LH = 720, STEP = 1 / 120;
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 // (also while words are typed into any box: a phrase being checked)
@@ -33,8 +36,9 @@ async function zombi(url) {
   const img = new Image();
   img.src = url;
   await img.decode();
-  const N = img.naturalWidth, c = canvas(N, N), g = c.getContext('2d');
-  g.drawImage(img, 0, 0);
+  // Cut at 192 px a side, however big the picture is: the creatures are drawn at 34 to 60 px, and the cut touches every pixel several times.
+  const N = Math.min(img.naturalWidth, 192), c = canvas(N, N), g = c.getContext('2d');
+  g.drawImage(img, 0, 0, N, N);
   const d = g.getImageData(0, 0, N, N), p = d.data, mid = N / 2;
   const keep = new Uint8Array(N * N);
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
@@ -240,6 +244,7 @@ function sound() {
     shot() { sweep(1400, 700, 0.07, 'triangle', 0.08); },
     hit() { bell(PENTA[(Math.random() * PENTA.length) | 0], 0.4, 0.8); },
     boss() { [0, 2, 4, 7].forEach((k, i) => bell(PENTA[k % PENTA.length] * (k > 5 ? 2 : 1), 0.35, 0.9, i * 0.07)); },
+    power() { [3, 5, 7].forEach((k, i) => bell(PENTA[k], 0.3, 0.7, i * 0.06)); },
     hurt() { sweep(320, 60, 0.5, 'sawtooth', 0.12); },
     wave() { [0, 1, 2, 3, 4, 5].forEach((k, i) => bell(PENTA[k], 0.32, 1.1, i * 0.09)); },
     over() { [4, 3, 2, 0].forEach((k, i) => bell(PENTA[k] / 2, 0.35, 1.3, i * 0.22)); },
@@ -265,6 +270,8 @@ const STYLE = `
 .qd-card h2 em { color: #A39B85; }
 .qd-card p { margin: 0; max-width: 26em; color: #A39B85; font: 14px/1.5 var(--mono); }
 .qd-card .go { min-width: 200px; min-height: 52px; margin-top: 8px; padding: 0 22px; border: 0; border-radius: 14px; background: #EDE5CF; color: #07090c; font: 500 15px/1 var(--sans, var(--mono)); cursor: pointer; }
+.qd-card .runs { margin: 0; padding: 0; list-style: none; color: #A39B85; font: 13px/1.7 var(--mono); }
+.qd-card .runs li.me { color: #EDE5CF; }
 .qd-card .keys { font-size: 12px; opacity: .8; }
 .qd-card .share { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-width: 200px; min-height: 48px; padding: 0 20px; border: 1px solid rgba(237,229,207,.3); border-radius: 14px; color: #EDE5CF; font: 500 14px/1 var(--sans, var(--mono)); text-decoration: none; }
 .qd-card .share:hover { border-color: #EDE5CF; }
@@ -289,6 +296,7 @@ export async function play() {
       <button type="button" data-sound aria-label="Sound on" aria-pressed="false">${ICON.off}</button><button type="button" data-close aria-label="Close">×</button></div>
     <canvas></canvas>
     <div class="qd-card" data-card><h2>Q-<em>Day</em></h2><p data-say>Hold the line for Ethereum.</p>
+      <ol class="runs" data-runs hidden></ol>
       <img data-shot alt="" hidden>
       <button class="go" type="button" data-go>Start</button>
       <a class="share" data-share target="_blank" rel="noopener noreferrer" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg>Share your score</a>
@@ -309,16 +317,22 @@ export async function play() {
 
   let W = 0, H = 0;
   const G = { state: 'title', score: 0, wave: 1, lives: 3 };
-  let ship, shot, bombs, aliens, fleet, shields, boss, bits, stars, keys = new Set(), aim = null, firing = false, last = 0, raf = 0, hurtUntil = 0, banner = null;
+  let ship, shots = [], bombs, aliens, fleet, shields, boss, bits, stars, drops = [], keys = new Set(), aim = null, firing = false, last = 0, raf = 0, hurtUntil = 0, banner = null, acc = 0, cool = 0, ox = 0, oy = 0, k = 1, rs = 1;
+  const rnd = () => { rs = (rs + 0x6D2B79F5) | 0; let t = Math.imul(rs ^ (rs >>> 15), 1 | rs); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const now0 = new Date(), DAY = now0.getUTCFullYear() * 10000 + (now0.getUTCMonth() + 1) * 100 + now0.getUTCDate(), DAYS = now0.toISOString().slice(0, 10);
+  $('[data-say]').textContent = `Daily run ${DAYS}: the same waves for everyone. Chain hits for a bigger multiplier, catch the drops.`;
+  const loadRuns = () => { try { const a = JSON.parse(localStorage.getItem(RUNS) || '[]'); return Array.isArray(a) ? a.filter((r) => r && Number.isFinite(r.s)).slice(0, 5) : []; } catch { return []; } };
+  const saveRuns = (a) => { try { localStorage.setItem(RUNS, JSON.stringify(a)); } catch { } };
 
   function size() {
     const r = Math.min(devicePixelRatio || 1, 2), b = cv.getBoundingClientRect();
-    W = b.width; H = b.height;
-    cv.width = W * r; cv.height = H * r;
-    g.setTransform(r, 0, 0, r, 0, 0);
+    W = LW; H = LH;
+    cv.width = b.width * r; cv.height = b.height * r;
+    k = Math.min(b.width / LW, b.height / LH) || 1;
+    ox = (b.width - LW * k) / 2; oy = (b.height - LH * k) / 2;
+    g.setTransform(r * k, 0, 0, r * k, r * ox, r * oy);
     g.imageSmoothingEnabled = false;
     stars = Array.from({ length: 70 }, () => ({ x: Math.random() * W, y: Math.random() * H, s: Math.random() * 1.4 + 0.3, v: Math.random() * 14 + 4 }));
-    if (ship) { ship.y = H - 48; ship.x = Math.min(ship.x, W - ship.w / 2); }
   }
   // the fleet takes about three quarters of the width, so it has room to march
   // (and no more than about 45% of the height, five rows deep, on a short screen)
@@ -340,10 +354,11 @@ export async function play() {
         shields.push({ x: x0 + x * cell, y: y0 + y * cell, c: cell, hp: 2 });
       }
     }
-    shot = null; bombs = []; boss = null;
+    shots = []; bombs = []; boss = null; drops = []; G.clean = true;
   }
   function reset() {
-    Object.assign(G, { score: 0, wave: 1, lives: 3 });
+    Object.assign(G, { score: 0, wave: 1, lives: 3, streak: 0, maxMult: 1, rapid: 0, spread: 0, t: 0, clean: true });
+    rs = DAY; hurtUntil = 0; cool = 0; acc = 0; banner = null;
     ship = { x: W / 2, y: H - 48, w: 38 };
     bits = [];
     newWave();
@@ -373,6 +388,20 @@ export async function play() {
     pals.set(src, out.length ? out : ['#EDE5CF']);
     return pals.get(src);
   }
+  const mult = () => Math.min(5, 1 + Math.floor(G.streak / 4));
+  function award(pts, x, y, text) {
+    const before = G.score, m = mult();
+    G.score += pts * m;
+    G.maxMult = Math.max(G.maxMult, mult());
+    if (Math.floor(G.score / 5000) > Math.floor(before / 5000) && G.lives < 5) { G.lives++; banner = { x: W / 2, y: H / 2 - 50, t: 1.2, text: 'Extra ship' }; sfx.power(); }
+    else if (text) banner = { x, y, t: 1.1, text: `${text}${m > 1 ? ` ×${m}` : ''}` };
+  }
+  const KINDS = { rapid: ['R', '#ffd166', 'Rapid fire'], spread: ['S', '#9fb3ff', 'Triple shot'], life: ['+', '#ff7a8a', 'Extra ship'] };
+  function drop(x, y, force) {
+    if (!force && rnd() > 0.07) return;
+    const roll = rnd();
+    drops.push({ x, y, kind: roll < 0.42 ? 'rapid' : roll < 0.84 ? 'spread' : 'life' });
+  }
   function hitShield(x, y, w, h) {
     for (const s of shields) if (s.hp > 0 && x < s.x + s.c && x + w > s.x && y < s.y + s.c && y + h > s.y) { s.hp--; return true; }
     return false;
@@ -397,7 +426,7 @@ export async function play() {
     if (G.state === 'over' || G.state === 'title') reset();
     G.state = 'run';
     $('[data-card]').hidden = true;
-    last = performance.now();
+    last = performance.now(); acc = 0;
     cancelAnimationFrame(raf);
     raf = requestAnimationFrame(tick);
   }
@@ -413,8 +442,15 @@ export async function play() {
     try { if (G.score >= best) localStorage.setItem(HI, String(best)); } catch { }
     const top = G.score && G.score >= best;
     const n = G.score.toLocaleString('en-US');
-    const line = `${top ? 'New best' : 'Score'}: ${n} · wave ${G.wave}`;
-    const text = G.score ? `${top ? 'New best' : 'Score'}: ${n} on Q-Day (wave ${G.wave}).\n\nBack up your keys, play qday, and chill:` : null;
+    const combo = G.maxMult > 1 ? `, ×${G.maxMult} combo` : '';
+    const line = `${top ? 'New best' : 'Score'}: ${n} · wave ${G.wave}${combo}`;
+    const text = G.score ? `${top ? 'New best' : 'Score'}: ${n} on Q-Day (wave ${G.wave}${combo}).\n\nBack up your keys, play qday, and chill:` : null;
+    const runs = G.score ? [...loadRuns(), { s: G.score, w: G.wave, d: DAYS }].sort((a, b) => b.s - a.s).slice(0, 5) : loadRuns();
+    if (G.score) saveRuns(runs);
+    const mine = runs.findIndex((r) => r.s === G.score && r.d === DAYS);
+    const ol = $('[data-runs]');
+    ol.replaceChildren(...runs.map((r, i) => Object.assign(document.createElement('li'), { className: i === mine ? 'me' : '', textContent: `${i + 1}. ${r.s.toLocaleString('en-US')} · wave ${r.w} · ${r.d}` })));
+    ol.hidden = !runs.length;
     say(`Q-<em>Day</em>`, line, 'Play again', text);
     if (!G.score) return;
     const run = { score: G.score, wave: G.wave };
@@ -425,8 +461,8 @@ export async function play() {
     say(`Q-<em>Day</em>`, line, 'Play again', text, c.toDataURL('image/png'));
   }
 
-  function update(dt, now) {
-    const u = fleet.u;
+  function update(dt) {
+    const now = (G.t += dt), u = fleet.u;
     // ship
     let vx = 0;
     if (keys.has('ArrowLeft') || keys.has('a')) vx -= 1;
@@ -434,10 +470,16 @@ export async function play() {
     if (vx) ship.x += vx * 360 * dt;
     else if (aim !== null) ship.x += Math.max(-1, Math.min(1, (aim - ship.x) / 12)) * 420 * dt;
     ship.x = Math.max(ship.w / 2 + 6, Math.min(W - ship.w / 2 - 6, ship.x));
-    if ((firing || keys.has(' ') || keys.has('ArrowUp') || keys.has('w')) && !shot) { shot = { x: ship.x, y: ship.y - ship.w / 2 }; sfx.shot(); }
-    if (shot) {
-      shot.y -= 640 * dt;
-      if (shot.y < 0 || hitShield(shot.x - 1.5, shot.y, 3, 12)) shot = null;
+    G.rapid = Math.max(0, G.rapid - dt); G.spread = Math.max(0, G.spread - dt); cool -= dt;
+    if ((firing || keys.has(' ') || keys.has('ArrowUp') || keys.has('w')) && cool <= 0 && (G.rapid > 0 ? shots.length < 9 : !shots.length)) {
+      const sy = ship.y - ship.w / 2;
+      shots.push({ x: ship.x, y: sy, vx: 0 });
+      if (G.spread > 0) shots.push({ x: ship.x - 6, y: sy, vx: -95, side: 1 }, { x: ship.x + 6, y: sy, vx: 95, side: 1 });
+      cool = G.rapid > 0 ? 0.13 : 0.2; sfx.shot();
+    }
+    for (const s of shots) {
+      s.y -= 640 * dt; s.x += s.vx * dt;
+      if (s.y < 0 || s.x < 0 || s.x > W || hitShield(s.x - 1.5, s.y, 3, 12)) { s.dead = true; if (!s.side) G.streak = 0; }
     }
     // fleet: steps faster as it thins
     const alive = aliens.filter((a) => a.alive);
@@ -454,47 +496,69 @@ export async function play() {
     // hits on the fleet
     for (const a of alive) {
       const p = at(a);
-      if (shot && shot.x > p.x && shot.x < p.x + u && shot.y < p.y + u && shot.y + 12 > p.y) {
-        a.alive = false; shot = null; G.score += a.pts; sfx.hit(); burst(p.x + u / 2, p.y + u / 2, a.art); hud();
+      for (const s of shots) {
+        if (s.dead || s.x <= p.x || s.x >= p.x + u || s.y >= p.y + u || s.y + 12 <= p.y) continue;
+        a.alive = false; s.dead = true; G.streak++; award(a.pts, p.x + u / 2, p.y, ''); sfx.hit(); burst(p.x + u / 2, p.y + u / 2, a.art); drop(p.x + u / 2, p.y + u / 2); hud();
+        break;
       }
+      if (!a.alive) continue;
       if (p.y + u >= ship.y - 10) { G.lives = 0; burst(ship.x, ship.y, ETH, 40); return over(); }
       for (const s of shields) if (s.hp > 0 && p.x < s.x + s.c && p.x + u > s.x && p.y < s.y + s.c && p.y + u > s.y) s.hp = 0;
     }
+    shots = shots.filter((s) => !s.dead);
     // bombs from the lowest zorg of a column
-    if (alive.length && Math.random() < dt * (0.9 + G.wave * 0.35)) {
-      const cols = [...new Set(alive.map((a) => a.k))], k = cols[(Math.random() * cols.length) | 0];
-      const a = alive.filter((b) => b.k === k).sort((x, y) => y.r - x.r)[0], p = at(a);
-      bombs.push({ x: p.x + u / 2, y: p.y + u, v: 170 + G.wave * 18 + Math.random() * 60 });
+    if (alive.length && rnd() < dt * (0.9 + G.wave * 0.35)) {
+      const cols = [...new Set(alive.map((a) => a.k))], c = cols[(rnd() * cols.length) | 0];
+      const a = alive.filter((b) => b.k === c).sort((x, y) => y.r - x.r)[0], p = at(a);
+      bombs.push({ x: p.x + u / 2, y: p.y + u, v: 170 + G.wave * 18 + rnd() * 60 });
     }
     for (const b of bombs) {
       b.y += b.v * dt;
       if (hitShield(b.x - 2, b.y, 4, 10)) b.dead = true;
       else if (now > hurtUntil && Math.abs(b.x - ship.x) < ship.w / 2 - 4 && b.y + 10 > ship.y - ship.w / 2 + 6 && b.y < ship.y + ship.w / 2) {
-        b.dead = true; G.lives--; hurtUntil = now + 1400; sfx.hurt(); burst(ship.x, ship.y, ETH, 30);
+        b.dead = true; G.lives--; G.clean = false; G.streak = 0; G.rapid = 0; G.spread = 0; hurtUntil = now + 1.4; sfx.hurt(); burst(ship.x, ship.y, ETH, 30);
         if (G.lives <= 0) return over();
       }
       if (b.y > H) b.dead = true;
     }
     bombs = bombs.filter((b) => !b.dead);
-    // a zombi crosses now and then
-    if (!boss && zombis.length && Math.random() < dt / 8) {
-      const dir = Math.random() < 0.5 ? 1 : -1, w = u * 1.3;
-      boss = { x: dir > 0 ? -w : W + w, y: 6, w, dir, m: zombis[(Math.random() * zombis.length) | 0] };
+    // a zombi crosses now and then, and always drops something
+    if (!boss && zombis.length && rnd() < dt / 8) {
+      const dir = rnd() < 0.5 ? 1 : -1, w = u * 1.3;
+      boss = { x: dir > 0 ? -w : W + w, y: 6, w, dir, m: zombis[(rnd() * zombis.length) | 0] };
     }
     if (boss) {
       boss.x += boss.dir * 120 * dt;
       const h = boss.w * (boss.m.height / boss.m.width);
-      if (shot && shot.x > boss.x && shot.x < boss.x + boss.w && shot.y < boss.y + h) {
-        const pts = [100, 150, 200, 300][(Math.random() * 4) | 0];
-        G.score += pts; shot = null; sfx.boss(); burst(boss.x + boss.w / 2, boss.y + h / 2, boss.m, 40);
-        banner = { x: boss.x + boss.w / 2, y: boss.y + h / 2, t: 1.1, text: String(pts) }; boss = null; hud();
+      const hit = shots.find((s) => s.x > boss.x && s.x < boss.x + boss.w && s.y < boss.y + h);
+      if (hit) {
+        hit.dead = true; G.streak += 2;
+        const pts = [100, 150, 200, 300][(rnd() * 4) | 0];
+        award(pts, boss.x + boss.w / 2, boss.y + h / 2, String(pts)); sfx.boss(); burst(boss.x + boss.w / 2, boss.y + h / 2, boss.m, 40);
+        drop(boss.x + boss.w / 2, boss.y + h / 2, true); boss = null; hud();
       } else if (boss.x > W + boss.w * 2 || boss.x < -boss.w * 2) boss = null;
     }
-    if (!aliens.some((a) => a.alive)) { G.wave++; sfx.wave(); banner = { x: W / 2, y: H / 2, t: 1.6, text: `Wave ${G.wave}` }; newWave(); hud(); }
+    // drops fall to the ship
+    for (const d of drops) {
+      d.y += 90 * dt;
+      if (Math.abs(d.x - ship.x) < ship.w / 2 + 8 && Math.abs(d.y - ship.y) < ship.w / 2 + 8) {
+        d.dead = true; sfx.power();
+        if (d.kind === 'rapid') G.rapid = 9; else if (d.kind === 'spread') G.spread = 10; else if (G.lives < 5) G.lives++;
+        banner = { x: ship.x, y: ship.y - 40, t: 1.1, text: KINDS[d.kind][2] };
+      } else if (d.y > H) d.dead = true;
+    }
+    drops = drops.filter((d) => !d.dead);
+    if (!aliens.some((a) => a.alive)) {
+      const bonus = G.clean ? 500 * G.wave : 0;
+      G.score += bonus;
+      G.wave++; sfx.wave(); banner = { x: W / 2, y: H / 2, t: 1.6, text: bonus ? `Wave ${G.wave}  +${bonus}` : `Wave ${G.wave}` }; newWave(); hud();
+    }
   }
 
   function draw(now, dt) {
-    g.clearRect(0, 0, W, H);
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cv.width, cv.height); g.restore();
+    g.fillStyle = '#0b0e13'; g.fillRect(0, 0, W, H);
+    g.save(); g.beginPath(); g.rect(0, 0, W, H); g.clip();
     g.fillStyle = '#EDE5CF';
     for (const s of stars) { s.y += s.v * dt; if (s.y > H) s.y = 0; g.globalAlpha = 0.25 + s.s * 0.25; g.fillRect(s.x, s.y, s.s, s.s); }
     g.globalAlpha = 1;
@@ -508,9 +572,15 @@ export async function play() {
     for (const s of shields) if (s.hp > 0) { g.fillStyle = s.hp > 1 ? '#8fcf9a' : 'rgba(143,207,154,.45)'; g.fillRect(s.x + 0.5, s.y + 0.5, s.c - 1, s.c - 1); }
     g.fillStyle = '#ff5a4a';
     for (const b of bombs) { g.fillRect(b.x - 2, b.y, 4, 4); g.fillRect(b.x, b.y + 4, 2, 3); g.fillRect(b.x - 2, b.y + 7, 4, 3); }
-    if (shot) { g.fillStyle = '#9fb3ff'; g.fillRect(shot.x - 1.5, shot.y, 3, 12); }
+    g.fillStyle = '#9fb3ff';
+    for (const s of shots) g.fillRect(s.x - 1.5, s.y, 3, 12);
+    for (const d of drops) {
+      const [ch, col] = KINDS[d.kind];
+      g.fillStyle = col; g.fillRect(d.x - 9, d.y - 9, 18, 18);
+      g.fillStyle = '#07090c'; g.font = `600 13px ${css('--mono') || 'monospace'}`; g.textAlign = 'center'; g.fillText(ch, d.x, d.y + 4.5);
+    }
     if (G.state === 'run' || G.state === 'paused') {
-      if (!(now < hurtUntil && ((now / 90) | 0) % 2)) g.drawImage(ETH, ship.x - ship.w / 2, ship.y - ship.w / 2, ship.w, ship.w);
+      if (!(G.t < hurtUntil && ((G.t * 11) | 0) % 2)) g.drawImage(ETH, ship.x - ship.w / 2, ship.y - ship.w / 2, ship.w, ship.w);
       for (let i = 0; i < G.lives - 1; i++) g.drawImage(ETH, 10 + i * 22, H - 26, 18, 18);
     }
     for (const b of bits) { b.x += b.vx * dt; b.y += b.vy * dt; b.vy += 220 * dt; b.life -= dt; g.globalAlpha = Math.max(0, Math.min(1, b.life * 2)); g.fillStyle = b.c; g.fillRect(b.x, b.y, 3, 3); }
@@ -524,12 +594,22 @@ export async function play() {
       if (banner.t <= 0) banner = null;
     }
     g.fillStyle = 'rgba(143,207,154,.35)'; g.fillRect(0, H - 6, W, 1);
+    if (G.state === 'run' || G.state === 'paused') {
+      g.textAlign = 'left'; g.font = `500 13px ${css('--mono') || 'monospace'}`;
+      let ty = 18;
+      if (mult() > 1) { g.fillStyle = '#EDE5CF'; g.fillText(`×${mult()} combo`, 10, ty); ty += 17; }
+      for (const [t, n, col] of [['Rapid', G.rapid, '#ffd166'], ['Triple', G.spread, '#9fb3ff']]) if (n > 0) { g.fillStyle = col; g.fillRect(10, ty - 8, Math.min(1, n / 9) * 54, 4); g.fillText(t, 70, ty - 3); ty += 17; }
+    }
+    g.restore();
   }
   function tick(now) {
-    const dt = Math.min(0.05, (now - last) / 1000);
+    const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
-    if (G.state === 'run') update(dt, now);
-    draw(now, G.state === 'run' || G.state === 'over' ? dt : 0);
+    if (G.state === 'run') {
+      acc += dt;
+      while (acc >= STEP && G.state === 'run') { acc -= STEP; update(STEP); }
+    } else acc = 0;
+    draw(now, G.state === 'run' || G.state === 'over' ? Math.min(0.05, dt) : 0);
     if (G.state === 'run' || bits.length || banner) raf = requestAnimationFrame(tick);
   }
 
@@ -559,7 +639,7 @@ export async function play() {
     if ([' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'a', 'd', 'w'].includes(k)) { e.preventDefault(); keys.add(k); }
   });
   d.addEventListener('keyup', (e) => keys.delete(e.key.length === 1 ? e.key.toLowerCase() : e.key));
-  const point = (e) => { const b = cv.getBoundingClientRect(); aim = e.clientX - b.left; };
+  const point = (e) => { const b = cv.getBoundingClientRect(); aim = (e.clientX - b.left - ox) / k; };
   cv.addEventListener('pointerdown', (e) => { cv.setPointerCapture(e.pointerId); point(e); firing = true; });
   cv.addEventListener('pointermove', (e) => { if (firing || e.pointerType === 'mouse') point(e); });
   for (const t of ['pointerup', 'pointercancel']) cv.addEventListener(t, () => { firing = false; if (touch) aim = null; });

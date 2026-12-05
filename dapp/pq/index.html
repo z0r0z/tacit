@@ -20,7 +20,7 @@
 <link rel="preconnect" href="https://tacit-node-gw.onrender.com" crossorigin>
 <!-- preload-roots: /pq/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/pq/app.js?cb=25f6cab4">
+<link rel="modulepreload" href="/pq/app.js?cb=4c62b1c5">
 <link rel="modulepreload" href="/vendor/tacit-mldsa.min.js">
 <link rel="modulepreload" href="/vendor/bip39-english.js">
 <link rel="modulepreload" href="/pq/core.js?cb=e2156938">
@@ -168,8 +168,11 @@ html.sky body { background-color: transparent; }
 .play { display: inline-flex; align-items: center; gap: 7px; margin: 0; padding: 7px 14px 7px 11px; border: 1px solid var(--hair-2); border-radius: 999px; background: transparent; color: var(--mute); font: 500 11px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; cursor: pointer; }
 .play svg { width: 11px; height: 11px; fill: currentColor; }
 .play:hover { color: var(--ink); border-color: var(--ink); }
+/* on a phone the site's help button slides away, as it does while the page scrolls, whenever it would cover a button or field here (app.js decides) */
+@media (max-width: 560px) { html.pq-dodge .hw:not(:has(#hw-p:not([hidden]))) .hw-b { transform: translateX(calc(100% + 24px)); opacity: 0; pointer-events: none; transition: transform .25s ease, opacity .2s; } }
 /* the questions: one line each, the answer under it */
-#p-faq details { margin: 0; padding: 0; border-top: 1px solid var(--hair); font-size: 14px; }
+#p-make:empty { min-height: 230px; }
+    #p-faq details { margin: 0; padding: 0; border-top: 1px solid var(--hair); font-size: 14px; }
 #p-faq .eyebrow + details { border-top: 0; }
 #p-faq summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 48px; padding: 8px 0; color: var(--ink); list-style: none; }
 #p-faq summary::-webkit-details-marker { display: none; }
@@ -628,7 +631,7 @@ seal(sealOf(account, 0xD1, commitment′, rotationHash′ at n + 1, secret at n)
         </details>
         <details>
           <summary>What happens on Q-day?</summary>
-          <p>You hold a public, dated claim, made by your own key before any break. It does not move funds by itself: that takes Ethereum or the apps adopting a recovery that reads it. The more backups on it, the stronger the case for that.</p>
+          <p>You are already on the record. Your quantum-safe key was linked to your account before any break, in public and dated, and nobody can sign over it later. When Ethereum and the apps move to quantum-safe recovery, they read this registry, and your backup is there to prove the account is yours. Every backup added makes that path stronger.</p>
         </details>
         <details>
           <summary>Can someone else take over my backup?</summary>
@@ -640,7 +643,7 @@ seal(sealOf(account, 0xD1, commitment′, rotationHash′ at n + 1, secret at n)
         </details>
         <details>
           <summary>What if I lose the words?</summary>
-          <p>Your account and funds are not affected, but the backup can no longer be used or changed, and registering again does not replace it. Keep the words on paper, offline.</p>
+          <p>Your account and funds stay exactly as they are. The backup is tied to the words, so keep them on paper, offline, and you are set.</p>
         </details>
         <details>
           <summary>Is it safe to type the words here?</summary>
@@ -683,6 +686,6 @@ seal(sealOf(account, 0xD1, commitment′, rotationHash′ at n + 1, secret at n)
   <!-- chrome:foot:end -->
 
 </div>
-<script type="module" src="/pq/app.js?cb=25f6cab4"></script>
+<script type="module" src="/pq/app.js?cb=4c62b1c5"></script>
 </body>
 </html>
