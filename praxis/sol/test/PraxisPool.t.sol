@@ -12,6 +12,7 @@ interface Vm {
     function getNonce(address) external view returns (uint64);
     function computeCreateAddress(address, uint256) external pure returns (address);
     function createWallet(uint256) external returns (Wallet memory);
+    function load(address, bytes32) external view returns (bytes32);
 }
 
 struct Wallet {
@@ -538,6 +539,17 @@ contract PraxisPoolTest {
         deployPool(zero);
         vm.expectRevert(PraxisPool.Zero.selector);
         new PraxisPool(factory, locks, SIZE, makerList(), 0, words());
+    }
+
+    /// the gate program reads mapping slot 7 at keccak256(seed ‖ 7); moving it changes every gate built for it
+    function test_the_gate_slot() public {
+        fill(ALICE, ONE);
+        require(pool.seedOf(ONE) == SEED_ONE && pool.redeemKeyOf(SEED_ONE) == 0, "not yet");
+        vm.prank(ALICE);
+        pool.redeem(ONE, NEW_KEY);
+        bytes32 slot = keccak256(abi.encode(SEED_ONE, uint256(7)));
+        require(vm.load(address(pool), slot) == NEW_KEY, "slot 7 holds the key, by seed");
+        require(pool.redeemKeyOf(SEED_TWO) == 0, "only the burned lock's");
     }
 
     function test_the_curve_constants() public pure {

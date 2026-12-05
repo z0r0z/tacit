@@ -96,8 +96,12 @@ contract PraxisPool {
 
     mapping(bytes32 seed => mapping(uint256 slot => Share)) public shares;
     mapping(bytes32 seed => uint256) public shareCount;
-    /// the lock listed for a seed: what the gate program reads to find a seed's lock
+    /// the lock listed for a seed, and back
     mapping(bytes32 seed => bytes32) public outputKeyOf;
+    mapping(bytes32 outputKey => bytes32) public seedOf;
+    /// the key a lock's burn named, by seed: the one slot the gate program reads (praxis/DESIGN-gate.md §2). Its
+    /// storage position is fixed in that program; test_the_gate_slot pins it.
+    mapping(bytes32 seed => bytes32) public redeemKeyOf;
     /// the account a listed lock mints to, once booked
     mapping(bytes32 outputKey => address) public bookedBy;
 
@@ -224,6 +228,7 @@ contract PraxisPool {
         }
         if (!Secp256k1.isTweak(x, uint256(outputKey))) revert NotTheKey();
         outputKeyOf[seed] = outputKey;
+        seedOf[outputKey] = seed;
         // reverts if anyone reserved the key before
         locks.reserve(outputKey);
         emit Listed(outputKey, seed);
@@ -271,6 +276,8 @@ contract PraxisPool {
         token.burn(msg.sender, size * UNIT_SCALE);
         // reverts unless the pool still holds the claim
         locks.burn(outputKey, redeemKey);
+        // once: the burn above reverts on a lock burned before
+        redeemKeyOf[seedOf[outputKey]] = redeemKey;
         emit Redeemed(outputKey, msg.sender, redeemKey);
     }
 

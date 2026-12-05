@@ -1,0 +1,124 @@
+# The gate program: opening a Praxis lock for its redeemer
+
+Status: design. Nothing is built. It follows `DESIGN-open-listing.md`, whose pool fixes every lock's statement.
+
+## 1. What is fixed, and what the gate must prove
+
+Every share of a lock is encrypted to: a valid SP1 Groth16 proof exists for the public inputs
+`[gateVkey, gateDigest(seed), 0, VK_ROOT, 0]`. So the gate program commits exactly
+
+    gateValues(seed) = "tacit-praxis/gate/v1" ‖ chainid (32 bytes) ‖ pool (20 bytes) ‖ seed (32 bytes)
+
+and nothing else. Whoever holds an accepting proof for those values can decrypt every share and take the lock's
+coins. The gate must therefore accept only when, from its private inputs:
+
+1. **Ethereum, finalized:** a light client reaches a finalized execution state root of the chain `chainid` names,
+   starting from an anchor pinned in the program (§3).
+2. **The burn:** in that state, the pool's storage slot `redeemKeyOf[seed]` holds a nonzero key `K` (account proof
+   of `pool`, then storage proof of the slot).
+3. **The redeemer:** a BIP-340 signature by `K` over `sha256("tacit-praxis/open/v1" ‖ gateValues(seed))`.
+
+Without (3) anyone could build the proof from public data once the burn is final, and race the redeemer for the
+coins. With (3) only the holder of `K` can.
+
+**The witness is as secret as the lock's key.** Anyone holding the signature can run the gate and open the lock.
+The redeemer proves the gate on its own machine, to the end: core, compress, and the Groth16 wrap with nonce 0
+(the encoder fixes nonce 0; `praxis-encoder-design` §4). The signature never goes to a prover network. §4 keeps the
+gate small for this reason.
+
+## 2. The pool change it needs
+
+Today the burn's key is stored in `PraxisLocks.locks(outputKey).redeemKey`, and `PraxisLocks`' address sits in the
+pool's code as an immutable, not in storage. Reading it would mean proving the pool's code. Instead the pool
+records it itself, by seed:
+
+- `seedOf[outputKey]`, written by `list`;
+- `redeemKeyOf[seed]`, written by `redeem` (once: a lock burns once).
+
+The gate then reads one slot of one account: `pool`, the account named in its public values, at
+`keccak256(seed ‖ uint256(7))` (mapping slot 7, pinned by `test_the_gate_slot`). The slot is a program constant.
+
+This trusts the pool's code to write the slot only on a real burn. The makers checked that code before sharing:
+the pool's address is in every lock's statement.
+
+## 3. Trusting an Ethereum state
+
+**Choice: the sync-committee light client**, the same audited code (`helios-consensus-core` 0.11.1, as in
+`contracts/sp1/eth-reflection`) Tacit already runs. The program pins:
+
+- `genesis_validators_root` of the chain, and asserts that `chainid` in the public values is that chain's id
+  (one build per chain: a Sepolia gate and a mainnet gate have different vkeys);
+- a weak-subjectivity anchor: one sync committee's root at a known period, as eth-reflection pins
+  `ETH_GENESIS_SYNC_COMMITTEE`.
+
+From the anchor, every sync-committee handoff (one per ~27 hours, ~320 a year) leads to the committee that signed
+the finalized header at or after the burn.
+
+**Trust this adds.** 2/3 of a 512-validator committee signing a false header could open every lock. Sync-committee
+signatures are not slashable today, so that is a bribe, not a stake, and it is the same assumption eth-reflection
+and the Bitcoin side already make for Mode B. The value it can reach is the whole pool.
+
+## 4. Two programs, so the redeemer's part stays small
+
+- **`eth-chain`** (public, any prover): walks committee handoffs from the anchor and verifies a finality update.
+  It commits `(anchor, finalizedSlot, executionStateRoot, committeeRoot)`. Each proof verifies the previous one
+  (recursion with its own vkey passed in and committed), so a proof for today costs one step, not every step since
+  the anchor. Its inputs are all public, so anyone may produce and publish its proofs: a keeper, Tacit's prover box,
+  the Succinct network.
+- **`gate`** (the redeemer, locally): verifies one `eth-chain` proof whose vkey is pinned and whose anchor is the
+  pinned anchor, then the account and storage proofs against its `executionStateRoot`, then the signature. A few
+  hashes, two MPT proofs, one BIP-340 verify, one recursive verify.
+
+`gateVkey` therefore pins `eth-chain`'s vkey too. Both freeze with the first lock.
+
+A first prototype on Sepolia can skip the recursion and walk the handoffs inline from a recent anchor.
+
+## 5. The hard problem: a frozen program against a changing Ethereum
+
+A lock's statement cannot change, so its gate cannot be upgraded. Ethereum's consensus formats do change:
+
+- fork versions enter every signing domain;
+- the light-client header and the positions of `finalized_checkpoint` and `next_sync_committee` in `BeaconState`
+  move when the state or the block body is restructured. ePBS (EIP-7732), planned for a coming fork, moves the
+  execution payload out of the beacon block.
+
+**What survives.** A frozen gate can prove any state from before the first fork it does not understand, forever:
+the handoffs up to that state are all in formats it knows. So a lock stays openable after such a fork **as long as
+it was burned before the fork**. Opening can come later.
+
+**Rules that follow** (pool side, not yet drafted):
+
+1. **Gate generations.** A pool takes locks of one gate. When a fork the gate does not understand is announced
+   (months ahead), a new pool with a new gate starts taking deposits.
+2. **Burn before the fork.** Every lock of the old gate must be burned before the fork activates. Holders do this
+   by redeeming; a keeper can do it in cycles: burn one lock, open it, deposit the coins in the new pool, mint,
+   burn the next. A lock still unburned at the fork is stuck for good.
+3. **Fork versions as input.** eth-reflection already takes the fork schedule as a prover input and pins only
+   `genesis_validators_root`. That covers forks that change only versions, so only format-changing forks force a
+   new generation. Whether choosing the schedule can make the code read the wrong `BeaconState` position needs its
+   own review before the gate relies on it.
+
+**The alternative not taken:** prove the redemption on Bitcoin instead, whose header and merkle formats have not
+changed since 2009. The burn happens on Ethereum, so this needs the burn carried to Bitcoin first. It is the more
+durable design and a much larger one.
+
+## 6. Fixed with the gate
+
+- The SP1 release: its Groth16 wrap circuit must be the ceremony's (v6.1.0) and its recursion vk root must equal
+  `VK_ROOT`. eth-reflection builds on `sp1-zkvm` 6.2; check the root before choosing.
+- `gateVkey`, and with it `eth-chain`'s vkey and the anchor.
+- The storage slot of `redeemKeyOf`.
+
+## 7. Quantum
+
+The redeem key `K` and the lock's taproot output are secp256k1, and Groth16 rests on BN254: Shor breaks all three.
+Nothing here makes the path quantum-resistant.
+
+## 8. Steps
+
+1. Pool: `seedOf`, `redeemKeyOf`, a storage-layout test. Done (draft PR #236).
+2. Measure: cycles of one handoff and one finality update in SP1 (eth-reflection's host prints them), and the time
+   and memory of a local Groth16 wrap with nonce 0 on a machine a redeemer has.
+3. Prototype the gate on Sepolia, inline handoffs from a recent anchor, against the draft pool on a fork.
+4. `eth-chain` with recursion.
+5. Review §5.3 and the gate as a whole, then freeze.
