@@ -3683,11 +3683,31 @@ function bytesEqual(a, b) {
   return d === 0;
 }
 
-function deriveBlinding(myPriv, theirPubBytes, anchorBytes, voutIdx) {
+// A 0x6F output's opening key: SHA-256("tacit-cxfer-pq-v1" ‖ ECDH_x ‖ kss ‖ ct) in place of SHA-256(ECDH_x), so it
+// needs the ML-KEM secret as well as the curve one. `pq` = { kss, ct }, or null for a classical output.
+const CXFER_PQ_DOMAIN = new TextEncoder().encode('tacit-cxfer-pq-v1');
+function _ecdhSeed(myPriv, theirPubBytes, pq) {
   bytesToPoint(theirPubBytes);
-  const shared = secp.getSharedSecret(myPriv, theirPubBytes);
-  const sharedX = shared.slice(1);
-  const seed = sha256(sharedX);
+  const sharedX = secp.getSharedSecret(myPriv, theirPubBytes).slice(1);
+  if (!pq) return sha256(sharedX);
+  if (!(pq.kss instanceof Uint8Array) || pq.kss.length !== 32 || !(pq.ct instanceof Uint8Array) || pq.ct.length !== KEM_CT_LEN) throw new Error('pq keying needs a 32-byte secret and its 1088-byte ciphertext');
+  return sha256(concatBytes(CXFER_PQ_DOMAIN, sharedX, pq.kss, pq.ct));
+}
+// This wallet's ML-KEM-768 decapsulation, per Bitcoin key (the front page sets it where the key has a post-quantum root).
+const BTC_KEM = new Map();
+function setBtcKem(myPriv, decaps) {
+  const id = (myPriv instanceof Uint8Array ? bytesToHex(myPriv) : String(myPriv).replace(/^0x/, '')).toLowerCase();
+  if (typeof decaps === 'function') BTC_KEM.set(id, decaps); else BTC_KEM.delete(id);
+}
+// → { kss, ct } for a 0x6F output's ciphertext this key can open, else null
+function cxferPqFor(myPriv, kemCt) {
+  if (!(kemCt instanceof Uint8Array) || kemCt.length !== KEM_CT_LEN) return null;
+  const d = BTC_KEM.get((myPriv instanceof Uint8Array ? bytesToHex(myPriv) : String(myPriv).replace(/^0x/, '')).toLowerCase());
+  if (!d) return null;
+  try { const kss = d(kemCt); return kss instanceof Uint8Array && kss.length === 32 ? { kss, ct: kemCt } : null; } catch { return null; }
+}
+function deriveBlinding(myPriv, theirPubBytes, anchorBytes, voutIdx, pq = null) {
+  const seed = _ecdhSeed(myPriv, theirPubBytes, pq);
   const voutLE = new Uint8Array(4);
   new DataView(voutLE.buffer).setUint32(0, voutIdx >>> 0, true);
   const out = hmac(sha256, seed, concatBytes(BLIND_DOMAIN, anchorBytes, voutLE));
@@ -3752,10 +3772,8 @@ function deriveMintAmountKeystream(myPriv, anchorBytes) {
 const AMOUNT_DOMAIN = new TextEncoder().encode('tacit-amount-v1');
 const AMOUNT_SELF_DOMAIN = new TextEncoder().encode('tacit-amount-self-v1');
 
-function deriveAmountKeystreamECDH(myPriv, theirPubBytes, anchorBytes, voutIdx) {
-  bytesToPoint(theirPubBytes);
-  const shared = secp.getSharedSecret(myPriv, theirPubBytes);
-  const seed = sha256(shared.slice(1));
+function deriveAmountKeystreamECDH(myPriv, theirPubBytes, anchorBytes, voutIdx, pq = null) {
+  const seed = _ecdhSeed(myPriv, theirPubBytes, pq);
   const voutLE = new Uint8Array(4);
   new DataView(voutLE.buffer).setUint32(0, voutIdx >>> 0, true);
   return hmac(sha256, seed, concatBytes(AMOUNT_DOMAIN, anchorBytes, voutLE)).slice(0, 8);
@@ -3781,6 +3799,7 @@ const DOMAIN_AXFER_VAR_STEALTH = new TextEncoder().encode('tacit-axfer-var-steal
 const STEALTH_DOMAIN_BY_OPCODE = new Map([
   [0x22, DOMAIN_CXFER_STEALTH],
   [0x23, DOMAIN_CXFER_STEALTH],
+  [0x6F, DOMAIN_CXFER_STEALTH], // DRAFT post-quantum CXFER: a flagged output's tweak is also keyed by its ML-KEM secret (stealthSharedPq)
   [0x26, DOMAIN_AXFER_STEALTH],
   [0x37, DOMAIN_AXFER_VAR_STEALTH],
   [0x3C, DOMAIN_AXFER_STEALTH],
@@ -5622,6 +5641,12 @@ const ENVELOPE_MAGIC = new TextEncoder().encode('TACIT');
 const ENVELOPE_VERSION = 0x01;
 const T_CETCH    = 0x21;
 const T_CXFER_BPP = 0x22;
+// DRAFT post-quantum transfer (SPEC §3.4): the 0x22 body, then `kem_mask ‖ kem_ct(1088) × popcount(kem_mask)` after the
+// range proof. A flagged output opens with keys from ECDH AND its ML-KEM-768 secret (deriveBlinding's `pq`).
+// Not sent by this wallet: the pinned reflection program must accept 0x6F first, or its outputs never onboard.
+const T_CXFER_PQ = 0x6F;
+const KEM_CT_LEN = 1088;
+function _isBpp(op) { return op === T_CXFER_BPP || op === T_CXFER_PQ; }
 
 const BPP_DISABLE_MAINNET_KEY = 'tacit-bpp-disable-mainnet-v1';
 const BPP_DISABLE_SIGNET_KEY = 'tacit-bpp-disable-signet-v1';
@@ -5875,10 +5900,26 @@ function encodeCXferBppPayload({ assetId, kernelSig, outputs, rangeproof }) {
   return concatBytes(...parts);
 }
 
+// The 0x6F form: `kemCts` is [{ index, ct }] in output order, one ML-KEM-768 ciphertext per output that has one.
+function encodeCXferPqPayload({ kemCts = [], ...rest }) {
+  const n = rest.outputs.length;
+  let mask = 0;
+  const cts = [...kemCts].sort((a, b) => a.index - b.index);
+  for (const { index, ct } of cts) {
+    if (!Number.isInteger(index) || index < 0 || index >= n || (mask & (1 << index))) throw new Error('kem ciphertext index out of range or repeated');
+    if (!(ct instanceof Uint8Array) || ct.length !== KEM_CT_LEN) throw new Error('kem ciphertext must be 1088 bytes');
+    mask |= 1 << index;
+  }
+  const body = encodeCXferBppPayload(rest);
+  body[0] = T_CXFER_PQ;
+  return concatBytes(body, new Uint8Array([mask]), ...cts.map((c) => c.ct));
+}
+
 function decodeCXferBppPayload(payload) {
   if (!payload) return null;
   if (payload.length < 1 + 32 + 64 + 1 + (33 + 8) + 2) return null;
-  if (payload[0] !== T_CXFER_BPP) return null;
+  if (!_isBpp(payload[0])) return null;
+  const pq = payload[0] === T_CXFER_PQ;
   let p = 1;
   const assetId = payload.slice(p, p + 32); p += 32;
   const kernelSig = payload.slice(p, p + 64); p += 64;
@@ -5893,9 +5934,20 @@ function decodeCXferBppPayload(payload) {
   }
   if (p + 2 > payload.length) return null;
   const rpLen = payload[p] | (payload[p + 1] << 8); p += 2;
-  if (p + rpLen !== payload.length) return null;
+  let rpEnd = payload.length;
+  if (pq) {
+    const at = p + rpLen;
+    if (at >= payload.length) return null;
+    const mask = payload[at];
+    if (n < 8 && (mask >> n) !== 0) return null;
+    let k = 0; for (let b = mask; b; b >>= 1) k += b & 1;
+    if (at + 1 + k * KEM_CT_LEN !== payload.length) return null;
+    for (let i = 0, q = at + 1; i < n; i++) if (mask & (1 << i)) { outputs[i].kemCt = payload.slice(q, q + KEM_CT_LEN); q += KEM_CT_LEN; }
+    rpEnd = at;
+  }
+  if (p + rpLen !== rpEnd) return null;
   const rangeproof = payload.slice(p, p + rpLen);
-  return { kind: 'cxfer_bpp', assetId, kernelSig, outputs, rangeproof };
+  return { kind: pq ? 'cxfer_pq' : 'cxfer_bpp', assetId, kernelSig, outputs, rangeproof };
 }
 
 function encodeAxferPayload({ assetId, assetInputCount, kernelSig, outputs, rangeproof }) {
@@ -13883,8 +13935,8 @@ function _historyParents(env, tx) {
   const at = (i) => [tx.vin[i].txid, tx.vin[i].vout];
   const inputs = (end) => Array.from({ length: Math.max(0, Math.min(end, tx.vin.length) - 1) }, (_, i) => at(i + 1));
   const op = env.opcode;
-  if (op === T_CXFER || op === T_BURN || op === T_CXFER_BPP || op === T_CXFER_BOUND) {
-    const dec = op === T_BURN ? decodeCBurnPayload(env.payload) : op === T_CXFER_BPP ? decodeCXferBppPayload(env.payload)
+  if (op === T_CXFER || op === T_BURN || _isBpp(op) || op === T_CXFER_BOUND) {
+    const dec = op === T_BURN ? decodeCBurnPayload(env.payload) : _isBpp(op) ? decodeCXferBppPayload(env.payload)
       : op === T_CXFER_BOUND ? decodeCXferBoundPayload(env.payload) : decodeCXferPayload(env.payload);
     return dec ? inputs(tx.vin.length) : [];
   }
@@ -14501,7 +14553,7 @@ async function _validateOutpointSingle(txidHex, vout, validatedSet, fetchTx, met
     return kernelOk;
   }
 
-  if (env.opcode === T_CXFER_BPP) {
+  if (_isBpp(env.opcode)) {
     if (!bppEnabled()) {
       markAll(1, false);
       return false;
@@ -15524,7 +15576,7 @@ async function requireValidatedLot(txidHex, vout, label = "the seller's lot") {
 // the same ancestors again: only outpoints that this check proved from two sources, and only when every transaction it read is confirmed and of a type
 // whose validity rests on Bitcoin alone (a note whose validity rests on Ethereum or the pool is checked afresh every time).
 const _lotProvedSession = new Map(), _LOT_PROVED_TTL_MS = 30 * 60_000, _LOT_PROVED_MAX = 6000;
-const _bitcoinOnlyLotOpcodes = () => new Set([T_CETCH, T_MINT, T_PMINT, T_CXFER, T_CXFER_BPP, T_AXFER, T_AXFER_BPP, T_AXFER_VAR, T_AXFER_VAR_BPP, T_PREAUTH_BID, T_PREAUTH_BID_VAR]);
+const _bitcoinOnlyLotOpcodes = () => new Set([T_CETCH, T_MINT, T_PMINT, T_CXFER, T_CXFER_BPP, T_CXFER_PQ, T_AXFER, T_AXFER_BPP, T_AXFER_VAR, T_AXFER_VAR_BPP, T_PREAUTH_BID, T_PREAUTH_BID_VAR]);
 function _lotTxBitcoinOnly(tx, allowed) {
   if (!tx?.status?.confirmed) return false;
   try { const env = _txOutputEnvelope(tx); return !!env && allowed.has(env.opcode); } catch { return false; }
@@ -15603,7 +15655,7 @@ async function getParentEnvelopeData(parentEnv, vout, parentTxid, why = null) {
     if (!d || vout >= d.outputs.length) return null;
     return { assetIdHex: bytesToHex(d.assetId), commitment: d.outputs[vout].commitment };
   }
-  if (parentEnv.opcode === T_CXFER_BPP) {
+  if (_isBpp(parentEnv.opcode)) {
     const d = decodeCXferBppPayload(parentEnv.payload);
     if (!d || vout >= d.outputs.length) return null;
     return { assetIdHex: bytesToHex(d.assetId), commitment: d.outputs[vout].commitment };
@@ -16300,11 +16352,11 @@ function _poolUxSingleton() {
 let _burndepUx = null, _burndepUxNet = null;
 const _noteOpener = makeNoteOpener({
   hexToBytes, concatBytes, reverseBytes, decodeEnvelopeScript,
-  decodePayload: (opcode, payload) => (opcode === T_CXFER_BPP ? decodeCXferBppPayload(payload) : opcode === T_CXFER ? decodeCXferPayload(payload)
+  decodePayload: (opcode, payload) => (_isBpp(opcode) ? decodeCXferBppPayload(payload) : opcode === T_CXFER ? decodeCXferPayload(payload)
     : opcode === T_CXFER_BOUND ? decodeCXferBoundPayload(payload) : opcode === T_AXFER ? decodeAxferPayload(payload)
     : opcode === T_AXFER_BPP ? decodeAxferBppPayload(payload) : null),
   deriveAmountKeystreamECDH, deriveAmountKeystreamSelf, decryptAmount, deriveBlinding, deriveChangeBlinding, pedersenCommit, bytesToPoint,
-  firstInputSenderKey, changeForms,
+  firstInputSenderKey, changeForms, cxferPqFor,
 });
 function _burndepUxSingleton() {
   const net = NET.name;
@@ -16564,14 +16616,14 @@ async function _openingOfOwnNote(txid, vout, commitment) {
   const parent = await getTx(txid);
   const env = parent && _txOutputEnvelope(parent);
   if (!env) return null;
-  const decode = env.opcode === T_CXFER ? decodeCXferPayload : env.opcode === T_CXFER_BPP ? decodeCXferBppPayload : env.opcode === T_CXFER_BOUND ? decodeCXferBoundPayload : null;
+  const decode = env.opcode === T_CXFER ? decodeCXferPayload : _isBpp(env.opcode) ? decodeCXferBppPayload : env.opcode === T_CXFER_BOUND ? decodeCXferBoundPayload : null;
   const o = decode && decode(env.payload)?.outputs?.[vout];
   const first = parent.vin?.[1];
   if (!o || !first) return null;
   const prev = firstInputNeedsPrevScript(first) ? (await getTx(first.txid))?.vout?.[first.vout]?.scriptpubkey : null;
   const sender = firstInputSenderKey(first, prev), own = bytesToHex(wallet.pub);
   const found = openTransferOutput({
-    priv: wallet.priv, pub: wallet.pub, senderPubHex: sender && sender.slice(2) === own.slice(2) ? own : sender, vout, ct: o.encryptedAmount, commitment: o.commitment,
+    priv: wallet.priv, pub: wallet.pub, senderPubHex: sender && sender.slice(2) === own.slice(2) ? own : sender, vout, ct: o.encryptedAmount, commitment: o.commitment, kemCt: o.kemCt || null,
     anchorBytes: concatBytes(reverseBytes(hexToBytes(first.txid)), Uint8Array.of(first.vout & 0xff, (first.vout >>> 8) & 0xff, (first.vout >>> 16) & 0xff, (first.vout >>> 24) & 0xff)),
   });
   return fits(found) ? { amount: found.amount, blinding: found.blinding } : null;
@@ -16874,15 +16926,18 @@ function firstInputSenderKey(vin, prevScript = null) {
 // whether telling the sender takes the spent output's script, read apart (see firstInputSenderKey)
 function firstInputNeedsPrevScript(vin) { return !!vin && !vin.prevout && _isKeyPathWitness(vin.witness || []); }
 
-function openTransferOutput({ priv, pub, senderPubHex, anchorBytes, vout, ct, commitment }) {
+// `kemCt`: the output's ML-KEM ciphertext in a 0x6F transfer. Such an output opens from the sender's side only with this
+// key's ML-KEM secret too (cxferPqFor); change stays the self forms.
+function openTransferOutput({ priv, pub, senderPubHex, anchorBytes, vout, ct, commitment, kemCt = null }) {
   const fits = (amount, blinding) => { try { return pedersenCommit(amount, blinding).equals(bytesToPoint(commitment)); } catch { return false; } };
   const inRange = (v) => v >= 0n && v < (1n << 64n);
-  if (senderPubHex) {
+  const pq = kemCt ? cxferPqFor(priv, kemCt) : null, ecdhOk = !kemCt || !!pq;
+  if (senderPubHex && ecdhOk) {
     try {
       const senderPub = hexToBytes(senderPubHex);
-      const candidate = decryptAmount(ct, deriveAmountKeystreamECDH(priv, senderPub, anchorBytes, vout));
+      const candidate = decryptAmount(ct, deriveAmountKeystreamECDH(priv, senderPub, anchorBytes, vout, pq));
       if (inRange(candidate)) {
-        const r = deriveBlinding(priv, senderPub, anchorBytes, vout);
+        const r = deriveBlinding(priv, senderPub, anchorBytes, vout, pq);
         if (fits(candidate, r)) return { amount: candidate, blinding: r, path: 'ecdh', senderPubHex: null };
       }
     } catch { /* not a key: not an output it sent here */ }
@@ -16894,10 +16949,10 @@ function openTransferOutput({ priv, pub, senderPubHex, anchorBytes, vout, ct, co
       if (fits(candidate, r)) return { amount: candidate, blinding: r, path: 'self', senderPubHex: null };
     }
   }
-  if (!senderPubHex && pub) {
-    const candidate = decryptAmount(ct, deriveAmountKeystreamECDH(priv, pub, anchorBytes, vout));
+  if (!senderPubHex && pub && ecdhOk) {
+    const candidate = decryptAmount(ct, deriveAmountKeystreamECDH(priv, pub, anchorBytes, vout, pq));
     if (inRange(candidate)) {
-      const r = deriveBlinding(priv, pub, anchorBytes, vout);
+      const r = deriveBlinding(priv, pub, anchorBytes, vout, pq);
       if (fits(candidate, r)) return { amount: candidate, blinding: r, path: 'ecdh', senderPubHex: bytesToHex(pub) };
     }
   }
@@ -17047,10 +17102,10 @@ async function _scanHoldingsImpl() {
       const meta = getAssetMeta(assetIdHex);
       if (meta) { ticker = meta.ticker; decimals = meta.decimals; }
       onChainCommitment = dec.commitment;
-    } else if (env.opcode === T_CXFER || env.opcode === T_AXFER || env.opcode === T_BURN || env.opcode === T_CXFER_BPP || env.opcode === T_AXFER_BPP || env.opcode === T_CXFER_BOUND) {
+    } else if (env.opcode === T_CXFER || env.opcode === T_AXFER || env.opcode === T_BURN || _isBpp(env.opcode) || env.opcode === T_AXFER_BPP || env.opcode === T_CXFER_BOUND) {
       const dec = env.opcode === T_CXFER       ? decodeCXferPayload(env.payload)
                 : env.opcode === T_AXFER       ? decodeAxferPayload(env.payload)
-                : env.opcode === T_CXFER_BPP   ? decodeCXferBppPayload(env.payload)
+                : _isBpp(env.opcode)   ? decodeCXferBppPayload(env.payload)
                 : env.opcode === T_CXFER_BOUND ? decodeCXferBoundPayload(env.payload)
                 : env.opcode === T_AXFER_BPP   ? decodeAxferBppPayload(env.payload)
                                                : decodeCBurnPayload(env.payload);
@@ -17648,10 +17703,10 @@ async function _scanHoldingsImpl() {
       }
     }
 
-    if (env.opcode === T_CXFER || env.opcode === T_AXFER || env.opcode === T_BURN || env.opcode === T_CXFER_BPP || env.opcode === T_AXFER_BPP || env.opcode === T_CXFER_BOUND) {
+    if (env.opcode === T_CXFER || env.opcode === T_AXFER || env.opcode === T_BURN || _isBpp(env.opcode) || env.opcode === T_AXFER_BPP || env.opcode === T_CXFER_BOUND) {
       const dec = env.opcode === T_CXFER       ? decodeCXferPayload(env.payload)
                 : env.opcode === T_AXFER       ? decodeAxferPayload(env.payload)
-                : env.opcode === T_CXFER_BPP   ? decodeCXferBppPayload(env.payload)
+                : _isBpp(env.opcode)   ? decodeCXferBppPayload(env.payload)
                 : env.opcode === T_CXFER_BOUND ? decodeCXferBoundPayload(env.payload)
                 : env.opcode === T_AXFER_BPP   ? decodeAxferBppPayload(env.payload)
                                                : decodeCBurnPayload(env.payload);
@@ -17664,7 +17719,7 @@ async function _scanHoldingsImpl() {
         let senderPubHex = await senderKeyOf(firstIn);
         if (senderPubHex === undefined) { senderUnread = true; senderPubHex = null; }
         const ct = dec.outputs[u.vout].encryptedAmount;
-        const opened = openTransferOutput({ priv: wallet.priv, pub: wallet.pub, senderPubHex, anchorBytes, vout: u.vout, ct, commitment: onChainCommitment });
+        const opened = openTransferOutput({ priv: wallet.priv, pub: wallet.pub, senderPubHex, anchorBytes, vout: u.vout, ct, commitment: onChainCommitment, kemCt: dec.outputs[u.vout].kemCt || null });
         let recovered = opened ? { amount: opened.amount, blinding: opened.blinding } : null;
         let recoveryPath = opened ? opened.path : null;
         if (opened && opened.senderPubHex) senderPubHex = opened.senderPubHex;
@@ -17699,7 +17754,7 @@ async function _scanHoldingsImpl() {
         }
         let stealthHitBlinding = null;
         let stealthTweakedSkHex = null;
-        if (recovered && (env.opcode === T_CXFER || env.opcode === T_CXFER_BPP)) {
+        if (recovered && (env.opcode === T_CXFER || _isBpp(env.opcode))) {
           const outScript = hexToBytes(tx.vout[u.vout]?.scriptpubkey || '');
           const classical = p2wpkhScript(wallet.pub);
           const isClassical = outScript.length === classical.length &&
@@ -17719,6 +17774,7 @@ async function _scanHoldingsImpl() {
                 networkTag: currentNetworkName(),
                 domain: STEALTH_DOMAIN_BY_OPCODE.get(env.opcode),
                 txAnchorHead: stealthTxAnchorHead(tx.vin[1].txid, tx.vin[1].vout),
+                pqOf: _stealthPqOf(dec),
               });
               const hit = credits.find(c => c.voutIndex === u.vout);
               if (hit) {
@@ -17892,7 +17948,7 @@ async function _scanHoldingsImpl() {
           const out = tx?.vout?.[vout];
           const env = tx ? _txOutputEnvelope(tx) : null;
           const dec = env?.opcode === T_CXFER ? decodeCXferPayload(env.payload)
-                    : env?.opcode === T_CXFER_BPP ? decodeCXferBppPayload(env.payload) : null;
+                    : _isBpp(env?.opcode) ? decodeCXferBppPayload(env.payload) : null;
           const commitment = dec && vout < dec.outputs.length ? dec.outputs[vout].commitment
                            : (/^0[23][0-9a-f]{64}$/.test(String(e.commitmentHex || '')) ? hexToBytes(e.commitmentHex) : null);
           const utxo = { txid, vout, value: Number.isInteger(out?.value) ? out.value : DUST, status: txStatus || {} };
@@ -24117,7 +24173,7 @@ function _stealthShape(tx) {
   if (!env) return { none: true, unread: true };
   if (!STEALTH_DOMAIN_BY_OPCODE.has(env.opcode)) return { none: true };
   const dec = env.opcode === T_CXFER       ? decodeCXferPayload(env.payload)
-            : env.opcode === T_CXFER_BPP   ? decodeCXferBppPayload(env.payload)
+            : _isBpp(env.opcode)   ? decodeCXferBppPayload(env.payload)
             : null;
   if (!dec) return { none: true, unread: true };
   return { env, dec };
@@ -24129,6 +24185,9 @@ const _stealthNeedsPrevout = (vin) => { const n = (vin.witness || []).length; re
 // The credits a stealth transfer holds for this key (none when it pays someone else): its inputs classified, and every output tried against the shared secret they make.
 // What a stealth transfer's credits are worked out from: its inputs classified, its output scripts, the domain its envelope names and the anchor of its first input. Bookkeeping
 // that costs next to nothing; the shared secret and every output tried against it (recipientScanTxForStealth) are the part that costs, here or in a worker (stealth-scan-workers.js).
+// A 0x6F transfer's outputs keyed with ML-KEM: for recipientScanTxForStealth's `pqOf`, and the vouts a worker leaves to the page.
+const _stealthPqOf = (dec) => (dec && dec.kind === 'cxfer_pq' ? (v) => (dec.outputs[v]?.kemCt ? cxferPqFor(wallet.priv, dec.outputs[v].kemCt) : undefined) : null);
+const _stealthKemVouts = (dec) => (dec && dec.kind === 'cxfer_pq' ? dec.outputs.flatMap((o, i) => (o.kemCt ? [i] : [])) : []);
 function _stealthJobOf(tx, shape) {
   const classifiedInputs = tx.vin.map((vin) => {
     const witness = (vin.witness || []).map(h => { try { return hexToBytes(h); } catch { return new Uint8Array(0); } });
@@ -24141,6 +24200,7 @@ function _stealthJobOf(tx, shape) {
     outputs: tx.vout.map(o => ({ script: hexToBytes(o.scriptpubkey || '') })),
     domain: STEALTH_DOMAIN_BY_OPCODE.get(shape.env.opcode),
     txAnchorHead: stealthTxAnchorHead(tx.vin[1].txid, tx.vin[1].vout),
+    kemVouts: _stealthKemVouts(shape.dec),
   };
 }
 // The credits a stealth transfer holds for this key (none when it pays someone else).
@@ -24148,6 +24208,7 @@ function _stealthCreditsOf(tx, shape) {
   const job = _stealthJobOf(tx, shape);
   return recipientScanTxForStealth({
     ...job,
+    pqOf: _stealthPqOf(shape.dec),
     walletPriv: wallet.priv, walletPub: wallet.pub,
     networkTag: currentNetworkName(),
   });
@@ -24214,10 +24275,12 @@ async function discoverStealthFromTxid(txidHex, { merge = true } = {}) {
   for (const credit of credits) {
     if (credit.voutIndex >= dec.outputs.length) continue;
     const ct = dec.outputs[credit.voutIndex].encryptedAmount;
-    const ks = deriveAmountKeystreamECDH(wallet.priv, senderPub, anchorBytes, credit.voutIndex);
+    const kemCt = dec.outputs[credit.voutIndex].kemCt, pq = kemCt ? cxferPqFor(wallet.priv, kemCt) : null;
+    if (kemCt && !pq) continue;
+    const ks = deriveAmountKeystreamECDH(wallet.priv, senderPub, anchorBytes, credit.voutIndex, pq);
     const amount = decryptAmount(ct, ks);
     if (amount < 0n || amount >= (1n << 64n)) continue;
-    const r = deriveBlinding(wallet.priv, senderPub, anchorBytes, credit.voutIndex);
+    const r = deriveBlinding(wallet.priv, senderPub, anchorBytes, credit.voutIndex, pq);
     const onChainCommitment = dec.outputs[credit.voutIndex].commitment;
     try {
       if (!pedersenCommit(amount, r).equals(bytesToPoint(onChainCommitment))) continue;
@@ -31894,18 +31957,20 @@ async function importShareLink(linkOrHash) {
     reverseBytes(hexToBytes(firstAssetIn.txid)),
     (() => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, firstAssetIn.vout >>> 0, true); return b; })(),
   );
-  const blinding = deriveBlinding(wallet.priv, senderPub, anchorBytes, d.vout);
-  const expectedC = pedersenCommit(d.amount, blinding);
   const envBytes = hexToBytes(tx.vin[0].witness[1]);
   const env = decodeEnvelopeScript(envBytes);
-  if (!env || (env.opcode !== T_CXFER && env.opcode !== T_CXFER_BPP)) {
+  if (!env || (env.opcode !== T_CXFER && !_isBpp(env.opcode))) {
     throw new Error('parent tx is not a CXFER');
   }
-  const dec = env.opcode === T_CXFER_BPP
+  const dec = _isBpp(env.opcode)
     ? decodeCXferBppPayload(env.payload)
     : decodeCXferPayload(env.payload);
   if (!dec || d.vout >= dec.outputs.length) throw new Error('vout outside envelope outputs');
   if (bytesToHex(dec.assetId) !== d.assetIdHex) throw new Error('asset_id mismatch between envelope and share-link');
+  const kemCt = dec.outputs[d.vout].kemCt, pq = kemCt ? cxferPqFor(wallet.priv, kemCt) : null;
+  if (kemCt && !pq) throw new Error('this transfer is sealed to a post-quantum key this wallet does not have');
+  const blinding = deriveBlinding(wallet.priv, senderPub, anchorBytes, d.vout, pq);
+  const expectedC = pedersenCommit(d.amount, blinding);
   const onChainC = dec.outputs[d.vout].commitment;
   if (bytesToHex(pointToBytes(expectedC)) !== bytesToHex(onChainC)) {
     throw new Error('commitment mismatch — share-link does not open the on-chain commitment');
@@ -31931,6 +31996,7 @@ async function importShareLink(linkOrHash) {
         networkTag: currentNetworkName(),
         domain: STEALTH_DOMAIN_BY_OPCODE.get(env.opcode),
         txAnchorHead: stealthTxAnchorHead(tx.vin[1].txid, tx.vin[1].vout),
+        pqOf: _stealthPqOf(dec),
       });
       const hit = credits.find(c => c.voutIndex === d.vout);
       if (hit) {
@@ -45839,7 +45905,7 @@ async function _crossCheckOneEntry(drop, entry) {
   if (!env) return { ok: false, reason: 'envelope decode failed' };
   let dec, label;
   if (env.opcode === T_CXFER)          { dec = decodeCXferPayload(env.payload);    label = 'CXFER'; }
-  else if (env.opcode === T_CXFER_BPP) { dec = decodeCXferBppPayload(env.payload); label = 'CXFER_BPP'; }
+  else if (_isBpp(env.opcode)) { dec = decodeCXferBppPayload(env.payload); label = 'CXFER_BPP'; }
   else if (env.opcode === T_AXFER)     { dec = decodeAxferPayload(env.payload);    label = 'T_AXFER'; }
   else return { ok: false, reason: `parent envelope is opcode 0x${env.opcode.toString(16)}, not CXFER, CXFER_BPP, or T_AXFER` };
   if (!dec) return { ok: false, reason: `${label} payload decode failed` };
@@ -63383,7 +63449,7 @@ if (typeof document !== 'undefined' && !globalThis.__TACIT_NO_INIT__) {
 }
 
 export {
-  setBtcSelfKey, changeForms,
+  setBtcSelfKey, changeForms, setBtcKem, cxferPqFor, encodeCXferPqPayload, T_CXFER_PQ,
   tacPickCandidates,
   G, H, ZERO, SECP_N, SECP_P, N_BITS,
   pedersenCommit, bytesToPoint, pointToBytes,

@@ -1671,7 +1671,7 @@ pub fn memo_root(memo_hashes: &[[u8; 32]]) -> [u8; 32] {
 /// `None` for an index with no canonical tacit vout under the opcode's layout (caller fails closed / skips).
 pub fn canonical_output_vout(opcode: u8, i: usize, n_outputs: usize) -> Option<u32> {
     match opcode {
-        0x23 | 0x22 | 0x26 | 0x3C | 0x39 => Some(i as u32), // identity (0x39 = generation-bound CXFER)
+        0x23 | 0x22 | 0x26 | 0x3C | 0x39 | 0x6F => Some(i as u32), // identity (0x39 = generation-bound CXFER, 0x6F = post-quantum CXFER)
         0x37 | 0x3D => match i {                     // interleaved (recipient @0, maker change @2)
             0 => Some(0),
             1 if n_outputs >= 2 => Some(2),

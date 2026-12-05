@@ -9,6 +9,7 @@ self.onmessage = ({ data }) => {
   const { id, walletPriv, walletPub, networkTag, jobs } = data || {};
   try {
     const nothing = jobs.map((j) => {
+      if (j.kemVouts && j.kemVouts.length) return undefined; // a 0x6F output needs the ML-KEM key, which stays on the page
       try { return recipientScanTxForStealth({ classifiedInputs: j.classifiedInputs, outputs: j.outputs, walletPriv, walletPub, networkTag, domain: j.domain, txAnchorHead: j.txAnchorHead }).length === 0; }
       catch { return undefined; }
     });

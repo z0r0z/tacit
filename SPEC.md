@@ -165,6 +165,7 @@ All derivations are HMAC-SHA-256 with a domain tag. The anchor is the first asse
 | Recipient blinding | `HMAC(SHA-256(ECDH_x), "tacit-blind-v1" ‖ anchor ‖ vout_LE) mod n` |
 | Recipient amount keystream | `HMAC(SHA-256(ECDH_x), "tacit-amount-v1" ‖ anchor ‖ vout_LE)[0..8]` |
 | Change blinding / keystream | `HMAC(priv, "tacit-change-v1" / "tacit-amount-self-v1" ‖ anchor ‖ vout_LE)` |
+| Post-quantum recipient (draft `0x6F`) | as the recipient rows, with `SHA-256("tacit-cxfer-pq-v1" ‖ ECDH_x ‖ kss ‖ kem_ct)` in place of `SHA-256(ECDH_x)` |
 | Etch blinding / keystream | `"tacit-etch-v1"` / `"tacit-etch-amount-v1"` from the issuer's key and the commit anchor |
 
 `amount_ct` is the 8-byte little-endian value XORed with its keystream. The recipient re-derives every
@@ -339,6 +340,35 @@ its outputs become notes bound to that deployment, spendable in its fast lane (�
 transfers, only TAC folds unbound; other assets onboard through `T_CXFER_BOUND`, a bridge burn, or as AMM,
 farm and bid outputs.
 
+**`T_CXFER_PQ` (0x6F): post-quantum confidential transfer. DRAFT, not live.** The `0x22` body byte for
+byte, then a KEM tail after the range proof:
+
+```
+0x6F ‖ asset_id(32) ‖ kernel_sig(64) ‖ N(1 ∈ {1,2,4,8}) ‖ (C(33) ‖ amount_ct(8))×N
+     ‖ rp_len(2 LE) ‖ rangeproof ‖ kem_mask(1) ‖ kem_ct(1088) × popcount(kem_mask)
+```
+
+Bit `i` of `kem_mask` says output `i` carries an ML-KEM-768 ciphertext, in output order. Bits at or above `N` must be
+zero, and the tail must end the envelope exactly. The rules are those of `0x22` over the same commitments: the
+ciphertexts take no part in the kernel or the range proof. A flagged output's blinding and amount keystream are the
+§2.6 recipient derivations keyed with `SHA-256("tacit-cxfer-pq-v1" ‖ ECDH_x ‖ kss ‖ kem_ct)`, where `kss` is the
+ML-KEM shared secret encapsulated to the recipient's key. Opening such an output then needs the recipient's ML-KEM
+secret as well as its curve key, so a recorded transaction stays sealed against a later break of secp256k1. Output
+positions, change derivations, destination binding and folding are those of `0x22`.
+
+The sender encapsulates with fresh randomness, or with a seed from its post-quantum root; never from its secp256k1
+key, since ML-KEM encapsulation is a deterministic function of its seed. The recipient's encapsulation key is
+published with its address (the `pq` lane), as for hybrid pool memos.
+
+Before any wallet sends `0x6F`, the reflection program that accepts it must be the pinned one (new verifying key),
+and the indexers must accept it; until then its outputs would not onboard and its inputs would still be spent.
+A flagged output paid to a stealth one-time address takes its tweak from the same ciphertext: the
+input-sum ECDH secret `s` becomes `SHA-256("tacit-cxfer-stealth-pq-v1" ‖ s ‖ kss ‖ kem_ct)` before the usual
+`"tacit-cxfer-stealth-v1"` blinding, so linking the address to its recipient needs the recipient's ML-KEM key too.
+A scanner passes over a flagged output it cannot decapsulate.
+
+Open item: the bound (`0x39`) and atomic (`0x26`/`0x3C`) families have no post-quantum form yet.
+
 **`T_MINT` (0x24): additional issuance.**
 
 ```
@@ -431,7 +461,8 @@ These stay in the validator so existing UTXOs keep their meaning. New flows use 
 | 0x65–0x69 | Cross-chain and cBTC (§3.6–3.7) |
 | 0x6C, 0x6D | Bitcoin-native shielded pool; live on mainnet, experimental (§3.10) |
 | 0x6E | `T_BTC_AGG`: one aggregate proof for a carrier's proofless `T_BTC_SPEND`s, read by the shielded-pool indexer |
-| 0x6A, 0x6B, 0x6F–0xFF | Free |
+| 0x6F | `T_CXFER_PQ`, post-quantum transfer (draft, §3.4) |
+| 0x6A, 0x6B, 0x70–0xFF | Free |
 
 A new opcode is claimed by updating this table together with `dapp/tacit.js`, `worker/src/index.js` and,
 if it folds into the pool, `cxfer-core` and the reflection guest.

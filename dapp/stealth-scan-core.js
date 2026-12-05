@@ -50,6 +50,14 @@ export function deriveStealthEcdhSharedSecret({ ourPriv, theirPub }) {
   return sha256(sharedXonly);
 }
 
+// A post-quantum (0x6F) output's shared secret: the curve one bound to the ML-KEM secret its ciphertext carries, so linking the
+// one-time address to the recipient needs the recipient's ML-KEM key, not only a break of the curve. `pq` = { kss(32), ct(1088) }.
+const STEALTH_PQ_DOMAIN = new TextEncoder().encode('tacit-cxfer-stealth-pq-v1');
+export function stealthSharedPq(shared, pq) {
+  if (!pq || !(pq.kss instanceof Uint8Array) || pq.kss.length !== 32 || !(pq.ct instanceof Uint8Array) || pq.ct.length !== 1088) throw new Error('pq stealth keying needs a 32-byte secret and its 1088-byte ciphertext');
+  return sha256(concatBytes(STEALTH_PQ_DOMAIN, shared, pq.kss, pq.ct));
+}
+
 export function deriveStealthBlindingFromShared({ shared, networkTag, domain, txAnchor }) {
   const tag = new Uint8Array([_stealthNetworkTagByte(networkTag) & 0xff]);
   const mac = hmac(sha256, shared, concatBytes(domain, tag, txAnchor));
@@ -86,8 +94,10 @@ export function _stealthU32le(n) {
 // makes for it. Two things differ from the version tacit.js had, neither of which can change what it returns: the wallet's public key is read into a point once, not once for each
 // output, and an output whose script is neither a 22-byte p2wpkh nor a 34-byte p2tr is passed over before anything is derived for it, because the comparison below can only
 // ever match one of those two.
+// `pqOf(v)` (0x6F transfers): undefined for an output with no ML-KEM ciphertext (the curve secret keys it), null for one this key
+// cannot decapsulate (it is passed over: it cannot be this key's), or { kss, ct } (the secret is bound to it, stealthSharedPq).
 export function recipientScanTxForStealth({
-  classifiedInputs, outputs, walletPriv, walletPub, networkTag, domain, txAnchorHead,
+  classifiedInputs, outputs, walletPriv, walletPub, networkTag, domain, txAnchorHead, pqOf = null,
 }) {
   const { aggregatePub } = aggregateStealthEligibleInputPubkeys(classifiedInputs);
   if (!aggregatePub) return [];
@@ -103,9 +113,11 @@ export function recipientScanTxForStealth({
     const couldBe = (out.length === 22 && out[0] === 0x00 && out[1] === 0x14) || (out.length === 34 && out[0] === 0x51 && out[1] === 0x20);
     if (!couldBe) continue;
     const txAnchor = concatBytes(txAnchorHead, _stealthU32le(v));
+    const pq = pqOf ? pqOf(v) : undefined;
+    if (pq === null) continue;
     let b;
     try {
-      b = deriveStealthBlindingFromShared({ shared, networkTag, domain, txAnchor });
+      b = deriveStealthBlindingFromShared({ shared: pq ? stealthSharedPq(shared, pq) : shared, networkTag, domain, txAnchor });
     } catch { continue; }
     let commit;
     try {

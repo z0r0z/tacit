@@ -1771,7 +1771,7 @@ export function makeConfidentialPool({ secp, keccak256, sha256 }) {
           }
           const kOutpoints = kIdx.map((k) => inOutpoints[k]);
           const assetPreserving = kIdx.every((k) => inAssets[k] === envAsset);
-          const destBound = !(tx.env.opcode === 0x22 || tx.env.opcode === 0x23)
+          const destBound = !(tx.env.opcode === 0x22 || tx.env.opcode === 0x23 || tx.env.opcode === 0x6f)
             || noteSpendsBindOutputs(tx.txData, kOutpoints);
           const legacyAdmissible = (tx.env.opcode === 0x5B || tx.env.opcode === 0x5C) || isLegacyBridgeAsset(envAsset);
           const hasSpends = kOutpoints.length > 0;

@@ -1037,10 +1037,17 @@ pub fn parse_cxfer_envelope(env: &[u8]) -> Option<([u8; 32], Vec<[u8; 33]>)> {
 /// interleaved maker-change destination (vout 2) is not bound by any maker signature, so a taker could re-key
 /// or destroy the maker's already-nullified change. They are rejected here (parse → None ⇒ the reflection skips
 /// them as an unsupported envelope; the vin-scan still retires their inputs, a self-burn for whoever crafts one).
+///
+/// Also accepts **`T_CXFER_PQ` (0x6F)**, the post-quantum confidential transfer (DRAFT, SPEC §3.4): the 0x22 body
+/// byte for byte, then a KEM tail after the range proof, `kem_mask(1) ‖ kem_ct(KEM_CT_LEN) × popcount(kem_mask)`.
+/// Bit `i` of the mask says output `i` carries an ML-KEM-768 ciphertext; bits at or above N must be zero and the
+/// tail must end the envelope exactly. The ciphertexts only key the recipient's opening (SPEC §2.6), so the
+/// conservation and range checks here are the 0x22 ones over the same commitments.
 pub fn parse_cxfer_envelope_full(env: &[u8]) -> Option<([u8; 32], [u8; 64], Vec<[u8; 33]>, Vec<u8>)> {
     let op = env.first().copied()?;
     let atomic = op == 0x26 || op == 0x3C;
-    if !(op == 0x23 || op == 0x22 || atomic) {
+    let pq = op == T_CXFER_PQ;
+    if !(op == 0x23 || op == 0x22 || atomic || pq) {
         return None;
     }
     let head = if atomic { 1 + 32 + 1 } else { 1 + 32 };
@@ -1062,11 +1069,54 @@ pub fn parse_cxfer_envelope_full(env: &[u8]) -> Option<([u8; 32], [u8; 64], Vec<
     }
     let rp_len = (env[p] as usize) | ((env[p + 1] as usize) << 8);
     p += 2;
-    if p + rp_len != env.len() {
+    let rp_end = if pq { pq_kem_tail_start(env, p, rp_len, n)? } else { env.len() };
+    if p + rp_len != rp_end {
         return None;
     }
     let range_proof = env[p..p + rp_len].to_vec();
     Some((asset, kernel_sig, commitments, range_proof))
+}
+
+/// The post-quantum confidential transfer (DRAFT, SPEC §3.4). Not live: wallets must not send it before a
+/// reflection program that accepts it is the pinned one, or its outputs never onboard.
+pub const T_CXFER_PQ: u8 = 0x6F;
+/// ML-KEM-768 ciphertext length.
+pub const KEM_CT_LEN: usize = 1088;
+
+/// Where a 0x6F envelope's range proof ends: the KEM tail `mask ‖ ct × popcount(mask)` must follow it and end the
+/// envelope exactly, with no mask bit at or above `n`. None when the tail is malformed.
+fn pq_kem_tail_start(env: &[u8], rp_at: usize, rp_len: usize, n: usize) -> Option<usize> {
+    let mask_at = rp_at.checked_add(rp_len)?;
+    let mask = *env.get(mask_at)?;
+    if n < 8 && (mask >> n) != 0 {
+        return None;
+    }
+    let tail = 1 + (mask.count_ones() as usize) * KEM_CT_LEN;
+    if mask_at + tail != env.len() {
+        return None;
+    }
+    Some(mask_at)
+}
+
+/// The KEM ciphertexts a 0x6F envelope carries, as `(output index, ciphertext)`. Empty for any other envelope.
+pub fn cxfer_pq_kem_cts(env: &[u8]) -> Vec<(usize, &[u8])> {
+    if env.first().copied() != Some(T_CXFER_PQ) || parse_cxfer_envelope_full(env).is_none() {
+        return Vec::new();
+    }
+    let n = env[1 + 32 + 64] as usize;
+    let p = 1 + 32 + 64 + 1 + n * (33 + 8);
+    let rp_len = (env[p] as usize) | ((env[p + 1] as usize) << 8);
+    let mask_at = p + 2 + rp_len;
+    let mask = env[mask_at];
+    let mut at = mask_at + 1;
+    let mut out = Vec::new();
+    for i in 0..n {
+        if mask & (1 << i) != 0 {
+            out.push((i, &env[at..at + KEM_CT_LEN]));
+            at += KEM_CT_LEN;
+        }
+    }
+    out
 }
 
 /// The fixed-amount atomic-settlement family's `asset_input_count` (T_AXFER 0x26 / T_AXFER_BPP 0x3C): the
@@ -3999,6 +4049,68 @@ mod tests {
         assert!(parse_cxfer_envelope(&bad).is_none(), "non-cxfer opcode");
         let mut badn = env.clone(); badn[97] = 3;
         assert!(parse_cxfer_envelope(&badn).is_none(), "invalid output count");
+    }
+
+    // T_CXFER_PQ (0x6F, DRAFT): the 0x22 body, then `kem_mask ‖ kem_ct × popcount(mask)`; parses to the same
+    // tuple as 0x22, and a tail that does not end the envelope exactly, or names an output past N, rejects.
+    #[test]
+    fn parse_cxfer_pq_envelope() {
+        let body = |op: u8| {
+            let mut env = vec![op];
+            env.extend_from_slice(&[0xAAu8; 32]);
+            env.extend_from_slice(&[0xBBu8; 64]);
+            env.push(2);
+            env.extend_from_slice(&[0x02u8; 33]); env.extend_from_slice(&[1u8; 8]);
+            env.extend_from_slice(&[0x03u8; 33]); env.extend_from_slice(&[2u8; 8]);
+            env.extend_from_slice(&5u16.to_le_bytes());
+            env.extend_from_slice(&[0x77u8; 5]);
+            env
+        };
+        let classic = parse_cxfer_envelope_full(&body(0x22)).expect("0x22 parses");
+        let mut env = body(T_CXFER_PQ);
+        env.push(0b01);
+        env.extend_from_slice(&[0xC1u8; KEM_CT_LEN]);
+        assert_eq!(parse_cxfer_envelope_full(&env), Some(classic.clone()), "same tuple as 0x22");
+        let cts = cxfer_pq_kem_cts(&env);
+        assert_eq!(cts.len(), 1);
+        assert_eq!(cts[0].0, 0);
+        assert_eq!(cts[0].1, &[0xC1u8; KEM_CT_LEN][..]);
+        assert_eq!(canonical_vout_ok(), true);
+
+        // both outputs carry a ciphertext
+        let mut both = body(T_CXFER_PQ);
+        both.push(0b11);
+        both.extend_from_slice(&[0xC1u8; KEM_CT_LEN]);
+        both.extend_from_slice(&[0xC2u8; KEM_CT_LEN]);
+        assert_eq!(parse_cxfer_envelope_full(&both), Some(classic.clone()));
+        assert_eq!(cxfer_pq_kem_cts(&both).iter().map(|c| c.0).collect::<Vec<_>>(), vec![0, 1]);
+
+        // an empty mask is valid (a 0x6F with no ciphertext)
+        let mut none = body(T_CXFER_PQ);
+        none.push(0);
+        assert_eq!(parse_cxfer_envelope_full(&none), Some(classic));
+        assert!(cxfer_pq_kem_cts(&none).is_empty());
+
+        // malformed tails reject
+        assert!(parse_cxfer_envelope_full(&body(T_CXFER_PQ)).is_none(), "0x6F needs its mask byte");
+        let mut short = env.clone(); short.pop();
+        assert!(parse_cxfer_envelope_full(&short).is_none(), "short ciphertext");
+        let mut long = env.clone(); long.push(0);
+        assert!(parse_cxfer_envelope_full(&long).is_none(), "trailing byte");
+        let mut past = body(T_CXFER_PQ);
+        past.push(0b100);
+        past.extend_from_slice(&[0xC1u8; KEM_CT_LEN]);
+        assert!(parse_cxfer_envelope_full(&past).is_none(), "mask bit at or above N");
+        // a 0x22 with a KEM tail is not a 0x22
+        let mut tailed = body(0x22);
+        tailed.push(0b01);
+        tailed.extend_from_slice(&[0xC1u8; KEM_CT_LEN]);
+        assert!(parse_cxfer_envelope_full(&tailed).is_none(), "0x22 keeps its exact length");
+        assert!(cxfer_pq_kem_cts(&body(0x22)).is_empty());
+    }
+
+    fn canonical_vout_ok() -> bool {
+        (0..8).all(|i| crate::canonical_output_vout(T_CXFER_PQ, i, 8) == Some(i as u32))
     }
 
     // T_CXFER_BOUND (0x39): the generation-bound CXFER wire shape — target(32) prepended to the T_CXFER body.

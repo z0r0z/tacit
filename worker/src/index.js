@@ -210,6 +210,8 @@ const DUST = 546;
 const ENVELOPE_MAGIC = new TextEncoder().encode('TACIT');
 const T_CETCH    = 0x21;
 const T_CXFER_BPP = 0x22; // BP+ variant of T_CXFER, identical wire shape
+const T_CXFER_PQ = 0x6F; // DRAFT post-quantum CXFER: the T_CXFER_BPP body + a KEM tail (kem_mask ‖ kem_ct(1088) × popcount) after the rangeproof
+const KEM_CT_LEN = 1088;
 const T_CXFER    = 0x23;
 const T_MINT     = 0x24;
 const T_BURN     = 0x25;
@@ -9879,7 +9881,7 @@ async function handleBackfillHolders(env, network, cors, opts = {}) {
     } else if (decoded.opcode === T_CXFER) {
       dec = decodeCXferPayload(decoded.payload);
       voutForOutput = (i) => i;
-    } else if (decoded.opcode === T_CXFER_BPP) {
+    } else if (decoded.opcode === T_CXFER_BPP || decoded.opcode === T_CXFER_PQ) {
       dec = decodeCXferBppPayload(decoded.payload);
       voutForOutput = (i) => i;
     } else if (decoded.opcode === T_AXFER_VAR) {
@@ -9991,7 +9993,7 @@ async function handleAuditTradeVolume(env, network, assetIdHex, opts) {
       let decoded;
       try { decoded = decodeEnvelopeScript(hexToBytes(wHex)); } catch { return { skipped: true }; }
       if (!decoded) return { skipped: true };
-      if (decoded.opcode === T_CXFER || decoded.opcode === T_CXFER_BPP) return { cxfer: true };
+      if (decoded.opcode === T_CXFER || (decoded.opcode === T_CXFER_BPP || decoded.opcode === T_CXFER_PQ)) return { cxfer: true };
       if (decoded.opcode !== T_AXFER && decoded.opcode !== T_AXFER_VAR) return { skipped: true };
       const decoder = decoded.opcode === T_AXFER ? decodeAxferPayload : decodeAxferVarPayload;
       const dx = decoder(decoded.payload);
@@ -15082,10 +15084,13 @@ function decodeCXferPayload(payload) {
 // of decodeCXferPayload except the opcode byte is 0x22 instead of 0x23. The
 // rangeproof is opaque to the worker (Bulletproofs+ verification is client-
 // side, same posture as standard BP).
+// Also decodes T_CXFER_PQ (0x6F, DRAFT): the same body, then `kem_mask ‖ kem_ct × popcount(kem_mask)` after the
+// rangeproof; bits at or above N must be zero and the tail must end the payload exactly (cxfer-core mirror).
 function decodeCXferBppPayload(payload) {
   if (!payload) return null;
   if (payload.length < 1 + 32 + 64 + 1) return null;
-  if (payload[0] !== T_CXFER_BPP) return null;
+  if (payload[0] !== T_CXFER_BPP && payload[0] !== T_CXFER_PQ) return null;
+  const pq = payload[0] === T_CXFER_PQ;
   let p = 1;
   const assetId = payload.slice(p, p + 32); p += 32;
   p += 64; // kernel_sig
@@ -15099,8 +15104,18 @@ function decodeCXferBppPayload(payload) {
     outputs.push({ commitment: bytesToHex(commitment) });
   }
   const rpLen = payload[p] | (payload[p + 1] << 8); p += 2;
-  if (p + rpLen !== payload.length) return null;
-  return { asset_id: bytesToHex(assetId), outputs };
+  if (!pq) {
+    if (p + rpLen !== payload.length) return null;
+    return { asset_id: bytesToHex(assetId), outputs };
+  }
+  const at = p + rpLen;
+  if (at >= payload.length) return null;
+  const mask = payload[at];
+  if (N < 8 && (mask >> N) !== 0) return null;
+  let k = 0; for (let b = mask; b; b >>= 1) k += b & 1;
+  if (at + 1 + k * KEM_CT_LEN !== payload.length) return null;
+  for (let i = 0, q = at + 1; i < N; i++) if (mask & (1 << i)) { outputs[i].kem_ct = bytesToHex(payload.slice(q, q + KEM_CT_LEN)); q += KEM_CT_LEN; }
+  return { asset_id: bytesToHex(assetId), outputs, pq: true };
 }
 
 // T_CXFER_BOUND (0x39) structural decoder: the T_CXFER_BPP body with a 32-byte target_chain_binding after the opcode.
@@ -17921,12 +17936,12 @@ async function handleAssetHint(req, env, network, cors, ctx) {
   // and any block scanned before the cron started running is permanently
   // missed since mainnet has zero backfill window. The xferseen dedupe in
   // bumpTransferCount makes this idempotent against the cron.
-  if (decoded.opcode === T_CXFER || decoded.opcode === T_AXFER || decoded.opcode === T_AXFER_VAR || decoded.opcode === T_CXFER_BPP || decoded.opcode === T_PREAUTH_BID || decoded.opcode === T_PREAUTH_BID_VAR) {
+  if (decoded.opcode === T_CXFER || decoded.opcode === T_AXFER || decoded.opcode === T_AXFER_VAR || (decoded.opcode === T_CXFER_BPP || decoded.opcode === T_CXFER_PQ) || decoded.opcode === T_PREAUTH_BID || decoded.opcode === T_PREAUTH_BID_VAR) {
     const decoder = decoded.opcode === T_AXFER ? decodeAxferPayload
                   : decoded.opcode === T_AXFER_VAR ? decodeAxferVarPayload
                   : decoded.opcode === T_PREAUTH_BID ? decodePreauthBidPayload
                   : decoded.opcode === T_PREAUTH_BID_VAR ? decodePreauthBidVarPayload
-                  : decoded.opcode === T_CXFER_BPP ? decodeCXferBppPayload
+                  : (decoded.opcode === T_CXFER_BPP || decoded.opcode === T_CXFER_PQ) ? decodeCXferBppPayload
                   : decodeCXferPayload;
     const dx = decoder(decoded.payload);
     if (!dx) return jsonResponse({ error: 'invalid transfer payload' }, 400, cors);
@@ -17992,7 +18007,7 @@ async function handleAssetHint(req, env, network, cors, ctx) {
           : decoded.opcode === T_AXFER_VAR ? 'axfer-var'
           : decoded.opcode === T_PREAUTH_BID ? 'preauth-bid'
           : decoded.opcode === T_PREAUTH_BID_VAR ? 'preauth-bid-var'
-          : decoded.opcode === T_CXFER_BPP ? 'cxfer'
+          : (decoded.opcode === T_CXFER_BPP || decoded.opcode === T_CXFER_PQ) ? 'cxfer'
           : 'cxfer',
       ...(lastTrade ? { last_trade: lastTrade } : {}),
       network,
@@ -19853,7 +19868,7 @@ async function commitmentForUtxo(env, txidHex, vout, network, opts = {}) {
     if (vout >= cx.outputs.length) throw new Error(`CXFER vout ${vout} out of range`);
     return { commitment: cx.outputs[vout].commitment, asset_id: cx.asset_id };
   }
-  if (decoded.opcode === T_CXFER_BPP) {
+  if (decoded.opcode === T_CXFER_BPP || decoded.opcode === T_CXFER_PQ) {
     const cx = decodeCXferBppPayload(decoded.payload);
     if (!cx) throw new Error('invalid T_CXFER_BPP payload');
     if (vout >= cx.outputs.length) throw new Error(`T_CXFER_BPP vout ${vout} out of range`);
@@ -26203,7 +26218,7 @@ async function scanForEtches(env, network) {
         };
         await env.REGISTRY_KV.put(burnKeyFor(network, cb.asset_id, tx.txid), JSON.stringify(burnMeta));
         found++;
-      } else if (decoded.opcode === T_CXFER || decoded.opcode === T_AXFER || decoded.opcode === T_AXFER_VAR || decoded.opcode === T_CXFER_BPP || decoded.opcode === T_PREAUTH_BID || decoded.opcode === T_PREAUTH_BID_VAR) {
+      } else if (decoded.opcode === T_CXFER || decoded.opcode === T_AXFER || decoded.opcode === T_AXFER_VAR || (decoded.opcode === T_CXFER_BPP || decoded.opcode === T_CXFER_PQ) || decoded.opcode === T_PREAUTH_BID || decoded.opcode === T_PREAUTH_BID_VAR) {
         // Confidential transfer (T_CXFER / T_CXFER_BPP) or atomic
         // settlement reveal (T_AXFER / T_AXFER_VAR / T_PREAUTH_BID /
         // T_PREAUTH_BID_VAR). All move asset value between holders;
@@ -26216,7 +26231,7 @@ async function scanForEtches(env, network) {
                       : decoded.opcode === T_AXFER_VAR ? decodeAxferVarPayload
                       : decoded.opcode === T_PREAUTH_BID ? decodePreauthBidPayload
                       : decoded.opcode === T_PREAUTH_BID_VAR ? decodePreauthBidVarPayload
-                      : decoded.opcode === T_CXFER_BPP ? decodeCXferBppPayload
+                      : (decoded.opcode === T_CXFER_BPP || decoded.opcode === T_CXFER_PQ) ? decodeCXferBppPayload
                       : decodeCXferPayload;
         const dx = decoder(decoded.payload);
         if (!dx) continue;
@@ -29581,7 +29596,7 @@ export {
   encodeCDropPayload, encodeCDropReclaimPayload, decodeCDropPayload,
   encodeCDClaimPayload, encodeCDClaimWitness, decodeCDClaimPayload,
   dropIdFromRevealTxid,
-  T_CETCH, T_CXFER, T_CXFER_BPP, T_MINT, T_BURN, T_AXFER, T_AXFER_VAR, T_PETCH, T_PMINT, T_DROP, T_DCLAIM,
+  T_CETCH, T_CXFER, T_CXFER_BPP, T_CXFER_PQ, T_MINT, T_BURN, T_AXFER, T_AXFER_VAR, T_PETCH, T_PMINT, T_DROP, T_DCLAIM,
   T_SLOT_MINT, T_SLOT_BURN, T_SLOT_ROTATE,
   // Mixer kernel-sig verifier — exported so tests/mixer-conservation can
   // drive it directly against a stubbed apiJson/fetch and confirm the

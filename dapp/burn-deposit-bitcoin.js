@@ -263,10 +263,15 @@ function parseBurnEnvelope(envHex) {
   };
 }
 
-const CXFER_OPCODES = new Set([0x22, 0x23, 0x26, 0x3c]);
+// 0x6F (T_CXFER_PQ, DRAFT): the 0x22 body, then `kem_mask ‖ kem_ct(1088) × popcount(kem_mask)` after the range proof
+// (mirrors cxfer-core `parse_cxfer_envelope_full`).
+const T_CXFER_PQ = 0x6f, KEM_CT_LEN = 1088;
+const CXFER_OPCODES = new Set([0x22, 0x23, 0x26, 0x3c, T_CXFER_PQ]);
+const popcount8 = (m) => { let c = 0; for (let b = m; b; b >>= 1) c += b & 1; return c; };
 function parseCxferEnvelopeFull(envHex) {
   const env = hexToBytes(envHex);
   if (!env.length || !CXFER_OPCODES.has(env[0])) return null;
+  const pq = env[0] === T_CXFER_PQ;
   const atomic = env[0] === 0x26 || env[0] === 0x3c;
   const head = atomic ? 1 + 32 + 1 : 1 + 32;
   if (env.length < head + 64 + 1 || (atomic && env[33] === 0)) return null;
@@ -278,8 +283,18 @@ function parseCxferEnvelopeFull(envHex) {
   const commitments = [], encryptedAmounts = [];
   for (let i = 0; i < n; i++) { commitments.push(bytesToHex(env.subarray(p, p + 33))); encryptedAmounts.push(bytesToHex(env.subarray(p + 33, p + 41))); p += 33 + 8; }
   const rpLen = env[p] | (env[p + 1] << 8); p += 2;
-  if (p + rpLen !== env.length) return null;
-  return { asset: bytesToHex(asset), kernelSig: bytesToHex(kernelSig), commitments, encryptedAmounts, rangeProof: bytesToHex(env.subarray(p, p + rpLen)), assetInputCount: atomic ? env[33] : null };
+  let rpEnd = env.length, kemCts = null;
+  if (pq) {
+    const at = p + rpLen;
+    if (at >= env.length) return null;
+    const mask = env[at];
+    if (n < 8 && (mask >> n) !== 0) return null;
+    if (at + 1 + popcount8(mask) * KEM_CT_LEN !== env.length) return null;
+    rpEnd = at; kemCts = [];
+    for (let i = 0, q = at + 1; i < n; i++) if (mask & (1 << i)) { kemCts.push({ index: i, ct: bytesToHex(env.subarray(q, q + KEM_CT_LEN)) }); q += KEM_CT_LEN; }
+  }
+  if (p + rpLen !== rpEnd) return null;
+  return { asset: bytesToHex(asset), kernelSig: bytesToHex(kernelSig), commitments, encryptedAmounts, rangeProof: bytesToHex(env.subarray(p, p + rpLen)), assetInputCount: atomic ? env[33] : null, kemCts };
 }
 function axferAssetInputCount(envHex) {
   const cx = parseCxferEnvelopeFull(envHex);
@@ -653,7 +668,7 @@ function parseEthCallEnvelope(envHex) {
 }
 
 function canonicalOutputVout(opcode, i, n) {
-  if (opcode === 0x22 || opcode === 0x23 || opcode === 0x26 || opcode === 0x3c || opcode === 0x39) return i;
+  if (opcode === 0x22 || opcode === 0x23 || opcode === 0x26 || opcode === 0x3c || opcode === 0x39 || opcode === 0x6f) return i;
   if (opcode === 0x37 || opcode === 0x3d) { if (i === 0) return 0; if (i === 1 && n >= 2) return 2; return null; }
   return null;
 }
