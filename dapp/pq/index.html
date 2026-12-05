@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self' https://api.tacit.finance https://tacit-node-gw.onrender.com https://1.rpc.thirdweb.com https://ethereum-json-rpc.stakely.io https://rpc.mevblocker.io https://eth-mainnet.nodereal.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self' https://api.tacit.finance wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://tacit-node-gw.onrender.com https://1.rpc.thirdweb.com https://ethereum-json-rpc.stakely.io https://rpc.mevblocker.io https://eth-mainnet.nodereal.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com">
 <meta name="color-scheme" content="light dark">
 <title>tacit pq</title>
 <meta name="description" content="Back up your Ethereum account to a post-quantum key on chain, while its signatures are still safe.">
@@ -17,12 +17,13 @@
 <link rel="preconnect" href="https://tacit-node-gw.onrender.com" crossorigin>
 <!-- preload-roots: /pq/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/pq/app.js?cb=aafed140">
+<link rel="modulepreload" href="/pq/app.js?cb=815ad0f3">
 <link rel="modulepreload" href="/vendor/tacit-mldsa.min.js">
 <link rel="modulepreload" href="/vendor/bip39-english.js">
 <link rel="modulepreload" href="/pq/core.js?cb=e2156938">
 <link rel="modulepreload" href="/rpc-body.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
+<link rel="modulepreload" href="/walletconnect.js?cb=4740866f">
 <link rel="modulepreload" href="/eth-nodes.js">
 <!-- preload:end -->
 <style>
@@ -156,7 +157,19 @@ ol.words li::before { content: counter(w); color: var(--mute); font-size: 10.5px
 .check textarea { min-height: 96px; margin-top: 0; }
 .check button { min-height: 42px; }
 .about { margin: 0; font-size: 14px; line-height: 1.55; }
-.chains { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 12px; }
+.chains-l { margin: 18px 0 0; font: 500 10.5px/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
+.chains { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 12px; }
+.linkbtn.inl { display: inline; margin: 0; font: inherit; text-transform: none; letter-spacing: 0; }
+/* WalletConnect's sheet (walletconnect.js draws it), in the page's own dress */
+html .wcx { width: min(440px, calc(100vw - 32px)); padding: 24px 24px 26px; color: var(--ink); background: var(--card); border: 1px solid var(--hair-2); border-radius: 22px; font: 15px/1.5 var(--sans, var(--mono)); box-shadow: var(--float); }
+html .wcx::backdrop { background: rgba(0,0,0,.5); }
+html .wcx h2 { font: 400 32px/1.05 var(--serif); letter-spacing: -.02em; }
+html .wcx .wcx-x { border-radius: 12px; color: var(--mute); }
+html .wcx .lede-s, html .wcx .note { opacity: 1; color: var(--mute); font-size: 13.5px; }
+html .wcx .wc-qr { border: 0; border-radius: 16px; }
+html .wcx .btn { min-height: 52px; border-radius: 14px; color: var(--card); background: var(--ink); border-color: var(--ink); font-weight: 500; }
+html .wcx .btn.ghost { color: var(--ink); background: transparent; border-color: var(--hair-2); margin-top: 10px; }
+@media (max-width: 560px) { html .wcx { width: 100vw; max-width: 100vw; margin: auto 0 0; border-radius: 22px 22px 0 0; border-width: 1px 0 0; } }
 .chains a { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 7px; border: 1px solid var(--hair-2); border-radius: 999px; font-size: 13px; text-decoration: none; }
 .chains a:hover { border-color: var(--ink); }
 .chains .tk { width: 20px; height: 20px; flex: none; border-radius: 50%; }
@@ -552,7 +565,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <section class="panel" id="p-how">
         <div class="eyebrow">About</div>
         <p class="about">A dated claim on Ethereum: your 24 words prove the account is yours, and nothing signed with the account’s key can change it.</p>
-        <div class="chains" aria-label="Registry on these chains">
+        <div class="chains-l">Same registry on</div>
+        <div class="chains" aria-label="The same registry on these chains">
           <a data-scan="https://etherscan.io/address/" target="_blank" rel="noopener"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg>Ethereum</a>
           <a data-scan="https://basescan.org/address/" target="_blank" rel="noopener"><svg class="tk" aria-hidden="true"><use href="#c-base"/></svg>Base</a>
           <a data-scan="https://arbiscan.io/address/" target="_blank" rel="noopener"><svg class="tk" aria-hidden="true"><use href="#c-arb"/></svg>Arbitrum</a>
@@ -607,6 +621,6 @@ seal(sealOf(account, 0xD1, commitment′, rotationHash′ at n + 1, secret at n)
   <!-- chrome:foot:end -->
 
 </div>
-<script type="module" src="/pq/app.js?cb=aafed140"></script>
+<script type="module" src="/pq/app.js?cb=815ad0f3"></script>
 </body>
 </html>
