@@ -16,4 +16,4 @@ pub mod fold;
 pub mod tree;
 
 pub use chain::{verify_carrier, Carrier, ConfirmedBlocks};
-pub use fold::{apply_batch, envelope_publics, Context, ImtInsert, Op, PoolFoldState, PoolVerifier, Report, ShieldInput, ShieldOp, SpendOp};
+pub use fold::{anchor_in_window, apply_batch, envelope_publics, ANCHOR_WINDOW, Context, ImtInsert, Op, PoolFoldState, PoolVerifier, Report, ShieldInput, ShieldOp, SpendOp};

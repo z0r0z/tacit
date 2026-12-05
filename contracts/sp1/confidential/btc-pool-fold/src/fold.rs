@@ -22,6 +22,12 @@ pub const STATE_DOMAIN: &[u8] = b"tacit-pool-fold-state-v1";
 pub const MAX_ROOT_RECORDS: usize = ANCHOR_WINDOW as usize + 2;
 pub const PINNED_PARAMS_SHA256: &str = "24807dc26cf87ee2700cb330e284f587335cebc1b5784867f60c236d67624bce";
 
+/// Whether a spend in block `height` may anchor at `h_anchor`: `height - ANCHOR_WINDOW <= h_anchor <= height - 1`, the
+/// replay's window. Written without `h_anchor + 1`, which wraps at `u32::MAX` in release builds.
+pub fn anchor_in_window(h_anchor: u32, height: u32) -> bool {
+    h_anchor < height && h_anchor >= height.saturating_sub(ANCHOR_WINDOW)
+}
+
 fn sha256(parts: &[&[u8]]) -> [u8; 32] {
     let mut h = Sha256::new();
     for p in parts {
@@ -124,9 +130,10 @@ impl PoolFoldState {
         }
     }
 
-    /// R[h]: the tree root after every envelope at or below `h`, for `h` inside the replayed range.
-    pub fn root_at(&self, h: u32) -> Option<[u8; 32]> {
-        if h < self.start_height {
+    /// R[h] as a spend in block `height` sees it: the tree root after every envelope at or below `h`. `None` unless
+    /// `h` is inside the replayed range and the anchor window, so no root is returned for `height` itself or above.
+    pub fn root_at(&self, h: u32, height: u32) -> Option<[u8; 32]> {
+        if h < self.start_height || !anchor_in_window(h, height) {
             return None;
         }
         self.roots.iter().rev().find(|(x, _)| *x <= h).map(|(_, r)| *r)
@@ -447,10 +454,10 @@ fn fold_spend(s: &mut PoolFoldState, ctx: &Context, op: &SpendOp, rep: &mut Repo
     if sp.proof.is_empty() {
         return Err("fold: an aggregate-covered spend (no proof) is not folded by this spike");
     }
-    if sp.h_anchor < h.saturating_sub(ANCHOR_WINDOW) || sp.h_anchor + 1 > h {
+    if !anchor_in_window(sp.h_anchor, h) {
         return Err("fold: h_anchor outside the window");
     }
-    let root = s.root_at(sp.h_anchor).ok_or("fold: no root for h_anchor")?;
+    let root = s.root_at(sp.h_anchor, h).ok_or("fold: no root for h_anchor")?;
     if let Some((bt, bv)) = sp.bind {
         if !tx.inputs.iter().any(|(t, v, _)| *t == bt && *v == bv) {
             return Err("fold: carrier does not spend the bound outpoint");

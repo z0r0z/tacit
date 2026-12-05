@@ -133,3 +133,27 @@ fn the_envelope_script_is_read_strictly() {
     ver[42] = 0x02;
     assert!(decode_envelope_script(&ver).is_none(), "version push");
 }
+
+#[test]
+fn anchor_window_is_overflow_safe() {
+    use btc_pool_fold::{anchor_in_window, ANCHOR_WINDOW};
+    let w = ANCHOR_WINDOW;
+    for (a, h, ok) in [
+        (u32::MAX, 900_300, false),
+        (u32::MAX, u32::MAX, false),
+        (u32::MAX - 1, u32::MAX, true),
+        (u32::MAX - w, u32::MAX, true),
+        (u32::MAX - w - 1, u32::MAX, false),
+        (900_300, 900_300, false), // same block
+        (900_301, 900_300, false), // future
+        (900_299, 900_300, true),  // previous block
+        (900_300 - w, 900_300, true),
+        (900_300 - w - 1, 900_300, false),
+        (0, 0, false),
+        (0, 1, true),
+        (0, w, true),
+        (0, w + 1, false),
+    ] {
+        assert_eq!(anchor_in_window(a, h), ok, "h_anchor {a} at height {h}");
+    }
+}

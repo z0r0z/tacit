@@ -465,6 +465,46 @@ fn every_check_fails_closed_on_real_envelopes() {
 }
 
 #[test]
+fn a_future_or_wrapped_anchor_is_refused_before_any_root_is_read() {
+    // X1's envelope with its h_anchor field rewritten (the carrier rebuilt into a valid block). Before the fix,
+    // u32::MAX passed the window check (h_anchor + 1 wrapped to 0) and root_at returned the newest root, so the spend
+    // reached proof verification; now the window refuses it first. The tampered proof no longer matches its body, so
+    // this shows where the guard stands, not that a validly proven future-anchor spend would have been accepted.
+    let h = blk("X1")["height"].as_u64().unwrap() as u32;
+    let field = |tx: &[u8]| { let sp = spend_of(tx); [&sp.asset[..], &sp.h_anchor.to_le_bytes()].concat() };
+    for anchor in [u32::MAX, u32::MAX - 1, h + 1, h, h - ANCHOR_WINDOW - 1] {
+        let w = tampered_world("X1", move |tx| {
+            let f = field(tx);
+            let p = find(tx, &f) + 32;
+            tx[p..p + 4].copy_from_slice(&anchor.to_le_bytes());
+        });
+        let mut m = Mirror::new();
+        let mut ops = m.long_history_checkpoints();
+        ops.push(m.shield(&w, "S1"));
+        ops.push(m.spend(&w, "X1"));
+        assert_refused(&genesis(), &w, &ops, "outside the window");
+    }
+}
+
+#[test]
+fn root_lookup_never_reaches_the_spending_block_or_beyond() {
+    let w = fixture_world();
+    let (ops, _) = history(&w);
+    let mut s = genesis();
+    apply_batch(&mut s, &ctx(&w), &ops).unwrap();
+    let (newest, root) = *s.roots.last().unwrap();
+    assert_eq!(root, s.tree.root);
+    assert_eq!(s.root_at(newest, newest + 1), Some(root), "the previous block");
+    assert_eq!(s.root_at(newest, newest + 1 + ANCHOR_WINDOW - 1), Some(root), "the window's oldest height");
+    assert_eq!(s.root_at(newest, newest + 1 + ANCHOR_WINDOW), None, "one past the window");
+    assert_eq!(s.root_at(newest + 5, newest + 6), Some(root), "a height with no pool envelope keeps the last root");
+    for (hq, height) in [(newest, newest), (newest + 1, newest + 1), (newest + 1, newest), (u32::MAX, newest + 1), (u32::MAX, u32::MAX), (u32::MAX - 1, 0)] {
+        assert_eq!(s.root_at(hq, height), None, "R[{hq}] from block {height}");
+    }
+    assert_eq!(s.root_at(s.start_height - 1, s.start_height), None, "below the replayed range");
+}
+
+#[test]
 fn a_carrier_must_be_in_its_block_with_its_witness() {
     let w = fixture_world();
     let (mut ops, _) = history(&w);
@@ -566,8 +606,8 @@ fn a_spend_can_use_an_older_admissible_root() {
     ops.push(m.spend(&w, "X1"));
     let mut s = genesis();
     apply_batch(&mut s, &ctx(&w), &ops[..4]).expect("S1 and the independent spend are valid");
-    assert_eq!(s.root_at(900_259), Some(h32(blk("S1")["rootAfter"].as_str().unwrap())));
-    assert_ne!(s.root_at(900_259), Some(s.tree.root), "a later spend changed the current root");
+    assert_eq!(s.root_at(900_259, 900_260), Some(h32(blk("S1")["rootAfter"].as_str().unwrap())));
+    assert_ne!(s.root_at(900_259, 900_260), Some(s.tree.root), "a later spend changed the current root");
     let r = apply_batch(&mut s, &ctx(&w), &ops[4..]).expect("X1's older root remains admissible");
     assert_eq!(r.spends, 1);
 }
@@ -935,7 +975,7 @@ fn a_spend_cannot_anchor_at_its_own_block() {
     ops.push(Op::Shield(ShieldOp { carrier: c1, inputs: vec![ShieldInput { commitment: c, anchor, consume: imt_witness(&mut m.consumed, &op) }] }));
     let mut s = genesis();
     apply_batch(&mut s, &ctx(&w), &ops).expect("S1 at index 1 of the shared block");
-    assert_eq!(s.root_at(h), Some(h32(blk("S1")["rootAfter"].as_str().unwrap())));
+    assert_eq!(s.root_at(h, h + 1), Some(h32(blk("S1")["rootAfter"].as_str().unwrap())));
     // X1 at index 2: everything else holds (its proof's root is R after S1), only the anchor height is its own.
     let nullifiers = blk("X1")["nullifiers"].as_array().unwrap().iter().map(|n| imt_witness(&mut m.nfs, &h32(n.as_str().unwrap()))).collect();
     let e = Mirror::entry(outpoint_key(&x1_txid, 1), &h33(blk("X1")["exit"]["commitment"].as_str().unwrap()));
