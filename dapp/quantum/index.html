@@ -194,6 +194,7 @@ a.act:focus-visible { outline: 2px solid var(--kem); outline-offset: 2px; }
 
 /* where it is */
 .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.two .wide { grid-column: 1 / -1; }
 .place { display: flex; flex-direction: column; gap: 14px; }
 .place header { display: flex; align-items: center; gap: 12px; }
 .logos { display: flex; flex: none; }
@@ -927,6 +928,20 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <dt>Every note</dt><dd>1,152 bytes, change included</dd>
           </dl>
           <a class="act solid" href="/tac/"><span>Open the tacit chain</span><i class="r" aria-hidden="true">→</i></a>
+        </article>
+        <article class="panel place wide">
+          <header>
+            <span class="logos"><svg aria-hidden="true"><use href="#tk-btc"/></svg><svg aria-hidden="true"><use href="#tk-tac"/></svg></span>
+            <h3>TAC on Bitcoin<small>A metaprotocol · taproot envelopes, open indexers</small></h3>
+          </header>
+          <p>TAC is issued and sent on Bitcoin itself. Its ops ride in <b>taproot envelopes</b> that Bitcoin nodes never interpret, and open indexers read the chain to work out who holds what. <b>No contract anywhere fixes which cryptography a note uses.</b></p>
+          <dl class="spec">
+            <dt>What an indexer checks</dt><dd>that the math balances, never how a note was sealed</dd>
+            <dt>So the sealing</dt><dd>moves to post-quantum keys in a wallet release</dd>
+            <dt>What that move costs</dt><dd>no migration, no fork, no change to the rules</dd>
+          </dl>
+          <p>Where a pool's verifier is cast into a contract, or a chain's note format into its consensus, new cryptography means moving the whole network at once. Here the sealing is the sender's own business and the indexer's arithmetic is untouched, so <b>the asset outlives the cryptography it launched with</b>.</p>
+          <a class="act" href="https://github.com/src-company/tacit/blob/main/SPEC.md#3-the-bitcoin-metaprotocol" target="_blank" rel="noopener noreferrer"><span>Read the metaprotocol spec</span><i class="r" aria-hidden="true">→</i></a>
         </article>
       </div>
       <div class="sealed" aria-label="What stays sealed">
