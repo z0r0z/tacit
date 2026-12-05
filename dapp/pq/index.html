@@ -20,7 +20,7 @@
 <link rel="preconnect" href="https://tacit-node-gw.onrender.com" crossorigin>
 <!-- preload-roots: /pq/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/pq/app.js?cb=156f0ca1">
+<link rel="modulepreload" href="/pq/app.js?cb=25f6cab4">
 <link rel="modulepreload" href="/vendor/tacit-mldsa.min.js">
 <link rel="modulepreload" href="/vendor/bip39-english.js">
 <link rel="modulepreload" href="/pq/core.js?cb=e2156938">
@@ -161,12 +161,21 @@ ol.words li::before { content: counter(w); color: var(--mute); font-size: 10.5px
 .check button { min-height: 42px; }
 .about { margin: 0; font-size: 14px; line-height: 1.55; }
 /* Q-Day: the formation behind the page (invaders.js draws it) and the way into the game */
-#pq-sky { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; opacity: .1; transition: opacity .6s; }
+#pq-sky { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; opacity: .07; transition: opacity .6s; }
 html[data-quiet="1"] #pq-sky { opacity: 0 !important; transition-duration: .15s; }
 html.sky body { background-color: transparent; }
-.play { display: inline-flex; align-items: center; gap: 7px; margin: 18px auto 0; padding: 7px 14px 7px 11px; border: 1px solid var(--hair-2); border-radius: 999px; background: transparent; color: var(--mute); font: 500 11px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; cursor: pointer; }
+.after { display: flex; justify-content: center; padding: 6px 0 0; }
+.play { display: inline-flex; align-items: center; gap: 7px; margin: 0; padding: 7px 14px 7px 11px; border: 1px solid var(--hair-2); border-radius: 999px; background: transparent; color: var(--mute); font: 500 11px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; cursor: pointer; }
 .play svg { width: 11px; height: 11px; fill: currentColor; }
 .play:hover { color: var(--ink); border-color: var(--ink); }
+/* the questions: one line each, the answer under it */
+#p-faq details { margin: 0; padding: 0; border-top: 1px solid var(--hair); font-size: 14px; }
+#p-faq .eyebrow + details { border-top: 0; }
+#p-faq summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 48px; padding: 8px 0; color: var(--ink); list-style: none; }
+#p-faq summary::-webkit-details-marker { display: none; }
+#p-faq summary::after { content: '+'; flex: none; color: var(--mute); font: 400 20px/1 var(--mono); }
+#p-faq details[open] > summary::after { content: '–'; }
+#p-faq details p { margin: 0 0 14px; color: var(--mute); line-height: 1.55; }
 .chains-l { margin: 18px 0 0; font: 500 10.5px/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
 .chains { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 12px; }
 .linkbtn.inl { display: inline; margin: 0; font: inherit; text-transform: none; letter-spacing: 0; }
@@ -549,7 +558,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <section class="hero">
       <h1>Your account, <em>after quantum</em></h1>
       <p class="sub">Commit to a post-quantum key now, while your signatures are still safe. One transaction, 24 words.</p>
-      <button class="play" id="play" type="button"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z"/></svg>Play Q-Day</button>
     </section>
 
     <div class="stack">
@@ -565,6 +573,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <div id="look-out"></div>
         <details>
           <summary>Check a phrase</summary>
+          <p class="note">Type it from your paper copy: pasting leaves the words on your clipboard.</p>
           <form class="check" id="check" autocomplete="off">
             <textarea id="check-in" class="field" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" placeholder="24 words" aria-label="Backup phrase"></textarea>
             <button type="submit">Check against this backup</button>
@@ -602,6 +611,48 @@ To change the key to a new phrase (′), at the entry's rotation count n:
 seal(sealOf(account, 0xD1, commitment′, rotationHash′ at n + 1, secret at n)), then rotate(…) 7 days later</pre>
         </details>
       </section>
+
+      <section class="panel" id="p-faq">
+        <div class="eyebrow">Questions</div>
+        <details>
+          <summary>What does registering do?</summary>
+          <p>It records on Ethereum a fingerprint of a post-quantum key made from your 24 words, with today’s date. It moves nothing and costs only gas.</p>
+        </details>
+        <details>
+          <summary>Why now?</summary>
+          <p>If the signatures that guard accounts are ever broken, anyone could sign as you and the chain could not tell. A claim made before that, by your own key, can be told apart. Afterwards it is too late to make one.</p>
+        </details>
+        <details>
+          <summary>Does it touch my funds?</summary>
+          <p>No. The registry never holds or moves funds, and it has no owner, no upgrade and no fee. Your account works exactly as before.</p>
+        </details>
+        <details>
+          <summary>What happens on Q-day?</summary>
+          <p>You hold a public, dated claim, made by your own key before any break. It does not move funds by itself: that takes Ethereum or the apps adopting a recovery that reads it. The more backups on it, the stronger the case for that.</p>
+        </details>
+        <details>
+          <summary>Can someone else take over my backup?</summary>
+          <p>Only your account’s key can register for it. The first entry stays: a later attempt, even from someone who has broken the key, only marks a dispute with its date. Changing the key takes your 24 words.</p>
+        </details>
+        <details>
+          <summary>Can I change the key later?</summary>
+          <p>Yes, with your words: seal the change, then finish it at least 7 days later. That is how you would move to another scheme, or replace a phrase you think was seen.</p>
+        </details>
+        <details>
+          <summary>What if I lose the words?</summary>
+          <p>Your account and funds are not affected, but the backup can no longer be used or changed, and registering again does not replace it. Keep the words on paper, offline.</p>
+        </details>
+        <details>
+          <summary>Is it safe to type the words here?</summary>
+          <p>They are made in this tab and never sent or stored. Type them only when this page asks, never into a wallet app, and never for anyone who asks. Nobody from tacit will.</p>
+        </details>
+        <details>
+          <summary>Which wallets work?</summary>
+          <p>A normal wallet, or an EIP-7702 account (your wallet asks for a signature first). On a phone, connect a wallet app with WalletConnect.</p>
+        </details>
+      </section>
+
+      <div class="after"><button class="play" id="play" type="button"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z"/></svg>Take a break: play Q-Day</button></div>
     </div>
   </main>
 
@@ -632,6 +683,6 @@ seal(sealOf(account, 0xD1, commitment′, rotationHash′ at n + 1, secret at n)
   <!-- chrome:foot:end -->
 
 </div>
-<script type="module" src="/pq/app.js?cb=156f0ca1"></script>
+<script type="module" src="/pq/app.js?cb=25f6cab4"></script>
 </body>
 </html>

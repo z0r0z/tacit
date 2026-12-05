@@ -279,7 +279,7 @@ const ICON = {
 let open = null;
 const SHARE_URL = `${location.origin}/pq/#qday`;
 export async function play() {
-  if (open) return open.showModal();
+  if (open) { open.showModal(); open.dispatchEvent(new Event('qd-open')); return; }
   if (!document.getElementById('qd-style')) document.head.append(Object.assign(document.createElement('style'), { id: 'qd-style', textContent: STYLE }));
   const d = document.createElement('dialog');
   d.className = 'qd';
@@ -288,7 +288,7 @@ export async function play() {
     <div class="qd-top"><span>Score <b data-score>0</b></span><span>Wave <b data-wave>1</b></span><span class="sp"></span><span>Best <b data-hi>0</b></span>
       <button type="button" data-sound aria-label="Sound on" aria-pressed="false">${ICON.off}</button><button type="button" data-close aria-label="Close">×</button></div>
     <canvas></canvas>
-    <div class="qd-card" data-card><h2>Q-<em>Day</em></h2><p data-say>The zorgs and zombis are coming for every key on Ethereum. Hold the line behind the lattice.</p>
+    <div class="qd-card" data-card><h2>Q-<em>Day</em></h2><p data-say>Hold the line for Ethereum.</p>
       <img data-shot alt="" hidden>
       <button class="go" type="button" data-go>Start</button>
       <a class="share" data-share target="_blank" rel="noopener noreferrer" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg>Share your score</a>
@@ -302,7 +302,9 @@ export async function play() {
   const touch = matchMedia('(pointer: coarse)').matches;
   $('[data-keys]').textContent = touch ? 'Drag to move. Hold to fire.' : '← → to move · Space to fire · P to pause';
   const { zorgs, zombis } = await art();
-  let best = Number(localStorage.getItem(HI) || 0);
+  // (a browser that blocks storage plays on, without a saved best)
+  const saved = () => { try { const n = Number(localStorage.getItem(HI)); return Number.isFinite(n) && n > 0 ? n : 0; } catch { return 0; } };
+  let best = saved();
   $('[data-hi]').textContent = best;
 
   let W = 0, H = 0;
@@ -402,16 +404,17 @@ export async function play() {
   function pause() {
     if (G.state !== 'run') return;
     G.state = 'paused';
-    say('Paused', 'The zorgs wait.', 'Resume');
+    say('Paused', 'Your game is paused.', 'Resume');
   }
   async function over() {
     G.state = 'over';
     pic = null;
     sfx.over();
-    if (G.score >= best) localStorage.setItem(HI, String(best));
+    try { if (G.score >= best) localStorage.setItem(HI, String(best)); } catch { }
     const top = G.score && G.score >= best;
-    const line = top ? `New best: ${G.score}. Ethereum fell, but your backup holds.` : `Score ${G.score}. Ethereum fell, but your backup holds.`;
-    const text = G.score ? `${top ? 'New best: ' : 'I scored '}${G.score.toLocaleString('en-US')} on Q-Day, holding Ethereum against the zorgs and zombis to wave ${G.wave}. 👾\n\nBack up your keys, play qday, and chill:` : null;
+    const n = G.score.toLocaleString('en-US');
+    const line = `${top ? 'New best' : 'Score'}: ${n} · wave ${G.wave}`;
+    const text = G.score ? `${top ? 'New best' : 'Score'}: ${n} on Q-Day (wave ${G.wave}).\n\nBack up your keys, play qday, and chill:` : null;
     say(`Q-<em>Day</em>`, line, 'Play again', text);
     if (!G.score) return;
     const run = { score: G.score, wave: G.wave };
@@ -546,6 +549,8 @@ export async function play() {
     b.setAttribute('aria-label', on ? 'Sound off' : 'Sound on');
   });
   d.addEventListener('close', () => { pause(); keys.clear(); firing = false; });
+  // (the window may have changed size while it was closed)
+  d.addEventListener('qd-open', () => { size(); draw(performance.now(), 0); });
   d.addEventListener('keydown', (e) => {
     if (e.target.closest('button') && (e.key === ' ' || e.key === 'Enter')) return;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
