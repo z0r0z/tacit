@@ -6,8 +6,8 @@
 // The art is the crowd's own: the zorg SVGs are read rectangle by rectangle, the zombi pictures have their frame and background cut away.
 
 const ZORGS = [7, 42, 100, 1337, 2500, 0, 69, 420, 777, 1000, 3000, 6969, 9999].map((n) => `/crowd/art/zorg-${n}.svg`);
-const ZOMBIS = ['era-1', 'era-500', 'era-2500', 'era-7777', 'era-10000', 'zorg-5', 'zorg-14', 'zorg-57', 'zorgified'].map((n) => `/zombi/assets/nft/${n}.png`);
-import { LW, LH, STEP, newSim, step, at, mult, limiter } from '/pq/sim.js?cb=d3f4411c';
+const ZOMBIS = ['era-1', 'era-500', 'era-2500', 'era-7777', 'era-10000', 'zorg-1', 'zorg-5', 'zorg-11', 'zorg-14', 'zorg-15', 'zorg-57', 'zorgified'].map((n) => `/zombi/assets/nft/${n}.png`);
+import { LW, LH, STEP, newSim, step, at, mult, limiter } from '/pq/sim.js?cb=a51dc947';
 import { walletAvatarSrc, walletMasked } from '/wallet-avatar.js?cb=434041ab';
 const HI = 'pq-qday-hi', RUNS = 'pq-qday-runs', NAME = 'pq-qday-name';
 // Where the daily board lives. The run's seed is the day's date, so everyone plays the same waves; the server replays a posted run before it lists it.

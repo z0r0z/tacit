@@ -3,7 +3,7 @@
 // replay of those inputs reaches it. Everything here is plain arithmetic (+ - * / sqrt, no pow, sin or random), which every engine rounds the same.
 
 export const LW = 480, LH = 720, STEP = 1 / 120;
-export const ZOMBIS = 9; // pictures for the top row and the crossing zombi: the page picks the picture, the rules only pick a number
+export const ZOMBIS = 12; // pictures for the top row and the crossing zombi: the page picks the picture, the rules only pick a number
 export const MAX_STEPS = 120 * 60 * 20; // a run is checked up to 20 minutes long
 const COLS = 6, ROWS = 5;
 const UNIT = Math.min(60, (LW * 0.78) / ((COLS - 1) * 1.35 + 1), (LH * 0.45) / (4 * 1.107 + 1));
