@@ -17,6 +17,15 @@ export const TAC_TOKEN = '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279';
 export const ERC20_TRANSFER = 'a9059cbb';
 export const TAC_UNIT = 10n ** 10n;                      // a chain unit (1e-8 TAC) in the ERC-20's 18-decimal units, as TacitBlocks.UNIT
 
+/// What a one-time address must hold for its owner to move it into the Tacit chain with no ETH there: the leader's sweep fee (TAC wei) and `margin`
+/// of it (a fraction, kept back for the fee to rise before the leader sends), plus the least the shield itself can carry (`minUnits`, chain units:
+/// the chain's own fee and a hair over it, tacit-chain-client.js quote's `minUnits`). → TAC wei. The page asks the same of a sender, who sees it
+/// before paying, and of the receive side, which sees it before offering the move.
+export function moveMinimumWei(sweepFee, minUnits = 0n, { margin = 0.2 } = {}) {
+  const fee = BigInt(sweepFee);
+  return fee + (fee * BigInt(Math.round(margin * 1000))) / 1000n + BigInt(minUnits) * TAC_UNIT;
+}
+
 const te = new TextEncoder();
 const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 const hx = (b) => '0x' + hex(b);
