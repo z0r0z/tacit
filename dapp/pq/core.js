@@ -8,18 +8,27 @@
 //   commitment = keccak256(0xD1 || pk)          (EIP-7932 type 0xD1; its last 20 bytes are the 7932 address)
 //   secret     = keccak256(abi.encode(keccak256("PQRecoveryRegistry/secret/v1"), E, chainId, account, nonce))
 //   rotationHash = keccak256(abi.encode(ROTATION_TAG, chainId, registry, account, secret))
+//
+// Changing the key (rotation) moves an entry at rotation count `nonce` from phrase E to phrase E2: the current secret is E's at `nonce`,
+// the new commitment is E2's, and the next rotation hash is E2's at nonce + 1. `seal` is sent first; `rotate` reveals the secret 7 days later.
+//   seal = keccak256(abi.encode(SEAL_TAG, chainId, registry, account, alg, commitment, nextRotationHash, secret))
 
 export const REGISTRY = '0x0000000000002128fD14004c9f5EA831e93f2022';
 export const CHAIN_ID = 1;
 export const ALG_MLDSA44 = 0xd1;
 export const MLDSA44_PK_BYTES = 1312;
 export const DEADLINE_SECONDS = 3600;
+export const ROTATION_DELAY = 7 * 24 * 3600;
 
 const enc = (s) => new TextEncoder().encode(s);
 
 export function makePqCore({ ml_dsa44, keccak_256, sha256, words }) {
   if (!Array.isArray(words) || words.length !== 2048) throw new Error('word list');
   const index = new Map(words.map((w, i) => [w, i]));
+  // BIP-39's English words differ in their first four letters, so four are enough (as the PQ ID's phrase reads them too).
+  const prefix = new Map(words.map((w, i) => [w.slice(0, 4), i]));
+  const wordAt = (w) => index.get(w) ?? (w.length >= 4 ? prefix.get(w.slice(0, 4)) : undefined);
+  const split = (text) => String(text || '').toLowerCase().split(/[^a-z]+/).filter(Boolean);
 
   const hex = (b) => '0x' + Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
   const unhex = (h) => {
@@ -42,10 +51,14 @@ export function makePqCore({ ml_dsa44, keccak_256, sha256, words }) {
   const TAG_KEY = keccak(enc('PQRecoveryRegistry/ml-dsa-44/v1'));
   const TAG_SECRET = keccak(enc('PQRecoveryRegistry/secret/v1'));
   const ROTATION_TAG = keccak(enc('PQRecoveryRegistry/rotation/v1'));
+  const SEAL_TAG = keccak(enc('PQRecoveryRegistry/seal/v1'));
   const SEL = {
     register: sel('register(uint8,bytes32,bytes32)'),
     registerFor: sel('registerFor(address,uint8,bytes32,bytes32,uint256,bytes)'),
     entryOf: sel('entryOf(address)'),
+    seal: sel('seal(bytes32)'),
+    sealedAt: sel('sealedAt(bytes32)'),
+    rotate: sel('rotate(address,uint8,bytes32,bytes32,bytes32)'),
   };
 
   const isAddress = (a) => /^0x[0-9a-fA-F]{40}$/.test(String(a || '').trim());
@@ -71,15 +84,17 @@ export function makePqCore({ ml_dsa44, keccak_256, sha256, words }) {
   }
   // The 32 bytes behind a typed phrase, or null (unknown word, wrong count or a checksum that does not match).
   function phraseToEntropy(text) {
-    const ws = String(text || '').toLowerCase().trim().split(/\s+/).filter(Boolean);
+    const ws = split(text);
     if (ws.length !== 24) return null;
     let bits = '';
-    for (const w of ws) { const i = index.get(w); if (i === undefined) return null; bits += i.toString(2).padStart(11, '0'); }
+    for (const w of ws) { const i = wordAt(w); if (i === undefined) return null; bits += i.toString(2).padStart(11, '0'); }
     const E = new Uint8Array(32);
     for (let i = 0; i < 32; i++) E[i] = parseInt(bits.slice(8 * i, 8 * i + 8), 2);
     return parseInt(bits.slice(256), 2) === sha256(E)[0] ? E : null;
   }
-  const unknownWords = (text) => String(text || '').toLowerCase().trim().split(/\s+/).filter((w) => w && !index.has(w));
+  const unknownWords = (text) => split(text).filter((w) => wordAt(w) === undefined);
+  // The word a typed one stands for (a whole word or its first four letters), or null.
+  const fullWord = (w) => { const i = wordAt(String(w || '').toLowerCase().trim()); return i === undefined ? null : words[i]; };
   function freshEntropy(rng = globalThis.crypto) {
     const E = new Uint8Array(32);
     rng.getRandomValues(E);
@@ -96,7 +111,7 @@ export function makePqCore({ ml_dsa44, keccak_256, sha256, words }) {
     if (publicKey.length !== MLDSA44_PK_BYTES) throw new Error('public key size');
     const commitment = keccak(cat(Uint8Array.of(ALG_MLDSA44), publicKey));
     const secret = keccak(abi(TAG_SECRET, entropy, chainId, account, nonce));
-    const rotationHash = keccak(abi(ROTATION_TAG, chainId, registry, account, secret));
+    const rotationHash = unhex(rotationHashOf({ account, secret, chainId, registry }));
     return {
       alg: ALG_MLDSA44,
       publicKey,
@@ -107,8 +122,25 @@ export function makePqCore({ ml_dsa44, keccak_256, sha256, words }) {
     };
   }
 
+  const rotationHashOf = ({ account, secret, chainId = CHAIN_ID, registry = REGISTRY }) =>
+    hex(keccak(abi(ROTATION_TAG, chainId, registry, account, secret)));
+  const sealOf = ({ account, alg, commitment, nextRotationHash, secret, chainId = CHAIN_ID, registry = REGISTRY }) =>
+    hex(keccak(abi(SEAL_TAG, chainId, registry, account, alg, commitment, nextRotationHash, secret)));
+  // Everything a key change needs, from the current phrase (`entropy`, which opens the entry at rotation count `nonce`) and the new one.
+  function rotation({ entropy, next, account, nonce, chainId = CHAIN_ID, registry = REGISTRY }) {
+    const now = derive({ entropy, account, chainId, registry, nonce });
+    const to = derive({ entropy: next, account, chainId, registry, nonce: nonce + 1 });
+    const r = { account, alg: to.alg, commitment: to.commitment, nextRotationHash: to.rotationHash, secret: now.secret, current: now };
+    r.seal = sealOf({ ...r, chainId, registry });
+    return r;
+  }
+
   // ── calls ──
   const encRegister = ({ alg, commitment, rotationHash }) => hex(cat(SEL.register, abi(alg, commitment, rotationHash)));
+  const encSeal = (seal) => hex(cat(SEL.seal, abi(seal)));
+  const encSealedAt = (seal) => hex(cat(SEL.sealedAt, abi(seal)));
+  const encRotate = ({ account, alg, commitment, nextRotationHash, secret }) =>
+    hex(cat(SEL.rotate, abi(account, alg, commitment, nextRotationHash, secret)));
   function encRegisterFor({ account, alg, commitment, rotationHash, deadline, signature }) {
     const sig = unhex(signature);
     const padded = new Uint8Array(Math.ceil(sig.length / 32) * 32); padded.set(sig);
@@ -162,7 +194,8 @@ export function makePqCore({ ml_dsa44, keccak_256, sha256, words }) {
   }
 
   return {
-    hex, unhex, checksum, isAddress, entropyToPhrase, phraseToEntropy, unknownWords, freshEntropy, derive,
-    encRegister, encRegisterFor, encEntryOf, decodeEntry, codeKind, typedData, matches, SEL: Object.fromEntries(Object.entries(SEL).map(([k, v]) => [k, hex(v)])),
+    hex, unhex, checksum, isAddress, entropyToPhrase, phraseToEntropy, unknownWords, fullWord, freshEntropy, derive,
+    rotationHashOf, sealOf, rotation, encRegister, encRegisterFor, encEntryOf, encSeal, encSealedAt, encRotate, decodeEntry, codeKind,
+    typedData, matches, SEL: Object.fromEntries(Object.entries(SEL).map(([k, v]) => [k, hex(v)])),
   };
 }

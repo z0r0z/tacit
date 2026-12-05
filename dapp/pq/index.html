@@ -17,10 +17,10 @@
 <link rel="preconnect" href="https://tacit-node-gw.onrender.com" crossorigin>
 <!-- preload-roots: /pq/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/pq/app.js?cb=5afb8b9a">
+<link rel="modulepreload" href="/pq/app.js?cb=aafed140">
 <link rel="modulepreload" href="/vendor/tacit-mldsa.min.js">
 <link rel="modulepreload" href="/vendor/bip39-english.js">
-<link rel="modulepreload" href="/pq/core.js?cb=11ddd524">
+<link rel="modulepreload" href="/pq/core.js?cb=e2156938">
 <link rel="modulepreload" href="/rpc-body.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -38,6 +38,7 @@
   --orange: #f7931a; --ok: #0a7234; --warn: #9a4a00; --err: #b8341d;
   --mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   --serif: 'Instrument Serif', 'Instrument Serif Fallback', 'Instrument Serif Fallback T', 'Instrument Serif Fallback N', Georgia, serif;
+  --float: 0 30px 60px -34px rgba(0,0,0,.45), 0 2px 8px rgba(0,0,0,.05);
   --tap: 44px;
   color-scheme: light;
 }
@@ -55,7 +56,7 @@
 html { -webkit-text-size-adjust: 100%; }
 html, body { margin: 0; background: var(--paper); color: var(--ink); }
 body {
-  font: 14px/1.6 var(--mono); letter-spacing: -.01em; overflow-x: hidden;
+  font: 15px/1.55 var(--sans, var(--mono)); letter-spacing: -.005em; overflow-x: hidden;
   background-image: radial-gradient(var(--hair) 1px, transparent 1px); background-size: 24px 24px;
   padding: 0 max(16px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(16px, env(safe-area-inset-left));
 }
@@ -77,67 +78,89 @@ button, input, textarea { font: inherit; color: inherit; letter-spacing: inherit
 .brand b { font: italic 400 30px/1 var(--serif); letter-spacing: -.01em; }
 .brand i { font-style: normal; font-size: 12px; color: var(--mute); text-transform: uppercase; letter-spacing: .12em; }
 
-.hero { padding: 26px 0 14px; }
-.hero h1 { font: 400 clamp(40px, 7vw, 68px)/.95 var(--serif); letter-spacing: -.025em; margin: 0; }
-.hero h1 em { font-style: italic; }
-.hero .sub { margin: 12px 0 0; color: var(--mute); font-size: 13px; max-width: 66ch; }
+/* the head: a line to read, then the card that does it */
+.hero { text-align: center; padding: 34px 0 28px; }
+.hero h1 { font: 400 clamp(46px, 9vw, 84px)/.96 var(--serif); letter-spacing: -.03em; margin: 0 auto; max-width: 11em; text-wrap: balance; }
+.hero h1 em { font-style: italic; color: var(--mute); }
+.hero .sub { margin: 18px auto 0; color: var(--mute); font-size: clamp(15px, 2.2vw, 17px); line-height: 1.5; max-width: 30em; text-wrap: balance; }
 
-
-.grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 420px); gap: 14px 16px; align-items: start; }
-.col { display: grid; gap: 14px; min-width: 0; }
-@media (max-width: 900px) { .grid { grid-template-columns: minmax(0, 1fr); } }
-.panel { background: var(--card); border: 1px solid var(--hair); border-radius: 18px; padding: 22px; min-width: 0; }
-@media (max-width: 480px) { .panel { padding: 18px 14px; } }
-.eyebrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--mute); margin: 0 0 12px; }
+.stack { display: grid; gap: 14px; width: 100%; max-width: 480px; margin: 0 auto; }
+.panel { background: var(--card); border: 1px solid var(--hair); border-radius: 22px; padding: 24px; min-width: 0; }
+#p-make { box-shadow: var(--float), inset 0 1px 0 color-mix(in srgb, var(--ink) 4%, transparent); }
+@media (max-width: 480px) { .panel { padding: 20px 16px; } }
+.eyebrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; font: 500 10.5px/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute); margin: 0 0 14px; }
 .eyebrow a { text-transform: none; letter-spacing: 0; }
-.note { font-size: 12.5px; color: var(--mute); margin: 12px 0 0; }
+.note { font-size: 13.5px; line-height: 1.5; color: var(--mute); margin: 14px 0 0; }
 .note b { color: var(--ink); font-weight: 500; }
 
-.room { font: 400 clamp(34px, 5vw, 46px)/1.05 var(--serif); letter-spacing: -.02em; margin: 0; }
-.kv { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 12.5px; color: var(--mute); padding: 5px 0; }
+.room { font: 400 clamp(36px, 6vw, 46px)/1.04 var(--serif); letter-spacing: -.02em; margin: 0; }
+.room em { font-style: italic; color: var(--mute); }
+.rows { margin-top: 10px; }
+.kv { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 13.5px; color: var(--mute); padding: 7px 0; border-top: 1px solid var(--hair); }
+.kv:first-child { border-top: 0; }
 .kv b { font-weight: 400; color: var(--ink); text-align: right; overflow-wrap: anywhere; min-width: 0; }
 
+/* where the person is in the three steps */
+.steps { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0 0 22px; padding: 0; font-size: 12.5px; color: var(--mute); }
+.steps li { padding-top: 9px; border-top: 2px solid var(--hair-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.steps li span { margin-right: 6px; font: 500 11px var(--mono); }
+.steps li.done { color: var(--ink); border-top-color: var(--ok); }
+.steps li.done span { color: var(--ok); }
+.steps li.now { color: var(--ink); border-top-color: var(--ink); font-weight: 500; }
+/* what each step is, before the first one is taken */
+.flow { list-style: none; counter-reset: s; margin: 2px 0 6px; padding: 0; display: grid; gap: 18px; }
+.flow li { counter-increment: s; display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 14px; align-items: start; }
+.flow li::before { content: counter(s); display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid var(--hair-2); border-radius: 50%; font: 500 13px var(--mono); }
+.flow b { display: block; font-weight: 500; font-size: 16px; line-height: 1.3; }
+.flow span { color: var(--mute); font-size: 13.5px; line-height: 1.45; }
+.seal { display: grid; place-items: center; width: 46px; height: 46px; margin: 0 0 14px; border-radius: 50%; background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); font-size: 22px; }
 
-.callout { margin: 14px 0 0; padding: 11px 12px; font-size: 12.5px; background: var(--field); border-left: 2px solid var(--warn); border-radius: 0 10px 10px 0; }
+.callout { margin: 16px 0 0; padding: 12px 14px; font-size: 13.5px; background: var(--field); border-left: 2px solid var(--warn); border-radius: 0 12px 12px 0; }
 .callout.good { border-left-color: var(--ok); }
 .callout b { font-weight: 500; }
 
-.lbl { font-size: 12px; color: var(--mute); margin: 14px 0 6px; display: block; }
-.field { width: 100%; padding: 9px 10px; font-size: 12.5px; background: var(--field); border: 1px solid var(--hair); border-radius: 12px; }
-textarea.field { min-height: 120px; resize: vertical; font-size: 11.5px; }
+.lbl { font-size: 14px; line-height: 1.45; margin: 0 0 4px; display: block; }
+.field { width: 100%; padding: 12px 14px; font: 14px var(--mono); background: var(--field); border: 1px solid var(--hair); border-radius: 14px; }
+.field:focus { border-color: var(--ink); outline: none; }
+textarea.field { min-height: 128px; margin-top: 12px; resize: vertical; font-size: 13px; line-height: 1.6; }
 
-.btn { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 48px; margin-top: 14px; padding: 10px 16px; font-weight: 500; text-decoration: none; color: var(--card); background: var(--ink); border: 1px solid var(--ink); border-radius: 14px; cursor: pointer; transition: background .15s, color .15s, box-shadow .15s, transform .1s; }
+.btn { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 54px; margin-top: 16px; padding: 10px 16px; font: 500 15px var(--sans, var(--mono)); text-decoration: none; color: var(--card); background: var(--ink); border: 1px solid var(--ink); border-radius: 16px; cursor: pointer; transition: background .15s, color .15s, box-shadow .15s, transform .1s; }
 @media (hover: hover) { .btn:hover:not(:disabled) { box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 22%, transparent); } }
 .btn:active:not(:disabled) { transform: scale(.99); }
 .btn:disabled { color: color-mix(in srgb, var(--ink) 70%, var(--card)); background: color-mix(in srgb, var(--ink) 6%, transparent); border-color: var(--hair-2); cursor: not-allowed; }
 .btn.ghost { color: var(--ink); background: transparent; border-color: var(--hair-2); }
-.btn.ghost:disabled { color: color-mix(in srgb, var(--ink) 55%, var(--card)); border-color: var(--hair); }   /* a quiet button that cannot be pressed looks it */
+.btn.ghost:disabled { color: color-mix(in srgb, var(--ink) 55%, var(--card)); border-color: var(--hair); }
 @media (hover: hover) { .btn.ghost:hover:not(:disabled) { border-color: var(--ink); box-shadow: none; } }
 .btn[aria-busy="true"] { opacity: .6; cursor: progress; }
-.linkbtn { background: none; border: 0; padding: 0; cursor: pointer; color: var(--mute); text-decoration: underline; text-underline-offset: 3px; font-size: 12px; }
+.btn + .btn { margin-top: 10px; }
+.linkbtn { display: block; margin: 14px auto 0; background: none; border: 0; padding: 0; cursor: pointer; color: var(--mute); text-decoration: underline; text-underline-offset: 3px; font-size: 13px; }
 .linkbtn:hover { color: var(--ink); }
-.status { font-size: 12.5px; margin-top: 12px; overflow-wrap: anywhere; }
+.status { font-size: 13.5px; margin-top: 14px; overflow-wrap: anywhere; }
 .status:empty { margin-top: 0; }
 .status a { color: var(--ink); }
-.hint { margin: 10px 0 0; font-size: 12.5px; color: var(--mute); } .hint.err { color: var(--err); } .hint:empty { display: none; }
-details { margin-top: 12px; font-size: 12.5px; } summary { cursor: pointer; color: var(--mute); }
+.hint { margin: 10px 0 0; font-size: 13px; color: var(--mute); } .hint.err { color: var(--err); } .hint:empty { display: none; }
+details { margin-top: 14px; font-size: 13.5px; } summary { cursor: pointer; color: var(--mute); }
 main { min-height: calc(100svh - 100px); }                          /* the footer starts below the first screen, so what is read above it moves nothing in view */
-.room em { font-style: italic; }
-ol.words { list-style: none; counter-reset: w; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-ol.words li { counter-increment: w; padding: 8px 10px; background: var(--field); border: 1px solid var(--hair); border-radius: 10px; font-size: 13px; }
+
+ol.words { list-style: none; counter-reset: w; margin: 14px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+ol.words li { counter-increment: w; padding: 9px 10px; background: var(--field); border: 1px solid var(--hair); border-radius: 12px; font: 13.5px var(--mono); }
 ol.words li::before { content: counter(w); color: var(--mute); font-size: 10.5px; margin-right: 8px; display: inline-block; min-width: 1.6em; text-align: right; }
 @media (max-width: 480px) { ol.words { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.asks { display: grid; gap: 8px; }
-.askw { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; align-items: center; font-size: 12.5px; color: var(--mute); }
-.linkbtn { display: block; margin: 12px auto 0; }
+.asks { display: grid; gap: 10px; margin-top: 14px; }
+.askw { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 10px; align-items: center; font-size: 13.5px; color: var(--mute); }
 .look { display: flex; gap: 8px; }
 .look input { flex: 1; min-width: 0; }
-.look button, .check button { padding: 0 14px; background: none; border: 1px solid var(--hair-2); border-radius: 12px; cursor: pointer; font-size: 12.5px; }
+.look button, .check button { padding: 0 16px; background: none; border: 1px solid var(--hair-2); border-radius: 14px; cursor: pointer; font-size: 13.5px; }
 .look button:hover, .check button:hover { border-color: var(--ink); }
 .check { display: grid; gap: 8px; margin-top: 8px; }
-.check textarea { min-height: 84px; }
-.check button { min-height: 38px; }
-.recipe { margin: 8px 0 0; padding: 10px; background: var(--field); border: 1px solid var(--hair); border-radius: 12px; font: 11px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.check textarea { min-height: 96px; margin-top: 0; }
+.check button { min-height: 42px; }
+.about { margin: 0; font-size: 14px; line-height: 1.55; }
+.chains { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 12px; }
+.chains a { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 7px; border: 1px solid var(--hair-2); border-radius: 999px; font-size: 13px; text-decoration: none; }
+.chains a:hover { border-color: var(--ink); }
+.chains .tk { width: 20px; height: 20px; flex: none; border-radius: 50%; }
+.recipe { margin: 8px 0 0; padding: 12px; background: var(--field); border: 1px solid var(--hair); border-radius: 12px; font: 11px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>
 <!-- chrome:head:begin inline -->
 <style>
@@ -451,6 +474,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   <defs>
     <symbol id="tk-tac" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M17.5 7L13 22.5Q13 25 18 24" fill="none" stroke="#f7931a" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 11L21 11" stroke="#f7931a" stroke-width="2.4" stroke-linecap="round"/></symbol>
     <symbol id="tk-eth" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#627EEA"/><g fill="#FFF"><path fill-opacity=".602" d="M16.498 4v8.87l7.497 3.35z"/><path d="M16.498 4L9 16.22l7.498-3.35z"/><path fill-opacity=".602" d="M16.498 21.968v6.027L24 17.616z"/><path d="M16.498 27.995v-6.028L9 17.616z"/><path fill-opacity=".2" d="M16.498 20.573l7.497-4.353-7.497-3.348z"/><path fill-opacity=".602" d="M9 16.22l7.498 4.353v-7.701z"/></g></symbol>
+    <symbol id="c-base" viewBox="0 0 28 28"><g fill="none" fill-rule="evenodd"><path fill="#0052FF" fill-rule="nonzero" d="M14 28a14 14 0 1 0 0-28 14 14 0 0 0 0 28Z"/><path fill="#FFF" d="M13.967 23.86c5.445 0 9.86-4.415 9.86-9.86 0-5.445-4.415-9.86-9.86-9.86-5.166 0-9.403 3.974-9.825 9.03h14.63v1.642H4.142c.413 5.065 4.654 9.047 9.826 9.047Z"/></g></symbol>
+    <symbol id="c-op" viewBox="0 0 28 28"><rect width="28" height="28" fill="#FF0420" rx="14"/><path fill="#fff" fill-rule="evenodd" d="M14 26.25v-5.185c5.333 0 9.658-4.324 9.658-9.657S19.333 1.75 14 1.75v5.185c-5.333 0-9.658 4.324-9.658 9.657S8.667 26.25 14 26.25Zm4.778-12.205v-.09c-2.106-1.049-3.684-2.627-4.733-4.733h-.09c-1.049 2.106-2.627 3.684-4.733 4.733v.09c2.106 1.049 3.684 2.627 4.733 4.733h.09c1.049-2.106 2.627-3.684 4.733-4.733Z" clip-rule="evenodd"/></symbol>
+    <symbol id="c-arb" viewBox="0 0 28 28"><clipPath id="pqa-r"><circle cx="14" cy="14" r="14"/></clipPath><g clip-path="url(#pqa-r)"><g transform="scale(0.7)"><g clip-path="url(#pqa-a)"><path fill="#96BEDC" d="M0 0h40v40H0z"/><path fill="url(#pqa-b)" fill-opacity=".3" d="M0 0h40v40H0z"/><path fill="#2D374B" fill-rule="evenodd" d="M20 2.5C10.335 2.5 2.5 10.335 2.5 20c0 3.293.91 6.373 2.49 9.004L0 31v9h10v-5.637A17.42 17.42 0 0 0 20 37.5c9.665 0 17.5-7.835 17.5-17.5S29.665 2.5 20 2.5Z" clip-rule="evenodd"/><mask id="pqa-c" width="38" height="38" x="0" y="2" maskUnits="userSpaceOnUse" style="mask-type:alpha"><path fill="#2D374B" fill-rule="evenodd" d="M20 2.5C10.335 2.5 2.5 10.335 2.5 20a17.42 17.42 0 0 0 3.137 10H0v10h10v-5.637A17.42 17.42 0 0 0 20 37.5c9.665 0 17.5-7.835 17.5-17.5S29.665 2.5 20 2.5Z" clip-rule="evenodd"/></mask><g mask="url(#pqa-c)"><path fill="#28A0F0" d="m26.873 37.192-6.75-10.615 3.782-6.416 8.672 13.676-5.704 3.355ZM34.126 32.79l3.471-5.786-9.238-14.423-3.299 5.596 9.066 14.613Z"/><path fill="url(#pqa-d)" fill-opacity=".2" d="M0 20C0 8.954 8.954 0 20 0s20 8.954 20 20-8.954 20-20 20H0V20Z"/></g><path fill="#fff" d="m.52 40.315-4.387-2.524L-4.2 36.6l15.267-23.715c1.042-1.702 3.314-2.25 5.422-2.22l2.475.065L.519 40.315ZM27.38 10.73l-6.523.024L-2.9 50 2 53.5l6.358-10.597 1.402-2.379L27.38 10.73Z"/></g><defs><linearGradient id="pqa-b" x1="0" x2="20" y1="0" y2="40" gradientUnits="userSpaceOnUse"><stop stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient><linearGradient id="pqa-d" x1="0" x2="20" y1="0" y2="40" gradientUnits="userSpaceOnUse"><stop stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient><clipPath id="pqa-a"><path fill="#fff" d="M0 0h40v40H0z"/></clipPath></defs></g></g></symbol>
   </defs>
 </svg>
 <div class="shell">
@@ -498,50 +524,59 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
   <main>
     <section class="hero">
-      <h1>Quantum <em>backup</em></h1>
-      <p class="sub">Commit your Ethereum account to a post-quantum key on chain, while its signatures are still safe.</p>
+      <h1>Your account, <em>after quantum</em></h1>
+      <p class="sub">Commit to a post-quantum key now, while your signatures are still safe. One transaction, 24 words.</p>
     </section>
 
-    <div class="grid">
-      <div class="col">
-        <section class="panel" id="p-make" aria-live="polite"></section>
-      </div>
-      <div class="col">
-        <section class="panel" id="p-look">
-          <div class="eyebrow">Look up</div>
-          <form class="look" id="look" autocomplete="off">
-            <input id="look-in" class="field" type="text" spellcheck="false" autocapitalize="off" placeholder="Address (0x…)" aria-label="Address">
-            <button type="submit">Look up</button>
+    <div class="stack">
+      <section class="panel" id="p-make" aria-live="polite"></section>
+
+      <section class="panel" id="p-look">
+        <div class="eyebrow">Look up any account</div>
+        <form class="look" id="look" autocomplete="off">
+          <input id="look-in" class="field" type="text" spellcheck="false" autocapitalize="off" placeholder="Address (0x…)" aria-label="Address">
+          <button type="submit">Look up</button>
+        </form>
+        <div id="p-look-status"></div>
+        <div id="look-out"></div>
+        <details>
+          <summary>Check a phrase</summary>
+          <form class="check" id="check" autocomplete="off">
+            <textarea id="check-in" class="field" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" placeholder="24 words" aria-label="Backup phrase"></textarea>
+            <button type="submit">Check against this backup</button>
           </form>
-          <div id="p-look-status"></div>
-          <div id="look-out"></div>
-          <details>
-            <summary>Check a phrase</summary>
-            <form class="check" id="check" autocomplete="off">
-              <textarea id="check-in" class="field" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" placeholder="24 words" aria-label="Backup phrase"></textarea>
-              <button type="submit">Check against this backup</button>
-            </form>
-            <div class="status" id="check-out" role="status"></div>
-          </details>
-        </section>
-        <section class="panel" id="p-how">
-          <div class="eyebrow">How it works</div>
-          <div class="rows">
-            <div class="kv">Key<b>ML-DSA-44 (FIPS 204)</b></div>
-            <div class="kv">Registry<b id="reg-addr"></b></div>
-            <div class="kv">Standard<b><a id="erc-link" target="_blank" rel="noopener">ERC-8810</a> · <a id="thread-link" target="_blank" rel="noopener">discussion</a></b></div>
-          </div>
-          <details>
-            <summary>From the 24 words</summary>
-            <pre class="recipe">E    = the 32 bytes the words encode (BIP-39)
+          <div class="status" id="check-out" role="status"></div>
+        </details>
+      </section>
+
+      <section class="panel" id="p-how">
+        <div class="eyebrow">About</div>
+        <p class="about">A dated claim on Ethereum: your 24 words prove the account is yours, and nothing signed with the account’s key can change it.</p>
+        <div class="chains" aria-label="Registry on these chains">
+          <a data-scan="https://etherscan.io/address/" target="_blank" rel="noopener"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg>Ethereum</a>
+          <a data-scan="https://basescan.org/address/" target="_blank" rel="noopener"><svg class="tk" aria-hidden="true"><use href="#c-base"/></svg>Base</a>
+          <a data-scan="https://arbiscan.io/address/" target="_blank" rel="noopener"><svg class="tk" aria-hidden="true"><use href="#c-arb"/></svg>Arbitrum</a>
+          <a data-scan="https://optimistic.etherscan.io/address/" target="_blank" rel="noopener"><svg class="tk" aria-hidden="true"><use href="#c-op"/></svg>OP Mainnet</a>
+        </div>
+        <div class="rows">
+          <div class="kv">Key<b>ML-DSA-44 (FIPS 204)</b></div>
+          <div class="kv">Registry<b id="reg-addr"></b></div>
+          <div class="kv">Standard<b><a id="erc-link" target="_blank" rel="noopener">ERC-8810</a> · <a id="thread-link" target="_blank" rel="noopener">discussion</a></b></div>
+          <div class="kv">Offline<b><a id="offline-link" target="_blank" rel="noopener">pq-offline.mjs</a></b></div>
+        </div>
+        <details>
+          <summary>From the 24 words</summary>
+          <pre class="recipe">E    = the 32 bytes the words encode (BIP-39)
 xi   = keccak256(abi.encode(keccak256("PQRecoveryRegistry/ml-dsa-44/v1"), E, account))
 pk   = ML-DSA-44.KeyGen_internal(xi).pk
 commitment = keccak256(0xD1 || pk)
 secret     = keccak256(abi.encode(keccak256("PQRecoveryRegistry/secret/v1"), E, chainId, account, nonce))
-rotationHash = registry.rotationHashOf(account, secret)</pre>
-          </details>
-        </section>
-      </div>
+rotationHash = registry.rotationHashOf(account, secret)
+
+To change the key to a new phrase (′), at the entry's rotation count n:
+seal(sealOf(account, 0xD1, commitment′, rotationHash′ at n + 1, secret at n)), then rotate(…) 7 days later</pre>
+        </details>
+      </section>
     </div>
   </main>
 
@@ -572,6 +607,6 @@ rotationHash = registry.rotationHashOf(account, secret)</pre>
   <!-- chrome:foot:end -->
 
 </div>
-<script type="module" src="/pq/app.js?cb=5afb8b9a"></script>
+<script type="module" src="/pq/app.js?cb=aafed140"></script>
 </body>
 </html>
