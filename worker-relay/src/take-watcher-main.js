@@ -36,7 +36,23 @@ const store = {
 };
 
 // the pre-signatures from the API
-const source = { list: async () => { const r = await fetch(`${API}/take-presig`, { signal: AbortSignal.timeout(20000) }); if (!r.ok) throw new Error(`the API answered ${r.status}`); return (await r.json()).presigs || []; } };
+const source = { list: async () => {
+  // every page, following the cursor to the end
+  const out = [], seen = new Set();
+  let cursor = '';
+  for (let i = 0; i < 4000; i++) {
+    try {
+      const r = await fetch(`${API}/take-presig${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`, { signal: AbortSignal.timeout(20000) });
+      if (!r.ok) throw new Error(`the API answered ${r.status}`);
+      const j = await r.json();
+      out.push(...(j.presigs || []));
+      cursor = j.cursor ? String(j.cursor) : '';
+    } catch (e) { if (!out.length) throw e; log({ level: 'warn', msg: 'take watcher: the list stopped part way', pages: i, why: String((e && e.message) || e).slice(0, 120) }); break; }
+    if (!cursor || seen.has(cursor)) break;
+    seen.add(cursor);
+  }
+  return out;
+} };
 
 // Bitcoin through the explorers: a read is tried at each base in turn, a broadcast goes to every one
 async function ask(path, init) {

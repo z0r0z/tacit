@@ -8,7 +8,7 @@
 //
 //   POST /take-presig               { presig }        verified, then kept until it expires; { ok: true } (the page says its BTC is watched only on this)
 //   GET  /take-presig?lock=txid:vout                  the pre-signatures for that Bitcoin lock output
-//   GET  /take-presig                                 every unexpired one, oldest first (a watcher's poll; capped)
+//   GET  /take-presig[?cursor=...]                    the unexpired ones, a page at a time in key order; `cursor` in the answer is the next page (null at the end)
 //
 // A pre-signature names a lock output, and nothing here can say whether the chain has that output with that script: the watcher checks that before it acts.
 // Open (no key to ask for), rate limited per client, size capped, and at most MAX_PER_LOCK for one lock output and script. Off with TAKE_PRESIG_ENABLED=false (reads stay).
@@ -33,14 +33,18 @@ export function makeTakePresigs({ jsonResponse, ipBucket, now = () => Math.floor
     const v = verifyPresig(p, { nowSecs: t });
     if (!v.ok) return jsonResponse({ error: v.reasons[0] || 'the pre-signature does not verify' }, 400, cors);
     const ip = req.headers.get('CF-Connecting-IP') || 'anon';
-    const rl = `takepresig:rl:${new Date().toISOString().slice(0, 13)}:${ipBucket(env, ip)}`;
-    const used = Number(await env.UPLOAD_KV.get(rl)) || 0;
-    if (used >= HOURLY) return jsonResponse({ error: 'too many pre-signatures from this client this hour' }, 429, { ...cors, 'Retry-After': '3600' });
+    // The client's posts of this hour, one key each (a count kept in one key is read by requests that arrive together before any of them writes it)
+    const rl = `takepresig:rl:${new Date().toISOString().slice(0, 13)}:${ipBucket(env, ip)}:`;
+    const usedNow = async () => ((await env.UPLOAD_KV.list({ prefix: rl, limit: HOURLY + 1 })).keys || []).length;
+    const limited = () => jsonResponse({ error: 'too many pre-signatures from this client this hour' }, 429, { ...cors, 'Retry-After': '3600' });
+    if (await usedNow() >= HOURLY) return limited();
     const prefix = lockPrefix(network, p.lock.txid, p.lock.vout, v.spk.slice(4)), key = prefix + p.R;
     if (await env.REGISTRY_KV.get(key)) return jsonResponse({ ok: true, known: true }, 200, cors);   // (the same one again: kept, and said so)
     const have = await env.REGISTRY_KV.list({ prefix });
     if ((have.keys || []).length >= MAX_PER_LOCK) return jsonResponse({ error: 'this lock output already has its pre-signatures' }, 409, cors);
-    await env.UPLOAD_KV.put(rl, String(used + 1), { expirationTtl: 3700 });
+    const mine = rl + crypto.randomUUID();
+    await env.UPLOAD_KV.put(mine, '1', { expirationTtl: 3700 });
+    if (await usedNow() > HOURLY) { await env.UPLOAD_KV.delete(mine); return limited(); }   // (of requests that arrive together, no more than the limit are kept)
     const rec = { presig: p, at: t };
     await env.REGISTRY_KV.put(key, JSON.stringify(rec), { expirationTtl: Math.min(MAX_TTL, Math.max(60, p.expiresAt - t + 86400)) });
     return jsonResponse({ ok: true }, 200, cors);
@@ -54,21 +58,19 @@ export function makeTakePresigs({ jsonResponse, ipBucket, now = () => Math.floor
       if (!m) return jsonResponse({ error: 'lock must be txid:vout' }, 400, cors);
       prefix = `takepresig:${network}:${m[1]}:${Number(m[2])}:`;
     }
+    // One page at a time, in key order, with the cursor of the next: a reader that wants all of them follows it to the end.
+    const cur = String(url.searchParams.get('cursor') ?? '');
+    if (cur.length > 512) return jsonResponse({ error: 'cursor is too long' }, 400, cors);
     const t = now(), out = [];
-    let cursor;
-    for (let i = 0; i < 10 && out.length < LIST_CAP; i++) {
-      const page = await env.REGISTRY_KV.list({ prefix, cursor });
-      for (const k of page.keys || []) {
-        if (!/^takepresig:[a-z0-9]+:[0-9a-f]{64}:\d+:[0-9a-f]{64}:[0-9a-f]{64}$/.test(k.name)) continue;   // (not the rate-limit counters)
-        const v = await env.REGISTRY_KV.get(k.name, 'json');
-        if (v && v.presig && Number(v.presig.expiresAt) > t) out.push(v);
-        if (out.length >= LIST_CAP) break;
-      }
-      if (page.list_complete !== false || !page.cursor) break;
-      cursor = page.cursor;
+    const page = await env.REGISTRY_KV.list({ prefix, limit: LIST_CAP, cursor: cur || undefined });
+    for (const k of page.keys || []) {
+      if (!/^takepresig:[a-z0-9]+:[0-9a-f]{64}:\d+:[0-9a-f]{64}:[0-9a-f]{64}$/.test(k.name)) continue;   // (not the rate-limit counters)
+      const v = await env.REGISTRY_KV.get(k.name, 'json');
+      if (v && v.presig && Number(v.presig.expiresAt) > t) out.push(v);
     }
+    const next = page.list_complete === false && page.cursor ? page.cursor : null;
     out.sort((a, b) => (a.at || 0) - (b.at || 0));
-    return jsonResponse({ count: out.length, presigs: out.map((r) => r.presig) }, 200, { ...cors, 'Cache-Control': 'no-store' });
+    return jsonResponse({ count: out.length, presigs: out.map((r) => r.presig), cursor: next }, 200, { ...cors, 'Cache-Control': 'no-store' });
   }
   return { post, list };
 }

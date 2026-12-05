@@ -25,11 +25,12 @@ export const feeText = (feeBps, flat, places, unit) => {
 export const roomOf = (min, max, available) => (available != null && available < max ? available : max);
 
 // one direction of one provider: its range, what it can take now, its fee
-function way(label, t, places, unit) {
+function way(label, t, places, unit, mark) {
+  const head = `<b><svg class="tk" aria-hidden="true"><use href="#tk-${mark}"/></svg>${esc(label)}</b>`;
   // (a side switched off reads as one with no range)
-  if (!t || BigInt(t.max) <= 0n) return `<div class="d"><b>${esc(label)}</b><span class="off">not offered</span></div>`;
+  if (!t || BigInt(t.max) <= 0n) return `<div class="d">${head}<span class="off">not offered</span></div>`;
   const room = roomOf(t.min, t.max, t.available);
-  return `<div class="d"><b>${esc(label)}</b><span class="num">${esc(fmtUnits(t.min, places))} to ${esc(fmtUnits(t.max, places))} ${esc(unit)}</span>`
+  return `<div class="d">${head}<span class="num">${esc(fmtUnits(t.min, places))} to ${esc(fmtUnits(t.max, places))} ${esc(unit)}</span>`
     + `<span class="num${room >= t.min ? '' : ' off'}">${room >= t.min ? `${esc(fmtUnits(room, places))} ${esc(unit)} free now` : 'full right now'}</span>`
     + `<span>fee ${esc(feeText(t.feeBps, t.flatFee, places, unit))}</span></div>`;
 }
@@ -53,10 +54,10 @@ async function lists() {
 
 async function read() {
   const l = await lists();
-  const tac = discoverProviders(l).then((ps) => paint('tac', ps.map((p) => row(p, way('Bitcoin → Ethereum', fromTerms(p.terms), 8, 'TAC') + way('Ethereum → Bitcoin', p.reverse ? fromTerms(p.reverse) : null, 8, 'TAC'))), { unreached: ps.reached === false, none: 'No provider is online: bridging without one takes longer, with no provider fee.' }));
-  const teth = discoverProviders({ ...l, assets: TETH_PAIR }).then((ps) => paint('teth', ps.map((p) => row(p, way('Bitcoin → Ethereum', fromTerms(p.terms), 8, 'tETH'))), { unreached: ps.reached === false, none: 'No provider is online: tETH comes back the slower way, with no provider fee.' }));
+  const tac = discoverProviders(l).then((ps) => paint('tac', ps.map((p) => row(p, way('Bitcoin → Ethereum', fromTerms(p.terms), 8, 'TAC', 'tac') + way('Ethereum → Bitcoin', p.reverse ? fromTerms(p.reverse) : null, 8, 'TAC', 'tac'))), { unreached: ps.reached === false, none: 'No provider is online: bridging without one takes longer, with no provider fee.' }));
+  const teth = discoverProviders({ ...l, assets: TETH_PAIR }).then((ps) => paint('teth', ps.map((p) => row(p, way('Bitcoin → Ethereum', fromTerms(p.terms), 8, 'tETH', 'teth'))), { unreached: ps.reached === false, none: 'No provider is online: tETH comes back the slower way, with no provider fee.' }));
   const pair = readMarket({ lists: l }).then((m) => {
-    paint('pair', (m.providers || []).map((p) => row(p, way('BTC → ETH', p.b2e, 8, 'BTC') + way('ETH → BTC', p.e2b, 8, 'ETH'))), { unreached: !!m.unreached, none: 'No provider is online: swaps wait for one.' });
+    paint('pair', (m.providers || []).map((p) => row(p, way('BTC → ETH', p.b2e, 8, 'BTC', 'btc') + way('ETH → BTC', p.e2b, 8, 'ETH', 'eth'))), { unreached: !!m.unreached, none: 'No provider is online: swaps wait for one.' });
     if (m.rate) $('pair-rate').textContent = `1 BTC = ${m.rate.toLocaleString('en-US', { maximumFractionDigits: m.rate >= 100 ? 1 : 3 })} ETH`;
   });
   // (a list that cannot be read says so, and is read again with the rest)

@@ -24,7 +24,7 @@
 <link rel="preconnect" href="https://ethereum-rpc.publicnode.com" crossorigin>
 <!-- preload-roots: /providers/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/providers/app.js?cb=521fbdc1">
+<link rel="modulepreload" href="/providers/app.js?cb=4a709aab">
 <link rel="modulepreload" href="/fast/discover.js?cb=6873210f">
 <link rel="modulepreload" href="/fastbridge-http.js">
 <link rel="modulepreload" href="/fastbridge-client.js?cb=50dcff07">
@@ -116,7 +116,6 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .dd .chev { position: absolute; right: 14px; top: 50%; width: 7px; height: 7px; margin-top: -6px; border-right: 1.5px solid var(--mute); border-bottom: 1.5px solid var(--mute); transform: rotate(45deg); transition: transform .25s ease, border-color .15s; }
 .dd[open] > summary .chev { transform: rotate(-135deg); margin-top: -2px; }
 @media (hover: hover) { .dd > summary:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); } .dd > summary:hover .chev { border-color: var(--ink); } }
-.dd[open] > summary { background: color-mix(in srgb, var(--ink) 3%, transparent); }
 .dd-b { padding: 2px 0 26px; }
 .dd::details-content { block-size: 0; overflow: clip; transition: block-size .28s ease, content-visibility .28s allow-discrete; }
 .dd[open]::details-content { block-size: auto; }
@@ -134,11 +133,10 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .pv .d { display: grid; gap: 1px; font-size: 12px; color: var(--mute); }
 .pv .d b { display: flex; align-items: center; gap: 5px; font-weight: 500; color: var(--ink); }
 .pv .d b .tk { width: 14px; height: 14px; }
-.pv .d .off { color: var(--warn); }
+.pv .d .off { color: var(--mute); }
 .pv .d .nw { white-space: nowrap; }
 .pv .none { display: block; padding: 14px; color: var(--mute); font-size: 13px; }
-@media (max-width: 420px) { .pv li { grid-template-columns: 1fr; } }
-.pv .d .off { color: var(--mute); }
+@media (max-width: 420px) { .pv li { grid-template-columns: 1fr; } .pv .d + .d { margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--hair); } }
 .run { margin: 0; padding-left: 1.2em; font-size: 13px; }
 .run li { margin: 0 0 8px; }
 </style>
@@ -555,6 +553,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/providers/app.js?cb=521fbdc1"></script>
+<script type="module" src="/providers/app.js?cb=4a709aab"></script>
 </body>
 </html>

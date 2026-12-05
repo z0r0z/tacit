@@ -33,6 +33,15 @@ function presig(label, { vout = 0, fee = 1500, deadline = NOW + 4 * 3600 } = {})
     sTilde: bytesToHex(bigintToBytes32(scalar('s/' + label))), lockNu: bytesToHex(sha256(te('nu/' + label))), deadline,
   });
 }
+// (a record for a lock of its own, under a small txid)
+function junk(i) {
+  const d = scalar('jd/' + i), t = scalar('jt/' + i);
+  return TP.makePresig({
+    dUser: d, claimerPub: G.multiply(d).toRawBytes(true), T: G.multiply(t), lockerXonly, csvBlocks: 144,
+    lockOut: { txid: i.toString(16).padStart(64, '0'), vout: 0, value: 200_000 }, dest: '0014' + 'ab'.repeat(20), fee: 1500,
+    sTilde: bytesToHex(bigintToBytes32(scalar('js/' + i))), lockNu: bytesToHex(sha256(te('jnu/' + i))), deadline: NOW + 4 * 3600,
+  });
+}
 const env = () => buildEnv(createMemDriver(), { extra: {} });
 
 {
@@ -69,6 +78,33 @@ const env = () => buildEnv(createMemDriver(), { extra: {} });
   for (let i = 0; i < 21; i++) last = await call(e, 'POST', '/take-presig', { presig: presig('rl' + i, { vout: i }) }, '3.3.3.3');
   ok(last.status === 429, 'a client past its hourly limit is limited');
   ok((await call(e, 'POST', '/take-presig', { presig: presig('rl-other') }, '4.4.4.4')).status === 200, 'another client is not');
+}
+{
+  // More records than a page: a reader that follows the cursor reads every one.
+  const e = env(), real = presig('real');
+  for (let i = 1; i <= 520; i++) await call(e, 'POST', '/take-presig', { presig: junk(i) }, `9.9.${i >> 8}.${i & 255}`);
+  ok((await call(e, 'POST', '/take-presig', { presig: real }, '5.5.5.5')).status === 200, 'one more is taken among them');
+  let cursor = '', seen = [], pages = 0;
+  do {
+    const r = await call(e, 'GET', '/take-presig' + (cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''));
+    seen.push(...r.json.presigs); cursor = r.json.cursor || ''; pages++;
+  } while (cursor && pages < 20);
+  ok(pages >= 2 && seen.length === 521, `every record is read across ${pages} pages (${seen.length})`);
+  ok(seen.some((x) => x.R === real.R), 'it is among them');
+  ok(new Set(seen.map((x) => x.R)).size === seen.length, 'none twice');
+  ok((await call(e, 'GET', '/take-presig?cursor=' + 'x'.repeat(600))).status === 400, 'a cursor that is too long is refused');
+}
+{
+  // The hourly limit holds for requests that arrive together, not only one after the other.
+  const e = env();
+  const rs = await Promise.all(Array.from({ length: 60 }, (_, i) => call(e, 'POST', '/take-presig', { presig: junk(1000 + i) }, '7.7.7.7')));
+  const taken = rs.filter((r) => r.status === 200).length;
+  ok(taken <= 20, `at most the hourly limit of 60 at once is taken (${taken})`);
+  ok(rs.filter((r) => r.status === 429).length === 60 - taken, 'and the rest are limited');
+  const after = [];
+  for (let i = 0; i < 25; i++) after.push((await call(e, 'POST', '/take-presig', { presig: junk(3000 + i) }, '7.7.7.7')).status);
+  ok(taken + after.filter((x) => x === 200).length <= 20, 'and the hour holds the same limit afterwards');
+  ok((await call(e, 'POST', '/take-presig', { presig: junk(2000) }, '7.7.7.8')).status === 200, 'another client is not');
 }
 {
   const e = buildEnv(createMemDriver(), { extra: { TAKE_PRESIG_ENABLED: 'false' } });
