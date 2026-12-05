@@ -14,14 +14,19 @@
 // A hybrid memo's opening (and so the note's secret) depends on both key exchanges: a recorder who later breaks secp256k1 cannot read it
 // without also breaking ML-KEM-768. The proof and the pool commit only keccak(memo), so either form lands; the size is distinct from a
 // stealth lock's (145, 322) so the size checks that pair memos with leaves still hold.
+//   self       169 bytes = ephemeralPub (33) ‖ ciphertext (136), shaped as a classical memo   ss = SHA-256("tacit-cxfer-memo-self-v1" ‖ selfKey ‖ E)
+//              A note to oneself where the wallet writes with its post-quantum root: no key exchange at all, only a secret from the root (selfKey),
+//              so no ML-KEM ciphertext is needed and the memo cannot be told from a classical one.
 // A key is the secp256k1 private key, or { priv, kemSk } (kemSk the 2,400-byte ML-KEM-768 secret key) or { priv, decaps } (decaps(ct) → the
-// shared secret, as pq-keys.js gives it) to open hybrid memos too.
+// shared secret, as pq-keys.js gives it) to open hybrid memos too; `self` (32 bytes) opens self memos.
+// A key sent to a worker is { priv, self } (functions do not cross to a worker).
 
 const MEMO_LEN = 136; // value(8) ‖ blinding(32) ‖ secret(32) ‖ asset(32) ‖ owner(32)
 export const KEM_CT_LEN = 1088;
 export const CLASSIC_MEMO_BYTES = 33 + MEMO_LEN;
 export const HYBRID_MEMO_BYTES = KEM_CT_LEN + 33 + MEMO_LEN;
 const HYBRID_DOMAIN = new TextEncoder().encode('tacit-cxfer-memo-s-v2');
+const SELF_DOMAIN = new TextEncoder().encode('tacit-cxfer-memo-self-v1');
 
 export function makeMemoProbe({ secp, sha256, keccak256, kem: kem0 = null }) {
   let kem = kem0;
@@ -66,24 +71,36 @@ export function makeMemoProbe({ secp, sha256, keccak256, kem: kem0 = null }) {
     if (!kemSs) return sha256(compress(sharedPt));
     return sha256(concat([HYBRID_DOMAIN, compress(sharedPt), kemSs, kemCt, ephemeralPub]));
   }
-  const keyOf = (k) => (k && typeof k === 'object' && !(k instanceof Uint8Array) && 'priv' in k ? k : { priv: k, kemSk: null, decaps: null });
+  const keyOf = (k) => (k && typeof k === 'object' && !(k instanceof Uint8Array) && 'priv' in k ? k : { priv: k, kemSk: null, decaps: null, self: null });
+  const selfSecret = (selfKey, E) => sha256(concat([SELF_DOMAIN, selfKey, E]));
 
   // The memo as my key reads it, or null if it is not one I could own: not a memo, or one whose owner is not bound to the
   // secret it carries (noise from a memo that is not mine fails that in one hash). The leaf is not looked at here.
   // May throw on a malformed memo; callers that must be total (openMemo, the worker) catch.
-  function unseal(myPriv, memo) {
-    if (typeof memo === 'string') { memo = decodeMemo(memo); if (!memo) return null; }
-    if (!memo || typeof memo !== 'object') return null;
-    const { priv, kemSk, decaps } = keyOf(myPriv);
+  // Every reading of the memo this key could own: the classical (or hybrid) one, and with `self` the self one. A bearer note (owner 0) has no
+  // owner check, so both can come back; openMemo keeps the one that rehashes to the leaf.
+  function unsealAll(myPriv, memo) {
+    if (typeof memo === 'string') { memo = decodeMemo(memo); if (!memo) return []; }
+    if (!memo || typeof memo !== 'object') return [];
+    const { priv, kemSk, decaps, self } = keyOf(myPriv);
+    const out = [];
     const shared = pt(memo.ephemeralPub).multiply(BigInt(priv));
-    let ss;
     if (memo.kemCt) {
       const ct = hexToBytes(memo.kemCt);
       const kss = decaps ? decaps(ct) : kem && kemSk ? kem.decapsulate(ct, kemSk) : null;
-      if (!kss) return null;      // a hybrid memo opens only with the ML-KEM key
-      ss = memoSecret(shared, kss, ct, hexToBytes(memo.ephemeralPub));
-    } else ss = memoSecret(shared);
-    const plain = xor(hexToBytes(memo.ciphertext), ss);
+      if (!kss) return out;      // a hybrid memo opens only with the ML-KEM key
+      const r = read(memo.ciphertext, memoSecret(shared, kss, ct, hexToBytes(memo.ephemeralPub)));
+      if (r) out.push(r);
+      return out;
+    }
+    const c = read(memo.ciphertext, memoSecret(shared));
+    if (c) out.push(c);
+    if (self) { const s = read(memo.ciphertext, selfSecret(self, hexToBytes(memo.ephemeralPub))); if (s) out.push({ ...s, self: true }); }
+    return out;
+  }
+  function unseal(myPriv, memo) { return unsealAll(myPriv, memo)[0] || null; }
+  function read(ciphertext, ss) {
+    const plain = xor(hexToBytes(ciphertext), ss);
     if (plain.length !== MEMO_LEN) return null;
     const value = bToBig(plain.subarray(0, 8));
     const blinding = beHex(bToBig(plain.subarray(8, 40)));
@@ -102,5 +119,5 @@ export function makeMemoProbe({ secp, sha256, keccak256, kem: kem0 = null }) {
 
   // The ML-KEM module, where it loads after the probe was made (the page imports it only for a wallet with a post-quantum root).
   const setKem = (k) => { kem = k || null; };
-  return { unseal, maybeMine, decodeMemo, memoSecret, keyOf, setKem, RECEIVE_TAG, receiveIndexOf };
+  return { unseal, unsealAll, maybeMine, decodeMemo, memoSecret, selfSecret, keyOf, setKem, RECEIVE_TAG, receiveIndexOf };
 }

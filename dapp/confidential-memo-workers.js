@@ -20,7 +20,8 @@ export const IDLE_MS = 8e3;
 const running = new Map();
 async function same(key, memos) {
   try {
-    const bytes = new TextEncoder().encode(String(key).toLowerCase() + '\n' + memos.join('\n'));
+    const kt = key && typeof key === 'object' ? String(key.priv).toLowerCase() + ':' + (key.self ? Array.from(key.self, (x) => x.toString(16).padStart(2, '0')).join('') : '') : String(key).toLowerCase();
+    const bytes = new TextEncoder().encode(kt + '\n' + memos.join('\n'));
     const h = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', bytes));
     return Array.from(h, (x) => x.toString(16).padStart(2, '0')).join('');
   } catch { return null; }

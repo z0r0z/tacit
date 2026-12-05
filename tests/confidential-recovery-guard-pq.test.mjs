@@ -62,3 +62,14 @@ test('the tripwire refuses a hybrid memo that does not open with the wallet key 
   const memos = guard.sealMemosForOutputs({ outputs, ephRand: randomScalar });
   assert.throws(() => guard.assertOutputsRecoverable({ leaves: [leaf], outputs, memos }), /does not open/);
 });
+
+test('an output to oneself with a self key takes the 169-byte self form, not ML-KEM, and the tripwire opens it', () => {
+  const { memo, priv, pub, kp, decaps, note, leaf } = setup();
+  const self = new Uint8Array(32).fill(3);
+  const guard = makeRecoveryGuard({ memo, kemFor: () => kp.publicKey, selfFor: (p) => (p === pub ? self : null), openKeyFor: (p) => (p === pub ? { priv, decaps, self } : null) });
+  const outputs = [{ ...note, ownerPub: pub }];
+  const memos = guard.sealMemosForOutputs({ outputs, ephRand: randomScalar });
+  assert.strictEqual(bytes(memos[0]), CLASSIC_MEMO_BYTES);
+  guard.assertOutputsRecoverable({ leaves: [leaf], outputs, memos });
+  assert.strictEqual(memo.openMemo(priv, leaf, memos[0]), null);
+});

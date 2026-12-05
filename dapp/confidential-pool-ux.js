@@ -100,7 +100,12 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
   // recipients this page was told (their Tacit address names the key's hash; the page found the key). An output to an owner with a key gets a hybrid
   // memo; your own outputs only where you write with your root (pq.write), so no note becomes one a device without the root cannot see.
   const _ownPq = new Map(), _peerKem = new Map();
-  const _openKey = (pub) => { const priv = _ownKeys.get(lc(pub)); if (!priv) return null; const pq = _ownPq.get(lc(pub)); return pq ? { priv, decaps: pq.decaps } : priv; };
+  // Notes to oneself take the self form (a key from the root, 169 bytes, no ML-KEM); the ML-KEM key is for others (a payee, or this wallet's own only
+  // as a stealth lock's recipient, where a key exchange is the point).
+  const SELF_KEY_TAG = new TextEncoder().encode('tacit-cxfer-memo-self-key-v1');
+  const _selfOf = (pq) => (pq && pq.self ? sha256(new Uint8Array([...SELF_KEY_TAG, ...pq.self])) : null);
+  const _openKey = (pub) => { const priv = _ownKeys.get(lc(pub)); if (!priv) return null; const pq = _ownPq.get(lc(pub)); return pq ? { priv, decaps: pq.decaps, self: _selfOf(pq) } : priv; };
+  const _selfFor = (pub) => { const pq = _ownPq.get(lc(pub)); return pq && pq.write !== false ? _selfOf(pq) : null; };
   const _kemFor = (pub) => { const pq = _ownPq.get(lc(pub)); return pq ? (pq.write !== false ? pq.ek : null) : _peerKem.get(lc(pub)) || null; };
   // The key for a stealth lock's sender tail, from the root (pq.self) where there is one: sealing only where you write with it, opening always.
   const _tailKey = (pub, reading = false) => { const pq = _ownPq.get(lc(pub)); return pq && pq.self && (reading || pq.write !== false) ? sha256(new Uint8Array([...new TextEncoder().encode('tacit-stealth-sender-key-v1'), ...pq.self])) : null; };
@@ -129,7 +134,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     if (!_pqTried.has(pub)) _pqTried.set(pub, import('./pq-keys.js').then((m) => m.pqFor(privHex)).then((pq) => (pq ? setPq(walletPriv, pq) : null)).catch(() => null));
     return _pqTried.get(pub);
   }
-  const guard = makeRecoveryGuard({ memo, openKeyFor: _openKey, kemFor: _kemFor });
+  const guard = makeRecoveryGuard({ memo, openKeyFor: _openKey, kemFor: _kemFor, selfFor: _selfFor });
   const relay = makeConfidentialRelay({ base: cfg.relayBase, others: cfg.relays || [], fetchImpl: _fetch, guard, checkEmittedMemos, saveMismatchedMemos });
   const SAVED_MEMOS_PREFIX = 'tacit:unrecoverable-memos:';
   function saveMismatchedMemos({ txHash, leaves, memos }) {
@@ -996,7 +1001,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
       ckAt = now; ckUpTo = at;
       _saveMemoCk(_ck, leaves, mine, at, ckState);
     };
-    const fromMemos = await memo.scanSliced(_ownPq.has(lc(id.pubHex)) ? { priv: _scanKeyHex(id.priv), decaps: _ownPq.get(lc(id.pubHex)).decaps } : _scanKeyHex(id.priv), quick ? held.slice(-recent) : held, [], memoNu, { covered, filter: _memoFilter, onProgress: keepProgress });
+    const fromMemos = await memo.scanSliced(_ownPq.has(lc(id.pubHex)) ? { priv: _scanKeyHex(id.priv), decaps: _ownPq.get(lc(id.pubHex)).decaps, self: _selfOf(_ownPq.get(lc(id.pubHex))) } : _scanKeyHex(id.priv), quick ? held.slice(-recent) : held, [], memoNu, { covered, filter: _memoFilter, onProgress: keepProgress });
     if (!quick) _saveMemoCk(_ck, leaves, fromMemos, leaves.length, ckState);
     diag.quick = quick;
     for (const n of fromMemos) all.set(lc(n.leaf), { ...n, inboundUnverified: true });

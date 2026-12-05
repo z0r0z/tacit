@@ -40,7 +40,7 @@ export function makeConfidentialMemo({ secp, sha256, keccak256, kem: kem0 = null
   const leafHash = (asset, cx, cy, owner) => '0x' + bytesToHex(keccak256(concat([b32(asset), b32(cx), b32(cy), b32(owner)])));
   // The decrypt-and-owner-check half of opening a memo is shared with the worker that tries a pool's memos off the page's thread.
   const probe = makeMemoProbe({ secp, sha256, keccak256, kem });
-  const { unseal, decodeMemo, memoSecret, keyOf, RECEIVE_TAG } = probe;
+  const { unseal, unsealAll, decodeMemo, memoSecret, selfSecret, keyOf, RECEIVE_TAG } = probe;
   const setKem = (k) => { kem = k || null; probe.setKem(kem); };
   const hasKem = () => !!kem;
   const kemModule = () => kem;
@@ -55,12 +55,15 @@ export function makeConfidentialMemo({ secp, sha256, keccak256, kem: kem0 = null
   // owner}; ephRand() → a fresh scalar. With `kemPk` (the owner's 1,184-byte ML-KEM-768 key) the memo is hybrid
   // (confidential-memo-probe.js): its key depends on both exchanges. `kemSeed` (32 bytes) makes the encapsulation
   // deterministic, for tests; leave it out.
-  function sealMemo(ownerPubHex, note, ephRand, { kemPk = null, kemSeed = null } = {}) {
+  // With `selfKey` (32 bytes from the root, a note to oneself) the memo is the self form: 169 bytes like a classical one, keyed by the root alone.
+  function sealMemo(ownerPubHex, note, ephRand, { kemPk = null, kemSeed = null, selfKey = null } = {}) {
     const e = BigInt(ephRand());
     const shared = pt(ownerPubHex).multiply(e);
     const ephemeralPub = compress(G.multiply(e));
     let ss, kemCt = null;
-    if (kemPk) {
+    if (selfKey && kemPk) throw new Error('confidential-memo: a memo is sealed to oneself (selfKey) or to an ML-KEM key, not both');
+    if (selfKey) ss = selfSecret(selfKey, ephemeralPub);
+    else if (kemPk) {
       if (!kem) throw new Error('confidential-memo: a hybrid memo needs the ML-KEM module');
       const r = kemSeed ? kem.encapsulate(kemPk, kemSeed) : kem.encapsulate(kemPk);
       kemCt = r.cipherText;
@@ -105,15 +108,17 @@ export function makeConfidentialMemo({ secp, sha256, keccak256, kem: kem0 = null
   // never abort a scan over the rest of the chain's memos.
   function openMemo(myPriv, leaf, memo) {
     try {
-      const u = unseal(myPriv, memo);
-      if (!u) return null;
-      const { value, blinding, secret, asset, owner, receiveIndex } = u;
-      // The decrypted value/blinding are sender-chosen for a memo sealed to my public key: a zero or
-      // out-of-range scalar has no commitment, so it is not an opening of any leaf.
-      const { cx, cy } = commitXY(value, blinding);
-      if (leafHash(asset, cx, cy, owner).toLowerCase() !== String(leaf).toLowerCase()) return null;
-      if (receiveIndex != null) return { value, blinding, secret: null, receiveIndex, asset, owner, cx, cy };
-      return { value, blinding, secret, asset, owner, cx, cy };
+      for (const u of unsealAll(myPriv, memo)) {
+        const { value, blinding, secret, asset, owner, receiveIndex } = u;
+        // The decrypted value/blinding are sender-chosen for a memo sealed to my public key: a zero or
+        // out-of-range scalar has no commitment, so it is not an opening of any leaf.
+        let cx, cy;
+        try { ({ cx, cy } = commitXY(value, blinding)); } catch { continue; }
+        if (leafHash(asset, cx, cy, owner).toLowerCase() !== String(leaf).toLowerCase()) continue;
+        if (receiveIndex != null) return { value, blinding, secret: null, receiveIndex, asset, owner, cx, cy };
+        return { value, blinding, secret, asset, owner, cx, cy };
+      }
+      return null;
     } catch { return null; }
   }
 
@@ -173,7 +178,9 @@ export function makeConfidentialMemo({ secp, sha256, keccak256, kem: kem0 = null
     const spent = new Set((spentNullifiers || []).map((n) => n.toLowerCase()));
     // a key with its ML-KEM key opens memos the bare key does not, so the two keep separate verdicts
     const k = keyOf(myPriv);
-    const kid = bytesToHex(sha256(utf8.encode('tacit-memo-tried-v1:' + String(k.priv).toLowerCase() + (k.kemSk ? ':pq:' + bytesToHex(sha256(k.kemSk)) : ''))));
+    const kid = bytesToHex(sha256(utf8.encode('tacit-memo-tried-v1:' + String(k.priv).toLowerCase() + (k.kemSk ? ':pq:' + bytesToHex(sha256(k.kemSk)) : '') + (k.decaps ? ':pqd' : '') + (k.self ? ':self:' + bytesToHex(sha256(k.self)) : ''))));
+    // what the workers get: no functions cross to a worker, so the key and its self secret only (they never see hybrid memos)
+    const workerKey = k.self ? { priv: k.priv, self: k.self } : k.priv;
     let tried = _tried.get(kid);
     if (!tried || tried.size > TRIED_CAP) _tried.set(kid, tried = new Map());
     const mine = [];
@@ -201,7 +208,7 @@ export function makeConfidentialMemo({ secp, sha256, keccak256, kem: kem0 = null
         const asked = part.filter((p) => p.id && !p.alts && memoBytes(p.text) !== HYBRID_MEMO_BYTES);
         if (asked.length) {
           let said = null;
-          try { said = await filter(myPriv, asked.map((p) => p.text)); } catch { said = null; }
+          try { said = await filter(workerKey, asked.map((p) => p.text)); } catch { said = null; }
           if (said && said.length === asked.length) asked.forEach((p, i) => { p.said = said[i]; });
         }
       }

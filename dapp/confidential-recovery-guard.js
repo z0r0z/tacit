@@ -17,7 +17,9 @@
 // { kemFor } — ownerPub hex -> that owner's ML-KEM-768 key (1,184 bytes) or null: an output whose owner has one gets a hybrid memo
 // (confidential-memo-probe.js), which a recorder who later breaks secp256k1 cannot open. An output may also name it itself (`kemPk`).
 
-export function makeRecoveryGuard({ memo, openKeyFor = null, kemFor = null }) {
+// { selfFor } — ownerPub hex -> this wallet's self key (32 bytes, from its post-quantum root) or null: an output to oneself gets the self form
+// (169 bytes, keyed by the root alone, no ML-KEM), and that wins over kemFor for the same owner.
+export function makeRecoveryGuard({ memo, openKeyFor = null, kemFor = null, selfFor = null }) {
   const EMPTY_MEMO = '0x';
 
   // Seal one aligned memo per output (SAME order as the op's `leaves`). Each descriptor is either:
@@ -31,11 +33,12 @@ export function makeRecoveryGuard({ memo, openKeyFor = null, kemFor = null }) {
       if (!o || o.ownerPub == null) {
         throw new Error(`recovery-guard: output ${i} has no ownerPub and is not seedDerived — it would be unrecoverable`);
       }
-      const kemPk = o.kemPk || (kemFor ? kemFor(o.ownerPub) : null) || null;
+      const selfKey = (selfFor ? selfFor(o.ownerPub) : null) || null;
+      const kemPk = selfKey ? null : o.kemPk || (kemFor ? kemFor(o.ownerPub) : null) || null;
       if (kemPk && !(memo.hasKem && memo.hasKem())) throw new Error(`recovery-guard: output ${i}'s owner has a post-quantum key but the ML-KEM module is not loaded; nothing was sealed`);
       const sealed = memo.sealMemo(o.ownerPub, {
         value: o.value, blinding: o.blinding, secret: o.secret == null ? 0 : o.secret, asset: o.asset, owner: o.owner,
-      }, ephRand, kemPk ? { kemPk } : {});
+      }, ephRand, selfKey ? { selfKey } : kemPk ? { kemPk } : {});
       return memo.encodeMemo(sealed);
     });
   }

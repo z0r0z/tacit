@@ -246,5 +246,41 @@ ok('balance scan recovers my active notes only (stranger + spent filtered)');
   ok('scanSliced finds a hybrid note even when the filter says no to everything it is asked');
 }
 
-console.log(`\n${n}/18 confidential-memo checks passed`);
-if (n !== 18) process.exit(1);
+// ── self memos (a note to oneself, keyed by the post-quantum root) ──
+{
+  const selfKey = new Uint8Array(32).fill(0x5e);
+  const me = { priv: rPriv, self: selfKey };
+  const wire = m.encodeMemo(m.sealMemo(rPub, note, randomScalar, { selfKey }));
+  assert.strictEqual((wire.length - 2) / 2, CLASSIC_MEMO_BYTES);
+  ok('a self memo is 169 bytes, the size of a classical one');
+
+  const got = m.openMemo(me, leaf, wire);
+  assert.ok(got && got.value === note.value);
+  assert.strictEqual(m.openMemo(rPriv, leaf, wire), null);
+  assert.strictEqual(m.openMemo({ priv: sPriv, self: selfKey }.priv, leaf, wire), null);
+  ok('a self memo opens with the self key, not with the secp256k1 key alone (what a curve-breaker has)');
+
+  const classic = m.encodeMemo(m.sealMemo(rPub, note, randomScalar));
+  assert.ok(m.openMemo(me, leaf, classic));
+  ok('a key with a self key still opens classical memos');
+
+  const bearer = { ...note, owner: '0x' + '00'.repeat(32), secret: '0x' + '00'.repeat(32) };
+  const bc = m.commitXY(bearer.value, bearer.blinding);
+  const bLeaf = m.leafHash(ASSET, bc.cx, bc.cy, bearer.owner);
+  assert.ok(m.openMemo(me, bLeaf, m.encodeMemo(m.sealMemo(rPub, bearer, randomScalar, { selfKey }))));
+  ok('a self memo for a bearer note (no owner check) still opens: every reading is checked against the leaf');
+
+  const probe = makeMemoProbe({ secp, sha256, keccak256 });
+  assert.strictEqual(probe.maybeMine({ priv: rPriv, self: selfKey }, wire), true);
+  assert.strictEqual(probe.maybeMine(rPriv, wire), false);
+  let asked = null;
+  const found = await m.scanSliced({ priv: rPriv, decaps: () => null, self: selfKey }, [{ leaf, leafIndex: 0, memo: wire }], [], nullifierOf, {
+    filter: async (k, ms) => { asked = k; return Uint8Array.from(ms.map((x) => (probe.maybeMine(k, x) ? 1 : 0))); },
+  });
+  assert.strictEqual(found.length, 1);
+  assert.ok(asked && typeof asked === 'object' && asked.self && typeof asked.decaps === 'undefined');
+  ok('the worker filter is handed { priv, self } (nothing it cannot clone) and finds the self memo');
+}
+
+console.log(`\n${n}/23 confidential-memo checks passed`);
+if (n !== 23) process.exit(1);
