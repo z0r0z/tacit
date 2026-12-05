@@ -42,8 +42,8 @@ interface ICanonicalToken {
 ///
 /// What the pool checks before it lists a lock:
 /// - every share is for this pool's own statement: the header is built here from the pinned encoder words, the lock's
-///   seed and SP1's five public inputs for `gateVkey` over `gateDigest(seed)`, which names this chain, this pool and
-///   the seed;
+///   seed and SP1's five public inputs for `gateVkey` over `gateDigest(seed)` (ceremony-phase2/STATEMENT.md v1), which
+///   names this chain, this pool and the seed, with the proof nonce STATEMENT.md derives from the header;
 /// - every share carries a BIP-340 proof of possession over that header and its point, so no maker can cancel another;
 /// - every maker put in a share, and the shares' points add up to the lock's taproot key (no script tree);
 /// - the seed was never listed, and the key was never reserved.
@@ -75,6 +75,11 @@ contract PraxisPool {
     /// SP1 v6.1.0's vk root (as in contracts/src/TacProvenOracle.sol), the fourth public input
     uint256 public constant VK_ROOT = 0x002f850ee998974d6cc00e50cd0814b098c05bfade466d28573240d057f25352;
     bytes32 private constant DIGEST_MASK = bytes32((uint256(1) << 253) - 1);
+    /// SP1's field, which each proof-nonce word is reduced into
+    uint256 private constant KOALABEAR = 2 ** 31 - 2 ** 24 + 1;
+    /// the statement kind "an Ethereum pool's burn" (praxis/DESIGN-gate.md); provisional until `praxis-gate` is
+    /// published with its kinds
+    uint32 public constant KIND_ETH_BURN = 1;
 
     PraxisLocks public immutable locks;
     /// satoshis a payment to a lock must carry, and is minted for
@@ -160,9 +165,13 @@ contract PraxisPool {
         return makers.length;
     }
 
-    /// the public values the gate program must commit for a lock with this seed
+    /// The statement bytes S of ceremony-phase2/STATEMENT.md (v1), the gate's only public value:
+    /// "tacit-praxis-statement-v1" ‖ u32 kind ‖ u32 len ‖ params, integers little-endian. This kind's params are
+    /// u64 chainid ‖ pool (20 bytes) ‖ seed (32 bytes).
     function gateValues(bytes32 seed) public view returns (bytes memory) {
-        return abi.encodePacked("tacit-praxis/gate/v1", block.chainid, address(this), seed);
+        return abi.encodePacked(
+            "tacit-praxis-statement-v1", _le32(KIND_ETH_BURN), _le32(60), _le64(uint64(block.chainid)), address(this), seed
+        );
     }
 
     /// SP1's digest of `gateValues`: sha256 with the top 3 bits cleared
@@ -170,8 +179,25 @@ contract PraxisPool {
         return sha256(gateValues(seed)) & DIGEST_MASK;
     }
 
+    /// The ciphertext id: the header without its public inputs (magic, the nine words, the seed), fixed before any
+    /// share is made. Every share of a lock has the same header, so one proof opens them all.
+    function ciphertextId(bytes32 seed) public view returns (bytes32) {
+        return sha256(abi.encodePacked(headerPrefix, seed));
+    }
+
+    /// The proof nonce (STATEMENT.md): the first 16 bytes of sha256("tacit-praxis-nonce-v1" ‖ id) as four u32 words,
+    /// each read big-endian, as SP1 packs them into one input: each word reduced into SP1's field (KoalaBear, as
+    /// `from_canonical_u32` does in a release build), then Σ word · 2^(31·(3−i)). A decryptor passes the reduced words.
+    function proofNonce(bytes32 seed) public view returns (uint256 n) {
+        bytes32 h = sha256(abi.encodePacked("tacit-praxis-nonce-v1", ciphertextId(seed)));
+        for (uint256 i; i < 4; ++i) {
+            uint256 w = uint32(bytes4(h << (32 * i))) % KOALABEAR;
+            n = (n << 31) | w;
+        }
+    }
+
     /// the header every share of this seed is encrypted under: prefix, seed, and the five public inputs
-    /// [gateVkey, gateDigest, exit code 0, VK_ROOT, nonce 0], each little-endian as arkworks writes an Fr
+    /// [gateVkey, gateDigest, exit code 0, VK_ROOT, proofNonce], each little-endian as arkworks writes an Fr
     function header(bytes32 seed) public view returns (bytes memory) {
         return abi.encodePacked(
             headerPrefix,
@@ -180,7 +206,7 @@ contract PraxisPool {
             _le256(uint256(gateDigest(seed))),
             bytes32(0),
             _le256(VK_ROOT),
-            bytes32(0)
+            _le256(proofNonce(seed))
         );
     }
 
@@ -290,6 +316,12 @@ contract PraxisPool {
     function _le64(uint64 v) private pure returns (bytes8 out) {
         for (uint256 i; i < 8; ++i) {
             out |= bytes8(bytes1(uint8(v >> (8 * i)))) >> (8 * i);
+        }
+    }
+
+    function _le32(uint32 v) private pure returns (bytes4 out) {
+        for (uint256 i; i < 4; ++i) {
+            out |= bytes4(bytes1(uint8(v >> (8 * i)))) >> (8 * i);
         }
     }
 

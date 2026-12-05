@@ -587,14 +587,27 @@ contract PraxisPoolTest {
         require(seed == SEED_ONE, "seed as is");
         require(vkey == hex"e5d4c3f2e1a3b1d0c2d0c7e3f2a3d6161e4b1cbab3a1d0a20ece46cd8b5daa00", "vkey little-endian");
         require(root == hex"5253f257d0403257286d46defa5bc098b01408cd500ec06c4d9798e90e852f00", "vk root little-endian");
-        require(exitCode == 0 && nonce == 0, "exit 0, nonce 0");
+        require(exitCode == 0, "exit 0");
+        // STATEMENT.md's nonce, computed apart (JS) for SEED_ONE under these words: its first word c14f4f24 is above
+        // KoalaBear's p and is reduced, as SP1 reduces it
+        require(pool.proofNonce(SEED_ONE) == 0x000000000000000000000000000000000849e9e47ce9389e22cddb9c99708b7f, "nonce");
+        require(nonce == hex"7f8b70999cdbcd229e38e97ce4e9490800000000000000000000000000000000", "nonce little-endian");
         // the digest's top 3 bits are cleared: in little-endian, the high bits of the last byte
         require(uint8(digest[31]) < 0x20, "253 bits");
         require(
             pool.gateDigest(SEED_ONE)
-                == sha256(abi.encodePacked("tacit-praxis/gate/v1", block.chainid, address(pool), SEED_ONE))
+                == sha256(
+                    abi.encodePacked(
+                        "tacit-praxis-statement-v1",
+                        hex"01000000",
+                        hex"3c000000",
+                        bytes8(0x697a000000000000),
+                        address(pool),
+                        SEED_ONE
+                    )
+                )
                     & bytes32((uint256(1) << 253) - 1),
-            "digest of chain, pool, seed"
+            "digest of S: kind 1, 60 bytes, chain 31337, pool, seed"
         );
     }
 

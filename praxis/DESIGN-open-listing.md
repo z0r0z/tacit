@@ -31,22 +31,29 @@ So the public values are fixed when the lock is made. Two consequences:
 - **They cannot name the output key.** The output key comes from the shares, and the shares come after the header.
   The digest names the **seed** instead, and the pool ties each seed to one output key at listing time.
 
-The digest a pool requires for a seed:
+The statement follows `ceremony-phase2/STATEMENT.md` (v1), fixed before the ceremony closed. The gate commits the
+statement bytes
 
-    publicValues = "tacit-praxis/gate/v1" ‖ chainid (32 bytes) ‖ pool (20 bytes) ‖ seed (32 bytes)
-    digest       = sha256(publicValues) with the top 3 bits cleared
+    S = "tacit-praxis-statement-v1" ‖ u32 kind ‖ u32 len ‖ params        (integers little-endian)
 
-and the five inputs are `[gateVkey, digest, 0, VK_ROOT, 0]`: exit code 0, and nonce 0 as the encoder design fixes it
-(the decryptor wraps its proof locally).
+with kind 1 ("an Ethereum pool's burn", provisional until `praxis-gate` is published) and params
+`u64 chainid ‖ pool (20 bytes) ‖ seed (32 bytes)`, 60 bytes. The five inputs are
+`[gateVkey, sha256(S) with the top 3 bits cleared, 0, VK_ROOT, proofNonce(seed)]`:
 
-**What the gate program must prove** (not built). With these exact public values, and from private inputs:
+- **The nonce** is STATEMENT.md's: the first 16 bytes of `sha256("tacit-praxis-nonce-v1" ‖ ciphertext id)` as four
+  u32 words read big-endian, so a proof that leaks opens only the ciphertext it was made for. SP1 packs the words
+  into one input as `Σ (w mod p) · 2^(31·(3−i))`, p being its field (KoalaBear, 2³¹ − 2²⁴ + 1): a word at or above
+  p is reduced in a release build and panics in a debug one, so a decryptor passes the reduced words. About half of
+  all words are at or above p; the pool's test vector has one.
+- **The ciphertext id** is `sha256` of the header without its public inputs (magic, the nine words, the seed): the
+  header's "seed and parameters", fixed before any share is made. Every share of a lock has the same header, so one
+  proof opens them all.
+- **The key** is the ceremony's, not Succinct's: a proof made on Succinct's network never satisfies a lock. The last
+  step, the Groth16 wrap, is made with the ceremony's proving key on the decryptor's machine.
 
-1. an Ethereum state that a light client inside the program accepts as final;
-2. `PraxisLocks.locks(outputKey).redeemKey = K`, read by a storage proof from that state, where `outputKey` is
-   the lock this pool listed for `seed` (`PraxisPool.outputKeyOf`);
-3. a BIP-340 signature by `K` over the digest above.
-
-Without (3), anyone can open a redeemed lock. Without (1), the key opens for any state the prover makes up.
+**What the gate program must prove** is in `DESIGN-gate.md`. In short, from private inputs: a final Ethereum state,
+the pool's `redeemKeyOf[seed] = K` in it, and a signature by `K`. Without the signature, anyone could open a
+redeemed lock.
 
 **Locks made today.** The locks listed on Sepolia were made before any gate program, so no gate program is tied to
 them, as the pool's own comment says. None of them can move to an open-listed pool.

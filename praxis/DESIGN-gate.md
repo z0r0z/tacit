@@ -4,10 +4,11 @@ Status: design. Nothing is built. It follows `DESIGN-open-listing.md`, whose poo
 
 ## 1. What is fixed, and what the gate must prove
 
-Every share of a lock is encrypted to: a valid SP1 Groth16 proof exists for the public inputs
-`[gateVkey, gateDigest(seed), 0, VK_ROOT, 0]`. So the gate program commits exactly
+Every share of a lock is encrypted to: a valid SP1 Groth16 proof, under the ceremony's key, exists for the public
+inputs `[gateVkey, gateDigest(seed), 0, VK_ROOT, proofNonce(seed)]` (`DESIGN-open-listing.md` §2, from
+`ceremony-phase2/STATEMENT.md` v1). So the gate program commits exactly the statement bytes
 
-    gateValues(seed) = "tacit-praxis/gate/v1" ‖ chainid (32 bytes) ‖ pool (20 bytes) ‖ seed (32 bytes)
+    S = "tacit-praxis-statement-v1" ‖ u32 1 ‖ u32 60 ‖ u64 chainid ‖ pool (20 bytes) ‖ seed (32 bytes)
 
 and nothing else. Whoever holds an accepting proof for those values can decrypt every share and take the lock's
 coins. The gate must therefore accept only when, from its private inputs:
@@ -16,15 +17,18 @@ coins. The gate must therefore accept only when, from its private inputs:
    starting from an anchor pinned in the program (§3).
 2. **The burn:** in that state, the pool's storage slot `redeemKeyOf[seed]` holds a nonzero key `K` (account proof
    of `pool`, then storage proof of the slot).
-3. **The redeemer:** a BIP-340 signature by `K` over `sha256("tacit-praxis/open/v1" ‖ gateValues(seed))`.
+3. **The redeemer:** a BIP-340 signature by `K` over `sha256("tacit-praxis/open/v1" ‖ S)`.
+
+STATEMENT.md makes `praxis-gate` one program for every kind, so this is its kind 1: it reads `S`, and for kind 1
+runs these checks.
 
 Without (3) anyone could build the proof from public data once the burn is final, and race the redeemer for the
 coins. With (3) only the holder of `K` can.
 
 **The witness is as secret as the lock's key.** Anyone holding the signature can run the gate and open the lock.
-The redeemer proves the gate on its own machine, to the end: core, compress, and the Groth16 wrap with nonce 0
-(the encoder fixes nonce 0; `praxis-encoder-design` §4). The signature never goes to a prover network. §4 keeps the
-gate small for this reason.
+The redeemer proves the gate on its own machine, to the end: core, compress, and the Groth16 wrap with the
+ceremony's key and the lock's nonce (`with_proof_nonce`). The signature never goes to a prover network. A network
+could not finish the proof anyway: it wraps with Succinct's key, which no lock accepts. §4 keeps the gate small.
 
 ## 2. The pool change it needs
 
@@ -104,8 +108,8 @@ durable design and a much larger one.
 
 ## 6. Fixed with the gate
 
-- The SP1 release: its Groth16 wrap circuit must be the ceremony's (v6.1.0) and its recursion vk root must equal
-  `VK_ROOT`. eth-reflection builds on `sp1-zkvm` 6.2; check the root before choosing.
+- The SP1 release: any of v6.1.0 to v6.10.0 ends with the ceremony's circuit and `VK_ROOT` (STATEMENT.md).
+  Checked for 6.2.3: four Groth16 proofs it made on the network carry `VK_ROOT` (and nonce 0, the network default).
 - `gateVkey`, and with it `eth-chain`'s vkey and the anchor.
 - The storage slot of `redeemKeyOf`.
 
@@ -118,7 +122,7 @@ Nothing here makes the path quantum-resistant.
 
 1. Pool: `seedOf`, `redeemKeyOf`, a storage-layout test. Done (draft PR #236).
 2. Measure: cycles of one handoff and one finality update in SP1 (eth-reflection's host prints them), and the time
-   and memory of a local Groth16 wrap with nonce 0 on a machine a redeemer has.
+   and memory of a local Groth16 wrap with the ceremony's key on a machine a redeemer has.
 3. Prototype the gate on Sepolia, inline handoffs from a recent anchor, against the draft pool on a fork.
 4. `eth-chain` with recursion.
 5. Review §5.3 and the gate as a whole, then freeze.
