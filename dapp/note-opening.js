@@ -39,12 +39,14 @@ export function makeNoteOpener(p) {
     // Sent to this key: the amount channel is ECDH between this key and the sender's key, which the first asset input reveals.
     // (tacit.js hands in firstInputSenderKey, which also names the sender of a Taproot key-path spend; without it, a P2WPKH witness only)
     const senderHex = p.firstInputSenderKey ? p.firstInputSenderKey(first) : first.witness && first.witness.length === 2 && first.witness[1].length === 66 ? first.witness[1] : null;
-    if (senderHex) {
+    // A 0x6F output with an ML-KEM ciphertext opens from the sender's side only with this key's ML-KEM secret too (p.cxferPqFor).
+    const pq = out.kemCt && p.cxferPqFor ? p.cxferPqFor(walletPriv, out.kemCt) : null;
+    if (senderHex && (!out.kemCt || pq)) {
       try {
         const sender = p.hexToBytes(senderHex);
-        const amount = p.decryptAmount(out.encryptedAmount, p.deriveAmountKeystreamECDH(walletPriv, sender, anchor, vout));
+        const amount = p.decryptAmount(out.encryptedAmount, p.deriveAmountKeystreamECDH(walletPriv, sender, anchor, vout, pq));
         if (inRange(amount)) {
-          const blinding = p.deriveBlinding(walletPriv, sender, anchor, vout);
+          const blinding = p.deriveBlinding(walletPriv, sender, anchor, vout, pq);
           if (matches(amount, blinding)) return { amount, blinding, assetId: dec.assetId };
         }
       } catch { /* not an output sent to this key */ }
