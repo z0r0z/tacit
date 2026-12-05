@@ -202,11 +202,11 @@ contract PQRecoveryRegistryTest is Test {
 
     function test_registerFor_deadlineCap() public {
         (address bob, uint256 pk) = makeAddrAndKey("bob");
-        uint256 dl = block.timestamp + reg.MAX_SIGNATURE_LIFETIME() + 1;
+        uint256 dl = block.timestamp + reg.MAX_SIGNATURE_LIFETIME();
         bytes memory sig = _sign(pk, _digest(bob, 1, bytes32(uint256(5)), bytes32(uint256(6)), dl));
         vm.expectRevert(PQRecoveryRegistry.BadDeadline.selector);
         reg.registerFor(bob, 1, bytes32(uint256(5)), bytes32(uint256(6)), dl, sig);
-        dl = block.timestamp + reg.MAX_SIGNATURE_LIFETIME();
+        dl = block.timestamp + reg.MAX_SIGNATURE_LIFETIME() - 1;
         sig = _sign(pk, _digest(bob, 1, bytes32(uint256(5)), bytes32(uint256(6)), dl));
         reg.registerFor(bob, 1, bytes32(uint256(5)), bytes32(uint256(6)), dl, sig);
     }

@@ -12,9 +12,9 @@ pragma solidity 0.8.39;
 ///
 /// The registry records facts and leaves policy to its readers:
 ///  - `registeredAt`: when the entry was first written. It never changes.
-///  - `keyAuthorized`: whether the account's own secp256k1 key authorized that write (a direct transaction from the
-///    account, or its EIP-712 signature), as opposed to contract code (a contract account, an EIP-7702 delegate, a
-///    session key or a module acting for it).
+///  - `keyAuthorized`: whether the account's own secp256k1 key authorized that write (a direct transaction from an
+///    account with no code, or its EIP-712 signature), as opposed to contract code (a contract account, an EIP-7702
+///    delegate, a session key or a module acting for it).
 ///  - `contestedAt`: when the account first tried to register a different commitment. That never replaces the
 ///    entry; it records a dispute. A fork may honor first-wins, exclude contested entries (an order-independent
 ///    rule), or ignore contests made after a date by which it presumes ECDSA forgeable.
@@ -33,13 +33,15 @@ pragma solidity 0.8.39;
 ///
 /// No owner, no upgrade, no pause, no fees.
 contract PQRecoveryRegistry {
-    // `alg` is a scheme byte: 0x01-0x03 ML-DSA-44/65/87, 0x11-0x13 SLH-DSA-SHA2-128s/192s/256s. 0 is invalid. The
-    // registry does not restrict the byte further, so schemes added later need no new registry.
+    // `alg` is an EIP-7932 algorithm type (e.g. 0xD1 ML-DSA-44 per EIP-8051, 0xFA/0xFB Falcon-512 per EIP-8052), so
+    // `commitment` = keccak256(ALG_TYPE || pubkey), the hash EIP-7932 derives an account address from. 0 is invalid
+    // (it is secp256k1). The registry does not restrict the byte further, so schemes added later need no new registry.
 
     /// @notice Seconds a seal must age before it can be revealed: the window an owner has to get a reveal included
     /// if builders censor it. Timestamps, so the delay is the same on every chain.
     uint256 public constant ROTATION_DELAY = 7 days;
-    /// @notice The latest a `registerFor` signature may expire, counted from its submission.
+    /// @notice A `registerFor` deadline must be less than this far past its submission, so every signature expires
+    /// before the earliest possible rotation and cannot be replayed afterwards as a dispute.
     uint256 public constant MAX_SIGNATURE_LIFETIME = 7 days;
 
     bytes32 public constant ROTATION_TAG = keccak256("PQRecoveryRegistry/rotation/v1");
@@ -94,8 +96,10 @@ contract PQRecoveryRegistry {
     /// @notice Commit `msg.sender` to a post-quantum key. The first registration creates the entry; ECDSA can never
     /// change it afterwards. A later call with a different commitment only records a dispute (`contestedAt`).
     function register(uint8 alg, bytes32 commitment, bytes32 rotationHash) external {
-        // The account's own key signed this transaction only if the account is the transaction's origin.
-        _register(msg.sender, alg, commitment, rotationHash, tx.origin == msg.sender);
+        // The account's own key signed this transaction only if the account is the transaction's origin and has no
+        // code: an EIP-7702 delegate (a hook or callback in any transaction the EOA sends) or a frame-validated
+        // account also runs as its origin without the key approving this write. Those accounts can sign `registerFor`.
+        _register(msg.sender, alg, commitment, rotationHash, tx.origin == msg.sender && msg.sender.code.length == 0);
     }
 
     /// @notice The same as `register`, authorized by `account`'s EIP-712 signature so anyone can pay the gas: a
@@ -109,7 +113,7 @@ contract PQRecoveryRegistry {
         uint256 deadline,
         bytes calldata signature
     ) external {
-        if (block.timestamp > deadline || deadline > block.timestamp + MAX_SIGNATURE_LIFETIME) revert BadDeadline();
+        if (block.timestamp > deadline || deadline >= block.timestamp + MAX_SIGNATURE_LIFETIME) revert BadDeadline();
         bytes32 digest = keccak256(
             abi.encodePacked(
                 "\x19\x01",
