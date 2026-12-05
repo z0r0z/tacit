@@ -2,6 +2,7 @@
 pragma solidity 0.8.37;
 
 import {PraxisLocks} from "./PraxisLocks.sol";
+import {Secp256k1} from "./Secp256k1.sol";
 
 /// the factory that issues Tacit's canonical ERC-20s (contracts/src/CanonicalAssetFactory.sol)
 interface ICanonicalAssetFactory {
@@ -30,13 +31,22 @@ interface ICanonicalToken {
 }
 
 /// @title PraxisPool
-/// @notice One token over many Praxis locks of one size. The curator lists a lock and the pool reserves it, so that
-/// only the pool can claim it. An account books a listed lock and then pays it, and the payment, shown by anyone, mints
-/// `size` satoshis' worth of the token to that account. Burning that much records the burner's Bitcoin key on any lock
-/// the pool holds, as the key that lock is to be opened for.
+/// @notice One token over many Praxis locks of one size. A fixed set of makers, named at deploy, each put a share into
+/// a lock; once every one has, anyone lists it and the pool reserves it, so that only the pool can claim it. An account
+/// books a listed lock and then pays it, and the payment, shown by anyone, mints `size` satoshis' worth of the token to
+/// that account. Burning that much records the burner's Bitcoin key on any lock the pool holds, as the key that lock is
+/// to be opened for. See praxis/DESIGN-open-listing.md.
 ///
 /// The token is a canonical Tacit ERC-20 with this pool as its only minter and burner: 18 decimals, `UNIT_SCALE` units
 /// to a satoshi, as for Tacit's other Bitcoin assets.
+///
+/// What the pool checks before it lists a lock:
+/// - every share is for this pool's own statement: the header is built here from the pinned encoder words, the lock's
+///   seed and SP1's five public inputs for `gateVkey` over `gateDigest(seed)`, which names this chain, this pool and
+///   the seed;
+/// - every share carries a BIP-340 proof of possession over that header and its point, so no maker can cancel another;
+/// - every maker put in a share, and the shares' points add up to the lock's taproot key (no script tree);
+/// - the seed was never listed, and the key was never reserved.
 ///
 /// Rules for depositors:
 /// - Book first, and pay only once a finalized block shows the booking is yours. A booking never lapses.
@@ -45,47 +55,94 @@ interface ICanonicalToken {
 ///   relay's tip, and past some 1,500 headers that no longer fits one transaction: the payment then mints nothing.
 /// - Anyone may book any open lock.
 ///
-/// Redeeming records a key and does no more yet: no program opens a lock for a burn, and a lock made before there is one
-/// is not tied to it. Before redeeming a lock, check on Bitcoin that its payment is there and nothing was spent from it.
+/// Redeeming records a key and does no more until the gate program exists. Before redeeming a lock, check on Bitcoin
+/// that its payment is there and nothing was spent from it.
 ///
 /// What holders trust:
-/// - The curator. The token is only as good as every lock behind it. The curator is trusted to list only new locks, used
-///   nowhere else, whose makers forgot their shares and whose ciphertexts open for a burn here and nothing else, and to
-///   keep a lock's key private until the listing is final.
+/// - The makers. A lock's key is the sum of its shares' scalars, so it is safe if any one maker forgot its share. Every
+///   maker's ciphertext must also open: one that does not leaves the lock's coins stuck. Neither can be checked here.
+/// - The gate program named by `gateVkey`: it must open a lock only for the key its burn named, and only to a proof
+///   signed by that key.
 /// - The header relay, with one block on top of the payment's. Signet's relay checks proof of work and not signet's
 ///   block signature. It is for testing.
-/// - The encryption, which is new, the ceremony behind its statement, and the program that will open locks.
+/// - The encryption, which is new, and the ceremony behind its statement.
 contract PraxisPool {
     string private constant SYMBOL = "txBTC";
     /// token units to a satoshi: 8 decimals on Bitcoin, 18 here
     uint256 public constant UNIT_SCALE = 1e10;
+    /// the most makers a pool takes; listing adds one point per maker
+    uint256 public constant MAX_MAKERS = 16;
+    /// SP1 v6.1.0's vk root (as in contracts/src/TacProvenOracle.sol), the fourth public input
+    uint256 public constant VK_ROOT = 0x002f850ee998974d6cc00e50cd0814b098c05bfade466d28573240d057f25352;
+    bytes32 private constant DIGEST_MASK = bytes32((uint256(1) << 253) - 1);
 
     PraxisLocks public immutable locks;
     /// satoshis a payment to a lock must carry, and is minted for
     uint64 public immutable size;
-    address public immutable curator;
     ICanonicalToken public immutable token;
+    /// the SP1 program that opens a lock for a burn; the first public input of every lock's statement
+    uint256 public immutable gateVkey;
 
+    /// "PXLOCK01" and the encoder's nine words, little-endian, as `file::write_header` writes them
+    bytes public headerPrefix;
+    address[] public makers;
+    /// a maker's place in `makers`, plus one
+    mapping(address => uint256) public makerSlot;
+
+    struct Share {
+        bytes32 x;
+        uint8 prefix; // 2 or 3, as in a compressed point; zero before the maker shares
+    }
+
+    mapping(bytes32 seed => mapping(uint256 slot => Share)) public shares;
+    mapping(bytes32 seed => uint256) public shareCount;
+    /// the lock listed for a seed: what the gate program reads to find a seed's lock
+    mapping(bytes32 seed => bytes32) public outputKeyOf;
     /// the account a listed lock mints to, once booked
     mapping(bytes32 outputKey => address) public bookedBy;
 
-    event Listed(bytes32 indexed outputKey);
+    event Shared(bytes32 indexed seed, address indexed maker, bytes32 x, uint8 prefix, string uri);
+    event Listed(bytes32 indexed outputKey, bytes32 indexed seed);
     event Booked(bytes32 indexed outputKey, address indexed by);
     event Deposited(bytes32 indexed outputKey, address indexed to);
     event Redeemed(bytes32 indexed outputKey, address indexed by, bytes32 redeemKey);
 
-    error NotCurator();
+    error NotMaker();
+    error AlreadyShared();
+    error BadShare();
+    error Incomplete();
+    error SeedListed();
+    error NotTheKey();
     error NotListed();
     error Taken();
     error NotBooked();
     error TooSmall();
     error Zero();
+    error BadMakers();
 
-    constructor(ICanonicalAssetFactory factory, PraxisLocks locks_, uint64 size_, address curator_) {
-        if (size_ == 0 || curator_ == address(0)) revert Zero();
+    constructor(
+        ICanonicalAssetFactory factory,
+        PraxisLocks locks_,
+        uint64 size_,
+        address[] memory makers_,
+        uint256 gateVkey_,
+        uint64[9] memory words
+    ) {
+        if (size_ == 0 || gateVkey_ == 0) revert Zero();
+        if (makers_.length == 0 || makers_.length > MAX_MAKERS) revert BadMakers();
+        for (uint256 i; i < makers_.length; ++i) {
+            if (makers_[i] == address(0) || makerSlot[makers_[i]] != 0) revert BadMakers();
+            makerSlot[makers_[i]] = i + 1;
+        }
+        makers = makers_;
         locks = locks_;
         size = size_;
-        curator = curator_;
+        gateVkey = gateVkey_;
+        bytes memory prefix = "PXLOCK01";
+        for (uint256 i; i < 9; ++i) {
+            prefix = abi.encodePacked(prefix, _le64(words[i]));
+        }
+        headerPrefix = prefix;
         // the token's id and address follow from this pool's, so one that someone etched first is this same token
         bytes32 id = factory.deriveAssetId(address(this), bytes32(0), SYMBOL, 18, bytes32(0));
         address t = factory.tokenOf(id, address(this), SYMBOL, 18, bytes32(0));
@@ -95,11 +152,81 @@ contract PraxisPool {
         token = ICanonicalToken(t);
     }
 
-    /// Take a new lock into the pool. This cannot be undone.
-    function list(bytes32 outputKey) external {
-        if (msg.sender != curator) revert NotCurator();
+    function makerCount() external view returns (uint256) {
+        return makers.length;
+    }
+
+    /// the public values the gate program must commit for a lock with this seed
+    function gateValues(bytes32 seed) public view returns (bytes memory) {
+        return abi.encodePacked("tacit-praxis/gate/v1", block.chainid, address(this), seed);
+    }
+
+    /// SP1's digest of `gateValues`: sha256 with the top 3 bits cleared
+    function gateDigest(bytes32 seed) public view returns (bytes32) {
+        return sha256(gateValues(seed)) & DIGEST_MASK;
+    }
+
+    /// the header every share of this seed is encrypted under: prefix, seed, and the five public inputs
+    /// [gateVkey, gateDigest, exit code 0, VK_ROOT, nonce 0], each little-endian as arkworks writes an Fr
+    function header(bytes32 seed) public view returns (bytes memory) {
+        return abi.encodePacked(
+            headerPrefix,
+            seed,
+            _le256(gateVkey),
+            _le256(uint256(gateDigest(seed))),
+            bytes32(0),
+            _le256(VK_ROOT),
+            bytes32(0)
+        );
+    }
+
+    /// Put your share into the lock with this seed, once. `point` is the share's compressed point and `proof` its
+    /// BIP-340 signature over sha256("tacit-praxis/share/v1" ‖ header(seed) ‖ point), as `lock::Share` makes them.
+    /// `uri` says where the ciphertext is. If this is the last maker's share and `outputKey` is not zero, the lock is
+    /// listed in the same call, so nobody sees its key before it is the pool's.
+    function share(bytes32 seed, bytes calldata point, bytes calldata proof, string calldata uri, bytes32 outputKey)
+        external
+    {
+        uint256 slot = makerSlot[msg.sender];
+        if (slot == 0) revert NotMaker();
+        if (outputKeyOf[seed] != 0) revert SeedListed();
+        Share storage s = shares[seed][slot - 1];
+        if (s.prefix != 0) revert AlreadyShared();
+        if (point.length != 33 || (point[0] != 0x02 && point[0] != 0x03)) revert BadShare();
+        uint256 x = uint256(bytes32(point[1:]));
+        // on the curve, and its maker knows its scalar
+        Secp256k1.lift(x, point[0] == 0x03);
+        bytes32 challenge = sha256(abi.encodePacked("tacit-praxis/share/v1", header(seed), point));
+        if (!Secp256k1.verify(x, challenge, proof)) revert BadShare();
+        s.x = bytes32(x);
+        s.prefix = uint8(point[0]);
+        uint256 count = ++shareCount[seed];
+        emit Shared(seed, msg.sender, bytes32(x), uint8(point[0]), uri);
+        if (count == makers.length && outputKey != 0) _list(seed, outputKey);
+    }
+
+    /// Take a lock every maker has shared into, into the pool, under the taproot key its shares add up to. Anyone may.
+    function list(bytes32 seed, bytes32 outputKey) external {
+        _list(seed, outputKey);
+    }
+
+    function _list(bytes32 seed, bytes32 outputKey) private {
+        if (outputKeyOf[seed] != 0) revert SeedListed();
+        uint256 n = makers.length;
+        if (shareCount[seed] != n) revert Incomplete();
+        Share storage first = shares[seed][0];
+        uint256 x = uint256(first.x);
+        uint256 y = Secp256k1.lift(x, first.prefix == 3);
+        for (uint256 i = 1; i < n; ++i) {
+            Share storage s = shares[seed][i];
+            uint256 sx = uint256(s.x);
+            (x, y) = Secp256k1.add(x, y, sx, Secp256k1.lift(sx, s.prefix == 3));
+        }
+        if (!Secp256k1.isTweak(x, uint256(outputKey))) revert NotTheKey();
+        outputKeyOf[seed] = outputKey;
+        // reverts if anyone reserved the key before
         locks.reserve(outputKey);
-        emit Listed(outputKey);
+        emit Listed(outputKey, seed);
     }
 
     /// Take a listed lock to deposit into, once and for good. Do this before paying it.
@@ -151,5 +278,23 @@ contract PraxisPool {
     function _listed(bytes32 outputKey) private view returns (bool) {
         (,, address reserver,,) = locks.locks(outputKey);
         return reserver == address(this);
+    }
+
+    function _le64(uint64 v) private pure returns (bytes8 out) {
+        for (uint256 i; i < 8; ++i) {
+            out |= bytes8(bytes1(uint8(v >> (8 * i)))) >> (8 * i);
+        }
+    }
+
+    function _le256(uint256 v) private pure returns (bytes32) {
+        v = ((v & 0xFF00FF00FF00FF00FF00FF00FF00FF00FF00FF00FF00FF00FF00FF00FF00FF00) >> 8)
+            | ((v & 0x00FF00FF00FF00FF00FF00FF00FF00FF00FF00FF00FF00FF00FF00FF00FF00FF) << 8);
+        v = ((v & 0xFFFF0000FFFF0000FFFF0000FFFF0000FFFF0000FFFF0000FFFF0000FFFF0000) >> 16)
+            | ((v & 0x0000FFFF0000FFFF0000FFFF0000FFFF0000FFFF0000FFFF0000FFFF0000FFFF) << 16);
+        v = ((v & 0xFFFFFFFF00000000FFFFFFFF00000000FFFFFFFF00000000FFFFFFFF00000000) >> 32)
+            | ((v & 0x00000000FFFFFFFF00000000FFFFFFFF00000000FFFFFFFF00000000FFFFFFFF) << 32);
+        v = ((v & 0xFFFFFFFFFFFFFFFF0000000000000000FFFFFFFFFFFFFFFF0000000000000000) >> 64)
+            | ((v & 0x0000000000000000FFFFFFFFFFFFFFFF0000000000000000FFFFFFFFFFFFFFFF) << 64);
+        return bytes32((v >> 128) | (v << 128));
     }
 }
