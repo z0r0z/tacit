@@ -2057,7 +2057,8 @@ const hxStealthNote = () => { const n = $('#hx-stealth-note'); if (n) n.hidden =
 // Private receive (stealth-inbox.js, loaded when opened): the recipient's meta-address, its registration, the scan, and moving each payment on.
 async function stealthInboxOpen() {
   if (!S.key) { toast('Open your Tacit wallet first, then Private receive.', false); openSheet('wallet'); return; }
-  const [m, [cf]] = await Promise.all([import('/stealth-inbox.js?cb=2d18750d'), chainMods()]);
+  chainPqWarm();
+  const [m, [cf]] = await Promise.all([import('/stealth-inbox.js?cb=cc6e2d83'), chainMods()]);
   const cfg = cf.tacitChain();
   m.openStealthInbox({
     walletPriv, pubHex: S.key.pubHex,
@@ -2074,6 +2075,8 @@ async function stealthInboxOpen() {
     blocks: cfg?.blocks || null, scanFrom: cfg?.seatsFrom || 0,
     storage: { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { } } },
     txUrl: (h) => `${SCAN}/tx/${h}`, toast: (t) => toast(t),
+    // ERC-8441 scheme 3 receive, where the node takes post-quantum exits (GET /state.pqExits)
+    pq: chainPqExits, loadPq: () => import('/stealth-receive-pq.js?cb=5428030d'),
   });
 }
 var CH = null;

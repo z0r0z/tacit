@@ -60,7 +60,8 @@ const tooWide = (e) => /range|too many|limit|exceed|10000|query returned more|bl
 /// The payments to `keys` announced in [from, to], read in ranges of at most `step` blocks (halved, down to `minStep`, when a node refuses one).
 /// → { hits: scanStealth's items, next: the block to start the next scan from }. `onProgress({ at, from, to, found })` after each range.
 /// A range that fails for another reason throws, with `next` on the error: what was read before it is in `e.hits`.
-export async function scanAnnouncements({ rpcCall, keys, from, to, step = 50_000, minStep = 500, token = null, onProgress = () => {}, signal = null }) {
+/// `filter(from, to)` and `scan(logs)` default to scheme 1 (stealth-withdraw.js); stealth-receive-pq.js passes scheme 3's.
+export async function scanAnnouncements({ rpcCall, keys, from, to, step = 50_000, minStep = 500, token = null, onProgress = () => {}, signal = null, filter = SW.announceFilter, scan = (logs) => SW.scanStealth(logs, keys, { token }) }) {
   const end = typeof to === 'number' ? to : Number(big(await rpcCall('eth_blockNumber', [])));
   const hits = [], seen = new Set();
   let at = Number(from), w = Math.max(minStep, step);
@@ -68,12 +69,12 @@ export async function scanAnnouncements({ rpcCall, keys, from, to, step = 50_000
     if (signal?.aborted) throw Object.assign(new Error('stopped'), { next: at, hits });
     const hi = Math.min(end, at + w - 1);
     let logs;
-    try { logs = await rpcCall('eth_getLogs', [SW.announceFilter(at, hi)]); }
+    try { logs = await rpcCall('eth_getLogs', [filter(at, hi)]); }
     catch (e) {
       if (tooWide(e) && w > minStep) { w = Math.max(minStep, Math.floor(w / 2)); continue; }
       throw Object.assign(e instanceof Error ? e : new Error(String(e)), { next: at, hits });
     }
-    for (const h of SW.scanStealth(logs, keys, { token })) {
+    for (const h of scan(logs)) {
       const id = `${h.tx}:${h.stealthAddress}`;
       if (!seen.has(id)) { seen.add(id); hits.push(h); }
     }
@@ -189,5 +190,6 @@ export function oneTimeKey({ pView, pSpend }, ephemeralPublicKey, stealthAddress
   return '0x' + word(k);
 }
 
-/// What is kept of a payment (no private key): { stealthAddress, ephemeralPublicKey, viewTag, token, amount (string), tx, block }.
-export const keptOf = (h) => ({ stealthAddress: SW.checksum(h.stealthAddress), ephemeralPublicKey: h.ephemeralPublicKey, viewTag: h.viewTag, token: h.token ?? null, amount: h.amount == null ? null : String(h.amount), tx: h.tx ?? null, block: h.block ?? null });
+/// What is kept of a payment (no private key): { stealthAddress, ephemeralPublicKey, viewTag, token, amount (string), tx, block }, and scheme: 3 for
+/// an ERC-8441 one (stealth-receive-pq.js), whose one-time key comes from the post-quantum keys.
+export const keptOf = (h) => ({ stealthAddress: SW.checksum(h.stealthAddress), ephemeralPublicKey: h.ephemeralPublicKey, viewTag: h.viewTag, token: h.token ?? null, amount: h.amount == null ? null : String(h.amount), tx: h.tx ?? null, block: h.block ?? null, ...(Number(h.scheme) === 3 ? { scheme: 3 } : {}) });
