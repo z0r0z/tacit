@@ -12,50 +12,81 @@ Status: design with tests, no deploy. Entry for [`docs/STUCK-TAC-BOUNTY.md`](STU
 
 ## 0. One page
 
-**What it does.** It lets a burn-deposit's provenance walk stop at a note the reflection has already proven, instead
-of walking every transfer back to the etch. It also lets anyone prove a long history once, in pieces of up to 256
-transfers, so that later burns walk only from the nearest proven point. Two pieces:
+**Proposal.** A successor reflection rule addressing both
+long transfer histories and shielded-pool exits, without
+changing the live protocol or requiring private note openings.
 
-1. **A verified-outpoint accumulator (VOA).** An append-only indexed Merkle tree keyed by the Bitcoin outpoint,
-   whose value binds the note's asset and commitment. Only the reflection writes it, and only from notes it has
-   verified. A generation-bound note, the only kind Ethereum's fast lane can consume, is never written.
-2. **Provenance checkpoints.** A chunk of at most 256 confirmed transfers, rooted at the etch or at VOA anchors,
-   carried in the reflection's witness. No Bitcoin transaction, no holder signature, no secret: the data is public
-   chain data. Every output of every verified hop enters the VOA.
+**Long histories.** A verified-outpoint accumulator (VOA)
+commits each verified note's outpoint, asset and commitment.
+Permissionless provenance checkpoints verify up to 256
+transfers per chunk, allowing subsequent burns to stop at
+authenticated anchors rather than repeat the entire history.
+The existing burn-deposit cryptographic verifier is reused.
 
-A burn then presents a short DAG plus anchors. Nothing a caller hands the verifier is taken on trust: canonical
-blocks come only from a proof-of-work header chain checked up to the batch anchor, the supply note only from a
-verified etch, and DAG-derived entries only from the verifying functions (§6.0). Each anchor proves that the VOA holds exactly
-`(outpoint, asset, commitment)` and that the outpoint is absent from the fast lane's consumed-outpoint set. The
-per-hop cryptography and the DAG rule are the existing `burn_deposit` code, called unchanged.
+**Pool exits.** A value-blind pool fold verifies shields,
+spends, nullifiers and exit commitments. A complete-block
+scan derives canonical envelope order rather than allowing
+the prover to select carriers. Historical acceptance and
+reflection backing are tracked separately. From a coordinated
+successor activation height, shields require eligible notes
+fresh in the consumed set shared with the fast lane.
+An isolated migration harness preserves the legacy predecessor
+digest and authenticates the successor's versioned state.
 
-**What it fixes.** Histories over 255 transfers: 129 of 3,922 unspent notes at attested height 978,544 (§9; the bounty
-counted 230 of 4,546 on 2026-11-22). Most come from transfers the reflection's starting state left out
-([issue #61](https://github.com/z0r0z/tacit/issues/61)), not from very large histories. They become bridgeable once
-their history is checkpointed. A history whose untracked part starts at a tracked note needs no checkpoint at all:
-the walk stops at the frontier.
+**Historical evidence.** The December 3 index identified
+129 over-limit candidates among 3,922 unspent notes.
+Checkpointing projects a reduction from 368 to 239 stranded
+notes (35.1%), excluding pool-exit recovery. A separate
+structural pool survey at height 978,728 found no backing
+boundary under its assumptions: 198 shield inputs were
+structurally provable, nine required checkpoints, and all
+158 observed exits preceded any identified boundary.
+Neither survey cryptographically verifies the full history
+or measures recoverable TAC value.
 
-**What it does not fix.** Pool exits (`0x6D`). Appendix A gives the sound, privacy-preserving design for them. It
-is not implemented here, because it needs a Halo2-KZG verifier inside the reflection guest that does not exist yet.
+**Provider outcome.** With 50,000 TAC initially on Ethereum,
+100 TAC per bridge, representative equal-value receipts,
+no fees or screening, and immediate successful rebalancing:
 
-**What it assumes.** A successor generation (SPEC §8) that wires the hooks in §6. The existing `burn_deposit`
-verifier is sound. DAG-parseable opcodes (`0x22`, `0x23`, `0x26`, `0x3C`) never produce generation-bound notes; a
-test pins this.
+| Bridges | BTC today | ETH today | BTC successor | ETH successor |
+| ---: | ---: | ---: | ---: | ---: |
+| 10 | 93.83 | 49,906.17 | 60.94 | 49,939.06 |
+| 100 | 938.30 | 49,061.70 | 609.38 | 49,390.62 |
+| 500 | 4,691.48 | 45,308.52 | 3,046.91 | 46,953.09 |
 
-**Validation.** §8: 258 authentic transfers (real commitments, range proofs and kernel signatures under a
-proof-of-work header chain) are refused as one history under today's cap, accepted as two checkpoints plus a
-2-transfer anchored burn, and refused at every corrupted commitment, signature, transaction, witness, header or
-anchor.
+The model restores 1,644.57 TAC of usable liquidity after
+500 bridges. With only 200 TAC initial liquidity, modeled
+settlement capacity increases from 11 to 17 bridges.
+These are hypothetical expected-value outcomes, not observed
+provider balances or guaranteed returns. See section 9.4.
 
-**Numbers.** §9, measured on mainnet, in notes. All 129 over-limit notes become bridgeable once checkpointed, which is
-35% of the 368 untracked notes that cannot bridge today. The other 239 have ancestry that leaves the transfer graph
-and stay stranded: 6.09% of unspent notes, down from 9.38%. These are projected note counts, not TAC amounts.
-§11 measures the verification paths in SP1's executor: once a history is checkpointed, a 2-transfer anchored burn
-executes in 31.4× fewer phase-derived execution cycles than a 256-transfer walk from `C_0`, with a 68.4× smaller
-witness (the initial checkpoint excluded). The one-time
-catch-up projects to about 20.6B execution cycles (9.3B for the over-limit notes alone).
+**Execution costs.** The isolated provenance benchmark
+reports a 31.4-fold execution-cycle reduction for a
+two-transfer anchored burn versus a 256-transfer walk,
+excluding initial checkpoint costs. The over-limit population
+catch-up projects to 9.313 billion execution cycles.
+Measured aggregate guest execution at n=16 uses 46.66 million
+cycles, 82.3% fewer than sixteen separate single-proof runs.
+These are execution measurements and derived projections,
+not proving prices or end-to-end reflection costs.
 
-**Risks and what was not tested.** §10. In short: no guest wiring, no proof generation measured (execution cycles only), coverage measured in notes rather than value.
+**Validation.** The authentic 258-transfer fixture exercises
+checkpoint recovery and corrupted witnesses. Phase 5 adds
+117 passing regression tests and detects 76 of 78 mutations,
+with four passing controls. Two surviving aggregate-guard
+mutations preserve the tested fail-closed outcome individually;
+their classification remains subject to independent review.
+
+**Limitations.** This is a design with tests, not a deployed
+recovery mechanism. A2 is not integrated into Track B or the
+reflection guest. Aggregate statement agreement and separate
+guest execution are demonstrated, but wrapped aggregate
+verification inside the successor is unimplemented.
+Historical unknown inputs and unsupported aggregates can halt
+the scan. The successor shield rule requires coordinated
+pool adoption. Production resource bounds, full historical
+cryptographic replay, proof generation, settlement costs
+and actual recoverable TAC amounts remain unverified.
 
 ## 1. Why the walk stops
 
@@ -154,7 +185,9 @@ Today this cannot happen only because no DAG can reach a bound note: `parse_cxfe
 - bound notes are never written (`admissible`);
 - every anchor proves its outpoint is not in `consumed_outpoints_root`.
 
-`bound_transfer_envelopes_are_never_parsed_into_a_dag` fails if the parser ever widens.
+`bound_transfer_envelopes_are_never_parsed_into_a_dag` fails if the parser ever widens. A successor generation must keep
+that test, or check DAG-derived entries for bound opcodes explicitly, because the exclusion of bound notes from
+DAG-derived entries rests on it.
 
 ### 4.2 Reorgs
 
@@ -208,10 +241,32 @@ reproducible build and verifying-key pin.
 
 ### 6.1 State and digest
 
-`ScanReflection` gains `voa_root` and `voa_count`, appended to `digest()` as
-`VoaState::digest_fields()` returns them. Genesis is `VoaState::genesis()`, the root of an empty
-`UtxoAccumulator` with count 1. `rebase()` carries both unchanged, because the VOA is provenance state that stays
-valid across generations.
+The first cycle from a **legacy predecessor** must authenticate that predecessor with the exact existing
+`ScanReflection::digest()` encoding, before calling `ScanReflection::rebase()`. Its `rebasedFromDigest` uses the
+existing `generational_rebase_anchor(legacy_digest, consumed_count, crossout_count)` and must match the predecessor's
+handoff or live attestation digest, counters and tip from the same getter set. The consumed count must be drained as
+the existing rebase rule requires. Only after these checks does the successor rebase the scan state and initialize
+`VoaState::genesis()` (empty accumulator root, count 1). Appending VOA fields to the legacy predecessor digest would
+change its attested value and fail the contract's first-cycle comparison.
+
+The isolated [Track B research harness](../contracts/sp1/confidential/successor-migration-research/README.md)
+proposes a **new V1 digest**, not a replacement for the predecessor's encoding:
+`keccak256("tacit-reflection-voa-v1" || bitcoin_network[4] || generation[32] || chain_binding[32] || exact ScanReflection::digest()[32] || PoolFoldState::digest()[32])`.
+The pool-fold digest commits the VOA, the pool nullifier set, note tree, anchor roots, position and carrier claims
+(Appendix A.2). There is **one** consumed set: the scan's `consumed_outpoints_root/count`, the fast lane's
+double-mint gate. The fold's copy must equal it on resume, and every cycle writes the fold's shield consumes back
+into it, so a note consumed in either lane is refused in the other. The Bitcoin network and generation are
+compile-time constants of the successor guest; `chain_binding` stays a runtime input the contract checks.
+
+The successor genesis is **not** pinned in deployment configuration. The deployed generational constructor
+requires `reflectionResumeDigest_ = 0` (`ConfidentialPool.sol`); the guest derives the successor's first state, and
+the contract binds it to the predecessor through `rebasedFromDigest`, tried against the predecessor's handoff record
+first and then its live state, as `ReflectionLib.attest` does. The successor's header chain must continue from the
+matching tip. Resume is mandatory: a successor state exists only through `migrate()` and advances only through
+`cycle()`, which authenticates the prior state (pinned context, shared set, pool validity, digest, consumed root,
+tip) before any operation. The harness tests both anchor paths, legacy-to-V1 initialization, V1-to-V1 carry-over
+of the pool state, cross-lane refusal in both directions and stale-state substitution (16 tests). No production
+guest or contract uses this format, and no SP1 proof was generated or verified.
 
 ### 6.2 Scan hooks
 
@@ -305,7 +360,9 @@ checkpoint 129–256 in batch 2, anchored at what batch 1 added; the burn of tra
 an earlier batch fail against the advanced roots and are rebuilt. A failed batch leaves both the committed state
 and the indexer's planned mirror unchanged. The root depends on insertion order, so the indexer's log must keep it.
 
-**Break-it-on-purpose check.** Each of 15 deliberate defects makes at least one test fail: dropping the index
+**Break-it-on-purpose check.** This was a manual campaign run while developing the crate, and no harness or log of it is
+kept, so treat it as an account rather than evidence; the negative tests themselves are the evidence. Each of 15
+deliberate defects made at least one test fail: dropping the index
 bound, the consumed check, the bound-note refusal, the commitment binding, the header-chain anchor check, the hop or
 etch canonical-block check, or the etch's asset binding; making `apply_checkpoints` or `fold_verified` non-atomic;
 admitting aliased indexes in fold witnesses; and making `VerifiedEntries`, `ConfirmedRoots`, `BaseLeaves` or the
@@ -330,8 +387,14 @@ None is a measured aggregate, and none is a proving cost.
 
 1. `node tools/tac-history-index.mjs --out tac-index.json` walks every TAC note forward from the etch over public
    Bitcoin data, then reads the reflection's tracked set from `/reflection/dump`. The run finished on 2026-12-03
-   (UTC) with 10,628 transactions fetched and **0 failed fetches**, against the reflection's attested height
-   **978,544**. It is read-only: no transaction, no key, no write anywhere but the output file.
+   (UTC) with 10,628 transactions, against the reflection's attested height **978,544**. It is read-only: no
+   transaction, no key, no write anywhere but the output file.
+   **This is not an atomic snapshot.** The walk follows spends as the public explorers reported them while it crawled,
+   and the tracked set comes from a separate fetch of the reflection dump at the end. A note spent between the
+   reflection's attested height and the crawl is classed by the crawl. The run's log reported no failed fetches, but
+   the crawler logs a failure and carries on rather than stopping, and the saved index does not record the count, so
+   that figure cannot be checked from the artifact. Preserving it in the index output is a change to the upstream
+   indexer, proposed separately.
 2. For each unspent note the reflection does not track, it records the distinct transfers between the note and the
    etch. If any transaction in that ancestry is not a transfer, or any input of one is a TAC output the walk did not
    reach from the etch, the note is marked unprovable with the cause, and it is never counted as recoverable.
@@ -345,7 +408,7 @@ None is a measured aggregate, and none is a proving cost.
 
 The index file holds holder addresses and is not part of this entry. The commands reproduce it.
 
-### 9.2 Results (notes, at attested height 978,544)
+### 9.2 Results (notes, in the 2026-12-03 index)
 
 | Unspent TAC notes | Notes | Share of unspent |
 | --- | ---: | ---: |
@@ -357,11 +420,13 @@ The index file holds holder addresses and is not part of this entry. The command
 | Created after the attested height (not classified) | 2 | 0.05% |
 | **Total** | **3,922** | 100% |
 
-All 239 unprovable notes have the same cause: an input in their ancestry was created by a transfer the forward walk
+Every figure here is a **structural** classification: the indexer follows spends and envelope types, and does not
+re-verify kernels or range proofs (§9.5). A candidate is a note whose history the checkpoints could carry, not a note
+proven recoverable on mainnet. All 239 unprovable notes have the same cause: an input in their ancestry was created by a transfer the forward walk
 never reached from the etch (`cxfer-off-graph`). The index does not tell whether that transfer's own ancestry runs
 through a pool exit, a cross-out mint or something else, so all 239 are counted as not recoverable by this design.
 
-**Projected recovery, by denominator:**
+**Projected recovery of structural candidates, by denominator** (note counts, not TAC value):
 
 | Denominator | Recovered by checkpoints | Share |
 | --- | ---: | ---: |
@@ -377,7 +442,10 @@ batches at the default budget, and the persistence tests (§8) cover a history c
 | Scope | Distinct transfers | Outputs inserted | Batches at 512 | Verify | Inserts | Projected total |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Only the 129 over-limit notes | at most 1,782 | 4,971 | at least 4 | 4.4B | 4.9B | **about 9.3B** |
-| Every provable untracked note (1,367) | 4,248 | 10,183 | 9 | 10.5B | 10.0B | **about 20.6B** |
+| Every provable untracked note (1,367) | 4,248 | 10,183 | at least 9 | 10.5B | 10.0B | **about 20.6B** |
+
+Batch counts are lower bounds, `ceil(transfers / 512)`. Each checkpoint must anchor at outputs already in the VOA, so
+a real schedule follows the ancestry's dependency order and may need more batches; no such schedule is computed here.
 
 These are **measurement-derived projections**, not measured aggregates: `transfers × 2.48M + outputs × 0.99M`, both
 per-operation costs measured in SP1's executor (§11.2), with transfer and output counts from the mainnet index. They
@@ -392,23 +460,94 @@ The first row is an upper bound on the transfers needed, because a history only 
 remaining walk is at most 255. The second row is what `voa-coverage.mjs` reports; ingesting it lets every provable
 untracked note burn from a nearby anchor instead of walking up to 255 transfers.
 
-### 9.4 What a provider holds after N bridges (stated assumptions)
+### 9.4 Provider balance-sheet model
 
-Assumptions, all explicit:
+The deterministic offline simulator
+[\`voa-provider-economics.mjs\`](../tools/voa-provider-economics.mjs)
+models provider inventory on both Bitcoin and Ethereum.
 
-- A provider takes `L = 100` TAC per bridge and screens nothing.
-- The notes it receives are drawn like today's unspent notes, so the shares in §9.2 apply.
-- **Par value:** a stranded note carries the same TAC as an average note. This is an assumption, not a measurement.
-  If stranded notes carry `k` times the average, every stranded figure below scales by `k`; `k` cannot be measured
-  without the amounts.
+Assumptions:
 
-| Bridges | Taken on Bitcoin (TAC) | Stranded today, 9.38% | Stranded with checkpoints, 6.09% | Projected recovered, 3.29% |
-| --- | ---: | ---: | ---: | ---: |
-| 10 | 1,000 | 93.8 | 60.9 | 32.9 |
-| 100 | 10,000 | 938 | 609 | 329 |
-| 500 | 50,000 | 4,692 | 3,047 | 1,645 |
+- Initial inventory: 50,000 TAC on Ethereum, zero on Bitcoin.
+- Each bridge receives 100 TAC on Bitcoin.
+- Eligible receipts are immediately returned to Ethereum.
+- No screening, fees or settlement delays in the baseline.
+- Receipt classes follow the historical 3,922-note population.
+- Equal note values in the baseline; unequal values tested separately.
 
-These are note shares applied to a TAC amount. They are not value-weighted recovery.
+| Bridges | BTC today | ETH today | BTC successor | ETH successor | Liquidity restored |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | 93.83 | 49,906.17 | 60.94 | 49,939.06 | 32.89 |
+| 100 | 938.30 | 49,061.70 | 609.38 | 49,390.62 | 328.91 |
+| 500 | 4,691.48 | 45,308.52 | 3,046.91 | 46,953.09 | 1,644.57 |
+
+All balances are in TAC. Bitcoin balances represent stranded
+inventory under the model's immediate-rebalancing assumption.
+The simulator conserves capital exactly in integer base units;
+displayed values are rounded independently.
+
+#### Unequal note-value sensitivity
+
+The model assigns stranded notes a relative value weight
+against bridgeable notes, normalized over the whole population.
+This is a sensitivity assumption, not measured note values.
+
+After 500 bridges:
+
+| Relative stranded weight | Stranded today | Stranded successor | Liquidity restored |
+| ---: | ---: | ---: | ---: |
+| 1 | 4,691.48 | 3,046.91 | 1,644.57 |
+| 2 | 8,578.09 | 5,571.10 | 3,006.99 |
+| 5 | 17,055.99 | 11,077.12 | 5,978.87 |
+
+#### Capital-constrained provider
+
+With only 200 TAC initially available on Ethereum, 100 TAC
+per bridge and otherwise identical baseline assumptions:
+
+| Rule | Bridges completed | BTC balance | ETH balance |
+| --- | ---: | ---: | ---: |
+| Current | 11 | 103.21 | 96.79 |
+| Successor | 17 | 103.60 | 96.40 |
+
+The modeled successor increases settlement capacity by 54.5%
+before Ethereum liquidity is exhausted. These are deterministic
+expected-value outcomes, not guaranteed discrete-note outcomes.
+
+#### Fees and recovery workload
+
+At 500 completed bridges, illustrative fees of 25 and 100
+basis points contribute 125 and 500 TAC respectively. They
+increase total provider capital but do not alter the modeled
+recovery difference between the two rules at equal volume.
+These fee scenarios are not a reproduction of live bridge pricing.
+
+The population-wide recovery workload for the 129 over-limit
+candidates comprises 1,782 distinct transfers and 4,971 inserts:
+at least seven checkpoints and four reflection batches under
+the assumed budgets, with approximately 9.313 billion projected
+execution cycles (72.19 million per candidate on average).
+
+This workload is not attributable to the hypothetical provider
+above. Actual costs depend on its inventory, shared ancestry,
+proof generation, settlement fees and checkpoint scheduling.
+
+#### Reproduction
+
+\`\`\`sh
+node tools/voa-provider-economics.mjs
+node --test tests/voa-provider-economics.test.mjs
+\`\`\`
+
+Twelve regression tests cover population reconciliation, capital
+conservation, rounding, fee accounting, liquidity exhaustion,
+invalid parameters and unequal note-value sensitivity.
+
+The model excludes pool-exit recovery, gas, Bitcoin fees,
+confirmation delays and actual proving prices. It assumes
+successful settlement and a functioning successor generation.
+It neither splits real UTXOs nor predicts realized provider
+returns.
 
 ### 9.5 Limitations
 
@@ -473,7 +612,7 @@ transfers but share all but 1,782 of them (a 96% reduction), 4,971 inserts and a
    planned on a copy. The same class of seam is what this entry criticizes in #107 (§7).
 1. **No guest wiring.** §6 is a specification. No reflection ELF, digest or verifying key changes, and the stdin
    layout and assembler parity for the new sections are not exercised end to end.
-2. **Execution cycles only, in an isolated guest.** §11 measures every path in SP1's executor; proof generation and
+2. **Execution cycles only, in an isolated guest.** §11 and Appendix A.4 measure isolated execution paths in SP1's executor; proof generation and
    verification are not measured, and the per-transfer cost of multi-input, multi-output transfers is not either.
 3. **Coverage is measured in notes, not value.** §9 measures it on mainnet; the frontier hook's effect and the
    value of stranded notes stay unmeasured.
@@ -538,7 +677,10 @@ through `apply_checkpoints`. So the executor's raw total for a run is not the co
 **phase-derived execution cost** sums only the phases one production pass would run: parse + header chain + etch
 (if any) + one verification (`verify_provenance_leaves` for the full DAG, `accept_burn_anchored` for a burn,
 `apply_checkpoints` for a checkpoint batch, which includes its inserts). Every figure in this section other than the
-raw column is phase-derived. Each run is a separate execution, so each includes the 15.1M setup.
+raw column is phase-derived. Each run is a separate execution, and the setup (§11.2) is paid by whichever phase does
+crypto first. In every row but one, that phase is counted, so the figure includes the setup. The exception is the
+anchored 128-transfer checkpoint: it has no etch, so its uncounted per-phase split pays the setup and the counted
+`apply_checkpoints` runs warm.
 
 | Scenario | Phase-derived cycles | Raw executor total | Witness bytes |
 | --- | ---: | ---: | ---: |
@@ -549,7 +691,7 @@ raw column is phase-derived. Each run is a separate execution, so each includes 
 | Anchored burn, 2 transfers (the burn after checkpointing) | **20.5M** | 21.1M | **5,137** |
 | Anchored burn, 128 / 256 transfers | 333.0M / 651.5M | 333.8M / 652.5M | 177,505 / 352,609 |
 | Checkpoint from `C_0`, 64 / 128 / 256 transfers | 239.2M / 461.9M / 907.4M | 523.5M / 1,031.1M / 2,046.6M | 227,286 / 453,142 / 904,854 |
-| Checkpoint anchored at a prior chunk, 128 transfers | 445.1M | 1,029.3M | 454,141 |
+| Checkpoint anchored at a prior chunk, 128 transfers | 445.1M warm (459.8M cold) | 1,029.3M | 454,141 |
 | One batch, two checkpoints (200 + 56) | 907.3M | 2,046.4M | 907,170 |
 | One batch, four checkpoints (4 × 64, three anchored at the chunk before) | 907.7M | 2,047.2M | 911,802 |
 
@@ -620,9 +762,9 @@ there is no break-even to compute: today they cannot be burned at any cost.
 `DEFAULT_BATCH_HOP_BUDGET = 512` counts transfers. It does not count inputs, outputs or bytes, so it does not bound
 cycles by itself. At mainnet's average shape, 512 transfers project to about 2.5B cycles. What does bound a batch:
 at most 8 checkpoints of at most 256 transfers, at most 64 anchors each (0.50M apiece), a header chain of at most
-65,536 headers (about 0.24B), and at most 8 MB per checkpoint blob. Outputs per transfer are not capped by the
-format; BP+ aggregates up to 8 cheaply and falls back to slower bases beyond. A transfer with 8 outputs adds 7.9M of
-inserts, and its verify cost is not measured. A checkpoint is the prover's own choice, and an invalid one means no
+65,536 headers (about 0.24B), and at most 8 MB per checkpoint blob. A transfer the DAG parser accepts has 1, 2, 4 or
+8 outputs (`parse_cxfer_envelope_full` in `cxfer-core/src/bitcoin.rs`), so a hop adds at most 8 inserts (7.9M);
+inputs are not capped by the format, and the verify cost of a multi-output transfer is not measured. A checkpoint is the prover's own choice, and an invalid one means no
 proof, so it cannot change the VOA. It can still spend shared resources: a batch carrying costly checkpoints uses
 proving capacity, open-batch witness bandwidth and request budget that other work shares. How a successor meters and
 admits checkpoints is an integration question this entry does not settle. If it wants a hard cycle bound, it should
@@ -695,10 +837,10 @@ traced in [issue #61](https://github.com/z0r0z/tacit/issues/61). The two other o
 [#107](https://github.com/z0r0z/tacit/pull/107) and [#112](https://github.com/z0r0z/tacit/pull/112), are discussed
 in §7; #112 first proposed an outpoint-keyed anchor accumulator, and this entry's VOA is a corrected form of that idea.
 
-## Appendix A: pool exits, value-blind (design only)
+## Appendix A: pool exits, value-blind Phase 5 research
 
 Per-note provenance cannot pass through the shielded pool, because unlinking spends from shields is the pool's
-purpose. An exit can only be admitted on pool-wide facts. A sound design that needs no openings:
+purpose. An exit can only be admitted on pool-wide facts. The proposed rule needs no openings:
 
 1. **Mirror the pool.** The reflection keeps the pool's Poseidon note tree, its nullifier IMT and its 144-root
    anchor window.
@@ -709,7 +851,231 @@ purpose. An exit can only be admitted on pool-wide facts. A sound design that ne
 3. **Spends.** Verify each `0x6D` / `0x6E` proof against a root in the window, check nullifier freshness, and append
    the outputs. An exit's `C_secp` at `(carrier_txid, exit_vout)` becomes a live note and a VOA entry.
 
-**Blockers.** There is no Halo2-KZG (SHPLONK, BN254) verifier for the SP1 guest in-tree; `btc-pool-zk-core`'s
-verifier is Groth16 for the same circuit. The alternative is a new pool generation on the Groth16 relation, which
-means a circuit ceremony (`ceremony-phase2/`). It is also unknown whether today's pool already contains shields of
-untracked inputs; if it does, the latch refuses its exits and the design only helps a new pool generation.
+**Blockers.** A1 uses the repository's pinned Halo2-KZG verifier natively, but no such verifier is linked into the
+SP1 reflection guest. `btc-pool-zk-core`'s in-guest verifier is Groth16 for the same circuit; moving the pool to
+that relation would require a new generation and a circuit ceremony (`ceremony-phase2/`). A0 found no structural
+backing boundary in the observed pool history under its assumptions, but did not cryptographically verify it.
+Most critically, A1's per-carrier proofs do not establish that the fold saw *every* accepted pool envelope in a
+canonical block. A2 (A.3) closes that gap in native research code; no guest links it yet.
+
+### A.1 A0: structural backing survey
+
+[`tools/voa-pool-backing.mjs`](../tools/voa-pool-backing.mjs) is a read-only measurement tool. It cuts the pool replay
+at the first status height read, follows the accepted shield and spend feeds, classifies each shield input through
+the TAC transfer index and public producers, and checks observable feed completeness. It runs both a strict mode
+that leaves `tracked-now` inputs unresolved and a candidate mode that treats the current reflection dump as
+possible evidence; the current dump is not the historical tracked set at each shield. The tool prints aggregates,
+not holder addresses or outpoints.
+
+| A0 run result | Count or status |
+| --- | ---: |
+| Cut height | 978,728 |
+| Accepted pool transactions | 389 |
+| Shields / spends | 207 / 182 |
+| Exits (subset of spends) | 158 |
+| Structurally provable shield inputs | 198 |
+| Shield inputs requiring provenance checkpoints | 9 |
+| Inputs depending on previously accepted pool exits | 22 |
+| Invalid / unknown inputs | 0 / 0 |
+| Blocking completeness failures in the tool's checks | 0 |
+| Backing boundary under the stated assumptions | None found |
+| Replay lag at the run's cut | 2 blocks |
+
+The 22 prior-exit dependencies are a lineage relationship, not an additional disjoint input class. The result is
+conditional on the replay's acceptance decisions, the feeds and explorers being complete and consistent at the
+cut, the index's TAC-only scope, and the tool's funding-input and historical-tracking assumptions
+([`ASSUMPTIONS`](../tools/voa-pool-backing.mjs)). A two-block replay lag is reported separately from the zero
+blocking failures; neither figure proves whole-chain completeness. The survey does **not** re-verify Halo2 proofs,
+kernel signatures, range proofs or historical reflection state. It measures no recoverable TAC amount. “No backing
+boundary” means only that this structural scan did not find one under those assumptions, not that pool exits are
+cryptographically recoverable now.
+
+### A.2 A1: native pool-fold spike
+
+[`btc-pool-fold`](../contracts/sp1/confidential/btc-pool-fold/) exercises the proposed value-blind state transition
+without changing a live guest, verifier key or contract. Its root-only [`PoolFoldState`](../contracts/sp1/confidential/btc-pool-fold/src/fold.rs)
+contains the VOA, the shared consumed-outpoint IMT, a pool nullifier IMT, the note-tree frontier and rolling
+anchor roots, plus the last canonical envelope position and carrier output claims. Its `digest()` is keccak over a
+canonical encoding of every one of those fields, with explicit lengths and presence flags
+([`PoolFoldState::encode`](../contracts/sp1/confidential/btc-pool-fold/src/fold.rs)). `validate()` refuses a
+structurally impossible state before any envelope is read, and `resume()` accepts a prior state only if it is well
+formed and matches the attested digest. The tests show what that prevents: a nullifier set rolled back at a batch
+boundary would otherwise let a spent note exit twice. It is still a research commitment, not a production state
+digest; Track B carries it inside the proposed successor V1 digest (§6.1).
+
+- **Canonical carrier.** A proof-of-work header chain ends at the relay anchor. A transaction is proven at its
+  block height and index by a txid Merkle path and a BIP141 witness commitment, which binds its Taproot envelope
+  ([`chain.rs`](../contracts/sp1/confidential/btc-pool-fold/src/chain.rs)).
+- **Shield.** Each asset input is the carrier's exact Bitcoin input outpoint, an unconsumed VOA member whose
+  authenticated commitment matches the witness. The fold inserts that outpoint into the same consumed set the
+  fast lane checks. The BIP340 kernel binds the input-commitment sum to the pool commitment; the boundary proof
+  and pinned Halo2-KZG proof bind that value to new private notes. Their leaves enter the note tree
+  ([`fold_shield`](../contracts/sp1/confidential/btc-pool-fold/src/fold.rs)).
+- **Spend and exit.** A spend proof uses the fold's root at its stated height inside the 144-block window, and
+  each nullifier is inserted once. The exit boundary and destination script hash bind its commitment and exact
+  carrier output. Only then does the exit enter the VOA; output claims cannot be reused in that carrier
+  ([`fold_spend`](../contracts/sp1/confidential/btc-pool-fold/src/fold.rs)).
+- **Ordering and rollback.** Envelopes advance by `(height, transaction index, input index)`. Provenance
+  checkpoints can interleave after the notes they anchor. [`apply_batch`](../contracts/sp1/confidential/btc-pool-fold/src/fold.rs)
+  works on a copy and commits only if every operation succeeds. No amount, blinding or note secret is a fold input.
+
+The native fixture and tests cover a real long-history checkpoint feeding a shield, shield and spend proofs,
+replay-root agreement after each step, cross-lane consumption, nullifier uniqueness, exact outpoint and destination
+binding, canonical ordering, malformed envelopes and rollback. Generated parity vectors
+([`gen-a1-parity.mjs`](../tests/gen-a1-parity.mjs)) add real envelopes for bind/want/exit spends, cross-asset
+shields and spends and multi-envelope carriers, each with the canonical replay's recorded decision, and the tests
+check header-chain anchor substitution against them (40 tests in total;
+[`tests/fold.rs`](../contracts/sp1/confidential/btc-pool-fold/tests/fold.rs),
+[`tests/units.rs`](../contracts/sp1/confidential/btc-pool-fold/tests/units.rs)). The verifier artifacts are
+SHA-256 pinned in the spike. This is native execution of the proof checks, **not** a successor SP1 execution,
+proof-generation benchmark, or deployed recovery path. Its individual carrier witnesses rely on the reflection's
+relay-anchored header tip and base height; prior fold state and consumed roots would need authentication by the
+versioned successor digest.
+
+### A.3 A2: the fold driven by complete blocks
+
+[`completeness_carrier_proofs_cannot_see_a_left_out_envelope`](../contracts/sp1/confidential/btc-pool-fold/tests/fold.rs)
+stays in A1 as a deliberately passing test of an unsafe omission: a prover that leaves `X1` out can have A1 fold the
+conflicting `X1alt` the replay refused. [`btc-pool-scan`](../contracts/sp1/confidential/btc-pool-scan/) removes the
+prover's choice.
+
+- **Every envelope.** A batch supplies every transaction of every block from the state's next height, contiguously.
+  The scan checks the txid Merkle root against the relay-anchored header, coinbase first and only, and the BIP141
+  witness commitment (as `reflect.rs` does), then derives each block's pool envelopes itself with the canonical
+  carrier rule (`carrierPoolEnvelopes`): shield on vin 0 read alone, aggregate only on vin > 0, the vin-0 Tacit op.
+- **Every decision forced.** Each envelope gets the replay's decision (`acceptShield` / `acceptSpend`, same order of
+  checks). A decision that depends on state is fixed by a witness whose both outcomes are provable: VOA membership
+  (which also authenticates the input's asset and commitment) or absence, consumed-set membership or a fresh
+  insert, a nullifier spent or fresh. A witness that does not verify aborts the batch; it never becomes a decision.
+- **Acceptance and backing are separate.** Acceptance keeps the tree, nullifiers and exits in step with the live
+  pool. Backing is per asset: an accepted shield with an authenticated input that is not eligible (a note the fast
+  lane already consumed, or an exit recorded while the asset was unbacked) trips that asset's latch. Afterwards its
+  exits go to an unbacked-exit set and are never credited to the VOA. Only such an authenticated acceptance moves
+  the latch, so a prover can neither set it nor avoid it. The latch set, both sets and all pool state are committed
+  in `ScanState::digest()`, and `resume()` refuses any other state.
+- **Fail closed.** Under the historical rule, a shield input the reflection knows nothing about makes acceptance
+  undecidable (the live resolver may accept it): unless an input-independent check already refuses the shield, the
+  scan halts. A proofless spend whose carrier has an aggregate halts; one without an aggregate is refused, as the
+  live pool refuses it.
+
+**Successor rule.** From an activation height fixed at genesis and committed in the state, shield acceptance *is*
+reflection eligibility: every input must be a VOA note of the shield's asset that is fresh in the consumed set
+shared with the fast lane. Unknown inputs, unbacked exits and fast-lane-consumed notes are refused, so no shield is
+undecidable and none can trip a latch; fresh-set claims are verified whatever the outcome. Below the activation
+height the historical rule, its decisions and its latches are unchanged. This is a pool-protocol rule: it is sound
+only if the pool's own validators adopt it at the same height (a new pool generation or a coordinated activation),
+and nothing here changes the live pool.
+
+**Aggregate statement.** An aggregate (`0x6E`) commits SHA-256(`tacit-btc-pool-agg-v1` ‖ BLAKE2b-512 of the pinned
+spend key ‖ n ‖ the twelve publics of each covered spend, in carrier input order). `aggregate_statement` recomputes it
+from publics the scan derives; the fixture [`a2_agg_statement.json`](../contracts/sp1/confidential/fixtures/a2_agg_statement.json)
+holds eight real proofs, and the btc-pool-agg host, the canonical JavaScript and A2 agree on the statement for
+n = 1, 2, 4, 8 and 16. Order, n, each of the twelve publics and the spend key all change it, and the publics match
+the spends' own envelopes (four of the eight carriers are stored in the A1 fixtures). The statement does not
+contain the aggregate program's key or the wrap: a verifier must pin both, as the relay does through `pin.agg`.
+The repository's `dapp/btc-pool/pin.json` pins no aggregate key, so the in-tree indexer has no aggregate verifier
+and halts at the first carrier whose aggregate it would have to check. The replay first refuses a carrier with no
+aggregate, more than one, a wrong `n` or a covered spend with no derivable publics; A2 halts in all of those but the
+first, a conservative divergence that costs liveness, not safety. Checking a wrapped proof inside a guest would mean running
+`sp1-verifier` (PLONK or Groth16) there; that cost is not measured.
+
+The [tests](../contracts/sp1/confidential/btc-pool-scan/tests/) (20) cover the real history from complete blocks,
+omitted and substituted envelopes, incomplete or altered blocks, forged backing failures, the fast-lane latch,
+per-asset latches, unknown-input halts, aggregate halts, parity with every replay world, state substitution across
+batches, the relay-anchored header chain, the successor rule from its activation height and the statement binding.
+
+### A.4 Validation and execution cost
+
+Local macOS validation on 2026-12-05:
+
+| Research suite | Passing tests |
+| --- | ---: |
+| A0 structural backing | 29 |
+| A1 native pool fold | 40 |
+| A2 authenticated block scan | 20 |
+| Track B successor migration | 16 |
+| Track D provider economics | 12 |
+| Total | 117 |
+
+All 117 tests passed without failures or skips.
+
+The initial mutation campaign detected 71 of 78 mutations.
+Five additional adversarial tests addressed surviving guards
+for coinbase structure, authenticated VOA absence, spent
+nullifier membership, unset predecessor handoff and Bitcoin
+network digest separation.
+
+The consolidated campaign produced:
+
+| Family | Detected | Tested |
+| --- | ---: | ---: |
+| A1 | 38 | 38 |
+| A2 | 22 | 24 |
+| Track B | 16 | 16 |
+| Total | 76 | 78 |
+
+All four controls passed, with no execution or compilation
+errors. The raw detection rate is 97.44%.
+
+G17 and G17a survive individually because the remaining
+aggregate guard preserves the fail-closed outcome in the
+tested case. A targeted double-removal experiment was
+reported to fail the aggregate regression test. Their
+diagnostic timing and halt position can differ. This
+classification requires independent review; the raw result
+remains 76/78, not 100% security coverage.
+
+#### Aggregate guest execution
+
+The committed btc-pool-agg ELF was executed locally using
+real Halo2 proof fixtures. All five executions returned
+exit code zero and matched the expected aggregate statement.
+
+| Proofs | Cycles | Cycles/proof | Seconds | Peak RSS (GiB) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 16,455,253 | 16,455,253 | 7.7 | 7.45 |
+| 2 | 18,534,731 | 9,267,365 | 8.1 | 7.49 |
+| 4 | 22,789,940 | 5,697,485 | 8.4 | 7.51 |
+| 8 | 31,067,357 | 3,883,419 | 8.8 | 7.59 |
+| 16 | 46,664,658 | 2,916,541 | 9.1 | 7.75 |
+
+Guest ELF SHA-256:
+
+\`5de5d5e04891329cf43531edfee497c3840241196eea411956aa36aff4f4c717\`
+
+The least-squares fit over these five cases is:
+
+\`cycles = 14,615,561 + 2,014,004 * n\`
+
+At n=16, batching reduces execution cycles by 82.3%
+relative to sixteen independent single-proof executions.
+This is a measured guest execution comparison, not a
+proof-generation benchmark or an end-to-end reflection cost.
+
+#### Reproduction
+
+From the repository root:
+
+\`\`\`sh
+tools/phase5/validate.sh tests
+node --test tests/voa-pool-backing.test.mjs
+node --test tests/voa-provider-economics.test.mjs
+tools/phase5/validate.sh mutation
+tools/phase5/validate.sh sp1-check
+tools/phase5/validate.sh sp1-measure 1 2 4 8 16
+\`\`\`
+
+The mutation runner uses fingerprinted disposable inputs,
+preserves earlier results and stops on unsuccessful controls.
+The measurement runner excludes unsuccessful executions and
+statement mismatches from its fitted cost model.
+
+Raw operator-produced validation evidence was preserved
+locally with SHA-256 checksums. Independent reproduction
+of the final research revision remains outstanding.
+
+**Limitations.** Nothing in A0, A1, A2 or Track B is linked into a guest, deployed or proven. The pool's Halo2-KZG
+proofs are verified natively in the research fold and inside the separate aggregate guest. Verification of wrapped aggregate proofs inside the successor reflection remains unmeasured. The A2
+scan is not yet wired into the Track B successor transition. Under the historical rule an unknown input halts the
+scan, which an attacker can trigger cheaply; the successor rule removes that, but only for a pool that adopts it.
+No pool exit is recoverable through the current reflection.

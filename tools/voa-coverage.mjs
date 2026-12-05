@@ -92,6 +92,7 @@ const summary = {
   oneTimeCatchUp: {
     distinctTransfers: union.size,
     batchesAtBudget: Math.ceil(union.size / BUDGET),
+    batchesNote: 'a lower bound: ceil(distinct transfers / budget); checkpoints must follow the ancestry\'s dependency order, so a real schedule may need more',
     budgetPerBatch: BUDGET,
     deepestHistory: maxHops,
   },
@@ -99,7 +100,7 @@ const summary = {
   notMeasured: [
     'value share (amounts are hidden on Bitcoin)',
     'recovery of unprovable histories through the frontier hook (needs historical tracking, which the index does not hold)',
-    'pool exits recovered by a pool fold (appendix A, not implemented)',
+    'population-wide pool-exit recovery (Appendix A implements native research, but successor integration and current unspent coverage remain unmeasured)',
   ],
 };
 if (INVENTORY) summary.provider = providerSection(INVENTORY);
