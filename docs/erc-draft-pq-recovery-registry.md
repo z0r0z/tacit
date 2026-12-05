@@ -51,8 +51,8 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 ### Values
 
 - `alg`: an [EIP-7932](./eip-7932.md) algorithm type. `0` is invalid here: it is secp256k1, the key being replaced.
-- `commitment = keccak256(abi.encodePacked(alg, pk))`
-- `secret`: 32 bytes, non-zero. It MUST NOT be derived from the account's secp256k1 key, and MUST be unique per chain, account and rotation epoch. Revealing a secret makes it public, so one secret shared between two accounts or two chains hands the other to anyone watching. A wallet MAY derive it from the seed, for example `keccak256(abi.encode("PQRecoveryRegistry/secret/v1", seedSecret, chainid, account, nonce))` along a hardened, hash-only path.
+- `commitment = keccak256(abi.encodePacked(alg, pk))`, where `pk` is the scheme's standard public-key encoding (for ML-DSA-44, the 1,312-byte FIPS 204 public key), not an expanded form a verifier may precompute from it.
+- `secret`: 32 bytes, non-zero. It MUST NOT be derived from the account's secp256k1 key, and MUST be unique per chain, account and rotation epoch. Revealing a secret makes it public, so one secret shared between two accounts or two chains hands the other to anyone watching. A wallet MAY derive it from a 32-byte seed `E` that is not the secp256k1 key, as `keccak256(abi.encode(keccak256("PQRecoveryRegistry/secret/v1"), E, chainid, account, nonce))`, where `nonce` is the entry's rotation count.
 - `rotationHash = keccak256(abi.encode(ROTATION_TAG, block.chainid, registry, account, secret))`, or `0` for a permanent entry that can never be rotated. `registry` is the registry's own address.
 - `seal = keccak256(abi.encode(SEAL_TAG, block.chainid, registry, account, alg, commitment, nextRotationHash, secret))`
 - `ROTATION_TAG = keccak256("PQRecoveryRegistry/rotation/v1")`
@@ -69,6 +69,8 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 Other schemes, such as SLH-DSA, take the algorithm type their EIP assigns under EIP-7932. The registry accepts any non-zero byte, so schemes added later need no new registry. A consumer MUST check a key against the stored `alg` and `commitment` together, and MUST ignore an `alg` it does not know.
 
 With EIP-7932 types, `commitment` is `keccak256(ALG_TYPE || pubkey)`, the same hash from which EIP-7932 derives an algorithm's account address: its last 20 bytes are the native PQ address the committed key would control.
+
+A wallet that makes the key from the same seed `E` SHOULD use, for ML-DSA-44, the FIPS 204 key generation from the 32-byte seed `keccak256(abi.encode(keccak256("PQRecoveryRegistry/ml-dsa-44/v1"), E, account))`, so that the key and the rotation secret come back from `E` and the account address alone, with any FIPS 204 implementation. `E` MAY be written as 24 BIP-39 words (its 256 bits and an 8-bit SHA-256 checksum).
 
 ### Interface
 
@@ -199,6 +201,14 @@ EIP-712, with chain id 1 and the same registry, signer key `0xac0974bec39a17e36b
 - domain separator `0x18c84868eac47095eada2832323122d01a7103495ccd2e6c63e790efdb9a3a79`
 - digest `0xff5bb7601a3a9bc72f1b9e2878d609c56c14c344d0ea19757a328c5312c75aa5`
 - signature `0xc52f4dbd4ac91bb1fdfeb2c8e67c4a00e4878fe2b598e28370a4524ebd0c61d415bfd0024f1cf43775d0b598b710daa2c5af753b201d12bb4d8941581650de061c`
+
+Key and secret from a seed, with `E = 0x68a79eaca2324873eacc50cb9c6eca8cc68ea5d936f98787c60c7ebc74e6ce7c` (the BIP-39 words `hamster diagram private dutch cause delay private meat slide toddler razor book happy fancy gospel tennis maple dilemma loan word shrug inflict delay length`), `account = 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266`, chain id 1, `nonce = 0` and the registry above:
+
+- ML-DSA-44 seed `0x19da5e0c82c56f078bec4692824571e5aff83851a5b6d4b32485bfebcb55de04`
+- `sha256(pk) = 0x684431a8574eedb0808095a1783caa1c44a6b4db41aa466a55a3ac43302995a8`
+- `commitment = 0xc251c642014d96a4e928a3df1daa6fe84bb3809946e8356133303f16876a270e`
+- `secret = 0x65dc925a47735651a83ecad741612d4dee4988489c8588047191bc695fcd4558`
+- `rotationHash = 0x2806ebe5525632616a296ea98737df76ed1e1a0bdcef0b3fa71fb6b7d49a3c4e`
 
 The reference tests also check that:
 - a second registration never changes an entry: a different commitment only sets `contestedAt` once, and the same one reverts; registering from another address never touches an entry;
