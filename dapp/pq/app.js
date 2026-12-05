@@ -422,7 +422,7 @@ function checkPhrase() {
 
 // ── paint ──
 // Q-Day, the page's game, and the formation behind the page: loaded after the page is up, and quiet whenever words are on screen.
-const arcade = () => import('/pq/invaders.js?cb=7eb59b62');
+const arcade = () => import('/pq/invaders.js?cb=ba558c7b');
 const playQDay = () => arcade().then((m) => m.play()).catch(() => {});
 // On a phone the site's help button (a round button fixed at the bottom right) steps aside, as it already does while the page scrolls down,
 // whenever it would sit over a button or a field of this page: the Connect button above all, which it covers on the first screen. (Rows and

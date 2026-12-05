@@ -169,8 +169,37 @@ export function step(S) {
 }
 
 // A run's inputs, as the page records them: one entry [step, dir, aim, fire] each time anything changed (aim -1 is none).
-export const inputsOk = (log) => Array.isArray(log) && log.length <= 20000 && log.every((e, i) => Array.isArray(e) && e.length === 4
-  && Number.isInteger(e[0]) && e[0] >= 0 && (i === 0 || e[0] >= log[i - 1][0]) && [-1, 0, 1].includes(e[1]) && Number.isInteger(e[2]) && e[2] >= -1 && e[2] <= LW && (e[3] === 0 || e[3] === 1));
+// A hand changes things only so fast, so each kind of input may change only so often in any second (120 steps): the page holds the player to it as they
+// play (limiter) and the server refuses a run that broke it, which shuts out a script that taps, steers or aims at machine speed.
+export const CAP = { dir: 16, fire: 16, aim: 100 };
+const KINDS = ['dir', 'aim', 'fire'];
+const START = { dir: 0, aim: -1, fire: 0 };
+export function limiter() {
+  const seen = { dir: [], aim: [], fire: [] };
+  // cur and next: { dir, aim, fire }; what comes back is next, except where a kind of input has changed too often lately (it keeps its value)
+  return (stepNo, cur, next) => {
+    const out = { ...cur };
+    for (const k of KINDS) {
+      if (next[k] === cur[k]) continue;
+      const a = seen[k];
+      while (a.length && a[0] <= stepNo - 120) a.shift();
+      if (a.length < CAP[k]) { a.push(stepNo); out[k] = next[k]; }
+    }
+    return out;
+  };
+}
+export const inputsOk = (log) => {
+  if (!(Array.isArray(log) && log.length <= 60000 && log.every((e, i) => Array.isArray(e) && e.length === 4
+    && Number.isInteger(e[0]) && e[0] >= 0 && (i === 0 || e[0] >= log[i - 1][0]) && [-1, 0, 1].includes(e[1]) && Number.isInteger(e[2]) && e[2] >= -1 && e[2] <= LW && (e[3] === 0 || e[3] === 1)))) return false;
+  const lim = limiter();
+  let cur = { ...START };
+  for (const [t, dir, aim, fire] of log) {
+    const next = { dir, aim, fire }, got = lim(t, cur, next);
+    if (KINDS.some((k) => got[k] !== next[k])) return false;
+    cur = next;
+  }
+  return true;
+};
 export function replay(seed, log) {
   const S = newSim(seed);
   let i = 0;

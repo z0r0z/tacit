@@ -1,6 +1,6 @@
 // The Q-Day rules (dapp/pq/sim.js) and the daily board (worker/src/qday-board.js): a posted run is replayed, and only the replay's score counts.
 import assert from 'node:assert/strict';
-import { newSim, step, replay, inputsOk, dayOf, MAX_STEPS } from '../dapp/pq/sim.js';
+import { newSim, step, replay, inputsOk, dayOf, limiter, CAP, MAX_STEPS } from '../dapp/pq/sim.js';
 import { handleQday } from '../worker/src/qday-board.js';
 
 const NOW = Date.UTC(2026, 11, 6, 12), SEED = dayOf(new Date(NOW));
@@ -47,6 +47,20 @@ const ok = (name) => { n++; console.log('ok', name); };
   assert.ok(!inputsOk('x') && !inputsOk([[0, 2, -1, 0]]) && !inputsOk([[5, 0, -1, 0], [4, 0, -1, 0]]) && !inputsOk([[0, 0, 9999, 0]]) && !inputsOk([[0.5, 0, -1, 0]]));
   assert.ok(inputsOk([]) && inputsOk([[0, 1, 120, 1], [7, 0, -1, 0]]));
   ok('a malformed log is refused');
+}
+{ // nobody taps, steers or aims at machine speed
+  const tap = Array.from({ length: 40 }, (_, i) => [i * 2, 0, -1, i % 2]);
+  assert.ok(!inputsOk(tap), 'the trigger flipping every other step is refused');
+  assert.ok(!inputsOk(Array.from({ length: 40 }, (_, i) => [i, i % 2 ? 1 : -1, -1, 1])), 'steering flipped every step is refused');
+  assert.ok(!inputsOk(Array.from({ length: 130 }, (_, i) => [i, 0, (i % 40) * 6, 1])), 'aiming 130 times in a second is refused');
+  assert.ok(inputsOk(Array.from({ length: 10 }, (_, i) => [i * 12, 0, -1, i % 2])), 'ten trigger changes in a second are fine');
+  assert.ok(inputsOk(Array.from({ length: 100 }, (_, i) => [i, 0, (i % 40) * 6, 1])), 'a mouse sweep at 100 aims a second is fine');
+  // the page holds the player to the same rule, so what it records is accepted
+  const hold = limiter(); let cur = { dir: 0, aim: -1, fire: 0 }; const rec = [];
+  for (let t = 0; t < 600; t++) { const got = hold(t, cur, { dir: t % 2 ? 1 : -1, aim: (t * 6) % 480, fire: t % 2 }); if (JSON.stringify(got) !== JSON.stringify(cur)) rec.push([t, got.dir, got.aim, got.fire]); cur = got; }
+  assert.ok(rec.length > 0 && inputsOk(rec), 'a log made under the limiter passes the server check');
+  assert.ok(CAP.fire <= 16);
+  ok('inputs changing at machine speed are refused, and the page holds players to the same limit');
 }
 { // the board
   const env = { REGISTRY_KV: kv() };
