@@ -7,7 +7,7 @@
 
 const ZORGS = [7, 42, 100, 1337, 2500].map((n) => `/crowd/art/zorg-${n}.svg`);
 const ZOMBIS = ['era-1', 'era-500', 'era-2500', 'era-7777', 'era-10000', 'zorg-5', 'zorg-14', 'zorg-57', 'zorgified'].map((n) => `/zombi/assets/nft/${n}.png`);
-import { LW, LH, STEP, newSim, step, at, mult } from '/pq/sim.js?cb=7f16fdd7';
+import { LW, LH, STEP, newSim, step, at, mult, limiter } from '/pq/sim.js?cb=d3f4411c';
 const HI = 'pq-qday-hi', RUNS = 'pq-qday-runs', NAME = 'pq-qday-name';
 // Where the daily board lives. The run's seed is the day's date, so everyone plays the same waves; the server replays a posted run before it lists it.
 const BOARD = 'https://api.tacit.finance/qday';
@@ -324,7 +324,7 @@ export async function play() {
   $('[data-hi]').textContent = best;
 
   let W = LW, H = LH;
-  let S = newSim(DAY), bits = [], stars = [], banner = null, keys = new Set(), aim = null, firing = false, last = 0, raf = 0, acc = 0, ox = 0, oy = 0, k = 1, log = [], lastIn = '';
+  let S = newSim(DAY), bits = [], stars = [], banner = null, keys = new Set(), aim = null, firing = false, last = 0, raf = 0, acc = 0, ox = 0, oy = 0, k = 1, log = [], lastIn = '', held = { dir: 0, aim: -1, fire: 0 }, hold = limiter();
   const now0 = new Date(), DAYS = now0.toISOString().slice(0, 10);
   $('[data-say]').textContent = `Daily run ${DAYS}: the same waves for everyone. Chain hits for a bigger multiplier, catch the drops.`;
   const loadRuns = () => { try { const a = JSON.parse(localStorage.getItem(RUNS) || '[]'); return Array.isArray(a) ? a.filter((r) => r && Number.isFinite(r.s)).slice(0, 5) : []; } catch { return []; } };
@@ -343,7 +343,7 @@ export async function play() {
     stars = Array.from({ length: 70 }, () => ({ x: Math.random() * W, y: Math.random() * H, s: Math.random() * 1.4 + 0.3, v: Math.random() * 14 + 4 }));
   }
   function reset() {
-    S = newSim(DAY); bits = []; banner = null; acc = 0; log = []; lastIn = '';
+    S = newSim(DAY); bits = []; banner = null; acc = 0; log = []; lastIn = ''; held = { dir: 0, aim: -1, fire: 0 }; hold = limiter();
     hud();
   }
   function hud() {
@@ -460,9 +460,11 @@ export async function play() {
     const dir = (keys.has('ArrowLeft') || keys.has('a') ? -1 : 0) + (keys.has('ArrowRight') || keys.has('d') ? 1 : 0);
     const a = aim === null ? -1 : Math.max(0, Math.min(LW, Math.round(aim / 6) * 6));
     const fire = firing || keys.has(' ') || keys.has('ArrowUp') || keys.has('w') ? 1 : 0;
-    const sig = `${dir},${a},${fire}`;
-    if (sig !== lastIn) { lastIn = sig; log.push([S.steps, dir, a, fire]); }
-    S.dir = dir; S.aim = a < 0 ? null : a; S.fire = !!fire;
+    const got = hold(S.steps, held, { dir, aim: a, fire });
+    const sig = `${got.dir},${got.aim},${got.fire}`;
+    if (sig !== lastIn) { lastIn = sig; log.push([S.steps, got.dir, got.aim, got.fire]); }
+    held = got;
+    S.dir = got.dir; S.aim = got.aim < 0 ? null : got.aim; S.fire = !!got.fire;
   }
   function frame() {
     inputs();
