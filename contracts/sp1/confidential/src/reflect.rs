@@ -1453,7 +1453,7 @@ pub fn main() {
                 // SIGHASH_ALL funding input instead. A non-conforming pure CXFER SKIPS (injects no notes), the
                 // same fail-safe as a non-conserving one — its inputs are already nullified above, and honoring
                 // an unbound destination is exactly the risk being closed.
-                let dest_bound = !matches!(opcode, 0x22 | 0x23)
+                let dest_bound = !matches!(opcode, 0x22 | 0x23 | 0x6F) // 0x6F: the post-quantum CXFER, a pure transfer too
                     || bitcoin::note_spends_bind_outputs(tx, &in_outpoints);
                 if !kernel_spends.is_empty()
                     && asset_preserving
