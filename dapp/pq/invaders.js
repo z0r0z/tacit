@@ -5,7 +5,7 @@
 //   and is made here with Web Audio (bell chimes), so nothing else is downloaded.
 // The art is the crowd's own: the zorg SVGs are read rectangle by rectangle, the zombi pictures have their frame and background cut away.
 
-const ZORGS = [7, 42, 100, 1337, 2500].map((n) => `/crowd/art/zorg-${n}.svg`);
+const ZORGS = [7, 42, 100, 1337, 2500, 0, 69, 420, 777, 1000, 3000, 6969, 9999].map((n) => `/crowd/art/zorg-${n}.svg`);
 const ZOMBIS = ['era-1', 'era-500', 'era-2500', 'era-7777', 'era-10000', 'zorg-5', 'zorg-14', 'zorg-57', 'zorgified'].map((n) => `/zombi/assets/nft/${n}.png`);
 import { LW, LH, STEP, newSim, step, at, mult, limiter } from '/pq/sim.js?cb=d3f4411c';
 import { walletAvatarSrc, walletMasked } from '/wallet-avatar.js?cb=434041ab';
@@ -331,7 +331,8 @@ export async function play(account = null, nameOf = null) {
       <a class="share" data-share target="_blank" rel="noopener noreferrer" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg>Share your score</a>
       <a class="save" data-save download="qday-score.png" hidden>Save the picture</a>
       <p class="keys" data-keys></p>
-      <a class="back" href="#p-make" data-back>Create your quantum-safe key →</a></div></div>`;
+      <a class="back" href="#p-make" data-back>Create your quantum-safe key →</a>
+      <a class="back" href="/shop/" target="_blank" rel="noopener noreferrer">Own a zOrg or Zombi →</a></div></div>`;
   document.body.append(d);
   open = d;
   const $ = (s) => d.querySelector(s);
