@@ -1,0 +1,22 @@
+[package]
+name = "voa-bench-guest"
+version = "0.1.0"
+edition = "2021"
+
+# Research-only SP1 program: executes the VOA verification paths in the zkVM so their cycles can be counted.
+# Not a production guest; links nothing the deployed reflection or settle ELFs link beyond cxfer-core.
+
+[workspace]
+
+[dependencies]
+sp1-zkvm = "6.2"
+cxfer-core = { path = "../../../cxfer-core" }
+provenance-voa = { path = "../.." }
+
+[profile.release]
+overflow-checks = true
+
+# The same precompile patches the deployed reflection guest uses (contracts/sp1/confidential/Cargo.toml).
+[patch.crates-io]
+sha2 = { git = "https://github.com/sp1-patches/RustCrypto-hashes", package = "sha2", tag = "patch-sha2-0.10.8-sp1-6.2.0" }
+k256 = { git = "https://github.com/sp1-patches/elliptic-curves", package = "k256", tag = "patch-k256-13.4-sp1-6.2.0" }

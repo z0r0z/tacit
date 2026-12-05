@@ -1,0 +1,19 @@
+[package]
+name = "successor-migration-research"
+version = "0.1.0"
+edition = "2021"
+
+# Isolated native harness. No production guest, contract, or verifier links it.
+[workspace]
+
+[dependencies]
+cxfer-core = { path = "../cxfer-core" }
+provenance-voa = { path = "../provenance-voa" }
+btc-pool-fold = { path = "../btc-pool-fold" }
+
+[dev-dependencies]
+serde_json = "1"
+hex = "0.4"
+
+[profile.test]
+opt-level = 3
