@@ -175,7 +175,14 @@ const EXIT_RECENT = Number(env.EXIT_ARCHIVE_BLOCKS || 1000);
 const exitLedger = makeExitLedger({ rest: Number(env.EXIT_REST_SECS || 300) * 1000 });
 // Stealth exits (announce.mjs): a spend that carried an ERC-5564 announcement has it sent before its payout. ANNOUNCE_EXITS=0 leaves them out.
 const ANNOUNCE = env.ANNOUNCE_EXITS !== '0';
-const announceBook = makeAnnounceBook();
+const ANNOUNCE_FILE = join(ARCHIVE, 'announce-book.json');
+const announceBook = makeAnnounceBook({
+  log,
+  store: {
+    read: () => (existsSync(ANNOUNCE_FILE) ? readFileSync(ANNOUNCE_FILE, 'utf8') : null),
+    write: (text) => { mkdirSync(ARCHIVE, { recursive: true }); writeFileSync(`${ANNOUNCE_FILE}.tmp`, text); renameSync(`${ANNOUNCE_FILE}.tmp`, ANNOUNCE_FILE); },
+  },
+});
 // what is owed is read through its own client: 8 seconds an endpoint and no retries before the next is asked, so a slow node does not outlast the pass's 30 s for the read
 const owedRpc = makeRpc(RPC_URL, { retries: 0, timeoutMs: 8_000 });
 const owedOf = async (to) => (await view('owed(address)', ['uint256'], [to], BLOCKS, owedRpc))[0];

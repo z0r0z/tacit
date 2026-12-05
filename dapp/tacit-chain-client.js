@@ -121,7 +121,7 @@ export function forcedBytes(submission, hints) {
 
 export function leaderTerms(f) {
   const n = (v) => (/^\d+$/.test(String(v ?? '')) ? BigInt(v) : 0n);
-  return { fee: n(f?.fee), shieldCap: null, sweepFee: n(f?.sweepFee) };      // no cap on a shield: the contract has none, and the page sets none
+  return { fee: n(f?.fee), shieldCap: null, sweepFee: n(f?.sweepFee), announceFee: n(f?.announceFee) };      // no cap on a shield: the contract has none, and the page sets none
 }
 
 export const FEE_CEILING = 2n * 10n ** 8n;
@@ -138,7 +138,7 @@ export async function chooseLeader({ cfg, route = null, fetchImpl = (...a) => gl
     let hit = memo.get(t.base);
     if (!hit || Date.now() - hit.at > 5e3) { hit = { at: Date.now(), f: await ask(t.base) }; memo.set(t.base, hit); }
     const terms = hit.f ? leaderTerms(hit.f) : null;
-    if (terms && terms.fee <= FEE_CEILING && terms.sweepFee <= SWEEP_FEE_CEILING && valid(hit.f)) return { base: t.base, until: t.until, f: hit.f };
+    if (terms && terms.fee <= FEE_CEILING && terms.announceFee <= FEE_CEILING && terms.sweepFee <= SWEEP_FEE_CEILING && valid(hit.f)) return { base: t.base, until: t.until, f: hit.f };
   }
   return { base: cfg.leader, until: Infinity, f: await ask(cfg.leader) };
 }
@@ -387,9 +387,9 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
   const quoted = new Map();
   const termsOf = (f) => {
     const t = leaderTerms(f);
-    if (t.fee === 0n) return { units: 0n, to: null, shieldCap: t.shieldCap, sweepFee: t.sweepFee };
+    if (t.fee === 0n) return { units: 0n, to: null, shieldCap: t.shieldCap, sweepFee: t.sweepFee, announceUnits: 0n };
     if (typeof f.address !== 'string') throw new Error('the leader asks a fee but names no address for it');
-    return { units: t.fee, to: w.decodeAddress(f.address), shieldCap: t.shieldCap, sweepFee: t.sweepFee };
+    return { units: t.fee, to: w.decodeAddress(f.address), shieldCap: t.shieldCap, sweepFee: t.sweepFee, announceUnits: t.announceFee };
   };
   async function pick() {
     await ready();
@@ -551,7 +551,8 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     if (!/^0x[0-9a-fA-F]{40}$/.test(to)) throw new Error('an Ethereum address');
     await ready();
     const [r, f] = await Promise.all([rate(), feeNow()]);
-    const shares = sharesToPay(amount, r), out = feeOut(f, r);
+    // a stealth exit also pays for the announcement the leader sends (the quote's announceFee)
+    const shares = sharesToPay(amount, r), out = feeOut(st && f.units > 0n ? { ...f, units: f.units + (f.announceUnits || 0n) } : f, r);
     const meta = st ? { to, stealth: { meta: st.kept.meta, ephemeralPublicKey: st.announce.ephemeralPublicKey, viewTag: st.announce.viewTag } } : { to };
     return { kind: 'withdraw', units: amount, meta, ...(st ? { extra: { announce: st.announce } } : {}), at: Date.now(), base: f.base, until: f.until, spent: await spend({ inputs: inputs(shares + (out[0]?.value ?? 0n)), outputs: out, exit: { v: shares, amount: BigInt(amount), to }, onProgress: o.onProgress }) };
   }
@@ -799,9 +800,13 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     reclaimAfter: async () => Number(big(await call('RECLAIM_AFTER()'))),
     reclaimCalldata: (d) => '0x' + sel('reclaim(uint256,uint256,bytes32,bytes32,bytes32)') + depWords(d),
     giveBackCalldata: (d, back) => '0x' + sel('giveBack(uint256,uint256,bytes32,bytes32,bytes32,bytes32)') + depWords(d) + strip(back),
+    // 'withdraw-stealth': a withdrawal to a one-time address, which also pays the leader's announceFee
     async quote(kind, units = 0n) {
       await ready();
-      const [r, f] = await Promise.all([rate(), feeNow()]);
+      const [r, f0] = await Promise.all([rate(), feeNow()]);
+      const stealthOut = kind === 'withdraw-stealth';
+      if (stealthOut) kind = 'withdraw';
+      const f = stealthOut && f0.units > 0n ? { ...f0, units: f0.units + (f0.announceUnits || 0n) } : f0;
       const feeSh = f.units > 0n ? sharesWorth(f.units, r) : 0n;
       const u = BigInt(units || 0n);
       if (kind === 'shield') {
