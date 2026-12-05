@@ -3695,10 +3695,37 @@ function deriveBlinding(myPriv, theirPubBytes, anchorBytes, voutIdx) {
 }
 
 const CHANGE_DOMAIN = new TextEncoder().encode('tacit-change-v1');
-function deriveChangeBlinding(myPriv, anchorBytes, voutIdx) {
+// Change to oneself keyed by the post-quantum root (where the wallet writes with it): its blinding and amount key come from a secret of the root,
+// not from the secp256k1 key, so a recorder who later breaks secp256k1 (and so finds the key from its public half) cannot open the change.
+// No byte of the transfer changes, and the indexer and the reflection never see these keys. `setBtcSelfKey(priv, key, write)` registers a key's
+// root secret (32 bytes); `form` picks the derivation: null or 'key' = the classical one (the default, so two-party builders such as bound-swap.js
+// and adaptor-btc-tx.js, where both sides derive the same values, never change), 'root' = the root's, 'write' = what this wallet writes for its own
+// change now (the root's where it writes with it). Only own-change sealing in this file passes 'write'; every opener tries changeForms.
+// A wallet without the root does not see root-keyed change, so writing with it is only where the person turned post-quantum notes on.
+const CHANGE_ROOT_DOMAIN = new TextEncoder().encode('tacit-change-root-v1');
+const AMOUNT_SELF_ROOT_DOMAIN = new TextEncoder().encode('tacit-amount-self-root-v1');
+const BTC_SELF = new Map();
+const _btcKeyId = (p) => (p instanceof Uint8Array ? bytesToHex(p) : String(p).replace(/^0x/, '')).toLowerCase();
+function setBtcSelfKey(myPriv, selfKey, write = true) {
+  if (!selfKey) { BTC_SELF.delete(_btcKeyId(myPriv)); return; }
+  if (!(selfKey instanceof Uint8Array) || selfKey.length !== 32) throw new Error('setBtcSelfKey: a root secret is 32 bytes');
+  BTC_SELF.set(_btcKeyId(myPriv), { key: selfKey, write: !!write });
+}
+const _btcSelf = (myPriv, sealing) => { const e = BTC_SELF.get(_btcKeyId(myPriv)); return e && (!sealing || e.write) ? e.key : null; };
+// → [hmacKey, isRoot], or null when `form` is 'root' and the key has no root here
+function _changeKey(myPriv, form) {
+  if (form === 'root') { const root = _btcSelf(myPriv, false); return root ? [root, true] : null; }
+  if (form === 'write') { const root = _btcSelf(myPriv, true); return root ? [root, true] : [myPriv, false]; }
+  return [myPriv, false];
+}
+// The forms to try when opening one's own change: the root's first where there is one, then the classical one.
+const changeForms = (myPriv) => (_btcSelf(myPriv, false) ? ['root', 'key'] : ['key']);
+function deriveChangeBlinding(myPriv, anchorBytes, voutIdx, form = null) {
+  const k = _changeKey(myPriv, form);
+  if (!k) return null;
   const voutLE = new Uint8Array(4);
   new DataView(voutLE.buffer).setUint32(0, voutIdx >>> 0, true);
-  const out = hmac(sha256, myPriv, concatBytes(CHANGE_DOMAIN, anchorBytes, voutLE));
+  const out = hmac(sha256, k[0], concatBytes(k[1] ? CHANGE_ROOT_DOMAIN : CHANGE_DOMAIN, anchorBytes, voutLE));
   return bytes32ToBigint(out) % SECP_N;
 }
 
@@ -3733,10 +3760,12 @@ function deriveAmountKeystreamECDH(myPriv, theirPubBytes, anchorBytes, voutIdx) 
   new DataView(voutLE.buffer).setUint32(0, voutIdx >>> 0, true);
   return hmac(sha256, seed, concatBytes(AMOUNT_DOMAIN, anchorBytes, voutLE)).slice(0, 8);
 }
-function deriveAmountKeystreamSelf(myPriv, anchorBytes, voutIdx) {
+function deriveAmountKeystreamSelf(myPriv, anchorBytes, voutIdx, form = null) {
+  const k = _changeKey(myPriv, form);
+  if (!k) return null;
   const voutLE = new Uint8Array(4);
   new DataView(voutLE.buffer).setUint32(0, voutIdx >>> 0, true);
-  return hmac(sha256, myPriv, concatBytes(AMOUNT_SELF_DOMAIN, anchorBytes, voutLE)).slice(0, 8);
+  return hmac(sha256, k[0], concatBytes(k[1] ? AMOUNT_SELF_ROOT_DOMAIN : AMOUNT_SELF_DOMAIN, anchorBytes, voutLE)).slice(0, 8);
 }
 
 const STEALTH_HRP_BY_NETWORK = {
@@ -16275,7 +16304,7 @@ const _noteOpener = makeNoteOpener({
     : opcode === T_CXFER_BOUND ? decodeCXferBoundPayload(payload) : opcode === T_AXFER ? decodeAxferPayload(payload)
     : opcode === T_AXFER_BPP ? decodeAxferBppPayload(payload) : null),
   deriveAmountKeystreamECDH, deriveAmountKeystreamSelf, decryptAmount, deriveBlinding, deriveChangeBlinding, pedersenCommit, bytesToPoint,
-  firstInputSenderKey,
+  firstInputSenderKey, changeForms,
 });
 function _burndepUxSingleton() {
   const net = NET.name;
@@ -16858,10 +16887,10 @@ function openTransferOutput({ priv, pub, senderPubHex, anchorBytes, vout, ct, co
       }
     } catch { /* not a key: not an output it sent here */ }
   }
-  {
-    const candidate = decryptAmount(ct, deriveAmountKeystreamSelf(priv, anchorBytes, vout));
+  for (const form of changeForms(priv)) {
+    const candidate = decryptAmount(ct, deriveAmountKeystreamSelf(priv, anchorBytes, vout, form));
     if (inRange(candidate)) {
-      const r = deriveChangeBlinding(priv, anchorBytes, vout);
+      const r = deriveChangeBlinding(priv, anchorBytes, vout, form);
       if (fits(candidate, r)) return { amount: candidate, blinding: r, path: 'self', senderPubHex: null };
     }
   }
@@ -17542,11 +17571,15 @@ async function _scanHoldingsImpl() {
             (() => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, assetIn.vout >>> 0, true); return b; })(),
           );
           const ct = dec.outputs[1].encryptedAmount;
-          const ks = deriveAmountKeystreamSelf(wallet.priv, anchor, 1);
-          const candidate = decryptAmount(ct, ks);
-          if (candidate >= 0n && candidate < (1n << 64n)) {
-            const r = deriveChangeBlinding(wallet.priv, anchor, 1);
-            if (pedersenCommit(candidate, r).equals(bytesToPoint(onChainCommitment))) {
+          // the change's own keys: the root's (where this wallet has one) and the classical ones
+          const opened1 = changeForms(wallet.priv).map((form) => {
+            const c = decryptAmount(ct, deriveAmountKeystreamSelf(wallet.priv, anchor, 1, form));
+            return c >= 0n && c < (1n << 64n) ? { c, r: deriveChangeBlinding(wallet.priv, anchor, 1, form) } : null;
+          }).find((x) => x && pedersenCommit(x.c, x.r).equals(bytesToPoint(onChainCommitment)));
+          const candidate = opened1 ? opened1.c : -1n;
+          if (opened1) {
+            const r = opened1.r;
+            {
               recordOpening(u.txid, u.vout, assetIdHex, candidate, r);
               h.balance += candidate;
               h.utxos.push({ utxo: u, amount: candidate, blinding: r, commitment: onChainCommitment });
@@ -17596,11 +17629,15 @@ async function _scanHoldingsImpl() {
             (() => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, assetIn.vout >>> 0, true); return b; })(),
           );
           const ct = dec.outputs[1].encryptedAmount;
-          const ks = deriveAmountKeystreamSelf(wallet.priv, anchor, 1);
-          const candidate = decryptAmount(ct, ks);
-          if (candidate >= 0n && candidate < (1n << 64n)) {
-            const r = deriveChangeBlinding(wallet.priv, anchor, 1);
-            if (pedersenCommit(candidate, r).equals(bytesToPoint(onChainCommitment))) {
+          // the change's own keys: the root's (where this wallet has one) and the classical ones
+          const opened1 = changeForms(wallet.priv).map((form) => {
+            const c = decryptAmount(ct, deriveAmountKeystreamSelf(wallet.priv, anchor, 1, form));
+            return c >= 0n && c < (1n << 64n) ? { c, r: deriveChangeBlinding(wallet.priv, anchor, 1, form) } : null;
+          }).find((x) => x && pedersenCommit(x.c, x.r).equals(bytesToPoint(onChainCommitment)));
+          const candidate = opened1 ? opened1.c : -1n;
+          if (opened1) {
+            const r = opened1.r;
+            {
               recordOpening(u.txid, u.vout, assetIdHex, candidate, r);
               h.balance += candidate;
               h.utxos.push({ utxo: u, amount: candidate, blinding: r, commitment: onChainCommitment });
@@ -24594,13 +24631,13 @@ async function _buildAndBroadcastCXferMulti({ assetIdHex, recipients, forceUtxos
   }
   if (hasChange) {
     amounts.push(changeAmt);
-    blindings.push(deriveChangeBlinding(wallet.priv, anchorBytes, K));
-    keystreams.push(deriveAmountKeystreamSelf(wallet.priv, anchorBytes, K));
+    blindings.push(deriveChangeBlinding(wallet.priv, anchorBytes, K, 'write'));      // own change: the root's keys where this wallet writes with it
+    keystreams.push(deriveAmountKeystreamSelf(wallet.priv, anchorBytes, K, 'write'));
   }
   for (let v = K + (hasChange ? 1 : 0); v < m; v++) {
     amounts.push(0n);
-    blindings.push(deriveChangeBlinding(wallet.priv, anchorBytes, v));
-    keystreams.push(deriveAmountKeystreamSelf(wallet.priv, anchorBytes, v));
+    blindings.push(deriveChangeBlinding(wallet.priv, anchorBytes, v, 'write'));
+    keystreams.push(deriveAmountKeystreamSelf(wallet.priv, anchorBytes, v, 'write'));
   }
 
   if (useBpp && !bppEnabled()) {
@@ -30377,10 +30414,10 @@ async function buildAndBroadcastCBurn({ assetIdHex, amount, onProgress = null })
   let aggProof = new Uint8Array(0);
   let changeBlinding = 0n;
   if (hasChange) {
-    changeBlinding = deriveChangeBlinding(wallet.priv, anchorBytes, 0);
+    changeBlinding = deriveChangeBlinding(wallet.priv, anchorBytes, 0, 'write');      // own change: the root's keys where this wallet writes with it
     const { proof, commitments } = bpRangeAggProve([changeAmt], [changeBlinding]);
     aggProof = proof;
-    const changeCt = encryptAmount(changeAmt, deriveAmountKeystreamSelf(wallet.priv, anchorBytes, 0));
+    const changeCt = encryptAmount(changeAmt, deriveAmountKeystreamSelf(wallet.priv, anchorBytes, 0, 'write'));
     outputs = [{ commitment: pointToBytes(commitments[0]), encryptedAmount: changeCt }];
   }
 
@@ -63346,6 +63383,7 @@ if (typeof document !== 'undefined' && !globalThis.__TACIT_NO_INIT__) {
 }
 
 export {
+  setBtcSelfKey, changeForms,
   tacPickCandidates,
   G, H, ZERO, SECP_N, SECP_P, N_BITS,
   pedersenCommit, bytesToPoint, pointToBytes,

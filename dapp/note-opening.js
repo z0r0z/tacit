@@ -50,13 +50,16 @@ export function makeNoteOpener(p) {
       } catch { /* not an output sent to this key */ }
     }
     // Changed to itself by this key: the key's own keystream and change blinding.
-    try {
-      const amount = p.decryptAmount(out.encryptedAmount, p.deriveAmountKeystreamSelf(walletPriv, anchor, vout));
-      if (inRange(amount)) {
-        const blinding = p.deriveChangeBlinding(walletPriv, anchor, vout);
-        if (matches(amount, blinding)) return { amount, blinding, assetId: dec.assetId };
-      }
-    } catch { /* not this key's change */ }
+    // Its forms (tacit.js changeForms): the post-quantum root's where this key has one, then the classical one.
+    for (const form of p.changeForms ? p.changeForms(walletPriv) : [undefined]) {
+      try {
+        const amount = p.decryptAmount(out.encryptedAmount, p.deriveAmountKeystreamSelf(walletPriv, anchor, vout, form));
+        if (inRange(amount)) {
+          const blinding = p.deriveChangeBlinding(walletPriv, anchor, vout, form);
+          if (matches(amount, blinding)) return { amount, blinding, assetId: dec.assetId };
+        }
+      } catch { /* not this key's change */ }
+    }
     return null;
   };
 }

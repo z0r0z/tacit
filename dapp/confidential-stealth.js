@@ -54,19 +54,24 @@ export function makeConfidentialStealth({ keccak256, secp, signSchnorr, curveOrd
     k(REFUND_DOMAIN, b32(chainBinding), b32(lockLeaf), b32(oCx), b32(oCy), be(fee, 8), b32(oOwner));
 
   const _shared = (sharedPt) => modN(bToBig(keccak256(concat([ECDH_DOMAIN, compress(sharedPt)]))));
+  // A hybrid lock (confidential-airdrop.js stealthHybrid): s comes from K, which mixes the ECDH point with an ML-KEM-768 shared secret, so a
+  // recorder who later breaks secp256k1 (and so finds e from E) cannot test which recipient's B the one-time address was made from.
+  const ECDH_DOMAIN_V2 = enc.encode('tacit-stealth-ecdh-v2');
+  const _sharedHybrid = (K) => modN(bToBig(keccak256(concat([ECDH_DOMAIN_V2, K]))));
+  const _tweak = (sharedPt, hybrid) => (hybrid ? _sharedHybrid(hybrid instanceof Uint8Array ? hybrid : bN(hybrid, 32)) : _shared(sharedPt));
 
-  const oneTimeAddress = ({ recipientSpendPub, ephemeralPriv }) => {
+  const oneTimeAddress = ({ recipientSpendPub, ephemeralPriv, hybrid = null }) => {
     const B = ptFrom(recipientSpendPub);
     const e = modN(BigInt(ephemeralPriv));
-    const s = _shared(B.multiply(e));
+    const s = _tweak(B.multiply(e), hybrid);
     const O = B.add(G.multiply(s));
     return { ephemeralPub: hx(compress(G.multiply(e))), ownerPub: hx(xOnly(O)) };
   };
 
-  const recoverOneTimeKey = ({ recipientSpendPriv, ephemeralPub }) => {
+  const recoverOneTimeKey = ({ recipientSpendPriv, ephemeralPub, hybrid = null }) => {
     const b = modN(BigInt(recipientSpendPriv));
     const E = ptFrom(ephemeralPub);
-    const s = _shared(E.multiply(b));
+    const s = _tweak(E.multiply(b), hybrid);
     const oneTimePriv = modN(b + s);
     return { oneTimePriv: hx(be(oneTimePriv, 32)), ownerPub: hx(xOnly(G.multiply(oneTimePriv))) };
   };

@@ -2,7 +2,7 @@
 for (const u of ["/weld/stats/read.js?cb=b98861d7","/tacit-chain-config.js?cb=74171404"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
 // preload-intent:begin
-const WARM_MODULES = ["/confidential-pool-ux.js?cb=9be1cfb4","/confidential-deployments.js","/confidential-deployments.generated.js","/confidential-indexer.js","/confidential-pool.js","/confidential-tree-core.js","/evm-confidential.js","/bulletproofs.js","/bulletproofs-plus.js","/burn-deposit-bitcoin.js","/burn-deposit-provenance.js","/burn-deposit-assembler.js","/confidential-memo.js","/confidential-memo-probe.js","/confidential-memo-workers.js","/worker-count.js","/worker-start.js","/confidential-bridge-workers.js","/confidential-evm-log.js","/confidential-relay.js","/confidential-invoice.js","/confidential-recovery-guard.js","/confidential-router.js","/confidential-transfer.js","/confidential-route.js","/confidential-swap.js","/confidential-swap-coordinator.js","/confidential-lp.js","/confidential-cdp.js","/confidential-farm.js","/confidential-farm-program.js","/confidential-defi-actions.js","/confidential-stealth.js","/confidential-airdrop.js","/confidential-lock-scan.js","/confidential-bridge-mint.js","/bridge-burn-broadcast.js","/pool-snapshot.js","/confidential-tree-workers-shared.js","/confidential-tree-workers.js","/confidential-recovery.js","/bridge-mint-recovery.js","/confidential-bridge-walk.js","/point-multiples.js","/confidential-secret-store.js","/confidential-recovery-btc.js","/bitcoin-taproot-wallet.js","/cbtc-note-recovery.js"];
+const WARM_MODULES = ["/confidential-pool-ux.js?cb=43206e94","/confidential-deployments.js","/confidential-deployments.generated.js","/confidential-indexer.js","/confidential-pool.js","/confidential-tree-core.js","/evm-confidential.js","/bulletproofs.js","/bulletproofs-plus.js","/burn-deposit-bitcoin.js","/burn-deposit-provenance.js","/burn-deposit-assembler.js","/confidential-memo.js","/confidential-memo-probe.js","/confidential-memo-workers.js","/worker-count.js","/worker-start.js","/confidential-bridge-workers.js","/confidential-evm-log.js","/confidential-relay.js","/confidential-invoice.js","/confidential-recovery-guard.js","/confidential-router.js","/confidential-transfer.js","/confidential-route.js","/confidential-swap.js","/confidential-swap-coordinator.js","/confidential-lp.js","/confidential-cdp.js","/confidential-farm.js","/confidential-farm-program.js","/confidential-defi-actions.js","/confidential-stealth.js","/confidential-airdrop.js","/confidential-lock-scan.js","/confidential-bridge-mint.js","/bridge-burn-broadcast.js","/pool-snapshot.js","/confidential-tree-workers-shared.js","/confidential-tree-workers.js","/confidential-recovery.js","/bridge-mint-recovery.js","/confidential-bridge-walk.js","/point-multiples.js","/confidential-secret-store.js","/confidential-recovery-btc.js","/bitcoin-taproot-wallet.js","/cbtc-note-recovery.js"];
 // preload-intent:end
 import '/storage-fallback.js';
 import * as OWNNODE from '/own-node.js?cb=ed1de110';
@@ -1200,9 +1200,20 @@ async function selfFinish(id) {
 }
 const anyoneExit = (note, to, units) => (y) => y.t.exitForAnyone({ note, walletPriv: y.priv, recipient: to, amount: BigInt(units), fee: y.fee, waitOpts: y.waitOpts });
 const exitGo = (note, to, units) => (x) => x.t.sendUnwrap({ note, walletPriv: x.priv, recipient: to, amount: BigInt(units), waitOpts: x.waitOpts, selfSettle: x.selfSettle });
+// A stealth lock to `who`, sealed to its post-quantum key where its address names one (the key from its link or the ERC-5564 announcer, pq-payee.js);
+// that key not to be had, an ordinary lock goes only when the person says so (as on the Pay page).
+async function pqLockTo(t, who, run) {
+  if (!who?.kemHash) { await t.setRecipientKem(who.pubHex, null); return run(); }
+  return (await PAYEE()).send(who, async (k, plain) => {
+    if (k?.ek) await t.setRecipientKem(who.pubHex, k.ek);
+    else if (!plain) throw Object.assign(new Error('no post-quantum key for this recipient'), { pqPlain: true });
+    else await t.setRecipientKem(who.pubHex, null);
+    return run();
+  });
+}
 async function lockSend({ t, priv, note, who, units, ticker, selfSettle = null, waitOpts }) {
   let kept = null;
-  const r = await t.stealthSend({ walletPriv: priv, recipientPubHex: who.pubHex, notes: [note], amount: units, onBuilt: (b) => (kept = keepLock(priv, b, who, ticker)), selfSettle, waitOpts });
+  const r = await pqLockTo(t, who, () => t.stealthSend({ walletPriv: priv, recipientPubHex: who.pubHex, notes: [note], amount: units, onBuilt: (b) => (kept = keepLock(priv, b, who, ticker)), selfSettle, waitOpts }));
   if (kept) (await kept)(r);
   return r;
 }
@@ -1837,10 +1848,10 @@ function resumeActivity() {
 
 const render = {}, load = {};
 // front-tac:begin
-const tacCtx = () => ({ $, $$, xbCompact, ADDR, chainRecvRows, chainRecvCsv, BR, BRM, BR_SEEN, BR_TO_ON, BSW, BTC, BTC_TOKENS, CETH_POOL_ASSET_ID, CHAIN_HOP_WAIT, CHAIN_SWEEP, CSEND, E10, FLASH, HELD, HX, HXWB, MEMPOOL, NOTIFY_KEY, P, PERMIT_WAIT, S, TACB, TACSEND, TAC_BOOK, TAC_BTC_ID, TAC_POOL_ASSET_ID, TK, TPG_FLOOR, TPG_KNOWN, TPG_KNOWN_AT, TPX, XA, acctUsed, actBtc, addressId, ago, assetSendForm, brAct, brBridgeNow, brCheckText, brDiscover, brFail, brFirst, brId, brList, brLineWaiting, brHolds, brLongReason, brMarked, brPaid, brPrepSet, brPrepState, brPrepTick, brPreps, brRecords, brRow, brSplitDone, brSplitFee, brSplitLooking, brTagged, brTk, brTransfers, brTry, brUx, brWhy, bridgeRunAll, bridgeRunMerge, bswHas, bswMod, bswOpen, bswTick, bulkFee, busy, byValue, bytesToHex, calmMotion, chainAhead, chainCap, chainCapLine, chainClient, chainHeld, chainHopRun, chainInRun, chainMark, chainMods, chainNotTo, chainOn, chainOutRun, chainOverCap, chainPayRun, chainQuote, chainRecipient, chainSaid, chainScan, chainSentLine, chainSettle, chainShieldAhead, chainShieldRun, chainSweepFee, chainWarm, chainWayOf, chainWrapWarm, clearField, connect, copy, countAll, dashSoon, decodeTacitAddress, depositCallout, devBal, devOn, errText, ethCall, evm, fastRoute, fmt, freeNotes, gasNow, getDeviceMods, getUx, hexToBytes, html, hxChainEth, hxDevAny, hxLive, hxPreset, hxUsd, hxWalletBal, hxWalletBals, hxWays, keep, keyRow, load, loadBridge, loadBtc, loadHeld, loadTacHoldings, loadTacPrice, loadTacit, mergeSend, mount, multicall, nameAddrM, needKey, onEdit, openAddresses, openSheet, opsCompared, ownNow, parseUnits, payer, payingAccount, plain, planAll, planMerge, planPick, privateOf, qrModule, quoteErr, readPublicTac, render, rerender, resolveTo, resolveToM, satsFmt, say, sayErr, scanPrivate, segSub, setNotify, setPayer, heldParts, shLookingNote, short, shown, shownAs, sig, sleep, spendable, startNote, stepLi, store, strip, syncLink, tacPageOpen, tacPublicNow, tacWrapNow, tacitIsMine, tacitLanes, takeDraft, tcardQuoteSoon, toSelf, toast, tokOutNow, tokenSync, tokenWallet, tpgAct, tpgBusy, tpgPrice, viewAddr, vouchers, walletPriv, warn, wireFinish, wireSub, withKey, xoOn, xoOut, xoShown, your, txLink, chainShieldCost, chainCostPct, chainCostWorth, chainCostBlockLine, get CH() { return CH; }, get T() { return T; }, get TACP() { return TACP; }, get TCARD() { return TCARD; }, get TCO() { return TCO; }, get TPOOL() { return TPOOL; }, get TREQ() { return TREQ; }, get brLooking() { return brLooking; } });
+const tacCtx = () => ({ $, $$, xbCompact, ADDR, chainRecvRows, chainRecvCsv, BR, BRM, BR_SEEN, BR_TO_ON, BSW, BTC, BTC_TOKENS, CETH_POOL_ASSET_ID, CHAIN_HOP_WAIT, CHAIN_SWEEP, CSEND, E10, FLASH, HELD, HX, HXWB, MEMPOOL, NOTIFY_KEY, P, PERMIT_WAIT, S, TACB, TACSEND, TAC_BOOK, TAC_BTC_ID, TAC_POOL_ASSET_ID, TK, TPG_FLOOR, TPG_KNOWN, TPG_KNOWN_AT, TPX, XA, acctUsed, actBtc, addressId, ago, assetSendForm, brAct, brBridgeNow, brCheckText, brDiscover, brFail, brFirst, brId, brList, brLineWaiting, brHolds, brLongReason, brMarked, brPaid, brPrepSet, brPrepState, brPrepTick, brPreps, brRecords, brRow, brSplitDone, brSplitFee, brSplitLooking, brTagged, brTk, brTransfers, brTry, brUx, brWhy, bridgeRunAll, bridgeRunMerge, bswHas, bswMod, bswOpen, bswTick, bulkFee, busy, byValue, bytesToHex, calmMotion, chainAhead, chainCap, chainCapLine, chainClient, chainHeld, chainHopRun, chainInRun, chainMark, chainMods, chainNotTo, chainOn, chainOutRun, chainOverCap, chainPayRun, chainQuote, chainRecipient, chainSaid, chainScan, chainSentLine, chainSettle, chainShieldAhead, chainShieldRun, chainSweepFee, chainWarm, chainWayOf, chainWrapWarm, clearField, connect, copy, countAll, dashSoon, decodeTacitAddress, depositCallout, devBal, devOn, errText, ethCall, evm, fastRoute, fmt, freeNotes, gasNow, getDeviceMods, getUx, hexToBytes, html, hxChainEth, hxDevAny, hxLive, hxPreset, hxUsd, hxWalletBal, hxWalletBals, hxWays, keep, keyRow, load, loadBridge, loadBtc, loadHeld, loadTacHoldings, loadTacPrice, loadTacit, mergeSend, mount, multicall, nameAddrM, needKey, onEdit, openAddresses, openSheet, opsCompared, ownNow, parseUnits, payer, payingAccount, plain, planAll, planMerge, planPick, privateOf, qrModule, quoteErr, readPublicTac, render, rerender, resolveTo, resolveToM, pqKeyOf, satsFmt, say, sayErr, scanPrivate, segSub, setNotify, setPayer, heldParts, shLookingNote, short, shown, shownAs, sig, sleep, spendable, startNote, stepLi, store, strip, syncLink, tacPageOpen, tacPublicNow, tacWrapNow, tacitIsMine, tacitLanes, takeDraft, tcardQuoteSoon, toSelf, toast, tokOutNow, tokenSync, tokenWallet, tpgAct, tpgBusy, tpgPrice, viewAddr, vouchers, walletPriv, warn, wireFinish, wireSub, withKey, xoOn, xoOut, xoShown, your, txLink, chainShieldCost, chainCostPct, chainCostWorth, chainCostBlockLine, get CH() { return CH; }, get T() { return T; }, get TACP() { return TACP; }, get TCARD() { return TCARD; }, get TCO() { return TCO; }, get TPOOL() { return TPOOL; }, get TREQ() { return TREQ; }, get brLooking() { return brLooking; } });
 // front-tac:end
 let TAC_CODE = null;
-const tacReady = lazy(() => import('/front/tac.js?cb=09549051').then((m) => { TAC_CODE ||= m.default(tacCtx()); }));
+const tacReady = lazy(() => import('/front/tac.js?cb=f5990c5d').then((m) => { TAC_CODE ||= m.default(tacCtx()); }));
 const withTac = (f) => (TAC_CODE ? f() : tacReady().then(f, () => {}));
 for (const k of ["tac"]) render[k] = () => { if (!TAC_CODE) withTac(() => rerender(k)); };
 for (const k of ["tac"]) load[k] = () => tacReady().then(() => load[k]());
@@ -1900,9 +1911,15 @@ const pqReady = () => {
     PQK.pub = S.key.pubHex;
     PQK.v = null;
     PQK.p = Promise.all([import('/pq-keys.js').then((m) => m.pqFor(priv)), import('/tacit-chain-root.js').then((m) => m.keptRoot(priv)?.root || null)])
-      .then(([pq, root]) => (PQK.v = pq && root ? { pq, root } : null), () => null);
+      .then(([pq, root]) => { PQK.v = pq && root ? { pq, root } : null; btcPqWire(); return PQK.v; }, () => null);
   }
   return PQK.p;
+};
+// Bitcoin change outputs: own notes seal with a key from the post-quantum root when one is kept
+const btcPqWire = () => {
+  const v = PQK.v, k = S.key;
+  if (!T?.setBtcSelfKey || !v?.pq?.self || !k || PQK.pub !== k.pubHex) return;
+  try { T.setBtcSelfKey(k.priv, sha256(concatBytes(new TextEncoder().encode('tacit-btc-change-key-v1'), v.pq.self)), v.pq.write !== false); } catch { }
 };
 const withPq = async (keys) => { const k = await pqReady(); if (k) keys.pq = k.pq; return keys; };
 const walletPriv = () => {
@@ -2175,9 +2192,9 @@ const chainSaid = (m) => Object.assign(new Error(m), { said: true });
 const CHAIN_PROVE_S = globalThis.crossOriginIsolated ? 8 : 30;
 const chainProveSay = () => (globalThis.crossOriginIsolated ? 'a few seconds' : 'about half a minute');
 
-const TACIT_URL = '/tacit.js?cb=3bd2b968';
+const TACIT_URL = '/tacit.js?cb=94c67dac';
 let T = null;
-const TS = makeTacitSession({ url: TACIT_URL, key: () => S.key, secp, bytesToHex, hexToBytes, onLoad: (m) => { T = m; m.setHoldingsAwaitMixer?.(false); try { xtEngines(m); } catch { } } });
+const TS = makeTacitSession({ url: TACIT_URL, key: () => S.key, secp, bytesToHex, hexToBytes, onLoad: (m) => { T = m; m.setHoldingsAwaitMixer?.(false); pqReady().then(btcPqWire, () => {}); try { xtEngines(m); } catch { } } });
 const loadTacit = TS.load, tacitTurn = TS.turn, withKey = TS.withKey, dropTacitKey = TS.drop, tPriv = TS.tPriv;
 const mainnetBtc = (a) => { if (!/^(bc1|[13])/i.test(String(a || ''))) throw new Error('Your Bitcoin wallet is on a test network. Switch it to mainnet.'); };
 
@@ -3215,7 +3232,7 @@ function wireSub(el, name, set) { $$(`[data-${name}]`, el).forEach((b) => b.oncl
 const warmPool = (() => { let on = false; return () => { if (on) return; on = true; for (const u of WARM_MODULES) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u })); }; })();
 const getUx = lazy(async () => {
   warmPool();
-  const [{ makeConfidentialPoolUx, setExternalTacHolders }, dep] = await Promise.all([import('/confidential-pool-ux.js?cb=9be1cfb4'), import('/confidential-deployments.js')]);
+  const [{ makeConfidentialPoolUx, setExternalTacHolders }, dep] = await Promise.all([import('/confidential-pool-ux.js?cb=43206e94'), import('/confidential-deployments.js')]);
   dep.setActiveNetwork('mainnet');
   setExternalTacHolders(() => (S.wallet ? [S.wallet] : []));
   const ux = makeConfidentialPoolUx({ secp, keccak256: keccak_256, sha256, network: 'mainnet' });
@@ -3646,7 +3663,11 @@ async function resolveTo(raw) {
       return /^(0x)?0[23][0-9a-fA-F]{64}$/.test(s) ? { pubHex: '0x' + s.replace(/^0x/, '') } : { error: e.message };
     }
   };
-  return names.resolveRecipient(raw, { local });
+  const r = await names.resolveRecipient(raw, { local });
+  // the hash of the recipient's post-quantum (ML-KEM-768) key, where its Tacit address names one (from the address typed, or the one its name points at)
+  const addr = /^tacit1/i.test(String(raw).trim()) ? String(raw).trim() : r.address;
+  const kh = addr ? tacitLanes(addr)?.pq?.hash || null : null;
+  return kh ? { ...r, kemHash: kh } : r;
 }
 const POOL_TK = { eth: 'cETH', tac: 'cTAC', cbtc: 'cBTC', cusd: 'cUSD', rtac: 'cTAC' };
 function cutPick(k, need, run = null) {
@@ -3659,7 +3680,8 @@ function cutPick(k, need, run = null) {
 const LA = {};
 function lockAhead(k, units, who) {
   clearTimeout(LA.t);
-  if (!S.key || ownOn() || !units || !who?.pubHex || !P.scan?.[k]) return;
+  // a recipient with a post-quantum key is not built ahead: its key is looked up when the person sends
+  if (!S.key || ownOn() || !units || !who?.pubHex || who.kemHash || !P.scan?.[k]) return;
   const note = freeNotes(P.scan[k].notes).find((n) => BigInt(n.value) === units), key = note && `${kNote(note)}:${who.pubHex}`;
   if (!note || LA.k === key) return;
   LA.t = setTimeout(async () => {
@@ -3794,7 +3816,7 @@ async function stealthSendNow({ run, k, label, w, raw, units, field, status, lin
       const feeNote = (P.scan?.[k]?.notes || []).filter((n) => kNote(n) !== kNote(note) && !takenByOther(y.run, kNote(n)) && BigInt(n.value) > 2n * BigInt(y.fee)).sort(byValue)[0];
       if (!feeNote) throw Object.assign(new Error(`To send it with no ETH, a second private ${anyoneUnit(k)} note pays its sender’s fee of ${fmt(y.fee, 8, 6)} ${anyoneUnit(k)}, and you hold none besides this one. Add a little ${anyoneUnit(k)}, or try again when the relay is back.`), { said: true });
       y.run?.take(kNote(feeNote));
-      const a = await y.t.lockForAnyone({ walletPriv: y.priv, recipientPubHex: w.pubHex, note, feeNote, fee: y.fee, proveBatch: y.proveBatch });
+      const a = await pqLockTo(y.t, w, () => y.t.lockForAnyone({ walletPriv: y.priv, recipientPubHex: w.pubHex, note, feeNote, fee: y.fee, proveBatch: y.proveBatch }));
       await keepLock(y.priv, a.built, w, POOL_TK[k]);
       return a;
     } } : {}),
@@ -6922,7 +6944,17 @@ async function brBridgeNow({ run, pub, r, recipient = null, plan = {}, amt = `${
   BR.at = 0;
   Promise.allSettled([loadBridge(true), loadBtc(true)]).then(after);
 }
-const brBegin = (pub, r, recipient = null) => withKey((t) => beginBridge(t, { review: r, priv: walletPriv(), recipient }), pub);
+// A bridge that pays someone carries their ML-KEM key (kemPk) where their address names one, so the lock it mints is hybrid (burndep-ux.js); that key
+// not to be had, an ordinary lock goes only when the person says so.
+const pqRecipient = async (recipient) => (!recipient?.kemHash ? recipient
+  : (await PAYEE()).send(recipient, async (k, plain) => {
+    if (k?.ek) return { ...recipient, kemPk: k.ek };
+    if (!plain) throw Object.assign(new Error('no post-quantum key for this recipient'), { pqPlain: true });
+    return recipient;
+  }));
+// A recipient with its ML-KEM key added where its address names one and the key is found (no question asked: for finding a lock again, not sending).
+const pqKeyOf = async (r) => { if (!r?.kemHash) return r; try { const k = await (await PAYEE()).keyFor(r); return k?.ek ? { ...r, kemPk: k.ek } : r; } catch { return r; } };
+const brBegin = async (pub, r, recipient = null) => { const who = await pqRecipient(recipient); return withKey((t) => beginBridge(t, { review: r, priv: walletPriv(), recipient: who }), pub); };
 const brHaltText = (e) => bridgeHaltText(e, errText);
 const brFresh = (pub) => withKey(async (t) => { try { t.invalidateHoldingsCache?.(); } catch {} }, pub);
 const brTry = (pub, sentBefore, fn) => tryAgain({ fn, sentBefore, fresh: () => brFresh(pub), sleep: (ms) => new Promise((res) => setTimeout(res, ms)) });
@@ -14735,7 +14767,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=649f2d89').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=fc4be245').catch((e) => { SWC.p = null; throw e; }));
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
 const LBT = { p: null, at: 0 };
 const lbToday = () => {
@@ -15762,7 +15794,7 @@ async function hxBtcMarket(addr) {
   const r = xtOf(addr), b = r && xtBridge(r);
   if (!b) return;
   try {
-    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=2c95ad16')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
+    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=43976899')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
     await BTC_MKT.get(b.hex).open();
   } catch (e) { toast(`The ${b.name} market on Bitcoin did not open: ${errText(e)}`, true); }
 }

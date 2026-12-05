@@ -1,5 +1,15 @@
 
 const PLAIN_LEN = 112;
+// Stealth lock memos (the recipient's part, then optionally the sender's 177-byte tail), told apart by size:
+//   classical  145 (+177 = 322)    E (33) ‖ ct (112)                                 ss = SHA-256(compress(e·B))
+//   hybrid     1,233 (+177 = 1,410) ML-KEM-768 ct (1,088) ‖ E (33) ‖ ct (112)
+//     K = SHA-256("tacit-stealth-hybrid-v1" ‖ compress(e·B) ‖ ML-KEM shared secret ‖ kem ct ‖ E); ss = SHA-256(K ‖ "memo"); the one-time
+//     address's tweak comes from K too (confidential-stealth.js), so breaking secp256k1 alone neither opens the memo nor links the lock.
+// The sender's tail is keyed by senderPriv·E and, where the sender writes with a post-quantum root, by a secret from it (`selfKey`):
+// it names the recipient and the refund key, so without that a curve-breaker who has the sender's public key would read it.
+export const KEM_CT_LEN = 1088, STEALTH_TAIL_LEN = 177;
+export const STEALTH_CLASSIC_BYTES = 33 + PLAIN_LEN, STEALTH_HYBRID_BYTES = KEM_CT_LEN + 33 + PLAIN_LEN;
+export const STEALTH_MEMO_SIZES = [STEALTH_CLASSIC_BYTES, STEALTH_CLASSIC_BYTES + STEALTH_TAIL_LEN, STEALTH_HYBRID_BYTES, STEALTH_HYBRID_BYTES + STEALTH_TAIL_LEN];
 const MAX_DENOM_PER_OP = 7;
 const POW2 = [1, 2, 4, 8];
 
@@ -35,47 +45,82 @@ export function makeConfidentialAirdrop({ stealth, secp, sha256, keccak256, curv
     kBig(REFUND_DOMAIN, b32(salt), b32(lockerScanPriv), be(i, 4)) || 1n;
   const refundPubOf = (priv) => hx(G.multiply(modN(BigInt(priv))).toRawBytes(true).slice(1));
 
-  const sealStealthMemo = ({ recipientSpendPub, ephemeralPriv, asset, amount, lBlinding, deadline, refundPub }) => {
-    const ss = sha256(pt(recipientSpendPub).multiply(BigInt(ephemeralPriv)).toRawBytes(true));
-    const plain = cat([b32(asset), be(amount, 8), b32(lBlinding), be(deadline, 8), b32(refundPub)]);
-    return hx(cat([G.multiply(BigInt(ephemeralPriv)).toRawBytes(true), ksXor(plain, ss)]));
+  const HYBRID_DOMAIN = enc.encode('tacit-stealth-hybrid-v1'), MEMO_TAG = enc.encode('memo');
+  const hybridK = (sharedPt, kss, kemCt, E) => sha256(cat([HYBRID_DOMAIN, sharedPt.toRawBytes(true), kss, kemCt, E]));
+  // The sender's side of a hybrid lock: → { K, kemCt }. `kem` is ml_kem768; `kemSeed` (32 bytes) makes it deterministic, for tests.
+  const stealthHybrid = ({ recipientSpendPub, ephemeralPriv, kemPk, kem, kemSeed = null }) => {
+    const e = modN(BigInt(ephemeralPriv));
+    const r = kemSeed ? kem.encapsulate(kemPk, kemSeed) : kem.encapsulate(kemPk);
+    return { K: hybridK(pt(recipientSpendPub).multiply(e), r.sharedSecret, r.cipherText, G.multiply(e).toRawBytes(true)), kemCt: r.cipherText };
   };
+  // A deterministic ML-KEM encapsulation seed for a lock that must be rebuilt later (a bridge mint): from the sender's root secret `ent` (never from a
+  // secp256k1 key: encapsulation is a function of its seed, so a seed a curve-breaker can recompute gives it the shared secret too) and the lock's tag.
+  const BRIDGE_KEM_M = enc.encode('tacit-bridge-stealth-kem-m-v1');
+  const bridgeKemSeed = (ent, nullifier) => sha256(cat([BRIDGE_KEM_M, ent, b32(nullifier)]));
+  const sealStealthMemo = ({ recipientSpendPub, ephemeralPriv, asset, amount, lBlinding, deadline, refundPub, hybrid = null }) => {
+    const plain = cat([b32(asset), be(amount, 8), b32(lBlinding), be(deadline, 8), b32(refundPub)]);
+    const E = G.multiply(BigInt(ephemeralPriv)).toRawBytes(true);
+    if (hybrid) return hx(cat([hybrid.kemCt, E, ksXor(plain, sha256(cat([hybrid.K, MEMO_TAG])))]));
+    const ss = sha256(pt(recipientSpendPub).multiply(BigInt(ephemeralPriv)).toRawBytes(true));
+    return hx(cat([E, ksXor(plain, ss)]));
+  };
+  const isHybridLockMemo = (len) => len === STEALTH_HYBRID_BYTES || len === STEALTH_HYBRID_BYTES + STEALTH_TAIL_LEN;
+  // A lock memo's E and where the sender's tail starts, for either form.
+  const lockMemoParts = (b) => (isHybridLockMemo(b.length)
+    ? { E: b.subarray(KEM_CT_LEN, KEM_CT_LEN + 33), tailAt: STEALTH_HYBRID_BYTES, hybrid: true }
+    : { E: b.subarray(0, 33), tailAt: STEALTH_CLASSIC_BYTES, hybrid: false });
 
-  const openStealthMemo = ({ recipientSpendPriv, leaf, memoHex }) => {
+  // `decaps` (ct → ML-KEM shared secret, pq-keys.js) opens hybrid memos; without it a hybrid memo opens nothing. A hybrid opening carries
+  // `hybrid` (K), which recoverOneTimeKey needs for the one-time key.
+  const openStealthMemo = ({ recipientSpendPriv, leaf, memoHex, decaps = null }) => {
     try {
       const b = hb(memoHex);
       if (b.length < 33 + PLAIN_LEN) return null;
-      const ephemeralPub = hx(b.subarray(0, 33));
-      const p = ksXor(b.subarray(33, 33 + PLAIN_LEN), sha256(pt(ephemeralPub).multiply(modN(BigInt(recipientSpendPriv))).toRawBytes(true)));
+      const hy = isHybridLockMemo(b.length);
+      if (hy && !decaps) return null;
+      const off = hy ? KEM_CT_LEN : 0;
+      const ephemeralPub = hx(b.subarray(off, off + 33));
+      const shared = pt(ephemeralPub).multiply(modN(BigInt(recipientSpendPriv)));
+      let K = null;
+      if (hy) { const kemCt = b.subarray(0, KEM_CT_LEN); const kss = decaps(kemCt); if (!kss) return null; K = hybridK(shared, kss, kemCt, b.subarray(off, off + 33)); }
+      const p = ksXor(b.subarray(off + 33, off + 33 + PLAIN_LEN), K ? sha256(cat([K, MEMO_TAG])) : sha256(shared.toRawBytes(true)));
       const asset = hx(p.subarray(0, 32)), amount = bBig(p.subarray(32, 40)),
         lBlinding = hx(p.subarray(40, 72)),
         deadline = bBig(p.subarray(72, 80)), refundPub = hx(p.subarray(80, 112));
-      const { ownerPub } = stealth.recoverOneTimeKey({ recipientSpendPriv, ephemeralPub });
+      const { ownerPub } = stealth.recoverOneTimeKey({ recipientSpendPriv, ephemeralPub, hybrid: K });
       const { cx: lCx, cy: lCy } = pool.commitXY(amount, lBlinding);
       const lockLeaf = stealth.stealthLockLeafBlind(asset, lCx, lCy, ownerPub, deadline, refundPub);
       if (lockLeaf.toLowerCase() !== String(leaf).toLowerCase()) return null;
-      return { ephemeralPub, asset, amount, lCx, lCy, lBlinding, deadline, refundPub, ownerPub };
+      return { ephemeralPub, asset, amount, lCx, lCy, lBlinding, deadline, refundPub, ownerPub, ...(K ? { hybrid: hx(K) } : {}) };
     } catch { return null; }
   };
 
   const SENDER_TAIL_LEN = 177;
   const SENDER_TAIL_DOMAIN = enc.encode('tacit-stealth-sender-v1');
-  const senderTailKey = (senderPriv, ephemeralPub) =>
-    sha256(cat([pt(ephemeralPub).multiply(modN(BigInt(senderPriv))).toRawBytes(true), SENDER_TAIL_DOMAIN]));
+  const SENDER_TAIL_DOMAIN_V2 = enc.encode('tacit-stealth-sender-v2');
+  const senderTailKey = (senderPriv, ephemeralPub, selfKey = null) => {
+    const dh = pt(ephemeralPub).multiply(modN(BigInt(senderPriv))).toRawBytes(true);
+    return selfKey ? sha256(cat([SENDER_TAIL_DOMAIN_V2, dh, selfKey])) : sha256(cat([dh, SENDER_TAIL_DOMAIN]));
+  };
 
-  const sealStealthSenderTail = ({ senderPriv, ephemeralPub, asset, amount, lBlinding, deadline, refundPriv, ownerPub, recipientPub }) => {
+  const sealStealthSenderTail = ({ senderPriv, ephemeralPub, asset, amount, lBlinding, deadline, refundPriv, ownerPub, recipientPub, selfKey = null }) => {
     const plain = cat([
       b32(asset), be(amount, 8), b32(lBlinding), be(deadline, 8),
       b32(refundPriv), b32(ownerPub), hb(recipientPub),
     ]);
-    return hx(ksXor(plain, senderTailKey(senderPriv, ephemeralPub)));
+    return hx(ksXor(plain, senderTailKey(senderPriv, ephemeralPub, selfKey)));
   };
 
-  const openStealthSenderTail = ({ senderPriv, ephemeralPub, leaf, tailHex }) => {
+  // Tried with `selfKey` (a tail sealed with the root) and then without it (a classical one).
+  const openStealthSenderTail = ({ senderPriv, ephemeralPub, leaf, tailHex, selfKey = null }) => {
+    if (selfKey) { const o = openStealthSenderTail1({ senderPriv, ephemeralPub, leaf, tailHex, selfKey }); if (o) return o; }
+    return openStealthSenderTail1({ senderPriv, ephemeralPub, leaf, tailHex, selfKey: null });
+  };
+  const openStealthSenderTail1 = ({ senderPriv, ephemeralPub, leaf, tailHex, selfKey }) => {
     try {
       const t = hb(tailHex);
       if (t.length !== SENDER_TAIL_LEN) return null;
-      const p = ksXor(t, senderTailKey(senderPriv, ephemeralPub));
+      const p = ksXor(t, senderTailKey(senderPriv, ephemeralPub, selfKey));
       const asset = hx(p.subarray(0, 32)), amount = bBig(p.subarray(32, 40)),
         lBlinding = hx(p.subarray(40, 72)), deadline = bBig(p.subarray(72, 80)),
         refundPriv = hx(p.subarray(80, 112)), ownerPub = hx(p.subarray(112, 144)),
@@ -113,7 +158,7 @@ export function makeConfidentialAirdrop({ stealth, secp, sha256, keccak256, curv
       try {
         const m = openStealthMemo({ recipientSpendPriv, leaf: ev && ev.leaf, memoHex: ev && ev.memo });
         if (!m) continue;
-        const { oneTimePriv } = stealth.recoverOneTimeKey({ recipientSpendPriv, ephemeralPub: m.ephemeralPub });
+        const { oneTimePriv } = stealth.recoverOneTimeKey({ recipientSpendPriv, ephemeralPub: m.ephemeralPub, hybrid: m.hybrid || null });
         mine.push({ ...m, oneTimePriv, leaf: ev.leaf });
       } catch { }
     }
@@ -217,7 +262,7 @@ export function makeConfidentialAirdrop({ stealth, secp, sha256, keccak256, curv
     return { chainBinding, spendRoot, ops: ops.map(pick) };
   }
 
-  return { buildAirdrop, scanAirdrop, sealStealthMemo, openStealthMemo, sealStealthSenderTail, openStealthSenderTail,
+  return { buildAirdrop, scanAirdrop, sealStealthMemo, openStealthMemo, sealStealthSenderTail, openStealthSenderTail, stealthHybrid, bridgeKemSeed, lockMemoParts, isHybridLockMemo,
     ephPriv, lockBlinding, refundPriv, refundPubOf,
     planFunding, buildFunding, fundingNotesFor, runAirdrop, packStealthLockBatch };
 }
