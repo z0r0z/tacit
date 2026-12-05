@@ -1,7 +1,8 @@
 //! Research-only model of a legacy reflection -> VOA successor handoff (Track B).
 //!
 //! The predecessor digest is always `ScanReflection::digest()` from cxfer-core. The successor digest is a new,
-//! explicitly versioned wrapper over that digest and the pool fold's (btc-pool-fold) canonical state digest. This
+//! explicitly versioned wrapper over that digest, the A2 pool scan's (btc-pool-scan) state digest and the header
+//! position the pool scan has authenticated. This
 //! crate does not change the deployed guest, Solidity ABI, or any verifying key. See README.md for the trusted
 //! inputs and the integration work that remains.
 //!
@@ -13,10 +14,16 @@
 //!   every cycle writes the fold's inserts back, and a state where the two differ is refused.
 //! - **Authenticated resume is mandatory.** A [`SuccessorState`] is only created by [`migrate`] and only advanced by
 //!   [`cycle`], which authenticates the prior state (digest, context, consumed root, tip, structural validity) first.
+//! - **Complete blocks, derived tip.** A cycle's pool transition is A2's: every transaction of every block of a header
+//!   chain that continues the committed tip (or, on the first cycle, passes through the predecessor's tip). The new tip
+//!   is the hash of that chain's last header, and A2 must have processed every block of it; no caller-chosen carrier
+//!   or tip enters the state.
 
-use btc_pool_fold::{apply_batch, Context as FoldContext, Op, PoolFoldState, Report};
+use btc_pool_fold::{ConfirmedBlocks, PoolVerifier};
+use btc_pool_scan::{apply, Context as ScanContext, Report, ScanError, ScanState, Step};
+use cxfer_core::bitcoin::double_sha256;
 use cxfer_core::{generational_rebase_anchor, keccak_bytes, ScanReflection};
-use provenance_voa::VoaState;
+use provenance_voa::{BaseLeaves, BatchBudget, ConfirmedRoots, VoaState};
 
 pub type Hash = [u8; 32];
 pub const SUCCESSOR_DIGEST_DOMAIN: &[u8] = b"tacit-reflection-voa-v1";
@@ -28,6 +35,8 @@ pub const MAINNET_MAGIC: [u8; 4] = [0xf9, 0xbe, 0xb4, 0xd9];
 pub trait Generation {
     const BITCOIN_NETWORK: [u8; 4];
     const ID: Hash;
+    /// The pool scan's successor-rule activation height (btc-pool-scan `ScanState::activation`), if any.
+    const ACTIVATION: Option<u32> = None;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,8 +57,12 @@ impl Context {
 #[derive(Clone)]
 pub struct SuccessorState {
     scan: ScanReflection,
-    pool: PoolFoldState,
+    pool: ScanState,
     context: Context,
+    /// Hash of block `pool.next_height - 1`, once a cycle has authenticated it.
+    tip: Option<Hash>,
+    /// The predecessor's tip (height, hash) that the first cycle's header chain must pass through.
+    continues: (u32, Hash),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,6 +72,10 @@ pub enum Error {
     CrossoutCount,
     StaleAnchor,
     ContinuationTip,
+    HeaderChain,
+    IncompleteBatch,
+    Activation,
+    PoolHalt(u32, &'static str),
     ConsumedRoot,
     HeaderTip,
     PriorDigest,
@@ -75,7 +92,7 @@ impl SuccessorState {
     pub fn scan(&self) -> &ScanReflection {
         &self.scan
     }
-    pub fn pool(&self) -> &PoolFoldState {
+    pub fn pool(&self) -> &ScanState {
         &self.pool
     }
     pub fn voa(&self) -> &VoaState {
@@ -84,6 +101,10 @@ impl SuccessorState {
     pub fn context(&self) -> Context {
         self.context
     }
+    /// The block the next cycle continues from: the last authenticated block, or the predecessor's tip before any.
+    pub fn header_tip(&self) -> Hash {
+        self.tip.unwrap_or(self.continues.1)
+    }
 
     /// The pool fold's consumed set is the scan's: same root, same next index.
     fn shared_ok(&self) -> bool {
@@ -91,17 +112,26 @@ impl SuccessorState {
     }
 
     /// V1 digest: domain ‖ network[4] ‖ generation ‖ chain_binding ‖ exact legacy-format `ScanReflection::digest()` ‖
-    /// `PoolFoldState::digest()` (which carries the VOA, the shared consumed set, the pool nullifier set, note tree,
-    /// anchor roots, position and carrier claims). A NEW successor format; it never substitutes for the predecessor's
-    /// attested legacy digest during migration.
+    /// `ScanState::digest()` (the VOA, the shared consumed set, nullifiers, unbacked exits, note tree, anchor roots,
+    /// heights, backing latches and activation height) ‖ continues height (u32 BE) ‖ continues hash ‖ tip flag ‖ tip. A
+    /// NEW successor format; it never substitutes for the predecessor's attested legacy digest during migration.
     pub fn digest(&self) -> Hash {
-        let mut b = Vec::with_capacity(SUCCESSOR_DIGEST_DOMAIN.len() + 4 + 32 * 4);
+        let mut b = Vec::with_capacity(SUCCESSOR_DIGEST_DOMAIN.len() + 4 + 32 * 7 + 5);
         b.extend_from_slice(SUCCESSOR_DIGEST_DOMAIN);
         b.extend_from_slice(&self.context.bitcoin_network);
         b.extend_from_slice(&self.context.generation);
         b.extend_from_slice(&self.context.chain_binding);
         b.extend_from_slice(&self.scan.digest());
         b.extend_from_slice(&self.pool.digest());
+        b.extend_from_slice(&self.continues.0.to_be_bytes());
+        b.extend_from_slice(&self.continues.1);
+        match self.tip {
+            None => b.push(0),
+            Some(t) => {
+                b.push(1);
+                b.extend_from_slice(&t);
+            }
+        }
         keccak_bytes(&b)
     }
 }
@@ -136,8 +166,11 @@ pub fn rebase_drain_check(folded_consumed: u64, onchain_consumed: u64, folded_cr
     Ok(())
 }
 
-/// Rebase a predecessor into generation `G`. A legacy predecessor gets a fresh pool state seeded with the scan's
-/// consumed set; a V1 predecessor carries its whole pool state (VOA, nullifiers, tree, roots, position) across.
+/// Rebase a predecessor into generation `G`. A legacy predecessor gets a fresh pool scan seeded with the scan's
+/// consumed set, starting at `pool_start_height`, whose first cycle must pass through the predecessor's tip (height
+/// `scan.height`, hash `continues_from`). A V1 predecessor carries its whole pool scan and header position across; its
+/// successor continues from the predecessor's committed tip. The activation height may only move forward of blocks
+/// already processed.
 pub fn migrate<G: Generation>(
     predecessor: Predecessor<'_>,
     oc_consumed: u64,
@@ -146,22 +179,33 @@ pub fn migrate<G: Generation>(
     pool_start_height: u32,
     continues_from: Hash,
 ) -> Result<GuestMigration, Error> {
-    let (pred_digest, mut scan, pool) = match predecessor {
+    let (pred_digest, mut scan, mut pool, tip, continues) = match predecessor {
         Predecessor::Legacy(scan) => {
-            let pool = PoolFoldState::genesis(pool_start_height, scan.consumed_outpoints_root, scan.consumed_outpoints_count);
-            (scan.digest(), scan.clone(), pool)
+            let pool = ScanState::genesis(pool_start_height, scan.consumed_outpoints_root, scan.consumed_outpoints_count, G::ACTIVATION);
+            let height = u32::try_from(scan.height).map_err(|_| Error::ContinuationTip)?;
+            (scan.digest(), scan.clone(), pool, None, (height, continues_from))
         }
         Predecessor::VoaV1(s) => {
             if !s.shared_ok() {
                 return Err(Error::SharedCommitment);
             }
             s.pool.validate().map_err(Error::PoolState)?;
-            (s.digest(), s.scan.clone(), s.pool.clone())
+            if continues_from != s.header_tip() {
+                return Err(Error::ContinuationTip);
+            }
+            (s.digest(), s.scan.clone(), s.pool.clone(), s.tip, s.continues)
         }
     };
+    if pool.activation != G::ACTIVATION {
+        let done = pool.next_height;
+        if pool.activation.is_some_and(|a| a < done) || G::ACTIVATION.is_some_and(|a| a < done) {
+            return Err(Error::Activation);
+        }
+        pool.activation = G::ACTIVATION;
+    }
     rebase_drain_check(scan.consumed_count, oc_consumed, scan.folded_crossout_count, oc_crossout)?;
     scan.rebase();
-    let successor = SuccessorState { scan, pool, context: Context::pinned::<G>(chain_binding) };
+    let successor = SuccessorState { scan, pool, context: Context::pinned::<G>(chain_binding), tip, continues };
     let prior_digest = successor.digest();
     Ok(GuestMigration { successor, rebased_from_digest: generational_rebase_anchor(&pred_digest, oc_consumed, oc_crossout), prior_digest, continues_from })
 }
@@ -232,13 +276,16 @@ pub fn authenticate_prior<G: Generation>(state: &SuccessorState, trusted: &Trust
         return Err(Error::SharedCommitment);
     }
     state.pool.validate().map_err(Error::PoolState)?;
+    if state.pool.activation != G::ACTIVATION {
+        return Err(Error::Activation);
+    }
     if state.digest() != trusted.digest {
         return Err(Error::PriorDigest);
     }
     if state.scan.consumed_outpoints_root != trusted.consumed_outpoints_root {
         return Err(Error::ConsumedRoot);
     }
-    if claimed_tip != &trusted.header_tip {
+    if claimed_tip != &trusted.header_tip || state.header_tip() != trusted.header_tip {
         return Err(Error::HeaderTip);
     }
     Ok(())
@@ -252,19 +299,57 @@ pub struct CycleOutput {
     pub new_tip: Hash,
 }
 
-/// One successor cycle over a pool batch: authenticate the prior state, fold the batch against the shared consumed
-/// set, write the fold's consumed inserts back to the scan, and commit. All or nothing.
-pub fn cycle<G: Generation>(
-    prior: &SuccessorState,
-    trusted: &TrustedPrior,
-    claimed_tip: &Hash,
-    fold: &FoldContext,
-    ops: &[Op],
-    new_tip: Hash,
-) -> Result<(SuccessorState, CycleOutput, Report), Error> {
-    authenticate_prior::<G>(prior, trusted, claimed_tip)?;
+/// One cycle's pool input: the header chain from the committed position, A2's steps over its complete blocks, and the
+/// checkpoint context (the same trusted inputs A2 takes).
+pub struct PoolBatch<'a> {
+    pub headers: &'a [&'a [u8]],
+    pub steps: &'a [Step],
+    pub verifier: &'a PoolVerifier,
+    pub checkpoint_asset: Hash,
+    pub base: &'a BaseLeaves,
+    pub roots: &'a ConfirmedRoots,
+    pub budget: BatchBudget,
+}
+
+fn prev_hash(header: &[u8]) -> Option<Hash> {
+    (header.len() == 80).then(|| header[4..36].try_into().unwrap())
+}
+
+/// One successor cycle: authenticate the prior state, check that the header chain continues the committed position,
+/// run A2 over every block of it against the shared consumed set, require that every block was processed, write the
+/// pool's consumed inserts back to the scan, and commit the chain's last header as the new tip. All or nothing: any
+/// error leaves `prior` as it was.
+pub fn cycle<G: Generation>(prior: &SuccessorState, trusted: &TrustedPrior, batch: &PoolBatch) -> Result<(SuccessorState, CycleOutput, Report), Error> {
+    authenticate_prior::<G>(prior, trusted, &prior.header_tip())?;
+    let (h, base) = (batch.headers, prior.pool.next_height);
+    let n = u32::try_from(h.len()).map_err(|_| Error::HeaderChain)?;
+    let first_prev = h.first().and_then(|x| prev_hash(x)).ok_or(Error::HeaderChain)?;
+    let connected = match prior.tip {
+        Some(t) => first_prev == t,
+        None => {
+            let (a, x) = prior.continues;
+            if a.checked_add(1) == Some(base) {
+                first_prev == x
+            } else {
+                a >= base && a - base < n && double_sha256(h[(a - base) as usize]) == x
+            }
+        }
+    };
+    if !connected {
+        return Err(if prior.tip.is_some() { Error::HeaderTip } else { Error::ContinuationTip });
+    }
+    let new_tip = double_sha256(h[h.len() - 1]);
+    let blocks = ConfirmedBlocks::from_header_chain(h, &new_tip, base).ok_or(Error::HeaderChain)?;
+    let ctx = ScanContext { blocks: &blocks, verifier: batch.verifier, checkpoint_asset: batch.checkpoint_asset, base: batch.base, roots: batch.roots, budget: batch.budget };
     let mut next = prior.clone();
-    let report = apply_batch(&mut next.pool, fold, ops).map_err(Error::PoolState)?;
+    let report = apply(&mut next.pool, &ctx, batch.steps).map_err(|e| match e {
+        ScanError::Invalid(r) => Error::PoolState(r),
+        ScanError::Halt { height, reason, .. } => Error::PoolHalt(height, reason),
+    })?;
+    if Some(next.pool.next_height) != base.checked_add(n) {
+        return Err(Error::IncompleteBatch);
+    }
+    next.tip = Some(new_tip);
     next.scan.consumed_outpoints_root = next.pool.consumed_root;
     next.scan.consumed_outpoints_count = next.pool.consumed_slots;
     debug_assert!(next.shared_ok());

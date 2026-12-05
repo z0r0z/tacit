@@ -1,7 +1,7 @@
 # Successor migration research harness (Track B)
 
 This isolated native crate models the first handoff from the current reflection generation to a successor that
-carries a verified-outpoint accumulator (VOA) and the pool fold's state (`btc-pool-fold`). No production guest links
+carries a verified-outpoint accumulator (VOA) and the A2 pool scan's state (`btc-pool-scan`). No production guest links
 it. It does not change `ScanReflection`, the Solidity contracts, a verifier key or the ABI, and it neither generates
 nor verifies an SP1 proof. Every test here is a native model test.
 
@@ -31,14 +31,17 @@ through `rebasedFromDigest` and then knows the successor's digest from the proof
 
 ## Successor state and digest
 
-`SuccessorState` holds the rebased `ScanReflection`, the pool fold's `PoolFoldState`, and the context. Its V1 digest is:
+`SuccessorState` holds the rebased `ScanReflection`, the A2 `ScanState`, the context and the header position: the
+predecessor's tip (height, hash) and, once a cycle has run, the last authenticated block's hash. Its V1 digest is:
 
-`keccak256("tacit-reflection-voa-v1" ‖ bitcoin_network[4] ‖ generation[32] ‖ chain_binding[32] ‖ ScanReflection::digest()[32] ‖ PoolFoldState::digest()[32])`
+`keccak256("tacit-reflection-voa-v1" ‖ bitcoin_network[4] ‖ generation[32] ‖ chain_binding[32] ‖ ScanReflection::digest()[32] ‖ ScanState::digest()[32] ‖ continues_height[4] ‖ continues_hash[32] ‖ tip_flag[1] [‖ tip[32]])`
 
-The pool digest is the canonical commitment from `btc-pool-fold`. It covers the VOA, the consumed set, the pool
-nullifier set, the note tree, the anchor roots, the last position and the carrier claims, with explicit lengths and
-presence flags. Migrating from a legacy predecessor seeds a fresh pool state. Migrating from a V1 predecessor carries
-the whole pool state across.
+`ScanState::digest()` covers the VOA, the shared consumed set, the pool nullifier set, the unbacked-exit set, the
+note tree, the anchor roots, the start and next heights, the backing latches and the activation height. Migrating
+from a legacy predecessor seeds a fresh pool scan at the pool's start height, whose first cycle must pass through the
+predecessor's tip (`scan.height`, `continues_from`). Migrating from a V1 predecessor carries the pool scan and header
+position across and must continue from the predecessor's committed tip; the activation height may only be scheduled
+for blocks not yet processed.
 
 - **One VOA.** The VOA lives only in the pool state.
 - **One consumed set.** The consumed-outpoint set is the scan's `consumed_outpoints_root` and
@@ -50,7 +53,12 @@ the whole pool state across.
   input, which the contract checks against its own.
 - **Mandatory authenticated resume.** A `SuccessorState` is created only by `migrate` and advanced only by `cycle`.
   `cycle` first runs `authenticate_prior`: pinned identity, context, the shared consumed set, structural validity of
-  the pool state, prior digest, consumed root and header tip.
+  the pool state, the pinned activation height (`Generation::ACTIVATION`), prior digest, consumed root and header tip.
+- **Complete blocks, derived tip.** `cycle` takes a header chain and A2's steps (`PoolBatch`). The chain must continue
+  the committed tip (on the first cycle, pass through the predecessor's tip at its height); A2 processes every
+  transaction of every block of it against the shared consumed set and must reach the chain's end; the new tip is the
+  hash of the chain's last header. No caller-chosen carrier or tip enters the state, and any failure, including an
+  A2 halt on an unresolved aggregate, leaves the prior state unchanged.
 
 ## Trust boundary
 
@@ -60,10 +68,11 @@ contract would authenticate:
 - the burn envelope from the full canonical block scan;
 - `accept_burn_anchored` plus the existing opening and nullifier checks.
 
-This harness verifies the binding, migration and resume logic. It does not authenticate Ethereum state, Bitcoin
-blocks or an SP1 proof. The successor-cycle integration tests (`tests/cycle.rs`) do run the real pool fold over real
-proofs and the authentic long history. The pool state here is A1's. A2 (`btc-pool-scan`) replaces it with its
-block-scan state, which carries a backing latch. The digest slot is the same kind of canonical state digest.
+This harness verifies the binding, migration, resume and pool-transition logic. It does not authenticate Ethereum
+state or an SP1 proof, and the new tip still has to be checked against the relay by the contract, as today. The
+integration tests (`tests/cycle.rs`) run A2 over complete blocks with real proofs on the authentic long history,
+through `cycle`, using A2's test harness. The scan reflection's own block scan (the fast lane) is not modelled here:
+only its consumed set is shared, and `scan.height` is not advanced by a cycle.
 
 ## Validation
 

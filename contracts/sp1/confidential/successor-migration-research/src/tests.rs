@@ -175,6 +175,25 @@ fn the_successor_digest_commits_every_pool_field() {
     let mut x = n.clone();
     x.scan.spent_count += 1;
     assert_ne!(x.digest(), d);
+    // The A2 policy and backing fields, and the header position.
+    let mut x = n.clone();
+    x.pool.activation = Some(START);
+    assert_ne!(x.digest(), d);
+    let mut x = n.clone();
+    x.pool.latched.push(h(60));
+    assert_ne!(x.digest(), d);
+    let mut x = n.clone();
+    x.pool.unbacked_exits.count += 1;
+    assert_ne!(x.digest(), d);
+    let mut x = n.clone();
+    x.tip = Some(n.header_tip());
+    assert_ne!(x.digest(), d, "an authenticated tip differs from the predecessor's even when the hash is the same");
+    let mut x = n.clone();
+    x.continues.0 += 1;
+    assert_ne!(x.digest(), d);
+    let mut x = n.clone();
+    x.continues.1[0] ^= 1;
+    assert_ne!(x.digest(), d);
 }
 
 #[test]
@@ -208,7 +227,7 @@ fn a_later_generation_carries_the_pool_state() {
     fold_scan(&mut prior.pool.voa, &e, 0, &w).unwrap();
     mirror.record(&e);
     let d = prior.digest();
-    let next = migrate::<Gen2>(Predecessor::VoaV1(&prior), 0, 0, h(70), START, h(50)).unwrap();
+    let next = migrate::<Gen2>(Predecessor::VoaV1(&prior), 0, 0, h(70), START, prior.header_tip()).unwrap();
     assert_eq!(next.successor.pool(), prior.pool(), "VOA, nullifiers, tree, roots and position carry over");
     assert_eq!(*next.successor.voa(), mirror.state());
     assert_eq!(next.rebased_from_digest, generational_rebase_anchor(&d, 0, 0));
@@ -216,7 +235,7 @@ fn a_later_generation_carries_the_pool_state() {
     // A malformed carried pool state is refused before the rebase.
     let mut bad = prior.clone();
     bad.pool.tree.left.pop();
-    assert!(matches!(migrate::<Gen2>(Predecessor::VoaV1(&bad), 0, 0, h(70), START, h(50)), Err(Error::PoolState(_))));
+    assert!(matches!(migrate::<Gen2>(Predecessor::VoaV1(&bad), 0, 0, h(70), START, bad.header_tip()), Err(Error::PoolState(_))));
 }
 
 #[test]

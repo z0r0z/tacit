@@ -109,6 +109,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "btc-pool-scan"
+version = "0.1.0"
+dependencies = [
+ "btc-pool-fold",
+ "btc-pool-zk-core",
+ "cxfer-core",
+ "num-bigint",
+ "provenance-voa",
+ "sha2",
+]
+
+[[package]]
 name = "btc-pool-zk-core"
 version = "0.1.0"
 dependencies = [
@@ -719,6 +731,8 @@ name = "successor-migration-research"
 version = "0.1.0"
 dependencies = [
  "btc-pool-fold",
+ "btc-pool-scan",
+ "btc-pool-zk-core",
  "cxfer-core",
  "hex",
  "provenance-voa",
