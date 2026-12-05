@@ -213,7 +213,7 @@ The reference tests also check that:
 
 ## Reference Implementation
 
-See [`PQRecoveryRegistry.sol`](../assets/erc-8810/PQRecoveryRegistry.sol) (Solidity 0.8.39, no dependencies; built with `via_ir`, optimizer runs 200, EVM version `cancun`) and [its tests](../assets/erc-8810/PQRecoveryRegistry.t.sol).
+See [`PQRecoveryRegistry.sol`](../assets/erc-8810/PQRecoveryRegistry.sol) (Solidity 0.8.39, no dependencies; built with `via_ir`, optimizer runs 200, EVM version `cancun`) and [its tests](../assets/erc-8810/PQRecoveryRegistry.t.sol) (run with EVM version `prague` for the EIP-7702 cases).
 
 ## Security Considerations
 
