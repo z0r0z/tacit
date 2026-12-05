@@ -401,6 +401,13 @@ function paint() {
   $('#wallet-dot').className = S.account ? 'dot on' : 'dot';
   mount($('#p-make'), ...makePanel());
 }
+// Where the person is in the three steps (0 connect, 1 write down, 2 register), and what each is before the first is taken.
+const STEPS = ['Connect', 'Write down', 'Register'];
+const steps = (at) => h('ol', { class: 'steps', 'aria-label': `Step ${at + 1} of 3` }, STEPS.map((t, i) => h('li', { class: i < at ? 'done' : i === at ? 'now' : null, 'aria-current': i === at ? 'step' : null }, h('span', {}, i < at ? '✓' : String(i + 1)), t)));
+const flow = () => h('ol', { class: 'flow' },
+  h('li', {}, h('div', {}, h('b', {}, 'Connect'), h('span', {}, 'The account to protect. Nothing is spent yet.'))),
+  h('li', {}, h('div', {}, h('b', {}, 'Write down 24 words'), h('span', {}, 'Made in this tab. They never leave it.'))),
+  h('li', {}, h('div', {}, h('b', {}, 'Register'), h('span', {}, 'One transaction records the key’s fingerprint. No fee.'))));
 const notWallet = () => h('p', { class: 'note' }, 'These words are a backup, not a wallet: never type them into a wallet app.');
 const wordList = () => h('ol', { class: 'words', translate: 'no' }, S.words.map((w) => h('li', {}, w)));
 // The three words asked back, and the button they turn on.
@@ -412,12 +419,13 @@ function askPanel(id, label, onclick) {
 }
 function makePanel() {
   const head = h('div', { class: 'eyebrow' }, 'Your account', S.account ? scan(`address/${S.account}`, short(S.account)) : null);
-  if (!S.account) return [head, h('button', { class: 'btn', type: 'button', onclick: () => connect().catch((e) => say(OUT.make, walletWords(e), 'err')) }, 'Connect wallet'), OUT.make];
+  if (!S.account) return [flow(), h('button', { class: 'btn', type: 'button', onclick: () => connect().catch((e) => say(OUT.make, walletWords(e), 'err')) }, 'Connect wallet'), OUT.make];
   if (!S.entry) return [head, h('p', { class: 'note' }, 'Reading…'), OUT.make];
   if (rotating()) return [head, h('p', { class: 'room' }, 'Change ', h('em', {}, 'key')), ...rotPanel(), OUT.make];
   if (S.phase === 'done' || S.entry.registered) {
     const e = S.entry;
     return [head,
+      h('div', { class: 'seal', 'aria-hidden': 'true' }, '✓'),
       h('p', { class: 'room' }, e.registered ? 'Backed ' : '', h('em', {}, 'up')),
       h('div', { class: 'rows' },
         kv('Since', day(e.registeredAt)), kv('Scheme', scheme(e.alg)),
@@ -425,12 +433,13 @@ function makePanel() {
         e.nonce ? kv('Key changes', String(e.nonce)) : null,
         e.contestedAt ? kv('Disputed', h('span', { class: 'err' }, day(e.contestedAt))) : null,
         S.tx ? kv('Transaction', scan(`tx/${S.tx}`, short(S.tx, 8))) : null),
-      S.phase === 'done' ? h('div', { class: 'callout good' }, h('b', {}, 'Keep your 24 words safe. '), S.source === 'pqid' ? 'Your PQ ID phrase opens this backup too.' : 'They are the only way to use this backup.') : null,
+      S.phase === 'done' ? h('div', { class: 'callout good' }, h('b', {}, 'Keep your 24 words safe. '), S.source === 'pqid' ? 'Your PQ ID phrase opens this backup too.' : 'They are the only way to use or change this backup.') : null,
       e.permanent ? null : h('button', { class: 'linkbtn', type: 'button', onclick: rotStart }, 'Change the backup key'),
       OUT.make];
   }
   if (S.phase === 'idle') {
     return [head,
+      steps(1),
       h('p', { class: 'room' }, 'Not backed ', h('em', {}, 'up')),
       S.kind === 'eoa' && S.sent === false ? h('p', { class: 'note' }, 'This account has never sent a transaction, so its public key is not on chain yet, and a quantum computer needs it to attack the account. Registering publishes it.') : null,
       h('button', { class: 'btn', type: 'button', onclick: newPhrase, disabled: S.busy }, 'Create backup phrase'),
@@ -439,7 +448,7 @@ function makePanel() {
       OUT.make];
   }
   if (S.phase === 'phrase') {
-    return [head,
+    return [head, steps(1),
       h('p', { class: 'lbl' }, S.source === 'pqid' ? 'Your PQ ID phrase. Write these 24 words down, in order.' : 'Write these 24 words down, in order. Anyone with them controls this backup.'),
       wordList(), notWallet(),
       h('button', { class: 'btn', type: 'button', onclick: () => askBack('confirm') }, 'I wrote them down'),
@@ -447,13 +456,13 @@ function makePanel() {
       OUT.make];
   }
   if (S.phase === 'sending') {
-    return [head,
+    return [head, steps(2),
       h('p', { class: 'room' }, 'Registering', h('em', {}, '…')),
       OUT.make,
       S.busy ? null : h('button', { class: 'linkbtn', type: 'button', onclick: startOver }, 'It was dropped: start over')];
   }
   // confirm
-  return [head,
+  return [head, steps(2),
     h('p', { class: 'lbl' }, S.source === 'pqid' ? 'Type these words from your PQ ID phrase.' : 'Type these words from your copy.'),
     ...askPanel('reg', S.kind === '7702' ? 'Sign and register' : 'Register', register),
     h('button', { class: 'linkbtn', type: 'button', onclick: () => { S.phase = 'phrase'; paint(); } }, S.source === 'pqid' ? 'I don’t have it written down' : 'Show the words again'),
@@ -513,6 +522,7 @@ function boot() {
     return;
   }
   $('#reg-addr').append(scan(`address/${REGISTRY}#code`, short(REGISTRY, 16)));
+  for (const a of document.querySelectorAll('[data-scan]')) a.href = a.dataset.scan + REGISTRY;
   $('#erc-link').href = ERC; $('#thread-link').href = THREAD; $('#offline-link').href = OFFLINE;
   $('#p-look-status').append(OUT.look);
   $('#look').addEventListener('submit', (ev) => { ev.preventDefault(); look(); });
