@@ -3663,7 +3663,9 @@ async function autoClaim() {
     const t = await getUx(), self = await proveOwn(['stealthclaim']), fees = {}, fee = new Map();
     for (const l of open) {
       const tk = tickerOf(t, l.asset);
-      if (self) fee.set(l.leaf, 0n);
+      // A token the relay takes no fee in (any token someone registered) is claimed with a press, never unasked: its claim carries no fee, so the relay would pay for every one sent.
+      if (tk && !t.relayFeeEligible?.(tk)) fee.set(l.leaf, null);
+      else if (self) fee.set(l.leaf, 0n);
       else if (!tk) fee.set(l.leaf, (await lpPoolFor(l.asset)) ? 0n : null);
       else { fees[tk] ??= await Promise.resolve().then(() => t.quoteOpFee(tk, 'stealthclaim')).then(BigInt).catch(() => null); fee.set(l.leaf, fees[tk]); }
     }
