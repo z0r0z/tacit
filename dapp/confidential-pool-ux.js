@@ -96,7 +96,38 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
   const _memoFilter = makeMemoWorkers();
   const _bridgeWorkers = makeBridgeWorkers();
   const _ownKeys = new Map();
-  const guard = makeRecoveryGuard({ memo, openKeyFor: (pub) => _ownKeys.get(String(pub).toLowerCase()) || null });
+  // Post-quantum memos (confidential-memo-probe.js): a key's set from pq-keys.js (its root's ML-KEM-768 key) by its pubkey, and the ML-KEM keys of
+  // recipients this page was told (their Tacit address names the key's hash; the page found the key). An output to an owner with a key gets a hybrid
+  // memo; your own outputs only where you write with your root (pq.write), so no note becomes one a device without the root cannot see.
+  const _ownPq = new Map(), _peerKem = new Map();
+  const _openKey = (pub) => { const priv = _ownKeys.get(lc(pub)); if (!priv) return null; const pq = _ownPq.get(lc(pub)); return pq ? { priv, decaps: pq.decaps } : priv; };
+  const _kemFor = (pub) => { const pq = _ownPq.get(lc(pub)); return pq ? (pq.write !== false ? pq.ek : null) : _peerKem.get(lc(pub)) || null; };
+  const _loadKem = async () => { if (!memo.hasKem()) memo.setKem((await import('./vendor/tacit-pq.min.js')).ml_kem768); };
+  // setPq(walletPriv, pq): pq is pq-keys.js pqFor(priv) (or null to drop it). Read with it always; write with it where pq.write.
+  async function setPq(walletPriv, pq) {
+    const pub = identity(walletPriv).pubHex;
+    if (!pq) { _ownPq.delete(lc(pub)); return; }
+    await _loadKem();
+    _ownPq.set(lc(pub), pq);
+  }
+  // setRecipientKem(pubHex, ek): a payee's ML-KEM-768 key (1,184 bytes), found from its address; null forgets it.
+  async function setRecipientKem(pubHex, ek) {
+    if (!ek) { _peerKem.delete(lc(pubHex)); return; }
+    if (!(ek instanceof Uint8Array) || ek.length !== 1184) throw new Error('an ML-KEM-768 key is 1184 bytes');
+    await _loadKem();
+    _peerKem.set(lc(pubHex), ek);
+  }
+  // The key's post-quantum set, where this device keeps a root for it (pq-keys.js, as every page puts it on), looked up once per key the first time
+  // it scans; a page can also hand it over with setPq. In Node (no localStorage) nothing is looked up.
+  const _pqTried = new Map();
+  function _ensurePq(walletPriv) {
+    if (typeof globalThis.localStorage === 'undefined') return Promise.resolve();
+    const privHex = _scanKeyHex(walletPriv), pub = lc(identity(walletPriv).pubHex);
+    if (_ownPq.has(pub)) return Promise.resolve();
+    if (!_pqTried.has(pub)) _pqTried.set(pub, import('./pq-keys.js').then((m) => m.pqFor(privHex)).then((pq) => (pq ? setPq(walletPriv, pq) : null)).catch(() => null));
+    return _pqTried.get(pub);
+  }
+  const guard = makeRecoveryGuard({ memo, openKeyFor: _openKey, kemFor: _kemFor });
   const relay = makeConfidentialRelay({ base: cfg.relayBase, others: cfg.relays || [], fetchImpl: _fetch, guard, checkEmittedMemos, saveMismatchedMemos });
   const SAVED_MEMOS_PREFIX = 'tacit:unrecoverable-memos:';
   function saveMismatchedMemos({ txHash, leaves, memos }) {
@@ -140,7 +171,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
       ev.leaves.forEach((lf, i) => emitted.set(String(lf).toLowerCase(), String(ev.memos[i] ?? '0x').toLowerCase()));
     }
     const norm = (m) => '0x' + String(m ?? '').replace(/^0x/, '').toLowerCase();
-    const opensHere = (leaf, m) => [..._ownKeys.values()].some((priv) => !!memo.openMemo(priv, leaf, m));
+    const opensHere = (leaf, m) => [..._ownKeys.keys()].some((pub) => !!memo.openMemo(_openKey(pub), leaf, m));
     const mismatched = [];
     leaves.forEach((lf, i) => {
       const got = emitted.get(String(lf).toLowerCase());
@@ -912,6 +943,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
 
   async function _scanNotes({ walletPriv, events, deep = false, cbtc = true, btcHistory = null, bridge = true, bridgeAmounts = [], recent = 0 }) {
     const R = recovery();
+    await _ensurePq(walletPriv);
     const id = identity(walletPriv);
     const { leaves, spent } = indexer.index(events);
     const tree = indexer.buildTree(leaves);
@@ -941,7 +973,8 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
       all.set(lf, { value: BigInt(n.value), blinding: n.blinding, secret: n.secret, asset: n.asset, owner: n.owner, cx: n.cx, cy: n.cy, leaf: n.leaf, leafIndex, nullifier: nu(n, n.leaf), source, ...extra });
       return true;
     };
-    const _ck = _ckKey(id.pubHex), covered = deep ? null : _loadMemoCk(_ck, leaves);
+    // a scan with the ML-KEM key keeps its own checkpoint: one made without it ruled hybrid memos out
+    const _ck = _ckKey(id.pubHex) + (_ownPq.has(lc(id.pubHex)) ? ':pq' : ''), covered = deep ? null : _loadMemoCk(_ck, leaves);
     const quick = recent > 0 && !covered;
     if (quick) { cbtc = false; bridge = false; }
     const emptyLeaves = leaves.filter((l) => l && (!l.memo || l.memo === '0x'));
@@ -961,7 +994,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
       ckAt = now; ckUpTo = at;
       _saveMemoCk(_ck, leaves, mine, at, ckState);
     };
-    const fromMemos = await memo.scanSliced(_scanKeyHex(id.priv), quick ? held.slice(-recent) : held, [], memoNu, { covered, filter: _memoFilter, onProgress: keepProgress });
+    const fromMemos = await memo.scanSliced(_ownPq.has(lc(id.pubHex)) ? { priv: _scanKeyHex(id.priv), decaps: _ownPq.get(lc(id.pubHex)).decaps } : _scanKeyHex(id.priv), quick ? held.slice(-recent) : held, [], memoNu, { covered, filter: _memoFilter, onProgress: keepProgress });
     if (!quick) _saveMemoCk(_ck, leaves, fromMemos, leaves.length, ckState);
     diag.quick = quick;
     for (const n of fromMemos) all.set(lc(n.leaf), { ...n, inboundUnverified: true });
@@ -4160,7 +4193,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     ux: { cfg, assetByTicker, buildWrap, nextWrapIndex, submitWrapSettle },
   });
 
-  return { cfg, assets: _poolAssets, assetByTicker, addAsset, externalAsset, externalAssets, readAsset, registerTokenCall, tokenTicker, registeredTokens, pooledTokens, lpShareId: (poolId) => String(_lp.lpShareId(poolId)).toLowerCase(), account, identity, rpc, useWallet: (get) => { _walletGet = typeof get === 'function' ? get : null; }, ethCall, fetchEvents, balance, poolStatsFromEvents, tickerOf, poolTickerOf,
+  return { cfg, assets: _poolAssets, assetByTicker, addAsset, externalAsset, externalAssets, readAsset, registerTokenCall, tokenTicker, registeredTokens, pooledTokens, lpShareId: (poolId) => String(_lp.lpShareId(poolId)).toLowerCase(), account, identity, setPq, setRecipientKem, rpc, useWallet: (get) => { _walletGet = typeof get === 'function' ? get : null; }, ethCall, fetchEvents, balance, poolStatsFromEvents, tickerOf, poolTickerOf,
     deriveOutput, receiveCode, parseReceiveCode, buildWrap, buildShareWrap, nextShareIndex, releaseShareIndex, shareDeposits, nextWrapIndex, warmWrapLogs, releaseWrapIndex, wrap, submitWrapSettle, buildRouterWrap, routerWrap, routerConfigured, buildWrapTransferOp, wrapAndSend, wrapAndMintCusdCall, resumeWrapAndSend, proveWrap, wrapProofFits, wrapSettleCall, sendPreparedTx, buildTransferOp, transfer, stealthSend, scanStealthLocks, scanLockSet, lockReaders, readTxs, stealthClaim, stealthRefund, stealthLockPosition, forgetLockSet, crossOut, payInvoice, quoteUnwrapFee, ladderFee: _ladderFee, poolLeafCount, refreshFarmPending, holderFeeBps, setPublicTacHeld, quoteTransferFee, quoteOpFee: gasAwareMinFee, feeUsdFor, relayFeeEligible, buildUnwrap, unwrap, sendUnwrap, sendUnwrapExitOp: _sendUnwrapExit, exitAhead, exitAheadSend, exitForAnyone, watchSpent, cutForAnyone, lockForAnyone, addBridgeAmountHint, buildAttestMeta, chainBindingHex,
     settleFromAccount, erc2612Nonce: _erc2612Nonce, waitReceipt: _waitReceipt, poolReserves, poolFeeApr, poolCurrentRoot, sameRoot, routePoolId, quoteRoute, route, routeMoved, swapRetry, routeAhead, routeAheadSend, transferAhead, transferAheadSend, stealthSendAhead, stealthSendAheadSend, swapBatched, swapBatchPending, swapBatchFlush, lpBondPosition, buildLpBondOp, lpBond, farmProgram, farmBond, farmPositions, importFarmPosition, lpBondRecord, keepFarmPosition, recoverSoloFarmPositions, decodeCdpMints: (pv) => recovery().decodeCdpFields(pv).mints, recover, recoverCdpPositions, scanSentLocks, farmHarvest, farmUnbond, farmRedeem, buildFastlaneExitOp, fastlaneExit, lpAdd, lpRemove, quoteLpAdd, wrapLp, wrapSwap, buildWrapSwap, submitWrapSwap, proveWrapSwap, ensureExactNote, mintCbtc, defiActions, cdp: _cdp, cdpPositionTree, submitSettle, settleCalldata,
     cbtcLockState, syncCbtcLockReservations, cbtcBonds, forgetKeys: forget,

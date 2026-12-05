@@ -15,7 +15,8 @@
 import { bppH, G } from './bulletproofs-plus.js';
 import { makeMemoProbe, HYBRID_MEMO_BYTES } from './confidential-memo-probe.js';
 
-export function makeConfidentialMemo({ secp, sha256, keccak256, kem = null }) {
+export function makeConfidentialMemo({ secp, sha256, keccak256, kem: kem0 = null }) {
+  let kem = kem0;
   const H = bppH();
   const bytesToHex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
   const hexToBytes = (h) => Uint8Array.from((String(h).replace(/^0x/, '').match(/../g) || []).map((x) => parseInt(x, 16)));
@@ -38,7 +39,10 @@ export function makeConfidentialMemo({ secp, sha256, keccak256, kem = null }) {
   // leaf = keccak(asset ‖ Cx ‖ Cy ‖ owner) — mirror of confidential-pool.leaf() and the contract.
   const leafHash = (asset, cx, cy, owner) => '0x' + bytesToHex(keccak256(concat([b32(asset), b32(cx), b32(cy), b32(owner)])));
   // The decrypt-and-owner-check half of opening a memo is shared with the worker that tries a pool's memos off the page's thread.
-  const { unseal, decodeMemo, memoSecret, keyOf, RECEIVE_TAG } = makeMemoProbe({ secp, sha256, keccak256, kem });
+  const probe = makeMemoProbe({ secp, sha256, keccak256, kem });
+  const { unseal, decodeMemo, memoSecret, keyOf, RECEIVE_TAG } = probe;
+  const setKem = (k) => { kem = k || null; probe.setKem(kem); };
+  const hasKem = () => !!kem;
 
   // A receive memo: a payment to an owner the receiver gave out (its receive code) carries, where a note's nk goes, a tag and the receive
   // index the receiver derives that nk from. The sender never knows the nk, so only the receiver can spend the note. openMemo returns such
@@ -222,5 +226,5 @@ export function makeConfidentialMemo({ secp, sha256, keccak256, kem = null }) {
     return mine;
   }
 
-  return { sealMemo, openMemo, scan, scanSliced, commitXY, leafHash, encodeMemo, decodeMemo, receiveSecret, shiftedMemos, altsOf };
+  return { setKem, hasKem, keyOf, sealMemo, openMemo, scan, scanSliced, commitXY, leafHash, encodeMemo, decodeMemo, receiveSecret, shiftedMemos, altsOf };
 }
