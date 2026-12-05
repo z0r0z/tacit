@@ -125,7 +125,7 @@ All times are `block.timestamp`.
   - If `msg.sender` has an entry with a different `alg` or `commitment`, it MUST NOT change the entry. It MUST set `contestedAt = block.timestamp` if `contestedAt` is zero, and emit `Contested`.
 - `registerFor` MUST revert if `block.timestamp > deadline` or `deadline >= block.timestamp + MAX_SIGNATURE_LIFETIME`. Every signature therefore expires before the earliest possible rotation. It accepts:
   - `account`'s secp256k1 signature of the EIP-712 digest of `Register(account, alg, commitment, rotationHash, deadline)`, 65 bytes, with `s` at most `secp256k1n / 2` and `v` 27 or 28. It then behaves as `register` for `account` with `keyAuthorized = true`.
-  - Otherwise, if `account` has code that is not an EIP-7702 delegation (`0xef0100 || address`), the ERC-1271 magic value for that digest and signature. It then behaves as `register` for `account` with `keyAuthorized = false`.
+  - Otherwise, if `account` has code that is not an EIP-7702 delegation (`0xef0100 || address`), the [ERC-1271](./eip-1271.md) magic value for that digest and signature. It then behaves as `register` for `account` with `keyAuthorized = false`.
   - Anything else MUST revert. Anyone MAY call it.
 - `seal` MUST revert on zero or on a seal already recorded. Otherwise it MUST record `sealedAt[sealHash] = block.timestamp` and emit `Sealed`. Anyone MAY call it.
 - `rotate` MUST revert if `alg`, `commitment` or `secret` is zero, if `account` has no entry, if the secret does not match the stored `rotationHash`, or if a non-zero `nextRotationHash` equals the stored `rotationHash` or is marked `spent`. A zero `nextRotationHash` is allowed and makes the entry permanent. On success it MUST mark the old `rotationHash` as `spent`.
