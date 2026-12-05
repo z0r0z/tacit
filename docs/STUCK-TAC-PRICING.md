@@ -18,12 +18,21 @@ Ethereum-side capacity drains exactly as the brief describes. This entry adds on
   judged by its worst note.
 - **Prices** each class at a fee that covers its expected haircut, plus a stated margin (defaults: long-warn 100 bps
   over a 50 bps haircut; long-stuck 2000 over 1500; pool-exit 3000 over 2500; clean 0). A provider takes stuck TAC
-  only when the quote's lineage fee — what it keeps over its ordinary fee — covers its class.
+  only when the quote's lineage fee — what it keeps over its ordinary fee — covers its class. A class may also name
+  an optional `utilizationSlopeBps` (ported from this entrant's earlier draft of this same rule): a surcharge that
+  rises with how full the class's share of the provider's book already is — nothing while the class is empty, the
+  whole slope when a lock would fill the class to its cap. Absent or zero, as in the defaults, there is no surcharge;
+  a slope that does not read disables the class, like any other bad field. The surcharge only ever raises a fee, so
+  it never takes one under the haircut its fee covers.
 - **Limits** it, in the provider's own config: a class the config does not name, or names with a fee under its
   haircut, is not taken at any price; per-class share caps bound how much of the provider's book one stuck kind may
   become (defaults: 50% / 10% / 5%); a resale floor refuses a kind that would sell under it. Unknown, unread,
   unpriced, under-priced, over-cap and under-floor are all refusals. Nothing is sold or spent by this rule at all —
-  it only decides what a provider takes, and at what price.
+  it only decides what a provider takes, and at what price. In the page provider the caps and the slope are fed, not
+  left to the library: the screen is given what the provider already holds — its own Bitcoin notes, walked and
+  classed, with its pool balance counted in the book's total — read at most once in five minutes, since the walk is
+  the longest read there is. A holdings read that fails names no holdings, and the caps then judge a lock on its own;
+  the lock's own notes are still walked and priced either way.
 - **Wires in where providers already run**: `fastbridge-el.js` passes its quote to `policy.screen` (one more optional
   field; a screen written before it reads the call as it always did), and the page provider in `dapp/fast/wire.js`
   uses the rule's screen only when its settings name a `lineagePolicy`. No policy named: the screen, the prices and
@@ -71,8 +80,9 @@ Without the rule the inventory reaches zero after 2,000 such bridges; with it, i
 ## What was not tested
 
 - No live or signet bridge was run: the screen was tested against fabricated verdicts and quotes, offline
-  (`tests/fastbridge-lineage-policy.test.mjs`, 10 checks), and the existing lineage fee suite still passes (5/5).
-  The page-provider wiring is checked by reading the wired source in the tests, not by running a provider page.
+  (`tests/fastbridge-lineage-policy.test.mjs`, 11 checks), and the existing lineage fee suite still passes (5/5).
+  The page-provider wiring — including the holdings read that feeds the caps and the slope — is checked by reading
+  the wired source in the tests, not by running a provider page, so that read has not been run against a live book.
 - The daemon (`fastbridge-lp/`) was not wired to the rule: it takes the page's policy shape as a config object via
   `policyFrom`, but no daemon config file or alert was changed, and no daemon run was tested.
 - Suites that need installed packages (`fastbridge-wire`, `fastbridge-provide`: `node_modules` is not installed in
