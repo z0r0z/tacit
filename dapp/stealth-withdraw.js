@@ -152,7 +152,9 @@ export function scanStealth(logs, { pView, pSpend }, { token = null } = {}) {
 }
 
 /// eth_getLogs filter for scheme 1 announcements from `fromBlock` (a Tacit exit's caller is the leader).
-export const announceFilter = (fromBlock, toBlock = 'latest') => ({ address: ANNOUNCER, topics: [T_ANNOUNCE, SCHEME_TOPIC], fromBlock: typeof fromBlock === 'number' ? '0x' + fromBlock.toString(16) : fromBlock, toBlock });
+/// Block numbers go out as hex quantities, as JSON-RPC wants them (a node such as anvil or geth refuses a bare number).
+const quantity = (b) => (typeof b === 'number' || typeof b === 'bigint' ? '0x' + b.toString(16) : b);
+export const announceFilter = (fromBlock, toBlock = 'latest') => ({ address: ANNOUNCER, topics: [T_ANNOUNCE, SCHEME_TOPIC], fromBlock: quantity(fromBlock), toBlock: quantity(toBlock) });
 
 /// ERC-2612 permit, signed by the one-time key, so the TAC at a stealth address can move with no ETH there: TacitBlocks.sweepWithPermit takes it
 /// into the Tacit chain (re-shield) with the fee the permit names, or TacitGasRelay spends it. `domain`: { name, version, chainId, verifyingContract }

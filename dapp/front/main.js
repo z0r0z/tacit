@@ -7,7 +7,7 @@ const WARM_MODULES = ["/confidential-pool-ux.js?cb=9be1cfb4","/confidential-depl
 import '/storage-fallback.js';
 import * as OWNNODE from '/own-node.js?cb=ed1de110';
 import { secp, keccak_256, sha256, hmac, bytesToHex, hexToBytes, concatBytes } from '/vendor/tacit-deps.min.js';
-import { isMeta as isStealthMeta, parseMeta as parseStealthMeta } from '/stealth-withdraw.js?cb=dca510f6';
+import { isMeta as isStealthMeta, parseMeta as parseStealthMeta } from '/stealth-withdraw.js?cb=1bce4182';
 import { ETH_NODES, ETH_LOG_NODES, BASE_NODES, ROBINHOOD_NODES, walletNode } from '/eth-nodes.js';
 import * as ETHN from '/eth-nodes.js';
 import { hedgedRpc, nodeHealth } from '/trade/rpc.js';
@@ -2049,6 +2049,32 @@ function chainPqWarm() {
     if (el) { el.hidden = !(HX.send === 'ctac' && on); if (i) { i.disabled = !on; if (!on) i.checked = false; } }
     else if (HX.tab === 'send' && HX.send === 'ctac') paintHx();
   }).catch(() => { CHP.asked = false; });
+}
+// The Send form's privacy note for a stealth withdrawal, shown while one applies (a st:eth: meta-address, or an 0x address with the toggle on).
+const HX_STEALTH_NOTE = 'Private withdrawal: it lands at a fresh one-time address that only their keys can find, so their public address is not linked to it. The amount and the time stay public. To an 0x address it goes only if that address registered a stealth meta-address (ERC-6538); if it has none, nothing is sent.';
+const hxStealthOn = () => HX.send === 'ctac' && (isStealthMeta(HX.rcpt) || (!!HX.stealth && /^0x[0-9a-fA-F]{40}$/.test(String(HX.rcpt || '').trim())));
+const hxStealthNote = () => { const n = $('#hx-stealth-note'); if (n) n.hidden = !hxStealthOn(); };
+// Private receive (stealth-inbox.js, loaded when opened): the recipient's meta-address, its registration, the scan, and moving each payment on.
+async function stealthInboxOpen() {
+  if (!S.key) { toast('Open your Tacit wallet first, then Private receive.', false); openSheet('wallet'); return; }
+  const [m, [cf]] = await Promise.all([import('/stealth-inbox.js?cb=2d18750d'), chainMods()]);
+  const cfg = cf.tacitChain();
+  m.openStealthInbox({
+    walletPriv, pubHex: S.key.pubHex,
+    rpc: (k, p) => rpc(k, p), logRpc: (k, p) => rpc(k, p, ETH_LOG_NODES),
+    chainClient,
+    shieldBack: async (units) => {
+      const t = await getUx(), priv = walletPriv(), index = await t.nextWrapIndex({ walletPriv: priv, ticker: 'TAC' });
+      return { back: '0x' + strip(t.buildWrap({ walletPriv: priv, amountWei: (BigInt(units) * E10).toString(), ticker: 'TAC', index }).commit).toLowerCase(), release: () => t.releaseWrapIndex?.({ walletPriv: priv, ticker: 'TAC', index }) };
+    },
+    // the address registered is the one that sends the registration: the connected wallet, or this key's own address when it pays
+    payingAccount: async () => { const a = payer() === 'tacit' ? S.acct?.address : S.wallet || S.address; if (!a) throw new Error('no wallet connected'); return a; },
+    sendTx: (o) => sendTx(o),
+    sendRaw: (raw) => rpc('eth_sendRawTransaction', [raw]),
+    blocks: cfg?.blocks || null, scanFrom: cfg?.seatsFrom || 0,
+    storage: { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { } } },
+    txUrl: (h) => `${SCAN}/tx/${h}`, toast: (t) => toast(t),
+  });
 }
 var CH = null;
 const chainOwed = () => (S.key && CH.pub === S.key.pubHex ? CH.owed ?? 0n : 0n);
@@ -15410,7 +15436,7 @@ function paintHx() {
       ${button(HX.askFor ? (hxCanShare() ? 'Share payment link' : 'Copy payment link') : 'Sign in to make the link')}`
     : html`${sw}${what('You send', 'Asset to send')}
       ${mid()}
-      ${field('To', html`<span class="where">${btcPay ? 'anyone with a Bitcoin address' : hxBtcX(HX.send) ? 'anyone with a tacit1 address' : 'anyone, on either chain'}</span>`, html`<input class="addr" id="hx-rcpt" placeholder="${btcPay ? 'tacit1…, sp1… or bc1…' : HX.send === 'tacb' || hxBtcX(HX.send) ? 'tacit1… or name.wei' : hxSendWallet() ? '0x…, tacit1… or a name' : 'tacit1…, name.wei or 0x…'}" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Recipient" value="${HX.rcpt}">`, '', false, false, html`<label class="hx-stealth" id="hx-stealth-l"${HX.send === 'ctac' && chainStealthExits() ? '' : html` hidden`}><input type="checkbox" id="hx-stealth"${HX.stealth ? html` checked` : ''}> Withdraw to a one-time address (ERC-5564). The amount and time stay public.</label><label class="hx-stealth" id="hx-pq-l"${HX.send === 'ctac' && chainPqExits() ? '' : html` hidden`}><input type="checkbox" id="hx-pq"${HX.stealthPq ? html` checked` : ''}${chainPqExits() ? '' : html` disabled`}> Use a post-quantum one-time address (ERC-8441 scheme 3).</label><div class="hx-rc" id="hx-rc" aria-live="polite" hidden></div><div class="hx-recent" id="hx-recent" hidden></div><p class="hx-way" id="hx-way" hidden></p>`)}
+      ${field('To', html`<span class="where">${btcPay ? 'anyone with a Bitcoin address' : hxBtcX(HX.send) ? 'anyone with a tacit1 address' : 'anyone, on either chain'}</span>`, html`<input class="addr" id="hx-rcpt" placeholder="${btcPay ? 'tacit1…, sp1… or bc1…' : HX.send === 'tacb' || hxBtcX(HX.send) ? 'tacit1… or name.wei' : hxSendWallet() ? '0x…, tacit1… or a name' : 'tacit1…, name.wei or 0x…'}" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Recipient" value="${HX.rcpt}">`, '', false, false, html`<label class="hx-stealth" id="hx-stealth-l"${HX.send === 'ctac' && chainStealthExits() ? '' : html` hidden`}><input type="checkbox" id="hx-stealth"${HX.stealth ? html` checked` : ''}> Withdraw to a one-time address (ERC-5564). The amount and time stay public.</label><label class="hx-stealth" id="hx-pq-l"${HX.send === 'ctac' && chainPqExits() ? '' : html` hidden`}><input type="checkbox" id="hx-pq"${HX.stealthPq ? html` checked` : ''}${chainPqExits() ? '' : html` disabled`}> Use a post-quantum one-time address (ERC-8441 scheme 3).</label><p class="hx-rc" id="hx-stealth-note"${hxStealthOn() ? '' : html` hidden`}>${HX_STEALTH_NOTE} <a href="#private-receive">Private receive</a> is where a recipient finds and moves it.</p><div class="hx-rc" id="hx-rc" aria-live="polite" hidden></div><div class="hx-recent" id="hx-recent" hidden></div><p class="hx-way" id="hx-way" hidden></p>`)}
       ${chainRow}<dl class="rcpt" id="hx-receipt" hidden></dl>
       <div class="hx-have" id="hx-have" hidden></div>
       ${button(hxSendLabel())}
@@ -15472,10 +15498,10 @@ function paintHx() {
     }
     if (sa) sa.onchange = (e) => { HX.sendPick = true; hxKeepAmt(() => { HX.send = e.target.value; }); paintHx(); };
     const r = $('#hx-rcpt');
-    { const sx = $('#hx-stealth'); if (sx) sx.onchange = (e) => { HX.stealth = !!e.target.checked; hxQuoteSoon(true); }; }
+    { const sx = $('#hx-stealth'); if (sx) sx.onchange = (e) => { HX.stealth = !!e.target.checked; hxStealthNote(); hxQuoteSoon(true); }; }
     { const pq = $('#hx-pq'); if (pq) pq.onchange = (e) => { HX.stealthPq = !!e.target.checked; hxQuoteSoon(true); }; }
     chainPqWarm();
-    if (r) { r.oninput = (e) => { HX.rcpt = e.target.value.trim(); if (e.isTrusted) hxSelfOff(); if (hxSendChainAuto()) { paintHx(); const f = $('#hx-rcpt'); f?.focus(); f?.setSelectionRange?.(f.value.length, f.value.length); return; } hxRcptChanged(); hxRcptCheck(); hxRecentPaint(); hxHave(); }; r.onkeydown = enter; }
+    if (r) { r.oninput = (e) => { HX.rcpt = e.target.value.trim(); if (e.isTrusted) hxSelfOff(); if (hxSendChainAuto()) { paintHx(); const f = $('#hx-rcpt'); f?.focus(); f?.setSelectionRange?.(f.value.length, f.value.length); return; } hxRcptChanged(); hxRcptCheck(); hxRecentPaint(); hxHave(); hxStealthNote(); }; r.onkeydown = enter; }
     $('#hx-ask')?.addEventListener('click', () => { HX.ask = true; paintHx(); $('#hx-amt')?.focus(); });
     $('#hx-pay')?.addEventListener('click', () => { HX.ask = false; paintHx(); $('#hx-amt')?.focus(); });
     $('#hx-chain-sel')?.addEventListener('change', (e) => { HX.chain = Number(e.target.value); HX.q = null; paintHx(); });
@@ -16080,6 +16106,7 @@ const route = () => {
     if (later) openSheet('wallet');
     return;
   }
+  if (h === 'private-receive') { history.replaceState(null, '', location.pathname + location.search); stealthInboxOpen().catch((e) => toast(errText(e), false)); return; }
   const tacClaim = h.match(/^tacclaim=([^&\s]+)$/);
   if (tacClaim) tacClaimOpen(tacClaim[1]);
   else if (pay) { BTC.mode = 'receive'; BTC.check = { kind: pay[1], txid: pay[2].toLowerCase() }; openSheet('btc'); }

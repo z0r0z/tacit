@@ -43,7 +43,7 @@ import { feeTerms, readPrice, makeFeeDesk, admitPaying, blockReady, landCover } 
 import { archiveEntry, loadArchive } from './archive.mjs';
 import { hopsIn, hopKey, makeHopLedger, sweepHops } from './hops.mjs';
 import { exitsIn, makeExitLedger, payExits as payExitsPass } from './exits.mjs';
-import { makeAnnounceBook, withAnnounce, ANNOUNCER } from './announce.mjs';
+import { makeAnnounceBook, withAnnounce, announceLeft, ANNOUNCER } from './announce.mjs';
 import { makeLooks, pickLooks } from './look.mjs';
 import { nodeEnv } from './node-env.mjs';
 import { makeBoardProver } from '../worker-relay/src/lib/board-prover.js';
@@ -174,9 +174,13 @@ const PAY_OUT = env.PAY_OUT_EXITS !== '0';
 const EXIT_RECENT = Number(env.EXIT_ARCHIVE_BLOCKS || 1000);
 const exitLedger = makeExitLedger({ rest: Number(env.EXIT_REST_SECS || 300) * 1000 });
 // Stealth exits (announce.mjs): a spend that carried an ERC-5564 announcement has it sent before its payout. ANNOUNCE_EXITS=0 leaves them out.
-// ANNOUNCE_PQ=1 also sends ERC-8441 scheme 3 (post-quantum) ones, which the node takes only with TACIT_PQ_EXITS=1.
+// ANNOUNCE_PQ=1 also sends ERC-8441 scheme 3 (post-quantum) ones, which the node takes only with TACIT_PQ_EXITS=1. The book is kept in a file next to
+// the archive, so a restart between a landing and its payout still announces it; one whose exit was paid out by someone else is announced on its own
+// (announceLeft) after ANNOUNCE_GRACE_SECS, and one that never lands is let go after ANNOUNCE_KEEP_HOURS.
 const ANNOUNCE = env.ANNOUNCE_EXITS !== '0';
 const ANNOUNCE_FILE = join(ARCHIVE, 'announce-book.json');
+const ANNOUNCE_GRACE = Number(env.ANNOUNCE_GRACE_SECS || 120) * 1000;
+const ANNOUNCE_KEEP = Number(env.ANNOUNCE_KEEP_HOURS || 168) * 3600e3;
 const announceBook = makeAnnounceBook({
   pq: env.ANNOUNCE_PQ === '1',
   log,
@@ -196,11 +200,18 @@ const announceOut = async (data) => {
   const chainId = num(await rpc.call('eth_chainId'));
   return (await send(rpc, KEY, env.ANNOUNCER || ANNOUNCER, data, { chainId })).transactionHash;
 };
-const payExits = () => (PAY_OUT ? payExitsPass({
-  ledger: exitLedger, log,
-  owed: owedOf,
-  pay: ANNOUNCE ? withAnnounce({ book: announceBook, owed: owedOf, announce: announceOut, pay: payOut, log }) : payOut,
-}).catch((e) => log({ payExitsFailed: String(e?.message || e).slice(0, 200) })) : null);
+const payExits = async () => {
+  if (PAY_OUT) await payExitsPass({
+    ledger: exitLedger, log,
+    owed: owedOf,
+    pay: ANNOUNCE ? withAnnounce({ book: announceBook, owed: owedOf, announce: announceOut, pay: payOut, log }) : payOut,
+  }).catch((e) => log({ payExitsFailed: String(e?.message || e).slice(0, 200) }));
+  if (ANNOUNCE && announceBook.size()) {
+    announceBook.expire(ANNOUNCE_KEEP);
+    await announceLeft({ book: announceBook, pending: (to) => PAY_OUT && exitLedger.has(to), announce: announceOut, graceMs: ANNOUNCE_GRACE, log })
+      .catch((e) => log({ announceLeftFailed: String(e?.message || e).slice(0, 200) }));
+  }
+};
 /// What the archive's files say landed: exits of the last EXIT_RECENT blocks are listed (the contract is asked before any is paid, so one long since paid costs a read).
 function exitsFromArchive(upTo) {
   let n = 0;
@@ -340,6 +351,7 @@ async function sync() {
     }
     // owed before anything that can fail below, and left to its own leader for a while: it sends its hops on itself, right after landing
     try { hopLedger.owe(hopsIn(call.lists.hops), { at: Date.now() + HOP_GRACE, height }); } catch (e) { log({ hopsNotKept: height, error: String(e.message || e) }); }
+    if (ANNOUNCE) try { announceBook.landed(call.lists.exits); } catch (e) { log({ announceNotNoted: height, error: String(e.message || e) }); }
     await node('POST', '/landed', landedBody(call.publicValues, lists));
     nodeHeight = height;
     log({ synced: height, by: lg.topics[2] && '0x' + lg.topics[2].slice(26) });
@@ -626,6 +638,7 @@ async function step() {
   log({ landed: nodeHeight, tx: receipt.transactionHash, gas: num(receipt.gasUsed) });
   await sweepOwed();
   if (PAY_OUT) exitLedger.owe(exitsIn(l.exits));
+  if (ANNOUNCE) try { announceBook.landed(l.exits); } catch (e) { log({ announceNotNoted: nodeHeight, error: String(e.message || e) }); }
   await payExits();
 }
 

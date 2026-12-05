@@ -10,11 +10,22 @@ A Tacit chain exit can go to a one-time address, so the wallet that receives it 
 3. It derives the one-time address (scheme 1, secp256k1, view tag) and sets it as the exit address (`prepareWithdraw(to, amount, { stealth })`, or `withdrawStealth(input, amount)`).
 4. The spend carries `announce: { ephemeralPublicKey, viewTag }` on `POST /spend`. The wallet keeps the same fields, so anyone can send the announcement again.
 
-**Node.** `serve.rs` checks `announce` (33-byte compressed key, 1-byte tag), takes it only with an exit to an address, keeps it with the spend, and hands it to the leader on `/pending` with `exitTo`.
+**Node.** `serve.rs` checks `announce` (a 33-byte compressed key that is a point on the curve, and a 1-byte tag), takes it only with an exit to an address, keeps it with the spend (so a restart admits it again with it), and hands it to the leader on `/pending` with `exitTo`. A key off the curve is refused: it would send the exit to an address no recipient could ever find.
 
 **Leader.** `tacit-leader/announce.mjs`: before `withdraw(to)` for an exit that carried one, it sends `Announcer.announce(1, to, ephemeralPublicKey, metadata)` at `0x55649E01B5Df198D18D95b5cc5051630cfD45564`, metadata = view tag, `0xa9059cbb`, TAC, amount owed (the ERC-5564 ERC-20 convention). A failed announcement fails the payout, which the exit ledger retries; a payout retried later is not announced twice. `ANNOUNCE_EXITS=0` turns it off.
+- The book of announcements is kept in `announce-book.json` next to the archive, written on each change. A restart between a landing and its payout still announces it, and the `sent` mark is written before the payout, so a restart between the two does not announce twice.
+- The amount the metadata names is the landed exit's own (read from the block's exit list, for blocks this leader lands and blocks it syncs), not whatever else the address is owed.
+- An exit that another leader, or the holder, paid out first is announced on its own (`announceLeft`) once `ANNOUNCE_GRACE_SECS` (120) have passed since its landing, at most three a pass. With `PAY_OUT_EXITS=0` this is how exits are announced at all.
+- An entry whose spend never lands is let go after `ANNOUNCE_KEEP_HOURS` (168). Two leaders that both announce the same exit cost a duplicate log, which scanners skip; they never cost TAC.
 
-**Receiver.** `scanStealth(logs, { pView, pSpend }, { token: TAC })` over the announcer's scheme 1 logs finds the payment and its one-time key. There is no ETH at that address, so the key signs an ERC-2612 permit (`signPermit`) and the TAC moves on with `sweepWithPermit` (re-shield into the Tacit chain) or TacitGasRelay. Any ERC-5564 wallet or `@ephmoney/stealth-receive` finds it too.
+**Receiver.** `scanStealth(logs, { pView, pSpend }, { token: TAC })` over the announcer's scheme 1 logs finds the payment and its one-time key. Any ERC-5564 wallet finds it too. `dapp/stealth-receive.js` is the receive side the page uses:
+- Keys: `stealthKeys(walletPriv)` derives the spending and viewing keys from the Tacit key (HMAC-SHA256 under two fixed labels), so the wallet's one backup covers them. `registerCalldata(meta)` is ERC-6538 `registerKeys(1, meta)`.
+- Scan: `scanAnnouncements` reads the Announcer in bounded ranges (halved when a node refuses one) from a cursor the caller keeps, and throws with what it read and where to go on when a node fails.
+- TAC with no ETH: `reshieldStealth` builds a shield for the recipient's own Tacit chain notes, and the one-time key signs an ERC-2612 permit for that shield's inbox of exactly the amount plus the leader's sweep fee, under the token's own `DOMAIN_SEPARATOR()`. The shield goes to the leader with `permit` on `POST /spend`, and the leader sends `TacitBlocks.sweepWithPermit` and takes the fee, as for any permit shield. The amount is whole chain units after the fee, with a fifth of the fee held back in case it rises before the leader sends.
+- ETH (a Pay pool stealth withdrawal): `sweepEthTx` signs a transaction from the one-time key sending all it holds less its own gas, estimated (a first payment to an empty address can cost far more than 21,000).
+- What is kept on the device is the cursor and the payments found, never a private key: `oneTimeKey` derives a one-time key again when it is used.
+
+**Front.** The Send form shows a privacy note while a stealth withdrawal applies (what stays public, and that an 0x address with no registered meta-address gets nothing), with a link to Private receive. Private receive (`dapp/stealth-inbox.js`, loaded only when opened; a link to the page with the hash `private-receive` opens it too) shows the wallet's meta-address with Copy, registers it from the paying address, scans, and lists each payment with what its one-time address holds: TAC has "Move into my Tacit chain balance" (no ETH needed), ETH has a send to an address typed, with a note that this links the two addresses.
 
 **What it hides and what it does not.** It hides who receives. The amount and time of the exit stay public, so use round amounts and let time pass. The announcement is not bound to the block body: a leader that skips it costs the recipient finding the payment, never the TAC. Scheme 1 is not post-quantum: a future quantum computer could link announcements to a meta-address. ERC-8441 scheme 3 (below) is the post-quantum option.
 
@@ -27,8 +38,12 @@ A Tacit chain exit can go to a one-time address, so the wallet that receives it 
 - Leader: `ANNOUNCE_PQ=1` sends them as `announce(3, ...)`; without it they are left alone.
 - Receiver: `pqScanner(trackingKey, spendingPk)` and `scanStealthPq(logs, scanner, spendingSk)`.
 - Vectors: `tests/vectors/erc8441-scheme3-exit.json`, made with the erc8441-ts reference.
+- Official vectors: `tests/erc8441-official-vectors.test.mjs` runs `dapp/stealth-pq.js` against the ERC's own `section-1.json` and `section-2.json` (ethereum/ERCs, `assets/erc-8441/vectors`, copied to `tests/vectors/erc8441-official/`): 25 of 29 rows run, the 4 keygen rows (V3-01, V3-02, V3-02a, V3-10) do not apply because the wallet derives its own keys.
 
 **Tests.**
-- `node tests/tacit-stealth-withdraw.test.mjs` (offline; vectors cross-checked with `@ephmoney/stealth-receive` 0.2.0, an independent implementation).
+- `node tests/tacit-stealth-withdraw.test.mjs` (offline; vectors cross-checked with ScopeLift stealth-address-sdk 1.0.0-beta.5, an independent implementation).
+- `node tests/tacit-leader-announce.test.mjs` (offline: the book on disk across a restart, landed amounts, `announceLeft`, expiry, a whole pass).
+- `node tests/stealth-receive.test.mjs` (offline: keys, registration, scan ranges and failures, the permit, the re-shield, and the ETH sweep on a bare anvil).
+- `node tests/stealth-inbox.test.mjs` (jsdom: Private receive end to end with the page's calls stood in) and `node tests/front-stealth-withdraw.test.mjs` (the Send form).
 - `node tests/stealth-pq.test.mjs` (offline: SHA3-256, the ERC-8441 reference vector, skips, leader gating, the ETH pool call intent).
-- `node tests/tacit-stealth-withdraw-node.test.mjs` and `node tests/tacit-stealth-withdraw-pq-node.test.mjs` (the real node with Halo2 proofs; `cargo build --release` first).
+- `node tests/tacit-stealth-withdraw-node.test.mjs` and `node tests/tacit-stealth-withdraw-pq-node.test.mjs` (the real node with Halo2 proofs; `cargo build --release` first). The first also re-shields from the one-time address by permit and checks the node holds the permit for the leader.

@@ -97,9 +97,12 @@ fn clean_announce(p: &Value, pq_ok: bool) -> Result<Value, String> {
     if tag.len() != 1 {
         return Err(bad());
     }
+    // the ephemeral key must be a point on the curve: one that is not cannot be scanned by anyone, so the exit would reach an address no
+    // recipient can find (the TAC is not lost to the protocol, but no wallet would ever show it)
+    let on_curve = |k: &[u8]| k.len() >= 33 && k256::PublicKey::from_sec1_bytes(&k[..33]).is_ok();
     match scheme {
         1 => {
-            if eph.len() != 33 || !(eph[0] == 2 || eph[0] == 3) {
+            if eph.len() != 33 || !(eph[0] == 2 || eph[0] == 3) || !on_curve(&eph) {
                 return Err(bad());
             }
             Ok(json!({ "ephemeralPublicKey": hx(&eph), "viewTag": hx(&tag) }))
@@ -110,7 +113,7 @@ fn clean_announce(p: &Value, pq_ok: bool) -> Result<Value, String> {
             if !pq_ok {
                 return Err("post-quantum exits are off on this node".into());
             }
-            if eph.len() != 1121 || !(eph[0] == 2 || eph[0] == 3) {
+            if eph.len() != 1121 || !(eph[0] == 2 || eph[0] == 3) || !on_curve(&eph) {
                 return Err(bad());
             }
             Ok(json!({ "scheme": 3, "ephemeralPublicKey": hx(&eph), "viewTag": hx(&tag) }))

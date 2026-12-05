@@ -1,6 +1,6 @@
 // Stealth withdrawals (ERC-5564 scheme 1, ERC-6538): the one-time address and announcement the wallet derives (dapp/stealth-withdraw.js), the same
 // bytes the leader sends (tacit-leader/announce.mjs), its announce-then-withdraw order and retries, and the receive side (scan, one-time key, permit).
-// Vectors cross-checked against @ephmoney/stealth-receive 0.2.0 (an independent implementation). Offline.
+// Vectors cross-checked against ScopeLift stealth-address-sdk 1.0.0-beta.5 generateStealthAddress (an independent implementation). Offline.
 //   node tests/tacit-stealth-withdraw.test.mjs
 import assert from 'node:assert/strict';
 import { secp, keccak_256 } from '../dapp/vendor/tacit-deps.min.js';
@@ -23,7 +23,7 @@ const logOf = (to, a, md, caller = '0x' + 'c0'.repeat(20)) => {
   return { topics: [SW.T_ANNOUNCE, SW.SCHEME_TOPIC, '0x' + word(BigInt(to)), '0x' + word(BigInt(caller))], data: '0x' + word(64) + word(64 + e.length / 2) + e + tail(md), transactionHash: '0x' + 'ab'.repeat(32), blockNumber: '0x5' };
 };
 
-// the ephemeral worked example meta-address, with a fixed ephemeral key: @ephmoney/stealth-receive 0.2.0 prepareStealthTarget gives these
+// a worked example meta-address, with a fixed ephemeral key: ScopeLift stealth-address-sdk 1.0.0-beta.5 generateStealthAddress gives these
 const META = '0x023be430d8668638a68ff14b443d0751feb962baac1ef8b19f7689b98ab7372672021e1d22fe68906d331fbf56d8d377da2c5ee96af9ff18773cdd62ba0e997282a3';
 const E = '0x' + '11'.repeat(32);
 const SDK = {
