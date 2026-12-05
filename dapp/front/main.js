@@ -7,7 +7,7 @@ const WARM_MODULES = ["/confidential-pool-ux.js?cb=9be1cfb4","/confidential-depl
 import '/storage-fallback.js';
 import * as OWNNODE from '/own-node.js?cb=ed1de110';
 import { secp, keccak_256, sha256, hmac, bytesToHex, hexToBytes, concatBytes } from '/vendor/tacit-deps.min.js';
-import { isMeta as isStealthMeta, parseMeta as parseStealthMeta } from '/stealth-withdraw.js?cb=1bce4182';
+import { isMeta as isStealthMeta, parseMeta as parseStealthMeta, moveMinimumWei, TAC_UNIT as STEALTH_UNIT } from '/stealth-withdraw.js?cb=c63522f7';
 import { ETH_NODES, ETH_LOG_NODES, BASE_NODES, ROBINHOOD_NODES, walletNode } from '/eth-nodes.js';
 import * as ETHN from '/eth-nodes.js';
 import { hedgedRpc, nodeHealth } from '/trade/rpc.js';
@@ -2058,11 +2058,12 @@ const hxStealthNote = () => { const n = $('#hx-stealth-note'); if (n) n.hidden =
 async function stealthInboxOpen() {
   if (!S.key) { toast('Open your Tacit wallet first, then Private receive.', false); openSheet('wallet'); return; }
   chainPqWarm();
-  const [m, [cf]] = await Promise.all([import('/stealth-inbox.js?cb=cc6e2d83'), chainMods()]);
+  const [m, [cf]] = await Promise.all([import('/stealth-inbox.js?cb=2a88ca68'), chainMods()]);
   const cfg = cf.tacitChain();
   m.openStealthInbox({
     walletPriv, pubHex: S.key.pubHex,
     rpc: (k, p) => rpc(k, p), logRpc: (k, p) => rpc(k, p, ETH_LOG_NODES),
+    chainId: 1,   // an ETH sweep is signed for Ethereum, whatever a node says its chain is
     chainClient,
     shieldBack: async (units) => {
       const t = await getUx(), priv = walletPriv(), index = await t.nextWrapIndex({ walletPriv: priv, ticker: 'TAC' });
@@ -2094,7 +2095,7 @@ function pqNudge(privHex, pubHex) {
 const CHAIN_HOP_WAIT = 5 * 60e3;
 const chainHopsStuck = () => (chainOn() && S.key && CH.pub === S.key.pubHex ? CH.hops.filter((h) => Date.now() - h.at > CHAIN_HOP_WAIT) : []);
 function chainLaneOf(privHex) { try { return LANE && chainOn() ? LANE.chainLane(privHex) : undefined; } catch { return undefined; } }
-const chainMods = lazy(() => Promise.all([import('/tacit-chain-config.js?cb=74171404'), import('/tacit-chain-client.js?cb=63716a4e'), import('/btc-pool-client.js?cb=59199aee'), import('/tacit-chain-route.js?cb=518fd1f3')]));
+const chainMods = lazy(() => Promise.all([import('/tacit-chain-config.js?cb=74171404'), import('/tacit-chain-client.js?cb=940f68b5'), import('/btc-pool-client.js?cb=59199aee'), import('/tacit-chain-route.js?cb=518fd1f3')]));
 function chainClient() {
   if (!chainOn() || !S.key) return Promise.reject(Object.assign(new Error('Open your Tacit wallet first.'), { said: true }));
   if (CH.pub !== S.key.pubHex) chainReset(S.key.pubHex);
@@ -11003,14 +11004,21 @@ async function hxSendChainQuote(units) {
   // a st:eth: meta-address, or an 0x address with the one-time toggle on, is a withdrawal to a fresh ERC-5564 address (stealth-withdraw.js)
   const stealth = chainStealthExits() && (isStealthMeta(HX.rcpt) || (hxRcptKind() === 'eth' && !!HX.stealth));
   const pq = stealth && !!HX.stealthPq && chainPqExits();
-  const out = hxRcptKind() === 'eth' || stealth, held = chainHeld(), q = await chainQuote(stealth ? (pq ? 'withdraw-stealth-pq' : 'withdraw-stealth') : out ? 'withdraw' : 'pay', units).catch(() => null), most = q?.most ?? held;
+  let qErr = null;
+  const out = hxRcptKind() === 'eth' || stealth, held = chainHeld(), q = await chainQuote(stealth ? (pq ? 'withdraw-stealth-pq' : 'withdraw-stealth') : out ? 'withdraw' : 'pay', units).catch((e) => { qErr = e; return null; }), most = q?.most ?? held;
+  // the leader this spend would go to does not announce stealth exits (the switch above reads the house leader's /state only): said before anything is proved
+  if (stealth && qErr?.noAnnounce) return { warn: true, line: qErr.message, rc: [] };
   const wait = CH.settling && held != null && units < held, over = most != null && units > most && !wait;
+  // what the recipient must hold at the one-time address to move it into their Tacit balance (the leader's sweep fee and the chain's own come out of it): less than that waits there
+  const moveMin = stealth && q?.move && units ? (moveMinimumWei(q.move.sweepFee, q.move.minUnits) + STEALTH_UNIT - 1n) / STEALTH_UNIT : null;
+  const dust = !over && moveMin != null && BigInt(units) < moveMin, moveShown = moveMin != null ? (moveMin + 9_999n) / 10_000n * 10_000n : null;   // shown rounded UP to 4 places: sending the figure shown always clears the minimum
   if (!over && !wait && units && HX.rcpt && !stealth) chainAhead(HX.rcChain?.raw === HX.rcpt ? HX.rcChain.to : hxTo(), units);
   return { warn: over, line: over ? (held != null && units <= held && most > 0n ? `With its fees, up to ${fmt(most, 8, 4)} TAC.` : `You hold ${fmt(held ?? 0n, 8, 4)} TAC on the Tacit chain.`)
     : wait && most != null && units > most ? 'Your last payment is settling: this one goes once it lands, in about a minute.' : '',
     rc: over ? [] : [['They get', `${fmt(units, 8, 4)} TAC ${stealth ? (pq ? 'at a post-quantum one-time address only they can open (ERC-8441 scheme 3); the amount is public' : 'at a one-time address only they can open; the amount is public') : out ? 'at that address, public' : 'on the Tacit chain'}`],
       chainFeeRow(q, out ? 'the exit fee, 0.1% and at least 0.002 TAC' : 'a pool share, at least 0.002 TAC') || ['Fees', out ? 'the exit fee and the leader’s fee' : 'a pool share and the leader’s fee'],
-      chainMergeRow(q), ['Proof', `on this device, ${chainProveSay()}`], out ? ['Sent out', 'by the leader once its block lands, no ETH from you'] : null, ...hxSendSees()],
+      chainMergeRow(q), ['Proof', `on this device, ${chainProveSay()}`], out ? ['Sent out', 'by the leader once its block lands, no ETH from you'] : null,
+      dust ? ['Heads up', `They need about ${fmt(moveShown, 8, 4)} TAC at the one-time address to move it into their Tacit balance: the leader’s fee and the chain’s come out of it. Sent below that, it waits there.`, 'warn'] : null, ...hxSendSees()],
     note: !over && q ? `Fees about ${fmt(q.holders + q.fee + (q.merge?.fee ?? 0n), 8, 4)} TAC.` : '' };
 }
 const hxLockAhead = (k = HX.send, units = hxUnits()) => {

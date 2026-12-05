@@ -77,6 +77,17 @@ try {
   await Promise.all([sh.submit(), landBlock()]);
   assert.ok(await alice.scan() > 0n);
 
+  // 0. a leader that does not say it announces one-time exits gets none: the exit, the quote for it and the registry form all refuse before any note is
+  // combined or proof made, and nothing waits; a plain withdrawal is not touched. Then the leader quotes that it announces, and the rest goes through.
+  await assert.rejects(alice.prepareWithdraw('0x0000000000000000000000000000000000000000', 10n * T, { stealth: META }), (er) => er.noAnnounce === true && /announcing/.test(er.message));
+  await assert.rejects(alice.withdrawStealth(RECIPIENT, 10n * T), (er) => er.noAnnounce === true);
+  await assert.rejects(alice.quote('withdraw-stealth', 10n * T), (er) => er.noAnnounce === true);
+  assert.ok((await alice.quote('withdraw', 10n * T)).most > 0n, 'a plain withdrawal quotes with no announcing leader');
+  assert.equal((await api('GET', '/mempool')).spends.length, 0);
+  assert.ok((await api('POST', '/fee', { fee: '0', stealthExits: true })).ok);
+  assert.ok((await alice.quote('withdraw-stealth', 10n * T)).move, 'a stealth exit quote names what the recipient will need to move it');
+  pass('a leader that does not announce stealth exits is refused before any note is combined; one that does is not');
+
   // 1. refused: an announcement that does not read, and one on a payment (no exit to an address); nothing waits after either
   const p = await alice.prepareWithdraw('0x0000000000000000000000000000000000000000', 10n * T, { stealth: META });
   const bad = await api('POST', '/spend', { ...p.spent.submission, announce: { ephemeralPublicKey: '0x04' + '11'.repeat(32), viewTag: '0x01' } });

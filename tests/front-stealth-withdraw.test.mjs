@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { frontPage } from './lib/front-page.mjs';
-import { isMeta, parseMeta } from '../dapp/stealth-withdraw.js';
+import { isMeta, parseMeta, moveMinimumWei, TAC_UNIT } from '../dapp/stealth-withdraw.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const page = frontPage(join(ROOT, 'dapp/index.html'));
@@ -65,17 +65,19 @@ await test('a st:eth: meta-address is not refused, and the line under the field 
 });
 
 const quoteSrc = cut(page, 'async function hxSendChainQuote(', 'const hxLockAhead = ');
-const quoteRun = async (HX) => {
+// the page's own fmt, so what the sender is shown is what the page would show
+const pageFmt = run(cut(page, 'function fmt(v, dec = 18, max = 4) {', 'function parseUnits('), {}, 'fmt').fmt;
+const quoteRun = async (HX, { quote = null, units = 25n * 10n ** 8n } = {}) => {
   const kinds = [], ahead = [];
   const q = run(quoteSrc, {
-    HX, html, isStealthMeta: isMeta, $: () => null, chainWarm: () => {}, chainHeld: () => 10n ** 10n, CH: {},
-    chainQuote: async (k) => { kinds.push(k); return { most: 10n ** 10n, holders: 0n, fee: 0n }; }, chainAhead: (...a) => ahead.push(a),
-    hxRcptKind: () => (/^0x[0-9a-fA-F]{40}$/.test(HX.rcpt) ? 'eth' : ''), hxTo: () => HX.rcpt, fmt: String, chainFeeRow: () => null,
+    HX, html, isStealthMeta: isMeta, moveMinimumWei, STEALTH_UNIT: TAC_UNIT, $: () => null, chainWarm: () => {}, chainHeld: () => 10n ** 10n, CH: {},
+    chainQuote: async (k) => { kinds.push(k); return quote ? quote(k) : { most: 10n ** 10n, holders: 0n, fee: 0n }; }, chainAhead: (...a) => ahead.push(a),
+    hxRcptKind: () => (/^0x[0-9a-fA-F]{40}$/.test(HX.rcpt) ? 'eth' : ''), hxTo: () => HX.rcpt, fmt: pageFmt, chainFeeRow: () => null,
     feeShareRow: () => null, hxSendSees: () => [], chainMergeRow: () => null, chainProveSay: () => 'about a minute',
     chainPqExits: () => !!HX.pqExits, chainStealthExits: () => HX.stealthExits !== false,
   }, 'hxSendChainQuote');
-  const r = await q.hxSendChainQuote(25n * 10n ** 8n);
-  return { kinds, ahead, they: r.rc[0]?.[1] || '' };
+  const r = await q.hxSendChainQuote(units);
+  return { kinds, ahead, they: r.rc[0]?.[1] || '', rc: r.rc, warn: r.warn, line: r.line };
 };
 
 await test('the quote is a withdrawal for a meta-address and for an 0x address with the toggle on, and nothing is proved ahead for them', async () => {
@@ -91,6 +93,55 @@ await test('the quote is a withdrawal for a meta-address and for an 0x address w
   ok(/one-time/.test(r.they) && !/post-quantum/.test(r.they), 'PQ copy without the node flag: ' + J(r));
   r = await quoteRun({ rcpt: ADDR, send: 'ctac', stealth: true, stealthExits: false });
   ok(r.kinds[0] === 'withdraw' && r.ahead.length === 1 && !/one-time/.test(r.they), 'no stealth option when the node does not say its leader announces: ' + J(r));
+});
+
+// what a recipient needs at the one-time address to move a payment on: the leader's sweep fee 0.12 TAC and a fifth over it, and the least a shield can carry
+// (the chain's own fee 0.0666 TAC and a hair over it): 0.211 TAC
+const MOVE = { sweepFee: 12n * 10n ** 16n, fee: 6_660_000n, minUnits: 6_700_000n };
+const withMove = (extra = {}) => async () => ({ most: 10n ** 10n, holders: 0n, fee: 0n, move: MOVE, ...extra });
+
+await test('a one-time payment below what the recipient needs to move it carries a warning with that figure, rounded up; one at or over it carries none', async () => {
+  const st = { rcpt: META_OK, send: 'ctac' };
+  const heads = (r) => r.rc.filter((x) => x && x[0] === 'Heads up');
+  // 0.1 TAC: under 0.211
+  let r = await quoteRun(st, { quote: withMove(), units: 10n ** 7n });
+  ok(heads(r).length === 1 && heads(r)[0][2] === 'warn' && /about 0\.211 TAC at the one-time address/.test(heads(r)[0][1]) && /waits there/.test(heads(r)[0][1]), J(r.rc));
+  // the same for an 0x address with the toggle on
+  r = await quoteRun({ rcpt: ADDR, send: 'ctac', stealth: true }, { quote: withMove(), units: 10n ** 7n });
+  ok(heads(r).length === 1, J(r.rc));
+  // one unit under the least, and the least itself
+  const least = (moveMinimumWei(MOVE.sweepFee, MOVE.minUnits) + TAC_UNIT - 1n) / TAC_UNIT;
+  ok(least === 21_100_000n, String(least));
+  r = await quoteRun(st, { quote: withMove(), units: least - 1n });
+  ok(heads(r).length === 1, 'one unit under');
+  r = await quoteRun(st, { quote: withMove(), units: least });
+  ok(heads(r).length === 0, 'the least itself');
+  r = await quoteRun(st, { quote: withMove(), units: 25n * 10n ** 8n });
+  ok(heads(r).length === 0, '25 TAC');
+  // a figure that does not come out even is shown rounded UP, so sending what is shown always clears it (0.21060001 TAC is shown as 0.2107, not 0.2106)
+  r = await quoteRun(st, { quote: withMove({ move: { ...MOVE, minUnits: 6_660_001n } }), units: 10n ** 7n });
+  ok(heads(r).length === 1 && /about 0\.2107 TAC/.test(heads(r)[0][1]), J(r.rc));
+  // no warning for a plain withdrawal or a payment, whatever they hold, and none when the quote names no move
+  r = await quoteRun({ rcpt: ADDR, send: 'ctac', stealth: false }, { quote: withMove(), units: 10n ** 7n });
+  ok(heads(r).length === 0, 'a plain withdrawal');
+  r = await quoteRun(st, { quote: async () => ({ most: 10n ** 10n, holders: 0n, fee: 0n }), units: 10n ** 7n });
+  ok(heads(r).length === 0, 'a client that names no move');
+  // not while the send itself is refused for being over what the sender holds
+  r = await quoteRun(st, { quote: withMove({ most: 10n ** 6n }), units: 10n ** 7n });
+  ok(r.warn === true && heads(r).length === 0 && r.rc.length === 0, J(r));
+});
+
+await test('a leader that does not announce stealth exits is said so before anything is proved: the quote\'s error is the line, and nothing is quoted below it', async () => {
+  const st = { rcpt: META_OK, send: 'ctac' };
+  const err = Object.assign(new Error('No leader is announcing stealth exits right now, so nothing was sent: the recipient could not find the payment.'), { noAnnounce: true });
+  let r = await quoteRun(st, { quote: async () => { throw err; } });
+  ok(r.warn === true && r.line === err.message && r.rc.length === 0 && !r.ahead.length, J(r));
+  // any other failure of the quote is no such line (the quote is simply missing, as before)
+  r = await quoteRun(st, { quote: async () => { throw new Error('the leader did not answer'); } });
+  ok(r.line !== 'the leader did not answer' && r.rc.length > 0, J(r));
+  // and a plain withdrawal or payment is never told that a leader is not announcing
+  r = await quoteRun({ rcpt: ADDR, send: 'ctac', stealth: false }, { quote: async () => { throw err; } });
+  ok(r.line !== err.message, J(r));
 });
 
 const payRun = async (HX, raw) => {
@@ -119,7 +170,8 @@ await test('the Send button passes the typed text through, and the toggle is dra
   ok(/if \(k === 'ctac'\) return S\.key && u \? hxChainPayGo\(u, hxRcptKind\(\) === 'eth' \? hxTo\(\) : HX\.rcpt\)/.test(page), 'the ctac send does not pass HX.rcpt');
   ok(/id="hx-stealth-l"\$\{HX\.send === 'ctac' && chainStealthExits\(\) \? '' : html` hidden`\}><input type="checkbox" id="hx-stealth"\$\{HX\.stealth \? html` checked` : ''\}>/.test(page), 'the toggle markup');
   ok(/sx\.onchange = \(e\) => \{ HX\.stealth = !!e\.target\.checked; hxStealthNote\(\); hxQuoteSoon\(true\); \}/.test(page), 'the toggle does not keep its state, or does not show the note');
-  ok(/import \{ isMeta as isStealthMeta, parseMeta as parseStealthMeta \} from '\/stealth-withdraw\.js(\?cb=[0-9a-f]+)?'/.test(page), 'the import');
+  ok(/import \{ isMeta as isStealthMeta, parseMeta as parseStealthMeta(, [A-Za-z_]+( as [A-Za-z_]+)?)* \} from '\/stealth-withdraw\.js(\?cb=[0-9a-f]+)?'/.test(page), 'the import');
+  ok(/import \{[^}]*\bmoveMinimumWei\b[^}]*\} from '\/stealth-withdraw\.js/.test(page), 'the Send tab reads the Move minimum from stealth-withdraw.js, the one place it is worked out');
 });
 
 await test('the PQ toggle is off by default, hidden unless the node advertises pqExits, and keeps its state', async () => {

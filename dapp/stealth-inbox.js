@@ -44,7 +44,7 @@ export function makeInbox(ctx, root) {
   const keys = SR.stealthKeys(ctx.walletPriv());
   const K = `tacit-stealth-inbox:${String(ctx.pubHex || keys.meta).slice(0, 24)}`;
   const saved = (() => { try { return JSON.parse(ctx.storage.get(K) || 'null'); } catch { return null; } })();
-  const S = { next: Number(saved?.next ?? ctx.scanFrom ?? 0), hits: Array.isArray(saved?.hits) ? saved.hits : [], held: new Map(), reg: null, regPq: null, regAddr: null, busy: '', note: '', bad: false, progress: '', dest: {}, pq: null, pqKeys: null };
+  const S = { next: Number(saved?.next ?? ctx.scanFrom ?? 0), hits: Array.isArray(saved?.hits) ? saved.hits : [], held: new Map(), heldErr: false, terms: null, reg: null, regPq: null, regAddr: null, busy: '', note: '', bad: false, progress: '', dest: {}, pq: null, pqKeys: null };
   const save = () => ctx.storage.set(K, JSON.stringify({ next: S.next, hits: S.hits }));
   const say = (text, bad = false) => { S.note = text; S.bad = bad; paint(); };
   const logs = ctx.logRpc || ctx.rpc;
@@ -82,16 +82,18 @@ export function makeInbox(ctx, root) {
       say(`Registered. Senders who type ${short(S.regAddr)} now pay a one-time address. Transaction ${short(h, 8)}.`);
     } catch (e) { say(said(e), true); } finally { S.busy = ''; paint(); }
   }
-  async function scan() {
+  // `from`: a block to read from instead of where the last scan left off (the "scan again from the start" button gives the first block there could be a payment in).
+  // The newest SR.SCAN_OVERLAP blocks are read again by the next scan: the page asks several nodes, so a scan's head and its logs can come from different ones.
+  async function scan({ from: at = null } = {}) {
     if (S.busy) return;
     S.busy = 'scan'; S.progress = ''; say('Looking for payments to you…');
     try {
-      const from = S.next, onProgress = (p) => { S.progress = `${Math.round(((p.at - p.from + 1) / Math.max(1, p.to - p.from + 1)) * 100)}%`; paint(); };
-      const r = await SR.scanAnnouncements({ rpcCall: logs, keys, from, onProgress });
+      const from = at == null ? S.next : Number(at), onProgress = (p) => { S.progress = `${Math.round(((p.at - p.from + 1) / Math.max(1, p.to - p.from + 1)) * 100)}%`; paint(); };
+      const r = await SR.scanAnnouncements({ rpcCall: logs, keys, from, onProgress, overlap: SR.SCAN_OVERLAP });
       let found = merge(r.hits);
       if (S.pq) {
         S.progress = ''; say('Looking for post-quantum payments to you…');
-        const r3 = await S.pq.scanAnnouncementsPq({ rpcCall: logs, keys: S.pqKeys, from, to: r.next - 1, onProgress });
+        const r3 = await S.pq.scanAnnouncementsPq({ rpcCall: logs, keys: S.pqKeys, from, to: r.end, onProgress, overlap: SR.SCAN_OVERLAP });
         found += merge(r3.hits);
       }
       S.next = r.next; save();
@@ -109,12 +111,25 @@ export function makeInbox(ctx, root) {
     for (const h of hits) { const k = SR.keptOf(h), a = k.stealthAddress.toLowerCase(); if (!have.has(a)) { have.add(a); S.hits.push(k); n++; } }
     return n;
   };
+  // what each one-time address holds NOW, from the chain: this is what the rows show and what they offer (an announcement is anyone's to write, so what it
+  // says it paid names no amount here and decides no action)
   async function readHeld() {
     if (!S.hits.length) return;
-    const rows = await SR.holdings(S.hits, { rpcCall: ctx.rpc, blocks: ctx.blocks }).catch(() => []);
-    for (const r of rows) S.held.set(r.address, r);
+    const rows = await SR.holdings(S.hits, { rpcCall: ctx.rpc, blocks: ctx.blocks }).catch(() => null);
+    S.heldErr = !rows;
+    for (const r of rows || []) S.held.set(r.address, r);
     paint();
+    if (rows?.some((r) => r.tac > 0n)) await readTerms();
   }
+  // what moving TAC costs right now (the leader's sweep fee and the chain's own), so a row below it says so instead of offering a move that would stop
+  async function readTerms() {
+    try {
+      const q = await (await ctx.chainClient()).quote('shield', 1n);
+      S.terms = { sweepFee: BigInt(q.sweepFee ?? 0n), minUnits: typeof q.minUnits === 'bigint' ? q.minUnits : 0n };
+      paint();
+    } catch { /* no quote: the move is offered, and its own check says what is missing */ }
+  }
+  const moveMinimum = () => (S.terms ? SW.moveMinimumWei(S.terms.sweepFee, S.terms.minUnits) : null);
   const hitOf = async (addr) => {
     const h = S.hits.find((x) => x.stealthAddress === addr);
     if (h.scheme !== 3) return { ...h, stealthPrivateKey: SR.oneTimeKey(keys, h.ephemeralPublicKey, h.stealthAddress) };
@@ -128,7 +143,10 @@ export function makeInbox(ctx, root) {
     try {
       const client = await ctx.chainClient();
       const r = await SR.reshieldStealth({ client, rpcCall: ctx.rpc, hit: await hitOf(addr), back: async (units) => (back = await ctx.shieldBack(units)).back, onStatus: (t) => typeof t === 'string' && say(t) });
-      say(`Handed to the leader: ${fmt18(r.units * SW.TAC_UNIT)} TAC goes into your Tacit chain balance once its block lands (fee ${fmt18(r.fee)} TAC, paid from the one-time address). No ETH was needed.`);
+      // what reaches the balance is what the shield carries less the chain's own fee, which comes off in the block; the leader's sweep fee is paid on top, from the one-time address
+      const lands = r.arrives != null ? `about ${fmt18(r.arrives * SW.TAC_UNIT)} TAC reaches` : `${fmt18(r.units * SW.TAC_UNIT)} TAC goes into`;
+      const fees = r.chainFee != null ? ` The chain takes its own fee (${fmt18(r.chainFee * SW.TAC_UNIT)} TAC) from that, and the leader’s fee (${fmt18(r.fee)} TAC) is paid from the one-time address.` : ` The leader’s fee (${fmt18(r.fee)} TAC) is paid from the one-time address.`;
+      say(`Handed to the leader: ${lands} your Tacit chain balance once its block lands.${fees} No ETH was needed.`);
       r.submitted.then(() => { ctx.toast?.('Moved into your Tacit chain balance'); readHeld(); }, (e) => { readHeld(); say(`${said(e)}. Scan again in a while: if the permit was not used, the TAC is still at the one-time address and can be moved again.`, true); });
     } catch (e) { back?.release?.(); say(said(e), true); } finally { S.busy = ''; paint(); }
   }
@@ -138,28 +156,42 @@ export function makeInbox(ctx, root) {
     if (!/^0x[0-9a-fA-F]{40}$/.test(to)) return say('Type the 0x address to send it to.', true);
     S.busy = addr; say('Signing with the one-time key…');
     try {
-      const tx = await SR.sweepEthTx({ rpcCall: ctx.rpc, hit: await hitOf(addr), to });
+      // signed for the chain the page is on (1: the TAC token and its leader are Ethereum's), not for the one a node says
+      const tx = await SR.sweepEthTx({ rpcCall: ctx.rpc, hit: await hitOf(addr), to, chainId: ctx.chainId ?? 1 });
       const h = await ctx.sendRaw(tx.raw);
       say(`Sent ${fmt18(tx.value, 6)} ETH to ${short(to)}. Transaction ${short(h, 8)}.`);
       readHeld();
     } catch (e) { say(said(e), true); } finally { S.busy = ''; paint(); }
   }
 
+  // A row says what its address holds now (S.held, read from the chain) and offers what that allows. What the announcement said it paid (its token and
+  // amount are whatever the sender wrote, and anyone may announce to these keys) is not shown and decides nothing: a made-up "1,000,000 TAC" is no row, and an
+  // announcement that got in first with other words cannot hide what the address holds.
+  const isNothing = (held) => held && held.tac === 0n && held.eth === 0n && held.owed === 0n;
+  const who = (h) => `${h.scheme === 3 ? '<span class="tag">post-quantum</span> ' : ''}<span class="mono" title="${esc(h.stealthAddress)}">${esc(short(h.stealthAddress))}</span>${h.tx ? ` <a href="${esc(ctx.txUrl?.(h.tx) || '#')}" target="_blank" rel="noopener">tx</a>` : ''}`;
   function row(h) {
-    const held = S.held.get(h.stealthAddress), busy = S.busy === h.stealthAddress, isTac = (h.token || '').toLowerCase() === SW.TAC_TOKEN.toLowerCase();
-    const paid = h.amount != null ? `${fmt18(h.amount)} ${isTac ? 'TAC' : h.token === 'ETH' ? 'ETH' : esc(short(h.token || 'token'))}` : 'a payment';
-    let state = 'Reading…', act = '';
-    if (held) {
-      if (isTac && held.owed > 0n) state = 'Landed, waiting for the leader to pay it out to the one-time address.';
-      else if (isTac && held.tac > 0n) {
-        state = `Holds ${fmt18(held.tac)} TAC.`;
-        act = `<button class="btn" type="button" data-reshield="${esc(h.stealthAddress)}"${S.busy ? ' disabled' : ''}>${busy ? 'Moving…' : 'Move into my Tacit chain balance'}</button><p class="note mute">No ETH needed: the one-time key signs a permit and the leader takes its fee in TAC.</p>`;
-      } else if (h.token === 'ETH' && held.eth > 0n) {
-        state = `Holds ${fmt18(held.eth, 6)} ETH.`;
-        act = `<input class="addr" type="text" placeholder="0x… to send it to" data-dest="${esc(h.stealthAddress)}" value="${esc(S.dest[h.stealthAddress] || '')}"><button class="btn ghost" type="button" data-sendeth="${esc(h.stealthAddress)}"${S.busy ? ' disabled' : ''}>${busy ? 'Sending…' : 'Send'}</button><p class="note warn">Sending it on links this one-time address to the one you type. A fresh address keeps it private.</p>`;
-      } else state = 'Moved on: nothing left at this address.';
+    const held = S.held.get(h.stealthAddress), busy = S.busy === h.stealthAddress;
+    if (!held) return `<li class="st-row"><div><b>${S.heldErr ? 'Not read' : 'Reading…'}</b> ${who(h)}</div><p class="note">${S.heldErr ? 'Could not read what this address holds. Scan again in a moment.' : 'Reading what this address holds…'}</p></li>`;
+    const head = [], notes = [], acts = [];
+    if (held.owed > 0n) { head.push(`${fmt18(held.owed)} TAC`); notes.push('Landed, waiting for the leader to pay it out to the one-time address.'); }
+    if (held.tac > 0n) {
+      head.push(`${fmt18(held.tac)} TAC`); notes.push(`Holds ${fmt18(held.tac)} TAC.`);
+      const need = moveMinimum();
+      acts.push(need != null && held.tac < need
+        ? `<p class="note warn">Moving it takes at least ${SR.tacUp(need)} TAC at this address: the leader’s fee and the chain’s own fee come out of it. Fees follow Ethereum gas, so it may be movable later.</p>`
+        : `<button class="btn" type="button" data-reshield="${esc(h.stealthAddress)}"${S.busy ? ' disabled' : ''}>${busy ? 'Moving…' : 'Move into my Tacit chain balance'}</button><p class="note mute">No ETH needed: the one-time key signs a permit and the leader takes its fee in TAC.</p>`);
     }
-    return `<li class="st-row"><div><b>${paid}</b>${h.scheme === 3 ? ' <span class="tag">post-quantum</span>' : ''} <span class="mono" title="${esc(h.stealthAddress)}">${esc(short(h.stealthAddress))}</span>${h.tx ? ` <a href="${esc(ctx.txUrl?.(h.tx) || '#')}" target="_blank" rel="noopener">tx</a>` : ''}</div><p class="note">${esc(state)}</p>${act}</li>`;
+    if (held.eth > 0n) {
+      head.push(`${fmt18(held.eth, 6)} ETH`); notes.push(`Holds ${fmt18(held.eth, 6)} ETH.`);
+      acts.push(`<input class="addr" type="text" placeholder="0x… to send it to" data-dest="${esc(h.stealthAddress)}" value="${esc(S.dest[h.stealthAddress] || '')}"><button class="btn ghost" type="button" data-sendeth="${esc(h.stealthAddress)}"${S.busy ? ' disabled' : ''}>${busy ? 'Sending…' : 'Send'}</button><p class="note warn">Sending it on links this one-time address to the one you type. A fresh address keeps it private.</p>`);
+    }
+    return `<li class="st-row"><div><b>${esc(head.join(' and '))}</b> ${who(h)}</div><p class="note">${esc(notes.join(' '))}</p>${acts.join('')}</li>`;
+  }
+  // an address with nothing left (moved on, or announced to these keys and never paid): kept out of the way, under one line
+  const goneRow = (h) => `<li class="st-row"><div>${who(h)}</div><p class="note">Nothing left at this address.</p></li>`;
+  function list() {
+    const live = S.hits.filter((h) => !isNothing(S.held.get(h.stealthAddress))), gone = S.hits.filter((h) => isNothing(S.held.get(h.stealthAddress)));
+    return `${live.length ? `<ul class="st-list">${live.map(row).join('')}</ul>` : ''}${gone.length ? `<details class="st-gone"><summary>${gone.length} with nothing left to move</summary><ul class="st-list">${gone.map(goneRow).join('')}</ul></details>` : ''}`;
   }
   function pqPart() {
     const r = S.regPq === 'same' ? `<p class="note">Registered under scheme 3 to <span class="mono">${esc(short(S.regAddr))}</span>.</p>`
@@ -185,19 +217,23 @@ export function makeInbox(ctx, root) {
       ${S.pq ? pqPart() : ''}
       <h3>Payments to you</h3>
       <button class="btn" type="button" data-scan${S.busy ? ' disabled' : ''}>${S.busy === 'scan' ? `Scanning${S.progress ? ` ${S.progress}` : ''}…` : 'Scan for payments'}</button>
-      <p class="note mute">Read from block ${S.next.toLocaleString('en-US')} on. Kept on this device: what was found and where to go on, no keys.</p>
-      ${S.hits.length ? `<ul class="st-list">${S.hits.map(row).join('')}</ul>` : '<p class="note mute">None found yet.</p>'}
+      <p class="note mute">Read from block ${S.next.toLocaleString('en-US')} on; the newest blocks are read again each time. Kept on this device: what was found and where to go on, no keys.</p>
+      <button class="btn ghost" type="button" data-rescan${S.busy ? ' disabled' : ''}>Scan again from the start</button>
+      ${S.hits.length ? list() : '<p class="note mute">None found yet.</p>'}
       <p class="${S.bad ? 'note err' : 'status'}" id="st-note" aria-live="polite">${esc(S.note)}</p>`;
     root.querySelector('[data-copy]')?.addEventListener('click', () => { globalThis.navigator?.clipboard?.writeText?.(keys.st); ctx.toast?.('Copied'); });
     root.querySelector('[data-register]')?.addEventListener('click', register);
     root.querySelector('[data-copy-pq]')?.addEventListener('click', () => { globalThis.navigator?.clipboard?.writeText?.(S.pqKeys.st); ctx.toast?.('Copied'); });
     root.querySelector('[data-register-pq]')?.addEventListener('click', registerPq);
-    root.querySelector('[data-scan]')?.addEventListener('click', scan);
+    root.querySelector('[data-scan]')?.addEventListener('click', () => scan());
+    root.querySelector('[data-rescan]')?.addEventListener('click', rescan);
     for (const b of root.querySelectorAll('[data-reshield]')) b.addEventListener('click', () => reshield(b.dataset.reshield));
     for (const b of root.querySelectorAll('[data-sendeth]')) b.addEventListener('click', () => sendEth(b.dataset.sendeth));
     for (const i of root.querySelectorAll('[data-dest]')) i.addEventListener('input', (e) => { S.dest[i.dataset.dest] = e.target.value; });
   }
   const ready = pqLoad().then(() => paint());
   if (S.hits.length) readHeld();
-  return { paint, registration, scan, register, registerPq, reshield, sendEth, readHeld, ready, state: S, keys };
+  // reads the Announcer again from the first block a payment to this wallet could be in (what was found stays: a payment seen twice is one row)
+  function rescan() { return scan({ from: Number(ctx.scanFrom ?? 0) }); }
+  return { paint, registration, scan, rescan, register, registerPq, reshield, sendEth, readHeld, ready, state: S, keys };
 }
