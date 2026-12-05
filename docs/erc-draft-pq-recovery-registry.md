@@ -3,7 +3,7 @@ eip: 8810
 title: Post-Quantum Recovery Registry
 description: Accounts commit early to a post-quantum key. Only a hash secret can change it, never ECDSA.
 author: z0r0z (@z0r0z)
-discussions-to: TBD
+discussions-to: https://ethereum-magicians.org/t/erc-8810-post-quantum-recovery-registry/30626
 status: Draft
 type: Standards Track
 category: ERC
