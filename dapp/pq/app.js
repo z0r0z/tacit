@@ -8,6 +8,7 @@ import { WORDS } from '/vendor/bip39-english.js';
 import { makePqCore, REGISTRY, DEADLINE_SECONDS, ROTATION_DELAY } from '/pq/core.js?cb=e2156938';
 import { bodyType } from '../rpc-body.js';
 import { guardProvider, declinedWords } from '../wallet-prompts.js';
+import { announceWalletConnect, wcSheets, overlayHost, WC_PROJECT_ID } from '/walletconnect.js?cb=4740866f';
 import { ETH_NODES } from '/eth-nodes.js';
 
 const WORDS_SHA256 = '2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda';
@@ -71,7 +72,17 @@ const ERRORS = Object.fromEntries([
 const why = (e) => (e?.revert && ERRORS[String(e.data || '').slice(0, 10)]) || walletWords(e);
 
 // ── wallet ──
-const provider = () => guardProvider(window.ethereum || null);
+// The browser's own wallet (an extension, or a wallet app's built-in browser) or, where there is none or the person asks for it, a wallet
+// app paired through WalletConnect: a QR code on a computer, the app's own button on a phone. Its code loads only when it is used.
+const WC = announceWalletConnect({
+  projectId: WC_PROJECT_ID, chains: [1], rpcMap: { 1: ETH_NODES[0] },
+  metadata: { name: 'tacit pq', description: 'A post-quantum backup for your Ethereum account (ERC-8810).', url: location.origin, icons: [`${location.origin}/tac-logo.png`] },
+  ...wcSheets(overlayHost()),
+});
+const injected = () => window.ethereum || null;
+let chosen = null;
+// (WalletConnect's requests go to a phone, so the guard that paces an extension's prompts is not put on them)
+const provider = () => (chosen === WC.provider ? WC.provider : guardProvider(chosen || injected()));
 const walletWords = (e) => (e?.code === 4001 || /user (rejected|denied)/i.test(e?.message || '') ? declinedWords(e) : String(e?.message || e).slice(0, 240));
 async function ensureChain() {
   if (parseInt(await provider().request({ method: 'eth_chainId' }), 16) === 1) return;
@@ -100,12 +111,28 @@ function clearPhrase() { if (S.E) S.E.fill(0); S.E = null; S.words = null; S.ask
 function forget() { clearPhrase(); if (S.rot?.old) S.rot.old.fill(0); S.rot = null; }
 const rotating = () => S.phase.startsWith('rot-');
 
-async function connect() {
-  if (!provider()) throw new Error('No wallet found in this browser.');
+// how: 'wc' pairs a wallet app; otherwise the browser's wallet, or WalletConnect where the browser has none.
+async function connect(how) {
+  const p = how === 'wc' || !injected() ? WC.provider : injected();
+  listen(p);
+  chosen = p;
   const accts = await provider().request({ method: 'eth_requestAccounts' });
+  if (!accts?.[0]) throw new Error('The wallet shared no account.');
   await ensureChain();
   await useAccount(accts[0]);
 }
+const heard = new WeakSet();
+function listen(p) {
+  if (!p?.on || heard.has(p)) return;
+  heard.add(p);
+  p.on('accountsChanged', (a) => {
+    if (chosen && chosen !== p) return;
+    chosen = a?.[0] ? p : null;
+    useAccount(a?.[0] || null).catch(() => {});
+  });
+}
+// (closing the pairing sheet is not an error)
+const go = (how) => connect(how).catch((e) => { const w = /cancelled/i.test(e?.message || '') ? '' : walletWords(e); say(OUT.make, w, w ? 'err' : ''); });
 async function useAccount(a) {
   if (lc(a) !== lc(S.account)) { forget(); S.phase = 'idle'; S.tx = null; say(OUT.make, ''); }
   S.account = a ? C.checksum(a) : null;
@@ -394,7 +421,11 @@ function checkPhrase() {
 }
 
 // ── paint ──
+// Q-Day, the page's game, and the formation behind the page: loaded after the page is up, and quiet whenever words are on screen.
+const arcade = () => import('/pq/invaders.js?cb=d6a01053');
+const playQDay = () => arcade().then((m) => m.play()).catch(() => {});
 function paint() {
+  document.documentElement.dataset.quiet = S.words || rotating() ? '1' : '';
   const chip = $('#wallet-chip');
   chip.hidden = false;
   $('#wallet-label').textContent = S.account ? short(S.account, 4) : 'Connect';
@@ -407,7 +438,7 @@ const steps = (at) => h('ol', { class: 'steps', 'aria-label': `Step ${at + 1} of
 const flow = () => h('ol', { class: 'flow' },
   h('li', {}, h('div', {}, h('b', {}, 'Connect'), h('span', {}, 'The account to protect. Nothing is spent yet.'))),
   h('li', {}, h('div', {}, h('b', {}, 'Write down 24 words'), h('span', {}, 'Made in this tab. They never leave it.'))),
-  h('li', {}, h('div', {}, h('b', {}, 'Register'), h('span', {}, 'One transaction records the key’s fingerprint. No fee.'))));
+  h('li', {}, h('div', {}, h('b', {}, 'Register'), h('span', {}, 'One transaction records the key’s fingerprint. Gas only, no fee.'))));
 const notWallet = () => h('p', { class: 'note' }, 'These words are a backup, not a wallet: never type them into a wallet app.');
 const wordList = () => h('ol', { class: 'words', translate: 'no' }, S.words.map((w) => h('li', {}, w)));
 // The three words asked back, and the button they turn on.
@@ -418,8 +449,14 @@ function askPanel(id, label, onclick) {
   return [h('div', { class: 'asks' }, inputs), h('button', { id, class: 'btn', type: 'button', onclick, disabled: true, 'aria-busy': S.busy ? 'true' : null }, label)];
 }
 function makePanel() {
-  const head = h('div', { class: 'eyebrow' }, 'Your account', S.account ? scan(`address/${S.account}`, short(S.account)) : null);
-  if (!S.account) return [flow(), h('button', { class: 'btn', type: 'button', onclick: () => connect().catch((e) => say(OUT.make, walletWords(e), 'err')) }, 'Connect wallet'), OUT.make];
+  const head = h('div', { class: 'eyebrow' }, 'Your account', S.account ? h('span', {}, scan(`address/${S.account}`, short(S.account)),
+    chosen === WC.provider ? [' · ', h('button', { class: 'linkbtn inl', type: 'button', onclick: () => WC.disconnect() }, 'disconnect')] : null) : null);
+  if (!S.account) {
+    return [flow(),
+      h('button', { class: 'btn', type: 'button', onclick: () => go() }, 'Connect wallet'),
+      injected() ? h('button', { class: 'linkbtn', type: 'button', onclick: () => go('wc') }, 'Use a wallet app on your phone') : null,
+      OUT.make];
+  }
   if (!S.entry) return [head, h('p', { class: 'note' }, 'Reading…'), OUT.make];
   if (rotating()) return [head, h('p', { class: 'room' }, 'Change ', h('em', {}, 'key')), ...rotPanel(), OUT.make];
   if (S.phase === 'done' || S.entry.registered) {
@@ -434,6 +471,7 @@ function makePanel() {
         e.contestedAt ? kv('Disputed', h('span', { class: 'err' }, day(e.contestedAt))) : null,
         S.tx ? kv('Transaction', scan(`tx/${S.tx}`, short(S.tx, 8))) : null),
       S.phase === 'done' ? h('div', { class: 'callout good' }, h('b', {}, 'Keep your 24 words safe. '), S.source === 'pqid' ? 'Your PQ ID phrase opens this backup too.' : 'They are the only way to use or change this backup.') : null,
+      S.phase === 'done' ? h('button', { class: 'btn ghost', type: 'button', onclick: playQDay }, 'Celebrate: play Q-Day') : null,
       e.permanent ? null : h('button', { class: 'linkbtn', type: 'button', onclick: rotStart }, 'Change the backup key'),
       OUT.make];
   }
@@ -527,12 +565,14 @@ function boot() {
   $('#p-look-status').append(OUT.look);
   $('#look').addEventListener('submit', (ev) => { ev.preventDefault(); look(); });
   $('#check').addEventListener('submit', (ev) => { ev.preventDefault(); checkPhrase(); });
-  $('#wallet-chip').addEventListener('click', () => connect().catch((e) => say(OUT.make, walletWords(e), 'err')));
-  const p = window.ethereum;
-  if (p?.on) p.on('accountsChanged', (a) => useAccount(a?.[0] || null).catch(() => {}));
+  $('#wallet-chip').addEventListener('click', () => { if (S.account) $('#p-make').scrollIntoView({ behavior: 'smooth', block: 'start' }); else go(); });
+  const p = injected();
+  listen(p);
   // A wallet that already trusts this site gives the account without a prompt.
-  p?.request?.({ method: 'eth_accounts' }).then((a) => { if (a?.[0]) useAccount(a[0]).catch(() => {}); }).catch(() => {});
+  p?.request?.({ method: 'eth_accounts' }).then((a) => { if (a?.[0] && !chosen) { chosen = p; useAccount(a[0]).catch(() => {}); } }).catch(() => {});
   window.addEventListener('pagehide', forget);
+  $('#play').addEventListener('click', playQDay);
   paint();
+  setTimeout(() => arcade().then((m) => m.sky()).catch(() => {}), 1500);
 }
 boot();

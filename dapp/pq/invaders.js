@@ -1,0 +1,470 @@
+// Q-Day: the zorgs and zombis of the tacit crowd, marching on Ethereum. Two parts, both loaded only after the page is up:
+// - sky(): a faint formation stepping down behind the page. It draws only on each step, stops while a phrase is on screen
+//   (the page sets <html data-quiet>), in a hidden tab, and for anyone whose system asks for reduced motion.
+// - play(): the game, in its own dialog. The ETH ship holds the bottom behind lattice shields. Sound stays off until it is turned on,
+//   and is made here with Web Audio (bell chimes), so nothing else is downloaded.
+// The art is the crowd's own: the zorg SVGs are read rectangle by rectangle, the zombi pictures have their frame and background cut away.
+
+const ZORGS = [7, 42, 100, 1337, 2500].map((n) => `/crowd/art/zorg-${n}.svg`);
+const ZOMBIS = ['era-1', 'era-500', 'era-2500'].map((n) => `/zombi/assets/nft/${n}.png`);
+const HI = 'pq-qday-hi';
+const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+// (also while words are typed into any box: a phrase being checked)
+const quiet = () => document.documentElement.dataset.quiet === '1' || document.hidden || document.activeElement?.tagName === 'TEXTAREA';
+const canvas = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h });
+
+// ── art ──
+async function zorg(url) {
+  const svg = await (await fetch(url)).text();
+  const c = canvas(64, 64), g = c.getContext('2d');
+  for (const [, attrs] of svg.matchAll(/<rect\b([^>]*)\/>/g)) {
+    const a = Object.fromEntries([...attrs.matchAll(/([\w-]+)="([^"]*)"/g)].map((m) => [m[1], m[2]]));
+    if (a.width === '64' && a.height === '64') continue; // the tile's background and its tints
+    g.globalAlpha = a.opacity ? Number(a.opacity) : 1;
+    g.globalCompositeOperation = /^#0a1a0a$/i.test(a.fill) ? 'destination-out' : 'source-over'; // background-coloured cuts are holes
+    g.fillStyle = a.fill;
+    g.fillRect(+(a.x || 0), +(a.y || 0), +a.width, +a.height);
+  }
+  return c;
+}
+// A zombi picture without its octagon frame, its black and its stray specks, cropped to the creature.
+async function zombi(url) {
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  const N = img.naturalWidth, c = canvas(N, N), g = c.getContext('2d');
+  g.drawImage(img, 0, 0);
+  const d = g.getImageData(0, 0, N, N), p = d.data, mid = N / 2;
+  const keep = new Uint8Array(N * N);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const i = y * N + x, dx = Math.abs(x - mid), dy = Math.abs(y - mid);
+    keep[i] = dx <= N * 0.385 && dy <= N * 0.385 && dx + dy <= N * 0.6 && p[i * 4] + p[i * 4 + 1] + p[i * 4 + 2] > 70 ? 1 : 0;
+  }
+  // drop specks: any lit patch smaller than a block of the creature's own pixels
+  const seen = new Uint8Array(N * N), stack = [];
+  for (let s = 0; s < N * N; s++) {
+    if (!keep[s] || seen[s]) continue;
+    const patch = [];
+    stack.push(s); seen[s] = 1;
+    while (stack.length) {
+      const i = stack.pop(); patch.push(i);
+      const x = i % N;
+      for (const j of [i - 1, i + 1, i - N, i + N]) if (j >= 0 && j < N * N && Math.abs((j % N) - x) <= 1 && keep[j] && !seen[j]) { seen[j] = 1; stack.push(j); }
+    }
+    if (patch.length < (N / 18) ** 2) for (const i of patch) keep[i] = 0;
+  }
+  let x0 = N, y0 = N, x1 = 0, y1 = 0;
+  for (let i = 0; i < N * N; i++) {
+    if (!keep[i]) { p[i * 4 + 3] = 0; continue; }
+    const x = i % N, y = (i / N) | 0;
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+  }
+  g.putImageData(d, 0, 0);
+  const out = canvas(x1 - x0 + 1, y1 - y0 + 1);
+  out.getContext('2d').drawImage(c, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
+  return out;
+}
+let ART = null;
+const art = () => (ART ||= Promise.all([Promise.all(ZORGS.map(zorg)), Promise.all(ZOMBIS.map((u) => zombi(u).catch(() => null)))])
+  .then(([z, m]) => ({ zorgs: z, zombis: m.filter(Boolean) })));
+// One colour, keeping the sprite's shape (the sky draws silhouettes in the page's ink).
+function tint(src, color) {
+  const c = canvas(src.width, src.height), g = c.getContext('2d');
+  g.drawImage(src, 0, 0);
+  g.globalCompositeOperation = 'source-in';
+  g.fillStyle = color;
+  g.fillRect(0, 0, c.width, c.height);
+  return c;
+}
+const ETH = (() => {
+  const c = canvas(64, 64), g = c.getContext('2d');
+  g.scale(2, 2);
+  g.fillStyle = '#627EEA'; g.beginPath(); g.arc(16, 16, 16, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#fff';
+  for (const [d, a] of [['M16.498 4v8.87l7.497 3.35z', 0.602], ['M16.498 4L9 16.22l7.498-3.35z', 1], ['M16.498 21.968v6.027L24 17.616z', 0.602], ['M16.498 27.995v-6.028L9 17.616z', 1], ['M16.498 20.573l7.497-4.353-7.497-3.348z', 0.2], ['M9 16.22l7.498 4.353v-7.701z', 0.602]]) {
+    g.globalAlpha = a; g.fill(new Path2D(d));
+  }
+  return c;
+})();
+
+// ── the sky behind the page ──
+export async function sky() {
+  if (reduced() || document.getElementById('pq-sky')) return;
+  const { zorgs, zombis } = await art();
+  const c = Object.assign(canvas(1, 1), { id: 'pq-sky' });
+  c.setAttribute('aria-hidden', 'true');
+  document.body.prepend(c);
+  document.documentElement.classList.add('sky');
+  const g = c.getContext('2d');
+  let W = 0, H = 0, ink = '', marks = [], boss = [];
+  const S = { x: 0, y: 0, dir: 1, frame: 0, zombi: null, last: 0 };
+  function size() {
+    const r = Math.min(devicePixelRatio || 1, 2);
+    W = innerWidth; H = innerHeight;
+    c.width = W * r; c.height = H * r;
+    g.setTransform(r, 0, 0, r, 0, 0);
+    g.imageSmoothingEnabled = false;
+    const now = css('--ink');
+    if (now !== ink) { ink = now; marks = zorgs.map((z) => tint(z, ink)); boss = zombis.map((z) => tint(z, ink)); }
+    draw();
+  }
+  const cols = () => Math.max(4, Math.min(9, Math.floor(W / 110)));
+  const R = 3, GAP = 62, SZ = 26;
+  function draw() {
+    g.clearRect(0, 0, W, H);
+    const n = cols(), w = (n - 1) * GAP + SZ;
+    for (let r = 0; r < R; r++) for (let k = 0; k < n; k++) {
+      const m = marks[(r + k) % marks.length];
+      g.drawImage(m, S.x + k * GAP, S.y + r * GAP * 0.8 + ((k + S.frame) % 2) * 2, SZ, SZ);
+    }
+    if (S.zombi) g.drawImage(S.zombi.m, S.zombi.x, 64, 34, 34 * (S.zombi.m.height / S.zombi.m.width));
+    return w;
+  }
+  function step() {
+    c.style.opacity = quiet() ? '0' : '';
+    if (quiet()) return;
+    const w = (cols() - 1) * GAP + SZ;
+    S.frame++;
+    S.x += 14 * S.dir;
+    if (S.x + w > W - 12 || S.x < 12) { S.dir *= -1; S.x = Math.max(12, Math.min(S.x, W - 12 - w)); S.y += 22; }
+    if (S.y > H) S.y = -GAP * R;
+    if (!S.zombi && boss.length && Math.random() < 0.02) S.zombi = { m: boss[(Math.random() * boss.length) | 0], x: -40 };
+    draw();
+  }
+  function glide(t) {
+    if (!S.zombi) return;
+    requestAnimationFrame(glide);
+    if (quiet()) return;
+    if (t - S.last < 33) return;
+    S.last = t;
+    S.zombi.x += 2.2;
+    if (S.zombi.x > W + 40) S.zombi = null;
+    draw();
+  }
+  S.x = 12; S.y = 90;
+  size();
+  addEventListener('resize', size);
+  matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', size);
+  setInterval(() => { const had = !!S.zombi; step(); if (!had && S.zombi) requestAnimationFrame(glide); }, 760);
+}
+
+// ── sound ──
+// A bell: a few sine partials that ring out. The formation's march plays a pentatonic line whose tempo is the formation's.
+const NOTES = [440, 523.25, 659.25, 783.99, 880, 783.99, 659.25, 523.25];
+const PENTA = [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.66, 1318.5];
+function sound() {
+  let ac = null, master = null, on = false;
+  const ensure = () => {
+    if (ac) return ac.state === 'suspended' ? ac.resume() : null;
+    ac = new (window.AudioContext || window.webkitAudioContext)();
+    master = ac.createGain(); master.gain.value = 0.22; master.connect(ac.destination);
+  };
+  const bell = (f, vol = 0.5, dur = 0.9, at = 0) => {
+    if (!on || !ac) return;
+    const t = ac.currentTime + at;
+    for (const [mul, v] of [[1, 1], [2.01, 0.32], [3.02, 0.12]]) {
+      const o = ac.createOscillator(), e = ac.createGain();
+      o.type = 'sine'; o.frequency.value = f * mul;
+      e.gain.setValueAtTime(0.0001, t); e.gain.exponentialRampToValueAtTime(vol * v, t + 0.006); e.gain.exponentialRampToValueAtTime(0.0001, t + dur / mul);
+      o.connect(e).connect(master); o.start(t); o.stop(t + dur / mul + 0.05);
+    }
+  };
+  const sweep = (f0, f1, dur, type = 'triangle', vol = 0.18) => {
+    if (!on || !ac) return;
+    const t = ac.currentTime, o = ac.createOscillator(), e = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    e.gain.setValueAtTime(vol, t); e.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(e).connect(master); o.start(t); o.stop(t + dur + 0.02);
+  };
+  let n = 0;
+  return {
+    get on() { return on; },
+    toggle() { on = !on; if (on) ensure(); return on; },
+    march() { bell(NOTES[n++ % NOTES.length] / 2, 0.28, 0.5); },
+    shot() { sweep(1400, 700, 0.07, 'triangle', 0.08); },
+    hit() { bell(PENTA[(Math.random() * PENTA.length) | 0], 0.4, 0.8); },
+    boss() { [0, 2, 4, 7].forEach((k, i) => bell(PENTA[k % PENTA.length] * (k > 5 ? 2 : 1), 0.35, 0.9, i * 0.07)); },
+    hurt() { sweep(320, 60, 0.5, 'sawtooth', 0.12); },
+    wave() { [0, 1, 2, 3, 4, 5].forEach((k, i) => bell(PENTA[k], 0.32, 1.1, i * 0.09)); },
+    over() { [4, 3, 2, 0].forEach((k, i) => bell(PENTA[k] / 2, 0.35, 1.3, i * 0.22)); },
+  };
+}
+
+// ── the game ──
+const STYLE = `
+.qd { width: min(720px, 100vw); height: min(860px, 100dvh); max-width: 100vw; max-height: 100dvh; padding: 0; border: 1px solid var(--hair-2); border-radius: 22px; background: #07090c; color: #EDE5CF; overflow: hidden; box-shadow: var(--float); }
+.qd::backdrop { background: rgba(0,0,0,.72); }
+.qd-in { position: relative; display: flex; flex-direction: column; height: 100%; }
+.qd-top { display: flex; align-items: center; gap: 12px; padding: 12px 14px 10px 18px; font: 500 12px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: #A39B85; }
+.qd-top b { color: #EDE5CF; font-weight: 500; }
+.qd-top .sp { flex: 1; }
+.qd-top button { display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid rgba(237,229,207,.2); border-radius: 12px; background: none; color: #EDE5CF; cursor: pointer; font: 20px/1 var(--mono); }
+.qd-top button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.qd canvas { flex: 1; width: 100%; min-height: 0; touch-action: none; cursor: crosshair; display: block; }
+.qd-card { position: absolute; inset: 56px 0 0; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 24px; text-align: center; background: rgba(7,9,12,.55); }
+.qd-card[hidden] { display: none; }
+.qd-card h2 { margin: 0; font: 400 clamp(56px, 12vw, 92px)/.9 var(--serif); letter-spacing: -.03em; }
+.qd-card h2 em { color: #A39B85; }
+.qd-card p { margin: 0; max-width: 26em; color: #A39B85; font: 14px/1.5 var(--mono); }
+.qd-card .go { min-width: 200px; min-height: 52px; margin-top: 8px; padding: 0 22px; border: 0; border-radius: 14px; background: #EDE5CF; color: #07090c; font: 500 15px/1 var(--sans, var(--mono)); cursor: pointer; }
+.qd-card .keys { font-size: 12px; opacity: .8; }
+@media (max-width: 560px) { .qd { border-radius: 0; border: 0; width: 100vw; height: 100dvh; } }
+`;
+const ICON = {
+  off: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9l4 6M21 9l-4 6"/></svg>',
+  on: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>',
+};
+
+let open = null;
+export async function play() {
+  if (open) return open.showModal();
+  if (!document.getElementById('qd-style')) document.head.append(Object.assign(document.createElement('style'), { id: 'qd-style', textContent: STYLE }));
+  const d = document.createElement('dialog');
+  d.className = 'qd';
+  d.setAttribute('aria-label', 'Q-Day, a game');
+  d.innerHTML = `<div class="qd-in">
+    <div class="qd-top"><span>Score <b data-score>0</b></span><span>Wave <b data-wave>1</b></span><span class="sp"></span><span>Best <b data-hi>0</b></span>
+      <button type="button" data-sound aria-label="Sound on" aria-pressed="false">${ICON.off}</button><button type="button" data-close aria-label="Close">×</button></div>
+    <canvas></canvas>
+    <div class="qd-card" data-card><h2>Q-<em>Day</em></h2><p data-say>The zorgs are coming for every key on Ethereum. Hold the line behind the lattice.</p>
+      <button class="go" type="button" data-go>Start</button><p class="keys" data-keys></p></div></div>`;
+  document.body.append(d);
+  open = d;
+  const $ = (s) => d.querySelector(s);
+  const cv = $('canvas'), g = cv.getContext('2d');
+  const sfx = sound();
+  const touch = matchMedia('(pointer: coarse)').matches;
+  $('[data-keys]').textContent = touch ? 'Drag to move. Hold to fire.' : '← → to move · Space to fire · P to pause';
+  const { zorgs, zombis } = await art();
+  let best = Number(localStorage.getItem(HI) || 0);
+  $('[data-hi]').textContent = best;
+
+  let W = 0, H = 0;
+  const G = { state: 'title', score: 0, wave: 1, lives: 3 };
+  let ship, shot, bombs, aliens, fleet, shields, boss, bits, stars, keys = new Set(), aim = null, firing = false, last = 0, raf = 0, hurtUntil = 0, banner = null;
+
+  function size() {
+    const r = Math.min(devicePixelRatio || 1, 2), b = cv.getBoundingClientRect();
+    W = b.width; H = b.height;
+    cv.width = W * r; cv.height = H * r;
+    g.setTransform(r, 0, 0, r, 0, 0);
+    g.imageSmoothingEnabled = false;
+    stars = Array.from({ length: 70 }, () => ({ x: Math.random() * W, y: Math.random() * H, s: Math.random() * 1.4 + 0.3, v: Math.random() * 14 + 4 }));
+    if (ship) { ship.y = H - 48; ship.x = Math.min(ship.x, W - ship.w / 2); }
+  }
+  const unit = () => Math.max(26, Math.min(40, W / 15));
+  function newWave() {
+    const u = unit(), cols = W < 520 ? 6 : 8, rows = 4, gap = u * 1.35;
+    aliens = [];
+    for (let r = 0; r < rows; r++) for (let k = 0; k < cols; k++) aliens.push({ r, k, alive: true, art: zorgs[(rows - 1 - r + G.wave - 1) % zorgs.length], pts: (rows - r) * 10 });
+    fleet = { x: (W - (cols - 1) * gap - u) / 2, y: 40 + Math.min(G.wave - 1, 5) * u * 0.35, dir: 1, gap, u, cols, rows, t: 0, frame: 0 };
+    shields = [];
+    const n = W < 520 ? 3 : 4, cell = Math.max(5, Math.round(u / 6)), sw = 10, sh = 6;
+    for (let i = 0; i < n; i++) {
+      const x0 = ((i + 0.5) * W) / n - (sw * cell) / 2, y0 = H - 118;
+      for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
+        if ((y === 0 && (x === 0 || x === sw - 1)) || (y >= sh - 2 && x >= 3 && x <= 6)) continue;
+        shields.push({ x: x0 + x * cell, y: y0 + y * cell, c: cell, hp: 2 });
+      }
+    }
+    shot = null; bombs = []; boss = null;
+  }
+  function reset() {
+    Object.assign(G, { score: 0, wave: 1, lives: 3 });
+    ship = { x: W / 2, y: H - 48, w: 38 };
+    bits = [];
+    newWave();
+    hud();
+  }
+  function hud() {
+    $('[data-score]').textContent = G.score;
+    $('[data-wave]').textContent = G.wave;
+    if (G.score > best) { best = G.score; $('[data-hi]').textContent = best; }
+  }
+  const at = (a) => ({ x: fleet.x + a.k * fleet.gap, y: fleet.y + a.r * fleet.gap * 0.82 });
+  function burst(x, y, src, n = 22) {
+    const pal = src ? palette(src) : ['#EDE5CF'];
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, v = 60 + Math.random() * 180;
+      bits.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0.6 + Math.random() * 0.5, c: pal[(Math.random() * pal.length) | 0] });
+    }
+  }
+  const pals = new WeakMap();
+  function palette(src) {
+    if (pals.has(src)) return pals.get(src);
+    const s = canvas(16, 16), sg = s.getContext('2d');
+    sg.drawImage(src, 0, 0, 16, 16);
+    const p = sg.getImageData(0, 0, 16, 16).data, set = new Set();
+    for (let i = 0; i < p.length; i += 4) if (p[i + 3] > 200) set.add(`rgb(${p[i]},${p[i + 1]},${p[i + 2]})`);
+    const out = [...set].slice(0, 6);
+    pals.set(src, out.length ? out : ['#EDE5CF']);
+    return pals.get(src);
+  }
+  function hitShield(x, y, w, h) {
+    for (const s of shields) if (s.hp > 0 && x < s.x + s.c && x + w > s.x && y < s.y + s.c && y + h > s.y) { s.hp--; return true; }
+    return false;
+  }
+  function say(title, line, button) {
+    $('[data-card] h2').innerHTML = title;
+    $('[data-say]').textContent = line;
+    $('[data-go]').textContent = button;
+    $('[data-card]').hidden = false;
+    $('[data-go]').focus();
+  }
+  function start() {
+    if (G.state === 'over' || G.state === 'title') reset();
+    G.state = 'run';
+    $('[data-card]').hidden = true;
+    last = performance.now();
+    cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(tick);
+  }
+  function pause() {
+    if (G.state !== 'run') return;
+    G.state = 'paused';
+    say('Paused', 'The zorgs wait.', 'Resume');
+  }
+  function over() {
+    G.state = 'over';
+    sfx.over();
+    if (G.score >= best) localStorage.setItem(HI, String(best));
+    say(`Q-<em>Day</em>`, G.score && G.score >= best ? `New best: ${G.score}. Ethereum fell, but your backup holds.` : `Score ${G.score}. Ethereum fell, but your backup holds.`, 'Play again');
+  }
+
+  function update(dt, now) {
+    const u = fleet.u;
+    // ship
+    let vx = 0;
+    if (keys.has('ArrowLeft') || keys.has('a')) vx -= 1;
+    if (keys.has('ArrowRight') || keys.has('d')) vx += 1;
+    if (vx) ship.x += vx * 360 * dt;
+    else if (aim !== null) ship.x += Math.max(-1, Math.min(1, (aim - ship.x) / 12)) * 420 * dt;
+    ship.x = Math.max(ship.w / 2 + 6, Math.min(W - ship.w / 2 - 6, ship.x));
+    if ((firing || keys.has(' ') || keys.has('ArrowUp') || keys.has('w')) && !shot) { shot = { x: ship.x, y: ship.y - ship.w / 2 }; sfx.shot(); }
+    if (shot) {
+      shot.y -= 640 * dt;
+      if (shot.y < 0 || hitShield(shot.x - 1.5, shot.y, 3, 12)) shot = null;
+    }
+    // fleet: steps faster as it thins
+    const alive = aliens.filter((a) => a.alive);
+    const every = Math.max(0.05, 0.62 * (alive.length / aliens.length) ** 1.1 / (1 + (G.wave - 1) * 0.12));
+    fleet.t += dt;
+    if (fleet.t >= every) {
+      fleet.t = 0; fleet.frame++;
+      sfx.march();
+      const xs = alive.map((a) => at(a).x);
+      const lo = Math.min(...xs), hi = Math.max(...xs) + u, stepx = u * 0.28 * fleet.dir;
+      if (hi + stepx > W - 8 || lo + stepx < 8) { fleet.dir *= -1; fleet.y += u * 0.45; }
+      else fleet.x += stepx;
+    }
+    // hits on the fleet
+    for (const a of alive) {
+      const p = at(a);
+      if (shot && shot.x > p.x && shot.x < p.x + u && shot.y < p.y + u && shot.y + 12 > p.y) {
+        a.alive = false; shot = null; G.score += a.pts; sfx.hit(); burst(p.x + u / 2, p.y + u / 2, a.art); hud();
+      }
+      if (p.y + u >= ship.y - 10) { G.lives = 0; burst(ship.x, ship.y, ETH, 40); return over(); }
+      for (const s of shields) if (s.hp > 0 && p.x < s.x + s.c && p.x + u > s.x && p.y < s.y + s.c && p.y + u > s.y) s.hp = 0;
+    }
+    // bombs from the lowest zorg of a column
+    if (alive.length && Math.random() < dt * (0.9 + G.wave * 0.35)) {
+      const cols = [...new Set(alive.map((a) => a.k))], k = cols[(Math.random() * cols.length) | 0];
+      const a = alive.filter((b) => b.k === k).sort((x, y) => y.r - x.r)[0], p = at(a);
+      bombs.push({ x: p.x + u / 2, y: p.y + u, v: 170 + G.wave * 18 + Math.random() * 60 });
+    }
+    for (const b of bombs) {
+      b.y += b.v * dt;
+      if (hitShield(b.x - 2, b.y, 4, 10)) b.dead = true;
+      else if (now > hurtUntil && Math.abs(b.x - ship.x) < ship.w / 2 - 4 && b.y + 10 > ship.y - ship.w / 2 + 6 && b.y < ship.y + ship.w / 2) {
+        b.dead = true; G.lives--; hurtUntil = now + 1400; sfx.hurt(); burst(ship.x, ship.y, ETH, 30);
+        if (G.lives <= 0) return over();
+      }
+      if (b.y > H) b.dead = true;
+    }
+    bombs = bombs.filter((b) => !b.dead);
+    // a zombi crosses now and then
+    if (!boss && zombis.length && Math.random() < dt / 14) {
+      const dir = Math.random() < 0.5 ? 1 : -1, w = u * 1.4;
+      boss = { x: dir > 0 ? -w : W + w, y: 10, w, dir, m: zombis[(Math.random() * zombis.length) | 0] };
+    }
+    if (boss) {
+      boss.x += boss.dir * 120 * dt;
+      const h = boss.w * (boss.m.height / boss.m.width);
+      if (shot && shot.x > boss.x && shot.x < boss.x + boss.w && shot.y < boss.y + h) {
+        const pts = [100, 150, 200, 300][(Math.random() * 4) | 0];
+        G.score += pts; shot = null; sfx.boss(); burst(boss.x + boss.w / 2, boss.y + h / 2, boss.m, 40);
+        banner = { x: boss.x + boss.w / 2, y: boss.y + h / 2, t: 1.1, text: String(pts) }; boss = null; hud();
+      } else if (boss.x > W + boss.w * 2 || boss.x < -boss.w * 2) boss = null;
+    }
+    if (!aliens.some((a) => a.alive)) { G.wave++; sfx.wave(); banner = { x: W / 2, y: H / 2, t: 1.6, text: `Wave ${G.wave}` }; newWave(); hud(); }
+  }
+
+  function draw(now, dt) {
+    g.clearRect(0, 0, W, H);
+    g.fillStyle = '#EDE5CF';
+    for (const s of stars) { s.y += s.v * dt; if (s.y > H) s.y = 0; g.globalAlpha = 0.25 + s.s * 0.25; g.fillRect(s.x, s.y, s.s, s.s); }
+    g.globalAlpha = 1;
+    if (!aliens) return;
+    const u = fleet.u;
+    for (const a of aliens) if (a.alive) { const p = at(a), bob = (fleet.frame + a.k) % 2 ? 2 : 0; g.drawImage(a.art, p.x, p.y + bob, u, u); }
+    if (boss) g.drawImage(boss.m, boss.x, boss.y, boss.w, boss.w * (boss.m.height / boss.m.width));
+    for (const s of shields) if (s.hp > 0) { g.fillStyle = s.hp > 1 ? '#8fcf9a' : 'rgba(143,207,154,.45)'; g.fillRect(s.x + 0.5, s.y + 0.5, s.c - 1, s.c - 1); }
+    g.fillStyle = '#ff5a4a';
+    for (const b of bombs) { g.fillRect(b.x - 2, b.y, 4, 4); g.fillRect(b.x, b.y + 4, 2, 3); g.fillRect(b.x - 2, b.y + 7, 4, 3); }
+    if (shot) { g.fillStyle = '#9fb3ff'; g.fillRect(shot.x - 1.5, shot.y, 3, 12); }
+    if (G.state === 'run' || G.state === 'paused') {
+      if (!(now < hurtUntil && ((now / 90) | 0) % 2)) g.drawImage(ETH, ship.x - ship.w / 2, ship.y - ship.w / 2, ship.w, ship.w);
+      for (let i = 0; i < G.lives - 1; i++) g.drawImage(ETH, 10 + i * 22, H - 26, 18, 18);
+    }
+    for (const b of bits) { b.x += b.vx * dt; b.y += b.vy * dt; b.vy += 220 * dt; b.life -= dt; g.globalAlpha = Math.max(0, Math.min(1, b.life * 2)); g.fillStyle = b.c; g.fillRect(b.x, b.y, 3, 3); }
+    g.globalAlpha = 1;
+    bits = bits.filter((b) => b.life > 0);
+    if (banner) {
+      banner.t -= dt;
+      g.globalAlpha = Math.min(1, banner.t * 2); g.fillStyle = '#EDE5CF'; g.textAlign = 'center';
+      g.font = `400 ${banner.text.startsWith('Wave') ? 46 : 26}px ${css('--serif') || 'serif'}`;
+      g.fillText(banner.text, banner.x, banner.y); g.globalAlpha = 1;
+      if (banner.t <= 0) banner = null;
+    }
+    g.fillStyle = 'rgba(143,207,154,.35)'; g.fillRect(0, H - 6, W, 1);
+  }
+  function tick(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    if (G.state === 'run') update(dt, now);
+    draw(now, G.state === 'run' || G.state === 'over' ? dt : 0);
+    if (G.state === 'run' || bits.length || banner) raf = requestAnimationFrame(tick);
+  }
+
+  $('[data-go]').addEventListener('click', start);
+  $('[data-close]').addEventListener('click', () => d.close());
+  $('[data-sound]').addEventListener('click', (e) => {
+    const on = sfx.toggle(), b = e.currentTarget;
+    b.innerHTML = on ? ICON.on : ICON.off;
+    b.setAttribute('aria-pressed', String(on));
+    b.setAttribute('aria-label', on ? 'Sound off' : 'Sound on');
+  });
+  d.addEventListener('close', () => { pause(); keys.clear(); firing = false; });
+  d.addEventListener('keydown', (e) => {
+    if (e.target.closest('button') && (e.key === ' ' || e.key === 'Enter')) return;
+    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (k === 'p') { G.state === 'run' ? pause() : G.state === 'paused' && start(); return; }
+    if ((k === ' ' || k === 'Enter') && G.state !== 'run') { e.preventDefault(); start(); return; }
+    if ([' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'a', 'd', 'w'].includes(k)) { e.preventDefault(); keys.add(k); }
+  });
+  d.addEventListener('keyup', (e) => keys.delete(e.key.length === 1 ? e.key.toLowerCase() : e.key));
+  const point = (e) => { const b = cv.getBoundingClientRect(); aim = e.clientX - b.left; };
+  cv.addEventListener('pointerdown', (e) => { cv.setPointerCapture(e.pointerId); point(e); firing = true; });
+  cv.addEventListener('pointermove', (e) => { if (firing || e.pointerType === 'mouse') point(e); });
+  for (const t of ['pointerup', 'pointercancel']) cv.addEventListener(t, () => { firing = false; if (touch) aim = null; });
+  cv.addEventListener('pointerleave', () => { if (!firing) aim = null; });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+  addEventListener('resize', () => { if (d.open) { size(); if (G.state !== 'run') draw(performance.now(), 0); } });
+
+  d.showModal();
+  size();
+  reset();
+  draw(performance.now(), 0);
+  $('[data-go]').focus();
+}
