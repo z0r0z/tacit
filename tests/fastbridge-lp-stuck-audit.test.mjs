@@ -7,7 +7,7 @@ import { makeStuckLive } from '../fastbridge-lp/lib/stuck-live.mjs';
 
 const T = 100_000_000n, NOW = 1_000_000;
 const mk = (extra = {}) => stuckLoopConfig({ stuckLoop: { mode: 'on', floorUnit: 100, maxBuyUnit: 110, minRecoverBps: 1, maxOpen: 1, maxPerTickTac: 100, maxPerDayTac: 200,
-  bookBase: 'https://unused.invalid', traceBase: 'https://unused.invalid', ...extra } }, {});
+  bookBase: 'https://unused.invalid', ...extra } }, {});
 const cfg = mk();
 const memory = (initial = {}) => { let s = structuredClone(initial); return { load: async () => structuredClone(s), save: async (x) => { s = structuredClone(x); }, read: () => s }; };
 const storage = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), flush() {} }; };
@@ -63,15 +63,18 @@ test('a pending sale that has waited longer than a listing may live is reported,
   assert.ok(alerts.some((a) => a.level === 'alert' || a.level === 'warn'));
 });
 
-test('a trace that failed on a server error is asked again, not kept as the note\'s verdict', async () => {
+test('a note the bridge could not judge (a read that failed) is asked again, not kept as its verdict', async () => {
   let calls = 0;
   const st = storage();
   const live = makeStuckLive({ cfg, C: { btcAsset: 'aa' }, tacit: { wallet: { pub } }, key: new Uint8Array(32), prims, btc: {}, inventory: { notes: async () => [] }, storage: st,
-    fetchImpl: async () => (++calls === 1 ? { status: 503, json: async () => ({ error: 'upstream unavailable' }) } : { status: 200, json: async () => ({ ok: true, hops: 3 }) }) });
+    fetchImpl: async () => { throw new Error('network forbidden'); },
+    check: async () => (++calls === 1 ? { ok: false, pf: { steps: [{ name: 'source-lookup', ok: false, detail: 'esplora 503' }] } } : { ok: true, pf: { path: 'reflected', steps: [] } }) });
   const n = { txid: 'a'.repeat(64), vout: 0 };
   await live.verdicts([n]);
   const second = await live.verdicts([n]);
   assert.equal(second[`${n.txid}:0`].cls, 'bridgeable');
+  await live.verdicts([n]);
+  assert.equal(calls, 2, 'a settled verdict is kept');
 });
 
 test('a listing whose buyer payment is still unconfirmed is not cancelled and forgotten at its TTL', async () => {
@@ -131,4 +134,16 @@ test('my own listing is recognised whatever the spelling of the key: x-only, or 
       fetchImpl: async (u) => ({ ok: true, json: async () => replies[Object.keys(replies).find((k) => u.includes(k))] }) });
     assert.equal(got.asks[0].mine, true, `seller ${seller.slice(0, 8)}…`);
   }
+});
+
+test('the loop learns which of its own notes are stuck from the regular bridge\'s preflight, with its own key, and reads no trace of its own', async () => {
+  const asked = [];
+  const tacit = { wallet: { pub }, bridgeUx: () => ({ preflight: async ({ note, walletPub }) => { asked.push({ note: `${note.txid}:${note.vout}`, walletPub });
+    return { ok: false, steps: [{ name: 'trace', ok: false, tooLong: true, detail: 'over 256 hop(s) to the etch (max 256)' }] }; } }) };
+  const live = makeStuckLive({ cfg, C: { btcAsset: 'aa' }, tacit, key: new Uint8Array(32), prims, btc: {}, inventory: { notes: async () => [] }, storage: storage(),
+    fetchImpl: async (u) => { throw new Error(`the loop read ${u}`); } });
+  const n = { txid: 'a'.repeat(64), vout: 0, amount: 100n * T };
+  const v = await live.verdicts([n]);
+  assert.equal(v[`${n.txid}:0`].cls, 'too long');
+  assert.deepEqual(asked, [{ note: `${n.txid}:0`, walletPub: pub }]);
 });

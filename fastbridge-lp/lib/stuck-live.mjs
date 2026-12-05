@@ -1,6 +1,6 @@
 // Live adapters for stuck-loop. They reuse the dapp's signed order-book and bridge-home paths.
 import { buildBook } from '../../dapp/btc-book.js';
-import { review, begin, planSet, burnMaxRate, PLAN_KEY } from '../../dapp/bridge-in.js';
+import { review, checkNote, begin, planSet, burnMaxRate, PLAN_KEY } from '../../dapp/bridge-in.js';
 import { stepIn, IN_DONE, IN_HELD } from '../../dapp/bridge-tick.js';
 
 const clean = (h) => String(h || '').replace(/^0x/, '').toLowerCase();
@@ -25,17 +25,19 @@ export async function fetchStuckBook({ base, assetId, network, myPubHex, fetchIm
   return buildBook({ assetId: aid, decimals: 8, nowSec, myPubHex, listings: [...sales.map((x) => ({ ...x, asset_id: clean(x.asset_id || aid), kind: x.kind || 'preauth', seller_pubkey: asMine(x.seller_pubkey) })), ...intents.map((x) => ({ ...x, asset_id: clean(x.asset_id), maker_pubkey: asMine(x.maker_pubkey) }))], bids: bids.map((x) => ({ ...x, asset_id: clean(x.asset_id || aid), buyer_pubkey: asMine(x.buyer_pubkey) })) });
 }
 
-export function verdictFromTrace(body) {
-  if (!body || body.pending) return { cls: 'unknown', why: 'trace pending' };
-  if (body.ok) return { cls: 'bridgeable', hops: body.hops };
-  const m = String(body.error || '');
-  if (/exceed|too long|max.?depth|more than \d+ transfers/i.test(m)) return { cls: 'too long', why: m };
-  if (/opcode 0x6d|shielded|pool exit/i.test(m)) return { cls: 'shielded-pool exit', why: m };
-  return { cls: 'other', why: m || 'unprovable' };
+// What the regular bridge says about one of this provider's own notes, from the bridge's own preflight (dapp/bridge-in.js checkNote): the question
+// bridge-home asks before it moves a note, asked earlier so the loop knows which of its notes the bridge takes. Only the history refusals make a note
+// "stuck"; any other refusal (a read that failed, a fee estimate, a note in an older form) is no verdict, and the note is left alone.
+export function verdictFromCheck(c) {
+  if (c?.ok) return { cls: 'bridgeable', path: c.pf?.path || null };
+  const s = (c?.pf?.steps || []).find((x) => x && x.ok === false);
+  if (s?.name === 'trace' && s.tooLong) return { cls: 'too long', why: String(s.detail || ''), hops: s.hops ?? null };
+  if (s?.name === 'trace' && s.unprovable) return s.through === 'shielded' ? { cls: 'shielded-pool exit', through: s.through } : { cls: 'other', through: s.through || null };
+  return { cls: 'unknown', why: s ? `bridge preflight: ${s.name}` : 'bridge preflight gave no answer' };
 }
 
 const noteKey = (n) => `${clean(n.txid)}:${Number(n.vout)}`;
-export function makeStuckLive({ cfg, C, tacit, key, prims, btc, inventory, network = 'mainnet', fetchImpl = fetch, storage, now = () => Math.floor(Date.now() / 1000) }) {
+export function makeStuckLive({ cfg, C, tacit, key, prims, btc, inventory, network = 'mainnet', fetchImpl = fetch, storage, check = null, now = () => Math.floor(Date.now() / 1000) }) {
   const setWallet = () => { tacit.wallet.priv = key; tacit.wallet.pub = prims.wallet.pub; };
   const pubHex = Buffer.from(prims.wallet.pub).toString('hex');
   const mem = { get: (k) => { try { return JSON.parse(storage.getItem(k)); } catch { return null; } }, set: (k, v) => storage.setItem(k, JSON.stringify(v)) };
@@ -46,20 +48,19 @@ export function makeStuckLive({ cfg, C, tacit, key, prims, btc, inventory, netwo
     setWallet();
     return (await inventory.notes()).map((n) => ({ ...n, sats: Number(n.sats ?? n.value ?? 546), assetId: clean(C.btcAsset), confirmed: true, stealth: false, stealthTweakedSk: null, form: n.form || 'tacit', p2tr: false }));
   };
+  // the notes asked about are this provider's own inventory; the preflight itself refuses a note that does not pay this wallet
+  const ask = check || ((n) => checkNote(tacit, { note: n, walletPub: prims.wallet.pub }));
   const verdicts = async (ns) => {
     const out = {};
     for (const n of ns) {
       const k = noteKey(n), cached = storage.getItem(`stuck-verdict:${k}`);
-      if (cached) { try { out[k] = JSON.parse(cached); continue; } catch { /* retrace */ } }
-      const r = await fetchImpl(`${String(cfg.traceBase || cfg.bookBase).replace(/\/$/, '')}/reflection/burndep/trace`, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(60000),
-        body: JSON.stringify({ note: { txid: n.txid, vout: n.vout }, assetId: C.btcAsset, maxDepth: 256 }),
-      });
-      const answered = r.status >= 200 && r.status < 300;
-      const v = r.status === 429 ? { cls: 'unknown', why: 'rate limited' } : !answered ? { cls: 'unknown', why: `trace answered ${r.status}` } : verdictFromTrace(await r.json().catch(() => null));
+      if (cached) { try { out[k] = JSON.parse(cached); continue; } catch { /* ask again */ } }
+      setWallet();
+      let v;
+      try { v = verdictFromCheck(await ask(n)); } catch (e) { v = { cls: 'unknown', why: String(e?.message || e).slice(0, 160) }; }
       out[k] = v;
-      // only an answer is kept: a server error or a busy service is asked again
-      if (answered && v.cls !== 'unknown') storage.setItem(`stuck-verdict:${k}`, JSON.stringify(v));
+      // only a settled answer is kept: a read that failed or a busy service is asked again next look
+      if (v.cls !== 'unknown') storage.setItem(`stuck-verdict:${k}`, JSON.stringify(v));
     }
     storage.flush?.();
     return out;

@@ -10,7 +10,7 @@ import { buildBook } from '../dapp/btc-book.js';
 const T = 100_000_000n, NOW = 100_000;
 const cfg = stuckLoopConfig({ stuckLoop: { mode: 'on', floorUnit: 100, maxBuyUnit: 110,
   minRecoverBps: 8000, maxOpen: 2, maxPerTickTac: 100, maxPerDayTac: 200,
-  bookBase: 'https://unused.invalid', traceBase: 'https://unused.invalid' } }, {});
+  bookBase: 'https://unused.invalid' } }, {});
 const emptyBook = { decimals: 8, bids: [], asks: [] };
 const memory = (initial = {}) => {
   let state = structuredClone(initial);

@@ -2,7 +2,7 @@
 
 ## Stuck TAC loop
 
-`FB_LP_STUCK_LOOP=off|dry|on` controls the optional Bitcoin order-book recovery loop. It is off when unset. Enabling it requires a positive `stuckLoop.floorUnit` plus HTTPS `bookBase` and `traceBase`; invalid settings stop startup. Begin with `dry`, which classifies and reports actions but neither signs nor sends. `on` uses the dapp's existing signed preauth-sale, bid-fulfilment, preauth-take and bridge-home paths; a missing path or uncertain send halts rather than guessing.
+`FB_LP_STUCK_LOOP=off|dry|on` controls the optional Bitcoin order-book recovery loop. It is off when unset. Enabling it requires a positive `stuckLoop.floorUnit` plus an HTTPS `bookBase`; invalid settings stop startup. Begin with `dry`, which classifies and reports actions but neither signs nor sends. `on` uses the dapp's existing signed preauth-sale, bid-fulfilment, preauth-take and bridge-home paths; a missing path or uncertain send halts rather than guessing.
 
 The loop never sells a clean or unread note and never sells or lists below `floorUnit`. Long-lineage and shielded-pool-exit notes may be sold whole, subject to recovery, per-tick, daily and open-listing caps. Listings expire after `listingTtlSecs`. Proceeds are held for a qualifying clean-TAC ask at or below `maxBuyUnit`; while proceeds are held no second stuck note is sold. A bought note is classified again and quarantined if still stuck.
 
@@ -12,7 +12,7 @@ A call that does not answer ends the look (a read) or halts the loop as an uncer
 
 Clean Bitcoin TAC is not counted as Ethereum inventory. It becomes lendable only after the existing bridge-home routine reports a successful pool mint. Every external action is journalled before it is sent, and an uncertain reply or under-floor fill halts the loop for operator review.
 
-After posting a watchtower-bid fulfilment or preauth listing, the daemon waits until the note outpoint is spent and a confirmed payout of exactly the planned sats reaches its own script. Only then may those proceeds fund a buyback. Set `bookBase` and `traceBase` to the same Tacit services the trade and Bridge pages use; no private key is sent to either service.
+After posting a watchtower-bid fulfilment or preauth listing, the daemon waits until the note outpoint is spent and a confirmed payout of exactly the planned sats reaches its own script. Only then may those proceeds fund a buyback. Set `bookBase` to the same Tacit service the trade page uses; no private key is sent to it. Which of its own notes are stuck is what the regular bridge's own preflight (the one bridge-home runs, `dapp/bridge-in.js` `checkNote`) says about each: the loop has no trace of its own, and it never looks at an incoming lock's note, so the provider's `anyTac` ad is unchanged.
 
 One process that sells TAC in the pool for TAC on Bitcoin, one swap at a time, without holding anyone's funds: it answers
 quotes, checks each user's Bitcoin lock against the chain, locks a pool note of the same amount under the user's claim,
@@ -460,4 +460,5 @@ node tests/fastbridge-fork.mjs          # the Ethereum side against the live poo
 
 The daemon takes any TAC the note validator accepts, a note made by an exit from the Bitcoin shielded pool included, and says so in its terms
 and ad (`anyTac: true`), so bridgers send it such notes. That TAC cannot be bridged home afterwards, only traded on Bitcoin. The daemon has no
-option to refuse it; a provider run from the page's "Provide liquidity" panel has one.
+option to refuse it; a provider run from the page's "Provide liquidity" panel has one. The optional stuck loop (`FB_LP_STUCK_LOOP`) does not change this: it
+looks only at notes the provider already holds, after it has taken them, and sells for sats the ones the regular bridge will not take home.

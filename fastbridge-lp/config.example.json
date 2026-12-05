@@ -29,8 +29,7 @@
     "everySecs": 300,
     "listingTtlSecs": 21600,
     "maxFee": 20,
-    "bookBase": "https://api.tacit.finance",
-    "traceBase": "https://api.tacit.finance"
+    "bookBase": "https://api.tacit.finance"
   },
   "quote": {
     "minAmount": "1000000000",

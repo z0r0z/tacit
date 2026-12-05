@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { classOfVerdict, holdingsOver, makeStuckLoop, planTick, stuckLoopConfig } from '../fastbridge-lp/lib/stuck-loop.mjs';
-import { fetchStuckBook, makeStuckLive, verdictFromTrace } from '../fastbridge-lp/lib/stuck-live.mjs';
+import { fetchStuckBook, makeStuckLive, verdictFromCheck } from '../fastbridge-lp/lib/stuck-live.mjs';
 import { buildBook } from '../dapp/btc-book.js';
 
 const note = (id, amount = 100n * 100_000_000n, verdict = { cls: 'too long' }) => ({ txid: id.repeat(64), vout: 0, amount, verdict });
-const cfg = stuckLoopConfig({ stuckLoop: { mode: 'dry', floorUnit: 100, maxBuyUnit: 110, minRecoverBps: 8000, maxOpen: 1, maxPerTickTac: 100, maxPerDayTac: 200, bookBase: 'https://api.tacit.finance', traceBase: 'https://api.tacit.finance' } }, {});
+const cfg = stuckLoopConfig({ stuckLoop: { mode: 'dry', floorUnit: 100, maxBuyUnit: 110, minRecoverBps: 8000, maxOpen: 1, maxPerTickTac: 100, maxPerDayTac: 200, bookBase: 'https://api.tacit.finance' } }, {});
 const bid = (unit = 100, amount = 100n * 100_000_000n) => ({ id: 'bid', mine: false, auto: true, kind: 'preauth', unit, amount, priceSats: 10000, fullAmount: amount });
 const ask = (unit = 100, amount = 100n * 100_000_000n) => ({ id: 'ask', mine: false, instant: true, whole: false, kind: 'preauth', unit, amount, sats: 10000, fullAmount: amount, fullSats: 10000, minTake: 1n * 100_000_000n });
 const book = (bids = [bid()], asks = [ask()]) => ({ decimals: 8, bids, asks, bestBid: bids[0]?.unit ?? null, bestAsk: asks[0]?.unit ?? null });
@@ -16,9 +16,17 @@ assert.equal(classOfVerdict({ cls: 'other', through: 'shielded' }), 'pool-exit')
 assert.equal(classOfVerdict({ cls: 'other', why: 'opcode 0x6d' }), 'pool-exit');
 assert.equal(classOfVerdict({ cls: 'other' }), 'other-unprovable');
 assert.equal(classOfVerdict({ cls: 'unknown', why: 'network' }), 'unread');
-assert.equal(verdictFromTrace({ ok: true }).cls, 'bridgeable');
-assert.equal(verdictFromTrace({ error: 'provenance exceeded max depth' }).cls, 'too long');
-assert.equal(verdictFromTrace({ error: 'opcode 0x6d not recognized' }).cls, 'shielded-pool exit');
+assert.equal(classOfVerdict({ cls: 'unknown', why: 'rate limit exceeded' }), 'unread', 'no verdict is not a long history, whatever its message');
+// the bridge's own preflight answer (dapp/bridge-in.js checkNote) for one of the provider's own notes
+const pf = (...steps) => ({ ok: false, pf: { steps } });
+assert.equal(verdictFromCheck({ ok: true, pf: { path: 'reflected', steps: [] } }).cls, 'bridgeable');
+assert.equal(classOfVerdict(verdictFromCheck(pf({ name: 'cap', ok: true }, { name: 'trace', ok: false, detail: 'over 256 hop(s) to the etch (max 256)', tooLong: true }))), 'long');
+assert.equal(classOfVerdict(verdictFromCheck(pf({ name: 'trace', ok: false, unprovable: true, through: 'shielded' }))), 'pool-exit');
+assert.equal(classOfVerdict(verdictFromCheck(pf({ name: 'trace', ok: false, unprovable: true, through: 'pool' }))), 'other-unprovable');
+for (const name of ['source-lookup', 'source-ownership', 'reflection', 'not-tracked', 'old-leaf', 'bound', 'fee-estimate', 'mara-rates']) {
+  assert.equal(classOfVerdict(verdictFromCheck(pf({ name, ok: false, detail: 'provenance exceeded maxDepth (256)' }))), 'unread', `${name}: a refusal that is not about the note's history is no verdict`);
+}
+assert.equal(classOfVerdict(verdictFromCheck(pf({ name: 'trace', ok: false, reading: true }))), 'unread', 'a history still being read is no verdict');
 {
   const replies = {
     'preauth-sales': { sales: [{ kind: 'preauth', sale_id: 's', asset_id: 'aa', expiry: 999999, min_price_sats: 1000, asset_opening: { amount: '100000000' }, seller_pubkey: 'other' }] },

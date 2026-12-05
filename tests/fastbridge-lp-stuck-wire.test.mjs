@@ -12,7 +12,7 @@ import { pairConfig } from '../fastbridge-lp/lib/pair.mjs';
 import { SATS_ASSET } from '../dapp/fastbridge-pair.js';
 
 const TAC = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
-const stuckLoop = { mode: 'on', floorUnit: 100, maxBuyUnit: 110, everySecs: 120, bookBase: 'https://book.invalid', traceBase: 'https://book.invalid' };
+const stuckLoop = { mode: 'on', floorUnit: 100, maxBuyUnit: 110, everySecs: 120, bookBase: 'https://book.invalid' };
 const pub = Uint8Array.from([2, ...Array(32).fill(1)]);
 const prims = { wallet: { pub }, p2wpkhScript: () => new Uint8Array([0, 20, ...Array(20).fill(7)]) };
 const storage = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), flush() {} }; };

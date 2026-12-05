@@ -24,10 +24,10 @@ export function stuckLoopConfig(C = {}, env = process.env) {
     maxPerTickTac: int('maxPerTickTac', raw.maxPerTickTac, 1, 1e9), maxPerDayTac: int('maxPerDayTac', raw.maxPerDayTac, 1, 1e9),
     everySecs: int('everySecs', raw.everySecs, 30, 86400), listingTtlSecs: int('listingTtlSecs', raw.listingTtlSecs, 60, 30 * DAY),
     maxFee: int('maxFee', raw.maxFee, 1, 1000), sellOtherUnprovable: raw.sellOtherUnprovable === true,
-    bookBase: String(raw.bookBase || ''), traceBase: String(raw.traceBase || raw.bookBase || ''),
+    bookBase: String(raw.bookBase || ''),
   };
   if (mode !== 'off' && out.maxBuyUnit <= 0) throw new Error('stuckLoop.maxBuyUnit must be positive when enabled');
-  if (mode !== 'off' && (!/^https:\/\//.test(out.bookBase) || !/^https:\/\//.test(out.traceBase))) throw new Error('stuckLoop.bookBase and traceBase must be https URLs when enabled');
+  if (mode !== 'off' && !/^https:\/\//.test(out.bookBase)) throw new Error('stuckLoop.bookBase must be an https URL when enabled');
   if (out.maxPerTickTac > out.maxPerDayTac) throw new Error('stuckLoop.maxPerTickTac must not exceed maxPerDayTac');
   return out;
 }
@@ -35,6 +35,7 @@ export function stuckLoopConfig(C = {}, env = process.env) {
 export function classOfVerdict(v = {}) {
   const cls = String(v.cls || v.class || '').toLowerCase(), why = String(v.why || v.reason || '').toLowerCase();
   if (cls === 'bridgeable' || v.ok === true) return 'clean';
+  if (cls === 'unknown' || cls === 'unread') return 'unread'; // no verdict, whatever its message says ("rate limit exceeded" is not a long history)
   if (cls === 'too long' || /too long|more than .*transfer|max.?depth|exceed/.test(why)) return 'long';
   if (cls.includes('shielded') || v.through === 'shielded' || /opcode\s*0x?6d|pool exit|shielded/.test(why)) return 'pool-exit';
   if (cls === 'unknown' || cls === 'unread' || /network|rate limit|unread|timeout/.test(why)) return 'unread';
