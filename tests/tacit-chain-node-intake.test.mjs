@@ -67,7 +67,7 @@ try {
   assert.deepEqual(held.permit, { ...good, fee: '123450000000000000' }, 'the permit is kept in one form, with only its own fields');
   const saved = JSON.parse(readFileSync(FILE, 'utf8'));
   assert.equal(saved.length, 1);
-  assert.deepEqual(Object.keys(saved[0].body).sort(), ['back', 'data', 'memos', 'opMemos', 'permit', 'proof', 'publics'], 'only the submission\'s own fields are written down');
+  assert.deepEqual(Object.keys(saved[0].body).sort(), ['announce', 'back', 'data', 'memos', 'opMemos', 'permit', 'proof', 'publics'], 'only the submission\'s own fields are written down');
   assert.ok(readFileSync(FILE).length < 400_000, `the file is small (${readFileSync(FILE).length} bytes), not 3 MB`);
   assert.deepEqual((await api('GET', '/pending-notes')).leaves, [], 'a shield is no one\'s incoming payment');
 
