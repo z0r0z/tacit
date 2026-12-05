@@ -32,7 +32,7 @@ Validators already get this: [EIP-8483](./eip-8483.md) has them commit PQ materi
 - **[EIP-8288](./eip-8288.md)** aggregates PQ signatures and STARKs into one recursive STARK per block, which makes verifying them cheap. It says how a PQ signature is checked. This registry says which PQ key an account committed to before the break. A fork or account can check a key used under EIP-8288 against the account's entry.
 - **[EIP-8425](./eip-8425.md)** recovers frozen accounts by seed proof. This registry covers owners without a seed, and its dispute record lets a fork decide how entries and seed proofs interact.
 - **[ERC-8373](./eip-8373.md)** and PQ smart account proposals can read the registry to learn an account's committed key without a scheme table of their own.
-- **PQ smart accounts under [EIP-8141](./eip-8141.md) frames.** An account that moves to a PQ smart account before an emergency needs nothing from this registry. The registry serves accounts that have not moved yet: an owner can commit today to the key their future account will use, for the cost of one storage write.
+- **PQ smart accounts,** whether they check PQ signatures in contract code (hash-based verifiers already run in the EVM) or under [EIP-8141](./eip-8141.md) frames. An account that moves its assets to one before an emergency needs nothing from this registry. An EOA that only delegates to such code under EIP-7702 keeps its secp256k1 key, which the protocol accepts until a fork turns it off; registering the same PQ key here tells that fork which key to keep. The registry serves every account that has not moved: an owner can commit today to the key their future account will use, for the cost of one storage write.
 
 ### Prior work
 
@@ -140,7 +140,7 @@ All times are `block.timestamp`.
 
 ### Deployment
 
-The registry is deployed on Ethereum mainnet at `0x0000000000002128fD14004c9f5EA831e93f2022` (transaction `0xea1dbac6276646510461d821ce0425e61e8dc1164d6e0cfbf221d2e23ae006b8`, block 26563370), with the reference implementation below. It was deployed through CreateX's `deployCreate3`, so the same deployer and salt give the same address on any chain where CreateX exists, whatever the bytecode. Its source is verified on Etherscan.
+The registry is deployed on Ethereum mainnet at `0x0000000000002128fD14004c9f5EA831e93f2022` (transaction `0xea1dbac6276646510461d821ce0425e61e8dc1164d6e0cfbf221d2e23ae006b8`, block 26563370), with the reference implementation below. It was deployed through CreateX's `deployCreate3`, so the same deployer and salt give the same address on any chain where CreateX exists, whatever the bytecode. Its source is verified on Etherscan and Sourcify. The same creation data deployed it on Base (chain id 8453, transaction `0x0a30a0b0f98ce5e26d381d9fa13878d64df0b528d5653226be1df4db3cfd7342`, block 66418646), also verified on Sourcify. On every chain, the registry's runtime code hash (`extcodehash`) is `0x7f1f76240688d5064125d2a3601cd0e23e1296ca2703394140729d6929bbc59d`.
 
 ### Storage layout
 
@@ -163,6 +163,7 @@ The registry records facts. Each consumer chooses its own policy. For a fork, th
   - *first wins:* ignore disputes;
   - *order-independent:* exclude any entry disputed at or before the cutoff, then fall back to seed proofs;
   - *hybrid:* pick a date `S` by which ECDSA is presumed sound, and exclude an entry only if it was disputed before `S`, treating later disputes as forgeries.
+  - Only *first wins* keeps every entry made before a break that nobody has noticed yet. See Security Considerations.
 - **Rotation.** Rotations are authorized by the hash secret, not by ECDSA, so a fork MAY honor the live entry. A fork that wants the state at the cutoff reads it from that block.
 - A consumer MUST read the stored `contestedAt`, not count `Contested` events: a signature for a different key can be replayed until its deadline and emits the event each time without changing state. Rotation does not clear `contestedAt`.
 - A consumer that also accepts seed proofs MUST define which wins when the two conflict. It SHOULD let a valid seed proof prevail, since only the owner can make one. The entry then serves owners without a seed.
@@ -233,6 +234,10 @@ See [`PQRecoveryRegistry.sol`](../assets/erc-8810/PQRecoveryRegistry.sol) (Solid
 - **Unique secrets.** A secret reused across accounts or chains is exposed by its first reveal. See `secret` above.
 - **Signed registrations.** A `registerFor` signature authorizes one registration with the stated values, for less than seven days, so it expires before the entry can be rotated. A leaked signature can only register what the owner chose. Clients SHOULD use short deadlines, and SHOULD NOT re-send an old registration after a rotation: it would record a dispute. ERC-1271 accounts decide for themselves what they approve.
 - **Squatting.** Whoever first controls an account's key can register first. An owner who still holds the key can object, which sets `contestedAt`. The owner's policy choices are covered under Consumers.
+- **Disputes after an undisclosed break.** Whoever can forge an account's signature can dispute its entry, which sets `contestedAt`. A rule that excludes disputed entries therefore trusts ECDSA up to its date. If someone breaks ECDSA before that date and nobody notices, they can void every entry, including those of owners without a seed, who have no other path. Only *first wins* keeps every entry made before the break, whether or not anyone has noticed it. A consumer SHOULD use it, and let valid seed proofs prevail, unless it can rule out an undisclosed break before the disputes it honors.
+- **Registering publishes the public key.** An account that has never signed anything keeps its secp256k1 public key behind its address, where Shor's algorithm cannot reach it. Registering is a signature, so it publishes that key, and an early quantum attacker could then move the account's assets before any freeze. Wallets SHOULD tell an account that has never sent a transaction before it registers.
+- **Seeds under classical protection.** A seed `E` that is stored, synced or recoverable under classical cryptography is only as strong as that cryptography: for example, one sealed with a secp256k1 key, or synced over elliptic-curve key exchange. Wallets SHOULD keep `E` offline, for example as its 24 words.
+- **The same address on other chains.** CREATE3 fixes the address from the deployer and salt, not from the code. On a chain where the registry is not yet deployed, the deployer's key could place other code at its address. Consumers MUST check the code hash given under Deployment before they trust the registry on any chain.
 - **Chain splits.** Stored hashes include the chain id, so on a split chain with a new chain id, entries keep working for consumers but cannot be rotated.
 - **Secrets are single-use.** A secret that leaks before its reveal lets an attacker seal first. A secret derived from the secp256k1 key is worthless.
 - **Rotation changes the key.** A consumer that caches `pk` SHOULD re-check that the commitment is still current.
