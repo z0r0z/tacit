@@ -31,10 +31,13 @@ A1 = [
  ("I5 kernel signature not checked", "fold.rs", 'if !bip340_verify(&sh.kernel_sig, &sha256(&refs), ec[1..].try_into().unwrap()) {', 'if false {', "kill"),
  ("I6 shield proof not checked", "fold.rs", 'if !ctx.verifier.verify(&publics, &sh.proof) {', 'if false {', "kill"),
  ("I7 spend proof not checked", "fold.rs", 'if !ctx.verifier.verify(&publics, &sp.proof) {', 'if false {', "kill"),
- ("I8 spend checked against the current root, not R[h_anchor]", "fold.rs", 'let root = s.root_at(sp.h_anchor).ok_or("fold: no root for h_anchor")?;', 'let root = s.tree.root;', "kill"),
- ("I9 anchor window removed", "fold.rs", 'if sp.h_anchor < h.saturating_sub(ANCHOR_WINDOW) || sp.h_anchor + 1 > h {', 'if false {', "kill"),
- ("I9a window floor removed", "fold.rs", 'if sp.h_anchor < h.saturating_sub(ANCHOR_WINDOW) || sp.h_anchor + 1 > h {', 'if sp.h_anchor + 1 > h {', "kill"),
- ("I9b window ceiling removed (same-block anchor)", "fold.rs", 'if sp.h_anchor < h.saturating_sub(ANCHOR_WINDOW) || sp.h_anchor + 1 > h {', 'if sp.h_anchor < h.saturating_sub(ANCHOR_WINDOW) {', "?"),
+ ("I8 spend checked against the current root, not R[h_anchor]", "fold.rs", 'let root = s.root_at(sp.h_anchor, h).ok_or("fold: no root for h_anchor")?;', 'let root = s.tree.root;', "kill"),
+ ("I9 anchor window removed", "fold.rs", "h_anchor < height && h_anchor >= height.saturating_sub(ANCHOR_WINDOW)", "true", "kill"),
+ ("I9a window floor removed", "fold.rs", "h_anchor < height && h_anchor >= height.saturating_sub(ANCHOR_WINDOW)", "h_anchor < height", "kill"),
+ ("I9b window ceiling removed (same-block and future anchors)", "fold.rs", "h_anchor < height && h_anchor >= height.saturating_sub(ANCHOR_WINDOW)", "h_anchor >= height.saturating_sub(ANCHOR_WINDOW)", "kill"),
+ ("I9c wrapping ceiling restored (u32::MAX anchor)", "fold.rs", "h_anchor < height && h_anchor >= height.saturating_sub(ANCHOR_WINDOW)", "!(h_anchor < height.saturating_sub(ANCHOR_WINDOW) || h_anchor.wrapping_add(1) > height)", "kill"),
+ ("I9d spend-site window check removed (root lookup still bounded)", "fold.rs", "    if !anchor_in_window(sp.h_anchor, h) {", "    if false {", "?"),
+ ("I9e root lookup not bounded by the spending block", "fold.rs", "        if h < self.start_height || !anchor_in_window(h, height) {", "        if h < self.start_height {", "kill"),
  ("I10 nullifiers not inserted", "fold.rs", 'imt_insert(&mut s.nf_root, &mut s.nf_slots, nf, w).map_err(|_| "fold: nullifier already spent, or insert witness invalid")?;', '', "kill"),
  ("I11 exit destination not checked", "fold.rs", 'if sha256(&[spk]) != x.dest_spk_hash {', 'if false {', "kill"),
  ("I12 exit recorded at another outpoint", "fold.rs", 'let entry = VoaEntry { outpoint: outpoint_key(&txid, x.vout),', 'let entry = VoaEntry { outpoint: outpoint_key(&txid, x.vout + 1),', "kill"),
@@ -85,12 +88,19 @@ A2 = [
  ("G14 latch never set", "lib.rs", "        s.latch(&sh.asset);", "", "kill"),
  ("G15 latched exits credited to the VOA", "lib.rs", "let set = if s.is_latched(&sp.asset) { &mut s.unbacked_exits } else { &mut s.voa };", "let set = &mut s.voa;", "kill"),
  ("G16 spent-nullifier membership not verified", "lib.rs", '                return Err(Invalid("witness: nullifier membership invalid"));', "", "kill"),
- ("G17 aggregate envelope with proofless spends refused, not halted", "lib.rs", "                        if has_proofless {\n                            return Err(Halt", "                        if has_proofless && false {\n                            return Err(Halt", "kill"),
- ("G17a aggregate-covered spend decided, not halted", "lib.rs", "                        if sp.proof.is_empty() && has_agg {", "                        if false {", "kill"),
+ ("G17 unresolved historical aggregate refused, not halted", "lib.rs", "if matches!(agg, Some(AggStatus::Unresolved)) && !s.successor_at(b.height) {", "if false {", "kill"),
  ("G18 latch set not encoded", "lib.rs", "        for a in &self.latched {\n            b.extend_from_slice(a);\n        }\n", "", "kill", ("        b.extend_from_slice(&(self.latched.len() as u32).to_be_bytes());\n", "")),
  ("G19 activation height not encoded", "lib.rs", "        match self.activation {\n            None => b.push(0),", "        match None::<u32> {\n            None => b.push(0),", "kill"),
  ("G20 resume skips the digest", "lib.rs", "        if self.digest() != *attested {", "        if false {", "kill"),
  ("G21 state not validated before a batch", "lib.rs", "    state.validate().map_err(Invalid)?;", "", "kill"),
+ # Phase 6 (P0.2)
+ ("G22 zero-length aggregate proof parsed as canonical", "lib.rs", "if len < 1 || len > AGG_PROOF_MAX || e.len() != 5 + len {", "if len > AGG_PROOF_MAX || e.len() != 5 + len {", "kill"),
+ ("G23 aggregate wrap and n not checked", "lib.rs", "if (wrap != AGG_WRAP_PLONK && wrap != AGG_WRAP_GROTH16) || n < 1 {", "if false {", "kill"),
+ ("G24 more than one aggregate not refused", "lib.rs", "    if aggs.len() != 1 {", "    if aggs.is_empty() {", "kill"),
+ ("G25 aggregate n mismatch not refused", "lib.rs", "    if aggs[0].n as usize != covered.len() {", "    if false {", "kill"),
+ ("G26 underivable covered publics not refused", "lib.rs", "    if !covered.iter().all(|sp| derivable(sp)) {", "    if false {", "kill"),
+ ("G27 successor activation ignored: unresolved aggregate always halts", "lib.rs", "if matches!(agg, Some(AggStatus::Unresolved)) && !s.successor_at(b.height) {", "if matches!(agg, Some(AggStatus::Unresolved)) {", "kill"),
+ ("G28 halted or refused batch commits its partial state", "lib.rs", "            Step::Block(b) => scan_block(&mut s, ctx, b, &mut rep)?,", "            Step::Block(b) => if let Err(e) = scan_block(&mut s, ctx, b, &mut rep) { *state = s; return Err(e); },", "kill"),
 ]
 
 B = [
@@ -98,10 +108,10 @@ B = [
  ("B1 handoff record ignored", "lib.rs", "    if view.handoff.digest != [0u8; 32] && *rebased_from_digest == anchor_of(&view.handoff) {", "    if false {", "kill"),
  ("B2 empty handoff record accepted", "lib.rs", "view.handoff.digest != [0u8; 32] && *rebased_from_digest", "*rebased_from_digest", "?"),
  ("B3 shared consumed set not checked on resume", "lib.rs", "    if !state.shared_ok() {\n        return Err(Error::SharedCommitment);", "    if false {\n        return Err(Error::SharedCommitment);", "kill"),
- ("B4 pool state not validated on resume", "lib.rs", "    state.pool.validate().map_err(Error::PoolState)?;\n    if state.digest()", "    if state.digest()", "?"),
+ ("B4 pool state not validated on resume", "lib.rs", "    state.pool.validate().map_err(Error::PoolState)?;\n    if state.pool.activation", "    if state.pool.activation", "?"),
  ("B5 prior digest not checked", "lib.rs", "    if state.digest() != trusted.digest {", "    if false {", "kill"),
  ("B6 consumed root not checked separately", "lib.rs", "    if state.scan.consumed_outpoints_root != trusted.consumed_outpoints_root {", "    if false {", "?"),
- ("B7 header tip not checked", "lib.rs", "    if claimed_tip != &trusted.header_tip {", "    if false {", "kill"),
+ ("B7 header tip not checked", "lib.rs", "    if claimed_tip != &trusted.header_tip || state.header_tip() != trusted.header_tip {", "    if false {", "kill"),
  ("B8 pinned context not checked", "lib.rs", "    if state.context.bitcoin_network != G::BITCOIN_NETWORK || state.context.generation != G::ID || state.context != trusted.context {", "    if false {", "kill"),
  ("B9 pool consumes not written back to the scan", "lib.rs", "    next.scan.consumed_outpoints_root = next.pool.consumed_root;\n    next.scan.consumed_outpoints_count = next.pool.consumed_slots;\n", "", "kill"),
  ("B10 continuation tip not checked", "lib.rs", "    if tip != m.continues_from {", "    if false {", "kill"),
@@ -110,10 +120,25 @@ B = [
  ("B13 pool digest not in the V1 digest", "lib.rs", "        b.extend_from_slice(&self.pool.digest());\n", "", "kill"),
  ("B14 burn facts not bound", "lib.rs", "    if submitted.facts != *canonical_burn {", "    if false {", "kill"),
  ("B15 burn provenance not bound", "lib.rs", "    if submitted.provenance.asset != canonical_burn.asset || submitted.provenance.burned_outpoint != canonical_burn.burned_outpoint {", "    if false {", "kill"),
- ("B16 V1 predecessor shared set not checked", "lib.rs", "            if !s.shared_ok() {\n                return Err(Error::SharedCommitment);", "            if false {\n                return Err(Error::SharedCommitment);", "?"),
+ ("B16 V1 predecessor shared set not checked", "lib.rs", "            if !s.shared_ok() {\n                return Err(Error::SharedCommitment);", "            if false {\n                return Err(Error::SharedCommitment);", "?"), # Phase 6 (P0.3)
+ ("B7a committed tip not compared with the trusted tip (digest still binds it)", "lib.rs", " || state.header_tip() != trusted.header_tip {", " {", "?"),
+ ("B17 activation height not pinned on resume", "lib.rs", "    if state.pool.activation != G::ACTIVATION {\n        return Err(Error::Activation);", "    if false {\n        return Err(Error::Activation);", "kill"),
+ ("B18 cycle skips prior-state authentication", "lib.rs", "    authenticate_prior::<G>(prior, trusted, &prior.header_tip())?;\n", "", "kill"),
+ ("B19 header chain need not continue the committed tip", "lib.rs", "        Some(t) => first_prev == t,", "        Some(_) => true,", "kill"),
+ ("B20 header continuity not enforced", "lib.rs", "    if !connected {", "    if false {", "kill"),
+ ("B21 derived tip not committed", "lib.rs", "    next.tip = Some(new_tip);", "    next.tip = prior.tip;", "kill"),
+ ("B22 blocks of the header chain left unprocessed", "lib.rs", "    if Some(next.pool.next_height) != base.checked_add(n) {", "    if false {", "kill"),
+ ("B23 V1 successor need not continue the predecessor's tip", "lib.rs", "            if continues_from != s.header_tip() {", "            if false {", "kill"),
+ ("B24 activation may move behind processed blocks", "lib.rs", "if pool.activation.is_some_and(|a| a < done) || G::ACTIVATION.is_some_and(|a| a < done) {", "if false {", "kill"),
 ]
 
 FAMILIES = [("A1", A1, A1_EXTRA), ("A2", A2, {}), ("B", B, {})]
+
+# Phase 5 definitions whose guarded site no longer exists. Printed by every run; never scored.
+SUPERSEDED = {
+    "G17a aggregate-covered spend decided, not halted": "P0.2 removed the per-spend aggregate guard. The carrier's aggregate is decided once, "
+    "before its envelopes; the historical halt is G17's site and the refusals are G22-G27.",
+}
 
 
 def run(cmd, cwd, env):
@@ -221,6 +246,8 @@ def main():
     if missing:
         sys.exit("preflight failed:\n  " + "\n  ".join(missing))
     plan.sort(key=lambda item: not item[1].startswith("CONTROL"))
+    for name, why in SUPERSEDED.items():
+        print(f"superseded (not run): {name}: {why}")
     if a.preflight:
         print(f"preflight ok: {len(plan)} mutations and controls; input fingerprint {fingerprint}")
         return

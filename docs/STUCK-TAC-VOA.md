@@ -1016,9 +1016,10 @@ the replay-rollback regression added with this revision):
 | Track D provider economics | 12 |
 | Total | 130 |
 
-The mutation results below were measured on the Phase 5 revision and do not validate the Phase 6 changes. Several
-mutation sites they name (the A2 aggregate guards, Track B's cycle) were rewritten in Phase 6, so the runner's
-table must be updated before a rerun.
+The mutation results below were measured on the Phase 5 revision and do not validate the Phase 6 changes. The runner's table
+has since been updated for Phase 6: eight stale definitions retargeted, G17a superseded (P0.2 removed its guard) and
+19 mutants added, 96 in all with four controls. Phase 6 results are to be reported on their own, never merged with
+the Phase 5 score.
 
 The initial Phase 5 mutation campaign detected 71 of 78 mutations.
 Five additional adversarial tests addressed surviving guards
