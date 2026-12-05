@@ -3799,7 +3799,7 @@ const DOMAIN_AXFER_VAR_STEALTH = new TextEncoder().encode('tacit-axfer-var-steal
 const STEALTH_DOMAIN_BY_OPCODE = new Map([
   [0x22, DOMAIN_CXFER_STEALTH],
   [0x23, DOMAIN_CXFER_STEALTH],
-  [0x6F, DOMAIN_CXFER_STEALTH], // DRAFT post-quantum CXFER: its one-time address keeps the curve tweak (SPEC §3.4 open item)
+  [0x6F, DOMAIN_CXFER_STEALTH], // DRAFT post-quantum CXFER: a flagged output's tweak is also keyed by its ML-KEM secret (stealthSharedPq)
   [0x26, DOMAIN_AXFER_STEALTH],
   [0x37, DOMAIN_AXFER_VAR_STEALTH],
   [0x3C, DOMAIN_AXFER_STEALTH],
@@ -17774,6 +17774,7 @@ async function _scanHoldingsImpl() {
                 networkTag: currentNetworkName(),
                 domain: STEALTH_DOMAIN_BY_OPCODE.get(env.opcode),
                 txAnchorHead: stealthTxAnchorHead(tx.vin[1].txid, tx.vin[1].vout),
+                pqOf: _stealthPqOf(dec),
               });
               const hit = credits.find(c => c.voutIndex === u.vout);
               if (hit) {
@@ -24184,6 +24185,9 @@ const _stealthNeedsPrevout = (vin) => { const n = (vin.witness || []).length; re
 // The credits a stealth transfer holds for this key (none when it pays someone else): its inputs classified, and every output tried against the shared secret they make.
 // What a stealth transfer's credits are worked out from: its inputs classified, its output scripts, the domain its envelope names and the anchor of its first input. Bookkeeping
 // that costs next to nothing; the shared secret and every output tried against it (recipientScanTxForStealth) are the part that costs, here or in a worker (stealth-scan-workers.js).
+// A 0x6F transfer's outputs keyed with ML-KEM: for recipientScanTxForStealth's `pqOf`, and the vouts a worker leaves to the page.
+const _stealthPqOf = (dec) => (dec && dec.kind === 'cxfer_pq' ? (v) => (dec.outputs[v]?.kemCt ? cxferPqFor(wallet.priv, dec.outputs[v].kemCt) : undefined) : null);
+const _stealthKemVouts = (dec) => (dec && dec.kind === 'cxfer_pq' ? dec.outputs.flatMap((o, i) => (o.kemCt ? [i] : [])) : []);
 function _stealthJobOf(tx, shape) {
   const classifiedInputs = tx.vin.map((vin) => {
     const witness = (vin.witness || []).map(h => { try { return hexToBytes(h); } catch { return new Uint8Array(0); } });
@@ -24196,6 +24200,7 @@ function _stealthJobOf(tx, shape) {
     outputs: tx.vout.map(o => ({ script: hexToBytes(o.scriptpubkey || '') })),
     domain: STEALTH_DOMAIN_BY_OPCODE.get(shape.env.opcode),
     txAnchorHead: stealthTxAnchorHead(tx.vin[1].txid, tx.vin[1].vout),
+    kemVouts: _stealthKemVouts(shape.dec),
   };
 }
 // The credits a stealth transfer holds for this key (none when it pays someone else).
@@ -24203,6 +24208,7 @@ function _stealthCreditsOf(tx, shape) {
   const job = _stealthJobOf(tx, shape);
   return recipientScanTxForStealth({
     ...job,
+    pqOf: _stealthPqOf(shape.dec),
     walletPriv: wallet.priv, walletPub: wallet.pub,
     networkTag: currentNetworkName(),
   });
@@ -31990,6 +31996,7 @@ async function importShareLink(linkOrHash) {
         networkTag: currentNetworkName(),
         domain: STEALTH_DOMAIN_BY_OPCODE.get(env.opcode),
         txAnchorHead: stealthTxAnchorHead(tx.vin[1].txid, tx.vin[1].vout),
+        pqOf: _stealthPqOf(dec),
       });
       const hit = credits.find(c => c.voutIndex === d.vout);
       if (hit) {

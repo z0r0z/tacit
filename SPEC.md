@@ -362,8 +362,12 @@ published with its address (the `pq` lane), as for hybrid pool memos.
 
 Before any wallet sends `0x6F`, the reflection program that accepts it must be the pinned one (new verifying key),
 and the indexers must accept it; until then its outputs would not onboard and its inputs would still be spent.
-Open items: the stealth one-time address of a `0x6F` output keeps the curve-only tweak, and the bound
-(`0x39`) and atomic (`0x26`/`0x3C`) families have no post-quantum form yet.
+A flagged output paid to a stealth one-time address takes its tweak from the same ciphertext: the
+input-sum ECDH secret `s` becomes `SHA-256("tacit-cxfer-stealth-pq-v1" ‖ s ‖ kss ‖ kem_ct)` before the usual
+`"tacit-cxfer-stealth-v1"` blinding, so linking the address to its recipient needs the recipient's ML-KEM key too.
+A scanner passes over a flagged output it cannot decapsulate.
+
+Open item: the bound (`0x39`) and atomic (`0x26`/`0x3C`) families have no post-quantum form yet.
 
 **`T_MINT` (0x24): additional issuance.**
 
