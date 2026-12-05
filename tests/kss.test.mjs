@@ -144,5 +144,37 @@ console.log('\nend to end: the Bitcoin leg publishes the pool share');
     !verifySchnorr(signSchnorr(note, bigintToBytes32(N.x)), note, jointKey(N.pub, B.pub).xonly));
 }
 
+console.log('\nthe adaptor hands back the RAW share, every time');
+{
+  // The sweep adds the two shares and negates once. If musig2's `extract` ever handed back n - x instead
+  // of x, B would compute a key that signs for nothing and the trade would hang with the BTC gone. The
+  // parity of the aggregate nonce and of the aggregate key both vary run to run, so this is a loop.
+  let exact = 0, swept = 0;
+  const RUNS = 50;
+  for (let i = 0; i < RUNS; i++) {
+    const N = shareKeypair(seed()), B = shareKeypair(seed());
+    const kN = shareKeypair(seed()), kB = shareKeypair(seed());
+    const keys = musig.keyAgg([kN.pub, kB.pub]);
+    const msg = sha256(seed());
+    const sN = musig.nonceGen({ sk: bigintToBytes32(kN.x), pk: kN.pub, aggXonly: keys.xonly, msg });
+    const sB = musig.nonceGen({ sk: bigintToBytes32(kB.x), pk: kB.pub, aggXonly: keys.xonly, msg });
+    const sess = musig.session({ keys, pubnonces: [sN.pubnonce, sB.pubnonce], msg, T: N.X });
+    const sPre = musig.partialAgg({ psigs: [
+      musig.partialSign({ secnonce: sN.secnonce, sk: bigintToBytes32(kN.x), sess }),
+      musig.partialSign({ secnonce: sB.secnonce, sk: bigintToBytes32(kB.x), sess }),
+    ], sess });
+    const sig = musig.adapt({ sPre, t: N.x, sess });
+    if (!verifySchnorr(sig, msg, keys.xonly)) continue;
+    const got = musig.extract({ sig, sPre, sess });
+    if (got !== N.x) continue;
+    exact++;
+    const note = sha256(seed());
+    const d = jointSecret({ xN: got, xB: B.x, XN: N.pub, XB: B.pub });
+    if (verifySchnorr(signSchnorr(note, bigintToBytes32(d.d)), note, jointKey(N.pub, B.pub).xonly)) swept++;
+  }
+  ok(`extract returns x and never n - x (${exact}/${RUNS})`, exact === RUNS);
+  ok(`and the share it returns sweeps the joint note every time (${swept}/${RUNS})`, swept === RUNS);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
