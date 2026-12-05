@@ -232,10 +232,11 @@ test('the lock goes to the best provider that takes what it must spend: a provid
   await s.start({ quotes: [small(cheap, 790n), small(open, 780n)] });
   assert.deepEqual(started[1].quotes.map((x) => x.provider.name), ['Cheap']);
   assert.deepEqual(s.market.clientFor(cheap.ref).pickNotes(started[1].notes, 800n).notes.map((n) => n.amount), [900n], 'the lock spends the followed note alone');
-  // the cost is for the notes its own provider takes, and a provider that takes any TAC is not asked about the history at all
+  // the cost for a provider that takes any TAC still reads the notes the lock would spend: a note the regular bridge can
+  // still burn is not locked into a history the provider cannot burn, and a pool exit is still taken
   asked.length = 0;
   await s.cost({ quote: { btcValue: 4000n }, provider: open }).catch(() => {});
-  assert.deepEqual(asked, [], 'no look at the history');
+  assert.ok(asked.length > 0, 'the hop budget reads the notes a provider that takes any TAC would be paid in');
   const refused = await s.cost({ quote: { btcValue: 4000n }, provider: cheap }).catch((x) => x);
   assert.equal(refused.code, 'lineage');
   T._testSetScanHoldingsOverride(null);
@@ -711,6 +712,60 @@ test('starting a split bridge hands the market the parts as quoted, each with it
   assert.deepEqual(got.legs.map((l) => [l.provider.name, l.quote.btcValue / TAC]), o.legs.map((l) => [l.provider.name, l.amount / TAC]));
   assert.deepEqual(got.legs.map((l) => l.notes), o.legs.map((l) => l.notes));
   assert.equal(got.notes.length, 4, 'every note of the key, so no lock funds itself from one');
+  T._testSetScanHoldingsOverride(null);
+});
+
+test('hop budget: a note the regular bridge can still burn is not locked, a long history already past it still can be, and a followable note is not spent with one that is not', async () => {
+  const priv = key(15), pubHex = bytesToHex(secp.getPublicKey(priv, true));
+  openWallet(priv);
+  T._testSetScanHoldingsOverride(() => holdings([[TAC_ASSET, { utxos: [
+    { utxo: utxo(1), amount: 1000n, blinding: 1n }, { utxo: utxo(2), amount: 1000n, blinding: 2n },
+    { utxo: utxo(3), amount: 600n, blinding: 3n }, { utxo: utxo(4), amount: 600n, blinding: 4n },
+    { utxo: utxo(5), amount: 500n, blinding: 5n }, { utxo: utxo(6), amount: 900n, blinding: 6n },
+    { utxo: utxo(7), amount: 50n, blinding: 7n },
+  ] }]]));
+  const vet = verdicts({
+    1: { state: 'traced', hops: 255 }, 2: { state: 'traced', hops: 253 },
+    3: { state: 'traced', hops: 200 }, 4: { state: 'traced', hops: 200 },
+    5: { state: 'unprovable', through: 'shielded' }, 6: { state: 'tracked' },
+    7: { state: 'long', hops: 300, max: 255 },
+  });
+  const s = await openFast({ T, withKey: (fn) => fn(T), ux: { cfg: { pool: POOL } }, priv, pubHex, hrp: 'tb', counterFor: () => ({}), vet });
+  let got = null;
+  s.market.start = async (o) => { got = o; return { rec: {} }; };
+  const screen = { name: 'Screen', ref: { kind: 'http', claimPub: '02' + '11'.repeat(32) }, terms: { anyTac: false } };
+  const open = { name: 'Open', ref: { kind: 'http', claimPub: '02' + '22'.repeat(32) }, terms: { anyTac: true } };
+  const q = (provider, amount, evm) => ({ provider, quote: { btcValue: amount, evmAmount: evm } });
+  const only = (...ns) => ns.map((n) => ({ txid: utxo(n).txid, vout: 0 }));
+
+  const direct = await s.start({ quotes: [q(screen, 1000n, 990n), q(open, 1000n, 980n)], only: only(1) }).catch((e) => e);
+  assert.equal(direct.code, 'hop_budget');
+  assert.equal(direct.hop, 'direct');
+  assert.equal(got, null, 'the 255-hop note was not locked, for a provider that screens or one that takes any TAC');
+
+  await s.start({ quotes: [q(screen, 1000n, 990n)], only: only(2) });
+  assert.deepEqual(got.notes.map((n) => n.txid[0]), ['2'], '253 hops still burns after the lock and the claim');
+
+  got = null;
+  const joined = await s.start({ quotes: [q(screen, 1000n, 990n)], only: only(3, 4) }).catch((e) => e);
+  assert.equal(joined.hop, 'split');
+  assert.equal(got, null, 'two 200-hop notes are not spent in one lock');
+  await s.start({ quotes: [q(screen, 600n, 590n)], only: only(3) });
+  assert.deepEqual(got.notes.map((n) => n.txid[0]), ['3'], 'one of them, on its own, is locked');
+
+  got = null;
+  const poison = await s.start({ quotes: [q(open, 1200n, 1190n)], only: only(5, 6) }).catch((e) => e);
+  assert.equal(poison.hop, 'poison');
+  assert.equal(got, null, 'the tracked note is not spent together with the pool exit');
+  await s.start({ quotes: [q(open, 400n, 390n)], only: only(5) });
+  assert.deepEqual(got.notes.map((n) => n.txid[0]), ['5'], 'the pool exit on its own is still taken by a provider that takes any TAC');
+
+  await s.start({ quotes: [q(screen, 50n, 40n)], only: only(7) });
+  assert.deepEqual(got.notes.map((n) => n.txid[0]), ['7'], 'a history already past 255 stays the provider\'s rule');
+
+  assert.equal(await s.reach(1000n), 'all', 'the 253-hop note covers it once the 255-hop note is left out');
+  T._testSetScanHoldingsOverride(() => holdings([[TAC_ASSET, { utxos: [{ utxo: utxo(1), amount: 1000n, blinding: 1n }] }]]));
+  assert.equal(await s.reach(1000n), 'none', 'a 255-hop note is not a fast-bridge candidate');
   T._testSetScanHoldingsOverride(null);
 });
 
