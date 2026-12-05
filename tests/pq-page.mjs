@@ -45,11 +45,13 @@ if (await rpc('eth_chainId').then(() => true, () => false)) throw new Error(`som
 const anvil = spawn('anvil', ['--fork-url', MAINNET, '--port', '8549', '--silent'], { stdio: 'ignore' });
 process.on('exit', () => anvil.kill());
 
-async function run(browser, { label, delegate, viewport, pqid = null }) {
+async function run(browser, { label, delegate, viewport, pqid = null, used = false, change = false, hold = false }) {
   const w = JSON.parse(cast('wallet', 'new', '--json'))[0];
   await rpc('anvil_setBalance', [w.address, '0xde0b6b3a7640000']);
   await rpc('anvil_impersonateAccount', [w.address]);
   if (delegate) await rpc('anvil_setCode', [w.address, '0xef0100' + '22'.repeat(20)]);
+  // An account that has sent a transaction has its public key on chain already.
+  if (used) await rpc('eth_sendTransaction', [{ from: w.address, to: w.address, value: '0x0' }]);
   const ctx = await browser.newContext({ viewport });
   const page = await ctx.newPage();
   const problems = [];
@@ -91,6 +93,9 @@ async function run(browser, { label, delegate, viewport, pqid = null }) {
 
   await page.goto(`${BASE}/pq/`);
   await page.getByText('Not backed', { exact: false }).waitFor({ timeout: 20000 });
+  // A plain key that has never sent a transaction is told registering publishes its public key; others are not.
+  const neverSent = page.locator('#p-make .note', { hasText: 'never sent a transaction' });
+  assert.equal(await neverSent.count(), !delegate && !used ? 1 : 0, 'the note on an account that has never sent a transaction');
   if (SHOTS) await page.screenshot({ path: join(SHOTS, `${label}-1-start.png`), fullPage: true });
   let words, E;
   if (pqid) {
@@ -108,6 +113,7 @@ async function run(browser, { label, delegate, viewport, pqid = null }) {
     assert.equal(words.length, 24);
     E = C.phraseToEntropy(words.join(' '));
     assert.ok(E, 'shown words are a valid BIP-39 phrase');
+    assert.equal(await page.locator('#p-make .note', { hasText: 'not a wallet' }).count(), 1);
     if (SHOTS) await page.screenshot({ path: join(SHOTS, `${label}-2-words.png`), fullPage: true });
     await page.getByRole('button', { name: 'I wrote them down' }).click();
   }
@@ -124,9 +130,24 @@ async function run(browser, { label, delegate, viewport, pqid = null }) {
   assert.equal((await reg.textContent()).trim(), delegate ? 'Sign and register' : 'Register');
   await page.waitForTimeout(600);
   if (SHOTS) await page.screenshot({ path: join(SHOTS, `${label}-3-confirm.png`), fullPage: true });
-  await reg.click();
+  if (hold) {
+    // The registration waits in the fork's pool: a reload shows it on its way (not a fresh start), and it lands as the backup.
+    await rpc('evm_setAutomine', [false]);
+    await reg.click();
+    await page.locator('#p-make .room', { hasText: 'Registering' }).waitFor({ timeout: 30000 });
+    await page.reload();
+    await page.locator('#p-make .room', { hasText: 'Registering' }).waitFor({ timeout: 20000 });
+    assert.equal(await page.getByRole('button', { name: 'Create backup phrase' }).count(), 0, 'no second registration offered while one is on its way');
+    const kept = await page.evaluate(() => JSON.stringify({ ...localStorage }));
+    assert.match(kept, /tacit-pq-sent-v1:/);
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, `${label}-3b-pending.png`), fullPage: true });
+    await rpc('evm_mine'); await rpc('evm_setAutomine', [true]);
+  } else {
+    await reg.click();
+  }
   await page.locator('#p-make .room', { hasText: 'Backed' }).waitFor({ timeout: 60000 });
   if (SHOTS) await page.screenshot({ path: join(SHOTS, `${label}-4-done.png`), fullPage: true });
+  assert.ok(!/tacit-pq-sent-v1:/.test(await page.evaluate(() => JSON.stringify({ ...localStorage }))), 'the record goes once the entry is on chain');
 
   // Independent check: what the shown words derive is what the registry holds.
   const e = C.decodeEntry(await rpc('eth_call', [{ to: REGISTRY, data: C.encEntryOf(w.address) }, 'latest']));
@@ -155,9 +176,52 @@ async function run(browser, { label, delegate, viewport, pqid = null }) {
   await page.locator('#check-out', { hasText: 'Not in the word list' }).waitFor({ timeout: 10000 });
   if (SHOTS) await page.screenshot({ path: join(SHOTS, `${label}-5-look.png`), fullPage: true });
 
-  // Storage holds nothing of the phrase.
+  let next = null;
+  if (change) {
+    // Changing the key: the backup's words, a new phrase, the seal; a week later on the fork, both phrases again and the reveal.
+    await page.getByRole('button', { name: 'Change the backup key' }).click();
+    await page.fill('#rot-old', C.entropyToPhrase(C.freshEntropy()).join(' '));
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await page.locator('#p-make .status', { hasText: 'do not open this backup' }).waitFor({ timeout: 10000 });
+    await page.fill('#rot-old', words.join(' '));
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await page.getByRole('button', { name: 'Make a new phrase' }).click();
+    const nw = await page.locator('ol.words li').allTextContents();
+    next = C.phraseToEntropy(nw.join(' '));
+    assert.ok(next);
+    await page.getByRole('button', { name: 'I wrote them down' }).click();
+    const askL = await page.locator('.askw span').allTextContents();
+    for (let k = 0; k < 3; k++) await page.fill(`#ask-${k}`, nw[Number(askL[k].replace('Word ', '')) - 1]);
+    await page.locator('#rot-go').click();
+    await page.getByRole('button', { name: 'Seal the change' }).click();
+    await page.locator('#p-make .kv', { hasText: 'Finish from' }).waitFor({ timeout: 30000 });
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, `${label}-6-sealed.png`), fullPage: true });
+    const r = C.rotation({ entropy: E, next, account: w.address, nonce: 0 });
+    assert.notEqual(Number(BigInt(await rpc('eth_call', [{ to: REGISTRY, data: C.encSealedAt(r.seal) }, 'latest']))), 0, 'the seal the page sent is the one the registry needs');
+    await page.getByRole('button', { name: 'Done for now' }).click();
+    // A week passes on the fork; the person comes back with both phrases.
+    await rpc('evm_increaseTime', [7 * 24 * 3600 + 60]); await rpc('evm_mine');
+    await page.getByRole('button', { name: 'Change the backup key' }).click();
+    await page.fill('#rot-old', words.join(' '));
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await page.getByRole('button', { name: 'I already have the new phrase' }).click();
+    await page.fill('#rot-new', nw.join(' '));
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await page.getByRole('button', { name: 'Finish the change' }).click();
+    await page.locator('#p-make .callout', { hasText: 'Changed' }).waitFor({ timeout: 30000 });
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, `${label}-7-changed.png`), fullPage: true });
+    const e2 = C.decodeEntry(await rpc('eth_call', [{ to: REGISTRY, data: C.encEntryOf(w.address) }, 'latest']));
+    const d2 = C.derive({ entropy: next, account: w.address, nonce: 1 });
+    assert.equal(e2.commitment, d2.commitment);
+    assert.equal(e2.rotationHash, d2.rotationHash);
+    assert.equal(e2.nonce, 1);
+    assert.equal(e2.registeredAt, e.registeredAt, 'a change keeps the registration date');
+    assert.equal(await page.locator('textarea').evaluateAll((ts) => ts.map((t) => t.value).join('')), '', 'no phrase left in a box');
+  }
+
+  // Storage holds nothing of either phrase.
   const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
-  for (const word of new Set(words)) if (word.length > 4) assert.ok(!stored.includes(word), 'no phrase word in storage');
+  for (const word of new Set([...words, ...(next ? C.entropyToPhrase(next) : [])])) if (word.length > 4) assert.ok(!stored.includes(word), 'no phrase word in storage');
   assert.deepEqual(problems, []);
   assert.deepEqual(missing, [], 'a file the page loads is missing');
   await ctx.close();
@@ -169,9 +233,9 @@ try {
   for (let i = 0; i < 60; i++) { try { await rpc('eth_chainId'); break; } catch { await sleep(1000); } }
   const browser = await chromium.launch();
   try {
-    await run(browser, { label: 'eoa-desktop', delegate: false, viewport: { width: 1280, height: 900 } });
+    await run(browser, { label: 'eoa-desktop', delegate: false, viewport: { width: 1280, height: 900 }, change: true });
     await run(browser, { label: '7702-phone', delegate: true, viewport: { width: 390, height: 844 } });
-    await run(browser, { label: 'pqid-desktop', delegate: false, viewport: { width: 1280, height: 900 }, pqid: C.freshEntropy() });
+    await run(browser, { label: 'pqid-desktop', delegate: false, viewport: { width: 1280, height: 900 }, pqid: C.freshEntropy(), used: true, hold: true });
   } finally { await browser.close(); }
 } finally {
   anvil.kill(); server.close();

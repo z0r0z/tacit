@@ -1,10 +1,11 @@
-// The /pq/ page: back an Ethereum account up to a post-quantum key in the PQ Recovery Registry (ERC-8810), and look entries up.
-// The phrase is made in this tab from the browser's random source, or is the person's Tacit PQ ID phrase (the passkey gives its root,
-// and the person types three of its words back from their copy). It is never stored, copied or sent: only the registration's hashes
-// leave the page. Reads go to Ethereum's nodes one after another; the wallet signs and sends.
+// The /pq/ page: back an Ethereum account up to a post-quantum key in the PQ Recovery Registry (ERC-8810), change that key, and look
+// entries up. The phrase is made in this tab from the browser's random source, or is the person's Tacit PQ ID phrase (the passkey gives
+// its root, and the person types three of its words back from their copy). It is never stored, copied or sent: only the registration's
+// hashes leave the page. The one thing kept is a sent registration's transaction and commitment (both public), so that a reload while it
+// is on its way shows it instead of offering a second one. Reads go to Ethereum's nodes one after another; the wallet signs and sends.
 import { ml_dsa44, keccak_256, sha256 } from '/vendor/tacit-mldsa.min.js';
 import { WORDS } from '/vendor/bip39-english.js';
-import { makePqCore, REGISTRY, DEADLINE_SECONDS } from '/pq/core.js?cb=a00cb3e0';
+import { makePqCore, REGISTRY, DEADLINE_SECONDS, ROTATION_DELAY } from '/pq/core.js?cb=e2156938';
 import { bodyType } from '../rpc-body.js';
 import { guardProvider, declinedWords } from '../wallet-prompts.js';
 import { ETH_NODES } from '/eth-nodes.js';
@@ -13,6 +14,7 @@ const WORDS_SHA256 = '2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b
 const C = makePqCore({ ml_dsa44, keccak_256, sha256, words: WORDS });
 const ERC = 'https://github.com/ethereum/ERCs/pull/2313';
 const THREAD = 'https://ethereum-magicians.org/t/erc-8810-post-quantum-recovery-registry/30626';
+const OFFLINE = 'https://github.com/z0r0z/tacit/blob/main/tools/pq-offline.mjs';
 const SCHEMES = { 0xd1: 'ML-DSA-44', 0xfa: 'Falcon-512', 0xfb: 'Falcon-512 (Keccak)' };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -38,6 +40,7 @@ const kv = (k, v) => h('div', { class: 'kv' }, k, h('b', {}, v));
 const scheme = (a) => SCHEMES[a] || `type 0x${a.toString(16).padStart(2, '0')}`;
 const randIndex = (n) => { const u = new Uint32Array(1); crypto.getRandomValues(u); return u[0] % n; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const phraseBox = (id, label) => h('textarea', { id, class: 'field', spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off', autocomplete: 'off', translate: 'no', placeholder: '24 words', 'aria-label': label });
 
 // ── chain reads ──
 async function rpc(method, params) {
@@ -46,7 +49,7 @@ async function rpc(method, params) {
     try {
       const r = await fetch(url, { method: 'POST', headers: { 'content-type': bodyType(url) }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(12000) });
       const j = await r.json();
-      if (j.error) { if (j.error.code === 3 || /revert/i.test(j.error.message || '')) throw Object.assign(new Error(j.error.message), { revert: true }); last = new Error(j.error.message); continue; }
+      if (j.error) { if (j.error.code === 3 || /revert/i.test(j.error.message || '')) throw Object.assign(new Error(j.error.message), { revert: true, data: j.error.data }); last = new Error(j.error.message); continue; }
       return j.result;
     } catch (e) { if (e.revert) throw e; last = e; }
   }
@@ -54,6 +57,18 @@ async function rpc(method, params) {
 }
 const readEntry = async (a) => C.decodeEntry(await rpc('eth_call', [{ to: REGISTRY, data: C.encEntryOf(a) }, 'latest']));
 const readKind = async (a) => C.codeKind(await rpc('eth_getCode', [a, 'latest']));
+const readSealedAt = async (seal) => Number(BigInt(await rpc('eth_call', [{ to: REGISTRY, data: C.encSealedAt(seal) }, 'latest'])));
+// The chain's own time, which the registry's week is counted in.
+const chainNow = async () => Number(BigInt((await rpc('eth_getBlockByNumber', ['latest', false])).timestamp));
+// The registry's errors, in words.
+const ERRORS = Object.fromEntries([
+  ['SealTooYoung', 'The seal is not a week old yet.'],
+  ['SealPredatesUpdate', 'This seal is older than the backup’s last change.'],
+  ['WrongSecret', 'These words no longer open this backup.'],
+  ['AlreadySealed', 'This change is already sealed.'],
+  ['AlreadyRegistered', 'This account already has this backup.'],
+].map(([n, w]) => [C.hex(keccak_256(new TextEncoder().encode(`${n}()`)).slice(0, 4)), w]));
+const why = (e) => (e?.revert && ERRORS[String(e.data || '').slice(0, 10)]) || walletWords(e);
 
 // ── wallet ──
 const provider = () => guardProvider(window.ethereum || null);
@@ -63,12 +78,27 @@ async function ensureChain() {
   await provider().request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
   if (parseInt(await provider().request({ method: 'eth_chainId' }), 16) !== 1) throw new Error('Switch your wallet to Ethereum, then try again.');
 }
+const send = (data) => provider().request({ method: 'eth_sendTransaction', params: [{ from: S.account, to: REGISTRY, data, chainId: '0x1' }] });
+const failed = async (hash) => { const rc = await rpc('eth_getTransactionReceipt', [hash]).catch(() => null); return !!rc && rc.status !== '0x1'; };
+
+// A sent registration: its transaction and commitment, both public. Kept a day at most, and dropped once the entry is on chain.
+const SENT = (a) => `tacit-pq-sent-v1:${lc(a)}`;
+function sentGet(a) {
+  try {
+    const j = JSON.parse(localStorage.getItem(SENT(a)) || 'null');
+    return j && /^0x[0-9a-f]{64}$/i.test(j.tx) && /^0x[0-9a-f]{64}$/i.test(j.commitment) && Date.now() - j.at < 864e5 ? j : null;
+  } catch { return null; }
+}
+function sentSet(a, v) { try { if (v) localStorage.setItem(SENT(a), JSON.stringify(v)); else localStorage.removeItem(SENT(a)); } catch { } }
 
 // ── state ──
 // phase: idle (no phrase) → phrase (shown) → confirm (three words asked back) → sending → done
-const S = { account: null, kind: null, entry: null, phase: 'idle', source: 'new', E: null, words: null, ask: null, tx: null, busy: false };
+// changing the key: rot-old (the backup's words) → rot-new → rot-show → rot-confirm, or rot-type → rot-plan (seal, a week, finish) → rot-done
+const S = { account: null, kind: null, sent: null, entry: null, phase: 'idle', source: 'new', E: null, words: null, ask: null, tx: null, busy: false, rot: null };
 const OUT = { make: h('div', { class: 'status', role: 'status' }), look: h('div', { class: 'status', role: 'status' }) };
-function forget() { if (S.E) S.E.fill(0); S.E = null; S.words = null; S.ask = null; }
+function clearPhrase() { if (S.E) S.E.fill(0); S.E = null; S.words = null; S.ask = null; }
+function forget() { clearPhrase(); if (S.rot?.old) S.rot.old.fill(0); S.rot = null; }
+const rotating = () => S.phase.startsWith('rot-');
 
 async function connect() {
   if (!provider()) throw new Error('No wallet found in this browser.');
@@ -79,14 +109,16 @@ async function connect() {
 async function useAccount(a) {
   if (lc(a) !== lc(S.account)) { forget(); S.phase = 'idle'; S.tx = null; say(OUT.make, ''); }
   S.account = a ? C.checksum(a) : null;
-  S.entry = null; S.kind = null;
+  S.entry = null; S.kind = null; S.sent = null;
   paint();
   if (!S.account) return;
   const at = S.account;
-  const [entry, kind] = await Promise.all([readEntry(at), readKind(at)]);
+  const [entry, kind, count] = await Promise.all([readEntry(at), readKind(at), rpc('eth_getTransactionCount', [at, 'latest'])]);
   if (at !== S.account) return;
-  S.entry = entry; S.kind = kind;
-  if (entry.registered && S.phase !== 'done') { forget(); S.phase = 'idle'; }
+  S.entry = entry; S.kind = kind; S.sent = parseInt(count, 16) > 0;
+  const memo = entry.registered ? null : sentGet(at);
+  if (entry.registered) { sentSet(at, null); if (S.phase !== 'done' && !rotating()) { forget(); S.phase = 'idle'; } }
+  else if (memo && S.phase !== 'sending') { forget(); follow(at, memo.commitment, memo.tx); }
   paint();
   if (!$('#look-in').value) { $('#look-in').value = at; look(); }
 }
@@ -101,32 +133,41 @@ function newPhrase() {
   paint();
 }
 const hasPasskeys = () => !!window.isSecureContext && !!window.PublicKeyCredential;
-// The PQ ID's root is what its 24 words write down, so the backup made from it opens with the same phrase. The words typed back show both
-// that the passkey picked is the PQ ID's and that the person holds its phrase.
-async function usePqId() {
-  if (S.busy) return;
-  S.busy = true; paint();
+// The PQ ID's root, which its 24 words write down. → 32 bytes, or null after saying why not
+async function pqIdRoot() {
   try {
     say(OUT.make, 'Choose your PQ ID passkey…');
     const m = await import('/prf-wallet.js');
     const r = await m.prfChainRoot({});
-    forget();
-    S.E = r.root;
-    S.words = C.entropyToPhrase(S.E);
-    S.source = 'pqid';
     say(OUT.make, '');
-    askBack();
+    return new Uint8Array(r.root);
   } catch (e) {
     say(OUT.make, e?.name === 'NotAllowedError' ? 'No passkey was chosen.' : walletWords(e), 'err');
+    return null;
+  }
+}
+// The backup made from the PQ ID's root opens with the same phrase. The words typed back show both that the passkey picked is the
+// PQ ID's and that the person holds its phrase.
+async function usePqId() {
+  if (S.busy) return;
+  S.busy = true; paint();
+  try {
+    const root = await pqIdRoot();
+    if (!root) return;
+    forget();
+    S.E = root;
+    S.words = C.entropyToPhrase(S.E);
+    S.source = 'pqid';
+    askBack('confirm');
   } finally {
     S.busy = false; paint();
   }
 }
-function askBack() {
+function askBack(phase) {
   const pick = new Set();
   while (pick.size < 3) pick.add(randIndex(24));
   S.ask = [...pick].sort((a, b) => a - b);
-  S.phase = 'confirm';
+  S.phase = phase;
   paint();
   $('#ask-0')?.focus();
 }
@@ -138,42 +179,167 @@ async function register() {
   try {
     await ensureChain();
     const account = S.account;
-    const [entry, kind] = await Promise.all([readEntry(account), readKind(account)]);
+    const [entry, kind, latest, pending] = await Promise.all([readEntry(account), readKind(account),
+      rpc('eth_getTransactionCount', [account, 'latest']), rpc('eth_getTransactionCount', [account, 'pending'])]);
     if (entry.registered) { S.entry = entry; forget(); S.phase = 'idle'; throw new Error('This account already has a backup.'); }
+    // A registration still on its way would land first, and its words, not these, would be the backup.
+    if (parseInt(pending, 16) > parseInt(latest, 16)) throw new Error('This account has a transaction waiting. Register once it lands.');
     const d = C.derive({ entropy: S.E, account });
     let data = C.encRegister(d);
     if (kind === '7702') {
       // An account with an EIP-7702 delegation signs the registration with its own key, so the entry records that the key made it.
       say(OUT.make, 'Sign the registration in your wallet…');
-      const deadline = Math.floor(Date.now() / 1000) + DEADLINE_SECONDS;
+      // (from the chain's clock, which the registry checks it against, not this device's)
+      const deadline = (await chainNow()) + DEADLINE_SECONDS;
       const td = C.typedData({ account, alg: d.alg, commitment: d.commitment, rotationHash: d.rotationHash, deadline });
       const signature = await provider().request({ method: 'eth_signTypedData_v4', params: [account, JSON.stringify(td)] });
       data = C.encRegisterFor({ account, alg: d.alg, commitment: d.commitment, rotationHash: d.rotationHash, deadline, signature });
     }
     await rpc('eth_call', [{ from: account, to: REGISTRY, data }, 'latest']);
     say(OUT.make, 'Confirm the transaction in your wallet…');
-    const hash = await provider().request({ method: 'eth_sendTransaction', params: [{ from: account, to: REGISTRY, data, chainId: '0x1' }] });
-    S.tx = hash; S.phase = 'sending'; paint();
-    say(OUT.make, h('span', {}, 'Registering… ', scan(`tx/${hash}`, 'view')));
-    // The entry, not the receipt, says when it is done: a speed-up in the wallet replaces the hash but lands the same call.
+    const hash = await send(data);
+    sentSet(account, { tx: hash, commitment: d.commitment, at: Date.now() });
+    await follow(account, d.commitment, hash);
+  } catch (e) {
+    say(OUT.make, why(e), 'err');
+  } finally {
+    S.busy = false; paint();
+  }
+}
+// Waits for the entry, not the receipt: a speed-up in the wallet replaces the hash but lands the same call.
+async function follow(account, commitment, hash) {
+  S.phase = 'sending'; S.tx = hash; paint();
+  say(OUT.make, h('span', {}, 'Registering… ', scan(`tx/${hash}`, 'view')));
+  for (const end = Date.now() + 30 * 60e3; Date.now() < end; await sleep(4000)) {
+    if (account !== S.account || S.phase !== 'sending') return;
+    const e = await readEntry(account).catch(() => null);
+    if (e?.registered) {
+      sentSet(account, null);
+      S.entry = e;
+      if (lc(e.commitment) !== lc(commitment)) {
+        forget(); S.phase = 'idle';
+        say(OUT.make, 'Another registration for this account landed first: its words are the backup, not these.', 'err');
+      } else {
+        S.phase = 'done'; clearPhrase(); say(OUT.make, '');
+      }
+      paint();
+      if (lc($('#look-in').value) === lc(account)) look();
+      return;
+    }
+    if (await failed(hash)) {
+      sentSet(account, null);
+      S.phase = S.words ? 'confirm' : 'idle';
+      say(OUT.make, 'The transaction failed. Nothing was registered.', 'err');
+      paint();
+      return;
+    }
+  }
+  say(OUT.make, h('span', {}, 'Not confirmed after 30 minutes. It can still land: ', scan(`tx/${hash}`, 'check the transaction'), '.'), 'err');
+}
+function startOver() { sentSet(S.account, null); forget(); S.phase = 'idle'; S.tx = null; say(OUT.make, ''); paint(); }
+
+// ── changing the key ──
+// Two transactions a week apart, which anyone may send (the connected wallet pays): `seal` fixes the change and reveals nothing; `rotate`
+// reveals the current secret once the seal is a week old. The reveal is checked with eth_call first, since one that reverts still makes the
+// secret public. The person comes back with both phrases to finish.
+function rotStart() { forget(); S.rot = { old: null, plan: null }; S.phase = 'rot-old'; say(OUT.make, ''); paint(); $('#rot-old')?.focus(); }
+function rotCancel() { forget(); S.phase = 'idle'; say(OUT.make, ''); paint(); }
+function rotOld(E) {
+  const m = C.matches({ entropy: E, account: S.account, entry: S.entry });
+  if (!m.key || !m.rotation) {
+    E.fill(0);
+    say(OUT.make, m.key ? 'These words open the key but not its rotation secret, so they cannot change it.' : 'These words do not open this backup.', 'err');
+    return;
+  }
+  S.rot.old = E; S.phase = 'rot-new'; say(OUT.make, ''); paint();
+}
+// → the 32 bytes behind the words typed in a box (which is cleared), or null after saying what is wrong
+function typed(id) {
+  const box = $(`#${id}`);
+  const text = box.value;
+  box.value = '';
+  const E = C.phraseToEntropy(text);
+  if (!E) { const bad = C.unknownWords(text); say(OUT.make, bad.length ? `Not in the word list: ${bad.slice(0, 3).join(', ')}` : 'That is not a valid 24-word phrase.', 'err'); }
+  return E;
+}
+async function rotPasskey() {
+  if (S.busy) return;
+  S.busy = true; paint();
+  try { const root = await pqIdRoot(); if (root && S.rot) rotOld(root); } finally { S.busy = false; paint(); }
+}
+function rotNewPhrase() { clearPhrase(); S.E = C.freshEntropy(); S.words = C.entropyToPhrase(S.E); S.source = 'new'; S.phase = 'rot-show'; say(OUT.make, ''); paint(); }
+function rotTypedNew() { const E = typed('rot-new'); if (!E) return; clearPhrase(); S.E = E; S.words = C.entropyToPhrase(E); rotPlan(); }
+async function rotPlan() {
+  const e = S.entry;
+  if (lc(C.derive({ entropy: S.E, account: S.account }).commitment) === lc(e.commitment)) {
+    clearPhrase(); S.phase = 'rot-new'; paint();
+    say(OUT.make, 'That is the phrase this backup has now. Use a different one.', 'err');
+    return;
+  }
+  S.rot.plan = C.rotation({ entropy: S.rot.old, next: S.E, account: S.account, nonce: e.nonce });
+  S.phase = 'rot-plan'; say(OUT.make, ''); paint();
+  await rotRead().catch((err) => say(OUT.make, why(err), 'err'));
+}
+async function rotRead() {
+  const r = S.rot?.plan;
+  if (!r) return;
+  const [at, now, entry] = await Promise.all([readSealedAt(r.seal), chainNow(), readEntry(S.account)]);
+  if (S.rot?.plan !== r) return;
+  Object.assign(r, { sealedAt: at, now }); S.entry = entry;
+  paint();
+}
+async function rotSeal() {
+  const r = S.rot?.plan;
+  if (S.busy || !r) return;
+  S.busy = true; paint();
+  try {
+    await ensureChain();
+    const data = C.encSeal(r.seal);
+    await rpc('eth_call', [{ from: S.account, to: REGISTRY, data }, 'latest']);
+    say(OUT.make, 'Confirm the transaction in your wallet…');
+    const hash = await send(data);
+    say(OUT.make, h('span', {}, 'Sealing… ', scan(`tx/${hash}`, 'view')));
     for (const end = Date.now() + 30 * 60e3; Date.now() < end; await sleep(4000)) {
-      const e = await readEntry(account).catch(() => null);
-      if (e?.registered) {
+      if (S.rot?.plan !== r) return;
+      if (await readSealedAt(r.seal).catch(() => 0)) { say(OUT.make, ''); await rotRead(); return; }
+      if (await failed(hash)) throw new Error('The transaction failed. Nothing was sealed.');
+    }
+    throw new Error('Not confirmed after 30 minutes. It can still land: look again later.');
+  } catch (e) {
+    say(OUT.make, why(e), 'err');
+  } finally {
+    S.busy = false; paint();
+  }
+}
+async function rotFinish() {
+  const r = S.rot?.plan;
+  if (S.busy || !r) return;
+  S.busy = true; paint();
+  try {
+    await ensureChain();
+    const data = C.encRotate(r);
+    // If this reverts, nothing is sent and the secret stays private.
+    await rpc('eth_call', [{ from: S.account, to: REGISTRY, data }, 'latest']);
+    say(OUT.make, 'Confirm the transaction in your wallet…');
+    const hash = await send(data);
+    S.tx = hash;
+    say(OUT.make, h('span', {}, 'Changing… ', scan(`tx/${hash}`, 'view')));
+    const nonce = S.entry.nonce;
+    for (const end = Date.now() + 30 * 60e3; Date.now() < end; await sleep(4000)) {
+      const e = await readEntry(S.account).catch(() => null);
+      if (e && e.nonce > nonce) {
         S.entry = e;
-        if (lc(e.commitment) !== lc(d.commitment)) throw new Error('A different backup was registered for this account first.');
-        S.phase = 'done'; forget();
-        say(OUT.make, '');
-        paint();
-        if (lc($('#look-in').value) === lc(account)) look();
+        forget();
+        S.phase = lc(e.commitment) === lc(r.commitment) ? 'rot-done' : 'idle';
+        say(OUT.make, S.phase === 'rot-done' ? '' : 'The backup changed, to a key other than this one.', S.phase === 'rot-done' ? '' : 'err');
+        if (lc($('#look-in').value) === lc(S.account)) look();
         return;
       }
-      const rc = await rpc('eth_getTransactionReceipt', [hash]).catch(() => null);
-      if (rc && rc.status !== '0x1') throw new Error('The transaction failed. Nothing was registered.');
+      if (await failed(hash)) throw new Error('The transaction failed. Nothing changed.');
     }
     throw new Error('Not confirmed after 30 minutes. It can still land: check the transaction on Etherscan.');
   } catch (e) {
-    if (S.phase === 'sending') S.phase = 'confirm';
-    say(OUT.make, walletWords(e), 'err');
+    say(OUT.make, why(e), 'err');
   } finally {
     S.busy = false; paint();
   }
@@ -235,10 +401,20 @@ function paint() {
   $('#wallet-dot').className = S.account ? 'dot on' : 'dot';
   mount($('#p-make'), ...makePanel());
 }
+const notWallet = () => h('p', { class: 'note' }, 'These words are a backup, not a wallet: never type them into a wallet app.');
+const wordList = () => h('ol', { class: 'words', translate: 'no' }, S.words.map((w) => h('li', {}, w)));
+// The three words asked back, and the button they turn on.
+function askPanel(id, label, onclick) {
+  const inputs = S.ask.map((i, k) => h('label', { class: 'askw' }, h('span', {}, `Word ${i + 1}`),
+    h('input', { id: `ask-${k}`, class: 'field', type: 'text', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', autocorrect: 'off', translate: 'no', disabled: S.busy, oninput: () => { $(`#${id}`).disabled = !confirmed() || S.busy; } })));
+  queueMicrotask(() => { if ($(`#${id}`)) $(`#${id}`).disabled = !confirmed() || S.busy; });
+  return [h('div', { class: 'asks' }, inputs), h('button', { id, class: 'btn', type: 'button', onclick, disabled: true, 'aria-busy': S.busy ? 'true' : null }, label)];
+}
 function makePanel() {
   const head = h('div', { class: 'eyebrow' }, 'Your account', S.account ? scan(`address/${S.account}`, short(S.account)) : null);
   if (!S.account) return [head, h('button', { class: 'btn', type: 'button', onclick: () => connect().catch((e) => say(OUT.make, walletWords(e), 'err')) }, 'Connect wallet'), OUT.make];
   if (!S.entry) return [head, h('p', { class: 'note' }, 'Reading…'), OUT.make];
+  if (rotating()) return [head, h('p', { class: 'room' }, 'Change ', h('em', {}, 'key')), ...rotPanel(), OUT.make];
   if (S.phase === 'done' || S.entry.registered) {
     const e = S.entry;
     return [head,
@@ -246,38 +422,89 @@ function makePanel() {
       h('div', { class: 'rows' },
         kv('Since', day(e.registeredAt)), kv('Scheme', scheme(e.alg)),
         kv('Made by', e.keyAuthorized ? 'your key' : 'contract code'),
+        e.nonce ? kv('Key changes', String(e.nonce)) : null,
         e.contestedAt ? kv('Disputed', h('span', { class: 'err' }, day(e.contestedAt))) : null,
         S.tx ? kv('Transaction', scan(`tx/${S.tx}`, short(S.tx, 8))) : null),
       S.phase === 'done' ? h('div', { class: 'callout good' }, h('b', {}, 'Keep your 24 words safe. '), S.source === 'pqid' ? 'Your PQ ID phrase opens this backup too.' : 'They are the only way to use this backup.') : null,
+      e.permanent ? null : h('button', { class: 'linkbtn', type: 'button', onclick: rotStart }, 'Change the backup key'),
       OUT.make];
   }
   if (S.phase === 'idle') {
     return [head,
       h('p', { class: 'room' }, 'Not backed ', h('em', {}, 'up')),
+      S.kind === 'eoa' && S.sent === false ? h('p', { class: 'note' }, 'This account has never sent a transaction, so its public key is not on chain yet, and a quantum computer needs it to attack the account. Registering publishes it.') : null,
       h('button', { class: 'btn', type: 'button', onclick: newPhrase, disabled: S.busy }, 'Create backup phrase'),
       hasPasskeys() ? h('button', { class: 'btn ghost', type: 'button', onclick: usePqId, disabled: S.busy, 'aria-busy': S.busy ? 'true' : null }, 'Use my PQ ID') : null,
+      hasPasskeys() ? h('p', { class: 'note' }, 'A new phrase lives only on your paper. A PQ ID phrase can also be made again with its passkey, so use a new phrase for large balances.') : null,
       OUT.make];
   }
   if (S.phase === 'phrase') {
     return [head,
       h('p', { class: 'lbl' }, S.source === 'pqid' ? 'Your PQ ID phrase. Write these 24 words down, in order.' : 'Write these 24 words down, in order. Anyone with them controls this backup.'),
-      h('ol', { class: 'words', translate: 'no' }, S.words.map((w) => h('li', {}, w))),
-      h('button', { class: 'btn', type: 'button', onclick: askBack }, 'I wrote them down'),
+      wordList(), notWallet(),
+      h('button', { class: 'btn', type: 'button', onclick: () => askBack('confirm') }, 'I wrote them down'),
       S.source === 'pqid' ? null : h('button', { class: 'linkbtn', type: 'button', onclick: newPhrase }, 'Make a different phrase'),
       OUT.make];
   }
-  // confirm / sending
-  const inputs = S.ask.map((i, k) => h('label', { class: 'askw' }, h('span', {}, `Word ${i + 1}`),
-    h('input', { id: `ask-${k}`, class: 'field', type: 'text', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', autocorrect: 'off', disabled: S.phase === 'sending' || S.busy, oninput: () => { $('#reg').disabled = !confirmed() || S.busy; } })));
-  const btn = h('button', { id: 'reg', class: 'btn', type: 'button', onclick: register, disabled: true, 'aria-busy': S.busy ? 'true' : null }, S.kind === '7702' ? 'Sign and register' : 'Register');
-  queueMicrotask(() => { if ($('#reg')) $('#reg').disabled = !confirmed() || S.busy; });
+  if (S.phase === 'sending') {
+    return [head,
+      h('p', { class: 'room' }, 'Registering', h('em', {}, '…')),
+      OUT.make,
+      S.busy ? null : h('button', { class: 'linkbtn', type: 'button', onclick: startOver }, 'It was dropped: start over')];
+  }
+  // confirm
   return [head,
     h('p', { class: 'lbl' }, S.source === 'pqid' ? 'Type these words from your PQ ID phrase.' : 'Type these words from your copy.'),
-    h('div', { class: 'asks' }, inputs),
-    btn,
-    S.phase === 'sending' ? null : h('button', { class: 'linkbtn', type: 'button', onclick: () => { S.phase = 'phrase'; paint(); } }, S.source === 'pqid' ? 'I don’t have it written down' : 'Show the words again'),
-    S.phase === 'sending' || S.source !== 'pqid' ? null : h('button', { class: 'linkbtn', type: 'button', onclick: () => { forget(); S.phase = 'idle'; paint(); } }, 'Use a new phrase instead'),
+    ...askPanel('reg', S.kind === '7702' ? 'Sign and register' : 'Register', register),
+    h('button', { class: 'linkbtn', type: 'button', onclick: () => { S.phase = 'phrase'; paint(); } }, S.source === 'pqid' ? 'I don’t have it written down' : 'Show the words again'),
+    S.source !== 'pqid' ? null : h('button', { class: 'linkbtn', type: 'button', onclick: () => { forget(); S.phase = 'idle'; paint(); } }, 'Use a new phrase instead'),
     OUT.make];
+}
+function rotPanel() {
+  const cancel = h('button', { class: 'linkbtn', type: 'button', onclick: rotCancel, disabled: S.busy }, 'Cancel');
+  if (S.phase === 'rot-old') {
+    return [h('p', { class: 'lbl' }, 'Type the 24 words of this backup.'), phraseBox('rot-old', 'This backup’s phrase'),
+      h('button', { class: 'btn', type: 'button', onclick: () => { const E = typed('rot-old'); if (E) rotOld(E); }, disabled: S.busy }, 'Continue'),
+      hasPasskeys() ? h('button', { class: 'linkbtn', type: 'button', onclick: rotPasskey, disabled: S.busy }, 'Use my PQ ID passkey instead') : null, cancel];
+  }
+  if (S.phase === 'rot-new') {
+    return [h('p', { class: 'lbl' }, 'Now the phrase that replaces it.'),
+      h('button', { class: 'btn', type: 'button', onclick: rotNewPhrase }, 'Make a new phrase'),
+      h('button', { class: 'linkbtn', type: 'button', onclick: () => { S.phase = 'rot-type'; say(OUT.make, ''); paint(); $('#rot-new')?.focus(); } }, 'I already have the new phrase'), cancel];
+  }
+  if (S.phase === 'rot-type') {
+    return [h('p', { class: 'lbl' }, 'Type the 24 words of the new phrase.'), phraseBox('rot-new', 'The new phrase'),
+      h('button', { class: 'btn', type: 'button', onclick: rotTypedNew }, 'Continue'), cancel];
+  }
+  if (S.phase === 'rot-show') {
+    return [h('p', { class: 'lbl' }, 'Write these 24 words down, in order. They replace the backup’s words.'), wordList(), notWallet(),
+      h('button', { class: 'btn', type: 'button', onclick: () => askBack('rot-confirm') }, 'I wrote them down'),
+      h('button', { class: 'linkbtn', type: 'button', onclick: rotNewPhrase }, 'Make a different phrase'), cancel];
+  }
+  if (S.phase === 'rot-confirm') {
+    return [h('p', { class: 'lbl' }, 'Type these words from your copy of the new phrase.'), ...askPanel('rot-go', 'Continue', rotPlan),
+      h('button', { class: 'linkbtn', type: 'button', onclick: () => { S.phase = 'rot-show'; paint(); } }, 'Show the words again'), cancel];
+  }
+  if (S.phase === 'rot-done') {
+    return [h('div', { class: 'callout good' }, h('b', {}, 'Changed. '), 'The new 24 words are this backup now, and the old ones no longer open it.'),
+      h('button', { class: 'btn ghost', type: 'button', onclick: () => { S.phase = 'idle'; say(OUT.make, ''); paint(); } }, 'Done')];
+  }
+  // rot-plan
+  const r = S.rot.plan;
+  if (r.sealedAt === undefined) return [h('p', { class: 'note' }, 'Reading…'), cancel];
+  const ready = r.sealedAt + ROTATION_DELAY;
+  if (!r.sealedAt) {
+    return [h('p', { class: 'note' }, 'A change takes two transactions a week apart. The first seals it and reveals nothing. To finish, come back with both phrases.'),
+      h('button', { class: 'btn', type: 'button', onclick: rotSeal, disabled: S.busy, 'aria-busy': S.busy ? 'true' : null }, 'Seal the change'), cancel];
+  }
+  if (r.sealedAt < S.entry.updatedAt) return [h('p', { class: 'note' }, 'This seal is older than the backup’s last change, so it cannot finish it.'), cancel];
+  if (r.now < ready) {
+    return [h('div', { class: 'rows' }, kv('Sealed', day(r.sealedAt)), kv('Finish from', day(ready))),
+      h('p', { class: 'note' }, 'Come back then with both phrases to finish the change.'),
+      h('button', { class: 'btn ghost', type: 'button', onclick: rotCancel }, 'Done for now')];
+  }
+  return [h('div', { class: 'rows' }, kv('Sealed', day(r.sealedAt))),
+    h('button', { class: 'btn', type: 'button', onclick: rotFinish, disabled: S.busy, 'aria-busy': S.busy ? 'true' : null }, 'Finish the change'), cancel];
 }
 
 function boot() {
@@ -286,7 +513,7 @@ function boot() {
     return;
   }
   $('#reg-addr').append(scan(`address/${REGISTRY}#code`, short(REGISTRY, 16)));
-  $('#erc-link').href = ERC; $('#thread-link').href = THREAD;
+  $('#erc-link').href = ERC; $('#thread-link').href = THREAD; $('#offline-link').href = OFFLINE;
   $('#p-look-status').append(OUT.look);
   $('#look').addEventListener('submit', (ev) => { ev.preventDefault(); look(); });
   $('#check').addEventListener('submit', (ev) => { ev.preventDefault(); checkPhrase(); });

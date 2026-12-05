@@ -3,6 +3,7 @@
 // mainnet fork, in a browser: tests/pq-page.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { ml_dsa44, keccak_256, sha256 } from '../dapp/vendor/tacit-mldsa.min.js';
 import { WORDS } from '../dapp/vendor/bip39-english.js';
 import { makePqCore, REGISTRY, ALG_MLDSA44 } from '../dapp/pq/core.js';
@@ -102,6 +103,32 @@ ok('the ERC-8810 seed vector', () => {
   assert.equal(d.secret, '0x65dc925a47735651a83ecad741612d4dee4988489c8588047191bc695fcd4558');
   assert.equal(d.rotationHash, '0x2806ebe5525632616a296ea98737df76ed1e1a0bdcef0b3fa71fb6b7d49a3c4e');
 });
+ok('rotation hash and seal: the ERC-8810 vectors', () => {
+  const a = '0x0000000000000000000000000000000000000001', secret = '0x' + '11'.repeat(32);
+  assert.equal(C.rotationHashOf({ account: a, secret }), '0xbba4c63cd84a5354ae49b8b8d6e18ba1e41da24df60005bbb1bfa88eeb6f9c79');
+  assert.equal(C.sealOf({ account: a, alg: 2, commitment: '0xb22c9c1b6aa397011057df77b9353dcf86a8f3ea68a1c71e5070ed941a08fdcf', nextRotationHash: '0x' + '22'.repeat(32), secret }),
+    '0x4ec1740b4c43a1b041681baafd88e84a7f5fefb324570951eca4e212e2241395');
+});
+ok('a key change: the current secret at n, the new key, and its rotation hash at n + 1', () => {
+  const next = C.freshEntropy();
+  for (const n of [0, 3]) {
+    const r = C.rotation({ entropy: E, next, account: A, nonce: n });
+    const now = C.derive({ entropy: E, account: A, nonce: n }), to = C.derive({ entropy: next, account: A, nonce: n + 1 });
+    assert.equal(r.secret, now.secret);
+    assert.equal(r.current.rotationHash, now.rotationHash);
+    assert.equal(r.commitment, to.commitment);
+    assert.equal(r.nextRotationHash, to.rotationHash);
+    assert.equal(r.alg, ALG_MLDSA44);
+    assert.equal(r.seal, C.sealOf({ account: A, alg: 0xd1, commitment: to.commitment, nextRotationHash: to.rotationHash, secret: now.secret }));
+    // after the change, the new phrase opens the entry at its new count
+    const after = { alg: 0xd1, commitment: to.commitment, rotationHash: to.rotationHash, nonce: n + 1, permanent: false };
+    assert.deepEqual([C.matches({ entropy: next, account: A, entry: after }).key, C.matches({ entropy: next, account: A, entry: after }).rotation], [true, true]);
+    assert.equal(C.matches({ entropy: E, account: A, entry: after }).key, false);
+  }
+  // as the live registry computes it (sealOf on mainnet, for the seed vector's phrase and a fixed new key)
+  assert.equal(C.sealOf({ account: A, alg: 0xd1, commitment: '0x625292189304bb50d4cb234994483ea6b9e6c409e1c571d8792cd55a7ce968b9', nextRotationHash: '0x91fe978f5e821c34cfefcaf3464ee9e27e6ffd627dabae02be2da22376b65c12', secret: C.derive({ entropy: E, account: A }).secret }),
+    '0xb6a1f7edc32aced62377a3564ed5a8a111349a859e428bdaf2d4d9600e5d529f');
+});
 ok('keys and secrets differ by account, chain and nonce, not by address case', () => {
   const d0 = C.derive({ entropy: E, account: A });
   const d1 = C.derive({ entropy: E, account: '0x70997970C51812dc3A010C7d01b50e0d17dc79C8' });
@@ -117,6 +144,10 @@ ok('EIP-55 checksum', () => {
 });
 ok('selectors', () => {
   assert.equal(C.SEL.entryOf, C.hex(keccak_256(new TextEncoder().encode('entryOf(address)')).slice(0, 4)));
+  assert.deepEqual([C.SEL.register, C.SEL.registerFor, C.SEL.seal, C.SEL.sealedAt, C.SEL.rotate], ['0x4e98ce08', '0xd1a77d96', '0xb07eeda8', '0x282c51eb', '0xb78f8f03']);
+  assert.equal(C.encSeal('0x' + 'ab'.repeat(32)), '0xb07eeda8' + 'ab'.repeat(32));
+  assert.equal(C.encRotate({ account: A, alg: 0xd1, commitment: '0x' + '01'.repeat(32), nextRotationHash: '0x' + '02'.repeat(32), secret: '0x' + '03'.repeat(32) }),
+    '0xb78f8f03' + A.slice(2).toLowerCase().padStart(64, '0') + 'd1'.padStart(64, '0') + '01'.repeat(32) + '02'.repeat(32) + '03'.repeat(32));
 });
 ok('entry decoding', () => {
   const words = ['11'.repeat(32), '00'.repeat(32), (5).toString(16), (6).toString(16), '2', 'd1', '1', '0'].map((x) => x.padStart(64, '0'));
@@ -135,6 +166,34 @@ ok('the page shows the recipe core.js follows, and checks the word list it loads
   for (const t of ['PQRecoveryRegistry/ml-dsa-44/v1', 'PQRecoveryRegistry/secret/v1', 'keccak256(0xD1 || pk)', 'ML-DSA-44.KeyGen_internal(xi).pk']) assert.ok(page.includes(t), t);
   const app = readFileSync(new URL('../dapp/pq/app.js', import.meta.url), 'utf8');
   assert.ok(app.includes("'2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda'"));
-  assert.ok(!/localStorage|sessionStorage|clipboard/.test(app), 'the page keeps nothing and copies nothing');
+  // It copies nothing, and keeps one thing: a sent registration's transaction and commitment, under its own key.
+  assert.ok(!/sessionStorage|clipboard|indexedDB/.test(app), 'the page copies nothing');
+  assert.deepEqual(app.match(/localStorage\.\w+\(\w+\(a\)/g), ['localStorage.getItem(SENT(a)', 'localStorage.setItem(SENT(a)', 'localStorage.removeItem(SENT(a)']);
+  assert.equal((app.match(/localStorage/g) || []).length, 3);
+  assert.ok(app.includes('localStorage.setItem(SENT(a), JSON.stringify(v))'));
+  assert.ok(app.includes("const SENT = (a) => `tacit-pq-sent-v1:${lc(a)}`;"));
+  assert.ok(app.includes('sentSet(account, { tx: hash, commitment: d.commitment, at: Date.now() })'));
+  assert.equal((app.match(/sentSet\(\w+, \{/g) || []).length, 1, 'one place writes the record');
+});
+ok('the offline tool prints what the page registers, and a key change the registry accepts', () => {
+  const tool = new URL('../tools/pq-offline.mjs', import.meta.url).pathname;
+  const run = (args, input) => execFileSync(process.execPath, [tool, ...args], { input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] });
+  const phrase = BIP39[4][1];
+  const words = run(['words', A.toLowerCase()], phrase + '\n');
+  const d = C.derive({ entropy: E, account: A });
+  assert.ok(words.includes(`commitment    ${d.commitment}`) && words.includes(`rotationHash  ${d.rotationHash}`));
+  assert.ok(words.includes(C.encRegister(d)));
+  // a new phrase: the printed words open what it prints
+  const made = run(['new', A]);
+  const w = [...made.matchAll(/\d+\. ([a-z]+)/g)].map((m) => m[1]);
+  assert.equal(w.length, 24);
+  const d2 = C.derive({ entropy: C.phraseToEntropy(w.join(' ')), account: A });
+  assert.ok(made.includes(d2.commitment) && made.includes(d2.rotationHash));
+  // a key change from the seed vector's phrase to the new one, at rotation count 2, and on another chain
+  const ch = run(['change', A, '2', '--chain', '8453'], `${phrase}\n${w.join(' ')}\n`);
+  const r = C.rotation({ entropy: E, next: C.phraseToEntropy(w.join(' ')), account: A, nonce: 2, chainId: 8453 });
+  assert.ok(ch.includes(C.encSeal(r.seal)) && ch.includes(C.encRotate(r)));
+  assert.throws(() => run(['words', A], 'zzz '.repeat(24)), /not in the word list/);
+  assert.throws(() => run(['change', A, '0'], `${phrase}\n${phrase}\n`), /the new phrase is the one the backup has now/);
 });
 console.log(`${n} checks passed`);

@@ -17,10 +17,10 @@
 <link rel="preconnect" href="https://tacit-node-gw.onrender.com" crossorigin>
 <!-- preload-roots: /pq/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/pq/app.js?cb=c09620f5">
+<link rel="modulepreload" href="/pq/app.js?cb=f9f1f22a">
 <link rel="modulepreload" href="/vendor/tacit-mldsa.min.js">
 <link rel="modulepreload" href="/vendor/bip39-english.js">
-<link rel="modulepreload" href="/pq/core.js?cb=a00cb3e0">
+<link rel="modulepreload" href="/pq/core.js?cb=e2156938">
 <link rel="modulepreload" href="/rpc-body.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -499,7 +499,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   <main>
     <section class="hero">
       <h1>Quantum <em>backup</em></h1>
-      <p class="sub">Commit your Ethereum account to a post-quantum key on chain, while its signatures are still safe.</p>
+      <p class="sub">Commit your Ethereum account to a post-quantum key on chain, while its signatures are still safe. The backup is a dated claim that Ethereum’s quantum recovery can honor: your 24 words prove the account is yours, and nothing signed with the account’s key can change it.</p>
     </section>
 
     <div class="grid">
@@ -530,6 +530,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <div class="kv">Key<b>ML-DSA-44 (FIPS 204)</b></div>
             <div class="kv">Registry<b id="reg-addr"></b></div>
             <div class="kv">Standard<b><a id="erc-link" target="_blank" rel="noopener">ERC-8810</a> · <a id="thread-link" target="_blank" rel="noopener">discussion</a></b></div>
+            <div class="kv">Offline<b><a id="offline-link" target="_blank" rel="noopener">pq-offline.mjs</a></b></div>
           </div>
           <details>
             <summary>From the 24 words</summary>
@@ -538,7 +539,10 @@ xi   = keccak256(abi.encode(keccak256("PQRecoveryRegistry/ml-dsa-44/v1"), E, acc
 pk   = ML-DSA-44.KeyGen_internal(xi).pk
 commitment = keccak256(0xD1 || pk)
 secret     = keccak256(abi.encode(keccak256("PQRecoveryRegistry/secret/v1"), E, chainId, account, nonce))
-rotationHash = registry.rotationHashOf(account, secret)</pre>
+rotationHash = registry.rotationHashOf(account, secret)
+
+To change the key to a new phrase (′), at the entry's rotation count n:
+seal(sealOf(account, 0xD1, commitment′, rotationHash′ at n + 1, secret at n)), then rotate(…) 7 days later</pre>
           </details>
         </section>
       </div>
@@ -572,6 +576,6 @@ rotationHash = registry.rotationHashOf(account, secret)</pre>
   <!-- chrome:foot:end -->
 
 </div>
-<script type="module" src="/pq/app.js?cb=c09620f5"></script>
+<script type="module" src="/pq/app.js?cb=f9f1f22a"></script>
 </body>
 </html>
