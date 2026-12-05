@@ -1,6 +1,6 @@
 {
   "_comment": "Prototype pin for elf/btc-pool-pq-prover (DESIGN-btc-pool-pq.md). Separate from ../elf-vkey-pin.json on purpose: this guest is not deployed and nothing verifies it yet. A rebuild that changes the ELF must update elf_sha256, elf_bytes and vkey in the same commit. The vkey is derived with `cargo prove vkey --elf elf/btc-pool-pq-prover`; proofs verify against the same SP1 Groth16 key as the live btc-pool-prover, so no ceremony is involved.",
-  "elf_built_from_src_commit": "2d4281a5",
+  "elf_built_from_src_commit": "ed7cfbb0",
   "elf_sha256": "be730bcf6f77d3b2218d45dead65db6d2689a6730bfdde4584c7d865dbf84496",
   "elf_bytes": 265776,
   "vkey": "0x00b7eea1392bdfb1333e9532534c1a6ae36e243e831caa5876c3cccc20afe076",
