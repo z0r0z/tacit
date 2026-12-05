@@ -422,7 +422,7 @@ function checkPhrase() {
 
 // ── paint ──
 // Q-Day, the page's game, and the formation behind the page: loaded after the page is up, and quiet whenever words are on screen.
-const arcade = () => import('/pq/invaders.js?cb=d6a01053');
+const arcade = () => import('/pq/invaders.js?cb=88da247b');
 const playQDay = () => arcade().then((m) => m.play()).catch(() => {});
 function paint() {
   document.documentElement.dataset.quiet = S.words || rotating() ? '1' : '';
@@ -503,6 +503,8 @@ function makePanel() {
   return [head, steps(2),
     h('p', { class: 'lbl' }, S.source === 'pqid' ? 'Type these words from your PQ ID phrase.' : 'Type these words from your copy.'),
     ...askPanel('reg', S.kind === '7702' ? 'Sign and register' : 'Register', register),
+    // what the wallet is about to show, so the prompt is no surprise
+    h('p', { class: 'note' }, `Your wallet will ask for ${S.kind === '7702' ? 'a signature, then ' : ''}one transaction to the registry: 0 ETH, gas only. The registry holds no funds and cannot move yours.`),
     h('button', { class: 'linkbtn', type: 'button', onclick: () => { S.phase = 'phrase'; paint(); } }, S.source === 'pqid' ? 'I don’t have it written down' : 'Show the words again'),
     S.source !== 'pqid' ? null : h('button', { class: 'linkbtn', type: 'button', onclick: () => { forget(); S.phase = 'idle'; paint(); } }, 'Use a new phrase instead'),
     OUT.make];
@@ -573,6 +575,8 @@ function boot() {
   window.addEventListener('pagehide', forget);
   $('#play').addEventListener('click', playQDay);
   paint();
+  // a shared score links to /pq/#qday, which opens the game
+  if (location.hash === '#qday') playQDay();
   setTimeout(() => arcade().then((m) => m.sky()).catch(() => {}), 1500);
 }
 boot();

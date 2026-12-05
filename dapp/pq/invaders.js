@@ -6,7 +6,7 @@
 // The art is the crowd's own: the zorg SVGs are read rectangle by rectangle, the zombi pictures have their frame and background cut away.
 
 const ZORGS = [7, 42, 100, 1337, 2500].map((n) => `/crowd/art/zorg-${n}.svg`);
-const ZOMBIS = ['era-1', 'era-500', 'era-2500'].map((n) => `/zombi/assets/nft/${n}.png`);
+const ZOMBIS = ['era-1', 'era-500', 'era-2500', 'era-7777', 'era-10000', 'zorg-5', 'zorg-14', 'zorg-57', 'zorgified'].map((n) => `/zombi/assets/nft/${n}.png`);
 const HI = 'pq-qday-hi';
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -41,6 +41,23 @@ async function zombi(url) {
     const i = y * N + x, dx = Math.abs(x - mid), dy = Math.abs(y - mid);
     keep[i] = dx <= N * 0.385 && dy <= N * 0.385 && dx + dy <= N * 0.6 && p[i * 4] + p[i * 4 + 1] + p[i * 4 + 2] > 70 ? 1 : 0;
   }
+  // drop thin lines (some pictures have a faint grid): keep only what a square of side ~N/40 fits inside (erode, then grow back)
+  const r = Math.max(2, Math.round(N / 80));
+  const pass = (src, grow, horiz) => {
+    const out = new Uint8Array(N * N);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      let v = grow ? 0 : 1;
+      for (let t = -r; t <= r; t++) {
+        const xx = horiz ? x + t : x, yy = horiz ? y : y + t;
+        const on = xx >= 0 && yy >= 0 && xx < N && yy < N && src[yy * N + xx];
+        if (grow ? on : !on) { v = grow ? 1 : 0; break; }
+      }
+      out[y * N + x] = v;
+    }
+    return out;
+  };
+  const opened = pass(pass(pass(pass(keep, false, true), false, false), true, true), true, false);
+  for (let i = 0; i < N * N; i++) keep[i] &= opened[i];
   // drop specks: any lit patch smaller than a block of the creature's own pixels
   const seen = new Uint8Array(N * N), stack = [];
   for (let s = 0; s < N * N; s++) {
@@ -88,6 +105,44 @@ const ETH = (() => {
   return c;
 })();
 
+// ── the score picture: 1200×630, the size X shows whole ──
+async function poster({ score, wave }) {
+  const { zorgs, zombis } = await art();
+  const serif = css('--serif') || 'serif', mono = css('--mono') || 'monospace';
+  await Promise.all([`400 100px ${serif}`, `italic 400 100px ${serif}`, `500 20px ${mono}`].map((f) => document.fonts.load(f).catch(() => {})));
+  const c = canvas(1200, 630), g = c.getContext('2d');
+  g.imageSmoothingEnabled = false;
+  let seed = score * 31 + wave + 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  g.fillStyle = '#07090c'; g.fillRect(0, 0, 1200, 630);
+  g.fillStyle = '#EDE5CF';
+  for (let i = 0; i < 140; i++) { const z = rnd() * 1.6 + 0.4; g.globalAlpha = 0.2 + rnd() * 0.5; g.fillRect(rnd() * 1200, rnd() * 630, z, z); }
+  g.globalAlpha = 1;
+  const u = 52, gap = 70;
+  for (let r = 0; r < 4; r++) for (let k = 0; k < 7; k++) {
+    if (rnd() < 0.18) continue;
+    const a = r === 0 && zombis.length ? zombis[(k + wave) % zombis.length] : zorgs[(r + k) % zorgs.length];
+    const h = Math.min(u, (u * a.height) / a.width), w = (h * a.width) / a.height;
+    g.drawImage(a, 600 + k * gap + (u - w) / 2, 70 + r * gap * 0.85 + (k % 2) * 3 + (u - h) / 2, w, h);
+  }
+  g.fillStyle = '#8fcf9a';
+  for (const sx of [640, 830, 1020]) for (let y = 0; y < 6; y++) for (let x = 0; x < 10; x++) {
+    if ((y === 0 && (x === 0 || x === 9)) || (y >= 4 && x >= 3 && x <= 6)) continue;
+    g.fillRect(sx + x * 8 + 0.5, 450 + y * 8 + 0.5, 7, 7);
+  }
+  g.fillStyle = '#9fb3ff'; g.fillRect(908, 300, 4, 18);
+  g.drawImage(ETH, 885, 530, 50, 50);
+  g.fillStyle = 'rgba(143,207,154,.35)'; g.fillRect(560, 600, 640, 1);
+  g.fillStyle = '#EDE5CF'; g.font = `400 120px ${serif}`; g.fillText('Q-', 66, 170);
+  const qw = g.measureText('Q-').width;
+  g.fillStyle = '#A39B85'; g.font = `italic 400 120px ${serif}`; g.fillText('Day', 66 + qw, 170);
+  g.fillStyle = '#EDE5CF'; g.font = `500 96px ${mono}`; g.fillText(score.toLocaleString('en-US'), 66, 330);
+  g.fillStyle = '#A39B85'; g.font = `500 22px ${mono}`; g.fillText(`POINTS · WAVE ${wave}`, 70, 372);
+  g.fillStyle = '#EDE5CF'; g.font = `500 28px ${mono}`; g.fillText('back up your keys,', 70, 458); g.fillText('play qday, and chill', 70, 496);
+  g.font = `500 20px ${mono}`; g.fillText('tacit.finance/pq', 70, 570);
+  return c;
+}
+
 // ── the sky behind the page ──
 export async function sky() {
   if (reduced() || document.getElementById('pq-sky')) return;
@@ -109,13 +164,13 @@ export async function sky() {
     if (now !== ink) { ink = now; marks = zorgs.map((z) => tint(z, ink)); boss = zombis.map((z) => tint(z, ink)); }
     draw();
   }
-  const cols = () => Math.max(4, Math.min(9, Math.floor(W / 110)));
-  const R = 3, GAP = 62, SZ = 26;
+  const cols = () => Math.max(4, Math.min(9, Math.floor(W / 130)));
+  const R = 3, GAP = 78, SZ = 34;
   function draw() {
     g.clearRect(0, 0, W, H);
     const n = cols(), w = (n - 1) * GAP + SZ;
     for (let r = 0; r < R; r++) for (let k = 0; k < n; k++) {
-      const m = marks[(r + k) % marks.length];
+      const m = r === 0 && boss.length ? boss[k % boss.length] : marks[(r + k) % marks.length];
       g.drawImage(m, S.x + k * GAP, S.y + r * GAP * 0.8 + ((k + S.frame) % 2) * 2, SZ, SZ);
     }
     if (S.zombi) g.drawImage(S.zombi.m, S.zombi.x, 64, 34, 34 * (S.zombi.m.height / S.zombi.m.width));
@@ -202,13 +257,18 @@ const STYLE = `
 .qd-top button { display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid rgba(237,229,207,.2); border-radius: 12px; background: none; color: #EDE5CF; cursor: pointer; font: 20px/1 var(--mono); }
 .qd-top button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .qd canvas { flex: 1; width: 100%; min-height: 0; touch-action: none; cursor: crosshair; display: block; }
-.qd-card { position: absolute; inset: 56px 0 0; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 24px; text-align: center; background: rgba(7,9,12,.55); }
+.qd-card { position: absolute; inset: 56px 0 0; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 24px; text-align: center; background: rgba(7,9,12,.84); overflow-y: auto; }
+.qd-card img { width: min(300px, 70vw); aspect-ratio: 1200 / 630; border: 1px solid rgba(237,229,207,.2); border-radius: 12px; }
+.qd-card .save { color: #A39B85; font: 13px/1 var(--mono); text-underline-offset: 3px; }
 .qd-card[hidden] { display: none; }
 .qd-card h2 { margin: 0; font: 400 clamp(56px, 12vw, 92px)/.9 var(--serif); letter-spacing: -.03em; }
 .qd-card h2 em { color: #A39B85; }
 .qd-card p { margin: 0; max-width: 26em; color: #A39B85; font: 14px/1.5 var(--mono); }
 .qd-card .go { min-width: 200px; min-height: 52px; margin-top: 8px; padding: 0 22px; border: 0; border-radius: 14px; background: #EDE5CF; color: #07090c; font: 500 15px/1 var(--sans, var(--mono)); cursor: pointer; }
 .qd-card .keys { font-size: 12px; opacity: .8; }
+.qd-card .share { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-width: 200px; min-height: 48px; padding: 0 20px; border: 1px solid rgba(237,229,207,.3); border-radius: 14px; color: #EDE5CF; font: 500 14px/1 var(--sans, var(--mono)); text-decoration: none; }
+.qd-card .share:hover { border-color: #EDE5CF; }
+.qd-card .share svg { width: 15px; height: 15px; fill: currentColor; }
 @media (max-width: 560px) { .qd { border-radius: 0; border: 0; width: 100vw; height: 100dvh; } }
 `;
 const ICON = {
@@ -217,6 +277,7 @@ const ICON = {
 };
 
 let open = null;
+const SHARE_URL = `${location.origin}/pq/#qday`;
 export async function play() {
   if (open) return open.showModal();
   if (!document.getElementById('qd-style')) document.head.append(Object.assign(document.createElement('style'), { id: 'qd-style', textContent: STYLE }));
@@ -227,8 +288,12 @@ export async function play() {
     <div class="qd-top"><span>Score <b data-score>0</b></span><span>Wave <b data-wave>1</b></span><span class="sp"></span><span>Best <b data-hi>0</b></span>
       <button type="button" data-sound aria-label="Sound on" aria-pressed="false">${ICON.off}</button><button type="button" data-close aria-label="Close">×</button></div>
     <canvas></canvas>
-    <div class="qd-card" data-card><h2>Q-<em>Day</em></h2><p data-say>The zorgs are coming for every key on Ethereum. Hold the line behind the lattice.</p>
-      <button class="go" type="button" data-go>Start</button><p class="keys" data-keys></p></div></div>`;
+    <div class="qd-card" data-card><h2>Q-<em>Day</em></h2><p data-say>The zorgs and zombis are coming for every key on Ethereum. Hold the line behind the lattice.</p>
+      <img data-shot alt="" hidden>
+      <button class="go" type="button" data-go>Start</button>
+      <a class="share" data-share target="_blank" rel="noopener noreferrer" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg>Share your score</a>
+      <a class="save" data-save download="qday-score.png" hidden>Save the picture</a>
+      <p class="keys" data-keys></p></div></div>`;
   document.body.append(d);
   open = d;
   const $ = (s) => d.querySelector(s);
@@ -253,12 +318,17 @@ export async function play() {
     stars = Array.from({ length: 70 }, () => ({ x: Math.random() * W, y: Math.random() * H, s: Math.random() * 1.4 + 0.3, v: Math.random() * 14 + 4 }));
     if (ship) { ship.y = H - 48; ship.x = Math.min(ship.x, W - ship.w / 2); }
   }
-  const unit = () => Math.max(26, Math.min(40, W / 15));
+  // the fleet takes about three quarters of the width, so it has room to march
+  // (and no more than about 45% of the height, five rows deep, on a short screen)
+  const unit = (cols) => Math.min(60, (W * 0.78) / ((cols - 1) * 1.35 + 1), (H * 0.45) / (4 * 1.107 + 1));
   function newWave() {
-    const u = unit(), cols = W < 520 ? 6 : 8, rows = 4, gap = u * 1.35;
+    const cols = W < 520 ? 6 : 8, rows = 5, u = unit(cols), gap = u * 1.35;
     aliens = [];
-    for (let r = 0; r < rows; r++) for (let k = 0; k < cols; k++) aliens.push({ r, k, alive: true, art: zorgs[(rows - 1 - r + G.wave - 1) % zorgs.length], pts: (rows - r) * 10 });
-    fleet = { x: (W - (cols - 1) * gap - u) / 2, y: 40 + Math.min(G.wave - 1, 5) * u * 0.35, dir: 1, gap, u, cols, rows, t: 0, frame: 0 };
+    for (let r = 0; r < rows; r++) for (let k = 0; k < cols; k++) {
+      const top = r === 0 && zombis.length; // the top row is zombis
+      aliens.push({ r, k, alive: true, art: top ? zombis[(k + G.wave - 1) % zombis.length] : zorgs[(rows - 1 - r + G.wave - 1) % zorgs.length], pts: top ? 50 : (rows - r) * 10 });
+    }
+    fleet = { x: (W - (cols - 1) * gap - u) / 2, y: 12 + u * 1.5 + Math.min(G.wave - 1, 5) * u * 0.3, dir: 1, gap, u, cols, rows, t: 0, frame: 0 };
     shields = [];
     const n = W < 520 ? 3 : 4, cell = Math.max(5, Math.round(u / 6)), sw = 10, sh = 6;
     for (let i = 0; i < n; i++) {
@@ -305,7 +375,16 @@ export async function play() {
     for (const s of shields) if (s.hp > 0 && x < s.x + s.c && x + w > s.x && y < s.y + s.c && y + h > s.y) { s.hp--; return true; }
     return false;
   }
-  function say(title, line, button) {
+  // pic: the score picture, a PNG File (shared from a phone's share sheet, or saved on a computer to attach to the post)
+  let pic = null;
+  function say(title, line, button, share = null, shot = null) {
+    const a = $('[data-share]');
+    a.hidden = !share;
+    if (share) a.href = `https://x.com/intent/post?${new URLSearchParams({ text: share, url: SHARE_URL })}`;
+    a.dataset.text = share || '';
+    $('[data-shot]').hidden = !shot;
+    $('[data-save]').hidden = !shot || touch;
+    if (shot) { $('[data-shot]').src = shot; $('[data-save]').href = shot; }
     $('[data-card] h2').innerHTML = title;
     $('[data-say]').textContent = line;
     $('[data-go]').textContent = button;
@@ -325,11 +404,22 @@ export async function play() {
     G.state = 'paused';
     say('Paused', 'The zorgs wait.', 'Resume');
   }
-  function over() {
+  async function over() {
     G.state = 'over';
+    pic = null;
     sfx.over();
     if (G.score >= best) localStorage.setItem(HI, String(best));
-    say(`Q-<em>Day</em>`, G.score && G.score >= best ? `New best: ${G.score}. Ethereum fell, but your backup holds.` : `Score ${G.score}. Ethereum fell, but your backup holds.`, 'Play again');
+    const top = G.score && G.score >= best;
+    const line = top ? `New best: ${G.score}. Ethereum fell, but your backup holds.` : `Score ${G.score}. Ethereum fell, but your backup holds.`;
+    const text = G.score ? `${top ? 'New best: ' : 'I scored '}${G.score.toLocaleString('en-US')} on Q-Day, holding Ethereum against the zorgs and zombis to wave ${G.wave}. 👾\n\nBack up your keys, play qday, and chill:` : null;
+    say(`Q-<em>Day</em>`, line, 'Play again', text);
+    if (!G.score) return;
+    const run = { score: G.score, wave: G.wave };
+    const c = await poster(run).catch(() => null);
+    if (!c || G.state !== 'over' || G.score !== run.score) return;
+    const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+    if (blob) pic = new File([blob], 'qday-score.png', { type: 'image/png' });
+    say(`Q-<em>Day</em>`, line, 'Play again', text, c.toDataURL('image/png'));
   }
 
   function update(dt, now) {
@@ -355,7 +445,7 @@ export async function play() {
       sfx.march();
       const xs = alive.map((a) => at(a).x);
       const lo = Math.min(...xs), hi = Math.max(...xs) + u, stepx = u * 0.28 * fleet.dir;
-      if (hi + stepx > W - 8 || lo + stepx < 8) { fleet.dir *= -1; fleet.y += u * 0.45; }
+      if (hi + stepx > W - 8 || lo + stepx < 8) { fleet.dir *= -1; fleet.y += u * 0.36; }
       else fleet.x += stepx;
     }
     // hits on the fleet
@@ -384,9 +474,9 @@ export async function play() {
     }
     bombs = bombs.filter((b) => !b.dead);
     // a zombi crosses now and then
-    if (!boss && zombis.length && Math.random() < dt / 14) {
-      const dir = Math.random() < 0.5 ? 1 : -1, w = u * 1.4;
-      boss = { x: dir > 0 ? -w : W + w, y: 10, w, dir, m: zombis[(Math.random() * zombis.length) | 0] };
+    if (!boss && zombis.length && Math.random() < dt / 8) {
+      const dir = Math.random() < 0.5 ? 1 : -1, w = u * 1.3;
+      boss = { x: dir > 0 ? -w : W + w, y: 6, w, dir, m: zombis[(Math.random() * zombis.length) | 0] };
     }
     if (boss) {
       boss.x += boss.dir * 120 * dt;
@@ -407,7 +497,10 @@ export async function play() {
     g.globalAlpha = 1;
     if (!aliens) return;
     const u = fleet.u;
-    for (const a of aliens) if (a.alive) { const p = at(a), bob = (fleet.frame + a.k) % 2 ? 2 : 0; g.drawImage(a.art, p.x, p.y + bob, u, u); }
+    for (const a of aliens) if (a.alive) {
+      const p = at(a), bob = (fleet.frame + a.k) % 2 ? 2 : 0, h = Math.min(u, u * (a.art.height / a.art.width)), w = h * (a.art.width / a.art.height);
+      g.drawImage(a.art, p.x + (u - w) / 2, p.y + bob + (u - h) / 2, w, h);
+    }
     if (boss) g.drawImage(boss.m, boss.x, boss.y, boss.w, boss.w * (boss.m.height / boss.m.width));
     for (const s of shields) if (s.hp > 0) { g.fillStyle = s.hp > 1 ? '#8fcf9a' : 'rgba(143,207,154,.45)'; g.fillRect(s.x + 0.5, s.y + 0.5, s.c - 1, s.c - 1); }
     g.fillStyle = '#ff5a4a';
@@ -438,6 +531,13 @@ export async function play() {
   }
 
   $('[data-go]').addEventListener('click', start);
+  // On a phone the share sheet takes the picture too (pick X, and the post has it); elsewhere the link opens X with the words.
+  $('[data-share]').addEventListener('click', (e) => {
+    const a = e.currentTarget;
+    if (!touch || !pic || !navigator.canShare?.({ files: [pic] })) return;
+    e.preventDefault();
+    navigator.share({ files: [pic], text: `${a.dataset.text} ${SHARE_URL}` }).catch((err) => { if (err?.name !== 'AbortError') window.open(a.href, '_blank', 'noopener'); });
+  });
   $('[data-close]').addEventListener('click', () => d.close());
   $('[data-sound]').addEventListener('click', (e) => {
     const on = sfx.toggle(), b = e.currentTarget;
