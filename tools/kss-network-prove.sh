@@ -63,6 +63,6 @@ read_key() {
   esac
 }
 
-NETWORK_PRIVATE_KEY="$(read_key "$KEY_FILE")" PROVE_MODE=network "$BIN" < "$WITNESS" > "$OUT.part"
+NETWORK_PRIVATE_KEY="$(read_key "$KEY_FILE")" PROVE_MODE="${NETWORK_PROVE_MODE:-network}" "$BIN" < "$WITNESS" > "$OUT.part"
 mv "$OUT.part" "$OUT"
 echo "kss-network-prove: wrote $OUT" >&2

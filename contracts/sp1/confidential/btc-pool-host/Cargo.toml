@@ -24,6 +24,7 @@ sp1-core-executor = "=6.2.4"
 sp1-verifier = "=6.2.4"
 serde_json = "1"
 hex = "0.4"
+bincode = "1"
 
 [profile.release]
 overflow-checks = true

@@ -4,6 +4,8 @@
 //!         "joint"?:{"slot","preimage","other_auth","other_lock"}}], "outputs":[{"value","blinding"}]}
 //!         (sig is the 67×32-byte W-OTS signature, concatenated; joint only for a kind-2 note)
 //! PROVE_MODE=execute (default): {"public_values","cycles","gas"}
+//! PROVE_MODE=compressed: the hash-based STARK form (no BN254) on the Succinct network, verified locally with
+//!   sp1-verifier's compressed verifier; prints {"proof_bytes","public_values","vkey"} (proof itself is not printed).
 //! PROVE_MODE=network: Groth16 on the Succinct network, {"proof","public_values","vkey"}, checked locally first.
 
 use serde_json::{json, Value};
@@ -115,6 +117,29 @@ fn main() {
                 "{}",
                 json!({ "public_values": hex0x(pv.as_slice()), "cycles": report.total_instruction_count(), "gas": report.gas() })
             );
+        }
+        "compressed" => {
+            use sp1_primitives::SP1Field;
+            let rpc = std::env::var("NETWORK_RPC_URL").unwrap_or_else(|_| DEFAULT_RPC.into());
+            let client = ProverClient::builder().network().rpc_url(&rpc).build();
+            let (_, report) = client
+                .execute(Elf::Static(ELF), stdin.clone())
+                .run()
+                .unwrap_or_else(|e| fail(&format!("guest rejected the witness: {e}")));
+            if report.exit_code != 0 {
+                fail(&format!("guest rejected the witness (exit code {})", report.exit_code));
+            }
+            let pk = client.setup(Elf::Static(ELF)).unwrap_or_else(|e| fail(&format!("setup: {e}")));
+            let vk = pk.verifying_key();
+            let proof = client.prove(&pk, stdin).compressed().run().unwrap_or_else(|e| fail(&format!("compressed proof: {e}")));
+            let inner = bincode::serialize(&proof.proof).unwrap_or_else(|e| fail(&format!("serialize proof: {e}")));
+            let vk_hash: [SP1Field; 8] = vk.hash_koalabear();
+            let vk_bytes = bincode::serialize(&vk_hash).unwrap_or_else(|e| fail(&format!("serialize vkey hash: {e}")));
+            let pv = proof.public_values.as_slice();
+            if let Err(e) = sp1_verifier::compressed::SP1CompressedVerifierRaw::verify_with_public_values(&inner, pv, &vk_bytes) {
+                fail(&format!("compressed proof failed local verification: {e}"));
+            }
+            println!("{}", json!({ "proof_bytes": inner.len(), "public_values": hex0x(pv), "vkey": vk.bytes32(), "proof": hex0x(&inner) }));
         }
         "network" => {
             let rpc = std::env::var("NETWORK_RPC_URL").unwrap_or_else(|_| DEFAULT_RPC.into());
