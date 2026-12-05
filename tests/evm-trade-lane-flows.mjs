@@ -110,8 +110,13 @@ const SETUP = () => {
       if (String(data).startsWith('0xf325beda')) { // quoteFill(id, pay) -> (get, pay), floored like the board
         const o = W.board[Number(BigInt('0x' + String(data).slice(10, 74)))], pay = BigInt('0x' + String(data).slice(74, 138));
         if (W.quoteFails || !o) return '0x';
-        const get = (pay * BigInt(o.aA)) / BigInt(o.aB);
-        return '0x' + w32(get) + w32(pay);
+        const quotedPay = pay + (W.fillAdjustment ?? 0n);
+        const get = (quotedPay * BigInt(o.aA)) / BigInt(o.aB);
+        if (W.holdNextFillQuote) {
+          W.holdNextFillQuote = false;
+          await new Promise(resolve => { W.releaseFillQuote = resolve; });
+        }
+        return '0x' + w32(get) + w32(quotedPay);
       }
       if (String(data).startsWith('0x878ea250')) { const o = W.board[Number(BigInt('0x' + String(data).slice(10, 74)))]; return '0x' + w32(o?.initialB ?? o?.aB ?? 0); }
       if (W.simFails) throw Object.assign(new Error(W.simFails), { data: W.simData || null });
@@ -736,7 +741,21 @@ await test('fill: buy part of a sell order with ETH — the board quotes it, one
   await page.click('[data-act=efill][data-id="0"]');
   const d = await waitModal(page, /Buy TAC from this order/);
   assert.match(d, /Sell 2,000 TAC.*at 0\.00004 ETH/s);
-  await page.fill('[data-k=fpay]', '0.02'); await settle(page, 500);
+  await page.waitForSelector('.bm-mfoot .bm-go:enabled');
+  await settle(page, 650); // let the dialog's initial double-click guard expire
+  assert.equal(await page.inputValue('[data-k=fpay]'), '0.08');
+  const disabledOnEdit = await page.evaluate(() => {
+    const input = document.querySelector('[data-k=fpay]');
+    const confirm = document.querySelector('.bm-mfoot .bm-go');
+    input.value = '0.02';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    const disabled = confirm.disabled;
+    confirm.click();
+    return disabled;
+  });
+  assert.equal(disabledOnEdit, true, 'editing revokes the previous confirmation immediately');
+  await page.waitForSelector('.bm-mfoot .bm-go:enabled');
+  assert.equal((await calls(page, 'sendTx')).length, 0);
   await shot(page, 'fill-modal');
   let t = await page.textContent('.bm-modal');
   assert.match(t, /You get500 TAC/);
@@ -757,6 +776,45 @@ await test('fill: buy part of a sell order with ETH — the board quotes it, one
   await page.fill('[data-k=fpay]', '1'); await settle(page, 500);
   assert.match(await page.textContent('.bm-modal'), /more than the order needs — it costs 0\.08 ETH in full/);
   assert.equal(await page.isDisabled('.bm-mfoot .bm-go'), true);
+});
+
+await test('fill: the board may round down but cannot increase the entered spend', async (page) => {
+  await mount(page);
+  await page.evaluate(fillBoard);
+  await page.evaluate(() => { window.__w.addr = '0x' + '11'.repeat(20); });
+  await page.evaluate(() => window.__ctl.refresh());
+  await toLimit(page);
+  await page.click('[data-act=efill][data-id="0"]');
+  await waitModal(page, /Buy TAC from this order/);
+  await page.evaluate(() => { window.__w.fillAdjustment = 1n; });
+  await page.fill('[data-k=fpay]', '0.02');
+  await page.waitForFunction(() => window.__w.calls.some(c => c.name === 'call' && c.args.sel === '0xf325beda'));
+  await page.waitForFunction(() => !document.querySelector('[data-k=fquote]').textContent.includes('Asking the board'));
+  assert.equal(await page.isDisabled('.bm-mfoot .bm-go'), true, 'a quote even one wei over the input cannot be confirmed');
+  assert.equal((await calls(page, 'sendTx')).length, 0);
+
+  await page.evaluate(() => {
+    window.__w.fillAdjustment = 0n;
+    window.__w.holdNextFillQuote = true;
+  });
+  await page.fill('[data-k=fpay]', '0.025');
+  await page.waitForFunction(() => typeof window.__w.releaseFillQuote === 'function');
+  const disabledAfterOldQuote = await page.evaluate(async () => {
+    window.__w.fillAdjustment = -(10n ** 16n);
+    const input = document.querySelector('[data-k=fpay]');
+    input.value = '0.03';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    window.__w.releaseFillQuote();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    return document.querySelector('.bm-mfoot .bm-go').disabled;
+  });
+  assert.equal(disabledAfterOldQuote, true, 'a pending quote cannot re-enable the previous amount');
+  await waitModal(page, /the board rounds to its steps/);
+  await clickPrimary(page);
+  await waitModal(page, /Bought 500 TAC/);
+  const sent = await calls(page, 'sendTx');
+  assert.equal(sent.length, 1);
+  assert.equal(BigInt(sent[0].args.value), 2n * 10n ** 16n);
 });
 
 await test('fill: sell TAC into a bid — allowance to the board first, then the unwrap fill; a worse-than-market price must be acknowledged', async (page) => {
