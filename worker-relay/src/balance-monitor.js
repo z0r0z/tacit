@@ -21,6 +21,8 @@
 //   * TAC on Ethereum against its backing (mainnet): the ERC-20 over the 21M etched or wTAC under one TAC per wTAC
 //     (critical); a second pool registration over a canonical token, or a retired TAC token changing supply
 //     (warning) — lib/tac-supply.js; TAC_SUPPLY_CHECK=off skips it
+//   * a keeper wallet outside the relay (the vault oracle recorder, the chain leader) that cannot pay its next send, or has under a day of
+//     its usual pace left — lib/keeper-wallets.js; KEEPER_WALLETS adds wallets, or set it to "off" to skip the check
 //   * the vast.ai credit the GPU box and the help desk node rent on: under VAST_HOURS_WARN / VAST_HOURS_CRITICAL hours of rent, or zero (vast
 //     then stops every instance), and an instance asked to run that vast has not started — lib/board-health.js; needs VAST_API_KEY
 //
@@ -54,6 +56,7 @@ import { tacitChainVerdict, paymentsWaiting } from './lib/tacit-chain-health.js'
 import { peripheryVerdict } from './lib/periphery-guards.js';
 import { praxisVerdict } from './lib/praxis-health.js';
 import { nodeBoxVerdict, nodeGatewayVerdict, fetchHealth } from './lib/node-box-health.js';
+import { keeperList, keeperVerdict } from './lib/keeper-wallets.js';
 
 const log = (...a) => console.log(`[monitor ${new Date().toISOString()}]`, ...a);
 
@@ -821,9 +824,26 @@ async function checkNodeBox() {
   log(v.log); if (g.log) log(g.log);
 }
 
+// The keepers' own wallets (lib/keeper-wallets.js): mainnet only, read with the base fee and tip of the moment.
+async function checkKeepers() {
+  if (CFG.network !== 'mainnet') return;
+  const list = keeperList(process.env.KEEPER_WALLETS);
+  if (!list.length) return;
+  const [baseFee, tip] = await Promise.all([
+    publicClient.getBlock({ blockTag: 'latest' }).then((b) => b.baseFeePerGas ?? 0n),
+    publicClient.estimateMaxPriorityFeePerGas().catch(() => 10n ** 8n),
+  ]);
+  for (const k of list) {
+    let balance;
+    try { balance = await publicClient.getBalance({ address: k.address }); } catch (e) { log(`keeper ${k.name}: balance unread (${e?.message || e})`); continue; }
+    const v = keeperVerdict(k, { balance, baseFee, tip });
+    if (v.level === 'ok') log(`keeper ${v.msg}`); else await alert(v.level, v.msg, { address: k.address, ethWei: balance.toString() });
+  }
+}
+
 async function main() {
   log(`monitor run — worker=${CFG.workerBase} relay=${relayWallet ? relayWallet.account.address : '(no key on this service — watching by address)'}`);
-  const results = await Promise.allSettled([checkProve(), checkEth(), checkReflectionLag(), checkProverKinds(), checkRunPod(), checkVast(), checkPraxis(), checkNodeBox(), checkSnapshotCapacity(), checkFarmHealth(), checkPointsFunding(), checkReflectionStall(), checkBurnsAwaitingBundle(), checkQueue(), checkEthStatePending(), checkCrossOutFold(), checkEvmPoolKeepers(), checkTacSupply(), checkBitcoinScan(), checkBtcKeepers(), checkProverBoard(), checkTacitChain(), checkPoolReplay(), checkPeripheryGuards()]);
+  const results = await Promise.allSettled([checkProve(), checkEth(), checkKeepers(), checkReflectionLag(), checkProverKinds(), checkRunPod(), checkVast(), checkPraxis(), checkNodeBox(), checkSnapshotCapacity(), checkFarmHealth(), checkPointsFunding(), checkReflectionStall(), checkBurnsAwaitingBundle(), checkQueue(), checkEthStatePending(), checkCrossOutFold(), checkEvmPoolKeepers(), checkTacSupply(), checkBitcoinScan(), checkBtcKeepers(), checkProverBoard(), checkTacitChain(), checkPoolReplay(), checkPeripheryGuards()]);
   for (const r of results) if (r.status === 'rejected') log('check threw:', r.reason?.message || r.reason);
   log(`monitor done — ${criticals} critical${criticals === 1 ? '' : 's'}`);
   // Exit non-zero so the cron run is marked failed even with no webhook configured. A check that THREW is

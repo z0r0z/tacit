@@ -72,7 +72,7 @@ const quoteRun = async (HX) => {
     chainQuote: async (k) => { kinds.push(k); return { most: 10n ** 10n, holders: 0n, fee: 0n }; }, chainAhead: (...a) => ahead.push(a),
     hxRcptKind: () => (/^0x[0-9a-fA-F]{40}$/.test(HX.rcpt) ? 'eth' : ''), hxTo: () => HX.rcpt, fmt: String, chainFeeRow: () => null,
     feeShareRow: () => null, hxSendSees: () => [], chainMergeRow: () => null, chainProveSay: () => 'about a minute',
-    chainPqExits: () => !!HX.pqExits,
+    chainPqExits: () => !!HX.pqExits, chainStealthExits: () => HX.stealthExits !== false,
   }, 'hxSendChainQuote');
   const r = await q.hxSendChainQuote(25n * 10n ** 8n);
   return { kinds, ahead, they: r.rc[0]?.[1] || '' };
@@ -80,15 +80,17 @@ const quoteRun = async (HX) => {
 
 await test('the quote is a withdrawal for a meta-address and for an 0x address with the toggle on, and nothing is proved ahead for them', async () => {
   let r = await quoteRun({ rcpt: META_OK, send: 'ctac' });
-  ok(r.kinds[0] === 'withdraw' && !r.ahead.length && /one-time/.test(r.they), J(r));
+  ok(r.kinds[0] === 'withdraw-stealth' && !r.ahead.length && /one-time/.test(r.they), J(r));
   r = await quoteRun({ rcpt: ADDR, send: 'ctac', stealth: true });
-  ok(r.kinds[0] === 'withdraw' && !r.ahead.length && /one-time/.test(r.they), J(r));
+  ok(r.kinds[0] === 'withdraw-stealth' && !r.ahead.length && /one-time/.test(r.they), J(r));
   r = await quoteRun({ rcpt: ADDR, send: 'ctac', stealth: false });
   ok(r.kinds[0] === 'withdraw' && r.ahead.length === 1 && /public/.test(r.they) && !/one-time/.test(r.they), J(r));
   r = await quoteRun({ rcpt: META_OK, send: 'ctac', stealthPq: true, pqExits: true });
-  ok(r.kinds[0] === 'withdraw' && !r.ahead.length && /post-quantum/.test(r.they) && /scheme 3/.test(r.they), J(r));
+  ok(r.kinds[0] === 'withdraw-stealth-pq' && !r.ahead.length && /post-quantum/.test(r.they) && /scheme 3/.test(r.they), J(r));
   r = await quoteRun({ rcpt: META_OK, send: 'ctac', stealthPq: true, pqExits: false });
   ok(/one-time/.test(r.they) && !/post-quantum/.test(r.they), 'PQ copy without the node flag: ' + J(r));
+  r = await quoteRun({ rcpt: ADDR, send: 'ctac', stealth: true, stealthExits: false });
+  ok(r.kinds[0] === 'withdraw' && r.ahead.length === 1 && !/one-time/.test(r.they), 'no stealth option when the node does not say its leader announces: ' + J(r));
 });
 
 const payRun = async (HX, raw) => {
@@ -98,7 +100,7 @@ const payRun = async (HX, raw) => {
     HX, html, isStealthMeta: isMeta, chainClient: async () => c, chainNotTo: (a) => calls.push(['notTo', a]), say: () => {}, proveBar: () => () => {},
     CHAIN_PROVE_S: 1, chainHanded: async (fn, st, b, l) => fn({}), viewAddr: (a) => a, fmt: String, toast: () => {}, chainScan: () => {},
     chainSentLine: () => {}, chainAheadFlush: () => { calls.push(['plain']); throw new Error('plain path'); }, chainFailed: () => {},
-    chainPqExits: () => !!HX.pqExits,
+    chainPqExits: () => !!HX.pqExits, chainStealthExits: () => HX.stealthExits !== false,
   }, 'chainPayRun');
   await f.chainPayRun({ go: () => {}, fail: (st, e) => calls.push(['fail', e.message]) }, {}, 25n * 10n ** 8n, raw);
   return calls;
@@ -115,9 +117,9 @@ await test('the send hands a meta-address, or an 0x address with the toggle on, 
 
 await test('the Send button passes the typed text through, and the toggle is drawn for TAC on the Tacit chain and keeps its state', async () => {
   ok(/if \(k === 'ctac'\) return S\.key && u \? hxChainPayGo\(u, hxRcptKind\(\) === 'eth' \? hxTo\(\) : HX\.rcpt\)/.test(page), 'the ctac send does not pass HX.rcpt');
-  ok(/id="hx-stealth-l"\$\{HX\.send === 'ctac' \? '' : html` hidden`\}><input type="checkbox" id="hx-stealth"\$\{HX\.stealth \? html` checked` : ''\}>/.test(page), 'the toggle markup');
+  ok(/id="hx-stealth-l"\$\{HX\.send === 'ctac' && chainStealthExits\(\) \? '' : html` hidden`\}><input type="checkbox" id="hx-stealth"\$\{HX\.stealth \? html` checked` : ''\}>/.test(page), 'the toggle markup');
   ok(/sx\.onchange = \(e\) => \{ HX\.stealth = !!e\.target\.checked; hxStealthNote\(\); hxQuoteSoon\(true\); \}/.test(page), 'the toggle does not keep its state, or does not show the note');
-  ok(/import \{ isMeta as isStealthMeta, parseMeta as parseStealthMeta \} from '\/stealth-withdraw\.js'/.test(page), 'the import');
+  ok(/import \{ isMeta as isStealthMeta, parseMeta as parseStealthMeta \} from '\/stealth-withdraw\.js(\?cb=[0-9a-f]+)?'/.test(page), 'the import');
 });
 
 await test('the PQ toggle is off by default, hidden unless the node advertises pqExits, and keeps its state', async () => {
@@ -126,6 +128,7 @@ await test('the PQ toggle is off by default, hidden unless the node advertises p
   ok(/pq\.onchange = \(e\) => \{ HX\.stealthPq = !!e\.target\.checked; hxQuoteSoon\(true\); \}/.test(page), 'the PQ toggle does not keep its state');
   ok(/pqExits === true/.test(page) && /function chainPqWarm\(/.test(page), 'the front does not wait for GET /state pqExits');
   ok(/const chainPqExits = \(\) => !!CHP\.on;/.test(page), 'pqExits does not start off');
+  ok(/const chainStealthExits = \(\) => !!CHP\.st;/.test(page) && /id="hx-stealth-l"\$\{HX\.send === 'ctac' && chainStealthExits\(\)/.test(page), 'the plain stealth toggle is hidden until the node says its leader announces');
 });
 
 await test('a stealth send with the PQ toggle on passes { pq: true } to withdrawStealth, and without it pq stays off', async () => {

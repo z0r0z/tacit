@@ -510,7 +510,15 @@ html[data-sec="tac/price"] .sh[data-of="tac"] p.sh-n { display: none; }
   .sh[data-of="chains"] .sh-t { display: flex; justify-content: flex-start; width: 100%; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
   .sh[data-of="chains"] .sh-t::-webkit-scrollbar { display: none; }
   .sh[data-of="chains"] .sh-t a { flex: none; padding-inline: 12px; }
-  .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }      /* seven tabs: four and three */
+}
+/* wider than a phone, Bridge's head is as wide as on its other pages even where the page itself is a narrow column, and each tab is as wide as its name */
+@media (min-width: 641px) {
+  .bx > .sh[data-of="chains"] { --shw: min(776px, calc(100vw - 32px)); width: var(--shw); margin-left: calc(50% - var(--shw) / 2); margin-right: 0; }
+  .sh[data-of="chains"] .sh-t { grid-auto-columns: auto; }
+}
+/* seven tabs need about 720px in one row: below that, four and three */
+@media (max-width: 719px) {
+  .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }
   .sh[data-of="tac"] .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
 }
 .sh-more { list-style: none; margin: 22px auto 0; padding: 4px 18px; max-width: 560px; text-align: left; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
@@ -645,7 +653,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=0200f2e8" defer></script>
+<script src="/chrome.js?cb=8bc01e7b" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -711,7 +719,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
   <main class="bx">
     <!-- chrome:sec:begin -->
-    <div class="sh" id="sec-head" data-of="chains"><h1 tabindex="-1">Bridge</h1><p>Move money between Bitcoin and Ethereum.</p><nav class="sh-t" aria-label="Bridge"><i class="sh-i" aria-hidden="true"></i><a href="/#/chains/overview" data-v="overview">Overview</a><a href="/#/chains/bridge" data-v="bridge">Bitcoin ⇄ Ethereum</a><a href="/btc/" data-v="btc" aria-current="page">BTC ⇄ ETH swap</a><a href="/tac/?v=notes#bridge" data-v="notes">Bitcoin notes</a></nav><p class="sh-n">Swap Bitcoin for ETH or back, with a provider. Your ETH arrives private.</p></div>
+    <div class="sh" id="sec-head" data-of="chains"><h1 tabindex="-1">Bridge</h1><p>Move money between Bitcoin and Ethereum.</p><nav class="sh-t" aria-label="Bridge"><i class="sh-i" aria-hidden="true"></i><a href="/#/chains/overview" data-v="overview">Overview</a><a href="/#/chains/bridge" data-v="bridge">Bitcoin ⇄ Ethereum</a><a href="/btc/" data-v="btc" aria-current="page">BTC ⇄ ETH swap</a><a href="/tac/?v=notes#bridge" data-v="notes">Bitcoin notes</a><a href="/providers/" data-v="providers">Providers</a></nav><p class="sh-n">Swap Bitcoin for ETH or back, with a provider. Your ETH arrives private.</p></div>
     <!-- chrome:sec:end -->
     <section class="hero" aria-labelledby="h">
       <div class="mk" aria-hidden="true">

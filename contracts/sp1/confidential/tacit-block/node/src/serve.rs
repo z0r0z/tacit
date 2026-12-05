@@ -81,7 +81,7 @@ const MAX_FEE_QUOTE: usize = 8 << 10;
 /// along is the sender's ephemeral public key (33 bytes, compressed secp256k1) and the view tag (1 byte). The leader emits
 /// `Announcer.announce(1, exitTo, ephemeralPublicKey, metadata)` when it pays the exit out. One that does not read is refused here.
 /// With `scheme: 3` (ERC-8441, post-quantum, only when TACIT_PQ_EXITS=1) the key is epk (33) || ML-KEM-768 ciphertext (1088).
-fn clean_announce(p: &Value) -> Result<Value, String> {
+fn clean_announce(p: &Value, pq_ok: bool) -> Result<Value, String> {
     let bad = || "the announcement does not read".to_string();
     let o = p.as_object().ok_or_else(bad)?;
     let bytes = |k: &str| -> Result<Vec<u8>, String> {
@@ -107,9 +107,10 @@ fn clean_announce(p: &Value) -> Result<Value, String> {
             }
             Ok(json!({ "ephemeralPublicKey": hx(&eph), "viewTag": hx(&tag) }))
         }
-        // ERC-8441 scheme 3 (hybrid ML-KEM-768 + secp256k1): epk (33) || ct (1088). Off unless the node runs with TACIT_PQ_EXITS=1.
+        // ERC-8441 scheme 3 (hybrid ML-KEM-768 + secp256k1): epk (33) || ct (1088). Off unless the node runs with TACIT_PQ_EXITS=1 AND
+        // its leader's fee quote says it announces them (pqExits), so a node never takes one its leader would pay out unannounced.
         3 => {
-            if !pq_exits() {
+            if !pq_ok {
                 return Err("post-quantum exits are off on this node".into());
             }
             if eph.len() != 1121 || !(eph[0] == 2 || eph[0] == 3) || !on_curve(&eph) {
@@ -123,6 +124,11 @@ fn clean_announce(p: &Value) -> Result<Value, String> {
 
 fn pq_exits() -> bool {
     std::env::var("TACIT_PQ_EXITS").map(|v| v == "1").unwrap_or(false)
+}
+
+/// Scheme 3 is live only when this node allows it and the leader's last fee quote says the leader announces it.
+fn pq_exits_live(fee: &Value) -> bool {
+    pq_exits() && fee.get("pqExits").and_then(Value::as_bool) == Some(true)
 }
 
 /// A holder's permit as a spend carries it, read and written out in one form: the leader hands each field to the chain's ABI as it is, so
@@ -514,8 +520,10 @@ impl Leader {
             "pending": self.pending.len(), "settles": self.settles.len(), "spends": self.spends,
             // a share is worth pool / shares units of 1e-8 TAC (each counted with the program's virtual units)
             "pool": s.pool.to_string(), "shares": s.shares.to_string(),
-            // post-quantum stealth exits (ERC-8441 scheme 3): the node takes announce.scheme = 3 only when this is true
-            "pqExits": pq_exits(),
+            // post-quantum stealth exits (ERC-8441 scheme 3): the node takes announce.scheme = 3 only when this is true (its flag and its leader's)
+            "pqExits": pq_exits_live(&self.fee),
+            // stealth exits (ERC-5564): true when the leader's last fee quote says it announces them, so the front offers the option only then
+            "stealthExits": self.fee.get("stealthExits").and_then(Value::as_bool) == Some(true),
         })
     }
 
@@ -613,7 +621,7 @@ impl Leader {
                 if data.op.is_some() || data.exit.is_none() || data.exit_to == [0u8; 20] {
                     return Err("an announcement goes only with an exit to an address".into());
                 }
-                Some(clean_announce(a)?)
+                Some(clean_announce(a, pq_exits_live(&self.fee))?)
             }
             _ => None,
         };

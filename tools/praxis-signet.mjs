@@ -15,24 +15,10 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { makeBtcWallet } from '../dapp/bitcoin-taproot-wallet.js';
-import { secp, sha256, hexToBytes, bytesToHex, concatBytes, bech32 } from '../dapp/vendor/tacit-deps.min.js';
-import { encodeCall, parseLock, reverseHex, esplora, SELECTOR } from '../dapp/praxis/signet/gate.js';
+import { secp, sha256, hexToBytes, bytesToHex, concatBytes } from '../dapp/vendor/tacit-deps.min.js';
+import { encodeCall, parseLock, reverseHex, esplora, taprootAddress, SELECTOR } from '../dapp/praxis/signet/gate.js';
 
-// BIP350: a witness v1 address takes the bech32m checksum, which the vendored encoder does not offer
-export function taprootAddress(hrp, xonly) {
-  const alphabet = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
-  const words = [1, ...bech32.toWords(xonly)];
-  const values = [...[...hrp].map((c) => c.charCodeAt(0) >> 5), 0, ...[...hrp].map((c) => c.charCodeAt(0) & 31), ...words, 0, 0, 0, 0, 0, 0];
-  let c = 1;
-  for (const v of values) {
-    const top = c >> 25;
-    c = ((c & 0x1ffffff) << 5) ^ v;
-    [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3].forEach((g, i) => { if ((top >> i) & 1) c ^= g; });
-  }
-  c ^= 0x2bc830a3;
-  const checksum = Array.from({ length: 6 }, (_, i) => (c >> (5 * (5 - i))) & 31);
-  return hrp + '1' + [...words, ...checksum].map((w) => alphabet[w]).join('');
-}
+export { taprootAddress };
 
 const API = 'https://mempool.space/signet/api';
 const N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;

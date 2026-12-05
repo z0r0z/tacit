@@ -118,6 +118,19 @@ dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 14px; m
 dt { color: var(--mute); }
 dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .back { display: inline-block; margin-top: 30px; font-size: 13px; }
+/* the mint: one button, one line saying where the account stands, and the lock's address while it waits to be paid */
+.mint-act { display: flex; align-items: center; gap: 12px 18px; flex-wrap: wrap; margin-top: 20px; }
+#mint-do { min-height: var(--tap); padding: 0 20px; border: 1px solid var(--ink); border-radius: 10px; background: var(--ink); color: var(--paper); font-size: 14px; cursor: pointer; }
+#mint-do:disabled { opacity: .45; cursor: default; }
+@media (hover: hover) { #mint-do:hover:not(:disabled) { background: var(--orange); border-color: var(--orange); color: #1A1A1A; } }
+.mint-say { margin: 0; flex: 1 1 18em; font-size: 13px; color: var(--mute); }
+.mint-say.bad { color: var(--err); }
+.mint-pay { display: flex; align-items: center; gap: 10px 12px; flex-wrap: wrap; margin: 14px 0 0; }
+.mint-pay code { padding: 9px 11px; background: var(--field); border: 1px solid var(--hair); border-radius: 8px; font-size: 12.5px; overflow-wrap: anywhere; }
+#mint-copy, #mint-add { padding: 0 14px; border: 1px solid var(--hair-2); border-radius: 8px; background: transparent; color: var(--mute); font-size: 12.5px; cursor: pointer; }
+#mint-copy { min-height: 36px; }
+#mint-add { min-height: var(--tap); border-radius: 10px; font-size: 13px; }
+@media (hover: hover) { :is(#mint-copy, #mint-add):hover { color: var(--ink); border-color: var(--ink); } }
 </style>
 <!-- chrome:head:begin inline -->
 <style>
@@ -280,7 +293,15 @@ html[data-sec="tac/price"] .sh[data-of="tac"] p.sh-n { display: none; }
   .sh[data-of="chains"] .sh-t { display: flex; justify-content: flex-start; width: 100%; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
   .sh[data-of="chains"] .sh-t::-webkit-scrollbar { display: none; }
   .sh[data-of="chains"] .sh-t a { flex: none; padding-inline: 12px; }
-  .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }      /* seven tabs: four and three */
+}
+/* wider than a phone, Bridge's head is as wide as on its other pages even where the page itself is a narrow column, and each tab is as wide as its name */
+@media (min-width: 641px) {
+  .bx > .sh[data-of="chains"] { --shw: min(776px, calc(100vw - 32px)); width: var(--shw); margin-left: calc(50% - var(--shw) / 2); margin-right: 0; }
+  .sh[data-of="chains"] .sh-t { grid-auto-columns: auto; }
+}
+/* seven tabs need about 720px in one row: below that, four and three */
+@media (max-width: 719px) {
+  .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }
   .sh[data-of="tac"] .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
 }
 .sh-more { list-style: none; margin: 22px auto 0; padding: 4px 18px; max-width: 560px; text-align: left; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
@@ -415,7 +436,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=0200f2e8" defer></script>
+<script src="/chrome.js?cb=8bc01e7b" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -469,7 +490,34 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   <main>
     <section class="hero" aria-labelledby="h">
       <h1 id="h">Praxis on <em>signet</em></h1>
-      <p class="lede">A Bitcoin key, encrypted to a proof. Follow every milestone and transaction from lock to spend.</p>
+      <p class="lede">A Bitcoin key, encrypted to a proof. Pay a lock in signet coins and mint <em>txBTC</em> on Ethereum &mdash; the whole way across, running today, in two transactions you send yourself.</p>
+    </section>
+
+    <section class="sec" id="mint" aria-labelledby="h-mint" hidden>
+      <h2 id="h-mint">Mint txBTC</h2>
+      <p class="fine">One ERC-20 over many Bitcoin locks of one size. Take a listed lock, pay it in signet coins, and the pool mints to the
+        account that took it &mdash; no collateral, no custodian, no permission. Signet coins and Sepolia ether are both free test money.</p>
+      <ul class="metrics" id="mint-metrics" aria-label="txBTC so far">
+        <li><b id="mint-supply">&hellip;</b><span>txBTC minted</span></li>
+        <li><b id="mint-done">&hellip;</b><span>locks minted</span></li>
+        <li><b id="mint-size">&hellip;</b><span>sats a lock</span></li>
+      </ul>
+      <ol class="prog" id="mint-steps"></ol>
+      <div class="mint-act">
+        <button id="mint-do" type="button" hidden></button>
+        <button id="mint-add" type="button" hidden>Add txBTC to your wallet</button>
+        <p class="mint-say" id="mint-say"></p>
+      </div>
+      <p class="mint-pay"><code id="mint-address" hidden></code><button id="mint-copy" type="button" hidden>Copy</button></p>
+      <p class="fine" id="mint-faucet" hidden>Signet coins come free from
+        <a href="https://signetfaucet.com" target="_blank" rel="noopener noreferrer">signetfaucet.com</a> or
+        <a href="https://alt.signetfaucet.com" target="_blank" rel="noopener noreferrer">alt.signetfaucet.com</a>.</p>
+      <dl id="mint-facts" hidden></dl>
+    </section>
+
+    <section class="sec" id="status" aria-labelledby="h-status" hidden>
+      <h2 id="h-status">Where we are</h2>
+      <ol class="prog" id="status-list"></ol>
     </section>
 
     <section class="overview" aria-labelledby="h-overview">
@@ -484,11 +532,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       </ul>
       <div class="meter" role="progressbar" aria-label="Recorded round steps complete" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="meter-fill"></i></div>
       <div class="overview-foot"><span id="meter-label">Loading completion…</span><span>Recorded progress plus live Signet and Sepolia checks</span></div>
-    </section>
-
-    <section class="sec" id="status" aria-labelledby="h-status" hidden>
-      <h2 id="h-status">Where we are</h2>
-      <ol class="prog" id="status-list"></ol>
     </section>
 
     <div id="rounds"><p class="fine">Reading the record…</p></div>
@@ -535,6 +578,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/praxis/signet/app.js?cb=11fc4b4a"></script>
+<script type="module" src="/praxis/signet/app.js?cb=3c49b9c0"></script>
 </body>
 </html>

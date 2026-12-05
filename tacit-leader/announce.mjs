@@ -8,7 +8,7 @@ import { selector, encode, hexOf, bytesOf } from './abi.mjs';
 
 export const ANNOUNCER = '0x55649E01B5Df198D18D95b5cc5051630cfD45564';
 export const TAC_TOKEN = '0xa1313eb9f3a445606d9583bcac3ebeb56a858279';
-const MAX_BOOK = 4096;
+const MAX_BOOK = 65536;
 const EXIT_LEN = 96;                     // an exit in a block's list: asset ‖ amount (1e-8 TAC) ‖ address
 const UNIT = 10n ** 10n;                  // 1e-8 TAC in TAC wei
 
@@ -36,27 +36,27 @@ export function announceCalldata(to, a, amount, token = TAC_TOKEN) {
   return new Uint8Array([...selector('announce(uint256,address,bytes,bytes)'), ...encode(['uint256', 'address', 'bytes', 'bytes'], [BigInt(a.scheme ?? 1), to, bytesOf(a.ephemeralPublicKey), bytesOf(metadataOf(a.viewTag, amount, token))])]);
 }
 
-/// Exit address → announcement, from what /pending hands over. Kept until it is sent (or the book is full: the oldest goes first). With `read` and
-/// `write` (the text of a file next to the archive) it outlives a restart: a spend that landed while the leader was down, or one it had taken but not yet
-/// paid, is still announced. `landed(list)` notes the amount a landed block's exit list credits the address (TAC wei), so the announcement names that
-/// exit's own amount and can be sent even when another leader, or the holder, paid it out first (see announceLeft).
-export function makeAnnounceBook({ pq = false, read = null, write = null, now = () => Date.now() } = {}) {
+/// Exit address → announcement, from what /pending hands over. Kept until it is sent. `store` ({ read() → text | null, write(text) }) keeps the
+/// book across restarts: the leader takes an announcement from /pending as it builds the block that lands the spend, and the payout may
+/// come after a restart, so a book only in memory would pay that exit unannounced (the TAC arrives, but its recipient's scan never finds it).
+/// When the book is full a new announcement is refused and logged rather than an older one dropped. `landed(list)` notes the amount a landed
+/// block's exit list credits the address (TAC wei), so the announcement names that exit's own amount and can be sent even when another leader,
+/// or the holder, paid it out first (see announceLeft).
+export function makeAnnounceBook({ pq = false, store = null, max = MAX_BOOK, log = () => {}, now = () => Date.now() } = {}) {
   const m = new Map();
-  if (read) {
-    try {
-      const j = JSON.parse(read() || '[]');
-      for (const it of Array.isArray(j) ? j : []) {
-        const a = it && cleanAnnounce(it.announce, { pq }), to = String(it?.exitTo || '').toLowerCase();
-        if (!a || !/^0x[0-9a-f]{40}$/.test(to) || m.size >= MAX_BOOK) continue;
-        m.set(to, { ...a, sent: it.sent === true, at: Number(it.at) || now(), ...(/^\d+$/.test(String(it.amount ?? '')) ? { amount: String(it.amount) } : {}), ...(Number.isFinite(Number(it.landedAt)) && it.landedAt != null ? { landedAt: Number(it.landedAt) } : {}) });
-      }
-    } catch { /* a file that does not read starts an empty book */ }
-  }
-  const save = () => { if (write) try { write(JSON.stringify(dump(true))); } catch { /* kept in memory; the next change writes it again */ } };
-  const dump = (all = false) => [...m].map(([to, a]) => ({
-    exitTo: to, announce: { ...(a.scheme ? { scheme: a.scheme } : {}), ephemeralPublicKey: a.ephemeralPublicKey, viewTag: a.viewTag },
+  try {
+    const t = store?.read();
+    for (const e of (t ? JSON.parse(t) : [])) {
+      const a = cleanAnnounce(e?.announce, { pq }), to = String(e?.exitTo || '').toLowerCase();
+      if (!a || !/^0x[0-9a-f]{40}$/.test(to) || m.size >= max) continue;
+      m.set(to, { ...a, sent: !!e.sent, at: Number(e.at) || now(), ...(/^\d+$/.test(String(e.amount ?? '')) ? { amount: String(e.amount) } : {}), ...(e.landedAt != null && Number.isFinite(Number(e.landedAt)) ? { landedAt: Number(e.landedAt) } : {}) });
+    }
+  } catch (e) { log({ announceBookUnread: String(e?.message || e).slice(0, 200) }); }
+  const dump = (all = false) => [...m].map(([exitTo, a]) => ({
+    exitTo, announce: { ...(a.scheme ? { scheme: a.scheme } : {}), ephemeralPublicKey: a.ephemeralPublicKey, viewTag: a.viewTag },
     ...(all ? { sent: a.sent, at: a.at, ...(a.amount ? { amount: a.amount } : {}), ...(a.landedAt != null ? { landedAt: a.landedAt } : {}) } : {}),
   }));
+  const save = () => { if (store) try { store.write(JSON.stringify(dump(true))); } catch (e) { log({ announceBookUnsaved: String(e?.message || e).slice(0, 200) }); } };
   return {
     size: () => m.size,
     /// the waiting spends of a /pending answer; → how many were new
@@ -65,7 +65,7 @@ export function makeAnnounceBook({ pq = false, read = null, write = null, now = 
       for (const s of spends || []) {
         const a = s?.announce && cleanAnnounce(s.announce, { pq }), to = String(s?.exitTo || '').toLowerCase();
         if (!a || !/^0x[0-9a-f]{40}$/.test(to) || m.has(to)) continue;
-        if (m.size >= MAX_BOOK) m.delete(m.keys().next().value);
+        if (m.size >= max) { log({ announceBookFull: to }); continue; }
         m.set(to, { ...a, sent: false, at: now() }); n++;
       }
       if (n) save();
@@ -88,8 +88,8 @@ export function makeAnnounceBook({ pq = false, read = null, write = null, now = 
       return n;
     },
     get: (to) => m.get(String(to).toLowerCase()) || null,
-    sent(to) { const a = m.get(String(to).toLowerCase()); if (a) { a.sent = true; save(); } },
-    done(to) { const had = m.delete(String(to).toLowerCase()); if (had) save(); return had; },
+    sent: (to) => { const a = m.get(String(to).toLowerCase()); if (a) { a.sent = true; save(); } },
+    done: (to) => { const had = m.delete(String(to).toLowerCase()); if (had) save(); return had; },
     /// entries older than `ms` (sent or not) are let go: a spend the node dropped never lands, and its announcement must not wait forever
     expire(ms, t = now()) { let n = 0; for (const [to, a] of m) if (t - a.at > ms) { m.delete(to); n++; } if (n) save(); return n; },
     entries: () => [...m].map(([to, a]) => [to, a]),
@@ -107,7 +107,7 @@ export function withAnnounce({ book, owed, announce, pay, token = TAC_TOKEN, log
       const amount = a.amount ? BigInt(a.amount) : BigInt(await owed(to));
       if (amount > 0n) {
         const tx = await announce(announceCalldata(to, a, amount, token));
-        book.sent(to);
+        if (book.sent) book.sent(to); else a.sent = true;
         log({ announced: to, tx });
       }
     }

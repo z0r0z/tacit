@@ -21,12 +21,12 @@ const UNIT = 10n ** 10n;
 
 await t('the book is written on each change and read back by the next start: entries, sent marks and landed amounts', () => {
   const f = disk(), x = SW.stealthExit(meta()), y = SW.stealthExit(meta());
-  const a = makeAnnounceBook({ read: f.read, write: f.write });
+  const a = makeAnnounceBook({ store: f });
   assert.equal(a.take([{ exitTo: x.to, announce: x.announce }, { exitTo: y.to, announce: y.announce }]), 2);
   assert.equal(f.d.writes, 1);
   assert.equal(a.landed(exitList([250_000_000n, x.to])), 1);
   a.sent(y.to);
-  const b = makeAnnounceBook({ read: f.read, write: f.write });
+  const b = makeAnnounceBook({ store: f });
   assert.equal(b.size(), 2);
   assert.equal(b.get(x.to).amount, String(250_000_000n * UNIT));
   assert.equal(b.get(x.to).sent, false);
@@ -36,27 +36,27 @@ await t('the book is written on each change and read back by the next start: ent
 });
 
 await t('a file that does not read, or holds entries that do not, starts clean; scheme 3 ones read back only with pq on', () => {
-  assert.equal(makeAnnounceBook({ read: () => '{not json' }).size(), 0);
-  assert.equal(makeAnnounceBook({ read: () => { throw new Error('EIO'); } }).size(), 0);
+  assert.equal(makeAnnounceBook({ store: { read: () => '{not json', write: () => {} } }).size(), 0);
+  assert.equal(makeAnnounceBook({ store: { read: () => { throw new Error('EIO'); }, write: () => {} } }).size(), 0);
   const bad = JSON.stringify([{ exitTo: '0x12', announce: { ephemeralPublicKey: '0x02' + '11'.repeat(32), viewTag: '0x01' } }, { exitTo: '0x' + 'aa'.repeat(20), announce: { ephemeralPublicKey: '0x05', viewTag: '0x01' } }]);
-  assert.equal(makeAnnounceBook({ read: () => bad }).size(), 0);
+  assert.equal(makeAnnounceBook({ store: { read: () => bad, write: () => {} } }).size(), 0);
   const pq = JSON.stringify([{ exitTo: '0x' + 'bb'.repeat(20), announce: { scheme: 3, ephemeralPublicKey: '0x02' + '11'.repeat(1120), viewTag: '0x01' } }]);
-  assert.equal(makeAnnounceBook({ read: () => pq }).size(), 0);
-  assert.equal(makeAnnounceBook({ read: () => pq, pq: true }).size(), 1);
+  assert.equal(makeAnnounceBook({ store: { read: () => pq, write: () => {} } }).size(), 0);
+  assert.equal(makeAnnounceBook({ store: { read: () => pq, write: () => {} }, pq: true }).size(), 1);
   assert.ok(cleanAnnounce(JSON.parse(pq)[0].announce, { pq: true }));
 });
 
 await t('a restart after the announcement and before the payout pays without announcing twice', async () => {
   const f = disk(), x = SW.stealthExit(meta()), seen = [];
-  const a = makeAnnounceBook({ read: f.read, write: f.write });
+  const a = makeAnnounceBook({ store: f });
   a.take([{ exitTo: x.to, announce: x.announce }]);
   const first = withAnnounce({ book: a, owed: async () => 7n, announce: async () => { seen.push('a'); return '0xa'; }, pay: async () => { seen.push('w'); throw new Error('killed'); } });
   await assert.rejects(first(x.to));
-  const b = makeAnnounceBook({ read: f.read, write: f.write });
+  const b = makeAnnounceBook({ store: f });
   const again = withAnnounce({ book: b, owed: async () => 7n, announce: async () => { seen.push('a'); return '0xa'; }, pay: async () => { seen.push('w'); return '0xw'; } });
   assert.equal(await again(x.to), '0xw');
   assert.deepEqual(seen, ['a', 'w', 'w']);
-  assert.equal(makeAnnounceBook({ read: f.read }).size(), 0, 'paid: gone from the file too');
+  assert.equal(makeAnnounceBook({ store: { read: f.read, write: () => {} } }).size(), 0, 'paid: gone from the file too');
 });
 
 await t('the metadata names the landed exit\'s own amount (all its exits to that address), not what else the address is owed', async () => {

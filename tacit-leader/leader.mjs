@@ -49,25 +49,28 @@ import { nodeEnv } from './node-env.mjs';
 import { makeBoardProver } from '../worker-relay/src/lib/board-prover.js';
 import { blobLists, makeBlobReader, makeRetries, MAINNET_GENESIS } from './blobs.mjs';
 import { queueTake, backlogged } from './queue.mjs';
-import { makeSeedKeeper, sendTurnCall } from './seed.mjs';
+import { makeSeedKeeper, sendTurnCall, readyTurnCall } from './seed.mjs';
 
 // one transaction at a time from the leader's key, so the seed's, a sweep's, a landing's and the hops' never take the same nonce
 let txLock = Promise.resolve();
 // A sweep is sent without waiting for it to be mined (OVERLAP_SWEEP, on unless 0): the block that takes its deposit is built and proved meanwhile (the
 // proof is what takes the time), and nothing else is sent, and no proof is accepted, before it is mined, so a nonce is never shared and a block never
 // lands on a deposit that is not there. One that reverted leaves the block unlandable (the landing is estimated first and not sent): the next step builds
-// again without it.
+// again without it. Only a sweep of TAC already in its inbox overlaps: a permit's pull takes TAC its holder can still move until it is mined, so it is
+// mined before its deposit counts and a block is built on it.
 const unmined = new Map();                                // tx hash → the inbox it sweeps
 const OVERLAP = process.env.OVERLAP_SWEEP !== '0';
 async function minedAll() {
   for (const [h, box] of [...unmined]) {
     try {
-      for (let i = 0; i < 360; i++) {
-        const r = await rpc.call('eth_getTransactionReceipt', [h]);
-        if (r) { if (r.status !== '0x1') { log({ sweepReverted: h }); swept.delete(box); } break; }
-        await new Promise((ok) => setTimeout(ok, 1000));
+      let r = null;
+      for (let i = 0; i < 360 && !r; i++) {
+        r = await rpc.call('eth_getTransactionReceipt', [h]);
+        if (!r) await new Promise((ok) => setTimeout(ok, 1000));
       }
-    } catch (e) { log({ sweepUnread: h, error: String(e?.message || e).slice(0, 160) }); }
+      // (one that reverted, or that was never mined, leaves its inbox to be swept again)
+      if (!r || r.status !== '0x1') { log(r ? { sweepReverted: h } : { sweepNotMined: h }); swept.delete(box); }
+    } catch (e) { log({ sweepUnread: h, error: String(e?.message || e).slice(0, 160) }); swept.delete(box); }      // (an inbox already swept holds nothing, so no sweep of it is sent again)
     unmined.delete(h);
   }
 }
@@ -180,10 +183,15 @@ const ANNOUNCE_GRACE = Number(env.ANNOUNCE_GRACE_SECS || 120) * 1000;
 const ANNOUNCE_KEEP = Number(env.ANNOUNCE_KEEP_HOURS || 168) * 3600e3;
 const announceBook = makeAnnounceBook({
   pq: env.ANNOUNCE_PQ === '1',
-  read: () => { try { return readFileSync(ANNOUNCE_FILE, 'utf8'); } catch { return null; } },
-  write: (text) => { mkdirSync(ARCHIVE, { recursive: true }); writeFileSync(`${ANNOUNCE_FILE}.tmp`, text); renameSync(`${ANNOUNCE_FILE}.tmp`, ANNOUNCE_FILE); },
+  log,
+  store: {
+    read: () => (existsSync(ANNOUNCE_FILE) ? readFileSync(ANNOUNCE_FILE, 'utf8') : null),
+    write: (text) => { mkdirSync(ARCHIVE, { recursive: true }); writeFileSync(`${ANNOUNCE_FILE}.tmp`, text); renameSync(`${ANNOUNCE_FILE}.tmp`, ANNOUNCE_FILE); },
+  },
 });
-const owedOf = async (to) => (await view('owed(address)', ['uint256'], [to]))[0];
+// what is owed is read through its own client: 8 seconds an endpoint and no retries before the next is asked, so a slow node does not outlast the pass's 30 s for the read
+const owedRpc = makeRpc(RPC_URL, { retries: 0, timeoutMs: 8_000 });
+const owedOf = async (to) => (await view('owed(address)', ['uint256'], [to], BLOCKS, owedRpc))[0];
 const payOut = async (to) => {
   const chainId = num(await rpc.call('eth_chainId'));
   return (await send(rpc, KEY, BLOCKS, new Uint8Array([...selector('withdraw(address)'), ...encode(['address'], [to])]), { chainId })).transactionHash;
@@ -215,7 +223,7 @@ function exitsFromArchive(upTo) {
 
 // TacitBlocks.sweep for a deposit record (asset ‖ shares ‖ cx ‖ cy ‖ body ‖ amount) whose inbox holds its TAC, or, with a holder's
 // permit for the inbox, TacitBlocks.sweepWithPermit, which pulls it (the leader pays the gas and takes the permit's fee); false if
-// neither can be done yet.
+// neither can be done yet; 'sent' when it was sent and not waited for (OVERLAP_SWEEP), true when it is mined.
 const swept = new Set(), permitRefused = new Set();
 async function sweepInbox(record, back, permit = null) {
   const r = bytesOf(record);
@@ -227,7 +235,7 @@ async function sweepInbox(record, back, permit = null) {
   if (swept.has(box)) return false;
   const [tac] = await view('TAC()', ['address']);
   const [held] = decode(['uint256'], bytesOf(await rpc.call('eth_call', [{ to: tac, data: hexOf(new Uint8Array([...selector('balanceOf(address)'), ...encode(['address'], [box])])) }, 'latest'])));
-  let data;
+  let data, permitPull = false;
   if (BigInt(held) >= amount * 10n ** 10n) {
     data = new Uint8Array([...selector('sweep(uint256,uint256,bytes32,bytes32,bytes32,bytes32)'), ...encode(types, args)]);
   } else if (permit && permit.back === back) {
@@ -241,13 +249,14 @@ async function sweepInbox(record, back, permit = null) {
     // (the first refusal of each inbox is logged, with why: the same one is tried again each round, quietly)
     try { await rpc.call('eth_call', [{ from: me, to: BLOCKS, data: hexOf(data) }, 'latest']); }
     catch (e) { if (!permitRefused.has(box)) { permitRefused.add(box); log({ permitRefused: box, owner: permit.owner, error: String(e?.message || e).slice(0, 240) }); } return false; }
+    permitPull = true;
   } else return false;
   swept.add(box);
   try {
-    if (OVERLAP) {
+    if (OVERLAP && !permitPull) {
       const hash = await sendNoWait(rpc, KEY, BLOCKS, data, { chainId: num(await rpc.call('eth_chainId')) }, box);
       log({ swept: box, shares: String(shareCount), amount: String(amount), permit: !!permit, tx: hash, sent: true });
-      return true;
+      return 'sent';
     }
     const receipt = await send(rpc, KEY, BLOCKS, data, { chainId: num(await rpc.call('eth_chainId')) });
     log({ swept: box, shares: String(shareCount), amount: String(amount), permit: !!permit, tx: receipt.transactionHash });
@@ -450,6 +459,11 @@ const seedKeeper = makeSeedKeeper({
     seedChain ??= num(await seedRpc.call('eth_chainId'));
     return sendTurnCall(seedRpc, KEY, await seedTurns(), { chainId: seedChain });
   },
+  // the same call, read for while the epoch ends, so it goes out on the epoch's first block with no read first
+  readyTurn: async () => {
+    seedChain ??= num(await seedRpc.call('eth_chainId'));
+    return readyTurnCall(seedRpc, KEY, await seedTurns(), { chainId: seedChain });
+  },
   log,
 });
 
@@ -458,7 +472,7 @@ let desk = null;
 async function quoteFee() {
   const blk = await rpc.call('eth_getBlockByNumber', ['latest', false]);
   const price = await readPrice(async (to, data) => rpc.call('eth_call', [{ to, data }, 'latest']), desk.terms).catch(() => null);
-  const q = { ...desk.quote({ now: Math.floor(Date.now() / 1000), baseFee: BigInt(blk.baseFeePerGas || 0), price, tip: await suggestedTip(rpc) }), shieldCap: String(SHIELD_CAP) };
+  const q = { ...desk.quote({ now: Math.floor(Date.now() / 1000), baseFee: BigInt(blk.baseFeePerGas || 0), price, tip: await suggestedTip(rpc) }), shieldCap: String(SHIELD_CAP), pqExits: ANNOUNCE && env.ANNOUNCE_PQ === '1', stealthExits: ANNOUNCE };
   await node('POST', '/fee', q);
   return q;
 }
@@ -548,7 +562,7 @@ async function step() {
       // (a permit with bad fields, or a failing read, leaves this one unfunded, to be dropped in time: it must not stop the block for the rest)
       let ok = false;
       try { ok = await sweepInbox(d.deposit, back, d.permit); } catch (e) { log({ sweepError: d.id, error: String(e?.message || e).slice(0, 200) }); }
-      if (ok) { [from] = await pendingOf(d); if (BigInt(from) === 0n && OVERLAP) from = 1n; break; }          // (sent, not yet mined: its block is proved meanwhile and lands after it)
+      if (ok) { [from] = await pendingOf(d); if (BigInt(from) === 0n && ok === 'sent') from = 1n; break; }          // (sent, not yet mined: its block is proved meanwhile and lands after it)
     }
     if (BigInt(from) === 0n) {
       exclude.push(d.id);
@@ -644,7 +658,7 @@ async function main() {
     desk = makeFeeDesk({ seed: CHAIN_SEED, chain, asset: tacAsset, terms: feeTerms(env) });
     log({ fee: await quoteFee().then((q) => q.fee) });
     setInterval(() => quoteFee().catch((e) => log({ feeNotQuoted: String(e.message || e) })), FEE_REFRESH);
-  } else await node('POST', '/fee', { fee: '0', shieldCap: String(SHIELD_CAP) });
+  } else await node('POST', '/fee', { fee: '0', shieldCap: String(SHIELD_CAP), pqExits: ANNOUNCE && env.ANNOUNCE_PQ === '1', stealthExits: ANNOUNCE });
   await replayArchive().catch((e) => log({ archiveReplayFailed: String(e.message || e) }));        // (never fatal: the logs are read for what it did not give)
   try { const [h] = await view('height()', ['uint256']); log({ hopsOwedFromArchive: hopsFromArchive(Number(h)), owed: hopLedger.items().length });
     if (PAY_OUT) log({ exitsFromArchive: exitsFromArchive(Number(h)) }); } catch (e) { log({ hopsArchiveUnread: String(e.message || e) }); }
