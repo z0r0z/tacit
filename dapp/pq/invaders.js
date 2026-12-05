@@ -7,7 +7,11 @@
 
 const ZORGS = [7, 42, 100, 1337, 2500].map((n) => `/crowd/art/zorg-${n}.svg`);
 const ZOMBIS = ['era-1', 'era-500', 'era-2500', 'era-7777', 'era-10000', 'zorg-5', 'zorg-14', 'zorg-57', 'zorgified'].map((n) => `/zombi/assets/nft/${n}.png`);
-const HI = 'pq-qday-hi';
+import { LW, LH, STEP, newSim, step, at, mult } from '/pq/sim.js?cb=7f16fdd7';
+const HI = 'pq-qday-hi', RUNS = 'pq-qday-runs', NAME = 'pq-qday-name';
+// Where the daily board lives. The run's seed is the day's date, so everyone plays the same waves; the server replays a posted run before it lists it.
+const BOARD = 'https://api.tacit.finance/qday';
+const DAY = ((d) => d.getUTCFullYear() * 10000 + (d.getUTCMonth() + 1) * 100 + d.getUTCDate())(new Date());
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 // (also while words are typed into any box: a phrase being checked)
@@ -33,8 +37,9 @@ async function zombi(url) {
   const img = new Image();
   img.src = url;
   await img.decode();
-  const N = img.naturalWidth, c = canvas(N, N), g = c.getContext('2d');
-  g.drawImage(img, 0, 0);
+  // Cut at 192 px a side, however big the picture is: the creatures are drawn at 34 to 60 px, and the cut touches every pixel several times.
+  const N = Math.min(img.naturalWidth, 192), c = canvas(N, N), g = c.getContext('2d');
+  g.drawImage(img, 0, 0, N, N);
   const d = g.getImageData(0, 0, N, N), p = d.data, mid = N / 2;
   const keep = new Uint8Array(N * N);
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
@@ -240,6 +245,7 @@ function sound() {
     shot() { sweep(1400, 700, 0.07, 'triangle', 0.08); },
     hit() { bell(PENTA[(Math.random() * PENTA.length) | 0], 0.4, 0.8); },
     boss() { [0, 2, 4, 7].forEach((k, i) => bell(PENTA[k % PENTA.length] * (k > 5 ? 2 : 1), 0.35, 0.9, i * 0.07)); },
+    power() { [3, 5, 7].forEach((k, i) => bell(PENTA[k], 0.3, 0.7, i * 0.06)); },
     hurt() { sweep(320, 60, 0.5, 'sawtooth', 0.12); },
     wave() { [0, 1, 2, 3, 4, 5].forEach((k, i) => bell(PENTA[k], 0.32, 1.1, i * 0.09)); },
     over() { [4, 3, 2, 0].forEach((k, i) => bell(PENTA[k] / 2, 0.35, 1.3, i * 0.22)); },
@@ -265,6 +271,13 @@ const STYLE = `
 .qd-card h2 em { color: #A39B85; }
 .qd-card p { margin: 0; max-width: 26em; color: #A39B85; font: 14px/1.5 var(--mono); }
 .qd-card .go { min-width: 200px; min-height: 52px; margin-top: 8px; padding: 0 22px; border: 0; border-radius: 14px; background: #EDE5CF; color: #07090c; font: 500 15px/1 var(--sans, var(--mono)); cursor: pointer; }
+.qd-card .boardhead { color: #EDE5CF; font: 500 12px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.qd-card .post { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.qd-card .post input { min-width: 0; width: 190px; min-height: 44px; padding: 0 12px; border: 1px solid rgba(237,229,207,.3); border-radius: 12px; background: none; color: #EDE5CF; font: 14px/1 var(--mono); }
+.qd-card .post button { min-height: 44px; padding: 0 16px; border: 1px solid rgba(237,229,207,.3); border-radius: 12px; background: none; color: #EDE5CF; font: 500 14px/1 var(--sans, var(--mono)); cursor: pointer; }
+.qd-card .post button:disabled { opacity: .6; cursor: default; }
+.qd-card .runs { margin: 0; padding: 0; list-style: none; color: #A39B85; font: 13px/1.7 var(--mono); }
+.qd-card .runs li.me { color: #EDE5CF; }
 .qd-card .keys { font-size: 12px; opacity: .8; }
 .qd-card .share { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-width: 200px; min-height: 48px; padding: 0 20px; border: 1px solid rgba(237,229,207,.3); border-radius: 14px; color: #EDE5CF; font: 500 14px/1 var(--sans, var(--mono)); text-decoration: none; }
 .qd-card .share:hover { border-color: #EDE5CF; }
@@ -279,7 +292,7 @@ const ICON = {
 let open = null;
 const SHARE_URL = `${location.origin}/pq/#qday`;
 export async function play() {
-  if (open) return open.showModal();
+  if (open) { open.showModal(); open.dispatchEvent(new Event('qd-open')); return; }
   if (!document.getElementById('qd-style')) document.head.append(Object.assign(document.createElement('style'), { id: 'qd-style', textContent: STYLE }));
   const d = document.createElement('dialog');
   d.className = 'qd';
@@ -288,7 +301,10 @@ export async function play() {
     <div class="qd-top"><span>Score <b data-score>0</b></span><span>Wave <b data-wave>1</b></span><span class="sp"></span><span>Best <b data-hi>0</b></span>
       <button type="button" data-sound aria-label="Sound on" aria-pressed="false">${ICON.off}</button><button type="button" data-close aria-label="Close">×</button></div>
     <canvas></canvas>
-    <div class="qd-card" data-card><h2>Q-<em>Day</em></h2><p data-say>The zorgs and zombis are coming for every key on Ethereum. Hold the line behind the lattice.</p>
+    <div class="qd-card" data-card><h2>Q-<em>Day</em></h2><p data-say>Hold the line for Ethereum.</p>
+      <p class="boardhead" data-boardhead hidden>Today’s board</p>
+      <ol class="runs" data-runs hidden></ol>
+      <div class="post" data-posting hidden><input data-name maxlength="16" autocomplete="off" placeholder="Your name for the board" aria-label="Your name for the board"><button type="button" data-post>Post to today’s board</button></div>
       <img data-shot alt="" hidden>
       <button class="go" type="button" data-go>Start</button>
       <a class="share" data-share target="_blank" rel="noopener noreferrer" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg>Share your score</a>
@@ -302,57 +318,39 @@ export async function play() {
   const touch = matchMedia('(pointer: coarse)').matches;
   $('[data-keys]').textContent = touch ? 'Drag to move. Hold to fire.' : '← → to move · Space to fire · P to pause';
   const { zorgs, zombis } = await art();
-  let best = Number(localStorage.getItem(HI) || 0);
+  // (a browser that blocks storage plays on, without a saved best)
+  const saved = () => { try { const n = Number(localStorage.getItem(HI)); return Number.isFinite(n) && n > 0 ? n : 0; } catch { return 0; } };
+  let best = saved();
   $('[data-hi]').textContent = best;
 
-  let W = 0, H = 0;
-  const G = { state: 'title', score: 0, wave: 1, lives: 3 };
-  let ship, shot, bombs, aliens, fleet, shields, boss, bits, stars, keys = new Set(), aim = null, firing = false, last = 0, raf = 0, hurtUntil = 0, banner = null;
+  let W = LW, H = LH;
+  let S = newSim(DAY), bits = [], stars = [], banner = null, keys = new Set(), aim = null, firing = false, last = 0, raf = 0, acc = 0, ox = 0, oy = 0, k = 1, log = [], lastIn = '';
+  const now0 = new Date(), DAYS = now0.toISOString().slice(0, 10);
+  $('[data-say]').textContent = `Daily run ${DAYS}: the same waves for everyone. Chain hits for a bigger multiplier, catch the drops.`;
+  const loadRuns = () => { try { const a = JSON.parse(localStorage.getItem(RUNS) || '[]'); return Array.isArray(a) ? a.filter((r) => r && Number.isFinite(r.s)).slice(0, 5) : []; } catch { return []; } };
+  const saveRuns = (a) => { try { localStorage.setItem(RUNS, JSON.stringify(a)); } catch { } };
+  const savedName = () => { try { return String(localStorage.getItem(NAME) || '').slice(0, 16); } catch { return ''; } };
+  const keepName = (v) => { try { localStorage.setItem(NAME, v); } catch { } };
+  const artFor = (a) => (a.top ? zombis[(a.k + a.wave - 1) % zombis.length] : zorgs[(4 - a.r + a.wave - 1) % zorgs.length]);
 
   function size() {
     const r = Math.min(devicePixelRatio || 1, 2), b = cv.getBoundingClientRect();
-    W = b.width; H = b.height;
-    cv.width = W * r; cv.height = H * r;
-    g.setTransform(r, 0, 0, r, 0, 0);
+    cv.width = b.width * r; cv.height = b.height * r;
+    k = Math.min(b.width / LW, b.height / LH) || 1;
+    ox = (b.width - LW * k) / 2; oy = (b.height - LH * k) / 2;
+    g.setTransform(r * k, 0, 0, r * k, r * ox, r * oy);
     g.imageSmoothingEnabled = false;
     stars = Array.from({ length: 70 }, () => ({ x: Math.random() * W, y: Math.random() * H, s: Math.random() * 1.4 + 0.3, v: Math.random() * 14 + 4 }));
-    if (ship) { ship.y = H - 48; ship.x = Math.min(ship.x, W - ship.w / 2); }
-  }
-  // the fleet takes about three quarters of the width, so it has room to march
-  // (and no more than about 45% of the height, five rows deep, on a short screen)
-  const unit = (cols) => Math.min(60, (W * 0.78) / ((cols - 1) * 1.35 + 1), (H * 0.45) / (4 * 1.107 + 1));
-  function newWave() {
-    const cols = W < 520 ? 6 : 8, rows = 5, u = unit(cols), gap = u * 1.35;
-    aliens = [];
-    for (let r = 0; r < rows; r++) for (let k = 0; k < cols; k++) {
-      const top = r === 0 && zombis.length; // the top row is zombis
-      aliens.push({ r, k, alive: true, art: top ? zombis[(k + G.wave - 1) % zombis.length] : zorgs[(rows - 1 - r + G.wave - 1) % zorgs.length], pts: top ? 50 : (rows - r) * 10 });
-    }
-    fleet = { x: (W - (cols - 1) * gap - u) / 2, y: 12 + u * 1.5 + Math.min(G.wave - 1, 5) * u * 0.3, dir: 1, gap, u, cols, rows, t: 0, frame: 0 };
-    shields = [];
-    const n = W < 520 ? 3 : 4, cell = Math.max(5, Math.round(u / 6)), sw = 10, sh = 6;
-    for (let i = 0; i < n; i++) {
-      const x0 = ((i + 0.5) * W) / n - (sw * cell) / 2, y0 = H - 118;
-      for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
-        if ((y === 0 && (x === 0 || x === sw - 1)) || (y >= sh - 2 && x >= 3 && x <= 6)) continue;
-        shields.push({ x: x0 + x * cell, y: y0 + y * cell, c: cell, hp: 2 });
-      }
-    }
-    shot = null; bombs = []; boss = null;
   }
   function reset() {
-    Object.assign(G, { score: 0, wave: 1, lives: 3 });
-    ship = { x: W / 2, y: H - 48, w: 38 };
-    bits = [];
-    newWave();
+    S = newSim(DAY); bits = []; banner = null; acc = 0; log = []; lastIn = '';
     hud();
   }
   function hud() {
-    $('[data-score]').textContent = G.score;
-    $('[data-wave]').textContent = G.wave;
-    if (G.score > best) { best = G.score; $('[data-hi]').textContent = best; }
+    $('[data-score]').textContent = S.score;
+    $('[data-wave]').textContent = S.wave;
+    if (S.score > best) { best = S.score; $('[data-hi]').textContent = best; }
   }
-  const at = (a) => ({ x: fleet.x + a.k * fleet.gap, y: fleet.y + a.r * fleet.gap * 0.82 });
   function burst(x, y, src, n = 22) {
     const pal = src ? palette(src) : ['#EDE5CF'];
     for (let i = 0; i < n; i++) {
@@ -371,12 +369,8 @@ export async function play() {
     pals.set(src, out.length ? out : ['#EDE5CF']);
     return pals.get(src);
   }
-  function hitShield(x, y, w, h) {
-    for (const s of shields) if (s.hp > 0 && x < s.x + s.c && x + w > s.x && y < s.y + s.c && y + h > s.y) { s.hp--; return true; }
-    return false;
-  }
   // pic: the score picture, a PNG File (shared from a phone's share sheet, or saved on a computer to attach to the post)
-  let pic = null;
+  let pic = null, state = 'title';
   function say(title, line, button, share = null, shot = null) {
     const a = $('[data-share]');
     a.hidden = !share;
@@ -391,143 +385,159 @@ export async function play() {
     $('[data-card]').hidden = false;
     $('[data-go]').focus();
   }
+  // ── the daily board (the server replays the run, so only a score the rules really give is listed) ──
+  const rows = (list, mine) => {
+    const ol = $('[data-runs]');
+    ol.replaceChildren(...list.map((r, i) => Object.assign(document.createElement('li'), { className: i === mine ? 'me' : '', textContent: r.n ? `${i + 1}. ${r.n} · ${r.s.toLocaleString('en-US')} · wave ${r.w}` : `${i + 1}. ${r.s.toLocaleString('en-US')} · wave ${r.w} · ${r.d}` })));
+    ol.hidden = !list.length;
+  };
+  async function board(init) {
+    try {
+      const r = await fetch(`${BOARD}/top?seed=${DAY}`, { cache: 'no-store' });
+      if (!r.ok) return null;
+      const j = await r.json();
+      return Array.isArray(j.top) ? j.top.filter((e) => e && Number.isFinite(e.s)).slice(0, 10) : null;
+    } catch { return null; }
+  }
+  async function post(run) {
+    const b = $('[data-post]'), name = $('[data-name]').value.trim().replace(/[^\w .-]/g, '').slice(0, 16);
+    if (!name) { $('[data-name]').focus(); return; }
+    keepName(name);
+    b.disabled = true; b.textContent = 'Posting…';
+    try {
+      const r = await fetch(`${BOARD}/score`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ seed: DAY, name, log: run.log }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.top) throw new Error(j.error || 'no');
+      b.textContent = j.rank ? `Posted: rank ${j.rank} today` : 'Posted';
+      $('[data-boardhead]').hidden = false;
+      rows(j.top.slice(0, 10), j.rank ? j.rank - 1 : -1);
+    } catch { b.disabled = false; b.textContent = 'Could not post: try again'; }
+  }
   function start() {
-    if (G.state === 'over' || G.state === 'title') reset();
-    G.state = 'run';
+    if (state === 'over' || state === 'title') reset();
+    state = 'run';
     $('[data-card]').hidden = true;
-    last = performance.now();
+    last = performance.now(); acc = 0;
     cancelAnimationFrame(raf);
     raf = requestAnimationFrame(tick);
   }
   function pause() {
-    if (G.state !== 'run') return;
-    G.state = 'paused';
-    say('Paused', 'The zorgs wait.', 'Resume');
+    if (state !== 'run') return;
+    state = 'paused';
+    say('Paused', 'Your game is paused.', 'Resume');
   }
   async function over() {
-    G.state = 'over';
+    state = 'over';
     pic = null;
     sfx.over();
-    if (G.score >= best) localStorage.setItem(HI, String(best));
-    const top = G.score && G.score >= best;
-    const line = top ? `New best: ${G.score}. Ethereum fell, but your backup holds.` : `Score ${G.score}. Ethereum fell, but your backup holds.`;
-    const text = G.score ? `${top ? 'New best: ' : 'I scored '}${G.score.toLocaleString('en-US')} on Q-Day, holding Ethereum against the zorgs and zombis to wave ${G.wave}. 👾\n\nBack up your keys, play qday, and chill:` : null;
+    try { if (S.score >= best) localStorage.setItem(HI, String(best)); } catch { }
+    const top = S.score && S.score >= best;
+    const n = S.score.toLocaleString('en-US');
+    const combo = S.maxMult > 1 ? `, ×${S.maxMult} combo` : '';
+    const line = `${top ? 'New best' : 'Score'}: ${n} · wave ${S.wave}${combo}`;
+    const text = S.score ? `${top ? 'New best' : 'Score'}: ${n} on Q-Day (wave ${S.wave}${combo}).\n\nBack up your keys, play qday, and chill:` : null;
+    const runs = S.score ? [...loadRuns(), { s: S.score, w: S.wave, d: DAYS }].sort((a, b) => b.s - a.s).slice(0, 5) : loadRuns();
+    if (S.score) saveRuns(runs);
+    rows(runs, runs.findIndex((r) => r.s === S.score && r.d === DAYS));
+    $('[data-boardhead]').hidden = true;
+    const run = { score: S.score, wave: S.wave, log };
+    const posting = $('[data-posting]');
+    posting.hidden = !S.score;
+    $('[data-name]').value = savedName();
+    Object.assign($('[data-post]'), { disabled: false, textContent: 'Post to today’s board' });
+    $('[data-post]').onclick = () => post(run);
     say(`Q-<em>Day</em>`, line, 'Play again', text);
-    if (!G.score) return;
-    const run = { score: G.score, wave: G.wave };
-    const c = await poster(run).catch(() => null);
-    if (!c || G.state !== 'over' || G.score !== run.score) return;
+    if (!S.score) return;
+    const c = await poster({ score: run.score, wave: run.wave }).catch(() => null);
+    if (!c || state !== 'over' || S.score !== run.score) return;
     const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
     if (blob) pic = new File([blob], 'qday-score.png', { type: 'image/png' });
     say(`Q-<em>Day</em>`, line, 'Play again', text, c.toDataURL('image/png'));
   }
 
-  function update(dt, now) {
-    const u = fleet.u;
-    // ship
-    let vx = 0;
-    if (keys.has('ArrowLeft') || keys.has('a')) vx -= 1;
-    if (keys.has('ArrowRight') || keys.has('d')) vx += 1;
-    if (vx) ship.x += vx * 360 * dt;
-    else if (aim !== null) ship.x += Math.max(-1, Math.min(1, (aim - ship.x) / 12)) * 420 * dt;
-    ship.x = Math.max(ship.w / 2 + 6, Math.min(W - ship.w / 2 - 6, ship.x));
-    if ((firing || keys.has(' ') || keys.has('ArrowUp') || keys.has('w')) && !shot) { shot = { x: ship.x, y: ship.y - ship.w / 2 }; sfx.shot(); }
-    if (shot) {
-      shot.y -= 640 * dt;
-      if (shot.y < 0 || hitShield(shot.x - 1.5, shot.y, 3, 12)) shot = null;
-    }
-    // fleet: steps faster as it thins
-    const alive = aliens.filter((a) => a.alive);
-    const every = Math.max(0.05, 0.62 * (alive.length / aliens.length) ** 1.1 / (1 + (G.wave - 1) * 0.12));
-    fleet.t += dt;
-    if (fleet.t >= every) {
-      fleet.t = 0; fleet.frame++;
-      sfx.march();
-      const xs = alive.map((a) => at(a).x);
-      const lo = Math.min(...xs), hi = Math.max(...xs) + u, stepx = u * 0.28 * fleet.dir;
-      if (hi + stepx > W - 8 || lo + stepx < 8) { fleet.dir *= -1; fleet.y += u * 0.36; }
-      else fleet.x += stepx;
-    }
-    // hits on the fleet
-    for (const a of alive) {
-      const p = at(a);
-      if (shot && shot.x > p.x && shot.x < p.x + u && shot.y < p.y + u && shot.y + 12 > p.y) {
-        a.alive = false; shot = null; G.score += a.pts; sfx.hit(); burst(p.x + u / 2, p.y + u / 2, a.art); hud();
-      }
-      if (p.y + u >= ship.y - 10) { G.lives = 0; burst(ship.x, ship.y, ETH, 40); return over(); }
-      for (const s of shields) if (s.hp > 0 && p.x < s.x + s.c && p.x + u > s.x && p.y < s.y + s.c && p.y + u > s.y) s.hp = 0;
-    }
-    // bombs from the lowest zorg of a column
-    if (alive.length && Math.random() < dt * (0.9 + G.wave * 0.35)) {
-      const cols = [...new Set(alive.map((a) => a.k))], k = cols[(Math.random() * cols.length) | 0];
-      const a = alive.filter((b) => b.k === k).sort((x, y) => y.r - x.r)[0], p = at(a);
-      bombs.push({ x: p.x + u / 2, y: p.y + u, v: 170 + G.wave * 18 + Math.random() * 60 });
-    }
-    for (const b of bombs) {
-      b.y += b.v * dt;
-      if (hitShield(b.x - 2, b.y, 4, 10)) b.dead = true;
-      else if (now > hurtUntil && Math.abs(b.x - ship.x) < ship.w / 2 - 4 && b.y + 10 > ship.y - ship.w / 2 + 6 && b.y < ship.y + ship.w / 2) {
-        b.dead = true; G.lives--; hurtUntil = now + 1400; sfx.hurt(); burst(ship.x, ship.y, ETH, 30);
-        if (G.lives <= 0) return over();
-      }
-      if (b.y > H) b.dead = true;
-    }
-    bombs = bombs.filter((b) => !b.dead);
-    // a zombi crosses now and then
-    if (!boss && zombis.length && Math.random() < dt / 8) {
-      const dir = Math.random() < 0.5 ? 1 : -1, w = u * 1.3;
-      boss = { x: dir > 0 ? -w : W + w, y: 6, w, dir, m: zombis[(Math.random() * zombis.length) | 0] };
-    }
-    if (boss) {
-      boss.x += boss.dir * 120 * dt;
-      const h = boss.w * (boss.m.height / boss.m.width);
-      if (shot && shot.x > boss.x && shot.x < boss.x + boss.w && shot.y < boss.y + h) {
-        const pts = [100, 150, 200, 300][(Math.random() * 4) | 0];
-        G.score += pts; shot = null; sfx.boss(); burst(boss.x + boss.w / 2, boss.y + h / 2, boss.m, 40);
-        banner = { x: boss.x + boss.w / 2, y: boss.y + h / 2, t: 1.1, text: String(pts) }; boss = null; hud();
-      } else if (boss.x > W + boss.w * 2 || boss.x < -boss.w * 2) boss = null;
-    }
-    if (!aliens.some((a) => a.alive)) { G.wave++; sfx.wave(); banner = { x: W / 2, y: H / 2, t: 1.6, text: `Wave ${G.wave}` }; newWave(); hud(); }
+  // The player's inputs for one step, recorded (when they change) so the server can replay the run. The aim is rounded to 6 px: what the ship follows is what is recorded.
+  function inputs() {
+    const dir = (keys.has('ArrowLeft') || keys.has('a') ? -1 : 0) + (keys.has('ArrowRight') || keys.has('d') ? 1 : 0);
+    const a = aim === null ? -1 : Math.max(0, Math.min(LW, Math.round(aim / 6) * 6));
+    const fire = firing || keys.has(' ') || keys.has('ArrowUp') || keys.has('w') ? 1 : 0;
+    const sig = `${dir},${a},${fire}`;
+    if (sig !== lastIn) { lastIn = sig; log.push([S.steps, dir, a, fire]); }
+    S.dir = dir; S.aim = a < 0 ? null : a; S.fire = !!fire;
   }
-
+  function frame() {
+    inputs();
+    step(S);
+    for (const e of S.ev) {
+      if (e.t === 'march') sfx.march();
+      else if (e.t === 'shot') sfx.shot();
+      else if (e.t === 'hit') { sfx.hit(); burst(e.x, e.y, artFor(e.a)); hud(); }
+      else if (e.t === 'bossKill') { sfx.boss(); burst(e.x, e.y, zombis[e.m % zombis.length], 40); hud(); }
+      else if (e.t === 'hurt') sfx.hurt();
+      else if (e.t === 'power') sfx.power();
+      else if (e.t === 'wave') { sfx.wave(); hud(); }
+      else if (e.t === 'burst') burst(e.x, e.y, ETH, e.n);
+      else if (e.t === 'banner') banner = { x: e.x, y: e.y, t: e.ttl, text: e.text };
+    }
+    if (S.over) over();
+  }
+  const KINDS = { rapid: ['R', '#ffd166'], spread: ['S', '#9fb3ff'], life: ['+', '#ff7a8a'] };
   function draw(now, dt) {
-    g.clearRect(0, 0, W, H);
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cv.width, cv.height); g.restore();
+    g.fillStyle = '#0b0e13'; g.fillRect(0, 0, W, H);
+    g.save(); g.beginPath(); g.rect(0, 0, W, H); g.clip();
     g.fillStyle = '#EDE5CF';
     for (const s of stars) { s.y += s.v * dt; if (s.y > H) s.y = 0; g.globalAlpha = 0.25 + s.s * 0.25; g.fillRect(s.x, s.y, s.s, s.s); }
     g.globalAlpha = 1;
-    if (!aliens) return;
-    const u = fleet.u;
-    for (const a of aliens) if (a.alive) {
-      const p = at(a), bob = (fleet.frame + a.k) % 2 ? 2 : 0, h = Math.min(u, u * (a.art.height / a.art.width)), w = h * (a.art.width / a.art.height);
-      g.drawImage(a.art, p.x + (u - w) / 2, p.y + bob + (u - h) / 2, w, h);
+    const u = S.u, f = S.fleet;
+    for (const a of S.aliens) if (a.alive) {
+      const p = at(S, a), art = artFor(a), bob = (f.frame + a.k) % 2 ? 2 : 0, h = Math.min(u, u * (art.height / art.width)), w = h * (art.width / art.height);
+      g.drawImage(art, p.x + (u - w) / 2, p.y + bob + (u - h) / 2, w, h);
     }
-    if (boss) g.drawImage(boss.m, boss.x, boss.y, boss.w, boss.w * (boss.m.height / boss.m.width));
-    for (const s of shields) if (s.hp > 0) { g.fillStyle = s.hp > 1 ? '#8fcf9a' : 'rgba(143,207,154,.45)'; g.fillRect(s.x + 0.5, s.y + 0.5, s.c - 1, s.c - 1); }
+    const B = S.boss;
+    if (B) { const m = zombis[B.m % zombis.length], h = Math.min(B.w, B.w * (m.height / m.width)), w = h * (m.width / m.height); g.drawImage(m, B.x + (B.w - w) / 2, B.y + (B.h - h) / 2, w, h); }
+    for (const s of S.shields) if (s.hp > 0) { g.fillStyle = s.hp > 1 ? '#8fcf9a' : 'rgba(143,207,154,.45)'; g.fillRect(s.x + 0.5, s.y + 0.5, s.c - 1, s.c - 1); }
     g.fillStyle = '#ff5a4a';
-    for (const b of bombs) { g.fillRect(b.x - 2, b.y, 4, 4); g.fillRect(b.x, b.y + 4, 2, 3); g.fillRect(b.x - 2, b.y + 7, 4, 3); }
-    if (shot) { g.fillStyle = '#9fb3ff'; g.fillRect(shot.x - 1.5, shot.y, 3, 12); }
-    if (G.state === 'run' || G.state === 'paused') {
-      if (!(now < hurtUntil && ((now / 90) | 0) % 2)) g.drawImage(ETH, ship.x - ship.w / 2, ship.y - ship.w / 2, ship.w, ship.w);
-      for (let i = 0; i < G.lives - 1; i++) g.drawImage(ETH, 10 + i * 22, H - 26, 18, 18);
+    for (const b of S.bombs) { g.fillRect(b.x - 2, b.y, 4, 4); g.fillRect(b.x, b.y + 4, 2, 3); g.fillRect(b.x - 2, b.y + 7, 4, 3); }
+    g.fillStyle = '#9fb3ff';
+    for (const s of S.shots) g.fillRect(s.x - 1.5, s.y, 3, 12);
+    for (const d of S.drops) {
+      const [ch, col] = KINDS[d.kind];
+      g.fillStyle = col; g.fillRect(d.x - 9, d.y - 9, 18, 18);
+      g.fillStyle = '#07090c'; g.font = `600 13px ${css('--mono') || 'monospace'}`; g.textAlign = 'center'; g.fillText(ch, d.x, d.y + 4.5);
+    }
+    const sh = S.ship;
+    if (state === 'run' || state === 'paused') {
+      if (!(S.t < S.hurtUntil && ((S.t * 11) | 0) % 2)) g.drawImage(ETH, sh.x - sh.w / 2, sh.y - sh.w / 2, sh.w, sh.w);
+      for (let i = 0; i < S.lives - 1; i++) g.drawImage(ETH, 10 + i * 22, H - 26, 18, 18);
     }
     for (const b of bits) { b.x += b.vx * dt; b.y += b.vy * dt; b.vy += 220 * dt; b.life -= dt; g.globalAlpha = Math.max(0, Math.min(1, b.life * 2)); g.fillStyle = b.c; g.fillRect(b.x, b.y, 3, 3); }
     g.globalAlpha = 1;
     bits = bits.filter((b) => b.life > 0);
     if (banner) {
       banner.t -= dt;
-      g.globalAlpha = Math.min(1, banner.t * 2); g.fillStyle = '#EDE5CF'; g.textAlign = 'center';
+      g.globalAlpha = Math.max(0, Math.min(1, banner.t * 2)); g.fillStyle = '#EDE5CF'; g.textAlign = 'center';
       g.font = `400 ${banner.text.startsWith('Wave') ? 46 : 26}px ${css('--serif') || 'serif'}`;
       g.fillText(banner.text, banner.x, banner.y); g.globalAlpha = 1;
       if (banner.t <= 0) banner = null;
     }
     g.fillStyle = 'rgba(143,207,154,.35)'; g.fillRect(0, H - 6, W, 1);
+    if (state === 'run' || state === 'paused') {
+      g.textAlign = 'left'; g.font = `500 13px ${css('--mono') || 'monospace'}`;
+      let ty = 18;
+      if (mult(S) > 1) { g.fillStyle = '#EDE5CF'; g.fillText(`×${mult(S)} combo`, 10, ty); ty += 17; }
+      for (const [t, n, col] of [['Rapid', S.rapid, '#ffd166'], ['Triple', S.spread, '#9fb3ff']]) if (n > 0) { g.fillStyle = col; g.fillRect(10, ty - 8, Math.min(1, n / 9) * 54, 4); g.fillText(t, 70, ty - 3); ty += 17; }
+    }
+    g.restore();
   }
   function tick(now) {
-    const dt = Math.min(0.05, (now - last) / 1000);
+    const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
-    if (G.state === 'run') update(dt, now);
-    draw(now, G.state === 'run' || G.state === 'over' ? dt : 0);
-    if (G.state === 'run' || bits.length || banner) raf = requestAnimationFrame(tick);
+    if (state === 'run') {
+      acc += dt;
+      while (acc >= STEP && state === 'run') { acc -= STEP; frame(); }
+    } else acc = 0;
+    draw(now, state === 'run' || state === 'over' ? Math.min(0.05, dt) : 0);
+    if (state === 'run' || bits.length || banner) raf = requestAnimationFrame(tick);
   }
 
   $('[data-go]').addEventListener('click', start);
@@ -546,25 +556,29 @@ export async function play() {
     b.setAttribute('aria-label', on ? 'Sound off' : 'Sound on');
   });
   d.addEventListener('close', () => { pause(); keys.clear(); firing = false; });
+  // (the window may have changed size while it was closed)
+  d.addEventListener('qd-open', () => { size(); draw(performance.now(), 0); });
   d.addEventListener('keydown', (e) => {
+    if (e.target.closest('input')) return;
     if (e.target.closest('button') && (e.key === ' ' || e.key === 'Enter')) return;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-    if (k === 'p') { G.state === 'run' ? pause() : G.state === 'paused' && start(); return; }
-    if ((k === ' ' || k === 'Enter') && G.state !== 'run') { e.preventDefault(); start(); return; }
+    if (k === 'p') { state === 'run' ? pause() : state === 'paused' && start(); return; }
+    if ((k === ' ' || k === 'Enter') && state !== 'run') { e.preventDefault(); start(); return; }
     if ([' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'a', 'd', 'w'].includes(k)) { e.preventDefault(); keys.add(k); }
   });
   d.addEventListener('keyup', (e) => keys.delete(e.key.length === 1 ? e.key.toLowerCase() : e.key));
-  const point = (e) => { const b = cv.getBoundingClientRect(); aim = e.clientX - b.left; };
+  const point = (e) => { const b = cv.getBoundingClientRect(); aim = (e.clientX - b.left - ox) / k; };
   cv.addEventListener('pointerdown', (e) => { cv.setPointerCapture(e.pointerId); point(e); firing = true; });
   cv.addEventListener('pointermove', (e) => { if (firing || e.pointerType === 'mouse') point(e); });
   for (const t of ['pointerup', 'pointercancel']) cv.addEventListener(t, () => { firing = false; if (touch) aim = null; });
   cv.addEventListener('pointerleave', () => { if (!firing) aim = null; });
   document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
-  addEventListener('resize', () => { if (d.open) { size(); if (G.state !== 'run') draw(performance.now(), 0); } });
+  addEventListener('resize', () => { if (d.open) { size(); if (state !== 'run') draw(performance.now(), 0); } });
 
   d.showModal();
   size();
   reset();
   draw(performance.now(), 0);
   $('[data-go]').focus();
+  board().then((list) => { if (list?.length && state === 'title') { $('[data-boardhead]').hidden = false; rows(list, -1); } });
 }
