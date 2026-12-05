@@ -2022,15 +2022,26 @@ var CHAIN_ON = (() => {
 })();
 function chainOn() { return !!CHAIN_ON; }
 // The node's GET /state.pqExits (TACIT_PQ_EXITS=1). Off until the leader says otherwise, so the front's PQ toggle stays hidden on a node without it.
-const CHP = { asked: false, on: false };
+// GET /state.stealthExits is the same for the plain (ERC-5564) option: the leader's quote says it announces them. Off until the node says so, so a page
+// never offers a stealth exit to a node or leader that would pay it unannounced (the recipient could not find it).
+const CHP = { asked: false, on: false, st: false };
 const chainPqExits = () => !!CHP.on;
+const chainStealthExits = () => !!CHP.st;
 function chainPqWarm() {
   if (CHP.asked || !chainOn()) return;
   const base = CH?.cfg?.leader || TACIT_CHAIN_PAGE.leader;
   if (!base) return;
   CHP.asked = true;
   fetch(base + '/state', { signal: AbortSignal.timeout(8000) }).then((r) => r.json()).then((s) => {
-    const on = s?.pqExits === true;
+    const st = s?.stealthExits === true;
+    if (st !== CHP.st) {
+      CHP.st = st;
+      if (!st) HX.stealth = false;
+      const sl = $('#hx-stealth-l'), si = $('#hx-stealth');
+      if (sl) { sl.hidden = !(HX.send === 'ctac' && st); if (si && !st) si.checked = false; }
+      else if (HX.tab === 'send' && HX.send === 'ctac') paintHx();
+    }
+    const on = s?.pqExits === true && st;
     if (on === CHP.on) return;
     CHP.on = on;
     if (!on) HX.stealthPq = false;
@@ -10961,7 +10972,7 @@ async function hxSendQuote(units) {
 async function hxSendChainQuote(units) {
   chainWarm();
   // a st:eth: meta-address, or an 0x address with the one-time toggle on, is a withdrawal to a fresh ERC-5564 address (stealth-withdraw.js)
-  const stealth = isStealthMeta(HX.rcpt) || (hxRcptKind() === 'eth' && !!HX.stealth);
+  const stealth = chainStealthExits() && (isStealthMeta(HX.rcpt) || (hxRcptKind() === 'eth' && !!HX.stealth));
   const pq = stealth && !!HX.stealthPq && chainPqExits();
   const out = hxRcptKind() === 'eth' || stealth, held = chainHeld(), q = await chainQuote(stealth ? (pq ? 'withdraw-stealth-pq' : 'withdraw-stealth') : out ? 'withdraw' : 'pay', units).catch(() => null), most = q?.most ?? held;
   const wait = CH.settling && held != null && units < held, over = most != null && units > most && !wait;
@@ -13929,7 +13940,7 @@ async function chainPayRun(run, st, units, raw, { status = () => st, clear = nul
   try {
     // Stealth exit: the "one-time address" toggle with an 0x address (its ERC-6538 meta-address), or a st:eth: meta-address typed in. The exit
     // goes to a fresh ERC-5564 address only they can open (stealth-withdraw.js); nothing is proved ahead for it, as the address is new each time.
-    if (isStealthMeta(raw) || (/^0x[0-9a-fA-F]{40}$/.test(raw) && HX.stealth)) {
+    if (chainStealthExits() && (isStealthMeta(raw) || (/^0x[0-9a-fA-F]{40}$/.test(raw) && HX.stealth))) {
       const c = await chainClient();
       if (!isStealthMeta(raw)) chainNotTo(raw);
       const pq = !!HX.stealthPq && chainPqExits();
@@ -15399,7 +15410,7 @@ function paintHx() {
       ${button(HX.askFor ? (hxCanShare() ? 'Share payment link' : 'Copy payment link') : 'Sign in to make the link')}`
     : html`${sw}${what('You send', 'Asset to send')}
       ${mid()}
-      ${field('To', html`<span class="where">${btcPay ? 'anyone with a Bitcoin address' : hxBtcX(HX.send) ? 'anyone with a tacit1 address' : 'anyone, on either chain'}</span>`, html`<input class="addr" id="hx-rcpt" placeholder="${btcPay ? 'tacit1…, sp1… or bc1…' : HX.send === 'tacb' || hxBtcX(HX.send) ? 'tacit1… or name.wei' : hxSendWallet() ? '0x…, tacit1… or a name' : 'tacit1…, name.wei or 0x…'}" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Recipient" value="${HX.rcpt}">`, '', false, false, html`<label class="hx-stealth" id="hx-stealth-l"${HX.send === 'ctac' ? '' : html` hidden`}><input type="checkbox" id="hx-stealth"${HX.stealth ? html` checked` : ''}> Withdraw to a one-time address (ERC-5564). The amount and time stay public.</label><label class="hx-stealth" id="hx-pq-l"${HX.send === 'ctac' && chainPqExits() ? '' : html` hidden`}><input type="checkbox" id="hx-pq"${HX.stealthPq ? html` checked` : ''}${chainPqExits() ? '' : html` disabled`}> Use a post-quantum one-time address (ERC-8441 scheme 3).</label><div class="hx-rc" id="hx-rc" aria-live="polite" hidden></div><div class="hx-recent" id="hx-recent" hidden></div><p class="hx-way" id="hx-way" hidden></p>`)}
+      ${field('To', html`<span class="where">${btcPay ? 'anyone with a Bitcoin address' : hxBtcX(HX.send) ? 'anyone with a tacit1 address' : 'anyone, on either chain'}</span>`, html`<input class="addr" id="hx-rcpt" placeholder="${btcPay ? 'tacit1…, sp1… or bc1…' : HX.send === 'tacb' || hxBtcX(HX.send) ? 'tacit1… or name.wei' : hxSendWallet() ? '0x…, tacit1… or a name' : 'tacit1…, name.wei or 0x…'}" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Recipient" value="${HX.rcpt}">`, '', false, false, html`<label class="hx-stealth" id="hx-stealth-l"${HX.send === 'ctac' && chainStealthExits() ? '' : html` hidden`}><input type="checkbox" id="hx-stealth"${HX.stealth ? html` checked` : ''}> Withdraw to a one-time address (ERC-5564). The amount and time stay public.</label><label class="hx-stealth" id="hx-pq-l"${HX.send === 'ctac' && chainPqExits() ? '' : html` hidden`}><input type="checkbox" id="hx-pq"${HX.stealthPq ? html` checked` : ''}${chainPqExits() ? '' : html` disabled`}> Use a post-quantum one-time address (ERC-8441 scheme 3).</label><div class="hx-rc" id="hx-rc" aria-live="polite" hidden></div><div class="hx-recent" id="hx-recent" hidden></div><p class="hx-way" id="hx-way" hidden></p>`)}
       ${chainRow}<dl class="rcpt" id="hx-receipt" hidden></dl>
       <div class="hx-have" id="hx-have" hidden></div>
       ${button(hxSendLabel())}

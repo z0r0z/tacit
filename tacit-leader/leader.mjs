@@ -460,7 +460,7 @@ let desk = null;
 async function quoteFee() {
   const blk = await rpc.call('eth_getBlockByNumber', ['latest', false]);
   const price = await readPrice(async (to, data) => rpc.call('eth_call', [{ to, data }, 'latest']), desk.terms).catch(() => null);
-  const q = { ...desk.quote({ now: Math.floor(Date.now() / 1000), baseFee: BigInt(blk.baseFeePerGas || 0), price, tip: await suggestedTip(rpc) }), shieldCap: String(SHIELD_CAP), pqExits: ANNOUNCE && env.ANNOUNCE_PQ === '1' };
+  const q = { ...desk.quote({ now: Math.floor(Date.now() / 1000), baseFee: BigInt(blk.baseFeePerGas || 0), price, tip: await suggestedTip(rpc) }), shieldCap: String(SHIELD_CAP), pqExits: ANNOUNCE && env.ANNOUNCE_PQ === '1', stealthExits: ANNOUNCE };
   await node('POST', '/fee', q);
   return q;
 }
@@ -645,7 +645,7 @@ async function main() {
     desk = makeFeeDesk({ seed: CHAIN_SEED, chain, asset: tacAsset, terms: feeTerms(env) });
     log({ fee: await quoteFee().then((q) => q.fee) });
     setInterval(() => quoteFee().catch((e) => log({ feeNotQuoted: String(e.message || e) })), FEE_REFRESH);
-  } else await node('POST', '/fee', { fee: '0', shieldCap: String(SHIELD_CAP), pqExits: ANNOUNCE && env.ANNOUNCE_PQ === '1' });
+  } else await node('POST', '/fee', { fee: '0', shieldCap: String(SHIELD_CAP), pqExits: ANNOUNCE && env.ANNOUNCE_PQ === '1', stealthExits: ANNOUNCE });
   await replayArchive().catch((e) => log({ archiveReplayFailed: String(e.message || e) }));        // (never fatal: the logs are read for what it did not give)
   try { const [h] = await view('height()', ['uint256']); log({ hopsOwedFromArchive: hopsFromArchive(Number(h)), owed: hopLedger.items().length });
     if (PAY_OUT) log({ exitsFromArchive: exitsFromArchive(Number(h)) }); } catch (e) { log({ hopsArchiveUnread: String(e.message || e) }); }

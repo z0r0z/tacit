@@ -519,6 +519,8 @@ impl Leader {
             "pool": s.pool.to_string(), "shares": s.shares.to_string(),
             // post-quantum stealth exits (ERC-8441 scheme 3): the node takes announce.scheme = 3 only when this is true (its flag and its leader's)
             "pqExits": pq_exits_live(&self.fee),
+            // stealth exits (ERC-5564): true when the leader's last fee quote says it announces them, so the front offers the option only then
+            "stealthExits": self.fee.get("stealthExits").and_then(Value::as_bool) == Some(true),
         })
     }
 
