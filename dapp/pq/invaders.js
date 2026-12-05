@@ -24,11 +24,14 @@ const canvas = (w, h) => Object.assign(document.createElement('canvas'), { width
 async function zorg(url) {
   const svg = await (await fetch(url)).text();
   const c = canvas(64, 64), g = c.getContext('2d');
+  // this token's own background colour(s), whatever they are: a cut filled with one of them is a hole, not a solid box, however this zOrg's background trait happens to roll
+  const bg = new Set([...svg.matchAll(/<linearGradient[^>]*id="bg"[^>]*>[\s\S]*?<\/linearGradient>/g)]
+    .flatMap((m) => [...m[0].matchAll(/stop-color="(#[0-9a-f]{3,6})"/gi)].map((s) => s[1].toLowerCase())));
   for (const [, attrs] of svg.matchAll(/<rect\b([^>]*)\/>/g)) {
     const a = Object.fromEntries([...attrs.matchAll(/([\w-]+)="([^"]*)"/g)].map((m) => [m[1], m[2]]));
     if (a.width === '64' && a.height === '64') continue; // the tile's background and its tints
     g.globalAlpha = a.opacity ? Number(a.opacity) : 1;
-    g.globalCompositeOperation = /^#0a1a0a$/i.test(a.fill) ? 'destination-out' : 'source-over'; // background-coloured cuts are holes
+    g.globalCompositeOperation = bg.has(String(a.fill || '').toLowerCase()) ? 'destination-out' : 'source-over';
     g.fillStyle = a.fill;
     g.fillRect(+(a.x || 0), +(a.y || 0), +a.width, +a.height);
   }
@@ -215,8 +218,10 @@ export async function sky() {
 // A bell: a few sine partials that ring out. The formation's march plays a pentatonic line whose tempo is the formation's.
 const NOTES = [440, 523.25, 659.25, 783.99, 880, 783.99, 659.25, 523.25];
 const PENTA = [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.66, 1318.5];
+const soundWanted = () => { try { return localStorage.getItem('pq-qday-sound') !== '0'; } catch { return true; } };
+const keepSoundWanted = (v) => { try { localStorage.setItem('pq-qday-sound', v ? '1' : '0'); } catch { } };
 function sound() {
-  let ac = null, master = null, on = false;
+  let ac = null, master = null, on = soundWanted(); // on by default, the way this arcade plays best, and kept once a player turns it off
   const ensure = () => {
     if (ac) return ac.state === 'suspended' ? ac.resume() : null;
     ac = new (window.AudioContext || window.webkitAudioContext)();
@@ -242,7 +247,8 @@ function sound() {
   let n = 0;
   return {
     get on() { return on; },
-    toggle() { on = !on; if (on) ensure(); return on; },
+    arm() { if (on) ensure(); },
+    toggle() { on = !on; keepSoundWanted(on); if (on) ensure(); return on; },
     march() { bell(NOTES[n++ % NOTES.length] / 2, 0.28, 0.5); },
     shot() { sweep(1400, 700, 0.07, 'triangle', 0.08); },
     hit() { bell(PENTA[(Math.random() * PENTA.length) | 0], 0.4, 0.8); },
@@ -318,7 +324,7 @@ export async function play(account = null, nameOf = null) {
   d.setAttribute('aria-label', 'Q-Day, a game');
   d.innerHTML = `<div class="qd-in">
     <div class="qd-top"><span>Score <b data-score>0</b></span><span>Wave <b data-wave>1</b></span><span class="sp"></span><span>Best <b data-hi>0</b></span>
-      <button type="button" data-sound aria-label="Sound on" aria-pressed="false">${ICON.off}</button><button type="button" data-close aria-label="Close">×</button></div>
+      <button type="button" data-sound aria-label="Sound off" aria-pressed="true">${ICON.on}</button><button type="button" data-close aria-label="Close">×</button></div>
     <canvas></canvas>
     <div class="qd-card" data-card><h2>Q-<em>Day</em></h2><p data-say>Hold the line for Ethereum.</p>
       <div class="tabs" data-tabs hidden><button type="button" class="tab" data-tab="today" aria-pressed="true">Today</button><button type="button" class="tab" data-tab="all" aria-pressed="false">All-time</button></div>
@@ -339,6 +345,10 @@ export async function play(account = null, nameOf = null) {
   const $ = (s) => d.querySelector(s);
   const cv = $('canvas'), g = cv.getContext('2d');
   const sfx = sound();
+  const sb = $('[data-sound]');
+  sb.innerHTML = sfx.on ? ICON.on : ICON.off;
+  sb.setAttribute('aria-pressed', String(sfx.on));
+  sb.setAttribute('aria-label', sfx.on ? 'Sound off' : 'Sound on');
   const touch = matchMedia('(pointer: coarse)').matches;
   $('[data-keys]').textContent = touch ? 'Drag to move. Hold to fire.' : '← → to move · Space to fire · P to pause';
   const { zorgs, zombis } = await art();
@@ -360,7 +370,8 @@ export async function play(account = null, nameOf = null) {
   const keepName = (v) => { try { localStorage.setItem(NAME, v); } catch { } };
   const cleanName = (v) => String(v || '').trim().replace(/[^\w .-]/g, '').slice(0, 16);
   const fmtDay = (d) => (/^\d{8}$/.test(String(d)) ? String(d).replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3') : d);
-  const artFor = (a) => (a.top ? zombis[(a.k + a.wave - 1) % zombis.length] : zorgs[(4 - a.r + a.wave - 1) % zorgs.length]);
+  // every alien its own pick, by its row and column (not just its row: a whole row used to show one repeated sprite) and the wave, so one screen already shows most of the cast
+  const artFor = (a) => (a.top ? zombis[(a.k + a.wave - 1) % zombis.length] : zorgs[(a.r * 6 + a.k + a.wave - 1) % zorgs.length]);
 
   function size() {
     const r = Math.min(devicePixelRatio || 1, 2), b = cv.getBoundingClientRect();
@@ -474,6 +485,7 @@ export async function play(account = null, nameOf = null) {
     }
   }
   function start() {
+    sfx.arm(); // a real user gesture (this click), so the browser lets sound on by default actually begin
     if (state === 'over' || state === 'title') reset();
     state = 'run';
     $('[data-card]').hidden = true;
