@@ -53,8 +53,129 @@ contract PQRecoveryRegistryTest is Test {
         reg.register(0, bytes32(uint256(1)), bytes32(uint256(1)));
         vm.expectRevert(PQRecoveryRegistry.BadInput.selector);
         reg.register(1, 0, bytes32(uint256(1)));
-        vm.expectRevert(PQRecoveryRegistry.BadInput.selector);
+    }
+
+    function test_zeroRotationHashIsPermanent() public {
+        vm.prank(alice);
         reg.register(1, bytes32(uint256(1)), 0);
+        bytes32 c2 = reg.commitmentOf(2, hex"1234");
+        bytes32 next = reg.rotationHashOf(alice, S1);
+        // No secret hashes to zero, so nothing can ever rotate it, whatever the next hash.
+        reg.seal(reg.sealOf(alice, 2, c2, next, S1));
+        reg.seal(reg.sealOf(alice, 2, c2, 0, S1));
+        vm.warp(block.timestamp + reg.ROTATION_DELAY());
+        vm.expectRevert(PQRecoveryRegistry.WrongSecret.selector);
+        reg.rotate(alice, 2, c2, next, S1);
+        vm.expectRevert(PQRecoveryRegistry.BadInput.selector);
+        reg.rotate(alice, 2, c2, 0, S1);
+    }
+
+    function test_rotateToPermanent() public {
+        _register();
+        bytes32 c2 = reg.commitmentOf(2, hex"1234");
+        reg.seal(reg.sealOf(alice, 2, c2, 0, S1));
+        vm.warp(block.timestamp + reg.ROTATION_DELAY());
+        reg.rotate(alice, 2, c2, 0, S1);
+        assertEq(reg.entryOf(alice).rotationHash, 0);
+    }
+
+    // ---- registerFor ----
+
+    function _digest(address account, uint8 alg, bytes32 c, bytes32 r, uint256 deadline) internal view returns (bytes32) {
+        bytes32 sh = keccak256(abi.encode(reg.REGISTER_TYPEHASH(), account, alg, c, r, deadline));
+        return keccak256(abi.encodePacked("\x19\x01", reg.domainSeparator(), sh));
+    }
+
+    function _sign(uint256 pk, bytes32 d) internal pure returns (bytes memory) {
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, d);
+        return abi.encodePacked(r, s, v);
+    }
+
+    function test_registerFor_eoa() public {
+        (address bob, uint256 pk) = makeAddrAndKey("bob");
+        bytes32 c = reg.commitmentOf(1, hex"ab");
+        bytes32 r = reg.rotationHashOf(bob, S1);
+        uint256 dl = block.timestamp + 1 hours;
+        bytes memory sig = _sign(pk, _digest(bob, 1, c, r, dl));
+        vm.prank(attacker); // a relayer pays
+        reg.registerFor(bob, 1, c, r, dl, sig);
+        assertEq(reg.entryOf(bob).commitment, c);
+        // Replay is impossible: the account is registered.
+        vm.expectRevert(PQRecoveryRegistry.AlreadyRegistered.selector);
+        reg.registerFor(bob, 1, c, r, dl, sig);
+    }
+
+    function test_registerFor_wrongSignerOrFieldsRejected() public {
+        (address bob,) = makeAddrAndKey("bob");
+        (, uint256 evePk) = makeAddrAndKey("eve");
+        (, uint256 bobPk) = makeAddrAndKey("bob");
+        uint256 dl = block.timestamp + 1 hours;
+        bytes memory sig = _sign(evePk, _digest(bob, 1, bytes32(uint256(5)), bytes32(uint256(6)), dl));
+        vm.expectRevert(PQRecoveryRegistry.BadSignature.selector);
+        reg.registerFor(bob, 1, bytes32(uint256(5)), bytes32(uint256(6)), dl, sig);
+        // Bob's signature does not carry over to a different commitment.
+        sig = _sign(bobPk, _digest(bob, 1, bytes32(uint256(5)), bytes32(uint256(6)), dl));
+        vm.expectRevert(PQRecoveryRegistry.BadSignature.selector);
+        reg.registerFor(bob, 1, bytes32(uint256(7)), bytes32(uint256(6)), dl, sig);
+    }
+
+    function test_registerFor_expired() public {
+        (address bob, uint256 pk) = makeAddrAndKey("bob");
+        uint256 dl = block.timestamp - 1;
+        bytes memory sig = _sign(pk, _digest(bob, 1, bytes32(uint256(5)), bytes32(uint256(6)), dl));
+        vm.expectRevert(PQRecoveryRegistry.Expired.selector);
+        reg.registerFor(bob, 1, bytes32(uint256(5)), bytes32(uint256(6)), dl, sig);
+    }
+
+    function test_registerFor_highSRejected() public {
+        (address bob, uint256 pk) = makeAddrAndKey("bob");
+        uint256 dl = block.timestamp + 1 hours;
+        bytes32 d = _digest(bob, 1, bytes32(uint256(5)), bytes32(uint256(6)), dl);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, d);
+        uint256 n = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141;
+        bytes memory mall = abi.encodePacked(r, bytes32(n - uint256(s)), v == 27 ? uint8(28) : uint8(27));
+        vm.expectRevert(PQRecoveryRegistry.BadSignature.selector);
+        reg.registerFor(bob, 1, bytes32(uint256(5)), bytes32(uint256(6)), dl, mall);
+    }
+
+    function test_registerFor_crossChainRejected() public {
+        (address bob, uint256 pk) = makeAddrAndKey("bob");
+        uint256 dl = block.timestamp + 1 hours;
+        bytes memory sig = _sign(pk, _digest(bob, 1, bytes32(uint256(5)), bytes32(uint256(6)), dl));
+        vm.chainId(10);
+        vm.expectRevert(PQRecoveryRegistry.BadSignature.selector);
+        reg.registerFor(bob, 1, bytes32(uint256(5)), bytes32(uint256(6)), dl, sig);
+    }
+
+    function test_registerFor_erc1271() public {
+        Wallet1271 w = new Wallet1271();
+        uint256 dl = block.timestamp + 1 hours;
+        w.approve(_digest(address(w), 1, bytes32(uint256(5)), bytes32(uint256(6)), dl));
+        reg.registerFor(address(w), 1, bytes32(uint256(5)), bytes32(uint256(6)), dl, hex"");
+        assertEq(reg.entryOf(address(w)).commitment, bytes32(uint256(5)));
+        // A digest the wallet did not approve is refused.
+        vm.expectRevert(PQRecoveryRegistry.BadSignature.selector);
+        reg.registerFor(address(w), 1, bytes32(uint256(5)), bytes32(uint256(6)), dl + 1, hex"");
+    }
+
+    function test_registerFor_noCodeNoSigFails() public {
+        vm.expectRevert(PQRecoveryRegistry.BadSignature.selector);
+        reg.registerFor(alice, 1, bytes32(uint256(5)), bytes32(uint256(6)), block.timestamp, hex"");
+    }
+
+    function test_registerFor_reverting1271Fails() public {
+        Revert1271 w = new Revert1271();
+        vm.expectRevert(PQRecoveryRegistry.BadSignature.selector);
+        reg.registerFor(address(w), 1, bytes32(uint256(5)), bytes32(uint256(6)), block.timestamp, hex"");
+    }
+
+    function test_entriesOf() public {
+        bytes32 c = _register();
+        address[] memory a = new address[](2);
+        a[0] = alice; a[1] = attacker;
+        PQRecoveryRegistry.Entry[] memory es = reg.entriesOf(a);
+        assertEq(es[0].commitment, c);
+        assertEq(es[1].registeredAt, 0);
     }
 
     function test_rotate() public {
@@ -155,7 +276,7 @@ contract PQRecoveryRegistryTest is Test {
 
     /// Registering from any other address never touches alice's entry.
     function testFuzz_registerOnlyWritesSender(address other, bytes32 c, bytes32 r) public {
-        vm.assume(other != alice && c != 0 && r != 0);
+        vm.assume(other != alice && other != address(0) && c != 0);
         bytes32 mine = _register();
         vm.prank(other);
         reg.register(3, c, r);
@@ -167,5 +288,54 @@ contract PQRecoveryRegistryTest is Test {
         reg.seal(bytes32(uint256(7)));
         vm.expectRevert(PQRecoveryRegistry.AlreadySealed.selector);
         reg.seal(bytes32(uint256(7)));
+    }
+}
+
+contract Wallet1271 {
+    mapping(bytes32 => bool) public ok;
+    function approve(bytes32 d) external { ok[d] = true; }
+    function isValidSignature(bytes32 d, bytes calldata) external view returns (bytes4) {
+        return ok[d] ? bytes4(0x1626ba7e) : bytes4(0xffffffff);
+    }
+}
+
+contract Revert1271 {
+    function isValidSignature(bytes32, bytes calldata) external pure returns (bytes4) { revert(); }
+}
+
+contract PQRecoveryRegistryHardeningTest is Test {
+    PQRecoveryRegistry reg;
+    address alice = makeAddr("alice");
+    bytes32 constant S1 = keccak256("secret-1");
+
+    function setUp() public {
+        reg = new PQRecoveryRegistry();
+        vm.warp(1_000_000);
+        bytes32 r = reg.rotationHashOf(alice, S1);
+        vm.prank(alice);
+        reg.register(1, bytes32(uint256(1)), r);
+    }
+
+    function test_sameNextHashRejected() public {
+        bytes32 r = reg.rotationHashOf(alice, S1);
+        reg.seal(reg.sealOf(alice, 2, bytes32(uint256(2)), r, S1));
+        vm.warp(block.timestamp + reg.ROTATION_DELAY());
+        vm.expectRevert(PQRecoveryRegistry.BadInput.selector);
+        reg.rotate(alice, 2, bytes32(uint256(2)), r, S1);
+    }
+
+    function test_zeroSecretRejected() public {
+        address bob = makeAddr("bob");
+        bytes32 r0 = reg.rotationHashOf(bob, 0);
+        vm.prank(bob);
+        reg.register(1, bytes32(uint256(1)), r0);
+        reg.seal(reg.sealOf(bob, 2, bytes32(uint256(2)), bytes32(uint256(9)), 0));
+        vm.warp(block.timestamp + reg.ROTATION_DELAY());
+        vm.expectRevert(PQRecoveryRegistry.BadInput.selector);
+        reg.rotate(bob, 2, bytes32(uint256(2)), bytes32(uint256(9)), 0);
+    }
+
+    function test_delayIsSevenDays() public view {
+        assertEq(reg.ROTATION_DELAY(), 7 days);
     }
 }
