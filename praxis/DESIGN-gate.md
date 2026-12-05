@@ -121,8 +121,20 @@ Nothing here makes the path quantum-resistant.
 ## 8. Steps
 
 1. Pool: `seedOf`, `redeemKeyOf`, a storage-layout test. Done (draft PR #236).
-2. Measure: cycles of one handoff and one finality update in SP1 (eth-reflection's host prints them), and the time
-   and memory of a local Groth16 wrap with the ceremony's key on a machine a redeemer has.
+2. Measure. Done so far:
+   - **Light client, from eth-reflection's CI** (run 40340478253, 2026-10-26, `EXECUTE_OK` lines): a real mainnet
+     request with 1 sync-committee update, its finality update and storage proofs (`eth-request-9e732826.json`,
+     update count read from its stdin) ran 48.9M cycles; a build with 35 updates ran 794.5M. So about **21.9M cycles
+     per handoff** and about **27M fixed** (finality, storage proofs, and eth-reflection's own accumulator work, which
+     the gate does not have). A gate walking handoffs inline grows ~7 billion cycles a year: `eth-chain`'s recursion
+     (§4) is needed for anything that lives longer than a few weeks.
+   - **The statement's SP1 release:** four Groth16 proofs SP1 6.2.3 made on the network carry `VK_ROOT`.
+   - **Local Groth16 wrap, earlier measurements (MacBook Air M2, 8 GB, SP1 6.2.3 CPU, native gnark, a 165k-cycle
+     program):** 41 min stock with a 27 GB footprint; 23.1 min with the lean Groth16 loaders and the `p3-bn254-fr`
+     patch; 13.3 min with the Metal leaf-hash kernel. The ceremony's key is for the same circuit, so the wrap costs
+     the same; only the key files differ. Not re-run with the ceremony's key.
+   - Not measured: proving time of the gate itself (its core and recursion before the wrap), and of one `eth-chain`
+     step (~22M cycles) on a redeemer's machine.
 3. Prototype the gate on Sepolia, inline handoffs from a recent anchor, against the draft pool on a fork.
 4. `eth-chain` with recursion.
 5. Review §5.3 and the gate as a whole, then freeze.
