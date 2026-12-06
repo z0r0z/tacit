@@ -641,3 +641,102 @@ fn settled_records_come_only_from_settlement() {
     let e = AssumedEthView::assume(h(1), 3);
     assert_eq!((e.consumed_set_root(), e.consumed_count()), (h(1), 3));
 }
+
+// ───────────── Tranche 7.6 B: persisted-state reconstruction ─────────────
+
+/// A live-only first cycle to S1 + 2, settled: (state, settled record, world).
+fn settled_live_only() -> (V2State, SettledV2, World) {
+    let w = main_world(S3);
+    let p0 = pred(S1 - 1);
+    let lv = live(&w, S1, S1 + 2);
+    let (s, _) = complete_initialization(pending::<TestGen>(&w, &p0, S1 + 2, None), &input(no_eth(), &[], &[], &lv), &mut Rec::default()).unwrap();
+    let tr = settle_initialization(&view(&p0, hash_at(&w, S1 - 1)), &s, &relay(&w, S1 + 2)).unwrap();
+    (s.state().clone(), tr, w)
+}
+fn etch() -> provenance_voa::EtchWitness {
+    harness::chain().etch_witness()
+}
+
+#[test]
+fn a_persisted_state_reconstructs_and_its_base_roots_provenance() {
+    let (st, tr, w) = settled_live_only();
+    let persisted = st.persist();
+    let chain = chain_to(&w, S1 + 2);
+    // Two segments across the history, too.
+    for segs in [vec![&chain[..]], vec![&chain[..100], &chain[100..]]] {
+        let back = reconstruct_any_asset(&persisted, &tr, &etch(), &segs).unwrap();
+        assert_eq!(back.digest(), st.digest());
+        assert_eq!(back.base(), st.base(), "the same authenticated base object, rebuilt");
+    }
+    // The reconstructed state's base roots the long-history checkpoint in the next cycle.
+    let back = reconstruct_any_asset(&persisted, &tr, &etch(), &[&chain]).unwrap();
+    let mut prover = Prover::new();
+    let mut hist = prover.long_history();
+    hist.extend(prover.steps(&w, S1, X1, &[true, true]));
+    let lv = live(&w, S1 + 3, S1 + 3);
+    let (s2, rep) = next_cycle(&w, &back, &tr, S1 + 3, &input(no_eth(), &[], &hist, &lv), &mut Rec::default()).unwrap();
+    assert_eq!((rep.checkpoints, s2.state().processed()), (2, X1));
+}
+
+#[test]
+fn mismatched_committed_fields_are_refused() {
+    let (st, tr, w) = settled_live_only();
+    let chain = chain_to(&w, S1 + 2);
+    let segs = [&chain[..]];
+    let with = |f: &dyn Fn(&mut crate::v2::CommittedEtchBase)| {
+        let mut p = st.persist();
+        f(&mut p.base);
+        reconstruct_any_asset(&p, &tr, &etch(), &segs).err()
+    };
+    assert!(matches!(with(&|b| b.asset[0] ^= 1), Some(ReconstructError::Etch(_))), "the etch is not this asset's");
+    assert_eq!(with(&|b| b.etch_txid[0] ^= 1), Some(ReconstructError::TxidMismatch));
+    assert_eq!(with(&|b| b.commitment_hash[0] ^= 1), Some(ReconstructError::CommitmentMismatch));
+    assert_eq!(with(&|b| b.etch_height += 1), Some(ReconstructError::HeightMismatch));
+    assert_eq!(with(&|b| b.etch_height -= 1), Some(ReconstructError::HeightMismatch));
+    // The public path pins TAC; the synthetic etch is not TAC.
+    assert_eq!(reconstruct(&st.persist(), &tr, &etch(), &segs).err(), Some(ReconstructError::AssetMismatch));
+}
+
+#[test]
+fn forged_base_objects_and_tampered_states_are_refused() {
+    let (st, tr, w) = settled_live_only();
+    let chain = chain_to(&w, S1 + 2);
+    let segs = [&chain[..]];
+    // A forged etch witness: the transaction no longer proves into the chain.
+    let mut forged = etch();
+    let n = forged.tx.len() - 5;
+    forged.tx[n] ^= 1;
+    assert!(matches!(reconstruct_any_asset(&st.persist(), &tr, &forged, &segs), Err(ReconstructError::Etch(_))));
+    // A correct base cannot carry a tampered state: the rebuilt digest is not the settled one.
+    let mut p = st.persist();
+    p.pool.nf_slots += 1;
+    assert_eq!(reconstruct_any_asset(&p, &tr, &etch(), &segs).err(), Some(ReconstructError::State(V2Error::Digest)));
+    let mut p = st.persist();
+    p.scan.note_count += 1;
+    assert_eq!(reconstruct_any_asset(&p, &tr, &etch(), &segs).err(), Some(ReconstructError::State(V2Error::Digest)));
+    // A persisted state at another height, or under another context, is not the settled one.
+    let mut p = st.persist();
+    p.scan.height -= 1;
+    assert_eq!(reconstruct_any_asset(&p, &tr, &etch(), &segs).err(), Some(ReconstructError::Settled));
+    let mut p = st.persist();
+    p.context.chain_binding = h(0x31);
+    assert_eq!(reconstruct_any_asset(&p, &tr, &etch(), &segs).err(), Some(ReconstructError::Settled));
+}
+
+#[test]
+fn invalid_reauthentication_ancestry_is_refused() {
+    let (st, tr, w) = settled_live_only();
+    let p = st.persist();
+    // A chain that stops one block below the settled tip.
+    let short = chain_to(&w, S1 + 1);
+    assert_eq!(reconstruct_any_asset(&p, &tr, &etch(), &[&short]).err(), Some(ReconstructError::Ancestry(crate::ancestry::AncestryError::PrevLive)));
+    // A chain to the tip that starts above the etch block.
+    let chain = chain_to(&w, S1 + 2);
+    assert!(matches!(reconstruct_any_asset(&p, &tr, &etch(), &[&chain[1..]]), Err(ReconstructError::Etch(_))));
+    // A broken junction.
+    let r = reconstruct_any_asset(&p, &tr, &etch(), &[&chain[..100], &chain[101..]]);
+    assert_eq!(r.err(), Some(ReconstructError::Ancestry(crate::ancestry::AncestryError::Junction(1))));
+    // A chain ending at another block of the same height range (the tip of a different settled record).
+    let other = chain_to(&w, S1 + 3);
+    assert!(matches!(reconstruct_any_asset(&p, &tr, &etch(), &[&other]), Err(ReconstructError::Ancestry(_))));
+}

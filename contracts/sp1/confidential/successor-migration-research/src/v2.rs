@@ -154,6 +154,32 @@ impl EtchBase {
     }
 }
 
+/// The four committed etch fields as plain data, for a persisted state. Carries no authority: it never becomes an
+/// [`EtchBase`] except through [`crate::transition::reconstruct`], which re-authenticates the etch against them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CommittedEtchBase {
+    pub asset: Hash,
+    pub etch_txid: Hash,
+    pub commitment_hash: Hash,
+    pub etch_height: u32,
+}
+
+impl EtchBase {
+    pub fn committed(&self) -> CommittedEtchBase {
+        CommittedEtchBase { asset: self.asset, etch_txid: self.etch_txid, commitment_hash: self.commitment_hash, etch_height: self.etch_height }
+    }
+}
+
+/// A V2 state as it crosses a process boundary: plain data only. It is resumed only through
+/// [`crate::transition::reconstruct`].
+#[derive(Clone)]
+pub struct PersistedV2 {
+    pub context: Context,
+    pub scan: ScanReflection,
+    pub pool: PoolStateV2,
+    pub base: CommittedEtchBase,
+}
+
 // ───────────────────────────── pool state ─────────────────────────────
 
 /// A2's pool state without a consumed-set copy. `processed` is `P`.
@@ -348,6 +374,10 @@ impl V2State {
     }
     pub fn base(&self) -> &EtchBase {
         &self.base
+    }
+    /// The state as plain data for persistence.
+    pub fn persist(&self) -> PersistedV2 {
+        PersistedV2 { context: self.context, scan: self.scan.clone(), pool: self.pool.clone(), base: self.base.committed() }
     }
     /// `L`.
     pub fn live_height(&self) -> u64 {

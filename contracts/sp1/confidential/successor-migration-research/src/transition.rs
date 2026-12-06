@@ -50,7 +50,7 @@
 //! [`settle_initialization`] and [`settle_cycle`] make one, so a caller cannot hand [`cycle`] an invented prior.
 
 use crate::ancestry::{Ancestry, AncestryError};
-use crate::v2::{PendingV2, PoolStateV2, V2Error, V2State};
+use crate::v2::{PendingV2, PersistedV2, PoolStateV2, V2Error, V2State, TAC_ASSET};
 use crate::{contract_settle_migration, Context, Hash, PredecessorView};
 use btc_pool_fold::{ConfirmedBlocks, PoolVerifier};
 use btc_pool_scan::{apply_with_policy, verify_block, AggregatePolicy, Context as ScanContext, Report, ScanBlock, ScanError, Step};
@@ -466,6 +466,67 @@ pub fn settle_cycle(trusted: &SettledV2, s: &V2Settlement, relay: &AssumedRelayT
     }
     check_tip(s, relay)?;
     Ok(SettledV2 { digest: s.state.digest(), tip_height: s.tip_height, tip_hash: s.tip_hash, context: trusted.context })
+}
+
+// ───────────────────────────── persisted-state reconstruction ─────────────────────────────
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReconstructError {
+    /// The persisted state's context or `L` is not the settled record's.
+    Settled,
+    /// The re-authentication chain does not end at the settled tip, or fails its bounds, chains or junctions.
+    Ancestry(AncestryError),
+    /// The etch does not re-authenticate in that chain (not in it, not the asset's, or a tampered witness).
+    Etch(V2Error),
+    /// The re-authenticated etch differs from a committed field.
+    AssetMismatch,
+    TxidMismatch,
+    CommitmentMismatch,
+    HeightMismatch,
+    /// The rebuilt state is invalid, or its digest is not the settled digest.
+    State(V2Error),
+}
+
+/// Resumes a persisted V2 state across a process boundary without trusting its etch base. The committed fields are
+/// plain data; the base is rebuilt only by re-authenticating the etch:
+/// 1. a header chain ending exactly at the settled tip (the block the contract settled, [`Ancestry::verify_to_tip`]);
+/// 2. `BaseLeaves::from_etch` for the committed asset against that chain, with the height derived from the etch
+///    block's header position ([`Ancestry::etch_base`]);
+/// 3. the asset, txid, commitment hash and height it yields must each equal the committed field;
+/// 4. the rebuilt state must be valid and its digest must equal the settled digest.
+///
+/// The public path pins the asset to TAC. Re-authentication needs the etch block within the provisional ancestry
+/// bounds of the settled tip; beyond them reconstruction fails closed.
+pub fn reconstruct(persisted: &PersistedV2, settled: &SettledV2, etch: &provenance_voa::EtchWitness, segments: &[&[&[u8]]]) -> Result<V2State, ReconstructError> {
+    if persisted.base.asset != TAC_ASSET {
+        return Err(ReconstructError::AssetMismatch);
+    }
+    reconstruct_any_asset(persisted, settled, etch, segments)
+}
+
+/// [`reconstruct`] without the TAC pin, for the synthetic test etch. Private.
+pub(crate) fn reconstruct_any_asset(persisted: &PersistedV2, settled: &SettledV2, etch: &provenance_voa::EtchWitness, segments: &[&[&[u8]]]) -> Result<V2State, ReconstructError> {
+    if persisted.context != settled.context || persisted.scan.height != settled.tip_height as u64 {
+        return Err(ReconstructError::Settled);
+    }
+    let anc = Ancestry::verify_to_tip(segments, settled.tip_height, &settled.tip_hash).map_err(ReconstructError::Ancestry)?;
+    let base = anc.etch_base(&persisted.base.asset, etch).map_err(ReconstructError::Etch)?;
+    let (got, want) = (base.committed(), persisted.base);
+    if got.asset != want.asset {
+        return Err(ReconstructError::AssetMismatch);
+    }
+    if got.etch_txid != want.etch_txid {
+        return Err(ReconstructError::TxidMismatch);
+    }
+    if got.commitment_hash != want.commitment_hash {
+        return Err(ReconstructError::CommitmentMismatch);
+    }
+    if got.etch_height != want.etch_height {
+        return Err(ReconstructError::HeightMismatch);
+    }
+    let state = V2State::new(persisted.context, persisted.scan.clone(), persisted.pool.clone(), base).map_err(ReconstructError::State)?;
+    state.resume(&settled.digest).map_err(ReconstructError::State)?;
+    Ok(state)
 }
 
 #[cfg(test)]

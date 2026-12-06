@@ -83,7 +83,43 @@ pub fn check_bounds(sizes: &[(usize, usize)]) -> Result<(usize, usize), Ancestry
     Ok((headers, bytes))
 }
 
-/// A verified ancestry. Constructed only by [`Ancestry::verify`].
+/// The chain's low height (`tip_height - (n - 1)`, checked), then each segment's own chain (proof of work, linkage) and
+/// every junction. Returns the low height and each segment's last hash.
+fn link(segments: &[&[&[u8]]], n: usize, tip_height: u32) -> Result<(u32, Vec<Hash>), AncestryError> {
+    let span = u32::try_from(n - 1).map_err(|_| AncestryError::HeightOverflow)?;
+    let low = tip_height.checked_sub(span).ok_or(AncestryError::HeightOverflow)?;
+    let mut lasts = Vec::with_capacity(segments.len());
+    for (i, s) in segments.iter().enumerate() {
+        lasts.push(bitcoin::verify_header_chain(s).ok_or(AncestryError::Segment(i))?);
+    }
+    for i in 1..segments.len() {
+        if segments[i][0][4..36] != lasts[i - 1] {
+            return Err(AncestryError::Junction(i));
+        }
+    }
+    Ok((low, lasts))
+}
+
+/// The verified chain, flattened. Heights advance with checked arithmetic and must end exactly at the tip.
+fn flatten(segments: &[&[&[u8]]], n: usize, low: u32, tip_height: u32) -> Result<(Vec<[u8; HEADER_BYTES]>, Vec<Hash>), AncestryError> {
+    let mut headers = Vec::with_capacity(n);
+    let mut roots = Vec::with_capacity(n);
+    let mut next = low;
+    for s in segments {
+        for h in s.iter() {
+            headers.push(<[u8; HEADER_BYTES]>::try_from(*h).map_err(|_| AncestryError::Segment(0))?);
+            roots.push(bitcoin::extract_merkle_root(h));
+        }
+        let len = u32::try_from(s.len()).map_err(|_| AncestryError::HeightOverflow)?;
+        next = next.checked_add(len).ok_or(AncestryError::HeightOverflow)?;
+    }
+    if next.checked_sub(1) != Some(tip_height) {
+        return Err(AncestryError::HeightOverflow);
+    }
+    Ok((headers, roots))
+}
+
+/// A verified ancestry. Constructed only by [`Ancestry::verify`] and [`Ancestry::verify_to_tip`].
 pub struct Ancestry {
     low: u32,
     live: u32,
@@ -110,19 +146,7 @@ impl Ancestry {
         if n < live_count as usize {
             return Err(AncestryError::ShortOfLive);
         }
-        let span = u32::try_from(n - 1).map_err(|_| AncestryError::HeightOverflow)?;
-        let low = tip_height.checked_sub(span).ok_or(AncestryError::HeightOverflow)?;
-
-        // Each segment's own chain, then every junction, before any root is derived.
-        let mut lasts = Vec::with_capacity(segments.len());
-        for (i, s) in segments.iter().enumerate() {
-            lasts.push(bitcoin::verify_header_chain(s).ok_or(AncestryError::Segment(i))?);
-        }
-        for i in 1..segments.len() {
-            if segments[i][0][4..36] != lasts[i - 1] {
-                return Err(AncestryError::Junction(i));
-            }
-        }
+        let (low, lasts) = link(segments, n, tip_height)?;
 
         // The chain passes through the committed live tip.
         let header = |h: u32| -> &[u8] {
@@ -144,22 +168,23 @@ impl Ancestry {
             return Err(AncestryError::PrevLive);
         }
 
-        // Flatten the verified chain. Heights advance with checked arithmetic and must end exactly at T.
-        let mut headers = Vec::with_capacity(n);
-        let mut roots = Vec::with_capacity(n);
-        let mut next = low;
-        for s in segments {
-            for h in s.iter() {
-                headers.push(<[u8; HEADER_BYTES]>::try_from(*h).map_err(|_| AncestryError::Segment(0))?);
-                roots.push(bitcoin::extract_merkle_root(h));
-            }
-            let len = u32::try_from(s.len()).map_err(|_| AncestryError::HeightOverflow)?;
-            next = next.checked_add(len).ok_or(AncestryError::HeightOverflow)?;
-        }
-        if next.checked_sub(1) != Some(tip_height) {
-            return Err(AncestryError::HeightOverflow);
-        }
+        let (headers, roots) = flatten(segments, n, low, tip_height)?;
         Ok(Ancestry { low, live, tip_height, tip_hash: lasts[lasts.len() - 1], prev_live, roots, headers })
+    }
+
+    /// An ancestry that ends exactly at an already-authenticated block (`tip_height`, `tip_hash`), with no live range:
+    /// the same bounds, per-segment chains, junctions and checked heights as [`Ancestry::verify`], and the chain's last
+    /// header must hash to `tip_hash`. Used to re-authenticate committed facts (the etch base) for a persisted state
+    /// against the tip the contract settled.
+    pub fn verify_to_tip(segments: &[&[&[u8]]], tip_height: u32, tip_hash: &Hash) -> Result<Self, AncestryError> {
+        let sizes: Vec<(usize, usize)> = segments.iter().map(|s| (s.len(), s.iter().fold(0usize, |a, h| a.saturating_add(h.len())))).collect();
+        let (n, _) = check_bounds(&sizes)?;
+        let (low, lasts) = link(segments, n, tip_height)?;
+        if lasts[lasts.len() - 1] != *tip_hash {
+            return Err(AncestryError::PrevLive);
+        }
+        let (headers, roots) = flatten(segments, n, low, tip_height)?;
+        Ok(Ancestry { low, live: tip_height, tip_height, tip_hash: *tip_hash, prev_live: *tip_hash, roots, headers })
     }
 
     /// Lowest authenticated height.
