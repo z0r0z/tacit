@@ -121,6 +121,12 @@ and the next chain in the line moves to A or C, which is the Starfish model work
 
 - **T1. Prove the live migrate path.** On a mainnet fork, land a block that migrates to a stub successor, and check the TAC transfer,
   `migrationsOf` and `migrated`. This proves the old chain's half before anything depends on it.
+  **Done 2026-12-07** (fork of block 26,572,376; the block proof check was bypassed, since a real SP1 proof cannot be made on a fork):
+  one move of 1 TAC (100,000,000 units) to a stub successor landed for 190,630 gas. The successor received exactly 1 TAC,
+  `migrationsOf(2423)` equalled the list hash, `migrated(2423, successor)` was 100,000,000, and `inChain` fell by exactly that.
+  A successor-side check rebuilt the item from (to, note, value), found it at position 0 of the list whose hash it read, and
+  rejected the same note with a larger value. Not covered: the block program's side (that an `OP_MIGRATE` spend produces these
+  lists), which needs a native run of the program.
 - **T2. Proof bake-off.** Build one toy spend (2 in, 2 out) in two or three candidate stacks. Measure client prove time on a laptop
   and a phone, proof size, cost to check inside the block program, and the on-chain verify gas for option A.
 - **T3. Intake interface.** Write the Solidity interface of V2's migration intake and the exact claim statement (R1 to R4).
