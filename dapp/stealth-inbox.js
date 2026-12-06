@@ -5,7 +5,7 @@
 //   ETH     to an address the holder types, its gas paid from what the one-time address holds (a public link between the two: said before it is sent)
 // What is kept on this device: the scan cursor and the payments found (addresses, ephemeral keys, amounts), never a private key; a one-time key is
 // derived again when it is used. Loaded only when opened; everything it needs from the page comes in `ctx` (see openStealthInbox).
-// Where the node takes post-quantum exits (ctx.pq()), it also shows the wallet's ERC-8441 scheme 3 meta-address, registers it under schemeId 3, scans
+// Where the node takes post-quantum exits (ctx.pq()) and the wallet has a PQ ID (ctx.pqRoot(): the scheme 3 keys come from its root, never from the Tacit key), it also shows the wallet's ERC-8441 scheme 3 meta-address, registers it under schemeId 3, scans
 // scheme 3 announcements and moves what they paid the same two ways (stealth-receive-pq.js, loaded through ctx.loadPq as it brings ML-KEM-768).
 import * as SW from './stealth-withdraw.js';
 import * as SR from './stealth-receive.js';
@@ -67,7 +67,7 @@ export async function quietCheck(ctx) {
     if (held.some((x) => x.eth > 0n)) try { const b = await ctx.rpc('eth_getBlockByNumber', ['latest', false]); send = 21_300n * (BigInt(b.baseFeePerGas) * 2n + 10n ** 8n); } catch { }
     const live = held.filter((x) => x.eth > send || x.tac > 0n || x.owed > 0n).length;
     const unseen = Number(saved.unseen || 0) + live;
-    ctx.storage.set(K, JSON.stringify({ next: r.next, hits: saved.hits.concat(fresh), unseen }));
+    ctx.storage.set(K, JSON.stringify({ ...saved, next: r.next, hits: saved.hits.concat(fresh), unseen }));   // (…saved keeps the post-quantum cursor this scan knows nothing of)
     return { unseen };
   } catch { return null; }
 }
@@ -76,8 +76,8 @@ export function makeInbox(ctx, root) {
   const keys = SR.stealthKeys(ctx.walletPriv());
   const K = `tacit-stealth-inbox:${String(ctx.pubHex || keys.meta).slice(0, 24)}`;
   const saved = (() => { try { return JSON.parse(ctx.storage.get(K) || 'null'); } catch { return null; } })();
-  const S = { next: Number(saved?.next ?? ctx.scanFrom ?? 0), hits: Array.isArray(saved?.hits) ? saved.hits : [], held: new Map(), heldErr: false, terms: null, reg: null, regPq: null, regAddr: null, busy: '', act: '', note: '', bad: false, progress: '', dest: {}, pq: null, pqKeys: null };
-  const save = () => ctx.storage.set(K, JSON.stringify({ next: S.next, hits: S.hits }));
+  const S = { next: Number(saved?.next ?? ctx.scanFrom ?? 0), nextPq: Number(saved?.nextPq ?? ctx.scanFrom ?? 0), pqNeed: false, hits: Array.isArray(saved?.hits) ? saved.hits : [], held: new Map(), heldErr: false, terms: null, reg: null, regPq: null, regAddr: null, busy: '', act: '', note: '', bad: false, progress: '', dest: {}, pq: null, pqKeys: null };
+  const save = () => ctx.storage.set(K, JSON.stringify({ next: S.next, nextPq: S.nextPq, hits: S.hits }));
   const say = (text, bad = false) => { S.note = text; S.bad = bad; paint(); if (text) root?.querySelector?.('#st-note')?.scrollIntoView?.({ block: 'nearest' }); };
   const logs = ctx.logRpc || ctx.rpc;
 
@@ -85,7 +85,11 @@ export function makeInbox(ctx, root) {
   async function pqLoad() {
     if (S.pq) return S.pq;
     if (!ctx.pq?.() || !ctx.loadPq) return null;
-    try { const m = await ctx.loadPq(); S.pqKeys = m.stealthKeysPq(ctx.walletPriv()); S.pq = m; } catch (e) { S.pq = null; say(`Post-quantum receive did not load: ${said(e)}`, true); }
+    try {
+      const root = await ctx.pqRoot?.();           // the PQ ID's root: scheme 3's keys never come from the Tacit key, whose public half is published
+      if (!root) { S.pqNeed = true; return null; }
+      const m = await ctx.loadPq(); S.pqKeys = m.stealthKeysPq(root); S.pq = m; S.pqNeed = false;
+    } catch (e) { S.pq = null; say(`Post-quantum receive did not load: ${said(e)}`, true); }
     return S.pq;
   }
   async function registration() {
@@ -133,19 +137,25 @@ export function makeInbox(ctx, root) {
     if (S.busy) return;
     S.busy = 'scan'; S.progress = ''; say('Looking for payments to you…');
     try {
-      const from = at == null ? S.next : Number(at), onProgress = (p) => { S.progress = `${Math.round(((p.at - p.from + 1) / Math.max(1, p.to - p.from + 1)) * 100)}%`; paint(); };
-      const r = await SR.scanAnnouncements({ rpcCall: logs, keys, from, onProgress, overlap: SR.SCAN_OVERLAP });
-      let found = merge(r.hits);
+      const onProgress = (p) => { S.progress = `${Math.round(((p.at - p.from + 1) / Math.max(1, p.to - p.from + 1)) * 100)}%`; paint(); };
+      let found = 0, failed = null;
+      // each scheme reads from its own cursor: one that fails part way, or a background check that only knows scheme 1, never moves the other past blocks it has not read
+      try {
+        const r = await SR.scanAnnouncements({ rpcCall: logs, keys, from: at == null ? S.next : Number(at), onProgress, overlap: SR.SCAN_OVERLAP });
+        found += merge(r.hits); S.next = r.next;
+      } catch (e) { if (e?.hits) { found += merge(e.hits); S.next = e.next; } failed = e; }
       if (S.pq) {
         S.progress = ''; say('Looking for post-quantum payments to you…');
-        const r3 = await S.pq.scanAnnouncementsPq({ rpcCall: logs, keys: S.pqKeys, from, to: r.end, onProgress, overlap: SR.SCAN_OVERLAP });
-        found += merge(r3.hits);
+        try {
+          const r3 = await S.pq.scanAnnouncementsPq({ rpcCall: logs, keys: S.pqKeys, from: at == null ? S.nextPq : Number(at), onProgress, overlap: SR.SCAN_OVERLAP });
+          found += merge(r3.hits); S.nextPq = r3.next;
+        } catch (e) { if (e?.hits) { found += merge(e.hits); S.nextPq = e.next; } failed = failed || e; }
       }
-      S.next = r.next; save();
+      save();
+      if (failed) { say(`${said(failed)}. What was read is kept; scan again to go on.`, true); return; }
       await readHeld();
       say(found ? `${found} new payment${found === 1 ? '' : 's'} found.` : 'Nothing new.');
     } catch (e) {
-      if (e?.hits) { merge(e.hits); S.next = e.next; save(); }
       say(`${said(e)}. What was read is kept; scan again to go on.`, true);
     } finally { S.busy = ''; S.progress = ''; paint(); }
   }
@@ -256,7 +266,7 @@ export function makeInbox(ctx, root) {
       const need = moveMinimum();
       acts.push(need != null && held.tac < need
         ? `<p class="note warn">Moving it takes at least ${SR.tacUp(need)} TAC at this address: the leader’s fee and the chain’s own fee come out of it. Fees follow Ethereum gas, so it may be movable later.</p>`
-        : `${btn('', `data-reshield="${esc(h.stealthAddress)}"`, 'tac', 'Move into my Tacit chain balance', 'Moving…')}<p class="note mute">No ETH needed: the one-time key signs a permit and the leader takes its fee in TAC.</p>`);
+        : `${btn('', `data-reshield="${esc(h.stealthAddress)}"`, 'tac', 'Move into my Tacit chain balance', 'Moving…')}<p class="note mute">No ETH needed: the one-time key signs a permit and the leader takes its fee in TAC. The leader sees the one-time address and your Tacit account together.</p>`);
     }
     if (held.eth > 0n) {
       head.push(`${fmt18(held.eth, 6)} ETH`);
@@ -281,11 +291,13 @@ export function makeInbox(ctx, root) {
       : S.regAddr ? `<p class="note">${S.regPq === 'other' ? `<span class="mono">${esc(short(S.regAddr))}</span> has another post-quantum meta-address registered. Registering replaces it.` : `Register it to <span class="mono">${esc(short(S.regAddr))}</span> so senders can choose a post-quantum one-time address for it.`}</p><button class="btn ghost" type="button" data-register-pq${S.busy ? ' disabled' : ''}${S.busy === 'registerPq' ? ' aria-busy="true"' : ''}>${S.busy === 'registerPq' ? 'Registering…' : 'Register post-quantum (one transaction, more gas: 1,250 bytes)'}</button>`
       : '';
     return `<h3>Post-quantum meta-address (ERC-8441 scheme 3)</h3>
-      <p class="note mute">Hybrid ML-KEM-768 and secp256k1: someone who records announcements today and later breaks secp256k1 still cannot tell which payments are yours. Derived from the same Tacit key; nothing new to back up.</p>
+      <p class="note mute">Hybrid ML-KEM-768 and secp256k1: someone who records announcements today and later breaks secp256k1 still cannot tell which payments are yours. Its keys come from your PQ ID (a passkey, or its 24 words), never from your Tacit key, so keep those safe: they restore it.</p>
       <p class="mono st-meta" id="st-meta-pq" title="${esc(S.pqKeys.st)}">${esc(short(S.pqKeys.st, 16))}</p>
       <button class="btn ghost" type="button" data-copy-pq>Copy</button>
       ${r}`;
   }
+  const pqNeedPart = () => `<h3>Post-quantum meta-address (ERC-8441 scheme 3)</h3>
+      <p class="note mute">A post-quantum one-time address needs a PQ ID: signing in with a passkey makes one, or turn one on in the Receive tab of the Tacit chain page. Its keys come from the PQ ID and never from your Tacit key, so a future quantum computer cannot rebuild them.</p>`;
   const CHECK = '<svg class="st-ck" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="currentColor"/><path d="M7 12.4l3.2 3.1L17 8.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   function paint() {
     if (!root) return;
@@ -301,7 +313,7 @@ export function makeInbox(ctx, root) {
       <div class="st-addr"><span class="st-addr-v mono" title="Your stealth meta-address (ERC-5564)">${esc(stShort)}</span><button class="btn ghost" type="button" data-copy>Copy</button></div>
       <details class="st-full"><summary>Show the full address</summary><p class="mono st-meta" id="st-meta">${esc(keys.st)}</p></details>
       ${reg}
-      ${S.pq ? pqPart() : ''}
+      ${S.pq ? pqPart() : S.pqNeed ? pqNeedPart() : ''}
       <h3>Payments to you</h3>
       <button class="btn st-scan" type="button" data-scan${S.busy ? ' disabled' : ''}${S.busy === 'scan' ? ' aria-busy="true"' : ''}>${S.busy === 'scan' ? `Scanning${S.progress ? ` ${S.progress}` : ''}…` : 'Scan for payments'}</button>
       <p class="st-sub">Read from block ${S.next.toLocaleString('en-US')} on. <button class="link" type="button" data-rescan${S.busy ? ' disabled' : ''}>Scan again from the start</button></p>

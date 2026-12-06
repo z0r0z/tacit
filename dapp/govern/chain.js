@@ -5,7 +5,7 @@
 // The chain and its leader are the ones this site ships (tacit-chain-config.js TACIT_CHAIN): not the browser's 'tacit-chain-dev' override, which a vote
 // must not follow.
 import { TACIT_CHAIN } from '/tacit-chain-config.js?cb=74171404';
-import { makeChainClient } from '/tacit-chain-client.js?cb=940f68b5';
+import { makeChainClient } from '/tacit-chain-client.js?cb=c5903996';
 import { makePoolClient } from '/btc-pool-client.js?cb=59199aee';
 
 // priv: the Tacit key (32 bytes); rpc(method, params): the page's Ethereum reads.

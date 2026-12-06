@@ -1,8 +1,9 @@
 // The receive side of post-quantum stealth exits (ERC-8441 scheme 3, stealth-pq.js), next to scheme 1's (stealth-receive.js). Loaded only where the
 // node says it takes scheme 3 exits (pqExits on /state), as it brings ML-KEM-768 with it.
 //
-//   keys       derived from the Tacit wallet key like scheme 1's (HMAC-SHA256 under fixed labels of their own), so the wallet's one backup covers them:
-//              a spending key, a viewing key, and the 64-byte ML-KEM-768 seed (d ‖ z) whose keygen gives the encapsulation key in the meta-address.
+//   keys       derived from the wallet's PQ ID root (HMAC-SHA256 under fixed labels of their own), NOT from its Tacit key: that key's public half is published,
+//              so keys made from it would fall to a quantum computer. The PQ ID's passkey or 24 words covers them: a spending key, a viewing key, and the
+//              64-byte ML-KEM-768 seed (d ‖ z) whose keygen gives the encapsulation key in the meta-address.
 //              The tracking key (viewing key ‖ d ‖ z) finds payments; the spending key never leaves the device.
 //   meta       spending_pk (33) ‖ viewing_pk (33) ‖ ek (1,184) = 1,250 bytes, registered in ERC-6538 under schemeId 3.
 //   scan       the Announcer's scheme 3 logs, in the same bounded ranges as scheme 1 (stealth-receive.js scanAnnouncements).
@@ -22,16 +23,20 @@ const sel = (sig) => hex(keccak_256(te.encode(sig)).slice(0, 4));
 
 export const PQ_KEY_LABELS = { spend: 'tacit/stealth/v1/pq/spend', view: 'tacit/stealth/v1/pq/view', d: 'tacit/stealth/v1/pq/kem-d', z: 'tacit/stealth/v1/pq/kem-z' };
 
-const keyBytes = (walletPriv) => {
-  const k = typeof walletPriv === 'string' ? Uint8Array.from(strip(walletPriv).match(/../g) || [], (x) => parseInt(x, 16)) : Uint8Array.from(walletPriv || []);
-  if (k.length !== 32) throw new Error('stealth: a Tacit key is 32 bytes');
+// The root of a PQ ID (a passkey's PRF output or a 24-word phrase: 32 bytes no published key leads to).
+const rootBytes = (root) => {
+  const k = typeof root === 'string' ? Uint8Array.from(strip(root).match(/../g) || [], (x) => parseInt(x, 16)) : Uint8Array.from(root || []);
+  if (k.length !== 32) throw new Error('stealth: a PQ ID root is 32 bytes');
   return k;
 };
 
-/// The scheme 3 keys a Tacit wallet receives with: { spendingSk, spendingPk, trackingKey (viewing ‖ d ‖ z), meta (0x + 2,500 hex), st }. The same
-/// key gives the same keys on every device, and they are unrelated to its scheme 1 keys.
-export function stealthKeysPq(walletPriv) {
-  const k = keyBytes(walletPriv);
+/// The scheme 3 keys a wallet receives with: { spendingSk, spendingPk, trackingKey (viewing ‖ d ‖ z), meta (0x + 2,500 hex), st }. They come from the
+/// wallet's PQ ID ROOT, never from its Tacit key: the Tacit key's public half is published (it is in every tacit1 address), so keys made from it
+/// would fall to the quantum computer these addresses exist for, which could rebuild all of them. The root leads to no published key, so the
+/// ML-KEM-768 half stays closed. The same root gives the same keys on every device, and they are unrelated to the scheme 1 keys (those come from the
+/// Tacit key) and to the chain's keys (other labels).
+export function stealthKeysPq(root) {
+  const k = rootBytes(root);
   const scalar = (label) => {
     for (let i = 0; i < 256; i++) {
       const d = BigInt('0x' + hex(hmac(sha256, k, te.encode(i ? `${label}/${i}` : label))));
@@ -41,6 +46,7 @@ export function stealthKeysPq(walletPriv) {
   };
   const spendingSk = scalar(PQ_KEY_LABELS.spend), viewingSk = scalar(PQ_KEY_LABELS.view);
   const d = hmac(sha256, k, te.encode(PQ_KEY_LABELS.d)), z = hmac(sha256, k, te.encode(PQ_KEY_LABELS.z));
+  k.fill(0);
   const { publicKey: ek } = ml_kem768.keygen(new Uint8Array([...d, ...z]));
   const spendingPk = '0x' + hex(secp.getPublicKey(spendingSk, true));
   const meta = PQ.parsePqMeta('0x' + strip(spendingPk) + hex(secp.getPublicKey(viewingSk, true)) + hex(ek)).meta;
