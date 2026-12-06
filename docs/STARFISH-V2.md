@@ -140,6 +140,8 @@ and the next chain in the line moves to A or C, which is the Starfish model work
   - **Laptop limits:** one stack building at a time, at most two variants, three runs each. A Rust build of one stack needs several
     GB free; the laptop had 2.8 GiB free on 2026-12-07, so the local runs wait for disk space or move to a rented machine.
   - **Candidates:** picked from a research pass (published numbers and on-chain verifiers) before anything is built.
+  - **leanPCS:** prefer a stack whose commitment scheme could move onto leanPCS without changing the circuits, once leanPCS's
+    spec is public. This is a preference, not a gate: the choice goes ahead without it.
 - **T3. Intake interface.** Write the Solidity interface of V2's migration intake and the exact claim statement (R1 to R4).
 - **T4. Wallet migrate step.** Build the migrate op in the chain wallet behind a flag, for test networks only.
 
