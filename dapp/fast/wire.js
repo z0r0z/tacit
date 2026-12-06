@@ -103,7 +103,7 @@ export function lineageScreen(vet) {
   return async (inputs, { lineage = false } = {}) => {
     const verdicts = await vet(inputs);
     const at = (n) => verdicts.get(noteId(n));
-    if (!lineage && inputs.some((n) => ['unprovable', 'long'].includes(at(n)?.state))) return { why: 'a note this lock spends has a history the bridge\'s proof does not follow, which this provider does not take' };
+    if (inputs.some((n) => { const v = at(n), state = v?.state; return state === 'long' ? !lineage : state === 'unprovable' && (!lineage || !['pool', 'shielded'].includes(v?.through)); })) return { why: 'a note this lock spends has a history the bridge\'s proof does not follow, which this provider does not take' };
     if (inputs.some((n) => !at(n) || at(n).state === 'unread')) return { why: 'the history of a note could not be read just now', retry: true };
     return null;
   };
