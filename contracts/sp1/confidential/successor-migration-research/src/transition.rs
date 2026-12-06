@@ -34,8 +34,20 @@
 //! - **Unresolved aggregates halt.** A2 runs with [`AggregatePolicy::HaltAlways`] at every height.
 //! - **Atomic.** The transition is a pure function of the prior state; any error returns nothing.
 //!
-//! Settlement binds the state's recomputed digest, the prior (or the legacy rebase anchor) and the candidate tip,
-//! which the relay must authenticate. Recovery is not part of this module and stays disabled.
+//! Settlement binds the state's recomputed digest, the prior (or the legacy rebase anchor) and the candidate tip.
+//! Recovery is not part of this module and stays disabled.
+//!
+//! **Research trust model.** Three inputs are caller-supplied stand-ins for production components this crate does not
+//! contain, and are named so they cannot pass for authenticated state:
+//! - [`LiveReflectionModel`]: the `reflect.rs` per-block fold. The transition verifies bodies, sets heights and checks
+//!   the consumed set is untouched; the fold's own correctness is the caller's model.
+//! - [`AssumedEthView`]: the Ethereum consumed-set root and count that the contract and the Ethereum reflection would
+//!   authenticate. Built only through `AssumedEthView::assume`.
+//! - [`AssumedRelayTip`]: the block the relay would authenticate at the candidate tip. Built only through
+//!   `AssumedRelayTip::assume`.
+//!
+//! [`SettledV2`] is the model of what the contract stores after a settlement. Its fields are private and only
+//! [`settle_initialization`] and [`settle_cycle`] make one, so a caller cannot hand [`cycle`] an invented prior.
 
 use crate::ancestry::{Ancestry, AncestryError};
 use crate::v2::{PendingV2, PoolStateV2, V2Error, V2State};
@@ -48,9 +60,10 @@ use provenance_voa::BatchBudget;
 /// Provisional research bound on historical blocks per cycle (one `ConfirmedBlocks` window).
 pub const MAX_HISTORICAL_BLOCKS: u32 = 65_536;
 
-/// The live reflection of one verified block: the `reflect.rs` per-block fold, which is guest code outside this crate.
-/// The transition sets `scan.height` and checks that the consumed accumulator is left untouched.
-pub trait LiveReflection {
+/// Research model of the live reflection of one verified block: a stand-in for the `reflect.rs` per-block fold, which
+/// is guest code outside this crate. Not production logic and not authenticated. The transition sets `scan.height` and
+/// checks that the consumed accumulator is left untouched.
+pub trait LiveReflectionModel {
     fn reflect_block(&mut self, scan: &mut ScanReflection, height: u32, txs: &[Vec<u8>]) -> Result<(), &'static str>;
 }
 
@@ -77,12 +90,25 @@ pub struct EthConsume {
     pub o_new_path: Vec<Hash>,
 }
 
-/// The Ethereum side, authenticated by the contract and the Ethereum reflection: the consumed set root the folds are
-/// proven against and the on-chain consume count every cycle must reach.
+/// An **assumed** Ethereum view: the consumed set root the folds are proven against and the on-chain consume count every
+/// cycle must reach. In production the contract and the Ethereum reflection authenticate these; here the caller asserts
+/// them, which the constructor's name makes explicit. Nothing in this crate authenticates them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct EthView {
-    pub consumed_set_root: Hash,
-    pub consumed_count: u64,
+pub struct AssumedEthView {
+    consumed_set_root: Hash,
+    consumed_count: u64,
+}
+
+impl AssumedEthView {
+    pub fn assume(consumed_set_root: Hash, consumed_count: u64) -> Self {
+        AssumedEthView { consumed_set_root, consumed_count }
+    }
+    pub fn consumed_set_root(&self) -> Hash {
+        self.consumed_set_root
+    }
+    pub fn consumed_count(&self) -> u64 {
+        self.consumed_count
+    }
 }
 
 /// A live-only block body.
@@ -93,7 +119,7 @@ pub struct LiveBlock {
 }
 
 pub struct CycleInput<'a> {
-    pub eth: EthView,
+    pub eth: AssumedEthView,
     pub consumes: &'a [EthConsume],
     /// A2 steps for the historical prefix `[P+1, P+k]`, checkpoints interleaved; `k` is the number of blocks.
     pub historical: &'a [Step],
@@ -166,7 +192,7 @@ fn no_outpoint_spent_twice(height: u32, txs: &[Vec<u8>]) -> Result<(), Transitio
     Ok(())
 }
 
-fn reflect(r: &mut dyn LiveReflection, scan: &mut ScanReflection, height: u32, txs: &[Vec<u8>]) -> Result<(), TransitionError> {
+fn reflect(r: &mut dyn LiveReflectionModel, scan: &mut ScanReflection, height: u32, txs: &[Vec<u8>]) -> Result<(), TransitionError> {
     let before = (scan.consumed_outpoints_root, scan.consumed_outpoints_count, scan.consumed_count);
     r.reflect_block(scan, height, txs).map_err(|e| TransitionError::Live(height, e))?;
     if (scan.consumed_outpoints_root, scan.consumed_outpoints_count, scan.consumed_count) != before {
@@ -177,7 +203,7 @@ fn reflect(r: &mut dyn LiveReflection, scan: &mut ScanReflection, height: u32, t
 }
 
 /// The cycle body. `prior` must already be authenticated (a pending initialization's state, or a resumed state).
-fn run(prior: &V2State, anc: &Ancestry, input: &CycleInput, reflector: &mut dyn LiveReflection) -> Result<(V2State, Report), TransitionError> {
+fn run(prior: &V2State, anc: &Ancestry, input: &CycleInput, reflector: &mut dyn LiveReflectionModel) -> Result<(V2State, Report), TransitionError> {
     let l = u32::try_from(prior.live_height()).map_err(|_| TransitionError::AncestryBase)?;
     if anc.live_height() != l {
         return Err(TransitionError::AncestryBase);
@@ -189,12 +215,12 @@ fn run(prior: &V2State, anc: &Ancestry, input: &CycleInput, reflector: &mut dyn 
     for c in input.consumes {
         scan.fold_consumed(
             &c.nu, &c.consumed_val, &c.btc_spend_root, &c.cx, &c.cy, &c.source_txid, c.source_vout, &prior.context().chain_binding, &c.set_path,
-            &input.eth.consumed_set_root, &c.s_low_value, &c.s_low_next, c.s_low_index, &c.s_low_path, &c.s_new_path, &c.o_low_value, &c.o_low_next,
+            &input.eth.consumed_set_root(), &c.s_low_value, &c.s_low_next, c.s_low_index, &c.s_low_path, &c.s_new_path, &c.o_low_value, &c.o_low_next,
             c.o_low_index, &c.o_low_path, &c.o_new_path,
         )
         .map_err(TransitionError::Eth)?;
     }
-    if scan.consumed_count != input.eth.consumed_count {
+    if scan.consumed_count != input.eth.consumed_count() {
         return Err(TransitionError::EthNotDrained);
     }
 
@@ -330,20 +356,43 @@ impl V2Settlement {
     }
 }
 
-/// The block the relay has authenticated at the candidate tip's height.
+/// An **assumed** relay tip: the block the relay would authenticate at the candidate tip's height. The relay is outside
+/// this crate; the caller asserts the value, which the constructor's name makes explicit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RelayTip {
-    pub height: u32,
-    pub hash: Hash,
+pub struct AssumedRelayTip {
+    height: u32,
+    hash: Hash,
 }
 
-/// What the contract trusts after a settlement.
+impl AssumedRelayTip {
+    pub fn assume(height: u32, hash: Hash) -> Self {
+        AssumedRelayTip { height, hash }
+    }
+}
+
+/// The model of what the contract stores after a settlement. Private fields; made only by [`settle_initialization`] and
+/// [`settle_cycle`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TrustedV2 {
-    pub digest: Hash,
-    pub tip_height: u32,
-    pub tip_hash: Hash,
-    pub context: Context,
+pub struct SettledV2 {
+    digest: Hash,
+    tip_height: u32,
+    tip_hash: Hash,
+    context: Context,
+}
+
+impl SettledV2 {
+    pub fn digest(&self) -> Hash {
+        self.digest
+    }
+    pub fn tip_height(&self) -> u32 {
+        self.tip_height
+    }
+    pub fn tip_hash(&self) -> Hash {
+        self.tip_hash
+    }
+    pub fn context(&self) -> Context {
+        self.context
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -355,19 +404,19 @@ pub enum SettleError {
     StaleAnchor,
     PrevTip,
     Context,
-    /// The candidate tip is not the block the relay authenticated.
-    UnauthenticatedTip,
+    /// The candidate tip is not the assumed relay tip.
+    RelayTipMismatch,
 }
 
-fn check_tip(s: &V2Settlement, relay: &RelayTip) -> Result<(), SettleError> {
+fn check_tip(s: &V2Settlement, relay: &AssumedRelayTip) -> Result<(), SettleError> {
     if relay.height != s.tip_height || relay.hash != s.tip_hash {
-        return Err(SettleError::UnauthenticatedTip);
+        return Err(SettleError::RelayTipMismatch);
     }
     Ok(())
 }
 
 /// Runs the pending initialization's first cycle over the ancestry it was initialized with.
-pub fn complete_initialization(pending: PendingV2, input: &CycleInput, reflector: &mut dyn LiveReflection) -> Result<(V2Settlement, Report), TransitionError> {
+pub fn complete_initialization(pending: PendingV2, input: &CycleInput, reflector: &mut dyn LiveReflectionModel) -> Result<(V2Settlement, Report), TransitionError> {
     let (state, rebased_from_digest, continues_from, anc) = pending.into_parts();
     let (next, report) = run(&state, &anc, input, reflector)?;
     let s = V2Settlement { state: next, prior: Prior::Migration { rebased_from_digest }, prev_live: continues_from, tip_height: anc.tip_height(), tip_hash: anc.tip_hash() };
@@ -376,7 +425,7 @@ pub fn complete_initialization(pending: PendingV2, input: &CycleInput, reflector
 
 /// One ordinary cycle from a trusted prior: the state must resume against the trusted digest and context, its `L`
 /// must be the trusted tip's height, and the ancestry must pass through the trusted tip's hash.
-pub fn cycle(prior: &V2State, trusted: &TrustedV2, segments: &[&[&[u8]]], live_count: u32, input: &CycleInput, reflector: &mut dyn LiveReflection) -> Result<(V2Settlement, Report), TransitionError> {
+pub fn cycle(prior: &V2State, trusted: &SettledV2, segments: &[&[&[u8]]], live_count: u32, input: &CycleInput, reflector: &mut dyn LiveReflectionModel) -> Result<(V2Settlement, Report), TransitionError> {
     prior.resume(&trusted.digest).map_err(TransitionError::Prior)?;
     if prior.context() != trusted.context {
         return Err(TransitionError::PriorContext);
@@ -391,20 +440,20 @@ pub fn cycle(prior: &V2State, trusted: &TrustedV2, segments: &[&[&[u8]]], live_c
 }
 
 /// The contract side of the migration cycle: the legacy anchor must match the predecessor (handoff record first, then
-/// live), the chain must continue that predecessor tip, and the relay must authenticate the candidate tip. The
+/// live), the chain must continue that predecessor tip, and the candidate tip must equal the assumed relay tip. The
 /// trusted digest is recomputed from the post-transition state.
-pub fn settle_initialization(view: &PredecessorView, s: &V2Settlement, relay: &RelayTip) -> Result<TrustedV2, SettleError> {
+pub fn settle_initialization(view: &PredecessorView, s: &V2Settlement, relay: &AssumedRelayTip) -> Result<SettledV2, SettleError> {
     let Prior::Migration { rebased_from_digest } = s.prior else { return Err(SettleError::Kind) };
     let tip = contract_settle_migration(view, &rebased_from_digest).map_err(SettleError::Legacy)?;
     if tip != s.prev_live {
         return Err(SettleError::PrevTip);
     }
     check_tip(s, relay)?;
-    Ok(TrustedV2 { digest: s.state.digest(), tip_height: s.tip_height, tip_hash: s.tip_hash, context: s.state.context() })
+    Ok(SettledV2 { digest: s.state.digest(), tip_height: s.tip_height, tip_hash: s.tip_hash, context: s.state.context() })
 }
 
 /// The contract side of an ordinary cycle.
-pub fn settle_cycle(trusted: &TrustedV2, s: &V2Settlement, relay: &RelayTip) -> Result<TrustedV2, SettleError> {
+pub fn settle_cycle(trusted: &SettledV2, s: &V2Settlement, relay: &AssumedRelayTip) -> Result<SettledV2, SettleError> {
     let Prior::Cycle { prior_digest } = s.prior else { return Err(SettleError::Kind) };
     if prior_digest != trusted.digest {
         return Err(SettleError::StaleAnchor);
@@ -416,7 +465,7 @@ pub fn settle_cycle(trusted: &TrustedV2, s: &V2Settlement, relay: &RelayTip) -> 
         return Err(SettleError::Context);
     }
     check_tip(s, relay)?;
-    Ok(TrustedV2 { digest: s.state.digest(), tip_height: s.tip_height, tip_hash: s.tip_hash, context: trusted.context })
+    Ok(SettledV2 { digest: s.state.digest(), tip_height: s.tip_height, tip_hash: s.tip_hash, context: trusted.context })
 }
 
 #[cfg(test)]

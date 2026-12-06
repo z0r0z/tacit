@@ -42,7 +42,7 @@ fn h(x: u8) -> Hash {
 struct Rec {
     heights: Vec<u32>,
 }
-impl LiveReflection for Rec {
+impl LiveReflectionModel for Rec {
     fn reflect_block(&mut self, _scan: &mut ScanReflection, height: u32, _txs: &[Vec<u8>]) -> Result<(), &'static str> {
         self.heights.push(height);
         Ok(())
@@ -50,7 +50,7 @@ impl LiveReflection for Rec {
 }
 /// A live reflection that tries to rewrite the consumed accumulator.
 struct Rogue;
-impl LiveReflection for Rogue {
+impl LiveReflectionModel for Rogue {
     fn reflect_block(&mut self, scan: &mut ScanReflection, _height: u32, _txs: &[Vec<u8>]) -> Result<(), &'static str> {
         scan.consumed_outpoints_root = [0x99; 32];
         Ok(())
@@ -86,10 +86,10 @@ fn pred(height: u32) -> ScanReflection {
     s.height = height as u64;
     s
 }
-fn no_eth() -> EthView {
-    EthView { consumed_set_root: [0; 32], consumed_count: 0 }
+fn no_eth() -> AssumedEthView {
+    AssumedEthView::assume([0; 32], 0)
 }
-fn input<'a>(eth: EthView, consumes: &'a [EthConsume], historical: &'a [Step], live: &'a [LiveBlock]) -> CycleInput<'a> {
+fn input<'a>(eth: AssumedEthView, consumes: &'a [EthConsume], historical: &'a [Step], live: &'a [LiveBlock]) -> CycleInput<'a> {
     CycleInput { eth, consumes, historical, live, verifier: verifier(), budget: BatchBudget::default() }
 }
 fn pending<G: Generation>(w: &World, p: &ScanReflection, tip: u32, split: Option<usize>) -> PendingV2 {
@@ -105,12 +105,12 @@ fn view(p: &ScanReflection, tip: Hash) -> PredecessorView {
     let none = AnchorRecord { digest: [0; 32], consumed: 0, crossout: 0, tip: [0; 32] };
     PredecessorView { handoff: none, live: AnchorRecord { digest: p.digest(), consumed: p.consumed_count, crossout: p.folded_crossout_count, tip } }
 }
-fn relay(w: &World, x: u32) -> RelayTip {
-    RelayTip { height: x, hash: hash_at(w, x) }
+fn relay(w: &World, x: u32) -> AssumedRelayTip {
+    AssumedRelayTip::assume(x, hash_at(w, x))
 }
-fn next_cycle(w: &World, st: &V2State, tr: &TrustedV2, tip: u32, inp: &CycleInput, r: &mut dyn LiveReflection) -> Result<(V2Settlement, Report), TransitionError> {
+fn next_cycle(w: &World, st: &V2State, tr: &SettledV2, tip: u32, inp: &CycleInput, r: &mut dyn LiveReflectionModel) -> Result<(V2Settlement, Report), TransitionError> {
     let all = chain_to(w, tip);
-    cycle(st, tr, &[&all], tip - tr.tip_height, inp, r)
+    cycle(st, tr, &[&all], tip - tr.tip_height(), inp, r)
 }
 
 // ───────────── overlapping range, cross-segment and current-batch checkpoints, settlement ─────────────
@@ -140,8 +140,8 @@ fn overlapping_first_cycle_converges_and_settles_at_the_authenticated_tip() {
     assert!(pv.migration);
     assert_eq!((pv.new_digest, pv.tip_height, pv.tip_hash, pv.prev_hash), (st.digest(), S3, hash_at(&w, S3), hash_at(&w, S1 - 1)));
     let tr = settle_initialization(&view(&p0, hash_at(&w, S1 - 1)), &s, &relay(&w, S3)).unwrap();
-    assert_eq!((tr.digest, tr.tip_height, tr.tip_hash), (st.digest(), S3, hash_at(&w, S3)));
-    assert_eq!(st.authorize_recovery(&tr.digest), Err(V2Error::RecoveryDisabled));
+    assert_eq!((tr.digest(), tr.tip_height(), tr.tip_hash()), (st.digest(), S3, hash_at(&w, S3)));
+    assert_eq!(st.authorize_recovery(&tr.digest()), Err(V2Error::RecoveryDisabled));
 }
 
 #[test]
@@ -153,15 +153,15 @@ fn settlement_requires_the_relay_authenticated_tip_and_the_right_anchor() {
     let (s, _) = complete_initialization(pend, &input(no_eth(), &[], &[], &lv), &mut Rec::default()).unwrap();
     let v = view(&p0, hash_at(&w, S1 - 1));
     // Premature: the relay's block at L, or any hash other than T's, does not settle.
-    assert_eq!(settle_initialization(&v, &s, &relay(&w, S1 - 1)), Err(SettleError::UnauthenticatedTip));
-    assert_eq!(settle_initialization(&v, &s, &RelayTip { height: S1 + 2, hash: h(0x42) }), Err(SettleError::UnauthenticatedTip));
+    assert_eq!(settle_initialization(&v, &s, &relay(&w, S1 - 1)), Err(SettleError::RelayTipMismatch));
+    assert_eq!(settle_initialization(&v, &s, &AssumedRelayTip::assume(S1 + 2, h(0x42))), Err(SettleError::RelayTipMismatch));
     // A stale predecessor anchor, or a migration settled as a cycle.
     let stale = view(&pred(S1 - 2), hash_at(&w, S1 - 1));
     assert_eq!(settle_initialization(&stale, &s, &relay(&w, S1 + 2)), Err(SettleError::Legacy(crate::Error::StaleAnchor)));
     let tr = settle_initialization(&v, &s, &relay(&w, S1 + 2)).unwrap();
     assert_eq!(settle_cycle(&tr, &s, &relay(&w, S1 + 2)), Err(SettleError::Kind));
     // The trusted digest is the state's own; a different state cannot be passed off under it.
-    assert_eq!(tr.digest, s.state().digest());
+    assert_eq!(tr.digest(), s.state().digest());
 }
 
 // ───────────── live-only, disjoint, convergence, renewed lag, stale anchors ─────────────
@@ -276,7 +276,7 @@ fn an_unresolved_aggregate_halts_even_after_successor_activation() {
 // ───────────── conflicting inputs and Ethereum consumption first ─────────────
 
 /// An Ethereum consume of `(txid, vout)`, folded against `p`'s live and spent sets and its consumed accumulator `acc`.
-fn eth_consume(p: &mut ScanReflection, acc_keys: &[Hash], txid: Hash, vout: u32) -> (EthConsume, EthView) {
+fn eth_consume(p: &mut ScanReflection, acc_keys: &[Hash], txid: Hash, vout: u32) -> (EthConsume, AssumedEthView) {
     let (asset, cx, cy, auth) = (tac(), h(0x61), h(0x62), h(0x63));
     let op = outpoint_key(&txid, vout);
     p.live.insert(&op, &commitment_hash(&cx, &cy), &asset, &auth);
@@ -311,7 +311,7 @@ fn eth_consume(p: &mut ScanReflection, acc_keys: &[Hash], txid: Hash, vout: u32)
         o_low_path: o.low_path,
         o_new_path: o.new_path,
     };
-    (c, EthView { consumed_set_root: set_root, consumed_count: 1 })
+    (c, AssumedEthView::assume(set_root, 1))
 }
 
 #[test]
@@ -495,7 +495,7 @@ fn an_invented_supply_base_cannot_root_a_checkpoint() {
 struct Snap {
     seen: Vec<(u32, Hash)>,
 }
-impl LiveReflection for Snap {
+impl LiveReflectionModel for Snap {
     fn reflect_block(&mut self, scan: &mut ScanReflection, height: u32, _txs: &[Vec<u8>]) -> Result<(), &'static str> {
         self.seen.push((height, scan.consumed_outpoints_root));
         Ok(())
@@ -551,4 +551,17 @@ fn an_overlapping_block_spending_an_outpoint_twice_is_refused() {
     hist.extend(prover.steps(&w, S1, X1, &[true]));
     let r = complete_initialization(pending::<TestGen>(&w, &pred(S1 - 1), X1, None), &input(no_eth(), &[], &hist, &[]), &mut Rec::default());
     assert_eq!(r.err(), Some(TransitionError::DuplicateSpend(X1)));
+}
+
+#[test]
+fn settled_records_come_only_from_settlement() {
+    // SettledV2 has no public constructor or public fields, and the stand-ins are built only by `assume`.
+    let w = main_world(S1 + 1);
+    let p0 = pred(S1 - 1);
+    let lv = live(&w, S1, S1 + 1);
+    let (s, _) = complete_initialization(pending::<TestGen>(&w, &p0, S1 + 1, None), &input(no_eth(), &[], &[], &lv), &mut Rec::default()).unwrap();
+    let tr = settle_initialization(&view(&p0, hash_at(&w, S1 - 1)), &s, &relay(&w, S1 + 1)).unwrap();
+    assert_eq!((tr.digest(), tr.tip_height(), tr.tip_hash(), tr.context()), (s.state().digest(), S1 + 1, hash_at(&w, S1 + 1), s.state().context()));
+    let e = AssumedEthView::assume(h(1), 3);
+    assert_eq!((e.consumed_set_root(), e.consumed_count()), (h(1), 3));
 }

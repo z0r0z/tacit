@@ -521,6 +521,13 @@ pub const NO_PENDING_SETTLEMENT: () = ();
 /// let _ = provenance_voa::BaseLeaves::from_committed_leaf(([1u8; 32], [2u8; 32]));
 /// ```
 ///
+/// A settled record cannot be invented either:
+///
+/// ```compile_fail
+/// use successor_migration_research::transition::SettledV2;
+/// let _ = SettledV2 { digest: [0; 32], tip_height: 0, tip_hash: [0; 32], context: todo!() };
+/// ```
+///
 /// ```compile_fail
 /// let _ = successor_migration_research::v2::EtchBase::from_parts([1; 32], [2; 32], [3; 32], 4, provenance_voa::BaseLeaves::none());
 /// ```
