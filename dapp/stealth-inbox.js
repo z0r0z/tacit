@@ -168,8 +168,8 @@ export function makeInbox(ctx, root) {
   // what sending ETH on from a one-time address keeps back for its own gas right now (sweepEthTx: 21,000 gas or a little more, at twice the base fee plus 0.1 gwei)
   async function readSendCost() {
     try { const b = await ctx.rpc('eth_getBlockByNumber', ['latest', false]); S.sendCost = 21_300n * (BigInt(b.baseFeePerGas) * 2n + 10n ** 8n); } catch { S.sendCost = null; }
-    // the least the deposit address takes into the private balance (the keeper's receiveMin): less would wait there unswept
-    if (ctx.privateBox && S.boxMin == null) try { S.boxMin = BigInt((await ctx.privateBox()).min); } catch { S.boxMin = null; }
+    // what a deposit into the pool from a one-time address keeps back for its own gas (stealth-receive.js DEPOSIT_GAS, at twice the base fee plus the tip)
+    S.depCost = S.sendCost != null ? (S.sendCost / 21_300n) * SR.DEPOSIT_GAS : null;
   }
   const moveMinimum = () => (S.terms ? SW.moveMinimumWei(S.terms.sweepFee, S.terms.minUnits) : null);
   const hitOf = async (addr) => {
@@ -192,21 +192,29 @@ export function makeInbox(ctx, root) {
       r.submitted.then(() => { ctx.toast?.('Moved into your Tacit chain balance'); readHeld(); }, (e) => { readHeld(); say(`${said(e)}. Scan again in a while: if the permit was not used, the TAC is still at the one-time address and can be moved again.`, true); });
     } catch (e) { back?.release?.(); say(said(e), true); } finally { S.busy = ''; paint(); }
   }
-  async function sendEth(addr, { mine = false } = {}) {
+  // Into the private balance: the one-time address deposits into the ETH pay pool itself (proved on this device, its gas from the payment), to this
+  // wallet's own note. No keeper and no minimum: what the gas leaves goes in.
+  async function depositEth(addr) {
     if (S.busy) return;
-    let to = String(S.dest[addr] || '').trim();
-    if (mine) {
-      let box; try { box = await ctx.privateBox(); } catch (e) { return say(said(e), true); }
-      to = box.address; S.boxMin = BigInt(box.min);
-    }
+    S.busy = addr; say('Reading what this address can deposit…');
+    try {
+      const hit = await hitOf(addr), room = await SR.depositRoom({ rpcCall: ctx.rpc, address: addr });
+      if (room.amount <= 0n) { say(`Depositing it takes about ${fmtEth(room.fee)} ETH in network fees right now, more than it holds.`, true); return; }
+      const h = await ctx.privateDeposit({ signer: SR.oneTimeSigner({ rpcCall: ctx.rpc, hit, chainId: ctx.chainId ?? 1 }), amount: room.amount, onStep: (t) => say(`Moving ${fmtEth(room.amount)} ETH into your private balance: ${t}…`) });
+      say(`Moved ${fmtEth(room.amount)} ETH into your private balance. Transaction ${short(h, 8)}.`);
+      readHeld();
+    } catch (e) { say(said(e), true); } finally { S.busy = ''; paint(); }
+  }
+  async function sendEth(addr) {
+    if (S.busy) return;
+    const to = String(S.dest[addr] || '').trim();
     if (!/^0x[0-9a-fA-F]{40}$/.test(to)) return say('Type the 0x address to send it to.', true);
     S.busy = addr; S.act = mine ? 'move' : 'send'; say('Signing with the one-time key…');
     try {
       // signed for the chain the page is on (1: the TAC token and its leader are Ethereum's), not for the one a node says
       const tx = await SR.sweepEthTx({ rpcCall: ctx.rpc, hit: await hitOf(addr), to, chainId: ctx.chainId ?? 1 });
-      if (mine && BigInt(tx.value) < S.boxMin) { say(`After its fee this sends ${fmtEth(tx.value)} ETH, under the ${fmtEth(S.boxMin)} ETH your private balance takes in at once. Send it to an address instead.`, true); return; }
       const h = await ctx.sendRaw(tx.raw);
-      say(mine ? `Moving ${fmtEth(tx.value)} ETH into your private balance: it arrives within minutes. Transaction ${short(h, 8)}.` : `Sent ${fmtEth(tx.value)} ETH to ${short(to)}. Transaction ${short(h, 8)}.`);
+      say(`Sent ${fmtEth(tx.value)} ETH to ${short(to)}. Transaction ${short(h, 8)}.`);
       readHeld();
     } catch (e) { say(said(e), true); } finally { S.busy = ''; paint(); }
   }
@@ -234,9 +242,9 @@ export function makeInbox(ctx, root) {
       head.push(`${fmt18(held.eth, 6)} ETH`);
       if (S.sendCost != null && held.eth <= S.sendCost) acts.push(`<p class="note warn">Sending it on takes about ${fmtEth(S.sendCost)} ETH in network fees right now, more than it holds. Fees follow Ethereum gas, so it may be sendable later.</p>`);
       else {
-        const fits = S.boxMin != null && S.sendCost != null && held.eth - S.sendCost >= S.boxMin;
-        if (ctx.privateBox && S.boxMin != null && !fits) acts.push(`<p class="note mute">Moving it into your private balance takes at least ${fmtEth(S.boxMin)} ETH, so send it to an address.</p>`);
-        if (fits) acts.push(`${btn('', `data-mineeth="${esc(h.stealthAddress)}"`, 'move', 'Move into my private ETH balance', 'Moving…')}<p class="note mute">It goes through your own deposit address into the pool, where it is private again. The network fee comes out of it.</p>`);
+        const fits = !!ctx.privateDeposit && S.depCost != null && held.eth > S.depCost + 10n ** 12n;
+        if (ctx.privateDeposit && S.depCost != null && !fits) acts.push(`<p class="note mute">Moving it into your private balance takes about ${fmtEth(S.depCost)} ETH in network fees right now, about what it holds, so send it to an address.</p>`);
+        if (fits) acts.push(`${btn('', `data-mineeth="${esc(h.stealthAddress)}"`, 'move', 'Move into my private ETH balance', 'Moving…')}<p class="note mute">This address deposits it into the pool itself, to your own private balance, where it is private again. The network fee, about ${fmtEth(S.depCost)} ETH now, comes out of it.</p>`);
         acts.push(`<div class="st-send"><label class="st-or" for="st-d-${esc(h.stealthAddress)}">${fits ? 'Or send it to an address' : 'Send it to an address'}</label><div class="st-send-row"><input class="addr" id="st-d-${esc(h.stealthAddress)}" type="text" placeholder="0x… address to send it to" autocomplete="off" spellcheck="false" autocapitalize="off" data-dest="${esc(h.stealthAddress)}" value="${esc(S.dest[h.stealthAddress] || '')}">${btn(' ghost', `data-sendeth="${esc(h.stealthAddress)}"`, 'send', 'Send', 'Sending…')}</div><p class="note warn">Sending it on links this one-time address to the one you type. A fresh address keeps it private.</p></div>`);
       }
     }
@@ -292,7 +300,7 @@ export function makeInbox(ctx, root) {
     root.querySelector('[data-rescan]')?.addEventListener('click', rescan);
     for (const b of root.querySelectorAll('[data-reshield]')) b.addEventListener('click', () => reshield(b.dataset.reshield));
     for (const b of root.querySelectorAll('[data-sendeth]')) b.addEventListener('click', () => sendEth(b.dataset.sendeth));
-    for (const b of root.querySelectorAll('[data-mineeth]')) b.addEventListener('click', () => sendEth(b.dataset.mineeth, { mine: true }));
+    for (const b of root.querySelectorAll('[data-mineeth]')) b.addEventListener('click', () => depositEth(b.dataset.mineeth));
     for (const i of root.querySelectorAll('[data-dest]')) i.addEventListener('input', (e) => { S.dest[i.dataset.dest] = e.target.value; });
   }
   const ready = pqLoad().then(() => paint());

@@ -2085,12 +2085,19 @@ async function stealthCtx() {
     txUrl: (h) => `${SCAN}/tx/${h}`, toast: (t) => toast(t),
     // ERC-8441 scheme 3 receive, where the node takes post-quantum exits (GET /state.pqExits)
     pq: chainPqExits, loadPq: () => import('/stealth-receive-pq.js?cb=5428030d'),
-    // the wallet's own Ethereum deposit address: ETH sent there is moved into its private balance by the keeper (at most 0.25%)
-    privateBox: async () => {
-      if (DEV.chain.chainId !== 1) throw new Error('Your private ETH balance is set to another network. Switch it to Ethereum (Private ETH, then the network) and press again.');
-      const [W, q] = await Promise.all([deviceWallet(), fetch(`${DEV.chain.keeper}/quote`).then((r) => r.json())]);
-      if (!q?.receiveMin) throw new Error('Could not read what your private balance takes in just now. Try again in a moment.');
-      return { address: W.receiveBox, min: q.receiveMin };
+    // a deposit into this wallet's private ETH balance on Ethereum, sent by `signer` (a one-time address, stealth-receive.js oneTimeSigner): a wallet over
+    // the same keys, kept in memory only, so the device wallet's own state is not shared with it
+    privateDeposit: async ({ signer, amount, onStep }) => {
+      const m = await getDeviceMods(), c = DEVICE_CHAINS.find((x) => x.chainId === 1);
+      const keys = await withPq(m.evmPoolKeys(m.zk, walletPriv()));
+      const W = m.makeEvmPoolWallet({
+        zk: m.zk, keys, keeper: c.keeper, store: null, partial: true, signer,
+        chain: { chainId: c.chainId, pool: EVM_POOL, router: EVM_ROUTER, rpc: m.jsonRpc(c.rpc), deployBlock: c.deployBlock, confirmations: c.confirmations, logChunk: c.logChunk },
+        prove: async (input) => (await prover(provingNote))(input),
+      });
+      const h = await W.deposit({ amount, onStep });
+      if (DEV.W && DEV.chain.chainId === 1) DEV.W.sync?.().catch(() => {});
+      return h;
     },
   }];
 }
