@@ -29,7 +29,26 @@ const kept = {
   set(v) { try { localStorage.setItem(KEPT, String(v)); } catch { } },
 };
 
-export function announceWalletConnect({ projectId, chains, rpcMap, metadata, onPair, onAsk }) {
+export function encodePairingQr(qrcode, uri, branded) {
+  const encode = (version, correction) => {
+    const code = qrcode(version, correction);
+    code.addData(uri);
+    code.make();
+    return code;
+  };
+  const render = (code, showLogo) => ({ qrSvg: code.createSvgTag({ cellSize: 4, margin: 0, scalable: true }), showLogo });
+  if (branded) {
+    // Versions 14–20 have four alignment coordinates per axis, leaving the center clear.
+    try {
+      let code = encode(0, 'H');
+      if (code.getModuleCount() < 73) code = encode(14, 'H');
+      if (code.getModuleCount() <= 97) return render(code, true);
+    } catch { /* A payload can fit level M even when it exceeds level H capacity. */ }
+  }
+  return render(encode(0, 'M'), false);
+}
+
+export function announceWalletConnect({ projectId, chains, rpcMap, metadata, brandedQr = false, onPair, onAsk }) {
   const listeners = new Map();
   let wc = null, loading = null, pairing = null;
   const start = () => (loading ||= (async () => {
@@ -45,13 +64,15 @@ export function announceWalletConnect({ projectId, chains, rpcMap, metadata, onP
   const load = () => (wc ? Promise.resolve(wc) : within(start(), LOAD_MS));
 
   async function pair({ p, qrcode }) {
-    let cancel, done = null;
-    const cancelled = new Promise((_, reject) => { cancel = () => { dropPairings(p); reject(Object.assign(rejected('Connection cancelled'), { cancelled: true })); }; });
+    let cancel, fail, done = null;
+    const cancelled = new Promise((_, reject) => {
+      fail = reject;
+      cancel = ({ returnToPicker = false } = {}) => { dropPairings(p); reject(Object.assign(rejected('Connection cancelled'), { cancelled: true, returnToPicker })); };
+    });
     cancelled.catch(() => {});
     const shown = (uri) => {
-      const q = qrcode(0, 'M');
-      q.addData(uri); q.make();
-      done = onPair?.({ uri, qrSvg: q.createSvgTag({ cellSize: 4, margin: 0, scalable: true }), cancel }) || null;
+      try { done = onPair?.({ uri, ...encodePairingQr(qrcode, uri, brandedQr), cancel }) || null; }
+      catch (error) { dropPairings(p); fail(error); }
     };
     p.on('display_uri', shown);
     const connecting = p.connect();
@@ -89,7 +110,7 @@ export function announceWalletConnect({ projectId, chains, rpcMap, metadata, onP
       if (method === 'eth_requestAccounts') return w.p.accounts;
       if (method === 'eth_chainId') return hexChain(await w.p.request(args));
       if (!ASKS.has(method) || (method === 'wallet_switchEthereumChain' && holds(w.p.session, args.params?.[0]?.chainId))) return w.p.request(args);
-      const p = peer(w.p), done = onAsk?.({ name: p.name || 'your wallet app', link: p.link }) || null;
+      const p = peer(w.p), done = onAsk?.({ method, name: p.name || 'your wallet app', link: p.link }) || null;
       try { return await w.p.request(args); } finally { done?.(); }
     },
     on(ev, fn) { if (!listeners.has(ev)) listeners.set(ev, new Set()); listeners.get(ev).add(fn); wc?.p.on(ev, fn); return provider; },
@@ -118,19 +139,27 @@ const phone = () => matchMedia('(pointer: coarse)').matches;
 const APPS = [['MetaMask', 'metamask'], ['Rainbow', 'rainbow'], ['Trust Wallet', 'trust']];
 export const appLinks = (uri) => APPS.map(([name, scheme]) => ({ name, href: `${scheme}://wc?uri=${encodeURIComponent(uri)}` }));
 
-export function wcSheets(open) {
+export function wcSheets(open, { qrFirst = false, canGoBack = () => false } = {}) {
   const lede = (t) => `<p class="lede-s" style="margin:0 0 12px">${t}</p>`;
   return {
-    onPair({ uri, qrSvg, cancel }) {
+    onPair({ uri, qrSvg, showLogo, cancel }) {
       let over = false;
-      const o = open('Connect a wallet app', () => { if (!over) cancel(); });
+      const back = qrFirst && canGoBack() ? () => { over = true; cancel({ returnToPicker: true }); } : undefined;
+      const o = open(qrFirst ? 'Scan with phone' : 'Connect a wallet app', () => { if (!over) cancel(); }, { back });
       const on = phone();
       const apps = on ? `<div style="display:grid;gap:8px;margin:0 0 14px">${appLinks(uri).map((a) => `<a class="btn" style="margin:0" href="${esc(a.href)}">Open ${esc(a.name)}</a>`).join('')}<a class="btn ghost" style="margin:0" href="${esc(uri)}">Other wallet app</a></div>` : '';
-      const qr = `<div class="wc-qr" role="img" aria-label="QR code of the WalletConnect link">${qrSvg}</div>`;
-      o.body.innerHTML = `${lede(on ? 'Open your wallet app to connect, or scan the code from another device.' : 'Scan the code with a wallet app on your phone: MetaMask, Rainbow, Trust, Zerion or any WalletConnect wallet.')}${on ? apps + qr : qr}<button class="btn ghost" type="button" style="margin-top:0" data-copy>Copy link</button><span role="status" aria-live="polite" data-copied style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap"></span><p class="note">This waits until the wallet app approves. Connecting costs nothing, and the code works for a few minutes.</p>`;
+      const logo = qrFirst && showLogo ? '<img class="wc-qr-logo" src="/brand/wallets/walletconnect.svg" alt="">' : '';
+      const qr = `<div class="wc-qr" role="img" aria-label="QR code of the WalletConnect link">${qrSvg}${logo}</div>`;
+      const copyLink = '<button class="btn ghost" type="button" style="margin-top:0" data-copy>Copy link</button><span role="status" aria-live="polite" data-copied style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap"></span>';
+      o.body.innerHTML = qrFirst
+        ? `<div class="wc-pair">${qr}<p class="note">Scan this code with your phone’s wallet app.</p>${copyLink}${apps}</div>`
+        : `${lede(on ? 'Open your wallet app to connect, or scan the code from another device.' : 'Scan the code with a wallet app on your phone: MetaMask, Rainbow, Trust, Zerion or any WalletConnect wallet.')}${on ? apps + qr : qr}${copyLink}<p class="note">This waits until the wallet app approves. Connecting costs nothing, and the code works for a few minutes.</p>`;
       const copy = o.body.querySelector('[data-copy]'), said = o.body.querySelector('[data-copied]');
       const tell = (label, words) => { copy.textContent = label; said.textContent = words; };
-      copy.onclick = () => navigator.clipboard?.writeText(uri).then(() => tell('Copied', 'Link copied'), () => tell('Could not copy', 'Could not copy the link'));
+      copy.onclick = async () => {
+        try { await navigator.clipboard.writeText(uri); tell('Copied', 'Link copied'); }
+        catch { tell('Could not copy', 'Could not copy the link'); }
+      };
       return () => { over = true; o.close(); };
     },
     onAsk({ name, link }) {
@@ -142,11 +171,15 @@ export function wcSheets(open) {
   };
 }
 
-export function dialogHost({ dialog, title, body }) {
+export function dialogHost({ dialog, title, body, backButton }) {
   let use = 0;
-  return (text, onClose) => {
+  return (text, onClose, { back } = {}) => {
     const mine = ++use;
     title.textContent = text; body.replaceChildren();
+    if (backButton) {
+      backButton.hidden = !back;
+      backButton.onclick = back ? () => { back(); dialog.close(); } : null;
+    }
     dialog.addEventListener('close', () => { if (use === mine) onClose?.(); }, { once: true });
     if (!dialog.open) dialog.showModal();
     return { body, close: () => { if (use === mine && dialog.open) dialog.close(); } };

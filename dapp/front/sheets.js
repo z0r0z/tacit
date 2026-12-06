@@ -235,7 +235,18 @@ function againLine(it) {
     <div class="brr-a">${link ? html`<a class="btn ghost" href="#${link}" data-link="${link}">Try again</a>`
       : html`<button class="btn ghost" type="button" data-act-again="${sheet || ''}">${sheet ? 'Try again' : 'Read my balance again'}</button>`}</div>`;
 }
-const ethLine = (named = false) => (S.wallet && S.provider ? html`<div class="kv eth-line"><span>${S.provider.isWalletConnect ? 'WalletConnect' : chainTag(1)}</span><b>${named ? '' : html`<span class="num">${viewAddr(S.wallet, 4)}</span>`}<button class="link" type="button" data-wc-change>Change account</button><button class="link" type="button" data-wc-off>Disconnect</button></b></div>` : '');
+const walletConnectionActions = html`<button class="link" type="button" data-wc-change>Change account</button><button class="link" type="button" data-wc-off>Disconnect</button>`;
+const ethLine = () => (S.wallet && S.provider ? html`<div class="kv eth-line"><span>${S.provider.isWalletConnect ? 'WalletConnect' : chainTag(1)}</span><b><span class="num">${viewAddr(S.wallet, 4)}</span>${walletConnectionActions}</b></div>` : '');
+const walletConnectionFooter = (named) => html`<div class="wl-foot">
+  ${S.provider.isWalletConnect ? html`<img src="/brand/wallets/walletconnect.svg" alt="" width="24" height="24">` : html`<svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg>`}
+  <div class="wl-connection-copy"><strong>${S.provider.isWalletConnect ? 'WalletConnect' : chainFull(1)}</strong>
+    <span>Connected${named ? '' : html` · <span class="num">${viewAddr(S.wallet, 4)}</span>`}</span>
+  </div>
+  <details class="wl-connection-menu">
+    <summary aria-label="Wallet connection options"><span aria-hidden="true">⋯</span></summary>
+    <div class="wl-connection-actions">${walletConnectionActions}</div>
+  </details>
+</div>`;
 const payName = () => (payer() === 'tacit' ? 'Key address' : 'Wallet');
 function l2Balances(who) {
   if (L2BAL.who !== who || Date.now() - L2BAL.at > 60e3) {
@@ -319,10 +330,31 @@ render.wallet = () => {
   if (!S.key) {
     const known = knownWallet(), other = otherWallet();
     const status = el.closest('dialog').open ? $('#ws-status', el) : null;
+    const keyError = status && $('#ws-key-error', el)?.textContent;
     mount(el, html`<div class="wallet-sign-feedback wallet-entry-feedback"><div id="ws-status" aria-live="polite"></div></div>${walletSignIn(known, other)}
-      ${S.wallet && S.provider ? html`<div class="wl-foot"><div class="lbl"><span>Connected</span></div>${ethLine(openerOn(known) || openerOn(other))}</div>` : ''}`);
+      ${S.wallet && S.provider ? walletConnectionFooter(openerOn(known) || openerOn(other)) : ''}`);
+    const menu = $('.wl-connection-menu', el);
+    if (menu) {
+      const closeMenu = () => {
+        menu.open = false;
+        $('summary', menu).focus({ preventScroll: true });
+      };
+      menu.onfocusout = (event) => { if (!menu.contains(event.relatedTarget)) menu.open = false; };
+      menu.onkeydown = (event) => {
+        if (menu.open && event.key === 'Escape') {
+          event.preventDefault();
+          closeMenu();
+        }
+      };
+      menu.onclick = (event) => { if (event.target.closest('button')) closeMenu(); };
+    }
     if (status && !$('.wait', status)) $('#ws-status', el).replaceChildren(...status.childNodes);
-    return wireSignIn(el, 'ws', () => $('#sheet-wallet').close());
+    wireSignIn(el, 'ws', () => $('#sheet-wallet').close());
+    if (keyError && $('#ws-paste:not([hidden])', el)) {
+      $('#ws-key-error', el).textContent = keyError;
+      $('#ws-hex', el).setAttribute('aria-invalid', 'true');
+    }
+    return;
   }
   const k = S.key, kept = k.mode === 'ext' || k.mode === 'local', a = S.acct, pays = payer(), btcAddr = ctx.T?.extWallet?.state?.address || (k.mode === 'btc' || k.mode === 'ext' ? k.address : null);
   const btcOther = btcAddr && btcAddr !== k.address;
