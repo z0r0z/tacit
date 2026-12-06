@@ -375,15 +375,17 @@ fn live_reflection_cannot_touch_the_consumed_accumulator() {
 // ───────────── checkpoint chronology ─────────────
 
 #[test]
-fn a_checkpoint_cannot_use_a_later_blocks_root() {
-    // T moved two blocks above X2, with fillers between: a checkpoint of T applied right after X2's block would need
-    // T's root, which is in the future of the next block A2 scans.
+fn checkpoint_evidence_ends_at_the_previous_block() {
+    // T sits two filler blocks above X2 and one filler follows it. T's checkpoint credits T's output; its evidence is
+    // T's own transaction.
     let mut list: Vec<(u32, Vec<Vec<u8>>)> = ["S1", "X1", "S2", "X2"].iter().map(|n| (h_of(n), vec![tx_of(n)])).collect();
     list.push((X2 + 1, vec![filler(X2 + 1)]));
     list.push((X2 + 2, vec![filler(X2 + 2)]));
     list.push((X2 + 3, vec![tx_of("T")]));
+    list.push((X2 + 4, vec![filler(X2 + 4)]));
     let w = world(&list);
     let p0 = pred(S1 - 1);
+    let tip = X2 + 4;
     // `at`: the height of the block the checkpoint is placed before (None: after the last block).
     let build = |at: Option<u32>| {
         let mut p = Prover::new();
@@ -393,31 +395,42 @@ fn a_checkpoint_cannot_use_a_later_blocks_root() {
             Some(x) => {
                 steps.extend(p.steps(&w, X2 + 1, x - 1, &[]));
                 steps.push(p.checkpoint_t(&w));
-                steps.extend(p.steps(&w, x, X2 + 3, &[]));
+                steps.extend(p.steps(&w, x, tip, &[]));
             }
             None => {
-                steps.extend(p.steps(&w, X2 + 1, X2 + 3, &[]));
+                steps.extend(p.steps(&w, X2 + 1, tip, &[]));
                 steps.push(p.checkpoint_t(&w));
             }
         }
         steps
     };
-    // Before X2+1 or X2+2: T's block (X2+3) is in the future of the next scanned block, its root is not visible.
-    for at in [X2 + 1, X2 + 2] {
-        let steps = build(Some(at));
-        let r = complete_initialization(pending::<TestGen>(&w, &p0, X2 + 3, None), &input(no_eth(), &[], &steps, &[]), &mut Rec::default());
-        let e = r.err();
+    let run_at = |at: Option<u32>| complete_initialization(pending::<TestGen>(&w, &p0, tip, None), &input(no_eth(), &[], &build(at), &[]), &mut Rec::default());
+    // Before X2+1 or X2+2: T's block is in the future. Before X2+3 (T's own block): same-block evidence, which could
+    // include transactions after a shield in that block. All are refused because T's root is not in scope.
+    for at in [X2 + 1, X2 + 2, X2 + 3] {
+        let e = run_at(Some(at)).err();
         assert!(matches!(e, Some(TransitionError::Pool(m)) if m.contains("root") || m.contains("confirmed") || m.contains("canonical")), "at {at}: {e:?}");
     }
-    // Placed right before T's own block, its root is in scope: the same checkpoint is accepted (current batch).
-    let ok = build(Some(X2 + 3));
-    let (s, rep) = complete_initialization(pending::<TestGen>(&w, &p0, X2 + 3, None), &input(no_eth(), &[], &ok, &[]), &mut Rec::default()).unwrap();
-    assert_eq!(rep.checkpoints, 3);
-    assert_eq!(s.state().processed(), X2 + 3);
-    // After T's block the same checkpoint is in scope, but as the batch's last step it is refused (trailing).
-    let late = build(None);
-    let r = complete_initialization(pending::<TestGen>(&w, &p0, X2 + 3, None), &input(no_eth(), &[], &late, &[]), &mut Rec::default());
-    assert_eq!(r.err(), Some(TransitionError::HistoricalRange));
+    // After T's block, before the next one: earlier-block evidence, accepted.
+    let (s, rep) = run_at(Some(X2 + 4)).unwrap();
+    assert_eq!((rep.checkpoints, s.state().processed()), (3, tip));
+    // As the batch's last step it is refused (trailing).
+    assert_eq!(run_at(None).err(), Some(TransitionError::HistoricalRange));
+}
+
+#[test]
+fn cross_segment_checkpoint_evidence_is_accepted_from_earlier_blocks() {
+    // The first long-history checkpoint (hops 1..256) spans a junction placed at every tenth header of the history;
+    // its evidence all lies below S1, the first block A2 scans after it.
+    let w = main_world(X1);
+    for split in [10, 128, 250] {
+        let mut prover = Prover::new();
+        let mut hist = prover.long_history();
+        hist.extend(prover.steps(&w, S1, X1, &[true, true]));
+        let pend = pending::<TestGen>(&w, &pred(S1 - 1), X1, Some(split));
+        let (s, rep) = complete_initialization(pend, &input(no_eth(), &[], &hist, &[]), &mut Rec::default()).unwrap();
+        assert_eq!((rep.checkpoints, s.state().processed()), (2, X1), "split {split}");
+    }
 }
 
 // ───────────── range and body checks ─────────────

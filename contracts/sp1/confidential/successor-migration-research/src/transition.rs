@@ -12,8 +12,14 @@
 //! Rules:
 //! - **One consumed accumulator.** A2 borrows the reflection's consumed set for each block and its inserts are
 //!   written straight back; the live reflection must leave it untouched.
-//! - **Checkpoints within their chronological scope.** A checkpoint is verified against [`Ancestry::roots_through`]
-//!   the next block A2 will scan, so no later block's root is visible to it. A trailing checkpoint is refused.
+//! - **Checkpoints end at the previous block.** A checkpoint applied before A2 scans block `h` is verified against
+//!   [`Ancestry::roots_through`]`(h - 1)`: no transaction of block `h` or later can be in its evidence, so nothing that
+//!   occurs after a dependent shield in `h` is visible to it. The existing verifier authenticates blocks, not a
+//!   transaction's position inside one, so this conservative boundary is used instead of a same-block position check.
+//!   **Restriction:** a note whose provenance needs a transaction in the same block as the shield that spends it cannot
+//!   be credited by a checkpoint before that shield. Under the historical rule such a shield's input is unknown and A2
+//!   halts (fail closed); under the successor rule it is refused. Its checkpoint remains usable for later blocks. A
+//!   trailing checkpoint (no block after it) is refused.
 //! - **Unresolved aggregates halt.** A2 runs with [`AggregatePolicy::HaltAlways`] at every height.
 //! - **Atomic.** The transition is a pure function of the prior state; any error returns nothing.
 //!
@@ -184,14 +190,17 @@ fn run(prior: &V2State, anc: &Ancestry, input: &CycleInput, reflector: &mut dyn 
         let base = prior.base().base_leaves();
         let one = BatchBudget { max_hops: input.budget.max_hops, max_checkpoints: 1 };
         for step in input.historical {
-            let through = a2.next_height;
-            // Checkpoints see the linked chain up to the next block A2 will scan, never beyond it. A block step
-            // reads no provenance roots, so it gets its own header alone.
+            let next_block = a2.next_height;
+            // Checkpoints see the linked chain only up to the block before the next one A2 scans. A block step reads no
+            // provenance roots, so it gets its own header alone.
             let roots = match step {
-                Step::Checkpoint { .. } => anc.roots_through(through).map_err(TransitionError::Ancestry)?,
+                Step::Checkpoint { .. } => {
+                    let through = next_block.checked_sub(1).ok_or(TransitionError::HistoricalRange)?;
+                    anc.roots_through(through).map_err(TransitionError::Ancestry)?
+                }
                 Step::Block(_) => {
-                    let h = anc.headers(through, through).ok_or(TransitionError::HistoricalRange)?;
-                    let a = anc.header_hash_at(through).ok_or(TransitionError::HistoricalRange)?;
+                    let h = anc.headers(next_block, next_block).ok_or(TransitionError::HistoricalRange)?;
+                    let a = anc.header_hash_at(next_block).ok_or(TransitionError::HistoricalRange)?;
                     provenance_voa::ConfirmedRoots::from_header_chain(&h, &a).ok_or(TransitionError::HistoricalRange)?
                 }
             };
