@@ -19,7 +19,7 @@ import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyWatch, onTabKey } from '/ta
 import { makeTacitAddress, poolKeysOf } from '/tacit-address.js';
 import { bip352TaggedHash } from '/bip352.js';
 import { makeEvmWallet, declinedWords, stillWaiting } from '/evm-wallet.js?cb=f5c85841';
-import { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID } from '/walletconnect.js?cb=f3fcae39';
+import { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID, WALLETCONNECT_APPS } from '/walletconnect.js?cb=ee561a77';
 import { makeEvmAccount } from '/evm-account.js';
 import { makeEvmTx } from '/evm-tx.js';
 import { makeTacAirdrop, makeRpcCall } from '/tac-airdrop.js';
@@ -1910,13 +1910,13 @@ if (document.readyState === 'complete') (window.requestIdleCallback || setTimeou
 else addEventListener('load', () => (window.requestIdleCallback || setTimeout)(sheetsWarm), { once: true });
 
 const evm = makeEvmWallet({ secp, sha256, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar, netName: 'mainnet' });
-announceWalletConnect({
+const walletConnect = announceWalletConnect({
   projectId: WC_PROJECT_ID,
   chains: DEVICE_CHAINS.map((c) => c.chainId),
   rpcMap: Object.fromEntries(DEVICE_CHAINS.map((c) => [c.chainId, c.rpc.find((u) => u !== OWNNODE.OWN_NODE)])),
   metadata: { name: 'tacit', description: 'Private DeFi on Bitcoin and Ethereum', url: location.origin, icons: [`${location.origin}/tac-logo.png`] },
   brandedQr: true,
-  onPair: (x) => { const done = wcSheet.onPair(x); wcNoApp(x.cancel); return done; },
+  onPair: (x) => { const done = wcSheet.onPair({ ...x, ...walletConnectChoice }); wcNoApp(x.cancel); return done; },
   onAsk: (x) => walletConnectApproval ? walletConnectApproval(x) : wcSheet.onAsk(x),
 });
 const wcSheet = wcSheets(dialogHost({ dialog: $('#sheet-wc'), title: $('#wc-h'), body: $('#wc-body'), backButton: $('#wc-back') }), {
@@ -2392,7 +2392,7 @@ function walletProviders() {
   evm.soleWallet();
   const ethereum = evm.listProviders().filter((w) => !w.walletConnect);
   const brands = [
-    { name: 'MetaMask', rdns: 'io.metamask', logo: 'metamask' },
+    ...WALLETCONNECT_APPS.map((app) => ({ ...app, walletApp: app.name })),
     { name: 'Rabby Wallet', alias: 'Rabby', rdns: 'io.rabby', logo: 'rabby' },
   ];
   const matches = (wallet, brand) => wallet.rdns === brand.rdns || wallet.name === brand.name || (brand.alias && wallet.name === brand.alias);
@@ -2402,7 +2402,7 @@ function walletProviders() {
   if (!ethereum.length && evm.hasBrowserWallet()) detected.push({ name: 'Browser wallet', chain: 'eth', id: 'injected' });
   const missing = [];
   for (const brand of brands) {
-    if (!ethereum.some((w) => matches(w, brand))) missing.push({ name: brand.name, chain: 'eth', logo: brand.logo });
+    if (!ethereum.some((w) => matches(w, brand))) missing.push({ name: brand.name, chain: 'eth', logo: brand.logo, walletApp: brand.walletApp });
   }
   for (const [name, logo, id, present] of [
     ['UniSat', 'unisat', 'unisat', window.unisat],
@@ -2465,11 +2465,11 @@ function walletSignIn(known, other) {
       <div><dt>Where do I find my Tacit private key?</dt><dd>Sign in, then open <b>Back up your key</b> in your wallet.</dd></div>
     </dl>
     <div class="ws-view" id="ws-providers"${providers ? '' : ' hidden'}>
-      ${walletProviders().map(({ name, chain, id, logo }, index) => {
+      ${walletProviders().map(({ name, chain, id, logo, walletApp }, index) => {
         const detected = id !== undefined;
-        return html`<button class="btn ghost ws-provider" type="button" data-in="${detected ? chain : 'missing'}" data-provider="${id ?? ''}" id="ws-provider-${index}" aria-label="${name}, ${chain === 'eth' ? 'Ethereum' : 'Bitcoin'}${detected ? ', Detected' : ''}">
+        return html`<button class="btn ghost ws-provider" type="button" data-in="${detected ? chain : walletApp ? 'wc' : 'missing'}" data-provider="${id ?? walletApp ?? ''}" id="ws-provider-${index}" aria-label="${name}, ${chain === 'eth' ? 'Ethereum' : 'Bitcoin'}${detected ? ', Detected' : walletApp ? ', via WalletConnect' : ''}">
           ${providerMark(logo, detected ? name[0] : icon('g-wallet'))}
-          <span class="ws-provider-name"><span>${name}</span>${detected ? '' : html`<small class="ws-provider-badge" hidden>Not detected</small>`}</span>
+          <span class="ws-provider-name"><span>${name}</span>${detected || walletApp ? '' : html`<small class="ws-provider-badge" hidden>Not detected</small>`}</span>
           ${icon('tk-' + chain)}
         </button>`;
       })}
@@ -2525,7 +2525,7 @@ function signIn(id, first = 'eth') {
     ${walletSheet && pk ? html`<button class="btn ghost wallet-create" type="button" data-in="new">Create a passkey wallet</button>` : ''}
   </div>`;
 }
-let signing = false, cancelSign = null, signStep = null, walletConnectApproval = null;
+let signing = false, cancelSign = null, signStep = null, walletConnectApproval = null, walletConnectChoice = null;
 const SIGN_SAY = { account: 'Reading your wallet…', connect: 'Connect in your wallet.', sign: 'Sign the message in your wallet.', confirm: 'Sign once more to confirm.' };
 const signWords = (x, i) => (SIGN_SAY[x] ? `${SIGN_SAY[x]}${i?.of === 2 ? `${x === 'sign' ? ' The first time asks twice, so the same key opens every time.' : ''} Step ${x === 'confirm' ? 2 : 1} of 2.` : ''}` : '');
 const SIGN_FIRST = { eth: 'Reading your wallet…', btc: 'Sign in your Bitcoin wallet. The first time, twice.', ext: 'Sign in your Bitcoin wallet.', passkey: 'Use your passkey when your browser asks.', local: 'Opening the key saved in this browser…' };
@@ -2623,7 +2623,10 @@ function wireSignIn(root, id, after) {
       animateWalletState(view, direction);
     };
     if (otherWays) otherWays.onclick = () => setView(entry, title);
-    connect.onclick = () => setView(providers, title);
+    connect.onclick = () => {
+      setView(providers, title);
+      if (matchMedia('(pointer: coarse)').matches) walletConnect.warm();
+    };
     helpButton.onclick = () => setView(helpView, title);
     back.onclick = () => {
       if (!helpView.hidden) setView(entry, helpButton, -1);
@@ -2632,7 +2635,7 @@ function wireSignIn(root, id, after) {
     };
     paintView();
   }
-  for (const b of box.querySelectorAll('[data-in]')) b.onclick = () => {
+  for (const b of box.querySelectorAll('[data-in]')) b.onclick = (event) => {
     const k = b.dataset.in;
     if (k === 'paste') {
       if (entry) b.hidden = true;
@@ -2653,6 +2656,7 @@ function wireSignIn(root, id, after) {
     status?.replaceChildren();
     busy(b, async () => {
       signing = true;
+      walletConnectChoice = k === 'wc' ? { openOnPhone: event?.isTrusted === true, walletApp: b.dataset.provider } : null;
       const rest = $$('[data-in], #ws-connect, #ws-other, #ws-back, #ws-help').filter((x) => x !== b && !x.disabled);
       rest.forEach((x) => { x.disabled = true; });
       const ac = new AbortController(), signal = ac.signal;
@@ -2735,7 +2739,10 @@ function wireSignIn(root, id, after) {
           if (e?.returnToPicker) {
             status.replaceChildren();
             animateWalletState(dlg.querySelector('#ws-providers'), -1);
-            requestAnimationFrame(() => dlg.querySelector('#ws-providers [data-in="wc"]')?.focus({ preventScroll: true }));
+            requestAnimationFrame(() => {
+              const options = Array.from(dlg.querySelectorAll('#ws-providers [data-in="wc"]'));
+              options.find((option) => (option.dataset.provider || '') === (b.dataset.provider || ''))?.focus({ preventScroll: true });
+            });
           } else if (k === 'key' && keyError) {
             input.setAttribute('aria-invalid', 'true');
             keyError.textContent = message;
@@ -2753,7 +2760,7 @@ function wireSignIn(root, id, after) {
           });
         } else if (!cancelled && !status) toast(message, true);
       } finally {
-        signing = false; cancelSign = null; signStep = null; walletConnectApproval = null;
+        signing = false; cancelSign = null; signStep = null; walletConnectApproval = null; walletConnectChoice = null;
         clearInterval(lagIv); clearTimeout(shown); clearTimeout(slow); clearTimeout(slower);
         progress.remove(); if (more && !status) more.style.display = ''; dlg?.removeEventListener('close', onClose);
         rest.forEach((x) => { x.disabled = false; });

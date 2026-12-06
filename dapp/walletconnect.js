@@ -131,35 +131,62 @@ export function announceWalletConnect({ projectId, chains, rpcMap, metadata, bra
   const announce = () => { if (others.size || !window.ethereum) window.dispatchEvent(new CustomEvent('eip6963:announceProvider', { detail })); };
   window.addEventListener('eip6963:requestProvider', announce);
   announce();
-  return { provider, disconnect };
+  return { provider, disconnect, warm: () => { load().catch(() => {}); } };
 }
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const phone = () => matchMedia('(pointer: coarse)').matches;
-const APPS = [['MetaMask', 'metamask'], ['Rainbow', 'rainbow'], ['Trust Wallet', 'trust']];
-export const appLinks = (uri) => APPS.map(([name, scheme]) => ({ name, href: `${scheme}://wc?uri=${encodeURIComponent(uri)}` }));
+export const WALLETCONNECT_APPS = [
+  { name: 'MetaMask', rdns: 'io.metamask', logo: 'metamask', scheme: 'metamask' },
+  { name: 'Rainbow', rdns: 'me.rainbow', logo: 'rainbow', scheme: 'rainbow' },
+  { name: 'Trust Wallet', rdns: 'com.trustwallet.app', logo: 'trust', scheme: 'trust' },
+];
+const appLink = (scheme, uri) => `${scheme}://wc?uri=${encodeURIComponent(uri)}`;
+export const appLinks = (uri) => WALLETCONNECT_APPS.map(({ name, scheme }) => ({ name, href: appLink(scheme, uri) }));
 
 export function wcSheets(open, { qrFirst = false, canGoBack = () => false } = {}) {
   const lede = (t) => `<p class="lede-s" style="margin:0 0 12px">${t}</p>`;
   return {
-    onPair({ uri, qrSvg, showLogo, cancel }) {
+    onPair({ uri, qrSvg, showLogo, cancel, openOnPhone = false, walletApp }) {
       let over = false;
       const back = qrFirst && canGoBack() ? () => { over = true; cancel({ returnToPicker: true }); } : undefined;
-      const o = open(qrFirst ? 'Scan with phone' : 'Connect a wallet app', () => { if (!over) cancel(); }, { back });
       const on = phone();
-      const apps = on ? `<div style="display:grid;gap:8px;margin:0 0 14px">${appLinks(uri).map((a) => `<a class="btn" style="margin:0" href="${esc(a.href)}">Open ${esc(a.name)}</a>`).join('')}<a class="btn ghost" style="margin:0" href="${esc(uri)}">Other wallet app</a></div>` : '';
-      const logo = qrFirst && showLogo ? '<img class="wc-qr-logo" src="/brand/wallets/walletconnect.svg" alt="">' : '';
+      const app = WALLETCONNECT_APPS.find(({ name }) => name === walletApp);
+      const title = qrFirst && app ? `Connect ${app.name}` : qrFirst && !on ? 'Scan with phone' : 'Connect a wallet app';
+      const o = open(title, () => { if (!over) cancel(); }, { back });
+      const appHref = app && !(app.scheme === 'rainbow' && /Android/i.test(navigator.userAgent)) ? appLink(app.scheme, uri) : uri;
+      const apps = on && !qrFirst ? `<div style="display:grid;gap:8px;margin:0 0 14px">${appLinks(uri).map((a) => `<a class="btn" style="margin:0" href="${esc(a.href)}">Open ${esc(a.name)}</a>`).join('')}<a class="btn ghost" style="margin:0" href="${esc(uri)}">Other wallet app</a></div>` : '';
+      const logoName = app?.logo || 'walletconnect';
+      const logo = qrFirst && showLogo ? `<img class="wc-qr-logo" src="/brand/wallets/${logoName}.svg" alt="">` : '';
       const qr = `<div class="wc-qr" role="img" aria-label="QR code of the WalletConnect link">${qrSvg}${logo}</div>`;
-      const copyLink = '<button class="btn ghost" type="button" style="margin-top:0" data-copy>Copy link</button><span role="status" aria-live="polite" data-copied style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap"></span>';
+      const copyIcon = qrFirst ? '<svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor"><g class="wc-copy-mark"><rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.5"/><path d="M3.5 10H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v.5"/></g><path class="wc-copy-check" d="m3.5 8 3 3 6-6" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>' : '';
+      const copyLink = `<button class="${qrFirst ? 'link wc-copy' : 'btn ghost'}" type="button" style="margin-top:0" data-copy><span>Copy link</span>${copyIcon}</button><span role="status" aria-live="polite" data-copied style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap"></span>`;
       o.body.innerHTML = qrFirst
-        ? `<div class="wc-pair">${qr}<p class="note">Scan this code with your phone’s wallet app.</p>${copyLink}${apps}</div>`
+        ? `<div class="wc-pair">${copyLink}${qr}<p class="note">${on ? 'On another device? Scan this code.' : 'Scan this code with your phone’s wallet app.'}</p>${on ? `<a class="btn" href="${esc(appHref)}">${app ? `Open ${esc(app.name)}` : 'Open wallet app'}</a>` : ''}</div>`
         : `${lede(on ? 'Open your wallet app to connect, or scan the code from another device.' : 'Scan the code with a wallet app on your phone: MetaMask, Rainbow, Trust, Zerion or any WalletConnect wallet.')}${on ? apps + qr : qr}${copyLink}<p class="note">This waits until the wallet app approves. Connecting costs nothing, and the code works for a few minutes.</p>`;
       const copy = o.body.querySelector('[data-copy]'), said = o.body.querySelector('[data-copied]');
-      const tell = (label, words) => { copy.textContent = label; said.textContent = words; };
+      const copyLabel = copy.querySelector('span');
+      const tell = (label, words) => { copyLabel.textContent = label; said.textContent = words; };
+      let copyFeedback;
       copy.onclick = async () => {
-        try { await navigator.clipboard.writeText(uri); tell('Copied', 'Link copied'); }
-        catch { tell('Could not copy', 'Could not copy the link'); }
+        said.textContent = '';
+        try {
+          await navigator.clipboard.writeText(uri);
+          tell(qrFirst ? 'Copy link' : 'Copied', 'Link copied');
+          if (qrFirst) {
+            clearTimeout(copyFeedback);
+            copy.setAttribute('data-copy-success', '');
+            copyFeedback = setTimeout(() => copy.removeAttribute('data-copy-success'), 1500);
+          }
+        } catch {
+          clearTimeout(copyFeedback);
+          copy.removeAttribute('data-copy-success');
+          tell('Could not copy', 'Could not copy the link');
+        }
       };
+      if (on && openOnPhone && navigator.userActivation?.isActive !== false && /^wc:[0-9a-f]{64}@2\?/i.test(uri)) {
+        try { location.href = appHref; } catch { /* The link and QR remain available. */ }
+      }
       return () => { over = true; o.close(); };
     },
     onAsk({ name, link }) {
