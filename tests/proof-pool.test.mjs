@@ -13,6 +13,7 @@ import { keccak_256 } from '@noble/hashes/sha3';
 import { sha256 } from '@noble/hashes/sha256';
 import { bytesToHex, hexToBytes, concatBytes } from '@noble/hashes/utils';
 import { makeConfidentialLp } from '../dapp/confidential-lp.js';
+import { makeConfidentialPoolUx } from '../dapp/confidential-pool-ux.js';
 import { knownAssets, makeProofPool, buildProofPool, payFactor, payFor, drawOf, readWrapStdin, wrapExpect, wrapOpens, proofFits, verifyCalldata, proofPoolConfig, clientOf, PROOF_POOL, parseMinLand, DEFAULT_MIN_LAND } from '../worker/src/proof-pool.js';
 import { CONFIDENTIAL_DEPLOYMENTS } from '../dapp/confidential-deployments.js';
 import { stdinFor } from '../dapp/sp1-stdin.js';
@@ -147,7 +148,7 @@ test('config: the environment sets each number within its bounds, and a bad valu
   const c = proofPoolConfig({ POOL_REQ_IP_DAILY: '4', POOL_MAX_PENDING: '10', POOL_LEASE_MS: '600000', POOL_KEEP_MS: 'soon', POINTS_MINE_PER_PROOF: '25', POINTS_MINE_DAILY_CAP: '-1' });
   assert.equal(c.reqPerClientDay, 4); assert.equal(c.maxPending, 10); assert.equal(c.leaseMs, 600_000);
   assert.equal(c.keepMs, PROOF_POOL.keepMs); assert.equal(c.pointsPerProof, 25); assert.equal(c.proofsPerMinerDay, PROOF_POOL.proofsPerMinerDay);
-  assert.deepEqual({ ...proofPoolConfig({}), minLand: 0, minLandView: 0 }, { ...PROOF_POOL, minLand: 0, minLandView: 0 }, 'an empty environment is the pool\'s own numbers, but for the floors');
+  assert.deepEqual({ ...proofPoolConfig({}), minLand: 0, minLandView: 0, assetGuard: 0 }, { ...PROOF_POOL, minLand: 0, minLandView: 0, assetGuard: 0 }, 'an empty environment is the pool\'s own numbers, but for the floors and the asset guard');
   assert.ok(Object.keys(proofPoolConfig({}).minLand).length >= 4, 'which come with defaults');
   assert.equal(proofPoolConfig({ POOL_TURN_MS: '0' }).turnMs, 0, 'POOL_TURN_MS=0 puts first-to-ask back');
   assert.equal(proofPoolConfig({ POOL_TURN_MS: '45000' }).turnMs, 45_000);
@@ -180,19 +181,23 @@ test('stats: who posts is counts only: the jobs taken, the urgent ones, the plac
 
 const NO_OPEN = { assets: 0, more: 0, top: [], digits: {} };
 
-test('knownAssets: the pool\'s own table, the share asset of each farm pool as the app derives it, and the extras named; nothing else', () => {
+test('knownAssets: the pool\'s own table, the share asset of each farm pool and standalone farm (the app\'s own derivation of it), and the extras named; nothing else', () => {
   const dep = CONFIDENTIAL_DEPLOYMENTS.mainnet, k = knownAssets();
-  for (const a of dep.assets) assert.ok(k.has(a.assetId.toLowerCase()), `${a.symbol || a.assetId} is known`);
-  assert.ok(dep.farm.pools.length > 0);
-  // the share asset id is the app's own derivation (dapp/confidential-lp.js), not a second copy of it
+  for (const a of dep.assets) assert.ok(k.has(a.assetId.toLowerCase()), `${a.ticker || a.assetId} is known`);
+  const farms = [...dep.farm.pools, ...dep.farm.standalone];
+  assert.ok(dep.farm.pools.length > 0 && dep.farm.standalone.length > 0);
+  // the share asset id the config lists is the app's own derivation (dapp/confidential-lp.js) of the pool id, so neither is a second copy that could drift
   const lp = makeConfidentialLp({ keccak256: keccak_256, pool: {}, kernelSign: () => {}, rangeProve: () => {} });
-  for (const p of dep.farm.pools) assert.ok(k.has(lp.lpShareId(p.poolId).toLowerCase()), `the share asset of pool ${p.poolId.slice(0, 12)} is known`);
-  assert.equal(k.size, new Set(dep.assets.map((a) => a.assetId.toLowerCase())).size + dep.farm.pools.length, 'those and no more');
+  for (const p of farms) { assert.equal(p.lpAsset.toLowerCase(), lp.lpShareId(p.poolId).toLowerCase(), `${p.pair}: the listed share asset is the derived one`); assert.ok(k.has(p.lpAsset.toLowerCase()), `${p.pair} is known`); }
+  assert.equal(k.size, new Set(dep.assets.map((a) => a.assetId.toLowerCase())).size + farms.length, 'those and no more');
   assert.equal(k.has(TEST_ASSET), false, 'the test wrap\'s asset is in no table');
   const x = '0x' + 'ab'.repeat(32);
   assert.equal(knownAssets(` ${x.toUpperCase().replace('0X', '0x')} , 0x1234, nonsense,,`).has(x), true, 'an extra, trimmed and lower-cased');
   assert.equal(knownAssets('0x1234, nonsense, ').size, k.size, 'a malformed extra is ignored');
   assert.equal(knownAssets('', null).size, 0, 'no deployment, no assets');
+  // a farm that lists no share asset has it derived from its pool id; one with neither adds nothing
+  const pid = farms[0].poolId;
+  assert.deepEqual([...knownAssets('', { farm: { pools: [{ poolId: pid }, { pair: 'none' }] } })], [lp.lpShareId(pid).toLowerCase()]);
   assert.deepEqual([...proofPoolConfig({ POOL_EXTRA_ASSETS: x }).known].filter((a) => !k.has(a)), [x], 'the config reads POOL_EXTRA_ASSETS');
   assert.equal(proofPoolConfig({}).known.size, k.size);
 });
@@ -643,7 +648,7 @@ test('urgent: the size a page expects to press first is taken by Tacit\'s own pr
 });
 
 test('routes: open to any origin; a page requests, a miner leases and submits (the verifier asked over eth_call), the page reads the proof', async () => {
-  const env = { REGISTRY_KV: kv(), POOL_TURN_MS: '0', POOL_LAND_SWEEP_MS: '1000' };
+  const env = { REGISTRY_KV: kv(), POOL_TURN_MS: '0', POOL_LAND_SWEEP_MS: '1000', POOL_EXTRA_ASSETS: TEST_ASSET };   // the test wrap's asset is in no list: named here, as an operator would
   const seen = [];
   const realFetch = globalThis.fetch;
   // The nodes: the verifier takes everything; the pool's depositStatus of each deposit is `eth.status` (none is 0), answered through Multicall3 as the pool asks.
@@ -1513,6 +1518,72 @@ test('minimum: the stats name the floors only when there are some', async () => 
   const h = harness({ cfg: { minLand: { [TEST_ASSET]: 1600n }, minLandView: view } });
   assert.deepEqual((await h.pool.stats()).body.terms.minLand, view);
   assert.equal('minLand' in (await harness().pool.stats()).body.terms, false);
+});
+
+test('asset guard: a wrap of an asset with no floor that the pool does not know earns nothing; a known asset with no floor, and a wrap above a floor, are paid as before', async () => {
+  const other = '0x' + 'ee'.repeat(32), mk = (i, asset) => wrapJob(i, null, 0x77n + BigInt(i), asset);
+  const cfg = { known: new Set([TEST_ASSET]), minLand: { ['0x' + 'bb'.repeat(32)]: 10n ** 12n }, assetGuard: true };
+  const h = harness({ cfg });
+  assert.deepEqual((await proveFor(h, mk(0))).body, { ok: true, points: 20 }, 'known, no floor: paid');
+  assert.deepEqual((await proveFor(h, mk(1, other))).body, { ok: true, points: 0, belowMinimum: true }, 'unknown, no floor: proved and kept for its page, paid nothing');
+  assert.deepEqual((await h.pool.credits(DAY0)).body.miners, [{ miner: MINER, proofs: 2, points: 20 }], 'both count as work, one is paid');
+  assert.equal((await h.pool.results([mk(1, other).id])).body.results[mk(1, other).id].status, 'done', 'the unknown one\'s proof is there for its page');
+  // a floor on the asset prices it, known or not: above it is paid, below it is not
+  const f = harness({ cfg: { ...cfg, minLand: { [other]: 1600n } } });
+  assert.deepEqual((await proveFor(f, mk(0, other))).body, { ok: true, points: 0, belowMinimum: true }, 'floored, below');
+  assert.deepEqual((await proveFor(f, mk(500, other))).body, { ok: true, points: 20 }, 'floored, above: paid though in no list');
+  // with the guard off, or nothing known to hold it to, an asset with no floor is paid as before
+  for (const c of [{ ...cfg, assetGuard: false }, { ...cfg, known: new Set() }, { ...cfg, known: undefined }]) assert.deepEqual((await proveFor(harness({ cfg: c }), mk(1, other))).body, { ok: true, points: 20 });
+});
+
+test('asset guard: every wrap the front page keeps ready (cETH and TAC, and the shares of each farm and standalone pool), built by the app\'s own module, is an asset the pool knows', () => {
+  const ux = makeConfidentialPoolUx({ secp, keccak256: keccak_256, sha256, network: 'mainnet', fetchImpl: async () => { throw new Error('unused'); } });
+  const priv = '0x' + '44'.repeat(32), known = proofPoolConfig({}).known, farm = CONFIDENTIAL_DEPLOYMENTS.mainnet.farm;
+  const built = [['cETH', ux.buildWrap({ walletPriv: priv, amountWei: 10n ** 15n, ticker: 'cETH' })], ['TAC', ux.buildWrap({ walletPriv: priv, amountWei: 100n * 10n ** 18n, ticker: 'TAC' })],
+    ...[...farm.pools, ...farm.standalone].map((p) => [p.pair, ux.buildShareWrap({ walletPriv: priv, poolId: p.poolId, shares: 1000n })])];
+  assert.equal(built.length, 2 + farm.pools.length + farm.standalone.length);
+  for (const [what, b] of built) assert.ok(known.has(String(b.wrapOp.asset).toLowerCase()), `a ${what} wrap is of a known asset`);
+  assert.equal(new Set(built.map(([, b]) => String(b.wrapOp.asset).toLowerCase())).size, built.length, 'each of a different asset');
+});
+
+test('asset guard: the lease says what a proof would earn, and a job posted before requests kept its asset is read from its input; no floors at all is no reason to skip it', async () => {
+  const other = '0x' + 'ee'.repeat(32), cfg = { known: new Set([TEST_ASSET]), minLand: {}, assetGuard: true };
+  const h = harness({ cfg });
+  const a = wrapJob(0, null, 0x77n, other), b = wrapJob(1);
+  await h.pool.request({ type: 'wrap', stdin: a.stdin, expect: a.expect, client: 'p1' });
+  await h.pool.request({ type: 'wrap', stdin: b.stdin, expect: b.expect, client: 'p2' });
+  const rec = JSON.parse(h.store.m.get(`pp:job:${a.id}`));
+  delete rec.asset; delete rec.value;
+  h.store.m.set(`pp:job:${a.id}`, JSON.stringify(rec));
+  let l = (await h.pool.lease({ miner: MINER, client: 'm1' })).body;
+  assert.deepEqual([l.id, l.points], [a.id, 0], 'the oldest is the unknown one, read from its input: it would earn nothing');
+  assert.deepEqual((await h.pool.submit({ id: l.id, lease: l.lease, publicValues: pvFor(a.expect), proof: PROOF })).body, { ok: true, points: 0, belowMinimum: true });
+  l = (await h.pool.lease({ miner: MINER, client: 'm1' })).body;
+  assert.deepEqual([l.id, l.points], [b.id, 20]);
+});
+
+test('asset guard: an unknown asset is not waited on with landing on, and Tacit\'s own prover is unchanged', async () => {
+  const other = '0x' + 'ee'.repeat(32), cfg = { known: new Set([TEST_ASSET]), minLand: {}, assetGuard: true };
+  const chain = fakeChain(), h = harness({ chain, cfg });
+  assert.deepEqual((await proveFor(h, wrapJob(0, null, 0x77n, other))).body, { ok: true, points: 0, belowMinimum: true });
+  assert.equal(chain.reads, 0, 'no read of the chain for a proof that earns nothing');
+  assert.equal(pendKeys(h).length + chkKeys(h).length, 0, 'and nothing waits');
+  assert.equal((await proveFor(h, wrapJob(5))).body.pending, true, 'a known asset waits as any other');
+  const hs = harness({ cfg });
+  const u = wrapJob(0, null, 0x77n, other);
+  await hs.pool.request({ type: 'wrap', stdin: u.stdin, expect: u.expect, client: 'page' });
+  const l = (await hs.pool.lease({ house: 'gpu', client: 'h' })).body;
+  assert.deepEqual((await hs.pool.submit({ id: l.id, lease: l.lease, publicValues: pvFor(u.expect), proof: PROOF })).body, { ok: true, points: 0 }, 'the house earns nothing either way, and says nothing of an asset');
+});
+
+test('asset guard: the stats name it only when it holds, and the environment turns it off', async () => {
+  assert.equal('listedAssetsOnly' in (await harness().pool.stats()).body.terms, false, 'off in the pool\'s own numbers');
+  assert.equal((await harness({ cfg: { known: new Set([TEST_ASSET]), assetGuard: true } }).pool.stats()).body.terms.listedAssetsOnly, true);
+  assert.equal('listedAssetsOnly' in (await harness({ cfg: { known: new Set(), assetGuard: true } }).pool.stats()).body.terms, false, 'nothing known, nothing held to');
+  assert.equal(PROOF_POOL.assetGuard, false);
+  assert.equal(proofPoolConfig({}).assetGuard, true, 'on from the environment by default');
+  for (const off of ['0', 'off', 'OFF', 'false', ' False ']) assert.equal(proofPoolConfig({ POOL_ASSET_GUARD: off }).assetGuard, false, off);
+  for (const on of ['1', 'on', 'true', '', undefined, null, 'nonsense']) assert.equal(proofPoolConfig({ POOL_ASSET_GUARD: on }).assetGuard, true, String(on));
 });
 
 test('minimum config: floors are named by ticker in whole tokens, or by asset id in the input\'s units, and converted by each asset\'s decimals; a bad entry is dropped; none turns them off', () => {
