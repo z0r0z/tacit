@@ -101,6 +101,9 @@ The deploy fixes: the maker set, the gate vkey, the 9 header words, the size. An
 - Tested (`sol/test/PraxisPool.t.sol`): shares and keys are made with Foundry's own secp256k1 (`vm.createWallet`),
   not with the pool's code: wrong seed, gate, pool or key, a point whose scalar the sender lacks, a sum that is not
   the key, a seed listed twice, a key reserved first, the header's byte layout.
-- Not done: the gate program; a cross-check of the pool's header bytes against `file::write_header` run in Rust (the
-  test's expected bytes are written from its layout); `tools/praxis-gate.mjs` and `dapp/praxis/signet/gate.js`,
-  which still speak the curator's `list`; any deploy.
+- Cross-checked in Rust (`tests/pool_header.rs`): the crate's `read_header` reads the pool's header and writes it
+  back byte for byte; its five inputs are the gate vkey, the digest of `S`, 0, `VK_ROOT` and the nonce computed by
+  `file::proof_nonce`; and a share signed by the crate's maker (`lock::sign_share`) over it is taken by the pool
+  (`test_a_share_made_in_rust`) and refused over another seed.
+- Not done: the gate program; `tools/praxis-gate.mjs` and `dapp/praxis/signet/gate.js`, which still speak the
+  curator's `list`; any deploy.

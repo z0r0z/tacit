@@ -634,4 +634,27 @@ contract PraxisPoolTest {
         PraxisPool second = deployPool(makerList());
         require(address(second) == next && address(second.token()) == early, "taken up");
     }
+
+    // ---- a share made by the Rust maker (`tests/pool_header.rs`), from this header ----
+
+    bytes32 constant SEED_RUST = keccak256("seed rust");
+
+    /// prints the bytes `tests/pool_header.rs` pins: `forge test --mt test_rust_header -vvvv`
+    function test_rust_header() public view returns (bytes memory) {
+        return pool.header(SEED_RUST);
+    }
+
+    /// the share `tests/pool_header.rs` makes with the Rust maker's own signing (`lock::sign_share`) over the header
+    /// that crate read from this pool
+    function test_a_share_made_in_rust() public {
+        bytes memory point = hex"02e04639fbdefe87aa4fae9da6a3dfc3d902c1b14f63c1f0ea604b5ae7f2f8d8e9";
+        bytes memory proof = hex"a6070e5b22512aab1283f39971698e185ac4e9c7dae6cb9d960c45b49fdeaf588f99369e6fc0c11fac9b455e224d8aa9e4675cd4d3d41ebe3a90b9019cb8c9ee";
+        vm.prank(maker(0));
+        pool.share(SEED_RUST, point, proof, "ipfs://ciphertext", 0);
+        require(pool.shareCount(SEED_RUST) == 1, "taken");
+        // the same share over another seed's header is refused
+        vm.prank(maker(0));
+        vm.expectRevert(PraxisPool.BadShare.selector);
+        pool.share(keccak256("another"), point, proof, "ipfs://ciphertext", 0);
+    }
 }
