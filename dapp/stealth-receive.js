@@ -11,7 +11,9 @@
 // Nothing here sends a transaction: it returns calldata or a signed raw transaction, and the page sends it.
 import { keccak_256, secp, hmac, sha256 } from './vendor/tacit-deps.min.js';
 import * as SW from './stealth-withdraw.js';
-import { makeEvmTx } from './evm-tx.js';
+import { makeEvmTx as makeEvmTxRaw } from './evm-tx.js';
+import { guardSigner } from './deposit-pause.js';
+const makeEvmTx = (deps) => guardSigner(makeEvmTxRaw(deps));
 
 if (!secp.etc.hmacSha256Sync) secp.etc.hmacSha256Sync = (k, ...m) => hmac(sha256, k, secp.etc.concatBytes(...m));   // evm-tx.js signs synchronously
 

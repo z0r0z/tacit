@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- One page, one inline module. The module's sha256 is pinned in script-src (build/build.mjs recomputes it and
      the ?cb= tokens on every build), so nothing else can run on this origin from here. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-udJrjA5CDcFh/ldSa4U76tjoOyExRRb801aTM2IGmU8=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' http://*.onion https://api.0xbow.io https://api.routescan.io https://fastrelay.xyz https://v1.privacypools.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://aggregator-api.kyberswap.com https://tacit-points.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://ethereum-rpc.publicnode.com https://mainnet.gateway.tenderly.co https://eth.drpc.org https://1rpc.io https://rpc.flashbots.net https://mainnet.base.org https://base-rpc.publicnode.com https://base-mainnet.public.blastapi.io https://base.drpc.org https://rpc.mainnet.chain.robinhood.com https://robinhood.drpc.org https://robinhood-rpc.publicnode.com https://tacit-evm-pool-keepers.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://public.pimlico.io https://api.candide.dev https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-j6puzb0WodHQGNBLvIr3i7TzofHfwJwO7SSMDNepDkc=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' http://*.onion https://api.0xbow.io https://api.routescan.io https://fastrelay.xyz https://v1.privacypools.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://aggregator-api.kyberswap.com https://tacit-points.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://ethereum-rpc.publicnode.com https://mainnet.gateway.tenderly.co https://eth.drpc.org https://1rpc.io https://rpc.flashbots.net https://mainnet.base.org https://base-rpc.publicnode.com https://base-mainnet.public.blastapi.io https://base.drpc.org https://rpc.mainnet.chain.robinhood.com https://robinhood.drpc.org https://robinhood-rpc.publicnode.com https://tacit-evm-pool-keepers.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://public.pimlico.io https://api.candide.dev https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
@@ -31,6 +31,7 @@
 <link rel="modulepreload" href="/evm-wallet.js?cb=997f4b15">
 <link rel="modulepreload" href="/identity-message.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
+<link rel="modulepreload" href="/deposit-pause.js">
 <link rel="modulepreload" href="/walletconnect.js?cb=4740866f">
 <link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/tacit-address.js">
@@ -42,7 +43,7 @@
 <link rel="modulepreload" href="/json-rpc.js">
 <link rel="modulepreload" href="/rpc-pace.js">
 <link rel="modulepreload" href="/evm-pool-tokens.js?cb=16e0e196">
-<link rel="modulepreload" href="/private-route.js?cb=6c16db65">
+<link rel="modulepreload" href="/private-route.js?cb=9a20546c">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <!-- preload:end -->
 <!-- The first reads go to these four: their connections open while the modules load. -->
@@ -987,6 +988,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <script type="module">
 import { secp, keccak_256, sha256, hmac, bytesToHex, hexToBytes, concatBytes } from '/vendor/tacit-deps.min.js';
 import { ETH_NODES, BASE_NODES, ROBINHOOD_NODES } from '/eth-nodes.js';
+import { assertNotPausedDeposit } from '/deposit-pause.js';
 import { prfBytesToScalar, prfLogin, prfRegister, loadPrfMap, savePrfMap, isPasskeyAvailable } from '/prf-wallet.js';
 import { knownWallets } from '/tacit-wallet-known.js?cb=ec5b5193';
 import { makeEvmWallet, declinedWords } from '/evm-wallet.js?cb=997f4b15';
@@ -1000,7 +1002,7 @@ import { addressId } from '/address-id.js?cb=01f14d36';
 import { addrView } from '/address-view.js?cb=58dd4914';
 import { qrSvg as qrMarkup } from '/qr.js?cb=7ca24213';
 import { keeperIdOf, KEEPERS as POOL_KEEPERS } from '/evm-pool-tokens.js?cb=16e0e196';
-import { keeperFetch, rpcFetch, walletRpcFetch, bundlerFetch, poolHistory, available as routeAvailable, enabled as routeOn, listRelays, setRouteEndpoints } from '/private-route.js?cb=6c16db65';
+import { keeperFetch, rpcFetch, walletRpcFetch, bundlerFetch, poolHistory, available as routeAvailable, enabled as routeOn, listRelays, setRouteEndpoints } from '/private-route.js?cb=9a20546c';
 globalThis.__tacitBundlerFetch ||= bundlerFetch();
 import { signBoxSync as signBox, boxSigOk as boxRecordOk } from '/box-record.js?cb=c66c8473';
 import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyWatch } from '/tab-key.js?cb=18dd5b40';
@@ -1466,7 +1468,7 @@ function otherWallet() { return knownWallets(KNOWN_IDS).other; }
 const viaText = (k) => ({ eth: `Ethereum ${short(k.address || '')}`, btc: `Bitcoin ${short(k.address || '', 6)}`, ext: `a key funded by ${short(k.address || '', 6)}`,
   passkey: `passkey “${k.label || 'Tacit'}”`, local: 'the key saved in this browser', key: 'a pasted key' })[k.mode] || 'your wallet';
 
-const TACIT_URL = '/tacit.js?cb=3bd2b968';
+const TACIT_URL = '/tacit.js?cb=7485cce8';
 const SHARED_NET = 'tacit-network-v1', PREV_NET = 'tacit-pay-prev-net-v1';
 const SHARED_WALLET_KEYS = ['tacit-eth-identity', 'tacit-btc-identity', 'tacit-active-mode-v1', 'tacit-ext-mode-v1', 'tacit-ext-state-v1',
   ...['mainnet', 'signet'].flatMap((n) => [`tacit-eth-identity:${n}`, `tacit-btc-identity:${n}`, `tacit-active-mode-v1:${n}`])];
@@ -1774,6 +1776,7 @@ async function ensureChain(id) {
 // A send through the wallet, with what the page asked for and the nonce the wallet most likely used noted (activity.js sendGuess): where no node holds the transaction (a wallet on a
 // private mempool) a speed-up can still be followed from it.
 async function walletSend(c, tx) {
+  assertNotPausedDeposit(tx);
   const A = await import('/activity.js').catch(() => null), ask = () => S.provider.request({ method: 'eth_sendTransaction', params: [tx] });
   return A?.sendGuess ? A.sendGuess({ read: await rpcOn(c), request: ask, from: tx.from, to: tx.to, value: tx.value ? BigInt(tx.value) : 0n, data: tx.data || '0x' }) : ask();
 }
@@ -3288,7 +3291,7 @@ let poolP = null, poolFor = null;
 function poolPanel() {
   if (poolFor !== S.key.pubHex) { poolP = null; poolFor = S.key.pubHex; }
   return (poolP ||= (async () => {
-    const ui = await import('/assoc-pool-ui.js?cb=e471a29d'), c = CHAINS[0], call = await rpcOn(c);
+    const ui = await import('/assoc-pool-ui.js?cb=bb0c7f15'), c = CHAINS[0], call = await rpcOn(c);
     return ui.makeAssocPanel({
       html, mount, copy, toast, fmt, parseUnits, short, amountField,
       tacitPriv: hexToBytes(S.key.priv),
@@ -3340,7 +3343,7 @@ async function largeWithdraw(c, onNotes) {
   const host = $('#lg-wd');
   if (!host) return null;
   try {
-    const m = await import('/fixed-pool-pay.js?cb=014b34b8');
+    const m = await import('/fixed-pool-pay.js?cb=f88aab6b');
     if (!host.isConnected) return null;
     const ctl = m.attachWithdraw({
       host, chain: c, store: kv, workerUrl: '/fixed-pool-worker.js?cb=2999c092',
@@ -3357,7 +3360,7 @@ async function largeIntake(c) {
   const host = $('#lg-in');
   if (!host) return null;
   try {
-    const m = await import('/fixed-pool-pay.js?cb=014b34b8');
+    const m = await import('/fixed-pool-pay.js?cb=f88aab6b');
     if (!host.isConnected) return null;
     return m.attachIntake({
       host, chain: c, store: kv,
@@ -3380,7 +3383,7 @@ async function largeCards(c, amountInput, hooks) {
   const host = $('#lg-split'), notesHost = $('#lg-notes');
   if (!host || !notesHost) return;
   try {
-    const m = await import('/fixed-pool-pay.js?cb=014b34b8');
+    const m = await import('/fixed-pool-pay.js?cb=f88aab6b');
     if (!host.isConnected) return;
     m.attach({
       host, notesHost, amountInput, chain: c, store: kv, workerUrl: '/fixed-pool-worker.js?cb=2999c092',
@@ -3401,7 +3404,7 @@ async function largeName(c, W) {
   const host = $('#lg-name');
   if (!host || !S.key || !S.keys) return;
   try {
-    const m = await import('/fixed-pool-pay.js?cb=014b34b8');
+    const m = await import('/fixed-pool-pay.js?cb=f88aab6b');
     if (!host.isConnected) return;
     m.attachName({
       host, account: () => S.wallet, shownBox: () => W.receiveBox, ownPool: () => S.key.bp,
@@ -4617,7 +4620,7 @@ function formReceive(f) {
       <p class="note" id="f-streg" role="status" hidden></p>
       <details class="otwhy" id="f-stqd"><summary>Show QR code</summary><div class="qrbox" id="f-stq"></div></details>
       <p class="note">Anyone can pay it from an ordinary wallet or app that sends to st:eth: addresses. Each payment lands at a fresh address only your key can find, so payments are not linked to you or to each other. The amount and time stay public. Find and move them in <a href="/#private-receive">Private receive</a>, where you can also register it so a payer needs only your 0x address.</p></div>`);
-  import('/stealth-receive.js?cb=1a926435').then((SR) => {
+  import('/stealth-receive.js?cb=7a909ca2').then((SR) => {
     const st = SR.stealthKeys(S.key.priv).st, v = $('#f-stv'), b = $('#f-stc');
     if (!v?.isConnected) return;
     v.textContent = st; b.disabled = false;
@@ -5510,6 +5513,7 @@ async function canBatch(c) {
   return ['supported', 'ready'].includes(caps[at(c.chainId) ?? at(0)]?.atomic?.status);
 }
 async function sendBatch(c, calls, sent = () => {}) {
+  assertNotPausedDeposit(calls);
   await ensureChain(c.chainId);
   let id;
   try {

@@ -1,4 +1,6 @@
 
+import { assertNotPausedDeposit } from './deposit-pause.js';
+
 const PROMPTS = new Set([
   'eth_requestAccounts', 'wallet_requestPermissions', 'personal_sign', 'eth_sign', 'eth_signTypedData', 'eth_signTypedData_v3', 'eth_signTypedData_v4',
   'eth_sendTransaction', 'wallet_switchEthereumChain', 'wallet_addEthereumChain', 'wallet_watchAsset', 'wallet_sendCalls',
@@ -57,7 +59,13 @@ export function guardProvider(provider, { quiet = QUIET_MS, retryQuiet = RETRY_Q
       }
     }
   };
-  const request = (args) => (PROMPTS.has(args?.method) ? prompted(args) : ask.call(provider, args));
+  const request = (args) => {
+    try {
+      if (args?.method === 'eth_sendTransaction') assertNotPausedDeposit(args.params?.[0]);
+      if (args?.method === 'wallet_sendCalls') assertNotPausedDeposit(args.params?.[0]?.calls || []);
+    } catch (e) { return Promise.reject(e); }
+    return PROMPTS.has(args?.method) ? prompted(args) : ask.call(provider, args);
+  };
   try { Object.defineProperty(provider, 'request', { value: request, writable: true, configurable: true }); } catch { }
   guarded.add(provider);
   return provider;
