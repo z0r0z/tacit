@@ -1334,7 +1334,9 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
           // A relay that cannot take this spend now (full, cannot front the gas, rate limiting this connection, its fee above what the spend was proved with)
           // says so before it sends anything: another relay may take it. The spend's fee is in its outputs, so it is built again for that relay's quote
           // (withRelays), not handed on as it is.
-          if (r.status === 429 || r.status === 503 || /^\d+$/.test(String(r.body?.needFee ?? ''))) {
+          // A relay whose own rules refuse this kind of spend (an outside relay that takes only some calls: a 400, 403 or 422 with nothing sent) is the same: another may take it.
+          const ruled = [400, 403, 422].includes(r.status) && !/revert|StaleRoot|WrongInsertionIndex|unknown membership root|Nullified|InvalidProof/i.test(why);
+          if (ruled || r.status === 429 || r.status === 503 || /^\d+$/.test(String(r.body?.needFee ?? ''))) {
             const next = await q.failover?.().catch(() => null);
             if (next) throw Object.assign(new Error('this relay cannot take the spend now; another will'), { retryWith: next });
           }
