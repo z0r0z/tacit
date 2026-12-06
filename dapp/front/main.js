@@ -1877,12 +1877,25 @@ let SHEET_CODE = null;
 const sheetsReady = lazy(() => import('/front/sheets.js?cb=e4f9229a').then((m) => { SHEET_CODE ||= m.default(sheetsCtx()); }));
 const withSheets = (f) => (SHEET_CODE ? f() : sheetsReady().then(f, () => {}));
 for (const k of ["wallet","eth","usdt","btc","pts","farm","borrow"]) render[k] = () => { if (!SHEET_CODE) withSheets(() => rerender(k)); };
+const walletStatusCopy = (title, subtitle) => html`<strong>${title}</strong><span>${subtitle}</span>`;
+const walletStatus = (title, subtitle, { loading = false, retry = false, action = '' } = {}) => html`
+  <div class="wallet-status${loading ? ' wallet-loading' : ''}${retry ? ' recover' : ''}" role="${loading ? 'status' : 'group'}">
+    <span class="wallet-status-mark" aria-hidden="true">
+      <img src="/brand/app-icon.svg" alt="" width="88" height="88">
+      <svg class="wallet-status-track" viewBox="0 0 104 104"><rect x="2" y="2" width="100" height="100" rx="28" pathLength="100"/></svg>
+      ${retry ? html`<span class="wallet-status-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5v5h-5m4.6 0a8 8 0 1 0-.8 7"/></svg></span>` : ''}
+    </span>
+    <span class="wallet-status-copy">${walletStatusCopy(title, subtitle)}</span>
+    <div class="wallet-status-actions">${action}</div>
+  </div>`;
 function loadWalletSheet() {
   const el = $('#wallet-body');
-  mount(el, html`<div class="wallet-loading" role="status"><p>Loading wallet…</p><div aria-hidden="true"><i></i><i></i><i></i></div></div>`);
+  mount(el, walletStatus('Loading wallet…', 'Preparing your sign-in options.', { loading: true }));
   sheetsReady().then(() => rerender('wallet'), () => {
     if (!el.closest('dialog').open || SHEET_CODE) return;
-    mount(el, html`<div class="wallet-loading" role="status"><p>Could not load the wallet.</p><button class="btn ghost" type="button">Reload</button></div>`);
+    mount(el, walletStatus('Couldn’t load the wallet', 'Check your connection and try again.', {
+      loading: true, retry: true, action: html`<button class="btn ghost" type="button">Try again</button>`,
+    }));
     $('button', el).onclick = () => location.reload();
   });
 }
@@ -2432,6 +2445,15 @@ function signIn(id, first = 'eth') {
 let signing = false, cancelSign = null, signStep = null;
 const SIGN_SAY = { account: 'Reading your wallet…', connect: 'Connect in your wallet.', sign: 'Sign the message in your wallet.', confirm: 'Sign once more to confirm.' };
 const SIGN_FIRST = { eth: 'Reading your wallet…', btc: 'Sign in your Bitcoin wallet. The first time, twice.', ext: 'Sign in your Bitcoin wallet.', passkey: 'Use your passkey when your browser asks.', local: 'Opening the key saved in this browser…' };
+const walletStatusStep = (step, info) => {
+  if (step === 'account') return ['Checking your wallet', 'Getting your account ready to sign in.'];
+  if (step === 'connect') return ['Connection requested', 'Open your wallet to approve the connection.'];
+  const instruction = step === 'confirm' ? 'Sign once more in your wallet.' : 'Sign the message in your wallet.';
+  return ['Signature requested', info?.of === 2 ? `Step ${step === 'confirm' ? 2 : 1} of 2 · ${instruction}` : instruction];
+};
+const walletStatusStart = (method) => method === 'eth' ? walletStatusStep('account')
+  : [method === 'passkey' ? 'Waiting for your passkey' : method === 'local' ? 'Opening your wallet' : 'Waiting for your wallet',
+    SIGN_FIRST[method] || 'Open your wallet to respond to the request.'];
 function wireSignIn(root, id, after) {
   loadUnified().catch(() => {});
   evm.warm();
@@ -2453,8 +2475,10 @@ function wireSignIn(root, id, after) {
     const title = $('#wallet-h'), back = $('#ws-back');
     const openKey = box.querySelector('[data-in="key"]');
     status.onclick = (event) => {
-      const method = event.target.closest('[data-ws-retry]')?.dataset.wsRetry;
-      if (method) box.querySelector(`[data-in="${method}"]:not([hidden])`)?.click();
+      const retry = event.target.closest('[data-ws-retry]');
+      if (retry) Array.from(box.querySelectorAll('[data-in]:not([hidden])')).find(b =>
+        b.dataset.in === retry.dataset.wsRetry && (b.dataset.provider || '') === retry.dataset.wsProvider)?.click();
+      else if (event.target.closest('[data-ws-methods]')) setView(entry, connect);
     };
     const syncImport = () => { openKey.disabled = signing || !input.value.trim(); };
     input.addEventListener('input', syncImport);
@@ -2512,23 +2536,43 @@ function wireSignIn(root, id, after) {
       rest.forEach((x) => { x.disabled = true; });
       const ac = new AbortController(), signal = ac.signal;
       const stop = new Promise((_, no) => { cancelSign = () => { ac.abort(); no(Object.assign(new Error('Cancelled in your wallet.'), { code: 4001 })); }; });
-      const wait = document.createElement('p');
-      wait.className = 'status wait';
       const how = k === 'known' ? known.mode : k === 'other' ? other.mode : k === 'wc' ? 'eth' : k === 'new' ? 'passkey' : k;
-      mount(wait, html`<span>${SIGN_FIRST[how] || 'Waiting for your wallet…'}</span> <button class="link" type="button">Cancel</button>`);
-      const cancel = wait.querySelector('button');
+      const useWalletStatus = entry && k !== 'key';
+      const cancelAction = html`<button class="link" type="button">Cancel</button>`;
+      const progress = document.createElement(useWalletStatus ? 'div' : 'p');
+      progress.className = useWalletStatus ? 'wait' : 'status wait';
+      if (useWalletStatus) {
+        const [title, subtitle] = walletStatusStart(how);
+        mount(progress, walletStatus(title, subtitle, { action: cancelAction }));
+      } else mount(progress, html`<span>${SIGN_FIRST[how] || 'Waiting for your wallet…'}</span> ${cancelAction}`);
+      const cancel = progress.querySelector('button');
       cancel.onclick = () => cancelSign?.();
-      const say = wait.querySelector('span');
+      const say = progress.querySelector(useWalletStatus ? '.wallet-status-copy' : 'span');
       let slow = null, slower = null;
       // what the last line says besides the wait: when the wallet was asked, and whether this page itself stayed responsive meanwhile (a wallet that is slow to show a request and a page that was too busy to ask for one need different answers)
       const t0 = performance.now();
       let lastStep = null, stepAt = t0, firstAt = null, lagMax = 0, tick = t0;
       const lagIv = setInterval(() => { const n = performance.now(); lagMax = Math.max(lagMax, n - tick - 250); tick = n; }, 250);
       const asked = () => `(${lastStep ? `Your wallet was asked at “${SIGN_SAY[lastStep]}” ${((firstAt - t0) / 1000).toFixed(1)} s after you pressed, ${Math.round((performance.now() - stepAt) / 1000)} s ago` : 'Your wallet has not been asked yet'}; this page ${lagMax > 2000 ? `froze for up to ${Math.round(lagMax / 1000)} s meanwhile` : 'stayed responsive'}.)`;
-      signStep = (x, i) => { if (SIGN_SAY[x]) { lastStep = x; stepAt = performance.now(); firstAt ??= stepAt; } if (SIGN_SAY[x]) say.textContent = `${SIGN_SAY[x]}${i?.of === 2 ? `${x === 'sign' ? ' The first time asks twice, so the same key opens every time.' : ''} Step ${x === 'confirm' ? 2 : 1} of 2.` : ''}`; clearTimeout(slow); clearTimeout(slower); slow = setTimeout(() => { say.textContent = 'Still waiting. Open your wallet to answer.'; slower = setTimeout(() => { say.textContent = `Nothing in your wallet? Cancel, then press again. If it keeps happening, reload this page. ${asked()}`; }, 15000); }, 10000); };
+      signStep = (x, i) => {
+        if (SIGN_SAY[x]) {
+          lastStep = x; stepAt = performance.now(); firstAt ??= stepAt;
+          if (useWalletStatus) mount(say, walletStatusCopy(...walletStatusStep(x, i)));
+          else say.textContent = `${SIGN_SAY[x]}${i?.of === 2 ? `${x === 'sign' ? ' The first time asks twice, so the same key opens every time.' : ''} Step ${x === 'confirm' ? 2 : 1} of 2.` : ''}`;
+        }
+        clearTimeout(slow); clearTimeout(slower);
+        slow = setTimeout(() => {
+          if (useWalletStatus) mount(say, walletStatusCopy('Waiting for your wallet', 'Open your wallet to respond to the request.'));
+          else say.textContent = 'Still waiting. Open your wallet to answer.';
+          slower = setTimeout(() => {
+            if (useWalletStatus) mount(say, walletStatusCopy('No response from your wallet', 'Cancel and check your wallet before trying again.'));
+            else say.textContent = `Nothing in your wallet? Cancel, then press again. If it keeps happening, reload this page. ${asked()}`;
+          }, 15000);
+        }, 10000);
+      };
       const more = box.querySelector('details.more-in') || box.querySelector('.more');
-      if (status && k !== 'key') status.append(wait);
-      const shown = status || k === 'key' ? null : setTimeout(() => { if (more?.isConnected) { more.style.display = 'none'; more.after(wait); } else box.append(wait); }, 600);
+      if (status && k !== 'key') status.append(progress);
+      const shown = status || k === 'key' ? null : setTimeout(() => { if (more?.isConnected) { more.style.display = 'none'; more.after(progress); } else box.append(progress); }, 600);
       const dlg = root.closest?.('dialog'), onClose = () => cancelSign?.();
       dlg?.addEventListener('close', onClose, { once: true });
       try {
@@ -2547,17 +2591,23 @@ function wireSignIn(root, id, after) {
         const cancelled = /cancel/i.test(e?.message || '') || e?.name === 'NotAllowedError' || e?.code === 4001 || e?.unlockCancelled || message === 'Cancelled in your wallet.';
         const restoreFocus = status && dlg?.open && document.activeElement === cancel;
         if (status && dlg?.open) {
-          const retry = entry && (k === 'known' || k === 'other');
-          mount(status, html`<p class="status${cancelled ? '' : ' err'}">${cancelled ? 'Sign-in cancelled. Try again when you’re ready.' : message}
-            ${retry ? html` <button class="link" type="button" data-ws-retry="${k}">Try again</button>` : ''}</p>`);
-          if (restoreFocus) requestAnimationFrame(() => {
+          if (useWalletStatus) {
+            const canGoBack = !$('#ws-back').hidden;
+            const subtitle = cancelled ? (canGoBack ? 'Go back to choose a different wallet.' : 'Try again or choose another sign-in method.') : message;
+            mount(status, walletStatus(cancelled ? 'Sign-in cancelled' : 'Couldn’t open wallet', subtitle, {
+              retry: true,
+              action: html`<button class="btn ghost" type="button" data-ws-retry="${k}" data-ws-provider="${b.dataset.provider || ''}">Try again</button>
+                ${canGoBack ? '' : html`<button class="link" type="button" data-ws-methods>Other methods</button>`}`,
+            }));
+          } else mount(status, html`<p class="status${cancelled ? '' : ' err'}">${cancelled ? 'Sign-in cancelled. Try again when you’re ready.' : message}</p>`);
+          if (restoreFocus || (useWalletStatus && !dlg.contains(document.activeElement))) requestAnimationFrame(() => {
             if (dlg.open) (dlg.querySelector('[data-ws-retry]') || (b.isConnected ? b : dlg.querySelector(`[data-in="${k}"]`)))?.focus({ preventScroll: true });
           });
         } else if (!cancelled && !status) toast(message, true);
       } finally {
         signing = false; cancelSign = null; signStep = null;
         clearInterval(lagIv); clearTimeout(shown); clearTimeout(slow); clearTimeout(slower);
-        wait.remove(); if (more && !status) more.style.display = ''; dlg?.removeEventListener('close', onClose);
+        progress.remove(); if (more && !status) more.style.display = ''; dlg?.removeEventListener('close', onClose);
         rest.forEach((x) => { x.disabled = false; });
         if (entry && k !== 'key') input.dispatchEvent(new Event('input'));
       }

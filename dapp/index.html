@@ -36,7 +36,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=7e197555">
+<link rel="modulepreload" href="/front/main.js?cb=81efc907">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -2465,10 +2465,62 @@ html:not([data-page="spx"]) {
   @keyframes ws-import-in { from { opacity: .65; } to { opacity: 1; } }
 }
 #sheet-wallet #w-tacit { margin: 0 0 12px; padding: 14px; }
-#sheet-wallet .wallet-loading { min-block-size: 256px; }
-#sheet-wallet .wallet-loading p { color: var(--mute); margin: 0 0 12px; min-block-size: 36px; }
-#sheet-wallet .wallet-loading > div { display: grid; gap: 8px; }
-#sheet-wallet .wallet-loading i { display: block; min-height: 68px; border-radius: 16px; background: var(--field); }
+#wallet-body:has(> .wallet-loading, > .wallet-entry-feedback) { min-block-size: 232px; }
+#wallet-body:has(.wallet-entry-feedback .wallet-status) { display: grid; }
+#wallet-body:has(.wallet-entry-feedback .wallet-status) > #ws-in { grid-area: 1 / 1; visibility: hidden; }
+#wallet-body:has(.wallet-entry-feedback .wallet-status) > .wl-foot { display: none; }
+#sheet-wallet .wallet-entry-feedback:has(.wallet-status) {
+  grid-area: 1 / 1;
+  align-content: center;
+  margin: 0;
+}
+#sheet-wallet .wallet-status {
+  display: grid;
+  justify-items: center;
+  align-items: center;
+  align-content: center;
+  grid-template-rows: 104px minmax(64px, auto) minmax(44px, auto);
+  gap: 10px;
+  min-inline-size: 0;
+  min-block-size: 232px;
+  padding-inline: 12px;
+  text-align: center;
+}
+#sheet-wallet .wallet-status-copy { display: grid; gap: 5px; max-inline-size: 30ch; overflow-wrap: anywhere; }
+#sheet-wallet .wallet-status-copy strong { color: var(--ink); font-size: 17px; font-weight: 600; line-height: 1.25; }
+#sheet-wallet .wallet-status-copy > span { color: var(--mute); font-size: 13px; line-height: 1.4; }
+#sheet-wallet .wallet-status-mark { position: relative; display: grid; place-items: center; inline-size: 104px; block-size: 104px; }
+#sheet-wallet .wallet-status-mark img { display: block; }
+#sheet-wallet .wallet-status-track { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; pointer-events: none; }
+#sheet-wallet .wallet-status-track rect { fill: none; stroke: var(--mute); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 18 82; }
+#sheet-wallet .wallet-status.recover .wallet-status-track rect { stroke: var(--err); stroke-dasharray: none; animation: wallet-status-error 1s ease-out forwards; }
+@keyframes wallet-status-error {
+  0%, 65% { opacity: 1; }
+  100% { opacity: 0; }
+}
+#sheet-wallet .wallet-status-badge {
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-end: 0;
+  display: grid;
+  place-items: center;
+  inline-size: 24px;
+  block-size: 24px;
+  border-radius: 50%;
+  background: var(--field);
+  color: var(--ink);
+  box-shadow: 0 0 0 2px var(--card);
+}
+#sheet-wallet .wallet-status-badge svg { inline-size: 14px; block-size: 14px; }
+#sheet-wallet .wallet-status-actions { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px 12px; }
+#sheet-wallet .wallet-status .wallet-status-actions button { min-height: 44px; margin: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  #sheet-wallet .wallet-status:not(.recover) .wallet-status-track rect { animation: wallet-status-trace 1.1s linear infinite; }
+  @keyframes wallet-status-trace { to { stroke-dashoffset: -100; } }
+}
+@media (prefers-reduced-motion: reduce) {
+  #sheet-wallet .wallet-status.recover .wallet-status-track rect { animation-timing-function: steps(1, end); }
+}
 dialog.mobile-drawer[data-sheet-exiting] { pointer-events: none; }
 .mobile-drawer-handle { display: none; }
 @media (max-width: 640px) {
@@ -3492,6 +3544,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=7e197555"></script>
+<script type="module" src="/front/main.js?cb=81efc907"></script>
 </body>
 </html>
