@@ -208,14 +208,13 @@ await t('a row holding less than a move costs says so and offers no move; one ho
 
 await t('while one button of a card works only that button shows it: the other stands still, and Copy says it copied', async () => {
   const w = world();
-  w.ctx.privateBox = async () => ({ address: '0x' + '6b'.repeat(20), min: '1000000000000000' });
   let release; const gate = new Promise((r) => { release = r; });
-  w.ctx.sendRaw = async () => { await gate; return '0x' + 'ff'.repeat(32); };
+  w.ctx.privateDeposit = async () => { await gate; return '0x' + 'ff'.repeat(32); };
   const { root, ui } = mount(w);
   await ui.scan();
   const a = SW.checksum(ethPay.to), mineBtn = () => root.querySelector(`[data-mineeth="${a}"]`), sendBtn = () => root.querySelector(`[data-sendeth="${a}"]`);
   assert.ok(mineBtn() && sendBtn(), 'a card that can do both offers both');
-  const run = ui.sendEth(a, { mine: true });
+  const run = ui.depositEth(a);
   await tick();
   assert.equal(mineBtn().getAttribute('aria-busy'), 'true'); assert.equal(mineBtn().textContent, 'Moving…');
   assert.equal(sendBtn().getAttribute('aria-busy'), null, 'Send is not the one working'); assert.equal(sendBtn().textContent, 'Send');
