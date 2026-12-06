@@ -169,7 +169,7 @@ export function makeInbox(ctx, root) {
   async function readSendCost() {
     try { const b = await ctx.rpc('eth_getBlockByNumber', ['latest', false]); S.sendCost = 21_300n * (BigInt(b.baseFeePerGas) * 2n + 10n ** 8n); } catch { S.sendCost = null; }
     // what a deposit into the pool from a one-time address keeps back for its own gas (stealth-receive.js DEPOSIT_GAS, at twice the base fee plus the tip)
-    S.depCost = S.sendCost != null ? (S.sendCost / 21_300n) * SR.DEPOSIT_GAS : null;
+    S.depCost = S.sendCost != null ? (S.sendCost / 21_300n) * (SR.DEPOSIT_GAS ?? 600_000n) : null;
   }
   const moveMinimum = () => (S.terms ? SW.moveMinimumWei(S.terms.sweepFee, S.terms.minUnits) : null);
   const hitOf = async (addr) => {
@@ -196,7 +196,7 @@ export function makeInbox(ctx, root) {
   // wallet's own note. No keeper and no minimum: what the gas leaves goes in.
   async function depositEth(addr) {
     if (S.busy) return;
-    S.busy = addr; say('Reading what this address can deposit…');
+    S.busy = addr; S.act = 'move'; say('Reading what this address can deposit…');
     try {
       const hit = await hitOf(addr), room = await SR.depositRoom({ rpcCall: ctx.rpc, address: addr });
       if (room.amount <= 0n) { say(`Depositing it takes about ${fmtEth(room.fee)} ETH in network fees right now, more than it holds.`, true); return; }
@@ -209,7 +209,7 @@ export function makeInbox(ctx, root) {
     if (S.busy) return;
     const to = String(S.dest[addr] || '').trim();
     if (!/^0x[0-9a-fA-F]{40}$/.test(to)) return say('Type the 0x address to send it to.', true);
-    S.busy = addr; S.act = mine ? 'move' : 'send'; say('Signing with the one-time key…');
+    S.busy = addr; S.act = 'send'; say('Signing with the one-time key…');
     try {
       // signed for the chain the page is on (1: the TAC token and its leader are Ethereum's), not for the one a node says
       const tx = await SR.sweepEthTx({ rpcCall: ctx.rpc, hit: await hitOf(addr), to, chainId: ctx.chainId ?? 1 });
@@ -242,8 +242,8 @@ export function makeInbox(ctx, root) {
       head.push(`${fmt18(held.eth, 6)} ETH`);
       if (S.sendCost != null && held.eth <= S.sendCost) acts.push(`<p class="note warn">Sending it on takes about ${fmtEth(S.sendCost)} ETH in network fees right now, more than it holds. Fees follow Ethereum gas, so it may be sendable later.</p>`);
       else {
-        const fits = !!ctx.privateDeposit && S.depCost != null && held.eth > S.depCost + 10n ** 12n;
-        if (ctx.privateDeposit && S.depCost != null && !fits) acts.push(`<p class="note mute">Moving it into your private balance takes about ${fmtEth(S.depCost)} ETH in network fees right now, about what it holds, so send it to an address.</p>`);
+        const fits = !!ctx.privateDeposit && !!SR.oneTimeSigner && S.depCost != null && held.eth > S.depCost + 10n ** 12n;
+        if (ctx.privateDeposit && SR.oneTimeSigner && S.depCost != null && !fits) acts.push(`<p class="note mute">Moving it into your private balance takes about ${fmtEth(S.depCost)} ETH in network fees right now, about what it holds, so send it to an address.</p>`);
         if (fits) acts.push(`${btn('', `data-mineeth="${esc(h.stealthAddress)}"`, 'move', 'Move into my private ETH balance', 'Moving…')}<p class="note mute">This address deposits it into the pool itself, to your own private balance, where it is private again. The network fee, about ${fmtEth(S.depCost)} ETH now, comes out of it.</p>`);
         acts.push(`<div class="st-send"><label class="st-or" for="st-d-${esc(h.stealthAddress)}">${fits ? 'Or send it to an address' : 'Send it to an address'}</label><div class="st-send-row"><input class="addr" id="st-d-${esc(h.stealthAddress)}" type="text" placeholder="0x… address to send it to" autocomplete="off" spellcheck="false" autocapitalize="off" data-dest="${esc(h.stealthAddress)}" value="${esc(S.dest[h.stealthAddress] || '')}">${btn(' ghost', `data-sendeth="${esc(h.stealthAddress)}"`, 'send', 'Send', 'Sending…')}</div><p class="note warn">Sending it on links this one-time address to the one you type. A fresh address keeps it private.</p></div>`);
       }
@@ -307,5 +307,5 @@ export function makeInbox(ctx, root) {
   if (S.hits.length) readHeld();
   // reads the Announcer again from the first block a payment to this wallet could be in (what was found stays: a payment seen twice is one row)
   function rescan() { return scan({ from: Number(ctx.scanFrom ?? 0) }); }
-  return { paint, registration, scan, rescan, register, registerPq, reshield, sendEth, readHeld, ready, state: S, keys };
+  return { paint, registration, scan, rescan, register, registerPq, reshield, sendEth, depositEth, readHeld, ready, state: S, keys };
 }
