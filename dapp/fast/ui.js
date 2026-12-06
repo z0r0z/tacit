@@ -4,7 +4,7 @@ import { minutesFor } from './route.js';
 import { sweepRoom } from './sweep.js';
 import { viaSats, DESTS, destOf, estimateText } from './via-sats.js';
 import { costBySize, waitLevels } from './ladder.js';
-import { feeOf, meetsPrice, noWorse, offersLineage } from '../fastbridge-price.js';
+import { feeOf, meetsPrice, noWorse, offersLineage, offersLong, offersPool } from '../fastbridge-price.js';
 export { fmtTac, parseTac, slowNet, lineageText };
 const pct = (fee, of) => (of > 0n ? `${(Number((fee * 1000000n) / of) / 10000).toFixed(2)}%` : '');
 // a price in hundredths of a percent, as the page says it
@@ -476,24 +476,32 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, se
           S.checking = true; note(checking); paintForm();
           const onProgress = (read) => { if (seq === S.seq && S.checking) { S.note = `${checking} ${Number(read).toLocaleString('en-US')} transfers read so far.`; paintNote(); } };
           let c = null, at = -1, refused = null, unread = null;
+          const refusedClasses = new Set();
           const costFrom = async () => {
             for (let i = 0; i < S.quotes.length && at < 0; i++) {
               const x = S.quotes[i];
               try { c = await sess.cost({ quote: x.quote, provider: x.provider, onProgress }); at = i; }
               catch (e) {
-                if (e && e.code === 'lineage') { refused ||= e; continue; }
+                if (e && ['lineage', 'long', 'pool'].includes(e.code)) { refused ||= e; refusedClasses.add(e.code); continue; }
                 if (e && e.code === 'lineage_unread') unread = e;
                 c = null; at = i;
               }
             }
           };
           await costFrom();
-          // every provider turned this history away: those that name a price for it (`lineageBps`) are asked for that, and the lock goes to one of them
-          if (at < 0 && refused && seq === S.seq) {
-            const priced = others().filter((p) => offersLineage(p.terms) && units >= p.terms.minAmount && units <= capOf(p));
+          // ask only providers that price the one history class every initial provider refused
+          if (at < 0 && refusedClasses.size === 1 && seq === S.seq) {
+            const historyClass = [...refusedClasses][0];
+            const offers = historyClass === 'long' ? offersLong : historyClass === 'pool' ? offersPool : offersLineage;
+            const option = historyClass === 'long' ? { long: true } : historyClass === 'pool' ? { pool: true } : { lineage: true };
+            const priced = others().filter((p) => offers(p.terms) && units >= p.terms.minAmount && units <= capOf(p));
             if (priced.length) {
-              const r2 = await sess.quoteAll(priced, units, { ...wantPrice(units), lineage: true });
-              if (seq === S.seq && r2.quotes.length) { S.quotes = pinFirst(r2.quotes); S.quote = S.quotes[0].quote; S.best = S.quotes[0].provider; S.lineagePriced = true; refused = null; await costFrom(); }
+              const r2 = await sess.quoteAll(priced, units, { ...wantPrice(units), ...option });
+              if (seq === S.seq && r2.quotes.length) {
+                S.quotes = pinFirst(r2.quotes); S.quote = S.quotes[0].quote; S.best = S.quotes[0].provider;
+                S.lineagePriced = true; refused = null; unread = null; c = null; at = -1;
+                await costFrom();
+              }
             }
           }
           if (seq !== S.seq || S.sess !== sess) return;
@@ -503,7 +511,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, se
           if (at > 0) { S.quotes = [S.quotes[at], ...S.quotes.filter((_, k) => k !== at)]; S.quote = S.quotes[0].quote; S.best = S.quotes[0].provider; }
           if (unread) note(wording(unread), true);
           if (c) { S.cost = c; if (c.short) note(shortText(c), true); }
-          if (S.lineagePriced && !unread && !(c && c.short)) note(`This TAC’s history is one the bridge’s proof does not follow, so ${S.best && S.best.name ? S.best.name : 'the provider'} takes it for a higher fee, shown below.`);
+          if (S.lineagePriced && !unread && !(c && c.short)) note(`This TAC’s history needs a special bridge fee, so ${S.best && S.best.name ? S.best.name : 'the provider'} takes it for a higher fee, shown below.`);
           paintForm();
         }
       } catch (e) { if (seq === S.seq) { S.checking = false; note(wording(e), true); paintForm(); } }
@@ -624,7 +632,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, se
     try {
       const soon = Math.floor(Date.now() / 1000) + 150;
       if (quotes.some((x) => Number(x.quote.validUntil) <= soon)) {
-        const r = await S.sess.quoteAll(quotes.map((x) => x.provider), S.quote.btcValue, { ...wantPrice(S.quote.btcValue), ...(S.quote.lineage ? { lineage: true } : {}) });
+        const r = await S.sess.quoteAll(quotes.map((x) => x.provider), S.quote.btcValue, { ...wantPrice(S.quote.btcValue), ...(S.quote.lineage ? { lineage: true } : {}), ...(S.quote.long ? { long: true } : {}), ...(S.quote.pool ? { pool: true } : {}) });
         if (!r.quotes.length) throw new Error('the quote expired');
         quotes = pinFirst(r.quotes);
       }
@@ -707,6 +715,9 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, se
     if (slowNet(e)) return 'Ethereum is slow to answer right now. This page tries again on its own.';
     if (e && e.code === 'lineage') return (S.lineageNote = lineageText(e));
     if (e && e.code === 'lineage_unread') return 'Could not read this TAC’s history from Bitcoin just now, so nothing was locked. Press again to try once more.';
+    if (e && e.code === 'long') return 'This TAC has a long transfer history that this provider does not take at its regular fee. Nothing was locked.';
+    if (e && e.code === 'pool') return 'This TAC came out of the shielded pool, which this provider does not take at its regular fee. Nothing was locked.';
+    if (e && e.code === 'mixed') return 'This TAC has multiple history types that the provider does not take. Nothing was locked; try a different amount or provider.';
     if (/already part of a swap/.test(m)) return 'This note is already in a bridge.';
     if (/do not cover the amount/.test(m)) return 'Your TAC on Bitcoin does not cover that amount in one go.';
     if (/quote expired|expires too soon/.test(m)) return 'The quote ran out. Try again.';

@@ -18,9 +18,9 @@ import { makeEsploraBtcChain } from '/fastbridge-btc.js?cb=a2ae8bc3';
 import * as EN from '/eth-nodes.js';   // (a namespace: eth-nodes.js has no cache token)
 import { makeFastBridgeEvm, makeTxTracer, makeNodeQuorum, TRACE_NODES } from '/fastbridge-evm.js?cb=f4571cf4';
 import { makeHttpCounter, makeCounter } from '/fastbridge-http.js';
-import { makeFastBridgeMarket, makeFastBridgeClient, makeLocalStore } from '/fastbridge-client.js?cb=50dcff07';
-import { makeLpService } from '/fastbridge-provider.js?cb=12f88c9e';
-import { makeMailboxCounter, makeMailboxCall, makeMailboxServer, makeAdPublisher, gatewayOf, defaultAdName } from '/fastbridge-mailbox.js?cb=ac593593';
+import { makeFastBridgeMarket, makeFastBridgeClient, makeLocalStore } from '/fastbridge-client.js?cb=27438e5b';
+import { makeLpService } from '/fastbridge-provider.js?cb=01b871d0';
+import { makeMailboxCounter, makeMailboxCall, makeMailboxServer, makeAdPublisher, gatewayOf, defaultAdName } from '/fastbridge-mailbox.js?cb=4f40f857';
 import { makeReverseClient, makeReverseCounter, makeHttpCall } from '/fastbridge-reverse-client.js?cb=ab82771e';
 import { makeBoardClient } from '/fastbridge-board-client.js?cb=b3c3ac03';
 import { adLabel } from '/fastbridge-board.js';
@@ -29,9 +29,9 @@ import { makeBtcBind, openBoundNote, fastLaneNote, makePoolRoots } from '/btc-bi
 import { p2trAddress } from '/crossout-notes.js?cb=63153972';
 import { TETH_ASSET, tethBtcTx, sortNotes, liveReader } from '/fastbridge-teth.js?cb=f20e803c';
 import { secp, sha256, keccak_256, hmac, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { PROVIDER_DEFAULTS } from '/fast/discover.js?cb=6873210f';
+import { PROVIDER_DEFAULTS } from '/fast/discover.js?cb=ff391cfc';
 import { splitAmount, assignNotes, reachable } from '/fast/sweep.js';   // the same URL ui.js, route.js and ladder.js reach: one instance
-export { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=6873210f';
+export { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=ff391cfc';
 
 export const TAC_ASSET = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
 // four explorers, tried in turn: one busy or rate-limited explorer does not stop a swap (every page that uses this allows all four)
@@ -69,7 +69,7 @@ export function untrackedFirst(notes, tracks, covers) {
 // be followed is left out and the pick made again; when what is left covers nothing, the error says what was left out (code 'lineage'), and
 // one the service could not tell about stops the lock too (code 'lineage_unread'), since a lock built on a guess costs the same.
 export const noteId = (n) => `${n.txid}:${n.vout}`;
-export async function followed(tiers, pick, vet) {
+export async function followed(tiers, pick, vet, opts = {}) {
   const refused = new Map();
   for (const tier of tiers) {
     let set = tier.filter((n) => !refused.has(noteId(n)));
@@ -77,20 +77,27 @@ export async function followed(tiers, pick, vet) {
       const p = await pick(set);
       if (!p) break;
       const verdicts = await vet(p);
-      const bad = p.filter((n) => verdicts.get(noteId(n))?.state === 'unprovable');
+      const unread = p.filter((n) => { const v = verdicts.get(noteId(n)); return !v || v.state === 'unread'; });
+      if (unread.length) throw Object.assign(new Error('fastbridge: lineage unread: the history of this TAC could not be read from Bitcoin just now'), { code: 'lineage_unread', unread: unread.map(noteId) });
+      const allowed = (v) => v?.state === 'tracked' || v?.state === 'traced'
+        || (opts.lineage && v?.state === 'unprovable' && v?.through !== 'shielded')
+        || (opts.long && v?.state === 'long')
+        || (opts.pool && v?.state === 'unprovable' && v?.through === 'shielded');
+      const bad = p.filter((n) => !allowed(verdicts.get(noteId(n))));
       if (bad.length) {
         for (const n of bad) refused.set(noteId(n), { txid: n.txid, vout: n.vout, amount: n.amount, ...verdicts.get(noteId(n)) });
         set = set.filter((n) => !refused.has(noteId(n)));
         continue;
       }
-      const unread = p.filter((n) => { const v = verdicts.get(noteId(n)); return !v || v.state === 'unread'; });
-      if (unread.length) throw Object.assign(new Error('fastbridge: lineage unread: the history of this TAC could not be read from Bitcoin just now'), { code: 'lineage_unread', unread: unread.map(noteId) });
       return set;
     }
   }
   if (refused.size) {
     const last = tiers[tiers.length - 1], left = last.filter((n) => !refused.has(noteId(n))).reduce((s, n) => s + BigInt(n.amount), 0n);
-    throw Object.assign(new Error('fastbridge: lineage: a note this lock would spend has a history the bridge\'s proof does not follow'), { code: 'lineage', refused: [...refused.values()], left });
+    const bad = [...refused.values()];
+    const classes = new Set(bad.map((v) => v.state === 'long' ? 'long' : v.state === 'unprovable' && v.through === 'shielded' ? 'pool' : 'lineage'));
+    const historyClass = classes.size === 1 ? [...classes][0] : 'mixed';
+    throw Object.assign(new Error(`fastbridge: ${historyClass}: a note this lock would spend has a history this quote does not take`), { code: historyClass, refused: bad, left });
   }
   return tiers[tiers.length - 1];
 }
@@ -99,11 +106,11 @@ export async function followed(tiers, pick, vet) {
 // from Ethereum) refuses a lock that spends such a note, as the bridge's own check does; one that takes any says so in its terms.
 // `vet(notes)` is as for `followed`; the screen is the provider machine's `policy.screen`: { why, retry } to refuse a lock, null to go on.
 export function lineageScreen(vet) {
-  // `lineage`: the quote the lock is for was priced for such a history (the provider's `lineageBps`), so a note the proof cannot follow is let through; one that could not be read is not
-  return async (inputs, { lineage = false } = {}) => {
+  return async (inputs, { lineage = false, long = false, pool = false } = {}) => {
     const verdicts = await vet(inputs);
     const at = (n) => verdicts.get(noteId(n));
-    if (!lineage && inputs.some((n) => at(n)?.state === 'unprovable')) return { why: 'a note this lock spends has a history the bridge\'s proof does not follow, which this provider does not take' };
+    const allowed = (v) => v?.state === 'tracked' || v?.state === 'traced' || (lineage && v?.state === 'unprovable' && v?.through !== 'shielded') || (long && v?.state === 'long') || (pool && v?.state === 'unprovable' && v?.through === 'shielded');
+    if (inputs.some((n) => at(n) && at(n).state !== 'unread' && !allowed(at(n)))) return { why: 'a note this lock spends has a history this quote does not take; the proof does not follow it' };
     if (inputs.some((n) => !at(n) || at(n).state === 'unread')) return { why: 'the history of a note could not be read just now', retry: true };
     return null;
   };
@@ -199,8 +206,8 @@ export async function openFast({ T, withKey, ux, priv, pubHex, pins = {}, wallet
   // follows: the notes the lock would spend are looked at first (`followed`) and one it would refuse is left out. A provider that takes any
   // TAC (`terms.anyTac`) is given whatever covers the amount, with no look at all. So a holder never picks a kind of TAC: the lock goes
   // to the best provider that takes what it must spend.
-  const takesAny = (x) => !!(x.quote && x.quote.lineage === true) || !!(x.provider && x.provider.terms && x.provider.terms.anyTac);
-  const pool = async (quotes, only, any = false, onProgress = null) => {
+  const takesAny = (x) => !!(x.provider && x.provider.terms && x.provider.terms.anyTac);
+  const pool = async (quotes, only, any = false, onProgress = null, classOpts = {}) => {
     const all = await notes();
     let tiers;
     if (only) {
@@ -213,17 +220,17 @@ export async function openFast({ T, withKey, ux, priv, pubHex, pins = {}, wallet
     if (!quotes.length || (!vet && !any)) return tiers[0];
     const client = market.clientFor(quotes[0].provider.ref), amount = quotes[0].quote.btcValue;
     const pick = async (set) => { const p = client.pickNotes(await client.freeNotes(set), amount); return p && p.notes; };
-    return followed(tiers, pick, any ? async (ns) => new Map(ns.map((n) => [noteId(n), { state: 'tracked' }])) : (ns) => vet(ns, { onProgress }));
+    return followed(tiers, pick, any ? async (ns) => new Map(ns.map((n) => [noteId(n), { state: 'tracked' }])) : (ns) => vet(ns, { onProgress }), classOpts);
   };
   // The quotes are tried best first, each with the notes its provider takes; one whose notes the bridge's proof cannot follow is passed
   // over for a provider that takes any TAC, and when there is none the holder is told (code 'lineage') and nothing is locked.
   async function begin(quotes, only, onProgress) {
     const plans = new Map();
-    const planFor = (any) => { if (!plans.has(any)) plans.set(any, pool(quotes, only, any, onProgress).then((notes) => ({ notes }), (error) => ({ error }))); return plans.get(any); };
+    const planFor = (x) => { const q = x.quote || {}; const opts = { lineage: q.lineage === true, long: q.long === true, pool: q.pool === true }; const key = JSON.stringify([takesAny(x), opts]); if (!plans.has(key)) plans.set(key, pool(quotes, only, takesAny(x), onProgress, opts).then((notes) => ({ notes }), (error) => ({ error }))); return plans.get(key); };
     let refused = null, last = null;
     for (const x of quotes) {
-      const plan = await planFor(takesAny(x));
-      if (plan.error) { if (plan.error.code === 'lineage') { refused ||= plan.error; continue; } throw plan.error; }
+      const plan = await planFor(x);
+      if (plan.error) { if (['lineage', 'long', 'pool', 'mixed'].includes(plan.error.code)) { refused ||= plan.error; continue; } throw plan.error; }
       try { return await market.start({ quotes: [x], notes: plan.notes }); } catch (e) {
         last = e;
         if (!/cannot hold that amount/.test(String((e && e.message) || e))) throw e;
@@ -279,7 +286,7 @@ export async function openFast({ T, withKey, ux, priv, pubHex, pins = {}, wallet
     // what the lock would cost on Bitcoin for a quote and whether the address can pay it (nothing is stored or sent)
     cost: async ({ quote, provider, only, onProgress }) => {
       const ref = provider ? provider.ref : null, p = provider || { ref };
-      return market.clientFor(ref).cost({ quote, notes: await pool([{ provider: p, quote }], only, takesAny({ provider: p }), onProgress) });
+      return market.clientFor(ref).cost({ quote, notes: await pool([{ provider: p, quote }], only, takesAny({ provider: p }), onProgress, { lineage: quote.lineage === true, long: quote.long === true, pool: quote.pool === true }) });
     },
     start: async ({ quotes, only, onProgress }) => begin(quotes, only, onProgress),
     // Which providers could take a lock for `units` of this key's TAC: 'all' (it can be built from notes the bridge's proof follows, so any
@@ -289,7 +296,7 @@ export async function openFast({ T, withKey, ux, priv, pubHex, pins = {}, wallet
       const client = market.clientFor(null), all = await notes();
       const pick = async (set) => { const p = client.pickNotes(await client.freeNotes(set), units); return p && p.notes; };
       if (!vet || !(await pick(all))) return vet ? 'none' : 'all';
-      try { await followed([all], pick, (ns) => vet(ns)); return 'all'; } catch (e) { if (e && e.code === 'lineage') return 'any'; throw e; }
+      try { await followed([all], pick, (ns) => vet(ns)); return 'all'; } catch (e) { if (e && ['lineage', 'long', 'pool', 'mixed'].includes(e.code)) return 'any'; throw e; }
     },
     records: market.records, run, recover: market.recover,
   };
@@ -602,7 +609,7 @@ export async function openProvider({ T, withKey, ux, priv, pubHex, boards = [], 
   const screen = lineageScreen(vet);
   const configOf = (s) => ({
     claimPub, csvBlocks: 144, alertSecs: 3600, anyTac: s.anyTac !== false,
-    quote: { btcAsset: asset.btcAsset, evmAsset: asset.evmAsset, minAmount: s.minAmount, maxAmount: s.maxAmount, feeBps: s.feeBps, flatFee: s.flatFee, validSecs: 600, ...(s.anyTac === false && Number.isInteger(s.lineageBps) && s.lineageBps > 0 ? { lineageBps: s.lineageBps } : {}) },
+    quote: { btcAsset: asset.btcAsset, evmAsset: asset.evmAsset, minAmount: s.minAmount, maxAmount: s.maxAmount, feeBps: s.feeBps, flatFee: s.flatFee, validSecs: 600, ...(s.anyTac === false && Number.isInteger(s.lineageBps) && s.lineageBps > 0 ? { lineageBps: s.lineageBps } : {}), ...(s.anyTac === false && Number.isInteger(s.longBps) && s.longBps > 0 ? { longBps: s.longBps } : {}), ...(s.anyTac === false && Number.isInteger(s.poolBps) && s.poolBps > 0 ? { poolBps: s.poolBps } : {}) },
     policy: {
       minCsv: 72, evmWindowSecs: 4 * 3600, minClaimSecs: 3600, claimSlackSecs: 7200, roundSecs: 600, refundMarginSecs: 600, maxOfferAgeSecs: 3600,
       minAmount: s.minAmount, maxAmount: s.maxAmount, minConfsFor: confs, ...(s.anyTac === false ? { screen } : {}),
