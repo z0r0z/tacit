@@ -19,6 +19,7 @@ export const API_CARRIED = [
   ['POST', /^\/confidential\/(submit|landed|arm)$/],
   ['POST', /^\/prover\/pool\/hold$/],
   ['POST', /^\/shop\/order$/],
+  ['POST', /^\/take-presig$/],          // a pre-signed take (dapp/take-presig.js), posted where the API sees the forwarder, not the poster
   ['GET', /^\/prover\/board$/],          // which prover machine takes sealed work, asked at the moment of a private buy          // a private buy's order (dapp/shop/cards-private.js): the API sees the forwarder, not the buyer
 ];
 const TOKEN = /^[0-9a-f]{12}$/;
