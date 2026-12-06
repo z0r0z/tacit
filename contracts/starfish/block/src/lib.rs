@@ -964,7 +964,7 @@ fn worth_at_least(shares: u64, min: u128, prev: &State) -> bool {
 // ──────────────────── a block ────────────────────
 
 /// A spend of the block's own: its public values, its proof and the rest of its body.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SpendIn {
     pub publics: [[u8; 32]; PUBLICS],
     pub proof: Vec<u8>,
@@ -1101,6 +1101,128 @@ pub fn apply<R: Relation>(prev: &State, own: &[SpendIn], queued: &[Vec<u8>], mem
         shares,
     };
     Ok((next, out, lists))
+}
+
+// ──────────────────── the block program's input ────────────────────
+
+/// Everything `apply` takes, as whoever builds a block hands it to the block program (`to_bytes`), which runs it (`run`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockIn {
+    pub prev: State,
+    pub own: Vec<SpendIn>,
+    pub queued: Vec<Vec<u8>>,
+    pub members: Vec<Vec<Option<NfMember>>>,
+    pub nfw: Vec<NfWitness>,
+    pub time: u64,
+}
+
+/// Reads `BlockIn` bytes front to back.
+struct Reader<'a>(&'a [u8]);
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+        let (a, rest) = (n <= self.0.len()).then(|| self.0.split_at(n))?;
+        self.0 = rest;
+        Some(a)
+    }
+
+    fn count(&mut self) -> Option<usize> {
+        Some(u32::from_be_bytes(self.take(4)?.try_into().ok()?) as usize)
+    }
+
+    fn sized(&mut self) -> Option<&'a [u8]> {
+        let n = self.count()?;
+        self.take(n)
+    }
+}
+
+impl BlockIn {
+    /// The state, the time (u64 BE), then each list as a u32 BE count and its items: a spend as its public values, then its proof and
+    /// its data each with a u32 BE length; a posted entry with a u32 BE length; a posted entry's answers as a count, each a byte (0
+    /// none, 1 a member) and the member's bytes after a 1; a nullifier witness as its bytes.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        fn count(b: &mut Vec<u8>, n: usize) {
+            b.extend_from_slice(&u32::try_from(n).expect("a count that fits in 32 bits").to_be_bytes());
+        }
+        let mut b = self.prev.to_bytes();
+        b.extend_from_slice(&self.time.to_be_bytes());
+        count(&mut b, self.own.len());
+        for s in &self.own {
+            b.extend(s.publics.concat());
+            count(&mut b, s.proof.len());
+            b.extend_from_slice(&s.proof);
+            let d = s.data.to_bytes();
+            count(&mut b, d.len());
+            b.extend(d);
+        }
+        count(&mut b, self.queued.len());
+        for p in &self.queued {
+            count(&mut b, p.len());
+            b.extend_from_slice(p);
+        }
+        count(&mut b, self.members.len());
+        for answers in &self.members {
+            count(&mut b, answers.len());
+            for m in answers {
+                match m {
+                    None => b.push(0),
+                    Some(m) => {
+                        b.push(1);
+                        b.extend(m.to_bytes());
+                    }
+                }
+            }
+        }
+        count(&mut b, self.nfw.len());
+        for w in &self.nfw {
+            b.extend(w.to_bytes());
+        }
+        b
+    }
+
+    /// The input `to_bytes` wrote, when `b` is exactly one.
+    pub fn from_bytes(b: &[u8]) -> Option<BlockIn> {
+        let mut r = Reader(b);
+        let prev = State::from_bytes(r.take(STATE_LEN)?)?;
+        let time = u64::from_be_bytes(r.take(8)?.try_into().ok()?);
+        let mut own = vec![];
+        for _ in 0..r.count()? {
+            let p = r.take(32 * PUBLICS)?;
+            let publics = core::array::from_fn(|i| p[32 * i..32 * i + 32].try_into().expect("32 bytes"));
+            let proof = r.sized()?.to_vec();
+            let data = SpendData::from_bytes(r.sized()?)?;
+            own.push(SpendIn { publics, proof, data });
+        }
+        let mut queued = vec![];
+        for _ in 0..r.count()? {
+            queued.push(r.sized()?.to_vec());
+        }
+        let mut members = vec![];
+        for _ in 0..r.count()? {
+            let mut answers = vec![];
+            for _ in 0..r.count()? {
+                answers.push(match r.take(1)?[0] {
+                    0 => None,
+                    1 => Some(NfMember::from_bytes(r.take(NF_MEMBER_LEN)?)?),
+                    _ => return None,
+                });
+            }
+            members.push(answers);
+        }
+        let mut nfw = vec![];
+        for _ in 0..r.count()? {
+            nfw.push(NfWitness::from_bytes(r.take(NF_WITNESS_LEN)?)?);
+        }
+        r.0.is_empty().then_some(BlockIn { prev, own, queued, members, nfw, time })
+    }
+}
+
+/// The block program: a block's input (`BlockIn::to_bytes`) to the fourteen words its proof commits (`BlockOut::encode`), or why
+/// there is no block. A zkVM guest commits what this returns.
+pub fn run<R: Relation>(input: &[u8]) -> Result<Vec<u8>, String> {
+    let b = BlockIn::from_bytes(input).ok_or("input that is no block's")?;
+    let (_, out, _) = apply::<R>(&b.prev, &b.own, &b.queued, &b.members, &b.nfw, b.time)?;
+    Ok(out.encode())
 }
 
 #[cfg(test)]

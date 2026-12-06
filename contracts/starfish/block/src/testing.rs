@@ -155,7 +155,11 @@ impl Chain {
         let (taken, keys) = plan::<Sham>(&self.state, own, queued, &members)?;
         let mut nfs = self.nfs.clone();
         let nfw: Vec<NfWitness> = keys.iter().map(|k| nfs.insert(k)).collect();
+        let input = BlockIn { prev: self.state.clone(), own: own.to_vec(), queued: queued.to_vec(), members: members.clone(), nfw: nfw.clone(), time };
+        let bytes = input.to_bytes();
+        assert_eq!(BlockIn::from_bytes(&bytes).as_ref(), Some(&input), "the block program's input reads back");
         let (next, out, data) = apply::<Sham>(&self.state, own, queued, &members, &nfw, time)?;
+        assert_eq!(run::<Sham>(&bytes), Ok(out.encode()), "the block program run on its input commits the block's words");
         assert_eq!(next.nf_root, nfs.root(), "the full tree and the block agree");
         self.state = next;
         self.nfs = nfs;
