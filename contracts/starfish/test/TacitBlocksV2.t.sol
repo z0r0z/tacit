@@ -96,6 +96,7 @@ contract TacitBlocksV2Test is Test {
         bytes exits;
         uint256 pool;
         uint256 shares;
+        uint256 ethFees;
     }
 
     function _lh(uint8 tag, uint256 count, bytes memory items) internal pure returns (bytes32) {
@@ -117,7 +118,7 @@ contract TacitBlocksV2Test is Test {
         w[10] = bytes32(uint256(chain.queued()));
         w[11] = chain.queueHash(chain.queued());
         w[12] = bytes32(block.timestamp);
-        w[13] = bytes32((b.pool << 64) | b.shares);
+        w[13] = bytes32((b.ethFees << 128) | (b.pool << 64) | b.shares);
         return abi.encode(w);
     }
 
@@ -307,6 +308,37 @@ contract TacitBlocksV2Test is Test {
         b.pool = 1e11;
         b.shares = 1e11;
         bytes memory words = _words(b);
+        vm.expectRevert(TacitBlocksV2.Insolvent.selector);
+        chain.land(words, _proofs(), _lists(b));
+    }
+
+    function test_ethFeesAreOwedToWhoeverLands() public {
+        _seed();
+        Blk memory b;
+        b.pool = 1e11;
+        b.shares = 1e11;
+        b.ethFees = 3e5;
+        bytes memory words = _words(b);
+        vm.prank(bob);
+        chain.land(words, _proofs(), _lists(b));
+        assertEq(chain.owed(ETH, bob), 3e5 * UNIT, "the lander's fee");
+        assertEq(chain.inChain(ETH), 5e8 - 3e5, "out of the ETH behind the notes");
+        assertEq(chain.pool(), 1e11, "the holders' pool does not move for it");
+        chain.withdraw(ETH, bob);
+        assertEq(bob.balance, 3e5 * UNIT);
+    }
+
+    function test_ethFeesBeyondTheEscrowRefused() public {
+        _seed();
+        Blk memory b;
+        b.pool = 1e11;
+        b.shares = 1e11;
+        b.ethFees = 5e8 + 1;
+        bytes memory words = _words(b);
+        vm.expectRevert(TacitBlocksV2.Insolvent.selector);
+        chain.land(words, _proofs(), _lists(b));
+        b.ethFees = 1 << 64; // past the fee's eight bytes
+        words = _words(b);
         vm.expectRevert(TacitBlocksV2.Insolvent.selector);
         chain.land(words, _proofs(), _lists(b));
     }

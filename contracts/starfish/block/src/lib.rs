@@ -11,7 +11,7 @@
 //! - the spend relation is a parameter (`Relation`: its proof check, its field and its note tree's hash), so nothing here is tied to
 //!   BN254 or to one proof system (`contracts/starfish/spend` is the relation, a Plonky3 AIR over KoalaBear);
 //! - two assets, ETH and TAC. TAC's notes count shares of the chain's pool, as before, and a spend of TAC notes gives the holders a
-//!   fee; ETH's notes count its value units and ETH pays no fee;
+//!   fee; ETH's notes count its value units and give the holders nothing, and an ETH spend may pay whoever lands its block a fee;
 //! - a spend has two inputs and two outputs of one asset, and its deposit, exit and fee values are public values of its proof, so
 //!   there is no commitment to open;
 //! - hops into the v1 pool, locks and their claims, moves to a successor and the blob path are gone: a spend moves value within the
@@ -122,9 +122,11 @@ fn address_word(a: &[u8; 20]) -> [u8; 32] {
     w
 }
 
-/// The pool and the shares in one word: 16 zero bytes ‖ pool ‖ shares (u64 big-endian each).
-pub fn pool_word(pool: u64, shares: u64) -> [u8; 32] {
+/// A block's values in one word (public word 13): 8 zero bytes ‖ the ETH its spends pay as fees, which the landing contract credits
+/// to whoever lands it ‖ TAC's pool ‖ TAC's shares (u64 big-endian each).
+pub fn value_word(eth_fees: u64, pool: u64, shares: u64) -> [u8; 32] {
     let mut w = [0u8; 32];
+    w[8..16].copy_from_slice(&eth_fees.to_be_bytes());
     w[16..24].copy_from_slice(&pool.to_be_bytes());
     w[24..].copy_from_slice(&shares.to_be_bytes());
     w
@@ -622,6 +624,8 @@ pub struct BlockOut {
     pub queue_hash: [u8; 32],
     /// The time the block names (unix seconds): it lands only from it to an hour after.
     pub time: u64,
+    /// The ETH (value units) the block's spends pay as fees, which the landing contract credits to whoever lands the block.
+    pub eth_fees: u64,
     /// TAC's pool and shares after the block: what each share is worth, for anyone to read. The landing contract holds the pool to the
     /// TAC it keeps for the notes.
     pub pool: u64,
@@ -646,7 +650,7 @@ impl BlockOut {
             word(self.queue_len),
             self.queue_hash,
             word(self.time),
-            pool_word(self.pool, self.shares),
+            value_word(self.eth_fees, self.pool, self.shares),
         ]
     }
 
@@ -862,6 +866,8 @@ struct Effects {
     shares_out: u64,
     paid_in: u64,
     paid_out: u64,
+    /// ETH only: the fee the spend pays whoever lands its block.
+    eth_fee: u64,
 }
 
 fn effects(prev: &State, s: &Spend, d: &SpendData) -> Result<Effects, &'static str> {
@@ -870,10 +876,7 @@ fn effects(prev: &State, s: &Spend, d: &SpendData) -> Result<Effects, &'static s
         return Err("one note in both input slots");
     }
     let tac = s.asset == TAC_ASSET;
-    if !tac && s.fee != 0 {
-        return Err("ETH pays no fee");
-    }
-    let mut e = Effects { anchor: None, outputs: Vec::with_capacity(2), deposit: None, exit: None, nullifiers: s.spent_keys(), shares_in: 0, shares_out: 0, paid_in: 0, paid_out: 0 };
+    let mut e = Effects { anchor: None, outputs: Vec::with_capacity(2), deposit: None, exit: None, nullifiers: s.spent_keys(), shares_in: 0, shares_out: 0, paid_in: 0, paid_out: 0, eth_fee: 0 };
     if live.is_empty() {
         if s.dep == 0 {
             return Err("no input and no deposit");
@@ -927,7 +930,12 @@ fn effects(prev: &State, s: &Spend, d: &SpendData) -> Result<Effects, &'static s
         }
         _ => return Err("the exit's amount or address is missing, of nothing, or more than its value allows"),
     }
-    e.shares_out = e.shares_out.checked_add(s.fee).ok_or("the shares a spend ends overflow")?;
+    // TAC's fee is shares ended for the holders; ETH's leaves the chain to whoever lands the block (any amount, none included)
+    if tac {
+        e.shares_out = e.shares_out.checked_add(s.fee).ok_or("the shares a spend ends overflow")?;
+    } else {
+        e.eth_fee = s.fee;
+    }
     Ok(e)
 }
 
@@ -1042,8 +1050,9 @@ pub fn apply<R: Relation>(prev: &State, own: &[SpendIn], queued: &[Vec<u8>], mem
     let mut lists = BlockData::default();
     // the pool and the shares move by what comes in and goes out (every spend was checked against the rate before the block, so the
     // rate after is no lower: holders are never diluted)
-    let (mut pool_in, mut pool_out, mut shares_in, mut shares_out) = (0u128, 0u128, 0u128, 0u128);
+    let (mut pool_in, mut pool_out, mut shares_in, mut shares_out, mut eth_fees) = (0u128, 0u128, 0u128, 0u128, 0u128);
     for (i, e) in c.effects {
+        eth_fees += e.eth_fee as u128;
         pool_in += e.paid_in as u128;
         pool_out += e.paid_out as u128;
         shares_in += e.shares_in as u128;
@@ -1081,6 +1090,7 @@ pub fn apply<R: Relation>(prev: &State, own: &[SpendIn], queued: &[Vec<u8>], mem
     lists.exits.sort();
     let pool = u64::try_from((prev.pool as u128 + pool_in).checked_sub(pool_out).ok_or("the block pays out more than the pool holds")?).map_err(|_| "the pool overflows")?;
     let shares = u64::try_from((prev.shares as u128 + shares_in).checked_sub(shares_out).ok_or("the block ends more shares than there are")?).map_err(|_| "the shares overflow")?;
+    let eth_fees = u64::try_from(eth_fees).map_err(|_| "the ETH fees overflow")?;
     let mut next = State { notes, nf_root, nf_size, recent: prev.recent, chain: prev.chain, queue_len: c.queue_len, queue_hash: c.queue_hash, pool, shares };
     next.remember(next.notes.root);
     let out = BlockOut {
@@ -1097,6 +1107,7 @@ pub fn apply<R: Relation>(prev: &State, own: &[SpendIn], queued: &[Vec<u8>], mem
         queue_len: c.queue_len,
         queue_hash: c.queue_hash,
         time,
+        eth_fees,
         pool,
         shares,
     };

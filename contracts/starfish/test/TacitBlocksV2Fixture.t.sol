@@ -85,9 +85,12 @@ contract TacitBlocksV2FixtureTest is Test {
             assertEq(chain.queueDone(), chain.queued(), "every queued entry passed, taken or not");
             _paid(l);
         }
-        // ETH: 0.5 in, 0.2 out to an address; the 0.3 left backs the ETH notes
-        assertEq(chain.inChain(ETH), 30_000_000, "ETH units behind the notes");
-        assertEq(address(chain).balance, 0.3 ether);
+        // ETH: 0.5 in, 0.2 out to an address, 0.003 to the second block's lander as its spends' fee; the 0.297 left backs the notes
+        assertEq(chain.inChain(ETH), 29_700_000, "ETH units behind the notes");
+        assertEq(chain.owed(ETH, anyone), 300_000 * UNIT, "the lander's fee");
+        chain.withdraw(ETH, anyone);
+        assertEq(anyone.balance, 0.003 ether);
+        assertEq(address(chain).balance, 0.297 ether);
     }
 
     /// The deposits a block takes in, made beforehand: 128-byte records asset ‖ shares ‖ body ‖ amount, refunds to alice.

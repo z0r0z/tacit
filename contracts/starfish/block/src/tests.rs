@@ -79,15 +79,15 @@ fn block_one(c: &mut Chain) -> Landed {
     landed(c, T1, make, forced, built)
 }
 
-/// Block 2: a TAC exit and a TAC transfer (each paying the holders a fee), an ETH exit and an ETH transfer (free), and a queued spend
-/// of a note the block's own spends first (passed over).
+/// Block 2: a TAC exit and a TAC transfer (each paying the holders a fee), an ETH exit (free) and an ETH transfer paying its lander
+/// 0.003 ETH, and a queued spend of a note the block's own spends first (passed over).
 fn block_two(c: &mut Chain) -> Landed {
     let ch = c.state.chain;
     let r1 = c.state.notes.root;
     let (_, ci) = spend(&ch, TAC_ASSET, r1, [nfk(1), Z], [leaf(6), Z], [0, 100_000_000, 1_000_000], Dest::Address(BOB), [0, 99_900_000], 3);
     let (_, di) = spend(&ch, ETH_ASSET, r1, [nfk(4), Z], [leaf(7), Z], [0, 20_000_000, 0], Dest::Address(CAROL), [0, 20_000_000], 4);
     let (_, ei) = spend(&ch, TAC_ASSET, r1, [nfk(2), nfk(3)], [leaf(8), leaf(9)], [0, 0, 2_000_000], Dest::None, [0, 0], 5);
-    let (_, fi) = spend(&ch, ETH_ASSET, r1, [nfk(5), Z], [leaf(11), Z], [0, 0, 0], Dest::None, [0, 0], 8);
+    let (_, fi) = spend(&ch, ETH_ASSET, r1, [nfk(5), Z], [leaf(11), Z], [0, 0, 300_000], Dest::None, [0, 0], 8);
     let (g, gi) = spend(&ch, TAC_ASSET, r1, [nfk(1), Z], [leaf(12), Z], [0, 0, 1_000_000], Dest::None, [0, 0], 7);
     let forced = vec![post(&g, &gi)];
     let built = c.block(&[ci, di, ei, fi], &forced, T2).unwrap();
@@ -179,7 +179,9 @@ fn scenario_moves_the_pool_and_publishes_its_lists() {
     let mut exits = vec![exit_record(&TAC_ASSET, 99_900_000, &BOB), exit_record(&ETH_ASSET, 20_000_000, &CAROL)];
     exits.sort();
     assert_eq!(two.data.exits, exits);
-    // TAC left by the exit less its fee; the shares ended include both TAC spends' fees; ETH moved and left with no fee
+    // TAC left by the exit less its fee; the shares ended include both TAC spends' fees; ETH gives the holders nothing, and the ETH
+    // transfer's fee goes to whoever lands the block
+    assert_eq!((one.out.eth_fees, two.out.eth_fees), (0, 300_000));
     assert_eq!(c.state.pool, 1_200_000_000 - 99_900_000);
     assert_eq!(c.state.shares, 1_200_000_000 - 101_000_000 - 2_000_000);
     assert!(c.state.pool > c.state.shares, "the fees raised the rate from one");
@@ -252,10 +254,12 @@ fn refused_spends() {
     refused(&c, spend(&ch, TAC_ASSET, Z, [nfk(1), Z], [leaf(20), Z], [0, 0, 1_000_000], Dest::None, [0, 0], 9).1, "names no root");
     refused(&c, tac([nfk(1), nfk(1)], [leaf(20), Z], [0, 0, 1_000_000], Dest::None, [0, 0]), "one note in both input slots");
     refused(&c, tac([nfk(1), Z], [leaf(20), Z], [0, 0, 199_999], Dest::None, [0, 0]), "less than the least fee");
-    // at a rate of one, 200,000 shares are worth the least fee exactly; ETH moves for nothing and may pay nothing
+    // at a rate of one, 200,000 shares are worth the least fee exactly; ETH may move for nothing, or pay its lander any fee, and the
+    // holders' pool and shares do not move for it
     assert!(c.clone().block(&[tac([nfk(1), Z], [leaf(20), Z], [0, 0, 200_000], Dest::None, [0, 0])], &[], T2).is_ok());
-    assert!(c.clone().block(&[eth([nfk(4), Z], [leaf(20), Z], [0, 0, 0], Dest::None, [0, 0])], &[], T2).is_ok());
-    refused(&c, eth([nfk(4), Z], [leaf(20), Z], [0, 0, 1], Dest::None, [0, 0]), "ETH pays no fee");
+    assert_eq!(c.clone().block(&[eth([nfk(4), Z], [leaf(20), Z], [0, 0, 0], Dest::None, [0, 0])], &[], T2).unwrap().out.eth_fees, 0);
+    let paid = c.clone().block(&[eth([nfk(4), Z], [leaf(20), Z], [0, 0, 1], Dest::None, [0, 0])], &[], T2).unwrap().out;
+    assert_eq!((paid.eth_fees, paid.pool, paid.shares), (1, c.state.pool, c.state.shares));
 
     let mut wrong = tac([nfk(1), Z], [leaf(20), Z], [0, 0, 1_000_000], Dest::None, [0, 0]);
     wrong.data.salt[0] ^= 1;

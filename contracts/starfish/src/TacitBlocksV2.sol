@@ -35,7 +35,7 @@ interface ITurns {
 /// @notice The staging ground as one chain: private ETH and TAC notes, spends within the chain, and exits. It is the live
 ///         TacitBlocks with these changes (docs/TACITBLOCKS-V2.md): a fixed set of block verifiers that must all accept a block
 ///         (two at launch, one hash-based and one the live SP1 path, so a forged block needs both broken), with one-way, delayed
-///         drops; two assets, ETH (1) and TAC (2): TAC keeps its share pool, ETH is a plain value and pays no fee; deposits named
+///         drops; two assets, ETH (1) and TAC (2): TAC keeps its share pool, ETH is a plain value that gives the holders nothing (an ETH spend may pay whoever lands its block a fee); deposits named
 ///         by their spend's body hash, so nothing here is tied to BN254; deposits that name who gets a reclaim; an optional cap on
 ///         what the contract holds of each asset; and no hops, locks, TAC inbox, moves to a successor or blobs. The block program
 ///         is `contracts/starfish/block` (tacit-block-v2), the spend relation `contracts/starfish/spend`.
@@ -435,7 +435,7 @@ contract TacitBlocksV2 {
     // ──────────────────── landing ────────────────────
 
     /// @notice Lands a block: `publicValues` (14 words), one proof per verifier of the set (`proofs[i]` for verifier i; a dropped
-    ///         verifier's is ignored), and the lists it publishes.
+    ///         verifier's is ignored), and the lists it publishes. The ETH the block's spends pay as fees is owed to the caller.
     function land(bytes calldata publicValues, bytes[] calldata proofs, Lists calldata lists) external nonReentrant {
         if (block.timestamp < uint256(lastLanded) + WINDOW && !backlogged()) {
             address lead = TURNS.turn();
@@ -489,10 +489,17 @@ contract TacitBlocksV2 {
             owed[asset][address(uint160(to))] += out * UNIT;
         }
 
-        // TAC: the program's pool (the TAC behind the notes, by its count) is what this contract holds for them, by its own
-        pool = uint64(uint256(w[13]) >> 64);
-        shares = uint64(uint256(w[13]));
-        if (uint256(w[13]) >> 128 != 0 || pool != inChain[TAC_ASSET]) revert Insolvent();
+        // word 13: the ETH the block's spends pay as fees, owed to whoever lands it, then TAC's pool and shares. TAC: the program's
+        // pool (the TAC behind the notes, by its count) is what this contract holds for them, by its own
+        uint256 values = uint256(w[13]);
+        uint256 ethFees = uint64(values >> 128);
+        pool = uint64(values >> 64);
+        shares = uint64(values);
+        if (values >> 192 != 0 || pool != inChain[TAC_ASSET] || ethFees > inChain[ETH_ASSET]) revert Insolvent();
+        if (ethFees != 0) {
+            inChain[ETH_ASSET] -= ethFees;
+            owed[ETH_ASSET][msg.sender] += ethFees * UNIT;
+        }
 
         state = w[1];
         noteRoot = w[3];

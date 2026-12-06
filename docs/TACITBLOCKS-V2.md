@@ -9,13 +9,14 @@ relation, `tacit-spend-v2`).
 
 Private ETH and TAC notes on Ethereum, spent within the chain or exited, with no BN254 anywhere in the path. TAC keeps the live
 chain's share pool: every spend of TAC notes gives the holders a fee and every TAC exit leaves 10 bps, so holders earn by holding.
-ETH notes are plain values and ETH pays no fee: a zero-fee, simple replacement for a Tornado-style pool. Users opt in; the live
-chain stays as it is.
+ETH notes are plain values and give the holders nothing: an ETH spend may pay whoever lands its block a fee (the leader, who pays
+the gas), and none is required, so a simple replacement for a Tornado-style pool with no protocol fee. Users opt in; the live chain
+stays as it is.
 
 ## Why blocks
 
 A hash-based proof check costs millions of gas on Ethereum today, whatever it proves. One block proof covers every spend in the
-block, so the check is shared, and the leader pays it: that is what lets ETH move for free.
+block, so the check is shared, and the leader pays it; ETH spends may pay the leader a fee for it, TAC spends pay the holders.
 
 ## Kept from the live chain, unchanged in behaviour
 
@@ -67,7 +68,7 @@ blob path, ERC-20 listing, and every BN254 constant.
 | 9 | the spend relation's id (`SPEND_VK`) |
 | 10, 11 | queue position after, queue hash there |
 | 12 | block time |
-| 13 | TAC pool and shares |
+| 13 | ETH fees (owed to whoever lands the block), TAC pool and shares |
 
 ## Forced spends
 
@@ -82,7 +83,7 @@ is about 88 KB, so a forced spend is one ordinary transaction (`MAX_FORCED_LEN` 
 Forked from the live `tacit-block-common`; depends only on `sha2`. It is generic over `Relation` (the proof check, what a
 canonical digest is, the note tree's node hash and empty roots). A spend's 10 public values: note root (zero for no inputs), body
 hash, asset, two nullifiers, two output leaves, and the deposit, exit and fee values. The program checks the body, the anchor, the
-fee (none for ETH; at least 0.002 TAC worth of shares for a spend of TAC notes), the deposit and exit amounts (TAC at the share
+fee (for ETH any amount, owed to whoever lands the block; for a spend of TAC notes at least 0.002 TAC worth of shares, to the holders), the deposit and exit amounts (TAC at the share
 rate, less 10 bps on exit; ETH at its value), that no key is spent twice, and moves the trees, the queue and the pool.
 
 The body binds the chain, the asset, the output leaves, the three values, each output's memo hash, the exit address, the amounts
