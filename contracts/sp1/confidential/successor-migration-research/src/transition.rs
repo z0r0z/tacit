@@ -195,7 +195,7 @@ fn run(prior: &V2State, anc: &Ancestry, input: &CycleInput, reflector: &mut dyn 
                     provenance_voa::ConfirmedRoots::from_header_chain(&h, &a).ok_or(TransitionError::HistoricalRange)?
                 }
             };
-            let ctx = ScanContext { blocks: &hist_blocks, verifier: input.verifier, checkpoint_asset: prior.base().asset(), base: &base, roots: &roots, budget: one };
+            let ctx = ScanContext { blocks: &hist_blocks, verifier: input.verifier, checkpoint_asset: prior.base().asset(), base, roots: &roots, budget: one };
             a2.consumed_root = scan.consumed_outpoints_root;
             a2.consumed_slots = scan.consumed_outpoints_count;
             let r = apply_with_policy(&mut a2, &ctx, std::slice::from_ref(step), AggregatePolicy::HaltAlways).map_err(pool_err)?;
@@ -233,7 +233,7 @@ fn run(prior: &V2State, anc: &Ancestry, input: &CycleInput, reflector: &mut dyn 
     // 5. The new state: one consumed accumulator (the reflection's), P' = P + k, recovery marker at level.
     let mut pool = PoolStateV2::from_scan_state(&a2, &scan).map_err(TransitionError::State)?;
     pool.recovery_height = if pool.processed == t { Some(t) } else { prior.pool().recovery_height };
-    let next = V2State::new(prior.context(), scan, pool, *prior.base()).map_err(TransitionError::State)?;
+    let next = V2State::new(prior.context(), scan, pool, prior.base().clone()).map_err(TransitionError::State)?;
     Ok((next, report))
 }
 

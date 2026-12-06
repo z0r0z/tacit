@@ -73,19 +73,25 @@ pub enum V2Error {
 // ───────────────────────────── etch base ─────────────────────────────
 
 /// The permanent typed TAC etch base: authenticated once at V2 initialization, then committed in every digest.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+///
+/// It also carries the `BaseLeaves` that `BaseLeaves::from_etch` returned when it was authenticated, and that object
+/// is the only supply base A2's checkpoints ever see. `provenance-voa` has no other public constructor for a non-empty
+/// base, and this type has no public constructor at all, so an invented base cannot reach provenance: the boundary is
+/// the type system, not a convention.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EtchBase {
     asset: Hash,
     etch_txid: Hash,
     commitment_hash: Hash,
     etch_height: u32,
+    leaves: provenance_voa::BaseLeaves,
 }
 
 impl EtchBase {
     /// Typed only by [`crate::ancestry::Ancestry::etch_base`], which derives the height from the authenticated header
-    /// position of the etch block. There is no public constructor taking a caller-supplied height.
-    pub(crate) fn from_parts(asset: Hash, etch_txid: Hash, commitment_hash: Hash, etch_height: u32) -> Self {
-        EtchBase { asset, etch_txid, commitment_hash, etch_height }
+    /// position of the etch block and passes the `BaseLeaves` `from_etch` just returned. No public constructor.
+    pub(crate) fn from_parts(asset: Hash, etch_txid: Hash, commitment_hash: Hash, etch_height: u32, leaves: provenance_voa::BaseLeaves) -> Self {
+        EtchBase { asset, etch_txid, commitment_hash, etch_height, leaves }
     }
 
     pub fn asset(&self) -> Hash {
@@ -105,10 +111,9 @@ impl EtchBase {
         (outpoint_key(&self.etch_txid, 0), self.commitment_hash)
     }
 
-    /// The checkpoint base for A2: this base's single leaf. Sound only because an `EtchBase` exists either from
-    /// [`Ancestry::etch_base`] (authenticated) or inside a [`V2State`] whose digest the contract attested.
-    pub(crate) fn base_leaves(&self) -> provenance_voa::BaseLeaves {
-        provenance_voa::BaseLeaves::from_committed_leaf(self.leaf())
+    /// The checkpoint base for A2: the `BaseLeaves` object `from_etch` produced, never rebuilt from the four fields.
+    pub(crate) fn base_leaves(&self) -> &provenance_voa::BaseLeaves {
+        &self.leaves
     }
 
     pub fn validate(&self) -> Result<(), V2Error> {
@@ -137,9 +142,11 @@ impl EtchBase {
         keccak_bytes(&self.encode())
     }
 
+    /// Test-only base with invented fields. It carries `BaseLeaves::none()`: an invented base can be committed to a
+    /// digest in a test, but it can never root a provenance lineage.
     #[cfg(test)]
     pub(crate) fn raw(asset: Hash, etch_txid: Hash, commitment_hash: Hash, etch_height: u32) -> Self {
-        EtchBase { asset, etch_txid, commitment_hash, etch_height }
+        EtchBase { asset, etch_txid, commitment_hash, etch_height, leaves: provenance_voa::BaseLeaves::none() }
     }
 }
 
@@ -506,6 +513,18 @@ pub(crate) fn initialize_with_asset<G: Generation>(
 /// use successor_migration_research::v2::settle_v2;
 /// ```
 pub const NO_PENDING_SETTLEMENT: () = ();
+
+/// The supply base is sealed: `provenance-voa` offers no constructor from a bare leaf, and an `EtchBase` cannot be
+/// assembled outside this crate.
+///
+/// ```compile_fail
+/// let _ = provenance_voa::BaseLeaves::from_committed_leaf(([1u8; 32], [2u8; 32]));
+/// ```
+///
+/// ```compile_fail
+/// let _ = successor_migration_research::v2::EtchBase::from_parts([1; 32], [2; 32], [3; 32], 4, provenance_voa::BaseLeaves::none());
+/// ```
+pub const SEALED_SUPPLY_BASE: () = ();
 
 #[cfg(test)]
 #[path = "v2_tests.rs"]

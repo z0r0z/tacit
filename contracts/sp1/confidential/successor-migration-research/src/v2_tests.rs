@@ -236,9 +236,9 @@ fn every_etch_field_is_committed_and_tamper_breaks_resume() {
         EtchBase::raw(h(0x11), h(0x22), h(0x34), ETCH_HEIGHT),
         EtchBase::raw(h(0x11), h(0x22), h(0x33), ETCH_HEIGHT + 1),
     ] {
+        assert_ne!(b.digest(), base().digest());
         let s = V2State::new(ctx(), scan(), pool(), b).unwrap();
         assert_eq!(s.resume(&attested), Err(V2Error::Digest));
-        assert_ne!(b.digest(), base().digest());
     }
 }
 
@@ -579,7 +579,7 @@ fn pending_initialization_carries_no_trusted_digest_and_sits_below_its_tip() {
     // Mutating a copy of the state changes the copy's digest, never the pending's.
     let mut s2 = p.state().scan().clone();
     s2.note_count += 1;
-    let forged = V2State::new(p.state().context(), s2, p.state().pool().clone(), *p.state().base()).unwrap();
+    let forged = V2State::new(p.state().context(), s2, p.state().pool().clone(), p.state().base().clone()).unwrap();
     assert_ne!(forged.digest(), p.state().digest());
 }
 

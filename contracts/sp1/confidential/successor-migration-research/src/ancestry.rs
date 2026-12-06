@@ -235,7 +235,7 @@ impl Ancestry {
             [(key, ch)] if *key == cxfer_core::outpoint_key(&txid, 0) => *ch,
             _ => return Err(V2Error::EtchBase("etch leaf is not the etch outpoint")),
         };
-        let base = EtchBase::from_parts(*asset, txid, commitment_hash, height);
+        let base = EtchBase::from_parts(*asset, txid, commitment_hash, height, leaves);
         base.validate()?;
         Ok(base)
     }

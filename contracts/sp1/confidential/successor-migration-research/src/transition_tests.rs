@@ -450,3 +450,27 @@ fn historical_and_live_ranges_are_exact() {
     assert_eq!(TEST_POOL_START, S1);
 }
 const S2_H: u32 = 900_261;
+
+// ───────────── P1: an invented supply base cannot authorize provenance ─────────────
+
+#[test]
+fn an_invented_supply_base_cannot_root_a_checkpoint() {
+    let w = main_world(X1);
+    let p0 = pred(S1 - 1);
+    let pend = pending::<TestGen>(&w, &p0, X1, None);
+    let real = pend.state().clone();
+    let b = real.base();
+    // The same four committed fields, so the same digest, but no authenticated BaseLeaves behind them.
+    let invented = crate::v2::EtchBase::raw(b.asset(), b.etch_txid(), b.commitment_hash(), b.etch_height());
+    let forged = V2State::new(real.context(), real.scan().clone(), real.pool().clone(), invented).unwrap();
+    assert_eq!(forged.digest(), real.digest(), "the digest alone carries no supply authority");
+    let mut prover = Prover::new();
+    let mut hist = prover.long_history();
+    hist.extend(prover.steps(&w, S1, X1, &[true, true]));
+    let inp = input(no_eth(), &[], &hist, &[]);
+    let e = run(&forged, pend.ancestry(), &inp, &mut Rec::default()).err();
+    assert!(matches!(e, Some(TransitionError::Pool(_))), "{e:?}");
+    // The authenticated base, on the same ancestry and steps, roots the same checkpoint.
+    let (next, rep) = run(&real, pend.ancestry(), &inp, &mut Rec::default()).unwrap();
+    assert_eq!((rep.checkpoints, next.processed()), (2, X1));
+}
