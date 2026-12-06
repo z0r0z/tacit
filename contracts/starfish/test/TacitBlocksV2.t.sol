@@ -59,37 +59,34 @@ contract TacitBlocksV2Test is Test {
     bytes32 constant EMPTY_ROOT = bytes32(uint256(0xe0));
     bytes32 constant SPEND_VK = bytes32(uint256(0x5bd));
     uint256 constant UNIT = 1e10;
+    bytes32 constant ETH = bytes32(uint256(1));
+    bytes32 constant TAC = bytes32(uint256(2));
     address gov = address(0x60F);
     address alice = address(0xA11CE);
     address bob = address(0xB0B);
-    address succ;
 
     BlockVerifierStub v0;
     BlockVerifierStub v1;
-    BlockVerifierStub v2;
     TurnsStub turns;
     TokenV2 tac;
     TacitBlocksV2 chain;
-    bytes32 TAC;
-    bytes32 ETH;
 
     function setUp() public {
         vm.warp(1_800_000_000);
         v0 = new BlockVerifierStub();
         v1 = new BlockVerifierStub();
-        v2 = new BlockVerifierStub();
         turns = new TurnsStub();
         tac = new TokenV2();
-        address[] memory set = new address[](3);
-        set[0] = address(v0);
-        set[1] = address(v1);
-        set[2] = address(v2);
-        chain = new TacitBlocksV2(set, 2, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), EMPTY_ROOT);
-        TAC = chain.TAC_ASSET();
-        ETH = chain.ETH_ASSET();
-        succ = address(new BlockVerifierStub()); // any contract stands in for a successor
+        chain = _deploy(type(uint256).max, type(uint256).max);
         vm.deal(alice, 100 ether);
         tac.mint(alice, 1_000_000e18);
+    }
+
+    function _deploy(uint256 ethCap, uint256 tacCap) internal returns (TacitBlocksV2) {
+        address[] memory set = new address[](2);
+        set[0] = address(v0);
+        set[1] = address(v1);
+        return new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), EMPTY_ROOT, ethCap, tacCap);
     }
 
     // ── block building ──
@@ -97,8 +94,6 @@ contract TacitBlocksV2Test is Test {
     struct Blk {
         bytes deposits;
         bytes exits;
-        bytes migrations;
-        bytes migrationTotals;
         uint256 pool;
         uint256 shares;
     }
@@ -108,7 +103,7 @@ contract TacitBlocksV2Test is Test {
     }
 
     function _words(Blk memory b) internal view returns (bytes memory) {
-        bytes32[19] memory w;
+        bytes32[14] memory w;
         w[0] = chain.state();
         w[1] = keccak256(abi.encode(w[0], "next"));
         w[2] = chain.noteRoot();
@@ -121,32 +116,24 @@ contract TacitBlocksV2Test is Test {
         w[9] = SPEND_VK;
         w[10] = bytes32(uint256(chain.queued()));
         w[11] = chain.queueHash(chain.queued());
-        w[14] = bytes32(block.timestamp);
-        w[16] = _lh(8, b.migrations.length / 84, b.migrations);
-        w[17] = _lh(9, b.migrationTotals.length / 96, b.migrationTotals);
-        w[18] = bytes32((b.pool << 64) | b.shares);
+        w[12] = bytes32(block.timestamp);
+        w[13] = bytes32((b.pool << 64) | b.shares);
         return abi.encode(w);
     }
 
     function _lists(Blk memory b) internal pure returns (TacitBlocksV2.Lists memory l) {
         l.deposits = b.deposits;
         l.exits = b.exits;
-        l.migrations = b.migrations;
-        l.migrationTotals = b.migrationTotals;
     }
 
-    function _two() internal pure returns (bytes[] memory proofs, uint8[] memory which) {
+    function _proofs() internal pure returns (bytes[] memory proofs) {
         proofs = new bytes[](2);
         proofs[0] = hex"01";
         proofs[1] = hex"02";
-        which = new uint8[](2);
-        which[0] = 0;
-        which[1] = 1;
     }
 
     function _land(Blk memory b) internal {
-        (bytes[] memory proofs, uint8[] memory which) = _two();
-        chain.land(_words(b), proofs, which, _lists(b));
+        chain.land(_words(b), _proofs(), _lists(b));
     }
 
     function _dep(bytes32 asset, uint256 sh, uint256 amt, bytes32 body) internal pure returns (bytes memory) {
@@ -165,7 +152,7 @@ contract TacitBlocksV2Test is Test {
         vm.stopPrank();
     }
 
-    /// One block taking in 5 ETH units of 1e10 wei... (5e8 units = 5 ETH) and 1,000 TAC (1e11 units, buying as many shares).
+    /// One block taking in 5 ETH (5e8 units of 1e10 wei) and 1,000 TAC (1e11 units, buying as many shares).
     function _seed() internal {
         _depositEth(5e8, bytes32(uint256(1)));
         _depositTac(1e11, 1e11, bytes32(uint256(2)));
@@ -181,14 +168,10 @@ contract TacitBlocksV2Test is Test {
     function test_genesis() public view {
         assertEq(chain.noteRoot(), EMPTY_ROOT);
         assertTrue(chain.state() != bytes32(0));
-        assertEq(chain.QUORUM(), 2);
-        assertEq(chain.VERIFIER_COUNT(), 3);
-        (address t,, bool listed) = chain.assets(TAC);
-        assertEq(t, address(tac));
-        assertTrue(listed);
-        (address e,, bool ethListed) = chain.assets(ETH);
-        assertEq(e, address(0));
-        assertTrue(ethListed);
+        assertEq(chain.VERIFIER_COUNT(), 2);
+        assertEq(chain.ETH_ASSET(), ETH);
+        assertEq(chain.TAC_ASSET(), TAC);
+        assertEq(chain.TAC(), address(tac));
     }
 
     function test_landTakesInEthAndTac() public {
@@ -199,133 +182,107 @@ contract TacitBlocksV2Test is Test {
         assertEq(chain.pool(), 1e11);
         assertEq(address(chain).balance, 5 ether);
         assertEq(tac.balanceOf(address(chain)), 1e11 * UNIT);
-        assertTrue(chain.knownRoot(chain.noteRoot()));
     }
 
-    function test_quorumNeedsTwoDistinctEnabledVerifiers() public {
-        _depositEth(1e8, bytes32(uint256(1)));
+    function test_everyVerifierMustAccept() public {
         Blk memory b;
-        b.deposits = _dep(ETH, 0, 1e8, bytes32(uint256(1)));
         bytes memory words = _words(b);
-        TacitBlocksV2.Lists memory l = _lists(b);
-
+        v1.set(false);
+        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadProof.selector, 1));
+        chain.land(words, _proofs(), _lists(b));
+        v1.set(true);
+        v0.set(false);
+        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadProof.selector, 0));
+        chain.land(words, _proofs(), _lists(b));
+        v0.set(true);
         bytes[] memory one = new bytes[](1);
-        one[0] = hex"01";
-        uint8[] memory w1 = new uint8[](1);
-        vm.expectRevert(TacitBlocksV2.NoQuorum.selector);
-        chain.land(words, one, w1, l);
-
-        (bytes[] memory proofs, uint8[] memory which) = _two();
-        which[1] = 0; // the same verifier twice
-        vm.expectRevert(TacitBlocksV2.BadVerifierIndex.selector);
-        chain.land(words, proofs, which, l);
-
-        which[1] = 1;
-        v1.set(false); // one of the two refuses
-        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadProof.selector, uint256(1)));
-        chain.land(words, proofs, which, l);
-
-        which[1] = 2; // a different second verifier
-        chain.land(words, proofs, which, l);
+        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadProof.selector, 1));
+        chain.land(words, one, _lists(b));
+        chain.land(words, _proofs(), _lists(b));
         assertEq(chain.height(), 1);
     }
 
-    function test_disabledVerifierDoesNotCount() public {
+    function test_droppingTheSecondVerifierTakesNoticeThenLeavesTheFirst() public {
+        vm.expectRevert(TacitBlocksV2.NotGovernance.selector);
+        chain.scheduleDrop(1);
         vm.prank(gov);
-        chain.disableVerifier(1);
-        _depositEth(1e8, bytes32(uint256(1)));
+        chain.scheduleDrop(1);
+        vm.expectRevert(TacitBlocksV2.TooSoon.selector);
+        chain.drop();
+        vm.warp(block.timestamp + 7 days);
+        chain.drop(); // anyone may make it once due
+        assertEq(chain.disabled(), 2);
+        // the dropped verifier no longer decides; the last one cannot go
+        v1.set(false);
         Blk memory b;
-        b.deposits = _dep(ETH, 0, 1e8, bytes32(uint256(1)));
-        (bytes[] memory proofs, uint8[] memory which) = _two();
-        bytes memory words = _words(b);
-        TacitBlocksV2.Lists memory l = _lists(b);
-        vm.expectRevert(TacitBlocksV2.BadVerifierIndex.selector);
-        chain.land(words, proofs, which, l);
-        which[1] = 2;
-        chain.land(words, proofs, which, l);
+        _land(b);
+        vm.prank(gov);
+        vm.expectRevert(TacitBlocksV2.BadVerifierSet.selector);
+        chain.scheduleDrop(0);
     }
 
-    function test_governanceCannotBreakTheQuorum() public {
-        vm.expectRevert(TacitBlocksV2.NotGovernance.selector);
-        chain.disableVerifier(0);
+    function test_theFirstVerifierDropsOnlyWhenTheChainIsStuck() public {
+        // explicit times: under via_ir a second read of block.timestamp after vm.warp can be stale
+        uint256 t = block.timestamp;
+        vm.prank(gov);
+        chain.scheduleDrop(0);
+        vm.warp(t + 7 days - 1);
+        Blk memory b;
+        _land(b); // the chain works: a block lands
+        vm.warp(t + 7 days);
+        vm.expectRevert(TacitBlocksV2.NotStuck.selector);
+        chain.drop();
+        vm.warp(t + 14 days);
+        chain.drop();
+        assertEq(chain.disabled(), 1);
+        // a cancelled drop never happens
+        TacitBlocksV2 other = _deploy(type(uint256).max, type(uint256).max);
         vm.startPrank(gov);
-        chain.disableVerifier(0);
-        vm.expectRevert(TacitBlocksV2.NoQuorum.selector); // a second would leave one, under the quorum of two
-        chain.disableVerifier(1);
-        vm.expectRevert(TacitBlocksV2.BadVerifierIndex.selector);
-        chain.disableVerifier(0);
+        other.scheduleDrop(1);
+        other.cancelDrop();
         vm.stopPrank();
+        vm.warp(t + 44 days);
+        vm.expectRevert(TacitBlocksV2.TooSoon.selector);
+        other.drop();
     }
 
     function test_exitsCreditAndWithdrawPays() public {
         _seed();
         Blk memory b;
-        b.exits = bytes.concat(abi.encode(ETH, uint256(2e8), uint256(uint160(bob))), abi.encode(TAC, uint256(4e10), uint256(uint160(bob))));
-        b.pool = 1e11 - 4e10;
-        b.shares = 1e11 - 4e10;
+        b.exits = bytes.concat(abi.encode(ETH, uint256(1e8), uint256(uint160(bob))), abi.encode(TAC, uint256(5e10), uint256(uint160(bob))));
+        b.pool = 1e11 - 5e10;
+        b.shares = 5e10;
         _land(b);
-        assertEq(chain.owed(ETH, bob), 2 ether);
-        assertEq(chain.owed(TAC, bob), 4e10 * UNIT);
+        assertEq(chain.owed(ETH, bob), 1 ether);
+        assertEq(chain.owed(TAC, bob), 5e10 * UNIT);
         chain.withdraw(ETH, bob);
         chain.withdraw(TAC, bob);
-        assertEq(bob.balance, 2 ether);
-        assertEq(tac.balanceOf(bob), 4e10 * UNIT);
+        assertEq(bob.balance, 1 ether);
+        assertEq(tac.balanceOf(bob), 5e10 * UNIT);
         assertEq(chain.owed(ETH, bob), 0);
+        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadAsset.selector, bytes32(uint256(3))));
+        chain.withdraw(bytes32(uint256(3)), bob);
     }
 
     function test_exitBeyondAnAssetsEscrowRefused() public {
         _seed();
         Blk memory b;
-        b.exits = abi.encode(ETH, uint256(6e8), uint256(uint160(bob))); // more ETH than its notes hold
+        b.exits = abi.encode(ETH, uint256(5e8 + 1), uint256(uint160(bob)));
         b.pool = 1e11;
         b.shares = 1e11;
-        (bytes[] memory proofs, uint8[] memory which) = _two();
         bytes memory words = _words(b);
-        TacitBlocksV2.Lists memory l = _lists(b);
         vm.expectRevert(TacitBlocksV2.Insolvent.selector);
-        chain.land(words, proofs, which, l);
-    }
-
-    function test_reservedWordsMustBeZero() public {
-        Blk memory b;
-        bytes32[19] memory w = abi.decode(_words(b), (bytes32[19]));
-        (bytes[] memory proofs, uint8[] memory which) = _two();
-        w[12] = bytes32(uint256(1));
-        vm.expectRevert(TacitBlocksV2.BadPublicValues.selector);
-        chain.land(abi.encode(w), proofs, which, _lists(b));
-        w[12] = 0;
-        w[13] = bytes32(uint256(1)); // migration-in claims are not open yet
-        vm.expectRevert(TacitBlocksV2.BadPublicValues.selector);
-        chain.land(abi.encode(w), proofs, which, _lists(b));
+        chain.land(words, _proofs(), _lists(b));
     }
 
     function test_tacPoolMustMatch() public {
-        _depositTac(1e9, 1e9, bytes32(uint256(2)));
-        Blk memory b;
-        b.deposits = _dep(TAC, 1e9, 1e9, bytes32(uint256(2)));
-        b.pool = 2e9; // claims more TAC than came in
-        b.shares = 1e9;
-        (bytes[] memory proofs, uint8[] memory which) = _two();
-        bytes memory words = _words(b);
-        TacitBlocksV2.Lists memory l = _lists(b);
-        vm.expectRevert(TacitBlocksV2.Insolvent.selector);
-        chain.land(words, proofs, which, l);
-    }
-
-    function test_migrationOutCreditsTheSuccessor() public {
         _seed();
         Blk memory b;
-        bytes32 item = bytes32(uint256(0x17e));
-        b.migrations = abi.encodePacked(succ, ETH, item);
-        b.migrationTotals = abi.encode(uint256(uint160(succ)), ETH, uint256(1e8));
-        b.pool = 1e11;
+        b.pool = 1e11 + 1;
         b.shares = 1e11;
-        _land(b);
-        assertEq(chain.migrated(2, succ, ETH), 1e8);
-        assertEq(chain.owed(ETH, succ), 1 ether);
-        assertEq(chain.migrationsOf(2), _lh(8, 1, abi.encodePacked(succ, ETH, item)));
-        chain.withdraw(ETH, succ);
-        assertEq(succ.balance, 1 ether);
+        bytes memory words = _words(b);
+        vm.expectRevert(TacitBlocksV2.Insolvent.selector);
+        chain.land(words, _proofs(), _lists(b));
     }
 
     function test_reclaimPaysTheRefundAddress() public {
@@ -341,7 +298,7 @@ contract TacitBlocksV2Test is Test {
         assertEq(alice.balance - before, 1 ether);
     }
 
-    function test_onlyTacBuysShares() public {
+    function test_onlyTacBuysSharesAndOnlyEthAndTacComeIn() public {
         vm.prank(alice);
         vm.expectRevert(TacitBlocksV2.BadValue.selector);
         chain.deposit{value: 1 ether}(ETH, 5, 1e8, bytes32(uint256(1)), alice);
@@ -349,36 +306,28 @@ contract TacitBlocksV2Test is Test {
         tac.approve(address(chain), 1e18);
         vm.expectRevert(TacitBlocksV2.BadValue.selector);
         chain.deposit(TAC, 0, 1e8, bytes32(uint256(1)), alice);
+        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadAsset.selector, bytes32(uint256(3))));
+        chain.deposit(bytes32(uint256(3)), 0, 1e8, bytes32(uint256(1)), alice);
         vm.stopPrank();
     }
 
-    function test_assetIds() public {
-        assertEq(TAC, sha256(abi.encodePacked("tacit-v2-asset", "TAC")) & bytes32(type(uint256).max >> 8));
-        assertEq(TAC, 0x00f3b73226543ef87d7f01154d7f69ffa357b544faa07e84fe30edacc4c2d25a);
-        assertEq(ETH, 0x00dd1cd095c603fce1997f6810a21e5e25904e5681e9e05e4b8db4ca92182bb4);
-        vm.prank(gov);
-        vm.expectRevert(TacitBlocksV2.Listed.selector);
-        chain.listAsset(address(tac), 1);
-    }
-
-    function test_unlistedAssetRefusedUntilListed() public {
-        TokenV2 usd = new TokenV2();
-        bytes32 USD = chain.assetOf(address(usd));
+    function test_capsRefuseDepositsOver() public {
+        chain = _deploy(1 ether, 100e18);
+        _depositEth(1e8, bytes32(uint256(1))); // 1 ETH: up to the cap
         vm.prank(alice);
-        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.NotListed.selector, USD));
-        chain.deposit(USD, 0, 1, bytes32(uint256(1)), alice);
-        vm.prank(gov);
-        chain.listAsset(address(usd), 1);
-        usd.mint(alice, 10);
+        vm.expectRevert(TacitBlocksV2.OverCap.selector);
+        chain.deposit{value: UNIT}(ETH, 0, 1, bytes32(uint256(2)), alice);
+        _depositTac(1e10, 1e10, bytes32(uint256(3))); // 100 TAC
         vm.startPrank(alice);
-        usd.approve(address(chain), 10);
-        chain.deposit(USD, 0, 10, bytes32(uint256(1)), alice);
+        tac.approve(address(chain), UNIT);
+        vm.expectRevert(TacitBlocksV2.OverCap.selector);
+        chain.deposit(TAC, 1, 1, bytes32(uint256(4)), alice);
         vm.stopPrank();
-        assertEq(usd.balanceOf(address(chain)), 10);
     }
 
     function test_retireStopsDepositsOnly() public {
         _seed();
+        address succ = address(new BlockVerifierStub()); // any contract stands in for a successor
         vm.prank(gov);
         chain.retire(succ);
         vm.prank(alice);
@@ -394,9 +343,7 @@ contract TacitBlocksV2Test is Test {
 
     function test_forcedDepositOnlyByItsRefundAddress() public {
         _depositEth(1e8, bytes32(uint256(7)));
-        bytes memory payload = abi.encodePacked(
-            bytes32(0), ETH, uint8(1), uint64(0), uint64(1e8), bytes32(uint256(7)), hex"c0ffee"
-        );
+        bytes memory payload = abi.encodePacked(bytes32(0), ETH, uint8(1), uint64(0), uint64(1e8), bytes32(uint256(7)), hex"c0ffee");
         vm.prank(bob);
         vm.expectRevert(TacitBlocksV2.NotDepositor.selector);
         chain.force(payload);
@@ -412,28 +359,26 @@ contract TacitBlocksV2Test is Test {
 
     function test_notOnTopRefused() public {
         Blk memory b;
-        bytes memory words = _words(b);
-        bytes32[19] memory w = abi.decode(words, (bytes32[19]));
+        bytes32[14] memory w = abi.decode(_words(b), (bytes32[14]));
         w[0] = bytes32(uint256(0xdead));
-        (bytes[] memory proofs, uint8[] memory which) = _two();
         vm.expectRevert(TacitBlocksV2.NotOnTop.selector);
-        chain.land(abi.encode(w), proofs, which, _lists(b));
+        chain.land(abi.encode(w), _proofs(), _lists(b));
+        w = abi.decode(_words(b), (bytes32[14]));
+        w[9] = bytes32(uint256(0xbad));
+        vm.expectRevert(TacitBlocksV2.WrongRelation.selector);
+        chain.land(abi.encode(w), _proofs(), _lists(b));
     }
 
     function test_leaderOnlyWithinTheWindow() public {
-        turns.setLead(alice);
+        turns.setLead(bob);
         Blk memory b;
-        (bytes[] memory proofs, uint8[] memory which) = _two();
         bytes memory words = _words(b);
-        TacitBlocksV2.Lists memory l = _lists(b);
-        vm.prank(bob);
         vm.expectRevert(TacitBlocksV2.NotYourTurn.selector);
-        chain.land(words, proofs, which, l);
-        vm.warp(block.timestamp + 601); // the window has passed: anyone may land
-        b = Blk("", "", "", "", 0, 0);
-        words = _words(b);
+        chain.land(words, _proofs(), _lists(b));
         vm.prank(bob);
-        chain.land(words, proofs, which, l);
-        assertEq(chain.height(), 1);
+        chain.land(words, _proofs(), _lists(b));
+        vm.warp(block.timestamp + 601);
+        _land(b); // after the window anyone lands
+        assertEq(chain.height(), 2);
     }
 }

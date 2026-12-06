@@ -4,19 +4,20 @@
 use crate::*;
 use std::collections::BTreeMap;
 
-/// A stand-in relation for tests of the block logic: SHA-256 nodes, every word with a zero top byte canonical, and a "proof" that is
-/// SHA-256 of the public values, which anyone can make for anything.
+/// A stand-in relation for tests of the block logic: digests are eight 4-byte words each below KoalaBear's modulus, as the real
+/// relation's are, nodes are SHA-256 cut to such words, and a "proof" is SHA-256 of the public values, which anyone can make for
+/// anything.
 pub struct Sham;
 
 impl Relation for Sham {
     const ID: [u8; 32] = *b"sham relation: proves nothing!!!";
 
     fn canonical(w: &[u8; 32]) -> bool {
-        w[0] == 0
+        (0..8).all(|i| u32::from_be_bytes(w[4 * i..4 * i + 4].try_into().unwrap()) < 0x7f00_0001)
     }
 
     fn node(a: &[u8; 32], b: &[u8; 32]) -> [u8; 32] {
-        fit(sha256(&[b"sham-node", a, b]))
+        body_hash(&[b"sham-node".as_slice(), a, b].concat())
     }
 
     fn zeros() -> &'static [[u8; 32]; TREE_DEPTH + 1] {
@@ -154,7 +155,7 @@ impl Chain {
         let (taken, keys) = plan::<Sham>(&self.state, own, queued, &members)?;
         let mut nfs = self.nfs.clone();
         let nfw: Vec<NfWitness> = keys.iter().map(|k| nfs.insert(k)).collect();
-        let (next, out, data) = apply::<Sham>(&self.state, own, queued, &members, &nfw, time, &[])?;
+        let (next, out, data) = apply::<Sham>(&self.state, own, queued, &members, &nfw, time)?;
         assert_eq!(next.nf_root, nfs.root(), "the full tree and the block agree");
         self.state = next;
         self.nfs = nfs;

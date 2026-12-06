@@ -15,19 +15,20 @@ interface ITurns {
 }
 
 /// @title TacitBlocksV2
-/// @notice The staging ground as one chain: lands blocks whose single proof covers every spend in them, and holds every
-///         listed asset the chain's notes are worth. It is the live TacitBlocks with these changes (docs/TACITBLOCKS-V2.md):
-///         a fixed verifier set with a quorum instead of one SP1 Groth16 verifier; an asset registry (TAC keeps its share
-///         pool, every other asset is a plain value with its own escrow total); deposits named by their spend's body hash
-///         alone, with no curve point, so nothing here is tied to BN254; deposits that name who gets a reclaim; asset-aware
-///         migration out, credited to the successor rather than pushed; and no hops, locks or TAC inbox. The block program is
-///         `contracts/starfish/block` (tacit-block-v2).
+/// @notice The staging ground as one chain: private ETH and TAC notes, spends within the chain, and exits. It is the live
+///         TacitBlocks with these changes (docs/TACITBLOCKS-V2.md): a fixed set of block verifiers that must all accept a block
+///         (two at launch, one hash-based and one the live SP1 path, so a forged block needs both broken), with one-way, delayed
+///         drops; two assets, ETH (1) and TAC (2): TAC keeps its share pool, ETH is a plain value and pays no fee; deposits named
+///         by their spend's body hash, so nothing here is tied to BN254; deposits that name who gets a reclaim; an optional cap on
+///         what the contract holds of each asset; and no hops, locks, TAC inbox, moves to a successor or blobs. The block program
+///         is `contracts/starfish/block` (tacit-block-v2), the spend relation `contracts/starfish/spend`.
 ///
-///         Governance (the ops multisig) may only: retire a verifier for good while the quorum stays reachable, list an
-///         asset, and retire the chain to a successor once (deposits stop; blocks, exits and migrations go on). It can
-///         never add a verifier, change a quorum, move funds or change what a block may do.
+///         Governance (the ops multisig) may only: schedule the drop of a verifier, which takes effect DROP_DELAY later so anyone
+///         who disagrees can leave first, and drops the first verifier only while no block has landed for STUCK_AFTER (so a
+///         verifier that refuses every block cannot freeze funds, and the hash-based leg cannot be dropped while it works); and
+///         retire the chain to a successor once (deposits stop; blocks and exits go on). It can never add a verifier, move funds
+///         or change what a block may do.
 contract TacitBlocksV2 {
-    bytes internal constant ASSET_TAG = "tacit-v2-asset";
     bytes internal constant LIST_DOMAIN = "tacit-v2-list";
     bytes internal constant MEMO_DOMAIN = "tacit-v2-memo";
     bytes internal constant STATE_DOMAIN = "tacit-v2-state";
@@ -36,39 +37,40 @@ contract TacitBlocksV2 {
 
     uint256 internal constant NOTE_TREE_DEPTH = 32;
     uint256 internal constant RECENT = 32;
-    uint256 internal constant PUBLIC_WORDS = 19;
+    uint256 internal constant PUBLIC_WORDS = 14;
     uint256 internal constant DEPOSIT_LEN = 128; // asset ‖ shares ‖ body ‖ amount
     uint256 internal constant EXIT_LEN = 96; // asset ‖ amount ‖ address
-    uint256 internal constant MIGRATION_LEN = 84; // to (20) ‖ asset ‖ item
-    uint256 internal constant MIGRATION_TOTAL_LEN = 96; // to ‖ asset ‖ value
-    uint256 internal constant BLOB_OPENING_LEN = 160;
-    address internal constant POINT_EVALUATION = address(0x0a);
     uint256 internal constant VIRTUAL = 1e8;
     uint256 internal constant FORCED_HEADER = 32 + 32 + 1; // anchor ‖ asset ‖ flags
     uint256 internal constant FORCED_DEPOSIT = 8 + 8 + 32; // shares ‖ amount ‖ body
     /// @dev The nullifier tree before any spend (the block program's `nf_genesis_root`, the live chain's too).
     bytes32 internal constant NF_GENESIS_ROOT = 0xf17b0f821760732c27b2f8e967a3e18c976a57e176de5164378fdaf3e1796f0c;
 
+    /// @notice The two assets, as the block program names them.
+    bytes32 public constant ETH_ASSET = bytes32(uint256(1));
+    bytes32 public constant TAC_ASSET = bytes32(uint256(2));
+    /// @notice One value unit of ETH or TAC: 1e10 base units (1e-8 of a token with 18 decimals).
+    uint256 public constant UNIT = 1e10;
     /// @notice How long after the time a block names it may land.
     uint256 public constant TIME_WINDOW = 1 hours;
-    /// @notice TAC's and ETH's unit: one value unit is 1e10 base units (1e-8 of a token with 18 decimals).
-    uint256 public constant UNIT = 1e10;
     uint256 public constant MEMO_LEN = 1152;
     uint256 public constant RECLAIM_AFTER = 7 days;
     uint256 public constant MAX_WINDOW = 1 days;
     uint256 public constant MAX_FORCED = 16;
     uint256 public constant MIN_FORCE_DELAY = 10 minutes;
     uint256 public constant MAX_FORCE_DELAY = 1 days;
-    /// @notice A forced spend's size limit; a hash-based spend proof is large.
-    uint256 public constant MAX_FORCED_LEN = 1 << 20;
+    /// @notice A forced spend's size limit: one ordinary transaction.
+    uint256 public constant MAX_FORCED_LEN = 1 << 17;
+    /// @notice How long a scheduled verifier drop waits, and how long the chain must have been stuck to drop the first verifier.
+    uint256 public constant DROP_DELAY = 7 days;
+    uint256 public constant STUCK_AFTER = 7 days;
 
     address internal immutable V0;
     address internal immutable V1;
     address internal immutable V2;
     address internal immutable V3;
-    /// @notice How many verifiers the chain may ever use, and how many must accept a block.
+    /// @notice How many verifiers the chain started with; every one not dropped must accept a block.
     uint256 public immutable VERIFIER_COUNT;
-    uint256 public immutable QUORUM;
     /// @notice The ops multisig; address(0) for none.
     address public immutable GOVERNANCE;
     /// @notice The spend relation's id, which the block program commits to (public word 9).
@@ -78,17 +80,9 @@ contract TacitBlocksV2 {
     uint256 public immutable FORCE_DELAY;
     bytes32 public immutable CHAIN;
     address public immutable TAC;
-    bytes32 public immutable TAC_ASSET;
-    bytes32 public immutable ETH_ASSET;
-
-    struct Asset {
-        address token; // address(0) for ETH
-        uint64 unitScale; // base units per value unit
-        bool listed;
-    }
-
-    /// @notice The listed assets, by asset id.
-    mapping(bytes32 => Asset) public assets;
+    /// @notice The most base units of ETH and of TAC this contract may hold after a deposit (type(uint256).max for no cap).
+    uint256 public immutable ETH_CAP;
+    uint256 public immutable TAC_CAP;
 
     bytes32 public state;
     bytes32 public noteRoot;
@@ -108,17 +102,17 @@ contract TacitBlocksV2 {
     mapping(bytes32 => Pending) public pending;
     mapping(uint256 => bytes32) public queueHash;
     mapping(uint256 => uint256) public queuedAt;
-    /// @notice What exits and migrations have credited, by asset and address, in base units; `withdraw` pays it out.
+    /// @notice What exits have credited, by asset and address, in base units; `withdraw` pays it out.
     mapping(bytes32 => mapping(address => uint256)) public owed;
-    mapping(uint256 => bytes32) public migrationsOf;
-    /// @notice Each successor's total of each asset from block `height`, in value units.
-    mapping(uint256 => mapping(address => mapping(bytes32 => uint256))) public migrated;
     /// @notice Value units each asset's notes are worth (TAC: the share pool's worth).
     mapping(bytes32 => uint256) public inChain;
     uint64 public pool;
     uint64 public shares;
-    /// @notice Bit i set: verifier i is retired for good.
+    /// @notice Bit i set: verifier i is dropped for good.
     uint8 public disabled;
+    /// @notice A scheduled drop: the verifier's index + 1 (0 for none), and when it may take effect.
+    uint8 public dropping;
+    uint64 public dropAt;
     /// @notice The successor this chain was retired to; address(0) while deposits are open.
     address public successor;
 
@@ -128,10 +122,9 @@ contract TacitBlocksV2 {
     event Landed(uint256 indexed height, bytes32 state, bytes32 noteRoot, address indexed by);
     event Withdrawn(bytes32 indexed asset, address indexed to, uint256 amount);
     event Reclaimed(bytes32 indexed asset, address indexed to, uint256 amount);
-    event Migrated(uint256 indexed height, address indexed to, bytes32 indexed asset, uint256 value);
     event Forced(uint256 indexed index, address indexed by, bytes payload);
-    event VerifierDisabled(uint8 indexed index, address verifier);
-    event AssetListed(bytes32 indexed asset, address token, uint64 unitScale);
+    event DropScheduled(uint8 indexed index, uint256 at);
+    event VerifierDropped(uint8 indexed index, address verifier);
     event Retired(address indexed successor);
 
     error Reentered();
@@ -141,20 +134,21 @@ contract TacitBlocksV2 {
     error BadWindow();
     error BadToken();
     error BadRoot();
+    error BadAsset(bytes32 asset);
     error BadValue();
+    error OverCap();
     error DepositPending();
     error NotPending();
     error TooSoon();
+    error NotStuck();
     error NotYourTurn();
     error BadPublicValues();
-    error NoQuorum();
     error BadProof(uint256 verifier);
     error NotOnTop();
     error WrongRelation();
     error BadList(uint8 list);
     error UnknownAnchor(bytes32 anchor);
     error NoSuchDeposit(uint256 deposit);
-    error NotListed(bytes32 asset);
     error BadAddress(uint256 entry);
     error BadForceDelay();
     error BadPayload();
@@ -163,16 +157,12 @@ contract TacitBlocksV2 {
     error BadQueue();
     error QueueOverdue();
     error BadTime();
-    error BadBlob(uint256 blob);
     error Insolvent();
     error NotGovernance();
     error Retired_();
-    error Listed();
 
     /// @notice The lists a block publishes, in the block program's committed order: the new notes' leaves (32 bytes each) and
-    ///         their memos (MEMO_LEN bytes each), nullifiers, anchors, deposits (128 bytes each), exits (96), and migrations
-    ///         (84) with their per-successor, per-asset totals (96); for a block whose notes, memos and nullifiers travel in
-    ///         EIP-4844 blobs instead (public word 15), each blob's opening.
+    ///         their memos (MEMO_LEN bytes each), nullifiers, anchors, deposits (128 bytes each) and exits (96).
     struct Lists {
         bytes leaves;
         bytes memos;
@@ -180,9 +170,6 @@ contract TacitBlocksV2 {
         bytes32[] anchors;
         bytes deposits;
         bytes exits;
-        bytes blobs;
-        bytes migrations;
-        bytes migrationTotals;
     }
 
     modifier nonReentrant() {
@@ -197,21 +184,23 @@ contract TacitBlocksV2 {
         _;
     }
 
-    /// @param verifiers_ The fixed verifier set (one to four). @param quorum How many must accept a block.
+    /// @param verifiers_ The fixed verifier set (one to four), the hash-based leg first.
     /// @param emptyNoteRoot The empty note tree's root under the relation's hash, which the block program's genesis state uses.
+    /// @param ethCap, tacCap The most base units of each asset the contract may hold after a deposit.
     constructor(
         address[] memory verifiers_,
-        uint256 quorum,
         address governance,
         bytes32 spendVk,
         ITurns turns,
         uint256 window,
         uint256 forceDelay,
         address tac,
-        bytes32 emptyNoteRoot
+        bytes32 emptyNoteRoot,
+        uint256 ethCap,
+        uint256 tacCap
     ) {
         uint256 n = verifiers_.length;
-        if (n == 0 || n > 4 || quorum == 0 || quorum > n) revert BadVerifierSet();
+        if (n == 0 || n > 4) revert BadVerifierSet();
         for (uint256 i; i < n; ++i) {
             if (verifiers_[i].code.length == 0) revert BadVerifierSet();
             for (uint256 j; j < i; ++j) {
@@ -228,21 +217,14 @@ contract TacitBlocksV2 {
         V2 = n > 2 ? verifiers_[2] : address(0);
         V3 = n > 3 ? verifiers_[3] : address(0);
         VERIFIER_COUNT = n;
-        QUORUM = quorum;
         GOVERNANCE = governance;
         SPEND_VK = spendVk;
         TURNS = turns;
         WINDOW = window;
         FORCE_DELAY = forceDelay;
         TAC = tac;
-        bytes32 tacAsset = _fit(sha256(abi.encodePacked(ASSET_TAG, "TAC")));
-        bytes32 ethAsset = assetOf(address(0));
-        TAC_ASSET = tacAsset;
-        ETH_ASSET = ethAsset;
-        assets[tacAsset] = Asset(tac, uint64(UNIT), true);
-        assets[ethAsset] = Asset(address(0), uint64(UNIT), true);
-        emit AssetListed(tacAsset, tac, uint64(UNIT));
-        emit AssetListed(ethAsset, address(0), uint64(UNIT));
+        ETH_CAP = ethCap;
+        TAC_CAP = tacCap;
         bytes32 chain = sha256(abi.encodePacked(CHAIN_DOMAIN, block.chainid, address(this)));
         CHAIN = chain;
         // the block program's genesis state digest: the empty note tree, the nullifier tree holding its head record, the
@@ -268,17 +250,6 @@ contract TacitBlocksV2 {
         lastLanded = uint64(block.timestamp);
     }
 
-    /// @notice The asset id the spend relation uses for `token` (address(0) = ETH): SHA-256(ASSET_TAG ‖ token as a word),
-    ///         fit. TAC's id is fixed instead, the same on every deployment: SHA-256(ASSET_TAG ‖ "TAC"), fit (TAC_ASSET).
-    function assetOf(address token) public pure returns (bytes32) {
-        return _fit(sha256(abi.encodePacked(ASSET_TAG, bytes32(uint256(uint160(token))))));
-    }
-
-    /// @dev A hash as one value of the relation's field: its top byte cleared (248 bits).
-    function _fit(bytes32 h) internal pure returns (bytes32) {
-        return h & bytes32(type(uint256).max >> 8);
-    }
-
     // ──────────────────── verifiers and governance ────────────────────
 
     /// @notice Verifier `i` of the fixed set.
@@ -293,25 +264,36 @@ contract TacitBlocksV2 {
         }
     }
 
-    /// @notice Governance: retire verifier `i` for good, only while QUORUM of them stay enabled.
-    function disableVerifier(uint8 i) external onlyGovernance {
+    /// @notice Governance: schedule dropping verifier `i`, DROP_DELAY from now (replacing any drop not yet made).
+    function scheduleDrop(uint8 i) external onlyGovernance {
         if (i >= VERIFIER_COUNT || disabled & (1 << i) != 0) revert BadVerifierIndex();
-        if (_enabledCount() - 1 < QUORUM) revert NoQuorum();
+        if (_enabledCount() < 2) revert BadVerifierSet();
+        dropping = i + 1;
+        dropAt = uint64(block.timestamp + DROP_DELAY);
+        emit DropScheduled(i, dropAt);
+    }
+
+    /// @notice Governance: cancel a scheduled drop.
+    function cancelDrop() external onlyGovernance {
+        dropping = 0;
+        dropAt = 0;
+    }
+
+    /// @notice Makes a scheduled drop once its time has come; anyone may call it. The first verifier drops only while no block
+    ///         has landed for STUCK_AFTER, and one verifier always stays.
+    function drop() external {
+        uint8 d = dropping;
+        if (d == 0 || block.timestamp < dropAt) revert TooSoon();
+        uint8 i = d - 1;
+        if (_enabledCount() < 2) revert BadVerifierSet();
+        if (i == 0 && block.timestamp < uint256(lastLanded) + STUCK_AFTER) revert NotStuck();
         disabled |= uint8(1 << i);
-        emit VerifierDisabled(i, verifierAt(i));
+        dropping = 0;
+        dropAt = 0;
+        emit VerifierDropped(i, verifierAt(i));
     }
 
-    /// @notice Governance: list an ERC-20 (not rebasing, not fee-on-transfer) with `unitScale` base units per value unit.
-    function listAsset(address token, uint64 unitScale) external onlyGovernance {
-        if (token.code.length == 0 || unitScale == 0) revert BadToken();
-        if (token == TAC) revert Listed();
-        bytes32 asset = assetOf(token);
-        if (assets[asset].listed) revert Listed();
-        assets[asset] = Asset(token, unitScale, true);
-        emit AssetListed(asset, token, unitScale);
-    }
-
-    /// @notice Governance, once: name the successor and stop taking deposits. Blocks, exits and migrations go on.
+    /// @notice Governance, once: name the successor and stop taking deposits. Blocks and exits go on.
     function retire(address next) external onlyGovernance {
         if (successor != address(0)) revert Retired_();
         if (next.code.length == 0) revert BadAddress(0);
@@ -322,27 +304,25 @@ contract TacitBlocksV2 {
     // ──────────────────── deposits ────────────────────
 
     /// @notice Deposits `amount` value units of `asset` for the spend that takes it in: the spend whose deposit record is
-    ///         (asset, shareCount, body, amount): `body` names that one spend. TAC buys `shareCount` shares at the chain's rate; every other asset
-    ///         names no shares. ETH comes as msg.value; an ERC-20 is pulled from the caller (approved here). `refund` gets it
-    ///         back if no block takes it in within RECLAIM_AFTER, so a deposit box or an exit escrow can deposit for someone.
-    function deposit(bytes32 asset, uint256 shareCount, uint256 amount, bytes32 body, address refund)
-        external
-        payable
-        nonReentrant
-    {
+    ///         (asset, shareCount, body, amount): `body` names that one spend. TAC buys `shareCount` shares at the chain's rate;
+    ///         ETH names no shares. ETH comes as msg.value; TAC is pulled from the caller (approved here). `refund` gets it back
+    ///         if no block takes it in within RECLAIM_AFTER, so a deposit box or an exit escrow can deposit for someone.
+    function deposit(bytes32 asset, uint256 shareCount, uint256 amount, bytes32 body, address refund) external payable nonReentrant {
         if (successor != address(0)) revert Retired_();
         if (refund == address(0)) revert BadAddress(0);
-        Asset memory a = assets[asset];
-        bytes32 key = _depositKey(a, asset, shareCount, amount, body);
+        bytes32 key = _depositKey(asset, shareCount, amount, body);
         if (pending[key].refund != address(0)) revert DepositPending();
-        uint256 base = amount * a.unitScale;
-        if (a.token == address(0)) {
+        uint256 base = amount * UNIT;
+        if (asset == ETH_ASSET) {
             if (msg.value != base) revert BadValue();
+            if (address(this).balance > ETH_CAP) revert OverCap();
         } else {
             if (msg.value != 0) revert BadValue();
-            uint256 before = SafeTransferLib.balanceOf(a.token, address(this));
-            SafeTransferLib.safeTransferFrom(a.token, msg.sender, address(this), base);
-            if (SafeTransferLib.balanceOf(a.token, address(this)) - before != base) revert BadValue();
+            uint256 before = SafeTransferLib.balanceOf(TAC, address(this));
+            SafeTransferLib.safeTransferFrom(TAC, msg.sender, address(this), base);
+            uint256 after_ = SafeTransferLib.balanceOf(TAC, address(this));
+            if (after_ - before != base) revert BadValue();
+            if (after_ > TAC_CAP) revert OverCap();
         }
         pending[key] = Pending(refund, uint40(block.timestamp), 0);
         emit Deposited(asset, shareCount, amount, body, refund, msg.sender);
@@ -359,8 +339,7 @@ contract TacitBlocksV2 {
         if (block.timestamp < uint256(p.madeAt) + RECLAIM_AFTER && !stale) revert TooSoon();
         if (p.forced > queueDone) revert DepositQueued();
         delete pending[key];
-        Asset memory a = assets[asset];
-        _pay(a.token, p.refund, amount * a.unitScale);
+        _pay(asset, p.refund, amount * UNIT);
         emit Reclaimed(asset, p.refund, amount);
     }
 
@@ -369,14 +348,10 @@ contract TacitBlocksV2 {
         return amount * (uint256(shares) + VIRTUAL) < shareCount * (uint256(pool) + VIRTUAL);
     }
 
-    /// @dev A deposit's key: keccak256 of the record the block program publishes for it (asset ‖ shares ‖ body ‖
-    ///      amount), checked to be one a spend could take in.
-    function _depositKey(Asset memory a, bytes32 asset, uint256 shareCount, uint256 amount, bytes32 body)
-        internal
-        view
-        returns (bytes32)
-    {
-        if (!a.listed) revert NotListed(asset);
+    /// @dev A deposit's key: keccak256 of the record the block program publishes for it (asset ‖ shares ‖ body ‖ amount),
+    ///      checked to be one a spend could take in.
+    function _depositKey(bytes32 asset, uint256 shareCount, uint256 amount, bytes32 body) internal pure returns (bytes32) {
+        if (asset != ETH_ASSET && asset != TAC_ASSET) revert BadAsset(asset);
         if (amount == 0 || amount > type(uint64).max || shareCount > type(uint64).max) revert BadValue();
         if ((asset == TAC_ASSET) != (shareCount != 0)) revert BadValue(); // only TAC buys shares
         return keccak256(abi.encode(asset, shareCount, body, amount));
@@ -386,16 +361,16 @@ contract TacitBlocksV2 {
 
     /// @notice Posts a spend to the queue every block takes in order. Its header is what the contract checks, ahead of the
     ///         opaque rest (the proof, memos, body and openings): anchor root ‖ asset ‖ flags (bit 0: it takes a deposit in,
-    ///         bit 1: it exits) ‖ for a deposit, shares (8) ‖ amount (8) ‖ body. The block program takes a spend whose
-    ///         proof verifies and whose header matches it, and passes over anything else, so no entry can make a block
-    ///         unlandable. Only a deposit's refund address may queue the spend that takes it in.
+    ///         bit 1: it exits) ‖ for a deposit, shares (8) ‖ amount (8) ‖ body. The block program takes a spend whose proof
+    ///         verifies and whose header matches it, and passes over anything else, so no entry can make a block unlandable.
+    ///         Only a deposit's refund address may queue the spend that takes it in.
     function force(bytes calldata payload) external nonReentrant {
         if (payload.length < FORCED_HEADER || payload.length > MAX_FORCED_LEN) revert BadPayload();
         bytes32 anchor = bytes32(payload[0:32]);
         if (anchor != bytes32(0) && !knownRoot[anchor]) revert UnknownAnchor(anchor);
         bytes32 asset = bytes32(payload[32:64]);
         uint8 flags = uint8(payload[64]);
-        if (flags & 2 != 0 && !assets[asset].listed) revert NotListed(asset);
+        if (flags & 2 != 0 && asset != ETH_ASSET && asset != TAC_ASSET) revert BadAsset(asset);
         uint256 i = queued;
         if (flags & 1 != 0) {
             if (payload.length < FORCED_HEADER + FORCED_DEPOSIT) revert BadPayload();
@@ -421,32 +396,29 @@ contract TacitBlocksV2 {
 
     // ──────────────────── landing ────────────────────
 
-    /// @notice Lands a block: `publicValues` (19 words), proofs of it from at least QUORUM distinct enabled verifiers
-    ///         (`which[k]` names the verifier `proofs[k]` is for, strictly ascending), and the lists it publishes.
-    function land(bytes calldata publicValues, bytes[] calldata proofs, uint8[] calldata which, Lists calldata lists) external nonReentrant {
+    /// @notice Lands a block: `publicValues` (14 words), one proof per verifier of the set (`proofs[i]` for verifier i; a dropped
+    ///         verifier's is ignored), and the lists it publishes.
+    function land(bytes calldata publicValues, bytes[] calldata proofs, Lists calldata lists) external nonReentrant {
         if (block.timestamp < uint256(lastLanded) + WINDOW && !backlogged()) {
             address lead = TURNS.turn();
             if (lead != address(0) && msg.sender != lead) revert NotYourTurn();
         }
         if (publicValues.length != 32 * PUBLIC_WORDS) revert BadPublicValues();
-        _checkQuorum(publicValues, proofs, which);
-        bytes32[19] memory w = abi.decode(publicValues, (bytes32[19]));
+        if (proofs.length != VERIFIER_COUNT) revert BadProof(proofs.length);
+        for (uint256 i; i < VERIFIER_COUNT; ++i) {
+            if (disabled & (1 << i) != 0) continue;
+            if (!IBlockVerifier(verifierAt(i)).verify(publicValues, proofs[i])) revert BadProof(i);
+        }
+        bytes32[14] memory w = abi.decode(publicValues, (bytes32[14]));
         if (w[0] != state || w[2] != noteRoot) revert NotOnTop();
-        if (block.timestamp < uint256(w[14]) || block.timestamp > uint256(w[14]) + TIME_WINDOW) revert BadTime();
+        if (block.timestamp < uint256(w[12]) || block.timestamp > uint256(w[12]) + TIME_WINDOW) revert BadTime();
         if (w[9] != SPEND_VK) revert WrongRelation();
-        if (w[12] != bytes32(0) || w[13] != bytes32(0)) revert BadPublicValues(); // reserved (13: migration-in claims, W1b)
         uint256 done = uint256(w[10]);
         if (done < queueDone || done > queued || w[11] != queueHash[done]) revert BadQueue();
         if (done < queued && block.timestamp >= queuedAt[done] + FORCE_DELAY && done - queueDone < MAX_FORCED) revert QueueOverdue();
 
-        if (w[15] == 0) {
-            if (lists.blobs.length != 0) revert BadList(8);
-            _checkOutputs(lists.leaves, lists.memos, w[4]);
-            if (_listHash(2, lists.nullifiers.length, abi.encodePacked(lists.nullifiers)) != w[5]) revert BadList(2);
-        } else {
-            if (lists.leaves.length != 0 || lists.memos.length != 0 || lists.nullifiers.length != 0) revert BadList(8);
-            _checkBlobs(lists.blobs, w[15]);
-        }
+        _checkOutputs(lists.leaves, lists.memos, w[4]);
+        if (_listHash(2, lists.nullifiers.length, abi.encodePacked(lists.nullifiers)) != w[5]) revert BadList(2);
         if (_listHash(3, lists.anchors.length, abi.encodePacked(lists.anchors)) != w[6]) revert BadList(3);
         for (uint256 i; i < lists.anchors.length; ++i) {
             if (!knownRoot[lists.anchors[i]]) revert UnknownAnchor(lists.anchors[i]);
@@ -461,8 +433,7 @@ contract TacitBlocksV2 {
             bytes32 key = keccak256(d);
             if (pending[key].refund == address(0)) revert NoSuchDeposit(i);
             delete pending[key];
-            bytes32 asset = bytes32(d[0:32]);
-            inChain[asset] += uint256(bytes32(d[96:128]));
+            inChain[bytes32(d[0:32])] += uint256(bytes32(d[96:128]));
         }
 
         bytes calldata exits = lists.exits;
@@ -471,22 +442,19 @@ contract TacitBlocksV2 {
         if (_listHash(5, nExits, exits) != w[8]) revert BadList(5);
         for (uint256 i; i < nExits; ++i) {
             bytes32 asset = bytes32(exits[EXIT_LEN * i:EXIT_LEN * i + 32]);
-            Asset memory a = assets[asset];
-            if (!a.listed) revert NotListed(asset);
+            if (asset != ETH_ASSET && asset != TAC_ASSET) revert BadAsset(asset);
             uint256 out = uint256(bytes32(exits[EXIT_LEN * i + 32:EXIT_LEN * i + 64]));
             uint256 to = uint256(bytes32(exits[EXIT_LEN * i + 64:EXIT_LEN * (i + 1)]));
             if (to >> 160 != 0 || to == 0) revert BadAddress(i);
             if (out > inChain[asset]) revert Insolvent();
             inChain[asset] -= out;
-            owed[asset][address(uint160(to))] += out * a.unitScale;
+            owed[asset][address(uint160(to))] += out * UNIT;
         }
 
-        _migrate(lists.migrations, lists.migrationTotals, w[16], w[17], height + 1);
-
         // TAC: the program's pool (the TAC behind the notes, by its count) is what this contract holds for them, by its own
-        pool = uint64(uint256(w[18]) >> 64);
-        shares = uint64(uint256(w[18]));
-        if (uint256(w[18]) >> 128 != 0 || pool != inChain[TAC_ASSET]) revert Insolvent();
+        pool = uint64(uint256(w[13]) >> 64);
+        shares = uint64(uint256(w[13]));
+        if (uint256(w[13]) >> 128 != 0 || pool != inChain[TAC_ASSET]) revert Insolvent();
 
         state = w[1];
         noteRoot = w[3];
@@ -498,83 +466,20 @@ contract TacitBlocksV2 {
         emit Landed(h, w[1], w[3], msg.sender);
     }
 
-    /// @dev At least QUORUM distinct enabled verifiers, named in strictly ascending order, each accepting its proof.
-    function _checkQuorum(bytes calldata publicValues, bytes[] calldata proofs, uint8[] calldata which) internal view {
-        if (proofs.length != which.length || which.length < QUORUM) revert NoQuorum();
-        for (uint256 k; k < which.length; ++k) {
-            uint8 i = which[k];
-            if (i >= VERIFIER_COUNT || disabled & (1 << i) != 0 || (k != 0 && i <= which[k - 1])) revert BadVerifierIndex();
-            if (!IBlockVerifier(verifierAt(i)).verify(publicValues, proofs[k])) revert BadProof(i);
-        }
-    }
-
-    /// @dev A block's migrations out: the lists checked against the words the proof committed, the hash of the moves kept for
-    ///      successors, and each successor's total of each asset credited to it (`owed`), never pushed, so a successor that
-    ///      refuses a payment cannot hold a block back.
-    function _migrate(
-        bytes calldata moves,
-        bytes calldata totals,
-        bytes32 movesHash,
-        bytes32 totalsHash,
-        uint256 h
-    ) internal {
-        if (moves.length % MIGRATION_LEN != 0 || _listHash(8, moves.length / MIGRATION_LEN, moves) != movesHash) revert BadList(9);
-        if (totals.length % MIGRATION_TOTAL_LEN != 0) revert BadList(10);
-        uint256 n = totals.length / MIGRATION_TOTAL_LEN;
-        if (_listHash(9, n, totals) != totalsHash) revert BadList(10);
-        if (moves.length != 0) migrationsOf[h] = movesHash;
-        for (uint256 i; i < n; ++i) {
-            uint256 toWord = uint256(bytes32(totals[MIGRATION_TOTAL_LEN * i:MIGRATION_TOTAL_LEN * i + 32]));
-            if (toWord >> 160 != 0 || toWord == 0) revert BadAddress(i);
-            address to = address(uint160(toWord));
-            bytes32 asset = bytes32(totals[MIGRATION_TOTAL_LEN * i + 32:MIGRATION_TOTAL_LEN * i + 64]);
-            Asset memory a = assets[asset];
-            if (!a.listed) revert NotListed(asset);
-            uint256 out = uint256(bytes32(totals[MIGRATION_TOTAL_LEN * i + 64:MIGRATION_TOTAL_LEN * (i + 1)]));
-            if (out > inChain[asset]) revert Insolvent();
-            inChain[asset] -= out;
-            migrated[h][to][asset] += out;
-            owed[asset][to] += out * a.unitScale;
-            emit Migrated(h, to, asset, out);
-        }
-    }
-
-    /// @notice Pays `to` what exits and migrations have credited it in `asset`. Anyone may call it.
+    /// @notice Pays `to` what exits have credited it in `asset`. Anyone may call it.
     function withdraw(bytes32 asset, address to) external nonReentrant {
+        if (asset != ETH_ASSET && asset != TAC_ASSET) revert BadAsset(asset);
         if (to == address(this)) revert BadAddress(0);
         uint256 amount = owed[asset][to];
         owed[asset][to] = 0;
-        _pay(assets[asset].token, to, amount);
+        _pay(asset, to, amount);
         emit Withdrawn(asset, to, amount);
     }
 
-    function _pay(address token, address to, uint256 amount) internal {
+    function _pay(bytes32 asset, address to, uint256 amount) internal {
         if (amount == 0) return;
-        if (token == address(0)) SafeTransferLib.forceSafeTransferETH(to, amount);
-        else SafeTransferLib.safeTransfer(token, to, amount);
-    }
-
-    function _checkBlobs(bytes calldata data, bytes32 want) internal view {
-        if (data.length == 0 || data.length % BLOB_OPENING_LEN != 0) revert BadList(8);
-        uint256 n = data.length / BLOB_OPENING_LEN;
-        bytes memory items = new bytes(96 * n);
-        for (uint256 i; i < n; ++i) {
-            bytes calldata o = data[BLOB_OPENING_LEN * i:BLOB_OPENING_LEN * (i + 1)];
-            // EIP-4844's versioned hash: 0x01 ‖ SHA-256(commitment)[1:]
-            bytes32 vh = bytes32((uint256(sha256(o[0:48])) & (type(uint256).max >> 8)) | (uint256(1) << 248));
-            if (blobhash(i) != vh) revert BadBlob(i);
-            (bool ok, bytes memory ret) = POINT_EVALUATION.staticcall(abi.encodePacked(vh, o[48:80], o[80:112], o[0:48], o[112:160]));
-            if (!ok || ret.length != 64) revert BadBlob(i);
-            bytes32 z = bytes32(o[48:80]);
-            bytes32 y = bytes32(o[80:112]);
-            assembly {
-                let at := add(add(items, 32), mul(96, i))
-                mstore(at, vh)
-                mstore(add(at, 32), z)
-                mstore(add(at, 64), y)
-            }
-        }
-        if (sha256(items) != want) revert BadList(8);
+        if (asset == ETH_ASSET) SafeTransferLib.forceSafeTransferETH(to, amount);
+        else SafeTransferLib.safeTransfer(TAC, to, amount);
     }
 
     function _checkOutputs(bytes calldata leaves, bytes calldata memos, bytes32 want) internal pure {
