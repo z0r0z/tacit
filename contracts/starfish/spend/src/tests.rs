@@ -359,6 +359,51 @@ fn malformed_proofs_are_refused_without_panicking() {
     assert_eq!(tot[3], 0, "a changed proof was accepted");
 }
 
+/// Security bits as Plonky3's own calculator (`p3-security`, through `StarkSecurityParams`) counts them for this AIR: the
+/// configuration in use and candidates for 128 proven bits (log blowup, queries, query grinding, the challenge field).
+/// `cargo test --release -- --ignored security_bits --nocapture`.
+#[test]
+#[ignore]
+fn security_bits() {
+    use p3_field::coset::TwoAdicMultiplicativeCoset;
+    use p3_field::extension::QuinticTrinomialExtensionField;
+    use p3_field::ExtensionField;
+    use p3_security::fri::FriRegime;
+    use p3_uni_stark::{AirLayout, ConjecturedSecurity, GrindingSites, OpeningShape, ProvenSecurity, StarkSecurityParams, SymbolicAirBuilder};
+
+    fn bits<EF: ExtensionField<F>>(field: &str, modulus_bits: usize, log_blowup: usize, queries: usize, pow: usize)
+    where
+        SpendAir: Air<SymbolicAirBuilder<F, EF>>,
+    {
+        let air = SpendAir::default();
+        let fri = FriRegime { log_blowup, num_queries: queries, log_final_poly_len: 0, max_log_arity: 3, commit_pow_bits: 0, query_pow_bits: pow };
+        let params = StarkSecurityParams::from_air::<F, EF, _>(
+            fri,
+            &air,
+            AirLayout::from_air::<F>(&air),
+            TwoAdicMultiplicativeCoset::new(F::ONE, LOG_ROWS).unwrap(),
+            modulus_bits,
+            128,
+            2,
+            OpeningShape::Hiding { num_random_codewords: RANDOM_CODEWORDS },
+            GrindingSites::NONE,
+        );
+        let proven = ProvenSecurity::compute_from_proof(LOG_ROWS + 1, &params);
+        let conjectured = ConjecturedSecurity::compute_from_params(&params, LOG_ROWS + 1);
+        println!(
+            "{field:8} blowup 2^{log_blowup} queries {queries:3} pow {pow:2}: proven {:3} (udr {:3}, ldr {:3}), conjectured {conjectured:?}",
+            proven.security_bits(),
+            proven.unique_decoding_bits,
+            proven.list_decoding_bits
+        );
+    }
+    bits::<Challenge>("in use", 154, LOG_BLOWUP, NUM_QUERIES, QUERY_POW_BITS);
+    bits::<p3_field::extension::BinomialExtensionField<F, 4>>("quartic", 123, 3, 28, 16);
+    for (b, q, p) in [(5, 36, 24), (6, 30, 24), (6, 32, 22)] {
+        bits::<Challenge>("quintic", 154, b, q, p);
+    }
+}
+
 mod with_the_block_program {
     use super::*;
     use crate::relation::{digest_of, word_of, SpendRelation, ID_DESCRIPTION};

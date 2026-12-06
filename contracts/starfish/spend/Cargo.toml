@@ -35,3 +35,4 @@ bench = ["prove", "tacit-block-v2/testing"]
 [dev-dependencies]
 tacit-block-v2 = { path = "../block", features = ["testing"] }
 serde_json = "1"
+p3-security = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }

@@ -27,7 +27,7 @@ use std::sync::OnceLock;
 use p3_air::{Air, AirBuilder, BaseAir, WindowAccess};
 use p3_challenger::{HashChallenger, SerializingChallenger32};
 use p3_commit::ExtensionMmcs;
-use p3_field::extension::BinomialExtensionField;
+use p3_field::extension::QuinticTrinomialExtensionField;
 use p3_field::{PrimeCharacteristicRing, PrimeField32};
 use p3_fri::{FriParameters, HidingFriPcs};
 use p3_koala_bear::{
@@ -561,7 +561,9 @@ pub fn build(inputs: &[Option<Input>; 2], outputs: &[Option<Output>; 2], s: &Sta
 
 // ──────────────────── proving and verifying ────────────────────
 
-type Challenge = BinomialExtensionField<F, 4>;
+/// KoalaBear's quintic extension (X^5 + X^2 - 1), about 2^155 elements: the quartic caps the proven security near 90 bits whatever
+/// the other parameters (`security_bits` in the tests).
+type Challenge = QuinticTrinomialExtensionField<F>;
 
 /// SHA-256 over bytes, the hash of the commitments' leaves and of the transcript: the `sha2` crate, which SP1 and Ziren both run as a
 /// precompile, so a block program checks a spend proof at about the cost of its arithmetic.
@@ -632,10 +634,14 @@ type Dft = p3_dft::Radix2DitParallel<F>;
 type Pcs = HidingFriPcs<F, Dft, ValMmcs, ChallengeMmcs, StdRng>;
 pub type Config = StarkConfig<Pcs, Challenge, Challenger>;
 
-/// FRI: blowup 8, folding by 8, 28 queries and 16 bits of query grinding.
-pub const LOG_BLOWUP: usize = 3;
-pub const NUM_QUERIES: usize = 28;
-pub const QUERY_POW_BITS: usize = 16;
+/// FRI: blowup 64, folding by 8, 30 queries and 20 bits of query grinding: 109 bits proven and 128 conjectured as Plonky3's calculator
+/// counts them for this AIR (`security_bits` in the tests), with proofs of about 115 KB, so a forced spend still fits one ordinary
+/// transaction (128 KB). More grinding buys little here (24 bits: 112 proven) and costs a wallet 16 times the hashing.
+pub const LOG_BLOWUP: usize = 6;
+pub const NUM_QUERIES: usize = 30;
+pub const QUERY_POW_BITS: usize = 20;
+/// The hiding commitment's random codewords: at least the challenge field's degree.
+pub const RANDOM_CODEWORDS: usize = 5;
 
 /// The proof configuration. Proving must seed both random sources from the operating system: they blind the witness, so a
 /// known seed would unmask it. The fixed seeds serve only the preprocessed commitment (public columns, which every verifier
@@ -652,7 +658,7 @@ fn config(mmcs_rng: StdRng, pcs_rng: StdRng) -> Config {
         query_proof_of_work_bits: QUERY_POW_BITS,
         mmcs: ChallengeMmcs::new(val_mmcs.clone()),
     };
-    let pcs = Pcs::new(Dft::default(), val_mmcs, fri, 4, pcs_rng);
+    let pcs = Pcs::new(Dft::default(), val_mmcs, fri, RANDOM_CODEWORDS, pcs_rng);
     StarkConfig::new(pcs, Challenger::from_hasher(vec![], Sha256Bytes))
 }
 
@@ -678,7 +684,7 @@ pub type VerifierKey = p3_uni_stark::PreprocessedVerifierKey<Config>;
 
 /// The fixed columns' Merkle root, as `derive_verifier_key` works it out (a test checks it): written down because working it out
 /// commits a 2048-row matrix, tens of millions of instructions in a zkVM, once per block.
-pub const FIXED_COLUMNS_ROOT: [u8; 32] = [0xe7, 0x47, 0x9b, 0x65, 0x5e, 0x1c, 0x38, 0xce, 0xd6, 0xd1, 0x10, 0x7c, 0x5d, 0x7c, 0x74, 0xed, 0x69, 0x7f, 0x4e, 0xf9, 0x3f, 0x64, 0x17, 0x38, 0xb5, 0x46, 0xd1, 0xb3, 0x86, 0xad, 0xff, 0x3b];
+pub const FIXED_COLUMNS_ROOT: [u8; 32] = [0xfc, 0xd2, 0x15, 0xb0, 0xc1, 0xac, 0xb2, 0xe6, 0xd4, 0x6d, 0x04, 0xdf, 0x70, 0x83, 0xe0, 0x23, 0x71, 0xf2, 0x2b, 0x89, 0xf9, 0x81, 0xa4, 0xe2, 0xc2, 0xf7, 0x57, 0x30, 0xda, 0x3f, 0x39, 0xc4];
 
 pub fn verifier_key() -> &'static VerifierKey {
     static K: OnceLock<VerifierKey> = OnceLock::new();
