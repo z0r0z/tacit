@@ -1,0 +1,9 @@
+[package]
+name = "spend-verify-guest"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+sp1-zkvm = "6.10.0"
+tacit-spend-v2 = { path = "../../../spend", default-features = false }
+tacit-block-v2 = { path = "../../../block" }

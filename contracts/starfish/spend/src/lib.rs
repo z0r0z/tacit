@@ -599,6 +599,7 @@ fn public_config() -> Config {
 }
 
 /// Proves the spend, the blinding drawn from the operating system.
+#[cfg(feature = "prove")]
 pub fn prove(inputs: &[Option<Input>; 2], outputs: &[Option<Output>; 2], s: &Statement) -> Result<Vec<u8>, String> {
     let air = SpendAir::default();
     let (prep, _) = setup_preprocessed(&public_config(), &air, LOG_ROWS).map_err(|e| format!("{e:?}"))?.ok_or("no preprocessed columns")?;
@@ -609,13 +610,23 @@ pub fn prove(inputs: &[Option<Input>; 2], outputs: &[Option<Output>; 2], s: &Sta
     postcard::to_allocvec(&proof).map_err(|e| format!("{e:?}"))
 }
 
+/// The verifier's key: the commitment to the fixed columns, which every verifier recomputes the same (or keeps, as a block program
+/// would).
+pub type VerifierKey = p3_uni_stark::PreprocessedVerifierKey<Config>;
+
+pub fn verifier_key() -> VerifierKey {
+    setup_preprocessed(&public_config(), &SpendAir::default(), LOG_ROWS).ok().flatten().expect("the fixed columns commit").1
+}
+
+/// Whether `proof` proves `s`, against a key from `verifier_key`.
+pub fn verify_with(vk: &VerifierKey, proof: &[u8], s: &Statement) -> bool {
+    let Ok(proof) = postcard::from_bytes::<Proof<Config>>(proof) else { return false };
+    verify_with_preprocessed(&public_config(), &SpendAir::default(), &proof, &s.public_values(), Some(vk)).is_ok()
+}
+
 /// Whether `proof` proves `s`.
 pub fn verify(proof: &[u8], s: &Statement) -> bool {
-    let Ok(proof) = postcard::from_bytes::<Proof<Config>>(proof) else { return false };
-    let air = SpendAir::default();
-    let config = public_config();
-    let Ok(Some((_, vk))) = setup_preprocessed(&config, &air, LOG_ROWS) else { return false };
-    verify_with_preprocessed(&config, &air, &proof, &s.public_values(), Some(&vk)).is_ok()
+    verify_with(&verifier_key(), proof, s)
 }
 
 pub mod relation;

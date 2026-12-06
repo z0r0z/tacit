@@ -111,3 +111,5 @@ tools/.live-check-*.json
 fastbridge-lp/config.json
 fastbridge-lp/data/
 fastbridge-lp/data-*/
+contracts/starfish/bench/sp1-verify/program/target/
+contracts/starfish/bench/sp1-verify/script/target/
