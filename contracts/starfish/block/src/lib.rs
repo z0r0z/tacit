@@ -1,0 +1,1202 @@
+//! TacitBlocks v2's block program: the state transition of the staging ground's chain, which `TacitBlocksV2` lands.
+//!
+//! It is the live tacit chain's (`contracts/sp1/confidential/tacit-block/common`) with the changes `docs/TACITBLOCKS-V2.md` lists.
+//! A block checks many spend proofs and moves one state by all of them:
+//! - every nullifier enters the nullifier tree, a sorted list of records in a depth-32 SHA-256 Merkle tree, in ascending order, so a
+//!   note spent in this block or in any earlier one cannot be spent again, and the tree is the same whoever builds it from the
+//!   published nullifiers;
+//! - the block's new notes join the note tree sorted by value, so a note's position does not say which spend made it.
+//!
+//! What changed from the live program:
+//! - the spend relation is a parameter (`Relation`: its proof check, its field and its note tree's hash), so nothing here is tied to
+//!   BN254 or to one proof system;
+//! - notes carry any listed asset. TAC's notes count shares of the chain's pool, as before; any other asset's notes count its value
+//!   units. Every spend of notes gives the TAC holders a fee, paid from a TAC input;
+//! - a spend's deposit, exit and fee values are public values of its proof, so there is no commitment to open;
+//! - migrations out name their asset; hops into the v1 pool, locks and their claims are gone.
+//!
+//! Each spend's body hash, which its proof binds, is checked against the chain's binding, the spend's asset, outputs and values, the
+//! outputs' memo hashes, where its exit goes, the amounts that cross the chain's edge and a salt the spender keeps, so whoever proves
+//! the block can change none of them. Deposits and exits are committed as plain records for the landing contract to match and pay.
+//! A body is never published; a depositor's body hash is, and its salt keeps anyone from matching it to the outputs it names.
+//!
+//! A spend's anchor, the note root its inputs are proven against, is checked against the last `RECENT` roots the state remembers;
+//! only an older one is listed in `anchors`, for the landing contract to check against the roots it has seen.
+//!
+//! What the lists cannot hide from whoever proves the block: which nullifiers, outputs, deposit and exit came from the same spend,
+//! and each spend's values. A block proof before its final wrap need not be zero-knowledge, so it is never published.
+
+use sha2::digest::generic_array::GenericArray;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
+use std::sync::OnceLock;
+
+pub mod blob;
+pub mod relation;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
+
+pub use relation::Relation;
+
+/// Levels of the note tree: room for 2^32 notes.
+pub const TREE_DEPTH: usize = 32;
+/// Levels of the nullifier tree: room for 2^32 records.
+pub const NF_LEVELS: usize = 32;
+/// How many of the latest note roots a block accepts as anchors without listing them.
+pub const RECENT: usize = 32;
+/// `State::to_bytes`: note root, leaf count (u64 BE), the 32 filled nodes, nullifier root, record count, recent roots, chain
+/// binding, the queue's position (u64 BE) and its hash there, the pool and the shares (u64 BE each).
+pub const STATE_LEN: usize = 32 + 8 + 32 * TREE_DEPTH + 32 + 8 + 32 * RECENT + 32 + 8 + 32 + 8 + 8;
+/// A spend's public values, 32-byte words (`Spend::from_publics`).
+pub const PUBLICS: usize = 12;
+/// TAC's notes count shares of the chain's pool: the TAC behind them all (`State::pool`, in units of 1e-8 TAC) over the shares there
+/// are (`State::shares`), one unit a share while there are none. TAC comes in at that rate (a deposit buys shares) and leaves at it
+/// less EXIT_FEE_BPS (an exit or migration pays out units for shares); the fee stays and raises the rate, so every holder earns.
+pub const EXIT_FEE_BPS: u128 = 10;
+/// 0.002 TAC: the least a spend of notes gives the holders (its `fee`, in shares, worth at least this many units).
+pub const MIN_POOL_FEE: u128 = 200_000;
+/// The rate counts this many units of pool and shares that no note holds (one TAC of each): no deposit or burn can set a share's
+/// price alone, and what is left in a pool with no shares is not the next depositor's.
+pub const VIRTUAL: u128 = 100_000_000;
+/// `NfWitness::to_bytes`: low value, low next, low index (u64 BE), low path, slot path.
+pub const NF_WITNESS_LEN: usize = 32 + 32 + 8 + 2 * 32 * NF_LEVELS;
+/// `NfMember::to_bytes`: the record's next value, its index (u64 BE) and its path.
+pub const NF_MEMBER_LEN: usize = 32 + 8 + 32 * NF_LEVELS;
+/// Every memo's length: an ML-KEM-768 ciphertext (1,088) ‖ a secp256k1 ephemeral key (33) ‖ the value (8) ‖ a tag (16), padded to a
+/// multiple of 128, so a memo's size says nothing of what wrote it. The program never reads inside one; only its hash and size are
+/// fixed.
+pub const MEMO_LEN: usize = 1152;
+/// A deposit record: asset ‖ shares (word) ‖ body hash ‖ amount (word).
+pub const DEPOSIT_LEN: usize = 128;
+/// An exit record: asset ‖ amount (word) ‖ address (left-padded).
+pub const EXIT_LEN: usize = 96;
+/// A migration: the successor (20 bytes) ‖ asset ‖ item (`migration_item`).
+pub const MIGRATION_LEN: usize = 84;
+/// A successor's total of one asset for a block: its address (left-padded) ‖ asset ‖ value (word).
+pub const MIGRATION_TOTAL_LEN: usize = 96;
+/// A posted spend's header, which the landing contract reads before queueing it: anchor ‖ asset ‖ flags (bit 0: it takes a deposit
+/// in; bit 1: it exits), then for a deposit its shares (8) ‖ amount (8) ‖ body hash.
+pub const FORCED_HEADER: usize = 32 + 32 + 1;
+pub const FORCED_DEPOSIT: usize = 8 + 8 + 32;
+/// The landing contract's limit on what one may post.
+pub const MAX_FORCED_LEN: usize = 1 << 20;
+
+/// TAC's asset id, the same on every deployment: SHA-256("tacit-v2-asset" ‖ "TAC"), fit (`fit`). The test `asset_ids` derives it.
+pub const TAC_ASSET: [u8; 32] = [
+    0x00, 0xf3, 0xb7, 0x32, 0x26, 0x54, 0x3e, 0xf8, 0x7d, 0x7f, 0x01, 0x15, 0x4d, 0x7f, 0x69, 0xff, 0xa3, 0x57, 0xb5, 0x44, 0xfa, 0xa0,
+    0x7e, 0x84, 0xfe, 0x30, 0xed, 0xac, 0xc4, 0xc2, 0xd2, 0x5a,
+];
+/// ETH's asset id: `asset_of` the zero address.
+pub const ETH_ASSET: [u8; 32] = [
+    0x00, 0xdd, 0x1c, 0xd0, 0x95, 0xc6, 0x03, 0xfc, 0xe1, 0x99, 0x7f, 0x68, 0x10, 0xa2, 0x1e, 0x5e, 0x25, 0x90, 0x4e, 0x56, 0x81, 0xe9,
+    0xe0, 0x5e, 0x4b, 0x8d, 0xb4, 0xca, 0x92, 0x18, 0x2b, 0xb4,
+];
+
+const STATE_DOMAIN: &[u8] = b"tacit-v2-state";
+const LIST_DOMAIN: &[u8] = b"tacit-v2-list";
+const CHAIN_DOMAIN: &[u8] = b"tacit-v2-chain";
+const QUEUE_DOMAIN: &[u8] = b"tacit-v2-queue";
+const MEMO_DOMAIN: &[u8] = b"tacit-v2-memo";
+const BODY_DOMAIN: &[u8] = b"tacit-v2-body";
+const ASSET_DOMAIN: &[u8] = b"tacit-v2-asset";
+const DEPOSIT_NF_DOMAIN: &[u8] = b"tacit-v2-deposit-nf";
+const MIGRATE_DOMAIN: &[u8] = b"tacit-v2-migrate";
+const SHA256_IV: [u32; 8] = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+
+fn sha256(parts: &[&[u8]]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    for p in parts {
+        h.update(p);
+    }
+    h.finalize().into()
+}
+
+/// A 32-byte hash as one value of the relation's field: its top byte cleared. 248 bits fit every field a relation might use (BN254's
+/// scalar field directly, a 31-bit field as eight limbs).
+pub fn fit(mut h: [u8; 32]) -> [u8; 32] {
+    h[0] = 0;
+    h
+}
+
+/// An ERC-20's asset id (ETH's for the zero address), as the landing contract's `assetOf`: SHA-256("tacit-v2-asset" ‖ the token as a
+/// left-padded word), fit.
+pub fn asset_of(token: &[u8; 20]) -> [u8; 32] {
+    fit(sha256(&[ASSET_DOMAIN, &address_word(token)]))
+}
+
+fn word(n: u64) -> [u8; 32] {
+    let mut w = [0u8; 32];
+    w[24..].copy_from_slice(&n.to_be_bytes());
+    w
+}
+
+/// The value a 32-byte word holds when it is a u64 (its first 24 bytes zero).
+fn word_value(w: &[u8; 32]) -> Option<u64> {
+    (w[..24] == [0u8; 24]).then(|| u64::from_be_bytes(w[24..].try_into().unwrap()))
+}
+
+fn address_word(a: &[u8; 20]) -> [u8; 32] {
+    let mut w = [0u8; 32];
+    w[12..].copy_from_slice(a);
+    w
+}
+
+/// The pool and the shares in one word: 16 zero bytes ‖ pool ‖ shares (u64 big-endian each).
+pub fn pool_word(pool: u64, shares: u64) -> [u8; 32] {
+    let mut w = [0u8; 32];
+    w[16..24].copy_from_slice(&pool.to_be_bytes());
+    w[24..].copy_from_slice(&shares.to_be_bytes());
+    w
+}
+
+// ──────────────────── the note tree ────────────────────
+
+/// The note tree as a block carries it: the node at each level that a later leaf pairs with on its left, the leaf count and the root.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Notes {
+    pub filled: [[u8; 32]; TREE_DEPTH],
+    pub len: u64,
+    pub root: [u8; 32],
+}
+
+impl Notes {
+    pub fn empty<R: Relation>() -> Notes {
+        Notes { filled: [[0u8; 32]; TREE_DEPTH], len: 0, root: R::zeros()[TREE_DEPTH] }
+    }
+
+    /// Appends `leaves` in order, one pass per level: about k + 32 hashes for k leaves. The tree is the one built from every leaf, with
+    /// the empty subtree's root where nothing is.
+    pub fn append<R: Relation>(&mut self, leaves: &[[u8; 32]]) -> Result<(), &'static str> {
+        if leaves.is_empty() {
+            return Ok(());
+        }
+        let end = self.len.checked_add(leaves.len() as u64).filter(|e| *e <= 1u64 << TREE_DEPTH).ok_or("note tree full")?;
+        let z = R::zeros();
+        let mut pos = self.len;
+        let mut level = leaves.to_vec();
+        for d in 0..TREE_DEPTH {
+            let mut up = Vec::with_capacity(level.len() / 2 + 1);
+            let mut i = 0;
+            if pos & 1 == 1 {
+                up.push(R::node(&self.filled[d], &level[0]));
+                i = 1;
+            }
+            while i < level.len() {
+                self.filled[d] = level[i];
+                up.push(R::node(&level[i], if i + 1 < level.len() { &level[i + 1] } else { &z[d] }));
+                i += 2;
+            }
+            level = up;
+            pos >>= 1;
+        }
+        self.root = level[0];
+        self.len = end;
+        Ok(())
+    }
+}
+
+// ──────────────────── the nullifier tree (the live program's, unchanged) ────────────────────
+
+/// The nullifier tree's hash: SHA-256's compression function on the one 64-byte block a ‖ b, from SHA-256's IV. A record and an inner
+/// node hash alike; every path is NF_LEVELS long, so a record is only ever read at a leaf.
+pub fn h64(a: &[u8; 32], b: &[u8; 32]) -> [u8; 32] {
+    let mut block = [0u8; 64];
+    block[..32].copy_from_slice(a);
+    block[32..].copy_from_slice(b);
+    let mut s = SHA256_IV;
+    sha2::compress256(&mut s, &[GenericArray::from(block)]);
+    let mut out = [0u8; 32];
+    for (i, w) in s.iter().enumerate() {
+        out[4 * i..4 * i + 4].copy_from_slice(&w.to_be_bytes());
+    }
+    out
+}
+
+/// A record's leaf: its value and the next value up in the list (zero after the largest).
+pub fn nf_record(value: &[u8; 32], next: &[u8; 32]) -> [u8; 32] {
+    h64(value, next)
+}
+
+/// The nullifier tree's empty subtree roots, the empty slot (32 zero bytes) first.
+pub fn nf_zeros() -> &'static [[u8; 32]; NF_LEVELS + 1] {
+    static Z: OnceLock<[[u8; 32]; NF_LEVELS + 1]> = OnceLock::new();
+    Z.get_or_init(|| {
+        let mut z = [[0u8; 32]; NF_LEVELS + 1];
+        for i in 1..=NF_LEVELS {
+            z[i] = h64(&z[i - 1], &z[i - 1]);
+        }
+        z
+    })
+}
+
+pub fn nf_root_of(node: &[u8; 32], index: u64, path: &[[u8; 32]]) -> [u8; 32] {
+    let mut cur = *node;
+    for (d, s) in path.iter().enumerate() {
+        cur = if (index >> d) & 1 == 1 { h64(s, &cur) } else { h64(&cur, s) };
+    }
+    cur
+}
+
+/// The tree before any spend: the list's head record (0, 0) at index 0. The landing contract's `NF_GENESIS_ROOT`.
+pub fn nf_genesis_root() -> [u8; 32] {
+    nf_root_of(&nf_record(&[0u8; 32], &[0u8; 32]), 0, &nf_zeros()[..NF_LEVELS])
+}
+
+/// What marking one nullifier spent needs: the record just below it in value order, that record's path, and the path of the first
+/// free slot once that record points at the new value.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NfWitness {
+    pub low_value: [u8; 32],
+    pub low_next: [u8; 32],
+    pub low_index: u64,
+    pub low_path: Vec<[u8; 32]>,
+    pub slot_path: Vec<[u8; 32]>,
+}
+
+impl NfWitness {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut b = Vec::with_capacity(NF_WITNESS_LEN);
+        b.extend_from_slice(&self.low_value);
+        b.extend_from_slice(&self.low_next);
+        b.extend_from_slice(&self.low_index.to_be_bytes());
+        for s in self.low_path.iter().chain(&self.slot_path) {
+            b.extend_from_slice(s);
+        }
+        b
+    }
+
+    pub fn from_bytes(b: &[u8]) -> Option<NfWitness> {
+        if b.len() != NF_WITNESS_LEN {
+            return None;
+        }
+        let path = |at: usize| -> Vec<[u8; 32]> { b[at..at + 32 * NF_LEVELS].chunks(32).map(|c| c.try_into().unwrap()).collect() };
+        Some(NfWitness {
+            low_value: b[..32].try_into().ok()?,
+            low_next: b[32..64].try_into().ok()?,
+            low_index: u64::from_be_bytes(b[64..72].try_into().ok()?),
+            low_path: path(72),
+            slot_path: path(72 + 32 * NF_LEVELS),
+        })
+    }
+}
+
+/// Marks `v` spent in the tree with root `root` and `size` records: the record below `v` must point past it, so `v` is not in the
+/// list. That record then points at `v`, and `v`'s own record takes slot `size`.
+pub fn nf_insert(root: &[u8; 32], size: u64, v: &[u8; 32], w: &NfWitness) -> Result<[u8; 32], &'static str> {
+    if *v == [0u8; 32] {
+        return Err("zero nullifier");
+    }
+    if size >= 1u64 << NF_LEVELS {
+        return Err("nullifier tree full");
+    }
+    if w.low_path.len() != NF_LEVELS || w.slot_path.len() != NF_LEVELS {
+        return Err("nullifier path length");
+    }
+    if w.low_index >= size || nf_root_of(&nf_record(&w.low_value, &w.low_next), w.low_index, &w.low_path) != *root {
+        return Err("the record below the nullifier is not in the tree");
+    }
+    if !(w.low_value < *v && (w.low_next == [0u8; 32] || *v < w.low_next)) {
+        return Err("nullifier already spent");
+    }
+    let pointed = nf_root_of(&nf_record(&w.low_value, v), w.low_index, &w.low_path);
+    if nf_root_of(&[0u8; 32], size, &w.slot_path) != pointed {
+        return Err("the free slot's path is not the tree's");
+    }
+    Ok(nf_root_of(&nf_record(v, &w.low_next), size, &w.slot_path))
+}
+
+/// That a value is already in the nullifier tree: its own record's next value, index and path.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NfMember {
+    pub next: [u8; 32],
+    pub index: u64,
+    pub path: Vec<[u8; 32]>,
+}
+
+impl NfMember {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut b = Vec::with_capacity(NF_MEMBER_LEN);
+        b.extend_from_slice(&self.next);
+        b.extend_from_slice(&self.index.to_be_bytes());
+        for s in &self.path {
+            b.extend_from_slice(s);
+        }
+        b
+    }
+
+    pub fn from_bytes(b: &[u8]) -> Option<NfMember> {
+        if b.len() != NF_MEMBER_LEN {
+            return None;
+        }
+        Some(NfMember { next: b[..32].try_into().ok()?, index: u64::from_be_bytes(b[32..40].try_into().ok()?), path: b[40..].chunks(32).map(|c| c.try_into().unwrap()).collect() })
+    }
+}
+
+/// Whether `v` is one of the values of the tree with root `root` and `size` records.
+pub fn nf_member(root: &[u8; 32], size: u64, v: &[u8; 32], w: &NfMember) -> bool {
+    *v != [0u8; 32] && w.index < size && w.path.len() == NF_LEVELS && nf_root_of(&nf_record(v, &w.next), w.index, &w.path) == *root
+}
+
+// ──────────────────── spends ────────────────────
+
+/// One spend proof's public values, in this order: the note root its inputs are proven against (zero for a spend of no notes), its
+/// body hash, its asset, three nullifiers (slots 0 and 1 of `asset`, slot 2 TAC: the fee leg), three output leaves (the same slots),
+/// and its deposit, exit and fee values (u64 words). An empty input slot has nullifier 0 and an empty output slot leaf 0. Values
+/// count TAC shares for TAC and value units for any other asset; the fee is always TAC shares.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spend {
+    pub root: [u8; 32],
+    pub body: [u8; 32],
+    pub asset: [u8; 32],
+    pub nf: [[u8; 32]; 3],
+    pub out: [[u8; 32]; 3],
+    pub dep: u64,
+    pub exit: u64,
+    pub fee: u64,
+}
+
+impl Spend {
+    /// The spend these words state, when its root, nullifiers and leaves are the relation's canonical field values, its body hash and
+    /// asset are fit, and its values are u64 words.
+    pub fn from_publics<R: Relation>(p: &[[u8; 32]; PUBLICS]) -> Option<Spend> {
+        if [0, 3, 4, 5, 6, 7, 8].iter().any(|&i| !R::canonical(&p[i])) || p[1][0] != 0 || p[2][0] != 0 {
+            return None;
+        }
+        Some(Spend {
+            root: p[0],
+            body: p[1],
+            asset: p[2],
+            nf: [p[3], p[4], p[5]],
+            out: [p[6], p[7], p[8]],
+            dep: word_value(&p[9])?,
+            exit: word_value(&p[10])?,
+            fee: word_value(&p[11])?,
+        })
+    }
+
+    pub fn publics(&self) -> [[u8; 32]; PUBLICS] {
+        [self.root, self.body, self.asset, self.nf[0], self.nf[1], self.nf[2], self.out[0], self.out[1], self.out[2], word(self.dep), word(self.exit), word(self.fee)]
+    }
+
+    pub fn live_nullifiers(&self) -> Vec<[u8; 32]> {
+        self.nf.iter().copied().filter(|x| *x != [0u8; 32]).collect()
+    }
+
+    /// What the spend uses up for good, each entering the nullifier tree: its notes' nullifiers and, for a spend that takes a deposit
+    /// in, the deposit's (`deposit_nullifier`), so no spend takes a deposit twice (nor a block holding it twice, as its own and as a
+    /// queued entry).
+    pub fn spent_keys(&self) -> Vec<[u8; 32]> {
+        let mut k = self.live_nullifiers();
+        if self.dep > 0 {
+            k.push(deposit_nullifier(&self.body));
+        }
+        k
+    }
+}
+
+/// A deposit's nullifier: SHA-256("tacit-v2-deposit-nf" ‖ the body hash of the one spend the deposit was made for).
+pub fn deposit_nullifier(body: &[u8; 32]) -> [u8; 32] {
+    sha256(&[DEPOSIT_NF_DOMAIN, body])
+}
+
+/// Where a spend's exit goes.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Dest {
+    /// No exit.
+    #[default]
+    None,
+    /// Paid to an address on Ethereum (credited by the landing contract; `withdraw` pays it).
+    Address([u8; 20]),
+    /// Moved to a successor chain (`to`, its landing contract), where the note `note` names is made: the way off this chain that keeps
+    /// the value hidden among the block's moves to the same successor (the block publishes each successor's total, never a spend's).
+    Migrate { to: [u8; 20], note: [u8; 32] },
+}
+
+impl Dest {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        match self {
+            Dest::None => vec![0],
+            Dest::Address(a) => [&[1u8][..], a].concat(),
+            Dest::Migrate { to, note } => [&[2u8][..], to, note].concat(),
+        }
+    }
+
+    /// The destination `to_bytes` wrote at the start of `b`, and how many bytes it took.
+    pub fn from_prefix(b: &[u8]) -> Option<(Dest, usize)> {
+        match *b.first()? {
+            0 => Some((Dest::None, 1)),
+            1 => Some((Dest::Address(b.get(1..21)?.try_into().ok()?), 21)),
+            2 => Some((Dest::Migrate { to: b.get(1..21)?.try_into().ok()?, note: b.get(21..53)?.try_into().ok()? }, 53)),
+            _ => None,
+        }
+    }
+}
+
+/// What a block takes about a spend besides its proof: the rest of its body. A wallet derives the salt from its own secret and the
+/// spend, so the spend is found again from the keys alone.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SpendData {
+    /// Each output's memo hash (`memo_hash`), zero for an empty output.
+    pub memo_hashes: [[u8; 32]; 3],
+    pub dest: Dest,
+    /// What crosses the chain's edge, in the asset's value units: [paid in by the deposit, paid out by the exit]. For TAC these are
+    /// pool units against the shares the deposit and exit values count; for any other asset they equal those values.
+    pub amounts: [u64; 2],
+    pub salt: [u8; 32],
+}
+
+impl SpendData {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut b = self.memo_hashes.concat();
+        b.extend(self.dest.to_bytes());
+        b.extend_from_slice(&self.amounts[0].to_be_bytes());
+        b.extend_from_slice(&self.amounts[1].to_be_bytes());
+        b.extend_from_slice(&self.salt);
+        b
+    }
+
+    pub fn from_bytes(b: &[u8]) -> Option<SpendData> {
+        let mut d = SpendData::default();
+        for (i, m) in d.memo_hashes.iter_mut().enumerate() {
+            m.copy_from_slice(b.get(32 * i..32 * i + 32)?);
+        }
+        let (dest, n) = Dest::from_prefix(b.get(96..)?)?;
+        let at = 96 + n;
+        if b.len() != at + 16 + 32 {
+            return None;
+        }
+        d.dest = dest;
+        d.amounts = [u64::from_be_bytes(b[at..at + 8].try_into().ok()?), u64::from_be_bytes(b[at + 8..at + 16].try_into().ok()?)];
+        d.salt.copy_from_slice(&b[at + 16..]);
+        Some(d)
+    }
+}
+
+/// A spend's body, which its proof binds by its hash (public word 1): the chain's binding, the spend's asset, output leaves and
+/// deposit, exit and fee values, each output's memo hash, where the exit goes, the amounts that cross the chain's edge, and the
+/// spender's salt. A deposit names its spend's body hash, so it names this whole spend and no other.
+pub fn body_bytes(chain: &[u8; 32], s: &Spend, d: &SpendData) -> Vec<u8> {
+    let mut b = BODY_DOMAIN.to_vec();
+    b.extend_from_slice(chain);
+    b.extend_from_slice(&s.asset);
+    for o in &s.out {
+        b.extend_from_slice(o);
+    }
+    for v in [s.dep, s.exit, s.fee] {
+        b.extend_from_slice(&v.to_be_bytes());
+    }
+    for m in &d.memo_hashes {
+        b.extend_from_slice(m);
+    }
+    b.extend(d.dest.to_bytes());
+    b.extend_from_slice(&d.amounts[0].to_be_bytes());
+    b.extend_from_slice(&d.amounts[1].to_be_bytes());
+    b.extend_from_slice(&d.salt);
+    b
+}
+
+/// A body's hash, fit to the relation's field.
+pub fn body_hash(body: &[u8]) -> [u8; 32] {
+    fit(sha256(&[body]))
+}
+
+/// The binding a deployment's spends carry: SHA-256("tacit-v2-chain" ‖ chain id (32-byte BE) ‖ the landing contract), which the
+/// contract derives for itself, so no two deployments share one.
+pub fn chain_binding(chain_id: u64, lander: &[u8; 20]) -> [u8; 32] {
+    sha256(&[CHAIN_DOMAIN, &word(chain_id), lander])
+}
+
+/// The hash a body carries for an output's memo.
+pub fn memo_hash(memo: &[u8]) -> [u8; 32] {
+    sha256(&[MEMO_DOMAIN, memo])
+}
+
+/// The deposit record a block publishes and the landing contract looks up by its keccak256: asset ‖ shares ‖ body hash ‖ amount.
+pub fn deposit_record(asset: &[u8; 32], shares: u64, body: &[u8; 32], amount: u64) -> [u8; DEPOSIT_LEN] {
+    [&asset[..], &word(shares), body, &word(amount)].concat().try_into().unwrap()
+}
+
+/// The exit record a block publishes: asset ‖ amount ‖ address (left-padded).
+pub fn exit_record(asset: &[u8; 32], amount: u64, to: &[u8; 20]) -> [u8; EXIT_LEN] {
+    [&asset[..], &word(amount), &address_word(to)].concat().try_into().unwrap()
+}
+
+/// What a migration publishes besides its successor and asset: SHA-256("tacit-v2-migrate" ‖ to ‖ asset ‖ note ‖ value, 8 bytes BE).
+/// It binds the value the note there may be made with, and hides it while `note` carries randomness (a successor's commitment does):
+/// the mover shows the successor `note` and the value, which it checks against this item, once per (height, position in the list).
+pub fn migration_item(to: &[u8; 20], asset: &[u8; 32], note: &[u8; 32], value: u64) -> [u8; 32] {
+    sha256(&[MIGRATE_DOMAIN, to, asset, note, &value.to_be_bytes()])
+}
+
+// ──────────────────── the state ────────────────────
+
+/// What a block moves: the note tree, the nullifier tree's root and record count, the last `RECENT` note roots, newest last (an
+/// unused slot is zero, which no note root is), the chain's binding, which every spend's body carries so a spend made for one
+/// deployment is void on another, the landing contract's queue as far as the chain has taken it, and TAC's pool and shares.
+#[derive(Clone, Debug, PartialEq)]
+pub struct State {
+    pub notes: Notes,
+    pub nf_root: [u8; 32],
+    pub nf_size: u64,
+    pub recent: [[u8; 32]; RECENT],
+    pub chain: [u8; 32],
+    pub queue_len: u64,
+    pub queue_hash: [u8; 32],
+    pub pool: u64,
+    pub shares: u64,
+}
+
+impl State {
+    /// The state before any block, for a chain bound to `chain`: the landing contract's genesis.
+    pub fn genesis<R: Relation>(chain: [u8; 32]) -> State {
+        let mut s = State { notes: Notes::empty::<R>(), nf_root: nf_genesis_root(), nf_size: 1, recent: [[0u8; 32]; RECENT], chain, queue_len: 0, queue_hash: [0u8; 32], pool: 0, shares: 0 };
+        s.remember(s.notes.root);
+        s
+    }
+
+    /// Keeps `root` as the newest recent root, dropping the oldest (a root already newest is kept once).
+    pub fn remember(&mut self, root: [u8; 32]) {
+        if self.recent[RECENT - 1] != root {
+            self.recent.rotate_left(1);
+            self.recent[RECENT - 1] = root;
+        }
+    }
+
+    pub fn knows(&self, root: &[u8; 32]) -> bool {
+        *root != [0u8; 32] && self.recent.contains(root)
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut b = Vec::with_capacity(STATE_LEN);
+        b.extend_from_slice(&self.notes.root);
+        b.extend_from_slice(&self.notes.len.to_be_bytes());
+        for f in &self.notes.filled {
+            b.extend_from_slice(f);
+        }
+        b.extend_from_slice(&self.nf_root);
+        b.extend_from_slice(&self.nf_size.to_be_bytes());
+        for r in &self.recent {
+            b.extend_from_slice(r);
+        }
+        b.extend_from_slice(&self.chain);
+        b.extend_from_slice(&self.queue_len.to_be_bytes());
+        b.extend_from_slice(&self.queue_hash);
+        b.extend_from_slice(&self.pool.to_be_bytes());
+        b.extend_from_slice(&self.shares.to_be_bytes());
+        b
+    }
+
+    pub fn from_bytes(b: &[u8]) -> Option<State> {
+        if b.len() != STATE_LEN {
+            return None;
+        }
+        let w = |at: usize| -> [u8; 32] { b[at..at + 32].try_into().unwrap() };
+        let u = |at: usize| -> u64 { u64::from_be_bytes(b[at..at + 8].try_into().unwrap()) };
+        let mut filled = [[0u8; 32]; TREE_DEPTH];
+        for (d, f) in filled.iter_mut().enumerate() {
+            *f = w(40 + 32 * d);
+        }
+        let at = 40 + 32 * TREE_DEPTH;
+        let mut recent = [[0u8; 32]; RECENT];
+        for (i, r) in recent.iter_mut().enumerate() {
+            *r = w(at + 40 + 32 * i);
+        }
+        let at = at + 40 + 32 * RECENT;
+        Some(State {
+            notes: Notes { filled, len: u(32), root: w(0) },
+            nf_root: w(40 + 32 * TREE_DEPTH),
+            nf_size: u(72 + 32 * TREE_DEPTH),
+            recent,
+            chain: w(at),
+            queue_len: u(at + 32),
+            queue_hash: w(at + 40),
+            pool: u(at + 72),
+            shares: u(at + 80),
+        })
+    }
+
+    pub fn digest(&self) -> [u8; 32] {
+        sha256(&[STATE_DOMAIN, self.to_bytes().as_slice()])
+    }
+}
+
+/// SHA-256("tacit-v2-list" ‖ tag ‖ count (u64 BE) ‖ items…).
+pub fn list_hash<T: AsRef<[u8]>>(tag: u8, items: &[T]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(LIST_DOMAIN);
+    h.update([tag]);
+    h.update((items.len() as u64).to_be_bytes());
+    for x in items {
+        h.update(x.as_ref());
+    }
+    h.finalize().into()
+}
+
+/// What a block proof commits, as nineteen 32-byte words (`encode`), in the landing contract's order. How many spends a block holds
+/// is not among them, and each list's length is in its hash. Words 12 and 13 are reserved (zero): 12 was the live chain's hops, 13
+/// its lock claims and is kept for claims of moves in from the live chain.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockOut {
+    /// State digests before and after.
+    pub prev: [u8; 32],
+    pub next: [u8; 32],
+    /// Note roots before and after.
+    pub prev_root: [u8; 32],
+    pub next_root: [u8; 32],
+    pub outputs_hash: [u8; 32],
+    pub nullifiers_hash: [u8; 32],
+    pub anchors_hash: [u8; 32],
+    pub deposits_hash: [u8; 32],
+    pub exits_hash: [u8; 32],
+    /// The spend relation's id (`Relation::ID`).
+    pub relation: [u8; 32],
+    /// How far through the landing contract's queue the chain is after the block, and the queue's hash there: the contract checks the
+    /// hash against its own and that nothing left in the queue is overdue.
+    pub queue_len: u64,
+    pub queue_hash: [u8; 32],
+    /// The time the block names (unix seconds): it lands only from it to an hour after.
+    pub time: u64,
+    /// For a block whose notes, memos and nullifiers travel in blobs, SHA-256 of each blob's (versioned hash, z, y) (`blob::claims`);
+    /// zero for one whose lists are in its calldata.
+    pub blobs_hash: [u8; 32],
+    pub migrations_hash: [u8; 32],
+    pub migration_totals_hash: [u8; 32],
+    /// TAC's pool and shares after the block: what each share is worth, for anyone to read. The landing contract holds the pool to the
+    /// TAC it keeps for the notes.
+    pub pool: u64,
+    pub shares: u64,
+}
+
+impl BlockOut {
+    pub fn words(&self) -> [[u8; 32]; 19] {
+        [
+            self.prev,
+            self.next,
+            self.prev_root,
+            self.next_root,
+            self.outputs_hash,
+            self.nullifiers_hash,
+            self.anchors_hash,
+            self.deposits_hash,
+            self.exits_hash,
+            self.relation,
+            word(self.queue_len),
+            self.queue_hash,
+            [0u8; 32],
+            [0u8; 32],
+            word(self.time),
+            self.blobs_hash,
+            self.migrations_hash,
+            self.migration_totals_hash,
+            pool_word(self.pool, self.shares),
+        ]
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        self.words().concat()
+    }
+}
+
+/// The lists a block's hashes commit, in committed order: what a lander publishes so anyone can rebuild the state (outputs join the
+/// note tree in this order, nullifiers the nullifier tree in this order) and find their notes. Every list is sorted, so its order says
+/// nothing of which spend an entry came from.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BlockData {
+    /// New notes in the order they join the tree: leaf ‖ the hash of its memo (the memo itself is published beside it).
+    pub outputs: Vec<[u8; 64]>,
+    pub nullifiers: Vec<[u8; 32]>,
+    /// Distinct anchors older than the state's recent roots.
+    pub anchors: Vec<[u8; 32]>,
+    pub deposits: Vec<[u8; DEPOSIT_LEN]>,
+    pub exits: Vec<[u8; EXIT_LEN]>,
+    /// Moves to successor chains: successor ‖ asset ‖ item.
+    pub migrations: Vec<[u8; MIGRATION_LEN]>,
+    /// What the landing contract credits each successor of each asset, one per (successor, asset).
+    pub migration_totals: Vec<[u8; MIGRATION_TOTAL_LEN]>,
+}
+
+// ──────────────────── the forced-spend queue ────────────────────
+
+/// The queue's hash after one more posted spend: SHA-256("tacit-v2-queue" ‖ the hash before ‖ SHA-256(what was posted)), as the
+/// landing contract chains it.
+pub fn queue_step(before: &[u8; 32], payload_hash: &[u8; 32]) -> [u8; 32] {
+    sha256(&[QUEUE_DOMAIN, before, payload_hash])
+}
+
+/// SHA-256 of what was posted to the queue.
+pub fn payload_hash(p: &[u8]) -> [u8; 32] {
+    sha256(&[p])
+}
+
+/// A posted spend in parts: the header the landing contract checked before queueing it, then the spend's public values, its proof
+/// (u32 BE length, then the bytes), a memo for each output slot (MEMO_LEN bytes; an empty output's is ignored) and the rest of its
+/// data after the memo hashes, which the memos give. The memos ride along so that whoever lands the block can publish them.
+#[derive(Clone, Debug)]
+pub struct Forced<'a> {
+    pub anchor: [u8; 32],
+    pub asset: [u8; 32],
+    pub flags: u8,
+    /// For a deposit (flags bit 0): its shares, amount and body hash.
+    pub deposit: Option<(u64, u64, [u8; 32])>,
+    pub publics: [[u8; 32]; PUBLICS],
+    /// Where the proof lies in the posted bytes.
+    pub proof: (usize, usize),
+    pub memos: [&'a [u8]; 3],
+    pub data: SpendData,
+}
+
+/// The parts of posted bytes, when they are a spend's.
+pub fn forced_parts(p: &[u8]) -> Option<Forced<'_>> {
+    if p.len() < FORCED_HEADER || p.len() > MAX_FORCED_LEN {
+        return None;
+    }
+    let flags = p[64];
+    if flags & !3 != 0 {
+        return None;
+    }
+    let mut at = FORCED_HEADER;
+    let deposit = if flags & 1 != 0 {
+        let d = p.get(at..at + FORCED_DEPOSIT)?;
+        at += FORCED_DEPOSIT;
+        Some((u64::from_be_bytes(d[..8].try_into().ok()?), u64::from_be_bytes(d[8..16].try_into().ok()?), d[16..].try_into().ok()?))
+    } else {
+        None
+    };
+    let mut publics = [[0u8; 32]; PUBLICS];
+    for (i, w) in publics.iter_mut().enumerate() {
+        w.copy_from_slice(p.get(at + 32 * i..at + 32 * i + 32)?);
+    }
+    at += 32 * PUBLICS;
+    let n = u32::from_be_bytes(p.get(at..at + 4)?.try_into().ok()?) as usize;
+    let end = (at + 4).checked_add(n).filter(|e| *e <= p.len())?;
+    let proof = (at + 4, end);
+    at = end;
+    let memos: [&[u8]; 3] = [p.get(at..at + MEMO_LEN)?, p.get(at + MEMO_LEN..at + 2 * MEMO_LEN)?, p.get(at + 2 * MEMO_LEN..at + 3 * MEMO_LEN)?];
+    at += 3 * MEMO_LEN;
+    let mut rest = Vec::with_capacity(96 + p.len() - at);
+    for (i, m) in memos.iter().enumerate() {
+        rest.extend(if publics[6 + i] == [0u8; 32] { [0u8; 32] } else { memo_hash(m) });
+    }
+    rest.extend_from_slice(&p[at..]);
+    let data = SpendData::from_bytes(&rest)?;
+    Some(Forced { anchor: p[..32].try_into().ok()?, asset: p[32..64].try_into().ok()?, flags, deposit, publics, proof, memos, data })
+}
+
+impl Forced<'_> {
+    /// Whether the header says what the spend does: its anchor (zero for a spend of no notes), its asset, whether it exits, and
+    /// whether it takes a deposit in and which.
+    pub fn matches(&self, s: &Spend) -> bool {
+        let tac = s.asset == TAC_ASSET;
+        self.anchor == s.root
+            && self.asset == s.asset
+            && (self.flags & 2 != 0) == (s.exit > 0)
+            && match self.deposit {
+                None => s.dep == 0,
+                Some((shares, amount, body)) => s.dep > 0 && shares == if tac { s.dep } else { 0 } && amount == self.data.amounts[0] && body == s.body,
+            }
+    }
+}
+
+/// What posting a spend takes: its header for `s`, then everything `forced_parts` reads back. The memos' hashes must be the data's.
+pub fn forced_payload(s: &Spend, proof: &[u8], memos: [&[u8]; 3], d: &SpendData) -> Vec<u8> {
+    let tac = s.asset == TAC_ASSET;
+    let mut b = [s.root, s.asset].concat();
+    b.push((s.dep > 0) as u8 | ((s.exit > 0) as u8) << 1);
+    if s.dep > 0 {
+        b.extend_from_slice(&(if tac { s.dep } else { 0 }).to_be_bytes());
+        b.extend_from_slice(&d.amounts[0].to_be_bytes());
+        b.extend_from_slice(&s.body);
+    }
+    b.extend(s.publics().concat());
+    b.extend_from_slice(&(proof.len() as u32).to_be_bytes());
+    b.extend_from_slice(proof);
+    for m in memos {
+        b.extend_from_slice(m);
+    }
+    b.extend_from_slice(&d.to_bytes()[96..]);
+    b
+}
+
+/// A spend from the landing contract's queue (`force`), as a block sees it before looking at its proof: the hash of what was posted,
+/// and the spend, when the bytes are one, its header says what it does, none of its notes is spent, and its body checks out.
+#[derive(Clone, Debug)]
+pub struct Posted {
+    pub payload_hash: [u8; 32],
+    pub candidate: Option<Candidate>,
+}
+
+/// The spend posted bytes carry, when they are one whose header says what it does: a spend a block may take, whose keys the builder
+/// answers for.
+pub fn forced_spend<R: Relation>(payload: &[u8]) -> Option<(Spend, Forced<'_>)> {
+    let f = forced_parts(payload)?;
+    let s = Spend::from_publics::<R>(&f.publics)?;
+    f.matches(&s).then_some((s, f))
+}
+
+/// A posted spend that only its proof and the spends before it in the block decide on.
+#[derive(Clone, Debug)]
+pub struct Candidate {
+    pub publics: [[u8; 32]; PUBLICS],
+    /// Where its proof lies in the posted bytes.
+    pub proof: (usize, usize),
+    effects: Effects,
+}
+
+/// What a block learns of posted bytes before the proof in them, the cheap checks first, so that bytes no block could take cost a
+/// block next to nothing: that they are a spend whose header says what it does, that none of its notes is in the tree (`members`, the
+/// builder's answers for its keys, each checked; none for anything else), and that its body checks out. Err: a wrong answer, which
+/// refuses the block.
+pub fn posted<R: Relation>(prev: &State, payload: &[u8], members: &[Option<NfMember>]) -> Result<Posted, String> {
+    let payload_hash = payload_hash(payload);
+    let none = Posted { payload_hash, candidate: None };
+    let Some((spend, f)) = forced_spend::<R>(payload) else {
+        return if members.is_empty() { Ok(none) } else { Err("answers for bytes that are no spend a block takes".into()) };
+    };
+    let keys = spend.spent_keys();
+    if members.len() != keys.len() {
+        return Err(format!("{} answers for {} notes", members.len(), keys.len()));
+    }
+    let mut spent = false;
+    for (k, m) in keys.iter().zip(members) {
+        if let Some(m) = m {
+            if !nf_member(&prev.nf_root, prev.nf_size, k, m) {
+                return Err("a note said to be spent is not in the tree".into());
+            }
+            spent = true;
+        }
+    }
+    if spent {
+        return Ok(none);
+    }
+    Ok(match effects(prev, &spend, &f.data) {
+        Ok(effects) => Posted { payload_hash, candidate: Some(Candidate { publics: f.publics, proof: f.proof, effects }) },
+        Err(_) => none,
+    })
+}
+
+/// Which posted spends a block takes, in queue order: a candidate none of whose keys a spend before it in the block uses (the block's
+/// own come first) and whose proof verifies, which `verifies(j, candidate)` says and is asked only of those.
+pub fn take(spends: &[Spend], posted: &[Posted], mut verifies: impl FnMut(usize, &Candidate) -> bool) -> Vec<bool> {
+    let mut used: BTreeSet<[u8; 32]> = spends.iter().flat_map(|s| s.spent_keys()).collect();
+    posted
+        .iter()
+        .enumerate()
+        .map(|(j, p)| {
+            let Some(c) = &p.candidate else { return false };
+            if c.effects.nullifiers.iter().any(|x| used.contains(x)) || !verifies(j, c) {
+                return false;
+            }
+            used.extend(c.effects.nullifiers.iter().copied());
+            true
+        })
+        .collect()
+}
+
+// ──────────────────── what a spend does ────────────────────
+
+/// What a spend does to a block once its body checks out: the anchor it lists (one older than the recent roots), its outputs (leaf,
+/// memo hash), its deposit and exit records or its migration, and the keys it spends. The nullifier tree is not consulted here.
+#[derive(Clone, Debug)]
+struct Effects {
+    anchor: Option<[u8; 32]>,
+    outputs: Vec<([u8; 32], [u8; 32])>,
+    deposit: Option<[u8; DEPOSIT_LEN]>,
+    exit: Option<[u8; EXIT_LEN]>,
+    /// A move to a successor chain: (its address, the asset, the note there, the value it takes).
+    migration: Option<([u8; 20], [u8; 32], [u8; 32], u64)>,
+    nullifiers: Vec<[u8; 32]>,
+    /// TAC only: the shares the spend makes (a deposit's) and ends (an exit's or migration's, and its fee), and the units that come in
+    /// and go out with them.
+    shares_in: u64,
+    shares_out: u64,
+    paid_in: u64,
+    paid_out: u64,
+}
+
+fn effects(prev: &State, s: &Spend, d: &SpendData) -> Result<Effects, &'static str> {
+    let live = s.live_nullifiers();
+    if (0..live.len()).any(|i| (0..i).any(|j| live[i] == live[j])) {
+        return Err("one note in two input slots");
+    }
+    let mut e = Effects { anchor: None, outputs: Vec::with_capacity(3), deposit: None, exit: None, migration: None, nullifiers: s.spent_keys(), shares_in: 0, shares_out: 0, paid_in: 0, paid_out: 0 };
+    if live.is_empty() {
+        if s.dep == 0 {
+            return Err("no input and no deposit");
+        }
+        if s.root != [0u8; 32] {
+            return Err("a spend of no notes names a root");
+        }
+    } else {
+        if s.root == [0u8; 32] {
+            return Err("a spend of notes names no root");
+        }
+        if s.root != prev.notes.root && !prev.knows(&s.root) {
+            e.anchor = Some(s.root);
+        }
+        if !worth_at_least(s.fee, MIN_POOL_FEE, prev) {
+            return Err("a spend of notes gives the holders less than the least fee");
+        }
+    }
+    if body_hash(&body_bytes(&prev.chain, s, d)) != s.body {
+        return Err("the body is not this chain's, or not this spend's");
+    }
+    for (o, m) in s.out.iter().zip(&d.memo_hashes) {
+        if *o == [0u8; 32] {
+            if *m != [0u8; 32] {
+                return Err("a memo for an empty output");
+            }
+        } else {
+            e.outputs.push((*o, *m));
+        }
+    }
+    // TAC comes in at the rate before the block (a deposit pays at least what its shares are worth) and leaves at it less the exit fee;
+    // any other asset crosses the edge at its value. A deposit or exit of nothing could never be made or paid on Ethereum.
+    let tac = s.asset == TAC_ASSET;
+    let [paid_in, paid_out] = d.amounts;
+    match (s.dep, paid_in) {
+        (0, 0) => {}
+        (v, a) if v > 0 && a > 0 && if tac { covers(a, v, prev) } else { a == v } => {
+            e.deposit = Some(deposit_record(&s.asset, if tac { v } else { 0 }, &s.body, a));
+            if tac {
+                (e.shares_in, e.paid_in) = (v, a);
+            }
+        }
+        _ => return Err("the deposit's amount is missing, of nothing, or less than its value"),
+    }
+    match (s.exit, paid_out, &d.dest) {
+        (0, 0, Dest::None) => {}
+        (v, a, dest) if v > 0 && a > 0 && if tac { pays(a, v, prev) } else { a == v } => {
+            match dest {
+                Dest::Address(to) if *to != [0u8; 20] => e.exit = Some(exit_record(&s.asset, a, to)),
+                Dest::Migrate { to, note } if *to != [0u8; 20] => e.migration = Some((*to, s.asset, *note, a)),
+                _ => return Err("an exit with no address and no successor"),
+            }
+            if tac {
+                (e.shares_out, e.paid_out) = (v, a);
+            }
+        }
+        _ => return Err("the exit's amount or destination is missing, of nothing, or more than its value allows"),
+    }
+    e.shares_out = e.shares_out.checked_add(s.fee).ok_or("the shares a spend ends overflow")?;
+    Ok(e)
+}
+
+/// The rate before the block as (pool, shares), each with VIRTUAL added. The pool is never below the shares (a share is worth at least
+/// a unit: deposits pay at least the rate, exits take at most it), so this rate is at most the plain one, and every exit it prices is
+/// paid from the pool.
+fn rate(prev: &State) -> (u128, u128) {
+    (prev.pool as u128 + VIRTUAL, prev.shares as u128 + VIRTUAL)
+}
+
+/// Whether `paid` units buy `shares`: paid / shares >= pool / shares there are.
+fn covers(paid: u64, shares: u64, prev: &State) -> bool {
+    let (p, s) = rate(prev);
+    matches!((paid as u128).checked_mul(s).zip((shares as u128).checked_mul(p)), Some((a, b)) if a >= b)
+}
+
+/// Whether `shares` may pay out `paid` units: no more than their worth less EXIT_FEE_BPS of it, rounded up (all scaled by the shares
+/// count of the rate).
+fn pays(paid: u64, shares: u64, prev: &State) -> bool {
+    let (p, s) = rate(prev);
+    let Some(worth) = (shares as u128).checked_mul(p) else { return false };
+    let fee = worth / 10_000 * EXIT_FEE_BPS + (worth % 10_000 * EXIT_FEE_BPS).div_ceil(10_000);
+    matches!((paid as u128).checked_mul(s), Some(a) if a <= worth - fee)
+}
+
+/// Whether `shares` are worth at least `min` units.
+fn worth_at_least(shares: u64, min: u128, prev: &State) -> bool {
+    let (p, s) = rate(prev);
+    matches!((shares as u128).checked_mul(p), Some(w) if w >= min * s)
+}
+
+// ──────────────────── a block ────────────────────
+
+/// A spend of the block's own: its public values, its proof and the rest of its body.
+#[derive(Clone, Debug)]
+pub struct SpendIn {
+    pub publics: [[u8; 32]; PUBLICS],
+    pub proof: Vec<u8>,
+    pub data: SpendData,
+}
+
+/// What a block takes before its trees move: every spend's effects (the block's own first, then the posted ones taken, in queue
+/// order), which posted entries it takes, and the queue after them.
+struct Chosen {
+    effects: Vec<(usize, Effects)>,
+    taken: Vec<bool>,
+    queue_len: u64,
+    queue_hash: [u8; 32],
+}
+
+fn choose<R: Relation>(prev: &State, own: &[SpendIn], queued: &[Vec<u8>], members: &[Vec<Option<NfMember>>]) -> Result<Chosen, String> {
+    if own.is_empty() && queued.is_empty() {
+        return Err("an empty block".into());
+    }
+    if members.len() != queued.len() {
+        return Err(format!("answers for {} of {} posted entries", members.len(), queued.len()));
+    }
+    let mut spends = Vec::with_capacity(own.len());
+    let mut effects_all = Vec::with_capacity(own.len() + queued.len());
+    for (i, s) in own.iter().enumerate() {
+        let spend = Spend::from_publics::<R>(&s.publics).ok_or_else(|| format!("spend {i}: public values that are not the relation's"))?;
+        let e = effects(prev, &spend, &s.data).map_err(|e| format!("spend {i}: {e}"))?;
+        if !R::verify(&s.publics, &s.proof) {
+            return Err(format!("spend {i}: the proof does not verify"));
+        }
+        effects_all.push((i, e));
+        spends.push(spend);
+    }
+    let posted_all = queued
+        .iter()
+        .zip(members)
+        .enumerate()
+        .map(|(j, (p, m))| posted::<R>(prev, p, m).map_err(|e| format!("forced spend {j}: {e}")))
+        .collect::<Result<Vec<_>, _>>()?;
+    let taken = take(&spends, &posted_all, |j, c| R::verify(&c.publics, &queued[j][c.proof.0..c.proof.1]));
+    let (mut queue_len, mut queue_hash) = (prev.queue_len, prev.queue_hash);
+    for (j, (p, t)) in posted_all.into_iter().zip(&taken).enumerate() {
+        queue_len += 1;
+        queue_hash = queue_step(&queue_hash, &p.payload_hash);
+        if *t {
+            effects_all.push((own.len() + j, p.candidate.expect("a taken entry is a candidate").effects));
+        }
+    }
+    Ok(Chosen { effects: effects_all, taken, queue_len, queue_hash })
+}
+
+/// Which posted entries a block takes and the keys it enters into the nullifier tree, smallest first: what whoever builds the block
+/// needs to make the witnesses `apply` takes. It checks everything `apply` checks before the trees, and that no key comes twice.
+pub fn plan<R: Relation>(prev: &State, own: &[SpendIn], queued: &[Vec<u8>], members: &[Vec<Option<NfMember>>]) -> Result<(Vec<bool>, Vec<[u8; 32]>), String> {
+    let c = choose::<R>(prev, own, queued, members)?;
+    let mut keys: Vec<[u8; 32]> = c.effects.iter().flat_map(|(_, e)| e.nullifiers.iter().copied()).collect();
+    keys.sort();
+    if keys.windows(2).any(|w| w[0] == w[1]) {
+        return Err("one note spent twice".into());
+    }
+    Ok((c.taken, keys))
+}
+
+/// Applies a block to `prev`: its own spends, each proof checked (`Relation::verify`) and any that does not check out refusing the
+/// block, then the next `queued.len()` entries of the landing contract's queue in queue order, those `take` takes joining it (so that
+/// whoever builds the block cannot keep a sound one out); the queue moves past every one. `members[j]` are the builder's answers for
+/// entry j (`posted`). `nfw[k]` is the witness for the k-th smallest key of every spend taken, against the tree as the smaller ones left
+/// it: keys enter in ascending order, so the tree is a function of the published list alone. `blobs` is empty for a block whose lists
+/// travel in calldata, else the blob count (u32 BE), each blob's KZG commitment (48 bytes) and every new note's memo in output order.
+#[allow(clippy::too_many_arguments)]
+pub fn apply<R: Relation>(prev: &State, own: &[SpendIn], queued: &[Vec<u8>], members: &[Vec<Option<NfMember>>], nfw: &[NfWitness], time: u64, blobs: &[u8]) -> Result<(State, BlockOut, BlockData), String> {
+    let n = own.len();
+    let who = |i: usize| if i < n { format!("spend {i}") } else { format!("forced spend {}", i - n) };
+    let c = choose::<R>(prev, own, queued, members)?;
+    let mut outputs: Vec<([u8; 32], [u8; 32])> = vec![];
+    let mut spent: Vec<(usize, [u8; 32])> = vec![];
+    let mut lists = BlockData::default();
+    let mut migrated: Vec<([u8; 20], [u8; 32], u64)> = vec![];
+    // the pool and the shares move by what comes in and goes out (every spend was checked against the rate before the block, so the
+    // rate after is no lower: holders are never diluted)
+    let (mut pool_in, mut pool_out, mut shares_in, mut shares_out) = (0u128, 0u128, 0u128, 0u128);
+    for (i, e) in c.effects {
+        pool_in += e.paid_in as u128;
+        pool_out += e.paid_out as u128;
+        shares_in += e.shares_in as u128;
+        shares_out += e.shares_out as u128;
+        lists.anchors.extend(e.anchor);
+        lists.deposits.extend(e.deposit);
+        lists.exits.extend(e.exit);
+        outputs.extend(e.outputs);
+        if let Some((to, asset, note, v)) = e.migration {
+            lists.migrations.push([&to[..], &asset, &migration_item(&to, &asset, &note, v)].concat().try_into().unwrap());
+            migrated.push((to, asset, v));
+        }
+        spent.extend(e.nullifiers.into_iter().map(|x| (i, x)));
+    }
+    if spent.len() != nfw.len() {
+        return Err(format!("{} nullifier witnesses for {} keys", nfw.len(), spent.len()));
+    }
+
+    spent.sort_by(|a, b| a.1.cmp(&b.1));
+    if let Some(w) = spent.windows(2).find(|w| w[0].1 == w[1].1) {
+        return Err(format!("{} and {}: one note spent twice", who(w[0].0), who(w[1].0)));
+    }
+    let (mut nf_root, mut nf_size) = (prev.nf_root, prev.nf_size);
+    for ((i, key), w) in spent.iter().zip(nfw) {
+        nf_root = nf_insert(&nf_root, nf_size, key, w).map_err(|e| format!("{}: {e}", who(*i)))?;
+        nf_size += 1;
+        lists.nullifiers.push(*key);
+    }
+
+    outputs.sort_by(|a, b| a.0.cmp(&b.0));
+    let leaves: Vec<[u8; 32]> = outputs.iter().map(|(o, _)| *o).collect();
+    let mut notes = prev.notes.clone();
+    notes.append::<R>(&leaves)?;
+
+    lists.outputs = outputs.iter().map(|(o, m)| [*o, *m].concat().try_into().unwrap()).collect();
+    lists.anchors.sort();
+    lists.anchors.dedup();
+    lists.deposits.sort();
+    lists.exits.sort();
+    lists.migrations.sort();
+    // one total per successor and asset (a block's values of one asset sum within u64: each is a note's, and the asset's whole escrow
+    // fits)
+    migrated.sort();
+    for (to, asset, v) in migrated {
+        match lists.migration_totals.last_mut() {
+            Some(t) if t[12..32] == to && t[32..64] == asset => {
+                let sum = u64::from_be_bytes(t[88..96].try_into().unwrap()).checked_add(v).ok_or("a successor's total overflows")?;
+                t[88..96].copy_from_slice(&sum.to_be_bytes());
+            }
+            _ => lists.migration_totals.push([address_word(&to), asset, word(v)].concat().try_into().unwrap()),
+        }
+    }
+    let pool = u64::try_from((prev.pool as u128 + pool_in).checked_sub(pool_out).ok_or("the block pays out more than the pool holds")?).map_err(|_| "the pool overflows")?;
+    let shares = u64::try_from((prev.shares as u128 + shares_in).checked_sub(shares_out).ok_or("the block ends more shares than there are")?).map_err(|_| "the shares overflow")?;
+    let mut next = State { notes, nf_root, nf_size, recent: prev.recent, chain: prev.chain, queue_len: c.queue_len, queue_hash: c.queue_hash, pool, shares };
+    next.remember(next.notes.root);
+    let out = BlockOut {
+        prev: prev.digest(),
+        next: next.digest(),
+        prev_root: prev.notes.root,
+        next_root: next.notes.root,
+        outputs_hash: list_hash(1, &lists.outputs),
+        nullifiers_hash: list_hash(2, &lists.nullifiers),
+        anchors_hash: list_hash(3, &lists.anchors),
+        deposits_hash: list_hash(4, &lists.deposits),
+        exits_hash: list_hash(5, &lists.exits),
+        relation: R::ID,
+        queue_len: c.queue_len,
+        queue_hash: c.queue_hash,
+        time,
+        blobs_hash: blobs_hash(&lists, blobs)?,
+        migrations_hash: list_hash(8, &lists.migrations),
+        migration_totals_hash: list_hash(9, &lists.migration_totals),
+        pool,
+        shares,
+    };
+    Ok((next, out, lists))
+}
+
+/// The blob claims' hash for a block whose lists travel in blobs (zero for one whose lists are in calldata), each memo checked against
+/// the hash the block commits for it.
+fn blobs_hash(lists: &BlockData, blobs: &[u8]) -> Result<[u8; 32], String> {
+    if blobs.is_empty() {
+        return Ok([0u8; 32]);
+    }
+    let n = u32::from_be_bytes(blobs.get(..4).ok_or("blob input")?.try_into().unwrap()) as usize;
+    let at = n.checked_mul(48).and_then(|x| x.checked_add(4)).ok_or("blob input")?;
+    let commitments: Vec<[u8; 48]> = blobs.get(4..at).ok_or("blob commitments")?.chunks(48).map(|c| c.try_into().unwrap()).collect();
+    let memos = &blobs[at..];
+    if n == 0 || memos.len() != MEMO_LEN * lists.outputs.len() {
+        return Err("a blob block names its blobs and every new note's memo".into());
+    }
+    let mut outputs = Vec::with_capacity(lists.outputs.len());
+    for (o, m) in lists.outputs.iter().zip(memos.chunks(MEMO_LEN)) {
+        if memo_hash(m)[..] != o[32..] {
+            return Err("a memo is not the one its note commits".into());
+        }
+        outputs.push((o[..32].try_into().unwrap(), m.to_vec()));
+    }
+    let stream = blob::stream(&outputs, &lists.nullifiers);
+    blob::claims(&stream, &commitments).map(|(_, h)| h).ok_or_else(|| "the blobs are not as many as the block's data fills".into())
+}
+
+#[cfg(test)]
+mod tests;

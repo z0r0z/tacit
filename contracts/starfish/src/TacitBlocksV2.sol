@@ -18,9 +18,10 @@ interface ITurns {
 /// @notice The staging ground as one chain: lands blocks whose single proof covers every spend in them, and holds every
 ///         listed asset the chain's notes are worth. It is the live TacitBlocks with these changes (docs/TACITBLOCKS-V2.md):
 ///         a fixed verifier set with a quorum instead of one SP1 Groth16 verifier; an asset registry (TAC keeps its share
-///         pool, every other asset is a plain value with its own escrow total); hash commitments instead of curve points,
-///         so nothing here is tied to BN254; deposits that name who gets a reclaim; asset-aware migration out, credited to
-///         the successor rather than pushed; and no hops, locks or TAC inbox.
+///         pool, every other asset is a plain value with its own escrow total); deposits named by their spend's body hash
+///         alone, with no curve point, so nothing here is tied to BN254; deposits that name who gets a reclaim; asset-aware
+///         migration out, credited to the successor rather than pushed; and no hops, locks or TAC inbox. The block program is
+///         `contracts/starfish/block` (tacit-block-v2).
 ///
 ///         Governance (the ops multisig) may only: retire a verifier for good while the quorum stays reachable, list an
 ///         asset, and retire the chain to a successor once (deposits stop; blocks, exits and migrations go on). It can
@@ -36,7 +37,7 @@ contract TacitBlocksV2 {
     uint256 internal constant NOTE_TREE_DEPTH = 32;
     uint256 internal constant RECENT = 32;
     uint256 internal constant PUBLIC_WORDS = 19;
-    uint256 internal constant DEPOSIT_LEN = 160; // asset ‖ shares ‖ commit ‖ body ‖ amount
+    uint256 internal constant DEPOSIT_LEN = 128; // asset ‖ shares ‖ body ‖ amount
     uint256 internal constant EXIT_LEN = 96; // asset ‖ amount ‖ address
     uint256 internal constant MIGRATION_LEN = 84; // to (20) ‖ asset ‖ item
     uint256 internal constant MIGRATION_TOTAL_LEN = 96; // to ‖ asset ‖ value
@@ -44,7 +45,9 @@ contract TacitBlocksV2 {
     address internal constant POINT_EVALUATION = address(0x0a);
     uint256 internal constant VIRTUAL = 1e8;
     uint256 internal constant FORCED_HEADER = 32 + 32 + 1; // anchor ‖ asset ‖ flags
-    uint256 internal constant FORCED_DEPOSIT = 8 + 8 + 32 + 32; // shares ‖ amount ‖ commit ‖ body
+    uint256 internal constant FORCED_DEPOSIT = 8 + 8 + 32; // shares ‖ amount ‖ body
+    /// @dev The nullifier tree before any spend (the block program's `nf_genesis_root`, the live chain's too).
+    bytes32 internal constant NF_GENESIS_ROOT = 0xf17b0f821760732c27b2f8e967a3e18c976a57e176de5164378fdaf3e1796f0c;
 
     /// @notice How long after the time a block names it may land.
     uint256 public constant TIME_WINDOW = 1 hours;
@@ -121,7 +124,7 @@ contract TacitBlocksV2 {
 
     bool private transient locked;
 
-    event Deposited(bytes32 indexed asset, uint256 shares, uint256 amount, bytes32 commit, bytes32 body, address refund, address indexed from);
+    event Deposited(bytes32 indexed asset, uint256 shares, uint256 amount, bytes32 body, address refund, address indexed from);
     event Landed(uint256 indexed height, bytes32 state, bytes32 noteRoot, address indexed by);
     event Withdrawn(bytes32 indexed asset, address indexed to, uint256 amount);
     event Reclaimed(bytes32 indexed asset, address indexed to, uint256 amount);
@@ -139,7 +142,6 @@ contract TacitBlocksV2 {
     error BadToken();
     error BadRoot();
     error BadValue();
-    error BadCommitment();
     error DepositPending();
     error NotPending();
     error TooSoon();
@@ -168,7 +170,7 @@ contract TacitBlocksV2 {
     error Listed();
 
     /// @notice The lists a block publishes, in the block program's committed order: the new notes' leaves (32 bytes each) and
-    ///         their memos (MEMO_LEN bytes each), nullifiers, anchors, deposits (160 bytes each), exits (96), and migrations
+    ///         their memos (MEMO_LEN bytes each), nullifiers, anchors, deposits (128 bytes each), exits (96), and migrations
     ///         (84) with their per-successor, per-asset totals (96); for a block whose notes, memos and nullifiers travel in
     ///         EIP-4844 blobs instead (public word 15), each blob's opening.
     struct Lists {
@@ -196,8 +198,7 @@ contract TacitBlocksV2 {
     }
 
     /// @param verifiers_ The fixed verifier set (one to four). @param quorum How many must accept a block.
-    /// @param emptyNoteRoot, nfGenesisRoot The empty note tree's root and the nullifier tree's genesis root under the
-    ///        relation's hash, which the block program's genesis state uses.
+    /// @param emptyNoteRoot The empty note tree's root under the relation's hash, which the block program's genesis state uses.
     constructor(
         address[] memory verifiers_,
         uint256 quorum,
@@ -207,8 +208,7 @@ contract TacitBlocksV2 {
         uint256 window,
         uint256 forceDelay,
         address tac,
-        bytes32 emptyNoteRoot,
-        bytes32 nfGenesisRoot
+        bytes32 emptyNoteRoot
     ) {
         uint256 n = verifiers_.length;
         if (n == 0 || n > 4 || quorum == 0 || quorum > n) revert BadVerifierSet();
@@ -222,7 +222,7 @@ contract TacitBlocksV2 {
         if (window > MAX_WINDOW) revert BadWindow();
         if (forceDelay < MIN_FORCE_DELAY || forceDelay > MAX_FORCE_DELAY) revert BadForceDelay();
         if (tac.code.length == 0) revert BadToken();
-        if (emptyNoteRoot == bytes32(0) || nfGenesisRoot == bytes32(0)) revert BadRoot();
+        if (emptyNoteRoot == bytes32(0)) revert BadRoot();
         V0 = verifiers_[0];
         V1 = n > 1 ? verifiers_[1] : address(0);
         V2 = n > 2 ? verifiers_[2] : address(0);
@@ -235,7 +235,7 @@ contract TacitBlocksV2 {
         WINDOW = window;
         FORCE_DELAY = forceDelay;
         TAC = tac;
-        bytes32 tacAsset = assetOf(tac);
+        bytes32 tacAsset = _fit(sha256(abi.encodePacked(ASSET_TAG, "TAC")));
         bytes32 ethAsset = assetOf(address(0));
         TAC_ASSET = tacAsset;
         ETH_ASSET = ethAsset;
@@ -253,7 +253,7 @@ contract TacitBlocksV2 {
                 emptyNoteRoot,
                 uint64(0),
                 new bytes(32 * NOTE_TREE_DEPTH),
-                nfGenesisRoot,
+                NF_GENESIS_ROOT,
                 uint64(1),
                 new bytes(32 * (RECENT - 1)),
                 emptyNoteRoot,
@@ -268,9 +268,15 @@ contract TacitBlocksV2 {
         lastLanded = uint64(block.timestamp);
     }
 
-    /// @notice The asset id the spend relation uses for `token` (address(0) = ETH): SHA-256(ASSET_TAG ‖ token as a word).
+    /// @notice The asset id the spend relation uses for `token` (address(0) = ETH): SHA-256(ASSET_TAG ‖ token as a word),
+    ///         fit. TAC's id is fixed instead, the same on every deployment: SHA-256(ASSET_TAG ‖ "TAC"), fit (TAC_ASSET).
     function assetOf(address token) public pure returns (bytes32) {
-        return sha256(abi.encodePacked(ASSET_TAG, bytes32(uint256(uint160(token)))));
+        return _fit(sha256(abi.encodePacked(ASSET_TAG, bytes32(uint256(uint160(token))))));
+    }
+
+    /// @dev A hash as one value of the relation's field: its top byte cleared (248 bits).
+    function _fit(bytes32 h) internal pure returns (bytes32) {
+        return h & bytes32(type(uint256).max >> 8);
     }
 
     // ──────────────────── verifiers and governance ────────────────────
@@ -298,6 +304,7 @@ contract TacitBlocksV2 {
     /// @notice Governance: list an ERC-20 (not rebasing, not fee-on-transfer) with `unitScale` base units per value unit.
     function listAsset(address token, uint64 unitScale) external onlyGovernance {
         if (token.code.length == 0 || unitScale == 0) revert BadToken();
+        if (token == TAC) revert Listed();
         bytes32 asset = assetOf(token);
         if (assets[asset].listed) revert Listed();
         assets[asset] = Asset(token, unitScale, true);
@@ -315,10 +322,10 @@ contract TacitBlocksV2 {
     // ──────────────────── deposits ────────────────────
 
     /// @notice Deposits `amount` value units of `asset` for the spend that takes it in: the spend whose deposit record is
-    ///         (asset, shareCount, commit, body, amount). TAC buys `shareCount` shares at the chain's rate; every other asset
+    ///         (asset, shareCount, body, amount): `body` names that one spend. TAC buys `shareCount` shares at the chain's rate; every other asset
     ///         names no shares. ETH comes as msg.value; an ERC-20 is pulled from the caller (approved here). `refund` gets it
     ///         back if no block takes it in within RECLAIM_AFTER, so a deposit box or an exit escrow can deposit for someone.
-    function deposit(bytes32 asset, uint256 shareCount, uint256 amount, bytes32 commit, bytes32 body, address refund)
+    function deposit(bytes32 asset, uint256 shareCount, uint256 amount, bytes32 body, address refund)
         external
         payable
         nonReentrant
@@ -326,7 +333,7 @@ contract TacitBlocksV2 {
         if (successor != address(0)) revert Retired_();
         if (refund == address(0)) revert BadAddress(0);
         Asset memory a = assets[asset];
-        bytes32 key = _depositKey(a, asset, shareCount, amount, commit, body);
+        bytes32 key = _depositKey(a, asset, shareCount, amount, body);
         if (pending[key].refund != address(0)) revert DepositPending();
         uint256 base = amount * a.unitScale;
         if (a.token == address(0)) {
@@ -338,14 +345,14 @@ contract TacitBlocksV2 {
             if (SafeTransferLib.balanceOf(a.token, address(this)) - before != base) revert BadValue();
         }
         pending[key] = Pending(refund, uint40(block.timestamp), 0);
-        emit Deposited(asset, shareCount, amount, commit, body, refund, msg.sender);
+        emit Deposited(asset, shareCount, amount, body, refund, msg.sender);
     }
 
     /// @notice Sends a deposit no block has taken in within RECLAIM_AFTER back to its refund address, unless an entry its
     ///         depositor queued to take it in is still ahead of the chain. Anyone may call it. A TAC deposit whose amount no
     ///         longer buys its shares at the chain's rate goes back at once.
-    function reclaim(bytes32 asset, uint256 shareCount, uint256 amount, bytes32 commit, bytes32 body) external nonReentrant {
-        bytes32 key = keccak256(abi.encode(asset, shareCount, commit, body, amount));
+    function reclaim(bytes32 asset, uint256 shareCount, uint256 amount, bytes32 body) external nonReentrant {
+        bytes32 key = keccak256(abi.encode(asset, shareCount, body, amount));
         Pending memory p = pending[key];
         if (p.refund == address(0)) revert NotPending();
         bool stale = asset == TAC_ASSET && _stale(shareCount, amount);
@@ -362,9 +369,9 @@ contract TacitBlocksV2 {
         return amount * (uint256(shares) + VIRTUAL) < shareCount * (uint256(pool) + VIRTUAL);
     }
 
-    /// @dev A deposit's key: keccak256 of the record the block program publishes for it (asset ‖ shares ‖ commit ‖ body ‖
+    /// @dev A deposit's key: keccak256 of the record the block program publishes for it (asset ‖ shares ‖ body ‖
     ///      amount), checked to be one a spend could take in.
-    function _depositKey(Asset memory a, bytes32 asset, uint256 shareCount, uint256 amount, bytes32 commit, bytes32 body)
+    function _depositKey(Asset memory a, bytes32 asset, uint256 shareCount, uint256 amount, bytes32 body)
         internal
         view
         returns (bytes32)
@@ -372,15 +379,14 @@ contract TacitBlocksV2 {
         if (!a.listed) revert NotListed(asset);
         if (amount == 0 || amount > type(uint64).max || shareCount > type(uint64).max) revert BadValue();
         if ((asset == TAC_ASSET) != (shareCount != 0)) revert BadValue(); // only TAC buys shares
-        if (commit == bytes32(0)) revert BadCommitment();
-        return keccak256(abi.encode(asset, shareCount, commit, body, amount));
+        return keccak256(abi.encode(asset, shareCount, body, amount));
     }
 
     // ──────────────────── the forced-spend queue ────────────────────
 
     /// @notice Posts a spend to the queue every block takes in order. Its header is what the contract checks, ahead of the
     ///         opaque rest (the proof, memos, body and openings): anchor root ‖ asset ‖ flags (bit 0: it takes a deposit in,
-    ///         bit 1: it exits) ‖ for a deposit, shares (8) ‖ amount (8) ‖ commit ‖ body. The block program takes a spend whose
+    ///         bit 1: it exits) ‖ for a deposit, shares (8) ‖ amount (8) ‖ body. The block program takes a spend whose
     ///         proof verifies and whose header matches it, and passes over anything else, so no entry can make a block
     ///         unlandable. Only a deposit's refund address may queue the spend that takes it in.
     function force(bytes calldata payload) external nonReentrant {
@@ -396,9 +402,8 @@ contract TacitBlocksV2 {
             uint256 off = FORCED_HEADER;
             uint256 shareCount = uint64(bytes8(payload[off:off + 8]));
             uint256 amount = uint64(bytes8(payload[off + 8:off + 16]));
-            bytes32 commit = bytes32(payload[off + 16:off + 48]);
-            bytes32 body = bytes32(payload[off + 48:off + 80]);
-            Pending storage p = pending[keccak256(abi.encode(asset, shareCount, commit, body, amount))];
+            bytes32 body = bytes32(payload[off + 16:off + 48]);
+            Pending storage p = pending[keccak256(abi.encode(asset, shareCount, body, amount))];
             if (p.refund != msg.sender) revert NotDepositor();
             if (p.forced > queueDone) revert DepositQueued();
             p.forced = uint56(i + 1);
@@ -457,7 +462,7 @@ contract TacitBlocksV2 {
             if (pending[key].refund == address(0)) revert NoSuchDeposit(i);
             delete pending[key];
             bytes32 asset = bytes32(d[0:32]);
-            inChain[asset] += uint256(bytes32(d[128:160]));
+            inChain[asset] += uint256(bytes32(d[96:128]));
         }
 
         bytes calldata exits = lists.exits;

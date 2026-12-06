@@ -1,4 +1,4 @@
-# TacitBlocks v2: the staging ground as one chain (W1 design, draft 1)
+# TacitBlocks v2: the staging ground as one chain (W1 contract and W2 block program, draft 2)
 
 Draft for the core team, 2026-12-07. Replaces the per-asset pool plan for the staging ground (that code stays in
 `contracts/starfish/` as a fallback with no operator). Facts about the live chain are from `contracts/src/TacitBlocks.sol`
@@ -24,19 +24,22 @@ words, in calldata or blobs; `OP_MIGRATE` out to a successor; no owner and no up
    zkVMs is the target: a soundness bug in one proof system cannot land a block). The ops multisig may disable a verifier
    for good, only while at least `K` stay enabled. It can never add one or point at other code.
 2. **Assets.** An asset registry keyed by asset id (`assetOf(token)`, `address(0)` = ETH): token, unit scale (so every
-   value fits 64 bits). TAC keeps the share model (`pool`/`shares`: fees raise every TAC share). Every other asset is a
+   value fits 64 bits). An id is SHA-256 with its top byte cleared, one value of any field the relation might use. TAC's id
+   is fixed, the same on every deployment (SHA-256("tacit-v2-asset" ‖ "TAC"), cleared), so the block program and the
+   client circuit know it without a deployment input; TAC cannot be listed a second time. TAC keeps the share model (`pool`/`shares`: fees raise every TAC share). Every other asset is a
    plain value with its own escrow total `inChain[asset]`, so an asset can only ever pay out what was deposited in it.
    Only TAC's total is checked against the program's count (the pool word), because the share rate needs both sides to
    agree; plain assets need no such word, since every spend conserves value per asset and the escrow total caps payouts.
    ETH and TAC are listed at deployment; the ops multisig may list more ERC-20s (not rebasing, not fee-on-transfer).
 3. **Fees in TAC.** Every spend pays its fee from a TAC input (the fee leg, enforced by the block program); the fee goes
    to the TAC pool, as on the live chain.
-4. **Hash commitments.** A deposit names its note by a 32-byte hash commitment, not a BabyJubJub point. Nothing in the
-   contract is tied to BN254: the field checks and the curve check go, and the empty note root and nullifier genesis root
-   (fixed by the relation's hash) become constructor inputs.
-5. **Deposits from anywhere.** `deposit(asset, shareCount, amount, commit, body, refund)`: ERC-20s by transfer, ETH by
-   value; `refund` (not the caller) gets a reclaim, so a deposit box or an exit escrow can deposit for someone. Deposit
-   boxes live in a separate small contract (`StarfishBoxes`, adapted).
+4. **No curve points.** A spend's deposit, exit and fee values are public values of its proof, so there is no commitment
+   to open, and a deposit names its spend by the spend's body hash alone. Nothing in the contract is tied to BN254: the
+   field checks and the curve check go. The empty note root (fixed by the relation's hash) is a constructor input; the
+   nullifier tree is SHA-256 in the block program, so its genesis root is the live chain's constant.
+5. **Deposits from anywhere.** `deposit(asset, shareCount, amount, body, refund)`: ERC-20s by transfer, ETH by value;
+   `refund` (not the caller) gets a reclaim, so a deposit box or an exit escrow can deposit for someone. Deposit boxes live
+   in a separate small contract (`StarfishBoxes`, adapted).
 6. **Migration out is asset-aware.** A move publishes `to ‖ asset ‖ item` with `item = SHA-256("tacit-v2-migrate" ‖ to ‖
    asset ‖ note ‖ value)`; totals are per successor and asset, and each total is sent as the block lands.
 7. **Retirement.** The ops multisig may name a successor once; from then on deposits are refused, while blocks, exits and
@@ -63,7 +66,7 @@ public word for it is reserved below; until then, live-chain holders exit and de
 | 4 | outputs list hash (tag 1) | same | same |
 | 5 | nullifiers list hash (tag 2) | same | same |
 | 6 | anchors list hash (tag 3) | same | same |
-| 7 | deposits list hash (tag 4) | asset ‖ shares ‖ cx ‖ cy ‖ body ‖ amount (192 B) | asset ‖ shares ‖ commit ‖ body ‖ amount (160 B) |
+| 7 | deposits list hash (tag 4) | asset ‖ shares ‖ cx ‖ cy ‖ body ‖ amount (192 B) | asset ‖ shares ‖ body ‖ amount (128 B) |
 | 8 | exits list hash (tag 5) | TAC only | any listed asset: asset ‖ amount ‖ address (96 B) |
 | 9 | spend relation id | `SPEND_VK` | same role, the hash-based relation's id |
 | 10 | queue position after | same | same |
@@ -80,5 +83,37 @@ public word for it is reserved below; until then, live-chain holders exit and de
 
 The live chain parses the Halo2 spend layout to find the anchor root, asset, deposit and exit. v2 puts what the contract
 needs in a fixed header ahead of the opaque proof, so the contract does not depend on the client proof format:
-`anchor root (32) ‖ asset (32) ‖ flags (1: bit 0 deposit, bit 1 exit) ‖ [shares (8) ‖ amount (8) ‖ commit (32) ‖ body (32)]
-‖ rest`. The block program checks that the header matches the spend it proves.
+`anchor root (32) ‖ asset (32) ‖ flags (1: bit 0 deposit, bit 1 exit) ‖ [shares (8) ‖ amount (8) ‖ body (32)] ‖ rest`,
+where the rest is the spend's 12 public values ‖ proof length (u32) ‖ proof ‖ a memo for each output slot ‖ the rest of
+its body. The block program checks that the header matches the spend it proves and passes over anything else, so no entry
+can make a block unlandable: the anchor is the spend's root (zero for a spend of no notes), the asset is the spend's, bit 1
+is set exactly when it exits, and a deposit's fields are the record it takes in.
+
+## The block program (W2)
+
+`contracts/starfish/block` (crate `tacit-block-v2`), forked from the live `tacit-block-common`. The state, the nullifier
+tree, the note tree's frontier, the forced-spend queue, list hashing, the share rate and the blob path are the live code with
+the v2 domains; hops, locks, claims and every BN254 dependency are gone (it needs only `sha2` and `num-bigint`).
+
+**The relation is a parameter.** `Relation` gives the proof check, what a canonical field value is, and the note tree's node
+hash and empty roots; its id is public word 9. The relation (W3) is not chosen, so tests use `Sham`, a stand-in that proves
+nothing. A spend's 12 public values: note root (zero for no inputs), body hash, asset, three nullifiers, three output leaves,
+and the deposit, exit and fee values. Slots 0 and 1 hold the spend's asset; slot 2 is TAC, the fee leg. The relation proves
+value balance: for an asset other than TAC, in0 + in1 + deposit = out0 + out1 + exit and in2 = out2 + fee; for TAC, all
+three slots together.
+
+**Fees.** Every spend of notes gives the TAC holders a fee of at least 0.002 TAC worth of shares (the live chain's least
+fee), from its TAC input; the shares end and the TAC stays, so every share is worth more. A TAC exit or move also pays out at
+most its shares' worth less 10 bps, as on the live chain. Any other asset exits at its value. Deposits need no fee, so ETH can
+come in before its owner holds TAC, but spending it needs a TAC note.
+
+**The body** binds the chain, the asset, the output leaves, the three values, each output's memo hash, where the exit goes (an
+address or a successor and its note), the amounts that cross the edge and the spender's salt. A deposit names the body hash,
+so it names its whole spend; its nullifier is SHA-256("tacit-v2-deposit-nf" ‖ body), so no spend takes a deposit twice.
+
+**Checked against the contract.** The crate's test `fixture` builds two blocks (TAC and ETH deposits, one forced through
+the queue, junk in the queue, a TAC exit, an ETH exit, an ETH and a TAC move with their fees, a queued double spend passed
+over) and writes them to `contracts/starfish/test/fixtures/tacit-blocks-v2.json`; `TacitBlocksV2Fixture.t.sol` lands both
+on the contract and checks the state, the pool, every payout and every move. Either side drifting breaks one of the two.
+
+**Not yet:** the zkVM guest for each verifier in the quorum, the leader's host and node, and the real relation.

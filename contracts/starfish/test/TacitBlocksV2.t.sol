@@ -57,7 +57,6 @@ contract TokenV2 {
 
 contract TacitBlocksV2Test is Test {
     bytes32 constant EMPTY_ROOT = bytes32(uint256(0xe0));
-    bytes32 constant NF_ROOT = bytes32(uint256(0xf0));
     bytes32 constant SPEND_VK = bytes32(uint256(0x5bd));
     uint256 constant UNIT = 1e10;
     address gov = address(0x60F);
@@ -85,7 +84,7 @@ contract TacitBlocksV2Test is Test {
         set[0] = address(v0);
         set[1] = address(v1);
         set[2] = address(v2);
-        chain = new TacitBlocksV2(set, 2, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), EMPTY_ROOT, NF_ROOT);
+        chain = new TacitBlocksV2(set, 2, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), EMPTY_ROOT);
         TAC = chain.TAC_ASSET();
         ETH = chain.ETH_ASSET();
         succ = address(new BlockVerifierStub()); // any contract stands in for a successor
@@ -117,7 +116,7 @@ contract TacitBlocksV2Test is Test {
         w[4] = _lh(1, 0, "");
         w[5] = _lh(2, 0, "");
         w[6] = _lh(3, 0, "");
-        w[7] = _lh(4, b.deposits.length / 160, b.deposits);
+        w[7] = _lh(4, b.deposits.length / 128, b.deposits);
         w[8] = _lh(5, b.exits.length / 96, b.exits);
         w[9] = SPEND_VK;
         w[10] = bytes32(uint256(chain.queued()));
@@ -150,19 +149,19 @@ contract TacitBlocksV2Test is Test {
         chain.land(_words(b), proofs, which, _lists(b));
     }
 
-    function _dep(bytes32 asset, uint256 sh, uint256 amt, bytes32 commit) internal pure returns (bytes memory) {
-        return abi.encode(asset, sh, commit, bytes32(uint256(0xb0d)), amt);
+    function _dep(bytes32 asset, uint256 sh, uint256 amt, bytes32 body) internal pure returns (bytes memory) {
+        return abi.encode(asset, sh, body, amt);
     }
 
-    function _depositEth(uint256 amt, bytes32 commit) internal {
+    function _depositEth(uint256 amt, bytes32 body) internal {
         vm.prank(alice);
-        chain.deposit{value: amt * UNIT}(ETH, 0, amt, commit, bytes32(uint256(0xb0d)), alice);
+        chain.deposit{value: amt * UNIT}(ETH, 0, amt, body, alice);
     }
 
-    function _depositTac(uint256 sh, uint256 amt, bytes32 commit) internal {
+    function _depositTac(uint256 sh, uint256 amt, bytes32 body) internal {
         vm.startPrank(alice);
         tac.approve(address(chain), amt * UNIT);
-        chain.deposit(TAC, sh, amt, commit, bytes32(uint256(0xb0d)), alice);
+        chain.deposit(TAC, sh, amt, body, alice);
         vm.stopPrank();
     }
 
@@ -333,24 +332,33 @@ contract TacitBlocksV2Test is Test {
         address escrow = address(0xE5C);
         vm.deal(escrow, 1 ether);
         vm.prank(escrow); // an exit escrow deposits for alice
-        chain.deposit{value: 1 ether}(ETH, 0, 1e8, bytes32(uint256(9)), bytes32(uint256(0xb0d)), alice);
+        chain.deposit{value: 1 ether}(ETH, 0, 1e8, bytes32(uint256(9)), alice);
         vm.expectRevert(TacitBlocksV2.TooSoon.selector);
-        chain.reclaim(ETH, 0, 1e8, bytes32(uint256(9)), bytes32(uint256(0xb0d)));
+        chain.reclaim(ETH, 0, 1e8, bytes32(uint256(9)));
         vm.warp(block.timestamp + 7 days);
         uint256 before = alice.balance;
-        chain.reclaim(ETH, 0, 1e8, bytes32(uint256(9)), bytes32(uint256(0xb0d)));
+        chain.reclaim(ETH, 0, 1e8, bytes32(uint256(9)));
         assertEq(alice.balance - before, 1 ether);
     }
 
     function test_onlyTacBuysShares() public {
         vm.prank(alice);
         vm.expectRevert(TacitBlocksV2.BadValue.selector);
-        chain.deposit{value: 1 ether}(ETH, 5, 1e8, bytes32(uint256(1)), 0, alice);
+        chain.deposit{value: 1 ether}(ETH, 5, 1e8, bytes32(uint256(1)), alice);
         vm.startPrank(alice);
         tac.approve(address(chain), 1e18);
         vm.expectRevert(TacitBlocksV2.BadValue.selector);
-        chain.deposit(TAC, 0, 1e8, bytes32(uint256(1)), 0, alice);
+        chain.deposit(TAC, 0, 1e8, bytes32(uint256(1)), alice);
         vm.stopPrank();
+    }
+
+    function test_assetIds() public {
+        assertEq(TAC, sha256(abi.encodePacked("tacit-v2-asset", "TAC")) & bytes32(type(uint256).max >> 8));
+        assertEq(TAC, 0x00f3b73226543ef87d7f01154d7f69ffa357b544faa07e84fe30edacc4c2d25a);
+        assertEq(ETH, 0x00dd1cd095c603fce1997f6810a21e5e25904e5681e9e05e4b8db4ca92182bb4);
+        vm.prank(gov);
+        vm.expectRevert(TacitBlocksV2.Listed.selector);
+        chain.listAsset(address(tac), 1);
     }
 
     function test_unlistedAssetRefusedUntilListed() public {
@@ -358,13 +366,13 @@ contract TacitBlocksV2Test is Test {
         bytes32 USD = chain.assetOf(address(usd));
         vm.prank(alice);
         vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.NotListed.selector, USD));
-        chain.deposit(USD, 0, 1, bytes32(uint256(1)), 0, alice);
+        chain.deposit(USD, 0, 1, bytes32(uint256(1)), alice);
         vm.prank(gov);
         chain.listAsset(address(usd), 1);
         usd.mint(alice, 10);
         vm.startPrank(alice);
         usd.approve(address(chain), 10);
-        chain.deposit(USD, 0, 10, bytes32(uint256(1)), 0, alice);
+        chain.deposit(USD, 0, 10, bytes32(uint256(1)), alice);
         vm.stopPrank();
         assertEq(usd.balanceOf(address(chain)), 10);
     }
@@ -375,7 +383,7 @@ contract TacitBlocksV2Test is Test {
         chain.retire(succ);
         vm.prank(alice);
         vm.expectRevert(TacitBlocksV2.Retired_.selector);
-        chain.deposit{value: 1 ether}(ETH, 0, 1e8, bytes32(uint256(3)), 0, alice);
+        chain.deposit{value: 1 ether}(ETH, 0, 1e8, bytes32(uint256(3)), alice);
         Blk memory b; // exits still land
         b.exits = abi.encode(ETH, uint256(1e8), uint256(uint160(bob)));
         b.pool = 1e11;
@@ -387,7 +395,7 @@ contract TacitBlocksV2Test is Test {
     function test_forcedDepositOnlyByItsRefundAddress() public {
         _depositEth(1e8, bytes32(uint256(7)));
         bytes memory payload = abi.encodePacked(
-            bytes32(0), ETH, uint8(1), uint64(0), uint64(1e8), bytes32(uint256(7)), bytes32(uint256(0xb0d)), hex"c0ffee"
+            bytes32(0), ETH, uint8(1), uint64(0), uint64(1e8), bytes32(uint256(7)), hex"c0ffee"
         );
         vm.prank(bob);
         vm.expectRevert(TacitBlocksV2.NotDepositor.selector);
@@ -395,11 +403,11 @@ contract TacitBlocksV2Test is Test {
         vm.prank(alice);
         chain.force(payload);
         assertEq(chain.queued(), 1);
-        (,, uint56 forced) = chain.pending(keccak256(abi.encode(ETH, uint256(0), bytes32(uint256(7)), bytes32(uint256(0xb0d)), uint256(1e8))));
+        (,, uint56 forced) = chain.pending(keccak256(abi.encode(ETH, uint256(0), bytes32(uint256(7)), uint256(1e8))));
         assertEq(forced, 1);
         vm.expectRevert(TacitBlocksV2.DepositQueued.selector); // cannot reclaim while its entry is ahead
         vm.warp(block.timestamp + 8 days);
-        chain.reclaim(ETH, 0, 1e8, bytes32(uint256(7)), bytes32(uint256(0xb0d)));
+        chain.reclaim(ETH, 0, 1e8, bytes32(uint256(7)));
     }
 
     function test_notOnTopRefused() public {

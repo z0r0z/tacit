@@ -1,0 +1,14 @@
+[package]
+name = "tacit-block-v2"
+version = "0.1.0"
+edition = "2021"
+description = "TacitBlocks v2's block state transition (the staging ground), for any spend relation"
+publish = false
+
+[dependencies]
+sha2 = { version = "0.10", default-features = false, features = ["compress"] }
+num-bigint = { version = "0.4", default-features = false }
+
+[features]
+# `testing::Sham`, a stand-in relation that proves nothing, and a full nullifier tree: for tests and fixtures only.
+testing = []
