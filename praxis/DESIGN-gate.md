@@ -175,7 +175,14 @@ Nothing here makes the path quantum-resistant.
 
      Peak is the box's used memory (about 4.5 GB of it idle). Both proofs verified. So a 64 GB machine proves a
      one-handoff gate in about 12–15 minutes with stock SP1; a 32 GB one needs settings not tried here.
-   - Not measured: the gate with recursion (§4) instead of inline handoffs; the wrap with the ceremony's key.
+   - **The gate's own light-client path, on live Sepolia** (2026-12-06, same box, `lc-check` build, half workers):
+     the host fetched the anchor's bootstrap (lodestar-sepolia; publicnode serves none for that root), one handoff
+     and the finality update, checked them natively, and ran the program. It verified the anchor with
+     `verify_bootstrap`, walked the handoff, and read the Gloas execution header for finalized slot 11,734,560:
+     execution block 12,281,396, state root `0x497b12e6…fb56`, equal to that block's `stateRoot` from a separate
+     RPC. **51.7M cycles; compressed proof in 9.8 min at 62.5 GB peak, verified.** Groth16 adds about 2 min (above).
+   - Not measured: the full gate on a real burn (needs the pool on Sepolia); the gate with recursion (§4) instead
+     of inline handoffs; the wrap with the ceremony's key.
 3. Prototype the gate on Sepolia, inline handoffs from a recent anchor, against the draft pool on a fork.
 4. `eth-chain` with recursion.
 5. Review §5.3 and the gate as a whole, then freeze.
