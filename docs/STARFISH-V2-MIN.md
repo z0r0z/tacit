@@ -115,6 +115,25 @@ Read so far:
   relayer for example, into a small proof with Keccak commitments, the 100-180 KB, 10-14M gas class the research measured.
   The wrapper does not need to be zero-knowledge, since it only sees the user's proof.
 
+### Security sweep (same box, 512 Poseidon2 permutations, Keccak commitments, FRI)
+
+| Blowup | Target | Prove | Proof | Proven | Conjectured |
+|---|---|---|---|---|---|
+| 2 | 100 | 78 ms | 526 KB | 57 bits | 100 bits |
+| 2 | 120 | 72 ms | 642 KB | 67 bits | 113 bits |
+| 4 | 120 | 84 ms | 348 KB | 68 bits | 113 bits |
+| 8 | 120 | 88 ms | 250 KB | 69 bits | 112 bits |
+| 16 | 120 | refused: the challenge field is too small for the target | | | |
+
+- **Proven security tops out near 69 bits** with KoalaBear's quartic extension, whatever the queries or blowup. 100+ proven
+  bits needs a bigger extension (quintic or octic) or WHIR with Johnson-bound parameters (the research found WHIR over
+  KoalaBear quintic at 100 provable bits). That is a requirement on the chosen stack, not a tuning knob.
+- **A larger blowup shrinks proofs at almost no prove-time cost** (526 KB to 250 KB for the same work).
+- **ProveKit:** compiling the Keccak toy spend (74 Keccak hashes) to its constraint system ran 24+ minutes single-threaded at
+  8 GB without finishing. Keccak inside a client circuit is a poor fit there; a Poseidon2 tree is the realistic choice for
+  phone proving, which makes the "one hash for every verifier" rule a choice between Poseidon2 (cheap to prove, field-bound)
+  and Keccak (universal, about 40 times costlier to prove).
+
 ## Later: the V2 chain
 
 The rollup scope of draft 1 (many assets in one crowd, fees in TAC, the migrate step from the tacit chain, a block proof
