@@ -49,13 +49,15 @@ the pool's address is in every lock's statement.
 
 ## 3. Trusting an Ethereum state
 
-**Choice: the sync-committee light client**, the same audited code (`helios-consensus-core` 0.11.1, as in
-`contracts/sp1/eth-reflection`) Tacit already runs. The program pins:
+**Choice: the sync-committee light client**, `helios-consensus-core` 0.12.1 (the code `contracts/sp1/eth-reflection`
+runs, one release on: 0.11.1 reads light-client data only up to Fulu, and Sepolia has run Gloas since epoch 353,024;
+`sp1-helios` upstream moved to 0.12 too). The program (`praxis/gate/program`) pins, as constants, never inputs:
 
-- `genesis_validators_root` of the chain, and asserts that `chainid` in the public values is that chain's id
-  (one build per chain: a Sepolia gate and a mainnet gate have different vkeys);
-- a weak-subjectivity anchor: one sync committee's root at a known period, as eth-reflection pins
-  `ETH_GENESIS_SYNC_COMMITTEE`.
+- the chain id, `genesis_validators_root` and the whole fork schedule (one build per chain: a Sepolia gate and a
+  mainnet gate have different vkeys);
+- a weak-subjectivity anchor: one finalized checkpoint's block root and slot. The program checks the prover's
+  light-client bootstrap against it with `verify_bootstrap` (the header hashes to the root, and the sync committee
+  is proven in that header's state), so the starting committee comes from the anchor, not from the prover.
 
 From the anchor, every sync-committee handoff (one per ~27 hours, ~320 a year) leads to the committee that signed
 the finalized header at or after the burn.
@@ -77,7 +79,16 @@ and the Bitcoin side already make for Mode B. The value it can reach is the whol
 
 `gateVkey` therefore pins `eth-chain`'s vkey too. Both freeze with the first lock.
 
-A first prototype on Sepolia can skip the recursion and walk the handoffs inline from a recent anchor.
+The first build (`praxis/gate/program`, Sepolia) skips the recursion and walks the handoffs inline from its anchor.
+Its host (`praxis/gate/host`) fetches the bootstrap, the handoffs, the finality update, the execution header and the
+burn's proofs, checks all of it natively with the same code, then runs the program. An `lc-check` build of the
+program stops after the light client and commits the finalized slot and state root instead of `S`: it tests the
+light-client path on live Sepolia before any pool is deployed there, and its vkey opens nothing.
+
+**Where the handoffs come from.** Beacon nodes serve light-client updates for a limited window, not from genesis.
+A gate anchored long ago needs every handoff since its anchor, so someone must keep them: they are public and signed,
+so any archive will do, and a wrong one is refused. `eth-chain`'s recursion removes the need: its latest proof
+stands for every handoff before it.
 
 ## 5. The hard problem: a frozen program against a changing Ethereum
 
@@ -85,8 +96,14 @@ A lock's statement cannot change, so its gate cannot be upgraded. Ethereum's con
 
 - fork versions enter every signing domain;
 - the light-client header and the positions of `finalized_checkpoint` and `next_sync_committee` in `BeaconState`
-  move when the state or the block body is restructured. ePBS (EIP-7732), planned for a coming fork, moves the
-  execution payload out of the beacon block.
+  move when the state or the block body is restructured.
+
+This has already happened once on a testnet. **ePBS (EIP-7732) is live on Sepolia as Gloas** (epoch 353,024,
+fork version `0x90000076`), not yet scheduled on mainnet (checked 2026-12-06 against the chains' own
+`/eth/v1/config/fork_schedule`). In Gloas the light-client header no longer carries the execution payload: it
+commits to an `execution_block_hash`, and the state root comes from an execution header (RLP) that must hash to it.
+The gate takes that header as a witness and checks the hash. A gate built on helios 0.12.1 therefore already reads
+Gloas, so mainnet's Gloas does not end it, provided the mainnet fork ships the format Sepolia runs.
 
 **What survives.** A frozen gate can prove any state from before the first fork it does not understand, forever:
 the handoffs up to that state are all in formats it knows. So a lock stays openable after such a fork **as long as
@@ -99,10 +116,12 @@ it was burned before the fork**. Opening can come later.
 2. **Burn before the fork.** Every lock of the old gate must be burned before the fork activates. Holders do this
    by redeeming; a keeper can do it in cycles: burn one lock, open it, deposit the coins in the new pool, mint,
    burn the next. A lock still unburned at the fork is stuck for good.
-3. **Fork versions as input.** eth-reflection already takes the fork schedule as a prover input and pins only
-   `genesis_validators_root`. That covers forks that change only versions, so only format-changing forks force a
-   new generation. Whether choosing the schedule can make the code read the wrong `BeaconState` position needs its
-   own review before the gate relies on it.
+3. **The fork schedule is pinned.** The first build pins it whole (eth-reflection takes it as a prover input, a
+   choice that §5.3 of an earlier draft left for review). Pinned, even a fork that changes only versions ends the
+   gate at its activation, since its epoch is not known when the gate is built. The middle way, still to decide:
+   pin every version and every known epoch, and let the prover name the epoch only of forks that are defined but
+   not yet scheduled (Gloas on mainnet today). A wrong epoch then only makes signatures fail or a header misparse
+   against a signed root; that argument needs its own review before a mainnet gate relies on it.
 
 **The alternative not taken:** prove the redemption on Bitcoin instead, whose header and merkle formats have not
 changed since 2009. The burn happens on Ethereum, so this needs the burn carried to Bitcoin first. It is the more
