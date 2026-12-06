@@ -213,15 +213,16 @@ export async function sweepEthTx({ rpcCall, hit, to, chainId, tipWei = 10n ** 8n
   return { raw: tx.raw, txHash: tx.txHash, value, gas, maxFeePerGas, from };
 }
 
-// The gas kept back for a deposit into the ETH pay pool from a one-time address: about 373,000 is used on mainnet (12-06), the keeper prices one at
-// 500,000, and the signer asks for its estimate and a fifth more.
-export const DEPOSIT_GAS = 600_000n;
+// The gas kept back for a deposit into the ETH pay pool from a one-time address: about 373,000 is used on mainnet (12-06) and the signer asks for its
+// estimate and a tenth more. What is kept back and not spent stays at the address, so it is kept small: the signer pays less than its usual fee when that
+// is all there is (never under the base fee and tip), and a deposit the fee went past while it was proved is sized again (stealth-inbox.js depositEth).
+export const DEPOSIT_GAS = 420_000n;
 
-// What a one-time address can deposit into the ETH pay pool: its balance less DEPOSIT_GAS at twice the base fee plus the tip, rounded down to a
+// What a one-time address can deposit into the ETH pay pool: its balance less DEPOSIT_GAS at the base fee and a quarter plus the tip, rounded down to a
 // whole 10^12 wei (what is left over, with the gas not used, stays at the address). → { amount, fee }, amount 0n when the fee takes it all.
-export async function depositRoom({ rpcCall, address, tipWei = 10n ** 8n, feeHeadroom = 2n }) {
+export async function depositRoom({ rpcCall, address, tipWei = 10n ** 8n }) {
   const [bal, block] = await Promise.all([rpcCall('eth_getBalance', [SW.checksum(address), 'latest']).then(big), rpcCall('eth_getBlockByNumber', ['latest', false])]);
-  const fee = DEPOSIT_GAS * (big(block?.baseFeePerGas ?? '0x0') * feeHeadroom + tipWei);
+  const base = big(block?.baseFeePerGas ?? '0x0'), fee = DEPOSIT_GAS * (base + base / 4n + tipWei);
   const room = bal > fee ? bal - fee : 0n;
   return { amount: room - (room % 10n ** 12n), fee, bal };
 }
@@ -244,11 +245,11 @@ export function oneTimeSigner({ rpcCall, hit, chainId, tipWei = 10n ** 8n, feeHe
       if (net !== cid) throw new Error('stealth: the node is on another chain than this page signs for, so nothing was signed');
       const base = big(block?.baseFeePerGas ?? '0x0');
       const est = big(await rpcCall('eth_estimateGas', [{ from, to, data, value: '0x' + v.toString(16) }, 'latest']));
-      const gas = est + est / 5n;
+      const gas = est + est / 10n;
       // twice the base fee, or less when that is all the address has left after the value: never under the base fee now plus the tip
       let maxFeePerGas = base * feeHeadroom + tipWei;
       if (bal < v + gas * maxFeePerGas) maxFeePerGas = bal > v ? (bal - v) / gas : 0n;
-      if (maxFeePerGas < base + tipWei) throw Object.assign(new Error('stealth: too little ETH at this address to pay its own gas'), { bal, need: v + gas * (base + tipWei) });
+      if (maxFeePerGas < base + tipWei) throw Object.assign(new Error('stealth: too little ETH at this address to pay its own gas'), { bal, need: v + gas * (base + tipWei), poor: true });
       const tx = makeEvmTx({ secp, keccak256: keccak_256 }).signEip1559({ chainId: cid, nonce, maxPriorityFeePerGas: tipWei, maxFeePerGas, gasLimit: gas, to: SW.checksum(to), value: v, data }, strip(hit.stealthPrivateKey));
       return rpcCall('eth_sendRawTransaction', [tx.raw]);
     },
