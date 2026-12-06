@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { oneTimeWay, recipientSays, lookupTarget, metaShort, ONE_TIME_GAS, WORDS, isAddress } from '../dapp/pay-stealth.js';
+import { oneTimeWay, recipientSays, lookupTarget, metaShort, metaLeft, registrations, ONE_TIME_GAS, WORDS, isAddress } from '../dapp/pay-stealth.js';
 import { stealthCallIntent } from '../dapp/evm-pool-wallet.js';
 import { stealthExit, REGISTRY } from '../dapp/stealth-withdraw.js';
 
@@ -81,6 +81,96 @@ test('an address’s registration is read from the registry; a meta-address is r
   assert.deepEqual(await lookupTarget('alice.wei', rpc('0x')), { ok: false, why: 'bad', text: WORDS.bad }, 'a name is read to its address by the page first');
 });
 
+test('the option a pasted meta-address ticked goes when the meta has left the field, and not while any of one is still there', () => {
+  assert.equal(metaLeft(''), true, 'the field was cleared');
+  assert.equal(metaLeft(null), true);
+  assert.equal(metaLeft(ADDR), true, 'an ordinary address took its place');
+  assert.equal(metaLeft('alice.wei'), true, 'a name took its place');
+  assert.equal(metaLeft('0x12'), true, 'half an address');
+  assert.equal(metaLeft(ST), false, 'the meta is there');
+  assert.equal(metaLeft(`  ${ST}\n`), false, 'with what a paste carries around it');
+  assert.equal(metaLeft(META), false, 'a bare meta, which the form also takes as one');
+  assert.equal(metaLeft(OFF_CURVE), false, 'a meta-looking paste that does not read is still being fixed');
+  assert.equal(metaLeft(ST.slice(0, 30)), false, 'part of one, being typed or mended: it stays');
+  assert.equal(metaLeft('st:eth:'), false, 'just the prefix');
+  assert.equal(metaLeft(PQ), false, 'a post-quantum one is refused in words, not unticked');
+  // the two sides never meet: whatever ticks the option (a meta that reads) is never "left", so the form cannot tick and untick in turn
+  for (const raw of [ST, META, ` ${ST} `]) assert.ok(oneTimeWay(raw, false) === 'meta' && metaLeft(raw) === false);
+});
+
+test('registrations: an address is asked after once a minute, its answer stays on the form while it is read again, and a read that fails does not take it away', async () => {
+  let t = 0, asked = [];
+  const changed = [];
+  const later = () => { let res, rej; const p = new Promise((a, b) => { res = a; rej = b; }); return { p, res, rej }; };
+  const pending = [];
+  const reg = registrations({ now: () => t, changed: () => changed.push(t) });
+  const ask = (name) => () => { asked.push(name); const d = later(); pending.push(d); return d.p; };
+  const tick = () => new Promise((r) => setImmediate(r));
+  const state = (k, a) => reg.get(k, a).state;
+
+  // the first read: "wait" until it answers, then the answer; asked once however often the form redraws meanwhile
+  assert.equal(state('a', ask('a1')), 'wait');
+  assert.equal(state('a', ask('a1b')), 'wait');
+  assert.equal(state('a', ask('a1c')), 'wait');
+  assert.deepEqual(asked, ['a1'], 'one read in flight, not one per redraw');
+  pending.shift().res({ ok: true, meta: META, from: 'registry' }); await tick();
+  assert.equal(changed.length, 1, 'the form is told');
+  assert.equal(state('a', ask('never')), 'ok');
+  t = 59_999;
+  assert.equal(state('a', ask('never')), 'ok', 'trusted for a minute without another read');
+  assert.deepEqual(asked, ['a1']);
+
+  // the minute is up: the answer the form has already read stays while it is read again (once), and the new answer replaces it
+  t = 60_001;
+  assert.equal(state('a', ask('a2')), 'ok', 'still the answer already shown, not a "wait" that darkens the button');
+  assert.equal(state('a', ask('a2b')), 'ok');
+  assert.deepEqual(asked, ['a1', 'a2'], 'read again once, not at every redraw');
+  pending.shift().res({ ok: false, why: 'none', text: WORDS.none }); await tick();
+  assert.equal(state('a', ask('never')), 'none', 'a changed registration shows once the new read answers');
+  assert.equal(changed.length, 2);
+
+  // a refresh that fails leaves the answer standing, and asks again after eight seconds, not another minute
+  t = 130_000;
+  assert.equal(state('a', ask('a3')), 'none');
+  pending.shift().rej(new Error('http 503')); await tick();
+  assert.equal(state('a', ask('never')), 'none', 'a node that did not answer does not turn "not registered" into "could not read"');
+  assert.equal(changed.length, 3);
+  t = 130_000 + 7_999;
+  assert.equal(state('a', ask('never')), 'none');
+  t = 130_000 + 8_001;
+  assert.equal(state('a', ask('a4')), 'none');
+  assert.deepEqual(asked, ['a1', 'a2', 'a3', 'a4'], 'asked again after the eight seconds');
+  pending.shift().res({ ok: true, meta: META, from: 'registry' }); await tick();
+  assert.equal(state('a', ask('never')), 'ok');
+
+  // an address never read: a failed first read shows as "read" (the form says it could not be read), and is asked again after eight seconds
+  asked = [];
+  t = 500_000;
+  assert.equal(state('b', ask('b1')), 'wait');
+  pending.shift().rej(new Error('offline')); await tick();
+  assert.equal(state('b', ask('never')), 'read');
+  t += 7_999;
+  assert.equal(state('b', ask('never')), 'read');
+  t += 2;
+  assert.equal(state('b', ask('b2')), 'wait', 'nothing was ever read for it, so the form shows that it is asking again');
+  pending.shift().res({ ok: true, meta: META, from: 'registry' }); await tick();
+  assert.equal(state('b', ask('never')), 'ok');
+  assert.deepEqual(asked, ['b1', 'b2']);
+
+  // an answer without a shape is "could not read", never a crash, and a throw in the ask is the same
+  assert.equal(state('c', () => Promise.resolve(undefined)), 'wait'); await tick();
+  assert.equal(state('c', ask('never')), 'read');
+  assert.equal(state('d', () => { throw new Error('sync'); }), 'wait'); await tick();
+  assert.equal(state('d', ask('never')), 'read');
+
+  // never more than `max` addresses kept
+  const small = registrations({ max: 3, now: () => t });
+  for (const k of ['p', 'q', 'r', 's']) { small.get(k, () => new Promise(() => {})); }
+  let asks = 0;
+  small.get('p', () => { asks++; return new Promise(() => {}); });
+  assert.equal(asks, 1, 'the oldest was let go, so it is read afresh');
+});
+
 test('the meta-address shows short in the form’s rows', () => {
   assert.equal(metaShort(ST), 'st:eth:0x023be430…2a3'.replace('2a3', ST.slice(-6)));
   assert.equal(metaShort(META), metaShort(ST), 'with or without the prefix');
@@ -131,6 +221,25 @@ test('the page: the option is drawn on Ethereum’s address form only, and a one
   assert.ok(/e\?\.feeMoved != null\) Object\.assign\(OTQ/.test(go), 'a fee that moved is taken as the new one, so pressing again does not fail the same way');
   assert.ok(/rememberOneTime\(r\.hash, \{ to: r\.to, who \}\)/.test(go), 'the payment is remembered by its transaction');
   assert.ok(!/withdrawStealth\(\{[^}]*pq/.test(go), 'no post-quantum option from here');
+});
+
+test('the page: registrations come from the module’s cache (kept while read again), the option a pasted meta ticked goes with it, and a mistyped capital is said as such', () => {
+  const form = page.slice(page.indexOf('function formWithdraw(f)'), page.indexOf('const MAX_NOTE_FEE_PERCENT'));
+  // registrations: the module's cache, made when the module loads; nothing in the page drops an answer on a timer
+  assert.ok(/OTQ\.reg = m\.registrations\(\{ changed: \(\) => FORM\.check\?\.\(\) \}\)/.test(page), 'the cache is made when the module loads, and the form is told when an answer arrives');
+  assert.ok(/const oneReg = \(raw\) => OTQ\.reg\.get\(`\$\{c\.chainId\}:\$\{lc\(raw\)\}`, \(\) => rpcOn\(c\)\.then\(\(rpc\) => OT\.lookupTarget\(raw, rpc\)\)\);/.test(form), 'an address is asked of the registry through it');
+  assert.ok(!/OTQ\.reg\.(delete|set)\(/.test(page) && !/setTimeout\(\(\) => OTQ\.reg/.test(page), 'and no answer is dropped on a timer, which made the form say "Looking up…" again');
+  // the option a pasted meta-address ticked: marked as the address's doing, the reader's own click is not, and it goes when the meta does (before anything else is said)
+  assert.ok(/S\.oneTime = true; S\.oneAuto = true; renderForm\(\)/.test(form), 'a pasted meta ticks the option and marks it as its own doing');
+  assert.ok(/otBox\.onchange = \(\) => \{ S\.oneTime = otBox\.checked; S\.oneAuto = false; renderForm\(\); \};/.test(form), 'a click on the option is the reader’s choice, and stays');
+  const untick = form.indexOf('if (S.oneAuto && S.oneTime && !S.busy && OT?.metaLeft(raw)) { S.oneAuto = S.oneTime = false; return queueMicrotask(renderForm); }');
+  assert.ok(untick > form.indexOf('const check = () => {') && untick < form.indexOf('const nm = '), 'the option is unticked first thing in the form’s check, never in the middle of a payment (S.busy)');
+  // a mistyped capital: the checksum is said before the registry is asked, and again by the Withdraw button before anything is proved
+  assert.ok(/const sumBad = !l2 && !!OT && oneOn\(\) && OT\.isAddress\(raw\) && badSum\(raw\);/.test(form), 'the checksum of an 0x address with the option on is checked');
+  assert.ok(/reg: oneOn\(\) && OT\.isAddress\(raw\) && !sumBad \? oneReg\(raw\) : undefined/.test(form), 'before the registry is asked about it');
+  assert.ok(form.indexOf('if (sumBad) return bad(SUM_MSG);') > form.indexOf('const sumBad = ') && form.indexOf('if (sumBad) return bad(SUM_MSG);') < form.indexOf('if (ots) return oneCheck'), 'and the form says so, as it does everywhere else on the page');
+  const go = form.slice(form.indexOf('go.onclick = '));
+  assert.ok(go.indexOf("if (way === 'addr' && badSum(raw)) throw new Error(SUM_MSG);") > go.indexOf('const way = oneWay();') && go.indexOf("if (way === 'addr' && badSum(raw)) throw new Error(SUM_MSG);") < go.indexOf('OT.lookupTarget(raw, rpc)'), 'the button refuses it too, before the registry is read');
 });
 
 test('the page loads the module with a fingerprint that is the file’s own, and Activity names a one-time payment from the record', async () => {
