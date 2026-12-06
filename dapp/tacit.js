@@ -5698,8 +5698,7 @@ function decodeEnvelopeScript(script) {
       if (p + ln > script.length) return null;
       data = script.slice(p, p + ln); p += ln;
     }
-    else if (op === OP_FALSE) { data = new Uint8Array(0); }
-    else { return null; }
+    else { return null; } // an empty push (OP_0) in the body is not an envelope, matching the proving program's parser
     pushes.push(data);
   }
   if (!sawEndif) return null;

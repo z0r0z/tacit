@@ -14973,9 +14973,7 @@ function decodeEnvelopeScript(script) {
       const ln = script[p] | (script[p + 1] << 8); p += 2;
       if (p + ln > script.length) return null;
       data = script.slice(p, p + ln); p += ln;
-    } else if (op === 0x00) {
-      data = new Uint8Array(0);
-    } else { return null; }
+    } else { return null; } // an empty push (OP_0) in the body is not an envelope, matching the proving program's parser
     pushes.push(data);
   }
   if (!sawEndif || p !== script.length || pushes.length < 3) return null;
