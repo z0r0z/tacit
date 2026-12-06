@@ -5,7 +5,11 @@
 
 // What a provider keeps of an amount at its terms ({ feeBps, flatFee }): a rate on the amount, rounded down, and a flat part. The provider's own sum
 // (fastbridge-provider.js `price`), so a want's price is judged as the provider's quote will be.
-export const feeOf = (terms, amount, { lineage = false } = {}) => (BigInt(amount) * BigInt(terms.feeBps ?? 0)) / 10000n + BigInt(terms.flatFee ?? 0) + (lineage ? lineageFeeOf(terms, amount) : 0n);
+export const feeOf = (terms, amount, { lineage = false, long = false, pool = false } = {}) =>
+  (BigInt(amount) * BigInt(terms.feeBps ?? 0)) / 10000n + BigInt(terms.flatFee ?? 0)
+  + (lineage ? lineageFeeOf(terms, amount) : 0n)
+  + (long ? classFeeOf(terms, amount, 'longBps') : 0n)
+  + (pool ? classFeeOf(terms, amount, 'poolBps') : 0n);
 
 // A provider that screens TAC by its history can still take a note the bridge's proof cannot follow, for a price: `lineageBps` in its terms is what it keeps on top,
 // as a rate on the amount. A provider with none (null, or 0) offers no such price, and a bridger is never quoted one.
@@ -23,3 +27,9 @@ export const noWorse = (q, than) => BigInt(q.evmAmount) >= BigInt(than.evmAmount
   && (q.takeInLock === true || than.takeInLock !== true)         // a take that came back on a refund does not become one the provider keeps
   && Number(q.minConfs ?? 1) <= Number(than.minConfs ?? 1)       // nor does the wait for confirmations grow
   && ['highFee', 'highTake', 'takeAbove', 'aboveTerms', 'aboveWant'].every((k) => !q[k] || !!than[k]);
+
+export const offersLong = (terms) => validClassRate(terms?.longBps);
+export const offersPool = (terms) => validClassRate(terms?.poolBps);
+const validClassRate = (v) => Number.isInteger(v) && v > 0 && v <= 10000;
+export const classFeeOf = (terms, amount, field) =>
+  validClassRate(terms?.[field]) ? BigInt(amount) * BigInt(terms[field]) / 10000n : 0n;
