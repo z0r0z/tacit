@@ -1,5 +1,6 @@
 import { mountMobilePicker } from '/sheet.js?cb=243e0ad1';
 import { keccak_256 } from '/vendor/tacit-deps.min.js';
+import { DEPOSITS_PAUSED } from '/deposit-pause.js';
 import { makeEvmTradeVenues, _internal as V, MULTICALL3, SPLIT_EXTRA_GAS } from '/evm-trade-venues.js?cb=9aac0fac';
 import { UserStopped } from '/trade/wallet.js?cb=497e124b';
 import { declinedWords } from '/wallet-prompts.js';
@@ -353,7 +354,7 @@ function setHome(home) {
   setAt('get', home); S.get = coinAt(was, home);
   if (!pairOk(S.pay, atOf('pay'), S.get, home)) { setAt('get', home === 'pay' ? 'defi' : home === 'defi' ? 'pay' : wasAt); S.get = coinAt(was, atOf('get')); }
   const way = FLOW && (LADDER[atOf('get')] > LADDER[atOf('pay')] ? 'shield' : 'withdraw');
-  if (way && way !== FLOW) { setFlowNow(way); H.onFlow?.(way); }
+  if (way && way !== FLOW && !(DEPOSITS_PAUSED && way === 'shield')) { setFlowNow(way); H.onFlow?.(way); }
   S.amt = fitAmt(S.amt);
   S.q = null; S.mq = null; changed(); paint(); requote(true);
 }

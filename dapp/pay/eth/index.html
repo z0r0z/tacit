@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- One page, one inline module. The module's sha256 is pinned in script-src (build/build.mjs recomputes it and
      the ?cb= tokens on every build), so nothing else can run on this origin from here. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-3QPjJcgGfDpjLgedNuDWPAn1WSilapqpefmRKIuXflQ=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' http://*.onion https://api.0xbow.io https://api.routescan.io https://fastrelay.xyz https://v1.privacypools.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://aggregator-api.kyberswap.com https://tacit-points.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://ethereum-rpc.publicnode.com https://mainnet.gateway.tenderly.co https://eth.drpc.org https://1rpc.io https://rpc.flashbots.net https://mainnet.base.org https://base-rpc.publicnode.com https://base-mainnet.public.blastapi.io https://base.drpc.org https://rpc.mainnet.chain.robinhood.com https://robinhood.drpc.org https://robinhood-rpc.publicnode.com https://tacit-evm-pool-keepers.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://public.pimlico.io https://api.candide.dev https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-a1Ksvb2K0CJd3+MknFQ/FqWg9fUMJBFfDAkoO9gJav8=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' http://*.onion https://api.0xbow.io https://api.routescan.io https://fastrelay.xyz https://v1.privacypools.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://aggregator-api.kyberswap.com https://tacit-points.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://ethereum-rpc.publicnode.com https://mainnet.gateway.tenderly.co https://eth.drpc.org https://1rpc.io https://rpc.flashbots.net https://mainnet.base.org https://base-rpc.publicnode.com https://base-mainnet.public.blastapi.io https://base.drpc.org https://rpc.mainnet.chain.robinhood.com https://robinhood.drpc.org https://robinhood-rpc.publicnode.com https://tacit-evm-pool-keepers.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://public.pimlico.io https://api.candide.dev https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
@@ -988,7 +988,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <script type="module">
 import { secp, keccak_256, sha256, hmac, bytesToHex, hexToBytes, concatBytes } from '/vendor/tacit-deps.min.js';
 import { ETH_NODES, BASE_NODES, ROBINHOOD_NODES } from '/eth-nodes.js';
-import { assertNotPausedDeposit } from '/deposit-pause.js';
+import { assertNotPausedDeposit, DEPOSITS_PAUSED } from '/deposit-pause.js';
 import { prfBytesToScalar, prfLogin, prfRegister, loadPrfMap, savePrfMap, isPasskeyAvailable } from '/prf-wallet.js';
 import { knownWallets } from '/tacit-wallet-known.js?cb=ec5b5193';
 import { makeEvmWallet, declinedWords } from '/evm-wallet.js?cb=997f4b15';
@@ -1424,7 +1424,7 @@ async function prove(input) {
 const warm = () => { if (!navigator.connection?.saveData) prover().catch(() => {}); };
 const warmIfSaved = () => { if (PROVER.cached) (globalThis.requestIdleCallback || setTimeout)(warm); };
 
-const S = { key: null, keys: null, wallet: null, provider: null, chain: chainOf(readJson(CHAIN_PREF)) || CHAINS[0], tab: 'deposit', depMode: 'wallet', dest: 'addr', busy: 0, chainOnly: false };
+const S = { key: null, keys: null, wallet: null, provider: null, chain: chainOf(readJson(CHAIN_PREF)) || CHAINS[0], tab: DEPOSITS_PAUSED ? 'send' : 'deposit', depMode: 'wallet', dest: 'addr', busy: 0, chainOnly: false };
 const KEPT = { on: !!tabKeyRead(), opening: false };
 // The pool mode of Deposit is off until switched on: open the page once with ?pool=1 (?pool=0 turns it off again).
 const POOL_ON = (() => {
@@ -2904,7 +2904,7 @@ function switchChain(c, tab = null) {
   if (!c) return;
   S.chain = c; writeJson(CHAIN_PREF, c.chainId);
   if (S.tok && S.tok.chain !== c) { S.tok = null; writeJson(TOK_PREF, null); dropAmounts(); }
-  if (tab) S.tab = tab;
+  if (tab) S.tab = DEPOSITS_PAUSED && tab === 'deposit' ? 'send' : tab;
   if (S.dest !== 'addr' && c.chainId !== 1) S.dest = 'addr';
   say($('#status'), '');
   renderApp();
@@ -2989,7 +2989,7 @@ function paintBal() {
     syncChain(c, true).finally(() => { REFRESHING.delete(c.chainId); paintBal(); });
   };
 }
-const TABS = [['deposit', 'Deposit'], ['send', 'Send'], ['withdraw', 'Withdraw'], ['receive', 'Receive']];
+const TABS = [['deposit', 'Deposit'], ['send', 'Send'], ['withdraw', 'Withdraw'], ['receive', 'Receive']].filter(([k]) => !(DEPOSITS_PAUSED && k === 'deposit'));
 function renderApp() { paintProof(); paintGift(); paintReq(); paintDue(); paintChains(); paintBal(); renderTabs(); renderForm(); $('#points').hidden = linkOnly() || !!S.tok; }
 const linkOnly = () => !S.key && !!(GIFT.v || REQ.v);
 function renderTabs() {
@@ -4771,7 +4771,8 @@ function drawReq() {
   const held = !own && !r.paid && S.busy > 0, mine = held && S.tab === 'send' && S.sendMode !== 'link' && lc(DRAFT['f-to'] || '') === lc(r.bp);
   if (!own) checkReqBox(r, c);
   const used = r.boxPaid?.[c.chainId] === true, reading = r.boxPaid?.[c.chainId] === null;
-  const walletBtn = used ? '' : html`<button class="btn ${privFirst ? 'ghost' : ''}" type="button" id="req-wallet" ${reading ? html`disabled aria-busy="true"` : ''}>Pay from a wallet</button>`;
+  const noWallet = used || DEPOSITS_PAUSED;
+  const walletBtn = noWallet ? '' : html`<button class="btn ${privFirst ? 'ghost' : ''}" type="button" id="req-wallet" ${reading ? html`disabled aria-busy="true"` : ''}>Pay from a wallet</button>`;
   mount($('#req-body'), html`
     <div class="lbl"><span>Payment request</span><button class="link" type="button" id="req-x">dismiss</button></div>
     <div class="req-a num">${r.amount ? html`${exact(r.amount)} <small>ETH</small>` : 'Any amount'}</div>
@@ -4779,9 +4780,9 @@ function drawReq() {
     ${isNameReq(r) && !r.rid ? '' : html`<div class="req-m">ID <b class="num nw">${r.rid || addressId(r.bp)}</b> · they see the same ID under their Tacit address</div>`}
     ${own ? html`<p class="note">This is your own request. Share its link or QR code from Receive.</p>` : r.paid ? '' : html`
       ${!r.amount ? html`<div class="amt act"><input id="req-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="Amount"><span class="u">${ethIcon}ETH</span></div>` : ''}
-      ${held || r.state === 'confirm' || r.state === 'proving' ? '' : html`<div class="row2">${privFirst || used ? html`<button class="btn" type="button" id="req-priv"${used ? html` style="grid-column:1 / -1"` : ''}>Pay privately</button>` : ''}${walletBtn}${privFirst || used ? '' : html`<button class="btn ghost" type="button" id="req-priv">Pay privately</button>`}</div>`}
+      ${held || r.state === 'confirm' || r.state === 'proving' ? '' : html`<div class="row2">${privFirst || noWallet ? html`<button class="btn" type="button" id="req-priv"${noWallet ? html` style="grid-column:1 / -1"` : ''}>Pay privately</button>` : ''}${walletBtn}${privFirst || noWallet ? '' : html`<button class="btn ghost" type="button" id="req-priv">Pay privately</button>`}</div>`}
       ${used ? html`<p class="note warn">${BOX_USED}</p>` : ''}
-      <p class="note">${r.n && r.ns ? 'From a wallet: your address and the amount show on chain, as a payment to their deposit address.' : 'From a wallet: your address and the amount show on chain; who you paid does not. Proved on this device first (a one-time download).'} It earns you TAC points. Privately, from your own private ETH: nothing on chain links you to them.</p>`}`);
+      <p class="note">${DEPOSITS_PAUSED ? '' : (r.n && r.ns ? 'From a wallet: your address and the amount show on chain, as a payment to their deposit address.' : 'From a wallet: your address and the amount show on chain; who you paid does not. Proved on this device first (a one-time download).') + ' It earns you TAC points. '}Privately, from your own private ETH: nothing on chain links you to them.</p>`}`);
   sayLive($('#req-status'), own ? '' : r.paid ? html`${{
     mining: html`<span class="spin" aria-hidden="true"></span>Paid ${exact(r.paid.a)} ETH · waiting for the block`,
     pending: html`<span class="warn">Paid ${exact(r.paid.a)} ETH, still pending. Check it on the explorer before paying again.</span>`,

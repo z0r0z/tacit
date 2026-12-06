@@ -9,7 +9,7 @@
 const IN_NODE = typeof process !== 'undefined' && !!process.versions?.node && typeof WorkerGlobalScope === 'undefined';
 const IN_APP = !IN_NODE && typeof globalThis.location !== 'undefined' && /^https?:$/.test(String(globalThis.location?.protocol || ''));
 export const DEPOSITS_PAUSED = IN_APP;
-export const DEPOSIT_PAUSE_NOTE = 'Deposits are paused for an upgrade. Withdrawals stay open.';
+export const DEPOSIT_PAUSE_NOTE = 'Not available right now.';
 
 const lc = (s) => String(s || '').toLowerCase();
 const hexOf = (d) => (d instanceof Uint8Array ? Array.from(d, (x) => x.toString(16).padStart(2, '0')).join('') : lc(d).replace(/^0x/, ''));
