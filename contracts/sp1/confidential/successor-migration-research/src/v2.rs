@@ -19,7 +19,7 @@
 //! - **Recovery disabled.** [`V2State::authorize_recovery`] always refuses ([`RECOVERY_ENABLED`] is `false`).
 
 use crate::ancestry::{Ancestry, AncestryError};
-use crate::{contract_settle_migration, migrate, Context, Generation, Hash, Predecessor, PredecessorView};
+use crate::{migrate, Context, Generation, Hash, Predecessor, MAINNET_MAGIC};
 use btc_pool_fold::fold::MAX_ROOT_RECORDS;
 use btc_pool_fold::tree::{Frontier, DEPTH};
 use btc_pool_scan::ScanState;
@@ -32,6 +32,29 @@ pub const ETCH_BASE_V2_DOMAIN: &[u8] = b"tacit-etch-base-v2";
 /// Recovery stays disabled in this tranche. When enabled it must require digest equality against the current
 /// attested V2 state and `P == L` in that state (report F).
 pub const RECOVERY_ENABLED: bool = false;
+/// Signet's default network magic.
+pub const SIGNET_MAGIC: [u8; 4] = [0x0a, 0x03, 0xcf, 0x40];
+/// The canonical pool start per network, from the existing activation configuration:
+/// `worker-relay/render.yaml` `BTC_POOL_START_HEIGHT` of the mainnet and signet pool services (checked by a test).
+pub const MAINNET_POOL_START: u32 = 969_026;
+pub const SIGNET_POOL_START: u32 = 323_699;
+/// Test-only network (regtest magic) at the A2 harness's start height. Not compiled outside `cfg(test)`.
+#[cfg(test)]
+pub const TEST_MAGIC: [u8; 4] = [0xfa, 0xbf, 0xb5, 0xda];
+#[cfg(test)]
+pub const TEST_POOL_START: u32 = 900_259;
+
+/// The pool start a V2 state on `network` must carry. `None`: no V2 state exists for that network.
+pub fn canonical_pool_start(network: [u8; 4]) -> Option<u32> {
+    match network {
+        MAINNET_MAGIC => Some(MAINNET_POOL_START),
+        SIGNET_MAGIC => Some(SIGNET_POOL_START),
+        #[cfg(test)]
+        TEST_MAGIC => Some(TEST_POOL_START),
+        _ => None,
+    }
+}
+
 /// The etch asset V2 initializes from: the guest's existing TAC constant (`cxfer_core::LEGACY_BRIDGE_ASSETS`).
 pub const TAC_ASSET: Hash = cxfer_core::LEGACY_BRIDGE_ASSETS[0];
 
@@ -273,6 +296,12 @@ impl V2State {
         Ok(s)
     }
 
+    /// Test-only: a state that skips validation, to show that each field reaches the digest.
+    #[cfg(test)]
+    pub(crate) fn new_unchecked(context: Context, scan: ScanReflection, pool: PoolStateV2, base: EtchBase) -> Self {
+        V2State { context, scan, pool, base }
+    }
+
     pub fn context(&self) -> Context {
         self.context
     }
@@ -300,6 +329,9 @@ impl V2State {
     pub fn validate(&self) -> Result<(), V2Error> {
         self.pool.validate()?;
         self.base.validate()?;
+        if canonical_pool_start(self.context.bitcoin_network) != Some(self.pool.start_height) {
+            return Err(V2Error::Pool("pool start is not the network's canonical start"));
+        }
         let (root, count) = (self.scan.consumed_outpoints_root, self.scan.consumed_outpoints_count);
         if count == 0 || count > TREE_SLOTS {
             return Err(V2Error::Consumed("consumed slot count outside [1, TREE_SLOTS]"));
@@ -364,72 +396,92 @@ pub enum InitError {
     State(V2Error),
 }
 
-/// What V2 initialization produces. The live blocks `[L + 1, T]` the ancestry authenticates are not applied here: the
-/// state is the rebased predecessor at `L` with a genesis pool and the authenticated etch base (the combined
-/// transition that consumes the ancestry is a later tranche).
-pub struct V2Initialization {
-    pub state: V2State,
+/// A V2 initialization that has not run its first cycle. It is **pending only**: it carries no trusted digest and
+/// there is no settlement for it. Its fields are private and read-only, so nothing a caller holds can stand in for
+/// the digest the contract will trust. The first cycle advances it to the authenticated tip `T`, and only that
+/// result is settled, with its digest recomputed from the post-transition state and `T` authenticated by the relay.
+pub struct PendingV2 {
+    state: V2State,
+    rebased_from_digest: Hash,
+    continues_from: Hash,
+    ancestry: Ancestry,
+}
+
+impl PendingV2 {
+    /// The rebased predecessor at `L` with a genesis pool and the authenticated etch base.
+    pub fn state(&self) -> &V2State {
+        &self.state
+    }
     /// `generational_rebase_anchor(predecessor digest, consumed, crossouts)`, as the legacy handoff commits it.
-    pub rebased_from_digest: Hash,
-    /// The V2 digest of `state`.
-    pub prior_digest: Hash,
+    pub fn rebased_from_digest(&self) -> Hash {
+        self.rebased_from_digest
+    }
     /// The predecessor tip the ancestry passes through.
-    pub continues_from: Hash,
-    pub ancestry: Ancestry,
+    pub fn continues_from(&self) -> Hash {
+        self.continues_from
+    }
+    pub fn ancestry(&self) -> &Ancestry {
+        &self.ancestry
+    }
+    pub(crate) fn into_parts(self) -> (V2State, Hash, Hash, Ancestry) {
+        (self.state, self.rebased_from_digest, self.continues_from, self.ancestry)
+    }
 }
 
 /// Research V2 initialization from a legacy predecessor: the existing legacy handoff ([`migrate`]: drain check,
-/// `ScanReflection::rebase`, rebase anchor), then one bounded ancestry ending at `T = L + live_count` that passes
-/// through the predecessor tip and contains the TAC etch block, whose base is authenticated at its header position.
+/// `ScanReflection::rebase`, rebase anchor) at the network's canonical pool start, then one bounded ancestry ending at
+/// `T = L + live_count` that passes through the predecessor tip and contains the TAC etch block, whose base is
+/// authenticated at its header position. The result is pending; it is settled only after its first cycle.
 #[allow(clippy::too_many_arguments)]
 pub fn initialize<G: Generation>(
     predecessor: &ScanReflection,
     oc_consumed: u64,
     oc_crossout: u64,
     chain_binding: Hash,
-    pool_start_height: u32,
     continues_from: Hash,
     segments: &[&[&[u8]]],
     live_count: u32,
     etch: &EtchWitness,
-) -> Result<V2Initialization, InitError> {
-    initialize_with_asset::<G>(&TAC_ASSET, predecessor, oc_consumed, oc_crossout, chain_binding, pool_start_height, continues_from, segments, live_count, etch)
+) -> Result<PendingV2, InitError> {
+    initialize_with_asset::<G>(&TAC_ASSET, predecessor, oc_consumed, oc_crossout, chain_binding, continues_from, segments, live_count, etch)
 }
 
 /// [`initialize`] with the asset as a parameter, so tests can use synthetic etches (no TAC etch transaction is in the
-/// repository). Private: the public path pins [`TAC_ASSET`].
+/// repository). Private: the public path pins [`TAC_ASSET`]. The pool start is never a parameter.
 #[allow(clippy::too_many_arguments)]
-fn initialize_with_asset<G: Generation>(
+pub(crate) fn initialize_with_asset<G: Generation>(
     asset: &Hash,
     predecessor: &ScanReflection,
     oc_consumed: u64,
     oc_crossout: u64,
     chain_binding: Hash,
-    pool_start_height: u32,
     continues_from: Hash,
     segments: &[&[&[u8]]],
     live_count: u32,
     etch: &EtchWitness,
-) -> Result<V2Initialization, InitError> {
-    let m = migrate::<G>(Predecessor::Legacy(predecessor), oc_consumed, oc_crossout, chain_binding, pool_start_height, continues_from).map_err(InitError::Legacy)?;
+) -> Result<PendingV2, InitError> {
+    let start = canonical_pool_start(G::BITCOIN_NETWORK).ok_or(InitError::State(V2Error::Pool("no canonical pool start for this network")))?;
+    let m = migrate::<G>(Predecessor::Legacy(predecessor), oc_consumed, oc_crossout, chain_binding, start, continues_from).map_err(InitError::Legacy)?;
     let scan = m.successor.scan().clone();
     let ancestry = Ancestry::verify(segments, scan.height, live_count, &continues_from).map_err(InitError::Ancestry)?;
     let base = ancestry.etch_base(asset, etch).map_err(InitError::State)?;
     let pool = PoolStateV2::from_scan_state(m.successor.pool(), &scan).map_err(InitError::State)?;
     let state = V2State::new(m.successor.context(), scan, pool, base).map_err(InitError::State)?;
-    let prior_digest = state.digest();
-    Ok(V2Initialization { state, rebased_from_digest: m.rebased_from_digest, prior_digest, continues_from, ancestry })
+    Ok(PendingV2 { state, rebased_from_digest: m.rebased_from_digest, continues_from, ancestry })
 }
 
-/// The contract side of a V2 initialization, through the unchanged legacy settlement (`contract_settle_migration`:
-/// handoff record first, then the live attested state). Returns the successor's first trusted digest.
-pub fn settle_v2(view: &PredecessorView, init: &V2Initialization) -> Result<Hash, crate::Error> {
-    let tip = contract_settle_migration(view, &init.rebased_from_digest)?;
-    if tip != init.continues_from || init.ancestry.prev_live() != tip {
-        return Err(crate::Error::ContinuationTip);
-    }
-    Ok(init.prior_digest)
-}
+/// There is no settlement of a pending initialization: settling at `L` would let a state that never ran its first
+/// cycle, against an unauthenticated tip, become trusted.
+///
+/// ```compile_fail
+/// use successor_migration_research::v2::PendingV2;
+/// fn settle_early(p: &PendingV2) -> [u8; 32] { p.prior_digest }
+/// ```
+///
+/// ```compile_fail
+/// use successor_migration_research::v2::settle_v2;
+/// ```
+pub const NO_PENDING_SETTLEMENT: () = ();
 
 #[cfg(test)]
 #[path = "v2_tests.rs"]

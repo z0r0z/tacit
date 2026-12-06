@@ -1,6 +1,6 @@
 use super::*;
 use crate::ancestry::*;
-use crate::{migrate, AnchorRecord, Generation, Predecessor, PredecessorView, MAINNET_MAGIC, SUCCESSOR_DIGEST_DOMAIN};
+use crate::{contract_settle_migration, migrate, AnchorRecord, Generation, Predecessor, PredecessorView, MAINNET_MAGIC, SUCCESSOR_DIGEST_DOMAIN};
 use cxfer_core::bitcoin::double_sha256;
 use cxfer_core::ImtAccumulator;
 
@@ -336,9 +336,10 @@ fn every_pool_and_context_field_is_committed() {
     }));
     check("root window entry", pool_case(&|p| p.roots[1].1 = h(0x56)));
     check("root window height", pool_case(&|p| p.roots[1].0 += 1));
-    check("start height", pool_case(&|p| {
-        p.start_height -= 1;
-    }));
+    let unchecked = |c: Context, p: PoolStateV2| V2State::new_unchecked(c, s.clone(), p, base()).digest();
+    let mut p_start = p0.clone();
+    p_start.start_height -= 1;
+    check("start height", unchecked(ctx(), p_start));
     let mut s2 = s.clone();
     let mut c = ImtAccumulator::new();
     c.insert(&h(0x57));
@@ -352,8 +353,8 @@ fn every_pool_and_context_field_is_committed() {
     s3.consumed_outpoints_count = 3;
     check("consumed count", digest(ctx(), s3, p0.clone()));
     let mut c1 = ctx();
-    c1.bitcoin_network = [0x0b, 0x11, 0x09, 0x07];
-    check("network", digest(c1, s.clone(), p0.clone()));
+    c1.bitcoin_network = SIGNET_MAGIC;
+    check("network", unchecked(c1, p0.clone()));
     let mut c2 = ctx();
     c2.generation = h(2);
     check("generation", digest(c2, s.clone(), p0.clone()));
@@ -386,8 +387,8 @@ impl Fx {
     fn prev_live(&self) -> Hash {
         double_sha256(&self.ch.headers[(L as u32 - self.low()) as usize])
     }
-    fn init(&self, segs: &[&[&[u8]]], live: u32, cont: Hash) -> Result<V2Initialization, InitError> {
-        initialize_with_asset::<Gen1>(&self.ch.asset, &scan(), 0, 0, h(7), START, cont, segs, live, &self.ch.etch_witness())
+    fn init(&self, segs: &[&[&[u8]]], live: u32, cont: Hash) -> Result<PendingV2, InitError> {
+        initialize_with_asset::<Gen1>(&self.ch.asset, &scan(), 0, 0, h(7), cont, segs, live, &self.ch.etch_witness())
     }
 }
 
@@ -396,19 +397,18 @@ fn valid_single_segment_initializes() {
     let fx = Fx::new(5);
     let refs = fx.refs();
     let init = fx.init(&[&refs], 5, fx.prev_live()).unwrap();
-    let a = &init.ancestry;
+    let a = init.ancestry();
     assert_eq!((a.live_height(), a.tip_height(), a.low()), (L as u32, fx.tip(), fx.low()));
     assert_eq!(a.tip_hash(), double_sha256(fx.ch.headers.last().unwrap()));
     assert_eq!(a.prev_live(), fx.prev_live());
-    let b = init.state.base();
+    let b = init.state().base();
     assert_eq!((b.asset(), b.etch_txid(), b.etch_height()), (fx.ch.asset, fx.ch.etch.txid, fx.low()));
     assert_eq!(b.commitment_hash(), cxfer_core::commitment_hash_compressed(&fx.ch.c0).unwrap());
-    let leaves = provenance_voa::BaseLeaves::from_etch(&fx.ch.asset, &fx.ch.etch_witness(), a.confirmed_roots_at(fx.low()).unwrap()).unwrap();
+    let leaves = provenance_voa::BaseLeaves::from_etch(&fx.ch.asset, &fx.ch.etch_witness(), &a.roots_through(fx.low()).unwrap()).unwrap();
     assert_eq!(leaves.leaves(), &[b.leaf()]);
-    assert_eq!((init.state.live_height(), init.state.processed()), (L, START - 1));
-    assert_eq!(init.prior_digest, init.state.digest());
-    init.state.verify_base(a, &fx.ch.etch_witness()).unwrap();
-    assert_eq!(init.state.authorize_recovery(&init.prior_digest), Err(V2Error::RecoveryDisabled));
+    assert_eq!((init.state().live_height(), init.state().processed()), (L, START - 1));
+    init.state().verify_base(a, &fx.ch.etch_witness()).unwrap();
+    assert_eq!(init.state().authorize_recovery(&init.state().digest()), Err(V2Error::RecoveryDisabled));
 }
 
 #[test]
@@ -417,16 +417,16 @@ fn legacy_handoff_authentication_is_preserved() {
     let refs = fx.refs();
     let init = fx.init(&[&refs], 5, fx.prev_live()).unwrap();
     let legacy = migrate::<Gen1>(Predecessor::Legacy(&scan()), 0, 0, h(7), START, fx.prev_live()).unwrap();
-    assert_eq!(init.rebased_from_digest, legacy.rebased_from_digest);
+    assert_eq!(init.rebased_from_digest(), legacy.rebased_from_digest);
+    // The legacy settlement still matches the anchor to the predecessor and returns the tip the ancestry passes through.
     let live = AnchorRecord { digest: scan().digest(), consumed: 0, crossout: 0, tip: fx.prev_live() };
     let none = AnchorRecord { digest: [0; 32], consumed: 0, crossout: 0, tip: [0; 32] };
-    assert_eq!(settle_v2(&PredecessorView { handoff: none, live }, &init), Ok(init.prior_digest));
+    assert_eq!(contract_settle_migration(&PredecessorView { handoff: none, live }, &init.rebased_from_digest()), Ok(init.continues_from()));
+    assert_eq!(init.ancestry().prev_live(), init.continues_from());
     let stale = AnchorRecord { digest: h(0x99), ..live };
-    assert_eq!(settle_v2(&PredecessorView { handoff: none, live: stale }, &init), Err(crate::Error::StaleAnchor));
-    let moved = AnchorRecord { tip: h(0x98), ..live };
-    assert_eq!(settle_v2(&PredecessorView { handoff: none, live: moved }, &init), Err(crate::Error::ContinuationTip));
+    assert_eq!(contract_settle_migration(&PredecessorView { handoff: none, live: stale }, &init.rebased_from_digest()), Err(crate::Error::StaleAnchor));
     // An undrained predecessor is refused by the legacy drain check before any ancestry work.
-    let r = initialize_with_asset::<Gen1>(&fx.ch.asset, &scan(), 1, 0, h(7), START, fx.prev_live(), &[&refs], 5, &fx.ch.etch_witness());
+    let r = initialize_with_asset::<Gen1>(&fx.ch.asset, &scan(), 1, 0, h(7), fx.prev_live(), &[&refs], 5, &fx.ch.etch_witness());
     assert_eq!(r.err(), Some(InitError::Legacy(crate::Error::ConsumedNotDrained)));
 }
 
@@ -437,9 +437,9 @@ fn two_linked_segments_match_one() {
     let k = refs.len() / 2;
     let one = fx.init(&[&refs], 5, fx.prev_live()).unwrap();
     let two = fx.init(&[&refs[..k], &refs[k..]], 5, fx.prev_live()).unwrap();
-    assert_eq!(one.prior_digest, two.prior_digest);
-    assert_eq!((one.ancestry.tip_hash(), one.ancestry.low()), (two.ancestry.tip_hash(), two.ancestry.low()));
-    assert_eq!(two.ancestry.root_at(fx.low() + k as u32), one.ancestry.root_at(fx.low() + k as u32));
+    assert_eq!(one.state().digest(), two.state().digest());
+    assert_eq!((one.ancestry().tip_hash(), one.ancestry().low()), (two.ancestry().tip_hash(), two.ancestry().low()));
+    assert_eq!(two.ancestry().root_at(fx.low() + k as u32), one.ancestry().root_at(fx.low() + k as u32));
 }
 
 #[test]
@@ -536,13 +536,13 @@ fn etch_height_comes_from_the_header_position() {
     let mut s2 = scan();
     s2.height = L - 7;
     let cont = double_sha256(&fx.ch.headers[(L as u32 - 7 - (fx.tip() - 7 - (fx.n() as u32 - 1))) as usize]);
-    let b = initialize_with_asset::<Gen1>(&fx.ch.asset, &s2, 0, 0, h(7), START, cont, &[&refs], 5, &fx.ch.etch_witness()).unwrap();
-    assert_eq!(b.state.base().etch_height() + 7, a.state.base().etch_height());
+    let b = initialize_with_asset::<Gen1>(&fx.ch.asset, &s2, 0, 0, h(7), cont, &[&refs], 5, &fx.ch.etch_witness()).unwrap();
+    assert_eq!(b.state().base().etch_height() + 7, a.state().base().etch_height());
     // A state committing any other height for the same etch is refused against its ancestry.
-    let st = &a.state;
+    let st = a.state();
     let wrong = EtchBase::raw(st.base().asset(), st.base().etch_txid(), st.base().commitment_hash(), st.base().etch_height() + 1);
     let bad = V2State::new(st.context(), st.scan().clone(), st.pool().clone(), wrong).unwrap();
-    assert!(matches!(bad.verify_base(&a.ancestry, &fx.ch.etch_witness()), Err(V2Error::EtchBase(_))));
+    assert!(matches!(bad.verify_base(a.ancestry(), &fx.ch.etch_witness()), Err(V2Error::EtchBase(_))));
 }
 
 #[test]
@@ -552,14 +552,99 @@ fn incorrect_asset_is_refused() {
     assert_ne!(fx.ch.asset, TAC_ASSET);
     assert_eq!(TAC_ASSET, cxfer_core::LEGACY_BRIDGE_ASSETS[0]);
     // The public path pins TAC: a non-TAC etch does not authenticate.
-    let r = initialize::<Gen1>(&scan(), 0, 0, h(7), START, fx.prev_live(), &[&refs], 5, &fx.ch.etch_witness());
+    let r = initialize::<Gen1>(&scan(), 0, 0, h(7), fx.prev_live(), &[&refs], 5, &fx.ch.etch_witness());
     assert_eq!(r.err(), Some(InitError::State(V2Error::EtchBase("etch does not authenticate"))));
-    let r = initialize_with_asset::<Gen1>(&h(0x11), &scan(), 0, 0, h(7), START, fx.prev_live(), &[&refs], 5, &fx.ch.etch_witness());
+    let r = initialize_with_asset::<Gen1>(&h(0x11), &scan(), 0, 0, h(7), fx.prev_live(), &[&refs], 5, &fx.ch.etch_witness());
     assert!(matches!(r.err(), Some(InitError::State(V2Error::EtchBase(_)))));
     // A tampered etch transaction no longer proves into the ancestry.
     let mut w = fx.ch.etch_witness();
     let last = w.tx.len() - 5;
     w.tx[last] ^= 1;
-    let r = initialize_with_asset::<Gen1>(&fx.ch.asset, &scan(), 0, 0, h(7), START, fx.prev_live(), &[&refs], 5, &w);
+    let r = initialize_with_asset::<Gen1>(&fx.ch.asset, &scan(), 0, 0, h(7), fx.prev_live(), &[&refs], 5, &w);
     assert!(matches!(r.err(), Some(InitError::State(V2Error::EtchBase(_)))));
+}
+
+// ───────────── Phase 7.5 A: trust-boundary corrections ─────────────
+
+#[test]
+fn pending_initialization_carries_no_trusted_digest_and_sits_below_its_tip() {
+    let fx = Fx::new(5);
+    let refs = fx.refs();
+    let p = fx.init(&[&refs], 5, fx.prev_live()).unwrap();
+    // Premature: the pending state is still at L; its ancestry already reaches T, which only the first cycle applies.
+    assert_eq!(p.state().live_height(), L);
+    assert_eq!(p.ancestry().tip_height(), L as u32 + 5);
+    // The only digest a pending exposes is recomputed from its state; there is no field to overwrite.
+    assert_eq!(p.state().digest(), p.state().clone().digest());
+    // Mutating a copy of the state changes the copy's digest, never the pending's.
+    let mut s2 = p.state().scan().clone();
+    s2.note_count += 1;
+    let forged = V2State::new(p.state().context(), s2, p.state().pool().clone(), *p.state().base()).unwrap();
+    assert_ne!(forged.digest(), p.state().digest());
+}
+
+#[test]
+fn pool_start_is_pinned_by_network() {
+    assert_eq!(canonical_pool_start(MAINNET_MAGIC), Some(969_026));
+    assert_eq!(canonical_pool_start(SIGNET_MAGIC), Some(323_699));
+    assert_eq!(canonical_pool_start([0x0b, 0x11, 0x09, 0x07]), None, "testnet3 has no V2 pool");
+    // The existing activation configuration: the pool services' BTC_POOL_START_HEIGHT.
+    let cfg = include_str!("../../../../../worker-relay/render.yaml");
+    let starts: Vec<&str> = cfg.lines().collect::<Vec<_>>().windows(2).filter(|w| w[0].contains("key: BTC_POOL_START_HEIGHT")).map(|w| w[1].trim().trim_start_matches("value:").trim().trim_matches('"')).collect();
+    assert!(starts.contains(&"969026") && starts.contains(&"323699"), "{starts:?}");
+    assert!(starts.iter().all(|v| *v == "969026" || *v == "323699"), "{starts:?}");
+    // A caller-selected start is refused, on either side of the canonical one.
+    for start in [START - 1, START + 1] {
+        let p = PoolStateV2::genesis(start, Some(START)).unwrap();
+        assert_eq!(V2State::new(ctx(), scan(), p, base()).err(), Some(V2Error::Pool("pool start is not the network's canonical start")));
+    }
+    // A network with no canonical start cannot initialize.
+    struct Testnet;
+    impl Generation for Testnet {
+        const BITCOIN_NETWORK: [u8; 4] = [0x0b, 0x11, 0x09, 0x07];
+        const ID: Hash = [1; 32];
+    }
+    let fx = Fx::new(5);
+    let refs = fx.refs();
+    let r = initialize_with_asset::<Testnet>(&fx.ch.asset, &scan(), 0, 0, h(7), fx.prev_live(), &[&refs], 5, &fx.ch.etch_witness());
+    assert_eq!(r.err(), Some(InitError::State(V2Error::Pool("no canonical pool start for this network"))));
+}
+
+#[test]
+fn provenance_roots_span_junctions_but_never_the_future() {
+    let fx = Fx::new(5);
+    let refs = fx.refs();
+    let k = refs.len() / 2;
+    let a = Ancestry::verify(&[&refs[..k], &refs[k..]], L, 5, &fx.prev_live()).unwrap();
+    let through = fx.low() + k as u32 + 3; // three blocks into the second segment
+    let r = a.roots_through(through).unwrap();
+    for x in [fx.low(), fx.low() + k as u32 - 1, fx.low() + k as u32, through] {
+        assert!(r.contains(&a.root_at(x).unwrap()), "height {x} is in the window across the junction");
+    }
+    for x in [through + 1, a.tip_height()] {
+        assert!(!r.contains(&a.root_at(x).unwrap()), "height {x} is after the evidence height");
+    }
+    assert_eq!(a.window_low(through), Some(fx.low()));
+    assert!(a.roots_through(a.tip_height() + 1).is_err());
+    assert!(a.roots_through(fx.low() - 1).is_err());
+}
+
+#[test]
+fn future_evidence_is_rejected() {
+    // The etch proves into its own block's root; against roots that stop one block earlier it is future evidence.
+    let fx = Fx::new(5);
+    let refs = fx.refs();
+    let a = Ancestry::verify(&[&fx.refs()], L, 5, &fx.prev_live()).unwrap();
+    let ch = &fx.ch;
+    assert!(provenance_voa::BaseLeaves::from_etch(&ch.asset, &ch.etch_witness(), &a.roots_through(fx.low()).unwrap()).is_some());
+    // Prepend nothing: build a chain whose window for the etch's height minus one excludes it.
+    let b = Ancestry::verify(&[&refs[1..]], L, 5, &fx.prev_live()).unwrap();
+    assert!(provenance_voa::BaseLeaves::from_etch(&ch.asset, &ch.etch_witness(), &b.roots_through(b.low()).unwrap()).is_none());
+    // A later hop's block proves into its own root only from its own height on.
+    let hop = ch.hop(5);
+    let hop_height = fx.low() + 5;
+    let root = cxfer_core::bitcoin::verify_merkle_path(&hop.block.txid, &[hop.block.coinbase_txid], 1);
+    assert_eq!(Some(root), a.root_at(hop_height));
+    assert!(a.roots_through(hop_height).unwrap().contains(&root));
+    assert!(!a.roots_through(hop_height - 1).unwrap().contains(&root));
 }

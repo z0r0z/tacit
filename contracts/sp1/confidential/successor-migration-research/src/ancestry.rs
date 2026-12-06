@@ -11,7 +11,8 @@
 //! 2. `T = L + live_count` and the chain's low height `T - (n - 1)`, all in checked `u32` arithmetic;
 //! 3. every segment's own chain, then every junction (segment i's last hash is segment i+1's first `prev`);
 //! 4. the chain passes through the committed live tip (the hash of block `L`);
-//! 5. only then, checkpoint roots per segment.
+//! 5. only then are roots derived: [`Ancestry::roots_through`] builds height-aware provenance roots over the linked
+//!    chain ending at a given height, across junctions, with nothing above that height.
 //!
 //! The bounds are **provisional research limits**, not measured capacity (report E, I.2). `T`'s hash is the chain's
 //! last header; the relay/contract authenticates it when it is published, which is outside this crate.
@@ -50,6 +51,8 @@ pub enum AncestryError {
     Junction(usize),
     /// The chain does not pass through the committed live tip.
     PrevLive,
+    /// A height outside the verified span.
+    Scope,
 }
 
 /// Global bounds over `(headers, bytes)` per segment. Pure, so the limits are testable without building chains.
@@ -80,12 +83,6 @@ pub fn check_bounds(sizes: &[(usize, usize)]) -> Result<(usize, usize), Ancestry
     Ok((headers, bytes))
 }
 
-struct Segment {
-    low: u32,
-    len: u32,
-    roots: ConfirmedRoots,
-}
-
 /// A verified ancestry. Constructed only by [`Ancestry::verify`].
 pub struct Ancestry {
     low: u32,
@@ -94,7 +91,8 @@ pub struct Ancestry {
     tip_hash: Hash,
     prev_live: Hash,
     roots: Vec<Hash>,
-    segments: Vec<Segment>,
+    /// The verified, linked chain, flattened across segments (≤ MAX_ANCESTRY_HEADERS × 80 bytes).
+    headers: Vec<[u8; HEADER_BYTES]>,
 }
 
 impl Ancestry {
@@ -146,18 +144,22 @@ impl Ancestry {
             return Err(AncestryError::PrevLive);
         }
 
-        // Checkpoint roots, per segment, through the existing ConfirmedRoots constructor.
-        let mut out = Vec::with_capacity(segments.len());
+        // Flatten the verified chain. Heights advance with checked arithmetic and must end exactly at T.
+        let mut headers = Vec::with_capacity(n);
         let mut roots = Vec::with_capacity(n);
-        let mut seg_low = low;
-        for (i, s) in segments.iter().enumerate() {
-            let cr = ConfirmedRoots::from_header_chain(s, &lasts[i]).ok_or(AncestryError::Segment(i))?;
-            let len = s.len() as u32;
-            roots.extend(s.iter().map(|h| bitcoin::extract_merkle_root(h)));
-            out.push(Segment { low: seg_low, len, roots: cr });
-            seg_low += len;
+        let mut next = low;
+        for s in segments {
+            for h in s.iter() {
+                headers.push(<[u8; HEADER_BYTES]>::try_from(*h).map_err(|_| AncestryError::Segment(0))?);
+                roots.push(bitcoin::extract_merkle_root(h));
+            }
+            let len = u32::try_from(s.len()).map_err(|_| AncestryError::HeightOverflow)?;
+            next = next.checked_add(len).ok_or(AncestryError::HeightOverflow)?;
         }
-        Ok(Ancestry { low, live, tip_height, tip_hash: lasts[lasts.len() - 1], prev_live, roots, segments: out })
+        if next.checked_sub(1) != Some(tip_height) {
+            return Err(AncestryError::HeightOverflow);
+        }
+        Ok(Ancestry { low, live, tip_height, tip_hash: lasts[lasts.len() - 1], prev_live, roots, headers })
     }
 
     /// Lowest authenticated height.
@@ -183,9 +185,36 @@ impl Ancestry {
     pub fn root_at(&self, height: u32) -> Option<Hash> {
         self.roots.get(height.checked_sub(self.low)? as usize).copied()
     }
-    /// The segment's `ConfirmedRoots` that holds `height`.
-    pub fn confirmed_roots_at(&self, height: u32) -> Option<&ConfirmedRoots> {
-        self.segments.iter().find(|s| height >= s.low && height - s.low < s.len).map(|s| &s.roots)
+    pub fn header_hash_at(&self, height: u32) -> Option<Hash> {
+        self.headers.get(height.checked_sub(self.low)? as usize).map(|h| double_sha256(h))
+    }
+    /// The verified headers for `[from, to]`, oldest first.
+    pub fn headers(&self, from: u32, to: u32) -> Option<Vec<&[u8]>> {
+        if from > to || from < self.low || to > self.tip_height {
+            return None;
+        }
+        Some(self.headers[(from - self.low) as usize..=(to - self.low) as usize].iter().map(|h| h.as_slice()).collect())
+    }
+
+    /// The lowest height whose root [`Ancestry::roots_through`] can expose for evidence at `through`: the window is
+    /// the last `MAX_HEADER_CHAIN` headers of the linked chain ending at `through`, never above it.
+    pub fn window_low(&self, through: u32) -> Option<u32> {
+        if through < self.low || through > self.tip_height {
+            return None;
+        }
+        let back = u32::try_from(MAX_HEADER_CHAIN - 1).ok()?;
+        Some(through.saturating_sub(back).max(self.low))
+    }
+
+    /// Height-aware provenance roots: a `ConfirmedRoots` over the linked chain `[window_low(through), through]`, built
+    /// through the existing constructor (proof of work and linkage re-checked, ending at the hash of `through`). It
+    /// may span segment junctions. It holds no root above `through`, so evidence from a later block can never be
+    /// presented as known at `through`. Evidence older than the window fails closed (the root is simply absent).
+    pub fn roots_through(&self, through: u32) -> Result<ConfirmedRoots, AncestryError> {
+        let lo = self.window_low(through).ok_or(AncestryError::Scope)?;
+        let hs = self.headers(lo, through).ok_or(AncestryError::Scope)?;
+        let anchor = self.header_hash_at(through).ok_or(AncestryError::Scope)?;
+        ConfirmedRoots::from_header_chain(&hs, &anchor).ok_or(AncestryError::Scope)
     }
 
     /// Authenticates `asset`'s etch inside this ancestry and types the base. The etch height is the authenticated
@@ -200,8 +229,8 @@ impl Ancestry {
             return Err(V2Error::EtchBase("etch block root is not unique in the ancestry"));
         }
         let height = self.low.checked_add(pos as u32).ok_or(V2Error::EtchBase("etch height overflows"))?;
-        let roots = self.confirmed_roots_at(height).ok_or(V2Error::EtchBase("etch block is not in the ancestry"))?;
-        let leaves = BaseLeaves::from_etch(asset, etch, roots).ok_or(V2Error::EtchBase("etch does not authenticate"))?;
+        let roots = self.roots_through(height).map_err(|_| V2Error::EtchBase("etch block is not in the ancestry"))?;
+        let leaves = BaseLeaves::from_etch(asset, etch, &roots).ok_or(V2Error::EtchBase("etch does not authenticate"))?;
         let commitment_hash = match leaves.leaves() {
             [(key, ch)] if *key == cxfer_core::outpoint_key(&txid, 0) => *ch,
             _ => return Err(V2Error::EtchBase("etch leaf is not the etch outpoint")),
