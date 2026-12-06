@@ -740,3 +740,167 @@ fn invalid_reauthentication_ancestry_is_refused() {
     let other = chain_to(&w, S1 + 3);
     assert!(matches!(reconstruct_any_asset(&p, &tr, &etch(), &[&other]), Err(ReconstructError::Ancestry(_))));
 }
+
+// ───────────── Tranche 7.6 C: research recovery eligibility ─────────────
+
+use crate::recovery::{prefix_resolved, research_recovery_eligibility, ExitClaim, Ineligible};
+
+struct Seq {
+    w: World,
+    prover: Prover,
+    s3: V2State,
+    t3: SettledV2,
+    s4: V2State,
+    t4: SettledV2,
+}
+
+/// The live-only, disjoint, convergent and lagging sequence: s3 is level at S3 (settled t3), s4 lags at S3 + 2 (t4).
+fn converged_then_lagging() -> Seq {
+    let w = main_world(S3 + 2);
+    let p0 = pred(S1 - 1);
+    let mut prover = Prover::new();
+    let (s1, _) = complete_initialization(pending::<TestGen>(&w, &p0, S1 + 2, None), &input(no_eth(), &[], &[], &live(&w, S1, S1 + 2)), &mut Rec::default()).unwrap();
+    let t1 = settle_initialization(&view(&p0, hash_at(&w, S1 - 1)), &s1, &relay(&w, S1 + 2)).unwrap();
+    let mut hist = prover.long_history();
+    hist.extend(prover.steps(&w, S1, X1, &[true, true]));
+    let (s2, _) = next_cycle(&w, s1.state(), &t1, T_H, &input(no_eth(), &[], &hist, &live(&w, S1 + 3, T_H)), &mut Rec::default()).unwrap();
+    let t2 = settle_cycle(&t1, &s2, &relay(&w, T_H)).unwrap();
+    let mut hist = prover.steps(&w, X1 + 1, T_H, &[true, true]);
+    hist.push(prover.checkpoint_t(&w));
+    hist.extend(prover.steps(&w, S3, S3, &[true]));
+    let (s3, _) = next_cycle(&w, s2.state(), &t2, S3, &input(no_eth(), &[], &hist, &[]), &mut Rec::default()).unwrap();
+    let t3 = settle_cycle(&t2, &s3, &relay(&w, S3)).unwrap();
+    let (s4, _) = next_cycle(&w, s3.state(), &t3, S3 + 2, &input(no_eth(), &[], &[], &live(&w, S3 + 1, S3 + 2)), &mut Rec::default()).unwrap();
+    let t4 = settle_cycle(&t3, &s4, &relay(&w, S3 + 2)).unwrap();
+    Seq { w, prover, s3: s3.state().clone(), t3, s4: s4.state().clone(), t4 }
+}
+
+/// A claim for `(txid, vout)` with the prover's witnesses; where the prover has no witness, a well-formed wrong one.
+fn claim(p: &Prover, txid: Hash, vout: u32) -> ExitClaim {
+    let key = outpoint_key(&txid, vout);
+    let (asset, ch, voa_next, voa_index, voa_path) = match p.notes.get(&key).copied() {
+        Some((asset, c)) => {
+            let ch = cxfer_core::commitment_hash_compressed(&c).unwrap();
+            match Prover::member(&p.voa, &key, asset, c) {
+                Some(m) => (asset, ch, m.next, m.index, m.path),
+                None => (asset, ch, [0; 32], 0, vec![[0; 32]; 32]),
+            }
+        }
+        None => (tac(), [0x11; 32], [0; 32], 0, vec![[0; 32]; 32]),
+    };
+    let acc = Prover::acc(&p.consumed);
+    let probe = if p.consumed.contains(&key) { h(0xfe) } else { key };
+    let low = harness::imt_absent_insert(&acc, &probe);
+    ExitClaim {
+        txid,
+        vout,
+        asset,
+        commitment_hash: ch,
+        voa_next,
+        voa_index,
+        voa_path,
+        consumed_low_value: low.low_value,
+        consumed_low_next: low.low_next,
+        consumed_low_index: low.low_index,
+        consumed_low_path: low.low_path,
+    }
+}
+fn txid_of(n: &str) -> Hash {
+    harness::compute_txid(&tx_of(n)).unwrap()
+}
+
+#[test]
+fn a_credited_exit_in_the_current_level_state_is_eligible_but_recovery_stays_disabled() {
+    let q = converged_then_lagging();
+    let e2 = claim(&q.prover, txid_of("X2"), 0);
+    // E2 is X2's exit: credited (T's checkpoint anchored at it) and never consumed (T is a transfer, not a shield).
+    assert!(!q.prover.consumed.contains(&outpoint_key(&e2.txid, 0)));
+    let ok = research_recovery_eligibility(&q.s3, &q.t3, &e2).unwrap();
+    assert_eq!((ok.outpoint(), ok.asset(), ok.level_height(), ok.digest()), (outpoint_key(&e2.txid, 0), tac(), S3, q.t3.digest()));
+    assert_eq!(q.s3.authorize_recovery(&q.t3.digest()), Err(V2Error::RecoveryDisabled));
+    assert!(!crate::v2::RECOVERY_ENABLED);
+}
+
+#[test]
+fn a_stale_converged_state_and_renewed_lag_are_ineligible() {
+    let q = converged_then_lagging();
+    let e2 = claim(&q.prover, txid_of("X2"), 0);
+    // The converged state is no longer the current one once a later cycle settled.
+    assert_eq!(research_recovery_eligibility(&q.s3, &q.t4, &e2), Err(Ineligible::NotCurrent));
+    // The current state lags: P < L.
+    assert_eq!(research_recovery_eligibility(&q.s4, &q.t4, &e2), Err(Ineligible::Lagging));
+    // An older settled record does not make the current state's digest current either.
+    assert_eq!(research_recovery_eligibility(&q.s4, &q.t3, &e2), Err(Ineligible::NotCurrent));
+}
+
+#[test]
+fn a_substituted_state_is_ineligible() {
+    let q = converged_then_lagging();
+    let e2 = claim(&q.prover, txid_of("X2"), 0);
+    let mut scan = q.s3.scan().clone();
+    scan.note_count += 1;
+    let forged = V2State::new(q.s3.context(), scan, q.s3.pool().clone(), q.s3.base().clone()).unwrap();
+    assert!(forged.is_level());
+    assert_eq!(research_recovery_eligibility(&forged, &q.t3, &e2), Err(Ineligible::NotCurrent));
+    let mut pool = q.s3.pool().clone();
+    pool.nf_slots += 1;
+    let forged = V2State::new(q.s3.context(), q.s3.scan().clone(), pool, q.s3.base().clone()).unwrap();
+    assert_eq!(research_recovery_eligibility(&forged, &q.t3, &e2), Err(Ineligible::NotCurrent));
+}
+
+#[test]
+fn ineligible_exits_are_refused() {
+    let q = converged_then_lagging();
+    // X1's exit was reshielded by S2: in the consumed set.
+    let x1 = claim(&q.prover, txid_of("X1"), 1);
+    assert!(q.prover.consumed.contains(&outpoint_key(&x1.txid, 1)));
+    assert_eq!(research_recovery_eligibility(&q.s3, &q.t3, &x1), Err(Ineligible::NotProvenUnconsumed));
+    // An outpoint the VOA never credited.
+    let unknown = claim(&q.prover, h(0x5a), 0);
+    assert_eq!(research_recovery_eligibility(&q.s3, &q.t3, &unknown), Err(Ineligible::NotCredited));
+    // E2 claimed under another asset or commitment: its membership no longer verifies.
+    let mut wrong = claim(&q.prover, txid_of("X2"), 0);
+    wrong.asset = h(0x22);
+    assert_eq!(research_recovery_eligibility(&q.s3, &q.t3, &wrong), Err(Ineligible::NotCredited));
+    let mut wrong = claim(&q.prover, txid_of("X2"), 0);
+    wrong.commitment_hash[0] ^= 1;
+    assert_eq!(research_recovery_eligibility(&q.s3, &q.t3, &wrong), Err(Ineligible::NotCredited));
+    // E2 with a consumed-set witness that does not straddle it.
+    let mut bad = claim(&q.prover, txid_of("X2"), 0);
+    bad.consumed_low_index += 1;
+    assert_eq!(research_recovery_eligibility(&q.s3, &q.t3, &bad), Err(Ineligible::NotProvenUnconsumed));
+    let _ = &q.w;
+}
+
+#[test]
+fn unresolved_backing_is_ineligible() {
+    // A latched asset: S1's input was consumed on Ethereum first, so X1's exit is recorded unbacked, never credited.
+    let w = main_world(S3);
+    let s1_tx = parse_tx(&tx_of("S1")).unwrap();
+    let (txid, vout) = (s1_tx.inputs[1].0, s1_tx.inputs[1].1);
+    let mut p0 = pred(S1 - 1);
+    let (c, eth) = eth_consume(&mut p0, &[], txid, vout);
+    let mut prover = Prover::new();
+    prover.consumed.push(outpoint_key(&txid, vout));
+    let mut hist = prover.long_history();
+    hist.extend(prover.steps(&w, S1, X1, &[true, true]));
+    let (s, _) = complete_initialization(pending::<TestGen>(&w, &p0, X1, None), &input(eth, std::slice::from_ref(&c), &hist, &[]), &mut Rec::default()).unwrap();
+    let tr = settle_initialization(&view(&p0, hash_at(&w, S1 - 1)), &s, &relay(&w, X1)).unwrap();
+    assert!(s.state().is_level());
+    assert_eq!(s.state().pool().latched, vec![tac()]);
+    let x1 = claim(&prover, txid_of("X1"), 1);
+    assert_eq!(research_recovery_eligibility(s.state(), &tr, &x1), Err(Ineligible::NotCredited));
+    // A historical stall (the same-block source): the state lags behind its unresolved block.
+    let w = same_block_world();
+    let mut prover = Prover::new();
+    let mut hist = prover.long_history();
+    hist.extend(prover.steps(&w, S1, X2, &[true, true, true, true]));
+    let (s, _) = complete_initialization(pending::<TestGen>(&w, &pred(S1 - 1), T_H + 1, None), &input(no_eth(), &[], &hist, &live(&w, T_H, T_H + 1)), &mut Rec::default()).unwrap();
+    let tr = settle_initialization(&view(&pred(S1 - 1), hash_at(&w, S1 - 1)), &s, &relay(&w, T_H + 1)).unwrap();
+    let e2 = claim(&prover, txid_of("X2"), 0);
+    assert_eq!(research_recovery_eligibility(s.state(), &tr, &e2), Err(Ineligible::Lagging));
+    // A level state that never ran a cycle has no recovery marker at L: its prefix is not resolved.
+    let p = pending::<TestGen>(&w, &pred(S1 - 1), S1, None);
+    assert!(p.state().is_level());
+    assert!(!prefix_resolved(p.state()));
+}

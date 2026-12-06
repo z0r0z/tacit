@@ -475,6 +475,7 @@ pub fn host_accept_burn<G: Generation>(
 }
 
 pub mod ancestry;
+pub mod recovery;
 pub mod transition;
 pub mod v2;
 
