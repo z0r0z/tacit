@@ -1,0 +1,452 @@
+//! Unified V2 transition tests on the A2 harness: the authentic VOA long history (etch at 900,000), then complete,
+//! authenticated blocks from START (900,259) with the real S1, X1, S2, X2, T, S3 fixtures.
+
+#[path = "../../btc-pool-scan/tests/harness/mod.rs"]
+mod harness;
+
+use super::*;
+use crate::v2::{initialize_with_asset, V2Error, TEST_MAGIC, TEST_POOL_START};
+use crate::{AnchorRecord, Generation, PredecessorView};
+use cxfer_core::eth_reflection::{eth_consumed_leaf, EthConsumed};
+use cxfer_core::{btc_note_leaf, commitment_hash, keccak_bytes, keccak_merkle_root, nullifier};
+use harness::{common, h_of, outpoint_key, parse_tx, tac, tx_of, verifier, world, Prover, Step, World};
+use harness::{agg_env, carrier, covered_world, proofless_x1};
+
+struct TestGen;
+impl Generation for TestGen {
+    const BITCOIN_NETWORK: [u8; 4] = TEST_MAGIC;
+    const ID: Hash = [1; 32];
+}
+/// The successor rule active from X1's height.
+struct TestGenActive;
+impl Generation for TestGenActive {
+    const BITCOIN_NETWORK: [u8; 4] = TEST_MAGIC;
+    const ID: Hash = [1; 32];
+    const ACTIVATION: Option<u32> = Some(900_260);
+}
+
+const BASE: u32 = 900_000;
+const CB: Hash = [7; 32];
+const S1: u32 = 900_259;
+const X1: u32 = 900_260;
+const X2: u32 = 900_262;
+const T_H: u32 = 900_263;
+const S3: u32 = 900_264;
+
+fn h(x: u8) -> Hash {
+    [x; 32]
+}
+
+/// Records every live block it is given; mutates nothing.
+#[derive(Default)]
+struct Rec {
+    heights: Vec<u32>,
+}
+impl LiveReflection for Rec {
+    fn reflect_block(&mut self, _scan: &mut ScanReflection, height: u32, _txs: &[Vec<u8>]) -> Result<(), &'static str> {
+        self.heights.push(height);
+        Ok(())
+    }
+}
+/// A live reflection that tries to rewrite the consumed accumulator.
+struct Rogue;
+impl LiveReflection for Rogue {
+    fn reflect_block(&mut self, scan: &mut ScanReflection, _height: u32, _txs: &[Vec<u8>]) -> Result<(), &'static str> {
+        scan.consumed_outpoints_root = [0x99; 32];
+        Ok(())
+    }
+}
+
+fn filler(hgt: u32) -> Vec<u8> {
+    common::build_reveal_tx(&[0x22], &[9u8; 32], hgt)
+}
+/// The main history (S1..S3), plus filler blocks up to `last`.
+fn main_world(last: u32) -> World {
+    let mut list: Vec<(u32, Vec<Vec<u8>>)> = harness::MAIN.iter().map(|n| (h_of(n), vec![tx_of(n)])).collect();
+    for x in S3 + 1..=last {
+        list.push((x, vec![filler(x)]));
+    }
+    world(&list)
+}
+fn hdr(w: &World, x: u32) -> &[u8] {
+    &w.headers[(x - BASE) as usize]
+}
+fn hash_at(w: &World, x: u32) -> Hash {
+    cxfer_core::bitcoin::double_sha256(hdr(w, x))
+}
+/// Every header from the etch (900,000) to `to`.
+fn chain_to(w: &World, to: u32) -> Vec<&[u8]> {
+    (BASE..=to).map(|x| hdr(w, x)).collect()
+}
+fn live(w: &World, from: u32, to: u32) -> Vec<LiveBlock> {
+    (from..=to).map(|x| LiveBlock { height: x, txs: w.body[&x].clone() }).collect()
+}
+fn pred(height: u32) -> ScanReflection {
+    let mut s = ScanReflection::genesis();
+    s.height = height as u64;
+    s
+}
+fn no_eth() -> EthView {
+    EthView { consumed_set_root: [0; 32], consumed_count: 0 }
+}
+fn input<'a>(eth: EthView, consumes: &'a [EthConsume], historical: &'a [Step], live: &'a [LiveBlock]) -> CycleInput<'a> {
+    CycleInput { eth, consumes, historical, live, verifier: verifier(), budget: BatchBudget::default() }
+}
+fn pending<G: Generation>(w: &World, p: &ScanReflection, tip: u32, split: Option<usize>) -> PendingV2 {
+    let all = chain_to(w, tip);
+    let segs: Vec<&[&[u8]]> = match split {
+        None => vec![&all],
+        Some(k) => vec![&all[..k], &all[k..]],
+    };
+    let l = p.height as u32;
+    initialize_with_asset::<G>(&tac(), p, p.consumed_count, p.folded_crossout_count, CB, hash_at(w, l), &segs, tip - l, &harness::chain().etch_witness()).unwrap()
+}
+fn view(p: &ScanReflection, tip: Hash) -> PredecessorView {
+    let none = AnchorRecord { digest: [0; 32], consumed: 0, crossout: 0, tip: [0; 32] };
+    PredecessorView { handoff: none, live: AnchorRecord { digest: p.digest(), consumed: p.consumed_count, crossout: p.folded_crossout_count, tip } }
+}
+fn relay(w: &World, x: u32) -> RelayTip {
+    RelayTip { height: x, hash: hash_at(w, x) }
+}
+fn next_cycle(w: &World, st: &V2State, tr: &TrustedV2, tip: u32, inp: &CycleInput, r: &mut dyn LiveReflection) -> Result<(V2Settlement, Report), TransitionError> {
+    let all = chain_to(w, tip);
+    cycle(st, tr, &[&all], tip - tr.tip_height, inp, r)
+}
+
+// ───────────── overlapping range, cross-segment and current-batch checkpoints, settlement ─────────────
+
+#[test]
+fn overlapping_first_cycle_converges_and_settles_at_the_authenticated_tip() {
+    let w = main_world(S3);
+    let p0 = pred(S1 - 1);
+    // Two segments joined inside the long history, so the first checkpoint's 256 hops span the junction.
+    let pend = pending::<TestGen>(&w, &p0, S3, Some(100));
+    let mut prover = Prover::new();
+    let steps = harness::main_history(&w, &mut prover); // T's checkpoint follows X2's block: current batch
+    let mut rec = Rec::default();
+    let (s, rep) = complete_initialization(pend, &input(no_eth(), &[], &steps, &[]), &mut rec).unwrap();
+    assert_eq!(rec.heights, (S1..=S3).collect::<Vec<_>>(), "each overlapping block is reflected once, in order");
+    assert_eq!((rep.blocks, rep.checkpoints), (6, 3));
+    let st = s.state();
+    assert_eq!((st.live_height(), st.processed()), (S3 as u64, S3));
+    assert!(st.is_level());
+    assert_eq!(st.pool().recovery_height, Some(S3));
+    assert_eq!(st.pool().voa, prover.voa.state());
+    // One consumed accumulator: the reflection's equals the prover's, with every fresh shield input inserted.
+    assert_eq!(st.scan().consumed_outpoints_root, provenance_voa::consumed_root(&Prover::acc(&prover.consumed)));
+    assert_eq!(st.scan().consumed_outpoints_count, 1 + prover.consumed.len() as u64);
+    // Settlement binds the recomputed digest, the rebase anchor and the relay-authenticated tip.
+    let pv = s.public_values();
+    assert!(pv.migration);
+    assert_eq!((pv.new_digest, pv.tip_height, pv.tip_hash, pv.prev_hash), (st.digest(), S3, hash_at(&w, S3), hash_at(&w, S1 - 1)));
+    let tr = settle_initialization(&view(&p0, hash_at(&w, S1 - 1)), &s, &relay(&w, S3)).unwrap();
+    assert_eq!((tr.digest, tr.tip_height, tr.tip_hash), (st.digest(), S3, hash_at(&w, S3)));
+    assert_eq!(st.authorize_recovery(&tr.digest), Err(V2Error::RecoveryDisabled));
+}
+
+#[test]
+fn settlement_requires_the_relay_authenticated_tip_and_the_right_anchor() {
+    let w = main_world(S1 + 2);
+    let p0 = pred(S1 - 1);
+    let pend = pending::<TestGen>(&w, &p0, S1 + 2, None);
+    let lv = live(&w, S1, S1 + 2);
+    let (s, _) = complete_initialization(pend, &input(no_eth(), &[], &[], &lv), &mut Rec::default()).unwrap();
+    let v = view(&p0, hash_at(&w, S1 - 1));
+    // Premature: the relay's block at L, or any hash other than T's, does not settle.
+    assert_eq!(settle_initialization(&v, &s, &relay(&w, S1 - 1)), Err(SettleError::UnauthenticatedTip));
+    assert_eq!(settle_initialization(&v, &s, &RelayTip { height: S1 + 2, hash: h(0x42) }), Err(SettleError::UnauthenticatedTip));
+    // A stale predecessor anchor, or a migration settled as a cycle.
+    let stale = view(&pred(S1 - 2), hash_at(&w, S1 - 1));
+    assert_eq!(settle_initialization(&stale, &s, &relay(&w, S1 + 2)), Err(SettleError::Legacy(crate::Error::StaleAnchor)));
+    let tr = settle_initialization(&v, &s, &relay(&w, S1 + 2)).unwrap();
+    assert_eq!(settle_cycle(&tr, &s, &relay(&w, S1 + 2)), Err(SettleError::Kind));
+    // The trusted digest is the state's own; a different state cannot be passed off under it.
+    assert_eq!(tr.digest, s.state().digest());
+}
+
+// ───────────── live-only, disjoint, convergence, renewed lag, stale anchors ─────────────
+
+#[test]
+fn live_only_disjoint_convergent_and_lagging_cycles() {
+    let w = main_world(S3 + 2);
+    let p0 = pred(S1 - 1);
+    let mut prover = Prover::new();
+
+    // 1. Live-only (k = 0): L moves to S1 + 2, P stays below the start.
+    let pend = pending::<TestGen>(&w, &p0, S1 + 2, None);
+    let lv = live(&w, S1, S1 + 2);
+    let mut rec = Rec::default();
+    let (s1, _) = complete_initialization(pend, &input(no_eth(), &[], &[], &lv), &mut rec).unwrap();
+    assert_eq!(rec.heights, vec![S1, S1 + 1, S1 + 2]);
+    assert_eq!((s1.state().live_height(), s1.state().processed()), ((S1 + 2) as u64, S1 - 1));
+    assert_eq!(s1.state().pool().recovery_height, None);
+    let t1 = settle_initialization(&view(&p0, hash_at(&w, S1 - 1)), &s1, &relay(&w, S1 + 2)).unwrap();
+
+    // 2. Disjoint: historical S1..X1 (below L), live S1+3..S1+4 above it.
+    let mut hist = prover.long_history();
+    hist.extend(prover.steps(&w, S1, X1, &[true, true]));
+    let lv = live(&w, S1 + 3, S1 + 4);
+    let mut rec = Rec::default();
+    let (s2, rep) = next_cycle(&w, s1.state(), &t1, S1 + 4, &input(no_eth(), &[], &hist, &lv), &mut rec).unwrap();
+    assert_eq!(rec.heights, vec![S1 + 3, S1 + 4], "historical-only blocks are not reflected again");
+    assert_eq!(rep.blocks, 2);
+    assert_eq!((s2.state().live_height(), s2.state().processed()), (T_H as u64, X1));
+    let t2 = settle_cycle(&t1, &s2, &relay(&w, T_H)).unwrap();
+
+    // 3. Convergence: historical S2..S3 with T's checkpoint, overlapping the one new live block S3.
+    let mut hist = prover.steps(&w, X1 + 1, T_H, &[true, true]);
+    hist.push(prover.checkpoint_t(&w));
+    hist.extend(prover.steps(&w, S3, S3, &[true]));
+    let mut rec = Rec::default();
+    let (s3, _) = next_cycle(&w, s2.state(), &t2, S3, &input(no_eth(), &[], &hist, &[]), &mut rec).unwrap();
+    assert_eq!(rec.heights, vec![S3]);
+    assert!(s3.state().is_level());
+    assert_eq!(s3.state().pool().recovery_height, Some(S3));
+    assert_eq!(s3.state().pool().voa, prover.voa.state());
+    let t3 = settle_cycle(&t2, &s3, &relay(&w, S3)).unwrap();
+
+    // 4. Renewed lag: a live-only cycle after convergence; P stays, the audit marker stays, recovery stays off.
+    let lv = live(&w, S3 + 1, S3 + 2);
+    let (s4, _) = next_cycle(&w, s3.state(), &t3, S3 + 2, &input(no_eth(), &[], &[], &lv), &mut Rec::default()).unwrap();
+    assert_eq!((s4.state().live_height(), s4.state().processed()), ((S3 + 2) as u64, S3));
+    assert!(!s4.state().is_level());
+    assert_eq!(s4.state().pool().recovery_height, Some(S3));
+    assert_eq!(s4.state().authorize_recovery(&s4.state().digest()), Err(V2Error::RecoveryDisabled));
+
+    // Stale anchors: a settlement against an older trusted state, and a cycle from a superseded prior.
+    assert_eq!(settle_cycle(&t2, &s4, &relay(&w, S3 + 2)), Err(SettleError::StaleAnchor));
+    let r = next_cycle(&w, s2.state(), &t3, S3 + 2, &input(no_eth(), &[], &[], &lv), &mut Rec::default());
+    assert!(matches!(r.err(), Some(TransitionError::Prior(V2Error::Digest))));
+}
+
+// ───────────── unresolved aggregates and atomicity ─────────────
+
+fn aggregate_world() -> World {
+    let mut w_list = vec![(S1, vec![tx_of("S1")])];
+    let (proofless, outs) = proofless_x1();
+    let covered = carrier(&proofless, &[([0x78; 32], 0, Some(agg_env(1, 1, 260)))], &outs);
+    w_list.push((X1, vec![covered]));
+    w_list.push((X1 + 1, vec![tx_of("X1")]));
+    w_list.push((X1 + 2, vec![filler(X1 + 2)]));
+    let _ = covered_world; // same shape as the A2 harness's covered world, plus one filler block
+    world(&w_list)
+}
+
+fn aggregate_halts<G: Generation>() {
+    let w = aggregate_world();
+    let p0 = pred(S1 - 1);
+    let mut prover = Prover::new();
+    let mut hist = prover.long_history();
+    hist.extend(prover.steps(&w, S1, X1 + 1, &[true, false, true]));
+    let pend = pending::<G>(&w, &p0, X1 + 2, None);
+    let before = pend.state().digest();
+    let lv = live(&w, X1 + 2, X1 + 2);
+    let r = complete_initialization(pend, &input(no_eth(), &[], &hist, &lv), &mut Rec::default());
+    match r.err() {
+        Some(TransitionError::HistoricalHalt { height, reason }) => {
+            assert_eq!(height, X1);
+            assert!(reason.contains("aggregate"), "{reason}");
+        }
+        other => panic!("{other:?}"),
+    }
+    // The pending state is untouched (the transition is a pure function of it).
+    assert_eq!(pending::<G>(&w, &p0, X1 + 2, None).state().digest(), before);
+    // Stopping the historical prefix before the carrier lets live reflection advance through the halted height.
+    let mut prover = Prover::new();
+    let mut hist = prover.long_history();
+    hist.extend(prover.steps(&w, S1, S1, &[true]));
+    let lv = live(&w, X1, X1 + 2);
+    let mut rec = Rec::default();
+    let (s, _) = complete_initialization(pending::<G>(&w, &p0, X1 + 2, None), &input(no_eth(), &[], &hist, &lv), &mut rec).unwrap();
+    assert_eq!((s.state().live_height(), s.state().processed()), ((X1 + 2) as u64, S1));
+    assert_eq!(rec.heights, vec![S1, X1, X1 + 1, X1 + 2]);
+}
+
+#[test]
+fn an_unresolved_aggregate_halts_historical_advancement() {
+    aggregate_halts::<TestGen>();
+}
+
+#[test]
+fn an_unresolved_aggregate_halts_even_after_successor_activation() {
+    // A2's default rule would refuse it from the activation height; the V2 transition halts.
+    aggregate_halts::<TestGenActive>();
+}
+
+// ───────────── conflicting inputs and Ethereum consumption first ─────────────
+
+/// An Ethereum consume of `(txid, vout)`, folded against `p`'s live and spent sets and its consumed accumulator `acc`.
+fn eth_consume(p: &mut ScanReflection, acc_keys: &[Hash], txid: Hash, vout: u32) -> (EthConsume, EthView) {
+    let (asset, cx, cy, auth) = (tac(), h(0x61), h(0x62), h(0x63));
+    let op = outpoint_key(&txid, vout);
+    p.live.insert(&op, &commitment_hash(&cx, &cy), &asset, &auth);
+    let leaf = btc_note_leaf(&asset, &cx, &cy, &auth);
+    let nu = nullifier(&leaf);
+    let spend_root = h(0x64);
+    let consumed_val = keccak_bytes(&[spend_root, leaf].concat());
+    let set_leaf = eth_consumed_leaf(&EthConsumed { nullifier: nu, spend_root: consumed_val });
+    let set_root = keccak_merkle_root(&[set_leaf]);
+    let set_path = harness::merkle_path(&[set_leaf], 0);
+    let spent = cxfer_core::ImtAccumulator::new();
+    assert_eq!(spent.root(), p.spent_root);
+    let s = harness::imt_absent_insert(&spent, &nu);
+    let o = harness::imt_absent_insert(&Prover::acc(acc_keys), &op);
+    let c = EthConsume {
+        nu,
+        consumed_val,
+        btc_spend_root: spend_root,
+        cx,
+        cy,
+        source_txid: txid,
+        source_vout: vout,
+        set_path,
+        s_low_value: s.low_value,
+        s_low_next: s.low_next,
+        s_low_index: s.low_index,
+        s_low_path: s.low_path,
+        s_new_path: s.new_path,
+        o_low_value: o.low_value,
+        o_low_next: o.low_next,
+        o_low_index: o.low_index,
+        o_low_path: o.low_path,
+        o_new_path: o.new_path,
+    };
+    (c, EthView { consumed_set_root: set_root, consumed_count: 1 })
+}
+
+#[test]
+fn ethereum_consumption_is_folded_before_bitcoin_and_latches_a_conflicting_shield() {
+    let w = main_world(S3);
+    let s1_tx = parse_tx(&tx_of("S1")).unwrap();
+    let (txid, vout) = (s1_tx.inputs[1].0, s1_tx.inputs[1].1);
+    let key = outpoint_key(&txid, vout);
+    let mut p0 = pred(S1 - 1);
+    let (c, eth) = eth_consume(&mut p0, &[], txid, vout);
+    // The prover knows the fast lane retired S1's input, so its witness proves membership.
+    let mut prover = Prover::new();
+    prover.consumed.push(key);
+    let mut hist = prover.long_history();
+    hist.extend(prover.steps(&w, S1, X1, &[true, true]));
+    let pend = pending::<TestGen>(&w, &p0, X1, None);
+    let (s, rep) = complete_initialization(pend, &input(eth, std::slice::from_ref(&c), &hist, &[]), &mut Rec::default()).unwrap();
+    let st = s.state();
+    assert_eq!(st.scan().consumed_count, 1);
+    assert_eq!(rep.decisions[0].backed, Some(false), "the shield's input was consumed on Ethereum first");
+    assert_eq!(st.pool().latched, vec![tac()]);
+    assert_eq!((rep.credited_exits, rep.unbacked_exits), (0, 1));
+    assert_eq!(st.scan().consumed_outpoints_root, provenance_voa::consumed_root(&Prover::acc(&prover.consumed)));
+    // Without the consume, the same shield's input is fresh: the witness built for "consumed" no longer verifies.
+    let pend = pending::<TestGen>(&w, &pred(S1 - 1), X1, None);
+    assert!(matches!(complete_initialization(pend, &input(no_eth(), &[], &hist, &[]), &mut Rec::default()).err(), Some(TransitionError::Pool(_))));
+}
+
+#[test]
+fn undrained_ethereum_consumes_and_failed_history_change_nothing() {
+    let w = main_world(S3);
+    let s1_tx = parse_tx(&tx_of("S1")).unwrap();
+    let (txid, vout) = (s1_tx.inputs[1].0, s1_tx.inputs[1].1);
+    let mut p0 = pred(S1 - 1);
+    let (c, eth) = eth_consume(&mut p0, &[], txid, vout);
+    // The authenticated count says one consume exists; folding none is refused.
+    let pend = pending::<TestGen>(&w, &p0, S1, None);
+    let lv = live(&w, S1, S1);
+    assert_eq!(complete_initialization(pend, &input(eth, &[], &[], &lv), &mut Rec::default()).err(), Some(TransitionError::EthNotDrained));
+    // Consume folded, then the historical batch fails (a witness built for a fresh input): nothing is kept.
+    let pend = pending::<TestGen>(&w, &p0, X1, None);
+    let before = (pend.state().digest(), pend.state().scan().consumed_outpoints_root, pend.state().scan().consumed_count);
+    let mut prover = Prover::new();
+    let mut hist = prover.long_history();
+    hist.extend(prover.steps(&w, S1, X1, &[true, true]));
+    let r = complete_initialization(pend, &input(eth, std::slice::from_ref(&c), &hist, &[]), &mut Rec::default());
+    assert!(matches!(r.err(), Some(TransitionError::Pool(_))));
+    let again = pending::<TestGen>(&w, &p0, X1, None);
+    assert_eq!((again.state().digest(), again.state().scan().consumed_outpoints_root, again.state().scan().consumed_count), before);
+}
+
+#[test]
+fn live_reflection_cannot_touch_the_consumed_accumulator() {
+    let w = main_world(S1 + 1);
+    let p0 = pred(S1 - 1);
+    let lv = live(&w, S1, S1 + 1);
+    let r = complete_initialization(pending::<TestGen>(&w, &p0, S1 + 1, None), &input(no_eth(), &[], &[], &lv), &mut Rogue);
+    assert_eq!(r.err(), Some(TransitionError::LiveTouchedConsumed(S1)));
+}
+
+// ───────────── checkpoint chronology ─────────────
+
+#[test]
+fn a_checkpoint_cannot_use_a_later_blocks_root() {
+    // T moved two blocks above X2, with fillers between: a checkpoint of T applied right after X2's block would need
+    // T's root, which is in the future of the next block A2 scans.
+    let mut list: Vec<(u32, Vec<Vec<u8>>)> = ["S1", "X1", "S2", "X2"].iter().map(|n| (h_of(n), vec![tx_of(n)])).collect();
+    list.push((X2 + 1, vec![filler(X2 + 1)]));
+    list.push((X2 + 2, vec![filler(X2 + 2)]));
+    list.push((X2 + 3, vec![tx_of("T")]));
+    let w = world(&list);
+    let p0 = pred(S1 - 1);
+    // `at`: the height of the block the checkpoint is placed before (None: after the last block).
+    let build = |at: Option<u32>| {
+        let mut p = Prover::new();
+        let mut steps = p.long_history();
+        steps.extend(p.steps(&w, S1, X2, &[true, true, true, true]));
+        match at {
+            Some(x) => {
+                steps.extend(p.steps(&w, X2 + 1, x - 1, &[]));
+                steps.push(p.checkpoint_t(&w));
+                steps.extend(p.steps(&w, x, X2 + 3, &[]));
+            }
+            None => {
+                steps.extend(p.steps(&w, X2 + 1, X2 + 3, &[]));
+                steps.push(p.checkpoint_t(&w));
+            }
+        }
+        steps
+    };
+    // Before X2+1 or X2+2: T's block (X2+3) is in the future of the next scanned block, its root is not visible.
+    for at in [X2 + 1, X2 + 2] {
+        let steps = build(Some(at));
+        let r = complete_initialization(pending::<TestGen>(&w, &p0, X2 + 3, None), &input(no_eth(), &[], &steps, &[]), &mut Rec::default());
+        let e = r.err();
+        assert!(matches!(e, Some(TransitionError::Pool(m)) if m.contains("root") || m.contains("confirmed") || m.contains("canonical")), "at {at}: {e:?}");
+    }
+    // Placed right before T's own block, its root is in scope: the same checkpoint is accepted (current batch).
+    let ok = build(Some(X2 + 3));
+    let (s, rep) = complete_initialization(pending::<TestGen>(&w, &p0, X2 + 3, None), &input(no_eth(), &[], &ok, &[]), &mut Rec::default()).unwrap();
+    assert_eq!(rep.checkpoints, 3);
+    assert_eq!(s.state().processed(), X2 + 3);
+    // After T's block the same checkpoint is in scope, but as the batch's last step it is refused (trailing).
+    let late = build(None);
+    let r = complete_initialization(pending::<TestGen>(&w, &p0, X2 + 3, None), &input(no_eth(), &[], &late, &[]), &mut Rec::default());
+    assert_eq!(r.err(), Some(TransitionError::HistoricalRange));
+}
+
+// ───────────── range and body checks ─────────────
+
+#[test]
+fn historical_and_live_ranges_are_exact() {
+    let w = main_world(S3);
+    let p0 = pred(S1 - 1);
+    let mut prover = Prover::new();
+    let mut hist = prover.long_history();
+    hist.extend(prover.steps(&w, S1, S2_H, &[true, true, true]));
+    // P + k beyond T.
+    let r = complete_initialization(pending::<TestGen>(&w, &p0, X1, None), &input(no_eth(), &[], &hist, &[]), &mut Rec::default());
+    assert_eq!(r.err(), Some(TransitionError::HistoricalRange));
+    // A missing live body, an extra one, and a tampered one.
+    let lv = live(&w, S1, S1 + 1);
+    let r = complete_initialization(pending::<TestGen>(&w, &p0, S1 + 2, None), &input(no_eth(), &[], &[], &lv), &mut Rec::default());
+    assert_eq!(r.err(), Some(TransitionError::LiveBlocks));
+    let lv = live(&w, S1, S1 + 2);
+    let r = complete_initialization(pending::<TestGen>(&w, &p0, S1 + 1, None), &input(no_eth(), &[], &[], &lv), &mut Rec::default());
+    assert_eq!(r.err(), Some(TransitionError::LiveBlocks));
+    let mut lv = live(&w, S1, S1 + 1);
+    lv[1].txs[1][10] ^= 1;
+    let r = complete_initialization(pending::<TestGen>(&w, &p0, S1 + 1, None), &input(no_eth(), &[], &[], &lv), &mut Rec::default());
+    assert_eq!(r.err(), Some(TransitionError::LiveBody(S1 + 1)));
+    // Checkpoints without a block.
+    let only_cps = prover.long_history();
+    let r = complete_initialization(pending::<TestGen>(&w, &p0, S1, None), &input(no_eth(), &[], &only_cps, &live(&w, S1, S1)), &mut Rec::default());
+    assert_eq!(r.err(), Some(TransitionError::HistoricalRange));
+    assert_eq!(TEST_POOL_START, S1);
+}
+const S2_H: u32 = 900_261;

@@ -214,6 +214,13 @@ impl BaseLeaves {
         })
     }
 
+    /// The single `C_0` leaf an earlier [`BaseLeaves::from_etch`] produced, re-supplied from a commitment that bound
+    /// it (a successor state's digest, which the contract attested). This does **not** re-verify the etch: the caller
+    /// vouches that `leaf` came from `from_etch` for the asset it will be used with. Research successor use only.
+    pub fn from_committed_leaf(leaf: Leaf) -> Self {
+        BaseLeaves { leaves: vec![leaf] }
+    }
+
     pub fn leaves(&self) -> &[Leaf] {
         &self.leaves
     }

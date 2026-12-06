@@ -105,6 +105,12 @@ impl EtchBase {
         (outpoint_key(&self.etch_txid, 0), self.commitment_hash)
     }
 
+    /// The checkpoint base for A2: this base's single leaf. Sound only because an `EtchBase` exists either from
+    /// [`Ancestry::etch_base`] (authenticated) or inside a [`V2State`] whose digest the contract attested.
+    pub(crate) fn base_leaves(&self) -> provenance_voa::BaseLeaves {
+        provenance_voa::BaseLeaves::from_committed_leaf(self.leaf())
+    }
+
     pub fn validate(&self) -> Result<(), V2Error> {
         if self.asset == [0; 32] || self.etch_txid == [0; 32] || self.commitment_hash == [0; 32] {
             return Err(V2Error::EtchBase("etch base field is zero"));
@@ -275,6 +281,24 @@ impl PoolStateV2 {
     }
     pub fn digest(&self) -> Hash {
         keccak_bytes(&self.encode())
+    }
+
+    /// The transient A2 view of this pool: the reflection's consumed set (the only accumulator) lent for one batch.
+    pub(crate) fn lend(&self, consumed_root: Hash, consumed_slots: u64) -> Result<ScanState, V2Error> {
+        Ok(ScanState {
+            voa: self.voa.clone(),
+            consumed_root,
+            consumed_slots,
+            nf_root: self.nf_root,
+            nf_slots: self.nf_slots,
+            unbacked_exits: self.unbacked_exits.clone(),
+            tree: self.tree.clone(),
+            roots: self.roots.clone(),
+            start_height: self.start_height,
+            next_height: self.processed.checked_add(1).ok_or(V2Error::Pool("processed overflows"))?,
+            latched: self.latched.clone(),
+            activation: self.successor_rule_height,
+        })
     }
 }
 

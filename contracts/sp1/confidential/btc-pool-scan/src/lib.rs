@@ -394,6 +394,20 @@ pub fn carrier_pool_envelopes(tx: &Tx) -> (bool, Vec<(u32, Vec<u8>)>) {
 
 /// Apply `steps` in order. All or nothing: on `Err` the state is unchanged.
 pub fn apply(state: &mut ScanState, ctx: &Context, steps: &[Step]) -> Result<Report, ScanError> {
+    apply_with_policy(state, ctx, steps, AggregatePolicy::SuccessorRefuses)
+}
+
+/// What the scan does with an aggregate whose acceptance only a wrapped-proof verifier could decide.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AggregatePolicy {
+    /// The A2 rule: halt below the successor activation height, refuse from it ([`AGG_SUCCESSOR_REFUSAL`]).
+    SuccessorRefuses,
+    /// Halt at every height, including after successor activation (the V2 research transition's rule).
+    HaltAlways,
+}
+
+/// [`apply`] with an explicit aggregate policy. Atomic like `apply`: an error leaves `state` unchanged.
+pub fn apply_with_policy(state: &mut ScanState, ctx: &Context, steps: &[Step], policy: AggregatePolicy) -> Result<Report, ScanError> {
     state.validate().map_err(Invalid)?;
     let sizes: Vec<usize> = steps.iter().filter_map(|s| if let Step::Checkpoint { cp, .. } = s { Some(cp.prov.len()) } else { None }).collect();
     provenance_voa::check_budget(&sizes, &ctx.budget).map_err(Invalid)?;
@@ -406,14 +420,14 @@ pub fn apply(state: &mut ScanState, ctx: &Context, steps: &[Step]) -> Result<Rep
                 apply_checkpoints(&mut s.voa, &ctx.checkpoint_asset, ctx.base, &s.consumed_root, std::slice::from_ref(cp), std::slice::from_ref(fold), &unlimited, ctx.roots).map_err(Invalid)?;
                 rep.checkpoints += 1;
             }
-            Step::Block(b) => scan_block(&mut s, ctx, b, &mut rep)?,
+            Step::Block(b) => scan_block(&mut s, ctx, b, &mut rep, policy)?,
         }
     }
     *state = s;
     Ok(rep)
 }
 
-fn scan_block(s: &mut ScanState, ctx: &Context, b: &ScanBlock, rep: &mut Report) -> Result<(), ScanError> {
+fn scan_block(s: &mut ScanState, ctx: &Context, b: &ScanBlock, rep: &mut Report, policy: AggregatePolicy) -> Result<(), ScanError> {
     if b.height != s.next_height {
         return Err(Invalid("block: not the next height (blocks are contiguous)"));
     }
@@ -431,7 +445,7 @@ fn scan_block(s: &mut ScanState, ctx: &Context, b: &ScanBlock, rep: &mut Report)
             let parsed: Vec<Option<Parsed>> = items.iter().map(|(_, e)| Parsed::of(e)).collect();
             // The carrier's aggregate is decided before any of its envelopes, from earlier blocks only (`aggregateFor`).
             let agg = aggregate_for(s, &parsed, b.height);
-            if matches!(agg, Some(AggStatus::Unresolved)) && !s.successor_at(b.height) {
+            if matches!(agg, Some(AggStatus::Unresolved)) && (policy == AggregatePolicy::HaltAlways || !s.successor_at(b.height)) {
                 let vin = items.iter().zip(&parsed).find(|(_, p)| matches!(p, Some(Parsed::Aggregate(_)))).map_or(0, |((v, _), _)| *v);
                 return Err(Halt { height: b.height, tx_index: ti as u32, vin, reason: "aggregate verification is not supported: acceptance undecidable" });
             }
