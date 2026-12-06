@@ -77,16 +77,22 @@ export function makeFastRoute({ discover, open, ownId = () => null, refreshMs = 
     const s = await open();
     if (typeof s.cost !== 'function') return o;
     const only = [{ txid: note.txid, vout: note.vout }];
+    const refused = [];
     for (let i = 0; i < o.quotes.length; i++) {
       const x = o.quotes[i], led = { ...o, quotes: o.quotes.slice(i), quote: x.quote, provider: x.provider, minutes: minutesFor(x.quote.minConfs) };
       try { return { ...led, cost: await s.cost({ quote: x.quote, provider: x.provider, only }) }; }
-      catch (e) { if (!e || e.code !== 'lineage') return { ...led, cost: null }; }
+      catch (e) {
+        if (!e || e.code !== 'lineage') return { ...led, cost: null };
+        if (Array.isArray(e.refused)) refused.push(...e.refused);
+      }
     }
-    // every provider asked turned the history away: those that name a price for it (`lineageBps`) are asked for that, and the note goes to one of them
+    // every provider asked turned the history away: those that name a price for it are asked for that, and the note goes to one of them
     const u = BigInt(o.quote.btcValue), priced = others(await providers()).filter((p) => offersLineage(p.terms) && takes(p.terms, u));
+    const noteClass = refused.length && refused.every((n) => n.through === 'pool' || n.through === 'shielded') ? 'pool'
+      : refused.length && refused.every((n) => !n.through) ? 'long' : null;
     if (priced.length) {
       let r = null;
-      try { r = await s.quoteAll(priced, u, { lineage: true }); } catch { /* the refusal stands */ }
+      try { r = await s.quoteAll(priced, u, { lineage: true, ...(noteClass ? { class: noteClass } : {}) }); } catch { /* the refusal stands */ }
       const fair = r ? r.quotes.filter((x) => !highFee(x.quote) && !highTake(x.quote) && !x.quote.takeAbove && !x.quote.aboveTerms) : [];
       for (let i = 0; i < fair.length; i++) {
         const x = fair[i], led = { ...o, lineage: true, quotes: fair.slice(i), quote: x.quote, provider: x.provider, minutes: minutesFor(x.quote.minConfs) };

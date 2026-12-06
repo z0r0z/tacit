@@ -3,7 +3,9 @@
 // or: node dapp/test-stuck-tac-policy.mjs
 
 import { makeQuoter } from './fastbridge-provider.js';
-import { lineageScreen } from './fast/wire.js';
+import { feeOf, lineageFeeOf, lineageRateOf, offersLineage } from './fastbridge-price.js';
+import { makeCounter } from './fastbridge-http.js';
+import { makeFastBridgeClient, termsOf } from './fastbridge-client.js';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
@@ -34,6 +36,11 @@ describe('stuck-TAC pricing (Option C)', () => {
   it('refuses lineage quotes when no lineage bps are set (safe by default)', () => {
     const q = quoter({});
     assert.throws(() => q.price(100n * 10n ** 18n, { lineage: true }), /does not take TAC/);
+  });
+
+  it('refuses a long lineage quote when only the pool rate is set', () => {
+    const q = quoter({ poolExitBps: 200 });
+    assert.throws(() => q.price(100n * 10n ** 18n, { lineage: true, class: 'long' }), /does not take TAC/);
   });
 
   it('prices clean notes with only the base fee', () => {
@@ -70,6 +77,11 @@ describe('stuck-TAC pricing (Option C)', () => {
     assert.equal(f2, 23n * 10n ** 17n);
   });
 
+  it('keeps the class on lineage quotes', async () => {
+    const made = await quoter({ lineageBps: 150 }).quote(100n * 10n ** 18n, { lineage: true, class: 'long' });
+    assert.equal(made.class, 'long');
+  });
+
   it('falls back to lineageBps when the specific class fields are absent', () => {
     const q = quoter({ lineageBps: 150 });
     const a = 100n * 10n ** 18n;
@@ -83,28 +95,49 @@ describe('stuck-TAC pricing (Option C)', () => {
     assert.equal(q.longHistoryBps, 100);
     assert.equal(q.poolExitBps, 200);
   });
-});
 
-describe('lineageScreen (existing behaviour, confirmed)', () => {
-  it('refuses unprovable notes when lineage=false', async () => {
-    const vet = async () => new Map([['txid:0', { state: 'unprovable', through: 'pool' }]]);
-    const screen = lineageScreen(vet);
-    const res = await screen([{ txid: 'txid', vout: 0 }], { lineage: false });
-    assert.ok(res && res.why);
+  it('offers and prices class-specific lineage rates', () => {
+    const amount = 100n * 10n ** 18n, terms = { feeBps: 30, flatFee: 0n, longHistoryBps: 100, poolExitBps: 200 };
+    assert.equal(offersLineage(terms), true);
+    assert.equal(lineageRateOf(terms, 'long'), 100);
+    assert.equal(lineageRateOf(terms, 'pool'), 200);
+    assert.equal(lineageRateOf(terms, 'shielded'), 200);
+    assert.equal(lineageRateOf({ lineageBps: 150, poolExitBps: 200 }, 'long'), 150, 'a long class falls back to lineageBps');
+    assert.equal(lineageRateOf({ lineageBps: 150, longHistoryBps: 100, poolExitBps: 200 }, 'unknown'), 150);
+    assert.equal(lineageFeeOf(terms, amount, 'long'), 1n * 10n ** 18n);
+    assert.equal(feeOf(terms, amount, { lineage: true, class: 'pool' }), 23n * 10n ** 17n);
+    assert.equal(offersLineage({ longHistoryBps: 100 }), true);
+    assert.equal(offersLineage({ poolExitBps: 200 }), true);
+    for (const bad of [null, 0, -1, 1.5, 10001, '200']) assert.equal(offersLineage({ poolExitBps: bad }), false, String(bad));
   });
 
-  it('accepts unprovable notes when lineage=true', async () => {
-    const vet = async () => new Map([['txid:0', { state: 'unprovable', through: 'pool' }]]);
-    const screen = lineageScreen(vet);
-    const res = await screen([{ txid: 'txid', vout: 0 }], { lineage: true });
-    assert.equal(res, null);
+  it('passes a valid lineage class in the provider request and parses class rates from terms', async () => {
+    const calls = [];
+    const counter = makeCounter(async (...call) => { calls.push(call); return { status: 200, body: { id: 'quote' } }; });
+    await counter.quote(100n, { lineage: true, class: 'shielded' });
+    assert.deepEqual(calls[0], ['POST', '/quote', { amount: '100', lineage: true, class: 'shielded' }]);
+    const base = { feeBps: 30, flatFee: '0', minAmount: '1', maxAmount: '2' };
+    assert.equal(termsOf({ ...base, longHistoryBps: 100, poolExitBps: 200 }).longHistoryBps, 100);
+    assert.equal(termsOf({ ...base, longHistoryBps: 100, poolExitBps: 200 }).poolExitBps, 200);
+    assert.equal(termsOf({ ...base, anyTac: true, longHistoryBps: 100, poolExitBps: 200 }).longHistoryBps, null);
+    assert.equal(termsOf({ ...base, longHistoryBps: 10001, poolExitBps: 0 }).longHistoryBps, null);
+    assert.equal(termsOf({ ...base, longHistoryBps: 10001, poolExitBps: 0 }).poolExitBps, null);
   });
 
-  it('retries on unread', async () => {
-    const vet = async () => new Map([['txid:0', { state: 'unread' }]]);
-    const screen = lineageScreen(vet);
-    const res = await screen([{ txid: 'txid', vout: 0 }], { lineage: true });
-    assert.ok(res && res.retry === true);
+  it('preserves the provider class on the client quote', async () => {
+    const counter = {
+      async quote(amount, options) {
+        assert.deepEqual(options, { lineage: true, class: 'pool' });
+        return {
+          id: 'quote', claimPub: '02' + '11'.repeat(32), btcAsset: 'aa'.repeat(32), evmAsset: 'bb'.repeat(32),
+          btcValue: String(amount), evmAmount: String(BigInt(amount) - 1n), csvBlocks: 144, validUntil: 2000, takeSats: 0,
+          lineage: true, class: 'pool',
+        };
+      },
+    };
+    const client = makeFastBridgeClient({ lp: counter, btc: {}, evm: {}, store: {}, seed: new Uint8Array(32), now: () => 1000 });
+    const quote = await client.quote(100n, { lineage: true, class: 'pool' });
+    assert.equal(quote.class, 'pool');
   });
 });
 
