@@ -76,7 +76,7 @@ A fixed header the contract reads, ahead of the opaque proof: `anchor root (32) 
 ‖ [shares (8) ‖ amount (8) ‖ body (32)]`, then the spend's 10 public values, the proof (u32 length, bytes), a memo per output slot
 and the rest of its body. The block program takes a spend whose proof verifies and whose header matches it, and passes over anything
 else, so no entry can make a block unlandable. Only a deposit's refund address may queue the spend that takes it in. A spend proof
-is about 88 KB, so a forced spend is one ordinary transaction (`MAX_FORCED_LEN` = 128 KB).
+is about 86 KB, so a forced spend is one ordinary transaction (`MAX_FORCED_LEN` = 128 KB).
 
 ## The block program (`contracts/starfish/block`)
 
@@ -103,36 +103,51 @@ One Plonky3 AIR over KoalaBear, proven with a hiding FRI commitment (zero-knowle
 steps, the nullifier; per output, its leaf. A leaf is `compress(owner, [rho, asset, value as four 16-bit limbs])`, a nullifier
 `compress(secret, [2, position])`. Value balances over the integers: each limb decomposed into bits, sums carried limb by limb.
 
-Measured on a 36-core rented box, Plonky3 `0d80373`: a spend proof is **88 KB**, proves in **79 ms** and verifies in **21 ms**.
-A spend-sized proof's verifier runs about 20 million instructions of real work (after a one-time setup a block program would hard
-code), against about 650 million for the same spend under ProveKit (BN254 field, Spartan without SPARK, 350-384 KB proofs), which
-is why the relation moved off Noir/ProveKit: it is 30-50 times cheaper to check inside a block proof.
+The commitments and the transcript hash with SHA-256: leaves and transcript through the `sha2` crate, Merkle nodes with SHA-256's
+compression function (the nullifier tree's `h64`). It is the one hash both block zkVMs run as a precompile (SP1 and Ziren both patch
+`sha2`), so a block program checks a spend at about the cost of its arithmetic. The verifier key (the fixed columns' Merkle root) and
+the quotient sizing are written down as constants that tests check (`FIXED_COLUMNS_ROOT`, `SIZING`): upstream works both out on every
+verify, about 78M zkVM instructions for the sizing alone. Plonky3's `uni-stark` is vendored at `0d80373` with that one addition
+(`contracts/starfish/vendor/p3-uni-stark`).
+
+Measured on a rented box: a spend proof is **85-87 KB**, proves in **75-90 ms** and verifies in about **1 ms**.
 
 Tests: the AIR's permutation is the native one; honest spends hold (ETH transfer with exit, TAC deposit with fee, values that
 carry across every limb); the constraints refuse more out than in, an exit beyond the inputs, someone else's note, a spent note
 hidden behind a zero nullifier, the wrong position, ETH passed off as TAC, and a value limb past 16 bits; a proof fails against a
 changed body, exit or outputs (all public values are absorbed into the transcript), and two proofs of one spend differ (the
-blinding comes from the operating system; only the public fixed columns use a fixed seed).
+blinding comes from the operating system; only the public fixed columns use a fixed seed); a proof is read whole (no bytes after it).
+
+**A queued proof cannot stop the chain.** A zkVM guest cannot catch a panic, so a forced spend whose proof made the verifier panic
+would make every later block unprovable. A source review of Plonky3's verify path for this configuration found no reachable panic
+(the proof's height is pinned to the key before anything depends on its shape), and an ignored test
+(`malformed_proofs_are_refused_without_panicking`) mutates honest proofs structurally (every list and option, through JSON) and
+byte-wise on every core: about 530,000 mutants across the Keccak and SHA-256 configurations, no panic, none accepted.
 
 **Open:** the security parameters. The quartic extension gives about 100 bits conjectured but about 69 proven; KoalaBear has
 quintic and octic extensions (Ziren 2.1 moved to the quintic for 128 proven bits per component). Plonky3 marks
 `p3-poseidon2-air` for removal in a future release; the relation pins the revision and would carry its own copy of those
 constraints after that.
-
 ## The block verifiers (open)
 
-Ziren 2.1 (ZKM, released December 2026) has no curve anywhere in its proofs, 128 bits per component under proved bounds, and an
-opt-in compact shrink that an Ethereum contract checks directly (Keccak). Its Solidity verifier lives in ZKM's zkOP repository and
-was measured at 13.6-13.75M gas per proof, 182-207 KB of calldata (over the 128 KB mempool limit, so the leader sends it to
-builders directly), on a Ziren branch from before 2.1; the 2.1 verifier is not public yet. The block program is no_std-friendly
-Rust (sha2 only) and runs in Ziren or SP1 unchanged; the spend verifier inside it is Plonky3's, pure Rust over a 31-bit field.
+The set is two legs, every one of which must accept each block:
+
+- **The hash leg, Ziren (`ZirenBlockVerifier`).** Ziren's compact shrink of the block program (`contracts/starfish/ziren-block`):
+  Keccak commitments, no curve anywhere, checked by the Solidity verifier ZKM's OPSuccinct repository generates for one program
+  (`contracts/ziren-shrink-verifier`, which fixes the program's key), against SHA-256 of the fourteen words. The public pairing that
+  works today is Ziren `d1932fd9` (the commit OPSuccinct's lockfile pins; its branch was merged and deleted, the commit is still
+  fetchable) with OPSuccinct `f7fcb14`; both lock ZKM's Plonky3 fork at `5ccd557f`. OPSuccinct measured **13.6-13.75M gas** per
+  proof and a **182-207 KB** packet, which is over the 128 KB mempool limit, so the leader sends blocks to builders directly; the
+  modules deploy for about 145M gas over several transactions. Ziren's main branch has since merged the suite-configurable compact
+  shrinker (the 2.1 code); a generated verifier for it is not public yet.
+- **The SP1 leg (`SP1BlockVerifier`).** The live chain's path: SP1's on-chain verifier against the block program it pins
+  (`contracts/starfish/sp1-block`). It keeps v2 no weaker than the live chain while the hash leg is new.
 
 Rollout:
 
 1. **Pocket change:** a deployment with a cap, so a broken verifier reaches little.
-2. **Full:** a deployment with {Ziren compact shrink, SP1} and no cap, once ZKM's 2.1 verifier is out and checked; users move by
+2. **Full:** a deployment with {Ziren compact shrink, SP1} and no cap, once the hash leg's verifier is checked; users move by
    exiting into it. Later, drop SP1 (7 days' notice) for a hash-only chain.
-
 ## Moving in: deposit boxes (`TacitV2Boxes`)
 
 A counterfactual address per deposit: its address fixes the deposit record (asset, shares, amount, body hash), the refund address
@@ -143,18 +158,24 @@ deposit in goes to the leader or the queue as any other. No owner and no admin f
 
 ## The SP1 leg (`SP1BlockVerifier`)
 
-The live path as one verifier of the set: SP1's on-chain verifier against the one block program it pins. The Ziren leg's adapter
-waits for ZKM's 2.1 verifier interface.
-
+The live path as one verifier of the set: SP1's on-chain verifier against the one block program it pins. Both legs run the same
+block program (`tacit_block_v2::run` with the spend relation), so they prove the same fourteen words of the same block.
 ## Cost inside a zkVM
 
-`contracts/starfish/bench/sp1-verify` verifies a real spend proof inside SP1 6.10's executor: 32.6M instructions to derive the
-verifier key (a block program keeps it as a constant) and 93.3M to verify, about 70% of which is Plonky3's symbolic analysis of
-the AIR, rerun on every verify; computed once per block (a small Plonky3 change) that leaves about 30M per spend, so a 20-spend
-block is about 0.6-0.7B instructions. The same spend under ProveKit would be 200-400M with 256-bit precompiles.
+Real blocks of real spend proofs (`tacit_spend_v2::bench::blocks`: n ETH deposits, then n spends of those notes), each zkVM's output
+checked against the block program run natively:
 
+| Block | SP1 6.10 (instructions) | Ziren `d1932fd9` (cycles) |
+|---|---|---|
+| 1 spend | 9.1M | 10.8M |
+| 4 spends | 32.4M | 37.3M |
+| 16 spends | 127.5M | 144M |
+
+About 8M per spend in either, plus 1-2M per block. Before the changes above a spend cost 90M in SP1, and with Keccak commitments
+Ziren (which has a Keccak sponge but no bare permutation) spent 29M per spend and 75M per block.
 ## Not yet
 
-The zkVM guests for the block program (the verifier inside runs, measured above) and ZKM's 2.1 shrink verifier, the Plonky3 change
-that computes the AIR analysis once, real block proving times on the house GPUs, the leader's host and node for v2, private moves
-in from the live chain (exit through a box until then), the wallet's prover (WASM), and the security parameters.
+The hash leg end to end: a Ziren proof of a block shrunk, the verifier generated for the block program, deployed and checked on a
+local Osaka node, then a block landed on `TacitBlocksV2` with both proofs; real proving times (Ziren's GPU prover runs in Docker,
+which the rented box lacks); the leader's host and node for v2; private moves in from the live chain (exit through a box until
+then); the wallet's prover (WASM); the security parameters.

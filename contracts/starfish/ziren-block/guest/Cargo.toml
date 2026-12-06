@@ -1,0 +1,16 @@
+[package]
+name = "tacit-block-v2-ziren"
+version = "0.1.0"
+edition = "2021"
+description = "TacitBlocks v2's block program as a Ziren guest: the program the hash leg pins"
+publish = false
+
+[dependencies]
+# The Ziren revision OPSuccinct's shrink verifier pairs with (its Cargo.lock).
+zkm-zkvm = { git = "https://github.com/ProjectZKM/Ziren", rev = "d1932fd9a7efd5c17d7cfae1b3e98ab63cfbd835" }
+tacit-block-v2 = { path = "../../block" }
+tacit-spend-v2 = { path = "../../spend", default-features = false }
+
+# The zkVM's SHA-256 (precompile) in place of software rounds: the block's nullifier tree, list hashes and digests.
+[patch.crates-io]
+sha2 = { git = "https://github.com/ziren-patches/RustCrypto-hashes", package = "sha2", rev = "dbfdbd088ac7b55e03c0b9eb192278efe35d67dc" }

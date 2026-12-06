@@ -116,3 +116,5 @@ contracts/starfish/bench/sp1-verify/script/target/
 contracts/starfish/sp1-block/program/target/
 contracts/starfish/sp1-block/host/target/
 contracts/starfish/vendor/p3-uni-stark/target/
+contracts/starfish/ziren-block/guest/target/
+contracts/starfish/ziren-block/host/target/
