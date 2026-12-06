@@ -26,6 +26,8 @@ words, in calldata or blobs; `OP_MIGRATE` out to a successor; no owner and no up
 2. **Assets.** An asset registry keyed by asset id (`assetOf(token)`, `address(0)` = ETH): token, unit scale (so every
    value fits 64 bits). TAC keeps the share model (`pool`/`shares`: fees raise every TAC share). Every other asset is a
    plain value with its own escrow total `inChain[asset]`, so an asset can only ever pay out what was deposited in it.
+   Only TAC's total is checked against the program's count (the pool word), because the share rate needs both sides to
+   agree; plain assets need no such word, since every spend conserves value per asset and the escrow total caps payouts.
    ETH and TAC are listed at deployment; the ops multisig may list more ERC-20s (not rebasing, not fee-on-transfer).
 3. **Fees in TAC.** Every spend pays its fee from a TAC input (the fee leg, enforced by the block program); the fee goes
    to the TAC pool, as on the live chain.
@@ -66,7 +68,7 @@ public word for it is reserved below; until then, live-chain holders exit and de
 | 9 | spend relation id | `SPEND_VK` | same role, the hash-based relation's id |
 | 10 | queue position after | same | same |
 | 11 | queue hash there | same | same |
-| 12 | was: hops list hash (tag 6) | hops | **plain-asset totals list hash (tag 10)**: asset ‖ total, one per asset whose total changed |
+| 12 | was: hops list hash (tag 6) | hops | **reserved**; zero |
 | 13 | was: claims list hash (tag 7) | lock claims | **reserved for W1b** (migration-in claims); zero |
 | 14 | block time | same | same |
 | 15 | blob commitments hash, or 0 | same | same |

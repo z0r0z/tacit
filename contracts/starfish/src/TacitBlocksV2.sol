@@ -38,7 +38,6 @@ contract TacitBlocksV2 {
     uint256 internal constant PUBLIC_WORDS = 19;
     uint256 internal constant DEPOSIT_LEN = 160; // asset ‖ shares ‖ commit ‖ body ‖ amount
     uint256 internal constant EXIT_LEN = 96; // asset ‖ amount ‖ address
-    uint256 internal constant TOTAL_LEN = 64; // asset ‖ total
     uint256 internal constant MIGRATION_LEN = 84; // to (20) ‖ asset ‖ item
     uint256 internal constant MIGRATION_TOTAL_LEN = 96; // to ‖ asset ‖ value
     uint256 internal constant BLOB_OPENING_LEN = 160;
@@ -169,9 +168,9 @@ contract TacitBlocksV2 {
     error Listed();
 
     /// @notice The lists a block publishes, in the block program's committed order: the new notes' leaves (32 bytes each) and
-    ///         their memos (MEMO_LEN bytes each), nullifiers, anchors, deposits (160 bytes each), exits (96), plain-asset
-    ///         totals (64), and migrations (84) with their per-successor, per-asset totals (96); for a block whose notes, memos
-    ///         and nullifiers travel in EIP-4844 blobs instead (public word 15), each blob's opening.
+    ///         their memos (MEMO_LEN bytes each), nullifiers, anchors, deposits (160 bytes each), exits (96), and migrations
+    ///         (84) with their per-successor, per-asset totals (96); for a block whose notes, memos and nullifiers travel in
+    ///         EIP-4844 blobs instead (public word 15), each blob's opening.
     struct Lists {
         bytes leaves;
         bytes memos;
@@ -179,7 +178,6 @@ contract TacitBlocksV2 {
         bytes32[] anchors;
         bytes deposits;
         bytes exits;
-        bytes totals;
         bytes blobs;
         bytes migrations;
         bytes migrationTotals;
@@ -431,7 +429,7 @@ contract TacitBlocksV2 {
         if (w[0] != state || w[2] != noteRoot) revert NotOnTop();
         if (block.timestamp < uint256(w[14]) || block.timestamp > uint256(w[14]) + TIME_WINDOW) revert BadTime();
         if (w[9] != SPEND_VK) revert WrongRelation();
-        if (w[13] != bytes32(0)) revert BadPublicValues(); // reserved for migration-in claims (W1b)
+        if (w[12] != bytes32(0) || w[13] != bytes32(0)) revert BadPublicValues(); // reserved (13: migration-in claims, W1b)
         uint256 done = uint256(w[10]);
         if (done < queueDone || done > queued || w[11] != queueHash[done]) revert BadQueue();
         if (done < queued && block.timestamp >= queuedAt[done] + FORCE_DELAY && done - queueDone < MAX_FORCED) revert QueueOverdue();
@@ -449,10 +447,6 @@ contract TacitBlocksV2 {
             if (!knownRoot[lists.anchors[i]]) revert UnknownAnchor(lists.anchors[i]);
         }
 
-        // every asset whose total this block moves, in the order first moved, so the totals list can be checked to cover them
-        bytes32[] memory touched = new bytes32[](_touchBound(lists));
-        uint256 nTouched;
-
         bytes calldata deposits = lists.deposits;
         if (deposits.length % DEPOSIT_LEN != 0) revert BadList(4);
         uint256 nDeposits = deposits.length / DEPOSIT_LEN;
@@ -464,7 +458,6 @@ contract TacitBlocksV2 {
             delete pending[key];
             bytes32 asset = bytes32(d[0:32]);
             inChain[asset] += uint256(bytes32(d[128:160]));
-            nTouched = _touch(touched, nTouched, asset);
         }
 
         bytes calldata exits = lists.exits;
@@ -481,17 +474,14 @@ contract TacitBlocksV2 {
             if (out > inChain[asset]) revert Insolvent();
             inChain[asset] -= out;
             owed[asset][address(uint160(to))] += out * a.unitScale;
-            nTouched = _touch(touched, nTouched, asset);
         }
 
-        nTouched = _migrate(lists.migrations, lists.migrationTotals, w[16], w[17], height + 1, touched, nTouched);
+        _migrate(lists.migrations, lists.migrationTotals, w[16], w[17], height + 1);
 
         // TAC: the program's pool (the TAC behind the notes, by its count) is what this contract holds for them, by its own
         pool = uint64(uint256(w[18]) >> 64);
         shares = uint64(uint256(w[18]));
         if (uint256(w[18]) >> 128 != 0 || pool != inChain[TAC_ASSET]) revert Insolvent();
-        // every other asset this block moved: the program's total for it is what this contract holds for it
-        _checkTotals(lists.totals, w[12], touched, nTouched);
 
         state = w[1];
         noteRoot = w[3];
@@ -513,42 +503,6 @@ contract TacitBlocksV2 {
         }
     }
 
-    function _touchBound(Lists calldata lists) internal pure returns (uint256) {
-        return lists.deposits.length / DEPOSIT_LEN + lists.exits.length / EXIT_LEN + lists.migrationTotals.length / MIGRATION_TOTAL_LEN;
-    }
-
-    function _touch(bytes32[] memory touched, uint256 n, bytes32 asset) internal view returns (uint256) {
-        if (asset == TAC_ASSET) return n; // TAC is checked against the pool word
-        for (uint256 i; i < n; ++i) {
-            if (touched[i] == asset) return n;
-        }
-        touched[n] = asset;
-        return n + 1;
-    }
-
-    /// @dev The plain-asset totals list (asset ‖ total, strictly ascending by asset): each listed total must be what this
-    ///      contract holds for that asset, and every asset the block moved must be listed.
-    function _checkTotals(bytes calldata totals, bytes32 want, bytes32[] memory touched, uint256 nTouched) internal view {
-        if (totals.length % TOTAL_LEN != 0) revert BadList(10);
-        uint256 n = totals.length / TOTAL_LEN;
-        if (_listHash(10, n, totals) != want) revert BadList(10);
-        bytes32 prev;
-        for (uint256 i; i < n; ++i) {
-            bytes32 asset = bytes32(totals[TOTAL_LEN * i:TOTAL_LEN * i + 32]);
-            if (i != 0 && uint256(asset) <= uint256(prev)) revert BadList(10);
-            prev = asset;
-            if (asset == TAC_ASSET || !assets[asset].listed) revert NotListed(asset);
-            if (uint256(bytes32(totals[TOTAL_LEN * i + 32:TOTAL_LEN * (i + 1)])) != inChain[asset]) revert Insolvent();
-        }
-        for (uint256 t; t < nTouched; ++t) {
-            bool found;
-            for (uint256 i; i < n && !found; ++i) {
-                found = bytes32(totals[TOTAL_LEN * i:TOTAL_LEN * i + 32]) == touched[t];
-            }
-            if (!found) revert BadList(10);
-        }
-    }
-
     /// @dev A block's migrations out: the lists checked against the words the proof committed, the hash of the moves kept for
     ///      successors, and each successor's total of each asset credited to it (`owed`), never pushed, so a successor that
     ///      refuses a payment cannot hold a block back.
@@ -557,10 +511,8 @@ contract TacitBlocksV2 {
         bytes calldata totals,
         bytes32 movesHash,
         bytes32 totalsHash,
-        uint256 h,
-        bytes32[] memory touched,
-        uint256 nTouched
-    ) internal returns (uint256) {
+        uint256 h
+    ) internal {
         if (moves.length % MIGRATION_LEN != 0 || _listHash(8, moves.length / MIGRATION_LEN, moves) != movesHash) revert BadList(9);
         if (totals.length % MIGRATION_TOTAL_LEN != 0) revert BadList(10);
         uint256 n = totals.length / MIGRATION_TOTAL_LEN;
@@ -578,10 +530,8 @@ contract TacitBlocksV2 {
             inChain[asset] -= out;
             migrated[h][to][asset] += out;
             owed[asset][to] += out * a.unitScale;
-            nTouched = _touch(touched, nTouched, asset);
             emit Migrated(h, to, asset, out);
         }
-        return nTouched;
     }
 
     /// @notice Pays `to` what exits and migrations have credited it in `asset`. Anyone may call it.

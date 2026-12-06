@@ -98,7 +98,6 @@ contract TacitBlocksV2Test is Test {
     struct Blk {
         bytes deposits;
         bytes exits;
-        bytes totals;
         bytes migrations;
         bytes migrationTotals;
         uint256 pool;
@@ -123,7 +122,6 @@ contract TacitBlocksV2Test is Test {
         w[9] = SPEND_VK;
         w[10] = bytes32(uint256(chain.queued()));
         w[11] = chain.queueHash(chain.queued());
-        w[12] = _lh(10, b.totals.length / 64, b.totals);
         w[14] = bytes32(block.timestamp);
         w[16] = _lh(8, b.migrations.length / 84, b.migrations);
         w[17] = _lh(9, b.migrationTotals.length / 96, b.migrationTotals);
@@ -134,7 +132,6 @@ contract TacitBlocksV2Test is Test {
     function _lists(Blk memory b) internal pure returns (TacitBlocksV2.Lists memory l) {
         l.deposits = b.deposits;
         l.exits = b.exits;
-        l.totals = b.totals;
         l.migrations = b.migrations;
         l.migrationTotals = b.migrationTotals;
     }
@@ -175,7 +172,6 @@ contract TacitBlocksV2Test is Test {
         _depositTac(1e11, 1e11, bytes32(uint256(2)));
         Blk memory b;
         b.deposits = bytes.concat(_dep(ETH, 0, 5e8, bytes32(uint256(1))), _dep(TAC, 1e11, 1e11, bytes32(uint256(2))));
-        b.totals = abi.encode(ETH, uint256(5e8));
         b.pool = 1e11;
         b.shares = 1e11;
         _land(b);
@@ -211,7 +207,6 @@ contract TacitBlocksV2Test is Test {
         _depositEth(1e8, bytes32(uint256(1)));
         Blk memory b;
         b.deposits = _dep(ETH, 0, 1e8, bytes32(uint256(1)));
-        b.totals = abi.encode(ETH, uint256(1e8));
         bytes memory words = _words(b);
         TacitBlocksV2.Lists memory l = _lists(b);
 
@@ -242,7 +237,6 @@ contract TacitBlocksV2Test is Test {
         _depositEth(1e8, bytes32(uint256(1)));
         Blk memory b;
         b.deposits = _dep(ETH, 0, 1e8, bytes32(uint256(1)));
-        b.totals = abi.encode(ETH, uint256(1e8));
         (bytes[] memory proofs, uint8[] memory which) = _two();
         bytes memory words = _words(b);
         TacitBlocksV2.Lists memory l = _lists(b);
@@ -268,7 +262,6 @@ contract TacitBlocksV2Test is Test {
         _seed();
         Blk memory b;
         b.exits = bytes.concat(abi.encode(ETH, uint256(2e8), uint256(uint160(bob))), abi.encode(TAC, uint256(4e10), uint256(uint160(bob))));
-        b.totals = abi.encode(ETH, uint256(3e8));
         b.pool = 1e11 - 4e10;
         b.shares = 1e11 - 4e10;
         _land(b);
@@ -285,7 +278,6 @@ contract TacitBlocksV2Test is Test {
         _seed();
         Blk memory b;
         b.exits = abi.encode(ETH, uint256(6e8), uint256(uint160(bob))); // more ETH than its notes hold
-        b.totals = abi.encode(ETH, uint256(0));
         b.pool = 1e11;
         b.shares = 1e11;
         (bytes[] memory proofs, uint8[] memory which) = _two();
@@ -295,22 +287,17 @@ contract TacitBlocksV2Test is Test {
         chain.land(words, proofs, which, l);
     }
 
-    function test_totalsMustMatchAndCoverEveryMovedAsset() public {
-        _depositEth(1e8, bytes32(uint256(1)));
+    function test_reservedWordsMustBeZero() public {
         Blk memory b;
-        b.deposits = _dep(ETH, 0, 1e8, bytes32(uint256(1)));
+        bytes32[19] memory w = abi.decode(_words(b), (bytes32[19]));
         (bytes[] memory proofs, uint8[] memory which) = _two();
-        // missing: the block moved ETH but lists no total for it
-        bytes memory words = _words(b);
-        TacitBlocksV2.Lists memory l = _lists(b);
-        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadList.selector, uint8(10)));
-        chain.land(words, proofs, which, l);
-        // wrong: a total the contract does not hold
-        b.totals = abi.encode(ETH, uint256(2e8));
-        words = _words(b);
-        l = _lists(b);
-        vm.expectRevert(TacitBlocksV2.Insolvent.selector);
-        chain.land(words, proofs, which, l);
+        w[12] = bytes32(uint256(1));
+        vm.expectRevert(TacitBlocksV2.BadPublicValues.selector);
+        chain.land(abi.encode(w), proofs, which, _lists(b));
+        w[12] = 0;
+        w[13] = bytes32(uint256(1)); // migration-in claims are not open yet
+        vm.expectRevert(TacitBlocksV2.BadPublicValues.selector);
+        chain.land(abi.encode(w), proofs, which, _lists(b));
     }
 
     function test_tacPoolMustMatch() public {
@@ -332,7 +319,6 @@ contract TacitBlocksV2Test is Test {
         bytes32 item = bytes32(uint256(0x17e));
         b.migrations = abi.encodePacked(succ, ETH, item);
         b.migrationTotals = abi.encode(uint256(uint160(succ)), ETH, uint256(1e8));
-        b.totals = abi.encode(ETH, uint256(4e8));
         b.pool = 1e11;
         b.shares = 1e11;
         _land(b);
@@ -392,7 +378,6 @@ contract TacitBlocksV2Test is Test {
         chain.deposit{value: 1 ether}(ETH, 0, 1e8, bytes32(uint256(3)), 0, alice);
         Blk memory b; // exits still land
         b.exits = abi.encode(ETH, uint256(1e8), uint256(uint160(bob)));
-        b.totals = abi.encode(ETH, uint256(4e8));
         b.pool = 1e11;
         b.shares = 1e11;
         _land(b);
@@ -437,7 +422,7 @@ contract TacitBlocksV2Test is Test {
         vm.expectRevert(TacitBlocksV2.NotYourTurn.selector);
         chain.land(words, proofs, which, l);
         vm.warp(block.timestamp + 601); // the window has passed: anyone may land
-        b = Blk("", "", "", "", "", 0, 0);
+        b = Blk("", "", "", "", 0, 0);
         words = _words(b);
         vm.prank(bob);
         chain.land(words, proofs, which, l);
