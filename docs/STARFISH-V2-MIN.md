@@ -1,97 +1,78 @@
-# Starfish V2-min: a TAC + ETH successor to the tacit chain (scope, draft 1)
+# Starfish staging ground: pay pool v2 for ETH and TAC (scope, draft 2)
 
 Draft for the core team, 2026-12-07. Facts are checked against `origin/main` and mainnet as marked; everything else is proposal.
-Companion to `STARFISH-V2.md`.
+Companion to `STARFISH-V2.md`. Code: `contracts/starfish/` (local branch `starfish-spec`).
 
-## Goal
+## What it is
 
-The smallest successor to `TacitBlocks` that:
+A new place on Ethereum to deposit ETH and TAC, and to move existing deposits into, that is also a working mixer: deposit
+any amount, send privately, withdraw through a relayer. It is the live pay pool (`TacitEvmPool`) with the smallest change
+that removes BN254: the proof becomes opaque bytes for a hash-based verifier. When a fuller Tacit system is ready (more
+assets, the V2 chain), holders move again the same way they move in.
 
-1. holds TAC and ETH as private notes;
-2. charges every fee in TAC;
-3. takes users in from the tacit chain (the migrate step), the pay pool and v1 (one transaction each), and plain wallets;
-4. uses no BN254 anywhere.
+## Contracts (35 tests pass, 2026-12-07)
 
-## Kept from the live chain
-
-- **Landing:** a block lands only on top of the current state digest; leader turns with a window, after which anyone may land; the
-  forced-spend queue (`FORCE_DELAY`, `MAX_FORCED`); deposits a depositor can reclaim after `RECLAIM_AFTER`; exits credit `owed`
-  and `withdraw` pays out.
-- **Data:** every list a block publishes is in calldata (or blobs) and checked against the list hashes in the proof's public words,
-  so anyone can rebuild the state from them.
-- **Notes and memos:** sorted leaves, the nullifier tree, fixed-length hybrid ML-KEM-768 + secp256k1 memos, and a chain binding
-  derived from the chain id and the contract's address.
-- **No owner, no upgrade key, no pause,** and `OP_MIGRATE` out to V2's own successor.
-
-## What changes
-
-1. **Two assets.** A note carries its asset, TAC or ETH. TAC keeps the share model, so fees raise every TAC share's worth. ETH
-   notes hold plain values: no yield on ETH, which is the simplest version.
-2. **Fees in TAC.** Every spend pays its fee from a TAC input (the fee leg): an ETH payment is ETH in and out, plus one TAC input
-   and TAC change. An ETH-only user therefore needs some TAC before their first private ETH payment (decision 1).
-3. **Proofs.** Client spends are proven with a hash-based zero-knowledge proof, and the block proof is checked on Ethereum without
-   BN254 (`STARFISH-V2.md` 4.3 and T2).
-4. **Ways in.**
-   - **From the tacit chain:** claims of `OP_MIGRATE` moves under rules R1 to R5. Amounts stay hidden.
-   - **From the pay pool:** the deployed router's `withdrawAndCall` withdraws into a one-time escrow and calls V2's deposit in the
-     same transaction (its selector `0x108c875c` is in the mainnet router's code, checked 12-07). The pool hides which note left;
-     the amount is public.
-   - **From v1:** the deployed `ConfidentialRouter`'s exit recipes run calls from a one-time escrow, and V2's deposit is an allowed
-     target (`activateExit`, selector `0x1699fd5b`, is in the mainnet router's code, checked 12-07). Same privacy as the pay pool.
-   - **From a wallet:** ETH and TAC deposits, as today.
-   - A deposit names a refund address, because an escrow cannot reclaim a deposit that is never taken in.
-5. **Ways out.** Exits to an address for both assets, and `OP_MIGRATE` to V2's successor.
-
-## Cut from V2-min
-
-Hops into v1 (v1 is being retired), locks and adaptor swaps (the fast bridge), anything on Bitcoin, swaps between ETH and TAC,
-CDPs and other tokens. Each can come back in a later chain.
-
-## Ethereum limits the design must fit
-
-From the comments in src-company's `PQExecutor.sol`, still to verify against the EIPs:
-
-- **Gas per transaction is capped at 2^24 = 16,777,216 (EIP-7825).** A block's proof check, plus everything else `land` does,
-  must fit in one transaction or be split across several.
-- **About 128 KB per transaction for public mempool relay.** A block's proof and lists must fit, or move to blobs or a private
-  relay.
-
-## Post-quantum co-signatures: optional defence in depth
-
-`PQExecutor.sol` authorizes wallet actions with hash-based signatures (SLH-DSA, WOTS/XMSS) through pinned verifier contracts. Its
-comments put an SLH-DSA-SHA2-128s signature at about 1.1M gas with its calldata.
-
-- **It cannot check that a block is valid.** A signature says who approved a block, not that its spends are sound, so it does not
-  replace the proof.
-- **It can add a second, independent requirement:** a block lands only with a valid proof and k-of-n post-quantum co-signatures
-  from block checkers. A broken proof system alone could not land a forged block, and neither could the signers alone.
-- **Cost:** k signatures per block in gas; landing depends on the signers being online; and the "no one else holds a key" claim
-  weakens. A timeout after which the proof alone suffices restores liveness but brings the single point back (decision 3).
-
-## Work, in order
-
-| | What | Can start |
+| Contract | What | Change from what is live |
 |---|---|---|
-| W1 | Contract: a fork of `TacitBlocks` with an asset field, the fee leg, the ways in, and a deposit refund address | now, against a stub verifier |
-| W2 | Block program: a fork of tacit-block with two assets, the fee leg, migration claims with per-block caps, no hops or locks | now |
-| W3 | Client spend circuit in the T2 stack, and the wallet's prover | after T2 |
-| W4 | On-chain verifier (the T2 option) | after T2 |
-| W5 | Wallets: the migrate step on the live chain (T4); the V2 wallet (deposit, send, exit, claim); "move to V2" for pay pool and v1 through the existing routers | now |
-| W6 | Block builder and leader service for V2 | after W2 |
-| W7 | Audit, verifier first | before mainnet |
+| `StarfishPool` | One asset per pool: notes, transfers with change, deposit and withdraw in one relation | `transact()` and `_settle()` are the live pay pool's, except the proof is `bytes` and the 11 public inputs are 32-byte words (no BN254 field); the empty root is a constructor input; plus the verifier set and retirement below |
+| `StarfishBoxes` | Deposit boxes: an address per deposit intent that anything can pay with a plain transfer; anyone completes it into the pool with the owner's proof, or it refunds after the deadline | The live router's deposit boxes, on their own |
+| `StarfishPoolFactory` | Opens the pool and boxes for any asset (ETH is `address(0)`), one pool per asset | New, about 50 lines |
+
+**Verifier set.** Each pool is fixed at deployment to one to four verifiers. Governance picks the live one and may retire one
+for good; it can never point the pool at other code. With no governance address the first verifier is fixed forever.
+
+**Retirement.** Governance may name a successor once; from then on the pool refuses deposits, and withdrawals and transfers
+stay open.
+
+**Why one pool per asset.** It is the smallest change to the live code. A single contract holding every asset would carry
+the same logic and the same exposure to a forged proof, but needs per-asset accounting added to keep one odd token from
+touching the others; it also adds no privacy, because assets do not convert inside the pool. The app shows ETH and TAC as
+one place.
+
+## Ways in
+
+- **v1 (tETH and TAC):** v1's deployed exit recipes run calls from a one-time escrow (`activateExit`, selector
+  `0x1699fd5b`, in the mainnet router's code), so an exit can deposit straight into the pool in the same transaction.
+  The pool hides which v1 note left; the amount is public.
+- **Tornado Cash (ETH):** a Tornado withdrawal pays a deposit box address; anyone then completes it into the pool, or it
+  refunds after its deadline. Tornado's contracts need no change.
+- **The tacit chain (TAC):** exit, then deposit (directly or through a box).
+- **A wallet or an exchange:** deposit directly, or pay a box.
+
+## Ways out
+
+Withdraw to any address. To move into a successor, withdraw into the successor's own deposit box: nothing more is needed
+in this pool.
+
+## ERC-20s
+
+Any ERC-20 gets its own pool from the factory. Not supported: rebasing tokens (use the wrapped form, e.g. wstETH) and
+fee-on-transfer tokens (refused at deposit).
+
+## Still needed before anything goes live
+
+1. **The relation in a hash-based proof system** (the same 2-in/2-out statement as `dapp/circuits/evm-pool/transact.circom`)
+   and the client prover. Waits on T2.
+2. **The hash-based verifier** for it on Ethereum, audited. Waits on T2.
+3. **The empty-tree root** under the relation's hash, a constructor input.
+4. **App:** deposit and move-in flows (v1 exit recipe, Tornado box), relayers.
 
 ## Risks
 
-- The verifier: its gas and its audit are the largest risk.
-- Client prove time on phones.
-- Fee-in-TAC friction for ETH-only users.
-- Pool-to-V2 moves show their amounts; standard sizes help.
-- A move out of a BN254 system is only as trustworthy as that system on the day it lands, so users should move early.
+- **Gas:** each transaction checks its own proof on-chain, likely a few million gas per withdrawal (T2 measures it): fine
+  for large notes, costly for small payments. The V2 chain later spreads the cost over a block.
+- **The verifier and the relation** carry the security; the pool code is the reviewed live design.
+- **Tornado's funds** include proceeds of large hacks. A direct path from Tornado brings them into the anonymity set and
+  points them at us. The association-set model the app already has (deposits reviewed before they join the set, a public
+  exit otherwise) is an option for that path; get legal advice before promoting it.
+
+## Later: the V2 chain
+
+The rollup scope of draft 1 (many assets in one crowd, fees in TAC, the migrate step from the tacit chain, a block proof
+on Ethereum) stays the next step after the staging ground, with z's decisions recorded: a TAC input pays every spend's
+fee, and ETH notes are plain values.
 
 ## Decisions for z
 
-1. The fee leg: a TAC input in every spend (simplest), or a prepaid TAC fee balance?
-2. ETH notes: plain values (simplest), or shares that earn?
-3. Post-quantum co-signatures: yes or no, and if yes, who signs?
-4. Leader seats: keep them as they are?
-5. A target date for the testnet.
+1. Who is governance for the verifier set and retirement (the ops multisig, the DAO executor, or none)?
+2. Does the Tornado path use the association-set model?
