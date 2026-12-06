@@ -15,6 +15,7 @@
 //   await s.step() -> { did }      s.info() -> what /info shows
 
 import { checkDeposit, sendDeposit, waitMined, settleDeposit, GAS_KEPT } from './shield-core.mjs';
+import { depositCode } from './settle-core.mjs';
 
 const TICKER = 'cETH';
 const UNIT = 10n ** 10n;                                          // wei in one pool unit
@@ -92,17 +93,25 @@ export function makeShield({ cfg, ux, key, address, quiet = async () => true, tu
     if (p.retryAt && now() < p.retryAt) return { did: 'wait' };
     // the deposit is rebuilt from its index: the same note, so the settle is the one the deposit asked for
     const built = await ux.buildRouterWrap({ walletPriv: key, amountWei, ticker: TICKER, index: p.index });
+    // A deposit the pool shows as settled already (the settle was made some other way, by hand or by a retry that was answered late) is done: asked to settle again, the relay
+    // or the pool would refuse it each time and the shield would stay on this record for good. Only the pool's own status says so; a status that cannot be read changes nothing.
+    const done = async (how) => {
+      st.pending = null; st.nextIndex = p.index + 1; st.shielded = String(BigInt(st.shielded) + amountWei); st.count += 1; st.lastTx = p.tx; st.lastAt = now();
+      bal = null; nextAt = now() + cfg.everySecs;
+      await keep();
+      log({ level: 'info', msg: how === 'pool' ? 'auto-shield: shielded (the pool shows the deposit settled already)' : 'auto-shield: shielded', eth: eth(amountWei), index: p.index, tx: p.tx });
+      if (how === 'pool' && p.settleFails) alert({ level: 'info', msg: 'auto-shield: the deposit that was waiting for its settle is settled in the pool; the shield goes on', tx: p.tx, index: p.index });
+      return { did: 'shielded', amount: amountWei };
+    };
+    if (built.depositId && await depositCode(ux, built.depositId) === 2) return done('pool');
     try { await settleDeposit({ ux, key, address, sent: { ...built, from: p.src || address, txHash: p.tx }, turn }); }
     catch (e) {
+      if (built.depositId && await depositCode(ux, built.depositId) === 2) return done('pool');     // the settle was taken all the same
       p.settleFails = (p.settleFails || 0) + 1; p.retryAt = now() + Math.min(3600, cfg.everySecs * p.settleFails); await keep();
       if (p.settleFails === 1 || p.settleFails === 6) alert({ level: p.settleFails === 1 ? 'warn' : 'error', msg: 'auto-shield: a deposit was made and its settle did not go through; the settle is asked again, the deposit is not repeated', tx: p.tx, index: p.index, tries: p.settleFails, error: err(e) });
       return { did: 'settle-retry' };
     }
-    st.pending = null; st.nextIndex = p.index + 1; st.shielded = String(BigInt(st.shielded) + amountWei); st.count += 1; st.lastTx = p.tx; st.lastAt = now();
-    bal = null; nextAt = now() + cfg.everySecs;
-    await keep();
-    log({ level: 'info', msg: 'auto-shield: shielded', eth: eth(amountWei), index: p.index, tx: p.tx });
-    return { did: 'shielded', amount: amountWei };
+    return done('settled');
   }
 
   async function step() {

@@ -12,6 +12,9 @@
 //   await w.deposit(wei)            → deposits from the user's wallet            → tx hash
 //   await w.send(bp1, wei)          → private payment                            → tx hash
 //   await w.withdraw(0x…, wei)      → out of the pool to any address             → tx hash
+//   await w.withdrawStealth({ to, amount, pq? }) → stealth exit from an ETH pool (scheme 1, or ERC-8441 scheme 3
+//                                     with pq: true): one withdraw-and-call pays a fresh one-time address and announces
+//                                     it in the same transaction. Off by default. A token pool refuses it.   → { hash, to, announce, kept }
 //   await w.quote(gas?)             → the relayer's { fee, receiveMin, … }, priced for a spend burning `gas` when given
 //                                     (needs relay)
 //   await w.bridgeOut(l2, wei, { l2Rpc }) → from the Ethereum pool to this wallet's private ETH address on Base
@@ -154,6 +157,7 @@ export async function makeEvmPoolWallet({ provider = null, chainId, identityKey,
     deposit: (wei, o) => w.deposit({ amount: wei, ...opts(o) }),
     send: (to, wei, o) => w.send({ to, amount: wei, ...opts(o) }),
     withdraw: (to, wei, o) => w.withdraw({ to, amount: wei, ...opts(o) }),
+    withdrawStealth: (a) => w.withdrawStealth(a),
     quote: (gas) => w.quote(gas),
     bridgeOut: (toChainId, wei, o = {}) => w.bridgeOut({ toChainId, amount: wei, l2Rpc: o.l2Rpc ? jsonRpc(o.l2Rpc) : null, maxFee: o.maxFee ?? null, onStep: o.onStep ?? (() => {}) }),
     toV1: (wei, commit, o = {}) => w.toV1({ amount: wei, commit, ...opts(o) }),

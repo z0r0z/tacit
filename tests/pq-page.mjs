@@ -75,7 +75,9 @@ async function run(browser, { label, delegate, viewport, pqid = null, used = fal
     throw new Error(`wallet: ${method}`);
   });
   await page.addInitScript(() => {
-    window.ethereum = { isMetaMask: true, on() {}, removeListener() {}, request: ({ method, params }) => window.__wallet(method, params || []) };
+    // a Proxy that passes no unknown keys through, as MetaMask's window.ethereum is (a guard mark left on it once broke connecting)
+    const target = { isMetaMask: true, on() {}, removeListener() {}, request: ({ method, params }) => window.__wallet(method, params || []) };
+    window.ethereum = new Proxy(target, { get: (t, k) => (typeof k === 'symbol' ? undefined : t[k]) });
   });
   // A stand-in passkey: its PRF output for any salt is the PQ ID root given (authenticator data with the backed-up bit set).
   if (pqid) await page.addInitScript((rootHex) => {
@@ -97,6 +99,32 @@ async function run(browser, { label, delegate, viewport, pqid = null, used = fal
   const neverSent = page.locator('#p-make .note', { hasText: 'never sent a transaction' });
   assert.equal(await neverSent.count(), !delegate && !used ? 1 : 0, 'the note on an account that has never sent a transaction');
   if (SHOTS) await page.screenshot({ path: join(SHOTS, `${label}-1-start.png`), fullPage: true });
+  // The site's help button (a round button fixed at the bottom right, as the real one is) steps aside on a phone while it sits over a button of
+  // this page, and not otherwise: a stand-in is put over the main button, then over bare page, then the window is made wide.
+  if (viewport.width <= 560) {
+    await page.waitForTimeout(1500);   // (the real one, when the page has loaded it, is the one used)
+    await page.evaluate(() => {
+      if (document.getElementById('hw')) return;
+      const hw = document.createElement('div'); hw.id = 'hw'; hw.className = 'hw';
+      hw.style.cssText = 'position:fixed;z-index:800;width:52px;height:52px;right:16px;bottom:76px';
+      hw.innerHTML = '<button class="hw-b" type="button" style="width:52px;height:52px"></button><section id="hw-p" hidden></section>';
+      document.body.append(hw);
+    });
+    const dodging = () => page.evaluate(() => ({ cls: document.documentElement.classList.contains('pq-dodge'), op: getComputedStyle(document.querySelector('#hw .hw-b')).opacity }));
+    const over = async (sel) => { const r = await page.locator(sel).first().boundingBox(); await page.evaluate(([y, x]) => { const h = document.getElementById('hw'); h.style.setProperty('bottom', 'auto', 'important'); h.style.right = 'auto'; h.style.top = `${y}px`; h.style.left = `${x}px`; }, [r.y + r.height / 2 - 26, r.x + r.width - 40]); await page.evaluate(() => dispatchEvent(new Event('resize'))); await page.waitForTimeout(500); };
+    await page.evaluate(() => scrollTo(0, 0));
+    await over('#p-make .btn');
+    const covering = await dodging();
+    assert.equal(covering.cls, true, 'the help button steps aside while it covers the main button');
+    assert.equal(covering.op, '0');
+    await over('.hero h1');
+    const clear = await dodging();
+    const under = await page.evaluate(() => { const r = document.getElementById('hw').getBoundingClientRect(); return [`hw ${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)} scroll ${Math.round(scrollY)}`, ...[...document.querySelectorAll('main button, main input, main textarea')].filter((e) => { const q = e.getBoundingClientRect(); return q.width && q.bottom > r.top - 10 && q.top < r.bottom + 10 && q.right > r.left - 10 && q.left < r.right + 10; }).map((e) => { const q = e.getBoundingClientRect(); return `${e.tagName}.${e.className} ${Math.round(q.left)},${Math.round(q.top)} ${Math.round(q.width)}x${Math.round(q.height)}`; })]; });
+    assert.equal(clear.cls, false, `and comes back where it covers nothing to tap (under it: ${under.join(', ') || 'nothing'})`);
+    assert.equal(clear.op, '1');
+    await page.evaluate(() => { const h = document.getElementById('hw'); for (const k of ['top', 'left', 'right', 'bottom']) h.style.removeProperty(k); });
+    await page.evaluate(() => dispatchEvent(new Event('resize')));
+  }
   let words, E;
   if (pqid) {
     // The PQ ID's phrase, as the Tacit chain's own code writes it, is what the person types back from.

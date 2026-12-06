@@ -397,17 +397,23 @@ test('the daemon\'s wiring: /info gains the totals, the target, the lean and the
 const E = (s) => BigInt(Math.round(Number(s) * 1e8)) * 10n ** 10n;         // ETH -> wei
 const memStore = () => { let rec = null; return { load: async () => rec, save: async (r) => { rec = JSON.parse(JSON.stringify(r)); }, get: () => rec }; };
 function shieldUx(o = {}) {
-  const c = { sent: [], settled: 0, history: 0, checks: 0 };
+  const c = { sent: [], settled: 0, history: 0, checks: 0, status: 0 };
   const ux = {
-    rpc: async (m) => {
+    cfg: { pool: '0xpool' },
+    rpc: async (m, p) => {
       if (m === 'eth_getBalance') return '0x' + o.bal().toString(16);
+      if (m === 'eth_call' && String(p[0].data).startsWith('0x7da9874f')) {          // depositStatus(bytes32): 0 none, 1 pending (the default), 2 consumed
+        c.status++; c.asked = String(p[0].data).slice(10);
+        if (o.statusFails) throw new Error('rpc down');
+        return '0x' + String(typeof o.status === 'function' ? o.status(c) : o.status ?? 1).padStart(64, '0');
+      }
       if (m === 'eth_call') { c.checks++; if (o.dup) throw new Error('execution reverted: 0xad2fa98e'); return '0x'; }
       if (m === 'eth_getTransactionCount') return '0x' + (o.nonce ?? 5).toString(16);
       if (m === 'eth_gasPrice') return '0x' + (o.gasPrice ?? 10n ** 9n).toString(16);
       if (m === 'eth_getTransactionReceipt') return o.receipt === undefined ? { status: '0x1' } : o.receipt;
       throw new Error('rpc ' + m);
     },
-    buildRouterWrap: async ({ index }) => ({ to: '0xrouter', value: '1', calldata: '0x01', index, permitType: 'native' }),
+    buildRouterWrap: async ({ index }) => ({ to: '0xrouter', value: '1', calldata: '0x01', index, permitType: 'native', depositId: '0x' + String(index).padStart(64, '0') }),
     routerWrap: async ({ amountWei, index }) => { c.sent.push({ amountWei, index }); return { txHash: '0x' + 'aa'.repeat(32), index }; },
     nextWrapIndex: async () => { c.history++; return 7; },
     relay: { state: async () => ({ state: 'ok' }) },
@@ -545,6 +551,43 @@ test('auto-shield: a settle that fails is alerted and asked again later, the dep
   assert.equal((await b.s.step()).did, 'shielded'); assert.equal(b.c.sent.length, 0);
   const r = mkShield({ bal: () => E('1'), receipt: { status: '0x0' } });
   assert.equal((await r.s.step()).did, 'halted'); assert.match(r.alerts[0].msg, /reverted/);
+});
+
+test('auto-shield: a deposit the pool shows settled already is counted as shielded, not asked to settle again for good', async () => {
+  const store = memStore();
+  let t = 1_000_000;
+  const o = { bal: () => E('1'), settleFails: true };
+  const a = mkShield(o, undefined, store, { now: () => t });
+  assert.equal((await a.s.step()).did, 'settle-retry'); assert.equal(a.c.sent.length, 1); assert.equal(a.alerts.length, 1);
+  assert.equal(a.c.status, 2, 'the pool was asked before the settle and once more when it failed');
+  assert.equal(a.c.asked, '0'.repeat(63) + '7', 'about the deposit of the wrap number the record names');
+  o.status = 2;                                                  // settled some other way: by hand, say
+  t += 1300;
+  const settledBefore = a.c.settled;
+  const r = await a.s.step();
+  assert.deepEqual([r.did, r.amount], ['shielded', 978950000000000000n], 'counted at the amount of the deposit');
+  assert.equal(a.c.settled, settledBefore, 'no settle was asked of the relay for a deposit that is settled');
+  assert.equal(a.c.sent.length, 1, 'and no second deposit');
+  const info = a.s.info(); assert.equal(info.pending, null, 'the record is struck'); assert.deepEqual([info.shielded.count, info.shielded.eth], [1, '0.9789']);
+  assert.equal(a.alerts.length, 2); assert.deepEqual([a.alerts[1].level, a.alerts[1].index], ['info', 7]); assert.match(a.alerts[1].msg, /settled in the pool; the shield goes on/);
+  assert.ok(a.logs.some((x) => /the pool shows the deposit settled already/.test(x.msg)));
+  const kept = store.get(); assert.equal(kept.pending, null); assert.equal(kept.nextIndex, 8, 'the next wrap number is the one after it'); assert.equal(kept.count, 1);
+  assert.notEqual((await a.s.step()).did, 'settle-retry', 'and it does not stay on that record');
+});
+
+test('auto-shield: a settle that errors but that the pool took all the same is counted once, and a status that cannot be read, or says pending, changes nothing', async () => {
+  const taken = mkShield({ bal: () => E('1'), settleFails: true, status: (c) => (c.status >= 2 ? 2 : 1) });
+  assert.equal((await taken.s.step()).did, 'shielded', 'the relay said no, the pool shows it consumed: done, no retry');
+  assert.equal(taken.alerts.length, 0, 'nothing was said before, so nothing is said now'); assert.equal(taken.s.info().shielded.count, 1); assert.equal(taken.s.info().pending, null);
+  const blind = mkShield({ bal: () => E('1'), settleFails: true, statusFails: true });
+  assert.equal((await blind.s.step()).did, 'settle-retry', 'a status that cannot be read: the settle goes on being asked');
+  assert.equal(blind.s.info().shielded.count, 0); assert.equal(blind.alerts.length, 1);
+  const waiting = mkShield({ bal: () => E('1'), settleFails: true, status: 1 });
+  assert.equal((await waiting.s.step()).did, 'settle-retry', 'pending in the pool: still asked again');
+  assert.equal(waiting.s.info().shielded.count, 0);
+  const none = mkShield({ bal: () => E('1'), settleFails: true, status: 0 });
+  assert.equal((await none.s.step()).did, 'settle-retry', 'not a deposit the pool knows: not counted as shielded');
+  assert.equal(none.s.info().shielded.count, 0);
 });
 
 test('auto-shield: ETH that falls with nothing of the provider\'s under way is alerted and nothing is sent that time', async () => {

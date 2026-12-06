@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { makeNftHoldings } from '../worker/src/nft-holdings.js';
 
 const REPO = 'z0r0z/tacit';
-const AUTOMATED = new Set(['codex']);      // accounts GitHub calls users that are tools; its own bots are left out by their type
+const AUTOMATED = new Set(['codex', 'claude']);      // accounts GitHub calls users that are tools; its own bots are left out by their type
 const API = 'https://api.tacit.finance', POINTS = 'https://tacit-points.onrender.com', HELP = 'https://tacit-helpdesk.onrender.com';
 const PRAXIS = 'https://tacit-praxis-ceremony.onrender.com/api/transcript';
 const GATEWAY = 'https://ipfs.filebase.io/ipfs';
@@ -161,7 +161,9 @@ async function swarm() {
   for (const url of feeds) {
     // back from today until the feed has been quiet for twelve days running
     for (let d = today, quiet = 0; quiet < 12 && d > today - 1000; d--) {
-      const j = await getJson(`${url}?day=${d}`);
+      // a feed keeps only its last days and answers 400 for older ones: that is the end of its records (any other failure still stops the run)
+      let j;
+      try { j = await getJson(`${url}?day=${d}`); } catch (e) { if (/HTTP 400\b/.test(e.message)) break; throw e; }
       if (!j.miners?.length) { quiet++; continue; }
       quiet = 0;
       for (const m of j.miners) { const a = String(m.miner).toLowerCase(); if (isAddress(a)) points.set(a, (points.get(a) || 0) + (Number(m.points) || 0)); }

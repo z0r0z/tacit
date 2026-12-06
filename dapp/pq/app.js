@@ -10,6 +10,7 @@ import { bodyType } from '../rpc-body.js';
 import { guardProvider, declinedWords } from '../wallet-prompts.js';
 import { announceWalletConnect, wcSheets, overlayHost, WC_PROJECT_ID } from '/walletconnect.js?cb=4740866f';
 import { ETH_NODES } from '/eth-nodes.js';
+import { ensureWeiNames, weiName } from '/wei-names.js?cb=5c01b5fc';
 
 const WORDS_SHA256 = '2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda';
 const C = makePqCore({ ml_dsa44, keccak_256, sha256, words: WORDS });
@@ -139,6 +140,7 @@ async function useAccount(a) {
   S.entry = null; S.kind = null; S.sent = null;
   paint();
   if (!S.account) return;
+  ensureWeiNames([S.account]); // so Q-Day can offer the connected account's .wei name as a default, once it resolves
   const at = S.account;
   const [entry, kind, count] = await Promise.all([readEntry(at), readKind(at), rpc('eth_getTransactionCount', [at, 'latest'])]);
   if (at !== S.account) return;
@@ -422,9 +424,29 @@ function checkPhrase() {
 
 // ── paint ──
 // Q-Day, the page's game, and the formation behind the page: loaded after the page is up, and quiet whenever words are on screen.
-const arcade = () => import('/pq/invaders.js?cb=d6a01053');
-const playQDay = () => arcade().then((m) => m.play()).catch(() => {});
+const arcade = () => import('/pq/invaders.js?cb=6af59fae');
+const playQDay = () => arcade().then((m) => m.play(S.account, () => (S.account ? weiName(S.account) : ''))).catch(() => {});
+// On a phone the site's help button (a round button fixed at the bottom right) steps aside, as it already does while the page scrolls down,
+// whenever it would sit over a button or a field of this page: the Connect button above all, which it covers on the first screen. (Rows and
+// links have a wide area to tap, so they do not make it step aside.)
+const phoneWidth = matchMedia('(max-width: 560px)');
+let dodging = false;
+function dodge() {
+  dodging = false;
+  const hw = document.getElementById('hw');
+  let hit = false;
+  if (hw && phoneWidth.matches && document.getElementById('hw-p')?.hidden !== false) {
+    const r = hw.getBoundingClientRect(), pad = 10;
+    for (const el of document.querySelectorAll('main button, main input, main textarea')) {
+      const b = el.getBoundingClientRect();
+      if (b.width && b.bottom > r.top - pad && b.top < r.bottom + pad && b.right > r.left - pad && b.left < r.right + pad) { hit = true; break; }
+    }
+  }
+  document.documentElement.classList.toggle('pq-dodge', hit);
+}
+const dodgeSoon = () => { if (!dodging) { dodging = true; requestAnimationFrame(dodge); } };
 function paint() {
+  dodgeSoon();
   document.documentElement.dataset.quiet = S.words || rotating() ? '1' : '';
   const chip = $('#wallet-chip');
   chip.hidden = false;
@@ -471,7 +493,7 @@ function makePanel() {
         e.contestedAt ? kv('Disputed', h('span', { class: 'err' }, day(e.contestedAt))) : null,
         S.tx ? kv('Transaction', scan(`tx/${S.tx}`, short(S.tx, 8))) : null),
       S.phase === 'done' ? h('div', { class: 'callout good' }, h('b', {}, 'Keep your 24 words safe. '), S.source === 'pqid' ? 'Your PQ ID phrase opens this backup too.' : 'They are the only way to use or change this backup.') : null,
-      S.phase === 'done' ? h('button', { class: 'btn ghost', type: 'button', onclick: playQDay }, 'Celebrate: play Q-Day') : null,
+      S.phase === 'done' ? h('button', { class: 'btn ghost', type: 'button', onclick: playQDay }, 'Play Q-Day') : null,
       e.permanent ? null : h('button', { class: 'linkbtn', type: 'button', onclick: rotStart }, 'Change the backup key'),
       OUT.make];
   }
@@ -503,6 +525,8 @@ function makePanel() {
   return [head, steps(2),
     h('p', { class: 'lbl' }, S.source === 'pqid' ? 'Type these words from your PQ ID phrase.' : 'Type these words from your copy.'),
     ...askPanel('reg', S.kind === '7702' ? 'Sign and register' : 'Register', register),
+    // what the wallet is about to show, so the prompt is no surprise
+    h('p', { class: 'note' }, `Your wallet will ask for ${S.kind === '7702' ? 'a signature, then ' : ''}one transaction to the registry: 0 ETH, gas only. The registry holds no funds and cannot move yours.`),
     h('button', { class: 'linkbtn', type: 'button', onclick: () => { S.phase = 'phrase'; paint(); } }, S.source === 'pqid' ? 'I don’t have it written down' : 'Show the words again'),
     S.source !== 'pqid' ? null : h('button', { class: 'linkbtn', type: 'button', onclick: () => { forget(); S.phase = 'idle'; paint(); } }, 'Use a new phrase instead'),
     OUT.make];
@@ -571,8 +595,24 @@ function boot() {
   // A wallet that already trusts this site gives the account without a prompt.
   p?.request?.({ method: 'eth_accounts' }).then((a) => { if (a?.[0] && !chosen) { chosen = p; useAccount(a[0]).catch(() => {}); } }).catch(() => {});
   window.addEventListener('pagehide', forget);
-  $('#play').addEventListener('click', playQDay);
+  addEventListener('scroll', dodgeSoon, { passive: true });
+  addEventListener('resize', dodgeSoon);
+  // (the help button is added after the page loads)
+  if (document.getElementById('hw')) dodgeSoon();
+  else { const seen = new MutationObserver(() => { if (document.getElementById('hw')) { seen.disconnect(); dodgeSoon(); } }); seen.observe(document.body, { childList: true }); }
+  for (const b of [$('#play'), $('#play-top')]) b?.addEventListener('click', playQDay);
+  // How many accounts have a backup (the API counts the registry's events on every chain; it answers nothing until it has caught up)
+  fetch('https://api.tacit.finance/pq/stats').then((r) => (r.ok ? r.json() : null)).then((j) => {
+    if (!j || j.behind || !(j.accounts > 0)) return;
+    const n = j.accounts, c = $('#count');
+    c.replaceChildren(h('b', {}, n.toLocaleString('en-US')), ` account${n === 1 ? ' has' : 's have'} a quantum-safe backup on the registry`);
+    c.hidden = false;
+  }).catch(() => {});
   paint();
-  setTimeout(() => arcade().then((m) => m.sky()).catch(() => {}), 1500);
+  // a shared score links to /pq/#qday, which opens the game
+  if (location.hash === '#qday' || location.hash.startsWith('#qday?')) playQDay();
+  // The faint sky is decoration: it waits until the page has been idle a while, and is skipped on slow or data-saving phones.
+  const lean = navigator.connection?.saveData || (navigator.deviceMemory || 8) <= 2 || (navigator.hardwareConcurrency || 8) <= 2;
+  if (!lean) setTimeout(() => (self.requestIdleCallback || setTimeout)(() => arcade().then((m) => m.sky()).catch(() => {}), { timeout: 4000 }), 5000);
 }
 boot();

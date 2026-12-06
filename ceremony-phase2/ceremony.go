@@ -65,6 +65,24 @@ func Write(p *mpcsetup.Phase2, path string) error {
 	return os.Rename(tmp, path)
 }
 
+// Succinct's last Phase 2 file of the SP1 v6.1.0 setup, the file this chain continues from.
+const (
+	BaseIndex  = 17
+	BaseSHA256 = "bf6f7799c77a90009ae356fd0d3a69a91cf153825e6762ce344fe804cf5db2df"
+)
+
+// CheckBase reports an error unless the file at path has the SHA-256 want (BaseSHA256 for Succinct's phase2-17).
+func CheckBase(path, want string) error {
+	got, err := FileSHA256(path)
+	if err != nil {
+		return err
+	}
+	if got != want {
+		return fmt.Errorf("%s is not Succinct's phase2-%d: its sha256 is %s, the pinned one is %s", path, BaseIndex, got, want)
+	}
+	return nil
+}
+
 // Hash is the contribution hash: SHA-256 of the serialized accumulator (as semaphore-gnark-11 computes it).
 func Hash(p *mpcsetup.Phase2) (string, error) {
 	h := sha256.New()

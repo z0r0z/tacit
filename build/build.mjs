@@ -244,7 +244,7 @@ const HARNESS_CB_FILES = ['../tests/swap-harness/app.js', '../tests/swap-harness
 // dapp/splitter/ is the tip splitter page: its encodings and the contract's creation code first, then app.js, then the page.
 const SPLITTER_CB_FILES = ['splitter/abi.js', 'splitter/bytecode.js', 'splitter/app.js', 'splitter/index.html'];
 // dapp/pq/ is the quantum backup page: its core first, then app.js, then the page.
-const PQ_CB_FILES = ['pq/core.js', 'pq/app.js', 'pq/index.html'];
+const PQ_CB_FILES = ['pq/core.js', 'pq/sim.js', 'pq/invaders.js', 'pq/app.js', 'pq/index.html'];
 // dapp/relay/ is the public page on what the relay earns and spends and what the buyback has bought, the settles it holds for any sender, and
 // paying for its proofs: the encodings first, then the open board and the proofs panel, then app.js, then the page.
 const RELAY_CB_FILES = ['relay/abi.js', 'relay/open.js', 'relay/prove.js', 'relay/app.js', 'relay/index.html'];
@@ -366,6 +366,10 @@ function spxPageOf(text) {
   }
   const top = /    <div class="hero-t">\n      <h1 id="hero-h">[^\n]*<\/h1>\n      <p class="sub">[^\n]*<\/p>\n    <\/div>\n/, below = '  <section class="sx" id="how"', end = '<!-- chrome:head:end -->';
   if (text.split(top).length !== 2 || text.split(below).length !== 2 || text.split(end).length !== 2) throw new Error('index.html should have one hero title block, one #how section and one chrome:head:end marker: update spxPageOf in build/build.mjs');
+  // the Q-Day banner is the front page's own; SPX's page does not carry it
+  const qd = /    <div class="newsl qdn">[^\n]*<\/div>\n/;
+  if (text.split(qd).length !== 2) throw new Error('index.html should have one Q-Day banner: update spxPageOf in build/build.mjs');
+  text = text.replace(qd, '');
   const part = (name) => readFileSync(join(DAPP_DIR, 'spx', name), 'utf8').trimEnd();
   text = text.replace(top, () => `${part('hero.html')}\n`).replace(below, () => `${part('below.html')}\n\n${below}`)
     .replace(end, () => `${end}\n<link rel="preload" href="/fonts/orbitron-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">\n<link rel="preload" href="/fonts/space-mono-400-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">\n<link rel="stylesheet" href="/spx/spx.css?cb=${fileToken('spx/spx.css')}">`);

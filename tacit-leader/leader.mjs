@@ -43,6 +43,7 @@ import { feeTerms, readPrice, makeFeeDesk, admitPaying, blockReady, landCover } 
 import { archiveEntry, loadArchive } from './archive.mjs';
 import { hopsIn, hopKey, makeHopLedger, sweepHops } from './hops.mjs';
 import { exitsIn, makeExitLedger, payExits as payExitsPass } from './exits.mjs';
+import { makeAnnounceBook, withAnnounce, announceLeft, ANNOUNCER } from './announce.mjs';
 import { makeLooks, pickLooks } from './look.mjs';
 import { nodeEnv } from './node-env.mjs';
 import { makeBoardProver } from '../worker-relay/src/lib/board-prover.js';
@@ -172,16 +173,45 @@ function hopsFromArchive(upTo) {
 const PAY_OUT = env.PAY_OUT_EXITS !== '0';
 const EXIT_RECENT = Number(env.EXIT_ARCHIVE_BLOCKS || 1000);
 const exitLedger = makeExitLedger({ rest: Number(env.EXIT_REST_SECS || 300) * 1000 });
+// Stealth exits (announce.mjs): a spend that carried an ERC-5564 announcement has it sent before its payout. ANNOUNCE_EXITS=0 leaves them out.
+// ANNOUNCE_PQ=1 also sends ERC-8441 scheme 3 (post-quantum) ones, which the node takes only with TACIT_PQ_EXITS=1. The book is kept in a file next to
+// the archive, so a restart between a landing and its payout still announces it; one whose exit was paid out by someone else is announced on its own
+// (announceLeft) after ANNOUNCE_GRACE_SECS, and one that never lands is let go after ANNOUNCE_KEEP_HOURS.
+const ANNOUNCE = env.ANNOUNCE_EXITS !== '0';
+const ANNOUNCE_FILE = join(ARCHIVE, 'announce-book.json');
+const ANNOUNCE_GRACE = Number(env.ANNOUNCE_GRACE_SECS || 120) * 1000;
+const ANNOUNCE_KEEP = Number(env.ANNOUNCE_KEEP_HOURS || 168) * 3600e3;
+const announceBook = makeAnnounceBook({
+  pq: env.ANNOUNCE_PQ === '1',
+  log,
+  store: {
+    read: () => (existsSync(ANNOUNCE_FILE) ? readFileSync(ANNOUNCE_FILE, 'utf8') : null),
+    write: (text) => { mkdirSync(ARCHIVE, { recursive: true }); writeFileSync(`${ANNOUNCE_FILE}.tmp`, text); renameSync(`${ANNOUNCE_FILE}.tmp`, ANNOUNCE_FILE); },
+  },
+});
 // what is owed is read through its own client: 8 seconds an endpoint and no retries before the next is asked, so a slow node does not outlast the pass's 30 s for the read
 const owedRpc = makeRpc(RPC_URL, { retries: 0, timeoutMs: 8_000 });
-const payExits = () => (PAY_OUT ? payExitsPass({
-  ledger: exitLedger, log,
-  owed: async (to) => (await view('owed(address)', ['uint256'], [to], BLOCKS, owedRpc))[0],
-  pay: async (to) => {
-    const chainId = num(await rpc.call('eth_chainId'));
-    return (await send(rpc, KEY, BLOCKS, new Uint8Array([...selector('withdraw(address)'), ...encode(['address'], [to])]), { chainId })).transactionHash;
-  },
-}).catch((e) => log({ payExitsFailed: String(e?.message || e).slice(0, 200) })) : null);
+const owedOf = async (to) => (await view('owed(address)', ['uint256'], [to], BLOCKS, owedRpc))[0];
+const payOut = async (to) => {
+  const chainId = num(await rpc.call('eth_chainId'));
+  return (await send(rpc, KEY, BLOCKS, new Uint8Array([...selector('withdraw(address)'), ...encode(['address'], [to])]), { chainId })).transactionHash;
+};
+const announceOut = async (data) => {
+  const chainId = num(await rpc.call('eth_chainId'));
+  return (await send(rpc, KEY, env.ANNOUNCER || ANNOUNCER, data, { chainId })).transactionHash;
+};
+const payExits = async () => {
+  if (PAY_OUT) await payExitsPass({
+    ledger: exitLedger, log,
+    owed: owedOf,
+    pay: ANNOUNCE ? withAnnounce({ book: announceBook, owed: owedOf, announce: announceOut, pay: payOut, log }) : payOut,
+  }).catch((e) => log({ payExitsFailed: String(e?.message || e).slice(0, 200) }));
+  if (ANNOUNCE && announceBook.size()) {
+    announceBook.expire(ANNOUNCE_KEEP);
+    await announceLeft({ book: announceBook, pending: (to) => PAY_OUT && exitLedger.has(to), announce: announceOut, graceMs: ANNOUNCE_GRACE, log })
+      .catch((e) => log({ announceLeftFailed: String(e?.message || e).slice(0, 200) }));
+  }
+};
 /// What the archive's files say landed: exits of the last EXIT_RECENT blocks are listed (the contract is asked before any is paid, so one long since paid costs a read).
 function exitsFromArchive(upTo) {
   let n = 0;
@@ -321,6 +351,7 @@ async function sync() {
     }
     // owed before anything that can fail below, and left to its own leader for a while: it sends its hops on itself, right after landing
     try { hopLedger.owe(hopsIn(call.lists.hops), { at: Date.now() + HOP_GRACE, height }); } catch (e) { log({ hopsNotKept: height, error: String(e.message || e) }); }
+    if (ANNOUNCE) try { announceBook.landed(call.lists.exits); } catch (e) { log({ announceNotNoted: height, error: String(e.message || e) }); }
     await node('POST', '/landed', landedBody(call.publicValues, lists));
     nodeHeight = height;
     log({ synced: height, by: lg.topics[2] && '0x' + lg.topics[2].slice(26) });
@@ -441,7 +472,7 @@ let desk = null;
 async function quoteFee() {
   const blk = await rpc.call('eth_getBlockByNumber', ['latest', false]);
   const price = await readPrice(async (to, data) => rpc.call('eth_call', [{ to, data }, 'latest']), desk.terms).catch(() => null);
-  const q = { ...desk.quote({ now: Math.floor(Date.now() / 1000), baseFee: BigInt(blk.baseFeePerGas || 0), price, tip: await suggestedTip(rpc) }), shieldCap: String(SHIELD_CAP) };
+  const q = { ...desk.quote({ now: Math.floor(Date.now() / 1000), baseFee: BigInt(blk.baseFeePerGas || 0), price, tip: await suggestedTip(rpc) }), shieldCap: String(SHIELD_CAP), pqExits: ANNOUNCE && env.ANNOUNCE_PQ === '1', stealthExits: ANNOUNCE };
   await node('POST', '/fee', q);
   return q;
 }
@@ -500,6 +531,7 @@ async function step() {
   // (a deposit already on Ethereum is not refused for a fee that moved a little: see fees.mjs desk.check)
   if (desk) await admitPaying({ desk, node, paying, ids, funded: async (d) => BigInt((await pendingOf(d))[0]) !== 0n, log });
   const pool = await node('POST', '/pending', {});
+  if (ANNOUNCE) announceBook.take(pool.spends);
   // the launch cap, before any inbox is swept for a shield over it
   const over = SHIELD_CAP > 0n ? pool.spends.filter((d) => d.deposit && BigInt('0x' + String(d.deposit).replace(/^0x/, '').slice(320, 384)) > SHIELD_CAP).map((d) => d.id) : [];
   if (over.length) {
@@ -606,6 +638,7 @@ async function step() {
   log({ landed: nodeHeight, tx: receipt.transactionHash, gas: num(receipt.gasUsed) });
   await sweepOwed();
   if (PAY_OUT) exitLedger.owe(exitsIn(l.exits));
+  if (ANNOUNCE) try { announceBook.landed(l.exits); } catch (e) { log({ announceNotNoted: nodeHeight, error: String(e.message || e) }); }
   await payExits();
 }
 
@@ -625,7 +658,7 @@ async function main() {
     desk = makeFeeDesk({ seed: CHAIN_SEED, chain, asset: tacAsset, terms: feeTerms(env) });
     log({ fee: await quoteFee().then((q) => q.fee) });
     setInterval(() => quoteFee().catch((e) => log({ feeNotQuoted: String(e.message || e) })), FEE_REFRESH);
-  } else await node('POST', '/fee', { fee: '0', shieldCap: String(SHIELD_CAP) });
+  } else await node('POST', '/fee', { fee: '0', shieldCap: String(SHIELD_CAP), pqExits: ANNOUNCE && env.ANNOUNCE_PQ === '1', stealthExits: ANNOUNCE });
   await replayArchive().catch((e) => log({ archiveReplayFailed: String(e.message || e) }));        // (never fatal: the logs are read for what it did not give)
   try { const [h] = await view('height()', ['uint256']); log({ hopsOwedFromArchive: hopsFromArchive(Number(h)), owed: hopLedger.items().length });
     if (PAY_OUT) log({ exitsFromArchive: exitsFromArchive(Number(h)) }); } catch (e) { log({ hopsArchiveUnread: String(e.message || e) }); }

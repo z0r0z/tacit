@@ -9,6 +9,11 @@ export const DEPOSIT_STATUS = '0x7da9874f';                    // depositStatus(
 export const STATUS_NAME = { 0: 'not a deposit of the pool', 1: 'pending', 2: 'settled already' };
 export const WRAP_SIGNATURE = 'Wrap(bytes32,bytes32,uint256)';
 
+// What the pool says of a deposit now: 0 none, 1 pending, 2 consumed (settled); null when it could not be read (callers then go on as if it were not settled).
+export async function depositCode(ux, depositId) {
+  try { return Number(BigInt(await ux.rpc('eth_call', [{ to: ux.cfg.pool, data: DEPOSIT_STATUS + String(depositId).slice(2) }, 'latest']))); } catch { return null; }
+}
+
 // the topic of the pool's Wrap event, from the keccak the caller has
 export const wrapTopic = (keccak256) => '0x' + Buffer.from(keccak256(Buffer.from(WRAP_SIGNATURE))).toString('hex');
 
