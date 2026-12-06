@@ -680,6 +680,29 @@ test('a Bitcoin fee above 2% of the amount is said with the quote, and a start n
   assert.equal(cheap.highFee, null, 'at the usual rate there is nothing to accept');
 });
 
+test('a high Bitcoin fee comes with the amount to swap instead: whole, above what was asked, and a quote at it has no high fee left, going each way', async () => {
+  const w = pairWorld();
+  await w.ready();
+  const dear = Object.assign(Object.create(Object.getPrototypeOf(w.uBtc)), w.uBtc, { feeRate: async () => 40 });
+  const pair = w.makePair({ btc: dear });
+  // Bitcoin for ETH: the fee is a share of what is paid, so the amount is the one at which that share is 80% of the 2% line
+  w.lEvm.fund(w.fwd.quoter.price(SATS * 20n).evmAmount, 'inv0');
+  const b = await pair.quote({ dir: 'b2e', amount: SATS });
+  const fair = b.highFee.fairPay;
+  assert.ok(Number.isSafeInteger(fair) && BigInt(fair) > SATS, `a whole amount above the one asked (${fair})`);
+  assert.equal(BigInt(fair), (BigInt(b.networkFeeSats) * 100000n + 1599n) / 1600n, 'the fee is 1.6% of it, rounded up');
+  const calm = await pair.quote({ dir: 'b2e', amount: BigInt(fair) });
+  assert.equal(calm.highFee, null, `swapping that amount instead leaves nothing to accept (${JSON.stringify(calm.highFee)})`);
+  assert.ok(BigInt(calm.networkFeeSats) * 10000n <= calm.pay * 160n, 'the share is at most 1.6%');
+  // ETH for Bitcoin: the fee is a share of the sats sent, and the amount to swap is ETH, scaled the same way
+  const e = await pair.quote({ dir: 'e2b', amount: UNITS });
+  assert.ok(e.highFee, `ETH for Bitcoin at that rate has a high fee (${e.takeFeeSats} of ${e.get})`);
+  assert.ok(Number.isSafeInteger(e.highFee.fairPay) && BigInt(e.highFee.fairPay) > UNITS, `above the amount asked (${e.highFee.fairPay})`);
+  const ecalm = await pair.quote({ dir: 'e2b', amount: BigInt(e.highFee.fairPay) });
+  assert.equal(ecalm.highFee, null, `and swapping it instead leaves nothing to accept (${ecalm.takeFeeSats} of ${ecalm.get})`);
+  assert.ok(BigInt(Math.ceil(ecalm.takeFeeSats)) * 10000n <= ecalm.get * 160n + ecalm.get / 50n, 'the share is about 1.6%');
+});
+
 test('one press: a deposit that is mined but not yet a note starts an ETH-for-Bitcoin swap; the lock waits for the note and is made once it lands, and the swap ends done', async () => {
   const w = pairWorld();
   await w.ready();
