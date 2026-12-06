@@ -32,6 +32,8 @@ use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
 pub mod blob;
+pub mod poseidon2;
+mod poseidon2_constants;
 pub mod relation;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
@@ -1198,5 +1200,7 @@ fn blobs_hash(lists: &BlockData, blobs: &[u8]) -> Result<[u8; 32], String> {
     blob::claims(&stream, &commitments).map(|(_, h)| h).ok_or_else(|| "the blobs are not as many as the block's data fills".into())
 }
 
+#[cfg(test)]
+mod circuit_tests;
 #[cfg(test)]
 mod tests;

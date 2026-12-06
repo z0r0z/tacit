@@ -1,0 +1,5 @@
+[package]
+name = "tacit_spend_v2"
+type = "bin"
+
+[dependencies]
