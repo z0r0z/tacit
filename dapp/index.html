@@ -13,7 +13,7 @@
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-keepers.onrender.com" crossorigin>
 <script async src="/front-guard.js?cb=6924ffa7"></script>
-<script src="/front-route.js?cb=faf7239d"></script>
+<script src="/front-route.js?cb=303391bd"></script>
 <script type="module" src="/px-strip.js?cb=a9d5dc44" async fetchpriority="high"></script>
 <link rel="preload" href="/swap/card.css?cb=6be4f890" as="style">
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -36,7 +36,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=03d36926">
+<link rel="modulepreload" href="/front/main.js?cb=4be3961c">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -95,7 +95,7 @@
 <link rel="modulepreload" href="/wallet-avatar.js?cb=434041ab">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
 <link rel="modulepreload" href="/sheet.js?cb=243e0ad1">
-<link rel="modulepreload" href="/swap/card.js?cb=60e2223d">
+<link rel="modulepreload" href="/swap/card.js?cb=686fc9e4">
 <link rel="modulepreload" href="/trade/wallet.js?cb=497e124b">
 <link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
 <link rel="modulepreload" href="/trade/fmt.js?cb=172824e5">
@@ -1116,6 +1116,56 @@ a.btn { text-decoration: none; white-space: nowrap; }
 .row2 .btn { margin-top: 10px; }
 .link { background: none; border: 0; padding: 0; cursor: pointer; color: var(--mute); text-decoration: underline; text-underline-offset: 3px; font-size: 13px; }
 @media (hover: hover) { .link:hover { color: var(--ink); } }
+/* ── Private receive: where one-time payments are found and moved ── */
+#sheet-stealth h3 { margin: 28px 0 10px; font: 500 12px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--mute); }
+#sheet-stealth .st-lead { margin: 6px 0 0; font: 400 19px/1.35 var(--serif); letter-spacing: -.005em; color: var(--ink); text-wrap: balance; }
+#sheet-stealth details > summary { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; list-style: none; font-size: 13px; color: var(--mute); }
+#sheet-stealth details > summary::-webkit-details-marker { display: none; }
+#sheet-stealth details > summary::before { content: ''; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform .15s; }
+#sheet-stealth details[open] > summary::before { transform: rotate(45deg); }
+@media (hover: hover) { #sheet-stealth details > summary:hover { color: var(--ink); } }
+#sheet-stealth .st-how { margin-top: 12px; }
+#sheet-stealth details .note, #sheet-stealth .st-full .st-meta { margin: 8px 0 0; }
+.st-addr { display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 14px; background: var(--field); border: 1px solid var(--hair); border-radius: 14px; }
+.st-addr-v { flex: 1; min-width: 0; font: 500 14px/1.3 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#sheet-stealth .st-addr .btn { flex: none; width: auto; min-height: 38px; margin: 0; padding: 6px 18px; border-radius: 10px; }
+#sheet-stealth .st-addr .btn.ok { color: var(--ok); border-color: currentColor; }
+.st-full { margin-top: 10px; }
+.st-meta { font: 400 12.5px/1.5 var(--mono); color: var(--ink); overflow-wrap: anywhere; user-select: all; }
+.st-reg { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; padding: 12px 14px; border: 1px dashed var(--hair-2); border-radius: 14px; font-size: 13px; color: var(--mute); }
+.st-reg p { margin: 0; }
+.st-reg.ok { flex-direction: row; align-items: center; gap: 10px; border-style: solid; border-color: color-mix(in srgb, var(--ok) 35%, var(--hair)); background: color-mix(in srgb, var(--ok) 7%, transparent); color: var(--ink); }
+.st-reg.ok .st-ck { flex: none; color: var(--ok); }
+#sheet-stealth .st-reg .btn { min-height: 44px; margin: 0; }
+#sheet-stealth .st-scan { margin-top: 0; }
+.st-sub { margin: 10px 0 0; font-size: 12.5px; color: var(--mute); }
+.st-sub .link { font-size: 12.5px; }
+.st-sub .link:disabled { text-decoration: none; cursor: default; opacity: .6; }
+#sheet-stealth .st-about { margin-top: 6px; }
+#sheet-stealth #st-note:not(:empty) { margin: 14px 0 0; padding: 10px 12px; background: var(--field); border: 1px solid var(--hair); border-radius: 12px; }
+#sheet-stealth #st-note.err { color: var(--err); border-color: color-mix(in srgb, var(--err) 35%, var(--hair)); }
+.st-list { display: grid; gap: 12px; margin: 14px 0 0; padding: 0; list-style: none; }
+.st-row { padding: 16px; background: var(--field); border: 1px solid var(--hair); border-radius: 16px; }
+.st-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.st-amt { font: 400 28px/1.1 var(--serif); letter-spacing: -.01em; }
+.st-who { display: inline-flex; align-items: baseline; gap: 8px; font-size: 12.5px; color: var(--mute); }
+.st-who a { color: var(--mute); }
+.st-row .btn { margin-top: 14px; }
+.st-row .note { margin: 8px 0 0; font-size: 12.5px; }
+.st-row .note.warn, #sheet-stealth .note.warn { color: var(--warn); }
+.st-send { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--hair); }
+.st-send:first-child { margin-top: 12px; padding-top: 0; border-top: 0; }
+.st-or { display: block; font-size: 12.5px; color: var(--mute); }
+.st-send-row { display: flex; gap: 8px; margin-top: 8px; }
+.st-send-row .addr { flex: 1; min-width: 0; min-height: 46px; padding: 0 12px; font: 400 14px/1.4 var(--mono); color: var(--ink); background: var(--card); border: 1px solid var(--hair-2); border-radius: 12px; outline: none; }
+.st-send-row .addr:focus { border-color: var(--ink); }
+.st-row .st-send-row .btn { flex: none; width: auto; min-height: 46px; margin: 0; padding: 0 22px; border-radius: 12px; }
+.st-empty { margin: 14px 0 0; padding: 22px 16px; text-align: center; font-size: 13.5px; color: var(--mute); border: 1px dashed var(--hair-2); border-radius: 16px; }
+.st-gone { margin-top: 14px; }
+.st-gone .st-list { margin-top: 10px; }
+.st-gone .st-row { padding: 12px 14px; background: transparent; }
+@media (pointer: coarse) { .st-send-row .addr { font-size: 16px; } }
+@media (max-width: 480px) { .st-amt { font-size: 24px; } #sheet-stealth .st-lead { font-size: 17px; } }
 .actr-f .link, .callout .link, .status .link, .note .link { padding: 6px 2px; margin: -6px -2px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
@@ -1413,6 +1463,10 @@ html:is([data-sec="chains/notes"], [data-sec="tac/notes"]) #tpg-where { border: 
 .acm-p button { display: flex; align-items: center; gap: 12px; box-sizing: border-box; width: 100%; min-height: 42px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: var(--ink); font: 400 13px/1 var(--mono); text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .acm-p button svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; color: var(--mute); }
 .acm-p button:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
+.st-new { margin-left: auto; padding: 1px 8px; border-radius: 999px; background: var(--orange); color: #fff; font-size: 12px; font-weight: 600; line-height: 18px; }
+.st-new[hidden] { display: none; }
+#wallet.st-dot { position: relative; }
+#wallet.st-dot::after { content: ''; position: absolute; top: 2px; right: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--bg, #fff); }
 .acm-p hr { margin: 4px 8px; border: 0; border-top: 1px solid var(--hair); }
 @media (hover: hover) { .acm-p button:hover { background: var(--hair); } }
 @media (prefers-reduced-motion: reduce) { .acm-p { animation: none; } }
@@ -3003,6 +3057,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
           <div class="acm-k"><span>Your Tacit ID</span><b class="num" id="acct-id"></b></div>
           <button type="button" role="menuitem" data-acct="wallet" title="Your tacit1 address, the key's backup, where gas comes from"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h15a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11"/><path d="M16 14h.01"/></svg>Wallet and key</button>
           <button type="button" role="menuitem" data-acct="addresses" title="Your tacit1, Bitcoin and Ethereum addresses"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.2"/><path d="M13.5 13.5h3v3M20 13.5V20h-3.5M13.5 20h.01"/></svg>Addresses</button>
+          <button type="button" role="menuitem" data-acct="receive" title="Payments to your one-time addresses (st:eth:)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13h4l2 3h4l2-3h4"/><path d="M4 13l2.5-7h11L20 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg>Private receive<span class="st-new" data-st-new hidden></span></button>
           <button type="button" role="menuitem" data-acct="proofs" title="Prove with the relay or on this computer"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>Proofs</button>
           <hr>
           <button type="button" role="menuitem" data-acct="out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4"/><path d="M15 8l4 4-4 4"/><path d="M19 12H9"/></svg>Sign out</button>
@@ -3500,6 +3555,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=03d36926"></script>
+<script type="module" src="/front/main.js?cb=4be3961c"></script>
 </body>
 </html>
