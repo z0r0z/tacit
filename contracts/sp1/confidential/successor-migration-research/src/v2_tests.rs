@@ -1,5 +1,7 @@
 use super::*;
-use crate::{migrate, Generation, Predecessor, MAINNET_MAGIC, SUCCESSOR_DIGEST_DOMAIN};
+use crate::ancestry::*;
+use crate::{migrate, AnchorRecord, Generation, Predecessor, PredecessorView, MAINNET_MAGIC, SUCCESSOR_DIGEST_DOMAIN};
+use cxfer_core::bitcoin::double_sha256;
 use cxfer_core::ImtAccumulator;
 
 #[path = "../../provenance-voa/tests/common/mod.rs"]
@@ -224,29 +226,6 @@ fn legacy_pool_copy_must_equal_the_reflection_set() {
 // ───────────── etch-base commitment ─────────────
 
 #[test]
-fn etch_base_authenticates_from_a_real_etch() {
-    let ch = voa_chain::long_history();
-    let roots = ch.roots();
-    let b = EtchBase::authenticate(&ch.asset, &ch.etch_witness(), &roots, 1).unwrap();
-    let leaves = BaseLeaves::from_etch(&ch.asset, &ch.etch_witness(), &roots).unwrap();
-    assert_eq!(leaves.leaves(), &[b.leaf()]);
-    assert_eq!((b.asset(), b.etch_txid(), b.etch_height()), (ch.asset, ch.etch.txid, 1));
-    assert_eq!(b.commitment_hash(), cxfer_core::commitment_hash_compressed(&ch.c0).unwrap());
-}
-
-#[test]
-fn etch_base_refuses_wrong_asset_tampered_etch_and_zero_height() {
-    let ch = voa_chain::long_history();
-    let roots = ch.roots();
-    assert!(EtchBase::authenticate(&h(0x11), &ch.etch_witness(), &roots, 1).is_err());
-    let mut w = ch.etch_witness();
-    let last = w.tx.len() - 5;
-    w.tx[last] ^= 1;
-    assert!(EtchBase::authenticate(&ch.asset, &w, &roots, 1).is_err());
-    assert!(EtchBase::authenticate(&ch.asset, &ch.etch_witness(), &roots, 0).is_err());
-}
-
-#[test]
 fn every_etch_field_is_committed_and_tamper_breaks_resume() {
     let good = state();
     let attested = good.digest();
@@ -378,4 +357,209 @@ fn every_pool_and_context_field_is_committed() {
     let mut c2 = ctx();
     c2.generation = h(2);
     check("generation", digest(c2, s.clone(), p0.clone()));
+}
+
+// ───────────── Phase 7.4: shared ancestry and initialization ─────────────
+
+/// The long-history fixture's headers (etch block first) placed so the chain ends at `T = L + live`.
+struct Fx {
+    ch: voa_chain::Chain,
+    live: u32,
+}
+impl Fx {
+    fn new(live: u32) -> Self {
+        Fx { ch: voa_chain::long_history(), live }
+    }
+    fn n(&self) -> usize {
+        self.ch.headers.len()
+    }
+    fn tip(&self) -> u32 {
+        L as u32 + self.live
+    }
+    fn low(&self) -> u32 {
+        self.tip() - (self.n() as u32 - 1)
+    }
+    fn refs(&self) -> Vec<&[u8]> {
+        self.ch.headers.iter().map(|x| x.as_slice()).collect()
+    }
+    /// Hash of block L inside the chain.
+    fn prev_live(&self) -> Hash {
+        double_sha256(&self.ch.headers[(L as u32 - self.low()) as usize])
+    }
+    fn init(&self, segs: &[&[&[u8]]], live: u32, cont: Hash) -> Result<V2Initialization, InitError> {
+        initialize_with_asset::<Gen1>(&self.ch.asset, &scan(), 0, 0, h(7), START, cont, segs, live, &self.ch.etch_witness())
+    }
+}
+
+#[test]
+fn valid_single_segment_initializes() {
+    let fx = Fx::new(5);
+    let refs = fx.refs();
+    let init = fx.init(&[&refs], 5, fx.prev_live()).unwrap();
+    let a = &init.ancestry;
+    assert_eq!((a.live_height(), a.tip_height(), a.low()), (L as u32, fx.tip(), fx.low()));
+    assert_eq!(a.tip_hash(), double_sha256(fx.ch.headers.last().unwrap()));
+    assert_eq!(a.prev_live(), fx.prev_live());
+    let b = init.state.base();
+    assert_eq!((b.asset(), b.etch_txid(), b.etch_height()), (fx.ch.asset, fx.ch.etch.txid, fx.low()));
+    assert_eq!(b.commitment_hash(), cxfer_core::commitment_hash_compressed(&fx.ch.c0).unwrap());
+    let leaves = provenance_voa::BaseLeaves::from_etch(&fx.ch.asset, &fx.ch.etch_witness(), a.confirmed_roots_at(fx.low()).unwrap()).unwrap();
+    assert_eq!(leaves.leaves(), &[b.leaf()]);
+    assert_eq!((init.state.live_height(), init.state.processed()), (L, START - 1));
+    assert_eq!(init.prior_digest, init.state.digest());
+    init.state.verify_base(a, &fx.ch.etch_witness()).unwrap();
+    assert_eq!(init.state.authorize_recovery(&init.prior_digest), Err(V2Error::RecoveryDisabled));
+}
+
+#[test]
+fn legacy_handoff_authentication_is_preserved() {
+    let fx = Fx::new(5);
+    let refs = fx.refs();
+    let init = fx.init(&[&refs], 5, fx.prev_live()).unwrap();
+    let legacy = migrate::<Gen1>(Predecessor::Legacy(&scan()), 0, 0, h(7), START, fx.prev_live()).unwrap();
+    assert_eq!(init.rebased_from_digest, legacy.rebased_from_digest);
+    let live = AnchorRecord { digest: scan().digest(), consumed: 0, crossout: 0, tip: fx.prev_live() };
+    let none = AnchorRecord { digest: [0; 32], consumed: 0, crossout: 0, tip: [0; 32] };
+    assert_eq!(settle_v2(&PredecessorView { handoff: none, live }, &init), Ok(init.prior_digest));
+    let stale = AnchorRecord { digest: h(0x99), ..live };
+    assert_eq!(settle_v2(&PredecessorView { handoff: none, live: stale }, &init), Err(crate::Error::StaleAnchor));
+    let moved = AnchorRecord { tip: h(0x98), ..live };
+    assert_eq!(settle_v2(&PredecessorView { handoff: none, live: moved }, &init), Err(crate::Error::ContinuationTip));
+    // An undrained predecessor is refused by the legacy drain check before any ancestry work.
+    let r = initialize_with_asset::<Gen1>(&fx.ch.asset, &scan(), 1, 0, h(7), START, fx.prev_live(), &[&refs], 5, &fx.ch.etch_witness());
+    assert_eq!(r.err(), Some(InitError::Legacy(crate::Error::ConsumedNotDrained)));
+}
+
+#[test]
+fn two_linked_segments_match_one() {
+    let fx = Fx::new(5);
+    let refs = fx.refs();
+    let k = refs.len() / 2;
+    let one = fx.init(&[&refs], 5, fx.prev_live()).unwrap();
+    let two = fx.init(&[&refs[..k], &refs[k..]], 5, fx.prev_live()).unwrap();
+    assert_eq!(one.prior_digest, two.prior_digest);
+    assert_eq!((one.ancestry.tip_hash(), one.ancestry.low()), (two.ancestry.tip_hash(), two.ancestry.low()));
+    assert_eq!(two.ancestry.root_at(fx.low() + k as u32), one.ancestry.root_at(fx.low() + k as u32));
+}
+
+#[test]
+fn broken_segment_junctions_are_refused() {
+    let fx = Fx::new(5);
+    let refs = fx.refs();
+    let k = refs.len() / 2;
+    // A dropped header at the junction: both segments are valid chains on their own.
+    let r = Ancestry::verify(&[&refs[..k], &refs[k + 1..]], L, 5, &[0; 32]);
+    assert_eq!(r.err(), Some(AncestryError::Junction(1)));
+    // Segments out of order.
+    let r = Ancestry::verify(&[&refs[k..], &refs[..k]], L, 5, &[0; 32]);
+    assert_eq!(r.err(), Some(AncestryError::Junction(1)));
+    // A header from another chain at the junction.
+    let other = voa_chain::mine(None, &h(0x77), 9);
+    let mut tail = vec![other.as_slice()];
+    tail.extend_from_slice(&refs[k + 1..]);
+    assert!(matches!(Ancestry::verify(&[&refs[..k], &tail], L, 5, &[0; 32]), Err(AncestryError::Junction(1)) | Err(AncestryError::Segment(1))));
+    // A broken link inside one segment.
+    let mut gap = refs.clone();
+    gap.remove(3);
+    assert_eq!(Ancestry::verify(&[&gap], L, 5, &[0; 32]).err(), Some(AncestryError::Segment(0)));
+}
+
+#[test]
+fn incorrect_tip_derivation_is_refused() {
+    let fx = Fx::new(5);
+    let refs = fx.refs();
+    // A live count that disagrees with the chain moves L's position off the committed tip.
+    assert_eq!(fx.init(&[&refs], 4, fx.prev_live()).err(), Some(InitError::Ancestry(AncestryError::PrevLive)));
+    assert_eq!(fx.init(&[&refs], 6, fx.prev_live()).err(), Some(InitError::Ancestry(AncestryError::PrevLive)));
+    // A chain that does not pass through the predecessor tip.
+    assert_eq!(fx.init(&[&refs], 5, h(0x55)).err(), Some(InitError::Ancestry(AncestryError::PrevLive)));
+    // Zero live headers, or more than the proposed guest bound.
+    assert_eq!(Ancestry::verify(&[&refs], L, 0, &fx.prev_live()).err(), Some(AncestryError::LiveCount));
+    assert_eq!(Ancestry::verify(&[&refs], L, MAX_LIVE_BLOCKS + 1, &fx.prev_live()).err(), Some(AncestryError::LiveCount));
+    // A chain shorter than its live range.
+    assert_eq!(Ancestry::verify(&[&refs[..3]], L, 5, &fx.prev_live()).err(), Some(AncestryError::ShortOfLive));
+    // When the chain starts at L + 1, the first header's prev must be block L.
+    let fx1 = Fx::new(fx.n() as u32);
+    assert_eq!(fx1.low(), L as u32 + 1);
+    assert_eq!(Ancestry::verify(&[&refs], L, fx.n() as u32, &h(0x55)).err(), Some(AncestryError::PrevLive));
+    let a = Ancestry::verify(&[&refs], L, fx.n() as u32, &refs[0][4..36].try_into().unwrap()).unwrap();
+    assert_eq!(a.prev_live(), [0; 32], "the fixture's first header has a zero prev");
+}
+
+#[test]
+fn height_overflow_is_refused() {
+    let fx = Fx::new(5);
+    let refs = fx.refs();
+    assert_eq!(Ancestry::verify(&[&refs], u32::MAX as u64 + 1, 1, &[0; 32]).err(), Some(AncestryError::HeightOverflow));
+    assert_eq!(Ancestry::verify(&[&refs], u32::MAX as u64, 1, &[0; 32]).err(), Some(AncestryError::HeightOverflow));
+    assert_eq!(Ancestry::verify(&[&refs], (u32::MAX - 4) as u64, 5, &[0; 32]).err(), Some(AncestryError::HeightOverflow), "L + live = u32::MAX + 1");
+    assert_eq!(Ancestry::verify(&[&refs], (u32::MAX - 5) as u64, 5, &[0; 32]).err().map(|e| e != AncestryError::HeightOverflow), Some(true), "T = u32::MAX itself is representable");
+    // A chain longer than T + 1 would start below height 0.
+    assert_eq!(Ancestry::verify(&[&refs], 3, 5, &[0; 32]).err(), Some(AncestryError::HeightOverflow));
+}
+
+#[test]
+fn global_bounds_are_enforced() {
+    let seg = MAX_HEADER_CHAIN_FOR_TEST;
+    assert_eq!(check_bounds(&[(seg, seg * 80), (seg, seg * 80)]), Ok((MAX_ANCESTRY_HEADERS, MAX_ANCESTRY_HEADER_BYTES)));
+    assert_eq!(check_bounds(&[]), Err(AncestryError::NoSegments));
+    assert_eq!(check_bounds(&[(1, 80), (1, 80), (1, 80)]), Err(AncestryError::TooManySegments));
+    assert_eq!(check_bounds(&[(1, 80), (0, 0)]), Err(AncestryError::EmptySegment(1)));
+    assert_eq!(check_bounds(&[(seg + 1, (seg + 1) * 80)]), Err(AncestryError::SegmentTooLong(0)));
+    assert_eq!(check_bounds(&[(seg, seg * 80), (seg, seg * 80 + 1)]), Err(AncestryError::TooManyBytes));
+    assert_eq!(check_bounds(&[(1, usize::MAX), (1, 1)]), Err(AncestryError::TooManyBytes));
+    // Through verify: oversized headers fail the byte bound before any hashing.
+    let big = vec![0u8; 6 * 1024 * 1024];
+    let segs: [&[&[u8]]; 2] = [&[big.as_slice()], &[big.as_slice()]];
+    assert_eq!(Ancestry::verify(&segs, L, 1, &[0; 32]).err(), Some(AncestryError::TooManyBytes));
+    let fx = Fx::new(5);
+    let refs = fx.refs();
+    assert_eq!(Ancestry::verify(&[&refs[..1], &refs[1..2], &refs[2..]], L, 5, &[0; 32]).err(), Some(AncestryError::TooManySegments));
+}
+const MAX_HEADER_CHAIN_FOR_TEST: usize = provenance_voa::MAX_HEADER_CHAIN;
+
+#[test]
+fn missing_etch_block_is_refused() {
+    let fx = Fx::new(5);
+    let refs = fx.refs();
+    // The same chain without the etch block (it starts one block higher).
+    let r = fx.init(&[&refs[1..]], 5, fx.prev_live());
+    assert_eq!(r.err(), Some(InitError::State(V2Error::EtchBase("etch block is not in the ancestry"))));
+}
+
+#[test]
+fn etch_height_comes_from_the_header_position() {
+    // The same etch under a different tip lands at a different, derived height.
+    let fx = Fx::new(5);
+    let refs = fx.refs();
+    let a = fx.init(&[&refs], 5, fx.prev_live()).unwrap();
+    let mut s2 = scan();
+    s2.height = L - 7;
+    let cont = double_sha256(&fx.ch.headers[(L as u32 - 7 - (fx.tip() - 7 - (fx.n() as u32 - 1))) as usize]);
+    let b = initialize_with_asset::<Gen1>(&fx.ch.asset, &s2, 0, 0, h(7), START, cont, &[&refs], 5, &fx.ch.etch_witness()).unwrap();
+    assert_eq!(b.state.base().etch_height() + 7, a.state.base().etch_height());
+    // A state committing any other height for the same etch is refused against its ancestry.
+    let st = &a.state;
+    let wrong = EtchBase::raw(st.base().asset(), st.base().etch_txid(), st.base().commitment_hash(), st.base().etch_height() + 1);
+    let bad = V2State::new(st.context(), st.scan().clone(), st.pool().clone(), wrong).unwrap();
+    assert!(matches!(bad.verify_base(&a.ancestry, &fx.ch.etch_witness()), Err(V2Error::EtchBase(_))));
+}
+
+#[test]
+fn incorrect_asset_is_refused() {
+    let fx = Fx::new(5);
+    let refs = fx.refs();
+    assert_ne!(fx.ch.asset, TAC_ASSET);
+    assert_eq!(TAC_ASSET, cxfer_core::LEGACY_BRIDGE_ASSETS[0]);
+    // The public path pins TAC: a non-TAC etch does not authenticate.
+    let r = initialize::<Gen1>(&scan(), 0, 0, h(7), START, fx.prev_live(), &[&refs], 5, &fx.ch.etch_witness());
+    assert_eq!(r.err(), Some(InitError::State(V2Error::EtchBase("etch does not authenticate"))));
+    let r = initialize_with_asset::<Gen1>(&h(0x11), &scan(), 0, 0, h(7), START, fx.prev_live(), &[&refs], 5, &fx.ch.etch_witness());
+    assert!(matches!(r.err(), Some(InitError::State(V2Error::EtchBase(_)))));
+    // A tampered etch transaction no longer proves into the ancestry.
+    let mut w = fx.ch.etch_witness();
+    let last = w.tx.len() - 5;
+    w.tx[last] ^= 1;
+    let r = initialize_with_asset::<Gen1>(&fx.ch.asset, &scan(), 0, 0, h(7), START, fx.prev_live(), &[&refs], 5, &w);
+    assert!(matches!(r.err(), Some(InitError::State(V2Error::EtchBase(_)))));
 }

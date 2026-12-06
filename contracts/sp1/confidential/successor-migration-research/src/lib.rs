@@ -474,6 +474,7 @@ pub fn host_accept_burn<G: Generation>(
     Ok(())
 }
 
+pub mod ancestry;
 pub mod v2;
 
 #[cfg(test)]

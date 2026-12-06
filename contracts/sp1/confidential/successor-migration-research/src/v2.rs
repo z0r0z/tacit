@@ -14,14 +14,17 @@
 //!   leaf is derived (`outpoint_key(etch_txid, 0)`, commitment hash), never stored separately.
 //! - **Explicit V2 domains.** [`V2_DIGEST_DOMAIN`], [`POOL_STATE_V2_DOMAIN`], [`ETCH_BASE_V2_DOMAIN`]. The legacy
 //!   `ScanReflection::digest()`, `ScanState::encode()`/`digest()` and the V1 successor digest are untouched.
+//! - **Ancestry-bound etch height.** [`initialize`] derives the etch height from the etch block's authenticated header
+//!   position in the initialization ancestry ([`Ancestry::etch_base`]), which must include that block.
 //! - **Recovery disabled.** [`V2State::authorize_recovery`] always refuses ([`RECOVERY_ENABLED`] is `false`).
 
-use crate::{Context, Hash};
+use crate::ancestry::{Ancestry, AncestryError};
+use crate::{contract_settle_migration, migrate, Context, Generation, Hash, Predecessor, PredecessorView};
 use btc_pool_fold::fold::MAX_ROOT_RECORDS;
 use btc_pool_fold::tree::{Frontier, DEPTH};
 use btc_pool_scan::ScanState;
 use cxfer_core::{imt_empty_root, keccak_bytes, outpoint_key, ScanReflection};
-use provenance_voa::{BaseLeaves, ConfirmedRoots, EtchWitness, VoaState, TREE_SLOTS};
+use provenance_voa::{EtchWitness, VoaState, TREE_SLOTS};
 
 pub const V2_DIGEST_DOMAIN: &[u8] = b"tacit-reflection-voa-v2";
 pub const POOL_STATE_V2_DOMAIN: &[u8] = b"tacit-pool-scan-state-v2";
@@ -29,6 +32,8 @@ pub const ETCH_BASE_V2_DOMAIN: &[u8] = b"tacit-etch-base-v2";
 /// Recovery stays disabled in this tranche. When enabled it must require digest equality against the current
 /// attested V2 state and `P == L` in that state (report F).
 pub const RECOVERY_ENABLED: bool = false;
+/// The etch asset V2 initializes from: the guest's existing TAC constant (`cxfer_core::LEGACY_BRIDGE_ASSETS`).
+pub const TAC_ASSET: Hash = cxfer_core::LEGACY_BRIDGE_ASSETS[0];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum V2Error {
@@ -54,19 +59,10 @@ pub struct EtchBase {
 }
 
 impl EtchBase {
-    /// Authenticates the etch with `BaseLeaves::from_etch` (asset id, `C_0` range, canonical block, BIP141 witness
-    /// commitment) and types its single leaf. `etch_height` must be the height of the block whose root authenticated
-    /// the etch; binding it to a header position is the ancestry's job in the transition (seam, not done here).
-    pub fn authenticate(asset: &Hash, etch: &EtchWitness, roots: &ConfirmedRoots, etch_height: u32) -> Result<Self, V2Error> {
-        let leaves = BaseLeaves::from_etch(asset, etch, roots).ok_or(V2Error::EtchBase("etch does not authenticate"))?;
-        let txid = cxfer_core::bitcoin::compute_txid(&etch.tx).ok_or(V2Error::EtchBase("etch transaction does not parse"))?;
-        let commitment_hash = match leaves.leaves() {
-            [(key, ch)] if *key == outpoint_key(&txid, 0) => *ch,
-            _ => return Err(V2Error::EtchBase("etch leaf is not the etch outpoint")),
-        };
-        let base = EtchBase { asset: *asset, etch_txid: txid, commitment_hash, etch_height };
-        base.validate()?;
-        Ok(base)
+    /// Typed only by [`crate::ancestry::Ancestry::etch_base`], which derives the height from the authenticated header
+    /// position of the etch block. There is no public constructor taking a caller-supplied height.
+    pub(crate) fn from_parts(asset: Hash, etch_txid: Hash, commitment_hash: Hash, etch_height: u32) -> Self {
+        EtchBase { asset, etch_txid, commitment_hash, etch_height }
     }
 
     pub fn asset(&self) -> Hash {
@@ -343,11 +339,96 @@ impl V2State {
         Ok(())
     }
 
+    /// The committed etch base is exactly the one `etch` authenticates in `ancestry`, at its header position.
+    pub fn verify_base(&self, ancestry: &Ancestry, etch: &EtchWitness) -> Result<(), V2Error> {
+        if ancestry.etch_base(&self.base.asset, etch)? != self.base {
+            return Err(V2Error::EtchBase("committed etch base disagrees with its authenticated position"));
+        }
+        Ok(())
+    }
+
     /// Always refused in this tranche. The future rule (report F): the state's digest equals the contract's current
     /// attested V2 digest, that state has `P == L`, and the exit's block is at or below `L`.
     pub fn authorize_recovery(&self, _current_attested: &Hash) -> Result<(), V2Error> {
         Err(V2Error::RecoveryDisabled)
     }
+}
+
+// ───────────────────────────── initialization ─────────────────────────────
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InitError {
+    /// The legacy handoff (drain check, rebase, anchor) refused.
+    Legacy(crate::Error),
+    Ancestry(AncestryError),
+    State(V2Error),
+}
+
+/// What V2 initialization produces. The live blocks `[L + 1, T]` the ancestry authenticates are not applied here: the
+/// state is the rebased predecessor at `L` with a genesis pool and the authenticated etch base (the combined
+/// transition that consumes the ancestry is a later tranche).
+pub struct V2Initialization {
+    pub state: V2State,
+    /// `generational_rebase_anchor(predecessor digest, consumed, crossouts)`, as the legacy handoff commits it.
+    pub rebased_from_digest: Hash,
+    /// The V2 digest of `state`.
+    pub prior_digest: Hash,
+    /// The predecessor tip the ancestry passes through.
+    pub continues_from: Hash,
+    pub ancestry: Ancestry,
+}
+
+/// Research V2 initialization from a legacy predecessor: the existing legacy handoff ([`migrate`]: drain check,
+/// `ScanReflection::rebase`, rebase anchor), then one bounded ancestry ending at `T = L + live_count` that passes
+/// through the predecessor tip and contains the TAC etch block, whose base is authenticated at its header position.
+#[allow(clippy::too_many_arguments)]
+pub fn initialize<G: Generation>(
+    predecessor: &ScanReflection,
+    oc_consumed: u64,
+    oc_crossout: u64,
+    chain_binding: Hash,
+    pool_start_height: u32,
+    continues_from: Hash,
+    segments: &[&[&[u8]]],
+    live_count: u32,
+    etch: &EtchWitness,
+) -> Result<V2Initialization, InitError> {
+    initialize_with_asset::<G>(&TAC_ASSET, predecessor, oc_consumed, oc_crossout, chain_binding, pool_start_height, continues_from, segments, live_count, etch)
+}
+
+/// [`initialize`] with the asset as a parameter, so tests can use synthetic etches (no TAC etch transaction is in the
+/// repository). Private: the public path pins [`TAC_ASSET`].
+#[allow(clippy::too_many_arguments)]
+fn initialize_with_asset<G: Generation>(
+    asset: &Hash,
+    predecessor: &ScanReflection,
+    oc_consumed: u64,
+    oc_crossout: u64,
+    chain_binding: Hash,
+    pool_start_height: u32,
+    continues_from: Hash,
+    segments: &[&[&[u8]]],
+    live_count: u32,
+    etch: &EtchWitness,
+) -> Result<V2Initialization, InitError> {
+    let m = migrate::<G>(Predecessor::Legacy(predecessor), oc_consumed, oc_crossout, chain_binding, pool_start_height, continues_from).map_err(InitError::Legacy)?;
+    let scan = m.successor.scan().clone();
+    let ancestry = Ancestry::verify(segments, scan.height, live_count, &continues_from).map_err(InitError::Ancestry)?;
+    let base = ancestry.etch_base(asset, etch).map_err(InitError::State)?;
+    let pool = PoolStateV2::from_scan_state(m.successor.pool(), &scan).map_err(InitError::State)?;
+    let state = V2State::new(m.successor.context(), scan, pool, base).map_err(InitError::State)?;
+    let prior_digest = state.digest();
+    Ok(V2Initialization { state, rebased_from_digest: m.rebased_from_digest, prior_digest, continues_from, ancestry })
+}
+
+/// The contract side of a V2 initialization, through the unchanged legacy settlement (`contract_settle_migration`:
+/// handoff record first, then the live attested state). Returns the successor's first trusted digest.
+pub fn settle_v2(view: &PredecessorView, init: &V2Initialization) -> Result<Hash, crate::Error> {
+    let tip = contract_settle_migration(view, &init.rebased_from_digest)?;
+    if tip != init.continues_from || init.ancestry.prev_live() != tip {
+        return Err(crate::Error::ContinuationTip);
+    }
+    Ok(init.prior_digest)
 }
 
 #[cfg(test)]
