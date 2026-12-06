@@ -1897,11 +1897,12 @@ const PQK = { pub: null, p: null, v: null };
 const pqReady = () => {
   if (!S.key) return Promise.resolve(null);
   if (PQK.pub !== S.key.pubHex) {
-    const priv = S.key.priv;
-    PQK.pub = S.key.pubHex;
+    const priv = S.key.priv, pub = S.key.pubHex;
+    PQK.pub = pub;
     PQK.v = null;
     PQK.p = Promise.all([import('/pq-keys.js').then((m) => m.pqFor(priv)), import('/tacit-chain-root.js').then((m) => m.keptRoot(priv)?.root || null)])
-      .then(([pq, root]) => (PQK.v = pq && root ? { pq, root } : null), () => null);
+      .then(([pq, root]) => (PQK.v = pq && root ? { pq, root } : null), () => null)
+      .then((v) => { if (!v && PQK.pub === pub) PQK.pub = null; return v; });   // (no PQ ID yet is not remembered: one turned on in this page load is read at once, without a reload)
   }
   return PQK.p;
 };

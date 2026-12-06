@@ -183,6 +183,12 @@ await test('the PQ toggle is off by default, hidden unless the node advertises p
   ok(/const chainStealthExits = \(\) => !!CHP\.st;/.test(page) && /id="hx-stealth-l"\$\{HX\.send === 'ctac' && chainStealthExits\(\)/.test(page), 'the plain stealth toggle is hidden until the node says its leader announces');
 });
 
+await test('a wallet with no PQ ID yet is not remembered as having none: one turned on in this page load is read at once', async () => {
+  const f = cut(page, 'const pqReady = () => {', 'const withPq = ');
+  ok(/\.then\(\(v\) => \{ if \(!v && PQK\.pub === pub\) PQK\.pub = null; return v; \}\)/.test(f), 'a null answer is cached for the page\u2019s life');
+  ok(/PQK\.v = pq && root \? \{ pq, root \} : null/.test(f), 'a found root is still cached');
+});
+
 await test('a stealth send with the PQ toggle on passes { pq: true } to withdrawStealth, and without it pq stays off', async () => {
   let c = await payRun({ stealth: false, stealthPq: true, pqExits: true }, META_OK);
   ok(c.length === 1 && c[0][0] === 'stealth' && c[0][1] === META_OK && c[0][3]?.pq === true, J(c));
