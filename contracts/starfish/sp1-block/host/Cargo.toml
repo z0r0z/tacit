@@ -1,0 +1,16 @@
+[package]
+name = "tacit-block-v2-sp1-host"
+version = "0.1.0"
+edition = "2021"
+description = "Builds blocks of real spends, runs TacitBlocks v2's block program natively and in SP1, and counts what it costs"
+publish = false
+
+[dependencies]
+sp1-sdk = "6.10.0"
+tacit-block-v2 = { path = "../../block", features = ["testing"] }
+tacit-spend-v2 = { path = "../../spend" }
+p3-field = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
+tokio = { version = "1", features = ["full"] }
+
+[build-dependencies]
+sp1-build = "6.10.0"

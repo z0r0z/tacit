@@ -1,0 +1,17 @@
+[package]
+name = "tacit-block-v2-sp1"
+version = "0.1.0"
+edition = "2021"
+description = "TacitBlocks v2's block program as an SP1 guest: the program the SP1 leg (SP1BlockVerifier) pins"
+publish = false
+
+[dependencies]
+sp1-zkvm = "6.10.0"
+tacit-block-v2 = { path = "../../block" }
+tacit-spend-v2 = { path = "../../spend", default-features = false }
+
+# The zkVM's Keccak and SHA-256 precompiles in place of software rounds: the spend verifier's Merkle trees and transcript (Keccak),
+# the block's nullifier tree, list hashes and digests (SHA-256).
+[patch.crates-io]
+sha2 = { git = "https://github.com/sp1-patches/RustCrypto-hashes", package = "sha2", tag = "patch-sha2-0.10.9-sp1-6.10.0" }
+tiny-keccak = { git = "https://github.com/sp1-patches/tiny-keccak", tag = "patch-2.0.2-sp1-6.10.0" }
