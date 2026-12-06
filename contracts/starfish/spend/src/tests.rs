@@ -171,3 +171,103 @@ fn a_proof_verifies_and_binds_its_statement() {
     // two proofs of one spend differ (the blinding is fresh)
     assert_ne!(proof, prove(&c.inputs, &c.outputs, &c.s).unwrap());
 }
+
+mod with_the_block_program {
+    use super::*;
+    use crate::relation::{digest_of, word_of, SpendRelation, ID_DESCRIPTION};
+    use sha2::{Digest as _, Sha256};
+    use tacit_block_v2::testing::NfTree;
+    use tacit_block_v2::{self as blk, Dest, Relation, SpendData, SpendIn};
+
+    const Z: [u8; 32] = [0u8; 32];
+    const BOB: [u8; 20] = [0xb0; 20];
+
+    #[test]
+    fn the_relation_id_is_its_description() {
+        assert_eq!(<SpendRelation as Relation>::ID, <[u8; 32]>::from(Sha256::digest(ID_DESCRIPTION.as_bytes())));
+    }
+
+    /// A spend for the block program: its public words with the body hash filled in, its data, and the statement the AIR proves.
+    fn spend(chain: &[u8; 32], s: blk::Spend, d: &SpendData) -> (blk::Spend, Statement) {
+        let mut s = s;
+        s.body = blk::body_hash(&blk::body_bytes(chain, &s, d));
+        let st = Statement {
+            root: digest_of(&s.root).unwrap(),
+            body: digest_of(&s.body).unwrap(),
+            asset: F::from_u32(s.asset[31] as u32),
+            nf: [digest_of(&s.nf[0]).unwrap(), digest_of(&s.nf[1]).unwrap()],
+            out: [digest_of(&s.out[0]).unwrap(), digest_of(&s.out[1]).unwrap()],
+            dep: s.dep,
+            exit: s.exit,
+            fee: s.fee,
+        };
+        (s, st)
+    }
+
+    /// Runs one block of own spends on the chain and its full nullifier tree.
+    fn land(state: &mut blk::State, nfs: &mut NfTree, own: &[SpendIn], time: u64) -> Result<blk::BlockData, String> {
+        let (_, keys) = blk::plan::<SpendRelation>(state, own, &[], &[])?;
+        let mut t = nfs.clone();
+        let nfw: Vec<_> = keys.iter().map(|k| t.insert(k)).collect();
+        let (next, _, data) = blk::apply::<SpendRelation>(state, own, &[], &[], &nfw, time)?;
+        *state = next;
+        *nfs = t;
+        Ok(data)
+    }
+
+    #[test]
+    fn the_block_program_takes_real_spend_proofs() {
+        let chain = blk::chain_binding(31337, &[0x11; 20]);
+        let mut state = blk::State::genesis::<SpendRelation>(chain);
+        let mut nfs = NfTree::default();
+        let eth = F::from_u32(1);
+        let (alice, bob) = (digest(1), digest(2));
+
+        // block 1: alice deposits 100 ETH units into one note
+        let note = Output { owner: owner_of(&alice), rho: rho(5), value: 100 };
+        let leaf0 = leaf(&note.owner, &note.rho, eth, 100);
+        let memo = vec![7u8; blk::MEMO_LEN];
+        let d1 = SpendData { memo_hashes: [blk::memo_hash(&memo), Z], dest: Dest::None, amounts: [100, 0], salt: [1; 32] };
+        let s1 = blk::Spend { root: Z, body: Z, asset: blk::ETH_ASSET, nf: [Z, Z], out: [word_of(&leaf0), Z], dep: 100, exit: 0, fee: 0 };
+        let (s1, st1) = spend(&chain, s1, &d1);
+        let p1 = prove(&[None, None], &[Some(note), None], &st1).unwrap();
+        let lists = land(&mut state, &mut nfs, &[SpendIn { publics: s1.publics(), proof: p1, data: d1 }], 1).unwrap();
+        assert_eq!(lists.deposits, vec![blk::deposit_record(&blk::ETH_ASSET, 0, &s1.body, 100)]);
+
+        // block 2: she spends it against the tree the block program built: 60 to bob, 30 back, 10 out to an address
+        let path: [Digest; DEPTH] = core::array::from_fn(|d| zeros()[d]);
+        let input = Input { secret: alice, rho: rho(5), value: 100, index: 0, path };
+        let outs = [Output { owner: owner_of(&bob), rho: rho(8), value: 60 }, Output { owner: owner_of(&alice), rho: rho(9), value: 30 }];
+        let leaves = outs.clone().map(|o| leaf(&o.owner, &o.rho, eth, o.value));
+        let memos = [vec![1u8; blk::MEMO_LEN], vec![2u8; blk::MEMO_LEN]];
+        let d2 = SpendData { memo_hashes: [blk::memo_hash(&memos[0]), blk::memo_hash(&memos[1])], dest: Dest::Address(BOB), amounts: [0, 10], salt: [2; 32] };
+        let s2 = blk::Spend {
+            root: state.notes.root,
+            body: Z,
+            asset: blk::ETH_ASSET,
+            nf: [word_of(&nullifier(&alice, 0)), Z],
+            out: [word_of(&leaves[0]), word_of(&leaves[1])],
+            dep: 0,
+            exit: 10,
+            fee: 0,
+        };
+        let (s2, st2) = spend(&chain, s2, &d2);
+        let [o0, o1] = outs;
+        let inputs = [Some(input), None];
+        let outputs = [Some(o0), Some(o1)];
+        check(&inputs, &outputs, &st2).expect("the block program's tree is the one the circuit proves against");
+        let p2 = prove(&inputs, &outputs, &st2).unwrap();
+
+        // a proof with one byte changed is refused by the block, the real one taken
+        let mut bad = p2.clone();
+        let mid = bad.len() / 2;
+        bad[mid] ^= 1;
+        let refused = land(&mut state.clone(), &mut nfs.clone(), &[SpendIn { publics: s2.publics(), proof: bad, data: d2.clone() }], 2);
+        assert!(refused.unwrap_err().contains("the proof does not verify"));
+        let lists = land(&mut state, &mut nfs, &[SpendIn { publics: s2.publics(), proof: p2, data: d2 }], 2).unwrap();
+        assert_eq!(lists.exits, vec![blk::exit_record(&blk::ETH_ASSET, 10, &BOB)]);
+        assert_eq!(lists.outputs.len(), 2);
+        assert!(lists.nullifiers.contains(&word_of(&nullifier(&alice, 0))));
+        assert_eq!(state.notes.len, 3);
+    }
+}

@@ -506,7 +506,7 @@ pub fn build(inputs: &[Option<Input>; 2], outputs: &[Option<Output>; 2], s: &Sta
             set(&mut t, b + 2 + d, C_PHI, F::from_u32(hi));
         }
         let _ = cur;
-        put(&mut t, b + 2 + DEPTH, [secret[0], secret[1], secret[2], secret[3], secret[4], secret[5], secret[6], secret[7], F::from_u32(TAG_NULLIFIER), F::from_u32(lo), F::from_u32(hi), F::ZERO, F::ZERO, F::ZERO, F::ZERO, F::ZERO]);
+        let _ = put(&mut t, b + 2 + DEPTH, [secret[0], secret[1], secret[2], secret[3], secret[4], secret[5], secret[6], secret[7], F::from_u32(TAG_NULLIFIER), F::from_u32(lo), F::from_u32(hi), F::ZERO, F::ZERO, F::ZERO, F::ZERO, F::ZERO]);
         set(&mut t, b + 2 + DEPTH, C_PLO, F::from_u32(lo));
         set(&mut t, b + 2 + DEPTH, C_PHI, F::from_u32(hi));
         for r in b..b + IN_ROWS {
@@ -523,12 +523,12 @@ pub fn build(inputs: &[Option<Input>; 2], outputs: &[Option<Output>; 2], s: &Sta
             None => (z, [F::ZERO; 3], 0, false),
         };
         let v = limbs(value);
-        put(&mut t, r, [owner[0], owner[1], owner[2], owner[3], owner[4], owner[5], owner[6], owner[7], rho[0], rho[1], rho[2], s.asset, v[0], v[1], v[2], v[3]]);
+        let _ = put(&mut t, r, [owner[0], owner[1], owner[2], owner[3], owner[4], owner[5], owner[6], owner[7], rho[0], rho[1], rho[2], s.asset, v[0], v[1], v[2], v[3]]);
         bits(&mut t, r, value);
         set(&mut t, r, C_OLIVE, F::from_bool(live));
     }
     for r in OUT_ROW + 2..ROWS {
-        put(&mut t, r, [F::ZERO; 16]);
+        let _ = put(&mut t, r, [F::ZERO; 16]);
     }
     // the running sums and the carries (for a witness that does not balance, the nearest carries: the constraints refuse it)
     let prep = layout();
@@ -617,6 +617,8 @@ pub fn verify(proof: &[u8], s: &Statement) -> bool {
     let Ok(Some((_, vk))) = setup_preprocessed(&config, &air, LOG_ROWS) else { return false };
     verify_with_preprocessed(&config, &air, &proof, &s.public_values(), Some(&vk)).is_ok()
 }
+
+pub mod relation;
 
 #[cfg(test)]
 mod tests;

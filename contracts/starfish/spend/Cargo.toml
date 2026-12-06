@@ -22,3 +22,8 @@ p3-symmetric = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681
 p3-uni-stark = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
 postcard = { version = "1.1.3", default-features = false, features = ["alloc"] }
 rand = { version = "0.10.1", features = ["std", "std_rng", "thread_rng"] }
+tacit-block-v2 = { path = "../block" }
+
+[dev-dependencies]
+tacit-block-v2 = { path = "../block", features = ["testing"] }
+sha2 = "0.10"
