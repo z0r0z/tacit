@@ -158,6 +158,34 @@ test('config: the environment sets each number within its bounds, and a bad valu
   assert.equal(proofPoolConfig({ POOL_TICKETS_PER_ADDRESS: '0' }).ticketsPerAddress, PROOF_POOL.ticketsPerAddress, 'at least one ticket');
 });
 
+test('stats: who posts is counts only: the jobs taken, the urgent ones, the places by how many each posted, and the sizes against the floor', async () => {
+  const h = harness({ cfg: { minLand: { [TEST_ASSET]: 1600n }, reqPerClientDay: 50, maxNewPerDay: 100, maxPending: 100 } });
+  const post = (job, client, urgent = false) => h.pool.request({ type: 'wrap', stdin: job.stdin, expect: job.expect, client, urgent });
+  assert.deepEqual((await h.pool.stats()).body.posted, { today: 0, cap: 100, perPlace: 50, urgent: 0, places: {}, sizes: {} }, 'a day with no posts');
+  // c1 posts three (under the floor, up to ten times it, more), c2 one under the floor and marked urgent, c3 one under it
+  for (const [job, client, urgent] of [[wrapJob(0), 'c1'], [wrapJob(100), 'c1'], [wrapJob(14500), 'c1'], [wrapJob(1), 'c2', true], [wrapJob(2), 'c3']]) assert.equal((await post(job, client, urgent)).status, 200);
+  assert.equal((await post(wrapJob(0), 'c1')).body.deduped, true, 'the same input again');
+  assert.equal((await post(wrapJob(3), 'c3', true)).status, 200);
+  const s = (await h.pool.stats()).body.posted;
+  assert.deepEqual(s, { today: 6, cap: 100, perPlace: 50, urgent: 2, places: { '1': 1, '2-3': 2 }, sizes: { dust: 4, small: 1, large: 1 } }, 'a repeat is no new job; a place moves up a band as it posts');
+  assert.ok(!/c1|c2|c3/.test(JSON.stringify(s)), 'nothing in it names a place');
+  // a place that has posted many is counted in the top band, and a new day starts again
+  const g = harness({ cfg: { reqPerClientDay: 50, maxNewPerDay: 100, maxPending: 100 } });
+  for (let i = 0; i < 26; i++) await g.pool.request({ type: 'wrap', stdin: wrapJob(i).stdin, expect: wrapJob(i).expect, client: 'busy' });
+  assert.deepEqual((await g.pool.stats()).body.posted.places, { '1': 0, '2-3': 0, '4-9': 0, '10-24': 0, '25+': 1 });
+  g.t += 86_400_000;
+  assert.deepEqual((await g.pool.stats()).body.posted, { today: 0, cap: 100, perPlace: 50, urgent: 0, places: {}, sizes: {} }, 'a new day');
+});
+
+test('stats: a failure keeping the post counts never costs a page its job', async () => {
+  const h = harness({ cfg: { maxNewPerDay: 100, maxPending: 100 } });
+  const put = h.store.put.bind(h.store);
+  h.store.put = (k, v, o) => (String(k).startsWith('pp:posts:') ? Promise.reject(new Error('kv down')) : put(k, v, o));
+  const a = wrapJob(0);
+  assert.deepEqual(await h.pool.request({ type: 'wrap', stdin: a.stdin, expect: a.expect, client: 'c1' }), { status: 200, body: { ok: true, id: a.id } });
+  assert.equal((await h.pool.stats()).body.posted.today, 1, 'the jobs taken are counted by their own key');
+});
+
 test('request: the input names the job, the same input is one job, expect must be what the input proves; a client\'s day and the pool\'s size are capped', async () => {
   const h = harness({ cfg: { reqPerClientDay: 2, maxPending: 3 } });
   const a = wrapJob(0);
@@ -361,7 +389,7 @@ test('lease: the oldest job first, one lease per address on a client and a few o
   const r2 = await h.pool.lease({ miner: '0x' + '55'.repeat(20), client: 'm5' });
   assert.equal(r2.body.id, b.id);
   assert.equal((await h.pool.results([a.id])).body.results[a.id].status, 'gone');
-  assert.deepEqual({ ...(await h.pool.stats()).body, top: undefined, terms: undefined, askers: undefined }, { queued: 1, leased: 1, doneToday: 0, minersToday: 0, done24h: 0, miners24h: 0, oldestQueuedSecs: 120, oldestLeaseSecs: 0, lapsedToday: 4, lapsedPlacesToday: 4, houseToday: 0, takeoversToday: 0, top: undefined, terms: undefined, askers: undefined });
+  assert.deepEqual({ ...(await h.pool.stats()).body, top: undefined, terms: undefined, askers: undefined, posted: undefined }, { queued: 1, leased: 1, doneToday: 0, minersToday: 0, done24h: 0, miners24h: 0, oldestQueuedSecs: 120, oldestLeaseSecs: 0, lapsedToday: 4, lapsedPlacesToday: 4, houseToday: 0, takeoversToday: 0, top: undefined, terms: undefined, askers: undefined, posted: undefined });
 });
 
 test('submit: public values that are not the job\'s are refused before the verifier is asked; ones the verifier refuses are refused after; either is a strike and the job goes back', async () => {
@@ -443,7 +471,8 @@ test('points: each passing proof earns its address the day\'s points up to the c
   assert.deepEqual(third.r.body, { ok: true, points: 0 }, 'past the cap: kept, not credited');
   assert.equal((await prove(MINER2, 'm2')).r.body.points, 20);
   const s = (await h.pool.stats()).body;
-  assert.deepEqual({ ...s, terms: undefined, askers: undefined }, { queued: 0, leased: 0, doneToday: 4, minersToday: 2, done24h: 4, miners24h: 2, oldestQueuedSecs: 0, oldestLeaseSecs: 0, lapsedToday: 0, lapsedPlacesToday: 0, houseToday: 0, takeoversToday: 0, top: [{ miner: MINER, proofs: 3 }, { miner: MINER2, proofs: 1 }], terms: undefined, askers: undefined });
+  assert.deepEqual({ ...s, terms: undefined, askers: undefined, posted: undefined }, { queued: 0, leased: 0, doneToday: 4, minersToday: 2, done24h: 4, miners24h: 2, oldestQueuedSecs: 0, oldestLeaseSecs: 0, lapsedToday: 0, lapsedPlacesToday: 0, houseToday: 0, takeoversToday: 0, top: [{ miner: MINER, proofs: 3 }, { miner: MINER2, proofs: 1 }], terms: undefined, askers: undefined, posted: undefined });
+  assert.deepEqual(s.posted, { today: 4, cap: PROOF_POOL.maxNewPerDay, perPlace: PROOF_POOL.reqPerClientDay, urgent: 0, places: { '1': 4 }, sizes: { open: 4 } }, 'four jobs from four places, with no floor to size them by');
   assert.deepEqual(s.terms, { pointsPerProof: 20, proofsPerMinerDay: 2, leaseMs: PROOF_POOL.leaseMs, pay: { fullSecs: 60, floorSecs: 600, floorPct: 50 }, takeoverSecs: PROOF_POOL.houseTakeoverMs / 1000, ticketsPerAddress: PROOF_POOL.ticketsPerAddress });
   assert.equal(JSON.stringify(s).includes(jobs[0].stdin.slice(2, 40)), false, 'no inputs');
   let c = (await h.pool.credits(DAY0)).body;

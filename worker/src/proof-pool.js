@@ -353,7 +353,7 @@ export function makeProofPool({ kv, cfg = PROOF_POOL, verify, now, lock, random,
   const clock = now || (() => Date.now());
   const exclusive = lock || makeLock();
   const token = random || (() => bytesToHex(crypto.getRandomValues(new Uint8Array(16))));
-  const K = { queue: 'pp:queue', leases: 'pp:leases', job: (id) => `pp:job:${id}`, day: (d) => `pp:day:${d}`, req: (d, c) => `pp:req:${d}:${c}`, newDay: (d) => `pp:new:${d}`, urg: (d, c) => `pp:urg:${d}:${c}`, minerSeen: 'pp:miner-seen', hold: 'pp:hold', mined: (leaf) => `pp:mined:${leaf}`, paid: (dep) => `pp:paid:${dep}`, recent: 'pp:recent', pend: (dep) => `pp:pend:${dep}`, got: (dep) => `pp:got:${dep}`, chk: (slot) => `pp:chk:${slot}`, chkAt: 'pp:chkat', backpay: 'pp:backpay' };
+  const K = { queue: 'pp:queue', leases: 'pp:leases', job: (id) => `pp:job:${id}`, day: (d) => `pp:day:${d}`, req: (d, c) => `pp:req:${d}:${c}`, newDay: (d) => `pp:new:${d}`, posts: (d) => `pp:posts:${d}`, urg: (d, c) => `pp:urg:${d}:${c}`, minerSeen: 'pp:miner-seen', hold: 'pp:hold', mined: (leaf) => `pp:mined:${leaf}`, paid: (dep) => `pp:paid:${dep}`, recent: 'pp:recent', pend: (dep) => `pp:pend:${dep}`, got: (dep) => `pp:got:${dep}`, chk: (slot) => `pp:chk:${slot}`, chkAt: 'pp:chkat', backpay: 'pp:backpay' };
   const read = async (key, dflt) => { const s = await kv.get(key); if (s == null) return dflt; try { return JSON.parse(s); } catch { return dflt; } };
   const write = (key, v, ttlSecs) => kv.put(key, JSON.stringify(v), ttlSecs ? { expirationTtl: ttlSecs } : undefined);
   const dayRec = async (d) => { const r = await read(K.day(d), null); return { done: 0, points: 0, miners: {}, clients: {}, ...(r && typeof r === 'object' ? r : {}) }; };
@@ -374,6 +374,20 @@ export function makeProofPool({ kv, cfg = PROOF_POOL, verify, now, lock, random,
     }
     const floor = cfg.minLand[String(asset).toLowerCase()];
     return floor != null && value < floor;
+  }
+
+  // What a day's new jobs looked like, kept as counts and never as anything that names a place or an address: how many were marked urgent, how many places had posted that
+  // many jobs by the time of the last one (`places`, in bands), and the jobs by size against their asset's floor (`sizes`: under the floor, up to ten times it, more, or no floor).
+  const BANDS = [[1, 1, '1'], [2, 3, '2-3'], [4, 9, '4-9'], [10, 24, '10-24'], [25, Infinity, '25+']];
+  const bandOf = (n) => BANDS.find(([lo, hi]) => n >= lo && n <= hi)[2];
+  const sizeBand = (asset, value) => { const floor = cfg.minLand?.[String(asset).toLowerCase()]; return floor == null ? 'open' : value < floor ? 'dust' : value < floor * 10n ? 'small' : 'large'; };
+  async function tallyPost(d, before, w, urgent) {
+    const r = (await read(K.posts(d), null)) || {}, places = r.places || {}, sizes = r.sizes || {};
+    if (before > 0) places[bandOf(before)] = Math.max(0, (places[bandOf(before)] || 0) - 1);
+    places[bandOf(before + 1)] = (places[bandOf(before + 1)] || 0) + 1;
+    const b = sizeBand('0x' + bytesToHex(w.asset), BigInt(w.value));
+    sizes[b] = (sizes[b] || 0) + 1;
+    await write(K.posts(d), { urgent: (r.urgent || 0) + (urgent ? 1 : 0), places, sizes }, 2 * 86400);
   }
 
   // Who is asking for work, by (address, client), kept in memory: a miner asks every few seconds, and a restart only means the next
@@ -512,6 +526,7 @@ export function makeProofPool({ kv, cfg = PROOF_POOL, verify, now, lock, random,
       changed = true;
       await save();
       await kv.put(K.req(d, client), String(n + 1), { expirationTtl: 2 * 86400 });
+      await tallyPost(d, n, w, mark).catch(() => {});   // the stats' view of who posts: a failure here never costs a page its job
       if (mark) await kv.put(K.urg(d, client), String(u + 1), { expirationTtl: 2 * 86400 });
       return reply(200, { ok: true, id });
     });
@@ -925,6 +940,7 @@ export function makeProofPool({ kv, cfg = PROOF_POOL, verify, now, lock, random,
     const live = Object.values(L).filter((l) => l.until > t).length;
     const miners = Object.entries(rec.miners).filter(([, m]) => m.proofs > 0);
     const day = await lastDay(t), back = landing ? await read(K.backpay, null) : null;
+    const posts = (await read(K.posts(dayOf(t)), null)) || {}, postedToday = Number(await kv.get(K.newDay(dayOf(t)))) || 0;
     const secs = (ms) => Math.max(0, Math.round(ms / 1000));
     return reply(200, {
       // today is inside the last 24 hours, so never fewer than today's (the hours count only from when this began keeping them)
@@ -937,6 +953,9 @@ export function makeProofPool({ kv, cfg = PROOF_POOL, verify, now, lock, random,
       lapsedToday: Object.values(rec.lapses || {}).reduce((a, n) => a + n, 0), lapsedPlacesToday: Object.keys(rec.lapses || {}).length,
       // proofs Tacit's own prover made today (the backstop: nobody else took the job in time) and the leases it took over from a miner that sat on them
       houseToday: rec.house || 0, takeoversToday: rec.takeovers || 0,
+      // the jobs taken today and who posted them, as counts only: how many (against what a day may take, and what one place may post), how many were marked urgent, how many
+      // places posted so many each (bands), and the jobs by size against their asset's floor (under it, up to ten times it, more, or no floor)
+      posted: { today: postedToday, cap: cfg.maxNewPerDay, perPlace: cfg.reqPerClientDay, urgent: posts.urgent || 0, places: posts.places || {}, sizes: posts.sizes || {} },
       // proofs paid today because their deposit landed on the pool (they may be earlier days' proofs)
       // Whether the landing check is running and what it finds, so a day with nothing landed can be told from a check that is not looking: proofs that waited for
       // their deposit, deposits looked for on the pool, proofs with no look left, and this process's last sweep and last look (`how`: the chain answered for all,
