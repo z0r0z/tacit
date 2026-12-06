@@ -1138,7 +1138,8 @@ separately: the live reflection height `L` (`ScanReflection::height`) and the hi
   (provisional research limits, not measured capacity), and at most 2,016 live blocks (a proposed guest bound).
 - **Cycle order.** Ethereum consumes are folded first (`ScanReflection::fold_consumed`) up to the assumed on-chain
   count. Blocks then run in height order: historical-only blocks go to A2; each overlapping block is verified,
-  checked to spend no outpoint twice, reflected, then scanned by A2; live-only blocks are verified and reflected.
+  checked to spend no outpoint twice (input lists compared when both transaction parsers succeed, one-parser
+  fallback otherwise), reflected, then scanned by A2; live-only blocks are verified and reflected.
 - **Checkpoints.** A checkpoint applied before A2 scans block `h` sees roots only through `h - 1`, over the linked
   chain and across segment junctions. A trailing checkpoint is refused.
 - **Fail closed.** A2's opt-in `HaltAlways` policy halts on an undecidable aggregate and on a shield with an input
@@ -1154,9 +1155,13 @@ separately: the live reflection height `L` (`ScanReflection::height`) and the hi
 - **Persistence.** A persisted state is plain data. `reconstruct` re-authenticates the etch with `BaseLeaves::from_etch`
   against a chain ending at the settled tip, requires each of the four committed etch fields to match, and then
   requires digest equality.
-- **Recovery.** `research_recovery_eligibility` requires the current attested digest, `P == L`, a resolved prefix and
-  an exit proven credited in the VOA, of the base asset and absent from the consumed set. It returns inert evidence
-  that nothing consumes; `authorize_recovery` always refuses.
+- **Recovery precheck.** `research_recovery_precheck` runs preliminary membership and freshness checks only: the
+  state's digest equals the supplied attested digest, which comes through an assumed authentication boundary (relay
+  and Ethereum authentication are assumed); `P == L` with the modeled prefix resolved; the outpoint is a VOA member
+  of the base asset; and it is proven absent from the shared consumed set. It does **not** establish that the
+  outpoint is an accepted pool exit, or its Bitcoin spend status: in the tests, X2's exit passes although the
+  transfer T already spent it. The precheck returns an inert record that nothing consumes; `authorize_recovery`
+  always refuses.
 
 ### B.2 Implemented invariants
 
@@ -1167,12 +1172,12 @@ separately: the live reflection height `L` (`ScanReflection::height`) and the hi
 | Supply base cannot be invented | `EtchBase` has no public constructor and carries the `BaseLeaves` from `from_etch`; `provenance-voa` is byte-identical to its baseline; compile-fail tests |
 | Etch height authenticated | Derived from the etch block's header position; never a caller input |
 | No future provenance evidence | Checkpoint roots end at the previous block |
-| Lane order consistent with per-transaction reflection-then-A2 | Block-level reflection then A2, plus a refusal of any overlapping block that spends an outpoint twice (both parsers must agree) |
+| Lane order consistent with per-transaction reflection-then-A2 | Block-level reflection then A2, plus a refusal of any overlapping block that spends an outpoint twice. Input lists are compared when both transaction parsers succeed; if only one parses a transaction, its list is used alone (a one-parser fallback remains possible) |
 | Undecidable events never classified | `HaltAlways` for aggregates and unknown shield inputs; successor activation refused in V2 |
 | Pool start not caller-selected | Canonical start per network; every V2 state checked |
 | No premature or forged settlement | Pending initialization has no settlement; settlement recomputes the digest and checks the assumed relay tip; settled records sealed |
 | Persisted base re-authenticated | Field-by-field check after `from_etch`, then digest equality |
-| Recovery disabled | `authorize_recovery` always refuses; the research predicate authorizes nothing |
+| Recovery disabled | `authorize_recovery` always refuses; the research precheck authorizes nothing and is not an eligibility decision |
 
 ### B.3 Security remediations
 
@@ -1189,7 +1194,7 @@ Each review finding was fixed in its own commit and is covered by adversarial te
 | 7.5 NO-GO | Stand-ins could pass for authenticated state | Renamed `Assumed*` / `*Model`; `SettledV2` sealed | `6e2b2eca` |
 | 7.6 | Undecidable shield backing could be classified after activation | `HaltAlways` covers unknown inputs; activation refused | `2fa11dce` |
 | 7.6 | No safe reconstruction across process boundaries | `reconstruct` re-authenticates the etch | `7d5fda85` |
-| 7.6 | Recovery freshness undefined | Research predicate; recovery stays disabled | `d0bb90d5` |
+| 7.6 | Recovery freshness undefined | Research precheck (membership and freshness only); recovery stays disabled | `d0bb90d5` |
 
 Earlier Phase 7 commits: `6a9c85ed` (state and digest), `cc6b8ad0` (review tests), `8c151cda` (ancestry and
 initialization), `a99a7b5d` (unified transition).
@@ -1234,7 +1239,7 @@ validate Phase 7.
 
 ### B.6 Resource costs
 
-**Measured:** none for the V2 code. No V2 transition, reconstruction or recovery predicate has been executed in SP1.
+**Measured:** none for the V2 code. No V2 transition, reconstruction or recovery precheck has been executed in SP1.
 The measured costs in §11 and in A.4 (aggregate guest) apply only to those components. The 490,895,259 bytes of
 authenticated blocks in B.4 is evidence volume, not a V2 cost.
 
@@ -1249,6 +1254,8 @@ research limits. Cycle costs and cadence remain estimates until a V2 guest is me
   fold.
 - **Ethereum authentication is assumed** (`AssumedEthView`): the consumed-set root and count, and the
   `eth_refl_digest` continuity that `reflect.rs` checks, are not authenticated here.
+- **The recovery precheck is not exit eligibility.** It relies on an assumed attestation and does not establish
+  accepted pool-exit origin or Bitcoin UTXO spend status.
 - **Relay authentication is assumed** (`AssumedRelayTip`).
 - **Finite etch reconstruction horizon.** Reconstruction needs the etch block within the ancestry bounds of the
   settled tip. For TAC's etch (948,242) that holds while the settled tip is at or below 1,079,313; beyond it, a

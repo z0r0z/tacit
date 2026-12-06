@@ -741,9 +741,9 @@ fn invalid_reauthentication_ancestry_is_refused() {
     assert!(matches!(reconstruct_any_asset(&p, &tr, &etch(), &[&other]), Err(ReconstructError::Ancestry(_))));
 }
 
-// ───────────── Tranche 7.6 C: research recovery eligibility ─────────────
+// ───────────── Tranche 7.6 C: research recovery precheck (membership and freshness only) ─────────────
 
-use crate::recovery::{prefix_resolved, research_recovery_eligibility, ExitClaim, Ineligible};
+use crate::recovery::{prefix_resolved, research_recovery_precheck, ExitClaim, PrecheckRefusal};
 
 struct Seq {
     w: World,
@@ -810,71 +810,75 @@ fn txid_of(n: &str) -> Hash {
 }
 
 #[test]
-fn a_credited_exit_in_the_current_level_state_is_eligible_but_recovery_stays_disabled() {
+fn a_voa_member_passes_the_precheck_even_when_spent_on_bitcoin_and_recovery_stays_disabled() {
     let q = converged_then_lagging();
     let e2 = claim(&q.prover, txid_of("X2"), 0);
-    // E2 is X2's exit: credited (T's checkpoint anchored at it) and never consumed (T is a transfer, not a shield).
+    // E2 is X2's exit. It is a VOA member and absent from the shared consumed set (T is a transfer, not a shield), but
+    // T already spent it on Bitcoin. The precheck passes anyway: it checks membership and freshness only, not Bitcoin
+    // spend status or accepted pool-exit origin. That is why it is a precheck and why recovery stays disabled.
     assert!(!q.prover.consumed.contains(&outpoint_key(&e2.txid, 0)));
-    let ok = research_recovery_eligibility(&q.s3, &q.t3, &e2).unwrap();
+    let t_spends_e2 = parse_tx(&tx_of("T")).unwrap().inputs.iter().any(|(id, v, _)| outpoint_key(id, *v) == outpoint_key(&e2.txid, 0));
+    assert!(t_spends_e2, "the fixture's T spends E2 on Bitcoin");
+    let ok = research_recovery_precheck(&q.s3, &q.t3, &e2).unwrap();
     assert_eq!((ok.outpoint(), ok.asset(), ok.level_height(), ok.digest()), (outpoint_key(&e2.txid, 0), tac(), S3, q.t3.digest()));
     assert_eq!(q.s3.authorize_recovery(&q.t3.digest()), Err(V2Error::RecoveryDisabled));
     assert!(!crate::v2::RECOVERY_ENABLED);
 }
 
 #[test]
-fn a_stale_converged_state_and_renewed_lag_are_ineligible() {
+fn a_stale_converged_state_and_renewed_lag_fail_the_precheck() {
     let q = converged_then_lagging();
     let e2 = claim(&q.prover, txid_of("X2"), 0);
     // The converged state is no longer the current one once a later cycle settled.
-    assert_eq!(research_recovery_eligibility(&q.s3, &q.t4, &e2), Err(Ineligible::NotCurrent));
+    assert_eq!(research_recovery_precheck(&q.s3, &q.t4, &e2), Err(PrecheckRefusal::NotCurrent));
     // The current state lags: P < L.
-    assert_eq!(research_recovery_eligibility(&q.s4, &q.t4, &e2), Err(Ineligible::Lagging));
+    assert_eq!(research_recovery_precheck(&q.s4, &q.t4, &e2), Err(PrecheckRefusal::Lagging));
     // An older settled record does not make the current state's digest current either.
-    assert_eq!(research_recovery_eligibility(&q.s4, &q.t3, &e2), Err(Ineligible::NotCurrent));
+    assert_eq!(research_recovery_precheck(&q.s4, &q.t3, &e2), Err(PrecheckRefusal::NotCurrent));
 }
 
 #[test]
-fn a_substituted_state_is_ineligible() {
+fn a_substituted_state_fails_the_precheck() {
     let q = converged_then_lagging();
     let e2 = claim(&q.prover, txid_of("X2"), 0);
     let mut scan = q.s3.scan().clone();
     scan.note_count += 1;
     let forged = V2State::new(q.s3.context(), scan, q.s3.pool().clone(), q.s3.base().clone()).unwrap();
     assert!(forged.is_level());
-    assert_eq!(research_recovery_eligibility(&forged, &q.t3, &e2), Err(Ineligible::NotCurrent));
+    assert_eq!(research_recovery_precheck(&forged, &q.t3, &e2), Err(PrecheckRefusal::NotCurrent));
     let mut pool = q.s3.pool().clone();
     pool.nf_slots += 1;
     let forged = V2State::new(q.s3.context(), q.s3.scan().clone(), pool, q.s3.base().clone()).unwrap();
-    assert_eq!(research_recovery_eligibility(&forged, &q.t3, &e2), Err(Ineligible::NotCurrent));
+    assert_eq!(research_recovery_precheck(&forged, &q.t3, &e2), Err(PrecheckRefusal::NotCurrent));
 }
 
 #[test]
-fn ineligible_exits_are_refused() {
+fn non_members_and_consumed_outpoints_fail_the_precheck() {
     let q = converged_then_lagging();
     // X1's exit was reshielded by S2: in the consumed set.
     let x1 = claim(&q.prover, txid_of("X1"), 1);
     assert!(q.prover.consumed.contains(&outpoint_key(&x1.txid, 1)));
-    assert_eq!(research_recovery_eligibility(&q.s3, &q.t3, &x1), Err(Ineligible::NotProvenUnconsumed));
-    // An outpoint the VOA never credited.
+    assert_eq!(research_recovery_precheck(&q.s3, &q.t3, &x1), Err(PrecheckRefusal::NotProvenUnconsumed));
+    // An outpoint that is not a VOA member.
     let unknown = claim(&q.prover, h(0x5a), 0);
-    assert_eq!(research_recovery_eligibility(&q.s3, &q.t3, &unknown), Err(Ineligible::NotCredited));
+    assert_eq!(research_recovery_precheck(&q.s3, &q.t3, &unknown), Err(PrecheckRefusal::NotVoaMember));
     // E2 claimed under another asset or commitment: its membership no longer verifies.
     let mut wrong = claim(&q.prover, txid_of("X2"), 0);
     wrong.asset = h(0x22);
-    assert_eq!(research_recovery_eligibility(&q.s3, &q.t3, &wrong), Err(Ineligible::NotCredited));
+    assert_eq!(research_recovery_precheck(&q.s3, &q.t3, &wrong), Err(PrecheckRefusal::NotVoaMember));
     let mut wrong = claim(&q.prover, txid_of("X2"), 0);
     wrong.commitment_hash[0] ^= 1;
-    assert_eq!(research_recovery_eligibility(&q.s3, &q.t3, &wrong), Err(Ineligible::NotCredited));
+    assert_eq!(research_recovery_precheck(&q.s3, &q.t3, &wrong), Err(PrecheckRefusal::NotVoaMember));
     // E2 with a consumed-set witness that does not straddle it.
     let mut bad = claim(&q.prover, txid_of("X2"), 0);
     bad.consumed_low_index += 1;
-    assert_eq!(research_recovery_eligibility(&q.s3, &q.t3, &bad), Err(Ineligible::NotProvenUnconsumed));
+    assert_eq!(research_recovery_precheck(&q.s3, &q.t3, &bad), Err(PrecheckRefusal::NotProvenUnconsumed));
     let _ = &q.w;
 }
 
 #[test]
-fn unresolved_backing_is_ineligible() {
-    // A latched asset: S1's input was consumed on Ethereum first, so X1's exit is recorded unbacked, never credited.
+fn unresolved_backing_fails_the_precheck() {
+    // A latched asset: S1's input was consumed on Ethereum first, so X1's exit is recorded unbacked, not in the VOA.
     let w = main_world(S3);
     let s1_tx = parse_tx(&tx_of("S1")).unwrap();
     let (txid, vout) = (s1_tx.inputs[1].0, s1_tx.inputs[1].1);
@@ -889,7 +893,7 @@ fn unresolved_backing_is_ineligible() {
     assert!(s.state().is_level());
     assert_eq!(s.state().pool().latched, vec![tac()]);
     let x1 = claim(&prover, txid_of("X1"), 1);
-    assert_eq!(research_recovery_eligibility(s.state(), &tr, &x1), Err(Ineligible::NotCredited));
+    assert_eq!(research_recovery_precheck(s.state(), &tr, &x1), Err(PrecheckRefusal::NotVoaMember));
     // A historical stall (the same-block source): the state lags behind its unresolved block.
     let w = same_block_world();
     let mut prover = Prover::new();
@@ -898,7 +902,7 @@ fn unresolved_backing_is_ineligible() {
     let (s, _) = complete_initialization(pending::<TestGen>(&w, &pred(S1 - 1), T_H + 1, None), &input(no_eth(), &[], &hist, &live(&w, T_H, T_H + 1)), &mut Rec::default()).unwrap();
     let tr = settle_initialization(&view(&pred(S1 - 1), hash_at(&w, S1 - 1)), &s, &relay(&w, T_H + 1)).unwrap();
     let e2 = claim(&prover, txid_of("X2"), 0);
-    assert_eq!(research_recovery_eligibility(s.state(), &tr, &e2), Err(Ineligible::Lagging));
+    assert_eq!(research_recovery_precheck(s.state(), &tr, &e2), Err(PrecheckRefusal::Lagging));
     // A level state that never ran a cycle has no recovery marker at L: its prefix is not resolved.
     let p = pending::<TestGen>(&w, &pred(S1 - 1), S1, None);
     assert!(p.state().is_level());

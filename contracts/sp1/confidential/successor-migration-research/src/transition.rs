@@ -15,8 +15,9 @@
 //! (`inputs[0]`). Within one transaction those are different inputs. Across transactions `i < j` of one block, the
 //! per-transaction order lets the reflection of `j` see A2's insert from `i`, and the block-level order does not; the
 //! outcomes differ only if the key A2 inserts for `i` is the key the reflection reads for `j`, which means one outpoint
-//! spent by two transactions of the block. Every overlapping block is therefore checked to spend no outpoint twice
-//! (both lanes' transaction parsers must agree on each input list), and is refused otherwise. Across blocks the order
+//! spent by two transactions of the block. Every overlapping block is therefore checked to spend no outpoint twice, and
+//! is refused otherwise. Input lists are compared when both lanes' transaction parsers succeed; when only one parses a
+//! transaction, its input list is used alone (a one-parser fallback); when neither does, neither lane reads it. Across blocks the order
 //! is the same in both. Outpoints spent twice across different blocks are excluded by the canonical-chain assumption
 //! every reflection already rests on; this crate does not check them.
 //!
