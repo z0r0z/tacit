@@ -1,0 +1,13 @@
+[package]
+name = "btc-pool-pq-prover"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "btc-pool-pq-prover"
+path = "src/main.rs"
+
+[dependencies]
+sp1-zkvm = "=6.2.3"
+btc-pool-pq-core = { path = "../core" }
+alloy-sol-types = "0.8"

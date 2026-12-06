@@ -2,7 +2,7 @@
 # Proves ONE T_BTC_SPEND on the Succinct network with the committed btc-pool-prover ELF, and checks the
 # proof before it writes it (btc-pool-host verifies locally against the ELF's own vkey before printing).
 #
-#   tools/kss-network-prove.sh <witness.json> <proof-out.json> [key-file]
+#   tools/kss-network-prove.sh <witness.json> <proof-out.json> [key-file] [live|pq]
 #
 # The key file defaults to ~/.tacit-validation/spn-network-key.txt and is read, never printed.
 #
@@ -12,12 +12,19 @@
 #
 # A witness comes from `node tools/kss-spend-witness.mjs --which funding|sweep` (or any host-format JSON).
 # Execute mode needs no key at all: PROVE_MODE=execute btc-pool-prove < witness.json
+# HOST=pq proves a hash-only generation spend instead (witness from tests/vectors/btc-pool-pq-vectors.json).
 set -eu
 
 WITNESS=${1:?usage: tools/kss-network-prove.sh <witness.json> <proof-out.json> [key-file]}
 OUT=${2:?usage: tools/kss-network-prove.sh <witness.json> <proof-out.json> [key-file]}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-BIN="$ROOT/contracts/sp1/confidential/btc-pool-host/target/release/btc-pool-prove"
+# HOST picks which committed guest proves the spend, by name only: the live pool (default) or the hash-only
+# prototype generation (DESIGN-btc-pool-pq.md). Never a path.
+case "${4:-${HOST:-live}}" in
+  live) BIN="$ROOT/contracts/sp1/confidential/btc-pool-host/target/release/btc-pool-prove" ;;
+  pq) BIN="$ROOT/contracts/sp1/confidential/btc-pool-host/target/release/btc-pool-pq-prove" ;;
+  *) echo "kss-network-prove: HOST is live or pq" >&2; exit 2 ;;
+esac
 KEY_FILE=${3:-${KEY_FILE:-$HOME/.tacit-validation/spn-network-key.txt}}
 
 [ -f "$WITNESS" ] || { echo "kss-network-prove: no witness at $WITNESS" >&2; exit 2; }
@@ -56,6 +63,6 @@ read_key() {
   esac
 }
 
-NETWORK_PRIVATE_KEY="$(read_key "$KEY_FILE")" PROVE_MODE=network "$BIN" < "$WITNESS" > "$OUT.part"
+NETWORK_PRIVATE_KEY="$(read_key "$KEY_FILE")" PROVE_MODE="${NETWORK_PROVE_MODE:-network}" "$BIN" < "$WITNESS" > "$OUT.part"
 mv "$OUT.part" "$OUT"
 echo "kss-network-prove: wrote $OUT" >&2
