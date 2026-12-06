@@ -30,9 +30,8 @@ cd ceremony-phase2 && go build -o tacit-ceremony ./cmd/tacit-ceremony
 sha256sum keys/*
 ```
 
-Note that `verify-chain <dir> <from> <to>` checks that each file correctly continues the one before it. It does not
-compare `phase2-<from>` with Succinct's `phase2-17`: when you start anywhere else, compare the start file's sha256 with
-`bf6f7799…` yourself, as the first row above does.
+`verify-chain <dir> 17 <to>` also checks that `phase2-17` is Succinct's file (sha256 `bf6f7799…`) and refuses any other.
+A range that starts elsewhere checks the links from its start only, and says so.
 
 ## What this does not show
 
