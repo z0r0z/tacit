@@ -474,5 +474,7 @@ pub fn host_accept_burn<G: Generation>(
     Ok(())
 }
 
+pub mod v2;
+
 #[cfg(test)]
 mod tests;
