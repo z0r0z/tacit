@@ -30,6 +30,10 @@ export const GAS_TARGETS = [
   '0x5650c850872bc89FC6E22CBB7a51b0e0DAC97198', '0x000000005dA3E3B73726af3c774Deeb9472D4992',
 ].map((a) => a.toLowerCase());
 const TAC = '0xa1313eb9f3a445606d9583bcac3ebeb56a858279';
+// The fee tokens the relay values (worker-relay CFG.gasRelayFeeTokens): WETH, USDC, USDT and wstETH, which the settle wallet converts, and TAC,
+// which it holds. An order paying in another token is not listed, since no relay would send it.
+export const GAS_FEE_TOKENS = ['0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2', '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+  '0xdAC17F958D2ee523a2206206994597C13D831ec7', '0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0', TAC].map((a) => a.toLowerCase());
 
 const H = /^0x[0-9a-fA-F]{64}$/, A = /^0x[0-9a-fA-F]{40}$/, S = /^0x[0-9a-fA-F]{130}$/, NUM = /^\d{1,78}$/, HEX = /^0x([0-9a-fA-F]{2})*$/;
 const k = (...p) => keccak_256(concatBytes(...p));
@@ -62,6 +66,7 @@ export function checkGasOrder(x, { relay = GAS_RELAY_ADDR, chainId = 1, now = Ma
       || p2.batch.details.some((d) => !d || !A.test(d.token) || !NUM.test(String(d.amount)) || !NUM.test(String(d.expiration)) || !NUM.test(String(d.nonce))))) return 'the Permit2 batch is malformed';
     if (BigInt(o.amountIn) === 0n || lc(o.tokenIn) === lc(o.tokenOut)) return 'the swap is empty';
     if (lc(o.feeToken) !== lc(o.tokenIn) && lc(o.feeToken) !== TAC) return 'the fee must be paid in TAC or the token spent';
+    if (!GAS_FEE_TOKENS.includes(lc(o.feeToken))) return 'the fee must be paid in TAC, WETH, USDC, USDT or wstETH';
     if (!GAS_TARGETS.includes(lc(o.target))) return 'the call does not go to an allowed contract';
     const dl = Number(o.deadline);
     if (dl < now + cfg.minTtlSecs) return 'the deadline is too near';
