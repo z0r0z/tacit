@@ -251,3 +251,15 @@ test('the page loads the module with a fingerprint that is the file’s own, and
   assert.ok(/one = r\.kind === 'out' && oneSent\(\)\[lc\(r\.tx\)\]/.test(page), 'a withdrawal whose transaction was a one-time payment here');
   assert.ok(/\$\{one \? 'Paid a one-time address' : label\}\$\{one \? html` for <span class="nw">\$\{one\.who\}<\/span>`/.test(page), 'is named so, with who it was for');
 });
+
+test('a relay whose own rules refuse the spend hands it to the next relay; the copy-a-note button works after the status is redrawn', () => {
+  const wallet = readFileSync(new URL('dapp/evm-pool-wallet.js', ROOT), 'utf8'), page = readFileSync(new URL('dapp/pay/eth/index.html', ROOT), 'utf8');
+  // 12-06: an outside relay quoted a one-time withdrawal, then refused it ("only one-call canonical bridge intents"), and the wallet stopped there
+  assert.ok(/const ruled = \[400, 403, 422\]\.includes\(r\.status\) && !\/revert\|StaleRoot/.test(wallet), 'a 400, 403 or 422 that is not the pool refusing it');
+  assert.ok(/if \(ruled \|\| r\.status === 429 \|\| r\.status === 503/.test(wallet), 'asks q.failover() for the next relay, as a full relay does');
+  // the status line is saved and written back as HTML when the form redraws, so a listener on the button itself is lost
+  assert.ok(/const keepStatus = status\.innerHTML;/.test(page), 'the page redraws #status from its HTML');
+  assert.ok(/OT_NOTE = `I sent you \$\{exact\(a\)\} ETH at a one-time address/.test(page), 'the note is kept where the click reads it');
+  assert.ok(/document\.addEventListener\('click', \(e\) => \{ if \(e\.target\.closest\?\.\('#f-otnote'\) && OT_NOTE\) copy\(OT_NOTE/.test(page), 'one listener on the document copies it');
+  assert.ok(!/\$\('#f-otnote'\)\?\.addEventListener/.test(page), 'and none on the button');
+});
