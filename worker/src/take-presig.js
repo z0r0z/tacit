@@ -1,7 +1,7 @@
 // The pre-signed takes of ETH-for-Bitcoin swaps (dapp/take-presig.js), kept where a watcher can read them whatever the swap's provider does.
 //
 // A user who sells ETH for Bitcoin signs the take of the provider's Bitcoin lock ahead, except for the one number only the provider's claim on the pool reveals
-// (t), and posts that here. It reveals nothing without t, so it is public by design: a watcher (worker-relay/src/take-watcher.js) reads these, follows the pool for
+// (t), and posts that here. Posting is open; reading is for the watcher (worker-relay/src/take-watcher.js) when TAKE_PRESIG_READ_KEY is set. The watcher reads these, follows the pool for
 // the claim, and finishes the take to the USER's own address (the signature commits that output; nobody can change it). The API is a mailbox for them and cannot
 // change what is valid: every record is checked against the key that made it (the pre-signature must verify for exactly the take it names), and the watcher checks
 // again before it broadcasts anything.
@@ -11,11 +11,16 @@
 //   GET  /take-presig[?cursor=...]                    the unexpired ones, a page at a time in key order; `cursor` in the answer is the next page (null at the end)
 //
 // A pre-signature names a lock output, and nothing here can say whether the chain has that output with that script: the watcher checks that before it acts.
-// Open (no key to ask for), rate limited per client, size capped, and at most MAX_PER_LOCK for one lock output and script. Off with TAKE_PRESIG_ENABLED=false (reads stay).
+// Posts are open, rate limited per client, size capped, and at most MAX_PER_LOCK for one lock output and script. Off with TAKE_PRESIG_ENABLED=false (reads stay).
+// Reads need the `x-take-presig-key` header to equal TAKE_PRESIG_READ_KEY when it is set: a record ties a user's Bitcoin key and address to their pool lock, so
+// only the watcher reads them. Unset, reads are open as before.
 import { verifyPresig } from '../../dapp/take-presig.js';
 
 const MAX_BODY = 4096, MAX_PER_LOCK = 4, LIST_CAP = 500, HOURLY = 20, MAX_TTL = 9 * 86400;
 export const takePresigEnabled = (env) => String(env?.TAKE_PRESIG_ENABLED ?? 'true') !== 'false';
+// The same length and every character compared, so the time taken says nothing about how much of a key was right.
+const sameKey = (a, b) => { a = String(a); b = String(b); let d = a.length ^ b.length; for (let i = 0; i < Math.max(a.length, b.length); i++) d |= (a.charCodeAt(i) | 0) ^ (b.charCodeAt(i) | 0); return d === 0; };
+export const takePresigReadOk = (req, env) => { const k = String(env?.TAKE_PRESIG_READ_KEY ?? ''); return !k || sameKey(req?.headers?.get?.('x-take-presig-key') ?? '', k); };
 // A key is the lock output AND the output script its terms make (the Taproot key the pre-signature is for), so a pre-signature made up by someone else for an output
 // that is not theirs fills a slot of its own and never the real user's.
 const lockPrefix = (network, txid, vout, spk) => `takepresig:${network}:${txid}:${vout}:${spk}:`;
@@ -50,7 +55,8 @@ export function makeTakePresigs({ jsonResponse, ipBucket, now = () => Math.floor
     return jsonResponse({ ok: true }, 200, cors);
   }
 
-  async function list(url, env, network, cors) {
+  async function list(url, env, network, cors, req = null) {
+    if (!takePresigReadOk(req, env)) return jsonResponse({ error: 'reading pre-signed takes needs the watcher\'s key' }, 401, { ...cors, 'Cache-Control': 'no-store' });
     const lock = String(url.searchParams.get('lock') ?? '').toLowerCase();
     let prefix = `takepresig:${network}:`;
     if (lock) {
