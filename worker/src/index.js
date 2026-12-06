@@ -24044,6 +24044,9 @@ async function handlePreauthBidVarDelete(assetIdHex, bidIdHex, req, env, network
 
 // ============== AIRDROP CLAIM QUEUE ==============
 // Recipients submit signed claim tuples here; issuers pull them in batches.
+// Queued submissions require a live announcement: its issuer key authorizes
+// paid stamps and queue cleanup. Private drops can still exchange claim tuples
+// directly, but must announce before using this hosted queue.
 // The worker performs format validation only — it doesn't have the snapshot
 // rows, so it can't (and doesn't try to) verify the merkle proof or the eth
 // signature. The issuer's dapp re-verifies before broadcast. Worker is dumb
@@ -24198,6 +24201,23 @@ async function handleAirdropClaimPost(rootHex, req, env, network, cors) {
   }
   if (!/^[0-9a-f]{130}$/.test(ethSigHex)) {
     return jsonResponse({ error: 'eth_sig must be 65 bytes (130 hex chars)' }, 400, cors);
+  }
+
+  // Check availability before charging rate limits or changing claims/tips.
+  // Read directly: the discovery GET lazily deletes expired announcements.
+  // Missing records may have expired in KV; do not claim they never existed.
+  const announcement = await env.REGISTRY_KV.get(dropAnnounceKey(network, rootHex), 'json');
+  if (!announcement) {
+    return jsonResponse({
+      code: 'drop_unavailable',
+      error: 'This drop is not available for queued claims. Ask the issuer to publish or renew its announcement before submitting or tipping.',
+    }, 404, cors);
+  }
+  if (announcement.expires_at && announcement.expires_at <= Math.floor(Date.now() / 1000)) {
+    return jsonResponse({
+      code: 'drop_expired',
+      error: 'This drop announcement has expired. Ask the issuer to renew it before submitting or tipping.',
+    }, 410, cors);
   }
 
   const rl = await _airdropRateLimit(req, env, tacitPubHex, rootHex);
