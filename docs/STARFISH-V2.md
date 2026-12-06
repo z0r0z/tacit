@@ -129,6 +129,17 @@ and the next chain in the line moves to A or C, which is the Starfish model work
   lists), which needs a native run of the program.
 - **T2. Proof bake-off.** Build one toy spend (2 in, 2 out) in two or three candidate stacks. Measure client prove time on a laptop
   and a phone, proof size, cost to check inside the block program, and the on-chain verify gas for option A.
+  Method (fixed before any numbers come in):
+  - **Workload:** two Merkle membership proofs of depth 32 with Poseidon2, two nullifiers, two output commitments, value balance
+    with u64 range checks, spend authority as a hash preimage, and the spend body bound as a public input.
+  - **Client:** prove time native on a laptop, in a browser on the same laptop (WASM), and in a browser on a mid-range phone;
+    peak memory; proof size; whether the proof is zero-knowledge.
+  - **Block:** prove time to check 32 client proofs inside one block proof (recursion or aggregation).
+  - **Ethereum:** gas to verify one block proof with an existing Solidity verifier for that stack. Where none exists, an estimate
+    from the stack's FRI parameters (queries x Merkle depth x hash cost), marked as an estimate.
+  - **Laptop limits:** one stack building at a time, at most two variants, three runs each. A Rust build of one stack needs several
+    GB free; the laptop had 2.8 GiB free on 2026-12-07, so the local runs wait for disk space or move to a rented machine.
+  - **Candidates:** picked from a research pass (published numbers and on-chain verifiers) before anything is built.
 - **T3. Intake interface.** Write the Solidity interface of V2's migration intake and the exact claim statement (R1 to R4).
 - **T4. Wallet migrate step.** Build the migrate op in the chain wallet behind a flag, for test networks only.
 
