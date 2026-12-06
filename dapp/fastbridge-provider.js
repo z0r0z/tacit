@@ -38,10 +38,10 @@ export function makeQuoter({ store, now, params, macKey = null }) {
 
   function price(amount, { lineage = false, class: noteClass = null } = {}) {
     const a = BigInt(amount);
-    if (lineage && !lineageBps && !longHistoryBps && !poolExitBps) throw Object.assign(new Error('this provider does not take TAC with a history the bridge does not follow'), { status: 400 });
+    const extraBps = noteClass === 'long' ? longHistoryBps : noteClass === 'pool' || noteClass === 'shielded' ? poolExitBps : lineageBps;
+    if (lineage && !extraBps) throw Object.assign(new Error('this provider does not take TAC with a history the bridge does not follow'), { status: 400 });
     if (a < min || a > max) throw Object.assign(new Error(`the amount must be between ${min} and ${max}`), { status: 400 });
     const { num, den } = rateNow();
-    const extraBps = noteClass === 'long' ? longHistoryBps : noteClass === 'pool' || noteClass === 'shielded' ? poolExitBps : lineageBps;
     const fee = (a * bps) / 10000n + flatNow() + (lineage ? (a * extraBps) / 10000n : 0n);
     const out = ((a - fee) * num) / den;
     if (a <= fee || out <= 0n) throw Object.assign(new Error('the amount does not cover the fee'), { status: 400 });
@@ -86,6 +86,7 @@ export function makeQuoter({ store, now, params, macKey = null }) {
     // a provider that takes the fee of its take from a second output of the lock's own script says so; a page that does not know the word locks as it always did
     if (inLock(q.takeSats)) q.takeInLock = true;
     if (lineage) q.lineage = true;      // the price is for a history the bridge's proof cannot follow: the lock is let through the screen (fastbridge-el.js)
+    if (lineage && noteClass) q.class = noteClass;
     // this side answers a lock at any output of a transaction that holds several (the swap id names the output: adaptor-xswap.js legSwapId), and weighs its confirmations by
     // the total the transaction locks (fastbridge-el.js confValue): a page splits a swap across providers only among those that say so
     q.legVouts = 1;
@@ -472,12 +473,13 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
       if (method === 'GET' && path === '/health') return reply({ ok: health.ok, lastTick: health.lastTick, error: health.lastError }, health.ok ? 200 : 503);
       if (method === 'GET' && path === '/info') {
         const q = config.quote, a = await availableAmount();
-        return reply({ v: 1, ...(quoter.lineageBps ? { lineageBps: quoter.lineageBps } : {}), claimPub: config.claimPub, btcAsset: q.btcAsset, evmAsset: q.evmAsset, minAmount: String(q.minAmount), maxAmount: String(q.maxAmount), available: a == null ? null : String(a), feeBps: q.feeBps, flatFee: String(quoter.flat()), csvBlocks: config.csvBlocks, evmWindowSecs: config.policy.evmWindowSecs, minClaimSecs: config.policy.minClaimSecs, reserveSecs: hold.reserveSecs, anyTac: config.anyTac !== false });
+        return reply({ v: 1, ...(quoter.lineageBps ? { lineageBps: quoter.lineageBps } : {}), ...(quoter.longHistoryBps ? { longHistoryBps: quoter.longHistoryBps } : {}), ...(quoter.poolExitBps ? { poolExitBps: quoter.poolExitBps } : {}), claimPub: config.claimPub, btcAsset: q.btcAsset, evmAsset: q.evmAsset, minAmount: String(q.minAmount), maxAmount: String(q.maxAmount), available: a == null ? null : String(a), feeBps: q.feeBps, flatFee: String(quoter.flat()), csvBlocks: config.csvBlocks, evmWindowSecs: config.policy.evmWindowSecs, minClaimSecs: config.policy.minClaimSecs, reserveSecs: hold.reserveSecs, anyTac: config.anyTac !== false });
       }
       if (method === 'POST' && path === '/quote') {
         if (!body || !amountOk(body.amount)) return reply({ error: 'amount must be a whole number' }, 400);
         const lineage = body.lineage === true;
-        return reply(await exclusive(async () => { await capacity(quoter.price(body.amount, { lineage }).evmAmount); const made = await quoter.quote(body.amount, { lineage }); if (quotesHeld !== null && !quoter.sealed(made.id)) quotesHeld++; return made; }));
+        const noteClass = lineage && ['long', 'pool', 'shielded'].includes(body.class) ? body.class : null;
+        return reply(await exclusive(async () => { await capacity(quoter.price(body.amount, { lineage, class: noteClass }).evmAmount); const made = await quoter.quote(body.amount, { lineage, class: noteClass }); if (quotesHeld !== null && !quoter.sealed(made.id)) quotesHeld++; return made; }));
       }
       if (method === 'POST' && path === '/reserve') {
         if (!body || !isId(body.quoteId)) return reply({ error: 'quoteId is required' }, 400);
