@@ -90,3 +90,38 @@ pub fn check_burn(state_root: B256, chain_id: u64, pool: Address, seed: B256, w:
     vk.verify_prehash(&open_message(&s), &sig).map_err(|_| Refused::Signature)?;
     Ok(s)
 }
+
+/// `BurnWitness` and what it names, as the redeemer's host writes it for the guest
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+pub struct BurnInput {
+    pub pool: Address,
+    pub seed: B256,
+    pub nonce: u64,
+    pub balance: U256,
+    pub storage_root: B256,
+    pub code_hash: B256,
+    pub account_proof: Vec<Bytes>,
+    pub storage_proof: Vec<Bytes>,
+    pub redeem_key: B256,
+    pub signature: Vec<u8>,
+}
+
+#[cfg(feature = "serde")]
+impl BurnInput {
+    /// the witness `check_burn` takes; `None` if the signature is not 64 bytes
+    pub fn witness(&self) -> Option<BurnWitness> {
+        Some(BurnWitness {
+            account: TrieAccount {
+                nonce: self.nonce,
+                balance: self.balance,
+                storage_root: self.storage_root,
+                code_hash: self.code_hash,
+            },
+            account_proof: self.account_proof.clone(),
+            storage_proof: self.storage_proof.clone(),
+            redeem_key: self.redeem_key,
+            signature: self.signature.as_slice().try_into().ok()?,
+        })
+    }
+}
