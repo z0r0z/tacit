@@ -8,6 +8,8 @@ export const MAX_STEPS = 120 * 60 * 20; // a run is checked up to 20 minutes lon
 const COLS = 6, ROWS = 5;
 const UNIT = Math.min(60, (LW * 0.78) / ((COLS - 1) * 1.35 + 1), (LH * 0.45) / (4 * 1.107 + 1));
 const GAP = UNIT * 1.35;
+// The band the shields fill, top to bottom: anything wholly above or below it cannot touch a shield, which is most of the time, so the checks skip the cells then.
+const CELL = Math.max(5, Math.round(UNIT / 6)), SHIELD_ROWS = 6, SHIELD_TOP = LH - 118, SHIELD_BOTTOM = SHIELD_TOP + SHIELD_ROWS * CELL;
 
 export const dayOf = (date = new Date()) => date.getUTCFullYear() * 10000 + (date.getUTCMonth() + 1) * 100 + date.getUTCDate();
 
@@ -31,7 +33,7 @@ export const mult = (S) => Math.min(5, 1 + Math.floor(S.streak / 4));
 export const at = (S, a) => ({ x: S.fleet.x + a.k * GAP, y: S.fleet.y + a.r * GAP * 0.82 });
 
 function wave(S) {
-  const u = UNIT, cell = Math.max(5, Math.round(u / 6)), sw = 10, sh = 6;
+  const u = UNIT, cell = CELL, sw = 10, sh = SHIELD_ROWS;
   S.aliens = [];
   for (let r = 0; r < ROWS; r++) for (let k = 0; k < COLS; k++) {
     const top = r === 0;
@@ -40,7 +42,7 @@ function wave(S) {
   S.fleet = { x: (LW - (COLS - 1) * GAP - u) / 2, y: 12 + u * 1.5 + Math.min(S.wave - 1, 5) * u * 0.3, dir: 1, t: 0, frame: 0 };
   S.shields = [];
   for (let i = 0; i < 3; i++) {
-    const x0 = ((i + 0.5) * LW) / 3 - (sw * cell) / 2, y0 = LH - 118;
+    const x0 = ((i + 0.5) * LW) / 3 - (sw * cell) / 2, y0 = SHIELD_TOP;
     for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
       if ((y === 0 && (x === 0 || x === sw - 1)) || (y >= sh - 2 && x >= 3 && x <= 6)) continue;
       S.shields.push({ x: x0 + x * cell, y: y0 + y * cell, c: cell, hp: 2 });
@@ -50,6 +52,7 @@ function wave(S) {
 }
 
 function hitShield(S, x, y, w, h) {
+  if (y + h <= SHIELD_TOP || y >= SHIELD_BOTTOM) return false;
   for (const s of S.shields) if (s.hp > 0 && x < s.x + s.c && x + w > s.x && y < s.y + s.c && y + h > s.y) { s.hp--; return true; }
   return false;
 }
@@ -112,7 +115,7 @@ export function step(S) {
     }
     if (!a.alive) continue;
     if (p.y + u >= ship.y - 10) { S.lives = 0; S.over = true; ev.push({ t: 'burst', x: ship.x, y: ship.y, n: 40 }, { t: 'over' }); return S; }
-    for (const s of S.shields) if (s.hp > 0 && p.x < s.x + s.c && p.x + u > s.x && p.y < s.y + s.c && p.y + u > s.y) s.hp = 0;
+    if (p.y + u > SHIELD_TOP) for (const s of S.shields) if (s.hp > 0 && p.x < s.x + s.c && p.x + u > s.x && p.y < s.y + s.c && p.y + u > s.y) s.hp = 0;
   }
   S.shots = S.shots.filter((s) => !s.dead);
   if (alive.length && rnd(S) < dt * (0.9 + S.wave * 0.35)) {
@@ -200,12 +203,25 @@ export const inputsOk = (log) => {
   }
   return true;
 };
-export function replay(seed, log) {
+// A replay that can be played in slices, so a server running many at once can hand the event loop back between slices: advance(n) plays up to n more
+// steps and says whether the run still has steps to play. replay() is the same run played in one go; both reach the same state step for step.
+export function replayer(seed, log) {
   const S = newSim(seed);
   let i = 0;
-  while (!S.over && S.steps < MAX_STEPS) {
-    while (i < log.length && log[i][0] <= S.steps) { const [, dir, aim, fire] = log[i++]; S.dir = dir; S.aim = aim < 0 ? null : aim; S.fire = !!fire; }
-    step(S);
-  }
-  return S;
+  return {
+    S,
+    advance(n) {
+      const stop = Math.min(MAX_STEPS, S.steps + n);
+      while (!S.over && S.steps < stop) {
+        while (i < log.length && log[i][0] <= S.steps) { const [, dir, aim, fire] = log[i++]; S.dir = dir; S.aim = aim < 0 ? null : aim; S.fire = !!fire; }
+        step(S);
+      }
+      return !S.over && S.steps < MAX_STEPS;
+    },
+  };
+}
+export function replay(seed, log) {
+  const r = replayer(seed, log);
+  while (r.advance(MAX_STEPS));
+  return r.S;
 }
