@@ -106,6 +106,7 @@ its `/info` and its signed ad carry `anyTac: true`. A provider that says nothing
 `/fast/` page has a switch for it ("Take TAC that came out of the shielded pool", on by default): switched off, it leaves `anyTac` out
 of its terms and refuses a lock that spends a note the bridge's proof cannot follow, before it takes the lock (`policy.screen` in
 `dapp/fastbridge-el.js`, built from the same check the page uses). The LP daemon has no such switch: it takes any TAC and says so.
+A daemon can sell what it cannot bridge, on the Bitcoin order book, at a floor in its own config (`fastbridge-lp/lib/stuck-book.mjs`, off unless `FB_LP_STUCK_BOOK` is `dry` or `on`).
 
 The holder never picks a kind of TAC. The page sends each lock to the best provider that takes what it must spend (`begin` in
 `dapp/fast/wire.js`). Notes the proof follows go to any provider; a provider that screens is given only such notes, looked at before

@@ -438,6 +438,7 @@ node tests/fastbridge-reverse-service.test.mjs   # the reverse side: its service
 node tests/fastbridge-lp-reverse.test.mjs      # what the process puts around it: its key, options, notes and routing
 node tests/fastbridge-lp-upkeep.test.mjs       # a pair provider's upkeep: coin moves, accounting, the lean, note merges, buybacks
 node tests/fastbridge-lp-rebalance.test.mjs    # the rebalancing: when it swaps, which venue, and that nothing goes to an address the nodes do not agree on
+node tests/fastbridge-lp-stuck-book.test.mjs   # stuck TAC on the order book: the floor, the recovery, holdings after N bridges
 node tests/fastbridge-lp-wire.test.mjs         # the upkeep wired together starts (rebalancing, fresh addresses, auto-shield) with its dependencies stood in for
 node tests/fastbridge-fork.mjs          # the Ethereum side against the live pool on a mainnet fork (needs anvil, FORK, EXEC)
 ```
@@ -447,3 +448,27 @@ node tests/fastbridge-fork.mjs          # the Ethereum side against the live poo
 The daemon takes any TAC the note validator accepts, a note made by an exit from the Bitcoin shielded pool included, and says so in its terms
 and ad (`anyTac: true`), so bridgers send it such notes. That TAC cannot be bridged home afterwards, only traded on Bitcoin. The daemon has no
 option to refuse it; a provider run from the page's "Provide liquidity" panel has one.
+
+## Selling stuck TAC on the order book
+
+Off unless `FB_LP_STUCK_BOOK=dry` or `on` (`lib/stuck-book.mjs`, `docs/STUCK-TAC-BOOK.md`). Dry looks at the provider's notes and the
+Bitcoin order book and says what it would do; it sends nothing. On sends only through a `broadcast` this process does not set, so turning
+it on stores the order, alerts, and signs nothing until a broadcast is given. The floor, the most it will pay to buy TAC back, and the least
+share of a note that buy must return are `stuckBook.floorUnit`, `maxBuyUnit` and `minRecoverBps` in the config. A note the bridge can carry,
+and a note whose history could not be read, are not sold. Notes are not split. Caps are `maxPerTickTac` and `maxPerDayTac`.
+
+```json
+"stuckBook": {
+  "floorUnit": 180,
+  "maxBuyUnit": 250,
+  "minRecoverBps": 8000,
+  "maxPerTickTac": "1000",
+  "maxPerDayTac": "5000",
+  "bookBase": "https://api.tacit.finance",
+  "traceBase": "https://api.tacit.finance"
+}
+```
+
+`/info` gains `stuckBook` when the loop is on (old readers ignore it). Notes it has bought back and classed clean are listed there as
+`toBridge`: those are the ones `tools/fastbridge-lp-bridge-home.mjs` already knows how to bring into the pool. The loop does not run that
+tool itself. While the reverse side is on, the loop does not scan notes (that scan uses the same wallet) and so sells nothing.
