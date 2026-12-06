@@ -1874,7 +1874,7 @@ for (const t of ['pointerover', 'focusin']) document.addEventListener(t, tacWarm
 const sheetsCtx = () => ({ $, $$, OWNNODE, actCsv, ACT, ADDR, ASSET_SEND_SATS, BASE_NODES, BF, BR_DONE, BTC, BTC_NOTE_ASSETS, BTC_TOKENS, BWB, BWX, riskNote, CETH_ID, CHAIN_ASSETS, CHAIN_META, CSEND, CS_ASSETS, DEV, DEVICE_CHAINS, DEV_JOB, DEV_PREF, DISTRIBUTOR, E10, ETHERSCAN, ETH_DP, ETH_LOG_NODES, EVM_POOL, EVM_ROUTER, EXIT_AHEAD, FARM, FLASH, HARVEST_WORTH, HOLD, HOLD_CONSENT, HX, HX_FLIGHT, JOBS, JOIN, KEEP_READY, KEPT, L2BAL, LK, LOCAL, LOCK, LOGO, farmIcons, icoHtml, LP_KEEP_ETH, MEMPOOL, NOTIFY_KEY, OFFERED, OPENISH, OPEN_OFFERED, OUT, P, PGM, POOL_TK, PTS, PTS_BOARD, REDEEM, RETRY, REVERTS, REWARD_PAID, RS, RUNS, Raw, S, SATS_DUST, SEALED, SEL, SELF, SELFDO, SP, SP_PREF, SP_SEAL, SWAP_ASSETS, TAB, TAC_BTC_ID, TAC_DP, TK, TOKEN_POOLS, US, V1, VOUCH, WAIT_WHY, WAL, WNS, WTAC, XA, XA_REDEEM, XO_AT, XO_STEPS, ZAP_SETTLE_GAS, ZROUTER, ZSWAP, aFor, aboutEth, acked, actBridge, actBtc, actDone, actGet, actSave, addrFlat, addrWord, addressFor, addressId, ago, alts, aprLong, aprOf, aprShort, assetById, assetSendForm, bFor, badStatus, big, bondAck, bondDue, bondElsewhere, bondFunds, bondNoWallet, bondNotes, bondVia, bondsNow, brJournal, btcQr, btcRouteM, btcSendNow, busy, bwCanWst, byValue, bytesToHex, chainFull, chainMark, chainMarks, chainNow, chainOwed, chainRpc, chainTag, clearField, clock, concatBytes, connect, copy, cutAhead, dashGo, dashSoon, dayFmt, dayShort, deadline, debounce, depositCallout, devBal, devDepositSend, devNow, devOn, devOutSend, devProver, devResolve, devSaid, deviceSync, deviceWallet, dfmt, earnRows, earnedNow, ended, errText, etaWords, ethBalance, ethBase, ethCall, ethKeep, ethOfTac, evm, exitAheadFor, exitGo, exitKind, exitPosition, failText, farmLinkOf, feeRoom, feesLine, fmt, freeNotes, getDeviceMods, getUx, heldLabel, hexToBytes, hmac, holdBehind, holdConsented, holdPayTo, holderTier, holdingRound, html, hxBwInflight, hxDraft, hxLive, hxPts, hxWarmWrap, idRow, inUse, joinAhead, joinMax, joinNow, joinOnePlan, joinPairPlan, joinSides, joinTerms, kLock, kNote, kOfAsset, kPos, keccak_256, keep, keepKey, keepReady, keepSizes, keeperDown, keeperRead, keeperTrouble, keeperTx, keyRow, knownWallet, lastEnd, lastSeen, leftWords, linkNote, linked, listed, loadBonds, loadBorrow, loadBtc, loadBridged, tacTaproot, loadFarms, loadHeld, loadLocks, loadPoints, loadPositions, loadUnified, loadUsdtBal, lockAhead, lockId, lockLine, lockList, lockNext, lossGate, lossOk, lpCost, lpKeep, lpPoolFor, lpSays, lpSendNow, lpShare, lpTicker, lsKv, maxAria, lockWallet, midAction, mine, mount, multicall, needKey, nfmt, noRelayFee, noteFor, noteKeep, now, offerMore, offerSelf, okStatus, onEdit, onTheWay, opParts, openLink, openOf, openProve, openSheet, openerOn, otherKey, otherSelf, otherWallet, overBalance, ownAccount, ownJob, ownNow, ownOn, ownWord, paceOf, paintAct, paintProve, paintSp, paintWallet, paintWalletBal, pairName, parseUnits, payFrom, payFromTok, payer, payingAccount, pct, pctFmt, pendingFor, pendingSent, perProof, permitSig, plain, pointsWho, poolLine, poolMaking, poolVsMarket, poolWorth, potTac, precisionApr, privateOf, proofsBusy, proofsFor, proveAhead, proveFmt, proveFor, proveOr, proveOwn, prover, provingNote, ptChain, ptsDays, ptsEnd, ptsFmt, ptsWhy, pubExitSend, pubOutData, pubPreview, pubSend, quoteErr, rankRows, rateStr, reProve, readOutlook, readPublicTac, readRow, readWrapTip, recipientOf, redeemBuild, redeemOn, redeemRefresh, redeemSend, redeemSent, redeemStep, refreshAll, refreshFarm, refreshWalletBal, relayDeposit, relayProving, relayWhy, render, rerender, resetPrivate, resolveToM, revertText, rewardPop, rewardWorth, rpc, running, samePos, say, sayErr, sayLive, scanIfNew, scanPrivate, scanShielded, scheduled, sealOn, secp, segSub, selfDo, selfOffer, selfWork, sendTx, setDeviceChain, setNotify, setPayer, settleBorrow, shLookingNote, sha256, sharePct, sharesEth, sheetOf, shieldedApr, short, shown, shownAs, sig, signIn, walletSignIn, sizesNow, sleep, spApply, spMod, spOn, spRead, spSaid, spendable, stealthSendNow, stepBond, stepHarvest, stepLi, stepOf, stepRedeem, stepTakeOut, stepUnbond, store, strip, swapAsset, syncAccount, syncLink, tacOf, tacShort, tacitShort, takeBond, takeDraft, takenByOther, tickerOf, lockDec, tkPin, toSelf, toast, tokDepositSend, tokRecipient, tokenSync, tokenWallet, tooFine, txFail, txLink, txMark, txSite, txUrl, unharvested, unitOf, unwrapNow, usdtExitFee, usdtOwner, usdtWrapNow, utcDay, viaText, viewAddr, vouchers, waitRanOut, waitTx, walletBalances, walletPriv, warn, wireAck, wireFinish, wireSignIn, wireSub, withKey, word, wordAt, wrapMax, wrapNow, wtacHere, xaOf, xbHeld, xbOf, xoCovered, xoDue, xoErr, xoFundRow, xoJournal, xoKeyOpen, xoLink, xoNoteText, xoOut, xoRecords, xoShown, your, zapAhead, zapNow, zapQuote, zapUnit, zapsFinish, zapsMine, zapsRead, offMarket, offSay, offRow, offBetter, payback, streamDays, btcAddressOf, elsewhere, pubHexOf, newRun, endRun, autoClaimPick, autoClaimOff, lockWhat, autoClaimSet, autoClaimHint, sealedTo, get PTSINFO() { return PTSINFO; }, get T() { return T; }, get UNI() { return UNI; } });
 // front-sheets:end
 let SHEET_CODE = null;
-const sheetsReady = lazy(() => import('/front/sheets.js?cb=4ec17d66').then((m) => { SHEET_CODE ||= m.default(sheetsCtx()); }));
+const sheetsReady = lazy(() => import('/front/sheets.js?cb=b8e53336').then((m) => { SHEET_CODE ||= m.default(sheetsCtx()); }));
 const withSheets = (f) => (SHEET_CODE ? f() : sheetsReady().then(f, () => {}));
 for (const k of ["wallet","eth","usdt","btc","pts","farm","borrow"]) render[k] = () => { if (!SHEET_CODE) withSheets(() => rerender(k)); };
 const walletStatusCopy = (title, subtitle, step) => html`
@@ -2366,6 +2366,7 @@ function walletProviders() {
 function walletSignIn(known, other) {
   const pk = isPasskeyAvailable();
   const providers = $('#sheet-wallet').open && $('#ws-providers:not([hidden])');
+  const help = $('#sheet-wallet').open && $('#ws-help-view:not([hidden])');
   const returning = known || other;
   const choosing = returning && (!$('#sheet-wallet').open || !$('#ws-entry:not([hidden]), #ws-providers:not([hidden])'));
   const saved = known?.mode !== 'local' && other?.mode !== 'local' && isPub(readJson('tacit-wallet-v1:mainnet')?.pub);
@@ -2394,7 +2395,7 @@ function walletSignIn(known, other) {
       })}
       <button class="link ws-passkey" id="ws-other" type="button" aria-controls="ws-entry">Other ways to sign in</button>
     </div>` : ''}
-    <div class="ws-view" id="ws-entry"${choosing || providers ? ' hidden' : ''}>
+    <div class="ws-view" id="ws-entry"${choosing || providers || help ? ' hidden' : ''}>
       <button class="btn ws-action" id="ws-connect" type="button">${icon('g-wallet')} Connect a wallet <span aria-hidden="true">›</span></button>
       ${pk ? html`<button class="btn ghost ws-action" type="button" data-in="new">${icon('i-key')} Create with a passkey</button>` : ''}
       <div class="ws-import">
@@ -2405,6 +2406,10 @@ function walletSignIn(known, other) {
       ${pk ? html`<button class="link ws-passkey" type="button" data-in="passkey">Already have a passkey? <b>Sign in</b></button>` : ''}
       ${saved ? html`<button class="link ws-passkey" type="button" data-in="local">Open saved wallet</button>` : ''}
     </div>
+    <dl class="ws-view ws-help-copy" id="ws-help-view"${help ? '' : ' hidden'}>
+      <div><dt>What happens when I sign in?</dt><dd>Signing in opens your private balances. It’s free and sends nothing.</dd></div>
+      <div><dt>Where do I find my Tacit private key?</dt><dd>Sign in, then open <b>Back up your key</b> in your wallet.</dd></div>
+    </dl>
     <div class="ws-view" id="ws-providers"${providers ? '' : ' hidden'}>
       ${walletProviders().map(({ name, chain, id, logo }, index) => {
         const detected = id !== undefined;
@@ -2515,6 +2520,7 @@ function wireSignIn(root, id, after) {
     const remembered = box.querySelector('#ws-remembered'), otherWays = box.querySelector('#ws-other');
     const dialog = root.closest('dialog');
     const title = $('#wallet-h'), back = $('#ws-back');
+    const helpButton = $('#ws-help'), helpView = box.querySelector('#ws-help-view');
     const openKey = box.querySelector('[data-in="key"]');
     status.onclick = (event) => {
       const retry = event.target.closest('[data-ws-retry]');
@@ -2531,8 +2537,9 @@ function wireSignIn(root, id, after) {
     input.addEventListener('input', syncImport);
     syncImport();
     const paintView = () => {
-      back.hidden = providers.hidden && (!remembered || !remembered.hidden);
-      title.textContent = !providers.hidden ? 'Connect a wallet'
+      helpButton.hidden = !!remembered || entry.hidden;
+      back.hidden = helpView.hidden && providers.hidden && (!remembered || !remembered.hidden);
+      title.textContent = !helpView.hidden ? 'Wallet help' : !providers.hidden ? 'Connect a wallet'
         : remembered ? remembered.hidden ? 'Other ways to sign in' : known && other ? 'Choose a wallet' : 'Open your wallet'
         : 'Sign in';
     };
@@ -2541,7 +2548,7 @@ function wireSignIn(root, id, after) {
       const resize = dialog.open && dialog.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches;
       const from = resize ? dialog.getBoundingClientRect().height : 0;
       dialog.getAnimations?.().find((animation) => animation.id === 'wallet-height')?.cancel();
-      for (const panel of [remembered, entry, providers].filter(Boolean)) panel.hidden = panel !== view;
+      for (const panel of [remembered, entry, providers, helpView].filter(Boolean)) panel.hidden = panel !== view;
       status.replaceChildren();
       clearProviderBadge();
       if (view === remembered) {
@@ -2563,8 +2570,10 @@ function wireSignIn(root, id, after) {
     };
     if (otherWays) otherWays.onclick = () => setView(entry, title);
     connect.onclick = () => setView(providers, title);
+    helpButton.onclick = () => setView(helpView, title);
     back.onclick = () => {
-      if (!providers.hidden) setView(entry, connect, -1);
+      if (!helpView.hidden) setView(entry, helpButton, -1);
+      else if (!providers.hidden) setView(entry, connect, -1);
       else if (remembered) setView(remembered, otherWays, -1);
     };
     paintView();
@@ -2590,7 +2599,7 @@ function wireSignIn(root, id, after) {
     status?.replaceChildren();
     busy(b, async () => {
       signing = true;
-      const rest = $$('[data-in], #ws-connect, #ws-other, #ws-back').filter((x) => x !== b && !x.disabled);
+      const rest = $$('[data-in], #ws-connect, #ws-other, #ws-back, #ws-help').filter((x) => x !== b && !x.disabled);
       rest.forEach((x) => { x.disabled = true; });
       const ac = new AbortController(), signal = ac.signal;
       const stop = new Promise((_, no) => { cancelSign = () => { ac.abort(); no(Object.assign(new Error('Cancelled in your wallet.'), { code: 4001 })); }; });

@@ -327,6 +327,7 @@ render.wallet = () => {
   const el = $('#wallet-body');
   $('#wallet-h').textContent = S.key ? 'Wallet' : 'Sign in';
   $('#ws-back').hidden = true;
+  $('#ws-help').hidden = true;
   if (!S.key) {
     const known = knownWallet(), other = otherWallet();
     const status = el.closest('dialog').open ? $('#ws-status', el) : null;
