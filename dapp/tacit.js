@@ -8726,7 +8726,7 @@ function bridgeDecompose(weiAmount) {
 }
 
 async function bridgeBatchDepositETH({ provider, weiAmount, onProgress }) {
-  assertDepositsOpen();
+  assertDepositsOpen(weiAmount);
   if (!_bridgeConfigured()) throw new Error('tETH bridge not configured');
   const _p = (s) => { try { onProgress?.(s); } catch {} };
   const { chunks, dust } = bridgeDecompose(weiAmount);
@@ -8911,7 +8911,7 @@ function _deriveBridgeImportKeys(privkey, prevTxidInternal, prevVout) {
 }
 
 async function bridgeDepositETH({ provider, denomination, onProgress }) {
-  assertDepositsOpen();
+  assertDepositsOpen(denomination);
   if (!_bridgeConfigured()) throw new Error('tETH bridge not configured. Set contract address first.');
   const _p = (s) => { try { onProgress?.(s); } catch {} };
   const denomWei = BigInt(denomination);
