@@ -1,5 +1,5 @@
 // node tests/prove-chain.test.mjs -- the prove page's day figures: an address's work across the proof pool and the board, and how long a proof takes
-import { dayWorkText, dayTotals, proofSpan, cleanMiner, cleanProof, payPoints, payRuleText, standing, dayOf, streak } from '../dapp/prove/chain.js';
+import { dayWorkText, dayTotals, proofSpan, cleanMiner, cleanProof, payPoints, payRuleText, standing, dayOf, streak, nodesOnline } from '../dapp/prove/chain.js';
 let fails = 0; const check = (n, c) => { console.log((c ? 'ok   ' : 'FAIL ') + n); if (!c) fails++; };
 
 const A = '0x66f5A1225e6ac772c461f2b4d8028bf9568f3db5', B = '0x9194efdf03174a804f3552f4f7b7a4bb74badb7f', a = A.toLowerCase();
@@ -95,6 +95,15 @@ const A = '0x66f5A1225e6ac772c461f2b4d8028bf9568f3db5', B = '0x9194efdf03174a804
   check('with nothing yet today the run is yesterday\'s and back, and it ends tonight', (() => { const s = streak(days([2, 4]), 100, false); return s.days === 2 && s.risk === true; })());
   check('no run, no risk', (() => { const s = streak(days([0]), 100, false); return s.days === 0 && s.risk === false; })());
   check('a run kept today is not at risk', streak(days([2]), 100, true).risk === false);
+}
+
+// --- the nodes at work now: the larger of those the page names and those the pool counts, and nothing read from rubbish
+{
+  check('with none asking, the named nodes are the count', nodesOnline(3, { asking: 0, leased: 0 }) === 3 && nodesOnline(3, null) === 3 && nodesOnline(3, {}) === 3);
+  check('hundreds asking for work are counted though three proved lately', nodesOnline(3, { asking: 700, leased: 0 }) === 700);
+  check('the leases under way are nodes too: they are not asking while they prove', nodesOnline(3, { asking: 700, leased: 4 }) === 704);
+  check('more named than the pool counts: the named are never fewer than drawn', nodesOnline(346, { asking: 5, leased: 2 }) === 346);
+  check('nothing negative, fractional or not a number is believed', nodesOnline('x', { asking: 'y', leased: -3 }) === 0 && nodesOnline(2.5, { asking: 1.5 }) === 0 && nodesOnline(-1, { asking: null, leased: undefined }) === 0);
 }
 
 console.log(fails ? `prove chain: ${fails} failed` : 'prove chain: all tests passed');
