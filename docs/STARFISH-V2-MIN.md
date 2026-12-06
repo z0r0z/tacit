@@ -134,6 +134,22 @@ Read so far:
   phone proving, which makes the "one hash for every verifier" rule a choice between Poseidon2 (cheap to prove, field-bound)
   and Keccak (universal, about 40 times costlier to prove).
 
+### ProveKit, the full toy spend with a Poseidon2 tree (same box)
+
+ProveKit `893f6d5` (2026-11-12), Noir circuit: two depth-32 Poseidon2 paths, ten more hashes, the value balance;
+zero-knowledge on (hiding witness), Keccak commitments:
+
+| Step | Time | Peak memory | Size |
+|---|---|---|---|
+| prepare (once per circuit) | 15.0 s | 291 MB | prover key 658 KB, verifier key 489 KB |
+| prove | **0.27 s** | **65 MB** | proof **348 KB** |
+| verify | 0.08 s | 44 MB | |
+
+A whole private spend proves in a quarter of a second on a server core budget with 65 MB of memory, which is phone
+territory. The 348 KB proof is too big to check on Ethereum one by one, which is fine in the block design: the block
+prover checks it and only the block proof goes on-chain. Not yet measured: phone and browser timings, ProveKit's proven
+security level, and the on-chain gas of a block proof (the research figures stand: 6-14M today).
+
 ## Later: the V2 chain
 
 The rollup scope of draft 1 (many assets in one crowd, fees in TAC, the migrate step from the tacit chain, a block proof
