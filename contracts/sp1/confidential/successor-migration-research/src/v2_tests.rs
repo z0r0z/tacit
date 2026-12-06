@@ -285,3 +285,97 @@ fn recovery_is_disabled_even_when_level_and_attested() {
     assert!(s.is_level());
     assert_eq!(s.authorize_recovery(&s.digest()), Err(V2Error::RecoveryDisabled));
 }
+
+// ───────────── Phase 7.3 review: populated conversion and per-field digest coverage ─────────────
+
+/// A structurally valid legacy A2 state with every set, the tree, the root window and the latches populated.
+fn populated_legacy(s: &ScanReflection) -> ScanState {
+    let mut p = ScanState::genesis(START, s.consumed_outpoints_root, s.consumed_outpoints_count, Some(START + 100));
+    p.voa = VoaState { root: h(0x41), count: 17 };
+    p.unbacked_exits = VoaState { root: h(0x42), count: 3 };
+    p.nf_root = h(0x43);
+    p.nf_slots = 9;
+    p.tree.size = 5; // bits 0 and 2 are live
+    p.tree.left[0] = h(0x44);
+    p.tree.left[2] = h(0x45);
+    p.tree.root = h(0x46);
+    p.next_height = START + 41;
+    p.roots = vec![(START - 1, h(0x47)), (START + 12, h(0x48)), (START + 40, h(0x46))];
+    p.latched = vec![h(0x01), h(0x02)];
+    p.validate().unwrap();
+    p
+}
+
+#[test]
+fn populated_legacy_state_converts_field_for_field() {
+    let s = scan();
+    let legacy = populated_legacy(&s);
+    let p = PoolStateV2::from_scan_state(&legacy, &s).unwrap();
+    assert_eq!((p.voa.clone(), p.unbacked_exits.clone()), (legacy.voa.clone(), legacy.unbacked_exits.clone()));
+    assert_eq!((p.nf_root, p.nf_slots), (legacy.nf_root, legacy.nf_slots));
+    assert_eq!(p.tree, legacy.tree);
+    assert_eq!(p.roots, legacy.roots);
+    assert_eq!(p.latched, legacy.latched);
+    assert_eq!((p.start_height, p.processed), (START, START + 40));
+    assert_eq!((p.successor_rule_height, p.recovery_height), (Some(START + 100), None));
+    let st = V2State::new(ctx(), s, p.clone(), base()).unwrap();
+    st.resume(&st.digest()).unwrap();
+    // The legacy encoding carries the consumed copy; the V2 encoding does not, so V2 is shorter by exactly root + count.
+    let legacy_body = legacy.encode().len() - btc_pool_scan::STATE_DOMAIN.len();
+    let v2_body = p.encode().len() - POOL_STATE_V2_DOMAIN.len();
+    assert_eq!(legacy_body - 40 + 1, v2_body, "minus consumed root+slots, plus the unset recovery-height flag");
+}
+
+#[test]
+fn every_pool_and_context_field_is_committed() {
+    let s = scan();
+    let p0 = PoolStateV2::from_scan_state(&populated_legacy(&s), &s).unwrap();
+    let digest = |c: Context, s: ScanReflection, p: PoolStateV2| V2State::new(c, s, p, base()).unwrap().digest();
+    let d0 = digest(ctx(), s.clone(), p0.clone());
+    let mut seen = vec![d0];
+    let mut check = |name: &str, d: Hash| {
+        assert!(!seen.contains(&d), "{name} is not committed");
+        seen.push(d);
+    };
+    let pool_case = |f: &dyn Fn(&mut PoolStateV2)| {
+        let mut p = p0.clone();
+        f(&mut p);
+        digest(ctx(), s.clone(), p)
+    };
+    check("voa root", pool_case(&|p| p.voa.root = h(0x51)));
+    check("voa count", pool_case(&|p| p.voa.count += 1));
+    check("unbacked root", pool_case(&|p| p.unbacked_exits.root = h(0x52)));
+    check("unbacked count", pool_case(&|p| p.unbacked_exits.count += 1));
+    check("nullifier root", pool_case(&|p| p.nf_root = h(0x53)));
+    check("nullifier slots", pool_case(&|p| p.nf_slots += 1));
+    check("tree size", pool_case(&|p| p.tree.size = 4));
+    check("tree live slot", pool_case(&|p| p.tree.left[2] = h(0x54)));
+    check("tree root", pool_case(&|p| {
+        p.tree.root = h(0x55);
+        let n = p.roots.len();
+        p.roots[n - 1].1 = h(0x55);
+    }));
+    check("root window entry", pool_case(&|p| p.roots[1].1 = h(0x56)));
+    check("root window height", pool_case(&|p| p.roots[1].0 += 1));
+    check("start height", pool_case(&|p| {
+        p.start_height -= 1;
+    }));
+    let mut s2 = s.clone();
+    let mut c = ImtAccumulator::new();
+    c.insert(&h(0x57));
+    s2.consumed_outpoints_root = provenance_voa::consumed_root(&c);
+    check("consumed root", digest(ctx(), s2, p0.clone()));
+    let mut s3 = scan();
+    let mut c = ImtAccumulator::new();
+    c.insert(&h(9));
+    c.insert(&h(0x58));
+    s3.consumed_outpoints_root = provenance_voa::consumed_root(&c);
+    s3.consumed_outpoints_count = 3;
+    check("consumed count", digest(ctx(), s3, p0.clone()));
+    let mut c1 = ctx();
+    c1.bitcoin_network = [0x0b, 0x11, 0x09, 0x07];
+    check("network", digest(c1, s.clone(), p0.clone()));
+    let mut c2 = ctx();
+    c2.generation = h(2);
+    check("generation", digest(c2, s.clone(), p0.clone()));
+}
