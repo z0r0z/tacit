@@ -41,6 +41,13 @@ test('oneTimeSigner signs for the chain asked, with gas above the estimate, and 
   assert.equal(sent.length, 1);
   assert.ok(sent[0].startsWith('0x02'), 'an EIP-1559 transaction');
   await assert.rejects(s.send({ to: ADDR.replace(/.$/, '0'), value: 10n ** 17n }), /too little ETH/);
+  // a balance short of twice the base fee but over the base fee plus the tip still sends, at what it can pay
+  const tight = [], gasL = 373_000n + 373_000n / 5n, v = 10n ** 16n;
+  const t = oneTimeSigner({ rpcCall: node({ bal: v + gasL * (gwei + 10n ** 8n) + 1000n, sent: tight }), hit: { stealthAddress: ADDR, stealthPrivateKey: KEY }, chainId: 1 });
+  await t.send({ to: ADDR.replace(/.$/, '0'), value: v });
+  assert.equal(tight.length, 1);
+  const short = oneTimeSigner({ rpcCall: node({ bal: v + gasL * gwei }), hit: { stealthAddress: ADDR, stealthPrivateKey: KEY }, chainId: 1 });
+  await assert.rejects(short.send({ to: ADDR.replace(/.$/, '0'), value: v }), /too little ETH/);
   const other = oneTimeSigner({ rpcCall: node({ bal: 10n ** 17n, chain: 8453n }), hit: { stealthAddress: ADDR, stealthPrivateKey: KEY }, chainId: 1 });
   await assert.rejects(other.send({ to: ADDR, value: 1n }), /another chain/);
   assert.throws(() => oneTimeSigner({ rpcCall: node({ bal: 1n }), hit: { stealthAddress: ADDR, stealthPrivateKey: KEY } }), /chain to sign for/);
