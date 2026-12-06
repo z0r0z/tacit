@@ -66,9 +66,9 @@ export function makeInbox(ctx, root) {
   const keys = SR.stealthKeys(ctx.walletPriv());
   const K = `tacit-stealth-inbox:${String(ctx.pubHex || keys.meta).slice(0, 24)}`;
   const saved = (() => { try { return JSON.parse(ctx.storage.get(K) || 'null'); } catch { return null; } })();
-  const S = { next: Number(saved?.next ?? ctx.scanFrom ?? 0), hits: Array.isArray(saved?.hits) ? saved.hits : [], held: new Map(), heldErr: false, terms: null, reg: null, regPq: null, regAddr: null, busy: '', note: '', bad: false, progress: '', dest: {}, pq: null, pqKeys: null };
+  const S = { next: Number(saved?.next ?? ctx.scanFrom ?? 0), hits: Array.isArray(saved?.hits) ? saved.hits : [], held: new Map(), heldErr: false, terms: null, reg: null, regPq: null, regAddr: null, busy: '', act: '', note: '', bad: false, progress: '', dest: {}, pq: null, pqKeys: null };
   const save = () => ctx.storage.set(K, JSON.stringify({ next: S.next, hits: S.hits }));
-  const say = (text, bad = false) => { S.note = text; S.bad = bad; paint(); };
+  const say = (text, bad = false) => { S.note = text; S.bad = bad; paint(); if (text) root?.querySelector?.('#st-note')?.scrollIntoView?.({ block: 'nearest' }); };
   const logs = ctx.logRpc || ctx.rpc;
 
   // scheme 3, where the node takes it: the module and the keys, once
@@ -180,7 +180,7 @@ export function makeInbox(ctx, root) {
   };
   async function reshield(addr) {
     if (S.busy) return;
-    S.busy = addr; say('Proving the shield on this device, then signing the permit with the one-time key…');
+    S.busy = addr; S.act = 'tac'; say('Proving the shield on this device, then signing the permit with the one-time key…');
     let back = null;
     try {
       const client = await ctx.chainClient();
@@ -200,7 +200,7 @@ export function makeInbox(ctx, root) {
       to = box.address; S.boxMin = BigInt(box.min);
     }
     if (!/^0x[0-9a-fA-F]{40}$/.test(to)) return say('Type the 0x address to send it to.', true);
-    S.busy = addr; say('Signing with the one-time key…');
+    S.busy = addr; S.act = mine ? 'move' : 'send'; say('Signing with the one-time key…');
     try {
       // signed for the chain the page is on (1: the TAC token and its leader are Ethereum's), not for the one a node says
       const tx = await SR.sweepEthTx({ rpcCall: ctx.rpc, hit: await hitOf(addr), to, chainId: ctx.chainId ?? 1 });
@@ -217,28 +217,30 @@ export function makeInbox(ctx, root) {
   const isNothing = (held) => held && held.tac === 0n && held.owed === 0n && (held.eth === 0n || (S.sendCost != null && held.eth <= S.sendCost));
   const who = (h) => `${h.scheme === 3 ? '<span class="tag">post-quantum</span> ' : ''}<span class="mono" title="${esc(h.stealthAddress)}">${esc(short(h.stealthAddress))}</span>${h.tx ? ` <a href="${esc(ctx.txUrl?.(h.tx) || '#')}" target="_blank" rel="noopener">tx</a>` : ''}`;
   function row(h) {
-    const held = S.held.get(h.stealthAddress), busy = S.busy === h.stealthAddress;
-    if (!held) return `<li class="st-row"><div><b>${S.heldErr ? 'Not read' : 'Reading…'}</b> ${who(h)}</div><p class="note">${S.heldErr ? 'Could not read what this address holds. Scan again in a moment.' : 'Reading what this address holds…'}</p></li>`;
-    const head = [], notes = [], acts = [];
-    if (held.owed > 0n) { head.push(`${fmt18(held.owed)} TAC`); notes.push('Landed, waiting for the leader to pay it out to the one-time address.'); }
+    const held = S.held.get(h.stealthAddress), mine = S.busy === h.stealthAddress;
+    if (!held) return `<li class="st-row"><div class="st-top"><b class="st-amt">${S.heldErr ? 'Not read' : 'Reading…'}</b><span class="st-who">${who(h)}</span></div><p class="note">${S.heldErr ? 'Could not read what this address holds. Scan again in a moment.' : 'Reading what this address holds…'}</p></li>`;
+    const head = [], acts = [];
+    // a button shows its own work and nothing else's: the row's others only stand still
+    const btn = (cls, attr, act, idle, work) => `<button class="btn${cls}" type="button" ${attr}${S.busy ? ' disabled' : ''}${mine && S.act === act ? ' aria-busy="true"' : ''}>${mine && S.act === act ? work : idle}</button>`;
+    if (held.owed > 0n) { head.push(`${fmt18(held.owed)} TAC`); acts.push('<p class="note">Landed, waiting for the leader to pay it out to the one-time address.</p>'); }
     if (held.tac > 0n) {
-      head.push(`${fmt18(held.tac)} TAC`); notes.push(`Holds ${fmt18(held.tac)} TAC.`);
+      head.push(`${fmt18(held.tac)} TAC`);
       const need = moveMinimum();
       acts.push(need != null && held.tac < need
         ? `<p class="note warn">Moving it takes at least ${SR.tacUp(need)} TAC at this address: the leader’s fee and the chain’s own fee come out of it. Fees follow Ethereum gas, so it may be movable later.</p>`
-        : `<button class="btn" type="button" data-reshield="${esc(h.stealthAddress)}"${S.busy ? ' disabled' : ''}>${busy ? 'Moving…' : 'Move into my Tacit chain balance'}</button><p class="note mute">No ETH needed: the one-time key signs a permit and the leader takes its fee in TAC.</p>`);
+        : `${btn('', `data-reshield="${esc(h.stealthAddress)}"`, 'tac', 'Move into my Tacit chain balance', 'Moving…')}<p class="note mute">No ETH needed: the one-time key signs a permit and the leader takes its fee in TAC.</p>`);
     }
     if (held.eth > 0n) {
-      head.push(`${fmt18(held.eth, 6)} ETH`); notes.push(`Holds ${fmt18(held.eth, 6)} ETH.`);
+      head.push(`${fmt18(held.eth, 6)} ETH`);
       if (S.sendCost != null && held.eth <= S.sendCost) acts.push(`<p class="note warn">Sending it on takes about ${fmtEth(S.sendCost)} ETH in network fees right now, more than it holds. Fees follow Ethereum gas, so it may be sendable later.</p>`);
       else {
         const fits = S.boxMin != null && S.sendCost != null && held.eth - S.sendCost >= S.boxMin;
         if (ctx.privateBox && S.boxMin != null && !fits) acts.push(`<p class="note mute">Moving it into your private balance takes at least ${fmtEth(S.boxMin)} ETH, so send it to an address.</p>`);
-        if (fits) acts.push(`<button class="btn" type="button" data-mineeth="${esc(h.stealthAddress)}"${S.busy ? ' disabled' : ''}>${busy ? 'Moving…' : 'Move into my private ETH balance'}</button><p class="note mute">It goes through your own deposit address into the pool, where it is private again. The network fee comes out of it.</p>`);
-        acts.push(`<input class="addr" type="text" placeholder="0x… to send it to" data-dest="${esc(h.stealthAddress)}" value="${esc(S.dest[h.stealthAddress] || '')}"><button class="btn ghost" type="button" data-sendeth="${esc(h.stealthAddress)}"${S.busy ? ' disabled' : ''}>${busy ? 'Sending…' : 'Send'}</button><p class="note warn">Sending it on links this one-time address to the one you type. A fresh address keeps it private.</p>`);
+        if (fits) acts.push(`${btn('', `data-mineeth="${esc(h.stealthAddress)}"`, 'move', 'Move into my private ETH balance', 'Moving…')}<p class="note mute">It goes through your own deposit address into the pool, where it is private again. The network fee comes out of it.</p>`);
+        acts.push(`<div class="st-send"><label class="st-or" for="st-d-${esc(h.stealthAddress)}">${fits ? 'Or send it to an address' : 'Send it to an address'}</label><div class="st-send-row"><input class="addr" id="st-d-${esc(h.stealthAddress)}" type="text" placeholder="0x… address to send it to" autocomplete="off" spellcheck="false" autocapitalize="off" data-dest="${esc(h.stealthAddress)}" value="${esc(S.dest[h.stealthAddress] || '')}">${btn(' ghost', `data-sendeth="${esc(h.stealthAddress)}"`, 'send', 'Send', 'Sending…')}</div><p class="note warn">Sending it on links this one-time address to the one you type. A fresh address keeps it private.</p></div>`);
       }
     }
-    return `<li class="st-row"><div><b>${esc(head.join(' and '))}</b> ${who(h)}</div><p class="note">${esc(notes.join(' '))}</p>${acts.join('')}</li>`;
+    return `<li class="st-row"><div class="st-top"><b class="st-amt">${esc(head.join(' and '))}</b><span class="st-who">${who(h)}</span></div>${acts.join('')}</li>`;
   }
   // an address with nothing left (moved on, or announced to these keys and never paid): kept out of the way, under one line
   const goneRow = (h) => { const e = S.held.get(h.stealthAddress)?.eth ?? 0n; return `<li class="st-row"><div>${who(h)}</div><p class="note">${e > 0n ? `Holds ${fmtEth(e)} ETH, less than sending it on costs right now (about ${fmtEth(S.sendCost)} ETH).` : 'Nothing left at this address.'}</p></li>`; };
@@ -248,7 +250,7 @@ export function makeInbox(ctx, root) {
   }
   function pqPart() {
     const r = S.regPq === 'same' ? `<p class="note">Registered under scheme 3 to <span class="mono">${esc(short(S.regAddr))}</span>.</p>`
-      : S.regAddr ? `<p class="note">${S.regPq === 'other' ? `<span class="mono">${esc(short(S.regAddr))}</span> has another post-quantum meta-address registered. Registering replaces it.` : `Register it to <span class="mono">${esc(short(S.regAddr))}</span> so senders can choose a post-quantum one-time address for it.`}</p><button class="btn ghost" type="button" data-register-pq${S.busy ? ' disabled' : ''}>${S.busy === 'registerPq' ? 'Registering…' : 'Register post-quantum (one transaction, more gas: 1,250 bytes)'}</button>`
+      : S.regAddr ? `<p class="note">${S.regPq === 'other' ? `<span class="mono">${esc(short(S.regAddr))}</span> has another post-quantum meta-address registered. Registering replaces it.` : `Register it to <span class="mono">${esc(short(S.regAddr))}</span> so senders can choose a post-quantum one-time address for it.`}</p><button class="btn ghost" type="button" data-register-pq${S.busy ? ' disabled' : ''}${S.busy === 'registerPq' ? ' aria-busy="true"' : ''}>${S.busy === 'registerPq' ? 'Registering…' : 'Register post-quantum (one transaction, more gas: 1,250 bytes)'}</button>`
       : '';
     return `<h3>Post-quantum meta-address (ERC-8441 scheme 3)</h3>
       <p class="note mute">Hybrid ML-KEM-768 and secp256k1: someone who records announcements today and later breaks secp256k1 still cannot tell which payments are yours. Derived from the same Tacit key; nothing new to back up.</p>
@@ -256,25 +258,33 @@ export function makeInbox(ctx, root) {
       <button class="btn ghost" type="button" data-copy-pq>Copy</button>
       ${r}`;
   }
+  const CHECK = '<svg class="st-ck" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="currentColor"/><path d="M7 12.4l3.2 3.1L17 8.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   function paint() {
     if (!root) return;
-    const reg = S.reg === 'same' ? `<p class="note">Registered to <span class="mono">${esc(short(S.regAddr))}</span>: senders can type that address.</p>`
-      : S.regAddr ? `<p class="note">${S.reg === 'other' ? `<span class="mono">${esc(short(S.regAddr))}</span> has another meta-address registered. Registering replaces it.` : `Register it to <span class="mono">${esc(short(S.regAddr))}</span> so senders can type that address.`}</p><button class="btn ghost" type="button" data-register${S.busy ? ' disabled' : ''}>${S.busy === 'register' ? 'Registering…' : 'Register (one transaction, needs ETH)'}</button>`
+    const regBtn = S.busy === 'register' ? ' aria-busy="true"' : '';
+    const reg = S.reg === 'same' ? `<div class="st-reg ok">${CHECK}<p>Registered to <span class="mono">${esc(short(S.regAddr))}</span>: senders can type that address.</p></div>`
+      : S.regAddr ? `<div class="st-reg"><p>${S.reg === 'other' ? `<span class="mono">${esc(short(S.regAddr))}</span> has another meta-address registered. Registering replaces it.` : `Register it to <span class="mono">${esc(short(S.regAddr))}</span> so senders can type that address.`}</p><button class="btn ghost" type="button" data-register${S.busy ? ' disabled' : ''}${regBtn}>${S.busy === 'register' ? 'Registering…' : 'Register (one transaction, needs ETH)'}</button></div>`
       : '<p class="note mute">Connect an Ethereum wallet to register it to an address, or share the meta-address itself.</p>';
+    const stShort = `${keys.st.slice(0, 16)}…${keys.st.slice(-6)}`;
     root.innerHTML = `
-      <p class="note how">${esc(PRIVACY_NOTE)}</p>
-      <h3>Your stealth meta-address</h3>
-      <p class="mono st-meta" id="st-meta">${esc(keys.st)}</p>
-      <button class="btn ghost" type="button" data-copy>Copy</button>
+      <p class="st-lead">Get paid at a fresh address every time. Share one address, and each payment lands somewhere new that only your keys can find.</p>
+      <details class="st-how"><summary>How it works</summary><p class="note how">${esc(PRIVACY_NOTE)}</p></details>
+      <h3>Your one-time address</h3>
+      <div class="st-addr"><span class="st-addr-v mono" title="Your stealth meta-address (ERC-5564)">${esc(stShort)}</span><button class="btn ghost" type="button" data-copy>Copy</button></div>
+      <details class="st-full"><summary>Show the full address</summary><p class="mono st-meta" id="st-meta">${esc(keys.st)}</p></details>
       ${reg}
       ${S.pq ? pqPart() : ''}
       <h3>Payments to you</h3>
-      <button class="btn" type="button" data-scan${S.busy ? ' disabled' : ''}>${S.busy === 'scan' ? `Scanning${S.progress ? ` ${S.progress}` : ''}…` : 'Scan for payments'}</button>
-      <p class="note mute">Read from block ${S.next.toLocaleString('en-US')} on; the newest blocks are read again each time. Kept on this device: what was found and where to go on, no keys.</p>
-      <button class="btn ghost" type="button" data-rescan${S.busy ? ' disabled' : ''}>Scan again from the start</button>
-      ${S.hits.length ? list() : '<p class="note mute">None found yet.</p>'}
-      <p class="${S.bad ? 'note err' : 'status'}" id="st-note" aria-live="polite">${esc(S.note)}</p>`;
-    root.querySelector('[data-copy]')?.addEventListener('click', () => { globalThis.navigator?.clipboard?.writeText?.(keys.st); ctx.toast?.('Copied'); });
+      <button class="btn st-scan" type="button" data-scan${S.busy ? ' disabled' : ''}${S.busy === 'scan' ? ' aria-busy="true"' : ''}>${S.busy === 'scan' ? `Scanning${S.progress ? ` ${S.progress}` : ''}…` : 'Scan for payments'}</button>
+      <p class="st-sub">Read from block ${S.next.toLocaleString('en-US')} on. <button class="link" type="button" data-rescan${S.busy ? ' disabled' : ''}>Scan again from the start</button></p>
+      <details class="st-about"><summary>How scanning works</summary><p class="note">The newest blocks are read again each time. Kept on this device: what was found and where to go on, no keys.</p></details>
+      <p class="${S.bad ? 'note err' : 'status'}" id="st-note" aria-live="polite">${esc(S.note)}</p>
+      ${S.hits.length ? list() : '<p class="st-empty">Nothing here yet. Payments to your address show up after you scan.</p>'}`;
+    root.querySelector('[data-copy]')?.addEventListener('click', (e) => {
+      globalThis.navigator?.clipboard?.writeText?.(keys.st); ctx.toast?.('Copied');
+      const b = e.currentTarget; b.textContent = 'Copied'; b.classList.add('ok');
+      setTimeout(() => { if (b.isConnected) { b.textContent = 'Copy'; b.classList.remove('ok'); } }, 1600);
+    });
     root.querySelector('[data-register]')?.addEventListener('click', register);
     root.querySelector('[data-copy-pq]')?.addEventListener('click', () => { globalThis.navigator?.clipboard?.writeText?.(S.pqKeys.st); ctx.toast?.('Copied'); });
     root.querySelector('[data-register-pq]')?.addEventListener('click', registerPq);

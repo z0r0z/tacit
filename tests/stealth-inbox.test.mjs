@@ -106,7 +106,8 @@ await t('scan lists the two payments to these keys (not the third, and one row f
   assert.equal(ui.state.hits.length, 2);
   assert.equal(ui.state.next, CURSOR, 'the next scan starts a little behind the head, so the newest blocks are read again');
   const text = root.textContent;
-  assert.match(text, /40 TAC/); assert.match(text, /Holds 40 TAC/); assert.match(text, /0\.01 ETH/);
+  assert.match(text, /40 TAC/); assert.match(text, /0\.01 ETH/);
+  assert.ok([...root.querySelectorAll('.st-amt')].map((e) => e.textContent).includes('40 TAC'), 'the amount leads its card');
   assert.ok(root.querySelector(`[data-reshield="${SW.checksum(tacPay.to)}"]`));
   assert.ok(root.querySelector(`[data-sendeth="${SW.checksum(ethPay.to)}"]`));
   assert.match(text, /links this one-time address to the one you type/);
@@ -127,7 +128,7 @@ await t('a row says what its address holds now, never what an announcement said:
   assert.equal(ui.state.hits.length, 2);
   const text = root.textContent;
   assert.ok(!/1,000,000/.test(text), 'a made-up amount is not shown');
-  assert.match(text, /Holds 40 TAC/, 'what the first-announced address holds is shown whatever it was announced as');
+  assert.ok([...root.querySelectorAll('.st-amt')].map((e) => e.textContent).includes('40 TAC'), 'what the first-announced address holds is shown whatever it was announced as');
   assert.ok(root.querySelector(`[data-reshield="${SW.checksum(tacPay.to)}"]`), 'the 40 TAC can be moved');
   assert.ok(!root.querySelector(`[data-reshield="${SW.checksum(liar.to)}"]`) && !root.querySelector(`[data-sendeth="${SW.checksum(liar.to)}"]`), 'an empty address offers nothing');
   const gone = root.querySelector('details.st-gone');
@@ -203,6 +204,39 @@ await t('a row holding less than a move costs says so and offers no move; one ho
   const w = world({ logs: [LOGS[0]], bal: { [tacPay.to.toLowerCase()]: { tac: E18 / 5n, eth: 0n } }, quote: async () => { throw new Error('no leader'); } }), { root, ui } = mount(w);
   await ui.scan();
   assert.ok(root.querySelector(`[data-reshield="${SW.checksum(tacPay.to)}"]`));
+});
+
+await t('while one button of a card works only that button shows it: the other stands still, and Copy says it copied', async () => {
+  const w = world();
+  w.ctx.privateBox = async () => ({ address: '0x' + '6b'.repeat(20), min: '1000000000000000' });
+  let release; const gate = new Promise((r) => { release = r; });
+  w.ctx.sendRaw = async () => { await gate; return '0x' + 'ff'.repeat(32); };
+  const { root, ui } = mount(w);
+  await ui.scan();
+  const a = SW.checksum(ethPay.to), mineBtn = () => root.querySelector(`[data-mineeth="${a}"]`), sendBtn = () => root.querySelector(`[data-sendeth="${a}"]`);
+  assert.ok(mineBtn() && sendBtn(), 'a card that can do both offers both');
+  const run = ui.sendEth(a, { mine: true });
+  await tick();
+  assert.equal(mineBtn().getAttribute('aria-busy'), 'true'); assert.equal(mineBtn().textContent, 'Moving…');
+  assert.equal(sendBtn().getAttribute('aria-busy'), null, 'Send is not the one working'); assert.equal(sendBtn().textContent, 'Send');
+  assert.ok(sendBtn().disabled && mineBtn().disabled, 'nothing else can be started meanwhile');
+  release(); await run;
+  // and the one that is Send shows Send's work
+  const w2 = world(); let release2; const gate2 = new Promise((r) => { release2 = r; });
+  w2.ctx.sendRaw = async () => { await gate2; return '0x' + 'ff'.repeat(32); };
+  const m2 = mount(w2); await m2.ui.scan();
+  const inp = m2.root.querySelector(`[data-dest="${a}"]`); inp.value = '0x' + '5e'.repeat(20); inp.dispatchEvent(new w2.dom.window.Event('input'));
+  const run2 = m2.ui.sendEth(a); await tick();
+  assert.equal(m2.root.querySelector(`[data-sendeth="${a}"]`).textContent, 'Sending…');
+  release2(); await run2;
+  // Copy flashes "Copied" and writes the full meta-address
+  let copied = null;
+  Object.defineProperty(w.dom.window.navigator, 'clipboard', { value: { writeText: (x) => { copied = x; } }, configurable: true });
+  globalThis.navigator ??= w.dom.window.navigator;
+  const cp = root.querySelector('[data-copy]'); cp.click();
+  assert.equal(cp.textContent, 'Copied');
+  assert.ok(root.querySelector('.st-addr-v').textContent.length < keys.st.length, 'the address is shown short, the full one sits under it');
+  assert.equal(root.querySelector('#st-meta').textContent, keys.st);
 });
 
 await t('ETH goes only to an address typed, signed by the one-time key; a bad address is refused before anything is signed', async () => {
