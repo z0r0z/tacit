@@ -16,7 +16,10 @@ const fmt18 = (wei, dp = 4) => {
   const v = BigInt(wei), w = v / 10n ** 18n, f = (v % 10n ** 18n).toString().padStart(18, '0').slice(0, dp).replace(/0+$/, '');
   return `${w.toLocaleString('en-US')}${f ? '.' + f : ''}`;
 };
-const said = (e) => String(e?.message || e || 'Something went wrong').replace(/^stealth: /, '').replace(/^./, (c) => c.toUpperCase());
+// an ETH amount for a message: six places, or as many as it takes when it is smaller than that (a swept remainder is never "0")
+const fmtEth = (wei) => { const v = BigInt(wei); const t = fmt18(v, 6); return t === '0' && v > 0n ? fmt18(v, 18) : t; };
+// a wallet or node that refuses for want of gas money says so in its own words: the reader is told plainly instead
+const said = (e) => /insufficient funds/i.test(String(e?.message || e)) ? 'Not enough ETH in this wallet to pay the network fee. Add a little ETH to it and try again.' : String(e?.message || e || 'Something went wrong').replace(/^stealth: /, '').replace(/^./, (c) => c.toUpperCase());
 
 export const PRIVACY_NOTE = 'A payment to your meta-address lands at a fresh one-time address that only your keys can find. Anyone can still see the amount and when it was sent. Registering your meta-address to a wallet address is public, so people can look it up, but it does not show which payments are yours.';
 
@@ -68,15 +71,28 @@ export function makeInbox(ctx, root) {
     if (S.busy || !S.pq) return;
     S.busy = 'registerPq'; say('Confirm it in your wallet…');
     try {
+      await feeCheck(S.pq.registerCalldataPq(S.pqKeys.meta));
       const h = await ctx.sendTx({ to: SW.REGISTRY, data: S.pq.registerCalldataPq(S.pqKeys.meta), label: 'Register your post-quantum stealth meta-address' });
       S.regPq = 'same';
       say(`Registered under scheme 3. Senders who choose a post-quantum one-time address for ${short(S.regAddr)} now pay one only you can find. Transaction ${short(h, 8)}.`);
     } catch (e) { say(said(e), true); } finally { S.busy = ''; paint(); }
   }
+  // what registering costs against what the wallet holds, before the wallet is asked: a wallet short of gas money would otherwise fail late, in a node's words.
+  // A read that fails decides nothing: the wallet's own check still stands.
+  async function feeCheck(data) {
+    let need = null, bal = null;
+    try {
+      const [gas, price, b] = await Promise.all([ctx.rpc('eth_estimateGas', [{ from: S.regAddr, to: SW.REGISTRY, data }]), ctx.rpc('eth_gasPrice', []), ctx.rpc('eth_getBalance', [S.regAddr, 'latest'])]);
+      need = (BigInt(gas) * 12n / 10n) * BigInt(price) * 2n; bal = BigInt(b);
+    } catch { return; }
+    if (bal < need) throw new Error(`Registering takes about ${fmtEth(need)} ETH in network fees, and ${short(S.regAddr)} holds ${fmtEth(bal)} ETH. Add a little ETH to it and try again.`);
+  }
   async function register() {
     if (S.busy) return;
-    S.busy = 'register'; say('Confirm it in your wallet…');
+    S.busy = 'register'; say('Checking the network fee…');
     try {
+      await feeCheck(SR.registerCalldata(keys.meta));
+      say('Confirm it in your wallet…');
       const h = await ctx.sendTx({ to: SW.REGISTRY, data: SR.registerCalldata(keys.meta), label: 'Register your stealth meta-address' });
       S.reg = 'same';
       say(`Registered. Senders who type ${short(S.regAddr)} now pay a one-time address. Transaction ${short(h, 8)}.`);
@@ -118,6 +134,7 @@ export function makeInbox(ctx, root) {
     const rows = await SR.holdings(S.hits, { rpcCall: ctx.rpc, blocks: ctx.blocks }).catch(() => null);
     S.heldErr = !rows;
     for (const r of rows || []) S.held.set(r.address, r);
+    if (rows?.some((r) => r.eth > 0n)) await readSendCost();
     paint();
     if (rows?.some((r) => r.tac > 0n)) await readTerms();
   }
@@ -128,6 +145,10 @@ export function makeInbox(ctx, root) {
       S.terms = { sweepFee: BigInt(q.sweepFee ?? 0n), minUnits: typeof q.minUnits === 'bigint' ? q.minUnits : 0n };
       paint();
     } catch { /* no quote: the move is offered, and its own check says what is missing */ }
+  }
+  // what sending ETH on from a one-time address keeps back for its own gas right now (sweepEthTx: 21,000 gas or a little more, at twice the base fee plus 0.1 gwei)
+  async function readSendCost() {
+    try { const b = await ctx.rpc('eth_getBlockByNumber', ['latest', false]); S.sendCost = 21_300n * (BigInt(b.baseFeePerGas) * 2n + 10n ** 8n); } catch { S.sendCost = null; }
   }
   const moveMinimum = () => (S.terms ? SW.moveMinimumWei(S.terms.sweepFee, S.terms.minUnits) : null);
   const hitOf = async (addr) => {
@@ -159,7 +180,7 @@ export function makeInbox(ctx, root) {
       // signed for the chain the page is on (1: the TAC token and its leader are Ethereum's), not for the one a node says
       const tx = await SR.sweepEthTx({ rpcCall: ctx.rpc, hit: await hitOf(addr), to, chainId: ctx.chainId ?? 1 });
       const h = await ctx.sendRaw(tx.raw);
-      say(`Sent ${fmt18(tx.value, 6)} ETH to ${short(to)}. Transaction ${short(h, 8)}.`);
+      say(`Sent ${fmtEth(tx.value)} ETH to ${short(to)}. Transaction ${short(h, 8)}.`);
       readHeld();
     } catch (e) { say(said(e), true); } finally { S.busy = ''; paint(); }
   }
@@ -183,7 +204,8 @@ export function makeInbox(ctx, root) {
     }
     if (held.eth > 0n) {
       head.push(`${fmt18(held.eth, 6)} ETH`); notes.push(`Holds ${fmt18(held.eth, 6)} ETH.`);
-      acts.push(`<input class="addr" type="text" placeholder="0x… to send it to" data-dest="${esc(h.stealthAddress)}" value="${esc(S.dest[h.stealthAddress] || '')}"><button class="btn ghost" type="button" data-sendeth="${esc(h.stealthAddress)}"${S.busy ? ' disabled' : ''}>${busy ? 'Sending…' : 'Send'}</button><p class="note warn">Sending it on links this one-time address to the one you type. A fresh address keeps it private.</p>`);
+      if (S.sendCost != null && held.eth <= S.sendCost) acts.push(`<p class="note warn">Sending it on takes about ${fmtEth(S.sendCost)} ETH in network fees right now, more than it holds. Fees follow Ethereum gas, so it may be sendable later.</p>`);
+      else acts.push(`<input class="addr" type="text" placeholder="0x… to send it to" data-dest="${esc(h.stealthAddress)}" value="${esc(S.dest[h.stealthAddress] || '')}"><button class="btn ghost" type="button" data-sendeth="${esc(h.stealthAddress)}"${S.busy ? ' disabled' : ''}>${busy ? 'Sending…' : 'Send'}</button><p class="note warn">Sending it on links this one-time address to the one you type. A fresh address keeps it private.</p>`);
     }
     return `<li class="st-row"><div><b>${esc(head.join(' and '))}</b> ${who(h)}</div><p class="note">${esc(notes.join(' '))}</p>${acts.join('')}</li>`;
   }
