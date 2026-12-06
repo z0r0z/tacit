@@ -44,6 +44,10 @@ pub const TEST_MAGIC: [u8; 4] = [0xfa, 0xbf, 0xb5, 0xda];
 #[cfg(test)]
 pub const TEST_POOL_START: u32 = 900_259;
 
+/// Successor activation stays disabled in V2 until the successor rule's acceptance is shown equivalent to the canonical
+/// pool's. Until then every V2 state applies the historical rule, under which an undecidable shield halts.
+pub const SUCCESSOR_DISABLED: &str = "successor activation is disabled until acceptance equivalence is established";
+
 /// The pool start a V2 state on `network` must carry. `None`: no V2 state exists for that network.
 pub fn canonical_pool_start(network: [u8; 4]) -> Option<u32> {
     match network {
@@ -363,6 +367,9 @@ impl V2State {
         if canonical_pool_start(self.context.bitcoin_network) != Some(self.pool.start_height) {
             return Err(V2Error::Pool("pool start is not the network's canonical start"));
         }
+        if self.pool.successor_rule_height.is_some() {
+            return Err(V2Error::Pool(SUCCESSOR_DISABLED));
+        }
         let (root, count) = (self.scan.consumed_outpoints_root, self.scan.consumed_outpoints_count);
         if count == 0 || count > TREE_SLOTS {
             return Err(V2Error::Consumed("consumed slot count outside [1, TREE_SLOTS]"));
@@ -492,6 +499,9 @@ pub(crate) fn initialize_with_asset<G: Generation>(
     etch: &EtchWitness,
 ) -> Result<PendingV2, InitError> {
     let start = canonical_pool_start(G::BITCOIN_NETWORK).ok_or(InitError::State(V2Error::Pool("no canonical pool start for this network")))?;
+    if G::ACTIVATION.is_some() {
+        return Err(InitError::State(V2Error::Pool(SUCCESSOR_DISABLED)));
+    }
     let m = migrate::<G>(Predecessor::Legacy(predecessor), oc_consumed, oc_crossout, chain_binding, start, continues_from).map_err(InitError::Legacy)?;
     let scan = m.successor.scan().clone();
     let ancestry = Ancestry::verify(segments, scan.height, live_count, &continues_from).map_err(InitError::Ancestry)?;

@@ -39,7 +39,7 @@ fn base() -> EtchBase {
     EtchBase::raw(h(0x11), h(0x22), h(0x33), ETCH_HEIGHT)
 }
 fn pool() -> PoolStateV2 {
-    PoolStateV2::genesis(START, Some(START)).unwrap()
+    PoolStateV2::genesis(START, None).unwrap()
 }
 fn state() -> V2State {
     V2State::new(ctx(), scan(), pool(), base()).unwrap()
@@ -90,7 +90,7 @@ fn pool_encoding_layout_is_fixed() {
     let e = pool().encode();
     assert!(e.starts_with(POOL_STATE_V2_DOMAIN));
     // domain ‖ 2×(root, count) ‖ nf ‖ tree(size, root, len, DEPTH slots) ‖ start ‖ processed ‖ roots ‖ latched ‖ 2 options
-    let expected = POOL_STATE_V2_DOMAIN.len() + 128 + 40 + (8 + 32 + 4 + 32 * DEPTH) + 8 + (4 + 36) + 4 + (1 + 4) + 1;
+    let expected = POOL_STATE_V2_DOMAIN.len() + 128 + 40 + (8 + 32 + 4 + 32 * DEPTH) + 8 + (4 + 36) + 4 + 1 + 1;
     assert_eq!(e.len(), expected);
     let b = base().encode();
     assert_eq!(b.len(), ETCH_BASE_V2_DOMAIN.len() + 32 * 3 + 4);
@@ -107,7 +107,6 @@ fn every_committed_field_moves_the_digest() {
         seen.push(x);
     };
     push(with_pool(|p| p.processed += 1));
-    push(with_pool(|p| p.successor_rule_height = None));
     push(with_pool(|p| p.recovery_height = Some(START - 1)));
     push(with_pool(|p| p.nf_slots = 2));
     push(with_pool(|p| p.latched = vec![h(4)]));
@@ -213,7 +212,7 @@ fn malformed_consumed_accumulator_is_refused() {
 #[test]
 fn legacy_pool_copy_must_equal_the_reflection_set() {
     let s = scan();
-    let mut legacy = ScanState::genesis(START, s.consumed_outpoints_root, s.consumed_outpoints_count, Some(START));
+    let mut legacy = ScanState::genesis(START, s.consumed_outpoints_root, s.consumed_outpoints_count, None);
     let p = PoolStateV2::from_scan_state(&legacy, &s).unwrap();
     assert_eq!(p, pool());
     legacy.consumed_slots += 1;
@@ -269,7 +268,7 @@ fn recovery_is_disabled_even_when_level_and_attested() {
 
 /// A structurally valid legacy A2 state with every set, the tree, the root window and the latches populated.
 fn populated_legacy(s: &ScanReflection) -> ScanState {
-    let mut p = ScanState::genesis(START, s.consumed_outpoints_root, s.consumed_outpoints_count, Some(START + 100));
+    let mut p = ScanState::genesis(START, s.consumed_outpoints_root, s.consumed_outpoints_count, None);
     p.voa = VoaState { root: h(0x41), count: 17 };
     p.unbacked_exits = VoaState { root: h(0x42), count: 3 };
     p.nf_root = h(0x43);
@@ -296,7 +295,7 @@ fn populated_legacy_state_converts_field_for_field() {
     assert_eq!(p.roots, legacy.roots);
     assert_eq!(p.latched, legacy.latched);
     assert_eq!((p.start_height, p.processed), (START, START + 40));
-    assert_eq!((p.successor_rule_height, p.recovery_height), (Some(START + 100), None));
+    assert_eq!((p.successor_rule_height, p.recovery_height), (None, None));
     let st = V2State::new(ctx(), s, p.clone(), base()).unwrap();
     st.resume(&st.digest()).unwrap();
     // The legacy encoding carries the consumed copy; the V2 encoding does not, so V2 is shorter by exactly root + count.
@@ -340,6 +339,9 @@ fn every_pool_and_context_field_is_committed() {
     let mut p_start = p0.clone();
     p_start.start_height -= 1;
     check("start height", unchecked(ctx(), p_start));
+    let mut p_rule = p0.clone();
+    p_rule.successor_rule_height = Some(START + 5);
+    check("successor rule height", unchecked(ctx(), p_rule));
     let mut s2 = s.clone();
     let mut c = ImtAccumulator::new();
     c.insert(&h(0x57));
@@ -595,7 +597,7 @@ fn pool_start_is_pinned_by_network() {
     assert!(starts.iter().all(|v| *v == "969026" || *v == "323699"), "{starts:?}");
     // A caller-selected start is refused, on either side of the canonical one.
     for start in [START - 1, START + 1] {
-        let p = PoolStateV2::genesis(start, Some(START)).unwrap();
+        let p = PoolStateV2::genesis(start, None).unwrap();
         assert_eq!(V2State::new(ctx(), scan(), p, base()).err(), Some(V2Error::Pool("pool start is not the network's canonical start")));
     }
     // A network with no canonical start cannot initialize.
@@ -647,4 +649,20 @@ fn future_evidence_is_rejected() {
     assert_eq!(Some(root), a.root_at(hop_height));
     assert!(a.roots_through(hop_height).unwrap().contains(&root));
     assert!(!a.roots_through(hop_height - 1).unwrap().contains(&root));
+}
+
+#[test]
+fn successor_activation_is_disabled_in_v2() {
+    let p = PoolStateV2::genesis(START, Some(START)).unwrap();
+    assert_eq!(V2State::new(ctx(), scan(), p, base()).err(), Some(V2Error::Pool(SUCCESSOR_DISABLED)));
+    struct Active;
+    impl Generation for Active {
+        const BITCOIN_NETWORK: [u8; 4] = MAINNET_MAGIC;
+        const ID: Hash = [1; 32];
+        const ACTIVATION: Option<u32> = Some(START);
+    }
+    let fx = Fx::new(5);
+    let refs = fx.refs();
+    let r = initialize_with_asset::<Active>(&fx.ch.asset, &scan(), 0, 0, h(7), fx.prev_live(), &[&refs], 5, &fx.ch.etch_witness());
+    assert_eq!(r.err(), Some(InitError::State(V2Error::Pool(SUCCESSOR_DISABLED))));
 }

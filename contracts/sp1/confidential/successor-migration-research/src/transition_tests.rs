@@ -5,6 +5,7 @@
 mod harness;
 
 use super::*;
+use btc_pool_scan::{apply_with_policy, AggregatePolicy, ScanError};
 use crate::v2::{initialize_with_asset, V2Error, TEST_MAGIC, TEST_POOL_START};
 use crate::{AnchorRecord, Generation, PredecessorView};
 use cxfer_core::eth_reflection::{eth_consumed_leaf, EthConsumed};
@@ -269,8 +270,83 @@ fn an_unresolved_aggregate_halts_historical_advancement() {
 
 #[test]
 fn an_unresolved_aggregate_halts_even_after_successor_activation() {
-    // A2's default rule would refuse it from the activation height; the V2 transition halts.
-    aggregate_halts::<TestGenActive>();
+    // V2 cannot activate the successor rule, so the transition's own A2 policy is checked directly on a state with an
+    // activation height: HaltAlways halts where A2's default rule would refuse.
+    let w = aggregate_world();
+    let mut prover = Prover::new();
+    let mut steps = prover.long_history();
+    steps.extend(prover.steps(&w, S1, X1 + 1, &[true, false, true]));
+    let mut st = harness::genesis();
+    st.activation = Some(X1);
+    let legacy = apply_with_policy(&mut st.clone(), &harness::ctx(&w), &steps, AggregatePolicy::SuccessorRefuses);
+    assert!(legacy.is_ok(), "A2's default rule refuses the aggregate from activation and continues");
+    let v2 = apply_with_policy(&mut st, &harness::ctx(&w), &steps, AggregatePolicy::HaltAlways);
+    assert!(matches!(v2, Err(ScanError::Halt { height: X1, .. })), "{v2:?}");
+    // And V2 initialization refuses an activated generation outright.
+    let r = initialize_with_asset::<TestGenActive>(&tac(), &pred(S1 - 1), 0, 0, CB, hash_at(&w, S1 - 1), &[&chain_to(&w, X1)], 1, &harness::chain().etch_witness());
+    assert_eq!(r.err(), Some(crate::v2::InitError::State(V2Error::Pool(crate::v2::SUCCESSOR_DISABLED))));
+}
+
+// ───────────── Tranche 7.6 A: same-block source, canonically accepted shield ─────────────
+
+/// The main history with T (a transfer spending X2's exit) and S3 (a shield of T's output, canonically accepted) in one
+/// block, T first, then a filler block.
+fn same_block_world() -> World {
+    let mut list: Vec<(u32, Vec<Vec<u8>>)> = ["S1", "X1", "S2", "X2"].iter().map(|n| (h_of(n), vec![tx_of(n)])).collect();
+    list.push((T_H, vec![tx_of("T"), tx_of("S3")]));
+    list.push((T_H + 1, vec![filler(T_H + 1)]));
+    list.push((T_H + 2, vec![filler(T_H + 2)]));
+    world(&list)
+}
+
+#[test]
+fn a_shield_of_a_same_block_source_halts_instead_of_being_refused() {
+    // S3's input is T's output, created earlier in the same block. No checkpoint can credit it before S3 (evidence
+    // ends at the previous block) and transaction position is not authenticated, so its acceptance is undecidable:
+    // the transition halts there rather than classify S3, which the canonical replay accepts, as rejected.
+    let w = same_block_world();
+    let p0 = pred(S1 - 1);
+    let mut prover = Prover::new();
+    let mut hist = prover.long_history();
+    hist.extend(prover.steps(&w, S1, T_H, &[true, true, true, true, true]));
+    let r = complete_initialization(pending::<TestGen>(&w, &p0, T_H, None), &input(no_eth(), &[], &hist, &[]), &mut Rec::default());
+    match r.err() {
+        Some(TransitionError::HistoricalHalt { height, reason }) => {
+            assert_eq!(height, T_H);
+            assert!(reason.contains("undecidable"), "{reason}");
+        }
+        other => panic!("{other:?}"),
+    }
+    // A2's default rule under an activated successor rule would classify S3 as refused; HaltAlways halts.
+    let mut st = harness::genesis();
+    st.activation = Some(S1);
+    let mut p2 = Prover::new();
+    let mut steps = p2.long_history();
+    steps.extend(p2.steps(&w, S1, T_H, &[true, true, true, true, false]));
+    let rep = apply_with_policy(&mut st.clone(), &harness::ctx(&w), &steps, AggregatePolicy::SuccessorRefuses).unwrap();
+    assert_eq!(rep.decisions.last().unwrap().outcome, btc_pool_scan::Outcome::Rejected("input is not reflection-eligible (successor rule)"));
+    assert!(matches!(apply_with_policy(&mut st, &harness::ctx(&w), &steps, AggregatePolicy::HaltAlways), Err(ScanError::Halt { height: T_H, .. })));
+}
+
+#[test]
+fn live_reflection_advances_through_a_historical_stall() {
+    let w = same_block_world();
+    let p0 = pred(S1 - 1);
+    let mut prover = Prover::new();
+    let mut hist = prover.long_history();
+    hist.extend(prover.steps(&w, S1, X2, &[true, true, true, true]));
+    let lv = live(&w, T_H, T_H + 1);
+    let mut rec = Rec::default();
+    let (s, _) = complete_initialization(pending::<TestGen>(&w, &p0, T_H + 1, None), &input(no_eth(), &[], &hist, &lv), &mut rec).unwrap();
+    assert_eq!((s.state().live_height(), s.state().processed()), ((T_H + 1) as u64, X2));
+    assert_eq!(rec.heights, (S1..=T_H + 1).collect::<Vec<_>>());
+    // The next cycle cannot pass the stalled block either, and a live-only cycle keeps going.
+    let tr = settle_initialization(&view(&p0, hash_at(&w, S1 - 1)), &s, &relay(&w, T_H + 1)).unwrap();
+    let stalled = prover.steps(&w, T_H, T_H, &[true]);
+    let r = next_cycle(&w, s.state(), &tr, T_H + 2, &input(no_eth(), &[], &stalled, &live(&w, T_H + 2, T_H + 2)), &mut Rec::default());
+    assert!(matches!(r.err(), Some(TransitionError::HistoricalHalt { height: T_H, .. })));
+    let (s2, _) = next_cycle(&w, s.state(), &tr, T_H + 2, &input(no_eth(), &[], &[], &live(&w, T_H + 2, T_H + 2)), &mut Rec::default()).unwrap();
+    assert_eq!((s2.state().live_height(), s2.state().processed()), ((T_H + 2) as u64, X2));
 }
 
 // ───────────── conflicting inputs and Ethereum consumption first ─────────────

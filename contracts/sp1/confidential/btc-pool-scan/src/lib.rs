@@ -397,12 +397,15 @@ pub fn apply(state: &mut ScanState, ctx: &Context, steps: &[Step]) -> Result<Rep
     apply_with_policy(state, ctx, steps, AggregatePolicy::SuccessorRefuses)
 }
 
-/// What the scan does with an aggregate whose acceptance only a wrapped-proof verifier could decide.
+/// What the scan does with an envelope whose canonical acceptance it cannot decide: an aggregate only a wrapped-proof
+/// verifier could decide, or a shield with an input outside the reflection's knowledge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AggregatePolicy {
-    /// The A2 rule: halt below the successor activation height, refuse from it ([`AGG_SUCCESSOR_REFUSAL`]).
+    /// The A2 rule: halt below the successor activation height, refuse from it ([`AGG_SUCCESSOR_REFUSAL`], and the
+    /// successor rule's refusal of an unknown shield input).
     SuccessorRefuses,
-    /// Halt at every height, including after successor activation (the V2 research transition's rule).
+    /// Halt at every height, including after successor activation (the V2 research transition's rule): an undecidable
+    /// aggregate halts, and so does a shield with an unknown input, instead of being classified as refused.
     HaltAlways,
 }
 
@@ -466,7 +469,7 @@ fn scan_block(s: &mut ScanState, ctx: &Context, b: &ScanBlock, rep: &mut Report,
                             (Outcome::Rejected("T_BTC_SHIELD must ride vin[0]"), None)
                         } else {
                             let Some(EventWitness::Shield { inputs }) = w.next() else { return Err(Invalid("witness: a shield witness expected")) };
-                            decide_shield(s, ctx, &tx, sh, inputs, at)?
+                            decide_shield(s, ctx, &tx, sh, inputs, at, policy)?
                         }
                     }
                     Some(Parsed::Spend(sp)) => {
@@ -620,7 +623,7 @@ fn read_input(s: &ScanState, asset: &Hash, key: &Hash, w: &InputWitness) -> Resu
     })
 }
 
-fn decide_shield(s: &mut ScanState, ctx: &Context, tx: &Tx, sh: &Shield, inputs: &[InputWitness], at: (u32, u32, u32)) -> Result<(Outcome, Option<bool>), ScanError> {
+fn decide_shield(s: &mut ScanState, ctx: &Context, tx: &Tx, sh: &Shield, inputs: &[InputWitness], at: (u32, u32, u32), policy: AggregatePolicy) -> Result<(Outcome, Option<bool>), ScanError> {
     let rej = |r| Ok((Outcome::Rejected(r), None));
     if s.tree.size + sh.outputs.len() as u64 > 1u64 << DEPTH {
         return rej("note tree is full");
@@ -652,7 +655,10 @@ fn decide_shield(s: &mut ScanState, ctx: &Context, tx: &Tx, sh: &Shield, inputs:
     }
     // Successor rule: only eligible backing is accepted. The refusal sits where the resolver refuses an input, so it
     // depends only on authenticated input facts and the committed activation height.
-    if s.successor_at(at.0) && !known.iter().all(|k| matches!(k, Known::Note { eligible: true, .. })) {
+    // Under HaltAlways an unknown input is never refused here: it falls through to the undecidable halt below.
+    let unknown = known.iter().any(|k| matches!(k, Known::Unknown));
+    let halt_unknown = policy == AggregatePolicy::HaltAlways && unknown;
+    if s.successor_at(at.0) && !halt_unknown && !known.iter().all(|k| matches!(k, Known::Note { eligible: true, .. })) {
         return rej("input is not reflection-eligible (successor rule)");
     }
     if known.iter().any(|k| matches!(k, Known::Unknown)) {
