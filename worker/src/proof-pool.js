@@ -65,6 +65,16 @@ export function parseMinLand(raw, assets = CONFIDENTIAL_DEPLOYMENTS?.mainnet?.as
 }
 export const DEFAULT_MIN_LAND = 'cETH=0.01,cTAC=10,cBTC=0.0001,cUSD=10,cUSDT=10';
 
+// The assets a wrap can honestly be of: the pool's own table (cETH, TAC and cTAC, cBTC, cUSD, cUSDT), the share asset of each farm pool (the keccak of its pool id and "lp",
+// as dapp/confidential-lp.js names it: the app keeps wraps of these ready), and any 0x id named in `extra` (POOL_EXTRA_ASSETS, comma separated) for a pool the farms do not list.
+export function knownAssets(extra = '', deployment = CONFIDENTIAL_DEPLOYMENTS?.mainnet) {
+  const out = new Set(), id32 = /^0x[0-9a-f]{64}$/;
+  for (const a of deployment?.assets || []) if (id32.test(String(a?.assetId).toLowerCase())) out.add(String(a.assetId).toLowerCase());
+  for (const p of deployment?.farm?.pools || []) if (id32.test(String(p?.poolId).toLowerCase())) out.add('0x' + bytesToHex(keccak_256(concatBytes(hexToBytes(String(p.poolId).slice(2)), new TextEncoder().encode('lp')))));
+  for (const x of String(extra || '').split(',').map((v) => v.trim().toLowerCase())) if (id32.test(x)) out.add(x);
+  return out;
+}
+
 export const PROOF_POOL = Object.freeze({
   types: Object.freeze(['wrap']),
   maxStdinBytes: 8 * 1024,           // bincode SP1Stdin; a wrap's is under 1 KiB (it was 64 KiB: 2000 pending jobs could then hold 128 MB for nothing)
@@ -90,6 +100,7 @@ export const PROOF_POOL = Object.freeze({
   backpay: true,                     // POOL_BACKPAY: 'off' skips it
   landPerSweep: 600,                 // looks made in one sweep at most
   landWaitMs: 6000,                  // POOL_LAND_WAIT_MS: the longest a request waits on the chain for this
+  known: knownAssets(),              // POOL_EXTRA_ASSETS adds to it: the assets a wrap can honestly be of (see knownAssets)
   minLand: Object.freeze({}),        // POOL_MIN_LAND: the least a wrap can be, per asset id, for its proof to earn points (see parseMinLand); none unless set here or by proofPoolConfig
   minLandView: Object.freeze({}),
   pointsPerProof: 20,                // POINTS_MINE_PER_PROOF
@@ -124,6 +135,7 @@ export function proofPoolConfig(env = {}) {
   const ml = parseMinLand(env.POOL_MIN_LAND === undefined || env.POOL_MIN_LAND === null || env.POOL_MIN_LAND === '' ? DEFAULT_MIN_LAND : env.POOL_MIN_LAND);
   return Object.freeze({
     ...PROOF_POOL,
+    known: knownAssets(env.POOL_EXTRA_ASSETS),
     minLand: Object.freeze(ml.floors),
     minLandView: Object.freeze(ml.view),
     reqPerClientDay: n(env.POOL_REQ_IP_DAILY, PROOF_POOL.reqPerClientDay, 0, 100_000),
@@ -380,14 +392,27 @@ export function makeProofPool({ kv, cfg = PROOF_POOL, verify, now, lock, random,
   // many jobs by the time of the last one (`places`, in bands), and the jobs by size against their asset's floor (`sizes`: under the floor, up to ten times it, more, or no floor).
   const BANDS = [[1, 1, '1'], [2, 3, '2-3'], [4, 9, '4-9'], [10, 24, '10-24'], [25, Infinity, '25+']];
   const bandOf = (n) => BANDS.find(([lo, hi]) => n >= lo && n <= hi)[2];
-  const sizeBand = (asset, value) => { const floor = cfg.minLand?.[String(asset).toLowerCase()]; return floor == null ? 'open' : value < floor ? 'dust' : value < floor * 10n ? 'small' : 'large'; };
+  const sizeBand = (asset, value) => {
+    const a = String(asset).toLowerCase(), floor = cfg.minLand?.[a];
+    if (floor != null) return value < floor ? 'dust' : value < floor * 10n ? 'small' : 'large';
+    return cfg.known?.has(a) ? 'open' : 'unknown';   // no floor: an asset the pool knows (the farms' pool shares) or one it does not
+  };
+  const digitBand = (value) => { const n = String(value).length; return n <= 6 ? '<=6' : n <= 9 ? '7-9' : n <= 12 ? '10-12' : '13+'; };
+  const OPEN_ASSETS_KEPT = 40;
   async function tallyPost(d, before, w, urgent) {
-    const r = (await read(K.posts(d), null)) || {}, places = r.places || {}, sizes = r.sizes || {};
+    const r = (await read(K.posts(d), null)) || {}, places = r.places || {}, sizes = r.sizes || {}, open = r.open || { assets: {}, more: 0, digits: {} };
     if (before > 0) places[bandOf(before)] = Math.max(0, (places[bandOf(before)] || 0) - 1);
     places[bandOf(before + 1)] = (places[bandOf(before + 1)] || 0) + 1;
-    const b = sizeBand('0x' + bytesToHex(w.asset), BigInt(w.value));
+    const asset = '0x' + bytesToHex(w.asset), value = BigInt(w.value), b = sizeBand(asset, value);
     sizes[b] = (sizes[b] || 0) + 1;
-    await write(K.posts(d), { urgent: (r.urgent || 0) + (urgent ? 1 : 0), places, sizes }, 2 * 86400);
+    // the assets with no floor, by their first bytes (an asset id is public and names no one), and how big those jobs were, by digits
+    if (b === 'open' || b === 'unknown') {
+      const k = asset.slice(2, 14);
+      if (k in open.assets || Object.keys(open.assets).length < OPEN_ASSETS_KEPT) open.assets[k] = (open.assets[k] || 0) + 1; else open.more++;
+      const g = digitBand(value);
+      open.digits[g] = (open.digits[g] || 0) + 1;
+    }
+    await write(K.posts(d), { urgent: (r.urgent || 0) + (urgent ? 1 : 0), places, sizes, open }, 2 * 86400);
   }
 
   // Who is asking for work, by (address, client), kept in memory: a miner asks every few seconds, and a restart only means the next
@@ -955,7 +980,9 @@ export function makeProofPool({ kv, cfg = PROOF_POOL, verify, now, lock, random,
       houseToday: rec.house || 0, takeoversToday: rec.takeovers || 0,
       // the jobs taken today and who posted them, as counts only: how many (against what a day may take, and what one place may post), how many were marked urgent, how many
       // places posted so many each (bands), and the jobs by size against their asset's floor (under it, up to ten times it, more, or no floor)
-      posted: { today: postedToday, cap: cfg.maxNewPerDay, perPlace: cfg.reqPerClientDay, urgent: posts.urgent || 0, places: posts.places || {}, sizes: posts.sizes || {} },
+      posted: { today: postedToday, cap: cfg.maxNewPerDay, perPlace: cfg.reqPerClientDay, urgent: posts.urgent || 0, places: posts.places || {}, sizes: posts.sizes || {},
+        // the jobs whose asset has no floor: how many different assets (those kept, then `more` jobs of others), the busiest by the first bytes of their ids, and the sizes by digits
+        open: { assets: Object.keys(posts.open?.assets || {}).length, more: posts.open?.more || 0, top: Object.entries(posts.open?.assets || {}).sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1)).slice(0, 5), digits: posts.open?.digits || {} } },
       // proofs paid today because their deposit landed on the pool (they may be earlier days' proofs)
       // Whether the landing check is running and what it finds, so a day with nothing landed can be told from a check that is not looking: proofs that waited for
       // their deposit, deposits looked for on the pool, proofs with no look left, and this process's last sweep and last look (`how`: the chain answered for all,
