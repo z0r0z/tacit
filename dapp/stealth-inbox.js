@@ -43,19 +43,29 @@ export function openStealthInbox(ctx) {
   return ui;
 }
 
-// A quiet look for new payments when the wallet opens (no sheet): only for a wallet that has opened Private receive on this device before (nobody else has
-// shown a meta-address to anyone). Reads on from where the last scan stopped, keeps what it finds for the sheet, and answers how many payments it found that
+// A quiet look for new payments when the wallet opens (no sheet): for a wallet that has opened Private receive on this device before, copied its st:eth:
+// address on the Pay page here (`tacit-stealth-shared:<id>`), or whose address names its one-time address in the ERC-6538 registry (anyone can pay it
+// from that address alone); a wallet none of these is true of has shown its one-time address to nobody, and is not scanned.
+// A payment counts as new when it holds TAC, or ETH worth more than sending it on costs now: dust does not light the badge. Reads on from where the last scan stopped, keeps what it finds for the sheet, and answers how many payments it found that
 // still hold something, so the page can show a badge. Never throws: null when there is nothing to say.
 export async function quietCheck(ctx) {
   try {
     const keys = SR.stealthKeys(ctx.walletPriv());
-    const K = `tacit-stealth-inbox:${String(ctx.pubHex || keys.meta).slice(0, 24)}`, saved = JSON.parse(ctx.storage.get(K) || 'null');
-    if (!saved || !Array.isArray(saved.hits)) return null;
+    const id = String(ctx.pubHex || keys.meta).slice(0, 24), K = `tacit-stealth-inbox:${id}`;
+    let saved = JSON.parse(ctx.storage.get(K) || 'null');
+    if (!saved || !Array.isArray(saved.hits)) {
+      let known = !!ctx.storage.get(`tacit-stealth-shared:${id}`);
+      if (!known && ctx.payingAccount) try { known = (await SR.registration(await ctx.payingAccount(), keys.st, ctx.rpc)) === 'same'; } catch { }
+      if (!known || !ctx.scanFrom) return null;            // (never from block 0: a first look starts where announcements to Tacit keys can start)
+      saved = { next: ctx.scanFrom, hits: [] };
+    }
     const r = await SR.scanAnnouncements({ rpcCall: ctx.logRpc || ctx.rpc, keys, from: Number(saved.next ?? ctx.scanFrom ?? 0), overlap: SR.SCAN_OVERLAP });
     const have = new Set(saved.hits.map((h) => h.stealthAddress.toLowerCase())), fresh = [];
     for (const h of r.hits) { const k = SR.keptOf(h); if (!have.has(k.stealthAddress.toLowerCase())) { have.add(k.stealthAddress.toLowerCase()); fresh.push(k); } }
     const held = fresh.length ? await SR.holdings(fresh, { rpcCall: ctx.rpc, blocks: ctx.blocks }).catch(() => []) : [];
-    const live = held.filter((x) => x.eth > 0n || x.tac > 0n || x.owed > 0n).length;
+    let send = 0n;
+    if (held.some((x) => x.eth > 0n)) try { const b = await ctx.rpc('eth_getBlockByNumber', ['latest', false]); send = 21_300n * (BigInt(b.baseFeePerGas) * 2n + 10n ** 8n); } catch { }
+    const live = held.filter((x) => x.eth > send || x.tac > 0n || x.owed > 0n).length;
     const unseen = Number(saved.unseen || 0) + live;
     ctx.storage.set(K, JSON.stringify({ next: r.next, hits: saved.hits.concat(fresh), unseen }));
     return { unseen };

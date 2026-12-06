@@ -1463,7 +1463,10 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
     if (!asked.length) return withinFee(await keeperGet(path, 4, relays[0]), maxFee);      // none answered: the first relay's own answer, or its error
     const cheap = asked.filter((x) => maxFee == null || BigInt(x.q.fee) <= BigInt(maxFee));
     if (!cheap.length) throw feeWentUp(asked.map((x) => BigInt(x.q.fee)).reduce((a, b) => (a < b ? a : b)));
-    const [first, ...rest] = orderQuotes(cheap, Math.random, chain.prefer?.() || []);      // the relays the person prefers win among the near-cheapest
+    // the relays the person prefers win among the near-cheapest; with none chosen, a spend that makes a call (a one-time payment, a bridge) goes to the chain's own relay
+    // when it is among them, as an outside relay may take only some calls (it is then left out for a day: markRuled)
+    const pref = chain.prefer?.() || [], prefer = pref.length || kind !== 'call' || !relays[0] ? pref : [relays[0].url];
+    const [first, ...rest] = orderQuotes(cheap, Math.random, prefer);
     return quoteOf(first.e, first.q, rest.map((x) => x.e), path, maxFee);
   }
   // The ordinary quotes spendQuote gave, which a withdrawal or a send may be built for as they are (a copy has lost its relay, and is priced afresh).

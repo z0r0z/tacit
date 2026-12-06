@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import * as SW from '../dapp/stealth-withdraw.js';
 import * as SR from '../dapp/stealth-receive.js';
-import { openStealthInbox, makeInbox, PRIVACY_NOTE } from '../dapp/stealth-inbox.js';
+import { openStealthInbox, makeInbox, PRIVACY_NOTE, quietCheck } from '../dapp/stealth-inbox.js';
 
 let n = 0;
 const t = async (name, f) => { await f(); n++; console.log('ok', name); };
@@ -362,6 +362,29 @@ await t('"Scan again from the start" reads everything again: a payment in a bloc
   await ui.rescan();
   assert.equal(ui.state.hits.length, 3, 'read again, nothing is added twice');
   assert.equal(root.querySelectorAll('[data-reshield]').length, 2);
+});
+
+await t('the quiet look runs only for a key that has shown its one-time address, and counts what is worth moving', async () => {
+  const id = (w) => w.ctx.pubHex.slice(0, 24);
+  // never opened here, never copied on the Pay page, not registered (the registry answers nothing): not scanned at all
+  const w0 = world(); let scanned = false;
+  const rpc0 = w0.ctx.rpc; w0.ctx.rpc = w0.ctx.logRpc = async (m, p) => { if (m === 'eth_getLogs') scanned = true; return rpc0(m, p); };
+  assert.equal(await quietCheck(w0.ctx), null);
+  assert.equal(scanned, false);
+  // copied on the Pay page: read from where announcements can start, both payments new, and the state kept for the sheet
+  const w1 = world(); w1.mem.set(`tacit-stealth-shared:${id(w1)}`, '1');
+  assert.deepEqual(await quietCheck(w1.ctx), { unseen: 2 });
+  const kept = JSON.parse(w1.mem.get(`tacit-stealth-inbox:${id(w1)}`));
+  assert.equal(kept.hits.length, 2); assert.equal(kept.next, CURSOR);
+  // the next look finds nothing new: the count stays
+  assert.deepEqual(await quietCheck(w1.ctx), { unseen: 2 });
+  // dust (ETH under what sending it on costs) does not light the badge
+  const w2 = world({ bal: { [tacPay.to.toLowerCase()]: { tac: 40n * E18, eth: 0n }, [ethPay.to.toLowerCase()]: { tac: 0n, eth: 1000n } } });
+  w2.mem.set(`tacit-stealth-shared:${id(w2)}`, '1');
+  assert.deepEqual(await quietCheck(w2.ctx), { unseen: 1 });
+  // and never from block 0
+  const w3 = world(); w3.mem.set(`tacit-stealth-shared:${id(w3)}`, '1'); w3.ctx.scanFrom = 0;
+  assert.equal(await quietCheck(w3.ctx), null);
 });
 
 console.log(`${n} passed`);
