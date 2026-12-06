@@ -4,11 +4,13 @@
 //!
 //!   praxis-gate-host <mode> --elf <gate ELF> --consensus-rpc <url> --execution-rpc <url>
 //!       [--pool 0x.. --seed 0x.. --key <file with the redeem key's 32-byte secret, hex>]
-//!       [--nonce w0,w1,w2,w3] [--stdin-out <file>]
+//!       [--nonce w0,w1,w2,w3] [--stdin-out <file>] [--other-groth16-key]
 //!
 //! --nonce: the four nonce words of the lock to open (`cargo run --example poolnonce` prints them from the pool's
 //! header). A proof carries its nonce in its fifth public input and opens only the locks encrypted to it, so a proof
 //! over a burn needs one; without it SP1 proves with nonce 0.
+//! --other-groth16-key: the circuit directory holds another Groth16 key than Succinct's (the Praxis ceremony's): the
+//! proof is written, and the SDK's own check, which knows only Succinct's key, is skipped.
 //!
 //! mode: `vkey` (print the program's vkey; --elf only), `inputs` (fetch and check, write --stdin-out), `execute`, `core`,
 //! `compressed`, `groth16`.
@@ -36,6 +38,9 @@ use shared::{chain, GateInputs, S};
 fn arg(name: &str) -> Option<String> {
     let a: Vec<String> = std::env::args().collect();
     a.iter().position(|x| x == &format!("--{name}")).and_then(|i| a.get(i + 1).cloned())
+}
+fn has(name: &str) -> bool {
+    std::env::args().any(|x| x == format!("--{name}"))
 }
 fn need(name: &str) -> Result<String> {
     arg(name).ok_or_else(|| anyhow!("missing --{name}"))
@@ -236,8 +241,14 @@ fn main() -> Result<()> {
         m => bail!("mode {m}"),
     }
     .map_err(|e| anyhow!("prove: {e}"))?;
-    c.verify(&p, pk.verifying_key(), None).map_err(|e| anyhow!("verify: {e}"))?;
-    println!("PROVED {mode} nonce={nonce:?} public=0x{} ({:.1}s)", hex::encode(p.public_values.as_slice()), t.elapsed().as_secs_f64());
     std::fs::write(format!("gate-{mode}.proof.json"), serde_json::to_vec(&p)?)?;
+    println!("PROVED {mode} nonce={nonce:?} public=0x{} ({:.1}s)", hex::encode(p.public_values.as_slice()), t.elapsed().as_secs_f64());
+    match c.verify(&p, pk.verifying_key(), None) {
+        Ok(()) => println!("VERIFIED by the SDK"),
+        // the SDK checks a Groth16 proof against Succinct's key alone; one made with another key (the Praxis
+        // ceremony's, swapped into the circuit directory) is checked by its own verifier, as `praxis open` does
+        Err(e) if has("other-groth16-key") => println!("not checked by the SDK (another Groth16 key): {e}"),
+        Err(e) => bail!("verify: {e}"),
+    }
     Ok(())
 }
