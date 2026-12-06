@@ -213,8 +213,9 @@ export async function sweepEthTx({ rpcCall, hit, to, chainId, tipWei = 10n ** 8n
   return { raw: tx.raw, txHash: tx.txHash, value, gas, maxFeePerGas, from };
 }
 
-// The gas a deposit into the ETH pay pool from a one-time address is given (about 373,000 used on mainnet, 12-06): the room it keeps back for its fee.
-export const DEPOSIT_GAS = 450_000n;
+// The gas kept back for a deposit into the ETH pay pool from a one-time address: about 373,000 is used on mainnet (12-06), the keeper prices one at
+// 500,000, and the signer asks for its estimate and a fifth more.
+export const DEPOSIT_GAS = 600_000n;
 
 // What a one-time address can deposit into the ETH pay pool: its balance less DEPOSIT_GAS at twice the base fee plus the tip, rounded down to a
 // whole 10^12 wei (what is left over, with the gas not used, stays at the address). → { amount, fee }, amount 0n when the fee takes it all.
@@ -241,10 +242,13 @@ export function oneTimeSigner({ rpcCall, hit, chainId, tipWei = 10n ** 8n, feeHe
         rpcCall('eth_chainId', []).then(big),
       ]);
       if (net !== cid) throw new Error('stealth: the node is on another chain than this page signs for, so nothing was signed');
-      const maxFeePerGas = big(block?.baseFeePerGas ?? '0x0') * feeHeadroom + tipWei;
+      const base = big(block?.baseFeePerGas ?? '0x0');
       const est = big(await rpcCall('eth_estimateGas', [{ from, to, data, value: '0x' + v.toString(16) }, 'latest']));
       const gas = est + est / 5n;
-      if (bal < v + gas * maxFeePerGas) throw Object.assign(new Error('stealth: too little ETH at this address to pay its own gas'), { bal, need: v + gas * maxFeePerGas });
+      // twice the base fee, or less when that is all the address has left after the value: never under the base fee now plus the tip
+      let maxFeePerGas = base * feeHeadroom + tipWei;
+      if (bal < v + gas * maxFeePerGas) maxFeePerGas = bal > v ? (bal - v) / gas : 0n;
+      if (maxFeePerGas < base + tipWei) throw Object.assign(new Error('stealth: too little ETH at this address to pay its own gas'), { bal, need: v + gas * (base + tipWei) });
       const tx = makeEvmTx({ secp, keccak256: keccak_256 }).signEip1559({ chainId: cid, nonce, maxPriorityFeePerGas: tipWei, maxFeePerGas, gasLimit: gas, to: SW.checksum(to), value: v, data }, strip(hit.stealthPrivateKey));
       return rpcCall('eth_sendRawTransaction', [tx.raw]);
     },
