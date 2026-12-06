@@ -983,6 +983,21 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
   const relays = relaysOf({ keeper, keepers: chain.keepers, relayer: wantRelayer, pinned: realOrigin });
   if (!keeper && relays[0]) keeper = relays[0].url;
   let current = relays[0] || null;
+  // The relays whose own rules refused a kind of spend here ('call', a withdrawal that makes a call, or 'spend'): left out of that kind's quotes for a day,
+  // so the next one does not prove for a relay that will refuse it again. Kept for every wallet on this page, and in the store when there is one.
+  const RULED_KEY = 'tacit-evm-pool-ruled-relays-v1', RULED_MS = 24 * 3600e3;
+  const ruledKey = (relay, kind) => `${chain.chainId}:${kind}:${String(relay?.url || '').toLowerCase()}`;
+  const ruledAll = () => {
+    const m = (globalThis.__tacitRuledRelays ||= new Map());
+    if (!m.loaded && store) { m.loaded = true; try { for (const [k, t] of Object.entries(JSON.parse(store.get(RULED_KEY) || '{}'))) if (t > Date.now()) m.set(k, t); } catch { } }
+    return m;
+  };
+  const isRuled = (relay, kind) => (ruledAll().get(ruledKey(relay, kind)) || 0) > Date.now();
+  function markRuled(relay, kind) {
+    if (!relay?.url) return;
+    const m = ruledAll(); m.set(ruledKey(relay, kind), Date.now() + RULED_MS);
+    if (store) try { store.set(RULED_KEY, JSON.stringify(Object.fromEntries([...m].filter(([, t]) => t > Date.now())))); } catch { }
+  }
   function vetQuote(q, relay = current) {
     if (Number(q.chainId) !== Number(chain.chainId) || String(q.pool).toLowerCase() !== chain.pool.toLowerCase()) {
       throw new Error('the relayer quoted another chain or pool, so nothing was signed');
@@ -1334,7 +1349,10 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
           // A relay that cannot take this spend now (full, cannot front the gas, rate limiting this connection, its fee above what the spend was proved with)
           // says so before it sends anything: another relay may take it. The spend's fee is in its outputs, so it is built again for that relay's quote
           // (withRelays), not handed on as it is.
-          if (r.status === 429 || r.status === 503 || /^\d+$/.test(String(r.body?.needFee ?? ''))) {
+          // A relay whose own rules refuse this kind of spend (an outside relay that takes only some calls: a 400, 403 or 422 with nothing sent) is the same: another may take it.
+          const ruled = [400, 403, 422].includes(r.status) && !/revert|StaleRoot|WrongInsertionIndex|unknown membership root|Nullified|InvalidProof/i.test(why);
+          if (ruled) markRuled(q.relay, q.kind || 'spend');
+          if (ruled || r.status === 429 || r.status === 503 || /^\d+$/.test(String(r.body?.needFee ?? ''))) {
             const next = await q.failover?.().catch(() => null);
             if (next) throw Object.assign(new Error('this relay cannot take the spend now; another will'), { retryWith: next });
           }
@@ -1419,6 +1437,7 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
   function quoteOf(relay, q, rest, path, maxFee) {
     const out = { ...q };
     Object.defineProperty(out, 'relay', { enumerable: false, value: relay });
+    Object.defineProperty(out, 'kind', { enumerable: false, value: /[?&]gas=/.test(path) ? 'call' : 'spend' });
     Object.defineProperty(out, 'failover', { enumerable: false, value: async () => {
       for (let i = 0; i < rest.length; i++) {
         const next = await quoteAt(rest[i], path);
@@ -1439,11 +1458,15 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
     }
     const path = gas ? `/quote?gas=${gas}` : '/quote';
     if (relays.length < 2) return withinFee(await keeperGet(path), maxFee);
-    const asked = await collectQuotes(relays, (e) => quoteAt(e, path));      // the fastest relays' quotes, not the slowest relay's wait
+    const kind = gas ? 'call' : 'spend', open = relays.filter((e) => !isRuled(e, kind));
+    const asked = await collectQuotes(open.length ? open : relays, (e) => quoteAt(e, path));      // the fastest relays' quotes, not the slowest relay's wait
     if (!asked.length) return withinFee(await keeperGet(path, 4, relays[0]), maxFee);      // none answered: the first relay's own answer, or its error
     const cheap = asked.filter((x) => maxFee == null || BigInt(x.q.fee) <= BigInt(maxFee));
     if (!cheap.length) throw feeWentUp(asked.map((x) => BigInt(x.q.fee)).reduce((a, b) => (a < b ? a : b)));
-    const [first, ...rest] = orderQuotes(cheap, Math.random, chain.prefer?.() || []);      // the relays the person prefers win among the near-cheapest
+    // the relays the person prefers win among the near-cheapest; with none chosen, a spend that makes a call (a one-time payment, a bridge) goes to the chain's own relay
+    // when it is among them, as an outside relay may take only some calls (it is then left out for a day: markRuled)
+    const pref = chain.prefer?.() || [], prefer = pref.length || kind !== 'call' || !relays[0] ? pref : [relays[0].url];
+    const [first, ...rest] = orderQuotes(cheap, Math.random, prefer);
     return quoteOf(first.e, first.q, rest.map((x) => x.e), path, maxFee);
   }
   // The ordinary quotes spendQuote gave, which a withdrawal or a send may be built for as they are (a copy has lost its relay, and is priced afresh).
