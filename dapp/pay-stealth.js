@@ -30,6 +30,38 @@ export const oneTimeWay = (raw, on) => {
   return isMeta(v) ? 'meta' : on && ADDRESS.test(v) ? 'addr' : null;
 };
 
+// True when `raw` holds nothing of a meta-address any more: not a st:eth: one (whole, or a part of one being typed or fixed) and not a bare one. The option a pasted
+// meta-address ticked is the address's doing, not the reader's, so the form unticks it once this is true (and never one the reader ticked).
+export const metaLeft = (raw) => {
+  const v = String(raw ?? '').trim();
+  return !/^st:eth:/i.test(v) && oneTimeWay(v, false) !== 'meta';
+};
+
+// The registrations of the 0x addresses the form has asked after (ERC-6538), kept across its redraws so it does not ask at every keystroke. `get(key, ask)`: the answer for
+// `key` as { state: 'wait' | 'ok' | 'none' | 'read' }, reading it through `ask()` (a promise of lookupTarget's answer) when it has not been read or its time is up.
+// An answer found (or none) is trusted for `keep` ms. When that is up it STAYS where the form reads it while it is read again, so an address the form has already read does
+// not go back to "Looking up…" with its button dark; a read that fails leaves it standing and is tried again after `retry` ms. A state of 'read' is the answer of an
+// address that could not be read at all: it is asked again after `retry` ms (and reads as 'wait' while it is). `changed()` is told when an answer arrives.
+export function registrations({ keep = 60_000, retry = 8_000, max = 40, now = Date.now, changed = () => {} } = {}) {
+  const seen = new Map();
+  return {
+    get(key, ask) {
+      const v = seen.get(key);
+      if (v && (v.state === 'wait' || v.busy || now() - v.at < (v.state === 'read' ? retry : keep))) return v;
+      const shown = v && (v.state === 'ok' || v.state === 'none') ? v : null;
+      if (shown) shown.busy = true;
+      else { seen.set(key, { state: 'wait', at: now() }); if (seen.size > max) seen.delete(seen.keys().next().value); }
+      let read; try { read = Promise.resolve(ask()); } catch (e) { read = Promise.reject(e); }
+      read.then((t) => ({ state: t?.ok ? 'ok' : t?.why || 'read' }), () => ({ state: 'read' })).then((n) => {
+        if (shown && n.state === 'read') Object.assign(shown, { busy: false, at: now() - (keep - retry) });
+        else seen.set(key, { state: n.state, at: now() });
+        changed();
+      });
+      return shown || seen.get(key);
+    },
+  };
+}
+
 // What the form says of the recipient typed, before an amount: null (nothing to say: the form's ordinary checks speak), { err } for what is wrong,
 // { wait } while the address's registration is read, { note } for a meta-address still being pasted, { ok: 'meta' | 'addr' } when it can be paid.
 // `on`: the option is on; `reg`: what the lookup of an 0x address has said so far ({ state: 'wait' | 'ok' | 'none' | 'read' }), undefined if not asked yet.
