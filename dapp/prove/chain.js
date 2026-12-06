@@ -193,3 +193,9 @@ export function standing(day, me) {
     // how far up the climb is: this address's points against the next one's (1 at the top)
     share: above && above.points > 0 ? Math.min(1, mine.points / above.points) : 1 };
 }
+
+// How many nodes are at work now, for the crowd row. The page can name only some of them (`named`: the proofs of the last twenty minutes, the nodes grinding salts, the GPUs
+// on the board, this page's own prover or tab). The pool counts the rest as it hands out work: every node that asked in the last thirty seconds (`asking`) and every lease
+// under way (`leased`: a node that is proving is not asking). The two overlap by an amount the page cannot see, so the count is the larger of them: never more than there are,
+// and not the few that proved in the last twenty minutes while hundreds wait for work.
+export const nodesOnline = (named, pool) => Math.max(nat(named), nat(pool?.asking) + nat(pool?.leased));

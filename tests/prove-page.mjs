@@ -39,6 +39,9 @@ const check = (ok, what, got = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${w
 const SALT_ADDR = '0x00000000009f12cd34ef56ab78cd90ef12ab34cd', HOUSE = '0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7';
 const SALT_FINDS = () => { const at = Date.now() - 90_000; return [{ address: SALT_ADDR, bits: 44, miner: OTHER, at }, { address: SALT_ADDR, bits: 33, miner: OTHER, at },
   { address: SALT_ADDR, bits: 41, miner: HOUSE, at: Date.now() - 150_000, house: true }, { address: SALT_ADDR, bits: 32, miner: '0x' + 'ef'.repeat(20), at: Date.now() - 200_000 }, { address: SALT_ADDR, bits: 56, miner: OTHER, at: Date.now() - 2 * 86400000 }]; };
+// `n` more community GPUs on the board, each asking for work a few seconds ago (their names are `c-<address>`).
+const BOARD_GPUS = (n) => Array.from({ length: n }, (_, i) => ({ name: 'c-0x' + (i + 1).toString(16).padStart(40, '0'), community: true, programs: ['btc-state', 'tacit-block'], proved: 0, lastSeenSeconds: 5, racing: null }));
+const THIRD = '0x' + '12'.repeat(20);
 // Every banked address (GET /prover/salt/bank), the best of them a contract by now which the bank marks `spent` itself
 // (the pool reads the chain, so the page asks no RPC of its own).
 const BANK_AT = Date.now() - 3 * 86400000, DEPLOYED = '0x00000000000a9147ffd8d41d152d730ca5f84e6c';
@@ -51,7 +54,7 @@ const CHARGER = () => { const b = new EventTarget(); b.charging = true; window._
 const WINDOWS_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
 // `more`: the node's other numbers and the checkpoint sit behind summaries, so the scenarios that read them open those first.
 // `busy`: a day whose proofs earned more points (50,000 in the pool, 10,000 on the board) than the day's 300 TAC covers at 0.01 TAC a point.
-async function open(browser, local, { phone = false, idle = false, busy = false, ua = null, hash = '', init = null, noBank = false, more = true, minBits = 26, apiDown = false, crowd = 0, reviewPaid = true, market = false, landing = false, apiCtl = null, days = null } = {}) {
+async function open(browser, local, { phone = false, idle = false, busy = false, ua = null, hash = '', init = null, noBank = false, more = true, minBits = 26, apiDown = false, crowd = 0, asking = 0, boardGpus = 0, reviewPaid = true, market = false, landing = false, apiCtl = null, days = null } = {}) {
   const ctx = await browser.newContext(phone ? { viewport: { width: 390, height: 800 }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile/15E148' } : { viewport: { width: 1100, height: 900 }, ...(ua ? { userAgent: ua } : {}) });
   const page = await ctx.newPage();
   // The public Nostr relays are the outside world: a page under test must never post its stand-in jobs to them or read other people's, so
@@ -91,9 +94,9 @@ async function open(browser, local, { phone = false, idle = false, busy = false,
   await page.route('https://api.tacit.finance/**', (route) => {
     if (apiDown || apiCtl?.down) return route.abort('connectionrefused');
     const u = new URL(route.request().url());
-    if (u.pathname === '/prover/pool') return json(route, { ...(idle ? {} : {}), queued: idle ? 0 : 3, leased: idle ? 0 : 2, doneToday: 41, minersToday: 2, done24h: 433, miners24h: 11, top: [{ miner: ADDR, proofs: 4 }, { miner: OTHER, proofs: 1 }], terms: { pointsPerProof: 20, proofsPerMinerDay: 30, ...(landing ? { pay: { fullSecs: 60, floorSecs: 600, floorPct: 50 }, landing: { windowSecs: 259200 }, work: { pct: 25, budget: 25000 } } : {}) } });
+    if (u.pathname === '/prover/pool') return json(route, { ...(idle ? {} : {}), ...(asking ? { askers: { places: asking, addresses: asking, tickets: asking, top: [] } } : {}), queued: idle ? 0 : 3, leased: idle ? 0 : 2, doneToday: 41, minersToday: 2, done24h: 433, miners24h: 11, top: [{ miner: ADDR, proofs: 4 }, { miner: OTHER, proofs: 1 }], terms: { pointsPerProof: 20, proofsPerMinerDay: 30, ...(landing ? { pay: { fullSecs: 60, floorSecs: 600, floorPct: 50 }, landing: { windowSecs: 259200 }, work: { pct: 25, budget: 25000 } } : {}) } });
     if (u.pathname === '/prover/blocks') return json(route, { head: { height: chain.blocks[0].height, hash: chain.blocks[0].hash, ethHead: chain.blocks[0].ethBlock + 25 }, blocks: chain.blocks, cross: [{ digest: '0x' + '89'.repeat(32), bitcoin: 974721, ethereum: { digest: '0x' + '54'.repeat(32), slot: 15592000 }, tx: '0x' + 'ab'.repeat(32), ethBlock: chain.blocks[0].ethBlock, at: Date.now(), by: { miner: OTHER } }] });
-    if (u.pathname === '/prover/board') return json(route, { queued: 0, workers: [{ name: `c-${ADDR}`, community: true, programs: ['btc-state'], proved: 3, lastSeenSeconds: 4, racing: null }, { name: `c-${OTHER}`, community: true, programs: ['btc-state'], proved: 1, lastSeenSeconds: 2400, racing: 'btc-state' }, { name: 'c-0x' + 'cd'.repeat(20), community: true, programs: ['btc-state'], proved: 0, lastSeenSeconds: 90000, racing: null }, { name: 'c-0x' + 'ef'.repeat(20), community: true, programs: ['confidential'], proved: 5, lastSeenSeconds: 2 }, { name: 'tacit-a5000', programs: ['confidential', 'eth-state'], proved: 9, lastSeenSeconds: 0 }], pay: { pointsPerProof: 20, pointsByProgram: { 'btc-state': 1000 } } });
+    if (u.pathname === '/prover/board') return json(route, { queued: 0, workers: [{ name: `c-${ADDR}`, community: true, programs: ['btc-state'], proved: 3, lastSeenSeconds: 4, racing: null }, { name: `c-${OTHER}`, community: true, programs: ['btc-state'], proved: 1, lastSeenSeconds: 2400, racing: 'btc-state' }, { name: 'c-0x' + 'cd'.repeat(20), community: true, programs: ['btc-state'], proved: 0, lastSeenSeconds: 90000, racing: null }, { name: 'c-0x' + 'ef'.repeat(20), community: true, programs: ['confidential'], proved: 5, lastSeenSeconds: 2 }, { name: 'tacit-a5000', programs: ['confidential', 'eth-state'], proved: 9, lastSeenSeconds: 0 }, ...BOARD_GPUS(boardGpus)], pay: { pointsPerProof: 20, pointsByProgram: { 'btc-state': 1000 } } });
     if (u.pathname === '/prover/pool/recent') return json(route, { proofs: [...(landing ? [{ at: Date.now() - 30_000, miner: OTHER, points: 5, pending: 15, secs: 12 }] : []), { at: Date.now() - 60_000 - (idle ? 30 * 60_000 : 0), house: true, points: 0, secs: 31 }, { at: Date.now() - 120_000 - (idle ? 30 * 60_000 : 0), miner: ADDR, points: 20, secs: 552 }, ...(busy ? [{ at: Date.now() - 2 * 86400000, miner: OTHER, points: 20, secs: 300 }] : [])] });
     if (u.pathname === '/prover/pool/credits') return json(route, { day, over: false, miners: [{ miner: ADDR, proofs: 4, points: 80 }, busy ? { miner: OTHER, proofs: 2496, points: 49920 } : { miner: OTHER, proofs: 1, points: 20 }] });
     if (u.pathname === '/prover/board/credits') return json(route, { day, over: false, miners: busy ? [{ miner: OTHER, proofs: 10, points: 9900 }, { miner: ADDR, proofs: 1, points: 100 }] : [] });
@@ -396,6 +399,37 @@ try {
         over: document.documentElement.scrollWidth > innerWidth }; });
     check(g.pods < 93 && g.more === `+${93 - g.pods}` && g.inside && !g.over, 'ninety-three nodes on a phone: as many as fit, the rest as a number, nothing outside the row or the page', JSON.stringify(g));
     await ph.ctx.close();
+  }
+  // the pool counts nodes the page cannot name (the ones that asked for work in the last thirty seconds, and the ones proving): they are in the count and drawn as a number after
+  // the faces, so a quiet hour of proofs does not make the network look empty; the board's GPUs are named in the row, and this page's own node is in it before it has proved or sent a share
+  {
+    const box = (page) => page.evaluate(() => { const r = document.querySelector('#crowd-row'), b = r.getBoundingClientRect();
+      return { pods: r.querySelectorAll('.pod').length, more: r.querySelector('.more-n')?.textContent || '', px: r.querySelector('.pod img').width,
+        inside: [...r.children].every((c) => { const x = c.getBoundingClientRect(); return x.top >= b.top && x.bottom <= b.bottom && x.left >= b.left && x.right <= b.right; }) }; });
+    const a = await open(browser, { v: null }, { asking: 700 });
+    await a.page.waitForFunction(() => document.querySelector('#crowd-n').textContent === '702 nodes online', null, { timeout: 10000 });
+    const qa = await box(a.page);
+    check(qa.pods === 3 && qa.more === '+699' && qa.px === 28 && qa.inside, 'seven hundred nodes asking for work, two proving, three named: all counted, the three drawn, the rest a number', JSON.stringify(qa));
+    check(a.errors.length === 0, 'asking nodes: no page errors', a.errors.join(' | '));
+    await a.ctx.close();
+    const g = await open(browser, { v: null }, { boardGpus: 120 });
+    await g.page.waitForFunction(() => document.querySelector('#crowd-n').textContent === '123 nodes online', null, { timeout: 10000 });
+    const qg = await box(g.page);
+    check(qg.pods + (qg.more ? Number(qg.more.slice(1)) : 0) === 123 && qg.pods > 3 && qg.inside, 'a hundred and twenty GPUs on the board join the three: all counted, as many drawn as fit, any rest a number', JSON.stringify(qg));
+    await g.ctx.close();
+    const b = await open(browser, { v: null }, { boardGpus: 120, asking: 700 });
+    await b.page.waitForFunction(() => document.querySelector('#crowd-n').textContent === '702 nodes online', null, { timeout: 10000 });
+    const qb = await box(b.page);
+    check(qb.pods + (qb.more ? Number(qb.more.slice(1)) : 0) === 702 && qb.pods > 3 && qb.inside, 'the pool\'s count and the board\'s overlap: the larger is taken, the named ones drawn first', JSON.stringify(qb));
+    await b.ctx.close();
+    const own = await open(browser, { v: { mine: { miner: THIRD, on: true, job: null, proved: 0 } } }, { more: false });
+    await own.page.waitForFunction(() => document.querySelector('#crowd-n').textContent === '4 nodes online', null, { timeout: 10000 });
+    check(await own.page.locator('#crowd .pod[title^="0x1212"]').count() === 1, 'a prover that is mining is in the crowd before it has proved or sent a share');
+    await own.ctx.close();
+    const paused = await open(browser, { v: { mine: { miner: THIRD, on: false, job: null, proved: 0 } } }, { more: false });
+    await paused.page.waitForFunction(() => document.querySelector('#crowd-n').textContent === '3 nodes online', null, { timeout: 10000 });
+    check(await paused.page.locator('#crowd .pod[title^="0x1212"]').count() === 0, 'a prover that is paused is not');
+    await paused.ctx.close();
   }
   // the network's API not answering: the stage says so, and keeps the places of what it could not read (nothing is taken away, so nothing moves)
   {
