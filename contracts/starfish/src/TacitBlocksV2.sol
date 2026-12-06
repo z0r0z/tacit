@@ -2,6 +2,23 @@
 pragma solidity 0.8.37;
 
 import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
+import {ERC20} from "solady/tokens/ERC20.sol";
+
+/// @notice The TAC that replaces TAC in this chain after `TacitBlocksV2.switchTac`: its whole supply, the old TAC the chain held at
+///         the switch, is minted once to the chain, and nothing can mint more.
+contract SwitchedTac is ERC20 {
+    constructor(uint256 supply) {
+        _mint(msg.sender, supply);
+    }
+
+    function name() public pure override returns (string memory) {
+        return "TAC";
+    }
+
+    function symbol() public pure override returns (string memory) {
+        return "TAC";
+    }
+}
 
 /// @notice One block proof check by one verifier of the fixed set: true only for a valid proof of `publicValues` under the
 ///         block program that verifier is built for (each verifier pins its own program).
@@ -23,7 +40,9 @@ interface ITurns {
 ///         what the contract holds of each asset; and no hops, locks, TAC inbox, moves to a successor or blobs. The block program
 ///         is `contracts/starfish/block` (tacit-block-v2), the spend relation `contracts/starfish/spend`.
 ///
-///         Governance (the ops multisig) may only: schedule the drop of a verifier, which takes effect DROP_DELAY later so anyone
+///         Governance (the ops multisig) may only: switch TAC once, at once (`switchTac`: if the bridge that mints TAC on
+///         Ethereum is ever exploited, the chain moves to a new TAC backed 1:1 by the old TAC it holds, which stays locked, so TAC
+///         that entered before the switch keeps its value and forged TAC cannot come in after it); schedule the drop of a verifier, which takes effect DROP_DELAY later so anyone
 ///         who disagrees can leave first, and drops the first verifier only while no block has landed for STUCK_AFTER (so a
 ///         verifier that refuses every block cannot freeze funds, and the hash-based leg cannot be dropped while it works); and
 ///         retire the chain to a successor once (deposits stop; blocks and exits go on). It can never add a verifier, move funds
@@ -79,6 +98,7 @@ contract TacitBlocksV2 {
     uint256 public immutable WINDOW;
     uint256 public immutable FORCE_DELAY;
     bytes32 public immutable CHAIN;
+    /// @notice The TAC the chain started with.
     address public immutable TAC;
     /// @notice The most base units of ETH and of TAC this contract may hold after a deposit (type(uint256).max for no cap).
     uint256 public immutable ETH_CAP;
@@ -115,6 +135,8 @@ contract TacitBlocksV2 {
     uint64 public dropAt;
     /// @notice The successor this chain was retired to; address(0) while deposits are open.
     address public successor;
+    /// @notice The TAC the chain takes and pays: `TAC` until `switchTac`, then the `SwitchedTac` it made.
+    address public tacToken;
 
     bool private transient locked;
 
@@ -126,6 +148,7 @@ contract TacitBlocksV2 {
     event DropScheduled(uint8 indexed index, uint256 at);
     event VerifierDropped(uint8 indexed index, address verifier);
     event Retired(address indexed successor);
+    event TacSwitched(address indexed token, uint256 supply);
 
     error Reentered();
     error BadVerifierSet();
@@ -160,6 +183,7 @@ contract TacitBlocksV2 {
     error Insolvent();
     error NotGovernance();
     error Retired_();
+    error Switched();
 
     /// @notice The lists a block publishes, in the block program's committed order: the new notes' leaves (32 bytes each) and
     ///         their memos (MEMO_LEN bytes each), nullifiers, anchors, deposits (128 bytes each) and exits (96).
@@ -223,6 +247,7 @@ contract TacitBlocksV2 {
         WINDOW = window;
         FORCE_DELAY = forceDelay;
         TAC = tac;
+        tacToken = tac;
         ETH_CAP = ethCap;
         TAC_CAP = tacCap;
         bytes32 chain = sha256(abi.encodePacked(CHAIN_DOMAIN, block.chainid, address(this)));
@@ -301,6 +326,18 @@ contract TacitBlocksV2 {
         emit Retired(next);
     }
 
+    /// @notice Governance, once, at once: replace TAC in this chain. A new TAC is made with a supply equal to all the old TAC
+    ///         the chain holds (notes, credits and pending deposits), minted to the chain; from then on every TAC deposit, exit,
+    ///         credit and reclaim is in the new TAC, and the old TAC stays here for good. Nothing else changes: notes keep their
+    ///         shares and the pool its count.
+    function switchTac() external onlyGovernance nonReentrant {
+        if (tacToken != TAC) revert Switched();
+        uint256 supply = SafeTransferLib.balanceOf(TAC, address(this));
+        address token = address(new SwitchedTac(supply));
+        tacToken = token;
+        emit TacSwitched(token, supply);
+    }
+
     // ──────────────────── deposits ────────────────────
 
     /// @notice Deposits `amount` value units of `asset` for the spend that takes it in: the spend whose deposit record is
@@ -318,9 +355,10 @@ contract TacitBlocksV2 {
             if (address(this).balance > ETH_CAP) revert OverCap();
         } else {
             if (msg.value != 0) revert BadValue();
-            uint256 before = SafeTransferLib.balanceOf(TAC, address(this));
-            SafeTransferLib.safeTransferFrom(TAC, msg.sender, address(this), base);
-            uint256 after_ = SafeTransferLib.balanceOf(TAC, address(this));
+            address token = tacToken;
+            uint256 before = SafeTransferLib.balanceOf(token, address(this));
+            SafeTransferLib.safeTransferFrom(token, msg.sender, address(this), base);
+            uint256 after_ = SafeTransferLib.balanceOf(token, address(this));
             if (after_ - before != base) revert BadValue();
             if (after_ > TAC_CAP) revert OverCap();
         }
@@ -479,7 +517,7 @@ contract TacitBlocksV2 {
     function _pay(bytes32 asset, address to, uint256 amount) internal {
         if (amount == 0) return;
         if (asset == ETH_ASSET) SafeTransferLib.forceSafeTransferETH(to, amount);
-        else SafeTransferLib.safeTransfer(TAC, to, amount);
+        else SafeTransferLib.safeTransfer(tacToken, to, amount);
     }
 
     function _checkOutputs(bytes calldata leaves, bytes calldata memos, bytes32 want) internal pure {

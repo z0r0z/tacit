@@ -246,6 +246,42 @@ contract TacitBlocksV2Test is Test {
         other.drop();
     }
 
+    function test_tacSwitchMovesTheChainToAFullyBackedNewTac() public {
+        uint256 t = block.timestamp;
+        _seed(); // 1,000 TAC in notes
+        _depositTac(1e8, 1e8, bytes32(uint256(5))); // 1 TAC still pending
+        uint256 held = tac.balanceOf(address(chain));
+        vm.expectRevert(TacitBlocksV2.NotGovernance.selector);
+        chain.switchTac();
+        vm.prank(gov);
+        chain.switchTac();
+        TokenV2 next = TokenV2(chain.tacToken());
+        assertTrue(address(next) != address(tac));
+        assertEq(next.balanceOf(address(chain)), held, "the new TAC is backed by every old TAC held");
+        // an exit pays the new TAC; the old TAC stays locked
+        Blk memory b;
+        b.exits = abi.encode(TAC, uint256(5e10), uint256(uint160(bob)));
+        b.pool = 5e10;
+        b.shares = 5e10;
+        _land(b);
+        chain.withdraw(TAC, bob);
+        assertEq(next.balanceOf(bob), 5e10 * UNIT);
+        assertEq(tac.balanceOf(address(chain)), held, "the old TAC never leaves");
+        // a deposit pending at the switch comes back in the new TAC
+        vm.warp(t + 7 days);
+        chain.reclaim(TAC, 1e8, 1e8, bytes32(uint256(5)));
+        assertEq(next.balanceOf(alice), 1e8 * UNIT);
+        // deposits now take the new TAC
+        vm.startPrank(bob);
+        next.approve(address(chain), 1e8 * UNIT);
+        chain.deposit(TAC, 1e8, 1e8, bytes32(uint256(6)), bob);
+        vm.stopPrank();
+        assertEq(next.balanceOf(bob), 5e10 * UNIT - 1e8 * UNIT);
+        vm.prank(gov);
+        vm.expectRevert(TacitBlocksV2.Switched.selector);
+        chain.switchTac();
+    }
+
     function test_exitsCreditAndWithdrawPays() public {
         _seed();
         Blk memory b;

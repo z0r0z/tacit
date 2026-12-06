@@ -41,6 +41,12 @@ no upgrade path.
    broken verifier could reach is bounded, and a later deployment can drop the cap.
 5. **Retirement.** The ops multisig may name a successor once; from then on deposits are refused, while blocks and exits go on.
    Users move by exiting into the successor.
+6. **The TAC switch.** Once, at once, the ops multisig may switch the chain to a new TAC (`switchTac`): v2 makes a token whose
+   whole fixed supply, equal to all the old TAC it holds (notes, credits, pending deposits), is minted to itself, with no mint
+   afterwards; from then on every TAC deposit, exit, credit and reclaim is in the new TAC, and the old TAC stays locked in v2 for
+   good. It is for a bridge exploit that inflates TAC on Ethereum: TAC that entered before the switch keeps its value, forged TAC
+   cannot come in after it. It must be immediate (a notice would let a forger deposit first), it cannot take anything (the new
+   TAC is fully backed 1:1), and the DAO and indexers still have to recognize the new TAC.
 
 ## Dropped
 
@@ -126,13 +132,28 @@ Rollout:
 2. **Full:** a deployment with {Ziren compact shrink, SP1} and no cap, once ZKM's 2.1 verifier is out and checked; users move by
    exiting into it. Later, drop SP1 (7 days' notice) for a hash-only chain.
 
-## The TAC lifeboat (separate, optional)
+## Moving in: deposit boxes (`TacitV2Boxes`)
 
-A small contract outside the pool: lock old TAC for good and get a new TAC 1:1, one-way, whenever a holder chooses. It does not
-stop inflation by itself (forged old TAC wraps like real TAC); it leaves a dated record, so that if the bridge is ever exploited the
-DAO and indexers can honor new TAC up to the attack block. The app exits into TAC by default.
+A counterfactual address per deposit: its address fixes the deposit record (asset, shares, amount, body hash), the refund address
+and a deadline. Anything can pay it with a plain transfer: an exit from the live chain, a withdrawal from the v1 pool, the pay pool
+or Tornado, an exchange withdrawal. Anyone then completes it into v2 as exactly that deposit, or after the deadline it pays its
+refund address back. A holder moves from the live chain by spending there with an exit to its box; the v2 spend that takes the
+deposit in goes to the leader or the queue as any other. No owner and no admin function.
+
+## The SP1 leg (`SP1BlockVerifier`)
+
+The live path as one verifier of the set: SP1's on-chain verifier against the one block program it pins. The Ziren leg's adapter
+waits for ZKM's 2.1 verifier interface.
+
+## Cost inside a zkVM
+
+`contracts/starfish/bench/sp1-verify` verifies a real spend proof inside SP1 6.10's executor: 32.6M instructions to derive the
+verifier key (a block program keeps it as a constant) and 93.3M to verify, about 70% of which is Plonky3's symbolic analysis of
+the AIR, rerun on every verify; computed once per block (a small Plonky3 change) that leaves about 30M per spend, so a 20-spend
+block is about 0.6-0.7B instructions. The same spend under ProveKit would be 200-400M with 256-bit precompiles.
 
 ## Not yet
 
-The zkVM guests and the 2.1 shrink verifier, the leader's host and node for v2, migration in from the live chain (exit and deposit
-until then), the lifeboat contract, and the wallet.
+The zkVM guests for the block program (the verifier inside runs, measured above) and ZKM's 2.1 shrink verifier, the Plonky3 change
+that computes the AIR analysis once, real block proving times on the house GPUs, the leader's host and node for v2, private moves
+in from the live chain (exit through a box until then), the wallet's prover (WASM), and the security parameters.
