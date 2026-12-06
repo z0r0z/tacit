@@ -30,5 +30,5 @@ export const meetsPrice = (terms, want) => !Number.isInteger(want.maxFeeBps) || 
 // Whether quote `q` is no worse for the holder than quote `than`, which the holder confirmed: no less paid out, no more kept on Bitcoin (and a take that was returned on a refund still is), no longer
 // a timelock, no more confirmations to wait for, and no warning that `than` did not carry. A press starts only a quote that is no worse than the one it confirmed.
 export const noWorse = (q, than) => BigInt(q.evmAmount) >= BigInt(than.evmAmount) && Number(q.takeSats ?? 0) <= Number(than.takeSats ?? 0)
-  && Number(q.csvBlocks ?? 0) <= Number(than.csvBlocks ?? 0) && Number(q.minConfs ?? 0) <= Number(than.minConfs ?? 0)
+  && Number(q.csvBlocks ?? 0) <= Number(than.csvBlocks ?? 0) && (q.takeInLock === true || than.takeInLock !== true) && Number(q.minConfs ?? 0) <= Number(than.minConfs ?? 0)
   && (!q.highFee || than.highFee) && (!q.highTake || than.highTake) && (!q.takeAbove || than.takeAbove) && (!q.takeUnjudged || than.takeUnjudged);
