@@ -7647,8 +7647,6 @@ dependencies = [
 [[package]]
 name = "sp1-prover"
 version = "6.2.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09f5de3901f396c9de5bcfa6ca7cc0e0799b6f838be927c09e2d6a2c6f552741"
 dependencies = [
  "anyhow",
  "bincode",

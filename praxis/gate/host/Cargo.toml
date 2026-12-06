@@ -40,3 +40,9 @@ tree_hash = "0.10.0"
 [features]
 default = ["sepolia"]
 sepolia = []
+
+# SP1 6.2.4's local prover hands the controller the proof nonce at inputs[3], where the controller reads the cycle
+# limit, so every local proof gets nonce 0 and opens no lock (6.3.1 still does). `./vendor-sp1.sh` copies the crate from
+# the cargo registry into vendor/ and applies `sp1-prover-nonce.patch`; run it once before building.
+[patch.crates-io]
+sp1-prover = { path = "vendor/sp1-prover" }
