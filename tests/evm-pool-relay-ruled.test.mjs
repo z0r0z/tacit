@@ -98,4 +98,20 @@ await check('that relay is then left out of the quotes for that kind of spend, h
   assert.equal(asked[B].filter((p) => p === '/relay').length, 2);
 });
 
+await check('with no relay chosen, a spend that makes a call goes to the chain\'s own relay when its quote is near the cheapest; a plain spend may go to either', async () => {
+  const HOUSE = 'https://house.example/evm-pool/keeper', OUT = 'https://outside.example/evm-pool/keeper';
+  const json = (body) => ({ ok: true, status: 200, json: async () => body, headers: { get: () => null } });
+  // the outside relay a little cheaper, within the near band
+  const fetchImpl = async (url) => json({ chainId: 1, pool: POOL, relayer: url.startsWith(HOUSE) ? RA : RB, fee: url.startsWith(HOUSE) ? '1010000' : '1000000' });
+  const W2 = makeEvmPoolWallet({ zk, keys: evmPoolKeys(zk, new Uint8Array(32).fill(3)), keeper: HOUSE, store: null, feed: false, prove: async () => null, fetchImpl,
+    chain: { chainId: 1, pool: POOL, router: ROUTER, rpc: fakePool().node, deployBlock: 1, confirmations: 0, logChunk: 50000, keepers: [{ url: OUT }] } });
+  const calls = new Set(), plain = new Set();
+  for (let i = 0; i < 40; i++) {
+    calls.add((await W2.spendQuote(950_000)).relay.url);
+    plain.add((await W2.spendQuote()).relay.url);
+  }
+  assert.deepEqual([...calls], [HOUSE], 'a call: the chain\'s own relay every time');
+  assert.equal(plain.size, 2, 'a plain spend: either, by fee and weight');
+});
+
 console.log(`${n} passed`);

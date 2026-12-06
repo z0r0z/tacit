@@ -387,4 +387,18 @@ await t('the quiet look runs only for a key that has shown its one-time address,
   assert.equal(await quietCheck(w3.ctx), null);
 });
 
+await t('a key whose paying address names its one-time address in the registry is looked at quietly too, though it never opened Private receive here', async () => {
+  const w = world(), id = w.ctx.pubHex.slice(0, 24), hex = keys.st.replace(/^st:eth:0x/i, '');
+  // the registry answers this key's own meta-address for the paying address (ABI bytes: offset, length 66, the 66 bytes)
+  const rpc = w.ctx.rpc;
+  w.ctx.rpc = w.ctx.logRpc = async (m, p) => (m === 'eth_call' && p[0].to === SW.REGISTRY ? '0x' + word(32) + word(66) + hex + '0'.repeat(124) : rpc(m, p));
+  assert.deepEqual(await quietCheck(w.ctx), { unseen: 2 });
+  assert.ok(w.mem.get(`tacit-stealth-inbox:${id}`), 'and keeps what it read for the sheet');
+  // another key's registration is not this one's
+  const w2 = world(), other = SR.stealthKeys(new Uint8Array(32).fill(7)).st.replace(/^st:eth:0x/i, '');
+  const rpc2 = w2.ctx.rpc;
+  w2.ctx.rpc = w2.ctx.logRpc = async (m, p) => (m === 'eth_call' && p[0].to === SW.REGISTRY ? '0x' + word(32) + word(66) + other + '0'.repeat(124) : rpc2(m, p));
+  assert.equal(await quietCheck(w2.ctx), null);
+});
+
 console.log(`${n} passed`);
