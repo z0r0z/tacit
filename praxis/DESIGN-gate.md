@@ -144,7 +144,18 @@ Nothing here makes the path quantum-resistant.
      verified. **Peak memory 118 GB**, during compress (recursion); core stayed under ~96 GB. This is the shape of
      the Sepolia prototype (step 3): one handoff, finality, storage proofs, about the gate's size with inline
      handoffs. It says a redeemer needs a workstation-class machine for ~16 min, or a rented one, with the stock
-     prover; whether SP1's memory settings bring the peak under 32–64 GB is not measured.
+     prover.
+   - **The same proof with fewer workers** (same box, circuit fetched before the runs, `SP1_WORKER_*` settings of
+     SP1 6.2.4's `worker/config.rs`; defaults are 4 core and 8 recursion-prover workers):
+
+     | setting | core / recursion-prover / recursion-executor workers (buffers alike) | peak memory | Groth16, end to end |
+     |---|---|---|---|
+     | default | 4 / 8 / 4 | 118 GB | 16.1 min (with the circuit download) |
+     | half | 2 / 4 / 2 | **63.4 GB** | **12.1 min** |
+     | low | 1 / 2 / 1, and setup, deferred, prepare-reduce, splicing at 1 | **47.0 GB** | 15.4 min |
+
+     Peak is the box's used memory (about 4.5 GB of it idle). Both proofs verified. So a 64 GB machine proves a
+     one-handoff gate in about 12–15 minutes with stock SP1; a 32 GB one needs settings not tried here.
    - Not measured: the gate with recursion (§4) instead of inline handoffs; the wrap with the ceremony's key.
 3. Prototype the gate on Sepolia, inline handoffs from a recent anchor, against the draft pool on a fork.
 4. `eth-chain` with recursion.
