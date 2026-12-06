@@ -12,7 +12,9 @@ import * as secp from '@noble/secp256k1';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { sha256 } from '@noble/hashes/sha256';
 import { bytesToHex, hexToBytes, concatBytes } from '@noble/hashes/utils';
-import { makeProofPool, buildProofPool, payFactor, payFor, drawOf, readWrapStdin, wrapExpect, wrapOpens, proofFits, verifyCalldata, proofPoolConfig, clientOf, PROOF_POOL, parseMinLand, DEFAULT_MIN_LAND } from '../worker/src/proof-pool.js';
+import { makeConfidentialLp } from '../dapp/confidential-lp.js';
+import { makeConfidentialPoolUx } from '../dapp/confidential-pool-ux.js';
+import { knownAssets, makeProofPool, buildProofPool, payFactor, payFor, drawOf, readWrapStdin, wrapExpect, wrapOpens, proofFits, verifyCalldata, proofPoolConfig, clientOf, PROOF_POOL, parseMinLand, DEFAULT_MIN_LAND } from '../worker/src/proof-pool.js';
 import { CONFIDENTIAL_DEPLOYMENTS } from '../dapp/confidential-deployments.js';
 import { stdinFor } from '../dapp/sp1-stdin.js';
 import { makeConfidentialPool } from '../dapp/confidential-pool.js';
@@ -27,12 +29,12 @@ const hx = (b) => '0x' + bytesToHex(b);
 // A wrap's input and what its proof must commit to; `i` makes a different deposit (the value), `memo` a different memo only. Each
 // is signed as a page signs it, so it opens.
 const KIT = makeConfidentialPool({ secp, keccak256: keccak_256, sha256 });
-function wrapJob(i = 0, memo = null, nonce = 0x77n + BigInt(i)) {
+function wrapJob(i = 0, memo = null, nonce = 0x77n + BigInt(i), asset = WRAP_OP.asset) {
   const value = 1500n + BigInt(i), r = 0x1234n + BigInt(i);
   const { cx, cy } = KIT.commitXY(value, r);
-  const dep = KIT.depositId(WRAP_OP.asset, value, cx, cy, WRAP_OP.owner);
-  const sig = KIT.openingSigma(value, r, KIT.intentContext('tacit-wrap-intent-v1', WRAP_OP.chainBinding, WRAP_OP.asset, dep, [[cx, cy, WRAP_OP.owner]], [value]), nonce);
-  const op = { ...WRAP_OP, value: String(value), cx, cy, sigR: sig.R, sigZ: sig.z, ...(memo ? { memoHashes: [memo] } : {}) };
+  const dep = KIT.depositId(asset, value, cx, cy, WRAP_OP.owner);
+  const sig = KIT.openingSigma(value, r, KIT.intentContext('tacit-wrap-intent-v1', WRAP_OP.chainBinding, asset, dep, [[cx, cy, WRAP_OP.owner]], [value]), nonce);
+  const op = { ...WRAP_OP, asset, value: String(value), cx, cy, sigR: sig.R, sigZ: sig.z, ...(memo ? { memoHashes: [memo] } : {}) };
   const bytes = stdinFor('wrap', op);
   return { stdin: hx(bytes), bytes, expect: wrapExpect(readWrapStdin(bytes)), id: bytesToHex(sha256(bytes)).slice(0, 32) };
 }
@@ -146,7 +148,7 @@ test('config: the environment sets each number within its bounds, and a bad valu
   const c = proofPoolConfig({ POOL_REQ_IP_DAILY: '4', POOL_MAX_PENDING: '10', POOL_LEASE_MS: '600000', POOL_KEEP_MS: 'soon', POINTS_MINE_PER_PROOF: '25', POINTS_MINE_DAILY_CAP: '-1' });
   assert.equal(c.reqPerClientDay, 4); assert.equal(c.maxPending, 10); assert.equal(c.leaseMs, 600_000);
   assert.equal(c.keepMs, PROOF_POOL.keepMs); assert.equal(c.pointsPerProof, 25); assert.equal(c.proofsPerMinerDay, PROOF_POOL.proofsPerMinerDay);
-  assert.deepEqual({ ...proofPoolConfig({}), minLand: 0, minLandView: 0 }, { ...PROOF_POOL, minLand: 0, minLandView: 0 }, 'an empty environment is the pool\'s own numbers, but for the floors');
+  assert.deepEqual({ ...proofPoolConfig({}), minLand: 0, minLandView: 0, assetGuard: 0 }, { ...PROOF_POOL, minLand: 0, minLandView: 0, assetGuard: 0 }, 'an empty environment is the pool\'s own numbers, but for the floors and the asset guard');
   assert.ok(Object.keys(proofPoolConfig({}).minLand).length >= 4, 'which come with defaults');
   assert.equal(proofPoolConfig({ POOL_TURN_MS: '0' }).turnMs, 0, 'POOL_TURN_MS=0 puts first-to-ask back');
   assert.equal(proofPoolConfig({ POOL_TURN_MS: '45000' }).turnMs, 45_000);
@@ -156,6 +158,89 @@ test('config: the environment sets each number within its bounds, and a bad valu
   assert.equal(proofPoolConfig({ POOL_HOUSE_TAKEOVER_MS: 'soon' }).houseTakeoverMs, PROOF_POOL.houseTakeoverMs);
   assert.equal(proofPoolConfig({ POOL_TICKETS_PER_ADDRESS: '5' }).ticketsPerAddress, 5);
   assert.equal(proofPoolConfig({ POOL_TICKETS_PER_ADDRESS: '0' }).ticketsPerAddress, PROOF_POOL.ticketsPerAddress, 'at least one ticket');
+});
+
+test('stats: who posts is counts only: the jobs taken, the urgent ones, the places by how many each posted, and the sizes against the floor', async () => {
+  const h = harness({ cfg: { minLand: { [TEST_ASSET]: 1600n }, reqPerClientDay: 50, maxNewPerDay: 100, maxPending: 100 } });
+  const post = (job, client, urgent = false) => h.pool.request({ type: 'wrap', stdin: job.stdin, expect: job.expect, client, urgent });
+  assert.deepEqual((await h.pool.stats()).body.posted, { today: 0, cap: 100, perPlace: 50, urgent: 0, places: {}, sizes: {}, open: NO_OPEN }, 'a day with no posts');
+  // c1 posts three (under the floor, up to ten times it, more), c2 one under the floor and marked urgent, c3 one under it
+  for (const [job, client, urgent] of [[wrapJob(0), 'c1'], [wrapJob(100), 'c1'], [wrapJob(14500), 'c1'], [wrapJob(1), 'c2', true], [wrapJob(2), 'c3']]) assert.equal((await post(job, client, urgent)).status, 200);
+  assert.equal((await post(wrapJob(0), 'c1')).body.deduped, true, 'the same input again');
+  assert.equal((await post(wrapJob(3), 'c3', true)).status, 200);
+  const s = (await h.pool.stats()).body.posted;
+  assert.deepEqual(s, { today: 6, cap: 100, perPlace: 50, urgent: 2, places: { '1': 1, '2-3': 2 }, sizes: { dust: 4, small: 1, large: 1 }, open: NO_OPEN }, 'a repeat is no new job; a place moves up a band as it posts');
+  assert.ok(!/c1|c2|c3/.test(JSON.stringify(s)), 'nothing in it names a place');
+  // a place that has posted many is counted in the top band, and a new day starts again
+  const g = harness({ cfg: { reqPerClientDay: 50, maxNewPerDay: 100, maxPending: 100 } });
+  for (let i = 0; i < 26; i++) await g.pool.request({ type: 'wrap', stdin: wrapJob(i).stdin, expect: wrapJob(i).expect, client: 'busy' });
+  assert.deepEqual((await g.pool.stats()).body.posted.places, { '1': 0, '2-3': 0, '4-9': 0, '10-24': 0, '25+': 1 });
+  g.t += 86_400_000;
+  assert.deepEqual((await g.pool.stats()).body.posted, { today: 0, cap: 100, perPlace: 50, urgent: 0, places: {}, sizes: {}, open: NO_OPEN }, 'a new day');
+});
+
+const NO_OPEN = { assets: 0, more: 0, top: [], digits: {} };
+
+test('knownAssets: the pool\'s own table, the share asset of each farm pool and standalone farm (the app\'s own derivation of it), and the extras named; nothing else', () => {
+  const dep = CONFIDENTIAL_DEPLOYMENTS.mainnet, k = knownAssets();
+  for (const a of dep.assets) assert.ok(k.has(a.assetId.toLowerCase()), `${a.ticker || a.assetId} is known`);
+  const farms = [...dep.farm.pools, ...dep.farm.standalone];
+  assert.ok(dep.farm.pools.length > 0 && dep.farm.standalone.length > 0);
+  // the share asset id the config lists is the app's own derivation (dapp/confidential-lp.js) of the pool id, so neither is a second copy that could drift
+  const lp = makeConfidentialLp({ keccak256: keccak_256, pool: {}, kernelSign: () => {}, rangeProve: () => {} });
+  for (const p of farms) { assert.equal(p.lpAsset.toLowerCase(), lp.lpShareId(p.poolId).toLowerCase(), `${p.pair}: the listed share asset is the derived one`); assert.ok(k.has(p.lpAsset.toLowerCase()), `${p.pair} is known`); }
+  assert.equal(k.size, new Set(dep.assets.map((a) => a.assetId.toLowerCase())).size + farms.length, 'those and no more');
+  assert.equal(k.has(TEST_ASSET), false, 'the test wrap\'s asset is in no table');
+  const x = '0x' + 'ab'.repeat(32);
+  assert.equal(knownAssets(` ${x.toUpperCase().replace('0X', '0x')} , 0x1234, nonsense,,`).has(x), true, 'an extra, trimmed and lower-cased');
+  assert.equal(knownAssets('0x1234, nonsense, ').size, k.size, 'a malformed extra is ignored');
+  assert.equal(knownAssets('', null).size, 0, 'no deployment, no assets');
+  // a farm that lists no share asset has it derived from its pool id; one with neither adds nothing
+  const pid = farms[0].poolId;
+  assert.deepEqual([...knownAssets('', { farm: { pools: [{ poolId: pid }, { pair: 'none' }] } })], [lp.lpShareId(pid).toLowerCase()]);
+  assert.deepEqual([...proofPoolConfig({ POOL_EXTRA_ASSETS: x }).known].filter((a) => !k.has(a)), [x], 'the config reads POOL_EXTRA_ASSETS');
+  assert.equal(proofPoolConfig({}).known.size, k.size);
+});
+
+test('stats: the jobs of assets with no floor are counted by asset (the first bytes of the id), and by digits, split into the ones the pool knows and the ones it does not', async () => {
+  const other = (n) => '0x' + n.toString(16).padStart(2, '0') + 'cd'.repeat(31);   // a different asset per n
+  const h = harness({ cfg: { known: new Set([TEST_ASSET, other(2)]), minLand: { [other(9)]: 1600n }, reqPerClientDay: 100, maxNewPerDay: 400, maxPending: 400 } });
+  const post = (job, client) => h.pool.request({ type: 'wrap', stdin: job.stdin, expect: job.expect, client });
+  const nonce = (i) => 0x77n + BigInt(i);
+  let i = 0;
+  const jobOf = (asset, at = i++) => wrapJob(at, null, nonce(at), asset);
+  for (let n = 0; n < 3; n++) assert.equal((await post(jobOf(TEST_ASSET), `c${n}`)).status, 200);        // known, no floor: open
+  assert.equal((await post(jobOf(other(2)), 'c1')).status, 200);                                        // known, no floor: open
+  assert.equal((await post(jobOf(other(3)), 'c2')).status, 200);                                        // in no table: unknown
+  assert.equal((await post(jobOf(other(3)), 'c2')).status, 200);
+  assert.equal((await post(jobOf(other(9)), 'c3')).status, 200);                                        // floored (1500 + i is under 1600): dust, not in `open`
+  let s = (await h.pool.stats()).body.posted;
+  assert.deepEqual(s.sizes, { open: 4, unknown: 2, dust: 1 });
+  assert.deepEqual(s.open.top, [[TEST_ASSET.slice(2, 14), 3], [other(3).slice(2, 14), 2], [other(2).slice(2, 14), 1]]);
+  assert.deepEqual([s.open.assets, s.open.more], [3, 0], 'three different assets with no floor; the floored one is not one');
+  assert.deepEqual(s.open.digits, { '<=6': 6 }, 'the values are 1500 and a little over: four digits');
+  assert.ok(!JSON.stringify(s).includes(TEST_ASSET), 'only the first six bytes of an id, never the id');
+
+  // only so many different assets are kept; the jobs of the others are counted in `more`, and an asset already kept goes on counting
+  const g = harness({ cfg: { reqPerClientDay: 1000, maxNewPerDay: 1000, maxPending: 1000 } });
+  for (let n = 0; n < 45; n++) { const j = wrapJob(n, null, nonce(n), other(10 + n)); assert.equal((await g.pool.request({ type: 'wrap', stdin: j.stdin, expect: j.expect, client: `d${n}` })).status, 200); }
+  const j2 = wrapJob(100, null, nonce(100), other(10)); await g.pool.request({ type: 'wrap', stdin: j2.stdin, expect: j2.expect, client: 'd0' });
+  const j3 = wrapJob(101, null, nonce(101), other(50)); await g.pool.request({ type: 'wrap', stdin: j3.stdin, expect: j3.expect, client: 'd1' });
+  s = (await g.pool.stats()).body.posted;
+  assert.deepEqual([s.open.assets, s.open.more, s.sizes.unknown], [40, 6, 47], 'forty kept, six jobs of others, forty-seven jobs in all');
+  assert.deepEqual(s.open.top[0], [other(10).slice(2, 14), 2], 'a kept asset keeps counting');
+  assert.equal(s.open.top.length, 5);
+  g.t += 86_400_000;
+  assert.deepEqual((await g.pool.stats()).body.posted.open, NO_OPEN, 'a new day');
+});
+
+test('stats: a failure keeping the post counts never costs a page its job', async () => {
+  const h = harness({ cfg: { maxNewPerDay: 100, maxPending: 100 } });
+  const put = h.store.put.bind(h.store);
+  h.store.put = (k, v, o) => (String(k).startsWith('pp:posts:') ? Promise.reject(new Error('kv down')) : put(k, v, o));
+  const a = wrapJob(0);
+  assert.deepEqual(await h.pool.request({ type: 'wrap', stdin: a.stdin, expect: a.expect, client: 'c1' }), { status: 200, body: { ok: true, id: a.id } });
+  assert.equal((await h.pool.stats()).body.posted.today, 1, 'the jobs taken are counted by their own key');
 });
 
 test('request: the input names the job, the same input is one job, expect must be what the input proves; a client\'s day and the pool\'s size are capped', async () => {
@@ -361,7 +446,7 @@ test('lease: the oldest job first, one lease per address on a client and a few o
   const r2 = await h.pool.lease({ miner: '0x' + '55'.repeat(20), client: 'm5' });
   assert.equal(r2.body.id, b.id);
   assert.equal((await h.pool.results([a.id])).body.results[a.id].status, 'gone');
-  assert.deepEqual({ ...(await h.pool.stats()).body, top: undefined, terms: undefined, askers: undefined }, { queued: 1, leased: 1, doneToday: 0, minersToday: 0, done24h: 0, miners24h: 0, oldestQueuedSecs: 120, oldestLeaseSecs: 0, lapsedToday: 4, lapsedPlacesToday: 4, houseToday: 0, takeoversToday: 0, top: undefined, terms: undefined, askers: undefined });
+  assert.deepEqual({ ...(await h.pool.stats()).body, top: undefined, terms: undefined, askers: undefined, posted: undefined }, { queued: 1, leased: 1, doneToday: 0, minersToday: 0, done24h: 0, miners24h: 0, oldestQueuedSecs: 120, oldestLeaseSecs: 0, lapsedToday: 4, lapsedPlacesToday: 4, houseToday: 0, takeoversToday: 0, top: undefined, terms: undefined, askers: undefined, posted: undefined });
 });
 
 test('submit: public values that are not the job\'s are refused before the verifier is asked; ones the verifier refuses are refused after; either is a strike and the job goes back', async () => {
@@ -443,7 +528,8 @@ test('points: each passing proof earns its address the day\'s points up to the c
   assert.deepEqual(third.r.body, { ok: true, points: 0 }, 'past the cap: kept, not credited');
   assert.equal((await prove(MINER2, 'm2')).r.body.points, 20);
   const s = (await h.pool.stats()).body;
-  assert.deepEqual({ ...s, terms: undefined, askers: undefined }, { queued: 0, leased: 0, doneToday: 4, minersToday: 2, done24h: 4, miners24h: 2, oldestQueuedSecs: 0, oldestLeaseSecs: 0, lapsedToday: 0, lapsedPlacesToday: 0, houseToday: 0, takeoversToday: 0, top: [{ miner: MINER, proofs: 3 }, { miner: MINER2, proofs: 1 }], terms: undefined, askers: undefined });
+  assert.deepEqual({ ...s, terms: undefined, askers: undefined, posted: undefined }, { queued: 0, leased: 0, doneToday: 4, minersToday: 2, done24h: 4, miners24h: 2, oldestQueuedSecs: 0, oldestLeaseSecs: 0, lapsedToday: 0, lapsedPlacesToday: 0, houseToday: 0, takeoversToday: 0, top: [{ miner: MINER, proofs: 3 }, { miner: MINER2, proofs: 1 }], terms: undefined, askers: undefined, posted: undefined });
+  assert.deepEqual(s.posted, { today: 4, cap: PROOF_POOL.maxNewPerDay, perPlace: PROOF_POOL.reqPerClientDay, urgent: 0, places: { '1': 4 }, sizes: { unknown: 4 }, open: { assets: 1, more: 0, top: [[TEST_ASSET.slice(2, 14), 4]], digits: { '<=6': 4 } } }, 'four jobs from four places, of an asset with no floor that the pool does not know');
   assert.deepEqual(s.terms, { pointsPerProof: 20, proofsPerMinerDay: 2, leaseMs: PROOF_POOL.leaseMs, pay: { fullSecs: 60, floorSecs: 600, floorPct: 50 }, takeoverSecs: PROOF_POOL.houseTakeoverMs / 1000, ticketsPerAddress: PROOF_POOL.ticketsPerAddress });
   assert.equal(JSON.stringify(s).includes(jobs[0].stdin.slice(2, 40)), false, 'no inputs');
   let c = (await h.pool.credits(DAY0)).body;
@@ -562,7 +648,7 @@ test('urgent: the size a page expects to press first is taken by Tacit\'s own pr
 });
 
 test('routes: open to any origin; a page requests, a miner leases and submits (the verifier asked over eth_call), the page reads the proof', async () => {
-  const env = { REGISTRY_KV: kv(), POOL_TURN_MS: '0', POOL_LAND_SWEEP_MS: '1000' };
+  const env = { REGISTRY_KV: kv(), POOL_TURN_MS: '0', POOL_LAND_SWEEP_MS: '1000', POOL_EXTRA_ASSETS: TEST_ASSET };   // the test wrap's asset is in no list: named here, as an operator would
   const seen = [];
   const realFetch = globalThis.fetch;
   // The nodes: the verifier takes everything; the pool's depositStatus of each deposit is `eth.status` (none is 0), answered through Multicall3 as the pool asks.
@@ -704,7 +790,7 @@ test('the eth_call verdict: a return is ok; a revert with a code or data is cert
   const call = [{ to: '0xb69f2584CBcFf99a58C4e7002E8b89Af54a6f4e2', data: '0x' }, 'latest'];
   try {
     answer([{ result: '0x' }]);
-    assert.deepEqual(await ethCallVerdict({}, call), { ok: true });
+    assert.deepEqual(await ethCallVerdict({}, call), { ok: true, result: '0x' });
     answer([429, { error: { code: 3, message: 'execution reverted', data: '0xd58aec58' } }]);
     assert.deepEqual(await ethCallVerdict({}, call), { ok: false, reverted: true, definite: true, data: '0xd58aec58' });
     answer([{ error: { code: -32000, message: 'execution reverted' } }]);
@@ -1432,6 +1518,72 @@ test('minimum: the stats name the floors only when there are some', async () => 
   const h = harness({ cfg: { minLand: { [TEST_ASSET]: 1600n }, minLandView: view } });
   assert.deepEqual((await h.pool.stats()).body.terms.minLand, view);
   assert.equal('minLand' in (await harness().pool.stats()).body.terms, false);
+});
+
+test('asset guard: a wrap of an asset with no floor that the pool does not know earns nothing; a known asset with no floor, and a wrap above a floor, are paid as before', async () => {
+  const other = '0x' + 'ee'.repeat(32), mk = (i, asset) => wrapJob(i, null, 0x77n + BigInt(i), asset);
+  const cfg = { known: new Set([TEST_ASSET]), minLand: { ['0x' + 'bb'.repeat(32)]: 10n ** 12n }, assetGuard: true };
+  const h = harness({ cfg });
+  assert.deepEqual((await proveFor(h, mk(0))).body, { ok: true, points: 20 }, 'known, no floor: paid');
+  assert.deepEqual((await proveFor(h, mk(1, other))).body, { ok: true, points: 0, belowMinimum: true }, 'unknown, no floor: proved and kept for its page, paid nothing');
+  assert.deepEqual((await h.pool.credits(DAY0)).body.miners, [{ miner: MINER, proofs: 2, points: 20 }], 'both count as work, one is paid');
+  assert.equal((await h.pool.results([mk(1, other).id])).body.results[mk(1, other).id].status, 'done', 'the unknown one\'s proof is there for its page');
+  // a floor on the asset prices it, known or not: above it is paid, below it is not
+  const f = harness({ cfg: { ...cfg, minLand: { [other]: 1600n } } });
+  assert.deepEqual((await proveFor(f, mk(0, other))).body, { ok: true, points: 0, belowMinimum: true }, 'floored, below');
+  assert.deepEqual((await proveFor(f, mk(500, other))).body, { ok: true, points: 20 }, 'floored, above: paid though in no list');
+  // with the guard off, or nothing known to hold it to, an asset with no floor is paid as before
+  for (const c of [{ ...cfg, assetGuard: false }, { ...cfg, known: new Set() }, { ...cfg, known: undefined }]) assert.deepEqual((await proveFor(harness({ cfg: c }), mk(1, other))).body, { ok: true, points: 20 });
+});
+
+test('asset guard: every wrap the front page keeps ready (cETH and TAC, and the shares of each farm and standalone pool), built by the app\'s own module, is an asset the pool knows', () => {
+  const ux = makeConfidentialPoolUx({ secp, keccak256: keccak_256, sha256, network: 'mainnet', fetchImpl: async () => { throw new Error('unused'); } });
+  const priv = '0x' + '44'.repeat(32), known = proofPoolConfig({}).known, farm = CONFIDENTIAL_DEPLOYMENTS.mainnet.farm;
+  const built = [['cETH', ux.buildWrap({ walletPriv: priv, amountWei: 10n ** 15n, ticker: 'cETH' })], ['TAC', ux.buildWrap({ walletPriv: priv, amountWei: 100n * 10n ** 18n, ticker: 'TAC' })],
+    ...[...farm.pools, ...farm.standalone].map((p) => [p.pair, ux.buildShareWrap({ walletPriv: priv, poolId: p.poolId, shares: 1000n })])];
+  assert.equal(built.length, 2 + farm.pools.length + farm.standalone.length);
+  for (const [what, b] of built) assert.ok(known.has(String(b.wrapOp.asset).toLowerCase()), `a ${what} wrap is of a known asset`);
+  assert.equal(new Set(built.map(([, b]) => String(b.wrapOp.asset).toLowerCase())).size, built.length, 'each of a different asset');
+});
+
+test('asset guard: the lease says what a proof would earn, and a job posted before requests kept its asset is read from its input; no floors at all is no reason to skip it', async () => {
+  const other = '0x' + 'ee'.repeat(32), cfg = { known: new Set([TEST_ASSET]), minLand: {}, assetGuard: true };
+  const h = harness({ cfg });
+  const a = wrapJob(0, null, 0x77n, other), b = wrapJob(1);
+  await h.pool.request({ type: 'wrap', stdin: a.stdin, expect: a.expect, client: 'p1' });
+  await h.pool.request({ type: 'wrap', stdin: b.stdin, expect: b.expect, client: 'p2' });
+  const rec = JSON.parse(h.store.m.get(`pp:job:${a.id}`));
+  delete rec.asset; delete rec.value;
+  h.store.m.set(`pp:job:${a.id}`, JSON.stringify(rec));
+  let l = (await h.pool.lease({ miner: MINER, client: 'm1' })).body;
+  assert.deepEqual([l.id, l.points], [a.id, 0], 'the oldest is the unknown one, read from its input: it would earn nothing');
+  assert.deepEqual((await h.pool.submit({ id: l.id, lease: l.lease, publicValues: pvFor(a.expect), proof: PROOF })).body, { ok: true, points: 0, belowMinimum: true });
+  l = (await h.pool.lease({ miner: MINER, client: 'm1' })).body;
+  assert.deepEqual([l.id, l.points], [b.id, 20]);
+});
+
+test('asset guard: an unknown asset is not waited on with landing on, and Tacit\'s own prover is unchanged', async () => {
+  const other = '0x' + 'ee'.repeat(32), cfg = { known: new Set([TEST_ASSET]), minLand: {}, assetGuard: true };
+  const chain = fakeChain(), h = harness({ chain, cfg });
+  assert.deepEqual((await proveFor(h, wrapJob(0, null, 0x77n, other))).body, { ok: true, points: 0, belowMinimum: true });
+  assert.equal(chain.reads, 0, 'no read of the chain for a proof that earns nothing');
+  assert.equal(pendKeys(h).length + chkKeys(h).length, 0, 'and nothing waits');
+  assert.equal((await proveFor(h, wrapJob(5))).body.pending, true, 'a known asset waits as any other');
+  const hs = harness({ cfg });
+  const u = wrapJob(0, null, 0x77n, other);
+  await hs.pool.request({ type: 'wrap', stdin: u.stdin, expect: u.expect, client: 'page' });
+  const l = (await hs.pool.lease({ house: 'gpu', client: 'h' })).body;
+  assert.deepEqual((await hs.pool.submit({ id: l.id, lease: l.lease, publicValues: pvFor(u.expect), proof: PROOF })).body, { ok: true, points: 0 }, 'the house earns nothing either way, and says nothing of an asset');
+});
+
+test('asset guard: the stats name it only when it holds, and the environment turns it off', async () => {
+  assert.equal('listedAssetsOnly' in (await harness().pool.stats()).body.terms, false, 'off in the pool\'s own numbers');
+  assert.equal((await harness({ cfg: { known: new Set([TEST_ASSET]), assetGuard: true } }).pool.stats()).body.terms.listedAssetsOnly, true);
+  assert.equal('listedAssetsOnly' in (await harness({ cfg: { known: new Set(), assetGuard: true } }).pool.stats()).body.terms, false, 'nothing known, nothing held to');
+  assert.equal(PROOF_POOL.assetGuard, false);
+  assert.equal(proofPoolConfig({}).assetGuard, true, 'on from the environment by default');
+  for (const off of ['0', 'off', 'OFF', 'false', ' False ']) assert.equal(proofPoolConfig({ POOL_ASSET_GUARD: off }).assetGuard, false, off);
+  for (const on of ['1', 'on', 'true', '', undefined, null, 'nonsense']) assert.equal(proofPoolConfig({ POOL_ASSET_GUARD: on }).assetGuard, true, String(on));
 });
 
 test('minimum config: floors are named by ticker in whole tokens, or by asset id in the input\'s units, and converted by each asset\'s decimals; a bad entry is dropped; none turns them off', () => {

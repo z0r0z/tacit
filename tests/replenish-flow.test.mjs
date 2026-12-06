@@ -123,9 +123,17 @@ await test('split keys: native ETH feeds the relay wallet to its target by runwa
   ok(prove.value === ETH(0.05) - xfer.value - ETH(0.02), `should convert only the excess over the float, converted ${Number(prove.value) / 1e18}`);
 });
 
-await test('treasury: a relay wallet that is short is fed even while the settle wallet is under the old 0.03 ETH float', async () => {
-  // The wallets as they stood on 2026-10-16: nothing used to flow, because the settle wallet never held more than the float.
-  const { sent } = await run({ feeAssets: A.eth, balances: { [settle]: ETH(0.0146), [relay]: ETH(0.00066) }, tokenBalances: {} });
+// The wallets as they stood on 2026-10-16: the relay wallet short of its target, the settle wallet under 0.03 ETH.
+const SHORT = { [settle]: ETH(0.0146), [relay]: ETH(0.00066) };
+
+await test('treasury: a settle wallet under its cushion keeps its ETH from a relay wallet that is short but over its minimum', async () => {
+  const { sent, log: stdout } = await run({ feeAssets: A.eth, balances: SHORT, tokenBalances: {} });
+  ok(!sent.some((t) => t.from === settle && t.to === relay && t.value > 0n), 'the cushion was sent away');
+  ok(/no more than its cushion/.test(stdout), 'the pass does not say why nothing moved');
+});
+
+await test('treasury: with no cushion, a relay wallet that is short is fed even while the settle wallet is under the old 0.03 ETH float', async () => {
+  const { sent } = await run({ feeAssets: A.eth, balances: SHORT, tokenBalances: {}, extraEnv: { SETTLE_CUSHION_WEI: '0' } });
   const xfer = sent.find((t) => t.from === settle && t.to === relay && t.value > 0n);
   ok(xfer, 'the relay wallet was left short');
   ok(xfer.value === RELAY_TARGET - ETH(0.00066), `expected ${Number(RELAY_TARGET - ETH(0.00066)) / 1e18} ETH, sent ${Number(xfer.value) / 1e18}`);

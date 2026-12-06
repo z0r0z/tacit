@@ -17,6 +17,13 @@ export async function proposeMessage(c) {
   return `Tacit governance proposal\nNetwork: ${c.network}\nTitle: ${c.title}\nVoting ends: ${c.voting_ends_at | 0}\nContent: ${h}\nThis opens a signalling proposal for TAC holders. No funds move.`;
 }
 
+// What a Tacit chain proof counted toward opening a proposal is bound to: the signed text, the address and the snapshot.
+// Mirrors govChainProposeId in worker/src/gov-chain.js.
+export async function proposeBindId({ message, proposer, snapshotHeight, ethBlock }) {
+  const bytes = new TextEncoder().encode(`${message}\nProposer: ${String(proposer).toLowerCase()}\nSnapshot: ${snapshotHeight | 0} ${ethBlock | 0}`);
+  return hex(await crypto.subtle.digest('SHA-256', bytes));
+}
+
 // What the wallet signs to hand its TAC voting power to another address (rights: 'vote', or 'all' to open proposals too), or to take it back
 // (an empty delegate). Mirrors govDelegateMessage in the worker.
 export const delegateMessage = (c) => {

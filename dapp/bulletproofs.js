@@ -49,6 +49,10 @@ export function bigintToBytes32(n) {
   return hexToBytes(m.toString(16).padStart(64, '0'));
 }
 
+// A wire point may use the compact SEC1 form (05 ‖ x, the even-y point), which the guest reads. Only the parse maps it;
+// signed messages and challenges that hash the encoding keep the bytes as they came.
+const sec1 = (h) => String(h).replace(/^(0x)?05(?=[0-9a-fA-F]{64}$)/, (_, x) => (x || '') + '02');
+
 export function bytes32ToBigint(b) {
   let n = 0n;
   for (let i = 0; i < 32; i++) n = (n << 8n) | BigInt(b[i]);
@@ -173,15 +177,15 @@ function _bpTerms(commitmentsCompressed, proofBytes, n_bits) {
   const nm = n_bits * m; const log_nm = Math.log2(nm);
   if (!Number.isInteger(log_nm)) return null;
   if (!proofBytes || proofBytes.length !== bpClassicProofLen(m, n_bits)) return null;
-  const toPt = c => (c instanceof Uint8Array) ? secp.ProjectivePoint.fromHex(bytesToHex(c)) : secp.ProjectivePoint.fromHex(String(c).replace(/^0x/, ''));
+  const toPt = c => (c instanceof Uint8Array) ? secp.ProjectivePoint.fromHex(sec1(bytesToHex(c))) : secp.ProjectivePoint.fromHex(sec1(String(c).replace(/^0x/, '')));
   let V_pts;
   try { V_pts = commitmentsCompressed.map(toPt); } catch { return null; }
   let off = 0; let A, S, T_1, T_2;
   try {
-    A = secp.ProjectivePoint.fromHex(bytesToHex(proofBytes.slice(off, off + 33))); off += 33;
-    S = secp.ProjectivePoint.fromHex(bytesToHex(proofBytes.slice(off, off + 33))); off += 33;
-    T_1 = secp.ProjectivePoint.fromHex(bytesToHex(proofBytes.slice(off, off + 33))); off += 33;
-    T_2 = secp.ProjectivePoint.fromHex(bytesToHex(proofBytes.slice(off, off + 33))); off += 33;
+    A = secp.ProjectivePoint.fromHex(sec1(bytesToHex(proofBytes.slice(off, off + 33)))); off += 33;
+    S = secp.ProjectivePoint.fromHex(sec1(bytesToHex(proofBytes.slice(off, off + 33)))); off += 33;
+    T_1 = secp.ProjectivePoint.fromHex(sec1(bytesToHex(proofBytes.slice(off, off + 33)))); off += 33;
+    T_2 = secp.ProjectivePoint.fromHex(sec1(bytesToHex(proofBytes.slice(off, off + 33)))); off += 33;
   } catch { return null; }
   // Scalars must be canonical (< n), as the guest requires: a reducing parse would accept byte strings the
   // guest rejects and fold a transaction the reflection skips.
@@ -191,7 +195,7 @@ function _bpTerms(commitmentsCompressed, proofBytes, n_bits) {
   const mu = rdScalar();
   if (t_hat === null || tau_x === null || mu === null) return null;
   const Lk = [], Rk = [];
-  try { for (let k = 0; k < log_nm; k++) { Lk.push(secp.ProjectivePoint.fromHex(bytesToHex(proofBytes.slice(off, off + 33)))); off += 33; Rk.push(secp.ProjectivePoint.fromHex(bytesToHex(proofBytes.slice(off, off + 33)))); off += 33; } } catch { return null; }
+  try { for (let k = 0; k < log_nm; k++) { Lk.push(secp.ProjectivePoint.fromHex(sec1(bytesToHex(proofBytes.slice(off, off + 33))))); off += 33; Rk.push(secp.ProjectivePoint.fromHex(sec1(bytesToHex(proofBytes.slice(off, off + 33))))); off += 33; } } catch { return null; }
   const a_final = rdScalar();
   const b_final = rdScalar();
   if (a_final === null || b_final === null) return null;

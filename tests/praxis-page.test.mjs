@@ -12,12 +12,15 @@ import { createRequire } from 'node:module';
 import http from 'node:http';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
+import { createHash } from 'node:crypto';
 import { frontPage } from './lib/front-page.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || 'playwright-core');
 const DAPP = new URL('../dapp/', import.meta.url).pathname;
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
-const T = JSON.parse(readFileSync(join(DAPP, 'praxis/transcript.json'), 'utf8'));
+// a frozen open ceremony of three contributions: the cases below must not move when the site's saved copy is refreshed
+const FIXTURE = readFileSync(new URL('./fixtures/praxis-transcript-open.json', import.meta.url), 'utf8');
+const T = JSON.parse(FIXTURE);
 const R18 = T.receipts.find((r) => r.index === 18);
 const R19 = T.receipts.find((r) => r.index === 19);          // an address as its name, from outside
 const KEY = 'c22b59ae8acf7a1c2b78c4da8cfd2a3e7a21f2d2809a4d35e3a71e0fd2052eb7';
@@ -27,7 +30,10 @@ const POINTS = { enabled: true, endSec: 1798761600, pocket: { totalWei: String(6
 const server = http.createServer((req, res) => {
   const p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   let f = join(DAPP, p);
+  // the shipped page is marked closed; the cases that follow an open ceremony serve it without the mark, as it was before the close
+  if (p === '/praxis/' && !req.url.includes('shipped')) { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(readFileSync(join(f, 'index.html'), 'utf8').replace(' data-closed>', '>')); }
   if (existsSync(f) && statSync(f).isDirectory()) f = join(f, 'index.html');
+  if (p === '/praxis/transcript.json') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(FIXTURE); }
   if (!existsSync(f)) { res.writeHead(404); return res.end('not found'); }
   res.writeHead(200, { 'content-type': TYPES[extname(f)] || 'application/octet-stream' });
   res.end(readFileSync(f));
@@ -43,7 +49,7 @@ const SHOT = async (page, name) => { if (process.env.SHOTS) await page.screensho
 const json = (body) => ({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(body) });
 const openAll = (page) => page.evaluate(() => document.querySelectorAll('details').forEach((d) => { d.open = true; }));
 
-async function fresh({ viewport = { width: 1280, height: 900 }, scheme = 'light', transcript, live, points = POINTS, coordinator, wait = true } = {}) {
+async function fresh({ viewport = { width: 1280, height: 900 }, scheme = 'light', transcript, live, points = POINTS, coordinator, shipped = false, wait = true } = {}) {
   const ctx = await b.newContext({ viewport, colorScheme: scheme });
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE });
   const page = await ctx.newPage();
@@ -55,7 +61,7 @@ async function fresh({ viewport = { width: 1280, height: 900 }, scheme = 'light'
   if (coordinator !== undefined) await page.route('https://tacit-praxis-ceremony.onrender.com/api/coordinator', (route) => route.fulfill(json(coordinator)));
   if (points) await page.route('https://tacit-points.onrender.com/ceremony', (route) => route.fulfill(json(points)));
   if (transcript !== undefined) await page.route(/\/praxis\/transcript\.json/, (route) => (transcript === 404 ? route.fulfill({ status: 404, body: 'not found' }) : route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(transcript) })));
-  await page.goto(`${BASE}/praxis/`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${BASE}/praxis/${shipped ? '?shipped' : ''}`, { waitUntil: 'domcontentloaded' });
   if (wait) {
     await page.waitForFunction(() => !/Reading the chain/.test(document.querySelector('#tiles').textContent), null, { timeout: 20000 });
     await page.waitForFunction(() => ![...document.querySelectorAll('.tile .tick')].some((s) => s.dataset.sig === undefined), null, { timeout: 10000 });
@@ -68,21 +74,26 @@ console.log('the hero, what it rests on, and the page\'s links');
   const { ctx, page, errs, csp } = await fresh({ coordinator: { open: true, coordinator: 'http://198.51.100.7:9999', queue: 3, index: 20 } });
   ok((await page.title()) === 'tacit praxis', `the title is "tacit praxis" (${await page.title()})`);
   const hero = await text(page, '.hero');
-  ok(/Tacit Praxis ceremony/.test(await text(page, 'h1')) && /SP1 v6\.1\.0 verifier circuit/.test(hero) && /We are building Praxis on this key/.test(hero), 'the heading, the circuit it is for, and that Praxis is being built on the key');
-  ok(!/has not been reviewed|Nothing rests|not built|in progress|may not|might not/i.test(hero), 'the head makes its case without disclaimers (the plain status is in the folded sections)');
-  ok(/even one of them throws away their secret/.test(hero) && /Smart contracts on Bitcoin/.test(hero) && /without changing Bitcoin/.test(hero) && /covenants/.test(hero), 'the leader says what it makes possible, how, and why a contributor matters');
+  const what = await text(page, '#next');
+  ok(/Tacit Praxis ceremony/.test(await text(page, 'h1')) && /2026\/2971/.test(what), 'the heading and the paper');
+  ok((await page.getAttribute('#next .big-p a[href*="eprint"]', 'href')) === 'https://eprint.iacr.org/2026/2971', 'the lead-in links the paper');
+  const project = await text(page, '#project');
+  ok(!/has not been reviewed|Nothing rests|not built|in progress|may not|might not/i.test(hero + what + project), 'the head and the flagship project make their case without disclaimers (the plain status is in the folded sections and the roadmap)');
+  ok(/even one of them threw away their secret/.test(hero) && /Smart contracts on Bitcoin/.test(hero) && /without changing Bitcoin/.test(hero) && /Covenants/.test(what) && /Bridges with no custodian/.test(what) && /Full-size Praxis.*being built now/.test(await text(page, '#progress')), 'the leader says what it makes possible and why a contributor matters, then what it opens up and what comes next');
+  ok(/Lock/.test(project) && /Prove/.test(project) && /Release/.test(project) && /Track the roadmap/.test(project) && !/trustless/i.test(project), 'the flagship project is a three-step diagram, no "trustless" claim');
   await openAll(page);
   const rests = await text(page, '#honest');
   ok(/at least one Phase 2 contributor/.test(rests) && /first 54 Perpetual Powers of Tau contributors/.test(rests) && /derived correctly from Phase 1 and the circuit/.test(rests), 'the conditions the key rests on: a Phase 2 contributor, a Phase 1 contributor and a correct start');
   ok(/Where it stands/.test(rests) && /being built on this key/.test(rests) && /new key/.test(rests) && /does not change Succinct's deployed SP1 verifier/.test(rests), 'where it stands, plainly: a new key, Praxis being built on it, Succinct\'s deployed verifier unchanged');
   const how = await text(page, '#use');
+  ok(/SP1 v6\.1\.0/.test(how), 'the circuit it is for');
   ok(/Witness encryption/.test(how) && /covenants/.test(how) && /ordinary signature/.test(how) && /Ethereum/.test(how) && /Limits/.test(how) && /quantum/.test(how) && /7\.9 GiB/.test(how), 'the short technical summary: the primitive, Bitcoin, Ethereum, the setup, and the limits as facts');
   ok(/Names and handles are self-declared/.test(rests), 'names and handles are said to be self-declared');
   const all = await text(page, 'main');
   const meta = [await page.getAttribute('meta[name=description]', 'content'), await page.getAttribute('meta[property="og:description"]', 'content')].join(' ');
   ok(!/trustless|audited|protects? (BTC|bitcoin)|strengthens? SP1|\bsecure[sd]?\b|Safe if|locks keys|only a valid proof/i.test(all + ' ' + meta), 'none of: trustless, audited, secure, protects BTC, strengthens SP1');
   ok(await page.$('header.top .sn') && await page.$('footer.sf'), 'the site header and footer are stamped in');
-  const fixed = await text(page, '.fixed');
+  const fixed = await text(page, '#verify .fixed');
   ok(fixed.includes('d6a66be2702206e2b1a20bebf7096142864feac9e399a309e5e6e00353264cbc') && fixed.includes('bf6f7799c77a90009ae356fd0d3a69a91cf153825e6762ce344fe804cf5db2df') && fixed.includes(KEY) && /drand round 1000/.test(fixed) && /first Bitcoin block mined after the close is announced/.test(fixed) && !/announced before the close/.test(fixed) && /as explorers print it/.test(fixed) && /quicknet/.test(fixed), 'the fixed values: circuit, starting file, coordinator key, both seals (the Phase 2 seal follows the close)');
   const vt = await text(page, '#verify');
   ok(/From phase2-17 onward/.test(vt) && /These commands start at phase2-17/.test(vt) && /re-derived from the Hermez file/.test(vt) && !/separate check/.test(vt), 'what the file checks cover, and what they do not, with the genesis record');
@@ -179,20 +190,81 @@ console.log('what a shared link looks like');
 {
   const og = (p) => page0.getAttribute(`meta[property="${p}"]`, 'content');
   const page0 = (await fresh({ wait: false })).page;
-  ok(await og('og:image') === 'https://tacit.finance/praxis/og.png' && await page0.getAttribute('meta[name="twitter:image"]', 'content') === 'https://tacit.finance/praxis/og.png' && await page0.getAttribute('meta[name="twitter:card"]', 'content') === 'summary_large_image', 'the card that X and link previews show is this page\'s own');
+  ok(await og('og:image') === 'https://tacit.finance/praxis/og.png?v=2' && await page0.getAttribute('meta[name="twitter:image"]', 'content') === 'https://tacit.finance/praxis/og.png?v=2' && await page0.getAttribute('meta[name="twitter:card"]', 'content') === 'summary_large_image', 'the card that X and link previews show is this page\'s own');
   const png = readFileSync(join(DAPP, 'praxis/og.png'));
   ok(png.readUInt32BE(16) === 1200 && png.readUInt32BE(20) === 630 && png.length < 400000, 'the card file is 1200 x 630 and small');
   const d = await page0.getAttribute('meta[name="twitter:description"]', 'content');
-  ok(/Smart contracts on Bitcoin/.test(d) && /5 TAC/.test(d) && !/trustless|audited|secure|locks keys/i.test(d), 'its text says what it is and what it pays, in plain words');
+  ok(/Smart contracts on Bitcoin/.test(d) && /closed/.test(d) && !/earn|Add your/.test(d) && !/trustless|audited|secure|locks keys/i.test(d), 'its text says what it is and that the ceremony is closed');
 }
 
-console.log('the banner on the landing page');
+console.log('closed as shipped: no banner on the landing page, and the page is closed before any script has read anything');
 {
-  const land = frontPage(join(DAPP, 'index.html'));
-  const m = land.match(/<a class="pxb" href="([^"]+)"[^>]*>(.*?)<\/a>/s);
-  const txt = m ? m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() : '';
-  ok(m && m[1] === '/praxis/' && /smart contracts on Bitcoin/.test(txt) && /up to 5 TAC/.test(txt) && !/not reviewed|not built/i.test(txt), `the landing page has a quiet line to the ceremony that says what it is (${txt.slice(0, 90)})`);
-  ok(/class="pxb"/.test(frontPage(join(DAPP, 'tac/index.html'))) && /class="pxb"/.test(frontPage(join(DAPP, 'spx/index.html'))), 'and the pages built from it carry it too');
+  ok(!['index.html', 'tac/index.html', 'spx/index.html'].some((p) => /class="pxb"/.test(frontPage(join(DAPP, p)))), 'the front page and the pages built from it no longer ask anyone to contribute');
+  const shipped = readFileSync(join(DAPP, 'praxis/index.html'), 'utf8');
+  const copy = JSON.parse(readFileSync(join(DAPP, 'praxis/transcript.json'), 'utf8'));
+  ok(/<html lang="en" data-closed>/.test(shipped) && copy.closed === true && shipped.includes(`<b id="done-file">phase2-${copy.head_index}</b>`) && shipped.includes(copy.head_sha256), `the shipped page and its saved transcript agree on phase2-${copy.head_index}`);
+}
+
+console.log('the closed page as shipped: the key, its files, the seal and every contribution');
+{
+  const copy = JSON.parse(readFileSync(join(DAPP, 'praxis/transcript.json'), 'utf8'));
+  const FINAL = new URL('../ceremony-phase2/final/', import.meta.url).pathname;
+  const closing = readFileSync(join(FINAL, '../CLOSE.md'), 'utf8');
+  const files = JSON.parse(readFileSync(join(FINAL, 'files.json'), 'utf8'));
+  const sha = (f) => createHash('sha256').update(readFileSync(join(FINAL, f))).digest('hex');
+  const { ctx, page, errs, csp } = await fresh({ shipped: true, transcript: copy });
+  const addrs = new Set(copy.receipts.map((r) => [r.handle, r.name].map((v) => String(v || '').trim().toLowerCase()).find((v) => /^0x[0-9a-f]{40}$/.test(v))).filter(Boolean)).size;
+  const n = copy.receipts.length;
+  ok((await text(page, '#n-addr')) === String(addrs) && (await text(page, '#n-total')) === String(18 + n), `the head counts ${18 + n} contributions and ${addrs} addresses, as the transcript does`);
+  ok(await page.isVisible('#share-page') && /is done/.test(new URL(await page.getAttribute('#share-page', 'href')).searchParams.get('text')) && !(await page.isVisible('#rewards')), 'it can be shared as done, and nothing offers a reward');
+  ok((await page.$$('#mosaic > i')).length === 18 + n + 1 && (await page.$$('#mosaic > i.sg')).length === 18 && (await page.$eval('#mosaic > i:last-child', (e) => e.className)) === 'btc', `a face for each of the ${18 + n} contributions, Succinct's greyed, and the sealing block last`);
+  await page.hover('#mosaic > i[data-index="19"]');
+  ok(/^#19 · /.test(await text(page, '#mo-say')) && (await page.$eval('#mosaic > i[data-index="19"]', (e) => e.classList.contains('lit'))), 'pointing at a face names it');
+  await page.fill('#find', '#19');
+  ok((await page.$eval('#mosaic', (m) => m.classList.contains('finding'))) && (await page.$('#mosaic > i.mine[data-index="19"]')) !== null && /You are #19/.test(await text(page, '#you')) && await page.isVisible('.tile[data-index="19"]'), 'finding yours lights your face, dims the rest, and shows your tile even when it is an old one');
+  await page.fill('#find', '');
+  const shown = () => page.$$eval('#tiles > li', (li) => li.filter((e) => e.offsetParent).length);
+  ok((await shown()) === 12 && (await text(page, '#show-all')) === `Show all ${n}` && !(await page.isVisible('.tile.slot')), 'the wall opens on the newest 12, with no empty place');
+  await page.click('#show-all');
+  ok((await shown()) === n && /Show fewer/.test(await text(page, '#show-all')), `and shows all ${n} on asking`);
+  await page.click('#show-all');
+  ok((await shown()) === 12, 'and folds again');
+  ok(await page.isVisible('#key') && await page.isVisible('#seal') && await page.isVisible('#record > summary') && await page.isVisible('.cta a[href="#key"]') && !(await page.isVisible('#join')), 'the keys, the seal and the list show, and a button leads to the key');
+  ok(!(await page.isVisible('#live')), 'no "live" light on a list that is final');
+  const rows = await page.$$eval('#key .files li', (li) => li.map((x) => ({ name: x.querySelector('a').textContent, href: x.querySelector('a').href, codes: [...x.querySelectorAll('code')].map((c) => c.textContent) })));
+  const by = Object.fromEntries(rows.map((r) => [r.name, r]));
+  ok(['groth16_vk.bin', 'Groth16Verifier.sol', 'transcript.json', 'files.json', 'beacon.txt', 'sample-proof.json'].every((f) => by[f]?.codes[0] === sha(f)), 'each file kept in the repository is listed with its real sha256');
+  const onIpfs = rows.filter((r) => r.href.startsWith('https://ipfs.filebase.io/ipfs/'));
+  ok(onIpfs.length === 6 && onIpfs.every((r) => r.href === `https://ipfs.filebase.io/ipfs/${r.codes[1]}?filename=${r.name}` && closing.includes(r.codes[0]) && (closing.includes(r.codes[1]) || files['282'].cid === r.codes[1])), 'the six large files link to the address shown, and agree with the closing record');
+  ok(by['phase2-282'].codes[0] === copy.head_sha256 && by['phase2-282'].codes[0] === files['282'].sha256 && by['phase2-282'].codes[1] === files['282'].cid, 'the final file is the head of the transcript and of files.json');
+  const repo = rows.map((r) => r.href.match(/^https:\/\/(?:github\.com\/src-company\/tacit\/blob|raw\.githubusercontent\.com\/src-company\/tacit)\/main\/(.+)$/)?.[1]).filter(Boolean);
+  ok(repo.length === rows.length - onIpfs.length && repo.every((f) => existsSync(new URL(`../${f}`, import.meta.url))), `and the others link to files that exist in the repository (${repo.length})`);
+  const seal = await text(page, '#seal');
+  ok(['978520', '34480294', '2637719cbd353e5baa4d63200d1c0f723d4f5ce4ef9a9e2ed2f3251dc093bac3', '0000000000000000000045c787cea7e83e3153616f63aeb069ecdfd994ada214'].every((v) => seal.includes(v) && closing.includes(v)) && seal.includes(sha('groth16_vk.bin')), 'the seal values are the closing record\'s, and the verifier hash is the verifying key\'s');
+  await page.click('#key .files li:first-child .sha .cp');
+  ok((await page.evaluate(() => navigator.clipboard.readText())) === by['groth16_pk.bin'].codes[0], 'a sha256 can be copied');
+  await page.click('#wall a[href="#record"]');
+  ok(await page.$eval('#record', (d) => d.open), 'the link to every contribution opens the list');
+  const rec = await page.$$eval('#rec li', (li) => li.map((x) => ({ text: x.innerText.replace(/\s+/g, ' '), hash: x.querySelector('button').title })));
+  ok(rec.length === 18 + copy.receipts.length && /^#0 Succinct/.test(rec[0].text) && rec.at(-1).text.startsWith(`#${copy.head_index} `) && rec.at(-1).hash === copy.head_sha256 && rec.every((r, i) => r.text.startsWith(`#${i} `)), `every contribution in order, #0 to #${copy.head_index} (${rec.length} rows)`);
+  await page.click('#rec li:last-child button');
+  ok((await page.evaluate(() => navigator.clipboard.readText())) === copy.head_sha256, 'a row copies its whole hash');
+  const all = await text(page, 'main');
+  ok(!/trustless|audited|\bsecure[sd]?\b|Add yours|Help make/i.test(all), 'no claims of security and no invitation to contribute');
+  const hrefs = await page.$$eval('main a[href^="http"]', (a) => a.map((x) => x.href));
+  ok(!hrefs.some((h) => /z0r0z/.test(h) || /^http:\/\//.test(h)), `every link is HTTPS and the fork's (${hrefs.length})`);
+  await SHOT(page, 'shipped');
+  ok(!errs.length && !csp.length, `no page or CSP errors (${[...errs, ...csp].join(' | ')})`);
+  await ctx.close();
+  for (const scheme of ['light', 'dark']) {
+    const ph = await fresh({ shipped: true, transcript: copy, scheme, viewport: { width: 390, height: 844 } });
+    await ph.page.click('#record > summary');
+    const w = await ph.page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
+    const wide = await ph.page.$$eval('main *', (es) => es.filter((e) => e.getBoundingClientRect().right > innerWidth + 0.5 && !e.closest('pre') && !e.closest('.chain')).map((e) => e.tagName + '.' + e.className).slice(0, 5));
+    ok(w[0] <= w[1] && !wide.length, `closed on a phone, ${scheme}: no sideways scroll, nothing past the edge (${w} ${wide})`);
+    await SHOT(ph.page, `shipped-phone-${scheme}`);
+    await ph.ctx.close();
+  }
 }
 
 console.log('a receipt that was changed, and a chain that does not link');
@@ -351,6 +423,33 @@ console.log('take part: the big button, the command for this computer, the queue
   ok(/0x1212…1212 ready/.test(await text(page, '#community-connect')) && /harmless signature/i.test(await text(page, '#community-status')), 'an external supporter wallet is armed without a transaction');
   ok(/tacit-prover/.test(await text(page, '.alt')) && /v0\.7\.0/.test(await text(page, '.alt')), 'a line for people who run tacit-prover');
   ok(!errs.length, 'no script errors');
+  await ctx.close();
+}
+
+console.log('closed: the page turns over by itself');
+{
+  const done = { ...structuredClone(T), closed: true };
+  const last = done.receipts.at(-1);
+  const { ctx, page, errs, csp } = await fresh({ live: done, coordinator: { open: false, coordinator: 'http://198.51.100.7:9999', queue: 0, index: done.head_index } });
+  const seen = (sel) => page.isVisible(sel);
+  ok(await seen('#done') && (await text(page, '#done-file')) === `phase2-${done.head_index}` && (await text(page, '#done-sha')) === last.file_sha256, 'it says it is closed, with the final file and its sha256');
+  ok(!(await seen('#cta-go')) && !(await seen('#cta-reward')) && !(await seen('#join')) && !(await seen('.tile.slot')) && !(await seen('#rw-left')), 'nothing invites a contribution: no button, no command, no open place, no "more to come"');
+  const hero = await text(page, '.hero');
+  ok(/The Praxis key is made/i.test(hero) && /upgraded SP1's core setup.*something like Bitcoin.*Bitcoin sealed it/.test(hero) && !/secret/i.test(hero) && !/Add yours|Help make|waiting|joined here/.test(hero), `the head says so (${hero.slice(0, 120)})`);
+  ok(!(await seen('#rewards')) && new URL(await page.getAttribute('#share-page', 'href')).searchParams.get('text').includes('is done'), 'no reward panel, and the Share button posts that it is done');
+  ok((await page.$$('#tiles .tile:not(.slot)')).length === done.receipts.length && await seen('#chainview'), 'the wall and the chain stay');
+  await page.fill('#find', '#19');
+  const href = decodeURIComponent((await page.getAttribute('#you a', 'href')).replace(/\+/g, ' '));
+  ok(/I contributed/.test(href) && !/Add yours|earn TAC/.test(href), 'sharing a contribution no longer asks others to add theirs');
+  await openAll(page);
+  ok(/the ceremony is closed/.test(await text(page, '#honest')) && !/ceremony is open/.test(await text(page, '#honest')), 'where it stands: closed');
+  await SHOT(page, 'closed');
+  ok(!errs.length && !csp.length, `no page or CSP errors (${[...errs, ...csp].join(' | ')})`);
+  await ctx.close();
+}
+{
+  const { ctx, page } = await fresh({ live: T });
+  ok(!(await page.isVisible('#done')) && !(await page.isVisible('#key')) && !(await page.isVisible('#seal')) && !(await page.isVisible('#record')) && !(await page.isVisible('.cta a[href="#key"]')) && await page.isVisible('#cta-go') && await page.isVisible('#join'), 'while it is open, nothing of the closed state shows');
   await ctx.close();
 }
 

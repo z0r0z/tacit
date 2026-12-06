@@ -225,10 +225,11 @@
       ["links", "Claim links", "/tac/?v=links#pool/send", ""]]],
     "chains": ["Bridge", "Move money between Bitcoin and Ethereum.", [
       ["overview", "Overview", "/#/chains/overview", "Pick what you have and where it should go. Each route shows its time and fee."],
-      ["bridge", "Bitcoin ⇄ Ethereum", "/#/chains/bridge", "TAC, tETH, cBTC, cUSD or USDT between the chains, both ways, with no provider fee. TAC from Bitcoin can also go fast."],
+      ["bridge", "Bitcoin ⇄ Ethereum", "/#/chains/bridge", "TAC, tETH, cBTC, cUSD or USDT between the chains, both ways, with no provider fee. TAC and tETH from Bitcoin can also go fast."],
       ["btc", "BTC ⇄ ETH swap", "/btc/", "Swap Bitcoin for ETH or back, with a provider. Your ETH arrives private."],
       ["notes", "Bitcoin notes", "/tac/?v=notes#bridge", "Your TAC on Bitcoin, note by note: bring it over, merge or split it, or follow notes still moving."],
-      ["fast", "Fast TAC", "/fast/", "TAC from Bitcoin in minutes, through a provider, for a quoted fee.", "bridge"]]],
+      ["fast", "Fast TAC", "/fast/", "TAC from Bitcoin in minutes, through a provider, for a quoted fee.", "bridge"],
+      ["providers", "Providers", "/providers/", "Everyone who swaps across the chains for a fee: each pair’s providers, their fees and room, and how to run one."]]],
     "borrow": ["Borrow", "Borrow without selling your BTC or TAC.", [
       ["btc", "Against BTC", "/vault/#btc", "Lock BTC (you keep the key), mint cBTC, borrow cUSD."],
       ["tac", "Against TAC", "/vault/", "Keep your TAC, borrow TACD or TACE. No interest; one fee when you borrow."]]],
@@ -259,6 +260,7 @@
     if (p.startsWith('/fast/')) return [inTac('fast') ? 'tac' : 'chains', 'fast'];
     if (/^\/trade\/(?:tac\/)?(?:index\.html)?$/.test(p)) return ['tac', 'price'];
     if (p.startsWith('/btc/')) return ['chains', 'btc'];
+    if (p.startsWith('/providers/')) return ['chains', 'providers'];
     if (p.startsWith('/govern/')) return inTac('vote') ? ['tac', 'vote'] : null;
     if (h === '#pools') whole = true; else if (h === '#btc') whole = false;      // (the page takes #pools off the address once it has shown them: they stay the whole page's until a side is asked for)
     if (p.startsWith('/vault/')) return whole ? null : ['borrow', h === '#btc' ? 'btc' : 'tac'];      // where TACD sells (linked from other pages) is the whole page's: the view of TAC's side leaves it out

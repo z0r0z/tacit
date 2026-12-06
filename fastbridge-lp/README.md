@@ -361,6 +361,24 @@ everything it does is logged; a failure is alerted (at most hourly per kind).
 To turn it on, the owner sets `FB_LP_AUTO_SHIELD=on` and `FB_LP_ALERT_WEBHOOK=<a Slack or Discord incoming-webhook URL>` in the service's environment on Render (a redeploy
 applies them). With no webhook the alerts are in the log only.
 
+## A provider for tETH (tETH mode)
+
+`"token": "teth"` in the config makes the process a provider that pays private ETH in the pool for tETH locked on Bitcoin, and nothing else (`config.teth.render.json`).
+Run it as a process of its own with a key and a data directory of its own.
+
+- **What it needs**: ETH sent to the `poolAccount` it prints (private ETH to lend, and a little kept public for gas) and a few sats at its Bitcoin address as a
+  backup: a take is funded by the user's own lock. Quotes are in 1e-8 ETH units, 1:1.
+- **It keeps itself** (`lib/teth-upkeep.mjs`): with `FB_LP_AUTO_SHIELD=on` the public ETH over `FB_LP_SHIELD_RESERVE_ETH` is shielded (chunks of at least
+  `FB_LP_SHIELD_MIN_ETH`, no new deposit while gas is over `FB_LP_SHIELD_MAX_GWEI`); small notes are merged while nothing is under way, only as a free relayed
+  settle; low funds are alerted and shown in `/info` under `refill` (`FB_LP_ALERT_LOW_ETH`, `FB_LP_ALERT_LOW_SATS`, `FB_LP_ALERT_LOW_GAS_ETH`). While the
+  relay is not sending settles it gives no new quote and `/info` shows nothing available; swaps already quoted or locked are served.
+- **What it pays for**: a lock it will take on Bitcoin hours before the pool's proof of Bitcoin reaches it, so only one that proof will accept (`dapp/fastbridge-teth.js`):
+  a bound transfer of tETH naming this pool, every note input signing every output, every note already in the live set (`TACIT_WORKER_BASE`, `/reflection/live`) and
+  none that can leave for Ethereum by its key alone. The ad says it does not take any note (`anyTac: false`).
+- **Its takes go back by themselves** (`lib/teth-recycle.mjs`, every `recycleEverySecs`, 300): each lands at its Taproot address and, once the proof has it, moves to its
+  private balance with no fee and no Bitcoin transaction. Until then it is not there to lend, so the private ETH it starts with caps what it can pay in a few hours.
+- There is no reverse side and no treasury refill. `lowFreeEth` and `lowEth` alert when it runs short.
+
 ## Watching it
 
 `/health` for liveness. Alerts go to the log and, if `FB_LP_ALERT_WEBHOOK` is set, are POSTed there as JSON: the alert's own fields, and `text` and `content`, one readable
@@ -394,6 +412,11 @@ The same swap in the log: `swap` lines show each phase change (`accepted`, `lock
   makes another, which covers every case but a Bitcoin reorganisation of the user's lock in the same window.
 - **Restarting is safe.** The process reads its records and goes on from the stored step; a lock that was sent just before
   the stop is found by its leaf, not sent again.
+- **Update the code by pulling and restarting.** In the checkout, `git pull` (and `npm ci --omit=dev --ignore-scripts` again in `worker-relay/` and
+  `worker/` when their lock files changed), then restart. With Docker, `git pull`, build the image again with the same `docker build` line, stop the old
+  container and `run` the new image on the same volume. The records carry over, so open swaps go on. The boards and pages list
+  only ads of the current version: an ad from older code is refused with "the ad is from an older provider: update it" in the
+  log, and the provider is not shown until it is updated.
 - **Update `config.json` by restarting.** Quotes already given keep the terms they carry; a changed fee or limit applies to
   new quotes. To stop taking swaps, set `quote.maxAmount` below `quote.minAmount` and restart; open swaps finish.
 - **Do not run two processes on one key.**

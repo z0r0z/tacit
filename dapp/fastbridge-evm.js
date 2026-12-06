@@ -3,6 +3,8 @@ import { makeConfidentialAdaptor } from './confidential-adaptor.js';
 import * as X from './adaptor-xswap.js';
 import { G, SECP_N, signSchnorr } from './bulletproofs.js';
 
+// settle and createPairAndSettle
+const SETTLE_SELECTORS = ['717fd7f2', '6adfa454'];
 const LOCK_SPENT_SLOT = 119n;
 const LOCK_COUNT_SLOT = '0x54';
 const LOCK_ROOT_SLOT = '0x55';
@@ -12,7 +14,6 @@ const strip = (h) => String(h).replace(/^0x/, '').toLowerCase();
 const lc = (h) => '0x' + strip(h);
 
 const MAINNET_RELAYER = '0x000000009C28617AC88B52Eae5EFaAcdD4aC34c3';
-const SETTLE_SELECTOR = '717fd7f2';
 const TRACE_PER_LOOK = 24;
 const TX_READS_AT_ONCE = 4;                              // findClaim's reads of the window's transactions, at once
 const TRACE_RETRY_MS = 15000, TRACE_RETRY_MAX_MS = 60 * 1000;     // (a trace no node gave is asked again within a minute: a claim's secret may be in it)
@@ -141,8 +142,10 @@ export function makeFastBridgeEvm({ ux, secp, keccak256, hmacSha256, walletPriv,
   const claims = new Map(), traced = new Map(), ran = new Map();
   // A transaction's settle calls, and a call's adaptor fields, are decoded once and kept: every look at a long window reads the same transactions again
   const decodes = new Map(), fields = new WeakMap();
+  // (a claim needs only a settle's public values)
+  const settleIn = (input) => ux.lockScan.decodeSettleCalls(input) || ux.lockScan.decodeSettlePublicValues?.(input) || null;
   const decodedOf = (h, input) => {
-    if (!decodes.has(h)) { let d = null; try { d = ux.lockScan.decodeSettleCalls(input); } catch { d = null; } decodes.set(h, d); cap(decodes, 4096); }
+    if (!decodes.has(h)) { let d = null; try { d = settleIn(input); } catch { d = null; } decodes.set(h, d); cap(decodes, 4096); }
     return decodes.get(h);
   };
   const fieldsOf = (call) => {
@@ -181,8 +184,8 @@ export function makeFastBridgeEvm({ ux, secp, keccak256, hmacSha256, walletPriv,
     return ran.get(txHash);
   }
   // the settles the pool itself ran in a transaction, read from its trace (a call that reverted, or sits under one that did, ran nothing)
-  const poolSettlesOf = (calls) => calls.filter((c) => String(c.to || '').toLowerCase() === poolTo && strip(c.input || '').startsWith(SETTLE_SELECTOR))
-    .map((c) => { try { return ux.lockScan.decodeSettleCalls(c.input); } catch { return null; } }).filter(Boolean).flatMap((d) => d.calls);
+  const poolSettlesOf = (calls) => calls.filter((c) => String(c.to || '').toLowerCase() === poolTo && SETTLE_SELECTORS.includes(strip(c.input || '').slice(0, 8).toLowerCase()))
+    .map((c) => { try { return settleIn(c.input); } catch { return null; } }).filter(Boolean).flatMap((d) => d.calls);
   // A transaction no node traced is asked again later, each time a while later than the last (from TRACE_RETRY_MS, doubling, to TRACE_RETRY_MAX_MS)
   const traceMiss = new Map();
   async function pooledSettles(txHash) {
@@ -846,11 +849,13 @@ export function makeOwnLockFinder({ ux, hmacSha256, walletPriv }) {
   return async ({ events = null } = {}) => {
     const set = (!events && (await shared())) || await (async () => {
       const evs = events || (await ux.fetchEvents({ toBlock: 'latest' }));
-      const need = [...new Set(evs.filter((e) => e && e.type === 'LockLeavesInserted' && e.txHash).map((e) => e.txHash))].filter((h) => !inputs.has(h));
+      // (the pool module says how a lock's transaction is read, where it can; else the input is read here)
+      const reads = typeof ux.lockReaders === 'function' ? await ux.lockReaders(evs) : null;
+      const need = reads ? [] : [...new Set(evs.filter((e) => e && e.type === 'LockLeavesInserted' && e.txHash).map((e) => e.txHash))].filter((h) => !inputs.has(h));
       if (need.length > 1 && typeof ux.readTxs === 'function') {
         try { const m = await ux.readTxs(need); for (const h of need) { const t = m.get(String(h).toLowerCase()); if (t && t.input) inputs.set(h, t.input); } } catch { /* one by one in the scan */ }
       }
-      return ux.lockScan.scanLockLeaves({ events: evs, getTxInput });
+      return ux.lockScan.scanLockLeaves({ events: evs, getTxInput, ...(reads || {}) });
     })();
     const out = [];
     set.lockLeaves.forEach((leaf, i) => {

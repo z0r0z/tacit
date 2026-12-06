@@ -1,20 +1,18 @@
 // The newest TacProvenOracle proof, passed from the prover box to whoever records it (the vault keeper) and whoever reads it (the vault page).
 //
-//   POST /oracle/proof { publicValues, proof }   kept when the SP1 verifier takes it for the oracle's program key and its interval is newer
-//                                                 than the one held; nothing else is kept
-//   GET  /oracle/proof                           { publicValues, proof, vkey, x, at } as tac-oracle-host writes it, 404 while there is none
+//   POST /oracle/proof { publicValues, proof }   kept when the oracle's own `record` takes it (an eth_call that answers the proof's interval)
+//                                                 and its interval is newer than the one held; nothing else is kept
+//   GET  /oracle/proof                           { publicValues, proof, oracle, vkey, x, at } as tac-oracle-host writes it, 404 while there is none
 //
-// Anyone may post: a proof is checked by the verifier contract (an eth_call, as the proof pool checks its wraps), so only a proof of the
-// pinned program can be kept, and posting one that is not newer changes nothing. What reads it records it through the oracle (which checks
-// it again) after its own eth_call, so this holds a copy and is trusted with nothing. One post per client per RATE_MS bounds the calls.
+// Anyone may post. What reads it records it through the oracle after its own eth_call, so this holds a copy and is trusted with nothing.
+// One post per client per RATE_MS bounds the calls.
 //
-// Storage (KV): op:latest ({ publicValues, proof, vkey, x, at }), op:rate:<client> (when it last posted, kept a minute).
+// Storage (KV): op:latest ({ publicValues, proof, oracle, vkey, x, at }, for the oracle in use), op:rate:<client> (when it last posted, kept a minute).
 export const ORACLE_PROOF = Object.freeze({
+  oracle: '0x0000000000008FCD92818FD5f9930A7FeCed0b2A',         // the TacProvenOracle both vaults price from
   // contracts/sp1/tac-oracle/elf-vkey-pin.json: the program every TacProvenOracle is deployed with
   vkey: '0x00a80a91f18c8fe571603e39957eb27194c2bfac027b1c894d399f513204e0fb',
-  verifier: '0xb69f2584CBcFf99a58C4e7002E8b89Af54a6f4e2',   // SP1 v6.1.0 Groth16, the immutable leaf
-  // what SP1's verifyProof wants before the 288 bytes the oracle takes: its selector, the exit code (0) and the circuit's vk root, which the oracle adds itself
-  prefix: '0x4388a21c' + '00'.repeat(32) + '002f850ee998974d6cc00e50cd0814b098c05bfade466d28573240d057f25352',
+  record: '0x3113428b',                                       // record(bytes,bytes,bytes[],bytes[],bytes[])
   proofHex: 576,                                              // 288 bytes, what the page and the keeper expect
   maxPublicValuesHex: 2048,
   rateMs: 15_000,
@@ -22,21 +20,36 @@ export const ORACLE_PROOF = Object.freeze({
 
 const HEX = /^[0-9a-f]*$/;
 const WORD = /^0x[0-9a-f]{64}$/;
+const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 
 export function oracleProofConfig(env = {}) {
   const vkey = String(env.ORACLE_PROOF_VKEY || '').toLowerCase();
-  return { ...ORACLE_PROOF, ...(WORD.test(vkey) ? { vkey } : {}) };
+  const oracle = String(env.ORACLE_PROOF_ADDRESS || '');
+  return { ...ORACLE_PROOF, ...(WORD.test(vkey) ? { vkey } : {}), ...(ADDRESS.test(oracle) ? { oracle } : {}) };
 }
 
 // The interval a proof is for: the low 32 bits of the public values' second word.
 export const proofInterval = (publicValues) => Number(BigInt('0x' + publicValues.slice(64, 128)) & 0xffffffffn);
 
-// kv: { get, put(key, value, { expirationTtl }?) }. verify({ publicValues, proof (with the verifier's prefix in front), vkey, verifier }) → { ok } | { ok: false, definite? } as ethCallVerdict
+// record(publicValues, proof, [], [], []), as the keeper and the page send it. Both arguments bare hex.
+export function recordCalldata(publicValues, proof, selector = ORACLE_PROOF.record) {
+  const word = (n) => n.toString(16).padStart(64, '0');
+  const bytes = (h) => word(h.length / 2) + h.padEnd(Math.ceil(h.length / 64) * 64, '0');
+  const parts = [bytes(publicValues), bytes(proof), word(0), word(0), word(0)];
+  let head = '', off = parts.length * 32;
+  for (const t of parts) { head += word(off); off += t.length / 2; }
+  return selector + head + parts.join('');
+}
+
+// kv: { get, put(key, value, { expirationTtl }?) }. verify({ to, data }) is an eth_call of that at the latest block → { ok, result } | { ok: false, definite? } as ethCallVerdict
 // answers: `definite` only when the chain said the proof is bad (a node that could not answer is not a verdict). Every call answers { status, body }.
 export function makeOracleProof({ kv, cfg = ORACLE_PROOF, verify, now = () => Date.now(), lock = (fn) => fn() }) {
   async function latest() {
     const raw = await kv.get('op:latest');
-    try { return raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : null; } catch { return null; }
+    try {
+      const p = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : null;
+      return p?.oracle === cfg.oracle ? p : null;
+    } catch { return null; }
   }
   return {
     async get() {
@@ -55,16 +68,18 @@ export function makeOracleProof({ kv, cfg = ORACLE_PROOF, verify, now = () => Da
       const last = Number(await kv.get(`op:rate:${client}`)) || 0;
       if (now() - last < cfg.rateMs) return { status: 429, body: { ok: false, error: 'too soon' } };
       await kv.put(`op:rate:${client}`, String(now()), { expirationTtl: 60 });
-      const v = await verify({ publicValues: '0x' + pv, proof: cfg.prefix + pf, vkey: cfg.vkey, verifier: cfg.verifier });
-      if (!v?.ok) {
+      const v = await verify({ to: cfg.oracle, data: recordCalldata(pv, pf, cfg.record) });
+      // `record` answers (x, count).
+      const taken = v?.ok && /^0x[0-9a-fA-F]{128}$/.test(v.result || '') && BigInt(v.result.slice(0, 66)) === BigInt(x);
+      if (!taken) {
         return v?.definite
-          ? { status: 400, body: { ok: false, error: 'the verifier does not take this proof' } }
+          ? { status: 400, body: { ok: false, error: 'the oracle does not take this proof' } }
           : { status: 503, body: { ok: false, error: 'could not check the proof, try again' } };
       }
       return lock(async () => {
         const again = await latest();
         if (again && x <= again.x) return { status: 409, body: { ok: false, error: `interval ${x} is not newer than ${again.x}`, x: again.x } };
-        const rec = { publicValues: '0x' + pv, proof: '0x' + pf, vkey: cfg.vkey, x, at: Math.floor(now() / 1000) };
+        const rec = { publicValues: '0x' + pv, proof: '0x' + pf, oracle: cfg.oracle, vkey: cfg.vkey, x, at: Math.floor(now() / 1000) };
         await kv.put('op:latest', JSON.stringify(rec));
         return { status: 200, body: { ok: true, x } };
       });

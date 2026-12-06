@@ -7,7 +7,7 @@
 <meta name="color-scheme" content="light dark">
 <meta name="robots" content="noindex">
 <title>tacit fast</title>
-<link rel="preload" href="/fonts/newsreader-400-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
 <meta name="description" content="TAC from Bitcoin to your private balance in minutes, through a liquidity provider.">
 <meta property="og:type" content="website">
@@ -26,8 +26,8 @@
 <link rel="preconnect" href="https://tacit-fast-board.onrender.com" crossorigin>
 <!-- preload-roots: /fast/app.js | | /fast/wire.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/fast/app.js?cb=bb01311b">
-<link rel="modulepreload" href="/trade/btc-session.js?cb=1bf8f326">
+<link rel="modulepreload" href="/fast/app.js?cb=8cbccfaf">
+<link rel="modulepreload" href="/trade/btc-session.js?cb=a7c60353">
 <link rel="modulepreload" href="/evm-account.js">
 <link rel="modulepreload" href="/tab-key.js?cb=18dd5b40">
 <link rel="modulepreload" href="/prf-wallet.js">
@@ -61,7 +61,7 @@
 <link rel="modulepreload" href="/fast/provide.js?cb=f61834e1">
 <link rel="modulepreload" href="/fast/bound.js?cb=646fbfb0">
 <link rel="modulepreload" href="/fast/reverse.js?cb=68f3fe67">
-<link rel="modulepreload" href="/fast/discover.js?cb=2d816f92">
+<link rel="modulepreload" href="/fast/discover.js?cb=6873210f">
 <link rel="modulepreload" href="/fastbridge-http.js">
 <link rel="modulepreload" href="/fastbridge-client.js?cb=50dcff07">
 <link rel="modulepreload" href="/fastbridge-bl.js">
@@ -278,16 +278,13 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .fx-steps li.on { border-top-color: var(--ok); color: var(--ink); }
 .fx-steps li.at { border-top-color: var(--orange); color: var(--ink); }
 @media (max-width: 480px) { .fx-steps { font-size: 11px; gap: 4px; } }
-@font-face { font-family: 'Newsreader'; font-weight: 400; font-display: swap; src: url('/fonts/newsreader-400-latin.woff2') format('woff2'); }
-@font-face { font-family: 'Newsreader'; font-weight: 400; font-style: italic; font-display: swap; src: url('/fonts/newsreader-400i-latin.woff2') format('woff2'); }
 /* the providers, folded under one line; a provider with no room is dimmed, its fee kept for what it would be */
 .lp-fold > summary { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 4px 0 10px; cursor: pointer; list-style: none; font: 500 11px/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
 .lp-fold > summary::-webkit-details-marker { display: none; }
 .lp-fold > summary > span:first-child::before { content: '▸ '; } .lp-fold[open] > summary > span:first-child::before { content: '▾ '; }
 .lp-fold > summary .who { letter-spacing: 0; text-transform: none; }
 .lp-tile.full { opacity: .55; }
-/* the Bridge section's look, as its other tabs (the front page's views) wear it: Newsreader for heads, the grotesk for words; figures keep the mono they name */
-:root { --serif: 'Newsreader', 'Newsreader Fallback', 'Newsreader Fallback T', Georgia, serif; }
+/* the Bridge section's look, as its other tabs (the front page's views) wear it: the grotesk for words; figures keep the mono they name */
 body { font-family: var(--sans, var(--mono)); }
 </style>
 <!-- chrome:head:begin inline -->
@@ -436,6 +433,12 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
 @media (prefers-reduced-motion: reduce) { .sh-t .sh-i { transition: none; } }
 .sh p.sh-n { margin-top: 14px; max-width: 52em; font-size: 12.5px; color: var(--faint, var(--mute)); min-height: 1.5em; }
 .sh p.sh-n:empty { display: none; }      /* a view that has no line of its own (DeFi's Swap: the card says it) */
+/* $TAC's views open on their own figures: the section's name and tabs say where this is, so the head is short (the same on every view, so the tabs stay put) */
+.sh[data-of="tac"] { margin-top: 14px; }
+.sh[data-of="tac"] h1 { font-size: clamp(34px, 4vw, 42px); }
+.sh[data-of="tac"] > p:not(.sh-n) { display: none; }
+.sh[data-of="tac"] .sh-t { margin-top: 12px; }
+html[data-sec="tac/price"] .sh[data-of="tac"] p.sh-n { display: none; }
 .sh.sh-l { max-width: 560px; text-align: left; } .sh.sh-l .sh-more { margin-top: 18px; }
 @media (hover: hover) { .sh-t a:hover { color: var(--ink); } }
 @media (max-width: 520px) { .sh { margin-top: 18px; } .sh-t { display: grid; grid-auto-columns: 1fr; } .sh-t a { padding: 6px 6px; font-size: 12px; } }
@@ -445,7 +448,15 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
   .sh[data-of="chains"] .sh-t { display: flex; justify-content: flex-start; width: 100%; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
   .sh[data-of="chains"] .sh-t::-webkit-scrollbar { display: none; }
   .sh[data-of="chains"] .sh-t a { flex: none; padding-inline: 12px; }
-  .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }      /* seven tabs: four and three */
+}
+/* wider than a phone, Bridge's head is as wide as on its other pages even where the page itself is a narrow column, and each tab is as wide as its name */
+@media (min-width: 641px) {
+  .bx > .sh[data-of="chains"] { --shw: min(776px, calc(100vw - 32px)); width: var(--shw); margin-left: calc(50% - var(--shw) / 2); margin-right: 0; }
+  .sh[data-of="chains"] .sh-t { grid-auto-columns: auto; }
+}
+/* seven tabs need about 720px in one row: below that, four and three */
+@media (max-width: 719px) {
+  .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }
   .sh[data-of="tac"] .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
 }
 .sh-more { list-style: none; margin: 22px auto 0; padding: 4px 18px; max-width: 560px; text-align: left; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
@@ -580,7 +591,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=7f744f66" defer></script>
+<script src="/chrome.js?cb=8bc01e7b" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -638,7 +649,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
   <main>
     <!-- chrome:sec:begin -->
-    <div class="sh" id="sec-head" data-of="chains"><h1 tabindex="-1">Bridge</h1><p>Move money between Bitcoin and Ethereum.</p><nav class="sh-t" aria-label="Bridge"><i class="sh-i" aria-hidden="true"></i><a href="/#/chains/overview" data-v="overview">Overview</a><a href="/#/chains/bridge" data-v="bridge" aria-current="page">Bitcoin ⇄ Ethereum</a><a href="/btc/" data-v="btc">BTC ⇄ ETH swap</a><a href="/tac/?v=notes#bridge" data-v="notes">Bitcoin notes</a></nav><p class="sh-n">TAC from Bitcoin in minutes, through a provider, for a quoted fee.</p></div>
+    <div class="sh" id="sec-head" data-of="chains"><h1 tabindex="-1">Bridge</h1><p>Move money between Bitcoin and Ethereum.</p><nav class="sh-t" aria-label="Bridge"><i class="sh-i" aria-hidden="true"></i><a href="/#/chains/overview" data-v="overview">Overview</a><a href="/#/chains/bridge" data-v="bridge" aria-current="page">Bitcoin ⇄ Ethereum</a><a href="/btc/" data-v="btc">BTC ⇄ ETH swap</a><a href="/tac/?v=notes#bridge" data-v="notes">Bitcoin notes</a><a href="/providers/" data-v="providers">Providers</a></nav><p class="sh-n">TAC from Bitcoin in minutes, through a provider, for a quoted fee.</p></div>
     <!-- chrome:sec:end -->
     <section class="hero" aria-labelledby="h">
       <h1 id="h">Bridge in <em>minutes</em></h1>
@@ -655,20 +666,20 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </main>
 <!-- warm:begin -->
 <template id="warm">
-<link rel="modulepreload" href="/fast/wire.js?cb=ea13d5dd">
+<link rel="modulepreload" href="/fast/wire.js?cb=ae905463">
 <link rel="modulepreload" href="/bitcoin-taproot-wallet.js">
 <link rel="modulepreload" href="/adaptor-btc-tx.js">
-<link rel="modulepreload" href="/fastbridge-btc.js?cb=90794c9f">
+<link rel="modulepreload" href="/fastbridge-btc.js?cb=a2ae8bc3">
 <link rel="modulepreload" href="/btc-pool-zap.js">
 <link rel="modulepreload" href="/confidential-crosslane-guard.js">
-<link rel="modulepreload" href="/fastbridge-evm.js?cb=de77400c">
+<link rel="modulepreload" href="/fastbridge-evm.js?cb=f4571cf4">
 <link rel="modulepreload" href="/confidential-adaptor.js">
 <link rel="modulepreload" href="/fastbridge-provider.js?cb=12f88c9e">
 <link rel="modulepreload" href="/fastbridge-watch.js">
 <link rel="modulepreload" href="/fastbridge-el.js">
 <link rel="modulepreload" href="/take-presig.js">
 <link rel="modulepreload" href="/fastbridge-reverse-client.js?cb=ab82771e">
-<link rel="modulepreload" href="/btc-bind.js?cb=b686d883">
+<link rel="modulepreload" href="/btc-bind.js?cb=41030e63">
 <link rel="modulepreload" href="/crossout-notes.js?cb=63153972">
 <link rel="modulepreload" href="/burn-deposit-bitcoin.js">
 <link rel="modulepreload" href="/confidential-pool.js">
@@ -677,6 +688,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <link rel="modulepreload" href="/burn-deposit-provenance.js">
 <link rel="modulepreload" href="/burn-deposit-assembler.js">
 <link rel="modulepreload" href="/confidential-crossout-consumer.js">
+<link rel="modulepreload" href="/fastbridge-teth.js?cb=f20e803c">
+<link rel="modulepreload" href="/btc-bind.js">
 </template>
 <!-- warm:end -->
 
@@ -706,6 +719,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/fast/app.js?cb=bb01311b"></script>
+<script type="module" src="/fast/app.js?cb=8cbccfaf"></script>
 </body>
 </html>

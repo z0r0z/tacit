@@ -22,7 +22,7 @@
 <link rel="preconnect" href="https://tacit-points.onrender.com" crossorigin>
 <!-- preload-roots: /vault/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/vault/app.js?cb=f1c80057">
+<link rel="modulepreload" href="/vault/app.js?cb=02f34a4e">
 <link rel="modulepreload" href="/vault/deployments.js?cb=02c84743">
 <link rel="modulepreload" href="/address-view.js?cb=58dd4914">
 <link rel="modulepreload" href="/vault/math.js?cb=57814eee">
@@ -32,7 +32,7 @@
 <link rel="modulepreload" href="/rpc-body.js">
 <link rel="modulepreload" href="/vault/feed.js?cb=bd584ab8">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
-<link rel="modulepreload" href="/vault/pools.js?cb=d338f044">
+<link rel="modulepreload" href="/vault/pools.js?cb=dbb47e31">
 <link rel="modulepreload" href="/vault/batch.js?cb=4beda57b">
 <link rel="modulepreload" href="/vault/reopen.js?cb=40aab9d5">
 <link rel="modulepreload" href="/vault/close.js?cb=616e20d7">
@@ -255,6 +255,8 @@ main { min-height: calc(100svh - 100px); }                          /* the foote
 .kv[hidden] { display: none; }
 .promo { margin: 12px 0 0; padding: 9px 12px; max-width: 64ch; background: var(--field); border-left: 2px solid var(--amber); border-radius: 0 10px 10px 0; font-size: 12.5px; color: var(--ink); }
 .promo[hidden], .reward[hidden] { display: none; }
+.promo.hold { visibility: hidden; min-height: 67px; box-sizing: border-box; }
+@media (min-width: 640px) { .promo.hold { min-height: 38px; } }
 .promo .linkbtn { margin-left: 4px; color: var(--ink); font-size: inherit; }
 .reward { margin: 12px 0 0; padding: 8px 12px 6px; background: var(--field); border-left: 2px solid var(--amber); border-radius: 0 10px 10px 0; }
 .reward .rwd-h { margin: 0 0 4px; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }                                    /* .kv sets display, which would otherwise show a row the page has hidden */
@@ -515,6 +517,12 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
 @media (prefers-reduced-motion: reduce) { .sh-t .sh-i { transition: none; } }
 .sh p.sh-n { margin-top: 14px; max-width: 52em; font-size: 12.5px; color: var(--faint, var(--mute)); min-height: 1.5em; }
 .sh p.sh-n:empty { display: none; }      /* a view that has no line of its own (DeFi's Swap: the card says it) */
+/* $TAC's views open on their own figures: the section's name and tabs say where this is, so the head is short (the same on every view, so the tabs stay put) */
+.sh[data-of="tac"] { margin-top: 14px; }
+.sh[data-of="tac"] h1 { font-size: clamp(34px, 4vw, 42px); }
+.sh[data-of="tac"] > p:not(.sh-n) { display: none; }
+.sh[data-of="tac"] .sh-t { margin-top: 12px; }
+html[data-sec="tac/price"] .sh[data-of="tac"] p.sh-n { display: none; }
 .sh.sh-l { max-width: 560px; text-align: left; } .sh.sh-l .sh-more { margin-top: 18px; }
 @media (hover: hover) { .sh-t a:hover { color: var(--ink); } }
 @media (max-width: 520px) { .sh { margin-top: 18px; } .sh-t { display: grid; grid-auto-columns: 1fr; } .sh-t a { padding: 6px 6px; font-size: 12px; } }
@@ -524,7 +532,15 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
   .sh[data-of="chains"] .sh-t { display: flex; justify-content: flex-start; width: 100%; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
   .sh[data-of="chains"] .sh-t::-webkit-scrollbar { display: none; }
   .sh[data-of="chains"] .sh-t a { flex: none; padding-inline: 12px; }
-  .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }      /* seven tabs: four and three */
+}
+/* wider than a phone, Bridge's head is as wide as on its other pages even where the page itself is a narrow column, and each tab is as wide as its name */
+@media (min-width: 641px) {
+  .bx > .sh[data-of="chains"] { --shw: min(776px, calc(100vw - 32px)); width: var(--shw); margin-left: calc(50% - var(--shw) / 2); margin-right: 0; }
+  .sh[data-of="chains"] .sh-t { grid-auto-columns: auto; }
+}
+/* seven tabs need about 720px in one row: below that, four and three */
+@media (max-width: 719px) {
+  .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }
   .sh[data-of="tac"] .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
 }
 .sh-more { list-style: none; margin: 22px auto 0; padding: 4px 18px; max-width: 560px; text-align: left; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
@@ -659,7 +675,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=7f744f66" defer></script>
+<script src="/chrome.js?cb=8bc01e7b" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -728,7 +744,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <nav class="via" aria-label="Collateral"><a href="/vault/" data-side="tac" aria-current="page"><svg class="tk xs" aria-hidden="true"><use href="#tk-tac"/></svg>TAC</a><a href="/vault/#btc" data-side="btc"><svg class="tk xs" aria-hidden="true"><use href="#c-btc"/></svg>Bitcoin</a></nav>
     <h1 id="h"><span class="s-tac"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><span>Borrow against <em>TAC</em></span></span><span class="s-btc"><svg class="tk" aria-hidden="true"><use href="#tk-cbtc"/></svg><span>Borrow against <em>Bitcoin</em></span></span></h1>
     <p class="sub s-tac" id="sub">Borrow TACD or TACE against your TAC. No interest, one fee.</p>
-    <p class="promo s-tac" id="promo" hidden></p>
+    <p class="promo s-tac hold" id="promo"></p>
     <p class="sub s-btc">Lock BTC at your own address, mint cBTC, borrow cUSD against it.</p>
     <details class="how s-tac" id="how" hidden><summary>How borrowing works</summary><div id="how-body"><p>Reading the vault’s terms…</p></div></details>
     <noscript><p class="note">This page needs JavaScript.</p></noscript>
@@ -835,6 +851,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/vault/app.js?cb=f1c80057"></script>
+<script type="module" src="/vault/app.js?cb=02f34a4e"></script>
 </body>
 </html>

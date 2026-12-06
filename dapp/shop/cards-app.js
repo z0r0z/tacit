@@ -97,7 +97,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       const j = await (await fetch(`${SALES_API}?limit=50`, { signal: AbortSignal.timeout(8000) })).json();
       if (!j?.ok || !Array.isArray(j.sales)) return;
       C.sales = { sales: j.sales.filter((x) => collectionOf(x.c) && /^\d{1,78}$/.test(String(x.id)) && /^\d+$/.test(String(x.price))), stats: j.stats };
-      C.sales.sales.forEach((x, i) => { if (i < 8) wantArt(x.c, x.id); const k = keyOf(x.c, x.id); if (!(k in C.last)) C.last[k] = x; });
+      C.sales.sales.forEach((x) => { const k = keyOf(x.c, x.id); if (!(k in C.last)) C.last[k] = x; });
       render(); renderMine();
     } catch { /* the shelf is as it was */ }
   }
@@ -491,7 +491,6 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const now = BigInt(Math.floor(Date.now() / 1000));
     C.list = list.filter((x) => x.listing.expiry >= now); C.loaded = true; C.failed = false;
     render(); renderMine();
-    for (const x of C.list) wantArt(x.listing.collection, x.listing.tokenId);
   }
   async function fastShelf() {
     if (C.loaded || C.fastBusy) return;
@@ -534,7 +533,6 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     } catch { if (gen !== shelfGen) return; C.failed = !C.loaded; }
     if (C.sameShelf) { C.sameShelf = false; renderMine(); } else { render(); renderMine(); }
     chainCheck();
-    for (const x of C.list) wantArt(x.listing.collection, x.listing.tokenId);
     readHybrids(C.list.filter((x) => kindOf(x.listing.collection, x.listing.tokenId) === 'zorgz').map((x) => x.listing.tokenId));
   }
   // each listing against its collection and the shop, in one read: still the seller's card, the shop still approved, not sold or called back
@@ -644,7 +642,20 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       }
     }
   }
+  // A picture is read when its place comes near the screen, not for every card on the shelf at once: each placeholder drawn is watched (the chips' own are asked
+  // for on their own timer). Without IntersectionObserver every placeholder is read as soon as it is drawn.
+  let artSeen = null, artWatching = false;
+  function watchArt() {
+    artWatching = false;
+    const want = (el) => { const k = el.dataset.art, i = k.lastIndexOf(':'); wantArt(k.slice(0, i), BigInt(k.slice(i + 1))); };
+    const waiting = [...document.querySelectorAll('div.art.wait[data-art]')].filter((el) => !el.closest('.kcthumb'));
+    if (!('IntersectionObserver' in window)) return waiting.forEach(want);
+    artSeen?.disconnect();
+    artSeen = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) { artSeen.unobserve(e.target); want(e.target); } }, { rootMargin: '500px 200px' });
+    for (const el of waiting) artSeen.observe(el);
+  }
   const artTag = (collection, id) => {
+    if (!artWatching) { artWatching = true; setTimeout(watchArt, 0); }      // (once the drawing that asked is on the page)
     const k = keyOf(collection, id), m = art.get(k), name = esc(cardName(collection, id));
     if (m && m !== 'wait' && m.image) return `<img class="art" data-art="${esc(k)}" alt="${name}" src="${esc(m.image)}" decoding="async">`;
     // not read yet (a pulsing skeleton) or no art to show (a still tile): a block, not an image without a source
@@ -1365,7 +1376,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     try {
       const indexed = await fromIndex(who);
       if (stale()) return;
-      if (indexed) { const v = await vanityMine(who); if (stale()) return; C.mine = [...indexed, ...v]; for (const m of C.mine) wantArt(m.collection, m.tokenId); readHybrids(indexed.filter((m) => kindOf(m.collection, m.tokenId) === 'zorgz').map((m) => m.tokenId)); return; }
+      if (indexed) { const v = await vanityMine(who); if (stale()) return; C.mine = [...indexed, ...v]; readHybrids(indexed.filter((m) => kindOf(m.collection, m.tokenId) === 'zorgz').map((m) => m.tokenId)); return; }
       const want = await Promise.all(COLLECTIONS.map((c) => call(c.address, nftBalanceData(who)).then(decodeWord)));
       if (want.some((n) => n === null)) throw new Error('unread');
       const head = want[COLLECTIONS.findIndex((c) => c.address === ZOMBI)] > 0n ? Number(BigInt(await rpc('eth_blockNumber', []))) : 0;
@@ -1389,7 +1400,6 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       if (stale()) return;
       found.push(...vm);
       C.mine = found;
-      for (const m of found) wantArt(m.collection, m.tokenId);
       readHybrids(found.filter((m) => kindOf(m.collection, m.tokenId) === 'zorgz').map((m) => m.tokenId));
     } catch { if (!stale()) C.mine = 'failed'; }
     finally { if (gen === C.scanGen) { C.scanning = false; renderMine(); } }

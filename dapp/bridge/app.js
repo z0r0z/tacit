@@ -1,5 +1,5 @@
 import { bridgeRoute, bridgeLimitEntry, readRuntime, runtimeIcon, runtimeSymbol, NO_LIMITS } from '/bridge/runtime.js?cb=643fbc26';
-import { ROUTES, addBridgeAsset, readBridges, liveLine, nextOf, fmtAmount, limitLine, limitsSaid, ethSpan, costLine } from '/bridge/track.js?cb=3e7db86f';
+import { ROUTES, addBridgeAsset, readBridges, liveLine, nextOf, fmtAmount, limitLine, limitsSaid, ethSpan, costLine } from '/bridge/track.js?cb=ee849312';
 import { bodyType } from '/rpc-body.js';
 import { isAddr, norm, shortAddr, tokenHash, parseTokenHash, readToken, tokenRoute, safeSymbol } from '/bridge/token-pick.js?cb=72a4ae9a';
 import { floorFromBlocks, priorityRate } from '/fee-floor.js?cb=5d6104ed';
@@ -435,7 +435,7 @@ function mineSay(text, front = false) {
   el.hidden = !text;
   el.innerHTML = text ? `${esc(text)}${front ? ` <a href="${esc(typeof front === 'string' ? front : '/#bridge')}">Do it on the front page →</a>` : ''}` : '';
 }
-const loadMover = () => (MVP ||= import('/bridge/mover.js?cb=583cb837').then((m) => {
+const loadMover = () => (MVP ||= import('/bridge/mover.js?cb=d2e5ef21').then((m) => {
   const b = $('#mine-mv');
   MV = m.mountMover({ repaint: () => { readMine.sig = null; readMine(); }, say: mineSay,
     onState: (on) => { if (b) { b.setAttribute('aria-pressed', String(on)); b.textContent = on ? 'Moving them on here' : 'Move them on here'; } } });
@@ -568,7 +568,7 @@ function mountLive() {
   const io = new IntersectionObserver((es) => {
     if (!es.some((e) => e.isIntersecting)) return;
     io.disconnect();
-    import('/weld/flow/viz.js?cb=8a44ba00').then((m) => m.mountFlow(host, {})).catch(() => { $('#live').hidden = true; });
+    import('/weld/flow/viz.js?cb=8f3533d5').then((m) => m.mountFlow(host, {})).catch(() => { $('#live').hidden = true; });
   }, { rootMargin: '400px' });
   io.observe(host);
 }

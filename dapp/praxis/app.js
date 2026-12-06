@@ -1,6 +1,6 @@
 // The Tacit Praxis ceremony page: the wall of contributors (each receipt's signature checked in the browser against the coordinator's key,
 // each face the zOrgz invader its address picks, as on the prover pool page), the stats, the rewards, and the command to take part.
-import { cleanName, hasName, addressOf, rewardProgress, COORDINATOR, COORDINATOR_KEY, SUCCINCT_CONTRIBUTORS, verifyReceipt, brokenLink, when, shareUrl, runCommand, waitText, platformGuess, rewardView, tac, POINTS_VIEW, faceKey, nameOf, label, isProver, isHouse, isAddress, ago, findReceipt, pageShareUrl, SUCCINCT_LINKS } from '/praxis/receipt.js?cb=469f69bd';
+import { cleanName, hasName, addressOf, rewardProgress, COORDINATOR, COORDINATOR_KEY, SUCCINCT_CONTRIBUTORS, verifyReceipt, brokenLink, when, shareUrl, runCommand, waitText, platformGuess, rewardView, tac, POINTS_VIEW, faceKey, nameOf, label, isProver, isHouse, isAddress, ago, findReceipt, pageShareUrl, SUCCINCT_LINKS } from '/praxis/receipt.js?cb=3ee17087';
 import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { watchPfps } from '/pfp.js?cb=2d28dd31';
 import { chime } from '/reward-pop.js?cb=88973dac';
@@ -24,6 +24,7 @@ for (const box of document.querySelectorAll('.cmd')) {
   const pre = box.querySelector('pre');
   box.append(copyButton(() => pre.textContent.trim()));
 }
+for (const p of document.querySelectorAll('.files .sha')) p.append(copyButton(() => p.querySelector('code').textContent));
 
 // ── numbers that count up to their value
 function setNum(node, to) {
@@ -156,7 +157,100 @@ function drawStrip() {
   strip.scrollLeft = strip.scrollWidth;      // the newest end
 }
 
+// ── the key as its makers: a face for every link in chain order, then the block that sealed them. A pointer lights a face and names it
+const day = (at) => when(at).replace(/ \d{4},.*$/, '');
+let cells = [];
+let litCell = null;
+function light(c) {
+  litCell?.classList.remove('lit');
+  litCell = c;
+  c?.classList.add('lit');
+  $('mo-say').textContent = c ? c.dataset.say : 'One face for each contribution, in order.';
+}
+function drawMosaic() {
+  const cell = (key, cls, say, index, i) => {
+    const c = el('i', cls);
+    c.style.setProperty('--i', String(i));
+    c.dataset.say = say;
+    if (index != null) c.dataset.index = String(index);
+    c.append(face(key, 24));
+    return c;
+  };
+  cells = [
+    ...SUCCINCT_LINKS.map((h, i) => cell(`0x${h}`, 'sg', `#${i} · Succinct's setup, ${i + 1} of ${SUCCINCT_CONTRIBUTORS}`, null, i)),
+    ...receipts.map((r, i) => cell(faceKey(r), '', `#${r.index} · ${nameOf(r)} · ${day(r.at)}`, r.index, SUCCINCT_CONTRIBUTORS + i)),
+  ];
+  const btc = el('i', 'btc', '₿');
+  btc.dataset.say = 'Sealed with Bitcoin block 978520';
+  btc.setAttribute('data-shut', '');
+  litCell = null;
+  $('mosaic').replaceChildren(...cells, btc);
+}
+const cellOf = (e) => (e.target.closest ? e.target.closest('#mosaic > i') : null);
+// a mouse lights the face under it; a tap lights one and leaves it lit
+$('mosaic').addEventListener('pointerover', (e) => { const c = cellOf(e); if (c) light(c); });
+$('mosaic').addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') light(null); });
+$('mosaic').addEventListener('click', (e) => { const c = cellOf(e); if (c) light(c); });
+
+// ── the seal diagram draws itself once, the first time it is seen
+if (!reduced && 'IntersectionObserver' in window) {
+  const tree = $('seal');
+  tree.classList.add('wait');
+  const seenOnce = new IntersectionObserver((es) => { if (es.some((x) => x.isIntersecting)) { tree.classList.remove('wait'); seenOnce.disconnect(); } }, { threshold: 0.4 });
+  seenOnce.observe(tree);
+}
+
+// ── the closed wall: the newest first, all of them on asking
+$('show-all').addEventListener('click', () => {
+  const all = $('tiles').classList.toggle('all');
+  drawAllButton();
+  if (!all) $('wall').scrollIntoView({ block: 'start' });
+});
+function drawAllButton() {
+  $('show-all').textContent = $('tiles').classList.contains('all') ? 'Show fewer' : `Show all ${receipts.length}`;
+  $('show-all').hidden = receipts.length <= 12;
+}
+
+// ── every contribution in order, Succinct's first (the folded list a closed ceremony shows)
+function drawRecord() {
+  const row = (index, who, at, hash) => {
+    const li = el('li');
+    const name = el('span', 'who-c');
+    name.append(...who);
+    const b = copyButton(() => hash, `${hash.slice(0, 8)}…${hash.slice(-8)}`);
+    b.title = hash;
+    li.append(el('span', 'num mute', `#${index}`), name, el('span', 'mute', at ? when(at) : ''), b);
+    return li;
+  };
+  $('rec').replaceChildren(
+    ...SUCCINCT_LINKS.map((h, i) => row(i, [el('span', 'mute', `Succinct's setup, ${i + 1} of ${SUCCINCT_CONTRIBUTORS}`)], null, h)),
+    ...receipts.map((r) => {
+      const a = addressOf(r), nm = nameOf(r);
+      const short = a ? `${a.slice(0, 6)}…${a.slice(-4)}` : '';
+      const who = [el('span', null, nm)];
+      if (short && nm.toLowerCase() !== short) { const s = el('span', 'mute', ` ${short}`); s.title = a; who.push(s); }
+      return row(r.index, who, r.at, r.contribution_hash);
+    }),
+  );
+}
+
+for (const a of document.querySelectorAll('a[href="#record"]')) a.addEventListener('click', () => { $('record').open = true; });
+
+// ── closed: one way only (a stale saved copy that still says open must not reopen the page)
+let isClosed = false;
+function shut() {
+  if (isClosed) return;
+  isClosed = true;
+  document.documentElement.setAttribute('data-closed', '');
+  $('share-page').href = pageShareUrl(true);
+}
+
 function drawChain(t) {
+  if (t.closed === true) {
+    shut();
+    $('done-file').textContent = `phase2-${t.head_index}`;
+    $('done-sha').textContent = t.receipts.at(-1)?.file_sha256 || '';
+  }
   const ours = t.receipts.length;
   setNum($('n-total'), SUCCINCT_CONTRIBUTORS + ours);
   setNum($('n-ours'), ours);
@@ -198,7 +292,7 @@ function celebrate(r) {
   celebrated.add(r.index);
   try { localStorage.setItem(CELE, JSON.stringify([...celebrated])); } catch { /* private window: it can show again */ }
   $('cele-h').textContent = `You are #${r.index}`;
-  $('cele-share').href = shareUrl(r.contribution_hash, r.index);
+  $('cele-share').href = shareUrl(r.contribution_hash, r.index, isClosed);
   $('cele-amt').hidden = eachWei === null;
   if (eachWei !== null) $('cele-n').textContent = tac(eachWei);
   dlg.showModal();
@@ -213,20 +307,23 @@ function drawYou() {
   const box = $('you');
   const q = $('find').value;
   mine = findReceipt(receipts, q) || (isAddress($('addr').value.trim()) ? findReceipt(receipts, $('addr').value) : null);
-  for (const b of document.querySelectorAll('.tile.mine, .lk.mine')) b.classList.remove('mine');
+  for (const b of document.querySelectorAll('.tile.mine, .lk.mine, #mosaic > .mine')) b.classList.remove('mine');
+  $('mosaic').classList.remove('finding');
   box.replaceChildren();
   if (!q.trim() && !mine) { box.hidden = true; return; }
   box.hidden = false;
   if (!mine) { box.append(el('span', null, 'Not on the wall yet. A contribution shows up here once it has been accepted.')); return; }
   document.querySelector(`.tile[data-index="${mine.index}"]`)?.classList.add('mine');
   document.querySelector(`.lk[data-index="${mine.index}"]`)?.classList.add('mine');
+  const spot = document.querySelector(`#mosaic > i[data-index="${mine.index}"]`);
+  if (spot) { spot.classList.add('mine'); $('mosaic').classList.add('finding'); light(spot); }
   // the address typed in the form (not a search of someone else's) marks a contribution as the visitor's own: once, if it is recent
   const own = isAddress($('addr').value.trim()) ? findReceipt(receipts, $('addr').value) : null;
   if (own && own.index === mine.index && Date.now() - new Date(own.at).getTime() < 48 * 3600e3) celebrate(own);
   box.append(el('span', null, `You are #${mine.index}${hasName(mine) && !isAddress(mine.name) ? `, ${mine.name}` : ''}. Thank you.`));
   const a = el('a', 'btn');
   a.textContent = 'Share on X';
-  a.href = shareUrl(mine.contribution_hash, mine.index);
+  a.href = shareUrl(mine.contribution_hash, mine.index, isClosed);
   a.target = '_blank';
   a.rel = 'noopener noreferrer';
   box.append(a);
@@ -249,12 +346,12 @@ async function refresh() {
   try {
     const { t, live } = await readTranscript();
     if (!Array.isArray(t.receipts)) throw new Error('no receipts');
-    $('src').textContent = live ? 'live' : 'saved copy';
-    $('live').classList.toggle('off', !live);
+    $('src').textContent = t.closed === true ? 'final' : live ? 'live' : 'saved copy';
+    $('live').classList.toggle('off', t.closed === true || !live);
     const changed = t.receipts.length !== receipts.length || t.receipts.some((r, i) => receipts[i]?.contribution_hash !== r.contribution_hash);
     receipts = t.receipts;
     drawChain(t);
-    if (changed || first) { drawWall(first); drawStrip(); drawYou(); }
+    if (changed || first) { drawWall(first); drawStrip(); drawRecord(); drawMosaic(); drawAllButton(); drawYou(); }
     first = false;
   } catch {
     if (first) $('tiles').replaceChildren(el('li', 'empty err', 'The chain could not be read here.'));
@@ -267,7 +364,7 @@ function drawCommand() {
   $('cmd-run').textContent = runCommand({ plat: $('plat').value, addr: $('addr').value, name: $('name').value, coordinator });
 }
 $('plat').value = platformGuess(navigator.userAgent, navigator.platform || '');
-$('share-page').href = pageShareUrl();
+$('share-page').href = pageShareUrl(document.documentElement.hasAttribute('data-closed'));
 // what was typed is kept in this browser only, so coming back after contributing finds you on the wall, with the share button
 const ME = 'tacit-praxis-me-v1';
 try { const m = JSON.parse(localStorage.getItem(ME) || '{}'); if (isAddress(m.addr)) $('addr').value = m.addr; if (typeof m.name === 'string') $('name').value = m.name.slice(0, 64); } catch { /* nothing kept */ }
@@ -373,6 +470,7 @@ async function drawQueue() {
     if (/^https?:\/\/[A-Za-z0-9.\-]+(:\d{1,5})?$/.test(v.coordinator || '') || /^https?:\/\/\[[0-9A-Fa-f:]+\](:\d{1,5})?$/.test(v.coordinator || '')) { coordinator = v.coordinator; drawCommand(); }
     const dayAgo = Date.now() - 86400000;
     const perDay = receipts.filter((r) => Date.parse(r.at) > dayAgo).length;
+    if (v.open === false) shut();
     $('queue').textContent = v.open === false ? 'Closed.' : waitText(v.queue, perDay);
     if (Number.isInteger(v.queue)) setNum($('n-queue'), v.queue);
     $('community').hidden = !(v.browser === true && v.community === true && v.open !== false);

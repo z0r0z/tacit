@@ -5,6 +5,7 @@
 //   FB_LP_SHIELD_RESERVE_ETH    the public ETH it never touches, for gas (0.02)
 //   FB_LP_SHIELD_MIN_ETH        the smallest chunk it deposits (0.02)
 //   FB_LP_SHIELD_EVERY_SECS     the least gap between deposits (600)
+//   FB_LP_SHIELD_MAX_GWEI       no new deposit while the gas price is over this (unset: any price)
 //
 // One deposit at a time, and each is kept in `shield` (durable) from before it is sent: { nextIndex, pending: { index, amountWei, nonce, tx, phase } }.
 // The key's next wrap index is kept there too; it is read from the pool's history (ux.nextWrapIndex, minutes) only when none is kept. A deposit that
@@ -14,6 +15,7 @@
 //   await s.step() -> { did }      s.info() -> what /info shows
 
 import { checkDeposit, sendDeposit, waitMined, settleDeposit, GAS_KEPT } from './shield-core.mjs';
+import { depositCode } from './settle-core.mjs';
 
 const TICKER = 'cETH';
 const UNIT = 10n ** 10n;                                          // wei in one pool unit
@@ -36,6 +38,11 @@ export function shieldConfig(env = process.env) {
   const c = { enabled: sw === 'on', reserveWei: amt('FB_LP_SHIELD_RESERVE_ETH', '0.02'), minWei: amt('FB_LP_SHIELD_MIN_ETH', '0.02'), everySecs: secs };
   if (c.reserveWei < GAS_KEPT) throw new Error('FB_LP_SHIELD_RESERVE_ETH must keep at least 0.0005 ETH for gas');
   if (c.minWei <= 0n) throw new Error('FB_LP_SHIELD_MIN_ETH must be more than 0');
+  const cap = String(env.FB_LP_SHIELD_MAX_GWEI ?? '').trim();
+  if (cap) {
+    if (!/^\d{1,5}(\.\d{1,3})?$/.test(cap) || !(Number(cap) > 0)) throw new Error(`FB_LP_SHIELD_MAX_GWEI must be a gas price in gwei (got "${env.FB_LP_SHIELD_MAX_GWEI}")`);
+    c.maxGasWei = BigInt(Math.round(Number(cap) * 1000)) * 10n ** 6n;
+  }
   return c;
 }
 
@@ -86,17 +93,25 @@ export function makeShield({ cfg, ux, key, address, quiet = async () => true, tu
     if (p.retryAt && now() < p.retryAt) return { did: 'wait' };
     // the deposit is rebuilt from its index: the same note, so the settle is the one the deposit asked for
     const built = await ux.buildRouterWrap({ walletPriv: key, amountWei, ticker: TICKER, index: p.index });
+    // A deposit the pool shows as settled already (the settle was made some other way, by hand or by a retry that was answered late) is done: asked to settle again, the relay
+    // or the pool would refuse it each time and the shield would stay on this record for good. Only the pool's own status says so; a status that cannot be read changes nothing.
+    const done = async (how) => {
+      st.pending = null; st.nextIndex = p.index + 1; st.shielded = String(BigInt(st.shielded) + amountWei); st.count += 1; st.lastTx = p.tx; st.lastAt = now();
+      bal = null; nextAt = now() + cfg.everySecs;
+      await keep();
+      log({ level: 'info', msg: how === 'pool' ? 'auto-shield: shielded (the pool shows the deposit settled already)' : 'auto-shield: shielded', eth: eth(amountWei), index: p.index, tx: p.tx });
+      if (how === 'pool' && p.settleFails) alert({ level: 'info', msg: 'auto-shield: the deposit that was waiting for its settle is settled in the pool; the shield goes on', tx: p.tx, index: p.index });
+      return { did: 'shielded', amount: amountWei };
+    };
+    if (built.depositId && await depositCode(ux, built.depositId) === 2) return done('pool');
     try { await settleDeposit({ ux, key, address, sent: { ...built, from: p.src || address, txHash: p.tx }, turn }); }
     catch (e) {
+      if (built.depositId && await depositCode(ux, built.depositId) === 2) return done('pool');     // the settle was taken all the same
       p.settleFails = (p.settleFails || 0) + 1; p.retryAt = now() + Math.min(3600, cfg.everySecs * p.settleFails); await keep();
       if (p.settleFails === 1 || p.settleFails === 6) alert({ level: p.settleFails === 1 ? 'warn' : 'error', msg: 'auto-shield: a deposit was made and its settle did not go through; the settle is asked again, the deposit is not repeated', tx: p.tx, index: p.index, tries: p.settleFails, error: err(e) });
       return { did: 'settle-retry' };
     }
-    st.pending = null; st.nextIndex = p.index + 1; st.shielded = String(BigInt(st.shielded) + amountWei); st.count += 1; st.lastTx = p.tx; st.lastAt = now();
-    bal = null; nextAt = now() + cfg.everySecs;
-    await keep();
-    log({ level: 'info', msg: 'auto-shield: shielded', eth: eth(amountWei), index: p.index, tx: p.tx });
-    return { did: 'shielded', amount: amountWei };
+    return done('settled');
   }
 
   async function step() {
@@ -109,6 +124,8 @@ export function makeShield({ cfg, ux, key, address, quiet = async () => true, tu
       if (st.pending) return finish();
       if (now() < nextAt) return { did: 'wait' };
       if (!(await quiet())) return { did: 'quiet' };
+      // a deposit waits for a price at or under the cap; one already sent is finished above whatever the price
+      if (cfg.maxGasWei != null && BigInt(await ux.rpc('eth_gasPrice', [])) > cfg.maxGasWei) return { did: 'gas' };
       const have = await ethOf();
       if (bal != null && have + DROP < bal) { const was = bal; bal = have; alert({ level: 'warn', msg: 'auto-shield: the address\'s ETH fell without anything of the provider\'s under way; no deposit this time', was: eth(was), now: eth(have) }); return { did: 'dropped' }; }
       bal = have;

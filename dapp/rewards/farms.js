@@ -21,6 +21,7 @@ const day = (sec) => new Date(sec * 1000).toLocaleDateString('en-GB', { day: 'nu
 const tacTxt = (wei) => (Number(wei) / 1e18).toLocaleString('en-US', { maximumFractionDigits: 4 });
 const noteTxt = (units) => (Number(units) / 1e8).toLocaleString('en-US', { maximumFractionDigits: 4 });
 const tkName = (tk) => (tk === 'cETH' ? 'tETH' : tk);
+const pairLabel = (pair) => { const k = String(pair).split('/').map(tkName); if (k[1] === 'tETH') k.reverse(); return k.join(' / '); };
 const units8 = (v) => (Number(v) / 1e8).toLocaleString('en-US', { maximumFractionDigits: 8 });
 const noteKey = (n) => String(n.leaf || n.nullifier || `${n.cx}:${n.cy}`).toLowerCase();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -60,7 +61,7 @@ export function mountFarms(root, { pick, names = () => new Map(), pair = () => '
       const cur = D?.pub === pub ? D : null;                                         // what was typed, said or started while this was read is kept
       D = { pub, list: Array.isArray(list) ? list : [], hold: holdings(ux, Array.isArray(list) ? list : []), notes: bal?.notes || [], notesOk: !!bal, wtac: wt, clock: clock || cur?.clock || null, said: cur?.said || null, sayAt: cur?.sayAt || null, form: cur?.form || wanted || {}, terms: cur?.terms || {}, busy: cur?.busy || null };
       try { onRead(D.list); } catch { /* the page's own note of them */ }
-    } catch (e) { if (my === seq) D = { pub, err: String(e?.message || e).slice(0, 160) }; }
+    } catch (e) { if (my === seq) D = { pub, err: String(e?.message || e).slice(0, 160), said: D?.said || null, sayAt: D?.sayAt || null, form: D?.form || wanted || {} }; }
     paint();
   }
 
@@ -68,6 +69,7 @@ export function mountFarms(root, { pick, names = () => new Map(), pair = () => '
   // what a failure says: the relay's words when it was the relay, else the message (a position that cannot be unbonded yet says what to do)
   function failure(e) {
     const w = relayWords(e), m = String(e?.message || e);
+    if (e?.unbonded && !(e.code === 'open' || /settle timed out|status polling for job|relay lost the job|^settle held/i.test(m))) return [`Unbonded: your liquidity is a private note of yours, and taking it out did not finish. ${w ? w.text : m.slice(0, 200)}`, 'front'];
     if (w) return [w.text, w.front ? 'front' : 'err'];
     if (/locked until/.test(m)) return ['The bond is not over yet.', 'err'];
     if (/farm-unbond: \d+ reward units/.test(m)) return ['It has earned a reward that unbonding would give up. Harvest it first, or press Exit, which harvests what is worth it and gives up what it earns while it runs.', 'err'];
@@ -84,7 +86,10 @@ export function mountFarms(root, { pick, names = () => new Map(), pair = () => '
     finally { if (D?.pub === mine.pub) D.busy = null; if (key.unlocked) read(); try { onAct(name, done); } catch { /* the page's own */ } }
   }
   const walletWtac = async (ux) => (W?.account ? wordAt(await ux.ethCall(wtacBalanceCall(W.account).to, wtacBalanceCall(W.account).data).catch(() => '0x'), 0) : 0n);
-  const name = (pos) => names().get(Number(pos.pid)) || `Farm ${pos.pid}`;
+  const name = (pos) => {
+    const pid = Number(pos.pid), pool = (program()?.pools || []).find((p) => Number(p.pid) === pid);
+    return names().get(pid) || (pool?.pair ? pairLabel(pool.pair) : `Farm ${pos.pid}`);       // a farm whose stream has ended is no longer among the paying ones
+  };
   // A step the relay proves but will not send for free just now goes out from the connected wallet (farm-ops.js walletSettle).
   const own = (t) => walletSettle(t, wallet, async () => W?.account || (connect ? (await Promise.resolve(connect()).catch(() => null), W?.account) : null),
     { confirm: () => say('Proved. Confirm sending it in your wallet…') });
@@ -177,7 +182,7 @@ export function mountFarms(root, { pick, names = () => new Map(), pair = () => '
     for (const [j, note] of fresh.entries()) {
       say(`Step ${n} of ${n} · the relay is taking your liquidity out${fresh.length > 1 ? ` (${j + 1} of ${fresh.length})` : ''}…`);
       try { settled(await takeOut(t, priv(), pool, note, run().wait(`Take out ${name(pos)} liquidity`, 15 * 60e3), own(t), onOwn)); }
-      catch (e) { if (/not covered by this withdrawal/.test(String(e?.message || ''))) throw Object.assign(new Error('Unbonded. This liquidity is worth less than the relay’s fee to take it out.'), { front: true }); throw e; }
+      catch (e) { if (/not covered by this withdrawal/.test(String(e?.message || ''))) throw Object.assign(new Error('Unbonded. This liquidity is worth less than the relay’s fee to take it out.'), { front: true }); throw e && typeof e === 'object' ? Object.assign(e, { unbonded: true }) : e; }
     }
     return `Out. Your liquidity is back as private ${name(pos)} notes.${given > UNBOND_DUST ? ` The ${noteTxt(given)} TAC it earned while this ran was given up.` : ''}`;
   }
@@ -201,7 +206,7 @@ export function mountFarms(root, { pick, names = () => new Map(), pair = () => '
     }
     return out;
   }
-  const openFarms = () => (program()?.pools || []).filter((p) => p.reserves?.assetA && Number(p.tacPerDayForPool) > 0);
+  const openFarms = () => (program()?.pools || []).filter((p) => p.reserves?.assetA && Number(p.tacPerDayForPool) > 0 && (p.epoch || program().epoch)?.active !== false);
   const chosen = () => { const fs = openFarms(), pid = String(D?.form?.pool ?? fs[0]?.pid); return fs.find((p) => String(p.pid) === pid) || (joinAt ? null : fs[0]) || null; };
   // The pool's terms, kept for QUOTE_FRESH while the form is in use: what the form quotes is what a press is held to.
   async function terms(pool, fresh = false) {
@@ -241,6 +246,7 @@ export function mountFarms(root, { pick, names = () => new Map(), pair = () => '
   // says what the key holds of each side, and where to get one it holds none of.
   function joinInfo(pool, tm, a) {
     if (!tm) return D?.termsErr?.[String(pool.pid)] ? '<p class="more err">The pool could not be read. <button class="linkbtn" type="button" data-pf="retry">Try again</button></p>' : '<p class="more">Reading the pool…</p>';
+    if (a == null && D.form?.a) return '<p class="more err">Could not read that amount. Up to 8 decimals.</p>';
     const own = joinAt && D.notesOk ? held(pool) : null;
     const bal = own ? `<div><dt>You hold</dt><dd class="num">${esc(units8(own.a))}\u00a0${esc(tm.tkA)} · ${esc(units8(own.b))}\u00a0${esc(tm.tkB)}</dd></div>` : '';
     // the page's words for a coin the key holds none of; when it holds some of the other, it can also farm that one alone
@@ -329,13 +335,13 @@ export function mountFarms(root, { pick, names = () => new Map(), pair = () => '
       return `<div class="lbl"><span>${esc(tm?.tkA || 'tETH')}, private</span>${mx > 0n ? `<button class="linkbtn" type="button" data-pf="max" title="The most both sides cover, from your private balance">Max ${esc(units8(mx))}</button>` : ''}</div>
         <div class="amt"><input id="pf-a" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="${esc(tm?.tkA || 'tETH')} to put in" value="${esc(f.a || '')}"${D.busy ? ' disabled' : ''}><span class="u">${esc(tm?.tkA || 'tETH')}</span></div>
         <div class="fm-rcpt" id="pf-info">${joinInfo(pool, tm, a) || '<p class="note">The second side is worked out at the pool’s ratio.</p>'}</div>
-        <button class="btn" type="button" data-pf="join"${D.busy || !tm || short ? ' disabled' : ''}>${D.busy === 'join' ? 'Adding…' : `Add both and farm`}</button>`;
+        <button class="btn" type="button" data-pf="join"${D.busy || !tm || !a || short ? ' disabled' : ''}>${D.busy === 'join' ? 'Adding…' : `Add both and farm`}</button>`;
     }
     return `<details class="pf-join"${f.open || f.a ? ' open' : ''}><summary>Join a private farm</summary>
       <dl class="kv"><div><dt>Farm</dt><dd><select id="pf-pool" aria-label="Farm to join"${D.busy ? ' disabled' : ''}>${fs.map((p) => `<option value="${esc(String(p.pid))}"${String(p.pid) === pid ? ' selected' : ''}>${esc(name(p))}</option>`).join('')}</select></dd></div>
       <div><dt>${esc(tm?.tkA || 'First side')}</dt><dd><input id="pf-a" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="${esc(tm?.tkA || 'First side')} to put in" value="${esc(f.a || '')}"${D.busy ? ' disabled' : ''}></dd></div></dl>
       <div id="pf-info">${joinInfo(pool, tm, a)}</div>
-      <div class="acts"><button type="button" data-pf="join"${D.busy || !tm || short ? ' disabled' : ''}>${D.busy === 'join' ? 'Adding…' : 'Add and farm'}</button><a href="/#farm/private-${esc(pid)}">With one side only</a></div>
+      <div class="acts"><button type="button" data-pf="join"${D.busy || !tm || !a || short ? ' disabled' : ''}>${D.busy === 'join' ? 'Adding…' : 'Add and farm'}</button><a href="/#farm/private-${esc(pid)}">With one side only</a></div>
     </details>`;
   }
   // typing and the clock keep the quote current in place (a repaint would take the field's focus)
@@ -344,7 +350,7 @@ export function mountFarms(root, { pick, names = () => new Map(), pair = () => '
     if (!pool) return;
     const tm = D.terms?.[String(pool.pid)], a = parseUnits(D.form.a || '', 8), el = jr.querySelector('#pf-info'), go = jr.querySelector('[data-pf="join"]');
     if (el) el.innerHTML = joinInfo(pool, tm, a) || (joinAt ? '<p class="note">The second side is worked out at the pool’s ratio.</p>' : '');
-    if (go) go.disabled = !!D.busy || !tm || !!(a && D.notesOk && plan(pool, tm, a, D.notes).short);
+    if (go) go.disabled = !!D.busy || !tm || !a || !!(D.notesOk && plan(pool, tm, a, D.notes).short);
     if (tm && a && Date.now() - tm.at > QUOTE_FRESH) terms(pool, true).then(updateInfo, () => {});
   }
   setInterval(() => { if (!document.hidden && key.unlocked && D?.form?.a && !D.busy) updateInfo(); }, 15e3);
@@ -373,7 +379,7 @@ export function mountFarms(root, { pick, names = () => new Map(), pair = () => '
     let h;
     if (!key.unlocked) h = `${lockedWhy ? `<p class="more err">${esc(lockedWhy)}</p>` : ''}<p class="more">Your positions in the private farms.</p><button class="act" type="button" data-pf="open">Show mine</button>`;
     else if (!D || D.loading) h = '<p class="more">Reading your positions…</p>';
-    else if (D.err) h = `<p class="more err">${esc(D.err)} <button class="linkbtn" type="button" data-pf="again">Try again</button></p>`;
+    else if (D.err) h = `<p class="more err">${esc(D.err)} <button class="linkbtn" type="button" data-pf="again">Try again</button></p>${D.said?.text && D.sayAt !== 'join' ? saidLine('pf-said') : ''}`;
     else {
       const rows = D.list.map((pos, i) => {
         const b = D.busy, tac = Number(pos.pendingTac || 0), lk = locked(pos, now()), hd = D.hold?.get(`${pos.pid}:${pos.receiptIndex}`);
@@ -386,10 +392,11 @@ export function mountFarms(root, { pick, names = () => new Map(), pair = () => '
           </div>`;
       }).join('');
       const said = D.sayAt === 'join' ? '' : saidLine('pf-said');
+      const waits = D.list.some((p) => !locked(p, now()) && unharvested(p)) ? '<p class="more">Unbond opens right after a harvest. Exit does both.</p>' : '';
       const rn = rewardNotes(D.notes, program()?.rewardAsset), rsum = rn.reduce((a, x) => a + BigInt(x.value), 0n);
       const rewards = rn.length || D.wtac > 0n ? `<dl class="kv"><div><dt>Rewards to turn into TAC</dt><dd class="num">${rn.length ? `${esc(noteTxt(rsum))} wTAC private` : ''}${rn.length && D.wtac > 0n ? ' · ' : ''}${D.wtac > 0n ? `${esc(tacTxt(D.wtac))} wTAC in your wallet` : ''}</dd></div></dl>
         <div class="acts"><button type="button" data-pf="totac"${D.busy ? ' disabled' : ''}>${D.busy === 'totac' ? 'Turning…' : 'Turn into TAC'}</button></div>` : '';
-      h = `${rows || '<p class="more">No private farm positions yet.</p>'}${rewards}${joinAt ? '' : joinForm()}${said}<div class="acts"><button type="button" data-pf="again"${D.busy ? ' disabled' : ''}>Read again</button><button type="button" data-pf="lock"${D.busy ? ' disabled' : ''}>Lock your key</button></div>`;
+      h = `${rows || '<p class="more">No private farm positions yet.</p>'}${waits}${rewards}${joinAt ? '' : joinForm()}${said}<div class="acts"><button type="button" data-pf="again"${D.busy ? ' disabled' : ''}>Read again</button><button type="button" data-pf="lock"${D.busy ? ' disabled' : ''}>Lock your key</button></div>`;
     }
     put(root, h);
   }
@@ -404,6 +411,7 @@ export function mountFarms(root, { pick, names = () => new Map(), pair = () => '
     });
     el.addEventListener('change', (e) => { if (D?.form && e.target.id === 'pf-pool') { D.form.pool = e.target.value; paint(); } });
     el.addEventListener('click', onClick);
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && e.target.id === 'pf-a') el.querySelector('[data-pf="join"]:not([disabled])')?.click(); });
   }
   function onClick(e) {
     const b = e.target.closest('[data-pf]');
@@ -436,5 +444,5 @@ export function mountFarms(root, { pick, names = () => new Map(), pair = () => '
     if (D?.form) { D.form = { ...wanted, a: D.form.pool === wanted.pool ? D.form.a : undefined }; paint(); }
   }
 
-  return { read, forget, choose, busy: () => !!D?.busy };
+  return { read, forget, choose, busy: () => !!D?.busy, joining: () => D?.busy === 'join' };
 }

@@ -388,8 +388,11 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
     };
     let q = await priced(fee);
     mark('route: priced');
-    const send0 = (f) => t.route({ walletPriv: key.priv(), inNote: note, amountIn: units, path, minOut, fee: f, selfSettle: selfFor(t, label),
-      waitOpts: { ...marked(run().wait(label, 15 * 60e3), 'route'), intervalMs: 4000, ...relayOnly(), onAgain: () => say('again') } });
+    const send0 = (f) => {
+      const w = marked(run().wait(label, 15 * 60e3), 'route');
+      return t.route({ walletPriv: key.priv(), inNote: note, amountIn: units, path, minOut, fee: f, selfSettle: selfFor(t, label),
+        waitOpts: { ...w, intervalMs: 4000, ...relayOnly(), onAgain: () => { w?.onAgain?.(); say('again'); } } });
+    };
     const send = async (f) => {
       for (let left = HERE ? 2 : 0; ; left--) {
         try { return await send0(f); }

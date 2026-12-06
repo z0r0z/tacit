@@ -240,9 +240,31 @@ On the box, `docker compose down` stops everything without touching chain data.
 ## Checkpoints
 
 `checkpoint.sh` publishes what any operator can recompute on their own node: Bitcoin's tip, its block hash and the UTXO-set hash at that block
-(`gettxoutsetinfo hash_serialized_3`, the hash `dumptxoutset` and assumeutxo use), and Ethereum's finalized block number, hash and state root.
-Caddy serves them as static files at `https://<NODE_HOST>/checkpoints/latest.json`, one `YYYY-MM-DD.json` per run, and `index.json`.
-It only reads. The UTXO hash walks the whole chainstate (a few minutes of disk reads), so it runs weekly at a quiet hour:
+(`hash_serialized_3`, the hash `dumptxoutset` and assumeutxo use), and Ethereum's finalized block number, hash and state root.
+Caddy serves them as static files at `https://<NODE_HOST>/checkpoints/latest.json`, one dated file per run (never overwritten), and `index.json`.
+
+**Reproduce the UTXO hash** for a published height `H` (Core refuses `gettxoutsetinfo hash_serialized_3` for any block but the tip):
+
+    bitcoin-cli -rpcclienttimeout=0 -named dumptxoutset utxo.dat rollback=H      # txoutset_hash = utxo_hash_serialized_3
+
+It needs Core 29 or newer (`rollback`) and the blocks back to `H`, writes a file the size of the UTXO set, and on Core 31 pauses the node's
+networking while it runs.
+
+**The block record** (`block-hashes.py`) answers "if SHA-256 became completely broken": agree on the honest chain from before the trouble,
+lock it in, continue with a new hash function. `checkpoints/btc-block-sha3-256.bin` holds a SHA3-256 of every Bitcoin block from genesis
+to 100 blocks behind the tip, 32 bytes each (~31 MB in 2026), extended by each run. Each checkpoint publishes its length and digest, and
+an older checkpoint's digest still matches the same prefix of today's file. Check your own node against it:
+
+    python3 block-hashes.py --out btc-block-sha3-256.bin --verify                 # needs rest=1; names the first height that differs
+
+The file is append-only. If the chain no longer holds the last recorded block, the run fails and nothing new is published.
+
+The first record reads every block (~0.8 TB), so make it by hand before cron needs it, at low priority:
+
+    nohup nice -n 15 ionice -c 3 python3 -I /opt/tacit/own-nodes/block-hashes.py --out /srv/chain/checkpoints/btc-block-sha3-256.bin \
+      >> /var/log/tacit-block-record.log 2>&1 &
+
+Both read only. The UTXO hash walks the whole chainstate (a few minutes of disk reads), so it runs weekly at a quiet hour:
 
     echo '30 3 * * 0 root /opt/tacit/own-nodes/checkpoint.sh >> /var/log/tacit-checkpoint.log 2>&1' > /etc/cron.d/tacit-checkpoint
 

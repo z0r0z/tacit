@@ -80,6 +80,16 @@ function world({ publish = 'ok' } = {}) {
 
 const claimLanded = (w) => async () => w.evm.lockSpent.size === 1;
 
+// a pre-signature for a lock the chain does not show
+const junkPresig = (i, base) => {
+  const d = scalar('jd/' + i), t = scalar('jt/' + i);
+  return TP.makePresig({
+    dUser: d, claimerPub: G.multiply(d).toRawBytes(true), T: G.multiply(t), lockerXonly: G.multiply(scalar('jlocker')).toRawBytes(true).slice(1), csvBlocks: 144,
+    lockOut: { txid: i.toString(16).padStart(64, '0'), vout: 0, value: 200_000 }, dest: '0014' + 'ab'.repeat(20), fee: 1500,
+    sTilde: bytesToHex(bigintToBytes32(scalar('js/' + i))), lockNu: bytesToHex(sha256(te('jnu/' + i))), deadline: base + 4 * 3600,
+  });
+};
+
 test('the provider claims and the user is gone: the watcher finishes the take to the user\'s own address', async () => {
   const w = world();
   await w.start();
@@ -229,6 +239,37 @@ test('the watcher funds a fee a committed fee falls short of, and never touches 
   assert.ok(built.effectiveFee / built.vsize >= 39, String(built.effectiveFee / built.vsize));
   assert.ok(built.effectiveFee - w.posted[0].fee <= 20_000, 'within the watcher\'s own cap');
   assert.equal(fundPlan({ baseFee: 1500, baseVsize: 111, feeRate: 40, coin: { txid: 'a', vout: 0, value: 30_000 }, changeSpk: funder.changeSpk, maxFund: 100 }), null, 'refused above the cap');
+});
+
+test('a long list is read whole and every entry is stepped: the one that matters is finished, the others are let go once the chain shows no such output', async () => {
+  const w = world();
+  await w.start();
+  await w.run(claimLanded(w));
+  const user = await w.user();
+  w.userUp = false;
+  w.userStore.m.clear();
+  const junk = Array.from({ length: 700 }, (_, i) => junkPresig(i, w.clock.now()));
+  const watcher = w.watcher({ list: () => [...junk, ...w.posted] });     // (the one that matters is last)
+  const out = await watcher.pass();
+  assert.equal(out.added, 701, 'every one is read');
+  assert.equal(out.claimed, 1);
+  assert.ok(w.btc.spends.get(`${user.lockTxid}:${user.lockVout}`), 'the take went out');
+  assert.equal(out.watching, 700, 'the rest wait, as locks the chain may not show yet');
+  w.clock.advance(7 * 3600);
+  w.btc.mine(1);
+  const later = await watcher.pass();
+  assert.equal(later.watching, 0, 'and are let go once the chain has shown no such output for long enough');
+  assert.equal(w.sent, 1, 'one broadcast');
+});
+
+test('an explorer that does not answer lets nothing go: only an answer that the output is not there counts', async () => {
+  const w = world();
+  const p = junkPresig(1, w.clock.now());
+  const watcher = makeTakeWatcher({ source: { list: async () => [p] }, store: memoryStore(), now: w.clock.now, pool: { findClaim: async () => null }, chain: { outspend: async () => null, status: async () => ({ confirmations: 0 }), feeRate: async () => 3, broadcast: async () => {}, outputSpk: async () => { throw new Error('no explorer answered'); } } });
+  await watcher.pass();
+  w.clock.advance(5 * 3600);
+  const out = await watcher.pass();
+  assert.equal(out.watching, 1, 'still watched after a long outage');
 });
 
 let passed = 0;

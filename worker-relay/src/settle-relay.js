@@ -25,7 +25,7 @@ import { confidentialJob, confidentialWake, confidentialBatch, confidentialAck, 
 import { makeBatchWindow } from './lib/batch-window.js';
 import { memoSafeOrder } from './lib/memo-order.js';
 import { makeJobPicker } from './lib/job-picker.js';
-import { proveSettle, proveMixed, proveSealed, proveStdin, boardAlive, withStageReport } from './lib/prover.js';
+import { proveSettle, proveMixed, proveSealed, boardAlive, withStageReport } from './lib/prover.js';
 import { makeSerial } from './lib/serial.js';
 import { runLoops } from './lib/worker-loops.js';
 import { quoteTacForEth, deepest } from './lib/tac-quote.js';
@@ -206,10 +206,13 @@ async function submitSettle(proof, memos, label, { competitive = false, jobs = [
   assertMemosMatchProof(proof.publicValues, memos);
   // And they must land on the leaves they were sealed for: the pool pairs the list by place and takes any order that hashes right (lib/memo-pairing.js).
   assertMemoPairing(proof.publicValues, memos, jobs);
-  // Whoever lands this proof settles the op (see lib/landed-elsewhere.js), so a transaction carrying these public
-  // values is this job's result even when another sender landed it first.
+  // Whoever lands this proof settles the op (see lib/landed-elsewhere.js), so a transaction that ran these public
+  // values is this job's result even when another sender landed it first. Sent through another contract, only the
+  // pool's logs show what ran, and they carry the memos, not the public values: those are looked for second.
   const fromBlock = (await publicClient.getBlockNumber()) - LANDED_MARGIN_BLOCKS;
-  const landed = () => findCarrier({ client: publicClient, pool: POOL, needles: [proof.publicValues], fromBlock });
+  const logged = (memos || []).filter((m) => String(m || '').replace(/^0x/i, '').length >= 64);
+  const landed = async () => (await findCarrier({ client: publicClient, pool: POOL, needles: [proof.publicValues], fromBlock }))
+    || (logged.length ? findCarrier({ client: publicClient, pool: POOL, needles: logged, fromBlock }) : null);
   return submitCall({ address: POOL, abi: POOL_ABI, functionName: 'settle', args: [proof.publicValues, proof.proof, memos] }, label, { landed, competitive });
 }
 
@@ -348,7 +351,9 @@ async function sendCall(base, label, { gasLimit = null, landed = null, competiti
   const finishReverted = async (h) => {
     const other = await elsewhere();
     if (other) return other;
-    throw new Error(`${base.functionName} reverted ${h}`);
+    // The same call asked again names why, so the ack can say it (a moved pool is proved again, not shown as a bare hash).
+    const why = await wouldRevert().catch(() => null);
+    throw Object.assign(new Error(`${base.functionName} reverted ${h}`), why?.revertSelector ? { revertSelector: why.revertSelector } : {});
   };
   // Nothing we could send would succeed any more: our own landing, another sender's, or the revert itself.
   const settledOrDead = async (revert) => {

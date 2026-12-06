@@ -5,14 +5,14 @@
 import { makeKeySession, signInSheet } from '/trade/key.js?cb=b5ee5f9a';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { stepIn, stepOut, advanceOut, outPubs, discoverIn, unsearched, discoverEvery, IN_BURN_SENT as BURN_SENT } from '/bridge-tick.js?cb=8f677598';
-import { ROUTES, PLAN_KEY, IN_PREFIX } from '/bridge/track.js?cb=3e7db86f';
+import { ROUTES, PLAN_KEY, IN_PREFIX } from '/bridge/track.js?cb=ee849312';
 import { parseUnits } from '/trade/util.js?cb=9c8b4133';
 import { forgetUx } from '/trade/poolux.js?cb=59d125e5';
 import { relayWords } from '/relay-outcome.js?cb=ad7c898d';
 import { secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { btcWay, btcSeen } from '/trade/btc-way.js?cb=fe635109';
+import { btcWay, btcSeen } from '/trade/btc-way.js?cb=b9543de3';
 
-const TACIT_URL = '/tacit.js?cb=5f314813';
+const TACIT_URL = '/tacit.js?cb=0c53bfdd';
 const SELF_PROVE = 'tacit-lite-prove-self-v1:';
 const EVERY = 75e3;                                                                  // as often as the front page's pass
 const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };

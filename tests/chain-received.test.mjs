@@ -98,7 +98,8 @@ const key = (n) => '0x' + (BigInt(n) << 192n).toString(16).padStart(64, '0');   
   ok(/actPut\(`chainrecv:/.test(look) && /status: 'settled'/.test(look) && /CH !== mine \|\| CHR\.st !== st/.test(look), 'each payment shows once in Activity, and a look for another key is dropped');
   ok(/chainRecvLook\(mine, c, \{ notes: true, pending: c\.incomingLast\?\.\(\) \}\)/.test(src), 'a scan that went through feeds it');
   ok(/chainRecvLook\(mine, c, \{ pending: l \}\)/.test(src), 'so does the five-second look for payments on the way');
-  ok(/chainRecvRows, chainRecvCsv, \$\$/.test(src.slice(src.indexOf('const tacCtx')).slice(0, 80)) || /tacCtx = \(\) => \(\{ \$, \$\$, ADDR, chainRecvRows, chainRecvCsv,/.test(src), 'the TAC page gets the list from the page’s context');
+  // the context lists its names in any order (others were added before them since): what matters is that both are passed to the TAC page
+  { const ctx = src.slice(src.indexOf('const tacCtx'), src.indexOf('\n', src.indexOf('const tacCtx'))); ok(/[{,] chainRecvRows,/.test(ctx) && /[{,] chainRecvCsv,/.test(ctx), 'the TAC page gets the list from the page’s context'); }
   ok(/id="tcd-rcv"/.test(tac) && /\$\('#tcd-rcv', el\)\) \{ \$\('#tcd-rcv', el\)\.__h = null; tcardRecvPaint\(\)/.test(tac) && /addEventListener\('tacit-chain-received'/.test(tac), 'the Receive tab lists them and repaints when one arrives');
   ok(/Download all \$\{rows\.length\} as a CSV/.test(tac) && /download: 'tacit-chain-received\.csv'/.test(tac), 'with the whole list as a CSV');
   ok(/if \(it\.recv\) return html/.test(sheets), 'Activity says it is a payment to the account, not a landing');

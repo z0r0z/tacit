@@ -1,5 +1,7 @@
 # Tacit Praxis ceremony: Phase 2 tool
 
+**The ceremony is closed** at `phase2-282`: see [CLOSE.md](CLOSE.md).
+
 The Tacit Praxis ceremony adds new contributions to the public Groth16 Phase-2 setup of **SP1 v6.1.0's wrapper
 circuit** (the one circuit that checks an SP1 proof of any program), continuing from Succinct's last file, `phase2-17`.
 Phase 1 is the Hermez / Perpetual Powers of Tau file that Succinct's setup used.
@@ -215,6 +217,12 @@ are copied to the mirror as they are accepted. To bring the chain up on a new ma
 Contributors' clients pin the coordinator key, so the chain continues under the same key. If the key itself were lost,
 the chain would continue from the same head under a new key, published here and on the page; receipts already issued
 stay checkable with the old key.
+
+### Publishing the sealed keys
+
+The sealing machine holds no storage keys. `upkeep/publish-keys.mjs plan <object> <size> <dir>`, run where the keys
+are, writes an `upload.sh` with one expiring link for each 256 MB part of that one object; run it where the file is,
+then `finish <dir> <etags.txt>` joins the parts and prints the file's IPFS CID.
 
 ### A second copy (Backblaze B2)
 

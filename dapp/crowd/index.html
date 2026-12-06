@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self' https://api.tacit.finance; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>tacit crowd</title>
 <meta name="description" content="Everyone building and backing Tacit.">
@@ -13,11 +13,11 @@
 <meta property="og:url" content="https://tacit.finance/crowd/">
 <meta property="og:title" content="tacit crowd">
 <meta property="og:description" content="Everyone building and backing Tacit.">
-<meta property="og:image" content="https://tacit.finance/crowd/card.png?v=b6ebb066">
+<meta property="og:image" content="https://tacit.finance/crowd/card.png?v=1c0557d5">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:image" content="https://tacit.finance/crowd/card.png?v=b6ebb066">
+<meta name="twitter:image" content="https://tacit.finance/crowd/card.png?v=1c0557d5">
 <meta name="theme-color" content="#E8E0CC" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#15130E" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
@@ -109,6 +109,11 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 .tiles span { color: var(--mute); font-size: 11.5px; line-height: 1.4; }
 @media (hover: hover) { .tiles a:hover { border-color: var(--hair-2); transform: translateY(-2px); } }
 @media (max-width: 900px) { .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.qday { margin: 10px 0 0; }
+.qday a { display: inline-flex; align-items: baseline; gap: 8px; padding: 10px 16px; text-decoration: none; background: var(--card); border: 1px solid var(--hair); border-radius: 999px; transition: border-color .15s, transform .2s; }
+.qday b { font: 400 20px/1 var(--serif); font-variant-numeric: lining-nums tabular-nums; color: var(--ink); }
+.qday span { color: var(--mute); font-size: 12.5px; }
+@media (hover: hover) { .qday a:hover { border-color: var(--hair-2); transform: translateY(-2px); } }
 .dao { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 14px; }
 .chain { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 16px; align-items: center; padding: 18px; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
 .chain img { grid-row: span 2; width: 52px; height: 52px; border-radius: 50%; }
@@ -354,6 +359,12 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
 @media (prefers-reduced-motion: reduce) { .sh-t .sh-i { transition: none; } }
 .sh p.sh-n { margin-top: 14px; max-width: 52em; font-size: 12.5px; color: var(--faint, var(--mute)); min-height: 1.5em; }
 .sh p.sh-n:empty { display: none; }      /* a view that has no line of its own (DeFi's Swap: the card says it) */
+/* $TAC's views open on their own figures: the section's name and tabs say where this is, so the head is short (the same on every view, so the tabs stay put) */
+.sh[data-of="tac"] { margin-top: 14px; }
+.sh[data-of="tac"] h1 { font-size: clamp(34px, 4vw, 42px); }
+.sh[data-of="tac"] > p:not(.sh-n) { display: none; }
+.sh[data-of="tac"] .sh-t { margin-top: 12px; }
+html[data-sec="tac/price"] .sh[data-of="tac"] p.sh-n { display: none; }
 .sh.sh-l { max-width: 560px; text-align: left; } .sh.sh-l .sh-more { margin-top: 18px; }
 @media (hover: hover) { .sh-t a:hover { color: var(--ink); } }
 @media (max-width: 520px) { .sh { margin-top: 18px; } .sh-t { display: grid; grid-auto-columns: 1fr; } .sh-t a { padding: 6px 6px; font-size: 12px; } }
@@ -363,7 +374,15 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
   .sh[data-of="chains"] .sh-t { display: flex; justify-content: flex-start; width: 100%; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
   .sh[data-of="chains"] .sh-t::-webkit-scrollbar { display: none; }
   .sh[data-of="chains"] .sh-t a { flex: none; padding-inline: 12px; }
-  .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }      /* seven tabs: four and three */
+}
+/* wider than a phone, Bridge's head is as wide as on its other pages even where the page itself is a narrow column, and each tab is as wide as its name */
+@media (min-width: 641px) {
+  .bx > .sh[data-of="chains"] { --shw: min(776px, calc(100vw - 32px)); width: var(--shw); margin-left: calc(50% - var(--shw) / 2); margin-right: 0; }
+  .sh[data-of="chains"] .sh-t { grid-auto-columns: auto; }
+}
+/* seven tabs need about 720px in one row: below that, four and three */
+@media (max-width: 719px) {
+  .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }
   .sh[data-of="tac"] .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
 }
 .sh-more { list-style: none; margin: 22px auto 0; padding: 4px 18px; max-width: 560px; text-align: left; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
@@ -498,7 +517,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=7f744f66" defer></script>
+<script src="/chrome.js?cb=8bc01e7b" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -554,19 +573,21 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <h1 id="h">The <em>crowd</em></h1>
       <p class="sub">Everyone building and backing Tacit, in the open.</p>
       <!-- faces:begin -->
-      <div class="faces" aria-hidden="true"><img src="/crowd/avatars/0xc0de4c0ffee.png?v=70cb77b0" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/0xyuji.jpg?v=39d501ac" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/kalilkai.jpg?v=b9b7f0ed" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/nerderlyne.jpg?v=b8b39a4b" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/pucedoteth.jpg?v=2423a428" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/thanksia.png?v=da42b415" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/unhappyben.png?v=8f16514b" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/z0r0z.png?v=0d0186e1" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/art/zorg-42.svg?v=4ba80f93" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/crowd/art/zorg-7.svg?v=4f791c19" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/crowd/art/zorg-1337.svg?v=87ec291c" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/crowd/art/zorg-2500.svg?v=029e1619" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/crowd/art/zorg-100.svg?v=294cf0b9" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-1.png?v=517ad66f" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-500.png?v=6e219040" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-2500.png?v=2d7fd1a0" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-7777.png?v=f9c5f94e" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/zombi/assets/nft/zorg-14.png?v=21fae29e" alt="" width="52" height="52" loading="lazy" decoding="async"></div>
+      <div class="faces" aria-hidden="true"><img src="/crowd/avatars/0xc0de4c0ffee.png?v=70cb77b0" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/0xyuji.jpg?v=39d501ac" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/asianviking.jpg?v=5db9c99a" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/kalilkai.jpg?v=b9b7f0ed" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/nerderlyne.jpg?v=b8b39a4b" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/pucedoteth.jpg?v=2423a428" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/siriusthemaster.png?v=dd8d885d" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/thanksia.png?v=da42b415" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/unhappyben.png?v=8f16514b" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/z0r0z.png?v=0d0186e1" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/art/zorg-42.svg?v=4ba80f93" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/crowd/art/zorg-7.svg?v=4f791c19" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/crowd/art/zorg-1337.svg?v=87ec291c" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/crowd/art/zorg-2500.svg?v=029e1619" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/crowd/art/zorg-100.svg?v=294cf0b9" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-1.png?v=517ad66f" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-500.png?v=6e219040" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-2500.png?v=2d7fd1a0" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-7777.png?v=f9c5f94e" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/zombi/assets/nft/zorg-14.png?v=21fae29e" alt="" width="52" height="52" loading="lazy" decoding="async"></div>
       <!-- faces:end -->
       <!-- totals:begin -->
-      <p class="tally"><b>30,067</b><span>in the crowd</span></p>
+      <p class="tally"><b>30,436</b><span>in the crowd</span></p>
       <div class="tiles">
-        <a href="#code"><b>8</b><span>code contributors</span></a>
-        <a href="#swarm"><b>3,395</b><span>in the swarm</span></a>
-        <a href="#ceremonies"><b>34,978</b><span>ceremony contributions</span></a>
-        <a href="#holders"><b>6,223</b><span>TAC wallets</span></a>
-        <a href="#nfts"><b>4,351</b><span>NFT wearers</span></a>
+        <a href="#code"><b>10</b><span>code contributors</span></a>
+        <a href="#swarm"><b>3,511</b><span>in the swarm</span></a>
+        <a href="#ceremonies"><b>35,002</b><span>ceremony contributions</span></a>
+        <a href="#holders"><b>6,742</b><span>TAC wallets</span></a>
+        <a href="#nfts"><b>4,142</b><span>NFT wearers</span></a>
         <a href="#build"><b>8</b><span>task masters</span></a>
       </div>
       <!-- totals:end -->
+      <!-- a live peek at today's Q-Day board (dapp/pq/), not part of the snapshot above: fetched fresh, never baked in -->
+      <p class="qday" id="qday" hidden><a href="/pq/#qday"><b id="qday-score"></b><span id="qday-line"></span></a></p>
     </section>
 
     <nav class="jump" aria-label="On this page"><a href="#code">Code</a><a href="#nodes">Nodes</a><a href="#ecosystem">Ecosystem</a><a href="#swarm">Swarm</a><a href="#ceremonies">Ceremonies</a><a href="#build">Task masters</a><a href="#holders">Holders</a><a href="#nfts">NFTs</a></nav>
@@ -575,25 +596,36 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <div class="sec"><h2 id="code">Contributors</h2><a class="act" href="https://github.com/src-company/tacit" target="_blank" rel="noopener noreferrer">Contribute code →</a></div>
       <p class="line">Everyone on GitHub who has committed to Tacit.</p>
       <!-- people:begin -->
-      <ul class="people" data-n="8">
+      <ul class="people" data-n="10">
         <li><a href="https://github.com/z0r0z" target="_blank" rel="noopener noreferrer">
           <img src="/crowd/avatars/z0r0z.png?v=0d0186e1" alt="" width="72" height="72" decoding="async">
           <span class="who"><b>@z0r0z</b><span class="name">ross</span></span>
           <span class="bio">codeslaw chef</span>
-          <span class="did"><span>7,363 commits</span><span>91 merged PRs</span></span>
+          <span class="did"><span>7,629 commits</span><span>101 merged PRs</span></span>
         </a></li>
         <li><a href="https://github.com/0xyuji" target="_blank" rel="noopener noreferrer">
           <img src="/crowd/avatars/0xyuji.jpg?v=39d501ac" alt="" width="72" height="72" decoding="async">
           <span class="who"><b>@0xyuji</b><span class="name">itadori</span></span>
-          <span class="did"><span>44 commits</span><span>3 merged PRs</span></span>
+          <span class="did"><span>46 commits</span><span>5 merged PRs</span></span>
+        </a></li>
+        <li><a href="https://github.com/siriusthemaster" target="_blank" rel="noopener noreferrer">
+          <img src="/crowd/avatars/siriusthemaster.png?v=dd8d885d" alt="" width="72" height="72" decoding="async">
+          <span class="who"><b>@siriusthemaster</b><span class="name">Sirius 🐂💹🧲</span></span>
+          <span class="bio">building ephemeral · private payments on ethereum (erc-5564) · og 2015</span>
+          <span class="did"><span>28 commits</span><span>4 merged PRs</span></span>
+        </a></li>
+        <li><a href="https://github.com/asianviking" target="_blank" rel="noopener noreferrer">
+          <img src="/crowd/avatars/asianviking.jpg?v=5db9c99a" alt="" width="72" height="72" decoding="async">
+          <span class="who"><b>@asianviking</b><span class="name">ayvee</span></span>
+          <span class="did"><span>14 commits</span><span>1 merged PR</span></span>
         </a></li>
         <li><a href="https://github.com/unhappyben" target="_blank" rel="noopener noreferrer">
-          <img src="/crowd/avatars/unhappyben.png?v=8f16514b" alt="" width="72" height="72" decoding="async">
+          <img src="/crowd/avatars/unhappyben.png?v=8f16514b" alt="" width="72" height="72" loading="lazy" decoding="async">
           <span class="who"><b>@unhappyben</b><span class="name">Ben</span></span>
           <span class="did"><span>7 commits</span><span>1 merged PR</span></span>
         </a></li>
         <li><a href="https://github.com/nerderlyne" target="_blank" rel="noopener noreferrer">
-          <img src="/crowd/avatars/nerderlyne.jpg?v=b8b39a4b" alt="" width="72" height="72" decoding="async">
+          <img src="/crowd/avatars/nerderlyne.jpg?v=b8b39a4b" alt="" width="72" height="72" loading="lazy" decoding="async">
           <span class="who"><b>@nerderlyne</b><span class="name">shiv</span></span>
           <span class="did"><span>6 commits</span><span>6 merged PRs</span></span>
         </a></li>
@@ -647,42 +679,42 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <section class="cat" aria-labelledby="swarm">
       <div class="sec"><h2 id="swarm">Swarm</h2><a class="act" href="/prove/">Run a prover →</a></div>
       <!-- swarm:begin -->
-      <p class="line" data-n="3395">3,395 addresses proving, grinding vanity-address salts and running the <a href="/help/" title="Machines the community runs answer questions from the docs and review code">help desk</a>. <a href="https://github.com/src-company/tacit/blob/main/helpdesk/README.md" target="_blank" rel="noopener noreferrer">How it works →</a></p>
+      <p class="line" data-n="3511">3,511 addresses proving, grinding vanity-address salts and running the <a href="/help/" title="Machines the community runs answer questions from the docs and review code">help desk</a>. <a href="https://github.com/src-company/tacit/blob/main/helpdesk/README.md" target="_blank" rel="noopener noreferrer">How it works →</a></p>
       <ol class="top-list swarm">
-        <li><a href="https://etherscan.io/address/0x6f1c0dc1b24ab44dd902e5b90ade67461632a5e3" target="_blank" rel="noopener noreferrer">0x6f1c…a5e3</a><span>219,546 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x5e9e7e37e553d6cc79ed671e8b861b1693cfa5ff" target="_blank" rel="noopener noreferrer">0x5e9e…a5ff</a><span>79,652 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x855986efe38b8d29ce8f23fae3e0526efb74ca03" target="_blank" rel="noopener noreferrer">0x8559…ca03</a><span>63,803 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x6f1c0dc1b24ab44dd902e5b90ade67461632a5e3" target="_blank" rel="noopener noreferrer">0x6f1c…a5e3</a><span>242,166 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x5e9e7e37e553d6cc79ed671e8b861b1693cfa5ff" target="_blank" rel="noopener noreferrer">0x5e9e…a5ff</a><span>120,164 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x855986efe38b8d29ce8f23fae3e0526efb74ca03" target="_blank" rel="noopener noreferrer">0x8559…ca03</a><span>65,115 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x31c3b4a3c8deba6c8e625569ba7bd443b6be65dc" target="_blank" rel="noopener noreferrer">0x31c3…65dc</a><span>34,557 pts</span></li>
         <li><a href="https://etherscan.io/address/0x9194efdf03174a804f3552f4f7b7a4bb74badb7f" target="_blank" rel="noopener noreferrer">0x9194…db7f</a><span>34,116 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x31c3b4a3c8deba6c8e625569ba7bd443b6be65dc" target="_blank" rel="noopener noreferrer">0x31c3…65dc</a><span>33,233 pts</span></li>
         <li><a href="https://etherscan.io/address/0x86e9fb71205a344baf5bbaedd0af5aa6f9b1ba27" target="_blank" rel="noopener noreferrer">0x86e9…ba27</a><span>31,789 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x88289ac519efb1cba5f522970e63264a969bed06" target="_blank" rel="noopener noreferrer">0x8828…ed06</a><span>27,064 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x88289ac519efb1cba5f522970e63264a969bed06" target="_blank" rel="noopener noreferrer">0x8828…ed06</a><span>27,086 pts</span></li>
         <li><a href="https://etherscan.io/address/0xee5de9939059b530d3825f90a16ad5a5ead4a741" target="_blank" rel="noopener noreferrer">0xee5d…a741</a><span>22,333 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x1c0aa8ccd568d90d61659f060d1bfb1e6f855a20" target="_blank" rel="noopener noreferrer">0x1c0a…5a20</a><span>21,812 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x1c0aa8ccd568d90d61659f060d1bfb1e6f855a20" target="_blank" rel="noopener noreferrer">0x1c0a…5a20</a><span>22,019 pts</span></li>
         <li><a href="https://etherscan.io/address/0x2935d6ad86640402a288d594805e2639e5136c8f" target="_blank" rel="noopener noreferrer">0x2935…6c8f</a><span>18,333 pts</span></li>
         <li><a href="https://etherscan.io/address/0x97c389a350622158586c690bdef493b27ce44f48" target="_blank" rel="noopener noreferrer">0x97c3…4f48</a><span>14,417 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x06cdedf4c792981846264493882c5d4feda64cf9" target="_blank" rel="noopener noreferrer">0x06cd…4cf9</a><span>13,949 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x29efedd968f92e4de7a6725da2681e2eb9ab6293" target="_blank" rel="noopener noreferrer">0x29ef…6293</a><span>12,733 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x287cfafede3e1f2fbd45e59b8d67f917591e5301" target="_blank" rel="noopener noreferrer">0x287c…5301</a><span>11,340 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x06cdedf4c792981846264493882c5d4feda64cf9" target="_blank" rel="noopener noreferrer">0x06cd…4cf9</a><span>14,047 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x29efedd968f92e4de7a6725da2681e2eb9ab6293" target="_blank" rel="noopener noreferrer">0x29ef…6293</a><span>13,901 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x51c56a45be22824e3ac135a5fc2e402021a5c475" target="_blank" rel="noopener noreferrer">0x51c5…c475</a><span>12,869 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x287cfafede3e1f2fbd45e59b8d67f917591e5301" target="_blank" rel="noopener noreferrer">0x287c…5301</a><span>11,383 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x01c35a87b907216adf72feeda6b83e6d1d3696f5" target="_blank" rel="noopener noreferrer">0x01c3…96f5</a><span>10,856 pts</span></li>
         <li><a href="https://etherscan.io/address/0x08f2321226147c55070876e97765afb55c730ba4" target="_blank" rel="noopener noreferrer">0x08f2…0ba4</a><span>10,452 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x99fa48ccea8a38cde6b437450ff9bbddafaa4fc8" target="_blank" rel="noopener noreferrer">0x99fa…4fc8</a><span>10,024 pts</span></li>
-        <li><a href="https://etherscan.io/address/0xb9ce276a385fd418f4a6cc48f496f652559782ba" target="_blank" rel="noopener noreferrer">0xb9ce…82ba</a><span>9,893 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x7dd858f668ef8d15f54c7fae484e6287def2c4db" target="_blank" rel="noopener noreferrer">0x7dd8…c4db</a><span>10,404 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x99fa48ccea8a38cde6b437450ff9bbddafaa4fc8" target="_blank" rel="noopener noreferrer">0x99fa…4fc8</a><span>10,297 pts</span></li>
+        <li><a href="https://etherscan.io/address/0xb9ce276a385fd418f4a6cc48f496f652559782ba" target="_blank" rel="noopener noreferrer">0xb9ce…82ba</a><span>10,222 pts</span></li>
+        <li><a href="https://etherscan.io/address/0xa6249f1c007bd2d73799d05b4acddb1553aa9874" target="_blank" rel="noopener noreferrer">0xa624…9874</a><span>9,855 pts</span></li>
         <li><a href="https://etherscan.io/address/0xf33ce75baed614c6d41246ecb8d076e2ceedd3fe" target="_blank" rel="noopener noreferrer">0xf33c…d3fe</a><span>9,807 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x01c35a87b907216adf72feeda6b83e6d1d3696f5" target="_blank" rel="noopener noreferrer">0x01c3…96f5</a><span>9,792 pts</span></li>
-        <li><a href="https://etherscan.io/address/0xa6249f1c007bd2d73799d05b4acddb1553aa9874" target="_blank" rel="noopener noreferrer">0xa624…9874</a><span>9,783 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x296f7b91f2fd2cfb536166a166992d89ef3323fc" target="_blank" rel="noopener noreferrer">0x296f…23fc</a><span>9,459 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x24efe17913f9b81c0a384580f9e6429adb69ff3f" target="_blank" rel="noopener noreferrer">0x24ef…ff3f</a><span>9,319 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x2aeaefe1f89cfc630b042dee87fc757b3b4aef77" target="_blank" rel="noopener noreferrer">0x2aea…ef77</a><span>9,010 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x3bc3c8af8cfe3dfc9ba1a57c7c3b653e3f6d6951" target="_blank" rel="noopener noreferrer">0x3bc3…6951</a><span>8,883 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x296f7b91f2fd2cfb536166a166992d89ef3323fc" target="_blank" rel="noopener noreferrer">0x296f…23fc</a><span>9,593 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x24efe17913f9b81c0a384580f9e6429adb69ff3f" target="_blank" rel="noopener noreferrer">0x24ef…ff3f</a><span>9,357 pts</span></li>
       </ol>
-      <details class="fold" data-list="/crowd/lists/swarm.html?v=bbc1e0e8"><summary>All 3,395</summary><div class="fold-body"><a href="/crowd/lists/swarm.html?v=bbc1e0e8">Open the list</a></div></details>
+      <details class="fold" data-list="/crowd/lists/swarm.html?v=e4773610"><summary>All 3,511</summary><div class="fold-body"><a href="/crowd/lists/swarm.html?v=e4773610">Open the list</a></div></details>
       <!-- swarm:end -->
     </section>
 
     <section class="cat" aria-labelledby="ceremonies">
-      <div class="sec"><h2 id="ceremonies">Ceremonies</h2><a class="act" href="/praxis/">Contribute →</a></div>
+      <div class="sec"><h2 id="ceremonies">Ceremonies</h2><a class="act" href="/praxis/">See it →</a></div>
       <h3>Tacit Praxis ceremony</h3>
       <!-- praxis:begin -->
-      <p class="line" data-n="241">241 contributions.</p>
+      <p class="line" data-n="265">265 contributions.</p>
       <ul class="chips">
         <li><a href="https://x.com/tacitfinance" target="_blank" rel="noopener noreferrer">Tacit <i>×2</i></a></li>
         <li><a href="https://etherscan.io/address/0x86e9fb71205a344baf5bbaedd0af5aa6f9b1ba27" target="_blank" rel="noopener noreferrer">0x86e9…ba27</a></li>
@@ -855,7 +887,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <li><a href="https://etherscan.io/address/0x4E3de9aA60Ef5606b9a7b0dF9752dC878246ef61" target="_blank" rel="noopener noreferrer">0x4E3d…ef61</a></li>
         <li><a href="https://etherscan.io/address/0x036Eb513dADc2eEaCe61846786C93681Ea44E3fd" target="_blank" rel="noopener noreferrer">leom</a></li>
         <li><a href="https://etherscan.io/address/0x0ee6De2d75df1Da09BA0E5E410b2E2DFa5b3a295" target="_blank" rel="noopener noreferrer">0xkns</a></li>
-        <li><a href="https://etherscan.io/address/0x7dC6237dE068D2cDf1026F897a091daC1376087b" target="_blank" rel="noopener noreferrer">0x7dC6…087b</a></li>
+        <li><a href="https://etherscan.io/address/0x7dC6237dE068D2cDf1026F897a091daC1376087b" target="_blank" rel="noopener noreferrer">0x7dC6…087b <i>×2</i></a></li>
         <li><a href="https://etherscan.io/address/0x04D1C2bc25288A8F062687404250A423aF15937c" target="_blank" rel="noopener noreferrer">valphy</a></li>
         <li><a href="https://etherscan.io/address/0x22ea0f1276c00d57fbde90f4540b795f567417db" target="_blank" rel="noopener noreferrer">solo-22ea0f12-14-35684</a></li>
         <li><a href="https://etherscan.io/address/0xD2F0F8e0478189744535B184581Bc481624D2c81" target="_blank" rel="noopener noreferrer">0xD2F0…2c81</a></li>
@@ -913,6 +945,28 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <li><a href="https://etherscan.io/address/0xCdF98a5Fe05946D57D683349577E5dBfA6D010BD" target="_blank" rel="noopener noreferrer">A</a></li>
         <li><a href="https://etherscan.io/address/0x27F9A9491d953363ae1284878F540c160E3EcbD3" target="_blank" rel="noopener noreferrer">arcanum</a></li>
         <li><a href="https://etherscan.io/address/0x4Eb12DEd1F755E4522eee894d95C7AB8f594D818" target="_blank" rel="noopener noreferrer">XinXon</a></li>
+        <li><a href="https://etherscan.io/address/0xfB8613d6A851F3d597124fa8687998b23375fcF2" target="_blank" rel="noopener noreferrer">noir</a></li>
+        <li><a href="https://etherscan.io/address/0x3ABd0049076114cA272389D7CBaA91b3639a8f50" target="_blank" rel="noopener noreferrer">Noah</a></li>
+        <li><a href="https://etherscan.io/address/0x19c1bb001faa97bd0a07ac75719f380787ae4759" target="_blank" rel="noopener noreferrer">PulseChain</a></li>
+        <li><a href="https://etherscan.io/address/0x4fcb2161e087F3A4153545A25304Bd4E123A0e07" target="_blank" rel="noopener noreferrer">Eiswald</a></li>
+        <li><a href="https://etherscan.io/address/0x29Fc9f79E9E23bAD9a4694622bc6e599d9256f38" target="_blank" rel="noopener noreferrer">0x29Fc…6f38</a></li>
+        <li><a href="https://etherscan.io/address/0xC76b456Fe5cDdDdE98DEaE104b7551E92AD610AB" target="_blank" rel="noopener noreferrer">0xC76b…10AB</a></li>
+        <li><a href="https://etherscan.io/address/0x16f66FA4623C55BF851D3462667448fFB8E3a5f4" target="_blank" rel="noopener noreferrer">0x16f6…a5f4</a></li>
+        <li><a href="https://etherscan.io/address/0xDFF5641aFF8cf1708032b8a032122cA7f59A0a6F" target="_blank" rel="noopener noreferrer">0xDFF5…0a6F</a></li>
+        <li><a href="https://etherscan.io/address/0x95BC3Da2C98C2a59da9D5733C065184A73CEDacC" target="_blank" rel="noopener noreferrer">0x95BC…DacC</a></li>
+        <li><a href="https://etherscan.io/address/0x3CDC87BABF7B4E5d4B39375BD7BaE5034b379bdB" target="_blank" rel="noopener noreferrer">MrJA</a></li>
+        <li><a href="https://etherscan.io/address/0x6E90F07B9F7b77eabefDe6577c61ad7eAE80B1B2" target="_blank" rel="noopener noreferrer">0x6E90…B1B2</a></li>
+        <li><a href="https://etherscan.io/address/0x4da910b4948fDD39D8A222843fB6AA44F96Ab457" target="_blank" rel="noopener noreferrer">0x4da9…b457</a></li>
+        <li><a href="https://etherscan.io/address/0x8aD2951cda576EBbEe9Ec34a0150BE9CDF47F41b" target="_blank" rel="noopener noreferrer">john</a></li>
+        <li><a href="https://etherscan.io/address/0xaC2bED8EA5398820FB1A4A4b418Dd0A21e1bC6EA" target="_blank" rel="noopener noreferrer">0xaC2b…C6EA</a></li>
+        <li><a href="https://etherscan.io/address/0xC3a834E7750b9E0B3Bac1071f1d7B7d5A892AdD8" target="_blank" rel="noopener noreferrer">0xC3a8…AdD8</a></li>
+        <li><a href="https://etherscan.io/address/0x53fA747DeDC9B9820058b9076FBb00f9e5274075" target="_blank" rel="noopener noreferrer">0x53fA…4075</a></li>
+        <li><a href="https://etherscan.io/address/0xB7B2a7A16AB5A3F3bc821F911E5198D6F2fF47CA" target="_blank" rel="noopener noreferrer">0xB7B2…47CA</a></li>
+        <li><a href="https://etherscan.io/address/0x036b7F9C493f3eDfEF6450342BCA5e2EFf16Fba2" target="_blank" rel="noopener noreferrer">0x036b…Fba2</a></li>
+        <li><a href="https://etherscan.io/address/0x29ebd89e78bff4874100b4a895ec84facecf7ef2" target="_blank" rel="noopener noreferrer">solo-29ebd89e-5-79101</a></li>
+        <li><a href="https://etherscan.io/address/0x4113bdcdad734fe3a4911f8fb069a01f5a88ec8a" target="_blank" rel="noopener noreferrer">s5-4113bdcd-18-79104</a></li>
+        <li><a href="https://etherscan.io/address/0x6c3BB3aa9113B642Bf3A43124c3CcC5bf7Fd8502" target="_blank" rel="noopener noreferrer">A</a></li>
+        <li><a href="https://etherscan.io/address/0xb1feea04bd78b95289a7578fac4ab844ac6a4156" target="_blank" rel="noopener noreferrer">solo-b1feea04-3-79105</a></li>
       </ul>
       <!-- praxis:end -->
       <!-- closed:begin -->
@@ -958,12 +1012,12 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <div class="sec"><h2 id="holders">Holders</h2><a class="act" href="/govern/">Govern →</a></div>
       <p class="line">TAC holders are Tacit's DAO.</p>
       <!-- holders:begin -->
-      <div class="dao" data-n="6223" data-btc="3431">
+      <div class="dao" data-n="6742" data-btc="3560">
         <div class="chain"><img src="/tac-logo-200.png?v=303608c1" alt="" width="52" height="52" loading="lazy" decoding="async">
-          <p><b>2,792</b><span>TAC wallets on Ethereum</span></p>
+          <p><b>3,182</b><span>TAC wallets on Ethereum</span></p>
           <p class="links"><a href="https://etherscan.io/token/0xA1313eb9f3A445606D9583bcAc3ebeB56a858279" target="_blank" rel="noopener noreferrer">Etherscan ↗</a></p></div>
         <div class="chain"><img src="/tac-logo-200.png?v=303608c1" alt="" width="52" height="52" loading="lazy" decoding="async">
-          <p><b>3,431</b><span>TAC wallets on Bitcoin</span></p>
+          <p><b>3,560</b><span>TAC wallets on Bitcoin</span></p>
           <p class="links"><a href="https://tacitscan.io/assets/f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b" target="_blank" rel="noopener noreferrer">tacitscan ↗</a><a href="https://uniscan.cc/tacit/f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b" target="_blank" rel="noopener noreferrer">Uniscan ↗</a></p></div>
       </div>
       <!-- holders:end -->
@@ -974,25 +1028,25 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <section class="cat" aria-labelledby="nfts">
       <div class="sec"><h2 id="nfts">NFTs</h2></div>
       <!-- nfts:begin -->
-      <div class="closed" data-n="4351">
+      <div class="closed" data-n="4142">
         <div class="cer">
           <h3>zOrgz</h3>
           <div class="art"><img src="/crowd/art/zorg-42.svg?v=4ba80f93" alt="zOrg #42" title="zOrg #42" width="72" height="72" loading="lazy" decoding="async"><img src="/crowd/art/zorg-7.svg?v=4f791c19" alt="zOrg #7" title="zOrg #7" width="72" height="72" loading="lazy" decoding="async"><img src="/crowd/art/zorg-1337.svg?v=87ec291c" alt="zOrg #1337" title="zOrg #1337" width="72" height="72" loading="lazy" decoding="async"><img src="/crowd/art/zorg-2500.svg?v=029e1619" alt="zOrg #2500" title="zOrg #2500" width="72" height="72" loading="lazy" decoding="async"><img src="/crowd/art/zorg-100.svg?v=294cf0b9" alt="zOrg #100" title="zOrg #100" width="72" height="72" loading="lazy" decoding="async"></div>
-          <p class="line">10,000 cards held by 1,602 addresses.</p>
-          <details class="fold" data-list="/crowd/lists/zorgz.html?v=8e17583e"><summary>All 10,000, by owner</summary><div class="fold-body"><a href="/crowd/lists/zorgz.html?v=8e17583e">Open the list</a></div></details>
+          <p class="line">10,000 cards held by 1,608 addresses.</p>
+          <details class="fold" data-list="/crowd/lists/zorgz.html?v=677e90b1"><summary>All 10,000, by owner</summary><div class="fold-body"><a href="/crowd/lists/zorgz.html?v=677e90b1">Open the list</a></div></details>
         </div>
         <div class="cer">
           <h3>Zombi</h3>
           <div class="art"><img src="/zombi/assets/nft/era-1.png?v=517ad66f" alt="Zombi #1" title="Zombi #1" width="72" height="72" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-500.png?v=6e219040" alt="Zombi #500" title="Zombi #500" width="72" height="72" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-2500.png?v=2d7fd1a0" alt="Zombi #2500" title="Zombi #2500" width="72" height="72" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-7777.png?v=f9c5f94e" alt="Zombi #7777" title="Zombi #7777" width="72" height="72" loading="lazy" decoding="async"><img src="/zombi/assets/nft/zorg-14.png?v=21fae29e" alt="Zorgified #14" title="Zorgified #14" width="72" height="72" loading="lazy" decoding="async"></div>
-          <p class="line">10,000 cards held by 2,967 addresses. Z marks a Zorgified Zombi.</p>
+          <p class="line">10,000 cards held by 2,763 addresses. Z marks a Zorgified Zombi.</p>
           <p class="note">Minted with a signed statement of support for our recovery fork research and plan. <a href="/zombi/">Project Zombi →</a></p>
-          <details class="fold" data-list="/crowd/lists/zombi.html?v=ef049a10"><summary>All 10,000, by owner</summary><div class="fold-body"><a href="/crowd/lists/zombi.html?v=ef049a10">Open the list</a></div></details>
+          <details class="fold" data-list="/crowd/lists/zombi.html?v=64650a86"><summary>All 10,000, by owner</summary><div class="fold-body"><a href="/crowd/lists/zombi.html?v=64650a86">Open the list</a></div></details>
         </div>
       </div>
       <!-- nfts:end -->
     </section>
       <!-- updated:begin -->
-      <p class="updated">Updated <time datetime="2026-12-02">2026-12-02</time></p>
+      <p class="updated">Updated <time datetime="2026-12-05">2026-12-05</time></p>
       <!-- updated:end -->
   </main>
 
@@ -1022,6 +1076,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/crowd/app.js?cb=922821df"></script>
+<script type="module" src="/crowd/app.js?cb=54b5ef4a"></script>
 </body>
 </html>

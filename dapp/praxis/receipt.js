@@ -35,8 +35,9 @@ export async function verifyReceipt(r, keyHex = COORDINATOR_KEY, subtle = global
 }
 
 // Each receipt continues the file before it: the first from the base file, each next from the last one's file, and the last is the head.
-// Returns the index of the first receipt that does not link (or -1 when all do, and the head is the last file).
+// The chain must start at the pinned base (BASE_INDEX, BASE_SHA256), not at whatever the transcript names. Returns the index of the first receipt that does not link (or -1 when all do, and the head is the last file).
 export function brokenLink(t) {
+  if (t.base_sha256 !== BASE_SHA256 || t.base_index !== BASE_INDEX) return 0;   // the list must start from Succinct's file, not one of its own
   let prevSha = t.base_sha256, prevIdx = t.base_index;
   const rs = t.receipts || [];
   for (let i = 0; i < rs.length; i++) {
@@ -63,14 +64,16 @@ export function normalHash(s) {
 }
 
 // The post that shares a contribution: its number in the chain and its hash, an invitation to add one, the tags, and the page.
-export function shareUrl(hash, index) {
-  const text = `I contributed to the Tacit Praxis ceremony${Number.isInteger(index) ? `, #${index} in the chain` : ''}.\n\nMy contribution:\n${hash}\n\nAdd yours and earn TAC:\n\n#TAC #Praxis`;
+export function shareUrl(hash, index, closed = false) {
+  const text = `I contributed to the Tacit Praxis ceremony${Number.isInteger(index) ? `, #${index} in the chain` : ''}.\n\nMy contribution:\n${hash}\n\n${closed ? '' : 'Add yours and earn TAC:\n\n'}#TAC #Praxis`;
   return `https://twitter.com/intent/tweet?${new URLSearchParams({ text, url: PAGE_URL })}`;
 }
 
 // The post anyone can make about the ceremony, before or without contributing.
-export function pageShareUrl() {
-  const text = 'The Tacit Praxis ceremony is open: add your randomness to a shared key and earn TAC for it.\n\n#TAC #Praxis';
+export function pageShareUrl(closed = false) {
+  const text = closed
+    ? 'Smart contracts on Bitcoin, without changing Bitcoin.\n\nThe Tacit Praxis ceremony is done: 283 contributions, sealed with Bitcoin block 978520, and the key is public.\n\n#TAC #Praxis'
+    : 'The Tacit Praxis ceremony is open: add your randomness to a shared key and earn TAC for it.\n\n#TAC #Praxis';
   return `https://twitter.com/intent/tweet?${new URLSearchParams({ text, url: PAGE_URL })}`;
 }
 

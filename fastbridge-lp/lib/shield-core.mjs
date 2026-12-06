@@ -44,14 +44,16 @@ export async function waitMined(ux, txHash, { tries = 90, delayMs = 4000 } = {})
 
 // The settle. A relay that is not sending settles (its sender is under its gas floor) only proves: this address then sends the settle itself, after a
 // call that shows the pool would take it, `turn` taking its place among the address's other sends. The deposit is on the chain either way.
-export async function settleDeposit({ ux, key, address, sent, turn = (fn) => fn(), say = () => {} }) {
+// `forceSelf`: the settle is sent from this address even though the relay is ok, for a relay that refuses the free settle (its day's budget is used up): the relay still proves, and the
+// address pays the gas of the one settle call. (The call is checked first with an eth_call, so a deposit that is settled already sends nothing.)
+export async function settleDeposit({ ux, key, address, sent, turn = (fn) => fn(), say = () => {}, forceSelf = false }) {
   const relayState = await ux.relay.state().then((s) => (s && s.state) || null).catch(() => null);
-  const own = relayState != null && relayState !== 'ok';
+  const own = forceSelf || (relayState != null && relayState !== 'ok');
   const selfSettle = own ? (x) => turn(async () => {
     if (!x || !x.publicValues || !x.proof) throw new Error('there is no proof to send');
     await ux.rpc('eth_call', [{ from: address, to: ux.cfg.pool, data: ux.settleCalldata(x) }, 'latest']);
     return ux.settleFromAccount({ settlerPriv: key, publicValues: x.publicValues, proof: x.proof, memos: x.memos || [] });
   }) : null;
-  say(own ? `the relay is ${relayState}: it proves, and this address sends the settle…` : 'asking the relay to settle it into private notes…');
+  say(own ? `${forceSelf ? 'asked to send it from this address' : `the relay is ${relayState}`}: it proves, and this address sends the settle…` : 'asking the relay to settle it into private notes…');
   return ux.submitWrapSettle({ built: sent, depositTx: sent.txHash, ...(selfSettle ? { selfSettle } : {}) });
 }

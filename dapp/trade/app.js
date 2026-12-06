@@ -16,7 +16,7 @@ import { maskedAvatarSeed, walletAvatarSrc, walletMasked } from '/wallet-avatar.
 import { tabKeyRead } from '/tab-key.js?cb=18dd5b40';
 import { makeConnect, UserStopped } from '/trade/connect.js?cb=0b907510';
 import { takeEarly, hedgedRpc, nodeHealth, shareReads } from '/trade/rpc.js';
-import { mountFarm } from '/trade/farm.js?cb=6111c81f';
+import { mountFarm } from '/trade/farm.js?cb=a9799094';
 import { mountLimit } from '/trade/limit.js?cb=a4f079fd';
 import { grp, sig, group, satsFmt, day as dayFmt, warm as warmFormatters } from '/trade/fmt.js?cb=172824e5';
 import { makePointsNote } from '/points-note.js?cb=40738db7';
@@ -832,7 +832,7 @@ function notify(msg, kind = '', ms = 5000) {
 const pageWallet = () => (W.account && W.prov && !W.prov.isWalletConnect ? { uuid: W.uuid, address: W.account } : null);
 let bitcoinP = null;
 function getBitcoin() {
-  return (bitcoinP ||= import('/trade/btc.js?cb=a39a83cb').then((m) => (bitcoin = m.makeBitcoin({
+  return (bitcoinP ||= import('/trade/btc.js?cb=7178cd06').then((m) => (bitcoin = m.makeBitcoin({
     notify, wallet: pageWallet, onChange: () => syncMe(),
     onTraded: (t) => { noteBitcoinTrade(t); loadBitcoin().then(paintAll).catch(() => {}); },
   }))).catch((e) => { bitcoinP = null; throw e; }));
@@ -1030,16 +1030,24 @@ const ethPxFmt = (v) => (D.ethUsd ? usd(v) : `${sig(v)} ETH`);
 const btcPx = (sats) => (D.btcUsd ? (sats * D.btcUsd) / 1e8 : sats);
 const btcPxFmt = (v) => (D.btcUsd ? usd(v) : `${satsFmt(v)} sats`);
 const tacFmt = (n) => grp(n, n >= 100 ? 0 : 2);
+// Each level's price as the ladder shows it. In dollars, three figures can name two neighbouring levels alike ($0.896 for both 1,499 and 1,500 sats):
+// those levels get one more figure, up to three more, until they read apart. In sats every level already reads apart.
+const usdMore = (x, k) => (!k ? usd(x) : x >= 1000 ? `$${grp(x, k)}` : x >= 1 ? `$${x.toFixed(2 + k)}` : `$${x.toPrecision(3 + k)}`);
+function btcLevelPx(units) {
+  if (!D.btcUsd) return units.map((u) => btcPxFmt(btcPx(u)));
+  const at = (j, k) => usdMore(btcPx(units[j]), k);
+  return units.map((u, i) => { let k = 0; while (k < 3 && [i - 1, i + 1].some((j) => j >= 0 && j < units.length && units[j] !== u && at(j, k) === at(i, k))) k++; return at(i, k); });
+}
 const left = (t) => { const d = t - now(); return d <= 0 ? 'now' : d < 3600 ? `${Math.ceil(d / 60)} min` : d < 172800 ? `${Math.round(d / 3600)} h` : `${Math.round(d / 86400)} days`; };
 const ZSWAP_LINK = `<a href="${ZSWAP_HOST}" target="_blank" rel="noopener noreferrer">Place an order on zSwap ↗</a>`;
 const BOOK_ROWS = 8;
 function stackBook({ asks, bids, totalHead, mid, levels = false, kind = '', fold = null, askTotal = asks.length }) {
   const show = (l) => (S.bookAll ? l : l.slice(0, BOOK_ROWS)), a = show(asks), b = show(bids);
   const cum = (l) => { let t = 0; return l.map((x) => (t += x.depth)); };
-  const ac = cum(a), bc = cum(b), max = Math.max(ac.at(-1) || 0, bc.at(-1) || 0) || 1;
+  const ac = cum(a), bc = cum(b), most = { ask: ac.at(-1) || 1, bid: bc.at(-1) || 1 };          // each side shaded on its own scale, so a thin side still reads
   const row = (x, side, c) => {
-    const inner = `<span class="p">${esc(x.price)}${x.small ? `<small>${esc(x.small)}</small>` : ''}</span><span class="a${x.tag && !x.mine ? ' tagged' : ''}">${x.mine ? '<i class="ob-tag">yours</i>' : x.tag ? `<i class="ob-tag ${x.tagKind}">${esc(x.tag)}</i>` : ''}${esc(x.amount)}</span><span class="t">${esc(x.total)}</span>`;
-    const cls = `ob-row ${side}${x.take ? ' take' : ''}${x.mine ? ' mine' : ''}${x.tagKind === 'slow' ? ' slow' : ''}`, style = `--w:${Math.max(1, Math.round((c / max) * 100))}%`;
+    const inner = `<span class="p">${esc(x.price)}${x.small ? `<small>${esc(x.small)}</small>` : ''}${x.n ? `<i class="ob-n" title="${esc(x.nTitle || '')}">${esc(x.n)}</i>` : ''}</span><span class="a${x.tag && !x.mine ? ' tagged' : ''}">${x.mine ? '<i class="ob-tag">yours</i>' : x.tag ? `<i class="ob-tag ${x.tagKind}">${esc(x.tag)}</i>` : ''}${esc(x.amount)}</span><span class="t">${esc(x.total)}</span>`;
+    const cls = `ob-row ${side}${x.take ? ' take' : ''}${x.mine ? ' mine' : ''}${x.tagKind === 'slow' ? ' slow' : ''}`, style = `--w:${Math.max(1, Math.round((c / most[side]) * 100))}%`;
     return x.attrs && !x.mine ? `<button type="button" class="${cls}" style="${style}" title="${esc(x.title)}" aria-label="${esc(x.label)}" ${x.attrs}>${inner}</button>` : `<div class="${cls}" style="${style}" title="${esc(x.title)}">${inner}</div>`;
   };
   const hidden = asks.length - a.length + bids.length - b.length;
@@ -1171,8 +1179,8 @@ function lastSpan() {
 }
 function btcStack(b, live) {
   // (`pre`: the levels already made, so the asks can be drawn without the far ones; they sort last, so each drawn level keeps its index for the press that primes the sheet)
-  const lvs = (rows, ask, pre = null) => { let upTo = 0; return (pre || ladderLevels(rows, ask ? 'ask' : 'bid')).map((l, i) => {
-    const amt = Number(l.amount) / 1e8, px = btcPxFmt(btcPx(l.unit)), ends = ask ? Math.min(...l.rows.map((r) => r.expiry).filter(Boolean)) : 0;
+  const lvs = (rows, ask, pre = null) => { let upTo = 0; const ls = pre || ladderLevels(rows, ask ? 'ask' : 'bid'), pxs = btcLevelPx(ls.map((l) => l.unit)); return ls.map((l, i) => {
+    const amt = Number(l.amount) / 1e8, px = pxs[i], ends = ask ? Math.min(...l.rows.map((r) => r.expiry).filter(Boolean)) : 0;
     // the same two marks the Bitcoin market's own book carries: a bid that waits for its bidder, and TAC the bridge to Ethereum does not track
     const slow = !ask && l.flag === 'manual', stay = ask && l.flag !== 'mine' ? l.rows.filter((r) => lots.state.get(r.id) === 'untracked').length : 0;
     // (and a third: TAC nothing certain is known of yet, made since the bridge last looked, which can be half a day ago, or not read yet. It is marked as its own thing, once the
@@ -1184,7 +1192,7 @@ function btcStack(b, live) {
     const why = (stay ? `${stay === l.count ? 'The' : `${stay} of these listings: the`} bridge to Ethereum does not track this TAC. It trades on Bitcoin and may never be able to cross. ${openSaid}` : openSaid)
       + (ask ? (l.flag === 'maker' ? `${l.count > 1 ? `${l.count} offers` : 'one offer'}, each taken whole once its seller confirms (usually seconds)` : l.count > 1 ? `${l.count} listings, each taken whole` : 'one listing, taken whole') : l.flag === 'auto' ? 'settles within minutes' : 'sells only when the bidder is online, which can take hours');
     if (l.flag !== 'mine') upTo += amt;
-    return { price: px, small: [D.btcUsd ? `${satsFmt(l.unit)} sats` : '', l.count > 1 ? `${l.count} listings` : ''].filter(Boolean).join(' · '), amount: tacFmt(amt), total: satsFmt(l.sats), depth: l.sats, mine: l.flag === 'mine',
+    return { price: px, small: D.btcUsd ? `${satsFmt(l.unit)} sats` : '', n: l.count > 1 ? `×${l.count}` : '', nTitle: `${l.count} listings`, amount: tacFmt(amt), total: satsFmt(l.sats), depth: l.sats, mine: l.flag === 'mine',
       tag: slow ? 'slow' : stay ? (stay === l.count ? 'no bridge' : 'part no bridge') : open ? (open === l.count ? 'not checked' : 'part not checked') : '', tagKind: slow ? 'slow' : stay ? 'stay' : open ? 'young' : '',
       attrs: live ? `data-btc="${ask ? 'buy' : 'sell'}" data-i="${i}"` : '', title: `${why}${Number.isFinite(ends) && ends ? ` · ends in ${left(ends)}` : ''}.${live ? ` Click to ${ask ? 'buy' : 'sell'} up to this price.` : ''}`,
       label: `${ask ? 'Buy' : 'Sell'} ${tacFmt(upTo)} TAC in all, ${ask ? 'up' : 'down'} to ${px} each` };

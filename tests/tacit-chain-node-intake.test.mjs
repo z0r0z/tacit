@@ -14,7 +14,7 @@ import { assetField } from '../dapp/tacit-chain-wallet.js';
 import { makeChainClient } from '../dapp/tacit-chain-client.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const BIN = join(HERE, '../contracts/sp1/confidential/tacit-block/node/target/release/tacit-block-node');
+const BIN = process.env.CHAIN_NODE_BIN || join(HERE, '../contracts/sp1/confidential/tacit-block/node/target/release/tacit-block-node');
 const D = join(HERE, '../dapp/btc-pool/');
 const PORT = 19800 + Math.floor(Math.random() * 90);
 const LEADER = `http://127.0.0.1:${PORT}`;
@@ -67,7 +67,7 @@ try {
   assert.deepEqual(held.permit, { ...good, fee: '123450000000000000' }, 'the permit is kept in one form, with only its own fields');
   const saved = JSON.parse(readFileSync(FILE, 'utf8'));
   assert.equal(saved.length, 1);
-  assert.deepEqual(Object.keys(saved[0].body).sort(), ['back', 'data', 'memos', 'opMemos', 'permit', 'proof', 'publics'], 'only the submission\'s own fields are written down');
+  assert.deepEqual(Object.keys(saved[0].body).sort(), ['announce', 'back', 'data', 'memos', 'opMemos', 'permit', 'proof', 'publics'], 'only the submission\'s own fields are written down');
   assert.ok(readFileSync(FILE).length < 400_000, `the file is small (${readFileSync(FILE).length} bytes), not 3 MB`);
   assert.deepEqual((await api('GET', '/pending-notes')).leaves, [], 'a shield is no one\'s incoming payment');
 

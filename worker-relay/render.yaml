@@ -230,12 +230,6 @@ services:
       # nearly every op for about the gap (an unwrap sat 46 s before it was offered to a GPU) for a saving of one settle's gas on the few that did share one.
       - key: SETTLE_BATCH_WAIT_MAX_SECS
         value: "15"
-      # How long a submitted settle is given to land before the next round repeats it with three times the tip. Measured over
-      # 37 settles (2026-10-16): the ones that land at the first tip do so inside ~50 s, the rest sat out the whole 90 s and
-      # landed within seconds of the repeat, so a shorter round brings a third of settles forward by ~40 s for the few that
-      # would have landed late at the low tip paying the higher one.
-      - key: SETTLE_RECEIPT_WAIT_MS
-        value: "48000"
       # Tacit's prover board first (lib/board-prover.js): a settle proof is offered to the workers pulling from the API's
       # /prover/* routes (worker/src/prover-board.js, tokens in the API's PROVER_WORKER_TOKENS) for PROVER_BOARD_WAIT_SECS,
       # then goes to the prover network as before. Off until a worker runs.
@@ -247,7 +241,9 @@ services:
       # the public mempool; several endpoints mean one refusing a valid tx does not discard a paid proof.
       - key: SETTLE_RPC_URLS
         value: "https://rpc.flashbots.net/fast?hint=hash,https://rpc.mevblocker.io/fullprivacy,https://rpc.beaverbuild.org,https://rpc.titanbuilder.xyz,https://rpc.lightspeedbuilder.info"
-      # Rounds of a few blocks, not a minute: with five routes a settle that is going to be included is, within two or three blocks.
+      # How long a submitted settle is given to land before the next round repeats it with three times the tip. Rounds of a few
+      # blocks, not a minute: with five routes a settle that is going to be included is, within two or three blocks. Listed once:
+      # of two entries for a key, the 2026-12-03 blueprint sync took the first.
       - key: SETTLE_RECEIPT_WAIT_MS
         value: "24000"
       - key: SETTLE_LATE_WAIT_MS
@@ -503,91 +499,9 @@ services:
   # Always-on web service: Bitcoin-native shielded pool replay (src/btc-pool-indexer.js). Replays 0x6C/0x6D
   # envelopes from raw blocks and serves roots, Merkle paths, the note feed, nullifier and exit status.
   # Client proofs are verified natively in process against the key pinned in dapp/btc-pool/pin.json; without
-  # it the service halts at the first pool envelope rather than diverge.
-  #
+  # it the service halts at the first pool envelope rather than diverge. Keyless, public, flagged experimental.
   # Built from the repo root with its own Dockerfile: the image needs worker/ and dapp/ files that the
   # worker-relay context cannot reach.
-  - type: web
-    name: tacit-btc-pool
-    runtime: docker
-    rootDir: .
-    dockerfilePath: ./worker-relay/Dockerfile.btc-pool
-    dockerContext: .
-    plan: starter
-    region: oregon
-    dockerCommand: node src/btc-pool-indexer.js
-    healthCheckPath: /health
-    autoDeploy: false
-    disk:
-      name: btc-pool-db
-      mountPath: /var/lib/tacit-btc-pool
-      sizeGB: 1
-    envVars:
-      # DELIBERATELY NOT `fromGroup: tacit-relay-shared`: public, read-only, signs nothing. It must not carry
-      # RELAY_KEY, BOX_TOKEN or NETWORK_PRIVATE_KEY.
-      - key: BTC_POOL_NETWORK
-        value: signet
-      # Replay starts here; set to the first block that can carry a pool envelope. Changing it requires a
-      # fresh database.
-      - key: BTC_POOL_START_HEIGHT
-        value: "323699"
-      - key: BTC_POOL_ESPLORA
-        value: https://mempool.space/signet/api
-      - key: BTC_POOL_CONFIRMATIONS
-        value: "1"
-      - key: BTC_POOL_POLL_SECS
-        value: "30"
-      - key: BTC_POOL_DB
-        value: /var/lib/tacit-btc-pool/btc-pool-halo2-323699.db
-      - key: PORT
-        value: "10000"
-
-  # Always-on web service: the same replay plus the pool relayer (src/lib/btc-pool-relayer.js), mounted at
-  # /btc-pool/relay because BTC_POOL_RELAYER_* keys are set. Kept separate from tacit-btc-pool so the public
-  # indexer stays keyless. The relayer key holds only its own signet coins: one confirmed coin is reserved as
-  # each batch's carrier bind, the rest fund commits.
-  - type: web
-    name: tacit-btc-pool-relay
-    runtime: docker
-    rootDir: .
-    dockerfilePath: ./worker-relay/Dockerfile.btc-pool
-    dockerContext: .
-    plan: starter
-    region: oregon
-    dockerCommand: node src/btc-pool-indexer.js
-    healthCheckPath: /health
-    autoDeploy: false
-    disk:
-      name: btc-pool-relay-db
-      mountPath: /var/lib/tacit-btc-pool
-      sizeGB: 1
-    envVars:
-      # DELIBERATELY NOT `fromGroup: tacit-relay-shared`: it holds only its own signet relayer keys.
-      - key: BTC_POOL_NETWORK
-        value: signet
-      - key: BTC_POOL_START_HEIGHT
-        value: "323699"
-      - key: BTC_POOL_ESPLORA
-        value: https://mempool.space/signet/api
-      - key: BTC_POOL_CONFIRMATIONS
-        value: "1"
-      - key: BTC_POOL_POLL_SECS
-        value: "30"
-      - key: BTC_POOL_DB
-        value: /var/lib/tacit-btc-pool/btc-pool-relay-halo2-323699.db
-      - key: BTC_POOL_RELAYER_MEMPOOL
-        value: esplora
-      # <asset hex>:<fee units>, comma-separated. Signet cBTC.
-      - key: BTC_POOL_RELAYER_FEES
-        value: "17619b4c65ad462481b74a59dbd566730a4376f07fb0e6ff8beca216044466c5:10"
-      - key: BTC_POOL_RELAYER_BTC_KEY      # signet P2WPKH key, hex — set in the Render dashboard
-        sync: false
-      - key: BTC_POOL_RELAYER_POOL_SEED    # 32-byte hex pool wallet seed — set in the Render dashboard
-        sync: false
-      - key: PORT
-        value: "10000"
-
-  # Mainnet counterpart of tacit-btc-pool, above: same replay, keyless, public, flagged experimental.
   # The replay itself is asset-blind and indexes every asset it sees; which assets are offered is a dapp
   # decision (MAINNET_POOL_ASSETS in dapp/sats/secret.js): TAC and cBTC today.
   - type: web
@@ -628,7 +542,9 @@ services:
       - key: PORT
         value: "10000"
 
-  # Mainnet counterpart of tacit-btc-pool-relay, above. Starts once BTC_POOL_RELAYER_BTC_KEY and
+  # Always-on web service: the same replay plus the pool relayer (src/lib/btc-pool-relayer.js), mounted at
+  # /btc-pool/relay because BTC_POOL_RELAYER_* keys are set. Kept separate from the indexer above so that one
+  # stays keyless. Starts once BTC_POOL_RELAYER_BTC_KEY and
   # BTC_POOL_RELAYER_POOL_SEED are set in the Render dashboard with a freshly generated mainnet keypair,
   # funded with real BTC. Shield works self-funded without this service (the depositor's own wallet
   # broadcasts the commit/reveal, same as any other Tacit Bitcoin op); this is only for gasless relay.
@@ -734,43 +650,9 @@ services:
       - key: PORT
         value: "10000"
 
-  # Always-on web service: Secret Sats signet faucet (src/sats-faucet.js). Keeps FAUCET_TARGET_LISTINGS
-  # pre-authorized cBTC sales listed on the control-plane worker (relisting before expiry and after takes), serves
-  # GET /faucet/status, and drips signet sats on POST /faucet/sats. Signet only.
-  #
-  # Built from the repo root: it loads dapp/tacit.js headlessly. The disk keeps the lot ledger and drip history
-  # (per-address/per-client limits) across restarts; with an empty disk it rebuilds lots from the key's holdings.
-  - type: web
-    name: tacit-sats-faucet
-    runtime: docker
-    rootDir: .
-    dockerfilePath: ./worker-relay/Dockerfile.sats-faucet
-    dockerContext: .
-    plan: starter
-    region: oregon
-    dockerCommand: node src/sats-faucet.js
-    healthCheckPath: /health
-    autoDeploy: false
-    disk:
-      name: sats-faucet-state
-      mountPath: /var/lib/tacit-sats-faucet
-      sizeGB: 1
-    envVars:
-      # DELIBERATELY NOT `fromGroup: tacit-relay-shared`: public, signet-only. It holds only its own signet key.
-      - key: FAUCET_NETWORK
-        value: signet
-      - key: FAUCET_ASSET_ID
-        value: "17619b4c65ad462481b74a59dbd566730a4376f07fb0e6ff8beca216044466c5"
-      - key: FAUCET_STATE
-        value: /var/lib/tacit-sats-faucet/state.json
-      - key: FAUCET_KEY            # signet P2WPKH key, hex — set in the Render dashboard
-        sync: false
-      - key: PORT
-        value: "10000"
-
   # Background worker: sends TAC back for bridges that did not complete (src/bridge-recover.js). Reads the claims the
   # API took in (POST /bridge/recover), checks each again against public chain data and the attested reflection state,
-  # and sends the claimed amount from its own key to the claim's key. Built from the repo root like the faucet (it
+  # and sends the claimed amount from its own key to the claim's key. Built from the repo root (it
   # loads dapp/tacit.js headlessly). No disk: each claim's progress is kept by the API and resolved from chain data.
   - type: worker
     name: tacit-bridge-recover
@@ -794,75 +676,6 @@ services:
         sync: false
       - key: RECOVER_FEE_KEY         # optional: a key whose plain sats top up the fee money — set in the Render dashboard
         sync: false
-
-  # Always-on web service: BIP-352 silent-payment tweak index for signet (src/sp-tweak-index.js). Publishes, per
-  # block, input_hash·A_sum for every transaction with a taproot output; wallets match outputs locally with their
-  # scan key, so the index holds no keys and never learns which outputs matched. Serves GET /sp/tip,
-  # /sp/tweaks/:height, /sp/tweaks?from=&to= and /health. Reads signet from Esplora (block txs pages carry
-  # prevouts, scriptSig and witness). The disk keeps the SQLite index; START_HEIGHT applies to an empty database.
-  - type: web
-    name: tacit-sp-index
-    runtime: docker
-    rootDir: .
-    dockerfilePath: ./worker-relay/Dockerfile.sp-index
-    dockerContext: .
-    plan: starter
-    region: oregon
-    dockerCommand: node src/sp-tweak-index.js
-    healthCheckPath: /health
-    autoDeploy: false
-    disk:
-      name: sp-index-db
-      mountPath: /var/lib/tacit-sp-index
-      sizeGB: 1
-    envVars:
-      # DELIBERATELY NOT `fromGroup: tacit-relay-shared`: public, read-only, holds no secrets.
-      - key: SP_NETWORK
-        value: signet
-      - key: START_HEIGHT
-        value: "322688"
-      - key: PREFETCH
-        value: "8"
-      - key: SP_DB
-        value: /var/lib/tacit-sp-index/index.db
-      - key: PORT
-        value: "10000"
-
-  # Mainnet tweak index: NOT CREATED. Same service against bitcoind v25+ over BTC_RPC_URL: getblock
-  # verbosity 3 reads each input's prevout from the node's undo data, so the node must be unpruned (or still
-  # hold the blocks being indexed); txindex is not needed. Public Esplora is not used on mainnet: ~3,000 transactions a block means ~120 page
-  # requests per block, well past public rate limits. A full index from taproot activation (709632) needs
-  # roughly 10-20 GB of SQLite; wallets only scan back from their birth height, so a later START_HEIGHT works.
-  # - type: web
-  #   name: tacit-sp-index-mainnet
-  #   runtime: docker
-  #   rootDir: .
-  #   dockerfilePath: ./worker-relay/Dockerfile.sp-index
-  #   dockerContext: .
-  #   plan: standard
-  #   region: oregon
-  #   dockerCommand: node src/sp-tweak-index.js
-  #   healthCheckPath: /health
-  #   autoDeploy: false
-  #   disk:
-  #     name: sp-index-mainnet-db
-  #     mountPath: /var/lib/tacit-sp-index
-  #     sizeGB: 20
-  #   envVars:
-  #     - key: SP_NETWORK
-  #       value: mainnet
-  #     - key: START_HEIGHT         # mainnet tip at creation minus the scan window (e.g. 1008 blocks)
-  #       sync: false
-  #     - key: BTC_RPC_URL          # http://host:8332 of a bitcoind — set in the Render dashboard
-  #       sync: false
-  #     - key: BTC_RPC_USER
-  #       sync: false
-  #     - key: BTC_RPC_PASS
-  #       sync: false
-  #     - key: SP_DB
-  #       value: /var/lib/tacit-sp-index/index.db
-  #     - key: PORT
-  #       value: "10000"
 
   # Always-on web service, one per chain: the EVM pool keeper and relayer (src/evm-pool-keeper.js), serving
   # /evm-pool/keeper/{info,quote,relay,receive,deposit,wrap,status}. Enable once the suite is deployed on the chain

@@ -10,8 +10,7 @@
 // Same shape would affect a production user who connects a DIFFERENT
 // signer mid-session without a page reload — not a test-only concern.
 //
-// Setup mirrors tests/stealth-cxfer-signet-e2e.mjs (JSDOM + localStorage
-// shims so dapp/tacit.js can load in node).
+// Setup: JSDOM + localStorage shims so dapp/tacit.js can load in node.
 
 import { JSDOM } from './_jsdom.mjs';
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });

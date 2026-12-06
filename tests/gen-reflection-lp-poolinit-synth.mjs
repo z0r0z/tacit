@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import { makeConfidentialPool } from '../dapp/confidential-pool.js';
 import { computeTxid, computeMerkleRoot, mineHeader, varint, cat, makeCoinbaseForEnvTx } from './btc-mini.mjs';
 import { lpAddKernelSig } from './_swapvar-kernel.mjs';
+import { assertSpendable } from './_reflection-spendable.mjs';
 
 const sha256 = (b) => new Uint8Array(createHash('sha256').update(Buffer.from(b)).digest());
 const pool = makeConfidentialPool({ secp, keccak256: keccak_256, sha256 });
@@ -119,4 +120,5 @@ if (!p || BigInt(p.reserveA) !== deltaA || BigInt(p.reserveB) !== deltaB || BigI
 const sf = pool.commitXY(lpShares, shareR);
 const shareLeaf = pool.btcNoteLeaf(pool.ammDeriveLpAssetId(poolId), sf.cx, sf.cy, '0x' + SHARE_XONLY);
 if (!state._acc.notes.leaves.some((l) => pool.hx(l).toLowerCase() === shareLeaf.toLowerCase())) { console.error('FATAL: FORMED share leaf not onboarded'); process.exit(1); }
+await assertSpendable({ pool, state, coords, header: header_blk, tx: txSpec, height: BLOCK_HEIGHT, vouts: [0] });   // the founder's share
 console.log(JSON.stringify(input));

@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://tacit-fast-board.onrender.com https://tacit-fastbridge-pair-lp.onrender.com https://api.tacit.finance https://tacit-btc-pool-mainnet.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://slipstream.mara.com https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io https://ipfs.filebase.io https://trustless-gateway.link https://ipfs.orbitor.dev https://gateway.pinata.cloud https://tacit-api.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>tacit btc</title>
-<link rel="preload" href="/fonts/newsreader-400-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
 <meta name="description" content="Swap Bitcoin and ETH directly. Your ETH arrives private.">
 <meta property="og:type" content="website">
@@ -24,8 +24,8 @@
 <link rel="preconnect" href="https://ethereum-rpc.publicnode.com" crossorigin>
 <!-- preload-roots: /btc/app.js | | /swap/atomic-market.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/btc/app.js?cb=7a306431">
-<link rel="modulepreload" href="/swap/atomic.js?cb=4a7844bf">
+<link rel="modulepreload" href="/btc/app.js?cb=f09b48db">
+<link rel="modulepreload" href="/swap/atomic.js?cb=3d146a70">
 <link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
 <link rel="modulepreload" href="/trade/rpc.js">
 <link rel="modulepreload" href="/rpc-body.js">
@@ -35,6 +35,7 @@
 <link rel="modulepreload" href="/community-nodes.js">
 <link rel="modulepreload" href="/nodes-pin.js">
 <link rel="modulepreload" href="/trade/fmt.js?cb=172824e5">
+<link rel="modulepreload" href="/tab-key.js?cb=18dd5b40">
 <link rel="modulepreload" href="/trade/poolux.js?cb=59d125e5">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/btc/add-eth.js?cb=989b1293">
@@ -43,7 +44,7 @@
 <link rel="modulepreload" href="/btc/payout.js?cb=3b028d52">
 <link rel="modulepreload" href="/evm-account.js">
 <!-- preload:end -->
-<link rel="stylesheet" href="/swap/card.css?cb=4116969b">
+<link rel="stylesheet" href="/swap/card.css?cb=6be4f890">
 <style>
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 500; font-display: swap; src: url('/fonts/ibm-plex-mono-500-latin.woff2') format('woff2'); }
@@ -127,6 +128,13 @@ html[data-sec="chains/btc"] .hero { padding-top: clamp(8px, 2vh, 20px); }      /
 /* the track record at the top: swaps finished, orange for Bitcoin sold for ETH, blue for ETH sold for Bitcoin (the numbers are darkened toward the ink so they stay readable) */
 .rec { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; margin: 16px auto 0; max-width: 46em; overflow: hidden; background: var(--hair); border: 1px solid var(--hair); border-radius: 14px; box-shadow: 0 14px 28px -26px rgba(0,0,0,.55); }
 .rec[hidden] { display: none; }
+/* the track record, the line over it and the lane are read after the page is drawn: their room is held until then, so nothing under them moves */
+.rec:empty { height: 143px; visibility: hidden; }
+.lane.wait { min-height: 563px; }
+@media (max-width: 480px) { .rec:empty { height: 284px; } }
+@media (max-width: 430px) { .live { min-height: 40px; } .lane.wait { min-height: 555px; } }
+@media (max-width: 380px) { .lane.wait { min-height: 592px; } }
+@media (max-width: 340px) { .lane.wait { min-height: 556px; } }
 .rt { min-width: 0; padding: 12px 10px 11px; text-align: center; background: var(--card); border: 0; border-top: 3px solid var(--hair-2); border-radius: 0; }
 .rt b { display: block; font: 500 22px/1 var(--mono); letter-spacing: -.02em; color: var(--ink); }
 .rt span { display: block; margin-top: 5px; font-size: 10.5px; color: var(--mute); }
@@ -168,7 +176,6 @@ html .lane #atomic .rcpt dd { text-wrap: balance; }      /* a fact that has to b
 .dd .chev { position: absolute; right: 14px; top: 50%; width: 7px; height: 7px; margin-top: -6px; border-right: 1.5px solid var(--mute); border-bottom: 1.5px solid var(--mute); transform: rotate(45deg); transition: transform .25s ease, border-color .15s; }
 .dd[open] > summary .chev { transform: rotate(-135deg); margin-top: -2px; }
 @media (hover: hover) { .dd > summary:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); } .dd > summary:hover .chev { border-color: var(--ink); } }
-.dd[open] > summary { background: color-mix(in srgb, var(--ink) 3%, transparent); }
 .dd-b { padding: 2px 0 26px; }
 .dd::details-content { block-size: 0; overflow: clip; transition: block-size .28s ease, content-visibility .28s allow-discrete; }
 .dd[open]::details-content { block-size: auto; }
@@ -293,7 +300,7 @@ html .lane #atomic .pt-say.err { color: var(--err); }
 .pv .d .off { color: var(--warn); }
 .pv .d .nw { white-space: nowrap; }
 .pv .none { display: block; padding: 14px; color: var(--mute); font-size: 13px; }
-@media (max-width: 420px) { .pv li { grid-template-columns: 1fr; } }
+@media (max-width: 420px) { .pv li { grid-template-columns: 1fr; } .pv .d + .d { margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--hair); } }
 /* the house provider's fees: a line, a thin bar toward its target, a line of figures */
 #pv-fund { margin: 12px 2px 0; font-size: 12.5px; color: var(--mute); }
 #pv-fund p { margin: 0; }
@@ -338,10 +345,7 @@ details.by .box { padding: 4px 0 12px; background: none; border: 0; }
 .acm-p button { display: flex; align-items: center; box-sizing: border-box; width: 100%; min-height: 42px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: var(--ink); font: 400 14px/1 var(--sans, var(--mono)); text-align: left; cursor: pointer; }
 .acm-p button:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
 @media (hover: hover) { .acm-p button:hover { background: var(--hair); } }
-@font-face { font-family: 'Newsreader'; font-weight: 400; font-display: swap; src: url('/fonts/newsreader-400-latin.woff2') format('woff2'); }
-@font-face { font-family: 'Newsreader'; font-weight: 400; font-style: italic; font-display: swap; src: url('/fonts/newsreader-400i-latin.woff2') format('woff2'); }
-/* the Bridge section's look, as its other tabs (the front page's views) wear it: Newsreader for heads, the grotesk for words; figures keep the mono they name */
-:root { --serif: 'Newsreader', 'Newsreader Fallback', 'Newsreader Fallback T', Georgia, serif; }
+/* the Bridge section's look, as its other tabs (the front page's views) wear it: the grotesk for words; figures keep the mono they name */
 body { font-family: var(--sans, var(--mono)); }
 </style>
 <!-- chrome:head:begin inline -->
@@ -490,6 +494,12 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
 @media (prefers-reduced-motion: reduce) { .sh-t .sh-i { transition: none; } }
 .sh p.sh-n { margin-top: 14px; max-width: 52em; font-size: 12.5px; color: var(--faint, var(--mute)); min-height: 1.5em; }
 .sh p.sh-n:empty { display: none; }      /* a view that has no line of its own (DeFi's Swap: the card says it) */
+/* $TAC's views open on their own figures: the section's name and tabs say where this is, so the head is short (the same on every view, so the tabs stay put) */
+.sh[data-of="tac"] { margin-top: 14px; }
+.sh[data-of="tac"] h1 { font-size: clamp(34px, 4vw, 42px); }
+.sh[data-of="tac"] > p:not(.sh-n) { display: none; }
+.sh[data-of="tac"] .sh-t { margin-top: 12px; }
+html[data-sec="tac/price"] .sh[data-of="tac"] p.sh-n { display: none; }
 .sh.sh-l { max-width: 560px; text-align: left; } .sh.sh-l .sh-more { margin-top: 18px; }
 @media (hover: hover) { .sh-t a:hover { color: var(--ink); } }
 @media (max-width: 520px) { .sh { margin-top: 18px; } .sh-t { display: grid; grid-auto-columns: 1fr; } .sh-t a { padding: 6px 6px; font-size: 12px; } }
@@ -499,7 +509,15 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
   .sh[data-of="chains"] .sh-t { display: flex; justify-content: flex-start; width: 100%; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
   .sh[data-of="chains"] .sh-t::-webkit-scrollbar { display: none; }
   .sh[data-of="chains"] .sh-t a { flex: none; padding-inline: 12px; }
-  .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }      /* seven tabs: four and three */
+}
+/* wider than a phone, Bridge's head is as wide as on its other pages even where the page itself is a narrow column, and each tab is as wide as its name */
+@media (min-width: 641px) {
+  .bx > .sh[data-of="chains"] { --shw: min(776px, calc(100vw - 32px)); width: var(--shw); margin-left: calc(50% - var(--shw) / 2); margin-right: 0; }
+  .sh[data-of="chains"] .sh-t { grid-auto-columns: auto; }
+}
+/* seven tabs need about 720px in one row: below that, four and three */
+@media (max-width: 719px) {
+  .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }
   .sh[data-of="tac"] .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
 }
 .sh-more { list-style: none; margin: 22px auto 0; padding: 4px 18px; max-width: 560px; text-align: left; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
@@ -634,7 +652,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=7f744f66" defer></script>
+<script src="/chrome.js?cb=8bc01e7b" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -700,7 +718,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
   <main class="bx">
     <!-- chrome:sec:begin -->
-    <div class="sh" id="sec-head" data-of="chains"><h1 tabindex="-1">Bridge</h1><p>Move money between Bitcoin and Ethereum.</p><nav class="sh-t" aria-label="Bridge"><i class="sh-i" aria-hidden="true"></i><a href="/#/chains/overview" data-v="overview">Overview</a><a href="/#/chains/bridge" data-v="bridge">Bitcoin ⇄ Ethereum</a><a href="/btc/" data-v="btc" aria-current="page">BTC ⇄ ETH swap</a><a href="/tac/?v=notes#bridge" data-v="notes">Bitcoin notes</a></nav><p class="sh-n">Swap Bitcoin for ETH or back, with a provider. Your ETH arrives private.</p></div>
+    <div class="sh" id="sec-head" data-of="chains"><h1 tabindex="-1">Bridge</h1><p>Move money between Bitcoin and Ethereum.</p><nav class="sh-t" aria-label="Bridge"><i class="sh-i" aria-hidden="true"></i><a href="/#/chains/overview" data-v="overview">Overview</a><a href="/#/chains/bridge" data-v="bridge">Bitcoin ⇄ Ethereum</a><a href="/btc/" data-v="btc" aria-current="page">BTC ⇄ ETH swap</a><a href="/tac/?v=notes#bridge" data-v="notes">Bitcoin notes</a><a href="/providers/" data-v="providers">Providers</a></nav><p class="sh-n">Swap Bitcoin for ETH or back, with a provider. Your ETH arrives private.</p></div>
     <!-- chrome:sec:end -->
     <section class="hero" aria-labelledby="h">
       <div class="mk" aria-hidden="true">
@@ -711,11 +729,11 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <h1 id="h">BTC <em>⇄</em> ETH</h1>
       <p class="sub">Swap Bitcoin and ETH directly. Your ETH arrives private. <a href="/docs/btc/">How it works</a></p>
       <p class="live num" id="live" role="status"></p>
-      <div class="rec" id="rec" role="group" aria-label="Track record of Tacit’s provider" hidden></div>
+      <div class="rec" id="rec" role="group" aria-label="Track record of Tacit’s provider"></div>
       <noscript><p>This page needs JavaScript.</p></noscript>
     </section>
 
-    <section class="lane swc atom" aria-label="Swap"><div id="atomic"></div></section>
+    <section class="lane wait swc atom" aria-label="Swap"><div id="atomic"></div></section>
 
     <details class="sec dd first" id="mine" data-dd><summary><h2 id="mine-h">Your swaps</h2><span class="sum" id="mine-sum">sign in</span><i class="chev" aria-hidden="true"></i></summary><div class="dd-b">
       <p id="mine-say">Sign in above to see your swaps.</p>
@@ -850,8 +868,8 @@ docker run -d --restart unless-stopped -v tacit-lp:/var/lib/tacit-fastbridge-lp 
 </div>
 <!-- warm:begin -->
 <template id="warm">
-<link rel="modulepreload" href="/swap/atomic-market.js?cb=a4d1cfe6">
-<link rel="modulepreload" href="/fast/discover.js?cb=2d816f92">
+<link rel="modulepreload" href="/swap/atomic-market.js?cb=23805e8b">
+<link rel="modulepreload" href="/fast/discover.js?cb=6873210f">
 <link rel="modulepreload" href="/fastbridge-http.js">
 <link rel="modulepreload" href="/fastbridge-client.js?cb=50dcff07">
 <link rel="modulepreload" href="/fastbridge-bl.js">
@@ -869,6 +887,6 @@ docker run -d --restart unless-stopped -v tacit-lp:/var/lib/tacit-fastbridge-lp 
 <link rel="modulepreload" href="/swap/atomic-probe.js?cb=2251820e">
 </template>
 <!-- warm:end -->
-<script type="module" src="/btc/app.js?cb=7a306431"></script>
+<script type="module" src="/btc/app.js?cb=f09b48db"></script>
 </body>
 </html>

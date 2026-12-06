@@ -9,6 +9,9 @@ import { readFileSync } from 'node:fs';
 const W = await import(process.env.WORKER || '../worker/src/index.js');
 const { scanForEtches, ammPoolGet, ammPoolPut, ammPairAppend, ammSwapAcceptedGet } = W;
 const FIX = JSON.parse(readFileSync(new URL('./fixtures/amm-reread-mainnet.json', import.meta.url), 'utf8'));
+// the sections below replay this pool's own blocks: they run with no pool held (the hold and the record pass have a section of their own at the end)
+const HELD = [...W.AMM_HELD_POOLS]; W.AMM_HELD_POOLS.clear();
+if (W.AMM_MAINNET_FOLLOW) W.AMM_MAINNET_FOLLOW.all = false;   // the sections below replay mainnet blocks with the scan applying ops
 
 let fails = 0;
 const ok = (c, m, d = '') => { console.log((c ? 'ok   ' : 'FAIL ') + m + (c || !d ? '' : ` — ${d}`)); if (!c) fails++; };
@@ -140,6 +143,36 @@ if (W.ammRepairDoubledAdd) {
     ok(q.applied[0].rec === undefined && q.applied[1].t === 'b', 'only the newest entry carries what a re-read needs');
   }
 } else ok(false, 'the repair is exported');
+
+// The held pool: its record set once to reflection's (the 84552c02 founding), its ops' records to match, and no op applied to it after.
+{
+  for (const p of HELD) W.AMM_HELD_POOLS.add(p);
+  if (W.AMM_MAINNET_FOLLOW) W.AMM_MAINNET_FOLLOW.all = true;
+  const R = W.AMM_REALIGN_1, c = FIX.add, t = setup(c);
+  const before = { ...c.pool, init_txid: R.second.txid, reserve_a: '247741', reserve_b: '430279311', lp_total_shares: '10269782' };
+  await t.seed(before);
+  const k = (pre, x) => `${pre}:mainnet:${x}`;
+  for (const x of [R.second.txid, ...R.dropOps]) await t.kv.put(k('ammopok', x), JSON.stringify({ h: 1, op: 'lp_add', pool_id: R.pool }));
+  for (const x of R.dropSwaps) await t.kv.put(k('ammswapok', x), JSON.stringify({ h: 1, outcome: 'execute' }));
+  const keep = JSON.stringify({ h: 977206, pool_id: R.pool, outcome: 'execute', delta_out_actual: '43725' });
+  await t.kv.put(k('ammswapok', '7b7b9a1872b69851ef33ed6e73216057f0b4a607399f7b6f0bc59b3c6cac1077'), keep);
+  ok(await W.ammRealignPool1(t.env, 'mainnet') === true, 'realign: runs on the record it was written for');
+  const p = await t.pool();
+  ok(state(p) === '12376/123230245/1234648' && p.k_last === '1524358123424' && p.init_txid === R.init.txid, 'realign: the pool is reflection\'s', state(p));
+  ok(await W.ammRealignPool1(t.env, 'mainnet') === false, 'realign: once');
+  const init = JSON.parse(await t.kv.get(k('ammopok', R.init.txid)));
+  ok(init.outputs[0].vout === 0 && init.outputs[0].amount === '1233648' && init.outputs[0].commitment === R.init.commitment, 'realign: the founding share note is credited');
+  ok(!(await t.kv.get(k('ammopok', R.second.txid))) && JSON.parse(await t.kv.get(k('ammlprefund', R.second.txid))).outputs.map((o) => o.vout).join() === '2,3', 'realign: the second founding is returned at outputs 2 and 3, its share not credited');
+  let gone = true; for (const x of R.dropOps) if (await t.kv.get(k('ammopok', x))) gone = false; for (const x of R.dropSwaps) if (await t.kv.get(k('ammswapok', x))) gone = false;
+  ok(gone, 'realign: the ops reflection did not take have no record');
+  const sw = JSON.parse(await t.kv.get(k('ammswapok', R.swap.txid)));
+  ok(sw.outcome === 'execute' && sw.delta_out_actual === '23681679', 'realign: the swap reflection filled reads what it paid');
+  ok(await t.kv.get(k('ammswapok', '7b7b9a1872b69851ef33ed6e73216057f0b4a607399f7b6f0bc59b3c6cac1077')) === keep, 'realign: other traders\' records are untouched');
+  await t.rewind(); await t.scan();
+  ok(state(await t.pool()) === '12376/123230245/1234648', 'held: reading a block of this pool applies nothing', state(await t.pool()));
+  const other = setup(c); await other.seed({ ...before, realigned_1: true });
+  ok(await W.ammRealignPool1(other.env, 'mainnet') === false && await W.ammRealignPool1(other.env, 'signet') === false, 'realign: leaves any other record alone');
+}
 
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);
