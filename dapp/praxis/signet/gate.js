@@ -8,6 +8,10 @@ export const SELECTOR = {
   // PraxisPool
   list: '13d49a8b', book: '67cdfcaa', bookedBy: '8a1964b5', deposit: '197e9c95', redeem: 'b31597ad', poolLocks: 'f557ab03', size: '949d225d',
   totalSupply: '18160ddd', balanceOf: '70a08231', curator: 'e66f53b7', relay: 'b59589d1',
+  // the open-listing pool (praxis/DESIGN-open-listing.md): makers share, anyone lists by seed
+  share: '8f765dbe', listSeed: 'eb8f70fb', header: '24e3047b', gateValues: '0bacc524', gateDigest: 'ef43d3b5', proofNonce: '003caae5',
+  redeemKeyOf: '6fb0e625', seedOf: '6deec857', shareCount: 'e1cbca69', makers: '33f02fa2', makerCount: '471e2414', gateVkey: 'a3d4d7d1',
+  outputKeyOf: '256ce221',
   // the pool's canonical token
   token: 'fc0c546a', minter: 'fe6d8124', decimals: '313ce567',
 };
@@ -17,6 +21,8 @@ export const TOPIC = {
   claimed: '0x09dc69381014d61c24bc5578732f8833eb039f947ae62129ecf9d830f25a1d1e',
   burned: '0x40eae64ba84de4e66b25187e5fb099f317db74961a411760355a4ebed5b2810f',
   transferred: '0x7b97c62130aa09acbbcbf7482630e756592496f1759eaf702f469cf64dfb7794',
+  shared: '0xbbc0dc57f83c71aa4345481fc693d1248c0a5b4a35b98d1116f30d54b411fea0',
+  listed: '0xd04bea82e925bbb9cd0fe060c1fbed6e0be2909eed14c16f212c8467ef77433c',
 };
 export const CONFIRMATIONS = 1;
 // headers in one advanceTip. Each costs Sepolia about 700k gas, where new storage is dear, and one transaction
@@ -67,7 +73,20 @@ const shown = (selector, c) => encodeCall(selector, [
 export const claimData = (c) => shown(SELECTOR.claim, c);
 // the pool takes the same proof of a payment
 export const depositData = (c) => shown(SELECTOR.deposit, c);
+// the curator's list, on a pool deployed before open listing
 export const listData = (outputKey) => encodeCall(SELECTOR.list, [['bytes32', outputKey]]);
+// open listing: a maker's share (an outputKey of 0 leaves the listing to `list`), and the listing anyone may send
+export const shareData = ({ seed, point, proof, uri, outputKey = '0'.repeat(64) }) =>
+  encodeCall(SELECTOR.share, [['bytes32', seed], ['bytes', point], ['bytes', proof], ['string', uri], ['bytes32', outputKey]]);
+export const listSeedData = (seed, outputKey) => encodeCall(SELECTOR.listSeed, [['bytes32', seed], ['bytes32', outputKey]]);
+export const headerData = (seed) => encodeCall(SELECTOR.header, [['bytes32', seed]]);
+/** the bytes a `bytes` return carries */
+export function returnedBytes(result) {
+  const x = strip0x(result);
+  const at = Number(BigInt('0x' + x.slice(0, 64))) * 2;
+  const len = Number(BigInt('0x' + x.slice(at, at + 64))) * 2;
+  return x.slice(at + 64, at + 64 + len);
+}
 export const bookData = (outputKey) => encodeCall(SELECTOR.book, [['bytes32', outputKey]]);
 export const redeemData = (outputKey, redeemKey) => encodeCall(SELECTOR.redeem, [['bytes32', outputKey], ['bytes32', redeemKey]]);
 

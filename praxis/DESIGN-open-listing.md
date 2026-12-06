@@ -105,5 +105,7 @@ The deploy fixes: the maker set, the gate vkey, the 9 header words, the size. An
   back byte for byte; its five inputs are the gate vkey, the digest of `S`, 0, `VK_ROOT` and the nonce computed by
   `file::proof_nonce`; and a share signed by the crate's maker (`lock::sign_share`) over it is taken by the pool
   (`test_a_share_made_in_rust`) and refused over another seed.
-- Not done: the gate program; `tools/praxis-gate.mjs` and `dapp/praxis/signet/gate.js`, which still speak the
-  curator's `list`; any deploy.
+- `tools/praxis-gate.mjs` speaks open listing (`pool-deploy --makers`, `pool-header`, `pool-share`, `pool-list --seed`),
+  run end to end on anvil: deploy, header, three shares with the last listing the lock. The curator's calls stay for
+  the pool deployed on Sepolia, which the signet page still uses.
+- Not done: the gate program (its checks after the light client are in `praxis/gate/core`); any deploy.
