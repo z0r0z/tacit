@@ -6,7 +6,8 @@
 //!       [--pool 0x.. --seed 0x.. --key <file with the redeem key's 32-byte secret, hex>]
 //!       [--stdin-out <file>]
 //!
-//! mode: `inputs` (fetch and check, write --stdin-out), `execute`, `core`, `compressed`, `groth16`.
+//! mode: `vkey` (print the program's vkey; --elf only), `inputs` (fetch and check, write --stdin-out), `execute`, `core`,
+//! `compressed`, `groth16`.
 //! Without --pool the burn is a placeholder: only an `lc-check` build of the program accepts that, and it commits the
 //! finalized slot and state root the light client reached, which this host compares with the execution RPC.
 use alloy_primitives::{Address, B256, U256};
@@ -173,7 +174,14 @@ async fn burn(execution: &str, block: u64, state_root: B256, pool: Address, seed
 }
 
 fn main() -> Result<()> {
-    let mode = std::env::args().nth(1).context("mode: inputs | execute | core | compressed | groth16")?;
+    let mode = std::env::args().nth(1).context("mode: vkey | inputs | execute | core | compressed | groth16")?;
+    if mode == "vkey" {
+        // the program's vkey: the `gateVkey` a pool for this build names
+        let elf: &'static [u8] = Box::leak(std::fs::read(need("elf")?)?.into_boxed_slice());
+        let pk = ProverClient::builder().cpu().build().setup(Elf::Static(elf)).map_err(|e| anyhow!("setup: {e}"))?;
+        println!("VKEY {}", pk.verifying_key().bytes32());
+        return Ok(());
+    }
     let (consensus, execution) = (need("consensus-rpc")?, need("execution-rpc")?);
     let rt = tokio::runtime::Runtime::new()?;
     let input = rt.block_on(async {
