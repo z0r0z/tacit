@@ -91,6 +91,30 @@ What this means for the staging pool:
    (about 32k) or until proofs are batched. The fixed verifier set lets the pool start on one verifier and switch when a cheaper
    one exists, as long as the relation and hash stay the same.
 
+## T2 first measurements (2026-12-07, Vast box: AMD EPYC 7713, 26 cores)
+
+Plonky3 `0d80373` (2026-10-26), `prove_prime_field_31` example, KoalaBear, its default parameters (conjectured 100-bit;
+**proven only 57-59 bits**), not zero-knowledge:
+
+| Proven | Commitments | Prove | Verify | Proof |
+|---|---|---|---|---|
+| 512 Poseidon2 permutations | Poseidon2, FRI | 118 ms | 77 ms | 525 KB |
+| 512 Poseidon2 permutations | Keccak, FRI | 81 ms | 66 ms | 526 KB |
+| 512 Poseidon2 permutations | Keccak, STIR | 195 ms | 66 ms | 414 KB |
+| 42 Keccak-f permutations | Keccak, FRI | 290 ms | 14 ms | 1.07 MB |
+| 42 Keccak-f permutations | Keccak, STIR | 381 ms | 15 ms | 1.04 MB |
+
+Read so far:
+
+- **Client proving time is not the problem.** A spend's ~74 hashes is a fraction of these runs: well under a second on this
+  server, seconds on a laptop (to measure).
+- **Keccak costs about 40 times Poseidon2 per hash to prove** (about 7 ms against 0.16 ms here). The pool never hashes the tree
+  on-chain (insertion is proven inside the proof), so a Keccak tree buys verifier-set uniformity and the EF's choice, not gas.
+- **Raw proofs are far too big to check on Ethereum per transaction** (0.4-1 MB, before raising proven security to 100+ bits).
+  A deployment needs production parameters plus a final compression step: the user's zero-knowledge proof wrapped, by the
+  relayer for example, into a small proof with Keccak commitments, the 100-180 KB, 10-14M gas class the research measured.
+  The wrapper does not need to be zero-knowledge, since it only sees the user's proof.
+
 ## Later: the V2 chain
 
 The rollup scope of draft 1 (many assets in one crowd, fees in TAC, the migrate step from the tacit chain, a block proof
