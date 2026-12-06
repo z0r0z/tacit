@@ -77,6 +77,15 @@ await t('the leader takes scheme 3 only with pq, and its calldata equals the wal
   assert.equal(hexOf(announceCalldata(x.to, book.get(x.to), amount)), SW.announceCalldata(x.to, x.announce.ephemeralPublicKey, SW.erc20Metadata(x.announce.viewTag, SW.TAC_TOKEN, amount), 3).toLowerCase());
 });
 
+await t('the book holds a bounded number of scheme 3 entries (each is about 2.4 kB in the file the leader rewrites whole), and scheme 1 ones still fit', () => {
+  const x = PQ.stealthExitPq(V.metaAddress, { esk: V.esk, m: V.m });
+  const to = (i) => '0x' + i.toString(16).padStart(40, '0');
+  const book = makeAnnounceBook({ pq: true, maxPq: 2 });
+  assert.equal(book.take([{ exitTo: to(1), announce: x.announce }, { exitTo: to(2), announce: x.announce }, { exitTo: to(3), announce: x.announce }]), 2, 'the third scheme 3 entry is refused');
+  assert.equal(book.take([{ exitTo: to(4), announce: { ephemeralPublicKey: '0x02' + '11'.repeat(32), viewTag: '0xab' } }]), 1, 'a scheme 1 entry still fits');
+  assert.equal(book.size(), 3);
+});
+
 await t('ETH metadata is view tag ‖ eeeeeeee ‖ ee×20 ‖ amount, and the receive side reads it as ETH', () => {
   const md = SW.ethMetadata('0xab', 123n);
   assert.equal(md, '0xab' + 'eeeeeeee' + 'ee'.repeat(20) + (123n).toString(16).padStart(64, '0'));
