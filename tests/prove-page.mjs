@@ -51,7 +51,7 @@ const CHARGER = () => { const b = new EventTarget(); b.charging = true; window._
 const WINDOWS_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
 // `more`: the node's other numbers and the checkpoint sit behind summaries, so the scenarios that read them open those first.
 // `busy`: a day whose proofs earned more points (50,000 in the pool, 10,000 on the board) than the day's 300 TAC covers at 0.01 TAC a point.
-async function open(browser, local, { phone = false, idle = false, busy = false, ua = null, hash = '', init = null, noBank = false, more = true, minBits = 26, apiDown = false, crowd = 0, reviewPaid = true, market = false, landing = false, apiCtl = null } = {}) {
+async function open(browser, local, { phone = false, idle = false, busy = false, ua = null, hash = '', init = null, noBank = false, more = true, minBits = 26, apiDown = false, crowd = 0, reviewPaid = true, market = false, landing = false, apiCtl = null, days = null } = {}) {
   const ctx = await browser.newContext(phone ? { viewport: { width: 390, height: 800 }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile/15E148' } : { viewport: { width: 1100, height: 900 }, ...(ua ? { userAgent: ua } : {}) });
   const page = await ctx.newPage();
   // The public Nostr relays are the outside world: a page under test must never post its stand-in jobs to them or read other people's, so
@@ -65,7 +65,7 @@ async function open(browser, local, { phone = false, idle = false, busy = false,
   // pass-through that records what it carried, so the stand-in API answers and the page never sends a sealed request to a real forwarder (which would answer with the live board).
   await page.addInitScript(() => { globalThis.__tacitRelayFetch = (u, i) => { (globalThis.__relayed ||= []).push(String(u)); return fetch(u, i); }; });
   if (init) await page.addInitScript(init);
-  const errors = [], posts = [], codeReads = [], deskPosts = [], shares = [], deskReads = [], registryReads = [];
+  const errors = [], posts = [], codeReads = [], deskPosts = [], shares = [], deskReads = [], registryReads = [], dayReads = [];
   page.on('pageerror', (e) => errors.push(e.message));
   // a public Nostr relay that is down (the Relay tab reads several) is the outside world, not the page
   page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|ERR_|WebSocket connection to 'wss:\/\//.test(m.text())) errors.push(m.text()); });
@@ -134,9 +134,16 @@ async function open(browser, local, { phone = false, idle = false, busy = false,
     return json(route, {}, 404);
   });
   await page.route('https://tacit-points.onrender.com/**', (route) => json(route, { enabled: true, endSec: Math.floor(Date.now() / 1000) + 86400 * 10, terms: { dailyWei: '300000000000000000000', capWeiPerPoint: '10000000000000000' }, account: { creditedWei: '6000000000000000000' }, pocket: { totalWei: '7500000000000000000000', creditedWei: '291270000000000000000', remainingWei: '7208730000000000000000' } }));
+  // (registered after the catch-all above: Playwright takes the last route that matches)
+  // `days`: a paid day's public record (GET /mine/day/<n>) by its number; a day it has none for is not found (a day is a record only once it is paid)
+  await page.route('https://tacit-points.onrender.com/mine/day/*', (route) => {
+    const u = route.request().url(), n = Number(/\/mine\/day\/(\d+)/.exec(u)?.[1]), rec = days ? days(n) : null;
+    dayReads.push(u);
+    return rec ? json(route, { day: n, sha256: '0'.repeat(64), record: { v: 1, campaign: 'mine', day: n, ...rec } }) : route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, body: 'not paid yet' });
+  });
   await page.goto(`${ORIGIN}/prove/${hash}`);
   if (more) await page.evaluate(() => document.querySelectorAll('#desk .more, .more.cp').forEach((d) => { d.open = true; }));
-  return { page, ctx, errors, posts, codeReads, deskPosts, shares, deskReads, registryReads };
+  return { page, ctx, errors, posts, codeReads, deskPosts, shares, deskReads, registryReads, dayReads };
 }
 const text = (page, s) => page.locator(s).innerText();
 // the page's grinding threads, once their number is what is expected (the browser reports a thread started or ended a moment after the page asks)
@@ -405,7 +412,11 @@ try {
   }
   // a pool that pays a share when a proof is made and the rest when its deposit lands: the page says what is paid now and what waits, and where the address stands
   {
-    const { page, ctx, errors } = await open(browser, { v: null }, { landing: true });
+    // the paid days (GET /mine/day/<n>): yesterday ADDR and ADDR2 earned, the day before only ADDR, and the day before that neither
+    const ADDR2 = '0x' + '34'.repeat(20), DAYNO = Math.floor(Date.now() / 86400000);
+    const paid = (n) => (n === DAYNO - 1 ? { tally: [{ miner: ADDR, proofs: 9, points: 80 }, { miner: ADDR2, proofs: 2, points: 20 }, { miner: OTHER, proofs: 50, points: 900 }], credits: [{ id: 'a', address: ADDR, wei: '320000000000000000' }] }
+      : n === DAYNO - 2 ? { tally: [{ miner: ADDR, proofs: 5, points: 40 }], credits: [] } : n === DAYNO - 3 ? { tally: [{ miner: OTHER, proofs: 3, points: 10 }], credits: [] } : null);
+    const { page, ctx, errors, dayReads } = await open(browser, { v: null }, { landing: true, days: paid });
     await page.fill('#addr', ADDR);
     await page.waitForFunction(() => document.querySelector('#net-join-pay').textContent.includes('up to'), null, { timeout: 8000 }).catch(() => {});
     check((await text(page, '#net-join-pay')) === '0.05 TAC a proof, up to 0.2', 'the stage\'s button says what a proof pays at once, and the most', await text(page, '#net-join-pay'));
@@ -419,12 +430,24 @@ try {
     await page.waitForFunction(() => document.querySelector('#today').textContent.includes('4 pool proofs'), null, { timeout: 8000 }).catch(() => {});
     const rank = (await text(page, '#rank')).replace(/\s+/g, ' ');
     check(rank === '#1 of 2 ahead by 60 points' && (await page.locator('#rank .climb').getAttribute('style')) === '--w:100%', 'the leader\'s place today, and how far ahead it is', rank);
+    await page.waitForFunction(() => document.querySelector('#streak').textContent.includes('3 days'), null, { timeout: 8000 }).catch(() => {});
+    const run = (await text(page, '#streak')).replace(/\s+/g, ' ');
+    check(run === '3 days kept today', 'days in a row, from the paid days: today and the two before it', run);
+    check(dayReads.length === 3 && dayReads.every((u) => !/0x/i.test(u)) && dayReads.some((u) => u.endsWith(`/${DAYNO - 3}`)), 'the paid days are asked for the same way for everyone (no address in a read), back to the first with nothing', dayReads.join(' '));
+    await page.fill('#addr', ADDR2);
+    await page.waitForFunction(() => document.querySelector('#streak').textContent.includes('prove today'), null, { timeout: 8000 }).catch(() => {});
+    const risk = (await text(page, '#streak')).replace(/\s+/g, ' ');
+    check(risk === '1 day prove today to keep it', 'a run that ends tonight says so', risk);
     await page.fill('#addr', '0x' + '12'.repeat(20));
     await page.waitForFunction(() => document.querySelector('#today').textContent.includes('No proofs yet'), null, { timeout: 8000 }).catch(() => {});
     const none = (await text(page, '#rank')).replace(/\s+/g, ' ');
     check(none === 'Not yet 2 provers have earned today', 'an address with no work yet is told how many have earned today', none);
+    check(await page.locator('#streak-row').isHidden(), 'and has no run to show');
+    const seen = dayReads.length;
     await page.fill('#addr', ADDR);
     await page.waitForFunction(() => document.querySelector('#rank').textContent.includes('#1 of 2'), null, { timeout: 8000 }).catch(() => {});
+    await page.waitForFunction(() => document.querySelector('#streak').textContent.includes('3 days'), null, { timeout: 8000 }).catch(() => {});
+    check(!(await page.locator('#streak-row').isHidden()) && (await page.evaluate((a) => JSON.parse(localStorage.getItem(`tacit-prove-days:${a}`) || '[]').length, ADDR)) >= 3 && dayReads.length === seen, 'coming back to an address asks for no day it has read before: they are kept in this browser', `${dayReads.length} reads, ${seen} before`);
     await shot(page, 'prove-landing');
     await page.fill('#addr', '');
     check(await page.locator('#rank-row').isHidden(), 'with no address there is no place to show');

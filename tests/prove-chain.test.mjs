@@ -1,5 +1,5 @@
 // node tests/prove-chain.test.mjs -- the prove page's day figures: an address's work across the proof pool and the board, and how long a proof takes
-import { dayWorkText, dayTotals, proofSpan, cleanMiner, cleanProof, payPoints, payRuleText, standing } from '../dapp/prove/chain.js';
+import { dayWorkText, dayTotals, proofSpan, cleanMiner, cleanProof, payPoints, payRuleText, standing, dayOf, streak } from '../dapp/prove/chain.js';
 let fails = 0; const check = (n, c) => { console.log((c ? 'ok   ' : 'FAIL ') + n); if (!c) fails++; };
 
 const A = '0x66f5A1225e6ac772c461f2b4d8028bf9568f3db5', B = '0x9194efdf03174a804f3552f4f7b7a4bb74badb7f', a = A.toLowerCase();
@@ -80,6 +80,21 @@ const A = '0x66f5A1225e6ac772c461f2b4d8028bf9568f3db5', B = '0x9194efdf03174a804
   check('an address is found whichever way its capitals are written', standing(day, A.toUpperCase().replace('0X', '0x')).rank === 3);
   check('no address, or no day, is nobody placed', standing(day, null).rank === null && standing(new Map(), A).n === 0 && standing(null, A).n === 0);
   check('the same points and proofs keep the order the board draws', (() => { const t = dayTotals([{ miner: A, proofs: 1, points: 5 }, { miner: B, proofs: 1, points: 5 }]); return standing(t, A).rank === 1 && standing(t, B).rank === 2; })());
+}
+
+// --- days in a row: a paid day's record cut to one address, and the run counted back from today
+{
+  const rec = { record: { tally: [{ miner: A, proofs: 9, points: 80 }, { miner: B, proofs: 4, points: 20 }], credits: [{ address: a, wei: '320000000000000000' }] } };
+  check('a paid day gives an address its proofs, points and what it was credited, whatever the case of its address', (() => { const d = dayOf(rec, A.toUpperCase().replace('0X', '0x')); return d.proofs === 9 && d.points === 80 && d.wei === '320000000000000000'; })());
+  check('an address the day does not hold earned nothing that day: a record, with nothing in it', (() => { const d = dayOf(rec, '0x' + '12'.repeat(20)); return d.proofs === 0 && d.points === 0 && d.wei === '0'; })());
+  check('an answer that is not a record is null, never a day with nothing in it', dayOf(null, A) === null && dayOf({}, A) === null && dayOf({ record: { tally: 5 } }, A) === null && dayOf(rec, '') === null);
+  const days = (n) => new Map(n.map((p, i) => [100 - 1 - i, { points: p }]));   // yesterday is day 99, then 98 ...
+  check('today and the days before it with points are the run', streak(days([5, 3]), 100, true).days === 3);
+  check('a day with no points ends it', streak(days([5, 0, 7]), 100, true).days === 2);
+  check('a day not read is not a day earned', streak(days([]), 100, true).days === 1);
+  check('with nothing yet today the run is yesterday\'s and back, and it ends tonight', (() => { const s = streak(days([2, 4]), 100, false); return s.days === 2 && s.risk === true; })());
+  check('no run, no risk', (() => { const s = streak(days([0]), 100, false); return s.days === 0 && s.risk === false; })());
+  check('a run kept today is not at risk', streak(days([2]), 100, true).risk === false);
 }
 
 console.log(fails ? `prove chain: ${fails} failed` : 'prove chain: all tests passed');
