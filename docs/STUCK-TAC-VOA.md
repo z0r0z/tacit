@@ -8,6 +8,7 @@ Status: design with tests, no deploy. Entry for [`docs/STUCK-TAC-BOUNTY.md`](STU
 - Authentic long history: [`contracts/sp1/confidential/fixtures/voa_long_history.txt`](../contracts/sp1/confidential/fixtures/voa_long_history.txt), written by [`tests/gen-voa-long-history.mjs`](../tests/gen-voa-long-history.mjs)
 - Coverage measurement: [`tools/voa-coverage.mjs`](../tools/voa-coverage.mjs), over the output of `tools/tac-history-index.mjs` (`--inventory` for one provider's notes, §9.6); break-even: [`tools/voa-breakeven.mjs`](../tools/voa-breakeven.mjs)
 - SP1 execution bench (research only): [`contracts/sp1/confidential/provenance-voa/bench/`](../contracts/sp1/confidential/provenance-voa/bench), results in §11
+- V2 moving-frontier successor (Phase 7 research): [`contracts/sp1/confidential/successor-migration-research/src/`](../contracts/sp1/confidential/successor-migration-research/src) (`v2.rs`, `ancestry.rs`, `transition.rs`, `recovery.rs`), Appendix B
 - Nothing else changes: `cxfer-core`, `reflect.rs`, the reflection digest, every verifying key and every contract are untouched.
 
 ## 0. One page
@@ -32,6 +33,11 @@ successor activation height, shields require eligible notes
 fresh in the consumed set shared with the fast lane.
 An isolated migration harness preserves the legacy predecessor
 digest and authenticates the successor's versioned state.
+
+**V2 successor (Phase 7).** A moving-frontier research successor keeps live reflection advancing while the pool
+scan catches up beneath it, authenticated by one bounded header chain per cycle. It halts on anything it cannot
+decide, keeps successor activation and recovery disabled, and assumes the live reflection, the Ethereum view and the
+relay tip (Appendix B).
 
 **Historical evidence.** The December 3 index identified
 129 over-limit candidates among 3,922 unspent notes.
@@ -1103,3 +1109,189 @@ unknown shield input or a well-formed aggregate halts the scan, which an attacke
 rules remove that, but only for a pool that adopts them at the same height. The successor's new tip must still be
 relay-checked by the contract, its pool start height is a migration input, and the fast lane's block scan is not
 modelled. No pool exit is recoverable through the current reflection.
+
+Appendix B (Phase 7) supersedes the Track B successor model for its pool start (now pinned by network), its tip
+handling (one ancestry per cycle, settled only against the relay tip) and its aggregate rule (halt at every height).
+
+## Appendix B: V2 moving-frontier successor, Phase 7 research
+
+Status: native research code with tests at `d0bb90d56c062f73e25d113752be6678e80f88a9` (branch `phase7-v2-research`,
+from the Phase 6 revision `21bbdf5b`). Nothing here is linked into a guest, deployed or proven. `reflect.rs`, every
+committed ELF, `elf-vkey-pin.json`, every verifying key and every contract are unchanged. Successor activation and
+public recovery authorization are disabled.
+
+### B.1 Architecture
+
+A V2 state is the legacy `ScanReflection` (struct and `digest()` unchanged), a `PoolStateV2` (A2's pool state
+without a consumed-set copy), a permanent typed etch base and the generation context. Two cursors are committed
+separately: the live reflection height `L` (`ScanReflection::height`) and the historical pool cursor `P`
+(`PoolStateV2::processed`), with `P <= L` enforced. One cycle moves `L` to the candidate tip `T` and `P` to `P + k`,
+`k >= 0`, never past `T`.
+
+- **Digests.** New domains `tacit-reflection-voa-v2`, `tacit-pool-scan-state-v2` and `tacit-etch-base-v2`. The legacy
+  reflection genesis digest, the A2 `ScanState` digest and the V1 successor digest are pinned by tests.
+- **One consumed accumulator.** The consumed-outpoint set lives only in `ScanReflection`. A2 borrows it per block and
+  its inserts are written straight back; the live reflection is checked not to touch it.
+- **Shared ancestry.** One header chain per cycle ends at `T` and passes through the committed tip. `T = L +
+  live_count` and the low height `T - (n - 1)` use checked `u32` arithmetic. Each segment's chain and every junction
+  are verified before any root is derived. Bounds: at most 2 segments, 131,072 headers and 10,485,760 header bytes
+  (provisional research limits, not measured capacity), and at most 2,016 live blocks (a proposed guest bound).
+- **Cycle order.** Ethereum consumes are folded first (`ScanReflection::fold_consumed`) up to the assumed on-chain
+  count. Blocks then run in height order: historical-only blocks go to A2; each overlapping block is verified,
+  checked to spend no outpoint twice, reflected, then scanned by A2; live-only blocks are verified and reflected.
+- **Checkpoints.** A checkpoint applied before A2 scans block `h` sees roots only through `h - 1`, over the linked
+  chain and across segment junctions. A trailing checkpoint is refused.
+- **Fail closed.** A2's opt-in `HaltAlways` policy halts on an undecidable aggregate and on a shield with an input
+  outside the reflection's knowledge, at every height. The transition is a pure function of its prior; a failed cycle
+  changes nothing. Live-only cycles keep advancing through a historical stall.
+- **Initialization.** Pending only: the legacy handoff (drain check, `rebase`, rebase anchor) is reused unchanged; the
+  pool start is pinned by network (mainnet 969,026, signet 323,699, from `worker-relay/render.yaml`
+  `BTC_POOL_START_HEIGHT`); the etch asset is the guests' TAC constant; the etch block must lie in the initialization
+  ancestry and its height is derived from its header position. A pending state has no settlement.
+- **Settlement.** Recomputes the post-transition digest, binds the prior digest (or the legacy rebase anchor on the
+  first cycle) and requires the candidate tip to equal the assumed relay tip. Settled records are constructible only
+  by settlement.
+- **Persistence.** A persisted state is plain data. `reconstruct` re-authenticates the etch with `BaseLeaves::from_etch`
+  against a chain ending at the settled tip, requires each of the four committed etch fields to match, and then
+  requires digest equality.
+- **Recovery.** `research_recovery_eligibility` requires the current attested digest, `P == L`, a resolved prefix and
+  an exit proven credited in the VOA, of the base asset and absent from the consumed set. It returns inert evidence
+  that nothing consumes; `authorize_recovery` always refuses.
+
+### B.2 Implemented invariants
+
+| Invariant | Enforcement |
+| --- | --- |
+| `P <= L <= T`, `k >= 0`, contiguous historical prefix from `P + 1` | `V2State::validate`, transition range checks, A2 contiguity |
+| One consumed accumulator | `PoolStateV2` has no copy; per-block borrow and write-back; reflection may not change it |
+| Supply base cannot be invented | `EtchBase` has no public constructor and carries the `BaseLeaves` from `from_etch`; `provenance-voa` is byte-identical to its baseline; compile-fail tests |
+| Etch height authenticated | Derived from the etch block's header position; never a caller input |
+| No future provenance evidence | Checkpoint roots end at the previous block |
+| Lane order consistent with per-transaction reflection-then-A2 | Block-level reflection then A2, plus a refusal of any overlapping block that spends an outpoint twice (both parsers must agree) |
+| Undecidable events never classified | `HaltAlways` for aggregates and unknown shield inputs; successor activation refused in V2 |
+| Pool start not caller-selected | Canonical start per network; every V2 state checked |
+| No premature or forged settlement | Pending initialization has no settlement; settlement recomputes the digest and checks the assumed relay tip; settled records sealed |
+| Persisted base re-authenticated | Field-by-field check after `from_etch`, then digest equality |
+| Recovery disabled | `authorize_recovery` always refuses; the research predicate authorizes nothing |
+
+### B.3 Security remediations
+
+Each review finding was fixed in its own commit and is covered by adversarial tests.
+
+| Review | Finding | Fix | Commit |
+| --- | --- | --- | --- |
+| 7.5 | Externally mutable initialization could substitute a trusted digest; settlement at `L` | Pending-only initialization, settlement removed at `L` | `9a6cd735` |
+| 7.5 | Caller-selected pool start | Pinned by network | `9a6cd735` |
+| 7.5 | Checkpoint roots not height-aware; unchecked segment arithmetic | `roots_through`, checked flattening | `9a6cd735` |
+| 7.5 NO-GO | `BaseLeaves::from_committed_leaf` allowed an invented supply base | Removed; base sealed in `EtchBase` | `c965157d` |
+| 7.5 NO-GO | Same-block checkpoint evidence could follow the dependent shield | Previous-block boundary | `ba1d1c4e` |
+| 7.5 NO-GO | A2-before-reflection assumed commutative | Reflection-then-A2 restored; duplicate-spend guard | `6baea10f` |
+| 7.5 NO-GO | Stand-ins could pass for authenticated state | Renamed `Assumed*` / `*Model`; `SettledV2` sealed | `6e2b2eca` |
+| 7.6 | Undecidable shield backing could be classified after activation | `HaltAlways` covers unknown inputs; activation refused | `2fa11dce` |
+| 7.6 | No safe reconstruction across process boundaries | `reconstruct` re-authenticates the etch | `7d5fda85` |
+| 7.6 | Recovery freshness undefined | Research predicate; recovery stays disabled | `d0bb90d5` |
+
+Earlier Phase 7 commits: `6a9c85ed` (state and digest), `cc6b8ad0` (review tests), `8c151cda` (ancestry and
+initialization), `a99a7b5d` (unified transition).
+
+### B.4 Historical evidence (observed 2026-12-05)
+
+Collected read-only; aggregates only. Mainnet pool start 969,026 with an independently matched checkpoint hash. To
+height 978,728: 207 shields, 182 spends, 753 notes, 292 nullifiers. All 287 identified note-producing blocks were
+authenticated in full and 389 of 389 cached witnesses matched them. No aggregate envelope appeared in any decoded
+non-coinbase transaction of those blocks. None of the 207 historical shield inputs intersects the 12-key consumed set
+at height 978,941. The reflection digest reconstructed at 978,941 equals the pool's commitment on Ethereum at block
+26,568,981, which is finalized.
+
+This supports feasibility; it does not establish exhaustive coverage. Unselected blocks may hold aggregate
+candidates, the zero-intersection result excludes only that one conflict class, and the counts rest on the replay
+service's acceptance.
+
+### B.5 Validation
+
+Run at `d0bb90d5` with the commands recorded for the Phase 6 baseline (`21bbdf5b`, 194 tests). Each test is counted
+once. The Phase 6 suites' test files are unchanged since the baseline.
+
+| Suite | Phase 6 baseline | Now | Result |
+| --- | ---: | ---: | --- |
+| A0 structural backing (JS) | 30 | 30 | pass |
+| A1 native pool fold | 43 | 43 | pass |
+| A2 authenticated block scan | 25 | 25 | pass |
+| Track B successor harness | 20 | 20 | pass |
+| Provider economics (JS) | 12 | 12 | pass |
+| VOA, Rust | 44 | 44 | pass |
+| VOA, JS parity | 6 | 6 | pass |
+| Coverage inventory (JS) | 14 | 14 | pass |
+| **Phase 6 baseline** | **194** | **194** | **pass** |
+| V2 state, ancestry, initialization, reconstruction (`v2::tests`) | | 33 | pass |
+| V2 transition, settlement, remediations, recovery (`transition::tests`) | | 26 | pass |
+| Compile-fail boundaries (doc tests) | | 5 | pass |
+| **Consolidated** | | **258** | **pass** |
+
+The Track B row overlaps the successor crate's run (`cargo test` reports 73 unit, 6 integration and 5 doc tests); its
+20 are counted once, in the baseline. The mutation campaign was not repeated and its earlier results do not
+validate Phase 7.
+
+### B.6 Resource costs
+
+**Measured:** none for the V2 code. No V2 transition, reconstruction or recovery predicate has been executed in SP1.
+The measured costs in §11 and in A.4 (aggregate guest) apply only to those components. The 490,895,259 bytes of
+authenticated blocks in B.4 is evidence volume, not a V2 cost.
+
+**Estimated:** catch-up over `[969,026, 978,941]` is about 9,916 headers, one segment, inside the provisional bounds.
+The per-cycle bounds, the 65,536-block historical cap and the 65,536-header checkpoint window are provisional
+research limits. Cycle costs and cadence remain estimates until a V2 guest is measured.
+
+### B.7 Assumptions and limitations
+
+- **Live reflection is assumed.** The transition drives a `LiveReflectionModel` stand-in, not `reflect.rs`: it
+  verifies bodies, sets heights and checks the consumed set is untouched, but does not execute the real reflection
+  fold.
+- **Ethereum authentication is assumed** (`AssumedEthView`): the consumed-set root and count, and the
+  `eth_refl_digest` continuity that `reflect.rs` checks, are not authenticated here.
+- **Relay authentication is assumed** (`AssumedRelayTip`).
+- **Finite etch reconstruction horizon.** Reconstruction needs the etch block within the ancestry bounds of the
+  settled tip. For TAC's etch (948,242) that holds while the settled tip is at or below 1,079,313; beyond it, a
+  committed etch header hash or a contract-side ancestry anchor is needed.
+- **Same-block provenance is unresolved.** Checkpoint evidence ends at the previous block and transaction position is
+  not authenticated, so a shield whose input's provenance needs a transaction in its own block halts the historical
+  scan instead of being decided.
+- **Successor activation is disabled** until the successor rule's acceptance is shown equivalent to the canonical
+  pool's; **public recovery is disabled**.
+- Double spends across blocks are excluded only by the canonical-chain assumption all reflection rests on.
+- Overlapping block bodies are verified twice (before reflection and inside A2): an efficiency cost.
+- Deployment gates remain: deployment continuity, the deployed aggregate verifier's identity, exhaustive historical
+  incidence, the V1 deployment record and measured V2 resource bounds.
+
+### B.8 Proposed future integration: pinned-ELF execution
+
+Proposed, not implemented and not validated. The real reflection semantics can be reused without modifying
+`reflect.rs`, its committed ELF or its verifying key, by executing the pinned `elf/reflection-prover` and binding its
+committed values:
+
+1. A research-only JS driver uses the dapp reflection state unchanged, sets its consumed links to the V2 consumed
+   set, and assembles each overlapping block (or live-only range) with `assembleReflectionScanInput`, forward-only.
+2. A research-only executor crate (pinned to `reflect-exec`'s dependency versions) checks the ELF's SHA-256 against
+   `elf-vkey-pin.json`, writes the input with the shared `reflect-stdin` writer and runs the ELF in SP1 execute mode.
+3. The transition adopts a claimed post-state only if `priorDigest` equals the current scan digest, `height`,
+   `prevHash` and `tipHash` equal the ancestry's, the claimed state's digest equals `newDigest`, and its consumed set
+   is unchanged.
+
+Validation it would need: a digest-compatibility gate (the pinned ELF reproduces the reflection genesis digest and
+the committed fixtures' `newDigest`); refusal of skipped, partial or reordered reflections against real executions;
+per-block ordering visible in `priorDigest`; a burn-deposit of an Ethereum-consumed outpoint taking the
+already-consumed path; live-only advancement; rollback on a guest failure; and byte-identical production sources. A
+production analogue would recursively verify pinned reflection proofs inside a V2 guest, as `reflect.rs` already
+does for Mode-B.
+
+### B.9 Reproduction
+
+From the repository root:
+
+```sh
+for c in btc-pool-fold successor-migration-research btc-pool-scan provenance-voa; do
+  (cd contracts/sp1/confidential/$c && cargo test --release --locked)
+done
+node --test tests/burn-deposit-voa.test.mjs tests/voa-coverage-inventory.test.mjs \
+  tests/voa-pool-backing.test.mjs tests/voa-provider-economics.test.mjs   # 62 tests
+```
