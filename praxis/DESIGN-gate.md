@@ -133,8 +133,17 @@ Nothing here makes the path quantum-resistant.
      program):** 41 min stock with a 27 GB footprint; 23.1 min with the lean Groth16 loaders and the `p3-bn254-fr`
      patch; 13.3 min with the Metal leaf-hash kernel. The ceremony's key is for the same circuit, so the wrap costs
      the same; only the key files differ. Not re-run with the ceremony's key.
-   - Not measured: proving time of the gate itself (its core and recursion before the wrap), and of one `eth-chain`
-     step (~22M cycles) on a redeemer's machine.
+   - **Local CPU proof of a 1-update light-client step** (2026-12-06, rented Intel Core Ultra 9 285K, 24 cores,
+     188 GB; stock SP1 6.2.3 CPU prover, native gnark, no tuning). Input: the recorded mainnet request above
+     (`eth-request-9e732826.json`, stdin checked against its sha256), the committed `eth_reflection` ELF. Execution
+     ran 48,936,159 cycles and gave the fixture's public values byte for byte. Each stage from scratch:
+     core **5.6 min**; compressed **8.2 min**; Groth16 **16.1 min** in all, of which the wrap after compress is about
+     2 min including a one-time 7.9 GB circuit download (gnark proof itself 19 s, 16.0M constraints). The proof
+     verified. **Peak memory 118 GB**, during compress (recursion); core stayed under ~96 GB. This is the shape of
+     the Sepolia prototype (step 3): one handoff, finality, storage proofs, about the gate's size with inline
+     handoffs. It says a redeemer needs a workstation-class machine for ~16 min, or a rented one, with the stock
+     prover; whether SP1's memory settings bring the peak under 32–64 GB is not measured.
+   - Not measured: the gate with recursion (§4) instead of inline handoffs; the wrap with the ceremony's key.
 3. Prototype the gate on Sepolia, inline handoffs from a recent anchor, against the draft pool on a fork.
 4. `eth-chain` with recursion.
 5. Review §5.3 and the gate as a whole, then freeze.
