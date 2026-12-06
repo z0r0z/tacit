@@ -9,7 +9,7 @@ import { invaderSvg, gpuSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { watchPfps } from '/pfp.js?cb=2d28dd31';
 import { makeTabMiner, defaultThreads, maxThreads, GPU_LEVELS, dayShare, termsFrom } from '/prove/tabmine.js?cb=0a6eb274';
 import { HELPDESK, FETCH_CMD, cleanDesk, cleanStats, reviewView, pressTurnsOn } from '/prove/review.js?cb=23bfbd4a';
-import { short, cells, opsText, tac, rewardWei, payPoints, payRuleText, ago, took, fresh, blockAgo, kindOf, KINDS, kindText, median, proofSpan, dayWorkText, dayTotals, standing, untilDayEnds, cleanBlock, cleanProof, cleanMiner } from '/prove/chain.js?cb=073ad700';
+import { short, cells, opsText, tac, rewardWei, payPoints, payRuleText, ago, took, fresh, blockAgo, kindOf, KINDS, kindText, median, proofSpan, dayWorkText, dayTotals, standing, streak, dayOf, untilDayEnds, cleanBlock, cleanProof, cleanMiner } from '/prove/chain.js?cb=2acacfdf';
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 
 const API = 'https://api.tacit.finance', POINTS = 'https://tacit-points.onrender.com', LOCAL = 'http://127.0.0.1:47815';
@@ -96,6 +96,36 @@ async function readRemote() {
   points = m || (same ? points : null);
   tally = t ? { ...t, miners: (t.miners || []).map(cleanMiner).filter(Boolean) } : same ? tally : null;
   paintNet(); paintFeed(); paintDetail(); paintGpu(); paintPot();
+  readHistory();
+}
+
+// The streak: days in a row this address earned points. Each paid day is a public record the points service keeps (/mine/day/<n>), the same for everyone, so asking for one says
+// nothing about this address. They are read yesterday first and then back while the address earned; a past day never changes, so what was read is kept in this browser.
+const SAVED_DAYS = 'tacit-prove-days:', STREAK_MAX = 30;
+let pastDays = new Map(), historyFor = null, historyKey = null, historyBusy = false, historyTried = 0, historyTriedFor = null;
+const loadDays = (a) => { try { return new Map(JSON.parse(localStorage.getItem(SAVED_DAYS + a) || '[]').filter((r) => Array.isArray(r) && Number.isSafeInteger(r[0])).map(([d, proofs, pts, wei]) => [d, { proofs, points: pts, wei: String(wei) }])); } catch { return new Map(); } };
+const saveDays = (a) => { try { localStorage.setItem(SAVED_DAYS + a, JSON.stringify([...pastDays].sort((x, y) => y[0] - x[0]).slice(0, STREAK_MAX + 10).map(([d, r]) => [d, r.proofs, r.points, r.wei]))); } catch {} };
+async function readHistory() {
+  const a = me(), today = utcDay();
+  if (!a || historyBusy || historyKey === `${a}:${today}` || (historyTriedFor === a && Date.now() - historyTried < 60000)) return;   // a read that failed is not asked again for a minute
+  historyBusy = true; historyTried = Date.now(); historyTriedFor = a;
+  try {
+    if (historyFor !== a) { pastDays = loadDays(a); historyFor = a; historyKey = null; }
+    const from = Number(points?.terms?.fromDay), last = Number.isSafeInteger(from) ? Math.max(from, today - STREAK_MAX) : today - STREAK_MAX;
+    let whole = true;
+    for (let d = today - 1; d >= last; d--) {
+      let r = pastDays.get(d);
+      if (!r) {
+        r = dayOf(await get(`${POINTS}/mine/day/${d}`, 15000), a);
+        if (a !== me()) return;
+        if (!r) { whole = false; break; }   // not read yet (a day is a record only once it is paid): the run is not known, and is asked again
+        pastDays.set(d, r); saveDays(a);
+      }
+      if (!(r.points > 0)) break;
+    }
+    if (whole) historyKey = `${a}:${today}`;
+  } finally { historyBusy = false; }
+  paint();
 }
 
 // The chain, read often: a new block lands at the front of the strip. Once the strip is drawn only the newest few are asked for, and the
@@ -427,7 +457,7 @@ function paintPot() {
   if (ok) $('#pot').textContent = `${Number(tac(k.remainingWei, 0)).toLocaleString('en-US')} TAC left · ${Number(tac(k.creditedWei, 0)).toLocaleString('en-US')} paid`;
 }
 
-let paidShown = null, rankShown = null;
+let paidShown = null, rankShown = null, streakShown = null;
 function paint() {
   const state = localState(health, mine), h = headline(state, mine), job = jobView(mine?.job);
   const day = today(), mineRow = me() ? day.get(me()) || null : null, earned = mineRow ? rewardWei(mineRow.points, pointRate()) : null;
@@ -496,6 +526,13 @@ function paint() {
     const more = st.rank ? (st.above ? `${nf(st.above.need)} more ${st.above.need === 1 ? 'point' : 'points'} to pass #${st.above.rank}` : st.lead ? `ahead by ${nf(st.lead)} ${st.lead === 1 ? 'point' : 'points'}` : 'first today') : `${nf(st.n)} ${st.n === 1 ? 'prover has' : 'provers have'} earned today`;
     const html = st.rank ? `#${nf(st.rank)} of ${nf(st.n)}<small>${esc(more)}</small><span class="climb" style="--w:${Math.round(st.share * 100)}%"></span>` : `Not yet<small>${esc(more)}</small>`;
     if (html !== rankShown) { rankShown = html; $('#rank').innerHTML = html; }
+  }
+  // days in a row this address has earned points, once the paid days' records are read (readHistory)
+  const sk = $('#streak-row'), run = me() && historyKey === `${me()}:${utcDay()}` ? streak(pastDays, utcDay(), !!(mineRow && mineRow.points > 0)) : null;
+  sk.hidden = !run || !(run.days >= 2 || run.risk);
+  if (!sk.hidden) {
+    const html = `${run.days} ${run.days === 1 ? 'day' : 'days'}<small>${run.risk ? 'prove today to keep it' : 'kept today'}</small>`;
+    if (html !== streakShown) { streakShown = html; $('#streak').innerHTML = html; }
   }
   $('#payout-row').hidden = !mineRow;
   if (mineRow) $('#payout').textContent = `estimate, settled after the UTC day ends (in ${untilDayEnds().replace(/ /g, '\u00a0')})`;

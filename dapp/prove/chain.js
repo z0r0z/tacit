@@ -165,6 +165,24 @@ export function dayTotals(poolMiners = [], boardMiners = []) {
 
 // Where an address stands in a day's work (dayTotals, the board's own order: points, then proofs): its place, how many have work, and the one
 // just above it with the points it would take to pass (or, at the top, how far ahead it is). `rank` is null when the address has no work in the day. The board draws this same order.
+// What one address earned on a paid day, cut from that day's public record (the points service's /mine/day/<n>: every address's proofs and points for the day, and what each was
+// credited). Null when the answer is not a record, so a day that failed to read is never taken for a day with nothing in it.
+export function dayOf(j, me) {
+  const r = j && j.record, a = String(me || '').toLowerCase();
+  if (!a || !r || !Array.isArray(r.tally)) return null;
+  const t = r.tally.find((x) => x && String(x.miner).toLowerCase() === a);
+  const c = Array.isArray(r.credits) ? r.credits.find((x) => x && String(x.address).toLowerCase() === a) : null;
+  return { proofs: nat(t?.proofs), points: nat(t?.points), wei: /^\d+$/.test(String(c?.wei ?? '')) ? String(c.wei) : '0' };
+}
+
+// Days in a row on which an address earned points, counting back from `day` (today, a UTC day number): `days` maps a day number to dayOf's answer for it, and `paidToday` is
+// whether the address has earned today. A day not yet earned does not end the run until it is over: with nothing today, the run is yesterday's and back, and `risk` says it ends tonight.
+export function streak(days, day, paidToday) {
+  let n = paidToday ? 1 : 0, d = day - 1;
+  while (days.get(d)?.points > 0) { n++; d--; }
+  return { days: n, risk: !paidToday && n > 0 };
+}
+
 export function standing(day, me) {
   const a = String(me || '').toLowerCase();
   const all = [...(day instanceof Map ? day.values() : [])].sort((x, y) => y.points - x.points || y.proofs - x.proofs);
