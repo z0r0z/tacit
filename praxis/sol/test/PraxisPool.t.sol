@@ -3,6 +3,7 @@ pragma solidity 0.8.37;
 
 import {PraxisLocks, ISignetRelay} from "../src/PraxisLocks.sol";
 import {PraxisPool, ICanonicalAssetFactory} from "../src/PraxisPool.sol";
+import {Secp256k1} from "../src/Secp256k1.sol";
 
 interface Vm {
     function prank(address) external;
@@ -10,6 +11,15 @@ interface Vm {
     function expectRevert() external;
     function getNonce(address) external view returns (uint64);
     function computeCreateAddress(address, uint256) external pure returns (address);
+    function createWallet(uint256) external returns (Wallet memory);
+    function load(address, bytes32) external view returns (bytes32);
+}
+
+struct Wallet {
+    address addr;
+    uint256 publicKeyX;
+    uint256 publicKeyY;
+    uint256 privateKey;
 }
 
 interface IToken {
@@ -108,12 +118,18 @@ contract PraxisPoolTest {
     /// what one lock mints: 10,000 sats in 18 decimals
     uint256 constant LOCKFUL = 1e14;
     address constant FACTORY = 0x0000000042c2D57499Df64BAF81bfA2C6E100535;
-    address constant CURATOR = address(0xc0);
     address constant ALICE = address(0xa11ce);
     address constant BOB = address(0xb0b);
-    bytes32 constant ONE = keccak256("lock one");
-    bytes32 constant TWO = keccak256("lock two");
-    bytes32 constant NEW_KEY = bytes32(uint256(7));
+    uint256 constant N = Secp256k1.N;
+    uint256 constant GATE = 0x00aa5d8bcd46ce0ea2d0a1b3ba1c4b1e16d6a3f2e3c7d0c2d0b1a3e1f2c3d4e5;
+    uint256 constant MAKERS = 3;
+    bytes32 constant SEED_ONE = keccak256("seed one");
+    bytes32 constant SEED_TWO = keccak256("seed two");
+    /// the output keys the shares of SEED_ONE and SEED_TWO add up to
+    bytes32 ONE;
+    bytes32 TWO;
+    /// the redeem key of the gate core's tests (`praxis/gate/core/tests/burn.rs`): an x-only key on the curve
+    bytes32 constant NEW_KEY = 0x5560d779699793a271c114db0e356f47c25d778e3d3fd6587814c4c9340c98d3;
 
     AnyBlock relay;
     PraxisLocks locks;
@@ -125,15 +141,99 @@ contract PraxisPoolTest {
         relay = new AnyBlock();
         locks = new PraxisLocks(relay);
         factory = ICanonicalAssetFactory(FACTORY.code.length != 0 ? FACTORY : address(new StandInFactory()));
-        pool = new PraxisPool(factory, locks, SIZE, CURATOR);
+        pool = deployPool(makerList());
         token = IToken(address(pool.token()));
-        list(ONE);
-        list(TWO);
+        ONE = outputKey(SEED_ONE);
+        TWO = outputKey(SEED_TWO);
+        // the last maker's share lists the first lock; the second is listed apart, by anyone
+        shareAll(SEED_ONE, ONE);
+        shareAll(SEED_TWO, 0);
+        pool.list(SEED_TWO, TWO);
     }
 
-    function list(bytes32 key) internal {
-        vm.prank(CURATOR);
-        pool.list(key);
+    // ---- makers and shares, made here with the cheatcode's own scalar multiplication ----
+
+    function maker(uint256 i) internal pure returns (address) {
+        return address(uint160(0xa0 + i));
+    }
+
+    function makerList() internal pure returns (address[] memory m) {
+        m = new address[](MAKERS);
+        for (uint256 i; i < MAKERS; ++i) {
+            m[i] = maker(i);
+        }
+    }
+
+    /// TOY-sized encoder words, in `file::write_header` order: unknowns, n, k1, k2, jq, jr, k, d_r, g
+    function words() internal pure returns (uint64[9] memory) {
+        return [uint64(100), 128, 8, 8, 3, 1, 1, 64, 64];
+    }
+
+    function deployPool(address[] memory m) internal returns (PraxisPool) {
+        return new PraxisPool(factory, locks, SIZE, m, GATE, words());
+    }
+
+    function scalar(bytes32 seed, uint256 i) internal pure returns (uint256) {
+        return uint256(keccak256(abi.encode("share", seed, i))) % N;
+    }
+
+    function pointOf(uint256 d) internal returns (bytes memory) {
+        Wallet memory w = vm.createWallet(d);
+        return abi.encodePacked(w.publicKeyY & 1 == 1 ? bytes1(0x03) : bytes1(0x02), bytes32(w.publicKeyX));
+    }
+
+    /// BIP-340 by the x-only key of d over m
+    function sign(uint256 d, bytes32 m) internal returns (bytes memory) {
+        Wallet memory p = vm.createWallet(d);
+        if (p.publicKeyY & 1 == 1) d = N - d;
+        uint256 k = uint256(keccak256(abi.encode("nonce", d, m))) % N;
+        Wallet memory r = vm.createWallet(k);
+        if (r.publicKeyY & 1 == 1) k = N - k;
+        uint256 e = uint256(Secp256k1.tagged("BIP0340/challenge", abi.encodePacked(r.publicKeyX, p.publicKeyX, m))) % N;
+        return abi.encodePacked(r.publicKeyX, addmod(k, mulmod(e, d, N), N));
+    }
+
+    function challenge(bytes memory head, bytes memory point) internal pure returns (bytes32) {
+        return sha256(abi.encodePacked("tacit-praxis/share/v1", head, point));
+    }
+
+    /// the share maker i puts into `seed`: its point, and its proof over this pool's header
+    function shareOf(bytes32 seed, uint256 i) internal returns (bytes memory point, bytes memory proof) {
+        uint256 d = scalar(seed, i);
+        point = pointOf(d);
+        proof = sign(d, challenge(pool.header(seed), point));
+    }
+
+    function shareAs(uint256 i, bytes32 seed, bytes32 key) internal {
+        (bytes memory point, bytes memory proof) = shareOf(seed, i);
+        vm.prank(maker(i));
+        pool.share(seed, point, proof, "ipfs://ciphertext", key);
+    }
+
+    function shareAll(bytes32 seed, bytes32 key) internal {
+        for (uint256 i; i < MAKERS; ++i) {
+            shareAs(i, seed, key);
+        }
+    }
+
+    /// x(lift_x(P) + H_TapTweak(x(P))·G) for P the sum of the shares' points, by scalars alone
+    function outputKey(bytes32 seed) internal returns (bytes32) {
+        uint256 sum;
+        for (uint256 i; i < MAKERS; ++i) {
+            sum = addmod(sum, scalar(seed, i), N);
+        }
+        Wallet memory p = vm.createWallet(sum);
+        if (p.publicKeyY & 1 == 1) sum = N - sum;
+        uint256 t = uint256(Secp256k1.tagged("TapTweak", abi.encodePacked(p.publicKeyX)));
+        return bytes32(vm.createWallet(addmod(sum, t, N)).publicKeyX);
+    }
+
+    function internalKey(bytes32 seed) internal returns (bytes32) {
+        uint256 sum;
+        for (uint256 i; i < MAKERS; ++i) {
+            sum = addmod(sum, scalar(seed, i), N);
+        }
+        return bytes32(vm.createWallet(sum).publicKeyX);
     }
 
     function book(address who, bytes32 key) internal {
@@ -283,8 +383,16 @@ contract PraxisPoolTest {
         pool.redeem(TWO, NEW_KEY);
         // no key
         vm.prank(ALICE);
-        vm.expectRevert(PraxisLocks.Zero.selector);
+        vm.expectRevert(Secp256k1.NotOnCurve.selector);
         pool.redeem(ONE, 0);
+        // a key no BIP-340 signature can be by: no point has x = 7, so the gate could never open the lock
+        vm.prank(ALICE);
+        vm.expectRevert(Secp256k1.NotOnCurve.selector);
+        pool.redeem(ONE, bytes32(uint256(7)));
+        // nor x at or above the field
+        vm.prank(ALICE);
+        vm.expectRevert(Secp256k1.NotOnCurve.selector);
+        pool.redeem(ONE, bytes32(type(uint256).max));
         require(token.balanceOf(ALICE) == LOCKFUL, "kept");
         vm.prank(ALICE);
         pool.redeem(ONE, NEW_KEY);
@@ -310,17 +418,206 @@ contract PraxisPoolTest {
         require(token.balanceOf(ALICE) == LOCKFUL && token.totalSupply() == LOCKFUL, "untouched");
     }
 
-    function test_only_the_curator_lists_and_a_taken_lock_stays_out() public {
-        vm.expectRevert(PraxisPool.NotCurator.selector);
-        pool.list(keccak256("three"));
+    // ---- listing ----
+
+    function test_listed_locks_are_the_pool_s() public view {
+        require(pool.outputKeyOf(SEED_ONE) == ONE && pool.outputKeyOf(SEED_TWO) == TWO, "keyed");
+        (,, address r1,,) = locks.locks(ONE);
+        (,, address r2,,) = locks.locks(TWO);
+        require(r1 == address(pool) && r2 == address(pool), "reserved by the pool");
+    }
+
+    function test_listing_needs_every_maker() public {
+        bytes32 seed = keccak256("three");
+        bytes32 key = outputKey(seed);
+        shareAs(0, seed, key);
+        shareAs(1, seed, key);
+        vm.expectRevert(PraxisPool.Incomplete.selector);
+        pool.list(seed, key);
+        // the last share without a key does not list
+        shareAs(2, seed, 0);
+        require(pool.outputKeyOf(seed) == 0, "not yet");
         vm.prank(BOB);
-        locks.reserve(keccak256("taken"));
-        vm.prank(CURATOR);
+        pool.list(seed, key);
+        require(pool.outputKeyOf(seed) == key, "listed by anyone");
+    }
+
+    function test_only_makers_share_and_once() public {
+        bytes32 seed = keccak256("three");
+        (bytes memory point, bytes memory proof) = shareOf(seed, 0);
+        vm.prank(BOB);
+        vm.expectRevert(PraxisPool.NotMaker.selector);
+        pool.share(seed, point, proof, "", 0);
+        vm.prank(maker(0));
+        pool.share(seed, point, proof, "", 0);
+        vm.prank(maker(0));
+        vm.expectRevert(PraxisPool.AlreadyShared.selector);
+        pool.share(seed, point, proof, "", 0);
+    }
+
+    function test_a_share_for_any_other_statement_is_refused() public {
+        bytes32 seed = keccak256("three");
+        uint256 d = scalar(seed, 0);
+        bytes memory point = pointOf(d);
+        bytes memory head = pool.header(seed);
+        // signed over another seed's header
+        refuseShare(seed, point, sign(d, challenge(pool.header(SEED_ONE), point)), PraxisPool.BadShare.selector);
+        // over the same header with another gate program: the first public input sits after prefix and seed
+        bytes memory other = bytes.concat(head);
+        other[80 + 32] = bytes1(uint8(other[80 + 32]) ^ 1);
+        refuseShare(seed, point, sign(d, challenge(other, point)), PraxisPool.BadShare.selector);
+        // over another pool's header: the digest names the pool
+        PraxisPool elsewhere = deployPool(makerList());
+        refuseShare(seed, point, sign(d, challenge(elsewhere.header(seed), point)), PraxisPool.BadShare.selector);
+        // and the right one is taken
+        bytes memory proof = sign(d, challenge(head, point));
+        vm.prank(maker(0));
+        pool.share(seed, point, proof, "", 0);
+    }
+
+    function test_a_point_whose_scalar_is_unknown_is_refused() public {
+        bytes32 seed = keccak256("three");
+        // someone else's point with a proof by another key: as a point picked to cancel the others would be
+        bytes memory point = pointOf(scalar(seed, 1));
+        bytes memory proof = sign(scalar(seed, 0), challenge(pool.header(seed), point));
+        refuseShare(seed, point, proof, PraxisPool.BadShare.selector);
+        // a broken signature
+        (bytes memory good, bytes memory sig) = shareOf(seed, 0);
+        sig[63] = bytes1(uint8(sig[63]) ^ 1);
+        refuseShare(seed, good, sig, PraxisPool.BadShare.selector);
+        // not a compressed point, and not on the curve
+        refuseShare(seed, abi.encodePacked(bytes1(0x04), bytes32(good)), sig, PraxisPool.BadShare.selector);
+        refuseShare(seed, abi.encodePacked(bytes1(0x02), bytes32(uint256(5))), sig, Secp256k1.NotOnCurve.selector);
+    }
+
+    function refuseShare(bytes32 seed, bytes memory point, bytes memory proof, bytes4 why) internal {
+        vm.prank(maker(0));
+        vm.expectRevert(why);
+        pool.share(seed, point, proof, "", 0);
+    }
+
+    function test_only_the_key_the_shares_add_up_to() public {
+        bytes32 seed = keccak256("three");
+        shareAll(seed, 0);
+        // the untweaked sum, the key of another seed, and the right key with one share's sign flipped
+        vm.expectRevert(PraxisPool.NotTheKey.selector);
+        pool.list(seed, internalKey(seed));
+        vm.expectRevert(PraxisPool.NotTheKey.selector);
+        pool.list(seed, ONE);
+        pool.list(seed, outputKey(seed));
+    }
+
+    function test_the_last_share_with_a_wrong_key_fails_whole() public {
+        bytes32 seed = keccak256("three");
+        shareAs(0, seed, 0);
+        shareAs(1, seed, 0);
+        (bytes memory point, bytes memory proof) = shareOf(seed, 2);
+        vm.prank(maker(2));
+        vm.expectRevert(PraxisPool.NotTheKey.selector);
+        pool.share(seed, point, proof, "", ONE);
+        require(pool.shareCount(seed) == 2, "undone");
+    }
+
+    function test_a_seed_lists_once_and_a_taken_key_stays_out() public {
+        vm.expectRevert(PraxisPool.SeedListed.selector);
+        pool.list(SEED_ONE, ONE);
+        (bytes memory point, bytes memory proof) = shareOf(SEED_ONE, 0);
+        vm.prank(maker(0));
+        vm.expectRevert(PraxisPool.SeedListed.selector);
+        pool.share(SEED_ONE, point, proof, "", 0);
+        // a key someone reserved first
+        bytes32 seed = keccak256("three");
+        bytes32 key = outputKey(seed);
+        vm.prank(BOB);
+        locks.reserve(key);
+        shareAll(seed, 0);
         vm.expectRevert(PraxisLocks.Taken.selector);
-        pool.list(keccak256("taken"));
-        vm.prank(CURATOR);
-        vm.expectRevert(PraxisLocks.Taken.selector);
-        pool.list(ONE);
+        pool.list(seed, key);
+    }
+
+    function test_the_maker_set_is_checked() public {
+        vm.expectRevert(PraxisPool.BadMakers.selector);
+        deployPool(new address[](0));
+        address[] memory twice = makerList();
+        twice[2] = twice[0];
+        vm.expectRevert(PraxisPool.BadMakers.selector);
+        deployPool(twice);
+        address[] memory zero = makerList();
+        zero[1] = address(0);
+        vm.expectRevert(PraxisPool.BadMakers.selector);
+        deployPool(zero);
+        vm.expectRevert(PraxisPool.Zero.selector);
+        new PraxisPool(factory, locks, SIZE, makerList(), 0, words());
+    }
+
+    /// the gate program reads mapping slot 7 at keccak256(seed ‖ 7); moving it changes every gate built for it
+    function test_the_gate_slot() public {
+        fill(ALICE, ONE);
+        require(pool.seedOf(ONE) == SEED_ONE && pool.redeemKeyOf(SEED_ONE) == 0, "not yet");
+        vm.prank(ALICE);
+        pool.redeem(ONE, NEW_KEY);
+        bytes32 slot = keccak256(abi.encode(SEED_ONE, uint256(7)));
+        require(vm.load(address(pool), slot) == NEW_KEY, "slot 7 holds the key, by seed");
+        require(pool.redeemKeyOf(SEED_TWO) == 0, "only the burned lock's");
+    }
+
+    function test_the_curve_constants() public pure {
+        require(Secp256k1.P == 2 ** 256 - 2 ** 32 - 977, "p");
+        require(Secp256k1.N == 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141, "n");
+        uint256 x = Secp256k1.GX;
+        uint256 y = Secp256k1.GY;
+        require(mulmod(y, y, Secp256k1.P) == addmod(mulmod(mulmod(x, x, Secp256k1.P), x, Secp256k1.P), 7, Secp256k1.P), "G on the curve");
+    }
+
+    /// the header as `file::write_header` lays it out: magic, nine u64, seed, five Fr, all little-endian
+    function test_the_header_bytes() public view {
+        bytes memory h = pool.header(SEED_ONE);
+        require(h.length == 8 + 72 + 32 + 160, "272 bytes");
+        bytes memory expectPrefix = hex"50584c4f434b3031" hex"6400000000000000" hex"8000000000000000"
+            hex"0800000000000000" hex"0800000000000000" hex"0300000000000000" hex"0100000000000000"
+            hex"0100000000000000" hex"4000000000000000" hex"4000000000000000";
+        for (uint256 i; i < 80; ++i) {
+            require(h[i] == expectPrefix[i], "prefix");
+        }
+        bytes32 seed;
+        bytes32 vkey;
+        bytes32 digest;
+        bytes32 exitCode;
+        bytes32 root;
+        bytes32 nonce;
+        assembly {
+            seed := mload(add(h, 112))
+            vkey := mload(add(h, 144))
+            digest := mload(add(h, 176))
+            exitCode := mload(add(h, 208))
+            root := mload(add(h, 240))
+            nonce := mload(add(h, 272))
+        }
+        require(seed == SEED_ONE, "seed as is");
+        require(vkey == hex"e5d4c3f2e1a3b1d0c2d0c7e3f2a3d6161e4b1cbab3a1d0a20ece46cd8b5daa00", "vkey little-endian");
+        require(root == hex"5253f257d0403257286d46defa5bc098b01408cd500ec06c4d9798e90e852f00", "vk root little-endian");
+        require(exitCode == 0, "exit 0");
+        // STATEMENT.md's nonce, computed apart (JS) for SEED_ONE under these words: its first word c14f4f24 is above
+        // KoalaBear's p and is reduced, as SP1 reduces it
+        require(pool.proofNonce(SEED_ONE) == 0x000000000000000000000000000000000849e9e47ce9389e22cddb9c99708b7f, "nonce");
+        require(nonce == hex"7f8b70999cdbcd229e38e97ce4e9490800000000000000000000000000000000", "nonce little-endian");
+        // the digest's top 3 bits are cleared: in little-endian, the high bits of the last byte
+        require(uint8(digest[31]) < 0x20, "253 bits");
+        require(
+            pool.gateDigest(SEED_ONE)
+                == sha256(
+                    abi.encodePacked(
+                        "tacit-praxis-statement-v1",
+                        hex"01000000",
+                        hex"3c000000",
+                        bytes8(0x697a000000000000),
+                        address(pool),
+                        SEED_ONE
+                    )
+                )
+                    & bytes32((uint256(1) << 253) - 1),
+            "digest of S: kind 1, 60 bytes, chain 31337, pool, seed"
+        );
     }
 
     function test_the_token_is_canonical_and_the_pool_s_alone() public {
@@ -343,7 +640,30 @@ contract PraxisPoolTest {
     function test_a_token_etched_first_is_taken_up() public {
         address next = vm.computeCreateAddress(address(this), vm.getNonce(address(this)));
         (, address early) = factory.etchCanonical(next, bytes32(0), next, "txBTC", 18, bytes32(0));
-        PraxisPool second = new PraxisPool(factory, locks, SIZE, CURATOR);
+        PraxisPool second = deployPool(makerList());
         require(address(second) == next && address(second.token()) == early, "taken up");
+    }
+
+    // ---- a share made by the Rust maker (`tests/pool_header.rs`), from this header ----
+
+    bytes32 constant SEED_RUST = keccak256("seed rust");
+
+    /// prints the bytes `tests/pool_header.rs` pins: `forge test --mt test_rust_header -vvvv`
+    function test_rust_header() public view returns (bytes memory) {
+        return pool.header(SEED_RUST);
+    }
+
+    /// the share `tests/pool_header.rs` makes with the Rust maker's own signing (`lock::sign_share`) over the header
+    /// that crate read from this pool
+    function test_a_share_made_in_rust() public {
+        bytes memory point = hex"02e04639fbdefe87aa4fae9da6a3dfc3d902c1b14f63c1f0ea604b5ae7f2f8d8e9";
+        bytes memory proof = hex"a6070e5b22512aab1283f39971698e185ac4e9c7dae6cb9d960c45b49fdeaf588f99369e6fc0c11fac9b455e224d8aa9e4675cd4d3d41ebe3a90b9019cb8c9ee";
+        vm.prank(maker(0));
+        pool.share(SEED_RUST, point, proof, "ipfs://ciphertext", 0);
+        require(pool.shareCount(SEED_RUST) == 1, "taken");
+        // the same share over another seed's header is refused
+        vm.prank(maker(0));
+        vm.expectRevert(PraxisPool.BadShare.selector);
+        pool.share(keccak256("another"), point, proof, "ipfs://ciphertext", 0);
     }
 }
