@@ -152,6 +152,8 @@ export function makeAdPublisher({ board, handle, claimPriv, claimPub, keys, name
       available: i.available == null ? null : String(i.available), feeBps: i.feeBps, flatFee: String(i.flatFee), csvBlocks: i.csvBlocks, evmWindowSecs: i.evmWindowSecs,
       ...(i.anyTac === true ? { anyTac: true } : {}),
       ...(i.anyTac !== true && Number.isInteger(i.lineageBps) && i.lineageBps > 0 ? { lineageBps: i.lineageBps } : {}),
+      ...(i.anyTac !== true && Number.isInteger(i.longHistoryBps) && i.longHistoryBps > 0 ? { longHistoryBps: i.longHistoryBps } : {}),
+      ...(i.anyTac !== true && Number.isInteger(i.poolExitBps) && i.poolExitBps > 0 ? { poolExitBps: i.poolExitBps } : {}),
       ...(ri ? { reverse: { minAmount: String(ri.minAmount), maxAmount: String(ri.maxAmount), available: ri.available == null ? null : String(ri.available), feeBps: ri.feeBps, flatFee: String(ri.flatFee), csvBlocks: ri.csvBlocks, evmWindowSecs: ri.evmWindowSecs } } : {}),
       name: label, at: t, until: t + Math.min(600, Math.max(AD_SECS, 2 * everySecs + 60)),
     }, claimPriv);

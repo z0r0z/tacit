@@ -48,7 +48,7 @@ const canonical = (o) => JSON.stringify(Object.fromEntries(Object.keys(o).sort()
 // The members an ad, its reverse terms and a want may have, and no others: the board and every page that reads an ad check them (checkAd, checkWant), so a
 // signed ad with a member of its own (a name like __proto__, junk, a field no reader looks for) is not listed, and a new member reaches the board and the pages
 // that read it together. A provider whose ad carries one a page does not yet know is not shown by that page until it is updated.
-export const AD_MEMBERS = ['v', 'claimPub', 'gateway', 'btcAsset', 'evmAsset', 'minAmount', 'maxAmount', 'available', 'feeBps', 'flatFee', 'csvBlocks', 'evmWindowSecs', 'anyTac', 'lineageBps', 'reverse', 'name', 'at', 'until', 'sig'];
+export const AD_MEMBERS = ['v', 'claimPub', 'gateway', 'btcAsset', 'evmAsset', 'minAmount', 'maxAmount', 'available', 'feeBps', 'flatFee', 'csvBlocks', 'evmWindowSecs', 'anyTac', 'lineageBps', 'longHistoryBps', 'poolExitBps', 'reverse', 'name', 'at', 'until', 'sig'];
 export const REVERSE_MEMBERS = ['minAmount', 'maxAmount', 'available', 'feeBps', 'flatFee', 'csvBlocks', 'evmWindowSecs'];
 export const WANT_MEMBERS = ['v', 'pub', 'btcAsset', 'amount', 'maxFeeBps', 'at', 'until', 'sig'];
 // a name is shown as it is written: no markup brackets, no control, line or paragraph separator characters, and no marks that turn the direction of text
@@ -100,7 +100,7 @@ export function checkAd(ad, now) {
   for (const k of ['minAmount', 'maxAmount', 'flatFee']) if (!isAmount(ad[k])) bad(`the ad's ${k} is not an amount`);
   if (ad.available != null && !isAmount(ad.available)) bad('the ad\'s available is not an amount');
   if (ad.anyTac != null && typeof ad.anyTac !== 'boolean') bad('the ad\'s anyTac is not true or false');
-  if (ad.lineageBps != null && (!Number.isInteger(ad.lineageBps) || ad.lineageBps < 1 || ad.lineageBps > 10000)) bad('the ad\'s lineageBps is out of range');
+  for (const k of ['lineageBps', 'longHistoryBps', 'poolExitBps']) if (ad[k] != null && (!Number.isInteger(ad[k]) || ad[k] < 1 || ad[k] > 10000)) bad(`the ad's ${k} is out of range`);
   for (const [k, max] of [['feeBps', 10000], ['csvBlocks', 4032], ['evmWindowSecs', 86400 * 7]]) if (!Number.isInteger(ad[k]) || ad[k] < 0 || ad[k] > max) bad(`the ad's ${k} is out of range`);
   // A provider that also sells the other way (TAC on Bitcoin for private TAC in the pool) says so with the terms of that direction. The assets are the ad's own.
   if (ad.reverse != null) {

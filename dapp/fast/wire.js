@@ -77,7 +77,7 @@ export async function followed(tiers, pick, vet) {
       const p = await pick(set);
       if (!p) break;
       const verdicts = await vet(p);
-      const bad = p.filter((n) => verdicts.get(noteId(n))?.state === 'unprovable');
+      const bad = p.filter((n) => ['unprovable', 'long'].includes(verdicts.get(noteId(n))?.state));
       if (bad.length) {
         for (const n of bad) refused.set(noteId(n), { txid: n.txid, vout: n.vout, amount: n.amount, ...verdicts.get(noteId(n)) });
         set = set.filter((n) => !refused.has(noteId(n)));
@@ -103,7 +103,7 @@ export function lineageScreen(vet) {
   return async (inputs, { lineage = false } = {}) => {
     const verdicts = await vet(inputs);
     const at = (n) => verdicts.get(noteId(n));
-    if (!lineage && inputs.some((n) => at(n)?.state === 'unprovable')) return { why: 'a note this lock spends has a history the bridge\'s proof does not follow, which this provider does not take' };
+    if (inputs.some((n) => { const v = at(n), state = v?.state; return state === 'long' ? !lineage : state === 'unprovable' && (!lineage || !['pool', 'shielded'].includes(v?.through)); })) return { why: 'a note this lock spends has a history the bridge\'s proof does not follow, which this provider does not take' };
     if (inputs.some((n) => !at(n) || at(n).state === 'unread')) return { why: 'the history of a note could not be read just now', retry: true };
     return null;
   };
@@ -602,7 +602,7 @@ export async function openProvider({ T, withKey, ux, priv, pubHex, boards = [], 
   const screen = lineageScreen(vet);
   const configOf = (s) => ({
     claimPub, csvBlocks: 144, alertSecs: 3600, anyTac: s.anyTac !== false,
-    quote: { btcAsset: asset.btcAsset, evmAsset: asset.evmAsset, minAmount: s.minAmount, maxAmount: s.maxAmount, feeBps: s.feeBps, flatFee: s.flatFee, validSecs: 600, ...(s.anyTac === false && Number.isInteger(s.lineageBps) && s.lineageBps > 0 ? { lineageBps: s.lineageBps } : {}) },
+    quote: { btcAsset: asset.btcAsset, evmAsset: asset.evmAsset, minAmount: s.minAmount, maxAmount: s.maxAmount, feeBps: s.feeBps, flatFee: s.flatFee, validSecs: 600, ...(s.anyTac === false && Number.isInteger(s.lineageBps) && s.lineageBps > 0 ? { lineageBps: s.lineageBps } : {}), ...(s.anyTac === false && Number.isInteger(s.longHistoryBps) && s.longHistoryBps > 0 ? { longHistoryBps: s.longHistoryBps } : {}), ...(s.anyTac === false && Number.isInteger(s.poolExitBps) && s.poolExitBps > 0 ? { poolExitBps: s.poolExitBps } : {}) },
     policy: {
       minCsv: 72, evmWindowSecs: 4 * 3600, minClaimSecs: 3600, claimSlackSecs: 7200, roundSecs: 600, refundMarginSecs: 600, maxOfferAgeSecs: 3600,
       minAmount: s.minAmount, maxAmount: s.maxAmount, minConfsFor: confs, ...(s.anyTac === false ? { screen } : {}),
