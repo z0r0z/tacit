@@ -128,7 +128,8 @@ contract PraxisPoolTest {
     /// the output keys the shares of SEED_ONE and SEED_TWO add up to
     bytes32 ONE;
     bytes32 TWO;
-    bytes32 constant NEW_KEY = bytes32(uint256(7));
+    /// the redeem key of the gate core's tests (`praxis/gate/core/tests/burn.rs`): an x-only key on the curve
+    bytes32 constant NEW_KEY = 0x5560d779699793a271c114db0e356f47c25d778e3d3fd6587814c4c9340c98d3;
 
     AnyBlock relay;
     PraxisLocks locks;
@@ -382,8 +383,16 @@ contract PraxisPoolTest {
         pool.redeem(TWO, NEW_KEY);
         // no key
         vm.prank(ALICE);
-        vm.expectRevert(PraxisLocks.Zero.selector);
+        vm.expectRevert(Secp256k1.NotOnCurve.selector);
         pool.redeem(ONE, 0);
+        // a key no BIP-340 signature can be by: no point has x = 7, so the gate could never open the lock
+        vm.prank(ALICE);
+        vm.expectRevert(Secp256k1.NotOnCurve.selector);
+        pool.redeem(ONE, bytes32(uint256(7)));
+        // nor x at or above the field
+        vm.prank(ALICE);
+        vm.expectRevert(Secp256k1.NotOnCurve.selector);
+        pool.redeem(ONE, bytes32(type(uint256).max));
         require(token.balanceOf(ALICE) == LOCKFUL, "kept");
         vm.prank(ALICE);
         pool.redeem(ONE, NEW_KEY);

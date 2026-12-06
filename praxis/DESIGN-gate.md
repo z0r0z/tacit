@@ -37,7 +37,9 @@ pool's code as an immutable, not in storage. Reading it would mean proving the p
 records it itself, by seed:
 
 - `seedOf[outputKey]`, written by `list`;
-- `redeemKeyOf[seed]`, written by `redeem` (once: a lock burns once).
+- `redeemKeyOf[seed]`, written by `redeem` (once: a lock burns once). `redeem` refuses a key that is not the
+  x-coordinate of a point: no BIP-340 signature can be by it, so the gate could never open that lock, and about half
+  of all 32-byte values are such keys.
 
 The gate then reads one slot of one account: `pool`, the account named in its public values, at
 `keccak256(seed ‖ uint256(7))` (mapping slot 7, pinned by `test_the_gate_slot`). The slot is a program constant.

@@ -293,10 +293,14 @@ contract PraxisPool {
     }
 
     /// Burn `size` satoshis' worth of your tokens and name the Bitcoin key that a lock of your choice, among those the pool holds, is to be
-    /// opened for. This cannot be undone, and the key is not checked here: make sure it is one you hold.
+    /// opened for. This cannot be undone: make sure the key is one you hold. Only the gate program's signature check needs
+    /// it to be a BIP-340 key (an x-coordinate on the curve), and that is checked here, so a mistyped key reverts instead
+    /// of leaving a lock nobody can open.
     function redeem(bytes32 outputKey, bytes32 redeemKey) external {
         // only a lock the pool listed backs the token
         if (!_listed(outputKey)) revert NotListed();
+        // reverts with NotOnCurve unless some point has this x; zero has none
+        Secp256k1.lift(uint256(redeemKey), false);
 
         // the minter may burn from any holder; only ever the caller's. Reverts unless they hold that much
         token.burn(msg.sender, size * UNIT_SCALE);
