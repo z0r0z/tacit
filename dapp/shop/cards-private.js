@@ -22,7 +22,7 @@ const API = 'https://api.tacit.finance';
 const NODE = 'https://ethereum-rpc.publicnode.com';      // where a chain read goes when the route cannot carry it (public data only: nothing of the order)
 
 export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/key.js?cb=362e21c4'), loadUx = () => import('/trade/poolux.js?cb=59d125e5'),
-  loadRoute = () => import('/private-route.js?cb=6c16db65'), loadSeal = () => Promise.all([import('/sp1-stdin.js'), import('/sealed-input.js?cb=e46f5303'), import('/vendor/tacit-deps.min.js')]),
+  loadRoute = () => import('/private-route.js?cb=9a20546c'), loadSeal = () => Promise.all([import('/sp1-stdin.js'), import('/sealed-input.js?cb=e46f5303'), import('/vendor/tacit-deps.min.js')]),
   loadHash = () => import('/vendor/tacit-deps.min.js'), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = () => Math.floor(Date.now() / 1000) }) {
   let session = null, keyMod = null, boxChecked = false, routeP = null;
   const used = [];                                          // recipients this session has sent a card to
