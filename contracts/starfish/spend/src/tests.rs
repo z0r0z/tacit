@@ -173,6 +173,22 @@ fn a_proof_verifies_and_binds_its_statement() {
 }
 
 #[test]
+fn the_leaf_hash_is_serialized_sha256() {
+    use p3_symmetric::{CryptographicHasher, SerializingHasher};
+    for n in [0usize, 1, 15, 16, 17, 450, 1000] {
+        let xs: Vec<F> = (0..n as u32).map(|i| F::from_u32(i.wrapping_mul(0x9e37_79b9) % 0x7f00_0001)).collect();
+        assert_eq!(Sha256Fields.hash_iter(xs.clone()), SerializingHasher::new(Sha256Bytes).hash_iter(xs), "{n} elements");
+    }
+}
+
+#[test]
+fn the_written_key_is_the_fixed_columns() {
+    let (k, d) = (verifier_key(), derive_verifier_key());
+    assert_eq!((k.width, k.degree_bits), (d.width, d.degree_bits));
+    assert_eq!(k.commitment.roots(), d.commitment.roots());
+}
+
+#[test]
 fn the_sizing_is_the_airs() {
     assert_eq!(QuotientSizing::of(&public_config(), &SpendAir::default(), LOG_ROWS).ok(), Some(SIZING));
 }
@@ -346,7 +362,7 @@ fn malformed_proofs_are_refused_without_panicking() {
 mod with_the_block_program {
     use super::*;
     use crate::relation::{digest_of, word_of, SpendRelation, ID_DESCRIPTION};
-    use sha2::{Digest as _, Sha256};
+    use sha2::Sha256;
     use tacit_block_v2::testing::NfTree;
     use tacit_block_v2::{self as blk, Dest, Relation, SpendData, SpendIn};
 

@@ -12,7 +12,6 @@ p3-commit = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774
 p3-dft = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
 p3-field = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
 p3-fri = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
-p3-keccak = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
 p3-koala-bear = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
 p3-matrix = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
 p3-merkle-tree = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
@@ -22,6 +21,7 @@ p3-symmetric = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681
 # Upstream at the same revision plus one entry point that takes the AIR analysis precomputed (see its README).
 p3-uni-stark = { path = "../vendor/p3-uni-stark" }
 postcard = { version = "1.1.3", default-features = false, features = ["alloc"] }
+sha2 = { version = "0.10", default-features = false }
 rand = { version = "0.10.1", default-features = false, features = ["std_rng"] }
 tacit-block-v2 = { path = "../block" }
 
@@ -29,8 +29,9 @@ tacit-block-v2 = { path = "../block" }
 # Proving draws its blinding from the operating system; a zkVM guest builds the verifier alone (default-features = false).
 default = ["prove"]
 prove = ["rand/std", "rand/thread_rng"]
+# Real blocks of real spends for benches and the zkVM hosts (the `bench` module).
+bench = ["prove", "tacit-block-v2/testing"]
 
 [dev-dependencies]
 tacit-block-v2 = { path = "../block", features = ["testing"] }
-sha2 = "0.10"
 serde_json = "1"

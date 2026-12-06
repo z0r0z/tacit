@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 use tacit_block_v2::{Relation, PUBLICS, TREE_DEPTH};
 
 /// What the relation id names; change it with any change to the AIR or the parameters.
-pub const ID_DESCRIPTION: &str = "tacit-spend-v2 plonky3 0d803737b681774186cd283b1fd2d8e493655c82 koalabear quartic rows 128 blowup 2^3 queries 28 pow 16 arity 2^3";
+pub const ID_DESCRIPTION: &str = "tacit-spend-v2 plonky3 0d803737b681774186cd283b1fd2d8e493655c82 koalabear quartic sha256 rows 128 blowup 2^3 queries 28 pow 16 arity 2^3";
 
 /// The spend relation: this AIR at these proof parameters.
 pub struct SpendRelation;
@@ -60,7 +60,7 @@ pub fn statement_of(p: &[[u8; 32]; PUBLICS]) -> Option<Statement> {
 
 impl Relation for SpendRelation {
     /// SHA-256 of `ID_DESCRIPTION`: the relation, the Plonky3 revision and the proof parameters.
-    const ID: [u8; 32] = [0x15, 0x26, 0xa1, 0xae, 0xdb, 0x62, 0x11, 0x60, 0xe4, 0x0c, 0x9a, 0xfa, 0xd2, 0xca, 0x02, 0xd9, 0xef, 0x88, 0xa3, 0x38, 0x4d, 0x84, 0xca, 0xf7, 0xa4, 0x25, 0xaf, 0xcc, 0xd3, 0x06, 0x48, 0xc4];
+    const ID: [u8; 32] = [0xfa, 0x59, 0x66, 0x06, 0xe6, 0x85, 0xa7, 0x22, 0x81, 0x6f, 0xa5, 0x41, 0x5b, 0x7d, 0x05, 0xcc, 0xb3, 0xe2, 0xe6, 0xd5, 0x56, 0xb0, 0xc5, 0x9d, 0xd9, 0x0e, 0x48, 0x27, 0x93, 0xb0, 0x8e, 0xc0];
 
     fn canonical(w: &[u8; 32]) -> bool {
         digest_of(w).is_some()

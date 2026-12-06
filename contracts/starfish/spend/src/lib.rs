@@ -30,7 +30,6 @@ use p3_commit::ExtensionMmcs;
 use p3_field::extension::BinomialExtensionField;
 use p3_field::{PrimeCharacteristicRing, PrimeField32};
 use p3_fri::{FriParameters, HidingFriPcs};
-use p3_keccak::{Keccak256Hash, KeccakF};
 use p3_koala_bear::{
     default_koalabear_poseidon2_16, GenericPoseidon2LinearLayersKoalaBear, KoalaBear, Poseidon2KoalaBear, KOALABEAR_POSEIDON2_HALF_FULL_ROUNDS,
     KOALABEAR_POSEIDON2_PARTIAL_ROUNDS_16, KOALABEAR_POSEIDON2_RC_16_EXTERNAL_FINAL, KOALABEAR_POSEIDON2_RC_16_EXTERNAL_INITIAL,
@@ -38,13 +37,15 @@ use p3_koala_bear::{
 };
 use p3_matrix::dense::RowMajorMatrix;
 use p3_merkle_tree::MerkleTreeHidingMmcs;
+use p3_symmetric::MerkleCap;
 use p3_poseidon2_air::{generate_trace_rows_for_perm, num_cols, Poseidon2Air, Poseidon2Cols, RoundConstants};
-use p3_symmetric::{CompressionFunctionFromHasher, PaddingFreeSponge, Permutation, SerializingHasher};
+use p3_symmetric::{CryptographicHasher, Permutation, PseudoCompressionFunction};
 use p3_uni_stark::{
     prove_with_preprocessed, setup_preprocessed, verify_with_preprocessed_cached, Proof, QuotientSizing, StarkConfig, SubAirBuilder,
 };
 use rand::rngs::StdRng;
 use rand::SeedableRng;
+use sha2::Digest as _;
 
 pub type F = KoalaBear;
 pub type Digest = [F; 8];
@@ -561,12 +562,72 @@ pub fn build(inputs: &[Option<Input>; 2], outputs: &[Option<Output>; 2], s: &Sta
 // ──────────────────── proving and verifying ────────────────────
 
 type Challenge = BinomialExtensionField<F, 4>;
-type U64Hash = PaddingFreeSponge<KeccakF, 25, 17, 4>;
-type FieldHash = SerializingHasher<U64Hash>;
-type MyCompress = CompressionFunctionFromHasher<U64Hash, 2, 4>;
-type ValMmcs = MerkleTreeHidingMmcs<[F; p3_keccak::VECTOR_LEN], [u64; p3_keccak::VECTOR_LEN], FieldHash, MyCompress, StdRng, 2, 4, 4>;
+
+/// SHA-256 over bytes, the hash of the commitments' leaves and of the transcript: the `sha2` crate, which SP1 and Ziren both run as a
+/// precompile, so a block program checks a spend proof at about the cost of its arithmetic.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Sha256Bytes;
+
+impl CryptographicHasher<u8, [u8; 32]> for Sha256Bytes {
+    fn hash_iter<I: IntoIterator<Item = u8>>(&self, input: I) -> [u8; 32] {
+        let mut h = sha2::Sha256::new();
+        let (mut buf, mut n) = ([0u8; 64], 0);
+        for b in input {
+            buf[n] = b;
+            n += 1;
+            if n == 64 {
+                h.update(buf);
+                n = 0;
+            }
+        }
+        h.update(&buf[..n]);
+        h.finalize().into()
+    }
+
+    fn hash_iter_slices<'a, I: IntoIterator<Item = &'a [u8]>>(&self, input: I) -> [u8; 32] {
+        let mut h = sha2::Sha256::new();
+        for s in input {
+            h.update(s);
+        }
+        h.finalize().into()
+    }
+}
+
+/// SHA-256 over field elements, each as its 4 bytes (`to_unique_u32`, little-endian): the bytes Plonky3's `SerializingHasher` feeds
+/// `Sha256Bytes`, taken a word at a time rather than a byte, the commitments' leaf hash.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Sha256Fields;
+
+impl CryptographicHasher<F, [u8; 32]> for Sha256Fields {
+    fn hash_iter<I: IntoIterator<Item = F>>(&self, input: I) -> [u8; 32] {
+        let mut h = sha2::Sha256::new();
+        let (mut buf, mut n) = ([0u8; 64], 0);
+        for x in input {
+            buf[n..n + 4].copy_from_slice(&x.to_unique_u32().to_le_bytes());
+            n += 4;
+            if n == 64 {
+                h.update(buf);
+                n = 0;
+            }
+        }
+        h.update(&buf[..n]);
+        h.finalize().into()
+    }
+}
+
+/// A commitment's Merkle node: SHA-256's compression function on its two children (`tacit_block_v2::h64`, the nullifier tree's).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Sha256Node;
+
+impl PseudoCompressionFunction<[u8; 32], 2> for Sha256Node {
+    fn compress(&self, [l, r]: [[u8; 32]; 2]) -> [u8; 32] {
+        tacit_block_v2::h64(&l, &r)
+    }
+}
+
+type ValMmcs = MerkleTreeHidingMmcs<F, u8, Sha256Fields, Sha256Node, StdRng, 2, 32, 4>;
 type ChallengeMmcs = ExtensionMmcs<F, Challenge, ValMmcs>;
-type Challenger = SerializingChallenger32<F, HashChallenger<u8, Keccak256Hash, 32>>;
+type Challenger = SerializingChallenger32<F, HashChallenger<u8, Sha256Bytes, 32>>;
 type Dft = p3_dft::Radix2DitParallel<F>;
 type Pcs = HidingFriPcs<F, Dft, ValMmcs, ChallengeMmcs, StdRng>;
 pub type Config = StarkConfig<Pcs, Challenge, Challenger>;
@@ -580,8 +641,7 @@ pub const QUERY_POW_BITS: usize = 16;
 /// known seed would unmask it. The fixed seeds serve only the preprocessed commitment (public columns, which every verifier
 /// recomputes) and verifying, which draws nothing.
 fn config(mmcs_rng: StdRng, pcs_rng: StdRng) -> Config {
-    let u64_hash = U64Hash::new(KeccakF {});
-    let val_mmcs = ValMmcs::new(FieldHash::new(u64_hash), MyCompress::new(u64_hash), 0, mmcs_rng);
+    let val_mmcs = ValMmcs::new(Sha256Fields, Sha256Node, 0, mmcs_rng);
     let fri = FriParameters {
         log_blowup: LOG_BLOWUP,
         log_final_poly_len: 0,
@@ -593,7 +653,7 @@ fn config(mmcs_rng: StdRng, pcs_rng: StdRng) -> Config {
         mmcs: ChallengeMmcs::new(val_mmcs.clone()),
     };
     let pcs = Pcs::new(Dft::default(), val_mmcs, fri, 4, pcs_rng);
-    StarkConfig::new(pcs, Challenger::from_hasher(vec![], Keccak256Hash {}))
+    StarkConfig::new(pcs, Challenger::from_hasher(vec![], Sha256Bytes))
 }
 
 fn public_config() -> Config {
@@ -612,12 +672,22 @@ pub fn prove(inputs: &[Option<Input>; 2], outputs: &[Option<Output>; 2], s: &Sta
     postcard::to_allocvec(&proof).map_err(|e| format!("{e:?}"))
 }
 
-/// The verifier's key: the commitment to the fixed columns, which every verifier recomputes the same. Computed once.
+/// The verifier's key: the commitment to the fixed columns (their one Merkle root), at the trace's height with its zero-knowledge
+/// rows (2^(LOG_ROWS + 1)).
 pub type VerifierKey = p3_uni_stark::PreprocessedVerifierKey<Config>;
+
+/// The fixed columns' Merkle root, as `derive_verifier_key` works it out (a test checks it): written down because working it out
+/// commits a 2048-row matrix, tens of millions of instructions in a zkVM, once per block.
+pub const FIXED_COLUMNS_ROOT: [u8; 32] = [0xe7, 0x47, 0x9b, 0x65, 0x5e, 0x1c, 0x38, 0xce, 0xd6, 0xd1, 0x10, 0x7c, 0x5d, 0x7c, 0x74, 0xed, 0x69, 0x7f, 0x4e, 0xf9, 0x3f, 0x64, 0x17, 0x38, 0xb5, 0x46, 0xd1, 0xb3, 0x86, 0xad, 0xff, 0x3b];
 
 pub fn verifier_key() -> &'static VerifierKey {
     static K: OnceLock<VerifierKey> = OnceLock::new();
-    K.get_or_init(|| setup_preprocessed(&public_config(), &SpendAir::default(), LOG_ROWS).ok().flatten().expect("the fixed columns commit").1)
+    K.get_or_init(|| VerifierKey { width: PREP_WIDTH, degree_bits: LOG_ROWS + 1, commitment: MerkleCap::new(vec![FIXED_COLUMNS_ROOT]) })
+}
+
+/// The verifier's key worked out from the fixed columns, what `verifier_key` writes down.
+pub fn derive_verifier_key() -> VerifierKey {
+    setup_preprocessed(&public_config(), &SpendAir::default(), LOG_ROWS).ok().flatten().expect("the fixed columns commit").1
 }
 
 /// How the verifier sizes the AIR's quotient at its 2^LOG_ROWS rows: what `QuotientSizing::of` works out (a test checks it), written
@@ -637,6 +707,8 @@ pub fn verify(proof: &[u8], s: &Statement) -> bool {
 }
 
 pub mod relation;
+#[cfg(feature = "bench")]
+pub mod bench;
 
 #[cfg(test)]
 mod tests;
