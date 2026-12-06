@@ -5,9 +5,20 @@
 //!
 //! 1. **Ethereum consumption** (`ScanReflection::fold_consumed`, Mode-B) for every new consume, before any Bitcoin
 //!    block, and the folded count must equal the authenticated on-chain count.
-//! 2. **Blocks in height order.** Historical-only blocks `[P+1, min(P+k, L)]` go to A2. Overlapping blocks
-//!    `[L+1, P+k]` are verified once (by A2) and then handed to the live reflection. Live-only blocks
-//!    `[max(L, P+k)+1, T]` are verified once here and handed to the live reflection.
+//! 2. **Blocks in height order.** Historical-only blocks `[P+1, min(P+k, L)]` go to A2. Each overlapping block
+//!    `[L+1, P+k]` is verified, reflected, then scanned by A2 (the approved order: reflection, then A2). Live-only
+//!    blocks `[max(L, P+k)+1, T]` are verified and reflected.
+//!
+//! **Why block-level reflection-then-A2 equals the approved per-transaction order.** The two lanes share one piece of
+//! state, the consumed set: A2 inserts a shield's note inputs (`tx.inputs[1..]`, btc-pool-scan `decide_shield`), and the
+//! reflection only reads it, in `fold_burn_deposit` (`reflect.rs`), for the burn transaction's first input
+//! (`inputs[0]`). Within one transaction those are different inputs. Across transactions `i < j` of one block, the
+//! per-transaction order lets the reflection of `j` see A2's insert from `i`, and the block-level order does not; the
+//! outcomes differ only if the key A2 inserts for `i` is the key the reflection reads for `j`, which means one outpoint
+//! spent by two transactions of the block. Every overlapping block is therefore checked to spend no outpoint twice
+//! (both lanes' transaction parsers must agree on each input list), and is refused otherwise. Across blocks the order
+//! is the same in both. Outpoints spent twice across different blocks are excluded by the canonical-chain assumption
+//! every reflection already rests on; this crate does not check them.
 //!
 //! Rules:
 //! - **One consumed accumulator.** A2 borrows the reflection's consumed set for each block and its inserts are
@@ -108,6 +119,10 @@ pub enum TransitionError {
     Pool(&'static str),
     /// The live bodies are not exactly the live-only heights.
     LiveBlocks,
+    /// An overlapping block spends one outpoint twice.
+    DuplicateSpend(u32),
+    /// The two lanes' transaction parsers disagree on a transaction's inputs.
+    InputParse(u32),
     LiveBody(u32),
     Live(u32, &'static str),
     LiveTouchedConsumed(u32),
@@ -128,6 +143,27 @@ fn blocks(anc: &Ancestry, from: u32, to: u32) -> Result<ConfirmedBlocks, Transit
     let hs = anc.headers(from, to).ok_or(TransitionError::HistoricalRange)?;
     let anchor = anc.header_hash_at(to).ok_or(TransitionError::HistoricalRange)?;
     ConfirmedBlocks::from_header_chain(&hs, &anchor, from).ok_or(TransitionError::HistoricalRange)
+}
+
+/// No outpoint is spent twice in the block (the condition under which block-level and per-transaction lane order agree).
+fn no_outpoint_spent_twice(height: u32, txs: &[Vec<u8>]) -> Result<(), TransitionError> {
+    let mut seen = std::collections::BTreeSet::new();
+    for raw in txs.iter().skip(1) {
+        let a: Option<Vec<(Hash, u32)>> = btc_pool_fold::envelope::parse_tx(raw).map(|t| t.inputs.iter().map(|(id, v, _)| (*id, *v)).collect());
+        let b = cxfer_core::bitcoin::extract_inputs(raw);
+        let ins = match (a, b) {
+            (Some(a), Some(b)) if a != b => return Err(TransitionError::InputParse(height)),
+            (Some(a), _) => a,
+            (None, Some(b)) => b,
+            (None, None) => continue, // neither lane can read this transaction
+        };
+        for (id, v) in ins {
+            if !seen.insert(cxfer_core::outpoint_key(&id, v)) {
+                return Err(TransitionError::DuplicateSpend(height));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn reflect(r: &mut dyn LiveReflection, scan: &mut ScanReflection, height: u32, txs: &[Vec<u8>]) -> Result<(), TransitionError> {
@@ -205,6 +241,14 @@ fn run(prior: &V2State, anc: &Ancestry, input: &CycleInput, reflector: &mut dyn 
                 }
             };
             let ctx = ScanContext { blocks: &hist_blocks, verifier: input.verifier, checkpoint_asset: prior.base().asset(), base, roots: &roots, budget: one };
+            // An overlapping block: verified, checked for a doubly spent outpoint, reflected, then scanned by A2.
+            if let Step::Block(b) = step {
+                if b.height > l {
+                    verify_block(&hist_blocks, b).map_err(|_| TransitionError::LiveBody(b.height))?;
+                    no_outpoint_spent_twice(b.height, &b.txs)?;
+                    reflect(reflector, &mut scan, b.height, &b.txs)?;
+                }
+            }
             a2.consumed_root = scan.consumed_outpoints_root;
             a2.consumed_slots = scan.consumed_outpoints_count;
             let r = apply_with_policy(&mut a2, &ctx, std::slice::from_ref(step), AggregatePolicy::HaltAlways).map_err(pool_err)?;
@@ -215,11 +259,6 @@ fn run(prior: &V2State, anc: &Ancestry, input: &CycleInput, reflector: &mut dyn 
             report.decisions.extend(r.decisions);
             report.credited_exits += r.credited_exits;
             report.unbacked_exits += r.unbacked_exits;
-            if let Step::Block(b) = step {
-                if b.height > l {
-                    reflect(reflector, &mut scan, b.height, &b.txs)?;
-                }
-            }
         }
         if a2.next_height != hi + 1 {
             return Err(TransitionError::HistoricalRange);

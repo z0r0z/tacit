@@ -487,3 +487,68 @@ fn an_invented_supply_base_cannot_root_a_checkpoint() {
     let (next, rep) = run(&real, pend.ancestry(), &inp, &mut Rec::default()).unwrap();
     assert_eq!((rep.checkpoints, next.processed()), (2, X1));
 }
+
+// ───────────── P2: overlapping reflection runs before A2, and the block spends no outpoint twice ─────────────
+
+/// Records the consumed-set root the reflection sees at each block.
+#[derive(Default)]
+struct Snap {
+    seen: Vec<(u32, Hash)>,
+}
+impl LiveReflection for Snap {
+    fn reflect_block(&mut self, scan: &mut ScanReflection, height: u32, _txs: &[Vec<u8>]) -> Result<(), &'static str> {
+        self.seen.push((height, scan.consumed_outpoints_root));
+        Ok(())
+    }
+}
+
+#[test]
+fn overlapping_reflection_sees_the_consumed_set_before_that_blocks_a2_inserts() {
+    let w = main_world(X1);
+    let s1_tx = parse_tx(&tx_of("S1")).unwrap();
+    let key = outpoint_key(&s1_tx.inputs[1].0, s1_tx.inputs[1].1);
+    let mut prover = Prover::new();
+    let mut hist = prover.long_history();
+    hist.extend(prover.steps(&w, S1, X1, &[true, true]));
+    let pend = pending::<TestGen>(&w, &pred(S1 - 1), X1, None);
+    let empty = pend.state().scan().consumed_outpoints_root;
+    let mut snap = Snap::default();
+    let (s, _) = complete_initialization(pend, &input(no_eth(), &[], &hist, &[]), &mut snap).unwrap();
+    let after_s1 = provenance_voa::consumed_root(&Prover::acc(&[key]));
+    // S1's shield inserts its input in its own block: the reflection of S1 still sees the set without it (reflection,
+    // then A2), and the reflection of X1 sees it.
+    assert_eq!(snap.seen, vec![(S1, empty), (X1, after_s1)]);
+    assert_eq!(s.state().scan().consumed_outpoints_root, after_s1);
+}
+
+#[test]
+fn an_overlapping_block_spending_an_outpoint_twice_is_refused() {
+    let s1_tx = parse_tx(&tx_of("S1")).unwrap();
+    let (txid, vout) = (s1_tx.inputs[1].0, s1_tx.inputs[1].1);
+    // Another transaction whose first input (what a burn-deposit reads) is the outpoint S1's shield consumes (what A2
+    // inserts): the only way the two lanes' order could matter.
+    let burn_like = common::build_reveal_tx(&[0x22], &txid, vout);
+    let w = world(&[(S1, vec![tx_of("S1"), burn_like.clone()]), (X1, vec![filler(X1)])]);
+    let mut prover = Prover::new();
+    let mut hist = prover.long_history();
+    hist.extend(prover.steps(&w, S1, S1, &[true]));
+    let pend = pending::<TestGen>(&w, &pred(S1 - 1), X1, None);
+    let lv = live(&w, X1, X1);
+    let r = complete_initialization(pend, &input(no_eth(), &[], &hist, &lv), &mut Rec::default());
+    assert_eq!(r.err(), Some(TransitionError::DuplicateSpend(S1)));
+    // In the opposite order inside the block, too.
+    let w = world(&[(S1, vec![burn_like, tx_of("S1")]), (X1, vec![filler(X1)])]);
+    let mut prover = Prover::new();
+    let mut hist = prover.long_history();
+    hist.extend(prover.steps(&w, S1, S1, &[true]));
+    let r = complete_initialization(pending::<TestGen>(&w, &pred(S1 - 1), X1, None), &input(no_eth(), &[], &hist, &live(&w, X1, X1)), &mut Rec::default());
+    assert_eq!(r.err(), Some(TransitionError::DuplicateSpend(S1)));
+    // One transaction listing the same outpoint twice.
+    let twice = carrier(&[0x22], &[([0x77; 32], 0, None)], &[(1, vec![0x51])]);
+    let w = world(&[(S1, vec![tx_of("S1")]), (X1, vec![twice])]);
+    let mut prover = Prover::new();
+    let mut hist = prover.long_history();
+    hist.extend(prover.steps(&w, S1, X1, &[true]));
+    let r = complete_initialization(pending::<TestGen>(&w, &pred(S1 - 1), X1, None), &input(no_eth(), &[], &hist, &[]), &mut Rec::default());
+    assert_eq!(r.err(), Some(TransitionError::DuplicateSpend(X1)));
+}
