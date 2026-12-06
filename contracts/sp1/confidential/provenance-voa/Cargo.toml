@@ -1,0 +1,18 @@
+[package]
+name = "provenance-voa"
+version = "0.1.0"
+edition = "2021"
+
+# Verified-outpoint accumulator (VOA) and provenance checkpoints for the burn-deposit fold
+# (docs/STUCK-TAC-VOA.md). Stuck TAC bounty, option D: a design with tests, no deploy.
+#
+# Its own crate, like btc-pool-core: no guest links it, so the deployed reflection and settle ELFs,
+# cxfer-core's digest and every contract are unchanged by this entry. A successor generation's
+# reflection guest would call it from fold_burn_deposit (spec in the doc, section 6).
+
+[dependencies]
+cxfer-core = { path = "../cxfer-core" }
+
+[dev-dependencies]
+serde_json = "1"
+hex = "0.4"
