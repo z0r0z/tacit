@@ -21,19 +21,19 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /prove/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/prove/app.js?cb=a75fed49">
+<link rel="modulepreload" href="/prove/app.js?cb=f8cd450d">
 <link rel="modulepreload" href="/relay-route.js?cb=6a45a703">
 <link rel="modulepreload" href="/private-route.js?cb=6c16db65">
 <link rel="modulepreload" href="/evm-pool-relays.js">
-<link rel="modulepreload" href="/community-prove.js?cb=e2a65259">
-<link rel="modulepreload" href="/prove/view.js?cb=f0f73815">
-<link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
+<link rel="modulepreload" href="/community-prove.js?cb=df99edab">
+<link rel="modulepreload" href="/prove/view.js?cb=dbef5e15">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
+<link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
 <link rel="modulepreload" href="/pfp.js?cb=2d28dd31">
 <link rel="modulepreload" href="/prove/tabmine.js?cb=0a6eb274">
 <link rel="modulepreload" href="/prove/saltcore.js?cb=4167306b">
 <link rel="modulepreload" href="/prove/review.js?cb=23bfbd4a">
-<link rel="modulepreload" href="/prove/chain.js?cb=a14bed01">
+<link rel="modulepreload" href="/prove/chain.js?cb=073ad700">
 <!-- preload:end -->
 <style>
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
@@ -131,6 +131,8 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .net-beat { position: relative; flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--hair-2); transition: background-color .3s; }
 .net-say[data-s="quiet"] .net-beat { background: var(--ok); }
 .net-say[data-s="busy"] .net-beat, .net-say[data-s="landed"] .net-beat { background: var(--orange); }
+.net-say[data-s="lost"] .net-beat { background: var(--err); }
+.net-say[data-s="lost"] { color: color-mix(in srgb, var(--ink) 62%, var(--mute)); }
 .net-beat::after { content: ''; position: absolute; inset: -6px; border-radius: 50%; border: 1px solid currentColor; opacity: 0; }
 .net-say[data-s="quiet"] .net-beat::after { color: var(--ok); } .net-say[data-s="busy"] .net-beat::after, .net-say[data-s="landed"] .net-beat::after { color: var(--orange); }
 .net-beat.ping::after { animation: ping 1.5s ease-out; }
@@ -191,9 +193,9 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 /* proofs being made: the figure is lit while there are any */
 .stat.hot b { color: var(--orange); }
 .stat.hot .lbl::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: var(--orange); vertical-align: 1px; animation: pulse 1.2s ease-in-out infinite; }
-/* narrower than the tip and the five figures take on one line: the tip over the figures, five across, then three, then two */
+/* narrower than the tip and the six figures take on one line: the tip over the figures, six across, then three, then two */
 @media (max-width: 900px) {
-  .net-top { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px 12px; align-items: start; }
+  .net-top { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px 12px; align-items: start; }
   .net-top .tip { grid-column: 1 / -1; }
   .stat { padding-bottom: 0; }
 }
@@ -571,6 +573,10 @@ dialog.sheet::backdrop { background: rgba(0,0,0,.45); backdrop-filter: blur(2px)
 .feed li.me { box-shadow: inset 2px 0 0 var(--orange); padding-left: 10px; }
 @keyframes fresh { from { background: color-mix(in srgb, var(--orange) 18%, transparent); } }
 .feed li b { font-weight: 500; color: var(--warn); white-space: nowrap; }
+/* where this address stands today: its place, and how far up to the next one (--w, set by app.js) */
+#rank .climb { display: block; width: 120px; max-width: 100%; height: 3px; margin: 6px 0 0 auto; border-radius: 2px; background: var(--hair); overflow: hidden; }
+#rank .climb::after { content: ''; display: block; height: 100%; width: var(--w, 0%); border-radius: 2px; background: var(--orange); transition: width .6s cubic-bezier(.2, .8, .2, 1); }
+@media (prefers-reduced-motion: reduce) { #rank .climb::after { transition: none; } }
 /* what a row earned, as a chip; it reaches a little into the gap beside it, so the row keeps the room it had for its words and stays one line */
 #feed > li > b { justify-self: end; margin: 0 -6px; padding: 1px 7px; border-radius: 999px; }
 #feed > li > b:not(:empty) { background: color-mix(in srgb, var(--orange) 13%, transparent); }
@@ -585,6 +591,8 @@ dialog.sheet::backdrop { background: rgba(0,0,0,.45); backdrop-filter: blur(2px)
 .feed li small { color: var(--mute); white-space: nowrap; }
 .feed li { align-items: center; }
 .feed li .by { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
+/* what a proof is still to be paid when its deposit lands: a line of its own under the name */
+.feed li .by .rest { flex-basis: 100%; color: var(--mute); }
 .feed .eyebrow + ol, .feed .tape + ol { margin-bottom: 18px; }
 @media (max-width: 640px) {
   .net { padding: 22px 16px 8px; border-radius: 20px; }
@@ -979,6 +987,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <div class="stat" id="s-lease"><span class="lbl" id="l-lease">Proving now</span><b id="n-lease">—</b></div>
         <div class="stat"><span class="lbl">Provers, 24 h</span><b id="n-provers">—</b></div>
         <div class="stat"><span class="lbl">Proofs, 24 h</span><b id="n-done">—</b></div>
+        <div class="stat"><span class="lbl">TAC paid out</span><b id="n-paid">—</b></div>
       </div>
       <ol class="chain" id="chain" aria-label="Newest blocks"><li class="sk-blk" style="--i:0" aria-hidden="true"></li><li class="sk-blk" style="--i:1" aria-hidden="true"></li><li class="sk-blk" style="--i:2" aria-hidden="true"></li><li class="sk-blk" style="--i:3" aria-hidden="true"></li><li class="sk-blk" style="--i:4" aria-hidden="true"></li><li class="sk-blk" style="--i:5" aria-hidden="true"></li><li class="sk-blk" style="--i:6" aria-hidden="true"></li><li class="sk-blk" style="--i:7" aria-hidden="true"></li></ol>
       <div class="detail" id="detail" hidden></div>
@@ -1031,6 +1040,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <div class="rows num">
           <div class="kv"><span>Pays</span><b id="pays">—</b></div>
           <div class="kv" id="today-row" hidden><span>Today</span><b id="today">—</b></div>
+          <div class="kv" id="rank-row" hidden><span>Rank today</span><b id="rank">—</b></div>
           <div class="kv" id="paid-row" hidden><span>Paid so far</span><b id="paid">—</b></div>
           <details class="more">
             <summary>More numbers</summary>
@@ -1246,6 +1256,6 @@ node scripts/pay-relay.mjs --tunnel</code></pre><button class="btn ghost" id="pa
 
 <div id="toast-container" class="toasts" popover="manual"></div>
 
-<script type="module" src="/prove/app.js?cb=a75fed49"></script>
+<script type="module" src="/prove/app.js?cb=f8cd450d"></script>
 </body>
 </html>
