@@ -72,7 +72,7 @@ The rollup scope of draft 1 (many assets in one crowd, fees in TAC, the migrate 
 on Ethereum) stays the next step after the staging ground, with z's decisions recorded: a TAC input pays every spend's
 fee, and ETH notes are plain values.
 
-## Decisions for z
+## Decided
 
-1. Who is governance for the verifier set and retirement (the ops multisig, the DAO executor, or none)?
-2. Does the Tornado path use the association-set model?
+- **Governance is the ops multisig** (z, 2026-12-07). `script/DeployStarfish.s.sol` reads it from `contracts/deployments/1.json` (`engineAdmin`) and never types it; on mainnet it also checks the address is the 45-byte multisig clone. A simulated run on a mainnet fork deployed the factory and both pools with it as governance.
+- **No association set for the Tornado path for now** (z, 2026-12-07), with the risk above on record.

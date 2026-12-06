@@ -12,3 +12,5 @@ via_ir = true
 optimizer_runs = 200
 bytecode_hash = "none"
 cbor_metadata = false
+
+fs_permissions = [{ access = "read", path = "../deployments" }]
