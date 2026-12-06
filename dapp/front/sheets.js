@@ -3341,6 +3341,57 @@ function bondsBlock() {
     ${redeemPanel()}
   </div>`;
 }
+// The cUSD a person holds privately is often several notes (taking liquidity out returns two, a loan's change another), and a note leaves the pool
+// whole, so one press moves every note that is worth its relay fee, the largest first, one after another. The button used to take only the largest.
+const cusdFree = (held) => freeNotes(held?.notes).sort(byValue).reverse();
+const cusdOutRows = (held) => {
+  const ns = cusdFree(held);
+  if (!ns.length) return '';
+  const sum = ns.reduce((a, n) => a + BigInt(n.value), 0n);
+  return html`<button class="btn ghost" type="button" id="bw-out">Withdraw ${fmt(sum, 8, 2)} as tacUSD</button>${ns.length > 1 ? html`<p class="note">That is ${ns.length} private notes, moved out one after another. The relay’s fee comes out of each, and a note worth less than its fee stays private.</p>` : ''}`;
+};
+async function cusdWithdrawNow({ run, status, line }) {
+  const sheet = 'borrow';
+  try {
+    const t = await getUx(), priv = walletPriv(), to = await payingAccount(), dest = `${your()} (${short(to, 6)})`;
+    const minFee = BigInt(await t.quoteOpFee('cUSD', 'unwrap')), types = ['unwrap'], self = await proveOwn(types);
+    const notes = cusdFree(P.scan?.cusd);
+    if (!notes.length) throw new Error('Your cUSD is in an action still going through. Try again once it is done.');
+    const worth = notes.filter((n) => self || BigInt(n.value) > t.quoteUnwrapFee(BigInt(n.value), 'cUSD', { minFee }).fee);
+    if (!worth.length) {
+      const small = new Error(`Each private cUSD note is worth less than the relay fee to move it (about ${fmt(minFee, 8, 2)} cUSD).`);
+      offerSelf({ exit: true, go: exitGo(notes[0], to, notes[0].value), label: `Withdraw ${fmt(BigInt(notes[0].value), 8, 2)} cUSD as tacUSD`, sheet, after: () => loadBorrow(true), status: line }, small);
+      return;
+    }
+    run.take(...worth.map(kNote));
+    const sum = worth.reduce((a, n) => a + BigInt(n.value), 0n);
+    run.go({ label: `Withdrawing ${fmt(sum, 8, 2)} cUSD as tacUSD`, one: false, dest, status: line });
+    let offered = false, moved = 0;
+    for (const [i, n] of worth.entries()) {
+      if (run.switched()) { run.fail(status, new Error('Another Tacit wallet was opened, so the rest stopped.')); return; }
+      run.say(status, `The relay is moving your cUSD${worth.length > 1 ? ` (${i + 1} of ${worth.length})` : ''}…`);
+      const label = `Withdraw ${fmt(BigInt(n.value), 8, 2)} cUSD as tacUSD`;
+      try {
+        await proveOr({ run, self, types, exit: true, quiet: true, go: exitGo(n, to, n.value), label, sheet, after: () => loadBorrow(true), status: line, wait: () => run.wait(label, 15 * 60e3),
+          relayed: () => t.unwrap({ note: n, walletPriv: priv, recipient: to, waitOpts: run.wait(label, 15 * 60e3, { exit: { to, units: String(n.value), note: kNote(n), from: 'cusd', sheet } }) }) });
+        moved++;
+      } catch (e) {
+        if (e?.offered) { offered = true; break; }
+        if (!run.away) {
+          if (moved) { await settleBorrow(); throw Object.assign(new Error(`${moved} of ${worth.length} notes are out; the rest did not go. ${errText(e)}`), { said: true }); }
+          throw e;
+        }
+        run.fail(status, e);
+        break;
+      }
+    }
+    if (offered) return;
+    const left = notes.length - worth.length;
+    if (!run.away) toast(`tacUSD sent to ${your()}`);
+    await settleBorrow();
+    if (!run.away) say($('#bw-s4') || $('#bw-status'), html`<span class="ok">Withdrawn: ${fmt(sum, 8, 2)} cUSD is tacUSD in ${your()}${self ? '' : worth.length > 1 ? ', less the relay’s fee on each note' : ', less the relay’s fee'}.</span>${left ? ` ${left === 1 ? 'One note stays' : `${left} notes stay`} private: each is worth less than the relay fee.` : ''}`);
+  } catch (e) { run.fail(status, e); }
+}
 render.borrow = () => {
   const el = $('#borrow-body');
   if (!needKey(el, 'Borrow dollars against your bitcoin, which stays at an address only your key can spend.', 'btc')) return;
@@ -3412,7 +3463,7 @@ render.borrow = () => {
     ${loans.length ? html`<div class="lbl"><span>Your loans</span></div>${loans.map(loanRow)}
       ${top ? html`<p class="note">Adding cBTC puts more behind the same debt, so bitcoin can fall further before the loan is liquidated. It uses your largest private cBTC note whole.</p>` : ''}
       <p class="note">A loan is repaid whole, not in parts: repaying burns the cUSD you hold privately and returns the cBTC as a private note. tacUSD withdrawn to an account is made private again under Send, below.</p>` : ''}
-    ${cusdNote ? html`<div class="kv"><span>Private cUSD</span><b>${fmt(cusdHeld.value, 8, 2)}</b></div><button class="btn ghost" type="button" id="bw-out">Withdraw ${fmt(BigInt(cusdNote.value), 8, 2)} as tacUSD</button>
+    ${cusdNote ? html`<div class="kv"><span>Private cUSD</span><b>${fmt(cusdHeld.value, 8, 2)}</b></div>${cusdOutRows(cusdHeld)}
       <button class="link" type="button" data-farm-with="cusd">Or farm it for TAC →</button>` : ''}
     <div class="status" role="status" id="bw-s4"></div>
   </div>`;
@@ -3466,8 +3517,8 @@ render.borrow = () => {
             <div class="rcpt" id="bw-rcpt" hidden></div>
             <label class="pick"><input type="checkbox" id="bw-pts"><span>Send the loan from ${your()} to earn points. It pays the network fee and is linked to the loan.</span></label>
             <button class="btn" type="button" id="bw-borrow">Borrow cUSD</button>` : ''}
-          ${s4 && !holdOn && st.cusd?.value ? html`<div class="kv"><span>Private cUSD</span><b>${fmt(st.cusd.value, 8, 2)}</b></div>${(() => { const n = freeNotes(st.cusd.notes).sort(byValue).at(-1); return n ? html`<button class="btn ghost" type="button" id="bw-out">Withdraw ${fmt(BigInt(n.value), 8, 2)} as tacUSD</button>
-            <button class="link" type="button" data-farm-with="cusd">Or farm it for TAC →</button>` : ''; })()}` : ''}
+          ${s4 && !holdOn && st.cusd?.value ? html`<div class="kv"><span>Private cUSD</span><b>${fmt(st.cusd.value, 8, 2)}</b></div>${freeNotes(st.cusd.notes).length ? html`${cusdOutRows(st.cusd)}
+            <button class="link" type="button" data-farm-with="cusd">Or farm it for TAC →</button>` : ''}` : ''}
           ${s4 && !holdOn ? html`<button class="btn" type="button" id="bw-repay">${LOCK.repayOver ? 'Repay anyway' : 'Repay and close'}</button>
             <div class="status" role="status" id="bw-s4"></div>
             <p class="note">A loan is repaid whole, not in parts: repaying burns ${fmt(st.borrowed, 8, 2)} cUSD you hold privately and returns the cBTC as a private note. tacUSD withdrawn to an account is made private again under Send, below.</p>` : ''}
@@ -3612,21 +3663,7 @@ render.borrow = () => {
     }
   }
   const out = $('#bw-out');
-  if (out) out.onclick = () => busy(out, async (run) => {
-    const status = at(4); only(status);
-    try {
-      const t = await getUx(), priv = walletPriv(), to = await payingAccount();
-      const note = freeNotes((P.scan?.cusd || st.cusd).notes).sort(byValue).at(-1);
-      if (!note) throw new Error('Your cUSD is in an action still going through. Try again once it is done.');
-      run.take(kNote(note));
-      say(status, 'The relay is proving your withdrawal…');
-      let r;
-      r = await proveOr({ run, types: ['unwrap'], exit: true, go: exitGo(note, to, note.value), label: `Withdraw ${fmt(BigInt(note.value), 8, 2)} cUSD as tacUSD`, sheet: 'borrow', after: () => loadBorrow(true), status: () => $('#bw-status'),
-        relayed: () => t.unwrap({ note, walletPriv: priv, recipient: to, waitOpts: run.wait(`Withdraw ${fmt(BigInt(note.value), 8, 2)} cUSD as tacUSD`, 15 * 60e3, { exit: { to, units: String(note.value), note: kNote(note), from: 'cusd', sheet: 'borrow' } }) }) });
-      toast(`tacUSD sent to ${your()}`);
-      await settleBorrow(); say($('#bw-s4') || $('#bw-status'), html`<span class="ok">Withdrawn.</span> ${r?.txHash ? txLink(r.txHash) : ''}`);
-    } catch (e) { sayErr(status, e); }
-  });
+  if (out) out.onclick = () => busy(out, (run) => { const status = at(4); only(status); return cusdWithdrawNow({ run, status, line: () => $('#bw-status') }); });
   cSend($('#bw-send'), status);
 };
 function cSend(el, status) {
