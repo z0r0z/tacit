@@ -1,0 +1,20 @@
+[package]
+name = "praxis-gate-core"
+version = "0.1.0"
+edition = "2021"
+description = "The checks of the Praxis gate program after the light client: the burn in the pool's storage and the redeemer's signature"
+publish = false
+
+# its own workspace: the guest builds it for the zkVM, the tests natively
+[workspace]
+
+[dependencies]
+alloy-primitives = { version = "1.3.0", default-features = false, features = ["sha3-keccak", "rlp"] }
+alloy-rlp = "0.3.15"
+alloy-trie = { version = "0.9.5", features = ["ethereum"] }
+k256 = { version = "0.13", default-features = false, features = ["schnorr"] }
+sha2 = "0.10"
+
+[dev-dependencies]
+serde_json = "1"
+k256 = { version = "0.13", default-features = false, features = ["schnorr", "std"] }
