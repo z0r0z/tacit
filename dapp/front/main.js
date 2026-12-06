@@ -7,7 +7,7 @@ const WARM_MODULES = ["/confidential-pool-ux.js?cb=92e8ccb2","/confidential-depl
 import '/storage-fallback.js';
 import * as OWNNODE from '/own-node.js?cb=ed1de110';
 import { secp, keccak_256, sha256, hmac, bytesToHex, hexToBytes, concatBytes } from '/vendor/tacit-deps.min.js';
-import { isMeta as isStealthMeta, parseMeta as parseStealthMeta, moveMinimumWei, TAC_UNIT as STEALTH_UNIT } from '/stealth-withdraw.js?cb=c63522f7';
+import { isMeta as isStealthMeta, parseMeta as parseStealthMeta, moveMinimumWei, TAC_UNIT as STEALTH_UNIT } from '/stealth-withdraw.js?cb=ffeac526';
 import { ETH_NODES, ETH_LOG_NODES, BASE_NODES, ROBINHOOD_NODES, walletNode } from '/eth-nodes.js';
 import { assertNotPausedDeposit, DEPOSITS_PAUSED } from '/deposit-pause.js';
 import * as ETHN from '/eth-nodes.js';
@@ -1898,11 +1898,12 @@ const PQK = { pub: null, p: null, v: null };
 const pqReady = () => {
   if (!S.key) return Promise.resolve(null);
   if (PQK.pub !== S.key.pubHex) {
-    const priv = S.key.priv;
-    PQK.pub = S.key.pubHex;
+    const priv = S.key.priv, pub = S.key.pubHex;
+    PQK.pub = pub;
     PQK.v = null;
     PQK.p = Promise.all([import('/pq-keys.js').then((m) => m.pqFor(priv)), import('/tacit-chain-root.js').then((m) => m.keptRoot(priv)?.root || null)])
-      .then(([pq, root]) => (PQK.v = pq && root ? { pq, root } : null), () => null);
+      .then(([pq, root]) => (PQK.v = pq && root ? { pq, root } : null), () => null)
+      .then((v) => { if (!v && PQK.pub === pub) PQK.pub = null; return v; });   // (no PQ ID yet is not remembered: one turned on in this page load is read at once, without a reload)
   }
   return PQK.p;
 };
@@ -2026,15 +2027,15 @@ function chainOn() { return !!CHAIN_ON; }
 // The node's GET /state.pqExits (TACIT_PQ_EXITS=1). Off until the leader says otherwise, so the front's PQ toggle stays hidden on a node without it.
 // GET /state.stealthExits is the same for the plain (ERC-5564) option: the leader's quote says it announces them. Off until the node says so, so a page
 // never offers a stealth exit to a node or leader that would pay it unannounced (the recipient could not find it).
-const CHP = { asked: false, on: false, st: false };
+const CHP = { asked: false, on: false, st: false, p: null };
 const chainPqExits = () => !!CHP.on;
 const chainStealthExits = () => !!CHP.st;
 function chainPqWarm() {
-  if (CHP.asked || !chainOn()) return;
+  if (CHP.asked || !chainOn()) return CHP.p;
   const base = CH?.cfg?.leader || TACIT_CHAIN_PAGE.leader;
-  if (!base) return;
+  if (!base) return CHP.p;
   CHP.asked = true;
-  fetch(base + '/state', { signal: AbortSignal.timeout(8000) }).then((r) => r.json()).then((s) => {
+  return (CHP.p = fetch(base + '/state', { signal: AbortSignal.timeout(8000) }).then((r) => r.json()).then((s) => {
     const st = s?.stealthExits === true;
     if (st !== CHP.st) {
       CHP.st = st;
@@ -2050,7 +2051,7 @@ function chainPqWarm() {
     const el = $('#hx-pq-l'), i = $('#hx-pq');
     if (el) { el.hidden = !(HX.send === 'ctac' && on); if (i) { i.disabled = !on; if (!on) i.checked = false; } }
     else if (HX.tab === 'send' && HX.send === 'ctac') paintHx();
-  }).catch(() => { CHP.asked = false; });
+  }).catch(() => { CHP.asked = false; CHP.p = null; }));
 }
 // The Send form's privacy note for a stealth withdrawal, shown while one applies (a st:eth: meta-address, or an 0x address with the toggle on).
 const HX_STEALTH_NOTE = 'Private withdrawal: it lands at a fresh one-time address that only their keys can find, so their public address is not linked to it. The amount and the time stay public. To an 0x address it goes only if that address registered a stealth meta-address (ERC-6538); if it has none, nothing is sent.';
@@ -2059,14 +2060,15 @@ const hxStealthNote = () => { const n = $('#hx-stealth-note'); if (n) n.hidden =
 // Private receive (stealth-inbox.js, loaded when opened): the recipient's meta-address, its registration, the scan, and moving each payment on.
 async function stealthInboxOpen() {
   if (!S.key) { toast('Open your Tacit wallet first, then Private receive.', false); openSheet('wallet'); return; }
-  chainPqWarm();
+  // the sheet reads whether the node takes scheme 3 once, as it opens: wait (a few seconds at most) for that answer rather than open without it
+  await Promise.race([chainPqWarm(), new Promise((r) => setTimeout(r, 4000))]).catch(() => {});
   const [m, ctx] = await stealthCtx();
   S.stNew = 0; paintStNew();
   m.openStealthInbox(ctx);
 }
 // what Private receive is handed: the wallet's keys, nodes, and the ways it sends
 async function stealthCtx() {
-  const [m, [cf]] = await Promise.all([import('/stealth-inbox.js?cb=0751a32d'), chainMods()]);
+  const [m, [cf]] = await Promise.all([import('/stealth-inbox.js?cb=ba645361'), chainMods()]);
   const cfg = cf.tacitChain();
   return [m, {
     walletPriv, pubHex: S.key.pubHex,
@@ -2085,7 +2087,9 @@ async function stealthCtx() {
     storage: { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { } } },
     txUrl: (h) => `${SCAN}/tx/${h}`, toast: (t) => toast(t),
     // ERC-8441 scheme 3 receive, where the node takes post-quantum exits (GET /state.pqExits)
-    pq: chainPqExits, loadPq: () => import('/stealth-receive-pq.js?cb=5428030d'),
+    pq: chainPqExits, loadPq: () => import('/stealth-receive-pq.js?cb=20b46282'),
+    // the keys of scheme 3 come from this wallet's PQ ID root (a passkey's, or its 24 words), never from the Tacit key; null where this device keeps none
+    pqRoot: async () => (await pqReady())?.root || null,
     // a deposit into this wallet's private ETH balance on Ethereum, sent by `signer` (a one-time address, stealth-receive.js oneTimeSigner): a wallet over
     // the same keys, kept in memory only, so the device wallet's own state is not shared with it
     privateDeposit: async ({ signer, amount, onStep }) => {
@@ -2125,7 +2129,7 @@ function pqNudge(privHex, pubHex) {
 const CHAIN_HOP_WAIT = 5 * 60e3;
 const chainHopsStuck = () => (chainOn() && S.key && CH.pub === S.key.pubHex ? CH.hops.filter((h) => Date.now() - h.at > CHAIN_HOP_WAIT) : []);
 function chainLaneOf(privHex) { try { return LANE && chainOn() ? LANE.chainLane(privHex) : undefined; } catch { return undefined; } }
-const chainMods = lazy(() => Promise.all([import('/tacit-chain-config.js?cb=74171404'), import('/tacit-chain-client.js?cb=940f68b5'), import('/btc-pool-client.js?cb=59199aee'), import('/tacit-chain-route.js?cb=518fd1f3')]));
+const chainMods = lazy(() => Promise.all([import('/tacit-chain-config.js?cb=74171404'), import('/tacit-chain-client.js?cb=c5903996'), import('/btc-pool-client.js?cb=59199aee'), import('/tacit-chain-route.js?cb=518fd1f3')]));
 function chainClient() {
   if (!chainOn() || !S.key) return Promise.reject(Object.assign(new Error('Open your Tacit wallet first.'), { said: true }));
   if (CH.pub !== S.key.pubHex) chainReset(S.key.pubHex);
@@ -5682,7 +5686,7 @@ async function usdtBackRows(t, arrives) {
 const DEV = { chain: DEVICE_CHAINS.find((c) => c.chainId === store.get('tacit-lite-device-chain')) || DEVICE_CHAINS[0], tok: null, mode: DEPOSITS_PAUSED ? 'send' : 'deposit', dest: 'addr', W: null, bal: null, key: null, quote: null, gq: {}, err: null, self: false };
 const getDeviceMods = lazy(async () => {
   const [zkm, wm, pm, pos] = await Promise.all([
-    import('/evm-pool-zk.js'), import('/evm-pool-wallet.js?cb=b1c6811d'), import('/evm-pool-zk-prover.js?cb=00ff69c2'), import('/vendor/tacit-poseidon.min.js'),
+    import('/evm-pool-zk.js'), import('/evm-pool-wallet.js?cb=fed3dd7e'), import('/evm-pool-zk-prover.js?cb=00ff69c2'), import('/vendor/tacit-poseidon.min.js'),
   ]);
   const PO = { 2: pos.poseidon2, 3: pos.poseidon3, 4: pos.poseidon4, 5: pos.poseidon5, 7: pos.poseidon7 };
   return { zk: zkm.makeEvmPoolZk({ poseidon: (xs) => PO[xs.length](xs) }), ...wm, vkHash: pm.vkHash };
@@ -5760,7 +5764,7 @@ const PSW = { w: null, n: 0, wait: new Map(), q: Promise.resolve() };
 function pswWorker() {
   try {
     if (PSW.w) return PSW.w;
-    const w = PSW.w = new Worker('/evm-pool-sync-worker.js?cb=81ae3f4e', { type: 'module' });
+    const w = PSW.w = new Worker('/evm-pool-sync-worker.js?cb=de71e4f7', { type: 'module' });
     w.onmessage = (e) => { const f = PSW.wait.get(e.data?.id); if (f) { if (!e.data.write && e.data.part == null) PSW.wait.delete(e.data.id); f(e.data); } };
     w.onerror = () => { for (const f of PSW.wait.values()) f({ ok: false }); PSW.wait.clear(); PSW.w = null; };
     return w;
@@ -14861,7 +14865,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=4b8fe67c').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=4dfd7f04').catch((e) => { SWC.p = null; throw e; }));
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
 const LBT = { p: null, at: 0 };
 const lbToday = () => {
@@ -15544,8 +15548,8 @@ function paintHx() {
     }
     if (sa) sa.onchange = (e) => { HX.sendPick = true; hxKeepAmt(() => { HX.send = e.target.value; }); paintHx(); };
     const r = $('#hx-rcpt');
-    { const sx = $('#hx-stealth'); if (sx) sx.onchange = (e) => { HX.stealth = !!e.target.checked; hxStealthNote(); hxQuoteSoon(true); }; }
-    { const pq = $('#hx-pq'); if (pq) pq.onchange = (e) => { HX.stealthPq = !!e.target.checked; hxQuoteSoon(true); }; }
+    { const sx = $('#hx-stealth'); if (sx) sx.onchange = (e) => { HX.stealth = !!e.target.checked; if (!HX.stealth && HX.stealthPq) { HX.stealthPq = false; const q = $('#hx-pq'); if (q) q.checked = false; } hxStealthNote(); hxQuoteSoon(true); }; }
+    { const pq = $('#hx-pq'); if (pq) pq.onchange = (e) => { HX.stealthPq = !!e.target.checked; if (HX.stealthPq && !HX.stealth) { HX.stealth = true; const sx = $('#hx-stealth'); if (sx) sx.checked = true; hxStealthNote(); } hxQuoteSoon(true); }; }
     chainPqWarm();
     if (r) { r.oninput = (e) => { HX.rcpt = e.target.value.trim(); if (e.isTrusted) hxSelfOff(); if (hxSendChainAuto()) { paintHx(); const f = $('#hx-rcpt'); f?.focus(); f?.setSelectionRange?.(f.value.length, f.value.length); return; } hxRcptChanged(); hxRcptCheck(); hxRecentPaint(); hxHave(); hxStealthNote(); }; r.onkeydown = enter; }
     $('#hx-ask')?.addEventListener('click', () => { HX.ask = true; paintHx(); $('#hx-amt')?.focus(); });
