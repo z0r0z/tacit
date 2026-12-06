@@ -116,4 +116,28 @@ the queue, junk in the queue, a TAC exit, an ETH exit, an ETH and a TAC move wit
 over) and writes them to `contracts/starfish/test/fixtures/tacit-blocks-v2.json`; `TacitBlocksV2Fixture.t.sol` lands both
 on the contract and checks the state, the pool, every payout and every move. Either side drifting breaks one of the two.
 
-**Not yet:** the zkVM guest for each verifier in the quorum, the leader's host and node, and the real relation.
+**Not yet:** the zkVM guest for each verifier in the quorum, and the leader's host and node.
+
+## The spend circuit (W3)
+
+`contracts/starfish/circuit` (Noir, `tacit_spend_v2`), for ProveKit (Noir `v1.0.0-beta.26`, Spartan + WHIR, zero-knowledge
+witness). It proves the relation the block program assumes (`relation.rs`): each live input is a note in the tree at
+`root` owned by whoever knows its secret, with nullifier H(secret, position); each live output is a note of the stated value;
+slots 0 and 1 are the spend's asset, slot 2 is TAC; value balances per asset, or over all slots for TAC; empty slots carry
+nothing. Values are u64, so no sum nears the field's size.
+
+**Hashes.** Poseidon2 over BN254's scalar field, Noir's permutation (only the field is BN254's; no curve, so nothing rests on
+BN254's discrete log). A tree node is Noir's standard two-input sponge, perm([a, b, 0, 2^65])[0]; the owner key, the note key,
+the leaf and the nullifier each take one permutation with a tag (1-4) in the capacity element. `block/src/poseidon2.rs` is the
+same hash in Rust for the block program; it matches Noir's own test vectors for the permutation and the sponge.
+
+**Checked so far.** `block/src/circuit_tests.rs` builds a spend in Rust (alice's ETH note and TAC note, a send to bob, an
+exit, a fee from the TAC note), puts its notes in a tree with the block program's `Notes::append`, and writes
+`circuit/Prover.toml`; `nargo execute` accepts it, so the circuit's tree and the block program's are the same. Six altered
+witnesses fail with the intended message: an inflated output, an underpaid fee, a spent input hidden behind nullifier 0, an
+inflated exit, ETH notes called TAC, a wrong position. **The body is bound by the proof alone** (nothing reads it): ProveKit
+hashes the public inputs into its Fiat-Shamir transcript and also checks them against the witness, so a proof made for one body
+fails for another.
+
+**Cost note.** ProveKit's verifier evaluates the circuit's R1CS matrices itself (Spartan without a matrix commitment), so
+verifying a spend inside the block program costs in proportion to the circuit's size, not only to the proof.
