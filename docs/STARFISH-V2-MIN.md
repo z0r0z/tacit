@@ -66,6 +66,31 @@ fee-on-transfer tokens (refused at deposit).
   points them at us. The association-set model the app already has (deposits reviewed before they join the set, a public
   exit otherwise) is an option for that path; get legal advice before promoting it.
 
+## What T2 research found (2026-12-07)
+
+From a research pass with sources (published measurements unless marked):
+
+- **Hash-based proof checks on Ethereum cost about 6–14M gas per proof today.** StarkWare SHARP: 6.1M over 12 transactions (read
+  from mainnet 12-06). ZKM Ziren (KoalaBear, WHIR, Keccak): 13.7M in one transaction, measured by ZKM, draft. EF sol-whir-p3 LeanVM
+  terminal verifier: 10.7M, unaudited, contracts over the 24 KB size limit. For a pool that checks a proof per transaction, that is
+  roughly 20–50 times a Tornado withdrawal.
+- **leanPCS** (draft EIP, binary field GF(2^128), Keccak) would bring a proof check to about 32k gas, but it is not scheduled for
+  any fork; Vitalik (12-04) says next year is possible.
+- **Client proofs that are zero-knowledge:** Plonky3 with `HidingFriPcs` (audited toolkit, ZK mode little exercised, no published
+  ZK-mode or phone numbers) and the EF lean stack / ProveKit (ZK, runs on phones today, 2.6 MB proofs, prototype). Not
+  zero-knowledge: SP1 STARKs, Stwo. Plonky2 is archived; RISC Zero is slow with fresh critical fixes.
+- **The EF chose Keccak-256** for Ethereum's hash-based cryptography and flagged attacks on reduced-round Poseidon (11-24).
+
+What this means for the staging pool:
+
+1. **One hash for every verifier in the set.** The note tree is shared state, so every verifier the pool may switch to must prove
+   the same relation with the same hash. Keccak-256 for leaves, tree and nullifiers works in any proof system, is what the EF
+   picked, is cheap in the EVM, and is what leanPCS uses. It is costlier to prove than Poseidon2 (EF prototype: a depth-32 Keccak
+   Merkle path in about 1.7 s on an M4 Max).
+2. **Gas per withdrawal is the open cost question.** At today's 6–14M gas a proof, each withdrawal is expensive until leanPCS
+   (about 32k) or until proofs are batched. The fixed verifier set lets the pool start on one verifier and switch when a cheaper
+   one exists, as long as the relation and hash stay the same.
+
 ## Later: the V2 chain
 
 The rollup scope of draft 1 (many assets in one crowd, fees in TAC, the migrate step from the tacit chain, a block proof
