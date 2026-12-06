@@ -4,7 +4,11 @@
 //!
 //!   praxis-gate-host <mode> --elf <gate ELF> --consensus-rpc <url> --execution-rpc <url>
 //!       [--pool 0x.. --seed 0x.. --key <file with the redeem key's 32-byte secret, hex>]
-//!       [--stdin-out <file>]
+//!       [--nonce w0,w1,w2,w3] [--stdin-out <file>]
+//!
+//! --nonce: the four nonce words of the lock to open (`cargo run --example poolnonce` prints them from the pool's
+//! header). A proof carries its nonce in its fifth public input and opens only the locks encrypted to it, so a proof
+//! over a burn needs one; without it SP1 proves with nonce 0.
 //!
 //! mode: `vkey` (print the program's vkey; --elf only), `inputs` (fetch and check, write --stdin-out), `execute`, `core`,
 //! `compressed`, `groth16`.
@@ -212,17 +216,28 @@ fn main() -> Result<()> {
         println!("EXECUTE cycles={} public=0x{} ({:.1}s)", rep.total_instruction_count(), hex::encode(out.as_slice()), t.elapsed().as_secs_f64());
         return Ok(());
     }
+    let nonce: [u32; 4] = match arg("nonce") {
+        Some(n) => {
+            let w = n.split(',').map(|x| x.trim().parse::<u32>()).collect::<Result<Vec<_>, _>>()?;
+            w.try_into().map_err(|_| anyhow!("--nonce takes four words"))?
+        }
+        None => {
+            ensure!(arg("pool").is_none(), "a proof over a burn needs the lock's --nonce, or it opens nothing");
+            [0; 4]
+        }
+    };
     let pk = c.setup(Elf::Static(elf)).map_err(|e| anyhow!("setup: {e}"))?;
     println!("VKEY {}", pk.verifying_key().bytes32());
+    let req = c.prove(&pk, stdin).with_proof_nonce(nonce);
     let p = match mode.as_str() {
-        "core" => c.prove(&pk, stdin).core().run(),
-        "compressed" => c.prove(&pk, stdin).compressed().run(),
-        "groth16" => c.prove(&pk, stdin).groth16().run(),
+        "core" => req.core().run(),
+        "compressed" => req.compressed().run(),
+        "groth16" => req.groth16().run(),
         m => bail!("mode {m}"),
     }
     .map_err(|e| anyhow!("prove: {e}"))?;
     c.verify(&p, pk.verifying_key(), None).map_err(|e| anyhow!("verify: {e}"))?;
-    println!("PROVED {mode} public=0x{} ({:.1}s)", hex::encode(p.public_values.as_slice()), t.elapsed().as_secs_f64());
+    println!("PROVED {mode} nonce={nonce:?} public=0x{} ({:.1}s)", hex::encode(p.public_values.as_slice()), t.elapsed().as_secs_f64());
     std::fs::write(format!("gate-{mode}.proof.json"), serde_json::to_vec(&p)?)?;
     Ok(())
 }
