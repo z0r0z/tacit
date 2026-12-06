@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- One page, one inline module. The module's sha256 is pinned in script-src (build/build.mjs recomputes it and
      the ?cb= tokens on every build), so nothing else can run on this origin from here. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-uUnkQBpLdYOUh/5YKFgqURDBhbJquEotUuCV0FdUG2c=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' http://*.onion https://api.0xbow.io https://api.routescan.io https://fastrelay.xyz https://v1.privacypools.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://aggregator-api.kyberswap.com https://tacit-points.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://ethereum-rpc.publicnode.com https://mainnet.gateway.tenderly.co https://eth.drpc.org https://1rpc.io https://rpc.flashbots.net https://mainnet.base.org https://base-rpc.publicnode.com https://base-mainnet.public.blastapi.io https://base.drpc.org https://rpc.mainnet.chain.robinhood.com https://robinhood.drpc.org https://robinhood-rpc.publicnode.com https://tacit-evm-pool-keepers.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://public.pimlico.io https://api.candide.dev https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-QQKX5VLPf+1MVw0x8huXIhydAPsKhdYipnQTThjqFuY=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' http://*.onion https://api.0xbow.io https://api.routescan.io https://fastrelay.xyz https://v1.privacypools.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://aggregator-api.kyberswap.com https://tacit-points.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://ethereum-rpc.publicnode.com https://mainnet.gateway.tenderly.co https://eth.drpc.org https://1rpc.io https://rpc.flashbots.net https://mainnet.base.org https://base-rpc.publicnode.com https://base-mainnet.public.blastapi.io https://base.drpc.org https://rpc.mainnet.chain.robinhood.com https://robinhood.drpc.org https://robinhood-rpc.publicnode.com https://tacit-evm-pool-keepers.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://public.pimlico.io https://api.candide.dev https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
@@ -1008,7 +1008,7 @@ import { keptRoot, keepRoot, dropRoot } from '/tacit-chain-root.js';
 
 if (!secp.etc.hmacSha256Sync) secp.etc.hmacSha256Sync = (k, ...m) => hmac(sha256, k, concatBytes(...m));
 // preload-later:begin
-for (const u of ["/evm-pool-zk.js","/btc-pool-zk.js","/amm-bjj.js","/evm-pool-wallet.js?cb=f775a96a","/btc-shielded-pool.js","/vendor/tacit-poseidon.min.js","/btc-pool-zk-boundary.js","/amm-sigma.js","/bulletproofs.js","/bulletproofs-plus.js","/evm-pool-scan.js","/stealth-withdraw.js","/evm-pool-open-relays.js","/evm-pool-gateway.js","/evm-pool-zk-prover.js?cb=00ff69c2"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
+for (const u of ["/evm-pool-zk.js","/btc-pool-zk.js","/amm-bjj.js","/evm-pool-wallet.js?cb=b1c6811d","/btc-shielded-pool.js","/vendor/tacit-poseidon.min.js","/btc-pool-zk-boundary.js","/amm-sigma.js","/bulletproofs.js","/bulletproofs-plus.js","/evm-pool-scan.js","/stealth-withdraw.js","/evm-pool-open-relays.js","/evm-pool-gateway.js","/evm-pool-zk-prover.js?cb=00ff69c2"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
 
 const POOL = '0x000000c2A20657CE25f2Ba99737933D031AFBEE9', ROUTER = '0x0000006C96Afa6f1cD4DF8FE19bc0d8B6A6Cd7B5';
@@ -1231,7 +1231,7 @@ function sayLive(el, view) {
 
 const mods = lazy(async () => {
   const [zkm, wm, gw, pm, pos] = await Promise.all([
-    import('/evm-pool-zk.js'), import('/evm-pool-wallet.js?cb=f775a96a'), import('/evm-pool-gateway.js'),
+    import('/evm-pool-zk.js'), import('/evm-pool-wallet.js?cb=b1c6811d'), import('/evm-pool-gateway.js'),
     import('/evm-pool-zk-prover.js?cb=00ff69c2'), import('/vendor/tacit-poseidon.min.js'),
   ]);
   const PO = { 2: pos.poseidon2, 3: pos.poseidon3, 4: pos.poseidon4, 5: pos.poseidon5, 7: pos.poseidon7 };
@@ -1794,7 +1794,7 @@ const PSW = { w: null, n: 0, wait: new Map() };
 function pswDrop() { PSW.w?.terminate(); PSW.w = null; for (const f of PSW.wait.values()) f({ ok: false }); PSW.wait.clear(); }
 function pswWorker() {
   if (PSW.w) return PSW.w;
-  try { PSW.w = new Worker('/evm-pool-sync-worker.js?cb=8d0172ef', { type: 'module' }); } catch { return null; }
+  try { PSW.w = new Worker('/evm-pool-sync-worker.js?cb=81ae3f4e', { type: 'module' }); } catch { return null; }
   PSW.w.onmessage = (e) => PSW.wait.get(e.data?.id)?.(e.data);
   PSW.w.onerror = pswDrop;
   return PSW.w;
@@ -1869,7 +1869,7 @@ function backfillChain(c) {
     syncChain(c, true).then(() => historyOf(c, true));
   });
 }
-const sealing = lazy(() => import('/evm-pool-wallet.js?cb=f775a96a'));
+const sealing = lazy(() => import('/evm-pool-wallet.js?cb=b1c6811d'));
 // `whole`: a state that held the whole history is read whole again, in the worker, before a wallet is made from it (syncInWorker, walletOn), and the
 // balance it showed stays on screen, as older history being read, until then; without it the new state begins at a catch-up point.
 async function freshWallet(c, whole = false) {
@@ -2977,7 +2977,7 @@ function paintBal() {
   const v = st.bal != null ? ethDown(st.bal) : st.last != null ? html`<span class="stale">${ethDown(st.last)}</span>` : null;
   const re = st.err ? 'retry' : st.bal != null ? 'refresh' : null;
   keepFocus(el, () => mountOnce(el, html`<span class="pair"><svg class="tk md" aria-hidden="true"><use href="#tk-eth"/></svg><svg class="tk md" aria-hidden="true"><use href="#tk-peth"/></svg></span>
-    <div><div class="v num">${v ?? (st.err ? html`<span class="err">—</span>` : html`<span class="sk" style="--w:8ch"></span>`)}</div><div class="u">ETH, private on ${cname(c)}${st.behind && v != null ? ' · reading older history' : ''}${st.err && v == null ? html` · <span class="err">${errText(st.err)}</span>` : ''}</div></div>
+    <div><div class="v num">${v ?? (st.err ? html`<span class="err">—</span>` : html`<span class="sk" style="--w:8ch"></span>`)}</div><div class="u">ETH, private on ${cname(c)}${st.behind && v != null ? html` · <span class="spin" aria-hidden="true"></span><span title="This device reads the pool’s history from its start once. Payments older than where it began show as it reaches them, so the balance may still go up.">loading older payments</span>` : ''}${st.err && v == null ? html` · <span class="err">${errText(st.err)}</span>` : ''}</div></div>
     <div class="side">${re ? html`<button class="link" type="button" id="bal-re" ${S.busyChain === c.chainId ? 'disabled' : ''} ${REFRESHING.has(c.chainId) ? html`aria-disabled="true"` : ''}>${re}</button>` : 'loading…'}</div>`));
   const b = $('#bal-re');
   if (b) b.onclick = () => {
@@ -3513,6 +3513,10 @@ function formDeposit(f) {
       if (!wbEl?.isConnected) return;
       wb = BigInt(b); wbEl.textContent = fmt(wb, 18, 4, true); maxOff(mx, null); FORM.check?.();
     }).catch(() => { if (wbEl?.isConnected) { wbEl.textContent = '—'; maxOff(mx, `Could not read your wallet’s balance on ${c.full}`); } });
+    // what a wallet needs left for a deposit's own fee (one deposit's gas, 700k, at the gas price now; the set sum elsewhere): a typed amount that leaves less
+    // is refused by the wallet ("insufficient funds") after it was proved, so the form says so first
+    let feeKeep = c.chainId === 1 ? null : c.gasReserve;
+    if (S.wallet && c.chainId === 1) rpcApart(c).then((r) => r('eth_gasPrice')).then((g) => { feeKeep = 700000n * BigInt(g); FORM.check?.(); }, () => {});
     // Ethereum: Max leaves twice a deposit's gas (700k) at the gas price now; the other chains keep their set sum, since most of their fee is the data posted to Ethereum, which their own gas price does not show
     mx?.addEventListener('click', async () => {
       if (wb == null) return;
@@ -3521,6 +3525,13 @@ function formDeposit(f) {
     });
     const R = receipt(rc);
     FORM.check = () => { check(); R.done(); };
+    // A plain deposit's proof is made ahead (wallet.prepareDeposit) once the amount has stood still a moment, so pressing Deposit goes straight to the wallet: the
+    // deposit of that amount takes it while the pool's head has not moved, and proves its own otherwise. One at a time, the latest amount; nothing is sent.
+    let prepT = 0;
+    const prepAhead = (a) => {
+      clearTimeout(prepT);
+      prepT = setTimeout(() => { if (!S.busy && amt.isConnected && parseUnits(amt.value) === a) walletOn(c).then((W2) => W2.prepareDeposit?.(a)).catch(() => {}); }, 1500);
+    };
     const check = () => {
       if (!S.wallet) { go.disabled = false; return; }
       const a = parseUnits(amt.value), raw = toEl.value.trim();
@@ -3543,9 +3554,10 @@ function formDeposit(f) {
           <p class="note">Sold for ETH and deposited in one transaction; any ETH the sale makes over the deposit goes back to your wallet. Your wallet asks to let the deposit take this ${t.s} first, unless it already may.</p>`);
       }
       if (a && wb != null && a > wb) { say_(html`<p class="note err" role="alert">More than your wallet holds on ${c.full}.</p>`); go.disabled = true; }
+      else if (a && wb != null && feeKeep != null && a + feeKeep > wb) { say_(html`<p class="note err" role="alert">Leave about ${fmt(feeKeep, 18, 6)} ETH in your wallet for the network fee: deposit up to ${fmt(wb > feeKeep ? wb - feeKeep : 0n, 18, 6)} ETH, or press Max.</p>`); go.disabled = true; }
       else if (a && dto?.bp) say_(html`${kvRow('To', html`${dto.label ? `${dto.label} → ` : ''}${viewAddr(dto.bp, 8)}`)}${dto.id ? kvRow('ID', dto.id) : ''}${kvRow('Into their private balance', html`${fmt(a, 18, 6)} ETH on ${cname(c)}`)}${kvRow('Relay fee', 'none · your wallet pays the network fee')}${pointsRow(a)}${split ? html`<p class="note">Whole notes are for your own balance. Clear “To” to deposit this amount as notes and the rest.</p>` : ''}`);
       else if (a && split && !raw) say_(html`${kvRow('Relay fee', 'none · your wallet pays the network fees')}${split.remainder ? pointsRow(split.remainder) : ''}`);
-      else if (a) say_(html`${kvRow('Into your private balance', `${fmt(a, 18, 6)} ETH`)}${kvRow('Relay fee', 'none · your wallet pays the network fee')}${pointsRow(a)}`);
+      else if (a) { prepAhead(a); say_(html`${kvRow('Into your private balance', `${fmt(a, 18, 6)} ETH`)}${kvRow('Relay fee', 'none · your wallet pays the network fee')}${pointsRow(a)}`); }
       go.textContent = !S.wallet ? 'Connect wallet' : dto?.bp ? 'Deposit to them privately' : split && !raw ? split.label : 'Deposit privately';
     };
     go.onclick = () => {
@@ -4589,11 +4601,26 @@ function formReceive(f) {
       <p class="note">For private payments from other Tacit users. It never appears on chain, and also receives in the Bitcoin pool. From an exchange, use Deposit.</p></div>`}
     <div class="blk" id="f-st"><div class="lbl"><span>Your one-time address</span><span>ERC-5564, on Ethereum</span></div>
       <div class="addr"><code id="f-stv">…</code><button class="link" type="button" id="f-stc" disabled>copy</button></div>
+      <p class="note" id="f-streg" role="status" hidden></p>
+      <details class="otwhy" id="f-stqd"><summary>Show QR code</summary><div class="qrbox" id="f-stq"></div></details>
       <p class="note">Anyone can pay it from an ordinary wallet or app that sends to st:eth: addresses. Each payment lands at a fresh address only your key can find, so payments are not linked to you or to each other. The amount and time stay public. Find and move them in <a href="/#private-receive">Private receive</a>, where you can also register it so a payer needs only your 0x address.</p></div>`);
   import('/stealth-receive.js?cb=1a926435').then((SR) => {
     const st = SR.stealthKeys(S.key.priv).st, v = $('#f-stv'), b = $('#f-stc');
     if (!v?.isConnected) return;
-    v.textContent = st; b.disabled = false; b.onclick = () => copy(st, 'One-time address copied');
+    v.textContent = st; b.disabled = false;
+    // copying it is showing it to someone: the front page's quiet look for payments (stealth-inbox.js quietCheck) then runs for this key on this device
+    b.onclick = () => { try { localStorage.setItem(`tacit-stealth-shared:${S.key.pubHex.slice(0, 24)}`, '1'); } catch { } copy(st, 'One-time address copied'); };
+    const qd = $('#f-stqd'), q = $('#f-stq');
+    qd?.addEventListener('toggle', () => { if (qd.open && q && !q.firstChild) mount(q, qrSvg(st, Math.min(q.clientWidth || 220, 220), 'QR code of your one-time address')); });
+    // whether the connected wallet's address names it in the ERC-6538 registry: then a payer needs only that 0x address
+    const reg = $('#f-streg'), who = S.wallet;
+    if (reg && who) rpcOn(CHAINS[0]).then((rpc) => SR.registration(who, st, rpc)).then((r) => {
+      if (!reg.isConnected || S.wallet !== who) return;
+      mount(reg, r === 'same' ? html`<span class="ok">Registered to ${short(who)}</span>: a payer can type that address instead.`
+        : r === 'other' ? html`${short(who)} has registered a different one-time address. <a href="/#private-receive">Register this one</a> so payments to that address reach this wallet.`
+        : html`Not registered yet. <a href="/#private-receive">Register it</a> so a payer needs only ${short(who)}.`);
+      reg.hidden = false;
+    }).catch(() => {});
   }).catch(() => { const el = $('#f-st'); if (el) el.hidden = true; });
   if (UNIFIED_LIVE) nameUpgrade().then((plan) => { const el = $('#f-up'); if (plan && el?.isConnected) { mount(el, upgradeView(plan)); wireUpgrade(el, plan, () => mount(el, html``)); } });
   $$('[data-copy]', f).forEach((b) => b.onclick = () => copy(b.dataset.copy));
@@ -5501,7 +5528,7 @@ function tokSigner(t) {
   return s;
 }
 const ROUTE_MOD = lazy(() => import('/swap/route.js?cb=5238ddec'));
-const PAY_WITH = lazy(() => import('/pay-with.js?cb=206b7f74'));
+const PAY_WITH = lazy(() => import('/pay-with.js?cb=07bf98b3'));
 const PAY_TOKENS = lazy(async () => { const [PW, L] = await Promise.all([PAY_WITH(), import('/swap/tokens.js?cb=73f33d2c')]); return PW.payTokens(L.LIST); });
 // Waits for a transaction of the wallet's own on chain `c`; a failed one throws (`failed` says what did not happen).
 async function minedOn(c, h, failed = 'The approval failed. Nothing was lost but its network fee.') {
