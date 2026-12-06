@@ -198,10 +198,20 @@ export function makeInbox(ctx, root) {
     if (S.busy) return;
     S.busy = addr; S.act = 'move'; say('Reading what this address can deposit…');
     try {
-      const hit = await hitOf(addr), room = await SR.depositRoom({ rpcCall: ctx.rpc, address: addr });
-      if (room.amount <= 0n) { say(`Depositing it takes about ${fmtEth(room.fee)} ETH in network fees right now, more than it holds.`, true); return; }
-      const h = await ctx.privateDeposit({ signer: SR.oneTimeSigner({ rpcCall: ctx.rpc, hit, chainId: ctx.chainId ?? 1 }), amount: room.amount, onStep: (t) => say(`Moving ${fmtEth(room.amount)} ETH into your private balance: ${t}…`) });
-      say(`Moved ${fmtEth(room.amount)} ETH into your private balance. Transaction ${short(h, 8)}.`);
+      const hit = await hitOf(addr), signer = SR.oneTimeSigner({ rpcCall: ctx.rpc, hit, chainId: ctx.chainId ?? 1 });
+      // sized from the fee now; when the fee rose past what was kept back while it was proved (the signer refuses it, nothing sent), sized again once
+      for (let tries = 0; ; tries++) {
+        const room = await SR.depositRoom({ rpcCall: ctx.rpc, address: addr });
+        if (room.amount <= 0n) { say(`Depositing it takes about ${fmtEth(room.fee)} ETH in network fees right now, more than it holds.`, true); return; }
+        try {
+          const h = await ctx.privateDeposit({ signer, amount: room.amount, onStep: (t) => say(`Moving ${fmtEth(room.amount)} ETH into your private balance: ${t}…`) });
+          say(`Moved ${fmtEth(room.amount)} ETH into your private balance. Transaction ${short(h, 8)}.`);
+          break;
+        } catch (e) {
+          if (!e?.poor || tries >= 1) throw e;
+          say('The network fee went up while it was proved, so nothing was sent. Sizing it again for the fee now…');
+        }
+      }
       readHeld();
     } catch (e) { say(said(e), true); } finally { S.busy = ''; paint(); }
   }

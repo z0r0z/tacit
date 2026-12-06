@@ -238,6 +238,27 @@ await t('while one button of a card works only that button shows it: the other s
   assert.equal(root.querySelector('#st-meta').textContent, keys.st);
 });
 
+await t('Move sizes the deposit again once when the fee rose while it was proved, and says so', async () => {
+  const w = world(), amounts = [];
+  w.ctx.privateDeposit = async ({ amount }) => {
+    amounts.push(amount);
+    if (amounts.length === 1) throw Object.assign(new Error('stealth: too little ETH at this address to pay its own gas'), { poor: true });
+    return '0x' + 'ee'.repeat(32);
+  };
+  const { root, ui } = mount(w);
+  await ui.scan();
+  await ui.depositEth(SW.checksum(ethPay.to));
+  assert.equal(amounts.length, 2, 'tried again once');
+  assert.match(root.querySelector('#st-note').textContent, /^Moved .* ETH into your private balance/);
+  // a second refusal for the fee ends it, with nothing sent
+  const w2 = world(); let calls = 0;
+  w2.ctx.privateDeposit = async () => { calls++; throw Object.assign(new Error('stealth: too little ETH at this address to pay its own gas'), { poor: true }); };
+  const m2 = mount(w2); await m2.ui.scan();
+  await m2.ui.depositEth(SW.checksum(ethPay.to));
+  assert.equal(calls, 2);
+  assert.match(m2.root.querySelector('#st-note').textContent, /too little ETH|pay its own gas/i);
+});
+
 await t('ETH goes only to an address typed, signed by the one-time key; a bad address is refused before anything is signed', async () => {
   const w = world(), { root, ui } = mount(w);
   await ui.scan();
