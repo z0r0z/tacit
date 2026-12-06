@@ -172,6 +172,177 @@ fn a_proof_verifies_and_binds_its_statement() {
     assert_ne!(proof, prove(&c.inputs, &c.outputs, &c.s).unwrap());
 }
 
+#[test]
+fn the_sizing_is_the_airs() {
+    assert_eq!(QuotientSizing::of(&public_config(), &SpendAir::default(), LOG_ROWS).ok(), Some(SIZING));
+}
+
+#[test]
+fn a_proof_is_read_whole() {
+    let c = honest();
+    let mut proof = prove(&c.inputs, &c.outputs, &c.s).unwrap();
+    assert!(verify(&proof, &c.s));
+    proof.push(0);
+    assert!(!verify(&proof, &c.s), "a byte after the proof");
+}
+
+/// A small fixed-seed generator for the fuzz test below.
+struct Xs(u64);
+
+impl Xs {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n.max(1) as u64) as usize
+    }
+}
+
+/// One change somewhere in a proof's structure: a list grown, shrunk, emptied, cut, one item dropped or repeated, a list or option
+/// set to none, or a number set to an edge value. Returns what it did.
+fn mutate(v: &mut serde_json::Value, x: &mut Xs) -> String {
+    use serde_json::Value;
+    let mut ptr = String::new();
+    let mut at: &Value = v;
+    loop {
+        let stop = x.below(10) < 3;
+        match at {
+            Value::Array(a) if !(stop || a.is_empty()) => {
+                let i = x.below(a.len());
+                ptr += &format!("/{i}");
+                at = &a[i];
+            }
+            Value::Object(o) if !o.is_empty() => {
+                let (k, next) = o.iter().nth(x.below(o.len())).unwrap();
+                ptr += &format!("/{}", k.replace('~', "~0").replace('/', "~1"));
+                at = next;
+            }
+            _ => break,
+        }
+    }
+    let node = v.pointer_mut(&ptr).unwrap();
+    let k = x.below(8);
+    if node.is_array() && k == 6 {
+        *node = Value::Null;
+        return format!("{ptr}: none");
+    }
+    match node {
+        Value::Array(a) => {
+            let n = a.len();
+            let what = match k {
+                0 if n > 0 => { a.pop(); "pop" }
+                1 if n > 0 => { let i = x.below(n); a.push(a[i].clone()); "push" }
+                2 if n > 0 => { a.remove(x.below(n)); "remove" }
+                3 if n > 0 => { let i = x.below(n); a.insert(i, a[i].clone()); "repeat" }
+                4 => { a.clear(); "clear" }
+                5 if n > 1 => { a.truncate(x.below(n)); "cut" }
+                _ => { a.push(Value::from(x.next() % 0x7f00_0001)); "push number" }
+            };
+            format!("{ptr}: {what} (of {n})")
+        }
+        Value::Number(_) => {
+            let n: u64 = match x.below(7) {
+                0 => 0,
+                1 => 1,
+                2 => 0x7f00_0000,
+                3 => 1 << 31,
+                4 => u32::MAX as u64,
+                5 => u64::MAX,
+                _ => x.next() % 64,
+            };
+            *node = Value::from(n);
+            format!("{ptr}: = {n}")
+        }
+        _ => format!("{ptr}: unchanged"),
+    }
+}
+
+/// Malformed proofs are refused and never panic: a zkVM guest cannot catch a panic, so one on a queued proof would stop every block.
+/// Mutates an honest proof's structure (through JSON, so every list and option can change and the result still decodes) and its
+/// bytes, on every core. `FUZZ_ITERS` per thread (default 300); run with `cargo test --release -- --ignored malformed`.
+#[test]
+#[ignore]
+fn malformed_proofs_are_refused_without_panicking() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::sync::Mutex;
+    let c = honest();
+    let honest_bytes = prove(&c.inputs, &c.outputs, &c.s).unwrap();
+    assert!(verify(&honest_bytes, &c.s));
+    let honest_proof = postcard::from_bytes::<Proof<Config>>(&honest_bytes).unwrap();
+    let tree = serde_json::to_value(&honest_proof).unwrap();
+    let iters: usize = std::env::var("FUZZ_ITERS").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+    let panics: Mutex<Vec<String>> = Mutex::new(vec![]);
+    // every panic, caught or not, is recorded with where it happened
+    static SEEN: Mutex<Vec<String>> = Mutex::new(vec![]);
+    std::panic::set_hook(Box::new(|info| SEEN.lock().unwrap_or_else(|e| e.into_inner()).push(info.to_string())));
+    let totals = Mutex::new([0usize; 4]); // decoded structural mutants, undecodable ones, byte mutants, accepted changes
+    let joined = std::panic::catch_unwind(AssertUnwindSafe(|| std::thread::scope(|scope| {
+        for t in 0..threads {
+            let (c, tree, honest_bytes, panics, totals) = (&c, &tree, &honest_bytes, &panics, &totals);
+            scope.spawn(move || {
+                let mut x = Xs(0x9e37_79b9_7f4a_7c15 ^ (t as u64 + 1).wrapping_mul(0x2545_f491_4f6c_dd1d));
+                let mut counts = [0usize; 4];
+                for i in 0..iters {
+                    let (bytes, what) = if i % 3 != 2 {
+                        let mut v = tree.clone();
+                        let what: Vec<String> = (0..1 + x.below(3)).map(|_| mutate(&mut v, &mut x)).collect();
+                        match serde_json::from_value::<Proof<Config>>(v).ok().and_then(|p| postcard::to_allocvec(&p).ok()) {
+                            Some(b) => (b, what.join("; ")),
+                            None => {
+                                counts[1] += 1;
+                                continue;
+                            }
+                        }
+                    } else {
+                        let mut b = honest_bytes.clone();
+                        let n = b.len();
+                        let what = match x.below(5) {
+                            0 => { for _ in 0..1 + x.below(8) { let i = x.below(n); b[i] ^= 1 << x.below(8); } "flip".to_string() }
+                            1 => { let k = x.below(n); b.truncate(k); format!("truncate {k}") }
+                            2 => { let i = x.below(n); let k = 1 + x.below(64); b.drain(i..(i + k).min(n)); format!("delete {k} at {i}") }
+                            3 => { let i = x.below(n); let k = 1 + x.below(64); let r: Vec<u8> = (0..k).map(|_| x.next() as u8).collect(); b.splice(i..i, r); format!("insert {k} at {i}") }
+                            _ => { let i = x.below(n); let k = (1 + x.below(256)).min(n - i); let r = b[i..i + k].to_vec(); b.splice(i..i, r); format!("repeat {k} at {i}") }
+                        };
+                        (b, what)
+                    };
+                    counts[if i % 3 != 2 { 0 } else { 2 }] += 1;
+                    match catch_unwind(AssertUnwindSafe(|| verify(&bytes, &c.s))) {
+                        Ok(false) => {}
+                        Ok(true) => {
+                            if bytes != *honest_bytes {
+                                counts[3] += 1;
+                            }
+                        }
+                        Err(e) => {
+                            let msg = e.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| e.downcast_ref::<String>().cloned()).unwrap_or_default();
+                            let file = std::env::temp_dir().join(format!("tacit-spend-panic-{t}-{i}.bin"));
+                            let _ = std::fs::write(&file, &bytes);
+                            panics.lock().unwrap().push(format!("{what}: {msg} ({})", file.display()));
+                        }
+                    }
+                }
+                let mut tot = totals.lock().unwrap();
+                for k in 0..4 {
+                    tot[k] += counts[k];
+                }
+            });
+        }
+    })));
+    let _ = std::panic::take_hook();
+    let seen = SEEN.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert!(joined.is_ok(), "the harness itself panicked:\n{}", seen.join("\n"));
+    let tot = totals.into_inner().unwrap();
+    println!("{threads} threads: {} structural mutants decoded ({} did not), {} byte mutants, {} changed proofs accepted", tot[0], tot[1], tot[2], tot[3]);
+    let panics = panics.into_inner().unwrap();
+    assert!(panics.is_empty(), "{} panics:\n{}\n{}", panics.len(), panics.join("\n"), seen.join("\n"));
+    assert_eq!(tot[3], 0, "a changed proof was accepted");
+}
+
 mod with_the_block_program {
     use super::*;
     use crate::relation::{digest_of, word_of, SpendRelation, ID_DESCRIPTION};

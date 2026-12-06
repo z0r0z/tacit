@@ -34,7 +34,7 @@ fn main() {
     rt.block_on(async {
         use sp1_sdk::{Prover, ProverClient};
         let client = ProverClient::builder().cpu().build().await;
-        for mode in 0u32..3 {
+        for mode in 0u32..4 {
             let mut stdin = SP1Stdin::new();
             stdin.write(&mode);
             stdin.write_vec(proof.clone());

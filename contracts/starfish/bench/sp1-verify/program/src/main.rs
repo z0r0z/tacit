@@ -1,5 +1,6 @@
 //! Verifies one spend proof, to count what it costs in the zkVM. Mode 0 reads the input only, mode 1 also derives the verifier
-//! key (the fixed columns' commitment, which a block program would keep as a constant), mode 2 also verifies.
+//! key (the fixed columns' commitment), mode 2 also verifies (and analyses the AIR, once), mode 3 verifies twice: the second
+//! verify is what each further spend in a block costs.
 #![no_main]
 sp1_zkvm::entrypoint!(main);
 
@@ -15,8 +16,8 @@ pub fn main() {
     let mut ok = true;
     if mode >= 1 {
         let vk = tacit_spend_v2::verifier_key();
-        if mode >= 2 {
-            ok = tacit_spend_v2::verify_with(&vk, &proof, &s);
+        for _ in 1..mode {
+            ok &= tacit_spend_v2::verify_with(vk, &proof, &s);
         }
     }
     sp1_zkvm::io::commit(&ok);

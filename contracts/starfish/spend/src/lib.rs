@@ -40,7 +40,9 @@ use p3_matrix::dense::RowMajorMatrix;
 use p3_merkle_tree::MerkleTreeHidingMmcs;
 use p3_poseidon2_air::{generate_trace_rows_for_perm, num_cols, Poseidon2Air, Poseidon2Cols, RoundConstants};
 use p3_symmetric::{CompressionFunctionFromHasher, PaddingFreeSponge, Permutation, SerializingHasher};
-use p3_uni_stark::{prove_with_preprocessed, setup_preprocessed, verify_with_preprocessed, Proof, StarkConfig, SubAirBuilder};
+use p3_uni_stark::{
+    prove_with_preprocessed, setup_preprocessed, verify_with_preprocessed_cached, Proof, QuotientSizing, StarkConfig, SubAirBuilder,
+};
 use rand::rngs::StdRng;
 use rand::SeedableRng;
 
@@ -610,23 +612,28 @@ pub fn prove(inputs: &[Option<Input>; 2], outputs: &[Option<Output>; 2], s: &Sta
     postcard::to_allocvec(&proof).map_err(|e| format!("{e:?}"))
 }
 
-/// The verifier's key: the commitment to the fixed columns, which every verifier recomputes the same (or keeps, as a block program
-/// would).
+/// The verifier's key: the commitment to the fixed columns, which every verifier recomputes the same. Computed once.
 pub type VerifierKey = p3_uni_stark::PreprocessedVerifierKey<Config>;
 
-pub fn verifier_key() -> VerifierKey {
-    setup_preprocessed(&public_config(), &SpendAir::default(), LOG_ROWS).ok().flatten().expect("the fixed columns commit").1
+pub fn verifier_key() -> &'static VerifierKey {
+    static K: OnceLock<VerifierKey> = OnceLock::new();
+    K.get_or_init(|| setup_preprocessed(&public_config(), &SpendAir::default(), LOG_ROWS).ok().flatten().expect("the fixed columns commit").1)
 }
+
+/// How the verifier sizes the AIR's quotient at its 2^LOG_ROWS rows: what `QuotientSizing::of` works out (a test checks it), written
+/// down because working it out walks every constraint, about 80M instructions in a zkVM, and upstream does it on every verify.
+pub const SIZING: QuotientSizing = QuotientSizing { base_degree_bits: LOG_ROWS, log_num_quotient_chunks: 2 };
 
 /// Whether `proof` proves `s`, against a key from `verifier_key`.
 pub fn verify_with(vk: &VerifierKey, proof: &[u8], s: &Statement) -> bool {
-    let Ok(proof) = postcard::from_bytes::<Proof<Config>>(proof) else { return false };
-    verify_with_preprocessed(&public_config(), &SpendAir::default(), &proof, &s.public_values(), Some(vk)).is_ok()
+    // read whole: bytes after the proof would let one proof travel as many byte strings
+    let Ok((proof, [])) = postcard::take_from_bytes::<Proof<Config>>(proof) else { return false };
+    verify_with_preprocessed_cached(&public_config(), &SpendAir::default(), &proof, &s.public_values(), Some(vk), Some(&SIZING)).is_ok()
 }
 
 /// Whether `proof` proves `s`.
 pub fn verify(proof: &[u8], s: &Statement) -> bool {
-    verify_with(&verifier_key(), proof, s)
+    verify_with(verifier_key(), proof, s)
 }
 
 pub mod relation;
