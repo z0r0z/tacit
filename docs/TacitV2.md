@@ -29,13 +29,14 @@ share in that pool.
 ### What protects you
 
 - **Forced spends.** If the leader ignores your spend, you post it to the contract yourself. Once it has waited one hour, the contract
-  refuses every block that leaves it out. The leader can delay you, never block you.
+  refuses every block that leaves it out. To keep refusing it, a leader would have to halt the whole chain for a week at a time, in
+  public. How the exodus answers a leader that does that is being settled before launch.
 - **Deposits come back.** A deposit that no block takes in goes back to its refund address after 7 days. If it no longer fits under the
   cap, it can be taken back at once.
 - **Exodus.** If the chain stops for good (30 days with no block while a forced spend waits), everyone can take their notes out with
   no proofs at all.
 - **No owner, no upgrades.** The ops multisig can do only four things:
-  - set the deposit caps;
+  - set the deposit caps (at most once an hour);
   - schedule dropping a proof leg, which takes effect after 7 days so anyone who disagrees can leave first;
   - retire the chain to a successor once (deposits stop, exits go on);
   - switch to a new TAC once, if the bridge that mints TAC is ever exploited.
@@ -73,7 +74,8 @@ v2 starts with a cap on what each pool may hold, so a flaw nobody has found yet 
 | wstETH | 10 wstETH |
 
 - The cap limits deposits only. Exits, moves and reclaims always work.
-- The ops multisig may raise or lower the caps at any time. The live value is on the contract (`capOf`) and the node (`GET /fee`).
+- The ops multisig may raise or lower the caps, at most once an hour. The live value is on the contract (`capOf`) and the node
+  (`GET /fee`).
 - **Rollout:** pocket change first (this pilot). The caps come off once the hash-based leg has been reviewed. Later, SP1 can be
   dropped on 7 days' notice for a chain that rests on hashes alone.
 
