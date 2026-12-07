@@ -174,7 +174,7 @@ const SATS_CB_FILES = ['sats/secret.js', 'sats/eth.js', 'sats/app.js', 'sats/ind
 // Weld's stats and keeper pages keep their imports in their inline module, so their tokens are rewritten before those modules' CSP hashes are
 // taken (updatePinnedCsp below). The front page's module is front/main.js, hashed before dapp/index.html (and /tac/ and /spx/) that load it.
 // (TAC's Bitcoin pool, tac/pool.js and what it loads, the sheets, front/sheets.js, and TAC's page, front/tac.js, are hashed before the front page that loads them)
-const WELD_CB_FILES = ['activity-preview.js', 'sheet.js', 'wallet-avatar.js', 'btc-borrow.js', 'btcswap-page.js', 'walletconnect.js', 'evm-pool-sync-worker.js', 'holding-prove-worker.js', 'tac/sats.js', 'tac/claim.js', 'tac/pool.js', 'front/sheets.js', 'front/tac.js', 'front-route.js', 'starfish-v2.js', 'v2.css', 'front/main.js', 'index.html', 'weld/stats/index.html'];
+const WELD_CB_FILES = ['activity-preview.js', 'sheet.js', 'wallet-avatar.js', 'btc-borrow.js', 'btcswap-page.js', 'walletconnect.js', 'evm-pool-sync-worker.js', 'holding-prove-worker.js', 'tac/sats.js', 'tac/claim.js', 'tac/pool.js', 'front/sheets.js', 'front/tac.js', 'front-route.js', 'starfish-v2.js', 'starfish-v2-wallet.js', 'v2.css', 'front/main.js', 'index.html', 'weld/stats/index.html'];
 // dapp/pay/ and dapp/pay/eth/ are built the same way as weld: one page each, every import in its inline module.
 const PAY_CB_FILES = ['private-route.js', 'relay-route.js', 'sign-wait.js', 'pay-with.js', 'pay/index.html', 'pay/eth/index.html'];
 // dapp/tac/ holds TAC's Bitcoin pool, which TAC's page draws: pool.js lazy-imports sats.js and claim.js, so those are hashed first, then pool.js

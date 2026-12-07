@@ -159,7 +159,7 @@ function defaultProgress(label, stage = 0) {
 }
 
 export function createV2Ui({ getWallet = () => null, getAddress = () => null, getEarlierBalances = () => [], connect = () => {}, notify = () => {}, getBinding = () => globalThis.__tacitV2Wallet } = {}) {
-  const ui = { root: null, accountRoot: null, mode: 'deposit', asset: V2_ASSETS[0], amount: '', recipient: '', status: '', busy: false, fee: null, state: null, balances: null, readAt: 0, old: [], accountOpen: false };
+  const ui = { root: null, accountRoot: null, mode: 'deposit', asset: V2_ASSETS[0], amount: '', recipient: '', wstEthFromEth: false, status: '', busy: false, fee: null, state: null, balances: null, readAt: 0, old: [], accountOpen: false };
   let readPromise = null;
   const enabled = () => v2Enabled();
   const signedIn = () => !!getWallet?.();
@@ -215,13 +215,14 @@ export function createV2Ui({ getWallet = () => null, getAddress = () => null, ge
     const oldLine = ui.old.find((x) => String(x.asset || x.key).toLowerCase() === a.key);
     const signed = signedIn();
     const action = ui.mode === 'deposit' ? 'Shield into v2' : ui.mode === 'send' ? 'Send privately' : 'Move to v2';
-    const recipient = ui.mode === 'send' ? `<label class="v2-field"><span>Recipient</span><input id="v2-recipient" autocomplete="off" spellcheck="false" value="${esc(ui.recipient)}" placeholder="tacit2:… or 0x…"><small id="v2-recipient-note" class="${rec.kind === 'unknown' ? 'v2-error' : ''}">${esc(rec.label)}</small></label>` : '';
+    const recipient = ui.mode === 'send' ? `<label class="v2-field"><span>Recipient</span><input id="v2-recipient" autocomplete="off" spellcheck="false" value="${esc(ui.recipient)}" placeholder="tacit2:… or tacit1… or 0x…"><small id="v2-recipient-note" class="${rec.kind === 'unknown' ? 'v2-error' : ''}">${esc(rec.label)}</small></label>` : '';
+    const wstEthChoice = ui.mode === 'deposit' && a.id === 4 ? `<label class="v2-check"><input id="v2-eth-wsteth" type="checkbox"${ui.wstEthFromEth ? ' checked' : ''}> Stake ETH and deposit the resulting wstETH</label>` : '';
     const oldNudge = oldLine ? `<div class="v2-nudge"><span>You have ${esc(oldLine.value || 'an')} ${esc(a.symbol)} in your earlier balance.</span><button type="button" data-v2-mode="move">Move to v2</button></div>` : '';
     const bindLine = !signed ? '<p class="v2-note">Sign in once to open your earlier wallet and your private v2 account.</p>'
       : !hasRoot() ? `<p class="v2-note">${esc(NO_ROOT)}</p>`
       : binding() ? '' : '<p class="v2-note">Your v2 wallet will build and prove this on your device once it is loaded.</p>';
     const progress = ui.status ? defaultProgress(ui.mode === 'move' ? 'Move to v2' : action, ui.busy ? 0 : 0) : '';
-    ui.root.innerHTML = `<div class="v2-shell"><div class="v2-head"><div><span class="v2-kicker">Private money</span><h2>New ETH goes here.</h2></div><span class="v2-mark" aria-hidden="true">✦</span></div><div class="v2-mode" role="tablist" aria-label="v2 action"><button type="button" role="tab" aria-selected="${ui.mode === 'deposit'}" data-v2-mode="deposit">Shield</button><button type="button" role="tab" aria-selected="${ui.mode === 'send'}" data-v2-mode="send">Send</button><button type="button" role="tab" aria-selected="${ui.mode === 'move'}" data-v2-mode="move">Move in</button></div><div class="v2-form"><label class="v2-field"><span>Asset</span><select id="v2-asset">${V2_ASSETS.map((x) => `<option value="${x.key}"${x.key === a.key ? ' selected' : ''}>${esc(x.symbol)} · ${esc(x.name)}</option>`).join('')}</select></label><label class="v2-field v2-amount-field"><span>Amount</span><span class="v2-amount"><input id="v2-amount" inputmode="decimal" autocomplete="off" value="${esc(ui.amount)}" placeholder="0"><b>${esc(a.symbol)}</b></span></label>${recipient}<div class="v2-fee"><span>Fee <button type="button" class="v2-info" data-v2-fee aria-label="Show fee details">i</button></span><b>${esc(feeText(f, a))} ${esc(a.symbol)}</b><small>${esc(capLine)}</small></div>${oldNudge}${bindLine}<button type="button" class="v2-go" data-v2-go ${ui.busy ? 'disabled' : ''}>${esc(action)}</button>${ui.status ? `<p class="v2-status ${statusBad() ? 'v2-error' : ''}" role="status">${esc(statusText())}</p>${progress}` : ''}</div><p class="v2-public">A move to v2 is public on chain. Exits remain available.</p><div class="v2-btc-note"><b>Bitcoin is coming to v2.</b><span>Silent payments stay here for now; the TAC bridges and small ETH↔BTC swap remain available.</span></div></div>`;
+    ui.root.innerHTML = `<div class="v2-shell"><div class="v2-head"><div><span class="v2-kicker">Private money</span><h2>New ETH goes here.</h2></div><span class="v2-mark" aria-hidden="true">✦</span></div><div class="v2-mode" role="tablist" aria-label="v2 action"><button type="button" role="tab" aria-selected="${ui.mode === 'deposit'}" data-v2-mode="deposit">Shield</button><button type="button" role="tab" aria-selected="${ui.mode === 'send'}" data-v2-mode="send">Send</button><button type="button" role="tab" aria-selected="${ui.mode === 'move'}" data-v2-mode="move">Move in</button></div><div class="v2-form"><label class="v2-field"><span>Asset</span><select id="v2-asset">${V2_ASSETS.map((x) => `<option value="${x.key}"${x.key === a.key ? ' selected' : ''}>${esc(x.symbol)} · ${esc(x.name)}</option>`).join('')}</select></label><label class="v2-field v2-amount-field"><span>Amount</span><span class="v2-amount"><input id="v2-amount" inputmode="decimal" autocomplete="off" value="${esc(ui.amount)}" placeholder="0"><b>${esc(a.symbol)}</b></span></label>${wstEthChoice}${recipient}<div class="v2-fee"><span>Fee <button type="button" class="v2-info" data-v2-fee aria-label="Show fee details">i</button></span><b>${esc(feeText(f, a))} ${esc(a.symbol)}</b><small>${esc(capLine)}</small></div>${oldNudge}${bindLine}<button type="button" class="v2-go" data-v2-go ${ui.busy ? 'disabled' : ''}>${esc(action)}</button>${ui.status ? `<p class="v2-status ${statusBad() ? 'v2-error' : ''}" role="status">${esc(statusText())}</p>${progress}` : ''}</div><p class="v2-public">A move to v2 is public on chain. Exits remain available.</p><div class="v2-btc-note"><b>Bitcoin is coming to v2.</b><span>Silent payments stay here for now; the TAC bridges and small ETH↔BTC swap remain available.</span></div></div>`;
     refresh();
   };
   const move = async (assetKey) => {
@@ -241,8 +242,8 @@ export function createV2Ui({ getWallet = () => null, getAddress = () => null, ge
     if (!w) return setStatus('The v2 wallet is not loaded yet. Nothing was sent.', true);
     ui.busy = true; ui.status = 'info:Building the private spend on this device…'; render();
     try {
-      const amount = ui.mode === 'move' ? null : parseUnits(ui.amount, ui.asset.decimals);
-      const result = ui.mode === 'deposit' ? await w.deposit?.(ui.asset.id, amount, V2_CONTRACTS.chain) : ui.mode === 'send' ? await w.send?.(ui.asset.id, amount, ui.recipient) : await w.newBox?.(ui.asset.id);
+      const amount = ui.mode === 'move' ? null : parseUnits(ui.amount, VALUE_DECIMALS);
+      const result = ui.mode === 'deposit' ? await w.deposit?.(ui.asset.id, amount, { kind: ui.wstEthFromEth ? 'eth-wsteth' : null }) : ui.mode === 'send' ? await w.send?.(ui.asset.id, amount, ui.recipient) : await w.newBox?.(ui.asset.id);
       if (result == null) throw new Error('This wallet binding does not expose the v2 action yet.');
       if (result.payload) {
         const posted = await postV2Spend(result.payload, result.announce);
@@ -264,6 +265,7 @@ export function createV2Ui({ getWallet = () => null, getAddress = () => null, ge
   const onInput = (e) => {
     if (e.target.id === 'v2-amount') ui.amount = e.target.value;
     if (e.target.id === 'v2-recipient') { ui.recipient = e.target.value; const n = ui.root?.querySelector('#v2-recipient-note'), r = classifyRecipient(ui.recipient); if (n) { n.textContent = r.label; n.classList.toggle('v2-error', r.kind === 'unknown'); } }
+    if (e.target.id === 'v2-eth-wsteth') ui.wstEthFromEth = e.target.checked;
     if (e.target.id === 'v2-asset') { ui.asset = assetOf(e.target.value); ui.amount = ''; render(); }
   };
   const render = ({ root = ui.root, accountRoot = ui.accountRoot } = {}) => {

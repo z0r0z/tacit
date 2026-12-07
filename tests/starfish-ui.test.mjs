@@ -76,7 +76,7 @@ assert.match((await click({ wallet: { v2Root: new Uint8Array(32) } })).status, /
   let asked = null;
   const binding = { deposit: async (asset, amount) => { asked = { asset, amount }; return {}; } };
   const r = await click({ wallet: { v2Root: new Uint8Array(32) }, binding });
-  assert.deepEqual(asked, { asset: 1, amount: 10n ** 18n }, 'the binding is asked for the deposit');
+  assert.deepEqual(asked, { asset: 1, amount: 10n ** 8n }, 'the binding is asked for the deposit in node value units');
   assert.match(r.status, /Built locally/);
 }
 

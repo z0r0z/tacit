@@ -1,0 +1,429 @@
+/* The browser owner of TacitBlocks v2's WASM wallet.
+ *
+ * This module intentionally keeps the binding behind a small page-facing
+ * adapter.  The page supplies Ethereum reads, signatures and transactions;
+ * the wallet seed, counters, scan and proof never leave this tab.
+ */
+
+import initWasm, { AssetTerms, Wallet, seedFromRoot, shortAddressMatches } from './tacit_wallet_v2.js';
+import {
+  V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS,
+  v2Fetch, readV2Fee, readV2State, readV2Receipt, postV2Address, postV2Spend,
+  postV2Forced,
+} from './starfish-v2.js';
+
+const UNIT = 10n ** 10n;
+const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
+const ZERO20 = new Uint8Array(20);
+const ZERO32 = new Uint8Array(32);
+const WORD = (n) => BigInt(n).toString(16).padStart(64, '0');
+const strip = (x) => x instanceof Uint8Array ? [...x].map((b) => b.toString(16).padStart(2, '0')).join('') : String(x || '').replace(/^0x/, '');
+const hex = (x) => `0x${strip(x)}`;
+const bytes = (x, size = null) => {
+  if (x instanceof Uint8Array) {
+    if (size != null && x.length !== size) throw new Error(`expected ${size} bytes`);
+    return new Uint8Array(x);
+  }
+  const s = strip(x);
+  if (!/^[0-9a-f]*$/i.test(s) || s.length % 2) throw new Error('malformed hexadecimal data');
+  const out = new Uint8Array(s.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(s.slice(i * 2, i * 2 + 2), 16);
+  if (size != null && out.length !== size) throw new Error(`expected ${size} bytes`);
+  return out;
+};
+const addr = (x) => WORD(`0x${strip(x).padStart(40, '0')}`);
+const word = (x) => WORD(x);
+const wordBytes = (x) => {
+  const s = strip(x);
+  if (s.length > 64) throw new Error('word is too long');
+  return s.padStart(64, '0');
+};
+const concat = (...xs) => {
+  const n = xs.reduce((a, x) => a + x.length, 0), out = new Uint8Array(n);
+  let at = 0;
+  for (const x of xs) { out.set(x, at); at += x.length; }
+  return out;
+};
+const assetWord = (id) => word(id);
+const tokenName = (id) => V2_ASSETS.find((x) => x.id === id)?.symbol || `asset ${id}`;
+const now = () => Math.floor(Date.now() / 1000);
+const json = (x) => { try { return JSON.parse(x); } catch { return []; } };
+
+const SEL = Object.freeze({
+  tokenOf: 'bae667bc', tac: '60a0d00d', switchedTac: 'e6fa71d8', dai: 'e0bab4c4', wsteth: 'd9fb643a',
+  boxHash: '34ec6c91', pools: 'b5217bb4', capOf: '6cc6a48c', wstethCost: '20a67ade',
+  nonces: '7ecebe00', name: '06fdde03', domain: '3644e515', allowance: 'dd62ed3e',
+  registryNonce: 'ed2a2d64', registryDomain: '3644e515', registryMeta: '7aa8b5ad',
+  permit2Nonce: '927da105', registryTypeHash: 'fe04b106',
+  deposit: 'c86a63b1', permit: 'e26b203f', daiPermit: '7eda8e7a', permit2: '0c560a84', ethWst: 'b0508348',
+  force: '4965c9d5',
+});
+
+let cfg = {};
+let wasmOutput = null;
+let wasmReady = null;
+const instances = new Map();
+const registered = new Set();
+
+function rootBytes(root) {
+  if (root instanceof Uint8Array) return bytes(root, 32);
+  if (root instanceof ArrayBuffer) return bytes(new Uint8Array(root), 32);
+  return bytes(root, 32);
+}
+function keyOf(root) { return [...rootBytes(root)].map((x) => x.toString(16).padStart(2, '0')).join(''); }
+function configuredContracts() { return { ...V2_CONTRACTS, ...(globalThis.__tacitV2?.contracts || {}), ...(cfg.contracts || {}) }; }
+function owner() {
+  const value = typeof cfg.owner === 'function' ? cfg.owner() : cfg.owner;
+  if (!/^0x[0-9a-f]{40}$/i.test(String(value || ''))) throw new Error('Connect an Ethereum wallet first.');
+  return String(value).toLowerCase();
+}
+async function read(to, data) {
+  if (typeof cfg.read !== 'function') throw new Error('The Ethereum wallet is not ready for v2.');
+  return cfg.read(to, `0x${strip(data)}`);
+}
+function readWord(result, index = 0) {
+  const s = strip(result);
+  return BigInt(`0x${s.slice(index * 64, index * 64 + 64).padEnd(64, '0')}`);
+}
+async function readAddress(to, selector, fallback = null) {
+  try { return `0x${readWord(await read(to, selector)).toString(16).padStart(40, '0')}`.toLowerCase(); } catch { return fallback; }
+}
+async function readBytes32(to, selector, fallback = ZERO32) {
+  try { return bytes(`0x${strip(await read(to, selector)).slice(0, 64)}`, 32); } catch { return fallback; }
+}
+async function chainInfo() {
+  const c = configuredContracts();
+  const fallback = {
+    chain: c.chain,
+    zap: c.zap,
+    boxes: c.boxes,
+    registry: c.registry,
+    tac: c.tac || null,
+    switchedTac: c.switchedTac || null,
+    dai: c.dai || null,
+    wsteth: c.wsteth || null,
+    boxHash: c.boxHash || null,
+  };
+  const [tac, switchedTac, dai, wsteth, boxHash] = await Promise.all([
+    readAddress(c.chain, SEL.tac, fallback.tac), readAddress(c.chain, SEL.switchedTac, fallback.switchedTac),
+    readAddress(c.chain, SEL.dai, fallback.dai), readAddress(c.chain, SEL.wsteth, fallback.wsteth),
+    readBytes32(c.boxes, SEL.boxHash, fallback.boxHash ? bytes(fallback.boxHash, 32) : ZERO32),
+  ]);
+  return { ...fallback, tac, switchedTac, dai, wsteth, boxHash };
+}
+async function initWallet() {
+  if (!wasmReady) wasmReady = initWasm().then((x) => { wasmOutput = x; return x; });
+  await wasmReady;
+  return chainInfo();
+}
+function storageGet(k) { try { return globalThis.localStorage?.getItem(k) || null; } catch { return null; } }
+function storageSet(k, v) { try { globalThis.localStorage?.setItem(k, v); } catch {} }
+function countersKey(short) { return `tacit-v2-counters:${short}`; }
+function restoreCounters(wallet, short) {
+  try {
+    const c = JSON.parse(storageGet(countersKey(short)) || 'null');
+    if (Array.isArray(c) && c.length === 2) wallet.restoreCounters(BigInt(c[0]), Number(c[1]));
+  } catch {}
+}
+function saveCounters(wallet, short) {
+  try { const c = wallet.counters(); storageSet(countersKey(short), JSON.stringify([String(c[0]), String(c[1])])); } catch {}
+}
+function termsFor(asset, pool, shares) { return new AssetTerms(Number(asset), BigInt(pool), BigInt(shares)); }
+function poolOf(state, asset) {
+  const p = state?.pools?.find((x) => Number(x.asset) === Number(asset));
+  if (!p) throw new Error(`The v2 node has no terms for ${tokenName(asset)}.`);
+  return p;
+}
+function amountBase(amount) { return BigInt(amount) * UNIT; }
+function depositTuple(asset, spent, refund) {
+  return [assetWord(asset), word(spent.depositShares()), word(spent.depositAmount()), wordBytes(hex(spent.body())), addr(refund)].join('');
+}
+function staticCall(selector, args) { return `0x${selector}${args.join('')}`; }
+function dynamicBytes(data) {
+  const s = strip(data), padded = s.padEnd(Math.ceil(s.length / 64) * 64, '0');
+  return `${word(s.length / 2)}${padded}`;
+}
+function splitSig(sig) {
+  const b = sig instanceof Uint8Array ? sig : bytes(sig);
+  if (b.length !== 65) throw new Error('signature must be 65 bytes');
+  let v = b[64]; if (v < 27) v += 27;
+  if (v !== 27 && v !== 28) throw new Error('signature recovery id is invalid');
+  return { v, r: `0x${[...b.slice(0, 32)].map((x) => x.toString(16).padStart(2, '0')).join('')}`, s: `0x${[...b.slice(32, 64)].map((x) => x.toString(16).padStart(2, '0')).join('')}` };
+}
+function permitData(asset, spent, refund, deadline, sig) {
+  const d = depositTuple(asset, spent, refund), s = splitSig(sig);
+  return staticCall(SEL.permit, [d, word(deadline), word(s.v), wordBytes(s.r), wordBytes(s.s)]);
+}
+function daiPermitData(asset, spent, refund, nonce, expiry, sig) {
+  const d = depositTuple(asset, spent, refund), s = splitSig(sig);
+  return staticCall(SEL.daiPermit, [d, word(nonce), word(expiry), word(s.v), wordBytes(s.r), wordBytes(s.s)]);
+}
+function permit2Data(asset, spent, refund, nonce, deadline, signature) {
+  const d = depositTuple(asset, spent, refund), s = strip(signature);
+  return `0x${SEL.permit2}${d}${word(nonce)}${word(deadline)}${word(224)}${dynamicBytes(s)}`;
+}
+function chainDepositData(asset, spent, refund) { return staticCall(SEL.deposit, [assetWord(asset), word(spent.depositShares()), word(spent.depositAmount()), wordBytes(hex(spent.body())), addr(refund)]); }
+function ethWstethData(asset, spent, refund) { return staticCall(SEL.ethWst, [assetWord(asset), word(spent.depositShares()), word(spent.depositAmount()), wordBytes(hex(spent.body())), addr(refund)]); }
+function forcedData(payload) { return `0x${SEL.force}${word(32)}${dynamicBytes(hex(payload))}`; }
+function tokenFor(info, asset) {
+  if (asset === 2) return info.tac || info.switchedTac;
+  if (asset === 3) return info.dai;
+  if (asset === 4) return info.wsteth;
+  return null;
+}
+async function tokenMeta(token, fallback) {
+  const [name, domain] = await Promise.all([
+    read(token, `0x${SEL.name}`).then((x) => decodeAbiString(x)).catch(() => fallback),
+    read(token, `0x${SEL.domain}`).then((x) => `0x${strip(x).slice(-64)}`).catch(() => null),
+  ]);
+  return { name, domain };
+}
+function decodeAbiString(data) {
+  const s = strip(data), off = Number(BigInt(`0x${s.slice(0, 64) || '0'}`)) * 2, len = Number(BigInt(`0x${s.slice(off, off + 64) || '0'}`));
+  return new TextDecoder().decode(bytes(`0x${s.slice(off + 64, off + 64 + len * 2)}`));
+}
+async function signErc2612({ token, name, owner: who, spender, value, nonce, deadline }) {
+  if (typeof cfg.signErc2612 !== 'function') throw new Error('This wallet cannot sign an EIP-2612 permit.');
+  return cfg.signErc2612({ token, name, owner: who, spender, value, nonce, deadline });
+}
+async function signTypedData(typed, who) {
+  if (typeof cfg.signTypedData !== 'function') throw new Error('This wallet cannot sign a Permit2 approval.');
+  return cfg.signTypedData(typed, who);
+}
+async function sendTx(tx) {
+  if (typeof cfg.sendTx !== 'function') throw new Error('The Ethereum wallet is not ready for v2.');
+  return cfg.sendTx(tx);
+}
+function statusId(id) { return String(id || '').replace(/^0x/, ''); }
+async function waitReceipt(id) {
+  if (!id) return null;
+  for (let i = 0; i < 180; i++) {
+    const r = await readV2Receipt(id).catch(() => null);
+    if (r && !['waiting', 'pending', 'queued'].includes(r.status)) return r;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  return { status: 'waiting', id };
+}
+async function announce(spent, options = {}, wait = true) {
+  const posted = await postV2Spend(hex(spent.payload()), options.announce);
+  const receipt = wait ? await waitReceipt(statusId(posted?.id)) : null;
+  return { ...posted, receipt };
+}
+async function scanWallet(wallet) {
+  const state = await readV2State();
+  const from = Number(wallet.height()) + 1, to = Number(state?.height || 0);
+  if (from <= to) {
+    let at = from;
+    while (at <= to) {
+      const page = await v2Fetch(`/blocks?from=${at}&limit=100`);
+      const blocks = page?.blocks || [];
+      if (!blocks.length) break;
+      for (const b of blocks) {
+        const leaves = concat(...(b.leaves || []).map(bytes));
+        const memos = concat(...(b.memos || []).map(bytes));
+        const nullifiers = concat(...(b.nullifiers || []).map(bytes));
+        const deposits = concat(...(b.deposits || []).map(bytes));
+        wallet.scan(leaves, memos, nullifiers, deposits, bytes(b.noteRoot, 32));
+        at = Number(b.height) + 1;
+      }
+      if (blocks[blocks.length - 1].height >= to) break;
+    }
+  }
+  const pending = await v2Fetch('/deposits').catch(() => null);
+  for (const d of pending?.deposits || []) { try { wallet.pending(bytes(d.record, 128)); } catch {} }
+  return state;
+}
+async function poolTerms(wallet, asset) {
+  const state = await readV2State();
+  const p = poolOf(state, asset);
+  return { state, pool: p, terms: termsFor(asset, p.pool, p.shares) };
+}
+function roomFor(fee, state, asset) {
+  const f = fee?.assets?.find((x) => Number(x.asset) === Number(asset));
+  const p = state?.pools?.find((x) => Number(x.asset) === Number(asset));
+  const cap = f?.cap ?? p?.cap;
+  const pool = f?.pool ?? p?.pool;
+  if (cap == null || pool == null || BigInt(cap) === (1n << 64n) - 1n) return null;
+  const room = BigInt(cap) > BigInt(pool) ? BigInt(cap) - BigInt(pool) : 0n;
+  return { cap: BigInt(cap), pool: BigInt(pool), room };
+}
+function feeEntry(fee, asset) { return fee?.assets?.find((x) => Number(x.asset) === Number(asset)) || {}; }
+function refundAddress(wallet, asset) { return wallet.newBox(Number(asset)); }
+async function buildDeposit(wallet, asset, amount, kind = null) {
+  const feeQuote = await readV2Fee(), state = await readV2State(), room = roomFor(feeQuote, state, asset);
+  const value = BigInt(amount);
+  if (value <= 0n) throw new Error('Enter a positive amount.');
+  if (room && value > room.room) throw new Error(`That deposit is over the live ${tokenName(asset)} cap.`);
+  const p = poolOf(state, asset), terms = termsFor(asset, p.pool, p.shares), f = feeEntry(feeQuote, asset);
+  const fee = BigInt(f.depositFee ?? terms.feeForTip(BigInt(f.tip ?? 0), false) ?? 0);
+  const shares = terms.bought(value, 100n);
+  const refund = refundAddress(wallet, asset);
+  const spent = wallet.deposit(terms, shares, value, fee, refund);
+  return { feeQuote, state, terms, asset, value, fee, shares, refund, spent, kind };
+}
+async function deposit(wallet, asset, amount, options = {}) {
+  const who = owner();
+  const built = await buildDeposit(wallet, Number(asset), BigInt(amount), options.kind);
+  const info = await initWallet();
+  const c = configuredContracts(), body = built.spent.body();
+  const base = amountBase(built.value);
+  let data, value = 0n;
+  if (built.asset === 1 && built.kind !== 'wsteth') {
+    data = chainDepositData(built.asset, built.spent, built.refund); value = base;
+  } else if (built.asset === 4 && built.kind === 'eth-wsteth') {
+    const cost = readWord(await read(c.zap, `0x${SEL.wstethCost}${word(built.value)}`));
+    data = ethWstethData(built.asset, built.spent, built.refund); value = cost;
+  } else {
+    const token = tokenFor(info, built.asset);
+    if (!token) throw new Error(`The ${tokenName(built.asset)} token is not configured on this chain.`);
+    const meta = await tokenMeta(token, tokenName(built.asset));
+    const deadline = BigInt(now() + 1800), nonce = readWord(await read(token, `0x${SEL.nonces}${addr(who)}`));
+    if (built.asset === 3 && built.kind !== 'permit2') {
+      const sig = await signTypedData({
+        types: { EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }], Permit: [{ name: 'holder', type: 'address' }, { name: 'spender', type: 'address' }, { name: 'nonce', type: 'uint256' }, { name: 'expiry', type: 'uint256' }, { name: 'allowed', type: 'bool' }] },
+        primaryType: 'Permit', domain: { name: meta.name || 'Dai Stablecoin', version: '1', chainId: Number(cfg.chainId || 1), verifyingContract: token },
+        message: { holder: who, spender: c.zap, nonce: String(nonce), expiry: String(deadline), allowed: true },
+      }, who);
+      data = daiPermitData(built.asset, built.spent, built.refund, nonce, deadline, sig);
+    } else if ((built.asset === 2 || built.asset === 4) && built.kind !== 'permit2') {
+      const sig = await signErc2612({ token, name: meta.name || tokenName(built.asset), owner: who, spender: c.zap, value: base, nonce, deadline });
+      data = permitData(built.asset, built.spent, built.refund, deadline, sig);
+    } else {
+      const permitNonce = readWord(await read(PERMIT2, `0x${SEL.permit2Nonce}${addr(who)}${addr(token)}${word(c.zap)}`), 2);
+      const permitDeadline = deadline;
+      const typed = { types: { EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }], PermitTransferFrom: [{ name: 'permitted', type: 'TokenPermissions' }, { name: 'spender', type: 'address' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }], TokenPermissions: [{ name: 'token', type: 'address' }, { name: 'amount', type: 'uint256' }] }, primaryType: 'PermitTransferFrom', domain: { name: 'Permit2', chainId: Number(cfg.chainId || 1), verifyingContract: PERMIT2 }, message: { permitted: { token, amount: String(base) }, spender: c.zap, nonce: String(permitNonce), deadline: String(permitDeadline) } };
+      const sig = await signTypedData(typed, who);
+      data = permit2Data(built.asset, built.spent, built.refund, permitNonce, permitDeadline, sig);
+    }
+  }
+  // The leader must have the proof before the Ethereum transaction is sent.
+  const posted = await announce(built.spent, options, false);
+  const txHash = await sendTx({ to: built.kind === 'eth-wsteth' ? c.zap : built.asset === 1 ? c.chain : c.zap, data, value, label: `Shield ${tokenName(built.asset)} into v2` });
+  const receipt = await waitReceipt(statusId(posted?.id));
+  return { ...posted, receipt, txHash, body: hex(body), refund: hex(built.refund), value: built.value, proof: built.spent };
+}
+async function resolveRecipient(raw) {
+  const s = String(raw || '').trim();
+  if (/^tacit2:/i.test(s) && s.length <= 72) {
+    const got = await v2Fetch(`/address/${encodeURIComponent(s)}`);
+    if (!got?.address || !shortAddressMatches(s, got.address)) throw new Error('That short v2 address did not match the whole address returned by the node.');
+    return got.address;
+  }
+  if (/^tacit2:/i.test(s)) return s;
+  if (/^tacit1/i.test(s)) {
+    if (typeof cfg.resolveTacit1 !== 'function') throw new Error('This page cannot resolve tacit1 recipients yet.');
+    const registrant = await cfg.resolveTacit1(s);
+    const c = configuredContracts();
+    const stored = strip(await read(c.registry, `0x${SEL.registryMeta}${addr(registrant)}${word(V2_REGISTRY_SCHEME)}`));
+    const hash = stored.slice(-64);
+    if (!hash || /^0+$/.test(hash)) throw new Error('That tacit1 address has not registered a v2 address.');
+    const short = `tacit2:0x${hash}`;
+    const got = await v2Fetch(`/address/${encodeURIComponent(short)}`);
+    if (!got?.address || !shortAddressMatches(short, got.address)) throw new Error('The registered v2 address did not match its short address.');
+    return got.address;
+  }
+  if (/^0x[0-9a-f]{40}$/i.test(s)) return null;
+  throw new Error('Enter a whole or short v2 address, or a registered tacit1 address.');
+}
+async function send(wallet, asset, amount, recipient) {
+  await scanWallet(wallet);
+  const raw = String(recipient || '').trim();
+  const resolved = await resolveRecipient(raw), { terms } = await poolTerms(wallet, Number(asset));
+  const feeQuote = await readV2Fee(), f = feeEntry(feeQuote, Number(asset));
+  const fee = BigInt(f.fee ?? terms.leastFee());
+  const value = BigInt(amount), shares = terms.bought(value, 0n);
+  if (/^0x[0-9a-f]{40}$/i.test(raw)) {
+    const spent = wallet.exit(terms, bytes(raw, 20), shares, fee);
+    const posted = await announce(spent);
+    saveCounters(wallet, wallet.shortAddress());
+    return { ...posted, body: hex(spent.body()), proof: spent };
+  }
+  if (resolved) {
+    const to = bytes(resolved.slice(resolved.indexOf(':') + 1), 20);
+    const spent = wallet.exit(terms, to, shares, fee);
+    const posted = await announce(spent);
+    saveCounters(wallet, wallet.shortAddress());
+    return { ...posted, body: hex(spent.body()), proof: spent };
+  }
+  const spent = wallet.send(terms, resolved || raw, shares, fee);
+  const posted = await announce(spent);
+  saveCounters(wallet, wallet.shortAddress());
+  return { ...posted, body: hex(spent.body()), proof: spent };
+}
+async function force(wallet, payload) {
+  const p = payload instanceof Uint8Array ? payload : bytes(payload);
+  return postV2Forced(hex(p));
+}
+async function balances(wallet) {
+  await scanWallet(wallet);
+  const state = await readV2State(), out = {};
+  for (const a of V2_ASSETS) {
+    const p = poolOf(state, a.id), t = termsFor(a.id, p.pool, p.shares);
+    out[a.id] = String(t.paidOut(BigInt(wallet.balance(a.id))));
+  }
+  return out;
+}
+async function register(wallet) {
+  const address = wallet.address(), short = wallet.shortAddress();
+  await postV2Address(address);
+  const registrant = typeof cfg.registrant === 'function' ? cfg.registrant() : cfg.registrant;
+  if (!/^0x[0-9a-f]{40}$/i.test(String(registrant || '')) || typeof cfg.signDigest !== 'function') return { address, short, registered: false };
+  const key = `${String(registrant).toLowerCase()}:${short}`;
+  if (registered.has(key)) return { address, short, registered: true };
+  const c = configuredContracts();
+  const nonce = readWord(await read(c.registry, `0x${SEL.registryNonce}${addr(registrant)}`));
+  const domain = `0x${strip(await read(c.registry, `0x${SEL.registryDomain}`)).slice(-64)}`;
+  const keccak = cfg.keccak;
+  if (typeof keccak !== 'function') throw new Error('The page cannot sign the v2 registry entry.');
+  const typeHash = bytes(await read(c.registry, `0x${SEL.registryTypeHash}`), 32);
+  const shortBytes = bytes(short.slice(short.indexOf(':') + 1), 32);
+  const entry = keccak(concat(bytes(typeHash), bytes(word(V2_REGISTRY_SCHEME)), bytes(keccak(shortBytes)), bytes(word(nonce))));
+  const digest = keccak(concat(bytes('0x1901'), bytes(domain), bytes(entry)));
+  const sig = splitSig(await cfg.signDigest(digest));
+  const signature = concat(bytes(sig.r), bytes(sig.s), Uint8Array.of(sig.v));
+  const posted = await v2Fetch('/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ registrant, signature: hex(signature), address }) });
+  registered.add(key);
+  return { address, short, registered: true, ...posted };
+}
+function adapter(root) {
+  const rootKey = keyOf(root);
+  let wallet = null;
+  const ready = initWallet().then(async (info) => {
+    wallet = new Wallet(seedFromRoot(rootBytes(root)), BigInt(cfg.chainId || globalThis.__tacitV2?.chainId || 1), bytes(info.chain, 20), bytes(info.tac || ZERO20, 20), bytes(info.switchedTac || ZERO20, 20), bytes(info.dai || ZERO20, 20), bytes(info.wsteth || ZERO20, 20), bytes(info.boxes, 20), info.boxHash);
+    const short = wallet.shortAddress();
+    restoreCounters(wallet, short);
+    await register(wallet).catch((e) => { if (cfg.requireRegistration) throw e; });
+    return { wallet, info, short };
+  });
+  const use = async () => { await ready; return wallet; };
+  return {
+    ready,
+    address: async () => (await use()).address(),
+    shortAddress: async () => (await use()).shortAddress(),
+    newBox: async (asset) => { const w = await use(), b = w.newBox(Number(asset)); saveCounters(w, w.shortAddress()); return hex(b); },
+    balances: async () => balances(await use()),
+    notes: async () => json((await use()).notes()),
+    deposit: async (asset, amount, chainOrOptions) => { const w = await use(); const o = typeof chainOrOptions === 'object' ? chainOrOptions : {}; const r = await deposit(w, Number(asset), BigInt(amount), o); saveCounters(w, w.shortAddress()); return r; },
+    send: async (asset, amount, recipient) => send(await use(), Number(asset), BigInt(amount), recipient),
+    force: async (payload) => force(await use(), payload),
+    register: async () => register(await use()),
+    benchmark: async (asset = 1, amount = 1000000n) => {
+      const w = await use(), { terms } = await poolTerms(w, asset), refund = w.newBox(asset), start = performance.now();
+      const proof = w.deposit(terms, terms.bought(BigInt(amount), 100n), BigInt(amount), 0n, refund);
+      const elapsedMs = performance.now() - start;
+      saveCounters(w, w.shortAddress());
+      return { elapsedMs, memoryBytes: wasmOutput?.memory?.buffer?.byteLength || null, payloadBytes: proof.payload().length, short: w.shortAddress() };
+    },
+    get memoryBytes() { return wasmOutput?.memory?.buffer?.byteLength || null; },
+    get rootKey() { return rootKey; },
+  };
+}
+export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
+export function v2WalletFactory() {
+  return { forRoot(root) { const k = keyOf(root); if (!instances.has(k)) instances.set(k, adapter(root)); return instances.get(k); } };
+}
+const factory = v2WalletFactory();
+globalThis.__tacitV2Wallet = factory;
+globalThis.__tacitV2Wallet.configure = configureV2Wallet;
+globalThis.__tacitV2Wallet.benchmark = async (root, ...args) => factory.forRoot(root).benchmark(...args);
+export default factory;

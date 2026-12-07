@@ -55,6 +55,8 @@ import { actCsv, ACT_KEY, ACT_MAX, JOB_LABEL, ENDS, ended, listed as listedOf, a
 import { mountActivityPreview } from '/activity-preview.js?cb=7aa373c2';
 import { maskedAvatarSeed, walletAvatarSrc, walletMasked, setWalletMasked } from '/wallet-avatar.js?cb=434041ab';
 import { backdropClose, mountMobilePicker, mountSheet } from '/sheet.js?cb=243e0ad1';
+import { createV2Ui } from '/starfish-v2.js?cb=96843eba';
+import { configureV2Wallet } from '/starfish-v2-wallet.js?cb=2f304400';
 import('/private-route.js?cb=9a20546c').then((m) => { globalThis.__tacitRelayFetch ||= m.apiFetch(); }, () => {});
 if (window.__tacitAway) await new Promise(() => {});
 document.querySelector('link[rel="stylesheet"][href^="/swap/card.css"]')?.setAttribute('media', 'all');
@@ -1875,7 +1877,7 @@ else addEventListener('load', () => (window.requestIdleCallback || setTimeout)(v
 if (document.readyState === 'complete') (window.requestIdleCallback || setTimeout)(sheetsWarm);
 else addEventListener('load', () => (window.requestIdleCallback || setTimeout)(sheetsWarm), { once: true });
 
-const evm = makeEvmWallet({ secp, sha256, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar, netName: 'mainnet' });
+const evm = makeEvmWallet({ secp, sha256, hmac, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar, netName: 'mainnet' });
 announceWalletConnect({
   projectId: WC_PROJECT_ID,
   chains: DEVICE_CHAINS.map((c) => c.chainId),
@@ -1893,6 +1895,7 @@ document.addEventListener('click', (e) => {
   S.provider = null; rerender('wallet');
 });
 const S = { address: null, wallet: null, provider: null, key: null, acct: null, pay: null };
+let V2_UI = null;
 const SWC = { el: null, card: null, p: null, ask: null, url: false, keyw: new Set() };
 const PQK = { pub: null, p: null, v: null };
 const pqReady = () => {
@@ -1978,7 +1981,7 @@ const loadUnified = lazy(async () => { const [u, l] = await Promise.all([import(
 const pqLaneOf = (privHex) => { const v = PQK.v; return v && v.pq.write !== false && PQK.pub === pubOf(privHex) ? v.pq.hash : null; };
 const addressFor = (privHex) => { try { if (UNI) return UNI.unifiedAddress(privHex, chainLaneOf(privHex), pqLaneOf(privHex)).address; } catch {} return tacitAddress(privHex); };
 const rememberKey = (key) => {
-  const { priv, tacit, ...pub } = key;
+  const { priv, tacit, v2Root, ...pub } = key;
   try { if (key.mode === 'key') localStorage.removeItem(LITE_ID); else localStorage.setItem(LITE_ID, JSON.stringify(tacit ? { ...pub, tacit } : pub)); } catch {}
   if (key.mode !== 'key' && tacit) { const m = store.get(ADDR_SEEN) || {}; delete m[key.pubHex]; store.set(ADDR_SEEN, Object.fromEntries([...Object.entries(m), [key.pubHex, tacit]].slice(-8))); }
 };
@@ -1989,7 +1992,8 @@ function setKey(k, { quiet = false } = {}) {
   if (pubOf(k.priv) !== pubHex) throw new Error('That wallet opened a different key than expected. Nothing was changed.');
   const key = S.key = { ...k, pubHex, tacit: UNI ? addressFor(k.priv) : null };
   rememberKey(key);
-  tabKeyWrite({ ...k, pubHex });
+  const { v2Root: _v2Root, ...tabKey } = k;
+  tabKeyWrite({ ...tabKey, pubHex });
   S.pay = store.get(PAY)?.[pubHex] || null;
   syncAccount(); resetPrivate(); paintWallet(); refreshAll();
   SWC.card?.walletChanged();
@@ -2700,6 +2704,7 @@ function paintWallet() {
   if (ACM) acctMenu(ACM.open);
   const wid = $('#wd-id'); if (wid) wid.textContent = S.key?.tacit ? short(S.key.tacit, 6) : 'tacit1…';
   hxHomePaint();
+  V2_UI?.sync?.();
   mount($('#wallet-label'), S.key ? (S.key.tacit ? chipView(S.key.tacit) : html`Opening…`) : html`${knownWallet() || otherWallet() ? 'Open wallet' : S.address ? short(S.address) : 'Sign in'}`);
 }
 var ACM = { open: false };
@@ -3321,6 +3326,53 @@ const getUx = lazy(async () => {
   return ux;
 });
 const P = { scan: null, scanning: null, full: null, err: null, coming: 0n, comingAt: 0 };
+const v2RegistrantOf = (raw) => {
+  const d = decodeTacitAddress(String(raw).trim().toLowerCase()), pub = d.lanes.evm?.ownerPub;
+  if (!pub) throw new Error('That tacit1 address has no Ethereum-side key for v2 registration.');
+  const uncompressed = secp.ProjectivePoint.fromHex(bytesToHex(pub)).toRawBytes(false);
+  return `0x${bytesToHex(keccak_256(uncompressed.slice(1)).slice(12))}`;
+};
+const v2RegistrantForKey = () => {
+  if (S.key?.tacit) { try { return v2RegistrantOf(S.key.tacit); } catch {} }
+  if (S.key?.mode === 'eth' && S.key?.priv) {
+    const uncompressed = secp.ProjectivePoint.fromHex(bytesToHex(secp.getPublicKey(hexToBytes(S.key.priv), true))).toRawBytes(false);
+    return `0x${bytesToHex(keccak_256(uncompressed.slice(1)).slice(12))}`;
+  }
+  return null;
+};
+const v2SignDigest = (digest) => {
+  if (!S.acct?.priv) throw new Error('Open the wallet that owns this tacit1 address first.');
+  const sig = secp.sign(digest instanceof Uint8Array ? digest : hexToBytes(digest), hexToBytes(String(S.acct.priv).replace(/^0x/, '')));
+  return Uint8Array.from([...hexToBytes(sig.r.toString(16).padStart(64, '0')), ...hexToBytes(sig.s.toString(16).padStart(64, '0')), 27 + sig.recovery]);
+};
+configureV2Wallet({
+  chainId: Number(globalThis.__tacitV2?.chainId || 1),
+  contracts: globalThis.__tacitV2?.contracts || {},
+  owner: () => S.wallet,
+  registrant: v2RegistrantForKey,
+  resolveTacit1: v2RegistrantOf,
+  keccak: keccak_256,
+  read: (to, data) => ethCall(to, data),
+  sendTx: ({ to, data, value = 0n, label }) => sendTx({ to, data, value, chainId: Number(globalThis.__tacitV2?.chainId || 1), via: 'wallet', label }),
+  signErc2612: (p) => evm.signErc2612({ ...p, provider: S.provider }),
+  signTypedData: (typed, who) => {
+    if (!S.provider) throw new Error('Connect an Ethereum wallet first.');
+    return S.provider.request({ method: 'eth_signTypedData_v4', params: [who || S.wallet, JSON.stringify(typed)] });
+  },
+  signDigest: v2SignDigest,
+});
+V2_UI = createV2Ui({
+  getWallet: () => S.key,
+  getAddress: () => S.wallet,
+  getEarlierBalances: () => {
+    const out = [], eth = P.scan?.eth?.value, tac = P.scan?.tac?.value;
+    if (eth != null && BigInt(eth) > 0n) out.push({ asset: 'eth', value: `${fmt(BigInt(eth), 8, 6)} ETH` });
+    if (tac != null && BigInt(tac) > 0n) out.push({ asset: 'tac', value: `${fmt(BigInt(tac) * E10, 18, 4)} TAC` });
+    return out;
+  },
+  connect: () => openSheet('wallet'),
+  notify: (text) => toast(text),
+});
 const noteLanded = (wei) => {
   if (!(wei > 0n)) return;
   P.coming += wei / E10; P.comingAt = Date.now();
@@ -15394,6 +15446,7 @@ function hxPickTab(k, focusIt) {
 function paintHx() {
   const el = $('#hx-body');
   if (!el) return;
+  if (V2_UI?.enabled()) { V2_UI.render({ root: el, accountRoot: $('#dash') }); return; }
   farmBackLine();
   if (HX.tab === 'swap' && SWC.el && el.contains(SWC.el)) { hxHeadSync(); hxRemember(); swcFlow(); swcAsk(); return; }
   $('#hx').__pkClose?.(); SWC.card?.closePicker();
