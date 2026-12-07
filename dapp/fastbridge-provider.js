@@ -56,7 +56,7 @@ return any ? out : null;
   };
 
   function price(amount, { lineage = false, lineageClass = null } = {} {
-      const a = BigInt(amount);
+      const a = BigInt(amount));
     const cls = lineageClass || null;
     if (cls && !SEVERITY.includes(cls)) throw Object.assign(new Error('unknown lineage class'), { status: 400 });
     const classFee = cls && cls !== 'clean' ? feeForClass(cls, lineageSchedule) : null;
@@ -99,7 +99,7 @@ return any ? out : null;
   }
 
   async function quote(amount, { lineage = false, lineageClass = null } = {} {
-    const { btcValue, evmAmount } = price(amount, { lineage, lineageClass });
+    const { btcValue, evmAmount } = price(amount, { lineage, lineageClass }));
     const q = {
       id: randomHex(16), btcAsset: p.btcAsset, btcValue: String(btcValue), evmAsset: p.evmAsset, evmAmount: String(evmAmount),
       claimPub: p.claimPub, csvBlocks: p.csvBlocks, evmWindowSecs: p.evmWindowSecs, minConfs: p.minConfsFor(btcValue),
