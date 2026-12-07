@@ -6,9 +6,9 @@ description = "Runs TacitBlocks v2's block program in Ziren on blocks of real sp
 publish = false
 
 [dependencies]
-zkm-sdk = { git = "https://github.com/ProjectZKM/Ziren", rev = "d1932fd9a7efd5c17d7cfae1b3e98ab63cfbd835" }
+zkm-sdk = { git = "https://github.com/ProjectZKM/Ziren", rev = "d991994cb289fa335270f2b8f214132ddc1bc5f8" }
 tacit-block-v2 = { path = "../../block" }
 tacit-spend-v2 = { path = "../../spend", features = ["bench"] }
 
 [build-dependencies]
-zkm-build = { git = "https://github.com/ProjectZKM/Ziren", rev = "d1932fd9a7efd5c17d7cfae1b3e98ab63cfbd835" }
+zkm-build = { git = "https://github.com/ProjectZKM/Ziren", rev = "d991994cb289fa335270f2b8f214132ddc1bc5f8" }

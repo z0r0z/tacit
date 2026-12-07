@@ -1155,8 +1155,8 @@ checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
 
 [[package]]
 name = "zkm-lib"
-version = "2.0.0"
-source = "git+https://github.com/ProjectZKM/Ziren?rev=d1932fd9a7efd5c17d7cfae1b3e98ab63cfbd835#d1932fd9a7efd5c17d7cfae1b3e98ab63cfbd835"
+version = "2.1.0"
+source = "git+https://github.com/ProjectZKM/Ziren?rev=d991994cb289fa335270f2b8f214132ddc1bc5f8#d991994cb289fa335270f2b8f214132ddc1bc5f8"
 dependencies = [
  "bincode",
  "cfg-if",
@@ -1168,8 +1168,8 @@ dependencies = [
 
 [[package]]
 name = "zkm-primitives"
-version = "2.0.0"
-source = "git+https://github.com/ProjectZKM/Ziren?rev=d1932fd9a7efd5c17d7cfae1b3e98ab63cfbd835#d1932fd9a7efd5c17d7cfae1b3e98ab63cfbd835"
+version = "2.1.0"
+source = "git+https://github.com/ProjectZKM/Ziren?rev=d991994cb289fa335270f2b8f214132ddc1bc5f8#d991994cb289fa335270f2b8f214132ddc1bc5f8"
 dependencies = [
  "bincode",
  "blake3",
@@ -1188,8 +1188,8 @@ dependencies = [
 
 [[package]]
 name = "zkm-zkvm"
-version = "2.0.0"
-source = "git+https://github.com/ProjectZKM/Ziren?rev=d1932fd9a7efd5c17d7cfae1b3e98ab63cfbd835#d1932fd9a7efd5c17d7cfae1b3e98ab63cfbd835"
+version = "2.1.0"
+source = "git+https://github.com/ProjectZKM/Ziren?rev=d991994cb289fa335270f2b8f214132ddc1bc5f8#d991994cb289fa335270f2b8f214132ddc1bc5f8"
 dependencies = [
  "bincode",
  "cfg-if",
