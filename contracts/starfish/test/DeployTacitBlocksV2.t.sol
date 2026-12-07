@@ -5,6 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {DeployTacitBlocksV2} from "../script/DeployTacitBlocksV2.s.sol";
 import {ZirenBlockVerifier, IZirenProofVerifier} from "../src/ZirenBlockVerifier.sol";
 import {TacitV2Hasher} from "../src/TacitV2Hasher.sol";
+import {TacitV2Box} from "../src/TacitV2Boxes.sol";
 
 /// The streaming shrink entry's shape: `begin`, then `step` for each segment, settle a proof, and `verify` reads what they recorded.
 contract StreamingEntry {
@@ -47,6 +48,33 @@ contract TwoStepEntry {
 contract OneStepEntry {
     function verify(bytes calldata packet, bytes32 digest) external pure returns (bool) {
         return keccak256(packet) == digest;
+    }
+}
+
+/// A plain contract, standing in for a kernel, a token or Permit2 (it only needs code).
+contract Plain {
+    function f() external pure returns (uint256) {
+        return 1;
+    }
+}
+
+/// A contract that can run another's code as its own (a proxy's DELEGATECALL).
+contract Proxyish {
+    function f(address to) external returns (bool ok) {
+        (ok,) = to.delegatecall("");
+    }
+}
+
+/// The streaming entry with the generated entry's kernel list (`kernelCount()`, `kernels(i)`).
+contract KernelEntry is StreamingEntry {
+    address[] public kernels;
+
+    constructor(address[] memory ks) {
+        kernels = ks;
+    }
+
+    function kernelCount() external view returns (uint256) {
+        return kernels.length;
     }
 }
 
@@ -120,6 +148,148 @@ contract DeployTacitBlocksV2Test is Test {
     /// The exodus hasher's pin is the code this repository compiles for it: the deploy script refuses any other.
     function test_theHasherPinIsTheCompiledHasher() public {
         assertEq(address(new TacitV2Hasher()).codehash, vm.parseJsonBytes32(vm.readFile("programs/pins.json"), ".exodus.hasher_codehash"));
+    }
+
+    /// The code pins are the code this repository compiles: the deploy script refuses any other compile (`checkCode`). The Ziren
+    /// entry's kernel list is pinned once the entry is deployed (blank until then: nothing deploys).
+    function test_theCodePinsAreTheCompiledCode() public view {
+        string memory json = vm.readFile("programs/pins.json");
+        DeployTacitBlocksV2.CodePins memory have = d.compiledCode();
+        assertEq(have.chain, vm.parseJsonBytes32(json, ".code.TacitBlocksV2"), "TacitBlocksV2");
+        assertEq(have.boxes, vm.parseJsonBytes32(json, ".code.TacitV2Boxes"), "TacitV2Boxes");
+        assertEq(have.box, vm.parseJsonBytes32(json, ".code.TacitV2Box"), "TacitV2Box");
+        assertEq(have.zap, vm.parseJsonBytes32(json, ".code.TacitV2Zap"), "TacitV2Zap");
+        assertEq(have.zirenLeg, vm.parseJsonBytes32(json, ".code.ZirenBlockVerifier"), "ZirenBlockVerifier");
+        assertEq(have.sp1Leg, vm.parseJsonBytes32(json, ".code.SP1BlockVerifier"), "SP1BlockVerifier");
+        assertEq(have.sp1, vm.parseJsonBytes32(json, ".code.SP1VerifierPraxis"), "SP1VerifierPraxis");
+        assertEq(have.fixedTurns, vm.parseJsonBytes32(json, ".code.FixedTurns"), "FixedTurns");
+        assertEq(have.seats, vm.parseJsonBytes32(json, ".code.TacitSeatsV2"), "TacitSeatsV2");
+        // the boxes' BOX_CODE_HASH, every box address's, is the pinned box code
+        assertEq(have.box, keccak256(type(TacitV2Box).creationCode));
+    }
+
+    function test_anotherCompileIsRefused() public {
+        DeployTacitBlocksV2.CodePins memory p = d.compiledCode();
+        d.checkCode(p, 1);
+        d.checkCode(p, 2);
+        DeployTacitBlocksV2.CodePins memory bad = p;
+        bad.chain = keccak256("another chain");
+        vm.expectRevert(bytes("TacitBlocksV2: not the pinned code"));
+        d.checkCode(bad, 0);
+        bad = d.compiledCode();
+        bad.box = keccak256("another box");
+        vm.expectRevert(bytes("TacitV2Box: not the pinned code"));
+        d.checkCode(bad, 0);
+        bad = d.compiledCode();
+        bad.seats = keccak256("other seats");
+        d.checkCode(bad, 1);
+        vm.expectRevert(bytes("TacitSeatsV2: not the pinned code"));
+        d.checkCode(bad, 2);
+        vm.expectRevert(); // (the kernel list is blank until the entry is deployed: nothing deploys)
+        d.readCodePins(vm.readFile("programs/pins.json"));
+    }
+
+    /// The Ziren entry's kernels: each must be plain code that runs only itself, and their (address, code hash) list is what the
+    /// pin fixes.
+    function test_theZirenKernelsArePinnedAndScanned() public {
+        address[] memory ks = new address[](2);
+        ks[0] = address(new Plain());
+        ks[1] = address(new OneStepEntry());
+        address entry = address(new KernelEntry(ks));
+        assertEq(d.zirenKernels(entry), keccak256(abi.encode(ks[0], ks[0].codehash, ks[1], ks[1].codehash)));
+        // the same addresses with other code there: another hash
+        bytes32 before = d.zirenKernels(entry);
+        vm.etch(ks[1], address(new TwoStepEntry()).code);
+        assertTrue(d.zirenKernels(entry) != before, "a kernel's code is in the pin");
+
+        ks[1] = address(new Proxyish());
+        address proxied = address(new KernelEntry(ks));
+        vm.expectRevert(bytes("Ziren entry: a kernel not plain code that runs only itself"));
+        d.zirenKernels(proxied);
+        ks[1] = address(0xdead);
+        address empty = address(new KernelEntry(ks));
+        vm.expectRevert(bytes("Ziren entry: a kernel not plain code that runs only itself"));
+        d.zirenKernels(empty);
+        ks[1] = address(0x1234);
+        vm.etch(ks[1], hex"ef0100000000000000000000000000000000000000beef");
+        address delegated = address(new KernelEntry(ks));
+        vm.expectRevert(bytes("Ziren entry: a kernel not plain code that runs only itself"));
+        d.zirenKernels(delegated);
+        address none = address(new KernelEntry(new address[](0)));
+        vm.expectRevert(bytes("Ziren entry: no kernel list"));
+        d.zirenKernels(none);
+        address streaming = address(new StreamingEntry());
+        vm.expectRevert(bytes("Ziren entry: no kernel list"));
+        d.zirenKernels(streaming);
+    }
+
+    /// A whole deployment (plain CREATE, a test chain): it passes its own post-deploy checks, and each check refuses a contract
+    /// whose code or inputs are not the ones given.
+    function test_aDeploymentPassesItsPostDeployChecks() public {
+        DeployTacitBlocksV2.Config memory c = _config();
+        DeployTacitBlocksV2.Deployed memory dep = d.deploy(c);
+        d.verifyDeployment(c, dep);
+        assertEq(dep.boxes.BOX_CODE_HASH(), c.code.box);
+
+        DeployTacitBlocksV2.Config memory bad = _copy(c);
+        bad.relation = bytes32(uint256(0xbad));
+        vm.expectRevert(bytes("chain: not the pinned code run with the inputs given"));
+        d.verifyDeployment(bad, dep);
+        bad = _copy(c);
+        bad.code.box = keccak256("another box");
+        vm.expectRevert(bytes("boxes: not the pinned box code"));
+        d.verifyDeployment(bad, dep);
+        bad = _copy(c);
+        bad.live = address(new Plain());
+        vm.expectRevert(bytes("boxes: not the pinned code run with the inputs given"));
+        d.verifyDeployment(bad, dep);
+
+        // the zap's place with other code: the check finds it
+        vm.etch(address(dep.zap), address(new Plain()).code);
+        vm.expectRevert(bytes("zap: not the pinned code run with the inputs given"));
+        d.verifyDeployment(c, dep);
+    }
+
+    function test_aDeploymentChecksTheKernelsAndTheCodeFirst() public {
+        DeployTacitBlocksV2.Config memory c = _config();
+        DeployTacitBlocksV2.Config memory bad = _copy(c);
+        bad.code.zirenKernels = keccak256("other kernels");
+        vm.expectRevert(bytes("Ziren entry: not the pinned kernels"));
+        d.deploy(bad);
+        bad = _copy(c);
+        bad.code.zap = keccak256("another zap");
+        vm.expectRevert(bytes("TacitV2Zap: not the pinned code"));
+        d.deploy(bad);
+    }
+
+    /// A copy of `c` (a memory struct assigned is the same struct).
+    function _copy(DeployTacitBlocksV2.Config memory c) internal pure returns (DeployTacitBlocksV2.Config memory) {
+        return abi.decode(abi.encode(c), (DeployTacitBlocksV2.Config));
+    }
+
+    function _config() internal returns (DeployTacitBlocksV2.Config memory c) {
+        address[] memory ks = new address[](1);
+        ks[0] = address(new Plain());
+        address entry = address(new KernelEntry(ks));
+        c.ops = address(0x0915);
+        c.tac = address(new Plain());
+        c.dai = address(new Plain());
+        c.wsteth = address(new Plain());
+        c.permit2 = address(new Plain());
+        c.pins = DeployTacitBlocksV2.Pins(
+            bytes32(uint256(1)), bytes32(uint256(0x5b1)), bytes32(uint256(3)), bytes32(uint256(4)), entry.codehash,
+            address(new TacitV2Hasher()).codehash
+        );
+        c.code = d.compiledCode();
+        c.code.zirenKernels = d.zirenKernels(entry);
+        c.shrink = entry;
+        c.relation = bytes32(uint256(0x5bd));
+        c.emptyRoot = d.emptyNoteRoot(address(new TacitV2Hasher()));
+        c.caps = [uint256(10 ether), 100_000 ether, 25_000 ether, 10 ether];
+        c.window = 600;
+        c.forceDelay = 1 hours;
+        c.minForcedLen = 65_536;
+        c.leader = address(0x1EAD);
     }
 
     function test_aMissingOrZeroPinIsRefused() public {

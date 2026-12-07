@@ -54,6 +54,12 @@ contract DeployTacitBlocksV2ForkTest is Test {
             address(new TacitV2Hasher()).codehash
         );
         c.shrink = entry;
+        // (the fixture's immutables are blank, so its kernel list is a stand-in: one plain kernel)
+        address kernel = address(new FixedTurns(address(1)));
+        vm.mockCall(entry, abi.encodeWithSignature("kernelCount()"), abi.encode(uint256(1)));
+        vm.mockCall(entry, abi.encodeWithSignature("kernels(uint256)", uint256(0)), abi.encode(kernel));
+        c.code = script.compiledCode();
+        c.code.zirenKernels = script.zirenKernels(entry);
         c.relation = bytes32(uint256(0x5bd));
         c.emptyRoot = script.emptyNoteRoot(address(new TacitV2Hasher()));
         c.caps = [uint256(10 ether), 100_000 ether, 25_000 ether, 10 ether];
