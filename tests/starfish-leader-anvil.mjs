@@ -171,7 +171,7 @@ async function main() {
   await setLead(DEPLOYER);
 
   // ──────────────────── the leader ────────────────────
-  const archive = join(dir, 'archive'), slow = join(dir, 'slow');
+  const archive = join(dir, 'archive'), slow = join(dir, 'slow'), dead = join(dir, 'dead');
   // the hash leg's settlement calls, written beside the prover's answer as the real prover writes them: begin(packet, digest) with a packet the
   // size of the real build's (61 KB), then steps 0 and 1 with chunks of 75 KB and 92 KB, all made from the answer's proof
   const callsFile = join(dir, 'calls.mjs');
@@ -188,7 +188,7 @@ writeFileSync(out + '.calls', lines.map((l) => JSON.stringify(l)).join('\\n') + 
   const leaderEnv = {
     ...process.env, RPC_URL: RPC, TRACE_URL: RPC, BLOCKS: blocks, FROM_BLOCK: String(fromBlock), LEADER_KEY: LEADER.key, NODE_BIN, NODE_ADDR: NODE,
     TACIT_NODE_ADMIN: ADMIN, TACIT_NODE_RELATION: 'checked', TACIT_NODE_MEMPOOL: join(dir, 'mempool.json'),
-    PROVER_ZIREN: `if [ -f ${slow} ]; then sleep 25; fi; ${NODE_BIN} native {input} {out} && node ${callsFile} {out}`, PROVER_SP1: 'stub', ZIREN_LAND: 'builtin',
+    PROVER_ZIREN: `if [ -f ${dead} ]; then exit 1; fi; if [ -f ${slow} ]; then sleep 25; fi; ${NODE_BIN} native {input} {out} && node ${callsFile} {out}`, PROVER_SP1: 'stub', ZIREN_LAND: 'builtin',
     MIN_SPENDS: '1', MAX_WAIT_SECS: '0', POLL_SECS: '1', FORCED_SOFT_SECS: '0', ARCHIVE_DIR: archive, RECLAIM_MARGIN_SECS: '10', LAND_SLACK_SECS: '5',
     FEE_REFRESH_SECS: '2', EXIT_REST_SECS: '3', PRICE_TAC: '30000', PRICE_DAI: '3000', PRICE_WSTETH: '0.83',
   };
@@ -454,6 +454,55 @@ writeFileSync(out + '.calls', lines.map((l) => JSON.stringify(l)).join('\\n') + 
   }
   assert.equal(fee.feeTo, LEADER.addr);
   assert.ok(BigInt(fee.assets[DAI - 1].tip) > 0n, 'a tip suggested in DAI at its price');
+
+  // ── exodus: the provers stop for good; an entry waits unserved for EXODUS_AFTER; anyone freezes the chain on the state bytes the node serves;
+  // each wallet commits, binds and exits every unspent note through real transactions with the node's witnesses, and withdraws; and the leader,
+  // its prover back, refuses to land on the frozen chain ──
+  writeFileSync(dead, '');
+  const ex = await api('GET', '/exodus');
+  assert.equal(ex.state, await one('state'), 'the node serves the last state');
+  const EX = { [ALICE.seed]: '0x' + 'a1'.repeat(20), [BOB.seed]: '0x' + 'b1'.repeat(20) };
+  await tx(ALICE.eth, blocks, (await wallet(ALICE, { kind: 'exodusCommit', to: EX[ALICE.seed] })).call);
+  await tx(RELAYER, blocks, calldata('TacitBlocksV2', 'force', ['0x' + '00'.repeat(65)]));
+  await rpc('evm_increaseTime', [30 * 86_400 + 600 + 5]);
+  await rpc('evm_mine');
+  const frozeGas = Number((await tx(RELAYER, blocks, calldata('TacitBlocksV2', 'freeze', [ex.stateBytes]))).gasUsed);
+  assert.equal(await one('frozen'), true);
+  assert.equal(await one('height'), 9n, 'nothing landed meanwhile');
+  for (let a = ETH; a <= WSTETH; a++) assert.equal(await one('exodusHeld', [assetWord(a)]), BigInt(ex.pools[a - 1].pool) * UNIT, `asset ${a}: the chain holds every unit of its pool`);
+  await tx(BOB.eth, blocks, (await wallet(BOB, { kind: 'exodusCommit', to: EX[BOB.seed] })).call);
+  await rpc('evm_increaseTime', [3_600]);
+  await rpc('evm_mine');
+  for (const who of [ALICE, BOB]) await tx(who.eth, blocks, (await wallet(who, { kind: 'exodusBind', to: EX[who.seed] })).call);
+  await rpc('evm_increaseTime', [86_400]);
+  await rpc('evm_mine');
+  const exitGas = [];
+  for (const who of [ALICE, BOB]) {
+    const to = EX[who.seed];
+    const witnesses = [];
+    for (const nf of (await wallet(who, { kind: 'exodusNullifiers' })).nullifiers) {
+      const r = await api('GET', `/exodus?nullifier=${nf}`);
+      assert.equal(r.nullifier.spent, false);
+      witnesses.push(r.nullifier.witness);
+    }
+    const { calls, paid, notes } = await wallet(who, { kind: 'exodusExits', state: ex.stateBytes, witnesses });
+    assert.ok(notes > 0);
+    // sent by someone else, each call within a transaction's gas cap (2^24)
+    for (const c of calls) exitGas.push(Number((await tx(DEPLOYER, blocks, c, 0n, 2 ** 24)).gasUsed));
+    for (let a = ETH; a <= WSTETH; a++) {
+      assert.equal(await owed(a, to), BigInt(paid[a - 1]) * UNIT, `asset ${a}: what the frozen rate pays`);
+      if (BigInt(paid[a - 1]) === 0n) continue;
+      const before = a === ETH ? BigInt(await rpc('eth_getBalance', [to, 'latest'])) : await balanceOf(tokenOf[a], to);
+      await tx(RELAYER, blocks, calldata('TacitBlocksV2', 'withdraw', [assetWord(a), to]));
+      const after = a === ETH ? BigInt(await rpc('eth_getBalance', [to, 'latest'])) : await balanceOf(tokenOf[a], to);
+      assert.equal(after - before, BigInt(paid[a - 1]) * UNIT, `asset ${a}: withdrawn in full`);
+    }
+  }
+  assert.ok(exitGas.every((g) => g < 2 ** 24));
+  rmSync(dead);
+  await waitFor('the leader refusing the frozen chain', async () => logged((x) => /frozen/.test(x.waiting || '')), 180);
+  assert.equal(await one('height'), 9n);
+  console.log(JSON.stringify({ exodus: { freezeGas: frozeGas, exitGas } }));
   console.log(JSON.stringify({ ok: true, height: 9, state: (await api('GET', '/state')).state }));
 }
 

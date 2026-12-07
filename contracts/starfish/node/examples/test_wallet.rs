@@ -6,13 +6,16 @@
 //! (`tac`, `dai` and `wsteth` are the tokens the landing contract holds, which its spends never pay; no boxes contract here)
 //!
 //! op is { kind: "address" }, { kind: "balance" }, { kind: "deposit", asset, amount, tip?, refund, slackBps? },
-//! { kind: "send", asset, toSeed, value, tip? } or { kind: "exit", asset, to, amount, tip? } (amounts in units, values in shares). The
-//! wallet is rebuilt from the seed and the blocks on every call, as a wallet restored from its seed is.
+//! { kind: "send", asset, toSeed, value, tip? } or { kind: "exit", asset, to, amount, tip? } (amounts in units, values in shares); and
+//! for an exodus { kind: "exodusCommit", to } and { kind: "exodusBind", to } (the calls), { kind: "exodusNullifiers" } (those of the notes
+//! an exodus pays) and { kind: "exodusExits", state, witnesses } (the `exit` calls, from the frozen state's bytes and the node's packed
+//! witnesses). The wallet is rebuilt from the seed and the blocks on every call, as a wallet restored from its seed is.
 
 use serde_json::{json, Value};
 use std::io::Read;
 use tacit_block_v2::{Pool, MEMO_LEN};
 use tacit_node_v2::sham::sham_proof;
+use tacit_wallet_v2::exodus::{witness_from_bytes, Frozen};
 use tacit_wallet_v2::{Built, Draft, Keys, Lander, Published, Terms, Wallet};
 
 fn fail(msg: &str) -> ! {
@@ -111,6 +114,19 @@ fn main() {
             let fee = t.fee_for_tip(tip, true).unwrap_or_else(|| fail("no fee tips that much"));
             let shares = t.exit_shares(int(&op["amount"])).unwrap_or_else(|| fail("no shares pay that out"));
             spent(&finish(w.exit(&t, fixed::<20>(&op["to"]), shares, fee).unwrap_or_else(|e| fail(&e))), fee, tip)
+        }
+        "exodusCommit" => json!({ "call": hx(&w.exodus_commit_call(fixed::<20>(&op["to"])).unwrap_or_else(|e| fail(&e))) }),
+        "exodusBind" => json!({ "call": hx(&w.exodus_bind_call(fixed::<20>(&op["to"])).unwrap_or_else(|e| fail(&e))) }),
+        "exodusNullifiers" => json!({ "nullifiers": w.exodus_notes().map(|n| hx(&n.nullifier)).collect::<Vec<_>>() }),
+        "exodusExits" => {
+            let frozen = Frozen::from_state(&bytes(&op["state"])).unwrap_or_else(|| fail("the frozen state's bytes"));
+            let by_nf: std::collections::HashMap<_, _> = list(&op["witnesses"]).iter().filter_map(|b| witness_from_bytes(b)).collect();
+            let exits = w.exodus_exits(&frozen, |nf| by_nf.get(nf).cloned()).unwrap_or_else(|e| fail(&e));
+            let mut paid = [0u64; 4];
+            for e in &exits {
+                paid[e.asset as usize - 1] += frozen.units(e.asset, e.value);
+            }
+            json!({ "notes": exits.len(), "calls": w.exodus_exit_calls(&exits).iter().map(|c| hx(c)).collect::<Vec<_>>(), "paid": paid.map(|p| p.to_string()) })
         }
         k => fail(&format!("no op {k}")),
     };
