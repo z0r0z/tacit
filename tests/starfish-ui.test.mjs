@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {
-  V2_ASSETS, V2_CONTRACTS, capRoom, classifyRecipient, createV2Ui, feeValue, formatUnits, formatValue, isWholeV2Address, parseUnits,
-  shortV2Address, v2Fetch,
+  V2_ASSETS, V2_CONTRACTS, V2_NODE_URL, capRoom, classifyRecipient, createV2Ui, feeValue, formatUnits, formatValue, isWholeV2Address, parseUnits,
+  shortV2Address, v2Fetch, v2NodeUrl,
 } from '../dapp/starfish-v2.js';
 
 assert.deepEqual(V2_ASSETS.map((a) => a.symbol), ['ETH', 'TAC', 'DAI', 'wstETH']);
@@ -46,11 +46,16 @@ assert.equal(capRoom({}, { cap: '100', pool: '40' }).room, 60n, 'from /state whe
   await v2Fetch('/fee');
   assert.equal(direct, 1, 'only the loopback node was fetched directly');
   let routed = 0;
-  globalThis.__tacitV2 = { node: 'https://tacit-v2-node.onrender.com', routeFetch: async () => { routed++; return { ok: true, json: async () => ({ ok: 1 }) }; } };
+  globalThis.__tacitV2 = { node: 'https://tacit-v2-node.onrender.com' };
+  globalThis.__tacitRelayFetch = async () => { routed++; return { ok: true, json: async () => ({ ok: 1 }) }; };
   assert.deepEqual(await v2Fetch('/fee'), { ok: 1 });
   assert.equal(routed, 1); assert.equal(direct, 1);
-  globalThis.fetch = realFetch; delete globalThis.__tacitV2;
+  globalThis.fetch = realFetch; delete globalThis.__tacitV2; delete globalThis.__tacitRelayFetch;
 }
+
+globalThis.location = { href: 'https://tacit.finance/?v2=1' };
+assert.equal(v2NodeUrl(), V2_NODE_URL, 'deployed pages use the reserved production node');
+delete globalThis.location;
 
 // the card's main button, with no DOM: a stand-in root that keeps the click handler
 async function click({ wallet, binding = null, amount = '1' }) {

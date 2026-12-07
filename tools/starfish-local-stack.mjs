@@ -15,6 +15,9 @@
 // Everything it made is written to $STACK_DIR/stack.json (default a fresh temp folder; the path is printed), with the leader's log beside it.
 // Time moves with `cast rpc evm_increaseTime <secs> --rpc-url ...` then `cast rpc evm_mine` (exodus waits 30 days, a stale deposit 1 hour).
 //
+// STACK_RELATION=spend runs the node and the leader's native block run with the real spend relation (a node built without the `sham` feature):
+// a browser wallet's real proof is then checked as the chain's would be. The default, `checked`, takes the test wallet's stand-in proofs.
+//
 // Needs: forge build in contracts/starfish, and the node and test wallet built as the anvil test builds them (CARGO_TARGET_DIR, NODE_BIN).
 
 import { execFileSync, spawn } from 'node:child_process';
@@ -27,7 +30,8 @@ import { calldata, calldataOf, returned, encode, hexOf, bytesOf } from '../starf
 import { REGISTRY, SCHEME } from '../starfish-leader/registry.mjs';
 import { buildMocks, writeCallsFile } from '../tests/starfish-stack-lib.mjs';
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+// STACK_ROOT: the checkout whose contracts and leader to run (default this one's), e.g. the starfish-spec worktree while this branch trails it.
+const ROOT = process.env.STACK_ROOT || join(dirname(fileURLToPath(import.meta.url)), '..');
 const STARFISH = join(ROOT, 'contracts/starfish');
 const TARGET = process.env.CARGO_TARGET_DIR || join(STARFISH, 'node/target');
 const NODE_BIN = process.env.NODE_BIN || join(TARGET, 'debug/tacit-node-v2');
@@ -40,6 +44,8 @@ const ANVIL_ACCOUNTS = ['0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266', '0x7099797
   '0x15d34aaf54267db7d7c367839aaf71a00a2c6a65', '0x9965507d1a55bcc2695c58ba16fb37d819b0a4dc', '0x976ea74026e726554db657fa54763abd0c3a0aa9', '0x14dc79964da2c08b23698b3d3cc7ca32193d9955',
   '0x23618e81e3f5cdf7f54c3d65f7fbc0abf5b21e8f', '0xa0ee7a142d267c1f36714e4a8f75612f20a79720'];
 const FUND = (process.env.FUND || '').split(',').map((a) => a.trim().toLowerCase()).filter(Boolean);
+const RELATION = process.env.STACK_RELATION || 'checked';
+if (!['checked', 'spend'].includes(RELATION)) { console.log('STACK_RELATION is `checked` or `spend`'); process.exit(1); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 for (const f of [NODE_BIN, join(STARFISH, 'out/TacitBlocksV2.sol/TacitBlocksV2.json')]) if (!existsSync(f)) { console.log(`${f} is not built: see the header`); process.exit(1); }
@@ -88,7 +94,7 @@ async function main() {
   const sp1Leg = await deploy(artifact(out('TacitBlocksV2.t.sol', 'BlockVerifierStub')));
   const turns = await deploy(artifact(out('TacitBlocksV2.t.sol', 'TurnsStub')));
   const hasher = await deploy(artifact(out('TacitV2Hasher.sol', 'TacitV2Hasher')));
-  const g0 = JSON.parse(execFileSync(NODE_BIN, ['genesis', String(CHAIN_ID), '0x' + '00'.repeat(20)], { env: { ...process.env, TACIT_NODE_RELATION: 'checked' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
+  const g0 = JSON.parse(execFileSync(NODE_BIN, ['genesis', String(CHAIN_ID), '0x' + '00'.repeat(20)], { env: { ...process.env, TACIT_NODE_RELATION: RELATION }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
   const max = (2n ** 256n - 1n).toString();
   const ctor = execFileSync('cast', ['abi-encode', 'constructor(address[],address,bytes32,address,uint256,uint256,address,address,address,bytes32,uint256[4],bytes32,address)',
     `[${zirenLeg},${sp1Leg}]`, DEPLOYER, g0.relation, turns, '600', '600', tac, dai, wst, g0.emptyRoot, `[${max},${max},${max},${max}]`, '0x' + '00'.repeat(32), hasher], { encoding: 'utf8' }).trim();
@@ -109,7 +115,7 @@ async function main() {
   const leader = spawn('node', [join(ROOT, 'starfish-leader/leader.mjs')], {
     env: {
       ...process.env, RPC_URL: RPC, TRACE_URL: RPC, BLOCKS: blocks, FROM_BLOCK: String(fromBlock), LEADER_KEY: LEADER.key, NODE_BIN, NODE_ADDR: NODE,
-      TACIT_NODE_ADMIN: admin, TACIT_NODE_RELATION: 'checked', TACIT_NODE_MEMPOOL: join(dir, 'mempool.json'), TACIT_NODE_ADDRESSES: join(dir, 'addresses.txt'),
+      TACIT_NODE_ADMIN: admin, TACIT_NODE_RELATION: RELATION, TACIT_NODE_MEMPOOL: join(dir, 'mempool.json'), TACIT_NODE_ADDRESSES: join(dir, 'addresses.txt'),
       PROVER_ZIREN: `${NODE_BIN} native {input} {out} && node ${callsFile} {out}`, PROVER_SP1: 'stub', ZIREN_LAND: 'builtin',
       MIN_SPENDS: '1', MAX_WAIT_SECS: '0', POLL_SECS: '1', ARCHIVE_DIR: join(dir, 'archive'), EXIT_REST_SECS: '3', FEE_REFRESH_SECS: '10',
       PRICE_TAC: '30000', PRICE_DAI: '3000', PRICE_WSTETH: '0.83', REGISTER_MAX_GWEI: '1000',
@@ -121,7 +127,7 @@ async function main() {
   for (let i = 0; i < 240; i++) { try { await fetch(`http://${NODE}/state`); break; } catch { await sleep(500); } }
 
   const stack = {
-    rpc: RPC, chainId: CHAIN_ID, node: `http://${NODE}`, nodeAdminToken: admin, fromBlock,
+    rpc: RPC, chainId: CHAIN_ID, relation: RELATION, node: `http://${NODE}`, nodeAdminToken: admin, fromBlock,
     contracts: { blocks, switchedTac, tac, dai, wsteth: wst, hasher, turns, zirenLeg, sp1Leg, shrink, registry: REGISTRY, announcer: stealth.announcer.address.toLowerCase() },
     registryScheme: SCHEME,
     assets: { ETH: 1, TAC: 2, DAI: 3, wstETH: 4 },

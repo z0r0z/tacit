@@ -55,9 +55,9 @@ import { actCsv, ACT_KEY, ACT_MAX, JOB_LABEL, ENDS, ended, listed as listedOf, a
 import { mountActivityPreview } from '/activity-preview.js?cb=7aa373c2';
 import { maskedAvatarSeed, walletAvatarSrc, walletMasked, setWalletMasked } from '/wallet-avatar.js?cb=434041ab';
 import { backdropClose, mountMobilePicker, mountSheet } from '/sheet.js?cb=243e0ad1';
-import { createV2Ui } from '/starfish-v2.js?cb=96843eba';
-import { configureV2Wallet } from '/starfish-v2-wallet.js?cb=2f304400';
-import('/private-route.js?cb=9a20546c').then((m) => { globalThis.__tacitRelayFetch ||= m.apiFetch(); }, () => {});
+import { createV2Ui } from '/starfish-v2.js?cb=1396eac2';
+import { configureV2Wallet } from '/starfish-v2-wallet.js?cb=814e2a68';
+import('/private-route.js?cb=e036d561').then((m) => { globalThis.__tacitRelayFetch ||= m.apiFetch(); (globalThis.__tacitV2 ||= {}).routeFetch ||= m.v2RouteFetch(); }, () => {});
 if (window.__tacitAway) await new Promise(() => {});
 document.querySelector('link[rel="stylesheet"][href^="/swap/card.css"]')?.setAttribute('media', 'all');
 
@@ -3353,7 +3353,10 @@ configureV2Wallet({
   resolveTacit1: v2RegistrantOf,
   keccak: keccak_256,
   read: (to, data) => ethCall(to, data),
-  sendTx: ({ to, data, value = 0n, label }) => sendTx({ to, data, value, chainId: Number(globalThis.__tacitV2?.chainId || 1), via: 'wallet', label }),
+  readAt: (to, data, block = 'latest', chainId = Number(globalThis.__tacitV2?.chainId || 1)) => ethCall(to, data, {}, block, rpcsOf(Number(chainId))),
+  getBlock: (block = 'latest', chainId = Number(globalThis.__tacitV2?.chainId || 1)) => rpc('eth_getBlockByNumber', [block, false], rpcsOf(Number(chainId))),
+  sendTx: ({ to, data, value = 0n, chainId = Number(globalThis.__tacitV2?.chainId || 1), label }) => sendTx({ to, data, value, chainId, via: 'wallet', label }),
+  waitTx: (hash, chainId) => waitTx(hash, { chainId: Number(chainId) }),
   signErc2612: (p) => evm.signErc2612({ ...p, provider: S.provider }),
   signTypedData: (typed, who) => {
     if (!S.provider) throw new Error('Connect an Ethereum wallet first.');
@@ -14934,7 +14937,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=c1ba8f53').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=661e90e2').catch((e) => { SWC.p = null; throw e; }));
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
 const LBT = { p: null, at: 0 };
 const lbToday = () => {

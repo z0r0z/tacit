@@ -68,7 +68,10 @@ const sealed = process.env.RELAY_API_GATEWAY_KEY
   ? (await import('./sealed-api.mjs')).makeApiSealed({ env, secret: process.env.RELAY_API_GATEWAY_KEY, forwarders: String(process.env.RELAY_API_FORWARDERS || '').split(','), log: (m) => console.log(`[tacit-api] ${m}`) })
   : null;
 if (sealed) console.log('[tacit-api] the private route for the relay API is on at POST /sealed');
-const server = createTacitServer({ workerModule, env, driver, ctxFactory, sealed });
+// The v2 node behind this service (server/v2-node.mjs), off until V2_NODE_URL names it; the node reads the caller from TACIT_NODE_CLIENT_HEADER=x-tacit-v2-client.
+const v2 = (await import('./v2-node.mjs')).makeV2NodeProxy({ url: process.env.V2_NODE_URL, env });
+if (v2) console.log('[tacit-api] the v2 node is served under /v2/');
+const server = createTacitServer({ workerModule, env, driver, ctxFactory, sealed, v2 });
 // The same gateway over public Nostr relays, for when no forwarder answers a page (docs/PRIVATE-ROUTE-NOSTR.md): off until RELAY_API_NOSTR_RELAYS names them (wss://…,wss://…).
 if (sealed && process.env.RELAY_API_NOSTR_RELAYS) {
   const relays = process.env.RELAY_API_NOSTR_RELAYS.split(',').map((x) => x.trim()).filter((x) => /^wss:\/\//.test(x));

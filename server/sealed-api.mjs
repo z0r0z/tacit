@@ -13,6 +13,7 @@ import { randomBytes } from 'node:crypto';
 import { Writable } from 'node:stream';
 import { makeServiceGateway } from '../worker-relay/src/lib/evm-pool-keeper-sealed.js';
 import { clientIpFrom } from './harness.mjs';
+import { V2_CARRIED } from './v2-node.mjs';
 
 export const API_CARRIED = [
   ['GET', /^\/confidential\/(status|quote|relay|open|index|armed)$/],
@@ -21,6 +22,7 @@ export const API_CARRIED = [
   ['POST', /^\/shop\/order$/],
   ['POST', /^\/take-presig$/],          // a pre-signed take (dapp/take-presig.js), posted where the API sees the forwarder, not the poster
   ['GET', /^\/prover\/board$/],          // which prover machine takes sealed work, asked at the moment of a private buy          // a private buy's order (dapp/shop/cards-private.js): the API sees the forwarder, not the buyer
+  ...V2_CARRIED,                          // a v2 wallet's calls to the v2 node (server/v2-node.mjs): the node sees this service, the API the forwarder
 ];
 const TOKEN = /^[0-9a-f]{12}$/;
 const NOSTR_ROAD = '127.0.0.9';   // what evm-pool-keeper-nostr.js reports as the address of every envelope it carries

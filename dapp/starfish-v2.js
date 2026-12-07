@@ -27,7 +27,11 @@ export const V2_CONTRACTS = Object.freeze({
 export const V2_REGISTRY_SCHEME = '0xd595edc167df8217bed6d40e5b5e537217f0289fe7bfb442659d61d6e0658c72';
 export const V2_NODE_STORAGE = 'tacit-v2-node';
 export const V2_ENABLED_STORAGE = 'tacit-v2-enabled';
+export const V2_NODE_URL = 'https://tacit-v2-node.onrender.com';
 const LOCAL_NODE = 'http://127.0.0.1:8797';
+// The node is named by its reserved public origin, but production requests are translated by private-route.js's __tacitRelayFetch
+// to the API's sealed /v2/ proxy. The node never receives the browser's address.
+export const ROUTED_NODE = 'https://api.tacit.finance/v2';
 const WHOLE_ADDRESS_HEX = 2508;
 
 const localStorageGet = (key) => {
@@ -52,7 +56,7 @@ export function v2NodeUrl() {
   if (configured) return configured;
   const u = locationNow();
   const host = u?.hostname || '';
-  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' ? LOCAL_NODE : '';
+  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' ? LOCAL_NODE : V2_NODE_URL;
 }
 
 // Only a node on this machine (development) is fetched directly; any other host goes through the private route or not at all.
@@ -66,7 +70,7 @@ export async function v2Fetch(path, init = {}) {
   const url = `${base}${String(path).startsWith('/') ? path : `/${path}`}`;
   // A production node is supplied together with the deployment's private-route
   // fetcher. Never silently turn a v2 write into a direct browser request.
-  const fetcher = isLocalNode(url) ? globalThis.fetch : globalThis.__tacitV2?.routeFetch;
+  const fetcher = isLocalNode(url) ? globalThis.fetch : globalThis.__tacitRelayFetch;
   if (typeof fetcher !== 'function') throw new Error('The private route is not ready for the v2 node.');
   const res = await fetcher(url, { ...init, headers: { accept: 'application/json', ...(init.headers || {}) } });
   if (!res?.ok) throw new Error(`The v2 node returned ${res?.status || 'an error'}.`);
@@ -203,7 +207,8 @@ export function createV2Ui({ getWallet = () => null, getAddress = () => null, ge
       const bal = readNum(ui.balances?.[a.id]);
       return `<li><span class="v2-token"><b>${esc(a.symbol)}</b><small>v2 balance</small></span><span class="v2-account-value">${esc(bal == null ? '—' : formatValue(bal, 6))}</span><span class="v2-account-actions">${old ? `<span class="v2-earlier">${esc(old.value || 'Earlier balance')}</span><button type="button" data-v2-move="${a.key}">Move to v2</button><button type="button" class="v2-link" data-v2-withdraw="${a.key}">Withdraw</button>` : '<small class="v2-muted">No earlier balance found</small>'}</span></li>`;
     }).join('');
-    host.innerHTML = `<div class="v2-account-head"><div><span class="v2-kicker">Account</span><h2>One balance per asset</h2></div><button type="button" class="v2-link" data-v2-refresh>Refresh</button></div><p class="v2-account-copy">New money and private sends use v2. Your earlier balance stays withdrawable, and a move is public on chain.</p><ul class="v2-account-list">${rows}</ul><details class="v2-recover"><summary>Recover my funds</summary><p>Exodus recovery will live here if the chain ever stops. It is not active yet.</p></details>`;
+    const recover = hasRoot() && binding()?.exodus;
+    host.innerHTML = `<div class="v2-account-head"><div><span class="v2-kicker">Account</span><h2>One balance per asset</h2></div><button type="button" class="v2-link" data-v2-refresh>Refresh</button></div><p class="v2-account-copy">New money and private sends use v2. Your earlier balance stays withdrawable, and a move is public on chain.</p><ul class="v2-account-list">${rows}</ul><details class="v2-recover"><summary>Recover my funds</summary><p>If the v2 chain stops, recovery commits each deployment, waits for a settled hour-old commitment, then binds your notes to your Ethereum address.</p>${recover ? '<button type="button" class="v2-link" data-v2-exodus>Start recovery</button>' : '<small>Sign in with a v2 key to prepare recovery.</small>'}</details>`;
     host.hidden = !enabled() || !signedIn();
   };
   const renderMain = () => {
@@ -232,6 +237,18 @@ export function createV2Ui({ getWallet = () => null, getAddress = () => null, ge
     if (!w?.newBox) return setStatus('The v2 wallet is not loaded yet. Your earlier balance remains withdrawable.', true);
     try { const box = await w.newBox(ui.asset.id); ui.status = `info:Box ready: ${String(box).slice(0, 24)}…`; render(); } catch (e) { setStatus(e?.message || 'Could not prepare the box.', true); }
   };
+  const startExodus = async () => {
+    if (!hasRoot()) return setStatus(NO_ROOT, true);
+    const w = binding(), payout = await getAddress?.();
+    if (!w?.exodus) return setStatus('The v2 wallet is not ready for recovery.', true);
+    if (!/^0x[0-9a-f]{40}$/i.test(String(payout || ''))) return setStatus('Connect the Ethereum address that should receive recovery.', true);
+    ui.busy = true; ui.status = 'info:Committing the v2 recovery path…'; render();
+    try {
+      const result = await w.exodus(payout, { onStage: (stage) => { ui.status = `info:${stage === 'waiting' ? 'Waiting for the one-hour reveal delay…' : stage === 'binding' ? 'Binding your v2 notes…' : stage === 'reading' || stage === 'settling' ? 'Reading settled commitments…' : 'Committing recovery on every deployment…'}`; render(); } });
+      ui.status = `info:Recovery bound. Your notes can now be exited to ${String(result.payout).slice(0, 12)}…`;
+    } catch (e) { ui.status = `error:${e?.message || 'Recovery stopped before anything was sent.'}`; }
+    finally { ui.busy = false; render(); }
+  };
   // (the card's click handler sends a signed-out click here too, which opens the sign-in)
   const go = async () => {
     if (!signedIn()) return connect?.();
@@ -258,6 +275,7 @@ export function createV2Ui({ getWallet = () => null, getAddress = () => null, ge
     if (e.target.closest?.('[data-v2-go]')) { go(); return; }
     const moveButton = e.target.closest?.('[data-v2-move]');
     if (moveButton) { move(moveButton.dataset.v2Move); return; }
+    if (e.target.closest?.('[data-v2-exodus]')) { startExodus(); return; }
     if (e.target.closest?.('[data-v2-refresh]')) { ui.readAt = 0; refresh(); return; }
     if (e.target.closest?.('[data-v2-withdraw]')) { setStatus('Withdrawals stay in the earlier flow for now.', false); return; }
     if (e.target.closest?.('[data-v2-fee]')) { const a = ui.asset, f = feeAsset(ui.fee, a); notify?.(`Fee: ${feeText(f, a)} ${a.symbol}: ${readNum(f?.least) == null ? a.least : formatValue(readNum(f.least))} ${a.symbol} stays with holders, the rest is the leader's tip, quoted live by the node.`); }

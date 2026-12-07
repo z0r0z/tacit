@@ -52,6 +52,7 @@ const json = (x) => { try { return JSON.parse(x); } catch { return []; } };
 const SEL = Object.freeze({
   tokenOf: 'bae667bc', tac: '60a0d00d', switchedTac: 'e6fa71d8', dai: 'e0bab4c4', wsteth: 'd9fb643a',
   boxHash: '34ec6c91', pools: 'b5217bb4', capOf: '6cc6a48c', wstethCost: '20a67ade',
+  commits: '47885781', frozen: '054f7d9c',
   nonces: '7ecebe00', name: '06fdde03', domain: '3644e515', allowance: 'dd62ed3e',
   registryNonce: 'ed2a2d64', registryDomain: '3644e515', registryMeta: '7aa8b5ad',
   permit2Nonce: '927da105', registryTypeHash: 'fe04b106',
@@ -80,6 +81,15 @@ function owner() {
 async function read(to, data) {
   if (typeof cfg.read !== 'function') throw new Error('The Ethereum wallet is not ready for v2.');
   return cfg.read(to, `0x${strip(data)}`);
+}
+async function readAt(to, data, blockTag = 'latest', chainId = Number(cfg.chainId || globalThis.__tacitV2?.chainId || 1)) {
+  if (typeof cfg.readAt === 'function') return cfg.readAt(to, `0x${strip(data)}`, blockTag, chainId);
+  if (Number(chainId) === Number(cfg.chainId || globalThis.__tacitV2?.chainId || 1) && blockTag === 'latest') return read(to, data);
+  throw new Error('This page cannot read a settled v2 block on that chain.');
+}
+async function blockAt(blockTag = 'latest', chainId = Number(cfg.chainId || globalThis.__tacitV2?.chainId || 1)) {
+  if (typeof cfg.getBlock !== 'function') throw new Error('This page cannot read a settled v2 block yet.');
+  return cfg.getBlock(blockTag, chainId);
 }
 function readWord(result, index = 0) {
   const s = strip(result);
@@ -129,10 +139,13 @@ function saveCounters(wallet, short) {
   try { const c = wallet.counters(); storageSet(countersKey(short), JSON.stringify([String(c[0]), String(c[1])])); } catch {}
 }
 function termsFor(asset, pool, shares) { return new AssetTerms(Number(asset), BigInt(pool), BigInt(shares)); }
-function poolOf(state, asset) {
-  const p = state?.pools?.find((x) => Number(x.asset) === Number(asset));
-  if (!p) throw new Error(`The v2 node has no terms for ${tokenName(asset)}.`);
-  return p;
+async function chainPool(asset) {
+  const c = configuredContracts(), key = assetWord(asset);
+  const [poolResult, capResult] = await Promise.all([
+    read(c.chain, `0x${SEL.pools}${key}`),
+    read(c.chain, `0x${SEL.capOf}${key}`),
+  ]);
+  return { asset: Number(asset), pool: readWord(poolResult), shares: readWord(poolResult, 1), cap: readWord(capResult) };
 }
 function amountBase(amount) { return BigInt(amount) * UNIT; }
 function depositTuple(asset, spent, refund) {
@@ -194,6 +207,110 @@ async function sendTx(tx) {
   if (typeof cfg.sendTx !== 'function') throw new Error('The Ethereum wallet is not ready for v2.');
   return cfg.sendTx(tx);
 }
+const EXODUS_REVEAL_DELAY = 3600;
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+function checkAbort(signal) { if (signal?.aborted) throw new DOMException('The exodus recovery was cancelled.', 'AbortError'); }
+function blockNumber(block) {
+  try { return BigInt(block?.number ?? block?.blockNumber ?? 0); } catch { return 0n; }
+}
+function blockTime(block) {
+  try { return BigInt(block?.timestamp ?? 0); } catch { return 0n; }
+}
+function blockTag(number) { return `0x${BigInt(number).toString(16)}`; }
+function deploymentOf(value) {
+  const chainId = Array.isArray(value) ? value[0] : value?.chainId ?? value?.chain;
+  const lander = Array.isArray(value) ? value[1] : value?.lander ?? value?.to ?? value?.address;
+  const chain = Number(chainId);
+  if (!Number.isSafeInteger(chain) || chain <= 0) throw new Error('An exodus deployment needs a chain id.');
+  return { chainId: chain, lander: bytes(lander, 20) };
+}
+function exodusDeployments() {
+  const c = configuredContracts();
+  const current = { chainId: Number(cfg.chainId || globalThis.__tacitV2?.chainId || 1), lander: bytes(c.chain, 20) };
+  const configured = typeof cfg.exodusDeployments === 'function' ? cfg.exodusDeployments() : cfg.exodusDeployments || globalThis.__tacitV2?.deployments || [];
+  const out = [current], seen = new Set([`${current.chainId}:${hex(current.lander)}`]);
+  for (const item of configured) {
+    const d = deploymentOf(item), key = `${d.chainId}:${hex(d.lander)}`;
+    if (!seen.has(key)) { seen.add(key); out.push(d); }
+  }
+  return out;
+}
+function deploymentBytes(deployments) {
+  const out = new Uint8Array(deployments.length * 28), view = new DataView(out.buffer);
+  deployments.forEach((d, i) => { view.setBigUint64(i * 28, BigInt(d.chainId)); out.set(d.lander, i * 28 + 8); });
+  return out;
+}
+function sentHash(sent) {
+  if (typeof sent === 'string') return sent;
+  return sent?.hash || sent?.txHash || sent?.transactionHash || null;
+}
+async function sendExodusTx(call, options = {}) {
+  const chainId = Number(call.chainId), tx = { to: call.to, data: call.data, value: 0n, chainId, label: options.label };
+  const sent = typeof cfg.sendChainTx === 'function' ? await cfg.sendChainTx(tx) : await sendTx(tx);
+  const hash = sentHash(sent), receipt = hash && typeof cfg.waitTx === 'function' ? await cfg.waitTx(hash, chainId) : sent?.receipt || null;
+  return { chainId, to: call.to, data: call.data, hash, receipt };
+}
+async function settledBlock(deployment, minimum, confirmations, signal) {
+  for (;;) {
+    checkAbort(signal);
+    const latest = await blockAt('latest', deployment.chainId), tip = blockNumber(latest), need = BigInt(minimum || 0) + BigInt(confirmations);
+    if (tip >= need && tip >= BigInt(confirmations)) {
+      const at = tip - BigInt(confirmations), block = await blockAt(blockTag(at), deployment.chainId);
+      if (blockNumber(block) === at || blockNumber(block) === 0n && at === 0n) return { tag: blockTag(at), block };
+    }
+    await pause(1000);
+  }
+}
+async function exodusReads(wallet, calls, minimumByChain, options) {
+  const confirmations = Number(options.confirmations ?? cfg.exodusConfirmations ?? 2);
+  for (;;) {
+    checkAbort(options.signal);
+    const rows = await Promise.all(calls.map(async (call) => {
+      const d = deploymentOf(call), settled = await settledBlock(d, minimumByChain.get(d.chainId) || 0n, confirmations, options.signal);
+      const commitment = `0x${strip(call.data).slice(-64)}`;
+      const [committed, frozen] = await Promise.all([
+        readAt(call.to, `0x${SEL.commits}${commitment.slice(2)}`, settled.tag, d.chainId),
+        readAt(call.to, `0x${SEL.frozen}`, settled.tag, d.chainId),
+      ]);
+      return { deployment: d, tag: settled.tag, block: settled.block, committed: readWord(committed), now: blockTime(settled.block), frozen: readWord(frozen) !== 0n };
+    }));
+    const ready = rows.every((r) => r.committed > 0n && r.committed < r.now) && rows[0]?.frozen;
+    if (ready) return rows;
+    options.onStage?.('settling', { reads: rows });
+    await pause(Number(options.pollMs ?? 10_000));
+  }
+}
+async function exodus(wallet, payout, options = {}) {
+  const to = bytes(payout || owner(), 20), deployments = exodusDeployments(), elsewhere = deploymentBytes(deployments.slice(1));
+  const calls = json(wallet.exodusCommitCalls(to, elsewhere));
+  if (!calls.length || calls.length !== deployments.length) throw new Error('The v2 wallet could not build its exodus commit calls.');
+  options.onStage?.('committing', { calls });
+  const sent = [], minimumByChain = new Map();
+  for (const call of calls) {
+    const tx = await sendExodusTx(call, { label: `Commit v2 recovery on chain ${call.chainId}` });
+    sent.push(tx);
+    const n = blockNumber(tx.receipt);
+    if (n) minimumByChain.set(Number(call.chainId), n > (minimumByChain.get(Number(call.chainId)) || 0n) ? n : minimumByChain.get(Number(call.chainId)));
+  }
+  options.onStage?.('reading', { commits: sent });
+  const reads = await exodusReads(wallet, calls, minimumByChain, options);
+  const target = reads[0].committed + BigInt(EXODUS_REVEAL_DELAY);
+  for (;;) {
+    checkAbort(options.signal);
+    const block = await blockAt('latest', reads[0].deployment.chainId), timestamp = blockTime(block);
+    if (timestamp >= target) break;
+    options.onStage?.('waiting', { reads, target, timestamp });
+    await pause(Number(options.pollMs ?? 10_000));
+  }
+  options.onStage?.('binding', { reads });
+  const bind = hex(wallet.exodusBindCall(to, elsewhere, concat(...reads.map((r) => {
+    const out = new Uint8Array(45), view = new DataView(out.buffer);
+    view.setBigUint64(0, BigInt(r.deployment.chainId)); out.set(r.deployment.lander, 8);
+    view.setBigUint64(28, r.committed); view.setBigUint64(36, r.now); out[44] = r.frozen ? 1 : 0; return out;
+  }))));
+  const binding = await sendExodusTx({ chainId: calls[0].chainId, to: calls[0].to, data: bind }, { label: 'Bind v2 recovery' });
+  return { payout: hex(to), commits: sent, reads, bind: binding, revealAt: target };
+}
 function statusId(id) { return String(id || '').replace(/^0x/, ''); }
 async function waitReceipt(id) {
   if (!id) return null;
@@ -219,10 +336,10 @@ async function scanWallet(wallet) {
       const blocks = page?.blocks || [];
       if (!blocks.length) break;
       for (const b of blocks) {
-        const leaves = concat(...(b.leaves || []).map(bytes));
-        const memos = concat(...(b.memos || []).map(bytes));
-        const nullifiers = concat(...(b.nullifiers || []).map(bytes));
-        const deposits = concat(...(b.deposits || []).map(bytes));
+        const leaves = concat(...(b.leaves || []).map((x) => bytes(x)));
+        const memos = concat(...(b.memos || []).map((x) => bytes(x)));
+        const nullifiers = concat(...(b.nullifiers || []).map((x) => bytes(x)));
+        const deposits = concat(...(b.deposits || []).map((x) => bytes(x)));
         wallet.scan(leaves, memos, nullifiers, deposits, bytes(b.noteRoot, 32));
         at = Number(b.height) + 1;
       }
@@ -234,15 +351,14 @@ async function scanWallet(wallet) {
   return state;
 }
 async function poolTerms(wallet, asset) {
-  const state = await readV2State();
-  const p = poolOf(state, asset);
-  return { state, pool: p, terms: termsFor(asset, p.pool, p.shares) };
+  const p = await chainPool(asset);
+  return { wallet, pool: p, terms: termsFor(asset, p.pool, p.shares) };
 }
-function roomFor(fee, state, asset) {
+function roomFor(fee, state, asset, chain = null) {
   const f = fee?.assets?.find((x) => Number(x.asset) === Number(asset));
   const p = state?.pools?.find((x) => Number(x.asset) === Number(asset));
-  const cap = f?.cap ?? p?.cap;
-  const pool = f?.pool ?? p?.pool;
+  const cap = f?.cap ?? chain?.cap ?? p?.cap;
+  const pool = f?.pool ?? chain?.pool ?? p?.pool;
   if (cap == null || pool == null || BigInt(cap) === (1n << 64n) - 1n) return null;
   const room = BigInt(cap) > BigInt(pool) ? BigInt(cap) - BigInt(pool) : 0n;
   return { cap: BigInt(cap), pool: BigInt(pool), room };
@@ -250,11 +366,12 @@ function roomFor(fee, state, asset) {
 function feeEntry(fee, asset) { return fee?.assets?.find((x) => Number(x.asset) === Number(asset)) || {}; }
 function refundAddress(wallet, asset) { return wallet.newBox(Number(asset)); }
 async function buildDeposit(wallet, asset, amount, kind = null) {
-  const feeQuote = await readV2Fee(), state = await readV2State(), room = roomFor(feeQuote, state, asset);
+  const [feeQuote, state, chain] = await Promise.all([readV2Fee(), readV2State(), chainPool(asset)]);
+  const room = roomFor(feeQuote, state, asset, chain);
   const value = BigInt(amount);
   if (value <= 0n) throw new Error('Enter a positive amount.');
   if (room && value > room.room) throw new Error(`That deposit is over the live ${tokenName(asset)} cap.`);
-  const p = poolOf(state, asset), terms = termsFor(asset, p.pool, p.shares), f = feeEntry(feeQuote, asset);
+  const terms = termsFor(asset, chain.pool, chain.shares), f = feeEntry(feeQuote, asset);
   const fee = BigInt(f.depositFee ?? terms.feeForTip(BigInt(f.tip ?? 0), false) ?? 0);
   const shares = terms.bought(value, 100n);
   const refund = refundAddress(wallet, asset);
@@ -356,11 +473,8 @@ async function force(wallet, payload) {
 }
 async function balances(wallet) {
   await scanWallet(wallet);
-  const state = await readV2State(), out = {};
-  for (const a of V2_ASSETS) {
-    const p = poolOf(state, a.id), t = termsFor(a.id, p.pool, p.shares);
-    out[a.id] = String(t.paidOut(BigInt(wallet.balance(a.id))));
-  }
+  const pools = await Promise.all(V2_ASSETS.map((a) => chainPool(a.id))), out = {};
+  for (const p of pools) out[p.asset] = String(termsFor(p.asset, p.pool, p.shares).paidOut(BigInt(wallet.balance(p.asset))));
   return out;
 }
 async function register(wallet) {
@@ -407,6 +521,7 @@ function adapter(root) {
     send: async (asset, amount, recipient) => send(await use(), Number(asset), BigInt(amount), recipient),
     force: async (payload) => force(await use(), payload),
     register: async () => register(await use()),
+    exodus: async (to, options = {}) => exodus(await use(), to, options),
     benchmark: async (asset = 1, amount = 1000000n) => {
       const w = await use(), { terms } = await poolTerms(w, asset), refund = w.newBox(asset), start = performance.now();
       const proof = w.deposit(terms, terms.bought(BigInt(amount), 100n), BigInt(amount), 0n, refund);
