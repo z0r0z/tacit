@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   classOfVerdict, lockClass, feeForClass, priceLock, screenLock, DESK_SCHEDULE,
-} from './lineage-classes.mjs';
+} from './lineage-classes.js';
 
 const TAC = 100000000n; // 1 TAC = 10^8 base units, as in the example configs.
 const v = (state, through) => (through === undefined ? { state } : { state, through });
