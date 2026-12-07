@@ -57,11 +57,33 @@ result log at `/Users/z/ziren-zk/results/zk-canonical-2026-12-08/`):
 `zk_shrink.bin` 324,421 B (sha256 `8a109bd2…2861b`), `application_vk.bin`, `public_values.bin`.
 Note: the fixture's packet (324 KB) is larger than main's (about 256 KB). The calldata spans at least 3 transactions before compression.
 
+## Wire format (established by `e2e/zk/zkwire.py`, checked against the native verifier)
+
+- The outer layer is bincode 1.3.3 with fixed-width integers: `usize` and every length are u64 LE, `Option` is a u8 tag 0/1, an enum is a
+  u32 variant, and `String` must be UTF-8. A field element is 4 bytes LE in **Montgomery form** (`x * 2^32 mod p`) and must be below p.
+  `BTreeMap` keys must be strictly increasing. The vk's `commit` is a Merkle cap (`Vec<[u8; 32]>`), and its `chip_ordering` is a
+  `HashMap`, so any order decodes: the vk is pinned by its digest, not by its bytes. Fixture spans: vk 0-560, PVs (250) 560-1560,
+  LogUp-GKR 2592-68837 (27 rounds), zerocheck 68837-72249 (17 rounds), opened values to 84501, heights to 84689, and the opening
+  bundle 84689-324311 (239,622 B). Then come fixed tails (all empty or zero), and lane = 0.
+- The opening bundle is **MessagePack** (`rmp_serde`, structs as arrays). It is accepted only if it re-encodes byte for byte. That
+  means minimal integers and array lengths, `[u8; 4]` field limbs below p, an extension element as `[[F; 5], []]`, a digest as a
+  32-byte array, and each leaf's rows as the enum `Uniform{width, values}` (width > 0 and divides the values) or `Ragged` (refused
+  when it could be `Uniform`). Geometry: commit `chip_dims [(1, 23)]`, area 6,291,456, log stacking 21; 24 reduction rounds;
+  3 WHIR rounds plus the final round, with 74/25/18/16 queries; jagged-eval sumcheck 50 rounds; one preceding (preprocessed) commit.
+- On chain, the verifier takes the same kind of compact packet as main (the exporter's re-encoding), not these raw bytes. The
+  packet must be a one-to-one encoding of a strictly decoded proof, so the canonical rules above hold: every packet maps back
+  to exactly one proof the native decoder accepts. The mutation suite is defined on the raw proof and mapped through the exporter.
+
 ## Status (2026-12-08)
 
 - Done: generator located and checked out with port diffs (`/Users/z/opsuccinct-zk` `874ae63`), upstream survey, stage map,
   fixture in repo, this plan.
-- Not done: every stage kernel, the reference verifier, the tests and the gas numbers.
+- Stage 0 DONE (reference, not yet Solidity): `e2e/zk/zkwire.py` (strict decoder: bincode + typed MessagePack bundle),
+  `e2e/zk/zkmutate.py` (249 cases: 40 canonical/structural rules plus 6 seeded bit flips per span and 16 bundle slices), and
+  `e2e/zk/zk_oracle.rs` (native oracle, built on the box as the zk fork's example `zk_oracle`). Result: the native verifier accepts
+  the genuine proof and refuses 249/249 mutations. The reference decoder and the native decoding stage agree on 249/249
+  (125 refused at decoding, 124 decode and are refused later, by the native shape, statement or proof checks).
+- Not done: the Solidity decoder/packet, the statement check, kernels 4-8, the Solidity reference verifier, and gas.
 
 ## Estimates (one engineer-agent, with the fork as the reference)
 

@@ -233,7 +233,12 @@ def mp(b, at=0):
             return ("map", out), i
         if 0xA0 <= t <= 0xBF:
             n = t & 0x1F
-            return ("str", bytes(b[i + 1:i + 1 + n]).decode()), i + 1 + n
+            if i + 1 + n > len(b):
+                raise Bad("msgpack short read")
+            try:
+                return ("str", bytes(b[i + 1:i + 1 + n]).decode()), i + 1 + n
+            except UnicodeDecodeError:
+                raise Bad("msgpack str is not UTF-8")
         if t == 0xC0:
             return None, i + 1
         if t in (0xC4, 0xC5):
@@ -241,6 +246,8 @@ def mp(b, at=0):
             n = int.from_bytes(b[i + 1:i + 1 + w], "big")
             if t == 0xC5 and n < 256:
                 raise Bad("non-minimal bin16")
+            if i + 1 + w + n > len(b):
+                raise Bad("msgpack short read")
             return ("bin", bytes(b[i + 1 + w:i + 1 + w + n])), i + 1 + w + n
         if t in (0xCC, 0xCD, 0xCE, 0xCF):
             w = {0xCC: 1, 0xCD: 2, 0xCE: 4, 0xCF: 8}[t]
@@ -259,7 +266,10 @@ def mp(b, at=0):
             v, i = go(i)
             out.append(v)
         return out, i
-    v, end = go(at)
+    try:
+        v, end = go(at)
+    except RecursionError:
+        raise Bad("msgpack nesting")
     if end != len(b):
         raise Bad(f"{len(b) - end} bytes after the bundle")
     return v
@@ -288,3 +298,120 @@ def shape(v, depth=0, maxd=7):
 def bundle(data, d):
     kind, (start, n) = d["jagged"]["evaluation_proof"]
     return mp(data[start:start + n])
+
+
+# ---- typed bundle schema (JaggedPcsProofGeneric, rmp_serde struct-as-array). Every check here is one the native
+# `from_bytes_for_verification` + re-encode equality makes.
+
+def _arr(v, n=None, what="array"):
+    if not isinstance(v, list) or (n is not None and len(v) != n):
+        raise Bad(f"bundle: {what} shape")
+    return v
+
+
+def _u(v, bound, what):
+    if not isinstance(v, int) or v >= bound:
+        raise Bad(f"bundle: {what}")
+    return v
+
+
+def _F(v):
+    b = _arr(v, 4, "field bytes")
+    x = int.from_bytes(bytes(_u(t, 256, "byte") for t in b), "little")
+    if x >= P:
+        raise Bad("bundle: field value out of range")
+    return x * R_INV % P
+
+
+def _EF(v):
+    v = _arr(v, 2, "ext")
+    _arr(v[1], 0, "ext phantom")
+    return [_F(x) for x in _arr(v[0], 5, "ext limbs")]
+
+
+def _vec(v, f):
+    return [f(x) for x in _arr(v)]
+
+
+def _usize(v): return _u(v, 1 << 64, "usize")
+
+
+def _hash(v): return bytes(_u(t, 256, "byte") for t in _arr(v, 32, "digest"))
+
+
+def _cap(v):
+    v = _arr(v, 2, "cap")
+    _arr(v[1], 0, "cap phantom")
+    return _vec(v[0], _hash)
+
+
+def _rows(v):
+    if not (isinstance(v, tuple) and v[0] == "map" and len(v[1]) == 1):
+        raise Bad("bundle: leaf rows enum")
+    _, k, x = v[1][0]
+    if k == ("str", "Uniform"):
+        x = _arr(x, 2, "uniform")
+        w = _u(x[0], 1 << 32, "width")
+        vals = _vec(x[1], _F)
+        if w == 0 or len(vals) % w:
+            raise Bad("bundle: uniform width")
+        return [vals[i:i + w] for i in range(0, len(vals), w)]
+    if k == ("str", "Ragged"):
+        rows = _vec(x, lambda r: _vec(r, _F))
+        if rows and rows[0] and all(len(r) == len(rows[0]) for r in rows):
+            raise Bad("bundle: ragged leaf that re-encodes as uniform")
+        return rows
+    raise Bad("bundle: leaf rows variant")
+
+
+def _leaf(v):
+    v = _arr(v, 2, "leaf")
+    return {"rows": _rows(v[0]), "path": _vec(v[1], _hash)}
+
+
+def _partial(v):
+    v = _arr(v, 3, "partial sumcheck")
+    pe = _arr(v[2], 2, "point and eval")
+    return {"polys": _vec(v[0], lambda p: _vec(_arr(p, 1, "poly")[0], _EF)), "claimed_sum": _EF(v[1]),
+            "point": _vec(pe[0], _EF), "eval": _EF(pe[1])}
+
+
+def bundle_typed(v):
+    v = _arr(v, 7, "bundle")
+    red = _arr(v[0], 3, "reduction")
+    st = _arr(v[1], 3, "stacked whir")
+    w = _arr(st[0], 8, "whir proof")
+    com = _arr(v[3], 4, "commit")
+    pk = _arr(v[4], 6, "packing")
+    out = {
+        "reduction": {"rounds": _vec(red[0], lambda r: [_EF(e) for e in _arr(_arr(r, 1, "round")[0], 3, "round evals")]),
+                      "eval_point": _vec(red[1], _EF), "q_at_z": _EF(red[2])},
+        "whir": {"round_sumcheck_polys": _vec(w[0], lambda r: _vec(r, lambda p: _vec(p, _EF))),
+                 "round_ood_answers": _vec(w[1], lambda r: _vec(r, _EF)),
+                 "round_commitments": _vec(w[2], _cap),
+                 "round_query_openings": _vec(w[3], lambda o: _vec(_arr(o, 1, "opening")[0], _leaf)),
+                 "final_poly": _vec(w[4], _EF),
+                 "final_sumcheck_polys": _vec(w[5], lambda p: _vec(p, _EF)),
+                 "folding_pow": _vec(w[6], _F), "final_pow": _F(w[7])},
+        "batch_evaluations": _vec(st[1], lambda r: _vec(r, _EF)),
+        "batch_grinding_witness": _F(st[2]),
+        "y_per_chip": _vec(v[2], lambda r: _vec(r, _EF)),
+        "commit": {"commitment": _cap(com[0]),
+                   "chip_dims": _vec(com[1], lambda t: (_usize(_arr(t, 2, "dim")[0]), _u(t[1], 1 << 32, "u32"))),
+                   "area": _usize(com[2]), "log_stacking_height": _u(com[3], 1 << 32, "u32")},
+        "packing": {"offsets": _vec(pk[0], _usize), "total_values": _usize(pk[1]), "log_dense_size": _usize(pk[2]),
+                    "column_counts": _vec(pk[3], _usize),
+                    "round_counts": _vec(pk[4], lambda r: _vec(r, lambda t: tuple(_usize(x) for x in _arr(t, 2, "count")))),
+                    "padding_heights": _vec(pk[5], lambda r: _vec(r, _usize))},
+        "jagged_eval": _partial(_arr(v[5], 1, "jagged eval")[0]),
+        "preceding_commits": _vec(v[6], _cap),
+    }
+    return out
+
+
+def decode_all(b):
+    d, spans, ps = decode(b)
+    kind, loc = d["jagged"]["evaluation_proof"]
+    if loc:
+        d["bundle"] = bundle_typed(mp(b[loc[0]:loc[0] + loc[1]]))
+    return d, spans, ps
