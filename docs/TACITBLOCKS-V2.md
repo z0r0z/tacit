@@ -39,7 +39,9 @@ tree (same genesis root as the live chain), the note tree's frontier, the share 
    after the notice the chain goes on with the other leg), while an idle chain keeps its hash leg however long nothing lands: no
    landing is not demand left unserved. Requiring retirement makes the drop a way out for those already in, never a quiet downgrade
    of a chain still taking deposits; a stall the leader and governance make together still needs a public retirement, the notice,
-   and an entry no one served for a week, which anyone with both legs' provers can serve. A block landing cancels a scheduled drop
+   and an entry no one served for a week, which anyone with both legs' provers can serve (posting an entry costs only gas, so it
+   shows that nothing was served, not that anyone asked; and governance changes the caps at most once in any `TIME_WINDOW`, so it
+   cannot make every block fail). A block landing cancels a scheduled drop
    of the first verifier, so a later stall needs a fresh schedule and its notice. One verifier always stays. It can never add one
    or point at other code.
 2. **Four assets, fixed, each a share pool.** ETH is asset 1, TAC 2, DAI 3 and wstETH 4, in the contract and in the circuit (no
@@ -68,13 +70,18 @@ tree (same genesis root as the live chain), the note tree's frontier, the share 
    asset's notes, its pool (what is sent to the contract otherwise counts for nothing), set at deployment and after by the ops
    multisig (`setCaps`), so a pilot can start small and grow without a new deployment. Each block names the caps it takes deposits
    in under (word 17), and the contract holds them to those in force at the block's time (`capsAt`): a change applies to blocks
-   timed from it on, and a block timed before it, proven under the caps before (`capsBefore`), still lands. The block program takes
+   timed from it on, and a block timed before it, proven under the caps before (`capsBefore`), still lands. Governance changes them
+   at most once in any `TIME_WINDOW` (several in one second count as one), so at most one change falls after any landable block's
+   time and every block finds its caps. The block program takes
    a deposit in only while its pool, counting what comes in to it in the block (exits aside), stays within the cap: the builder's
    own deposits past it refuse its block, and a queued one past it is passed over and stays pending, reclaimable. The contract
    refuses a deposit that could not fit the caps at once, and a landing that would take what it holds past the caps in force,
    whatever its block says. No cap keeps a note in: exits and moves never read one, and a pending deposit that no longer fits
-   (the caps lowered, or others taken in first) goes back at once rather than after `RECLAIM_AFTER`. Pending deposits count nothing
-   against the cap, so no deposit keeps another out; a broken verifier could reach what the chain holds (at most the cap) and the
+   (the caps lowered, or others taken in first) goes back without waiting out `RECLAIM_AFTER`: at once, or, if it still fits the
+   caps before a change, once `TIME_WINDOW` has passed since it (until then a block proven before the change may take it in, and
+   pulling it out would make that block fail). Pending deposits count nothing
+   against the cap, so no deposit keeps another out; a broken verifier could reach what the chain holds (at most the cap, which
+   governance sets) and the
    deposits pending, at most the cap's room of them a landing. Whatever the cap, an asset's notes and pending deposits stay
    within u64 value units, the block program's counts, and a deposit must buy its shares at the rate when it is made (one the rate
    has since passed goes back at once).
@@ -139,7 +146,7 @@ and the rest of its body. The block program takes a spend whose proof verifies a
 else; an entry it cannot read at all (one that would stop the program, or that one leg's build refuses and the other's takes) a block
 passes over unread once the chain has been stuck on it for `SKIP_AFTER` (below), so no entry holds the chain for good. Only a
 deposit's refund address may queue the spend that takes it in. A spend proof
-is at most about 116 KB, so a forced spend is one ordinary transaction (`MAX_FORCED_LEN` = 124 KiB, which leaves room under the
+measures 112 to 116 KB (no bound in the code fixes that; `MAX_FORCED_LEN` refuses a longer entry), so a forced spend is one ordinary transaction (`MAX_FORCED_LEN` = 124 KiB, which leaves room under the
 public mempool's 128 KB limit on a whole transaction for the call's framing and the transaction's own fields).
 
 **When an entry must be reached.** A block names its own time (word 12), at most `TIME_WINDOW` (1 hour) before it lands and no
@@ -206,15 +213,16 @@ it would be switched too).
 
 ## Exodus: every note out with no proof system (`freeze`, `commit`, `bind`, `exit`)
 
-If blocks stop for good (both legs' provers gone, a verifier that refuses every block, leaders that never serve the queue), the
-notes would be stuck behind a proof system no one runs. The exodus lets every unspent note leave with only hashes checked on
+If blocks stop for good (both legs' provers gone, or a verifier that refuses every block), the notes would be stuck behind a proof
+system no one runs. The exodus lets every unspent note leave with only hashes checked on
 Ethereum, at the rate of the last block, with no proof, no admin and no fee.
 
 1. **Freeze.** Anyone may call `freeze(stateBytes)`, once, when no block has landed for `EXODUS_AFTER` (30 days) and the oldest
    queued entry no block has reached has been overdue (`queuedAt[queueDone] + FORCE_DELAY`) for all of `EXODUS_AFTER`. An idle chain
    with an empty queue never freezes: whoever wants out queues a spend, and the chain freezes only if 30 days pass with that entry
    unserved. No retirement is needed. The rule reads `queueDone` and `lastLanded` as landings leave them, so a landing that passes
-   entries over unread (the escape's skip, above) counts like any other. `stateBytes` are the last landed state's 2,264 bytes (the
+   entries over unread (the escape's skip, above) counts like any other: a sole prover that lands such a block every `SKIP_AFTER`
+   keeps the chain from freezing. The exodus answers a chain no one proves, not one whose only prover censors (open). `stateBytes` are the last landed state's 2,264 bytes (the
    block program's `State::to_bytes`; the node's `GET /exodus` serves them), checked against `state`; from them the contract keeps
    the note root and count, the nullifier tree's root and record count, and each asset's pool and shares. For each asset it sets
    aside `exodusHeld = min(pool × UNIT, balance − pending deposits × UNIT − credits)`, what the exits share. From then on `land`,
@@ -262,7 +270,8 @@ Ethereum, at the rate of the last block, with no proof, no admin and no fee.
    wallet's own address; with another bound it refuses, and only a commitment of the wallet's to its address that is earlier than
    the bound one (`bindings(owner).committedAt`) takes the binding back. In the browser `exodusCommitCall`, `exodusCommitCalls`, `exodusBindCall`, `exodusNullifiers` and `exodusExitCalls`. The node's `GET /exodus` serves the frozen state's bytes and, asked,
    a note's path and a nullifier's witness (asking names the note to the node; a wallet has its own paths and can build the
-   nullifier tree from `/nullifiers`). The leader refuses to land on a frozen chain.
+   nullifier tree from `/nullifiers`, in Rust; the browser bindings do not offer that yet). The leader refuses to land on a frozen
+   chain.
 
 **Cost** (forge): `commit` about 25,700 gas (36 bytes of calldata), `bind` about 101,000 (68), `freeze` 175,000 to 223,000 (2,340),
 `exit` about 2.7 million a note (2,436 bytes for one, 2,336 more for each note after it; five notes 13.6 million gas in 11,780
@@ -355,7 +364,8 @@ verify, about 78M zkVM instructions for the sizing alone. Plonky3's `uni-stark` 
 (`contracts/starfish/vendor/p3-uni-stark`).
 
 The challenge field is KoalaBear's quintic extension (X^5 + X^2 - 1) and FRI runs at blowup 64 with 30 queries and 20 bits of query
-grinding. Plonky3's own calculator (`p3-security`) counts **109 bits proven and 128 conjectured** for this AIR (the `security_bits`
+grinding. Plonky3's own calculator (`p3-security`) counts **109 bits proven and 128 conjectured** (classical: a quantum attacker's
+search counts for less) for this AIR (the `security_bits`
 test prints the sweep). The proven figure is the list-decoding regime's, and it rests on the 2026 Johnson-regime proximity-gap bound
 (Dao, Kominers and Thaler, DKT26, Theorem 5.12) for FRI's folding rounds and the opening batch. With the 2020 bound those two terms
 used before (Ben-Sasson et al., BCIKS20, Theorem 1.5, which ethSTARK's analysis also uses), the same composite gives **96 bits**;
@@ -384,7 +394,8 @@ prover makes (`tacit_spend_v2::read`):
 - **One shape.** The AIR and the parameters fix the length of every list in a proof (the commitments, the opened values of each
   matrix at each point, the random codewords' values, FRI's rounds, the queries, each round's openings and salts, the final
   polynomial) and `degree_bits`; only a Merkle multiproof's length depends on where the queries land, and it is at most the queries
-  times its tree's height. `shape::holds` checks all of them, reading lengths only, before Plonky3 reads anything. The tests work
+  times its tree's height. `shape::holds` checks all of them, reading lengths (and that each grinding witness is zero, where the parameters grind
+  nothing), before Plonky3 reads anything. The tests work
   each constant out from the AIR and the parameters and check an honest proof against them.
 - **One encoding.** postcard reads a varint written longer than it needs, so one proof had many byte strings. A proof is read only
   when its bytes are exactly as long as its one encoding, which `shape::encoded_len` works out from the shape and the multiproofs'
@@ -450,7 +461,9 @@ nightly-2026-03-04; Ziren's toolchain at main `d991994c` with nightly-2026-09-17
 fixed path and the cargo home is reached through a link at another, the dependencies are locked and the toolchains pinned. Two
 rebuilds of each leg from copies at different paths, with different cargo homes, gave the same ELF and key, and so did the SP1
 leg's on a second machine with its own SP1 install (Ziren's toolchain is on one machine only). A leader's host built there
-embeds exactly the pinned program, and the deploy script is to check each verifier's key against the file. Any change to `block`,
+embeds exactly the pinned program. The deploy script checks the SP1 leg's key and the Ziren entry's and the hasher's code hashes
+against the file; nothing on chain yet ties the Ziren entry to `ziren.program_vkey` (the entry exposes no key), so at the freeze the
+entry's baked key words are recomputed from it and the codehash of every contract is pinned. Any change to `block`,
 `spend`, `vendor` or a leg's directory moves the pins, so they are written last.
 
 Rollout:
@@ -466,7 +479,9 @@ moves from the live chain by spending there with an exit to its box; the v2 spen
 queue as any other. No owner of the contract and no admin function.
 
 **Boxes a wallet finds from its seed alone.** A box is fixed by its asset and its owner only, and everything else is signed when it
-is used, so a wallet restored from its seed finds every box it was paid to and can move what each holds:
+is used, so a wallet restored from its seed finds the boxes it was paid to by scanning their indices and can move what each holds
+(a box funded past a longer run of unused indices than the scan allows, or a TAC box holding only a credit on the live chain,
+which has no balance yet, is found only by a longer scan or by reading the live chain's `owed`):
 
 - **The address.** `boxOf(asset, owner)`: CREATE2 by the boxes contract with the salt `keccak256(abi.encode(asset, owner))` and the
   box code's hash, which the contract exposes (`BOX_CODE_HASH`). `owner` is the Ethereum address of a key the wallet derives from its
@@ -480,7 +495,8 @@ is used, so a wallet restored from its seed finds every box it was paid to and c
   contract) with `ecrecover`. It takes only a signature of 65 bytes (r ‖ s ‖ v) with s at most half the group order and v 27 or 28,
   whose signer is `owner` and not zero, while `block.timestamp <= validUntil`, and only once: it records each digest it takes for its
   owner. A TAC box then collects what the live chain's exits have credited it (the live chain's `withdraw(box)`, while the token
-  the chain takes for TAC is the live chain's); the box releases `amount × 1e10` base units for `CHAIN.deposit(asset, shares,
+  the chain takes for TAC is the live chain's; a live chain that cannot pay now leaves the credit owed to the box for a later call,
+  and the box's own balance moves anyway); the box releases `amount × 1e10` base units for `CHAIN.deposit(asset, shares,
   amount, body, refund)`; and it pays `tip` base units of the same token to `tipTo`, or to whoever sent the call when `tipTo` is
   zero. The call reverts as a whole unless the box holds the deposit and the tip in the token the chain takes for the asset and the
   chain takes the deposit (a retired chain, a rate that has passed the deposit, and anything else its rules refuse leave the box as

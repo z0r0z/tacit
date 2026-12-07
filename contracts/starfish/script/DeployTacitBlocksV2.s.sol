@@ -50,8 +50,9 @@ interface ICreateX {
 ///         deployed, as are Permit2 (the canonical one, with code), which the zap takes, and the live Tacit chain (whose `TAC` must
 ///         be the chain's TAC), which the boxes take. From the environment:
 ///         - ZIREN_VERIFIER: the streaming shrink entry, already deployed by its own tooling;
-///         - RELATION_ID and EMPTY_ROOT: the spend relation's id and its empty note tree's root (a block's `block.json` carries
-///           both as `relation` and `emptyRoot`);
+///         - RELATION_ID and EMPTY_ROOT: the spend relation's id and its empty note tree's root (a real block's `block.json`
+///           carries both as `relation` and `emptyRoot`; a test fixture's are a stand-in relation's). The script refuses any
+///           EMPTY_ROOT but the empty tree's under the hasher, and the chain keeps it in its code (`EMPTY_NOTE_ROOT`);
 ///         - CAP_ETH, CAP_TAC, CAP_DAI, CAP_WSTETH: the most base units the chain holds for each asset's notes at first, counted in
 ///           whole value units (default the pilot's: 10 ETH, 100,000 TAC, 25,000 DAI and 10 wstETH; type(uint256).max for none),
 ///           which the ops multisig sets anew after (`setCaps`);

@@ -9,7 +9,7 @@
 //!    position and its 32 siblings in the frozen note tree, and the frozen nullifier tree's record just below its nullifier, which
 //!    shows the nullifier never entered (`NfLow`, from the node's `GET /exodus` or the wallet's own `NfTree`). Each pays its
 //!    shares at the frozen pool's rate into `owed`, which `withdraw(asset, to)` pays out. One call carries at most EXITS_PER_CALL
-//!    notes (each costs about 2.8 million gas; a transaction takes at most 2^24).
+//!    notes (each costs about 2.7 million gas; a transaction takes at most 2^24).
 //!
 //! Binding reveals the spend secret, which the seed's notes share on every TacitBlocks v2 deployment (one address serves them all):
 //! from then on anyone can work out the nullifier of each of the wallet's notes on every one of them (its spends there are linked),
@@ -31,7 +31,7 @@ use tacit_spend_v2::DEPTH;
 use crate::boxes::keccak;
 use crate::wallet::{Note, Wallet};
 
-/// The most notes one `exit` call carries: each costs about 2.8 million gas, and a transaction takes at most 2^24.
+/// The most notes one `exit` call carries: each costs about 2.7 million gas, and a transaction takes at most 2^24.
 pub const EXITS_PER_CALL: usize = 5;
 /// `NfLow` as the wasm bindings take it: nullifier ‖ low value ‖ low next ‖ low index (u64 BE) ‖ low path (32 words).
 pub const WITNESS_LEN: usize = 32 * 3 + 8 + 32 * 32;

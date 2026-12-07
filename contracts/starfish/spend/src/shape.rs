@@ -1,7 +1,7 @@
 //! The one shape a spend proof has. The AIR and the proof parameters fix the length of every list in a proof but one kind: a Merkle
 //! multiproof sends one sibling per level for each query whose path no other query's covers, so its length depends on where the
-//! queries land, and is at most the queries times the tree's height. `holds` checks every length against these constants, reading
-//! lengths only, so the verifier is handed nothing but proofs of the shape an honest prover makes, whatever bytes a queue entry
+//! queries land, and is at most the queries times the tree's height. `holds` checks every length against these constants (and that
+//! each grinding witness is zero, where the parameters grind nothing), so the verifier is handed nothing but proofs of the shape an honest prover makes, whatever bytes a queue entry
 //! carries. The tests work each constant out from the AIR and the parameters, and check an honest proof against all of them.
 //!
 //! The opening rounds, in the order the verifier opens them, and what each commits:
