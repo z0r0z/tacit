@@ -2,13 +2,13 @@
 //! node hash and empty roots, and the proof check.
 //!
 //! A digest (root, nullifier, leaf) is its eight field elements as 4-byte big-endian words, each below KoalaBear's modulus. The body
-//! hash is eight such words below 2^30 (`tacit_block_v2::body_hash`). The asset word holds 1 (ETH) or 2 (TAC). A value word holds a
-//! u64.
+//! hash is eight such words below 2^30 (`tacit_block_v2::body_hash`). The asset word holds 1 to 4 (ETH, TAC, DAI, wstETH). A value
+//! word holds a u64.
 
 use crate::{compress, verify, zeros, Digest, Statement, DEPTH, F};
 use p3_field::{PrimeCharacteristicRing, PrimeField32};
 use std::sync::OnceLock;
-use tacit_block_v2::{Relation, PUBLICS, TREE_DEPTH};
+use tacit_block_v2::{Relation, ASSETS, PUBLICS, TREE_DEPTH};
 
 /// What the relation id names; change it with any change to the AIR or the parameters.
 pub const ID_DESCRIPTION: &str = "tacit-spend-v2 plonky3 0d803737b681774186cd283b1fd2d8e493655c82 koalabear quintic sha256 hiding 5 rows 128 blowup 2^6 queries 30 pow 20 arity 2^3";
@@ -45,7 +45,7 @@ fn value_of(w: &[u8; 32]) -> Option<u64> {
 
 /// The statement ten public words state, when they are this relation's.
 pub fn statement_of(p: &[[u8; 32]; PUBLICS]) -> Option<Statement> {
-    let asset = value_of(&p[2]).filter(|a| *a == 1 || *a == 2)?;
+    let asset = value_of(&p[2]).filter(|a| (1..=ASSETS as u64).contains(a))?;
     Some(Statement {
         root: digest_of(&p[0])?,
         body: digest_of(&p[1])?,

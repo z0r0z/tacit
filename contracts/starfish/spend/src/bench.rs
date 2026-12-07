@@ -1,6 +1,8 @@
 //! Real blocks for benches and the zkVM hosts (feature `bench`): spends proven with the relation, built into the block program's input
-//! as a leader builds it. `blocks(n)` gives a block of n ETH deposits on a new chain, then a block of n spends of those notes: two
-//! outputs each, and every other spend exits 10 units to an address while the rest pay whoever lands the block a fee of 1.
+//! as a leader builds it. `blocks(n)` gives a block of n ETH deposits on a new chain, each buying as many shares as it pays units (the
+//! first rate is one), then a block of n spends of those notes: two outputs each, every spend paying at least ETH's least fee (1,000
+//! shares at that rate), and every other one exiting 10,000 shares (9,990 units, less the exit fee) to an address while the rest pay
+//! twice the least, the half above it a tip that stays in the pool (the blocks name no one for their tips).
 //! `blocks_for` builds the same for a given landing contract (chain id, address) and block times, to land them on it.
 
 use crate::relation::{digest_of, word_of, SpendRelation};
@@ -67,7 +69,7 @@ impl Chain {
         for k in &keys {
             self.nfs.insert(k);
         }
-        let (next, _, data) = blk::apply::<SpendRelation>(&b.prev, &b.own, &b.queued, &b.members, &b.nfw, b.time).unwrap();
+        let (next, _, data) = blk::apply::<SpendRelation>(&b.prev, &b.own, &b.queued, &b.members, &b.nfw, b.time, b.fee_to).unwrap();
         self.state = next;
         self.leaves.extend(data.outputs.iter().map(|o| digest_of(o[..32].try_into().unwrap()).unwrap()));
     }
@@ -96,7 +98,7 @@ pub fn memos(n: usize) -> Vec<Vec<u8>> {
     m
 }
 
-/// A block of n ETH deposits (100 + i units each, one note each) on a new chain, then a block of n spends of those notes.
+/// A block of n ETH deposits (100,000 + i units each, one note each) on a new chain, then a block of n spends of those notes.
 pub fn blocks(n: usize) -> (BlockIn, BlockIn) {
     blocks_for(n, 31337, &[0x11; 20], [1, 2])
 }
@@ -108,7 +110,7 @@ pub fn blocks_for(n: usize, chain_id: u64, lander: &[u8; 20], times: [u64; 2]) -
     let mut own = vec![];
     let mut notes = vec![];
     for i in 0..n as u32 {
-        let (secret, rho, value) = (d(1000 + i), [F::from_u32(i), F::from_u32(7), F::from_u32(9)], 100 + i as u64);
+        let (secret, rho, value) = (d(1000 + i), [F::from_u32(i), F::from_u32(7), F::from_u32(9)], 100_000 + i as u64);
         let note = Output { owner: owner_of(&secret), rho, value };
         let lf = leaf(&note.owner, &rho, eth, value);
         let memo = vec![i as u8; blk::MEMO_LEN];
@@ -126,7 +128,8 @@ pub fn blocks_for(n: usize, chain_id: u64, lander: &[u8; 20], times: [u64; 2]) -
         let i = i as u32;
         let index = c.leaves.iter().position(|l| l == lf).unwrap();
         let input = Input { secret: *secret, rho: *rho, value: *value, index: index as u32, path: c.path(index) };
-        let (exit, fee) = if i % 2 == 0 { (10, 0) } else { (0, 1) };
+        // after the deposits the rate is one: 10,000 shares are worth 10,000 units and pay 9,990 less the exit fee
+        let (exit, paid, fee) = if i % 2 == 0 { (10_000, 9_990, 1_000) } else { (0, 0, 2_000) };
         let o0 = Output { owner: owner_of(&d(2000 + i)), rho: [F::from_u32(i), F::from_u32(8), F::ONE], value: 60 };
         let o1 = Output { owner: owner_of(secret), rho: [F::from_u32(i), F::from_u32(8), F::TWO], value: value - 60 - exit - fee };
         let leaves = [&o0, &o1].map(|o| leaf(&o.owner, &o.rho, eth, o.value));
@@ -134,7 +137,7 @@ pub fn blocks_for(n: usize, chain_id: u64, lander: &[u8; 20], times: [u64; 2]) -
         let data = SpendData {
             memo_hashes: [blk::memo_hash(&memos[0]), blk::memo_hash(&memos[1])],
             dest: if exit > 0 { Dest::Address(BOB) } else { Dest::None },
-            amounts: [0, exit],
+            amounts: [0, paid],
             salt: [0x80 | i as u8; 32],
         };
         let s = blk::Spend {

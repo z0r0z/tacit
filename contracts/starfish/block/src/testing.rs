@@ -149,16 +149,22 @@ impl Chain {
         }
     }
 
-    /// Builds and applies a block of `own` spends and the next `queued` entries; the chain moves only if it applies.
+    /// Builds and applies a block of `own` spends and the next `queued` entries that names no one for its tips; the chain moves only
+    /// if it applies.
     pub fn block(&mut self, own: &[SpendIn], queued: &[Vec<u8>], time: u64) -> Result<Built, String> {
+        self.block_to(own, queued, time, [0u8; 20])
+    }
+
+    /// `block`, its tips paid to `fee_to`.
+    pub fn block_to(&mut self, own: &[SpendIn], queued: &[Vec<u8>], time: u64, fee_to: [u8; 20]) -> Result<Built, String> {
         let members: Vec<Vec<Option<NfMember>>> = queued.iter().map(|p| self.answers(p)).collect();
         let (taken, keys) = plan::<Sham>(&self.state, own, queued, &members)?;
         let mut nfs = self.nfs.clone();
         let nfw: Vec<NfWitness> = keys.iter().map(|k| nfs.insert(k)).collect();
-        let input = BlockIn { prev: self.state.clone(), own: own.to_vec(), queued: queued.to_vec(), members: members.clone(), nfw: nfw.clone(), time, fee_to: [0u8; 20] };
+        let input = BlockIn { prev: self.state.clone(), own: own.to_vec(), queued: queued.to_vec(), members: members.clone(), nfw: nfw.clone(), time, fee_to };
         let bytes = input.to_bytes();
         assert_eq!(BlockIn::from_bytes(&bytes).as_ref(), Some(&input), "the block program's input reads back");
-        let (next, out, data) = apply::<Sham>(&self.state, own, queued, &members, &nfw, time)?;
+        let (next, out, data) = apply::<Sham>(&self.state, own, queued, &members, &nfw, time, fee_to)?;
         assert_eq!(run::<Sham>(&bytes), Ok(out.encode()), "the block program run on its input commits the block's words");
         assert_eq!(next.nf_root, nfs.root(), "the full tree and the block agree");
         self.state = next;
