@@ -25,8 +25,8 @@ export function makeCounter(call) {
       if (r.status !== 200 || !r.body) throw fail(r, 'the liquidity provider did not give its terms');
       return r.body;
     },
-    async quote(amount, { lineage = false } = {}) {
-      const r = await call('POST', '/quote', { amount: String(amount), ...(lineage ? { lineage: true } : {}) });
+  async quote(amount, { lineage = false, lineageClass = null } = {}) {
+      const r = await call('POST', '/quote', { amount: String(amount), ...(lineage ? { lineage: true } : {}) }, ...(typeof lineageClass === 'string' && lineageClass ? { lineageClass } : {}));
       if (r.status !== 200 || !r.body) throw fail(r, 'no quote');
       return r.body;
     },
