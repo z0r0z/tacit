@@ -26,6 +26,9 @@ export function twoStep(packet, digest) {
   return [{ data: hexOf(calldataOf('begin(bytes,bytes32)', ['bytes', 'bytes32'], [packet, digest])) }, { selector: hexOf(calldataOf('finish(bytes)', ['bytes'], ['0x']).subarray(0, 4)), context: true }];
 }
 
+/// The gas the settlement's calls from `from` on may take at most: what each names, else one transaction's cap.
+export const settlementGas = (calls, from = 0) => calls.slice(from).reduce((g, c) => g + BigInt(c.gas ?? TX_GAS_CAP), 0n);
+
 /// The most a recorded state a streaming step carries forward can add to its call (the build's states are a few KB).
 export const STATE_BOUND_BYTES = 8_192;
 

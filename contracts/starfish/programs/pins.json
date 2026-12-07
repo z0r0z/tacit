@@ -1,5 +1,6 @@
 {
   "sp1": { "elf_sha256": "17ef48799d3c5281c203de2d51e2b4bf91a5c35488f561d00c940c028636d76a", "vkey": "0x00de2d8ab2fc98246b6fdb690558a3c63cf942619513959cf132975a495936fa" },
   "ziren": { "elf_sha256": "55918e47481ded4c1f57fffac1c91a5efc1af8d1c67ab692c0eff44517c2c50f", "program_vkey": "0x0055a02f374e960775f3b6a82f1dfdbfe57437750e9b1e199ea691cec63ed082", "entry_codehash": null },
+  "ziren_zk": { "commit": "e8f7f173078bf25f56c3ed53246828f77297c315", "tree": "2556654377ae7506c13a79a828004884920df134", "base": "d991994cb289fa335270f2b8f214132ddc1bc5f8", "toolchain": "nightly-2026-09-17", "features": "zk", "shrink_key_id": "0xe76bc7093231c8a7a630687d99e89704ae3841a34667d7c17e05c35b70817d95" },
   "exodus": { "hasher_codehash": "0x3bac39f6016db38f9ed0626d2ece0dac6da9ef4347222bf6a1ff704c581fb7ea" }
 }
