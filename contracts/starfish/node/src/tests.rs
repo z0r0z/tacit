@@ -921,3 +921,54 @@ fn the_address_book_serves_whole_addresses_by_the_wallets_short_form_and_queues_
     assert!(l.handle("POST", "/address", &json!({ "address": whole }), T1, true, None).is_ok());
     let _ = std::fs::remove_file(&file);
 }
+
+#[test]
+fn an_exits_announcement_goes_with_its_spend_through_a_restart_and_into_its_block() {
+    let file = std::env::temp_dir().join(format!("tacit-node-v2-announce-{}.json", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    let path = Some(file.to_string_lossy().to_string());
+    let mut l = Leader::<Sham>::with_mempool_file(chain(), UNCAPPED, path.clone());
+    let d = deposit(ETH_ASSET, 1, 5_000_000_000, 1);
+    submit(&mut l, &d).unwrap();
+    known(&mut l, &[&d], T1 + 7 * DAY);
+    let first = build_and_land(&mut l, json!({ "time": T1, "feeTo": hx(&TIPS) }));
+    assert_eq!(first["announces"], json!([]));
+    let (r1, eth) = (l.node().state.notes.root, l.node().state.pools[0]);
+    let one_time = [0x5au8; 20];
+    let exit = make(ETH_ASSET, r1, [nfk(1), Z], [leaf(6), Z], [0, 10_000_000, MIN_FEE[0] as u64], Dest::Address(one_time), [0, eth.paid_out(0, 10_000_000)], 6);
+    let key = format!("0x02{}", "11".repeat(32));
+    let post = |l: &mut Leader<Sham>, m: &Made, a: Value| l.handle("POST", "/spend", &json!({ "payload": hx(&m.payload), "announce": a }), T1, false, CLIENT);
+
+    // only an announcement of its one form is taken, and only with an exit to an address
+    for bad in [
+        json!({ "ephemeralPublicKey": format!("0x04{}", "11".repeat(32)), "viewTag": "0x7f" }),
+        json!({ "ephemeralPublicKey": key, "viewTag": "0x7f7f" }),
+        json!({ "ephemeralPublicKey": key, "viewTag": "0x7f", "scheme": 2 }),
+        json!({ "ephemeralPublicKey": key, "viewTag": "0x7f", "scheme": 3 }),
+        json!({ "viewTag": "0x7f" }),
+    ] {
+        assert_eq!(post(&mut l, &exit, bad.clone()).unwrap_err().0, 400, "{bad}");
+    }
+    let transfer = send(ETH_ASSET, r1, 1, 7, MIN_FEE[0] as u64, 7);
+    assert!(post(&mut l, &transfer, json!({ "ephemeralPublicKey": key, "viewTag": "0x7f" })).unwrap_err().1.contains("an exit to an address"));
+    assert!(get(&mut l, "/mempool")["spends"].as_array().unwrap().is_empty(), "nothing was admitted, and nothing refused for good");
+    assert_eq!(submit(&mut l, &transfer).unwrap()["status"], "queued", "the same spend without it is taken");
+    admin(&mut l, "/drop", json!({ "ids": [transfer.id()] })).unwrap();
+    let pq_key = format!("0x03{}", "22".repeat(32 + 1088));
+    assert!(post(&mut l, &exit, json!({ "ephemeralPublicKey": pq_key, "viewTag": "0x01", "scheme": 3 })).is_ok(), "ERC-8441's post-quantum form");
+    admin(&mut l, "/drop", json!({ "ids": [exit.id()] })).unwrap();
+    assert_eq!(post(&mut l, &exit, json!({ "ephemeralPublicKey": key, "viewTag": "0x7f" })).unwrap()["status"], "queued");
+
+    // it is written down with its spend, and admitted again with it after a restart
+    let written: Vec<Value> = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(written, vec![json!({ "payload": hx(&exit.payload), "announce": { "scheme": 1, "ephemeralPublicKey": key, "viewTag": "0x7f" } })]);
+    let mut again = Leader::<Sham>::with_mempool_file(chain(), UNCAPPED, path);
+    admin(&mut again, "/landed", json!({ "publicValues": first["publicValues"], "lists": first["lists"] })).unwrap();
+    assert_eq!(admin(&mut again, "/restore", json!({})).unwrap(), json!({ "restored": 1, "refused": [] }));
+
+    // the block that takes the spend names the announcement with its exit's asset and address
+    let b = build_and_land(&mut again, json!({ "time": T1 + 60, "feeTo": hx(&TIPS) }));
+    assert_eq!(b["includes"], json!([exit.id()]));
+    assert_eq!(b["announces"], json!([{ "asset": hx(&ETH_ASSET), "exitTo": hx(&one_time), "announce": { "scheme": 1, "ephemeralPublicKey": key, "viewTag": "0x7f" } }]));
+    let _ = std::fs::remove_file(&file);
+}

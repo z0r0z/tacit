@@ -30,7 +30,10 @@
 //!   GET  /pending-notes          the new notes of the payments waiting (not deposits), one list sorted by leaf, as a block lists them
 //!   GET  /receipt/ID             a submission: queued, landed in a block, or refused (with why)
 //!   GET  /mempool?safeUntil=T    the ids of what waits, and how many a block that may land up to T could take
-//!   POST /spend   { payload }    → { id, status }: a spend as the bytes `TacitBlocksV2.force` takes, the one form a wallet hands over
+//!   POST /spend   { payload, announce? } → { id, status }: a spend as the bytes `TacitBlocksV2.force` takes, the one form a wallet hands
+//!                                over. `announce` { scheme? (1, or 3 for ERC-8441's post-quantum one), ephemeralPublicKey, viewTag }: for an
+//!                                exit to a one-time (stealth) address, the ERC-5564 announcement the leader sends before paying it out
+//!                                (only its shape is checked: 33 bytes, or 1,121 for scheme 3, starting 02 or 03, and a one-byte tag)
 //!   POST /forced  { payload }    → { payload, hash, header }: the bytes `force` takes for a spend no leader takes, checked as /spend checks one
 //!   POST /address { address }    → { short }: keeps a whole v2 address by its hash (addresses.rs), in TACIT_NODE_ADDRESSES if set
 //!   GET  /address/SHORT          → { address, short }: the whole address for a short one; the asker checks it against the short form
@@ -42,8 +45,9 @@
 //! The leader's own (`Authorization: Bearer $TACIT_NODE_ADMIN`, or, with none set, a loopback caller; `/landed`, `/queued` and
 //! `/deposited` take the caller's word for what Ethereum holds, so the public must never reach these):
 //!   POST /build       { time, feeTo?, caps?, take?, skip?, max?, maxBytes?, safeUntil?, exclude?, excludeDeposits?, only? } → the next
-//!                     block: the program's input, the public values, the lists and their memos, and the refund address of the pending
-//!                     deposit the landing takes in for each deposit record (`lists.refunds`). `caps` are the four caps the landing
+//!                     block: the program's input, the public values, the lists and their memos, the refund address of the pending
+//!                     deposit the landing takes in for each deposit record (`lists.refunds`), and the announcements of its spends' exits
+//!                     (`announces`: { asset, exitTo, announce }). `caps` are the four caps the landing
 //!                     contract holds in force at `time` (`capsAt`, value units as strings), kept for the blocks after until given again
 //!                     or a landed block names others (default: the node's). `take` is how many of the queue's next entries it
 //!                     reaches, and `skip` (at most `take`) how many of the first of those it passes over unread, by their payload hashes
@@ -79,7 +83,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Read;
 use std::net::IpAddr;
-use tacit_block_v2::{self as blk, Pool, Relation, Spend, SpendIn, ASSETS, DEPOSIT_LEN, EXIT_LEN, MAX_FORCED_LEN, MEMO_LEN, MIN_FEE};
+use tacit_block_v2::{self as blk, Dest, Pool, Relation, Spend, SpendIn, ASSETS, DEPOSIT_LEN, EXIT_LEN, MAX_FORCED_LEN, MEMO_LEN, MIN_FEE};
 
 /// A pending deposit as the landing contract keeps it: its record and its refund address.
 type Kept = ([u8; DEPOSIT_LEN], [u8; 20]);
@@ -197,6 +201,39 @@ struct Entry {
     /// When it was admitted (unix seconds), and the client address it came from (none for one admitted again after a restart).
     at: u64,
     from: Option<IpAddr>,
+    /// The ERC-5564 announcement of its exit to a one-time address, when its sender handed one over (`clean_announce`'s form).
+    announce: Option<Value>,
+}
+
+/// A waiting spend as TACIT_NODE_MEMPOOL keeps it: its bytes in hex, or { payload, announce } when it carries an announcement.
+fn saved_form(e: &Entry) -> Value {
+    match &e.announce {
+        Some(a) => json!({ "payload": hx(&e.payload), "announce": a }),
+        None => Value::String(hx(&e.payload)),
+    }
+}
+
+/// An announcement as POST /spend takes one, in its one form, or why not: { scheme (1, or 3 for ERC-8441's post-quantum one, whose key is a
+/// secp256k1 key and an ML-KEM-768 ciphertext), ephemeralPublicKey (33 or 1,121 bytes, starting 02 or 03), viewTag (one byte) }.
+fn clean_announce(a: &Value) -> Result<Value, String> {
+    let scheme = match &a["scheme"] {
+        Value::Null => 1,
+        v => v.as_u64().ok_or("announce.scheme: 1 or 3")?,
+    };
+    let key = hexv(&a["ephemeralPublicKey"]).map_err(|e| format!("announce.ephemeralPublicKey: {e}"))?;
+    let tag = hexv(&a["viewTag"]).map_err(|e| format!("announce.viewTag: {e}"))?;
+    let len = match scheme {
+        1 => 33,
+        3 => 33 + 1088,
+        _ => return Err("announce.scheme: 1 or 3".into()),
+    };
+    if key.len() != len || !matches!(key[0], 2 | 3) {
+        return Err(format!("announce.ephemeralPublicKey: {len} bytes starting 02 or 03 for scheme {scheme}"));
+    }
+    if tag.len() != 1 {
+        return Err("announce.viewTag: one byte".into());
+    }
+    Ok(json!({ "scheme": scheme, "ephemeralPublicKey": hx(&key), "viewTag": hx(&tag) }))
 }
 
 impl Entry {
@@ -249,7 +286,8 @@ pub struct Leader<R> {
     /// Where what waits is written after every change (TACIT_NODE_MEMPOOL), and what was there at start (or before a reset), admitted
     /// again on POST /restore.
     mempool_file: Option<String>,
-    saved: Vec<String>,
+    /// Each as written: the spend's bytes in hex, or { payload, announce } for one that carried an announcement.
+    saved: Vec<Value>,
     written: Vec<String>,
 }
 
@@ -262,7 +300,7 @@ impl<R: Relation> Leader<R> {
     /// The leader of the chain bound to `chain` whose pools hold at most `caps`, what waits written to `mempool_file` (and what is there
     /// now admitted on POST /restore).
     pub fn with_mempool_file(chain: [u8; 32], caps: [u64; ASSETS], mempool_file: Option<String>) -> Leader<R> {
-        let saved = mempool_file.as_ref().and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok()).unwrap_or_default();
+        let saved = mempool_file.as_ref().and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice::<Vec<Value>>(&b).ok()).unwrap_or_default();
         Leader {
             node: Node::genesis_capped(chain, caps),
             pending: vec![],
@@ -300,7 +338,7 @@ impl<R: Relation> Leader<R> {
         if ids == self.written {
             return;
         }
-        let all: Vec<String> = self.pending.iter().map(|e| hx(&e.payload)).collect();
+        let all: Vec<Value> = self.pending.iter().map(saved_form).collect();
         let tmp = format!("{f}.tmp");
         match std::fs::write(&tmp, serde_json::to_vec(&all).unwrap_or_default()).and_then(|_| std::fs::rename(&tmp, &f)) {
             Ok(()) => self.written = ids,
@@ -311,7 +349,11 @@ impl<R: Relation> Leader<R> {
     fn restore(&mut self, now: u64) -> Value {
         let (mut restored, mut refused) = (0u32, vec![]);
         for p in std::mem::take(&mut self.saved) {
-            match hexv(&Value::String(p)).and_then(|b| self.spend(&b, now, None)) {
+            let (payload, announce) = match &p {
+                Value::Object(_) => (&p["payload"], clean_announce(&p["announce"]).ok()),
+                _ => (&p, None),
+            };
+            match hexv(payload).and_then(|b| self.spend(&b, now, None, announce)) {
                 Ok(_) => restored += 1,
                 Err(why) => refused.push(why),
             }
@@ -321,7 +363,7 @@ impl<R: Relation> Leader<R> {
 
     fn reset(&mut self) -> Value {
         let chain = self.node.state.chain;
-        let kept: Vec<String> = self.pending.drain(..).map(|e| hx(&e.payload)).collect();
+        let kept: Vec<Value> = self.pending.drain(..).map(|e| saved_form(&e)).collect();
         self.saved.extend(kept);
         self.node = Node::genesis_capped(chain, self.node.caps);
         self.queue.clear();
@@ -439,7 +481,7 @@ impl<R: Relation> Leader<R> {
         let outputs = (0..2).filter(|&i| s.out[i] != [0u8; 32]).map(|i| (s.out[i], f.memos[i].to_vec())).collect();
         let deposit = (s.dep > 0).then(|| blk::deposit_record(&s.asset, s.dep, &s.body, f.data.amounts[0]));
         let spend = SpendIn { publics: f.publics, proof: payload[f.proof.0..f.proof.1].to_vec(), data: f.data.clone() };
-        Ok(Entry { id: hex::encode(blk::payload_hash(payload)), payload: payload.to_vec(), spend, s, keys, outputs, deposit, at: now, from })
+        Ok(Entry { id: hex::encode(blk::payload_hash(payload)), payload: payload.to_vec(), spend, s, keys, outputs, deposit, at: now, from, announce: None })
     }
 
     fn verified(&self, e: &Entry) -> Result<(), String> {
@@ -452,7 +494,7 @@ impl<R: Relation> Leader<R> {
 
     /// A spend handed in: read and checked on its own (its proof last, the one check that costs), against what waits, and alone against
     /// the chain by a trial block.
-    fn spend(&mut self, payload: &[u8], now: u64, from: Option<IpAddr>) -> Result<Value, String> {
+    fn spend(&mut self, payload: &[u8], now: u64, from: Option<IpAddr>, announce: Option<Value>) -> Result<Value, String> {
         let id = hex::encode(blk::payload_hash(payload));
         if let Some(why) = self.refused.get(&id) {
             return Err(why.clone());
@@ -463,13 +505,18 @@ impl<R: Relation> Leader<R> {
         if self.pending.len() >= MAX_PENDING {
             return Err("the mempool is full".into());
         }
-        let e = match self.parse(payload, now, from) {
+        let mut e = match self.parse(payload, now, from) {
             Ok(e) => e,
             Err(why) => {
                 self.refuse(&id, why.clone());
                 return Err(why);
             }
         };
+        // (refused as asked, not for good: the same spend may come again without it)
+        if announce.is_some() && !matches!(e.spend.data.dest, Dest::Address(_)) {
+            return Err("an announcement goes with an exit to an address".into());
+        }
+        e.announce = announce;
         if self.pending.iter().any(|p| p.keys.iter().any(|k| e.keys.contains(k))) {
             return Err("a note it spends is being spent by a spend already waiting".into());
         }
@@ -655,6 +702,13 @@ impl<R: Relation> Leader<R> {
         let refunds: Vec<String> = built.data.deposits.iter().map(|d| refund_of.get(d).map(|r| hx(r)).ok_or("a deposit with no refund address")).collect::<Result<_, _>>()?;
         let leaves: Vec<[u8; 32]> = built.data.outputs.iter().map(|o| o[..32].try_into().expect("a leaf")).collect();
         let ids: Vec<String> = chosen.iter().map(|e| e.id.clone()).collect();
+        let announces: Vec<Value> = chosen
+            .iter()
+            .filter_map(|e| match (&e.announce, &e.spend.data.dest) {
+                (Some(a), Dest::Address(to)) => Some(json!({ "asset": hx(&e.s.asset), "exitTo": hx(to), "announce": a })),
+                _ => None,
+            })
+            .collect();
         let result = json!({
             "input": hx(&built.input.to_bytes()),
             "publicValues": hx(&built.out.encode()),
@@ -662,6 +716,7 @@ impl<R: Relation> Leader<R> {
             "time": time,
             "feeTo": hx(&fee_to),
             "includes": ids,
+            "announces": announces,
             "queueTaken": take,
             "skipped": pass,
             "taken": built.taken,
@@ -907,7 +962,11 @@ impl<R: Relation> Leader<R> {
             }
             ("POST", "/spend") => {
                 let p = hexv(&body["payload"]).map_err(bad)?;
-                self.spend(&p, now, ip.filter(|_| !admin)).map_err(bad)
+                let announce = match &body["announce"] {
+                    Value::Null => None,
+                    a => Some(clean_announce(a).map_err(bad)?),
+                };
+                self.spend(&p, now, ip.filter(|_| !admin), announce).map_err(bad)
             }
             ("POST", "/forced") => {
                 let p = hexv(&body["payload"]).map_err(bad)?;
