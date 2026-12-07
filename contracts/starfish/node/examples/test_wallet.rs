@@ -92,7 +92,7 @@ fn main() {
     let asset = || u32::try_from(int(&op["asset"])).unwrap_or_else(|_| fail("an asset"));
     let tip = int(op.get("tip").unwrap_or(&json!(0)));
     let out = match op["kind"].as_str().unwrap_or_else(|| fail("op.kind")) {
-        "address" => json!({ "address": hx(&w.address().to_bytes()) }),
+        "address" => json!({ "address": hx(&w.address().to_bytes()), "short": hx(&w.address().fingerprint()) }),
         "balance" => json!({
             "height": w.height(),
             "balances": (1..=4).map(|a| w.balance(a).to_string()).collect::<Vec<_>>(),

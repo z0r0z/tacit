@@ -19,6 +19,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { keccak_256, sha256 } from '../dapp/vendor/tacit-deps.min.js';
 import { calldata, calldataOf, returned, decode, encode, landCalldata, topic, eventArgs, decodeLand, hexOf, bytesOf, wordOf, capsOf } from '../starfish-leader/abi.mjs';
+import { registrationCalldata, addressFromCalldata, REGISTRY, SCHEME } from '../starfish-leader/registry.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
@@ -129,6 +130,12 @@ async function main() {
   const dir = mkdtempSync(join(tmpdir(), 'starfish-leader-'));
   procs.push(spawn('anvil', ['--port', String(PORT), '--chain-id', String(CHAIN_ID), '--block-time', '1', '--silent'], { stdio: 'ignore' }));
   for (let i = 0; i < 60; i++) { try { await rpc('eth_blockNumber'); break; } catch { await sleep(500); } }
+  // the ERC-6538 registry and ERC-5564 announcer at their mainnet addresses, with mainnet's code
+  const stealth = JSON.parse(readFileSync(join(STARFISH, 'test/fixtures/stealth-contracts.json'), 'utf8'));
+  for (const c of [stealth.registry, stealth.announcer]) {
+    await rpc('anvil_setCode', [c.address, c.code]);
+    assert.equal(hexOf(keccak_256(bytesOf(await rpc('eth_getCode', [c.address, 'latest'])))), c.codehash);
+  }
   const mocks = join(dir, 'mocks');
   mkdirSync(join(mocks, 'src'), { recursive: true });
   writeFileSync(join(mocks, 'foundry.toml'), '[profile.default]\nsrc = "src"\nout = "out"\nsolc = "0.8.39"\nevm_version = "prague"\noptimizer = true\nbytecode_hash = "none"\ncbor_metadata = false\n');
@@ -230,6 +237,52 @@ writeFileSync(out + '.calls', lines.map((l) => JSON.stringify(l)).join('\\n') + 
   const depositOnChain = async (who, d) => tx(who.eth, blocks, calldata('TacitBlocksV2', 'deposit', [d.asset, BigInt(d.shares), BigInt(d.amount), d.body, d.refund]), d.asset === assetWord(ETH) ? BigInt(d.amount) * UNIT : 0n);
   const deposit = async (who, asset, amount, tip = 0) => { const b = await wallet(who, { kind: 'deposit', asset, amount, tip, refund: who.eth }); await depositOnChain(who, b.deposit); return b; };
   const height = async () => Number(await one('height'));
+
+  // ──────────────────── addresses: the node's book and the registry ────────────────────
+  // a registration as a wallet makes one: the registry's EIP-712 entry for the address's hash, signed by the tacit1 key's Ethereum address
+  const regCall = async (sig, types = [], args = [], out = ['uint256']) => decode(out, bytesOf(await ethCall(REGISTRY, calldataOf(sig, types, args))))[0];
+  const signRegistration = async (key, hash) => {
+    const who = execFileSync('cast', ['wallet', 'address', '--private-key', key], { encoding: 'utf8' }).trim().toLowerCase();
+    const nonce = await regCall('nonceOf(address)', ['address'], [who]);
+    const typeHash = await regCall('ERC6538REGISTRY_ENTRY_TYPE_HASH()', [], [], ['bytes32']);
+    const domain = await regCall('DOMAIN_SEPARATOR()', [], [], ['bytes32']);
+    const entry = keccak_256(encode(['bytes32', 'uint256', 'bytes32', 'uint256'], [typeHash, BigInt(SCHEME), hexOf(keccak_256(bytesOf(hash))), nonce]));
+    const digest = keccak_256(new Uint8Array([0x19, 0x01, ...bytesOf(domain), ...entry]));
+    return { who, sig: execFileSync('cast', ['wallet', 'sign', '--no-hash', hexOf(digest), '--private-key', key], { encoding: 'utf8' }).trim() };
+  };
+  const stored = async (who) => hexOf(bytesOf(await regCall('stealthMetaAddressOf(address,uint256)', ['address', 'uint256'], [who, BigInt(SCHEME)], ['bytes'])));
+  {
+    const mine = await wallet(ALICE, { kind: 'address' });
+    const whole = 'tacit2:' + mine.address.slice(2), short = 'tacit2:' + mine.short.slice(2);
+    assert.equal((await api('POST', '/address', { address: whole })).short, short, 'the node\'s hash of an address is the wallet\'s short form');
+    assert.equal((await api('GET', `/address/${short}`)).address, whole);
+    // through the node: the leader sends it, the registry keeps the hash and the transaction carries the whole address
+    const reg = await signRegistration('0x' + '11'.repeat(32), mine.short);
+    assert.equal((await api('POST', '/register', { registrant: reg.who, signature: reg.sig, address: whole })).status, 'waiting');
+    const sent = await waitFor('the registration sent', async () => { const s = await api('GET', `/register/${reg.who}`); if (s.status === 'refused') throw new Error(s.error); return s.status === 'sent' && s.tx; }, 60);
+    const rc = await receipt(sent);
+    assert.equal(rc.status, '0x1');
+    assert.equal(rc.from.toLowerCase(), LEADER.addr, 'the leader pays for it');
+    assert.equal(await stored(reg.who), mine.short, 'the registry keeps the 32-byte hash');
+    const input = (await rpc('eth_getTransactionByHash', [sent])).input;
+    assert.equal(addressFromCalldata(input, mine.short), mine.address, 'the whole address is the last 1,254 bytes of its calldata');
+    // one the registry would refuse (signed for another hash) is given up on before it is sent
+    const bob = await wallet(BOB, { kind: 'address' });
+    const before = await rpc('eth_getTransactionCount', [LEADER.addr, 'latest']);
+    const forged = await signRegistration('0x' + '22'.repeat(32), '0x' + 'ab'.repeat(32));
+    await api('POST', '/register', { registrant: forged.who, signature: forged.sig, address: 'tacit2:' + bob.address.slice(2) });
+    const refused = await waitFor('the forged registration refused', async () => { const s = await api('GET', `/register/${forged.who}`); return s.status === 'refused' && s; }, 60);
+    assert.equal(await stored(forged.who), '0x');
+    assert.equal(await rpc('eth_getTransactionCount', [LEADER.addr, 'latest']), before, 'a refused registration costs the leader nothing');
+    // one sent around the node is read back from the registry into the node's book
+    const carol = await wallet({ seed: '0x' + '03'.repeat(32) }, { kind: 'address' });
+    const carolShort = 'tacit2:' + carol.short.slice(2);
+    assert.equal((await api('GET', `/address/${carolShort}`)).status, 404);
+    const direct = await signRegistration('0x' + '33'.repeat(32), carol.short);
+    await tx(DEPLOYER, REGISTRY, registrationCalldata({ registrant: direct.who, signature: direct.sig, hash: carol.short, address: carol.address }));
+    await waitFor('the registry\'s entry in the node\'s book', async () => (await api('GET', `/address/${carolShort}`)).address === 'tacit2:' + carol.address.slice(2), 60);
+    console.log(`addresses: the node serves a whole address by the wallet's short form; a registration sent by the leader keeps the hash (gas ${Number(rc.gasUsed)}) and carries the address; a forged one is refused unsent (${refused.error.slice(0, 60)}); one sent elsewhere is read back`);
+  }
 
   // after every block: the contract's state, note root, height and every asset's pool (what it holds for it) are the node's, and the node's record of
   // every block so far is what the block's Landed event says

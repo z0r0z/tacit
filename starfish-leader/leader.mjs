@@ -46,6 +46,8 @@
 //   When TURNS is TacitSeats, this leader also keeps each epoch's seed (turn() in the epoch's first blocks, ../tacit-leader/seed.mjs); a TURNS
 //   that names one leader (FixedTurns) has no seed to keep.
 //   FEE_*, PRICE_*, MIN_TIP_*, FEE_REFRESH_SECS (60)  the tips it suggests and takes (fees.mjs)
+//   REGISTRY, REGISTER, REGISTER_PER_HOUR, REGISTER_MAX_GWEI, REGISTER_SECS (5)  the registrations wallets hand the node, sent to the ERC-6538
+//                   registry from the leader's key, and the node's address book kept full from the registry (registry.mjs)
 
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync, existsSync, renameSync, rmSync } from 'node:fs';
@@ -63,6 +65,7 @@ import { exitsIn, movesIn, splitKey } from './exits.mjs';
 import { proveBoth, zirenLand, zirenDigest, stopAll } from './provers.mjs';
 import { settle, twoStep, readCalls, zirenVerified, fitsMempool } from './ziren.mjs';
 import { feeTerms, quote, blockReady, landCover } from './fees.mjs';
+import { makeRegistrar } from './registry.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const env = process.env;
@@ -626,6 +629,9 @@ async function main() {
     setInterval(() => keeper.keep().catch((e) => log({ seedNotKept: said(e) })), 3000);
     log({ seats: TURNS, keepsSeeds: true });
   }
+  // registrations go out one at a time from the leader's key like its other transactions, not waited on, so a landing is never held up by one
+  const registrar = makeRegistrar({ rpc, node, send: (to, data) => withTxLock(() => sendTx(rpc, KEY, to, data, { chainId, wait: false })), log, said, fromBlock: FROM_BLOCK });
+  setInterval(() => registrar.tick(), Number(env.REGISTER_SECS || 5) * 1000);
   for (;;) {
     try { await step(); } catch (e) { log({ error: said(e), ...(e?.attempts?.length > 1 ? { endpoints: e.attempts } : {}) }); }
     if (again) { again = false; continue; }
