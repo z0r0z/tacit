@@ -48,8 +48,11 @@ A block costs about 14.3M gas whatever it holds.
   enough. Later, SP1 can be dropped on 7 days' notice for a chain that rests on hashes alone.
 - **Exodus:** hashes only, no proof system at all.
 
-Ziren is ZKM's zero-knowledge virtual machine. Its compact proof, as it ships, reveals parts of a block that the chain hides, so
-Tacit runs its own fork that makes it zero-knowledge. Its verifier checks a proof over a few transactions, each under Ethereum's
+Ziren is ZKM's zero-knowledge virtual machine. Its compact proof, as it ships, is not zero-knowledge: it can reveal how a block's
+own spends fit together (which deposit funded which outputs, which spend paid which exit, and their amounts). It never reveals keys,
+note secrets, balances or memos, since every spend proof is zero-knowledge on its own. The pilot launches on that proof, under its
+caps. Tacit's own Ziren fork with a zero-knowledge proof is built and tested, and its on-chain verifier follows; the chain then
+retires to a successor that checks it, and notes move across privately. The verifier checks a proof over a few transactions, each under Ethereum's
 per-transaction gas cap. Each proof leg checks exactly one block program, fixed at deployment, and anyone can rebuild both programs
 from source and get the same bytes and keys (`contracts/starfish/programs/pins.sh`).
 
