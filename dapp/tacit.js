@@ -1,4 +1,5 @@
 import { secp } from './vendor/tacit-deps.min.js';
+import { assertNotPausedDeposit, assertDepositsOpen } from './deposit-pause.js';
 import { sha256 } from './vendor/tacit-deps.min.js';
 import { ripemd160 } from './vendor/tacit-deps.min.js';
 import { keccak_256 } from './vendor/tacit-deps.min.js';
@@ -3965,6 +3966,7 @@ const ethNamesBridge = {
       try { await provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] }); }
       catch { throw new Error('Switch your wallet to Ethereum mainnet to publish the record.'); }
     }
+    assertNotPausedDeposit({ to, data });
     return provider.request({ method: 'eth_sendTransaction', params: [{ from, to, data }] });
   },
 };
@@ -3997,6 +3999,7 @@ const evmTradeLaneWallet = {
     }
     const params = { from, to, data };
     if (value) params.value = value;
+    assertNotPausedDeposit(params);
     return provider.request({ method: 'eth_sendTransaction', params: [params] });
   },
 };
@@ -5712,8 +5715,7 @@ function decodeEnvelopeScript(script) {
       if (p + ln > script.length) return null;
       data = script.slice(p, p + ln); p += ln;
     }
-    else if (op === OP_FALSE) { data = new Uint8Array(0); }
-    else { return null; }
+    else { return null; } // an empty push (OP_0) in the body is not an envelope, matching the proving program's parser
     pushes.push(data);
   }
   if (!sawEndif) return null;
@@ -6807,6 +6809,7 @@ function dropReclaimMsg({ reclaimDropId, assetId, capAmount }) {
 }
 
 function encodeTDepositPayload({ assetId, denomination, leafCommitment, kernelSig }) {
+  assertDepositsOpen();
   if (assetId.length !== 32) throw new Error('asset_id 32 bytes');
   if (leafCommitment.length !== 32) throw new Error('leaf_commitment 32 bytes');
   if (kernelSig.length !== 64) throw new Error('kernel_sig 64 bytes');
@@ -8737,6 +8740,7 @@ function bridgeDecompose(weiAmount) {
 }
 
 async function bridgeBatchDepositETH({ provider, weiAmount, onProgress }) {
+  assertDepositsOpen(weiAmount);
   if (!_bridgeConfigured()) throw new Error('tETH bridge not configured');
   const _p = (s) => { try { onProgress?.(s); } catch {} };
   const { chunks, dust } = bridgeDecompose(weiAmount);
@@ -8921,6 +8925,7 @@ function _deriveBridgeImportKeys(privkey, prevTxidInternal, prevVout) {
 }
 
 async function bridgeDepositETH({ provider, denomination, onProgress }) {
+  assertDepositsOpen(denomination);
   if (!_bridgeConfigured()) throw new Error('tETH bridge not configured. Set contract address first.');
   const _p = (s) => { try { onProgress?.(s); } catch {} };
   const denomWei = BigInt(denomination);

@@ -203,6 +203,9 @@ async function main() {
   const pools = new Map();    // chainId:pool → id, so two keepers never watch one pool
   const running = [];
   const chainPool = isChainPool;
+  // Each chain's day of gas for relayed sends that reverted once mined, shared by every pool on it (ETH and tokens alike); the first pool started
+  // on a chain sets its size (EVM_POOL_KEEPER_REVERT_DAY_WEI).
+  const revertBudgets = new Map();
 
   // One keeper, made ready to serve (its nodes, price, prover, store, intake), or an error. `needPrice`: a token pool found on chain starts
   // only once its token can be priced (one no pool trades is not worth a keeper's loop). → the keeper, or null when it is not configured.
@@ -247,7 +250,8 @@ async function main() {
     clog(`keeper ${account.address} on chain ${chain.chainId}: pool ${chain.pool} router ${chain.router} asset ${chain.asset} vk ${prover.vkHash.slice(0, 16)} store ${cfg.dbPath}${cfg.dryRun ? ' (dry run)' : ''}`);
     const poster = pointPosterFor({ chain, cfg, budgeted: !!dayBudgetWei, log: clog });
     const k = { id, chainId, cfg, chain, store, leafSync, keeper, rates, poster, lastTickOk: true, lastTickAt: Date.now(), wake: null, log: clog };
-    k.handler = createIntakeHandler({ store, chain, zk, assetField, cfg, log: clog, leafSync, pipeline, isReady: () => k.lastTickOk, onDue: () => k.wake?.() });
+    if (!revertBudgets.has(chainId)) revertBudgets.set(chainId, makeGasBudget({ dayWei: cfg.revertDayWei }));
+    k.handler = createIntakeHandler({ store, chain, zk, assetField, cfg, log: clog, leafSync, pipeline, revertBudget: revertBudgets.get(chainId), isReady: () => k.lastTickOk, onDue: () => k.wake?.() });
     pools.set(poolKey, id);
     return k;
   }

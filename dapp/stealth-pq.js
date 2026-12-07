@@ -93,6 +93,9 @@ export function pqScanner(trackingKey, spendingPk) {
 /// A malformed one is a skip, never an error; the announced address decides, not the view tag alone.
 export function openPq(sc, { stealthAddress, ephemeralPublicKey, metadata }) {
   try {
+    // sizes first, on the text: anyone may announce, and a huge one must not be decoded to find out it is the wrong size
+    const hl = (x) => String(x ?? '').replace(/^0x/, '').length;
+    if (hl(ephemeralPublicKey) !== PQ_EPK_LEN * 2 || hl(metadata) < 2 || hl(metadata) > 2048) return null;
     const e = unhex(ephemeralPublicKey), md = unhex(metadata);
     if (e.length !== PQ_EPK_LEN || md.length < 1) return null;
     const epk = e.slice(0, 33), ct = e.slice(33);

@@ -169,7 +169,7 @@ await test('the send hands a meta-address, or an 0x address with the toggle on, 
 await test('the Send button passes the typed text through, and the toggle is drawn for TAC on the Tacit chain and keeps its state', async () => {
   ok(/if \(k === 'ctac'\) return S\.key && u \? hxChainPayGo\(u, hxRcptKind\(\) === 'eth' \? hxTo\(\) : HX\.rcpt\)/.test(page), 'the ctac send does not pass HX.rcpt');
   ok(/id="hx-stealth-l"\$\{HX\.send === 'ctac' && chainStealthExits\(\) \? '' : html` hidden`\}><input type="checkbox" id="hx-stealth"\$\{HX\.stealth \? html` checked` : ''\}>/.test(page), 'the toggle markup');
-  ok(/sx\.onchange = \(e\) => \{ HX\.stealth = !!e\.target\.checked; hxStealthNote\(\); hxQuoteSoon\(true\); \}/.test(page), 'the toggle does not keep its state, or does not show the note');
+  ok(/sx\.onchange = \(e\) => \{ HX\.stealth = !!e\.target\.checked; if \(!HX\.stealth && HX\.stealthPq\) \{ HX\.stealthPq = false;[^}]*\} hxStealthNote\(\); hxQuoteSoon\(true\); \}/.test(page), 'the toggle does not keep its state, does not clear the PQ one with it, or does not show the note');
   ok(/import \{ isMeta as isStealthMeta, parseMeta as parseStealthMeta(, [A-Za-z_]+( as [A-Za-z_]+)?)* \} from '\/stealth-withdraw\.js(\?cb=[0-9a-f]+)?'/.test(page), 'the import');
   ok(/import \{[^}]*\bmoveMinimumWei\b[^}]*\} from '\/stealth-withdraw\.js/.test(page), 'the Send tab reads the Move minimum from stealth-withdraw.js, the one place it is worked out');
 });
@@ -177,10 +177,16 @@ await test('the Send button passes the typed text through, and the toggle is dra
 await test('the PQ toggle is off by default, hidden unless the node advertises pqExits, and keeps its state', async () => {
   ok(/id="hx-pq-l"\$\{HX\.send === 'ctac' && chainPqExits\(\) \? '' : html` hidden`\}><input type="checkbox" id="hx-pq"\$\{HX\.stealthPq \? html` checked` : ''\}\$\{chainPqExits\(\) \? '' : html` disabled`\}>/.test(page), 'the PQ toggle markup');
   ok(/Use a post-quantum one-time address \(ERC-8441 scheme 3\)/.test(page), 'the PQ toggle label');
-  ok(/pq\.onchange = \(e\) => \{ HX\.stealthPq = !!e\.target\.checked; hxQuoteSoon\(true\); \}/.test(page), 'the PQ toggle does not keep its state');
+  ok(/pq\.onchange = \(e\) => \{ HX\.stealthPq = !!e\.target\.checked; if \(HX\.stealthPq && !HX\.stealth\) \{ HX\.stealth = true;[^}]*\} hxQuoteSoon\(true\); \}/.test(page), 'the PQ toggle does not keep its state, or does not turn the one-time box on with it (PQ on a plain withdrawal would be sent plain)');
   ok(/pqExits === true/.test(page) && /function chainPqWarm\(/.test(page), 'the front does not wait for GET /state pqExits');
   ok(/const chainPqExits = \(\) => !!CHP\.on;/.test(page), 'pqExits does not start off');
   ok(/const chainStealthExits = \(\) => !!CHP\.st;/.test(page) && /id="hx-stealth-l"\$\{HX\.send === 'ctac' && chainStealthExits\(\)/.test(page), 'the plain stealth toggle is hidden until the node says its leader announces');
+});
+
+await test('a wallet with no PQ ID yet is not remembered as having none: one turned on in this page load is read at once', async () => {
+  const f = cut(page, 'const pqReady = () => {', 'const withPq = ');
+  ok(/\.then\(\(v\) => \{ if \(!v && PQK\.pub === pub\) PQK\.pub = null; return v; \}\)/.test(f), 'a null answer is cached for the page\u2019s life');
+  ok(/PQK\.v = pq && root \? \{ pq, root \} : null/.test(f), 'a found root is still cached');
 });
 
 await test('a stealth send with the PQ toggle on passes { pq: true } to withdrawStealth, and without it pq stays off', async () => {

@@ -14973,9 +14973,7 @@ function decodeEnvelopeScript(script) {
       const ln = script[p] | (script[p + 1] << 8); p += 2;
       if (p + ln > script.length) return null;
       data = script.slice(p, p + ln); p += ln;
-    } else if (op === 0x00) {
-      data = new Uint8Array(0);
-    } else { return null; }
+    } else { return null; } // an empty push (OP_0) in the body is not an envelope, matching the proving program's parser
     pushes.push(data);
   }
   if (!sawEndif || p !== script.length || pushes.length < 3) return null;
@@ -18262,12 +18260,20 @@ const crossoutTxKey = (network, txid) => `crossout-tx:${network}:${String(txid).
 // A later tx never replaces an earlier one; an earlier one replaces a later one. A tx once recorded minted stays
 // minted: finalized storage never drops a leaf, so a later read that fails or lags cannot demote it. Returns
 // { status, leaf }.
-async function recordCrossoutMint(env, network, cc, { cm, txidHex, tx, height, txIndex }) {
+// `budget` ({ left }), when given, bounds the storage reads one scan tick spends on mints: a mint that would need a read
+// once it is spent comes back 'deferred' and is decided on a later tick. A tx already decided 'rejected' is final (its
+// verdict came from complete reads, and the scan does not revisit a block it has passed), so it is not read again.
+async function recordCrossoutMint(env, network, cc, { cm, txidHex, tx, height, txIndex }, budget = null) {
   const leaf = crossoutMintLeaf(keccak_256, { ...cm, destScriptPubKey: tx?.vout?.[0]?.scriptpubkey });
   const key = crossoutMintedKey(network, cm.assetId, cm.claimId);
   const prev = await env.REGISTRY_KV.get(key, 'json').catch(() => null);
   const same = prev && String(prev.txid).toLowerCase() === txidHex;
   const settled = same && prev.status === 'minted';
+  if (!settled && (await env.REGISTRY_KV.get(crossoutTxKey(network, txidHex)).catch(() => null)) === 'rejected') return { status: 'rejected', leaf };
+  if (!settled && leaf && budget) {
+    if (budget.left <= 0) return { status: 'deferred', leaf };
+    budget.left--;
+  }
   const onChain = !settled && leaf && cc.mintStatus ? await cc.mintStatus(cm.claimId, leaf) : null;
   const recorded = !settled && leaf && onChain == null ? await cc.consumer.getRecorded(network, cm.claimId) : null;
   const status = settled ? 'minted'
@@ -26052,6 +26058,8 @@ async function scanForEtches(env, network) {
   let scanned = 0, found = 0;
   let _subreqEstimate = 0;
   const _SUBREQ_BUDGET = 40;
+  // Storage reads for cross-out mints per tick (each is a few quorum RPC calls); the rest wait for the next tick.
+  const _crossoutBudget = { left: Number(env.CROSSOUT_MINT_READS_PER_TICK) > 0 ? Number(env.CROSSOUT_MINT_READS_PER_TICK) : 64 };
   // Per-scan petch lookup cache: one petch lookup per asset per scan tick
   // rather than one KV.get per T_PMINT, so a dense fair-launch block (~300
   // reveals) stays inside the 1000-subrequest budget and no T_PMINT is
@@ -29320,9 +29328,13 @@ async function scanForEtches(env, network) {
         if (!cc) continue;
         let rc;
         try {
-          rc = await recordCrossoutMint(env, network, cc, { cm, txidHex: String(tx.txid).toLowerCase(), tx, height: h, txIndex });
+          rc = await recordCrossoutMint(env, network, cc, { cm, txidHex: String(tx.txid).toLowerCase(), tx, height: h, txIndex }, _crossoutBudget);
         } catch (e) {
           _stallReason = `crossout mint ${tx.txid}: ${String(e?.message || e)}`;
+          break;
+        }
+        if (rc && rc.status === 'deferred') {
+          _stallReason = `crossout mints: read allowance for this tick used, continuing next tick at block ${h}`;
           break;
         }
         // The mint is decided once, when the scan reaches its block. It holds the cursor only while its answer
@@ -32489,7 +32501,7 @@ async function _routeFetch(req, env, ctx) {
     if (url.pathname === '/watchtower/bids' && req.method === 'POST')   return handleWatchtowerBidPost(req, env, network, cors);
     if (url.pathname === '/watchtower/bids' && req.method === 'GET')    return handleWatchtowerBidsList(url, env, network, cors);
     if (url.pathname === '/take-presig' && req.method === 'POST')       return takePresigs.post(req, env, network, cors);
-    if (url.pathname === '/take-presig' && req.method === 'GET')        return takePresigs.list(url, env, network, cors);
+    if (url.pathname === '/take-presig' && req.method === 'GET')        return takePresigs.list(url, env, network, cors, req);
     // Bound swap offers (bridged tokens into watchtower bids). POST off unless BOUND_OFFERS_ENABLED=true; reads stay open.
     const mbo = url.pathname.match(/^\/assets\/([0-9a-f]{64})\/bound-offers$/);
     if (mbo && req.method === 'POST')                          return _mutateAndBust(mbo[1], () => boundOffers.post(mbo[1], req, env, network, cors));

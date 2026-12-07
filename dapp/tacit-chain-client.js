@@ -585,7 +585,7 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
   // `o.pq`: post-quantum exits (ERC-8441 scheme 3), off by default; the node takes them only when run with TACIT_PQ_EXITS=1.
   async function withdrawStealth(input, amount, o = {}) {
     const t = await resolveTarget(input, rpcCall, { pq: !!o.pq });
-    if (!t.meta) throw Object.assign(new Error('That address has no stealth meta-address registered (ERC-6538). Withdraw to it as usual, or ask for their st:eth: address.'), { noMeta: true });
+    if (!t.meta) throw Object.assign(new Error(t.scheme === 3 ? 'That address has no post-quantum one-time address registered (ERC-8441 scheme 3), so nothing was sent. Turn the post-quantum option off to pay its plain one-time address, or withdraw to it as usual.' : 'That address has no stealth meta-address registered (ERC-6538). Withdraw to it as usual, or ask for their st:eth: address.'), { noMeta: true });
     await feeNowStealth(t.scheme === 3);   // before any notes are combined: a leader that does not announce would have the recipient never find the payment
     await combine('withdraw', amount, o);
     return send(await prepareWithdraw(t.address || '0x' + '0'.repeat(40), amount, { ...o, stealth: t.meta }), o);

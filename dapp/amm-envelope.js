@@ -1,6 +1,7 @@
 
 import { concatBytes, hexToBytes, sha256, keccak_256, secp } from './vendor/tacit-deps.min.js';
 import { XCURVE_PROOF_LEN } from './amm-sigma.js';
+import { assertDepositsOpen } from './deposit-pause.js';
 
 const _SECP_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
 const _FARM_RECEIPT_DOM = new TextEncoder().encode('tacit-farm-receipt-v3');
@@ -127,6 +128,7 @@ export function encodeLpRemove(args) {
 }
 
 export function encodeLpAdd(args) {
+  assertDepositsOpen();
   const variant = args.variant;
   if (variant !== 0 && variant !== 1) throw new Error('variant must be 0 or 1');
 
