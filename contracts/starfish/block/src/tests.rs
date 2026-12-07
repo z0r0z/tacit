@@ -1,6 +1,9 @@
 use super::*;
 use crate::testing::*;
 
+mod engine;
+mod liveness;
+
 const CHAIN_ID: u64 = 31337;
 /// Where the fixture's landing contract is deployed (`TacitBlocksV2Fixture.t.sol`).
 const LANDER: [u8; 20] = addr(0x7ac17b10c5);
