@@ -2,8 +2,8 @@
 
 Draft for the core team, 2026-12-07. Facts about the live chain are from `contracts/src/TacitBlocks.sol` and
 `contracts/sp1/confidential/tacit-block/common` on `origin/main`; the rest is design. Code: `contracts/starfish/src/TacitBlocksV2.sol`
-(the landing contract), `contracts/starfish/block` (the block program, `tacit-block-v2`) and `contracts/starfish/spend` (the spend
-relation, `tacit-spend-v2`).
+(the landing contract), `contracts/starfish/block` (the block program, `tacit-block-v2`), `contracts/starfish/spend` (the spend
+relation, `tacit-spend-v2`) and `contracts/starfish/wallet` (the wallet core, `tacit-wallet-v2`).
 
 ## What it is
 
@@ -114,7 +114,9 @@ hash, asset, two nullifiers, two output leaves, and the deposit, exit and fee va
 program checks the body, the anchor, the fee (for a spend of notes at least the asset's least, at the rate before the block), the
 deposit and exit amounts (at that rate, less 10 bps on exit), that no key is spent twice, and moves the trees, the queue and each
 asset's pool by its own spends alone. The pricing is checked u128 arithmetic: a fee whose worth overflows refuses its spend, and a
-queued spend that would carry its asset's pool or shares past u64 is passed over.
+queued spend that would carry its asset's pool or shares past u64 is passed over. It is public on `Pool`, with the asset's index: the
+checks the program makes (`covers`, `pays`, `tip`) and the most or least each takes (`bought`, `paid_out`, `least_fee`), which the
+wallet builds with.
 
 The body binds the chain, the asset, the output leaves, the three values, each output's memo hash, the exit address, the amounts
 that cross the edge and the spender's salt. A deposit names the body hash, so it names its whole spend; its nullifier is
@@ -241,8 +243,101 @@ What one block takes, as the end-to-end run did it by hand (`contracts/starfish/
 Measured so far: a spend checks natively in about 2 ms and proves in a wallet in about 1 s (WebAssembly with SIMD); one block costs
 about 14.3M gas whatever its size.
 
+## The wallet (`contracts/starfish/wallet`)
+
+The wallet core, `tacit-wallet-v2`: keys, the address, memos, scanning and spends, all from one 32-byte seed and the lists blocks
+publish. What a wallet stores is a cache: one restored from the seed alone reaches the same notes, positions, paths and spent marks.
+Below, prf(key, label ‖ x) = HMAC-SHA256(key, label ‖ x).
+
+**Keys.** From the seed:
+
+| Key | Derivation |
+|---|---|
+| spend secret (8 KoalaBear elements) | prf(seed, "tacit-v2-spend-secret" ‖ 0) ‖ prf(seed, "tacit-v2-spend-secret" ‖ 1), each 8 bytes big-endian mod the prime |
+| owner key | `owner_of(secret)`; a note's nullifier is `nullifier(secret, position)` |
+| scan key (secp256k1) | prf(seed, "tacit-v2-scan" ‖ 0) ‖ prf(seed, "tacit-v2-scan" ‖ 1) mod (n - 1), plus one |
+| ML-KEM-768 key pair | FIPS 203 keygen from d ‖ z = prf(seed, "tacit-v2-kem" ‖ 0) ‖ prf(seed, "tacit-v2-kem" ‖ 1) |
+| spend key | prf(seed, "tacit-v2-spend-rand"): every spend's salt and memo randomness |
+
+**Address.** Version (1) ‖ owner key (32) ‖ scan key, compressed (33) ‖ ML-KEM-768 encapsulation key (1,184) ‖ checksum (4), 1,254
+bytes, the checksum being SHA-256("tacit-v2-address" ‖ the 1,250 bytes before it)[0..4]; as text, `tacit2:` and the bytes in hex
+(2,515 characters). The encapsulation key fixes the size whatever the encoding (base64url would still be 1,672 characters); hex needs
+no alphabet table, reads in either case, and in capitals fits a QR code's alphanumeric mode in one symbol, while bech32m's error
+detection is designed for strings under 90 characters. Reading an address checks that the owner key is eight canonical elements, the
+scan key a curve point other than the identity, and the encapsulation key passes FIPS 203's modulus check. Nothing binds the three
+keys to one another, so an address is authenticated as any address is, where it is handed over.
+
+**Memo** (`MEMO_LEN`, 1,152 bytes):
+
+```text
+memo  = ML-KEM-768 ciphertext (1,088) ‖ ephemeral secp256k1 key, compressed (33) ‖ value ciphertext (8) ‖ tag (16) ‖ pad (7)
+s     = SHA-256("tacit-v2-shared-secret" ‖ ML-KEM shared secret ‖ ECDH point (33) ‖ ephemeral key ‖ recipient's scan key ‖ ciphertext)
+value = BE64(value) ⊕ prf(s, "tacit-v2-memo-value")[0..8]
+tag   = prf(s, "tacit-v2-memo-tag" ‖ ciphertext ‖ ephemeral key ‖ value ciphertext ‖ pad)[0..16]
+rho   = prf(s, "tacit-v2-rho")[0..24], three 8-byte big-endian values mod the prime
+```
+
+A memo's randomness is one 32-byte entropy: the ephemeral key is prf(entropy, "tacit-v2-memo-eph" ‖ 0) ‖ prf(entropy,
+"tacit-v2-memo-eph" ‖ 1) mod (n - 1), plus one, ML-KEM's m is prf(entropy, "tacit-v2-memo-kem") and the pad prf(entropy,
+"tacit-v2-memo-pad")[0..7]. s needs both key exchanges, so a recorder who later breaks secp256k1 still cannot read a memo, work out a
+note's rho or tell whom it was for without also breaking ML-KEM. The tag covers every other byte and is checked in constant time; a
+memo for someone else and a changed memo fail it alike (ML-KEM's implicit rejection gives a pseudorandom key, not an error). The asset
+is not in the memo: the recipient tries each one when it recomputes the leaf. A payment and change to oneself are sealed the same way.
+The tests pin fixed vectors (seed 07…07), and `vectors.mjs` reproduces them with noble's secp256k1 and ML-KEM-768.
+
+**A spend's randomness.** k = prf(spend key, "tacit-v2-spend" ‖ chain ‖ asset ‖ input nullifiers ‖ each output's address and value
+‖ deposit, exit and fee ‖ destination ‖ amounts ‖ nonce); the salt is prf(k, "tacit-v2-salt") and each memo's entropy prf(k,
+"tacit-v2-memo-entropy" ‖ output slot). One spend built twice is the same spend, byte for byte; two different spends share no
+randomness.
+
+**Scanning.** Each landed block in order: its leaves, memos, nullifiers and deposit records as the landing contract's calldata carries
+them, and the note root its `Landed` event names. The wallet opens every memo; where one opens, it recomputes the leaf for each asset
+with its owner key, the value and rho, and a match at output i is its note at the tree's length before the block plus i. It keeps the
+tree's frontier and, for each note it owns, a Merkle path that every later append moves (a right sibling the new leaves fall under is
+one of the nodes the append computes), so it never stores the tree. A note is spent when its nullifier is published. A block that
+does not follow (its root after is not the published one) is refused and changes nothing.
+
+**Building.** Every spend has two outputs, each with a memo:
+
+- send: up to two notes of one asset (the smallest that covers the payment and fee alone, else the two largest), the payment and the
+  change, and a fee of at least the asset's least, the rest a tip;
+- exit: notes in, the change and a zero-value note out, and the exit to an Ethereum address, paying what its shares pay out at the
+  rate, with a fee as a send's;
+- deposit: no notes in, the deposit less its fee (all of it a tip: a deposit alone has no least) and a zero-value note out to the
+  wallet, with `deposit(asset, shares, amount, body, refund)`'s arguments; a nonce makes each deposit's body new (the least nonce whose
+  body no landed block took in).
+
+Each builder returns a `Draft` that passes the spend crate's `check`; its proof (feature `prove`: the spend crate's prover, the proof
+then checked against the spend's public words as the block program checks it) gives the block crate's `SpendIn`, the two memos and the
+`forced_payload` bytes, which carry everything and are what a leader or `force` takes.
+
+**Terms.** An asset and its pool as the last block left it are the input (`Terms::of` takes them from a state; the block's words 13
+and 14 carry every pool). The wallet prices with the block crate's own `Pool` methods, the arithmetic the block program checks
+spends with: what a deposit of some units buys, what an exit of some shares pays out, the least fee in shares, and the tip a fee makes,
+with the asset's VIRTUAL and least fee. `exit_shares` and `fee_for_tip` find the fewest shares that pay out an amount or tip one by
+searching those same checks. No block lowers a rate, so exits and fees built at the rate a wallet last saw still hold when they land;
+a deposit buys with room to spare (`bought`'s slack), and one the rate has passed goes back from the landing contract at once. A test
+holds each of these to the block program in all four assets at uneven rates, one unit or share either side.
+
+**Recovery.** Notes, positions, paths and spent marks follow from the seed and the published blocks. A deposit made but not yet taken
+in is found from its record (`find_deposit`, over candidate fees and nonces) and its spend rebuilt byte for byte; past those
+candidates, its refund address reclaims it after `RECLAIM_AFTER`. What a wallet sent to others is not on the chain in a form it can
+read: a memo opens only for its recipient.
+
+**Browser.** Feature `wasm`: wasm-bindgen bindings for keys and the address, scanning, and building and proving, which compile for
+`wasm32-unknown-unknown`; proving draws its blinding from `crypto.getRandomValues`.
+
+**Tests.** Memos open for their recipient and for no one else, and any changed byte or length is refused; keys come from the seed
+alone and addresses read back, with typos and keys that are no keys refused; the terms are the block program's; every path follows the
+tree through appends of every shape; three wallets through three blocks (deposits, a send from two notes, exits, queued entries, a
+tip) each find exactly their own notes, with paths to the chain's root and the nullifiers the block publishes; a wallet restored from
+the seed reaches the same state; DAI and wstETH each take a deposit, a send with change and an exit, and their wallets recover from
+the seed; one spend builds the same and two share no randomness; every builder's spend passes `check` and the block program takes it,
+as its own or from the queue; a pending deposit is rebuilt from its record; and a deposit and a send proven for real land through the
+block program with the spend relation.
+
 ## Not yet
 
 Zero-knowledge for Ziren's shrink (ZKM's PR #586); real proving times and multi-shard blocks on Ziren's GPU prover (it runs in
 Docker, which the rented box lacks; a two-deposit block did not prove on the CPU prover there); the leader's host and node for v2; private moves in from the live chain (exit through a box until
-then); the wallet's prover (WASM); the security parameters.
+then); the wallet in a browser (its bindings compile for WebAssembly and have not run there); the security parameters.

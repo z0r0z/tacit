@@ -1,0 +1,34 @@
+[package]
+name = "tacit-wallet-v2"
+version = "0.1.0"
+edition = "2021"
+description = "TacitBlocks v2's wallet core: keys from one seed, addresses, hybrid post-quantum memos, scanning, and spends built for the block program"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+tacit-block-v2 = { path = "../block" }
+tacit-spend-v2 = { path = "../spend", default-features = false }
+# KoalaBear, the spend relation's field: the spend secret, rho and leaves (the revision the spend crate pins).
+p3-field = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
+# ML-KEM-768 (FIPS 203): keygen from a 64-byte seed and encapsulation with a given m (`hazmat`), so keys and memos re-derive.
+ml-kem = { version = "=0.3.4", features = ["hazmat"] }
+# secp256k1: the scan key and the memo's ECDH.
+k256 = { version = "=0.14.0", default-features = false, features = ["arithmetic"] }
+# SHA-256 and HMAC-SHA256: every derivation, the memo's shared secret and tag, the address checksum.
+sha2 = { version = "=0.10.9", default-features = false }
+hmac = { version = "=0.12.1", default-features = false }
+wasm-bindgen = { version = "=0.2.130", optional = true }
+# The `wasm` feature's: getrandom's `wasm_js` backend gives the prover the browser's randomness.
+getrandom = { version = "=0.4.3", optional = true }
+
+[features]
+default = ["prove"]
+prove = ["tacit-spend-v2/prove"]
+# Browser bindings; proving draws its blinding from `crypto.getRandomValues` (getrandom's `wasm_js`).
+wasm = ["prove", "dep:wasm-bindgen", "dep:getrandom", "getrandom/wasm_js"]
+
+[dev-dependencies]
+tacit-block-v2 = { path = "../block", features = ["testing"] }

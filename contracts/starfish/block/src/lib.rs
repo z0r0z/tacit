@@ -526,11 +526,69 @@ pub fn exit_record(asset: &[u8; 32], amount: u64, to: &[u8; 20]) -> [u8; EXIT_LE
 
 // ──────────────────── the state ────────────────────
 
-/// One asset's share pool: the value units behind all of its notes and the shares they count.
+/// One asset's share pool: the value units behind all of its notes and the shares they count. Its pricing takes the asset's index
+/// (its number less one), whose VIRTUAL the rate counts: the block program checks every spend with `covers`, `pays` and `tip`, and
+/// `bought`, `paid_out` and `least_fee` give the most or the least those checks take, so a wallet builds with the same arithmetic.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pool {
     pub pool: u64,
     pub shares: u64,
+}
+
+impl Pool {
+    /// The rate as (pool, shares), each with the asset's VIRTUAL added. The pool is never below the shares (a share is worth at least
+    /// a unit: deposits pay at least the rate, exits and tips take at most it), so this rate is at most the plain one, and every exit
+    /// and tip it prices is paid from the pool.
+    pub fn rate(&self, asset: usize) -> (u128, u128) {
+        (self.pool as u128 + VIRTUAL[asset], self.shares as u128 + VIRTUAL[asset])
+    }
+
+    /// Whether `paid` units buy `shares`: paid / shares >= pool / shares there are.
+    pub fn covers(&self, asset: usize, paid: u64, shares: u64) -> bool {
+        let (p, s) = self.rate(asset);
+        matches!((paid as u128).checked_mul(s).zip((shares as u128).checked_mul(p)), Some((a, b)) if a >= b)
+    }
+
+    /// Whether `shares` may pay out `paid` units: no more than their worth less EXIT_FEE_BPS of it, rounded up (all scaled by the
+    /// shares count of the rate).
+    pub fn pays(&self, asset: usize, paid: u64, shares: u64) -> bool {
+        let (p, s) = self.rate(asset);
+        let Some(worth) = (shares as u128).checked_mul(p) else { return false };
+        matches!((paid as u128).checked_mul(s), Some(a) if a <= worth - exit_fee(worth))
+    }
+
+    /// The tip `fee` shares make: what they are worth above `min` units at the rate, in whole units rounded down, (fee * pool - min *
+    /// shares) / shares. Err when they are worth less than `min`, or when their worth is past what the counts hold.
+    pub fn tip(&self, asset: usize, fee: u64, min: u128) -> Result<u64, &'static str> {
+        let (p, s) = self.rate(asset);
+        let too_much = "a fee worth more than the counts hold";
+        let worth = (fee as u128).checked_mul(p).ok_or(too_much)?;
+        let above = worth.checked_sub(min.checked_mul(s).ok_or(too_much)?).ok_or("a spend of notes pays less than the least fee")?;
+        u64::try_from(above / s).map_err(|_| too_much)
+    }
+
+    /// The most shares `paid` units buy (`covers`), none when `paid` is past what the counts hold.
+    pub fn bought(&self, asset: usize, paid: u64) -> u64 {
+        let (p, s) = self.rate(asset);
+        (paid as u128).checked_mul(s).map_or(0, |x| u64::try_from(x / p).unwrap_or(u64::MAX))
+    }
+
+    /// The most units an exit of `shares` pays out (`pays`), none when their worth is past what the counts hold.
+    pub fn paid_out(&self, asset: usize, shares: u64) -> u64 {
+        let (p, s) = self.rate(asset);
+        (shares as u128).checked_mul(p).map_or(0, |worth| u64::try_from((worth - exit_fee(worth)) / s).unwrap_or(u64::MAX))
+    }
+
+    /// The fewest shares a spend of the asset's notes pays as its fee: worth its MIN_FEE (`tip`).
+    pub fn least_fee(&self, asset: usize) -> u64 {
+        let (p, s) = self.rate(asset);
+        u64::try_from((MIN_FEE[asset] * s).div_ceil(p)).unwrap_or(u64::MAX)
+    }
+}
+
+/// What an exit leaves in the pool of a worth scaled by the rate's shares count: EXIT_FEE_BPS of it, rounded up.
+fn exit_fee(worth: u128) -> u128 {
+    worth / 10_000 * EXIT_FEE_BPS + (worth % 10_000 * EXIT_FEE_BPS).div_ceil(10_000)
 }
 
 /// What a block moves: the note tree, the nullifier tree's root and record count, the last `RECENT` note roots, newest last (an
@@ -942,7 +1000,7 @@ fn effects(prev: &State, s: &Spend, d: &SpendData) -> Result<Effects, &'static s
         return Err("one note in both input slots");
     }
     let asset = asset_index(&s.asset).ok_or("an asset the chain does not hold")?;
-    let pool = Rated(prev.pools[asset], VIRTUAL[asset]);
+    let pool = prev.pools[asset];
     let mut e = Effects { anchor: None, outputs: Vec::with_capacity(2), deposit: None, exit: None, nullifiers: s.spent_keys(), asset, shares_in: 0, shares_out: 0, paid_in: 0, paid_out: 0, tip: 0 };
     if live.is_empty() {
         if s.dep == 0 {
@@ -959,7 +1017,7 @@ fn effects(prev: &State, s: &Spend, d: &SpendData) -> Result<Effects, &'static s
             e.anchor = Some(s.root);
         }
     }
-    e.tip = pool.tip(s.fee, if live.is_empty() { 0 } else { MIN_FEE[asset] })?;
+    e.tip = pool.tip(asset, s.fee, if live.is_empty() { 0 } else { MIN_FEE[asset] })?;
     if body_hash(&body_bytes(&prev.chain, s, d)) != s.body {
         return Err("the body is not this chain's, or not this spend's");
     }
@@ -977,7 +1035,7 @@ fn effects(prev: &State, s: &Spend, d: &SpendData) -> Result<Effects, &'static s
     let [paid_in, paid_out] = d.amounts;
     match (s.dep, paid_in) {
         (0, 0) => {}
-        (v, a) if v > 0 && a > 0 && pool.covers(a, v) => {
+        (v, a) if v > 0 && a > 0 && pool.covers(asset, a, v) => {
             e.deposit = Some(deposit_record(&s.asset, v, &s.body, a));
             (e.shares_in, e.paid_in) = (v, a);
         }
@@ -985,7 +1043,7 @@ fn effects(prev: &State, s: &Spend, d: &SpendData) -> Result<Effects, &'static s
     }
     match (s.exit, paid_out, &d.dest) {
         (0, 0, Dest::None) => {}
-        (v, a, Dest::Address(to)) if v > 0 && a > 0 && *to != [0u8; 20] && pool.pays(a, v) => {
+        (v, a, Dest::Address(to)) if v > 0 && a > 0 && *to != [0u8; 20] && pool.pays(asset, a, v) => {
             e.exit = Some(exit_record(&s.asset, a, to));
             (e.shares_out, e.paid_out) = (v, a);
         }
@@ -995,44 +1053,6 @@ fn effects(prev: &State, s: &Spend, d: &SpendData) -> Result<Effects, &'static s
     e.shares_out = e.shares_out.checked_add(s.fee).ok_or("the shares a spend ends overflow")?;
     Ok(e)
 }
-
-/// One asset's pool before a block, with that asset's VIRTUAL.
-struct Rated(Pool, u128);
-
-impl Rated {
-    /// The rate as (pool, shares), each with the asset's VIRTUAL added. The pool is never below the shares (a share is worth at least a unit:
-    /// deposits pay at least the rate, exits and tips take at most it), so this rate is at most the plain one, and every exit and tip
-    /// it prices is paid from the pool.
-    fn rate(&self) -> (u128, u128) {
-        (self.0.pool as u128 + self.1, self.0.shares as u128 + self.1)
-    }
-
-    /// Whether `paid` units buy `shares`: paid / shares >= pool / shares there are.
-    fn covers(&self, paid: u64, shares: u64) -> bool {
-        let (p, s) = self.rate();
-        matches!((paid as u128).checked_mul(s).zip((shares as u128).checked_mul(p)), Some((a, b)) if a >= b)
-    }
-
-    /// Whether `shares` may pay out `paid` units: no more than their worth less EXIT_FEE_BPS of it, rounded up (all scaled by the
-    /// shares count of the rate).
-    fn pays(&self, paid: u64, shares: u64) -> bool {
-        let (p, s) = self.rate();
-        let Some(worth) = (shares as u128).checked_mul(p) else { return false };
-        let fee = worth / 10_000 * EXIT_FEE_BPS + (worth % 10_000 * EXIT_FEE_BPS).div_ceil(10_000);
-        matches!((paid as u128).checked_mul(s), Some(a) if a <= worth - fee)
-    }
-
-    /// The tip `fee` shares make: what they are worth above `min` units at the rate, in whole units rounded down, (fee * pool - min *
-    /// shares) / shares. Err when they are worth less than `min`, or when their worth is past what the counts hold.
-    fn tip(&self, fee: u64, min: u128) -> Result<u64, &'static str> {
-        let (p, s) = self.rate();
-        let too_much = "a fee worth more than the counts hold";
-        let worth = (fee as u128).checked_mul(p).ok_or(too_much)?;
-        let above = worth.checked_sub(min.checked_mul(s).ok_or(too_much)?).ok_or("a spend of notes pays less than the least fee")?;
-        u64::try_from(above / s).map_err(|_| too_much)
-    }
-}
-
 
 // ──────────────────── a block ────────────────────
 
