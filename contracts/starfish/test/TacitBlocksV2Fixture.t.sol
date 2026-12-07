@@ -86,8 +86,18 @@ contract TacitBlocksV2FixtureTest is Test {
             l.anchors = _words(vm.parseJsonBytes(json, string.concat(k, ".anchors")));
             l.deposits = vm.parseJsonBytes(json, string.concat(k, ".deposits"));
             l.exits = vm.parseJsonBytes(json, string.concat(k, ".exits"));
+            bytes memory words = vm.parseJsonBytes(json, string.concat(k, ".publicValues"));
+            // the landing names the digest of the words it landed, so its calldata can be checked from logs alone
+            vm.expectEmit(address(chain));
+            emit TacitBlocksV2.Landed(
+                i + 1,
+                vm.parseJsonBytes32(json, string.concat(k, ".state")),
+                vm.parseJsonBytes32(json, string.concat(k, ".noteRoot")),
+                anyone,
+                sha256(words)
+            );
             vm.prank(anyone);
-            chain.land(vm.parseJsonBytes(json, string.concat(k, ".publicValues")), new bytes[](2), l);
+            chain.land(words, new bytes[](2), l);
 
             assertEq(chain.height(), i + 1);
             assertEq(chain.state(), vm.parseJsonBytes32(json, string.concat(k, ".state")), "state");

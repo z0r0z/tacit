@@ -165,7 +165,9 @@ contract TacitBlocksV2 {
     bool private transient locked;
 
     event Deposited(bytes32 indexed asset, uint256 shares, uint256 amount, bytes32 body, address refund, address indexed from);
-    event Landed(uint256 indexed height, bytes32 state, bytes32 noteRoot, address indexed by);
+    /// @notice `words` is SHA-256 of the block's public values as landed: with it, anyone reading the landing's calldata can check
+    ///         the words and, through the list hashes inside them, every list it published, from logs and calldata alone.
+    event Landed(uint256 indexed height, bytes32 state, bytes32 noteRoot, address indexed by, bytes32 words);
     event Withdrawn(bytes32 indexed asset, address indexed to, uint256 amount);
     event Reclaimed(bytes32 indexed asset, address indexed to, uint256 amount);
     event Forced(uint256 indexed index, address indexed by, bytes payload);
@@ -607,7 +609,7 @@ contract TacitBlocksV2 {
         uint64 h = height + 1;
         height = h;
         lastLanded = uint64(block.timestamp);
-        emit Landed(h, w[1], w[3], msg.sender);
+        emit Landed(h, w[1], w[3], msg.sender, sha256(publicValues));
     }
 
     /// @notice Pays `to` what exits have credited it in `asset`. Anyone may call it. Not to this contract or a token it holds,
