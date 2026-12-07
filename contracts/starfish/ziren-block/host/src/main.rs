@@ -38,7 +38,7 @@ fn block_json(b: &BlockIn, n: usize) -> String {
     let leaves: Vec<u8> = data.outputs.iter().flat_map(|o| o[..32].to_vec()).collect();
     let memo_bytes: Vec<u8> = data.outputs.iter().flat_map(|o| memos[&<[u8; 32]>::try_from(&o[32..]).unwrap()].clone()).collect();
     format!(
-        "{{\n  \"relation\": \"{}\",\n  \"emptyRoot\": \"{}\",\n  \"prev\": \"{}\",\n  \"time\": {},\n  \"publicValues\": \"{}\",\n  \"leaves\": \"{}\",\n  \"memos\": \"{}\",\n  \"nullifiers\": \"{}\",\n  \"anchors\": \"{}\",\n  \"deposits\": \"{}\",\n  \"exits\": \"{}\",\n  \"next\": \"{}\"\n}}\n",
+        "{{\n  \"relation\": \"{}\",\n  \"emptyRoot\": \"{}\",\n  \"prev\": \"{}\",\n  \"time\": {},\n  \"publicValues\": \"{}\",\n  \"leaves\": \"{}\",\n  \"memos\": \"{}\",\n  \"nullifiers\": \"{}\",\n  \"anchors\": \"{}\",\n  \"deposits\": \"{}\",\n  \"exits\": \"{}\",\n  \"migrations\": \"{}\",\n  \"migrationTotals\": \"{}\",\n  \"next\": \"{}\"\n}}\n",
         hex(&SpendRelation::ID),
         hex(&SpendRelation::zeros()[blk::TREE_DEPTH]),
         hex(&b.prev.digest()),
@@ -50,6 +50,8 @@ fn block_json(b: &BlockIn, n: usize) -> String {
         hex(&data.anchors.concat()),
         hex(&data.deposits.concat()),
         hex(&data.exits.concat()),
+        hex(&data.migrations.concat()),
+        hex(&data.migration_totals.concat()),
         hex(&next.digest())
     )
 }

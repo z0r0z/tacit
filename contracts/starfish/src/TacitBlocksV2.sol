@@ -49,8 +49,11 @@ interface ITurns {
 ///         12) or leaves in the pool where it names none; deposits named by their spend's body hash, so nothing here is tied to
 ///         BN254; deposits that name who gets a reclaim, kept by their record and that address; an optional cap on what the chain
 ///         holds of each asset for its notes, which its genesis state commits; a block that may pass over the queue's next entries
-///         unread once the chain has been stuck for SKIP_AFTER, so no entry it cannot read holds it for good; and no hops, locks, TAC
-///         inbox, moves to a successor or blobs. The block program is `contracts/starfish/block` (tacit-block-v2), the spend relation
+///         unread once the chain has been stuck for SKIP_AFTER, so no entry it cannot read holds it for good; moves to a successor
+///         chain in any asset (a spend's exit sent to a successor, published only as an item that hides the note it makes there and
+///         its value, and in that successor's total for the asset, credited to it as an exit is and kept by height in `migrated`,
+///         with the hash of the block's moves in `migrationsOf`, for the successor to make the notes from); and no hops, locks, TAC
+///         inbox or blobs. The block program is `contracts/starfish/block` (tacit-block-v2), the spend relation
 ///         `contracts/starfish/spend`.
 ///
 ///         Governance (the ops multisig) may only: switch TAC once, at once (`switchTac`: if the bridge that mints TAC on
@@ -70,9 +73,11 @@ contract TacitBlocksV2 {
 
     uint256 internal constant NOTE_TREE_DEPTH = 32;
     uint256 internal constant RECENT = 32;
-    uint256 internal constant PUBLIC_WORDS = 15;
+    uint256 internal constant PUBLIC_WORDS = 17;
     uint256 internal constant DEPOSIT_LEN = 128; // asset ‖ shares ‖ body ‖ amount
     uint256 internal constant EXIT_LEN = 96; // asset ‖ amount ‖ address
+    uint256 internal constant MIGRATION_LEN = 52; // successor ‖ item
+    uint256 internal constant MIGRATION_TOTAL_LEN = 96; // successor (left-padded) ‖ asset ‖ amount
     uint256 internal constant FORCED_HEADER = 32 + 32 + 1; // anchor ‖ asset ‖ flags
     uint256 internal constant FORCED_DEPOSIT = 8 + 8 + 32; // shares ‖ amount ‖ body
     /// @dev The two top bits of each 4-byte word of a 32-byte word, which a body hash (the block program's `body_hash`: SHA-256 with
@@ -176,6 +181,14 @@ contract TacitBlocksV2 {
     mapping(bytes32 => uint256) public inChain;
     /// @notice Value units of each asset in deposits no block has taken in yet.
     mapping(bytes32 => uint256) public pendingIn;
+    /// @notice The hash of each landed block's moves to successors (the block program's list 6, `SHA-256("tacit-v2-list" ‖ 6 ‖
+    ///         count ‖ (successor ‖ item) …)`, word 15), by height, zero for a block that moved nothing: a successor makes the notes
+    ///         of the moves naming it once shown a list with this hash, each item once, each item binding the note there, the asset
+    ///         and the value (`SHA-256("tacit-v2-migrate" ‖ successor ‖ asset ‖ note ‖ value)`).
+    mapping(uint256 => bytes32) public migrationsOf;
+    /// @notice What each landed block moved to each successor in each asset, in value units: its total, credited to it in `owed`
+    ///         as the block landed. A successor makes notes worth no more than this from a block.
+    mapping(uint256 => mapping(address => mapping(bytes32 => uint256))) public migrated;
 
     /// One asset's share pool as the last block left it: the value units behind its notes and the shares they count.
     struct Pool {
@@ -211,6 +224,8 @@ contract TacitBlocksV2 {
     event VerifierDropped(uint8 indexed index, address verifier);
     event Retired(address indexed successor);
     event TacSwitched(address indexed token, uint256 supply);
+    /// A block's moves to the successor `to` in `asset`, `value` units in all, credited to it as the block landed.
+    event Migrated(uint256 indexed height, address indexed to, bytes32 indexed asset, uint256 value);
 
     error Reentered();
     error BadVerifierSet();
@@ -263,6 +278,8 @@ contract TacitBlocksV2 {
         bytes deposits;
         bytes exits;
         address[] refunds;
+        bytes migrations;
+        bytes migrationTotals;
     }
 
     modifier nonReentrant() {
@@ -426,9 +443,11 @@ contract TacitBlocksV2 {
             && block.timestamp >= queuedAt[queueDone] + FORCE_DELAY + STUCK_AFTER;
     }
 
-    /// @notice Governance, once: name the successor and stop taking deposits. Blocks and exits go on. Users move by exiting into the
-    ///         successor's deposit boxes, each of whose addresses fixes the deposit made there, so what an exit pays the successor
-    ///         is always someone's.
+    /// @notice Governance, once: name the successor and stop taking deposits. Blocks, exits and moves go on. Users move privately by
+    ///         moving their notes to it (a spend whose exit is a move to the successor: the block shows only the move's item and the
+    ///         successor's total in each asset, which the successor makes the notes from), or by exiting into its deposit boxes,
+    ///         each of whose addresses fixes the deposit made there. The chain sends a move wherever its spend says: wallets name the
+    ///         successor this records.
     function retire(address next) external onlyGovernance {
         if (successor != address(0)) revert Retired_();
         if (next.code.length == 0) revert BadAddress(0);
@@ -631,7 +650,7 @@ contract TacitBlocksV2 {
         }
         if (publicValues.length != 32 * PUBLIC_WORDS) revert BadPublicValues();
         if (proofs.length != VERIFIER_COUNT) revert BadProof(proofs.length);
-        bytes32[15] memory w = abi.decode(publicValues, (bytes32[15]));
+        bytes32[17] memory w = abi.decode(publicValues, (bytes32[17]));
         if (w[0] != state || w[2] != noteRoot) revert NotOnTop();
         // word 12: how many queue entries the block passed over unread (4 bytes), who the tips are paid to, the block's time
         uint256 w12 = uint256(w[12]);
@@ -705,6 +724,7 @@ contract TacitBlocksV2 {
             owed[asset][address(uint160(to))] += out * UNIT;
             totalOwed[asset] += out * UNIT;
         }
+        _migrate(lists.migrations, lists.migrationTotals, w[15], w[16], height + 1);
 
         // words 13 and 14: each asset's pool and shares, two assets a word in asset order (u64 each). The program's pool of an
         // asset (the value behind its notes, by its count) is what this contract holds for them, by its own
@@ -726,6 +746,30 @@ contract TacitBlocksV2 {
         lastLanded = uint64(block.timestamp);
         lastTime = uint64(t);
         emit Landed(h, w[1], w[3], msg.sender, sha256(publicValues));
+    }
+
+    /// @dev A block's moves (words 15 and 16): the lists checked against the words, the hash of the moves kept for successors, and
+    ///      each successor's total in each asset credited to it as an exit is and recorded for the block. A total to this contract or
+    ///      a token it holds stays with the chain, as an exit's would, which only the movers who named it chose.
+    function _migrate(bytes calldata moves, bytes calldata totals, bytes32 movesHash, bytes32 totalsHash, uint256 h) internal {
+        if (moves.length % MIGRATION_LEN != 0 || _listHash(6, moves.length / MIGRATION_LEN, moves) != movesHash) revert BadList(6);
+        if (totals.length % MIGRATION_TOTAL_LEN != 0) revert BadList(7);
+        uint256 n = totals.length / MIGRATION_TOTAL_LEN;
+        if (_listHash(7, n, totals) != totalsHash) revert BadList(7);
+        if (moves.length != 0) migrationsOf[h] = movesHash;
+        for (uint256 i; i < n; ++i) {
+            uint256 to = uint256(bytes32(totals[MIGRATION_TOTAL_LEN * i:MIGRATION_TOTAL_LEN * i + 32]));
+            bytes32 asset = bytes32(totals[MIGRATION_TOTAL_LEN * i + 32:MIGRATION_TOTAL_LEN * i + 64]);
+            uint256 out = uint256(bytes32(totals[MIGRATION_TOTAL_LEN * i + 64:MIGRATION_TOTAL_LEN * (i + 1)]));
+            if (to >> 160 != 0 || to == 0) revert BadAddress(i);
+            if (!_isAsset(asset)) revert BadAsset(asset);
+            if (out > inChain[asset]) revert Insolvent();
+            inChain[asset] -= out;
+            owed[asset][address(uint160(to))] += out * UNIT;
+            totalOwed[asset] += out * UNIT;
+            migrated[h][address(uint160(to))][asset] += out;
+            emit Migrated(h, address(uint160(to)), asset, out);
+        }
     }
 
     /// @notice Pays `to` what exits have credited it in `asset`. Anyone may call it. Not to this contract or a token it holds,

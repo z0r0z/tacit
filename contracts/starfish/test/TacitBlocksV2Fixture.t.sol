@@ -127,7 +127,9 @@ contract TacitBlocksV2FixtureTest is Test {
                 assertEq(chain.pendingIn(asset), amount);
             }
             _paid(l);
+            moved += l.migrationTotals.length / 96;
         }
+        assertEq(moved, 3, "the fourth block's three successor totals");
         // the deposit passed over at DAI's cap goes back to alice: it is stale now that DAI's rate has risen
         bytes memory left = vm.parseJsonBytes(json, ".blocks[0].passed");
         (, uint256 leftShares, bytes32 leftBody, uint256 leftAmount) = abi.decode(_slice(left, 0, 128), (bytes32, uint256, bytes32, uint256));
@@ -155,9 +157,10 @@ contract TacitBlocksV2FixtureTest is Test {
         assertEq(alice.balance - ethBefore, amount3 * UNIT);
         assertEq(chain.pendingIn(ETH), 0);
         // ETH: 0.5 in; 0.1998 out to an address and 0.002997 to the leader as the second block's tip (0.003 above the least fees,
-        // less the exit fee on it); the 0.297203 left backs the notes
-        assertEq(chain.inChain(ETH), 29_720_300, "ETH units behind the notes");
-        assertEq(address(chain).balance, 0.297203 ether);
+        // less the exit fee on it); 0.04998738 moved to a successor in the fourth; the 0.24721562 left backs the notes
+        assertEq(chain.inChain(ETH), 24_721_562, "ETH units behind the notes");
+        assertEq(chain.migrated(4, address(0x2e47), ETH), 4_998_738, "the ETH moved");
+        assertEq(address(chain).balance, 0.24721562 ether);
         assertEq(leader.balance, 0.002997 ether, "the ETH tip");
         assertEq(tac.balanceOf(leader), 1_798_200 * UNIT, "the TAC tip");
         assertEq(dai.balanceOf(leader), 499_500 * UNIT, "the DAI tip");
@@ -265,6 +268,8 @@ contract TacitBlocksV2FixtureTest is Test {
         l.anchors = _words(vm.parseJsonBytes(json, string.concat(k, ".anchors")));
         l.deposits = vm.parseJsonBytes(json, string.concat(k, ".deposits"));
         l.exits = vm.parseJsonBytes(json, string.concat(k, ".exits"));
+        l.migrations = vm.parseJsonBytes(json, string.concat(k, ".migrations"));
+        l.migrationTotals = vm.parseJsonBytes(json, string.concat(k, ".migrationTotals"));
         l.refunds = new address[](l.deposits.length / 128);
         for (uint256 i; i < l.refunds.length; ++i) {
             l.refunds[i] = alice;
@@ -294,8 +299,21 @@ contract TacitBlocksV2FixtureTest is Test {
         }
     }
 
-    /// Every exit, tips among them, is owed to its address and withdrawn.
+    uint256 moved;
+
+    /// Every exit, tips among them, is owed to its address and withdrawn; every successor's total is too, kept for the block beside
+    /// the hash of its moves.
     function _paid(TacitBlocksV2.Lists memory l) internal {
+        uint256 h = chain.height();
+        assertEq(chain.migrationsOf(h), l.migrations.length == 0 ? bytes32(0) : sha256(abi.encodePacked("tacit-v2-list", uint8(6), uint64(l.migrations.length / 52), l.migrations)));
+        for (uint256 at; at < l.migrationTotals.length; at += 96) {
+            (address to, bytes32 asset, uint256 amount) = abi.decode(_slice(l.migrationTotals, at, 96), (address, bytes32, uint256));
+            assertEq(chain.migrated(h, to, asset), amount, "a successor's total");
+            assertEq(chain.owed(asset, to), amount * UNIT, "owed to the successor");
+            uint256 before = _balance(asset, to);
+            chain.withdraw(asset, to);
+            assertEq(_balance(asset, to) - before, amount * UNIT, "paid to the successor");
+        }
         for (uint256 at; at < l.exits.length; at += 96) {
             (bytes32 asset, uint256 amount, address to) = abi.decode(_slice(l.exits, at, 96), (bytes32, uint256, address));
             assertEq(chain.owed(asset, to), amount * UNIT, "owed");

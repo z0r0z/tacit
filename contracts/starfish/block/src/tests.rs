@@ -17,6 +17,10 @@ const T2: u64 = T1 + 1_000;
 /// The fixture's third block: seven days (SKIP_AFTER) and ten minutes (the fixture contract's FORCE_DELAY) after the second, when the
 /// entries it passes over were posted, the first moment the contract lets a block pass them over.
 const T3: u64 = T2 + 7 * 24 * 3600 + 600;
+const T4: u64 = T3 + 600;
+/// Two successor chains the fourth block moves notes to.
+const NEXT: [u8; 20] = addr(0x2e47);
+const OTHER: [u8; 20] = addr(0x07e2);
 const Z: [u8; 32] = [0u8; 32];
 const ALL: [[u8; 32]; ASSETS] = [ETH_ASSET, TAC_ASSET, DAI_ASSET, WSTETH_ASSET];
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../test/fixtures/tacit-blocks-v2.json");
@@ -155,12 +159,32 @@ fn block_three(c: &mut Chain) -> Landed {
     landed(c, T3, vec![alices], vec![alices], forced, built)
 }
 
+/// Block 4: moves to successors. Two TAC moves of the block's own to NEXT, the second paying out less than its shares allow (the
+/// rest stays with the holders), an ETH move to NEXT forced through the queue, and a DAI move of the block's own to OTHER. Each
+/// pays the least fee, and the block names no one for tips.
+fn block_four(c: &mut Chain) -> Landed {
+    let ch = c.state.chain;
+    let r = c.state.notes.root;
+    let p = c.state.pools;
+    let fee = |a: usize| least(&p[a], a, MIN_FEE[a]);
+    let mv = |to: [u8; 20], n: u8| Dest::Move { to, note: canonical(&[b"there".as_slice(), &[n]].concat()) };
+    let (_, ti) = spend(&ch, TAC_ASSET, r, [nfk(40), Z], [Z; 2], [0, 300_000_000, fee(1)], mv(NEXT, 1), [0, p[1].paid_out(1, 300_000_000)], 40);
+    let (_, ui) = spend(&ch, TAC_ASSET, r, [nfk(41), Z], [leaf(41), Z], [0, 50_000_000, fee(1)], mv(NEXT, 2), [0, 40_000_000], 41);
+    let (e, ei) = spend(&ch, ETH_ASSET, r, [nfk(42), Z], [Z; 2], [0, 5_000_000, fee(0)], mv(NEXT, 3), [0, p[0].paid_out(0, 5_000_000)], 42);
+    let (_, di) = spend(&ch, DAI_ASSET, r, [nfk(43), Z], [Z; 2], [0, 1_000_000_000, fee(2)], mv(OTHER, 4), [0, p[2].paid_out(2, 1_000_000_000)], 43);
+    let forced = vec![post(&e, &ei)];
+    let built = c.block_to(&[ti, ui, di], &forced, T4, [0u8; 20]).unwrap();
+    assert_eq!(built.taken, vec![true]);
+    landed(c, T4, vec![], vec![], forced, built)
+}
+
 fn scenario() -> (Chain, Vec<Landed>) {
     let mut c = fixture_chain();
     let one = block_one(&mut c);
     let two = block_two(&mut c);
     let three = block_three(&mut c);
-    (c, vec![one, two, three])
+    let four = block_four(&mut c);
+    (c, vec![one, two, three, four])
 }
 
 fn after_one() -> Chain {
@@ -317,7 +341,7 @@ fn scenario_moves_every_pool_and_publishes_its_lists() {
     let fee = least(&after_two[2], 2, MIN_FEE[2]);
     let mut after_three = after_two;
     after_three[2].shares -= fee;
-    assert_eq!((c.state.pools, three.out.fee_to), (after_three, [0u8; 20]));
+    assert_eq!((blocks[2].pools, three.out.fee_to), (after_three, [0u8; 20]));
     assert_eq!(c.state.caps, CAPS, "every block carries the caps");
     // the queue's hash chains every entry posted, taken, passed over or passed over unread
     let mut q = Z;
@@ -325,6 +349,74 @@ fn scenario_moves_every_pool_and_publishes_its_lists() {
         q = queue_step(&q, &payload_hash(p));
     }
     assert_eq!(c.state.queue_hash, q);
+}
+
+/// The fourth block's moves: each published only as its successor and its item, which binds the note there, the asset and the
+/// amount; one total for each successor and asset, the sum of its moves; each pool lost its moves' amounts and its shares their
+/// shares and fees, as exits would; and no exit record, so nothing says what one move was worth.
+#[test]
+fn scenario_moves_notes_to_successors() {
+    let (c, blocks) = scenario();
+    let (before, four) = (blocks[2].pools, &blocks[3].built);
+    let note = |n: u8| canonical(&[b"there".as_slice(), &[n]].concat());
+    let (tac, eth, dai) = (before[1].paid_out(1, 300_000_000), before[0].paid_out(0, 5_000_000), before[2].paid_out(2, 1_000_000_000));
+    let mut moves = vec![
+        migration_record(&NEXT, &TAC_ASSET, &note(1), tac),
+        migration_record(&NEXT, &TAC_ASSET, &note(2), 40_000_000),
+        migration_record(&NEXT, &ETH_ASSET, &note(3), eth),
+        migration_record(&OTHER, &DAI_ASSET, &note(4), dai),
+    ];
+    moves.sort();
+    assert_eq!(four.data.migrations, moves);
+    assert_eq!(&moves[0][..20], &OTHER[..], "sorted by successor, then item");
+    let mut totals = vec![migration_total(&NEXT, &ETH_ASSET, eth), migration_total(&NEXT, &TAC_ASSET, tac + 40_000_000), migration_total(&OTHER, &DAI_ASSET, dai)];
+    totals.sort();
+    assert_eq!(four.data.migration_totals, totals);
+    assert!(four.data.exits.is_empty() && four.data.deposits.is_empty());
+    assert_eq!(four.data.outputs.len(), 1, "the second TAC move kept change");
+    assert_eq!((four.out.migrations_hash, four.out.migration_totals_hash), (list_hash(6, &moves), list_hash(7, &totals)));
+    let fee = |a: usize| least(&before[a], a, MIN_FEE[a]);
+    let mut after = before;
+    after[1] = pool(before[1].pool - tac - 40_000_000, before[1].shares - 350_000_000 - 2 * fee(1));
+    after[0] = pool(before[0].pool - eth, before[0].shares - 5_000_000 - fee(0));
+    after[2] = pool(before[2].pool - dai, before[2].shares - 1_000_000_000 - fee(2));
+    assert_eq!((c.state.pools, four.out.pools), (after, after));
+    // no earlier block moved anything
+    for b in &blocks[..3] {
+        assert!(b.built.data.migrations.is_empty() && b.built.data.migration_totals.is_empty());
+        assert_eq!((b.built.out.migrations_hash, b.built.out.migration_totals_hash), (list_hash::<[u8; 52]>(6, &[]), list_hash::<[u8; 96]>(7, &[])));
+    }
+}
+
+/// A move is held to an exit's rules: a successor, a value and an amount its shares pay, all bound by the body, so whoever proves
+/// the block can change neither where it goes nor the note it makes there.
+#[test]
+fn a_move_is_held_to_an_exits_rules() {
+    let c = after_one();
+    let ch = c.state.chain;
+    let r = c.state.notes.root;
+    let mv = Dest::Move { to: NEXT, note: [7u8; 32] };
+    let tac = |vals: [u64; 3], dest: Dest, amounts: [u64; 2]| spend(&ch, TAC_ASSET, r, [nfk(60), Z], [Z; 2], vals, dest, amounts, 60).1;
+    refused(&c, tac([0, 1_000_000, 200_000], Dest::Move { to: [0u8; 20], note: [7u8; 32] }, [0, 999_000]), "the exit's amount or address");
+    refused(&c, tac([0, 0, 200_000], mv, [0, 0]), "the exit's amount or address");
+    refused(&c, tac([0, 1_000_000, 200_000], mv, [0, 0]), "the exit's amount or address");
+    refused(&c, tac([0, 1_000_000, 200_000], mv, [0, 1_000_000]), "more than its value allows");
+    let good = tac([0, 1_000_000, 200_000], mv, [0, 999_000]);
+    assert!(c.clone().block(&[good.clone()], &[], T2).is_ok());
+    // the body binds the successor, the note and the amount: any of them changed, the body hash is not the spend's
+    for d in [Dest::Move { to: OTHER, note: [7u8; 32] }, Dest::Move { to: NEXT, note: [8u8; 32] }, Dest::Address(NEXT)] {
+        let mut changed = good.clone();
+        changed.data.dest = d;
+        refused(&c, changed, "the body is not this chain's");
+    }
+    let mut changed = good;
+    changed.data.amounts = [0, 998_000];
+    refused(&c, changed, "the body is not this chain's");
+    // the destination's bytes read back as written, and nothing else does
+    let b = mv.to_bytes();
+    assert_eq!((b.len(), Dest::from_prefix(&b)), (53, Some((mv, 53))));
+    assert_eq!(Dest::from_prefix(&b[..52]), None);
+    assert_eq!(Dest::from_prefix(&[3u8; 60]), None);
 }
 
 /// The fixture `TacitBlocksV2Fixture.t.sol` lands on the contract: the scenario's three blocks as this program commits and publishes
@@ -350,7 +442,7 @@ fn fixture() {
         let forced: Vec<String> = b.forced.iter().map(|p| format!("\"{}\"", hex(p))).collect();
         let pools: Vec<String> = b.pools.iter().flat_map(|p| [p.pool.to_string(), p.shares.to_string()]).collect();
         j.push_str(&format!(
-            "{}\n    {{\n      \"time\": {},\n      \"make\": \"{}\",\n      \"passed\": \"{}\",\n      \"forced\": [{}],\n      \"skipped\": {},\n      \"publicValues\": \"{}\",\n      \"leaves\": \"{}\",\n      \"memos\": \"{}\",\n      \"nullifiers\": \"{}\",\n      \"anchors\": \"{}\",\n      \"deposits\": \"{}\",\n      \"exits\": \"{}\",\n      \"state\": \"{}\",\n      \"noteRoot\": \"{}\",\n      \"pools\": [{}]\n    }}",
+            "{}\n    {{\n      \"time\": {},\n      \"make\": \"{}\",\n      \"passed\": \"{}\",\n      \"forced\": [{}],\n      \"skipped\": {},\n      \"publicValues\": \"{}\",\n      \"leaves\": \"{}\",\n      \"memos\": \"{}\",\n      \"nullifiers\": \"{}\",\n      \"anchors\": \"{}\",\n      \"deposits\": \"{}\",\n      \"exits\": \"{}\",\n      \"migrations\": \"{}\",\n      \"migrationTotals\": \"{}\",\n      \"state\": \"{}\",\n      \"noteRoot\": \"{}\",\n      \"pools\": [{}]\n    }}",
             if i == 0 { "" } else { "," },
             b.time,
             hex(&b.make.concat()),
@@ -364,6 +456,8 @@ fn fixture() {
             hex(&d.anchors.concat()),
             hex(&d.deposits.concat()),
             hex(&d.exits.concat()),
+            hex(&d.migrations.concat()),
+            hex(&d.migration_totals.concat()),
             hex(&b.state),
             hex(&b.root),
             pools.join(", ")

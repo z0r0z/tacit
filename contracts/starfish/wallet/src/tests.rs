@@ -639,6 +639,30 @@ fn dai_and_wsteth_deposit_send_exit_and_recover() {
         }
         assert_eq!((restored.notes(), restored.tree()), (live.notes(), live.tree()));
     }
+
+    // block 4: Alice moves 5 DAI's shares to a successor chain, and Bob 0.05 wstETH's through the queue: the block shows each move
+    // only as its successor and item, and one total for each successor and asset; the change comes back to each, and nothing is
+    // an exit
+    const NEXT: [u8; 20] = [0x2e; 20];
+    let (dai, wst) = (terms(&leader.state, DAI), terms(&leader.state, WSTETH));
+    let (n1, n2) = ([0x11u8; 32], [0x22u8; 32]);
+    let m1 = sham(&alice.migrate(&dai, NEXT, n1, 500_000_000, dai.least_fee()).unwrap());
+    let m2 = sham(&bob.migrate(&wst, NEXT, n2, 5_000_000, wst.least_fee()).unwrap());
+    let (_, taken) = leader.land::<Checked>(&[&m1], std::slice::from_ref(&m2.payload)).unwrap();
+    assert_eq!(taken, vec![true]);
+    let (p1, p2) = (dai.paid_out(500_000_000), wst.paid_out(5_000_000));
+    let mut moves = vec![blk::migration_record(&NEXT, &blk::DAI_ASSET, &n1, p1), blk::migration_record(&NEXT, &blk::WSTETH_ASSET, &n2, p2)];
+    moves.sort();
+    assert_eq!(leader.data[3].migrations, moves);
+    assert_eq!(leader.data[3].migration_totals, vec![blk::migration_total(&NEXT, &blk::DAI_ASSET, p1), blk::migration_total(&NEXT, &blk::WSTETH_ASSET, p2)]);
+    assert!(leader.data[3].exits.is_empty());
+    scan(&leader, [&mut alice, &mut bob]);
+    let dai_left = dai_change - 1_000_000_000 - f3 - 500_000_000 - fee_of(&m1);
+    assert_eq!(alice.balance(DAI), dai_left as u128);
+    assert_eq!(bob.balance(WSTETH), (10_000_000 - f4 - 5_000_000 - fee_of(&m2)) as u128);
+    // a move names a successor, never the zero address or the landing contract, and pays out something
+    assert!(alice.migrate(&dai, [0u8; 20], n1, 1_000, dai.least_fee()).is_err());
+    assert!(alice.migrate(&dai, NEXT, n1, 0, dai.least_fee()).is_err());
 }
 
 /// Real proofs: a deposit, then a send of its note, each proven by the spend crate's prover and landed by the block program with

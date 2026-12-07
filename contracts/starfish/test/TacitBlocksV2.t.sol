@@ -147,6 +147,8 @@ abstract contract TacitBlocksV2Base is Test {
         address feeTo;
         uint256 time; // 0: the current block's
         address[] refunds;
+        bytes moves; // successor ‖ item each
+        bytes totals; // successor (left-padded) ‖ asset ‖ amount each
     }
 
     /// A block that moves no pool: every asset's pool and shares as the chain holds them.
@@ -162,7 +164,7 @@ abstract contract TacitBlocksV2Base is Test {
     }
 
     function _words(Blk memory b) internal view returns (bytes memory) {
-        bytes32[15] memory w;
+        bytes32[17] memory w;
         w[0] = chain.state();
         w[1] = keccak256(abi.encode(w[0], "next"));
         w[2] = chain.noteRoot();
@@ -178,12 +180,16 @@ abstract contract TacitBlocksV2Base is Test {
         w[12] = bytes32((uint256(uint160(b.feeTo)) << 64) | (b.time == 0 ? block.timestamp : b.time));
         w[13] = bytes32((b.pool[0] << 192) | (b.shares[0] << 128) | (b.pool[1] << 64) | b.shares[1]);
         w[14] = bytes32((b.pool[2] << 192) | (b.shares[2] << 128) | (b.pool[3] << 64) | b.shares[3]);
+        w[15] = _lh(6, b.moves.length / 52, b.moves);
+        w[16] = _lh(7, b.totals.length / 96, b.totals);
         return abi.encode(w);
     }
 
     function _lists(Blk memory b) internal view returns (TacitBlocksV2.Lists memory l) {
         l.deposits = b.deposits;
         l.exits = b.exits;
+        l.migrations = b.moves;
+        l.migrationTotals = b.totals;
         l.refunds = b.refunds;
         if (b.refunds.length == 0) {
             l.refunds = new address[](b.deposits.length / 128);
@@ -209,6 +215,15 @@ abstract contract TacitBlocksV2Base is Test {
 
     function _exit(bytes32 asset, uint256 amt, address to) internal pure returns (bytes memory) {
         return abi.encode(asset, amt, uint256(uint160(to)));
+    }
+
+    /// A move to `to` of `amt` units of `asset` making `note` there, as a block publishes it (successor ‖ item).
+    function _move(address to, bytes32 asset, bytes32 note, uint256 amt) internal pure returns (bytes memory) {
+        return abi.encodePacked(to, sha256(abi.encodePacked("tacit-v2-migrate", to, asset, note, uint64(amt))));
+    }
+
+    function _total(address to, bytes32 asset, uint256 amt) internal pure returns (bytes memory) {
+        return abi.encode(uint256(uint160(to)), asset, amt);
     }
 
     /// Alice deposits `amt` units of `asset` for `sh` shares, refunds to her.
@@ -446,6 +461,104 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         chain.withdraw(bytes32(0), bob);
     }
 
+    /// A block's moves: each successor's total in each asset credited to it as an exit is and recorded by height, the hash of the
+    /// moves kept for the successors, and every pool down by what moved; `withdraw` pays a successor as it pays any payee.
+    function test_movesCreditEachSuccessorAndKeepTheBlocksRecord() public {
+        _seed();
+        address next = address(0x2e47);
+        address other = address(0x07e2);
+        Blk memory b = _still();
+        b.moves = bytes.concat(_move(next, TAC, bytes32("n1"), 3e10), _move(next, TAC, bytes32("n2"), 1e10), _move(next, ETH, bytes32("n3"), 1e8));
+        b.moves = bytes.concat(b.moves, _move(other, DAI, bytes32("n4"), 5e10));
+        b.totals = bytes.concat(_total(other, DAI, 5e10), _total(next, ETH, 1e8), _total(next, TAC, 4e10));
+        (b.pool[1], b.shares[1]) = (b.pool[1] - 4e10, b.shares[1] - 4e10 - 4e7);
+        (b.pool[0], b.shares[0]) = (b.pool[0] - 1e8, b.shares[0] - 1e8 - 1e5);
+        (b.pool[2], b.shares[2]) = (b.pool[2] - 5e10, b.shares[2] - 5e10 - 5e7);
+        vm.expectEmit(address(chain));
+        emit TacitBlocksV2.Migrated(2, other, DAI, 5e10);
+        vm.expectEmit(address(chain));
+        emit TacitBlocksV2.Migrated(2, next, ETH, 1e8);
+        vm.expectEmit(address(chain));
+        emit TacitBlocksV2.Migrated(2, next, TAC, 4e10);
+        _land(b);
+        assertEq(chain.migrationsOf(2), _lh(6, 4, b.moves));
+        assertEq(chain.migrationsOf(1), bytes32(0), "a block that moved nothing keeps no hash");
+        assertEq(chain.migrated(2, next, TAC), 4e10);
+        assertEq(chain.migrated(2, next, ETH), 1e8);
+        assertEq(chain.migrated(2, other, DAI), 5e10);
+        assertEq(chain.migrated(2, next, DAI), 0);
+        assertEq(chain.inChain(TAC), 1e11 - 4e10);
+        assertEq(chain.inChain(DAI), 2e11 - 5e10);
+        assertEq(chain.owed(TAC, next), 4e10 * UNIT);
+        assertEq(chain.totalOwed(TAC), 4e10 * UNIT);
+        chain.withdraw(TAC, next);
+        chain.withdraw(ETH, next);
+        chain.withdraw(DAI, other);
+        assertEq(tac.balanceOf(next), 4e10 * UNIT);
+        assertEq(next.balance, 1 ether);
+        assertEq(dai.balanceOf(other), 5e10 * UNIT);
+        // a later block's moves to the same successor are their own record
+        Blk memory c = _still();
+        c.moves = _move(next, TAC, bytes32("n5"), 1e9);
+        c.totals = _total(next, TAC, 1e9);
+        (c.pool[1], c.shares[1]) = (c.pool[1] - 1e9, c.shares[1] - 1e9);
+        _land(c);
+        assertEq(chain.migrated(3, next, TAC), 1e9);
+        assertEq(chain.migrated(2, next, TAC), 4e10);
+        assertEq(chain.migrationsOf(3), _lh(6, 1, c.moves));
+    }
+
+    /// The move lists must be the ones the words commit, whole records, each total to an address and in an asset of the chain's,
+    /// and no total more than its asset's pool holds.
+    function test_movesThatAreNotTheWordsOrPayTooMuchAreRefused() public {
+        _seed();
+        address next = address(0x2e47);
+        Blk memory b = _still();
+        b.moves = _move(next, TAC, bytes32("n1"), 1e10);
+        b.totals = _total(next, TAC, 1e10);
+        (b.pool[1], b.shares[1]) = (b.pool[1] - 1e10, b.shares[1] - 1e10);
+        bytes memory words = _words(b);
+        TacitBlocksV2.Lists memory l = _lists(b);
+        l.migrations = _move(next, TAC, bytes32("n2"), 1e10);
+        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadList.selector, uint8(6)));
+        chain.land(words, _proofs(), l);
+        l = _lists(b);
+        l.migrations = bytes.concat(b.moves, hex"00");
+        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadList.selector, uint8(6)));
+        chain.land(words, _proofs(), l);
+        l = _lists(b);
+        l.migrationTotals = _total(next, TAC, 1e10 + 1);
+        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadList.selector, uint8(7)));
+        chain.land(words, _proofs(), l);
+        l = _lists(b);
+        l.migrationTotals = bytes.concat(b.totals, hex"00");
+        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadList.selector, uint8(7)));
+        chain.land(words, _proofs(), l);
+        // committed by the words, yet to no address, past 160 bits, in no asset, or more than the pool holds
+        bytes[4] memory bad = [
+            abi.encode(uint256(0), TAC, uint256(1e10)),
+            abi.encode(uint256(1) << 160 | uint256(uint160(next)), TAC, uint256(1e10)),
+            abi.encode(uint256(uint160(next)), bytes32(uint256(5)), uint256(1e10)),
+            abi.encode(uint256(uint160(next)), TAC, chain.inChain(TAC) + 1)
+        ];
+        bytes[4] memory why = [
+            abi.encodeWithSelector(TacitBlocksV2.BadAddress.selector, uint256(0)),
+            abi.encodeWithSelector(TacitBlocksV2.BadAddress.selector, uint256(0)),
+            abi.encodeWithSelector(TacitBlocksV2.BadAsset.selector, bytes32(uint256(5))),
+            abi.encodeWithSelector(TacitBlocksV2.Insolvent.selector)
+        ];
+        for (uint256 i; i < 4; ++i) {
+            Blk memory c = _still();
+            c.moves = b.moves;
+            c.totals = bad[i];
+            words = _words(c);
+            vm.expectRevert(why[i]);
+            chain.land(words, _proofs(), _lists(c));
+        }
+        _land(b);
+        assertEq(chain.migrated(2, next, TAC), 1e10);
+    }
+
     function test_exitBeyondAnAssetsEscrowRefused() public {
         _seed();
         for (uint256 a; a < 4; ++a) {
@@ -670,11 +783,11 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
 
     function test_notOnTopRefused() public {
         Blk memory b;
-        bytes32[15] memory w = abi.decode(_words(b), (bytes32[15]));
+        bytes32[17] memory w = abi.decode(_words(b), (bytes32[17]));
         w[0] = bytes32(uint256(0xdead));
         vm.expectRevert(TacitBlocksV2.NotOnTop.selector);
         chain.land(abi.encode(w), _proofs(), _lists(b));
-        w = abi.decode(_words(b), (bytes32[15]));
+        w = abi.decode(_words(b), (bytes32[17]));
         w[9] = bytes32(uint256(0xbad));
         vm.expectRevert(TacitBlocksV2.WrongRelation.selector);
         chain.land(abi.encode(w), _proofs(), _lists(b));
@@ -1271,7 +1384,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         _check(alice, _skipping(b, 1, 2), b, TacitBlocksV2.BadSkip.selector);
         _check(alice, _skipping(b, 2, 3), b, TacitBlocksV2.BadSkip.selector);
         _check(alice, _skipping(b, 2, type(uint32).max), b, TacitBlocksV2.BadSkip.selector);
-        bytes32[15] memory w = abi.decode(_skipping(b, 2, 2), (bytes32[15]));
+        bytes32[17] memory w = abi.decode(_skipping(b, 2, 2), (bytes32[17]));
         w[10] = bytes32(uint256(3));
         _check(alice, abi.encode(w), b, TacitBlocksV2.BadQueue.selector);
         w[10] = bytes32(uint256(2));
@@ -1334,7 +1447,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
 
     /// `_wordsUpTo(b, done)` for a block that passed over the first `skip` of the entries it reached, unread.
     function _skipping(Blk memory b, uint256 done, uint256 skip) internal view returns (bytes memory) {
-        bytes32[15] memory w = abi.decode(_wordsUpTo(b, done), (bytes32[15]));
+        bytes32[17] memory w = abi.decode(_wordsUpTo(b, done), (bytes32[17]));
         w[12] |= bytes32(skip << 224);
         return abi.encode(w);
     }
@@ -1364,7 +1477,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
 
     /// `_words(b)` for a block that reaches only `done` entries of the queue.
     function _wordsUpTo(Blk memory b, uint256 done) internal view returns (bytes memory) {
-        bytes32[15] memory w = abi.decode(_words(b), (bytes32[15]));
+        bytes32[17] memory w = abi.decode(_words(b), (bytes32[17]));
         w[10] = bytes32(done);
         w[11] = chain.queueHash(done);
         return abi.encode(w);

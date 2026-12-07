@@ -100,6 +100,10 @@ contract LandBlock is Script {
             l.anchors = _words(vm.parseJsonBytes(json, ".anchors"));
             l.deposits = vm.parseJsonBytes(json, ".deposits");
             l.exits = vm.parseJsonBytes(json, ".exits");
+            if (vm.keyExistsJson(json, ".migrations")) {
+                l.migrations = vm.parseJsonBytes(json, ".migrations");
+                l.migrationTotals = vm.parseJsonBytes(json, ".migrationTotals");
+            }
             l.refunds = new address[](l.deposits.length / 128);
             for (uint256 i; i < l.refunds.length; ++i) {
                 l.refunds[i] = vm.addr(key);

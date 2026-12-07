@@ -74,9 +74,10 @@ tree (same genesis root as the live chain), the note tree's frontier, the share 
    and the deposits pending, at most the cap's room of them a landing. Whatever the cap, an asset's notes and pending deposits stay
    within u64 value units, the block program's counts, and a deposit must buy its shares at the rate when it is made (one the rate
    has since passed goes back at once).
-5. **Retirement.** The ops multisig may name a successor once; from then on deposits are refused, while blocks and exits go on.
-   Users move by exiting into their own deposit boxes at the successor, which only their owner's signature moves, so what an exit
-   pays the successor is always someone's.
+5. **Retirement.** The ops multisig may name a successor once; from then on deposits are refused, while blocks, exits and moves go
+   on. Users move privately by moving their notes to the successor (Moving to a successor, below), or by exiting into their own
+   deposit boxes at the successor, which only their owner's signature moves. Retirement records the successor for wallets: the chain
+   sends a move wherever its spend says.
 6. **The TAC switch.** Once, at once, the ops multisig may switch the chain to a new TAC (`switchTac`): v2 makes a token whose
    whole fixed supply, what the chain owes in TAC as it counts it (its notes, the credits not yet withdrawn and its pending
    deposits, whatever its old TAC balance says), is minted to itself, with no mint afterwards. The token is a fixed Solady ERC20
@@ -94,10 +95,10 @@ tree (same genesis root as the live chain), the note tree's frontier, the share 
 
 ## Dropped
 
-Hops into the v1 confidential pool, locks and their claims, the TAC inbox and `sweep`, moves to a successor (exit instead), the
-blob path, ERC-20 listing, and every BN254 constant.
+Hops into the v1 confidential pool, locks and their claims, the TAC inbox and `sweep`, the blob path, ERC-20 listing, and every
+BN254 constant. Moves to a successor are kept, in a new form for four assets (below).
 
-## Public words (15, all 32-byte)
+## Public words (17, all 32-byte)
 
 | # | Word |
 |---|---|
@@ -113,6 +114,8 @@ blob path, ERC-20 listing, and every BN254 constant.
 | 12 | how many queue entries the block passed over unread (u32), who the block's tips are paid to (20 bytes), the block time (these two the prover's choice: see below) |
 | 13 | ETH pool, ETH shares, TAC pool, TAC shares (u64 each) |
 | 14 | DAI pool, DAI shares, wstETH pool, wstETH shares (u64 each) |
+| 15 | moves list hash: successor ‖ item (52 B) |
+| 16 | successors' totals list hash: successor (left-padded) ‖ asset ‖ amount (96 B) |
 
 The state ends with the same eight counts in the same order, then each asset's cap. The contract holds every asset's pool to the
 value it keeps for that asset's notes (`inChain`), so a block that says otherwise of any asset does not land.
@@ -308,7 +311,7 @@ The set is two legs, every one of which must accept each block:
 
 - **The hash leg, Ziren (`ZirenBlockVerifier`).** Ziren's compact shrink of the block program (`contracts/starfish/ziren-block`):
   Keccak commitments, no curve anywhere, checked by the Solidity verifier ZKM's OPSuccinct repository generates for one program
-  (`contracts/ziren-shrink-verifier`, which fixes the program's key), against SHA-256 of the fifteen words. `ZirenBlockVerifier`
+  (`contracts/ziren-shrink-verifier`, which fixes the program's key), against SHA-256 of the seventeen words. `ZirenBlockVerifier`
   records the entry's code hash and takes only an entry that runs no code but its own (no DELEGATECALL, CALLCODE or SELFDESTRUCT
   that can run, no EIP-7702 delegation); the deploy script requires the code hash committed in
   `contracts/starfish/programs/pins.json` and the streaming build (`begin`, `step`, `verify`), which the pinned Ziren needs under
@@ -394,6 +397,34 @@ is used, so a wallet restored from its seed finds every box it was paid to and c
   the domain separator, the box (CREATE2 with that code hash, and the contract's own `boxOf` by the same rule with its real one),
   both digests and the signer of each signature; the contract then takes both calls.
 
+## Moving to a successor (`Dest::Move`)
+
+A spend's exit may go to a successor chain as a move instead of to an address: its body names the successor and a note there (32
+bytes in the successor's own format, which this chain never reads), and it pays out as an exit does, at the rate less the 10 bps
+exit fee, with the spend's fee as any spend of notes. The block publishes it in two lists, not as an exit record:
+
+- the moves (list 6, word 15), each `successor ‖ SHA-256("tacit-v2-migrate" ‖ successor ‖ asset ‖ note ‖ amount (u64 BE))`, sorted:
+  the item binds the note the successor makes and the value units it is worth, and shows neither;
+- each successor's total in each asset (list 7, word 16), one record per successor and asset, sorted.
+
+The landing contract credits each total to its successor in `owed`, as it credits an exit (so `withdraw` pays it, and the leader
+passes it on as it does exits), records it by height (`migrated(height, successor, asset)`), and keeps the moves' hash
+(`migrationsOf(height)`). A successor makes a note from a move once shown the block's moves list (which hashes to `migrationsOf`), the
+move's position in it, its note and its amount, each position once; what it makes from a block is bounded by that block's totals.
+So a move shows its successor and its asset to everyone, and its value and the note it makes to no one but its spender and the
+block's prover; only the per-block totals are public. A successor that trusts this chain's proofs can take a block's total into its
+pool at once and make each note from it pro rata, so its own records show no single move's value either; one that does not must
+count what it makes from each block, which shows each claim's value.
+
+The chain moves value wherever a spend says; wallets name only the successor `retire` records (`Wallet::migrate`). A total to this
+contract or a token it holds stays with the chain, as an exit's would. Exits and boxes stay open to everyone throughout.
+
+**From the live chain into v2.** The live Tacit chain (TacitBlocks, TAC only, on BN254) has the same kind of move, and v2 does not
+take its moves as notes. The live chain's proofs rest on BN254, so v2 must bound what it makes from each live block by the TAC the
+live chain actually sent, and that bound shows each move's value, as a deposit's. A live-chain user therefore moves by exiting (or
+moving) to a deposit box at v2 (`TacitV2Boxes`, below), an address derived from a fresh key of their wallet: the amount is public, as
+any deposit's, and nothing links the box to the notes spent on the live chain or to any other address.
+
 ## Zaps, and moving in from v1 (`TacitV2Zap`, `TacitV2Boxes`)
 
 Every deposit is one transaction from the depositor, and every move out of the v1 system the v1 spend that pays a box and a
@@ -467,7 +498,7 @@ key).
 ## The SP1 leg (`SP1BlockVerifier`)
 
 The live path as one verifier of the set: SP1's on-chain verifier against the one block program it pins. Both legs run the same
-block program (`tacit_block_v2::run` with the spend relation), so they prove the same fifteen words of the same block. The verifier
+block program (`tacit_block_v2::run` with the spend relation), so they prove the same seventeen words of the same block. The verifier
 is one SP1 version's own, fixed for good (its `VERIFIER_HASH` names it), never SP1's gateway, whose owner may route proofs to
 verifiers it adds later; the constructor refuses a verifier that names no hash.
 ## Cost inside a zkVM

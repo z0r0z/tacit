@@ -111,7 +111,7 @@ fn words32(b: &[u8]) -> Vec<[u8; 32]> {
 }
 
 fn published(b: &Value) -> Published {
-    Published::from_lists(&hexb(&b["publicValues"]), &hexb(&b["leaves"]), &hexb(&b["memos"]), words32(&hexb(&b["nullifiers"])), words32(&hexb(&b["anchors"])), &hexb(&b["deposits"]), &hexb(&b["exits"])).unwrap()
+    Published::from_lists(&hexb(&b["publicValues"]), &hexb(&b["leaves"]), &hexb(&b["memos"]), words32(&hexb(&b["nullifiers"])), words32(&hexb(&b["anchors"])), &hexb(&b["deposits"]), &hexb(&b["exits"]), &hexb(&b["migrations"]), &hexb(&b["migrationTotals"])).unwrap()
 }
 
 fn fixture_chain(fx: &Value) -> [u8; 32] {
@@ -141,7 +141,10 @@ fn a_node_replays_the_block_programs_fixture_from_what_it_published() {
         assert_eq!(node.state.pools.iter().flat_map(|p| [p.pool, p.shares]).collect::<Vec<_>>(), pools_of(b));
         assert_eq!(node.nf.root(), node.state.nf_root);
     }
-    assert_eq!(node.height(), 3, "the fixture's three blocks, the third passing over two queue entries unread");
+    assert_eq!(node.height(), 4, "the fixture's four blocks, the third passing over two queue entries unread, the fourth moving notes");
+    let moved = &node.blocks[3];
+    assert_eq!((moved.migrations.len(), moved.migration_totals.len()), (4, 3), "the fourth block's moves and successors' totals, kept");
+    assert_eq!(moved.migrations.concat(), hexb(&fx["blocks"][3]["migrations"]));
     assert_eq!(node.memos.len() as u64, node.notes.len());
     let second = published(&fx["blocks"][1]);
     assert!(second.nullifiers.iter().all(|n| node.spent(n)), "every nullifier the chain took is in the tree");
@@ -199,6 +202,12 @@ fn a_block_whose_lists_are_not_the_committed_ones_is_refused_and_changes_nothing
     let mut p = good.clone();
     p.exits[0][63] ^= 1;
     cases.push((p, "exits"));
+    let mut p = good.clone();
+    p.migrations.push([7u8; tacit_block_v2::MIGRATION_LEN]);
+    cases.push((p, "moves"));
+    let mut p = good.clone();
+    p.migration_totals.push([7u8; tacit_block_v2::MIGRATION_TOTAL_LEN]);
+    cases.push((p, "successors' totals"));
     let mut p = good.clone();
     p.deposits.push([1u8; DEPOSIT_LEN]);
     cases.push((p, "deposits"));
@@ -504,7 +513,7 @@ fn the_fee_quote_is_the_block_programs_pricing_at_the_current_rate() {
     let fx = fixture();
     let mut l = Leader::<Sham>::with_mempool_file(fixture_chain(&fx), fixture_caps(&fx), None);
     for b in fx["blocks"].as_array().unwrap() {
-        let lists = json!({ "leaves": b["leaves"], "memos": b["memos"], "nullifiers": words32(&hexb(&b["nullifiers"])).iter().map(|n| hx(n)).collect::<Vec<_>>(), "anchors": [], "deposits": b["deposits"], "exits": b["exits"] });
+        let lists = json!({ "leaves": b["leaves"], "memos": b["memos"], "nullifiers": words32(&hexb(&b["nullifiers"])).iter().map(|n| hx(n)).collect::<Vec<_>>(), "anchors": [], "deposits": b["deposits"], "exits": b["exits"], "migrations": b["migrations"], "migrationTotals": b["migrationTotals"] });
         admin(&mut l, "/landed", json!({ "publicValues": b["publicValues"], "lists": lists })).unwrap();
     }
     let tips = [5_000u64, 1_000_000, 0, 7];

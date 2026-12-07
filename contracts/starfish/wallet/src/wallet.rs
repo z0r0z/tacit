@@ -387,6 +387,24 @@ impl Wallet {
         self.build(&Plan { asset, inputs, outputs: [(me.clone(), change), (me, 0)], dep: 0, exit: shares, fee, dest: Dest::Address(to), amounts: [0, paid], nonce: 0 })
     }
 
+    /// Moves `shares` of the terms' asset to the successor chain at `to`, as `note` there (the successor's own format, which the
+    /// successor's wallet makes and this chain never reads): paid out as an exit would be, less the same exit fee, but the block shows
+    /// only the move's item, which hides the note and the amount, and the successor's total for the asset. Name only the successor
+    /// the landing contract records (`successor`). The change and a zero-value note come back to the wallet.
+    pub fn migrate(&self, terms: &Terms, to: [u8; 20], note: [u8; 32], shares: u64, fee: u64) -> Result<Draft, String> {
+        let asset = terms.asset;
+        terms.tip(fee, true)?;
+        self.payable(&to).map_err(|e| format!("a move to {e}"))?;
+        let paid = terms.paid_out(shares);
+        if shares == 0 || paid == 0 {
+            return Err("a move that pays out nothing".into());
+        }
+        let need = shares.checked_add(fee).ok_or("the move and its fee overflow")?;
+        let (inputs, change) = self.select(asset, need)?;
+        let me = self.address().clone();
+        self.build(&Plan { asset, inputs, outputs: [(me.clone(), change), (me, 0)], dep: 0, exit: shares, fee, dest: Dest::Move { to, note }, amounts: [0, paid], nonce: 0 })
+    }
+
     /// Deposits `amount` units of the terms' asset for `shares`, less `fee` shares (all of it a tip: a deposit alone has no least),
     /// into a note to the wallet beside a zero-value one; `refund` (an address `Lander` does not name) gets the deposit back if no
     /// block takes it in. `nonce` makes the spend's body new (`take_nonce`); the landing contract refuses a second deposit of a body
@@ -620,8 +638,10 @@ impl Wallet {
         for v in [p.dep, p.exit, p.fee] {
             intent.extend_from_slice(&v.to_be_bytes());
         }
-        let mut dest = [0u8; 21];
-        dest[..p.dest.to_bytes().len()].copy_from_slice(&p.dest.to_bytes());
+        // the destination padded to 21 bytes (a move's 53 are longer; its tag byte keeps it apart from the others)
+        let d = p.dest.to_bytes();
+        let mut dest = vec![0u8; d.len().max(21)];
+        dest[..d.len()].copy_from_slice(&d);
         intent.extend_from_slice(&dest);
         for a in p.amounts {
             intent.extend_from_slice(&a.to_be_bytes());

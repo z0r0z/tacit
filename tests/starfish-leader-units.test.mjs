@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { sha256, concatBytes } from '../dapp/vendor/tacit-deps.min.js';
 import { ABI, decodeLand, readLand, landCalldata, landRefusal, stuckAt, landInputFromTrace, listsMatch, listHash, memoHash, calldata, calldataOf, returned, encode, decode, eventArgs, topic, errorName, hexOf, bytesOf, wordOf } from '../starfish-leader/abi.mjs';
 import { archiveEntry, loadArchive } from '../starfish-leader/archive.mjs';
-import { exitsIn, splitKey } from '../starfish-leader/exits.mjs';
+import { exitsIn, movesIn, splitKey } from '../starfish-leader/exits.mjs';
 import { feeTerms, quote, blockReady, landCover } from '../starfish-leader/fees.mjs';
 import { fill, proveBoth, zirenLand, zirenDigest } from '../starfish-leader/provers.mjs';
 import { settle, twoStep, readCalls, zirenVerified, fitsMempool, MEMPOOL_TX_BYTES, TX_ENVELOPE_BYTES } from '../starfish-leader/ziren.mjs';
@@ -25,7 +25,7 @@ const files = { TacitBlocksV2: 'TacitBlocksV2.sol/TacitBlocksV2.json', IBlockVer
 if (existsSync(join(OUT, files.TacitBlocksV2))) {
   for (const [k, f] of Object.entries(files)) assert.deepEqual(ABI[k], JSON.parse(readFileSync(join(OUT, f), 'utf8')).abi, `abi.json's ${k} is forge's (contracts/starfish/out): regenerate it`);
 } else console.log('contracts/starfish/out is not built: abi.json not compared');
-assert.equal(hexOf(calldata('TacitBlocksV2', 'land', ['0x', [], ['0x', '0x', [], [], '0x', '0x', []]]).subarray(0, 4)), '0xc7776b14', 'land(bytes,bytes[],(bytes,bytes,bytes32[],bytes32[],bytes,bytes,address[]))');
+assert.equal(hexOf(calldata('TacitBlocksV2', 'land', ['0x', [], ['0x', '0x', [], [], '0x', '0x', [], '0x', '0x']]).subarray(0, 4)), '0x37755a56', 'land(bytes,bytes[],(bytes,bytes,bytes32[],bytes32[],bytes,bytes,address[],bytes,bytes))');
 assert.equal(topic('TacitBlocksV2', 'Landed'), '0x6b81a6ace4698ebd504b19c51c29db008487debb3ffbbd02be075388d6289742', 'Landed(uint256,bytes32,bytes32,address,bytes32)');
 assert.deepEqual(returned('TacitBlocksV2', 'pending', hexOf(concatBytes(w(0).fill(0, 0, 12).map((x, i) => (i < 12 ? 0 : 0xab)), encode(['uint256', 'uint256'], [77n, 3n])))), ['0x' + 'ab'.repeat(20), 77n, 3n]);
 assert.equal(errorName('0x' + Buffer.from(sha256 ? [] : []).toString('hex')), null);
@@ -38,9 +38,9 @@ assert.deepEqual(decode(['bytes[]'], encode(['bytes[]'], [[b(3, 1), b(0, 0), b(4
 
 // ──────────────────── a landed block, from what the contract received ────────────────────
 
-// public values whose words 4 to 8 commit these lists, as the block program's do
+// public values whose words 4 to 8, 15 and 16 commit these lists, as the block program's do
 function committed(state, root, l) {
-  const pv = b(32 * 15, 9);
+  const pv = b(32 * 17, 9);
   pv.set(w(state), 32);
   pv.set(w(root), 96);
   const leaves = bytesOf(l.leaves), memos = bytesOf(l.memos), n = leaves.length / 32, items = new Uint8Array(64 * n);
@@ -51,18 +51,21 @@ function committed(state, root, l) {
   put(6, listHash(3, l.anchors.length, concatBytes(new Uint8Array(0), ...l.anchors.map(bytesOf))));
   put(7, listHash(4, bytesOf(l.deposits).length / 128, bytesOf(l.deposits)));
   put(8, listHash(5, bytesOf(l.exits).length / 96, bytesOf(l.exits)));
+  put(15, listHash(6, bytesOf(l.migrations).length / 52, bytesOf(l.migrations)));
+  put(16, listHash(7, bytesOf(l.migrationTotals).length / 96, bytesOf(l.migrationTotals)));
   return pv;
 }
-const lists = { leaves: concatBytes(w(1), w(2)), memos: concatBytes(b(1152, 3), b(1152, 4)), nullifiers: [hexOf(w(5))], anchors: [hexOf(w(6))], deposits: b(128, 7), exits: b(96, 8), refunds: ['0x' + 'cd'.repeat(20)] };
+const lists = { leaves: concatBytes(w(1), w(2)), memos: concatBytes(b(1152, 3), b(1152, 4)), nullifiers: [hexOf(w(5))], anchors: [hexOf(w(6))], deposits: b(128, 7), exits: b(96, 8), refunds: ['0x' + 'cd'.repeat(20)], migrations: concatBytes(b(52, 0xa), b(52, 0xb)), migrationTotals: b(96, 0xc) };
 const pv = committed(0xaa, 0xbb, lists);
 const expect = { state: hexOf(w(0xaa)), noteRoot: hexOf(w(0xbb)) };
 const real = landCalldata(pv, ['0x', b(260, 1)], lists);
 assert.ok(listsMatch(pv, lists), 'the lists the words commit');
-for (const [k, v] of [['leaves', concatBytes(w(1), w(9))], ['memos', concatBytes(b(1152, 3), b(1152, 0))], ['nullifiers', [hexOf(w(6))]], ['anchors', []], ['deposits', b(128, 1)], ['exits', b(0, 0)]]) {
+for (const [k, v] of [['leaves', concatBytes(w(1), w(9))], ['memos', concatBytes(b(1152, 3), b(1152, 0))], ['nullifiers', [hexOf(w(6))]], ['anchors', []], ['deposits', b(128, 1)], ['exits', b(0, 0)], ['migrations', b(52, 0xa)], ['migrationTotals', b(0, 0)]]) {
   assert.ok(!listsMatch(pv, { ...lists, [k]: v }), `other ${k} are not the committed ones`);
 }
 const call = decodeLand(real, expect);
 assert.equal(hexOf(call.publicValues), hexOf(pv));
+assert.deepEqual([hexOf(call.lists.migrations), hexOf(call.lists.migrationTotals)], [hexOf(lists.migrations), hexOf(lists.migrationTotals)], 'the moves read back from the calldata');
 assert.deepEqual(call.proofs.map(hexOf), ['0x', hexOf(b(260, 1))]);
 assert.equal(hexOf(decodeLand(real, { ...expect, words: hexOf(sha256(pv)) }).publicValues), hexOf(pv), 'public values that hash to the event\'s words');
 assert.equal(decodeLand(real, { ...expect, words: hexOf(sha256(b(480, 1))) }), null, 'not the words the contract landed');
@@ -101,7 +104,7 @@ await assert.rejects(readLand({ to: RELAY, input: hexOf(real) }, expect, { block
 
 const ME = '0x' + 'aa'.repeat(20), LEAD = '0x' + 'bb'.repeat(20), NONE = '0x' + '00'.repeat(20), T = 1_000_000;
 // public values naming time t (word 12, after whom its tips go to) and leaving the queue at `done` (word 10)
-const timed = (t, done) => { const x = b(32 * 15, 0); x.set(encode(['uint256'], [BigInt(done)]), 320); x.set(encode(['uint256'], [(BigInt(ME) << 64n) | BigInt(t)]), 384); return x; };
+const timed = (t, done) => { const x = b(32 * 17, 0); x.set(encode(['uint256'], [BigInt(done)]), 320); x.set(encode(['uint256'], [(BigInt(ME) << 64n) | BigInt(t)]), 384); return x; };
 const onChain = { lastLanded: T - 2000, lastTime: T - 30, queueDone: 0, queued: 0, queuedAt: () => T - 100, lead: NONE, window: 600, forceDelay: 600, maxForced: 16, overdueSlack: 600, timeWindow: 3600 };
 const refusal = (t, done, at, more = {}) => landRefusal(timed(t, done), { ...onChain, ...more }, at, ME);
 assert.equal(refusal(T, 0, T + 30), null, 'out of the leader\'s window with nothing queued, only the time counts');
@@ -158,7 +161,7 @@ assert.equal(at(T, { queuedAt: () => T - 6 * DAY }), false, 'an entry overdue fo
 
 // ──────────────────── the archive and the exits ────────────────────
 
-const pvOf = (from, to) => { const x = b(32 * 15, 0); x.set(w(from), 0); x.set(w(to), 32); return x; };
+const pvOf = (from, to) => { const x = b(32 * 17, 0); x.set(w(from), 0); x.set(w(to), 32); return x; };
 const arch = new Map([1, 2, 3].map((h) => [h, JSON.stringify(archiveEntry(pvOf(h, h + 1), lists, { ethBlock: 100 + h }))]));
 const read = (h) => arch.get(h) ?? null;
 const seq = loadArchive(3, read);
@@ -173,6 +176,10 @@ const exits = concatBytes(w(1), w(0), b(12, 0), b(20, 0xa1), w(4), w(0), b(12, 0
 const keys = exitsIn(exits);
 assert.deepEqual(keys, [`${hexOf(w(1))}:0x${'a1'.repeat(20)}`, `${hexOf(w(4))}:0x${'a1'.repeat(20)}`, `${hexOf(w(1))}:0x${'b2'.repeat(20)}`], 'each asset and address once');
 assert.deepEqual(splitKey(keys[1]), { asset: hexOf(w(4)), to: '0x' + 'a1'.repeat(20) });
+// a successor's totals are credited as exits are: each (asset, successor) once, read from successor (left-padded) ‖ asset ‖ amount
+const totals = concatBytes(b(12, 0), b(20, 0xc3), w(2), w(7), b(12, 0), b(20, 0xc3), w(1), w(7), b(12, 0), b(20, 0xc3), w(2), w(9));
+assert.deepEqual(movesIn(totals), [`${hexOf(w(2))}:0x${'c3'.repeat(20)}`, `${hexOf(w(1))}:0x${'c3'.repeat(20)}`]);
+assert.deepEqual(movesIn('0x'), []);
 
 // ──────────────────── the tips it quotes ────────────────────
 

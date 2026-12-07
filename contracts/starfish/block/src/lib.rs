@@ -17,8 +17,10 @@
 //!   while its pool stays within the cap, and passes a queued one over otherwise (its deposit stays pending, reclaimable);
 //! - a spend has two inputs and two outputs of one asset, and its deposit, exit and fee values are public values of its proof, so
 //!   there is no commitment to open;
-//! - hops into the v1 pool, locks and their claims, moves to a successor and the blob path are gone: a spend moves value within the
-//!   chain or exits it;
+//! - hops into the v1 pool, locks and their claims and the blob path are gone: a spend moves value within the chain, exits it, or
+//!   moves it to a successor chain (`Dest::Move`), as the live chain's migrations did, now in any asset: the block publishes each
+//!   move as its successor and an item that hides the note there and the value (`migration_item`), and each successor's total in
+//!   each asset, which the landing contract credits to it;
 //! - a block may pass over the queue's next entries unread, given only their payload hashes (`BlockIn::skipped`), so an entry that
 //!   would stop the program, or that one zkVM's run of it refuses and the other's takes, cannot hold the chain; the landing contract
 //!   allows that only once the chain is stuck.
@@ -71,6 +73,10 @@ pub const MEMO_LEN: usize = 1152;
 pub const DEPOSIT_LEN: usize = 128;
 /// An exit record: asset ‖ amount (word) ‖ address (left-padded).
 pub const EXIT_LEN: usize = 96;
+/// A move to a successor as a block publishes it: the successor's address ‖ the move's item (`migration_item`).
+pub const MIGRATION_LEN: usize = 52;
+/// A successor's total in one asset for a block: its address (left-padded) ‖ asset ‖ amount (word).
+pub const MIGRATION_TOTAL_LEN: usize = 96;
 /// A posted spend's header, which the landing contract reads before queueing it: anchor ‖ asset ‖ flags (bit 0: it takes a deposit
 /// in; bit 1: it exits), then for a deposit its shares (8) ‖ amount (8) ‖ body hash.
 pub const FORCED_HEADER: usize = 32 + 32 + 1;
@@ -114,6 +120,7 @@ const QUEUE_DOMAIN: &[u8] = b"tacit-v2-queue";
 const MEMO_DOMAIN: &[u8] = b"tacit-v2-memo";
 const BODY_DOMAIN: &[u8] = b"tacit-v2-body";
 const DEPOSIT_NF_DOMAIN: &[u8] = b"tacit-v2-deposit-nf";
+const MIGRATE_DOMAIN: &[u8] = b"tacit-v2-migrate";
 const SHA256_IV: [u32; 8] = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
 
 const fn asset_word(n: u8) -> [u8; 32] {
@@ -413,12 +420,16 @@ pub fn deposit_nullifier(body: &[u8; 32]) -> [u8; 32] {
     sha256(&[DEPOSIT_NF_DOMAIN, body])
 }
 
-/// Where a spend's exit goes: nowhere, or an address on Ethereum (credited by the landing contract; `withdraw` pays it).
+/// Where a spend's exit goes: nowhere, an address on Ethereum (credited by the landing contract; `withdraw` pays it), or a successor
+/// chain at `to`, as a move that makes `note` there (the successor's own format: 32 bytes this chain never reads). A move is paid as
+/// an exit is, less the same exit fee, but published only as its item (`migration_item`, which hides the note and the value) and in
+/// its successor's total for the asset, which the landing contract credits to the successor and records by height for it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Dest {
     #[default]
     None,
     Address([u8; 20]),
+    Move { to: [u8; 20], note: [u8; 32] },
 }
 
 impl Dest {
@@ -426,6 +437,7 @@ impl Dest {
         match self {
             Dest::None => vec![0],
             Dest::Address(a) => [&[1u8][..], a].concat(),
+            Dest::Move { to, note } => [&[2u8][..], to, note].concat(),
         }
     }
 
@@ -434,6 +446,7 @@ impl Dest {
         match *b.first()? {
             0 => Some((Dest::None, 1)),
             1 => Some((Dest::Address(b.get(1..21)?.try_into().ok()?), 21)),
+            2 => Some((Dest::Move { to: b.get(1..21)?.try_into().ok()?, note: b.get(21..53)?.try_into().ok()? }, 53)),
             _ => None,
         }
     }
@@ -535,6 +548,23 @@ pub fn deposit_record(asset: &[u8; 32], shares: u64, body: &[u8; 32], amount: u6
 /// The exit record a block publishes: asset ‖ amount ‖ address (left-padded).
 pub fn exit_record(asset: &[u8; 32], amount: u64, to: &[u8; 20]) -> [u8; EXIT_LEN] {
     [&asset[..], &word(amount), &address_word(to)].concat().try_into().unwrap()
+}
+
+/// What a move publishes besides its successor: SHA-256("tacit-v2-migrate" ‖ to ‖ asset ‖ note ‖ amount (u64 BE)). It binds the
+/// note the successor makes and the value units it is worth, and shows neither: a successor makes the note from it once shown the
+/// note and the amount, each item once, and its totals bound what it makes from a block.
+pub fn migration_item(to: &[u8; 20], asset: &[u8; 32], note: &[u8; 32], amount: u64) -> [u8; 32] {
+    sha256(&[MIGRATE_DOMAIN, to, asset, note, &amount.to_be_bytes()])
+}
+
+/// A move as a block publishes it: its successor ‖ its item.
+pub fn migration_record(to: &[u8; 20], asset: &[u8; 32], note: &[u8; 32], amount: u64) -> [u8; MIGRATION_LEN] {
+    [&to[..], &migration_item(to, asset, note, amount)].concat().try_into().unwrap()
+}
+
+/// A successor's total in an asset for a block: its address (left-padded) ‖ asset ‖ amount.
+pub fn migration_total(to: &[u8; 20], asset: &[u8; 32], amount: u64) -> [u8; MIGRATION_TOTAL_LEN] {
+    [&address_word(to), &asset[..], &word(amount)].concat().try_into().unwrap()
 }
 
 // ──────────────────── the state ────────────────────
@@ -725,7 +755,7 @@ pub fn list_hash<T: AsRef<[u8]>>(tag: u8, items: &[T]) -> [u8; 32] {
 }
 
 
-/// What a block proof commits, as fifteen 32-byte words (`encode`), in the landing contract's order. How many spends a block holds
+/// What a block proof commits, as seventeen 32-byte words (`encode`), in the landing contract's order. How many spends a block holds
 /// is not among them, and each list's length is in its hash.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlockOut {
@@ -758,9 +788,13 @@ pub struct BlockOut {
     /// Every asset's pool and shares after the block, in asset order (words 13 and 14): what each share is worth, for anyone to
     /// read. The landing contract holds each pool to what it keeps for that asset's notes.
     pub pools: [Pool; ASSETS],
+    /// The hashes of the block's moves to successors (`BlockData::migrations`) and of their totals (`BlockData::migration_totals`),
+    /// words 15 and 16.
+    pub migrations_hash: [u8; 32],
+    pub migration_totals_hash: [u8; 32],
 }
 
-pub const BLOCK_WORDS: usize = 15;
+pub const BLOCK_WORDS: usize = 17;
 
 impl BlockOut {
     pub fn words(&self) -> [[u8; 32]; BLOCK_WORDS] {
@@ -780,6 +814,8 @@ impl BlockOut {
             time_word(self.skipped, &self.fee_to, self.time),
             pools_word(&self.pools[0], &self.pools[1]),
             pools_word(&self.pools[2], &self.pools[3]),
+            self.migrations_hash,
+            self.migration_totals_hash,
         ]
     }
 
@@ -787,7 +823,7 @@ impl BlockOut {
         self.words().concat()
     }
 
-    /// The block whose words `b` is, when it is exactly fifteen words that `encode` could write.
+    /// The block whose words `b` is, when it is exactly seventeen words that `encode` could write.
     pub fn decode(b: &[u8]) -> Option<BlockOut> {
         if b.len() != 32 * BLOCK_WORDS {
             return None;
@@ -812,6 +848,8 @@ impl BlockOut {
             time: u(32 * 12 + 24),
             fee_to: t[4..24].try_into().unwrap(),
             pools: core::array::from_fn(|a| Pool { pool: u(32 * 13 + 16 * a), shares: u(32 * 13 + 16 * a + 8) }),
+            migrations_hash: w(15),
+            migration_totals_hash: w(16),
         })
     }
 }
@@ -828,6 +866,9 @@ pub struct BlockData {
     pub anchors: Vec<[u8; 32]>,
     pub deposits: Vec<[u8; DEPOSIT_LEN]>,
     pub exits: Vec<[u8; EXIT_LEN]>,
+    /// Moves to successors (`migration_record`), sorted, and each successor's total in each asset (`migration_total`), sorted.
+    pub migrations: Vec<[u8; MIGRATION_LEN]>,
+    pub migration_totals: Vec<[u8; MIGRATION_TOTAL_LEN]>,
 }
 
 // ──────────────────── the forced-spend queue ────────────────────
@@ -1014,6 +1055,8 @@ struct Effects {
     outputs: Vec<([u8; 32], [u8; 32])>,
     deposit: Option<[u8; DEPOSIT_LEN]>,
     exit: Option<[u8; EXIT_LEN]>,
+    /// A move's record and its successor's share of the totals (successor, amount).
+    migration: Option<([u8; MIGRATION_LEN], [u8; 20], u64)>,
     nullifiers: Vec<[u8; 32]>,
     /// The spend's asset index, the shares it makes (a deposit's) and ends (an exit's, and its fee), the units that come in and go
     /// out with them, and its tip: what its fee is worth above the least, in whole units.
@@ -1035,7 +1078,7 @@ fn effects(prev: &State, s: &Spend, d: &SpendData) -> Result<Effects, &'static s
     let live = s.live_nullifiers();
     let asset = asset_index(&s.asset).ok_or("an asset the chain does not hold")?;
     let pool = prev.pools[asset];
-    let mut e = Effects { anchor: None, outputs: Vec::with_capacity(2), deposit: None, exit: None, nullifiers: keys, asset, shares_in: 0, shares_out: 0, paid_in: 0, paid_out: 0, tip: 0 };
+    let mut e = Effects { anchor: None, outputs: Vec::with_capacity(2), deposit: None, exit: None, migration: None, nullifiers: keys, asset, shares_in: 0, shares_out: 0, paid_in: 0, paid_out: 0, tip: 0 };
     if live.is_empty() {
         if s.dep == 0 {
             return Err("no input and no deposit");
@@ -1079,6 +1122,10 @@ fn effects(prev: &State, s: &Spend, d: &SpendData) -> Result<Effects, &'static s
         (0, 0, Dest::None) => {}
         (v, a, Dest::Address(to)) if v > 0 && a > 0 && *to != [0u8; 20] && pool.pays(asset, a, v) => {
             e.exit = Some(exit_record(&s.asset, a, to));
+            (e.shares_out, e.paid_out) = (v, a);
+        }
+        (v, a, Dest::Move { to, note }) if v > 0 && a > 0 && *to != [0u8; 20] && pool.pays(asset, a, v) => {
+            e.migration = Some((migration_record(to, &s.asset, note, a), *to, a));
             (e.shares_out, e.paid_out) = (v, a);
         }
         _ => return Err("the exit's amount or address is missing, of nothing, or more than its value allows"),
@@ -1227,6 +1274,7 @@ pub fn apply<R: Relation>(
     // each asset's pool and shares move by what comes in and goes out of it (every spend was checked against its asset's rate before
     // the block, so the rate after is no lower: holders are never diluted)
     let mut flows = [Flow::default(); ASSETS];
+    let mut moved: Vec<([u8; 20], usize, u64)> = vec![];
     for (i, e) in c.effects {
         let f = &mut flows[e.asset];
         f.paid_in += e.paid_in as u128;
@@ -1237,6 +1285,10 @@ pub fn apply<R: Relation>(
         lists.anchors.extend(e.anchor);
         lists.deposits.extend(e.deposit);
         lists.exits.extend(e.exit);
+        if let Some((record, to, amount)) = e.migration {
+            lists.migrations.push(record);
+            moved.push((to, e.asset, amount));
+        }
         outputs.extend(e.outputs);
         spent.extend(e.nullifiers.into_iter().map(|x| (i, x)));
     }
@@ -1280,6 +1332,20 @@ pub fn apply<R: Relation>(
     lists.anchors.dedup();
     lists.deposits.sort();
     lists.exits.sort();
+    lists.migrations.sort();
+    // each successor's total in each asset, one record for each (an asset's moves are paid from its pool, which the landing
+    // contract keeps within u64, so their sum fits)
+    moved.sort();
+    for (to, a, amount) in moved {
+        let asset = asset_word(a as u8 + 1);
+        match lists.migration_totals.last_mut() {
+            Some(t) if t[12..32] == to && t[32..64] == asset => {
+                let sum = word_value(t[64..96].try_into().unwrap()).unwrap().checked_add(amount).ok_or("the moves to a successor overflow")?;
+                t[64..96].copy_from_slice(&word(sum));
+            }
+            _ => lists.migration_totals.push(migration_total(&to, &asset, amount)),
+        }
+    }
     let mut next = State { notes, nf_root, nf_size, recent: prev.recent, chain: prev.chain, queue_len: c.queue_len, queue_hash: c.queue_hash, pools, caps: prev.caps };
     next.remember(next.notes.root);
     let out = BlockOut {
@@ -1299,6 +1365,8 @@ pub fn apply<R: Relation>(
         time,
         fee_to,
         pools,
+        migrations_hash: list_hash(6, &lists.migrations),
+        migration_totals_hash: list_hash(7, &lists.migration_totals),
     };
     Ok((next, out, lists))
 }
@@ -1433,7 +1501,7 @@ impl BlockIn {
     }
 }
 
-/// The block program: a block's input (`BlockIn::to_bytes`) to the fifteen words its proof commits (`BlockOut::encode`), or why
+/// The block program: a block's input (`BlockIn::to_bytes`) to the seventeen words its proof commits (`BlockOut::encode`), or why
 /// there is no block. A zkVM guest commits what this returns.
 pub fn run<R: Relation>(input: &[u8]) -> Result<Vec<u8>, String> {
     let b = BlockIn::from_bytes(input).ok_or("input that is no block's")?;

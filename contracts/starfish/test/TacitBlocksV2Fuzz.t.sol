@@ -154,7 +154,7 @@ abstract contract V2Fixture is Test {
         return sha256(abi.encodePacked("tacit-v2-list", tag, uint64(count), items));
     }
 
-    function _words(Blk memory b) internal view returns (bytes32[15] memory w) {
+    function _words(Blk memory b) internal view returns (bytes32[17] memory w) {
         uint256 done = b.upTo ? b.reach : chain.queued();
         w[0] = chain.state();
         w[1] = keccak256(abi.encode(w[0], "next"));
@@ -171,6 +171,8 @@ abstract contract V2Fixture is Test {
         w[12] = bytes32((uint256(uint160(b.feeTo)) << 64) | b.time);
         w[13] = bytes32((b.pool[0] << 192) | (b.shares[0] << 128) | (b.pool[1] << 64) | b.shares[1]);
         w[14] = bytes32((b.pool[2] << 192) | (b.shares[2] << 128) | (b.pool[3] << 64) | b.shares[3]);
+        w[15] = _lh(6, 0, "");
+        w[16] = _lh(7, 0, "");
     }
 
     function _lists(Blk memory b) internal pure returns (TacitBlocksV2.Lists memory l) {
@@ -669,7 +671,7 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         uint256 k = feeKind % 8;
         b.feeTo = k < 5 ? _deadEnds()[k] : k == 5 ? address(0) : address(uint160(feeKind >> 8));
         if (b.feeTo == address(chain) || b.feeTo == address(tac) || b.feeTo == address(dai) || b.feeTo == address(wst)) k = 0;
-        bytes32[15] memory w = _words(b);
+        bytes32[17] memory w = _words(b);
         if (top != 0) w[12] = bytes32(uint256(w[12]) | (uint256(top) << 224));
         TacitBlocksV2.Lists memory l = _lists(b);
         bool badTime = named > T0 || named + 1 hours < T0 || named < last;
@@ -721,7 +723,7 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         uint256 judged = lag > 10 minutes ? time + lag - 10 minutes : time;
         Blk memory b = _still(time);
         (b.upTo, b.reach) = (true, done);
-        bytes32[15] memory w;
+        bytes32[17] memory w;
         if (done <= n) w = _words(b);
         else {
             b.reach = 0;
@@ -805,7 +807,7 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         bool overdue = !badSkip && ((done < n && judged >= posted[done] + FORCE_DELAY && done - qd - skip < 16) || (backlog && done == qd));
         Blk memory b = _still(time);
         (b.upTo, b.reach) = (true, done);
-        bytes32[15] memory w = _words(b);
+        bytes32[17] memory w = _words(b);
         w[12] |= bytes32(skip << 224);
         if (badSkip) vm.expectRevert(TacitBlocksV2.BadSkip.selector);
         else if (overdue) vm.expectRevert(TacitBlocksV2.QueueOverdue.selector);
@@ -838,9 +840,9 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
     /// Fifteen words exactly, one proof a verifier, the relation pinned and the block on top of the state and the note root.
     function testFuzz_thePublicWordsAndProofsMustBeWhole(uint16 len, uint8 proofs, uint8 which) public {
         Blk memory b = _still(T0);
-        len = uint16(bound(len, 0, 600));
+        len = uint16(bound(len, 0, 700));
         bytes memory words = abi.encode(_words(b));
-        if (len != 480) {
+        if (len != 544) {
             bytes memory odd = new bytes(len);
             vm.expectRevert(TacitBlocksV2.BadPublicValues.selector);
             chain.land(odd, _proofs(), _lists(b));
@@ -850,7 +852,7 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
             vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadProof.selector, proofs));
             chain.land(words, new bytes[](proofs), _lists(b));
         }
-        bytes32[15] memory w = _words(b);
+        bytes32[17] memory w = _words(b);
         uint256 k = which % 4;
         w[k == 0 ? 0 : k == 1 ? 2 : 9] = keccak256(abi.encode(which));
         if (k == 3) {

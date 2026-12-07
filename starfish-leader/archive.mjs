@@ -2,7 +2,7 @@
 // so a restart rebuilds the node from them and not from the chain's logs. Pure, so tested: tests/starfish-leader-units.test.mjs.
 import { bytesOf, hexOf, wordOf, WORDS } from './abi.mjs';
 
-const LISTS = ['leaves', 'memos', 'deposits', 'exits'];
+const LISTS = ['leaves', 'memos', 'deposits', 'exits', 'migrations', 'migrationTotals'];
 
 /// A block's file, from its public values and the lists it published (bytes or hex, as the call carried them). `ethBlock`: where it landed, when
 /// known; `includes`: the ids of the spends of this leader's that it held.

@@ -46,6 +46,7 @@ contract TacitBlocksV2ReplayTest is Test {
     uint256 skipping;
     uint256 passedOver;
     uint256 early;
+    uint256 moved;
 
     function setUp() public {
         vm.chainId(31337);
@@ -95,9 +96,11 @@ contract TacitBlocksV2ReplayTest is Test {
         emit log_named_uint("blocks passing entries over", skipping);
         emit log_named_uint("entries passed over", passedOver);
         emit log_named_uint("words too early, refused", early);
+        emit log_named_uint("successor totals credited", moved);
         if (keccak256(bytes(path)) == keccak256(bytes(FIXTURE))) {
             assertGt(skipping, 0, "the fixture's runs pass entries over");
             assertGt(early, 0, "and land words too early for that, refused");
+            assertGt(moved, 0, "and move notes to successors");
         }
     }
 
@@ -285,8 +288,8 @@ contract TacitBlocksV2ReplayTest is Test {
     }
 
     function _land(bytes memory b, uint256 pos, uint256 landAt) internal returns (uint256) {
-        bytes memory words = _copy(b, pos, 480);
-        pos += 480;
+        bytes memory words = _copy(b, pos, 544);
+        pos += 544;
         TacitBlocksV2.Lists memory l;
         uint256 n = _uint(b, pos, 4);
         l.leaves = _copy(b, pos + 4, 32 * n);
@@ -307,6 +310,12 @@ contract TacitBlocksV2ReplayTest is Test {
         n = _uint(b, pos, 4);
         l.exits = _copy(b, pos + 4, 96 * n);
         pos += 4 + 96 * n;
+        uint256 m = _uint(b, pos, 4);
+        l.migrations = _copy(b, pos + 4, 52 * m);
+        pos += 4 + 52 * m;
+        m = _uint(b, pos, 4);
+        l.migrationTotals = _copy(b, pos + 4, 96 * m);
+        pos += 4 + 96 * m;
         // the refund address of the pending deposit taken in for each deposit, in their order
         uint256 k = _uint(b, pos, 4);
         l.refunds = new address[](k);
@@ -318,13 +327,13 @@ contract TacitBlocksV2ReplayTest is Test {
         if (skip != 0) (skipping, passedOver) = (skipping + 1, passedOver + skip);
         // the same block naming the moment before it could pass those entries over: refused, where the run's clock is
         if (_uint(b, pos, 1) == 1) {
-            bytes memory tooEarly = _copy(b, pos + 1, 480);
+            bytes memory tooEarly = _copy(b, pos + 1, 544);
             assertEq(_uint(tooEarly, 12 * 32, 4), skip, "fixture: early words of a block that passes entries over");
             vm.prank(anyone);
             vm.expectRevert(TacitBlocksV2.BadSkip.selector);
             chain.land(tooEarly, new bytes[](2), l);
             early += 1;
-            pos += 481;
+            pos += 545;
         } else {
             pos += 1;
         }
@@ -341,6 +350,20 @@ contract TacitBlocksV2ReplayTest is Test {
             while (w < people.length && people[w] != to) ++w;
             require(w < people.length, "fixture: an exit to someone outside the table");
             ghost[w][a] += amount * UNIT;
+        }
+        // every successor's total credits it as an exit would and is kept for the block, beside the hash of its moves
+        uint256 h = chain.height();
+        assertEq(chain.migrationsOf(h), l.migrations.length == 0 ? bytes32(0) : bytes32(_uint(words, 15 * 32, 32)), "fixture: the moves' hash kept");
+        for (uint256 i; i < m; ++i) {
+            address to = address(uint160(_uint(l.migrationTotals, 96 * i, 32)));
+            uint256 a = _uint(l.migrationTotals, 96 * i + 32, 32) - 1;
+            uint256 amount = _uint(l.migrationTotals, 96 * i + 64, 32);
+            assertEq(chain.migrated(h, to, bytes32(a + 1)), amount, "fixture: a successor's total kept");
+            uint256 w;
+            while (w < people.length && people[w] != to) ++w;
+            require(w < people.length, "fixture: a move to someone outside the table");
+            ghost[w][a] += amount * UNIT;
+            moved += 1;
         }
         return pos;
     }

@@ -9,7 +9,7 @@ export const hexOf = (b) => '0x' + Buffer.from(b).toString('hex');
 export const bytesOf = (h) => (h instanceof Uint8Array ? h : Uint8Array.from(Buffer.from(String(h).replace(/^0x/, ''), 'hex')));
 export const ABI = JSON.parse(readFileSync(new URL('./abi.json', import.meta.url), 'utf8'));
 
-export const WORDS = 15, MEMO_LEN = 1152, DEPOSIT_LEN = 128, EXIT_LEN = 96;
+export const WORDS = 17, MEMO_LEN = 1152, DEPOSIT_LEN = 128, EXIT_LEN = 96, MIGRATION_LEN = 52, MIGRATION_TOTAL_LEN = 96;
 
 // An encoder type: 'uint256' (every static integer and bool), 'bytes32', 'address', 'bytes', 'bytes32[]', 'uint256[]', 'address[]', 'bytes[]' or
 // { tuple: [types] }.
@@ -141,7 +141,8 @@ const cat = (xs) => concatBytes(new Uint8Array(0), ...xs.map((x) => bytesOf(x)))
 /// Public word i, 0x hex.
 export const wordOf = (pv, i) => hexOf(bytesOf(pv).subarray(32 * i, 32 * i + 32));
 
-/// Whether lists are the ones public values commit (what `land` checks): the outputs (leaf ‖ memo hash), nullifiers, anchors, deposits and exits.
+/// Whether lists are the ones public values commit (what `land` checks): the outputs (leaf ‖ memo hash), nullifiers, anchors, deposits, exits,
+/// moves to successors and their totals.
 export function listsMatch(publicValues, l) {
   try {
     const pv = bytesOf(publicValues);
@@ -154,7 +155,10 @@ export function listsMatch(publicValues, l) {
     if (listHash(3, l.anchors.length, cat(l.anchors)) !== wordOf(pv, 6)) return false;
     const d = bytesOf(l.deposits), x = bytesOf(l.exits);
     if (d.length % DEPOSIT_LEN !== 0 || listHash(4, d.length / DEPOSIT_LEN, d) !== wordOf(pv, 7)) return false;
-    return x.length % EXIT_LEN === 0 && listHash(5, x.length / EXIT_LEN, x) === wordOf(pv, 8);
+    if (x.length % EXIT_LEN !== 0 || listHash(5, x.length / EXIT_LEN, x) !== wordOf(pv, 8)) return false;
+    const m = bytesOf(l.migrations || '0x'), t = bytesOf(l.migrationTotals || '0x');
+    if (m.length % MIGRATION_LEN !== 0 || listHash(6, m.length / MIGRATION_LEN, m) !== wordOf(pv, 15)) return false;
+    return t.length % MIGRATION_TOTAL_LEN === 0 && listHash(7, t.length / MIGRATION_TOTAL_LEN, t) === wordOf(pv, 16);
   } catch { return false; }
 }
 
@@ -162,11 +166,12 @@ export function listsMatch(publicValues, l) {
 
 const LAND = fn('TacitBlocksV2', 'land');
 
-/// Calldata for land(publicValues, proofs, lists), lists as { leaves, memos, nullifiers, anchors, deposits, exits, refunds }: `refunds` names, for
+/// Calldata for land(publicValues, proofs, lists), lists as { leaves, memos, nullifiers, anchors, deposits, exits, refunds, migrations,
+/// migrationTotals } (the last two empty when absent): `refunds` names, for
 /// each deposit record in order, the refund address of the pending deposit the landing takes in (the contract keeps a deposit by its record and
 /// that address; the block does not commit it).
 export function landCalldata(publicValues, proofs, l) {
-  return concatBytes(LAND.selector, encode(LAND.inputs, [publicValues, proofs, [l.leaves, l.memos, l.nullifiers, l.anchors, l.deposits, l.exits, l.refunds || []]]));
+  return concatBytes(LAND.selector, encode(LAND.inputs, [publicValues, proofs, [l.leaves, l.memos, l.nullifiers, l.anchors, l.deposits, l.exits, l.refunds || [], l.migrations || '0x', l.migrationTotals || '0x']]));
 }
 
 /// Why `land` would refuse a block mined at `at` (seconds) and sent by `from`, for whose turn it is, its time (word 12) or the queue it reaches
@@ -211,9 +216,9 @@ export function decodeLand(input, expect = null) {
   try {
     const [publicValues, proofs, lists] = decode(LAND.inputs, b.subarray(4));
     if (publicValues.length !== 32 * WORDS) return null;
-    const [leaves, memos, nullifiers, anchors, deposits, exits, refunds] = lists;
+    const [leaves, memos, nullifiers, anchors, deposits, exits, refunds, migrations, migrationTotals] = lists;
     if (refunds.length * DEPOSIT_LEN !== deposits.length) return null;
-    call = { publicValues, proofs, lists: { leaves, memos, nullifiers, anchors, deposits, exits, refunds } };
+    call = { publicValues, proofs, lists: { leaves, memos, nullifiers, anchors, deposits, exits, refunds, migrations, migrationTotals } };
   } catch { return null; }
   if (!expect) return call;
   const fits = (expect.words == null || hexOf(sha256(call.publicValues)) === hexOf(bytesOf(expect.words)))

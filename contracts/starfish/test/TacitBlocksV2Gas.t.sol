@@ -73,7 +73,7 @@ contract TacitBlocksV2GasTest is TacitBlocksV2Base {
         }
         vm.warp(block.timestamp + 1 days); // every entry overdue: the block must take MAX_FORCED of them
 
-        bytes32[15] memory w = abi.decode(_words(b), (bytes32[15]));
+        bytes32[17] memory w = abi.decode(_words(b), (bytes32[17]));
         w[4] = _lh(1, 2 * n, outputs);
         w[5] = _lh(2, 3 * n, abi.encodePacked(nullifiers));
         w[6] = _lh(3, n, abi.encodePacked(anchors));

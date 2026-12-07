@@ -2,7 +2,7 @@
 //! blocks needs, and the input of the next block.
 //!
 //! A leader runs one to build blocks; an indexer runs one to serve the lists wallets scan (whole, so no query names a note); anyone runs
-//! one to check that each landed block moved the state the way its proof says. `Node::land` takes a landed block's fifteen public words
+//! one to check that each landed block moved the state the way its proof says. `Node::land` takes a landed block's seventeen public words
 //! and the lists its `land` calldata carries (`Published`), checks every list against the hash the words commit, replays them (the leaves
 //! into the note tree in order, the nullifiers into the nullifier tree in order, the root into the recent roots, the queue's position and
 //! every asset's pool from the words) and refuses a block whose replay does not reach the state digest its proof committed. So what the
@@ -20,7 +20,7 @@ use std::marker::PhantomData;
 use tacit_block_v2::nf_tree::NfTree;
 use tacit_block_v2::{
     apply, forced_spend, list_hash, memo_hash, plan, run, BlockData, BlockIn, BlockOut, NfMember, NfWitness, Relation, SpendIn, State,
-    ASSETS, BLOCK_WORDS, DEPOSIT_LEN, EXIT_LEN, MEMO_LEN, NO_CAP, TREE_DEPTH,
+    ASSETS, BLOCK_WORDS, DEPOSIT_LEN, EXIT_LEN, MEMO_LEN, MIGRATION_LEN, MIGRATION_TOTAL_LEN, NO_CAP, TREE_DEPTH,
 };
 
 /// The note tree kept in full: every level's nodes (a missing node is that level's empty subtree), for the path of any leaf.
@@ -90,7 +90,7 @@ impl<R: Relation> NoteTree<R> {
     }
 }
 
-/// What a landed block publishes: its fifteen public words and the lists its `land` calldata carries, in the block program's
+/// What a landed block publishes: its seventeen public words and the lists its `land` calldata carries, in the block program's
 /// committed order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Published {
@@ -101,6 +101,8 @@ pub struct Published {
     pub anchors: Vec<[u8; 32]>,
     pub deposits: Vec<[u8; DEPOSIT_LEN]>,
     pub exits: Vec<[u8; EXIT_LEN]>,
+    pub migrations: Vec<[u8; MIGRATION_LEN]>,
+    pub migration_totals: Vec<[u8; MIGRATION_TOTAL_LEN]>,
 }
 
 fn chunks<const N: usize>(b: &[u8], what: &str) -> Result<Vec<[u8; N]>, String> {
@@ -112,10 +114,22 @@ fn chunks<const N: usize>(b: &[u8], what: &str) -> Result<Vec<[u8; N]>, String> 
 
 impl Published {
     /// From the public values and the landing contract's `Lists` as its calldata carries them: leaves 32 bytes each, memos MEMO_LEN
-    /// bytes each, nullifiers and anchors as words, deposit records 128 bytes each, exit records 96.
-    pub fn from_lists(public_values: &[u8], leaves: &[u8], memos: &[u8], nullifiers: Vec<[u8; 32]>, anchors: Vec<[u8; 32]>, deposits: &[u8], exits: &[u8]) -> Result<Published, String> {
+    /// bytes each, nullifiers and anchors as words, deposit records 128 bytes each, exit records 96, moves 52 and successors' totals
+    /// 96.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_lists(public_values: &[u8], leaves: &[u8], memos: &[u8], nullifiers: Vec<[u8; 32]>, anchors: Vec<[u8; 32]>, deposits: &[u8], exits: &[u8], migrations: &[u8], migration_totals: &[u8]) -> Result<Published, String> {
         let memos = chunks::<MEMO_LEN>(memos, "memos")?.into_iter().map(|m| m.to_vec()).collect();
-        Ok(Published { words: chunks::<32>(public_values, "public values")?, leaves: chunks::<32>(leaves, "leaves")?, memos, nullifiers, anchors, deposits: chunks::<DEPOSIT_LEN>(deposits, "deposits")?, exits: chunks::<EXIT_LEN>(exits, "exits")? })
+        Ok(Published {
+            words: chunks::<32>(public_values, "public values")?,
+            leaves: chunks::<32>(leaves, "leaves")?,
+            memos,
+            nullifiers,
+            anchors,
+            deposits: chunks::<DEPOSIT_LEN>(deposits, "deposits")?,
+            exits: chunks::<EXIT_LEN>(exits, "exits")?,
+            migrations: chunks::<MIGRATION_LEN>(migrations, "moves")?,
+            migration_totals: chunks::<MIGRATION_TOTAL_LEN>(migration_totals, "successors' totals")?,
+        })
     }
 
     /// What the block program publishes for a block it applied, with the memo of each new note in output order.
@@ -128,6 +142,8 @@ impl Published {
             anchors: data.anchors.clone(),
             deposits: data.deposits.clone(),
             exits: data.exits.clone(),
+            migrations: data.migrations.clone(),
+            migration_totals: data.migration_totals.clone(),
         }
     }
 }
@@ -143,6 +159,9 @@ pub struct Landed {
     pub anchors: Vec<[u8; 32]>,
     pub deposits: Vec<[u8; DEPOSIT_LEN]>,
     pub exits: Vec<[u8; EXIT_LEN]>,
+    /// Its moves to successors and each successor's totals, which a successor makes notes from.
+    pub migrations: Vec<[u8; MIGRATION_LEN]>,
+    pub migration_totals: Vec<[u8; MIGRATION_TOTAL_LEN]>,
 }
 
 /// A block built: the block program's input, what it commits and publishes, which queued entries it takes, and the state after it.
@@ -238,6 +257,8 @@ impl<R: Relation> Node<R> {
             (list_hash(3, &b.anchors), out.anchors_hash, "anchors"),
             (list_hash(4, &b.deposits), out.deposits_hash, "deposits"),
             (list_hash(5, &b.exits), out.exits_hash, "exits"),
+            (list_hash(6, &b.migrations), out.migrations_hash, "moves"),
+            (list_hash(7, &b.migration_totals), out.migration_totals_hash, "successors' totals"),
         ];
         if let Some((_, _, what)) = lists.iter().find(|(got, want, _)| got != want) {
             return Err(format!("the {what} are not the ones the block commits"));
@@ -271,7 +292,7 @@ impl<R: Relation> Node<R> {
         assert_eq!(self.notes.root(), next.notes.root, "the full note tree and the state's frontier agree");
         self.memos.extend(b.memos.iter().cloned());
         self.roots.insert(next.notes.root);
-        self.blocks.push(Landed { out, first_leaf, leaves: b.leaves.len() as u64, nullifiers: b.nullifiers.clone(), anchors: b.anchors.clone(), deposits: b.deposits.clone(), exits: b.exits.clone() });
+        self.blocks.push(Landed { out, first_leaf, leaves: b.leaves.len() as u64, nullifiers: b.nullifiers.clone(), anchors: b.anchors.clone(), deposits: b.deposits.clone(), exits: b.exits.clone(), migrations: b.migrations.clone(), migration_totals: b.migration_totals.clone() });
         self.nf = nf;
         self.state = next;
         Ok(())

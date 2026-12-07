@@ -196,6 +196,8 @@ struct Plan {
     dep: Option<(u64, u64)>,
     /// shares, units, payee
     exit: Option<(u64, u64, usize)>,
+    /// For an exit that is a move to a successor (the payee's address), the note it makes there.
+    mv: Option<[u8; 32]>,
     fee: u64,
     min: u128,
     /// The depositor whose deposit the leader takes in for it, when it is the leader's own.
@@ -233,6 +235,8 @@ struct Effect {
     outputs: Vec<([u8; 32], [u8; 32])>,
     deposit: Option<[u8; DEPOSIT_LEN]>,
     exit: Option<[u8; EXIT_LEN]>,
+    /// A move's record, its successor (index) and amount.
+    migration: Option<([u8; MIGRATION_LEN], usize, u64)>,
     anchor: Option<[u8; 32]>,
     asset: usize,
     paid_in: u64,
@@ -310,6 +314,7 @@ pub(super) struct Stats {
     pub(super) anchors: usize,
     pub(super) tips: usize,
     pub(super) exits: usize,
+    pub(super) moves: usize,
     pub(super) reclaims: usize,
     pub(super) stale_reclaims: usize,
     pub(super) refusals: usize,
@@ -338,6 +343,7 @@ impl Stats {
         self.anchors += o.anchors;
         self.tips += o.tips;
         self.exits += o.exits;
+        self.moves += o.moves;
         self.reclaims += o.reclaims;
         self.stale_reclaims += o.stale_reclaims;
         self.refusals += o.refusals;
@@ -629,6 +635,8 @@ impl Model {
                 exit = Some((e, paid.max(1), self.g.pick(&PAYEES)));
             }
         }
+        // a quarter of exits are moves to a successor: the payee's address, with a note there the chain never reads
+        let mv = (exit.is_some() && self.g.odds(250)).then(|| self.fresh(b"there"));
         let rest = total - fee - exit.map_or(0, |e| e.0);
         let split = match rest {
             0 if self.g.odds(500) => vec![],
@@ -656,10 +664,14 @@ impl Model {
         for (j, n) in inputs.iter().enumerate() {
             nf[j] = n.nf;
         }
-        let dest = exit.map_or(Dest::None, |e| Dest::Address(PEOPLE[e.2]));
+        let dest = match (exit, mv) {
+            (None, _) => Dest::None,
+            (Some(e), None) => Dest::Address(PEOPLE[e.2]),
+            (Some(e), Some(note)) => Dest::Move { to: PEOPLE[e.2], note },
+        };
         let salt = self.fresh(b"salt");
         let (spend, si) = spend_salted(&self.ch, ALL[a], root, nf, out, [dep.map_or(0, |d| d.0), exit.map_or(0, |e| e.0), fee], dest, [dep.map_or(0, |d| d.1), exit.map_or(0, |e| e.1)], salt);
-        Some(Plan { spend, si, asset: a, inputs, outputs, dep, exit, fee, min, refund: None })
+        Some(Plan { spend, si, asset: a, inputs, outputs, dep, exit, mv, fee, min, refund: None })
     }
 
     /// Up to two free notes of asset `a`, reserved.
@@ -697,17 +709,21 @@ impl Model {
             }
             (shares_in, paid_in, deposit) = (sh, a, p.record());
         }
-        let (mut shares_out, mut paid_out, mut exit) = (p.fee, 0, None);
+        let (mut shares_out, mut paid_out, mut exit, mut migration) = (p.fee, 0, None, None);
         if let Some((sh, a, to)) = p.exit {
             if !price.pays(a, sh) {
                 return Err("an exit past its worth");
             }
             shares_out = shares_out.checked_add(sh).ok_or("the shares a spend ends")?;
-            (paid_out, exit) = (a, Some(exit_record(&ALL[p.asset], a, &PEOPLE[to])));
+            paid_out = a;
+            match p.mv {
+                None => exit = Some(exit_record(&ALL[p.asset], a, &PEOPLE[to])),
+                Some(note) => migration = Some((migration_record(&PEOPLE[to], &ALL[p.asset], &note, a), to, a)),
+            }
         }
         let anchor = (!p.inputs.is_empty() && !self.recent.contains(&p.spend.root)).then_some(p.spend.root);
         let outputs = p.outputs.iter().map(|n| (n.leaf, memo_hash(&memo_of(&n.leaf)))).collect();
-        Ok(Effect { keys, outputs, deposit, exit, anchor, asset: p.asset, paid_in, paid_out, shares_in, shares_out, tip })
+        Ok(Effect { keys, outputs, deposit, exit, migration, anchor, asset: p.asset, paid_in, paid_out, shares_in, shares_out, tip })
     }
 
     // ── the landing contract's side ──
@@ -1125,7 +1141,7 @@ impl Model {
             let paid = price.most_paid(e);
             let root = self.roots[self.height - 1];
             let (spend, si) = spend_salted(&self.ch, ALL[n.asset], root, [n.nf, [0u8; 32]], [[0u8; 32]; 2], [0, e, fee], Dest::Address(PEOPLE[to]), [0, paid], salt);
-            own.push(Plan { spend, si, asset: n.asset, inputs: vec![n.clone()], outputs: vec![], dep: None, exit: Some((e, paid, to)), fee, min: MIN_FEE[n.asset], refund: None });
+            own.push(Plan { spend, si, asset: n.asset, inputs: vec![n.clone()], outputs: vec![], dep: None, exit: Some((e, paid, to)), mv: None, fee, min: MIN_FEE[n.asset], refund: None });
         }
     }
 
@@ -1208,7 +1224,12 @@ impl Model {
         let mut tips = [0u128; ASSETS];
         let mut after = before;
         let mut flows = [(0u128, 0u128, 0u128, 0u128); ASSETS];
+        let mut moved: std::collections::BTreeMap<([u8; 20], usize), u128> = Default::default();
         for e in &effects {
+            if let Some((record, to, amount)) = e.migration {
+                want.migrations.push(record);
+                *moved.entry((PEOPLE[to], e.asset)).or_default() += amount as u128;
+            }
             want.nullifiers.extend(e.keys.iter().copied());
             want.outputs.extend(e.outputs.iter().map(|(l, m)| <[u8; 64]>::try_from([*l, *m].concat()).unwrap()));
             want.deposits.extend(e.deposit);
@@ -1237,6 +1258,9 @@ impl Model {
         want.exits.sort();
         want.anchors.sort();
         want.anchors.dedup();
+        want.migrations.sort();
+        want.migration_totals = moved.iter().map(|((to, a), v)| migration_total(to, &ALL[*a], u64::try_from(*v).unwrap())).collect();
+        want.migration_totals.sort();
 
         // the block the program builds: the entries it passes over by their payload hashes alone
         let own_in: Vec<SpendIn> = own.iter().map(|p| p.si.clone()).collect();
@@ -1251,6 +1275,10 @@ impl Model {
         assert_eq!(d.outputs, want.outputs, "{}", self.at("outputs"));
         assert_eq!(d.deposits, want.deposits, "{}", self.at("deposits"));
         assert_eq!(d.exits, want.exits, "{}", self.at("exits and tips"));
+        assert_eq!(d.migrations, want.migrations, "{}", self.at("moves"));
+        assert_eq!(d.migration_totals, want.migration_totals, "{}", self.at("each successor's totals"));
+        assert_eq!((built.out.migrations_hash, built.out.migration_totals_hash), (list_hash(6, &want.migrations), list_hash(7, &want.migration_totals)));
+        assert!(d.migration_totals.windows(2).all(|w| w[0][..64] < w[1][..64]), "{}", self.at("one total a successor and asset"));
         assert_eq!(d.anchors, want.anchors, "{}", self.at("anchors"));
         assert_eq!(s.pools, after, "{}", self.at("every pool"));
         assert_eq!(built.out.pools, after, "{}", self.at("words 13 and 14"));
@@ -1348,6 +1376,7 @@ impl Model {
         self.stats.queued_taken += taken_plans.len();
         self.stats.anchors += d.anchors.len();
         self.stats.exits += d.exits.len();
+        self.stats.moves += d.migrations.len();
         self.stats.tips += (0..ASSETS).filter(|&a| fee_to.is_some() && tips[a] > 0).count();
         self.stats.blocks += 1;
         self.done += n;
@@ -1359,6 +1388,14 @@ impl Model {
             let amount = u64::from_be_bytes(x[56..64].try_into().unwrap()) as u128;
             self.went_out[a] += amount;
             let who = PEOPLE.iter().position(|p| p[..] == x[76..]).expect("a payee of the table");
+            *self.owed.entry((a, who)).or_default() += amount;
+        }
+        // a successor's total is credited to it as an exit's amount is
+        for t in &d.migration_totals {
+            let a = asset_index(t[32..64].try_into().unwrap()).unwrap();
+            let amount = u64::from_be_bytes(t[88..96].try_into().unwrap()) as u128;
+            self.went_out[a] += amount;
+            let who = PEOPLE.iter().position(|p| p[..] == t[12..32]).expect("a successor of the table");
             *self.owed.entry((a, who)).or_default() += amount;
         }
 
@@ -1454,6 +1491,8 @@ impl Model {
                 o.list(&b.data.anchors);
                 o.list(&b.data.deposits);
                 o.list(&b.data.exits);
+                o.list(&b.data.migrations);
+                o.list(&b.data.migration_totals);
                 // whose deposit each record is, in the deposits' order (`Lists.refunds`)
                 o.u32(refunds.len());
                 for r in refunds {
@@ -1561,7 +1600,7 @@ fn random_runs_keep_every_pool_whole() {
     eprintln!("{} runs: {total:?}", seeds.len());
     if seeds.len() >= 4 && blocks >= 50 {
         let s = total;
-        let every = [s.anchors, s.tips, s.passed_over, s.queued_taken, s.kept, s.reclaims, s.stale_reclaims, s.refusals, s.late, s.big, s.exits, s.cap_passed, s.copies, s.stalls, s.skips, s.early, s.reforced, s.skipped_reclaims];
+        let every = [s.anchors, s.tips, s.passed_over, s.queued_taken, s.kept, s.reclaims, s.stale_reclaims, s.refusals, s.late, s.big, s.exits, s.moves, s.cap_passed, s.copies, s.stalls, s.skips, s.early, s.reforced, s.skipped_reclaims];
         assert!(every.iter().all(|v| *v > 0), "every path was taken: {s:?}");
         assert!(s.skipped > s.skips, "some block passed over more than one entry: {s:?}");
     }
@@ -1599,7 +1638,7 @@ fn random_fixture() {
         // what the contract replays: queued spends taken and passed over, deposits past their cap passed over, copied records,
         // reclaims and refusals, tips and exits, entries passed over unread after a stall and words too early for that
         let s = total;
-        let every = [s.queued_taken, s.passed_over, s.cap_passed, s.copies, s.reclaims, s.stale_reclaims, s.refusals, s.tips, s.exits, s.kept, s.skips, s.early];
+        let every = [s.queued_taken, s.passed_over, s.cap_passed, s.copies, s.reclaims, s.stale_reclaims, s.refusals, s.tips, s.exits, s.moves, s.kept, s.skips, s.early];
         assert!(every.iter().all(|v| *v > 0), "the fixture takes every path the contract checks: {s:?}");
     }
     if let Some(path) = big {

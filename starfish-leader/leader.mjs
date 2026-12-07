@@ -59,7 +59,7 @@ import { queueTake, backlogged } from '../tacit-leader/queue.mjs';
 import { nodeEnv } from '../tacit-leader/node-env.mjs';
 import { bytesOf, hexOf, calldata, calldataOf, decode, returned, topic, eventArgs, readLand, landCalldata, landRefusal, stuckAt, wordOf, errorName, DEPOSIT_LEN } from './abi.mjs';
 import { archiveEntry, loadArchive } from './archive.mjs';
-import { exitsIn, splitKey } from './exits.mjs';
+import { exitsIn, movesIn, splitKey } from './exits.mjs';
 import { proveBoth, zirenLand, zirenDigest, stopAll } from './provers.mjs';
 import { settle, twoStep, readCalls, zirenVerified, fitsMempool } from './ziren.mjs';
 import { feeTerms, quote, blockReady, landCover } from './fees.mjs';
@@ -129,7 +129,7 @@ async function node(method, path, body) {
 const T_LANDED = topic('TacitBlocksV2', 'Landed'), T_FORCED = topic('TacitBlocksV2', 'Forced'), T_DEPOSITED = topic('TacitBlocksV2', 'Deposited');
 const QUEUE_DOMAIN = new TextEncoder().encode('tacit-v2-queue');
 const word = (v) => { const o = new Uint8Array(32); let x = BigInt(v); for (let i = 31; i >= 0; i--) { o[i] = Number(x & 0xffn); x >>= 8n; } return o; };
-const listsJson = (l) => ({ leaves: hexOf(bytesOf(l.leaves)), memos: hexOf(bytesOf(l.memos)), nullifiers: l.nullifiers.map((n) => hexOf(bytesOf(n))), anchors: l.anchors.map((n) => hexOf(bytesOf(n))), deposits: hexOf(bytesOf(l.deposits)), exits: hexOf(bytesOf(l.exits)) });
+const listsJson = (l) => ({ leaves: hexOf(bytesOf(l.leaves)), memos: hexOf(bytesOf(l.memos)), nullifiers: l.nullifiers.map((n) => hexOf(bytesOf(n))), anchors: l.anchors.map((n) => hexOf(bytesOf(n))), deposits: hexOf(bytesOf(l.deposits)), exits: hexOf(bytesOf(l.exits)), migrations: hexOf(bytesOf(l.migrations || '0x')), migrationTotals: hexOf(bytesOf(l.migrationTotals || '0x')) });
 
 async function logs(topics0, from, to) {
   const out = [];
@@ -179,7 +179,7 @@ async function landedInNode(height, pv, lists, { fresh = true } = {}) {
   const d = bytesOf(lists.deposits), taken = new Set();
   for (let i = 0; i < d.length; i += DEPOSIT_LEN) taken.add(hexOf(d.subarray(i, i + DEPOSIT_LEN)));
   for (const m of [deposits, young]) for (const k of [...m.keys()]) if (taken.has(unkept(k).record)) m.delete(k);
-  if (PAY_OUT) exitLedger.owe(payable(exitsIn(lists.exits)), { fresh });
+  if (PAY_OUT) exitLedger.owe(payable([...exitsIn(lists.exits), ...movesIn(lists.migrationTotals)]), { fresh });
 }
 
 /// A block another leader (or this one) landed: read from what the contract received (its own calldata, or the call to it a trace shows),
@@ -345,7 +345,10 @@ const payExits = async () => {
 function exitsFromArchive(upTo) {
   let n = 0;
   for (let h = Math.max(1, upTo - EXIT_RECENT + 1); h <= upTo; h++) {
-    try { n += exitLedger.owe(payable(exitsIn(JSON.parse(readFileSync(join(ARCHIVE, `${h}.json`), 'utf8')).lists?.exits || '0x')), { fresh: false }); } catch { /* no file, or one that does not read */ }
+    try {
+      const l = JSON.parse(readFileSync(join(ARCHIVE, `${h}.json`), 'utf8')).lists;
+      n += exitLedger.owe(payable([...exitsIn(l?.exits || '0x'), ...movesIn(l?.migrationTotals || '0x')]), { fresh: false });
+    } catch { /* no file, or one that does not read */ }
   }
   return n;
 }

@@ -234,6 +234,13 @@ impl WalletJs {
         Ok(Spent(self.0.exit(&terms.0, eth_address(to)?, shares, fee).map_err(err)?.prove().map_err(err)?))
     }
 
+    /// Moves `shares` of the terms' asset to the successor chain at `to` as `note` there (32 bytes in the successor's format), paying
+    /// `fee` shares, proven.
+    pub fn migrate(&self, terms: &AssetTerms, to: &[u8], note: &[u8], shares: u64, fee: u64) -> Result<Spent, JsError> {
+        let note: [u8; 32] = note.try_into().map_err(|_| JsError::new("a note of 32 bytes"))?;
+        Ok(Spent(self.0.migrate(&terms.0, eth_address(to)?, note, shares, fee).map_err(err)?.prove().map_err(err)?))
+    }
+
     /// Deposits `amount` units of the terms' asset for `shares`, less `fee` shares, at the nonce the wallet's counter hands out,
     /// proven; `refund` gets it back if no block takes it in.
     pub fn deposit(&mut self, terms: &AssetTerms, shares: u64, amount: u64, fee: u64, refund: &[u8]) -> Result<Spent, JsError> {

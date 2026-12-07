@@ -604,6 +604,8 @@ impl<R: Relation> Leader<R> {
                 "deposits": hx(&built.data.deposits.concat()),
                 "exits": hx(&built.data.exits.concat()),
                 "refunds": refunds,
+                "migrations": hx(&built.data.migrations.concat()),
+                "migrationTotals": hx(&built.data.migration_totals.concat()),
             },
         });
         self.built = Some(LastBuilt { ids, leaves, nullifiers: built.data.nullifiers });
@@ -614,7 +616,7 @@ impl<R: Relation> Leader<R> {
     /// leaves the mempool, its deposits and the queue's entries it passed are let go, and every spend left is checked again.
     fn landed(&mut self, b: &Value, now: u64) -> Result<Value, String> {
         let l = &b["lists"];
-        let published = Published::from_lists(&hexv(&b["publicValues"])?, &hexv(&l["leaves"])?, &hexv(&l["memos"])?, words(&l["nullifiers"])?, words(&l["anchors"])?, &hexv(&l["deposits"])?, &hexv(&l["exits"])?)?;
+        let published = Published::from_lists(&hexv(&b["publicValues"])?, &hexv(&l["leaves"])?, &hexv(&l["memos"])?, words(&l["nullifiers"])?, words(&l["anchors"])?, &hexv(&l["deposits"])?, &hexv(&l["exits"])?, &hexv(&l["migrations"])?, &hexv(&l["migrationTotals"])?)?;
         self.node.land(&published)?;
         let height = self.node.height();
         // (the block built here, if that is the one that landed: another's landing must not mark this one's spends landed)
@@ -727,6 +729,8 @@ impl<R: Relation> Leader<R> {
             "nullifiers": s(&b.nullifiers), "anchors": s(&b.anchors),
             "deposits": b.deposits.iter().map(|d| hx(d)).collect::<Vec<_>>(),
             "exits": b.exits.iter().map(|x| hx(x)).collect::<Vec<_>>(),
+            "migrations": b.migrations.iter().map(|x| hx(x)).collect::<Vec<_>>(),
+            "migrationTotals": b.migration_totals.iter().map(|x| hx(x)).collect::<Vec<_>>(),
             "pools": b.out.pools.iter().map(|p| json!({ "pool": p.pool.to_string(), "shares": p.shares.to_string() })).collect::<Vec<_>>(),
         })
     }
