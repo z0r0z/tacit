@@ -188,6 +188,25 @@ checked against the block program run natively, with the relation above:
 
 About 10M per spend in either, plus 1-2M per block. On the way here: a spend cost 90M in SP1 before the vendored sizing; with
 Keccak commitments Ziren (which has a Keccak sponge but no bare permutation) spent 29M per spend and 75M per block.
+## The leader (to build)
+
+What one block takes, as the end-to-end run did it by hand (`contracts/starfish/e2e`):
+
+1. **Take spends.** A spend arrives as its public values, proof, data and memos; the leader checks it natively (the relation's
+   verify, about 2 ms, and the block program's `effects` against the current state) and holds it.
+2. **Build the block.** Up to about 45 of its own spends (the transaction cap; ETH fees and TAC first), then the contract's queue
+   entries it must reach (`force` payloads, with `members` answers from its full nullifier tree), `plan` for the nullifier witnesses,
+   and the `BlockIn` bytes. The note tree and the nullifier tree are kept in full (the bench's `Chain` is the shape of it).
+3. **Prove both legs from the same bytes.** SP1 to Groth16 (the live chain's GPU prover); Ziren compressed then compact shrink on
+   Ziren's GPU prover (Docker, 24 GB of VRAM, compute capability 8.6 or more), the packet in the zero-run transport. A block's words
+   do not depend on the spend proofs' blinding, so the two provers can run in parallel.
+4. **Land.** `land(words, [ziren packet, sp1 proof], lists)` sent to builders directly (about 200 KB, over the mempool's limit), in
+   the leader's turn (`TacitSeats`, as the live chain) or after the window; rebuild on a state change.
+5. **Publish.** The lists and memos are the calldata; indexers and wallets rebuild from it. Nothing else is published.
+
+Measured so far: a spend checks natively in about 2 ms and proves in a wallet in about 1 s (WebAssembly with SIMD); one block costs
+about 14.3M gas whatever its size.
+
 ## Not yet
 
 Zero-knowledge for Ziren's shrink (ZKM's PR #586); real proving times and multi-shard blocks on Ziren's GPU prover (it runs in
