@@ -1,7 +1,9 @@
 //! A wallet for the leader's anvil test (feature `sham`): the wallet crate's keys, scanning and spends, each spend given the stand-in
 //! proof the `checked` relation takes. It reads one request (JSON) on stdin and writes the answer (JSON) on stdout:
 //!
-//!   { chainId, lander, seed, blocks: [the node's GET /blocks entries], pools: [the node's GET /state pools], op }
+//!   { chainId, lander, tac, dai, wsteth, seed, blocks: [the node's GET /blocks entries], pools: [the node's GET /state pools], op }
+//!
+//! (`tac`, `dai` and `wsteth` are the tokens the landing contract holds, which its spends never pay; no boxes contract here)
 //!
 //! op is { kind: "address" }, { kind: "balance" }, { kind: "deposit", asset, amount, tip?, refund, slackBps? },
 //! { kind: "send", asset, toSeed, value, tip? } or { kind: "exit", asset, to, amount, tip? } (amounts in units, values in shares). The
@@ -11,7 +13,7 @@ use serde_json::{json, Value};
 use std::io::Read;
 use tacit_block_v2::{Pool, MEMO_LEN};
 use tacit_node_v2::sham::sham_proof;
-use tacit_wallet_v2::{Built, Draft, Keys, Published, Terms, Wallet};
+use tacit_wallet_v2::{Built, Draft, Keys, Lander, Published, Terms, Wallet};
 
 fn fail(msg: &str) -> ! {
     eprintln!("test_wallet: {msg}");
@@ -58,7 +60,18 @@ fn main() {
     let mut text = String::new();
     std::io::stdin().read_to_string(&mut text).unwrap_or_else(|e| fail(&e.to_string()));
     let r: Value = serde_json::from_str(&text).unwrap_or_else(|_| fail("a JSON request"));
-    let mut w = Wallet::at(&fixed::<32>(&r["seed"]), int(&r["chainId"]), fixed::<20>(&r["lander"]));
+    let lander = fixed::<20>(&r["lander"]);
+    let l = Lander {
+        chain_id: int(&r["chainId"]),
+        lander,
+        tac: fixed::<20>(&r["tac"]),
+        switched_tac: Lander::switched_tac_of(&lander),
+        dai: fixed::<20>(&r["dai"]),
+        wsteth: fixed::<20>(&r["wsteth"]),
+        boxes: [0; 20],
+        box_code_hash: [0; 32],
+    };
+    let mut w = Wallet::at(&fixed::<32>(&r["seed"]), &l);
     for b in r["blocks"].as_array().unwrap_or_else(|| fail("blocks")) {
         let nullifiers: Vec<[u8; 32]> = list(&b["nullifiers"]).into_iter().map(|n| n.try_into().unwrap_or_else(|_| fail("a nullifier"))).collect();
         let memos = list(&b["memos"]).concat();
@@ -84,7 +97,7 @@ fn main() {
             let (t, amount) = (terms(asset()), int(&op["amount"]));
             let fee = t.fee_for_tip(tip, false).unwrap_or_else(|| fail("no fee tips that much"));
             let shares = t.bought(amount, int(op.get("slackBps").unwrap_or(&json!(0))));
-            let nonce = w.deposit_nonce(asset(), shares, amount, fee).unwrap_or_else(|e| fail(&e));
+            let nonce = w.take_nonce(asset(), shares, amount, fee).unwrap_or_else(|e| fail(&e));
             spent(&finish(w.deposit(&t, shares, amount, fee, nonce, fixed::<20>(&op["refund"])).unwrap_or_else(|e| fail(&e))), fee, tip)
         }
         "send" => {

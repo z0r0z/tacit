@@ -193,7 +193,7 @@ async function main() {
   const wallet = async (who, op) => {
     const st = await api('GET', '/state');
     const { blocks: published } = await api('GET', '/blocks?from=1&limit=100');
-    const input = JSON.stringify({ chainId: CHAIN_ID, lander: blocks, seed: who.seed, blocks: published, pools: st.pools, op });
+    const input = JSON.stringify({ chainId: CHAIN_ID, lander: blocks, tac, dai, wsteth: wst, seed: who.seed, blocks: published, pools: st.pools, op });
     // its input read from a file rather than a pipe, so the end of it never waits on the writer; bounded, so a wallet that stalls fails the run
     const file = join(dir, 'wallet-in.json');
     writeFileSync(file, input);
