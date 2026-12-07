@@ -4428,6 +4428,7 @@ dependencies = [
 name = "tacit-block-v2-ziren-host"
 version = "0.1.0"
 dependencies = [
+ "sha2",
  "tacit-block-v2",
  "tacit-spend-v2",
  "zkm-build",

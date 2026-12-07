@@ -40,9 +40,8 @@ use p3_merkle_tree::MerkleTreeHidingMmcs;
 use p3_symmetric::MerkleCap;
 use p3_poseidon2_air::{generate_trace_rows_for_perm, num_cols, Poseidon2Air, Poseidon2Cols, RoundConstants};
 use p3_symmetric::{CryptographicHasher, Permutation, PseudoCompressionFunction};
-use p3_uni_stark::{
-    prove_with_preprocessed, setup_preprocessed, verify_with_preprocessed_cached, Proof, QuotientSizing, StarkConfig, SubAirBuilder,
-};
+pub use p3_uni_stark::Proof;
+use p3_uni_stark::{prove_with_preprocessed, setup_preprocessed, verify_with_preprocessed_cached, QuotientSizing, StarkConfig, SubAirBuilder};
 use rand::rngs::StdRng;
 use rand::SeedableRng;
 use sha2::Digest as _;
@@ -639,11 +638,15 @@ type Pcs = HidingFriPcs<F, Dft, ValMmcs, ChallengeMmcs, StdRng>;
 pub type Config = StarkConfig<Pcs, Challenge, Challenger>;
 
 /// FRI: blowup 64, folding by 8, 30 queries and 20 bits of query grinding: 109 bits proven and 128 conjectured as Plonky3's calculator
-/// counts them for this AIR (`security_bits` in the tests), with proofs of about 115 KB, so a forced spend still fits one ordinary
-/// transaction (128 KB). More grinding buys little here (24 bits: 112 proven) and costs a wallet 16 times the hashing.
+/// counts them for this AIR, its proven figure resting on the 2026 proximity-gap bound (DKT26); the 2020 bound (BCIKS20, ethSTARK's)
+/// gives 96 proven (`security_bits` in the tests). Proofs are about 115 KB, so a forced spend still fits one ordinary transaction
+/// (128 KB). More grinding buys little here (24 bits: 112 proven) and costs a wallet 16 times the hashing.
 pub const LOG_BLOWUP: usize = 6;
 pub const NUM_QUERIES: usize = 30;
 pub const QUERY_POW_BITS: usize = 20;
+/// FRI folds by up to 2^3 a round, down to a constant (the final polynomial's log length).
+pub const MAX_LOG_ARITY: usize = 3;
+pub const LOG_FINAL_POLY_LEN: usize = 0;
 /// The hiding commitment's random codewords: at least the challenge field's degree.
 pub const RANDOM_CODEWORDS: usize = 5;
 
@@ -654,8 +657,8 @@ fn config(mmcs_rng: StdRng, pcs_rng: StdRng) -> Config {
     let val_mmcs = ValMmcs::new(Sha256Fields, Sha256Node, 0, mmcs_rng);
     let fri = FriParameters {
         log_blowup: LOG_BLOWUP,
-        log_final_poly_len: 0,
-        max_log_arity: 3,
+        log_final_poly_len: LOG_FINAL_POLY_LEN,
+        max_log_arity: MAX_LOG_ARITY,
         num_queries: NUM_QUERIES,
         batch_proof_of_work_bits: 0,
         commit_proof_of_work_bits: 0,
@@ -704,11 +707,25 @@ pub fn derive_verifier_key() -> VerifierKey {
 /// down because working it out walks every constraint, about 80M instructions in a zkVM, and upstream does it on every verify.
 pub const SIZING: QuotientSizing = QuotientSizing { base_degree_bits: LOG_ROWS, log_num_quotient_chunks: 2 };
 
+/// The proof `bytes` are, when they are one proof of the one shape every honest proof has (`shape::holds`) in its one encoding.
+/// A zkVM guest cannot catch a panic, so the verifier is handed nothing else: no list of a length the AIR and the parameters do not
+/// fix, and no bytes after the proof.
+pub fn read(bytes: &[u8]) -> Option<Proof<Config>> {
+    let (proof, rest) = postcard::take_from_bytes::<Proof<Config>>(bytes).ok()?;
+    // postcard also reads a varint written longer than it needs, so one proof would have many byte strings: the bytes must be as
+    // long as the proof's one encoding, which they are only with every varint as short as it can be, and so are that encoding
+    // (`postcard::to_allocvec(&proof) == bytes`, without writing it: a quarter of a verify's cost in a zkVM)
+    (rest.is_empty() && shape::holds(&proof) && bytes.len() == shape::encoded_len(&proof)).then_some(proof)
+}
+
 /// Whether `proof` proves `s`, against a key from `verifier_key`.
 pub fn verify_with(vk: &VerifierKey, proof: &[u8], s: &Statement) -> bool {
-    // read whole: bytes after the proof would let one proof travel as many byte strings
-    let Ok((proof, [])) = postcard::take_from_bytes::<Proof<Config>>(proof) else { return false };
-    verify_with_preprocessed_cached(&public_config(), &SpendAir::default(), &proof, &s.public_values(), Some(vk), Some(&SIZING)).is_ok()
+    read(proof).is_some_and(|p| verify_proof(vk, &p, s))
+}
+
+/// Whether a proof `read` gave proves `s`, against a key from `verifier_key`.
+pub fn verify_proof(vk: &VerifierKey, proof: &Proof<Config>, s: &Statement) -> bool {
+    verify_with_preprocessed_cached(&public_config(), &SpendAir::default(), proof, &s.public_values(), Some(vk), Some(&SIZING)).is_ok()
 }
 
 /// Whether `proof` proves `s`.
@@ -717,6 +734,7 @@ pub fn verify(proof: &[u8], s: &Statement) -> bool {
 }
 
 pub mod relation;
+pub mod shape;
 #[cfg(feature = "bench")]
 pub mod bench;
 

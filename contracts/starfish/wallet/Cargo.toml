@@ -15,8 +15,10 @@ tacit-spend-v2 = { path = "../spend", default-features = false }
 p3-field = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
 # ML-KEM-768 (FIPS 203): keygen from a 64-byte seed and encapsulation with a given m (`hazmat`), so keys and memos re-derive.
 ml-kem = { version = "=0.3.4", features = ["hazmat"] }
-# secp256k1: the scan key and the memo's ECDH.
-k256 = { version = "=0.14.0", default-features = false, features = ["arithmetic"] }
+# secp256k1: the scan key and the memo's ECDH; a deposit box's owner key and its signatures (ECDSA).
+k256 = { version = "=0.14.0", default-features = false, features = ["arithmetic", "ecdsa"] }
+# Keccak-256: Ethereum addresses, a box's CREATE2 address and the EIP-712 messages its owner signs.
+sha3 = { version = "=0.10.9", default-features = false }
 # SHA-256 and HMAC-SHA256: every derivation, the memo's shared secret and tag, the address checksum.
 sha2 = { version = "=0.10.9", default-features = false }
 hmac = { version = "=0.12.1", default-features = false }

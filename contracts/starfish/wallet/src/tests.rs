@@ -471,26 +471,40 @@ fn a_block_without_its_root_or_given_twice_changes_nothing() {
     assert_eq!((fresh.notes(), fresh.tree(), fresh.balance(TAC), fresh.height()), (&notes[..], &tree, balance, 1));
 }
 
-/// A wallet made for its landing contract never pays the contract: no exit goes to it and no deposit names it for its refund (it
-/// pays nothing out to itself), nor to the zero address. Its spends are otherwise those of a wallet made for the same binding.
+/// The landing contract a test wallet is made for, its tokens and its boxes contract (the box code hash a stand-in).
+fn lander() -> Lander {
+    let l = [0x11; 20];
+    Lander { chain_id: 31337, lander: l, tac: [0x7a; 20], switched_tac: Lander::switched_tac_of(&l), dai: [0xda; 20], wsteth: [0x57; 20], boxes: [0xbb; 20], box_code_hash: [0xc0; 32] }
+}
+
+/// A wallet made for its landing contract pays none of the addresses beside it that keep what they are paid: no exit goes to the
+/// contract, a token it holds (TAC, the TAC it switches to, DAI, wstETH) or the boxes contract, and no deposit or box names one for
+/// its refund, nor does a box reclaim to one; nor to the zero address. Its spends are otherwise those of a wallet made for the same
+/// binding.
 #[test]
-fn a_wallet_never_exits_to_its_landing_contract_nor_refunds_there() {
+fn a_wallet_never_pays_its_landing_contract_a_token_or_the_boxes_contract() {
     let w = world();
-    let lander = [0x11; 20];
-    let mut alice = Wallet::at(&[1; 32], 31337, lander);
+    let l = lander();
+    let mut alice = Wallet::at(&[1; 32], &l);
     assert_eq!(alice.chain, chain());
     for b in &w.leader.blocks {
         alice.scan(b).unwrap();
     }
     let (eth, tac) = (terms(&w.leader.state, ETH), terms(&w.leader.state, TAC));
-    assert!(alice.exit(&eth, lander, 1_000_000, eth.least_fee()).is_err(), "an exit to the landing contract");
-    assert!(alice.exit(&eth, [0; 20], 1_000_000, eth.least_fee()).is_err(), "an exit to the zero address");
+    let shares = tac.bought(50_000_000, 10);
+    let b = alice.new_box(TAC).unwrap();
+    for (to, what) in [(l.lander, "the landing contract"), (l.tac, "TAC"), (l.switched_tac, "the switched TAC"), (l.dai, "DAI"), (l.wsteth, "wstETH"), (l.boxes, "the boxes contract"), ([0; 20], "the zero address")] {
+        assert!(alice.exit(&eth, to, 1_000_000, eth.least_fee()).is_err(), "an exit to {what}");
+        assert!(alice.deposit(&tac, shares, 50_000_000, 0, 0, to).is_err(), "a refund to {what}");
+        assert!(alice.complete_box(&b, &tac, shares, 50_000_000, 0, to, 1).is_err(), "a box's refund to {what}");
+        assert!(alice.reclaim_box(&b, l.tac, to, 1).is_err(), "a box reclaimed to {what}");
+    }
     let out = alice.exit(&eth, OUT_TO, 1_000_000, eth.least_fee()).unwrap();
     assert_eq!(out.spend, w.alice.exit(&eth, OUT_TO, 1_000_000, eth.least_fee()).unwrap().spend);
-    let shares = tac.bought(50_000_000, 10);
-    assert!(alice.deposit(&tac, shares, 50_000_000, 0, 0, lander).is_err(), "a refund to the landing contract");
-    assert!(alice.deposit(&tac, shares, 50_000_000, 0, 0, [0; 20]).is_err(), "a refund to the zero address");
     assert!(alice.deposit(&tac, shares, 50_000_000, 0, 0, REFUND).is_ok());
+    // the switched TAC is the landing contract's first contract (CREATE, nonce 1): a known vector, as `cast compute-address` gives it
+    let sender: [u8; 20] = crate::unhex("6ac7ea33f8831ea9dcc53393aaa88b25a785dbf0").unwrap().try_into().unwrap();
+    assert_eq!(hex(&Lander::switched_tac_of(&sender)), "343c43a37d37dff08ae8c4a11544c718abb4fcf8");
 }
 
 #[test]
@@ -543,7 +557,7 @@ fn a_pending_deposit_is_rebuilt_from_its_record() {
     let mut w = world();
     let t = terms(&w.leader.state, TAC);
     let (shares, amount) = (t.bought(90_000_000, 20), 90_000_000);
-    let nonce = w.alice.deposit_nonce(TAC, shares, amount, 300).unwrap();
+    let nonce = w.alice.take_nonce(TAC, shares, amount, 300).unwrap();
     let made = w.alice.deposit(&t, shares, amount, 300, nonce, REFUND).unwrap();
     let record = made.deposit.unwrap().record();
     // the wallet's state is lost: the seed and the published blocks find the spend again from the deposit's record
@@ -559,8 +573,9 @@ fn a_pending_deposit_is_rebuilt_from_its_record() {
     w.scan();
     restored.scan(w.leader.blocks.last().unwrap()).unwrap();
     assert_eq!(restored.notes(), w.alice.notes());
-    // the same deposit once more takes the next nonce: the body of this one is landed
-    assert_eq!(w.alice.deposit_nonce(TAC, shares, amount, 300).unwrap(), nonce + 1);
+    // a restored wallet's counter starts over, and passes over the nonce whose body landed
+    assert_eq!(Wallet::new(&[1; 32], chain()).counters(), (0, 0));
+    assert_eq!(restored.take_nonce(TAC, shares, amount, 300).unwrap(), nonce + 1);
 }
 
 /// DAI and wstETH, share pools with their own VIRTUAL and least fee: in each a deposit, a send with change and an exit (one deposit
@@ -656,4 +671,131 @@ fn real_proofs_land() {
     }
     assert_eq!(bob.balance(TAC), 150_000_000);
     assert_eq!(alice.balance(TAC), 400_000_000 - 150_000_000 - t.least_fee() as u128);
+}
+
+// ──────────────────── nonces and deposit boxes ────────────────────
+
+/// Two deposits of the same terms prepared before either lands get different bodies: the counter hands each nonce out once (a
+/// second deposit of one body would be one no block can take in, its deposit nullifier spent by the first). A restored wallet
+/// passes over every body pending or landed, and `recover` moves its counter past the nonces of its pending deposits.
+#[test]
+fn no_two_deposits_handed_out_share_a_body() {
+    let mut w = world();
+    let t = terms(&w.leader.state, DAI);
+    let (shares, amount) = (t.bought(70_000_000, 20), 70_000_000);
+    let n1 = w.carol.take_nonce(DAI, shares, amount, 0).unwrap();
+    let n2 = w.carol.take_nonce(DAI, shares, amount, 0).unwrap();
+    let (d1, d2) = (w.carol.deposit(&t, shares, amount, 0, n1, REFUND).unwrap(), w.carol.deposit(&t, shares, amount, 0, n2, REFUND).unwrap());
+    assert_ne!(d1.spend.body, d2.spend.body, "one body for two pending deposits");
+    assert_eq!(w.carol.counters().0, n2 + 1);
+    // the device is lost with both pending: a wallet restored from the seed hands out neither body again
+    let records = [d1.deposit.unwrap().record(), d2.deposit.unwrap().record()];
+    let mut restored = Wallet::new(&[3; 32], chain());
+    for b in &w.leader.blocks {
+        restored.scan(b).unwrap();
+    }
+    let (found, boxes) = restored.recover(&records, &[0, 300], REFUND, 4, |_| false).unwrap();
+    assert!(boxes.is_empty());
+    assert_eq!(found.iter().map(|d| d.spend.body).collect::<Vec<_>>(), vec![d1.spend.body, d2.spend.body], "both found again");
+    assert_eq!(restored.counters().0, n2 + 1 + 4, "past the highest nonce found and the gap");
+    let n3 = restored.take_nonce(DAI, shares, amount, 0).unwrap();
+    assert!(n3 > n2 && restored.deposit(&t, shares, amount, 0, n3, REFUND).unwrap().spend.body != d2.spend.body);
+    // a wallet that only knows them pending passes over their bodies too
+    let mut other = Wallet::new(&[3; 32], chain());
+    for r in &records {
+        other.pending(r);
+    }
+    assert_eq!(other.take_nonce(DAI, shares, amount, 0).unwrap(), n2 + 1);
+    // both land: the counter's next nonce gives a third body
+    w.leader.land::<Checked>(&[&sham(&d1), &sham(&d2)], &[]).unwrap();
+    let mut restored = Wallet::new(&[3; 32], chain());
+    for b in &w.leader.blocks {
+        restored.scan(b).unwrap();
+    }
+    assert_eq!(restored.take_nonce(DAI, shares, amount, 0).unwrap(), n2 + 1, "past both landed bodies");
+}
+
+/// A box is the address of its asset and its owner, whose key the seed gives for the box's index: a wallet restored from the seed
+/// alone finds the funded box by deriving addresses, completes it into a deposit its owner's key signs at the rate it finds, and
+/// the block takes the deposit's spend; a reclaim is signed by the same key.
+#[test]
+fn a_funded_box_is_found_from_the_seed_alone_and_completes() {
+    use crate::boxes::signer;
+    let mut w = world();
+    let l = lander();
+    let contract = l.boxes_contract();
+    let mut alice = Wallet::at(&[1; 32], &l);
+    let made: Vec<BoxRef> = [ETH, DAI, ETH, WSTETH].into_iter().map(|a| alice.new_box(a).unwrap()).collect();
+    assert_eq!(made.iter().map(|b| b.index).collect::<Vec<_>>(), vec![0, 1, 2, 3]);
+    assert_eq!(made[0].address, contract.box_of(&asset_word(ETH), &made[0].owner));
+    assert!(made.windows(2).all(|p| p[0].owner != p[1].owner && p[0].address != p[1].address), "a key and an address per box");
+    assert_eq!(alice.box_at(1, DAI).unwrap(), made[1], "a box is its index and asset");
+    // someone pays box 2 (an exchange withdrawal, an exit from the live chain), and the device is lost
+    let paid: HashMap<[u8; 20], u128> = [(made[2].address, 250_000_000u128 * 10_000_000_000)].into_iter().collect();
+    let funded = |b: &BoxRef| paid.contains_key(&b.address);
+    let mut restored = Wallet::at(&[1; 32], &l);
+    for b in &w.leader.blocks {
+        restored.scan(b).unwrap();
+    }
+    let (_, found) = restored.recover(&[], &[0], REFUND, 3, funded).unwrap();
+    assert_eq!(found, vec![made[2]], "the funded box, found from the seed");
+    assert_eq!(restored.counters().1, 3, "the next box past the one found");
+    assert!(Wallet::at(&[2; 32], &l).find_boxes(5, funded).unwrap().is_empty(), "not another wallet's");
+    // it completes into a deposit of what it holds, at the rate now, signed by the box's owner
+    let t = terms(&w.leader.state, ETH);
+    let amount = (paid[&made[2].address] / 10_000_000_000) as u64;
+    let shares = t.bought(amount, 10);
+    let (d, call) = restored.complete_box(&found[0], &t, shares, amount, 0, REFUND, 1_900_000_000).unwrap();
+    assert_eq!((call.owner, call.shares, call.amount, call.body, call.refund), (made[2].owner, shares, amount, d.spend.body, REFUND));
+    assert_eq!(signer(&contract.complete_digest(&call), &call.signature), Some(made[2].owner));
+    let mut forged = call;
+    forged.refund = OUT_TO;
+    assert_ne!(signer(&contract.complete_digest(&forged), &call.signature), Some(made[2].owner), "the signature covers the refund");
+    let other = BoxesContract { chain_id: 1, ..contract };
+    assert_ne!(signer(&other.complete_digest(&call), &call.signature), Some(made[2].owner), "and the chain");
+    assert_eq!(d.deposit.unwrap().record(), blk::deposit_record(&asset_word(ETH), shares, &call.body, amount));
+    let (_, taken) = w.leader.land::<Checked>(&[], std::slice::from_ref(&sham(&d).payload)).unwrap();
+    assert_eq!(taken, vec![true], "the block takes the box's deposit");
+    assert_eq!(w.leader.data.last().unwrap().deposits, vec![d.deposit.unwrap().record()]);
+    restored.scan(w.leader.blocks.last().unwrap()).unwrap();
+    assert_eq!(restored.unspent(ETH).map(|n| n.value).max(), Some(shares));
+    // or the owner takes it back, to an address it names, at any time
+    let r = restored.reclaim_box(&found[0], [0; 20], OUT_TO, 1_900_000_000).unwrap();
+    assert_eq!((r.owner, r.token, r.to), (made[2].owner, [0; 20], OUT_TO));
+    assert_eq!(signer(&contract.reclaim_digest(&r), &r.signature), Some(made[2].owner));
+    // a signature with high s, or another v, names no one
+    let mut high = r.signature;
+    high[64] ^= 1;
+    assert_ne!(signer(&contract.reclaim_digest(&r), &high), Some(made[2].owner));
+    assert!(Wallet::new(&[1; 32], chain()).new_box(ETH).is_err(), "a wallet made for no landing contract has no boxes");
+}
+
+/// Fixed vectors for the boxes contract (seed 07…07, the test lander): box 0's owner and address, the EIP-712 domain, and the two
+/// digests and signatures of a completion and a reclaim. Solidity's keccak256, abi.encode, CREATE2 and ecrecover give the same
+/// values (the contract's test checks them).
+#[test]
+fn box_vectors() {
+    let l = lander();
+    let c = l.boxes_contract();
+    let w = Wallet::at(&[7; 32], &l);
+    let b = w.box_at(0, ETH).unwrap();
+    let complete = BoxComplete { asset: asset_word(ETH), owner: b.owner, shares: 1_000, amount: 1_000, body: [0x2a; 32], refund: REFUND, valid_until: 1_900_000_000, signature: [0; 65] };
+    let reclaim = BoxReclaim { asset: asset_word(ETH), owner: b.owner, token: [0; 20], to: OUT_TO, valid_until: 1_900_000_000, signature: [0; 65] };
+    let sig = |d: &[u8; 32]| crate::boxes::sign(&w.keys.box_root.key(0), d);
+    let lines = [
+        format!("owner {}", hex(&b.owner)),
+        format!("box {}", hex(&b.address)),
+        format!("domain {}", hex(&c.domain())),
+        format!("complete {} {}", hex(&c.complete_digest(&complete)), hex(&sig(&c.complete_digest(&complete)))),
+        format!("reclaim {} {}", hex(&c.reclaim_digest(&reclaim)), hex(&sig(&c.reclaim_digest(&reclaim)))),
+    ];
+    let want = [
+        "owner e4a337b2e6ee0cab4f5fe42381ada5780e12b2b0",
+        "box f4012912c8248d80022d4674fa8fd2f85171cd46",
+        "domain 6b6494d1d6f75e84efb22c2ba4c454b09222b65cca856626f7eb0fcd25fa02ec",
+        "complete 6a13037c34f9f6470f23898ec5c2212b146bfa3242309539dbeed83f67a12dca 6214becd0cb5b9d4a7c25869ce770b77fae9f672100f4ff152402ac3746e01c4207196dc114be70656be38d28846e826ece0a01cd437e4e1c3627edc7f6250471c",
+        "reclaim f60c129019b5dba85d93affa6bc1386fa1765f227ab52c608c3e8be4f6e6accf 9cbefc0f2d9a779fb4cd35c6d1f1f834534b5b879248ddc700f4374e2f9f97122a477d3e2e1ed7fdf1986c9c009cc5b428e50b2241bde92211389f5b8988465d1b",
+    ];
+    assert_eq!(lines.to_vec(), want.map(String::from).to_vec());
+    assert_eq!(crate::boxes::signer(&c.complete_digest(&complete), &sig(&c.complete_digest(&complete))), Some(b.owner));
 }

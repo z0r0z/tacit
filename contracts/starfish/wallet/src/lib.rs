@@ -9,9 +9,12 @@
 //!   nullifiers, and which of them are spent.
 //! - Building (`Wallet::send`, `Wallet::deposit`, `Wallet::exit`): spends the block program takes, with their memos and the bytes a
 //!   leader or the landing contract's queue takes.
+//! - Deposit boxes (`boxes`, `Wallet::new_box`, `Wallet::complete_box`, `Wallet::reclaim_box`): addresses anything can pay, each
+//!   owned by a key the seed gives, completed into a deposit or reclaimed by that key's signature.
 //!
 //! Nothing a wallet holds is the only copy of anything: a wallet restored from the seed and the published lists reaches the same
-//! notes, positions, paths and spent marks, and rebuilds a pending deposit's spend from the deposit's record.
+//! notes, positions, paths and spent marks, rebuilds a pending deposit's spend from the deposit's record, finds its funded boxes by
+//! deriving their addresses, and takes its next deposit nonce past every one it handed out that it finds (`Wallet::recover`).
 
 use hmac::{Hmac, Mac};
 use k256::elliptic_curve::ops::ReduceNonZero;
@@ -20,6 +23,7 @@ use p3_field::PrimeCharacteristicRing;
 use sha2::{Digest as _, Sha256};
 use tacit_spend_v2::F;
 
+pub mod boxes;
 pub mod keys;
 pub mod memo;
 pub mod terms;
@@ -32,7 +36,8 @@ pub use keys::{Address, Keys};
 pub use memo::{open, rho, seal, Opened};
 pub use terms::Terms;
 pub use tree::Tree;
-pub use wallet::{Built, DepositCall, Draft, Note, Published, Wallet};
+pub use boxes::{BoxComplete, BoxReclaim, BoxRef, BoxesContract};
+pub use wallet::{Built, DepositCall, Draft, Lander, Note, Published, Wallet};
 
 /// The assets a wallet looks for in the notes it opens, as the asset value a leaf holds: the block program's, ETH 1, TAC 2, DAI 3,
 /// wstETH 4.

@@ -1,11 +1,12 @@
 //! Browser bindings (feature `wasm`, which proves with the operating system's randomness through `crypto.getRandomValues`): a
-//! wallet from its seed, its address, scanning blocks as the landing contract's calldata carries their lists, and building and
-//! proving its spends. Values cross as u64 (BigInt); a spend comes back as the bytes a leader or the landing contract's queue takes.
+//! wallet from its seed, its address, scanning blocks as the landing contract's calldata carries their lists, building and proving
+//! its spends, and its deposit boxes. Values cross as u64 (BigInt); a spend comes back as the bytes a leader or the landing contract's
+//! queue takes.
 
 use tacit_block_v2::Pool;
 use wasm_bindgen::prelude::*;
 
-use crate::{hex, Address, Built, Published, Terms, Wallet};
+use crate::{hex, Address, Built, Lander, Published, Terms, Wallet};
 
 /// An asset's terms: `new AssetTerms(asset, pool, shares)`, the asset's number (1 to 4) and its pool and shares as the last block left
 /// them (its public words 13 and 14).
@@ -70,6 +71,32 @@ impl Spent {
     }
 }
 
+/// A box's call as its owner signed it: the owner and the signature `complete` or `reclaim` takes beside the arguments the wallet
+/// was given; a completion carries the deposit's proven spend, whose body, shares and amount are the call's.
+#[wasm_bindgen]
+pub struct BoxCall {
+    owner: [u8; 20],
+    signature: [u8; 65],
+    spent: Option<Built>,
+}
+
+#[wasm_bindgen]
+impl BoxCall {
+    pub fn owner(&self) -> Vec<u8> {
+        self.owner.to_vec()
+    }
+
+    /// r ‖ s ‖ v, as `ecrecover` takes it.
+    pub fn signature(&self) -> Vec<u8> {
+        self.signature.to_vec()
+    }
+
+    /// A completion's deposit, proven: `payload` queues its spend, and `body`, `depositShares` and `depositAmount` are the call's.
+    pub fn spent(&self) -> Option<Spent> {
+        self.spent.clone().map(Spent)
+    }
+}
+
 #[wasm_bindgen(js_name = Wallet)]
 pub struct WalletJs(Wallet);
 
@@ -87,11 +114,73 @@ fn eth_address(b: &[u8]) -> Result<[u8; 20], JsError> {
 
 #[wasm_bindgen(js_class = Wallet)]
 impl WalletJs {
-    /// A wallet from its 32-byte seed, for the landing contract at `lander` on chain `chain_id` (which none of its exits or refunds
-    /// goes to).
+    /// A wallet from its 32-byte seed, for the landing contract at `lander` on chain `chain_id`, the tokens it holds (TAC, the TAC
+    /// it switches to, DAI, wstETH) and its boxes contract with that contract's `BOX_CODE_HASH`: none of its exits, refunds or
+    /// reclaims pays any of them.
     #[wasm_bindgen(constructor)]
-    pub fn new(seed: &[u8], chain_id: u64, lander: &[u8]) -> Result<WalletJs, JsError> {
-        Ok(WalletJs(Wallet::at(&word(seed, "a seed")?, chain_id, eth_address(lander)?)))
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(seed: &[u8], chain_id: u64, lander: &[u8], tac: &[u8], switched_tac: &[u8], dai: &[u8], wsteth: &[u8], boxes: &[u8], box_code_hash: &[u8]) -> Result<WalletJs, JsError> {
+        let l = Lander {
+            chain_id,
+            lander: eth_address(lander)?,
+            tac: eth_address(tac)?,
+            switched_tac: eth_address(switched_tac)?,
+            dai: eth_address(dai)?,
+            wsteth: eth_address(wsteth)?,
+            boxes: eth_address(boxes)?,
+            box_code_hash: word(box_code_hash, "a code hash")?,
+        };
+        Ok(WalletJs(Wallet::at(&word(seed, "a seed")?, &l)))
+    }
+
+    /// The counters to keep between sessions, `[next deposit nonce, next box index]`; `restoreCounters` takes them back.
+    pub fn counters(&self) -> Vec<u64> {
+        let (n, b) = self.0.counters();
+        vec![n, b as u64]
+    }
+
+    #[wasm_bindgen(js_name = restoreCounters)]
+    pub fn restore_counters(&mut self, nonce: u64, next_box: u32) {
+        self.0.restore_counters(nonce, next_box);
+    }
+
+    /// A deposit the landing contract holds pending, its 128-byte record: no deposit this wallet hands out names its body.
+    pub fn pending(&mut self, record: &[u8]) -> Result<(), JsError> {
+        self.0.pending(record.try_into().map_err(|_| err("a deposit record is 128 bytes"))?);
+        Ok(())
+    }
+
+    /// A new box of `asset` at the next index: its address, which anything may pay.
+    #[wasm_bindgen(js_name = newBox)]
+    pub fn new_box(&mut self, asset: u32) -> Result<Vec<u8>, JsError> {
+        Ok(self.0.new_box(asset).map_err(err)?.address.to_vec())
+    }
+
+    /// The address of box `index` of `asset`: a wallet restored from its seed reads their balances (and code, which a used box has)
+    /// index by index to find its boxes, then `restoreCounters` past the last one found.
+    #[wasm_bindgen(js_name = boxAt)]
+    pub fn box_at(&self, index: u32, asset: u32) -> Result<Vec<u8>, JsError> {
+        Ok(self.0.box_at(index, asset).map_err(err)?.address.to_vec())
+    }
+
+    /// Completes box `index` of the terms' asset into a deposit of `amount` units for `shares`, less `fee` shares: the deposit,
+    /// proven, and the `complete` call its owner signed, good until `valid_until` (unix seconds). `refund` gets the deposit back if no
+    /// block takes it in.
+    #[wasm_bindgen(js_name = completeBox)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn complete_box(&mut self, index: u32, terms: &AssetTerms, shares: u64, amount: u64, fee: u64, refund: &[u8], valid_until: u64) -> Result<BoxCall, JsError> {
+        let b = self.0.box_at(index, terms.0.asset).map_err(err)?;
+        let (d, call) = self.0.complete_box(&b, &terms.0, shares, amount, fee, eth_address(refund)?, valid_until).map_err(err)?;
+        Ok(BoxCall { owner: call.owner, signature: call.signature, spent: Some(d.prove().map_err(err)?) })
+    }
+
+    /// The `reclaim` call of box `index` of `asset` its owner signed: the box's whole balance of `token` (zero: ETH) to `to`, good
+    /// until `valid_until`.
+    #[wasm_bindgen(js_name = reclaimBox)]
+    pub fn reclaim_box(&self, index: u32, asset: u32, token: &[u8], to: &[u8], valid_until: u64) -> Result<BoxCall, JsError> {
+        let b = self.0.box_at(index, asset).map_err(err)?;
+        let call = self.0.reclaim_box(&b, eth_address(token)?, eth_address(to)?, valid_until).map_err(err)?;
+        Ok(BoxCall { owner: call.owner, signature: call.signature, spent: None })
     }
 
     pub fn address(&self) -> String {
@@ -143,10 +232,11 @@ impl WalletJs {
         Ok(Spent(self.0.exit(&terms.0, eth_address(to)?, shares, fee).map_err(err)?.prove().map_err(err)?))
     }
 
-    /// Deposits `amount` units of the terms' asset for `shares`, less `fee` shares, at the least nonce no landed block has taken in,
+    /// Deposits `amount` units of the terms' asset for `shares`, less `fee` shares, at the nonce the wallet's counter hands out,
     /// proven; `refund` gets it back if no block takes it in.
-    pub fn deposit(&self, terms: &AssetTerms, shares: u64, amount: u64, fee: u64, refund: &[u8]) -> Result<Spent, JsError> {
-        let nonce = self.0.deposit_nonce(terms.0.asset, shares, amount, fee).map_err(err)?;
-        Ok(Spent(self.0.deposit(&terms.0, shares, amount, fee, nonce, eth_address(refund)?).map_err(err)?.prove().map_err(err)?))
+    pub fn deposit(&mut self, terms: &AssetTerms, shares: u64, amount: u64, fee: u64, refund: &[u8]) -> Result<Spent, JsError> {
+        let refund = eth_address(refund)?;
+        let nonce = self.0.take_nonce(terms.0.asset, shares, amount, fee).map_err(err)?;
+        Ok(Spent(self.0.deposit(&terms.0, shares, amount, fee, nonce, refund).map_err(err)?.prove().map_err(err)?))
     }
 }

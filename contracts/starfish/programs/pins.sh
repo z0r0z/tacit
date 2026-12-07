@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Rebuilds the block program for one leg of the verifier set and checks its pin in pins.json, or records it with --write.
+#
+#   programs/pins.sh sp1   [--write]   SP1 6.10 (`sp1up`), protoc, rustup's nightly-2026-03-04
+#   programs/pins.sh ziren [--write]   Ziren's toolchain at main d991994c (`zkmup`, release 20260917), nightly-2026-09-17
+#
+# The build is the same on every Linux x86-64 machine with those toolchains (no Docker is needed):
+# - the sources (block, spend, vendor and the leg's directory) are staged at one fixed path, and the cargo home is reached through a
+#   link at another, so every path the compiler sees is the same everywhere (they would otherwise move the program's code a little,
+#   even with the paths it carries remapped);
+# - dependencies are locked (each guest's and host's Cargo.lock), and the toolchains are pinned (each host's rust-toolchain.toml;
+#   the guests' rustc is SP1's `succinct` or Ziren's `zkm`);
+# - the host's `pin` binary prints the SHA-256 of the ELF it embeds and the program key.
+# The host built there ($ROOT/target-<leg>/release) embeds exactly the pinned program: build a leader's host the same way. Each run
+# rebuilds the guests from nothing (their target directory and the host's own build are removed first, so its build script runs
+# again); the host's dependencies are kept.
+set -euo pipefail
+leg=${1:?usage: pins.sh sp1|ziren [--write]}
+write=${2:-}
+here=$(cd "$(dirname "$0")" && pwd)
+starfish=$(dirname "$here")
+ROOT=${PINS_ROOT:-/tmp/tacit-v2-guests}
+case $leg in
+  sp1) dir=sp1-block ;;
+  ziren)
+    dir=ziren-block
+    TC=$HOME/.zkm-toolchain/rust-toolchain-x86-64-unknown-linux-gnu-20260917
+    rustup toolchain list | grep -q '^zkm' || rustup toolchain link zkm "$TC"
+    export PATH=$PATH:$TC/bin ZIREN_ZKM_CC=mipsel-zkm-zkvm-elf-gcc
+    ;;
+  *) echo "usage: pins.sh sp1|ziren [--write]" >&2; exit 2 ;;
+esac
+rm -rf "$ROOT/starfish" "$ROOT/target-$leg/elf-compilation"
+mkdir -p "$ROOT/starfish"
+for d in block spend vendor "$dir"; do
+  (cd "$starfish" && tar cf - --exclude=target --exclude=elf "$d") | (cd "$ROOT/starfish" && tar xf -)
+done
+ln -sfn "${CARGO_HOME:-$HOME/.cargo}" "$ROOT/cargo"
+cd "$ROOT/starfish/$dir/host"
+export CARGO_HOME="$ROOT/cargo" CARGO_TARGET_DIR="$ROOT/target-$leg"
+cargo clean --release -p "tacit-block-v2-$leg-host"
+pin=$(cargo run --release --locked --bin pin | tail -1)
+python3 - "$here/pins.json" "$leg" "$pin" "$write" <<'PY'
+import json, sys
+path, leg, pin, write = sys.argv[1:5]
+got = json.loads(pin)
+got = {k: (v if k == "elf_sha256" else "0x" + v.removeprefix("0x")) for k, v in got.items()}
+pins = json.load(open(path))
+if write == "--write":
+    pins[leg].update(got)
+    line = lambda d: "{ " + ", ".join(f'"{k}": {json.dumps(v)}' for k, v in d.items()) + " }"
+    with open(path, "w") as f:
+        f.write("{\n" + ",\n".join(f'  "{k}": {line(v)}' for k, v in pins.items()) + "\n}\n")
+    print(f"{leg}: recorded {got}")
+else:
+    bad = [k for k in got if pins[leg].get(k) != got[k]]
+    print(f"{leg}: " + ("matches pins.json" if not bad else "differs from pins.json in " + ", ".join(bad)) + f": {got}")
+    sys.exit(1 if bad else 0)
+PY
