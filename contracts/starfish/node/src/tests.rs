@@ -425,7 +425,7 @@ fn spends_no_block_could_take_are_refused_with_their_reason() {
     refused(&mut l, &send(ETH_ASSET, r1, 1, 22, 999, 22), "less than the least fee", false);
     let greedy = make(ETH_ASSET, r1, [nfk(1), Z], [leaf(23), Z], [0, 10_000_000, 1_000], Dest::Address(BOB), [0, eth.paid_out(0, 10_000_000) + 1], 23);
     refused(&mut l, &greedy, "more than its value allows", false);
-    refused(&mut l, &make(TAC_ASSET, r1, [nfk(2), nfk(2)], [leaf(24), Z], [0, 0, 200_000], Dest::None, [0, 0], 24), "one key spent twice by one spend", false);
+    refused(&mut l, &make(TAC_ASSET, r1, [nfk(2), nfk(2)], [leaf(24), Z], [0, 0, 1_000_000], Dest::None, [0, 0], 24), "one key spent twice by one spend", false);
     // a note a waiting spend spends, and one the chain has spent
     let first = send(ETH_ASSET, r1, 1, 25, 1_000, 25);
     assert_eq!(submit(&mut l, &first).unwrap()["status"], "queued");
@@ -448,7 +448,7 @@ fn a_block_passes_over_the_queues_first_entries_unread_when_told_to() {
     let (mut l, r1) = with_notes();
     // a poison the program cannot read, then a spend posted to the queue
     let poison = vec![0xffu8; 100];
-    let queued = send(TAC_ASSET, r1, 2, 33, 200_000, 33);
+    let queued = send(TAC_ASSET, r1, 2, 33, 1_000_000, 33);
     submit(&mut l, &queued).unwrap();
     admin(&mut l, "/queued", json!({ "entries": [{ "index": 0, "payload": hx(&poison), "by": hx(&BOB) }, { "index": 1, "payload": hx(&queued.payload), "by": hx(&BOB) }] })).unwrap();
     assert!(admin(&mut l, "/build", json!({ "time": T1 + 60, "take": 1, "skip": 2 })).unwrap_err().1.contains("skip is more than take"));
@@ -467,11 +467,11 @@ fn a_block_passes_over_the_queues_first_entries_unread_when_told_to() {
 fn every_waiting_spend_is_checked_again_after_each_landing() {
     let (mut l, r1) = with_notes();
     // a spend of TAC note 2 that its owner also posts to the queue, and a spend of note 3 whose rival is posted there
-    let queued = send(TAC_ASSET, r1, 2, 30, 200_000, 30);
-    let other = send(TAC_ASSET, r1, 3, 31, 200_000, 31);
+    let queued = send(TAC_ASSET, r1, 2, 30, 1_000_000, 30);
+    let other = send(TAC_ASSET, r1, 3, 31, 1_000_000, 31);
     submit(&mut l, &queued).unwrap();
     submit(&mut l, &other).unwrap();
-    let rival = send(TAC_ASSET, r1, 3, 32, 400_000, 32);
+    let rival = send(TAC_ASSET, r1, 3, 32, 2_000_000, 32);
     admin(&mut l, "/queued", json!({ "entries": [{ "index": 0, "payload": hx(&queued.payload), "by": hx(&BOB) }, { "index": 1, "payload": hx(&rival.payload), "by": hx(&BOB) }] })).unwrap();
     assert_eq!(get(&mut l, "/queue")["entries"].as_array().unwrap().len(), 2);
     assert!(admin(&mut l, "/build", json!({ "time": T1 + 60, "take": 3 })).unwrap_err().1.contains("queue entry 2 is not known"));
@@ -576,7 +576,7 @@ fn the_api_serves_what_a_wallet_scans_and_the_leader_needs() {
     assert_eq!(f["header"]["deposit"]["body"], json!(hx(&d.s.body)));
     // waiting payments' new notes, sorted
     submit(&mut l, &m).unwrap();
-    submit(&mut l, &send(TAC_ASSET, r1, 2, 52, 200_000, 52)).unwrap();
+    submit(&mut l, &send(TAC_ASSET, r1, 2, 52, 1_000_000, 52)).unwrap();
     let pn = get(&mut l, "/pending-notes");
     let mut want = vec![hx(&leaf(50)), hx(&leaf(52))];
     want.sort();
@@ -1035,7 +1035,7 @@ fn a_spend_whose_check_panics_is_refused_at_admission_and_never_built_past() {
     // posted to the queue, it is not passed over as though refused: the block that reads it is not built, and the error names it
     let good = send(ETH_ASSET, r1, 1, 21, 1_000, 21);
     call(&mut l, "/spend", json!({ "payload": hx(&good.payload) }), false).unwrap();
-    let poison = touchy(&send(TAC_ASSET, r1, 2, 22, 200_000, 22));
+    let poison = touchy(&send(TAC_ASSET, r1, 2, 22, 1_000_000, 22));
     call(&mut l, "/queued", json!({ "entries": [{ "index": 0, "payload": hx(&poison), "by": hx(&BOB) }] }), true).unwrap();
     let e = call(&mut l, "/build", json!({ "time": T1 + 60, "take": 1 }), true).unwrap_err();
     assert!(e.1.contains("the queue's entry 0 stops the block program"), "{e:?}");

@@ -72,7 +72,7 @@ Full spec: `docs/TACITBLOCKS-V2.md` (read "What it is", "Changed", "Forced spend
   - Notes count shares of that asset's pool, and a share's value only rises.
   - The wallet shows values in the asset; it converts shares at the current rate.
 - **Fees:**
-  - Every spend of notes pays a small least fee in shares that stays with holders: 0.00001 ETH, 0.002 TAC, 0.02 DAI, 0.00001 wstETH.
+  - Every spend of notes pays a small least fee in shares that stays with holders: 0.00001 ETH, 0.01 TAC, 0.02 DAI, 0.00001 wstETH.
   - On top of that, a tip pays the leader, who pays the gas; the node quotes it (`GET /fee`).
   - An exit leaves 0.1% in the pool.
   - Show one fee number with a breakdown on tap.

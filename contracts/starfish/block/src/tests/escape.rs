@@ -88,7 +88,7 @@ fn a_block_passes_over_entries_unread_by_their_hashes() {
     let (d, di) = spend(&ch, ETH_ASSET, Z, [Z; 2], [leaf(1), Z], [5_000, 0, 0], Dest::None, [5_000, 0], 1);
     let deposit = post(&d, &di);
     let record = deposit_record(&ETH_ASSET, d.dep, &d.body, 5_000);
-    let (s, si) = spend(&ch, TAC_ASSET, r1, [notes[1][0].1, Z], [leaf(2), Z], [0, 0, 200_000], Dest::None, [0, 0], 2);
+    let (s, si) = spend(&ch, TAC_ASSET, r1, [notes[1][0].1, Z], [leaf(2), Z], [0, 0, 1_000_000], Dest::None, [0, 0], 2);
     let send = post(&s, &si);
     let queue = vec![junk.clone(), deposit.clone(), send.clone()];
     let q = chained(base.state.queue_hash, &queue);
@@ -140,7 +140,7 @@ fn an_entry_that_stops_the_program_is_passed_over_unread() {
     let r1 = c.state.notes.root;
     let (p, pi) = spend(&ch, ETH_ASSET, Z, [Z; 2], [MARK, Z], [5_000, 0, 0], Dest::None, [5_000, 0], 3);
     let poison = post(&p, &pi);
-    let (s, si) = spend(&ch, TAC_ASSET, r1, [notes[1][0].1, Z], [leaf(4), Z], [0, 0, 200_000], Dest::None, [0, 0], 4);
+    let (s, si) = spend(&ch, TAC_ASSET, r1, [notes[1][0].1, Z], [leaf(4), Z], [0, 0, 1_000_000], Dest::None, [0, 0], 4);
     let send = post(&s, &si);
     let own = spend(&ch, DAI_ASSET, r1, [notes[2][0].1, Z], [leaf(5), Z], [0, 0, 2_000_000], Dest::None, [0, 0], 5).1;
     for queued in [vec![poison.clone()], vec![poison.clone(), send.clone()], vec![send.clone(), poison.clone()]] {
@@ -171,7 +171,7 @@ fn an_entry_one_leg_refuses_is_passed_over_unread() {
     let r1 = c.state.notes.root;
     let (p, pi) = spend(&ch, ETH_ASSET, Z, [Z; 2], [MARK, Z], [5_000, 0, 0], Dest::None, [5_000, 0], 6);
     let poison = post(&p, &pi);
-    let (s, si) = spend(&ch, TAC_ASSET, r1, [notes[1][0].1, Z], [leaf(7), Z], [0, 0, 200_000], Dest::None, [0, 0], 7);
+    let (s, si) = spend(&ch, TAC_ASSET, r1, [notes[1][0].1, Z], [leaf(7), Z], [0, 0, 1_000_000], Dest::None, [0, 0], 7);
     let send = post(&s, &si);
 
     let read = c.clone().block_to(&[], &[poison.clone(), send.clone()], T2, LEADER).unwrap();

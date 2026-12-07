@@ -152,7 +152,7 @@ fn world() -> World {
     let s1 = sham(&w.alice.send(&tac, &w.bob.address().clone(), 1_000_000_000, tac.least_fee()).unwrap());
     let e1 = sham(&w.alice.exit(&eth, OUT_TO, 100_000_000, eth.least_fee()).unwrap());
     let s2 = sham(&w.bob.send(&eth, &w.alice.address().clone(), 50_000_000, eth.fee_for_tip(500, true).unwrap()).unwrap());
-    assert_eq!((fee_of(&s1), fee_of(&e1), fee_of(&s2)), (200_000, 1_000, 1_501), "at a rate of one a share is a unit, and a tip carries the exit fee");
+    assert_eq!((fee_of(&s1), fee_of(&e1), fee_of(&s2)), (1_000_000, 1_000, 1_501), "at a rate of one a share is a unit, and a tip carries the exit fee");
     w.leader.land::<Checked>(&[&s1, &e1, &s2], &[]).unwrap();
     let mut exits = vec![blk::exit_record(&blk::ETH_ASSET, 99_900_000, &OUT_TO), blk::exit_record(&blk::ETH_ASSET, 500, &TIPS)];
     exits.sort();
@@ -409,7 +409,7 @@ fn each_wallet_finds_its_own_notes_and_no_others() {
     assert!(a.is_disjoint(&b) && a.is_disjoint(&c) && b.is_disjoint(&c));
     assert_eq!(a.len() + b.len() + c.len(), w.leader.state.notes.len as usize);
     // what each holds, in shares; the zero-value notes are deposits' and exits' second outputs
-    assert_eq!(values(&w.alice, TAC), vec![(0, false), (0, false), (99_800_000, false), (500_000_000, true), (600_000_000, true)]);
+    assert_eq!(values(&w.alice, TAC), vec![(0, false), (0, false), (99_000_000, false), (500_000_000, true), (600_000_000, true)]);
     assert_eq!(values(&w.alice, ETH), vec![(0, false), (0, false), (50_000_000, false), (199_999_000, false), (300_000_000, true)]);
     assert_eq!(values(&w.bob, ETH), vec![(0, false), (60_000_000, false), (149_998_499, false), (200_000_000, true)]);
     let bob_tac = values(&w.bob, TAC);

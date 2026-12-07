@@ -75,7 +75,7 @@ from source and get the same bytes and keys (`contracts/starfish/programs/pins.s
 
 | | ETH | TAC | DAI | wstETH |
 |---|---|---|---|---|
-| Least fee per spend | 0.00001 | 0.002 | 0.02 | 0.00001 |
+| Least fee per spend | 0.00001 | 0.01 | 0.02 | 0.00001 |
 | Deposit | free | free | free | free |
 | Exit | 0.1% | 0.1% | 0.1% | 0.1% |
 

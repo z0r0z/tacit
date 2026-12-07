@@ -128,9 +128,9 @@ fn block_one(c: &mut Chain) -> Landed {
 fn block_two(c: &mut Chain) -> Landed {
     let ch = c.state.chain;
     let r1 = c.state.notes.root;
-    let (_, ci) = spend(&ch, TAC_ASSET, r1, [nfk(1), Z], [leaf(6), Z], [0, 100_000_000, 200_000], Dest::Address(BOB), [0, 99_900_000], 3);
+    let (_, ci) = spend(&ch, TAC_ASSET, r1, [nfk(1), Z], [leaf(6), Z], [0, 100_000_000, 1_000_000], Dest::Address(BOB), [0, 99_900_000], 3);
     let (_, di) = spend(&ch, ETH_ASSET, r1, [nfk(4), Z], [leaf(7), Z], [0, 20_000_000, 1_000], Dest::Address(CAROL), [0, 19_980_000], 4);
-    let (_, ei) = spend(&ch, TAC_ASSET, r1, [nfk(2), nfk(3)], [leaf(8), leaf(9)], [0, 0, 2_000_000], Dest::None, [0, 0], 5);
+    let (_, ei) = spend(&ch, TAC_ASSET, r1, [nfk(2), nfk(3)], [leaf(8), leaf(9)], [0, 0, 2_800_000], Dest::None, [0, 0], 5);
     let (_, fi) = spend(&ch, ETH_ASSET, r1, [nfk(5), Z], [leaf(11), Z], [0, 0, 301_000], Dest::None, [0, 0], 8);
     let (_, hi) = spend(&ch, DAI_ASSET, r1, [nfk(13), Z], [leaf(16), Z], [0, 5_000_000_000, 2_000_000], Dest::Address(BOB), [0, 4_995_000_000], 18);
     let (_, ki) = spend(&ch, DAI_ASSET, r1, [nfk(14), Z], [leaf(17), leaf(18)], [0, 0, 2_500_000], Dest::None, [0, 0], 19);
@@ -323,7 +323,7 @@ fn scenario_moves_every_pool_and_publishes_its_lists() {
     exits.sort();
     assert_eq!(two.data.exits, exits);
     // each pool lost its exits and tips; its shares lost the exits' and every fee's, so each rate rose from one for its holders
-    let after_two = [pool(29_720_300, 29_698_000), pool(1_098_301_800, 1_097_800_000), pool(5_004_500_500, 4_995_500_000), pool(20_010_000, 19_999_000)];
+    let after_two = [pool(29_720_300, 29_698_000), pool(1_098_301_800, 1_096_200_000), pool(5_004_500_500, 4_995_500_000), pool(20_010_000, 19_999_000)];
     assert_eq!(blocks[1].pools, after_two);
     assert!(after_two.iter().all(|p| p.pool > p.shares));
     assert_eq!((two.out.pools, two.out.fee_to, two.out.skipped), (after_two, LEADER, 0));
@@ -396,11 +396,11 @@ fn a_move_is_held_to_an_exits_rules() {
     let r = c.state.notes.root;
     let mv = Dest::Move { to: NEXT, note: [7u8; 32] };
     let tac = |vals: [u64; 3], dest: Dest, amounts: [u64; 2]| spend(&ch, TAC_ASSET, r, [nfk(60), Z], [Z; 2], vals, dest, amounts, 60).1;
-    refused(&c, tac([0, 1_000_000, 200_000], Dest::Move { to: [0u8; 20], note: [7u8; 32] }, [0, 999_000]), "the exit's amount or address");
-    refused(&c, tac([0, 0, 200_000], mv, [0, 0]), "the exit's amount or address");
-    refused(&c, tac([0, 1_000_000, 200_000], mv, [0, 0]), "the exit's amount or address");
-    refused(&c, tac([0, 1_000_000, 200_000], mv, [0, 1_000_000]), "more than its value allows");
-    let good = tac([0, 1_000_000, 200_000], mv, [0, 999_000]);
+    refused(&c, tac([0, 1_000_000, 1_000_000], Dest::Move { to: [0u8; 20], note: [7u8; 32] }, [0, 999_000]), "the exit's amount or address");
+    refused(&c, tac([0, 0, 1_000_000], mv, [0, 0]), "the exit's amount or address");
+    refused(&c, tac([0, 1_000_000, 1_000_000], mv, [0, 0]), "the exit's amount or address");
+    refused(&c, tac([0, 1_000_000, 1_000_000], mv, [0, 1_000_000]), "more than its value allows");
+    let good = tac([0, 1_000_000, 1_000_000], mv, [0, 999_000]);
     assert!(c.clone().block(&[good.clone()], &[], T2).is_ok());
     // the body binds the successor, the note and the amount: any of them changed, the body hash is not the spend's
     for d in [Dest::Move { to: OTHER, note: [7u8; 32] }, Dest::Move { to: NEXT, note: [8u8; 32] }, Dest::Address(NEXT)] {
@@ -489,7 +489,7 @@ fn refused_spends() {
     refused(&c, tac([nfk(1), nfk(1)], [leaf(20), Z], [0, 0, 1_000_000], Dest::None, [0, 0]), "one key spent twice by one spend");
     // at a rate of one, 200,000 TAC shares and 1,000 ETH shares are worth those assets' least fees exactly; nothing less moves notes
     refused(&c, tac([nfk(1), Z], [leaf(20), Z], [0, 0, 199_999], Dest::None, [0, 0]), "less than the least fee");
-    assert!(c.clone().block(&[tac([nfk(1), Z], [leaf(20), Z], [0, 0, 200_000], Dest::None, [0, 0])], &[], T2).is_ok());
+    assert!(c.clone().block(&[tac([nfk(1), Z], [leaf(20), Z], [0, 0, 1_000_000], Dest::None, [0, 0])], &[], T2).is_ok());
     refused(&c, eth([nfk(4), Z], [leaf(20), Z], [0, 0, 0], Dest::None, [0, 0]), "less than the least fee");
     refused(&c, eth([nfk(4), Z], [leaf(20), Z], [0, 0, 999], Dest::None, [0, 0]), "less than the least fee");
     assert!(c.clone().block(&[eth([nfk(4), Z], [leaf(20), Z], [0, 0, 1_000], Dest::None, [0, 0])], &[], T2).is_ok());
@@ -1197,7 +1197,7 @@ fn a_queued_spend_naming_its_own_deposits_key_is_passed_over() {
     };
     assert_eq!(s.spent_keys(), vec![s.nf[0], s.nf[0]], "its two keys are one");
     let p = post(&s, &si);
-    let own = spend(&ch, TAC_ASSET, r1, [notes[1][0].1, Z], [leaf(10), Z], [0, 0, 200_000], Dest::None, [0, 0], 10).1;
+    let own = spend(&ch, TAC_ASSET, r1, [notes[1][0].1, Z], [leaf(10), Z], [0, 0, 1_000_000], Dest::None, [0, 0], 10).1;
     let (len, before) = (c.state.queue_len, c.state.pools);
     let built = c.block_to(&[own], &[p], T2, LEADER).unwrap_or_else(|e| panic!("the block fails: {e}"));
     assert_eq!(built.taken, vec![false], "passed over");
