@@ -17,7 +17,8 @@
 #   ZK_SHRINK        the fork's `zkshrink_leg` example (zk/build-zk-fork.sh prints its path)
 #   ZIREN_ZK_KEY_ID  the pinned zk shrink key id (default: programs/pins.json's ziren_zk.shrink_key_id)
 #   ZIREN_VKEY       the pinned program key (default: programs/pins.json's ziren.program_vkey), checked before anything is proven
-#   ZK_PACKET_ENCODER  optional: the on-chain packet encoder (a Python module, see ziren-zk-calls.py); unset, the provisional raw-v0
+#   ZK_PACKET_ENCODER  optional: another on-chain packet encoder (a command or a Python module, see ziren-zk-calls.py); unset, the
+#                    generator's zk/zk-packet-encoder
 #   PYTHON           default python3
 #   ZIREN_PROVE_INPUT  the host's prover (default ../ziren-block/host/target/release/prove_input)
 #   ZIREN_SHARD_BATCH, ZIREN_SHARD_LOG  optional: the CPU prover's shard batch and log shard size

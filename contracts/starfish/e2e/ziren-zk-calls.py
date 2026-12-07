@@ -14,7 +14,8 @@ The on-chain packet and its calls are the encoder's: a Python module with
     def encode(proof: bytes, decoded: dict, proof_start: int, digest: bytes) -> (packet: bytes, calls: list[dict])
 
 where `decoded` and `proof_start` are `zkwire.decode_all`'s and each call is one of the leader's (`{data}`, `{step, chunk}`, either
-with an optional `gas`). The generator's encoder (branch zkv-gen) replaces the provisional one below, `raw-v0`, whose packet is the
+with an optional `gas`). An encoder may also be a command (`zk/zk-packet-encoder`, the generator's, is the default when present: its packet is the proof
+re-encoded for the verifier, which it rebuilds byte for byte). Without one, the provisional `raw-v0` whose packet is the
 proof's bytes after the key (the verifier pins the key by its id) cut into a `begin(head, digest)` and `step(k, state, chunk)`s of at
 most one public-mempool transaction each: the transport the streaming verifier of main's shrink takes, until the zk verifier's
 layout is fixed. Writes <dir>/packet.bin, <dir>/calls (one JSON object a line) and <dir>/encoding; every call is checked against the
@@ -65,9 +66,30 @@ class RawV0:
         return packet, calls
 
 
+class Command:
+    """An encoder that is a command, as the generator's `zk/zk-packet-encoder`: `<cmd> <zk_shrink.bin> <committed 0x> <out dir>`, which
+    writes packet.bin and calls (and shape.json) there."""
+    def __init__(s, path):
+        s.path, s.ENCODING = path, path.name
+
+    def encode(s, proof, decoded, proof_start, digest, shrink=None, committed=None):
+        import subprocess, tempfile
+        out = Path(tempfile.mkdtemp())
+        subprocess.run([str(s.path), str(shrink), '0x' + committed.hex(), str(out)], check=True)
+        calls = [json.loads(l) for l in (out / 'calls').read_text().splitlines() if l.strip()]
+        return (out / 'packet.bin').read_bytes(), calls
+
+
+GENERATOR = HERE / 'zk' / 'zk-packet-encoder'
+
+
 def load_encoder(path):
     if path is None:
+        path = GENERATOR if GENERATOR.exists() else None
+    if path is None:
         return RawV0
+    if path.suffix != '.py':
+        return Command(path)
     spec = importlib.util.spec_from_file_location('zk_packet_encoder', path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -109,7 +131,10 @@ def main():
         sys.exit('the proof committed other public values than the block')
     digest = hashlib.sha256(committed).digest()
     enc = load_encoder(args.encoder)
-    packet, calls = enc.encode(proof, decoded, proof_start, digest)
+    if isinstance(enc, Command):
+        packet, calls = enc.encode(proof, decoded, proof_start, digest, args.shrink, committed)
+    else:
+        packet, calls = enc.encode(proof, decoded, proof_start, digest)
     if not calls:
         sys.exit('the encoder wrote no call')
     check_calls(calls)

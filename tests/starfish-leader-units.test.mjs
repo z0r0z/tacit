@@ -318,16 +318,19 @@ assert.equal(sent.length, 0);
   if (existsSync(FIX)) {
     // (the fixture's committed values are another block's: the encoder is run on the fixture's proof with this test's values, which only the
     // native verifier, not the encoder, ties to the proof)
-    const { calls: zc, packet, encoding } = zkCalls(readFileSync(FIX));
-    assert.equal(encoding, 'raw-v0');
-    assert.equal(zc.length, 3, 'the 324 KB zk shrink settles in begin and two steps');
-    assert.ok(zc[0].data.startsWith(BEGIN) && zc.slice(1).every((c, k) => c.step === k));
-    const head = decode(['bytes', 'bytes32'], bytesOf(zc[0].data).subarray(4))[0];
-    assert.deepEqual(Buffer.concat([head, ...zc.slice(1).map((c) => bytesOf(c.chunk))]), Buffer.from(packet), 'begin\'s head and the chunks are the packet');
-    sent.length = 0;
-    await settle({ rpc: streamRpc, send: sendFake, from: '0xme', verifier: VER, calls: zc });
-    assert.equal(sent.length, 3, 'every call of the zk settlement fits one public-mempool transaction');
-  } else console.log('the zk fixture is not here: the zk encoder is not run on it');
+    const { calls: zc, encoding } = zkCalls(readFileSync(FIX));
+    assert.equal(encoding, 'zk-packet-encoder', 'the generator\'s encoder is the default');
+    // (the same packet as the generator's own calls for the fixture: only begin's digest differs, this test's values being another block's)
+    const own = readCalls(readFileSync(FIX.replace('zk_shrink.bin', 'zk-calls.jsonl'), 'utf8'));
+    assert.deepEqual(zc.slice(1), own.slice(1));
+    assert.equal(zc[0].data.length, own[0].data.length);
+  } else console.log('the zk fixture proof is not here: the zk encoder is not run on it');
+  // the generator's calls for the fixture (zk-calls.jsonl): begin and two steps, each one public-mempool transaction
+  const zc = readCalls(readFileSync(fileURLToPath(new URL('../contracts/starfish/test/fixtures/ziren-zk/zk-calls.jsonl', import.meta.url)), 'utf8'));
+  assert.ok(zc.length === 3 && zc[0].data.startsWith(BEGIN) && zc.slice(1).every((c, k) => c.step === k));
+  sent.length = 0;
+  await settle({ rpc: streamRpc, send: sendFake, from: '0xme', verifier: VER, calls: zc });
+  assert.equal(sent.length, 3, 'the zk settlement is sent whole');
   // a proof the reference decoder refuses is never encoded
   assert.throws(() => zkCalls(b(4000, 1)), /Command failed/);
   assert.equal(settlementGas([{ data: '0x' }, { step: 0, chunk: '0x', gas: 9_000_000 }, { step: 1, chunk: '0x' }]), 9_000_000n + 2n * BigInt(TX_GAS_CAP));
