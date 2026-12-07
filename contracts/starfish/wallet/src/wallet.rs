@@ -58,7 +58,9 @@ impl Note {
 }
 
 /// What one landed block publishes that a wallet reads: the new leaves in tree order and the memo beside each, the nullifiers, the
-/// deposit records, and the note root after the block (the landing contract's `Landed` event names it; scanning checks it when given).
+/// deposit records, and the note root after the block (the landing contract's `Landed` event names it). Scanning refuses a block
+/// without its root: the root is what holds the leaves to the chain's, so a block given twice, or leaves the chain never took,
+/// change nothing.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Published {
     pub leaves: Vec<[u8; 32]>,
@@ -191,6 +193,8 @@ pub struct Wallet {
     pub keys: Keys,
     /// The chain's binding (`chain_binding`), which every spend's body carries.
     pub chain: [u8; 32],
+    /// The landing contract, when the wallet was made for it (`Wallet::at`): no exit or refund of the wallet's goes to it.
+    lander: Option<[u8; 20]>,
     tree: Tree,
     notes: Vec<Note>,
     by_nullifier: HashMap<[u8; 32], usize>,
@@ -202,7 +206,24 @@ pub struct Wallet {
 impl Wallet {
     /// A wallet for the chain bound to `chain` that has scanned no block.
     pub fn new(seed: &[u8; 32], chain: [u8; 32]) -> Wallet {
-        Wallet { keys: Keys::from_seed(seed), chain, tree: Tree::default(), notes: vec![], by_nullifier: HashMap::new(), deposits_landed: HashSet::new(), height: 0 }
+        Wallet { keys: Keys::from_seed(seed), chain, lander: None, tree: Tree::default(), notes: vec![], by_nullifier: HashMap::new(), deposits_landed: HashSet::new(), height: 0 }
+    }
+
+    /// A wallet for the landing contract at `lander` on chain `chain_id` that has scanned no block. It never exits to the contract
+    /// nor names it for a deposit's refund: the contract pays nothing out to itself, so what went there would stay there.
+    pub fn at(seed: &[u8; 32], chain_id: u64, lander: [u8; 20]) -> Wallet {
+        Wallet { lander: Some(lander), ..Wallet::new(seed, blk::chain_binding(chain_id, &lander)) }
+    }
+
+    /// Whether the wallet's spends may pay `to` on Ethereum: an address, and not the landing contract.
+    fn payable(&self, to: &[u8; 20]) -> Result<(), String> {
+        if *to == [0u8; 20] {
+            return Err("the zero address".into());
+        }
+        if self.lander == Some(*to) {
+            return Err("the landing contract, which pays nothing out to itself".into());
+        }
+        Ok(())
     }
 
     pub fn address(&self) -> &Address {
@@ -239,10 +260,11 @@ impl Wallet {
             return Err(format!("{} memos for {} leaves", b.memos.len(), b.leaves.len()));
         }
         let leaves = b.leaves.iter().map(|w| digest_of(w).ok_or("a leaf that is not eight KoalaBear elements")).collect::<Result<Vec<Digest>, _>>()?;
+        let root = b.root.ok_or_else(|| format!("block {}: no note root to hold its leaves to", self.height + 1))?;
         let start = self.tree.len;
         let mut tree = self.tree.clone();
         let touched = tree.append(&leaves)?;
-        if b.root.is_some_and(|r| r != word_of(&tree.root)) {
+        if root != word_of(&tree.root) {
             return Err(format!("block {}: the note root after it is not the published one", self.height + 1));
         }
         let height = self.height + 1;
@@ -292,13 +314,11 @@ impl Wallet {
 
     /// Exits `shares` of the terms' asset to the Ethereum address `to`, which the landing contract credits with what they pay out at
     /// the rate, paying `fee` shares (at least the asset's least, the rest a tip); the change and a zero-value note come back to the
-    /// wallet.
+    /// wallet. Never to the zero address or the landing contract.
     pub fn exit(&self, terms: &Terms, to: [u8; 20], shares: u64, fee: u64) -> Result<Draft, String> {
         let asset = terms.asset;
         terms.tip(fee, true)?;
-        if to == [0u8; 20] {
-            return Err("an exit to the zero address".into());
-        }
+        self.payable(&to).map_err(|e| format!("an exit to {e}"))?;
         let paid = terms.paid_out(shares);
         if shares == 0 || paid == 0 {
             return Err("an exit that pays out nothing".into());
@@ -310,9 +330,9 @@ impl Wallet {
     }
 
     /// Deposits `amount` units of the terms' asset for `shares`, less `fee` shares (all of it a tip: a deposit alone has no least),
-    /// into a note to the wallet beside a zero-value one; `refund` gets the deposit back if no block takes it in. `nonce` makes the
-    /// spend's body new (`deposit_nonce`); the landing contract refuses a second deposit of a body still pending, and a block never
-    /// takes in a body twice.
+    /// into a note to the wallet beside a zero-value one; `refund` (not the zero address or the landing contract) gets the deposit
+    /// back if no block takes it in. `nonce` makes the spend's body new (`deposit_nonce`); the landing contract refuses a second
+    /// deposit of a body still pending, and a block never takes in a body twice.
     pub fn deposit(&self, terms: &Terms, shares: u64, amount: u64, fee: u64, nonce: u64, refund: [u8; 20]) -> Result<Draft, String> {
         let asset = terms.asset;
         if shares == 0 || amount == 0 || !terms.covers(amount, shares) {
@@ -322,9 +342,7 @@ impl Wallet {
             return Err("a deposit whose fee is more than it buys".into());
         }
         terms.tip(fee, false)?;
-        if refund == [0u8; 20] {
-            return Err("a deposit with no refund address".into());
-        }
+        self.payable(&refund).map_err(|e| format!("a deposit refunded to {e}"))?;
         let mut d = self.build(&self.deposit_plan(asset, shares, amount, fee, nonce))?;
         d.deposit = Some(DepositCall { asset: asset_word(asset), shares, amount, body: d.spend.body, refund });
         Ok(d)

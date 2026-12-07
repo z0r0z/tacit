@@ -453,6 +453,46 @@ fn a_wallet_restored_from_the_seed_alone_reaches_the_same_state() {
     assert_eq!((fresh.notes().len(), fresh.height(), fresh.tree().len), (0, 0, 0));
 }
 
+/// The note root a block's `Landed` event names holds its leaves to the chain's: a block given without it is refused, and one given
+/// twice (a reader serving again what it served) is refused the second time and changes nothing, so no note is found twice.
+#[test]
+fn a_block_without_its_root_or_given_twice_changes_nothing() {
+    let w = world();
+    let mut fresh = Wallet::new(&[1; 32], chain());
+    let mut rootless = w.leader.blocks[0].clone();
+    rootless.root = None;
+    assert!(fresh.scan(&rootless).is_err(), "no root to hold the leaves to");
+    assert_eq!((fresh.notes().len(), fresh.height(), fresh.tree().len), (0, 0, 0));
+    fresh.scan(&w.leader.blocks[0]).unwrap();
+    let (notes, tree, balance) = (fresh.notes().to_vec(), fresh.tree().clone(), fresh.balance(TAC));
+    assert!(balance > 0);
+    assert!(fresh.scan(&w.leader.blocks[0]).is_err(), "the same block again");
+    assert!(fresh.scan(&rootless).is_err(), "the same block again, without its root");
+    assert_eq!((fresh.notes(), fresh.tree(), fresh.balance(TAC), fresh.height()), (&notes[..], &tree, balance, 1));
+}
+
+/// A wallet made for its landing contract never pays the contract: no exit goes to it and no deposit names it for its refund (it
+/// pays nothing out to itself), nor to the zero address. Its spends are otherwise those of a wallet made for the same binding.
+#[test]
+fn a_wallet_never_exits_to_its_landing_contract_nor_refunds_there() {
+    let w = world();
+    let lander = [0x11; 20];
+    let mut alice = Wallet::at(&[1; 32], 31337, lander);
+    assert_eq!(alice.chain, chain());
+    for b in &w.leader.blocks {
+        alice.scan(b).unwrap();
+    }
+    let (eth, tac) = (terms(&w.leader.state, ETH), terms(&w.leader.state, TAC));
+    assert!(alice.exit(&eth, lander, 1_000_000, eth.least_fee()).is_err(), "an exit to the landing contract");
+    assert!(alice.exit(&eth, [0; 20], 1_000_000, eth.least_fee()).is_err(), "an exit to the zero address");
+    let out = alice.exit(&eth, OUT_TO, 1_000_000, eth.least_fee()).unwrap();
+    assert_eq!(out.spend, w.alice.exit(&eth, OUT_TO, 1_000_000, eth.least_fee()).unwrap().spend);
+    let shares = tac.bought(50_000_000, 10);
+    assert!(alice.deposit(&tac, shares, 50_000_000, 0, 0, lander).is_err(), "a refund to the landing contract");
+    assert!(alice.deposit(&tac, shares, 50_000_000, 0, 0, [0; 20]).is_err(), "a refund to the zero address");
+    assert!(alice.deposit(&tac, shares, 50_000_000, 0, 0, REFUND).is_ok());
+}
+
 #[test]
 fn one_spend_builds_the_same_and_another_shares_no_randomness() {
     let w = world();

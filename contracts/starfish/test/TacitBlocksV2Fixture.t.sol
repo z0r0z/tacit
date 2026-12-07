@@ -122,11 +122,17 @@ contract TacitBlocksV2FixtureTest is Test {
             uint256 value = asset == ETH ? 1_000_000 * UNIT : 0;
             vm.startPrank(alice);
             if (asset != ETH) _token(asset).approve(address(chain), 2_000_000 * UNIT);
+            (bytes32 over, bytes32 fits) = (_body(abi.encode("one share more", a)), _body(abi.encode("the most", a)));
             vm.expectRevert(TacitBlocksV2.BadValue.selector);
-            chain.deposit{value: value}(asset, most[a] + 1, 1_000_000, keccak256(abi.encode("one share more", a)), alice);
-            chain.deposit{value: value}(asset, most[a], 1_000_000, keccak256(abi.encode("the most", a)), alice);
+            chain.deposit{value: value}(asset, most[a] + 1, 1_000_000, over, alice);
+            chain.deposit{value: value}(asset, most[a], 1_000_000, fits, alice);
             vm.stopPrank();
         }
+    }
+
+    /// A body hash as the block program makes one (`body_hash`): SHA-256 with the top two bits of each 4-byte word cleared.
+    function _body(bytes memory b) internal pure returns (bytes32) {
+        return bytes32(uint256(sha256(b)) & 0x3fffffff3fffffff3fffffff3fffffff3fffffff3fffffff3fffffff3fffffff);
     }
 
     function _token(bytes32 asset) internal view returns (TokenV2) {

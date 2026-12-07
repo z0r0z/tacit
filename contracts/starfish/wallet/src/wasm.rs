@@ -2,7 +2,7 @@
 //! wallet from its seed, its address, scanning blocks as the landing contract's calldata carries their lists, and building and
 //! proving its spends. Values cross as u64 (BigInt); a spend comes back as the bytes a leader or the landing contract's queue takes.
 
-use tacit_block_v2::{chain_binding, Pool};
+use tacit_block_v2::Pool;
 use wasm_bindgen::prelude::*;
 
 use crate::{hex, Address, Built, Published, Terms, Wallet};
@@ -87,10 +87,11 @@ fn eth_address(b: &[u8]) -> Result<[u8; 20], JsError> {
 
 #[wasm_bindgen(js_class = Wallet)]
 impl WalletJs {
-    /// A wallet from its 32-byte seed, for the landing contract at `lander` on chain `chain_id`.
+    /// A wallet from its 32-byte seed, for the landing contract at `lander` on chain `chain_id` (which none of its exits or refunds
+    /// goes to).
     #[wasm_bindgen(constructor)]
     pub fn new(seed: &[u8], chain_id: u64, lander: &[u8]) -> Result<WalletJs, JsError> {
-        Ok(WalletJs(Wallet::new(&word(seed, "a seed")?, chain_binding(chain_id, &eth_address(lander)?))))
+        Ok(WalletJs(Wallet::at(&word(seed, "a seed")?, chain_id, eth_address(lander)?)))
     }
 
     pub fn address(&self) -> String {

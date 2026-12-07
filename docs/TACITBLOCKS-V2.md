@@ -51,7 +51,9 @@ no upgrade path.
    least fees, the exit fee and `VIRTUAL` are written down in one place in the block program.
 3. **Deposits name their spend by its body hash.** `deposit(asset, shareCount, amount, body, refund)`, every one naming the shares
    it buys: ETH by value, TAC, DAI and wstETH by transfer (all of it must arrive, so a token that keeps part of a transfer is
-   refused); `refund` (not the caller) gets a reclaim, so a deposit box or an exit escrow can deposit for someone.
+   refused); `refund` (not the caller) gets a reclaim, so a deposit box or an exit escrow can deposit for someone. The body must be
+   one a spend can have (each 4-byte word below 2^30, as `body_hash` makes it), and neither `refund` nor whom `withdraw` pays is
+   ever the contract itself or a token it holds, which could not pass a payment on (an exit credited to one stays with the chain).
 4. **A cap per asset** (`ETH_CAP`, `TAC_CAP`, `DAI_CAP`, `WSTETH_CAP`, immutable) on what the chain answers for, its notes and its
    pending deposits (what is sent to the contract otherwise counts for nothing): the first deployment can be pocket change, so
    whatever a broken verifier could reach is bounded, and a later deployment can drop the cap. Whatever the cap, an asset's notes and
@@ -211,7 +213,9 @@ deposit in goes to the leader or the queue as any other. No owner and no admin f
 ## The SP1 leg (`SP1BlockVerifier`)
 
 The live path as one verifier of the set: SP1's on-chain verifier against the one block program it pins. Both legs run the same
-block program (`tacit_block_v2::run` with the spend relation), so they prove the same fifteen words of the same block.
+block program (`tacit_block_v2::run` with the spend relation), so they prove the same fifteen words of the same block. The verifier
+is one SP1 version's own, fixed for good (its `VERIFIER_HASH` names it), never SP1's gateway, whose owner may route proofs to
+verifiers it adds later; the constructor refuses a verifier that names no hash.
 ## Cost inside a zkVM
 
 Real blocks of real spend proofs (`tacit_spend_v2::bench::blocks`: n ETH deposits, then n spends of those notes), each zkVM's output
@@ -295,15 +299,17 @@ randomness.
 them, and the note root its `Landed` event names. The wallet opens every memo; where one opens, it recomputes the leaf for each asset
 with its owner key, the value and rho, and a match at output i is its note at the tree's length before the block plus i. It keeps the
 tree's frontier and, for each note it owns, a Merkle path that every later append moves (a right sibling the new leaves fall under is
-one of the nodes the append computes), so it never stores the tree. A note is spent when its nullifier is published. A block that
-does not follow (its root after is not the published one) is refused and changes nothing.
+one of the nodes the append computes), so it never stores the tree. A note is spent when its nullifier is published, and keeps the
+height of the first block that published it. A block that does not follow (its root after is not the published one), or comes
+without that root, is refused and changes nothing, so a block given twice finds no note twice.
 
 **Building.** Every spend has two outputs, each with a memo:
 
 - send: up to two notes of one asset (the smallest that covers the payment and fee alone, else the two largest), the payment and the
   change, and a fee of at least the asset's least, the rest a tip;
 - exit: notes in, the change and a zero-value note out, and the exit to an Ethereum address, paying what its shares pay out at the
-  rate, with a fee as a send's;
+  rate, with a fee as a send's (a wallet made for its landing contract, `Wallet::at`, as the browser bindings make it, never exits
+  to the contract or names it for a deposit's refund);
 - deposit: no notes in, the deposit less its fee (all of it a tip: a deposit alone has no least) and a zero-value note out to the
   wallet, with `deposit(asset, shares, amount, body, refund)`'s arguments; a nonce makes each deposit's body new (the least nonce whose
   body no landed block took in).
