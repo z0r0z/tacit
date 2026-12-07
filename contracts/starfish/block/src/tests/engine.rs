@@ -6,7 +6,7 @@
 //! A model of the chain written apart from the program (its pricing, note tree, recent roots and queue, and the landing contract's
 //! books) says what every block must do; after every block the program's lists, words and state must be the model's, and in every
 //! asset the pool is at least the shares, the rate never falls, the pool is what came in less what went out and the shares are the
-//! notes'. Some runs cap their pools (`State::genesis_capped`): a queued deposit past its cap is passed over and stays pending, and
+//! notes'. Some runs cap their pools, and governance sets the caps anew now and then: a queued deposit past its cap is passed over and stays pending, and
 //! pending deposits count nothing against it. Deposits are kept by record and refund address, and a depositor may copy another's
 //! record, its own deposit beside the first; each landing names whose deposit it takes in. Now and then the chain stalls with entries
 //! waiting, for SKIP_AFTER or longer (entries posted meanwhile): the block that ends the stall may pass over the queue's next overdue
@@ -256,6 +256,8 @@ enum Op {
     Reclaim([u8; DEPOSIT_LEN], usize, u8),
     /// the asset's index, the payee
     Withdraw(usize, usize),
+    /// the caps governance sets, in value units (`NO_CAP` for none)
+    Caps([u64; ASSETS]),
 }
 
 /// A block as the fixture writes it: the block built, whose deposit each record is (`Lists.refunds`), and its words naming a moment
@@ -331,6 +333,9 @@ pub(super) struct Stats {
     /// deposit spends passed over unread that their depositors queued again, and deposits of such spends sent back
     pub(super) reforced: usize,
     pub(super) skipped_reclaims: usize,
+    /// caps governance set again, and deposits sent back early because they no longer fit the cap
+    pub(super) recaps: usize,
+    pub(super) cap_reclaims: usize,
 }
 
 impl Stats {
@@ -357,6 +362,8 @@ impl Stats {
         self.early += o.early;
         self.reforced += o.reforced;
         self.skipped_reclaims += o.skipped_reclaims;
+        self.recaps += o.recaps;
+        self.cap_reclaims += o.cap_reclaims;
     }
 }
 
@@ -469,8 +476,12 @@ struct Model {
     stuck: bool,
     /// deposit spends a block passed over, by who queued them: each may be queued again while its deposit is pending
     skipped_deposits: Vec<(usize, Plan)>,
-    /// each asset's cap in value units (`NO_CAP` for none), as the genesis state and the contract hold it
+    /// each asset's cap in value units (`NO_CAP` for none), as the contract holds it now (its governance sets it), and as it was
+    /// deployed
     caps: [u64; ASSETS],
+    caps0: [u64; ASSETS],
+    /// governance's own draws, apart from the run's, so that setting caps leaves the rest of the run as it was until then
+    gov: Gen,
     genesis: [u8; 32],
     /// what the leader's own spends of the block being built take in, by asset
     own_in: [u128; ASSETS],
@@ -507,6 +518,8 @@ impl Model {
             g,
             prof,
             caps,
+            caps0: caps,
+            gov: Gen(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x6c0f_ca95),
             genesis,
             own_in: [0; ASSETS],
             chain,
@@ -782,12 +795,13 @@ impl Model {
     }
 
     /// Whether the contract would send a deposit back now, and if not why (1 TooSoon, 2 DepositQueued, in the order it checks):
-    /// stale at the rate the last block left (exactly, as its uint256 arithmetic does) or older than RECLAIM_AFTER, and no entry its
-    /// depositor posted ahead of the chain. Also whether it is stale.
+    /// stale at the rate the last block left (exactly, as its uint256 arithmetic does), past the cap now with what the pool holds, or
+    /// older than RECLAIM_AFTER, and no entry its depositor posted ahead of the chain. Also whether it is stale.
     fn reclaimable(&self, p: &Pending) -> (Result<(), u8>, bool) {
         let price = Price::of(&self.pools[p.asset], p.asset);
         let stale = wide(p.amount as u128, price.s) < wide(p.shares as u128, price.p);
-        let due = if !(stale || self.time >= p.made + RECLAIM_AFTER) {
+        let over = self.pools[p.asset].pool as u128 + p.amount as u128 > self.caps[p.asset] as u128;
+        let due = if !(stale || over || self.time >= p.made + RECLAIM_AFTER) {
             Err(1)
         } else if p.forced > self.done {
             Err(2)
@@ -891,13 +905,31 @@ impl Model {
                 self.force(who, post(&p.spend, &p.si), Some(p), Some(record), &mut ops);
             }
         }
+        // governance sets the caps again now and then: one asset's drawn anew, below what its pool holds about as often as above,
+        // or lifted
+        if !drain && self.gov.odds(40) {
+            let a = self.gov.below(ASSETS as u64) as usize;
+            let held = self.pools[a].pool;
+            self.caps[a] = if self.gov.odds(150) {
+                NO_CAP
+            } else if self.gov.odds(500) {
+                self.gov.within(held / 2, held)
+            } else {
+                self.gov.within(held, held.saturating_mul(2).max(10u64.saturating_pow(self.prof.digits)))
+            };
+            self.chain.caps = self.caps;
+            self.stats.recaps += 1;
+            ops.push(Op::Caps(self.caps));
+        }
         // reclaims: of what the contract would send back, most; and now and then one it must refuse
         let keys: Vec<([u8; DEPOSIT_LEN], usize)> = self.pending.keys().copied().collect();
         for k in keys {
+            let early = self.time < self.pending[&k].made + RECLAIM_AFTER;
             match self.reclaimable(&self.pending[&k]) {
                 (Ok(()), stale) if drain || self.g.odds(600) => {
                     self.stats.reclaims += 1;
                     self.stats.stale_reclaims += stale as usize;
+                    self.stats.cap_reclaims += (early && !stale) as usize;
                     if let Some(i) = self.skipped_deposits.iter().position(|(w, p)| (p.record(), *w) == (Some(k.0), k.1)) {
                         self.skipped_deposits.swap_remove(i);
                         self.stats.skipped_reclaims += 1;
@@ -1084,7 +1116,7 @@ impl Model {
         let pool = self.pools[p.asset];
         let refused = |m: &Model, s: Spend, d: &SpendData, why: &str| {
             let (_, si) = sham_spend(&m.ch, s, d);
-            let e = plan::<Sham>(&m.chain.state, &[si], &[], &[], &[]).err().unwrap_or_else(|| panic!("{}", m.at(&format!("taken: {why}"))));
+            let e = plan::<Sham>(&m.chain.state, &m.chain.caps, &[si], &[], &[], &[]).err().unwrap_or_else(|| panic!("{}", m.at(&format!("taken: {why}"))));
             assert!(e.contains(why), "{} ({e})", m.at(why));
         };
         if let Some((sh, a)) = p.dep {
@@ -1267,6 +1299,7 @@ impl Model {
         let skipped: Vec<[u8; 32]> = self.queue[self.done..self.done + k].iter().map(|e| payload_hash(&e.payload)).collect();
         let queued: Vec<Vec<u8>> = self.queue[self.done + k..self.done + n].iter().map(|e| e.payload.clone()).collect();
         let built = self.chain.block_skipping(&skipped, &own_in, &queued, t, to).unwrap_or_else(|e| panic!("{}", self.at(&format!("the block: {e}"))));
+        assert_eq!(built.out.caps, self.caps, "{}", self.at("the block names the caps in force"));
         let s = &self.chain.state;
         let d = &built.data;
         assert_eq!(built.taken, taken, "{}", self.at("the queue entries taken"));
@@ -1478,6 +1511,12 @@ impl Model {
                     o.u8(*a as u8 + 1);
                     o.u8(*who as u8);
                 }
+                Op::Caps(caps) => {
+                    o.u8(5);
+                    for c in caps {
+                        o.u64(*c);
+                    }
+                }
             }
         }
         match built {
@@ -1572,8 +1611,8 @@ pub(super) fn run(seed: u64, blocks: usize) -> (Stats, Vec<u8>) {
     head.u64(start);
     head.raw(&m.lander);
     head.raw(&m.genesis);
-    assert_eq!(m.genesis, State::genesis_capped::<Sham>(m.ch, m.caps).digest());
-    for c in m.caps {
+    assert_eq!(m.genesis, State::genesis::<Sham>(m.ch).digest());
+    for c in m.caps0 {
         head.u64(c);
     }
     head.u32(m.blocks_out);
@@ -1600,7 +1639,7 @@ fn random_runs_keep_every_pool_whole() {
     eprintln!("{} runs: {total:?}", seeds.len());
     if seeds.len() >= 4 && blocks >= 50 {
         let s = total;
-        let every = [s.anchors, s.tips, s.passed_over, s.queued_taken, s.kept, s.reclaims, s.stale_reclaims, s.refusals, s.late, s.big, s.exits, s.moves, s.cap_passed, s.copies, s.stalls, s.skips, s.early, s.reforced, s.skipped_reclaims];
+        let every = [s.anchors, s.tips, s.passed_over, s.queued_taken, s.kept, s.reclaims, s.stale_reclaims, s.refusals, s.late, s.big, s.exits, s.moves, s.cap_passed, s.copies, s.stalls, s.skips, s.early, s.reforced, s.skipped_reclaims, s.recaps, s.cap_reclaims];
         assert!(every.iter().all(|v| *v > 0), "every path was taken: {s:?}");
         assert!(s.skipped > s.skips, "some block passed over more than one entry: {s:?}");
     }
@@ -1618,7 +1657,7 @@ fn random_fixture() {
     };
     let mut f = Out::default();
     f.raw(b"TV2R");
-    f.u8(3);
+    f.u8(4);
     f.u8(PEOPLE.len() as u8);
     for p in PEOPLE {
         f.raw(&p);
@@ -1638,7 +1677,7 @@ fn random_fixture() {
         // what the contract replays: queued spends taken and passed over, deposits past their cap passed over, copied records,
         // reclaims and refusals, tips and exits, entries passed over unread after a stall and words too early for that
         let s = total;
-        let every = [s.queued_taken, s.passed_over, s.cap_passed, s.copies, s.reclaims, s.stale_reclaims, s.refusals, s.tips, s.exits, s.moves, s.kept, s.skips, s.early];
+        let every = [s.queued_taken, s.passed_over, s.cap_passed, s.copies, s.reclaims, s.stale_reclaims, s.refusals, s.tips, s.exits, s.moves, s.kept, s.skips, s.early, s.recaps, s.cap_reclaims];
         assert!(every.iter().all(|v| *v > 0), "the fixture takes every path the contract checks: {s:?}");
     }
     if let Some(path) = big {

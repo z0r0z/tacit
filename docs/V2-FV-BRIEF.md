@@ -65,7 +65,9 @@ this list and the code disagree, the code is what you verify; report the disagre
 **Contracts**
 - **C1 Solvency.** For each asset, what the chain holds covers what it owes: the token balance (ETH: the contract's balance) is at
   least `(inChain + pendingIn) × UNIT + totalOwed`, after every external call, from any sequence of calls.
-- **C2 Caps.** After every landing, what the chain holds for each asset's notes is within its cap.
+- **C2 Caps.** A landing takes deposits in only within the caps in force at its block's time (`capsAt`, which `setCaps` moves for
+  blocks timed from the change on), and no cap ever stops an exit, a move or a reclaim. A pending deposit that no longer fits the
+  current caps can be reclaimed at once.
 - **C3 Only proofs move notes.** The state root, pools and lists change only through `land`, and only when every verifier in the
   set returns true for exactly these public values.
 - **C4 Governance cannot move funds.** No sequence of governance calls (`switchTac`, `scheduleDrop`, `cancelDrop`, `drop`,
@@ -182,7 +184,7 @@ Pick the strongest method that fits each property. All the tools below are publi
   - leave a short "not covered" list.
 
 **Protocol**
-- **Quint** (or TLA+ with Apalache): model `land`, `force`, `deposit`, `reclaim`, `withdraw`, the drop path, `retire`, the escape
+- **Quint** (or TLA+ with Apalache): model `land`, `force`, `deposit`, `reclaim`, `withdraw`, `setCaps`, the drop path, `retire`, the escape
   and exodus with time and the real constants. Check P1 and P2, and the C4 and C5 timing rules, at small bounds.
 - **Differential tests on anvil:**
   - P3: random states, comparing `landRefusal`'s verdict with what `land` actually does (`tests/starfish-leader-anvil.mjs` has the

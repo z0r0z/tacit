@@ -1,7 +1,7 @@
-//! tacit-node-v2 serve CHAINID LANDER@HOST:PORT   serves the node for the TacitBlocksV2 at LANDER on chain CHAINID (`serve.rs`), whose caps
-//!                                                TACIT_NODE_CAPS gives (`ETH,TAC,DAI,WSTETH` in value units, the contract's ETH_CAP and the
-//!                                                rest; none for no caps): the genesis the contract commits holds them
-//! tacit-node-v2 genesis CHAINID LANDER [CAPS]    the chain before any block: its binding, the empty note root, the state digest and the
+//! tacit-node-v2 serve CHAINID LANDER@HOST:PORT   serves the node for the TacitBlocksV2 at LANDER on chain CHAINID (`serve.rs`), its first
+//!                                                block's caps TACIT_NODE_CAPS (`ETH,TAC,DAI,WSTETH` in value units, the contract's
+//!                                                `capOf` each; none for no caps), until a landed block or a leader's /build names others
+//! tacit-node-v2 genesis CHAINID LANDER           the chain before any block: its binding, the empty note root, the state digest and the
 //!                                                relation id, as TacitBlocksV2's constructor takes and derives them
 //! tacit-node-v2 forced FILE                      reads posted bytes (hex in FILE) as the block program does: the header, the spend's
 //!                                                public values, the proof's size and whether a block may take them
@@ -59,9 +59,9 @@ fn cli<R: Relation>(args: &[String]) {
             let leader = Leader::<R>::new(blk::chain_binding(chain_id(&args[1]), &address(lander)), caps(std::env::var("TACIT_NODE_CAPS").ok().as_deref()));
             serve(addr, leader).unwrap_or_else(|e| fail(&e));
         }
-        Some("genesis") if args.len() == 3 || args.len() == 4 => {
+        Some("genesis") if args.len() == 3 => {
             let chain = blk::chain_binding(chain_id(&args[1]), &address(&args[2]));
-            let s = blk::State::genesis_capped::<R>(chain, caps(args.get(3).map(String::as_str)));
+            let s = blk::State::genesis::<R>(chain);
             println!("{}", json!({ "chain": hx(&chain), "emptyRoot": hx(&R::zeros()[blk::TREE_DEPTH]), "state": hx(&s.digest()), "relation": hx(&R::ID), "nfGenesisRoot": hx(&blk::nf_genesis_root()) }));
         }
         Some("forced") if args.len() == 2 => {

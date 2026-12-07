@@ -494,7 +494,7 @@ contract V2Handler is Test {
     }
 
     function _words(Blk memory b) internal view returns (bytes memory) {
-        bytes32[17] memory w;
+        bytes32[18] memory w;
         w[0] = chain.state();
         w[1] = keccak256(abi.encode(w[0], height, "next"));
         w[2] = chain.noteRoot();
@@ -512,6 +512,7 @@ contract V2Handler is Test {
         w[14] = bytes32((b.pool[2] << 192) | (b.shares[2] << 128) | (b.pool[3] << 64) | b.shares[3]);
         w[15] = _lh(6, 0, "");
         w[16] = _lh(7, 0, "");
+        w[17] = chain.capsAt(b.t);
         return abi.encode(w);
     }
 

@@ -54,7 +54,7 @@
      "internalType": "bytes32"
     },
     {
-     "name": "caps",
+     "name": "caps_",
      "type": "uint256[4]",
      "internalType": "uint256[4]"
     },
@@ -120,19 +120,6 @@
   },
   {
    "type": "function",
-   "name": "DAI_CAP",
-   "inputs": [],
-   "outputs": [
-    {
-     "name": "",
-     "type": "uint64",
-     "internalType": "uint64"
-    }
-   ],
-   "stateMutability": "view"
-  },
-  {
-   "type": "function",
    "name": "DROP_DELAY",
    "inputs": [],
    "outputs": [
@@ -153,19 +140,6 @@
      "name": "",
      "type": "bytes32",
      "internalType": "bytes32"
-    }
-   ],
-   "stateMutability": "view"
-  },
-  {
-   "type": "function",
-   "name": "ETH_CAP",
-   "inputs": [],
-   "outputs": [
-    {
-     "name": "",
-     "type": "uint64",
-     "internalType": "uint64"
     }
    ],
    "stateMutability": "view"
@@ -380,19 +354,6 @@
   },
   {
    "type": "function",
-   "name": "TAC_CAP",
-   "inputs": [],
-   "outputs": [
-    {
-     "name": "",
-     "type": "uint64",
-     "internalType": "uint64"
-    }
-   ],
-   "stateMutability": "view"
-  },
-  {
-   "type": "function",
    "name": "TAC_SALT",
    "inputs": [],
    "outputs": [
@@ -497,19 +458,6 @@
   },
   {
    "type": "function",
-   "name": "WSTETH_CAP",
-   "inputs": [],
-   "outputs": [
-    {
-     "name": "",
-     "type": "uint64",
-     "internalType": "uint64"
-    }
-   ],
-   "stateMutability": "view"
-  },
-  {
-   "type": "function",
    "name": "backlogged",
    "inputs": [],
    "outputs": [
@@ -527,6 +475,83 @@
    "inputs": [],
    "outputs": [],
    "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "capOf",
+   "inputs": [
+    {
+     "name": "asset",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint64",
+     "internalType": "uint64"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "caps",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "capsAt",
+   "inputs": [
+    {
+     "name": "t",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "capsBefore",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "capsFrom",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint40",
+     "internalType": "uint40"
+    }
+   ],
+   "stateMutability": "view"
   },
   {
    "type": "function",
@@ -1088,6 +1113,19 @@
   },
   {
    "type": "function",
+   "name": "setCaps",
+   "inputs": [
+    {
+     "name": "newCaps",
+     "type": "uint256[4]",
+     "internalType": "uint256[4]"
+    }
+   ],
+   "outputs": [],
+   "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
    "name": "stale",
    "inputs": [
     {
@@ -1261,6 +1299,25 @@
    ],
    "outputs": [],
    "stateMutability": "nonpayable"
+  },
+  {
+   "type": "event",
+   "name": "CapsSet",
+   "inputs": [
+    {
+     "name": "caps",
+     "type": "bytes32",
+     "indexed": false,
+     "internalType": "bytes32"
+    },
+    {
+     "name": "from",
+     "type": "uint256",
+     "indexed": false,
+     "internalType": "uint256"
+    }
+   ],
+   "anonymous": false
   },
   {
    "type": "event",
@@ -1746,6 +1803,11 @@
      "internalType": "bytes32"
     }
    ]
+  },
+  {
+   "type": "error",
+   "name": "WrongCaps",
+   "inputs": []
   },
   {
    "type": "error",

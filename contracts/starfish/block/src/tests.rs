@@ -27,6 +27,8 @@ const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../test/fixtures/tac
 /// The fixture's caps, in value units and asset order (`TacitBlocksV2Fixture.t.sol` deploys the contract with them): DAI's pool holds
 /// at most 150 DAI and wstETH's 0.5 wstETH; ETH and TAC have none.
 const CAPS: [u64; ASSETS] = [NO_CAP, NO_CAP, 15_000_000_000, 50_000_000];
+/// The caps the landing contract's governance sets before block 4: DAI's raised, wstETH's lifted.
+const CAPS_FOUR: [u64; ASSETS] = [NO_CAP, NO_CAP, 20_000_000_000, NO_CAP];
 
 const fn addr(n: u64) -> [u8; 20] {
     let b = n.to_be_bytes();
@@ -183,6 +185,7 @@ fn scenario() -> (Chain, Vec<Landed>) {
     let one = block_one(&mut c);
     let two = block_two(&mut c);
     let three = block_three(&mut c);
+    c.caps = CAPS_FOUR;
     let four = block_four(&mut c);
     (c, vec![one, two, three, four])
 }
@@ -252,8 +255,8 @@ fn no_lower(before: &Pool, after: &Pool, a: usize) -> bool {
 fn genesis_is_the_contracts() {
     let chain = chain_binding(CHAIN_ID, &LANDER);
     let empty = Sham::zeros()[TREE_DEPTH];
-    // the landing contract's encoding of its genesis state, its caps last
-    let contracts = |caps: [u64; ASSETS]| {
+    // the landing contract's encoding of its genesis state
+    let contracts = || {
         let mut b = empty.to_vec();
         b.extend(0u64.to_be_bytes());
         b.extend(vec![0u8; 32 * TREE_DEPTH]);
@@ -265,19 +268,14 @@ fn genesis_is_the_contracts() {
         b.extend(0u64.to_be_bytes());
         b.extend(Z);
         b.extend(vec![0u8; 16 * ASSETS]);
-        for c in caps {
-            b.extend(c.to_be_bytes());
-        }
         b
     };
-    for (s, caps) in [(State::genesis::<Sham>(chain), [NO_CAP; ASSETS]), (State::genesis_capped::<Sham>(chain, CAPS), CAPS)] {
-        let b = contracts(caps);
-        assert_eq!(s.to_bytes(), b);
-        assert_eq!(State::from_bytes(&b), Some(s.clone()));
-        assert_eq!(s.digest(), sha256(&[b"tacit-v2-state", &b]));
-    }
-    // the caps are committed: another cap is another genesis
-    assert_ne!(State::genesis::<Sham>(chain).digest(), State::genesis_capped::<Sham>(chain, CAPS).digest());
+    // no cap is in the state (each block names the caps it takes deposits in under, word 17), so every deployment's genesis is this
+    let s = State::genesis::<Sham>(chain);
+    let b = contracts();
+    assert_eq!(s.to_bytes(), b);
+    assert_eq!(State::from_bytes(&b), Some(s.clone()));
+    assert_eq!(s.digest(), sha256(&[b"tacit-v2-state", &b]));
     assert_eq!(hex(&nf_genesis_root()), "0xf17b0f821760732c27b2f8e967a3e18c976a57e176de5164378fdaf3e1796f0c", "the live chain's");
 }
 
@@ -342,7 +340,8 @@ fn scenario_moves_every_pool_and_publishes_its_lists() {
     let mut after_three = after_two;
     after_three[2].shares -= fee;
     assert_eq!((blocks[2].pools, three.out.fee_to), (after_three, [0u8; 20]));
-    assert_eq!(c.state.caps, CAPS, "every block carries the caps");
+    assert!(blocks[..3].iter().all(|b| b.built.out.caps == CAPS), "every block names the caps it took deposits in under");
+    assert_eq!((blocks[3].built.out.caps, c.caps), (CAPS_FOUR, CAPS_FOUR), "and the caps in force when it was built");
     // the queue's hash chains every entry posted, taken, passed over or passed over unread
     let mut q = Z;
     for p in blocks.iter().flat_map(|b| &b.forced) {
@@ -419,7 +418,7 @@ fn a_move_is_held_to_an_exits_rules() {
     assert_eq!(Dest::from_prefix(&[3u8; 60]), None);
 }
 
-/// The fixture `TacitBlocksV2Fixture.t.sol` lands on the contract: the scenario's three blocks as this program commits and publishes
+/// The fixture `TacitBlocksV2Fixture.t.sol` lands on the contract: the scenario's four blocks as this program commits and publishes
 /// them. Set TACIT_V2_WRITE_FIXTURE=1 to write it after a change; otherwise it must be what the program makes.
 #[test]
 fn fixture() {
@@ -432,7 +431,7 @@ fn fixture() {
         hex(&Sham::zeros()[TREE_DEPTH]),
         hex(&nf_genesis_root()),
         CAPS.map(|c| c.to_string()).join(", "),
-        hex(&State::genesis_capped::<Sham>(chain, CAPS).digest()),
+        hex(&State::genesis::<Sham>(chain).digest()),
         blocks.len()
     );
     for (i, b) in blocks.iter().enumerate() {
@@ -441,13 +440,15 @@ fn fixture() {
         let memos: Vec<u8> = d.outputs.iter().flat_map(|o| memo_of(&o[..32].try_into().unwrap())).collect();
         let forced: Vec<String> = b.forced.iter().map(|p| format!("\"{}\"", hex(p))).collect();
         let pools: Vec<String> = b.pools.iter().flat_map(|p| [p.pool.to_string(), p.shares.to_string()]).collect();
+        let caps: Vec<String> = b.built.out.caps.iter().map(|c| c.to_string()).collect();
         j.push_str(&format!(
-            "{}\n    {{\n      \"time\": {},\n      \"make\": \"{}\",\n      \"passed\": \"{}\",\n      \"forced\": [{}],\n      \"skipped\": {},\n      \"publicValues\": \"{}\",\n      \"leaves\": \"{}\",\n      \"memos\": \"{}\",\n      \"nullifiers\": \"{}\",\n      \"anchors\": \"{}\",\n      \"deposits\": \"{}\",\n      \"exits\": \"{}\",\n      \"migrations\": \"{}\",\n      \"migrationTotals\": \"{}\",\n      \"state\": \"{}\",\n      \"noteRoot\": \"{}\",\n      \"pools\": [{}]\n    }}",
+            "{}\n    {{\n      \"time\": {},\n      \"make\": \"{}\",\n      \"passed\": \"{}\",\n      \"forced\": [{}],\n      \"caps\": [{}],\n      \"skipped\": {},\n      \"publicValues\": \"{}\",\n      \"leaves\": \"{}\",\n      \"memos\": \"{}\",\n      \"nullifiers\": \"{}\",\n      \"anchors\": \"{}\",\n      \"deposits\": \"{}\",\n      \"exits\": \"{}\",\n      \"migrations\": \"{}\",\n      \"migrationTotals\": \"{}\",\n      \"state\": \"{}\",\n      \"noteRoot\": \"{}\",\n      \"pools\": [{}]\n    }}",
             if i == 0 { "" } else { "," },
             b.time,
             hex(&b.make.concat()),
             hex(&b.passed.concat()),
             forced.join(", "),
+            caps.join(", "),
             b.built.out.skipped,
             hex(&b.built.out.encode()),
             hex(&leaves),
@@ -697,13 +698,13 @@ fn queued_spends() {
     assert_eq!(a.block(&[], &[good.clone()], T2 + 1).unwrap().taken, vec![false]);
 
     // a builder that says a note is spent when it is not refuses its own block
-    let (_, k) = plan::<Sham>(&c.state, &[], &[], &[good.clone()], &[vec![None]]).unwrap();
+    let (_, k) = plan::<Sham>(&c.state, &c.caps, &[], &[], &[good.clone()], &[vec![None]]).unwrap();
     assert_eq!(k, vec![nfk(2)]);
-    assert!(plan::<Sham>(&c.state, &[], &[], &[good.clone()], &[ans.clone()]).unwrap_err().contains("not in the tree"));
+    assert!(plan::<Sham>(&c.state, &c.caps, &[], &[], &[good.clone()], &[ans.clone()]).unwrap_err().contains("not in the tree"));
     // and answers for what is no spend, or the wrong number of them, refuse it too
     let junk = vec![1u8; 70];
-    assert!(plan::<Sham>(&c.state, &[], &[], &[junk], &[vec![None]]).unwrap_err().contains("no spend"));
-    assert!(plan::<Sham>(&c.state, &[], &[], &[good.clone()], &[vec![]]).unwrap_err().contains("0 answers for 1 notes"));
+    assert!(plan::<Sham>(&c.state, &c.caps, &[], &[], &[junk], &[vec![None]]).unwrap_err().contains("no spend"));
+    assert!(plan::<Sham>(&c.state, &c.caps, &[], &[], &[good.clone()], &[vec![]]).unwrap_err().contains("0 answers for 1 notes"));
 
     // a bad proof, a header that does not say what the spend does, or a body that does not check out: passed over
     let mut bad_proof = si.clone();
@@ -808,7 +809,8 @@ fn an_entry_that_would_overflow_its_pool_is_passed_over() {
 /// Each asset's cap bounds its pool, counting what comes in to it in the block (exits aside): the block's own deposits up to the cap
 /// are taken and one past it refuses the block; a queued deposit past it is passed over (on the contract it stays pending,
 /// reclaimable) and one that fills the pool to it is taken; a queued spend that deposits nothing is never passed over for it, and
-/// another asset's cap keeps nothing out. Every block carries the caps, and the state commits them.
+/// another asset's cap keeps nothing out. The caps are the block's to name, as the landing contract's governance sets them: lowered
+/// below a pool, they keep deposits out and no exit in; raised, they let deposits in again.
 #[test]
 fn a_deposit_takes_its_pool_no_further_than_its_assets_cap() {
     const CAP: u64 = 10_000_000_000;
@@ -822,7 +824,7 @@ fn a_deposit_takes_its_pool_no_further_than_its_assets_cap() {
     assert!(e.contains("spend 1: a deposit that takes its pool past the asset's cap"), "{e}");
     let (_, b) = dai(4_000_000_000, 4_000_000_000, 3);
     c.block(&[a, b], &[], T1).unwrap();
-    assert_eq!((c.state.pools[2], c.state.caps), (pool(CAP, CAP), caps), "filled to the cap");
+    assert_eq!(c.state.pools[2], pool(CAP, CAP), "filled to the cap");
 
     // at the cap: a queued exit is taken, a queued DAI deposit after it is passed over though the exit leaves room (what comes in is
     // what counts), an ETH deposit is taken
@@ -844,10 +846,29 @@ fn a_deposit_takes_its_pool_no_further_than_its_assets_cap() {
     assert_eq!(built.taken, vec![false, true, false]);
     assert_eq!(c.state.pools[2].pool, CAP);
     assert_eq!(built.data.deposits.len(), 1);
-    assert_eq!(c.state.caps, caps, "every block carries the caps");
-    let mut other = c.state.clone();
-    other.caps[2] += 1;
-    assert_ne!(other.digest(), c.state.digest(), "the state commits the caps");
+    assert_eq!(built.out.caps, caps, "the block names the caps it took deposits in under");
+
+    // lowered below the pool: the block's own deposit refuses it and a queued one is passed over, while a queued exit is taken (no
+    // cap keeps a note in)
+    c.caps[2] = CAP / 2;
+    let r = c.state.notes.root;
+    let (x, xi) = spend(&ch, DAI_ASSET, r, [nfk(3), Z], [leaf(10), Z], [0, 1_000_000_000, 2_000_000], Dest::Address(BOB), [0, 999_000_000], 10);
+    let two = buys(&c.state.pools[2], 2, 2);
+    let (q, qi) = dai(two, 2, 11);
+    let e = c.clone().block(&[dai(two, 2, 12).1], &[], T2 + 2).unwrap_err();
+    assert!(e.contains("spend 0: a deposit that takes its pool past the asset's cap"), "{e}");
+    let built = c.block(&[], &[post(&x, &xi), post(&q, &qi)], T2 + 2).unwrap();
+    assert_eq!((built.taken, built.out.caps[2]), (vec![true, false], CAP / 2));
+    assert_eq!(c.state.pools[2].pool, CAP - 999_000_000);
+    // raised past it: deposits come in again, up to the new cap
+    c.caps[2] = 2 * CAP;
+    let room = 2 * CAP - c.state.pools[2].pool;
+    let shares = |paid: u64| buys(&c.state.pools[2], 2, paid);
+    let (o, oi) = dai(shares(room + 1), room + 1, 13);
+    let (f, fi) = dai(shares(room), room, 14);
+    let built = c.block(&[], &[post(&o, &oi), post(&f, &fi)], T2 + 3).unwrap();
+    assert_eq!((built.taken, built.out.caps[2]), (vec![false, true], 2 * CAP));
+    assert_eq!(c.state.pools[2].pool, 2 * CAP);
 }
 
 /// A fee whose worth is past what u128 holds refuses its spend rather than wrapping: here one share is worth about 2^64 units.
@@ -870,10 +891,10 @@ fn the_tip_recipient_and_every_pool_are_committed() {
     let ch = c.state.chain;
     let r1 = c.state.notes.root;
     let own = spend(&ch, ETH_ASSET, r1, [nfk(4), Z], [leaf(20), Z], [0, 0, 1_007], Dest::None, [0, 0], 9).1;
-    let (_, keys) = plan::<Sham>(&c.state, &[own.clone()], &[], &[], &[]).unwrap();
+    let (_, keys) = plan::<Sham>(&c.state, &c.caps, &[own.clone()], &[], &[], &[]).unwrap();
     let mut t = c.nfs.clone();
     let nfw: Vec<NfWitness> = keys.iter().map(|k| t.insert(k)).collect();
-    let input = BlockIn { prev: c.state.clone(), own: vec![own], skipped: vec![], queued: vec![], members: vec![], nfw, time: T2, fee_to: BOB };
+    let input = BlockIn { prev: c.state.clone(), own: vec![own], skipped: vec![], queued: vec![], members: vec![], nfw, time: T2, fee_to: BOB, caps: c.caps };
     let bytes = input.to_bytes();
     assert_eq!(BlockIn::from_bytes(&bytes).as_ref(), Some(&input));
     let words = run::<Sham>(&bytes).unwrap();
@@ -898,16 +919,13 @@ fn state_input_and_words_read_back() {
     let (c, blocks) = scenario();
     let mut s = c.state.clone();
     s.pools = core::array::from_fn(|a| pool(0x0101_0101_0101_0101 * (2 * a as u64 + 1), 0x0101_0101_0101_0101 * (2 * a as u64 + 2)));
-    s.caps = core::array::from_fn(|a| 0x0101_0101_0101_0101 * (a as u64 + 9));
     let b = s.to_bytes();
     assert_eq!(b.len(), STATE_LEN);
     assert_eq!(State::from_bytes(&b), Some(s.clone()));
-    // the pools then the caps close the state, each in asset order
+    // the pools close the state, in asset order
     for a in 0..ASSETS {
-        let at = STATE_LEN - 8 * ASSETS - 16 * (ASSETS - a);
+        let at = STATE_LEN - 16 * (ASSETS - a);
         assert_eq!((&b[at..at + 8], &b[at + 8..at + 16]), (&s.pools[a].pool.to_be_bytes()[..], &s.pools[a].shares.to_be_bytes()[..]));
-        let at = STATE_LEN - 8 * (ASSETS - a);
-        assert_eq!(&b[at..at + 8], &s.caps[a].to_be_bytes()[..]);
     }
     assert!(State::from_bytes(&b[1..]).is_none() && State::from_bytes(&[b.as_slice(), &[0]].concat()).is_none());
 
@@ -935,7 +953,7 @@ fn state_input_and_words_read_back() {
     let (q, qi) = spend(&a.state.chain, TAC_ASSET, a.state.notes.root, [nfk(2), Z], [leaf(40), Z], [0, 0, 1_000_000], Dest::None, [0, 0], 11);
     let posted = post(&q, &qi);
     a.block(&[], &[posted.clone()], T2).unwrap();
-    let input = BlockIn { prev: a.state.clone(), own: vec![], skipped: vec![[7u8; 32]], queued: vec![posted.clone()], members: vec![a.answers(&posted)], nfw: vec![], time: T2 + 1, fee_to: LEADER };
+    let input = BlockIn { prev: a.state.clone(), own: vec![], skipped: vec![[7u8; 32]], queued: vec![posted.clone()], members: vec![a.answers(&posted)], nfw: vec![], time: T2 + 1, fee_to: LEADER, caps: [1, 2, 3, NO_CAP] };
     assert!(input.members[0][0].is_some());
     let bytes = input.to_bytes();
     assert_eq!(BlockIn::from_bytes(&bytes), Some(input.clone()));

@@ -9,7 +9,7 @@ export const hexOf = (b) => '0x' + Buffer.from(b).toString('hex');
 export const bytesOf = (h) => (h instanceof Uint8Array ? h : Uint8Array.from(Buffer.from(String(h).replace(/^0x/, ''), 'hex')));
 export const ABI = JSON.parse(readFileSync(new URL('./abi.json', import.meta.url), 'utf8'));
 
-export const WORDS = 17, MEMO_LEN = 1152, DEPOSIT_LEN = 128, EXIT_LEN = 96, MIGRATION_LEN = 52, MIGRATION_TOTAL_LEN = 96;
+export const WORDS = 18, MEMO_LEN = 1152, DEPOSIT_LEN = 128, EXIT_LEN = 96, MIGRATION_LEN = 52, MIGRATION_TOTAL_LEN = 96;
 
 // An encoder type: 'uint256' (every static integer and bool), 'bytes32', 'address', 'bytes', 'bytes32[]', 'uint256[]', 'address[]', 'bytes[]' or
 // { tuple: [types] }.
@@ -191,11 +191,19 @@ export function landRefusal(publicValues, c, at, from) {
   const skip = Number(w12 >> 224n);
   if (skip !== 0 && (skip > done - c.queueDone || t < c.lastLanded + c.skipAfter || t < c.queuedAt(c.queueDone) + c.forceDelay + c.skipAfter
     || t < c.queuedAt(c.queueDone + skip - 1) + c.forceDelay)) return 'the entries it passes over, which a block may pass over only once the chain is stuck';
+  // the caps it took deposits in under (word 17) are those the contract holds in force at its time (`capsAt`, which governance's `setCaps` moves)
+  if (wordOf(publicValues, 17) !== String(c.caps).toLowerCase()) return 'the caps it names, which must be those in force at its time';
   // an entry is overdue once it has waited FORCE_DELAY by the block's time or by the clock less OVERDUE_SLACK
   const judged = at > t + c.overdueSlack ? at - c.overdueSlack : t;
   const overdue = done < c.queued && judged >= c.queuedAt(done) + c.forceDelay && done - c.queueDone - skip < c.maxForced;
   if (overdue || (backlog && done === c.queueDone)) return 'a queue entry overdue by then that it does not reach';
   return null;
+}
+
+/// Each asset's cap in value units, as decimal strings in asset order, from the contract's packed caps (word 17, `capsAt`, `caps`).
+export function capsOf(word) {
+  const w = BigInt(word);
+  return [0, 1, 2, 3].map((a) => String((w >> BigInt(64 * (3 - a))) & 0xffffffffffffffffn));
 }
 
 /// Whether `land` lets a block of time `now` pass over queue entries unread: the queue holds an entry no block reached, nothing landed for

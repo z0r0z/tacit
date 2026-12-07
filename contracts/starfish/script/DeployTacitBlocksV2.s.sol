@@ -48,8 +48,9 @@ interface ICreateX {
 ///         - ZIREN_VERIFIER: the streaming shrink entry, already deployed by its own tooling;
 ///         - RELATION_ID and EMPTY_ROOT: the spend relation's id and its empty note tree's root (a block's `block.json` carries
 ///           both as `relation` and `emptyRoot`);
-///         - CAP_ETH, CAP_TAC, CAP_DAI, CAP_WSTETH: the most base units the chain holds for each asset's notes, counted in whole
-///           value units (the genesis state commits them: a leader's genesis is `State::genesis_capped` with the caps logged here);
+///         - CAP_ETH, CAP_TAC, CAP_DAI, CAP_WSTETH: the most base units the chain holds for each asset's notes at first, counted in
+///           whole value units (default the pilot's: 10 ETH, 100,000 TAC, 25,000 DAI and 10 wstETH; type(uint256).max for none),
+///           which the ops multisig sets anew after (`setCaps`);
 ///         - LEADER (one leader for every turn, `FixedTurns`) or TURNS (an `ITurns` already deployed, e.g. TacitSeats);
 ///         - WINDOW and FORCE_DELAY (seconds; default 600 and 3,600);
 ///         - TAC_SALT (default zero): the CREATE2 salt of the TAC `switchTac` would make, which fixes its address now
@@ -144,7 +145,12 @@ contract DeployTacitBlocksV2 is Script {
         c.shrink = vm.envAddress("ZIREN_VERIFIER");
         c.relation = vm.envBytes32("RELATION_ID");
         c.emptyRoot = vm.envBytes32("EMPTY_ROOT");
-        c.caps = [vm.envUint("CAP_ETH"), vm.envUint("CAP_TAC"), vm.envUint("CAP_DAI"), vm.envUint("CAP_WSTETH")];
+        c.caps = [
+            vm.envOr("CAP_ETH", uint256(10 ether)),
+            vm.envOr("CAP_TAC", uint256(100_000 ether)),
+            vm.envOr("CAP_DAI", uint256(25_000 ether)),
+            vm.envOr("CAP_WSTETH", uint256(10 ether))
+        ];
         c.tacSalt = vm.envOr("TAC_SALT", bytes32(0));
         c.window = vm.envOr("WINDOW", uint256(600));
         c.forceDelay = vm.envOr("FORCE_DELAY", uint256(1 hours));
@@ -243,8 +249,8 @@ contract DeployTacitBlocksV2 is Script {
         console2.logBytes32(c.pins.sp1Vkey);
         console2.logBytes32(c.pins.zirenVkey);
         console2.logBytes32(c.pins.zirenEntry);
-        console2.log("caps in value units (ETH, TAC, DAI, wstETH), which the genesis state commits:");
-        console2.log(d.chain.ETH_CAP(), d.chain.TAC_CAP(), d.chain.DAI_CAP(), d.chain.WSTETH_CAP());
+        console2.log("caps in value units (ETH, TAC, DAI, wstETH), which the ops multisig may set anew:");
+        console2.log(d.chain.capOf(d.chain.ETH_ASSET()), d.chain.capOf(d.chain.TAC_ASSET()), d.chain.capOf(d.chain.DAI_ASSET()), d.chain.capOf(d.chain.WSTETH_ASSET()));
         console2.log("genesis state:");
         console2.logBytes32(d.chain.state());
     }

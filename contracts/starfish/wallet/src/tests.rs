@@ -98,10 +98,10 @@ impl Leader {
         }
         let spends: Vec<_> = own.iter().map(|b| b.spend.clone()).collect();
         let members: Vec<_> = queued.iter().map(|p| self.answers::<R>(p)).collect();
-        let (taken, keys) = blk::plan::<R>(&self.state, &spends, &[], queued, &members)?;
+        let (taken, keys) = blk::plan::<R>(&self.state, &[blk::NO_CAP; blk::ASSETS], &spends, &[], queued, &members)?;
         let mut nfs = self.nfs.clone();
         let nfw: Vec<_> = keys.iter().map(|k| nfs.insert(k)).collect();
-        let (next, out, data) = blk::apply::<R>(&self.state, &spends, &[], queued, &members, &nfw, self.time, self.fee_to)?;
+        let (next, out, data) = blk::apply::<R>(&self.state, &spends, &[], queued, &members, &nfw, self.time, self.fee_to, [blk::NO_CAP; blk::ASSETS])?;
         let memos = data.outputs.iter().map(|o| self.memos[&o[32..]].clone()).collect();
         self.blocks.push(Published::from_block(&data, memos, Some(next.notes.root))?);
         self.data.push(data);

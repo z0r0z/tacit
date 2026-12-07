@@ -64,14 +64,18 @@ tree (same genesis root as the live chain), the note tree's frontier, the share 
    refund address of the pending deposit it takes in for each (two kept for one record are one spend's: whichever is taken, the
    other goes back to its own refund address), and `force` finds a deposit by its record and the caller as its refund address,
    which is how only that address may queue the spend that takes it in.
-4. **A cap per asset** (`ETH_CAP`, `TAC_CAP`, `DAI_CAP`, `WSTETH_CAP`, immutable, in value units) on what the chain holds for the
-   asset's notes, its pool (what is sent to the contract otherwise counts for nothing): the first deployment can be pocket change,
-   and a later deployment can drop the cap. The genesis state commits the caps, and the block program takes a deposit in only while
-   its pool, counting what comes in to it in the block (exits aside), stays within the cap: the builder's own deposits past it
-   refuse its block, and a queued one past it is passed over and stays pending, reclaimable. The contract refuses a deposit that
-   could not fit at once, and a landing that would take what it holds past the cap, whatever its block says. Pending deposits count
-   nothing against the cap, so no deposit keeps another out; a broken verifier could reach what the chain holds (at most the cap)
-   and the deposits pending, at most the cap's room of them a landing. Whatever the cap, an asset's notes and pending deposits stay
+4. **A cap per asset** (`caps`, in value units, packed as word 17; `capOf(asset)` reads one) on what the chain holds for the
+   asset's notes, its pool (what is sent to the contract otherwise counts for nothing), set at deployment and after by the ops
+   multisig (`setCaps`), so a pilot can start small and grow without a new deployment. Each block names the caps it takes deposits
+   in under (word 17), and the contract holds them to those in force at the block's time (`capsAt`): a change applies to blocks
+   timed from it on, and a block timed before it, proven under the caps before (`capsBefore`), still lands. The block program takes
+   a deposit in only while its pool, counting what comes in to it in the block (exits aside), stays within the cap: the builder's
+   own deposits past it refuse its block, and a queued one past it is passed over and stays pending, reclaimable. The contract
+   refuses a deposit that could not fit the caps at once, and a landing that would take what it holds past the caps in force,
+   whatever its block says. No cap keeps a note in: exits and moves never read one, and a pending deposit that no longer fits
+   (the caps lowered, or others taken in first) goes back at once rather than after `RECLAIM_AFTER`. Pending deposits count nothing
+   against the cap, so no deposit keeps another out; a broken verifier could reach what the chain holds (at most the cap) and the
+   deposits pending, at most the cap's room of them a landing. Whatever the cap, an asset's notes and pending deposits stay
    within u64 value units, the block program's counts, and a deposit must buy its shares at the rate when it is made (one the rate
    has since passed goes back at once).
 5. **Retirement.** The ops multisig may name a successor once; from then on deposits are refused, while blocks, exits and moves go
@@ -98,7 +102,7 @@ tree (same genesis root as the live chain), the note tree's frontier, the share 
 Hops into the v1 confidential pool, locks and their claims, the TAC inbox and `sweep`, the blob path, ERC-20 listing, and every
 BN254 constant. Moves to a successor are kept, in a new form for four assets (below).
 
-## Public words (17, all 32-byte)
+## Public words (18, all 32-byte)
 
 | # | Word |
 |---|---|
@@ -116,8 +120,9 @@ BN254 constant. Moves to a successor are kept, in a new form for four assets (be
 | 14 | DAI pool, DAI shares, wstETH pool, wstETH shares (u64 each) |
 | 15 | moves list hash: successor ‖ item (52 B) |
 | 16 | successors' totals list hash: successor (left-padded) ‖ asset ‖ amount (96 B) |
+| 17 | the caps the block took deposits in under: ETH, TAC, DAI, wstETH (u64 each, all ones for none), those in force at its time |
 
-The state ends with the same eight counts in the same order, then each asset's cap. The contract holds every asset's pool to the
+The state ends with the same eight counts in the same order (no cap is in it: each block names its caps). The contract holds every asset's pool to the
 value it keeps for that asset's notes (`inChain`), so a block that says otherwise of any asset does not land.
 
 Word 12's time and tips address are whoever proves the block's free choice; the block program reads neither. The contract holds the
@@ -311,7 +316,7 @@ The set is two legs, every one of which must accept each block:
 
 - **The hash leg, Ziren (`ZirenBlockVerifier`).** Ziren's compact shrink of the block program (`contracts/starfish/ziren-block`):
   Keccak commitments, no curve anywhere, checked by the Solidity verifier ZKM's OPSuccinct repository generates for one program
-  (`contracts/ziren-shrink-verifier`, which fixes the program's key), against SHA-256 of the seventeen words. `ZirenBlockVerifier`
+  (`contracts/ziren-shrink-verifier`, which fixes the program's key), against SHA-256 of the eighteen words. `ZirenBlockVerifier`
   records the entry's code hash and takes only an entry that runs no code but its own (no DELEGATECALL, CALLCODE or SELFDESTRUCT
   that can run, no EIP-7702 delegation); the deploy script requires the code hash committed in
   `contracts/starfish/programs/pins.json` and the streaming build (`begin`, `step`, `verify`), which the pinned Ziren needs under
@@ -498,7 +503,7 @@ key).
 ## The SP1 leg (`SP1BlockVerifier`)
 
 The live path as one verifier of the set: SP1's on-chain verifier against the one block program it pins. Both legs run the same
-block program (`tacit_block_v2::run` with the spend relation), so they prove the same seventeen words of the same block. The verifier
+block program (`tacit_block_v2::run` with the spend relation), so they prove the same eighteen words of the same block. The verifier
 is one SP1 version's own, fixed for good (its `VERIFIER_HASH` names it), never SP1's gateway, whose owner may route proofs to
 verifiers it adds later; the constructor refuses a verifier that names no hash.
 ## Cost inside a zkVM

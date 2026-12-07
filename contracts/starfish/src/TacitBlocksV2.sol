@@ -48,7 +48,8 @@ interface ITurns {
 ///         is worth above the least is a tip, which the block pays out as an exit to the address it names beside its time (word
 ///         12) or leaves in the pool where it names none; deposits named by their spend's body hash, so nothing here is tied to
 ///         BN254; deposits that name who gets a reclaim, kept by their record and that address; an optional cap on what the chain
-///         holds of each asset for its notes, which its genesis state commits; a block that may pass over the queue's next entries
+///         holds of each asset for its notes, which governance sets (`setCaps`) and each block names (word 17), held to those in
+///         force at the block's time; a block that may pass over the queue's next entries
 ///         unread once the chain has been stuck for SKIP_AFTER, so no entry it cannot read holds it for good; moves to a successor
 ///         chain in any asset (a spend's exit sent to a successor, published only as an item that hides the note it makes there and
 ///         its value, and in that successor's total for the asset, credited to it as an exit is and kept by height in `migrated`,
@@ -73,7 +74,7 @@ contract TacitBlocksV2 {
 
     uint256 internal constant NOTE_TREE_DEPTH = 32;
     uint256 internal constant RECENT = 32;
-    uint256 internal constant PUBLIC_WORDS = 17;
+    uint256 internal constant PUBLIC_WORDS = 18;
     uint256 internal constant DEPOSIT_LEN = 128; // asset ‖ shares ‖ body ‖ amount
     uint256 internal constant EXIT_LEN = 96; // asset ‖ amount ‖ address
     uint256 internal constant MIGRATION_LEN = 52; // successor ‖ item
@@ -142,15 +143,6 @@ contract TacitBlocksV2 {
     /// @notice The DAI and wstETH tokens.
     address public immutable DAI;
     address public immutable WSTETH;
-    /// @notice The most value units of each asset the chain holds for its notes, its pool (type(uint64).max for no cap): the
-    ///         genesis state commits them, the block program takes a deposit in only while its pool stays within the cap (and passes
-    ///         a queued one over otherwise), and a landing that would take more in is refused. Pending deposits count nothing against
-    ///         it, so no deposit keeps another out.
-    uint64 public immutable ETH_CAP;
-    uint64 public immutable TAC_CAP;
-    uint64 public immutable DAI_CAP;
-    uint64 public immutable WSTETH_CAP;
-
     bytes32 public state;
     bytes32 public noteRoot;
     uint64 public height;
@@ -159,6 +151,9 @@ contract TacitBlocksV2 {
     uint64 public queueDone;
     /// @notice The time the last block named (word 12): no block names an earlier one.
     uint64 public lastTime;
+    /// @notice When governance last set the caps (`setCaps`): blocks timed from then on take deposits in under `caps`, earlier
+    ///         ones under `capsBefore`.
+    uint40 public capsFrom;
     mapping(bytes32 => bool) public knownRoot;
 
     /// A deposit waiting for its spend: who gets it back on a reclaim, when it was made, and the queue entry (+1) that takes it.
@@ -207,6 +202,16 @@ contract TacitBlocksV2 {
     address public successor;
     /// @notice The TAC the chain takes and pays: `TAC` until `switchTac`, then the `SwitchedTac` it made.
     address public tacToken;
+    /// @notice The most value units of each asset the chain holds for its notes, its pool, as governance last set them
+    ///         (`setCaps`): ETH's, TAC's, DAI's and wstETH's, u64 each from the top (type(uint64).max for no cap), the block
+    ///         program's word 17. A deposit is made only while it fits them (`capOf`); the block program takes a deposit in only while
+    ///         its pool stays within the caps the block names (and passes a queued one over otherwise), which a landing holds to
+    ///         those in force at the block's time (`capsAt`), and a landing that would take more in is refused. Pending deposits
+    ///         count nothing against them, so no deposit keeps another out, and no cap keeps a note in: exits, moves and reclaims
+    ///         never read one.
+    bytes32 public caps;
+    /// @notice The caps before governance last set them, which blocks timed before `capsFrom` take deposits in under.
+    bytes32 public capsBefore;
 
     bool private transient locked;
     /// @notice The supply `switchTac` mints, while it runs (zero otherwise): `SwitchedTac`'s constructor reads it.
@@ -224,6 +229,8 @@ contract TacitBlocksV2 {
     event VerifierDropped(uint8 indexed index, address verifier);
     event Retired(address indexed successor);
     event TacSwitched(address indexed token, uint256 supply);
+    /// The caps governance set (`caps`), in force for blocks timed from `from` on.
+    event CapsSet(bytes32 caps, uint256 from);
     /// A block's moves to the successor `to` in `asset`, `value` units in all, credited to it as the block landed.
     event Migrated(uint256 indexed height, address indexed to, bytes32 indexed asset, uint256 value);
 
@@ -238,6 +245,7 @@ contract TacitBlocksV2 {
     error BadValue();
     error BadBody();
     error OverCap();
+    error WrongCaps();
     error DepositPending();
     error NotPending();
     error TooSoon();
@@ -297,8 +305,8 @@ contract TacitBlocksV2 {
     /// @param verifiers_ The fixed verifier set (one to four), the hash-based leg first.
     /// @param tac, dai, wsteth The tokens of TAC, DAI and wstETH, three different contracts.
     /// @param emptyNoteRoot The empty note tree's root under the relation's hash, which the block program's genesis state uses.
-    /// @param caps The most base units of each asset the chain holds for its notes, in asset order (type(uint256).max for none), each
-    ///        counted in whole value units and at most u64's (the block program's counts).
+    /// @param caps_ The most base units of each asset the chain holds for its notes at first, in asset order (type(uint256).max for
+    ///        none), each counted in whole value units and at most u64's (the block program's counts); governance sets them after.
     /// @param tacSalt The CREATE2 salt of the TAC `switchTac` would make (`TAC_SALT`), which fixes its address (`SWITCHED_TAC`).
     constructor(
         address[] memory verifiers_,
@@ -311,7 +319,7 @@ contract TacitBlocksV2 {
         address dai,
         address wsteth,
         bytes32 emptyNoteRoot,
-        uint256[4] memory caps,
+        uint256[4] memory caps_,
         bytes32 tacSalt
     ) {
         uint256 n = verifiers_.length;
@@ -347,16 +355,13 @@ contract TacitBlocksV2 {
         );
         DAI = dai;
         WSTETH = wsteth;
-        uint64[4] memory units = [_units(caps[0]), _units(caps[1]), _units(caps[2]), _units(caps[3])];
-        ETH_CAP = units[0];
-        TAC_CAP = units[1];
-        DAI_CAP = units[2];
-        WSTETH_CAP = units[3];
+        caps = _packCaps(caps_);
+        capsBefore = caps;
+        emit CapsSet(caps, 0);
         bytes32 chain = sha256(abi.encodePacked(CHAIN_DOMAIN, block.chainid, address(this)));
         CHAIN = chain;
         // the block program's genesis state digest: the empty note tree, the nullifier tree holding its head record, the
-        // recent roots with the empty root newest, the binding, the queue's start, every asset's share pool empty, and every
-        // asset's cap
+        // recent roots with the empty root newest, the binding, the queue's start, and every asset's share pool empty
         state = sha256(
             abi.encodePacked(
                 STATE_DOMAIN,
@@ -370,11 +375,7 @@ contract TacitBlocksV2 {
                 chain,
                 uint64(0),
                 bytes32(0),
-                new bytes(16 * ASSETS),
-                units[0],
-                units[1],
-                units[2],
-                units[3]
+                new bytes(16 * ASSETS)
             )
         );
         noteRoot = emptyNoteRoot;
@@ -443,6 +444,30 @@ contract TacitBlocksV2 {
             && block.timestamp >= queuedAt[queueDone] + FORCE_DELAY + STUCK_AFTER;
     }
 
+    /// @notice Sets each asset's cap, in base units in asset order (type(uint256).max for none), counted in whole value units and
+    ///         at most u64's: deposits are held to them from now, and blocks timed from now on take deposits in under them, earlier
+    ///         ones under the caps before (so a block proven as they change still lands). Lowering one keeps no note in: exits and
+    ///         moves never read a cap, and a pending deposit that no longer fits goes back at once (`reclaim`). Governance's alone.
+    function setCaps(uint256[4] calldata newCaps) external onlyGovernance {
+        // a second change in the same second leaves the caps before it as they were
+        if (capsFrom < block.timestamp) capsBefore = caps;
+        bytes32 packed = _packCaps(newCaps);
+        caps = packed;
+        capsFrom = uint40(block.timestamp);
+        emit CapsSet(packed, block.timestamp);
+    }
+
+    /// @notice The caps a block timed `t` takes deposits in under, packed as its word 17.
+    function capsAt(uint256 t) public view returns (bytes32) {
+        return t >= capsFrom ? caps : capsBefore;
+    }
+
+    /// @notice The most value units of `asset` the chain holds for its notes now (`caps`), which a deposit made now must fit.
+    function capOf(bytes32 asset) public view returns (uint64) {
+        if (!_isAsset(asset)) revert BadAsset(asset);
+        return uint64(_capIn(caps, asset));
+    }
+
     /// @notice Governance, once: name the successor and stop taking deposits. Blocks, exits and moves go on. Users move privately by
     ///         moving their notes to it (a spend whose exit is a move to the successor: the block shows only the move's item and the
     ///         successor's total in each asset, which the successor makes the notes from), or by exiting into its deposit boxes,
@@ -491,7 +516,7 @@ contract TacitBlocksV2 {
         // notes within the cap: a deposit that could not fit now is refused here, one that no longer fits when a block reaches it
         // is passed over and stays pending, and pending deposits count nothing against the cap
         uint256 held = inChain[asset];
-        if (held + pendingIn[asset] + amount > type(uint64).max || held + amount > _cap(asset)) revert OverCap();
+        if (held + pendingIn[asset] + amount > type(uint64).max || held + amount > _capIn(caps, asset)) revert OverCap();
         uint256 base = amount * UNIT;
         address token = tokenOf(asset);
         if (token == address(0)) {
@@ -514,7 +539,11 @@ contract TacitBlocksV2 {
         bytes32 key = keccak256(abi.encode(asset, shareCount, body, amount, refund));
         Pending memory p = pending[key];
         if (p.refund == address(0)) revert NotPending();
-        if (block.timestamp < uint256(p.madeAt) + RECLAIM_AFTER && !stale(asset, shareCount, amount)) revert TooSoon();
+        // a deposit goes back once RECLAIM_AFTER has passed, or at once when no block could take it in: stale at today's rate, or
+        // past its asset's cap now with what the chain holds
+        if (block.timestamp < uint256(p.madeAt) + RECLAIM_AFTER && !stale(asset, shareCount, amount) && inChain[asset] + amount <= _capIn(caps, asset)) {
+            revert TooSoon();
+        }
         if (p.forced > queueDone) revert DepositQueued();
         delete pending[key];
         pendingIn[asset] -= amount;
@@ -560,13 +589,14 @@ contract TacitBlocksV2 {
         revert BadAsset(asset);
     }
 
-    /// @dev The most value units of `asset` the chain holds for its notes.
-    function _cap(bytes32 asset) internal view returns (uint256) {
-        if (asset == ETH_ASSET) return ETH_CAP;
-        if (asset == TAC_ASSET) return TAC_CAP;
-        if (asset == DAI_ASSET) return DAI_CAP;
-        if (asset == WSTETH_ASSET) return WSTETH_CAP;
-        revert BadAsset(asset);
+    /// @dev The cap of `asset`, one of the four, in the packed caps `packed` (ETH's in the top 64 bits, wstETH's in the lowest).
+    function _capIn(bytes32 packed, bytes32 asset) internal pure returns (uint256) {
+        return uint64(uint256(packed) >> (64 * (ASSETS - uint256(asset))));
+    }
+
+    /// @dev Caps in base units, in asset order, packed as the block program's word 17.
+    function _packCaps(uint256[4] memory base) internal pure returns (bytes32) {
+        return bytes32((uint256(_units(base[0])) << 192) | (uint256(_units(base[1])) << 128) | (uint256(_units(base[2])) << 64) | uint256(_units(base[3])));
     }
 
     /// @dev A cap in base units as the chain counts it: whole value units, at most u64's.
@@ -650,7 +680,7 @@ contract TacitBlocksV2 {
         }
         if (publicValues.length != 32 * PUBLIC_WORDS) revert BadPublicValues();
         if (proofs.length != VERIFIER_COUNT) revert BadProof(proofs.length);
-        bytes32[17] memory w = abi.decode(publicValues, (bytes32[17]));
+        bytes32[18] memory w = abi.decode(publicValues, (bytes32[18]));
         if (w[0] != state || w[2] != noteRoot) revert NotOnTop();
         // word 12: how many queue entries the block passed over unread (4 bytes), who the tips are paid to, the block's time
         uint256 w12 = uint256(w[12]);
@@ -670,6 +700,9 @@ contract TacitBlocksV2 {
                 && (skip > done - queueDone || t < uint256(lastLanded) + SKIP_AFTER || t < queuedAt[queueDone] + FORCE_DELAY + SKIP_AFTER
                     || t < queuedAt[queueDone + skip - 1] + FORCE_DELAY)
         ) revert BadSkip();
+        // the caps the block took deposits in under are those in force at its time
+        bytes32 capsThen = capsAt(t);
+        if (w[17] != capsThen) revert WrongCaps();
         // an entry is overdue once it has waited FORCE_DELAY by the block's own time (so one posted while a block is proven does not
         // make it late) or FORCE_DELAY + OVERDUE_SLACK by the clock (so naming an old time leaves none older than that unreached);
         // a block reaches every overdue entry or reads MAX_FORCED of them, those it passed over aside
@@ -705,7 +738,7 @@ contract TacitBlocksV2 {
             // what the chain holds for the asset's notes stays within its cap, counted as the block program counts its pool (what
             // comes in, exits aside), whatever a block says
             uint256 held = inChain[asset] + amount;
-            if (held > _cap(asset)) revert OverCap();
+            if (held > _capIn(capsThen, asset)) revert OverCap();
             inChain[asset] = held;
         }
 

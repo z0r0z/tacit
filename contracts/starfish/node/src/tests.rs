@@ -131,13 +131,15 @@ fn pools_of(b: &Value) -> Vec<u64> {
 fn a_node_replays_the_block_programs_fixture_from_what_it_published() {
     let fx = fixture();
     let mut node = Node::<Sham>::genesis_capped(fixture_chain(&fx), fixture_caps(&fx));
-    assert_eq!(node.state.digest().to_vec(), hexb(&fx["genesis"]), "the node's genesis is the contract's, caps and all");
-    assert_ne!(Node::<Sham>::genesis(fixture_chain(&fx)).state.digest().to_vec(), hexb(&fx["genesis"]), "an uncapped genesis is another chain's");
+    assert_eq!(node.state.digest().to_vec(), hexb(&fx["genesis"]), "the node's genesis is the contract's");
+    assert_eq!(Node::<Sham>::genesis(fixture_chain(&fx)).state.digest().to_vec(), hexb(&fx["genesis"]), "whatever its caps: no cap is in the state");
     assert_eq!(node.notes.root().to_vec(), hexb(&fx["emptyRoot"]));
     for (i, b) in fx["blocks"].as_array().unwrap().iter().enumerate() {
         node.land(&published(b)).unwrap_or_else(|e| panic!("block {}: {e}", i + 1));
         assert_eq!(node.state.digest().to_vec(), hexb(&b["state"]), "block {}: the state its proof committed", i + 1);
         assert_eq!(node.notes.root().to_vec(), hexb(&b["noteRoot"]));
+        let caps: Vec<u64> = b["caps"].as_array().unwrap().iter().map(|c| c.as_u64().unwrap()).collect();
+        assert_eq!(node.caps.to_vec(), caps, "block {}: the caps it named are the node's next", i + 1);
         assert_eq!(node.state.pools.iter().flat_map(|p| [p.pool, p.shares]).collect::<Vec<_>>(), pools_of(b));
         assert_eq!(node.nf.root(), node.state.nf_root);
     }
@@ -717,7 +719,21 @@ fn a_capped_asset_takes_deposits_in_only_within_its_cap_and_passes_a_queued_one_
     assert_eq!(get(&mut l, "/state")["queue"]["len"], 1);
     assert!(get(&mut l, "/deposits")["deposits"].as_array().unwrap().iter().any(|d| d["record"] == json!(hx(&c.record()))));
     assert_eq!(get(&mut l, "/fee")["assets"][2]["cap"], "1500");
-    assert_ne!(Node::<Sham>::genesis_capped(chain(), caps).state.digest(), Node::<Sham>::genesis(chain()).state.digest(), "a genesis commits its caps");
+    // governance raises the cap: the leader's /build names the caps in force, the block takes a deposit in past the old one and names
+    // the new caps (word 17), and the node keeps them
+    let d = deposit(DAI_ASSET, 4, 600, 4);
+    known(&mut l, &[&d], T1 + 7 * DAY);
+    assert!(submit(&mut l, &d).unwrap_err().contains("past the asset's cap"), "judged by the caps in force");
+    let none = NO_CAP.to_string();
+    let caps = json!({ "caps": [none, none, "2000", none] });
+    assert_eq!(l.handle("POST", "/caps", &caps, T1, false, CLIENT).unwrap_err().0, 403, "the leader's own");
+    assert_eq!(admin(&mut l, "/caps", caps.clone()).unwrap()["caps"][2], "2000");
+    submit(&mut l, &d).unwrap();
+    let raised = build_and_land(&mut l, json!({ "time": T1 + 120, "caps": caps["caps"] }));
+    assert_eq!(raised["includes"], json!([d.id()]));
+    let words = hexb(&raised["publicValues"]);
+    assert_eq!(&words[32 * 17 + 16..32 * 17 + 24], &2_000u64.to_be_bytes(), "word 17 names DAI's cap");
+    assert_eq!(get(&mut l, "/state")["pools"][2]["cap"], "2000");
 }
 
 #[test]

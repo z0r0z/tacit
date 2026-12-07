@@ -610,10 +610,10 @@ mod with_the_block_program {
 
     /// Runs one block of own spends on the chain and its full nullifier tree.
     fn land(state: &mut blk::State, nfs: &mut NfTree, own: &[SpendIn], time: u64) -> Result<blk::BlockData, String> {
-        let (_, keys) = blk::plan::<SpendRelation>(state, own, &[], &[], &[])?;
+        let (_, keys) = blk::plan::<SpendRelation>(state, &[blk::NO_CAP; blk::ASSETS], own, &[], &[], &[])?;
         let mut t = nfs.clone();
         let nfw: Vec<_> = keys.iter().map(|k| t.insert(k)).collect();
-        let (next, _, data) = blk::apply::<SpendRelation>(state, own, &[], &[], &[], &nfw, time, [0u8; 20])?;
+        let (next, _, data) = blk::apply::<SpendRelation>(state, own, &[], &[], &[], &nfw, time, [0u8; 20], [blk::NO_CAP; blk::ASSETS])?;
         *state = next;
         *nfs = t;
         Ok(data)

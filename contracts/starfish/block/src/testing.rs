@@ -52,6 +52,8 @@ pub fn sham_spend(chain: &[u8; 32], mut s: Spend, d: &SpendData) -> (Spend, Spen
 pub struct Chain {
     pub state: State,
     pub nfs: NfTree,
+    /// The caps the next block takes deposits in under, in asset order.
+    pub caps: [u64; ASSETS],
 }
 
 /// A block as built: what it commits, what it publishes, which queued entries it took (of those it read), and the block program's
@@ -66,12 +68,13 @@ pub struct Built {
 
 impl Chain {
     pub fn new(chain: [u8; 32]) -> Chain {
-        Chain { state: State::genesis::<Sham>(chain), nfs: NfTree::default() }
+        Chain::capped(chain, [NO_CAP; ASSETS])
     }
 
-    /// A chain whose pools hold at most `caps` value units, in asset order.
+    /// A chain whose pools hold at most `caps` value units, in asset order, until `caps` is set again (as the landing contract's
+    /// governance sets them).
     pub fn capped(chain: [u8; 32], caps: [u64; ASSETS]) -> Chain {
-        Chain { state: State::genesis_capped::<Sham>(chain, caps), nfs: NfTree::default() }
+        Chain { state: State::genesis::<Sham>(chain), nfs: NfTree::default(), caps }
     }
 
     /// The builder's answers for a queued entry: for each key of the spend it carries, its record when it is spent.
@@ -96,7 +99,7 @@ impl Chain {
     /// `block_to`, passing over first the entries whose payload hashes are `skipped` (the next ones in the queue) unread.
     pub fn block_skipping(&mut self, skipped: &[[u8; 32]], own: &[SpendIn], queued: &[Vec<u8>], time: u64, fee_to: [u8; 20]) -> Result<Built, String> {
         let members: Vec<Vec<Option<NfMember>>> = queued.iter().map(|p| self.answers(p)).collect();
-        let (taken, keys) = plan::<Sham>(&self.state, own, skipped, queued, &members)?;
+        let (taken, keys) = plan::<Sham>(&self.state, &self.caps, own, skipped, queued, &members)?;
         let mut nfs = self.nfs.clone();
         let nfw: Vec<NfWitness> = keys.iter().map(|k| nfs.insert(k)).collect();
         let input = BlockIn {
@@ -108,10 +111,11 @@ impl Chain {
             nfw: nfw.clone(),
             time,
             fee_to,
+            caps: self.caps,
         };
         let bytes = input.to_bytes();
         assert_eq!(BlockIn::from_bytes(&bytes).as_ref(), Some(&input), "the block program's input reads back");
-        let (next, out, data) = apply::<Sham>(&self.state, own, skipped, queued, &members, &nfw, time, fee_to)?;
+        let (next, out, data) = apply::<Sham>(&self.state, own, skipped, queued, &members, &nfw, time, fee_to, self.caps)?;
         assert_eq!(run::<Sham>(&bytes), Ok(out.encode()), "the block program run on its input commits the block's words");
         assert_eq!(next.nf_root, nfs.root(), "the full tree and the block agree");
         self.state = next;

@@ -8,7 +8,8 @@ import {BlockVerifierStub, TurnsStub, TokenV2} from "./TacitBlocksV2.t.sol";
 /// @notice Lands the block program's random runs on the contract: test/fixtures/tacit-blocks-v2-random.dat holds them as
 ///         `contracts/starfish/block` (its test `random_fixture`, the engine in `src/tests/engine.rs`) made, checked and published
 ///         them under a stand-in relation, every block proof a stub. Each run gets a fresh contract where the program bound its
-///         spends, with the run's caps; before each block the deposits, queue entries, reclaims and withdrawals the run made go to
+///         spends, with the run's first caps; before each block the caps governance set, deposits, queue entries, reclaims and
+///         withdrawals the run made go to
 ///         the contract as they did there (and those it says the contract refuses must be refused with the error it names), then
 ///         the block lands with the refund address of each deposit it takes in. A block that passes queue entries over unread (after
 ///         a stall the run made) comes with its words naming the moment before it could, which must be refused first, at the
@@ -38,8 +39,9 @@ contract TacitBlocksV2ReplayTest is Test {
     TacitBlocksV2 chain;
     /// What exits have credited each person in each asset (base units), less what they withdrew.
     uint256[4][] ghost;
-    /// The run's caps, in value units.
+    /// The run's caps, in value units, as governance last set them, and the most each has been.
     uint64[4] caps;
+    uint64[4] ceiling;
     uint256 landed;
     /// Over all runs: blocks that passed queue entries over unread, the entries they passed over, and their words named too early,
     /// refused.
@@ -47,6 +49,7 @@ contract TacitBlocksV2ReplayTest is Test {
     uint256 passedOver;
     uint256 early;
     uint256 moved;
+    uint256 recaps;
 
     function setUp() public {
         vm.chainId(31337);
@@ -63,7 +66,7 @@ contract TacitBlocksV2ReplayTest is Test {
         bytes memory f = vm.readFileBinary(path);
         uint256 pos;
         assertEq(_uint(f, pos, 4), uint32(bytes4("TV2R")), "a replay fixture");
-        assertEq(_uint(f, 4, 1), 3, "its version");
+        assertEq(_uint(f, 4, 1), 4, "its version");
         uint256 n = _uint(f, 5, 1);
         pos = 6;
         for (uint256 i; i < n; ++i) {
@@ -97,10 +100,12 @@ contract TacitBlocksV2ReplayTest is Test {
         emit log_named_uint("entries passed over", passedOver);
         emit log_named_uint("words too early, refused", early);
         emit log_named_uint("successor totals credited", moved);
+        emit log_named_uint("caps set anew", recaps);
         if (keccak256(bytes(path)) == keccak256(bytes(FIXTURE))) {
             assertGt(skipping, 0, "the fixture's runs pass entries over");
             assertGt(early, 0, "and land words too early for that, refused");
             assertGt(moved, 0, "and move notes to successors");
+            assertGt(recaps, 0, "and set the caps anew");
         }
     }
 
@@ -113,13 +118,10 @@ contract TacitBlocksV2ReplayTest is Test {
         for (uint256 a; a < 4; ++a) {
             caps[a] = uint64(_uint(b, 68 + 8 * a, 8));
         }
+        ceiling = caps;
         _deploy(lander);
-        // the genesis state commits the caps
         assertEq(chain.state(), bytes32(_uint(b, 36, 32)), "genesis");
-        assertEq(chain.ETH_CAP(), caps[0], "the caps");
-        assertEq(chain.TAC_CAP(), caps[1], "the caps");
-        assertEq(chain.DAI_CAP(), caps[2], "the caps");
-        assertEq(chain.WSTETH_CAP(), caps[3], "the caps");
+        assertEq(chain.caps(), _packed(), "the caps");
         delete ghost;
         for (uint256 i; i < people.length; ++i) {
             ghost.push();
@@ -141,12 +143,21 @@ contract TacitBlocksV2ReplayTest is Test {
         return landed;
     }
 
-    /// The run's contract at its lander, its caps in base units (none for a cap of u64's most).
-    function _deploy(address lander) internal {
-        uint256[4] memory base;
+    /// The run's caps in base units (none for a cap of u64's most).
+    function _base() internal view returns (uint256[4] memory base) {
         for (uint256 a; a < 4; ++a) {
             base[a] = caps[a] == type(uint64).max ? type(uint256).max : uint256(caps[a]) * UNIT;
         }
+    }
+
+    /// The run's caps as the contract packs them (word 17).
+    function _packed() internal view returns (bytes32) {
+        return bytes32((uint256(caps[0]) << 192) | (uint256(caps[1]) << 128) | (uint256(caps[2]) << 64) | uint256(caps[3]));
+    }
+
+    /// The run's contract at its lander, with its caps.
+    function _deploy(address lander) internal {
+        uint256[4] memory base = _base();
         deployCodeTo(
             "TacitBlocksV2.sol:TacitBlocksV2",
             abi.encode(verifiers, gov, relation, address(turns), uint256(600), uint256(10 minutes), address(tac), address(dai), address(wst), emptyRoot, base),
@@ -179,7 +190,7 @@ contract TacitBlocksV2ReplayTest is Test {
             assertEq(p, _uint(b, pos + 16 * a, 8), string.concat(where, "pool"));
             assertEq(s, _uint(b, pos + 16 * a + 8, 8), string.concat(where, "shares"));
             assertEq(chain.inChain(asset), p, string.concat(where, "what the chain holds for the notes is the pool"));
-            assertLe(p, caps[a], string.concat(where, "the pool within its cap"));
+            assertLe(p, ceiling[a], string.concat(where, "the pool within the most its cap has been"));
             assertEq(chain.pendingIn(asset), _uint(b, pos + 64 + 8 * a, 8), string.concat(where, "pending deposits"));
         }
         pos += 96;
@@ -249,6 +260,18 @@ contract TacitBlocksV2ReplayTest is Test {
             }
             return pos + 131;
         }
+        if (kind == 5) {
+            // governance sets the caps
+            for (uint256 a; a < 4; ++a) {
+                caps[a] = uint64(_uint(b, pos + 1 + 8 * a, 8));
+                if (caps[a] > ceiling[a]) ceiling[a] = caps[a];
+            }
+            vm.prank(gov);
+            chain.setCaps(_base());
+            assertEq(chain.caps(), _packed(), string.concat(where, "the caps set"));
+            recaps += 1;
+            return pos + 33;
+        }
         require(kind == 4, "fixture: an operation of no kind");
         uint256 a = _uint(b, pos + 1, 1) - 1;
         uint256 w = _uint(b, pos + 2, 1);
@@ -288,8 +311,8 @@ contract TacitBlocksV2ReplayTest is Test {
     }
 
     function _land(bytes memory b, uint256 pos, uint256 landAt) internal returns (uint256) {
-        bytes memory words = _copy(b, pos, 544);
-        pos += 544;
+        bytes memory words = _copy(b, pos, 576);
+        pos += 576;
         TacitBlocksV2.Lists memory l;
         uint256 n = _uint(b, pos, 4);
         l.leaves = _copy(b, pos + 4, 32 * n);
@@ -327,13 +350,13 @@ contract TacitBlocksV2ReplayTest is Test {
         if (skip != 0) (skipping, passedOver) = (skipping + 1, passedOver + skip);
         // the same block naming the moment before it could pass those entries over: refused, where the run's clock is
         if (_uint(b, pos, 1) == 1) {
-            bytes memory tooEarly = _copy(b, pos + 1, 544);
+            bytes memory tooEarly = _copy(b, pos + 1, 576);
             assertEq(_uint(tooEarly, 12 * 32, 4), skip, "fixture: early words of a block that passes entries over");
             vm.prank(anyone);
             vm.expectRevert(TacitBlocksV2.BadSkip.selector);
             chain.land(tooEarly, new bytes[](2), l);
             early += 1;
-            pos += 545;
+            pos += 577;
         } else {
             pos += 1;
         }

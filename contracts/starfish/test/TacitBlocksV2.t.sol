@@ -164,7 +164,7 @@ abstract contract TacitBlocksV2Base is Test {
     }
 
     function _words(Blk memory b) internal view returns (bytes memory) {
-        bytes32[17] memory w;
+        bytes32[18] memory w;
         w[0] = chain.state();
         w[1] = keccak256(abi.encode(w[0], "next"));
         w[2] = chain.noteRoot();
@@ -182,6 +182,7 @@ abstract contract TacitBlocksV2Base is Test {
         w[14] = bytes32((b.pool[2] << 192) | (b.shares[2] << 128) | (b.pool[3] << 64) | b.shares[3]);
         w[15] = _lh(6, b.moves.length / 52, b.moves);
         w[16] = _lh(7, b.totals.length / 96, b.totals);
+        w[17] = chain.capsAt(b.time == 0 ? block.timestamp : b.time);
         return abi.encode(w);
     }
 
@@ -709,15 +710,19 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
     }
 
     /// Each asset's cap bounds what the chain holds for its notes, in whole value units: a deposit that could not fit at once is
-    /// refused, one up to it is taken in, and then nothing more fits (the fixture holds the block program to the caps the genesis
-    /// state commits).
+    /// refused, one up to it is taken in, and then nothing more fits (the fixture holds the block program to the caps each block
+    /// names).
     function test_eachAssetsCapRefusesDepositsOver() public {
         chain = _deploy([uint256(1 ether), 100e18, 1_000e18, 2e18 + UNIT - 1]);
         uint256[4] memory cap = [uint256(1e8), 1e10, 1e11, 2e8];
-        assertEq(chain.ETH_CAP(), cap[0]);
-        assertEq(chain.TAC_CAP(), cap[1]);
-        assertEq(chain.DAI_CAP(), cap[2]);
-        assertEq(chain.WSTETH_CAP(), cap[3], "counted in whole value units");
+        assertEq(chain.capOf(ETH), cap[0]);
+        assertEq(chain.capOf(TAC), cap[1]);
+        assertEq(chain.capOf(DAI), cap[2]);
+        assertEq(chain.capOf(WST), cap[3], "counted in whole value units");
+        assertEq(chain.caps(), bytes32((uint256(1e8) << 192) | (uint256(1e10) << 128) | (uint256(1e11) << 64) | 2e8), "packed as word 17");
+        assertEq(chain.capsBefore(), chain.caps());
+        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadAsset.selector, bytes32(uint256(5))));
+        chain.capOf(bytes32(uint256(5)));
         Blk memory b;
         for (uint256 a; a < 4; ++a) {
             bytes32 asset = bytes32(a + 1);
@@ -739,6 +744,85 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
             chain.deposit{value: asset == ETH ? UNIT : 0}(asset, 1, 1, bytes32(uint256(20 + a)), alice);
             vm.stopPrank();
         }
+    }
+
+    /// Governance sets the caps, and no one else: deposits are held to the new caps at once, blocks timed from the change take
+    /// deposits in under them (one naming any other caps is refused), and a block timed before it, proven under the caps before,
+    /// still lands. A second change in the same second keeps the caps before the first.
+    function test_governanceSetsTheCapsForBlocksFromThen() public {
+        _seed(); // 5 ETH, 1,000 TAC, 2,000 DAI, 2 wstETH
+        bytes32 none = bytes32(type(uint256).max);
+        assertEq(chain.caps(), none);
+        uint256[4] memory lower = [uint256(4 ether), NONE, 3_000e18, NONE];
+        bytes32 packed = bytes32((uint256(4e8) << 192) | (uint256(type(uint64).max) << 128) | (uint256(3e11) << 64) | type(uint64).max);
+        vm.prank(alice);
+        vm.expectRevert(TacitBlocksV2.NotGovernance.selector);
+        chain.setCaps(lower);
+        vm.warp(block.timestamp + 100);
+        vm.expectEmit(address(chain));
+        emit TacitBlocksV2.CapsSet(packed, block.timestamp);
+        vm.prank(gov);
+        chain.setCaps(lower);
+        assertEq(chain.caps(), packed);
+        assertEq(chain.capsFrom(), block.timestamp);
+        assertEq(chain.capsAt(block.timestamp), packed);
+        assertEq(chain.capsAt(block.timestamp - 1), none, "a block timed before the change is held to the caps before it");
+        assertEq(chain.capOf(ETH), 4e8);
+        // a deposit is held to the new caps at once: ETH's pool already holds more than its cap
+        vm.prank(alice);
+        vm.expectRevert(TacitBlocksV2.OverCap.selector);
+        chain.deposit{value: UNIT}(ETH, 1, 1, bytes32(uint256(9)), alice);
+        // a block timed before the change, proven under the caps before it, lands
+        Blk memory b = _still();
+        b.time = block.timestamp - 1;
+        bytes32[18] memory w = abi.decode(_words(b), (bytes32[18]));
+        assertEq(w[17], none);
+        _land(b);
+        // one timed after it naming the caps before is refused; naming the new ones it lands
+        b = _still();
+        w = abi.decode(_words(b), (bytes32[18]));
+        w[17] = none;
+        vm.expectRevert(TacitBlocksV2.WrongCaps.selector);
+        chain.land(abi.encode(w), _proofs(), _lists(b));
+        _land(b);
+        // a second change in the same second keeps the caps before the first
+        vm.warp(block.timestamp + 50);
+        vm.startPrank(gov);
+        chain.setCaps([uint256(6 ether), NONE, NONE, NONE]);
+        chain.setCaps([uint256(7 ether), NONE, NONE, NONE]);
+        vm.stopPrank();
+        assertEq(chain.capsBefore(), packed, "the caps before the first");
+        assertEq(chain.capOf(ETH), 7e8);
+        assertEq(chain.capOf(DAI), type(uint64).max);
+    }
+
+    /// Lowering a cap keeps no one in: a pending deposit that no longer fits goes back at once, one that still fits waits out
+    /// RECLAIM_AFTER as ever, and exits land with every pool past its cap.
+    function test_aLoweredCapKeepsNoOneIn() public {
+        _seed();
+        _deposit(DAI, 1e11, 1e11, bytes32(uint256(7))); // 1,000 DAI pending beside a pool of 2,000
+        _deposit(TAC, 1e10, 1e10, bytes32(uint256(8))); // 100 TAC pending beside a pool of 1,000
+        vm.prank(gov);
+        chain.setCaps([NONE, NONE, 2_500e18, NONE]);
+        uint256 had = dai.balanceOf(alice);
+        vm.prank(bob); // anyone may send a deposit back
+        chain.reclaim(DAI, 1e11, 1e11, bytes32(uint256(7)), alice);
+        assertEq(dai.balanceOf(alice) - had, 1e11 * UNIT, "past the cap now: back at once");
+        assertEq(chain.pendingIn(DAI), 0);
+        vm.expectRevert(TacitBlocksV2.TooSoon.selector);
+        chain.reclaim(TAC, 1e10, 1e10, bytes32(uint256(8)), alice);
+        // every pool past its cap: exits still land and are paid
+        vm.prank(gov);
+        chain.setCaps([uint256(1 ether), 1e18, 1e18, 1e18]);
+        vm.warp(block.timestamp + 1);
+        Blk memory b = _still();
+        b.exits = _exit(ETH, 1e8, bob);
+        b.pool[0] -= 1e8;
+        b.shares[0] -= 1e8 + 1e5;
+        _land(b);
+        assertEq(chain.owed(ETH, bob), 1e8 * UNIT);
+        chain.withdraw(ETH, bob);
+        assertEq(bob.balance, 1 ether);
     }
 
     function test_retireStopsDepositsOnly() public {
@@ -783,11 +867,11 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
 
     function test_notOnTopRefused() public {
         Blk memory b;
-        bytes32[17] memory w = abi.decode(_words(b), (bytes32[17]));
+        bytes32[18] memory w = abi.decode(_words(b), (bytes32[18]));
         w[0] = bytes32(uint256(0xdead));
         vm.expectRevert(TacitBlocksV2.NotOnTop.selector);
         chain.land(abi.encode(w), _proofs(), _lists(b));
-        w = abi.decode(_words(b), (bytes32[17]));
+        w = abi.decode(_words(b), (bytes32[18]));
         w[9] = bytes32(uint256(0xbad));
         vm.expectRevert(TacitBlocksV2.WrongRelation.selector);
         chain.land(abi.encode(w), _proofs(), _lists(b));
@@ -1384,7 +1468,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         _check(alice, _skipping(b, 1, 2), b, TacitBlocksV2.BadSkip.selector);
         _check(alice, _skipping(b, 2, 3), b, TacitBlocksV2.BadSkip.selector);
         _check(alice, _skipping(b, 2, type(uint32).max), b, TacitBlocksV2.BadSkip.selector);
-        bytes32[17] memory w = abi.decode(_skipping(b, 2, 2), (bytes32[17]));
+        bytes32[18] memory w = abi.decode(_skipping(b, 2, 2), (bytes32[18]));
         w[10] = bytes32(uint256(3));
         _check(alice, abi.encode(w), b, TacitBlocksV2.BadQueue.selector);
         w[10] = bytes32(uint256(2));
@@ -1447,7 +1531,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
 
     /// `_wordsUpTo(b, done)` for a block that passed over the first `skip` of the entries it reached, unread.
     function _skipping(Blk memory b, uint256 done, uint256 skip) internal view returns (bytes memory) {
-        bytes32[17] memory w = abi.decode(_wordsUpTo(b, done), (bytes32[17]));
+        bytes32[18] memory w = abi.decode(_wordsUpTo(b, done), (bytes32[18]));
         w[12] |= bytes32(skip << 224);
         return abi.encode(w);
     }
@@ -1477,7 +1561,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
 
     /// `_words(b)` for a block that reaches only `done` entries of the queue.
     function _wordsUpTo(Blk memory b, uint256 done) internal view returns (bytes memory) {
-        bytes32[17] memory w = abi.decode(_words(b), (bytes32[17]));
+        bytes32[18] memory w = abi.decode(_words(b), (bytes32[18]));
         w[10] = bytes32(done);
         w[11] = chain.queueHash(done);
         return abi.encode(w);

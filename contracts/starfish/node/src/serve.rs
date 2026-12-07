@@ -25,9 +25,11 @@
 //!
 //! The leader's own (`Authorization: Bearer $TACIT_NODE_ADMIN`, or, with none set, a loopback caller; `/landed`, `/queued` and
 //! `/deposited` take the caller's word for what Ethereum holds, so the public must never reach these):
-//!   POST /build       { time, feeTo?, take?, skip?, max?, maxBytes?, safeUntil?, exclude?, excludeDeposits?, only? } → the next block:
-//!                     the program's input, the public values, the lists and their memos, and the refund address of the pending deposit
-//!                     the landing takes in for each deposit record (`lists.refunds`). `take` is how many of the queue's next entries it
+//!   POST /build       { time, feeTo?, caps?, take?, skip?, max?, maxBytes?, safeUntil?, exclude?, excludeDeposits?, only? } → the next
+//!                     block: the program's input, the public values, the lists and their memos, and the refund address of the pending
+//!                     deposit the landing takes in for each deposit record (`lists.refunds`). `caps` are the four caps the landing
+//!                     contract holds in force at `time` (`capsAt`, value units as strings), kept for the blocks after until given again
+//!                     or a landed block names others (default: the node's). `take` is how many of the queue's next entries it
 //!                     reaches, and `skip` (at most `take`) how many of the first of those it passes over unread, by their payload hashes
 //!                     (`land` allows that only once the chain is stuck: nothing landed for SKIP_AFTER while the first waited overdue for
 //!                     all of it); a spend that takes a deposit in is built only once a deposit for its record is known, cannot be reclaimed
@@ -43,6 +45,9 @@
 //!   POST /drop        { ids, reason? }                        spends given up on; with a reason they are refused for good
 //!   POST /fee         { feeTo, tips, floors, weights }        the leader's terms: who its blocks pay tips to, the tip it suggests and the
 //!                                                             least it takes in each asset (units), and what a unit of each is worth to it
+//!   POST /caps        { caps }                                the four caps the landing contract holds in force now (`capsAt`, value
+//!                                                             units as strings), which spends are judged by and blocks take deposits in
+//!                                                             under until given again (by this or /build) or a landed block names others
 //!   POST /restore     what waited when the node last stopped (TACIT_NODE_MEMPOOL), admitted again once the chain is replayed
 //!   POST /reset       back to the chain's genesis, what waits kept to be admitted again (after Ethereum reorganised what was told)
 //!
@@ -289,7 +294,7 @@ impl<R: Relation> Leader<R> {
         let chain = self.node.state.chain;
         let kept: Vec<String> = self.pending.drain(..).map(|e| hx(&e.payload)).collect();
         self.saved.extend(kept);
-        self.node = Node::genesis_capped(chain, self.node.state.caps);
+        self.node = Node::genesis_capped(chain, self.node.caps);
         self.queue.clear();
         self.deposits.clear();
         self.built = None;
@@ -305,7 +310,7 @@ impl<R: Relation> Leader<R> {
             "height": self.node.height(), "state": hx(&s.digest()), "noteRoot": hx(&s.notes.root), "leaves": s.notes.len,
             "nullifiers": s.nf_size - 1, "queue": { "len": s.queue_len, "hash": hx(&s.queue_hash), "known": self.queue.len() },
             "chain": hx(&s.chain), "relation": hx(&R::ID), "time": last.map(|b| b.out.time), "feeTo": hx(&self.terms.fee_to),
-            "pools": (0..ASSETS).map(|a| json!({ "asset": a + 1, "name": NAMES[a], "pool": s.pools[a].pool.to_string(), "shares": s.pools[a].shares.to_string(), "cap": s.caps[a].to_string() })).collect::<Vec<_>>(),
+            "pools": (0..ASSETS).map(|a| json!({ "asset": a + 1, "name": NAMES[a], "pool": s.pools[a].pool.to_string(), "shares": s.pools[a].shares.to_string(), "cap": self.node.caps[a].to_string() })).collect::<Vec<_>>(),
             "pending": self.pending.len(), "deposits": self.deposits.len(),
         })
     }
@@ -320,7 +325,7 @@ impl<R: Relation> Leader<R> {
                 json!({
                     "asset": a + 1, "name": NAMES[a], "least": MIN_FEE[a].to_string(), "leastFee": p.least_fee(a).to_string(),
                     "tip": tip.map(|t| t.to_string()), "fee": shares(true), "depositFee": shares(false), "floor": self.terms.floors[a].to_string(),
-                    "pool": p.pool.to_string(), "shares": p.shares.to_string(), "cap": s.caps[a].to_string(),
+                    "pool": p.pool.to_string(), "shares": p.shares.to_string(), "cap": self.node.caps[a].to_string(),
                 })
             })
             .collect();
@@ -504,6 +509,13 @@ impl<R: Relation> Leader<R> {
         e.deposit.is_none_or(|d| self.refund_for(&d, safe_until, skip).is_some())
     }
 
+    /// Sets the caps the next block takes deposits in under, and spends are judged by: four value units, as strings or numbers.
+    fn set_caps(&mut self, c: &Value) -> Result<[u64; ASSETS], String> {
+        let caps: Vec<u64> = c.as_array().ok_or("caps")?.iter().map(|v| v.as_str().and_then(|s| s.parse().ok()).or(v.as_u64())).collect::<Option<_>>().ok_or("caps are four numbers")?;
+        self.node.caps = caps.try_into().map_err(|_| "caps are four numbers")?;
+        Ok(self.node.caps)
+    }
+
     /// The next block: the waiting spends worth most to the leader that are ready, and the queue's next `take` entries, the first `skip`
     /// of them passed over unread.
     fn build(&mut self, b: &Value, now: u64) -> Result<Value, String> {
@@ -523,6 +535,10 @@ impl<R: Relation> Leader<R> {
         let exclude = ids_of(&b["exclude"]);
         let skip: Vec<Kept> = b["excludeDeposits"].as_array().map(|a| a.iter().filter_map(|v| Some((fixed::<DEPOSIT_LEN>(&v["record"]).ok()?, fixed::<20>(&v["refund"]).ok()?))).collect()).unwrap_or_default();
         let only = b.get("only").filter(|v| v.is_array()).map(ids_of);
+        // the caps the landing contract holds in force at the block's time (`capsAt`), which the block must name
+        if let Some(c) = b.get("caps").filter(|v| !v.is_null()) {
+            self.set_caps(c)?;
+        }
         self.prune(time, now, &BTreeSet::new(), self.node.height());
         let first = self.node.state.queue_len;
         let known = |i: u64| self.queue.get(&i).cloned().ok_or(format!("queue entry {i} is not known"));
@@ -737,7 +753,7 @@ impl<R: Relation> Leader<R> {
 
     fn route(&mut self, method: &str, url: &str, body: &Value, now: u64, admin: bool, ip: Option<IpAddr>) -> Result<Value, (u16, String)> {
         let (path, query) = url.split_once('?').unwrap_or((url, ""));
-        if method == "POST" && matches!(path, "/build" | "/landed" | "/queued" | "/deposited" | "/undeposited" | "/drop" | "/fee" | "/restore" | "/reset") && !admin {
+        if method == "POST" && matches!(path, "/build" | "/landed" | "/queued" | "/deposited" | "/undeposited" | "/drop" | "/fee" | "/caps" | "/restore" | "/reset") && !admin {
             return Err((403, "the leader's own".into()));
         }
         let q = |k: &str| query.split('&').find_map(|kv| kv.split_once('=').filter(|(a, _)| *a == k).map(|(_, v)| v.to_string()));
@@ -825,6 +841,7 @@ impl<R: Relation> Leader<R> {
                 self.forced(&p, now).map_err(bad)
             }
             ("POST", "/build") => self.build(body, now).map_err(bad),
+            ("POST", "/caps") => self.set_caps(&body["caps"]).map(|c| json!({ "caps": c.map(|c| c.to_string()) })).map_err(bad),
             ("POST", "/landed") => self.landed(body, now).map_err(bad),
             ("POST", "/queued") => self.queued(body).map_err(bad),
             ("POST", "/deposited") => self.deposited(body).map_err(bad),

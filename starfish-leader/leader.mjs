@@ -30,8 +30,8 @@
 //                   contract's rule (nothing landed for SKIP_AFTER while the first entry no block reached waited overdue for all of it, which only
 //                   an entry no block can read causes) gets a block that passes over every entry overdue by its time, unread; once it lands, the
 //                   spends of those entries go back to the node's mempool, which takes the honest ones again
-//   The node is started with the contract's caps (TACIT_NODE_CAPS), which its genesis commits: a deposit that would take its pool past its cap
-//   waits, and a queued one is passed over, its deposit staying pending
+//   The node takes the caps the contract holds in force (governance's `setCaps`; `capsAt` the block's time), which every block names: a deposit
+//   that would take its pool past its cap waits, and a queued one is passed over, its deposit staying pending
 //   DEPOSIT_CONFIRMATIONS  how many blocks a Deposited event must be under the head before its deposit counts (default 0: once it is mined)
 //   MIN_SPENDS (1), MAX_WAIT_SECS (20), BATCH_GWEI (0.5), BATCH_TARGET (4), BATCH_WAIT_SECS (90)  when a block is built (fees.mjs blockReady)
 //   MAX_SPENDS      a block's own spends at most (default 45); LAND_BYTES the calldata a landing may take (default 120000, so it is one
@@ -57,7 +57,7 @@ import { makeSeedKeeper, sendTurnCall, readyTurnCall } from '../tacit-leader/see
 import { makeExitLedger, payExits as payExitsPass } from '../tacit-leader/exits.mjs';
 import { queueTake, backlogged } from '../tacit-leader/queue.mjs';
 import { nodeEnv } from '../tacit-leader/node-env.mjs';
-import { bytesOf, hexOf, calldata, calldataOf, decode, returned, topic, eventArgs, readLand, landCalldata, landRefusal, stuckAt, wordOf, errorName, DEPOSIT_LEN } from './abi.mjs';
+import { bytesOf, hexOf, calldata, calldataOf, decode, returned, topic, eventArgs, readLand, landCalldata, landRefusal, stuckAt, wordOf, errorName, capsOf, DEPOSIT_LEN } from './abi.mjs';
 import { archiveEntry, loadArchive } from './archive.mjs';
 import { exitsIn, movesIn, splitKey } from './exits.mjs';
 import { proveBoth, zirenLand, zirenDigest, stopAll } from './provers.mjs';
@@ -404,7 +404,8 @@ async function refusal(pv) {
   const done = Number(BigInt(wordOf(pv, 10))), skip = Number(BigInt(wordOf(pv, 12)) >> 224n);
   const posted = new Map(await Promise.all([...new Set([queueDone, done, queueDone + skip - 1])].filter((i) => i >= queueDone && i < queued).map(async (i) => [i, Number(await one('queuedAt', [i]))])));
   const lead = await one('turn', [], { contract: 'ITurns', to: TURNS });
-  const c = { lastLanded, lastTime, queueDone, queued, queuedAt: (i) => posted.get(i), lead, window: WINDOW, forceDelay: FORCE_DELAY, maxForced: MAX_FORCED, overdueSlack: OVERDUE_SLACK, timeWindow: TIME_WINDOW, skipAfter: SKIP_AFTER };
+  const caps = await one('capsAt', [BigInt(wordOf(pv, 12)) & 0xffffffffffffffffn]);
+  const c = { lastLanded, lastTime, queueDone, queued, queuedAt: (i) => posted.get(i), lead, window: WINDOW, forceDelay: FORCE_DELAY, maxForced: MAX_FORCED, overdueSlack: OVERDUE_SLACK, timeWindow: TIME_WINDOW, skipAfter: SKIP_AFTER, caps };
   // (a landing is mined after the Ethereum block the block's time was read from, so never before that time, whatever an endpoint behind says)
   const at = Math.max(await latestTime(), Number(BigInt(wordOf(pv, 12)) & 0xffffffffffffffffn));
   return landRefusal(pv, c, at, me) || landRefusal(pv, c, at + LAND_SLACK, me);
@@ -437,7 +438,7 @@ const someGone = (d) => d.gone.length + d.unread.length > 0;
 // deposits whose read failed, left out of the next block built (and read again for the one after)
 const skipDeposits = new Set();
 
-let firstSeen = null, lowGasAt = 0, waitingSaid = '', again = false;
+let firstSeen = null, lowGasAt = 0, waitingSaid = '', again = false, capsGiven = '';
 async function step() {
   await sync();
   if (!(await inStep())) return;
@@ -449,6 +450,9 @@ async function step() {
   // the block's time: the latest Ethereum block's, never earlier than the last block named
   const now = Math.max(num(blk.timestamp), lastTime), baseFee = BigInt(blk.baseFeePerGas || 0);
   for (const i of [...forced.keys()]) if (i < done) forced.delete(i);
+  // the caps the contract holds in force at the block's time (its governance sets them): spends are judged by them, and the block names them
+  const caps = capsOf(await one('capsAt', [now]));
+  if (caps.join() !== capsGiven) { await node('POST', '/caps', { caps }); capsGiven = caps.join(); log({ caps }); }
   const { ready } = await node('GET', `/mempool?safeUntil=${now + RECLAIM_MARGIN}`);
   // the queue's entries this block takes: a few at a time as they come, oldest first, and always every one the contract needs it to
   let take = 0, skip = 0, overdue = 0, late = false;
@@ -494,7 +498,7 @@ async function step() {
   const excludeDeposits = [...skipDeposits].map(unkept);
   skipDeposits.clear();
   const passedOver = Array.from({ length: skip }, (_, k) => forced.get(done + k).payload);
-  const built = await node('POST', '/build', { time: now, feeTo: FEE_TO, take, skip, max: MAX_SPENDS, maxBytes: LAND_BYTES - PROOF_BYTES, safeUntil: now + RECLAIM_MARGIN, excludeDeposits });
+  const built = await node('POST', '/build', { time: now, feeTo: FEE_TO, caps, take, skip, max: MAX_SPENDS, maxBytes: LAND_BYTES - PROOF_BYTES, safeUntil: now + RECLAIM_MARGIN, excludeDeposits });
   const height = nodeHeight + 1, pv = built.publicValues;
   log({ built: height, spends: built.includes.length, queueTaken: take, queueDue: overdue, deposits: bytesOf(built.lists.deposits).length / DEPOSIT_LEN, ...(skip ? { passedOver: skip } : {}), ...(late ? { backlogged: true } : {}) });
   // nothing is proven that the contract would refuse for what it holds now: its queue hash where the block leaves the queue, every deposit the
@@ -589,8 +593,8 @@ async function main() {
   TURNS = await one('TURNS');
   TOKENS = (await Promise.all(['TAC', 'DAI', 'WSTETH', 'tacToken'].map((n) => one(n)))).map((a) => String(a).toLowerCase());
   if (deadEnd(FEE_TO)) throw new Error(`FEE_TO ${FEE_TO} is the contract or a token it holds: a landing that names it is refused`);
-  // the caps the contract was deployed with, in value units: its genesis commits them, and the node's must too
-  const caps = (await Promise.all(['ETH_CAP', 'TAC_CAP', 'DAI_CAP', 'WSTETH_CAP'].map((n) => one(n)))).map(String);
+  // the caps the contract holds now, in value units, which the node judges spends by until the first step gives it those of a block's time
+  const caps = capsOf(await one('caps'));
   const spendVk = await one('SPEND_VK');
   // the hash leg reads what its entry (SHRINK, whose code hash it holds) recorded, so its settlement is made there and nowhere else
   let shrinkCodehash = null;

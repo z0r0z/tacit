@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sha256, concatBytes } from '../dapp/vendor/tacit-deps.min.js';
-import { ABI, decodeLand, readLand, landCalldata, landRefusal, stuckAt, landInputFromTrace, listsMatch, listHash, memoHash, calldata, calldataOf, returned, encode, decode, eventArgs, topic, errorName, hexOf, bytesOf, wordOf } from '../starfish-leader/abi.mjs';
+import { ABI, decodeLand, readLand, landCalldata, landRefusal, stuckAt, capsOf, landInputFromTrace, listsMatch, listHash, memoHash, calldata, calldataOf, returned, encode, decode, eventArgs, topic, errorName, hexOf, bytesOf, wordOf } from '../starfish-leader/abi.mjs';
 import { archiveEntry, loadArchive } from '../starfish-leader/archive.mjs';
 import { exitsIn, movesIn, splitKey } from '../starfish-leader/exits.mjs';
 import { feeTerms, quote, blockReady, landCover } from '../starfish-leader/fees.mjs';
@@ -40,7 +40,7 @@ assert.deepEqual(decode(['bytes[]'], encode(['bytes[]'], [[b(3, 1), b(0, 0), b(4
 
 // public values whose words 4 to 8, 15 and 16 commit these lists, as the block program's do
 function committed(state, root, l) {
-  const pv = b(32 * 17, 9);
+  const pv = b(32 * 18, 9);
   pv.set(w(state), 32);
   pv.set(w(root), 96);
   const leaves = bytesOf(l.leaves), memos = bytesOf(l.memos), n = leaves.length / 32, items = new Uint8Array(64 * n);
@@ -104,13 +104,18 @@ await assert.rejects(readLand({ to: RELAY, input: hexOf(real) }, expect, { block
 
 const ME = '0x' + 'aa'.repeat(20), LEAD = '0x' + 'bb'.repeat(20), NONE = '0x' + '00'.repeat(20), T = 1_000_000;
 // public values naming time t (word 12, after whom its tips go to) and leaving the queue at `done` (word 10)
-const timed = (t, done) => { const x = b(32 * 17, 0); x.set(encode(['uint256'], [BigInt(done)]), 320); x.set(encode(['uint256'], [(BigInt(ME) << 64n) | BigInt(t)]), 384); return x; };
-const onChain = { lastLanded: T - 2000, lastTime: T - 30, queueDone: 0, queued: 0, queuedAt: () => T - 100, lead: NONE, window: 600, forceDelay: 600, maxForced: 16, overdueSlack: 600, timeWindow: 3600 };
+const timed = (t, done) => { const x = b(32 * 18, 0); x.set(encode(['uint256'], [BigInt(done)]), 320); x.set(encode(['uint256'], [(BigInt(ME) << 64n) | BigInt(t)]), 384); return x; };
+const onChain = { lastLanded: T - 2000, lastTime: T - 30, queueDone: 0, queued: 0, queuedAt: () => T - 100, lead: NONE, window: 600, forceDelay: 600, maxForced: 16, overdueSlack: 600, timeWindow: 3600, caps: '0x' + '00'.repeat(32) };
 const refusal = (t, done, at, more = {}) => landRefusal(timed(t, done), { ...onChain, ...more }, at, ME);
 assert.equal(refusal(T, 0, T + 30), null, 'out of the leader\'s window with nothing queued, only the time counts');
 assert.equal(refusal(T, 0, T + 3600), null);
 assert.match(refusal(T, 0, T + 3601), /its time/, 'a time more than TIME_WINDOW before the landing');
 assert.match(refusal(T, 0, T - 1), /its time/, 'a time after the landing');
+// word 17: the caps the block took deposits in under, which must be those the contract holds in force at its time
+assert.match(refusal(T, 0, T + 30, { caps: '0x' + 'ff'.repeat(32) }), /the caps it names/, 'caps other than those in force');
+assert.equal(refusal(T, 0, T + 30, { caps: '0x' + '00'.repeat(32) }), null);
+const packed = '0x' + 'ffffffffffffffff' + (10n ** 13n).toString(16).padStart(16, '0') + (25n * 10n ** 11n).toString(16).padStart(16, '0') + '000000003b9aca00';
+assert.deepEqual(capsOf(packed), ['18446744073709551615', '10000000000000', '2500000000000', '1000000000'], 'four caps, ETH\'s in the top bits');
 assert.match(refusal(T - 31, 0, T), /its time/, 'a time before the last block\'s');
 // one entry, posted at T - 100: overdue once FORCE_DELAY old by the block's time, or by the clock less OVERDUE_SLACK
 const q1 = { queued: 1 };
@@ -161,7 +166,7 @@ assert.equal(at(T, { queuedAt: () => T - 6 * DAY }), false, 'an entry overdue fo
 
 // ──────────────────── the archive and the exits ────────────────────
 
-const pvOf = (from, to) => { const x = b(32 * 17, 0); x.set(w(from), 0); x.set(w(to), 32); return x; };
+const pvOf = (from, to) => { const x = b(32 * 18, 0); x.set(w(from), 0); x.set(w(to), 32); return x; };
 const arch = new Map([1, 2, 3].map((h) => [h, JSON.stringify(archiveEntry(pvOf(h, h + 1), lists, { ethBlock: 100 + h }))]));
 const read = (h) => arch.get(h) ?? null;
 const seq = loadArchive(3, read);

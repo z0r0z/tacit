@@ -49,7 +49,7 @@ contract DeployTacitBlocksV2ForkTest is Test {
         c.shrink = entry;
         c.relation = bytes32(uint256(0x5bd));
         c.emptyRoot = bytes32(uint256(0xe0));
-        c.caps = [uint256(10 ether), 100_000 ether, 10_000 ether, 10 ether];
+        c.caps = [uint256(10 ether), 100_000 ether, 25_000 ether, 10 ether];
         c.window = 600;
         c.forceDelay = 1 hours;
         c.leader = leader;
@@ -82,10 +82,10 @@ contract DeployTacitBlocksV2ForkTest is Test {
         assertEq(FixedTurns(d.turns).LEADER(), leader);
         assertEq(chain.WINDOW(), 600);
         assertEq(chain.FORCE_DELAY(), 1 hours);
-        assertEq(chain.ETH_CAP(), 1e9, "10 ETH in value units");
-        assertEq(chain.TAC_CAP(), 1e13);
-        assertEq(chain.DAI_CAP(), 1e12);
-        assertEq(chain.WSTETH_CAP(), 1e9);
+        assertEq(chain.capOf(chain.ETH_ASSET()), 1e9, "10 ETH in value units");
+        assertEq(chain.capOf(chain.TAC_ASSET()), 1e13);
+        assertEq(chain.capOf(chain.DAI_ASSET()), 25e11);
+        assertEq(chain.capOf(chain.WSTETH_ASSET()), 1e9);
         assertEq(address(d.boxes.CHAIN()), address(chain));
         assertEq(address(d.boxes.LIVE()), c.live);
         assertEq(d.boxes.LIVE_TAC(), c.tac, "the live chain's TAC is the chain's");

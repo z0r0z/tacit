@@ -2,7 +2,7 @@
 //! blocks needs, and the input of the next block.
 //!
 //! A leader runs one to build blocks; an indexer runs one to serve the lists wallets scan (whole, so no query names a note); anyone runs
-//! one to check that each landed block moved the state the way its proof says. `Node::land` takes a landed block's seventeen public words
+//! one to check that each landed block moved the state the way its proof says. `Node::land` takes a landed block's eighteen public words
 //! and the lists its `land` calldata carries (`Published`), checks every list against the hash the words commit, replays them (the leaves
 //! into the note tree in order, the nullifiers into the nullifier tree in order, the root into the recent roots, the queue's position and
 //! every asset's pool from the words) and refuses a block whose replay does not reach the state digest its proof committed. So what the
@@ -90,7 +90,7 @@ impl<R: Relation> NoteTree<R> {
     }
 }
 
-/// What a landed block publishes: its seventeen public words and the lists its `land` calldata carries, in the block program's
+/// What a landed block publishes: its eighteen public words and the lists its `land` calldata carries, in the block program's
 /// committed order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Published {
@@ -184,6 +184,9 @@ pub struct Node<R> {
     /// Every note root a block ended at: what the landing contract takes an old anchor to be (`knownRoot`).
     pub roots: BTreeSet<[u8; 32]>,
     pub blocks: Vec<Landed>,
+    /// The caps the next block takes deposits in under, in asset order: the deployment's at first, then those the last block landed
+    /// named, or those the landing contract holds in force when a leader sets them before building (`caps`, its governance's).
+    pub caps: [u64; ASSETS],
 }
 
 impl<R> Clone for Node<R> {
@@ -195,6 +198,7 @@ impl<R> Clone for Node<R> {
             memos: self.memos.clone(),
             roots: self.roots.clone(),
             blocks: self.blocks.clone(),
+            caps: self.caps,
         }
     }
 }
@@ -205,13 +209,13 @@ impl<R: Relation> Node<R> {
         Node::genesis_capped(chain, [NO_CAP; ASSETS])
     }
 
-    /// The chain before any block, bound to `chain`, each asset's pool holding at most `caps` value units (in asset order): the landing
-    /// contract's genesis, which commits the caps it was deployed with.
+    /// The chain before any block, bound to `chain`, its first block taking deposits in under `caps` value units of each asset (in
+    /// asset order): the landing contract's genesis, with the caps it was deployed with.
     pub fn genesis_capped(chain: [u8; 32], caps: [u64; ASSETS]) -> Node<R> {
-        let state = State::genesis_capped::<R>(chain, caps);
+        let state = State::genesis::<R>(chain);
         let nf = NfTree::default();
         assert_eq!(nf.root(), state.nf_root, "the nullifier tree starts where the state does");
-        Node { state, nf, notes: NoteTree::default(), memos: vec![], roots: BTreeSet::new(), blocks: vec![] }
+        Node { state, nf, notes: NoteTree::default(), memos: vec![], roots: BTreeSet::new(), blocks: vec![], caps }
     }
 
     pub fn height(&self) -> u64 {
@@ -288,6 +292,7 @@ impl<R: Relation> Node<R> {
             return Err("the block's lists do not lead to the state its proof committed".into());
         }
         let first_leaf = self.notes.len();
+        let caps = out.caps;
         self.notes.append(&b.leaves);
         assert_eq!(self.notes.root(), next.notes.root, "the full note tree and the state's frontier agree");
         self.memos.extend(b.memos.iter().cloned());
@@ -295,6 +300,7 @@ impl<R: Relation> Node<R> {
         self.blocks.push(Landed { out, first_leaf, leaves: b.leaves.len() as u64, nullifiers: b.nullifiers.clone(), anchors: b.anchors.clone(), deposits: b.deposits.clone(), exits: b.exits.clone(), migrations: b.migrations.clone(), migration_totals: b.migration_totals.clone() });
         self.nf = nf;
         self.state = next;
+        self.caps = caps;
         Ok(())
     }
 
@@ -307,18 +313,18 @@ impl<R: Relation> Node<R> {
     }
 
     /// The next block of `own` spends, passing over the queue's next entries by their payload hashes `skipped` unread and reading the
-    /// entries after them, `queued`, at `time`, its tips paid to `fee_to`: the block program's input and what the program commits and
-    /// publishes for it.
+    /// entries after them, `queued`, at `time`, its tips paid to `fee_to`, taking deposits in under `caps`: the block program's input
+    /// and what the program commits and publishes for it.
     pub fn build(&self, own: &[SpendIn], skipped: &[[u8; 32]], queued: &[Vec<u8>], time: u64, fee_to: [u8; 20]) -> Result<Built, String> {
         let members: Vec<Vec<Option<NfMember>>> = queued.iter().map(|p| self.answers(p)).collect();
-        let (taken, keys) = plan::<Remembered<R>>(&self.state, own, skipped, queued, &members)?;
+        let (taken, keys) = plan::<Remembered<R>>(&self.state, &self.caps, own, skipped, queued, &members)?;
         if keys.iter().any(|k| self.spent(k)) {
             return Err("a note or deposit it spends is spent".into());
         }
         let mut nf = self.nf.clone();
         let nfw: Vec<NfWitness> = keys.iter().map(|k| nf.insert(k)).collect();
-        let input = BlockIn { prev: self.state.clone(), own: own.to_vec(), skipped: skipped.to_vec(), queued: queued.to_vec(), members, nfw, time, fee_to };
-        let (next, out, data) = apply::<Remembered<R>>(&input.prev, &input.own, &input.skipped, &input.queued, &input.members, &input.nfw, time, fee_to)?;
+        let input = BlockIn { prev: self.state.clone(), own: own.to_vec(), skipped: skipped.to_vec(), queued: queued.to_vec(), members, nfw, time, fee_to, caps: self.caps };
+        let (next, out, data) = apply::<Remembered<R>>(&input.prev, &input.own, &input.skipped, &input.queued, &input.members, &input.nfw, time, fee_to, self.caps)?;
         Ok(Built { input, out, data, taken, next })
     }
 

@@ -5,9 +5,10 @@
 // Wallets (the wallet crate, contracts/starfish/node/examples/test_wallet.rs) deposit in all four assets, send and exit through the node's API, and
 // post spends to the forced queue; DAI is capped, so of two deposits past the cap together the leader takes one and a queued one is passed over,
 // its deposit staying pending; a block lands through a relay contract whose own calldata carries a misleading land call beside the real one; the
-// leader restarts from its archive with a spend waiting; a deposit reclaimed while its block is proven is left out of the landing; and the turn
-// passing to another leader while a block is proven is found before its hash leg is settled. After every block the contract's state, note root,
-// height and pools equal the node's (its genesis built with the contract's caps), and at the end every exit and tip has been paid.
+// leader restarts from its archive with a spend waiting; a deposit reclaimed while its block is proven is left out of the landing; the turn
+// passing to another leader while a block is proven is found before its hash leg is settled; and governance raises DAI's cap, after which a
+// deposit past the old one comes in. After every block the contract's state, note root, height and pools equal the node's, each pool within the
+// caps in force, and at the end every exit and tip has been paid.
 //   (cd contracts/starfish/node && cargo build --features sham --bins --examples)   (cd contracts/starfish && forge build)
 //   node tests/starfish-leader-anvil.mjs        (CARGO_TARGET_DIR, NODE_BIN, WALLET_BIN say where the binaries are; VERBOSE=1 shows the leader)
 import assert from 'node:assert';
@@ -17,7 +18,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { keccak_256, sha256 } from '../dapp/vendor/tacit-deps.min.js';
-import { calldata, calldataOf, returned, decode, encode, landCalldata, topic, eventArgs, decodeLand, hexOf, bytesOf, wordOf } from '../starfish-leader/abi.mjs';
+import { calldata, calldataOf, returned, decode, encode, landCalldata, topic, eventArgs, decodeLand, hexOf, bytesOf, wordOf, capsOf } from '../starfish-leader/abi.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
@@ -154,10 +155,9 @@ async function main() {
   const view = async (name, args = [], to = blocks, contract = 'TacitBlocksV2') => returned(contract, name, await ethCall(to, calldata(contract, name, args)));
   const one = async (...a) => (await view(...a))[0];
   const switchedTac = await one('SWITCHED_TAC');
-  const caps = (await Promise.all(['ETH_CAP', 'TAC_CAP', 'DAI_CAP', 'WSTETH_CAP'].map((n) => one(n)))).map(String);
+  let caps = capsOf(await one('caps'));
   assert.deepEqual(caps.slice(2, 3), ['600000000000'], 'the contract keeps its caps in value units');
-  assert.equal(await one('state'), genesis(blocks, caps.join(',')).state, 'the node\'s genesis is the contract\'s, caps and all');
-  assert.notEqual(await one('state'), genesis(blocks).state, 'an uncapped genesis is not');
+  assert.equal(await one('state'), genesis(blocks).state, 'the node\'s genesis is the contract\'s (no cap is in the state)');
   assert.equal(await one('CHAIN'), genesis(blocks).chain);
   const setLead = (who) => tx(DEPLOYER, turns, calldataOf('setLead(address)', ['address'], [who]));
   const tokenOf = { [TAC]: tac, [DAI]: dai, [WSTETH]: wst };
@@ -416,6 +416,20 @@ writeFileSync(out + '.calls', lines.map((l) => JSON.stringify(l)).join('\\n') + 
   assert.equal(codehash, hexOf(keccak_256(bytesOf(await rpc('eth_getCode', [shrink, 'latest'])))), 'whose code hash the leg holds');
   assert.equal(started.shrinkCodehash, codehash, 'as the leader says at its start');
 
+  // ── block 10: governance raises DAI's cap; the leader takes the caps in force, and a deposit past the old cap comes in, the block naming the new
+  // caps (word 17) ──
+  await setLead(DEPLOYER);
+  await tx(DEPLOYER, blocks, execFileSync('cast', ['calldata', 'setCaps(uint256[4])', `[${max},${max},${12_000n * 10n ** 18n},${max}]`], { encoding: 'utf8' }).trim());
+  caps = capsOf(await one('caps'));
+  assert.deepEqual(caps.slice(2, 3), ['1200000000000'], 'DAI\'s cap raised');
+  const [daiPool] = await view('pools', [assetWord(DAI)]);
+  await submit(await deposit(ALICE, DAI, Number(600_000_000_000n - daiPool + 1_000_000_000n)));
+  await readyIs(1);
+  await setLead(LEADER.addr);
+  await landsNext(10, 'governance raised DAI\'s cap: a deposit past the old one came in');
+  assert.ok((await view('pools', [assetWord(DAI)]))[0] > 600_000_000_000n, 'DAI\'s pool past the cap it was deployed with');
+  assert.ok(logged((x) => x.caps && x.caps[2] === '1200000000000'), 'the leader gave the node the caps in force');
+
   // ── what was paid out ──
   const owed = (a, to) => one('owed', [assetWord(a), to]);
   await waitFor('every exit and tip paid out', async () => {
@@ -442,7 +456,7 @@ writeFileSync(out + '.calls', lines.map((l) => JSON.stringify(l)).join('\\n') + 
   assert.ok(!logged((x) => x.landFailed), 'no landing failed');
   // the wallets, rebuilt from their seeds and the published blocks alone, hold what the blocks gave them
   const [alice, bob] = [await wallet(ALICE, { kind: 'balance' }), await wallet(BOB, { kind: 'balance' })];
-  assert.equal(alice.height, 9);
+  assert.equal(alice.height, 10);
   assert.ok(BigInt(bob.balances[ETH - 1]) > 50_000_000n && BigInt(bob.balances[TAC - 1]) > 2_000_000_000n && BigInt(bob.balances[DAI - 1]) > 10_000_000_000n && BigInt(bob.balances[WSTETH - 1]) > 20_000_000n, JSON.stringify(bob));
   assert.ok(BigInt(alice.balances[TAC - 1]) > 90_000_000_000n, JSON.stringify(alice));
   // the fee quote is the block program's pricing at the contract's rates
@@ -454,7 +468,7 @@ writeFileSync(out + '.calls', lines.map((l) => JSON.stringify(l)).join('\\n') + 
   }
   assert.equal(fee.feeTo, LEADER.addr);
   assert.ok(BigInt(fee.assets[DAI - 1].tip) > 0n, 'a tip suggested in DAI at its price');
-  console.log(JSON.stringify({ ok: true, height: 9, state: (await api('GET', '/state')).state }));
+  console.log(JSON.stringify({ ok: true, height: 10, state: (await api('GET', '/state')).state }));
 }
 
 main().then(() => process.exit(0), (e) => { console.error(e); process.exit(1); });

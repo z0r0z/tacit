@@ -145,17 +145,17 @@ fn an_entry_that_stops_the_program_is_passed_over_unread() {
     let own = spend(&ch, DAI_ASSET, r1, [notes[2][0].1, Z], [leaf(5), Z], [0, 0, 2_000_000], Dest::None, [0, 0], 5).1;
     for queued in [vec![poison.clone()], vec![poison.clone(), send.clone()], vec![send.clone(), poison.clone()]] {
         let members: Vec<_> = queued.iter().map(|q| c.answers(q)).collect();
-        let read = catch_unwind(AssertUnwindSafe(|| plan::<Brittle>(&c.state, std::slice::from_ref(&own), &[], &queued, &members)));
+        let read = catch_unwind(AssertUnwindSafe(|| plan::<Brittle>(&c.state, &c.caps, std::slice::from_ref(&own), &[], &queued, &members)));
         assert!(read.is_err(), "a block that reads it stops");
     }
 
     let skipped = [payload_hash(&poison)];
     let members = vec![c.answers(&send)];
-    let (taken, keys) = plan::<Brittle>(&c.state, std::slice::from_ref(&own), &skipped, std::slice::from_ref(&send), &members).unwrap();
+    let (taken, keys) = plan::<Brittle>(&c.state, &c.caps, std::slice::from_ref(&own), &skipped, std::slice::from_ref(&send), &members).unwrap();
     assert_eq!(taken, vec![true]);
     let mut nfs = c.nfs.clone();
     let nfw: Vec<NfWitness> = keys.iter().map(|k| nfs.insert(k)).collect();
-    let input = BlockIn { prev: c.state.clone(), own: vec![own.clone()], skipped: skipped.to_vec(), queued: vec![send.clone()], members, nfw, time: T2, fee_to: LEADER };
+    let input = BlockIn { prev: c.state.clone(), own: vec![own.clone()], skipped: skipped.to_vec(), queued: vec![send.clone()], members, nfw, time: T2, fee_to: LEADER, caps: c.caps };
     let words = run::<Brittle>(&input.to_bytes()).unwrap();
     let built = c.clone().block_skipping(&skipped, &[own], &[send], T2, LEADER).unwrap();
     assert_eq!((words, built.out.skipped), (built.out.encode(), 1));
@@ -181,11 +181,11 @@ fn an_entry_one_leg_refuses_is_passed_over_unread() {
     assert_ne!(run::<Picky>(&read.input), taking, "the legs disagree");
     // nor can a builder satisfy both: built as the refusing leg sees it, the other leg disagrees the other way
     let members: Vec<_> = [&poison, &send].iter().map(|q| c.answers(q)).collect();
-    let (taken, keys) = plan::<Picky>(&c.state, &[], &[], &[poison.clone(), send.clone()], &members).unwrap();
+    let (taken, keys) = plan::<Picky>(&c.state, &c.caps, &[], &[], &[poison.clone(), send.clone()], &members).unwrap();
     assert_eq!(taken, vec![false, true]);
     let mut nfs = c.nfs.clone();
     let nfw: Vec<NfWitness> = keys.iter().map(|k| nfs.insert(k)).collect();
-    let refusing = BlockIn { prev: c.state.clone(), own: vec![], skipped: vec![], queued: vec![poison.clone(), send.clone()], members, nfw, time: T2, fee_to: LEADER }.to_bytes();
+    let refusing = BlockIn { prev: c.state.clone(), own: vec![], skipped: vec![], queued: vec![poison.clone(), send.clone()], members, nfw, time: T2, fee_to: LEADER, caps: c.caps }.to_bytes();
     assert!(run::<Picky>(&refusing).is_ok());
     assert_ne!(run::<Sham>(&refusing), run::<Picky>(&refusing));
 

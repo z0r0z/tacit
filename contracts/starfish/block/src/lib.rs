@@ -13,8 +13,9 @@
 //! - four assets, ETH, TAC, DAI and wstETH, each with a share pool as the live chain's TAC: an asset's notes count shares of its pool,
 //!   and a spend of notes gives the holders a fee in shares worth at least the asset's least (`MIN_FEE`); what a fee is worth above
 //!   the least is a tip, which the block pays to the address it names (`apply`'s `fee_to`) or leaves to the holders;
-//! - each asset's pool may be capped, the cap fixed in the genesis state the landing contract commits: a block takes a deposit in only
-//!   while its pool stays within the cap, and passes a queued one over otherwise (its deposit stays pending, reclaimable);
+//! - each asset's pool may be capped, by caps the landing contract's governance sets and the block names (`BlockIn::caps`, word
+//!   17), which the contract holds to those in force at the block's time: a block takes a deposit in only while its pool stays
+//!   within the cap, and passes a queued one over otherwise (its deposit stays pending, reclaimable);
 //! - a spend has two inputs and two outputs of one asset, and its deposit, exit and fee values are public values of its proof, so
 //!   there is no commitment to open;
 //! - hops into the v1 pool, locks and their claims and the blob path are gone: a spend moves value within the chain, exits it, or
@@ -56,9 +57,8 @@ pub const NF_LEVELS: usize = 32;
 /// How many of the latest note roots a block accepts as anchors without listing them.
 pub const RECENT: usize = 32;
 /// `State::to_bytes`: note root, leaf count (u64 BE), the 32 filled nodes, nullifier root, record count, recent roots, chain
-/// binding, the queue's position (u64 BE) and its hash there, then each asset's pool and shares in asset order (u64 BE each), then
-/// each asset's cap in asset order (u64 BE).
-pub const STATE_LEN: usize = 32 + 8 + 32 * TREE_DEPTH + 32 + 8 + 32 * RECENT + 32 + 8 + 32 + 16 * ASSETS + 8 * ASSETS;
+/// binding, the queue's position (u64 BE) and its hash there, then each asset's pool and shares in asset order (u64 BE each).
+pub const STATE_LEN: usize = 32 + 8 + 32 * TREE_DEPTH + 32 + 8 + 32 * RECENT + 32 + 8 + 32 + 16 * ASSETS;
 /// A spend's public values, 32-byte words (`Spend::from_publics`).
 pub const PUBLICS: usize = 10;
 /// `NfWitness::to_bytes`: low value, low next, low index (u64 BE), low path, slot path.
@@ -167,6 +167,15 @@ pub fn time_word(skipped: u32, fee_to: &[u8; 20], time: u64) -> [u8; 32] {
     w[..4].copy_from_slice(&skipped.to_be_bytes());
     w[4..24].copy_from_slice(fee_to);
     w[24..].copy_from_slice(&time.to_be_bytes());
+    w
+}
+
+/// Public word 17: the caps the block takes deposits in under, each asset's in asset order (u64 big-endian each, `NO_CAP` for none).
+pub fn caps_word(caps: &[u64; ASSETS]) -> [u8; 32] {
+    let mut w = [0u8; 32];
+    for (a, c) in caps.iter().enumerate() {
+        w[8 * a..8 * a + 8].copy_from_slice(&c.to_be_bytes());
+    }
     w
 }
 
@@ -638,8 +647,7 @@ fn exit_fee(worth: u128) -> u128 {
 
 /// What a block moves: the note tree, the nullifier tree's root and record count, the last `RECENT` note roots, newest last (an
 /// unused slot is zero, which no note root is), the chain's binding, which every spend's body carries so a spend made for one
-/// deployment is void on another, the landing contract's queue as far as the chain has taken it, and every asset's pool; and what no
-/// block moves, each asset's cap.
+/// deployment is void on another, the landing contract's queue as far as the chain has taken it, and every asset's pool.
 #[derive(Clone, Debug, PartialEq)]
 pub struct State {
     pub notes: Notes,
@@ -651,22 +659,12 @@ pub struct State {
     pub queue_hash: [u8; 32],
     /// In asset order.
     pub pools: [Pool; ASSETS],
-    /// The most value units each asset's pool may hold, in asset order (`NO_CAP` for none): fixed at genesis, which the landing
-    /// contract commits from its own caps, and the same in every state after. A block takes a deposit in only while its pool, counting
-    /// what comes in to it, stays within the cap.
-    pub caps: [u64; ASSETS],
 }
 
 impl State {
-    /// The state before any block, for a chain bound to `chain` that caps no asset.
+    /// The state before any block, for a chain bound to `chain`: the landing contract's genesis.
     pub fn genesis<R: Relation>(chain: [u8; 32]) -> State {
-        State::genesis_capped::<R>(chain, [NO_CAP; ASSETS])
-    }
-
-    /// The state before any block, for a chain bound to `chain` whose pools hold at most `caps` value units (in asset order): the
-    /// landing contract's genesis.
-    pub fn genesis_capped<R: Relation>(chain: [u8; 32], caps: [u64; ASSETS]) -> State {
-        let mut s = State { notes: Notes::empty::<R>(), nf_root: nf_genesis_root(), nf_size: 1, recent: [[0u8; 32]; RECENT], chain, queue_len: 0, queue_hash: [0u8; 32], pools: [Pool::default(); ASSETS], caps };
+        let mut s = State { notes: Notes::empty::<R>(), nf_root: nf_genesis_root(), nf_size: 1, recent: [[0u8; 32]; RECENT], chain, queue_len: 0, queue_hash: [0u8; 32], pools: [Pool::default(); ASSETS] };
         s.remember(s.notes.root);
         s
     }
@@ -702,9 +700,6 @@ impl State {
             b.extend_from_slice(&p.pool.to_be_bytes());
             b.extend_from_slice(&p.shares.to_be_bytes());
         }
-        for c in &self.caps {
-            b.extend_from_slice(&c.to_be_bytes());
-        }
         b
     }
 
@@ -733,7 +728,6 @@ impl State {
             queue_len: u(at + 32),
             queue_hash: w(at + 40),
             pools: core::array::from_fn(|a| Pool { pool: u(at + 72 + 16 * a), shares: u(at + 80 + 16 * a) }),
-            caps: core::array::from_fn(|a| u(at + 72 + 16 * ASSETS + 8 * a)),
         })
     }
 
@@ -755,7 +749,7 @@ pub fn list_hash<T: AsRef<[u8]>>(tag: u8, items: &[T]) -> [u8; 32] {
 }
 
 
-/// What a block proof commits, as seventeen 32-byte words (`encode`), in the landing contract's order. How many spends a block holds
+/// What a block proof commits, as eighteen 32-byte words (`encode`), in the landing contract's order. How many spends a block holds
 /// is not among them, and each list's length is in its hash.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlockOut {
@@ -792,9 +786,12 @@ pub struct BlockOut {
     /// words 15 and 16.
     pub migrations_hash: [u8; 32],
     pub migration_totals_hash: [u8; 32],
+    /// The caps the block took deposits in under (`BlockIn::caps`), word 17: the landing contract holds them to those in force at the
+    /// block's time.
+    pub caps: [u64; ASSETS],
 }
 
-pub const BLOCK_WORDS: usize = 17;
+pub const BLOCK_WORDS: usize = 18;
 
 impl BlockOut {
     pub fn words(&self) -> [[u8; 32]; BLOCK_WORDS] {
@@ -816,6 +813,7 @@ impl BlockOut {
             pools_word(&self.pools[2], &self.pools[3]),
             self.migrations_hash,
             self.migration_totals_hash,
+            caps_word(&self.caps),
         ]
     }
 
@@ -823,7 +821,7 @@ impl BlockOut {
         self.words().concat()
     }
 
-    /// The block whose words `b` is, when it is exactly seventeen words that `encode` could write.
+    /// The block whose words `b` is, when it is exactly eighteen words that `encode` could write.
     pub fn decode(b: &[u8]) -> Option<BlockOut> {
         if b.len() != 32 * BLOCK_WORDS {
             return None;
@@ -850,6 +848,7 @@ impl BlockOut {
             pools: core::array::from_fn(|a| Pool { pool: u(32 * 13 + 16 * a), shares: u(32 * 13 + 16 * a + 8) }),
             migrations_hash: w(15),
             migration_totals_hash: w(16),
+            caps: core::array::from_fn(|a| u(32 * 17 + 8 * a)),
         })
     }
 }
@@ -1155,7 +1154,7 @@ struct Chosen {
     queue_hash: [u8; 32],
 }
 
-fn choose<R: Relation>(prev: &State, own: &[SpendIn], skipped: &[[u8; 32]], queued: &[Vec<u8>], members: &[Vec<Option<NfMember>>]) -> Result<Chosen, String> {
+fn choose<R: Relation>(prev: &State, caps: &[u64; ASSETS], own: &[SpendIn], skipped: &[[u8; 32]], queued: &[Vec<u8>], members: &[Vec<Option<NfMember>>]) -> Result<Chosen, String> {
     if own.is_empty() && skipped.is_empty() && queued.is_empty() {
         return Err("an empty block".into());
     }
@@ -1188,7 +1187,7 @@ fn choose<R: Relation>(prev: &State, own: &[SpendIn], skipped: &[[u8; 32]], queu
     for (i, e) in &effects_all {
         held[e.asset].0 += e.paid_in as u128;
         held[e.asset].1 += e.shares_in as u128;
-        if e.paid_in > 0 && held[e.asset].0 > prev.caps[e.asset] as u128 {
+        if e.paid_in > 0 && held[e.asset].0 > caps[e.asset] as u128 {
             return Err(format!("spend {i}: a deposit that takes its pool past the asset's cap"));
         }
     }
@@ -1196,7 +1195,7 @@ fn choose<R: Relation>(prev: &State, own: &[SpendIn], skipped: &[[u8; 32]], queu
         let e = &c.effects;
         let (p, s) = (held[e.asset].0 + e.paid_in as u128, held[e.asset].1 + e.shares_in as u128);
         let max = u64::MAX as u128;
-        if (e.paid_in > 0 && p > prev.caps[e.asset] as u128) || p > max || s > max || !R::verify(&c.publics, &queued[j][c.proof.0..c.proof.1]) {
+        if (e.paid_in > 0 && p > caps[e.asset] as u128) || p > max || s > max || !R::verify(&c.publics, &queued[j][c.proof.0..c.proof.1]) {
             return false;
         }
         held[e.asset] = (p, s);
@@ -1222,9 +1221,9 @@ fn choose<R: Relation>(prev: &State, own: &[SpendIn], skipped: &[[u8; 32]], queu
 
 /// Which posted entries a block takes and the keys it enters into the nullifier tree, smallest first: what whoever builds the block
 /// needs to make the witnesses `apply` takes. It checks everything `apply` checks before the trees, and that no key comes twice.
-/// `taken[j]` is for `queued[j]`: entries passed over have no say.
-pub fn plan<R: Relation>(prev: &State, own: &[SpendIn], skipped: &[[u8; 32]], queued: &[Vec<u8>], members: &[Vec<Option<NfMember>>]) -> Result<(Vec<bool>, Vec<[u8; 32]>), String> {
-    let c = choose::<R>(prev, own, skipped, queued, members)?;
+/// `taken[j]` is for `queued[j]`: entries passed over have no say. `caps` are the caps the block takes deposits in under.
+pub fn plan<R: Relation>(prev: &State, caps: &[u64; ASSETS], own: &[SpendIn], skipped: &[[u8; 32]], queued: &[Vec<u8>], members: &[Vec<Option<NfMember>>]) -> Result<(Vec<bool>, Vec<[u8; 32]>), String> {
+    let c = choose::<R>(prev, caps, own, skipped, queued, members)?;
     let mut keys: Vec<[u8; 32]> = c.effects.iter().flat_map(|(_, e)| e.nullifiers.iter().copied()).collect();
     keys.sort();
     if keys.windows(2).any(|w| w[0] == w[1]) {
@@ -1253,7 +1252,8 @@ struct Flow {
 /// every spend taken, against the tree as the smaller ones left it: keys enter in ascending order, so the tree is a function of the
 /// published list alone. `fee_to` is who the block's tips are paid to: each asset's tips, every spend's rounded down, leave its pool as
 /// one exit record to it; zero leaves them in the pools. `time` and `fee_to` are whoever proves the block's to choose: the program
-/// reads neither (the landing contract bounds the time).
+/// reads neither (the landing contract bounds the time). `caps` are each asset's cap the block takes deposits in under (`NO_CAP`
+/// for none), which the block names (word 17) and the landing contract holds to those in force at the block's time.
 #[allow(clippy::too_many_arguments)]
 pub fn apply<R: Relation>(
     prev: &State,
@@ -1264,10 +1264,11 @@ pub fn apply<R: Relation>(
     nfw: &[NfWitness],
     time: u64,
     fee_to: [u8; 20],
+    caps: [u64; ASSETS],
 ) -> Result<(State, BlockOut, BlockData), String> {
     let n = own.len();
     let who = |i: usize| if i < n { format!("spend {i}") } else { format!("forced spend {}", i - n) };
-    let c = choose::<R>(prev, own, skipped, queued, members)?;
+    let c = choose::<R>(prev, &caps, own, skipped, queued, members)?;
     let mut outputs: Vec<([u8; 32], [u8; 32])> = vec![];
     let mut spent: Vec<(usize, [u8; 32])> = vec![];
     let mut lists = BlockData::default();
@@ -1346,7 +1347,7 @@ pub fn apply<R: Relation>(
             _ => lists.migration_totals.push(migration_total(&to, &asset, amount)),
         }
     }
-    let mut next = State { notes, nf_root, nf_size, recent: prev.recent, chain: prev.chain, queue_len: c.queue_len, queue_hash: c.queue_hash, pools, caps: prev.caps };
+    let mut next = State { notes, nf_root, nf_size, recent: prev.recent, chain: prev.chain, queue_len: c.queue_len, queue_hash: c.queue_hash, pools };
     next.remember(next.notes.root);
     let out = BlockOut {
         prev: prev.digest(),
@@ -1367,6 +1368,7 @@ pub fn apply<R: Relation>(
         pools,
         migrations_hash: list_hash(6, &lists.migrations),
         migration_totals_hash: list_hash(7, &lists.migration_totals),
+        caps,
     };
     Ok((next, out, lists))
 }
@@ -1387,6 +1389,8 @@ pub struct BlockIn {
     pub time: u64,
     /// Who the block's tips are paid to (zero: no one, and they stay in the pools).
     pub fee_to: [u8; 20],
+    /// Each asset's cap the block takes deposits in under, in asset order (`NO_CAP` for none).
+    pub caps: [u64; ASSETS],
 }
 
 /// Reads `BlockIn` bytes front to back.
@@ -1410,7 +1414,7 @@ impl<'a> Reader<'a> {
 }
 
 impl BlockIn {
-    /// The state, the time (u64 BE), who the tips are paid to (20 bytes), then each list as a u32 BE count and its items, in the
+    /// The state, the time (u64 BE), who the tips are paid to (20 bytes), each asset's cap (u64 BE each), then each list as a u32 BE count and its items, in the
     /// order own, skipped, queued, members, nfw: a spend as its public values, then its proof and its data each with a u32 BE length;
     /// an entry passed over as its 32-byte payload hash; a posted entry with a u32 BE length; a posted entry's answers as a count,
     /// each a byte (0 none, 1 a member) and the member's bytes after a 1; a nullifier witness as its bytes.
@@ -1421,6 +1425,9 @@ impl BlockIn {
         let mut b = self.prev.to_bytes();
         b.extend_from_slice(&self.time.to_be_bytes());
         b.extend_from_slice(&self.fee_to);
+        for c in &self.caps {
+            b.extend_from_slice(&c.to_be_bytes());
+        }
         count(&mut b, self.own.len());
         for s in &self.own {
             b.extend(s.publics.concat());
@@ -1465,6 +1472,10 @@ impl BlockIn {
         let prev = State::from_bytes(r.take(STATE_LEN)?)?;
         let time = u64::from_be_bytes(r.take(8)?.try_into().ok()?);
         let fee_to: [u8; 20] = r.take(20)?.try_into().ok()?;
+        let mut caps = [0u64; ASSETS];
+        for c in &mut caps {
+            *c = u64::from_be_bytes(r.take(8)?.try_into().ok()?);
+        }
         let mut own = vec![];
         for _ in 0..r.count()? {
             let p = r.take(32 * PUBLICS)?;
@@ -1497,15 +1508,15 @@ impl BlockIn {
         for _ in 0..r.count()? {
             nfw.push(NfWitness::from_bytes(r.take(NF_WITNESS_LEN)?)?);
         }
-        r.0.is_empty().then_some(BlockIn { prev, own, skipped, queued, members, nfw, time, fee_to })
+        r.0.is_empty().then_some(BlockIn { prev, own, skipped, queued, members, nfw, time, fee_to, caps })
     }
 }
 
-/// The block program: a block's input (`BlockIn::to_bytes`) to the seventeen words its proof commits (`BlockOut::encode`), or why
+/// The block program: a block's input (`BlockIn::to_bytes`) to the eighteen words its proof commits (`BlockOut::encode`), or why
 /// there is no block. A zkVM guest commits what this returns.
 pub fn run<R: Relation>(input: &[u8]) -> Result<Vec<u8>, String> {
     let b = BlockIn::from_bytes(input).ok_or("input that is no block's")?;
-    let (_, out, _) = apply::<R>(&b.prev, &b.own, &b.skipped, &b.queued, &b.members, &b.nfw, b.time, b.fee_to)?;
+    let (_, out, _) = apply::<R>(&b.prev, &b.own, &b.skipped, &b.queued, &b.members, &b.nfw, b.time, b.fee_to, b.caps)?;
     Ok(out.encode())
 }
 

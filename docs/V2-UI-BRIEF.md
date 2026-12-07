@@ -42,9 +42,10 @@ Full spec: `docs/TACITBLOCKS-V2.md` (read "What it is", "Changed", "Forced spend
   - On top of that, a tip pays the leader, who pays the gas; the node quotes it (`GET /fee`).
   - An exit leaves 0.1% in the pool.
   - Show one fee number with a breakdown on tap.
-- **Caps.** Each asset's pool has a cap fixed at deployment (a pilot amount, still to be set). Read it live from `GET /fee` (`cap`), not
-  from a constant. A deposit that would pass the cap waits, and its depositor can take it back after 7 days. Show the room left, and stop
-  a deposit that doesn't fit before the user signs.
+- **Caps.** Each asset's pool has a cap, which the ops multisig can change at any time (pilot start: 10 ETH, 100,000 TAC, 25,000 DAI,
+  10 wstETH). Read it live from `GET /fee` (`cap`) or the contract's `capOf(asset)`, never from a constant. A deposit that would pass the
+  cap is refused by the contract; one that was made but no longer fits (the cap lowered, or others taken in first) can be taken back at
+  once. Show the room left, and stop a deposit that doesn't fit before the user signs. A cap never holds anyone in: exits always work.
 - **Deposits.** One transaction:
   - ETH: the chain's `deposit` with value.
   - TAC and wstETH: an EIP-2612 permit to the zap.

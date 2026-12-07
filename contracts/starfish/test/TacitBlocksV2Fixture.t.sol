@@ -5,9 +5,10 @@ import {Test} from "forge-std/Test.sol";
 import {TacitBlocksV2} from "../src/TacitBlocksV2.sol";
 import {BlockVerifierStub, TurnsStub, TokenV2} from "./TacitBlocksV2.t.sol";
 
-/// @notice Lands what the block program makes: test/fixtures/tacit-blocks-v2.json holds three blocks as `contracts/starfish/block`
+/// @notice Lands what the block program makes: test/fixtures/tacit-blocks-v2.json holds four blocks as `contracts/starfish/block`
 ///         (tacit-block-v2, its test `fixture`) commits and publishes them under a stand-in relation. The block proofs are stubs;
-///         what this checks is that the contract and the program agree on every word and list: the genesis state with its caps,
+///         what this checks is that the contract and the program agree on every word and list: the genesis state, the caps each
+///         block names (governance setting them anew before the fourth),
 ///         deposit records in every asset, the forced-spend queue and its headers, a deposit the program passes over at its cap,
 ///         outputs and memos, nullifiers, exits and tips, every asset's pool, and a third block that, after a week with no landing,
 ///         passes over two queue entries unread (word 12 counts them, and the queue hash it reaches is the contract's): the
@@ -84,6 +85,19 @@ contract TacitBlocksV2FixtureTest is Test {
             vm.warp(vm.parseJsonUint(json, string.concat(k, ".time")));
             TacitBlocksV2.Lists memory l = _lists(k);
             bytes memory words = vm.parseJsonBytes(json, string.concat(k, ".publicValues"));
+            // the caps the block names (word 17): governance sets them first where they are not those in force
+            uint256[] memory caps = vm.parseJsonUintArray(json, string.concat(k, ".caps"));
+            bytes32 packed = bytes32((caps[0] << 192) | (caps[1] << 128) | (caps[2] << 64) | caps[3]);
+            assertEq(bytes32(_slice(words, 17 * 32, 32)), packed, "word 17 is the block's caps");
+            if (chain.capsAt(block.timestamp) != packed) {
+                assertEq(i, 3, "only the fourth block's caps are new");
+                uint256[4] memory base;
+                for (uint256 a; a < 4; ++a) {
+                    base[a] = caps[a] == type(uint64).max ? type(uint256).max : caps[a] * UNIT;
+                }
+                vm.prank(gov);
+                chain.setCaps(base);
+            }
             // word 12's first four bytes: how many queue entries the block passed over unread
             uint256 skipped = vm.parseJsonUint(json, string.concat(k, ".skipped"));
             assertEq(uint256(bytes32(_slice(words, 12 * 32, 32))) >> 224, skipped, "the entries passed over");

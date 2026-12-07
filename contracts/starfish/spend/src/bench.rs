@@ -57,19 +57,19 @@ impl Chain {
 
     /// The block program's input for `own`, as a leader builds it.
     pub fn input(&self, own: Vec<SpendIn>, time: u64) -> BlockIn {
-        let (_, keys) = blk::plan::<SpendRelation>(&self.state, &own, &[], &[], &[]).unwrap();
+        let (_, keys) = blk::plan::<SpendRelation>(&self.state, &[blk::NO_CAP; blk::ASSETS], &own, &[], &[], &[]).unwrap();
         let mut t = self.nfs.clone();
         let nfw = keys.iter().map(|k| t.insert(k)).collect();
-        BlockIn { prev: self.state.clone(), own, skipped: vec![], queued: vec![], members: vec![], nfw, time, fee_to: [0u8; 20] }
+        BlockIn { prev: self.state.clone(), own, skipped: vec![], queued: vec![], members: vec![], nfw, time, fee_to: [0u8; 20], caps: [blk::NO_CAP; blk::ASSETS] }
     }
 
     /// Lands `b` natively: the chain moves.
     pub fn land(&mut self, b: &BlockIn) {
-        let (_, keys) = blk::plan::<SpendRelation>(&b.prev, &b.own, &[], &[], &[]).unwrap();
+        let (_, keys) = blk::plan::<SpendRelation>(&b.prev, &b.caps, &b.own, &[], &[], &[]).unwrap();
         for k in &keys {
             self.nfs.insert(k);
         }
-        let (next, _, data) = blk::apply::<SpendRelation>(&b.prev, &b.own, &b.skipped, &b.queued, &b.members, &b.nfw, b.time, b.fee_to).unwrap();
+        let (next, _, data) = blk::apply::<SpendRelation>(&b.prev, &b.own, &b.skipped, &b.queued, &b.members, &b.nfw, b.time, b.fee_to, b.caps).unwrap();
         self.state = next;
         self.leaves.extend(data.outputs.iter().map(|o| digest_of(o[..32].try_into().unwrap()).unwrap()));
     }
