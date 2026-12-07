@@ -50,3 +50,27 @@ exporter) and the verification procedure (the key absorb, the single-shard path,
    another statement digest, a truncated packet and one byte appended; Ziren's native verifier gives the same verdict on every one
    sampled. The one accepted is a chip's opened local cumulative sum, which neither verifier reads (`probe-lcs.py`: all seven chips;
    OPSuccinct's README says so of these sums).
+
+## Four assets, both legs real, on Ziren main, 2026-12-07
+
+The four-asset program (each asset a share pool) proven twice and landed on the four-asset `TacitBlocksV2` on a local Osaka node
+that enforces the 16,777,216-gas transaction cap:
+
+1. `zmain2-shrink.sh` (first box): the one-deposit block on Ziren main (compressed in 1,068 s, 12.0M cycles), main's compact shrink
+   (checked by main's own verifier), exported, compiled and built as a two-step verifier (`--two-step`; the generator with
+   `ziren-main-port.diff` applied, which includes the two-step build).
+2. `setup4.sh` then `sp1-praxis.sh` / `sp1-praxis2.sh` (second box, 64 cores, which reaches IPFS): SP1's v6.1.0 Groth16 files with
+   the proving and verifying keys swapped for the Tacit Praxis ceremony's sealed ones (`SP1_GROTH16_CIRCUIT_PATH`), the same block
+   proven in 229 s and checked against the Praxis verifying key (`SP1_GROTH16_VK`); the proof names the key's hash, `0x37a97008`.
+   Its public values equal the Ziren run's byte for byte.
+3. `e2e-v2.sh` (first box): the two-step verifier deployed (37 kernels; 132.2M gas of deployment over many transactions),
+   `begin` then `finish` settle the proof, the chain deployed with `SP1_KEY=praxis`, and the block landed with `ZIREN_TWO_STEP=true`.
+
+| Transaction | Gas | Calldata | Under the cap by |
+| --- | --- | --- | --- |
+| `begin` (zero-run packet) | 15,529,649 | 222,596 bytes | 1,247,567 |
+| `finish` (the recorded context) | 11,854,200 | 280,388 bytes | 4,923,016 |
+| `land` (SP1 checked inside, no Ziren packet) | 403,218 | 2,884 bytes | |
+
+The contract's state after the landing is the program's (`0xfae3d6ad…`). Under EIP-7976's 64 gas/byte calldata floor `finish`
+would need 21,000 + 64 × 280,388 = 17.97M, over the cap: `finish` must carry less than the whole context before that fork.
