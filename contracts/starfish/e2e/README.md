@@ -29,3 +29,24 @@ Memory: Ziren's CPU prover sizes its shards from the machine's whole memory (94 
 container allows 64 GiB, so blocks past one spend were killed for memory. With one shard batch at a time
 (`ziren-block/host ... --shard-batch 1`) a two-deposit block (22M cycles) proved in 1,449 s at about 33 GB. Production proves on
 Ziren's GPU prover. `ziren-host.sh` is the benchmark wrapper the hosts' cycle counts came from.
+
+## On Ziren main (post-quantum), 2026-12-07
+
+The commit above (`d1932fd9`) still proves cross-shard memory with a septic-curve sum; Ziren main (`d991994c`, after PR #597)
+replaces it with a hash chain under a global challenge and moves the challenge field to the quintic extension (X^5 + X^2 - 1), and
+its zerocheck opens with a univariate skip. OPSuccinct's generator has no build for it, so `ziren-main-port.diff` ports it (against
+OPSuccinct `f7fcb14`, with `Cargo.toml` pinned to Ziren main): the field degree everywhere (Python, Yul, Solidity, the Rust
+exporter) and the verification procedure (the key absorb, the single-shard path, LogUp-GKR, the skip zerocheck, the jagged step).
+
+1. `zmain-setup.sh`: the guest and host on Ziren main; the same one-deposit block (identical words) proved compressed in 997 s.
+2. `zshrink-main.rs` (with `zshrink-Cargo.toml`): main's compact shrink, 529 s at 7.4 GB, accepted by main's own
+   `verify_shrink_with`, saved for `export_fixture replay`.
+3. With the port applied: `export_fixture replay` (native verification again), `compile-machine.py` (29,792 operations),
+   `build-native.py`.
+4. `zmain-measure2.sh`: the honest proof verifies on a local Osaka node, **22,963,622 gas** (19.0M execution, 256 KB of calldata;
+   22,776,097 with the zero-run transport). That is over Osaka's 16,777,216 per-transaction cap (`gas-profile.py`: kernels about
+   10.2M, the WHIR tail with its closing about 7.3M, the entry 4.56M with the calldata), so it is split over two transactions.
+5. `zmain-mutate.sh` with `mutate.py`: 601 of 602 single-field and single-bit mutants across every proof section are refused, as are
+   another statement digest, a truncated packet and one byte appended; Ziren's native verifier gives the same verdict on every one
+   sampled. The one accepted is a chip's opened local cumulative sum, which neither verifier reads (`probe-lcs.py`: all seven chips;
+   OPSuccinct's README says so of these sums).
