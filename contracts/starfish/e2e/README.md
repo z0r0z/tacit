@@ -35,7 +35,8 @@ Ziren's GPU prover. `ziren-host.sh` is the benchmark wrapper the hosts' cycle co
 The commit above (`d1932fd9`) still proves cross-shard memory with a septic-curve sum; Ziren main (`d991994c`, after PR #597)
 replaces it with a hash chain under a global challenge and moves the challenge field to the quintic extension (X^5 + X^2 - 1), and
 its zerocheck opens with a univariate skip. OPSuccinct's generator has no build for it, so `ziren-main-port.diff` ports it (against
-OPSuccinct `f7fcb14`, with `Cargo.toml` pinned to Ziren main): the field degree everywhere (Python, Yul, Solidity, the Rust
+OPSuccinct `f7fcb14`; `ziren-main-cargo.diff`, applied first, pins its `Cargo.toml` and `Cargo.lock` to Ziren main): the field
+degree everywhere (Python, Yul, Solidity, the Rust
 exporter) and the verification procedure (the key absorb, the single-shard path, LogUp-GKR, the skip zerocheck, the jagged step).
 
 1. `zmain-setup.sh`: the guest and host on Ziren main; the same one-deposit block (identical words) proved compressed in 997 s.
