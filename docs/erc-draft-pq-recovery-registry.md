@@ -1,5 +1,5 @@
 ---
-eip: 8810
+eip: 8543
 title: Post-Quantum Recovery Registry
 description: Accounts commit early to a post-quantum key. Only a hash secret can change it, never ECDSA.
 author: z0r0z (@z0r0z)
@@ -32,6 +32,7 @@ Validators already get this: [EIP-8483](./eip-8483.md) has them commit PQ materi
 - **[EIP-8288](./eip-8288.md)** aggregates PQ signatures and STARKs into one recursive STARK per block, which makes verifying them cheap. It says how a PQ signature is checked. This registry says which PQ key an account committed to before the break. A fork or account can check a key used under EIP-8288 against the account's entry.
 - **[EIP-8425](./eip-8425.md)** recovers frozen accounts by seed proof. This registry covers owners without a seed, and its dispute record lets a fork decide how entries and seed proofs interact.
 - **[ERC-8373](./eip-8373.md)** and PQ smart account proposals can read the registry to learn an account's committed key without a scheme table of their own.
+- **Stealth addresses ([ERC-5564](./eip-5564.md), [ERC-8441](./eip-8441.md)).** A stealth account does not exist until a payment reaches it, so it cannot hold an entry before an emergency, and this registry does not cover such outputs. The recipient's main account, the one that registers the meta-address in [ERC-6538](./eip-6538.md), can hold an entry. A rule that lets that entry claim stealth outputs with a proof that links them to it needs a proposal of its own. A wallet MAY derive its stealth keys and `E` from one seed under separate labels; a leak of that seed then costs both, as a leaked phrase costs every account under it.
 - **PQ smart accounts,** whether they check PQ signatures in contract code (hash-based verifiers already run in the EVM) or under [EIP-8141](./eip-8141.md) frames. An account that moves its assets to one before an emergency needs nothing from this registry. An EOA that only delegates to such code under EIP-7702 keeps its secp256k1 key, which the protocol accepts until a fork turns it off; registering the same PQ key here tells that fork which key to keep. The registry serves every account that has not moved: an owner can commit today to the key their future account will use, for the cost of one storage write.
 
 ### Prior work
@@ -71,6 +72,8 @@ Other schemes, such as SLH-DSA, take the algorithm type their EIP assigns under 
 With EIP-7932 types, `commitment` is `keccak256(ALG_TYPE || pubkey)`, the same hash from which EIP-7932 derives an algorithm's account address: its last 20 bytes are the native PQ address the committed key would control.
 
 A wallet that makes the key from the same seed `E` SHOULD use, for ML-DSA-44, the FIPS 204 key generation from the 32-byte seed `keccak256(abi.encode(keccak256("PQRecoveryRegistry/ml-dsa-44/v1"), E, account))`, so that the key and the rotation secret come back from `E` and the account address alone, with any FIPS 204 implementation. `E` MAY be written as 24 BIP-39 words (its 256 bits and an 8-bit SHA-256 checksum).
+
+A wallet that already has a BIP-39 phrase MAY take `E` from it instead of asking for a second backup, using [ERC-8499](./eip-8499.md): `E` is the 32-byte application secret for account `0` under the label `PQRecoveryRegistry/E/v1`, that is, `HKDF-Expand(R, 0x03 || be32(0) || be16(32) || len8(label) || label, 32)`, with `R` and the encodings as ERC-8499 defines them. The same words then restore the account, its committed key and its rotation secrets in any wallet. This is the recommended source of `E` for such a wallet.
 
 ### Interface
 
@@ -125,7 +128,7 @@ All times are `block.timestamp`.
   - If `msg.sender` has no entry, it MUST store one, set `registeredAt = updatedAt = block.timestamp` and `keyAuthorized = (tx.origin == msg.sender && msg.sender has no code)`, and emit `Registered`. A zero `rotationHash` is allowed and makes the entry permanent.
   - If `msg.sender` has an entry with the same `alg` and `commitment`, it MUST revert.
   - If `msg.sender` has an entry with a different `alg` or `commitment`, it MUST NOT change the entry. It MUST set `contestedAt = block.timestamp` if `contestedAt` is zero, and emit `Contested`.
-- `registerFor` MUST revert if `block.timestamp > deadline` or `deadline >= block.timestamp + MAX_SIGNATURE_LIFETIME`. Every signature therefore expires before the earliest possible rotation. It accepts:
+- `registerFor` MUST revert if `block.timestamp > deadline` or `deadline >= block.timestamp + MAX_SIGNATURE_LIFETIME`. The bound is measured when the call is made, so the signature that writes an entry expires before that entry's earliest possible rotation. A signature that is submitted to an account that already has an entry has no such bound: see Wallets and delegates. It accepts:
   - `account`'s secp256k1 signature of the EIP-712 digest of `Register(account, alg, commitment, rotationHash, deadline)`, 65 bytes, with `s` at most `secp256k1n / 2` and `v` 27 or 28. It then behaves as `register` for `account` with `keyAuthorized = true`.
   - Otherwise, if `account` has code that is not an EIP-7702 delegation (`0xef0100 || address`), the [ERC-1271](./eip-1271.md) magic value for that digest and signature. It then behaves as `register` for `account` with `keyAuthorized = false`.
   - Anything else MUST revert. Anyone MAY call it.
@@ -137,6 +140,15 @@ All times are `block.timestamp`.
 - `registeredBy(account, cutoff)` MUST return `registeredAt != 0 && registeredAt <= cutoff`.
 - `rotate` MUST NOT change `registeredAt`, `keyAuthorized` or `contestedAt`.
 - The registry MUST have no owner, admin, upgrade path or fees. It SHOULD be deployed at the same address on every chain.
+
+### Wallets and delegates
+
+The registry cannot tell who is acting for an account, or when a signature was made, so these rules are for the code that signs and the code that acts for an account:
+
+- A wallet MUST NOT sign `Register` for an account that already has an entry, unless it means to record a dispute.
+- Before it signs, a wallet MUST read `entryOf(account)` at the latest block, and it MUST set the deadline less than `MAX_SIGNATURE_LIFETIME` after that block's timestamp. An entry written after that block cannot be rotated before the signature expires, so the signature can never be replayed after a rotation.
+- Code that acts for an account, such as an [EIP-7702](./eip-7702.md) delegate or a module, MUST NOT call `register` for it. The account's own key registers it: by a direct call from an account with no code (a wallet that will delegate SHOULD do this first), or by `registerFor`. An entry that such code writes first has `keyAuthorized = false`, and the owner's own registration after it is only a dispute.
+- A wallet SHOULD warn the user about an entry for their account that has `keyAuthorized = false` and that they did not make.
 
 ### Deployment
 
@@ -171,11 +183,11 @@ The registry records facts. Each consumer chooses its own policy. For a fork, th
 
 ## Rationale
 
-- **Registering once, never changed by ECDSA.** If a secp256k1 signature could overwrite an entry, a quantum attacker would do so for every account. Registration itself uses ECDSA, which is why `registeredAt` exists: a fork trusts only entries made before its cutoff. The registry cannot tell whether a first registration came after a private break. Nothing can, which is why registering early matters.
+- **Registering once, never changed by ECDSA.** If a secp256k1 signature could overwrite an entry, a quantum attacker would do so for every account. Registration itself uses ECDSA, which is why `registeredAt` exists: a fork trusts only entries made before its cutoff. The registry cannot tell whether a first registration came after a private break. Nothing can, which is why registering early matters. A fork needs a cutoff either way. If an owner could overwrite an entry until the cutoff, anyone who could forge signatures before it could replace every entry made earlier, so the cutoff would have to be the earliest date a break could have happened. With first write, an early entry stands against any later break, and the cutoff can be a date the fork is sure of.
 - **Disputes are recorded, never applied.** Discussions of pre-freeze commitments raised two needs that pull against each other. An owner who registers early should be protected from a later break. But an owner whose key was taken by a thief, who then registers first, needs a way to object. Recording the first dispute time without changing the entry serves both, and lets a fork choose between first-wins, order-independent and hybrid rules.
 - **Recording who authorized the entry.** Code acting for an account (an EIP-7702 delegate, a session key, a module) can call the registry without the account's key. `keyAuthorized` lets a fork require the key itself. A direct call counts only when the account is the transaction's origin and has no code. Delegate code runs as the origin inside any transaction its EOA sends, for example in a callback, and under EIP-8141 a frame-validated account becomes the origin without any secp256k1 signature. Such accounts get `keyAuthorized` by signing `registerFor` with their key. For the same reason, an EIP-7702 EOA cannot register through ERC-1271: it always has its own key.
 - **Rotation is needed.** People lose keys and make mistakes. Without rotation, a wrong entry is stuck forever, because a second registration is not allowed.
-- **A hash secret, not a PQ signature, for rotation.** Verifying a PQ signature in the EVM costs over a million gas today, and the precompiles are drafts. A preimage is post-quantum, cheap, and works with any scheme. A wallet can derive the secret from the seed along a hardened, hash-only path, so there is no extra backup.
+- **A hash secret, not a PQ signature, for rotation.** Verifying a PQ signature in the EVM costs over a million gas today, and the precompiles are drafts. A preimage is post-quantum, cheap, and works with any scheme. A wallet that keeps a seed `E` can derive the secret from it with hashes only, so the secret adds nothing to back up. `E` is itself a new 32-byte secret, so as 24 words of its own it is a second backup. A wallet that already has a phrase avoids that by taking `E` from the phrase, as described under Values.
 - **Seal then reveal.** A bare preimage in the mempool can be copied. The seal fixes the new key to the secret before the secret is public. An attacker's seal, made after the reveal, is newer and still has to wait the delay, and by then the secret has been spent. The rule `at >= updatedAt` stops seals left over from an earlier epoch.
 - **Timestamps.** The cutoffs in EIP-8425 and related designs are timestamps, and block times differ between chains, so a time-based delay is the same everywhere.
 - **Chain id, registry and account in every hash.** The registry has the same address on every chain, so a secret can't be replayed on another chain, at another registry or for another account.
@@ -211,10 +223,14 @@ Key and secret from a seed, with `E = 0x68a79eaca2324873eacc50cb9c6eca8cc68ea5d9
 - `secret = 0x65dc925a47735651a83ecad741612d4dee4988489c8588047191bc695fcd4558`
 - `rotationHash = 0x2806ebe5525632616a296ea98737df76ed1e1a0bdcef0b3fa71fb6b7d49a3c4e`
 
+`E` from a BIP-39 phrase by [ERC-8499](./eip-8499.md), with the phrase `abandon` 23 times and then `art`, an empty passphrase, account `0` and the label `PQRecoveryRegistry/E/v1`: `E = 0x0ae173a017dd593faf18459dab3760d621fc287d88d613b5aaf6b10130bec678`. (With the label `example.app.gas` the same phrase gives ERC-8499's own vector `0x4a50286a3a17be26017002484f0e99f10b6a19bc6202fbc3f079760fd9b1c000`.)
+
 The reference tests also check that:
 - a second registration never changes an entry: a different commitment only sets `contestedAt` once, and the same one reverts; registering from another address never touches an entry;
 - `keyAuthorized` is true for a direct transaction from an account without code and for an ECDSA signature, and false for code, ERC-1271 and an EIP-7702 delegate running inside its EOA's own transaction; an EIP-7702 delegate cannot approve for its EOA;
-- a spent rotation hash can never be set again (A→B→A is refused), a signature valid for seven days or more is refused, and no signature can be replayed after the earliest rotation;
+- a spent rotation hash can never be set again (A→B→A is refused), a signature valid for seven days or more after the submitting block is refused, and the signature that writes an entry expires before that entry's earliest rotation;
+- a signature made after an entry exists, and one with a 30-day deadline refused when made, can each be submitted after a rotation, where they only set `contestedAt` with `keyAuthorized = true`; a signature made as Wallets and delegates requires cannot;
+- an EIP-7702 delegate that registers first leaves `keyAuthorized = false`, and the owner's own signed registration after it only sets `contestedAt`;
 - the storage layout matches the specification bit for bit;
 - `rotate` reverts on a wrong secret (fuzzed), on a missing or too-young seal, on a seal older than the last update, on a zero secret, and on keeping the same rotation hash;
 - `registerFor` accepts an EOA signature and an ERC-1271 approval, and rejects the wrong signer, changed fields, an expired deadline, a high-`s` copy, another chain, and a reverting wallet;
@@ -224,7 +240,7 @@ The reference tests also check that:
 
 ## Reference Implementation
 
-See [`PQRecoveryRegistry.sol`](../assets/erc-8810/PQRecoveryRegistry.sol) (Solidity 0.8.39, no dependencies; built with `via_ir`, optimizer runs 200, EVM version `cancun`) and [its tests](../assets/erc-8810/PQRecoveryRegistry.t.sol) (run with EVM version `prague` for the EIP-7702 cases).
+See [`PQRecoveryRegistry.sol`](../assets/eip-8543/PQRecoveryRegistry.sol) (Solidity 0.8.39, no dependencies; built with `via_ir`, optimizer runs 200, EVM version `cancun`) and [its tests](../assets/eip-8543/PQRecoveryRegistry.t.sol) (run with EVM version `prague` for the EIP-7702 cases).
 
 ## Security Considerations
 
@@ -232,8 +248,9 @@ See [`PQRecoveryRegistry.sol`](../assets/erc-8810/PQRecoveryRegistry.sol) (Solid
 - **Reveal carefully.** Calldata is public even when a transaction reverts. A reveal that fails, for example because its seal never landed, still publishes the secret, and an attacker can then seal first. Wallets MUST check with `eth_call` that the reveal will succeed, and SHOULD send it privately.
 - **Censorship.** If the owner's reveal is censored for `ROTATION_DELAY` after an attacker has seen the secret, the attacker's seal can mature first. Seven days is chosen to make that impractical.
 - **Unique secrets.** A secret reused across accounts or chains is exposed by its first reveal. See `secret` above.
-- **Signed registrations.** A `registerFor` signature authorizes one registration with the stated values, for less than seven days, so it expires before the entry can be rotated. A leaked signature can only register what the owner chose. Clients SHOULD use short deadlines, and SHOULD NOT re-send an old registration after a rotation: it would record a dispute. ERC-1271 accounts decide for themselves what they approve.
+- **Signed registrations.** A `registerFor` signature authorizes one registration with the stated values. The registry refuses a deadline seven days or more after the block that submits the call. That bound is measured at submission, not at signing, so it protects only the signature that writes an entry. A signature made for an account that already has an entry, or one made with a long deadline before any entry exists (refused until the deadline is under seven days away), can still be valid after the entry has been rotated. Anyone holding it can then submit it. It cannot change the entry, but it sets `contestedAt`, with `keyAuthorized = true` because the owner's key signed it, and that counts against the account under an order-independent or hybrid dispute rule. *First wins* is not affected. Wallets MUST follow Wallets and delegates, which closes this case. A later registry could bind each signature to the entry it was made for, for example by signing the entry's `nonce`; this one is immutable. A leaked signature can only register what the owner chose. Clients SHOULD use short deadlines, and SHOULD NOT re-send an old registration after a rotation: it would record a dispute. ERC-1271 accounts decide for themselves what they approve.
 - **Squatting.** Whoever first controls an account's key can register first. An owner who still holds the key can object, which sets `contestedAt`. The owner's policy choices are covered under Consumers.
+- **Code that registers first.** An [EIP-7702](./eip-7702.md) delegate or other code acting for an account can write the first entry, with `keyAuthorized = false`. The owner's own-key registration after it is only a dispute: the stored entry is unchanged, and the owner's commitment survives only in the `Contested` event, not in state. The owner cannot rotate it without the code's secret. A fork that requires `keyAuthorized` ignores such an entry, and the owner falls back to a seed proof. Delegates MUST NOT register for their account, and a wallet that will delegate SHOULD register first (see Wallets and delegates).
 - **Disputes after an undisclosed break.** Whoever can forge an account's signature can dispute its entry, which sets `contestedAt`. A rule that excludes disputed entries therefore trusts ECDSA up to its date. If someone breaks ECDSA before that date and nobody notices, they can void every entry, including those of owners without a seed, who have no other path. Only *first wins* keeps every entry made before the break, whether or not anyone has noticed it. A consumer SHOULD use it, and let valid seed proofs prevail, unless it can rule out an undisclosed break before the disputes it honors.
 - **Registering publishes the public key.** An account that has never signed anything keeps its secp256k1 public key behind its address, where Shor's algorithm cannot reach it. Registering is a signature, so it publishes that key, and an early quantum attacker could then move the account's assets before any freeze. Wallets SHOULD tell an account that has never sent a transaction before it registers.
 - **Seeds under classical protection.** A seed `E` that is stored, synced or recoverable under classical cryptography is only as strong as that cryptography: for example, one sealed with a secp256k1 key, or synced over elliptic-curve key exchange. Wallets SHOULD keep `E` offline, for example as its 24 words.
