@@ -148,7 +148,13 @@ The set is two legs, every one of which must accept each block:
   leader sends blocks to builders directly. Proving on CPU (34 cores, 2016 Xeon): a 1-spend block's compressed proof 809 s and 48 GB,
   its compact shrink 720 s; the GPU prover (a Docker image, 24 GB of VRAM, compute capability 8.6 or more) is what a leader runs.
   Ziren's main branch has since merged the suite-configurable compact shrinker (the 2.1 code); ZKM says a generated verifier for it
-  exists.
+  exists, and offered to prioritize zero-knowledge for the shrink (their open PR #586, a hiding WHIR opening): the shrink proof is
+  posted with every block and, without it, opens values of the block program's trace, which holds what the sorted lists hide (which
+  nullifiers and outputs came from one spend, bodies, salts). The SP1 leg ends in Groth16, which is zero-knowledge.
+
+**Landed end to end** (`contracts/starfish/e2e`): on a local Osaka node with the transaction cap, a block proven by both zkVMs landed
+on `TacitBlocksV2` with both verifiers real (the generated Ziren verifier and SP1's v6.1.0 Groth16 verifier) for **14,334,295 gas**
+(raw packet) and moved the contract to the state the block program computes. At 0.1 gwei that is about 0.0014 ETH a block.
 - **The SP1 leg (`SP1BlockVerifier`).** The live chain's path: SP1's on-chain verifier against the block program it pins
   (`contracts/starfish/sp1-block`). It keeps v2 no weaker than the live chain while the hash leg is new.
 
@@ -184,7 +190,6 @@ About 10M per spend in either, plus 1-2M per block. On the way here: a spend cos
 Keccak commitments Ziren (which has a Keccak sponge but no bare permutation) spent 29M per spend and 75M per block.
 ## Not yet
 
-The hash leg end to end: a Ziren proof of a block shrunk, the verifier generated for the block program, deployed and checked on a
-local Osaka node, then a block landed on `TacitBlocksV2` with both proofs; real proving times (Ziren's GPU prover runs in Docker,
-which the rented box lacks); the leader's host and node for v2; private moves in from the live chain (exit through a box until
+Zero-knowledge for Ziren's shrink (ZKM's PR #586); real proving times and multi-shard blocks on Ziren's GPU prover (it runs in
+Docker, which the rented box lacks; a two-deposit block did not prove on the CPU prover there); the leader's host and node for v2; private moves in from the live chain (exit through a box until
 then); the wallet's prover (WASM); the security parameters.

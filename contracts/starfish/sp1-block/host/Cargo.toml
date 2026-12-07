@@ -6,7 +6,8 @@ description = "Builds blocks of real spends, runs TacitBlocks v2's block program
 publish = false
 
 [dependencies]
-sp1-sdk = "6.10.0"
+# Groth16 through gnark built natively (Go), with no Docker.
+sp1-sdk = { version = "6.10.0", features = ["native-gnark"] }
 tacit-block-v2 = { path = "../../block" }
 tacit-spend-v2 = { path = "../../spend", features = ["bench"] }
 tokio = { version = "1", features = ["full"] }

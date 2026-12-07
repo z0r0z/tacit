@@ -5,6 +5,7 @@ import {Script, console} from "forge-std/Script.sol";
 import {TacitBlocksV2, ITurns} from "../src/TacitBlocksV2.sol";
 import {ZirenBlockVerifier, IZirenProofVerifier} from "../src/ZirenBlockVerifier.sol";
 import {SP1BlockVerifier, ISP1Verifier} from "../src/SP1BlockVerifier.sol";
+import {SP1Verifier as SP1Groth16V610} from "../test/sp1-v6.1.0/v6.1.0/SP1VerifierGroth16.sol";
 
 /// No leader: anyone may land.
 contract NoTurns is ITurns {
@@ -29,7 +30,9 @@ contract NoTac {
 ///         the block program (`SHRINK_ENTRY`), the block from `ziren-block/host --prove <dir> --block deposits` (`BLOCK_DIR`, which
 ///         holds `block.json` and the Ziren packet `raw.bin`). `STEP=deploy` deploys the chain where the block was built for it (the
 ///         first contract of `LANDER_KEY`) and makes the block's deposits; set the next block's time to the block's
-///         (`evm_setNextBlockTimestamp`), then `STEP=land` lands it and checks the state it moves to. SP1's leg is a stand-in here.
+///         (`evm_setNextBlockTimestamp`), then `STEP=land` lands it and checks the state it moves to. With `SP1_VKEY` (the SP1 block
+///         program's key) the SP1 leg is real too: SP1's v6.1.0 Groth16 verifier and the proof in `sp1-proof.bin`
+///         (`sp1-block/host --groth16`); without it the SP1 leg is a stand-in that accepts anything.
 contract LandBlock is Script {
     uint256 constant UNIT = 1e10;
 
@@ -42,7 +45,9 @@ contract LandBlock is Script {
             vm.startBroadcast(key);
             address[] memory set = new address[](2);
             set[0] = address(new ZirenBlockVerifier(IZirenProofVerifier(vm.envAddress("SHRINK_ENTRY"))));
-            set[1] = address(new SP1BlockVerifier(new SP1AcceptsAll(), bytes32(uint256(1))));
+            bytes32 sp1Key = vm.envOr("SP1_VKEY", bytes32(0));
+            ISP1Verifier sp1 = sp1Key == bytes32(0) ? ISP1Verifier(address(new SP1AcceptsAll())) : ISP1Verifier(address(new SP1Groth16V610()));
+            set[1] = address(new SP1BlockVerifier(sp1, sp1Key == bytes32(0) ? bytes32(uint256(1)) : sp1Key));
             ITurns turns = new NoTurns();
             address tac = address(new NoTac());
             vm.stopBroadcast();
@@ -82,7 +87,7 @@ contract LandBlock is Script {
             l.exits = vm.parseJsonBytes(json, ".exits");
             bytes[] memory proofs = new bytes[](2);
             proofs[0] = vm.readFileBinary(string.concat(dir, "/raw.bin"));
-            proofs[1] = hex"00";
+            proofs[1] = vm.envOr("SP1_VKEY", bytes32(0)) == bytes32(0) ? bytes(hex"00") : vm.readFileBinary(string.concat(dir, "/sp1-proof.bin"));
             vm.warp(vm.parseJsonUint(json, ".time"));
             vm.startBroadcast(key);
             chain.land(vm.parseJsonBytes(json, ".publicValues"), proofs, l);
