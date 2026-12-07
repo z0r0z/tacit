@@ -1,6 +1,6 @@
 # V2.0: Starfish: Start
 
-![Tacit v2](https://gist.githubusercontent.com/z0r0z/d262d7ec465ec07309b4373f13b74b6a/raw/starfish.svg)
+![Tacit v2](https://gist.githubusercontent.com/z0r0z/d262d7ec465ec07309b4373f13b74b6a/raw/starfish.svg?v=2)
 
 ## Post-quantum privacy with native yield
 
