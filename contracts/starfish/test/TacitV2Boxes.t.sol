@@ -3,8 +3,8 @@ pragma solidity 0.8.37;
 
 import {Test} from "forge-std/Test.sol";
 import {TacitBlocksV2} from "../src/TacitBlocksV2.sol";
-import {TacitV2Boxes} from "../src/TacitV2Boxes.sol";
-import {BlockVerifierStub, TurnsStub, TokenV2} from "./TacitBlocksV2.t.sol";
+import {TacitV2Boxes, TacitV2Box} from "../src/TacitV2Boxes.sol";
+import {BlockVerifierStub, TurnsStub, TokenV2, TacitBlocksV2Base} from "./TacitBlocksV2.t.sol";
 
 contract TacitV2BoxesTest is Test {
     uint256 constant UNIT = 1e10;
@@ -38,7 +38,7 @@ contract TacitV2BoxesTest is Test {
     }
 
     function _pendingRefund(bytes32 asset, uint256 shares, uint256 amount) internal view returns (address refund) {
-        (refund,,) = chain.pending(keccak256(abi.encode(asset, shares, bytes32(uint256(0xb0d1)), amount)));
+        (refund,,) = chain.pending(chain.depositKey(asset, shares, amount, bytes32(uint256(0xb0d1)), alice));
     }
 
     function test_anExitPaysTheBoxAndAnyoneCompletesIt() public {
@@ -118,5 +118,121 @@ contract TacitV2BoxesTest is Test {
         vm.warp(i.deadline + 1);
         boxes.reclaim(i, address(dai));
         assertEq(dai.balanceOf(alice), 5e9 * UNIT - 1);
+    }
+}
+
+/// Boxes on a chain that moves: when a box can no longer complete it goes back at once, its refund address may take it back at any
+/// time, its deadline is bounded, and no box names a refund address that could not pass a refund on.
+contract TacitV2BoxesOnAChainTest is TacitBlocksV2Base {
+    TacitV2Boxes boxes;
+
+    function _intent(bytes32 asset, uint256 amount, uint256 deadlineIn) internal view returns (TacitV2Boxes.Intent memory) {
+        return TacitV2Boxes.Intent(asset, amount, amount, bytes32(uint256(0xb0d1)), carol, uint64(block.timestamp + deadlineIn));
+    }
+
+    /// Ordinary exits leave their 10 bps in each pool: every rate rises above one.
+    function _raiseRates() internal {
+        Blk memory b = _still();
+        for (uint256 a; a < 4; ++a) {
+            b.exits = bytes.concat(b.exits, _exit(bytes32(a + 1), 1e8 - 1e5, bob));
+            b.pool[a] -= 1e8 - 1e5;
+            b.shares[a] -= 1e8;
+        }
+        _land(b);
+    }
+
+    /// A box that can no longer complete goes back at once, by anyone's call: its deposit stale at the chain's rate (no block lowers
+    /// it), a token the chain does not take for its asset (paid by mistake, or TAC from before a switch), or a retired chain. A box
+    /// that can still complete waits for its deadline.
+    function test_aBoxThatCanNoLongerCompleteGoesBackAtOnce() public {
+        _seed();
+        boxes = new TacitV2Boxes(chain);
+        TacitV2Boxes.Intent memory stale = _intent(DAI, 1e8, 20 days);
+        dai.mint(boxes.boxOf(stale), 1e8 * UNIT);
+        tac.mint(boxes.boxOf(stale), 5e18); // paid by mistake
+        vm.expectRevert(TacitV2Boxes.TooEarly.selector);
+        boxes.reclaim(stale, address(dai));
+        boxes.reclaim(stale, address(tac));
+        assertEq(tac.balanceOf(carol), 5e18, "a token the box never deposits goes back at once");
+        _raiseRates();
+        vm.expectRevert(TacitBlocksV2.BadValue.selector);
+        boxes.complete(stale);
+        boxes.reclaim(stale, address(dai));
+        assertEq(dai.balanceOf(carol), 1e8 * UNIT, "a stale box goes back at once");
+
+        // TAC from before a switch (priced with room at the raised rate, so not stale)
+        TacitV2Boxes.Intent memory old = _intent(TAC, 1e9, 20 days);
+        old.shares = 9.9e8;
+        tac.mint(boxes.boxOf(old), 1e9 * UNIT);
+        vm.prank(gov);
+        chain.switchTac();
+        boxes.reclaim(old, address(tac));
+        assertEq(tac.balanceOf(carol), 5e18 + 1e9 * UNIT);
+
+        // a retired chain takes no box in
+        TacitV2Boxes.Intent memory eth = _intent(ETH, 3e7, 20 days);
+        eth.shares = 2.9e7;
+        vm.deal(boxes.boxOf(eth), 0.3 ether);
+        vm.expectRevert(TacitV2Boxes.TooEarly.selector);
+        boxes.reclaim(eth, address(0));
+        vm.prank(gov);
+        chain.retire(address(v1));
+        boxes.reclaim(eth, address(0));
+        assertEq(carol.balance, 0.3 ether);
+    }
+
+    /// The refund address takes its box back whenever it asks, a box that could complete included.
+    function test_theRefundAddressTakesItsBoxBackAtAnyTime() public {
+        boxes = new TacitV2Boxes(chain);
+        TacitV2Boxes.Intent memory i = _intent(DAI, 1e8, 20 days);
+        dai.mint(boxes.boxOf(i), 1e8 * UNIT);
+        vm.prank(bob);
+        vm.expectRevert(TacitV2Boxes.TooEarly.selector);
+        boxes.reclaim(i, address(dai));
+        vm.prank(carol);
+        boxes.reclaim(i, address(dai));
+        assertEq(dai.balanceOf(carol), 1e8 * UNIT);
+    }
+
+    /// A box's deadline lies at most MAX_WAIT ahead: one further is no box's (no address, no completion), and what is paid to its
+    /// address goes back at once.
+    function test_aBoxsDeadlineIsBounded() public {
+        uint256 t = T0;
+        boxes = new TacitV2Boxes(chain);
+        TacitV2Boxes.Intent memory far = _intent(DAI, 1e8, 30 days + 1);
+        vm.expectRevert(TacitV2Boxes.BadIntent.selector);
+        boxes.boxOf(far);
+        address at = vm.computeCreate2Address(keccak256(abi.encode(far)), keccak256(type(TacitV2Box).creationCode), address(boxes));
+        dai.mint(at, 1e8 * UNIT);
+        vm.expectRevert(TacitV2Boxes.BadIntent.selector);
+        boxes.complete(far);
+        boxes.reclaim(far, address(dai));
+        assertEq(dai.balanceOf(carol), 1e8 * UNIT);
+        TacitV2Boxes.Intent memory most = _intent(DAI, 1e8, 30 days);
+        dai.mint(boxes.boxOf(most), 1e8 * UNIT);
+        vm.warp(t + 29 days);
+        boxes.complete(most);
+        assertEq(chain.pendingIn(DAI), 1e8);
+    }
+
+    /// No box names a refund address that could not pass a refund on: none, the boxes contract, the chain, or a token the chain
+    /// holds (TAC before and after a switch, DAI, wstETH).
+    function test_aBoxNeverNamesADeadEndForItsRefund() public {
+        boxes = new TacitV2Boxes(chain);
+        address[6] memory dead = [address(0), address(boxes), address(chain), address(tac), address(dai), address(wst)];
+        for (uint256 k; k < dead.length; ++k) {
+            TacitV2Boxes.Intent memory i = _intent(ETH, 3e7, 1 days);
+            i.refund = dead[k];
+            vm.expectRevert(TacitV2Boxes.BadIntent.selector);
+            boxes.boxOf(i);
+            vm.expectRevert(TacitV2Boxes.BadIntent.selector);
+            boxes.complete(i);
+        }
+        vm.prank(gov);
+        chain.switchTac();
+        TacitV2Boxes.Intent memory j = _intent(ETH, 3e7, 1 days);
+        j.refund = chain.tacToken();
+        vm.expectRevert(TacitV2Boxes.BadIntent.selector);
+        boxes.boxOf(j);
     }
 }

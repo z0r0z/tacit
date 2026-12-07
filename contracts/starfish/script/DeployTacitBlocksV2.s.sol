@@ -17,21 +17,37 @@ interface IERC20Metadata {
 /// @notice Deploys TacitBlocks v2: SP1's verifier over the Tacit Praxis ceremony's key, the two legs of the verifier set (the
 ///         hash-based Ziren leg first, then SP1), the chain with its four assets and caps, and its deposit boxes.
 ///
+///         Which block programs the legs check is read from the committed `programs/pins.json`, never from the environment:
+///         `sp1.vkey`, the SP1 block program's key, which the SP1 leg pins (checked once it is made), and `ziren.entry_codehash`,
+///         the code hash of the shrink entry OPSuccinct's generator built for the Ziren block program (`ziren.program_vkey`), which
+///         `ZIREN_VERIFIER` must have before anything is deployed and which the Ziren leg records. That entry must be the two-step
+///         build (its dispatch has `begin`, `finish` and `verify`): the pinned Ziren's one-transaction verifier is past the
+///         16,777,216-gas transaction cap, so no block could land on it. Every pin is a 0x-prefixed 32-byte hex string.
+///
 ///         The ops multisig and TAC are read from contracts/deployments/1.json (`engineAdmin`, `tacToken`), never typed here.
 ///         DAI and wstETH are Ethereum's own, and on mainnet each is checked on chain (symbol and 18 decimals) before anything is
 ///         deployed. From the environment:
-///         - ZIREN_VERIFIER: the shrink verifier the ported OPSuccinct generator built for the block program, already deployed
-///           by its own tooling (it fixes the program's key);
-///         - SP1_PROGRAM_VKEY: the SP1 block program's key (`sp1-block/host` prints it);
+///         - ZIREN_VERIFIER: the two-step shrink entry, already deployed by its own tooling;
 ///         - RELATION_ID and EMPTY_ROOT: the spend relation's id and its empty note tree's root (a block's `block.json` carries
 ///           both as `relation` and `emptyRoot`);
-///         - CAP_ETH, CAP_TAC, CAP_DAI, CAP_WSTETH: the most base units the chain may answer for in each asset;
+///         - CAP_ETH, CAP_TAC, CAP_DAI, CAP_WSTETH: the most base units the chain holds for each asset's notes, counted in whole
+///           value units (the genesis state commits them: a leader's genesis is `State::genesis_capped` with the caps logged here);
 ///         - LEADER (one leader for every turn, `FixedTurns`) or TURNS (an `ITurns` already deployed, e.g. TacitSeats);
 ///         - WINDOW and FORCE_DELAY (seconds; default 600 and 3,600);
 ///         - DAI and WSTETH may stand in for the mainnet tokens on another chain only.
 contract DeployTacitBlocksV2 is Script {
     address constant DAI_MAINNET = 0x6B175474E89094C44Da98b954EedeAC495271d0F;
     address constant WSTETH_MAINNET = 0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0;
+    string constant PINS = "programs/pins.json";
+
+    /// What `programs/pins.json` fixes: each leg's program (its ELF's SHA-256 and its key) and the Ziren shrink entry's code hash.
+    struct Pins {
+        bytes32 sp1Elf;
+        bytes32 sp1Vkey;
+        bytes32 zirenElf;
+        bytes32 zirenVkey;
+        bytes32 zirenEntry;
+    }
 
     function run() external {
         string memory json = vm.readFile("../deployments/1.json");
@@ -39,8 +55,8 @@ contract DeployTacitBlocksV2 is Script {
         address tac = vm.parseJsonAddress(json, ".tacToken");
         address dai = vm.envOr("DAI", DAI_MAINNET);
         address wsteth = vm.envOr("WSTETH", WSTETH_MAINNET);
+        Pins memory pins = readPins(vm.readFile(PINS));
         address shrink = vm.envAddress("ZIREN_VERIFIER");
-        bytes32 sp1Program = vm.envBytes32("SP1_PROGRAM_VKEY");
         bytes32 relation = vm.envBytes32("RELATION_ID");
         bytes32 emptyRoot = vm.envBytes32("EMPTY_ROOT");
         uint256[4] memory caps = [vm.envUint("CAP_ETH"), vm.envUint("CAP_TAC"), vm.envUint("CAP_DAI"), vm.envUint("CAP_WSTETH")];
@@ -56,26 +72,76 @@ contract DeployTacitBlocksV2 is Script {
             _token(dai, "DAI");
             _token(wsteth, "wstETH");
         }
-        require(shrink.code.length != 0, "Ziren verifier: no code");
+        checkZirenEntry(shrink, pins.zirenEntry);
         require(turns == address(0) || turns.code.length != 0, "turns: no code");
 
         vm.startBroadcast();
         if (turns == address(0)) turns = address(new FixedTurns(leader));
         SP1VerifierPraxis sp1 = new SP1VerifierPraxis();
+        ZirenBlockVerifier zirenLeg = new ZirenBlockVerifier(IZirenProofVerifier(shrink));
+        SP1BlockVerifier sp1Leg = new SP1BlockVerifier(ISP1Verifier(address(sp1)), pins.sp1Vkey);
         address[] memory set = new address[](2);
-        set[0] = address(new ZirenBlockVerifier(IZirenProofVerifier(shrink)));
-        set[1] = address(new SP1BlockVerifier(ISP1Verifier(address(sp1)), sp1Program));
+        set[0] = address(zirenLeg);
+        set[1] = address(sp1Leg);
         TacitBlocksV2 chain =
             new TacitBlocksV2(set, ops, relation, ITurns(turns), window, forceDelay, tac, dai, wsteth, emptyRoot, caps);
         TacitV2Boxes boxes = new TacitV2Boxes(chain);
         vm.stopBroadcast();
 
+        require(zirenLeg.SHRINK_CODEHASH() == pins.zirenEntry, "Ziren leg: not the pinned entry");
+        require(sp1Leg.PROGRAM_VKEY() == pins.sp1Vkey, "SP1 leg: not the pinned program");
         console2.log("TacitBlocksV2", address(chain));
         console2.log("TacitV2Boxes", address(boxes));
         console2.log("Ziren leg", set[0], "SP1 leg", set[1]);
         console2.log("SP1 verifier (Praxis key)", address(sp1));
         console2.log("turns", turns);
         console2.log("governance (ops multisig)", ops);
+        console2.log("pinned SP1 program key, Ziren program key, Ziren entry code hash:");
+        console2.logBytes32(pins.sp1Vkey);
+        console2.logBytes32(pins.zirenVkey);
+        console2.logBytes32(pins.zirenEntry);
+        console2.log("caps in value units (ETH, TAC, DAI, wstETH), which the genesis state commits:");
+        console2.log(chain.ETH_CAP(), chain.TAC_CAP(), chain.DAI_CAP(), chain.WSTETH_CAP());
+        console2.log("genesis state:");
+        console2.logBytes32(chain.state());
+    }
+
+    /// @notice The pins `json` holds (`programs/pins.json`): every one there, none zero.
+    function readPins(string memory json) public pure returns (Pins memory p) {
+        p.sp1Elf = vm.parseJsonBytes32(json, ".sp1.elf_sha256");
+        p.sp1Vkey = vm.parseJsonBytes32(json, ".sp1.vkey");
+        p.zirenElf = vm.parseJsonBytes32(json, ".ziren.elf_sha256");
+        p.zirenVkey = vm.parseJsonBytes32(json, ".ziren.program_vkey");
+        p.zirenEntry = vm.parseJsonBytes32(json, ".ziren.entry_codehash");
+        require(
+            p.sp1Elf != 0 && p.sp1Vkey != 0 && p.zirenElf != 0 && p.zirenVkey != 0 && p.zirenEntry != 0, "pins: a pin is zero"
+        );
+    }
+
+    /// @notice That `entry` is the pinned shrink entry (`codehash`) and the two-step build: `begin(bytes,bytes32)`, `finish(bytes)`
+    ///         and `verify(bytes,bytes32)` are in its dispatch.
+    function checkZirenEntry(address entry, bytes32 codehash) public view {
+        require(entry.code.length != 0, "Ziren entry: no code");
+        require(entry.codehash == codehash, "Ziren entry: not the pinned code");
+        bytes memory code = entry.code;
+        require(
+            _dispatches(code, bytes4(keccak256("begin(bytes,bytes32)"))) && _dispatches(code, bytes4(keccak256("finish(bytes)")))
+                && _dispatches(code, bytes4(keccak256("verify(bytes,bytes32)"))),
+            "Ziren entry: not the two-step build"
+        );
+    }
+
+    /// @dev Whether `code` pushes `selector` with a PUSH4, as a function dispatch does, reading its instructions from the start (a
+    ///      PUSH's data is no instruction).
+    function _dispatches(bytes memory code, bytes4 selector) internal pure returns (bool) {
+        for (uint256 i; i < code.length; ++i) {
+            uint8 op = uint8(code[i]);
+            if (op == 0x63 && i + 4 < code.length && bytes4(bytes.concat(code[i + 1], code[i + 2], code[i + 3], code[i + 4])) == selector) {
+                return true;
+            }
+            if (op >= 0x60 && op <= 0x7f) i += op - 0x5f;
+        }
+        return false;
     }
 
     function _token(address token, string memory symbol) internal view {
