@@ -233,7 +233,8 @@ seed's spends, past and future. Anyone could also commit with it on another depl
 seed holds notes on before it binds on any, and moves what it holds elsewhere to a new seed. Anyone who knows a note's opening (its
 sender made it) can send its exit; for the owner's binding that only pays the owner sooner, but a copier's binding a day old can be
 locked by the first payout, so after binding the owner watches for another `Bound` of its owner key for a day and binds again with
-its earlier commitment if one appears.
+its earlier commitment if one appears, and checks that `bindings(owner)` names its own address before it sends an exit (an exit
+pays whoever is bound; the openings it carries are public once sent).
 
 **Tests.** `TacitV2HasherTest` (every vector, every non-canonical input refused); `TacitBlocksV2ExodusTest` on a world built with
 the hasher (12 notes of three owners in four assets, some spent and one of no value; a pending and a queued deposit, a credit):
