@@ -1,7 +1,8 @@
 use super::*;
 use std::collections::{HashMap, HashSet};
+use tacit_block_v2::nf_tree::{nf_absent, NfLow};
 use tacit_block_v2::testing::{sham_proof, sham_spend, NfTree};
-use tacit_block_v2::{self as blk, chain_binding, BlockData, BlockOut, Dest, NfMember, Pool, Relation, SpendData, State, MEMO_LEN, MIN_FEE, TREE_DEPTH};
+use tacit_block_v2::{self as blk, chain_binding, BlockData, BlockOut, Dest, NfMember, Pool, Relation, SpendData, State, MEMO_LEN, MIN_FEE, TREE_DEPTH, VIRTUAL};
 use tacit_spend_v2::relation::{digest_of, word_of, SpendRelation};
 use tacit_spend_v2::{leaf, nullifier, Digest};
 
@@ -810,4 +811,282 @@ fn box_vectors() {
     ];
     assert_eq!(lines.to_vec(), want.map(String::from).to_vec());
     assert_eq!(crate::boxes::signer(&c.complete_digest(&complete), &sig(&c.complete_digest(&complete))), Some(b.owner));
+}
+
+// ──────────────────── exodus ────────────────────
+
+const EXODUS_FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../test/fixtures/tacit-blocks-v2-exodus.json");
+/// Where each of Alice, Bob and Carol binds their notes.
+const EXODUS_TO: [[u8; 20]; 3] = [[0xa1; 20], [0xb1; 20], [0xc1; 20]];
+
+/// A landed block as the landing contract takes it: its time, what was queued for it and its public words.
+struct Made {
+    time: u64,
+    forced: Vec<Vec<u8>>,
+    words: Vec<u8>,
+}
+
+/// Alice, Bob and Carol, wallets made for the test landing contract (`lander`), through four blocks in all four assets, some
+/// spends their own, some through the queue:
+/// 1. deposits in every asset at a rate of one (Bob's ETH and Carol's wstETH queued);
+/// 2. Alice sends TAC to Bob and exits ETH, Bob sends DAI to Carol, and Carol sends wstETH to Alice through the queue;
+/// 3. Bob sends ETH to Carol with a tip, Alice sends wstETH to Bob; Alice's DAI deposit and Carol's TAC exit are queued;
+/// 4. Carol sends DAI to Alice, Bob sends TAC to Alice, and Alice's wstETH exit is queued.
+///
+/// Every wallet then has spent notes, unspent ones and zero-value ones in several assets.
+struct ExodusWorld {
+    leader: Leader,
+    ws: [Wallet; 3],
+    made: Vec<Made>,
+    /// The nullifier tree after block 1, before any note was spent.
+    nfs_one: NfTree,
+}
+
+impl ExodusWorld {
+    fn land(&mut self, own: &[&Built], queued: &[&Built]) {
+        let time = self.leader.time;
+        let forced: Vec<Vec<u8>> = queued.iter().map(|b| b.payload.clone()).collect();
+        let (out, taken) = self.leader.land::<Checked>(own, &forced).unwrap();
+        assert!(taken.iter().all(|t| *t), "every queued entry is taken");
+        for w in &mut self.ws {
+            w.scan(self.leader.blocks.last().unwrap()).unwrap();
+        }
+        self.made.push(Made { time, forced, words: out.encode() });
+    }
+
+    fn terms(&self) -> [Terms; 4] {
+        [ETH, TAC, DAI, WSTETH].map(|a| terms(&self.leader.state, a))
+    }
+
+    fn frozen(&self) -> exodus::Frozen {
+        exodus::Frozen::from_state(&self.leader.state.to_bytes()).unwrap()
+    }
+}
+
+fn exodus_world() -> ExodusWorld {
+    let l = lander();
+    let ws = [Wallet::at(&[1; 32], &l), Wallet::at(&[2; 32], &l), Wallet::at(&[3; 32], &l)];
+    let mut x = ExodusWorld { leader: Leader::new(), ws, made: vec![], nfs_one: NfTree::default() };
+    let dep = |w: &Wallet, t: &Terms, amount: u64, nonce: u64| sham(&w.deposit(t, t.bought(amount, 0), amount, 0, nonce, REFUND).unwrap());
+
+    let [eth, tac, dai, wst] = x.terms();
+    let [alice, bob, carol] = &x.ws;
+    let a1 = dep(alice, &eth, 300_000_000, 0);
+    let a2 = dep(alice, &tac, 600_000_000, 1);
+    let b1 = dep(bob, &dai, 5_000_000_000, 0);
+    let b2 = dep(bob, &eth, 200_000_000, 1);
+    let c1 = dep(carol, &wst, 50_000_000, 0);
+    let c2 = dep(carol, &tac, 300_000_000, 1);
+    x.land(&[&a1, &a2, &b1, &c2], &[&b2, &c1]);
+    x.nfs_one = x.leader.nfs.clone();
+
+    let [eth, tac, dai, wst] = x.terms();
+    let [alice, bob, carol] = &x.ws;
+    let s1 = sham(&alice.send(&tac, bob.address(), 200_000_000, tac.least_fee()).unwrap());
+    let s2 = sham(&bob.send(&dai, carol.address(), 1_000_000_000, dai.least_fee()).unwrap());
+    let s3 = sham(&carol.send(&wst, alice.address(), 10_000_000, wst.least_fee()).unwrap());
+    let e1 = sham(&alice.exit(&eth, OUT_TO, 50_000_000, eth.least_fee()).unwrap());
+    x.land(&[&s1, &s2, &e1], &[&s3]);
+
+    let [eth, tac, dai, wst] = x.terms();
+    let [alice, bob, carol] = &x.ws;
+    let b3 = sham(&bob.send(&eth, carol.address(), 50_000_000, eth.fee_for_tip(700, true).unwrap()).unwrap());
+    let a4 = sham(&alice.send(&wst, bob.address(), 5_000_000, wst.least_fee()).unwrap());
+    let a3 = dep(alice, &dai, 2_000_000_000, 2);
+    let c3 = sham(&carol.exit(&tac, OUT_TO, 100_000_000, tac.least_fee()).unwrap());
+    x.land(&[&b3, &a4], &[&a3, &c3]);
+
+    let [_, tac, dai, wst] = x.terms();
+    let [alice, bob, carol] = &x.ws;
+    let c4 = sham(&carol.send(&dai, alice.address(), 400_000_000, dai.least_fee()).unwrap());
+    let b4 = sham(&bob.send(&tac, alice.address(), 100_000_000, tac.least_fee()).unwrap());
+    let a5 = sham(&alice.exit(&wst, OUT_TO, 2_000_000, wst.least_fee()).unwrap());
+    x.land(&[&c4, &b4], &[&a5]);
+    x
+}
+
+/// The frozen nullifier tree's record just below a spent note's nullifier: in the tree, but pointing at the nullifier itself.
+fn below(nfs: &NfTree, nf: &[u8; 32]) -> NfLow {
+    let (&value, _) = nfs.by_value.range(..*nf).next_back().unwrap();
+    let m = nfs.member(&value).unwrap();
+    NfLow { value, next: m.next, index: m.index, path: m.path }
+}
+
+/// What the exodus pays: every unspent note's shares, summed over the three wallets, are each asset's shares, so the exits pay out
+/// the pool (less rounding, and less what VIRTUAL holds back of the fees' gains); every exit's witness shows its nullifier absent
+/// from the frozen tree, and each spent note's nullifier is in it; zero-value notes are left out.
+#[test]
+fn an_exodus_pays_every_unspent_note_and_no_spent_one() {
+    let x = exodus_world();
+    let frozen = x.frozen();
+    assert_eq!((frozen.note_root, frozen.note_count, frozen.nf_root, frozen.nf_size), (x.leader.state.notes.root, x.leader.state.notes.len, x.leader.state.nf_root, x.leader.state.nf_size));
+    let mut held = [0u128; 4];
+    let mut units = [0u128; 4];
+    let mut notes = [0u128; 4];
+    let (mut spent, mut zero) = (0, 0);
+    for w in &x.ws {
+        for n in w.notes() {
+            match (n.spent, n.value) {
+                (Some(_), _) => {
+                    spent += 1;
+                    assert!(x.leader.nfs.absent(&n.nullifier).is_none(), "a spent note's nullifier is in the tree");
+                }
+                (None, 0) => zero += 1,
+                (None, v) => {
+                    notes[n.asset as usize - 1] += 1;
+                    held[n.asset as usize - 1] += v as u128;
+                    units[n.asset as usize - 1] += frozen.units(n.asset, v) as u128;
+                }
+            }
+        }
+        let exits = w.exodus_exits(&frozen, |nf| x.leader.nfs.absent(nf)).unwrap();
+        let unspent: Vec<_> = w.notes().iter().filter(|n| n.spent.is_none() && n.value > 0).collect();
+        assert_eq!(exits.len(), unspent.len());
+        for (e, n) in exits.iter().zip(unspent) {
+            assert_eq!((e.position, e.asset, e.value, e.nullifier), (n.position, n.asset, n.value, n.nullifier));
+            assert!(nf_absent(&frozen.nf_root, frozen.nf_size, &e.nullifier, &e.low));
+            assert_eq!(digest_of(&e.siblings[0]).is_some(), true);
+            assert_eq!(crate::tree::root_of(&digest_of(&n.leaf).unwrap(), n.position, n.path()), digest_of(&frozen.note_root).unwrap());
+        }
+        let calls = w.exodus_exit_calls(&exits);
+        assert_eq!(calls.len(), exits.len().div_ceil(exodus::EXITS_PER_CALL));
+        for (c, chunk) in calls.iter().zip(exits.chunks(exodus::EXITS_PER_CALL)) {
+            assert_eq!(c.len(), 4 + 32 * 3 + 73 * 32 * chunk.len());
+        }
+    }
+    assert!(spent >= 9 && zero >= 6, "the world spends notes and makes zero-value ones: {spent} spent, {zero} of no value");
+    for a in 0..4 {
+        let p = x.leader.state.pools[a];
+        assert_eq!(held[a], p.shares as u128, "the unspent notes hold every share of asset {}", a + 1);
+        // what stays behind is VIRTUAL's part of what the fees added to the pool, and rounding: at most a unit a note
+        let kept = (p.pool - p.shares) as u128 * VIRTUAL[a] / (p.shares as u128 + VIRTUAL[a]);
+        assert!(units[a] <= p.pool as u128 && units[a] + kept + notes[a] + 1 >= p.pool as u128, "the exits pay out asset {}'s pool, but for VIRTUAL's part and rounding", a + 1);
+    }
+}
+
+/// A wallet builds exits only against the frozen state it has scanned to, and only with witnesses that show each nullifier absent:
+/// a wallet a block behind, a witness from an older tree, one that points at a spent nullifier or none at all are refused. The
+/// commitment and the bind name an address an exit may pay, from a wallet made for its landing contract.
+#[test]
+fn an_exodus_needs_the_frozen_state_and_true_witnesses() {
+    let x = exodus_world();
+    let frozen = x.frozen();
+    let alice = &x.ws[0];
+    let mut behind = Wallet::at(&[1; 32], &lander());
+    for b in &x.leader.blocks[..3] {
+        behind.scan(b).unwrap();
+    }
+    assert!(behind.exodus_exits(&frozen, |nf| x.leader.nfs.absent(nf)).unwrap_err().contains("not the frozen one"));
+    assert!(alice.exodus_exits(&frozen, |_| None).unwrap_err().contains("no record"));
+    assert!(alice.exodus_exits(&frozen, |nf| x.nfs_one.absent(nf)).unwrap_err().contains("does not show"));
+    let spent = alice.notes().iter().find(|n| n.spent.is_some()).unwrap();
+    assert!(alice.exodus_exits(&frozen, |_| Some(below(&x.leader.nfs, &spent.nullifier))).unwrap_err().contains("does not show"));
+    // a witness for the nullifier just past another, or a record past it, shows nothing
+    let n = alice.exodus_notes().next().unwrap();
+    let mut w = x.leader.nfs.absent(&n.nullifier).unwrap();
+    w.index += 1;
+    assert!(!nf_absent(&frozen.nf_root, frozen.nf_size, &n.nullifier, &w));
+
+    let l = lander();
+    for to in [l.lander, l.tac, l.switched_tac, l.dai, l.wsteth, l.boxes, [0; 20]] {
+        assert!(alice.exodus_commitment(to).is_err() && alice.exodus_bind_call(to).is_err());
+    }
+    assert!(Wallet::new(&[1; 32], chain()).exodus_commitment(EXODUS_TO[0]).is_err(), "a wallet not made for its landing contract");
+    let c = alice.exodus_commitment(EXODUS_TO[0]).unwrap();
+    assert_eq!(c, crate::boxes::keccak(&[&[[0u8; 12].as_slice(), &l.lander].concat(), &alice.exodus_secret(), &[[0u8; 12].as_slice(), &EXODUS_TO[0]].concat()]));
+    assert_ne!(c, alice.exodus_commitment(EXODUS_TO[1]).unwrap());
+    assert_ne!(c, x.ws[1].exodus_commitment(EXODUS_TO[0]).unwrap());
+    assert_eq!(alice.exodus_commit_call(EXODUS_TO[0]).unwrap().len(), 36);
+    let bind = alice.exodus_bind_call(EXODUS_TO[0]).unwrap();
+    assert_eq!((bind.len(), &bind[4..36], &bind[48..]), (68, alice.exodus_secret().as_slice(), EXODUS_TO[0].as_slice()));
+    // the selectors are the contract's, as `cast sig` gives them
+    assert_eq!(hex(&alice.exodus_commit_call(EXODUS_TO[0]).unwrap()[..4]), "f14fcbc8");
+    assert_eq!(hex(&bind[..4]), "1f5a71ab");
+    let exits = alice.exodus_exits(&frozen, |nf| x.leader.nfs.absent(nf)).unwrap();
+    assert_eq!(hex(&exodus::exit_call(&alice.exodus_owner(), &exits[..1])[..4]), "fddd7cd9");
+    // a witness crosses the wasm boundary and back
+    let b = exodus::witness_to_bytes(&exits[0].nullifier, &exits[0].low);
+    assert_eq!(b.len(), exodus::WITNESS_LEN);
+    assert_eq!(exodus::witness_from_bytes(&b), Some((exits[0].nullifier, exits[0].low.clone())));
+    assert_eq!(exodus::witness_from_bytes(&b[1..]), None);
+}
+
+/// The fixture `TacitBlocksV2ExodusE2E.t.sol` lands, freezes and empties: the four blocks as the block program commits and publishes
+/// them, the frozen state's bytes, and each wallet's commit, bind and exit calls with what they pay; and for every spent note an exit
+/// with the frozen tree's record just below its nullifier and one with the record that showed it absent after block 1, both refused.
+/// Set TACIT_V2_WRITE_FIXTURE=1 to write it after a change; otherwise it must be what the wallets make.
+#[test]
+fn exodus_fixture() {
+    let x = exodus_world();
+    let frozen = x.frozen();
+    let hx = |b: &[u8]| format!("\"0x{}\"", hex(b));
+    let list = |v: Vec<String>| format!("[{}]", v.join(", "));
+    let mut blocks = vec![];
+    for (i, m) in x.made.iter().enumerate() {
+        let (d, p) = (&x.leader.data[i], &x.leader.blocks[i]);
+        let leaves: Vec<u8> = d.outputs.iter().flat_map(|o| o[..32].to_vec()).collect();
+        blocks.push(format!(
+            "    {{\n      \"time\": {},\n      \"forced\": {},\n      \"publicValues\": {},\n      \"leaves\": {},\n      \"memos\": {},\n      \"nullifiers\": {},\n      \"anchors\": {},\n      \"deposits\": {},\n      \"exits\": {}\n    }}",
+            m.time,
+            list(m.forced.iter().map(|f| hx(f)).collect()),
+            hx(&m.words),
+            hx(&leaves),
+            hx(&p.memos.concat()),
+            hx(&d.nullifiers.concat()),
+            hx(&d.anchors.concat()),
+            hx(&d.deposits.concat()),
+            hx(&d.exits.concat())
+        ));
+    }
+    let mut owners = vec![];
+    let (mut spent, mut stale) = (vec![], vec![]);
+    let mut totals = [0u64; 4];
+    for (w, to) in x.ws.iter().zip(EXODUS_TO) {
+        let exits = w.exodus_exits(&frozen, |nf| x.leader.nfs.absent(nf)).unwrap();
+        let mut paid = [0u64; 4];
+        for e in &exits {
+            paid[e.asset as usize - 1] += frozen.units(e.asset, e.value);
+        }
+        for a in 0..4 {
+            totals[a] += paid[a];
+        }
+        owners.push(format!(
+            "    {{\n      \"to\": {},\n      \"owner\": {},\n      \"commitCall\": {},\n      \"bindCall\": {},\n      \"exitCalls\": {},\n      \"notes\": {},\n      \"paid\": [{}]\n    }}",
+            hx(&to),
+            hx(&w.exodus_owner()),
+            hx(&w.exodus_commit_call(to).unwrap()),
+            hx(&w.exodus_bind_call(to).unwrap()),
+            list(w.exodus_exit_calls(&exits).iter().map(|c| hx(c)).collect()),
+            exits.len(),
+            paid.map(|p| p.to_string()).join(", ")
+        ));
+        for n in w.notes().iter().filter(|n| n.spent.is_some()) {
+            spent.push(hx(&exodus::exit_call(&w.exodus_owner(), &[exodus::Exit::of(n, below(&x.leader.nfs, &n.nullifier))])));
+            stale.push(hx(&exodus::exit_call(&w.exodus_owner(), &[exodus::Exit::of(n, x.nfs_one.absent(&n.nullifier).unwrap())])));
+        }
+    }
+    let pools: Vec<String> = frozen.pools.iter().flat_map(|p| [p.pool.to_string(), p.shares.to_string()]).collect();
+    let j = format!(
+        "{{\n  \"chainId\": 31337,\n  \"lander\": {},\n  \"relation\": {},\n  \"emptyRoot\": {},\n  \"genesis\": {},\n  \"refund\": {},\n  \"count\": {},\n  \"blocks\": [\n{}\n  ],\n  \"state\": {},\n  \"stateBytes\": {},\n  \"noteRoot\": {},\n  \"nfRoot\": {},\n  \"pools\": [{}],\n  \"owners\": [\n{}\n  ],\n  \"totals\": [{}],\n  \"spent\": {},\n  \"stale\": {}\n}}\n",
+        hx(&lander().lander),
+        hx(&Checked::ID),
+        hx(&Checked::zeros()[TREE_DEPTH]),
+        hx(&State::genesis::<Checked>(chain()).digest()),
+        hx(&REFUND),
+        x.made.len(),
+        blocks.join(",\n"),
+        hx(&x.leader.state.digest()),
+        hx(&x.leader.state.to_bytes()),
+        hx(&frozen.note_root),
+        hx(&frozen.nf_root),
+        pools.join(", "),
+        owners.join(",\n"),
+        totals.map(|t| t.to_string()).join(", "),
+        list(spent),
+        list(stale)
+    );
+    if std::env::var("TACIT_V2_WRITE_FIXTURE").as_deref() == Ok("1") {
+        std::fs::write(EXODUS_FIXTURE, &j).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(EXODUS_FIXTURE).expect("the fixture (TACIT_V2_WRITE_FIXTURE=1 writes it)"), j, "the fixture is stale");
 }
