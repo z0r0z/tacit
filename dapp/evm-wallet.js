@@ -11,7 +11,7 @@ const idOf = (info) => info?.rdns || info?.name || BARE;
 
 const SECP_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
 
-export function makeEvmWallet({ secp, sha256, keccak256, bytesToHex, hexToBytes, prfBytesToScalar, netName = 'mainnet' } = {}) {
+export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexToBytes, prfBytesToScalar, netName = 'mainnet' } = {}) {
   const enc = (s) => new TextEncoder().encode(s);
   const concat = (...a) => { const n = a.reduce((s, x) => s + x.length, 0); const o = new Uint8Array(n); let i = 0; for (const x of a) { o.set(x, i); i += x.length; } return o; };
 
@@ -301,6 +301,9 @@ export function makeEvmWallet({ secp, sha256, keccak256, bytesToHex, hexToBytes,
         + 'anything sent to it could not be opened again. Nothing was derived. Use a passkey or another wallet.');
       }
     }
+    // This root is the v2 identity root. It is intentionally taken before the
+    // signature bytes are cleared and is never persisted with the earlier key.
+    const v2Root = typeof hmac === 'function' ? hmac(sha256, sigBytes, enc('tacit-v2-identity-root')) : null;
     const priv = prfBytesToScalar(sha256(sigBytes)); sigBytes.fill(0);
     const privHex = priv instanceof Uint8Array ? bytesToHex(priv) : String(priv);
     const pubHex = bytesToHex(secp.getPublicKey(priv instanceof Uint8Array ? priv : hexToBytes(privHex), true));
@@ -312,7 +315,7 @@ export function makeEvmWallet({ secp, sha256, keccak256, bytesToHex, hexToBytes,
     }
     if (!prior) writeAnchor(address, pubHex);
     use(c);
-    return { priv: privHex, pubHex, address, provider, label: providerLabel() };
+    return { priv: privHex, pubHex, v2Root, address, provider, label: providerLabel() };
   }
 
   async function fundTx({ from, to, data, valueWei = 0n }) {

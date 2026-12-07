@@ -142,7 +142,7 @@ function keyOf(credentialId, raw, second = null) {
   const pub = secp.getPublicKey(priv, true);
   // (a root already kept for the key, as one made with another passkey, is left as it is)
   if (second) { try { if (!keptRoot(priv)) keepRoot(priv, new Uint8Array(second), credentialId); } catch { } }
-  return { credentialId, priv, pub, pubHex: bytesToHex(pub) };
+  return { credentialId, priv, pub, pubHex: bytesToHex(pub), v2Root: second ? new Uint8Array(second) : null };
 }
 
 export function isPasskeyAvailable() {

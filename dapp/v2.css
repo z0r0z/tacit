@@ -1,0 +1,63 @@
+/* TacitBlocks v2 uses the front page's ink, paper and card tokens. */
+.v2-shell { padding: 0 16px 16px; text-align: left; }
+.v2-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 18px 0 14px; }
+.v2-head h2 { margin: 2px 0 0; font: 400 30px/1.02 var(--serif); letter-spacing: -.02em; }
+.v2-kicker { color: var(--mute); font: 11px/1.2 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.v2-mark { display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid var(--hair-2); border-radius: 50%; color: var(--kem, var(--ink)); font: 20px/1 var(--serif); }
+.v2-mode { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; border: 1px solid var(--hair); border-radius: 12px; background: color-mix(in srgb, var(--ink) 3%, transparent); }
+.v2-mode button { min-height: 36px; padding: 5px 4px; border: 0; border-radius: 8px; color: var(--mute); background: transparent; font: 12px var(--mono); cursor: pointer; }
+.v2-mode button[aria-selected="true"] { color: var(--ink); background: var(--card); box-shadow: 0 1px 4px color-mix(in srgb, var(--ink) 8%, transparent); }
+.v2-form { display: grid; gap: 10px; padding-top: 14px; }
+.v2-field { display: grid; gap: 5px; color: var(--mute); font: 11px var(--mono); }
+.v2-field input, .v2-field select { width: 100%; min-height: 46px; padding: 9px 12px; border: 1px solid var(--hair-2); border-radius: 10px; color: var(--ink); background: var(--paper); font: 14px var(--mono); outline: none; }
+.v2-field input:focus, .v2-field select:focus { border-color: var(--ink); }
+.v2-amount { display: flex; align-items: center; gap: 8px; min-height: 62px; padding: 0 13px; border: 1px solid var(--hair-2); border-radius: 12px; background: var(--paper); }
+.v2-amount input { min-width: 0; min-height: 0; padding: 0; border: 0; background: transparent; font: 400 34px/1 var(--serif); letter-spacing: -.02em; }
+.v2-amount input:focus { border: 0; }
+.v2-amount b { color: var(--mute); font: 12px var(--mono); }
+.v2-field small { color: var(--mute); font-size: 11px; line-height: 1.45; }
+.v2-fee { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 10px; padding: 10px 0 2px; color: var(--mute); font-size: 12px; }
+.v2-fee b { color: var(--ink); font-weight: 500; }
+.v2-fee small { grid-column: 1 / -1; color: var(--mute); font-size: 11px; }
+.v2-info { display: inline-grid; place-items: center; width: 17px; height: 17px; margin-left: 3px; border: 1px solid var(--hair-2); border-radius: 50%; color: var(--mute); background: transparent; font: 11px var(--mono); cursor: pointer; }
+.v2-go { width: 100%; min-height: 48px; margin-top: 2px; padding: 11px 14px; border: 1px solid var(--ink); border-radius: 11px; color: var(--card); background: var(--ink); font: 500 13px var(--mono); cursor: pointer; }
+.v2-go:disabled { cursor: progress; opacity: .55; }
+.v2-note, .v2-public { margin: 0; color: var(--mute); font-size: 11px; line-height: 1.5; }
+.v2-public { padding: 13px 0 0; }
+.v2-status { margin: 0; padding: 9px 10px; border-radius: 8px; color: var(--mute); background: color-mix(in srgb, var(--kem, #3f6b5a) 10%, transparent); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+.v2-error { color: #a33f30 !important; background: color-mix(in srgb, #a33f30 8%, transparent); }
+.v2-nudge { display: flex; align-items: center; gap: 8px; padding: 9px 10px; border: 1px solid var(--hair); border-radius: 9px; color: var(--mute); font-size: 11px; line-height: 1.4; }
+.v2-nudge span { min-width: 0; }
+.v2-nudge button, .v2-account-actions button { flex: none; padding: 0; border: 0; color: var(--ink); background: transparent; font: 500 11px var(--mono); text-decoration: underline; cursor: pointer; }
+.v2-btc-note { display: grid; gap: 2px; margin: 16px 0 0; padding: 10px 0 0; border-top: 1px solid var(--hair); color: var(--mute); font-size: 11px; line-height: 1.45; }
+.v2-btc-note b { color: var(--ink); font-weight: 500; }
+.v2-progress { display: grid; gap: 6px; margin: 0; padding: 3px 0 0; list-style: none; color: var(--mute); font-size: 11px; }
+.v2-progress li { display: flex; align-items: center; gap: 8px; }
+.v2-progress i { width: 7px; height: 7px; border: 1px solid var(--hair-2); border-radius: 50%; }
+.v2-progress .current i { border-color: var(--ink); background: var(--ink); }
+.v2-progress .done i { border-color: var(--kem, var(--ink)); background: var(--kem, var(--ink)); }
+.v2-progress .current, .v2-progress .done { color: var(--ink); }
+
+#v2-account { max-width: 720px; margin: 26px auto 0; padding: 18px; border: 1px solid var(--hair); border-radius: 18px; background: var(--card); text-align: left; }
+.v2-account-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.v2-account-head h2 { margin: 3px 0 0; font: 400 25px/1.05 var(--serif); }
+.v2-link { padding: 0; border: 0; color: var(--mute); background: transparent; font: 11px var(--mono); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.v2-account-copy { max-width: 58ch; margin: 10px 0 15px; color: var(--mute); font-size: 11px; line-height: 1.5; }
+.v2-account-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--hair); }
+.v2-account-list > li { display: grid; grid-template-columns: minmax(74px, 1fr) auto; gap: 4px 12px; padding: 11px 0; border-bottom: 1px solid var(--hair); }
+.v2-token { display: grid; gap: 1px; }
+.v2-token b { font: 500 13px var(--mono); }
+.v2-token small, .v2-muted { color: var(--mute); font-size: 10px; }
+.v2-account-value { align-self: center; font: 14px var(--mono); }
+.v2-account-actions { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 7px 12px; color: var(--mute); font-size: 11px; }
+.v2-account-actions .v2-earlier { margin-right: auto; }
+.v2-recover { margin-top: 13px; color: var(--mute); font-size: 11px; }
+.v2-recover summary { color: var(--ink); cursor: pointer; }
+.v2-recover p { margin: 7px 0 0; }
+
+@media (min-width: 600px) {
+  .v2-shell { padding: 0 20px 20px; }
+  .v2-form { grid-template-columns: 1fr 1fr; align-items: end; }
+  .v2-form > :is(.v2-fee, .v2-nudge, .v2-note, .v2-go, .v2-status, .v2-progress) { grid-column: 1 / -1; }
+  .v2-field.v2-amount-field { grid-column: 1 / -1; }
+}
