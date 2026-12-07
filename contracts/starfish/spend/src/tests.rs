@@ -441,7 +441,7 @@ mod with_the_block_program {
         let (_, keys) = blk::plan::<SpendRelation>(state, own, &[], &[])?;
         let mut t = nfs.clone();
         let nfw: Vec<_> = keys.iter().map(|k| t.insert(k)).collect();
-        let (next, _, data) = blk::apply::<SpendRelation>(state, own, &[], &[], &nfw, time)?;
+        let (next, _, data) = blk::apply::<SpendRelation>(state, own, &[], &[], &nfw, time, [0u8; 20])?;
         *state = next;
         *nfs = t;
         Ok(data)
@@ -455,24 +455,25 @@ mod with_the_block_program {
         let eth = F::from_u32(1);
         let (alice, bob) = (digest(1), digest(2));
 
-        // block 1: alice deposits 100 ETH units into one note
-        let note = Output { owner: owner_of(&alice), rho: rho(5), value: 100 };
-        let leaf0 = leaf(&note.owner, &note.rho, eth, 100);
+        // block 1: alice deposits 100,000 ETH units into one note, buying as many shares (the first rate is one)
+        let note = Output { owner: owner_of(&alice), rho: rho(5), value: 100_000 };
+        let leaf0 = leaf(&note.owner, &note.rho, eth, 100_000);
         let memo = vec![7u8; blk::MEMO_LEN];
-        let d1 = SpendData { memo_hashes: [blk::memo_hash(&memo), Z], dest: Dest::None, amounts: [100, 0], salt: [1; 32] };
-        let s1 = blk::Spend { root: Z, body: Z, asset: blk::ETH_ASSET, nf: [Z, Z], out: [word_of(&leaf0), Z], dep: 100, exit: 0, fee: 0 };
+        let d1 = SpendData { memo_hashes: [blk::memo_hash(&memo), Z], dest: Dest::None, amounts: [100_000, 0], salt: [1; 32] };
+        let s1 = blk::Spend { root: Z, body: Z, asset: blk::ETH_ASSET, nf: [Z, Z], out: [word_of(&leaf0), Z], dep: 100_000, exit: 0, fee: 0 };
         let (s1, st1) = spend(&chain, s1, &d1);
         let p1 = prove(&[None, None], &[Some(note), None], &st1).unwrap();
         let lists = land(&mut state, &mut nfs, &[SpendIn { publics: s1.publics(), proof: p1, data: d1 }], 1).unwrap();
-        assert_eq!(lists.deposits, vec![blk::deposit_record(&blk::ETH_ASSET, 0, &s1.body, 100)]);
+        assert_eq!(lists.deposits, vec![blk::deposit_record(&blk::ETH_ASSET, 100_000, &s1.body, 100_000)]);
 
-        // block 2: she spends it against the tree the block program built: 60 to bob, 30 back, 10 out to an address
+        // block 2: she spends it against the tree the block program built: 60,000 to bob, 29,000 back, 10,000 shares out to an
+        // address (9,990 units, less the exit fee) and ETH's least fee of 1,000 shares
         let path: [Digest; DEPTH] = core::array::from_fn(|d| zeros()[d]);
-        let input = Input { secret: alice, rho: rho(5), value: 100, index: 0, path };
-        let outs = [Output { owner: owner_of(&bob), rho: rho(8), value: 60 }, Output { owner: owner_of(&alice), rho: rho(9), value: 30 }];
+        let input = Input { secret: alice, rho: rho(5), value: 100_000, index: 0, path };
+        let outs = [Output { owner: owner_of(&bob), rho: rho(8), value: 60_000 }, Output { owner: owner_of(&alice), rho: rho(9), value: 29_000 }];
         let leaves = outs.clone().map(|o| leaf(&o.owner, &o.rho, eth, o.value));
         let memos = [vec![1u8; blk::MEMO_LEN], vec![2u8; blk::MEMO_LEN]];
-        let d2 = SpendData { memo_hashes: [blk::memo_hash(&memos[0]), blk::memo_hash(&memos[1])], dest: Dest::Address(BOB), amounts: [0, 10], salt: [2; 32] };
+        let d2 = SpendData { memo_hashes: [blk::memo_hash(&memos[0]), blk::memo_hash(&memos[1])], dest: Dest::Address(BOB), amounts: [0, 9_990], salt: [2; 32] };
         let s2 = blk::Spend {
             root: state.notes.root,
             body: Z,
@@ -480,8 +481,8 @@ mod with_the_block_program {
             nf: [word_of(&nullifier(&alice, 0)), Z],
             out: [word_of(&leaves[0]), word_of(&leaves[1])],
             dep: 0,
-            exit: 10,
-            fee: 0,
+            exit: 10_000,
+            fee: 1_000,
         };
         let (s2, st2) = spend(&chain, s2, &d2);
         let [o0, o1] = outs;
@@ -497,7 +498,7 @@ mod with_the_block_program {
         let refused = land(&mut state.clone(), &mut nfs.clone(), &[SpendIn { publics: s2.publics(), proof: bad, data: d2.clone() }], 2);
         assert!(refused.unwrap_err().contains("the proof does not verify"));
         let lists = land(&mut state, &mut nfs, &[SpendIn { publics: s2.publics(), proof: p2, data: d2 }], 2).unwrap();
-        assert_eq!(lists.exits, vec![blk::exit_record(&blk::ETH_ASSET, 10, &BOB)]);
+        assert_eq!(lists.exits, vec![blk::exit_record(&blk::ETH_ASSET, 9_990, &BOB)]);
         assert_eq!(lists.outputs.len(), 2);
         assert!(lists.nullifiers.contains(&word_of(&nullifier(&alice, 0))));
         assert_eq!(state.notes.len, 3);

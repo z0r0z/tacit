@@ -7,19 +7,26 @@ import {BlockVerifierStub, TurnsStub, TokenV2} from "./TacitBlocksV2.t.sol";
 
 /// @notice Lands what the block program makes: test/fixtures/tacit-blocks-v2.json holds two blocks as `contracts/starfish/block`
 ///         (tacit-block-v2, its test `fixture`) commits and publishes them under a stand-in relation. The block proofs are stubs;
-///         what this checks is that the contract and the program agree on every word and list: the genesis state, deposit records,
-///         the forced-spend queue and its headers, outputs and memos, nullifiers, exits and TAC's pool.
+///         what this checks is that the contract and the program agree on every word and list: the genesis state, deposit records
+///         in every asset, the forced-spend queue and its headers, outputs and memos, nullifiers, exits and tips, and every asset's
+///         pool.
 contract TacitBlocksV2FixtureTest is Test {
     string constant FIXTURE = "test/fixtures/tacit-blocks-v2.json";
     uint256 constant UNIT = 1e10;
     bytes32 constant ETH = bytes32(uint256(1));
     bytes32 constant TAC = bytes32(uint256(2));
+    bytes32 constant DAI = bytes32(uint256(3));
+    bytes32 constant WST = bytes32(uint256(4));
     address gov = address(0x60F);
     address alice = address(0xA11CE);
     address anyone = address(0xA2);
+    /// Who the second block pays its tips to (the block program's test `LEADER`).
+    address leader = address(0x1EAD);
 
     TacitBlocksV2 chain;
     TokenV2 tac;
+    TokenV2 dai;
+    TokenV2 wst;
     string json;
 
     function setUp() public {
@@ -30,7 +37,10 @@ contract TacitBlocksV2FixtureTest is Test {
         set[1] = address(new BlockVerifierStub());
         TurnsStub turns = new TurnsStub();
         tac = new TokenV2();
+        dai = new TokenV2();
+        wst = new TokenV2();
         address lander = vm.parseJsonAddress(json, ".lander");
+        uint256 none = type(uint256).max;
         // the program binds its spends to this chain id and this address
         deployCodeTo(
             "TacitBlocksV2.sol:TacitBlocksV2",
@@ -42,15 +52,18 @@ contract TacitBlocksV2FixtureTest is Test {
                 uint256(600),
                 uint256(10 minutes),
                 address(tac),
+                address(dai),
+                address(wst),
                 vm.parseJsonBytes32(json, ".emptyRoot"),
-                type(uint256).max,
-                type(uint256).max
+                [none, none, none, none]
             ),
             lander
         );
         chain = TacitBlocksV2(lander);
         vm.deal(alice, 100 ether);
         tac.mint(alice, 1_000_000e18);
+        dai.mint(alice, 1_000_000e18);
+        wst.mint(alice, 1_000_000e18);
     }
 
     function test_landsWhatTheBlockProgramMakes() public {
@@ -79,18 +92,48 @@ contract TacitBlocksV2FixtureTest is Test {
             assertEq(chain.height(), i + 1);
             assertEq(chain.state(), vm.parseJsonBytes32(json, string.concat(k, ".state")), "state");
             assertEq(chain.noteRoot(), vm.parseJsonBytes32(json, string.concat(k, ".noteRoot")), "note root");
-            assertEq(chain.pool(), vm.parseJsonUint(json, string.concat(k, ".pool")), "pool");
-            assertEq(chain.shares(), vm.parseJsonUint(json, string.concat(k, ".shares")), "shares");
-            assertEq(chain.inChain(TAC), chain.pool(), "TAC held is the pool");
+            uint256[] memory pools = vm.parseJsonUintArray(json, string.concat(k, ".pools"));
+            for (uint256 a; a < 4; ++a) {
+                (uint64 p, uint64 s) = chain.pools(bytes32(a + 1));
+                assertEq(p, pools[2 * a], "pool");
+                assertEq(s, pools[2 * a + 1], "shares");
+                assertEq(chain.inChain(bytes32(a + 1)), p, "what the chain holds is the pool");
+            }
             assertEq(chain.queueDone(), chain.queued(), "every queued entry passed, taken or not");
             _paid(l);
         }
-        // ETH: 0.5 in, 0.2 out to an address, 0.003 to the second block's lander as its spends' fee; the 0.297 left backs the notes
-        assertEq(chain.inChain(ETH), 29_700_000, "ETH units behind the notes");
-        assertEq(chain.owed(ETH, anyone), 300_000 * UNIT, "the lander's fee");
-        chain.withdraw(ETH, anyone);
-        assertEq(anyone.balance, 0.003 ether);
-        assertEq(address(chain).balance, 0.297 ether);
+        // ETH: 0.5 in; 0.1998 out to an address and 0.003 to the leader as the second block's tip; the 0.2972 left backs the notes
+        assertEq(chain.inChain(ETH), 29_720_000, "ETH units behind the notes");
+        assertEq(address(chain).balance, 0.2972 ether);
+        assertEq(leader.balance, 0.003 ether, "the ETH tip");
+        assertEq(tac.balanceOf(leader), 1_800_000 * UNIT, "the TAC tip");
+        assertEq(dai.balanceOf(leader), 500_000 * UNIT, "the DAI tip");
+        assertEq(wst.balanceOf(leader), 0, "no wstETH spend paid above the least");
+        // every token the chain holds is what it answers for
+        assertEq(tac.balanceOf(address(chain)), chain.inChain(TAC) * UNIT);
+        assertEq(dai.balanceOf(address(chain)), chain.inChain(DAI) * UNIT);
+        assertEq(wst.balanceOf(address(chain)), chain.inChain(WST) * UNIT);
+        // the contract prices a deposit as the program does, each asset's VIRTUAL included: at the rate the last block left, a
+        // million units buy the most shares the program says they buy, and one share more is stale
+        uint256[] memory most = vm.parseJsonUintArray(json, ".buys");
+        for (uint256 a; a < 4; ++a) {
+            bytes32 asset = bytes32(a + 1);
+            uint256 value = asset == ETH ? 1_000_000 * UNIT : 0;
+            vm.startPrank(alice);
+            if (asset != ETH) _token(asset).approve(address(chain), 2_000_000 * UNIT);
+            vm.expectRevert(TacitBlocksV2.BadValue.selector);
+            chain.deposit{value: value}(asset, most[a] + 1, 1_000_000, keccak256(abi.encode("one share more", a)), alice);
+            chain.deposit{value: value}(asset, most[a], 1_000_000, keccak256(abi.encode("the most", a)), alice);
+            vm.stopPrank();
+        }
+    }
+
+    function _token(bytes32 asset) internal view returns (TokenV2) {
+        return asset == TAC ? tac : asset == DAI ? dai : wst;
+    }
+
+    function _balance(bytes32 asset, address who) internal view returns (uint256) {
+        return asset == ETH ? who.balance : _token(asset).balanceOf(who);
     }
 
     /// The deposits a block takes in, made beforehand: 128-byte records asset ‖ shares ‖ body ‖ amount, refunds to alice.
@@ -101,21 +144,21 @@ contract TacitBlocksV2FixtureTest is Test {
             if (asset == ETH) {
                 chain.deposit{value: amount * UNIT}(asset, shares, amount, body, alice);
             } else {
-                tac.approve(address(chain), amount * UNIT);
+                _token(asset).approve(address(chain), amount * UNIT);
                 chain.deposit(asset, shares, amount, body, alice);
             }
             vm.stopPrank();
         }
     }
 
-    /// Every exit is owed to its address and withdrawn.
+    /// Every exit, tips among them, is owed to its address and withdrawn.
     function _paid(TacitBlocksV2.Lists memory l) internal {
         for (uint256 at; at < l.exits.length; at += 96) {
             (bytes32 asset, uint256 amount, address to) = abi.decode(_slice(l.exits, at, 96), (bytes32, uint256, address));
             assertEq(chain.owed(asset, to), amount * UNIT, "owed");
-            uint256 before = asset == ETH ? to.balance : tac.balanceOf(to);
+            uint256 before = _balance(asset, to);
             chain.withdraw(asset, to);
-            assertEq((asset == ETH ? to.balance : tac.balanceOf(to)) - before, amount * UNIT, "paid");
+            assertEq(_balance(asset, to) - before, amount * UNIT, "paid");
         }
     }
 

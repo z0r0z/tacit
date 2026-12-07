@@ -10,8 +10,8 @@
 //! - the proof is bound to all of the public values, the body hash among them, so a copied proof cannot be pointed at other outputs,
 //!   another exit or another chain.
 //!
-//! The block program holds a spend to everything else: its body, the deposit and exit records, the anchor, the fee (none for ETH, at
-//! least the least for a spend of TAC notes), and that no nullifier was spent before.
+//! The block program holds a spend to everything else: its body, the deposit and exit records, the anchor, the fee (for a spend of
+//! notes at least its asset's least), and that no nullifier was spent before.
 
 use crate::{PUBLICS, TREE_DEPTH};
 

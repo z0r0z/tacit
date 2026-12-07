@@ -33,7 +33,7 @@ contract TacitV2Box {
 ///         no admin function.
 contract TacitV2Boxes {
     /// @notice What a box is for: the chain deposit `deposit(asset, shares, amount, body, refund)`, and when `refund` may take
-    ///         the box's balance back if it was not completed. `amount` is in value units (1e-8 ETH or TAC).
+    ///         the box's balance back if it was not completed. `amount` is in value units (1e-8 of the asset's token).
     struct Intent {
         bytes32 asset;
         uint256 shares;
@@ -82,11 +82,11 @@ contract TacitV2Boxes {
         if (block.timestamp > intent.deadline) revert TooLate();
         address box = _box(_salt(intent));
         uint256 base = intent.amount * CHAIN.UNIT();
-        if (intent.asset == CHAIN.ETH_ASSET()) {
+        address token = CHAIN.tokenOf(intent.asset);
+        if (token == address(0)) {
             TacitV2Box(payable(box)).release(address(0), address(this), base);
             CHAIN.deposit{value: base}(intent.asset, intent.shares, intent.amount, intent.body, intent.refund);
         } else {
-            address token = CHAIN.tacToken();
             TacitV2Box(payable(box)).release(token, address(this), base);
             SafeTransferLib.safeApprove(token, address(CHAIN), base);
             CHAIN.deposit(intent.asset, intent.shares, intent.amount, intent.body, intent.refund);
