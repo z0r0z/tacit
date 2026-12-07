@@ -31,6 +31,7 @@ import { TETH_ASSET, tethBtcTx, sortNotes, liveReader } from '/fastbridge-teth.j
 import { secp, sha256, keccak_256, hmac, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { PROVIDER_DEFAULTS } from '/fast/discover.js?cb=6873210f';
 import { splitAmount, assignNotes, reachable } from '/fast/sweep.js';   // the same URL ui.js, route.js and ladder.js reach: one instance
+import { lockClass, screenLock } from './lineage-classes.js';
 export { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=6873210f';
 
 export const TAC_ASSET = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
@@ -99,13 +100,10 @@ export async function followed(tiers, pick, vet) {
 // from Ethereum) refuses a lock that spends such a note, as the bridge's own check does; one that takes any says so in its terms.
 // `vet(notes)` is as for `followed`; the screen is the provider machine's `policy.screen`: { why, retry } to refuse a lock, null to go on.
 export function lineageScreen(vet) {
-  // `lineage`: the quote the lock is for was priced for such a history (the provider's `lineageBps`), so a note the proof cannot follow is let through; one that could not be read is not
-  return async (inputs, { lineage = false } = {}) => {
+  // A lock goes through only when its quote covers the worst class of the notes it spends; a note whose history could not be read never goes through.
+  return async (inputs, quote = {} => {
     const verdicts = await vet(inputs);
-    const at = (n) => verdicts.get(noteId(n));
-    if (!lineage && inputs.some((n) => at(n)?.state === 'unprovable')) return { why: 'a note this lock spends has a history the bridge\'s proof does not follow, which this provider does not take' };
-    if (inputs.some((n) => !at(n) || at(n).state === 'unread')) return { why: 'the history of a note could not be read just now', retry: true };
-    return null;
+    return screenLock([...verdicts.values()], quote);
   };
 }
 
@@ -224,7 +222,16 @@ export async function openFast({ T, withKey, ux, priv, pubHex, pins = {}, wallet
     for (const x of quotes) {
       const plan = await planFor(takesAny(x));
       if (plan.error) { if (plan.error.code === 'lineage') { refused ||= plan.error; continue; } throw plan.error; }
-      try { return await market.start({ quotes: [x], notes: plan.notes }); } catch (e) {
+      // Price the notes to spend at their worst class: ask this provider again for the same amount priced for that class.
+      let use = x;
+      if (vet) {
+          try {
+              const verdicts = await vet(plan.notes, { onProgress });
+            const cls = lockClass([...verdicts.values()]);
+            if (cls !== 'clean' && cls !== 'unread') use = { provider: x.provider, quote: await market.clientFor(x.provider.ref).quote(x.quote.btcValue, { lineage: true, lineageClass: cls }) };
+          } catch { /* the class price is not on offer: keep the quote already given */ }
+      }
+      try { return await market.start({ quotes: [use], notes: plan.notes }); } catch (e) {
         last = e;
         if (!/cannot hold that amount/.test(String((e && e.message) || e))) throw e;
       }
@@ -602,7 +609,7 @@ export async function openProvider({ T, withKey, ux, priv, pubHex, boards = [], 
   const screen = lineageScreen(vet);
   const configOf = (s) => ({
     claimPub, csvBlocks: 144, alertSecs: 3600, anyTac: s.anyTac !== false,
-    quote: { btcAsset: asset.btcAsset, evmAsset: asset.evmAsset, minAmount: s.minAmount, maxAmount: s.maxAmount, feeBps: s.feeBps, flatFee: s.flatFee, validSecs: 600, ...(s.anyTac === false && Number.isInteger(s.lineageBps) && s.lineageBps > 0 ? { lineageBps: s.lineageBps } : {}) },
+    quote: { btcAsset: asset.btcAsset, evmAsset: asset.evmAsset, minAmount: s.minAmount, maxAmount: s.maxAmount, feeBps: s.feeBps, flatFee: s.flatFee, validSecs: 600, ...(s.anyTac === false && Number.isInteger(s.lineageBps) && s.lineageBps > 0 ? { lineageBps: s.lineageBps } : {}), ...(s.anyTac === false && s.lineageBpsByClass && typeof s.lineageBpsByClass === 'object' ? { lineageBpsByClass: s.lineageBpsByClass } : {}) },
     policy: {
       minCsv: 72, evmWindowSecs: 4 * 3600, minClaimSecs: 3600, claimSlackSecs: 7200, roundSecs: 600, refundMarginSecs: 600, maxOfferAgeSecs: 3600,
       minAmount: s.minAmount, maxAmount: s.maxAmount, minConfsFor: confs, ...(s.anyTac === false ? { screen } : {}),
