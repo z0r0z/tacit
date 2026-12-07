@@ -42,8 +42,9 @@
 //!   GET  /register/REGISTRANT    what became of that registrant's last registration: waiting, sent (its transaction) or refused (why)
 //!                                (posts to /address and /register: TACIT_NODE_ADDRESS_POSTS_PER_HOUR from one client address)
 //!
-//! The leader's own (`Authorization: Bearer $TACIT_NODE_ADMIN`, or, with none set, a loopback caller; `/landed`, `/queued` and
-//! `/deposited` take the caller's word for what Ethereum holds, so the public must never reach these):
+//! The leader's own (`Authorization: Bearer $TACIT_NODE_ADMIN`; with no token set, no caller's, wherever it calls from: a proxy on the
+//! same machine makes every caller a loopback one. `/landed`, `/queued` and `/deposited` take the caller's word for what Ethereum holds,
+//! so the public must never reach these):
 //!   POST /build       { time, feeTo?, caps?, take?, skip?, max?, maxBytes?, safeUntil?, exclude?, excludeDeposits?, only? } → the next
 //!                     block: the program's input, the public values, the lists and their memos, the refund address of the pending
 //!                     deposit the landing takes in for each deposit record (`lists.refunds`), and the announcements of its spends' exits
@@ -55,7 +56,9 @@
 //!                     all of it); a spend that takes a deposit in is built only once a deposit for its record is known, cannot be reclaimed
 //!                     before `safeUntil` and is not among `excludeDeposits` ({ record, refund }); the block's lists, the queue entries it
 //!                     takes among them, stay within `maxBytes` of a landing's calldata; a deposit that would take its pool past the
-//!                     asset's cap waits.
+//!                     asset's cap waits. A block the block program would stop on (a panic, which no prover can prove past) is not
+//!                     built: the error names the first of the queue's entries it stops on (`the queue's entry N stops the block
+//!                     program`), and a block that reads only the entries before it may be asked for.
 //!   POST /landed      { publicValues, lists: { leaves, memos, nullifiers, anchors, deposits, exits } } → replays a landed block
 //!   POST /queued      { entries: [{ index, payload, by }] }  the queue's entries and who posted each, from `Forced` events
 //!   POST /deposited   { deposits: [{ record, refund, reclaimAt }] }  deposits whose `Deposited` events are mined, with when each may
@@ -75,14 +78,22 @@
 //!
 //! Every waiting spend stays one a block could take on its own: each is checked alone against the chain at admission, when a block is
 //! built and after each block lands, and one that no longer passes leaves the mempool with its reason on its receipt. So no one entry
-//! can stop blocks being built.
+//! can stop blocks being built. A full mempool takes a spend only in place of the one worth least to the leader, and only when it is
+//! worth more.
+//!
+//! HTTP (`http.rs`): connections are bounded in all (TACIT_NODE_CONNECTIONS, 512) and from one address that connects directly
+//! (TACIT_NODE_CONNECTIONS_PER_CLIENT, 32), and each request's head, body and answer is held to a deadline. Behind a proxy the client is
+//! read from X-Forwarded-For (TACIT_NODE_TRUST_PROXY=1: the entry the proxy added, `http::ClientRule::Forwarded`) or from one header the
+//! proxy always sets itself (TACIT_NODE_CLIENT_HEADER), and nothing else a client sends is taken for its address.
 
-use crate::{relation::Remembered, Node, Published};
+use crate::http::{self, ClientRule, Limits};
+use crate::{relation::Remembered, Built, Node, Published};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::io::Read;
-use std::net::IpAddr;
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::net::{IpAddr, TcpListener};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use tacit_block_v2::{self as blk, Dest, Pool, Relation, Spend, SpendIn, ASSETS, DEPOSIT_LEN, EXIT_LEN, MAX_FORCED_LEN, MEMO_LEN, MIN_FEE};
 
 /// A pending deposit as the landing contract keeps it: its record and its refund address.
@@ -97,7 +108,7 @@ const MAX_UNFUNDED: usize = 256;
 const UNFUNDED_PER_CLIENT: usize = 16;
 /// How long such a spend waits for its deposit before it is refused: TACIT_NODE_UNFUNDED_SECS.
 const UNFUNDED_SECS: u64 = 3600;
-/// How many request bodies are read at once (each on its own thread, so a slow sender holds up only itself).
+/// How many request bodies are read at once (each connection on its own thread, so a slow sender holds up only itself).
 const MAX_READERS: usize = 64;
 /// How many bodies one client address may have being read at once: TACIT_NODE_READERS_PER_CLIENT.
 const READERS_PER_CLIENT: usize = 4;
@@ -108,6 +119,10 @@ const SUBMITS_PER_HOUR: u32 = 120;
 const ADDRESS_POSTS_PER_HOUR: u32 = 30;
 /// Spends refused for good, remembered so a resend costs nothing: at most this many.
 const MAX_REFUSED: usize = 4096;
+/// Receipts kept: at most this many, the oldest of those not waiting let go first.
+const MAX_RECEIPTS: usize = 32_768;
+/// Whether a spend could be taken on its own, remembered for the chain's state it was checked on: at most this many.
+const MAX_CHECKED: usize = 4096;
 /// Deposits and queue entries kept ahead of the chain: at most this many of each.
 const MAX_DEPOSITS: usize = 100_000;
 const MAX_QUEUE_AHEAD: usize = 100_000;
@@ -258,6 +273,10 @@ struct Terms {
     weights: [u128; ASSETS],
 }
 
+/// What a trial block of one spend depends on: the chain's state digest, the caps and whom tips are paid to (the block program reads
+/// neither the time nor anything else).
+type Basis = ([u8; 32], [u64; ASSETS], [u8; 20]);
+
 /// The block last built: its spends' ids, and its leaves and nullifiers (by which its landing is known).
 struct LastBuilt {
     ids: Vec<String>,
@@ -269,7 +288,11 @@ pub struct Leader<R> {
     node: Node<R>,
     pending: Vec<Entry>,
     receipts: BTreeMap<String, Value>,
+    /// The receipts' ids in the order they were first given one, for letting the oldest go (MAX_RECEIPTS).
+    receipt_order: VecDeque<String>,
     refused: BTreeMap<String, String>,
+    /// Whether each spend checked could be taken on its own, and on what (`takeable`): a spend checked again on the same is not built again.
+    checked: HashMap<String, (Basis, Result<(), String>)>,
     built: Option<LastBuilt>,
     /// The queue's entries from the chain's position on, by index, with who posted each (`Forced` events).
     queue: BTreeMap<u64, (Vec<u8>, [u8; 20])>,
@@ -305,7 +328,9 @@ impl<R: Relation> Leader<R> {
             node: Node::genesis_capped(chain, caps),
             pending: vec![],
             receipts: BTreeMap::new(),
+            receipt_order: VecDeque::new(),
             refused: BTreeMap::new(),
+            checked: HashMap::new(),
             built: None,
             queue: BTreeMap::new(),
             deposits: BTreeMap::new(),
@@ -370,7 +395,9 @@ impl<R: Relation> Leader<R> {
         self.deposits.clear();
         self.built = None;
         self.receipts.clear();
+        self.receipt_order.clear();
         self.refused.clear();
+        self.checked.clear();
         json!({ "height": 0, "state": hx(&self.node.state.digest()), "saved": self.saved.len() })
     }
 
@@ -434,7 +461,35 @@ impl<R: Relation> Leader<R> {
             self.refused.clear();
         }
         self.refused.insert(id.to_string(), why.clone());
-        self.receipts.insert(id.to_string(), json!({ "id": id, "status": "refused", "error": why }));
+        self.receipt(id, json!({ "id": id, "status": "refused", "error": why }));
+    }
+
+    /// Sets a submission's receipt. At most MAX_RECEIPTS are kept: past that the oldest let go first, a waiting spend's never.
+    fn receipt(&mut self, id: &str, r: Value) {
+        if self.receipts.insert(id.to_string(), r).is_none() {
+            self.receipt_order.push_back(id.to_string());
+        }
+        let mut turns = self.receipt_order.len();
+        while self.receipts.len() > MAX_RECEIPTS && turns > 0 {
+            turns -= 1;
+            let Some(old) = self.receipt_order.pop_front() else { break };
+            if self.pending.iter().any(|e| e.id == old) {
+                self.receipt_order.push_back(old);
+            } else {
+                self.receipts.remove(&old);
+            }
+        }
+        // (ids whose receipts went another way, by /drop or /reset, are let go of here too)
+        if self.receipt_order.len() > 2 * MAX_RECEIPTS {
+            let mut seen = BTreeSet::new();
+            let receipts = &self.receipts;
+            self.receipt_order.retain(|id| receipts.contains_key(id) && seen.insert(id.clone()));
+        }
+    }
+
+    /// What the spend's tip is worth to the leader (wei): a block takes the spends worth most first.
+    fn worth(&self, e: &Entry) -> u128 {
+        self.tip(e) as u128 * self.terms.weights[e.asset()]
     }
 
     /// What the spend tips whoever its block names, in units at the current rate.
@@ -443,9 +498,23 @@ impl<R: Relation> Leader<R> {
         self.node.state.pools[a].tip(a, e.s.fee, if e.s.live_nullifiers().is_empty() { 0 } else { MIN_FEE[a] }).unwrap_or(0)
     }
 
-    /// Whether a block of this spend alone could be built at `time`.
-    fn takeable(&self, e: &Entry, time: u64) -> Result<(), String> {
-        self.node.build(std::slice::from_ref(&e.spend), &[], &[], time, self.terms.fee_to).map(|_| ())
+    /// Whether a block of this spend alone could be built at `time`, remembered for the state, caps and payee it was checked on (a trial
+    /// block copies the whole nullifier tree, and every waiting spend is checked at every build). A spend the block program stops on (a
+    /// panic) is not takeable: no prover can prove a block of it.
+    fn takeable(&mut self, e: &Entry, time: u64) -> Result<(), String> {
+        let basis: Basis = (self.node.state.digest(), self.node.caps, self.terms.fee_to);
+        if let Some((b, r)) = self.checked.get(&e.id) {
+            if *b == basis {
+                return r.clone();
+            }
+        }
+        let r = catch_unwind(AssertUnwindSafe(|| self.node.build(std::slice::from_ref(&e.spend), &[], &[], time, self.terms.fee_to).map(|_| ())))
+            .unwrap_or_else(|_| Err("the block program stops on it".into()));
+        if self.checked.len() >= MAX_CHECKED {
+            self.checked.clear();
+        }
+        self.checked.insert(e.id.clone(), (basis, r.clone()));
+        r
     }
 
     /// The pending deposits kept for `record`, by refund address, with when each may be reclaimed.
@@ -484,8 +553,10 @@ impl<R: Relation> Leader<R> {
         Ok(Entry { id: hex::encode(blk::payload_hash(payload)), payload: payload.to_vec(), spend, s, keys, outputs, deposit, at: now, from, announce: None })
     }
 
+    /// The spend's proof checked: one whose check panics is refused as one that does not verify (only here: a block program that reads it
+    /// stops, `build`).
     fn verified(&self, e: &Entry) -> Result<(), String> {
-        if Remembered::<R>::verify(&e.spend.publics, &e.spend.proof) {
+        if catch_unwind(AssertUnwindSafe(|| Remembered::<R>::verify(&e.spend.publics, &e.spend.proof))).unwrap_or(false) {
             Ok(())
         } else {
             Err("the spend's proof does not verify".into())
@@ -499,11 +570,9 @@ impl<R: Relation> Leader<R> {
         if let Some(why) = self.refused.get(&id) {
             return Err(why.clone());
         }
-        if let Some(r) = self.receipts.get(&id) {
+        // (a resend is answered from its receipt, unless that says it was refused not for good: then it is checked again)
+        if let Some(r) = self.receipts.get(&id).filter(|r| r["status"] != "refused") {
             return Ok(r.clone());
-        }
-        if self.pending.len() >= MAX_PENDING {
-            return Err("the mempool is full".into());
         }
         let mut e = match self.parse(payload, now, from) {
             Ok(e) => e,
@@ -537,14 +606,31 @@ impl<R: Relation> Leader<R> {
         if tip < self.terms.floors[a] && (e.deposit.is_none() || self.unfunded(&e)) {
             return Err(format!("it tips {tip} units of {}, less than the {} this leader takes", NAMES[a], self.terms.floors[a]));
         }
+        // a full mempool takes a spend only in place of the one worth least (of those, the one that came last: the mempool keeps the order
+        // spends came in), and only when it is worth more: so spends that tip nothing cannot keep out those that tip (weighed before the
+        // proof is checked, which costs)
+        let evict = if self.pending.len() >= MAX_PENDING {
+            let worth = self.worth(&e);
+            match self.pending.iter().enumerate().map(|(i, p)| (self.worth(p), Reverse(i), p.id.clone())).min() {
+                Some((least, _, id)) if worth > least => Some(id),
+                _ => return Err("the mempool is full".into()),
+            }
+        } else {
+            None
+        };
         if let Err(why) = self.verified(&e) {
             self.refuse(&id, why.clone());
             return Err(why);
         }
         self.takeable(&e, now).map_err(|why| format!("not takeable now: {why}"))?;
+        if let Some(old) = evict {
+            self.pending.retain(|p| p.id != old);
+            // (not refused for good: it may be sent again, tipping more or once there is room)
+            self.receipt(&old, json!({ "id": old, "status": "refused", "error": "the mempool is full, and a spend worth more to the leader took its place" }));
+        }
         let r = json!({ "id": id, "status": "queued" });
-        self.receipts.insert(id, r.clone());
         self.pending.push(e);
+        self.receipt(&id, r.clone());
         Ok(r)
     }
 
@@ -565,6 +651,8 @@ impl<R: Relation> Leader<R> {
     /// `height`.
     fn prune(&mut self, time: u64, now: u64, landed: &BTreeSet<[u8; 32]>, height: u64) {
         let unfunded_secs = env_or("TACIT_NODE_UNFUNDED_SECS", UNFUNDED_SECS);
+        // (receipts are set once every spend left is back in the mempool, so none of theirs is let go meanwhile)
+        let (mut went, mut refused) = (vec![], vec![]);
         for e in std::mem::take(&mut self.pending) {
             let why = if self.unfunded(&e) && now >= e.at.saturating_add(unfunded_secs) {
                 Some("its deposit was not made on Ethereum in time".to_string())
@@ -575,11 +663,15 @@ impl<R: Relation> Leader<R> {
             };
             match why {
                 None => self.pending.push(e),
-                Some(_) if e.outputs.iter().any(|(l, _)| landed.contains(l)) => {
-                    self.receipts.insert(e.id.clone(), json!({ "id": e.id, "status": "landed", "height": height }));
-                }
-                Some(why) => self.refuse(&e.id, why),
+                Some(_) if e.outputs.iter().any(|(l, _)| landed.contains(l)) => went.push(e.id),
+                Some(why) => refused.push((e.id, why)),
             }
+        }
+        for id in went {
+            self.receipt(&id, json!({ "id": id, "status": "landed", "height": height }));
+        }
+        for (id, why) in refused {
+            self.refuse(&id, why);
         }
         // a deposit that may be reclaimed is never taken in by a block of this leader's again
         self.deposits.retain(|_, reclaim_at| *reclaim_at > time);
@@ -590,7 +682,7 @@ impl<R: Relation> Leader<R> {
     fn select(&self, spends: Vec<Entry>, skipped: &[[u8; 32]], queued: &[Vec<u8>], time: u64, fee_to: [u8; 20]) -> Vec<Entry> {
         let builds = |sp: &[Entry]| {
             let own: Vec<SpendIn> = sp.iter().map(|e| e.spend.clone()).collect();
-            self.node.build(&own, skipped, queued, time, fee_to).is_ok()
+            catch_unwind(AssertUnwindSafe(|| self.node.build(&own, skipped, queued, time, fee_to).is_ok())).unwrap_or(false)
         };
         if builds(&spends) {
             return spends;
@@ -609,6 +701,21 @@ impl<R: Relation> Leader<R> {
     /// reclaimed before then.
     fn ready(&self, e: &Entry, safe_until: u64, skip: &[Kept]) -> bool {
         e.deposit.is_none_or(|d| self.refund_for(&d, safe_until, skip).is_some())
+    }
+
+    /// `Node::build_checked`, or why not. A block program that stops (panics) on a block stops in every prover too, which cannot catch it:
+    /// then the first of the queue's entries it stops on is named (`first` is the index of the first of `queued`), which no block that reads
+    /// it can be proven with, so the leader reads only the entries before it until the chain is stuck and it may be passed over unread.
+    fn built_or_why(&self, own: &[SpendIn], skipped: &[[u8; 32]], queued: &[Vec<u8>], time: u64, fee_to: [u8; 20], first: u64) -> Result<Built, String> {
+        if let Ok(b) = catch_unwind(AssertUnwindSafe(|| self.node.build_checked(own, skipped, queued, time, fee_to))) {
+            return b;
+        }
+        for k in 0..queued.len() {
+            if catch_unwind(AssertUnwindSafe(|| self.node.build_checked(&[], skipped, &queued[..=k], time, fee_to))).is_err() {
+                return Err(format!("the queue's entry {} stops the block program (a panic): no block that reads it can be proven", first + k as u64));
+            }
+        }
+        Err("the block program stops on these spends (a panic)".into())
     }
 
     /// Sets the caps the next block takes deposits in under, and spends are judged by: four value units, as strings or numbers.
@@ -673,7 +780,7 @@ impl<R: Relation> Leader<R> {
         }
         let chosen = self.select(chosen, &skipped, &queued, time, fee_to);
         let own: Vec<SpendIn> = chosen.iter().map(|e| e.spend.clone()).collect();
-        let built = self.node.build_checked(&own, &skipped, &queued, time, fee_to)?;
+        let built = self.built_or_why(&own, &skipped, &queued, time, fee_to, first + pass)?;
         let mut by_hash: HashMap<[u8; 32], Vec<u8>> = HashMap::new();
         for (_, m) in chosen.iter().flat_map(|e| e.outputs.iter()) {
             by_hash.insert(blk::memo_hash(m), m.clone());
@@ -750,7 +857,7 @@ impl<R: Relation> Leader<R> {
         let included = if ours { self.built.take().map(|bt| bt.ids).unwrap_or_default() } else { vec![] };
         self.built = None;
         for id in &included {
-            self.receipts.insert(id.clone(), json!({ "id": id, "status": "landed", "height": height }));
+            self.receipt(id, json!({ "id": id, "status": "landed", "height": height }));
         }
         self.pending.retain(|e| !included.contains(&e.id));
         // (every deposit kept for a record taken in is one spend's, which no block takes again)
@@ -806,16 +913,18 @@ impl<R: Relation> Leader<R> {
         for k in &gone {
             self.deposits.remove(k);
         }
-        let mut refused = 0;
+        let mut refused = vec![];
         for e in std::mem::take(&mut self.pending) {
             if e.deposit.is_some_and(|d| gone.iter().any(|(r, _)| *r == d)) && self.unfunded(&e) {
-                refused += 1;
-                self.refuse(&e.id, reason.clone());
+                refused.push(e.id);
             } else {
                 self.pending.push(e);
             }
         }
-        Ok(json!({ "refused": refused, "known": self.deposits.len() }))
+        for id in &refused {
+            self.refuse(id, reason.clone());
+        }
+        Ok(json!({ "refused": refused.len(), "known": self.deposits.len() }))
     }
 
     fn set_terms(&mut self, b: &Value) -> Result<Value, String> {
@@ -1019,108 +1128,68 @@ impl<R: Relation> Leader<R> {
     }
 }
 
-/// Who is asking: the socket's address or, behind a proxy whose edge sets it, True-Client-IP; failing that the last X-Forwarded-For
-/// entry, the one the proxy added. An IPv6 client is its /64, the rest of which a network gives to one customer.
-fn client_ip(req: &tiny_http::Request, trust_proxy: bool) -> Option<IpAddr> {
-    let header = |name: &'static str| req.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str().to_string());
-    let seen: Option<IpAddr> = if trust_proxy {
-        header("True-Client-IP").and_then(|v| v.trim().parse().ok()).or_else(|| header("X-Forwarded-For").and_then(|v| v.rsplit(',').next()?.trim().parse().ok()))
-    } else {
-        None
-    };
-    let ip = seen.or_else(|| req.remote_addr().map(|a| a.ip()))?;
-    Some(match ip {
-        IpAddr::V6(v6) if v6.to_ipv4_mapped().is_none() => IpAddr::V6(std::net::Ipv6Addr::from(u128::from(v6) & !((1u128 << 64) - 1))),
-        other => other,
-    })
+/// What `serve` reads from the environment: the token the leader's routes take, and the HTTP limits.
+pub struct Settings {
+    /// TACIT_NODE_ADMIN: with none (or an empty one), no caller may use the leader's routes.
+    pub token: Option<String>,
+    pub limits: Limits,
+}
+
+impl Settings {
+    pub fn from_env() -> Settings {
+        let header = std::env::var("TACIT_NODE_CLIENT_HEADER").ok().map(|h| h.trim().to_string()).filter(|h| !h.is_empty());
+        let client = match header {
+            Some(h) => ClientRule::Header(h),
+            None if std::env::var("TACIT_NODE_TRUST_PROXY").is_ok_and(|v| v == "1") => ClientRule::Forwarded,
+            None => ClientRule::Direct,
+        };
+        let d = Limits::default();
+        Settings {
+            token: std::env::var("TACIT_NODE_ADMIN").ok().filter(|t| !t.is_empty()),
+            limits: Limits {
+                client,
+                body_bytes: MAX_BODY,
+                connections: env_or("TACIT_NODE_CONNECTIONS", d.connections).max(1),
+                connections_per_peer: env_or("TACIT_NODE_CONNECTIONS_PER_CLIENT", d.connections_per_peer).max(1),
+                readers: MAX_READERS,
+                readers_per_client: env_or("TACIT_NODE_READERS_PER_CLIENT", READERS_PER_CLIENT),
+                ..d
+            },
+        }
+    }
+}
+
+/// Whether an Authorization header carries `token` as a bearer token: compared in a time that does not depend on where they differ.
+pub fn holds_token(authorization: Option<&str>, token: &str) -> bool {
+    let given = authorization.and_then(|a| a.strip_prefix("Bearer ")).unwrap_or("");
+    let (a, b): ([u8; 32], [u8; 32]) = (Sha256::digest(given.as_bytes()).into(), Sha256::digest(token.as_bytes()).into());
+    a.iter().zip(&b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
 }
 
 /// Serves the leader on `addr` until the process ends.
-pub fn serve<R: Relation>(addr: &str, mut leader: Leader<R>) -> Result<(), String> {
-    let server = tiny_http::Server::http(addr).map_err(|e| format!("listen on {addr}: {e}"))?;
+pub fn serve<R: Relation>(addr: &str, leader: Leader<R>) -> Result<(), String> {
+    let listener = TcpListener::bind(addr).map_err(|e| format!("listen on {addr}: {e}"))?;
     eprintln!("tacit-node-v2: serving on {addr}");
-    let cors = |r: tiny_http::Response<std::io::Cursor<Vec<u8>>>| {
-        r.with_header(tiny_http::Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).expect("a header"))
-            .with_header(tiny_http::Header::from_bytes(&b"Access-Control-Allow-Headers"[..], &b"content-type"[..]).expect("a header"))
-            .with_header(tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).expect("a header"))
-    };
-    // bodies are read on their own threads and handed here whole: a sender that never finishes its body holds up only its thread
-    let (tx, rx) = std::sync::mpsc::channel::<(tiny_http::Request, Vec<u8>)>();
-    let readers = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let trust_proxy = std::env::var("TACIT_NODE_TRUST_PROXY").is_ok_and(|v| v == "1");
-    let per_client = env_or("TACIT_NODE_READERS_PER_CLIENT", READERS_PER_CLIENT);
-    let held = std::sync::Arc::new(std::sync::Mutex::new(BTreeMap::<IpAddr, usize>::new()));
-    std::thread::spawn(move || {
-        for mut req in server.incoming_requests() {
-            if req.method().as_str() == "OPTIONS" {
-                let _ = req.respond(cors(tiny_http::Response::from_data(vec![]).with_status_code(204)));
-                continue;
-            }
-            // one client address may have only a few bodies being read, so a sender that never finishes cannot hold every reader
-            let who = client_ip(&req, trust_proxy);
-            if let Some(ip) = who {
-                let mut m = held.lock().expect("the readers' count");
-                let n = m.entry(ip).or_insert(0);
-                if *n >= per_client {
-                    drop(m);
-                    let _ = req.respond(cors(tiny_http::Response::from_data(b"{\"error\":\"too many requests from here at once\"}".to_vec()).with_status_code(429)));
-                    continue;
-                }
-                *n += 1;
-            }
-            let release = {
-                let held = held.clone();
-                move || {
-                    if let Some(ip) = who {
-                        let mut m = held.lock().expect("the readers' count");
-                        if let Some(n) = m.get_mut(&ip) {
-                            *n -= 1;
-                            if *n == 0 {
-                                m.remove(&ip);
-                            }
-                        }
-                    }
-                }
-            };
-            if readers.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= MAX_READERS {
-                readers.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-                release();
-                let _ = req.respond(cors(tiny_http::Response::from_data(b"{\"error\":\"busy\"}".to_vec()).with_status_code(503)));
-                continue;
-            }
-            let (tx, readers) = (tx.clone(), readers.clone());
-            std::thread::spawn(move || {
-                let mut raw = vec![];
-                let _ = req.as_reader().take(MAX_BODY as u64 + 1).read_to_end(&mut raw);
-                readers.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-                release();
-                let _ = tx.send((req, raw));
-            });
-        }
-    });
-    let token = std::env::var("TACIT_NODE_ADMIN").ok().filter(|t| !t.is_empty());
-    for (req, raw) in rx {
-        let method = req.method().as_str().to_string();
-        let url = req.url().to_string();
-        let ip = client_ip(&req, trust_proxy);
-        let (code, payload) = if raw.len() > MAX_BODY {
-            (413, json!({ "error": "too large" }))
-        } else {
-            let body: Value = if raw.is_empty() { Value::Null } else { serde_json::from_slice(&raw).unwrap_or(Value::Null) };
-            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-            let bearer = req.headers().iter().find(|h| h.field.equiv("Authorization")).map(|h| h.value.as_str().to_string());
-            let admin = match &token {
-                Some(t) => bearer.as_deref() == Some(&format!("Bearer {t}")),
-                None => req.remote_addr().is_some_and(|a| a.ip().is_loopback()),
-            };
-            // a request that panics is answered and the node goes on
-            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| leader.handle(&method, &url, &body, now, admin, ip))) {
-                Ok(Ok(v)) => (200, v),
-                Ok(Err((c, e))) => (c, json!({ "error": e })),
-                Err(_) => (500, json!({ "error": "the node could not answer that" })),
-            }
-        };
-        let _ = req.respond(cors(tiny_http::Response::from_data(payload.to_string().into_bytes()).with_status_code(code)));
+    let settings = Settings::from_env();
+    if settings.token.is_none() {
+        eprintln!("tacit-node-v2: no TACIT_NODE_ADMIN: the leader's routes answer no caller");
     }
+    serve_on(listener, leader, settings);
     Ok(())
+}
+
+/// Serves the leader on `listener`: the requests are answered one at a time, in the order they were read whole.
+pub fn serve_on<R: Relation>(listener: TcpListener, mut leader: Leader<R>, settings: Settings) {
+    for (req, reply) in http::start(listener, settings.limits) {
+        let body: Value = if req.body.is_empty() { Value::Null } else { serde_json::from_slice(&req.body).unwrap_or(Value::Null) };
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let admin = settings.token.as_deref().is_some_and(|t| holds_token(req.header("Authorization"), t));
+        // a request that panics is answered and the node goes on
+        let (code, payload) = match catch_unwind(AssertUnwindSafe(|| leader.handle(&req.method, &req.url, &body, now, admin, Some(req.client)))) {
+            Ok(Ok(v)) => (200, v),
+            Ok(Err((c, e))) => (c, json!({ "error": e })),
+            Err(_) => (500, json!({ "error": "the node could not answer that" })),
+        };
+        let _ = reply.send((code, payload.to_string().into_bytes()));
+    }
 }

@@ -237,6 +237,22 @@ export function decodeLand(input, expect = null) {
   return fits ? call : null;
 }
 
+/// A callTracer trace from trace_transaction's flat list (each item { type, action: { callType, to, input }, error?, traceAddress }), for an
+/// endpoint that serves only that: each frame under its parent by its trace address, with its type (CALL, DELEGATECALL, STATICCALL, CALLCODE,
+/// CREATE) and its error, so a frame under one that failed is under it here too. null for a list that holds no top frame.
+export function callTraceFromParity(list) {
+  if (!Array.isArray(list)) return null;
+  const at = new Map();
+  const frames = list.filter((t) => t && typeof t === 'object' && Array.isArray(t.traceAddress)).map((t) => {
+    const type = String(t.type === 'call' ? t.action?.callType || 'call' : t.type || '').toUpperCase();
+    const f = { type, to: t.action?.to, input: t.action?.input, ...(t.error ? { error: String(t.error) } : {}), calls: [] };
+    at.set(t.traceAddress.join(','), f);
+    return [t.traceAddress, f];
+  });
+  for (const [path, f] of frames) if (path.length) at.get(path.slice(0, -1).join(','))?.calls.push(f);
+  return at.get('') ?? null;
+}
+
 /// The inputs of the calls to `blocks` that took effect in a callTracer trace (debug_traceTransaction with { tracer: 'callTracer' }): CALL frames
 /// to the contract with the land selector, none under a frame that failed.
 export function landInputFromTrace(trace, blocks) {

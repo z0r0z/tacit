@@ -8,12 +8,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sha256, concatBytes } from '../dapp/vendor/tacit-deps.min.js';
-import { ABI, decodeLand, readLand, landCalldata, landRefusal, stuckAt, capsOf, landInputFromTrace, listsMatch, listHash, memoHash, calldata, calldataOf, returned, encode, decode, eventArgs, topic, errorName, hexOf, bytesOf, wordOf } from '../starfish-leader/abi.mjs';
+import { ABI, decodeLand, readLand, landCalldata, landRefusal, stuckAt, capsOf, landInputFromTrace, callTraceFromParity, listsMatch, listHash, memoHash, calldata, calldataOf, returned, encode, decode, eventArgs, topic, errorName, hexOf, bytesOf, wordOf } from '../starfish-leader/abi.mjs';
 import { archiveEntry, loadArchive } from '../starfish-leader/archive.mjs';
 import { exitsIn, movesIn, splitKey } from '../starfish-leader/exits.mjs';
-import { feeTerms, quote, blockReady, landCover } from '../starfish-leader/fees.mjs';
-import { fill, proveBoth, zirenLand, zirenDigest } from '../starfish-leader/provers.mjs';
-import { settle, twoStep, readCalls, zirenVerified, fitsMempool, MEMPOOL_TX_BYTES, TX_ENVELOPE_BYTES } from '../starfish-leader/ziren.mjs';
+import { feeTerms, quote, blockReady, landCover, worthWei } from '../starfish-leader/fees.mjs';
+import { fill, proveBoth, zirenLand, zirenDigest, proverEnv } from '../starfish-leader/provers.mjs';
+import { settle, twoStep, readCalls, zirenVerified, fitsMempool, MEMPOOL_TX_BYTES, TX_ENVELOPE_BYTES, TX_GAS_CAP } from '../starfish-leader/ziren.mjs';
+import { paddedGas } from '../tacit-leader/rpc.mjs';
 import { metadataOf, announceCalldata, makeAnnounceBook, withAnnounce, announceLeft, ETH_ASSET } from '../starfish-leader/announce.mjs';
 import { registrationCalldata, addressFromCalldata } from '../starfish-leader/registry.mjs';
 
@@ -101,6 +102,23 @@ assert.equal(traced, 1, 'which needs no trace');
 assert.equal(await readLand({ to: BLK, input: hexOf(zeroed) }, expect, { blocks: BLK, traceOf }), null, 'a direct call that does not fit is none (the leader stops there)');
 await assert.rejects(readLand({ to: RELAY, input: hexOf(real) }, expect, { blocks: BLK, traceOf: async () => frame('CALL', RELAY, wrapped) }), /trace does not show/, 'a trace without the call: asked again, never read from the calldata');
 await assert.rejects(readLand({ to: RELAY, input: hexOf(real) }, expect, { blocks: BLK, traceOf: async () => { throw new Error('no tracing here'); } }), /no tracing here/);
+// trace_transaction's flat list, for an endpoint without debug_traceTransaction: the same frames by their trace addresses, failed ones kept failed
+// (with the frames under them), so the same call is read
+const flat = (type, callType, to, input, traceAddress, error) => ({ type, action: { callType, from: RELAY, to, input: hexOf(input) }, traceAddress, ...(error ? { error } : {}) });
+const parity = [
+  flat('call', 'call', RELAY, wrapped, []),
+  flat('call', 'call', BLK, zeroed, [0], 'Reverted'),
+  flat('call', 'delegatecall', BLK, zeroed, [1]),
+  flat('call', 'staticcall', BLK, zeroed, [2]),
+  flat('call', 'call', OTHER, wrapped, [3], 'Reverted'),
+  flat('call', 'call', BLK, zeroed, [3, 0]),
+  flat('call', 'call', BLK, real, [4]),
+];
+assert.deepEqual(landInputFromTrace(callTraceFromParity(parity), BLK), [hexOf(real)], 'trace_transaction\'s frames read as callTracer\'s');
+assert.equal(hexOf((await readLand({ to: RELAY, input: hexOf(wrapped) }, expect, { blocks: BLK, traceOf: async () => callTraceFromParity(parity) })).lists.memos), hexOf(lists.memos));
+assert.deepEqual(landInputFromTrace(callTraceFromParity([...parity.slice(0, 5), parity[5]]), BLK), [], 'a call under a failed frame did not take effect');
+assert.equal(callTraceFromParity([flat('call', 'call', BLK, real, [0])]), null, 'no top frame');
+assert.equal(callTraceFromParity(null), null);
 
 // ──────────────────── what `land` refuses for whose turn it is, a block's time and the queue it reaches ────────────────────
 
@@ -202,6 +220,23 @@ assert.ok(blockReady({ waiting: 0, forced: 1 }) && !blockReady({ waiting: 0 }));
 assert.ok(!blockReady({ waiting: 1, firstSeen: 0, now: 1000, minSpends: 2, maxWaitMs: 5000, baseFee: 0 }) && blockReady({ waiting: 1, firstSeen: 0, now: 5000, minSpends: 2, maxWaitMs: 5000, baseFee: 0 }));
 assert.equal(landCover({ have: 10n, base: 1n, tip: 1n, gas: 3n }), null);
 assert.deepEqual(landCover({ have: 8n, base: 1n, tip: 1n, gas: 3n }), { have: 8n, need: 9n });
+// with a landing step a block costs the streaming settlement and `land` (19.85M gas), else `land` alone
+assert.equal(feeTerms({ ZIREN_LAND: 'builtin' }).blockGas, 19_850_000n);
+assert.equal(feeTerms({}).blockGas, 14_500_000n);
+assert.equal(feeTerms({ ZIREN_LAND: 'builtin', FEE_BLOCK_GAS: '1000' }).blockGas, 1000n);
+// what an amount owed is worth in wei at the leader's prices: ETH as it is, a token at how many of it one ETH buys, none for a token with no price
+assert.equal(worthWei(t, 1, 5n * 10n ** 15n), 5n * 10n ** 15n);
+assert.equal(worthWei(t, 3, 3000n * 10n ** 18n), 10n ** 18n, '3,000 DAI is one ETH at 3000');
+assert.equal(worthWei(t, 2, 10n ** 18n), null, 'TAC has no price here');
+
+// ──────────────────── gas limits within the per-transaction cap (EIP-7825) ────────────────────
+
+assert.equal(TX_GAS_CAP, 16_777_216);
+assert.equal(paddedGas('0x6af9'), BigInt(Math.ceil(27385 * 1.25)), 'a small call: the estimate padded, as before');
+assert.equal(paddedGas(10_883_102), 13_603_878n, 'the streaming begin: padded, under the cap');
+assert.equal(paddedGas(15_529_649), 16_777_216n, 'the two-step begin: padded to the cap, not past it');
+assert.equal(paddedGas(14_334_295), 16_777_216n, 'a single-transaction land');
+assert.equal(paddedGas(17_000_000), 17_000_000n, 'an estimate over the cap is left as it is (no lower limit carries it)');
 
 // ──────────────────── the provers and the hash leg's landing step ────────────────────
 
@@ -267,7 +302,112 @@ assert.deepEqual(sent.map((x) => x.data), [beginCall, stepCall(0, s0, chunk0), s
 sent.length = 0;
 await assert.rejects(settle({ rpc: streamRpc, send: sendFake, from: '0xme', verifier: VER, calls: readCalls(`{"data":"${beginCall}"}\n{"step":0,"chunk":"${hexOf(b(125_000, 7))}"}\n`) }), /public mempool/);
 assert.equal(sent.length, 0);
+await assert.rejects(settle({ rpc: streamRpc, send: sendFake, from: '0xme', verifier: VER, calls: [{ data: beginCall, gas: TX_GAS_CAP + 1 }] }), /more than one transaction may carry/, 'a named gas over the cap');
 assert.equal(sent.length, 0);
+
+// ── the settlement against the streaming entry's records (begin records (0, state); step k uses up (k, state) and records (k + 1, next), the
+// last one marks the digest verified), where anyone may send a copy of the leader's transaction and have it mined first ──
+{
+  const DIGEST = zirenDigest(PV);
+  class Entry {
+    pending = new Set(); verified = new Set();
+    key = (k, state) => `${k}:${hexOf(state)}`;
+    run(data, mutate) {
+      const d = bytesOf(data), s = hexOf(d.subarray(0, 4));
+      if (s === BEGIN) {
+        const [, digest] = decode(['bytes', 'bytes32'], d.subarray(4));
+        const state = concatBytes(bytesOf(digest), Uint8Array.of(0));
+        if (mutate) this.pending.add(this.key(0, state));
+        return hexOf(encode(['bytes'], [state]));
+      }
+      const [k, state, chunk] = decode(['uint256', 'bytes', 'bytes'], d.subarray(4));
+      if (!this.pending.has(this.key(Number(k), state))) throw new Error('execution reverted: StateNotPending()');
+      const last = Number(k) === 2, next = concatBytes(bytesOf(state), bytesOf(chunk).subarray(0, 1));
+      if (mutate) { this.pending.delete(this.key(Number(k), state)); if (last) this.verified.add(hexOf(bytesOf(state).subarray(0, 32))); else this.pending.add(this.key(Number(k) + 1, next)); }
+      return last ? '0x' : hexOf(encode(['bytes'], [next]));
+    }
+  }
+  const streamCalls = [{ data: hexOf(calldataOf('begin(bytes,bytes32)', ['bytes', 'bytes32'], [b(300, 0xab), DIGEST])) }, { step: 0, chunk: hexOf(b(200, 0xc0)) }, { step: 1, chunk: hexOf(b(200, 0xc1)) }, { step: 2, chunk: hexOf(b(200, 0xc2)) }];
+  const callOf = (data) => { const d = hexOf(bytesOf(data)); return d.startsWith(BEGIN) ? 'begin' : `step ${Number(decode(['uint256', 'bytes', 'bytes'], bytesOf(data).subarray(4))[0])}`; };
+  // `copy`: the calls a third party copies and has mined first; `lose`: calls whose transaction fails on its own (`mined`: it was mined all the
+  // same, its receipt not seen); `down`: calls the endpoint cannot run (it is down) the first time they are run
+  const harness = (entry, { copy = [], lose = [], down = [] } = {}) => {
+    const mine = [];
+    const rpc = { call: async (m, [t]) => {
+      const what = callOf(t.data);
+      if (down.includes(what)) { down.splice(down.indexOf(what), 1); throw new Error('fetch failed'); }
+      return entry.run(t.data, false);
+    } };
+    const send = async (to, data) => {
+      const what = callOf(data);
+      if (copy.includes(what)) { copy.splice(copy.indexOf(what), 1); entry.run(data, true); }
+      const l = lose.find((x) => x.call === what);
+      if (l) { lose.splice(lose.indexOf(l), 1); if (l.mined) entry.run(data, true); mine.push(`${what} lost`); throw new Error('not mined in time'); }
+      try { entry.run(data, true); } catch (e) { mine.push(`${what} reverted`); throw new Error('tx reverted'); }
+      mine.push(what);
+      return { transactionHash: '0x01', gasUsed: '0x1' };
+    };
+    return { rpc, send, mine, verified: async () => entry.verified.has(DIGEST) };
+  };
+  const go = (h, progress) => settle({ rpc: h.rpc, send: h.send, from: '0xme', verifier: VER, calls: streamCalls, verified: h.verified, ...(progress ? { progress } : {}) });
+  let e = new Entry(), h = harness(e);
+  await go(h);
+  assert.deepEqual(h.mine, ['begin', 'step 0', 'step 1', 'step 2'], 'no one in the way');
+  assert.ok(e.verified.has(DIGEST));
+  // a copy of a middle step mined first: the leader's reverts, and it goes on from the step after it (nothing sent again, nothing proven again)
+  e = new Entry(); h = harness(e, { copy: ['step 1'] });
+  await go(h);
+  assert.deepEqual(h.mine, ['begin', 'step 0', 'step 1 reverted', 'step 2']);
+  assert.ok(e.verified.has(DIGEST));
+  // a copy of the last step mined first: the settlement is done, which `verify` reads
+  e = new Entry(); h = harness(e, { copy: ['step 2'] });
+  await go(h);
+  assert.deepEqual(h.mine, ['begin', 'step 0', 'step 1', 'step 2 reverted']);
+  assert.ok(e.verified.has(DIGEST));
+  // a transaction that failed on its own: the same call is sent again; one mined though its receipt was not seen: the next one is sent
+  e = new Entry(); h = harness(e, { lose: [{ call: 'step 0' }, { call: 'step 1', mined: true }] });
+  await go(h);
+  assert.deepEqual(h.mine, ['begin', 'step 0 lost', 'step 0', 'step 1 lost', 'step 2']);
+  assert.ok(e.verified.has(DIGEST));
+  // a copy of begin mined first (begin records the same first state, whoever sends it)
+  e = new Entry(); h = harness(e, { copy: ['begin'] });
+  await go(h);
+  assert.ok(e.verified.has(DIGEST) && h.mine.filter((x) => x === 'begin').length === 1);
+  // an endpoint that cannot run the next call: the attempt fails, and the next attempt, given the same progress, starts where this one stopped
+  e = new Entry(); h = harness(e, { down: ['step 2'] });
+  const progress = { outs: [], mined: 0 };
+  await assert.rejects(go(h, progress), /no call of the hash leg's settlement runs from call 3 on/);
+  assert.deepEqual(h.mine, ['begin', 'step 0', 'step 1']);
+  h.mine.length = 0;
+  await go(h, progress);
+  assert.deepEqual(h.mine, ['step 2'], 'begin and the steps before are not sent again');
+  assert.ok(e.verified.has(DIGEST));
+  // a call that keeps failing is sent `tries` times, then the attempt fails
+  e = new Entry(); h = harness(e, { lose: [1, 2, 3].map(() => ({ call: 'step 0' })) });
+  await assert.rejects(go(h), /call 1 of the hash leg's settlement failed 3 times/);
+  // the landing step: a failed settlement is no failure once `verify` reads true (a copy finished it); else it is
+  let finished = false;
+  await zirenLand({ command: 'builtin', builtin: async () => { finished = true; throw new Error('tx reverted'); }, proof: '0x', publicValues: PV, dir, height: 10, verified: async () => finished });
+  await assert.rejects(zirenLand({ command: 'builtin', builtin: async () => { throw new Error('tx reverted'); }, proof: '0x', publicValues: PV, dir, height: 10, verified: async () => false }), /tx reverted/);
+}
+
+// ── the provers: one leg failing stops the other, and the attempt ends only once both have ended; their environment holds no secret of the
+// leader's ──
+{
+  const marker = join(dir, 'sp1-finished');
+  const t0 = Date.now();
+  await assert.rejects(proveBoth({ ziren: 'exit 7', sp1: `sleep 5; touch ${marker}`, input: b(1, 1), publicValues: PV, dir, height: 11, timeoutMs: 20_000 }), /exited 7/, 'the leg that failed is the error');
+  assert.ok(Date.now() - t0 < 4000, 'the other leg was stopped, not waited out');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(!existsSync(marker), 'and it did not run on');
+  const penv = proverEnv({ PATH: '/usr/bin:/bin', HOME: '/h', LEADER_KEY: '0x11', TACIT_NODE_ADMIN: 'tok', RPC_URL: 'https://x/KEY', TRACE_URL: 'https://y/KEY', TACIT_NODE_RELATION: 'checked', TACIT_NODE_MEMPOOL: '/m', SSH_KEY: '/k', SSH_PORT: '22', REMOTE_ENV: '/r', ZIREN_VKEY: '0x1', SP1_GROTH16_VK: '/v', CUDA_VISIBLE_DEVICES: '0', LC_CTYPE: 'C', FEE_TO: '0x22', PROVER_ENV: 'GPU_SLOTS, LEADER_KEY', GPU_SLOTS: '2' });
+  assert.deepEqual(Object.keys(penv).sort(), ['CUDA_VISIBLE_DEVICES', 'GPU_SLOTS', 'HOME', 'LC_CTYPE', 'PATH', 'REMOTE_ENV', 'SP1_GROTH16_VK', 'SSH_KEY', 'SSH_PORT', 'TACIT_NODE_RELATION', 'ZIREN_VKEY'], 'what a prover needs, and what PROVER_ENV names, never a secret of the leader\'s');
+  // a prover's command sees only that environment
+  const seen = join(dir, 'env-seen');
+  await proveBoth({ ziren: `env > ${seen}; printf '0x\\n%s\\n' {publicValues} > {out}`, sp1: 'stub', input: b(1, 1), publicValues: PV, dir, height: 12, env: penv });
+  const lines = readFileSync(seen, 'utf8');
+  assert.ok(!/LEADER_KEY|TACIT_NODE_ADMIN|RPC_URL/.test(lines) && /TACIT_NODE_RELATION=checked/.test(lines));
+}
 writeFileSync(join(dir, 'done'), '');
 // ── stealth exits' announcements: keyed as the payout ledger keys an exit, the metadata naming the token and the landed amount ──
 {

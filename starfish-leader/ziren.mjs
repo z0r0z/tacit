@@ -62,17 +62,56 @@ function returnedBytes(r) {
 
 /// Sends `calls` to `verifier` in order: each run first for what it returns, then sent with `send(to, data, { gas })` (one transaction from the
 /// leader's key with its next nonce, its receipt once mined), mined before the next is run.
-export async function settle({ rpc, send, from, verifier, calls, log = () => {} }) {
+///
+/// The verifier's calls are anyone's to send, and the record a call uses up is used up by whichever copy of it is mined first, so a copy of the
+/// leader's own transaction mined ahead of it makes that transaction revert with the settlement moved on. When a call's transaction fails, the
+/// settlement is done if `verified()` reads true; else it goes on from the furthest call that still runs (eth_call) on what the call before it
+/// returned: the call after one a copy used up, or the same call when its transaction failed on its own. A call is sent at most `tries` times in
+/// one attempt. `progress` ({ outs, mined }) is the caller's to keep across attempts: `outs[i]` is what call i returned when run (what call i + 1
+/// is given), `mined` how many calls from the first are used up. An attempt given the same `progress` starts from the furthest call that still
+/// runs, so a call once mined is not sent again.
+export async function settle({ rpc, send, from, verifier, calls, log = () => {}, verified = null, progress = { outs: [], mined: 0 }, tries = 3 }) {
   // every call's size is known before the first is sent, a streaming step's within the bound on the state it carries
   const fixed = calls.map((c) => (c.data != null ? bytesOf(c.data).length : c.step != null ? 4 + 32 * 5 + bytesOf(c.chunk).length + STATE_BOUND_BYTES : null)).filter((n) => n != null);
   const over = fixed.find((n) => !fitsMempool(n));
   if (over != null) throw new Error(`a call of the hash leg's settlement is ${over} bytes, more than one transaction of the public mempool holds`);
-  let returned = new Uint8Array(0);
-  for (const [i, c] of calls.entries()) {
-    const data = callData(c, returned);
+  const heavy = calls.find((c) => c.gas != null && !(Number.isSafeInteger(c.gas) && c.gas > 0 && c.gas <= TX_GAS_CAP));
+  if (heavy) throw new Error(`a call of the hash leg's settlement names ${heavy.gas} gas, more than one transaction may carry (${TX_GAS_CAP})`);
+  const { outs } = progress;
+  const dataOf = (i) => {
+    const data = callData(calls[i], i ? outs[i - 1] : new Uint8Array(0));
     if (!fitsMempool(data.length)) throw new Error(`call ${i} of the hash leg's settlement is ${data.length} bytes, more than one transaction of the public mempool holds`);
-    returned = returnedBytes(await rpc.call('eth_call', [{ from, to: verifier, data: hexOf(data), gas: '0x' + TX_GAS_CAP.toString(16) }, 'latest']));
-    const r = await send(verifier, data, { gas: c.gas ?? null });
-    log({ zirenSettled: i + 1, of: calls.length, tx: r.transactionHash, gas: Number(BigInt(r.gasUsed)) });
+    return data;
+  };
+  let unrun = null;
+  const run = async (i) => { outs[i] = returnedBytes(await rpc.call('eth_call', [{ from, to: verifier, data: hexOf(dataOf(i)), gas: '0x' + TX_GAS_CAP.toString(16) }, 'latest'])); };
+  // the furthest call, from `top` down to the first not known used up, that runs on what the call before it returned (-1 for none): a call
+  // whose record is used up runs no more, and the one after the last used up does
+  const resume = async (top) => {
+    for (let j = Math.min(top, calls.length - 1); j >= progress.mined; j--) {
+      if (j > 0 && outs[j - 1] == null) continue;
+      try { await run(j); return j; } catch (e) { unrun = e; }
+    }
+    return -1;
+  };
+  const settled = async () => Boolean(verified) && (await verified());
+  const sent = new Array(calls.length).fill(0);
+  let i = await resume(outs.length);
+  while (i >= 0) {
+    if (sent[i]++ >= tries) throw new Error(`call ${i} of the hash leg's settlement failed ${tries} times`);
+    try {
+      const r = await send(verifier, dataOf(i), { gas: calls[i].gas ?? null });
+      progress.mined = i + 1;
+      log({ zirenSettled: i + 1, of: calls.length, tx: r.transactionHash, gas: Number(BigInt(r.gasUsed)) });
+      if (i + 1 === calls.length) return;
+      i = await resume(i + 1);
+    } catch (e) {
+      log({ zirenSettleFailed: i + 1, of: calls.length, error: String(e?.message || e).slice(0, 200) });
+      if (await settled()) return;
+      i = await resume(i + 1);
+      if (i < 0) throw e;
+    }
   }
+  if (await settled()) return;
+  throw new Error(`no call of the hash leg's settlement runs from call ${progress.mined} on${unrun ? ` (${String(unrun.message || unrun).slice(0, 200)})` : ''}`);
 }
