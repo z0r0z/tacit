@@ -5,8 +5,9 @@ import {IBlockVerifier} from "./TacitBlocksV2.sol";
 
 /// @notice The entry OPSuccinct generates for Ziren's compact shrink (`contracts/ziren-shrink-verifier` in ProjectZKM/OPSuccinct):
 ///         true only for a complete proof whose committed values hash (SHA-256) to `expectedOutputDigest`, under the program key and
-///         Ziren build fixed in it when it was generated. The two-step build, which the pinned Ziren needs under the 16,777,216-gas
-///         transaction cap, settles a proof in `begin` and `finish` first, and its `verify` reads only what they recorded.
+///         Ziren build fixed in it when it was generated. The streaming build, which the pinned Ziren needs under the 16,777,216-gas
+///         transaction cap and the public mempool's size limit, settles a proof first over several transactions (`begin`, then
+///         `step` for each segment of the WHIR tail), and its `verify` reads only what they recorded.
 interface IZirenProofVerifier {
     function verify(bytes calldata proofPacket, bytes32 expectedOutputDigest) external view returns (bool);
 }

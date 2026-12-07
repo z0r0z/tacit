@@ -20,14 +20,16 @@ interface IERC20Metadata {
 ///         Which block programs the legs check is read from the committed `programs/pins.json`, never from the environment:
 ///         `sp1.vkey`, the SP1 block program's key, which the SP1 leg pins (checked once it is made), and `ziren.entry_codehash`,
 ///         the code hash of the shrink entry OPSuccinct's generator built for the Ziren block program (`ziren.program_vkey`), which
-///         `ZIREN_VERIFIER` must have before anything is deployed and which the Ziren leg records. That entry must be the two-step
-///         build (its dispatch has `begin`, `finish` and `verify`): the pinned Ziren's one-transaction verifier is past the
-///         16,777,216-gas transaction cap, so no block could land on it. Every pin is a 0x-prefixed 32-byte hex string.
+///         `ZIREN_VERIFIER` must have before anything is deployed and which the Ziren leg records. That entry must be the streaming
+///         build (its dispatch has `begin`, `step` and `verify`): the pinned Ziren's one-transaction verifier is past the
+///         16,777,216-gas transaction cap, and the two-step build's `finish` carries about 280 KB, over the public mempool's limit
+///         (and over the cap under EIP-7976's calldata floor), while each streaming transaction carries at most about 115 KB. Every
+///         pin is a 0x-prefixed 32-byte hex string.
 ///
 ///         The ops multisig and TAC are read from contracts/deployments/1.json (`engineAdmin`, `tacToken`), never typed here.
 ///         DAI and wstETH are Ethereum's own, and on mainnet each is checked on chain (symbol and 18 decimals) before anything is
 ///         deployed. From the environment:
-///         - ZIREN_VERIFIER: the two-step shrink entry, already deployed by its own tooling;
+///         - ZIREN_VERIFIER: the streaming shrink entry, already deployed by its own tooling;
 ///         - RELATION_ID and EMPTY_ROOT: the spend relation's id and its empty note tree's root (a block's `block.json` carries
 ///           both as `relation` and `emptyRoot`);
 ///         - CAP_ETH, CAP_TAC, CAP_DAI, CAP_WSTETH: the most base units the chain holds for each asset's notes, counted in whole
@@ -118,16 +120,17 @@ contract DeployTacitBlocksV2 is Script {
         );
     }
 
-    /// @notice That `entry` is the pinned shrink entry (`codehash`) and the two-step build: `begin(bytes,bytes32)`, `finish(bytes)`
-    ///         and `verify(bytes,bytes32)` are in its dispatch.
+    /// @notice That `entry` is the pinned shrink entry (`codehash`) and the streaming build: `begin(bytes,bytes32)`,
+    ///         `step(uint256,bytes,bytes)` and `verify(bytes,bytes32)` are in its dispatch.
     function checkZirenEntry(address entry, bytes32 codehash) public view {
         require(entry.code.length != 0, "Ziren entry: no code");
         require(entry.codehash == codehash, "Ziren entry: not the pinned code");
         bytes memory code = entry.code;
         require(
-            _dispatches(code, bytes4(keccak256("begin(bytes,bytes32)"))) && _dispatches(code, bytes4(keccak256("finish(bytes)")))
+            _dispatches(code, bytes4(keccak256("begin(bytes,bytes32)")))
+                && _dispatches(code, bytes4(keccak256("step(uint256,bytes,bytes)")))
                 && _dispatches(code, bytes4(keccak256("verify(bytes,bytes32)"))),
-            "Ziren entry: not the two-step build"
+            "Ziren entry: not the streaming build"
         );
     }
 

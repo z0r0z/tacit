@@ -3,8 +3,27 @@ pragma solidity 0.8.37;
 
 import {Test} from "forge-std/Test.sol";
 import {DeployTacitBlocksV2} from "../script/DeployTacitBlocksV2.s.sol";
+import {ZirenBlockVerifier, IZirenProofVerifier} from "../src/ZirenBlockVerifier.sol";
 
-/// The two-step shrink entry's shape: `begin` and `finish` settle a proof, and `verify` reads what they recorded.
+/// The streaming shrink entry's shape: `begin`, then `step` for each segment, settle a proof, and `verify` reads what they recorded.
+contract StreamingEntry {
+    mapping(bytes32 => bool) public verified;
+
+    function begin(bytes calldata packet, bytes32 digest) external pure returns (bytes memory) {
+        return abi.encode(digest, keccak256(packet));
+    }
+
+    function step(uint256, bytes calldata state, bytes calldata) external returns (bytes memory) {
+        verified[bytes32(state[:32])] = true;
+        return "";
+    }
+
+    function verify(bytes calldata, bytes32 digest) external view returns (bool) {
+        return verified[digest];
+    }
+}
+
+/// The two-step build's shape: `begin` and `finish` settle a proof, but `finish` carries the whole recorded context (about 280 KB).
 contract TwoStepEntry {
     mapping(bytes32 => bool) public verified;
     mapping(bytes32 => bool) public pending;
@@ -30,7 +49,7 @@ contract OneStepEntry {
     }
 }
 
-/// What the deploy script checks before it deploys: the Ziren entry is the pinned code and the two-step build, and every program
+/// What the deploy script checks before it deploys: the Ziren entry is the pinned code and the streaming build, and every program
 /// pin comes from `programs/pins.json`, none missing or zero.
 contract DeployTacitBlocksV2Test is Test {
     DeployTacitBlocksV2 d;
@@ -39,16 +58,30 @@ contract DeployTacitBlocksV2Test is Test {
         d = new DeployTacitBlocksV2();
     }
 
-    function test_theZirenEntryMustBeThePinnedTwoStepBuild() public {
-        address two = address(new TwoStepEntry());
-        d.checkZirenEntry(two, two.codehash);
+    function test_theZirenEntryMustBeThePinnedStreamingBuild() public {
+        address streaming = address(new StreamingEntry());
+        d.checkZirenEntry(streaming, streaming.codehash);
         vm.expectRevert(bytes("Ziren entry: not the pinned code"));
-        d.checkZirenEntry(two, keccak256("another build"));
+        d.checkZirenEntry(streaming, keccak256("another build"));
+        address two = address(new TwoStepEntry());
+        vm.expectRevert(bytes("Ziren entry: not the streaming build"));
+        d.checkZirenEntry(two, two.codehash);
         address one = address(new OneStepEntry());
-        vm.expectRevert(bytes("Ziren entry: not the two-step build"));
+        vm.expectRevert(bytes("Ziren entry: not the streaming build"));
         d.checkZirenEntry(one, one.codehash);
         vm.expectRevert(bytes("Ziren entry: no code"));
         d.checkZirenEntry(address(0xdead), bytes32(0));
+    }
+
+    /// The streaming entry OPSuccinct's generator (with `e2e/ziren-main-port.diff`) built for the four-asset block program on Ziren
+    /// main, as its runtime code with the immutables blank: the deploy script takes it, and so does the Ziren leg's scan.
+    function test_theGeneratedStreamingEntryPassesBothChecks() public {
+        bytes memory code = vm.parseBytes(vm.readFile("test/fixtures/ziren-streaming-entry.hex"));
+        address entry = address(0x5157);
+        vm.etch(entry, code);
+        d.checkZirenEntry(entry, keccak256(code));
+        ZirenBlockVerifier leg = new ZirenBlockVerifier(IZirenProofVerifier(entry));
+        assertEq(leg.SHRINK_CODEHASH(), keccak256(code));
     }
 
     function test_theProgramsComeFromThePins() public view {

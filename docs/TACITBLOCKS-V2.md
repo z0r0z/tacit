@@ -219,8 +219,8 @@ The set is two legs, every one of which must accept each block:
   (`contracts/ziren-shrink-verifier`, which fixes the program's key), against SHA-256 of the fifteen words. `ZirenBlockVerifier`
   records the entry's code hash and takes only an entry that runs no code but its own (no DELEGATECALL, CALLCODE or SELFDESTRUCT
   that can run, no EIP-7702 delegation); the deploy script requires the code hash committed in
-  `contracts/starfish/programs/pins.json` and the two-step build (`begin`, `finish`, `verify`), which the pinned Ziren needs under
-  the transaction gas cap. The public pairing that works today is Ziren `d1932fd9` (the commit OPSuccinct's lockfile pins; its
+  `contracts/starfish/programs/pins.json` and the streaming build (`begin`, `step`, `verify`), which the pinned Ziren needs under
+  the transaction gas cap and the public mempool's size limit. The public pairing that works today is Ziren `d1932fd9` (the commit OPSuccinct's lockfile pins; its
   branch was merged and deleted, the commit is still fetchable) with OPSuccinct `f7fcb14`; both lock ZKM's Plonky3 fork at
   `5ccd557f`. **Measured for the block program** on a local Osaka node that enforces the 16,777,216-gas transaction cap: the
   generated verifier accepts a block's compact shrink in one transaction for **13,773,779 gas** (207 KB packet) or **13,648,933
