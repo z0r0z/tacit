@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.37;
+pragma solidity 0.8.39;
 
 import {Test} from "forge-std/Test.sol";
 import {SP1VerifierPraxis} from "../src/sp1-praxis/SP1VerifierPraxis.sol";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.37;
+pragma solidity 0.8.39;
 
 import {Script, console} from "forge-std/Script.sol";
 import {TacitBlocksV2, ITurns} from "../src/TacitBlocksV2.sol";

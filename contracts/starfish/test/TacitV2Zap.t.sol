@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.37;
+pragma solidity 0.8.39;
 
 import {TacitBlocksV2} from "../src/TacitBlocksV2.sol";
 import {TacitV2Zap} from "../src/TacitV2Zap.sol";

@@ -72,7 +72,7 @@ const deploy = async (code, args = '0x') => (await tx(DEPLOYER, null, hexOf(new 
 
 // the stand-ins this test needs beyond the project's own, built in a project of their own
 const MOCKS = `// SPDX-License-Identifier: MIT
-pragma solidity 0.8.37;
+pragma solidity 0.8.39;
 
 /// Stands in for the streaming build of the verifier OPSuccinct's generator makes for Ziren's compact shrink (ABI begin-steps-v3), checked over
 /// three transactions: \`begin\` records a state for step 0 and returns it, each \`step(k, state, chunk)\` takes the record for its state at its
@@ -130,7 +130,7 @@ async function main() {
   for (let i = 0; i < 60; i++) { try { await rpc('eth_blockNumber'); break; } catch { await sleep(500); } }
   const mocks = join(dir, 'mocks');
   mkdirSync(join(mocks, 'src'), { recursive: true });
-  writeFileSync(join(mocks, 'foundry.toml'), '[profile.default]\nsrc = "src"\nout = "out"\nsolc = "0.8.37"\nevm_version = "prague"\noptimizer = true\nbytecode_hash = "none"\ncbor_metadata = false\n');
+  writeFileSync(join(mocks, 'foundry.toml'), '[profile.default]\nsrc = "src"\nout = "out"\nsolc = "0.8.39"\nevm_version = "prague"\noptimizer = true\nbytecode_hash = "none"\ncbor_metadata = false\n');
   writeFileSync(join(mocks, 'src/Mocks.sol'), MOCKS);
   execFileSync('forge', ['build', '--root', mocks], { stdio: ['ignore', 'ignore', 'inherit'] });
 
