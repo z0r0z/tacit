@@ -2162,6 +2162,17 @@
   },
   {
    "type": "error",
+   "name": "BalanceUnread",
+   "inputs": [
+    {
+     "name": "token",
+     "type": "address",
+     "internalType": "address"
+    }
+   ]
+  },
+  {
+   "type": "error",
    "name": "DepositPending",
    "inputs": []
   },

@@ -791,13 +791,25 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         vm.expectRevert(TacitBlocksV2.WrongCaps.selector);
         chain.land(abi.encode(w), _proofs(), _lists(b));
         _land(b);
+        // another change within TIME_WINDOW is refused: only the caps before the latest are kept, so a block timed before two changes
+        // could not land
+        uint256 changed = chain.capsFrom();
+        vm.warp(changed + chain.TIME_WINDOW());
+        vm.prank(gov);
+        vm.expectRevert(TacitBlocksV2.TooSoon.selector);
+        chain.setCaps([uint256(6 ether), NONE, NONE, NONE]);
+        // past it, a block timed just before the next change still finds its caps: at most one change falls after any block's time
+        vm.warp(changed + chain.TIME_WINDOW() + 1);
+        Blk memory late = _still();
+        late.time = vm.getBlockTimestamp() - 1; // (block.timestamp under via_ir may be read before the warp)
         // a second change in the same second keeps the caps before the first
-        vm.warp(block.timestamp + 50);
         vm.startPrank(gov);
         chain.setCaps([uint256(6 ether), NONE, NONE, NONE]);
         chain.setCaps([uint256(7 ether), NONE, NONE, NONE]);
         vm.stopPrank();
         assertEq(chain.capsBefore(), packed, "the caps before the first");
+        assertEq(chain.capsAt(late.time), packed);
+        _land(late);
         assertEq(chain.capOf(ETH), 7e8);
         assertEq(chain.capOf(DAI), type(uint64).max);
     }

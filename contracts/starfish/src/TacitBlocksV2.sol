@@ -329,6 +329,7 @@ contract TacitBlocksV2 {
     error AlreadyBound();
     error NotBound();
     error AlreadyExited();
+    error BalanceUnread(address token);
     error BadNote();
     error BadWitness();
 
@@ -525,8 +526,12 @@ contract TacitBlocksV2 {
     /// @notice Sets each asset's cap, in base units in asset order (type(uint256).max for none), counted in whole value units and
     ///         at most u64's: deposits are held to them from now, and blocks timed from now on take deposits in under them, earlier
     ///         ones under the caps before (so a block proven as they change still lands). Lowering one keeps no note in: exits and
-    ///         moves never read a cap, and a pending deposit that no longer fits goes back at once (`reclaim`). Governance's alone.
+    ///         moves never read a cap, and a pending deposit that no longer fits goes back at once (`reclaim`). Governance's alone,
+    ///         at most once in any TIME_WINDOW: only the caps before the latest change are kept, and a block names a time at most
+    ///         TIME_WINDOW before it lands, so with changes further apart than that at most one falls after any block's time and every
+    ///         block finds its caps (two closer together would leave a block proven meanwhile unable to land).
     function setCaps(uint256[4] calldata newCaps) external onlyGovernance {
+        if (block.timestamp != capsFrom && block.timestamp <= uint256(capsFrom) + TIME_WINDOW) revert TooSoon();
         // a second change in the same second leaves the caps before it as they were
         if (capsFrom < block.timestamp) capsBefore = caps;
         bytes32 packed = _packCaps(newCaps);
@@ -936,13 +941,21 @@ contract TacitBlocksV2 {
             uint64 pool = uint64(bytes8(s[off:off + 8]));
             pools[asset] = Pool(pool, uint64(bytes8(s[off + 8:off + 16])));
             address token = tokenOf(asset);
-            uint256 balance = token == address(0) ? address(this).balance : SafeTransferLib.balanceOf(token, address(this));
+            uint256 balance = token == address(0) ? address(this).balance : _heldOf(token);
             uint256 kept = pendingIn[asset] * UNIT + totalOwed[asset];
             uint256 held = balance > kept ? balance - kept : 0;
             uint256 worth = uint256(pool) * UNIT;
             exodusHeld[asset] = held < worth ? held : worth;
         }
         emit ExodusBegun(height, noteRoot, exodusNfRoot);
+    }
+
+    /// @dev `token`'s balance of this contract for the freeze, which fixes each asset's payout for good: a call that fails or answers
+    ///      with less than a word reverts the freeze (to be sent again), never reads as a zero balance.
+    function _heldOf(address token) internal view returns (uint256) {
+        (bool ok, bytes memory r) = token.staticcall(abi.encodeWithSelector(0x70a08231, address(this)));
+        if (!ok || r.length < 32) revert BalanceUnread(token);
+        return abi.decode(r, (uint256));
     }
 
     /// @notice Commits to binding a spend secret's notes to an address: `commitment` is keccak256(abi.encode(address(this), secret,
@@ -987,18 +1000,23 @@ contract TacitBlocksV2 {
         if (to == address(0) || block.timestamp < uint256(b.boundAt) + BIND_SETTLE) revert NotBound();
         if (notes.length == 0) revert BadValue();
         bytes32 secret = secretOf[owner];
+        // a note exited already paid this same binding, whoever sent its exit: it is passed over, so one sent ahead of a batch does
+        // not undo the rest of it, and only a call that pays nothing at all is refused
+        uint256 paid;
         for (uint256 i; i < notes.length; ++i) {
-            _exit(owner, secret, to, notes[i]);
+            if (_exit(owner, secret, to, notes[i])) ++paid;
         }
+        if (paid == 0) revert AlreadyExited();
     }
 
-    function _exit(bytes32 owner, bytes32 secret, address to, ExodusNote calldata n) internal {
+    /// @dev One note's exit; false when its nullifier has exited already.
+    function _exit(bytes32 owner, bytes32 secret, address to, ExodusNote calldata n) internal returns (bool) {
         bytes32 asset = n.asset;
         if (!_isAsset(asset)) revert BadAsset(asset);
         if (n.value == 0) revert BadValue();
         if (n.position >= exodusNotes) revert BadNote();
         bytes32 nf = HASHER.nullifier(secret, n.position);
-        if (exited[nf]) revert AlreadyExited();
+        if (exited[nf]) return false;
         if (HASHER.noteRoot(HASHER.leaf(owner, n.rho, uint256(asset), n.value), n.position, n.siblings) != noteRoot) revert BadNote();
         // the record just below the nullifier is in the frozen tree and points past it: the nullifier never entered
         if (
@@ -1017,6 +1035,7 @@ contract TacitBlocksV2 {
         owed[asset][to] += amount;
         totalOwed[asset] += amount;
         emit Exited(owner, nf, asset, units, amount);
+        return true;
     }
 
     /// @dev The outputs list hash, `_listHash(1, n, leaf ‖ memo hash for each output)`, built in one buffer past the free memory

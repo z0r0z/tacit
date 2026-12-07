@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.39;
 
-import {Test, console2} from "forge-std/Test.sol";
+import {Test, Vm, console2} from "forge-std/Test.sol";
 import {TacitBlocksV2} from "../src/TacitBlocksV2.sol";
 import {ITacitV2Hasher} from "../src/TacitV2Hasher.sol";
 import {TacitBlocksV2Base, TokenV2} from "./TacitBlocksV2.t.sol";
@@ -751,16 +751,53 @@ contract TacitBlocksV2ExodusTest is ExodusWorld {
             vm.expectRevert(TacitBlocksV2.AlreadyExited.selector);
             chain.exit(o_, e_);
         }
-        // nor twice in one batch
+        // twice in one batch it pays once (the repeat is passed over), and the same batch again pays nothing, so it is refused
         TacitBlocksV2.ExodusNote[] memory twice = new TacitBlocksV2.ExodusNote[](2);
         twice[0] = exitOf(4);
         twice[1] = exitOf(4);
+        vm.recordLogs();
+        chain.exit(ownerOf(0), twice);
+        assertEq(_exitedLogs(), 1, "one Exited for the note given twice");
         {
             bytes32 o_ = ownerOf(0);
             TacitBlocksV2.ExodusNote[] memory e_ = twice;
             vm.expectRevert(TacitBlocksV2.AlreadyExited.selector);
             chain.exit(o_, e_);
         }
+    }
+
+    function _exitedLogs() internal returns (uint256 n) {
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].topics[0] == TacitBlocksV2.Exited.selector) ++n;
+        }
+    }
+
+    /// A note exited ahead of a batch that holds it (anyone may send an exit, and it pays the same binding) is passed over: the rest
+    /// of the batch still pays, and the owner's gas for it is not lost.
+    function test_aBatchWhoseNoteExitedAheadOfItPaysTheRest() public {
+        _bindSettled(0, aliceOut);
+        TacitBlocksV2.ExodusNote[] memory batch = new TacitBlocksV2.ExodusNote[](3);
+        batch[0] = exitOf(0);
+        batch[1] = exitOf(4);
+        batch[2] = exitOf(7);
+        vm.prank(address(0xBAD));
+        chain.exit(ownerOf(0), one(exitOf(7)));
+        vm.recordLogs();
+        chain.exit(ownerOf(0), batch);
+        assertEq(_exitedLogs(), 2, "the two notes not exited yet");
+        assertTrue(chain.exited(hasher.nullifier(secretOf(0), 0)) && chain.exited(hasher.nullifier(secretOf(0), 4)));
+    }
+
+    /// A token balance the freeze cannot read refuses the freeze (to be sent again), never fixes that asset's payout at zero.
+    function test_aBalanceTheFreezeCannotReadRefusesIt() public {
+        vm.warp(freezeTime());
+        vm.mockCallRevert(address(dai), abi.encodeWithSignature("balanceOf(address)", address(chain)), "");
+        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BalanceUnread.selector, address(dai)));
+        chain.freeze(stateBytes);
+        vm.clearMockedCalls();
+        chain.freeze(stateBytes);
+        assertGt(chain.exodusHeld(DAI), 0, "read once the call answers");
     }
 
     /// The opening, the position and the path must each be the note's.
