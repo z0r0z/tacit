@@ -945,7 +945,7 @@ fn an_exodus_pays_every_unspent_note_and_no_spent_one() {
         for (e, n) in exits.iter().zip(unspent) {
             assert_eq!((e.position, e.asset, e.value, e.nullifier), (n.position, n.asset, n.value, n.nullifier));
             assert!(nf_absent(&frozen.nf_root, frozen.nf_size, &e.nullifier, &e.low));
-            assert_eq!(digest_of(&e.siblings[0]).is_some(), true);
+            assert!(e.siblings.iter().all(|s| digest_of(s).is_some()), "every sibling is canonical");
             assert_eq!(crate::tree::root_of(&digest_of(&n.leaf).unwrap(), n.position, n.path()), digest_of(&frozen.note_root).unwrap());
         }
         let calls = w.exodus_exit_calls(&exits);

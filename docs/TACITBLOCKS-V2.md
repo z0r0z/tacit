@@ -247,7 +247,10 @@ the four blocks the wallet crate's `exodus_fixture` makes with the block program
 deposits, sends, exits and tips, own and queued), freezes on the last state's bytes, runs each wallet's own commit, bind and exit
 calldata, matches every wallet's total to the frozen rate, refuses every spent note by both the frozen tree's record below its
 nullifier and a record from before it was spent, and withdraws every credit to the unit. The node's `GET /exodus` test replays the
-same blocks and its witnesses make the same exit calls.
+same blocks and its witnesses make the same exit calls. On anvil (`tests/starfish-leader-anvil.mjs`), after the leader's nine
+blocks, the prover stops, an entry waits 30 days, a third party freezes the chain on the node's state bytes, and both wallets commit,
+bind, exit every unspent note with the node's witnesses and withdraw, in real transactions (a five-note exit used 13.83 million
+gas, the transaction's own costs included); with its prover back, the leader refuses to land on the frozen chain.
 
 ## The block program (`contracts/starfish/block`)
 
