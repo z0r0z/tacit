@@ -698,3 +698,94 @@ fn a_built_block_names_the_refund_address_of_each_deposit_it_takes_in() {
     admin(&mut l, "/undeposited", json!({ "deposits": [{ "record": hx(&own.record()), "refund": hx(&early) }], "reason": "reclaimed" })).unwrap();
     assert_eq!(get(&mut l, &format!("/receipt/{}", own.id()))["error"], "reclaimed");
 }
+
+// ──────────────────── exodus ────────────────────
+
+const EXODUS_FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../test/fixtures/tacit-blocks-v2-exodus.json");
+
+/// The wallet crate's test relation (its `Checked`): the spend relation's note tree and digests, under the id its exodus fixture's
+/// blocks name.
+struct WalletChecked;
+
+impl Relation for WalletChecked {
+    const ID: [u8; 32] = *b"wallet tests: real tree, no zk!!";
+
+    fn canonical(w: &[u8; 32]) -> bool {
+        <tacit_spend_v2::relation::SpendRelation as Relation>::canonical(w)
+    }
+
+    fn node(a: &[u8; 32], b: &[u8; 32]) -> [u8; 32] {
+        <tacit_spend_v2::relation::SpendRelation as Relation>::node(a, b)
+    }
+
+    fn zeros() -> &'static [[u8; 32]; TREE_DEPTH + 1] {
+        <tacit_spend_v2::relation::SpendRelation as Relation>::zeros()
+    }
+
+    fn verify(_: &[[u8; 32]; tacit_block_v2::PUBLICS], _: &[u8]) -> bool {
+        false
+    }
+}
+
+/// `GET /exodus` on a node that replayed the wallet crate's exodus fixture (four blocks, three wallets, every asset): the state bytes
+/// are those `freeze` took in `TacitBlocksV2ExodusE2E.t.sol`, each note's path is its wallet's, each unspent note's nullifier has a
+/// witness and each spent one is marked spent with none; and the witnesses the node serves make exactly the exit calls that test
+/// paid out.
+#[test]
+fn the_exodus_endpoint_serves_what_the_exits_need() {
+    let fx: Value = serde_json::from_str(&std::fs::read_to_string(EXODUS_FIXTURE).expect("the wallet crate's exodus fixture")).unwrap();
+    let ch = chain_binding(31337, &hexb(&fx["lander"]).try_into().unwrap());
+    let mut l = Leader::<WalletChecked>::with_mempool_file(ch, UNCAPPED, None);
+    let blocks = fx["blocks"].as_array().unwrap();
+    for b in blocks {
+        let words = |k: &str| words32(&hexb(&b[k])).iter().map(|w| hx(w)).collect::<Vec<_>>();
+        let lists = json!({ "leaves": b["leaves"], "memos": b["memos"], "nullifiers": words("nullifiers"), "anchors": words("anchors"), "deposits": b["deposits"], "exits": b["exits"] });
+        l.handle("POST", "/landed", &json!({ "publicValues": b["publicValues"], "lists": lists }), T1, true, None).unwrap();
+    }
+    let get = |l: &mut Leader<WalletChecked>, path: &str| l.handle("GET", path, &Value::Null, T1, false, CLIENT);
+    let e = get(&mut l, "/exodus").unwrap();
+    assert_eq!(e["stateBytes"], fx["stateBytes"], "the bytes `freeze` takes");
+    assert_eq!((&e["state"], &e["noteRoot"], &e["nfRoot"]), (&fx["state"], &fx["noteRoot"], &fx["nfRoot"]));
+    assert_eq!(e["height"], blocks.len());
+    assert!(e.get("note").is_none() && e.get("nullifier").is_none());
+    assert_eq!(get(&mut l, "/exodus?position=x").unwrap_err().0, 400);
+    assert_eq!(get(&mut l, &format!("/exodus?position={}", e["notes"])).unwrap_err().0, 404);
+    assert_eq!(get(&mut l, "/exodus?nullifier=0x1234").unwrap_err().0, 400);
+
+    let frozen = tacit_wallet_v2::exodus::Frozen::from_state(&hexb(&e["stateBytes"])).unwrap();
+    let (mut spent, mut unspent) = (0, 0);
+    for (o, seed) in [[1u8; 32], [2; 32], [3; 32]].iter().enumerate() {
+        let mut w = tacit_wallet_v2::Wallet::new(seed, ch);
+        for b in blocks {
+            let nfs = words32(&hexb(&b["nullifiers"]));
+            let root = BlockOut::decode(&hexb(&b["publicValues"])).unwrap().next_root;
+            let p = tacit_wallet_v2::Published::from_lists(&hexb(&b["leaves"]), &hexb(&b["memos"]), &nfs, &hexb(&b["deposits"]), Some(root)).unwrap();
+            w.scan(&p).unwrap();
+        }
+        let mut witnesses = vec![];
+        for n in w.notes() {
+            let r = get(&mut l, &format!("/exodus?position={}&nullifier={}", n.position, hx(&n.nullifier))).unwrap();
+            assert_eq!(r["note"]["leaf"], hx(&n.leaf));
+            let path: Vec<String> = n.path().iter().map(|d| hx(&tacit_spend_v2::relation::word_of(d))).collect();
+            assert_eq!(r["note"]["path"], json!(path), "the wallet's own path");
+            assert_eq!(r["nullifier"]["spent"], n.spent.is_some());
+            if n.spent.is_some() {
+                spent += 1;
+                assert!(r["nullifier"]["witness"].is_null() && r["nullifier"]["low"].is_null());
+            } else {
+                unspent += 1;
+                let low = l.node().nf.absent(&n.nullifier).unwrap();
+                assert_eq!(hexb(&r["nullifier"]["witness"]), tacit_wallet_v2::exodus::witness_to_bytes(&n.nullifier, &low), "packed as the wallet takes it");
+                assert_eq!(r["nullifier"]["low"]["index"], low.index);
+                witnesses.extend(hexb(&r["nullifier"]["witness"]));
+            }
+        }
+        // the wallet's exits from the node's witnesses, as the browser binding would take them, are the calls the contract paid
+        let by_nf: std::collections::HashMap<[u8; 32], _> = witnesses.chunks(tacit_wallet_v2::exodus::WITNESS_LEN).filter_map(tacit_wallet_v2::exodus::witness_from_bytes).collect();
+        let exits = w.exodus_exits(&frozen, |nf| by_nf.get(nf).cloned()).unwrap();
+        let calls: Vec<String> = w.exodus_exit_calls(&exits).iter().map(|c| hx(c)).collect();
+        assert_eq!(json!(calls), fx["owners"][o]["exitCalls"]);
+    }
+    assert_eq!(spent, fx["spent"].as_array().unwrap().len());
+    assert!(unspent > spent);
+}

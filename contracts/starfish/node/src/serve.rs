@@ -8,8 +8,18 @@
 //!                                leaves, memos, nullifiers, anchors, deposit and exit records, the note root and state after it)
 //!   GET  /notes?from=N&limit=M   leaves and their memos from leaf N on
 //!   GET  /nullifiers?from=N&limit=M  the nullifiers in the order the chain took them
-//!                                (nothing is served about one note or leaf: a wallet takes whole lists and works out its paths and spent
-//!                                marks itself, so no query says which notes are whose)
+//!                                (nothing else is served about one note or leaf: a wallet takes whole lists and works out its paths and
+//!                                spent marks itself, so no query says which notes are whose; `/exodus` alone answers about one)
+//!   GET  /exodus                 exodus (`TacitBlocksV2.freeze`): the last state's bytes as `freeze` takes them, with its height,
+//!                                digest, note root and count, nullifier root and record count, and every asset's pool; once the chain is
+//!                                frozen no block lands after it, so this is the frozen state
+//!   GET  /exodus?position=P&nullifier=N  the same, with the note at P (its leaf and 32 siblings, bottom up) and the nullifier N: whether
+//!                                it is in the tree (spent), and if not, the witness `exit` takes that it is absent (the record just below
+//!                                it, its index and its path), also packed as the wallet's `exodusExitCalls` takes it (N ‖ value ‖ next
+//!                                ‖ index as 8 bytes ‖ path). Either may be asked alone. Asking names the note to this node, and to
+//!                                whoever watches the asker: an exit names the same nullifier and position on Ethereum anyway, but asking
+//!                                ahead ties them to the asker's address and the time. A wallet that keeps its own note tree (it does) and
+//!                                builds the nullifier tree from `/nullifiers` needs neither.
 //!   GET  /fee                    for each asset: the least fee in shares at the current rate, the tip the leader suggests (units), the
 //!                                shares that pay both for a spend of notes and for a deposit, the least tip the leader takes, and the
 //!                                asset's cap (the most value units its pool holds)
@@ -306,6 +316,32 @@ impl<R: Relation> Leader<R> {
             "pools": (0..ASSETS).map(|a| json!({ "asset": a + 1, "name": NAMES[a], "pool": s.pools[a].pool.to_string(), "shares": s.pools[a].shares.to_string(), "cap": s.caps[a].to_string() })).collect::<Vec<_>>(),
             "pending": self.pending.len(), "deposits": self.deposits.len(),
         })
+    }
+
+    /// `GET /exodus`: the last state's bytes and what an exit is checked against, and, asked for, a note's path and a nullifier's
+    /// absence witness.
+    fn exodus(&self, position: Option<String>, nullifier: Option<String>) -> Result<Value, (u16, String)> {
+        let (s, ws) = (&self.node.state, |v: &[[u8; 32]]| v.iter().map(|x| hx(x)).collect::<Vec<_>>());
+        let mut r = json!({
+            "height": self.node.height(), "state": hx(&s.digest()), "stateBytes": hx(&s.to_bytes()), "noteRoot": hx(&s.notes.root),
+            "notes": s.notes.len, "nfRoot": hx(&s.nf_root), "nfSize": s.nf_size,
+            "pools": (0..ASSETS).map(|a| json!({ "asset": a + 1, "pool": s.pools[a].pool.to_string(), "shares": s.pools[a].shares.to_string() })).collect::<Vec<_>>(),
+        });
+        if let Some(p) = position {
+            let i = p.parse::<u64>().map_err(|_| (400, "a position".to_string()))?;
+            let path = self.node.notes.path(i).ok_or((404, "no note at that position".to_string()))?;
+            r["note"] = json!({ "position": i, "leaf": hx(&self.node.notes.leaves()[i as usize]), "path": ws(&path) });
+        }
+        if let Some(n) = nullifier {
+            let n: [u8; 32] = hex::decode(n.trim_start_matches("0x")).ok().and_then(|b| b.try_into().ok()).ok_or((400, "a 32-byte nullifier".to_string()))?;
+            let low = self.node.nf.absent(&n);
+            r["nullifier"] = json!({
+                "value": hx(&n), "spent": self.node.spent(&n),
+                "low": low.as_ref().map(|w| json!({ "value": hx(&w.value), "next": hx(&w.next), "index": w.index, "path": ws(&w.path) })),
+                "witness": low.as_ref().map(|w| hx(&[n.as_slice(), &w.value, &w.next, &w.index.to_be_bytes(), &w.path.concat()].concat())),
+            });
+        }
+        Ok(r)
     }
 
     fn fee_quote(&self) -> Value {
@@ -779,6 +815,7 @@ impl<R: Relation> Leader<R> {
                 let to = (from + q("limit").and_then(|v| v.parse::<usize>().ok()).unwrap_or(1000).min(2000)).min(total);
                 Ok(json!({ "from": from, "next": to, "total": total, "nullifiers": self.node.nf.records[1 + from..1 + to].iter().map(|(v, _)| hx(v)).collect::<Vec<_>>() }))
             }
+            ("GET", "/exodus") => self.exodus(q("position"), q("nullifier")),
             ("GET", "/fee") => Ok(self.fee_quote()),
             ("GET", "/queue") => Ok(json!({
                 "from": self.node.state.queue_len,
