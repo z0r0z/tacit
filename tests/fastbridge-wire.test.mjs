@@ -153,9 +153,10 @@ test('followed: a note the bridge\'s proof cannot follow is left out and the pic
   assert.deepEqual(err.refused.map((r) => [r.txid[0], r.through, r.amount]), [['a', 'shielded', 5000n]]);
   assert.equal(err.left, 800n);
 
-  // everything followed: the set comes back as it was, and a history too long for the proof is not refused
+  // a history too long for the proof is refused even when the pick would otherwise cover the amount
   const same = [small, big, n('d', 1n)];
-  assert.deepEqual(await followed([same], picker(10n), verdicts({ b: { state: 'traced' }, c: { state: 'long', hops: 300, max: 255 }, d: { state: 'tracked' } })), same);
+  const long = await followed([same], picker(2000n), verdicts({ b: { state: 'traced' }, c: { state: 'long', hops: 300, max: 255 }, d: { state: 'tracked' } })).catch((e) => e);
+  assert.equal(long.code, 'lineage');
 });
 
 test('followed: a note whose history could not be read stops the lock; one that is refused is dealt with first', async () => {
@@ -282,12 +283,20 @@ test('a provider switched not to take TAC out of the shielded pool does not say 
   T._testSetScanHoldingsOverride(null);
 });
 
-test('the provider\'s screen: a note the bridge\'s proof cannot follow refuses the lock, one that could not be read asks again, notes that are followed go on', async () => {
+test('the provider\'s screen: lineage quotes allow only the history class they were priced for', async () => {
   const n = (c) => ({ txid: c.repeat(64), vout: 0 });
   const screen = (table) => lineageScreen(verdicts(table));
-  assert.equal(await screen({ 1: { state: 'tracked' }, 2: { state: 'traced', hops: 3 }, 3: { state: 'long', hops: 300, max: 255 } })([n('1'), n('2'), n('3')]), null, 'followed notes, and a history too long for the proof, go on');
-  const refused = await screen({ 1: { state: 'tracked' }, 2: { state: 'unprovable', through: 'shielded' } })([n('1'), n('2')]);
-  assert.match(refused.why, /history the bridge's proof does not follow/); assert.ok(!refused.retry);
+  const long = screen({ 1: { state: 'long', hops: 300, max: 255 } });
+  const pool = screen({ 2: { state: 'unprovable', through: 'pool' } });
+  const other = screen({ 3: { state: 'unprovable', through: 'other' } });
+  const longRefused = await long([n('1')]);
+  assert.match(longRefused.why, /history the bridge's proof does not follow/);
+  assert.equal(await long([n('1')], { lineage: true }), null);
+  assert.equal(await pool([n('2')], { lineage: true }), null);
+  const otherRefused = await other([n('3')], { lineage: true });
+  assert.match(otherRefused.why, /history the bridge's proof does not follow/);
+  const mismatch = await pool([n('2')], { lineage: true, class: 'long' });
+  assert.match(mismatch.why, /priced for long-history TAC/);
   const unread = await screen({ 1: { state: 'tracked' } })([n('1'), n('2')]);
   assert.equal(unread.retry, true, 'a note with no verdict is asked about again');
   assert.ok(!(await screen({ 1: { state: 'unprovable' }, 2: { state: 'unread' } })([n('1'), n('2')])).retry, 'a note that cannot be followed ends it whatever else is unread');
