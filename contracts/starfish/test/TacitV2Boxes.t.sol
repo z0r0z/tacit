@@ -8,12 +8,17 @@ import {BlockVerifierStub, TurnsStub, TokenV2} from "./TacitBlocksV2.t.sol";
 
 contract TacitV2BoxesTest is Test {
     uint256 constant UNIT = 1e10;
+    uint256 constant NONE = type(uint256).max;
     bytes32 constant ETH = bytes32(uint256(1));
     bytes32 constant TAC = bytes32(uint256(2));
+    bytes32 constant DAI = bytes32(uint256(3));
+    bytes32 constant WST = bytes32(uint256(4));
     address alice = address(0xA11CE);
     address anyone = address(0xA2);
 
     TokenV2 tac;
+    TokenV2 dai;
+    TokenV2 wst;
     TacitBlocksV2 chain;
     TacitV2Boxes boxes;
 
@@ -22,7 +27,9 @@ contract TacitV2BoxesTest is Test {
         address[] memory set = new address[](1);
         set[0] = address(new BlockVerifierStub());
         tac = new TokenV2();
-        chain = new TacitBlocksV2(set, address(0x60F), bytes32(uint256(0x5bd)), new TurnsStub(), 600, 10 minutes, address(tac), bytes32(uint256(0xe0)), type(uint256).max, type(uint256).max);
+        dai = new TokenV2();
+        wst = new TokenV2();
+        chain = new TacitBlocksV2(set, address(0x60F), bytes32(uint256(0x5bd)), new TurnsStub(), 600, 10 minutes, address(tac), address(dai), address(wst), bytes32(uint256(0xe0)), [NONE, NONE, NONE, NONE]);
         boxes = new TacitV2Boxes(chain);
     }
 
@@ -47,11 +54,33 @@ contract TacitV2BoxesTest is Test {
     }
 
     function test_ethBoxesComplete() public {
-        TacitV2Boxes.Intent memory i = _intent(ETH, 0, 3e7);
+        TacitV2Boxes.Intent memory i = _intent(ETH, 3e7, 3e7);
         vm.deal(boxes.boxOf(i), 0.3 ether); // a pool or Tornado withdrawal to the box
         boxes.complete(i);
-        assertEq(_pendingRefund(ETH, 0, 3e7), alice);
+        assertEq(_pendingRefund(ETH, 3e7, 3e7), alice);
         assertEq(address(chain).balance, 0.3 ether);
+    }
+
+    function test_daiAndWstethBoxesCompleteInTheirOwnToken() public {
+        TokenV2[2] memory tokens = [dai, wst];
+        bytes32[2] memory assets = [DAI, WST];
+        for (uint256 k; k < 2; ++k) {
+            TacitV2Boxes.Intent memory i = _intent(assets[k], 4e9, 4e9);
+            address box = boxes.boxOf(i);
+            tokens[k].mint(box, 4e9 * UNIT);
+            tac.mint(box, 4e9 * UNIT); // paid in the wrong token too: it stays in the box
+            vm.prank(anyone);
+            boxes.complete(i);
+            assertEq(_pendingRefund(assets[k], 4e9, 4e9), alice);
+            assertEq(tokens[k].balanceOf(address(chain)), 4e9 * UNIT);
+            assertEq(tokens[k].balanceOf(box), 0);
+            assertEq(tac.balanceOf(box), 4e9 * UNIT);
+        }
+        assertEq(tac.balanceOf(address(chain)), 0);
+        // an asset the chain does not hold has no box to complete
+        TacitV2Boxes.Intent memory odd = _intent(bytes32(uint256(5)), 1, 1);
+        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadAsset.selector, bytes32(uint256(5))));
+        boxes.complete(odd);
     }
 
     function test_otherTermsAreAnotherBox() public view {
@@ -65,6 +94,7 @@ contract TacitV2BoxesTest is Test {
         i = _intent(TAC, 5e9, 5e9);
         i.body = bytes32(uint256(1));
         assertTrue(boxes.boxOf(i) != box);
+        assertTrue(boxes.boxOf(_intent(DAI, 5e9, 5e9)) != box);
     }
 
     function test_afterTheDeadlineABoxOnlyGoesBack() public {
@@ -78,15 +108,15 @@ contract TacitV2BoxesTest is Test {
     }
 
     function test_anUnderpaidBoxDoesNotCompleteAndGoesBackAfterTheDeadline() public {
-        TacitV2Boxes.Intent memory i = _intent(TAC, 5e9, 5e9);
+        TacitV2Boxes.Intent memory i = _intent(DAI, 5e9, 5e9);
         address box = boxes.boxOf(i);
-        tac.mint(box, 5e9 * UNIT - 1);
+        dai.mint(box, 5e9 * UNIT - 1);
         vm.expectRevert();
         boxes.complete(i);
         vm.expectRevert(TacitV2Boxes.TooEarly.selector);
-        boxes.reclaim(i, address(tac));
+        boxes.reclaim(i, address(dai));
         vm.warp(i.deadline + 1);
-        boxes.reclaim(i, address(tac));
-        assertEq(tac.balanceOf(alice), 5e9 * UNIT - 1);
+        boxes.reclaim(i, address(dai));
+        assertEq(dai.balanceOf(alice), 5e9 * UNIT - 1);
     }
 }

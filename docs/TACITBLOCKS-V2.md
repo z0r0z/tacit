@@ -7,16 +7,17 @@ relation, `tacit-spend-v2`) and `contracts/starfish/wallet` (the wallet core, `t
 
 ## What it is
 
-Private ETH and TAC notes on Ethereum, spent within the chain or exited, with no BN254 anywhere in the path. TAC keeps the live
-chain's share pool: every spend of TAC notes gives the holders a fee and every TAC exit leaves 10 bps, so holders earn by holding.
-ETH notes are plain values and give the holders nothing: an ETH spend may pay whoever lands its block a fee (the leader, who pays
-the gas), and none is required, so a simple replacement for a Tornado-style pool with no protocol fee. Users opt in; the live chain
-stays as it is.
+Private ETH, TAC, DAI and wstETH notes on Ethereum, spent within the chain or exited, with no BN254 anywhere in the path. Every
+asset has a share pool, as the live chain's TAC does: a note counts shares of its asset's pool, every spend of notes gives the
+holders a fee worth at least the asset's least, and every exit leaves 10 bps, so holders earn by holding. What a spend's fee is
+worth above the least is a tip for whoever builds its block (the leader, who pays the gas). Users opt in; the live chain stays as
+it is.
 
 ## Why blocks
 
 A hash-based proof check costs millions of gas on Ethereum today, whatever it proves. One block proof covers every spend in the
-block, so the check is shared, and the leader pays it; ETH spends may pay the leader a fee for it, TAC spends pay the holders.
+block, so the check is shared, and the leader pays it; spends pay the holders their least fee and the leader whatever they add
+above it.
 
 ## Kept from the live chain, unchanged in behaviour
 
@@ -36,13 +37,25 @@ no upgrade path.
    every block cannot freeze funds and the hash leg cannot be dropped while it works (a block landing cancels a scheduled drop of
    the first verifier, so a later stall needs a fresh schedule and its notice). One verifier always stays. It can never add
    one or point at other code.
-2. **Two assets, fixed.** ETH is asset 1 and TAC asset 2, in the contract and in the circuit. No listing.
-3. **Deposits name their spend by its body hash.** `deposit(asset, shareCount, amount, body, refund)`: ETH by value, TAC by
-   transfer; `refund` (not the caller) gets a reclaim, so a deposit box or an exit escrow can deposit for someone.
-4. **A cap per asset** (`ETH_CAP`, `TAC_CAP`, immutable) on what the chain answers for, its notes and its pending deposits (what is
-   sent to the contract otherwise counts for nothing): the first deployment can be pocket change, so whatever a broken verifier could
-   reach is bounded, and a later deployment can drop the cap. Whatever the cap, an asset's notes and pending deposits stay within u64
-   value units, the block program's counts, and a TAC deposit must buy its shares at the rate when it is made.
+2. **Four assets, fixed, each a share pool.** ETH is asset 1, TAC 2, DAI 3 and wstETH 4, in the contract and in the circuit (no
+   listing); all have 18 decimals, and one value unit is 1e-8 of a token. Every asset's notes count shares of its own pool, the live
+   chain's TAC pool for each: a deposit buys shares at the rate before its block, an exit pays at most their worth less 10 bps, and
+   a spend of notes pays a fee in shares worth at least the asset's least at that rate (`MIN_FEE`: 0.00001 ETH, 0.002 TAC, 0.02 DAI,
+   0.00001 wstETH). The fee's shares end, so what they are worth up to the least stays in the pool for the holders. What they are
+   worth above it is a tip, rounded down spend by spend: the block pays each asset's tips as one exit to the address it names beside
+   its time (word 12), or leaves them in the pool where it names none. A deposit alone has no least, so its whole fee is a tip. Each
+   rate counts a few dollars' worth of pool and shares that no note holds (`VIRTUAL`: 0.001 ETH or wstETH, 1 TAC or DAI), so no
+   deposit or burn sets a share's price alone; the part of every fee those shares earn stays in the pool for good, so it is kept
+   small. The
+   least fees, the exit fee and `VIRTUAL` are written down in one place in the block program.
+3. **Deposits name their spend by its body hash.** `deposit(asset, shareCount, amount, body, refund)`, every one naming the shares
+   it buys: ETH by value, TAC, DAI and wstETH by transfer (all of it must arrive, so a token that keeps part of a transfer is
+   refused); `refund` (not the caller) gets a reclaim, so a deposit box or an exit escrow can deposit for someone.
+4. **A cap per asset** (`ETH_CAP`, `TAC_CAP`, `DAI_CAP`, `WSTETH_CAP`, immutable) on what the chain answers for, its notes and its
+   pending deposits (what is sent to the contract otherwise counts for nothing): the first deployment can be pocket change, so
+   whatever a broken verifier could reach is bounded, and a later deployment can drop the cap. Whatever the cap, an asset's notes and
+   pending deposits stay within u64 value units, the block program's counts, and a deposit must buy its shares at the rate when it
+   is made (one the rate has since passed goes back at once).
 5. **Retirement.** The ops multisig may name a successor once; from then on deposits are refused, while blocks and exits go on.
    Users move by exiting into the successor.
 6. **The TAC switch.** Once, at once, the ops multisig may switch the chain to a new TAC (`switchTac`): v2 makes a token whose
@@ -57,7 +70,7 @@ no upgrade path.
 Hops into the v1 confidential pool, locks and their claims, the TAC inbox and `sweep`, moves to a successor (exit instead), the
 blob path, ERC-20 listing, and every BN254 constant.
 
-## Public words (14, all 32-byte)
+## Public words (15, all 32-byte)
 
 | # | Word |
 |---|---|
@@ -67,11 +80,15 @@ blob path, ERC-20 listing, and every BN254 constant.
 | 5 | nullifiers list hash |
 | 6 | anchors list hash (roots older than the recent 32) |
 | 7 | deposits list hash: asset ‖ shares ‖ body ‖ amount (128 B) |
-| 8 | exits list hash: asset ‖ amount ‖ address (96 B) |
+| 8 | exits list hash: asset ‖ amount ‖ address (96 B), the tips among them |
 | 9 | the spend relation's id (`SPEND_VK`) |
 | 10, 11 | queue position after, queue hash there |
-| 12 | who the block's ETH fees are owed to (20 bytes) and the block time |
-| 13 | ETH fees (owed to whoever lands the block), TAC pool and shares |
+| 12 | 4 zero bytes, who the block's tips are paid to (20 bytes), the block time |
+| 13 | ETH pool, ETH shares, TAC pool, TAC shares (u64 each) |
+| 14 | DAI pool, DAI shares, wstETH pool, wstETH shares (u64 each) |
+
+The state ends with the same eight counts in the same order. The contract holds every asset's pool to the value it keeps for that
+asset's notes (`inChain`), so a block that says otherwise of any asset does not land.
 
 ## Forced spends
 
@@ -83,29 +100,37 @@ is at most about 116 KB, so a forced spend is one ordinary transaction (`MAX_FOR
 
 **Reviewed before an audit (12-07).** An outside-the-code review of the contracts found, among others, that one forced TAC deposit
 past u64 would have made every later block unprovable; that an entry posted while a block was proven could make it late; and that
-a drop of the first verifier once scheduled stayed armed. Fixed: the block program passes over an entry that would carry the pool,
-the shares or the fees past u64, and the contract keeps every asset within u64 value units; an entry is overdue by the block's own
-time; a landing cancels a scheduled drop of the first verifier; the block names who its fees are owed to; the proofs are checked
-after everything cheaper; a stale TAC deposit is refused when made; boxes complete only until their deadline. `switchTac` must be
+a drop of the first verifier once scheduled stayed armed. Fixed: the block program passes over an entry that would carry its
+asset's pool or shares past u64, and the contract keeps every asset within u64 value units; an entry is overdue by the block's own
+time; a landing cancels a scheduled drop of the first verifier; the block names who its tips are paid to; the proofs are checked
+after everything cheaper; a stale deposit is refused when made; boxes complete only until their deadline. `switchTac` must be
 sent privately (a forged TAC deposit placed just ahead of it would be switched too).
 
 ## The block program (`contracts/starfish/block`)
 
 Forked from the live `tacit-block-common`; depends only on `sha2`. It is generic over `Relation` (the proof check, what a
 canonical digest is, the note tree's node hash and empty roots). A spend's 10 public values: note root (zero for no inputs), body
-hash, asset, two nullifiers, two output leaves, and the deposit, exit and fee values. The program checks the body, the anchor, the
-fee (for ETH any amount, owed to whoever lands the block; for a spend of TAC notes at least 0.002 TAC worth of shares, to the holders), the deposit and exit amounts (TAC at the share
-rate, less 10 bps on exit; ETH at its value), that no key is spent twice, and moves the trees, the queue and the pool.
+hash, asset, two nullifiers, two output leaves, and the deposit, exit and fee values, all counting shares of the asset's pool. The
+program checks the body, the anchor, the fee (for a spend of notes at least the asset's least, at the rate before the block), the
+deposit and exit amounts (at that rate, less 10 bps on exit), that no key is spent twice, and moves the trees, the queue and each
+asset's pool by its own spends alone. The pricing is checked u128 arithmetic: a fee whose worth overflows refuses its spend, and a
+queued spend that would carry its asset's pool or shares past u64 is passed over. It is public on `Pool`, with the asset's index: the
+checks the program makes (`covers`, `pays`, `tip`) and the most or least each takes (`bought`, `paid_out`, `least_fee`), which the
+wallet builds with.
 
 The body binds the chain, the asset, the output leaves, the three values, each output's memo hash, the exit address, the amounts
 that cross the edge and the spender's salt. A deposit names the body hash, so it names its whole spend; its nullifier is
 SHA-256("tacit-v2-deposit-nf" ‖ body). The body hash is SHA-256 with the top two bits of each 4-byte word cleared, so it is eight
 values of a 31-bit field.
 
-**Checked against the contract.** The crate's test `fixture` builds two blocks (TAC and ETH deposits, one forced through the queue,
-junk in the queue, a TAC exit and a TAC transfer paying fees, a free ETH exit and ETH transfer, a queued double spend passed over)
-and writes `contracts/starfish/test/fixtures/tacit-blocks-v2.json`; `TacitBlocksV2Fixture.t.sol` lands both on the contract and
-checks the state, the pool, the ETH held and every payout. Either side drifting breaks one of the two.
+**Checked against the contract.** The crate's test `fixture` builds two blocks (deposits in all four assets, the ETH and wstETH ones
+forced through the queue, junk in the queue; then exits and transfers in ETH, TAC and DAI, some paying the least fee and some
+tipping the leader the block names, a wstETH exit forced through the queue, a queued double spend passed over) and writes
+`contracts/starfish/test/fixtures/tacit-blocks-v2.json`; `TacitBlocksV2Fixture.t.sol` lands both on the contract and checks the
+state, every asset's pool, what the contract holds of each, the tips and every payout. Either side drifting breaks one of the two.
+A seeded run of a few hundred random blocks (deposits, sends and exits in every asset, some queued, tips paid or kept, then every
+note that can pay its way out exiting) checks after each block, in each asset, that the pool is at least the shares, the rate never
+falls, the shares are the notes' and the pool is what came in less what went out.
 
 ## The spend relation (`contracts/starfish/spend`)
 
@@ -150,7 +175,7 @@ The set is two legs, every one of which must accept each block:
 
 - **The hash leg, Ziren (`ZirenBlockVerifier`).** Ziren's compact shrink of the block program (`contracts/starfish/ziren-block`):
   Keccak commitments, no curve anywhere, checked by the Solidity verifier ZKM's OPSuccinct repository generates for one program
-  (`contracts/ziren-shrink-verifier`, which fixes the program's key), against SHA-256 of the fourteen words. The public pairing that
+  (`contracts/ziren-shrink-verifier`, which fixes the program's key), against SHA-256 of the fifteen words. The public pairing that
   works today is Ziren `d1932fd9` (the commit OPSuccinct's lockfile pins; its branch was merged and deleted, the commit is still
   fetchable) with OPSuccinct `f7fcb14`; both lock ZKM's Plonky3 fork at `5ccd557f`. **Measured for the block program** on a local
   Osaka node that enforces the 16,777,216-gas transaction cap: the generated verifier accepts a block's compact shrink in one
@@ -185,7 +210,7 @@ deposit in goes to the leader or the queue as any other. No owner and no admin f
 ## The SP1 leg (`SP1BlockVerifier`)
 
 The live path as one verifier of the set: SP1's on-chain verifier against the one block program it pins. Both legs run the same
-block program (`tacit_block_v2::run` with the spend relation), so they prove the same fourteen words of the same block.
+block program (`tacit_block_v2::run` with the spend relation), so they prove the same fifteen words of the same block.
 ## Cost inside a zkVM
 
 Real blocks of real spend proofs (`tacit_spend_v2::bench::blocks`: n ETH deposits, then n spends of those notes), each zkVM's output
@@ -205,7 +230,7 @@ What one block takes, as the end-to-end run did it by hand (`contracts/starfish/
 
 1. **Take spends.** A spend arrives as its public values, proof, data and memos; the leader checks it natively (the relation's
    verify, about 2 ms, and the block program's `effects` against the current state) and holds it.
-2. **Build the block.** Up to about 45 of its own spends (the transaction cap; ETH fees and TAC first), then the contract's queue
+2. **Build the block.** Up to about 45 of its own spends (the transaction cap; the largest tips first), then the contract's queue
    entries it must reach (`force` payloads, with `members` answers from its full nullifier tree), `plan` for the nullifier witnesses,
    and the `BlockIn` bytes. The note tree and the nullifier tree are kept in full (the bench's `Chain` is the shape of it).
 3. **Prove both legs from the same bytes.** SP1 to Groth16 (the live chain's GPU prover); Ziren compressed then compact shrink on
@@ -275,21 +300,24 @@ does not follow (its root after is not the published one) is refused and changes
 **Building.** Every spend has two outputs, each with a memo:
 
 - send: up to two notes of one asset (the smallest that covers the payment and fee alone, else the two largest), the payment and the
-  change, and a fee;
+  change, and a fee of at least the asset's least, the rest a tip;
 - exit: notes in, the change and a zero-value note out, and the exit to an Ethereum address, paying what its shares pay out at the
-  rate;
-- deposit: no notes in, the deposit less its fee and a zero-value note out to the wallet, with `deposit(asset, shares, amount, body,
-  refund)`'s arguments; a nonce makes each deposit's body new (the least nonce whose body no landed block took in).
+  rate, with a fee as a send's;
+- deposit: no notes in, the deposit less its fee (all of it a tip: a deposit alone has no least) and a zero-value note out to the
+  wallet, with `deposit(asset, shares, amount, body, refund)`'s arguments; a nonce makes each deposit's body new (the least nonce whose
+  body no landed block took in).
 
 Each builder returns a `Draft` that passes the spend crate's `check`; its proof (feature `prove`: the spend crate's prover, the proof
 then checked against the spend's public words as the block program checks it) gives the block crate's `SpendIn`, the two memos and the
 `forced_payload` bytes, which carry everything and are what a leader or `force` takes.
 
-**Terms.** Each asset's rate (pool, shares) and least fee are inputs: a share pool counts shares at (pool + VIRTUAL) / (shares +
-VIRTUAL), a deposit buys at it, an exit pays at it less 10 bps, and a spend of notes gives at least the least fee's worth of shares; a
-plain asset counts units one for one. No block lowers a rate, so exits and fees built at the rate a wallet last saw still hold when
-they land; a deposit buys with room to spare (`bought`'s slack), and a TAC deposit gone stale goes back from the landing contract at
-once. The arithmetic is tested against the block program's at an uneven rate, one unit or share either side.
+**Terms.** An asset and its pool as the last block left it are the input (`Terms::of` takes them from a state; the block's words 13
+and 14 carry every pool). The wallet prices with the block crate's own `Pool` methods, the arithmetic the block program checks
+spends with: what a deposit of some units buys, what an exit of some shares pays out, the least fee in shares, and the tip a fee makes,
+with the asset's VIRTUAL and least fee. `exit_shares` and `fee_for_tip` find the fewest shares that pay out an amount or tip one by
+searching those same checks. No block lowers a rate, so exits and fees built at the rate a wallet last saw still hold when they land;
+a deposit buys with room to spare (`bought`'s slack), and one the rate has passed goes back from the landing contract at once. A test
+holds each of these to the block program in all four assets at uneven rates, one unit or share either side.
 
 **Recovery.** Notes, positions, paths and spent marks follow from the seed and the published blocks. A deposit made but not yet taken
 in is found from its record (`find_deposit`, over candidate fees and nonces) and its spend rebuilt byte for byte; past those
@@ -301,11 +329,12 @@ read: a memo opens only for its recipient.
 
 **Tests.** Memos open for their recipient and for no one else, and any changed byte or length is refused; keys come from the seed
 alone and addresses read back, with typos and keys that are no keys refused; the terms are the block program's; every path follows the
-tree through appends of every shape; three wallets through three blocks (deposits, a send from two notes, exits, queued entries) each
-find exactly their own notes, with paths to the chain's root and the nullifiers the block publishes; a wallet restored from the seed
-reaches the same state; one spend builds the same and two share no randomness; every builder's spend passes `check` and the block
-program takes it, as its own or from the queue; a pending deposit is rebuilt from its record; and a deposit and a send proven for real
-land through the block program with the spend relation.
+tree through appends of every shape; three wallets through three blocks (deposits, a send from two notes, exits, queued entries, a
+tip) each find exactly their own notes, with paths to the chain's root and the nullifiers the block publishes; a wallet restored from
+the seed reaches the same state; DAI and wstETH each take a deposit, a send with change and an exit, and their wallets recover from
+the seed; one spend builds the same and two share no randomness; every builder's spend passes `check` and the block program takes it,
+as its own or from the queue; a pending deposit is rebuilt from its record; and a deposit and a send proven for real land through the
+block program with the spend relation.
 
 ## Not yet
 

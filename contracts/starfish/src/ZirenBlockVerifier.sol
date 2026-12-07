@@ -13,7 +13,7 @@ interface IZirenProofVerifier {
 /// @title ZirenBlockVerifier
 /// @notice TacitBlocksV2's hash leg: a block proof is Ziren's compact shrink of the block program (`contracts/starfish/ziren-block`),
 ///         Keccak commitments and hashes with no curve anywhere, checked by the verifier OPSuccinct's generator made for that program,
-///         which fixes its key. The block program commits the fourteen words as they are, so the digest is SHA-256 of `publicValues`.
+///         which fixes its key. The block program commits the fifteen words as they are, so the digest is SHA-256 of `publicValues`.
 contract ZirenBlockVerifier is IBlockVerifier {
     IZirenProofVerifier public immutable SHRINK;
 

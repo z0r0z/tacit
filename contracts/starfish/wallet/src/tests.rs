@@ -1,14 +1,18 @@
 use super::*;
 use std::collections::{HashMap, HashSet};
 use tacit_block_v2::testing::{sham_proof, sham_spend, NfTree};
-use tacit_block_v2::{self as blk, chain_binding, BlockData, BlockOut, Dest, NfMember, Relation, SpendData, State, MEMO_LEN, MIN_POOL_FEE, TREE_DEPTH};
+use tacit_block_v2::{self as blk, chain_binding, BlockData, BlockOut, Dest, NfMember, Pool, Relation, SpendData, State, MEMO_LEN, MIN_FEE, TREE_DEPTH};
 use tacit_spend_v2::relation::{digest_of, word_of, SpendRelation};
 use tacit_spend_v2::{leaf, nullifier, Digest};
 
 const ETH: u32 = 1;
 const TAC: u32 = 2;
+const DAI: u32 = 3;
+const WSTETH: u32 = 4;
 const REFUND: [u8; 20] = [0xee; 20];
 const OUT_TO: [u8; 20] = [0xb0; 20];
+/// Whom the test leader's blocks name for their tips.
+const TIPS: [u8; 20] = [0x7e; 20];
 
 fn chain() -> [u8; 32] {
     chain_binding(31337, &[0x11; 20])
@@ -44,16 +48,18 @@ fn sham(d: &Draft) -> Built {
     d.finish(sham_proof(&d.spend.publics()))
 }
 
-fn tac(s: &State) -> Terms {
-    Terms::pool(s.pool, s.shares, MIN_POOL_FEE as u64)
+/// The asset's terms as the chain's state leaves them.
+fn terms(s: &State, asset: u32) -> Terms {
+    Terms::of(s, asset).unwrap()
 }
 
-/// ETH as the block program treats it today: value units, any fee.
-fn eth() -> Terms {
-    Terms::plain(0)
+/// A spend's fee, its last public word.
+fn fee_of(b: &Built) -> u64 {
+    u64::from_be_bytes(b.spend.publics[9][24..].try_into().unwrap())
 }
 
-/// A leader: the chain's state and full nullifier tree, the memos it was handed (by their hashes), and every block it landed.
+/// A leader: the chain's state and full nullifier tree, the memos it was handed (by their hashes), every block it landed, and whom its
+/// blocks name for their tips.
 struct Leader {
     state: State,
     nfs: NfTree,
@@ -61,11 +67,12 @@ struct Leader {
     blocks: Vec<Published>,
     data: Vec<BlockData>,
     time: u64,
+    fee_to: [u8; 20],
 }
 
 impl Leader {
     fn new() -> Leader {
-        Leader { state: State::genesis::<Checked>(chain()), nfs: NfTree::default(), memos: HashMap::new(), blocks: vec![], data: vec![], time: 1_800_000_000 }
+        Leader { state: State::genesis::<Checked>(chain()), nfs: NfTree::default(), memos: HashMap::new(), blocks: vec![], data: vec![], time: 1_800_000_000, fee_to: TIPS }
     }
 
     fn answers<R: Relation>(&self, payload: &[u8]) -> Vec<Option<NfMember>> {
@@ -94,7 +101,7 @@ impl Leader {
         let (taken, keys) = blk::plan::<R>(&self.state, &spends, queued, &members)?;
         let mut nfs = self.nfs.clone();
         let nfw: Vec<_> = keys.iter().map(|k| nfs.insert(k)).collect();
-        let (next, out, data) = blk::apply::<R>(&self.state, &spends, queued, &members, &nfw, self.time)?;
+        let (next, out, data) = blk::apply::<R>(&self.state, &spends, queued, &members, &nfw, self.time, self.fee_to)?;
         let memos = data.outputs.iter().map(|o| self.memos[&o[32..]].clone()).collect();
         self.blocks.push(Published::from_block(&data, memos, Some(next.notes.root))?);
         self.data.push(data);
@@ -104,10 +111,11 @@ impl Leader {
     }
 }
 
-/// Alice, Bob and Carol on one chain, through three blocks:
+/// Alice, Bob and Carol on one chain, through three blocks that name `TIPS` for their tips:
 /// 1. Alice deposits TAC twice and ETH once, Bob deposits ETH, and Carol's ETH deposit comes through the queue.
-/// 2. Alice sends TAC to Bob from both her TAC notes and exits ETH (free); Bob sends ETH to Alice, paying whoever lands the block.
-/// 3. Carol sends ETH to Bob, and Bob's TAC exit comes through the queue, at the rate the TAC fees raised.
+/// 2. Alice sends TAC to Bob from both her TAC notes and exits ETH, each paying the least fee; Bob sends ETH to Alice, tipping 500
+///    units above the least.
+/// 3. Carol sends ETH to Bob, and Bob's TAC exit comes through the queue, at the rates the fees raised.
 struct World {
     leader: Leader,
     alice: Wallet,
@@ -128,28 +136,32 @@ impl World {
 
 fn world() -> World {
     let mut w = World { leader: Leader::new(), alice: Wallet::new(&[1; 32], chain()), bob: Wallet::new(&[2; 32], chain()), carol: Wallet::new(&[3; 32], chain()), spends: HashMap::new() };
-    let t = tac(&w.leader.state);
-    let a1 = sham(&w.alice.deposit(TAC, &t, t.bought(600_000_000, 0), 600_000_000, 0, 0, REFUND).unwrap());
-    let a2 = sham(&w.alice.deposit(TAC, &t, t.bought(500_000_000, 0), 500_000_000, 0, 0, REFUND).unwrap());
-    let a3 = sham(&w.alice.deposit(ETH, &eth(), 300_000_000, 300_000_000, 0, 0, REFUND).unwrap());
-    let b1 = sham(&w.bob.deposit(ETH, &eth(), 200_000_000, 200_000_000, 0, 0, REFUND).unwrap());
-    let c1 = sham(&w.carol.deposit(ETH, &eth(), 70_000_000, 70_000_000, 0, 0, REFUND).unwrap());
+    let (tac, eth) = (terms(&w.leader.state, TAC), terms(&w.leader.state, ETH));
+    let a1 = sham(&w.alice.deposit(&tac, tac.bought(600_000_000, 0), 600_000_000, 0, 0, REFUND).unwrap());
+    let a2 = sham(&w.alice.deposit(&tac, tac.bought(500_000_000, 0), 500_000_000, 0, 0, REFUND).unwrap());
+    let a3 = sham(&w.alice.deposit(&eth, eth.bought(300_000_000, 0), 300_000_000, 0, 0, REFUND).unwrap());
+    let b1 = sham(&w.bob.deposit(&eth, eth.bought(200_000_000, 0), 200_000_000, 0, 0, REFUND).unwrap());
+    let c1 = sham(&w.carol.deposit(&eth, eth.bought(70_000_000, 0), 70_000_000, 0, 0, REFUND).unwrap());
     let (out, taken) = w.leader.land::<Checked>(&[&a1, &a2, &a3, &b1], std::slice::from_ref(&c1.payload)).unwrap();
-    assert_eq!((taken, out.eth_fees), (vec![true], 0));
+    assert_eq!(taken, vec![true]);
+    assert_eq!(out.pools[0], Pool { pool: 570_000_000, shares: 570_000_000 }, "the first rate is one");
     w.scan();
 
-    let t = tac(&w.leader.state);
-    let s1 = sham(&w.alice.send(TAC, &t, &w.bob.address().clone(), 1_000_000_000, t.min_fee_shares()).unwrap());
-    let e1 = sham(&w.alice.exit(ETH, &eth(), OUT_TO, 100_000_000, 0).unwrap());
-    let s2 = sham(&w.bob.send(ETH, &eth(), &w.alice.address().clone(), 50_000_000, 1_000).unwrap());
-    let (out, _) = w.leader.land::<Checked>(&[&s1, &e1, &s2], &[]).unwrap();
-    assert_eq!(out.eth_fees, 1_000, "Bob's ETH fee is owed to whoever lands the block");
+    let (tac, eth) = (terms(&w.leader.state, TAC), terms(&w.leader.state, ETH));
+    let s1 = sham(&w.alice.send(&tac, &w.bob.address().clone(), 1_000_000_000, tac.least_fee()).unwrap());
+    let e1 = sham(&w.alice.exit(&eth, OUT_TO, 100_000_000, eth.least_fee()).unwrap());
+    let s2 = sham(&w.bob.send(&eth, &w.alice.address().clone(), 50_000_000, eth.fee_for_tip(500, true).unwrap()).unwrap());
+    assert_eq!((fee_of(&s1), fee_of(&e1), fee_of(&s2)), (200_000, 1_000, 1_500), "at a rate of one a share is a unit");
+    w.leader.land::<Checked>(&[&s1, &e1, &s2], &[]).unwrap();
+    let mut exits = vec![blk::exit_record(&blk::ETH_ASSET, 99_900_000, &OUT_TO), blk::exit_record(&blk::ETH_ASSET, 500, &TIPS)];
+    exits.sort();
+    assert_eq!(w.leader.data[1].exits, exits, "Alice's exit less 10 bps, and Bob's tip to whom the block names");
     w.scan();
 
-    let t = tac(&w.leader.state);
-    assert!(t.paid_out(400_000_000) > 400_000_000 * 9_990 / 10_000, "the fees raised the rate");
-    let x = sham(&w.bob.exit(TAC, &t, OUT_TO, 400_000_000, t.min_fee_shares()).unwrap());
-    let s3 = sham(&w.carol.send(ETH, &eth(), &w.bob.address().clone(), 60_000_000, 0).unwrap());
+    let (tac, eth) = (terms(&w.leader.state, TAC), terms(&w.leader.state, ETH));
+    assert!(tac.paid_out(400_000_000) > 400_000_000 * 9_990 / 10_000, "the fees raised the rate");
+    let x = sham(&w.bob.exit(&tac, OUT_TO, 400_000_000, tac.least_fee()).unwrap());
+    let s3 = sham(&w.carol.send(&eth, &w.bob.address().clone(), 60_000_000, eth.least_fee()).unwrap());
     let (_, taken) = w.leader.land::<Checked>(&[&s3], std::slice::from_ref(&x.payload)).unwrap();
     assert_eq!(taken, vec![true], "the queue's entry is taken");
     w.scan();
@@ -295,48 +307,60 @@ fn an_address_reads_back_and_is_checked() {
 
 // ──────────────────── terms ────────────────────
 
-/// The terms' arithmetic is the block program's: at an uneven rate, what `bought`, `paid_out` and `min_fee_shares` give is taken, and
-/// one share or unit past it is refused (the block crate's own stand-in relation, which takes any leaves).
+/// The terms price with the block program's own arithmetic: in every asset, at an uneven rate with its VIRTUAL, what `bought`,
+/// `paid_out`, `least_fee` and `fee_for_tip` give is what a block takes, and one share or unit past it is refused (the block crate's
+/// own stand-in relation, which takes any leaves).
 #[test]
 fn the_terms_are_the_block_programs() {
     use tacit_block_v2::testing::Chain;
-    use tacit_block_v2::{Spend, TAC_ASSET};
+    use tacit_block_v2::Spend;
     let mut c = Chain::new(chain());
-    (c.state.pool, c.state.shares) = (1_234_567_890_123, 987_654_321_007);
-    let t = tac(&c.state);
+    c.state.pools = [
+        Pool { pool: 1_234_567_890_123, shares: 987_654_321_007 },
+        Pool { pool: 77_777_777_777, shares: 55_555_555_555 },
+        Pool { pool: 5_000_000_000_001, shares: 4_999_999_999_999 },
+        Pool { pool: 31_415_926_535, shares: 27_182_818_284 },
+    ];
     let z = [0u8; 32];
     let word = |n: u64| blk::body_hash(&n.to_be_bytes());
-    let takes = |s: Spend, d: SpendData| c.clone().block(&[sham_spend(&c.state.chain, s, &d).1], &[], 1).is_ok();
-    let deposit = |shares: u64, paid: u64| {
-        let s = Spend { root: z, body: z, asset: TAC_ASSET, nf: [z; 2], out: [word(1), z], dep: shares, exit: 0, fee: 0 };
-        takes(s, SpendData { memo_hashes: [word(2), z], dest: Dest::None, amounts: [paid, 0], salt: [1; 32] })
-    };
-    let spend = |exit: u64, paid: u64, fee: u64| {
-        let s = Spend { root: c.state.notes.root, body: z, asset: TAC_ASSET, nf: [word(3), z], out: [word(4), z], dep: 0, exit, fee };
-        let dest = if exit > 0 { Dest::Address(OUT_TO) } else { Dest::None };
-        takes(s, SpendData { memo_hashes: [word(5), z], dest, amounts: [0, paid], salt: [2; 32] })
-    };
-    for amount in [1_000u64, 123_456_789, 10_000_000_000] {
-        let shares = t.bought(amount, 0);
-        assert!(deposit(shares, amount) && !deposit(shares + 1, amount), "{amount}");
-        assert!(t.covers(amount, shares) && !t.covers(amount, shares + 1));
-        assert!(t.bought(amount, 50) < shares && deposit(t.bought(amount, 50), amount));
-        let fee = t.min_fee_shares();
-        let paid = t.paid_out(amount);
-        assert!(spend(amount, paid, fee) && !spend(amount, paid + 1, fee), "{amount}");
-        let fewest = t.exit_shares(paid).unwrap();
-        assert!(fewest <= amount && t.pays(paid, fewest) && !t.pays(paid, fewest - 1) && spend(fewest, paid, fee));
+    let takes = |s: Spend, d: SpendData| c.clone().block_to(&[sham_spend(&c.state.chain, s, &d).1], &[], 1, TIPS);
+    for asset in ASSETS {
+        let t = terms(&c.state, asset);
+        let deposit = |shares: u64, paid: u64| {
+            let s = Spend { root: z, body: z, asset: asset_word(asset), nf: [z; 2], out: [word(1), z], dep: shares, exit: 0, fee: 0 };
+            takes(s, SpendData { memo_hashes: [word(2), z], dest: Dest::None, amounts: [paid, 0], salt: [1; 32] }).is_ok()
+        };
+        let spend = |exit: u64, paid: u64, fee: u64| {
+            let s = Spend { root: c.state.notes.root, body: z, asset: asset_word(asset), nf: [word(3), z], out: [word(4), z], dep: 0, exit, fee };
+            let dest = if exit > 0 { Dest::Address(OUT_TO) } else { Dest::None };
+            takes(s, SpendData { memo_hashes: [word(5), z], dest, amounts: [0, paid], salt: [2; 32] })
+        };
+        for amount in [1_000u64, 123_456_789, 10_000_000_000] {
+            let shares = t.bought(amount, 0);
+            assert!(deposit(shares, amount) && !deposit(shares + 1, amount), "asset {asset}: {amount}");
+            assert!(t.covers(amount, shares) && !t.covers(amount, shares + 1));
+            assert!(t.bought(amount, 50) < shares && deposit(t.bought(amount, 50), amount));
+            let (fee, paid) = (t.least_fee(), t.paid_out(amount));
+            assert!(spend(amount, paid, fee).is_ok() && spend(amount, paid + 1, fee).is_err(), "asset {asset}: {amount}");
+            let fewest = t.exit_shares(paid).unwrap();
+            assert!(fewest <= amount && t.pays(paid, fewest) && !t.pays(paid, fewest - 1) && spend(fewest, paid, fee).is_ok());
+        }
+        // the least fee to the share, and a tip: the fewest shares that tip 777 units, paid to whom the block names
+        let least = t.least_fee();
+        assert!(spend(0, 0, least).is_ok() && spend(0, 0, least - 1).is_err(), "asset {asset}");
+        assert!(t.tip(least, true).is_ok() && t.tip(least - 1, true).is_err() && t.tip(least - 1, false).is_ok());
+        let fee = t.fee_for_tip(777, true).unwrap();
+        assert!(t.tip(fee, true).unwrap() >= 777 && t.tip(fee - 1, true).unwrap() < 777);
+        let tips = blk::exit_record(&asset_word(asset), t.tip(fee, true).unwrap(), &TIPS);
+        assert_eq!(spend(0, 0, fee).unwrap().data.exits, vec![tips], "asset {asset}");
+        assert_eq!(t.fee_for_tip(0, true), Some(least));
     }
-    let fee = t.min_fee_shares();
-    assert!(spend(0, 0, fee) && !spend(0, 0, fee - 1));
-    assert!(t.worth_at_least(fee, MIN_POOL_FEE as u64) && !t.worth_at_least(fee - 1, MIN_POOL_FEE as u64));
+    assert!(Terms::new(0, Pool::default()).is_none() && Terms::new(5, Pool::default()).is_none());
     // at the edges of u64, nothing overflows
-    let edge = Terms::pool(u64::MAX, u64::MAX, u64::MAX);
-    assert_eq!((edge.bought(u64::MAX, 0), edge.paid_out(u64::MAX), edge.min_fee_shares()), (0, 0, u64::MAX));
-    assert!(!edge.worth_at_least(u64::MAX, u64::MAX) && !edge.pays(1, u64::MAX) && edge.exit_shares(u64::MAX).is_none());
-    assert_eq!(Terms::plain(0).paid_out(77), 77);
-    assert_eq!(Terms::plain(0).exit_shares(77), Some(77));
-    assert_eq!(Terms::plain(1_000).min_fee_shares(), 1_000);
+    let edge = Terms::new(ETH, Pool { pool: u64::MAX, shares: u64::MAX }).unwrap();
+    assert_eq!((edge.bought(u64::MAX, 0), edge.paid_out(u64::MAX)), (0, 0));
+    assert!(edge.tip(u64::MAX, true).is_err() && !edge.pays(1, u64::MAX) && edge.exit_shares(u64::MAX).is_none());
+    assert!(edge.fee_for_tip(u64::MAX, true).is_none() && edge.fee_for_tip(0, true) == Some(edge.least_fee()));
 }
 
 // ──────────────────── the note tree ────────────────────
@@ -379,14 +403,14 @@ fn each_wallet_finds_its_own_notes_and_no_others() {
     let (a, b, c) = (mine(&w.alice), mine(&w.bob), mine(&w.carol));
     assert!(a.is_disjoint(&b) && a.is_disjoint(&c) && b.is_disjoint(&c));
     assert_eq!(a.len() + b.len() + c.len(), w.leader.state.notes.len as usize);
-    // what each holds, TAC in shares and ETH in units; the zero-value notes are deposits' and exits' second outputs
+    // what each holds, in shares; the zero-value notes are deposits' and exits' second outputs
     assert_eq!(values(&w.alice, TAC), vec![(0, false), (0, false), (99_800_000, false), (500_000_000, true), (600_000_000, true)]);
-    assert_eq!(values(&w.alice, ETH), vec![(0, false), (0, false), (50_000_000, false), (200_000_000, false), (300_000_000, true)]);
-    assert_eq!(values(&w.bob, ETH), vec![(0, false), (60_000_000, false), (149_999_000, false), (200_000_000, true)]);
+    assert_eq!(values(&w.alice, ETH), vec![(0, false), (0, false), (50_000_000, false), (199_999_000, false), (300_000_000, true)]);
+    assert_eq!(values(&w.bob, ETH), vec![(0, false), (60_000_000, false), (149_998_500, false), (200_000_000, true)]);
     let bob_tac = values(&w.bob, TAC);
     assert_eq!(bob_tac.len(), 3);
     assert_eq!(bob_tac[2], (1_000_000_000, true), "Bob's TAC note, spent by his exit");
-    assert_eq!(values(&w.carol, ETH), vec![(0, false), (10_000_000, false), (70_000_000, true)]);
+    assert_eq!(values(&w.carol, ETH), vec![(0, false), (10_000_000 - fee_of(&w.spends["s3"]), false), (70_000_000, true)]);
     assert_eq!(w.carol.balance(TAC), 0);
     // every note's path reaches the chain's root, and its nullifier is the one the spend crate gives its position
     for x in [&w.alice, &w.bob, &w.carol] {
@@ -400,7 +424,7 @@ fn each_wallet_finds_its_own_notes_and_no_others() {
     // the spent marks are the published nullifiers: Alice's three, Bob's two, Carol's one
     let spent = |x: &Wallet| x.notes().iter().filter(|n| n.spent.is_some()).count();
     assert_eq!((spent(&w.alice), spent(&w.bob), spent(&w.carol)), (3, 2, 1));
-    // Bob's exit is among the block's exits as its spend states it, at the rate before block 3 less 10 bps
+    // Bob's exit is the block's one exit, as its spend states it, at the rate before block 3 less 10 bps (the least fees tip nothing)
     let x = &w.spends["x"];
     assert_eq!(w.leader.data[2].exits, vec![blk::exit_record(&blk::TAC_ASSET, x.spend.data.amounts[1], &OUT_TO)]);
 }
@@ -432,8 +456,8 @@ fn a_wallet_restored_from_the_seed_alone_reaches_the_same_state() {
 #[test]
 fn one_spend_builds_the_same_and_another_shares_no_randomness() {
     let w = world();
-    let t = tac(&w.leader.state);
-    let send = |value: u64| w.alice.send(TAC, &t, w.carol.address(), value, t.min_fee_shares()).unwrap();
+    let t = terms(&w.leader.state, TAC);
+    let send = |value: u64| w.alice.send(&t, w.carol.address(), value, t.least_fee()).unwrap();
     let (one, again, other) = (send(1_000), send(1_000), send(1_001));
     assert_eq!((&one.spend, &one.data, &one.memos), (&again.spend, &again.data, &again.memos));
     assert_ne!(one.data.salt, other.data.salt);
@@ -445,15 +469,17 @@ fn one_spend_builds_the_same_and_another_shares_no_randomness() {
 #[test]
 fn every_builder_passes_check_and_the_block_takes_it() {
     let mut w = world();
-    let t = tac(&w.leader.state);
-    assert!(w.alice.send(TAC, &t, w.bob.address(), 1, t.min_fee_shares() - 1).is_err(), "less than the least fee");
-    assert!(w.alice.send(ETH, &eth(), w.bob.address(), 1_000_000_000, 0).is_err(), "more than two notes hold");
-    assert!(w.alice.deposit(TAC, &t, 1_000, 1_000, 0, 0, REFUND).is_err(), "shares the amount does not buy at a risen rate");
-    assert!(Wallet::new(&[4; 32], chain()).send(ETH, &eth(), w.bob.address(), 0, 0).is_err(), "a wallet with no notes");
-    // a send from two notes, an exit and a deposit, each through the bytes a leader or the queue takes
-    let send = sham(&w.alice.send(ETH, &eth(), w.carol.address(), 230_000_000, 7).unwrap());
-    let exit = sham(&w.bob.exit(TAC, &t, OUT_TO, 100_000_000, t.min_fee_shares() + 5).unwrap());
-    let d = w.carol.deposit(TAC, &t, t.bought(80_000_000, 10), 80_000_000, 0, 0, REFUND).unwrap();
+    let (t, eth) = (terms(&w.leader.state, TAC), terms(&w.leader.state, ETH));
+    assert!(w.alice.send(&t, w.bob.address(), 1, t.least_fee() - 1).is_err(), "less than the least fee");
+    assert!(w.alice.exit(&eth, OUT_TO, 1_000, eth.least_fee() - 1).is_err(), "less than the least fee");
+    assert!(w.alice.send(&eth, w.bob.address(), 1_000_000_000, eth.least_fee()).is_err(), "more than two notes hold");
+    assert!(w.alice.deposit(&t, 1_000, 1_000, 0, 0, REFUND).is_err(), "shares the amount does not buy at a risen rate");
+    assert!(Wallet::new(&[4; 32], chain()).send(&eth, w.bob.address(), 0, eth.least_fee()).is_err(), "a wallet with no notes");
+    // a send from two notes tipping 7 units, an exit and a deposit, each through the bytes a leader or the queue takes
+    let tip = eth.fee_for_tip(7, true).unwrap();
+    let send = sham(&w.alice.send(&eth, w.carol.address(), 230_000_000, tip).unwrap());
+    let exit = sham(&w.bob.exit(&t, OUT_TO, 100_000_000, t.least_fee()).unwrap());
+    let d = w.carol.deposit(&t, t.bought(80_000_000, 10), 80_000_000, 0, 0, REFUND).unwrap();
     let dep = sham(&d);
     let call = d.deposit.unwrap();
     assert_eq!((call.shares, call.amount, call.body), (d.spend.dep, 80_000_000, d.spend.body));
@@ -462,9 +488,10 @@ fn every_builder_passes_check_and_the_block_takes_it() {
         assert_eq!((s.publics(), &f.data, &b.payload[f.proof.0..f.proof.1]), (b.spend.publics, &b.spend.data, &b.spend.proof[..]));
     }
     let queued: Vec<Vec<u8>> = [&send, &exit, &dep].iter().map(|b| b.payload.clone()).collect();
-    let (out, taken) = w.leader.land::<Checked>(&[], &queued).unwrap();
+    let (_, taken) = w.leader.land::<Checked>(&[], &queued).unwrap();
     assert_eq!(taken, vec![true; 3]);
-    assert_eq!(out.eth_fees, 7);
+    assert!(w.leader.data[3].exits.contains(&blk::exit_record(&blk::ETH_ASSET, eth.tip(tip, true).unwrap(), &TIPS)));
+    assert_eq!(eth.tip(tip, true), Ok(7));
     assert_eq!(w.leader.data[3].deposits, vec![call.record()]);
     w.scan();
     assert_eq!(values(&w.carol, ETH).iter().filter(|v| v.0 == 230_000_000).count(), 1);
@@ -474,10 +501,10 @@ fn every_builder_passes_check_and_the_block_takes_it() {
 #[test]
 fn a_pending_deposit_is_rebuilt_from_its_record() {
     let mut w = world();
-    let t = tac(&w.leader.state);
+    let t = terms(&w.leader.state, TAC);
     let (shares, amount) = (t.bought(90_000_000, 20), 90_000_000);
     let nonce = w.alice.deposit_nonce(TAC, shares, amount, 300).unwrap();
-    let made = w.alice.deposit(TAC, &t, shares, amount, 300, nonce, REFUND).unwrap();
+    let made = w.alice.deposit(&t, shares, amount, 300, nonce, REFUND).unwrap();
     let record = made.deposit.unwrap().record();
     // the wallet's state is lost: the seed and the published blocks find the spend again from the deposit's record
     let mut restored = Wallet::new(&[1; 32], chain());
@@ -496,6 +523,68 @@ fn a_pending_deposit_is_rebuilt_from_its_record() {
     assert_eq!(w.alice.deposit_nonce(TAC, shares, amount, 300).unwrap(), nonce + 1);
 }
 
+/// DAI and wstETH, share pools with their own VIRTUAL and least fee: in each a deposit, a send with change and an exit (one deposit
+/// and one exit through the queue), a tip paid to whom the block names, and both wallets restored from their seeds alone reaching the
+/// same notes.
+#[test]
+fn dai_and_wsteth_deposit_send_exit_and_recover() {
+    let mut leader = Leader::new();
+    let (mut alice, mut bob) = (Wallet::new(&[1; 32], chain()), Wallet::new(&[2; 32], chain()));
+    let scan = |leader: &Leader, ws: [&mut Wallet; 2]| {
+        for w in ws {
+            w.scan(leader.blocks.last().unwrap()).unwrap();
+        }
+    };
+
+    // block 1: Alice deposits 50 DAI of her own and 0.5 wstETH through the queue; every deposit record names the shares it buys
+    let (dai, wst) = (terms(&leader.state, DAI), terms(&leader.state, WSTETH));
+    let d1 = alice.deposit(&dai, dai.bought(5_000_000_000, 0), 5_000_000_000, 0, 0, REFUND).unwrap();
+    let d2 = alice.deposit(&wst, wst.bought(50_000_000, 0), 50_000_000, 0, 0, REFUND).unwrap();
+    let (_, taken) = leader.land::<Checked>(&[&sham(&d1)], std::slice::from_ref(&sham(&d2).payload)).unwrap();
+    assert_eq!(taken, vec![true]);
+    let mut records = vec![d1.deposit.unwrap().record(), d2.deposit.unwrap().record()];
+    records.sort();
+    assert_eq!(leader.data[0].deposits, records);
+    assert_eq!(d2.deposit.unwrap().shares, 50_000_000);
+    scan(&leader, [&mut alice, &mut bob]);
+
+    // block 2: Alice sends 20 DAI to Bob tipping 0.01 DAI, and 0.2 wstETH paying the least fee, each with change
+    let (dai, wst) = (terms(&leader.state, DAI), terms(&leader.state, WSTETH));
+    let s1 = sham(&alice.send(&dai, bob.address(), 2_000_000_000, dai.fee_for_tip(1_000_000, true).unwrap()).unwrap());
+    let s2 = sham(&alice.send(&wst, bob.address(), 20_000_000, wst.least_fee()).unwrap());
+    assert_eq!((fee_of(&s1), fee_of(&s2)), (3_000_000, 1_000), "at a rate of one a share is a unit: DAI's least is 0.02, wstETH's 0.00001");
+    leader.land::<Checked>(&[&s1, &s2], &[]).unwrap();
+    assert_eq!(leader.data[1].exits, vec![blk::exit_record(&blk::DAI_ASSET, 1_000_000, &TIPS)]);
+    scan(&leader, [&mut alice, &mut bob]);
+
+    // block 3: Alice exits 10 DAI's shares, and Bob exits 0.1 wstETH's through the queue, each at its pool's risen rate
+    let (dai, wst) = (terms(&leader.state, DAI), terms(&leader.state, WSTETH));
+    let x1 = sham(&alice.exit(&dai, OUT_TO, 1_000_000_000, dai.least_fee()).unwrap());
+    let x2 = sham(&bob.exit(&wst, OUT_TO, 10_000_000, wst.least_fee()).unwrap());
+    let (_, taken) = leader.land::<Checked>(&[&x1], std::slice::from_ref(&x2.payload)).unwrap();
+    assert_eq!(taken, vec![true]);
+    let (p1, p2) = (dai.paid_out(1_000_000_000), wst.paid_out(10_000_000));
+    assert!(p1 > 999_000_000 && p2 > 9_990_000, "the fees raised both rates above one");
+    let mut exits = vec![blk::exit_record(&blk::DAI_ASSET, p1, &OUT_TO), blk::exit_record(&blk::WSTETH_ASSET, p2, &OUT_TO)];
+    exits.sort();
+    assert_eq!(leader.data[2].exits, exits);
+    scan(&leader, [&mut alice, &mut bob]);
+
+    let (f1, f2, f3, f4) = (fee_of(&s1), fee_of(&s2), fee_of(&x1), fee_of(&x2));
+    let dai_change = 5_000_000_000 - 2_000_000_000 - f1;
+    assert_eq!(values(&alice, DAI), vec![(0, false), (0, false), (dai_change - 1_000_000_000 - f3, false), (dai_change, true), (5_000_000_000, true)]);
+    assert_eq!(values(&bob, DAI), vec![(2_000_000_000, false)]);
+    assert_eq!(values(&alice, WSTETH), vec![(0, false), (30_000_000 - f2, false), (50_000_000, true)]);
+    assert_eq!(values(&bob, WSTETH), vec![(0, false), (10_000_000 - f4, false), (20_000_000, true)]);
+    for (seed, live) in [([1u8; 32], &alice), ([2; 32], &bob)] {
+        let mut restored = Wallet::new(&seed, chain());
+        for b in &leader.blocks {
+            restored.scan(b).unwrap();
+        }
+        assert_eq!((restored.notes(), restored.tree()), (live.notes(), live.tree()));
+    }
+}
+
 /// Real proofs: a deposit, then a send of its note, each proven by the spend crate's prover and landed by the block program with
 /// the spend relation itself.
 #[cfg(feature = "prove")]
@@ -505,17 +594,17 @@ fn real_proofs_land() {
     let mut leader = Leader::new();
     leader.state = State::genesis::<R>(chain());
     let (mut alice, mut bob) = (Wallet::new(&[1; 32], chain()), Wallet::new(&[2; 32], chain()));
-    let t = tac(&leader.state);
+    let t = terms(&leader.state, TAC);
     let t0 = std::time::Instant::now();
-    let dep = alice.deposit(TAC, &t, 400_000_000, 400_000_000, 0, 0, REFUND).unwrap().prove().unwrap();
+    let dep = alice.deposit(&t, 400_000_000, 400_000_000, 0, 0, REFUND).unwrap().prove().unwrap();
     println!("deposit proven in {} ms, {} bytes", t0.elapsed().as_millis(), dep.spend.proof.len());
     leader.land::<R>(&[&dep], &[]).unwrap();
     for x in [&mut alice, &mut bob] {
         x.scan(leader.blocks.last().unwrap()).unwrap();
     }
-    let t = tac(&leader.state);
+    let t = terms(&leader.state, TAC);
     let t0 = std::time::Instant::now();
-    let send = alice.send(TAC, &t, bob.address(), 150_000_000, t.min_fee_shares()).unwrap().prove().unwrap();
+    let send = alice.send(&t, bob.address(), 150_000_000, t.least_fee()).unwrap().prove().unwrap();
     println!("send proven in {} ms, {} bytes", t0.elapsed().as_millis(), send.spend.proof.len());
     let mut bad = send.spend.clone();
     bad.data.salt[0] ^= 1;
@@ -526,5 +615,5 @@ fn real_proofs_land() {
         x.scan(leader.blocks.last().unwrap()).unwrap();
     }
     assert_eq!(bob.balance(TAC), 150_000_000);
-    assert_eq!(alice.balance(TAC), 400_000_000 - 150_000_000 - t.min_fee_shares() as u128);
+    assert_eq!(alice.balance(TAC), 400_000_000 - 150_000_000 - t.least_fee() as u128);
 }

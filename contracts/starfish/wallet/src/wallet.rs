@@ -31,7 +31,7 @@ use tacit_spend_v2::{check, leaf, nullifier, Digest, Input, Output, Statement, D
 
 use crate::keys::{Address, Keys};
 use crate::memo::{open, rho, seal};
-use crate::terms::{Rate, Terms};
+use crate::terms::Terms;
 use crate::tree::{root_of, Tree};
 use crate::{asset_of, asset_word, prf, ASSETS};
 
@@ -93,8 +93,8 @@ impl Published {
     }
 }
 
-/// What the landing contract's `deposit` takes for a deposit spend: `deposit(asset, shares, amount, body, refund)`. `shares` is the
-/// shares a pool asset's deposit buys and zero for a plain asset's.
+/// What the landing contract's `deposit` takes for a deposit spend: `deposit(asset, shares, amount, body, refund)`, the shares being
+/// what the deposit buys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DepositCall {
     pub asset: [u8; 32],
@@ -227,7 +227,7 @@ impl Wallet {
         self.notes.iter().filter(move |n| n.asset == asset && n.spent.is_none())
     }
 
-    /// The asset's unspent notes' values summed: shares for a pool asset.
+    /// The asset's unspent notes' values summed, in shares.
     pub fn balance(&self, asset: u32) -> u128 {
         self.unspent(asset).map(|n| n.value as u128).sum()
     }
@@ -280,18 +280,22 @@ impl Wallet {
         Ok((first..self.notes.len()).collect())
     }
 
-    /// Sends `value` of `asset` to `to`, paying `fee`: up to two of the wallet's notes in, the payment and the change out.
-    pub fn send(&self, asset: u32, terms: &Terms, to: &Address, value: u64, fee: u64) -> Result<Draft, String> {
-        least_fee(terms, fee)?;
+    /// Sends `value` shares of the terms' asset to `to`, paying `fee` shares (at least the asset's least, the rest a tip): up to two
+    /// of the wallet's notes in, the payment and the change out.
+    pub fn send(&self, terms: &Terms, to: &Address, value: u64, fee: u64) -> Result<Draft, String> {
+        let asset = terms.asset;
+        terms.tip(fee, true)?;
         let need = value.checked_add(fee).ok_or("the payment and its fee overflow")?;
         let (inputs, change) = self.select(asset, need)?;
         self.build(&Plan { asset, inputs, outputs: [(to.clone(), value), (self.address().clone(), change)], dep: 0, exit: 0, fee, dest: Dest::None, amounts: [0, 0], nonce: 0 })
     }
 
-    /// Exits `shares` of `asset` (value units for a plain asset) to the Ethereum address `to`, which the landing contract credits with
-    /// what they pay out at the rate; the change and a zero-value note come back to the wallet.
-    pub fn exit(&self, asset: u32, terms: &Terms, to: [u8; 20], shares: u64, fee: u64) -> Result<Draft, String> {
-        least_fee(terms, fee)?;
+    /// Exits `shares` of the terms' asset to the Ethereum address `to`, which the landing contract credits with what they pay out at
+    /// the rate, paying `fee` shares (at least the asset's least, the rest a tip); the change and a zero-value note come back to the
+    /// wallet.
+    pub fn exit(&self, terms: &Terms, to: [u8; 20], shares: u64, fee: u64) -> Result<Draft, String> {
+        let asset = terms.asset;
+        terms.tip(fee, true)?;
         if to == [0u8; 20] {
             return Err("an exit to the zero address".into());
         }
@@ -305,22 +309,23 @@ impl Wallet {
         self.build(&Plan { asset, inputs, outputs: [(me.clone(), change), (me, 0)], dep: 0, exit: shares, fee, dest: Dest::Address(to), amounts: [0, paid], nonce: 0 })
     }
 
-    /// Deposits `amount` units of `asset` for `shares` (for a plain asset, `shares` is the amount), less `fee`, into a note to the
-    /// wallet beside a zero-value one; `refund` gets the deposit back if no block takes it in. `nonce` makes the spend's body new
-    /// (`deposit_nonce`); the landing contract refuses a second deposit of a body still pending, and a block never takes in a body twice.
-    #[allow(clippy::too_many_arguments)]
-    pub fn deposit(&self, asset: u32, terms: &Terms, shares: u64, amount: u64, fee: u64, nonce: u64, refund: [u8; 20]) -> Result<Draft, String> {
+    /// Deposits `amount` units of the terms' asset for `shares`, less `fee` shares (all of it a tip: a deposit alone has no least),
+    /// into a note to the wallet beside a zero-value one; `refund` gets the deposit back if no block takes it in. `nonce` makes the
+    /// spend's body new (`deposit_nonce`); the landing contract refuses a second deposit of a body still pending, and a block never
+    /// takes in a body twice.
+    pub fn deposit(&self, terms: &Terms, shares: u64, amount: u64, fee: u64, nonce: u64, refund: [u8; 20]) -> Result<Draft, String> {
+        let asset = terms.asset;
         if shares == 0 || amount == 0 || !terms.covers(amount, shares) {
             return Err("a deposit whose amount does not buy its shares at the rate".into());
         }
         if fee > shares {
             return Err("a deposit whose fee is more than it buys".into());
         }
+        terms.tip(fee, false)?;
         if refund == [0u8; 20] {
             return Err("a deposit with no refund address".into());
         }
         let mut d = self.build(&self.deposit_plan(asset, shares, amount, fee, nonce))?;
-        let shares = if terms.rate == Rate::Plain { 0 } else { shares };
         d.deposit = Some(DepositCall { asset: asset_word(asset), shares, amount, body: d.spend.body, refund });
         Ok(d)
     }
@@ -343,11 +348,10 @@ impl Wallet {
     pub fn find_deposit(&self, record: &[u8; DEPOSIT_LEN], fees: &[u64], nonces: Range<u64>, refund: [u8; 20]) -> Option<Draft> {
         let asset = asset_of(record[..32].try_into().unwrap())?;
         let word = |w: &[u8]| (w[..24] == [0u8; 24]).then(|| u64::from_be_bytes(w[24..32].try_into().unwrap()));
-        let (shares, body, amount) = (word(&record[32..64])?, &record[64..96], word(&record[96..128])?);
-        let dep = if shares == 0 { amount } else { shares };
-        for &fee in fees.iter().filter(|f| **f <= dep) {
+        let (shares, body, amount) = (word(&record[32..64]).filter(|s| *s > 0)?, &record[64..96], word(&record[96..128])?);
+        for &fee in fees.iter().filter(|f| **f <= shares) {
             for n in nonces.clone() {
-                let mut d = self.build(&self.deposit_plan(asset, dep, amount, fee, n)).ok()?;
+                let mut d = self.build(&self.deposit_plan(asset, shares, amount, fee, n)).ok()?;
                 if d.spend.body[..] == *body {
                     d.deposit = Some(DepositCall { asset: asset_word(asset), shares, amount, body: d.spend.body, refund });
                     return Some(d);
@@ -441,12 +445,4 @@ impl Wallet {
         d.check()?;
         Ok(d)
     }
-}
-
-/// A spend of notes gives at least the asset's least fee.
-fn least_fee(terms: &Terms, fee: u64) -> Result<(), String> {
-    if !terms.worth_at_least(fee, terms.min_fee) {
-        return Err(format!("a fee of {fee} is less than the least, {}", terms.min_fee_shares()));
-    }
-    Ok(())
 }

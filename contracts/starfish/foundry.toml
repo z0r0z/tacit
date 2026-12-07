@@ -13,4 +13,4 @@ optimizer_runs = 200
 bytecode_hash = "none"
 cbor_metadata = false
 
-fs_permissions = [{ access = "read", path = "../deployments" }, { access = "read", path = "./test/fixtures" }, { access = "read", path = "./out" }]
+fs_permissions = [{ access = "read", path = "../deployments" }, { access = "read", path = "./test/fixtures" }, { access = "read", path = "./out" }, { access = "read", path = "./src/sp1-praxis" }]

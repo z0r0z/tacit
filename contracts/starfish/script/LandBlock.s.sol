@@ -19,8 +19,8 @@ contract SP1AcceptsAll is ISP1Verifier {
     function verifyProof(bytes32, bytes calldata, bytes calldata) external pure {}
 }
 
-/// Stands in for TAC (the blocks this script lands move ETH only).
-contract NoTac {
+/// Stands in for TAC, DAI and wstETH (the blocks this script lands move ETH only).
+contract NoToken {
     function decimals() external pure returns (uint8) {
         return 18;
     }
@@ -49,9 +49,10 @@ contract LandBlock is Script {
             ISP1Verifier sp1 = sp1Key == bytes32(0) ? ISP1Verifier(address(new SP1AcceptsAll())) : ISP1Verifier(address(new SP1Groth16V610()));
             set[1] = address(new SP1BlockVerifier(sp1, sp1Key == bytes32(0) ? bytes32(uint256(1)) : sp1Key));
             ITurns turns = new NoTurns();
-            address tac = address(new NoTac());
+            address[3] memory tokens = [address(new NoToken()), address(new NoToken()), address(new NoToken())];
             vm.stopBroadcast();
             vm.startBroadcast(vm.envUint("LANDER_KEY"));
+            uint256 none = type(uint256).max;
             TacitBlocksV2 chain = new TacitBlocksV2(
                 set,
                 vm.addr(key),
@@ -59,10 +60,11 @@ contract LandBlock is Script {
                 turns,
                 600,
                 10 minutes,
-                tac,
+                tokens[0],
+                tokens[1],
+                tokens[2],
                 vm.parseJsonBytes32(json, ".emptyRoot"),
-                type(uint256).max,
-                type(uint256).max
+                [none, none, none, none]
             );
             vm.stopBroadcast();
             require(address(chain) == lander, "not the contract the block was built for");

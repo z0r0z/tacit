@@ -30,12 +30,13 @@ pub mod wasm;
 
 pub use keys::{Address, Keys};
 pub use memo::{open, rho, seal, Opened};
-pub use terms::{Rate, Terms};
+pub use terms::Terms;
 pub use tree::Tree;
 pub use wallet::{Built, DepositCall, Draft, Note, Published, Wallet};
 
-/// The assets a wallet looks for in the notes it opens, as the asset value a leaf holds: ETH 1, TAC 2, DAI 3, wstETH 4.
-pub const ASSETS: [u32; 4] = [1, 2, 3, 4];
+/// The assets a wallet looks for in the notes it opens, as the asset value a leaf holds: the block program's, ETH 1, TAC 2, DAI 3,
+/// wstETH 4.
+pub const ASSETS: [u32; tacit_block_v2::ASSETS] = [1, 2, 3, 4];
 
 /// The 32-byte word a spend names an asset by: the asset's number, big-endian.
 pub const fn asset_word(asset: u32) -> [u8; 32] {
@@ -48,10 +49,9 @@ pub const fn asset_word(asset: u32) -> [u8; 32] {
     w
 }
 
-/// The asset number a word names, when it is one of `ASSETS`.
+/// The asset number a word names, when it is one of the chain's.
 pub fn asset_of(w: &[u8; 32]) -> Option<u32> {
-    let n = u32::from_be_bytes(w[28..].try_into().unwrap());
-    (w[..28] == [0u8; 28] && ASSETS.contains(&n)).then_some(n)
+    tacit_block_v2::asset_index(w).map(|i| i as u32 + 1)
 }
 
 const KOALABEAR: u64 = 0x7f00_0001;
