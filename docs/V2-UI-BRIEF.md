@@ -48,14 +48,26 @@ Full spec: `docs/TACITBLOCKS-V2.md` (read "What it is", "Changed", "Forced spend
   fetches the whole address for a short one and checks it (`shortAddressMatches`); a mistyped short address matches nothing and can't
   send money elsewhere. The "show addresses in full" rule (section 5) means the short form here, with the whole address behind a copy
   button and in a QR code (capital hex fits a QR code's alphanumeric mode).
-- **Existing addresses and names keep working.** On first v2 sign-in the wallet registers its whole v2 address under its tacit1 key in
+- **Existing addresses and names keep working.** On first v2 sign-in the wallet registers its v2 address under its tacit1 key in
   the ERC-6538 registry the site already uses: `registerKeysOnBehalf`, signed by the tacit1 key's Ethereum address, scheme
   `0xd595edc167df8217bed6d40e5b5e537217f0289fe7bfb442659d61d6e0658c72` (keccak256 of "tacit-v2-address-registry"), sent by the relayer
-  so the user pays nothing. A sender who enters a tacit1 address, or a name whose Tacit record holds one, gets the v2 address from the
-  registry and sends in v2; with none registered yet, the send goes through the previous pool as today. A name's Tacit record
-  (`confidential-names.js` `RECORD_KEY`, the .wei names included) may hold a short v2 address instead; tell the two apart by their
-  prefix. The registry link rests on the tacit1 key, a classical one, so the wallet keeps the first v2 address it resolves for each
-  contact and says so plainly if a later lookup differs.
+  so the user pays nothing.
+  - **What it stores:** the address's 32-byte hash (the short form's bytes), not the whole address. The whole address follows the
+    call's arguments as extra calldata, which the registry ignores. Measured on the live registry's code: 118,979 gas, against
+    994,328 to store the whole 1,254 bytes.
+  - **The node:** the wallet also posts its whole address to the node, which keeps it by hash.
+  - **Sending to a tacit1 address,** or to a name whose Tacit record holds one:
+    1. Read the hash from the registry.
+    2. Get the whole address from the node by its short form, or from the registering transaction's calldata (its
+       `StealthMetaAddressSet` log names the transaction).
+    3. Check it with `shortAddressMatches`.
+    4. Send in v2.
+
+    With nothing registered yet, the send goes through the previous pool as today.
+  - A name's Tacit record (`confidential-names.js` `RECORD_KEY`, the .wei names included) may hold a short v2 address instead; tell
+    the two apart by their prefix.
+  - The registry link rests on the tacit1 key, a classical one, so the wallet keeps the first v2 address it resolves for each contact
+    and says so plainly if a later lookup differs.
 - **Assets:** ETH, TAC, DAI and wstETH (asset ids 1 to 4).
   - Notes count shares of that asset's pool, and a share's value only rises.
   - The wallet shows values in the asset; it converts shares at the current rate.
