@@ -94,8 +94,8 @@ or its setup) and also find a flaw in the new Ziren verifier. So v2 is never wea
   audit with the rest.
 - **It fits Ethereum's limits.** Ziren's verifier is large, so ours runs in a few steps across several transactions. Each step fits
   under Ethereum's per-transaction gas cap.
-- **Pinned and reproducible.** Each proof leg checks exactly one block program, fixed at deployment. Anyone can rebuild both programs
-  from source and get the same bytes and keys (`contracts/starfish/programs/pins.sh`).
+- **Pinned and reproducible.** Each proof leg checks exactly one block program, fixed at deployment. Once the v2 code is published,
+  anyone can rebuild both programs from source and get the same bytes and keys (`contracts/starfish/programs/pins.sh`).
 - **It can't trap funds.** If the Ziren leg ever refused every block, the chain could drop it only after being retired and stuck for
   7 days, and the exodus stays open either way. An idle chain keeps its hash leg.
 
