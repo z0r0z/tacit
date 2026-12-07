@@ -27,6 +27,8 @@
 # starfish-leader/Dockerfile: TacitBlocks v2's leader and its node (the crates' sources only, never their build output)
 !starfish-leader/*.mjs
 !starfish-leader/abi.json
+!starfish-leader/start.sh
+!contracts/starfish/e2e/remote-leg.sh
 !contracts/starfish/block
 !contracts/starfish/spend
 !contracts/starfish/node
