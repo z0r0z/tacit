@@ -37,7 +37,9 @@ for everyone who holds one. The yield is what the pool's own activity pays, with
 2. The leader gathers the waiting spends into a block, proves it twice (with Ziren and with SP1), and lands it on Ethereum.
 3. The contract accepts the block only if both proofs check, then records the new state and pays out exits.
 
-A block costs about 14.3M gas whatever it holds.
+A block costs about 19.8M gas whatever it holds, over four transactions: three settle the Ziren proof on its streaming verifier (19,441,127
+gas), then `land` checks the SP1 proof and moves the state (403,218 gas). Measured on a local Osaka node that enforces the
+16,777,216-gas transaction cap (`contracts/starfish/e2e/README.md`).
 
 ## Post-quantum by design
 
@@ -84,7 +86,7 @@ from source and get the same bytes and keys (`contracts/starfish/programs/pins.s
 
 The least fee and the exit fee stay in the pool for holders. Both are fixed in the block program and pinned by the verifiers.
 
-The tip pays the leader, who pays the gas: one spend's share of a block plus 20%, about 0.00012 ETH at 0.1 gwei, quoted live by
+The tip pays the leader, who pays the gas: one spend's share of a block plus 20%, about 0.00016 ETH at 0.1 gwei, quoted live by
 the node (`GET /fee`) and payable in the asset you spend. There is no minimum tip, and a tip paid in TAC costs half.
 
 ## Pilot caps

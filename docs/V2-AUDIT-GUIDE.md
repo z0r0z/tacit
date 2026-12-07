@@ -14,7 +14,7 @@ owner and no upgrade path. An ops multisig holds four narrow powers: caps, delay
 switch. Censorship is answered by a forced-spend queue, an escape rule for entries the provers cannot read, and an exodus that lets
 every note out with hashes alone once the chain has stalled for 30 days.
 
-**Commit under audit:** `461610874a60c5ba250d160181ef5224655d5a8d`, branch `starfish-spec` (public PR #267). A later freeze tag
+**Commit under audit:** the tag v2-audit-1 (set when pushed), branch `starfish-spec` (public PR #267). A later freeze tag
 (`v2-freeze-<date>`, see the runbook) replaces it once the audit's fixes and the final pins are in.
 
 Specification: [`docs/TACITBLOCKS-V2.md`](TACITBLOCKS-V2.md). Per-part trust table: [`contracts/starfish/SOUNDNESS.md`](../contracts/starfish/SOUNDNESS.md).
@@ -22,7 +22,7 @@ Public overview with the planned addresses: [`docs/TacitV2.md`](TacitV2.md).
 
 ## 2. Scope
 
-Line counts were taken at the commit above. `cloc` was not available, so two figures are given: **total** is `wc -l`, and
+Line counts were taken at `461610874`. `cloc` was not available, so two figures are given: **total** is `wc -l`, and
 **code** is non-blank lines that are not comment-only, counted with `grep -vE '^\s*$|^\s*//|^\s*/?\*'` for Solidity and
 `grep -vE '^\s*$|^\s*//'` for Rust and JavaScript. The Rust figures exclude the test modules, which live in separate files
 (`tests.rs`, `tests/`).
@@ -206,7 +206,10 @@ larger impact, or a broken assumption.
 - **Spend-proof security level.** The spend proofs reach 109 bits proven under DKT26 and 96 bits under BCIKS20, with 128 bits
   conjectured. Run the `security_bits` test to reproduce these figures. Proof size (112 to 116 KB) caps the query count, because a
   forced spend must fit one mempool transaction.
-- **Ziren blocks exceed the public mempool's size limit.** The leader sends blocks to builders directly.
+- **Block gas.** A block costs about 19.8M gas over four transactions: 19,441,127 for the three that settle the Ziren proof on the
+  streaming verifier (each at most about 115 KB of calldata, under the public mempool's limit) and 403,218 for `land`, measured on
+  a local Osaka node that enforces the transaction cap (`contracts/starfish/e2e/README.md`). The recursion route (section 3) will
+  change the Ziren verifier and so this figure.
 - **`p3-poseidon2-air` is marked for removal upstream.** The relation pins its revision.
 
 ## 6. Build and test
@@ -224,7 +227,7 @@ forge test --skip test/ExodusAudit.t.sol --no-match-path '*Fork*'
 ```
 
 `test/ExodusAudit.t.sol` may be present as an untracked, stale file in some checkouts. It is not part of the tree and must be
-skipped. At the commit above this run passed **234 tests in 22 suites, 0 failed**. The suites include unit, fuzz, invariant,
+skipped. At `461610874` this run passed **234 tests in 22 suites, 0 failed**. The suites include unit, fuzz, invariant,
 exodus, a replay of random blocks from the block program (`TacitBlocksV2Replay.t.sol`), and a fixture of three blocks built by the
 block program (`TacitBlocksV2Fixture.t.sol`). Larger runs: `FOUNDRY_FUZZ_RUNS`, `FOUNDRY_INVARIANT_RUNS`,
 `FOUNDRY_INVARIANT_DEPTH`.

@@ -15,15 +15,18 @@ leg (Groth16 over BN254), each pinned to one block program. This page says, for 
 | `TacitBlocksV2` | Holds funds; pays exits and reclaims only as landed words and lists say; enforces the queue, the escape run, caps, drops and the exodus | Funds are at risk directly. Checked by unit, fuzz, invariant, replay and fork tests; formal verification (C1 to C13, P2) is in progress, status in `fv/RESULTS.md` |
 | `TacitV2Hasher` | The exodus's Poseidon2 and the nullifier tree's compression, matching the relation | An exodus could pay a note that is not one, or refuse one that is. Pinned by code hash; vectors from the Rust crates |
 | `TacitV2Boxes`, `TacitV2Zap` | Move funds in on the owner's signature only | A deposit in flight could be misdirected. Neither holds funds between calls |
-| `FixedTurns` | Whose turn it is to land | Liveness only: anyone may land once a queued entry waits past the window |
+| `TacitSeatsV2` | Whose turn it is to land (the mainnet default); holds the TAC staked for seats | Liveness only for the chain: `land` asks `turn()` only within `WINDOW` of the last landing and while the queue is not backlogged, so a wrong or reverting turn delays each block by at most `WINDOW` (at most a day). Its own funds are the stakers' TAC: a bug in `join`, `leave` or `claim` could lock or misdirect staked TAC, never the chain's notes or deposits |
+| `FixedTurns` | Whose turn it is to land (test deployments) | Liveness only: anyone may land once a queued entry waits past the window |
 | Leader and node | Liveness and fees | Nothing on soundness: every block is checked on chain. A leader can delay, and halting the chain to pass a forced spend over runs into the exodus after three passes |
 | Wallet | Keys, proofs, memo encryption | A wallet bug can lose or expose that user's notes, never another's |
 | solc 0.8.39 (via-IR, optimizer), the EVM, Ethereum consensus | Everything on chain | Out of scope: trusted base |
 
 ## Post-quantum standing
 
-- **Spends:** hash-based proofs. Owner keys and nullifiers are hashes of the wallet's secrets. (The exodus's `bind` reveals the
-  spend secret today; the key split under way gives it a separate key that cannot spend.)
+- **Spends:** hash-based proofs. Owner keys and nullifiers are hashes of the wallet's secrets. The owner key is
+  `compress(bind_hash, nk)`: the exodus's `bind` reveals the bind key and the nullifier key, never the spend key, so a revealed bind
+  spends nothing (`a_revealed_bind_key_spends_nothing` in `spend` and `wallet`). It does let anyone derive that seed's nullifiers on
+  every deployment, which links its spends; a wallet that used the exodus moves to a new seed.
 - **Memos:** ML-KEM-768 together with a classical key; reading one takes breaking both.
 - **Blocks:** the Ziren leg is hash-based; the SP1 leg is not. With both required, a quantum computer alone cannot forge a block.
   Dropping the SP1 leg (7 days' notice) leaves a chain resting on hashes alone.

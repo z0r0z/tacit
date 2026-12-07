@@ -209,7 +209,7 @@ Pick the strongest method that fits each property. All the tools below are publi
   - W1 and W2: the wallet's digests and box addresses against the contract's `completeDigest`/`boxOf`.
 
 **Existing tests to build on:**
-- forge: about 170 tests, with fuzz, invariant, replay and fixture suites, and mainnet-fork suites (`*Fork.t.sol`, `--fork-url`);
+- forge: 234 tests in 22 suites, plus 12 in the 2 fork suites (at `461610874`), with fuzz, invariant, replay and fixture suites, and mainnet-fork suites (`*Fork.t.sol`, `--fork-url`);
 - block: `block/src/tests/` (a seeded engine with its own model, about 70 malformed queue entries);
 - wallet tests; node tests; `tests/starfish-leader-units.test.mjs`; `tests/starfish-leader-anvil.mjs` (9 blocks end to end).
 - The lead's gate runs all of them (ask for the script).
