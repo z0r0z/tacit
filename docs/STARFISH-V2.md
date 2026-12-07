@@ -3,6 +3,8 @@
 Draft for the core team, 2026-12-07. Not published. Facts in section 2 are checked against `origin/main` 629e26239 and mainnet;
 everything after it is proposal.
 
+Auditors: start with [`V2-AUDIT-GUIDE.md`](V2-AUDIT-GUIDE.md) (scope, trust model, known issues, how to build and test).
+
 ## 1. What V2 is
 
 A new chain that succeeds the live tacit chain, which users reach by moving their own notes with the migrate step the live chain
