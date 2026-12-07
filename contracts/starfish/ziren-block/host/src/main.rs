@@ -7,8 +7,9 @@
 //! at that address (chain 31337) at that time (the block of spends a minute later), `--block deposits` proves the first block
 //! rather than the second, and `--prove` then also writes `block.json`, what `script/LandBlock.s.sol` lands the block with.
 //!
-//! Usage: `cargo run --release -- [sizes, default 1,4,16] [--prove <dir>] [--lander 0x.. --time t] [--block deposits]`
-//! (`ZKM_PROVER` picks the prover; CPU by default).
+//! Usage: `cargo run --release -- [sizes, default 1,4,16] [--prove <dir>] [--lander 0x.. --time t] [--block deposits]
+//! [--shard-batch n --shard-log l]` (`ZKM_PROVER` picks the prover; CPU by default, which sizes its shards from the machine's whole
+//! memory: under a container's lower limit, give the shard batch and size for that limit, e.g. 1 and 21 for 64 GB).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -99,7 +100,15 @@ fn main() {
             stdin.write_vec(proven.to_bytes());
             std::fs::write(dir.join("block.json"), block_json(proven, n)).unwrap();
             let t = Instant::now();
-            let proof = client.prove(&pk, stdin).compressed().run().unwrap();
+            // the CPU prover sizes itself from the machine's whole memory; under a container's smaller limit set these
+            let mut request = client.prove(&pk, stdin).compressed();
+            if let Some(b) = arg(&args, "--shard-batch") {
+                request = request.shard_batch_size(b.parse().unwrap());
+            }
+            if let Some(l) = arg(&args, "--shard-log") {
+                request = request.shard_size(1 << l.parse::<usize>().unwrap());
+            }
+            let proof = request.run().unwrap();
             let secs = t.elapsed().as_secs_f64();
             client.verify(&proof, &vk).unwrap();
             proof.save(dir.join("proof.bin")).unwrap();
