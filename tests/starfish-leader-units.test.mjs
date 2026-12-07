@@ -166,12 +166,29 @@ sent.length = 0;
 const calls = readCalls(`{"data":"0xaaaaaaaa01","gas":12000000}\n{"selector":"0xbbbbbbbb","context":true}\n`);
 await settle({ rpc: fakeRpc, send: sendFake, from: '0xme', verifier: VER, calls });
 assert.deepEqual(sent.map((x) => [x.data, x.gas]), [['0xaaaaaaaa01', 12000000], ['0xbbbbbbbb' + hexOf(encode(['bytes'], ['0x'])).slice(2), null]]);
-assert.throws(() => readCalls('{"selector":"0x01"}'), /\{ data \} or \{ selector, context: true \}/);
+assert.throws(() => readCalls('{"selector":"0x01"}'), /\{ data \}, \{ selector, context: true \} or \{ step, chunk \}/);
 // nothing is sent when any call would not fit one transaction of the public mempool
 sent.length = 0;
 assert.ok(fitsMempool(MEMPOOL_TX_BYTES - TX_ENVELOPE_BYTES) && !fitsMempool(MEMPOOL_TX_BYTES - TX_ENVELOPE_BYTES + 1));
 await assert.rejects(settle({ rpc: fakeRpc, send: sendFake, from: '0xme', verifier: VER, calls: twoStep(b(221_000, 9), zirenDigest(PV)) }), /more than one transaction of the public mempool holds/);
 await assert.rejects(settle({ rpc: fakeRpc, send: sendFake, from: '0xme', verifier: VER, calls: [{ data: '0xaaaaaaaa' }, { data: hexOf(b(131_000, 1)) }] }), /public mempool/);
+// the streaming build's sequence: begin, then step(k, state, chunk), each step given the state the call before it returned
+sent.length = 0;
+const STEP = hexOf(calldataOf('step(uint256,bytes,bytes)', ['uint256', 'bytes', 'bytes'], [0n, '0x', '0x']).subarray(0, 4));
+const s0 = b(1208, 0x51), s1 = b(6112, 0x52), chunk0 = b(75_000, 7), chunk1 = b(90_000, 8);
+const streamRpc = { call: async (m, p) => {
+  if (p[0].data.startsWith(BEGIN)) return hexOf(encode(['bytes'], [s0]));
+  if (p[0].data.startsWith(STEP)) return hexOf(encode(['bytes'], [bytesOf(p[0].data)[35] === 0 ? s1 : new Uint8Array(0)]));
+  return hexOf(w(0).map((_, i) => (i === 31 ? 1 : 0)));
+} };
+const stepCall = (k, state, chunk) => hexOf(calldataOf('step(uint256,bytes,bytes)', ['uint256', 'bytes', 'bytes'], [BigInt(k), state, chunk]));
+const beginCall = hexOf(calldataOf('begin(bytes,bytes32)', ['bytes', 'bytes32'], [b(61_000, 9), zirenDigest(PV)]));
+await settle({ rpc: streamRpc, send: sendFake, from: '0xme', verifier: VER, calls: readCalls(`{"data":"${beginCall}"}\n{"step":0,"chunk":"${hexOf(chunk0)}"}\n{"step":1,"chunk":"${hexOf(chunk1)}"}\n`) });
+assert.deepEqual(sent.map((x) => x.data), [beginCall, stepCall(0, s0, chunk0), stepCall(1, s1, chunk1)], 'each step is given the state the call before it returned');
+// a step whose chunk and the state it may carry could not fit one transaction is refused before anything is sent
+sent.length = 0;
+await assert.rejects(settle({ rpc: streamRpc, send: sendFake, from: '0xme', verifier: VER, calls: readCalls(`{"data":"${beginCall}"}\n{"step":0,"chunk":"${hexOf(b(125_000, 7))}"}\n`) }), /public mempool/);
+assert.equal(sent.length, 0);
 assert.equal(sent.length, 0);
 writeFileSync(join(dir, 'done'), '');
 console.log('starfish leader units: all passed');
