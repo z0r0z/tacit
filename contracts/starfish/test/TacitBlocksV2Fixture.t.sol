@@ -113,6 +113,19 @@ contract TacitBlocksV2FixtureTest is Test {
         assertEq(tac.balanceOf(address(chain)), chain.inChain(TAC) * UNIT);
         assertEq(dai.balanceOf(address(chain)), chain.inChain(DAI) * UNIT);
         assertEq(wst.balanceOf(address(chain)), chain.inChain(WST) * UNIT);
+        // the contract prices a deposit as the program does, each asset's VIRTUAL included: at the rate the last block left, a
+        // million units buy the most shares the program says they buy, and one share more is stale
+        uint256[] memory most = vm.parseJsonUintArray(json, ".buys");
+        for (uint256 a; a < 4; ++a) {
+            bytes32 asset = bytes32(a + 1);
+            uint256 value = asset == ETH ? 1_000_000 * UNIT : 0;
+            vm.startPrank(alice);
+            if (asset != ETH) _token(asset).approve(address(chain), 2_000_000 * UNIT);
+            vm.expectRevert(TacitBlocksV2.BadValue.selector);
+            chain.deposit{value: value}(asset, most[a] + 1, 1_000_000, keccak256(abi.encode("one share more", a)), alice);
+            chain.deposit{value: value}(asset, most[a], 1_000_000, keccak256(abi.encode("the most", a)), alice);
+            vm.stopPrank();
+        }
     }
 
     function _token(bytes32 asset) internal view returns (TokenV2) {

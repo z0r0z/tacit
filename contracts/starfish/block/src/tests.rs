@@ -145,40 +145,40 @@ fn hex(b: &[u8]) -> String {
 }
 
 // The pricing as the design states it, written out apart from the block program's, for the tests to hold it to: the rate before a
-// block is (pool + VIRTUAL) / (shares + VIRTUAL).
+// block is (pool + VIRTUAL[a]) / (shares + VIRTUAL[a]) for asset a.
 
-fn rate_of(p: &Pool) -> (u128, u128) {
-    (p.pool as u128 + VIRTUAL, p.shares as u128 + VIRTUAL)
+fn rate_of(p: &Pool, a: usize) -> (u128, u128) {
+    (p.pool as u128 + VIRTUAL[a], p.shares as u128 + VIRTUAL[a])
 }
 
 /// The most shares `paid` units buy.
-fn buys(p: &Pool, paid: u64) -> u64 {
-    let (pp, ss) = rate_of(p);
+fn buys(p: &Pool, a: usize, paid: u64) -> u64 {
+    let (pp, ss) = rate_of(p, a);
     (paid as u128 * ss / pp) as u64
 }
 
 /// The most units an exit of `shares` pays: their worth less 10 bps of it (rounded up), rounded down.
-fn exit_pays(p: &Pool, shares: u64) -> u64 {
-    let (pp, ss) = rate_of(p);
+fn exit_pays(p: &Pool, a: usize, shares: u64) -> u64 {
+    let (pp, ss) = rate_of(p, a);
     let worth = shares as u128 * pp;
     ((worth - (worth * 10).div_ceil(10_000)) / ss) as u64
 }
 
 /// The fewest shares worth `min` units.
-fn least(p: &Pool, min: u128) -> u64 {
-    let (pp, ss) = rate_of(p);
+fn least(p: &Pool, a: usize, min: u128) -> u64 {
+    let (pp, ss) = rate_of(p, a);
     (min * ss).div_ceil(pp) as u64
 }
 
 /// What `fee` shares are worth above `min` units, rounded down.
-fn tip_of(p: &Pool, fee: u64, min: u128) -> u64 {
-    let (pp, ss) = rate_of(p);
+fn tip_of(p: &Pool, a: usize, fee: u64, min: u128) -> u64 {
+    let (pp, ss) = rate_of(p, a);
     ((fee as u128 * pp - min * ss) / ss) as u64
 }
 
 /// Whether the rate from `before` to `after` did not fall: (P2 + V) / (S2 + V) >= (P1 + V) / (S1 + V).
-fn no_lower(before: &Pool, after: &Pool) -> bool {
-    let ((p1, s1), (p2, s2)) = (rate_of(before), rate_of(after));
+fn no_lower(before: &Pool, after: &Pool, a: usize) -> bool {
+    let ((p1, s1), (p2, s2)) = (rate_of(before, a), rate_of(after, a));
     p2 * s1 >= p1 * s2
 }
 
@@ -299,7 +299,11 @@ fn fixture() {
             pools.join(", ")
         ));
     }
-    j.push_str("\n  ]\n}\n");
+    // the most shares a million units buy in each asset at the rate the last block leaves, by this pricing: the contract's
+    // staleness check takes exactly these and refuses one share more, so its VIRTUAL is the program's
+    let last = blocks.last().expect("the scenario lands blocks").pools;
+    let most: Vec<String> = (0..ASSETS).map(|a| buys(&last[a], a, 1_000_000).to_string()).collect();
+    j.push_str(&format!("\n  ],\n  \"buys\": [{}]\n}}\n", most.join(", ")));
     if std::env::var("TACIT_V2_WRITE_FIXTURE").as_deref() == Ok("1") {
         std::fs::write(FIXTURE, &j).unwrap();
     }
@@ -387,7 +391,7 @@ fn every_asset_moves_alone_within_a_block_and_across_blocks() {
     let mut want = c.state.pools;
     for a in 0..ASSETS {
         let (q, min) = (sizes[a] / 4, MIN_FEE[a] as u64);
-        let paid = exit_pays(&c.state.pools[a], q);
+        let paid = exit_pays(&c.state.pools[a], a, q);
         assert_eq!(paid, q - q / 1_000, "at a rate of one, the shares less 10 bps");
         own.push(spend(&ch, ALL[a], r, [nfk(60 + a as u8), Z], [leaf(70 + a as u8), Z], [0, 0, min], Dest::None, [0, 0], 70 + a as u8).1);
         own.push(spend(&ch, ALL[a], r, [nfk(80 + a as u8), Z], [leaf(80 + a as u8), Z], [0, q, min], Dest::Address(BOB), [0, paid], 80 + a as u8).1);
@@ -401,18 +405,18 @@ fn every_asset_moves_alone_within_a_block_and_across_blocks() {
     // at those raised rates, a DAI deposit and a wstETH exit move DAI's pool and wstETH's, and no other
     let before = c.state.pools;
     let r = c.state.notes.root;
-    let bought = buys(&before[2], 1_000_000_000);
+    let bought = buys(&before[2], 2, 1_000_000_000);
     assert!(bought < 1_000_000_000, "a share is worth more than a unit");
     let deposit = |shares: u64| spend(&ch, DAI_ASSET, Z, [Z; 2], [leaf(90), Z], [shares, 0, 0], Dest::None, [1_000_000_000, 0], 90).1;
     refused(&c, deposit(bought + 1), "the deposit's amount");
-    let (e, fee) = (5_000_000, least(&before[3], MIN_FEE[3]));
-    let out = exit_pays(&before[3], e);
+    let (e, fee) = (5_000_000, least(&before[3], 3, MIN_FEE[3]));
+    let out = exit_pays(&before[3], 3, e);
     let exit = |paid: u64| spend(&ch, WSTETH_ASSET, r, [nfk(91), Z], [Z; 2], [0, e, fee], Dest::Address(CAROL), [0, paid], 91).1;
     refused(&c, exit(out + 1), "more than its value allows");
     let built = c.block(&[deposit(bought), exit(out)], &[], T2 + 1).unwrap();
     assert_eq!(built.data.exits, vec![exit_record(&WSTETH_ASSET, out, &CAROL)]);
     assert_eq!(c.state.pools, [before[0], before[1], pool(before[2].pool + 1_000_000_000, before[2].shares + bought), pool(before[3].pool - out, before[3].shares - e - fee)]);
-    assert!((0..ASSETS).all(|a| no_lower(&before[a], &c.state.pools[a])));
+    assert!((0..ASSETS).all(|a| no_lower(&before[a], &c.state.pools[a], a)));
 }
 
 /// Tips: what each spend's fee is worth above the least, rounded down, summed into one exit record an asset to whom the block names;
@@ -422,14 +426,14 @@ fn tips_leave_each_pool_as_one_exit_to_whom_the_block_names() {
     let mut c = after_one();
     let ch = c.state.chain;
     let r1 = c.state.notes.root;
-    // a rate of 3/2 in every asset, so a fee of an odd number of shares is worth half a unit more than its tip
-    c.state.pools = [pool(200_000_000, 100_000_000); ASSETS];
+    // a rate of 3/2 in every asset (its VIRTUAL counted), so a fee of an odd number of shares is worth half a unit more than its tip
+    c.state.pools = std::array::from_fn(|a| pool((300_000_000 - VIRTUAL[a]) as u64, (200_000_000 - VIRTUAL[a]) as u64));
     let mut own = vec![];
     let mut tips = [0u64; ASSETS];
     for a in 0..ASSETS {
-        let fee = (least(&c.state.pools[a], MIN_FEE[a]) + 100) | 1;
+        let fee = (least(&c.state.pools[a], a, MIN_FEE[a]) + 100) | 1;
         assert_eq!((3 * fee as u128 - 2 * MIN_FEE[a]) % 2, 1, "half a unit rounded off");
-        tips[a] = 2 * tip_of(&c.state.pools[a], fee, MIN_FEE[a]);
+        tips[a] = 2 * tip_of(&c.state.pools[a], a, fee, MIN_FEE[a]);
         for k in 0..2 {
             let n = 40 + 2 * a as u8 + k;
             own.push(spend(&ch, ALL[a], r1, [nfk(n), Z], [leaf(n), Z], [0, 0, fee], Dest::None, [0, 0], n).1);
@@ -448,8 +452,8 @@ fn tips_leave_each_pool_as_one_exit_to_whom_the_block_names() {
     for a in 0..ASSETS {
         assert_eq!(kept.state.pools[a].pool, named.state.pools[a].pool + tips[a], "kept in the pool");
         assert_eq!(kept.state.pools[a].shares, named.state.pools[a].shares);
-        assert_eq!(named.state.pools[a].pool, 200_000_000 - tips[a]);
-        assert!(no_lower(&c.state.pools[a], &named.state.pools[a]) && no_lower(&c.state.pools[a], &kept.state.pools[a]));
+        assert_eq!(named.state.pools[a].pool, (300_000_000 - VIRTUAL[a]) as u64 - tips[a]);
+        assert!(no_lower(&c.state.pools[a], &named.state.pools[a], a) && no_lower(&c.state.pools[a], &kept.state.pools[a], a));
     }
     // at a rate of one, a block whose fees are all the least has no tips to pay
     let mut one = after_one();
@@ -466,13 +470,13 @@ fn each_assets_least_fee_holds_to_the_share() {
     c.state.pools = [pool(1_234_567_891, 987_654_321), pool(5_555_555_555, 4_444_444_444), pool(77_777_777_777, 66_666_666_666), pool(300_000_001, 199_999_999)];
     for a in 0..ASSETS {
         let p = c.state.pools[a];
-        let fee = least(&p, MIN_FEE[a]);
-        let (pp, ss) = rate_of(&p);
+        let fee = least(&p, a, MIN_FEE[a]);
+        let (pp, ss) = rate_of(&p, a);
         assert!(fee as u128 * pp >= MIN_FEE[a] * ss && (fee as u128 - 1) * pp < MIN_FEE[a] * ss);
         let paying = |fee: u64| spend(&ch, ALL[a], r1, [nfk(70), Z], [leaf(70), Z], [0, 0, fee], Dest::None, [0, 0], 70).1;
         refused(&c, paying(fee - 1), "less than the least fee");
         let built = c.clone().block_to(&[paying(fee)], &[], T2, LEADER).unwrap();
-        let tip = tip_of(&p, fee, MIN_FEE[a]);
+        let tip = tip_of(&p, a, fee, MIN_FEE[a]);
         assert_eq!(built.data.exits, if tip == 0 { vec![] } else { vec![exit_record(&ALL[a], tip, &LEADER)] });
         assert_eq!(built.out.pools[a], pool(p.pool - tip, p.shares - fee));
     }
@@ -778,14 +782,14 @@ fn random_blocks_keep_every_pool_whole() {
             // every note that can pay the least fee and an exit leaves whole, eight a block
             for (i, h) in held.iter().enumerate() {
                 let (p, min) = (&prev[h.asset], MIN_FEE[h.asset]);
-                let fee = least(p, min);
-                if spends.len() == 8 || h.shares <= fee || exit_pays(p, h.shares - fee) == 0 {
+                let fee = least(p, h.asset, min);
+                if spends.len() == 8 || h.shares <= fee || exit_pays(p, h.asset, h.shares - fee) == 0 {
                     continue;
                 }
                 let exit = h.shares - fee;
-                spends.push(spend_salted(&ch, ALL[h.asset], root, [h.nf, Z], [Z; 2], [0, exit, fee], Dest::Address(BOB), [0, exit_pays(p, exit)], fresh(b"salt")));
+                spends.push(spend_salted(&ch, ALL[h.asset], root, [h.nf, Z], [Z; 2], [0, exit, fee], Dest::Address(BOB), [0, exit_pays(p, h.asset, exit)], fresh(b"salt")));
                 used[i] = true;
-                tips[h.asset] += tip_of(p, fee, min);
+                tips[h.asset] += tip_of(p, h.asset, fee, min);
             }
             if spends.is_empty() {
                 break;
@@ -809,7 +813,7 @@ fn random_blocks_keep_every_pool_whole() {
             let (mut dep, mut paid_in) = (0, 0);
             if k == 0 || rng.below(4) == 0 {
                 let paid = rng.amount(13);
-                let most = buys(p, paid);
+                let most = buys(p, a, paid);
                 let shares = most - rng.below(most / 4 + 1);
                 if shares > 0 {
                     (dep, paid_in) = (shares, paid);
@@ -820,7 +824,7 @@ fn random_blocks_keep_every_pool_whole() {
             }
             let total = picked.iter().map(|&i| held[i].shares).sum::<u64>() + dep;
             let min = if k == 0 { 0 } else { MIN_FEE[a] };
-            let floor = least(p, min);
+            let floor = least(p, a, min);
             if total < floor {
                 continue;
             }
@@ -829,7 +833,7 @@ fn random_blocks_keep_every_pool_whole() {
             let (mut exit, mut paid_out) = (0, 0);
             if total > fee && rng.below(3) == 0 {
                 let e = if rng.below(3) == 0 { total - fee } else { 1 + rng.below(total - fee) };
-                let most = exit_pays(p, e);
+                let most = exit_pays(p, a, e);
                 if most > 0 {
                     (exit, paid_out) = (e, most - rng.below(most / 50 + 1));
                 }
@@ -849,7 +853,7 @@ fn random_blocks_keep_every_pool_whole() {
             for &i in &picked {
                 used[i] = true;
             }
-            tips[a] += tip_of(p, fee, min);
+            tips[a] += tip_of(p, a, fee, min);
         }
         if spends.is_empty() {
             continue;
@@ -895,7 +899,7 @@ fn random_blocks_keep_every_pool_whole() {
             went_out[a] += outs[a];
             let (before, after) = (prev[a], c.state.pools[a]);
             assert!(after.pool >= after.shares, "block {b}, asset {a}: a share is worth at least a unit");
-            assert!(no_lower(&before, &after), "block {b}, asset {a}: the rate fell");
+            assert!(no_lower(&before, &after, a), "block {b}, asset {a}: the rate fell");
             assert!(outs[a] <= before.pool as u128 + ins[a], "block {b}, asset {a}: paid out more than the pool held");
             assert_eq!(after.pool as u128, came_in[a] - went_out[a], "block {b}, asset {a}: the pool is what came in less what went out");
             assert_eq!(after.shares, held.iter().filter(|h| h.asset == a).map(|h| h.shares).sum::<u64>(), "block {b}, asset {a}: the notes' shares");
@@ -905,8 +909,8 @@ fn random_blocks_keep_every_pool_whole() {
     // what is left is notes too small to pay the least fee and an exit, and the pools hold at least what those are worth
     for a in 0..ASSETS {
         let p = &c.state.pools[a];
-        let fee = least(p, MIN_FEE[a]);
-        assert!(held.iter().filter(|h| h.asset == a).all(|h| h.shares <= fee || exit_pays(p, h.shares - fee) == 0));
+        let fee = least(p, a, MIN_FEE[a]);
+        assert!(held.iter().filter(|h| h.asset == a).all(|h| h.shares <= fee || exit_pays(p, h.asset, h.shares - fee) == 0));
         assert!(p.pool >= p.shares);
     }
 }

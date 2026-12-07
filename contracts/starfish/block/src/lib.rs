@@ -91,9 +91,10 @@ pub const EXIT_FEE_BPS: u128 = 10;
 /// The least a spend of notes pays, in value units, by asset: ETH 0.00001, TAC 0.002, DAI 0.02, wstETH 0.00001. A spend of no notes
 /// (a deposit alone) has no least, so its whole fee is a tip.
 pub const MIN_FEE: [u128; ASSETS] = [1_000, 200_000, 2_000_000, 1_000];
-/// Every asset's rate counts this many units of pool and shares that no note holds (one token of each): no deposit or burn can set
-/// a share's price alone, and what is left in a pool with no shares is not the next depositor's.
-pub const VIRTUAL: u128 = 100_000_000;
+/// Every asset's rate counts this many units of pool and shares that no note holds, by asset: ETH 0.001, TAC 1, DAI 1, wstETH 0.001
+/// (a few dollars' worth or less). No deposit or burn can set a share's price alone, what is left in a pool with no shares is not
+/// the next depositor's, and the part of every fee these shares earn, which no note can ever take out, stays small.
+pub const VIRTUAL: [u128; ASSETS] = [100_000, 100_000_000, 100_000_000, 100_000];
 
 const STATE_DOMAIN: &[u8] = b"tacit-v2-state";
 const LIST_DOMAIN: &[u8] = b"tacit-v2-list";
@@ -941,7 +942,7 @@ fn effects(prev: &State, s: &Spend, d: &SpendData) -> Result<Effects, &'static s
         return Err("one note in both input slots");
     }
     let asset = asset_index(&s.asset).ok_or("an asset the chain does not hold")?;
-    let pool = &prev.pools[asset];
+    let pool = Rated(prev.pools[asset], VIRTUAL[asset]);
     let mut e = Effects { anchor: None, outputs: Vec::with_capacity(2), deposit: None, exit: None, nullifiers: s.spent_keys(), asset, shares_in: 0, shares_out: 0, paid_in: 0, paid_out: 0, tip: 0 };
     if live.is_empty() {
         if s.dep == 0 {
@@ -995,12 +996,15 @@ fn effects(prev: &State, s: &Spend, d: &SpendData) -> Result<Effects, &'static s
     Ok(e)
 }
 
-impl Pool {
-    /// The rate as (pool, shares), each with VIRTUAL added. The pool is never below the shares (a share is worth at least a unit:
+/// One asset's pool before a block, with that asset's VIRTUAL.
+struct Rated(Pool, u128);
+
+impl Rated {
+    /// The rate as (pool, shares), each with the asset's VIRTUAL added. The pool is never below the shares (a share is worth at least a unit:
     /// deposits pay at least the rate, exits and tips take at most it), so this rate is at most the plain one, and every exit and tip
     /// it prices is paid from the pool.
     fn rate(&self) -> (u128, u128) {
-        (self.pool as u128 + VIRTUAL, self.shares as u128 + VIRTUAL)
+        (self.0.pool as u128 + self.1, self.0.shares as u128 + self.1)
     }
 
     /// Whether `paid` units buy `shares`: paid / shares >= pool / shares there are.

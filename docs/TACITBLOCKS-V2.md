@@ -44,7 +44,9 @@ no upgrade path.
    0.00001 wstETH). The fee's shares end, so what they are worth up to the least stays in the pool for the holders. What they are
    worth above it is a tip, rounded down spend by spend: the block pays each asset's tips as one exit to the address it names beside
    its time (word 12), or leaves them in the pool where it names none. A deposit alone has no least, so its whole fee is a tip. Each
-   rate counts 1e8 units of pool and shares that no note holds (`VIRTUAL`), so no deposit or burn sets a share's price alone. The
+   rate counts a few dollars' worth of pool and shares that no note holds (`VIRTUAL`: 0.001 ETH or wstETH, 1 TAC or DAI), so no
+   deposit or burn sets a share's price alone; the part of every fee those shares earn stays in the pool for good, so it is kept
+   small. The
    least fees, the exit fee and `VIRTUAL` are written down in one place in the block program.
 3. **Deposits name their spend by its body hash.** `deposit(asset, shareCount, amount, body, refund)`, every one naming the shares
    it buys: ETH by value, TAC, DAI and wstETH by transfer (all of it must arrive, so a token that keeps part of a transfer is

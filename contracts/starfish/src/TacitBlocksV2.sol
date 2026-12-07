@@ -63,7 +63,6 @@ contract TacitBlocksV2 {
     uint256 internal constant PUBLIC_WORDS = 15;
     uint256 internal constant DEPOSIT_LEN = 128; // asset ‖ shares ‖ body ‖ amount
     uint256 internal constant EXIT_LEN = 96; // asset ‖ amount ‖ address
-    uint256 internal constant VIRTUAL = 1e8;
     uint256 internal constant FORCED_HEADER = 32 + 32 + 1; // anchor ‖ asset ‖ flags
     uint256 internal constant FORCED_DEPOSIT = 8 + 8 + 32; // shares ‖ amount ‖ body
     /// @dev The nullifier tree before any spend (the block program's `nf_genesis_root`, the live chain's too).
@@ -428,7 +427,8 @@ contract TacitBlocksV2 {
     /// @dev Whether `amount` units no longer buy `shareCount` shares of `asset` at the rate the last block left.
     function _stale(bytes32 asset, uint256 shareCount, uint256 amount) internal view returns (bool) {
         Pool memory p = pools[asset];
-        return amount * (uint256(p.shares) + VIRTUAL) < shareCount * (uint256(p.pool) + VIRTUAL);
+        uint256 v = _virtual(asset);
+        return amount * (uint256(p.shares) + v) < shareCount * (uint256(p.pool) + v);
     }
 
     /// @dev A deposit's key: keccak256 of the record the block program publishes for it (asset ‖ shares ‖ body ‖ amount),
@@ -461,6 +461,12 @@ contract TacitBlocksV2 {
         if (asset == DAI_ASSET) return DAI_CAP;
         if (asset == WSTETH_ASSET) return WSTETH_CAP;
         revert BadAsset(asset);
+    }
+
+    /// @dev The units of pool and shares an asset's rate counts that no note holds (the block program's `VIRTUAL`): ETH and wstETH
+    ///      0.001, TAC and DAI 1.
+    function _virtual(bytes32 asset) internal pure returns (uint256) {
+        return asset == ETH_ASSET || asset == WSTETH_ASSET ? 1e5 : 1e8;
     }
 
     // ──────────────────── the forced-spend queue ────────────────────
