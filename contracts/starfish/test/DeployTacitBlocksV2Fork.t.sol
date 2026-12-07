@@ -7,6 +7,10 @@ import {TacitBlocksV2} from "../src/TacitBlocksV2.sol";
 import {TacitV2Boxes} from "../src/TacitV2Boxes.sol";
 import {FixedTurns} from "../src/FixedTurns.sol";
 
+interface ICreateXView {
+    function deployCreate3(bytes32 salt, bytes memory initCode) external payable returns (address);
+}
+
 /// The two-step build's shape: `begin` and `finish`, no `step`.
 contract TwoStepShape {
     function begin(bytes calldata, bytes32) external pure returns (bytes memory) {}
@@ -49,11 +53,21 @@ contract DeployTacitBlocksV2ForkTest is Test {
         c.window = 600;
         c.forceDelay = 1 hours;
         c.leader = leader;
+        c.create3 = true;
+        c.places = script.readPlaces(vm.readFile("script/create3.json"));
     }
 
     function test_fork_theScriptDeploysAndWiresEverything() public {
         DeployTacitBlocksV2.Deployed memory d = script.deploy(c);
         TacitBlocksV2 chain = d.chain;
+        // each contract where its CREATE3 salt says, through the live CreateX, from the deployer
+        assertEq(address(chain), 0x0000000000000C9e1D42cBD694a1DD3715e22D83, "the chain at its address");
+        assertEq(address(d.zap), 0x0000000000002b78A4B9cDfc4578cd47576B6D16, "the zap at its address");
+        assertEq(address(d.boxes), 0x000000000000405778DcE503380Cfc52Cd3b4116, "the boxes at their address");
+        assertEq(d.turns, c.places.turns.addr);
+        assertEq(address(d.sp1), c.places.sp1.addr);
+        assertEq(address(d.zirenLeg), c.places.zirenLeg.addr);
+        assertEq(address(d.sp1Leg), c.places.sp1Leg.addr);
         assertEq(chain.verifierAt(0), address(d.zirenLeg), "the hash leg first");
         assertEq(chain.verifierAt(1), address(d.sp1Leg), "then SP1");
         assertEq(d.zirenLeg.SHRINK_CODEHASH(), c.pins.zirenEntry);
@@ -140,5 +154,34 @@ contract DeployTacitBlocksV2ForkTest is Test {
         bad.turns = address(0x7);
         vm.expectRevert(bytes("set one of TURNS and LEADER"));
         script.deploy(bad);
+
+        bad = c;
+        bad.create3 = false;
+        vm.expectRevert(bytes("mainnet deploys to the CREATE3 addresses"));
+        script.deploy(bad);
+
+        bad = c;
+        bad.places.deployer = address(0xBEEF);
+        vm.expectRevert(bytes("CREATE3: a salt not the deployer's"));
+        script.deploy(bad);
+
+        bad = c;
+        bad.places.zap.addr = address(0x2A9);
+        vm.expectRevert(bytes("CREATE3: a place not its salt's"));
+        script.deploy(bad);
+
+        vm.etch(c.places.boxes.addr, hex"00");
+        vm.expectRevert(bytes("CREATE3: a place already taken"));
+        script.deploy(c);
+    }
+
+    /// The deployer's salts are its own: from any other broadcaster CreateX puts the contract elsewhere, which the script refuses.
+    function test_fork_anotherBroadcasterDoesNotReachThePlaces() public {
+        vm.prank(address(0xBEEF));
+        address elsewhere = ICreateXView(script.CREATEX()).deployCreate3(
+            c.places.zap.salt, abi.encodePacked(type(FixedTurns).creationCode, abi.encode(address(1)))
+        );
+        assertTrue(elsewhere != c.places.zap.addr, "only the deployer reaches the zap's address");
+        assertEq(c.places.zap.addr.code.length, 0);
     }
 }

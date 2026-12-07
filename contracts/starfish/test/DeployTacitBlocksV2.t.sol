@@ -85,6 +85,26 @@ contract DeployTacitBlocksV2Test is Test {
         assertEq(leg.SHRINK_CODEHASH(), keccak256(code));
     }
 
+    /// The committed CREATE3 places: every salt the deployer's (its address, then a zero byte, so only the deployer reaches the
+    /// address and it is the same on every chain), the chain, the zap and the boxes behind six zero bytes and the rest behind five,
+    /// no two alike, and the three the UI wires in as recorded.
+    function test_theCommittedPlacesAreTheDeployers() public view {
+        DeployTacitBlocksV2.Places memory p = d.readPlaces(vm.readFile("script/create3.json"));
+        assertEq(p.deployer, 0x68575B073DE49a94e3E3ACf6F3A0d6E3b66267C7, "the protocol's deployer");
+        DeployTacitBlocksV2.Place[7] memory all = [p.chain, p.zap, p.boxes, p.turns, p.sp1, p.zirenLeg, p.sp1Leg];
+        for (uint256 i; i < 7; ++i) {
+            assertEq(bytes20(all[i].salt), bytes20(p.deployer), "the deployer's salt");
+            assertEq(uint8(all[i].salt[20]), 0, "no chain id in the salt");
+            assertLt(uint160(all[i].addr), uint160(1) << (i < 3 ? 112 : 120), "six leading zero bytes for the core, five for the rest");
+            for (uint256 j; j < i; ++j) {
+                assertTrue(all[i].addr != all[j].addr, "two places alike");
+            }
+        }
+        assertEq(p.chain.addr, 0x0000000000000C9e1D42cBD694a1DD3715e22D83);
+        assertEq(p.zap.addr, 0x0000000000002b78A4B9cDfc4578cd47576B6D16);
+        assertEq(p.boxes.addr, 0x000000000000405778DcE503380Cfc52Cd3b4116);
+    }
+
     function test_theProgramsComeFromThePins() public view {
         DeployTacitBlocksV2.Pins memory p = d.readPins(_pins(bytes32(uint256(5))));
         assertEq(p.sp1Elf, bytes32(uint256(1)));

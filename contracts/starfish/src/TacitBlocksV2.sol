@@ -4,11 +4,18 @@ pragma solidity 0.8.37;
 import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
 import {ERC20} from "solady/tokens/ERC20.sol";
 
-/// @notice The TAC that replaces TAC in this chain after `TacitBlocksV2.switchTac`: its whole supply, the old TAC the chain held at
-///         the switch, is minted once to the chain, and nothing can mint more.
+/// @notice What `SwitchedTac` asks the chain that makes it: the supply to mint, set only while `switchTac` runs.
+interface ISwitchingChain {
+    function switchingSupply() external view returns (uint256);
+}
+
+/// @notice The TAC that replaces TAC in this chain after `TacitBlocksV2.switchTac`: its whole supply, what the chain owes in TAC at
+///         the switch, is minted once to the chain, and nothing can mint more. Its creation code takes no argument (the supply is
+///         read from the chain that makes it), so the chain's CREATE2 puts it at an address fixed when the chain is deployed
+///         (`TacitBlocksV2.SWITCHED_TAC`).
 contract SwitchedTac is ERC20 {
-    constructor(uint256 supply) {
-        _mint(msg.sender, supply);
+    constructor() {
+        _mint(msg.sender, ISwitchingChain(msg.sender).switchingSupply());
     }
 
     function name() public pure override returns (string memory) {
@@ -123,6 +130,10 @@ contract TacitBlocksV2 {
     bytes32 public immutable CHAIN;
     /// @notice The TAC the chain started with.
     address public immutable TAC;
+    /// @notice The salt `switchTac` makes its TAC with (CREATE2 from this chain; mined for a short address, or zero), and the
+    ///         address that gives, fixed at deployment: wallets know where the switched TAC will be before it exists.
+    bytes32 public immutable TAC_SALT;
+    address public immutable SWITCHED_TAC;
     /// @notice The DAI and wstETH tokens.
     address public immutable DAI;
     address public immutable WSTETH;
@@ -185,6 +196,8 @@ contract TacitBlocksV2 {
     address public tacToken;
 
     bool private transient locked;
+    /// @notice The supply `switchTac` mints, while it runs (zero otherwise): `SwitchedTac`'s constructor reads it.
+    uint256 public transient switchingSupply;
 
     event Deposited(bytes32 indexed asset, uint256 shares, uint256 amount, bytes32 body, address refund, address indexed from);
     /// @notice `words` is SHA-256 of the block's public values as landed: with it, anyone reading the landing's calldata can check
@@ -269,6 +282,7 @@ contract TacitBlocksV2 {
     /// @param emptyNoteRoot The empty note tree's root under the relation's hash, which the block program's genesis state uses.
     /// @param caps The most base units of each asset the chain holds for its notes, in asset order (type(uint256).max for none), each
     ///        counted in whole value units and at most u64's (the block program's counts).
+    /// @param tacSalt The CREATE2 salt of the TAC `switchTac` would make (`TAC_SALT`), which fixes its address (`SWITCHED_TAC`).
     constructor(
         address[] memory verifiers_,
         address governance,
@@ -280,7 +294,8 @@ contract TacitBlocksV2 {
         address dai,
         address wsteth,
         bytes32 emptyNoteRoot,
-        uint256[4] memory caps
+        uint256[4] memory caps,
+        bytes32 tacSalt
     ) {
         uint256 n = verifiers_.length;
         if (n == 0 || n > 4) revert BadVerifierSet();
@@ -309,6 +324,10 @@ contract TacitBlocksV2 {
         FORCE_DELAY = forceDelay;
         TAC = tac;
         tacToken = tac;
+        TAC_SALT = tacSalt;
+        SWITCHED_TAC = address(
+            uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), address(this), tacSalt, keccak256(type(SwitchedTac).creationCode)))))
+        );
         DAI = dai;
         WSTETH = wsteth;
         uint64[4] memory units = [_units(caps[0]), _units(caps[1]), _units(caps[2]), _units(caps[3])];
@@ -417,9 +436,9 @@ contract TacitBlocksV2 {
         emit Retired(next);
     }
 
-    /// @notice Governance, once, at once: replace TAC in this chain. A new TAC is made with a supply equal to what the chain owes in
-    ///         TAC (its notes, the credits not yet withdrawn and its pending deposits, as it counts them, whatever its old TAC balance
-    ///         says), minted to the chain; from then on every TAC deposit, exit, credit and reclaim is in the new TAC, and the old TAC
+    /// @notice Governance, once, at once: replace TAC in this chain. A new TAC is made at `SWITCHED_TAC` (CREATE2 under `TAC_SALT`)
+    ///         with a supply equal to what the chain owes in TAC (its notes, the credits not yet withdrawn and its pending deposits,
+    ///         as it counts them, whatever its old TAC balance says), minted to the chain; from then on every TAC deposit, exit, credit and reclaim is in the new TAC, and the old TAC
     ///         stays here for good: nothing turns new TAC back into old. Nothing else changes: notes keep their shares and the pool its
     ///         count. Send it to builders privately: a deposit of forged TAC placed just ahead of it would be switched too (the
     ///         contract cannot tell such a deposit from any other once a block takes it in, and the block program knows nothing of
@@ -427,7 +446,9 @@ contract TacitBlocksV2 {
     function switchTac() external onlyGovernance nonReentrant {
         if (tacToken != TAC) revert Switched();
         uint256 supply = (inChain[TAC_ASSET] + pendingIn[TAC_ASSET]) * UNIT + totalOwed[TAC_ASSET];
-        address token = address(new SwitchedTac(supply));
+        switchingSupply = supply;
+        address token = address(new SwitchedTac{salt: TAC_SALT}());
+        switchingSupply = 0;
         tacToken = token;
         emit TacSwitched(token, supply);
     }
@@ -503,7 +524,7 @@ contract TacitBlocksV2 {
     /// @dev Where nothing paid out could be passed on: this contract and the tokens it holds (TAC before and after a switch, DAI
     ///      and wstETH). A credit to one stays with the chain, and no deposit names one for its reclaim.
     function _deadEnd(address to) internal view returns (bool) {
-        return to == address(this) || to == TAC || to == tacToken || to == DAI || to == WSTETH;
+        return to == address(this) || to == TAC || to == tacToken || to == SWITCHED_TAC || to == DAI || to == WSTETH;
     }
 
     /// @dev Whether `asset` is one of the chain's four.

@@ -778,7 +778,7 @@ contract TacitBlocksV2InvariantTest is Test {
         uint256 none = type(uint256).max;
         // ETH and DAI capped (ETH low, so the cap is met), TAC and wstETH not
         uint256[4] memory caps = [uint256(50 ether), none, 1e30, none];
-        chain = new TacitBlocksV2(set, address(0x60F), bytes32(uint256(0x5bd)), new TurnsStub(), 600, 10 minutes, address(tac), address(dai), address(wst), bytes32(uint256(0xe0)), caps);
+        chain = new TacitBlocksV2(set, address(0x60F), bytes32(uint256(0x5bd)), new TurnsStub(), 600, 10 minutes, address(tac), address(dai), address(wst), bytes32(uint256(0xe0)), caps, bytes32(0));
         boxes = new TacitV2Boxes(chain, ILiveTacitChain(address(0)));
         handler = new V2Handler(chain, boxes, tac, dai, wst, address(0x60F), caps, 1_800_000_000);
         targetContract(address(handler));

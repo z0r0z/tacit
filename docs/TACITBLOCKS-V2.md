@@ -79,7 +79,10 @@ tree (same genesis root as the live chain), the note tree's frontier, the share 
    pays the successor is always someone's.
 6. **The TAC switch.** Once, at once, the ops multisig may switch the chain to a new TAC (`switchTac`): v2 makes a token whose
    whole fixed supply, what the chain owes in TAC as it counts it (its notes, the credits not yet withdrawn and its pending
-   deposits, whatever its old TAC balance says), is minted to itself, with no mint afterwards; from then on every TAC deposit, exit,
+   deposits, whatever its old TAC balance says), is minted to itself, with no mint afterwards. The token is a fixed Solady ERC20
+   made by CREATE2 under a salt set at deployment (`TAC_SALT`, mined for a short address or zero), with a creation code that takes
+   no argument (it reads the supply from the chain), so its address (`SWITCHED_TAC`) is known from the chain's deployment on and
+   nothing can be paid to it before the switch; from then on every TAC deposit, exit,
    credit and reclaim is in the new TAC, and the old TAC stays locked in v2 for good. It is for a bridge exploit that inflates TAC
    on Ethereum: TAC that entered before the switch keeps its value, forged TAC cannot come in after it. It must be immediate (a
    notice would let a forger deposit first), and it cannot take anything: each new TAC answers for one old TAC the chain owed.
@@ -445,7 +448,10 @@ is stranded. The move is public: the v1 payout goes to the box whose completion 
 
 `script/DeployTacitBlocksV2.s.sol` deploys the boxes contract, which takes the live Tacit chain, and the zap beside the chain; on
 mainnet it requires the canonical Permit2 and the live Tacit chain whose `TAC` is the chain's (`DeployTacitBlocksV2Fork.t.sol` runs
-the whole script on a mainnet fork and completes a box into the chain it deploys).
+the whole script on a mainnet fork and completes a box into the chain it deploys). Every contract goes to a fixed address through
+CreateX's CREATE3, under the protocol deployer's own salts in `script/create3.json` (each salt starts with the deployer's address and
+a zero byte, so only the deployer reaches the address and it is the same on every chain); the script checks each salt and address
+before broadcasting and each contract's address after, and mainnet takes nothing else.
 
 Tests: `TacitV2Zap.t.sol` and `TacitV2Boxes.t.sol` with mocks (a box completes and pays its tip in each of the four assets, a TAC box
 collects a live-chain credit in the same call, what a completion leaves stays for the owner, and a wrong signer, a signature taken
@@ -564,7 +570,7 @@ without that root, is refused and changes nothing, so a block given twice finds 
   change, and a fee of at least the asset's least, the rest a tip;
 - exit: notes in, the change and a zero-value note out, and the exit to an Ethereum address, paying what its shares pay out at the
   rate, with a fee as a send's. A wallet made for its landing contract (`Wallet::at`, which takes a `Lander`: the contract, TAC, the
-  TAC `switchTac` makes, which is the contract's first contract until it exists, DAI, wstETH and the boxes contract with its box
+  TAC `switchTac` makes, at the contract's `SWITCHED_TAC` before it exists, DAI, wstETH and the boxes contract with its box
   code hash; the browser bindings make it so) never exits to any of those, names one for a refund or a box's tip, or reclaims a
   box to one: what reaches them stays there;
 - deposit: no notes in, the deposit less its fee (all of it a tip: a deposit alone has no least) and a zero-value note out to the

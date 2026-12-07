@@ -2,7 +2,7 @@
 pragma solidity 0.8.37;
 
 import {Test} from "forge-std/Test.sol";
-import {TacitBlocksV2, IBlockVerifier, ITurns} from "../src/TacitBlocksV2.sol";
+import {TacitBlocksV2, IBlockVerifier, ITurns, SwitchedTac} from "../src/TacitBlocksV2.sol";
 
 contract BlockVerifierStub is IBlockVerifier {
     bool public accept = true;
@@ -127,7 +127,7 @@ abstract contract TacitBlocksV2Base is Test {
         address[] memory set = new address[](2);
         set[0] = address(v0);
         set[1] = address(v1);
-        return new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, caps);
+        return new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, caps, bytes32(0));
     }
 
     /// The token a test asset moves in (none for ETH).
@@ -386,6 +386,40 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         chain.switchTac();
     }
 
+    /// The switched TAC's address is fixed when the chain is deployed (CREATE2 from the chain under its salt over a creation code
+    /// with no argument), so a salt mined for a short address gives that address before anything exists there; the switch makes the
+    /// token exactly there with what the chain owes, and before it nothing pays to that address.
+    function test_theSwitchedTacIsWhereTheChainSaidAtDeployment() public {
+        bytes32 salt = bytes32(uint256(0x5a17));
+        address[] memory set = new address[](2);
+        set[0] = address(v0);
+        set[1] = address(v1);
+        TacitBlocksV2 c = new TacitBlocksV2(
+            set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], salt
+        );
+        address expected = vm.computeCreate2Address(salt, keccak256(type(SwitchedTac).creationCode), address(c));
+        assertEq(c.TAC_SALT(), salt);
+        assertEq(c.SWITCHED_TAC(), expected, "known at deployment");
+        assertTrue(expected != chain.SWITCHED_TAC(), "another salt and chain, another address");
+        assertEq(expected.code.length, 0);
+        // nothing pays to it before the switch
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadAddress.selector, 0));
+        c.deposit{value: 0.01 ether}(ETH, 1e6, 1e6, bytes32(uint256(7)), expected);
+        // a deposit pending at the switch is covered by the new TAC's supply
+        vm.startPrank(alice);
+        tac.approve(address(c), 3e8 * UNIT);
+        c.deposit(TAC, 3e8, 3e8, bytes32(uint256(8)), alice);
+        vm.stopPrank();
+        vm.prank(gov);
+        c.switchTac();
+        assertEq(c.tacToken(), expected, "made exactly there");
+        assertEq(SwitchedTac(expected).totalSupply(), 3e8 * UNIT);
+        assertEq(SwitchedTac(expected).balanceOf(address(c)), 3e8 * UNIT, "all of it minted to the chain");
+        assertEq(c.switchingSupply(), 0, "set only while the switch runs");
+        assertEq(SwitchedTac(expected).symbol(), "TAC");
+    }
+
     function test_exitsCreditAndWithdrawPaysEveryAsset() public {
         _seed();
         Blk memory b = _still();
@@ -534,7 +568,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         FeeOnTransferToken fot = new FeeOnTransferToken();
         address[] memory set = new address[](1);
         set[0] = address(v0);
-        TacitBlocksV2 c = new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(fot), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE]);
+        TacitBlocksV2 c = new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(fot), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], bytes32(0));
         fot.mint(alice, 1e18);
         vm.startPrank(alice);
         fot.approve(address(c), 1e18);
@@ -557,7 +591,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         ];
         for (uint256 i; i < bad.length; ++i) {
             vm.expectRevert(TacitBlocksV2.BadToken.selector);
-            new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, bad[i][0], bad[i][1], bad[i][2], EMPTY_ROOT, caps);
+            new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, bad[i][0], bad[i][1], bad[i][2], EMPTY_ROOT, caps, bytes32(0));
         }
     }
 
@@ -1019,7 +1053,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         address[] memory set = new address[](2);
         set[0] = address(v0);
         set[1] = address(v1);
-        chain = new TacitBlocksV2(set, gov, SPEND_VK, turns, 120, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE]);
+        chain = new TacitBlocksV2(set, gov, SPEND_VK, turns, 120, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], bytes32(0));
         turns.setLead(bob);
         vm.prank(carol);
         chain.force(abi.encodePacked(bytes32(0), ETH, uint8(0), hex"0b"));

@@ -228,10 +228,11 @@ contract TacitV2Boxes is EIP712 {
     }
 
     /// @dev Where nothing paid could be passed on: this contract, the chain, the live chain, and the tokens either chain holds (TAC
-    ///      before and after a switch, the live chain's TAC, DAI and wstETH). No refund, reclaim or named tip goes to one.
+    ///      before and after a switch, and where the switch puts it, the live chain's TAC, DAI and wstETH). No refund, reclaim or
+    ///      named tip goes to one.
     function _deadEnd(address a) internal view returns (bool) {
         return a == address(this) || a == address(CHAIN) || a == TAC || a == DAI || a == WSTETH || a == CHAIN.tacToken()
-            || (address(LIVE) != address(0) && (a == address(LIVE) || a == LIVE_TAC));
+            || a == CHAIN.SWITCHED_TAC() || (address(LIVE) != address(0) && (a == address(LIVE) || a == LIVE_TAC));
     }
 
     /// @dev Sends on to `box` what the live chain's exits have credited it, when `token` is the live chain's TAC.

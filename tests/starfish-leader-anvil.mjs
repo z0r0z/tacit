@@ -147,12 +147,13 @@ async function main() {
   const g0 = genesis('0x' + '00'.repeat(20));
   // DAI's pool is capped at 6,000 DAI (in base units here; the contract keeps whole value units)
   const max = (2n ** 256n - 1n).toString(), daiCap = (6_000n * 10n ** 18n).toString();
-  const ctor = execFileSync('cast', ['abi-encode', 'constructor(address[],address,bytes32,address,uint256,uint256,address,address,address,bytes32,uint256[4])',
-    `[${zirenLeg},${sp1Leg}]`, DEPLOYER, g0.relation, turns, '600', '600', tac, dai, wst, g0.emptyRoot, `[${max},${max},${daiCap},${max}]`], { encoding: 'utf8' }).trim();
+  const ctor = execFileSync('cast', ['abi-encode', 'constructor(address[],address,bytes32,address,uint256,uint256,address,address,address,bytes32,uint256[4],bytes32)',
+    `[${zirenLeg},${sp1Leg}]`, DEPLOYER, g0.relation, turns, '600', '600', tac, dai, wst, g0.emptyRoot, `[${max},${max},${daiCap},${max}]`, '0x' + '00'.repeat(32)], { encoding: 'utf8' }).trim();
   const blocks = await deploy(artifact(out('TacitBlocksV2.sol', 'TacitBlocksV2')), ctor);
   const fromBlock = Number(await rpc('eth_blockNumber'));
   const view = async (name, args = [], to = blocks, contract = 'TacitBlocksV2') => returned(contract, name, await ethCall(to, calldata(contract, name, args)));
   const one = async (...a) => (await view(...a))[0];
+  const switchedTac = await one('SWITCHED_TAC');
   const caps = (await Promise.all(['ETH_CAP', 'TAC_CAP', 'DAI_CAP', 'WSTETH_CAP'].map((n) => one(n)))).map(String);
   assert.deepEqual(caps.slice(2, 3), ['600000000000'], 'the contract keeps its caps in value units');
   assert.equal(await one('state'), genesis(blocks, caps.join(',')).state, 'the node\'s genesis is the contract\'s, caps and all');
@@ -215,7 +216,7 @@ writeFileSync(out + '.calls', lines.map((l) => JSON.stringify(l)).join('\\n') + 
   const wallet = async (who, op) => {
     const st = await api('GET', '/state');
     const { blocks: published } = await api('GET', '/blocks?from=1&limit=100');
-    const input = JSON.stringify({ chainId: CHAIN_ID, lander: blocks, tac, dai, wsteth: wst, seed: who.seed, blocks: published, pools: st.pools, op });
+    const input = JSON.stringify({ chainId: CHAIN_ID, lander: blocks, tac, switchedTac, dai, wsteth: wst, seed: who.seed, blocks: published, pools: st.pools, op });
     // its input read from a file rather than a pipe, so the end of it never waits on the writer; bounded, so a wallet that stalls fails the run
     const file = join(dir, 'wallet-in.json');
     writeFileSync(file, input);

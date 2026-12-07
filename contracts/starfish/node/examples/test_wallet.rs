@@ -65,7 +65,7 @@ fn main() {
         chain_id: int(&r["chainId"]),
         lander,
         tac: fixed::<20>(&r["tac"]),
-        switched_tac: Lander::switched_tac_of(&lander),
+        switched_tac: fixed::<20>(&r["switchedTac"]),
         dai: fixed::<20>(&r["dai"]),
         wsteth: fixed::<20>(&r["wsteth"]),
         boxes: [0; 20],

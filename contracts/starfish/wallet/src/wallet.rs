@@ -29,7 +29,7 @@ use tacit_block_v2::{self as blk, BlockData, Dest, Spend, SpendData, SpendIn, DE
 use tacit_spend_v2::relation::{digest_of, word_of};
 use tacit_spend_v2::{check, leaf, nullifier, Digest, Input, Output, Statement, DEPTH, F};
 
-use crate::boxes::{create_address, sign, BoxComplete, BoxReclaim, BoxRef, BoxesContract};
+use crate::boxes::{sign, BoxComplete, BoxReclaim, BoxRef, BoxesContract};
 use crate::keys::{Address, Keys};
 use crate::memo::{open, rho, seal};
 use crate::terms::Terms;
@@ -199,7 +199,8 @@ pub struct Lander {
     pub chain_id: u64,
     pub lander: [u8; 20],
     pub tac: [u8; 20],
-    /// The TAC `switchTac` makes, which is the landing contract's first contract (`switched_tac_of`) until it exists.
+    /// Where `switchTac` puts the TAC it makes: the landing contract's `SWITCHED_TAC` (CREATE2 under the salt fixed when it was
+    /// deployed), known before the switch, read from the chain.
     pub switched_tac: [u8; 20],
     pub dai: [u8; 20],
     pub wsteth: [u8; 20],
@@ -209,11 +210,6 @@ pub struct Lander {
 }
 
 impl Lander {
-    /// The TAC the landing contract at `lander` switches to: the address of the first contract it creates (nonce 1).
-    pub fn switched_tac_of(lander: &[u8; 20]) -> [u8; 20] {
-        create_address(lander, 1)
-    }
-
     pub fn boxes_contract(&self) -> BoxesContract {
         BoxesContract { chain_id: self.chain_id, address: self.boxes, code_hash: self.box_code_hash }
     }

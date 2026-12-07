@@ -1,0 +1,40 @@
+{
+  "createx": "0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed",
+  "deployer": "0x68575B073DE49a94e3E3ACf6F3A0d6E3b66267C7",
+  "TacitBlocksV2": {
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7005125b112eb0adb5f86da4a",
+    "address": "0x0000000000000c9e1d42cbd694a1dd3715e22d83"
+  },
+  "TacitV2Zap": {
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700512db039afefcef3012569",
+    "address": "0x0000000000002b78a4b9cdfc4578cd47576b6d16"
+  },
+  "TacitV2Boxes": {
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700512218e9af4e23bdfa6ad9",
+    "address": "0x000000000000405778dce503380cfc52cd3b4116"
+  },
+  "ZirenBlockVerifier": {
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700511f73114e7dc51fe9a4e9",
+    "address": "0x000000000001a487b4bf52ac31f5f678f6375644"
+  },
+  "SP1BlockVerifier": {
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700512052dd30dd1200743b77",
+    "address": "0x0000000000014948b52365a4bf3456aa6cd4a5a1"
+  },
+  "SP1VerifierPraxis": {
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7005121907b3164ebd5001ca3",
+    "address": "0x0000000000018f42cc24fb231a34e79ab7a88ff4"
+  },
+  "FixedTurns": {
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c70051223b00000f8662fad057",
+    "address": "0x000000000001d9435df37952cec1fa0745303698"
+  },
+  "KoalaBearPoseidon2": {
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7005124c40000b73a17d8baaa",
+    "address": "0x000000000001ff6d6228b14c7120565e801fbc0e"
+  },
+  "ZirenShrinkVerifier": {
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700512498a3deed8567137fd2",
+    "address": "0x00000000000142412d89f92d9bb215f96cf8741d"
+  }
+}

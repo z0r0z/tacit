@@ -15,6 +15,13 @@ interface IERC20Metadata {
     function decimals() external view returns (uint8);
 }
 
+/// CreateX, at one address on every chain: a CREATE3 deployment's address depends on its salt alone, and for a salt that starts with
+/// the deployer's address and a zero byte, on that deployer (no one else reaches it) and on no chain id (the same on every chain).
+interface ICreateX {
+    function deployCreate3(bytes32 salt, bytes memory initCode) external payable returns (address);
+    function computeCreate3Address(bytes32 salt) external view returns (address);
+}
+
 /// @notice Deploys TacitBlocks v2: SP1's verifier over the Tacit Praxis ceremony's key, the two legs of the verifier set (the
 ///         hash-based Ziren leg first, then SP1), the chain with its four assets and caps, its deposit boxes (which v1 payouts pay,
 ///         and which collect the live Tacit chain's exit credits for TAC), and the one-transaction deposit zap.
@@ -28,6 +35,12 @@ interface IERC20Metadata {
 ///         (and over the cap under EIP-7976's calldata floor), while each streaming transaction carries at most about 115 KB. Every
 ///         pin is a 0x-prefixed 32-byte hex string.
 ///
+///         Each contract goes to the address its salt in `script/create3.json` gives through CreateX's CREATE3, every salt the
+///         deployer's own (its address, then a zero byte), so the addresses are fixed before anything is deployed and do not depend
+///         on any constructor argument. Before broadcasting, each salt is checked to be the deployer's and to give its address with
+///         nothing there yet; the broadcaster is the deployer, and each contract is checked to land where its salt says. Mainnet
+///         takes only CREATE3; elsewhere CREATE3=false deploys with plain CREATE from the broadcaster.
+///
 ///         The ops multisig and TAC are read from contracts/deployments/1.json (`engineAdmin`, `tacToken`), never typed here.
 ///         DAI and wstETH are Ethereum's own, and on mainnet each is checked on chain (symbol and 18 decimals) before anything is
 ///         deployed, as are Permit2 (the canonical one, with code), which the zap takes, and the live Tacit chain (whose `TAC` must
@@ -39,6 +52,9 @@ interface IERC20Metadata {
 ///           value units (the genesis state commits them: a leader's genesis is `State::genesis_capped` with the caps logged here);
 ///         - LEADER (one leader for every turn, `FixedTurns`) or TURNS (an `ITurns` already deployed, e.g. TacitSeats);
 ///         - WINDOW and FORCE_DELAY (seconds; default 600 and 3,600);
+///         - TAC_SALT (default zero): the CREATE2 salt of the TAC `switchTac` would make, which fixes its address now
+///           (`SWITCHED_TAC`); mine it against `keccak256(type(SwitchedTac).creationCode)` and the chain's address for a short one;
+///         - CREATE3 (default true on mainnet, false elsewhere): deploy to the addresses of `script/create3.json`;
 ///         - DAI, WSTETH, PERMIT2 and LIVE_CHAIN may stand in for the mainnet ones on another chain only (LIVE_CHAIN defaults to
 ///           none there: no TAC box then collects a live-chain credit).
 contract DeployTacitBlocksV2 is Script {
@@ -46,7 +62,28 @@ contract DeployTacitBlocksV2 is Script {
     address public constant WSTETH_MAINNET = 0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0;
     address public constant PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
     address public constant LIVE_CHAIN_MAINNET = 0x00000000000A9147fFd8d41D152d730cA5F84E6c;
+    address public constant CREATEX = 0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed;
     string constant PINS = "programs/pins.json";
+    string constant PLACES = "script/create3.json";
+
+    /// Where CREATE3 puts one contract: CreateX's salt (the deployer's address, a zero byte, then the mined bytes) and the address
+    /// it gives.
+    struct Place {
+        bytes32 salt;
+        address addr;
+    }
+
+    /// Each contract's place (`script/create3.json`) and the deployer whose salts they are.
+    struct Places {
+        address deployer;
+        Place turns;
+        Place sp1;
+        Place zirenLeg;
+        Place sp1Leg;
+        Place chain;
+        Place boxes;
+        Place zap;
+    }
 
     /// What `programs/pins.json` fixes: each leg's program (its ELF's SHA-256 and its key) and the Ziren shrink entry's code hash.
     struct Pins {
@@ -70,10 +107,13 @@ contract DeployTacitBlocksV2 is Script {
         bytes32 relation;
         bytes32 emptyRoot;
         uint256[4] caps;
+        bytes32 tacSalt;
         uint256 window;
         uint256 forceDelay;
         address turns;
         address leader;
+        bool create3;
+        Places places;
     }
 
     /// What a deployment made.
@@ -105,16 +145,20 @@ contract DeployTacitBlocksV2 is Script {
         c.relation = vm.envBytes32("RELATION_ID");
         c.emptyRoot = vm.envBytes32("EMPTY_ROOT");
         c.caps = [vm.envUint("CAP_ETH"), vm.envUint("CAP_TAC"), vm.envUint("CAP_DAI"), vm.envUint("CAP_WSTETH")];
+        c.tacSalt = vm.envOr("TAC_SALT", bytes32(0));
         c.window = vm.envOr("WINDOW", uint256(600));
         c.forceDelay = vm.envOr("FORCE_DELAY", uint256(1 hours));
         c.turns = vm.envOr("TURNS", address(0));
         c.leader = vm.envOr("LEADER", address(0));
+        c.create3 = vm.envOr("CREATE3", block.chainid == 1);
+        if (c.create3) c.places = readPlaces(vm.readFile(PLACES));
     }
 
     /// @notice Checks `c` (on mainnet against the chain's own contracts), deploys, and checks what it deployed against the pins.
     function deploy(Config memory c) public returns (Deployed memory d) {
         require((c.turns == address(0)) != (c.leader == address(0)), "set one of TURNS and LEADER");
         if (block.chainid == 1) {
+            require(c.create3, "mainnet deploys to the CREATE3 addresses");
             require(c.ops.code.length == 45, "ops multisig: not the 45-byte multisig clone");
             require(c.tac.code.length != 0, "TAC: no code");
             require(c.dai == DAI_MAINNET && c.wsteth == WSTETH_MAINNET, "mainnet takes Ethereum's own DAI and wstETH");
@@ -129,25 +173,64 @@ contract DeployTacitBlocksV2 is Script {
         require(c.live == address(0) || c.live.code.length != 0, "live chain: no code");
         checkZirenEntry(c.shrink, c.pins.zirenEntry);
         require(c.turns == address(0) || c.turns.code.length != 0, "turns: no code");
+        if (c.create3) checkPlaces(c.places, c.turns == address(0));
 
-        vm.startBroadcast();
-        d.turns = c.turns == address(0) ? address(new FixedTurns(c.leader)) : c.turns;
-        d.sp1 = new SP1VerifierPraxis();
-        d.zirenLeg = new ZirenBlockVerifier(IZirenProofVerifier(c.shrink));
-        d.sp1Leg = new SP1BlockVerifier(ISP1Verifier(address(d.sp1)), c.pins.sp1Vkey);
+        if (c.create3) vm.startBroadcast(c.places.deployer);
+        else vm.startBroadcast();
+        d.turns = c.turns == address(0)
+            ? _make(c, c.places.turns, abi.encodePacked(type(FixedTurns).creationCode, abi.encode(c.leader)))
+            : c.turns;
+        d.sp1 = SP1VerifierPraxis(_make(c, c.places.sp1, type(SP1VerifierPraxis).creationCode));
+        d.zirenLeg = ZirenBlockVerifier(
+            _make(c, c.places.zirenLeg, abi.encodePacked(type(ZirenBlockVerifier).creationCode, abi.encode(c.shrink)))
+        );
+        d.sp1Leg = SP1BlockVerifier(
+            _make(
+                c, c.places.sp1Leg, abi.encodePacked(type(SP1BlockVerifier).creationCode, abi.encode(address(d.sp1), c.pins.sp1Vkey))
+            )
+        );
         address[] memory set = new address[](2);
         set[0] = address(d.zirenLeg);
         set[1] = address(d.sp1Leg);
-        d.chain = new TacitBlocksV2(
-            set, c.ops, c.relation, ITurns(d.turns), c.window, c.forceDelay, c.tac, c.dai, c.wsteth, c.emptyRoot, c.caps
+        d.chain = TacitBlocksV2(
+            payable(
+                _make(
+                    c,
+                    c.places.chain,
+                    abi.encodePacked(
+                        type(TacitBlocksV2).creationCode,
+                        abi.encode(
+                            set,
+                            c.ops,
+                            c.relation,
+                            d.turns,
+                            c.window,
+                            c.forceDelay,
+                            c.tac,
+                            c.dai,
+                            c.wsteth,
+                            c.emptyRoot,
+                            c.caps,
+                            c.tacSalt
+                        )
+                    )
+                )
+            )
         );
-        d.boxes = new TacitV2Boxes(d.chain, ILiveTacitChain(c.live));
-        d.zap = new TacitV2Zap(d.chain, c.permit2);
+        d.boxes = TacitV2Boxes(
+            payable(
+                _make(c, c.places.boxes, abi.encodePacked(type(TacitV2Boxes).creationCode, abi.encode(address(d.chain), c.live)))
+            )
+        );
+        d.zap = TacitV2Zap(
+            _make(c, c.places.zap, abi.encodePacked(type(TacitV2Zap).creationCode, abi.encode(address(d.chain), c.permit2)))
+        );
         vm.stopBroadcast();
 
         require(d.zirenLeg.SHRINK_CODEHASH() == c.pins.zirenEntry, "Ziren leg: not the pinned entry");
         require(d.sp1Leg.PROGRAM_VKEY() == c.pins.sp1Vkey, "SP1 leg: not the pinned program");
         console2.log("TacitBlocksV2", address(d.chain));
+        console2.log("the TAC a switch would make (SWITCHED_TAC)", d.chain.SWITCHED_TAC());
         console2.log("TacitV2Boxes", address(d.boxes), "live chain", c.live);
         console2.log("box code hash (each wallet's Lander takes it):");
         console2.logBytes32(d.boxes.BOX_CODE_HASH());
@@ -164,6 +247,32 @@ contract DeployTacitBlocksV2 is Script {
         console2.log(d.chain.ETH_CAP(), d.chain.TAC_CAP(), d.chain.DAI_CAP(), d.chain.WSTETH_CAP());
         console2.log("genesis state:");
         console2.logBytes32(d.chain.state());
+    }
+
+    /// @notice The places `json` holds (`script/create3.json`), for CreateX at `CREATEX`.
+    function readPlaces(string memory json) public pure returns (Places memory p) {
+        require(vm.parseJsonAddress(json, ".createx") == CREATEX, "create3.json: not CreateX");
+        p.deployer = vm.parseJsonAddress(json, ".deployer");
+        p.turns = _readPlace(json, ".FixedTurns");
+        p.sp1 = _readPlace(json, ".SP1VerifierPraxis");
+        p.zirenLeg = _readPlace(json, ".ZirenBlockVerifier");
+        p.sp1Leg = _readPlace(json, ".SP1BlockVerifier");
+        p.chain = _readPlace(json, ".TacitBlocksV2");
+        p.boxes = _readPlace(json, ".TacitV2Boxes");
+        p.zap = _readPlace(json, ".TacitV2Zap");
+    }
+
+    /// @notice That each place of `p` is the deployer's (its salt starts with the deployer's address and a zero byte), is where
+    ///         CreateX's CREATE3 puts that salt for the deployer, and holds no code yet. `withTurns`: FixedTurns is deployed too.
+    function checkPlaces(Places memory p, bool withTurns) public view {
+        require(CREATEX.code.length != 0, "CreateX: no code");
+        if (withTurns) _checkPlace(p.deployer, p.turns);
+        _checkPlace(p.deployer, p.sp1);
+        _checkPlace(p.deployer, p.zirenLeg);
+        _checkPlace(p.deployer, p.sp1Leg);
+        _checkPlace(p.deployer, p.chain);
+        _checkPlace(p.deployer, p.boxes);
+        _checkPlace(p.deployer, p.zap);
     }
 
     /// @notice The pins `json` holds (`programs/pins.json`): every one there, none zero.
@@ -203,6 +312,31 @@ contract DeployTacitBlocksV2 is Script {
             if (op >= 0x60 && op <= 0x7f) i += op - 0x5f;
         }
         return false;
+    }
+
+    function _readPlace(string memory json, string memory key) internal pure returns (Place memory) {
+        return Place(vm.parseJsonBytes32(json, string.concat(key, ".salt")), vm.parseJsonAddress(json, string.concat(key, ".address")));
+    }
+
+    /// @dev CreateX guards a salt that starts with its caller's address and a zero byte as keccak256(caller, salt).
+    function _checkPlace(address deployer, Place memory p) internal view {
+        require(bytes20(p.salt) == bytes20(deployer) && p.salt[20] == 0, "CREATE3: a salt not the deployer's");
+        bytes32 guarded = keccak256(abi.encode(bytes32(uint256(uint160(deployer))), p.salt));
+        require(ICreateX(CREATEX).computeCreate3Address(guarded) == p.addr, "CREATE3: a place not its salt's");
+        require(p.addr.code.length == 0, "CREATE3: a place already taken");
+    }
+
+    /// @dev Deploys `initCode`: with CREATE3 through CreateX, to `p` and nowhere else, or with plain CREATE.
+    function _make(Config memory c, Place memory p, bytes memory initCode) internal returns (address a) {
+        if (c.create3) {
+            a = ICreateX(CREATEX).deployCreate3(p.salt, initCode);
+            require(a == p.addr, "CREATE3: not where its salt says");
+        } else {
+            assembly ("memory-safe") {
+                a := create(0, add(initCode, 0x20), mload(initCode))
+            }
+            require(a != address(0), "CREATE: failed");
+        }
     }
 
     function _token(address token, string memory symbol) internal view {

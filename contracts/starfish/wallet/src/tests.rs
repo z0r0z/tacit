@@ -474,7 +474,7 @@ fn a_block_without_its_root_or_given_twice_changes_nothing() {
 /// The landing contract a test wallet is made for, its tokens and its boxes contract (the box code hash a stand-in).
 fn lander() -> Lander {
     let l = [0x11; 20];
-    Lander { chain_id: 31337, lander: l, tac: [0x7a; 20], switched_tac: Lander::switched_tac_of(&l), dai: [0xda; 20], wsteth: [0x57; 20], boxes: [0xbb; 20], box_code_hash: [0xc0; 32] }
+    Lander { chain_id: 31337, lander: l, tac: [0x7a; 20], switched_tac: [0x5c; 20], dai: [0xda; 20], wsteth: [0x57; 20], boxes: [0xbb; 20], box_code_hash: [0xc0; 32] }
 }
 
 /// A wallet made for its landing contract pays none of the addresses beside it that keep what they are paid: no exit goes to the
@@ -506,9 +506,6 @@ fn a_wallet_never_pays_its_landing_contract_a_token_or_the_boxes_contract() {
     let out = alice.exit(&eth, OUT_TO, 1_000_000, eth.least_fee()).unwrap();
     assert_eq!(out.spend, w.alice.exit(&eth, OUT_TO, 1_000_000, eth.least_fee()).unwrap().spend);
     assert!(alice.deposit(&tac, shares, 50_000_000, 0, 0, REFUND).is_ok());
-    // the switched TAC is the landing contract's first contract (CREATE, nonce 1): a known vector, as `cast compute-address` gives it
-    let sender: [u8; 20] = crate::unhex("6ac7ea33f8831ea9dcc53393aaa88b25a785dbf0").unwrap().try_into().unwrap();
-    assert_eq!(hex(&Lander::switched_tac_of(&sender)), "343c43a37d37dff08ae8c4a11544c718abb4fcf8");
 }
 
 #[test]

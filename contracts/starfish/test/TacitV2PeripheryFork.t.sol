@@ -165,7 +165,7 @@ contract TacitV2PeripheryForkTest is Signatures {
         set[1] = address(new AcceptingVerifier());
         chain = new TacitBlocksV2(
             set, makeAddr("gov"), bytes32(uint256(0x5bd)), new NoTurns(), 600, 10 minutes, TAC, DAI, WSTETH, bytes32(uint256(0xe0)),
-            [NONE, NONE, NONE, NONE]
+            [NONE, NONE, NONE, NONE], bytes32(0)
         );
         zap = new TacitV2Zap(chain, PERMIT2);
         boxes = new TacitV2Boxes(chain, ILiveTacitChain(LIVE));
