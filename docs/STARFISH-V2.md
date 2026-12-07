@@ -41,9 +41,6 @@ them all with one pairing. Only the turn's leader may land until 600 s pass with
 **What nothing does yet.** No wallet code builds a migrate op, so no one has moved. The pay pool (`TacitEvmPool`) and the v1
 `ConfidentialPool` have no migrate op; their users leave by withdrawing.
 
-**The app today.** New deposits into the pay pools, v1, the tacit chain, and the Bitcoin pool, AMM liquidity and burn-to-Ethereum
-paths are paused in the app. Withdrawals, exits, hops and migrations stay open.
-
 ## 3. What the move must guarantee
 
 A forged proof on the old chain could forge a migration as easily as an exit. V2 therefore treats the old chain as a source of
