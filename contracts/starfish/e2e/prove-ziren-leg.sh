@@ -19,7 +19,7 @@
 #   ZIREN_BUILD      the streaming build of the deployed verifier (`build-native.py --two-step`: its native.json names ABI begin-steps-v3)
 #   PYTHON           a Python with the generator's requirements (pycryptodome), e.g. OPSuccinct's venv (default python3)
 #   ZIREN_PROVE_INPUT  the host's prover (default ../ziren-block/host/target/release/prove_input)
-#   ZIREN_VKEY       optional: the pinned program key (programs/pins.json's ziren.program_vkey), checked before anything is proven
+#   ZIREN_VKEY       the pinned program key (programs/pins.json's ziren.program_vkey), checked before anything is proven
 #   ZIREN_SHARD_BATCH, ZIREN_SHARD_LOG  optional: the CPU prover's shard batch and log shard size, under a container's memory limit
 #   ZIREN_LEG_WORK   where the work directory goes (default $TMPDIR or /tmp); KEEP=1 keeps it
 set -euo pipefail
@@ -28,6 +28,7 @@ IN=$1 OUT=$2 PV=$3
 HERE=$(cd "$(dirname "$0")" && pwd)
 STARFISH=$(dirname "$HERE")
 : "${ZSHRINK:?the compact-shrink binary}" "${EXPORT_FIXTURE:?OPSuccinct export_fixture}" "${OPSUCCINCT:?the OPSuccinct checkout}" "${ZIREN_BUILD:?the streaming build}"
+: "${ZIREN_VKEY:?the pinned program key (programs/pins.json ziren.program_vkey)}"
 PYTHON=${PYTHON:-python3}
 PROVE=${ZIREN_PROVE_INPUT:-$STARFISH/ziren-block/host/target/release/prove_input}
 GEN=$OPSUCCINCT/contracts/ziren-shrink-verifier/native
@@ -37,8 +38,7 @@ rm -f "$OUT" "$OUT.calls"
 stage() { echo "ziren leg: $1 ($(date -u +%T))" >&2; }
 
 stage "prove $IN"
-args=(prove "$IN" "$W/proof" --expect "$PV")
-[ -z "${ZIREN_VKEY:-}" ] || args+=(--vkey "$ZIREN_VKEY")
+args=(prove "$IN" "$W/proof" --expect "$PV" --vkey "$ZIREN_VKEY")
 [ -z "${ZIREN_SHARD_BATCH:-}" ] || args+=(--shard-batch "$ZIREN_SHARD_BATCH")
 [ -z "${ZIREN_SHARD_LOG:-}" ] || args+=(--shard-log "$ZIREN_SHARD_LOG")
 "$PROVE" "${args[@]}"
