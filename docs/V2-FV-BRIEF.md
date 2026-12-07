@@ -26,6 +26,14 @@ contracts in Lean) and set it aside: it proves contracts written in Verity, so u
   - the private migration op to a successor is built (a spend's exit sent to a successor, `migrationsOf`, `migrated`);
   - the contracts compile with solc 0.8.39.
 - Work against that commit. If the lead changes production code after it, the lead says which properties to rerun.
+- **The handoff comes in two parts.** The spend relation's keys are still changing: a note's owner commits to a spend key and a
+  separate bind key, so the exodus reveals only a key that cannot spend. That change also widens the note randomness and shuffles
+  the output slots. It touches the spend relation, the block program, `TacitV2Hasher`, the exodus calls and the wallet's keys.
+  - **Part 1, now, against `d7ac3a428`:** C2, C3, C4, C5, C6, C7, C8, C9, C10, C11, C12, P2, P3, W1, W2, W3, and C1 outside the
+    exodus. These rest on code the key change does not touch: the queue, the escape and its run (`skipWait`), `stuck`, the drop
+    path, caps, reclaim, governance, boxes, the zap and the legs.
+  - **Part 2, at the freeze commit:** C13, C1 for the exodus's payouts, B1 to B6, S1, P1, P4 and W4. They wait for the key change
+    and the final Ziren proof format, and the lead names the freeze commit when both are in.
 - **Read first:**
   - `docs/TACITBLOCKS-V2.md`, the spec.
   - The internal audit dossier `docs/internal/TACITBLOCKS-V2-AUDIT.md`: section 3 (architecture), 4 (trust model), 5
