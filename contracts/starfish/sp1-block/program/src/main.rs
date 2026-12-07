@@ -1,7 +1,9 @@
 //! TacitBlocks v2's block program in SP1, the program the SP1 leg (`SP1BlockVerifier`) pins: reads a block's input
 //! (`tacit_block_v2::BlockIn` bytes), runs it with the spend relation (`tacit_block_v2::run`), and commits the fifteen words
 //! `TacitBlocksV2.land` checks. Only a block `apply` accepts has a proof; a posted entry the block cannot take is passed over, never
-//! a reason to refuse it (and the spend verifier refuses a malformed proof without panicking, which a guest could not survive).
+//! a reason to refuse it. A guest cannot survive a panic, so the spend verifier hands Plonky3 only proofs of the one shape an honest
+//! prover makes, in their one encoding (`tacit_spend_v2::read`); the malformed-proof corpus runs through this verifier in SP1's
+//! executor (`../verify`, `../host`'s `corpus`).
 #![no_main]
 sp1_zkvm::entrypoint!(main);
 

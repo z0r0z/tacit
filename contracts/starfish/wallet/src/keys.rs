@@ -8,7 +8,8 @@
 //! - the ML-KEM-768 key pair, FIPS 203's keygen from the 64-byte seed d ‖ z = prf(seed, "tacit-v2-kem" ‖ 0) ‖ prf(seed,
 //!   "tacit-v2-kem" ‖ 1);
 //! - the spend key, prf(seed, "tacit-v2-spend-rand"), which every spend's salt and memo randomness derive from (the `wallet`
-//!   module).
+//!   module);
+//! - the boxes' root, prf(seed, "tacit-v2-box"), which every deposit box's owner key derives from (the `boxes` module).
 //!
 //! An address is version (1) ‖ owner key (32) ‖ scan key, compressed (33) ‖ ML-KEM-768 encapsulation key (1,184) ‖ checksum (4), the
 //! checksum being the first 4 bytes of SHA-256("tacit-v2-address" ‖ version ‖ the 1,249 bytes between). As text it is "tacit2:" and
@@ -149,6 +150,7 @@ pub struct Keys {
     pub(crate) scan: Scalar,
     pub(crate) kem: DecapsulationKey<MlKem768>,
     pub(crate) spend_key: [u8; 32],
+    pub(crate) box_root: crate::boxes::BoxRoot,
     address: Address,
 }
 
@@ -162,7 +164,7 @@ impl Keys {
         let scan_pub = (ProjectivePoint::GENERATOR * scan).to_bytes();
         let ek = kem.encapsulation_key().to_bytes();
         let address = Address::new(&word_of(&owner), &scan_pub, &ek).expect("a seed's own keys make an address");
-        Keys { secret, owner, scan, kem, spend_key: prf(seed, b"tacit-v2-spend-rand", &[]), address }
+        Keys { secret, owner, scan, kem, spend_key: prf(seed, b"tacit-v2-spend-rand", &[]), box_root: crate::boxes::BoxRoot(prf(seed, b"tacit-v2-box", &[])), address }
     }
 
     pub fn address(&self) -> &Address {

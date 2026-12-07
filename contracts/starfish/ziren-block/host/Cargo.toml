@@ -7,6 +7,8 @@ publish = false
 
 [dependencies]
 zkm-sdk = { git = "https://github.com/ProjectZKM/Ziren", rev = "d991994cb289fa335270f2b8f214132ddc1bc5f8" }
+# The pin tool's ELF hash.
+sha2 = "0.10"
 tacit-block-v2 = { path = "../../block" }
 tacit-spend-v2 = { path = "../../spend", features = ["bench"] }
 

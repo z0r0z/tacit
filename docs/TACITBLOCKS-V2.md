@@ -136,6 +136,28 @@ that: any landing `FORCE_DELAY` + `OVERDUE_SLACK` or more after an entry was pos
 the leader's turn, while an entry has waited `FORCE_DELAY` + `WINDOW` (`backlogged`), anyone may land, and only a block that reaches
 past that entry.
 
+**Escape from a poisoned queue (design, not built).** The verifier's guards (`tacit_spend_v2::read`, below) make a queued proof that
+stops a guest very unlikely, but a stuck queue would freeze every note, so the chain needs a way past one that no one has to
+govern. The design, for whoever changes the landing contract and the block program next:
+
+1. **The block program passes over entries unread.** `BlockIn` gains, ahead of the posted entries it reads, the payload hashes of
+   `skip` entries it does not; `choose` steps the queue's hash chain over those hashes (`queue_step`) before the rest, and never
+   sees their bytes. The count goes in the four spare bytes of word 12 (ahead of whom the tips are paid to and the block time). The
+   queue hash after the block still has to be the contract's `queueHash` at the new position, so a hash that is not the posted
+   payload's cannot pass: skipping moves the queue past exactly what was posted, without parsing it.
+2. **The contract allows it only after a long stall.** `land` reads the count and requires each skipped entry, from the first one
+   no block has reached, to have been overdue for `SKIP_AFTER` (`queuedAt[j] + FORCE_DELAY + SKIP_AFTER` at most the block's time
+   and the chain's). An overdue entry must be reached by any block that lands, so an entry overdue that long means no block has
+   landed in that time: the chain is stuck on it, or no one proved at all. `SKIP_AFTER` should be long (7 days, as `STUCK_AFTER`).
+3. **What a skipped entry loses.** Nothing but its place: a forced spend is posted again; a forced deposit stays pending (its
+   `forced` mark is behind the queue, so its refund address may force it again or reclaim it after `RECLAIM_AFTER`). A leader that
+   wanted to drop an honest entry this way would have to stop every block for `SKIP_AFTER`, and anyone may land after the window.
+4. **Both legs at once.** A proof that only one leg's guest refuses stops the chain the same way (the legs would commit different
+   words for every block that reads it); skipping it unread clears it in both.
+
+It is not built here because it changes `land` and the block program's input and words, which other work on the contract and the
+program is changing at the same time.
+
 **Reviewed before an audit (12-07).** An outside-the-code review of the contracts found, among others, that one forced TAC deposit
 past u64 would have made every later block unprovable; that an entry posted while a block was proven could make it late; and that a
 drop of the first verifier once scheduled stayed armed. Fixed: the block program passes over an entry that would carry its asset's
@@ -188,10 +210,15 @@ verify, about 78M zkVM instructions for the sizing alone. Plonky3's `uni-stark` 
 (`contracts/starfish/vendor/p3-uni-stark`).
 
 The challenge field is KoalaBear's quintic extension (X^5 + X^2 - 1) and FRI runs at blowup 64 with 30 queries and 20 bits of query
-grinding: **109 bits proven and 128 conjectured** as Plonky3's own calculator (`p3-security`) counts them for this AIR (the
-`security_bits` test prints the sweep). The quartic extension caps near 90 proven bits whatever the other parameters, and the
-previous setting (quartic, blowup 8, 28 queries, 16 bits) gave 57 proven. More queries would buy more, but a spend proof must stay
-under about 120 KB so that a forced spend fits one ordinary transaction.
+grinding. Plonky3's own calculator (`p3-security`) counts **109 bits proven and 128 conjectured** for this AIR (the `security_bits`
+test prints the sweep). The proven figure is the list-decoding regime's, and it rests on the 2026 Johnson-regime proximity-gap bound
+(Dao, Kominers and Thaler, DKT26, Theorem 5.12) for FRI's folding rounds and the opening batch. With the 2020 bound those two terms
+used before (Ben-Sasson et al., BCIKS20, Theorem 1.5, which ethSTARK's analysis also uses), the same composite gives **96 bits**;
+the test computes both and checks that its composite with the 2026 bound is the calculator's own. The unique-decoding regime, which
+neither bound touches, gives 49. The calculator is fed the height every committed matrix has (2^8 rows with the zero-knowledge
+ones, which the shape tests check); fed twice that, it would give 108 and 94.6. The quartic extension caps near 90 proven bits
+whatever the other parameters, and the previous setting (quartic, blowup 8, 28 queries, 16 bits) gave 57 proven. More queries would
+buy more, but a spend proof must stay under about 120 KB so that a forced spend fits one ordinary transaction.
 
 Measured on a rented box (2016 Xeon, no SHA extensions): a spend proof is **112-116 KB**, proves in **0.5-1.0 s** and verifies in
 about **1 ms**.
@@ -200,13 +227,43 @@ Tests: the AIR's permutation is the native one; honest spends hold (ETH transfer
 carry across every limb); the constraints refuse more out than in, an exit beyond the inputs, someone else's note, a spent note
 hidden behind a zero nullifier, the wrong position, ETH passed off as TAC, and a value limb past 16 bits; a proof fails against a
 changed body, exit or outputs (all public values are absorbed into the transcript), and two proofs of one spend differ (the
-blinding comes from the operating system; only the public fixed columns use a fixed seed); a proof is read whole (no bytes after it).
+blinding comes from the operating system; only the public fixed columns use a fixed seed); a proof is read whole (no bytes after it)
+and in its one encoding (a varint written long is refused); the shape's constants follow from the AIR and the parameters, an honest
+proof has exactly that shape, and every list one item longer or shorter, emptied or left out is refused.
 
 **A queued proof cannot stop the chain.** A zkVM guest cannot catch a panic, so a forced spend whose proof made the verifier panic
-would make every later block unprovable. A source review of Plonky3's verify path for this configuration found no reachable panic
-(the proof's height is pinned to the key before anything depends on its shape), and an ignored test
-(`malformed_proofs_are_refused_without_panicking`) mutates honest proofs structurally (every list and option, through JSON) and
-byte-wise on every core: about 530,000 mutants across the Keccak and SHA-256 configurations, no panic, none accepted.
+would make every later block unprovable, and so would a proof that one leg's guest accepts and the other's refuses. Plonky3's own
+README warns that its verifier may panic on some malformed proofs, so the verifier is handed only proofs of the one shape an honest
+prover makes (`tacit_spend_v2::read`):
+
+- **One shape.** The AIR and the parameters fix the length of every list in a proof (the commitments, the opened values of each
+  matrix at each point, the random codewords' values, FRI's rounds, the queries, each round's openings and salts, the final
+  polynomial) and `degree_bits`; only a Merkle multiproof's length depends on where the queries land, and it is at most the queries
+  times its tree's height. `shape::holds` checks all of them, reading lengths only, before Plonky3 reads anything. The tests work
+  each constant out from the AIR and the parameters and check an honest proof against them.
+- **One encoding.** postcard reads a varint written longer than it needs, so one proof had many byte strings. A proof is read only
+  when its bytes are exactly as long as its one encoding, which `shape::encoded_len` works out from the shape and the multiproofs'
+  lengths: that holds only with every varint as short as it can be, so the bytes are what writing the proof gives. (Writing the
+  proof out to compare would cost a quarter of a verify in a zkVM.)
+- **Both guests run the malformed proofs.** `write_the_malformed_corpus` writes 3,004 entries (the honest proof, the same proof
+  against another statement, no bytes, the honest proof with a long varint, and 3,000 mutants: structural ones through JSON, so
+  every list and option can change and the result still decodes, and byte-level ones); a verifier-only guest for each zkVM
+  (`sp1-block/verify`, `ziren-block/verify`, run by each host's `corpus`) checks every entry as the block program does and,
+  separately, hands every proof that decodes to Plonky3's verifier with nothing checked before it. The corpus (422 of its entries of the one
+  shape and encoding) is the same on both machines, built from one honest proof (`CORPUS_HONEST`). In SP1 6.10 and in Ziren
+  `d991994c`, in both modes: 3,004 entries, every verdict the native one, no execution failed; the block program's check accepts
+  one entry (the honest proof), Plonky3 alone two (it and its long-varint copy). The native fuzz
+  (`malformed_proofs_are_refused_without_panicking`) runs the same kinds of mutants through both checks on every core: 183,000 in
+  one run on 61 threads (58,248 structural ones that decode, 63,752 that do not, 61,000 byte-level), 26,085 of them of the one
+  shape and encoding, none accepted and no panic.
+
+What junk in the queue costs a block, measured in each guest past its reading of the entry (SP1 instructions, Ziren cycles): no
+proof bytes, 4K and 21K; an entry refused by its shape or its encoding, its decoding and no more, which is less when the bytes stop
+decoding partway (a proof's worth that decodes: 2.3M and 1.3M for the corpus's first mutant refused by its shape, 2.5M and 1.4M for
+the long varint); one of the one shape whose values are wrong, until the first check it fails (the honest proof against another
+statement: 3.8M and 3.4M); one whose author made its openings agree with its own commitments, up to a whole verify (the honest
+proof: 10.2M and 10.0M). A block takes at most `MAX_FORCED` (16) queued entries, so junk adds at most about 165M SP1 instructions or
+160M Ziren cycles, what 16 real spends cost: a cost to the prover, never a reason the block cannot be proven.
 
 **Open:** Plonky3 marks `p3-poseidon2-air` for removal in a future release; the relation pins the revision and would carry its own
 copy of those constraints after that.
@@ -240,6 +297,17 @@ on `TacitBlocksV2` with both verifiers real (the generated Ziren verifier and SP
   (`contracts/starfish/sp1-block`), whose key the deploy script takes from `programs/pins.json` and checks the leg pins. It keeps v2
   no weaker than the live chain while the hash leg is new.
 
+**The pinned programs** (`contracts/starfish/programs/pins.json`): each leg's block program as its ELF's SHA-256 and its key (SP1's
+vkey; Ziren's program vkey, and the code hash of the shrink verifier's entry contract once that verifier is built), so anyone can
+rebuild the programs and check what each verifier pins. `programs/pins.sh sp1|ziren` rebuilds a leg's guests from nothing and
+compares; `--write` records them. The build is the same on any Linux x86-64 machine with the toolchains (SP1 6.10 with rustup's
+nightly-2026-03-04; Ziren's toolchain at main `d991994c` with nightly-2026-09-17) and needs no Docker: the sources are staged at one
+fixed path and the cargo home is reached through a link at another, the dependencies are locked and the toolchains pinned. Two
+rebuilds of each leg from copies at different paths, with different cargo homes, gave the same ELF and key, and so did the SP1
+leg's on a second machine with its own SP1 install (Ziren's toolchain is on one machine only). A leader's host built there
+embeds exactly the pinned program, and the deploy script is to check each verifier's key against the file. Any change to `block`,
+`spend`, `vendor` or a leg's directory moves the pins, so they are written last.
+
 Rollout:
 
 1. **Pocket change:** a deployment with a cap, so a broken verifier reaches little.
@@ -247,11 +315,38 @@ Rollout:
    exiting into it. Later, drop SP1 (7 days' notice) for a hash-only chain.
 ## Moving in: deposit boxes (`TacitV2Boxes`)
 
-A counterfactual address per deposit: its address fixes the deposit record (asset, shares, amount, body hash), the refund address
-and a deadline. Anything can pay it with a plain transfer: an exit from the live chain, a withdrawal from the v1 pool, the pay pool
-or Tornado, an exchange withdrawal. Anyone then completes it into v2 as exactly that deposit until its deadline, or after it it pays its
-refund address back. A holder moves from the live chain by spending there with an exit to its box; the v2 spend that takes the
-deposit in goes to the leader or the queue as any other. No owner and no admin function.
+A counterfactual address anything can pay with a plain transfer: an exit from the live chain, a withdrawal from the v1 pool, the pay
+pool or Tornado, an exchange withdrawal. Its owner then completes it into v2 as a deposit, or takes it back. A holder moves from the
+live chain by spending there with an exit to its box; the v2 spend that takes the deposit in goes to the leader or the queue as any
+other. No owner of the contract and no admin function.
+
+**Boxes a wallet finds from its seed alone (the wallet's side is built; the contract change below is for whoever owns the
+contract).** In the deployed draft a box's address fixes the whole deposit (asset, shares, amount, body), its refund and a
+deadline. The shares depend on the rate when the box was made and the amount on what the user chose, so a wallet that lost its
+state could not find its box again: recovery from keys alone failed for the documented way to move in. So a box is fixed by its
+asset and its owner only, and everything else is signed when it is used:
+
+- **The address.** `boxOf(asset, owner)`: CREATE2 by the boxes contract with the salt `keccak256(abi.encode(asset, owner))` and the
+  box code's hash, which the contract exposes (`BOX_CODE_HASH`, public). `owner` is the Ethereum address of a key the wallet derives
+  from its seed and the box's index (the wallet section), so a wallet's boxes are the addresses it derives for indices 0, 1, 2, …
+  in the four assets, and a restored wallet finds every funded box by reading their balances. A box is created on first use, as
+  now, so one that was used and emptied still has code, and the scan counts it as used rather than stopping at it.
+- **`complete(asset, owner, shares, amount, body, refund, validUntil, signature)`.** Anyone may send it. The contract recovers the
+  signer of the EIP-712 digest of `Complete(bytes32 asset,uint256 shares,uint256 amount,bytes32 body,address refund,uint64
+  validUntil)` under the domain (name "TacitV2Boxes", version "1", the chain id, the boxes contract) with `ecrecover`, requires it to
+  be `owner` (and not zero), s at most half the group order, `block.timestamp <= validUntil`, and the digest not used before (it
+  records it); then releases `amount * UNIT` from the box and calls `CHAIN.deposit(asset, shares, amount, body, refund)` as now. The
+  deposit is chosen at completion, at the rate then: a rate that moved, a retired chain or a switched TAC strands nothing, since the
+  owner signs a new completion or a reclaim.
+- **`reclaim(asset, owner, token, to, validUntil, signature)`.** The same, for `Reclaim(bytes32 asset,address token,address to,uint64
+  validUntil)`: the box's whole balance of `token` (zero: ETH) goes to `to`, at any time. No deadline is needed: the owner's key
+  reclaims whenever it wants, and a box no one signs for holds what it holds.
+- **Dead ends.** `refund` and `to` may not be the boxes contract, `CHAIN`, TAC, the chain's current `tacToken`, DAI or wstETH (what
+  goes to one of them stays there); the wallet refuses them too.
+- **Vectors.** The wallet's test `box_vectors` pins box 0 of seed 07…07 (owner `0xe4a3…b2b0`, box `0xf401…cd46` for the boxes
+  contract `0xbb…bb` and code hash `0xc0…c0` on chain 31337), the domain separator, and both digests with their signatures;
+  Solidity's keccak256, abi.encode, CREATE2 and ecrecover give the same values (a scratch Forge test checked them; the contract's
+  own test should carry them).
 
 A box pays its refund address back by anyone's call after its deadline, by the refund address's own at any time, and by anyone's at
 once when it can no longer complete: the chain retired, a token the chain does not take for the box's asset (TAC from before a
@@ -365,8 +460,10 @@ about 14.3M gas whatever its size.
 
 ## The wallet (`contracts/starfish/wallet`)
 
-The wallet core, `tacit-wallet-v2`: keys, the address, memos, scanning and spends, all from one 32-byte seed and the lists blocks
-publish. What a wallet stores is a cache: one restored from the seed alone reaches the same notes, positions, paths and spent marks.
+The wallet core, `tacit-wallet-v2`: keys, the address, memos, scanning, spends and deposit boxes, all from one 32-byte seed and what
+the chain publishes. What a wallet stores is a cache: one restored from the seed alone reaches the same notes, positions, paths and
+spent marks, finds its funded boxes, and rebuilds the two counters it keeps (the next deposit nonce and the next box index) past
+everything it finds it handed out.
 Below, prf(key, label ‖ x) = HMAC-SHA256(key, label ‖ x).
 
 **Keys.** From the seed:
@@ -378,6 +475,7 @@ Below, prf(key, label ‖ x) = HMAC-SHA256(key, label ‖ x).
 | scan key (secp256k1) | prf(seed, "tacit-v2-scan" ‖ 0) ‖ prf(seed, "tacit-v2-scan" ‖ 1) mod (n - 1), plus one |
 | ML-KEM-768 key pair | FIPS 203 keygen from d ‖ z = prf(seed, "tacit-v2-kem" ‖ 0) ‖ prf(seed, "tacit-v2-kem" ‖ 1) |
 | spend key | prf(seed, "tacit-v2-spend-rand"): every spend's salt and memo randomness |
+| box i's owner key (secp256k1) | prf(root, "tacit-v2-box-owner" ‖ i ‖ 0) ‖ prf(root, "tacit-v2-box-owner" ‖ i ‖ 1) mod (n - 1), plus one, with root = prf(seed, "tacit-v2-box") and i a big-endian u32; the box's owner is its Ethereum address |
 
 **Address.** Version (1) ‖ owner key (32) ‖ scan key, compressed (33) ‖ ML-KEM-768 encapsulation key (1,184) ‖ checksum (4), 1,254
 bytes, the checksum being SHA-256("tacit-v2-address" ‖ the 1,250 bytes before it)[0..4]; as text, `tacit2:` and the bytes in hex
@@ -423,11 +521,16 @@ without that root, is refused and changes nothing, so a block given twice finds 
 - send: up to two notes of one asset (the smallest that covers the payment and fee alone, else the two largest), the payment and the
   change, and a fee of at least the asset's least, the rest a tip;
 - exit: notes in, the change and a zero-value note out, and the exit to an Ethereum address, paying what its shares pay out at the
-  rate, with a fee as a send's (a wallet made for its landing contract, `Wallet::at`, as the browser bindings make it, never exits
-  to the contract or names it for a deposit's refund);
+  rate, with a fee as a send's. A wallet made for its landing contract (`Wallet::at`, which takes a `Lander`: the contract, TAC, the
+  TAC `switchTac` makes, which is the contract's first contract until it exists, DAI, wstETH and the boxes contract with its box
+  code hash; the browser bindings make it so) never exits to any of those, names one for a refund or reclaims a box to one: what
+  reaches them stays there;
 - deposit: no notes in, the deposit less its fee (all of it a tip: a deposit alone has no least) and a zero-value note out to the
-  wallet, with `deposit(asset, shares, amount, body, refund)`'s arguments; a nonce makes each deposit's body new (the least nonce whose
-  body no landed block took in).
+  wallet, with `deposit(asset, shares, amount, body, refund)`'s arguments. A nonce makes each deposit's body new: `take_nonce` hands
+  out the next of a counter that only rises, past any nonce whose body is landed or pending, so two deposits (or boxes) prepared
+  before either lands never share a body, which would leave the second a deposit no block can take in;
+- box: `new_box` gives the next box of an asset; `complete_box` makes the deposit of what a box holds at the rate then and the
+  `complete` call its owner's key signs; `reclaim_box` the `reclaim` call.
 
 Each builder returns a `Draft` that passes the spend crate's `check`; its proof (feature `prove`: the spend crate's prover, the proof
 then checked against the spend's public words as the block program checks it) gives the block crate's `SpendIn`, the two memos and the
@@ -441,13 +544,15 @@ searching those same checks. No block lowers a rate, so exits and fees built at 
 a deposit buys with room to spare (`bought`'s slack), and one the rate has passed goes back from the landing contract at once. A test
 holds each of these to the block program in all four assets at uneven rates, one unit or share either side.
 
-**Recovery.** Notes, positions, paths and spent marks follow from the seed and the published blocks. A deposit made but not yet taken
-in is found from its record (`find_deposit`, over candidate fees and nonces) and its spend rebuilt byte for byte; past those
-candidates, its refund address reclaims it after `RECLAIM_AFTER`. What a wallet sent to others is not on the chain in a form it can
-read: a memo opens only for its recipient.
+**Recovery.** Notes, positions, paths and spent marks follow from the seed and the published blocks. `recover` takes the deposits
+the landing contract holds pending (their records, from `Deposited`): each of the wallet's is found (`find_deposit`, over the fees it
+deposits with and the nonces up to a gap past the highest found) and its spend rebuilt byte for byte, and the nonce counter moves
+the gap past the highest nonce found; past those candidates, a deposit's refund address reclaims it after `RECLAIM_AFTER`. Its boxes
+are found by deriving their addresses index by index until a gap of indices holds nothing, and the box counter moves past the last
+one found. What a wallet sent to others is not on the chain in a form it can read: a memo opens only for its recipient.
 
-**Browser.** Feature `wasm`: wasm-bindgen bindings for keys and the address, scanning, and building and proving, which compile for
-`wasm32-unknown-unknown`; proving draws its blinding from `crypto.getRandomValues`.
+**Browser.** Feature `wasm`: wasm-bindgen bindings for keys and the address, scanning, building and proving, the counters and new
+boxes, which compile for `wasm32-unknown-unknown`; proving draws its blinding from `crypto.getRandomValues`.
 
 **Tests.** Memos open for their recipient and for no one else, and any changed byte or length is refused; keys come from the seed
 alone and addresses read back, with typos and keys that are no keys refused; the terms are the block program's; every path follows the
@@ -456,7 +561,10 @@ tip) each find exactly their own notes, with paths to the chain's root and the n
 the seed reaches the same state; DAI and wstETH each take a deposit, a send with change and an exit, and their wallets recover from
 the seed; one spend builds the same and two share no randomness; every builder's spend passes `check` and the block program takes it,
 as its own or from the queue; a pending deposit is rebuilt from its record; and a deposit and a send proven for real land through the
-block program with the spend relation.
+block program with the spend relation. Two deposits on the same terms handed out before either lands have different bodies, and a
+restored wallet hands out neither again; no exit, refund or box reclaim pays the landing contract, a token it holds or the boxes
+contract; a funded box is found from the seed alone, completes into a deposit its owner signed (and the block takes it) or is
+reclaimed, and its signatures name its owner only for the message signed; the box vectors are pinned.
 
 ## Not yet
 
