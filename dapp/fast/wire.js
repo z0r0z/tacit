@@ -101,7 +101,7 @@ export async function followed(tiers, pick, vet) {
 // `vet(notes)` is as for `followed`; the screen is the provider machine's `policy.screen`: { why, retry } to refuse a lock, null to go on.
 export function lineageScreen(vet) {
   // A lock goes through only when its quote covers the worst class of the notes it spends; a note whose history could not be read never goes through.
-  return async (inputs, quote = {} => {
+  return async (inputs, quote = {}) => {
     const verdicts = await vet(inputs);
     return screenLock([...verdicts.values()], quote);
   };
