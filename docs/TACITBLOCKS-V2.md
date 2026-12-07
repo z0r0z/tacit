@@ -789,6 +789,8 @@ block takes it) or is reclaimed, and its signatures name its owner only for the 
 
 ## Not yet
 
-Zero-knowledge for Ziren's shrink (ZKM's PR #586); real proving times and multi-shard blocks on Ziren's GPU prover (it runs in
-Docker, which the rented box lacks; a two-deposit block did not prove on the CPU prover there); the leader's host and node for v2; private moves in from the live chain (exit through a box until
-then); the wallet in a browser (its bindings compile for WebAssembly and have not run there); the security parameters.
+Zero-knowledge for Ziren's shrink: we ship it in our own Ziren fork rather than wait for ZKM's PR #586, and it is in review; real
+proving times and multi-shard blocks on Ziren's GPU prover (it runs in Docker, which the rented box lacks; a two-deposit block did
+not prove on the CPU prover there); the leader's Render service (the image is built, `starfish-leader/Dockerfile`; the service is
+created at deployment); private moves in from the live chain (exit through a box until then); the wallet in a browser (its bindings
+compile for WebAssembly and have not run there); the security parameters.
