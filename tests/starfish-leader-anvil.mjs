@@ -131,7 +131,7 @@ async function main() {
     ...process.env, RPC_URL: RPC, TRACE_URL: RPC, BLOCKS: blocks, FROM_BLOCK: String(fromBlock), LEADER_KEY: LEADER.key, NODE_BIN, NODE_ADDR: NODE,
     TACIT_NODE_ADMIN: ADMIN, TACIT_NODE_RELATION: 'checked', TACIT_NODE_MEMPOOL: join(dir, 'mempool.json'),
     PROVER_ZIREN: `if [ -f ${dead} ]; then exit 1; fi; if [ -f ${slow} ]; then sleep 25; fi; ${NODE_BIN} native {input} {out} && node ${callsFile} {out}`, PROVER_SP1: 'stub', ZIREN_LAND: 'builtin',
-    MIN_SPENDS: '1', MAX_WAIT_SECS: '0', POLL_SECS: '1', FORCED_SOFT_SECS: '0', ARCHIVE_DIR: archive, RECLAIM_MARGIN_SECS: '10', LAND_SLACK_SECS: '5',
+    MIN_SPENDS: '1', MAX_WAIT_SECS: '0', BATCH_GWEI: '1000', POLL_SECS: '1', FORCED_SOFT_SECS: '0', ARCHIVE_DIR: archive, RECLAIM_MARGIN_SECS: '10', LAND_SLACK_SECS: '5',
     FEE_REFRESH_SECS: '2', EXIT_REST_SECS: '3', PRICE_TAC: '30000', PRICE_DAI: '3000', PRICE_WSTETH: '0.83',
   };
   const said = [];

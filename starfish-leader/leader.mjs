@@ -41,7 +41,7 @@
 //   The node takes the caps the contract holds in force (governance's `setCaps`; `capsAt` the block's time), which every block names: a deposit
 //   that would take its pool past its cap waits, and a queued one is passed over, its deposit staying pending
 //   DEPOSIT_CONFIRMATIONS  how many blocks a Deposited event must be under the head before its deposit counts (default 0: once it is mined)
-//   MIN_SPENDS (1), MAX_WAIT_SECS (20), BATCH_GWEI (0.5), BATCH_TARGET (4), BATCH_WAIT_SECS (90)  when a block is built (fees.mjs blockReady)
+//   MIN_SPENDS (1), MAX_WAIT_SECS (20), BATCH_GWEI (0: batch at any gas price), BATCH_TARGET (4), BATCH_WAIT_SECS (90)  when a block is built (fees.mjs blockReady)
 //   MAX_SPENDS      a block's own spends at most (default 45); LAND_BYTES the calldata a landing may take (default 120000, so it is one
 //                   transaction of the public mempool), PROOF_BYTES what its proofs take of that (default 1024): the node sizes a block's own
 //                   spends to what is left beside the queue entries it takes
@@ -113,7 +113,7 @@ const LAND_SLACK = Number(env.LAND_SLACK_SECS ?? 60);
 let LAND_MARGIN = env.LAND_MARGIN_SECS == null ? null : Number(env.LAND_MARGIN_SECS);
 const CONFIRMATIONS = Number(env.DEPOSIT_CONFIRMATIONS || 0);
 const MIN_SPENDS = Number(env.MIN_SPENDS || 1), MAX_WAIT = Number(env.MAX_WAIT_SECS || 20) * 1000;
-const BATCH_GWEI = Number(env.BATCH_GWEI ?? 0.5), BATCH_TARGET = Number(env.BATCH_TARGET || 4), BATCH_WAIT = Number(env.BATCH_WAIT_SECS ?? 90) * 1000;
+const BATCH_GWEI = Number(env.BATCH_GWEI ?? 0), BATCH_TARGET = Number(env.BATCH_TARGET || 4), BATCH_WAIT = Number(env.BATCH_WAIT_SECS ?? 90) * 1000;
 const MAX_SPENDS = Number(env.MAX_SPENDS || 45);
 const LAND_BYTES = Number(env.LAND_BYTES || 120_000), PROOF_BYTES = Number(env.PROOF_BYTES || 1024);
 const POLL = Number(env.POLL_SECS || 6) * 1000;
