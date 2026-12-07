@@ -18,8 +18,9 @@ Part of [Plonky3](https://github.com/Plonky3/Plonky3), dual-licensed under MIT a
 
 ## This copy
 
-Vendored for TacitBlocks v2 from Plonky3 at `0d803737b681774186cd283b1fd2d8e493655c82` (`uni-stark/src`, unchanged) with one
-addition in `src/verifier.rs`: `verify_with_preprocessed_cached`, which takes the AIR's symbolic analysis
-(`AirConstraints`) instead of recomputing it on every call, and which `verify_with_preprocessed` now calls with `None`. A
-verifier that checks many proofs of one AIR (a block program) analyses it once. `Cargo.toml` names the workspace
-dependencies explicitly.
+Vendored for TacitBlocks v2 from Plonky3 at `0d803737b681774186cd283b1fd2d8e493655c82` (`uni-stark/src`, unchanged except
+`src/verifier.rs`) with one addition there: `QuotientSizing` (the AIR's next-row check and quotient chunk count, which depend on the AIR
+and the trace height alone) and `verify_with_preprocessed_cached`, which takes a `QuotientSizing` worked out beforehand and uses it
+when it is for the proof's height (otherwise works it out as upstream does); `verify_with_preprocessed` calls it with `None`.
+Upstream works the sizing out on every verify, which walks every constraint: about 78M instructions in a zkVM. `Cargo.toml` names
+the workspace dependencies explicitly.

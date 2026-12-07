@@ -199,6 +199,10 @@ pub const MAIN_WIDTH: usize = C_CB + 9;
 
 // Public values.
 pub const PV_ROOT: usize = 0;
+/// The body hash enters no constraint: it binds the spend only because the verifier absorbs every public value into the transcript
+/// before drawing its challenges (`uni-stark`'s constraint phase), so a proof made for one body fails for any other (a test checks
+/// it). That binding is all that ties an exit's address, the memos and the amounts crossing the edge to the spender's proof; a
+/// verifier that stopped absorbing public values would let a block builder rewrite them.
 pub const PV_BODY: usize = 8;
 pub const PV_ASSET: usize = 16;
 pub const PV_NF: usize = 17;

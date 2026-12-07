@@ -576,6 +576,56 @@ where
     verify_with_preprocessed(config, air, proof, public_values, None)
 }
 
+/// What verifying proofs of one AIR at one trace height needs from the AIR's symbolic analysis: that its constraints read only the
+/// next-row columns it declares, and how many quotient chunks they take. It depends on the AIR and the height alone and is most of a
+/// verify's work, so a verifier of many proofs works it out once (`QuotientSizing::of`) and passes it to
+/// [`verify_with_preprocessed_cached`]. (Added for TacitBlocks v2; the rest of this crate is upstream.)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QuotientSizing {
+    /// The trace height (before any zero-knowledge extension) it was worked out for.
+    pub base_degree_bits: usize,
+    pub log_num_quotient_chunks: usize,
+}
+
+impl QuotientSizing {
+    /// The sizing for `air` at `2^base_degree_bits` rows, laid out as the verifier lays it out.
+    pub fn of<SC, A>(config: &SC, air: &A, base_degree_bits: usize) -> Result<Self, VerificationError<PcsError<SC>>>
+    where
+        SC: StarkGenericConfig,
+        A: Air<SymbolicAirBuilder<Val<SC>>>,
+    {
+        let layout = AirLayout {
+            preprocessed_width: air.preprocessed_width(),
+            main_width: air.width(),
+            num_public_values: air.num_public_values(),
+            num_periodic_columns: air.num_periodic_columns(),
+            ..Default::default()
+        };
+        Self::with_layout(config, air, layout, base_degree_bits)
+    }
+
+    fn with_layout<SC, A>(config: &SC, air: &A, layout: AirLayout, base_degree_bits: usize) -> Result<Self, VerificationError<PcsError<SC>>>
+    where
+        SC: StarkGenericConfig,
+        A: Air<SymbolicAirBuilder<Val<SC>>>,
+    {
+        let base_degree = 1usize << base_degree_bits;
+        let constraints = AirConstraints::<Val<SC>>::evaluate(air, layout);
+        constraints
+            .check_next_row_reads()
+            .map_err(|UndeclaredNextRowRead { trace, column }| {
+                VerificationError::UndeclaredNextRowRead {
+                    air: None,
+                    trace,
+                    column,
+                }
+            })?;
+        let log_num_quotient_chunks = constraints
+            .log_num_quotient_chunks(config.pcs().natural_domain_for_degree(base_degree), config.is_zk());
+        Ok(Self { base_degree_bits, log_num_quotient_chunks })
+    }
+}
+
 #[instrument(skip_all)]
 pub fn verify_with_preprocessed<SC, A>(
     config: &SC,
@@ -592,9 +642,8 @@ where
     verify_with_preprocessed_cached(config, air, proof, public_values, preprocessed_vk, None)
 }
 
-/// [`verify_with_preprocessed`] with the AIR's symbolic analysis given: for verifying many proofs of one AIR, analyse it once
-/// with `AirConstraints::evaluate(air, layout)` for the layout the proofs use (the same AIR, preprocessed width and public
-/// values) and pass it here. `None` analyses it on the spot. (Added for TacitBlocks v2; the rest is upstream.)
+/// [`verify_with_preprocessed`] with the quotient sizing worked out beforehand (`QuotientSizing::of`), used when it is for the
+/// proof's trace height; `None`, or another height, works it out on the spot. (Added for TacitBlocks v2.)
 #[instrument(skip_all)]
 pub fn verify_with_preprocessed_cached<SC, A>(
     config: &SC,
@@ -602,7 +651,7 @@ pub fn verify_with_preprocessed_cached<SC, A>(
     proof: &Proof<SC>,
     public_values: &[Val<SC>],
     preprocessed_vk: Option<&PreprocessedVerifierKey<SC>>,
-    constraints: Option<&AirConstraints<Val<SC>>>,
+    sizing: Option<&QuotientSizing>,
 ) -> Result<(), VerificationError<PcsError<SC>>>
 where
     SC: StarkGenericConfig,
@@ -664,26 +713,10 @@ where
     // The same symbolic evaluation checks the next-row declaration.
     // Why: with an empty declaration the next row is never opened, and the constraints fold zeros for it.
     // An AIR reading such a row would otherwise fail as an opaque evaluation mismatch.
-    let base_degree = 1usize << base_degree_bits;
-    let evaluated;
-    let constraints = match constraints {
-        Some(c) => c,
-        None => {
-            evaluated = AirConstraints::<Val<SC>>::evaluate(air, layout);
-            &evaluated
-        }
+    let log_num_quotient_chunks = match sizing {
+        Some(sizing) if sizing.base_degree_bits == base_degree_bits => sizing.log_num_quotient_chunks,
+        _ => QuotientSizing::with_layout(config, air, layout, base_degree_bits)?.log_num_quotient_chunks,
     };
-    constraints
-        .check_next_row_reads()
-        .map_err(|UndeclaredNextRowRead { trace, column }| {
-            VerificationError::UndeclaredNextRowRead {
-                air: None,
-                trace,
-                column,
-            }
-        })?;
-    let log_num_quotient_chunks = constraints
-        .log_num_quotient_chunks(pcs.natural_domain_for_degree(base_degree), config.is_zk());
     let (_, num_quotient_chunks) = checked_log_size_sum(log_num_quotient_chunks, config.is_zk())
         .ok_or_else(|| InvalidProofShapeError::QuotientDomainTooLarge {
             air: None,
