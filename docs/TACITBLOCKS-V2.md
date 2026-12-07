@@ -42,7 +42,8 @@ no upgrade path.
    chain's TAC pool for each: a deposit buys shares at the rate before its block, an exit pays at most their worth less 10 bps, and
    a spend of notes pays a fee in shares worth at least the asset's least at that rate (`MIN_FEE`: 0.00001 ETH, 0.002 TAC, 0.02 DAI,
    0.00001 wstETH). The fee's shares end, so what they are worth up to the least stays in the pool for the holders. What they are
-   worth above it is a tip, rounded down spend by spend: the block pays each asset's tips as one exit to the address it names beside
+   worth above it is a tip, paid as an exit of that worth (less 10 bps, which stays in the pool, so tipping a fee back to oneself
+   is never cheaper than exiting), rounded down spend by spend: the block pays each asset's tips as one exit to the address it names beside
    its time (word 12), or leaves them in the pool where it names none. A deposit alone has no least, so its whole fee is a tip. Each
    rate counts a few dollars' worth of pool and shares that no note holds (`VIRTUAL`: 0.001 ETH or wstETH, 1 TAC or DAI), so no
    deposit or burn sets a share's price alone; the part of every fee those shares earn stays in the pool for good, so it is kept

@@ -102,12 +102,13 @@ contract TacitBlocksV2FixtureTest is Test {
             assertEq(chain.queueDone(), chain.queued(), "every queued entry passed, taken or not");
             _paid(l);
         }
-        // ETH: 0.5 in; 0.1998 out to an address and 0.003 to the leader as the second block's tip; the 0.2972 left backs the notes
-        assertEq(chain.inChain(ETH), 29_720_000, "ETH units behind the notes");
-        assertEq(address(chain).balance, 0.2972 ether);
-        assertEq(leader.balance, 0.003 ether, "the ETH tip");
-        assertEq(tac.balanceOf(leader), 1_800_000 * UNIT, "the TAC tip");
-        assertEq(dai.balanceOf(leader), 500_000 * UNIT, "the DAI tip");
+        // ETH: 0.5 in; 0.1998 out to an address and 0.002997 to the leader as the second block's tip (0.003 above the least fees,
+        // less the exit fee on it); the 0.297203 left backs the notes
+        assertEq(chain.inChain(ETH), 29_720_300, "ETH units behind the notes");
+        assertEq(address(chain).balance, 0.297203 ether);
+        assertEq(leader.balance, 0.002997 ether, "the ETH tip");
+        assertEq(tac.balanceOf(leader), 1_798_200 * UNIT, "the TAC tip");
+        assertEq(dai.balanceOf(leader), 499_500 * UNIT, "the DAI tip");
         assertEq(wst.balanceOf(leader), 0, "no wstETH spend paid above the least");
         // every token the chain holds is what it answers for
         assertEq(tac.balanceOf(address(chain)), chain.inChain(TAC) * UNIT);

@@ -557,14 +557,16 @@ impl Pool {
         matches!((paid as u128).checked_mul(s), Some(a) if a <= worth - exit_fee(worth))
     }
 
-    /// The tip `fee` shares make: what they are worth above `min` units at the rate, in whole units rounded down, (fee * pool - min *
-    /// shares) / shares. Err when they are worth less than `min`, or when their worth is past what the counts hold.
+    /// The tip `fee` shares make, paid as an exit of what they are worth above `min` units at the rate: that worth less EXIT_FEE_BPS
+    /// of it (rounded up), in whole units rounded down. The exit fee stays in the pool, so a fee tipped back to its own spender
+    /// leaves the holders what an exit of the same value would. Err when the shares are worth less than `min`, or when their worth is
+    /// past what the counts hold.
     pub fn tip(&self, asset: usize, fee: u64, min: u128) -> Result<u64, &'static str> {
         let (p, s) = self.rate(asset);
         let too_much = "a fee worth more than the counts hold";
         let worth = (fee as u128).checked_mul(p).ok_or(too_much)?;
         let above = worth.checked_sub(min.checked_mul(s).ok_or(too_much)?).ok_or("a spend of notes pays less than the least fee")?;
-        u64::try_from(above / s).map_err(|_| too_much)
+        u64::try_from((above - exit_fee(above)) / s).map_err(|_| too_much)
     }
 
     /// The most shares `paid` units buy (`covers`), none when `paid` is past what the counts hold.

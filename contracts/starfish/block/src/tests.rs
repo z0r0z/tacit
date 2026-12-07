@@ -170,10 +170,11 @@ fn least(p: &Pool, a: usize, min: u128) -> u64 {
     (min * ss).div_ceil(pp) as u64
 }
 
-/// What `fee` shares are worth above `min` units, rounded down.
+/// What `fee` shares are worth above `min` units, less 10 bps of that (rounded up), rounded down: an exit of that value.
 fn tip_of(p: &Pool, a: usize, fee: u64, min: u128) -> u64 {
     let (pp, ss) = rate_of(p, a);
-    ((fee as u128 * pp - min * ss) / ss) as u64
+    let above = fee as u128 * pp - min * ss;
+    ((above - (above * 10).div_ceil(10_000)) / ss) as u64
 }
 
 /// Whether the rate from `before` to `after` did not fall: (P2 + V) / (S2 + V) >= (P1 + V) / (S1 + V).
@@ -239,15 +240,16 @@ fn scenario_moves_every_pool_and_publishes_its_lists() {
         exit_record(&ETH_ASSET, 19_980_000, &CAROL),
         exit_record(&DAI_ASSET, 4_995_000_000, &BOB),
         exit_record(&WSTETH_ASSET, 9_990_000, &CAROL),
-        // one tip record an asset that paid above its least: what its fees were worth above it (none in wstETH)
-        exit_record(&ETH_ASSET, 300_000, &LEADER),
-        exit_record(&TAC_ASSET, 1_800_000, &LEADER),
-        exit_record(&DAI_ASSET, 500_000, &LEADER),
+        // one tip record an asset that paid above its least: what its fees were worth above it less the exit fee on that (none in
+        // wstETH)
+        exit_record(&ETH_ASSET, 299_700, &LEADER),
+        exit_record(&TAC_ASSET, 1_798_200, &LEADER),
+        exit_record(&DAI_ASSET, 499_500, &LEADER),
     ];
     exits.sort();
     assert_eq!(two.data.exits, exits);
     // each pool lost its exits and tips; its shares lost the exits' and every fee's, so each rate rose from one for its holders
-    assert_eq!(c.state.pools, [pool(29_720_000, 29_698_000), pool(1_098_300_000, 1_097_800_000), pool(5_004_500_000, 4_995_500_000), pool(20_010_000, 19_999_000)]);
+    assert_eq!(c.state.pools, [pool(29_720_300, 29_698_000), pool(1_098_301_800, 1_097_800_000), pool(5_004_500_500, 4_995_500_000), pool(20_010_000, 19_999_000)]);
     assert!(c.state.pools.iter().all(|p| p.pool > p.shares));
     assert_eq!((two.out.pools, two.out.fee_to), (c.state.pools, LEADER));
     assert_eq!(two.out.queue_len, 5);
@@ -493,8 +495,10 @@ fn a_deposit_alone_pays_no_least_and_its_fee_is_all_tip() {
         let mut named = c.clone();
         let built = named.block_to(&[si.clone()], &[], T2, LEADER).unwrap();
         assert_eq!(built.data.deposits, vec![deposit_record(&ALL[a], 1_000_000, &s.body, 1_000_000)]);
-        assert_eq!(built.data.exits, vec![exit_record(&ALL[a], 5, &LEADER)], "five shares at a rate of one");
-        assert_eq!(named.state.pools[a], pool(p.pool + 1_000_000 - 5, p.shares + 1_000_000 - 5));
+        let tip = tip_of(&p, a, 5, 0);
+        assert_eq!(tip, 4, "five shares at a rate of one, less the exit fee on them, rounded down");
+        assert_eq!(built.data.exits, vec![exit_record(&ALL[a], tip, &LEADER)]);
+        assert_eq!(named.state.pools[a], pool(p.pool + 1_000_000 - tip, p.shares + 1_000_000 - 5));
         let mut kept = c.clone();
         kept.block(&[si], &[], T2).unwrap();
         assert_eq!(kept.state.pools[a], pool(p.pool + 1_000_000, p.shares + 1_000_000 - 5));
@@ -669,11 +673,13 @@ fn the_tip_recipient_and_every_pool_are_committed() {
     assert_eq!(words.len(), 32 * BLOCK_WORDS);
     let w12 = &words[32 * 12..32 * 13];
     assert_eq!((&w12[..4], &w12[4..24], &w12[24..]), (&[0u8; 4][..], &BOB[..], &T2.to_be_bytes()[..]));
-    // ETH's pool and shares, TAC's, DAI's, wstETH's: ETH paid its tip of 7 units out, the others did not move
+    // ETH's pool and shares, TAC's, DAI's, wstETH's: ETH paid its tip out (seven units above the least, less the exit fee on them),
+    // the others did not move
     let u = |at: usize| u64::from_be_bytes(words[at..at + 8].try_into().unwrap());
     let p = c.state.pools;
     let mut want = p;
-    want[0] = pool(p[0].pool - 7, p[0].shares - 1_007);
+    assert_eq!(tip_of(&p[0], 0, 1_007, MIN_FEE[0]), 6);
+    want[0] = pool(p[0].pool - 6, p[0].shares - 1_007);
     for a in 0..ASSETS {
         assert_eq!(pool(u(32 * 13 + 16 * a), u(32 * 13 + 16 * a + 8)), want[a]);
     }
