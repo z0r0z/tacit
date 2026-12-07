@@ -145,10 +145,13 @@ A fixed header the contract reads, ahead of the opaque proof: `anchor root (32) 
 ‖ [shares (8) ‖ amount (8) ‖ body (32)]`, then the spend's 10 public values, the proof (u32 length, bytes), a memo per output slot
 and the rest of its body. The block program takes a spend whose proof verifies and whose header matches it, and passes over anything
 else; an entry it cannot read at all (one that would stop the program, or that one leg's build refuses and the other's takes) a block
-passes over unread once the chain has been stuck on it for `SKIP_AFTER` (below), so no entry holds the chain for good. Only a
+passes over unread once the chain has been stuck on it for `skipWait()` (below), so no entry holds the chain for good. Only a
 deposit's refund address may queue the spend that takes it in. A spend proof
 measures 112 to 116 KB (no bound in the code fixes that; `MAX_FORCED_LEN` refuses a longer entry), so a forced spend is one ordinary transaction (`MAX_FORCED_LEN` = 124 KiB, which leaves room under the
-public mempool's 128 KB limit on a whole transaction for the call's framing and the transaction's own fields).
+public mempool's 128 KB limit on a whole transaction for the call's framing and the transaction's own fields). An entry must also be
+at least `MIN_FORCED_LEN` long, fixed at deployment (the deploy script sets 64 KiB and accepts 32 to 96 KiB): every entry a block
+can take carries a spend proof, so the floor costs a real spend nothing, while each junk entry pays for its bytes. Whoever proves
+blocks reads up to `MAX_FORCED` entries a block, so this is what bounds the work junk can push onto it.
 
 **When an entry must be reached.** A block names its own time (word 12), at most `TIME_WINDOW` (1 hour) before it lands and no
 earlier than the last block's. An entry is overdue once it has waited `FORCE_DELAY` by that time, or `FORCE_DELAY` + `OVERDUE_SLACK`
@@ -761,8 +764,9 @@ The tests pin fixed vectors (seed 07…07), and `vectors.mjs` reproduces them wi
 "tacit-v2-memo-entropy" ‖ output slot). One spend built twice is the same spend, byte for byte; two different spends share no
 randomness.
 
-**Scanning.** Each landed block in order: its leaves, memos, nullifiers and deposit records as the landing contract's calldata carries
-them, and the note root its `Landed` event names. The wallet opens every memo; where one opens, it recomputes the leaf for each asset
+**Scanning.** Each landed block in order: its leaves, memos, nullifiers and deposit records as its `Published` event carries them
+(the block's public values and every list it landed with, emitted by the contract itself, so a landing sent through another
+contract reads the same), and the note root its `Landed` event names. The wallet opens every memo; where one opens, it recomputes the leaf for each asset
 with its owner key, the value and rho, and a match at output i is its note at the tree's length before the block plus i. It keeps the
 tree's frontier and, for each note it owns, a Merkle path that every later append moves (a right sibling the new leaves fall under is
 one of the nodes the append computes), so it never stores the tree. A note is spent when its nullifier is published, and keeps the
