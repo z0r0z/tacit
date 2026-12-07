@@ -107,7 +107,7 @@ blob path, ERC-20 listing, and every BN254 constant.
 | 8 | exits list hash: asset ‖ amount ‖ address (96 B), the tips among them |
 | 9 | the spend relation's id (`SPEND_VK`) |
 | 10, 11 | queue position after, queue hash there |
-| 12 | 4 zero bytes, who the block's tips are paid to (20 bytes), the block time (both the prover's choice: see below) |
+| 12 | how many queue entries the block passed over unread (u32), who the block's tips are paid to (20 bytes), the block time (these two the prover's choice: see below) |
 | 13 | ETH pool, ETH shares, TAC pool, TAC shares (u64 each) |
 | 14 | DAI pool, DAI shares, wstETH pool, wstETH shares (u64 each) |
 
@@ -117,46 +117,72 @@ value it keeps for that asset's notes (`inChain`), so a block that says otherwis
 Word 12's time and tips address are whoever proves the block's free choice; the block program reads neither. The contract holds the
 time within `TIME_WINDOW` before the landing and no earlier than the last block's (it judges which queued entries are overdue,
 below), and refuses tips named to itself or a token it holds, where nothing paid could be passed on; zero leaves the tips in the
-pools.
+pools. Its first four bytes count the queue entries the block passed over unread, which the program sets from its input and the
+contract allows only once the chain is stuck (Forced spends, below).
 
 ## Forced spends
 
 A fixed header the contract reads, ahead of the opaque proof: `anchor root (32) ‖ asset (32) ‖ flags (1: bit 0 deposit, bit 1 exit)
 ‖ [shares (8) ‖ amount (8) ‖ body (32)]`, then the spend's 10 public values, the proof (u32 length, bytes), a memo per output slot
 and the rest of its body. The block program takes a spend whose proof verifies and whose header matches it, and passes over anything
-else, so no entry can make a block unlandable. Only a deposit's refund address may queue the spend that takes it in. A spend proof
+else; an entry it cannot read at all (one that would stop the program, or that one leg's build refuses and the other's takes) a block
+passes over unread once the chain has been stuck on it for `SKIP_AFTER` (below), so no entry holds the chain for good. Only a
+deposit's refund address may queue the spend that takes it in. A spend proof
 is at most about 116 KB, so a forced spend is one ordinary transaction (`MAX_FORCED_LEN` = 124 KiB, which leaves room under the
 public mempool's 128 KB limit on a whole transaction for the call's framing and the transaction's own fields).
 
 **When an entry must be reached.** A block names its own time (word 12), at most `TIME_WINDOW` (1 hour) before it lands and no
 earlier than the last block's. An entry is overdue once it has waited `FORCE_DELAY` by that time, or `FORCE_DELAY` + `OVERDUE_SLACK`
-(10 minutes) by the clock, and every block reaches each overdue entry or takes `MAX_FORCED` (16) of them. So an entry posted while a
+(10 minutes) by the clock, and every block reaches each overdue entry or reads `MAX_FORCED` (16) of them (those it passes over
+unread, below, count nothing toward that). So an entry posted while a
 block is proven makes the block late only if proving and landing take longer than `FORCE_DELAY` + `OVERDUE_SLACK`, and the bound is
 that: any landing `FORCE_DELAY` + `OVERDUE_SLACK` or more after an entry was posted reaches it, or takes 16 entries ahead of it. In
 the leader's turn, while an entry has waited `FORCE_DELAY` + `WINDOW` (`backlogged`), anyone may land, and only a block that reaches
 past that entry.
 
-**Escape from a poisoned queue (design, not built).** The verifier's guards (`tacit_spend_v2::read`, below) make a queued proof that
-stops a guest very unlikely, but a stuck queue would freeze every note, so the chain needs a way past one that no one has to
-govern. The design, for whoever changes the landing contract and the block program next:
+**Escape from a poisoned queue.** The verifier's guards (`tacit_spend_v2::read`, below) make a queued proof that stops a guest
+very unlikely, but a stuck queue would freeze every note, so the chain has a way past one that no one has to govern:
 
-1. **The block program passes over entries unread.** `BlockIn` gains, ahead of the posted entries it reads, the payload hashes of
-   `skip` entries it does not; `choose` steps the queue's hash chain over those hashes (`queue_step`) before the rest, and never
-   sees their bytes. The count goes in the four spare bytes of word 12 (ahead of whom the tips are paid to and the block time). The
-   queue hash after the block still has to be the contract's `queueHash` at the new position, so a hash that is not the posted
-   payload's cannot pass: skipping moves the queue past exactly what was posted, without parsing it.
-2. **The contract allows it only after a long stall.** `land` reads the count and requires each skipped entry, from the first one
-   no block has reached, to have been overdue for `SKIP_AFTER` (`queuedAt[j] + FORCE_DELAY + SKIP_AFTER` at most the block's time
-   and the chain's). An overdue entry must be reached by any block that lands, so an entry overdue that long means no block has
-   landed in that time: the chain is stuck on it, or no one proved at all. `SKIP_AFTER` should be long (7 days, as `STUCK_AFTER`).
-3. **What a skipped entry loses.** Nothing but its place: a forced spend is posted again; a forced deposit stays pending (its
-   `forced` mark is behind the queue, so its refund address may force it again or reclaim it after `RECLAIM_AFTER`). A leader that
-   wanted to drop an honest entry this way would have to stop every block for `SKIP_AFTER`, and anyone may land after the window.
-4. **Both legs at once.** A proof that only one leg's guest refuses stops the chain the same way (the legs would commit different
-   words for every block that reads it); skipping it unread clears it in both.
+1. **The block program passes over entries unread.** `BlockIn` carries, after the leader's own spends and ahead of the posted
+   entries it reads, the payload hashes (SHA-256 of each `force` payload) of the queue's next entries it does not read: a u32
+   count, then 32 bytes each. `choose` steps the queue's hash chain over those hashes (`queue_step`) before the entries it reads,
+   and never sees their bytes; a block of nothing but entries passed over is a block. The count goes in word 12's first four bytes
+   (big-endian), ahead of whom the tips are paid to and the block time. The queue hash after the block still has to be the
+   contract's `queueHash` at the new position, so a hash that is not the posted payload's cannot pass: the block moves the queue
+   past exactly what was posted, without parsing it. An entry passed over costs the program's input 32 bytes however long it is.
+2. **The contract allows it only once the chain is stuck.** `land` reads the count (`skip`) and refuses the block (`BadSkip`)
+   unless, by the block's own time `t` (at most the clock): the block reached at least `skip` entries (`skip <= done - queueDone`,
+   so none past the queue's end); nothing has landed for `SKIP_AFTER` (7 days: `t >= lastLanded + SKIP_AFTER`); the first entry no
+   block had reached has waited overdue for all of it (`t >= queuedAt[queueDone] + FORCE_DELAY + SKIP_AFTER`); and the last entry
+   passed over is overdue (`t >= queuedAt[queueDone + skip - 1] + FORCE_DELAY`, so every one is, `queuedAt` never falling). The
+   entries after them are judged as ever: the block reaches every overdue one or reads `MAX_FORCED` of them, and those passed over
+   count nothing toward that. The second and third conditions are `stuck` without retirement: every landing must reach an overdue
+   entry, so they hold only when no block has landed for a week while an entry was due.
+3. **What an entry passed over loses.** Nothing but its place: a forced spend is posted again; a forced deposit stays pending (its
+   `forced` mark is behind the queue, so its refund address may force it again, or reclaim it once `RECLAIM_AFTER` has passed). A
+   leader that wanted to drop an honest entry this way would have to stop every block for `SKIP_AFTER`, and anyone may land after
+   the window, reading it.
+4. **Both legs at once.** A proof that only one leg's guest refuses stops the chain the same way (the legs commit different words
+   for every block that reads it); passing it over unread clears it in both.
 
-It is not built here because it changes `land` and the block program's input and words, which other work on the contract and the
-program is changing at the same time.
+The first design asked each entry passed over to have been overdue for `SKIP_AFTER` itself. Two cases made that the wrong rule. An
+entry posted while the chain is stuck on another is overdue once that one may be passed over, so no block may leave it unreached,
+yet it has not waited `SKIP_AFTER`: passing over the first alone is refused as leaving an overdue entry, and passing over both as
+too soon, so whoever posted a fresh poison every few days would hold the chain for good. And under `MAX_FORCED` an entry may wait
+overdue for a week behind a flood while blocks land, reading 16 entries each; the per-entry rule would let a block pass it over with
+no stall at all. The rule as built asks for what the design's argument rested on (a week with no landing while the first entry
+waited overdue) and of each entry passed over only that it be overdue, so a run of poisons is passed over together and a flood is
+read.
+
+Tests: in the block program (`src/tests/escape.rs`), a block passing over the queue's next k entries moves the queue exactly where
+the contract chained them, says k in word 12, takes none of them (a sound deposit among them stays pending) and holds none of their
+bytes in its input; an entry that stops the program (a relation whose verifier panics on its proof) or that one leg refuses (two
+relations disagreeing on it) is passed over unread and both legs commit the block's words. On the contract (`TacitBlocksV2.t.sol`),
+each condition at its edge, by the block's time and not the clock; a count past what the block reached or the queue's end, or a
+queue hash not the contract's, refused; poisons posted one after another passed over together; neither an idle chain nor a flooded
+queue lets a block pass over anything; entries passed over count nothing toward `MAX_FORCED`; a deposit whose spend is passed over
+queued again or reclaimed. The fuzz suite checks the rule against a model of it, the invariant suite lands blocks that pass entries
+over after stalls, and the engine's runs stall and pass entries over (below).
 
 **Reviewed before an audit (12-07).** An outside-the-code review of the contracts found, among others, that one forced TAC deposit
 past u64 would have made every later block unprovable; that an entry posted while a block was proven could make it late; and that a
@@ -185,15 +211,20 @@ that cross the edge and the spender's salt. A deposit names the body hash, so it
 SHA-256("tacit-v2-deposit-nf" ‖ body). The body hash is SHA-256 with the top two bits of each 4-byte word cleared, so it is eight
 values of a 31-bit field.
 
-**Checked against the contract.** The crate's test `fixture` builds two blocks on a chain whose DAI and wstETH pools are capped
+**Checked against the contract.** The crate's test `fixture` builds three blocks on a chain whose DAI and wstETH pools are capped
 (deposits in all four assets, the ETH and wstETH ones forced through the queue, junk in the queue, a DAI deposit forced past DAI's
 cap and passed over; then exits and transfers in ETH, TAC and DAI, some paying the least fee and some tipping the leader the block
-names, a wstETH exit forced through the queue, a queued double spend passed over) and writes
-`contracts/starfish/test/fixtures/tacit-blocks-v2.json`; `TacitBlocksV2Fixture.t.sol` lands both on the contract and checks the
-state, every asset's pool, what the contract holds of each, the tips and every payout. Either side drifting breaks one of the two. A
-seeded run of a few hundred random blocks (deposits, sends and exits in every asset, some queued, tips paid or kept, then every note
-that can pay its way out exiting) checks after each block, in each asset, that the pool is at least the shares, the rate never
-falls, the shares are the notes' and the pool is what came in less what went out.
+names, a wstETH exit forced through the queue, a queued double spend passed over; then, a week and ten minutes after the second,
+a block passing over unread junk and the spend of an ETH deposit, and reading a DAI send after them) and writes
+`contracts/starfish/test/fixtures/tacit-blocks-v2.json`; `TacitBlocksV2Fixture.t.sol` lands all three on the contract and checks the
+state, every asset's pool, what the contract holds of each, the tips and every payout, that the third block's words naming a second
+earlier are refused, and that the deposit it passed over may be queued again or reclaimed. Either side drifting breaks one of the
+two. A seeded run of a few hundred random blocks (deposits, sends and exits in every asset, some queued, tips paid or kept, stalls
+of a week or more with entries waiting, after which a block may pass the next overdue entries over, then every note that can pay its
+way out exiting) checks after each block, in each asset, that the pool is at least the shares, the rate never falls, the shares are
+the notes' and the pool is what came in less what went out (`src/tests/engine.rs`). Its runs, smaller, are the replay fixture
+(`tacit-blocks-v2-random.dat`, version 3) that `TacitBlocksV2Replay.t.sol` lands block by block; each block that passes entries
+over comes with its words naming the moment before it could, which the contract must refuse.
 
 ## The spend relation (`contracts/starfish/spend`)
 
@@ -446,7 +477,10 @@ What one block takes, as the end-to-end run did it by hand (`contracts/starfish/
    verify, about 2 ms, and the block program's `effects` against the current state) and holds it.
 2. **Build the block.** Up to about 45 of its own spends (the transaction cap; the largest tips first), then the contract's queue
    entries it must reach (`force` payloads, with `members` answers from its full nullifier tree), `plan` for the nullifier witnesses,
-   and the `BlockIn` bytes. The note tree and the nullifier tree are kept in full (the bench's `Chain` is the shape of it).
+   and the `BlockIn` bytes. The note tree and the nullifier tree are kept in full (the bench's `Chain` is the shape of it). Only
+   when an entry stops a block (both legs' executors run on the candidate, and one fails or their words differ) and the contract's
+   rule allows it at the block's time does the leader pass over the shortest run of the queue's next entries that holds every such
+   entry, giving their payload hashes in place of their bytes; the honest entries in that run lose their place.
 3. **Prove both legs from the same bytes.** SP1 to Groth16 (the live chain's GPU prover); Ziren compressed then compact shrink on
    Ziren's GPU prover (Docker, 24 GB of VRAM, compute capability 8.6 or more), the packet in the zero-run transport. A block's words
    do not depend on the spend proofs' blinding, so the two provers can run in parallel.

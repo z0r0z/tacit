@@ -1093,6 +1093,230 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         assertEq(chain.dropping(), 1);
     }
 
+    // ── escape from a poisoned queue ──
+
+    /// A block may pass the queue's next entries over unread only once the chain is stuck by the block's own time: nothing landed
+    /// for SKIP_AFTER and the first entry no block reached overdue for all of it. A second before, a block that passes the entry
+    /// over is refused, and so is one that leaves it unreached (it is overdue); a block naming that second is refused however late
+    /// it lands. From then on it lands, and the queue moves past the entry. An entry posted after cannot be passed over: the chain
+    /// has just landed, and a block must read it.
+    function test_aBlockPassesAnEntryOverOnlyOnceTheChainIsStuck() public {
+        uint256 t = T0;
+        _poison(hex"01");
+        uint256 edge = t + 10 minutes + 7 days;
+        assertEq(chain.SKIP_AFTER(), 7 days);
+        vm.warp(edge - 1);
+        Blk memory b;
+        b.time = edge - 1;
+        _check(alice, _skipping(b, 1, 1), b, TacitBlocksV2.BadSkip.selector);
+        _check(alice, _wordsUpTo(b, 0), b, TacitBlocksV2.QueueOverdue.selector);
+        vm.warp(edge + 30 minutes);
+        _check(alice, _skipping(b, 1, 1), b, TacitBlocksV2.BadSkip.selector);
+        b.time = edge;
+        _check(alice, _skipping(b, 1, 1), b, bytes4(0));
+        assertEq(chain.queueDone(), 1);
+        _poison(hex"02");
+        vm.warp(edge + 50 minutes);
+        b.time = edge + 50 minutes;
+        _check(alice, _skipping(b, 2, 1), b, TacitBlocksV2.BadSkip.selector);
+        _check(alice, _wordsUpTo(b, 1), b, TacitBlocksV2.QueueOverdue.selector);
+        _check(alice, _wordsUpTo(b, 2), b, bytes4(0));
+    }
+
+    /// Each part of the stuck rule can be the one that binds: the last landing, the first entry passed over, or the last one.
+    function test_eachPartOfTheStuckRuleBinds() public {
+        uint256 t = T0;
+        uint256 snap = vm.snapshotState();
+        // the last landing: a block naming a time before the entry was overdue lands later and leaves it unreached
+        _poison(hex"01");
+        vm.warp(t + 1198);
+        Blk memory b;
+        b.time = t + 599;
+        _check(alice, _wordsUpTo(b, 0), b, bytes4(0));
+        _skipEdge(t + 7 days + 1198, 1, 1);
+        vm.revertToState(snap);
+        // the first entry passed over: posted a day after the last landing
+        vm.warp(t + 1 days);
+        _poison(hex"01");
+        _skipEdge(t + 8 days + 10 minutes, 1, 1);
+        vm.revertToState(snap);
+        // the last entry passed over: posted after the first was stuck, it must be overdue too; the first alone may go before
+        vm.warp(t);
+        _poison(hex"01");
+        vm.warp(t + 8 days);
+        _poison(hex"02");
+        uint256 inner = vm.snapshotState();
+        vm.warp(t + 8 days + 10 minutes - 1);
+        Blk memory c;
+        c.time = t + 8 days + 10 minutes - 1;
+        _check(alice, _skipping(c, 1, 1), c, bytes4(0));
+        vm.revertToState(inner);
+        _skipEdge(t + 8 days + 10 minutes, 2, 2);
+    }
+
+    /// Entries posted one after another, each stopping the program, are passed over together: an entry posted while the chain was
+    /// stuck on another is overdue once that one may be passed over, and no block may leave it unreached, so a block passes both.
+    function test_poisonedEntriesPostedOneAfterAnotherArePassedOverTogether() public {
+        uint256 t = T0;
+        _poison(hex"01");
+        vm.warp(t + 6 days);
+        _poison(hex"02");
+        uint256 edge = t + 7 days + 10 minutes;
+        vm.warp(edge);
+        Blk memory b;
+        b.time = edge;
+        _check(alice, _skipping(b, 1, 1), b, TacitBlocksV2.QueueOverdue.selector);
+        _check(alice, _skipping(b, 2, 2), b, bytes4(0));
+        assertEq(chain.queueDone(), 2);
+    }
+
+    /// An idle chain is no stuck one: a month with no landing lets no block pass over an entry posted at its end, which must wait
+    /// overdue for SKIP_AFTER like any other; a block reads it.
+    function test_anIdleChainPassesNoFreshEntryOver() public {
+        uint256 t = T0;
+        vm.warp(t + 30 days);
+        _poison(hex"01");
+        vm.warp(t + 30 days + 20 minutes);
+        Blk memory b;
+        b.time = t + 30 days + 20 minutes;
+        _check(alice, _skipping(b, 1, 1), b, TacitBlocksV2.BadSkip.selector);
+        _check(alice, _wordsUpTo(b, 0), b, TacitBlocksV2.QueueOverdue.selector);
+        _check(alice, _wordsUpTo(b, 1), b, bytes4(0));
+    }
+
+    /// A flooded queue is no stuck chain: an entry left overdue for SKIP_AFTER behind MAX_FORCED-sized blocks cannot be passed over
+    /// while blocks land, and a block reads it.
+    function test_aFloodedQueueIsNoStuckChain() public {
+        uint256 t = T0;
+        for (uint256 i; i < 33; ++i) {
+            _poison(abi.encodePacked(uint8(i)));
+        }
+        vm.warp(t + 1 hours);
+        Blk memory b;
+        b.time = t + 1 hours;
+        _check(alice, _wordsUpTo(b, 16), b, bytes4(0));
+        vm.warp(t + 3 days);
+        b.time = t + 3 days;
+        _check(alice, _wordsUpTo(b, 32), b, bytes4(0));
+        vm.warp(t + 7 days + 10 minutes);
+        b.time = t + 7 days + 10 minutes;
+        _check(alice, _skipping(b, 33, 1), b, TacitBlocksV2.BadSkip.selector);
+        _check(alice, _wordsUpTo(b, 33), b, bytes4(0));
+    }
+
+    /// Entries passed over count nothing toward MAX_FORCED: a block that passes some over still reads every overdue entry after
+    /// them, or MAX_FORCED of them.
+    function test_entriesPassedOverCountNothingTowardMaxForced() public {
+        uint256 t = T0;
+        for (uint256 i; i < 40; ++i) {
+            _poison(abi.encodePacked(uint8(i)));
+        }
+        vm.warp(t + 7 days + 10 minutes);
+        Blk memory b;
+        b.time = t + 7 days + 10 minutes;
+        _check(alice, _skipping(b, 16, 16), b, TacitBlocksV2.QueueOverdue.selector);
+        _check(alice, _skipping(b, 31, 16), b, TacitBlocksV2.QueueOverdue.selector);
+        uint256 snap = vm.snapshotState();
+        _check(alice, _skipping(b, 40, 40), b, bytes4(0));
+        vm.revertToState(snap);
+        _check(alice, _skipping(b, 32, 16), b, bytes4(0));
+        assertEq(chain.queueDone(), 32);
+    }
+
+    /// The count must be borne out by the queue: no more than the block reached, so none past the queue's end, however large; and
+    /// the queue hash the block reached is the contract's at its position, so a block given a wrong hash for an entry it passed over
+    /// (its queue ends elsewhere) is refused.
+    function test_aCountTheQueueDoesNotBearOutIsRefused() public {
+        uint256 t = T0;
+        _poison(hex"01");
+        _poison(hex"02");
+        vm.warp(t + 7 days + 10 minutes);
+        Blk memory b;
+        b.time = t + 7 days + 10 minutes;
+        _check(alice, _skipping(b, 0, 1), b, TacitBlocksV2.BadSkip.selector);
+        _check(alice, _skipping(b, 1, 2), b, TacitBlocksV2.BadSkip.selector);
+        _check(alice, _skipping(b, 2, 3), b, TacitBlocksV2.BadSkip.selector);
+        _check(alice, _skipping(b, 2, type(uint32).max), b, TacitBlocksV2.BadSkip.selector);
+        bytes32[15] memory w = abi.decode(_skipping(b, 2, 2), (bytes32[15]));
+        w[10] = bytes32(uint256(3));
+        _check(alice, abi.encode(w), b, TacitBlocksV2.BadQueue.selector);
+        w[10] = bytes32(uint256(2));
+        w[11] = sha256(abi.encodePacked("tacit-v2-queue", chain.queueHash(1), sha256(hex"00")));
+        _check(alice, abi.encode(w), b, TacitBlocksV2.BadQueue.selector);
+        _check(alice, _skipping(b, 2, 2), b, bytes4(0));
+    }
+
+    /// A forced deposit whose spend is passed over loses only its place: the deposit stays pending, and its refund address may
+    /// queue the spend again (which a block then takes in) or reclaim it, neither of which it could while the entry was ahead.
+    function test_aDepositWhoseSpendIsPassedOverIsQueuedAgainOrReclaimed() public {
+        uint256 t = T0;
+        bytes32 body = bytes32(uint256(9));
+        _deposit(ETH, 1e6, 1e6, body);
+        bytes memory spend = abi.encodePacked(bytes32(0), ETH, uint8(1), uint64(1e6), uint64(1e6), body, hex"c0ffee");
+        vm.prank(alice);
+        chain.force(spend);
+        bytes32 key = chain.depositKey(ETH, 1e6, 1e6, body, alice);
+        uint256 edge = t + 7 days + 10 minutes;
+        vm.warp(edge);
+        vm.prank(alice);
+        vm.expectRevert(TacitBlocksV2.DepositQueued.selector);
+        chain.force(spend);
+        vm.expectRevert(TacitBlocksV2.DepositQueued.selector);
+        chain.reclaim(ETH, 1e6, 1e6, body, alice);
+        Blk memory b;
+        b.time = edge;
+        _check(alice, _skipping(b, 1, 1), b, bytes4(0));
+        (address refund,, uint56 forced) = chain.pending(key);
+        assertEq(refund, alice, "still pending");
+        assertEq(forced, 1);
+        assertEq(chain.pendingIn(ETH), 1e6);
+        uint256 snap = vm.snapshotState();
+        vm.prank(alice);
+        chain.force(spend);
+        (,, forced) = chain.pending(key);
+        assertEq(forced, 2);
+        vm.expectRevert(TacitBlocksV2.DepositQueued.selector);
+        chain.reclaim(ETH, 1e6, 1e6, body, alice);
+        Blk memory c;
+        c.time = edge;
+        c.deposits = _dep(ETH, 1e6, 1e6, body);
+        (c.pool[0], c.shares[0]) = (1e6, 1e6);
+        _check(alice, _wordsUpTo(c, 2), c, bytes4(0));
+        (refund,,) = chain.pending(key);
+        assertEq(refund, address(0), "taken in");
+        assertEq(chain.pendingIn(ETH), 0);
+        vm.revertToState(snap);
+        uint256 before = alice.balance;
+        chain.reclaim(ETH, 1e6, 1e6, body, alice);
+        assertEq(alice.balance - before, 1e6 * UNIT);
+        assertEq(chain.pendingIn(ETH), 0);
+    }
+
+    /// Bob posts an entry no block can read (none the stub verifiers could tell from another), told apart by `tag`.
+    function _poison(bytes memory tag) internal {
+        vm.prank(bob);
+        chain.force(abi.encodePacked(bytes32(0), ETH, uint8(0), tag));
+    }
+
+    /// `_wordsUpTo(b, done)` for a block that passed over the first `skip` of the entries it reached, unread.
+    function _skipping(Blk memory b, uint256 done, uint256 skip) internal view returns (bytes memory) {
+        bytes32[15] memory w = abi.decode(_wordsUpTo(b, done), (bytes32[15]));
+        w[12] |= bytes32(skip << 224);
+        return abi.encode(w);
+    }
+
+    /// A block passing over `skip` entries to `done` is refused one second before `edge`, by its time and the clock, and lands at it.
+    function _skipEdge(uint256 edge, uint256 done, uint256 skip) internal {
+        vm.warp(edge - 1);
+        Blk memory b;
+        b.time = edge - 1;
+        _check(alice, _skipping(b, done, skip), b, TacitBlocksV2.BadSkip.selector);
+        vm.warp(edge);
+        b.time = edge;
+        _check(alice, _skipping(b, done, skip), b, bytes4(0));
+        assertEq(chain.queueDone(), done);
+    }
+
     /// `from` lands `w` with `b`'s lists, which `why` refuses (none: it lands, and the chain moves).
     function _check(address from, bytes memory w, Blk memory b, bytes4 why) internal {
         TacitBlocksV2.Lists memory l = _lists(b);

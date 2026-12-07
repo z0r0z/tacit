@@ -64,6 +64,9 @@ contract V2Handler is Test {
     /// The time the last block named.
     uint256 public lastTime;
     uint256 public height;
+    /// Blocks that passed queue entries over unread, and the entries they passed over.
+    uint256 public skips;
+    uint256 public skipped;
     bytes32[] public roots;
     uint8 public dropping;
     uint256 public dropAt;
@@ -313,7 +316,7 @@ contract V2Handler is Test {
         uint256 spoil;
     }
 
-    /// What a block publishes, and the words it lands with.
+    /// What a block publishes, and the words it lands with (`skip`: how many queue entries it passed over unread).
     struct Blk {
         uint256 t;
         address feeTo;
@@ -323,10 +326,18 @@ contract V2Handler is Test {
         address[] refunds;
         uint256[4] pool;
         uint256[4] shares;
+        uint256 skip;
     }
 
-    /// A block: a time within TIME_WINDOW before now and no earlier than the last block's; as far through the queue as leaves nothing
-    /// overdue (judged at its time, or OVERDUE_SLACK behind the clock where that is later) or MAX_FORCED taken; some pending deposits
+    /// Whether, by the books, a block naming time `t` finds the chain stuck, so that it may pass queue entries over unread: nothing
+    /// landed for SKIP_AFTER, and the first entry no block has reached overdue for all of it.
+    function _stuckBy(uint256 t) internal view returns (bool) {
+        return queueDone < queued && t >= lastLanded + 7 days && t >= queuedAt[queueDone] + FORCE_DELAY + 7 days;
+    }
+
+    /// A block: a time within TIME_WINDOW before now and no earlier than the last block's; when the chain is stuck by that time, now
+    /// and then passing over some of the queue's next entries overdue by then, unread; as far through the queue as leaves nothing
+    /// overdue (judged at its time, or OVERDUE_SLACK behind the clock where that is later) or MAX_FORCED read; some pending deposits
     /// taken in, each while its pool stays within its cap (the rest passed over), with their refund addresses; some exits, to anyone
     /// or a dead end. Now and then a spoiled copy of it goes first, refused with the error the rules name.
     function land(LandArgs memory x) external {
@@ -335,8 +346,13 @@ contract V2Handler is Test {
         b.t = time - bound(x.back, 0, time - lo);
         b.feeTo = actors[x.seed % actors.length];
         uint256 judged = time > b.t + OVERDUE_SLACK ? time - OVERDUE_SLACK : b.t;
-        b.done = queueDone + bound(x.reach, 0, queued - queueDone);
-        if (b.done < queued && judged >= queuedAt[b.done] + FORCE_DELAY && b.done - queueDone < 16) b.done = queued;
+        if (_stuckBy(b.t) && x.seed % 4 != 0) {
+            uint256 overdue;
+            while (queueDone + overdue < queued && queuedAt[queueDone + overdue] + FORCE_DELAY <= b.t) ++overdue;
+            b.skip = bound(x.seed >> 8, 1, overdue);
+        }
+        b.done = queueDone + bound(x.reach, b.skip, queued - queueDone);
+        if (b.done < queued && judged >= queuedAt[b.done] + FORCE_DELAY && b.done - queueDone - b.skip < 16) b.done = queued;
         // in the leader's window, while an entry is backlogged, only a block past it
         if (time < lastLanded + WINDOW && queueDone < queued && time >= queuedAt[queueDone] + FORCE_DELAY + WINDOW && b.done == queueDone) b.done = queued;
         b.pool = inChain;
@@ -386,6 +402,7 @@ contract V2Handler is Test {
         _credit(b.exits);
         inChain = b.pool;
         queueDone = b.done;
+        if (b.skip != 0) (skips, skipped) = (skips + 1, skipped + b.skip);
         lastLanded = time;
         lastTime = b.t;
         height += 1;
@@ -414,7 +431,8 @@ contract V2Handler is Test {
 
     /// Now and then, a copy of `b` spoiled one way, refused with the error the rules name: a time before the last block's, tips to
     /// a dead end, a refund address no deposit is kept for, a refunds list that is not one per deposit, a deposit taking its pool
-    /// past the cap, or an overdue entry left behind.
+    /// past the cap, an overdue entry left behind, or entries passed over unread where they may not be (before the chain is stuck,
+    /// or more than the block reached).
     function _spoiled(Blk memory b, uint256 spoil, uint256 judged, uint256 over) internal {
         uint256 s = spoil % 8;
         Blk memory c = _copyBlk(b);
@@ -448,8 +466,11 @@ contract V2Handler is Test {
             c.refunds = r;
             why = abi.encodeWithSelector(TacitBlocksV2.OverCap.selector);
         } else if (s == 6 && queueDone < queued && judged >= queuedAt[queueDone] + FORCE_DELAY) {
-            c.done = queueDone;
+            (c.done, c.skip) = (queueDone, 0);
             why = abi.encodeWithSelector(TacitBlocksV2.QueueOverdue.selector);
+        } else if (s == 7 && c.done > queueDone) {
+            c.skip = _stuckBy(c.t) ? c.done - queueDone + 1 : 1 + (spoil / 8) % (c.done - queueDone);
+            why = abi.encodeWithSelector(TacitBlocksV2.BadSkip.selector);
         }
         if (why.length == 0) return;
         bytes memory words = _words(c);
@@ -459,7 +480,7 @@ contract V2Handler is Test {
     }
 
     function _copyBlk(Blk memory b) internal pure returns (Blk memory c) {
-        c = Blk(b.t, b.feeTo, b.done, b.deposits, b.exits, new address[](b.refunds.length), b.pool, b.shares);
+        c = Blk(b.t, b.feeTo, b.done, b.deposits, b.exits, new address[](b.refunds.length), b.pool, b.shares, b.skip);
         for (uint256 k; k < b.refunds.length; ++k) {
             c.refunds[k] = b.refunds[k];
         }
@@ -479,7 +500,7 @@ contract V2Handler is Test {
         w[9] = SPEND_VK;
         w[10] = bytes32(b.done);
         w[11] = chain.queueHash(b.done);
-        w[12] = bytes32((uint256(uint160(b.feeTo)) << 64) | b.t);
+        w[12] = bytes32((b.skip << 224) | (uint256(uint160(b.feeTo)) << 64) | b.t);
         w[13] = bytes32((b.pool[0] << 192) | (b.shares[0] << 128) | (b.pool[1] << 64) | b.shares[1]);
         w[14] = bytes32((b.pool[2] << 192) | (b.shares[2] << 128) | (b.pool[3] << 64) | b.shares[3]);
         return abi.encode(w);
@@ -530,6 +551,11 @@ contract V2Handler is Test {
 
     function warp(uint256 dt) external {
         _warp(bound(dt, 1, 3 days));
+    }
+
+    /// A week or more with nothing landed, after which the chain may be stuck and a block pass queue entries over.
+    function stall(uint256 dt) external {
+        _warp(bound(dt, 7 days, 8 days));
     }
 
     function _warp(uint256 dt) internal {
@@ -710,10 +736,11 @@ contract TacitBlocksV2InvariantTest is Test {
         boxes = new TacitV2Boxes(chain);
         handler = new V2Handler(chain, boxes, tac, dai, wst, address(0x60F), caps, 1_800_000_000);
         targetContract(address(handler));
-        bytes4[] memory s = new bytes4[](15);
+        bytes4[] memory s = new bytes4[](16);
         (s[0], s[1], s[2], s[3], s[4]) = (V2Handler.deposit.selector, V2Handler.reclaim.selector, V2Handler.force.selector, V2Handler.land.selector, V2Handler.withdraw.selector);
         (s[5], s[6], s[7], s[8], s[9]) = (V2Handler.donate.selector, V2Handler.warp.selector, V2Handler.scheduleDrop.selector, V2Handler.cancelDrop.selector, V2Handler.drop.selector);
         (s[10], s[11], s[12], s[13], s[14]) = (V2Handler.retire.selector, V2Handler.switchTac.selector, V2Handler.boxPay.selector, V2Handler.boxComplete.selector, V2Handler.boxReclaim.selector);
+        s[15] = V2Handler.stall.selector;
         targetSelector(FuzzSelector(address(handler), s));
     }
 

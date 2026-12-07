@@ -5,11 +5,13 @@ import {Test} from "forge-std/Test.sol";
 import {TacitBlocksV2} from "../src/TacitBlocksV2.sol";
 import {BlockVerifierStub, TurnsStub, TokenV2} from "./TacitBlocksV2.t.sol";
 
-/// @notice Lands what the block program makes: test/fixtures/tacit-blocks-v2.json holds two blocks as `contracts/starfish/block`
+/// @notice Lands what the block program makes: test/fixtures/tacit-blocks-v2.json holds three blocks as `contracts/starfish/block`
 ///         (tacit-block-v2, its test `fixture`) commits and publishes them under a stand-in relation. The block proofs are stubs;
 ///         what this checks is that the contract and the program agree on every word and list: the genesis state with its caps,
 ///         deposit records in every asset, the forced-spend queue and its headers, a deposit the program passes over at its cap,
-///         outputs and memos, nullifiers, exits and tips, and every asset's pool.
+///         outputs and memos, nullifiers, exits and tips, every asset's pool, and a third block that, after a week with no landing,
+///         passes over two queue entries unread (word 12 counts them, and the queue hash it reaches is the contract's): the
+///         deposit whose spend it passed over stays pending, to be queued again or reclaimed.
 contract TacitBlocksV2FixtureTest is Test {
     string constant FIXTURE = "test/fixtures/tacit-blocks-v2.json";
     uint256 constant UNIT = 1e10;
@@ -82,6 +84,17 @@ contract TacitBlocksV2FixtureTest is Test {
             vm.warp(vm.parseJsonUint(json, string.concat(k, ".time")));
             TacitBlocksV2.Lists memory l = _lists(k);
             bytes memory words = vm.parseJsonBytes(json, string.concat(k, ".publicValues"));
+            // word 12's first four bytes: how many queue entries the block passed over unread
+            uint256 skipped = vm.parseJsonUint(json, string.concat(k, ".skipped"));
+            assertEq(uint256(bytes32(_slice(words, 12 * 32, 32))) >> 224, skipped, "the entries passed over");
+            if (skipped != 0) {
+                // the same words naming a second earlier, before the chain was stuck long enough, are refused
+                bytes memory early = bytes.concat(words);
+                early[12 * 32 + 31] = bytes1(uint8(early[12 * 32 + 31]) - 1);
+                vm.expectRevert(TacitBlocksV2.BadSkip.selector);
+                vm.prank(anyone);
+                chain.land(early, new bytes[](2), l);
+            }
             // the landing names the digest of the words it landed, so its calldata can be checked from logs alone
             vm.expectEmit(address(chain));
             emit TacitBlocksV2.Landed(
@@ -122,6 +135,25 @@ contract TacitBlocksV2FixtureTest is Test {
         chain.reclaim(DAI, leftShares, leftAmount, leftBody, alice);
         assertEq(dai.balanceOf(alice) - daiBefore, leftAmount * UNIT);
         assertEq(chain.pendingIn(DAI), 0);
+        // the ETH deposit whose queued spend the third block passed over: pending, its entry behind the chain, so alice may queue the
+        // spend again (and may not reclaim it while that entry is ahead) or reclaim it
+        bytes memory skipped3 = vm.parseJsonBytes(json, ".blocks[2].passed");
+        (, uint256 sh3, bytes32 body3, uint256 amount3) = abi.decode(_slice(skipped3, 0, 128), (bytes32, uint256, bytes32, uint256));
+        bytes32 key3 = chain.depositKey(ETH, sh3, amount3, body3, alice);
+        (,, uint56 forced3) = chain.pending(key3);
+        assertTrue(forced3 != 0 && forced3 <= chain.queueDone(), "its entry passed over");
+        uint256 snap = vm.snapshotState();
+        vm.prank(alice);
+        chain.force(vm.parseJsonBytesArray(json, ".blocks[2].forced")[1]);
+        (,, forced3) = chain.pending(key3);
+        assertEq(forced3, chain.queued(), "queued again");
+        vm.expectRevert(TacitBlocksV2.DepositQueued.selector);
+        chain.reclaim(ETH, sh3, amount3, body3, alice);
+        vm.revertToState(snap);
+        uint256 ethBefore = alice.balance;
+        chain.reclaim(ETH, sh3, amount3, body3, alice);
+        assertEq(alice.balance - ethBefore, amount3 * UNIT);
+        assertEq(chain.pendingIn(ETH), 0);
         // ETH: 0.5 in; 0.1998 out to an address and 0.002997 to the leader as the second block's tip (0.003 above the least fees,
         // less the exit fee on it); the 0.297203 left backs the notes
         assertEq(chain.inChain(ETH), 29_720_300, "ETH units behind the notes");

@@ -302,7 +302,8 @@ fn deposits_at_the_top_of_u64_never_stop_a_block() {
 }
 
 /// Random rounds: random bytes, random headers over random bytes, and sound entries with bytes changed at random, all in the
-/// queue beside the builder's own spends; every block applies and the queue moves past every entry.
+/// queue beside the builder's own spends, the first few now and then passed over unread; every block applies, takes nothing it
+/// passed over, and the queue moves past every entry.
 #[test]
 fn random_queue_entries_never_stop_a_block() {
     let mut g = Gen(std::env::var("TACIT_V2_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(9));
@@ -346,11 +347,15 @@ fn random_queue_entries_never_stop_a_block() {
         salt += 1;
         let buys = c.state.pools[0].bought(0, 10_000);
         let own = spend(&ch, ETH_ASSET, Z, [Z; 2], [canonical(&salt.to_be_bytes()), Z], [buys, 0, 0], Dest::None, [10_000, 0], (salt % 251) as u8).1;
-        let (len, before) = (c.state.queue_len, c.state.pools);
-        let built = c.block_to(&[own], &queue, T2 + round, LEADER).unwrap_or_else(|e| panic!("round {round}: {e}"));
-        assert_eq!(c.state.queue_len, len + queue.len() as u64);
+        let (len, hash, before) = (c.state.queue_len, c.state.queue_hash, c.state.pools);
+        let k = if g.odds(250) { g.within(1, queue.len() as u64) as usize } else { 0 };
+        let skipped: Vec<[u8; 32]> = queue[..k].iter().map(|p| payload_hash(p)).collect();
+        let built = c.block_skipping(&skipped, &[own], &queue[k..], T2 + round, LEADER).unwrap_or_else(|e| panic!("round {round}: {e}"));
+        let q = queue.iter().fold(hash, |q, p| queue_step(&q, &payload_hash(p)));
+        assert_eq!((c.state.queue_len, c.state.queue_hash, built.out.skipped as usize), (len + queue.len() as u64, q, k));
+        assert_eq!(built.taken.len(), queue.len() - k);
         // a changed byte can land only in what no check reads (the memo of an empty output); such an entry is still the deposit it was
-        for (t, p) in built.taken.iter().zip(&queue) {
+        for (t, p) in built.taken.iter().zip(&queue[k..]) {
             if *t {
                 let (s, _) = forced_spend::<Sham>(p).expect("a taken entry is a spend");
                 assert!(s.dep > 0 && s.live_nullifiers().is_empty());

@@ -8,7 +8,11 @@
 //! asset the pool is at least the shares, the rate never falls, the pool is what came in less what went out and the shares are the
 //! notes'. Some runs cap their pools (`State::genesis_capped`): a queued deposit past its cap is passed over and stays pending, and
 //! pending deposits count nothing against it. Deposits are kept by record and refund address, and a depositor may copy another's
-//! record, its own deposit beside the first; each landing names whose deposit it takes in. Every run is reproducible from its seed:
+//! record, its own deposit beside the first; each landing names whose deposit it takes in. Now and then the chain stalls with entries
+//! waiting, for SKIP_AFTER or longer (entries posted meanwhile): the block that ends the stall may pass over the queue's next overdue
+//! entries unread, as the landing contract allows only then (their deposits stay pending, and a depositor may queue its spend
+//! again), and the fixture carries, beside it, its words naming a moment too early for that, which the contract must refuse. Every
+//! run is reproducible from its seed:
 //!
 //!   TACIT_V2_SEEDS=n (runs, default 12), TACIT_V2_BLOCKS=n (random blocks a run, default 150), TACIT_V2_SEED=s (that seed alone).
 //!
@@ -21,6 +25,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 const RECLAIM_AFTER: u64 = 7 * 24 * 60 * 60;
 const TIME_WINDOW: u64 = 60 * 60;
+/// The landing contract's FORCE_DELAY as the replay deploys it, and its SKIP_AFTER: how long the chain must have landed nothing,
+/// and the first entry it passes over have waited overdue, before a block may pass entries over unread.
+const FORCE_DELAY: u64 = 10 * 60;
+const SKIP_AFTER: u64 = 7 * 24 * 60 * 60;
 const START: u64 = 1_800_000_000;
 const RANDOM_FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../test/fixtures/tacit-blocks-v2-random.dat");
 /// The committed fixture's runs: these seeds, this many random blocks each.
@@ -210,12 +218,13 @@ struct Pending {
     forced: usize,
 }
 
-/// A queue entry: what was posted, who posted it (whose deposit a spend that takes one in takes), and, when it is a spend that some
-/// block could take, the spend.
+/// A queue entry: what was posted, who posted it (whose deposit a spend that takes one in takes), when, and, when it is a spend that
+/// some block could take, the spend.
 struct Entry {
     payload: Vec<u8>,
     plan: Option<Plan>,
     forcer: usize,
+    at: u64,
 }
 
 /// What the model says a spend does in a block.
@@ -245,6 +254,10 @@ enum Op {
     Withdraw(usize, usize),
 }
 
+/// A block as the fixture writes it: the block built, whose deposit each record is (`Lists.refunds`), and its words naming a moment
+/// too early to pass its entries over, if it passes any.
+type Landed<'a> = (&'a Built, &'a [usize], Option<&'a [u8]>);
+
 /// How a run leans, from its seed.
 struct Profile {
     /// the most digits a deposit's amount has
@@ -266,17 +279,19 @@ struct Profile {
     capped: bool,
     /// how often a depositor copies another's deposit record
     copy: u64,
+    /// how often the chain stalls while entries wait (the block ending the stall may pass them over)
+    stall: u64,
 }
 
 impl Profile {
     fn of(seed: u64) -> Profile {
         let capped = (seed / 4) % 2 == 1;
-        let base = Profile { digits: 13, extreme: false, spends: 6, queue: 250, exit: 300, tip: 400, donate: 40, junk: 200, keep: 150, later: 80, never: 50, second: 80, long_gap: 25, capped, copy: 60 };
+        let base = Profile { digits: 13, extreme: false, spends: 6, queue: 250, exit: 300, tip: 400, donate: 40, junk: 200, keep: 150, later: 80, never: 50, second: 80, long_gap: 25, capped, copy: 60, stall: 100 };
         match seed % 4 {
             // dust: tiny amounts near the least fees and VIRTUAL
             1 => Profile { digits: 5, spends: 8, ..base },
-            // the queue: most spends forced, much junk, entries kept for the next block
-            2 => Profile { queue: 700, junk: 500, keep: 400, second: 200, ..base },
+            // the queue: most spends forced, much junk, entries kept for the next block, stalls
+            2 => Profile { queue: 700, junk: 500, keep: 400, second: 200, stall: 300, ..base },
             // extremes: deposits up to u64 value units, large overpayments that move the rate far
             3 => Profile { digits: 19, extreme: true, donate: 150, tip: 600, ..base },
             _ => base,
@@ -302,6 +317,15 @@ pub(super) struct Stats {
     pub(super) big: usize,
     pub(super) cap_passed: usize,
     pub(super) copies: usize,
+    pub(super) stalls: usize,
+    /// blocks that passed entries over unread, and how many entries
+    pub(super) skips: usize,
+    pub(super) skipped: usize,
+    /// words naming a moment too early to pass those entries over, which the contract must refuse
+    pub(super) early: usize,
+    /// deposit spends passed over unread that their depositors queued again, and deposits of such spends sent back
+    pub(super) reforced: usize,
+    pub(super) skipped_reclaims: usize,
 }
 
 impl Stats {
@@ -321,6 +345,12 @@ impl Stats {
         self.big += o.big;
         self.cap_passed += o.cap_passed;
         self.copies += o.copies;
+        self.stalls += o.stalls;
+        self.skips += o.skips;
+        self.skipped += o.skipped;
+        self.early += o.early;
+        self.reforced += o.reforced;
+        self.skipped_reclaims += o.skipped_reclaims;
     }
 }
 
@@ -426,6 +456,13 @@ struct Model {
     queue: Vec<Entry>,
     queue_hash: [u8; 32],
     done: usize,
+    /// when the last block landed and the time it named (the contract's `lastLanded` and `lastTime`; the deployment for the first)
+    last_landed: u64,
+    last_time: u64,
+    /// a stall goes on: the next block lands only once it may pass over every entry waiting
+    stuck: bool,
+    /// deposit spends a block passed over, by who queued them: each may be queued again while its deposit is pending
+    skipped_deposits: Vec<(usize, Plan)>,
     /// each asset's cap in value units (`NO_CAP` for none), as the genesis state and the contract hold it
     caps: [u64; ASSETS],
     genesis: [u8; 32],
@@ -479,6 +516,10 @@ impl Model {
             queue: vec![],
             queue_hash: [0u8; 32],
             done: 0,
+            last_landed: START + seed % 1000,
+            last_time: 0,
+            stuck: false,
+            skipped_deposits: vec![],
             pending: BTreeMap::new(),
             pending_in: [0; ASSETS],
             owed: BTreeMap::new(),
@@ -714,7 +755,14 @@ impl Model {
         }
         self.queue_hash = queue_step(&self.queue_hash, &payload_hash(&payload));
         ops.push(Op::Force(who, payload.clone(), 0));
-        self.queue.push(Entry { payload, plan, forcer: who });
+        self.queue.push(Entry { payload, plan, forcer: who, at: self.time });
+    }
+
+    /// The earliest time a block may name and pass over the queue's next `k` entries unread (k > 0), by the landing contract's rule:
+    /// nothing has landed for SKIP_AFTER, the first of them has waited overdue for SKIP_AFTER, and the last of them is overdue.
+    fn skip_from(&self, k: usize) -> u64 {
+        let (first, last) = (self.queue[self.done].at, self.queue[self.done + k - 1].at);
+        (self.last_landed + SKIP_AFTER).max(first + FORCE_DELAY + SKIP_AFTER).max(last + FORCE_DELAY)
     }
 
     /// Whether the contract would send a deposit back now, and if not why (1 TooSoon, 2 DepositQueued, in the order it checks):
@@ -791,9 +839,42 @@ impl Model {
 
     fn step(&mut self, drain: bool) -> bool {
         let mut ops = vec![];
-        let gap = if self.g.odds(self.prof.long_gap) { RECLAIM_AFTER + self.g.below(3 * 24 * 3600) } else { 1 + self.g.below(7_200) };
-        self.time += gap;
+        let waiting = self.queue.len() - self.done;
+        if self.stuck {
+            // the stall ends: a block lands as soon as it may pass over every entry waiting
+            self.stuck = false;
+            self.time = self.skip_from(waiting).max(self.time) + self.g.below(1_800);
+        } else if !drain && waiting > 0 && self.g.odds(self.prof.stall) {
+            // the chain stalls with entries waiting: no block for SKIP_AFTER while they wait overdue
+            self.stats.stalls += 1;
+            if self.g.odds(500) {
+                // and longer, with entries posted meanwhile, which a block may pass over too once they are overdue
+                self.time = self.skip_from(waiting).max(self.time) + self.g.below(3 * 24 * 3600);
+                for _ in 0..1 + self.g.below(2) {
+                    let j = self.junk();
+                    let who = self.g.pick(&[ANYONE, DEPOSITORS[0], PAYEES[0]]);
+                    self.force(who, j, None, None, &mut ops);
+                }
+                self.stuck = true;
+                self.write_ops(&ops, self.time, None);
+                return true;
+            }
+            self.time = self.skip_from(waiting).max(self.time) + self.g.below(1_800);
+        } else {
+            self.time += if self.g.odds(self.prof.long_gap) { RECLAIM_AFTER + self.g.below(3 * 24 * 3600) } else { 1 + self.g.below(7_200) };
+        }
 
+        // a depositor whose spend a block passed over unread queues it again (its deposit is still pending, and no entry of its is
+        // ahead), or leaves it to be sent back
+        if !drain && !self.skipped_deposits.is_empty() && self.g.odds(500) {
+            let i = self.g.below(self.skipped_deposits.len() as u64) as usize;
+            let (who, p) = self.skipped_deposits.swap_remove(i);
+            let record = p.record().expect("a deposit spend");
+            if self.pending.get(&(record, who)).is_some_and(|d| d.forced <= self.done) {
+                self.stats.reforced += 1;
+                self.force(who, post(&p.spend, &p.si), Some(p), Some(record), &mut ops);
+            }
+        }
         // reclaims: of what the contract would send back, most; and now and then one it must refuse
         let keys: Vec<([u8; DEPOSIT_LEN], usize)> = self.pending.keys().copied().collect();
         for k in keys {
@@ -801,6 +882,10 @@ impl Model {
                 (Ok(()), stale) if drain || self.g.odds(600) => {
                     self.stats.reclaims += 1;
                     self.stats.stale_reclaims += stale as usize;
+                    if let Some(i) = self.skipped_deposits.iter().position(|(w, p)| (p.record(), *w) == (Some(k.0), k.1)) {
+                        self.skipped_deposits.swap_remove(i);
+                        self.stats.skipped_reclaims += 1;
+                    }
                     self.reclaim(k, &mut ops);
                 }
                 (Err(why), _) if self.g.odds(60) => ops.push(Op::Reclaim(k.0, k.1, why)),
@@ -983,7 +1068,7 @@ impl Model {
         let pool = self.pools[p.asset];
         let refused = |m: &Model, s: Spend, d: &SpendData, why: &str| {
             let (_, si) = sham_spend(&m.ch, s, d);
-            let e = plan::<Sham>(&m.chain.state, &[si], &[], &[]).err().unwrap_or_else(|| panic!("{}", m.at(&format!("taken: {why}"))));
+            let e = plan::<Sham>(&m.chain.state, &[si], &[], &[], &[]).err().unwrap_or_else(|| panic!("{}", m.at(&format!("taken: {why}"))));
             assert!(e.contains(why), "{} ({e})", m.at(why));
         };
         if let Some((sh, a)) = p.dep {
@@ -1055,6 +1140,20 @@ impl Model {
         let land_at = t + if kept { self.g.below(1_200) } else if self.g.odds(100) { TIME_WINDOW } else { self.g.below(TIME_WINDOW) };
         let before = self.pools;
         let prev_state = self.chain.state.clone();
+        // once the chain is stuck by the landing contract's rule (nothing landed for SKIP_AFTER while the first entry waiting stayed
+        // overdue for as long), the block may pass over unread any run of the queue's next entries overdue by its time
+        let overdue = (self.done..self.done + n).take_while(|&j| self.queue[j].at + FORCE_DELAY <= t).count();
+        let k = if overdue > 0 && t >= self.skip_from(1) && self.g.odds(800) {
+            if self.g.odds(500) {
+                overdue
+            } else {
+                self.g.within(1, overdue as u64) as usize
+            }
+        } else {
+            0
+        };
+        // the moment from which the block may pass them over
+        let skip_at = (k > 0).then(|| self.skip_from(k));
 
         // what the model says the block does
         let mut used = BTreeSet::new();
@@ -1074,7 +1173,7 @@ impl Model {
         let mut taken = vec![];
         let mut taken_plans = vec![];
         let mut passed_plans = vec![];
-        for j in self.done..self.done + n {
+        for j in self.done + k..self.done + n {
             let mut capped = false;
             let verdict = match &self.queue[j].plan {
                 None => None,
@@ -1139,13 +1238,15 @@ impl Model {
         want.anchors.sort();
         want.anchors.dedup();
 
-        // the block the program builds
+        // the block the program builds: the entries it passes over by their payload hashes alone
         let own_in: Vec<SpendIn> = own.iter().map(|p| p.si.clone()).collect();
-        let queued: Vec<Vec<u8>> = self.queue[self.done..self.done + n].iter().map(|e| e.payload.clone()).collect();
-        let built = self.chain.block_to(&own_in, &queued, t, to).unwrap_or_else(|e| panic!("{}", self.at(&format!("the block: {e}"))));
+        let skipped: Vec<[u8; 32]> = self.queue[self.done..self.done + k].iter().map(|e| payload_hash(&e.payload)).collect();
+        let queued: Vec<Vec<u8>> = self.queue[self.done + k..self.done + n].iter().map(|e| e.payload.clone()).collect();
+        let built = self.chain.block_skipping(&skipped, &own_in, &queued, t, to).unwrap_or_else(|e| panic!("{}", self.at(&format!("the block: {e}"))));
         let s = &self.chain.state;
         let d = &built.data;
         assert_eq!(built.taken, taken, "{}", self.at("the queue entries taken"));
+        assert_eq!(built.out.skipped as usize, k, "{}", self.at("word 12's count of entries passed over"));
         assert_eq!(d.nullifiers, want.nullifiers, "{}", self.at("nullifiers"));
         assert_eq!(d.outputs, want.outputs, "{}", self.at("outputs"));
         assert_eq!(d.deposits, want.deposits, "{}", self.at("deposits"));
@@ -1185,8 +1286,8 @@ impl Model {
         assert_eq!(s.recent.to_vec(), recent, "{}", self.at("the recent roots"));
         assert_eq!(s.nf_size, 1 + self.spent.len() as u64, "{}", self.at("the nullifier tree's records"));
         let mut q = prev_state.queue_hash;
-        for p in &queued {
-            q = queue_step(&q, &payload_hash(p));
+        for e in &self.queue[self.done..self.done + n] {
+            q = queue_step(&q, &payload_hash(&e.payload));
         }
         assert_eq!((s.queue_len, s.queue_hash), ((self.done + n) as u64, q), "{}", self.at("the queue"));
         self.height += 1;
@@ -1229,6 +1330,20 @@ impl Model {
             let p = self.queue[j].plan.clone().unwrap();
             self.release(&p.inputs);
         }
+        // what it passed over unread lets its notes go; a deposit it would have taken in stays pending, its spend its depositor's to
+        // queue again
+        for j in self.done..self.done + k {
+            if let Some(p) = self.queue[j].plan.clone() {
+                self.release(&p.inputs);
+                if p.inputs.is_empty() && p.dep.is_some() {
+                    self.skipped_deposits.push((self.queue[j].forcer, p));
+                }
+            }
+        }
+        if k > 0 {
+            self.stats.skips += 1;
+            self.stats.skipped += k;
+        }
         self.stats.passed_over += taken.iter().filter(|t| !**t).count();
         self.stats.queued_taken += taken_plans.len();
         self.stats.anchors += d.anchors.len();
@@ -1266,13 +1381,26 @@ impl Model {
             let above = price.above(p.fee, p.min).expect("a fee the program took");
             assert!(wide(e.tip as u128, price.s) <= (0, above - above.div_ceil(1000)), "{}", self.at("a tip past its worth less the exit fee"));
         }
-        self.write_ops(&ops, land_at, Some((&built, &refunds)));
+        // the same block naming the moment before it may pass those entries over, when that can land where this record's operations
+        // leave the clock: the program commits it (the time is no input it reads), and the contract must refuse it
+        let early = skip_at.map(|at| at - 1).filter(|&e| t - e <= TIME_WINDOW).map(|e| {
+            assert!(e >= self.last_time, "{}", self.at("a block time before the last"));
+            let mut input = BlockIn::from_bytes(&built.input).expect("the block's input");
+            input.time = e;
+            let words = crate::run::<Sham>(&input.to_bytes()).unwrap_or_else(|why| panic!("{}", self.at(&format!("the early block: {why}"))));
+            assert_eq!(words, BlockOut { time: e, ..built.out.clone() }.encode(), "{}", self.at("the early words differ in the time alone"));
+            words
+        });
+        self.stats.early += early.is_some() as usize;
+        self.write_ops(&ops, land_at, Some((&built, &refunds, early.as_deref())));
+        self.last_landed = land_at;
+        self.last_time = t;
         self.time = land_at;
     }
 
     // ── the fixture ──
 
-    fn write_ops(&mut self, ops: &[Op], land_at: u64, built: Option<(&Built, &[usize])>) {
+    fn write_ops(&mut self, ops: &[Op], land_at: u64, built: Option<Landed>) {
         let o = &mut self.out;
         o.u64(self.time);
         o.u64(land_at);
@@ -1317,7 +1445,7 @@ impl Model {
         }
         match built {
             None => o.u8(0),
-            Some((b, refunds)) => {
+            Some((b, refunds, early)) => {
                 o.u8(1);
                 o.raw(&b.out.encode());
                 let leaves: Vec<[u8; 32]> = b.data.outputs.iter().map(|x| x[..32].try_into().unwrap()).collect();
@@ -1330,6 +1458,14 @@ impl Model {
                 o.u32(refunds.len());
                 for r in refunds {
                     o.u8(*r as u8);
+                }
+                // words of the same block naming too early a time to pass its entries over, which the contract must refuse
+                match early {
+                    None => o.u8(0),
+                    Some(w) => {
+                        o.u8(1);
+                        o.raw(w);
+                    }
                 }
             }
         }
@@ -1425,8 +1561,9 @@ fn random_runs_keep_every_pool_whole() {
     eprintln!("{} runs: {total:?}", seeds.len());
     if seeds.len() >= 4 && blocks >= 50 {
         let s = total;
-        let every = [s.anchors, s.tips, s.passed_over, s.queued_taken, s.kept, s.reclaims, s.stale_reclaims, s.refusals, s.late, s.big, s.exits, s.cap_passed, s.copies];
+        let every = [s.anchors, s.tips, s.passed_over, s.queued_taken, s.kept, s.reclaims, s.stale_reclaims, s.refusals, s.late, s.big, s.exits, s.cap_passed, s.copies, s.stalls, s.skips, s.early, s.reforced, s.skipped_reclaims];
         assert!(every.iter().all(|v| *v > 0), "every path was taken: {s:?}");
+        assert!(s.skipped > s.skips, "some block passed over more than one entry: {s:?}");
     }
 }
 
@@ -1442,7 +1579,7 @@ fn random_fixture() {
     };
     let mut f = Out::default();
     f.raw(b"TV2R");
-    f.u8(2);
+    f.u8(3);
     f.u8(PEOPLE.len() as u8);
     for p in PEOPLE {
         f.raw(&p);
@@ -1460,9 +1597,9 @@ fn random_fixture() {
     eprintln!("the fixture's runs: {total:?}");
     if big.is_none() {
         // what the contract replays: queued spends taken and passed over, deposits past their cap passed over, copied records,
-        // reclaims and refusals, tips and exits
+        // reclaims and refusals, tips and exits, entries passed over unread after a stall and words too early for that
         let s = total;
-        let every = [s.queued_taken, s.passed_over, s.cap_passed, s.copies, s.reclaims, s.stale_reclaims, s.refusals, s.tips, s.exits, s.kept];
+        let every = [s.queued_taken, s.passed_over, s.cap_passed, s.copies, s.reclaims, s.stale_reclaims, s.refusals, s.tips, s.exits, s.kept, s.skips, s.early];
         assert!(every.iter().all(|v| *v > 0), "the fixture takes every path the contract checks: {s:?}");
     }
     if let Some(path) = big {

@@ -54,12 +54,14 @@ pub struct Chain {
     pub nfs: NfTree,
 }
 
-/// A block as built: what it commits, what it publishes, which queued entries it took, and its program input's answers.
+/// A block as built: what it commits, what it publishes, which queued entries it took (of those it read), and the block program's
+/// input.
 #[derive(Debug)]
 pub struct Built {
     pub out: BlockOut,
     pub data: BlockData,
     pub taken: Vec<bool>,
+    pub input: Vec<u8>,
 }
 
 impl Chain {
@@ -88,18 +90,32 @@ impl Chain {
 
     /// `block`, its tips paid to `fee_to`.
     pub fn block_to(&mut self, own: &[SpendIn], queued: &[Vec<u8>], time: u64, fee_to: [u8; 20]) -> Result<Built, String> {
+        self.block_skipping(&[], own, queued, time, fee_to)
+    }
+
+    /// `block_to`, passing over first the entries whose payload hashes are `skipped` (the next ones in the queue) unread.
+    pub fn block_skipping(&mut self, skipped: &[[u8; 32]], own: &[SpendIn], queued: &[Vec<u8>], time: u64, fee_to: [u8; 20]) -> Result<Built, String> {
         let members: Vec<Vec<Option<NfMember>>> = queued.iter().map(|p| self.answers(p)).collect();
-        let (taken, keys) = plan::<Sham>(&self.state, own, queued, &members)?;
+        let (taken, keys) = plan::<Sham>(&self.state, own, skipped, queued, &members)?;
         let mut nfs = self.nfs.clone();
         let nfw: Vec<NfWitness> = keys.iter().map(|k| nfs.insert(k)).collect();
-        let input = BlockIn { prev: self.state.clone(), own: own.to_vec(), queued: queued.to_vec(), members: members.clone(), nfw: nfw.clone(), time, fee_to };
+        let input = BlockIn {
+            prev: self.state.clone(),
+            own: own.to_vec(),
+            skipped: skipped.to_vec(),
+            queued: queued.to_vec(),
+            members: members.clone(),
+            nfw: nfw.clone(),
+            time,
+            fee_to,
+        };
         let bytes = input.to_bytes();
         assert_eq!(BlockIn::from_bytes(&bytes).as_ref(), Some(&input), "the block program's input reads back");
-        let (next, out, data) = apply::<Sham>(&self.state, own, queued, &members, &nfw, time, fee_to)?;
+        let (next, out, data) = apply::<Sham>(&self.state, own, skipped, queued, &members, &nfw, time, fee_to)?;
         assert_eq!(run::<Sham>(&bytes), Ok(out.encode()), "the block program run on its input commits the block's words");
         assert_eq!(next.nf_root, nfs.root(), "the full tree and the block agree");
         self.state = next;
         self.nfs = nfs;
-        Ok(Built { out, data, taken })
+        Ok(Built { out, data, taken, input: bytes })
     }
 }
