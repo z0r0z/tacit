@@ -1,0 +1,914 @@
+//! The leader's core, over HTTP: the chain a node replays, a mempool of spends checked on the way in (natively: the proof, the body
+//! and the rate by a trial block), what Ethereum says waits for the chain (the forced queue's entries and the deposits made), and the
+//! next block built from them. Chain I/O (following Ethereum, proving, landing) is the caller's: it tells this process what landed,
+//! what was queued and what was deposited, and asks for the next block.
+//!
+//!   GET  /state                  height, state digest, note root, counts, queue position, chain binding, relation id, every asset's pool
+//!   GET  /blocks?from=H&limit=N  the landed blocks from height H on, each with the lists its calldata published (what a wallet scans:
+//!                                leaves, memos, nullifiers, anchors, deposit and exit records, the note root and state after it)
+//!   GET  /notes?from=N&limit=M   leaves and their memos from leaf N on
+//!   GET  /nullifiers?from=N&limit=M  the nullifiers in the order the chain took them
+//!                                (nothing is served about one note or leaf: a wallet takes whole lists and works out its paths and spent
+//!                                marks itself, so no query says which notes are whose)
+//!   GET  /fee                    for each asset: the least fee in shares at the current rate, the tip the leader suggests (units), the
+//!                                shares that pay both for a spend of notes and for a deposit, and the least tip the leader takes
+//!   GET  /queue                  the forced queue's entries the chain has not reached, as far as this node has been told of them
+//!   GET  /deposits               the deposits whose `Deposited` events are mined and that no block has taken in
+//!   GET  /pending-notes          the new notes of the payments waiting (not deposits), one list sorted by leaf, as a block lists them
+//!   GET  /receipt/ID             a submission: queued, landed in a block, or refused (with why)
+//!   GET  /mempool?safeUntil=T    the ids of what waits, and how many a block that may land up to T could take
+//!   POST /spend   { payload }    → { id, status }: a spend as the bytes `TacitBlocksV2.force` takes, the one form a wallet hands over
+//!   POST /forced  { payload }    → { payload, hash, header }: the bytes `force` takes for a spend no leader takes, checked as /spend checks one
+//!
+//! The leader's own (`Authorization: Bearer $TACIT_NODE_ADMIN`, or, with none set, a loopback caller; `/landed`, `/queued` and
+//! `/deposited` take the caller's word for what Ethereum holds, so the public must never reach these):
+//!   POST /build       { time, feeTo?, take?, max?, maxBytes?, safeUntil?, exclude?, excludeDeposits?, only? } → the next block: the
+//!                     program's input, the public values, the lists and their memos. `take` is how many of the queue's next entries it
+//!                     takes; a spend that takes a deposit in is built only once the deposit is known, cannot be reclaimed before
+//!                     `safeUntil` and is not among `excludeDeposits`; the block's lists, the queue entries it takes among them, stay
+//!                     within `maxBytes` of a landing's calldata.
+//!   POST /landed      { publicValues, lists: { leaves, memos, nullifiers, anchors, deposits, exits } } → replays a landed block
+//!   POST /queued      { entries: [{ index, payload }] }      the queue's entries, from `Forced` events
+//!   POST /deposited   { deposits: [{ record, reclaimAt }] }  deposits whose `Deposited` events are mined, with when each may be reclaimed
+//!   POST /undeposited { records, reason? }                    deposits no longer pending on Ethereum: the spends that take them are refused
+//!   POST /drop        { ids, reason? }                        spends given up on; with a reason they are refused for good
+//!   POST /fee         { feeTo, tips, floors, weights }        the leader's terms: who its blocks pay tips to, the tip it suggests and the
+//!                                                             least it takes in each asset (units), and what a unit of each is worth to it
+//!   POST /restore     what waited when the node last stopped (TACIT_NODE_MEMPOOL), admitted again once the chain is replayed
+//!   POST /reset       back to the chain's genesis, what waits kept to be admitted again (after Ethereum reorganised what was told)
+//!
+//! Every waiting spend stays one a block could take on its own: each is checked alone against the chain at admission, when a block is
+//! built and after each block lands, and one that no longer passes leaves the mempool with its reason on its receipt. So no one entry
+//! can stop blocks being built.
+
+use crate::{relation::Remembered, Node, Published};
+use serde_json::{json, Value};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::Read;
+use std::net::IpAddr;
+use tacit_block_v2::{self as blk, Pool, Relation, Spend, SpendIn, ASSETS, DEPOSIT_LEN, EXIT_LEN, MAX_FORCED_LEN, MEMO_LEN, MIN_FEE};
+
+/// A request body's limit: a spend is at most MAX_FORCED_LEN bytes, twice that as hex.
+const MAX_BODY: usize = 1 << 20;
+const MAX_PENDING: usize = 512;
+/// Spends that take in a deposit no `Deposited` event has shown yet: at most this many, so spends of notes always find room.
+const MAX_UNFUNDED: usize = 256;
+/// How many of those one client address may have waiting: TACIT_NODE_UNFUNDED_PER_CLIENT.
+const UNFUNDED_PER_CLIENT: usize = 16;
+/// How long such a spend waits for its deposit before it is refused: TACIT_NODE_UNFUNDED_SECS.
+const UNFUNDED_SECS: u64 = 3600;
+/// How many request bodies are read at once (each on its own thread, so a slow sender holds up only itself).
+const MAX_READERS: usize = 64;
+/// How many bodies one client address may have being read at once: TACIT_NODE_READERS_PER_CLIENT.
+const READERS_PER_CLIENT: usize = 4;
+/// Spends and requests for a spend's bytes a client address may send in an hour (each is checked, proof and all, before it can be
+/// refused): TACIT_NODE_SUBMITS_PER_HOUR.
+const SUBMITS_PER_HOUR: u32 = 120;
+/// Spends refused for good, remembered so a resend costs nothing: at most this many.
+const MAX_REFUSED: usize = 4096;
+/// Deposits and queue entries kept ahead of the chain: at most this many of each.
+const MAX_DEPOSITS: usize = 100_000;
+const MAX_QUEUE_AHEAD: usize = 100_000;
+/// A block's own spends when the leader names no limit.
+const MAX_SPENDS: usize = 45;
+/// The calldata a landing may take when the leader names no limit: a landing is one transaction of the public mempool, which takes at most
+/// 131,072 bytes.
+const MAX_BYTES: usize = 120_000;
+/// The rest of a landing's calldata: the selector, the public values, the proofs' and the lists' heads and lengths, and a tip exit per
+/// asset.
+pub const FIXED_BYTES: usize = 4 + 32 * 15 + 32 * 16 + ASSETS * EXIT_LEN + 1024;
+
+/// What a spend adds to a landing's lists at most: its new notes (leaf and memo each), the keys it enters, its deposit and exit records,
+/// and an anchor.
+fn list_bytes(s: &Spend) -> usize {
+    let outputs = s.out.iter().filter(|o| **o != [0u8; 32]).count();
+    outputs * (32 + MEMO_LEN) + 32 * s.spent_keys().len() + if s.dep > 0 { DEPOSIT_LEN } else { 0 } + if s.exit > 0 { EXIT_LEN } else { 0 } + 32
+}
+const NAMES: [&str; ASSETS] = ["ETH", "TAC", "DAI", "wstETH"];
+
+fn hexv(v: &Value) -> Result<Vec<u8>, String> {
+    let s = v.as_str().ok_or("a hex string")?;
+    hex::decode(s.trim_start_matches("0x")).map_err(|_| "bad hex".to_string())
+}
+
+fn hx(b: &[u8]) -> String {
+    format!("0x{}", hex::encode(b))
+}
+
+fn fixed<const N: usize>(v: &Value) -> Result<[u8; N], String> {
+    hexv(v)?.try_into().map_err(|_| format!("a {N}-byte value"))
+}
+
+fn words(v: &Value) -> Result<Vec<[u8; 32]>, String> {
+    v.as_array().ok_or("a list of words")?.iter().map(fixed::<32>).collect()
+}
+
+fn ids_of(v: &Value) -> Vec<String> {
+    v.as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default()
+}
+
+/// A number given as a JSON number or a string of digits.
+fn number(v: &Value) -> Option<u128> {
+    match v {
+        Value::Number(n) => n.as_u64().map(u128::from),
+        Value::String(s) if !s.is_empty() && s.len() <= 39 && s.bytes().all(|c| c.is_ascii_digit()) => s.parse().ok(),
+        _ => None,
+    }
+}
+
+fn env_or<T: std::str::FromStr>(name: &str, default: T) -> T {
+    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+}
+
+/// The fewest shares a fee must be for `pool.tip` to reach `tip` units, for a spend of notes or a deposit alone (the wallet's
+/// `Terms::fee_for_tip`): the tip only grows with the fee, up to where it would leave u64 or the fee's worth u128.
+pub fn fee_for_tip(pool: &Pool, asset: usize, tip: u64, of_notes: bool) -> Option<u64> {
+    let min = if of_notes { MIN_FEE[asset] } else { 0 };
+    let holds = |fee: u64| pool.tip(asset, fee, min).is_ok_and(|t| t >= tip);
+    let (p, s) = pool.rate(asset);
+    let top = (u64::MAX as u128).checked_mul(s).map_or(u128::MAX, |x| x / p).min(u128::MAX / p).min(u64::MAX as u128) as u64;
+    if !holds(top) {
+        return None;
+    }
+    let (mut lo, mut hi) = (0u64, top);
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2;
+        if holds(mid) {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    Some(if holds(lo) { lo } else { hi })
+}
+
+/// A spend waiting for a block.
+#[derive(Clone)]
+struct Entry {
+    id: String,
+    /// The bytes as handed over (what `force` takes), kept so a restart admits it again.
+    payload: Vec<u8>,
+    spend: SpendIn,
+    s: Spend,
+    /// What taking it enters the nullifier tree: its notes' nullifiers and its deposit's.
+    keys: Vec<[u8; 32]>,
+    /// Each new note's leaf and memo, in slot order.
+    outputs: Vec<([u8; 32], Vec<u8>)>,
+    /// The deposit record it takes in, when it takes one.
+    deposit: Option<[u8; DEPOSIT_LEN]>,
+    /// When it was admitted (unix seconds), and the client address it came from (none for one admitted again after a restart).
+    at: u64,
+    from: Option<IpAddr>,
+}
+
+impl Entry {
+    fn asset(&self) -> usize {
+        blk::asset_index(&self.s.asset).expect("a spend's asset is one of the chain's")
+    }
+
+    fn list_bytes(&self) -> usize {
+        list_bytes(&self.s)
+    }
+}
+
+/// The leader's terms, as it posted them (POST /fee).
+#[derive(Clone, Default)]
+struct Terms {
+    fee_to: [u8; 20],
+    /// The tip it suggests in each asset, in units (none: it suggests none).
+    tips: [Option<u64>; ASSETS],
+    /// The least tip it takes in each asset, in units: a spend that tips less is refused.
+    floors: [u64; ASSETS],
+    /// What a unit of each asset is worth to it (wei per unit): a block takes the spends whose tips are worth most first.
+    weights: [u128; ASSETS],
+}
+
+/// The block last built: its spends' ids, and its leaves and nullifiers (by which its landing is known).
+struct LastBuilt {
+    ids: Vec<String>,
+    leaves: Vec<[u8; 32]>,
+    nullifiers: Vec<[u8; 32]>,
+}
+
+pub struct Leader<R> {
+    node: Node<R>,
+    pending: Vec<Entry>,
+    receipts: BTreeMap<String, Value>,
+    refused: BTreeMap<String, String>,
+    built: Option<LastBuilt>,
+    /// The queue's entries from the chain's position on, by index (`Forced` events).
+    queue: BTreeMap<u64, Vec<u8>>,
+    /// Deposits made on Ethereum that no block has taken in (`Deposited` events, mined), with when each may be reclaimed.
+    deposits: BTreeMap<[u8; DEPOSIT_LEN], u64>,
+    terms: Terms,
+    /// Submissions by client address: when its hour began and how many.
+    submits: BTreeMap<IpAddr, (u64, u32)>,
+    /// Where what waits is written after every change (TACIT_NODE_MEMPOOL), and what was there at start (or before a reset), admitted
+    /// again on POST /restore.
+    mempool_file: Option<String>,
+    saved: Vec<String>,
+    written: Vec<String>,
+}
+
+impl<R: Relation> Leader<R> {
+    /// The leader of the chain bound to `chain`, what waits written to TACIT_NODE_MEMPOOL.
+    pub fn new(chain: [u8; 32]) -> Leader<R> {
+        Leader::with_mempool_file(chain, std::env::var("TACIT_NODE_MEMPOOL").ok().filter(|f| !f.is_empty()))
+    }
+
+    /// The leader of the chain bound to `chain`, what waits written to `mempool_file` (and what is there now admitted on POST /restore).
+    pub fn with_mempool_file(chain: [u8; 32], mempool_file: Option<String>) -> Leader<R> {
+        let saved = mempool_file.as_ref().and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok()).unwrap_or_default();
+        Leader {
+            node: Node::genesis(chain),
+            pending: vec![],
+            receipts: BTreeMap::new(),
+            refused: BTreeMap::new(),
+            built: None,
+            queue: BTreeMap::new(),
+            deposits: BTreeMap::new(),
+            terms: Terms::default(),
+            submits: BTreeMap::new(),
+            mempool_file,
+            saved,
+            written: vec![],
+        }
+    }
+
+    pub fn node(&self) -> &Node<R> {
+        &self.node
+    }
+
+    /// Writes what waits (each spend's bytes) to TACIT_NODE_MEMPOOL, whole and atomically; a write that fails is said and the node
+    /// goes on.
+    fn persist(&mut self) {
+        let Some(f) = self.mempool_file.clone() else { return };
+        // what was read at start is not admitted again yet (POST /restore does that once the chain is replayed): writing now would erase it
+        if !self.saved.is_empty() {
+            return;
+        }
+        let ids: Vec<String> = self.pending.iter().map(|e| e.id.clone()).collect();
+        if ids == self.written {
+            return;
+        }
+        let all: Vec<String> = self.pending.iter().map(|e| hx(&e.payload)).collect();
+        let tmp = format!("{f}.tmp");
+        match std::fs::write(&tmp, serde_json::to_vec(&all).unwrap_or_default()).and_then(|_| std::fs::rename(&tmp, &f)) {
+            Ok(()) => self.written = ids,
+            Err(e) => eprintln!("tacit-node-v2: could not write {f}: {e}"),
+        }
+    }
+
+    fn restore(&mut self, now: u64) -> Value {
+        let (mut restored, mut refused) = (0u32, vec![]);
+        for p in std::mem::take(&mut self.saved) {
+            match hexv(&Value::String(p)).and_then(|b| self.spend(&b, now, None)) {
+                Ok(_) => restored += 1,
+                Err(why) => refused.push(why),
+            }
+        }
+        json!({ "restored": restored, "refused": refused })
+    }
+
+    fn reset(&mut self) -> Value {
+        let chain = self.node.state.chain;
+        let kept: Vec<String> = self.pending.drain(..).map(|e| hx(&e.payload)).collect();
+        self.saved.extend(kept);
+        self.node = Node::genesis(chain);
+        self.queue.clear();
+        self.deposits.clear();
+        self.built = None;
+        self.receipts.clear();
+        self.refused.clear();
+        json!({ "height": 0, "state": hx(&self.node.state.digest()), "saved": self.saved.len() })
+    }
+
+    fn state(&self) -> Value {
+        let s = &self.node.state;
+        let last = self.node.blocks.last();
+        json!({
+            "height": self.node.height(), "state": hx(&s.digest()), "noteRoot": hx(&s.notes.root), "leaves": s.notes.len,
+            "nullifiers": s.nf_size - 1, "queue": { "len": s.queue_len, "hash": hx(&s.queue_hash), "known": self.queue.len() },
+            "chain": hx(&s.chain), "relation": hx(&R::ID), "time": last.map(|b| b.out.time), "feeTo": hx(&self.terms.fee_to),
+            "pools": (0..ASSETS).map(|a| json!({ "asset": a + 1, "name": NAMES[a], "pool": s.pools[a].pool.to_string(), "shares": s.pools[a].shares.to_string() })).collect::<Vec<_>>(),
+            "pending": self.pending.len(), "deposits": self.deposits.len(),
+        })
+    }
+
+    fn fee_quote(&self) -> Value {
+        let s = &self.node.state;
+        let assets: Vec<Value> = (0..ASSETS)
+            .map(|a| {
+                let p = s.pools[a];
+                let tip = self.terms.tips[a];
+                let shares = |of_notes: bool| tip.and_then(|t| fee_for_tip(&p, a, t, of_notes)).map(|f| f.to_string());
+                json!({
+                    "asset": a + 1, "name": NAMES[a], "least": MIN_FEE[a].to_string(), "leastFee": p.least_fee(a).to_string(),
+                    "tip": tip.map(|t| t.to_string()), "fee": shares(true), "depositFee": shares(false), "floor": self.terms.floors[a].to_string(),
+                    "pool": p.pool.to_string(), "shares": p.shares.to_string(),
+                })
+            })
+            .collect();
+        json!({ "feeTo": hx(&self.terms.fee_to), "height": self.node.height(), "assets": assets })
+    }
+
+    fn refuse(&mut self, id: &str, why: String) {
+        if self.refused.len() >= MAX_REFUSED {
+            self.refused.clear();
+        }
+        self.refused.insert(id.to_string(), why.clone());
+        self.receipts.insert(id.to_string(), json!({ "id": id, "status": "refused", "error": why }));
+    }
+
+    /// What the spend tips whoever its block names, in units at the current rate.
+    fn tip(&self, e: &Entry) -> u64 {
+        let a = e.asset();
+        self.node.state.pools[a].tip(a, e.s.fee, if e.s.live_nullifiers().is_empty() { 0 } else { MIN_FEE[a] }).unwrap_or(0)
+    }
+
+    /// Whether a block of this spend alone could be built at `time`.
+    fn takeable(&self, e: &Entry, time: u64) -> Result<(), String> {
+        self.node.build(std::slice::from_ref(&e.spend), &[], time, self.terms.fee_to).map(|_| ())
+    }
+
+    /// Whether the spend takes in a deposit no mined `Deposited` event has shown.
+    fn unfunded(&self, e: &Entry) -> bool {
+        e.deposit.is_some_and(|d| !self.deposits.contains_key(&d))
+    }
+
+    /// Posted bytes read as a spend, with what can be checked of them cheaply and for good: a spend whose header says what it does, of
+    /// a root a block ended at, none of whose notes (nor its deposit) is spent. The proof is not checked here.
+    fn parse(&self, payload: &[u8], now: u64, from: Option<IpAddr>) -> Result<Entry, String> {
+        if payload.len() > MAX_FORCED_LEN {
+            return Err("more bytes than the landing contract queues".into());
+        }
+        let (s, f) = blk::forced_spend::<R>(payload).ok_or("not a spend's bytes, or a header that does not say what the spend does")?;
+        if !s.live_nullifiers().is_empty() && !self.node.knows_root(&s.root) {
+            return Err("the spend names a note root no block ended at".into());
+        }
+        let keys = s.spent_keys();
+        if keys.iter().any(|k| self.node.spent(k)) {
+            return Err("a note it spends, or its deposit, is spent".into());
+        }
+        let outputs = (0..2).filter(|&i| s.out[i] != [0u8; 32]).map(|i| (s.out[i], f.memos[i].to_vec())).collect();
+        let deposit = (s.dep > 0).then(|| blk::deposit_record(&s.asset, s.dep, &s.body, f.data.amounts[0]));
+        let spend = SpendIn { publics: f.publics, proof: payload[f.proof.0..f.proof.1].to_vec(), data: f.data.clone() };
+        Ok(Entry { id: hex::encode(blk::payload_hash(payload)), payload: payload.to_vec(), spend, s, keys, outputs, deposit, at: now, from })
+    }
+
+    fn verified(&self, e: &Entry) -> Result<(), String> {
+        if Remembered::<R>::verify(&e.spend.publics, &e.spend.proof) {
+            Ok(())
+        } else {
+            Err("the spend's proof does not verify".into())
+        }
+    }
+
+    /// A spend handed in: read and checked on its own (its proof last, the one check that costs), against what waits, and alone against
+    /// the chain by a trial block.
+    fn spend(&mut self, payload: &[u8], now: u64, from: Option<IpAddr>) -> Result<Value, String> {
+        let id = hex::encode(blk::payload_hash(payload));
+        if let Some(why) = self.refused.get(&id) {
+            return Err(why.clone());
+        }
+        if let Some(r) = self.receipts.get(&id) {
+            return Ok(r.clone());
+        }
+        if self.pending.len() >= MAX_PENDING {
+            return Err("the mempool is full".into());
+        }
+        let e = match self.parse(payload, now, from) {
+            Ok(e) => e,
+            Err(why) => {
+                self.refuse(&id, why.clone());
+                return Err(why);
+            }
+        };
+        if self.pending.iter().any(|p| p.keys.iter().any(|k| e.keys.contains(k))) {
+            return Err("a note it spends is being spent by a spend already waiting".into());
+        }
+        if self.unfunded(&e) {
+            if self.pending.iter().filter(|p| self.unfunded(p)).count() >= MAX_UNFUNDED {
+                return Err("too many spends wait on deposits not yet made".into());
+            }
+            let cap = env_or("TACIT_NODE_UNFUNDED_PER_CLIENT", UNFUNDED_PER_CLIENT);
+            if let Some(ip) = from {
+                if self.pending.iter().filter(|p| p.from == Some(ip) && self.unfunded(p)).count() >= cap {
+                    return Err("this address already has as many spends waiting on deposits not yet made as it may".into());
+                }
+            }
+        }
+        // (a deposit already on Ethereum has left its depositor's hands: its spend is not refused for what it tips)
+        let a = e.asset();
+        let tip = self.tip(&e);
+        if tip < self.terms.floors[a] && !e.deposit.is_some_and(|d| self.deposits.contains_key(&d)) {
+            return Err(format!("it tips {tip} units of {}, less than the {} this leader takes", NAMES[a], self.terms.floors[a]));
+        }
+        if let Err(why) = self.verified(&e) {
+            self.refuse(&id, why.clone());
+            return Err(why);
+        }
+        self.takeable(&e, now).map_err(|why| format!("not takeable now: {why}"))?;
+        let r = json!({ "id": id, "status": "queued" });
+        self.receipts.insert(id, r.clone());
+        self.pending.push(e);
+        Ok(r)
+    }
+
+    /// The bytes `force` takes for a spend, checked as a submitted spend is on its own.
+    fn forced(&self, payload: &[u8], now: u64) -> Result<Value, String> {
+        let e = self.parse(payload, now, None)?;
+        self.verified(&e)?;
+        let deposit = (e.s.dep > 0).then(|| json!({ "shares": e.s.dep.to_string(), "amount": e.spend.data.amounts[0].to_string(), "body": hx(&e.s.body) }));
+        Ok(json!({
+            "payload": hx(payload), "hash": hx(&blk::payload_hash(payload)),
+            "header": { "anchor": hx(&e.s.root), "asset": e.asset() + 1, "flags": payload[64], "deposit": deposit },
+        }))
+    }
+
+    /// Takes out of the mempool every spend no block could take at `time` (Ethereum's clock) on its own, every spend whose deposit may be
+    /// reclaimed by then, and every spend that has waited past its time (`now`, this node's clock) for a deposit that was never made, each
+    /// refused with its reason; one whose new notes are among `landed` (it went in another way, through the queue) reads as landed at
+    /// `height`.
+    fn prune(&mut self, time: u64, now: u64, landed: &BTreeSet<[u8; 32]>, height: u64) {
+        let unfunded_secs = env_or("TACIT_NODE_UNFUNDED_SECS", UNFUNDED_SECS);
+        for e in std::mem::take(&mut self.pending) {
+            let why = if self.unfunded(&e) && now >= e.at.saturating_add(unfunded_secs) {
+                Some("its deposit was not made on Ethereum in time".to_string())
+            } else if e.deposit.is_some_and(|d| self.deposits.get(&d).is_some_and(|&reclaim_at| reclaim_at <= time)) {
+                Some("its deposit may be reclaimed now, so no block takes it in; its refund address may post the spend to the queue, which holds the deposit".to_string())
+            } else {
+                self.takeable(&e, time).err().map(|w| format!("no longer takeable: {w}"))
+            };
+            match why {
+                None => self.pending.push(e),
+                Some(_) if e.outputs.iter().any(|(l, _)| landed.contains(l)) => {
+                    self.receipts.insert(e.id.clone(), json!({ "id": e.id, "status": "landed", "height": height }));
+                }
+                Some(why) => self.refuse(&e.id, why),
+            }
+        }
+        // a deposit that may be reclaimed is never taken in by a block of this leader's again
+        self.deposits.retain(|_, reclaim_at| *reclaim_at > time);
+    }
+
+    /// Of these spends (best first, none spending what an earlier one spends), the ones a block with the queue's entries takes: all of
+    /// them when they build together, else each in turn that still lets the block build.
+    fn select(&self, spends: Vec<Entry>, queued: &[Vec<u8>], time: u64, fee_to: [u8; 20]) -> Vec<Entry> {
+        let builds = |sp: &[Entry]| {
+            let own: Vec<SpendIn> = sp.iter().map(|e| e.spend.clone()).collect();
+            self.node.build(&own, queued, time, fee_to).is_ok()
+        };
+        if builds(&spends) {
+            return spends;
+        }
+        let mut out = vec![];
+        for e in spends {
+            out.push(e);
+            if !builds(&out) {
+                out.pop();
+            }
+        }
+        out
+    }
+
+    /// Whether a waiting spend could go in a block that may land up to `safe_until`: a deposit it takes in is known and cannot be
+    /// reclaimed before then.
+    fn ready(&self, e: &Entry, safe_until: u64) -> bool {
+        e.deposit.is_none_or(|d| self.deposits.get(&d).is_some_and(|&reclaim_at| reclaim_at > safe_until))
+    }
+
+    /// The next block: the waiting spends worth most to the leader that are ready, and the queue's next `take` entries.
+    fn build(&mut self, b: &Value, now: u64) -> Result<Value, String> {
+        let time = b["time"].as_u64().ok_or("time")?;
+        let fee_to = match b.get("feeTo").filter(|v| !v.is_null()) {
+            Some(v) => fixed::<20>(v)?,
+            None => self.terms.fee_to,
+        };
+        let take = b["take"].as_u64().unwrap_or(0);
+        let max = b["max"].as_u64().map_or(MAX_SPENDS, |m| m as usize);
+        let max_bytes = b["maxBytes"].as_u64().map_or(MAX_BYTES, |m| m as usize);
+        let safe_until = b["safeUntil"].as_u64().unwrap_or(time);
+        let exclude = ids_of(&b["exclude"]);
+        let skip: Vec<[u8; DEPOSIT_LEN]> = b["excludeDeposits"].as_array().map(|a| a.iter().filter_map(|v| fixed::<DEPOSIT_LEN>(v).ok()).collect()).unwrap_or_default();
+        let only = b.get("only").filter(|v| v.is_array()).map(ids_of);
+        self.prune(time, now, &BTreeSet::new(), self.node.height());
+        let first = self.node.state.queue_len;
+        let queued: Vec<Vec<u8>> = (first..first + take).map(|i| self.queue.get(&i).cloned().ok_or(format!("queue entry {i} is not known"))).collect::<Result<_, _>>()?;
+        let worth = |e: &Entry| self.tip(e) as u128 * self.terms.weights[e.asset()];
+        let mut ready: Vec<&Entry> = self
+            .pending
+            .iter()
+            .filter(|e| !exclude.contains(&e.id) && only.as_ref().is_none_or(|o| o.contains(&e.id)) && self.ready(e, safe_until) && e.deposit.is_none_or(|d| !skip.contains(&d)))
+            .collect();
+        ready.sort_by_key(|e| (Reverse(worth(e)), e.at, e.id.clone()));
+        // its own spends fill what a landing's calldata may hold beside the queue's entries it takes (each as much as its spend adds, should it
+        // be taken)
+        let queued_bytes: usize = queued.iter().map(|p| blk::forced_spend::<R>(p).map_or(0, |(s, _)| list_bytes(&s))).sum();
+        let mut room = max_bytes.saturating_sub(FIXED_BYTES + queued_bytes);
+        let mut used = BTreeSet::new();
+        let mut chosen = vec![];
+        for e in ready {
+            if chosen.len() >= max {
+                break;
+            }
+            if e.keys.iter().any(|k| used.contains(k)) || e.list_bytes() > room {
+                continue;
+            }
+            room -= e.list_bytes();
+            used.extend(e.keys.iter().copied());
+            chosen.push(e.clone());
+        }
+        let chosen = self.select(chosen, &queued, time, fee_to);
+        let own: Vec<SpendIn> = chosen.iter().map(|e| e.spend.clone()).collect();
+        let built = self.node.build_checked(&own, &queued, time, fee_to)?;
+        let mut by_hash: HashMap<[u8; 32], Vec<u8>> = HashMap::new();
+        for (_, m) in chosen.iter().flat_map(|e| e.outputs.iter()) {
+            by_hash.insert(blk::memo_hash(m), m.clone());
+        }
+        for p in &queued {
+            if let Some(f) = blk::forced_parts(p) {
+                for m in f.memos {
+                    by_hash.insert(blk::memo_hash(m), m.to_vec());
+                }
+            }
+        }
+        let memos: Vec<Vec<u8>> = built.data.outputs.iter().map(|o| by_hash.get(&o[32..]).cloned().ok_or("a new note without its memo")).collect::<Result<_, _>>()?;
+        let leaves: Vec<[u8; 32]> = built.data.outputs.iter().map(|o| o[..32].try_into().expect("a leaf")).collect();
+        let ids: Vec<String> = chosen.iter().map(|e| e.id.clone()).collect();
+        let result = json!({
+            "input": hx(&built.input.to_bytes()),
+            "publicValues": hx(&built.out.encode()),
+            "height": self.node.height() + 1,
+            "time": time,
+            "feeTo": hx(&fee_to),
+            "includes": ids,
+            "queueTaken": take,
+            "taken": built.taken,
+            "state": hx(&built.out.next),
+            "noteRoot": hx(&built.out.next_root),
+            "lists": {
+                "leaves": hx(&leaves.concat()),
+                "memos": hx(&memos.concat()),
+                "nullifiers": built.data.nullifiers.iter().map(|n| hx(n)).collect::<Vec<_>>(),
+                "anchors": built.data.anchors.iter().map(|n| hx(n)).collect::<Vec<_>>(),
+                "deposits": hx(&built.data.deposits.concat()),
+                "exits": hx(&built.data.exits.concat()),
+            },
+        });
+        self.built = Some(LastBuilt { ids, leaves, nullifiers: built.data.nullifiers });
+        Ok(result)
+    }
+
+    /// A block that landed on Ethereum: replayed from what it published, which must reach the state its proof committed. What it took
+    /// leaves the mempool, its deposits and the queue's entries it passed are let go, and every spend left is checked again.
+    fn landed(&mut self, b: &Value, now: u64) -> Result<Value, String> {
+        let l = &b["lists"];
+        let published = Published::from_lists(&hexv(&b["publicValues"])?, &hexv(&l["leaves"])?, &hexv(&l["memos"])?, words(&l["nullifiers"])?, words(&l["anchors"])?, &hexv(&l["deposits"])?, &hexv(&l["exits"])?)?;
+        self.node.land(&published)?;
+        let height = self.node.height();
+        // (the block built here, if that is the one that landed: another's landing must not mark this one's spends landed)
+        let ours = self.built.as_ref().is_some_and(|bt| bt.leaves == published.leaves && bt.nullifiers == published.nullifiers);
+        let included = if ours { self.built.take().map(|bt| bt.ids).unwrap_or_default() } else { vec![] };
+        self.built = None;
+        for id in &included {
+            self.receipts.insert(id.clone(), json!({ "id": id, "status": "landed", "height": height }));
+        }
+        self.pending.retain(|e| !included.contains(&e.id));
+        for d in &published.deposits {
+            self.deposits.remove(d);
+        }
+        self.queue = self.queue.split_off(&self.node.state.queue_len);
+        let leaves: BTreeSet<[u8; 32]> = published.leaves.iter().copied().collect();
+        let time = self.node.blocks.last().map_or(now, |b| b.out.time);
+        self.prune(time, now, &leaves, height);
+        Ok(self.state())
+    }
+
+    fn queued(&mut self, b: &Value) -> Result<Value, String> {
+        for e in b["entries"].as_array().ok_or("entries")? {
+            let index = e["index"].as_u64().ok_or("an entry's index")?;
+            let payload = hexv(&e["payload"])?;
+            if payload.len() > MAX_FORCED_LEN {
+                return Err("an entry larger than the landing contract queues".into());
+            }
+            if index < self.node.state.queue_len {
+                continue;
+            }
+            if self.queue.len() >= MAX_QUEUE_AHEAD && !self.queue.contains_key(&index) {
+                return Err("too many queue entries ahead of the chain".into());
+            }
+            self.queue.insert(index, payload);
+        }
+        Ok(json!({ "from": self.node.state.queue_len, "known": self.queue.len() }))
+    }
+
+    fn deposited(&mut self, b: &Value) -> Result<Value, String> {
+        let mut added = 0;
+        for d in b["deposits"].as_array().ok_or("deposits")? {
+            let record = fixed::<DEPOSIT_LEN>(&d["record"])?;
+            let reclaim_at = d["reclaimAt"].as_u64().ok_or("when the deposit may be reclaimed")?;
+            let body: [u8; 32] = record[64..96].try_into().expect("32 bytes");
+            // one a block has taken in already is not pending
+            if blk::asset_index(&record[..32].try_into().expect("32 bytes")).is_none() || self.node.spent(&blk::deposit_nullifier(&body)) {
+                continue;
+            }
+            if self.deposits.len() >= MAX_DEPOSITS && !self.deposits.contains_key(&record) {
+                return Err("too many deposits are known".into());
+            }
+            added += usize::from(self.deposits.insert(record, reclaim_at).is_none());
+        }
+        Ok(json!({ "added": added, "known": self.deposits.len() }))
+    }
+
+    fn undeposited(&mut self, b: &Value) -> Result<Value, String> {
+        let records: Vec<[u8; DEPOSIT_LEN]> = b["records"].as_array().ok_or("records")?.iter().map(fixed::<DEPOSIT_LEN>).collect::<Result<_, _>>()?;
+        let reason = b["reason"].as_str().filter(|r| !r.is_empty()).map_or("its deposit is no longer pending on Ethereum".to_string(), |r| r.chars().take(200).collect());
+        for r in &records {
+            self.deposits.remove(r);
+        }
+        let mut gone = 0;
+        for e in std::mem::take(&mut self.pending) {
+            if e.deposit.is_some_and(|d| records.contains(&d)) {
+                gone += 1;
+                self.refuse(&e.id, reason.clone());
+            } else {
+                self.pending.push(e);
+            }
+        }
+        Ok(json!({ "refused": gone, "known": self.deposits.len() }))
+    }
+
+    fn set_terms(&mut self, b: &Value) -> Result<Value, String> {
+        let list = |k: &str| -> Result<Vec<Option<u128>>, String> {
+            match b.get(k) {
+                None | Some(Value::Null) => Ok(vec![None; ASSETS]),
+                Some(Value::Array(a)) if a.len() == ASSETS => a.iter().map(|v| if v.is_null() { Ok(None) } else { number(v).map(Some).ok_or(format!("{k}: numbers or null")) }).collect(),
+                _ => Err(format!("{k}: one for each of the {ASSETS} assets")),
+            }
+        };
+        let fee_to = match b.get("feeTo").filter(|v| !v.is_null()) {
+            Some(v) => fixed::<20>(v)?,
+            None => self.terms.fee_to,
+        };
+        let u64s = |v: Vec<Option<u128>>| -> Result<Vec<Option<u64>>, String> { v.into_iter().map(|x| x.map(|n| u64::try_from(n).map_err(|_| "a tip past u64".to_string())).transpose()).collect() };
+        let tips = u64s(list("tips")?)?;
+        let floors = u64s(list("floors")?)?;
+        let weights = list("weights")?;
+        self.terms = Terms {
+            fee_to,
+            tips: core::array::from_fn(|a| tips[a]),
+            floors: core::array::from_fn(|a| floors[a].unwrap_or(0)),
+            weights: core::array::from_fn(|a| weights[a].unwrap_or(0)),
+        };
+        Ok(self.fee_quote())
+    }
+
+    fn block_json(&self, height: u64) -> Value {
+        let b = &self.node.blocks[height as usize - 1];
+        let r = b.first_leaf as usize..(b.first_leaf + b.leaves) as usize;
+        let s = |v: &[[u8; 32]]| v.iter().map(|x| hx(x)).collect::<Vec<_>>();
+        json!({
+            "height": height, "state": hx(&b.out.next), "noteRoot": hx(&b.out.next_root), "time": b.out.time, "feeTo": hx(&b.out.fee_to),
+            "queue": b.out.queue_len, "firstLeaf": b.first_leaf,
+            "leaves": s(&self.node.notes.leaves()[r.clone()]),
+            "memos": self.node.memos[r].iter().map(|m| hx(m)).collect::<Vec<_>>(),
+            "nullifiers": s(&b.nullifiers), "anchors": s(&b.anchors),
+            "deposits": b.deposits.iter().map(|d| hx(d)).collect::<Vec<_>>(),
+            "exits": b.exits.iter().map(|x| hx(x)).collect::<Vec<_>>(),
+            "pools": b.out.pools.iter().map(|p| json!({ "pool": p.pool.to_string(), "shares": p.shares.to_string() })).collect::<Vec<_>>(),
+        })
+    }
+
+    fn route(&mut self, method: &str, url: &str, body: &Value, now: u64, admin: bool, ip: Option<IpAddr>) -> Result<Value, (u16, String)> {
+        let (path, query) = url.split_once('?').unwrap_or((url, ""));
+        if method == "POST" && matches!(path, "/build" | "/landed" | "/queued" | "/deposited" | "/undeposited" | "/drop" | "/fee" | "/restore" | "/reset") && !admin {
+            return Err((403, "the leader's own".into()));
+        }
+        let q = |k: &str| query.split('&').find_map(|kv| kv.split_once('=').filter(|(a, _)| *a == k).map(|(_, v)| v.to_string()));
+        let bad = |e: String| (400u16, e);
+        // a spend is checked in full before it can be refused, so a client address is held to so many an hour, whatever they carry
+        if method == "POST" && matches!(path, "/spend" | "/forced") {
+            if let Some(ip) = ip.filter(|_| !admin) {
+                let cap = env_or("TACIT_NODE_SUBMITS_PER_HOUR", SUBMITS_PER_HOUR);
+                let w = self.submits.entry(ip).or_insert((now, 0));
+                if now >= w.0 + 3600 {
+                    *w = (now, 0);
+                }
+                if w.1 >= cap {
+                    return Err((429, "too many submissions from here this hour".into()));
+                }
+                w.1 += 1;
+                if self.submits.len() > 100_000 {
+                    self.submits.retain(|_, w| now < w.0 + 3600);
+                }
+            }
+        }
+        let height = self.node.height();
+        match (method, path) {
+            ("GET", "/state") => Ok(self.state()),
+            ("GET", "/blocks") => {
+                let from = q("from").and_then(|v| v.parse::<u64>().ok()).unwrap_or(1).max(1);
+                let limit = q("limit").and_then(|v| v.parse::<usize>().ok()).unwrap_or(20).clamp(1, 100);
+                let mut out = vec![];
+                let mut leaves = 0;
+                for h in from..=height {
+                    if out.len() >= limit || (leaves >= 512 && !out.is_empty()) {
+                        break;
+                    }
+                    leaves += self.node.blocks[h as usize - 1].leaves;
+                    out.push(self.block_json(h));
+                }
+                Ok(json!({ "from": from, "height": height, "blocks": out }))
+            }
+            ("GET", "/notes") => {
+                let n = self.node.memos.len();
+                let from = q("from").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0).min(n);
+                let to = (from + q("limit").and_then(|v| v.parse::<usize>().ok()).unwrap_or(200).min(500)).min(n);
+                Ok(json!({
+                    "from": from, "next": to, "total": n,
+                    "leaves": self.node.notes.leaves()[from..to].iter().map(|l| hx(l)).collect::<Vec<_>>(),
+                    "memos": self.node.memos[from..to].iter().map(|m| hx(m)).collect::<Vec<_>>(),
+                }))
+            }
+            // the record at 0 is the tree's own head, not a spend
+            ("GET", "/nullifiers") => {
+                let total = self.node.nf.records.len().saturating_sub(1);
+                let from = q("from").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0).min(total);
+                let to = (from + q("limit").and_then(|v| v.parse::<usize>().ok()).unwrap_or(1000).min(2000)).min(total);
+                Ok(json!({ "from": from, "next": to, "total": total, "nullifiers": self.node.nf.records[1 + from..1 + to].iter().map(|(v, _)| hx(v)).collect::<Vec<_>>() }))
+            }
+            ("GET", "/fee") => Ok(self.fee_quote()),
+            ("GET", "/queue") => Ok(json!({
+                "from": self.node.state.queue_len,
+                "entries": self.queue.iter().map(|(i, p)| json!({
+                    "index": i, "hash": hx(&blk::payload_hash(p)), "bytes": p.len(), "spend": blk::forced_spend::<R>(p).is_some(),
+                })).collect::<Vec<_>>(),
+            })),
+            ("GET", "/deposits") => Ok(json!({ "deposits": self.deposits.iter().map(|(r, t)| json!({ "record": hx(r), "reclaimAt": t })).collect::<Vec<_>>() })),
+            ("GET", "/pending-notes") => {
+                // the new notes of the payments held (deposits are their depositor's own), sorted by leaf as a block lists them, so it says no
+                // more of which spend made which than the block will
+                let mut out: Vec<&([u8; 32], Vec<u8>)> = self.pending.iter().filter(|e| e.deposit.is_none()).flat_map(|e| e.outputs.iter()).collect();
+                out.sort_by(|a, b| a.0.cmp(&b.0));
+                Ok(json!({ "leaves": out.iter().map(|(l, _)| hx(l)).collect::<Vec<_>>(), "memos": out.iter().map(|(_, m)| hx(m)).collect::<Vec<_>>() }))
+            }
+            ("GET", p) if p.starts_with("/receipt/") => self.receipts.get(&p[9..]).cloned().ok_or((404, "no such submission".to_string())),
+            ("GET", "/mempool") => {
+                let safe_until = q("safeUntil").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+                Ok(json!({
+                    "spends": self.pending.iter().map(|e| e.id.clone()).collect::<Vec<_>>(),
+                    "ready": self.pending.iter().filter(|e| self.ready(e, safe_until)).count(),
+                }))
+            }
+            ("POST", "/spend") => {
+                let p = hexv(&body["payload"]).map_err(bad)?;
+                self.spend(&p, now, ip.filter(|_| !admin)).map_err(bad)
+            }
+            ("POST", "/forced") => {
+                let p = hexv(&body["payload"]).map_err(bad)?;
+                self.forced(&p, now).map_err(bad)
+            }
+            ("POST", "/build") => self.build(body, now).map_err(bad),
+            ("POST", "/landed") => self.landed(body, now).map_err(bad),
+            ("POST", "/queued") => self.queued(body).map_err(bad),
+            ("POST", "/deposited") => self.deposited(body).map_err(bad),
+            ("POST", "/undeposited") => self.undeposited(body).map_err(bad),
+            ("POST", "/drop") => {
+                let ids = ids_of(&body["ids"]);
+                let reason = body["reason"].as_str().filter(|r| !r.is_empty()).map(|r| r.chars().take(200).collect::<String>());
+                let before = self.pending.len();
+                self.pending.retain(|e| !ids.contains(&e.id));
+                for id in &ids {
+                    match &reason {
+                        Some(r) => self.refuse(id, r.clone()),
+                        None => {
+                            self.receipts.remove(id);
+                        }
+                    }
+                }
+                Ok(json!({ "dropped": before - self.pending.len() }))
+            }
+            ("POST", "/fee") => self.set_terms(body).map_err(bad),
+            ("POST", "/restore") => Ok(self.restore(now)),
+            ("POST", "/reset") => Ok(self.reset()),
+            _ => Err((404, "not found".into())),
+        }
+    }
+
+    /// `route`, with what waits written down after anything that can change it.
+    pub fn handle(&mut self, method: &str, url: &str, body: &Value, now: u64, admin: bool, ip: Option<IpAddr>) -> Result<Value, (u16, String)> {
+        let r = self.route(method, url, body, now, admin, ip);
+        if method == "POST" {
+            self.persist();
+        }
+        r
+    }
+}
+
+/// Who is asking: the socket's address or, behind a proxy whose edge sets it, True-Client-IP; failing that the last X-Forwarded-For
+/// entry, the one the proxy added. An IPv6 client is its /64, the rest of which a network gives to one customer.
+fn client_ip(req: &tiny_http::Request, trust_proxy: bool) -> Option<IpAddr> {
+    let header = |name: &'static str| req.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str().to_string());
+    let seen: Option<IpAddr> = if trust_proxy {
+        header("True-Client-IP").and_then(|v| v.trim().parse().ok()).or_else(|| header("X-Forwarded-For").and_then(|v| v.rsplit(',').next()?.trim().parse().ok()))
+    } else {
+        None
+    };
+    let ip = seen.or_else(|| req.remote_addr().map(|a| a.ip()))?;
+    Some(match ip {
+        IpAddr::V6(v6) if v6.to_ipv4_mapped().is_none() => IpAddr::V6(std::net::Ipv6Addr::from(u128::from(v6) & !((1u128 << 64) - 1))),
+        other => other,
+    })
+}
+
+/// Serves the leader on `addr` until the process ends.
+pub fn serve<R: Relation>(addr: &str, mut leader: Leader<R>) -> Result<(), String> {
+    let server = tiny_http::Server::http(addr).map_err(|e| format!("listen on {addr}: {e}"))?;
+    eprintln!("tacit-node-v2: serving on {addr}");
+    let cors = |r: tiny_http::Response<std::io::Cursor<Vec<u8>>>| {
+        r.with_header(tiny_http::Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).expect("a header"))
+            .with_header(tiny_http::Header::from_bytes(&b"Access-Control-Allow-Headers"[..], &b"content-type"[..]).expect("a header"))
+            .with_header(tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).expect("a header"))
+    };
+    // bodies are read on their own threads and handed here whole: a sender that never finishes its body holds up only its thread
+    let (tx, rx) = std::sync::mpsc::channel::<(tiny_http::Request, Vec<u8>)>();
+    let readers = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let trust_proxy = std::env::var("TACIT_NODE_TRUST_PROXY").is_ok_and(|v| v == "1");
+    let per_client = env_or("TACIT_NODE_READERS_PER_CLIENT", READERS_PER_CLIENT);
+    let held = std::sync::Arc::new(std::sync::Mutex::new(BTreeMap::<IpAddr, usize>::new()));
+    std::thread::spawn(move || {
+        for mut req in server.incoming_requests() {
+            if req.method().as_str() == "OPTIONS" {
+                let _ = req.respond(cors(tiny_http::Response::from_data(vec![]).with_status_code(204)));
+                continue;
+            }
+            // one client address may have only a few bodies being read, so a sender that never finishes cannot hold every reader
+            let who = client_ip(&req, trust_proxy);
+            if let Some(ip) = who {
+                let mut m = held.lock().expect("the readers' count");
+                let n = m.entry(ip).or_insert(0);
+                if *n >= per_client {
+                    drop(m);
+                    let _ = req.respond(cors(tiny_http::Response::from_data(b"{\"error\":\"too many requests from here at once\"}".to_vec()).with_status_code(429)));
+                    continue;
+                }
+                *n += 1;
+            }
+            let release = {
+                let held = held.clone();
+                move || {
+                    if let Some(ip) = who {
+                        let mut m = held.lock().expect("the readers' count");
+                        if let Some(n) = m.get_mut(&ip) {
+                            *n -= 1;
+                            if *n == 0 {
+                                m.remove(&ip);
+                            }
+                        }
+                    }
+                }
+            };
+            if readers.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= MAX_READERS {
+                readers.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                release();
+                let _ = req.respond(cors(tiny_http::Response::from_data(b"{\"error\":\"busy\"}".to_vec()).with_status_code(503)));
+                continue;
+            }
+            let (tx, readers) = (tx.clone(), readers.clone());
+            std::thread::spawn(move || {
+                let mut raw = vec![];
+                let _ = req.as_reader().take(MAX_BODY as u64 + 1).read_to_end(&mut raw);
+                readers.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                release();
+                let _ = tx.send((req, raw));
+            });
+        }
+    });
+    let token = std::env::var("TACIT_NODE_ADMIN").ok().filter(|t| !t.is_empty());
+    for (req, raw) in rx {
+        let method = req.method().as_str().to_string();
+        let url = req.url().to_string();
+        let ip = client_ip(&req, trust_proxy);
+        let (code, payload) = if raw.len() > MAX_BODY {
+            (413, json!({ "error": "too large" }))
+        } else {
+            let body: Value = if raw.is_empty() { Value::Null } else { serde_json::from_slice(&raw).unwrap_or(Value::Null) };
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            let bearer = req.headers().iter().find(|h| h.field.equiv("Authorization")).map(|h| h.value.as_str().to_string());
+            let admin = match &token {
+                Some(t) => bearer.as_deref() == Some(&format!("Bearer {t}")),
+                None => req.remote_addr().is_some_and(|a| a.ip().is_loopback()),
+            };
+            // a request that panics is answered and the node goes on
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| leader.handle(&method, &url, &body, now, admin, ip))) {
+                Ok(Ok(v)) => (200, v),
+                Ok(Err((c, e))) => (c, json!({ "error": e })),
+                Err(_) => (500, json!({ "error": "the node could not answer that" })),
+            }
+        };
+        let _ = req.respond(cors(tiny_http::Response::from_data(payload.to_string().into_bytes()).with_status_code(code)));
+    }
+    Ok(())
+}

@@ -1,0 +1,65 @@
+// The leader's terms, posted on its node (POST /fee) and served to wallets (GET /fee): whom its blocks pay their tips to, the tip it suggests and the
+// least it takes in each asset, and what a unit of each asset is worth to it (a block takes the spends whose tips are worth most first). A spend's
+// fee in shares worth up to its asset's least stays in the pool for the holders; what it is worth above that is the tip, which pays the landing.
+//
+//   suggested ETH tip (units of 1e-8 ETH) = (FEE_SPEND_GAS + FEE_BLOCK_GAS / FEE_BATCH) × (base fee + the tip it offers, in wei) / 1e10
+//                                           × (1 + FEE_MARGIN_BPS / 10,000)
+//
+// A token's suggested tip is the ETH tip at its price (PRICE_TAC, PRICE_DAI, PRICE_WSTETH: how many of the token one ETH buys, a decimal); a token
+// with no price has none, and its tips count for nothing in a block's order. MIN_TIP_ETH, MIN_TIP_TAC, MIN_TIP_DAI, MIN_TIP_WSTETH (units, default 0):
+// the least tip a spend must pay this leader; one that pays less is refused with why.
+//   FEE_SPEND_GAS (60000)  FEE_BLOCK_GAS (14500000)  FEE_BATCH (16)  FEE_MARGIN_BPS (2000)
+
+const ASSETS = ['ETH', 'TAC', 'DAI', 'WSTETH'];
+const SCALE = 10n ** 8n;
+const ETH_UNIT_WEI = 10n ** 10n;
+const ceilDiv = (a, b) => (a + b - 1n) / b;
+
+/// A decimal with up to 8 places as an integer of 1e-8 ("0.83" → 83000000n), null for none.
+function decimal(s) {
+  if (s == null || s === '') return null;
+  const m = /^(\d+)(?:\.(\d{1,8}))?$/.exec(String(s).trim());
+  if (!m) throw new Error(`a price is a decimal number: ${s}`);
+  return BigInt(m[1]) * SCALE + BigInt((m[2] || '').padEnd(8, '0'));
+}
+
+/// The terms from the environment.
+export function feeTerms(env = {}) {
+  const n = (k, d) => BigInt(env[k] || d);
+  return {
+    spendGas: n('FEE_SPEND_GAS', 60_000), blockGas: n('FEE_BLOCK_GAS', 14_500_000), batch: n('FEE_BATCH', 16), marginBps: n('FEE_MARGIN_BPS', 2000),
+    // how many of each asset one ETH buys, in 1e-8
+    prices: [SCALE, decimal(env.PRICE_TAC), decimal(env.PRICE_DAI), decimal(env.PRICE_WSTETH)],
+    floors: ASSETS.map((a) => BigInt(env[`MIN_TIP_${a}`] || 0)),
+  };
+}
+
+/// What POST /fee takes at a base fee and the tip the leader offers (wei): { feeTo, tips, floors, weights }, numbers as strings.
+export function quote(terms, { baseFee, tipWei, feeTo }) {
+  const gas = terms.spendGas + ceilDiv(terms.blockGas, terms.batch);
+  const eth = ceilDiv(ceilDiv(gas * (BigInt(baseFee) + BigInt(tipWei)), ETH_UNIT_WEI) * (10_000n + terms.marginBps), 10_000n);
+  return {
+    feeTo,
+    tips: terms.prices.map((p) => (p == null ? null : String(ceilDiv(eth * p, SCALE)))),
+    floors: terms.floors.map(String),
+    // wei a unit of the asset is worth: 1e10 over how many one ETH buys
+    weights: terms.prices.map((p) => (p == null || p === 0n ? '0' : String((ETH_UNIT_WEI * SCALE) / p))),
+  };
+}
+
+/// Whether to build now (the live leader's rule): at once for the forced queue; else once `minSpends` wait or the first has waited `maxWaitMs`, and
+/// while gas is dear (over `batchGwei`), once `target` wait or the first has waited `waitMs`.
+export function blockReady({ waiting, forced = 0, firstSeen, now, baseFee, minSpends = 1, maxWaitMs = 20e3, batchGwei = 0.5, target = 4, waitMs = 90e3 }) {
+  if (forced > 0) return true;
+  if (!waiting) return false;
+  const waited = firstSeen == null ? 0 : now - firstSeen;
+  if (waiting < minSpends && waited < maxWaitMs) return false;
+  if (Number(baseFee) <= batchGwei * 1e9) return true;
+  return waiting >= target || waited >= waitMs;
+}
+
+/// Whether a wallet can pay for a landing (twice the base fee and the tip, over `gas`): null when it can, else { have, need }.
+export function landCover({ have, base, tip, gas }) {
+  const need = BigInt(gas) * (2n * BigInt(base) + BigInt(tip));
+  return BigInt(have) >= need ? null : { have: BigInt(have), need };
+}

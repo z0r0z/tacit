@@ -34,6 +34,8 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
+#[cfg(any(test, feature = "tree"))]
+pub mod nf_tree;
 pub mod relation;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
