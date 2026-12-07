@@ -643,6 +643,17 @@ spent marks, finds its funded boxes, and rebuilds the two counters it keeps (the
 everything it finds it handed out.
 Below, prf(key, label ‖ x) = HMAC-SHA256(key, label ‖ x).
 
+**Seed.** One sign-in opens the earlier wallet and this one, but the seed never comes from the earlier Tacit key: every tacit1 address
+shows that key's public key, so a quantum computer that reads the key off an address would get every v2 key with it. The seed is
+`seed_from_root(root)` = prf(root, "tacit-v2-seed"), with the root:
+
+| Sign-in | Root |
+|---|---|
+| passkey | its PQ ID root: the passkey's PRF output for the chain-root salt (`prf-wallet.js` `CHAIN_SALT`), which the same prompt gives and which says nothing of the earlier Tacit key |
+| a wallet's signature of the Tacit identity message | `signature_root(sig)` = prf(sig, "tacit-v2-identity-root") over its 65 bytes (v 27 or 28); the earlier Tacit key is SHA-256(sig), a different function of it. As safe as the wallet's own key: whoever can make the signature again can make the root. Adding a passkey later gives a PQ ID root, and the wallet moves its notes to the keys from it |
+
+The browser bindings are `seedFromRoot` and `signatureRoot`; the tests pin both against HMAC-SHA256 worked out apart.
+
 **Keys.** From the seed:
 
 | Key | Derivation |
@@ -661,6 +672,13 @@ no alphabet table, reads in either case, and in capitals fits a QR code's alphan
 detection is designed for strings under 90 characters. Reading an address checks that the owner key is eight canonical elements, the
 scan key a curve point other than the identity, and the encapsulation key passes FIPS 203's modulus check. Nothing binds the three
 keys to one another, so an address is authenticated as any address is, where it is handed over.
+
+**Short address.** `tacit2:` and the address's fingerprint in hex, SHA-256("tacit-v2-address-id" ‖ its 1,254 bytes), 71 characters in
+all (`encode_short`, `shortAddress`): what a person reads out, types or puts in a name record. A sender fetches the whole address from
+anyone (the node, a registry, the recipient) and takes it only if its fingerprint matches (`shortAddressMatches`), so the lookup needs
+no trust and no signature: it holds after a quantum computer as the hash does. A mistyped short address matches nothing; it cannot
+send money elsewhere. A whole address cannot be shorter: ML-KEM-768's key is 1,184 of its bytes, and every standardized post-quantum
+key encapsulation has a key of 800 bytes or more (ML-KEM-512's would make the address about 870 bytes at a lower security level).
 
 **Memo** (`MEMO_LEN`, 1,152 bytes):
 

@@ -33,7 +33,7 @@ pub mod wallet;
 #[cfg(feature = "wasm")]
 pub mod wasm;
 
-pub use keys::{Address, Keys};
+pub use keys::{seed_from_root, signature_root, Address, Keys};
 pub use memo::{open, rho, seal, Opened};
 pub use terms::Terms;
 pub use tree::Tree;

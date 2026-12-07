@@ -101,6 +101,37 @@ impl BoxCall {
 #[wasm_bindgen(js_name = Wallet)]
 pub struct WalletJs(Wallet);
 
+/// The wallet's seed from the 32-byte root of the person's sign-in (`keys::seed_from_root`): a passkey's PQ ID root, or `signatureRoot`
+/// of the identity message's signature. Never the earlier Tacit key: its public key is in every tacit1 address.
+#[wasm_bindgen(js_name = seedFromRoot)]
+pub fn seed_from_root(root: &[u8]) -> Result<Vec<u8>, JsError> {
+    Ok(crate::keys::seed_from_root(&word(root, "a root")?).to_vec())
+}
+
+/// The root of a sign-in made with a wallet's signature of the Tacit identity message, its 65 bytes with v 27 or 28
+/// (`keys::signature_root`). Take it before the signature's bytes are cleared.
+#[wasm_bindgen(js_name = signatureRoot)]
+pub fn signature_root(signature: &[u8]) -> Result<Vec<u8>, JsError> {
+    let sig: [u8; 65] = signature.try_into().map_err(|_| err("a signature of 65 bytes"))?;
+    if sig[64] != 27 && sig[64] != 28 {
+        return Err(err("a signature whose v is 27 or 28"));
+    }
+    Ok(crate::keys::signature_root(&sig).to_vec())
+}
+
+/// The short form of a whole address (`Address::encode_short`).
+#[wasm_bindgen(js_name = shortAddressOf)]
+pub fn short_address_of(address: &str) -> Result<String, JsError> {
+    Ok(Address::decode(address).map_err(err)?.encode_short())
+}
+
+/// Whether the whole address `address` is the one the short form `short` names: a sender takes a fetched address only when this holds.
+#[wasm_bindgen(js_name = shortAddressMatches)]
+pub fn short_address_matches(short: &str, address: &str) -> Result<bool, JsError> {
+    let fp = Address::decode_short(short).map_err(err)?;
+    Ok(Address::decode(address).map_err(err)?.fingerprint() == fp)
+}
+
 fn err(e: impl ToString) -> JsError {
     JsError::new(&e.to_string())
 }
@@ -187,6 +218,12 @@ impl WalletJs {
 
     pub fn address(&self) -> String {
         self.0.address().encode()
+    }
+
+    /// The address's short form, to read out or type: a sender fetches the whole address and checks it (`shortAddressMatches`).
+    #[wasm_bindgen(js_name = shortAddress)]
+    pub fn short_address(&self) -> String {
+        self.0.address().encode_short()
     }
 
     pub fn height(&self) -> u64 {

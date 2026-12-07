@@ -34,6 +34,26 @@ of scope.
 
 Full spec: `docs/TACITBLOCKS-V2.md` (read "What it is", "Changed", "Forced spends", "Moving in", "Zaps", "The wallet").
 
+- **Sign-in and the wallet's seed.** One sign-in opens the earlier wallet and v2. The v2 seed comes from the sign-in's root
+  (`seedFromRoot(root)`), never from the earlier Tacit key: every tacit1 address shows that key's public key, so a v2 seed made from
+  it would fall to a quantum computer with it. The spec's "The wallet" section has the rule; in short:
+  - passkey: the root is the PQ ID root, the passkey's PRF output for `CHAIN_SALT` (`prf-wallet.js`), asked for in the same prompt;
+  - a wallet's signature of the identity message (`evm-wallet.js`): the root is `signatureRoot(sig)`, taken before the signature's
+    bytes are cleared. Offer such users a passkey later ("make your account quantum-safe"); the wallet then moves their notes to the
+    passkey's keys.
+- **Addresses.** A v2 address is long: `tacit2:` and 2,508 hex characters, because it carries a post-quantum key. Its short form,
+  `tacit2:` and 64 hex characters (`shortAddress`), is what people see, copy, read out and put in name records. A sender's wallet
+  fetches the whole address for a short one and checks it (`shortAddressMatches`); a mistyped short address matches nothing and can't
+  send money elsewhere. The "show addresses in full" rule (section 5) means the short form here, with the whole address behind a copy
+  button and in a QR code (capital hex fits a QR code's alphanumeric mode).
+- **Existing addresses and names keep working.** On first v2 sign-in the wallet registers its whole v2 address under its tacit1 key in
+  the ERC-6538 registry the site already uses: `registerKeysOnBehalf`, signed by the tacit1 key's Ethereum address, scheme
+  `0xd595edc167df8217bed6d40e5b5e537217f0289fe7bfb442659d61d6e0658c72` (keccak256 of "tacit-v2-address-registry"), sent by the relayer
+  so the user pays nothing. A sender who enters a tacit1 address, or a name whose Tacit record holds one, gets the v2 address from the
+  registry and sends in v2; with none registered yet, the send goes through the previous pool as today. A name's Tacit record
+  (`confidential-names.js` `RECORD_KEY`, the .wei names included) may hold a short v2 address instead; tell the two apart by their
+  prefix. The registry link rests on the tacit1 key, a classical one, so the wallet keeps the first v2 address it resolves for each
+  contact and says so plainly if a later lookup differs.
 - **Assets:** ETH, TAC, DAI and wstETH (asset ids 1 to 4).
   - Notes count shares of that asset's pool, and a share's value only rises.
   - The wallet shows values in the asset; it converts shares at the current rate.
@@ -125,8 +145,11 @@ Each address was checked against the live CreateX (`computeCreate3Address`) on E
     one action with two steps and their progress.
 - **Option: "Keep it in the previous pool".** A small toggle or link, off by default, shown only when the user has an earlier
   balance. It runs today's send unchanged.
-- Recipient field: a v2 receive code, an Ethereum address, an ENS name, or a stealth meta-address (`st:eth:0x…`). Detect which, and say
-  in a few words what will happen.
+- Recipient field: a v2 address (short or whole), a tacit1 address, an Ethereum address, an ENS or .wei name, or a stealth
+  meta-address (`st:eth:0x…`). Detect which, and say in a few words what will happen:
+  - a short v2 address: fetch the whole one and check it, then send in v2;
+  - a tacit1 address, or a name pointing at one: look up its v2 address (section 2) and send in v2; with none registered, send
+    through the previous pool, with one line saying the recipient gets it there.
 
 ### Tacit pay (`/pay/`, `/pay/eth/`)
 - Moves to v2. Payment links and requests pay into v2:
@@ -388,18 +411,23 @@ v2 is not on any public chain yet. Run it locally:
   pool can be rehearsed.
 - The wallet's browser bindings compile for WebAssembly but have not run in a browser yet. Getting them loaded on a page is the first
   integration task. Ask the lead if the package build needs changes on the Rust side.
+- How long a spend takes to prove on the device, and how much memory it needs, has not been measured in a browser, least of all on a
+  phone. Measure it first (a desktop browser and a mid-range phone) and report it: if it is slow, the flows need a progress state for
+  proving, and that shapes the design.
 
 ## 10. What the lead still owes this work
 
 - v2 node and leader support for stealth announcements (section 6).
 - A served local stack (anvil + node + leader) for UI work, if the anvil test's setup isn't enough.
-- The CREATE3 deploy (the deploy script moves to CreateX with the salts behind section 3's addresses), and the node's public URL.
+- The node's lookup of whole v2 addresses by short form (from the registry and from addresses posted to it), and the relayer path that
+  sends a wallet's registry entry (section 2).
+- The node's public URL. (The CREATE3 deploy script is done: section 3.)
 
 ## 11. Branch and commits
 
 - **Branches.** Work on a local branch `starfish-ui` made from `starfish-spec`, in a worktree of your own:
   `git worktree add -b starfish-ui ../tacit-wt-ui starfish-spec`. Bring in `origin/main`'s latest `dapp/` work by merging `origin/main`
-  into `starfish-ui` (on 2026-12-07 `starfish-spec` was 11 commits behind `main` and touched no `dapp/` file). The lead reviews and
+  into `starfish-ui` (`starfish-spec` touches no `dapp/` file, so the merge brings only `main`'s own work). The lead reviews and
   merges `starfish-ui` into `starfish-spec`.
 - **Never push and never deploy.** No `git push`, no PR, no deploy, no live-site check that changes anything, until z says so. Ask
   first, every time.

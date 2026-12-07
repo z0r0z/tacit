@@ -1,6 +1,8 @@
 //! A wallet's keys, all from one 32-byte seed, and the address a sender needs.
 //!
-//! With prf(key, label ‖ x) = HMAC-SHA256(key, label ‖ x), the seed gives:
+//! The seed comes from the person's sign-in (`seed_from_root`): prf(root, "tacit-v2-seed"), the root a passkey's PQ ID root or, for a
+//! sign-in with a wallet's signature, `signature_root`, never a key whose public key is shown anywhere. With prf(key, label ‖ x) =
+//! HMAC-SHA256(key, label ‖ x), the seed gives:
 //! - the spend secret, eight KoalaBear elements: prf(seed, "tacit-v2-spend-secret" ‖ 0) ‖ prf(seed, "tacit-v2-spend-secret" ‖ 1),
 //!   each 8 bytes big-endian mod the field's prime; the owner key every note of the wallet's names is `owner_of(secret)`, and a note's
 //!   nullifier is `nullifier(secret, position)`;
@@ -17,6 +19,10 @@
 //! little (base64url: 1,672 characters, hex: 2,508); hex needs no alphabet table, is read in either case, and in capitals fits a QR
 //! code's alphanumeric mode in one symbol. Bech32m's error detection is designed for strings under 90 characters, and base58 decodes
 //! in time quadratic in the length.
+//!
+//! Its short form is "tacit2:" and the address's fingerprint in hex (`encode_short`: SHA-256("tacit-v2-address-id" ‖ the 1,254
+//! bytes), 64 characters after the prefix): what a person can read out or type. A sender fetches the whole address from anyone and
+//! takes it only if its fingerprint matches, so a lookup needs no trust.
 
 use k256::elliptic_curve::group::GroupEncoding;
 use k256::{ProjectivePoint, PublicKey, Scalar};
@@ -38,6 +44,25 @@ pub const ADDRESS_LEN: usize = 1 + 32 + SCAN_LEN + KEM_KEY_LEN + 4;
 pub const ADDRESS_PREFIX: &str = "tacit2:";
 
 const ADDRESS_DOMAIN: &[u8] = b"tacit-v2-address";
+const FINGERPRINT_DOMAIN: &[u8] = b"tacit-v2-address-id";
+/// The short form's length after its prefix: the fingerprint, 32 bytes in hex.
+pub const SHORT_LEN: usize = 64;
+
+/// The seed a wallet's keys come from, from the 32-byte root of the person's sign-in: prf(root, "tacit-v2-seed"). The root must be a
+/// secret that no public key shows, or a quantum computer that reads the key off the public key gets every v2 key too: a passkey's PQ
+/// ID root (its PRF output for the chain-root salt, which says nothing of the earlier Tacit key), or, for a sign-in with a wallet's
+/// signature, `signature_root`. Never the earlier Tacit key itself, whose public key every tacit1 address shows.
+pub fn seed_from_root(root: &[u8; 32]) -> [u8; 32] {
+    prf(root, b"tacit-v2-seed", &[])
+}
+
+/// The root of a sign-in made with a wallet's signature of the Tacit identity message (the 65 bytes, v 27 or 28): prf(signature,
+/// "tacit-v2-identity-root"). The earlier Tacit key is the signature's SHA-256, a different function of it, so the key read off a tacit1
+/// address leads back to neither the signature nor this root. It is as safe as the wallet's own key: whoever can make that signature
+/// again can make this root.
+pub fn signature_root(signature: &[u8; 65]) -> [u8; 32] {
+    prf(signature, b"tacit-v2-identity-root", &[])
+}
 
 /// Where a sender's memos and notes go: the owner key its notes name, and the two keys its memos are sealed to. Every address is
 /// checked when made: the owner key is eight canonical KoalaBear elements, the scan key a point of the curve other than the identity,
@@ -108,11 +133,34 @@ impl Address {
 
     /// The address `encode` wrote, in either case.
     pub fn decode(s: &str) -> Result<Address, &'static str> {
-        let s = s.trim();
-        let rest = s.get(..ADDRESS_PREFIX.len()).filter(|p| p.eq_ignore_ascii_case(ADDRESS_PREFIX)).map(|_| &s[ADDRESS_PREFIX.len()..]);
-        let bytes = unhex(rest.ok_or("an address starts with tacit2:")?).ok_or("an address that is not hex after its prefix")?;
+        let bytes = unhex(after_prefix(s)?).ok_or("an address that is not hex after its prefix")?;
+        if bytes.len() == SHORT_LEN / 2 {
+            return Err("a short address: fetch the whole address and check it against the short one (`Address::decode_short`)");
+        }
         Address::from_bytes(&bytes)
     }
+
+    /// The address's fingerprint, SHA-256("tacit-v2-address-id" ‖ its 1,254 bytes): what its short form carries. A sender who has
+    /// only the short form fetches the whole address from anyone (a lookup needs no trust) and takes it only if this matches.
+    pub fn fingerprint(&self) -> [u8; 32] {
+        sha256(&[FINGERPRINT_DOMAIN, &self.to_bytes()])
+    }
+
+    /// The short form: "tacit2:" and the fingerprint in hex, 64 characters after the prefix.
+    pub fn encode_short(&self) -> String {
+        format!("{ADDRESS_PREFIX}{}", hex(&self.fingerprint()))
+    }
+
+    /// The fingerprint a short form `encode_short` wrote carries, in either case.
+    pub fn decode_short(s: &str) -> Result<[u8; 32], &'static str> {
+        let bytes = unhex(after_prefix(s)?).ok_or("an address that is not hex after its prefix")?;
+        bytes.try_into().map_err(|_| "a short address is 32 bytes after its prefix")
+    }
+}
+
+fn after_prefix(s: &str) -> Result<&str, &'static str> {
+    let s = s.trim();
+    s.get(..ADDRESS_PREFIX.len()).filter(|p| p.eq_ignore_ascii_case(ADDRESS_PREFIX)).map(|_| &s[ADDRESS_PREFIX.len()..]).ok_or("an address starts with tacit2:")
 }
 
 impl PartialEq for Address {

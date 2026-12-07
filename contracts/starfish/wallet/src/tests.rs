@@ -1124,3 +1124,38 @@ fn exodus_fixture() {
     }
     assert_eq!(std::fs::read_to_string(EXODUS_FIXTURE).expect("the fixture (TACIT_V2_WRITE_FIXTURE=1 writes it)"), j, "the fixture is stale");
 }
+
+// ──────────────────── seed and short address ────────────────────
+
+/// The seed from a sign-in's root and the root from a wallet's signature, against HMAC-SHA256 worked out apart (Python's hmac): and the
+/// signature's root is not the earlier Tacit key (its SHA-256), whose public key every tacit1 address shows.
+#[test]
+fn the_seed_comes_from_the_sign_ins_root() {
+    let root: [u8; 32] = core::array::from_fn(|i| i as u8 + 1);
+    assert_eq!(hex(&crate::seed_from_root(&root)), "669a2db568c3025a62fd051808191c2c8624feb9159df5c5e2d7af1eb8e5d17e");
+    let mut sig = [0u8; 65];
+    sig[..64].copy_from_slice(&core::array::from_fn::<u8, 64, _>(|i| i as u8));
+    sig[64] = 27;
+    let r = crate::signature_root(&sig);
+    assert_eq!(hex(&r), "d4c415ddee210ef1072d805e553c60ea47dc427e41679b6bb78283904bcfd627");
+    assert_ne!(hex(&r), "cfc16bde70e778d411caca24b426345fbfbe2d0075e7c8269e0a746126fb77f5", "not the earlier Tacit key");
+    assert_ne!(crate::seed_from_root(&r), r);
+}
+
+/// The short form carries the address's fingerprint: it reads back, names that address and no other, and neither decoder takes the
+/// other's form.
+#[test]
+fn a_short_address_names_its_whole_address() {
+    let a = Keys::from_seed(&[7; 32]).address().clone();
+    let b = Keys::from_seed(&[8; 32]).address().clone();
+    let short = a.encode_short();
+    assert_eq!(short.len(), "tacit2:".len() + crate::keys::SHORT_LEN);
+    assert_eq!(Address::decode_short(&short).unwrap(), a.fingerprint());
+    assert_eq!(Address::decode_short(&short.to_uppercase().replacen("TACIT2:", "tacit2:", 1)).unwrap(), a.fingerprint());
+    assert_eq!(a.fingerprint(), crate::sha256(&[b"tacit-v2-address-id", &a.to_bytes()]));
+    assert_ne!(a.fingerprint(), b.fingerprint());
+    assert!(Address::decode(&short).unwrap_err().contains("short address"));
+    assert!(Address::decode_short(&a.encode()).is_err());
+    assert!(Address::decode_short("tacit1qqqq").is_err());
+    assert_eq!(Address::decode(&a.encode()).unwrap(), a);
+}
