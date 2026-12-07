@@ -65,7 +65,18 @@ async fn main() {
             let t = Instant::now();
             let proof = client.prove(&pk, stdin).groth16().await.unwrap();
             let secs = t.elapsed().as_secs_f64();
-            client.verify(&proof, pk.verifying_key(), None).unwrap();
+            // a proof made with another Groth16 key in SP1's files (`SP1_GROTH16_VK`, that key's `groth16_vk.bin`, e.g. the Tacit Praxis
+            // ceremony's) is checked against that key; the SDK's own check knows only Succinct's
+            match std::env::var("SP1_GROTH16_VK") {
+                Ok(path) => sp1_verifier::Groth16Verifier::verify(
+                    &proof.bytes(),
+                    proof.public_values.as_slice(),
+                    &pk.verifying_key().bytes32(),
+                    &std::fs::read(path).unwrap(),
+                )
+                .unwrap(),
+                Err(_) => client.verify(&proof, pk.verifying_key(), None).unwrap(),
+            }
             std::fs::write(dir.join("sp1-proof.bin"), proof.bytes()).unwrap();
             std::fs::write(dir.join("sp1-vkey.txt"), pk.verifying_key().bytes32()).unwrap();
             std::fs::write(dir.join("sp1-public-values.bin"), proof.public_values.as_slice()).unwrap();

@@ -4900,6 +4900,7 @@ version = "0.1.0"
 dependencies = [
  "sp1-build",
  "sp1-sdk",
+ "sp1-verifier",
  "tacit-block-v2",
  "tacit-spend-v2",
  "tokio",
