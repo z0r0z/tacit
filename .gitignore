@@ -93,6 +93,9 @@ contracts/starfish/block/target/
 contracts/starfish/circuit/target/
 contracts/starfish/spend/target/
 contracts/starfish/wallet/target/
+contracts/starfish/node/target/
+contracts/starfish/ziren-block/verify/target/
+contracts/starfish/sp1-block/verify/target/
 contracts/sp1/confidential/dist/
 
 # One-off local scratch (never part of the repo)
