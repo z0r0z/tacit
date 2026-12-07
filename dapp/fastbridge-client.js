@@ -87,7 +87,7 @@ export function makeFastBridgeClient({ lp, btc, evm, store, seed, pins = {}, pol
       if (rate == null) takeUnjudged = true;
       else { const fair = fairTakeAt(rate); highTake = takeSats > TAKE_FLAG * fair; takeAbove = takeSats > TAKE_FAIR * fair; }
     }
-    return { ...q, claimPub: strip(q.claimPub), btcAsset: strip(q.btcAsset), evmAsset: strip(q.evmAsset), btcValue, evmAmount, fee, csvBlocks, takeSats, takeInLock: takeSats > 0 && q.takeInLock === true, highFee, highTake, takeAbove, takeUnjudged, ...(opts.lineage === true && q.lineage === true ? { lineage: true } : {}) };
+    return { ...q, claimPub: strip(q.claimPub), btcAsset: strip(q.btcAsset), evmAsset: strip(q.evmAsset), btcValue, evmAmount, fee, csvBlocks, takeSats, takeInLock: takeSats > 0 && q.takeInLock === true, highFee, highTake, takeAbove, takeUnjudged, ...(opts.lineage === true && q.lineage === true ? { lineage: true } : {}), ...(opts.lineage === true && (q.class === 'long' || q.class === 'pool' || q.class === 'shielded') ? { class: q.class } : {}) };
   }
 
   const outpointsOf = (ns) => new Set(ns.map((n) => `${n.txid}:${n.vout}`));

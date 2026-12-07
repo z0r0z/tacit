@@ -18,9 +18,9 @@ import { makeEsploraBtcChain } from '/fastbridge-btc.js?cb=a2ae8bc3';
 import * as EN from '/eth-nodes.js';   // (a namespace: eth-nodes.js has no cache token)
 import { makeFastBridgeEvm, makeTxTracer, makeNodeQuorum, TRACE_NODES } from '/fastbridge-evm.js?cb=f4571cf4';
 import { makeHttpCounter, makeCounter } from '/fastbridge-http.js';
-import { makeFastBridgeMarket, makeFastBridgeClient, makeLocalStore } from '/fastbridge-client.js?cb=50dcff07';
-import { makeLpService } from '/fastbridge-provider.js?cb=12f88c9e';
-import { makeMailboxCounter, makeMailboxCall, makeMailboxServer, makeAdPublisher, gatewayOf, defaultAdName } from '/fastbridge-mailbox.js?cb=ac593593';
+import { makeFastBridgeMarket, makeFastBridgeClient, makeLocalStore } from '/fastbridge-client.js?cb=8c288a4a';
+import { makeLpService } from '/fastbridge-provider.js?cb=002a7c60';
+import { makeMailboxCounter, makeMailboxCall, makeMailboxServer, makeAdPublisher, gatewayOf, defaultAdName } from '/fastbridge-mailbox.js?cb=e322b5a0';
 import { makeReverseClient, makeReverseCounter, makeHttpCall } from '/fastbridge-reverse-client.js?cb=ab82771e';
 import { makeBoardClient } from '/fastbridge-board-client.js?cb=b3c3ac03';
 import { adLabel } from '/fastbridge-board.js';
@@ -29,9 +29,9 @@ import { makeBtcBind, openBoundNote, fastLaneNote, makePoolRoots } from '/btc-bi
 import { p2trAddress } from '/crossout-notes.js?cb=63153972';
 import { TETH_ASSET, tethBtcTx, sortNotes, liveReader } from '/fastbridge-teth.js?cb=f20e803c';
 import { secp, sha256, keccak_256, hmac, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { PROVIDER_DEFAULTS } from '/fast/discover.js?cb=6873210f';
+import { PROVIDER_DEFAULTS } from '/fast/discover.js?cb=979ea1a6';
 import { splitAmount, assignNotes, reachable } from '/fast/sweep.js';   // the same URL ui.js, route.js and ladder.js reach: one instance
-export { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=6873210f';
+export { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=979ea1a6';
 
 export const TAC_ASSET = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
 // four explorers, tried in turn: one busy or rate-limited explorer does not stop a swap (every page that uses this allows all four)
@@ -99,11 +99,20 @@ export async function followed(tiers, pick, vet) {
 // from Ethereum) refuses a lock that spends such a note, as the bridge's own check does; one that takes any says so in its terms.
 // `vet(notes)` is as for `followed`; the screen is the provider machine's `policy.screen`: { why, retry } to refuse a lock, null to go on.
 export function lineageScreen(vet) {
-  // `lineage`: the quote the lock is for was priced for such a history (the provider's `lineageBps`), so a note the proof cannot follow is let through; one that could not be read is not
-  return async (inputs, { lineage = false } = {}) => {
+  return async (inputs, { lineage = false, class: noteClass = null } = {}) => {
     const verdicts = await vet(inputs);
     const at = (n) => verdicts.get(noteId(n));
-    if (inputs.some((n) => { const v = at(n), state = v?.state; return state === 'long' ? !lineage : state === 'unprovable' && (!lineage || !['pool', 'shielded'].includes(v?.through)); })) return { why: 'a note this lock spends has a history the bridge\'s proof does not follow, which this provider does not take' };
+    const isLong = (v) => v?.state === 'long' || (v?.state === 'unprovable' && !v?.through);
+    const isPool = (v) => v?.state === 'unprovable' && (v?.through === 'pool' || v?.through === 'shielded');
+    const isOtherUnprovable = (v) => v?.state === 'unprovable' && v?.through && v.through !== 'pool' && v.through !== 'shielded';
+    if (!lineage && inputs.some((n) => { const v = at(n); return isLong(v) || isPool(v) || isOtherUnprovable(v); }))
+      return { why: 'a note this lock spends has a history the bridge\'s proof does not follow, which this provider does not take' };
+    if (lineage && inputs.some((n) => isOtherUnprovable(at(n))))
+      return { why: 'a note this lock spends has a history the bridge\'s proof does not follow, which this provider does not take' };
+    if (lineage && noteClass === 'long' && inputs.some((n) => isPool(at(n))))
+      return { why: 'this quote was priced for long-history TAC, not a pool exit' };
+    if (lineage && (noteClass === 'pool' || noteClass === 'shielded') && inputs.some((n) => isLong(at(n))))
+      return { why: 'this quote was priced for a pool exit, not long-history TAC' };
     if (inputs.some((n) => !at(n) || at(n).state === 'unread')) return { why: 'the history of a note could not be read just now', retry: true };
     return null;
   };

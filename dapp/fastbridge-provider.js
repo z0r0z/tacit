@@ -14,7 +14,7 @@ const te = new TextEncoder();
 // A quote whose id carries its own terms: a version, when it was made and until when it stands, the fee of the take, the two amounts and a nonce, then a MAC over
 // those and this side's fixed terms under a key of its seed. Such a quote is stored only once it holds something (a hold, a lock seen for it), and is read back
 // from its id until then; a quote id of 32 hex digits is one stored when it was given (as every quote was before), and is read from the store.
-export const SEALED_QUOTE = /^0[12][0-9a-f]{120}$/;      // version 02 is a quote priced for a history the bridge's proof cannot follow (lineage)
+export const SEALED_QUOTE = /^0[1-5][0-9a-f]{120}$/;      // 01 normal; 02 lineage; 03 long; 04 pool; 05 shielded
 const LEGACY_QUOTE = /^[0-9a-f]{32}$/;
 export const isQuoteId = (v) => LEGACY_QUOTE.test(String(v)) || SEALED_QUOTE.test(String(v));
 const WIDTHS = [8, 8, 8, 16, 32];                                     // created, validUntil, takeSats, btcValue, evmAmount (hex digits)
@@ -51,7 +51,11 @@ export function makeQuoter({ store, now, params, macKey = null }) {
   const inLock = (takeSats) => p.takeInLock === true && Number(takeSats) > 0;
   const macOf = (body) => bytesToHex(hmac(sha256, macKey, te.encode(['tacit-fastbridge-quote-v1', body, p.claimPub, p.btcAsset, p.evmAsset, p.csvBlocks, p.evmWindowSecs].join('|')))).slice(0, 32);
   const sealedId = (q) => {
-    const ver = q.lineage ? '02' : '01';
+    const ver = !q.lineage ? '01'
+      : q.class === 'long' ? '03'
+      : q.class === 'pool' ? '04'
+      : q.class === 'shielded' ? '05'
+      : '02';
     const parts = [q.created, q.validUntil, q.takeSats, q.btcValue, q.evmAmount].map((v, i) => BigInt(v).toString(16).padStart(WIDTHS[i], '0'));
     if (parts.some((h, i) => h.length !== WIDTHS[i])) return null;
     const body = ver + parts.join('') + randomHex(8);
@@ -72,7 +76,10 @@ export function makeQuoter({ store, now, params, macKey = null }) {
     };
     if (inLock(q.takeSats)) q.takeInLock = true;
     q.legVouts = 1;      // (as the quote given says)
-    if (id.startsWith('02')) q.lineage = true;
+    if (id[1] === '2') q.lineage = true;
+    else if (id[1] === '3') { q.lineage = true; q.class = 'long'; }
+    else if (id[1] === '4') { q.lineage = true; q.class = 'pool'; }
+    else if (id[1] === '5') { q.lineage = true; q.class = 'shielded'; }
     return q;
   }
 
