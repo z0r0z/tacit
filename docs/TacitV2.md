@@ -103,7 +103,7 @@ The same address on every chain (CREATE3 through CreateX).
 | ZirenShrinkVerifier | `0x00000000000142412d89f92d9bb215f96cf8741d` | The Ziren proof checker leg 1 calls |
 | SP1BlockVerifier | `0x0000000000014948b52365a4bf3456aa6cd4a5a1` | Proof leg 2: a block's SP1 proof |
 | SP1VerifierPraxis | `0x0000000000018f42cc24fb231a34e79ab7a88ff4` | SP1's Groth16 checker, keyed by Tacit's own setup ceremony (Praxis) |
-| FixedTurns | `0x000000000001d9435df37952cec1fa0745303698` | Whose turn it is to land a block |
+| TacitSeatsV2 | `0x000000000001d9435df37952cec1fa0745303698` | Whose turn it is to land a block: TAC stakers hold seats, the protocol holds ten standing ones |
 | TacitV2Hasher | `0x000000000001ff6d6228b14c7120565e801fbc0e` | The hashes the exodus needs |
 
 Stealth payments use Ethereum's standard ERC-5564 Announcer and ERC-6538 registry.
