@@ -78,7 +78,7 @@ import { makeSeedKeeper, sendTurnCall, readyTurnCall } from '../tacit-leader/see
 import { makeExitLedger, payExits as payExitsPass } from '../tacit-leader/exits.mjs';
 import { queueTake, backlogged } from '../tacit-leader/queue.mjs';
 import { nodeEnv } from '../tacit-leader/node-env.mjs';
-import { bytesOf, hexOf, calldata, calldataOf, decode, returned, topic, eventArgs, readLand, callTraceFromParity, landCalldata, landRefusal, stuckAt, wordOf, errorName, capsOf, DEPOSIT_LEN } from './abi.mjs';
+import { bytesOf, hexOf, calldata, calldataOf, decode, returned, topic, eventArgs, readLand, publishedLand, callTraceFromParity, landCalldata, landRefusal, stuckAt, wordOf, errorName, capsOf, DEPOSIT_LEN } from './abi.mjs';
 import { archiveEntry, loadArchive } from './archive.mjs';
 import { exitsIn, movesIn, splitKey } from './exits.mjs';
 import { proveBoth, zirenLand, zirenDigest, stopAll, proverEnv } from './provers.mjs';
@@ -153,7 +153,7 @@ async function node(method, path, body) {
   return j;
 }
 
-const T_LANDED = topic('TacitBlocksV2', 'Landed'), T_FORCED = topic('TacitBlocksV2', 'Forced'), T_DEPOSITED = topic('TacitBlocksV2', 'Deposited');
+const T_LANDED = topic('TacitBlocksV2', 'Landed'), T_PUBLISHED = topic('TacitBlocksV2', 'Published'), T_FORCED = topic('TacitBlocksV2', 'Forced'), T_DEPOSITED = topic('TacitBlocksV2', 'Deposited');
 const QUEUE_DOMAIN = new TextEncoder().encode('tacit-v2-queue');
 const word = (v) => { const o = new Uint8Array(32); let x = BigInt(v); for (let i = 31; i >= 0; i--) { o[i] = Number(x & 0xffn); x >>= 8n; } return o; };
 const listsJson = (l) => ({ leaves: hexOf(bytesOf(l.leaves)), memos: hexOf(bytesOf(l.memos)), nullifiers: l.nullifiers.map((n) => hexOf(bytesOf(n))), anchors: l.anchors.map((n) => hexOf(bytesOf(n))), deposits: hexOf(bytesOf(l.deposits)), exits: hexOf(bytesOf(l.exits)), migrations: hexOf(bytesOf(l.migrations || '0x')), migrationTotals: hexOf(bytesOf(l.migrationTotals || '0x')) });
@@ -231,7 +231,12 @@ async function follow(lg) {
   if (height !== nodeHeight + 1) throw new Error(`block ${height} landed and the node is at ${nodeHeight}: an earlier landing was not read`);
   const tx = await rpc.call('eth_getTransactionByHash', [lg.transactionHash]);
   if (!tx) throw new Error(`the transaction that landed block ${height} is not to be had (${lg.transactionHash})`);
-  const call = await readLand(tx, { state: e.state, noteRoot: e.noteRoot, words: e.words }, { blocks: BLOCKS, traceOf: () => traceOf(lg.transactionHash) });
+  const expect = { state: e.state, noteRoot: e.noteRoot, words: e.words };
+  // the contract's own `Published` log of the block, from the same transaction; a landing made before it existed (or a log that does not
+  // match) is read from its calldata or trace as before
+  const receipt = await rpc.call('eth_getTransactionReceipt', [lg.transactionHash]).catch(() => null);
+  const pub = (receipt?.logs || []).find((x) => String(x.address).toLowerCase() === BLOCKS && x.topics?.[0] === T_PUBLISHED && BigInt(x.topics[1]) === BigInt(height));
+  const call = (pub && publishedLand(pub, expect)) || await readLand(tx, expect, { blocks: BLOCKS, traceOf: () => traceOf(lg.transactionHash) });
   if (!call) throw new Error(`block ${height} was landed by a call this leader cannot read (${lg.transactionHash})`);
   await landedInNode(height, call.publicValues, call.lists);
   archive(height, call.publicValues, call.lists, { ethBlock: num(lg.blockNumber) });

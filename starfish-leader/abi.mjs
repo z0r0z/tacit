@@ -237,6 +237,23 @@ export function decodeLand(input, expect = null) {
   return fits ? call : null;
 }
 
+/// The land call a `Published` log carries (the contract's own record of block `height`: its public values and lists), checked as
+/// `decodeLand` checks a call; null when it is not one or does not match `expect`. Only a log the contract itself emitted is read.
+export function publishedLand(log, expect = null) {
+  let call;
+  try {
+    const { publicValues, lists } = eventArgs('TacitBlocksV2', 'Published', log);
+    if (publicValues.length !== 32 * WORDS) return null;
+    const [leaves, memos, nullifiers, anchors, deposits, exits, refunds, migrations, migrationTotals] = lists;
+    if (refunds.length * DEPOSIT_LEN !== deposits.length) return null;
+    call = { publicValues, lists: { leaves, memos, nullifiers, anchors, deposits, exits, refunds, migrations, migrationTotals } };
+  } catch { return null; }
+  if (!expect) return call;
+  const fits = (expect.words == null || hexOf(sha256(call.publicValues)) === hexOf(bytesOf(expect.words)))
+    && wordOf(call.publicValues, 1) === hexOf(bytesOf(expect.state)) && wordOf(call.publicValues, 3) === hexOf(bytesOf(expect.noteRoot)) && listsMatch(call.publicValues, call.lists);
+  return fits ? call : null;
+}
+
 /// A callTracer trace from trace_transaction's flat list (each item { type, action: { callType, to, input }, error?, traceAddress }), for an
 /// endpoint that serves only that: each frame under its parent by its trace address, with its type (CALL, DELEGATECALL, STATICCALL, CALLCODE,
 /// CREATE) and its error, so a frame under one that failed is under it here too. null for a list that holds no top frame.

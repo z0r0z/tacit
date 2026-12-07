@@ -1,0 +1,36 @@
+# TacitBlocks v2: what each part is trusted for
+
+A block lands only if every verifier of the set accepts it. At launch the set is two legs, the Ziren leg (hash-based) and the SP1
+leg (Groth16 over BN254), each pinned to one block program. This page says, for each part, what breaks if that part alone is wrong.
+
+## The table
+
+| Part | Trusted for | If it alone is wrong |
+|---|---|---|
+| Spend relation (`spend`, hash-based AIR) | A spend proof shows the spender owns the notes, the nullifiers are theirs, and values balance | The block program accepts a bad spend; both legs prove it faithfully. **Soundness rests on it.** Checked by the relation's tests, the malformed corpus, and formal verification (S1) |
+| Block program (`block`) | Applies only valid spends, conserves every pool, refuses double spends, honours caps, the queue and fees | Both legs prove the wrong rule. **Soundness rests on it.** Checked by unit, property and replay tests against the contract, and formal verification (B1 to B6) |
+| Ziren leg (`ZirenBlockVerifier`, streaming shrink verifier, Tacit's zero-knowledge fork) | The block program ran on this input and committed these public values | A forger still needs a valid SP1 proof too. Privacy: a leak in the zero-knowledge masking reveals block contents a proof should hide |
+| SP1 leg (`SP1BlockVerifier`, `SP1VerifierPraxis`, the Praxis ceremony key) | The same statement, independently | A forger still needs a valid Ziren proof too. A quantum computer or the ceremony's toxic waste breaks this leg alone |
+| Both legs together | Block validity | A forged block needs a flaw in each leg at once. Neither leg alone is trusted with funds |
+| `TacitBlocksV2` | Holds funds; pays exits and reclaims only as landed words and lists say; enforces the queue, the escape run, caps, drops and the exodus | Funds are at risk directly. Checked by unit, fuzz, invariant, replay and fork tests, and formal verification (C1 to C13, P2) |
+| `TacitV2Hasher` | The exodus's Poseidon2 and the nullifier tree's compression, matching the relation | An exodus could pay a note that is not one, or refuse one that is. Pinned by code hash; vectors from the Rust crates |
+| `TacitV2Boxes`, `TacitV2Zap` | Move funds in on the owner's signature only | A deposit in flight could be misdirected. Neither holds funds between calls |
+| `FixedTurns` | Whose turn it is to land | Liveness only: anyone may land once a queued entry waits past the window |
+| Leader and node | Liveness and fees | Nothing on soundness: every block is checked on chain. A leader can delay, and halting the chain to pass a forced spend over runs into the exodus after three passes |
+| Wallet | Keys, proofs, memo encryption | A wallet bug can lose or expose that user's notes, never another's |
+| solc 0.8.39 (via-IR, optimizer), the EVM, Ethereum consensus | Everything on chain | Out of scope: trusted base |
+
+## Post-quantum standing
+
+- **Spends:** hash-based proofs. Owner keys and nullifiers are hashes of the wallet's secrets. (The exodus's `bind` reveals the
+  spend secret today; the key split under way gives it a separate key that cannot spend.)
+- **Memos:** ML-KEM-768 together with a classical key; reading one takes breaking both.
+- **Blocks:** the Ziren leg is hash-based; the SP1 leg is not. With both required, a quantum computer alone cannot forge a block.
+  Dropping the SP1 leg (7 days' notice) leaves a chain resting on hashes alone.
+- **Exodus:** hashes only; no proof system at all.
+
+## What the pins cover
+
+The deploy script checks each contract's code hash against `programs/pins.json`, and each leg's program key is fixed in its
+verifier. `programs/pins.sh` rebuilds both block programs from source and reproduces the keys, so anyone can check that the deployed
+verifiers check exactly this code.

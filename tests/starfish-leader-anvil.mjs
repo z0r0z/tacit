@@ -274,7 +274,7 @@ async function main() {
   // the digest the settlement marked is the landed block's own: SHA-256 of its words, as the Landed event carries it
   const landed1 = eventArgs('TacitBlocksV2', 'Landed', (await rpc('eth_getLogs', [{ address: blocks, topics: [T_LANDED], fromBlock: hexNum(fromBlock), toBlock: 'latest' }]))[0]);
   assert.equal(decode(['uint256'], bytesOf(await ethCall(shrink, calldataOf('verified(bytes32)', ['bytes32'], [landed1.words]))))[0], 1n, 'the streaming stand-in holds block 1\'s words as verified');
-  await setLead(LEADER.addr);
+  await setLead(DEPLOYER);
 
   // ── block 2: sends and exits, some tipping; the two exits go to one-time addresses with their ERC-5564 announcements (scheme 1, and ERC-8441's
   // post-quantum scheme 3), which the leader sends before it pays each out ──
@@ -289,6 +289,9 @@ async function main() {
     const r = await api('POST', '/spend', { payload: (await wallet(who, op)).payload, ...(announce ? { announce } : {}) });
     assert.ok(r.ok, `the node refused a spend: ${r.error}`);
   }
+  // (the leader is held off until all four are ready, so one block takes them all)
+  await readyIs(4);
+  await setLead(LEADER.addr);
   await landsNext(2, 'two sends and two exits, two tipping');
   assert.equal((await api('GET', '/mempool')).spends.length, 0);
 
