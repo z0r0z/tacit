@@ -15,6 +15,8 @@
 # rebuilds the guests from nothing (their target directory and the host's own build are removed first, so its build script runs
 # again); the host's dependencies are kept.
 set -euo pipefail
+# the Ziren host's gnark library is built with Go
+[ -d /usr/local/go/bin ] && export PATH="/usr/local/go/bin:$PATH"
 leg=${1:?usage: pins.sh sp1|ziren [--write]}
 write=${2:-}
 here=$(cd "$(dirname "$0")" && pwd)
