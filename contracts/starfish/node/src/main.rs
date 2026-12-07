@@ -1,5 +1,7 @@
-//! tacit-node-v2 serve CHAINID LANDER@HOST:PORT   serves the node for the TacitBlocksV2 at LANDER on chain CHAINID (`serve.rs`)
-//! tacit-node-v2 genesis CHAINID LANDER           the chain before any block: its binding, the empty note root, the state digest and the
+//! tacit-node-v2 serve CHAINID LANDER@HOST:PORT   serves the node for the TacitBlocksV2 at LANDER on chain CHAINID (`serve.rs`), whose caps
+//!                                                TACIT_NODE_CAPS gives (`ETH,TAC,DAI,WSTETH` in value units, the contract's ETH_CAP and the
+//!                                                rest; none for no caps): the genesis the contract commits holds them
+//! tacit-node-v2 genesis CHAINID LANDER [CAPS]    the chain before any block: its binding, the empty note root, the state digest and the
 //!                                                relation id, as TacitBlocksV2's constructor takes and derives them
 //! tacit-node-v2 forced FILE                      reads posted bytes (hex in FILE) as the block program does: the header, the spend's
 //!                                                public values, the proof's size and whether a block may take them
@@ -13,7 +15,7 @@
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::process::exit;
-use tacit_block_v2::{self as blk, Relation};
+use tacit_block_v2::{self as blk, Relation, ASSETS, NO_CAP};
 use tacit_node_v2::serve::{serve, Leader};
 use tacit_spend_v2::relation::SpendRelation;
 
@@ -34,6 +36,17 @@ fn chain_id(s: &str) -> u64 {
     s.parse().unwrap_or_else(|_| fail("the chain id is a number"))
 }
 
+/// Each asset's cap from `ETH,TAC,DAI,WSTETH` (value units), or none.
+fn caps(s: Option<&str>) -> [u64; ASSETS] {
+    match s.map(str::trim).filter(|s| !s.is_empty() && *s != "none") {
+        None => [NO_CAP; ASSETS],
+        Some(s) => {
+            let v: Vec<u64> = s.split(',').map(|x| x.trim().parse().unwrap_or_else(|_| fail("a cap is a number of value units"))).collect();
+            v.try_into().unwrap_or_else(|_| fail("caps are four numbers: ETH,TAC,DAI,WSTETH"))
+        }
+    }
+}
+
 fn read_hex(path: &str) -> Vec<u8> {
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| fail(&format!("{path}: {e}")));
     hex::decode(text.trim().trim_start_matches("0x")).unwrap_or_else(|_| fail(&format!("{path} holds hex")))
@@ -43,12 +56,12 @@ fn cli<R: Relation>(args: &[String]) {
     match args.first().map(String::as_str) {
         Some("serve") if args.len() == 3 => {
             let (lander, addr) = args[2].split_once('@').unwrap_or_else(|| fail("serve CHAINID LANDER@HOST:PORT"));
-            let leader = Leader::<R>::new(blk::chain_binding(chain_id(&args[1]), &address(lander)));
+            let leader = Leader::<R>::new(blk::chain_binding(chain_id(&args[1]), &address(lander)), caps(std::env::var("TACIT_NODE_CAPS").ok().as_deref()));
             serve(addr, leader).unwrap_or_else(|e| fail(&e));
         }
-        Some("genesis") if args.len() == 3 => {
+        Some("genesis") if args.len() == 3 || args.len() == 4 => {
             let chain = blk::chain_binding(chain_id(&args[1]), &address(&args[2]));
-            let s = blk::State::genesis::<R>(chain);
+            let s = blk::State::genesis_capped::<R>(chain, caps(args.get(3).map(String::as_str)));
             println!("{}", json!({ "chain": hx(&chain), "emptyRoot": hx(&R::zeros()[blk::TREE_DEPTH]), "state": hx(&s.digest()), "relation": hx(&R::ID), "nfGenesisRoot": hx(&blk::nf_genesis_root()) }));
         }
         Some("forced") if args.len() == 2 => {
@@ -72,7 +85,7 @@ fn cli<R: Relation>(args: &[String]) {
             let proof: [u8; 32] = Sha256::digest(&input).into();
             std::fs::write(&args[2], format!("{}\n{}\n", hx(&proof), hx(&words))).unwrap_or_else(|e| fail(&format!("{}: {e}", args[2])));
         }
-        _ => fail("usage: tacit-node-v2 serve CHAINID LANDER@HOST:PORT | genesis CHAINID LANDER | forced FILE | native INPUT OUT"),
+        _ => fail("usage: tacit-node-v2 serve CHAINID LANDER@HOST:PORT | genesis CHAINID LANDER [CAPS] | forced FILE | native INPUT OUT"),
     }
 }
 

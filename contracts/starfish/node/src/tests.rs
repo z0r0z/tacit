@@ -3,8 +3,8 @@ use crate::serve::{fee_for_tip, Leader};
 use serde_json::{json, Value};
 use tacit_block_v2::testing::{sham_spend, Chain, Sham};
 use tacit_block_v2::{
-    body_hash, chain_binding, deposit_record, forced_parts, forced_payload, payload_hash, Dest, Notes, Pool, Spend, SpendData, ASSETS, DAI_ASSET, ETH_ASSET, MIN_FEE, TAC_ASSET,
-    WSTETH_ASSET,
+    body_hash, chain_binding, deposit_record, forced_parts, forced_payload, payload_hash, Dest, Notes, Pool, Spend, SpendData, ASSETS, DAI_ASSET, ETH_ASSET, MIN_FEE, NO_CAP,
+    TAC_ASSET, WSTETH_ASSET,
 };
 
 const CHAIN_ID: u64 = 31337;
@@ -12,6 +12,9 @@ const LANDER: [u8; 20] = [0x7a; 20];
 /// Whom the test leader's blocks name for their tips.
 const TIPS: [u8; 20] = [0x7e; 20];
 const BOB: [u8; 20] = [0xb0; 20];
+/// The refund address of the test's deposits.
+const REFUND: [u8; 20] = [0xee; 20];
+const UNCAPPED: [u64; ASSETS] = [NO_CAP; ASSETS];
 const T1: u64 = 1_800_000_000;
 const DAY: u64 = 86_400;
 const Z: [u8; 32] = [0u8; 32];
@@ -115,6 +118,11 @@ fn fixture_chain(fx: &Value) -> [u8; 32] {
     chain_binding(fx["chainId"].as_u64().unwrap(), &hexb(&fx["lander"]).try_into().unwrap())
 }
 
+/// The caps the fixture's contract was deployed with, in value units.
+fn fixture_caps(fx: &Value) -> [u64; ASSETS] {
+    core::array::from_fn(|a| fx["caps"][a].as_u64().unwrap())
+}
+
 fn pools_of(b: &Value) -> Vec<u64> {
     b["pools"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap()).collect()
 }
@@ -122,8 +130,9 @@ fn pools_of(b: &Value) -> Vec<u64> {
 #[test]
 fn a_node_replays_the_block_programs_fixture_from_what_it_published() {
     let fx = fixture();
-    let mut node = Node::<Sham>::genesis(fixture_chain(&fx));
-    assert_eq!(node.state.digest().to_vec(), hexb(&fx["genesis"]), "the node's genesis is the contract's");
+    let mut node = Node::<Sham>::genesis_capped(fixture_chain(&fx), fixture_caps(&fx));
+    assert_eq!(node.state.digest().to_vec(), hexb(&fx["genesis"]), "the node's genesis is the contract's, caps and all");
+    assert_ne!(Node::<Sham>::genesis(fixture_chain(&fx)).state.digest().to_vec(), hexb(&fx["genesis"]), "an uncapped genesis is another chain's");
     assert_eq!(node.notes.root().to_vec(), hexb(&fx["emptyRoot"]));
     for (i, b) in fx["blocks"].as_array().unwrap().iter().enumerate() {
         node.land(&published(b)).unwrap_or_else(|e| panic!("block {}: {e}", i + 1));
@@ -165,10 +174,10 @@ impl Relation for Other {
 fn a_block_whose_lists_are_not_the_committed_ones_is_refused_and_changes_nothing() {
     let fx = fixture();
     let blocks = fx["blocks"].as_array().unwrap();
-    let mut node = Node::<Sham>::genesis(fixture_chain(&fx));
+    let mut node = Node::<Sham>::genesis_capped(fixture_chain(&fx), fixture_caps(&fx));
     let good = published(&blocks[1]);
     assert!(node.clone().land(&good).unwrap_err().contains("not on top"), "the second block before the first");
-    assert!(Node::<Other>::genesis(fixture_chain(&fx)).land(&published(&blocks[0])).unwrap_err().contains("another spend relation"));
+    assert!(Node::<Other>::genesis_capped(fixture_chain(&fx), fixture_caps(&fx)).land(&published(&blocks[0])).unwrap_err().contains("another spend relation"));
     node.land(&published(&blocks[0])).unwrap();
     let before = (node.state.digest(), node.height(), node.notes.len(), node.memos.len(), node.nf.records.len());
     let mut cases: Vec<(Published, &str)> = vec![];
@@ -304,7 +313,7 @@ fn submit(l: &mut Leader<Sham>, m: &Made) -> Result<Value, String> {
 }
 
 fn known(l: &mut Leader<Sham>, ds: &[&Made], reclaim_at: u64) {
-    let deposits: Vec<Value> = ds.iter().map(|d| json!({ "record": hx(&d.record()), "reclaimAt": reclaim_at })).collect();
+    let deposits: Vec<Value> = ds.iter().map(|d| json!({ "record": hx(&d.record()), "refund": hx(&REFUND), "reclaimAt": reclaim_at })).collect();
     admin(l, "/deposited", json!({ "deposits": deposits })).unwrap();
 }
 
@@ -320,7 +329,7 @@ fn build_and_land(l: &mut Leader<Sham>, body: Value) -> Value {
 /// A leader whose chain holds one block of deposits: ETH, TAC, DAI and wstETH notes 1 to 4 (50, 10, 100 and 0.3 of each), at a rate of
 /// one.
 fn with_notes() -> (Leader<Sham>, [u8; 32]) {
-    let mut l = Leader::<Sham>::with_mempool_file(chain(), None);
+    let mut l = Leader::<Sham>::with_mempool_file(chain(), UNCAPPED, None);
     let ds = [deposit(ETH_ASSET, 1, 5_000_000_000, 1), deposit(TAC_ASSET, 2, 1_000_000_000, 2), deposit(DAI_ASSET, 3, 10_000_000_000, 3), deposit(WSTETH_ASSET, 4, 30_000_000, 4)];
     for d in &ds {
         submit(&mut l, d).unwrap();
@@ -334,7 +343,7 @@ fn with_notes() -> (Leader<Sham>, [u8; 32]) {
 
 #[test]
 fn a_deposit_is_built_only_once_its_deposit_is_known_and_cannot_be_reclaimed_before_the_landing() {
-    let mut l = Leader::<Sham>::with_mempool_file(chain(), None);
+    let mut l = Leader::<Sham>::with_mempool_file(chain(), UNCAPPED, None);
     let d = deposit(ETH_ASSET, 1, 50_000_000, 1);
     assert_eq!(submit(&mut l, &d).unwrap()["status"], "queued");
     assert_eq!(get(&mut l, "/mempool")["ready"], 0, "its deposit is not known yet");
@@ -356,7 +365,7 @@ fn a_deposit_is_built_only_once_its_deposit_is_known_and_cannot_be_reclaimed_bef
     let d2 = deposit(TAC_ASSET, 2, 200_000_000, 2);
     submit(&mut l, &d2).unwrap();
     known(&mut l, &[&d2], T1 + 7 * DAY);
-    let r = admin(&mut l, "/undeposited", json!({ "records": [hx(&d2.record())], "reason": "its deposit was reclaimed" })).unwrap();
+    let r = admin(&mut l, "/undeposited", json!({ "deposits": [{ "record": hx(&d2.record()), "refund": hx(&REFUND) }], "reason": "its deposit was reclaimed" })).unwrap();
     assert_eq!(r["refused"], 1);
     assert_eq!(get(&mut l, &format!("/receipt/{}", d2.id()))["error"], "its deposit was reclaimed");
     assert_eq!(get(&mut l, "/deposits")["deposits"], json!([]));
@@ -388,7 +397,7 @@ fn spends_no_block_could_take_are_refused_with_their_reason() {
     refused(&mut l, &send(ETH_ASSET, r1, 1, 22, 999, 22), "less than the least fee", false);
     let greedy = make(ETH_ASSET, r1, [nfk(1), Z], [leaf(23), Z], [0, 10_000_000, 1_000], Dest::Address(BOB), [0, eth.paid_out(0, 10_000_000) + 1], 23);
     refused(&mut l, &greedy, "more than its value allows", false);
-    refused(&mut l, &make(TAC_ASSET, r1, [nfk(2), nfk(2)], [leaf(24), Z], [0, 0, 200_000], Dest::None, [0, 0], 24), "one note in both input slots", false);
+    refused(&mut l, &make(TAC_ASSET, r1, [nfk(2), nfk(2)], [leaf(24), Z], [0, 0, 200_000], Dest::None, [0, 0], 24), "one key spent twice by one spend", false);
     // a note a waiting spend spends, and one the chain has spent
     let first = send(ETH_ASSET, r1, 1, 25, 1_000, 25);
     assert_eq!(submit(&mut l, &first).unwrap()["status"], "queued");
@@ -415,7 +424,7 @@ fn every_waiting_spend_is_checked_again_after_each_landing() {
     submit(&mut l, &queued).unwrap();
     submit(&mut l, &other).unwrap();
     let rival = send(TAC_ASSET, r1, 3, 32, 400_000, 32);
-    admin(&mut l, "/queued", json!({ "entries": [{ "index": 0, "payload": hx(&queued.payload) }, { "index": 1, "payload": hx(&rival.payload) }] })).unwrap();
+    admin(&mut l, "/queued", json!({ "entries": [{ "index": 0, "payload": hx(&queued.payload), "by": hx(&BOB) }, { "index": 1, "payload": hx(&rival.payload), "by": hx(&BOB) }] })).unwrap();
     assert_eq!(get(&mut l, "/queue")["entries"].as_array().unwrap().len(), 2);
     assert!(admin(&mut l, "/build", json!({ "time": T1 + 60, "take": 3 })).unwrap_err().1.contains("queue entry 2 is not known"));
     // a block of the queue's entries alone: the one posted lands through the queue, the other's note is spent by its rival
@@ -456,7 +465,7 @@ fn a_block_takes_the_tips_worth_most_first() {
 #[test]
 fn the_fee_quote_is_the_block_programs_pricing_at_the_current_rate() {
     let fx = fixture();
-    let mut l = Leader::<Sham>::with_mempool_file(fixture_chain(&fx), None);
+    let mut l = Leader::<Sham>::with_mempool_file(fixture_chain(&fx), fixture_caps(&fx), None);
     for b in fx["blocks"].as_array().unwrap() {
         let lists = json!({ "leaves": b["leaves"], "memos": b["memos"], "nullifiers": words32(&hexb(&b["nullifiers"])).iter().map(|n| hx(n)).collect::<Vec<_>>(), "anchors": [], "deposits": b["deposits"], "exits": b["exits"] });
         admin(&mut l, "/landed", json!({ "publicValues": b["publicValues"], "lists": lists })).unwrap();
@@ -487,7 +496,7 @@ fn the_api_serves_what_a_wallet_scans_and_the_leader_needs() {
     let (mut l, r1) = with_notes();
     let s = get(&mut l, "/state");
     assert_eq!((s["height"].as_u64(), s["leaves"].as_u64(), s["relation"].clone()), (Some(1), Some(4), json!(hx(&Sham::ID))));
-    assert_eq!(s["pools"][0], json!({ "asset": 1, "name": "ETH", "pool": "5000000000", "shares": "5000000000" }));
+    assert_eq!(s["pools"][0], json!({ "asset": 1, "name": "ETH", "pool": "5000000000", "shares": "5000000000", "cap": u64::MAX.to_string() }));
     // each block's lists as its calldata published them: they hash to the words the contract checks
     let b = &get(&mut l, "/blocks?from=1&limit=5")["blocks"][0];
     assert_eq!(b["height"], 1);
@@ -540,7 +549,7 @@ fn what_waits_is_written_down_and_admitted_again() {
     let file = std::env::temp_dir().join(format!("tacit-node-v2-mempool-{}.json", std::process::id()));
     let _ = std::fs::remove_file(&file);
     let path = Some(file.to_string_lossy().to_string());
-    let mut l = Leader::<Sham>::with_mempool_file(chain(), path.clone());
+    let mut l = Leader::<Sham>::with_mempool_file(chain(), UNCAPPED, path.clone());
     let ds = [deposit(ETH_ASSET, 1, 5_000_000_000, 1), deposit(TAC_ASSET, 2, 1_000_000_000, 2)];
     for d in &ds {
         submit(&mut l, d).unwrap();
@@ -548,7 +557,7 @@ fn what_waits_is_written_down_and_admitted_again() {
     let written: Vec<String> = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     assert_eq!(written, ds.iter().map(|d| hx(&d.payload)).collect::<Vec<_>>());
     // a node started again admits what waited once its chain is replayed
-    let mut again = Leader::<Sham>::with_mempool_file(chain(), path);
+    let mut again = Leader::<Sham>::with_mempool_file(chain(), UNCAPPED, path);
     assert_eq!(admin(&mut again, "/restore", json!({})).unwrap(), json!({ "restored": 2, "refused": [] }));
     assert_eq!(get(&mut again, "/mempool")["spends"], json!(ds.iter().map(Made::id).collect::<Vec<_>>()));
     // after a reset (Ethereum reorganised what the node was told) the chain is replayed from genesis and what waited admitted again
@@ -597,7 +606,7 @@ fn a_block_keeps_its_own_spends_and_the_queues_within_one_mempool_transaction() 
     // a queue entry the block takes counts as what its spend adds, junk as nothing
     let entry = make(ETH_ASSET, r1, [nfk(1), Z], [leaf(90), leaf(91)], [0, 0, 1_000], Dest::None, [0, 0], 90);
     let junk = [Z.as_slice(), &ETH_ASSET, &[0u8]].concat();
-    admin(&mut l, "/queued", json!({ "entries": [{ "index": 0, "payload": hx(&entry.payload) }, { "index": 1, "payload": hx(&junk) }] })).unwrap();
+    admin(&mut l, "/queued", json!({ "entries": [{ "index": 0, "payload": hx(&entry.payload), "by": hx(&BOB) }, { "index": 1, "payload": hx(&junk), "by": hx(&BOB) }] })).unwrap();
     let with_entry = 2 * (32 + MEMO_LEN) + 32 + 32;
     let b = admin(&mut l, "/build", json!({ "time": T1 + 60, "take": 2, "maxBytes": fixed + with_entry + 2 * each })).unwrap();
     assert_eq!((b["includes"].as_array().unwrap().len(), b["taken"].clone()), (2, json!([true, false])));
@@ -621,7 +630,7 @@ fn landing_bytes(l: &Value) -> usize {
 
 #[test]
 fn a_deposit_already_on_ethereum_is_not_refused_for_its_tip_and_one_unread_is_left_out() {
-    let mut l = Leader::<Sham>::with_mempool_file(chain(), None);
+    let mut l = Leader::<Sham>::with_mempool_file(chain(), UNCAPPED, None);
     admin(&mut l, "/fee", json!({ "feeTo": hx(&TIPS), "floors": ["700", null, null, null] })).unwrap();
     let (on_chain, not_yet) = (deposit(ETH_ASSET, 1, 50_000_000, 1), deposit(ETH_ASSET, 2, 60_000_000, 2));
     known(&mut l, &[&on_chain], T1 + 7 * DAY);
@@ -631,7 +640,61 @@ fn a_deposit_already_on_ethereum_is_not_refused_for_its_tip_and_one_unread_is_le
     known(&mut l, &[&tac], T1 + 7 * DAY);
     submit(&mut l, &tac).unwrap();
     // a deposit the leader could not read now waits for the next block; the rest is built
-    let b = admin(&mut l, "/build", json!({ "time": T1, "excludeDeposits": [hx(&on_chain.record())] })).unwrap();
+    let b = admin(&mut l, "/build", json!({ "time": T1, "excludeDeposits": [{ "record": hx(&on_chain.record()), "refund": hx(&REFUND) }] })).unwrap();
     assert_eq!(b["includes"], json!([tac.id()]));
     assert_eq!(get(&mut l, "/mempool")["spends"].as_array().unwrap().len(), 2, "and is not refused");
+}
+
+#[test]
+fn a_capped_asset_takes_deposits_in_only_within_its_cap_and_passes_a_queued_one_over() {
+    // DAI's pool holds at most 1,500 units: two deposits of 1,000 fit each alone, not together
+    let caps = [NO_CAP, NO_CAP, 1_500, NO_CAP];
+    let mut l = Leader::<Sham>::with_mempool_file(chain(), caps, None);
+    let (a, b) = (deposit(DAI_ASSET, 1, 1_000, 1), deposit(DAI_ASSET, 2, 1_000, 2));
+    known(&mut l, &[&a, &b], T1 + 7 * DAY);
+    submit(&mut l, &a).unwrap();
+    submit(&mut l, &b).unwrap();
+    let built = build_and_land(&mut l, json!({ "time": T1 }));
+    assert_eq!(built["includes"].as_array().unwrap().len(), 1, "the block's own deposits stay within the cap");
+    // the other, past the cap on its own now, leaves the mempool with why; its deposit stays pending, for its refund address to reclaim
+    let other = if built["includes"][0] == json!(a.id()) { &b } else { &a };
+    let r = get(&mut l, &format!("/receipt/{}", other.id()));
+    assert_eq!(r["status"], "refused");
+    assert!(r["error"].as_str().unwrap().contains("past the asset's cap"), "{r}");
+    assert_eq!(get(&mut l, "/state")["pools"][2], json!({ "asset": 3, "name": "DAI", "pool": "1000", "shares": "1000", "cap": "1500" }));
+    // a queued deposit past the cap is passed over: the queue moves past it and its deposit stays pending
+    let c = deposit(DAI_ASSET, 3, 600, 3);
+    known(&mut l, &[&c], T1 + 7 * DAY);
+    admin(&mut l, "/queued", json!({ "entries": [{ "index": 0, "payload": hx(&c.payload), "by": hx(&REFUND) }] })).unwrap();
+    let q = build_and_land(&mut l, json!({ "time": T1 + 60, "take": 1 }));
+    assert_eq!(q["taken"], json!([false]));
+    assert_eq!(get(&mut l, "/state")["queue"]["len"], 1);
+    assert!(get(&mut l, "/deposits")["deposits"].as_array().unwrap().iter().any(|d| d["record"] == json!(hx(&c.record()))));
+    assert_eq!(get(&mut l, "/fee")["assets"][2]["cap"], "1500");
+    assert_ne!(Node::<Sham>::genesis_capped(chain(), caps).state.digest(), Node::<Sham>::genesis(chain()).state.digest(), "a genesis commits its caps");
+}
+
+#[test]
+fn a_built_block_names_the_refund_address_of_each_deposit_it_takes_in() {
+    let mut l = Leader::<Sham>::with_mempool_file(chain(), UNCAPPED, None);
+    let (own, queued) = (deposit(ETH_ASSET, 1, 50_000_000, 1), deposit(TAC_ASSET, 2, 70_000_000, 2));
+    // two deposits kept for one record, each with its own refund address: the block takes in the one reclaimable last
+    let (early, late, poster) = ([0xe1; 20], [0xe2; 20], [0xb7; 20]);
+    let kept = |refund: [u8; 20], at: u64| json!({ "record": hx(&own.record()), "refund": hx(&refund), "reclaimAt": at });
+    admin(&mut l, "/deposited", json!({ "deposits": [kept(early, T1 + 1_000), kept(late, T1 + 2_000)] })).unwrap();
+    submit(&mut l, &own).unwrap();
+    admin(&mut l, "/queued", json!({ "entries": [{ "index": 0, "payload": hx(&queued.payload), "by": hx(&poster) }] })).unwrap();
+    let b = admin(&mut l, "/build", json!({ "time": T1, "take": 1 })).unwrap();
+    // refunds follow the deposits list's order: a queued spend's deposit is the one its poster keeps
+    let records: Vec<[u8; DEPOSIT_LEN]> = hexb(&b["lists"]["deposits"]).chunks(DEPOSIT_LEN).map(|c| c.try_into().unwrap()).collect();
+    let want: Vec<String> = records.iter().map(|r| hx(if *r == own.record() { &late } else { &poster })).collect();
+    assert_eq!((records.len(), b["lists"]["refunds"].clone()), (2, json!(want)));
+    // the one reclaimable last left out (its read failed): the other is named
+    let b = admin(&mut l, "/build", json!({ "time": T1, "take": 1, "excludeDeposits": [{ "record": hx(&own.record()), "refund": hx(&late) }] })).unwrap();
+    assert!(b["lists"]["refunds"].as_array().unwrap().contains(&json!(hx(&early))));
+    // one gone leaves the spend to the other; with both gone it is refused with why
+    admin(&mut l, "/undeposited", json!({ "deposits": [{ "record": hx(&own.record()), "refund": hx(&late) }] })).unwrap();
+    assert_eq!(get(&mut l, "/mempool")["spends"], json!([own.id()]));
+    admin(&mut l, "/undeposited", json!({ "deposits": [{ "record": hx(&own.record()), "refund": hx(&early) }], "reason": "reclaimed" })).unwrap();
+    assert_eq!(get(&mut l, &format!("/receipt/{}", own.id()))["error"], "reclaimed");
 }

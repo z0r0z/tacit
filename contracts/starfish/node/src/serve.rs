@@ -11,9 +11,12 @@
 //!                                (nothing is served about one note or leaf: a wallet takes whole lists and works out its paths and spent
 //!                                marks itself, so no query says which notes are whose)
 //!   GET  /fee                    for each asset: the least fee in shares at the current rate, the tip the leader suggests (units), the
-//!                                shares that pay both for a spend of notes and for a deposit, and the least tip the leader takes
-//!   GET  /queue                  the forced queue's entries the chain has not reached, as far as this node has been told of them
-//!   GET  /deposits               the deposits whose `Deposited` events are mined and that no block has taken in
+//!                                shares that pay both for a spend of notes and for a deposit, the least tip the leader takes, and the
+//!                                asset's cap (the most value units its pool holds)
+//!   GET  /queue                  the forced queue's entries the chain has not reached, as far as this node has been told of them, with who
+//!                                posted each
+//!   GET  /deposits               the deposits whose `Deposited` events are mined and that no block has taken in, each by its record and
+//!                                refund address (the landing contract keeps them so)
 //!   GET  /pending-notes          the new notes of the payments waiting (not deposits), one list sorted by leaf, as a block lists them
 //!   GET  /receipt/ID             a submission: queued, landed in a block, or refused (with why)
 //!   GET  /mempool?safeUntil=T    the ids of what waits, and how many a block that may land up to T could take
@@ -23,14 +26,18 @@
 //! The leader's own (`Authorization: Bearer $TACIT_NODE_ADMIN`, or, with none set, a loopback caller; `/landed`, `/queued` and
 //! `/deposited` take the caller's word for what Ethereum holds, so the public must never reach these):
 //!   POST /build       { time, feeTo?, take?, max?, maxBytes?, safeUntil?, exclude?, excludeDeposits?, only? } → the next block: the
-//!                     program's input, the public values, the lists and their memos. `take` is how many of the queue's next entries it
-//!                     takes; a spend that takes a deposit in is built only once the deposit is known, cannot be reclaimed before
-//!                     `safeUntil` and is not among `excludeDeposits`; the block's lists, the queue entries it takes among them, stay
-//!                     within `maxBytes` of a landing's calldata.
+//!                     program's input, the public values, the lists and their memos, and the refund address of the pending deposit the
+//!                     landing takes in for each deposit record (`lists.refunds`). `take` is how many of the queue's next entries it
+//!                     takes; a spend that takes a deposit in is built only once a deposit for its record is known, cannot be reclaimed
+//!                     before `safeUntil` and is not among `excludeDeposits` ({ record, refund }); the block's lists, the queue entries it
+//!                     takes among them, stay within `maxBytes` of a landing's calldata; a deposit that would take its pool past the
+//!                     asset's cap waits.
 //!   POST /landed      { publicValues, lists: { leaves, memos, nullifiers, anchors, deposits, exits } } → replays a landed block
-//!   POST /queued      { entries: [{ index, payload }] }      the queue's entries, from `Forced` events
-//!   POST /deposited   { deposits: [{ record, reclaimAt }] }  deposits whose `Deposited` events are mined, with when each may be reclaimed
-//!   POST /undeposited { records, reason? }                    deposits no longer pending on Ethereum: the spends that take them are refused
+//!   POST /queued      { entries: [{ index, payload, by }] }  the queue's entries and who posted each, from `Forced` events
+//!   POST /deposited   { deposits: [{ record, refund, reclaimAt }] }  deposits whose `Deposited` events are mined, with when each may
+//!                     be reclaimed
+//!   POST /undeposited { deposits: [{ record, refund }], reason? }  deposits no longer pending on Ethereum: a spend left with no deposit
+//!                     for its record is refused
 //!   POST /drop        { ids, reason? }                        spends given up on; with a reason they are refused for good
 //!   POST /fee         { feeTo, tips, floors, weights }        the leader's terms: who its blocks pay tips to, the tip it suggests and the
 //!                                                             least it takes in each asset (units), and what a unit of each is worth to it
@@ -48,6 +55,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Read;
 use std::net::IpAddr;
 use tacit_block_v2::{self as blk, Pool, Relation, Spend, SpendIn, ASSETS, DEPOSIT_LEN, EXIT_LEN, MAX_FORCED_LEN, MEMO_LEN, MIN_FEE};
+
+/// A pending deposit as the landing contract keeps it: its record and its refund address.
+type Kept = ([u8; DEPOSIT_LEN], [u8; 20]);
 
 /// A request body's limit: a spend is at most MAX_FORCED_LEN bytes, twice that as hex.
 const MAX_BODY: usize = 1 << 20;
@@ -197,10 +207,11 @@ pub struct Leader<R> {
     receipts: BTreeMap<String, Value>,
     refused: BTreeMap<String, String>,
     built: Option<LastBuilt>,
-    /// The queue's entries from the chain's position on, by index (`Forced` events).
-    queue: BTreeMap<u64, Vec<u8>>,
-    /// Deposits made on Ethereum that no block has taken in (`Deposited` events, mined), with when each may be reclaimed.
-    deposits: BTreeMap<[u8; DEPOSIT_LEN], u64>,
+    /// The queue's entries from the chain's position on, by index, with who posted each (`Forced` events).
+    queue: BTreeMap<u64, (Vec<u8>, [u8; 20])>,
+    /// Deposits made on Ethereum that no block has taken in (`Deposited` events, mined), by record and refund address, with when each
+    /// may be reclaimed.
+    deposits: BTreeMap<Kept, u64>,
     terms: Terms,
     /// Submissions by client address: when its hour began and how many.
     submits: BTreeMap<IpAddr, (u64, u32)>,
@@ -212,16 +223,17 @@ pub struct Leader<R> {
 }
 
 impl<R: Relation> Leader<R> {
-    /// The leader of the chain bound to `chain`, what waits written to TACIT_NODE_MEMPOOL.
-    pub fn new(chain: [u8; 32]) -> Leader<R> {
-        Leader::with_mempool_file(chain, std::env::var("TACIT_NODE_MEMPOOL").ok().filter(|f| !f.is_empty()))
+    /// The leader of the chain bound to `chain` whose pools hold at most `caps`, what waits written to TACIT_NODE_MEMPOOL.
+    pub fn new(chain: [u8; 32], caps: [u64; ASSETS]) -> Leader<R> {
+        Leader::with_mempool_file(chain, caps, std::env::var("TACIT_NODE_MEMPOOL").ok().filter(|f| !f.is_empty()))
     }
 
-    /// The leader of the chain bound to `chain`, what waits written to `mempool_file` (and what is there now admitted on POST /restore).
-    pub fn with_mempool_file(chain: [u8; 32], mempool_file: Option<String>) -> Leader<R> {
+    /// The leader of the chain bound to `chain` whose pools hold at most `caps`, what waits written to `mempool_file` (and what is there
+    /// now admitted on POST /restore).
+    pub fn with_mempool_file(chain: [u8; 32], caps: [u64; ASSETS], mempool_file: Option<String>) -> Leader<R> {
         let saved = mempool_file.as_ref().and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok()).unwrap_or_default();
         Leader {
-            node: Node::genesis(chain),
+            node: Node::genesis_capped(chain, caps),
             pending: vec![],
             receipts: BTreeMap::new(),
             refused: BTreeMap::new(),
@@ -275,7 +287,7 @@ impl<R: Relation> Leader<R> {
         let chain = self.node.state.chain;
         let kept: Vec<String> = self.pending.drain(..).map(|e| hx(&e.payload)).collect();
         self.saved.extend(kept);
-        self.node = Node::genesis(chain);
+        self.node = Node::genesis_capped(chain, self.node.state.caps);
         self.queue.clear();
         self.deposits.clear();
         self.built = None;
@@ -291,7 +303,7 @@ impl<R: Relation> Leader<R> {
             "height": self.node.height(), "state": hx(&s.digest()), "noteRoot": hx(&s.notes.root), "leaves": s.notes.len,
             "nullifiers": s.nf_size - 1, "queue": { "len": s.queue_len, "hash": hx(&s.queue_hash), "known": self.queue.len() },
             "chain": hx(&s.chain), "relation": hx(&R::ID), "time": last.map(|b| b.out.time), "feeTo": hx(&self.terms.fee_to),
-            "pools": (0..ASSETS).map(|a| json!({ "asset": a + 1, "name": NAMES[a], "pool": s.pools[a].pool.to_string(), "shares": s.pools[a].shares.to_string() })).collect::<Vec<_>>(),
+            "pools": (0..ASSETS).map(|a| json!({ "asset": a + 1, "name": NAMES[a], "pool": s.pools[a].pool.to_string(), "shares": s.pools[a].shares.to_string(), "cap": s.caps[a].to_string() })).collect::<Vec<_>>(),
             "pending": self.pending.len(), "deposits": self.deposits.len(),
         })
     }
@@ -306,7 +318,7 @@ impl<R: Relation> Leader<R> {
                 json!({
                     "asset": a + 1, "name": NAMES[a], "least": MIN_FEE[a].to_string(), "leastFee": p.least_fee(a).to_string(),
                     "tip": tip.map(|t| t.to_string()), "fee": shares(true), "depositFee": shares(false), "floor": self.terms.floors[a].to_string(),
-                    "pool": p.pool.to_string(), "shares": p.shares.to_string(),
+                    "pool": p.pool.to_string(), "shares": p.shares.to_string(), "cap": s.caps[a].to_string(),
                 })
             })
             .collect();
@@ -332,9 +344,20 @@ impl<R: Relation> Leader<R> {
         self.node.build(std::slice::from_ref(&e.spend), &[], time, self.terms.fee_to).map(|_| ())
     }
 
-    /// Whether the spend takes in a deposit no mined `Deposited` event has shown.
+    /// The pending deposits kept for `record`, by refund address, with when each may be reclaimed.
+    fn kept(&self, record: &[u8; DEPOSIT_LEN]) -> impl Iterator<Item = ([u8; 20], u64)> + '_ {
+        self.deposits.range((*record, [0u8; 20])..=(*record, [0xffu8; 20])).map(|((_, refund), at)| (*refund, *at))
+    }
+
+    /// Whether the spend takes in a deposit for which no mined `Deposited` event has shown one.
     fn unfunded(&self, e: &Entry) -> bool {
-        e.deposit.is_some_and(|d| !self.deposits.contains_key(&d))
+        e.deposit.is_some_and(|d| self.kept(&d).next().is_none())
+    }
+
+    /// The refund address of the pending deposit a block that may land up to `safe_until` takes in for `record`: of those kept for it
+    /// and not in `skip`, the one reclaimable last, when it cannot be reclaimed before then.
+    fn refund_for(&self, record: &[u8; DEPOSIT_LEN], safe_until: u64, skip: &[Kept]) -> Option<[u8; 20]> {
+        self.kept(record).filter(|(refund, at)| *at > safe_until && !skip.contains(&(*record, *refund))).max_by_key(|(_, at)| *at).map(|(refund, _)| refund)
     }
 
     /// Posted bytes read as a spend, with what can be checked of them cheaply and for good: a spend whose header says what it does, of
@@ -402,7 +425,7 @@ impl<R: Relation> Leader<R> {
         // (a deposit already on Ethereum has left its depositor's hands: its spend is not refused for what it tips)
         let a = e.asset();
         let tip = self.tip(&e);
-        if tip < self.terms.floors[a] && !e.deposit.is_some_and(|d| self.deposits.contains_key(&d)) {
+        if tip < self.terms.floors[a] && (e.deposit.is_none() || self.unfunded(&e)) {
             return Err(format!("it tips {tip} units of {}, less than the {} this leader takes", NAMES[a], self.terms.floors[a]));
         }
         if let Err(why) = self.verified(&e) {
@@ -436,7 +459,7 @@ impl<R: Relation> Leader<R> {
         for e in std::mem::take(&mut self.pending) {
             let why = if self.unfunded(&e) && now >= e.at.saturating_add(unfunded_secs) {
                 Some("its deposit was not made on Ethereum in time".to_string())
-            } else if e.deposit.is_some_and(|d| self.deposits.get(&d).is_some_and(|&reclaim_at| reclaim_at <= time)) {
+            } else if !self.unfunded(&e) && e.deposit.is_some_and(|d| self.kept(&d).all(|(_, reclaim_at)| reclaim_at <= time)) {
                 Some("its deposit may be reclaimed now, so no block takes it in; its refund address may post the spend to the queue, which holds the deposit".to_string())
             } else {
                 self.takeable(&e, time).err().map(|w| format!("no longer takeable: {w}"))
@@ -475,8 +498,8 @@ impl<R: Relation> Leader<R> {
 
     /// Whether a waiting spend could go in a block that may land up to `safe_until`: a deposit it takes in is known and cannot be
     /// reclaimed before then.
-    fn ready(&self, e: &Entry, safe_until: u64) -> bool {
-        e.deposit.is_none_or(|d| self.deposits.get(&d).is_some_and(|&reclaim_at| reclaim_at > safe_until))
+    fn ready(&self, e: &Entry, safe_until: u64, skip: &[Kept]) -> bool {
+        e.deposit.is_none_or(|d| self.refund_for(&d, safe_until, skip).is_some())
     }
 
     /// The next block: the waiting spends worth most to the leader that are ready, and the queue's next `take` entries.
@@ -491,16 +514,17 @@ impl<R: Relation> Leader<R> {
         let max_bytes = b["maxBytes"].as_u64().map_or(MAX_BYTES, |m| m as usize);
         let safe_until = b["safeUntil"].as_u64().unwrap_or(time);
         let exclude = ids_of(&b["exclude"]);
-        let skip: Vec<[u8; DEPOSIT_LEN]> = b["excludeDeposits"].as_array().map(|a| a.iter().filter_map(|v| fixed::<DEPOSIT_LEN>(v).ok()).collect()).unwrap_or_default();
+        let skip: Vec<Kept> = b["excludeDeposits"].as_array().map(|a| a.iter().filter_map(|v| Some((fixed::<DEPOSIT_LEN>(&v["record"]).ok()?, fixed::<20>(&v["refund"]).ok()?))).collect()).unwrap_or_default();
         let only = b.get("only").filter(|v| v.is_array()).map(ids_of);
         self.prune(time, now, &BTreeSet::new(), self.node.height());
         let first = self.node.state.queue_len;
-        let queued: Vec<Vec<u8>> = (first..first + take).map(|i| self.queue.get(&i).cloned().ok_or(format!("queue entry {i} is not known"))).collect::<Result<_, _>>()?;
+        let entries: Vec<(Vec<u8>, [u8; 20])> = (first..first + take).map(|i| self.queue.get(&i).cloned().ok_or(format!("queue entry {i} is not known"))).collect::<Result<_, _>>()?;
+        let queued: Vec<Vec<u8>> = entries.iter().map(|(p, _)| p.clone()).collect();
         let worth = |e: &Entry| self.tip(e) as u128 * self.terms.weights[e.asset()];
         let mut ready: Vec<&Entry> = self
             .pending
             .iter()
-            .filter(|e| !exclude.contains(&e.id) && only.as_ref().is_none_or(|o| o.contains(&e.id)) && self.ready(e, safe_until) && e.deposit.is_none_or(|d| !skip.contains(&d)))
+            .filter(|e| !exclude.contains(&e.id) && only.as_ref().is_none_or(|o| o.contains(&e.id)) && self.ready(e, safe_until, &skip))
             .collect();
         ready.sort_by_key(|e| (Reverse(worth(e)), e.at, e.id.clone()));
         // its own spends fill what a landing's calldata may hold beside the queue's entries it takes (each as much as its spend adds, should it
@@ -535,6 +559,20 @@ impl<R: Relation> Leader<R> {
             }
         }
         let memos: Vec<Vec<u8>> = built.data.outputs.iter().map(|o| by_hash.get(&o[32..]).cloned().ok_or("a new note without its memo")).collect::<Result<_, _>>()?;
+        // whose pending deposit the landing takes in for each record: for its own spends, one kept for the record; for a queued spend, the
+        // deposit its poster keeps (only a deposit's refund address may queue the spend that takes it in)
+        let mut refund_of: HashMap<[u8; DEPOSIT_LEN], [u8; 20]> = HashMap::new();
+        for e in &chosen {
+            if let Some(d) = e.deposit {
+                refund_of.insert(d, self.refund_for(&d, safe_until, &skip).ok_or("a deposit no longer kept")?);
+            }
+        }
+        for ((p, by), taken) in entries.iter().zip(&built.taken) {
+            if let Some((s, f)) = blk::forced_spend::<R>(p).filter(|(s, _)| *taken && s.dep > 0) {
+                refund_of.insert(blk::deposit_record(&s.asset, s.dep, &s.body, f.data.amounts[0]), *by);
+            }
+        }
+        let refunds: Vec<String> = built.data.deposits.iter().map(|d| refund_of.get(d).map(|r| hx(r)).ok_or("a deposit with no refund address")).collect::<Result<_, _>>()?;
         let leaves: Vec<[u8; 32]> = built.data.outputs.iter().map(|o| o[..32].try_into().expect("a leaf")).collect();
         let ids: Vec<String> = chosen.iter().map(|e| e.id.clone()).collect();
         let result = json!({
@@ -555,6 +593,7 @@ impl<R: Relation> Leader<R> {
                 "anchors": built.data.anchors.iter().map(|n| hx(n)).collect::<Vec<_>>(),
                 "deposits": hx(&built.data.deposits.concat()),
                 "exits": hx(&built.data.exits.concat()),
+                "refunds": refunds,
             },
         });
         self.built = Some(LastBuilt { ids, leaves, nullifiers: built.data.nullifiers });
@@ -576,9 +615,8 @@ impl<R: Relation> Leader<R> {
             self.receipts.insert(id.clone(), json!({ "id": id, "status": "landed", "height": height }));
         }
         self.pending.retain(|e| !included.contains(&e.id));
-        for d in &published.deposits {
-            self.deposits.remove(d);
-        }
+        // (every deposit kept for a record taken in is one spend's, which no block takes again)
+        self.deposits.retain(|(record, _), _| !published.deposits.contains(record));
         self.queue = self.queue.split_off(&self.node.state.queue_len);
         let leaves: BTreeSet<[u8; 32]> = published.leaves.iter().copied().collect();
         let time = self.node.blocks.last().map_or(now, |b| b.out.time);
@@ -596,10 +634,11 @@ impl<R: Relation> Leader<R> {
             if index < self.node.state.queue_len {
                 continue;
             }
+            let by = fixed::<20>(&e["by"])?;
             if self.queue.len() >= MAX_QUEUE_AHEAD && !self.queue.contains_key(&index) {
                 return Err("too many queue entries ahead of the chain".into());
             }
-            self.queue.insert(index, payload);
+            self.queue.insert(index, (payload, by));
         }
         Ok(json!({ "from": self.node.state.queue_len, "known": self.queue.len() }))
     }
@@ -608,36 +647,37 @@ impl<R: Relation> Leader<R> {
         let mut added = 0;
         for d in b["deposits"].as_array().ok_or("deposits")? {
             let record = fixed::<DEPOSIT_LEN>(&d["record"])?;
+            let refund = fixed::<20>(&d["refund"])?;
             let reclaim_at = d["reclaimAt"].as_u64().ok_or("when the deposit may be reclaimed")?;
             let body: [u8; 32] = record[64..96].try_into().expect("32 bytes");
             // one a block has taken in already is not pending
             if blk::asset_index(&record[..32].try_into().expect("32 bytes")).is_none() || self.node.spent(&blk::deposit_nullifier(&body)) {
                 continue;
             }
-            if self.deposits.len() >= MAX_DEPOSITS && !self.deposits.contains_key(&record) {
+            if self.deposits.len() >= MAX_DEPOSITS && !self.deposits.contains_key(&(record, refund)) {
                 return Err("too many deposits are known".into());
             }
-            added += usize::from(self.deposits.insert(record, reclaim_at).is_none());
+            added += usize::from(self.deposits.insert((record, refund), reclaim_at).is_none());
         }
         Ok(json!({ "added": added, "known": self.deposits.len() }))
     }
 
     fn undeposited(&mut self, b: &Value) -> Result<Value, String> {
-        let records: Vec<[u8; DEPOSIT_LEN]> = b["records"].as_array().ok_or("records")?.iter().map(fixed::<DEPOSIT_LEN>).collect::<Result<_, _>>()?;
+        let gone: Vec<Kept> = b["deposits"].as_array().ok_or("deposits")?.iter().map(|v| Ok((fixed::<DEPOSIT_LEN>(&v["record"])?, fixed::<20>(&v["refund"])?))).collect::<Result<_, String>>()?;
         let reason = b["reason"].as_str().filter(|r| !r.is_empty()).map_or("its deposit is no longer pending on Ethereum".to_string(), |r| r.chars().take(200).collect());
-        for r in &records {
-            self.deposits.remove(r);
+        for k in &gone {
+            self.deposits.remove(k);
         }
-        let mut gone = 0;
+        let mut refused = 0;
         for e in std::mem::take(&mut self.pending) {
-            if e.deposit.is_some_and(|d| records.contains(&d)) {
-                gone += 1;
+            if e.deposit.is_some_and(|d| gone.iter().any(|(r, _)| *r == d)) && self.unfunded(&e) {
+                refused += 1;
                 self.refuse(&e.id, reason.clone());
             } else {
                 self.pending.push(e);
             }
         }
-        Ok(json!({ "refused": gone, "known": self.deposits.len() }))
+        Ok(json!({ "refused": refused, "known": self.deposits.len() }))
     }
 
     fn set_terms(&mut self, b: &Value) -> Result<Value, String> {
@@ -742,11 +782,11 @@ impl<R: Relation> Leader<R> {
             ("GET", "/fee") => Ok(self.fee_quote()),
             ("GET", "/queue") => Ok(json!({
                 "from": self.node.state.queue_len,
-                "entries": self.queue.iter().map(|(i, p)| json!({
-                    "index": i, "hash": hx(&blk::payload_hash(p)), "bytes": p.len(), "spend": blk::forced_spend::<R>(p).is_some(),
+                "entries": self.queue.iter().map(|(i, (p, by))| json!({
+                    "index": i, "hash": hx(&blk::payload_hash(p)), "bytes": p.len(), "spend": blk::forced_spend::<R>(p).is_some(), "by": hx(by),
                 })).collect::<Vec<_>>(),
             })),
-            ("GET", "/deposits") => Ok(json!({ "deposits": self.deposits.iter().map(|(r, t)| json!({ "record": hx(r), "reclaimAt": t })).collect::<Vec<_>>() })),
+            ("GET", "/deposits") => Ok(json!({ "deposits": self.deposits.iter().map(|((r, refund), t)| json!({ "record": hx(r), "refund": hx(refund), "reclaimAt": t })).collect::<Vec<_>>() })),
             ("GET", "/pending-notes") => {
                 // the new notes of the payments held (deposits are their depositor's own), sorted by leaf as a block lists them, so it says no
                 // more of which spend made which than the block will
@@ -759,7 +799,7 @@ impl<R: Relation> Leader<R> {
                 let safe_until = q("safeUntil").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
                 Ok(json!({
                     "spends": self.pending.iter().map(|e| e.id.clone()).collect::<Vec<_>>(),
-                    "ready": self.pending.iter().filter(|e| self.ready(e, safe_until)).count(),
+                    "ready": self.pending.iter().filter(|e| self.ready(e, safe_until, &[])).count(),
                 }))
             }
             ("POST", "/spend") => {

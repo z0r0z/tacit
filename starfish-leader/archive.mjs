@@ -7,7 +7,7 @@ const LISTS = ['leaves', 'memos', 'deposits', 'exits'];
 /// A block's file, from its public values and the lists it published (bytes or hex, as the call carried them). `ethBlock`: where it landed, when
 /// known; `includes`: the ids of the spends of this leader's that it held.
 export function archiveEntry(pv, lists, { ethBlock = null, includes = [] } = {}) {
-  const l = { nullifiers: [...lists.nullifiers].map((n) => hexOf(bytesOf(n))), anchors: [...lists.anchors].map((n) => hexOf(bytesOf(n))) };
+  const l = { nullifiers: [...lists.nullifiers].map((n) => hexOf(bytesOf(n))), anchors: [...lists.anchors].map((n) => hexOf(bytesOf(n))), refunds: [...(lists.refunds || [])].map((a) => String(a).toLowerCase()) };
   for (const k of LISTS) l[k] = hexOf(bytesOf(lists[k]));
   return { publicValues: hexOf(bytesOf(pv)), lists: l, includes, ...(ethBlock != null ? { ethBlock } : {}) };
 }

@@ -1,5 +1,6 @@
-// The v2 leader's parts: its ABI is the contract's, a landed block is read only from what the contract received, the archive and the exits it
-// keeps, the tips it quotes, and the two provers and the hash leg's landing step it runs.
+// The v2 leader's parts: its ABI is the contract's, a landed block is read only from what the contract received, what `land` refuses for whose
+// turn it is, a block's time and the queue it reaches, the archive and the exits it keeps, the tips it quotes, and the two provers and the hash
+// leg's landing step it runs.
 //   node tests/starfish-leader-units.test.mjs
 import assert from 'node:assert';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -7,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sha256, concatBytes } from '../dapp/vendor/tacit-deps.min.js';
-import { ABI, decodeLand, readLand, landCalldata, landInputFromTrace, listsMatch, listHash, memoHash, calldata, calldataOf, returned, encode, decode, eventArgs, topic, errorName, hexOf, bytesOf, wordOf } from '../starfish-leader/abi.mjs';
+import { ABI, decodeLand, readLand, landCalldata, landRefusal, landInputFromTrace, listsMatch, listHash, memoHash, calldata, calldataOf, returned, encode, decode, eventArgs, topic, errorName, hexOf, bytesOf, wordOf } from '../starfish-leader/abi.mjs';
 import { archiveEntry, loadArchive } from '../starfish-leader/archive.mjs';
 import { exitsIn, splitKey } from '../starfish-leader/exits.mjs';
 import { feeTerms, quote, blockReady, landCover } from '../starfish-leader/fees.mjs';
@@ -24,7 +25,7 @@ const files = { TacitBlocksV2: 'TacitBlocksV2.sol/TacitBlocksV2.json', IBlockVer
 if (existsSync(join(OUT, files.TacitBlocksV2))) {
   for (const [k, f] of Object.entries(files)) assert.deepEqual(ABI[k], JSON.parse(readFileSync(join(OUT, f), 'utf8')).abi, `abi.json's ${k} is forge's (contracts/starfish/out): regenerate it`);
 } else console.log('contracts/starfish/out is not built: abi.json not compared');
-assert.equal(hexOf(calldata('TacitBlocksV2', 'land', ['0x', [], ['0x', '0x', [], [], '0x', '0x']]).subarray(0, 4)), '0x3ba3d554', 'land(bytes,bytes[],(bytes,bytes,bytes32[],bytes32[],bytes,bytes))');
+assert.equal(hexOf(calldata('TacitBlocksV2', 'land', ['0x', [], ['0x', '0x', [], [], '0x', '0x', []]]).subarray(0, 4)), '0xc7776b14', 'land(bytes,bytes[],(bytes,bytes,bytes32[],bytes32[],bytes,bytes,address[]))');
 assert.equal(topic('TacitBlocksV2', 'Landed'), '0x6b81a6ace4698ebd504b19c51c29db008487debb3ffbbd02be075388d6289742', 'Landed(uint256,bytes32,bytes32,address,bytes32)');
 assert.deepEqual(returned('TacitBlocksV2', 'pending', hexOf(concatBytes(w(0).fill(0, 0, 12).map((x, i) => (i < 12 ? 0 : 0xab)), encode(['uint256', 'uint256'], [77n, 3n])))), ['0x' + 'ab'.repeat(20), 77n, 3n]);
 assert.equal(errorName('0x' + Buffer.from(sha256 ? [] : []).toString('hex')), null);
@@ -52,7 +53,7 @@ function committed(state, root, l) {
   put(8, listHash(5, bytesOf(l.exits).length / 96, bytesOf(l.exits)));
   return pv;
 }
-const lists = { leaves: concatBytes(w(1), w(2)), memos: concatBytes(b(1152, 3), b(1152, 4)), nullifiers: [hexOf(w(5))], anchors: [hexOf(w(6))], deposits: b(128, 7), exits: b(96, 8) };
+const lists = { leaves: concatBytes(w(1), w(2)), memos: concatBytes(b(1152, 3), b(1152, 4)), nullifiers: [hexOf(w(5))], anchors: [hexOf(w(6))], deposits: b(128, 7), exits: b(96, 8), refunds: ['0x' + 'cd'.repeat(20)] };
 const pv = committed(0xaa, 0xbb, lists);
 const expect = { state: hexOf(w(0xaa)), noteRoot: hexOf(w(0xbb)) };
 const real = landCalldata(pv, ['0x', b(260, 1)], lists);
@@ -70,6 +71,8 @@ assert.equal(decodeLand(real, { ...expect, state: hexOf(w(0xee)) }), null, 'not 
 const zeroed = landCalldata(pv, ['0x', '0x'], { ...lists, memos: b(2304, 0) });
 assert.equal(decodeLand(zeroed, expect), null, 'memos other than the committed ones');
 assert.equal(decodeLand(landCalldata(b(32 * 19, 1), ['0x'], lists)), null, 'nor nineteen words');
+assert.deepEqual(call.lists.refunds, ['0x' + 'cd'.repeat(20)], 'the refund address named for each deposit');
+assert.equal(decodeLand(landCalldata(pv, ['0x', '0x'], { ...lists, refunds: [] })), null, 'a refund address for every deposit, as `land` asks');
 // another contract's calldata is never read as a land call, whatever it carries
 const BLK = '0x' + '42'.repeat(20), RELAY = '0x' + '11'.repeat(20), OTHER = '0x' + '33'.repeat(20);
 const wrapped = calldataOf('relay(address,bytes,bytes)', ['address', 'bytes', 'bytes'], [BLK, zeroed, real]);
@@ -93,6 +96,37 @@ assert.equal(traced, 1, 'which needs no trace');
 assert.equal(await readLand({ to: BLK, input: hexOf(zeroed) }, expect, { blocks: BLK, traceOf }), null, 'a direct call that does not fit is none (the leader stops there)');
 await assert.rejects(readLand({ to: RELAY, input: hexOf(real) }, expect, { blocks: BLK, traceOf: async () => frame('CALL', RELAY, wrapped) }), /trace does not show/, 'a trace without the call: asked again, never read from the calldata');
 await assert.rejects(readLand({ to: RELAY, input: hexOf(real) }, expect, { blocks: BLK, traceOf: async () => { throw new Error('no tracing here'); } }), /no tracing here/);
+
+// ──────────────────── what `land` refuses for whose turn it is, a block's time and the queue it reaches ────────────────────
+
+const ME = '0x' + 'aa'.repeat(20), LEAD = '0x' + 'bb'.repeat(20), NONE = '0x' + '00'.repeat(20), T = 1_000_000;
+// public values naming time t (word 12, after whom its tips go to) and leaving the queue at `done` (word 10)
+const timed = (t, done) => { const x = b(32 * 15, 0); x.set(encode(['uint256'], [BigInt(done)]), 320); x.set(encode(['uint256'], [(BigInt(ME) << 64n) | BigInt(t)]), 384); return x; };
+const onChain = { lastLanded: T - 2000, lastTime: T - 30, queueDone: 0, queued: 0, queuedAt: () => T - 100, lead: NONE, window: 600, forceDelay: 600, maxForced: 16, overdueSlack: 600, timeWindow: 3600 };
+const refusal = (t, done, at, more = {}) => landRefusal(timed(t, done), { ...onChain, ...more }, at, ME);
+assert.equal(refusal(T, 0, T + 30), null, 'out of the leader\'s window with nothing queued, only the time counts');
+assert.equal(refusal(T, 0, T + 3600), null);
+assert.match(refusal(T, 0, T + 3601), /its time/, 'a time more than TIME_WINDOW before the landing');
+assert.match(refusal(T, 0, T - 1), /its time/, 'a time after the landing');
+assert.match(refusal(T - 31, 0, T), /its time/, 'a time before the last block\'s');
+// one entry, posted at T - 100: overdue once FORCE_DELAY old by the block's time, or by the clock less OVERDUE_SLACK
+const q1 = { queued: 1 };
+assert.equal(refusal(T, 0, T + 1099, q1), null, 'not yet overdue by the clock less OVERDUE_SLACK');
+assert.match(refusal(T, 0, T + 1100, q1), /overdue/, 'overdue by the clock less OVERDUE_SLACK, however early the block\'s time');
+assert.equal(refusal(T, 1, T + 1100, q1), null, 'a block that reaches it');
+assert.match(refusal(T + 500, 0, T + 510, q1), /overdue/, 'overdue by the block\'s own time');
+assert.equal(refusal(T, 16, T + 1100, { queued: 20, queuedAt: () => T - 5000 }), null, 'a block that takes MAX_FORCED entries');
+assert.match(refusal(T, 15, T + 1100, { queued: 20, queuedAt: () => T - 5000 }), /overdue/);
+assert.match(refusal(T, 2, T, q1), /leaves the queue/, 'past the end of the queue');
+// in the leader's window, its turn only, unless an entry has waited FORCE_DELAY + WINDOW: then anyone's, and only a block that reaches past it
+const inWindow = { lastLanded: T - 10 };
+assert.match(refusal(T, 0, T + 30, { ...inWindow, lead: LEAD }), /another leader's turn/);
+assert.equal(refusal(T, 0, T + 30, { ...inWindow, lead: ME.toUpperCase().replace('0X', '0x') }), null, 'its own turn');
+assert.equal(refusal(T, 0, T + 30, { ...inWindow, lead: NONE }), null, 'no one\'s, so anyone\'s');
+const backlog = { lastLanded: T - 100, lastTime: T - 3000, window: 300, queued: 1, queuedAt: () => T - 900, lead: LEAD };
+assert.match(refusal(T - 3000, 0, T, backlog), /overdue/, 'backlogged in the window, a block that does not reach the entry');
+assert.equal(refusal(T - 3000, 1, T, backlog), null, 'and anyone\'s block that does');
+assert.match(refusal(T - 3000, 1, T - 1, backlog), /another leader's turn/, 'a second before, the turn is the leader\'s');
 
 // ──────────────────── the archive and the exits ────────────────────
 

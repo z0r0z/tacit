@@ -2,14 +2,16 @@
 // for the generated two-step verifier (`begin`, `finish`, `verify`), tacit-node-v2 with the `checked` relation (the spend relation's note tree and
 // digests, stand-in proofs) and the leader, whose hash-leg prover is the node's native run of the block program and whose landing step is its own.
 // Wallets (the wallet crate, contracts/starfish/node/examples/test_wallet.rs) deposit in all four assets, send and exit through the node's API, and
-// post spends to the forced queue; a block lands through a relay contract whose own calldata carries a misleading land call beside the real one;
-// the leader restarts from its archive with a spend waiting; and a deposit reclaimed while its block is proven is left out of the landing. After
-// every block the contract's state, note root, height and pools equal the node's, and at the end every exit and tip has been paid.
+// post spends to the forced queue; DAI is capped, so of two deposits past the cap together the leader takes one and a queued one is passed over,
+// its deposit staying pending; a block lands through a relay contract whose own calldata carries a misleading land call beside the real one; the
+// leader restarts from its archive with a spend waiting; a deposit reclaimed while its block is proven is left out of the landing; and the turn
+// passing to another leader while a block is proven is found before its hash leg is settled. After every block the contract's state, note root,
+// height and pools equal the node's (its genesis built with the contract's caps), and at the end every exit and tip has been paid.
 //   (cd contracts/starfish/node && cargo build --features sham --bins --examples)   (cd contracts/starfish && forge build)
 //   node tests/starfish-leader-anvil.mjs        (CARGO_TARGET_DIR, NODE_BIN, WALLET_BIN say where the binaries are; VERBOSE=1 shows the leader)
 import assert from 'node:assert';
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,7 +45,8 @@ const assetWord = (a) => '0x' + a.toString(16).padStart(64, '0');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const procs = [];
-process.on('exit', () => procs.forEach((p) => { try { p.kill('SIGKILL'); } catch { /* gone */ } }));
+// SIGTERM, so a leader stops the node it started before it exits
+process.on('exit', () => procs.forEach((p) => { try { p.kill('SIGTERM'); } catch { /* gone */ } }));
 
 let id = 0;
 async function rpc(method, params = []) {
@@ -118,7 +121,7 @@ async function main() {
   for (let i = 0; i < 60; i++) { try { await rpc('eth_blockNumber'); break; } catch { await sleep(500); } }
   const mocks = join(dir, 'mocks');
   mkdirSync(join(mocks, 'src'), { recursive: true });
-  writeFileSync(join(mocks, 'foundry.toml'), '[profile.default]\nsrc = "src"\nout = "out"\nsolc = "0.8.37"\nevm_version = "prague"\noptimizer = true\n');
+  writeFileSync(join(mocks, 'foundry.toml'), '[profile.default]\nsrc = "src"\nout = "out"\nsolc = "0.8.37"\nevm_version = "prague"\noptimizer = true\nbytecode_hash = "none"\ncbor_metadata = false\n');
   writeFileSync(join(mocks, 'src/Mocks.sol'), MOCKS);
   execFileSync('forge', ['build', '--root', mocks], { stdio: ['ignore', 'ignore', 'inherit'] });
 
@@ -131,16 +134,20 @@ async function main() {
   const zirenLeg = await deploy(artifact(out('ZirenBlockVerifier.sol', 'ZirenBlockVerifier')), encode(['address'], [shrink]));
   const sp1Leg = await deploy(artifact(out('TacitBlocksV2.t.sol', 'BlockVerifierStub')));
   const turns = await deploy(artifact(out('TacitBlocksV2.t.sol', 'TurnsStub')));
-  const genesis = (lander) => JSON.parse(execFileSync(NODE_BIN, ['genesis', String(CHAIN_ID), lander], { env: { ...process.env, TACIT_NODE_RELATION: 'checked' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
+  const genesis = (lander, caps) => JSON.parse(execFileSync(NODE_BIN, ['genesis', String(CHAIN_ID), lander, ...(caps ? [caps] : [])], { env: { ...process.env, TACIT_NODE_RELATION: 'checked' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
   const g0 = genesis('0x' + '00'.repeat(20));
-  const max = (2n ** 256n - 1n).toString();
+  // DAI's pool is capped at 6,000 DAI (in base units here; the contract keeps whole value units)
+  const max = (2n ** 256n - 1n).toString(), daiCap = (6_000n * 10n ** 18n).toString();
   const ctor = execFileSync('cast', ['abi-encode', 'constructor(address[],address,bytes32,address,uint256,uint256,address,address,address,bytes32,uint256[4])',
-    `[${zirenLeg},${sp1Leg}]`, DEPLOYER, g0.relation, turns, '600', '600', tac, dai, wst, g0.emptyRoot, `[${max},${max},${max},${max}]`], { encoding: 'utf8' }).trim();
+    `[${zirenLeg},${sp1Leg}]`, DEPLOYER, g0.relation, turns, '600', '600', tac, dai, wst, g0.emptyRoot, `[${max},${max},${daiCap},${max}]`], { encoding: 'utf8' }).trim();
   const blocks = await deploy(artifact(out('TacitBlocksV2.sol', 'TacitBlocksV2')), ctor);
   const fromBlock = Number(await rpc('eth_blockNumber'));
   const view = async (name, args = [], to = blocks, contract = 'TacitBlocksV2') => returned(contract, name, await ethCall(to, calldata(contract, name, args)));
   const one = async (...a) => (await view(...a))[0];
-  assert.equal(await one('state'), genesis(blocks).state, 'the node\'s genesis is the contract\'s');
+  const caps = (await Promise.all(['ETH_CAP', 'TAC_CAP', 'DAI_CAP', 'WSTETH_CAP'].map((n) => one(n)))).map(String);
+  assert.deepEqual(caps.slice(2, 3), ['600000000000'], 'the contract keeps its caps in value units');
+  assert.equal(await one('state'), genesis(blocks, caps.join(',')).state, 'the node\'s genesis is the contract\'s, caps and all');
+  assert.notEqual(await one('state'), genesis(blocks).state, 'an uncapped genesis is not');
   assert.equal(await one('CHAIN'), genesis(blocks).chain);
   const setLead = (who) => tx(DEPLOYER, turns, calldataOf('setLead(address)', ['address'], [who]));
   const tokenOf = { [TAC]: tac, [DAI]: dai, [WSTETH]: wst };
@@ -187,7 +194,13 @@ async function main() {
     const st = await api('GET', '/state');
     const { blocks: published } = await api('GET', '/blocks?from=1&limit=100');
     const input = JSON.stringify({ chainId: CHAIN_ID, lander: blocks, seed: who.seed, blocks: published, pools: st.pools, op });
-    return JSON.parse(execFileSync(WALLET_BIN, [], { input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'inherit'] }));
+    // its input read from a file rather than a pipe, so the end of it never waits on the writer; bounded, so a wallet that stalls fails the run
+    const file = join(dir, 'wallet-in.json');
+    writeFileSync(file, input);
+    const fd = openSync(file, 'r');
+    try {
+      return JSON.parse(execFileSync(WALLET_BIN, [], { stdio: [fd, 'pipe', 'inherit'], encoding: 'utf8', timeout: 120_000 }));
+    } finally { closeSync(fd); }
   };
   const submit = async (built) => { const r = await api('POST', '/spend', { payload: built.payload }); assert.ok(r.ok, `the node refused a spend: ${r.error}`); return r.id; };
   const depositOnChain = async (who, d) => tx(who.eth, blocks, calldata('TacitBlocksV2', 'deposit', [d.asset, BigInt(d.shares), BigInt(d.amount), d.body, d.refund]), d.asset === assetWord(ETH) ? BigInt(d.amount) * UNIT : 0n);
@@ -207,6 +220,7 @@ async function main() {
       const [pool, shares] = await view('pools', [assetWord(a)]);
       assert.deepEqual([st.pools[a - 1].pool, st.pools[a - 1].shares], [String(pool), String(shares)], `block ${h}: asset ${a}'s pool`);
       assert.equal(await one('inChain', [assetWord(a)]), pool, `block ${h}: what the contract holds for asset ${a}'s notes is its pool`);
+      assert.ok(pool <= BigInt(caps[a - 1]) && st.pools[a - 1].cap === caps[a - 1], `block ${h}: asset ${a}'s pool within its cap`);
     }
     const lgs = await rpc('eth_getLogs', [{ address: blocks, topics: [T_LANDED], fromBlock: hexNum(fromBlock), toBlock: 'latest' }]);
     const { blocks: recs } = await api('GET', '/blocks?from=1&limit=100');
@@ -266,7 +280,31 @@ async function main() {
   await landsNext(3, 'two entries of the forced queue');
   assert.equal(Number(await one('queueDone')), 2, 'both entries taken');
 
-  // ── block 4: landed through a relay whose calldata carries a land call with other memos before the real one ──
+  // ── blocks 4 and 5: DAI's cap. Of two deposits that fit each alone and not together, the leader takes in one; the other's spend is refused with
+  // why and its deposit stays pending. Posted to the queue by its refund address, the spend is passed over: the queue moves past it, the deposit stays ──
+  await setLead(DEPLOYER);
+  const daiA = await deposit(ALICE, DAI, 150_000_000_000, 100);
+  const daiB = await deposit(BOB, DAI, 150_000_000_000);
+  const idA = await submit(daiA), idB = await submit(daiB);
+  await readyIs(2);
+  await setLead(LEADER.addr);
+  await landsNext(4, 'of two DAI deposits past the cap together, the one tipping');
+  assert.equal((await api('GET', `/receipt/${idA}`)).status, 'landed');
+  const rB = await api('GET', `/receipt/${idB}`);
+  assert.equal(rB.status, 'refused');
+  assert.match(rB.error, /past the asset's cap/);
+  const keyB = hexOf(keccak_256(new Uint8Array([...bytesOf(daiB.deposit.record), ...new Uint8Array(12), ...bytesOf(daiB.deposit.refund)])));
+  assert.equal((await view('pending', [keyB]))[0], BOB.eth, 'its deposit stays pending, the refund address\'s to reclaim');
+  await setLead(DEPLOYER);
+  await tx(BOB.eth, blocks, calldata('TacitBlocksV2', 'force', [daiB.payload]));
+  await waitFor('the queue seen', async () => (await api('GET', '/queue')).entries.length === 1);
+  await setLead(LEADER.addr);
+  await landsNext(5, 'a queued DAI deposit past the cap, passed over');
+  assert.equal(Number(await one('queueDone')), 3, 'the queue moved past it');
+  assert.equal((await view('pending', [keyB]))[0], BOB.eth, 'and its deposit is still pending');
+  assert.equal(await one('pendingIn', [assetWord(DAI)]), 150_000_000_000n);
+
+  // ── block 6: landed through a relay whose calldata carries a land call with other memos before the real one ──
   await setLead(relay);
   await submit(await wallet(ALICE, { kind: 'send', asset: WSTETH, toSeed: BOB.seed, value: 10_000_000 }));
   await readyIs(1);
@@ -283,12 +321,12 @@ async function main() {
   const relayed = await tx(RELAYER, relay, calldataOf('relay(address,bytes,bytes)', ['address', 'bytes', 'bytes'], [blocks, decoy, real]));
   const sent = await rpc('eth_getTransactionByHash', [relayed.transactionHash]);
   assert.equal(decodeLand(sent.input), null, 'the relay\'s calldata is no land call');
-  await landsNext(4, 'landed through a relay, read from the call the contract received');
-  const four = (await api('GET', '/blocks?from=4')).blocks[0];
+  await landsNext(6, 'landed through a relay, read from the call the contract received');
+  const four = (await api('GET', '/blocks?from=6')).blocks[0];
   assert.equal('0x' + four.memos.map((m) => m.slice(2)).join(''), built.lists.memos, 'the node holds the memos the contract checked, not the decoy\'s');
-  assert.ok(logged((x) => x.synced === 4 && String(x.through).toLowerCase() === relay), 'the leader followed it from its trace');
+  assert.ok(logged((x) => x.synced === 6 && String(x.through).toLowerCase() === relay), 'the leader followed it from its trace');
 
-  // ── block 5: a spend waits while the leader restarts; the archive rebuilds the node and the spend is admitted again ──
+  // ── block 7: a spend waits while the leader restarts; the archive rebuilds the node and the spend is admitted again ──
   await setLead(DEPLOYER);
   const waiting = await submit(await wallet(BOB, { kind: 'exit', asset: TAC, to: EXIT_B, amount: 2_000_000_000 }));
   await readyIs(1);
@@ -298,14 +336,14 @@ async function main() {
   await waitFor('the node to stop', async () => fetch(`http://${NODE}/state`).then(() => false, () => true));
   said.length = 0;
   startLeader();
-  await waitFor('the archive replayed', async () => logged((x) => x.replayedFromArchive === 4));
+  await waitFor('the archive replayed', async () => logged((x) => x.replayedFromArchive === 6));
   await waitFor('the waiting spend restored', async () => logged((x) => x.restored?.restored === 1));
   assert.deepEqual((await api('GET', '/mempool')).spends, [waiting]);
   await setLead(LEADER.addr);
-  await landsNext(5, 'after a restart from the archive, the spend that waited through it');
+  await landsNext(7, 'after a restart from the archive, the spend that waited through it');
   assert.equal((await api('GET', `/receipt/${waiting}`)).status, 'landed');
 
-  // ── block 6: a deposit reclaimed while its block is proven is left out, and nothing the leader sends reverts ──
+  // ── block 8: a deposit reclaimed while its block is proven is left out, and nothing the leader sends reverts ──
   const late = await wallet(BOB, { kind: 'deposit', asset: ETH, amount: 5_000_000, refund: BOB.eth });
   await depositOnChain(BOB, late.deposit);
   await waitFor('the deposit seen', async () => (await api('GET', '/deposits')).deposits.some((x) => x.record === late.deposit.record));
@@ -316,20 +354,40 @@ async function main() {
   writeFileSync(slow, '');
   const send6 = await submit(await wallet(ALICE, { kind: 'send', asset: DAI, toSeed: BOB.seed, value: 1_000_000_000 }));
   const lateId = await submit(late);
-  await waitFor('block 6 built with the deposit', async () => logged((x) => x.built === 6 && x.deposits === 1));
+  await waitFor('block 8 built with the deposit', async () => logged((x) => x.built === 8 && x.deposits === 1));
   const ts = Number((await rpc('eth_getBlockByNumber', ['latest', false])).timestamp);
   await rpc('evm_setNextBlockTimestamp', [Math.max(reclaimAt, ts + 1)]);
-  await tx(BOB.eth, blocks, calldata('TacitBlocksV2', 'reclaim', [late.deposit.asset, BigInt(late.deposit.shares), BigInt(late.deposit.amount), late.deposit.body]));
+  await tx(BOB.eth, blocks, calldata('TacitBlocksV2', 'reclaim', [late.deposit.asset, BigInt(late.deposit.shares), BigInt(late.deposit.amount), late.deposit.body, late.deposit.refund]));
   rmSync(slow);
-  await landsNext(6, 'a deposit reclaimed while the block was proven, left out of its landing');
-  assert.ok(logged((x) => x.depositGone === 1 && x.height === 6), 'the leader found it gone before landing');
-  const six = (await api('GET', '/blocks?from=6')).blocks[0];
+  await landsNext(8, 'a deposit reclaimed while the block was proven, left out of its landing');
+  assert.ok(logged((x) => x.depositGone === 1 && x.height === 8), 'the leader found it gone before landing');
+  const six = (await api('GET', '/blocks?from=8')).blocks[0];
   assert.equal(six.deposits.length, 0, 'the block landed without it');
   assert.equal((await api('GET', `/receipt/${send6}`)).status, 'landed');
   const r6 = await api('GET', `/receipt/${lateId}`);
   assert.equal(r6.status, 'refused');
   assert.match(r6.error, /no longer pending/);
   assert.equal(await one('pendingIn', [assetWord(ETH)]), 0n, 'the reclaimed deposit is not counted');
+  assert.ok(logged((x) => x.zirenSettled === 1 && x.of === 2), 'every landing\'s hash leg was settled in its transactions first');
+
+  // ── block 9: the turn passes to another leader while the block is proven; the leader finds it before paying for the hash leg's settlement, and
+  // builds again once its turn is back ──
+  writeFileSync(slow, '');
+  const settled = said.filter((x) => x.zirenSettled).length;
+  await submit(await wallet(ALICE, { kind: 'send', asset: ETH, toSeed: BOB.seed, value: 1_000_000 }));
+  await waitFor('block 9 built', async () => logged((x) => x.built === 9));
+  await setLead(DEPLOYER);
+  await waitFor('the turn found passed', async () => logged((x) => x.stale === 9 && /another leader's turn/.test(x.waiting || '')));
+  assert.equal(said.filter((x) => x.zirenSettled).length, settled, 'nothing was paid for the hash leg of a block `land` would refuse');
+  rmSync(slow);
+  await setLead(LEADER.addr);
+  await landsNext(9, 'built again once its turn was back, the turn having passed while it was proven');
+  assert.ok(said.filter((x) => x.zirenSettled).length > settled, 'and its hash leg settled then');
+  const started = logged((x) => x.leader && x.blocks);
+  assert.equal(String(started.zirenVerifier).toLowerCase(), String(shrink).toLowerCase(), 'the landing step settles on the entry the hash leg reads');
+  const codehash = (await view('SHRINK_CODEHASH', [], zirenLeg, 'ZirenBlockVerifier'))[0];
+  assert.equal(codehash, hexOf(keccak_256(bytesOf(await rpc('eth_getCode', [shrink, 'latest'])))), 'whose code hash the leg holds');
+  assert.equal(started.shrinkCodehash, codehash, 'as the leader says at its start');
 
   // ── what was paid out ──
   const owed = (a, to) => one('owed', [assetWord(a), to]);
@@ -357,7 +415,7 @@ async function main() {
   assert.ok(!logged((x) => x.landFailed), 'no landing failed');
   // the wallets, rebuilt from their seeds and the published blocks alone, hold what the blocks gave them
   const [alice, bob] = [await wallet(ALICE, { kind: 'balance' }), await wallet(BOB, { kind: 'balance' })];
-  assert.equal(alice.height, 6);
+  assert.equal(alice.height, 9);
   assert.ok(BigInt(bob.balances[ETH - 1]) > 50_000_000n && BigInt(bob.balances[TAC - 1]) > 2_000_000_000n && BigInt(bob.balances[DAI - 1]) > 10_000_000_000n && BigInt(bob.balances[WSTETH - 1]) > 20_000_000n, JSON.stringify(bob));
   assert.ok(BigInt(alice.balances[TAC - 1]) > 90_000_000_000n, JSON.stringify(alice));
   // the fee quote is the block program's pricing at the contract's rates
@@ -369,7 +427,7 @@ async function main() {
   }
   assert.equal(fee.feeTo, LEADER.addr);
   assert.ok(BigInt(fee.assets[DAI - 1].tip) > 0n, 'a tip suggested in DAI at its price');
-  console.log(JSON.stringify({ ok: true, height: 6, state: (await api('GET', '/state')).state }));
+  console.log(JSON.stringify({ ok: true, height: 9, state: (await api('GET', '/state')).state }));
 }
 
 main().then(() => process.exit(0), (e) => { console.error(e); process.exit(1); });

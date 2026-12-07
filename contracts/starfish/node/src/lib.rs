@@ -20,7 +20,7 @@ use std::marker::PhantomData;
 use tacit_block_v2::nf_tree::NfTree;
 use tacit_block_v2::{
     apply, forced_spend, list_hash, memo_hash, plan, run, BlockData, BlockIn, BlockOut, NfMember, NfWitness, Relation, SpendIn, State,
-    BLOCK_WORDS, DEPOSIT_LEN, EXIT_LEN, MEMO_LEN, TREE_DEPTH,
+    ASSETS, BLOCK_WORDS, DEPOSIT_LEN, EXIT_LEN, MEMO_LEN, NO_CAP, TREE_DEPTH,
 };
 
 /// The note tree kept in full: every level's nodes (a missing node is that level's empty subtree), for the path of any leaf.
@@ -181,9 +181,15 @@ impl<R> Clone for Node<R> {
 }
 
 impl<R: Relation> Node<R> {
-    /// The chain before any block, bound to `chain`: the landing contract's genesis.
+    /// The chain before any block, bound to `chain`, capping no asset.
     pub fn genesis(chain: [u8; 32]) -> Node<R> {
-        let state = State::genesis::<R>(chain);
+        Node::genesis_capped(chain, [NO_CAP; ASSETS])
+    }
+
+    /// The chain before any block, bound to `chain`, each asset's pool holding at most `caps` value units (in asset order): the landing
+    /// contract's genesis, which commits the caps it was deployed with.
+    pub fn genesis_capped(chain: [u8; 32], caps: [u64; ASSETS]) -> Node<R> {
+        let state = State::genesis_capped::<R>(chain, caps);
         let nf = NfTree::default();
         assert_eq!(nf.root(), state.nf_root, "the nullifier tree starts where the state does");
         Node { state, nf, notes: NoteTree::default(), memos: vec![], roots: BTreeSet::new(), blocks: vec![] }

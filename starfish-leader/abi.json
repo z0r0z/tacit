@@ -120,8 +120,8 @@
    "outputs": [
     {
      "name": "",
-     "type": "uint256",
-     "internalType": "uint256"
+     "type": "uint64",
+     "internalType": "uint64"
     }
    ],
    "stateMutability": "view"
@@ -159,8 +159,8 @@
    "outputs": [
     {
      "name": "",
-     "type": "uint256",
-     "internalType": "uint256"
+     "type": "uint64",
+     "internalType": "uint64"
     }
    ],
    "stateMutability": "view"
@@ -271,6 +271,19 @@
   },
   {
    "type": "function",
+   "name": "OVERDUE_SLACK",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
    "name": "RECLAIM_AFTER",
    "inputs": [],
    "outputs": [
@@ -341,8 +354,8 @@
    "outputs": [
     {
      "name": "",
-     "type": "uint256",
-     "internalType": "uint256"
+     "type": "uint64",
+     "internalType": "uint64"
     }
    ],
    "stateMutability": "view"
@@ -445,8 +458,8 @@
    "outputs": [
     {
      "name": "",
-     "type": "uint256",
-     "internalType": "uint256"
+     "type": "uint64",
+     "internalType": "uint64"
     }
    ],
    "stateMutability": "view"
@@ -503,6 +516,45 @@
    ],
    "outputs": [],
    "stateMutability": "payable"
+  },
+  {
+   "type": "function",
+   "name": "depositKey",
+   "inputs": [
+    {
+     "name": "asset",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    },
+    {
+     "name": "shareCount",
+     "type": "uint256",
+     "internalType": "uint256"
+    },
+    {
+     "name": "amount",
+     "type": "uint256",
+     "internalType": "uint256"
+    },
+    {
+     "name": "body",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    },
+    {
+     "name": "refund",
+     "type": "address",
+     "internalType": "address"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "stateMutability": "pure"
   },
   {
    "type": "function",
@@ -662,6 +714,11 @@
        "name": "exits",
        "type": "bytes",
        "internalType": "bytes"
+      },
+      {
+       "name": "refunds",
+       "type": "address[]",
+       "internalType": "address[]"
       }
      ]
     }
@@ -672,6 +729,19 @@
   {
    "type": "function",
    "name": "lastLanded",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint64",
+     "internalType": "uint64"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "lastTime",
    "inputs": [],
    "outputs": [
     {
@@ -878,6 +948,11 @@
      "name": "body",
      "type": "bytes32",
      "internalType": "bytes32"
+    },
+    {
+     "name": "refund",
+     "type": "address",
+     "internalType": "address"
     }
    ],
    "outputs": [],
@@ -911,6 +986,35 @@
   },
   {
    "type": "function",
+   "name": "stale",
+   "inputs": [
+    {
+     "name": "asset",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    },
+    {
+     "name": "shareCount",
+     "type": "uint256",
+     "internalType": "uint256"
+    },
+    {
+     "name": "amount",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "",
+     "type": "bool",
+     "internalType": "bool"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
    "name": "state",
    "inputs": [],
    "outputs": [
@@ -918,6 +1022,19 @@
      "name": "",
      "type": "bytes32",
      "internalType": "bytes32"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "stuck",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "bool",
+     "internalType": "bool"
     }
    ],
    "stateMutability": "view"
@@ -970,6 +1087,25 @@
      "name": "",
      "type": "address",
      "internalType": "address"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "totalOwed",
+   "inputs": [
+    {
+     "name": "",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint256",
+     "internalType": "uint256"
     }
    ],
    "stateMutability": "view"
@@ -1278,6 +1414,11 @@
   },
   {
    "type": "error",
+   "name": "BadFeeTo",
+   "inputs": []
+  },
+  {
+   "type": "error",
    "name": "BadForceDelay",
    "inputs": []
   },
@@ -1529,6 +1670,19 @@
   },
   {
    "type": "function",
+   "name": "SHRINK_CODEHASH",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
    "name": "verify",
    "inputs": [
     {
@@ -1550,6 +1704,11 @@
     }
    ],
    "stateMutability": "view"
+  },
+  {
+   "type": "error",
+   "name": "BadEntry",
+   "inputs": []
   }
  ],
  "IZirenProofVerifier": [

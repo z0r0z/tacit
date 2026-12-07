@@ -1,6 +1,6 @@
-// TacitBlocksV2's ABI as the leader uses it: the interfaces forge builds (abi.json holds TacitBlocksV2, IBlockVerifier, ITurns and
-// IZirenProofVerifier from contracts/starfish/out), the slice of Solidity's encoding those calls take, the block program's list hashes, and a
-// landed block read from what the contract itself received.
+// TacitBlocksV2's ABI as the leader uses it: the interfaces forge builds (abi.json holds TacitBlocksV2, IBlockVerifier, ITurns,
+// ZirenBlockVerifier and IZirenProofVerifier from contracts/starfish/out), the slice of Solidity's encoding those calls take, the block program's list hashes, what
+// `land` refuses for whose turn it is, a block's time and the queue it reaches, and a landed block read from what the contract itself received.
 import { readFileSync } from 'node:fs';
 import { keccak_256, sha256, concatBytes } from '../dapp/vendor/tacit-deps.min.js';
 
@@ -11,7 +11,8 @@ export const ABI = JSON.parse(readFileSync(new URL('./abi.json', import.meta.url
 
 export const WORDS = 15, MEMO_LEN = 1152, DEPOSIT_LEN = 128, EXIT_LEN = 96;
 
-// An encoder type: 'uint256' (every static integer and bool), 'bytes32', 'address', 'bytes', 'bytes32[]', 'uint256[]', 'bytes[]' or { tuple: [types] }.
+// An encoder type: 'uint256' (every static integer and bool), 'bytes32', 'address', 'bytes', 'bytes32[]', 'uint256[]', 'address[]', 'bytes[]' or
+// { tuple: [types] }.
 const word = (x) => { let v = BigInt(x); const o = new Uint8Array(32); for (let i = 31; i >= 0; i--) { o[i] = Number(v & 0xffn); v >>= 8n; } return o; };
 const pad32 = (n) => Math.ceil(n / 32) * 32;
 const dynamic = (t) => (typeof t === 'object' ? t.tuple.some(dynamic) : t === 'bytes' || t.endsWith('[]'));
@@ -30,7 +31,7 @@ export function encode(types, values) {
     let body;
     if (t === 'bytes') { const b = bytesOf(v); body = concatBytes(word(b.length), b, new Uint8Array(pad32(b.length) - b.length)); }
     else if (t === 'bytes32[]') body = concatBytes(word(v.length), ...v.map((x) => bytesOf(x)));
-    else if (t === 'uint256[]') body = concatBytes(word(v.length), ...v.map((x) => word(BigInt(x))));
+    else if (t === 'uint256[]' || t === 'address[]') body = concatBytes(word(v.length), ...v.map((x) => word(BigInt(x))));
     else if (t === 'bytes[]') body = concatBytes(word(v.length), encode(v.map(() => 'bytes'), v));
     else body = encode(t.tuple, v);
     heads.push(word(headSize + tailSize));
@@ -62,6 +63,7 @@ export function decode(types, data) {
     if (t === 'bytes') { const n = len(); const b = data.slice(off + 32, off + 32 + n); if (b.length !== n) throw new Error('abi: short bytes'); out.push(b); }
     else if (t === 'bytes32[]') { const n = len(); out.push(Array.from({ length: n }, (_, k) => hexOf(w32(data, off + 32 + 32 * k)))); }
     else if (t === 'uint256[]') { const n = len(); out.push(Array.from({ length: n }, (_, k) => at(data, off + 32 + 32 * k))); }
+    else if (t === 'address[]') { const n = len(); out.push(Array.from({ length: n }, (_, k) => hexOf(w32(data, off + 32 + 32 * k).subarray(12)))); }
     else if (t === 'bytes[]') { const n = len(); out.push(decode(Array(n).fill('bytes'), data.subarray(off + 32))); }
     else out.push(decode(t.tuple, data.subarray(off)));
   }
@@ -74,7 +76,7 @@ export function decode(types, data) {
 function kind(p) {
   if (p.type === 'tuple') return { tuple: p.components.map(kind) };
   if (/^u?int\d*$/.test(p.type) || p.type === 'bool') return 'uint256';
-  if (['address', 'bytes32', 'bytes', 'bytes32[]', 'uint256[]', 'bytes[]'].includes(p.type)) return p.type;
+  if (['address', 'bytes32', 'bytes', 'bytes32[]', 'uint256[]', 'address[]', 'bytes[]'].includes(p.type)) return p.type;
   throw new Error(`abi: a ${p.type} parameter`);
 }
 const canonical = (p) => (p.type.startsWith('tuple') ? `(${p.components.map(canonical).join(',')})${p.type.slice(5)}` : p.type);
@@ -160,9 +162,29 @@ export function listsMatch(publicValues, l) {
 
 const LAND = fn('TacitBlocksV2', 'land');
 
-/// Calldata for land(publicValues, proofs, lists), lists as { leaves, memos, nullifiers, anchors, deposits, exits }.
+/// Calldata for land(publicValues, proofs, lists), lists as { leaves, memos, nullifiers, anchors, deposits, exits, refunds }: `refunds` names, for
+/// each deposit record in order, the refund address of the pending deposit the landing takes in (the contract keeps a deposit by its record and
+/// that address; the block does not commit it).
 export function landCalldata(publicValues, proofs, l) {
-  return concatBytes(LAND.selector, encode(LAND.inputs, [publicValues, proofs, [l.leaves, l.memos, l.nullifiers, l.anchors, l.deposits, l.exits]]));
+  return concatBytes(LAND.selector, encode(LAND.inputs, [publicValues, proofs, [l.leaves, l.memos, l.nullifiers, l.anchors, l.deposits, l.exits, l.refunds || []]]));
+}
+
+/// Why `land` would refuse a block mined at `at` (seconds) and sent by `from`, for whose turn it is, its time (word 12) or the queue it reaches
+/// (word 10), as the contract judges them; null when none of these would. `c` is what the contract holds and reads then: { lastLanded, lastTime,
+/// queueDone, queued, queuedAt(i), lead (TURNS.turn()), window, forceDelay, maxForced, overdueSlack, timeWindow }, times in seconds.
+export function landRefusal(publicValues, c, at, from) {
+  const w12 = BigInt(wordOf(publicValues, 12)), t = Number(w12 & 0xffffffffffffffffn), done = Number(BigInt(wordOf(publicValues, 10)));
+  // in the leader's window, anyone may land while the oldest queued entry has waited FORCE_DELAY + WINDOW, and only a block that reaches past it
+  const inWindow = at < c.lastLanded + c.window;
+  const backlog = inWindow && c.queueDone < c.queued && at >= c.queuedAt(c.queueDone) + c.forceDelay + c.window;
+  if (inWindow && !backlog && BigInt(c.lead) !== 0n && String(c.lead).toLowerCase() !== String(from).toLowerCase()) return 'another leader\'s turn';
+  if (at < t || at > t + c.timeWindow || t < c.lastTime) return 'its time, which must lie within TIME_WINDOW before the landing and not before the last block\'s';
+  if (done < c.queueDone || done > c.queued) return 'where it leaves the queue';
+  // an entry is overdue once it has waited FORCE_DELAY by the block's time or by the clock less OVERDUE_SLACK
+  const judged = at > t + c.overdueSlack ? at - c.overdueSlack : t;
+  const overdue = done < c.queued && judged >= c.queuedAt(done) + c.forceDelay && done - c.queueDone < c.maxForced;
+  if (overdue || (backlog && done === c.queueDone)) return 'a queue entry overdue by then that it does not reach';
+  return null;
 }
 
 /// The arguments of a land call from its input: null for an input that is not one.
@@ -176,8 +198,9 @@ export function decodeLand(input, expect = null) {
   try {
     const [publicValues, proofs, lists] = decode(LAND.inputs, b.subarray(4));
     if (publicValues.length !== 32 * WORDS) return null;
-    const [leaves, memos, nullifiers, anchors, deposits, exits] = lists;
-    call = { publicValues, proofs, lists: { leaves, memos, nullifiers, anchors, deposits, exits } };
+    const [leaves, memos, nullifiers, anchors, deposits, exits, refunds] = lists;
+    if (refunds.length * DEPOSIT_LEN !== deposits.length) return null;
+    call = { publicValues, proofs, lists: { leaves, memos, nullifiers, anchors, deposits, exits, refunds } };
   } catch { return null; }
   if (!expect) return call;
   const fits = (expect.words == null || hexOf(sha256(call.publicValues)) === hexOf(bytesOf(expect.words)))
