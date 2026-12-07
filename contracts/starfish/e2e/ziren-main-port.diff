@@ -1,8 +1,18 @@
 diff --git a/contracts/ziren-shrink-verifier/README.md b/contracts/ziren-shrink-verifier/README.md
-index b3c2d7d..0c89314 100644
+index b3c2d7d..70638a6 100644
 --- a/contracts/ziren-shrink-verifier/README.md
 +++ b/contracts/ziren-shrink-verifier/README.md
-@@ -145,7 +145,9 @@ degree bits equal them.
+@@ -23,7 +23,8 @@ a proof verifier. See [design](#design) for the trust boundary.
+ Deploy all approved immutable modules before approving the entry address.
+ Deployment can span transactions. Each proof verification supplies the complete
+ packet in one transaction; partial upload or intermediate verification state is
+-not part of this design.
++not part of this design, except in a [two-step build](#two-step-settlement),
++whose only intermediate state is one record per pending context.
+ 
+ Measured on 2026-11-05 for a complete shrink proof (206,726-byte raw packet) on a
+ local Osaka Anvil node that enforces the 16,777,216-gas transaction cap:
+@@ -145,7 +146,9 @@ degree bits equal them.
  With `derived_sumchecks`, the wire omits each sumcheck polynomial's linear
  coefficient and final evaluation. The verifier reconstructs the linear
  coefficient from `p(0) + p(1) = claim`, which replaces that equality check,
@@ -13,6 +23,48 @@ index b3c2d7d..0c89314 100644
  evaluation claims (`y_per_chip`) are omitted too: each equals a zerocheck
  opening already on the wire, or zero for a padding column. The decoder
  restores them and the encoder rejects a proof where they differ, so the
+@@ -174,6 +177,41 @@ bytes or the expected statement. Partial installation does not authorize proof
+ acceptance. The bridge's output oracle computes the expected digest from its authenticated
+ statement and accepted predecessor before calling the approved entry.
+ 
++### Two-step settlement
++
++A proof whose complete verification exceeds Osaka's EIP-7825 cap of
++16,777,216 gas per transaction can settle in two. `--two-step` (also
++`scripts/build-native.py --two-step`, recorded as `two_step` in `native.json`)
++splits the entry at the WHIR handoff. Kernels, WHIR tail, closing, driver and
++cache modules stay byte-identical to the single-transaction build; only the
++entry changes:
++
++| Function | Checks |
++| --- | --- |
++| `begin(bytes packet, bytes32 digest) returns (bytes)` | Everything the single-transaction entry checks before its tail call: packet, profile, canonical fields, transport, proof cache and every pinned kernel, which bind `digest`. Records `pending[keccak256(abi.encodePacked(digest, keccak256(context)))]` for the exact bytes the tail call would pass and returns those bytes. |
++| `finish(bytes context)` | Anyone may call. Requires and clears the record for the statement word inside `context`, rebuilds the entry's memory layout and makes the unchanged in-place tail call through `_finish`. Only when the tail returns true does it set `verified[digest]`. |
++| `verify(bytes, bytes32 digest) view returns (bool)` | Returns `verified[digest]`; the packet is not read. |
++
++`_initialize` writes the statement word before any kernel runs, and no kernel
++frame reaches it, so the record binds the digest through the context and
++directly. A context that differs in any byte, a finish without its begin and a
++replayed finish find no record. A relayer calls `begin` with `eth_call` for the
++context, sends `begin`, then sends `finish` with those bytes. Verification
++state is per statement, as replay protection already is: running both steps
++again with a valid proof succeeds again, as rerunning `verify` does.
++
++Measured on 2026-12-07 for a compact shrink proof from Ziren main (zero-run
++transport) on a local Osaka Anvil node that enforces the cap:
++
++| Transaction | Gas | of which calldata |
++| --- | --- | --- |
++| `begin` (221,026-byte packet) | 15,510,591 | 3,460,652 |
++| `finish` (280,314-byte context) | 11,853,523 | 4,213,748 |
++| single-transaction `verify`, same proof, uncapped node | 22,776,097 | 3,460,652 |
++
++With the raw packet, `begin` costs 15,698,107. `measure.py` detects a two-step
++build and sends both transactions at the selected limit.
++
+ ### Compiler tuning
+ 
+ Register promotion, bounded linear deferral and identity-product branches are
 diff --git a/contracts/ziren-shrink-verifier/capture-to-whir-input.py b/contracts/ziren-shrink-verifier/capture-to-whir-input.py
 index 54be897..ee76b43 100644
 --- a/contracts/ziren-shrink-verifier/capture-to-whir-input.py
@@ -971,7 +1023,7 @@ index 7ac5352..170e6cf 100644
      }
  
 diff --git a/contracts/ziren-shrink-verifier/native/compile.py b/contracts/ziren-shrink-verifier/native/compile.py
-index b73d1d2..fb24517 100644
+index b73d1d2..a3a2e9c 100644
 --- a/contracts/ziren-shrink-verifier/native/compile.py
 +++ b/contracts/ziren-shrink-verifier/native/compile.py
 @@ -153,12 +153,15 @@ def helpers(registers, poseidon,poseidon_data=None,tower_mulmod=False,bulk_obser
@@ -1258,7 +1310,92 @@ index b73d1d2..fb24517 100644
      assert c.context_bytes==c.packet+c.wire_bytes+size
      call=f'''   address cacheTarget=proofCacheModule;
     assembly("memory-safe") {{
-@@ -889,35 +893,39 @@ def monomial_yul_core(source,horner_steps=2):
+@@ -775,6 +779,84 @@ def offload_cache_entry(source,c,cache_module):
+     return source.replace(before,before+create,1)
+ 
+ 
++def two_step_entry(source,c):
++    """Settle in two transactions split at the WHIR handoff; no check moves.
++
++    begin runs the unchanged entry and every pinned kernel, then records the
++    exact bytes the in-place tail call would receive, keyed together with the
++    statement word those kernels bound. finish rebuilds the same owned layout
++    from calldata, requires and clears that record and makes the unchanged
++    tail call through _finish. verify reports only statements whose two steps
++    both passed on one context; it reads no proof.
++    """
++    length=c.packet+c.wire_bytes
++    statement=32*c.registers+288
++    assert c.prefix==statement+32 and length>c.packet
++    padded=(length+31)//32*32
++    # _initialize writes the statement once, before any kernel; dense frames
++    # end exactly below it. The in-place call owns headroom before the context.
++    for check in (f'mstore(add(at,{statement}),outputDigest)',f'returndatacopy(add(state,{32*c.registers}),0,288)','let at:=sub(context,'):
++        assert source.count(check)==1,('two-step entry precondition changed',check)
++    before='function verify(bytes calldata wire, bytes32 outputDigest) external view override returns (bool) {'
++    assert source.count(before)==1,'two-step settlement requires the dense driver'
++    source=source.replace(before,'function begin(bytes calldata wire, bytes32 outputDigest) external returns (bytes memory recorded) {',1)
++    before='        return _finish(context);\n    }'
++    assert source.count(before)==1
++    source=source.replace(before,'        _begin(context, outputDigest);\n    }',1)
++    before=' CompiledWhirVerifier private immutable tail;'
++    assert source.count(before)==1
++    source=source.replace(before,before+'''
++ mapping(bytes32=>bool) public pending;
++ mapping(bytes32=>bool) public verified;
++ error ContextNotPending();
++ error ContextRejected();''',1)
++    before=' function _finish(bytes memory context) internal view override returns(bool){'
++    assert source.count(before)==1
++    steps=f''' function _contextKey(bytes memory context) private pure returns(bytes32 key,bytes32 statement){{
++   assembly("memory-safe"){{
++     statement:=mload(add(context,{32+statement}))
++     mstore(0,statement)
++     mstore(32,keccak256(add(context,32),{length}))
++     key:=keccak256(0,64)
++   }}
++ }}
++ function _begin(bytes memory context,bytes32 outputDigest) private {{
++   // The exact length the in-place tail call passes.
++   assembly("memory-safe"){{mstore(context,{length})}}
++   (bytes32 key,bytes32 statement)=_contextKey(context);
++   if(statement!=outputDigest) revert InvalidPacket();
++   pending[key]=true;
++   assembly("memory-safe"){{
++     // Return the recorded bytes in place: ABI head in owned headroom and
++     // zero padding over memory no later step reads.
++     mstore(add(context,{32+length}),0)
++     mstore(sub(context,32),32)
++     return(sub(context,32),{64+padded})
++   }}
++ }}
++ function finish(bytes calldata context) external {{
++   if(context.length!={length}) revert InvalidPacket();
++   bytes memory owned;
++   assembly("memory-safe"){{
++     // The entry's layout: 96 bytes of owned call headroom, the length
++     // word, exactly the recorded bytes and zero padding.
++     owned:=add(mload(0x40),96)
++     mstore(owned,{length})
++     calldatacopy(add(owned,32),context.offset,{length})
++     mstore(add(owned,{32+length}),0)
++     mstore(0x40,add(owned,{64+padded}))
++   }}
++   (bytes32 key,bytes32 statement)=_contextKey(owned);
++   if(!pending[key]) revert ContextNotPending();
++   delete pending[key];
++   if(!_finish(owned)) revert ContextRejected();
++   verified[statement]=true;
++ }}
++ function verify(bytes calldata,bytes32 outputDigest) external view override returns(bool){{return verified[outputDigest];}}
++'''
++    return source.replace(before,steps+before,1)
++
++
+ def direct_register_updates(source):
+     """Apply bounded return frames using only the EVM's owned 64-byte scratch.
+ 
+@@ -889,35 +971,39 @@ def monomial_yul_core(source,horner_steps=2):
      assert horner_steps in (2,4)
      if horner_steps==4:
          assert 4*(P-1)**2+(P-1)<1<<64
@@ -1309,7 +1446,7 @@ index b73d1d2..fb24517 100644
          assembly("memory-safe") {
              function factorCore(cacheStart,foldK,baseX) -> foldFactor,foldX {FACTOR}
              function hornerCore(coefficientStart,coefficientCount,basePoint) -> polynomialValue {HORNER}
-@@ -938,15 +946,17 @@ def unroll_closing_horner(source):
+@@ -938,15 +1024,17 @@ def unroll_closing_horner(source):
  
      Each four-term lane is still bounded by 4*(p-1)^2+(p-1)<2^64.
      Coefficients and evaluation points remain dynamic, canonical field values.
@@ -1333,7 +1470,7 @@ index b73d1d2..fb24517 100644
      assert source.count('let start:=coefficientStart')==1
      return source.replace('let start:=coefficientStart','\n'.join(rows)+'\nlet start:=coefficientStart',1)
  
-@@ -1043,7 +1053,8 @@ def matrix_query_evaluator(source):
+@@ -1043,7 +1131,8 @@ def matrix_query_evaluator(source):
  
      The external module retains all shape/canonicality checks. Its private
      matrices are derived from checked coordinates, never supplied by a caller.
@@ -1343,7 +1480,7 @@ index b73d1d2..fb24517 100644
      """
      before='bytes memory packed=fields;uint256[] memory coordinates=point;'
      assert source.count(before)==1
-@@ -1055,12 +1066,12 @@ def matrix_query_evaluator(source):
+@@ -1055,12 +1144,12 @@ def matrix_query_evaluator(source):
      helpers='\n'.join(block(packed,'function '+name+'(') for name in ('plus','minus'))
      extra='''
      function prepareCoordinates(uint256[] calldata point) private pure returns(uint256[] memory matrices){
@@ -1358,7 +1495,7 @@ index b73d1d2..fb24517 100644
                  prepareMatrix(calldataload(src),dst)
              }
          }
-@@ -1072,7 +1083,7 @@ def matrix_query_evaluator(source):
+@@ -1072,7 +1161,7 @@ def matrix_query_evaluator(source):
              let end:=add(add(matrices,32),mul(mload(matrices),32))
              let data:=add(row,32)
              let n:=mload(row)
@@ -1367,7 +1504,7 @@ index b73d1d2..fb24517 100644
                  n:=shr(1,n)
                  let rowEnd:=add(data,mul(n,32))
                  for{let dst:=data let src:=data}lt(dst,rowEnd){dst:=add(dst,32) src:=add(src,64)}{
-@@ -1083,21 +1094,22 @@ def matrix_query_evaluator(source):
+@@ -1083,21 +1172,22 @@ def matrix_query_evaluator(source):
              folded:=mload(data)
          }
      }
@@ -1397,7 +1534,7 @@ index b73d1d2..fb24517 100644
      before='uint256[] memory matrices=prepareCoordinates(point);uint256[] memory row=new uint256[](width>>1);'
      assert source.count(before)==1,'stream query setup changed'
      source=source.replace(before,'uint256[] memory basis=prepareBasis(point);',1)
-@@ -1134,20 +1146,20 @@ def stream_query_evaluator(source):
+@@ -1134,20 +1224,20 @@ def stream_query_evaluator(source):
              ARITHMETIC
              let source:=add(fields.offset,offset)
              switch eq(width,1)
@@ -1424,7 +1561,7 @@ index b73d1d2..fb24517 100644
                      n:=shr(1,n)
                      let rowEnd:=add(data,mul(n,32))
                      for{let dst:=data let src:=data}lt(dst,rowEnd){dst:=add(dst,32) src:=add(src,64)}{
-@@ -1158,7 +1170,7 @@ def stream_query_evaluator(source):
+@@ -1158,7 +1248,7 @@ def stream_query_evaluator(source):
                  folded:=mload(data)
              }
          }
@@ -1433,7 +1570,7 @@ index b73d1d2..fb24517 100644
      return source.replace(block(source,'function foldPrepared('),replacement,1)
  
  
-@@ -1238,7 +1250,7 @@ def check_fixed_whir_geometry(cfg,roots,stripes,point,p):
+@@ -1238,7 +1328,7 @@ def check_fixed_whir_geometry(cfg,roots,stripes,point,p):
          assert len(leaves)==queries*period,'query leaf count'
          for i,leaf in enumerate(leaves):
              rows=stripes[i%period] if r==0 else 1
@@ -1442,7 +1579,7 @@ index b73d1d2..fb24517 100644
              assert len(leaf['values'])==rows and all(len(row)==width for row in leaf['values']),'packed Merkle shape'
              assert len(leaf['path'])==domain,'path view height'
              path=leaf['path']
-@@ -1414,7 +1426,7 @@ def fused_base_whir(source, config):
+@@ -1414,7 +1504,7 @@ def fused_base_whir(source, config):
          private pure returns(uint256[] memory values) {
          require(r>0,"packed continuation round");
          Leaf memory leaf=p.openings[r][q];
@@ -1451,7 +1588,7 @@ index b73d1d2..fb24517 100644
          return F.packedExtensions(leaf.source,leaf.offset,1<<fold);
      }
  
-@@ -1467,8 +1479,8 @@ def closing_module_whir(source):
+@@ -1467,8 +1557,8 @@ def closing_module_whir(source):
          uint256[] memory requests=new uint256[](words);uint256 cursor;
          for(uint256 i;i<w.count;++i){
              Constraint memory a=w.constraints[i];
@@ -1462,7 +1599,7 @@ index b73d1d2..fb24517 100644
              else{
                  require(a.point.length==a.vars,"closing point shape");
                  requests[cursor++]=header;
-@@ -1581,7 +1593,7 @@ def offload_query_whir(source):
+@@ -1581,7 +1671,7 @@ def offload_query_whir(source):
      }
      function checkContinuation(Proof memory p,Work memory w,uint256 r,uint256 q,uint256 index,uint256 fold) private pure {
          require(r>0,"continuation round");
@@ -1471,7 +1608,7 @@ index b73d1d2..fb24517 100644
      }
  
  '''
-@@ -1685,8 +1697,8 @@ class Compiler:
+@@ -1685,8 +1775,8 @@ class Compiler:
              index=ref&0x0fffffff
              if ref&0x40000000:return fields.get(index)
              if ref&0x20000000:
@@ -1482,7 +1619,7 @@ index b73d1d2..fb24517 100644
              if ref&0x10000000:return None
              return registers.get(ref)
          def bind(ref,known,at):
-@@ -1695,7 +1707,7 @@ class Compiler:
+@@ -1695,7 +1785,7 @@ class Compiler:
              if ref&0x40000000:
                  record('fields',index,known,at);statistics['proof_bindings']+=1
              elif ref&0x20000000:
@@ -1491,7 +1628,7 @@ index b73d1d2..fb24517 100644
                  statistics['proof_bindings']+=1
              elif not ref&0x10000000:record('registers',ref,known,at)
          optimized=[]
-@@ -1755,7 +1767,7 @@ class Compiler:
+@@ -1755,7 +1845,7 @@ class Compiler:
          return result
  
      def prepare_proof_cache(self):
@@ -1500,7 +1637,7 @@ index b73d1d2..fb24517 100644
          refs=set()
          for at,instruction in enumerate(self.ops):
              if at in getattr(self,'dead_ops',()):continue
-@@ -1770,11 +1782,11 @@ class Compiler:
+@@ -1770,11 +1860,11 @@ class Compiler:
          indices=sorted(refs)
          self.proof_cache_indices=indices
          start=self.packet+self.wire_bytes
@@ -1515,7 +1652,7 @@ index b73d1d2..fb24517 100644
                  ranges[-1][1]+=1
              else:ranges.append([index,1])
          self.proof_cache_ranges=b''.join(first.to_bytes(4,'big')+count.to_bytes(2,'big') for first,count in ranges)
-@@ -1883,11 +1895,11 @@ class Compiler:
+@@ -1883,11 +1973,11 @@ class Compiler:
              assert index < self.meta['field_count']
              return f'le32(calldataload({self.packet+38+4*index}))'
          if value & 0x20000000:
@@ -1531,7 +1668,7 @@ index b73d1d2..fb24517 100644
          if value & 0x10000000:
              assert index < self.meta['hash_count']
              return f'calldataload({self.packet+38+4*self.meta["field_count"]+32*index})'
-@@ -1939,8 +1951,8 @@ class Compiler:
+@@ -1939,8 +2029,8 @@ class Compiler:
          if step<0:pointer=f'sub({at},mul(j,{-step}))'
          return {'constant':str(at),'register':f'mload({pointer})',
                  'base':f'le32(calldataload({pointer}))',
@@ -1542,7 +1679,7 @@ index b73d1d2..fb24517 100644
                  'hash':f'calldataload({pointer})'}[kind]
  
      def arithmetic_loop(self,start,end,slots):
-@@ -1974,15 +1986,15 @@ class Compiler:
+@@ -1974,15 +2064,15 @@ class Compiler:
          independent=all(value not in (temp,acc) for pair in operands[:n] for value in pair)
          if getattr(self,'fused_dot',False) and independent and n<=1024:
              final_temp=not hasattr(self,'live_masks') or bool(self.live_masks[start+2*n]>>temp&1)
@@ -1563,7 +1700,7 @@ index b73d1d2..fb24517 100644
              }}'''
          return n,f'''for {{let j:=0}} lt(j,{n}) {{j:=add(j,1)}} {{
            mstore({target},times({left},{right}))
-@@ -1998,7 +2010,7 @@ class Compiler:
+@@ -1998,7 +2088,7 @@ class Compiler:
              index=args[0]&0x0fffffff
              if next_field is not None and index!=next_field:break
              if first is None:first=index
@@ -1572,7 +1709,7 @@ index b73d1d2..fb24517 100644
          if count<2:return None
          return count,f'appendProof({self.packet+38+4*first},{4*(next_field-first)})'
  
-@@ -2099,7 +2111,7 @@ class Compiler:
+@@ -2099,7 +2189,7 @@ class Compiler:
          batch_map={index:batch_start+64*batch_count+32*j for j,(index,_) in enumerate(inverse_ops)}
          guard+=96*batch_count
          matrix_plan,matrix_factors=self.matrix_plan(start,end,slots)
@@ -1581,7 +1718,7 @@ index b73d1d2..fb24517 100644
          fast_poseidon=getattr(self,'fast_poseidon',False)
          functions = helpers(len(used), bool(poseidons),poseidons[0][-1] if poseidons and fast_poseidon else None,getattr(self,'tower_mulmod',False),getattr(self,'bulk_observe',False),getattr(self,'fast_sample',False),getattr(self,'loop_partial_rounds',False),getattr(self,'tracked_partial_sum',False))
          context_bytes=getattr(self,'context_bytes',self.packet+self.wire_bytes)
-@@ -2153,9 +2165,9 @@ class Compiler:
+@@ -2153,9 +2243,9 @@ class Compiler:
                          20:f'addmod({a},{b},{P})',21:f'addmod({a},sub({P},{b}),{P})',
                          22:f'mulmod({a},{b},{P})',23:f'scale({a},{b})'}[op]
                  if lazy_mode and op in (4,5):
@@ -1593,7 +1730,7 @@ index b73d1d2..fb24517 100644
                      if first:code.append(f'prepareMatrix({ref(args[side])},{at})')
                      expr=f'matrixTimes({ref(args[1-side])},{at})'
                  code.append(f'mstore({dest},{expr})')
-@@ -2176,7 +2188,7 @@ class Compiler:
+@@ -2176,7 +2266,7 @@ class Compiler:
                      # decode/re-encode and repeated canonicality checks. `ref`
                      # above still validates all approved offsets at build time.
                      at=self.packet+38+4*(args[0]&0x0fffffff)
@@ -1602,7 +1739,7 @@ index b73d1d2..fb24517 100644
                  else:
                      code.append({10:f'observeF({v})',11:f'observeE({v})',12:f'append({v},32)'}[op])
              elif op == 13:
-@@ -2237,9 +2249,11 @@ class Compiler:
+@@ -2237,9 +2327,11 @@ class Compiler:
          if any('reducePacked(' in line for line in code):
              assert lazy_mode
              assert 2*P-1+((1<<31)-P)<1<<32
@@ -1616,7 +1753,7 @@ index b73d1d2..fb24517 100644
                  out:=sub(value,mul(shr(31,flags),0x7f000001))
              }\n'''
          spans=getattr(self,'stack_register_spans',None)
-@@ -2322,22 +2336,22 @@ def main():
+@@ -2322,22 +2414,22 @@ def main():
      ap.add_argument('--stack-register-spans',type=Path,help='trusted JSON instruction intervals selecting register promotion; inherited from a frozen/reused plan when omitted')
      ap.add_argument('--isolate-public-hash',action='store_true',help='put the original public-value hash instruction in its own code-pinned kernel')
      ap.add_argument('--compact-public-bindings',action='store_true',help='use minimal optimization for isolated non-arithmetic binding kernels')
@@ -1645,7 +1782,7 @@ index b73d1d2..fb24517 100644
      ap.add_argument('--matrix-left-only',action='store_true',help='use the matrix for every right factor, retaining only the left zero/one shortcut')
      ap.add_argument('--fast-whir-transcript',action='store_true',help='use compact exact WHIR transcript kernels; keep an independent original reference')
      ap.add_argument('--offload-queries',action='store_true',help='batch authenticated query arithmetic in the pinned on-chain math module')
-@@ -2357,7 +2371,7 @@ def main():
+@@ -2357,7 +2449,7 @@ def main():
      ap.add_argument('--lazy-linear-spans',type=Path,help='trusted JSON operation intervals eligible for bounded linear deferral; inherited from a plan when omitted')
      ap.add_argument('--lazy-linear-products',action='store_true',help='keep one bounded unreduced linear layer in private registers and canonicalize strict uses/returns')
      ap.add_argument('--derived-query-inputs',action='store_true',help='reuse canonicality of query parameters derived by the pinned WHIR transcript and arithmetic')
@@ -1654,6 +1791,46 @@ index b73d1d2..fb24517 100644
      ap.add_argument('--offload-proof-cache',action='store_true',help='prepare approved cache ranges in a constructor-created pinned native module using staged owned packet space')
      ap.add_argument('--direct-updates',action='store_true',help='apply bounded kernel return frames directly from returndata without a response array')
      ap.add_argument('--contiguous-results',action='store_true',help='return dense register values and copy approved contiguous runs into fixed root destinations')
+@@ -2370,6 +2462,7 @@ def main():
+     ap.add_argument('--aot-whir-optimizer',choices=['minimal','full','compact'],default='full',help='Yul optimizer for the AOT WHIR tail (default full)')
+     ap.add_argument('--aot-whir-runs',type=int,default=1,help='optimizer runs for the AOT WHIR tail (default 1)')
+     ap.add_argument('--update-kernels',action='store_true',help='allow longer full-optimizer builds; with reuse-kernels recompile changed sources and retain identical ones')
++    ap.add_argument('--two-step',action='store_true',help='settle in two transactions: begin records the exact WHIR tail context, finish runs the pinned tail on it')
+     a=ap.parse_args()
+     if a.stack_register_spans and not a.stack_registers:ap.error('stack-register-spans requires stack-registers')
+     if a.lazy_linear_spans and not a.lazy_linear_products:ap.error('lazy-linear-spans requires lazy-linear-products')
+@@ -2419,6 +2512,7 @@ def main():
+     if a.native_closing_driver:assert a.calldata_closing,'native closing driver requires the checked paired-factor and Horner cores'
+     if a.vector_proof_cache:assert a.offload_proof_cache,'vector proof cache requires the constructor-created cache module'
+     if a.contiguous_results:assert a.direct_updates,'contiguous results require direct updates'
++    if a.two_step:assert a.contiguous_results and a.inplace_tail,'two-step settlement requires the dense driver and the in-place tail call'
+     context_abi='dense-register-results-v2' if a.contiguous_results else 'sparse-register-updates-v1'
+     cache=a.out/'compiler-cache';cache.mkdir(exist_ok=True)
+     m=json.loads((a.fixtures/'compiled/program.json').read_text())
+@@ -2652,6 +2746,7 @@ def main():
+         assert len(bytes.fromhex(cache_module['runtime']))<=MAX_CODE
+         (a.out/'proof-cache-artifact.json').write_text(json.dumps(cache_module)+'\n')
+         entry=offload_cache_entry(entry,c,cache_module)
++    if a.two_step:entry=two_step_entry(entry,c)
+     (src/'CompiledWhirVerifier.sol').write_text(tail)
+     whir_artifact=compile_contract_artifact(a.solc,src,'src/CompiledWhirVerifier.sol','CompiledWhirVerifier',a.whir_runs)
+     runtime=bytes.fromhex(whir_artifact['deployedBytecode']['object'])
+@@ -2702,6 +2797,7 @@ def main():
+             'closing_creation_hash':'0x'+kh(closing_creation).hex() if a.closing_module else None,
+             'approved_whir_runtime_hash':tail_hash,'approved_whir_runtime_bytes':len(runtime),
+             'aot_whir_tail':a.aot_whir_tail,
++            'two_step':{'abi':'begin-finish-v1','context_bytes':c.packet+c.wire_bytes,'statement_offset':32*c.registers+288} if a.two_step else None,
+             'merkle_path_views':a.path_views,
+             'fused_base':a.fused_base,
+             'fast_poseidon':a.fast_poseidon,'poseidon_linear_backend':'packed-circulant-deferred-v1' if a.fast_poseidon else None,'batch_inverse':a.batch_inverse,'tower_mulmod':a.tower_mulmod,
+@@ -2745,6 +2841,7 @@ def main():
+             'branchless_products':a.branchless_products,
+             'identity_branch_spans':identity_spans,
+             'yul_optimizer_policy':a.optimizer,'kernels':kernels}
++    if not a.two_step:report.pop('two_step')
+     if not a.loop_partial_rounds:report.pop('loop_partial_rounds')
+     if not a.tracked_partial_sum:report.pop('tracked_partial_sum')
+     if not a.stack_registers:report.pop('stack_registers')
 diff --git a/contracts/ziren-shrink-verifier/native/initial-transpose.sol.in b/contracts/ziren-shrink-verifier/native/initial-transpose.sol.in
 index 4c13857..3bc2e7b 100644
 --- a/contracts/ziren-shrink-verifier/native/initial-transpose.sol.in
@@ -1785,7 +1962,7 @@ index 0e57bbd..b315c01 100644
 +    result:=or(or(or(mod(add(shr(192,mul(reverse,mload(at))),mul(top,and(column,m))),p),shl(32,mod(add(shr(192,mul(reverse,mload(add(at,32)))),mul(top,and(shr(32,column),m))),p))),or(shl(64,mod(add(shr(192,mul(reverse,mload(add(at,64)))),mul(top,and(shr(64,column),m))),p)),shl(96,mod(add(shr(192,mul(reverse,mload(add(at,96)))),mul(top,and(shr(96,column),m))),p)))),shl(128,mod(add(shr(192,mul(reverse,mload(add(at,128)))),mul(top,shr(128,column))),p)))
  }
 diff --git a/contracts/ziren-shrink-verifier/native/measure.py b/contracts/ziren-shrink-verifier/native/measure.py
-index c28ec2a..be97c2c 100644
+index c28ec2a..bb52a62 100644
 --- a/contracts/ziren-shrink-verifier/native/measure.py
 +++ b/contracts/ziren-shrink-verifier/native/measure.py
 @@ -111,8 +111,8 @@ def main():
@@ -1799,6 +1976,156 @@ index c28ec2a..be97c2c 100644
          for address,k in zip(addresses,manifest['kernels']):
              ref.run(k['start'],k['end'])
              result=call(address,context)
+@@ -219,51 +219,104 @@ def main():
+         assert decode(submitted,meta['field_count'],meta['hash_count'])==packet
+     dynamic=word(len(submitted))+submitted+bytes((-len(submitted))%32)
+     calldata=kh(b'verify(bytes,bytes32)')[:4]+word(64)+output+dynamic
+-    receipt=send(calldata,root,verification_gas,require_success=False)
+-    if int(receipt['status'],16)!=1:
+-        failure={'scope':'complete proof verification attempt; failed receipt is not a successful gas benchmark',
+-            'complete_verification_succeeded':False,'capped_osaka_receipt':False,
+-            'hardfork':node['hardFork'],'verification_transaction_gas_limit':verification_gas,
+-            'transaction_gas_used':int(receipt['gasUsed'],16),'receipt_status':receipt['status'],
+-            'transaction_hash':receipt['transactionHash'],'entry_address':root,
+-            'over_cap_transaction_rejected':cap_rejection,'ordinary_code_and_initcode_sizes_checked':True}
+-        a.out.write_text(json.dumps(failure,indent=2)+'\n')
+-        raise AssertionError(('verification transaction reverted at selected gas limit',receipt['transactionHash']))
+-    start=time.perf_counter();result=call(root,calldata);seconds=time.perf_counter()-start
+-    assert result==word(1),'full native verifier did not return true'
+-    tokens=calldata.count(0)+4*(len(calldata)-calldata.count(0));gas=int(receipt['gasUsed'],16)
+-    assert gas>21000+10*tokens,'execution decomposition requires receipt above floor'
+-    report={'workload':'complete Ziren shrink proof from the supplied fixture',
+-        'entry_optimizer_runs':manifest.get('entry_optimizer_runs',1),
+-        'whir_optimizer_runs':manifest.get('whir_optimizer_runs',1),
+-        'closing_optimizer_runs':manifest.get('closing_optimizer_runs',1),
+-        'backend':f"local Anvil {node['hardFork']}; ordinary code/initcode sizes; "+('enforced transaction cap' if a.capped_osaka else 'diagnostic gas allowance'),
+-        'complete_verification_succeeded':True,'receipt_status':receipt['status'],
+-        'verification_transaction_gas_limit':verification_gas,
+-        'capped_osaka_receipt':a.capped_osaka,
+-        'over_cap_transaction_rejected':cap_rejection,
+-        'source_program_hash':manifest['source_program_hash'],'kernel_count':len(addresses),
+-        'context_abi':manifest['context_abi'],
+-        'kernel_input_register_words':sum(len(k['read_registers']) for k in manifest['kernels']),
+-        'kernel_return_register_words':sum(len(k['write_registers']) for k in manifest['kernels']),
+-        'all_kernel_runtimes_fit_eip170':True,'max_kernel_runtime_bytes':max(k['runtime_bytes'] for k in manifest['kernels']),
+-        'entry_runtime_bytes':len(runtime),'entry_initcode_bytes':len(creation),
+-        'kernel_table_runtime_bytes':table_runtime_bytes,'kernel_table_creation_included_in_entry_receipt':table_runtime_bytes is not None,
+-        'whir_runtime_bytes':len(tail_runtime),'whir_deployment_gas':tail_gas,
+-        'native_kernel_deployment_gas':deploy_gas,'entry_deployment_gas':root_deploy_gas,
+-        'closing_module_address':closing,'closing_module_runtime_bytes':closing_runtime_bytes,'closing_module_deployment_gas':closing_gas,
+-        'total_deployment_gas':deploy_gas+root_deploy_gas+tail_gas+closing_gas,
+-        'proof_packet_bytes':len(submitted),'expanded_proof_packet_bytes':len(packet),
+-        'transport':'field-zero-runs-hash-dictionary-v1' if a.zero_runs else 'full-hash-dictionary-v1' if a.hash_dictionary else 'raw',
+-        'zero_run_minimum':a.zero_run_minimum if a.zero_runs else None,
+-        'abi_calldata_bytes':len(calldata),'submitted_program_bytes':0,
+-        'ordinary_calldata_gas':4*tokens,'eip7623_floor':21000+10*tokens,
+-        'full_verification_transaction_gas':gas,'full_verification_execution_gas':gas-21000-4*tokens,
+-        'local_eth_call_seconds':seconds,'eip7825_cap':cap,'receipt_gas_below_cap':gas<=cap,
+-        'fits_mainnet_transaction':a.capped_osaka and gas<=cap,
+-        'times_transaction_cap':gas/16777216,'entry_address':root,'whir_address':tail,'transaction_hash':receipt['transactionHash']}
+-    report['external_creation_transactions']=len(addresses)+2+int(bool(closing))
+-    report['total_contracts']=report['external_creation_transactions']+int(table_runtime_bytes is not None)
++    if manifest.get('two_step'):
++        # Two transactions, each at the selected limit: begin records the
++        # exact WHIR context, finish runs the pinned tail on those bytes.
++        step=manifest['two_step'];length=step['context_bytes'];at=step['statement_offset']
++        assert step['abi']=='begin-finish-v1' and call(root,calldata)==word(0),'statement verified before begin'
++        begin=kh(b'begin(bytes,bytes32)')[:4]+word(64)+output+dynamic
++        start=time.perf_counter();returned=call(root,begin);seconds=time.perf_counter()-start
++        assert returned[:64]==word(32)+word(length) and len(returned)==64+length+(-length)%32 and not any(returned[64+length:])
++        recorded=returned[64:64+length]
++        assert recorded[at:at+32]==output,'recorded context does not carry the statement'
++        if not a.skip_checkpoints:assert recorded==bytes(context[:length]),'recorded context differs from the checked kernel-by-kernel context'
++        key=kh(output+kh(recorded))
++        finish=kh(b'finish(bytes)')[:4]+word(32)+word(length)+recorded+bytes((-length)%32)
++        steps={}
++        for name,data,pending in (('begin',begin,1),('finish',finish,0)):
++            receipt=send(data,root,verification_gas,require_success=False)
++            gas=int(receipt['gasUsed'],16);tokens=data.count(0)+4*(len(data)-data.count(0))
++            if int(receipt['status'],16)!=1:
++                a.out.write_text(json.dumps({'scope':'two-step proof verification attempt; failed receipt is not a successful gas benchmark',
++                    'complete_verification_succeeded':False,'failed_step':name,'hardfork':node['hardFork'],
++                    'verification_transaction_gas_limit':verification_gas,'transaction_gas_used':gas,
++                    'receipt_status':receipt['status'],'transaction_hash':receipt['transactionHash'],'entry_address':root,
++                    'over_cap_transaction_rejected':cap_rejection,'completed_steps':steps},indent=2)+'\n')
++                raise AssertionError((name+' transaction reverted at selected gas limit',receipt['transactionHash']))
++            assert gas>21000+10*tokens,'execution decomposition requires receipt above floor'
++            assert call(root,kh(b'pending(bytes32)')[:4]+key)==word(pending),'pending record not '+('set' if pending else 'cleared')
++            steps[name]={'transaction_gas':gas,'abi_calldata_bytes':len(data),'ordinary_calldata_gas':4*tokens,
++                'eip7623_floor':21000+10*tokens,'execution_gas':gas-21000-4*tokens,'cap_margin':cap-gas,
++                'receipt_gas_below_cap':gas<=cap,'transaction_hash':receipt['transactionHash']}
++        assert call(root,calldata)==word(1) and call(root,kh(b'verified(bytes32)')[:4]+output)==word(1),'statement not verified after finish'
++        report={'workload':'complete Ziren shrink proof from the supplied fixture, settled in two transactions',
++            'entry_optimizer_runs':manifest.get('entry_optimizer_runs',1),
++            'whir_optimizer_runs':manifest.get('whir_optimizer_runs',1),
++            'closing_optimizer_runs':manifest.get('closing_optimizer_runs',1),
++            'backend':f"local Anvil {node['hardFork']}; ordinary code/initcode sizes; "+('enforced transaction cap' if a.capped_osaka else 'diagnostic gas allowance'),
++            'complete_verification_succeeded':True,'verification_transaction_gas_limit':verification_gas,
++            'capped_osaka_receipt':a.capped_osaka,'over_cap_transaction_rejected':cap_rejection,
++            'source_program_hash':manifest['source_program_hash'],'kernel_count':len(addresses),'context_abi':manifest['context_abi'],
++            'entry_runtime_bytes':len(runtime),'entry_initcode_bytes':len(creation),
++            'kernel_table_runtime_bytes':table_runtime_bytes,'whir_runtime_bytes':len(tail_runtime),'whir_deployment_gas':tail_gas,
++            'native_kernel_deployment_gas':deploy_gas,'entry_deployment_gas':root_deploy_gas,
++            'closing_module_address':closing,'closing_module_runtime_bytes':closing_runtime_bytes,'closing_module_deployment_gas':closing_gas,
++            'total_deployment_gas':deploy_gas+root_deploy_gas+tail_gas+closing_gas,
++            'proof_packet_bytes':len(submitted),'expanded_proof_packet_bytes':len(packet),
++            'transport':'field-zero-runs-hash-dictionary-v1' if a.zero_runs else 'full-hash-dictionary-v1' if a.hash_dictionary else 'raw',
++            'zero_run_minimum':a.zero_run_minimum if a.zero_runs else None,
++            'two_step':dict(step,steps=steps,pending_key='0x'+key.hex()),'local_begin_eth_call_seconds':seconds,'eip7825_cap':cap,
++            'receipt_gas_below_cap':all(s['receipt_gas_below_cap'] for s in steps.values()),
++            'fits_mainnet_transaction':a.capped_osaka and all(s['receipt_gas_below_cap'] for s in steps.values()),
++            'entry_address':root,'whir_address':tail}
++        report['external_creation_transactions']=len(addresses)+2+int(bool(closing))
++        report['total_contracts']=report['external_creation_transactions']+int(table_runtime_bytes is not None)
++    else:
++        receipt=send(calldata,root,verification_gas,require_success=False)
++        if int(receipt['status'],16)!=1:
++            failure={'scope':'complete proof verification attempt; failed receipt is not a successful gas benchmark',
++                'complete_verification_succeeded':False,'capped_osaka_receipt':False,
++                'hardfork':node['hardFork'],'verification_transaction_gas_limit':verification_gas,
++                'transaction_gas_used':int(receipt['gasUsed'],16),'receipt_status':receipt['status'],
++                'transaction_hash':receipt['transactionHash'],'entry_address':root,
++                'over_cap_transaction_rejected':cap_rejection,'ordinary_code_and_initcode_sizes_checked':True}
++            a.out.write_text(json.dumps(failure,indent=2)+'\n')
++            raise AssertionError(('verification transaction reverted at selected gas limit',receipt['transactionHash']))
++        start=time.perf_counter();result=call(root,calldata);seconds=time.perf_counter()-start
++        assert result==word(1),'full native verifier did not return true'
++        tokens=calldata.count(0)+4*(len(calldata)-calldata.count(0));gas=int(receipt['gasUsed'],16)
++        assert gas>21000+10*tokens,'execution decomposition requires receipt above floor'
++        report={'workload':'complete Ziren shrink proof from the supplied fixture',
++            'entry_optimizer_runs':manifest.get('entry_optimizer_runs',1),
++            'whir_optimizer_runs':manifest.get('whir_optimizer_runs',1),
++            'closing_optimizer_runs':manifest.get('closing_optimizer_runs',1),
++            'backend':f"local Anvil {node['hardFork']}; ordinary code/initcode sizes; "+('enforced transaction cap' if a.capped_osaka else 'diagnostic gas allowance'),
++            'complete_verification_succeeded':True,'receipt_status':receipt['status'],
++            'verification_transaction_gas_limit':verification_gas,
++            'capped_osaka_receipt':a.capped_osaka,
++            'over_cap_transaction_rejected':cap_rejection,
++            'source_program_hash':manifest['source_program_hash'],'kernel_count':len(addresses),
++            'context_abi':manifest['context_abi'],
++            'kernel_input_register_words':sum(len(k['read_registers']) for k in manifest['kernels']),
++            'kernel_return_register_words':sum(len(k['write_registers']) for k in manifest['kernels']),
++            'all_kernel_runtimes_fit_eip170':True,'max_kernel_runtime_bytes':max(k['runtime_bytes'] for k in manifest['kernels']),
++            'entry_runtime_bytes':len(runtime),'entry_initcode_bytes':len(creation),
++            'kernel_table_runtime_bytes':table_runtime_bytes,'kernel_table_creation_included_in_entry_receipt':table_runtime_bytes is not None,
++            'whir_runtime_bytes':len(tail_runtime),'whir_deployment_gas':tail_gas,
++            'native_kernel_deployment_gas':deploy_gas,'entry_deployment_gas':root_deploy_gas,
++            'closing_module_address':closing,'closing_module_runtime_bytes':closing_runtime_bytes,'closing_module_deployment_gas':closing_gas,
++            'total_deployment_gas':deploy_gas+root_deploy_gas+tail_gas+closing_gas,
++            'proof_packet_bytes':len(submitted),'expanded_proof_packet_bytes':len(packet),
++            'transport':'field-zero-runs-hash-dictionary-v1' if a.zero_runs else 'full-hash-dictionary-v1' if a.hash_dictionary else 'raw',
++            'zero_run_minimum':a.zero_run_minimum if a.zero_runs else None,
++            'abi_calldata_bytes':len(calldata),'submitted_program_bytes':0,
++            'ordinary_calldata_gas':4*tokens,'eip7623_floor':21000+10*tokens,
++            'full_verification_transaction_gas':gas,'full_verification_execution_gas':gas-21000-4*tokens,
++            'local_eth_call_seconds':seconds,'eip7825_cap':cap,'receipt_gas_below_cap':gas<=cap,
++            'fits_mainnet_transaction':a.capped_osaka and gas<=cap,
++            'times_transaction_cap':gas/16777216,'entry_address':root,'whir_address':tail,'transaction_hash':receipt['transactionHash']}
++        report['external_creation_transactions']=len(addresses)+2+int(bool(closing))
++        report['total_contracts']=report['external_creation_transactions']+int(table_runtime_bytes is not None)
+     if manifest.get('proof_cache_module'):
+         cache_word=call(root,kh(b'proofCacheModule()')[:4]);assert len(cache_word)==32
+         cache_address='0x'+cache_word[-20:].hex()
 diff --git a/contracts/ziren-shrink-verifier/native/reference.py b/contracts/ziren-shrink-verifier/native/reference.py
 index 7ced01c..7615a51 100644
 --- a/contracts/ziren-shrink-verifier/native/reference.py
@@ -2063,7 +2390,7 @@ index e323307..8cb135a 100644
          }
      }
 diff --git a/contracts/ziren-shrink-verifier/native/test-compiler.py b/contracts/ziren-shrink-verifier/native/test-compiler.py
-index 074b24d..671c097 100644
+index 074b24d..a8df32e 100644
 --- a/contracts/ziren-shrink-verifier/native/test-compiler.py
 +++ b/contracts/ziren-shrink-verifier/native/test-compiler.py
 @@ -95,12 +95,12 @@ class NativeCompilerTests(unittest.TestCase):
@@ -2272,7 +2599,7 @@ index 074b24d..671c097 100644
              def model(program,data):return Reference(dict(self.manifest,ops=program,metadata=dict(self.manifest['metadata'],field_count=16,hash_count=0)),data,bytes(32))
              before,after=model(ops,packet),model(reduced,packet)
              at=0
-@@ -695,18 +698,18 @@ class NativeCompilerTests(unittest.TestCase):
+@@ -695,21 +698,55 @@ class NativeCompilerTests(unittest.TestCase):
                  for reg in c.live_registers(end):self.assertEqual(before.regs[reg],after.regs[reg],(case,end,reg))
                  self.assertEqual((before.t.digest,before.t.buffer,before.t.left),(after.t.digest,after.t.buffer,after.t.left))
              for reg in terminal:self.assertEqual(before.regs[reg],after.regs[reg])
@@ -2297,7 +2624,44 @@ index 074b24d..671c097 100644
          c.ops[1]=[11,0,0]
          self.assertIsNone(c.observation_run(0,5))
  
-@@ -813,8 +816,8 @@ class NativeCompilerTests(unittest.TestCase):
++    def test_two_step_moves_no_check_and_binds_the_statement(self):
++        c=copy.copy(self.compiler);c.closing_module_hash='0x'+'11'*32;c.zero_run_fields=True
++        c.contiguous_results=True;c.inplace_tail=True;c.calldata_tail=True;c.prepare_proof_cache()
++        _,entry=split_sources(entry_source(c,'00'*64,3,path_views=True,fused_base=True,result_registers=[[0,1,3],[2]]))
++        entry=m.offload_cache_entry(entry,c,{'runtime':'6000','bytecode':'6001'})
++        two=m.two_step_entry(entry,c)
++        length=c.packet+c.wire_bytes;statement=32*c.registers+288
++        # Constructor, packet checks, cache, kernel frames and the tail call are unchanged.
++        for marker in ('constructor(',' function _initialize(',' function _finish('):
++            self.assertEqual(m.block(entry,marker),m.block(two,marker))
++        old=m.block(entry,'function verify(bytes calldata wire');new=m.block(two,'function begin(bytes calldata wire')
++        self.assertEqual(old.replace('return _finish(context);','_begin(context, outputDigest);',1),
++                         new.replace('function begin(bytes calldata wire, bytes32 outputDigest) external returns (bytes memory recorded) {',
++                                     'function verify(bytes calldata wire, bytes32 outputDigest) external view override returns (bool) {',1))
++        self.assertIn(f'mstore(add(at,{statement}),outputDigest)',m.block(two,' function _initialize('))
++        self.assertIn(f'mstore(context,{length})',m.block(two,' function _finish('))
++        key=m.block(two,' function _contextKey(')
++        self.assertIn(f'statement:=mload(add(context,{32+statement}))',key)
++        self.assertIn(f'mstore(32,keccak256(add(context,32),{length}))',key)
++        self.assertEqual(two.count('pending[key]=true;'),1)
++        self.assertEqual(two.count('verified[statement]=true;'),1)
++        self.assertIn('pending[key]=true;',m.block(two,' function _begin('))
++        finish=m.block(two,' function finish(')
++        order=['if(context.length!='+str(length)+') revert InvalidPacket();','calldatacopy(add(owned,32),context.offset,'+str(length)+')',
++               'if(!pending[key]) revert ContextNotPending();','delete pending[key];','if(!_finish(owned)) revert ContextRejected();','verified[statement]=true;']
++        self.assertEqual([finish.index(x) for x in order],sorted(finish.index(x) for x in order))
++        self.assertIn('function verify(bytes calldata,bytes32 outputDigest) external view override returns(bool){return verified[outputDigest];}',two)
++        # Without the dense driver or the in-place call there is nothing to split.
++        for flag in ('contiguous_results','inplace_tail'):
++            d=copy.copy(self.compiler);d.closing_module_hash='0x'+'11'*32;d.contiguous_results=True;d.inplace_tail=True
++            setattr(d,flag,False)
++            _,other=split_sources(entry_source(d,'00'*64,3,result_registers=[[0,1,3],[2]]))
++            with self.assertRaises(AssertionError):m.two_step_entry(other,d)
++
+     def test_closing_split_preserves_preclosing_verification_and_runtime_binding(self):
+         config=parse(self.compiler.tail)[0]
+         source=(HERE.parent/'src/StackedWhir.sol').read_text()
+@@ -813,8 +850,8 @@ class NativeCompilerTests(unittest.TestCase):
          self.assertNotIn('packedExtensions',after)
          self.assertEqual(m.block(result,'function prepareCoordinates('),m.block(source,'function prepareCoordinates('))
          self.assertEqual(m.block(result,'function matrixTimes('),m.block(source,'function matrixTimes('))
@@ -2308,7 +2672,7 @@ index 074b24d..671c097 100644
          self.assertIn('mstore(dst,plus(a,matrixTimes(minus(b,a),at)))',result)
  
      def test_query_matrices_are_private_and_preserve_external_checks(self):
-@@ -826,7 +829,8 @@ class NativeCompilerTests(unittest.TestCase):
+@@ -826,7 +863,8 @@ class NativeCompilerTests(unittest.TestCase):
          self.assertEqual(before[:before.index('bytes memory packed=fields;')],after[:after.index('bytes memory packed=fields;')])
          self.assertIn('prepareCoordinates(point)',after)
          self.assertIn('foldPrepared(F.packedExtensions(packed,q*stride,width),matrices)',after)
@@ -2318,7 +2682,7 @@ index 074b24d..671c097 100644
          self.assertEqual(m.block(result,'function prepareMatrix('),m.block(m.matrix_helpers(True),'function prepareMatrix('))
          self.assertEqual(m.block(result,'function matrixTimes('),m.block(m.matrix_helpers(True),'function matrixTimes('))
          for name in ('plus','minus'):
-@@ -869,11 +873,11 @@ class NativeCompilerTests(unittest.TestCase):
+@@ -869,11 +907,11 @@ class NativeCompilerTests(unittest.TestCase):
  
      def test_affine_loops_preserve_pair_order_and_address_progressions(self):
          c=copy.copy(self.compiler)
@@ -2332,7 +2696,7 @@ index 074b24d..671c097 100644
          # Commuting addition inputs is valid; crossing an assertion is not.
          c.ops[1]=[4,0,1,0]
          self.assertEqual(c.arithmetic_loop(0,len(c.ops),slots)[0],6)
-@@ -882,7 +886,7 @@ class NativeCompilerTests(unittest.TestCase):
+@@ -882,7 +920,7 @@ class NativeCompilerTests(unittest.TestCase):
  
      def test_affine_loops_reject_nonaffine_local_maps_and_handle_reverse_reads(self):
          c=copy.copy(self.compiler)
@@ -2341,7 +2705,7 @@ index 074b24d..671c097 100644
          slots={value:i for i,value in enumerate([0,1,*range(10,16)])}
          count,source=c.arithmetic_loop(0,len(c.ops),slots)
          self.assertEqual(count,6);self.assertIn('sub(',source)
-@@ -891,7 +895,7 @@ class NativeCompilerTests(unittest.TestCase):
+@@ -891,7 +929,7 @@ class NativeCompilerTests(unittest.TestCase):
  
      def test_delayed_dot_reductions_reject_feedback_and_respect_liveness(self):
          c=copy.copy(self.compiler);c.fused_dot=True
@@ -2350,7 +2714,7 @@ index 074b24d..671c097 100644
          slots={value:i for i,value in enumerate([0,1,*range(10,16)])}
          count,source=c.arithmetic_loop(0,len(c.ops),slots)
          self.assertEqual(count,6);self.assertIn('wideTimes(',source)
-@@ -899,11 +903,11 @@ class NativeCompilerTests(unittest.TestCase):
+@@ -899,11 +937,11 @@ class NativeCompilerTests(unittest.TestCase):
          c.live_masks=[0]*(len(c.ops)+1)
          self.assertNotIn('if eq(j,5)',c.arithmetic_loop(0,len(c.ops),slots)[1])
          for aliased in (0,1):
@@ -2364,7 +2728,7 @@ index 074b24d..671c097 100644
          self.assertNotIn('wideTimes(',c.arithmetic_loop(0,len(c.ops),{i:i for i in range(9)})[1])
  
      def test_matrix_cache_tracks_every_register_overwrite_and_operand_side(self):
-@@ -930,7 +934,7 @@ class NativeCompilerTests(unittest.TestCase):
+@@ -930,7 +968,7 @@ class NativeCompilerTests(unittest.TestCase):
          self.assertIn('append('+raw(0)+',32)',source) # Full-width hash overwrite clears slack.
          self.assertIn('function reducePacked(value)->out',source)
          self.assertLess(2*m.P-1+((1<<31)-m.P),1<<32)
@@ -2373,7 +2737,7 @@ index 074b24d..671c097 100644
          c.branchless_products=False
          with self.assertRaises(AssertionError):c.kernel(0,len(c.ops),'InvalidLazy')
  
-@@ -973,21 +977,21 @@ class NativeCompilerTests(unittest.TestCase):
+@@ -973,21 +1011,21 @@ class NativeCompilerTests(unittest.TestCase):
      def test_packed_canonical_changes_only_the_exact_original_predicate(self):
          source=(HERE.parent/'src/KoalaBear.sol').read_text();updated=m.packed_canonical_library(source)
          self.assertEqual(source.replace(m.block(source,'function canonical('),'<canonical>'),updated.replace(m.block(updated,'function canonical('),'<canonical>'))
@@ -2399,7 +2763,7 @@ index 074b24d..671c097 100644
          self.assertEqual(rebuilt,c.proof_cache_indices)
          c.proof_cache_ranges=(c.meta['field_count']+1).to_bytes(4,'big')+bytes([0,1])
          with self.assertRaises(AssertionError):m.proof_cache_module_source(c)
-@@ -1002,7 +1006,7 @@ class NativeCompilerTests(unittest.TestCase):
+@@ -1002,7 +1040,7 @@ class NativeCompilerTests(unittest.TestCase):
          self.assertIn('calldatacopy(add(at,'+str(c.packet)+'),wire.offset,wire.length)',result)
          self.assertIn('createdCache.codehash==0x'+m.kh(bytes([0])).hex(),result)
          self.assertIn('proofCacheModule=createdCache;',result)
@@ -2837,6 +3201,243 @@ index 21499e7..6c4d551 100644
      }'''
      for name,text in (('resume',resume),('append',append),('word',word),('sampleE',sample)):
          source=_replace(source,name,text)
+diff --git a/contracts/ziren-shrink-verifier/native/two-step-check.py b/contracts/ziren-shrink-verifier/native/two-step-check.py
+new file mode 100644
+index 0000000..e5cce59
+--- /dev/null
++++ b/contracts/ziren-shrink-verifier/native/two-step-check.py
+@@ -0,0 +1,231 @@
++#!/usr/bin/env python3
++"""Check a two-step build on one local node against the single-transaction build of the same kernels and tail.
++
++1. The context begin records equals, byte for byte, what the single-transaction entry hands its WHIR tail (call trace),
++   and finish hands the tail the same header and bytes.
++2. finish without begin, an altered context, a wrong length and a replayed finish are refused; begin with another
++   statement digest is refused; a verified statement never makes another one verified.
++3. Seeded single-field and single-hash-bit mutants of every proof section (seed 20261207, the draws of the
++   single-transaction mutation suite): each goes through begin and, when begin passes, finish, each a separate
++   transaction at the 16,777,216 cap, from a fresh snapshot; the outcome must equal the single-transaction verdict
++   (and, every 10th mutant, Ziren's native verifier: `export_fixture verify-packet`).
++
++SINGLE.json and TWO.json are measure.py outputs for the two builds on the same node (TWO measured with
++--verification-gas-limit 16777216 or --capped-osaka); OUTDIR receives twostep-check.json.
++
++usage: two-step-check.py SINGLE.json TWO_BUILD TWO.json FIXTURE RPC COUNT OUTDIR [EXPORTER]
++"""
++import json, random, subprocess, sys, time, urllib.request
++from pathlib import Path
++
++single_json, B2, two_json, W, RPC, count, OUT = sys.argv[1:8]
++count = int(count); OUT = Path(OUT); OUT.mkdir(parents=True, exist_ok=True)
++exporter = sys.argv[8] if len(sys.argv) > 8 else None
++sys.dont_write_bytecode = True
++sys.path.insert(0, str(Path(__file__).resolve().parent))
++from transport import encode_zero_runs
++from Crypto.Hash import keccak
++
++def kh(b): return keccak.new(digest_bits=256, data=b).digest()
++def sel(s): return kh(s.encode())[:4]
++def word(n): return n.to_bytes(32, 'big')
++CAP = 16_777_216
++single = json.load(open(single_json)); two = json.load(open(two_json))
++manifest = json.load(open(B2 + '/native.json')); step = manifest['two_step']
++L = step['context_bytes']; AT = step['statement_offset']
++m = json.load(open(W + '/compiled/program.json')); meta = m['metadata']; nf, nh = meta['field_count'], meta['hash_count']
++packet = bytearray(open(W + '/raw.bin', 'rb').read())
++digest = bytes.fromhex(json.load(open(W + '/statement.json'))['output_digest'][2:])
++other = bytes([digest[0] ^ 1]) + digest[1:]
++ERR = {sel(s): s for s in ('ContextNotPending()', 'ContextRejected()', 'InvalidPacket()', 'InvalidKernel(uint256)',
++                           'InvalidRegisterUpdate(uint256)', 'InvalidWhir(uint256)', 'InvalidTranscriptShape()')}
++
++def rpc(meth, params, timeout=900):
++    q = urllib.request.Request(RPC, json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': meth, 'params': params}).encode(), {'Content-Type': 'application/json'})
++    with urllib.request.urlopen(q, timeout=timeout) as f: return json.load(f)
++
++account = rpc('eth_accounts', [])['result'][0]
++def call(to, data, gas=CAP):
++    r = rpc('eth_call', [{'from': account, 'to': to, 'data': '0x' + data.hex(), 'gas': hex(gas)}, 'latest'])
++    if 'error' in r:
++        d = r['error'].get('data') or ''
++        d = d if isinstance(d, str) else d.get('data', '') if isinstance(d, dict) else ''
++        raw = bytes.fromhex(d[2:]) if d.startswith('0x') else b''
++        return False, ERR.get(raw[:4], raw[:4].hex() or r['error'].get('message', '')) + (('(' + str(int.from_bytes(raw[4:36], 'big')) + ')') if len(raw) == 36 else '')
++    return True, bytes.fromhex(r['result'][2:])
++def send(to, data, gas=CAP):
++    tx = {'from': account, 'data': '0x' + data.hex(), 'gas': hex(gas), 'gasPrice': hex(10**9)}
++    if to: tx['to'] = to
++    r = rpc('eth_sendTransaction', [tx])
++    assert 'result' in r, r
++    for _ in range(600):
++        rec = rpc('eth_getTransactionReceipt', [r['result']])['result']
++        if rec: return rec
++        time.sleep(.05)
++    raise RuntimeError('receipt timeout')
++def snapshot(): return rpc('evm_snapshot', [])['result']
++def revert(i): assert rpc('evm_revert', [i])['result'] is True
++
++def dyn(b): return word(len(b)) + b + bytes((-len(b)) % 32)
++def zr(p): return encode_zero_runs(bytes(p), nf, nh, 8)
++def begin_data(p, d, zero_runs=True): return sel('begin(bytes,bytes32)') + word(64) + d + dyn(zr(p) if zero_runs else bytes(p))
++def verify_data(p, d, zero_runs=True): return sel('verify(bytes,bytes32)') + word(64) + d + dyn(zr(p) if zero_runs else bytes(p))
++def finish_data(ctx): return sel('finish(bytes)') + word(32) + dyn(ctx)
++def key_of(ctx): return kh(ctx[AT:AT + 32] + kh(ctx))
++def flag(entry, name, arg):
++    ok, out = call(entry, sel(name + '(bytes32)') + arg); assert ok and len(out) == 32 and int.from_bytes(out, 'big') in (0, 1)
++    return out == word(1)
++def verdict(entry, d): ok, out = call(entry, verify_data(b'', d, False)); assert ok; return out == word(1)
++def single_verdict(p, d, zero_runs=True):
++    ok, out = call(single['entry_address'], verify_data(p, d, zero_runs), 150_000_000)
++    return 'accept' if ok and out.endswith(b'\x01') else 'reject'
++
++# A fresh two-step entry over the measured kernels, tail and closing module: storage starts empty.
++deployed = json.load(open(B2 + '/deployments.json')); modules = [x['address'] for x in deployed]
++artifact = json.load(open(B2 + '/entry-artifact.json'))
++ctor = word(96) + word(int(two['whir_address'], 16)) + word(int(two['closing_module_address'], 16)) + word(len(modules)) + b''.join(word(int(a, 16)) for a in modules)
++rec = send(None, bytes.fromhex(artifact['bytecode']['object']) + ctor, 30_000_000); assert int(rec['status'], 16) == 1
++entry = rec['contractAddress']; results = {'fresh_entry': entry}
++print('fresh two-step entry', entry, flush=True)
++base = snapshot()
++
++# 1. The recorded context against the single-transaction entry's own tail call.
++ok, out = call(entry, begin_data(packet, digest)); assert ok, out
++assert out[:64] == word(32) + word(L) and len(out) == 64 + L + (-L) % 32 and not any(out[64 + L:])
++ctx = out[64:64 + L]; key = key_of(ctx); assert ctx[AT:AT + 32] == digest
++def tail_input(to, data, gas):
++    t = rpc('debug_traceCall', [{'from': account, 'to': to, 'data': '0x' + data.hex(), 'gas': hex(gas)}, 'latest', {'tracer': 'callTracer'}], 1800)['result']
++    found = []
++    def walk(fr):
++        if fr.get('to', '').lower() == single['whir_address'].lower() or fr.get('to', '').lower() == two['whir_address'].lower():
++            found.append((fr['type'], bytes.fromhex(fr['input'][2:]), fr.get('error'), fr.get('output')))
++        for c in fr.get('calls', []) or []: walk(c)
++    walk(t); assert len(found) == 1, len(found); return found[0], t.get('error')
++(kind, single_in, err, outp), top = tail_input(single['entry_address'], verify_data(packet, digest), 150_000_000)
++assert kind == 'STATICCALL' and err is None and top is None
++head = sel('verifyContext(bytes,address)') + word(64) + word(int(single['closing_module_address'], 16)) + word(L)
++assert single_in[:100] == head, 'single-transaction tail header differs'
++results['single_tail_input_bytes'] = len(single_in)
++results['recorded_equals_single_tail_context'] = single_in[100:100 + L] == ctx
++results['single_tail_padding_nonzero_bytes'] = sum(1 for x in single_in[100 + L:] if x)
++assert results['recorded_equals_single_tail_context'], 'begin recorded a context the single-transaction tail did not receive'
++print('recorded context == single-transaction tail context:', L, 'bytes', flush=True)
++
++# 2. Refusals before begin.
++assert not verdict(entry, digest) and not flag(entry, 'pending', key)
++ok, why = call(entry, finish_data(ctx)); assert not ok and why == 'ContextNotPending()', why
++results['finish_without_begin'] = why
++ok, why = call(entry, begin_data(packet, other)); assert not ok, 'begin accepted another statement digest'
++results['begin_other_digest'] = why
++rec = send(entry, begin_data(packet, digest)); assert int(rec['status'], 16) == 1
++results['begin_gas'] = int(rec['gasUsed'], 16)
++assert flag(entry, 'pending', key) and not verdict(entry, digest)
++# finish hands the pinned tail the same header and bytes; its padding is zero.
++(kind, two_in, err, outp), top = tail_input(entry, finish_data(ctx), CAP)
++assert kind == 'STATICCALL' and err is None and top is None and outp == '0x' + word(1).hex()
++assert two_in[:100] == sel('verifyContext(bytes,address)') + word(64) + word(int(two['closing_module_address'], 16)) + word(L)
++assert two_in[100:100 + L] == single_in[100:100 + L] and len(two_in) == len(single_in) and not any(two_in[100 + L:])
++results['finish_tail_input_equals_single_except_padding'] = True
++# Altered contexts: every region of the recorded bytes, one bit or one word at a time.
++regions = {'register 0': 0, 'register middle': 32 * (AT // 64), 'last register': AT - 288 - 32, 'transcript state': AT - 288,
++           'transcript tail': AT - 1, 'statement word': AT, 'packet length word': AT + 32, 'packet magic': AT + 64,
++           'packet profile': AT + 64 + 6, 'first field': AT + 64 + 38, 'middle field': AT + 64 + 38 + 4 * (nf // 2),
++           'last field': AT + 64 + 38 + 4 * (nf - 1), 'first hash': AT + 64 + 38 + 4 * nf, 'last byte': L - 1}
++altered = {}
++for name, at in regions.items():
++    bad = bytearray(ctx); bad[at] ^= 1
++    ok, why = call(entry, finish_data(bytes(bad))); assert not ok and why == 'ContextNotPending()', (name, why); altered[name] = why
++swapped = bytearray(ctx); swapped[AT:AT + 32] = other
++ok, why = call(entry, finish_data(bytes(swapped))); assert not ok and why == 'ContextNotPending()', why; altered['statement replaced by another digest'] = why
++for name, bad in (('one byte short', ctx[:-1]), ('one byte long', ctx + b'\0'), ('empty', b'')):
++    ok, why = call(entry, finish_data(bad)); assert not ok and why == 'InvalidPacket()', (name, why); altered[name] = why
++results['altered_context_refusals'] = altered
++# The altered attempts as real transactions change nothing.
++bad = bytearray(ctx); bad[AT - 288] ^= 1
++rec = send(entry, finish_data(bytes(bad))); assert int(rec['status'], 16) == 0
++assert flag(entry, 'pending', key) and not verdict(entry, digest) and not verdict(entry, other)
++# 3. The honest finish, then replay.
++rec = send(entry, finish_data(ctx)); assert int(rec['status'], 16) == 1; results['finish_gas'] = int(rec['gasUsed'], 16)
++assert verdict(entry, digest) and not flag(entry, 'pending', key) and flag(entry, 'verified', digest)
++ok, out = call(entry, verify_data(packet, digest)); assert ok and out == word(1)
++assert not verdict(entry, other) and not flag(entry, 'verified', other), 'another statement became verified'
++ok, why = call(entry, finish_data(ctx)); assert not ok and why == 'ContextNotPending()', why; results['replayed_finish'] = why
++rec = send(entry, finish_data(ctx)); assert int(rec['status'], 16) == 0
++ok, why = call(entry, finish_data(swapped)); assert not ok and why == 'ContextNotPending()', why
++assert not verdict(entry, other)
++print('refusals:', json.dumps({k: results[k] for k in ('finish_without_begin', 'begin_other_digest', 'replayed_finish')}), flush=True)
++# Back to the empty storage of the fresh entry for the mutation suite.
++revert(base)
++assert not verdict(entry, digest) and not flag(entry, 'pending', key) and not flag(entry, 'verified', digest)
++
++# 4. Mutation suite, same draws as /root/w3/mutate.py.
++def native(p):
++    path = OUT / 'mutant.bin'; path.write_bytes(bytes(p))
++    r = subprocess.run([exporter, 'verify-packet', W, str(path), '--derived'], capture_output=True, text=True)
++    return 'accept' if 'native-accepted' in r.stdout else 'reject'
++def slots(x, acc):
++    if isinstance(x, dict):
++        if set(x) == {'f'}: acc.append(('f', x['f']))
++        elif set(x) == {'h'}: acc.append(('h', x['h']))
++        else: [slots(v, acc) for v in x.values()]
++    elif isinstance(x, list): [slots(v, acc) for v in x]
++    return acc
++def two_step(p, d, zero_runs=True):
++    """Outcome of begin then finish from a fresh snapshot: (stage, reason)."""
++    s = snapshot()
++    assert not flag(entry, 'verified', d)
++    try:
++        ok, out = call(entry, begin_data(p, d, zero_runs))
++        if not ok: return 'begin', out
++        c = out[64:64 + L]
++        rec = send(entry, begin_data(p, d, zero_runs)); assert int(rec['status'], 16) == 1, 'begin call passed but transaction failed'
++        assert flag(entry, 'pending', key_of(c))
++        ok, why = call(entry, finish_data(c))
++        rec = send(entry, finish_data(c)); status = int(rec['status'], 16)
++        assert status == int(ok), ('finish call and transaction disagree', why)
++        accepted = flag(entry, 'verified', d)
++        assert accepted == bool(status)
++        return ('accepted', 'verified') if accepted else ('finish', why)
++    finally:
++        revert(s)
++# The honest packet once more through the harness (it leaves no state behind).
++assert two_step(packet, digest) == ('accepted', 'verified'); assert two_step(packet, digest, False) == ('accepted', 'verified')
++s = m['schema']; b = s['bundle']
++sections = {'WHIR proof': b['whir_proof'], 'jagged commit': b['commit'], 'preceding commits': b.get('preceding_commits', []), 'jagged eval': b['jagged_eval'],
++            'reduction': b['reduction'], 'GKR': s['proof']['jagged_shard_proof']['logup_gkr_proof'], 'zerocheck': s['proof']['jagged_shard_proof']['zerocheck_proof'],
++            'openings': s['proof']['jagged_shard_proof']['opened_values']}
++random.seed(20261207); summary = {}; accepted = []; mismatches = []; native_checked = 0; native_disagree = []; reasons = {}
++start = time.time(); total = 0
++for name, sec in sections.items():
++    pool = slots(sec, [])
++    if not pool: summary[name] = dict(mutants=0); continue
++    picks = random.sample(pool, min(len(pool), count if name == 'WHIR proof' else max(10, count // 5)))
++    row = dict(mutants=len(picks), refused_at_begin=0, refused_at_finish=0, accepted=0)
++    for k, (kind, ix) in enumerate(picks):
++        bad = bytearray(packet)
++        if kind == 'f':
++            at = 38 + 4 * ix; v = int.from_bytes(bad[at:at + 4], 'little')
++            bad[at:at + 4] = ((v + random.randrange(1, 0x7f000001)) % 0x7f000001).to_bytes(4, 'little')
++        else:
++            at = 38 + 4 * nf + 32 * ix; bad[at + random.randrange(32)] ^= 1 << random.randrange(8)
++        stage, why = two_step(bad, digest); total += 1
++        reasons[stage + ': ' + why] = reasons.get(stage + ': ' + why, 0) + 1
++        if stage == 'accepted': row['accepted'] += 1; accepted.append((name, kind, ix)); print('TWO-STEP ACCEPTED', name, kind, ix, flush=True)
++        else: row['refused_at_' + stage] += 1
++        sv = single_verdict(bad, digest)
++        if (sv == 'accept') != (stage == 'accepted'): mismatches.append((name, kind, ix, sv, stage)); print('MISMATCH', name, kind, ix, sv, stage, flush=True)
++        if exporter and k % 10 == 0:
++            native_checked += 1; nv = native(bad)
++            if (nv == 'accept') != (stage == 'accepted'): native_disagree.append((name, kind, ix, nv, stage)); print('NATIVE DISAGREES', name, kind, ix, nv, stage, flush=True)
++    summary[name] = row
++    print(f'{name}: {json.dumps(row)} ({time.time() - start:.0f} s)', flush=True)
++extra = {'another statement digest': two_step(packet, other), 'truncated by 4 bytes': two_step(packet[:-4], digest, False),
++         'one byte appended': two_step(packet + b'\x00', digest, False)}
++assert all(v[0] != 'accepted' for v in extra.values())
++assert not verdict(entry, digest) and not verdict(entry, other)
++results.update(mutants=total, per_section=summary, accepted_mutants=accepted, mismatches_with_single=mismatches,
++               native_checked=native_checked, native_disagreements=native_disagree, refusal_reasons=reasons, extra_cases=extra,
++               seconds=round(time.time() - start))
++(OUT / 'twostep-check.json').write_text(json.dumps(results, indent=1) + '\n')
++print('SUMMARY', json.dumps({k: results[k] for k in ('mutants', 'per_section', 'accepted_mutants', 'mismatches_with_single', 'native_checked', 'native_disagreements', 'refusal_reasons', 'extra_cases')}), flush=True)
++assert not mismatches and not native_disagree, 'two-step outcome differs from the single-transaction or native verdict'
 diff --git a/contracts/ziren-shrink-verifier/native/whir_aot.py b/contracts/ziren-shrink-verifier/native/whir_aot.py
 index 93a4485..6605e26 100644
 --- a/contracts/ziren-shrink-verifier/native/whir_aot.py
@@ -5154,3 +5755,30 @@ index deba614..12d86fd 100644
 +        assert!(visit_skip_zerocheck(&mut proof, &mut Tape::writer(false, true)).is_err());
 +    }
  }
+diff --git a/scripts/build-native.py b/scripts/build-native.py
+index fccdc59..651bce6 100644
+--- a/scripts/build-native.py
++++ b/scripts/build-native.py
+@@ -24,6 +24,7 @@ def main():
+     parser.add_argument('--solc', required=True)
+     parser.add_argument('--plan', type=Path, help='optional external native.json for exact frozen boundaries and bytecode checks')
+     parser.add_argument('--fresh', action='store_true')
++    parser.add_argument('--two-step', action='store_true', help='settle in two transactions: begin records the exact WHIR context, finish runs the pinned tail on it')
+     parser.add_argument('--dry-run', action='store_true')
+     args = parser.parse_args()
+     if args.out.resolve().is_relative_to(ROOT):
+@@ -44,10 +45,14 @@ def main():
+         command.extend(['--plan', str(args.plan)])
+         if plan.get('aot_whir_tail', False):
+             command.append('--aot-whir-tail')
++        if plan.get('two_step'):
++            args.two_step = True
+     else:
+         command.extend(['--lazy-linear-products', '--aot-whir-tail'])
+     if args.fresh:
+         command.append('--fresh')
++    if args.two_step:
++        command.append('--two-step')
+     if args.dry_run:
+         import shlex
+         print(shlex.join(command))

@@ -35,7 +35,8 @@ contract NoToken {
 ///         program's key) the SP1 leg is real too: SP1's v6.1.0 Groth16 verifier and the proof in `sp1-proof.bin`
 ///         (`sp1-block/host --groth16`), over the Tacit Praxis ceremony's key with `SP1_KEY=praxis` (`SP1VerifierPraxis`; the
 ///         proof made with that key in SP1's Groth16 files) or over Succinct's otherwise; without it the SP1 leg is a stand-in
-///         that accepts anything.
+///         that accepts anything. With `ZIREN_TWO_STEP=true` the Ziren entry is a two-step build whose `begin` and `finish` have
+///         settled the proof before `STEP=land`, which then sends no Ziren packet.
 contract LandBlock is Script {
     uint256 constant UNIT = 1e10;
 
@@ -94,7 +95,8 @@ contract LandBlock is Script {
             l.deposits = vm.parseJsonBytes(json, ".deposits");
             l.exits = vm.parseJsonBytes(json, ".exits");
             bytes[] memory proofs = new bytes[](2);
-            proofs[0] = vm.readFileBinary(string.concat(dir, "/raw.bin"));
+            // a two-step shrink verifier has already settled the proof (`begin`, `finish`) and reads none of it here
+            proofs[0] = vm.envOr("ZIREN_TWO_STEP", false) ? bytes("") : vm.readFileBinary(string.concat(dir, "/raw.bin"));
             proofs[1] = vm.envOr("SP1_VKEY", bytes32(0)) == bytes32(0) ? bytes(hex"00") : vm.readFileBinary(string.concat(dir, "/sp1-proof.bin"));
             vm.warp(vm.parseJsonUint(json, ".time"));
             vm.startBroadcast(key);
