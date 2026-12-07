@@ -2,9 +2,8 @@
 pragma solidity 0.8.37;
 
 import {TacitBlocksV2} from "../src/TacitBlocksV2.sol";
-import {TacitV2Boxes} from "../src/TacitV2Boxes.sol";
+import {TacitV2Boxes, ILiveTacitChain} from "../src/TacitV2Boxes.sol";
 import {TacitV2Zap} from "../src/TacitV2Zap.sol";
-import {TacitV2MigrationBoxes, ILiveTacitChain} from "../src/TacitV2MigrationBoxes.sol";
 import {AcceptingVerifier, NoTurns, Signatures, IBalance} from "./TacitV2PeripheryMocks.sol";
 import {CompleteV1Migration} from "../script/CompleteV1Migration.s.sol";
 
@@ -121,8 +120,9 @@ struct V1PublicValues {
 /// On a mainnet fork (`forge test --match-path test/TacitV2PeripheryFork.t.sol --fork-url https://ethereum-rpc.publicnode.com`;
 /// skipped without one): the zap against the real DAI, wstETH and TAC permits, Permit2 and Lido's staking; and each v1 payout (a
 /// withdrawal from the v1 EVM pool, a tETH withdrawal from the confidential pool, an exit from the live Tacit chain) paying a box
-/// that then completes into a v2 deployed here with stub verifiers. The v1 contracts run as deployed, with only their proof checks
-/// stubbed (`vm.etch` of the verifier each calls): a real proof needs a note and its owner's key.
+/// that then completes, with its owner's signature, into a v2 deployed here with stub verifiers; the keeper script completes boxes
+/// from the signed completion. The v1 contracts run as deployed, with only their proof checks stubbed (`vm.etch` of the verifier
+/// each calls): a real proof needs a note and its owner's key.
 contract TacitV2PeripheryForkTest is Signatures {
     address constant TAC = 0xA1313eb9f3A445606D9583bcAc3ebeB56a858279;
     address constant DAI = 0x6B175474E89094C44Da98b954EedeAC495271d0F;
@@ -143,14 +143,16 @@ contract TacitV2PeripheryForkTest is Signatures {
 
     uint256 alicePk = uint256(keccak256("tacit-v2-periphery-fork-alice"));
     address alice;
+    /// The owners of the boxes v1 payouts pay: keys a wallet derives from its seed and the box's index.
+    uint256 ownerPk = uint256(keccak256("tacit-v2-periphery-fork-box-0"));
+    uint256 secondPk = uint256(keccak256("tacit-v2-periphery-fork-box-1"));
     address refund = makeAddr("refund");
     address keeper = makeAddr("keeper");
     address relayer = makeAddr("relayer");
 
     TacitBlocksV2 chain;
     TacitV2Zap zap;
-    TacitV2Boxes v2boxes;
-    TacitV2MigrationBoxes mboxes;
+    TacitV2Boxes boxes;
     uint256 bodies;
 
     function setUp() public {
@@ -166,8 +168,7 @@ contract TacitV2PeripheryForkTest is Signatures {
             [NONE, NONE, NONE, NONE]
         );
         zap = new TacitV2Zap(chain, PERMIT2);
-        v2boxes = new TacitV2Boxes(chain);
-        mboxes = new TacitV2MigrationBoxes(chain, ILiveTacitChain(LIVE));
+        boxes = new TacitV2Boxes(chain, ILiveTacitChain(LIVE));
         alice = vm.addr(alicePk);
         deal(DAI, alice, 100_000e18);
         deal(WSTETH, alice, 100e18);
@@ -274,8 +275,24 @@ contract TacitV2PeripheryForkTest is Signatures {
 
     // ── moving in from v1 ──
 
-    function _ethBoxIntent(uint256 amount, bytes32 body) internal view returns (TacitV2Boxes.Intent memory) {
-        return TacitV2Boxes.Intent(ETH_ASSET, amount, amount, body, refund, uint64(block.timestamp + 3 days));
+    /// The owner's signature (key `pk`) of a completion of its box of `asset` into the deposit (asset, amount, amount, body,
+    /// refund) with `tip` to `tipTo`, good until `until`.
+    function _sign(uint256 pk, bytes32 asset, uint256 amount, bytes32 body, uint256 tip, address tipTo, uint64 until)
+        internal
+        view
+        returns (bytes memory)
+    {
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, boxes.completeDigest(asset, amount, amount, body, refund, tip, tipTo, until));
+        return abi.encodePacked(r, s, v);
+    }
+
+    /// The keeper sends such a completion, good for three days.
+    function _complete(uint256 pk, bytes32 asset, uint256 amount, bytes32 body, uint256 tip, address tipTo) internal {
+        uint64 until = uint64(block.timestamp + 3 days);
+        bytes memory sig = _sign(pk, asset, amount, body, tip, tipTo, until);
+        address owner = vm.addr(pk);
+        vm.prank(keeper);
+        boxes.complete(asset, owner, amount, amount, body, refund, tip, tipTo, until, sig);
     }
 
     function _pendingRefund(bytes32 asset, uint256 shares, bytes32 body, uint256 amount) internal view returns (address r) {
@@ -302,20 +319,21 @@ contract TacitV2PeripheryForkTest is Signatures {
         pool.transact(a, b, c, pi, to, ext, relayer, fee, "", "");
     }
 
-    function test_fork_evmPoolEthWithdrawalPaysAV2BoxThatCompletes() public {
+    function test_fork_evmPoolEthWithdrawalPaysABoxThatCompletes() public {
+        // 0.2 ETH into v2 and 0.0001 ETH for whoever completes the box
         bytes32 body = bytes32(uint256(0xe1));
-        TacitV2Boxes.Intent memory i = _ethBoxIntent(2e7, body); // 0.2 ETH
-        address box = v2boxes.boxOf(i);
+        address box = boxes.boxOf(ETH_ASSET, vm.addr(ownerPk));
         uint256 poolBefore = EVM_POOL.balance;
         uint256 relayerBefore = relayer.balance;
-        _evmPoolWithdrawal(box, 0.2 ether, 0.0002 ether);
-        assertEq(box.balance, 0.2 ether, "the withdrawal paid the box");
+        _evmPoolWithdrawal(box, 0.2001 ether, 0.0002 ether);
+        assertEq(box.balance, 0.2001 ether, "the withdrawal paid the box");
         assertEq(relayer.balance - relayerBefore, 0.0002 ether);
-        assertEq(poolBefore - EVM_POOL.balance, 0.2002 ether);
-        vm.prank(keeper);
-        v2boxes.complete(i);
+        assertEq(poolBefore - EVM_POOL.balance, 0.2003 ether);
+        uint256 keeperBefore = keeper.balance;
+        _complete(ownerPk, ETH_ASSET, 2e7, body, 0.0001 ether, address(0));
         assertEq(_pendingRefund(ETH_ASSET, 2e7, body, 2e7), refund);
         assertEq(address(chain).balance, 0.2 ether);
+        assertEq(keeper.balance - keeperBefore, 0.0001 ether, "the tip the owner signed");
         assertEq(box.balance, 0);
     }
 
@@ -334,7 +352,7 @@ contract TacitV2PeripheryForkTest is Signatures {
         IConfidentialPool(V1_POOL).settle(abi.encode(pv), "", new bytes[](0));
     }
 
-    function test_fork_tethWithdrawalPaysAMigrationBoxThatCompletes() public {
+    function test_fork_tethWithdrawalPaysABoxThatCompletes() public {
         // tETH: the confidential pool's native ETH, registered with no token, 1e10 wei a unit (v2's unit of ETH too)
         (bool registered, address underlying, uint256 unitScale,, bool poolMinted, uint8 decimals) = IConfidentialPool(V1_POOL).assets(TETH);
         assertTrue(registered);
@@ -345,19 +363,16 @@ contract TacitV2PeripheryForkTest is Signatures {
         assertEq(IConfidentialPool(V1_POOL).canonicalTokenFor(TETH), address(0), "no tETH token");
         // 0.05 ETH into v2, and 0.0005 ETH for whoever completes the box
         bytes32 body = bytes32(uint256(0x7e7));
-        TacitV2MigrationBoxes.Intent memory i =
-            TacitV2MigrationBoxes.Intent(ETH_ASSET, 5e6, 5e6, body, refund, uint64(block.timestamp + 3 days), 0.0005 ether, address(0));
-        address box = mboxes.boxOf(i);
+        address box = boxes.boxOf(ETH_ASSET, vm.addr(ownerPk));
         uint256 v1Before = V1_POOL.balance;
         _tethWithdrawal(box, 5e6 + 0.0005 ether / UNIT);
         assertEq(box.balance, 0.0505 ether, "the withdrawal paid the box in ETH");
         assertEq(v1Before - V1_POOL.balance, 0.0505 ether);
         uint256 keeperBefore = keeper.balance;
-        vm.prank(keeper);
-        mboxes.complete(i);
+        _complete(ownerPk, ETH_ASSET, 5e6, body, 0.0005 ether, address(0));
         assertEq(_pendingRefund(ETH_ASSET, 5e6, body, 5e6), refund);
         assertEq(address(chain).balance, 0.05 ether);
-        assertEq(keeper.balance - keeperBefore, 0.0005 ether, "the intent's tip");
+        assertEq(keeper.balance - keeperBefore, 0.0005 ether, "the tip the owner signed");
         assertEq(box.balance, 0);
     }
 
@@ -407,63 +422,61 @@ contract TacitV2PeripheryForkTest is Signatures {
         ILiveChain l = ILiveChain(LIVE);
         assertEq(l.VERIFIER(), SP1_VERIFIER);
         uint256 liveBefore = IBalance(TAC).balanceOf(LIVE);
-        // to a TacitV2Boxes box: the exit lands, anyone sends its credit on, anyone completes the box
+        // the exit lands, anyone sends its credit on, and anyone completes the box
         bytes32 body = bytes32(uint256(0x7ac));
-        TacitV2Boxes.Intent memory i = TacitV2Boxes.Intent(TAC_ASSET, 1e10, 1e10, body, refund, uint64(block.timestamp + 3 days));
-        address box = v2boxes.boxOf(i);
+        address box = boxes.boxOf(TAC_ASSET, vm.addr(ownerPk));
         _liveExit(box, 1e10); // 100 TAC
         assertEq(l.owed(box), 1e10 * UNIT, "the exit credited the box");
-        vm.startPrank(keeper);
         l.withdraw(box);
-        v2boxes.complete(i);
-        vm.stopPrank();
+        _complete(ownerPk, TAC_ASSET, 1e10, body, 0, address(0));
         assertEq(_pendingRefund(TAC_ASSET, 1e10, body, 1e10), refund);
         assertEq(IBalance(TAC).balanceOf(address(chain)), 1e10 * UNIT);
-        // to a migration box with a tip: one call sends the credit on, makes the deposit and pays the tip
+        // or the completion sends the credit on itself: one call collects it, makes the deposit and pays the tip
         bytes32 body2 = bytes32(uint256(0x7ad));
-        TacitV2MigrationBoxes.Intent memory m =
-            TacitV2MigrationBoxes.Intent(TAC_ASSET, 2e10, 2e10, body2, refund, uint64(block.timestamp + 3 days), 1e18, address(0));
-        address mbox = mboxes.boxOf(m);
-        _liveExit(mbox, 2e10 + 1e8); // 200 TAC and 1 TAC for the keeper
+        address box2 = boxes.boxOf(TAC_ASSET, vm.addr(secondPk));
+        _liveExit(box2, 2e10 + 1e8); // 200 TAC and 1 TAC for the keeper
         uint256 keeperBefore = IBalance(TAC).balanceOf(keeper);
-        vm.prank(keeper);
-        mboxes.complete(m);
-        assertEq(l.owed(mbox), 0, "the credit was sent on");
+        _complete(secondPk, TAC_ASSET, 2e10, body2, 1e18, address(0));
+        assertEq(l.owed(box2), 0, "the credit was sent on");
         assertEq(_pendingRefund(TAC_ASSET, 2e10, body2, 2e10), refund);
-        assertEq(IBalance(TAC).balanceOf(keeper) - keeperBefore, 1e18, "the intent's tip");
+        assertEq(IBalance(TAC).balanceOf(keeper) - keeperBefore, 1e18, "the tip the owner signed");
         assertEq(IBalance(TAC).balanceOf(address(chain)), 3e10 * UNIT);
+        assertEq(IBalance(TAC).balanceOf(box2), 0);
         assertEq(liveBefore - IBalance(TAC).balanceOf(LIVE), 3e10 * UNIT + 1e18, "the live chain paid the exits and nothing more");
     }
 
+    /// The keeper script completes a box from the owner's signed completion alone: a TAC box an exit from the live chain paid (the
+    /// completion sends the credit on), and an ETH box a tETH withdrawal paid, its tip to the address the owner named.
     function test_fork_theKeeperScriptCompletesBoxes() public {
-        uint64 deadline = uint64(block.timestamp + 3 days);
-        // a TacitV2Boxes box for TAC that an exit from the live chain paid: the script sends the credit on and completes it
         bytes32 body = bytes32(uint256(0x5c1));
-        _liveExit(v2boxes.boxOf(TacitV2Boxes.Intent(TAC_ASSET, 4e9, 4e9, body, refund, deadline)), 4e9);
-        vm.setEnv("MIGRATION", vm.toString(address(0)));
-        vm.setEnv("BOXES", vm.toString(address(v2boxes)));
-        vm.setEnv("LIVE", vm.toString(LIVE));
+        address owner = vm.addr(ownerPk);
+        _liveExit(boxes.boxOf(TAC_ASSET, owner), 4e9);
+        uint64 until = uint64(block.timestamp + 3 days);
+        vm.setEnv("BOXES", vm.toString(address(boxes)));
         vm.setEnv("ASSET", "2");
+        vm.setEnv("OWNER", vm.toString(owner));
         vm.setEnv("SHARES", "4000000000");
         vm.setEnv("AMOUNT", "4000000000");
         vm.setEnv("BODY", vm.toString(body));
         vm.setEnv("REFUND", vm.toString(refund));
-        vm.setEnv("DEADLINE", vm.toString(uint256(deadline)));
+        vm.setEnv("TIP", "0");
+        vm.setEnv("TIP_TO", vm.toString(address(0)));
+        vm.setEnv("VALID_UNTIL", vm.toString(uint256(until)));
+        vm.setEnv("SIGNATURE", vm.toString(_sign(ownerPk, TAC_ASSET, 4e9, body, 0, address(0), until)));
         new CompleteV1Migration().run();
         assertEq(_pendingRefund(TAC_ASSET, 4e9, body, 4e9), refund);
-        // a migration box that a tETH withdrawal paid: the script completes it and the tip goes where the intent says
+        assertEq(ILiveChain(LIVE).owed(boxes.boxOf(TAC_ASSET, owner)), 0, "the credit was sent on");
+        // an ETH box a tETH withdrawal paid, the tip to the keeper the owner named
         bytes32 body2 = bytes32(uint256(0x5c2));
-        TacitV2MigrationBoxes.Intent memory m =
-            TacitV2MigrationBoxes.Intent(ETH_ASSET, 3e6, 3e6, body2, refund, deadline, 0.0001 ether, keeper);
-        _tethWithdrawal(mboxes.boxOf(m), 3e6 + 0.0001 ether / UNIT);
+        _tethWithdrawal(boxes.boxOf(ETH_ASSET, owner), 3e6 + 0.0001 ether / UNIT);
         uint256 keeperBefore = keeper.balance;
-        vm.setEnv("MIGRATION", vm.toString(address(mboxes)));
         vm.setEnv("ASSET", "1");
         vm.setEnv("SHARES", "3000000");
         vm.setEnv("AMOUNT", "3000000");
         vm.setEnv("BODY", vm.toString(body2));
         vm.setEnv("TIP", "100000000000000");
         vm.setEnv("TIP_TO", vm.toString(keeper));
+        vm.setEnv("SIGNATURE", vm.toString(_sign(ownerPk, ETH_ASSET, 3e6, body2, 0.0001 ether, keeper, until)));
         new CompleteV1Migration().run();
         assertEq(_pendingRefund(ETH_ASSET, 3e6, body2, 3e6), refund);
         assertEq(keeper.balance - keeperBefore, 0.0001 ether);

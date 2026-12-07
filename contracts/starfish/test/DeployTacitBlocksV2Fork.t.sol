@@ -4,6 +4,7 @@ pragma solidity 0.8.37;
 import {Test} from "forge-std/Test.sol";
 import {DeployTacitBlocksV2} from "../script/DeployTacitBlocksV2.s.sol";
 import {TacitBlocksV2} from "../src/TacitBlocksV2.sol";
+import {TacitV2Boxes} from "../src/TacitV2Boxes.sol";
 import {FixedTurns} from "../src/FixedTurns.sol";
 
 /// The two-step build's shape: `begin` and `finish`, no `step`.
@@ -16,7 +17,7 @@ contract TwoStepShape {
 /// The deploy script run whole on a mainnet fork (`--fork-url`, skipped without one): against Ethereum's own ops multisig, TAC,
 /// DAI, wstETH, Permit2 and the live Tacit chain, with the real generated streaming Ziren entry (its runtime code from
 /// `test/fixtures/ziren-streaming-entry.hex`) as the hash leg's verifier. Everything is wired as the script says, a deposit goes
-/// in, and each mainnet check refuses what it is there to refuse.
+/// in, a box completes into the chain with its owner's signature, and each mainnet check refuses what it is there to refuse.
 contract DeployTacitBlocksV2ForkTest is Test {
     DeployTacitBlocksV2 script;
     DeployTacitBlocksV2.Config c;
@@ -72,11 +73,10 @@ contract DeployTacitBlocksV2ForkTest is Test {
         assertEq(chain.DAI_CAP(), 1e12);
         assertEq(chain.WSTETH_CAP(), 1e9);
         assertEq(address(d.boxes.CHAIN()), address(chain));
+        assertEq(address(d.boxes.LIVE()), c.live);
+        assertEq(d.boxes.LIVE_TAC(), c.tac, "the live chain's TAC is the chain's");
         assertEq(address(d.zap.CHAIN()), address(chain));
         assertEq(address(d.zap.PERMIT2()), c.permit2);
-        assertEq(address(d.migration.CHAIN()), address(chain));
-        assertEq(address(d.migration.LIVE()), c.live);
-        assertEq(d.migration.LIVE_TAC(), c.tac, "the live chain's TAC is the chain's");
 
         // the deployed chain takes a deposit
         address refund = address(0xA11CE);
@@ -84,6 +84,24 @@ contract DeployTacitBlocksV2ForkTest is Test {
         (address r,,) = chain.pending(chain.depositKey(chain.ETH_ASSET(), 1e6, 1e6, bytes32(uint256(0xb0d1)), refund));
         assertEq(r, refund);
         assertEq(chain.pendingIn(chain.ETH_ASSET()), 1e6);
+
+        // and a box completes into it with its owner's signature, the tip to whoever sends the call
+        TacitV2Boxes boxes = d.boxes;
+        bytes32 eth = chain.ETH_ASSET();
+        (address owner, uint256 key) = makeAddrAndKey("box owner");
+        address box = boxes.boxOf(eth, owner);
+        vm.deal(box, 0.02 ether + 1e14);
+        uint64 until = uint64(block.timestamp + 1 days);
+        bytes32 body = bytes32(uint256(0xb0d2));
+        (uint8 v, bytes32 rr, bytes32 s) = vm.sign(key, boxes.completeDigest(eth, 2e6, 2e6, body, refund, 1e14, address(0), until));
+        address keeper = makeAddr("keeper");
+        uint256 before = keeper.balance;
+        vm.prank(keeper);
+        boxes.complete(eth, owner, 2e6, 2e6, body, refund, 1e14, address(0), until, abi.encodePacked(rr, s, v));
+        (r,,) = chain.pending(chain.depositKey(eth, 2e6, 2e6, body, refund));
+        assertEq(r, refund);
+        assertEq(keeper.balance - before, 1e14);
+        assertEq(box.balance, 0);
     }
 
     function test_fork_eachMainnetCheckRefusesWhatItIsFor() public {

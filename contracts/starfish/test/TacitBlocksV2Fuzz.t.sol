@@ -3,7 +3,7 @@ pragma solidity 0.8.37;
 
 import {Test} from "forge-std/Test.sol";
 import {TacitBlocksV2} from "../src/TacitBlocksV2.sol";
-import {TacitV2Boxes} from "../src/TacitV2Boxes.sol";
+import {TacitV2Boxes, ILiveTacitChain} from "../src/TacitV2Boxes.sol";
 import {BlockVerifierStub, TurnsStub, TokenV2} from "./TacitBlocksV2.t.sol";
 
 /// @notice What the fuzz and invariant tests share: a chain with two stub verifiers, three tokens, and blocks whose public words
@@ -212,7 +212,8 @@ abstract contract V2Fixture is Test {
 
 /// @notice Fuzz tests of TacitBlocksV2's own rules, each against an outcome written apart from the contract: what a deposit takes,
 ///         when a reclaim pays, what `force` queues, what `withdraw` pays, when a verifier drops, and what `land` refuses before
-///         any proof is asked; and of TacitV2Boxes: complete until the deadline, refund after. Runs: FOUNDRY_FUZZ_RUNS (default 256).
+///         any proof is asked; and of TacitV2Boxes: only the owner's signature moves a box, a completion only while it is good, and
+///         nothing to a dead end. Runs: FOUNDRY_FUZZ_RUNS (default 256).
 contract TacitBlocksV2FuzzTest is V2Fixture {
     function setUp() public {
         _base();
@@ -915,20 +916,23 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         assertEq(chain.disabled(), 2);
     }
 
-    /// A box completes up to and at its deadline, and goes back (to anyone's call but its refund address's) only after it.
-    function test_aBoxsDeadlineAtItsEdge() public {
-        TacitV2Boxes boxes = new TacitV2Boxes(chain);
-        TacitV2Boxes.Intent memory it = TacitV2Boxes.Intent(DAI, 1e8, 1e8, _body("box"), alice, uint64(T0 + 1 days));
-        dai.mint(boxes.boxOf(it), 2e8 * UNIT);
+    /// A completion is good up to and at the time its owner signed it good until, and refused a second after; the owner's reclaim
+    /// then takes what the box holds.
+    function test_aSignatureAtItsEdge() public {
+        TacitV2Boxes boxes = _boxes();
+        address owner = vm.addr(BOX_KEY);
+        dai.mint(boxes.boxOf(DAI, owner), 2e8 * UNIT);
+        uint64 until = uint64(T0 + 1 days);
+        bytes memory early = _completeSig(boxes, BOX_KEY, DAI, 1e8, _body("early"), alice, 0, address(0), until);
+        bytes memory late = _completeSig(boxes, BOX_KEY, DAI, 1e8, _body("late"), alice, 0, address(0), until);
         vm.warp(T0 + 1 days);
-        vm.expectRevert(TacitV2Boxes.TooEarly.selector);
-        boxes.reclaim(it, address(dai));
-        boxes.complete(it);
+        boxes.complete(DAI, owner, 1e8, 1e8, _body("early"), alice, 0, address(0), until, early);
         vm.warp(T0 + 1 days + 1);
-        vm.expectRevert(TacitV2Boxes.TooLate.selector);
-        boxes.complete(it);
-        boxes.reclaim(it, address(dai));
-        assertEq(dai.balanceOf(alice), 1e8 * UNIT, "what was paid over the amount goes back");
+        vm.expectRevert(TacitV2Boxes.Expired.selector);
+        boxes.complete(DAI, owner, 1e8, 1e8, _body("late"), alice, 0, address(0), until, late);
+        bytes memory back = _reclaimSig(boxes, BOX_KEY, DAI, address(dai), alice, uint64(T0 + 1 days + 1));
+        boxes.reclaim(DAI, owner, address(dai), alice, uint64(T0 + 1 days + 1), back);
+        assertEq(dai.balanceOf(alice), 1e8 * UNIT, "what the completion left");
     }
 
     /// Each cap holds to the unit, counting what the chain holds for notes and not what is pending: a deposit up to it is taken and
@@ -1054,62 +1058,83 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
 
     // ── boxes ──
 
-    /// A box completes into exactly its deposit until its deadline (anyone may complete it, the refund address gets the deposit's
-    /// reclaim) and after it only pays its whole balance back to its refund address; what is paid over the amount stays for that.
-    function testFuzz_aBoxCompletesUntilItsDeadlineThenOnlyRefunds(uint256 assetN, uint256 amount, uint256 deadlineIn, uint256 later, uint256 extra, bool short) public {
-        TacitV2Boxes boxes = new TacitV2Boxes(chain);
+    /// The key of the boxes' owner in these tests.
+    uint256 constant BOX_KEY = uint256(keccak256("tacit-v2-fuzz-box-owner"));
+
+    function _boxes() internal returns (TacitV2Boxes) {
+        return new TacitV2Boxes(chain, ILiveTacitChain(address(0)));
+    }
+
+    /// `key`'s signature of a completion into the deposit (asset, amount, amount, body, refund) with `tip` to `tipTo`.
+    function _completeSig(TacitV2Boxes boxes, uint256 key, bytes32 asset, uint256 amount, bytes32 body, address refund, uint256 tip, address tipTo, uint64 until) internal view returns (bytes memory) {
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, boxes.completeDigest(asset, amount, amount, body, refund, tip, tipTo, until));
+        return abi.encodePacked(r, s, v);
+    }
+
+    /// `key`'s signature of a reclaim of all of `token` to `to`.
+    function _reclaimSig(TacitV2Boxes boxes, uint256 key, bytes32 asset, address token, address to, uint64 until) internal view returns (bytes memory) {
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, boxes.reclaimDigest(asset, token, to, until));
+        return abi.encodePacked(r, s, v);
+    }
+
+    /// A box completes into exactly the deposit its owner signed, paying the tip it signed, while the signature is good (anyone may
+    /// send it, the refund address gets the deposit's reclaim), and not after; what the box held above the deposit and the tip, or
+    /// all of it when it did not complete, goes where the owner's reclaim says, at any time.
+    function testFuzz_aBoxCompletesWhileItsSignatureIsGood(uint256 assetN, uint256 amount, uint256 validFor, uint256 later, uint256 extra, uint256 tip, bool short) public {
+        TacitV2Boxes boxes = _boxes();
+        address owner = vm.addr(BOX_KEY);
         bytes32 asset = bytes32(bound(assetN, 1, 4));
         amount = bound(amount, 1, 1e12);
-        deadlineIn = bound(deadlineIn, 0, 30 days);
+        validFor = bound(validFor, 0, 30 days);
         later = bound(later, 0, 60 days);
         extra = bound(extra, 0, 1e20);
-        TacitV2Boxes.Intent memory it = TacitV2Boxes.Intent(asset, amount, amount, _body("box"), alice, uint64(T0 + deadlineIn));
-        address box = boxes.boxOf(it);
-        uint256 paid = short ? amount * UNIT - 1 : amount * UNIT + extra;
+        tip = bound(tip, 0, 1e18);
+        address box = boxes.boxOf(asset, owner);
+        uint256 paid = short ? amount * UNIT + tip - 1 : amount * UNIT + tip + extra;
         if (asset == ETH) vm.deal(box, paid);
         else _token(asset).mint(box, paid);
+        uint64 until = uint64(T0 + validFor);
+        bytes memory sig = _completeSig(boxes, BOX_KEY, asset, amount, _body("box"), alice, tip, bob, until);
         vm.warp(T0 + later);
-        bool open = T0 + later <= T0 + deadlineIn;
-        if (!open) vm.expectRevert(TacitV2Boxes.TooLate.selector);
+        bool good = later <= validFor;
+        if (!good) vm.expectRevert(TacitV2Boxes.Expired.selector);
         else if (short) vm.expectRevert();
-        boxes.complete(it);
-        if (open && !short) {
+        boxes.complete(asset, owner, amount, amount, _body("box"), alice, tip, bob, until, sig);
+        if (good && !short) {
             assertEq(_pendingRefund(asset, amount, _body("box"), amount, alice), alice);
             assertEq(_balance(asset, box), extra);
+            assertEq(_balance(asset, bob), tip, "the tip, where the owner named it");
             assertEq(_balance(asset, address(chain)), amount * UNIT);
             assertEq(_balance(asset, address(boxes)), 0, "the boxes contract keeps nothing");
         }
         uint256 left = _balance(asset, box);
-        uint256 before = _balance(asset, alice);
+        uint256 before = _balance(asset, carol);
         address token = asset == ETH ? address(0) : address(_token(asset));
-        if (open) vm.expectRevert(TacitV2Boxes.TooEarly.selector);
-        boxes.reclaim(it, token);
-        if (!open) {
-            assertEq(_balance(asset, alice) - before, left, "the whole balance goes back");
-            assertEq(_balance(asset, box), 0);
-        }
+        bytes memory back = _reclaimSig(boxes, BOX_KEY, asset, token, carol, uint64(T0 + later));
+        boxes.reclaim(asset, owner, token, carol, uint64(T0 + later), back);
+        assertEq(_balance(asset, carol) - before, left, "the whole balance goes where the owner says");
+        assertEq(_balance(asset, box), 0);
     }
 
-    struct EarlyCase {
+    struct ReclaimCase {
         uint256 assetN;
         uint256 why;
         address caller;
         uint256 at;
         uint256 paid;
+        uint256 signer;
     }
 
-    /// Before its deadline a box goes back to its refund address at that address's own call, and at anyone's once it can no longer
-    /// complete with the token asked for: the chain retired, its terms stale at the chain's rate, terms no deposit can have (a share
-    /// count of nothing, a body hash no spend has), a token other than the one the chain takes for its asset, or TAC from before a
-    /// switch. Otherwise it goes back only after the deadline. It pays its whole balance of that token.
-    function testFuzz_aBoxGoesBackEarlyOnlyToItsRefundOrOnceItCannotComplete(EarlyCase memory c) public {
-        TacitV2Boxes boxes = new TacitV2Boxes(chain);
-        // 0 it can complete, 1 retired, 2 stale, 3 shares of nothing, 4 a body no spend has, 5 another token, 6 TAC from before a switch
-        uint256 why = c.why % 7;
-        bytes32 asset = why == 6 ? TAC : bytes32(bound(c.assetN, 1, 4));
-        bytes32 body = why == 4 ? _body("box") | bytes32(uint256(1 << 255)) : _body("box");
-        TacitV2Boxes.Intent memory it = TacitV2Boxes.Intent(asset, why == 3 ? 0 : 1e8, 1e8, body, alice, uint64(T0 + 10 days));
-        address box = boxes.boxOf(it);
+    /// Whatever the chain's state (the box could complete, the chain retired, terms at the old rate stale, a token the chain does not
+    /// take for the box's asset, TAC from before a switch), the owner's reclaim sends the box's whole balance of the token where it
+    /// says, at any time, by anyone's call; another key's signature moves nothing.
+    function testFuzz_onlyTheOwnersSignatureMovesABox(ReclaimCase memory c) public {
+        TacitV2Boxes boxes = _boxes();
+        address owner = vm.addr(BOX_KEY);
+        // 0 it can complete, 1 retired, 2 stale, 3 another token, 4 TAC from before a switch
+        uint256 why = c.why % 5;
+        bytes32 asset = why == 4 ? TAC : bytes32(bound(c.assetN, 1, 4));
+        address box = boxes.boxOf(asset, owner);
         uint256 paid = bound(c.paid, 1, 1e20);
         if (asset == ETH) vm.deal(box, paid);
         else _token(asset).mint(box, paid);
@@ -1119,25 +1144,27 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
             chain.retire(address(v1));
         } else if (why == 2) {
             _setPool(asset, 2e8, 1e8, T0); // a share worth more than a unit
-        } else if (why == 5) {
+        } else if (why == 3) {
             token = asset == DAI ? address(wst) : address(dai);
             TokenV2(token).mint(box, paid);
-        } else if (why == 6) {
+        } else if (why == 4) {
             vm.prank(gov);
             chain.switchTac();
         }
-        uint256 at = T0 + bound(c.at, 0, 20 days);
+        uint256 at = T0 + bound(c.at, 0, 400 days);
         vm.warp(at);
-        if ((c.why / 7) % 3 == 0) c.caller = alice;
-        bool refused = at <= T0 + 10 days && c.caller != alice && why == 0;
+        uint256 key = c.signer % 3 == 0 ? uint256(keccak256("someone else")) : BOX_KEY;
+        bytes memory sig = _reclaimSig(boxes, key, asset, token, carol, uint64(at));
         uint256 left = _bal(token, box);
-        uint256 before = _bal(token, alice);
+        uint256 before = _bal(token, carol);
         vm.prank(c.caller);
-        if (refused) vm.expectRevert(TacitV2Boxes.TooEarly.selector);
-        boxes.reclaim(it, token);
-        if (!refused) {
-            assertEq(_bal(token, alice) - before, left, "the whole balance goes back");
+        if (key != BOX_KEY) vm.expectRevert(TacitV2Boxes.WrongSigner.selector);
+        boxes.reclaim(asset, owner, token, carol, uint64(at), sig);
+        if (key == BOX_KEY) {
+            assertEq(_bal(token, carol) - before, left, "the whole balance goes back");
             assertEq(_bal(token, box), 0);
+        } else {
+            assertEq(_bal(token, box), left, "nothing moved");
         }
     }
 
@@ -1145,33 +1172,38 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         return token == address(0) ? who.balance : TokenV2(token).balanceOf(who);
     }
 
-    /// No box may name a refund address that could not pass a refund on (none, the boxes contract, the chain, or a token the chain
-    /// holds: TAC before and after a switch, DAI, wstETH) or a deadline more than MAX_WAIT ahead: its address is refused and it
-    /// cannot complete. One that may completes into the deposit it names.
-    function testFuzz_aBoxNeedsARefundThatCanPassItOnAndANearDeadline(uint256 kind, uint256 deadlineIn, bool switched) public {
-        TacitV2Boxes boxes = new TacitV2Boxes(chain);
+    /// No completion names a refund or a tip address, and no reclaim an address, that could not pass on what it gets (no one for a
+    /// refund or a reclaim, the boxes contract, the chain, or a token the chain holds: TAC before and after a switch, DAI, wstETH);
+    /// one that can completes or reclaims, and a tip named to no one goes to whoever sends the call.
+    function testFuzz_aBoxNeverPaysADeadEnd(uint256 kind, uint256 which, bool switched) public {
+        TacitV2Boxes boxes = _boxes();
         if (switched) {
             vm.prank(gov);
             chain.switchTac();
         }
+        address owner = vm.addr(BOX_KEY);
         address[7] memory bad = [address(0), address(boxes), address(chain), address(tac), chain.tacToken(), address(dai), address(wst)];
         uint256 k = kind % 8;
-        deadlineIn = bound(deadlineIn, 0, 60 days);
-        TacitV2Boxes.Intent memory it = TacitV2Boxes.Intent(DAI, 1e8, 1e8, _body("box"), k < 7 ? bad[k] : alice, uint64(T0 + deadlineIn));
-        if (k < 7 || deadlineIn > 30 days) {
-            vm.expectRevert(TacitV2Boxes.BadIntent.selector);
-            boxes.boxOf(it);
-            vm.expectRevert(TacitV2Boxes.BadIntent.selector);
-            boxes.complete(it);
-            if (k == 0) {
-                vm.expectRevert(TacitV2Boxes.BadIntent.selector);
-                boxes.reclaim(it, address(dai));
+        address a = k < 7 ? bad[k] : bob;
+        dai.mint(boxes.boxOf(DAI, owner), 1e8 * UNIT + 1e18);
+        uint64 until = uint64(T0 + 1 days);
+        uint256 w = which % 3; // 0 the refund, 1 the tip address, 2 a reclaim's address
+        bool refused = w == 1 ? a != address(0) && k < 7 : k < 7;
+        if (w < 2) {
+            address refund = w == 0 ? a : alice;
+            address tipTo = w == 1 ? a : address(0);
+            bytes memory sig = _completeSig(boxes, BOX_KEY, DAI, 1e8, _body("box"), refund, 1e18, tipTo, until);
+            if (refused) vm.expectRevert(TacitV2Boxes.DeadEnd.selector);
+            boxes.complete(DAI, owner, 1e8, 1e8, _body("box"), refund, 1e18, tipTo, until, sig);
+            if (!refused) {
+                assertEq(_pendingRefund(DAI, 1e8, _body("box"), 1e8, refund), refund);
+                assertEq(dai.balanceOf(tipTo == address(0) ? address(this) : tipTo), 1e18, "the tip");
             }
-            return;
+        } else {
+            bytes memory sig = _reclaimSig(boxes, BOX_KEY, DAI, address(dai), a, until);
+            if (refused) vm.expectRevert(TacitV2Boxes.DeadEnd.selector);
+            boxes.reclaim(DAI, owner, address(dai), a, until, sig);
+            if (!refused) assertEq(dai.balanceOf(a), 1e8 * UNIT + 1e18);
         }
-        address box = boxes.boxOf(it);
-        dai.mint(box, 1e8 * UNIT);
-        boxes.complete(it);
-        assertEq(_pendingRefund(DAI, 1e8, _body("box"), 1e8, alice), alice);
     }
 }

@@ -479,8 +479,8 @@ fn lander() -> Lander {
 
 /// A wallet made for its landing contract pays none of the addresses beside it that keep what they are paid: no exit goes to the
 /// contract, a token it holds (TAC, the TAC it switches to, DAI, wstETH) or the boxes contract, and no deposit or box names one for
-/// its refund, nor does a box reclaim to one; nor to the zero address. Its spends are otherwise those of a wallet made for the same
-/// binding.
+/// its refund, nor does a box reclaim to one or name one for its tip; nor the zero address, except as a box's tip address, which
+/// pays whoever sends the call. Its spends are otherwise those of a wallet made for the same binding.
 #[test]
 fn a_wallet_never_pays_its_landing_contract_a_token_or_the_boxes_contract() {
     let w = world();
@@ -496,9 +496,13 @@ fn a_wallet_never_pays_its_landing_contract_a_token_or_the_boxes_contract() {
     for (to, what) in [(l.lander, "the landing contract"), (l.tac, "TAC"), (l.switched_tac, "the switched TAC"), (l.dai, "DAI"), (l.wsteth, "wstETH"), (l.boxes, "the boxes contract"), ([0; 20], "the zero address")] {
         assert!(alice.exit(&eth, to, 1_000_000, eth.least_fee()).is_err(), "an exit to {what}");
         assert!(alice.deposit(&tac, shares, 50_000_000, 0, 0, to).is_err(), "a refund to {what}");
-        assert!(alice.complete_box(&b, &tac, shares, 50_000_000, 0, to, 1).is_err(), "a box's refund to {what}");
+        assert!(alice.complete_box(&b, &tac, shares, 50_000_000, 0, to, 0, [0; 20], 1).is_err(), "a box's refund to {what}");
         assert!(alice.reclaim_box(&b, l.tac, to, 1).is_err(), "a box reclaimed to {what}");
+        if to != [0; 20] {
+            assert!(alice.complete_box(&b, &tac, shares, 50_000_000, 0, REFUND, 1, to, 1).is_err(), "a box's tip to {what}");
+        }
     }
+    assert!(alice.complete_box(&b, &tac, shares, 50_000_000, 0, REFUND, 1, [0; 20], 1).is_ok(), "a tip to whoever sends the call");
     let out = alice.exit(&eth, OUT_TO, 1_000_000, eth.least_fee()).unwrap();
     assert_eq!(out.spend, w.alice.exit(&eth, OUT_TO, 1_000_000, eth.least_fee()).unwrap().spend);
     assert!(alice.deposit(&tac, shares, 50_000_000, 0, 0, REFUND).is_ok());
@@ -741,16 +745,23 @@ fn a_funded_box_is_found_from_the_seed_alone_and_completes() {
     assert_eq!(found, vec![made[2]], "the funded box, found from the seed");
     assert_eq!(restored.counters().1, 3, "the next box past the one found");
     assert!(Wallet::at(&[2; 32], &l).find_boxes(5, funded).unwrap().is_empty(), "not another wallet's");
-    // it completes into a deposit of what it holds, at the rate now, signed by the box's owner
+    // it completes into a deposit of what it holds less a tip for whoever completes it, at the rate now, signed by the box's owner
     let t = terms(&w.leader.state, ETH);
-    let amount = (paid[&made[2].address] / 10_000_000_000) as u64;
+    let tip = 100_000_000_000_000u128; // 0.0001 ETH, in wei
+    let amount = ((paid[&made[2].address] - tip) / 10_000_000_000) as u64;
     let shares = t.bought(amount, 10);
-    let (d, call) = restored.complete_box(&found[0], &t, shares, amount, 0, REFUND, 1_900_000_000).unwrap();
+    let (d, call) = restored.complete_box(&found[0], &t, shares, amount, 0, REFUND, tip, [0; 20], 1_900_000_000).unwrap();
     assert_eq!((call.owner, call.shares, call.amount, call.body, call.refund), (made[2].owner, shares, amount, d.spend.body, REFUND));
+    assert_eq!((call.tip, call.tip_to), (tip, [0; 20]));
     assert_eq!(signer(&contract.complete_digest(&call), &call.signature), Some(made[2].owner));
-    let mut forged = call;
-    forged.refund = OUT_TO;
-    assert_ne!(signer(&contract.complete_digest(&forged), &call.signature), Some(made[2].owner), "the signature covers the refund");
+    for (k, mut forged) in [call; 3].into_iter().enumerate() {
+        match k {
+            0 => forged.refund = OUT_TO,
+            1 => forged.tip += 1,
+            _ => forged.tip_to = OUT_TO,
+        }
+        assert_ne!(signer(&contract.complete_digest(&forged), &call.signature), Some(made[2].owner), "the signature covers the refund and the tip");
+    }
     let other = BoxesContract { chain_id: 1, ..contract };
     assert_ne!(signer(&other.complete_digest(&call), &call.signature), Some(made[2].owner), "and the chain");
     assert_eq!(d.deposit.unwrap().record(), blk::deposit_record(&asset_word(ETH), shares, &call.body, amount));
@@ -771,15 +782,16 @@ fn a_funded_box_is_found_from_the_seed_alone_and_completes() {
 }
 
 /// Fixed vectors for the boxes contract (seed 07…07, the test lander): box 0's owner and address, the EIP-712 domain, and the two
-/// digests and signatures of a completion and a reclaim. Solidity's keccak256, abi.encode, CREATE2 and ecrecover give the same
-/// values (the contract's test checks them).
+/// digests and signatures of a completion with a tip and a reclaim. The contract gives the same values: `TacitV2BoxesVectorsTest`
+/// (contracts/starfish/test/TacitV2Boxes.t.sol) deploys it at the test lander's boxes address on chain 31337, checks each one, and
+/// completes and reclaims the box with these signatures.
 #[test]
 fn box_vectors() {
     let l = lander();
     let c = l.boxes_contract();
     let w = Wallet::at(&[7; 32], &l);
     let b = w.box_at(0, ETH).unwrap();
-    let complete = BoxComplete { asset: asset_word(ETH), owner: b.owner, shares: 1_000, amount: 1_000, body: [0x2a; 32], refund: REFUND, valid_until: 1_900_000_000, signature: [0; 65] };
+    let complete = BoxComplete { asset: asset_word(ETH), owner: b.owner, shares: 1_000, amount: 1_000, body: [0x2a; 32], refund: REFUND, tip: 100_000_000_000_000, tip_to: [0x71; 20], valid_until: 1_900_000_000, signature: [0; 65] };
     let reclaim = BoxReclaim { asset: asset_word(ETH), owner: b.owner, token: [0; 20], to: OUT_TO, valid_until: 1_900_000_000, signature: [0; 65] };
     let sig = |d: &[u8; 32]| crate::boxes::sign(&w.keys.box_root.key(0), d);
     let lines = [
@@ -793,7 +805,7 @@ fn box_vectors() {
         "owner e4a337b2e6ee0cab4f5fe42381ada5780e12b2b0",
         "box f4012912c8248d80022d4674fa8fd2f85171cd46",
         "domain 6b6494d1d6f75e84efb22c2ba4c454b09222b65cca856626f7eb0fcd25fa02ec",
-        "complete 6a13037c34f9f6470f23898ec5c2212b146bfa3242309539dbeed83f67a12dca 6214becd0cb5b9d4a7c25869ce770b77fae9f672100f4ff152402ac3746e01c4207196dc114be70656be38d28846e826ece0a01cd437e4e1c3627edc7f6250471c",
+        "complete d112618492fc4b12409cdffa5e2405f30de2d25634339a33c51064d899aea9b1 bf7a540d7c885d592ff107124cbe430b308708a0a382c5e8aaf89feef9f4460051a986e46ef941fcf2033d666e396abaf7b62f4ed08eeaa4bfa44d3a6cc70d4c1c",
         "reclaim f60c129019b5dba85d93affa6bc1386fa1765f227ab52c608c3e8be4f6e6accf 9cbefc0f2d9a779fb4cd35c6d1f1f834534b5b879248ddc700f4374e2f9f97122a477d3e2e1ed7fdf1986c9c009cc5b428e50b2241bde92211389f5b8988465d1b",
     ];
     assert_eq!(lines.to_vec(), want.map(String::from).to_vec());

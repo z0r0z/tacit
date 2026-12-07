@@ -6,7 +6,7 @@ import {ERC20} from "solady/tokens/ERC20.sol";
 import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
 import {IBlockVerifier, ITurns} from "../src/TacitBlocksV2.sol";
 
-/// Mocks and signing helpers for the zap and migration box tests: their own, so these tests stand apart from the chain's.
+/// Mocks and signing helpers for the zap and box tests: their own, so these tests stand apart from the chain's.
 
 interface IBalance {
     function balanceOf(address who) external view returns (uint256);

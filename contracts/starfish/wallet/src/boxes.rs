@@ -7,11 +7,11 @@
 //! for the salt keccak256(abi.encode(asset, owner)), so a wallet's boxes are the addresses it derives for indices 0, 1, 2, … in the
 //! four assets, and a wallet restored from the seed finds every funded box by reading their balances (`Wallet::find_boxes`).
 //!
-//! Nothing else about a box is fixed in advance: the deposit it completes into (shares, amount, body, refund) is chosen when it
-//! completes, at the rate then, and the owner's key signs it (`Complete`, EIP-712); the same key signs a reclaim of whatever the
-//! box holds of a token to an address it names (`Reclaim`), at any time. A rate that moves before a box completes, a retired chain
-//! or a switched TAC therefore strands nothing: the owner signs a new completion or a reclaim. Each signature names the time it
-//! is good until, and the boxes contract takes each one once.
+//! Nothing else about a box is fixed in advance: the deposit it completes into (shares, amount, body, refund) and a tip for whoever
+//! completes it are chosen when it completes, at the rate then, and the owner's key signs them (`Complete`, EIP-712); the same key
+//! signs a reclaim of whatever the box holds of a token to an address it names (`Reclaim`), at any time. A rate that moves before a
+//! box completes, a retired chain or a switched TAC therefore strands nothing: the owner signs a new completion or a reclaim. Each
+//! signature names the time it is good until, and the boxes contract takes each one once.
 
 use k256::ecdsa::{RecoveryId, Signature, SigningKey, VerifyingKey};
 use k256::elliptic_curve::sec1::ToSec1Point;
@@ -39,9 +39,10 @@ fn word(a: &[u8; 20]) -> [u8; 32] {
     w
 }
 
-fn uint(x: u64) -> [u8; 32] {
+/// An unsigned integer as a 32-byte ABI word.
+fn uint(x: impl Into<u128>) -> [u8; 32] {
     let mut w = [0u8; 32];
-    w[24..].copy_from_slice(&x.to_be_bytes());
+    w[16..].copy_from_slice(&x.into().to_be_bytes());
     w
 }
 
@@ -69,7 +70,7 @@ pub struct BoxesContract {
 
 /// EIP-712's domain type, and the two messages a box's owner signs.
 pub const DOMAIN_TYPE: &str = "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)";
-pub const COMPLETE_TYPE: &str = "Complete(bytes32 asset,uint256 shares,uint256 amount,bytes32 body,address refund,uint64 validUntil)";
+pub const COMPLETE_TYPE: &str = "Complete(bytes32 asset,uint256 shares,uint256 amount,bytes32 body,address refund,uint256 tip,address tipTo,uint64 validUntil)";
 pub const RECLAIM_TYPE: &str = "Reclaim(bytes32 asset,address token,address to,uint64 validUntil)";
 
 impl BoxesContract {
@@ -90,10 +91,11 @@ impl BoxesContract {
         keccak(&[&[0x19, 0x01], &self.domain(), message])
     }
 
-    /// The digest a box's owner signs to complete it into the deposit `deposit(asset, shares, amount, body, refund)`.
+    /// The digest a box's owner signs to complete it into the deposit `deposit(asset, shares, amount, body, refund)`, paying `tip`
+    /// base units of the asset's token to `tip_to` (zero: whoever sends the call).
     pub fn complete_digest(&self, c: &BoxComplete) -> [u8; 32] {
         let t = keccak(&[COMPLETE_TYPE.as_bytes()]);
-        self.digest(&keccak(&[&t, &c.asset, &uint(c.shares), &uint(c.amount), &c.body, &word(&c.refund), &uint(c.valid_until)]))
+        self.digest(&keccak(&[&t, &c.asset, &uint(c.shares), &uint(c.amount), &c.body, &word(&c.refund), &uint(c.tip), &word(&c.tip_to), &uint(c.valid_until)]))
     }
 
     /// The digest a box's owner signs to send the box's whole balance of `token` (zero: ETH) to `to`.
@@ -112,8 +114,9 @@ pub struct BoxRef {
     pub address: [u8; 20],
 }
 
-/// `TacitV2Boxes.complete(asset, owner, shares, amount, body, refund, validUntil, signature)`: the box of `asset` owned by `owner`
-/// makes the deposit, which `refund` gets back if no block takes it in.
+/// `TacitV2Boxes.complete(asset, owner, shares, amount, body, refund, tip, tipTo, validUntil, signature)`: the box of `asset` owned
+/// by `owner` makes the deposit, which `refund` gets back if no block takes it in, and pays `tip` base units of the asset's token
+/// (1e-18 of a token, not value units) to `tip_to`, or to whoever sends the call when `tip_to` is zero.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BoxComplete {
     pub asset: [u8; 32],
@@ -122,6 +125,8 @@ pub struct BoxComplete {
     pub amount: u64,
     pub body: [u8; 32],
     pub refund: [u8; 20],
+    pub tip: u128,
+    pub tip_to: [u8; 20],
     pub valid_until: u64,
     /// r ‖ s ‖ v, s at most half the group order and v 27 or 28.
     pub signature: [u8; 65],

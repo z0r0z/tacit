@@ -75,7 +75,7 @@ tree (same genesis root as the live chain), the note tree's frontier, the share 
    within u64 value units, the block program's counts, and a deposit must buy its shares at the rate when it is made (one the rate
    has since passed goes back at once).
 5. **Retirement.** The ops multisig may name a successor once; from then on deposits are refused, while blocks and exits go on.
-   Users move by exiting into the successor's deposit boxes, each of whose addresses fixes the deposit made there, so what an exit
+   Users move by exiting into their own deposit boxes at the successor, which only their owner's signature moves, so what an exit
    pays the successor is always someone's.
 6. **The TAC switch.** Once, at once, the ops multisig may switch the chain to a new TAC (`switchTac`): v2 makes a token whose
    whole fixed supply, what the chain owes in TAC as it counts it (its notes, the credits not yet withdrawn and its pending
@@ -163,8 +163,9 @@ past u64 would have made every later block unprovable; that an entry posted whil
 drop of the first verifier once scheduled stayed armed. Fixed: the block program passes over an entry that would carry its asset's
 pool or shares past u64, and the contract keeps every asset within u64 value units; an entry is overdue by the block's own time (and
 by the clock once `OVERDUE_SLACK` more has passed); a landing cancels a scheduled drop of the first verifier; the block names who
-its tips are paid to; the proofs are checked after everything cheaper; a stale deposit is refused when made; boxes complete only
-until their deadline. `switchTac` must be sent privately (a forged TAC deposit placed just ahead of it would be switched too).
+its tips are paid to; the proofs are checked after everything cheaper; a stale deposit is refused when made; a box completes only
+while its owner's signature of the completion is good. `switchTac` must be sent privately (a forged TAC deposit placed just ahead of
+it would be switched too).
 
 ## The block program (`contracts/starfish/block`)
 
@@ -316,50 +317,56 @@ Rollout:
 ## Moving in: deposit boxes (`TacitV2Boxes`)
 
 A counterfactual address anything can pay with a plain transfer: an exit from the live chain, a withdrawal from the v1 pool, the pay
-pool or Tornado, an exchange withdrawal. Its owner then completes it into v2 as a deposit, or takes it back. A holder moves from the
-live chain by spending there with an exit to its box; the v2 spend that takes the deposit in goes to the leader or the queue as any
-other. No owner of the contract and no admin function.
+pool or Tornado, an exchange withdrawal. Its owner then completes it into v2 as a deposit, or sends what it holds anywhere. A holder
+moves from the live chain by spending there with an exit to its box; the v2 spend that takes the deposit in goes to the leader or the
+queue as any other. No owner of the contract and no admin function.
 
-**Boxes a wallet finds from its seed alone (the wallet's side is built; the contract change below is for whoever owns the
-contract).** In the deployed draft a box's address fixes the whole deposit (asset, shares, amount, body), its refund and a
-deadline. The shares depend on the rate when the box was made and the amount on what the user chose, so a wallet that lost its
-state could not find its box again: recovery from keys alone failed for the documented way to move in. So a box is fixed by its
-asset and its owner only, and everything else is signed when it is used:
+**Boxes a wallet finds from its seed alone.** A box is fixed by its asset and its owner only, and everything else is signed when it
+is used, so a wallet restored from its seed finds every box it was paid to and can move what each holds:
 
 - **The address.** `boxOf(asset, owner)`: CREATE2 by the boxes contract with the salt `keccak256(abi.encode(asset, owner))` and the
-  box code's hash, which the contract exposes (`BOX_CODE_HASH`, public). `owner` is the Ethereum address of a key the wallet derives
-  from its seed and the box's index (the wallet section), so a wallet's boxes are the addresses it derives for indices 0, 1, 2, …
-  in the four assets, and a restored wallet finds every funded box by reading their balances. A box is created on first use, as
-  now, so one that was used and emptied still has code, and the scan counts it as used rather than stopping at it.
-- **`complete(asset, owner, shares, amount, body, refund, validUntil, signature)`.** Anyone may send it. The contract recovers the
-  signer of the EIP-712 digest of `Complete(bytes32 asset,uint256 shares,uint256 amount,bytes32 body,address refund,uint64
-  validUntil)` under the domain (name "TacitV2Boxes", version "1", the chain id, the boxes contract) with `ecrecover`, requires it to
-  be `owner` (and not zero), s at most half the group order, `block.timestamp <= validUntil`, and the digest not used before (it
-  records it); then releases `amount * UNIT` from the box and calls `CHAIN.deposit(asset, shares, amount, body, refund)` as now. The
-  deposit is chosen at completion, at the rate then: a rate that moved, a retired chain or a switched TAC strands nothing, since the
-  owner signs a new completion or a reclaim.
-- **`reclaim(asset, owner, token, to, validUntil, signature)`.** The same, for `Reclaim(bytes32 asset,address token,address to,uint64
-  validUntil)`: the box's whole balance of `token` (zero: ETH) goes to `to`, at any time. No deadline is needed: the owner's key
-  reclaims whenever it wants, and a box no one signs for holds what it holds.
-- **Dead ends.** `refund` and `to` may not be the boxes contract, `CHAIN`, TAC, the chain's current `tacToken`, DAI or wstETH (what
-  goes to one of them stays there); the wallet refuses them too.
+  box code's hash, which the contract exposes (`BOX_CODE_HASH`). `owner` is the Ethereum address of a key the wallet derives from its
+  seed and the box's index (the wallet section), so a wallet's boxes are the addresses it derives for indices 0, 1, 2, … in the four
+  assets, and a restored wallet finds every funded box by reading their balances. A box is created on first use, so one that was used
+  and emptied still has code, and the scan counts it as used rather than stopping at it. No box has the zero address as its owner
+  (`boxOf` refuses it): no signature could move it.
+- **`complete(asset, owner, shares, amount, body, refund, tip, tipTo, validUntil, signature)`.** Anyone may send it. The contract
+  recovers the signer of the EIP-712 digest of `Complete(bytes32 asset,uint256 shares,uint256 amount,bytes32 body,address
+  refund,uint256 tip,address tipTo,uint64 validUntil)` under the domain (name "TacitV2Boxes", version "1", the chain id, the boxes
+  contract) with `ecrecover`. It takes only a signature of 65 bytes (r ‖ s ‖ v) with s at most half the group order and v 27 or 28,
+  whose signer is `owner` and not zero, while `block.timestamp <= validUntil`, and only once: it records each digest it takes for its
+  owner. A TAC box then collects what the live chain's exits have credited it (the live chain's `withdraw(box)`, while the token
+  the chain takes for TAC is the live chain's); the box releases `amount × 1e10` base units for `CHAIN.deposit(asset, shares,
+  amount, body, refund)`; and it pays `tip` base units of the same token to `tipTo`, or to whoever sent the call when `tipTo` is
+  zero. The call reverts as a whole unless the box holds the deposit and the tip in the token the chain takes for the asset and the
+  chain takes the deposit (a retired chain, a rate that has passed the deposit, and anything else its rules refuse leave the box as
+  it was and the signature unused). What the box holds above the deposit and the tip stays for a later reclaim. The deposit is
+  chosen at completion, at the rate then: a rate that moved, a retired chain or a switched TAC strands nothing, since the owner
+  signs a new completion or a reclaim.
+- **`reclaim(asset, owner, token, to, validUntil, signature)`.** The same checks, for `Reclaim(bytes32 asset,address token,address
+  to,uint64 validUntil)`: the box's whole balance of `token` (zero: ETH) goes to `to`, with what the live chain owes the box first
+  when `token` is the live chain's TAC. It works at any time and whatever the chain's state, for any token, so anything paid to a
+  box by mistake comes back too. No deadline is needed: the owner's key reclaims whenever it wants, and a box no one signs for holds
+  what it holds. Since each message is taken once, a second reclaim of the same token to the same address names another time.
+- **Dead ends.** No `refund`, `to` or named `tipTo` may be the boxes contract, `CHAIN`, the live chain, TAC, the chain's current
+  `tacToken`, the live chain's TAC, DAI or wstETH, and no `refund` or `to` may be zero: what goes to one of them stays there. The
+  wallet refuses them too, but for the live chain itself, which its `Lander` does not name (a call naming it is refused here).
+- **ETH sent to the boxes contract.** `receive` takes ETH only from the box releasing it for a deposit, so a plain send to the
+  contract by mistake is refused. ETH forced in (by a self-destruct, or a payer that force-sends when its call fails) cannot be
+  refused; nothing pays it out, so it stays there for good.
 - **Vectors.** The wallet's test `box_vectors` pins box 0 of seed 07…07 (owner `0xe4a3…b2b0`, box `0xf401…cd46` for the boxes
-  contract `0xbb…bb` and code hash `0xc0…c0` on chain 31337), the domain separator, and both digests with their signatures;
-  Solidity's keccak256, abi.encode, CREATE2 and ecrecover give the same values (a scratch Forge test checked them; the contract's
-  own test should carry them).
+  contract `0xbb…bb` and code hash `0xc0…c0` on chain 31337), the domain separator, and the digests and signatures of a completion
+  with a tip and of a reclaim. `TacitV2BoxesVectorsTest` deploys the contract at `0xbb…bb` on chain 31337 and gets the same values:
+  the domain separator, the box (CREATE2 with that code hash, and the contract's own `boxOf` by the same rule with its real one),
+  both digests and the signer of each signature; the contract then takes both calls.
 
-A box pays its refund address back by anyone's call after its deadline, by the refund address's own at any time, and by anyone's at
-once when it can no longer complete: the chain retired, a token the chain does not take for the box's asset (TAC from before a
-switch, or anything paid by mistake), or a deposit the chain's rate has passed (no block lowers a rate). A deadline lies at most
-`MAX_WAIT` (30 days) ahead, so a box whose refund address cannot call waits at most that long. No box names a refund address that
-could not pass a refund on: none, the boxes contract, the chain, or a token the chain holds.
+## Zaps, and moving in from v1 (`TacitV2Zap`, `TacitV2Boxes`)
 
-## Zaps, and moving in from v1 (`TacitV2Zap`, `TacitV2MigrationBoxes`)
-
-Every deposit is one transaction from the depositor, and every move out of the v1 system one signature, the v1 spend that pays out;
-whoever completes a box does the rest. Each starts the same way: the wallet builds the deposit spend (`Wallet::deposit`), whose
-`DepositCall` is (asset, shares, amount, body, refund), the body fixing the amount, so nothing below chooses an amount, a note or a
-fee. The refund address is public (in the deposit, and in a box's intent once completed), gets reclaims and box refunds, and is the
+Every deposit is one transaction from the depositor, and every move out of the v1 system the v1 spend that pays a box and a
+completion its owner signs, with no transaction of its own; whoever sends the completion does the rest. A deposit starts the same
+way either way: the wallet builds the deposit spend (`Wallet::deposit`, or `Wallet::complete_box` for a box), whose `DepositCall` is
+(asset, shares, amount, body, refund), the body fixing the amount, so nothing below chooses an amount, a note or a fee. The refund
+address is public (in the deposit, and in a box's completion once sent), gets the deposit back if no block takes it in, and is the
 one address that may queue the deposit's spend: one the wallet controls and has not shown elsewhere.
 
 **Depositing.** With `cost = amount × 1e10` base units:
@@ -381,43 +388,44 @@ A permit is tried and the allowance then checked: one taken from the mempool and
 deposit goes through; a wrong or missing one stops with `NotAllowed` before anything moves. The zap takes only from its caller, holds
 nothing between calls and allows the chain exactly the deposit, which the chain's pull spends to zero.
 
-**Moving in from v1.** A v1 payout pays a counterfactual box whose address fixes the deposit. The wallet:
+**Moving in from v1.** A v1 payout pays one of the wallet's boxes, and the box's owner signs the deposit once the payout has landed.
+The wallet:
 
-1. builds the v2 deposit spend and picks a deadline of a few days (a relayed v1 payout can land late, and after the deadline the box
-   only goes back to the refund address);
-2. computes the box: `TacitV2Boxes.boxOf(asset, shares, amount, body, refund, deadline)`, or `TacitV2MigrationBoxes.boxOf(…, tip,
-   tipTo)` to pay whoever completes it `tip` of the same token (to `tipTo`, or to the completer when it is zero); the intent fixes the
-   tip, so a completer chooses nothing;
-3. makes its one v1 spend pay the box exactly `cost` (plus the tip):
-   - the live Tacit chain, which holds TAC alone (no ETH): an exit of `amount` units (plus the tip ÷ 1e10) to the box; the block that
-     takes it credits the box (`owed`);
-   - the v1 EVM pool's ETH: a withdrawal with the box as `recipient` and `extAmount` = −`cost` (minus the tip); the relayer's fee is the
-     pool's own `fee`, paid apart;
-   - tETH: a withdrawal leg from the confidential pool of tETH (`0x3cba71e1…03126f34`) to the box, of `amount` units (plus the tip ÷
-     1e10). tETH is that pool's native ETH, with no token of its own: the withdrawal pays ETH from the pool's escrow, one unit for 1e10
-     wei, which is v2's unit of ETH, so nothing is left to redeem and an ETH box takes it as it is. A tETH note held on Bitcoin comes
-     back to Ethereum first (a Bitcoin-homed batch pays no escrow);
-4. hands the intent and the deposit's spend to the leader or a keeper, which completes the box once the payout lands. For an exit to a
-   `TacitV2Boxes` box that is the live chain's `withdraw(box)` (anyone may send a credit on), then `complete(intent)`; a migration box
-   sends the live chain's credit on itself in `complete`. `contracts/starfish/script/CompleteV1Migration.s.sol` does either from the
-   intent. The deposit's spend then goes to the leader or the queue as any other.
+1. takes its next box of the asset (`new_box`): the address follows from the seed and the box's index, so nothing about the move
+   needs keeping;
+2. makes its one v1 spend pay the box what it means to move:
+   - the live Tacit chain, which holds TAC alone (no ETH): an exit to the box; the block that takes it credits the box (`owed`);
+   - the v1 EVM pool's ETH: a withdrawal with the box as `recipient`; the relayer's fee is the pool's own `fee`, paid apart;
+   - tETH: a withdrawal leg from the confidential pool of tETH (`0x3cba71e1…03126f34`) to the box. tETH is that pool's native ETH,
+     with no token of its own: the withdrawal pays ETH from the pool's escrow, one unit for 1e10 wei, which is v2's unit of ETH, so
+     nothing is left to redeem and an ETH box takes it as it is. A tETH note held on Bitcoin comes back to Ethereum first (a
+     Bitcoin-homed batch pays no escrow);
+3. once the payout has landed, however late, builds the deposit of what the box holds at the rate then, less any tip
+   (`complete_box`: the deposit's spend and the `complete` call its box key signs, naming the refund address, the tip and who gets
+   it, and the time the signature is good until), and hands both to the leader or a keeper. Anyone may send the completion; a TAC
+   box collects the live chain's credit in the same call. `contracts/starfish/script/CompleteV1Migration.s.sol` sends it from the
+   signed completion (without `--broadcast` it prints the box, what it needs and holds, what the live chain owes it and whom the
+   signature names). The deposit's spend then goes to the leader or the queue as any other.
 
-Either kind of box pays its refund address back (`reclaim(intent, token)`, for any token): by the refund address's own call at any
-time, by anyone's after the deadline, and by anyone's at once when it can no longer complete (the chain has retired, the deposit has
-gone stale at the chain's rate, or the token is not the one the chain takes for the asset, such as TAC from before a switch or anything
-paid by mistake). A deadline lies at most 30 days ahead, and neither the refund address nor a named tip address may be a dead end (the
-boxes contract, either chain, or a token either chain holds). What a box holds above the deposit (and the tip) stays for the same
-refund. The move is public: the v1 payout's amount is the v2 deposit's.
+A tip is in base units of the box's token, fixed by the owner's signature (to `tipTo`, or to whoever sends the call when it is zero),
+so a keeper chooses nothing. The owner takes back what a box holds with a signed reclaim (`reclaim_box`), at any time and for any
+token: if the chain has retired, the rate has passed a signed completion, TAC has switched, or anything was paid by mistake, nothing
+is stranded. The move is public: the v1 payout goes to the box whose completion makes the v2 deposit.
 
-`script/DeployTacitBlocksV2.s.sol` deploys the zap and the migration boxes beside the chain; on mainnet it requires the canonical Permit2
-and the live Tacit chain whose `TAC` is the chain's (`DeployTacitBlocksV2Fork.t.sol` runs the whole script on a mainnet fork).
+`script/DeployTacitBlocksV2.s.sol` deploys the boxes contract, which takes the live Tacit chain, and the zap beside the chain; on
+mainnet it requires the canonical Permit2 and the live Tacit chain whose `TAC` is the chain's (`DeployTacitBlocksV2Fork.t.sol` runs
+the whole script on a mainnet fork and completes a box into the chain it deploys).
 
-Tests: `TacitV2Zap.t.sol` and `TacitV2MigrationBoxes.t.sol` with mocks, and `TacitV2PeripheryFork.t.sol` on a mainnet fork
-(`--fork-url`, skipped without one): the real DAI, wstETH and TAC permits, Permit2 for all three, Lido's staking through wstETH (a wei
-under `wstethCost` mints too little), and a withdrawal from the v1 EVM pool, a tETH withdrawal from the confidential pool and an exit
-from the live chain, each paying a box that completes into a v2 deployed on the fork, the v1 contracts running as deployed with only
-their proof checks stubbed, and the keeper script completing both kinds of box. Not exercised: real v1 proofs (a real withdrawal needs
-a note and its key).
+Tests: `TacitV2Zap.t.sol` and `TacitV2Boxes.t.sol` with mocks (a box completes and pays its tip in each of the four assets, a TAC box
+collects a live-chain credit in the same call, what a completion leaves stays for the owner, and a wrong signer, a signature taken
+before, a high s, a bad v, another length, an expired signature, a wrong asset, every dead end, a plain ETH send and reentry are each
+refused; on a chain, a moved rate, a retired chain and a switched TAC strand nothing; and the wallet's vectors), the box properties in
+`TacitBlocksV2Fuzz.t.sol` and `TacitBlocksV2Invariant.t.sol`, and `TacitV2PeripheryFork.t.sol` on a mainnet fork (`--fork-url`,
+skipped without one): the real DAI, wstETH and TAC permits, Permit2 for all three, Lido's staking through wstETH (a wei under
+`wstethCost` mints too little), and a withdrawal from the v1 EVM pool, a tETH withdrawal from the confidential pool and an exit from
+the live chain, each paying a box that completes into a v2 deployed on the fork, the v1 contracts running as deployed with only their
+proof checks stubbed, and the keeper script completing boxes. Not exercised: real v1 proofs (a real withdrawal needs a note and its
+key).
 
 ## The SP1 leg (`SP1BlockVerifier`)
 
@@ -523,14 +531,15 @@ without that root, is refused and changes nothing, so a block given twice finds 
 - exit: notes in, the change and a zero-value note out, and the exit to an Ethereum address, paying what its shares pay out at the
   rate, with a fee as a send's. A wallet made for its landing contract (`Wallet::at`, which takes a `Lander`: the contract, TAC, the
   TAC `switchTac` makes, which is the contract's first contract until it exists, DAI, wstETH and the boxes contract with its box
-  code hash; the browser bindings make it so) never exits to any of those, names one for a refund or reclaims a box to one: what
-  reaches them stays there;
+  code hash; the browser bindings make it so) never exits to any of those, names one for a refund or a box's tip, or reclaims a
+  box to one: what reaches them stays there;
 - deposit: no notes in, the deposit less its fee (all of it a tip: a deposit alone has no least) and a zero-value note out to the
   wallet, with `deposit(asset, shares, amount, body, refund)`'s arguments. A nonce makes each deposit's body new: `take_nonce` hands
   out the next of a counter that only rises, past any nonce whose body is landed or pending, so two deposits (or boxes) prepared
   before either lands never share a body, which would leave the second a deposit no block can take in;
 - box: `new_box` gives the next box of an asset; `complete_box` makes the deposit of what a box holds at the rate then and the
-  `complete` call its owner's key signs; `reclaim_box` the `reclaim` call.
+  `complete` call its owner's key signs, with a tip in base units of the box's token to a named address or to whoever sends the
+  call; `reclaim_box` the `reclaim` call.
 
 Each builder returns a `Draft` that passes the spend crate's `check`; its proof (feature `prove`: the spend crate's prover, the proof
 then checked against the spend's public words as the block program checks it) gives the block crate's `SpendIn`, the two memos and the
@@ -551,8 +560,9 @@ the gap past the highest nonce found; past those candidates, a deposit's refund 
 are found by deriving their addresses index by index until a gap of indices holds nothing, and the box counter moves past the last
 one found. What a wallet sent to others is not on the chain in a form it can read: a memo opens only for its recipient.
 
-**Browser.** Feature `wasm`: wasm-bindgen bindings for keys and the address, scanning, building and proving, the counters and new
-boxes, which compile for `wasm32-unknown-unknown`; proving draws its blinding from `crypto.getRandomValues`.
+**Browser.** Feature `wasm`: wasm-bindgen bindings for keys and the address, scanning, building and proving, the counters, and
+boxes with their completions and reclaims, which compile for `wasm32-unknown-unknown`; proving draws its blinding from
+`crypto.getRandomValues`.
 
 **Tests.** Memos open for their recipient and for no one else, and any changed byte or length is refused; keys come from the seed
 alone and addresses read back, with typos and keys that are no keys refused; the terms are the block program's; every path follows the
@@ -563,8 +573,9 @@ the seed; one spend builds the same and two share no randomness; every builder's
 as its own or from the queue; a pending deposit is rebuilt from its record; and a deposit and a send proven for real land through the
 block program with the spend relation. Two deposits on the same terms handed out before either lands have different bodies, and a
 restored wallet hands out neither again; no exit, refund or box reclaim pays the landing contract, a token it holds or the boxes
-contract; a funded box is found from the seed alone, completes into a deposit its owner signed (and the block takes it) or is
-reclaimed, and its signatures name its owner only for the message signed; the box vectors are pinned.
+contract; a funded box is found from the seed alone, completes into a deposit its owner signed with the tip it signed (and the
+block takes it) or is reclaimed, and its signatures name its owner only for the message signed; the box vectors are pinned, and
+`TacitV2BoxesVectorsTest` gets the same values from the contract.
 
 ## Not yet
 

@@ -558,17 +558,21 @@ impl Wallet {
 
     /// Completes box `b` into a deposit of `amount` units for `shares`, less `fee` shares, at a nonce `take_nonce` hands out: the
     /// deposit's spend and the call, signed by the box's owner and good until `valid_until` (unix seconds). `refund` gets the
-    /// deposit back if no block takes it in, and may queue its spend (`force`).
+    /// deposit back if no block takes it in, and may queue its spend (`force`). The box pays `tip` base units of the asset's token
+    /// (1e-18 of a token) to `tip_to`, or to whoever sends the call when `tip_to` is zero, so it must hold `amount` × 1e10 + `tip`.
     #[allow(clippy::too_many_arguments)]
-    pub fn complete_box(&mut self, b: &BoxRef, terms: &Terms, shares: u64, amount: u64, fee: u64, refund: [u8; 20], valid_until: u64) -> Result<(Draft, BoxComplete), String> {
+    pub fn complete_box(&mut self, b: &BoxRef, terms: &Terms, shares: u64, amount: u64, fee: u64, refund: [u8; 20], tip: u128, tip_to: [u8; 20], valid_until: u64) -> Result<(Draft, BoxComplete), String> {
         if terms.asset != b.asset {
             return Err("terms of another asset than the box's".into());
         }
         let contract = self.boxes_contract()?;
         self.payable(&refund).map_err(|e| format!("a deposit refunded to {e}"))?;
+        if tip_to != [0u8; 20] {
+            self.payable(&tip_to).map_err(|e| format!("a tip to {e}"))?;
+        }
         let nonce = self.take_nonce(b.asset, shares, amount, fee)?;
         let d = self.deposit(terms, shares, amount, fee, nonce, refund)?;
-        let mut call = BoxComplete { asset: asset_word(b.asset), owner: b.owner, shares, amount, body: d.spend.body, refund, valid_until, signature: [0; 65] };
+        let mut call = BoxComplete { asset: asset_word(b.asset), owner: b.owner, shares, amount, body: d.spend.body, refund, tip, tip_to, valid_until, signature: [0; 65] };
         call.signature = sign(&self.keys.box_root.key(b.index), &contract.complete_digest(&call));
         Ok((d, call))
     }
