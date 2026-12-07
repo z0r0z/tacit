@@ -166,7 +166,7 @@ contract TacitBlocksV2 {
     event Withdrawn(bytes32 indexed asset, address indexed to, uint256 amount);
     event Reclaimed(bytes32 indexed asset, address indexed to, uint256 amount);
     event Forced(uint256 indexed index, address indexed by, bytes payload);
-    event DropScheduled(uint8 indexed index, uint256 at);
+    event DropScheduled(uint8 indexed index, uint256 when);
     event DropCancelled(uint8 indexed index);
     event VerifierDropped(uint8 indexed index, address verifier);
     event Retired(address indexed successor);
@@ -619,9 +619,9 @@ contract TacitBlocksV2 {
             bytes32 leaf = bytes32(leaves[32 * i:32 * i + 32]);
             bytes32 m = sha256(abi.encodePacked(MEMO_DOMAIN, memos[MEMO_LEN * i:MEMO_LEN * (i + 1)]));
             assembly {
-                let at := add(add(items, 32), mul(64, i))
-                mstore(at, leaf)
-                mstore(add(at, 32), m)
+                let slot := add(add(items, 32), mul(64, i))
+                mstore(slot, leaf)
+                mstore(add(slot, 32), m)
             }
         }
         if (_listHash(1, n, items) != want) revert BadList(1);

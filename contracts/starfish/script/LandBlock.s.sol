@@ -6,6 +6,7 @@ import {TacitBlocksV2, ITurns} from "../src/TacitBlocksV2.sol";
 import {ZirenBlockVerifier, IZirenProofVerifier} from "../src/ZirenBlockVerifier.sol";
 import {SP1BlockVerifier, ISP1Verifier} from "../src/SP1BlockVerifier.sol";
 import {SP1Verifier as SP1Groth16V610} from "../test/sp1-v6.1.0/v6.1.0/SP1VerifierGroth16.sol";
+import {SP1VerifierPraxis} from "../src/sp1-praxis/SP1VerifierPraxis.sol";
 
 /// No leader: anyone may land.
 contract NoTurns is ITurns {
@@ -32,7 +33,9 @@ contract NoToken {
 ///         first contract of `LANDER_KEY`) and makes the block's deposits; set the next block's time to the block's
 ///         (`evm_setNextBlockTimestamp`), then `STEP=land` lands it and checks the state it moves to. With `SP1_VKEY` (the SP1 block
 ///         program's key) the SP1 leg is real too: SP1's v6.1.0 Groth16 verifier and the proof in `sp1-proof.bin`
-///         (`sp1-block/host --groth16`); without it the SP1 leg is a stand-in that accepts anything.
+///         (`sp1-block/host --groth16`), over the Tacit Praxis ceremony's key with `SP1_KEY=praxis` (`SP1VerifierPraxis`; the
+///         proof made with that key in SP1's Groth16 files) or over Succinct's otherwise; without it the SP1 leg is a stand-in
+///         that accepts anything.
 contract LandBlock is Script {
     uint256 constant UNIT = 1e10;
 
@@ -46,7 +49,10 @@ contract LandBlock is Script {
             address[] memory set = new address[](2);
             set[0] = address(new ZirenBlockVerifier(IZirenProofVerifier(vm.envAddress("SHRINK_ENTRY"))));
             bytes32 sp1Key = vm.envOr("SP1_VKEY", bytes32(0));
-            ISP1Verifier sp1 = sp1Key == bytes32(0) ? ISP1Verifier(address(new SP1AcceptsAll())) : ISP1Verifier(address(new SP1Groth16V610()));
+            bool praxis = keccak256(bytes(vm.envOr("SP1_KEY", string("succinct")))) == keccak256("praxis");
+            ISP1Verifier sp1 = sp1Key == bytes32(0)
+                ? ISP1Verifier(address(new SP1AcceptsAll()))
+                : praxis ? ISP1Verifier(address(new SP1VerifierPraxis())) : ISP1Verifier(address(new SP1Groth16V610()));
             set[1] = address(new SP1BlockVerifier(sp1, sp1Key == bytes32(0) ? bytes32(uint256(1)) : sp1Key));
             ITurns turns = new NoTurns();
             address[3] memory tokens = [address(new NoToken()), address(new NoToken()), address(new NoToken())];
