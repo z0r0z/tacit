@@ -67,6 +67,11 @@ impl Chain {
         Chain { state: State::genesis::<Sham>(chain), nfs: NfTree::default() }
     }
 
+    /// A chain whose pools hold at most `caps` value units, in asset order.
+    pub fn capped(chain: [u8; 32], caps: [u64; ASSETS]) -> Chain {
+        Chain { state: State::genesis_capped::<Sham>(chain, caps), nfs: NfTree::default() }
+    }
+
     /// The builder's answers for a queued entry: for each key of the spend it carries, its record when it is spent.
     pub fn answers(&self, payload: &[u8]) -> Vec<Option<NfMember>> {
         match forced_spend::<Sham>(payload) {

@@ -7,9 +7,9 @@ import {BlockVerifierStub, TurnsStub, TokenV2} from "./TacitBlocksV2.t.sol";
 
 /// @notice Lands what the block program makes: test/fixtures/tacit-blocks-v2.json holds two blocks as `contracts/starfish/block`
 ///         (tacit-block-v2, its test `fixture`) commits and publishes them under a stand-in relation. The block proofs are stubs;
-///         what this checks is that the contract and the program agree on every word and list: the genesis state, deposit records
-///         in every asset, the forced-spend queue and its headers, outputs and memos, nullifiers, exits and tips, and every asset's
-///         pool.
+///         what this checks is that the contract and the program agree on every word and list: the genesis state with its caps,
+///         deposit records in every asset, the forced-spend queue and its headers, a deposit the program passes over at its cap,
+///         outputs and memos, nullifiers, exits and tips, and every asset's pool.
 contract TacitBlocksV2FixtureTest is Test {
     string constant FIXTURE = "test/fixtures/tacit-blocks-v2.json";
     uint256 constant UNIT = 1e10;
@@ -40,7 +40,8 @@ contract TacitBlocksV2FixtureTest is Test {
         dai = new TokenV2();
         wst = new TokenV2();
         address lander = vm.parseJsonAddress(json, ".lander");
-        uint256 none = type(uint256).max;
+        // the caps the program's genesis holds, in value units
+        uint256[] memory caps = vm.parseJsonUintArray(json, ".caps");
         // the program binds its spends to this chain id and this address
         deployCodeTo(
             "TacitBlocksV2.sol:TacitBlocksV2",
@@ -55,7 +56,7 @@ contract TacitBlocksV2FixtureTest is Test {
                 address(dai),
                 address(wst),
                 vm.parseJsonBytes32(json, ".emptyRoot"),
-                [none, none, none, none]
+                [caps[0] * UNIT, caps[1] * UNIT, caps[2] * UNIT, caps[3] * UNIT]
             ),
             lander
         );
@@ -79,13 +80,7 @@ contract TacitBlocksV2FixtureTest is Test {
                 chain.force(forced[j]);
             }
             vm.warp(vm.parseJsonUint(json, string.concat(k, ".time")));
-            TacitBlocksV2.Lists memory l;
-            l.leaves = vm.parseJsonBytes(json, string.concat(k, ".leaves"));
-            l.memos = vm.parseJsonBytes(json, string.concat(k, ".memos"));
-            l.nullifiers = _words(vm.parseJsonBytes(json, string.concat(k, ".nullifiers")));
-            l.anchors = _words(vm.parseJsonBytes(json, string.concat(k, ".anchors")));
-            l.deposits = vm.parseJsonBytes(json, string.concat(k, ".deposits"));
-            l.exits = vm.parseJsonBytes(json, string.concat(k, ".exits"));
+            TacitBlocksV2.Lists memory l = _lists(k);
             bytes memory words = vm.parseJsonBytes(json, string.concat(k, ".publicValues"));
             // the landing names the digest of the words it landed, so its calldata can be checked from logs alone
             vm.expectEmit(address(chain));
@@ -110,8 +105,23 @@ contract TacitBlocksV2FixtureTest is Test {
                 assertEq(chain.inChain(bytes32(a + 1)), p, "what the chain holds is the pool");
             }
             assertEq(chain.queueDone(), chain.queued(), "every queued entry passed, taken or not");
+            // a deposit the program passed over at its asset's cap is still pending, alice's to reclaim
+            bytes memory passed = vm.parseJsonBytes(json, string.concat(k, ".passed"));
+            for (uint256 at; at < passed.length; at += 128) {
+                (bytes32 asset, uint256 shares, bytes32 body, uint256 amount) = abi.decode(_slice(passed, at, 128), (bytes32, uint256, bytes32, uint256));
+                (address refund,,) = chain.pending(chain.depositKey(asset, shares, amount, body, alice));
+                assertEq(refund, alice, "passed over, still pending");
+                assertEq(chain.pendingIn(asset), amount);
+            }
             _paid(l);
         }
+        // the deposit passed over at DAI's cap goes back to alice: it is stale now that DAI's rate has risen
+        bytes memory left = vm.parseJsonBytes(json, ".blocks[0].passed");
+        (, uint256 leftShares, bytes32 leftBody, uint256 leftAmount) = abi.decode(_slice(left, 0, 128), (bytes32, uint256, bytes32, uint256));
+        uint256 daiBefore = dai.balanceOf(alice);
+        chain.reclaim(DAI, leftShares, leftAmount, leftBody, alice);
+        assertEq(dai.balanceOf(alice) - daiBefore, leftAmount * UNIT);
+        assertEq(chain.pendingIn(DAI), 0);
         // ETH: 0.5 in; 0.1998 out to an address and 0.002997 to the leader as the second block's tip (0.003 above the least fees,
         // less the exit fee on it); the 0.297203 left backs the notes
         assertEq(chain.inChain(ETH), 29_720_300, "ETH units behind the notes");
@@ -156,13 +166,7 @@ contract TacitBlocksV2FixtureTest is Test {
             chain.force(forced[j]);
         }
         vm.warp(vm.parseJsonUint(json, string.concat(k, ".time")));
-        TacitBlocksV2.Lists memory l;
-        l.leaves = vm.parseJsonBytes(json, string.concat(k, ".leaves"));
-        l.memos = vm.parseJsonBytes(json, string.concat(k, ".memos"));
-        l.nullifiers = _words(vm.parseJsonBytes(json, string.concat(k, ".nullifiers")));
-        l.anchors = _words(vm.parseJsonBytes(json, string.concat(k, ".anchors")));
-        l.deposits = vm.parseJsonBytes(json, string.concat(k, ".deposits"));
-        l.exits = vm.parseJsonBytes(json, string.concat(k, ".exits"));
+        TacitBlocksV2.Lists memory l = _lists(k);
         bytes memory words = vm.parseJsonBytes(json, string.concat(k, ".publicValues"));
         bytes memory memos = l.memos;
         bytes memory leaves = l.leaves;
@@ -191,6 +195,48 @@ contract TacitBlocksV2FixtureTest is Test {
         vm.prank(anyone);
         chain.land(words, new bytes[](2), l);
         assertEq(chain.height(), 1);
+    }
+
+    /// An entry overdue by the clock is reached, whatever time the block names: one posted 9m50s before the first block's time, which
+    /// that block does not reach, keeps it from landing 50 minutes after its time (FORCE_DELAY + OVERDUE_SLACK have passed), though it
+    /// was not overdue by the block's own time.
+    function test_anEntryOverdueByTheClockIsReached() public {
+        string memory k = ".blocks[0]";
+        _make(vm.parseJsonBytes(json, string.concat(k, ".make")));
+        bytes[] memory forced = vm.parseJsonBytesArray(json, string.concat(k, ".forced"));
+        for (uint256 j; j < forced.length; ++j) {
+            vm.prank(uint8(forced[j][64]) & 1 != 0 ? alice : anyone);
+            chain.force(forced[j]);
+        }
+        uint256 t = vm.parseJsonUint(json, string.concat(k, ".time"));
+        vm.warp(t - 590);
+        vm.prank(address(0xC0FFEE));
+        chain.force(new bytes(65));
+        TacitBlocksV2.Lists memory l = _lists(k);
+        bytes memory words = vm.parseJsonBytes(json, string.concat(k, ".publicValues"));
+        vm.warp(t + 3000);
+        vm.expectRevert(TacitBlocksV2.QueueOverdue.selector);
+        vm.prank(anyone);
+        chain.land(words, new bytes[](2), l);
+        // landed within FORCE_DELAY + OVERDUE_SLACK of the entry, the block does not have to reach it
+        vm.warp(t + 9);
+        vm.prank(anyone);
+        chain.land(words, new bytes[](2), l);
+        assertEq(chain.queued() - chain.queueDone(), 1, "still waiting, as it may");
+    }
+
+    /// Block `k`'s lists as the fixture holds them, every deposit alice's.
+    function _lists(string memory k) internal view returns (TacitBlocksV2.Lists memory l) {
+        l.leaves = vm.parseJsonBytes(json, string.concat(k, ".leaves"));
+        l.memos = vm.parseJsonBytes(json, string.concat(k, ".memos"));
+        l.nullifiers = _words(vm.parseJsonBytes(json, string.concat(k, ".nullifiers")));
+        l.anchors = _words(vm.parseJsonBytes(json, string.concat(k, ".anchors")));
+        l.deposits = vm.parseJsonBytes(json, string.concat(k, ".deposits"));
+        l.exits = vm.parseJsonBytes(json, string.concat(k, ".exits"));
+        l.refunds = new address[](l.deposits.length / 128);
+        for (uint256 i; i < l.refunds.length; ++i) {
+            l.refunds[i] = alice;
+        }
     }
 
     function _token(bytes32 asset) internal view returns (TokenV2) {
