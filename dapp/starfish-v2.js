@@ -55,8 +55,9 @@ export function v2NodeUrl() {
   return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' ? LOCAL_NODE : '';
 }
 
+// Only a node on this machine (development) is fetched directly; any other host goes through the private route or not at all.
 const isLocalNode = (url) => {
-  try { const h = new URL(url).hostname; return h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || /^10\./.test(h); } catch { return true; }
+  try { const h = new URL(url).hostname; return h === 'localhost' || h === '127.0.0.1' || h === '[::1]'; } catch { return false; }
 };
 
 export async function v2Fetch(path, init = {}) {
@@ -126,17 +127,31 @@ export function classifyRecipient(value) {
   return { kind: 'unknown', label: 'That recipient format is not recognised.' };
 }
 
+// The node counts value in units of 1e-8 of a token (`least`, `tip`, `pool` and `cap` in GET /fee and /state) and fees in shares (`fee`,
+// `leastFee`, `depositFee`): neither is wei. An asset with no cap has the u64 maximum.
+export const VALUE_DECIMALS = 8;
+const NO_CAP = (1n << 64n) - 1n;
+export const formatValue = (units, max = 8) => formatUnits(units, VALUE_DECIMALS, max);
+/// What a spend of notes pays, in value units: the asset's least (which stays with holders) plus the leader's tip (the least alone when the
+/// node quotes no tip); null when the node said nothing.
+export function feeValue(f) {
+  const least = readNum(f?.least);
+  return least == null ? null : least + (readNum(f?.tip) ?? 0n);
+}
+/// The room under an asset's cap in value units ({ cap, pool, room }, room null for no cap), from its GET /fee entry or /state pool.
+export function capRoom(f, p) {
+  const cap = readNum(f?.cap ?? p?.cap), pool = readNum(f?.pool ?? p?.pool);
+  if (cap == null || pool == null) return null;
+  return { cap, pool, room: cap === NO_CAP ? null : cap > pool ? cap - pool : 0n };
+}
+
 function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
-const readNum = (x) => { try { return BigInt(x); } catch { return null; } };
+function readNum(x) { if (x == null || x === '') return null; try { return BigInt(x); } catch { return null; } }
 const feeAsset = (fee, asset) => (fee?.assets || []).find((x) => Number(x.asset) === asset.id) || null;
-const feeText = (raw, asset) => raw == null || raw === asset.least ? asset.least : formatUnits(raw, asset.decimals, 6);
-const roomFor = (fee, state, asset) => {
-  const f = feeAsset(fee, asset), p = (state?.pools || []).find((x) => Number(x.asset) === asset.id);
-  const cap = readNum(f?.cap ?? p?.cap), pool = readNum(f?.pool ?? p?.pool);
-  return cap != null && pool != null ? { cap, pool, room: cap > pool ? cap - pool : 0n } : null;
-};
+const feeText = (f, asset) => { const v = feeValue(f); return v == null ? asset.least : formatValue(v); };
+const roomFor = (fee, state, asset) => capRoom(feeAsset(fee, asset), (state?.pools || []).find((x) => Number(x.asset) === asset.id));
 
 function defaultProgress(label, stage = 0) {
   const stages = ['Build on this device', 'Send to the v2 node', 'Wait for a block'];
@@ -144,10 +159,13 @@ function defaultProgress(label, stage = 0) {
 }
 
 export function createV2Ui({ getWallet = () => null, getAddress = () => null, getEarlierBalances = () => [], connect = () => {}, notify = () => {}, getBinding = () => globalThis.__tacitV2Wallet } = {}) {
-  const ui = { root: null, accountRoot: null, mode: 'deposit', asset: V2_ASSETS[0], amount: '', recipient: '', status: '', busy: false, fee: null, state: null, readAt: 0, old: [], accountOpen: false };
+  const ui = { root: null, accountRoot: null, mode: 'deposit', asset: V2_ASSETS[0], amount: '', recipient: '', status: '', busy: false, fee: null, state: null, balances: null, readAt: 0, old: [], accountOpen: false };
   let readPromise = null;
   const enabled = () => v2Enabled();
   const signedIn = () => !!getWallet?.();
+  // a passkey that is not synced, a key sign-in or a Bitcoin sign-in gives no v2 root, and v2 is never made from the earlier Tacit key
+  const hasRoot = () => !!getWallet?.()?.v2Root;
+  const NO_ROOT = 'This sign-in gives no v2 key. Sign in with a synced passkey or an Ethereum wallet to use v2.';
   const binding = () => {
     const root = getWallet?.()?.v2Root;
     if (!root) return null;
@@ -157,9 +175,11 @@ export function createV2Ui({ getWallet = () => null, getAddress = () => null, ge
   const syncOld = () => { try { ui.old = getEarlierBalances?.() || []; } catch { ui.old = []; } };
   const refresh = () => {
     if (!enabled() || readPromise || Date.now() - ui.readAt < 10_000) return readPromise;
-    readPromise = Promise.allSettled([readV2Fee(), readV2State()]).then(([fee, state]) => {
+    // a balance is the wallet's own (its scan of the chain), never the node's: { [asset id]: value units }
+    readPromise = Promise.allSettled([readV2Fee(), readV2State(), Promise.resolve(binding()?.balances?.())]).then(([fee, state, balances]) => {
       if (fee.status === 'fulfilled') ui.fee = fee.value;
       if (state.status === 'fulfilled') ui.state = state.value;
+      if (balances.status === 'fulfilled' && balances.value) ui.balances = balances.value;
       ui.readAt = Date.now();
       render();
     }).finally(() => { readPromise = null; });
@@ -180,8 +200,8 @@ export function createV2Ui({ getWallet = () => null, getAddress = () => null, ge
     syncOld();
     const rows = V2_ASSETS.map((a) => {
       const old = ui.old.find((x) => String(x.asset || x.key).toLowerCase() === a.key);
-      const live = ui.state?.pools?.find((x) => Number(x.asset) === a.id);
-      return `<li><span class="v2-token"><b>${esc(a.symbol)}</b><small>v2 balance</small></span><span class="v2-account-value">${esc(live?.balance || '—')}</span><span class="v2-account-actions">${old ? `<span class="v2-earlier">${esc(old.value || 'Earlier balance')}</span><button type="button" data-v2-move="${a.key}">Move to v2</button><button type="button" class="v2-link" data-v2-withdraw="${a.key}">Withdraw</button>` : '<small class="v2-muted">No earlier balance found</small>'}</span></li>`;
+      const bal = readNum(ui.balances?.[a.id]);
+      return `<li><span class="v2-token"><b>${esc(a.symbol)}</b><small>v2 balance</small></span><span class="v2-account-value">${esc(bal == null ? '—' : formatValue(bal, 6))}</span><span class="v2-account-actions">${old ? `<span class="v2-earlier">${esc(old.value || 'Earlier balance')}</span><button type="button" data-v2-move="${a.key}">Move to v2</button><button type="button" class="v2-link" data-v2-withdraw="${a.key}">Withdraw</button>` : '<small class="v2-muted">No earlier balance found</small>'}</span></li>`;
     }).join('');
     host.innerHTML = `<div class="v2-account-head"><div><span class="v2-kicker">Account</span><h2>One balance per asset</h2></div><button type="button" class="v2-link" data-v2-refresh>Refresh</button></div><p class="v2-account-copy">New money and private sends use v2. Your earlier balance stays withdrawable, and a move is public on chain.</p><ul class="v2-account-list">${rows}</ul><details class="v2-recover"><summary>Recover my funds</summary><p>Exodus recovery will live here if the chain ever stops. It is not active yet.</p></details>`;
     host.hidden = !enabled() || !signedIn();
@@ -191,31 +211,34 @@ export function createV2Ui({ getWallet = () => null, getAddress = () => null, ge
     if (!enabled()) { ui.root.innerHTML = ''; return; }
     syncOld();
     const a = ui.asset, f = feeAsset(ui.fee, a), room = roomFor(ui.fee, ui.state, a), rec = classifyRecipient(ui.recipient);
-    const fee = f?.fee || f?.leastFee || a.least;
-    const capLine = room ? `${formatUnits(room.room, a.decimals, 6)} ${a.symbol} room left` : 'Reading this asset’s live cap…';
+    const capLine = !room ? 'Reading this asset’s live cap…' : room.room == null ? 'No cap' : `${formatValue(room.room, 6)} ${a.symbol} room left`;
     const oldLine = ui.old.find((x) => String(x.asset || x.key).toLowerCase() === a.key);
     const signed = signedIn();
     const action = ui.mode === 'deposit' ? 'Shield into v2' : ui.mode === 'send' ? 'Send privately' : 'Move to v2';
     const recipient = ui.mode === 'send' ? `<label class="v2-field"><span>Recipient</span><input id="v2-recipient" autocomplete="off" spellcheck="false" value="${esc(ui.recipient)}" placeholder="tacit2:… or 0x…"><small id="v2-recipient-note" class="${rec.kind === 'unknown' ? 'v2-error' : ''}">${esc(rec.label)}</small></label>` : '';
     const oldNudge = oldLine ? `<div class="v2-nudge"><span>You have ${esc(oldLine.value || 'an')} ${esc(a.symbol)} in your earlier balance.</span><button type="button" data-v2-mode="move">Move to v2</button></div>` : '';
-    const bindLine = signed ? (binding() ? '' : '<p class="v2-note">Your v2 wallet binding will build and prove this on your device when it is loaded.</p>') : '<p class="v2-note">Sign in once to open your earlier wallet and your private v2 account.</p>';
+    const bindLine = !signed ? '<p class="v2-note">Sign in once to open your earlier wallet and your private v2 account.</p>'
+      : !hasRoot() ? `<p class="v2-note">${esc(NO_ROOT)}</p>`
+      : binding() ? '' : '<p class="v2-note">Your v2 wallet will build and prove this on your device once it is loaded.</p>';
     const progress = ui.status ? defaultProgress(ui.mode === 'move' ? 'Move to v2' : action, ui.busy ? 0 : 0) : '';
-    ui.root.innerHTML = `<div class="v2-shell"><div class="v2-head"><div><span class="v2-kicker">Private money</span><h2>New ETH goes here.</h2></div><span class="v2-mark" aria-hidden="true">✦</span></div><div class="v2-mode" role="tablist" aria-label="v2 action"><button type="button" role="tab" aria-selected="${ui.mode === 'deposit'}" data-v2-mode="deposit">Shield</button><button type="button" role="tab" aria-selected="${ui.mode === 'send'}" data-v2-mode="send">Send</button><button type="button" role="tab" aria-selected="${ui.mode === 'move'}" data-v2-mode="move">Move in</button></div><div class="v2-form"><label class="v2-field"><span>Asset</span><select id="v2-asset">${V2_ASSETS.map((x) => `<option value="${x.key}"${x.key === a.key ? ' selected' : ''}>${esc(x.symbol)} · ${esc(x.name)}</option>`).join('')}</select></label><label class="v2-field v2-amount-field"><span>Amount</span><span class="v2-amount"><input id="v2-amount" inputmode="decimal" autocomplete="off" value="${esc(ui.amount)}" placeholder="0"><b>${esc(a.symbol)}</b></span></label>${recipient}<div class="v2-fee"><span>Fee <button type="button" class="v2-info" data-v2-fee aria-label="Show fee details">i</button></span><b>${esc(feeText(fee, a))} ${esc(a.symbol)}</b><small>${esc(capLine)}</small></div>${oldNudge}${bindLine}<button type="button" class="v2-go" data-v2-go ${ui.busy ? 'disabled' : ''}>${esc(action)}</button>${ui.status ? `<p class="v2-status ${statusBad() ? 'v2-error' : ''}" role="status">${esc(statusText())}</p>${progress}` : ''}</div><p class="v2-public">A move to v2 is public on chain. Exits remain available.</p><div class="v2-btc-note"><b>Bitcoin is coming to v2.</b><span>Silent payments stay here for now; the TAC bridges and small ETH↔BTC swap remain available.</span></div></div>`;
-    if (!signed) ui.root.querySelector('.v2-go')?.addEventListener('click', () => connect?.());
+    ui.root.innerHTML = `<div class="v2-shell"><div class="v2-head"><div><span class="v2-kicker">Private money</span><h2>New ETH goes here.</h2></div><span class="v2-mark" aria-hidden="true">✦</span></div><div class="v2-mode" role="tablist" aria-label="v2 action"><button type="button" role="tab" aria-selected="${ui.mode === 'deposit'}" data-v2-mode="deposit">Shield</button><button type="button" role="tab" aria-selected="${ui.mode === 'send'}" data-v2-mode="send">Send</button><button type="button" role="tab" aria-selected="${ui.mode === 'move'}" data-v2-mode="move">Move in</button></div><div class="v2-form"><label class="v2-field"><span>Asset</span><select id="v2-asset">${V2_ASSETS.map((x) => `<option value="${x.key}"${x.key === a.key ? ' selected' : ''}>${esc(x.symbol)} · ${esc(x.name)}</option>`).join('')}</select></label><label class="v2-field v2-amount-field"><span>Amount</span><span class="v2-amount"><input id="v2-amount" inputmode="decimal" autocomplete="off" value="${esc(ui.amount)}" placeholder="0"><b>${esc(a.symbol)}</b></span></label>${recipient}<div class="v2-fee"><span>Fee <button type="button" class="v2-info" data-v2-fee aria-label="Show fee details">i</button></span><b>${esc(feeText(f, a))} ${esc(a.symbol)}</b><small>${esc(capLine)}</small></div>${oldNudge}${bindLine}<button type="button" class="v2-go" data-v2-go ${ui.busy ? 'disabled' : ''}>${esc(action)}</button>${ui.status ? `<p class="v2-status ${statusBad() ? 'v2-error' : ''}" role="status">${esc(statusText())}</p>${progress}` : ''}</div><p class="v2-public">A move to v2 is public on chain. Exits remain available.</p><div class="v2-btc-note"><b>Bitcoin is coming to v2.</b><span>Silent payments stay here for now; the TAC bridges and small ETH↔BTC swap remain available.</span></div></div>`;
     refresh();
   };
   const move = async (assetKey) => {
     ui.mode = 'move'; ui.asset = assetOf(assetKey); ui.status = 'info:Preparing a deposit box…'; render();
+    if (!hasRoot()) return setStatus(NO_ROOT, true);
     const w = binding();
-    if (!w?.newBox) return setStatus('The v2 wallet binding is not loaded yet. Your earlier balance remains withdrawable.', true);
+    if (!w?.newBox) return setStatus('The v2 wallet is not loaded yet. Your earlier balance remains withdrawable.', true);
     try { const box = await w.newBox(ui.asset.id); ui.status = `info:Box ready: ${String(box).slice(0, 24)}…`; render(); } catch (e) { setStatus(e?.message || 'Could not prepare the box.', true); }
   };
+  // (the card's click handler sends a signed-out click here too, which opens the sign-in)
   const go = async () => {
-    if (!signed) return connect?.();
+    if (!signedIn()) return connect?.();
     if (!ui.amount && ui.mode !== 'move') return setStatus('Enter an amount.', true);
     if (ui.mode === 'send' && classifyRecipient(ui.recipient).kind === 'unknown') return setStatus('Enter a v2, tacit1, Ethereum, name or stealth recipient.', true);
+    if (!hasRoot()) return setStatus(NO_ROOT, true);
     const w = binding();
-    if (!w) return setStatus('The v2 wallet binding is not loaded yet. Nothing was sent.', true);
+    if (!w) return setStatus('The v2 wallet is not loaded yet. Nothing was sent.', true);
     ui.busy = true; ui.status = 'info:Building the private spend on this device…'; render();
     try {
       const amount = ui.mode === 'move' ? null : parseUnits(ui.amount, ui.asset.decimals);
@@ -236,7 +259,7 @@ export function createV2Ui({ getWallet = () => null, getAddress = () => null, ge
     if (moveButton) { move(moveButton.dataset.v2Move); return; }
     if (e.target.closest?.('[data-v2-refresh]')) { ui.readAt = 0; refresh(); return; }
     if (e.target.closest?.('[data-v2-withdraw]')) { setStatus('Withdrawals stay in the earlier flow for now.', false); return; }
-    if (e.target.closest?.('[data-v2-fee]')) { const a = ui.asset, f = feeAsset(ui.fee, a); notify?.(`Fee: ${feeText(f?.fee || f?.leastFee || a.least, a)} ${a.symbol}; the leader tip is live from the node.`); }
+    if (e.target.closest?.('[data-v2-fee]')) { const a = ui.asset, f = feeAsset(ui.fee, a); notify?.(`Fee: ${feeText(f, a)} ${a.symbol}: ${readNum(f?.least) == null ? a.least : formatValue(readNum(f.least))} ${a.symbol} stays with holders, the rest is the leader's tip, quoted live by the node.`); }
   };
   const onInput = (e) => {
     if (e.target.id === 'v2-amount') ui.amount = e.target.value;

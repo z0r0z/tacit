@@ -38,6 +38,9 @@ try {
     await page.fill('#v2-recipient', `tacit2:${'ab'.repeat(32)}`);
     assert.match(await page.$eval('#v2-recipient-note', (e) => e.textContent), /Fetch and check/);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
+    // the main button, signed out: it opens the sign-in and throws nothing
+    await page.click('#hx [data-v2-go]');
+    await page.waitForTimeout(300);
     assert.equal(errors.length, 0, `${phone ? 'phone' : 'desktop'} page errors: ${errors.join(' | ')}`);
     await ctx.close();
   }
