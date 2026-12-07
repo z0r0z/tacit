@@ -1,0 +1,8 @@
+[package]
+name = "tacitblocks-v2-fv-kani"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+tacit-block-v2 = { path = "../../block", features = ["testing"] }
