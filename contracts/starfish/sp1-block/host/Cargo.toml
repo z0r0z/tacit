@@ -8,6 +8,8 @@ publish = false
 [dependencies]
 # Groth16 through gnark built natively (Go), with no Docker.
 sp1-sdk = { version = "6.10.0", features = ["native-gnark"] }
+# Checks a Groth16 proof against a verifying key given at run time (the SDK's own check knows only Succinct's key).
+sp1-verifier = "6.10.0"
 tacit-block-v2 = { path = "../../block" }
 tacit-spend-v2 = { path = "../../spend", features = ["bench"] }
 tokio = { version = "1", features = ["full"] }

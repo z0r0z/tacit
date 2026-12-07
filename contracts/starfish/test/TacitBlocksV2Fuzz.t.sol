@@ -26,6 +26,7 @@ abstract contract V2Fixture is Test {
     address gov = address(0x60F);
     address alice = address(0xA11CE);
     address bob = address(0xB0B);
+    address carol = address(0xCA201);
 
     BlockVerifierStub v0;
     BlockVerifierStub v1;
@@ -94,14 +95,40 @@ abstract contract V2Fixture is Test {
         return x & ~BODY_TOP_BITS;
     }
 
-    function _key(bytes32 asset, uint256 shares, bytes32 body, uint256 amount) internal pure returns (bytes32) {
-        return keccak256(abi.encode(asset, shares, body, amount));
+    /// A pending deposit's key: its record and its refund address.
+    function _key(bytes32 asset, uint256 shares, bytes32 body, uint256 amount, address refund) internal pure returns (bytes32) {
+        return keccak256(abi.encode(asset, shares, body, amount, refund));
+    }
+
+    function _pendingRefund(bytes32 asset, uint256 shares, bytes32 body, uint256 amount, address refund) internal view returns (address r) {
+        (r,,) = chain.pending(_key(asset, shares, body, amount, refund));
+    }
+
+    /// Where nothing paid out could be passed on: the chain and the tokens it holds (TAC before and after a switch, DAI, wstETH).
+    function _deadEnds() internal view returns (address[5] memory) {
+        return [address(chain), chain.TAC(), chain.tacToken(), address(dai), address(wst)];
+    }
+
+    /// A cap in base units as the chain counts it: whole value units, at most u64's.
+    function _units(uint256 cap) internal pure returns (uint256) {
+        return cap / UNIT > U64 ? U64 : cap / UNIT;
+    }
+
+    function _one(address x) internal pure returns (address[] memory r) {
+        r = new address[](1);
+        r[0] = x;
+    }
+
+    function _two(address x, address y) internal pure returns (address[] memory r) {
+        r = new address[](2);
+        (r[0], r[1]) = (x, y);
     }
 
     // ── blocks ──
 
-    /// A block's deposits and exits, every asset's pool and shares after it, whom its tips go to, its time, and how far through the
-    /// queue it reaches (`reach`; all of it when `upTo` is false).
+    /// A block's deposits and exits, every asset's pool and shares after it, whom its tips go to, its time, how far through the
+    /// queue it reaches (`reach`; all of it when `upTo` is false), and the refund address of the pending deposit the landing takes
+    /// in for each deposit.
     struct Blk {
         bytes deposits;
         bytes exits;
@@ -111,6 +138,7 @@ abstract contract V2Fixture is Test {
         uint256 time;
         bool upTo;
         uint256 reach;
+        address[] refunds;
     }
 
     /// A block that moves nothing: every pool as the chain holds it, at `time`.
@@ -148,6 +176,7 @@ abstract contract V2Fixture is Test {
     function _lists(Blk memory b) internal pure returns (TacitBlocksV2.Lists memory l) {
         l.deposits = b.deposits;
         l.exits = b.exits;
+        l.refunds = b.refunds;
     }
 
     function _proofs() internal pure returns (bytes[] memory proofs) {
@@ -173,6 +202,7 @@ abstract contract V2Fixture is Test {
             bytes32 body = _body(keccak256(abi.encode("set pool", asset, pool, shares, time)));
             _depositAs(alice, asset, 1, pool, body, alice);
             b.deposits = _dep(asset, 1, pool, body);
+            b.refunds = _one(alice);
         }
         uint256 a = uint256(asset) - 1;
         (b.pool[a], b.shares[a]) = (chain.inChain(asset) + pool, shares);
@@ -201,32 +231,44 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         uint256 pendingAmount;
         uint256 cap;
         uint256 valueOff;
-        uint8 flags; // 1 retired, 2 zero refund, 4 the same deposit already pending
+        uint256 deadEnd;
+        // 1 retired, 2 no refund address, 4 the same record already pending, 8 a dead-end refund, 16 the body as given, 32 the
+        // record pending for bob, not alice
+        uint8 flags;
     }
 
-    /// Every deposit is taken or refused exactly as the rules say, in the order the contract checks them: retired, no refund address,
-    /// an asset the chain does not hold, a count of nothing or past u64, already pending, stale at the rate the last block left, past
-    /// u64 value units or the cap with what is pending and held, and value that is not the amount.
+    /// Every deposit is taken or refused exactly as the rules say, in the order the contract checks them: retired, no refund address
+    /// or one that is a dead end (the chain or a token it holds), an asset the chain does not hold, a count of nothing or past u64, a
+    /// body hash no spend has, already pending for the same refund address (the same record pending for another is that one's own),
+    /// stale at the rate the last block left, past u64 value units with what is pending and held or past the cap with what is held
+    /// (pending deposits count nothing against it), and value that is not the amount.
     function testFuzz_depositTakesExactlyWhatTheRulesAllow(DepositCase memory c) public {
-        c.body = _body(c.body);
+        if (c.flags & 16 == 0) c.body = _body(c.body);
         bytes32 asset = bytes32(bound(c.assetN, 0, 5));
         bytes32 a = asset == 0 || uint256(asset) > 4 ? ETH : asset;
         uint256 ai = uint256(a) - 1;
         uint256[4] memory caps = [NONE, NONE, NONE, NONE];
         caps[ai] = c.cap % 3 == 0 ? NONE : bound(c.cap, 1, 1e30);
         chain = _deploy(caps);
-        // what the chain already answers for, and its rate
-        uint256 room = caps[ai] == NONE ? U64 : _min(U64, caps[ai] / UNIT);
-        c.pool = bound(c.pool, 0, room / 2);
+        uint256 capUnits = _units(caps[ai]);
+        // what the chain already holds, and its rate
+        c.pool = bound(c.pool, 0, capUnits / 2);
         if (c.pool > 0) _setPool(a, c.pool, bound(c.poolShares, 0, U64), T0);
-        c.pendingAmount = bound(c.pendingAmount, 0, room - c.pool);
-        if (c.pendingAmount > 0 && !_stale(a, 1, c.pendingAmount)) _depositAs(bob, a, 1, c.pendingAmount, _body("pending"), bob);
+        // what is pending: two deposits, each within the cap alone, together past it as often as not
+        c.pendingAmount = bound(c.pendingAmount, 0, _min(U64 - c.pool, 2 * (capUnits - c.pool)));
+        uint256 half = c.pendingAmount / 2;
+        if (half > 0 && !_stale(a, 1, half)) _depositAs(bob, a, 1, half, _body("pending 1"), bob);
+        if (c.pendingAmount > half && !_stale(a, 1, c.pendingAmount - half)) _depositAs(bob, a, 1, c.pendingAmount - half, _body("pending 2"), bob);
         // the deposit
         c.amount = c.amount % 4 == 0 ? bound(c.amount, 0, U64 + 2) : c.amount;
         c.shares = c.shares % 4 == 0 ? bound(c.shares, 0, U64 + 2) : (c.shares % 5 == 0 && c.amount <= U64) ? _most(a, c.amount) : c.shares;
-        address refund = c.flags & 2 != 0 ? address(0) : alice;
-        if (c.flags & 4 != 0 && _valid(asset, c.shares, c.amount) && !_stale(a, c.shares, c.amount) && _fits(a, c.amount, chain.pendingIn(a), caps[ai])) {
-            _depositAs(alice, asset, c.shares, c.amount, c.body, alice);
+        address refund = c.flags & 2 != 0 ? address(0) : c.flags & 8 != 0 ? _deadEnds()[c.deadEnd % 5] : alice;
+        bool wellFormed = _valid(asset, c.shares, c.amount) && c.body & BODY_TOP_BITS == 0;
+        address first = c.flags & 32 != 0 ? bob : alice;
+        bool copied;
+        if (c.flags & 4 != 0 && wellFormed && !_stale(a, c.shares, c.amount) && _fits(a, c.amount, caps[ai])) {
+            _depositAs(first, asset, c.shares, c.amount, c.body, first);
+            copied = true;
         }
         if (c.flags & 1 != 0) {
             vm.prank(gov);
@@ -236,12 +278,13 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         uint256 value = asset == ETH ? (c.valueOff % 5 == 0 ? base + bound(c.valueOff, 1, 1e18) : base) : (c.valueOff % 7 == 0 ? 1 : 0);
         bytes memory why;
         if (chain.successor() != address(0)) why = abi.encodeWithSelector(TacitBlocksV2.Retired_.selector);
-        else if (refund == address(0)) why = abi.encodeWithSelector(TacitBlocksV2.BadAddress.selector, 0);
+        else if (refund == address(0) || c.flags & 8 != 0) why = abi.encodeWithSelector(TacitBlocksV2.BadAddress.selector, 0);
         else if (asset != a) why = abi.encodeWithSelector(TacitBlocksV2.BadAsset.selector, asset);
         else if (!_valid(asset, c.shares, c.amount)) why = abi.encodeWithSelector(TacitBlocksV2.BadValue.selector);
-        else if (_pendingRefund(asset, c.shares, c.body, c.amount) != address(0)) why = abi.encodeWithSelector(TacitBlocksV2.DepositPending.selector);
+        else if (c.body & BODY_TOP_BITS != 0) why = abi.encodeWithSelector(TacitBlocksV2.BadBody.selector);
+        else if (_pendingRefund(asset, c.shares, c.body, c.amount, refund) != address(0)) why = abi.encodeWithSelector(TacitBlocksV2.DepositPending.selector);
         else if (_stale(asset, c.shares, c.amount)) why = abi.encodeWithSelector(TacitBlocksV2.BadValue.selector);
-        else if (!_fits(asset, c.amount, chain.pendingIn(asset), caps[ai])) why = abi.encodeWithSelector(TacitBlocksV2.OverCap.selector);
+        else if (!_fits(asset, c.amount, caps[ai])) why = abi.encodeWithSelector(TacitBlocksV2.OverCap.selector);
         else if (value != (asset == ETH ? base : 0)) why = abi.encodeWithSelector(TacitBlocksV2.BadValue.selector);
 
         uint256 pendingBefore = chain.pendingIn(a);
@@ -263,10 +306,12 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         }
         assertEq(chain.pendingIn(a), pendingBefore + c.amount);
         assertEq(_balance(a, address(chain)), heldBefore + base);
-        (address r, uint40 madeAt, uint56 forced) = chain.pending(_key(asset, c.shares, c.body, c.amount));
+        (address r, uint40 madeAt, uint56 forced) = chain.pending(_key(asset, c.shares, c.body, c.amount, alice));
         assertEq(r, alice);
         assertEq(madeAt, T0);
         assertEq(forced, 0);
+        // the same record pending for bob stays his
+        if (copied) assertEq(_pendingRefund(asset, c.shares, c.body, c.amount, bob), bob);
     }
 
     function _min(uint256 x, uint256 y) internal pure returns (uint256) {
@@ -277,9 +322,11 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         return asset != 0 && uint256(asset) <= 4 && amount > 0 && amount <= U64 && shares > 0 && shares <= U64;
     }
 
-    function _fits(bytes32 asset, uint256 amount, uint256 pendingIn, uint256 cap) internal view returns (bool) {
-        uint256 accounted = chain.inChain(asset) + pendingIn + amount;
-        return accounted <= U64 && accounted * UNIT <= cap;
+    /// Whether a deposit of `amount` units fits: what the chain answers for within u64 value units, and what it holds for notes within
+    /// the cap (`cap` in base units), what is pending counting nothing against it.
+    function _fits(bytes32 asset, uint256 amount, uint256 cap) internal view returns (bool) {
+        uint256 held = chain.inChain(asset);
+        return held + chain.pendingIn(asset) + amount <= U64 && held + amount <= _units(cap);
     }
 
     /// The most shares `amount` units buy at the rate the last block left.
@@ -287,10 +334,6 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         (uint64 p, uint64 s) = chain.pools(asset);
         uint256 v = _virtual(asset);
         return amount * (uint256(s) + v) / (uint256(p) + v);
-    }
-
-    function _pendingRefund(bytes32 asset, uint256 shares, bytes32 body, uint256 amount) internal view returns (address r) {
-        (r,,) = chain.pending(_key(asset, shares, body, amount));
     }
 
     /// At any rate the last block left, the most shares an amount buys is taken and one share more is refused, in every asset.
@@ -318,7 +361,8 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
     // ── reclaim ──
 
     /// A deposit goes back to its refund address once RECLAIM_AFTER has passed since it was made, or at once when the rate has
-    /// passed it, but never while an entry its depositor queued is ahead of the chain; anyone may send it back.
+    /// passed it, but never while an entry its refund address queued is ahead of the chain; anyone may send it back, naming it by its
+    /// record and its refund address (not by whoever made it).
     function testFuzz_reclaimTiming(uint256 assetN, uint256 dt, bool raise, bool queue, bool pass, address caller) public {
         bytes32 asset = bytes32(bound(assetN, 1, 4));
         dt = bound(dt, 0, 10 days);
@@ -335,18 +379,20 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         }
         vm.warp(T0 + dt);
         bool due = dt >= 7 days || (raise && _stale(asset, 1e8, 1e8));
-        (,, uint56 forced) = chain.pending(_key(asset, 1e8, _body("d"), 1e8));
+        (,, uint56 forced) = chain.pending(_key(asset, 1e8, _body("d"), 1e8, alice));
         bool ahead = forced > chain.queueDone();
+        vm.expectRevert(TacitBlocksV2.NotPending.selector);
+        chain.reclaim(asset, 1e8, 1e8, _body("d"), bob);
         uint256 before = _balance(asset, alice);
         vm.prank(caller);
         if (!due) vm.expectRevert(TacitBlocksV2.TooSoon.selector);
         else if (ahead) vm.expectRevert(TacitBlocksV2.DepositQueued.selector);
-        chain.reclaim(asset, 1e8, 1e8, _body("d"));
+        chain.reclaim(asset, 1e8, 1e8, _body("d"), alice);
         if (due && !ahead) {
             assertEq(_balance(asset, alice) - before, 1e8 * UNIT, "the refund address, not the depositor or the caller");
             assertEq(chain.pendingIn(asset), 0);
             vm.expectRevert(TacitBlocksV2.NotPending.selector);
-            chain.reclaim(asset, 1e8, 1e8, _body("d"));
+            chain.reclaim(asset, 1e8, 1e8, _body("d"), alice);
         }
     }
 
@@ -360,16 +406,19 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         uint8 flags;
         uint256 depositKind;
         bool asDepositor;
+        bool bobCopies;
         bytes32 fill;
     }
 
     /// `force` reads its header as the program does and queues exactly what it should: its length, a known anchor or none, known
-    /// flags, a known asset for an exit, a whole deposit part naming a deposit whose refund address sends it and which no queued entry
-    /// ahead takes in. A queued entry chains the queue's hash and marks its deposit.
+    /// flags, a known asset for an exit, a whole deposit part naming a deposit kept for the sender as its refund address (alice's, or
+    /// bob's copy of its record) which no queued entry ahead takes in. A queued entry chains the queue's hash and marks the sender's
+    /// deposit only.
     function testFuzz_forceReadsTheHeader(ForceCase memory c) public {
         _setPool(ETH, 1e8, 1e8, T0); // a known root
         bytes32 known = chain.noteRoot();
         _depositAs(alice, DAI, 5e8, 5e8, _body("dai"), alice);
+        if (c.bobCopies) _depositAs(bob, DAI, 5e8, 5e8, _body("dai"), bob);
         uint256 max = chain.MAX_FORCED_LEN();
         uint256 len = c.len % 8 == 0 ? (c.len % 16 == 0 ? max + (c.len >> 200) % 3 - 1 : 65 + (c.len >> 128) % 60) : bound(c.len, 0, 260);
         bytes32 anchor = c.anchorKind % 3 == 0 ? bytes32(0) : c.anchorKind % 3 == 1 ? known : c.anchor;
@@ -386,7 +435,7 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         else if (c.flags & ~uint8(3) != 0) why = abi.encodeWithSelector(TacitBlocksV2.BadPayload.selector);
         else if (c.flags & 2 != 0 && (asset == 0 || uint256(asset) > 4)) why = abi.encodeWithSelector(TacitBlocksV2.BadAsset.selector, asset);
         else if (c.flags & 1 != 0 && len < 113) why = abi.encodeWithSelector(TacitBlocksV2.BadPayload.selector);
-        else if (c.flags & 1 != 0 && !(c.depositKind % 3 == 0 && who == alice)) why = abi.encodeWithSelector(TacitBlocksV2.NotDepositor.selector);
+        else if (c.flags & 1 != 0 && !(c.depositKind % 3 == 0 && (who == alice || c.bobCopies))) why = abi.encodeWithSelector(TacitBlocksV2.NotDepositor.selector);
         bytes32 before = chain.queueHash(i);
         if (why.length > 0) vm.expectRevert(why);
         vm.prank(who);
@@ -398,15 +447,17 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         assertEq(chain.queued(), i + 1);
         assertEq(chain.queueHash(i + 1), sha256(abi.encodePacked("tacit-v2-queue", before, sha256(p))));
         assertEq(chain.queuedAt(i), T0);
-        (,, uint56 forced) = chain.pending(_key(DAI, 5e8, _body("dai"), 5e8));
-        assertEq(forced, c.flags & 1 != 0 ? i + 1 : 0, "a deposit entry marks its deposit");
+        (,, uint56 forced) = chain.pending(_key(DAI, 5e8, _body("dai"), 5e8, who));
+        assertEq(forced, c.flags & 1 != 0 ? i + 1 : 0, "a deposit entry marks the sender's deposit");
+        (,, uint56 other) = chain.pending(_key(DAI, 5e8, _body("dai"), 5e8, who == alice ? bob : alice));
+        assertEq(other, 0, "and no other");
         if (c.flags & 1 != 0) {
             // not twice while it is ahead; again once the chain has passed it
-            vm.prank(alice);
+            vm.prank(who);
             vm.expectRevert(TacitBlocksV2.DepositQueued.selector);
             chain.force(p);
             _land(_still(T0));
-            vm.prank(alice);
+            vm.prank(who);
             chain.force(p);
             assertEq(chain.queued(), i + 2);
         }
@@ -431,7 +482,8 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
 
     // ── withdraw ──
 
-    /// What exits credit an address is paid to it once, by whoever calls, in every asset; the contract never pays itself.
+    /// What exits credit an address is paid to it once, by whoever calls, in every asset, `totalOwed` moving with it; nothing is paid
+    /// to a dead end (the chain or a token it holds).
     function testFuzz_withdrawPaysWhatExitsCreditedOnce(uint256 assetN, uint256 out, uint256 second, address to, address caller) public {
         bytes32 asset = bytes32(bound(assetN, 1, 4));
         assumeNotPrecompile(to);
@@ -445,65 +497,111 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         b.pool[uint256(asset) - 1] = 1e12 - out - second;
         _land(b);
         assertEq(chain.owed(asset, to), (out + second) * UNIT);
+        assertEq(chain.totalOwed(asset), (out + second) * UNIT);
         uint256 before = _balance(asset, to);
         vm.prank(caller);
         chain.withdraw(asset, to);
         assertEq(_balance(asset, to) - before, (out + second) * UNIT);
         assertEq(chain.owed(asset, to), 0);
+        assertEq(chain.totalOwed(asset), 0);
         chain.withdraw(asset, to);
         assertEq(_balance(asset, to) - before, (out + second) * UNIT, "paid once");
-        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadAddress.selector, 0));
-        chain.withdraw(asset, address(chain));
+        address[5] memory ends = _deadEnds();
+        for (uint256 k; k < 5; ++k) {
+            vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadAddress.selector, 0));
+            chain.withdraw(asset, ends[k]);
+        }
     }
 
-    /// An exit to the landing contract itself is credited and can never be withdrawn: the units stay in the contract for good.
-    function test_anExitToTheContractItselfIsLockedForGood() public {
+    /// An exit to a dead end (the landing contract itself or a token it holds) is credited and can never be withdrawn: the units
+    /// stay in the contract for good.
+    function test_anExitToADeadEndIsLockedForGood() public {
         _setPool(DAI, 1e12, 1e12, T0);
+        address[5] memory ends = _deadEnds();
         Blk memory b = _still(T0);
-        b.exits = _exit(DAI, 5e11, address(chain));
+        for (uint256 k; k < 5; ++k) {
+            b.exits = bytes.concat(b.exits, _exit(DAI, 1e11, ends[k]));
+        }
         b.pool[2] = 5e11;
         _land(b);
-        assertEq(chain.owed(DAI, address(chain)), 5e11 * UNIT);
-        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadAddress.selector, 0));
-        chain.withdraw(DAI, address(chain));
+        assertEq(chain.owed(DAI, address(chain)), 1e11 * UNIT);
+        assertEq(chain.owed(DAI, address(tac)), 2e11 * UNIT, "TAC is both the TAC it started with and the TAC it takes");
+        assertEq(chain.totalOwed(DAI), 5e11 * UNIT);
+        for (uint256 k; k < 5; ++k) {
+            vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadAddress.selector, 0));
+            chain.withdraw(DAI, ends[k]);
+        }
         assertEq(dai.balanceOf(address(chain)), 1e12 * UNIT, "held, owed to no one who can take it");
     }
 
     // ── governance ──
 
+    struct DropCase {
+        bool first;
+        bool retired;
+        bool post;
+        uint256 postAt;
+        uint256 wait;
+        uint256 landAt;
+        uint256 dropAfter;
+        uint8 cancel;
+        address caller;
+    }
+
     /// A scheduled drop takes effect DROP_DELAY after it was scheduled, by anyone's call, unless cancelled; the first verifier only
-    /// while no block has landed for STUCK_AFTER, and a block landing cancels its scheduled drop; one verifier always stays.
-    function testFuzz_dropTimingAndTheStuckRule(bool first, uint256 wait, uint256 landAfter, uint256 dropAfter, uint8 cancel, address caller) public {
-        uint8 i = first ? 0 : 1;
-        wait = bound(wait, 0, 20 days);
-        landAfter = bound(landAfter, 0, 20 days);
-        dropAfter = bound(dropAfter, 0, 20 days);
-        uint256 ts = T0 + wait;
-        vm.warp(ts);
-        vm.prank(gov);
-        chain.scheduleDrop(i);
-        assertEq(chain.dropping(), i + 1);
-        assertEq(chain.dropAt(), ts + 7 days);
-        uint256 lastLanded = T0;
-        bool lapsed;
-        if (cancel % 3 == 1 && landAfter < dropAfter) {
-            vm.warp(ts + landAfter);
-            _land(_still(ts + landAfter));
-            lastLanded = ts + landAfter;
-            lapsed = i == 0;
-        }
-        if (cancel % 3 == 2) {
+    /// while the chain is stuck (retired, no landing for STUCK_AFTER, and the oldest entry left in the queue overdue for all of it),
+    /// and a block landing cancels its scheduled drop; one verifier always stays. An entry is posted, the drop scheduled (and maybe
+    /// cancelled) and a block landed, each at a time of its own, in time order.
+    function testFuzz_dropTimingAndTheStuckRule(DropCase memory c) public {
+        uint8 i = c.first ? 0 : 1;
+        uint256 ts = T0 + bound(c.wait, 0, 20 days);
+        uint256 end = ts + bound(c.dropAfter, 0, 40 days);
+        uint256 postAt = bound(c.postAt, T0, T0 + 40 days);
+        uint256 landAt = bound(c.landAt, T0, T0 + 40 days);
+        bool posts = c.post && postAt <= end;
+        bool lands = c.cancel % 3 == 1 && landAt <= end;
+        if (c.retired) {
             vm.prank(gov);
-            chain.cancelDrop();
-            lapsed = true;
+            chain.retire(address(v1));
         }
-        vm.warp(ts + dropAfter);
-        bool due = !lapsed && ts + dropAfter >= ts + 7 days;
-        vm.prank(caller);
+        // in time order; on a tie the post, then the schedule, then the landing
+        (bool posted, bool scheduled, bool landed) = (false, false, false);
+        for (uint256 k; k < 3; ++k) {
+            (uint256 next, uint256 which) = (type(uint256).max, 0);
+            if (posts && !posted && postAt < next) (next, which) = (postAt, 1);
+            if (!scheduled && ts < next) (next, which) = (ts, 2);
+            if (lands && !landed && landAt < next) (next, which) = (landAt, 3);
+            if (which == 0) break;
+            vm.warp(next);
+            if (which == 1) {
+                vm.prank(bob);
+                chain.force(abi.encodePacked(bytes32(0), ETH, uint8(0), hex"0b"));
+                posted = true;
+            } else if (which == 2) {
+                vm.startPrank(gov);
+                chain.scheduleDrop(i);
+                assertEq(chain.dropping(), i + 1);
+                assertEq(chain.dropAt(), ts + 7 days);
+                if (c.cancel % 3 == 2) chain.cancelDrop();
+                vm.stopPrank();
+                scheduled = true;
+            } else {
+                _land(_still(landAt)); // reaching every entry queued so far
+                landed = true;
+            }
+        }
+        bool lapsed = c.cancel % 3 == 2 || (i == 0 && lands && landAt >= ts);
+        uint256 lastLanded = lands ? landAt : T0;
+        bool waiting = posts && !(lands && landAt >= postAt);
+        bool stuck = c.retired && end >= lastLanded + 7 days && waiting && end >= postAt + FORCE_DELAY + 7 days;
+        bool due = !lapsed && end >= ts + 7 days;
+        vm.warp(end);
+        assertEq(chain.stuck(), stuck, "stuck");
+        vm.prank(c.caller);
         if (!due) vm.expectRevert(TacitBlocksV2.TooSoon.selector);
-        else if (i == 0 && ts + dropAfter < lastLanded + 7 days) vm.expectRevert(TacitBlocksV2.NotStuck.selector);
+        else if (i == 0 && !stuck) vm.expectRevert(TacitBlocksV2.NotStuck.selector);
         chain.drop();
-        bool dropped = due && !(i == 0 && ts + dropAfter < lastLanded + 7 days);
+        bool dropped = due && (i == 1 || stuck);
         assertEq(chain.disabled(), dropped ? 1 << i : 0);
         if (dropped) {
             // the last one cannot go, and a dropped one cannot be scheduled again
@@ -515,7 +613,7 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
             vm.stopPrank();
             // and the one that is dropped no longer decides
             (i == 0 ? v0 : v1).set(false);
-            _land(_still(ts + dropAfter));
+            _land(_still(end));
         }
     }
 
@@ -555,15 +653,28 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
 
     // ── land's cheap checks ──
 
-    /// A block lands only from the time it names to TIME_WINDOW after it, and only with word 12's top four bytes zero.
-    function testFuzz_landsOnlyWithinItsTimeWindow(uint256 named, uint32 top) public {
+    /// A block lands only from the time it names to TIME_WINDOW after it, only with word 12's top four bytes zero, and never naming
+    /// a time before the last block's; its tips go to anyone or no one, but never to a dead end (the chain or a token it holds).
+    function testFuzz_landsOnlyWithinItsTimeWindow(uint256 named, uint32 top, uint256 prev, uint256 feeKind) public {
         named = bound(named, T0 - 2 hours, T0 + 2 hours);
+        uint256 last;
+        if (prev % 2 == 0) {
+            last = bound(prev, T0 - 1 hours, T0);
+            _land(_still(last));
+        }
         vm.warp(T0);
-        bytes32[15] memory w = _words(_still(named));
+        Blk memory b = _still(named);
+        uint256 k = feeKind % 8;
+        b.feeTo = k < 5 ? _deadEnds()[k] : k == 5 ? address(0) : address(uint160(feeKind >> 8));
+        if (b.feeTo == address(chain) || b.feeTo == address(tac) || b.feeTo == address(dai) || b.feeTo == address(wst)) k = 0;
+        bytes32[15] memory w = _words(b);
         if (top != 0) w[12] = bytes32(uint256(w[12]) | (uint256(top) << 224));
-        TacitBlocksV2.Lists memory l = _lists(_still(named));
-        if (top != 0 || named > T0 || named + 1 hours < T0) vm.expectRevert(TacitBlocksV2.BadTime.selector);
+        TacitBlocksV2.Lists memory l = _lists(b);
+        bool badTime = top != 0 || named > T0 || named + 1 hours < T0 || named < last;
+        if (badTime) vm.expectRevert(TacitBlocksV2.BadTime.selector);
+        else if (k < 5) vm.expectRevert(TacitBlocksV2.BadFeeTo.selector);
         chain.land(abi.encode(w), _proofs(), l);
+        if (!badTime && k >= 5) assertEq(chain.lastTime(), named);
     }
 
     /// Within WINDOW of the last landing only the leader lands, unless the queue is backlogged; after it anyone does.
@@ -590,8 +701,9 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
     }
 
     /// The queue words: the position must be between where the chain is and what is queued, its hash the queue's there, and the
-    /// first entry left behind not overdue by the block's own time, unless the block took MAX_FORCED entries.
-    function testFuzz_theQueueWordsAndTheOverdueRule(uint8 posts, uint256 reach, uint256 blockTime, bytes32 wrongHash, uint256 gaps) public {
+    /// first entry left behind not overdue, judged at the block's own time or OVERDUE_SLACK behind the clock where that is later,
+    /// unless the block took MAX_FORCED entries.
+    function testFuzz_theQueueWordsAndTheOverdueRule(uint8 posts, uint256 reach, uint256 blockTime, bytes32 wrongHash, uint256 gaps, uint256 lag) public {
         uint256 n = bound(posts, 0, 40);
         uint256 t = T0;
         for (uint256 k; k < n; ++k) {
@@ -601,7 +713,9 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         }
         uint256 done = bound(reach, 0, n + 2);
         uint256 time = bound(blockTime, t, t + 2 hours);
-        vm.warp(time + 1);
+        lag = bound(lag, 0, 1 hours);
+        vm.warp(time + lag);
+        uint256 judged = lag > 10 minutes ? time + lag - 10 minutes : time;
         Blk memory b = _still(time);
         (b.upTo, b.reach) = (true, done);
         bytes32[15] memory w;
@@ -614,7 +728,7 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         bool badHash = wrongHash != bytes32(0) && wrongHash != w[11] && uint256(wrongHash) % 2 == 0;
         if (badHash) w[11] = wrongHash;
         if (done > n || badHash) vm.expectRevert(TacitBlocksV2.BadQueue.selector);
-        else if (done < n && time >= chain.queuedAt(done) + FORCE_DELAY && done < 16) vm.expectRevert(TacitBlocksV2.QueueOverdue.selector);
+        else if (done < n && judged >= chain.queuedAt(done) + FORCE_DELAY && done < 16) vm.expectRevert(TacitBlocksV2.QueueOverdue.selector);
         chain.land(abi.encode(w), _proofs(), _lists(b));
         // a block can never go back through the queue
         if (!(done > n || badHash) && done > 0 && chain.queueDone() == done) {
@@ -677,9 +791,9 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         _depositAs(bob, DAI, 1e8, 1e8, _body("d"), alice);
         vm.warp(T0 + 7 days - 1);
         vm.expectRevert(TacitBlocksV2.TooSoon.selector);
-        chain.reclaim(DAI, 1e8, 1e8, _body("d"));
+        chain.reclaim(DAI, 1e8, 1e8, _body("d"), alice);
         vm.warp(T0 + 7 days);
-        chain.reclaim(DAI, 1e8, 1e8, _body("d"));
+        chain.reclaim(DAI, 1e8, 1e8, _body("d"), alice);
         assertEq(dai.balanceOf(alice), 1e8 * UNIT);
     }
 
@@ -695,16 +809,17 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         chain.deposit(DAI, 1e8, 2e8 - 1, _body("short"), bob);
         vm.stopPrank();
         vm.expectRevert(TacitBlocksV2.TooSoon.selector);
-        chain.reclaim(DAI, 1e8, 2e8, _body("exact"));
+        chain.reclaim(DAI, 1e8, 2e8, _body("exact"), bob);
         // a block that raises the rate by the least: the pending deposit no longer buys its shares, and goes back at once
         Blk memory b = _still(T0);
         b.pool[2] = 3e8;
         b.shares[2] = 1e8 - 1;
         _land(b);
-        chain.reclaim(DAI, 1e8, 2e8, _body("exact"));
+        chain.reclaim(DAI, 1e8, 2e8, _body("exact"), bob);
     }
 
-    /// An entry is overdue for a block whose own time is FORCE_DELAY after it was posted, not a second earlier.
+    /// An entry is overdue for a block whose own time is FORCE_DELAY after it was posted, not a second earlier; and, whatever time a
+    /// block names, once the clock is FORCE_DELAY + OVERDUE_SLACK past it, not a second earlier.
     function test_overdueAtItsEdge() public {
         vm.warp(T0 + 1);
         chain.force(abi.encodePacked(bytes32(0), ETH, uint8(0), hex"01"));
@@ -716,6 +831,17 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         vm.revertToState(snap);
         b.time = T0 + 1 + FORCE_DELAY;
         bytes memory late = abi.encode(_words(b));
+        vm.expectRevert(TacitBlocksV2.QueueOverdue.selector);
+        chain.land(late, _proofs(), _lists(b));
+        // a block naming a time a TIME_WINDOW old, by the clock
+        vm.warp(T0 + FORCE_DELAY + 10 minutes);
+        b.time = T0 + FORCE_DELAY + 10 minutes - 1 hours;
+        snap = vm.snapshotState();
+        _land(b);
+        vm.revertToState(snap);
+        vm.warp(T0 + 1 + FORCE_DELAY + 10 minutes);
+        b.time = T0 + 1 + FORCE_DELAY + 10 minutes - 1 hours;
+        late = abi.encode(_words(b));
         vm.expectRevert(TacitBlocksV2.QueueOverdue.selector);
         chain.land(late, _proofs(), _lists(b));
     }
@@ -789,33 +915,7 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         assertEq(chain.disabled(), 2);
     }
 
-    /// The stuck rule holds by the cancel alone: a landing after the first verifier's drop is scheduled cancels it, and with none,
-    /// the last landing was before the schedule, so STUCK_AFTER has passed by the time DROP_DELAY has. NotStuck is never reached.
-    function testFuzz_theStuckCheckIsNeverWhatRefuses(uint256 landAt, uint256 scheduleAt, uint256 dropAt) public {
-        landAt = bound(landAt, T0, T0 + 30 days);
-        scheduleAt = bound(scheduleAt, T0, T0 + 30 days);
-        dropAt = bound(dropAt, scheduleAt, scheduleAt + 30 days);
-        bool landsFirst = landAt <= scheduleAt;
-        if (landsFirst) {
-            vm.warp(landAt);
-            _land(_still(landAt));
-        }
-        vm.warp(scheduleAt);
-        vm.prank(gov);
-        chain.scheduleDrop(0);
-        if (!landsFirst && landAt <= dropAt) {
-            vm.warp(landAt);
-            _land(_still(landAt));
-        }
-        vm.warp(dropAt);
-        try chain.drop() {
-            assertEq(chain.disabled(), 1);
-        } catch (bytes memory why) {
-            assertEq(bytes4(why), TacitBlocksV2.TooSoon.selector, "only TooSoon refuses");
-        }
-    }
-
-    /// A box completes up to and at its deadline, and goes back only after it.
+    /// A box completes up to and at its deadline, and goes back (to anyone's call but its refund address's) only after it.
     function test_aBoxsDeadlineAtItsEdge() public {
         TacitV2Boxes boxes = new TacitV2Boxes(chain);
         TacitV2Boxes.Intent memory it = TacitV2Boxes.Intent(DAI, 1e8, 1e8, _body("box"), alice, uint64(T0 + 1 days));
@@ -831,27 +931,125 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         assertEq(dai.balanceOf(alice), 1e8 * UNIT, "what was paid over the amount goes back");
     }
 
-    /// Each cap holds to the unit: up to it is taken, a unit over is not, counting what is pending and what is held.
+    /// Each cap holds to the unit, counting what the chain holds for notes and not what is pending: a deposit up to it is taken and
+    /// a unit over is not, whatever is pending; deposits pending past it together are each taken, and a landing takes them in only
+    /// while the pool stays within it (the rest stay pending).
     function test_capsAtTheirEdge() public {
         chain = _deploy([uint256(3e8 * UNIT), 3e8 * UNIT, 3e8 * UNIT, 3e8 * UNIT]);
         for (uint256 a; a < 4; ++a) {
             bytes32 asset = bytes32(a + 1);
             _setPool(asset, 1e8, 1e8, T0); // held
-            _depositAs(bob, asset, 1e8, 1e8, _body("pending"), bob); // pending
-            uint256 base = 1e8 * UNIT + UNIT;
-            TokenV2 t = asset == ETH ? TokenV2(address(0)) : _token(asset);
+            _depositAs(bob, asset, 1e8, 2e8, _body("pending"), bob); // pending, up to the cap alone
+            uint256 base = 2e8 * UNIT + UNIT;
             vm.deal(alice, base);
             if (asset != ETH) {
+                TokenV2 t = _token(asset); // read before the prank, which the next call takes
                 t.mint(alice, base);
                 vm.prank(alice);
                 t.approve(address(chain), base);
             }
             vm.prank(alice);
             vm.expectRevert(TacitBlocksV2.OverCap.selector);
-            chain.deposit{value: asset == ETH ? base : 0}(asset, 1, 1e8 + 1, _body("over"), alice);
+            chain.deposit{value: asset == ETH ? base : 0}(asset, 1, 2e8 + 1, _body("over"), alice);
             vm.prank(alice);
-            chain.deposit{value: asset == ETH ? 1e8 * UNIT : 0}(asset, 1, 1e8, _body("to the cap"), alice);
+            chain.deposit{value: asset == ETH ? 2e8 * UNIT : 0}(asset, 1, 2e8, _body("to the cap"), alice);
+            assertEq(chain.pendingIn(asset), 4e8, "pending past the cap together");
+            // a landing that takes both in is refused; one that takes either lands, and the other stays pending
+            Blk memory b = _still(T0);
+            b.deposits = bytes.concat(_dep(asset, 1e8, 2e8, _body("pending")), _dep(asset, 1, 2e8, _body("to the cap")));
+            b.refunds = _two(bob, alice);
+            b.pool[a] = 5e8;
+            bytes memory words = abi.encode(_words(b));
+            TacitBlocksV2.Lists memory l = _lists(b);
+            vm.expectRevert(TacitBlocksV2.OverCap.selector);
+            chain.land(words, _proofs(), l);
+            b.deposits = _dep(asset, 1, 2e8, _body("to the cap"));
+            b.refunds = _one(alice);
+            b.pool[a] = 3e8;
+            _land(b);
+            assertEq(chain.inChain(asset), 3e8);
+            assertEq(chain.pendingIn(asset), 2e8);
+            assertEq(_pendingRefund(asset, 1e8, _body("pending"), 2e8, bob), bob);
         }
+    }
+
+    /// With no cap, what the chain answers for in an asset stays within u64 value units to the unit, what is pending counted.
+    function test_u64AtItsEdge() public {
+        _setPool(DAI, 1e8, 1e8, T0);
+        uint256 rest = U64 - 1e8 - 5;
+        _depositAs(bob, DAI, 1, rest, _body("most"), bob);
+        dai.mint(alice, 6 * UNIT);
+        vm.startPrank(alice);
+        dai.approve(address(chain), 6 * UNIT);
+        vm.expectRevert(TacitBlocksV2.OverCap.selector);
+        chain.deposit(DAI, 1, 6, _body("over"), alice);
+        chain.deposit(DAI, 1, 5, _body("to the top"), alice);
+        vm.stopPrank();
+        assertEq(chain.inChain(DAI) + chain.pendingIn(DAI), U64);
+    }
+
+    /// The landing names, for each deposit it takes in, the refund address of the pending deposit it takes: one with no deposit kept
+    /// for it is refused, as is a list of refunds that is not one per deposit; and of two deposits kept for one record, the one
+    /// named is taken in and the other stays pending, to go back to its own refund address.
+    function test_aLandingTakesInTheDepositItNames() public {
+        _depositAs(alice, DAI, 1e8, 1e8, _body("d"), alice);
+        _depositAs(bob, DAI, 1e8, 1e8, _body("d"), bob); // the same record, kept for bob
+        assertEq(chain.pendingIn(DAI), 2e8);
+        Blk memory b = _still(T0);
+        b.deposits = _dep(DAI, 1e8, 1e8, _body("d"));
+        b.pool[2] = 1e8;
+        b.shares[2] = 1e8;
+        bytes memory words = abi.encode(_words(b));
+        b.refunds = _one(address(0xC0FFEE));
+        TacitBlocksV2.Lists memory l = _lists(b);
+        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.NoSuchDeposit.selector, 0));
+        chain.land(words, _proofs(), l);
+        l.refunds = new address[](0);
+        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadList.selector, uint8(4)));
+        chain.land(words, _proofs(), l);
+        l.refunds = _two(bob, alice);
+        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadList.selector, uint8(4)));
+        chain.land(words, _proofs(), l);
+        l.refunds = _one(bob);
+        chain.land(words, _proofs(), l);
+        assertEq(chain.pendingIn(DAI), 1e8);
+        assertEq(_pendingRefund(DAI, 1e8, _body("d"), 1e8, bob), address(0), "bob's is taken in");
+        assertEq(_pendingRefund(DAI, 1e8, _body("d"), 1e8, alice), alice, "alice's stays");
+        // the spend her deposit was for is taken, so no block takes hers in: it goes back to her after RECLAIM_AFTER
+        vm.warp(T0 + 7 days);
+        chain.reclaim(DAI, 1e8, 1e8, _body("d"), alice);
+        assertEq(dai.balanceOf(alice), 1e8 * UNIT);
+        assertEq(dai.balanceOf(address(chain)), 1e8 * UNIT);
+    }
+
+    /// The switched TAC's supply is what the chain owes in TAC as its books count it (notes, pending deposits and credits), not its
+    /// old TAC balance, which holds what was sent outside a deposit too; and both TACs are dead ends from then on.
+    function test_theSwitchedSupplyIsWhatTheChainOwes() public {
+        _setPool(TAC, 3e8, 3e8, T0);
+        _depositAs(bob, TAC, 1e8, 1e8, _body("pending"), bob);
+        Blk memory b = _still(T0);
+        b.exits = _exit(TAC, 5e7, carol);
+        b.pool[1] = 3e8 - 5e7;
+        _land(b);
+        tac.mint(address(chain), 7); // sent outside a deposit
+        vm.prank(gov);
+        chain.switchTac();
+        address next = chain.tacToken();
+        assertTrue(next != address(tac));
+        uint256 owes = (3e8 - 5e7 + 1e8) * UNIT + 5e7 * UNIT;
+        assertEq(TokenV2(next).balanceOf(address(chain)), owes);
+        assertEq(tac.balanceOf(address(chain)), owes + 7, "the old TAC stays");
+        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadAddress.selector, 0));
+        chain.withdraw(TAC, next);
+        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadAddress.selector, 0));
+        chain.withdraw(TAC, address(tac));
+        // the credit and the pending deposit are paid in the new TAC
+        chain.withdraw(TAC, carol);
+        assertEq(TokenV2(next).balanceOf(carol), 5e7 * UNIT);
+        vm.warp(T0 + 7 days);
+        chain.reclaim(TAC, 1e8, 1e8, _body("pending"), bob);
+        assertEq(TokenV2(next).balanceOf(bob), 1e8 * UNIT);
+        assertEq(TokenV2(next).balanceOf(address(chain)), (3e8 - 5e7) * UNIT, "what is left is the notes'");
     }
 
     // ── boxes ──
@@ -876,7 +1074,7 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         else if (short) vm.expectRevert();
         boxes.complete(it);
         if (open && !short) {
-            assertEq(_pendingRefund(asset, amount, _body("box"), amount), alice);
+            assertEq(_pendingRefund(asset, amount, _body("box"), amount, alice), alice);
             assertEq(_balance(asset, box), extra);
             assertEq(_balance(asset, address(chain)), amount * UNIT);
             assertEq(_balance(asset, address(boxes)), 0, "the boxes contract keeps nothing");
@@ -890,5 +1088,90 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
             assertEq(_balance(asset, alice) - before, left, "the whole balance goes back");
             assertEq(_balance(asset, box), 0);
         }
+    }
+
+    struct EarlyCase {
+        uint256 assetN;
+        uint256 why;
+        address caller;
+        uint256 at;
+        uint256 paid;
+    }
+
+    /// Before its deadline a box goes back to its refund address at that address's own call, and at anyone's once it can no longer
+    /// complete with the token asked for: the chain retired, its terms stale at the chain's rate, terms no deposit can have (a share
+    /// count of nothing, a body hash no spend has), a token other than the one the chain takes for its asset, or TAC from before a
+    /// switch. Otherwise it goes back only after the deadline. It pays its whole balance of that token.
+    function testFuzz_aBoxGoesBackEarlyOnlyToItsRefundOrOnceItCannotComplete(EarlyCase memory c) public {
+        TacitV2Boxes boxes = new TacitV2Boxes(chain);
+        // 0 it can complete, 1 retired, 2 stale, 3 shares of nothing, 4 a body no spend has, 5 another token, 6 TAC from before a switch
+        uint256 why = c.why % 7;
+        bytes32 asset = why == 6 ? TAC : bytes32(bound(c.assetN, 1, 4));
+        bytes32 body = why == 4 ? _body("box") | bytes32(uint256(1 << 255)) : _body("box");
+        TacitV2Boxes.Intent memory it = TacitV2Boxes.Intent(asset, why == 3 ? 0 : 1e8, 1e8, body, alice, uint64(T0 + 10 days));
+        address box = boxes.boxOf(it);
+        uint256 paid = bound(c.paid, 1, 1e20);
+        if (asset == ETH) vm.deal(box, paid);
+        else _token(asset).mint(box, paid);
+        address token = asset == ETH ? address(0) : address(_token(asset));
+        if (why == 1) {
+            vm.prank(gov);
+            chain.retire(address(v1));
+        } else if (why == 2) {
+            _setPool(asset, 2e8, 1e8, T0); // a share worth more than a unit
+        } else if (why == 5) {
+            token = asset == DAI ? address(wst) : address(dai);
+            TokenV2(token).mint(box, paid);
+        } else if (why == 6) {
+            vm.prank(gov);
+            chain.switchTac();
+        }
+        uint256 at = T0 + bound(c.at, 0, 20 days);
+        vm.warp(at);
+        if ((c.why / 7) % 3 == 0) c.caller = alice;
+        bool refused = at <= T0 + 10 days && c.caller != alice && why == 0;
+        uint256 left = _bal(token, box);
+        uint256 before = _bal(token, alice);
+        vm.prank(c.caller);
+        if (refused) vm.expectRevert(TacitV2Boxes.TooEarly.selector);
+        boxes.reclaim(it, token);
+        if (!refused) {
+            assertEq(_bal(token, alice) - before, left, "the whole balance goes back");
+            assertEq(_bal(token, box), 0);
+        }
+    }
+
+    function _bal(address token, address who) internal view returns (uint256) {
+        return token == address(0) ? who.balance : TokenV2(token).balanceOf(who);
+    }
+
+    /// No box may name a refund address that could not pass a refund on (none, the boxes contract, the chain, or a token the chain
+    /// holds: TAC before and after a switch, DAI, wstETH) or a deadline more than MAX_WAIT ahead: its address is refused and it
+    /// cannot complete. One that may completes into the deposit it names.
+    function testFuzz_aBoxNeedsARefundThatCanPassItOnAndANearDeadline(uint256 kind, uint256 deadlineIn, bool switched) public {
+        TacitV2Boxes boxes = new TacitV2Boxes(chain);
+        if (switched) {
+            vm.prank(gov);
+            chain.switchTac();
+        }
+        address[7] memory bad = [address(0), address(boxes), address(chain), address(tac), chain.tacToken(), address(dai), address(wst)];
+        uint256 k = kind % 8;
+        deadlineIn = bound(deadlineIn, 0, 60 days);
+        TacitV2Boxes.Intent memory it = TacitV2Boxes.Intent(DAI, 1e8, 1e8, _body("box"), k < 7 ? bad[k] : alice, uint64(T0 + deadlineIn));
+        if (k < 7 || deadlineIn > 30 days) {
+            vm.expectRevert(TacitV2Boxes.BadIntent.selector);
+            boxes.boxOf(it);
+            vm.expectRevert(TacitV2Boxes.BadIntent.selector);
+            boxes.complete(it);
+            if (k == 0) {
+                vm.expectRevert(TacitV2Boxes.BadIntent.selector);
+                boxes.reclaim(it, address(dai));
+            }
+            return;
+        }
+        address box = boxes.boxOf(it);
+        dai.mint(box, 1e8 * UNIT);
+        boxes.complete(it);
+        assertEq(_pendingRefund(DAI, 1e8, _body("box"), 1e8, alice), alice);
     }
 }

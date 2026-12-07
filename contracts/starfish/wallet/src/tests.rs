@@ -151,7 +151,7 @@ fn world() -> World {
     let s1 = sham(&w.alice.send(&tac, &w.bob.address().clone(), 1_000_000_000, tac.least_fee()).unwrap());
     let e1 = sham(&w.alice.exit(&eth, OUT_TO, 100_000_000, eth.least_fee()).unwrap());
     let s2 = sham(&w.bob.send(&eth, &w.alice.address().clone(), 50_000_000, eth.fee_for_tip(500, true).unwrap()).unwrap());
-    assert_eq!((fee_of(&s1), fee_of(&e1), fee_of(&s2)), (200_000, 1_000, 1_500), "at a rate of one a share is a unit");
+    assert_eq!((fee_of(&s1), fee_of(&e1), fee_of(&s2)), (200_000, 1_000, 1_501), "at a rate of one a share is a unit, and a tip carries the exit fee");
     w.leader.land::<Checked>(&[&s1, &e1, &s2], &[]).unwrap();
     let mut exits = vec![blk::exit_record(&blk::ETH_ASSET, 99_900_000, &OUT_TO), blk::exit_record(&blk::ETH_ASSET, 500, &TIPS)];
     exits.sort();
@@ -406,7 +406,7 @@ fn each_wallet_finds_its_own_notes_and_no_others() {
     // what each holds, in shares; the zero-value notes are deposits' and exits' second outputs
     assert_eq!(values(&w.alice, TAC), vec![(0, false), (0, false), (99_800_000, false), (500_000_000, true), (600_000_000, true)]);
     assert_eq!(values(&w.alice, ETH), vec![(0, false), (0, false), (50_000_000, false), (199_999_000, false), (300_000_000, true)]);
-    assert_eq!(values(&w.bob, ETH), vec![(0, false), (60_000_000, false), (149_998_500, false), (200_000_000, true)]);
+    assert_eq!(values(&w.bob, ETH), vec![(0, false), (60_000_000, false), (149_998_499, false), (200_000_000, true)]);
     let bob_tac = values(&w.bob, TAC);
     assert_eq!(bob_tac.len(), 3);
     assert_eq!(bob_tac[2], (1_000_000_000, true), "Bob's TAC note, spent by his exit");
@@ -451,6 +451,46 @@ fn a_wallet_restored_from_the_seed_alone_reaches_the_same_state() {
     wrong.root = Some([1; 32]);
     assert!(fresh.scan(&wrong).is_err());
     assert_eq!((fresh.notes().len(), fresh.height(), fresh.tree().len), (0, 0, 0));
+}
+
+/// The note root a block's `Landed` event names holds its leaves to the chain's: a block given without it is refused, and one given
+/// twice (a reader serving again what it served) is refused the second time and changes nothing, so no note is found twice.
+#[test]
+fn a_block_without_its_root_or_given_twice_changes_nothing() {
+    let w = world();
+    let mut fresh = Wallet::new(&[1; 32], chain());
+    let mut rootless = w.leader.blocks[0].clone();
+    rootless.root = None;
+    assert!(fresh.scan(&rootless).is_err(), "no root to hold the leaves to");
+    assert_eq!((fresh.notes().len(), fresh.height(), fresh.tree().len), (0, 0, 0));
+    fresh.scan(&w.leader.blocks[0]).unwrap();
+    let (notes, tree, balance) = (fresh.notes().to_vec(), fresh.tree().clone(), fresh.balance(TAC));
+    assert!(balance > 0);
+    assert!(fresh.scan(&w.leader.blocks[0]).is_err(), "the same block again");
+    assert!(fresh.scan(&rootless).is_err(), "the same block again, without its root");
+    assert_eq!((fresh.notes(), fresh.tree(), fresh.balance(TAC), fresh.height()), (&notes[..], &tree, balance, 1));
+}
+
+/// A wallet made for its landing contract never pays the contract: no exit goes to it and no deposit names it for its refund (it
+/// pays nothing out to itself), nor to the zero address. Its spends are otherwise those of a wallet made for the same binding.
+#[test]
+fn a_wallet_never_exits_to_its_landing_contract_nor_refunds_there() {
+    let w = world();
+    let lander = [0x11; 20];
+    let mut alice = Wallet::at(&[1; 32], 31337, lander);
+    assert_eq!(alice.chain, chain());
+    for b in &w.leader.blocks {
+        alice.scan(b).unwrap();
+    }
+    let (eth, tac) = (terms(&w.leader.state, ETH), terms(&w.leader.state, TAC));
+    assert!(alice.exit(&eth, lander, 1_000_000, eth.least_fee()).is_err(), "an exit to the landing contract");
+    assert!(alice.exit(&eth, [0; 20], 1_000_000, eth.least_fee()).is_err(), "an exit to the zero address");
+    let out = alice.exit(&eth, OUT_TO, 1_000_000, eth.least_fee()).unwrap();
+    assert_eq!(out.spend, w.alice.exit(&eth, OUT_TO, 1_000_000, eth.least_fee()).unwrap().spend);
+    let shares = tac.bought(50_000_000, 10);
+    assert!(alice.deposit(&tac, shares, 50_000_000, 0, 0, lander).is_err(), "a refund to the landing contract");
+    assert!(alice.deposit(&tac, shares, 50_000_000, 0, 0, [0; 20]).is_err(), "a refund to the zero address");
+    assert!(alice.deposit(&tac, shares, 50_000_000, 0, 0, REFUND).is_ok());
 }
 
 #[test]
@@ -552,7 +592,7 @@ fn dai_and_wsteth_deposit_send_exit_and_recover() {
     let (dai, wst) = (terms(&leader.state, DAI), terms(&leader.state, WSTETH));
     let s1 = sham(&alice.send(&dai, bob.address(), 2_000_000_000, dai.fee_for_tip(1_000_000, true).unwrap()).unwrap());
     let s2 = sham(&alice.send(&wst, bob.address(), 20_000_000, wst.least_fee()).unwrap());
-    assert_eq!((fee_of(&s1), fee_of(&s2)), (3_000_000, 1_000), "at a rate of one a share is a unit: DAI's least is 0.02, wstETH's 0.00001");
+    assert_eq!((fee_of(&s1), fee_of(&s2)), (3_001_002, 1_000), "at a rate of one a share is a unit: DAI's least is 0.02 and its tip carries the exit fee, wstETH's 0.00001");
     leader.land::<Checked>(&[&s1, &s2], &[]).unwrap();
     assert_eq!(leader.data[1].exits, vec![blk::exit_record(&blk::DAI_ASSET, 1_000_000, &TIPS)]);
     scan(&leader, [&mut alice, &mut bob]);

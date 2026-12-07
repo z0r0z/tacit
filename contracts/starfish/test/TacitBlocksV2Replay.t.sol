@@ -8,10 +8,11 @@ import {BlockVerifierStub, TurnsStub, TokenV2} from "./TacitBlocksV2.t.sol";
 /// @notice Lands the block program's random runs on the contract: test/fixtures/tacit-blocks-v2-random.dat holds them as
 ///         `contracts/starfish/block` (its test `random_fixture`, the engine in `src/tests/engine.rs`) made, checked and published
 ///         them under a stand-in relation, every block proof a stub. Each run gets a fresh contract where the program bound its
-///         spends; before each block the deposits, queue entries, reclaims and withdrawals the run made go to the contract as they
-///         did there (and those it says the contract refuses must be refused with the error it names), then the block lands. After
-///         every block the contract's state, note root, every asset's pool, `inChain`, `pendingIn`, queue and height must be the
-///         program's, every credit what the published exits make it, and every asset's balance exactly what the chain answers for:
+///         spends, with the run's caps; before each block the deposits, queue entries, reclaims and withdrawals the run made go to
+///         the contract as they did there (and those it says the contract refuses must be refused with the error it names), then
+///         the block lands with the refund address of each deposit it takes in. After every block the contract's state, note root,
+///         every asset's pool, `inChain` (within its cap), `pendingIn`, queue and height must be the program's, every credit what
+///         the published exits make it and `totalOwed` their sum, and every asset's balance exactly what the chain answers for:
 ///         `inChain + pendingIn` plus what is owed and not withdrawn. Set TACIT_V2_REPLAY to another file under test/fixtures (the
 ///         Rust test's TACIT_V2_REPLAY_OUT) to land a larger set, with `--gas-limit 9223372036854775807` (each run costs about
 ///         12M gas, and the default limit is 2^30).
@@ -35,6 +36,8 @@ contract TacitBlocksV2ReplayTest is Test {
     TacitBlocksV2 chain;
     /// What exits have credited each person in each asset (base units), less what they withdrew.
     uint256[4][] ghost;
+    /// The run's caps, in value units.
+    uint64[4] caps;
     uint256 landed;
 
     function setUp() public {
@@ -51,7 +54,7 @@ contract TacitBlocksV2ReplayTest is Test {
         bytes memory f = vm.readFileBinary(vm.envOr("TACIT_V2_REPLAY", string(FIXTURE)));
         uint256 pos;
         assertEq(_uint(f, pos, 4), uint32(bytes4("TV2R")), "a replay fixture");
-        assertEq(_uint(f, 4, 1), 1, "its version");
+        assertEq(_uint(f, 4, 1), 2, "its version");
         uint256 n = _uint(f, 5, 1);
         pos = 6;
         for (uint256 i; i < n; ++i) {
@@ -89,15 +92,23 @@ contract TacitBlocksV2ReplayTest is Test {
         uint256 seed = _uint(b, 0, 8);
         vm.warp(_uint(b, 8, 8));
         address lander = address(uint160(_uint(b, 16, 20)));
+        for (uint256 a; a < 4; ++a) {
+            caps[a] = uint64(_uint(b, 68 + 8 * a, 8));
+        }
         _deploy(lander);
+        // the genesis state commits the caps
         assertEq(chain.state(), bytes32(_uint(b, 36, 32)), "genesis");
+        assertEq(chain.ETH_CAP(), caps[0], "the caps");
+        assertEq(chain.TAC_CAP(), caps[1], "the caps");
+        assertEq(chain.DAI_CAP(), caps[2], "the caps");
+        assertEq(chain.WSTETH_CAP(), caps[3], "the caps");
         delete ghost;
         for (uint256 i; i < people.length; ++i) {
             ghost.push();
         }
         landed = 0;
-        uint256 count = _uint(b, 68, 4);
-        uint256 pos = 72;
+        uint256 count = _uint(b, 100, 4);
+        uint256 pos = 104;
         for (uint256 k; k < count; ++k) {
             pos = _block(b, pos, string.concat("seed ", vm.toString(seed), ", record ", vm.toString(k), ": "));
         }
@@ -106,16 +117,21 @@ contract TacitBlocksV2ReplayTest is Test {
         for (uint256 a; a < 4; ++a) {
             bytes32 asset = bytes32(a + 1);
             assertEq(chain.pendingIn(asset), 0, "no deposit left");
+            assertEq(chain.totalOwed(asset), 0, "no credit left");
             assertEq(_balance(a, address(chain)), chain.inChain(asset) * UNIT, "the pools alone are held");
         }
         return landed;
     }
 
+    /// The run's contract at its lander, its caps in base units (none for a cap of u64's most).
     function _deploy(address lander) internal {
-        uint256 none = type(uint256).max;
+        uint256[4] memory base;
+        for (uint256 a; a < 4; ++a) {
+            base[a] = caps[a] == type(uint64).max ? type(uint256).max : uint256(caps[a]) * UNIT;
+        }
         deployCodeTo(
             "TacitBlocksV2.sol:TacitBlocksV2",
-            abi.encode(verifiers, gov, relation, address(turns), uint256(600), uint256(10 minutes), address(tac), address(dai), address(wst), emptyRoot, [none, none, none, none]),
+            abi.encode(verifiers, gov, relation, address(turns), uint256(600), uint256(10 minutes), address(tac), address(dai), address(wst), emptyRoot, base),
             lander
         );
         chain = TacitBlocksV2(lander);
@@ -145,6 +161,7 @@ contract TacitBlocksV2ReplayTest is Test {
             assertEq(p, _uint(b, pos + 16 * a, 8), string.concat(where, "pool"));
             assertEq(s, _uint(b, pos + 16 * a + 8, 8), string.concat(where, "shares"));
             assertEq(chain.inChain(asset), p, string.concat(where, "what the chain holds for the notes is the pool"));
+            assertLe(p, caps[a], string.concat(where, "the pool within its cap"));
             assertEq(chain.pendingIn(asset), _uint(b, pos + 64 + 8 * a, 8), string.concat(where, "pending deposits"));
         }
         pos += 96;
@@ -165,6 +182,7 @@ contract TacitBlocksV2ReplayTest is Test {
                 assertEq(chain.owed(asset, people[w]), ghost[w][a], string.concat(where, "a credit"));
                 owed += ghost[w][a];
             }
+            assertEq(chain.totalOwed(asset), owed, string.concat(where, "the credits' sum"));
             assertEq(_balance(a, address(chain)), (chain.inChain(asset) + chain.pendingIn(asset)) * UNIT + owed, string.concat(where, "the balance is what the chain answers for"));
         }
     }
@@ -194,19 +212,24 @@ contract TacitBlocksV2ReplayTest is Test {
         }
         if (kind == 3) {
             uint256 expect = _uint(b, pos + 1, 1);
-            bytes memory r = _copy(b, pos + 2, 128);
+            address refund = people[_uint(b, pos + 2, 1)];
+            bytes memory r = _copy(b, pos + 3, 128);
             (bytes32 asset, uint256 shares, bytes32 body, uint256 amount) = abi.decode(r, (bytes32, uint256, bytes32, uint256));
+            (address kept,,) = chain.pending(_key(r, refund));
+            assertEq(kept, refund, string.concat(where, "a reclaim of a pending deposit"));
             if (expect == 0) {
-                (address refund,,) = chain.pending(keccak256(r));
                 uint256 a = uint256(asset) - 1;
                 uint256 before = _balance(a, refund);
-                chain.reclaim(asset, shares, amount, body);
+                vm.prank(anyone); // anyone may send a deposit back
+                chain.reclaim(asset, shares, amount, body, refund);
                 assertEq(_balance(a, refund) - before, amount * UNIT, string.concat(where, "a reclaim pays its refund address"));
+                (kept,,) = chain.pending(_key(r, refund));
+                assertEq(kept, address(0));
             } else {
                 vm.expectRevert(expect == 1 ? TacitBlocksV2.TooSoon.selector : TacitBlocksV2.DepositQueued.selector);
-                chain.reclaim(asset, shares, amount, body);
+                chain.reclaim(asset, shares, amount, body, refund);
             }
-            return pos + 130;
+            return pos + 131;
         }
         require(kind == 4, "fixture: an operation of no kind");
         uint256 a = _uint(b, pos + 1, 1) - 1;
@@ -220,6 +243,11 @@ contract TacitBlocksV2ReplayTest is Test {
         assertEq(chain.owed(bytes32(a + 1), people[w]), 0);
         ghost[w][a] = 0;
         return pos + 3;
+    }
+
+    /// A pending deposit's key: its record and its refund address.
+    function _key(bytes memory r, address refund) internal pure returns (bytes32) {
+        return keccak256(abi.encodePacked(r, uint256(uint160(refund))));
     }
 
     /// A deposit, made by its refund address.
@@ -237,7 +265,7 @@ contract TacitBlocksV2ReplayTest is Test {
             chain.deposit(asset, shares, amount, body, who);
         }
         vm.stopPrank();
-        (address refund,,) = chain.pending(keccak256(r));
+        (address refund,,) = chain.pending(_key(r, who));
         assertEq(refund, who);
     }
 
@@ -264,6 +292,13 @@ contract TacitBlocksV2ReplayTest is Test {
         n = _uint(b, pos, 4);
         l.exits = _copy(b, pos + 4, 96 * n);
         pos += 4 + 96 * n;
+        // the refund address of the pending deposit taken in for each deposit, in their order
+        uint256 k = _uint(b, pos, 4);
+        l.refunds = new address[](k);
+        for (uint256 i; i < k; ++i) {
+            l.refunds[i] = people[_uint(b, pos + 4 + i, 1)];
+        }
+        pos += 4 + k;
         vm.warp(landAt);
         vm.prank(anyone);
         chain.land(words, new bytes[](2), l);

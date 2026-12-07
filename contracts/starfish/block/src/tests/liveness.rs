@@ -363,9 +363,9 @@ fn random_queue_entries_never_stop_a_block() {
 }
 
 /// A queued spend that takes a deposit in and names that deposit's own nullifier as its note's is passed over, as one naming a
-/// note twice is: else every block that reaches it fails ("one note spent twice"), and once it is overdue the chain stops. It needs a
-/// relation that lets the spender choose a nullifier (a Poseidon2 preimage under the real one), so it is defence in depth: the
-/// program counts a spend's keys twice only between its input slots (`effects`), not against its deposit's key.
+/// note twice is: else every block that reaches it would fail ("one note spent twice"), and once it is overdue the chain would stop.
+/// It needs a relation that lets the spender choose a nullifier (a Poseidon2 preimage under the real one); `effects` refuses any
+/// spend whose keys repeat.
 #[test]
 fn a_queued_spend_naming_its_own_deposits_key_is_passed_over() {
     let (mut c, notes) = chain_with_notes();
@@ -389,4 +389,45 @@ fn a_queued_spend_naming_its_own_deposits_key_is_passed_over() {
     let p = post(&s, &si);
     let own = spend(&ch, TAC_ASSET, r1, [notes[1][0].1, Z], [leaf(10), Z], [0, 0, 200_000], Dest::None, [0, 0], 10).1;
     holds(&mut c, &[own], &[p], &[false], T2, "a spend whose note key is its deposit's");
+}
+
+/// A capped pool takes deposits in only while it stays within its cap, counting what comes in, exits aside, in the order spends are
+/// taken: a queued deposit past it is passed over (its deposit stays pending on the contract) and the queue moves on, an exit in the
+/// same block makes no room, and the builder's own deposit past it refuses the block. Other assets are counted alone.
+#[test]
+fn a_queued_deposit_past_its_cap_is_passed_over() {
+    use super::engine::Price;
+    for a in 0..ASSETS {
+        let mut caps = [NO_CAP; ASSETS];
+        caps[a] = 10_000_000;
+        let mut c = Chain::capped(chain_binding(CHAIN_ID, &LANDER), caps);
+        let ch = c.state.chain;
+        // a deposit of `amount` for the most shares it buys at the chain's rate before the block
+        let d = |c: &Chain, amount: u64, salt: u8| {
+            let shares = Price::of(&c.state.pools[a], a).most_shares(amount);
+            let (s, si) = spend(&ch, ALL[a], Z, [Z; 2], [leaf(salt), Z], [shares, 0, 0], Dest::None, [amount, 0], salt);
+            (post(&s, &si), si)
+        };
+        // 6M and then 4M fill it exactly; 4M + 2 between them and 2 after are passed over, the queue moving past all four
+        let q = [d(&c, 6_000_000, 1).0, d(&c, 4_000_002, 2).0, d(&c, 4_000_000, 3).0, d(&c, 2, 4).0];
+        holds(&mut c, &[], &q, &[true, false, true, false], T1, "up to the cap");
+        assert_eq!(c.state.pools[a].pool, 10_000_000);
+        // an exit of the first note in the block makes no room for a deposit in it; another asset's deposit is taken
+        let r = c.state.notes.root;
+        let fee = MIN_FEE[a] as u64;
+        let out = Price::of(&c.state.pools[a], a).most_paid(1_000_000);
+        let exit = spend(&ch, ALL[a], r, [nfk(1), Z], [Z; 2], [0, 1_000_000, fee], Dest::Address(BOB), [0, out], 5).1;
+        let other = (a + 1) % ASSETS;
+        let (s, si) = spend(&ch, ALL[other], Z, [Z; 2], [leaf(6), Z], [7, 0, 0], Dest::None, [7, 0], 6);
+        let q = [d(&c, 2, 7).0, post(&s, &si)];
+        holds(&mut c, &[exit], &q, &[false, true], T2, "an exit makes no room in its block");
+        let room = 10_000_000 - c.state.pools[a].pool;
+        assert_eq!(room, out);
+        // in the next block the room is there; the builder's own deposit past it refuses its block
+        let e = c.clone().block(&[d(&c, room + 2, 8).1], &[], T2 + 1).unwrap_err();
+        assert!(e.contains("past the asset's cap"), "{e}");
+        let (own, q) = (d(&c, room, 9).1, [d(&c, 2, 10).0]);
+        holds(&mut c, &[own], &q, &[false], T2 + 1, "the builder's own fills it, the queued one is passed over");
+        assert_eq!(c.state.pools[a].pool, 10_000_000);
+    }
 }

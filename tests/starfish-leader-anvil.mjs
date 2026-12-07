@@ -1,0 +1,375 @@
+// The v2 leader end to end on a local anvil: TacitBlocksV2 with mock tokens, a stub SP1 leg and the hash leg's ZirenBlockVerifier over a stand-in
+// for the generated two-step verifier (`begin`, `finish`, `verify`), tacit-node-v2 with the `checked` relation (the spend relation's note tree and
+// digests, stand-in proofs) and the leader, whose hash-leg prover is the node's native run of the block program and whose landing step is its own.
+// Wallets (the wallet crate, contracts/starfish/node/examples/test_wallet.rs) deposit in all four assets, send and exit through the node's API, and
+// post spends to the forced queue; a block lands through a relay contract whose own calldata carries a misleading land call beside the real one;
+// the leader restarts from its archive with a spend waiting; and a deposit reclaimed while its block is proven is left out of the landing. After
+// every block the contract's state, note root, height and pools equal the node's, and at the end every exit and tip has been paid.
+//   (cd contracts/starfish/node && cargo build --features sham --bins --examples)   (cd contracts/starfish && forge build)
+//   node tests/starfish-leader-anvil.mjs        (CARGO_TARGET_DIR, NODE_BIN, WALLET_BIN say where the binaries are; VERBOSE=1 shows the leader)
+import assert from 'node:assert';
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { keccak_256, sha256 } from '../dapp/vendor/tacit-deps.min.js';
+import { calldata, calldataOf, returned, decode, encode, landCalldata, topic, eventArgs, decodeLand, hexOf, bytesOf, wordOf } from '../starfish-leader/abi.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = join(HERE, '..');
+const STARFISH = join(ROOT, 'contracts/starfish');
+const TARGET = process.env.CARGO_TARGET_DIR || join(STARFISH, 'node/target');
+const NODE_BIN = process.env.NODE_BIN || join(TARGET, 'debug/tacit-node-v2');
+const WALLET_BIN = process.env.WALLET_BIN || join(TARGET, 'debug/examples/test_wallet');
+for (const f of [NODE_BIN, WALLET_BIN, join(STARFISH, 'out/TacitBlocksV2.sol/TacitBlocksV2.json')]) if (!existsSync(f)) { console.log(`${f} is not built: see the header`); process.exit(1); }
+
+const PORT = 19500 + Math.floor(Math.random() * 400);
+const RPC = `http://127.0.0.1:${PORT}`;
+const NODE = `127.0.0.1:${PORT + 1000}`;
+const ADMIN = 'test-admin-token';
+const CHAIN_ID = 31337;
+const UNIT = 10n ** 10n;
+const DAY = 86_400;
+// anvil's well-known accounts (unlocked: the test sends from them by eth_sendTransaction)
+const DEPLOYER = '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266';
+const LEADER = { addr: '0x70997970c51812dc3a010c7d01b50e0d17dc79c8', key: '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d' };
+const ALICE = { seed: '0x' + '01'.repeat(32), eth: '0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc' };
+const BOB = { seed: '0x' + '02'.repeat(32), eth: '0x90f79bf6eb2c4f870365e785982e1f101e93b906' };
+const RELAYER = '0x15d34aaf54267db7d7c367839aaf71a00a2c6a65';
+const EXIT_A = '0x00000000000000000000000000000000000e0a01', EXIT_B = '0x00000000000000000000000000000000000e0b02';
+const ETH = 1, TAC = 2, DAI = 3, WSTETH = 4;
+const assetWord = (a) => '0x' + a.toString(16).padStart(64, '0');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const procs = [];
+process.on('exit', () => procs.forEach((p) => { try { p.kill('SIGKILL'); } catch { /* gone */ } }));
+
+let id = 0;
+async function rpc(method, params = []) {
+  const r = await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }) });
+  const j = await r.json();
+  if (j.error) throw Object.assign(new Error(`${method}: ${j.error.message}`), { rpc: j.error });
+  return j.result;
+}
+const hexNum = (n) => '0x' + BigInt(n).toString(16);
+async function receipt(hash) {
+  for (let i = 0; i < 600; i++) { const r = await rpc('eth_getTransactionReceipt', [hash]); if (r) return r; await sleep(200); }
+  throw new Error(`${hash} not mined`);
+}
+async function tx(from, to, data, value = 0n, gas = 8_000_000) {
+  const r = await receipt(await rpc('eth_sendTransaction', [{ from, ...(to ? { to } : {}), data: hexOf(bytesOf(data)), value: hexNum(value), gas: hexNum(gas) }]));
+  if (r.status !== '0x1') throw new Error(`a transaction to ${to} reverted (${r.transactionHash})`);
+  return r;
+}
+const ethCall = (to, data) => rpc('eth_call', [{ to, data: hexOf(bytesOf(data)) }, 'latest']);
+const artifact = (path) => JSON.parse(readFileSync(path, 'utf8')).bytecode.object;
+const deploy = async (code, args = '0x') => (await tx(DEPLOYER, null, hexOf(new Uint8Array([...bytesOf(code), ...bytesOf(args)])), 0n, 25_000_000)).contractAddress.toLowerCase();
+
+// the stand-ins this test needs beyond the project's own, built in a project of their own
+const MOCKS = `// SPDX-License-Identifier: MIT
+pragma solidity 0.8.37;
+
+/// Stands in for the verifier OPSuccinct's generator makes for Ziren's compact shrink, checked over two transactions: \`begin\` keeps the call's
+/// context as pending, \`finish\` takes it and marks the digest verified, and \`verify\` reads that mark whatever proof it is handed. It proves
+/// nothing: any packet but an empty one passes.
+contract TwoStepShrink {
+    mapping(bytes32 => bool) public pending;
+    mapping(bytes32 => bool) public verified;
+
+    error ContextNotPending();
+    error ContextRejected();
+
+    function begin(bytes calldata packet, bytes32 digest) external returns (bytes memory context) {
+        context = abi.encode(digest, keccak256(packet), packet.length);
+        pending[keccak256(abi.encodePacked(digest, keccak256(context)))] = true;
+    }
+
+    function finish(bytes calldata context) external {
+        (bytes32 digest,, uint256 length) = abi.decode(context, (bytes32, bytes32, uint256));
+        bytes32 k = keccak256(abi.encodePacked(digest, keccak256(context)));
+        if (!pending[k]) revert ContextNotPending();
+        delete pending[k];
+        if (length == 0) revert ContextRejected();
+        verified[digest] = true;
+    }
+
+    function verify(bytes calldata, bytes32 digest) external view returns (bool) {
+        return verified[digest];
+    }
+}
+
+/// Makes a call for whoever calls it, its own calldata carrying other bytes beside the call it makes.
+contract Relay {
+    function relay(address target, bytes calldata, bytes calldata data) external {
+        (bool ok, bytes memory ret) = target.call(data);
+        if (!ok) {
+            assembly {
+                revert(add(ret, 32), mload(ret))
+            }
+        }
+    }
+}
+`;
+
+async function main() {
+  const dir = mkdtempSync(join(tmpdir(), 'starfish-leader-'));
+  procs.push(spawn('anvil', ['--port', String(PORT), '--chain-id', String(CHAIN_ID), '--block-time', '1', '--silent'], { stdio: 'ignore' }));
+  for (let i = 0; i < 60; i++) { try { await rpc('eth_blockNumber'); break; } catch { await sleep(500); } }
+  const mocks = join(dir, 'mocks');
+  mkdirSync(join(mocks, 'src'), { recursive: true });
+  writeFileSync(join(mocks, 'foundry.toml'), '[profile.default]\nsrc = "src"\nout = "out"\nsolc = "0.8.37"\nevm_version = "prague"\noptimizer = true\n');
+  writeFileSync(join(mocks, 'src/Mocks.sol'), MOCKS);
+  execFileSync('forge', ['build', '--root', mocks], { stdio: ['ignore', 'ignore', 'inherit'] });
+
+  // ──────────────────── the contracts ────────────────────
+  const out = (f, c) => join(STARFISH, 'out', f, `${c}.json`);
+  const tokens = [await deploy(artifact(out('TacitBlocksV2.t.sol', 'TokenV2'))), await deploy(artifact(out('TacitBlocksV2.t.sol', 'TokenV2'))), await deploy(artifact(out('TacitBlocksV2.t.sol', 'TokenV2')))];
+  const [tac, dai, wst] = tokens;
+  const shrink = await deploy(artifact(join(mocks, 'out/Mocks.sol/TwoStepShrink.json')));
+  const relay = await deploy(artifact(join(mocks, 'out/Mocks.sol/Relay.json')));
+  const zirenLeg = await deploy(artifact(out('ZirenBlockVerifier.sol', 'ZirenBlockVerifier')), encode(['address'], [shrink]));
+  const sp1Leg = await deploy(artifact(out('TacitBlocksV2.t.sol', 'BlockVerifierStub')));
+  const turns = await deploy(artifact(out('TacitBlocksV2.t.sol', 'TurnsStub')));
+  const genesis = (lander) => JSON.parse(execFileSync(NODE_BIN, ['genesis', String(CHAIN_ID), lander], { env: { ...process.env, TACIT_NODE_RELATION: 'checked' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
+  const g0 = genesis('0x' + '00'.repeat(20));
+  const max = (2n ** 256n - 1n).toString();
+  const ctor = execFileSync('cast', ['abi-encode', 'constructor(address[],address,bytes32,address,uint256,uint256,address,address,address,bytes32,uint256[4])',
+    `[${zirenLeg},${sp1Leg}]`, DEPLOYER, g0.relation, turns, '600', '600', tac, dai, wst, g0.emptyRoot, `[${max},${max},${max},${max}]`], { encoding: 'utf8' }).trim();
+  const blocks = await deploy(artifact(out('TacitBlocksV2.sol', 'TacitBlocksV2')), ctor);
+  const fromBlock = Number(await rpc('eth_blockNumber'));
+  const view = async (name, args = [], to = blocks, contract = 'TacitBlocksV2') => returned(contract, name, await ethCall(to, calldata(contract, name, args)));
+  const one = async (...a) => (await view(...a))[0];
+  assert.equal(await one('state'), genesis(blocks).state, 'the node\'s genesis is the contract\'s');
+  assert.equal(await one('CHAIN'), genesis(blocks).chain);
+  const setLead = (who) => tx(DEPLOYER, turns, calldataOf('setLead(address)', ['address'], [who]));
+  const tokenOf = { [TAC]: tac, [DAI]: dai, [WSTETH]: wst };
+  for (const who of [ALICE.eth, BOB.eth]) {
+    for (const t of tokens) {
+      await tx(DEPLOYER, t, calldataOf('mint(address,uint256)', ['address', 'uint256'], [who, 10n ** 24n]));
+      await tx(who, t, calldataOf('approve(address,uint256)', ['address', 'uint256'], [blocks, 2n ** 255n]));
+    }
+  }
+  const balanceOf = async (t, who) => decode(['uint256'], bytesOf(await ethCall(t, calldataOf('balanceOf(address)', ['address'], [who]))))[0];
+  await setLead(DEPLOYER);
+
+  // ──────────────────── the leader ────────────────────
+  const archive = join(dir, 'archive'), slow = join(dir, 'slow');
+  const leaderEnv = {
+    ...process.env, RPC_URL: RPC, TRACE_URL: RPC, BLOCKS: blocks, FROM_BLOCK: String(fromBlock), LEADER_KEY: LEADER.key, NODE_BIN, NODE_ADDR: NODE,
+    TACIT_NODE_ADMIN: ADMIN, TACIT_NODE_RELATION: 'checked', TACIT_NODE_MEMPOOL: join(dir, 'mempool.json'),
+    PROVER_ZIREN: `if [ -f ${slow} ]; then sleep 25; fi; ${NODE_BIN} native {input} {out}`, PROVER_SP1: 'stub', ZIREN_LAND: 'builtin',
+    MIN_SPENDS: '1', MAX_WAIT_SECS: '0', POLL_SECS: '1', FORCED_SOFT_SECS: '0', ARCHIVE_DIR: archive, RECLAIM_MARGIN_SECS: '10', LAND_SLACK_SECS: '5',
+    FEE_REFRESH_SECS: '2', EXIT_REST_SECS: '3', PRICE_TAC: '30000', PRICE_DAI: '3000', PRICE_WSTETH: '0.83',
+  };
+  const said = [];
+  let leader;
+  const startLeader = () => {
+    leader = spawn('node', [join(ROOT, 'starfish-leader/leader.mjs')], { env: leaderEnv, stdio: ['ignore', 'pipe', 'inherit'] });
+    procs.push(leader);
+    leader.stdout.on('data', (d) => { for (const l of String(d).split('\n').filter(Boolean)) { try { said.push(JSON.parse(l)); } catch { said.push({ raw: l }); } if (process.env.VERBOSE) console.log(l); } });
+  };
+  const logged = (pred) => said.find(pred);
+  const waitFor = async (what, pred, secs = 120) => {
+    for (let i = 0; i < secs * 4; i++) { const v = await pred(); if (v) return v; await sleep(250); }
+    throw new Error(`waited for ${what}; the leader said:\n${said.slice(-12).map((x) => JSON.stringify(x)).join('\n')}`);
+  };
+  startLeader();
+  await waitFor('the node', async () => fetch(`http://${NODE}/state`).then(() => true, () => false));
+  const api = async (method, path, body, admin = false) => {
+    const r = await fetch(`http://${NODE}${path}`, { method, headers: { 'content-type': 'application/json', ...(admin ? { authorization: `Bearer ${ADMIN}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    return { ok: r.ok, status: r.status, ...(await r.json()) };
+  };
+  assert.equal((await api('POST', '/build', { time: 1 })).status, 403, 'the leader\'s own routes need its token');
+
+  // the wallet crate, rebuilt from its seed and the node's published blocks on every call
+  const wallet = async (who, op) => {
+    const st = await api('GET', '/state');
+    const { blocks: published } = await api('GET', '/blocks?from=1&limit=100');
+    const input = JSON.stringify({ chainId: CHAIN_ID, lander: blocks, seed: who.seed, blocks: published, pools: st.pools, op });
+    return JSON.parse(execFileSync(WALLET_BIN, [], { input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'inherit'] }));
+  };
+  const submit = async (built) => { const r = await api('POST', '/spend', { payload: built.payload }); assert.ok(r.ok, `the node refused a spend: ${r.error}`); return r.id; };
+  const depositOnChain = async (who, d) => tx(who.eth, blocks, calldata('TacitBlocksV2', 'deposit', [d.asset, BigInt(d.shares), BigInt(d.amount), d.body, d.refund]), d.asset === assetWord(ETH) ? BigInt(d.amount) * UNIT : 0n);
+  const deposit = async (who, asset, amount, tip = 0) => { const b = await wallet(who, { kind: 'deposit', asset, amount, tip, refund: who.eth }); await depositOnChain(who, b.deposit); return b; };
+  const height = async () => Number(await one('height'));
+
+  // after every block: the contract's state, note root, height and every asset's pool (what it holds for it) are the node's, and the node's record of
+  // every block so far is what the block's Landed event says
+  const T_LANDED = topic('TacitBlocksV2', 'Landed');
+  const inStep = async (h) => {
+    const st = await api('GET', '/state');
+    assert.equal(st.height, h, `the node is at ${st.height}, the test expects ${h}`);
+    assert.equal(await height(), h);
+    assert.equal(st.state, await one('state'), `block ${h}: the node's state is the contract's`);
+    assert.equal(st.noteRoot, await one('noteRoot'));
+    for (let a = ETH; a <= WSTETH; a++) {
+      const [pool, shares] = await view('pools', [assetWord(a)]);
+      assert.deepEqual([st.pools[a - 1].pool, st.pools[a - 1].shares], [String(pool), String(shares)], `block ${h}: asset ${a}'s pool`);
+      assert.equal(await one('inChain', [assetWord(a)]), pool, `block ${h}: what the contract holds for asset ${a}'s notes is its pool`);
+    }
+    const lgs = await rpc('eth_getLogs', [{ address: blocks, topics: [T_LANDED], fromBlock: hexNum(fromBlock), toBlock: 'latest' }]);
+    const { blocks: recs } = await api('GET', '/blocks?from=1&limit=100');
+    assert.equal(lgs.length, h);
+    for (const lg of lgs) {
+      const e = eventArgs('TacitBlocksV2', 'Landed', lg), r = recs[Number(e.height) - 1];
+      assert.deepEqual([r.state, r.noteRoot], [e.state, e.noteRoot], `block ${e.height}: the node's record is the Landed event's`);
+    }
+    return st;
+  };
+  const landsNext = async (h, round) => {
+    await waitFor(`block ${h}`, async () => (await height()) >= h && (await api('GET', '/state')).height >= h, 180);
+    const st = await inStep(h);
+    console.log(`block ${h}: ${round} — landed, node and contract agree (state ${st.state.slice(0, 10)}…)`);
+    return st;
+  };
+  const readyIs = async (n) => waitFor(`${n} spends ready`, async () => (await api('GET', '/mempool')).ready === n);
+
+  // ── block 1: deposits in all four assets; the leader waits while another leads, and builds once no one does ──
+  const d = [
+    await deposit(ALICE, ETH, 100_000_000, 1_000), await deposit(ALICE, TAC, 100_000_000_000), await deposit(ALICE, DAI, 500_000_000_000),
+    await deposit(ALICE, WSTETH, 50_000_000), await deposit(BOB, ETH, 40_000_000), await deposit(BOB, DAI, 10_000_000_000),
+  ];
+  for (const x of d) await submit(x);
+  await readyIs(6);
+  await sleep(3_000);
+  assert.equal(await height(), 0, 'not its turn: it waits');
+  assert.ok(logged((x) => x.waiting === 'not this leader\'s turn' && x.lead === DEPLOYER), 'and says why');
+  await setLead('0x' + '00'.repeat(20));
+  await landsNext(1, 'six deposits in ETH, TAC, DAI and wstETH, one tipping');
+  const one1 = (await api('GET', '/blocks?from=1')).blocks[0];
+  assert.equal(one1.deposits.length, 6);
+  assert.equal(one1.exits.length, 1, 'the tipping deposit\'s tip is an exit to the leader');
+  assert.ok(logged((x) => x.zirenSettled === 1 && x.of === 2) && logged((x) => x.zirenSettled === 2), 'the hash leg was settled in its two transactions before the landing');
+  await setLead(LEADER.addr);
+
+  // ── block 2: sends and exits, some tipping ──
+  for (const op of [
+    [ALICE, { kind: 'send', asset: ETH, toSeed: BOB.seed, value: 30_000_000, tip: 2_000 }],
+    [ALICE, { kind: 'send', asset: TAC, toSeed: BOB.seed, value: 10_000_000_000 }],
+    [ALICE, { kind: 'exit', asset: DAI, to: EXIT_A, amount: 100_000_000_000 }],
+    [BOB, { kind: 'exit', asset: ETH, to: EXIT_B, amount: 10_000_000, tip: 500 }],
+  ]) await submit(await wallet(...op));
+  await landsNext(2, 'two sends and two exits, two tipping');
+  assert.equal((await api('GET', '/mempool')).spends.length, 0);
+
+  // ── block 3: the forced queue alone: a send and a deposit's spend, each posted by its owner ──
+  await setLead(DEPLOYER);
+  const forcedSend = await wallet(BOB, { kind: 'send', asset: TAC, toSeed: ALICE.seed, value: 5_000_000_000 });
+  const viaNode = await api('POST', '/forced', { payload: forcedSend.payload });
+  assert.equal(viaNode.payload, forcedSend.payload, 'the bytes `force` takes are the wallet\'s');
+  const forcedDeposit = await deposit(BOB, WSTETH, 20_000_000);
+  await tx(BOB.eth, blocks, calldata('TacitBlocksV2', 'force', [forcedSend.payload]));
+  await tx(BOB.eth, blocks, calldata('TacitBlocksV2', 'force', [forcedDeposit.payload]));
+  await waitFor('the queue seen', async () => (await api('GET', '/queue')).entries.length === 2);
+  await setLead(LEADER.addr);
+  await landsNext(3, 'two entries of the forced queue');
+  assert.equal(Number(await one('queueDone')), 2, 'both entries taken');
+
+  // ── block 4: landed through a relay whose calldata carries a land call with other memos before the real one ──
+  await setLead(relay);
+  await submit(await wallet(ALICE, { kind: 'send', asset: WSTETH, toSeed: BOB.seed, value: 10_000_000 }));
+  await readyIs(1);
+  const latest = Number((await rpc('eth_getBlockByNumber', ['latest', false])).timestamp);
+  const built = await api('POST', '/build', { time: latest, feeTo: RELAYER }, true);
+  assert.ok(built.ok, built.error);
+  const digest = hexOf(sha256(bytesOf(built.publicValues)));
+  const packet = '0x' + 'ab'.repeat(64);
+  const [context] = decode(['bytes'], bytesOf(await rpc('eth_call', [{ from: RELAYER, to: shrink, data: hexOf(calldataOf('begin(bytes,bytes32)', ['bytes', 'bytes32'], [packet, digest])) }, 'latest'])));
+  await tx(RELAYER, shrink, calldataOf('begin(bytes,bytes32)', ['bytes', 'bytes32'], [packet, digest]));
+  await tx(RELAYER, shrink, calldataOf('finish(bytes)', ['bytes'], [context]));
+  const real = landCalldata(built.publicValues, ['0x', '0x'], built.lists);
+  const decoy = landCalldata(built.publicValues, ['0x', '0x'], { ...built.lists, memos: new Uint8Array(bytesOf(built.lists.memos).length) });
+  const relayed = await tx(RELAYER, relay, calldataOf('relay(address,bytes,bytes)', ['address', 'bytes', 'bytes'], [blocks, decoy, real]));
+  const sent = await rpc('eth_getTransactionByHash', [relayed.transactionHash]);
+  assert.equal(decodeLand(sent.input), null, 'the relay\'s calldata is no land call');
+  await landsNext(4, 'landed through a relay, read from the call the contract received');
+  const four = (await api('GET', '/blocks?from=4')).blocks[0];
+  assert.equal('0x' + four.memos.map((m) => m.slice(2)).join(''), built.lists.memos, 'the node holds the memos the contract checked, not the decoy\'s');
+  assert.ok(logged((x) => x.synced === 4 && String(x.through).toLowerCase() === relay), 'the leader followed it from its trace');
+
+  // ── block 5: a spend waits while the leader restarts; the archive rebuilds the node and the spend is admitted again ──
+  await setLead(DEPLOYER);
+  const waiting = await submit(await wallet(BOB, { kind: 'exit', asset: TAC, to: EXIT_B, amount: 2_000_000_000 }));
+  await readyIs(1);
+  const stopped = new Promise((r) => leader.on('exit', r));
+  leader.kill('SIGTERM');
+  await stopped;
+  await waitFor('the node to stop', async () => fetch(`http://${NODE}/state`).then(() => false, () => true));
+  said.length = 0;
+  startLeader();
+  await waitFor('the archive replayed', async () => logged((x) => x.replayedFromArchive === 4));
+  await waitFor('the waiting spend restored', async () => logged((x) => x.restored?.restored === 1));
+  assert.deepEqual((await api('GET', '/mempool')).spends, [waiting]);
+  await setLead(LEADER.addr);
+  await landsNext(5, 'after a restart from the archive, the spend that waited through it');
+  assert.equal((await api('GET', `/receipt/${waiting}`)).status, 'landed');
+
+  // ── block 6: a deposit reclaimed while its block is proven is left out, and nothing the leader sends reverts ──
+  const late = await wallet(BOB, { kind: 'deposit', asset: ETH, amount: 5_000_000, refund: BOB.eth });
+  await depositOnChain(BOB, late.deposit);
+  await waitFor('the deposit seen', async () => (await api('GET', '/deposits')).deposits.some((x) => x.record === late.deposit.record));
+  const reclaimAt = (await api('GET', '/deposits')).deposits.find((x) => x.record === late.deposit.record).reclaimAt;
+  const nowTs = Number((await rpc('eth_getBlockByNumber', ['latest', false])).timestamp);
+  await rpc('evm_increaseTime', [reclaimAt - nowTs - 60]);
+  await rpc('evm_mine');
+  writeFileSync(slow, '');
+  const send6 = await submit(await wallet(ALICE, { kind: 'send', asset: DAI, toSeed: BOB.seed, value: 1_000_000_000 }));
+  const lateId = await submit(late);
+  await waitFor('block 6 built with the deposit', async () => logged((x) => x.built === 6 && x.deposits === 1));
+  const ts = Number((await rpc('eth_getBlockByNumber', ['latest', false])).timestamp);
+  await rpc('evm_setNextBlockTimestamp', [Math.max(reclaimAt, ts + 1)]);
+  await tx(BOB.eth, blocks, calldata('TacitBlocksV2', 'reclaim', [late.deposit.asset, BigInt(late.deposit.shares), BigInt(late.deposit.amount), late.deposit.body]));
+  rmSync(slow);
+  await landsNext(6, 'a deposit reclaimed while the block was proven, left out of its landing');
+  assert.ok(logged((x) => x.depositGone === 1 && x.height === 6), 'the leader found it gone before landing');
+  const six = (await api('GET', '/blocks?from=6')).blocks[0];
+  assert.equal(six.deposits.length, 0, 'the block landed without it');
+  assert.equal((await api('GET', `/receipt/${send6}`)).status, 'landed');
+  const r6 = await api('GET', `/receipt/${lateId}`);
+  assert.equal(r6.status, 'refused');
+  assert.match(r6.error, /no longer pending/);
+  assert.equal(await one('pendingIn', [assetWord(ETH)]), 0n, 'the reclaimed deposit is not counted');
+
+  // ── what was paid out ──
+  const owed = (a, to) => one('owed', [assetWord(a), to]);
+  await waitFor('every exit and tip paid out', async () => {
+    for (const [a, to] of [[DAI, EXIT_A], [ETH, EXIT_B], [TAC, EXIT_B], [ETH, LEADER.addr], [ETH, RELAYER]]) if ((await owed(a, to)) !== 0n) return false;
+    return true;
+  }, 90);
+  // (each exit pays at least the amount its wallet asked for: 1,000 DAI, 0.1 ETH and 20 TAC)
+  assert.ok((await balanceOf(dai, EXIT_A)) >= 100_000_000_000n * UNIT, 'Alice\'s DAI exit reached its address');
+  assert.ok(BigInt(await rpc('eth_getBalance', [EXIT_B, 'latest'])) >= 10_000_000n * UNIT, 'Bob\'s ETH exit reached his');
+  assert.ok((await balanceOf(tac, EXIT_B)) >= 2_000_000_000n * UNIT, 'and his TAC exit');
+  const withdrawn = (await rpc('eth_getLogs', [{ address: blocks, topics: [topic('TacitBlocksV2', 'Withdrawn')], fromBlock: hexNum(fromBlock), toBlock: 'latest' }])).map((lg) => eventArgs('TacitBlocksV2', 'Withdrawn', lg));
+  assert.ok(withdrawn.some((w) => w.to === LEADER.addr && w.asset === assetWord(ETH) && w.amount > 0n), 'the leader withdrew its ETH tips');
+  // no transaction of the leader's reverted (a landing that would have is never sent), and every one fits the public mempool (131,072 bytes)
+  let leaderTxs = 0;
+  for (let n = fromBlock; n <= Number(await rpc('eth_blockNumber')); n++) {
+    for (const t of (await rpc('eth_getBlockByNumber', [hexNum(n), true])).transactions.filter((t) => t.from.toLowerCase() === LEADER.addr)) {
+      leaderTxs++;
+      assert.equal((await rpc('eth_getTransactionReceipt', [t.hash])).status, '0x1', `the leader's ${t.hash} reverted`);
+      const raw = await rpc('eth_getRawTransactionByHash', [t.hash]);
+      assert.ok(bytesOf(raw).length <= 131_072, `the leader's ${t.hash} is ${bytesOf(raw).length} bytes`);
+    }
+  }
+  assert.ok(leaderTxs >= 15, 'landings, settlements and payouts');
+  assert.ok(!logged((x) => x.landFailed), 'no landing failed');
+  // the wallets, rebuilt from their seeds and the published blocks alone, hold what the blocks gave them
+  const [alice, bob] = [await wallet(ALICE, { kind: 'balance' }), await wallet(BOB, { kind: 'balance' })];
+  assert.equal(alice.height, 6);
+  assert.ok(BigInt(bob.balances[ETH - 1]) > 50_000_000n && BigInt(bob.balances[TAC - 1]) > 2_000_000_000n && BigInt(bob.balances[DAI - 1]) > 10_000_000_000n && BigInt(bob.balances[WSTETH - 1]) > 20_000_000n, JSON.stringify(bob));
+  assert.ok(BigInt(alice.balances[TAC - 1]) > 90_000_000_000n, JSON.stringify(alice));
+  // the fee quote is the block program's pricing at the contract's rates
+  const fee = await api('GET', '/fee');
+  for (let a = ETH; a <= WSTETH; a++) {
+    const [pool, shares] = await view('pools', [assetWord(a)]);
+    const v = a === ETH || a === WSTETH ? 100_000n : 100_000_000n, least = [1_000n, 200_000n, 2_000_000n, 1_000n][a - 1];
+    assert.equal(BigInt(fee.assets[a - 1].leastFee), (least * (shares + v) + pool + v - 1n) / (pool + v), `asset ${a}'s least fee`);
+  }
+  assert.equal(fee.feeTo, LEADER.addr);
+  assert.ok(BigInt(fee.assets[DAI - 1].tip) > 0n, 'a tip suggested in DAI at its price');
+  console.log(JSON.stringify({ ok: true, height: 6, state: (await api('GET', '/state')).state }));
+}
+
+main().then(() => process.exit(0), (e) => { console.error(e); process.exit(1); });

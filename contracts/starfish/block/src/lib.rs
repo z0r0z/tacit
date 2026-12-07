@@ -13,6 +13,8 @@
 //! - four assets, ETH, TAC, DAI and wstETH, each with a share pool as the live chain's TAC: an asset's notes count shares of its pool,
 //!   and a spend of notes gives the holders a fee in shares worth at least the asset's least (`MIN_FEE`); what a fee is worth above
 //!   the least is a tip, which the block pays to the address it names (`apply`'s `fee_to`) or leaves to the holders;
+//! - each asset's pool may be capped, the cap fixed in the genesis state the landing contract commits: a block takes a deposit in only
+//!   while its pool stays within the cap, and passes a queued one over otherwise (its deposit stays pending, reclaimable);
 //! - a spend has two inputs and two outputs of one asset, and its deposit, exit and fee values are public values of its proof, so
 //!   there is no commitment to open;
 //! - hops into the v1 pool, locks and their claims, moves to a successor and the blob path are gone: a spend moves value within the
@@ -34,6 +36,8 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
+#[cfg(any(test, feature = "tree"))]
+pub mod nf_tree;
 pub mod relation;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
@@ -47,8 +51,9 @@ pub const NF_LEVELS: usize = 32;
 /// How many of the latest note roots a block accepts as anchors without listing them.
 pub const RECENT: usize = 32;
 /// `State::to_bytes`: note root, leaf count (u64 BE), the 32 filled nodes, nullifier root, record count, recent roots, chain
-/// binding, the queue's position (u64 BE) and its hash there, then each asset's pool and shares in asset order (u64 BE each).
-pub const STATE_LEN: usize = 32 + 8 + 32 * TREE_DEPTH + 32 + 8 + 32 * RECENT + 32 + 8 + 32 + 16 * ASSETS;
+/// binding, the queue's position (u64 BE) and its hash there, then each asset's pool and shares in asset order (u64 BE each), then
+/// each asset's cap in asset order (u64 BE).
+pub const STATE_LEN: usize = 32 + 8 + 32 * TREE_DEPTH + 32 + 8 + 32 * RECENT + 32 + 8 + 32 + 16 * ASSETS + 8 * ASSETS;
 /// A spend's public values, 32-byte words (`Spend::from_publics`).
 pub const PUBLICS: usize = 10;
 /// `NfWitness::to_bytes`: low value, low next, low index (u64 BE), low path, slot path.
@@ -67,8 +72,9 @@ pub const EXIT_LEN: usize = 96;
 /// in; bit 1: it exits), then for a deposit its shares (8) ‖ amount (8) ‖ body hash.
 pub const FORCED_HEADER: usize = 32 + 32 + 1;
 pub const FORCED_DEPOSIT: usize = 8 + 8 + 32;
-/// The landing contract's limit on what one may post.
-pub const MAX_FORCED_LEN: usize = 1 << 17;
+/// The landing contract's limit on what one may post: 124 KiB, so a forced spend (at most about 119 KB with its proof, memos and
+/// data) is one transaction the public mempool takes (128 KB in all, framing included).
+pub const MAX_FORCED_LEN: usize = 126_976;
 
 // ──────────────────── the assets and their share pools ────────────────────
 //
@@ -95,6 +101,8 @@ pub const MIN_FEE: [u128; ASSETS] = [1_000, 200_000, 2_000_000, 1_000];
 /// (a few dollars' worth or less). No deposit or burn can set a share's price alone, what is left in a pool with no shares is not
 /// the next depositor's, and the part of every fee these shares earn, which no note can ever take out, stays small.
 pub const VIRTUAL: [u128; ASSETS] = [100_000, 100_000_000, 100_000_000, 100_000];
+/// An asset's cap when it has none: the most its pool's u64 count holds.
+pub const NO_CAP: u64 = u64::MAX;
 
 const STATE_DOMAIN: &[u8] = b"tacit-v2-state";
 const LIST_DOMAIN: &[u8] = b"tacit-v2-list";
@@ -557,14 +565,16 @@ impl Pool {
         matches!((paid as u128).checked_mul(s), Some(a) if a <= worth - exit_fee(worth))
     }
 
-    /// The tip `fee` shares make: what they are worth above `min` units at the rate, in whole units rounded down, (fee * pool - min *
-    /// shares) / shares. Err when they are worth less than `min`, or when their worth is past what the counts hold.
+    /// The tip `fee` shares make, paid as an exit of what they are worth above `min` units at the rate: that worth less EXIT_FEE_BPS
+    /// of it (rounded up), in whole units rounded down. The exit fee stays in the pool, so a fee tipped back to its own spender
+    /// leaves the holders what an exit of the same value would. Err when the shares are worth less than `min`, or when their worth is
+    /// past what the counts hold.
     pub fn tip(&self, asset: usize, fee: u64, min: u128) -> Result<u64, &'static str> {
         let (p, s) = self.rate(asset);
         let too_much = "a fee worth more than the counts hold";
         let worth = (fee as u128).checked_mul(p).ok_or(too_much)?;
         let above = worth.checked_sub(min.checked_mul(s).ok_or(too_much)?).ok_or("a spend of notes pays less than the least fee")?;
-        u64::try_from(above / s).map_err(|_| too_much)
+        u64::try_from((above - exit_fee(above)) / s).map_err(|_| too_much)
     }
 
     /// The most shares `paid` units buy (`covers`), none when `paid` is past what the counts hold.
@@ -593,7 +603,8 @@ fn exit_fee(worth: u128) -> u128 {
 
 /// What a block moves: the note tree, the nullifier tree's root and record count, the last `RECENT` note roots, newest last (an
 /// unused slot is zero, which no note root is), the chain's binding, which every spend's body carries so a spend made for one
-/// deployment is void on another, the landing contract's queue as far as the chain has taken it, and every asset's pool.
+/// deployment is void on another, the landing contract's queue as far as the chain has taken it, and every asset's pool; and what no
+/// block moves, each asset's cap.
 #[derive(Clone, Debug, PartialEq)]
 pub struct State {
     pub notes: Notes,
@@ -605,12 +616,22 @@ pub struct State {
     pub queue_hash: [u8; 32],
     /// In asset order.
     pub pools: [Pool; ASSETS],
+    /// The most value units each asset's pool may hold, in asset order (`NO_CAP` for none): fixed at genesis, which the landing
+    /// contract commits from its own caps, and the same in every state after. A block takes a deposit in only while its pool, counting
+    /// what comes in to it, stays within the cap.
+    pub caps: [u64; ASSETS],
 }
 
 impl State {
-    /// The state before any block, for a chain bound to `chain`: the landing contract's genesis.
+    /// The state before any block, for a chain bound to `chain` that caps no asset.
     pub fn genesis<R: Relation>(chain: [u8; 32]) -> State {
-        let mut s = State { notes: Notes::empty::<R>(), nf_root: nf_genesis_root(), nf_size: 1, recent: [[0u8; 32]; RECENT], chain, queue_len: 0, queue_hash: [0u8; 32], pools: [Pool::default(); ASSETS] };
+        State::genesis_capped::<R>(chain, [NO_CAP; ASSETS])
+    }
+
+    /// The state before any block, for a chain bound to `chain` whose pools hold at most `caps` value units (in asset order): the
+    /// landing contract's genesis.
+    pub fn genesis_capped<R: Relation>(chain: [u8; 32], caps: [u64; ASSETS]) -> State {
+        let mut s = State { notes: Notes::empty::<R>(), nf_root: nf_genesis_root(), nf_size: 1, recent: [[0u8; 32]; RECENT], chain, queue_len: 0, queue_hash: [0u8; 32], pools: [Pool::default(); ASSETS], caps };
         s.remember(s.notes.root);
         s
     }
@@ -646,6 +667,9 @@ impl State {
             b.extend_from_slice(&p.pool.to_be_bytes());
             b.extend_from_slice(&p.shares.to_be_bytes());
         }
+        for c in &self.caps {
+            b.extend_from_slice(&c.to_be_bytes());
+        }
         b
     }
 
@@ -674,6 +698,7 @@ impl State {
             queue_len: u(at + 32),
             queue_hash: w(at + 40),
             pools: core::array::from_fn(|a| Pool { pool: u(at + 72 + 16 * a), shares: u(at + 80 + 16 * a) }),
+            caps: core::array::from_fn(|a| u(at + 72 + 16 * ASSETS + 8 * a)),
         })
     }
 
@@ -995,13 +1020,16 @@ struct Effects {
 }
 
 fn effects(prev: &State, s: &Spend, d: &SpendData) -> Result<Effects, &'static str> {
-    let live = s.live_nullifiers();
-    if live.len() == 2 && live[0] == live[1] {
-        return Err("one note in both input slots");
+    // every key a spend uses up is a different one: one note in both input slots, or a note whose key is its own deposit's, would
+    // enter one key twice and fail the block (a queued spend is passed over instead)
+    let keys = s.spent_keys();
+    if (1..keys.len()).any(|i| keys[..i].contains(&keys[i])) {
+        return Err("one key spent twice by one spend");
     }
+    let live = s.live_nullifiers();
     let asset = asset_index(&s.asset).ok_or("an asset the chain does not hold")?;
     let pool = prev.pools[asset];
-    let mut e = Effects { anchor: None, outputs: Vec::with_capacity(2), deposit: None, exit: None, nullifiers: s.spent_keys(), asset, shares_in: 0, shares_out: 0, paid_in: 0, paid_out: 0, tip: 0 };
+    let mut e = Effects { anchor: None, outputs: Vec::with_capacity(2), deposit: None, exit: None, nullifiers: keys, asset, shares_in: 0, shares_out: 0, paid_in: 0, paid_out: 0, tip: 0 };
     if live.is_empty() {
         if s.dep == 0 {
             return Err("no input and no deposit");
@@ -1097,18 +1125,23 @@ fn choose<R: Relation>(prev: &State, own: &[SpendIn], queued: &[Vec<u8>], member
         .enumerate()
         .map(|(j, (p, m))| posted::<R>(prev, p, m).map_err(|e| format!("forced spend {j}: {e}")))
         .collect::<Result<Vec<_>, _>>()?;
-    // a posted spend that would carry its asset's pool or shares past u64 is passed over (counting what comes in only), so no queued
-    // entry can make `apply` fail; the block's own spends are the builder's to keep within bounds
+    // what comes in to each asset's pool and shares, counted in the order spends are taken and exits aside: a deposit is taken in only
+    // while its pool so counted stays within the asset's cap. The block's own deposits past it refuse the block (the builder's to keep
+    // within bounds, as their shares past u64 are); a posted spend that would carry its pool past the cap, or its pool or shares past
+    // u64, is passed over and its deposit stays pending, so no queued entry can make `apply` fail
     let mut held: [(u128, u128); ASSETS] = prev.pools.map(|p| (p.pool as u128, p.shares as u128));
-    for (_, e) in &effects_all {
+    for (i, e) in &effects_all {
         held[e.asset].0 += e.paid_in as u128;
         held[e.asset].1 += e.shares_in as u128;
+        if e.paid_in > 0 && held[e.asset].0 > prev.caps[e.asset] as u128 {
+            return Err(format!("spend {i}: a deposit that takes its pool past the asset's cap"));
+        }
     }
     let taken = take(&spends, &posted_all, |j, c| {
         let e = &c.effects;
         let (p, s) = (held[e.asset].0 + e.paid_in as u128, held[e.asset].1 + e.shares_in as u128);
         let max = u64::MAX as u128;
-        if p > max || s > max || !R::verify(&c.publics, &queued[j][c.proof.0..c.proof.1]) {
+        if (e.paid_in > 0 && p > prev.caps[e.asset] as u128) || p > max || s > max || !R::verify(&c.publics, &queued[j][c.proof.0..c.proof.1]) {
             return false;
         }
         held[e.asset] = (p, s);
@@ -1153,6 +1186,7 @@ struct Flow {
 /// entry j (`posted`). `nfw[k]` is the witness for the k-th smallest key of every spend taken, against the tree as the smaller ones left
 /// it: keys enter in ascending order, so the tree is a function of the published list alone. `fee_to` is who the block's tips are
 /// paid to: each asset's tips, every spend's rounded down, leave its pool as one exit record to it; zero leaves them in the pools.
+/// `time` and `fee_to` are whoever proves the block's to choose: the program reads neither (the landing contract bounds the time).
 pub fn apply<R: Relation>(prev: &State, own: &[SpendIn], queued: &[Vec<u8>], members: &[Vec<Option<NfMember>>], nfw: &[NfWitness], time: u64, fee_to: [u8; 20]) -> Result<(State, BlockOut, BlockData), String> {
     let n = own.len();
     let who = |i: usize| if i < n { format!("spend {i}") } else { format!("forced spend {}", i - n) };
@@ -1216,7 +1250,7 @@ pub fn apply<R: Relation>(prev: &State, own: &[SpendIn], queued: &[Vec<u8>], mem
     lists.anchors.dedup();
     lists.deposits.sort();
     lists.exits.sort();
-    let mut next = State { notes, nf_root, nf_size, recent: prev.recent, chain: prev.chain, queue_len: c.queue_len, queue_hash: c.queue_hash, pools };
+    let mut next = State { notes, nf_root, nf_size, recent: prev.recent, chain: prev.chain, queue_len: c.queue_len, queue_hash: c.queue_hash, pools, caps: prev.caps };
     next.remember(next.notes.root);
     let out = BlockOut {
         prev: prev.digest(),

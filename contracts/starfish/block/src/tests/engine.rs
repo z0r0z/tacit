@@ -6,7 +6,9 @@
 //! A model of the chain written apart from the program (its pricing, note tree, recent roots and queue, and the landing contract's
 //! books) says what every block must do; after every block the program's lists, words and state must be the model's, and in every
 //! asset the pool is at least the shares, the rate never falls, the pool is what came in less what went out and the shares are the
-//! notes'. Every run is reproducible from its seed:
+//! notes'. Some runs cap their pools (`State::genesis_capped`): a queued deposit past its cap is passed over and stays pending, and
+//! pending deposits count nothing against it. Deposits are kept by record and refund address, and a depositor may copy another's
+//! record, its own deposit beside the first; each landing names whose deposit it takes in. Every run is reproducible from its seed:
 //!
 //!   TACIT_V2_SEEDS=n (runs, default 12), TACIT_V2_BLOCKS=n (random blocks a run, default 150), TACIT_V2_SEED=s (that seed alone).
 //!
@@ -22,7 +24,7 @@ const TIME_WINDOW: u64 = 60 * 60;
 const START: u64 = 1_800_000_000;
 const RANDOM_FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../test/fixtures/tacit-blocks-v2-random.dat");
 /// The committed fixture's runs: these seeds, this many random blocks each.
-const FIXTURE_SEEDS: [u64; 6] = [1, 2, 3, 4, 5, 6];
+const FIXTURE_SEEDS: [u64; 6] = [2, 3, 4, 5, 6, 15];
 const FIXTURE_BLOCKS: usize = 18;
 
 /// The fixture's address table: who posts queue entries that take no deposit in, three depositors (each the refund address of its
@@ -188,6 +190,8 @@ struct Plan {
     exit: Option<(u64, u64, usize)>,
     fee: u64,
     min: u128,
+    /// The depositor whose deposit the leader takes in for it, when it is the leader's own.
+    refund: Option<usize>,
 }
 
 impl Plan {
@@ -196,21 +200,22 @@ impl Plan {
     }
 }
 
-/// A deposit the landing contract holds and no block has taken in: its refund address, when it was made, and the queue entry (+1)
-/// its depositor posted to take it in (zero for none).
+/// A deposit the landing contract holds and no block has taken in (kept by its record and refund address): when it was made, and
+/// the queue entry (+1) its depositor posted to take it in (zero for none).
 struct Pending {
     asset: usize,
     shares: u64,
     amount: u64,
-    refund: usize,
     made: u64,
     forced: usize,
 }
 
-/// A queue entry: what was posted and, when it is a spend that some block could take, the spend.
+/// A queue entry: what was posted, who posted it (whose deposit a spend that takes one in takes), and, when it is a spend that some
+/// block could take, the spend.
 struct Entry {
     payload: Vec<u8>,
     plan: Option<Plan>,
+    forcer: usize,
 }
 
 /// What the model says a spend does in a block.
@@ -234,8 +239,8 @@ enum Op {
     Make(usize, [u8; DEPOSIT_LEN]),
     /// who posts, the payload, what the contract must do (0 queue it, 1 NotDepositor, 2 DepositQueued)
     Force(usize, Vec<u8>, u8),
-    /// the deposit record, what the contract must do (0 pay it back, 1 TooSoon, 2 DepositQueued)
-    Reclaim([u8; DEPOSIT_LEN], u8),
+    /// the deposit record, its refund address, what the contract must do (0 pay it back, 1 TooSoon, 2 DepositQueued)
+    Reclaim([u8; DEPOSIT_LEN], usize, u8),
     /// the asset's index, the payee
     Withdraw(usize, usize),
 }
@@ -257,11 +262,16 @@ struct Profile {
     never: u64,
     second: u64,
     long_gap: u64,
+    /// whether most of its assets are capped near what its deposits reach
+    capped: bool,
+    /// how often a depositor copies another's deposit record
+    copy: u64,
 }
 
 impl Profile {
     fn of(seed: u64) -> Profile {
-        let base = Profile { digits: 13, extreme: false, spends: 6, queue: 250, exit: 300, tip: 400, donate: 40, junk: 200, keep: 150, later: 80, never: 50, second: 80, long_gap: 25 };
+        let capped = (seed / 4) % 2 == 1;
+        let base = Profile { digits: 13, extreme: false, spends: 6, queue: 250, exit: 300, tip: 400, donate: 40, junk: 200, keep: 150, later: 80, never: 50, second: 80, long_gap: 25, capped, copy: 60 };
         match seed % 4 {
             // dust: tiny amounts near the least fees and VIRTUAL
             1 => Profile { digits: 5, spends: 8, ..base },
@@ -290,6 +300,8 @@ pub(super) struct Stats {
     pub(super) refusals: usize,
     pub(super) late: usize,
     pub(super) big: usize,
+    pub(super) cap_passed: usize,
+    pub(super) copies: usize,
 }
 
 impl Stats {
@@ -307,6 +319,8 @@ impl Stats {
         self.refusals += o.refusals;
         self.late += o.late;
         self.big += o.big;
+        self.cap_passed += o.cap_passed;
+        self.copies += o.copies;
     }
 }
 
@@ -412,8 +426,13 @@ struct Model {
     queue: Vec<Entry>,
     queue_hash: [u8; 32],
     done: usize,
-    // the landing contract's books
-    pending: BTreeMap<[u8; DEPOSIT_LEN], Pending>,
+    /// each asset's cap in value units (`NO_CAP` for none), as the genesis state and the contract hold it
+    caps: [u64; ASSETS],
+    genesis: [u8; 32],
+    /// what the leader's own spends of the block being built take in, by asset
+    own_in: [u128; ASSETS],
+    // the landing contract's books: pending deposits by record and refund address
+    pending: BTreeMap<([u8; DEPOSIT_LEN], usize), Pending>,
     pending_in: [u128; ASSETS],
     owed: BTreeMap<(usize, usize), u128>,
     came_in: [u128; ASSETS],
@@ -431,13 +450,22 @@ struct Model {
 impl Model {
     fn new(seed: u64) -> Model {
         let lander = addr(0x7a2_0000_0000 + seed);
-        let chain = Chain::new(chain_binding(CHAIN_ID, &lander));
+        let mut g = Gen(seed.wrapping_mul(0x2545_f491_4f6c_dd1d) ^ 0x7ac1_7b10_c5);
+        let prof = Profile::of(seed);
+        // a capped run caps most of its assets near what its deposits reach, so that deposits meet the cap
+        let top = 10u128.pow(prof.digits);
+        let caps: [u64; ASSETS] = core::array::from_fn(|_| if !prof.capped || g.odds(250) { NO_CAP } else { g.within((top / 2).min(LO) as u64, (3 * top).min(LO) as u64) });
+        let chain = Chain::capped(chain_binding(CHAIN_ID, &lander), caps);
         let ch = chain.state.chain;
         let empty = chain.state.notes.root;
+        let genesis = chain.state.digest();
         Model {
             seed,
-            g: Gen(seed.wrapping_mul(0x2545_f491_4f6c_dd1d) ^ 0x7ac1_7b10_c5),
-            prof: Profile::of(seed),
+            g,
+            prof,
+            caps,
+            genesis,
+            own_in: [0; ASSETS],
             chain,
             ch,
             lander,
@@ -512,7 +540,8 @@ impl Model {
         let total_in: u64 = inputs.iter().map(|n| n.shares).sum();
         let mut dep = None;
         if deposit || inputs.is_empty() {
-            let room = u64::try_from(LO - (self.pools[a].pool as u128 + self.pending_in[a]).min(LO)).unwrap();
+            let held = self.pools[a].pool as u128;
+            let room = u64::try_from((LO - (held + self.pending_in[a]).min(LO)).min((self.caps[a] as u128).saturating_sub(held))).unwrap();
             let mut amount = self.g.magnitude(prof_digits).min(room);
             if self.prof.extreme && self.g.odds(120) && room > 0 {
                 // up to all that is left below u64 value units
@@ -589,7 +618,7 @@ impl Model {
         let dest = exit.map_or(Dest::None, |e| Dest::Address(PEOPLE[e.2]));
         let salt = self.fresh(b"salt");
         let (spend, si) = spend_salted(&self.ch, ALL[a], root, nf, out, [dep.map_or(0, |d| d.0), exit.map_or(0, |e| e.0), fee], dest, [dep.map_or(0, |d| d.1), exit.map_or(0, |e| e.1)], salt);
-        Some(Plan { spend, si, asset: a, inputs, outputs, dep, exit, fee, min })
+        Some(Plan { spend, si, asset: a, inputs, outputs, dep, exit, fee, min, refund: None })
     }
 
     /// Up to two free notes of asset `a`, reserved.
@@ -612,9 +641,8 @@ impl Model {
     /// What the program must do with `p` in the block about to be built: Err for a spend it must refuse or pass over.
     fn judge(&self, p: &Plan, used: &BTreeSet<[u8; 32]>) -> Result<Effect, &'static str> {
         let keys = p.spend.spent_keys();
-        let live = p.spend.live_nullifiers();
-        if live.len() == 2 && live[0] == live[1] {
-            return Err("one note in both slots");
+        if (1..keys.len()).any(|i| keys[..i].contains(&keys[i])) {
+            return Err("one key spent twice by one spend");
         }
         if keys.iter().any(|k| self.spent.contains(k) || used.contains(k)) {
             return Err("a key already spent");
@@ -646,26 +674,47 @@ impl Model {
     fn make(&mut self, p: &Plan, refund: usize, ops: &mut Vec<Op>) -> [u8; DEPOSIT_LEN] {
         let (shares, amount) = p.dep.expect("a deposit spend");
         let record = p.record().unwrap();
-        assert!(Price::of(&self.pools[p.asset], p.asset).covers(amount, shares), "{}", self.at("a deposit stale when made"));
-        assert!(self.pools[p.asset].pool as u128 + self.pending_in[p.asset] + amount as u128 <= LO, "{}", self.at("past u64 value units"));
-        assert!(!self.pending.contains_key(&record));
-        self.pending.insert(record, Pending { asset: p.asset, shares, amount, refund, made: self.time, forced: 0 });
-        self.pending_in[p.asset] += amount as u128;
-        ops.push(Op::Make(refund, record));
+        self.deposit(p.asset, shares, amount, record, refund, ops);
         record
+    }
+
+    /// A deposit of `record` made by `refund` (its refund address too), as the contract takes one: at a rate that buys its shares,
+    /// within u64 value units with what is held and pending, and what is held within the cap (pending deposits count nothing).
+    fn deposit(&mut self, asset: usize, shares: u64, amount: u64, record: [u8; DEPOSIT_LEN], refund: usize, ops: &mut Vec<Op>) {
+        let held = self.pools[asset].pool as u128;
+        assert!(Price::of(&self.pools[asset], asset).covers(amount, shares), "{}", self.at("a deposit stale when made"));
+        assert!(held + self.pending_in[asset] + amount as u128 <= LO, "{}", self.at("past u64 value units"));
+        assert!(held + amount as u128 <= self.caps[asset] as u128, "{}", self.at("past the cap when made"));
+        assert!(!self.pending.contains_key(&(record, refund)));
+        self.pending.insert((record, refund), Pending { asset, shares, amount, made: self.time, forced: 0 });
+        self.pending_in[asset] += amount as u128;
+        ops.push(Op::Make(refund, record));
+    }
+
+    /// Another depositor makes `p`'s deposit record with itself as refund address: its own deposit, kept beside the first.
+    fn copy(&mut self, p: &Plan, ops: &mut Vec<Op>) -> Option<usize> {
+        let (shares, amount) = p.dep?;
+        let record = p.record()?;
+        let held = self.pools[p.asset].pool as u128;
+        let who = self.g.pick(&DEPOSITORS);
+        if self.pending.contains_key(&(record, who)) || held + self.pending_in[p.asset] + amount as u128 > LO || held + amount as u128 > self.caps[p.asset] as u128 {
+            return None;
+        }
+        self.deposit(p.asset, shares, amount, record, who, ops);
+        self.stats.copies += 1;
+        Some(who)
     }
 
     /// Posts `payload` as `who`; a deposit's refund address marks it queued.
     fn force(&mut self, who: usize, payload: Vec<u8>, plan: Option<Plan>, deposit: Option<[u8; DEPOSIT_LEN]>, ops: &mut Vec<Op>) {
         if let Some(r) = deposit {
-            let p = self.pending.get_mut(&r).expect("a pending deposit");
-            assert_eq!(p.refund, who);
+            let p = self.pending.get_mut(&(r, who)).expect("a deposit of the poster's");
             assert!(p.forced <= self.done, "one entry at a time");
             p.forced = self.queue.len() + 1;
         }
         self.queue_hash = queue_step(&self.queue_hash, &payload_hash(&payload));
         ops.push(Op::Force(who, payload.clone(), 0));
-        self.queue.push(Entry { payload, plan });
+        self.queue.push(Entry { payload, plan, forcer: who });
     }
 
     /// Whether the contract would send a deposit back now, and if not why (1 TooSoon, 2 DepositQueued, in the order it checks):
@@ -684,14 +733,22 @@ impl Model {
         (due, stale)
     }
 
-    fn reclaim(&mut self, record: [u8; DEPOSIT_LEN], ops: &mut Vec<Op>) {
-        let p = self.pending.remove(&record).unwrap();
+    fn reclaim(&mut self, key: ([u8; DEPOSIT_LEN], usize), ops: &mut Vec<Op>) {
+        let p = self.pending.remove(&key).unwrap();
         self.pending_in[p.asset] -= p.amount as u128;
-        if let Some(i) = self.later.iter().position(|(_, l)| l.record() == Some(record)) {
-            let (_, plan) = self.later.remove(i);
-            self.release(&plan.inputs);
+        // a spend held for later goes once no deposit of its record is left for it
+        if !self.pending.keys().any(|(r, _)| *r == key.0) {
+            if let Some(i) = self.later.iter().position(|(_, l)| l.record() == Some(key.0)) {
+                let (_, plan) = self.later.remove(i);
+                self.release(&plan.inputs);
+            }
         }
-        ops.push(Op::Reclaim(record, 0));
+        ops.push(Op::Reclaim(key.0, key.1, 0));
+    }
+
+    /// Whether a deposit of `amount` units more of the leader's own fits the asset's cap in the block being built.
+    fn own_fits(&self, a: usize, amount: u64) -> bool {
+        self.pools[a].pool as u128 + self.own_in[a] + amount as u128 <= self.caps[a] as u128
     }
 
     /// Queue junk the contract takes: a known root or none, a header it reads, then anything.
@@ -738,15 +795,15 @@ impl Model {
         self.time += gap;
 
         // reclaims: of what the contract would send back, most; and now and then one it must refuse
-        let records: Vec<[u8; DEPOSIT_LEN]> = self.pending.keys().copied().collect();
-        for r in records {
-            match self.reclaimable(&self.pending[&r]) {
+        let keys: Vec<([u8; DEPOSIT_LEN], usize)> = self.pending.keys().copied().collect();
+        for k in keys {
+            match self.reclaimable(&self.pending[&k]) {
                 (Ok(()), stale) if drain || self.g.odds(600) => {
                     self.stats.reclaims += 1;
                     self.stats.stale_reclaims += stale as usize;
-                    self.reclaim(r, &mut ops);
+                    self.reclaim(k, &mut ops);
                 }
-                (Err(why), _) if self.g.odds(60) => ops.push(Op::Reclaim(r, why)),
+                (Err(why), _) if self.g.odds(60) => ops.push(Op::Reclaim(k.0, k.1, why)),
                 _ => {}
             }
         }
@@ -760,6 +817,7 @@ impl Model {
         }
 
         let mut own: Vec<Plan> = vec![];
+        self.own_in = [0; ASSETS];
         let posted_before = self.queue.len();
         if drain {
             self.drain_spends(&mut own);
@@ -771,8 +829,11 @@ impl Model {
                 now.into_iter().map(|(_, p)| p).collect()
             };
             for p in due {
-                if self.judge(&p, &BTreeSet::new()).is_ok() && self.pending.contains_key(&p.record().unwrap()) {
+                let record = p.record().unwrap();
+                let amount = p.dep.unwrap().1;
+                if self.judge(&p, &BTreeSet::new()).is_ok() && self.pending.keys().any(|(r, _)| *r == record) && self.own_fits(p.asset, amount) {
                     self.stats.late += 1;
+                    self.own_in[p.asset] += amount as u128;
                     own.push(p);
                 } else {
                     self.release(&p.inputs);
@@ -806,7 +867,7 @@ impl Model {
         }
         self.stats.kept += kept;
         let n = self.queue.len() - kept - self.done;
-        self.land(own, n, ops);
+        self.land(own, n, ops, kept > 0);
         true
     }
 
@@ -823,8 +884,13 @@ impl Model {
         self.stats.spends += 1;
         self.probe(&p);
         let refund = self.g.pick(&DEPOSITORS);
-        let roll = self.g.below(1000);
+        let mut roll = self.g.below(1000);
         let (q, l, nv) = (self.prof.queue, self.prof.later, self.prof.never);
+        // the leader's own deposits stay within the cap in the block (else the block is refused); one past it goes to the queue
+        let to_own = roll >= q && !(p.inputs.is_empty() && roll < q + l + nv);
+        if to_own && p.dep.is_some_and(|(_, a)| !self.own_fits(p.asset, a)) {
+            roll = 0;
+        }
         if roll < q {
             // the queue, its deposit made and queued by its refund address
             let record = p.dep.map(|_| self.make(&p, refund, ops));
@@ -843,7 +909,15 @@ impl Model {
                 self.force(who, payload.clone(), Some(p.clone()), record, ops);
                 ops.push(Op::Force(who, spoiled, 2));
             } else {
-                self.force(who, payload, Some(p.clone()), record, ops);
+                self.force(who, payload.clone(), Some(p.clone()), record, ops);
+            }
+            // a copy of its record, which its copier may queue too: whichever entry comes first takes its poster's deposit in
+            if p.inputs.is_empty() && self.g.odds(self.prof.copy) {
+                if let Some(copier) = self.copy(&p, ops) {
+                    if self.g.odds(400) {
+                        self.force(copier, payload, Some(p.clone()), record, ops);
+                    }
+                }
             }
             // a second spend of the same notes, before or after it in the queue or the leader's own
             if !p.inputs.is_empty() && self.g.odds(self.prof.second) {
@@ -871,8 +945,11 @@ impl Model {
             }
         } else if p.inputs.is_empty() && roll < q + l {
             self.make(&p, refund, ops);
+            if self.g.odds(self.prof.copy) {
+                self.copy(&p, ops);
+            }
             let due = self.height + 2 + self.g.below(3) as usize;
-            self.later.push((due, p));
+            self.later.push((due, Plan { refund: Some(refund), ..p }));
         } else if p.inputs.is_empty() && roll < q + l + nv {
             // a deposit whose spend never comes, or comes spoiled through the queue
             let record = self.make(&p, refund, ops);
@@ -883,8 +960,14 @@ impl Model {
                 }
             }
         } else {
-            if p.dep.is_some() {
+            let mut p = p;
+            if let Some((_, amount)) = p.dep {
                 self.make(&p, refund, ops);
+                self.own_in[p.asset] += amount as u128;
+                p.refund = Some(refund);
+                if self.g.odds(self.prof.copy) {
+                    self.copy(&p, ops);
+                }
             }
             own.push(p);
         }
@@ -957,17 +1040,19 @@ impl Model {
             let paid = price.most_paid(e);
             let root = self.roots[self.height - 1];
             let (spend, si) = spend_salted(&self.ch, ALL[n.asset], root, [n.nf, [0u8; 32]], [[0u8; 32]; 2], [0, e, fee], Dest::Address(PEOPLE[to]), [0, paid], salt);
-            own.push(Plan { spend, si, asset: n.asset, inputs: vec![n.clone()], outputs: vec![], dep: None, exit: Some((e, paid, to)), fee, min: MIN_FEE[n.asset] });
+            own.push(Plan { spend, si, asset: n.asset, inputs: vec![n.clone()], outputs: vec![], dep: None, exit: Some((e, paid, to)), fee, min: MIN_FEE[n.asset], refund: None });
         }
     }
 
     // ── the block ──
 
-    fn land(&mut self, own: Vec<Plan>, n: usize, ops: Vec<Op>) {
+    fn land(&mut self, own: Vec<Plan>, n: usize, ops: Vec<Op>, kept: bool) {
         let fee_to = if self.g.odds(500) { None } else { Some(self.g.pick(&TIPPED)) };
         let to = fee_to.map_or([0u8; 20], |i| PEOPLE[i]);
         let t = self.time;
-        let land_at = t + if self.g.odds(100) { TIME_WINDOW } else { self.g.below(TIME_WINDOW) };
+        // entries are overdue by max(t, landing - OVERDUE_SLACK): with entries posted at t left for the next block, it lands before
+        // they are (FORCE_DELAY + OVERDUE_SLACK after t)
+        let land_at = t + if kept { self.g.below(1_200) } else if self.g.odds(100) { TIME_WINDOW } else { self.g.below(TIME_WINDOW) };
         let before = self.pools;
         let prev_state = self.chain.state.clone();
 
@@ -979,22 +1064,30 @@ impl Model {
             used.extend(e.keys.iter().copied());
             effects.push(e);
         }
+        // what comes in, counted in order, exits aside: the leader's own deposits stay within the cap, a queued one past it is passed over
         let mut held: [(u128, u128); ASSETS] = before.map(|p| (p.pool as u128, p.shares as u128));
         for e in &effects {
             held[e.asset].0 += e.paid_in as u128;
             held[e.asset].1 += e.shares_in as u128;
+            assert!(e.paid_in == 0 || held[e.asset].0 <= self.caps[e.asset] as u128, "{}", self.at("the leader's own deposits past the cap"));
         }
         let mut taken = vec![];
         let mut taken_plans = vec![];
         let mut passed_plans = vec![];
         for j in self.done..self.done + n {
+            let mut capped = false;
             let verdict = match &self.queue[j].plan {
                 None => None,
                 Some(p) => match self.judge(p, &used) {
+                    Ok(e) if e.paid_in > 0 && held[e.asset].0 + e.paid_in as u128 > self.caps[e.asset] as u128 => {
+                        capped = true;
+                        None
+                    }
                     Ok(e) if held[e.asset].0 + e.paid_in as u128 <= LO && held[e.asset].1 + e.shares_in as u128 <= LO => Some(e),
                     _ => None,
                 },
             };
+            self.stats.cap_passed += capped as usize;
             match verdict {
                 Some(e) => {
                     held[e.asset].0 += e.paid_in as u128;
@@ -1099,7 +1192,28 @@ impl Model {
         self.height += 1;
         self.roots.push(s.notes.root);
         self.pools = after;
+        // a queued spend takes in its poster's deposit; the leader's own, its depositor's while pending, else a copy, its choice
+        let mut whose: BTreeMap<[u8; DEPOSIT_LEN], usize> = BTreeMap::new();
+        let posters: Vec<Option<usize>> = own.iter().map(|_| None).chain(taken_plans.iter().map(|&j| Some(self.queue[j].forcer))).collect();
         let taken_now: Vec<Plan> = own.into_iter().chain(taken_plans.iter().map(|&j| self.queue[j].plan.clone().unwrap())).collect();
+        for (p, poster) in taken_now.iter().zip(&posters) {
+            if let Some(r) = p.record() {
+                let refund = match poster {
+                    Some(f) => *f,
+                    None => {
+                        let mine: Vec<usize> = self.pending.keys().filter(|(x, _)| *x == r).map(|(_, w)| *w).collect();
+                        match p.refund {
+                            Some(w) if mine.contains(&w) && !self.g.odds(200) => w,
+                            _ => *mine.get(self.g.below(mine.len() as u64) as usize).unwrap_or_else(|| panic!("{}", self.at("a deposit taken in that the contract does not hold"))),
+                        }
+                    }
+                };
+                let pd = self.pending.remove(&(r, refund)).unwrap_or_else(|| panic!("{}", self.at("a queued deposit whose poster's deposit is gone")));
+                self.pending_in[pd.asset] -= pd.amount as u128;
+                whose.insert(r, refund);
+            }
+        }
+        let refunds: Vec<usize> = d.deposits.iter().map(|r| whose[r]).collect();
         for p in &taken_now {
             for n in &p.inputs {
                 self.reserved.remove(&n.nf);
@@ -1109,10 +1223,6 @@ impl Model {
             }
             for o in &p.outputs {
                 self.free.push(Note { height: self.height, ..o.clone() });
-            }
-            if let Some(r) = p.record() {
-                let pd = self.pending.remove(&r).unwrap_or_else(|| panic!("{}", self.at("a deposit taken in that the contract does not hold")));
-                self.pending_in[pd.asset] -= pd.amount as u128;
             }
         }
         for &j in &passed_plans {
@@ -1156,13 +1266,13 @@ impl Model {
             let above = price.above(p.fee, p.min).expect("a fee the program took");
             assert!(wide(e.tip as u128, price.s) <= (0, above - above.div_ceil(1000)), "{}", self.at("a tip past its worth less the exit fee"));
         }
-        self.write_ops(&ops, land_at, Some(&built));
+        self.write_ops(&ops, land_at, Some((&built, &refunds)));
         self.time = land_at;
     }
 
     // ── the fixture ──
 
-    fn write_ops(&mut self, ops: &[Op], land_at: u64, built: Option<&Built>) {
+    fn write_ops(&mut self, ops: &[Op], land_at: u64, built: Option<(&Built, &[usize])>) {
         let o = &mut self.out;
         o.u64(self.time);
         o.u64(land_at);
@@ -1192,9 +1302,10 @@ impl Model {
                         }
                     }
                 }
-                Op::Reclaim(r, expect) => {
+                Op::Reclaim(r, refund, expect) => {
                     o.u8(3);
                     o.u8(*expect);
+                    o.u8(*refund as u8);
                     o.raw(r);
                 }
                 Op::Withdraw(a, who) => {
@@ -1206,7 +1317,7 @@ impl Model {
         }
         match built {
             None => o.u8(0),
-            Some(b) => {
+            Some((b, refunds)) => {
                 o.u8(1);
                 o.raw(&b.out.encode());
                 let leaves: Vec<[u8; 32]> = b.data.outputs.iter().map(|x| x[..32].try_into().unwrap()).collect();
@@ -1215,6 +1326,11 @@ impl Model {
                 o.list(&b.data.anchors);
                 o.list(&b.data.deposits);
                 o.list(&b.data.exits);
+                // whose deposit each record is, in the deposits' order (`Lists.refunds`)
+                o.u32(refunds.len());
+                for r in refunds {
+                    o.u8(*r as u8);
+                }
             }
         }
         let s = &self.chain.state;
@@ -1258,10 +1374,10 @@ pub(super) fn run(seed: u64, blocks: usize) -> (Stats, Vec<u8>) {
     // a week on: every deposit left goes back, every credit is withdrawn
     m.time += RECLAIM_AFTER;
     let mut ops = vec![];
-    let records: Vec<_> = m.pending.keys().copied().collect();
-    for r in records {
-        assert_eq!(m.reclaimable(&m.pending[&r]).0, Ok(()), "{}", m.at("a deposit that cannot go back"));
-        m.reclaim(r, &mut ops);
+    let keys: Vec<_> = m.pending.keys().copied().collect();
+    for k in keys {
+        assert_eq!(m.reclaimable(&m.pending[&k]).0, Ok(()), "{}", m.at("a deposit that cannot go back"));
+        m.reclaim(k, &mut ops);
     }
     for (k, v) in m.owed.iter_mut() {
         if *v > 0 {
@@ -1280,7 +1396,11 @@ pub(super) fn run(seed: u64, blocks: usize) -> (Stats, Vec<u8>) {
     head.u64(seed);
     head.u64(start);
     head.raw(&m.lander);
-    head.raw(&State::genesis::<Sham>(m.ch).digest());
+    head.raw(&m.genesis);
+    assert_eq!(m.genesis, State::genesis_capped::<Sham>(m.ch, m.caps).digest());
+    for c in m.caps {
+        head.u64(c);
+    }
     head.u32(m.blocks_out);
     head.raw(&m.out.0);
     (m.stats, head.0)
@@ -1305,7 +1425,7 @@ fn random_runs_keep_every_pool_whole() {
     eprintln!("{} runs: {total:?}", seeds.len());
     if seeds.len() >= 4 && blocks >= 50 {
         let s = total;
-        let every = [s.anchors, s.tips, s.passed_over, s.queued_taken, s.kept, s.reclaims, s.stale_reclaims, s.refusals, s.late, s.big, s.exits];
+        let every = [s.anchors, s.tips, s.passed_over, s.queued_taken, s.kept, s.reclaims, s.stale_reclaims, s.refusals, s.late, s.big, s.exits, s.cap_passed, s.copies];
         assert!(every.iter().all(|v| *v > 0), "every path was taken: {s:?}");
     }
 }
@@ -1322,7 +1442,7 @@ fn random_fixture() {
     };
     let mut f = Out::default();
     f.raw(b"TV2R");
-    f.u8(1);
+    f.u8(2);
     f.u8(PEOPLE.len() as u8);
     for p in PEOPLE {
         f.raw(&p);
@@ -1330,10 +1450,20 @@ fn random_fixture() {
     f.raw(&Sham::ID);
     f.raw(&Sham::zeros()[TREE_DEPTH]);
     f.u32(seeds.len());
+    let mut total = Stats::default();
     for s in seeds {
-        let r = run(s, blocks).1;
+        let (stats, r) = run(s, blocks);
+        total.add(&stats);
         f.u32(r.len());
         f.raw(&r);
+    }
+    eprintln!("the fixture's runs: {total:?}");
+    if big.is_none() {
+        // what the contract replays: queued spends taken and passed over, deposits past their cap passed over, copied records,
+        // reclaims and refusals, tips and exits
+        let s = total;
+        let every = [s.queued_taken, s.passed_over, s.cap_passed, s.copies, s.reclaims, s.stale_reclaims, s.refusals, s.tips, s.exits, s.kept];
+        assert!(every.iter().all(|v| *v > 0), "the fixture takes every path the contract checks: {s:?}");
     }
     if let Some(path) = big {
         std::fs::write(&path, &f.0).unwrap();

@@ -9,5 +9,7 @@ publish = false
 sha2 = { version = "0.10", default-features = false, features = ["compress"] }
 
 [features]
-# `testing::Sham`, a stand-in relation that proves nothing, and a full nullifier tree: for tests and fixtures only.
-testing = []
+# `nf_tree::NfTree`, the nullifier tree kept in full: for whoever builds blocks (a leader's node, tests and fixtures).
+tree = []
+# `testing::Sham`, a stand-in relation that proves nothing, and `testing::Chain`: for tests and fixtures only.
+testing = ["tree"]
