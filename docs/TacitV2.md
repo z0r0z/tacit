@@ -15,6 +15,14 @@ Tacit v2 is a multi-asset private pool on Ethereum, built to outlast a quantum c
 
 v1 stays exactly as it is. You move to v2 when you choose.
 
+## Why move
+
+- **No single curve holds it up.** Most privacy pools on Ethereum rest on one Groth16 proof over one elliptic curve (BN254). A v2
+  block needs that kind of proof and a hash-based one, so breaking the curve alone forges nothing.
+- **Cheaper.** Deposits are free and exits cost 0.1%. Railgun charges 0.25% in and 0.25% out; Privacy Pools charges 0.5% on ETH
+  deposits.
+- **Your fees come back to you.** What spends and exits pay stays in the pool, for everyone who holds.
+
 ## Notes and yield
 
 You hold notes. A note is a private claim on shares of one asset's pool. Deposits and exits are public where they touch Ethereum;
@@ -74,7 +82,7 @@ from source and get the same bytes and keys (`contracts/starfish/programs/pins.s
 The least fee and the exit fee stay in the pool for holders. Both are fixed in the block program and pinned by the verifiers.
 
 The tip pays the leader, who pays the gas: one spend's share of a block plus 20%, about 0.00012 ETH at 0.1 gwei, quoted live by
-the node (`GET /fee`) and payable in the asset you spend. There is no minimum tip.
+the node (`GET /fee`) and payable in the asset you spend. There is no minimum tip, and a tip paid in TAC costs half.
 
 ## Pilot caps
 
