@@ -1587,7 +1587,7 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
       const a = BigInt(amount);
       if (a <= 0n) throw new Error('enter an amount');
       const t = await resolveTarget(to, (m, p) => chain.rpc(m, p), { pq });
-      if (!t.meta) throw Object.assign(new Error('That address has no stealth meta-address registered (ERC-6538). Withdraw to it as usual, or ask for their st:eth: address.'), { noMeta: true });
+      if (!t.meta) throw Object.assign(new Error(t.scheme === 3 ? 'That address has no post-quantum one-time address registered (ERC-8441 scheme 3), so nothing was sent. Turn the post-quantum option off to pay its plain one-time address, or withdraw to it as usual.' : 'That address has no stealth meta-address registered (ERC-6538). Withdraw to it as usual, or ask for their st:eth: address.'), { noMeta: true });
       const ex = await stealthExitFor(t.meta, test);
       const refund = await api.refundBox();
       const nonce = BigInt(hex(globalThis.crypto.getRandomValues(new Uint8Array(16))));

@@ -5,7 +5,7 @@ import { offMarket, ackFor } from '/lp-zap.js?cb=1cc6342a';
 import { moveSatsNeeded, moveSatsCost, MOVE_SATS_FLAT } from '/btc-book.js?cb=7f6bb8e6';
 import { makePoolView } from '/swap/bitcoin-pool.js?cb=587be29d';
 
-const BTC_MODULE = '/trade/btc.js?cb=2c95ad16';
+const BTC_MODULE = '/trade/btc.js?cb=4f793dc7';
 const TETH = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34', TAC = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
 const TOKENS = { [TETH]: { sym: 'tETH', icon: 'teth', dec: 8 }, [TAC]: { sym: 'TAC', icon: 'tac', dec: 8 } };
 const SLIPS = [50, 100, 300];

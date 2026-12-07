@@ -9,6 +9,7 @@ import { selector, encode, hexOf, bytesOf } from './abi.mjs';
 export const ANNOUNCER = '0x55649E01B5Df198D18D95b5cc5051630cfD45564';
 export const TAC_TOKEN = '0xa1313eb9f3a445606d9583bcac3ebeb56a858279';
 const MAX_BOOK = 65536;
+const MAX_PQ = 2048;                      // scheme 3 entries (about 2.4 kB each in the book file, which is rewritten whole at every change): the cap that keeps that file near 5 MB
 const EXIT_LEN = 96;                     // an exit in a block's list: asset ‖ amount (1e-8 TAC) ‖ address
 const UNIT = 10n ** 10n;                  // 1e-8 TAC in TAC wei
 
@@ -42,8 +43,9 @@ export function announceCalldata(to, a, amount, token = TAC_TOKEN) {
 /// When the book is full a new announcement is refused and logged rather than an older one dropped. `landed(list)` notes the amount a landed
 /// block's exit list credits the address (TAC wei), so the announcement names that exit's own amount and can be sent even when another leader,
 /// or the holder, paid it out first (see announceLeft).
-export function makeAnnounceBook({ pq = false, store = null, max = MAX_BOOK, log = () => {}, now = () => Date.now() } = {}) {
+export function makeAnnounceBook({ pq = false, store = null, max = MAX_BOOK, maxPq = MAX_PQ, log = () => {}, now = () => Date.now() } = {}) {
   const m = new Map();
+  const pqCount = () => { let n = 0; for (const a of m.values()) if (a.scheme === 3) n++; return n; };
   try {
     const t = store?.read();
     for (const e of (t ? JSON.parse(t) : [])) {
@@ -66,6 +68,7 @@ export function makeAnnounceBook({ pq = false, store = null, max = MAX_BOOK, log
         const a = s?.announce && cleanAnnounce(s.announce, { pq }), to = String(s?.exitTo || '').toLowerCase();
         if (!a || !/^0x[0-9a-f]{40}$/.test(to) || m.has(to)) continue;
         if (m.size >= max) { log({ announceBookFull: to }); continue; }
+        if (a.scheme === 3 && pqCount() >= maxPq) { log({ announcePqBookFull: to }); continue; }
         m.set(to, { ...a, sent: false, at: now() }); n++;
       }
       if (n) save();

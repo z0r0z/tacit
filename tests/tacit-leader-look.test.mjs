@@ -46,4 +46,11 @@ assert.equal(L.size, 0, 'only the ids still waiting are kept');
   const e = nodeEnv({ PATH: '/bin', HOME: '/h', TACIT_NODE_ADMIN: 'a', TACIT_NODE_MEMPOOL: '/m', RUST_LOG: 'info', LEADER_KEY: '0x1', LEADER_CHAIN_SEED: '0x2', BOARD_TOKEN: 't', RPC_URL: 'u' }, { TACIT_NODE_ASSET: '0x3' });
   assert.deepEqual(Object.keys(e).sort(), ['HOME', 'PATH', 'RUST_LOG', 'TACIT_NODE_ADMIN', 'TACIT_NODE_ASSET', 'TACIT_NODE_MEMPOOL']);
 }
+// the node's own post-quantum exits switch reaches it (it was dropped before, so the flag could not turn on in the leader service), and the leader's own ANNOUNCE_PQ and keys still do not
+{
+  const e = nodeEnv({ PATH: '/bin', TACIT_PQ_EXITS: '1', ANNOUNCE_PQ: '1', LEADER_KEY: '0x1', TACIT_NODE_ADMIN: 'a' }, { TACIT_NODE_ASSET: '0x3' });
+  assert.equal(e.TACIT_PQ_EXITS, '1');
+  assert.deepEqual(Object.keys(e).sort(), ['PATH', 'TACIT_NODE_ADMIN', 'TACIT_NODE_ASSET', 'TACIT_PQ_EXITS']);
+  assert.equal(nodeEnv({ PATH: '/bin' }).TACIT_PQ_EXITS, undefined, 'unset stays unset');
+}
 console.log('leader look schedule: all passed');
