@@ -18,7 +18,10 @@
 //! - a spend has two inputs and two outputs of one asset, and its deposit, exit and fee values are public values of its proof, so
 //!   there is no commitment to open;
 //! - hops into the v1 pool, locks and their claims, moves to a successor and the blob path are gone: a spend moves value within the
-//!   chain or exits it.
+//!   chain or exits it;
+//! - a block may pass over the queue's next entries unread, given only their payload hashes (`BlockIn::skipped`), so an entry that
+//!   would stop the program, or that one zkVM's run of it refuses and the other's takes, cannot hold the chain; the landing contract
+//!   allows that only once the chain is stuck.
 //!
 //! Each spend's body hash, which its proof binds, is checked against the chain's binding, the spend's asset, outputs and values, the
 //! outputs' memo hashes, where its exit goes, the amounts that cross the chain's edge and a salt the spender keeps, so whoever proves
@@ -150,9 +153,11 @@ fn address_word(a: &[u8; 20]) -> [u8; 32] {
     w
 }
 
-/// Public word 12: 4 zero bytes ‖ who the block's tips are paid to (20) ‖ the block's time (u64 big-endian).
-pub fn time_word(fee_to: &[u8; 20], time: u64) -> [u8; 32] {
+/// Public word 12: how many queue entries the block passed over unread (u32 big-endian) ‖ who the block's tips are paid to (20) ‖
+/// the block's time (u64 big-endian).
+pub fn time_word(skipped: u32, fee_to: &[u8; 20], time: u64) -> [u8; 32] {
     let mut w = [0u8; 32];
+    w[..4].copy_from_slice(&skipped.to_be_bytes());
     w[4..24].copy_from_slice(fee_to);
     w[24..].copy_from_slice(&time.to_be_bytes());
     w
@@ -741,6 +746,9 @@ pub struct BlockOut {
     /// hash against its own and that nothing left in the queue is overdue.
     pub queue_len: u64,
     pub queue_hash: [u8; 32],
+    /// How many of the entries the block reached it passed over unread, the first ones (word 12's first four bytes): the landing
+    /// contract allows that only once the chain is stuck, and only of entries overdue by the block's time.
+    pub skipped: u32,
     /// The time the block names (unix seconds): it lands only from it to an hour after, and the queue's overdue entries are those
     /// posted FORCE_DELAY before it.
     pub time: u64,
@@ -769,7 +777,7 @@ impl BlockOut {
             self.relation,
             word(self.queue_len),
             self.queue_hash,
-            time_word(&self.fee_to, self.time),
+            time_word(self.skipped, &self.fee_to, self.time),
             pools_word(&self.pools[0], &self.pools[1]),
             pools_word(&self.pools[2], &self.pools[3]),
         ]
@@ -787,9 +795,6 @@ impl BlockOut {
         let w = |i: usize| -> [u8; 32] { b[32 * i..32 * i + 32].try_into().unwrap() };
         let u = |at: usize| -> u64 { u64::from_be_bytes(b[at..at + 8].try_into().unwrap()) };
         let t = w(12);
-        if t[..4] != [0u8; 4] {
-            return None;
-        }
         Some(BlockOut {
             prev: w(0),
             next: w(1),
@@ -803,6 +808,7 @@ impl BlockOut {
             relation: w(9),
             queue_len: word_value(&w(10))?,
             queue_hash: w(11),
+            skipped: u32::from_be_bytes(t[..4].try_into().unwrap()),
             time: u(32 * 12 + 24),
             fee_to: t[4..24].try_into().unwrap(),
             pools: core::array::from_fn(|a| Pool { pool: u(32 * 13 + 16 * a), shares: u(32 * 13 + 16 * a + 8) }),
@@ -1093,18 +1099,20 @@ pub struct SpendIn {
 }
 
 /// What a block takes before its trees move: every spend's effects (the block's own first, then the posted ones taken, in queue
-/// order), which posted entries it takes, and the queue after them.
+/// order), which posted entries it takes, how many it passed over unread, and the queue after them all.
 struct Chosen {
     effects: Vec<(usize, Effects)>,
     taken: Vec<bool>,
+    skipped: u32,
     queue_len: u64,
     queue_hash: [u8; 32],
 }
 
-fn choose<R: Relation>(prev: &State, own: &[SpendIn], queued: &[Vec<u8>], members: &[Vec<Option<NfMember>>]) -> Result<Chosen, String> {
-    if own.is_empty() && queued.is_empty() {
+fn choose<R: Relation>(prev: &State, own: &[SpendIn], skipped: &[[u8; 32]], queued: &[Vec<u8>], members: &[Vec<Option<NfMember>>]) -> Result<Chosen, String> {
+    if own.is_empty() && skipped.is_empty() && queued.is_empty() {
         return Err("an empty block".into());
     }
+    let skip = u32::try_from(skipped.len()).map_err(|_| "more entries passed over than word 12 can count")?;
     if members.len() != queued.len() {
         return Err(format!("answers for {} of {} posted entries", members.len(), queued.len()));
     }
@@ -1147,7 +1155,14 @@ fn choose<R: Relation>(prev: &State, own: &[SpendIn], queued: &[Vec<u8>], member
         held[e.asset] = (p, s);
         true
     });
+    // the queue moves first past the entries passed over, by the payload hashes the builder gives (the landing contract checks the
+    // hash it reaches against its own, so they must be the hashes of what was posted, though the program never sees those bytes),
+    // then past every entry read
     let (mut queue_len, mut queue_hash) = (prev.queue_len, prev.queue_hash);
+    for h in skipped {
+        queue_len += 1;
+        queue_hash = queue_step(&queue_hash, h);
+    }
     for (j, (p, t)) in posted_all.into_iter().zip(&taken).enumerate() {
         queue_len += 1;
         queue_hash = queue_step(&queue_hash, &p.payload_hash);
@@ -1155,13 +1170,14 @@ fn choose<R: Relation>(prev: &State, own: &[SpendIn], queued: &[Vec<u8>], member
             effects_all.push((own.len() + j, p.candidate.expect("a taken entry is a candidate").effects));
         }
     }
-    Ok(Chosen { effects: effects_all, taken, queue_len, queue_hash })
+    Ok(Chosen { effects: effects_all, taken, skipped: skip, queue_len, queue_hash })
 }
 
 /// Which posted entries a block takes and the keys it enters into the nullifier tree, smallest first: what whoever builds the block
 /// needs to make the witnesses `apply` takes. It checks everything `apply` checks before the trees, and that no key comes twice.
-pub fn plan<R: Relation>(prev: &State, own: &[SpendIn], queued: &[Vec<u8>], members: &[Vec<Option<NfMember>>]) -> Result<(Vec<bool>, Vec<[u8; 32]>), String> {
-    let c = choose::<R>(prev, own, queued, members)?;
+/// `taken[j]` is for `queued[j]`: entries passed over have no say.
+pub fn plan<R: Relation>(prev: &State, own: &[SpendIn], skipped: &[[u8; 32]], queued: &[Vec<u8>], members: &[Vec<Option<NfMember>>]) -> Result<(Vec<bool>, Vec<[u8; 32]>), String> {
+    let c = choose::<R>(prev, own, skipped, queued, members)?;
     let mut keys: Vec<[u8; 32]> = c.effects.iter().flat_map(|(_, e)| e.nullifiers.iter().copied()).collect();
     keys.sort();
     if keys.windows(2).any(|w| w[0] == w[1]) {
@@ -1181,16 +1197,30 @@ struct Flow {
 }
 
 /// Applies a block to `prev`: its own spends, each proof checked (`Relation::verify`) and any that does not check out refusing the
-/// block, then the next `queued.len()` entries of the landing contract's queue in queue order, those `take` takes joining it (so that
-/// whoever builds the block cannot keep a sound one out); the queue moves past every one. `members[j]` are the builder's answers for
-/// entry j (`posted`). `nfw[k]` is the witness for the k-th smallest key of every spend taken, against the tree as the smaller ones left
-/// it: keys enter in ascending order, so the tree is a function of the published list alone. `fee_to` is who the block's tips are
-/// paid to: each asset's tips, every spend's rounded down, leave its pool as one exit record to it; zero leaves them in the pools.
-/// `time` and `fee_to` are whoever proves the block's to choose: the program reads neither (the landing contract bounds the time).
-pub fn apply<R: Relation>(prev: &State, own: &[SpendIn], queued: &[Vec<u8>], members: &[Vec<Option<NfMember>>], nfw: &[NfWitness], time: u64, fee_to: [u8; 20]) -> Result<(State, BlockOut, BlockData), String> {
+/// block, then the landing contract's queue: first `skipped`, the payload hashes of the next entries, which the block passes over
+/// unread, then the `queued.len()` entries after them, read in queue order, those `take` takes joining it (so that whoever builds the
+/// block cannot keep a sound one out); the queue moves past every one. An entry passed over is never taken, whatever it holds, and
+/// nothing in it can stop the program: word 12 carries the count, and the landing contract allows it only once the chain is stuck
+/// (nothing landed for SKIP_AFTER while the first entry passed over stayed overdue) and only of entries overdue by the block's time.
+/// `members[j]` are the builder's answers for `queued[j]` (`posted`). `nfw[k]` is the witness for the k-th smallest key of
+/// every spend taken, against the tree as the smaller ones left it: keys enter in ascending order, so the tree is a function of the
+/// published list alone. `fee_to` is who the block's tips are paid to: each asset's tips, every spend's rounded down, leave its pool as
+/// one exit record to it; zero leaves them in the pools. `time` and `fee_to` are whoever proves the block's to choose: the program
+/// reads neither (the landing contract bounds the time).
+#[allow(clippy::too_many_arguments)]
+pub fn apply<R: Relation>(
+    prev: &State,
+    own: &[SpendIn],
+    skipped: &[[u8; 32]],
+    queued: &[Vec<u8>],
+    members: &[Vec<Option<NfMember>>],
+    nfw: &[NfWitness],
+    time: u64,
+    fee_to: [u8; 20],
+) -> Result<(State, BlockOut, BlockData), String> {
     let n = own.len();
     let who = |i: usize| if i < n { format!("spend {i}") } else { format!("forced spend {}", i - n) };
-    let c = choose::<R>(prev, own, queued, members)?;
+    let c = choose::<R>(prev, own, skipped, queued, members)?;
     let mut outputs: Vec<([u8; 32], [u8; 32])> = vec![];
     let mut spent: Vec<(usize, [u8; 32])> = vec![];
     let mut lists = BlockData::default();
@@ -1265,6 +1295,7 @@ pub fn apply<R: Relation>(prev: &State, own: &[SpendIn], queued: &[Vec<u8>], mem
         relation: R::ID,
         queue_len: c.queue_len,
         queue_hash: c.queue_hash,
+        skipped: c.skipped,
         time,
         fee_to,
         pools,
@@ -1279,6 +1310,9 @@ pub fn apply<R: Relation>(prev: &State, own: &[SpendIn], queued: &[Vec<u8>], mem
 pub struct BlockIn {
     pub prev: State,
     pub own: Vec<SpendIn>,
+    /// The payload hashes of the queue entries the block passes over unread, the next ones from where `prev` stands.
+    pub skipped: Vec<[u8; 32]>,
+    /// The entries after those, which the block reads.
     pub queued: Vec<Vec<u8>>,
     pub members: Vec<Vec<Option<NfMember>>>,
     pub nfw: Vec<NfWitness>,
@@ -1308,9 +1342,10 @@ impl<'a> Reader<'a> {
 }
 
 impl BlockIn {
-    /// The state, the time (u64 BE), who the tips are paid to (20 bytes), then each list as a u32 BE count and its items: a spend as
-    /// its public values, then its proof and its data each with a u32 BE length; a posted entry with a u32 BE length; a posted entry's
-    /// answers as a count, each a byte (0 none, 1 a member) and the member's bytes after a 1; a nullifier witness as its bytes.
+    /// The state, the time (u64 BE), who the tips are paid to (20 bytes), then each list as a u32 BE count and its items, in the
+    /// order own, skipped, queued, members, nfw: a spend as its public values, then its proof and its data each with a u32 BE length;
+    /// an entry passed over as its 32-byte payload hash; a posted entry with a u32 BE length; a posted entry's answers as a count,
+    /// each a byte (0 none, 1 a member) and the member's bytes after a 1; a nullifier witness as its bytes.
     pub fn to_bytes(&self) -> Vec<u8> {
         fn count(b: &mut Vec<u8>, n: usize) {
             b.extend_from_slice(&u32::try_from(n).expect("a count that fits in 32 bits").to_be_bytes());
@@ -1326,6 +1361,10 @@ impl BlockIn {
             let d = s.data.to_bytes();
             count(&mut b, d.len());
             b.extend(d);
+        }
+        count(&mut b, self.skipped.len());
+        for h in &self.skipped {
+            b.extend_from_slice(h);
         }
         count(&mut b, self.queued.len());
         for p in &self.queued {
@@ -1366,6 +1405,10 @@ impl BlockIn {
             let data = SpendData::from_bytes(r.sized()?)?;
             own.push(SpendIn { publics, proof, data });
         }
+        let mut skipped = vec![];
+        for _ in 0..r.count()? {
+            skipped.push(r.take(32)?.try_into().ok()?);
+        }
         let mut queued = vec![];
         for _ in 0..r.count()? {
             queued.push(r.sized()?.to_vec());
@@ -1386,7 +1429,7 @@ impl BlockIn {
         for _ in 0..r.count()? {
             nfw.push(NfWitness::from_bytes(r.take(NF_WITNESS_LEN)?)?);
         }
-        r.0.is_empty().then_some(BlockIn { prev, own, queued, members, nfw, time, fee_to })
+        r.0.is_empty().then_some(BlockIn { prev, own, skipped, queued, members, nfw, time, fee_to })
     }
 }
 
@@ -1394,7 +1437,7 @@ impl BlockIn {
 /// there is no block. A zkVM guest commits what this returns.
 pub fn run<R: Relation>(input: &[u8]) -> Result<Vec<u8>, String> {
     let b = BlockIn::from_bytes(input).ok_or("input that is no block's")?;
-    let (_, out, _) = apply::<R>(&b.prev, &b.own, &b.queued, &b.members, &b.nfw, b.time, b.fee_to)?;
+    let (_, out, _) = apply::<R>(&b.prev, &b.own, &b.skipped, &b.queued, &b.members, &b.nfw, b.time, b.fee_to)?;
     Ok(out.encode())
 }
 

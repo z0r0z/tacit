@@ -26,7 +26,10 @@
 //   LAND_MARGIN_SECS  how long a block may take from its building to its landing (default 1200): a queue entry that the contract would judge
 //                   overdue by then (by the block's time, or the clock less OVERDUE_SLACK) is taken. Before the hash leg is settled and again
 //                   before `land`, a block is held to what `land` would refuse from the latest block's time to LAND_SLACK_SECS later (whose turn
-//                   it is, its time within TIME_WINDOW, the queue it reaches) and built again if it would be refused
+//                   it is, its time within TIME_WINDOW, the queue it reaches) and built again if it would be refused. A chain stuck by the
+//                   contract's rule (nothing landed for SKIP_AFTER while the first entry no block reached waited overdue for all of it, which only
+//                   an entry no block can read causes) gets a block that passes over every entry overdue by its time, unread; once it lands, the
+//                   spends of those entries go back to the node's mempool, which takes the honest ones again
 //   The node is started with the contract's caps (TACIT_NODE_CAPS), which its genesis commits: a deposit that would take its pool past its cap
 //   waits, and a queued one is passed over, its deposit staying pending
 //   DEPOSIT_CONFIRMATIONS  how many blocks a Deposited event must be under the head before its deposit counts (default 0: once it is mined)
@@ -54,7 +57,7 @@ import { makeSeedKeeper, sendTurnCall, readyTurnCall } from '../tacit-leader/see
 import { makeExitLedger, payExits as payExitsPass } from '../tacit-leader/exits.mjs';
 import { queueTake, backlogged } from '../tacit-leader/queue.mjs';
 import { nodeEnv } from '../tacit-leader/node-env.mjs';
-import { bytesOf, hexOf, calldata, calldataOf, decode, returned, topic, eventArgs, readLand, landCalldata, landRefusal, wordOf, errorName, DEPOSIT_LEN } from './abi.mjs';
+import { bytesOf, hexOf, calldata, calldataOf, decode, returned, topic, eventArgs, readLand, landCalldata, landRefusal, stuckAt, wordOf, errorName, DEPOSIT_LEN } from './abi.mjs';
 import { archiveEntry, loadArchive } from './archive.mjs';
 import { exitsIn, splitKey } from './exits.mjs';
 import { proveBoth, zirenLand, zirenDigest, stopAll } from './provers.mjs';
@@ -99,7 +102,7 @@ const log = (o) => console.log(JSON.stringify({ t: new Date().toISOString(), ...
 const said = (e) => { const s = String(e?.message || e); const name = errorName(e?.rpc?.data); return (name ? `${name}: ` : '') + s.slice(0, 240); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-let chainId, WINDOW, FORCE_DELAY, RECLAIM_AFTER, MAX_FORCED, VERIFIER_COUNT, OVERDUE_SLACK, TIME_WINDOW, TURNS, TOKENS = [];
+let chainId, WINDOW, FORCE_DELAY, RECLAIM_AFTER, MAX_FORCED, VERIFIER_COUNT, OVERDUE_SLACK, TIME_WINDOW, SKIP_AFTER, TURNS, TOKENS = [];
 
 async function view(name, args = [], { contract = 'TacitBlocksV2', to = BLOCKS, via = rpc } = {}) {
   return returned(contract, name, await via.call('eth_call', [{ to, data: hexOf(calldata(contract, name, args)) }, 'latest']));
@@ -395,10 +398,10 @@ function settlement(height, proof, digest) {
 /// contract holds now: whose turn it is matters most at the first, the time and the queue at the last); null when it would not.
 async function refusal(pv) {
   const [lastLanded, lastTime, queueDone, queued] = (await Promise.all(['lastLanded', 'lastTime', 'queueDone', 'queued'].map((n) => one(n)))).map(Number);
-  const done = Number(BigInt(wordOf(pv, 10)));
-  const posted = new Map(await Promise.all([...new Set([queueDone, done])].filter((i) => i < queued).map(async (i) => [i, Number(await one('queuedAt', [i]))])));
+  const done = Number(BigInt(wordOf(pv, 10))), skip = Number(BigInt(wordOf(pv, 12)) >> 224n);
+  const posted = new Map(await Promise.all([...new Set([queueDone, done, queueDone + skip - 1])].filter((i) => i >= queueDone && i < queued).map(async (i) => [i, Number(await one('queuedAt', [i]))])));
   const lead = await one('turn', [], { contract: 'ITurns', to: TURNS });
-  const c = { lastLanded, lastTime, queueDone, queued, queuedAt: (i) => posted.get(i), lead, window: WINDOW, forceDelay: FORCE_DELAY, maxForced: MAX_FORCED, overdueSlack: OVERDUE_SLACK, timeWindow: TIME_WINDOW };
+  const c = { lastLanded, lastTime, queueDone, queued, queuedAt: (i) => posted.get(i), lead, window: WINDOW, forceDelay: FORCE_DELAY, maxForced: MAX_FORCED, overdueSlack: OVERDUE_SLACK, timeWindow: TIME_WINDOW, skipAfter: SKIP_AFTER };
   // (a landing is mined after the Ethereum block the block's time was read from, so never before that time, whatever an endpoint behind says)
   const at = Math.max(await latestTime(), Number(BigInt(wordOf(pv, 12)) & 0xffffffffffffffffn));
   return landRefusal(pv, c, at, me) || landRefusal(pv, c, at + LAND_SLACK, me);
@@ -445,14 +448,26 @@ async function step() {
   for (const i of [...forced.keys()]) if (i < done) forced.delete(i);
   const { ready } = await node('GET', `/mempool?safeUntil=${now + RECLAIM_MARGIN}`);
   // the queue's entries this block takes: a few at a time as they come, oldest first, and always every one the contract needs it to
-  let take = 0, overdue = 0, late = false;
+  let take = 0, skip = 0, overdue = 0, late = false;
   if (queued > done) {
-    const at = await queuedAts(done, Math.min(queued - done, MAX_FORCED));
+    let at = await queuedAts(done, Math.min(queued - done, MAX_FORCED));
+    // a chain stuck by the contract's rule (nothing landed for SKIP_AFTER while the first entry no block reached waited overdue for all of it)
+    // is held by an entry no block can read: this block passes over every entry overdue by its time, unread, and takes the rest as usual (its
+    // honest spends go back to the mempool once it lands, and a deposit one would have taken in stays pending, its refund address's)
+    if (stuckAt({ done, queued, queuedAt: (i) => at.get(i), lastLanded, now, forceDelay: FORCE_DELAY, skipAfter: SKIP_AFTER })) {
+      while (done + skip < queued) {
+        if (!at.has(done + skip)) at = await queuedAts(done, Math.min(queued - done, skip + 256));
+        if (at.get(done + skip) + FORCE_DELAY > now) break;
+        skip++;
+      }
+      at = await queuedAts(done, Math.min(queued - done, skip + MAX_FORCED));
+    }
     const queuedAt = (i) => at.get(i);
     // the contract judges an entry overdue by the block's time or by the clock less OVERDUE_SLACK, whichever is later: one that may be overdue by
-    // the landing is taken now
-    const plan = queueTake({ done, queued, queuedAt, now, forceDelay: FORCE_DELAY, maxForced: MAX_FORCED, perBlock: FORCED_PER_BLOCK, softAge: FORCED_SOFT, margin: Math.max(0, LAND_MARGIN - OVERDUE_SLACK) });
-    ({ take, overdue } = plan);
+    // the landing is taken now (of those after any passed over, which do not count toward MAX_FORCED)
+    const plan = queueTake({ done: done + skip, queued, queuedAt, now, forceDelay: FORCE_DELAY, maxForced: MAX_FORCED, perBlock: FORCED_PER_BLOCK, softAge: FORCED_SOFT, margin: Math.max(0, LAND_MARGIN - OVERDUE_SLACK) });
+    ({ overdue } = plan);
+    take = skip + plan.take;
     late = backlogged({ done, queued, queuedAt, now, forceDelay: FORCE_DELAY, window: WINDOW });
     for (let i = done; i < done + take; i++) if (!forced.has(i)) throw new Error(`queue entry ${i} is not among the events read`);
   }
@@ -475,9 +490,10 @@ async function step() {
   }
   const excludeDeposits = [...skipDeposits].map(unkept);
   skipDeposits.clear();
-  const built = await node('POST', '/build', { time: now, feeTo: FEE_TO, take, max: MAX_SPENDS, maxBytes: LAND_BYTES - PROOF_BYTES, safeUntil: now + RECLAIM_MARGIN, excludeDeposits });
+  const passedOver = Array.from({ length: skip }, (_, k) => forced.get(done + k).payload);
+  const built = await node('POST', '/build', { time: now, feeTo: FEE_TO, take, skip, max: MAX_SPENDS, maxBytes: LAND_BYTES - PROOF_BYTES, safeUntil: now + RECLAIM_MARGIN, excludeDeposits });
   const height = nodeHeight + 1, pv = built.publicValues;
-  log({ built: height, spends: built.includes.length, queueTaken: take, queueDue: overdue, deposits: bytesOf(built.lists.deposits).length / DEPOSIT_LEN, ...(late ? { backlogged: true } : {}) });
+  log({ built: height, spends: built.includes.length, queueTaken: take, queueDue: overdue, deposits: bytesOf(built.lists.deposits).length / DEPOSIT_LEN, ...(skip ? { passedOver: skip } : {}), ...(late ? { backlogged: true } : {}) });
   // nothing is proven that the contract would refuse for what it holds now: its queue hash where the block leaves the queue, every deposit the
   // block takes in pending and not to be reclaimed before the block may land
   if ((await one('queueHash', [BigInt(wordOf(pv, 10))])) !== wordOf(pv, 11)) return resync(`block ${height}'s queue is not the contract's`);
@@ -526,6 +542,11 @@ async function step() {
   for (const f of ['', '.ziren', '.ziren.calls', '.sp1']) rmSync(join(PROVE_DIR, `${height}.in${f}`), { force: true });
   rmSync(join(PROVE_DIR, `${height}.ziren-proof`), { force: true });
   await landedInNode(height, pv, built.lists);
+  // the spends of the entries it passed over go back to the mempool, which checks each again (one no block can read is refused there)
+  for (const payload of passedOver) {
+    const r = await node('POST', '/spend', { payload }).catch((e) => ({ error: said(e) }));
+    log({ readmitted: r.id ?? null, status: r.status ?? r.error });
+  }
   firstSeen = null;
   keepFollowing();
   await payExits();
@@ -561,7 +582,7 @@ function seedKeeper(turns) {
 
 async function main() {
   chainId = num(await rpc.call('eth_chainId'));
-  [WINDOW, FORCE_DELAY, RECLAIM_AFTER, MAX_FORCED, VERIFIER_COUNT, OVERDUE_SLACK, TIME_WINDOW] = (await Promise.all(['WINDOW', 'FORCE_DELAY', 'RECLAIM_AFTER', 'MAX_FORCED', 'VERIFIER_COUNT', 'OVERDUE_SLACK', 'TIME_WINDOW'].map((n) => one(n)))).map(Number);
+  [WINDOW, FORCE_DELAY, RECLAIM_AFTER, MAX_FORCED, VERIFIER_COUNT, OVERDUE_SLACK, TIME_WINDOW, SKIP_AFTER] = (await Promise.all(['WINDOW', 'FORCE_DELAY', 'RECLAIM_AFTER', 'MAX_FORCED', 'VERIFIER_COUNT', 'OVERDUE_SLACK', 'TIME_WINDOW', 'SKIP_AFTER'].map((n) => one(n)))).map(Number);
   TURNS = await one('TURNS');
   TOKENS = (await Promise.all(['TAC', 'DAI', 'WSTETH', 'tacToken'].map((n) => one(n)))).map((a) => String(a).toLowerCase());
   if (deadEnd(FEE_TO)) throw new Error(`FEE_TO ${FEE_TO} is the contract or a token it holds: a landing that names it is refused`);

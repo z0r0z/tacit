@@ -654,8 +654,9 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
 
     // ── land's cheap checks ──
 
-    /// A block lands only from the time it names to TIME_WINDOW after it, only with word 12's top four bytes zero, and never naming
-    /// a time before the last block's; its tips go to anyone or no one, but never to a dead end (the chain or a token it holds).
+    /// A block lands only from the time it names to TIME_WINDOW after it, and never naming a time before the last block's; its tips
+    /// go to anyone or no one, but never to a dead end (the chain or a token it holds); and, with no entry queued, word 12's top four
+    /// bytes (the entries it passed over) are zero.
     function testFuzz_landsOnlyWithinItsTimeWindow(uint256 named, uint32 top, uint256 prev, uint256 feeKind) public {
         named = bound(named, T0 - 2 hours, T0 + 2 hours);
         uint256 last;
@@ -671,11 +672,12 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         bytes32[15] memory w = _words(b);
         if (top != 0) w[12] = bytes32(uint256(w[12]) | (uint256(top) << 224));
         TacitBlocksV2.Lists memory l = _lists(b);
-        bool badTime = top != 0 || named > T0 || named + 1 hours < T0 || named < last;
+        bool badTime = named > T0 || named + 1 hours < T0 || named < last;
         if (badTime) vm.expectRevert(TacitBlocksV2.BadTime.selector);
         else if (k < 5) vm.expectRevert(TacitBlocksV2.BadFeeTo.selector);
+        else if (top != 0) vm.expectRevert(TacitBlocksV2.BadSkip.selector);
         chain.land(abi.encode(w), _proofs(), l);
-        if (!badTime && k >= 5) assertEq(chain.lastTime(), named);
+        if (!badTime && k >= 5 && top == 0) assertEq(chain.lastTime(), named);
     }
 
     /// Within WINDOW of the last landing only the leader lands, unless the queue is backlogged; after it anyone does.
@@ -739,6 +741,98 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
             vm.expectRevert(TacitBlocksV2.BadQueue.selector);
             chain.land(words, _proofs(), _lists(back));
         }
+    }
+
+    struct SkipCase {
+        uint8 posts;
+        uint256 gaps;
+        bool landMid;
+        uint8 mid;
+        uint256 midGap;
+        uint256 midReach;
+        uint256 clock;
+        uint256 lag;
+        uint256 reach;
+        uint256 skip;
+    }
+
+    /// A block passes over the first entries it reaches exactly when the rule says, judged at its own time against the books kept
+    /// here (when each entry was posted, how far the chain is, when it last landed): no more than it reached, nothing landed for
+    /// SKIP_AFTER, the first entry no block had reached overdue for all of it, and the last one passed over overdue; and it still
+    /// reads every overdue entry after them, or MAX_FORCED of them. Entries come up to three days apart, and a block may land among
+    /// them, reaching some of them.
+    function testFuzz_aBlockPassesEntriesOverOnlyOnceTheChainIsStuck(SkipCase memory c) public {
+        _skipCase(c);
+    }
+
+    /// One case of the rule above: 1 if the block is refused for what it passes over, 2 for an overdue entry it leaves unread, 3 if
+    /// it lands passing entries over, 0 if it lands passing none over.
+    function _skipCase(SkipCase memory c) internal returns (uint256) {
+        uint256 n = bound(c.posts, 1, 24);
+        uint256 m = c.landMid ? bound(c.mid, 0, n) : n + 1;
+        uint256[] memory posted = new uint256[](n);
+        uint256 t = T0;
+        (uint256 qd, uint256 landed, uint256 lastTime) = (0, T0, 0);
+        for (uint256 k; k <= n; ++k) {
+            if (k == m) {
+                // a block among the entries: as far as leaves none overdue, its time the clock's
+                t += c.midGap % 10 days;
+                vm.warp(t);
+                uint256 r = bound(c.midReach, 0, m);
+                if (r < m && t >= posted[r] + FORCE_DELAY && r < 16) r = m;
+                Blk memory mb = _still(t);
+                (mb.upTo, mb.reach) = (true, r);
+                _land(mb);
+                (qd, landed, lastTime) = (r, t, t);
+            }
+            if (k == n) break;
+            t += uint256(keccak256(abi.encode(c.gaps, k))) % 3 days;
+            vm.warp(t);
+            chain.force(abi.encodePacked(bytes32(0), ETH, uint8(0), abi.encode(k)));
+            posted[k] = t;
+        }
+        uint256 clock = bound(c.clock, t, t + 20 days);
+        uint256 lag = bound(c.lag, 0, clock - lastTime < 1 hours ? clock - lastTime : 1 hours);
+        uint256 time = clock - lag;
+        vm.warp(clock);
+        // as often as not, as far as the queue goes, passing over all it reached
+        uint256 done = c.reach % 2 == 0 ? n : bound(c.reach, qd, n);
+        uint256 skip = c.skip % 3 == 0 ? done - qd : bound(c.skip, 0, n - qd + 1);
+        bool badSkip = skip != 0
+            && (skip > done - qd || time < landed + 7 days || time < posted[qd] + FORCE_DELAY + 7 days || time < posted[qd + skip - 1] + FORCE_DELAY);
+        uint256 judged = lag > 10 minutes ? clock - 10 minutes : time;
+        bool backlog = clock < landed + WINDOW && qd < n && clock >= posted[qd] + FORCE_DELAY + WINDOW;
+        bool overdue = !badSkip && ((done < n && judged >= posted[done] + FORCE_DELAY && done - qd - skip < 16) || (backlog && done == qd));
+        Blk memory b = _still(time);
+        (b.upTo, b.reach) = (true, done);
+        bytes32[15] memory w = _words(b);
+        w[12] |= bytes32(skip << 224);
+        if (badSkip) vm.expectRevert(TacitBlocksV2.BadSkip.selector);
+        else if (overdue) vm.expectRevert(TacitBlocksV2.QueueOverdue.selector);
+        chain.land(abi.encode(w), _proofs(), _lists(b));
+        if (!badSkip && !overdue) assertEq(chain.queueDone(), done);
+        return badSkip ? 1 : overdue ? 2 : skip != 0 ? 3 : 0;
+    }
+
+    /// The cases above are no empty test: of 64 drawn in turn, some blocks pass entries over and land, some are refused for
+    /// passing them over too soon or past where they reached, and some for leaving an overdue entry after them unread.
+    function test_theSkipCasesReachEveryOutcome() public {
+        uint256[4] memory seen;
+        for (uint256 i; i < 64; ++i) {
+            uint256 snap = vm.snapshotState();
+            bytes32 r = keccak256(abi.encode("skip case", i));
+            SkipCase memory c = SkipCase(
+                uint8(uint256(r)), uint256(keccak256(abi.encode(r, 1))), uint256(r) & 256 != 0, uint8(uint256(r) >> 16),
+                uint256(keccak256(abi.encode(r, 2))), uint256(keccak256(abi.encode(r, 3))), uint256(keccak256(abi.encode(r, 4))),
+                uint256(keccak256(abi.encode(r, 5))), uint256(keccak256(abi.encode(r, 6))), uint256(keccak256(abi.encode(r, 7)))
+            );
+            seen[_skipCase(c)] += 1;
+            vm.revertToState(snap);
+            vm.warp(T0);
+        }
+        assertGt(seen[1], 0, "refused: passed over too soon or too many");
+        assertGt(seen[2], 0, "refused: an overdue entry left after them");
+        assertGt(seen[3], 0, "landed, passing entries over");
     }
 
     /// Fifteen words exactly, one proof a verifier, the relation pinned and the block on top of the state and the note root.

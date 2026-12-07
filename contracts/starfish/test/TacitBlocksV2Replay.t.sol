@@ -10,7 +10,9 @@ import {BlockVerifierStub, TurnsStub, TokenV2} from "./TacitBlocksV2.t.sol";
 ///         them under a stand-in relation, every block proof a stub. Each run gets a fresh contract where the program bound its
 ///         spends, with the run's caps; before each block the deposits, queue entries, reclaims and withdrawals the run made go to
 ///         the contract as they did there (and those it says the contract refuses must be refused with the error it names), then
-///         the block lands with the refund address of each deposit it takes in. After every block the contract's state, note root,
+///         the block lands with the refund address of each deposit it takes in. A block that passes queue entries over unread (after
+///         a stall the run made) comes with its words naming the moment before it could, which must be refused first, at the
+///         record's time (`BadSkip`). After every block the contract's state, note root,
 ///         every asset's pool, `inChain` (within its cap), `pendingIn`, queue and height must be the program's, every credit what
 ///         the published exits make it and `totalOwed` their sum, and every asset's balance exactly what the chain answers for:
 ///         `inChain + pendingIn` plus what is owed and not withdrawn. Set TACIT_V2_REPLAY to another file under test/fixtures (the
@@ -39,6 +41,11 @@ contract TacitBlocksV2ReplayTest is Test {
     /// The run's caps, in value units.
     uint64[4] caps;
     uint256 landed;
+    /// Over all runs: blocks that passed queue entries over unread, the entries they passed over, and their words named too early,
+    /// refused.
+    uint256 skipping;
+    uint256 passedOver;
+    uint256 early;
 
     function setUp() public {
         vm.chainId(31337);
@@ -51,10 +58,11 @@ contract TacitBlocksV2ReplayTest is Test {
     }
 
     function test_landsTheProgramsRandomRuns() public {
-        bytes memory f = vm.readFileBinary(vm.envOr("TACIT_V2_REPLAY", string(FIXTURE)));
+        string memory path = vm.envOr("TACIT_V2_REPLAY", string(FIXTURE));
+        bytes memory f = vm.readFileBinary(path);
         uint256 pos;
         assertEq(_uint(f, pos, 4), uint32(bytes4("TV2R")), "a replay fixture");
-        assertEq(_uint(f, 4, 1), 2, "its version");
+        assertEq(_uint(f, 4, 1), 3, "its version");
         uint256 n = _uint(f, 5, 1);
         pos = 6;
         for (uint256 i; i < n; ++i) {
@@ -84,6 +92,13 @@ contract TacitBlocksV2ReplayTest is Test {
         assertGt(runs, 0);
         emit log_named_uint("runs", runs);
         emit log_named_uint("blocks landed", blocks);
+        emit log_named_uint("blocks passing entries over", skipping);
+        emit log_named_uint("entries passed over", passedOver);
+        emit log_named_uint("words too early, refused", early);
+        if (keccak256(bytes(path)) == keccak256(bytes(FIXTURE))) {
+            assertGt(skipping, 0, "the fixture's runs pass entries over");
+            assertGt(early, 0, "and land words too early for that, refused");
+        }
     }
 
     /// One run: a fresh contract at the run's lander, then every block. Returns how many blocks landed.
@@ -299,6 +314,20 @@ contract TacitBlocksV2ReplayTest is Test {
             l.refunds[i] = people[_uint(b, pos + 4 + i, 1)];
         }
         pos += 4 + k;
+        uint256 skip = _uint(words, 12 * 32, 4);
+        if (skip != 0) (skipping, passedOver) = (skipping + 1, passedOver + skip);
+        // the same block naming the moment before it could pass those entries over: refused, where the run's clock is
+        if (_uint(b, pos, 1) == 1) {
+            bytes memory tooEarly = _copy(b, pos + 1, 480);
+            assertEq(_uint(tooEarly, 12 * 32, 4), skip, "fixture: early words of a block that passes entries over");
+            vm.prank(anyone);
+            vm.expectRevert(TacitBlocksV2.BadSkip.selector);
+            chain.land(tooEarly, new bytes[](2), l);
+            early += 1;
+            pos += 481;
+        } else {
+            pos += 1;
+        }
         vm.warp(landAt);
         vm.prank(anyone);
         chain.land(words, new bytes[](2), l);

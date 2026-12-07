@@ -285,24 +285,25 @@ impl<R: Relation> Node<R> {
         }
     }
 
-    /// The next block of `own` spends and the queue's next entries `queued`, at `time`, its tips paid to `fee_to`: the block program's
-    /// input and what the program commits and publishes for it.
-    pub fn build(&self, own: &[SpendIn], queued: &[Vec<u8>], time: u64, fee_to: [u8; 20]) -> Result<Built, String> {
+    /// The next block of `own` spends, passing over the queue's next entries by their payload hashes `skipped` unread and reading the
+    /// entries after them, `queued`, at `time`, its tips paid to `fee_to`: the block program's input and what the program commits and
+    /// publishes for it.
+    pub fn build(&self, own: &[SpendIn], skipped: &[[u8; 32]], queued: &[Vec<u8>], time: u64, fee_to: [u8; 20]) -> Result<Built, String> {
         let members: Vec<Vec<Option<NfMember>>> = queued.iter().map(|p| self.answers(p)).collect();
-        let (taken, keys) = plan::<Remembered<R>>(&self.state, own, queued, &members)?;
+        let (taken, keys) = plan::<Remembered<R>>(&self.state, own, skipped, queued, &members)?;
         if keys.iter().any(|k| self.spent(k)) {
             return Err("a note or deposit it spends is spent".into());
         }
         let mut nf = self.nf.clone();
         let nfw: Vec<NfWitness> = keys.iter().map(|k| nf.insert(k)).collect();
-        let input = BlockIn { prev: self.state.clone(), own: own.to_vec(), queued: queued.to_vec(), members, nfw, time, fee_to };
-        let (next, out, data) = apply::<Remembered<R>>(&input.prev, &input.own, &input.queued, &input.members, &input.nfw, time, fee_to)?;
+        let input = BlockIn { prev: self.state.clone(), own: own.to_vec(), skipped: skipped.to_vec(), queued: queued.to_vec(), members, nfw, time, fee_to };
+        let (next, out, data) = apply::<Remembered<R>>(&input.prev, &input.own, &input.skipped, &input.queued, &input.members, &input.nfw, time, fee_to)?;
         Ok(Built { input, out, data, taken, next })
     }
 
     /// `build`, with the block program run on the input's bytes as a prover runs it: it must commit the block's words.
-    pub fn build_checked(&self, own: &[SpendIn], queued: &[Vec<u8>], time: u64, fee_to: [u8; 20]) -> Result<Built, String> {
-        let b = self.build(own, queued, time, fee_to)?;
+    pub fn build_checked(&self, own: &[SpendIn], skipped: &[[u8; 32]], queued: &[Vec<u8>], time: u64, fee_to: [u8; 20]) -> Result<Built, String> {
+        let b = self.build(own, skipped, queued, time, fee_to)?;
         if run::<Remembered<R>>(&b.input.to_bytes())? != b.out.encode() {
             return Err("the block program run on the block's input commits other words".into());
         }

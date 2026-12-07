@@ -170,8 +170,9 @@ export function landCalldata(publicValues, proofs, l) {
 }
 
 /// Why `land` would refuse a block mined at `at` (seconds) and sent by `from`, for whose turn it is, its time (word 12) or the queue it reaches
-/// (word 10), as the contract judges them; null when none of these would. `c` is what the contract holds and reads then: { lastLanded, lastTime,
-/// queueDone, queued, queuedAt(i), lead (TURNS.turn()), window, forceDelay, maxForced, overdueSlack, timeWindow }, times in seconds.
+/// (word 10), and the entries it passes over unread (word 12's first four bytes), as the contract judges them; null when none of these would. `c`
+/// is what the contract holds and reads then: { lastLanded, lastTime, queueDone, queued, queuedAt(i), lead (TURNS.turn()), window, forceDelay,
+/// maxForced, overdueSlack, timeWindow, skipAfter }, times in seconds.
 export function landRefusal(publicValues, c, at, from) {
   const w12 = BigInt(wordOf(publicValues, 12)), t = Number(w12 & 0xffffffffffffffffn), done = Number(BigInt(wordOf(publicValues, 10)));
   // in the leader's window, anyone may land while the oldest queued entry has waited FORCE_DELAY + WINDOW, and only a block that reaches past it
@@ -180,11 +181,23 @@ export function landRefusal(publicValues, c, at, from) {
   if (inWindow && !backlog && BigInt(c.lead) !== 0n && String(c.lead).toLowerCase() !== String(from).toLowerCase()) return 'another leader\'s turn';
   if (at < t || at > t + c.timeWindow || t < c.lastTime) return 'its time, which must lie within TIME_WINDOW before the landing and not before the last block\'s';
   if (done < c.queueDone || done > c.queued) return 'where it leaves the queue';
+  // the entries passed over are the first it reaches, and only once the chain is stuck by the block's time: nothing landed for SKIP_AFTER, the
+  // first entry no block reached overdue for all of it, and the last one passed over overdue
+  const skip = Number(w12 >> 224n);
+  if (skip !== 0 && (skip > done - c.queueDone || t < c.lastLanded + c.skipAfter || t < c.queuedAt(c.queueDone) + c.forceDelay + c.skipAfter
+    || t < c.queuedAt(c.queueDone + skip - 1) + c.forceDelay)) return 'the entries it passes over, which a block may pass over only once the chain is stuck';
   // an entry is overdue once it has waited FORCE_DELAY by the block's time or by the clock less OVERDUE_SLACK
   const judged = at > t + c.overdueSlack ? at - c.overdueSlack : t;
-  const overdue = done < c.queued && judged >= c.queuedAt(done) + c.forceDelay && done - c.queueDone < c.maxForced;
+  const overdue = done < c.queued && judged >= c.queuedAt(done) + c.forceDelay && done - c.queueDone - skip < c.maxForced;
   if (overdue || (backlog && done === c.queueDone)) return 'a queue entry overdue by then that it does not reach';
   return null;
+}
+
+/// Whether `land` lets a block of time `now` pass over queue entries unread: the queue holds an entry no block reached, nothing landed for
+/// SKIP_AFTER, and that entry waited overdue (FORCE_DELAY old) for all of SKIP_AFTER. A block may then pass over any of the first entries overdue
+/// by its time.
+export function stuckAt({ done, queued, queuedAt, lastLanded, now, forceDelay, skipAfter }) {
+  return done < queued && now >= lastLanded + skipAfter && now >= queuedAt(done) + forceDelay + skipAfter;
 }
 
 /// The arguments of a land call from its input: null for an input that is not one.

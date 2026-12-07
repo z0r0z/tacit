@@ -41,8 +41,10 @@ interface ITurns {
 ///         is worth above the least is a tip, which the block pays out as an exit to the address it names beside its time (word
 ///         12) or leaves in the pool where it names none; deposits named by their spend's body hash, so nothing here is tied to
 ///         BN254; deposits that name who gets a reclaim, kept by their record and that address; an optional cap on what the chain
-///         holds of each asset for its notes, which its genesis state commits; and no hops, locks, TAC inbox, moves to a successor or
-///         blobs. The block program is `contracts/starfish/block` (tacit-block-v2), the spend relation `contracts/starfish/spend`.
+///         holds of each asset for its notes, which its genesis state commits; a block that may pass over the queue's next entries
+///         unread once the chain has been stuck for SKIP_AFTER, so no entry it cannot read holds it for good; and no hops, locks, TAC
+///         inbox, moves to a successor or blobs. The block program is `contracts/starfish/block` (tacit-block-v2), the spend relation
+///         `contracts/starfish/spend`.
 ///
 ///         Governance (the ops multisig) may only: switch TAC once, at once (`switchTac`: if the bridge that mints TAC on
 ///         Ethereum is ever exploited, the chain moves to a new TAC whose supply is what the chain owes in TAC, minted to itself,
@@ -91,7 +93,7 @@ contract TacitBlocksV2 {
     /// @notice How long past FORCE_DELAY, by the clock, an entry may wait before every landing must reach it: a block names its own
     ///         time (up to TIME_WINDOW before it lands), and an entry is overdue once it has waited FORCE_DELAY by that time or
     ///         FORCE_DELAY + OVERDUE_SLACK by the clock, so an entry posted while a block is proven makes it late only if proving and
-    ///         landing take longer than FORCE_DELAY + OVERDUE_SLACK, and no landing skips an entry older than that.
+    ///         landing take longer than FORCE_DELAY + OVERDUE_SLACK, and no landing leaves an entry older than that unreached.
     uint256 public constant OVERDUE_SLACK = 10 minutes;
     /// @notice A forced spend's size limit: 124 KiB, so it is one transaction the public mempool takes (128 KB in all, framing
     ///         included).
@@ -99,6 +101,11 @@ contract TacitBlocksV2 {
     /// @notice How long a scheduled verifier drop waits, and how long the chain must have been stuck to drop the first verifier.
     uint256 public constant DROP_DELAY = 7 days;
     uint256 public constant STUCK_AFTER = 7 days;
+    /// @notice How long, by a block's time, the chain must have landed nothing and the first entry no block has reached have waited
+    ///         overdue before that block may pass over the queue's next entries unread (`land`): an entry no block can read (one that
+    ///         stops the block program, or that one verifier's program refuses and the other's takes) holds the chain for this long,
+    ///         not for good, and whoever proves blocks can pass an entry over only after a week in which the chain moved not at all.
+    uint256 public constant SKIP_AFTER = 7 days;
 
     address internal immutable V0;
     address internal immutable V1;
@@ -223,6 +230,7 @@ contract TacitBlocksV2 {
     error BadQueue();
     error QueueOverdue();
     error BadTime();
+    error BadSkip();
     error Insolvent();
     error NotGovernance();
     error Retired_();
@@ -537,7 +545,8 @@ contract TacitBlocksV2 {
     /// @notice Posts a spend to the queue every block takes in order. Its header is what the contract checks, ahead of the
     ///         opaque rest (the proof, memos, body and openings): anchor root ‖ asset ‖ flags (bit 0: it takes a deposit in,
     ///         bit 1: it exits) ‖ for a deposit, shares (8) ‖ amount (8) ‖ body. The block program takes a spend whose proof
-    ///         verifies and whose header matches it, and passes over anything else, so no entry can make a block unlandable.
+    ///         verifies and whose header matches it, and passes over anything else; an entry it cannot read at all, a block may
+    ///         pass over unread once the chain has been stuck on it for SKIP_AFTER (`land`), so no entry holds the chain for good.
     ///         Only a deposit's refund address may queue the spend that takes it in: the deposit is found by its record and the
     ///         caller, as its refund address, so no other caller finds it. What is posted is public: a queued spend's
     ///         nullifiers, outputs, memos, values, deposit and exit are linked on Ethereum to one another and to the address that
@@ -580,7 +589,12 @@ contract TacitBlocksV2 {
     ///         beside its time (word 12) for each asset that paid any. Both are whoever proves the block's free choice, which the block
     ///         program never reads: the time must lie within TIME_WINDOW before the landing and be no earlier than the last block's,
     ///         and it judges which queued entries are overdue only up to OVERDUE_SLACK behind the clock; the tips may go to anyone but
-    ///         this contract or a token it holds. A block proven against the state lands only if nothing it relies on has changed
+    ///         this contract or a token it holds. Ahead of both, word 12 counts the queue entries the block passed over unread, the
+    ///         first ones it reached: the block program steps the queue's hash over their payload hashes and never sees their bytes.
+    ///         That is allowed only once the chain is stuck by the block's time (nothing landed for SKIP_AFTER while the first of them
+    ///         waited overdue for all of it) and only of entries overdue by then; an entry passed over loses its place in the queue
+    ///         and nothing else (a spend may be posted again, and a deposit it would have taken in stays pending, its refund
+    ///         address's to queue again or reclaim). A block proven against the state lands only if nothing it relies on has changed
     ///         meanwhile, so whoever proves one leaves margins: no deposit near RECLAIM_AFTER (anyone may reclaim it then), a time it
     ///         can land within, and no more than it can land before its turn ends. A block that is refused is proven again.
     function land(bytes calldata publicValues, bytes[] calldata proofs, Lists calldata lists) external nonReentrant {
@@ -598,20 +612,29 @@ contract TacitBlocksV2 {
         if (proofs.length != VERIFIER_COUNT) revert BadProof(proofs.length);
         bytes32[15] memory w = abi.decode(publicValues, (bytes32[15]));
         if (w[0] != state || w[2] != noteRoot) revert NotOnTop();
-        // word 12: 4 zero bytes, who the tips are paid to, the block's time
+        // word 12: how many queue entries the block passed over unread (4 bytes), who the tips are paid to, the block's time
         uint256 w12 = uint256(w[12]);
         uint256 t = uint64(w12);
-        if (w12 >> 224 != 0 || block.timestamp < t || block.timestamp > t + TIME_WINDOW || t < lastTime) revert BadTime();
+        if (block.timestamp < t || block.timestamp > t + TIME_WINDOW || t < lastTime) revert BadTime();
         address feeTo = address(uint160(w12 >> 64));
         if (feeTo != address(0) && _deadEnd(feeTo)) revert BadFeeTo();
         if (w[9] != SPEND_VK) revert WrongRelation();
         uint256 done = uint256(w[10]);
         if (done < queueDone || done > queued || w[11] != queueHash[done]) revert BadQueue();
+        // the entries passed over are the first the block reached, and only once the chain is stuck, by the block's time (so by the
+        // clock too): nothing landed for SKIP_AFTER, the first entry no block had reached waited overdue for all of it, and the last
+        // one passed over is overdue (so every one is)
+        uint256 skip = w12 >> 224;
+        if (
+            skip != 0
+                && (skip > done - queueDone || t < uint256(lastLanded) + SKIP_AFTER || t < queuedAt[queueDone] + FORCE_DELAY + SKIP_AFTER
+                    || t < queuedAt[queueDone + skip - 1] + FORCE_DELAY)
+        ) revert BadSkip();
         // an entry is overdue once it has waited FORCE_DELAY by the block's own time (so one posted while a block is proven does not
-        // make it late) or FORCE_DELAY + OVERDUE_SLACK by the clock (so naming an old time skips none older than that); a block
-        // reaches every overdue entry or takes MAX_FORCED of them
+        // make it late) or FORCE_DELAY + OVERDUE_SLACK by the clock (so naming an old time leaves none older than that unreached);
+        // a block reaches every overdue entry or reads MAX_FORCED of them, those it passed over aside
         uint256 judged = block.timestamp > t + OVERDUE_SLACK ? block.timestamp - OVERDUE_SLACK : t;
-        if (done < queued && judged >= queuedAt[done] + FORCE_DELAY && done - queueDone < MAX_FORCED) revert QueueOverdue();
+        if (done < queued && judged >= queuedAt[done] + FORCE_DELAY && done - queueDone - skip < MAX_FORCED) revert QueueOverdue();
         if (backlog && done == queueDone) revert QueueOverdue();
         // the proofs last: a block that cannot land on these grounds costs no verification
         for (uint256 i; i < VERIFIER_COUNT; ++i) {

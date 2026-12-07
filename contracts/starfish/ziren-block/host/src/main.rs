@@ -33,7 +33,7 @@ fn arg<'a>(args: &'a [String], name: &str) -> Option<&'a String> {
 /// What landing `b` on its contract takes: the contract's genesis and empty note root, the relation, the block's words and lists in
 /// committed order, and the memos behind its outputs' memo hashes.
 fn block_json(b: &BlockIn, n: usize) -> String {
-    let (next, out, data) = blk::apply::<SpendRelation>(&b.prev, &b.own, &b.queued, &b.members, &b.nfw, b.time, b.fee_to).unwrap();
+    let (next, out, data) = blk::apply::<SpendRelation>(&b.prev, &b.own, &b.skipped, &b.queued, &b.members, &b.nfw, b.time, b.fee_to).unwrap();
     let memos: HashMap<[u8; 32], Vec<u8>> = tacit_spend_v2::bench::memos(n).into_iter().map(|m| (blk::memo_hash(&m), m)).collect();
     let leaves: Vec<u8> = data.outputs.iter().flat_map(|o| o[..32].to_vec()).collect();
     let memo_bytes: Vec<u8> = data.outputs.iter().flat_map(|o| memos[&<[u8; 32]>::try_from(&o[32..]).unwrap()].clone()).collect();

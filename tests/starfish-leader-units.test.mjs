@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sha256, concatBytes } from '../dapp/vendor/tacit-deps.min.js';
-import { ABI, decodeLand, readLand, landCalldata, landRefusal, landInputFromTrace, listsMatch, listHash, memoHash, calldata, calldataOf, returned, encode, decode, eventArgs, topic, errorName, hexOf, bytesOf, wordOf } from '../starfish-leader/abi.mjs';
+import { ABI, decodeLand, readLand, landCalldata, landRefusal, stuckAt, landInputFromTrace, listsMatch, listHash, memoHash, calldata, calldataOf, returned, encode, decode, eventArgs, topic, errorName, hexOf, bytesOf, wordOf } from '../starfish-leader/abi.mjs';
 import { archiveEntry, loadArchive } from '../starfish-leader/archive.mjs';
 import { exitsIn, splitKey } from '../starfish-leader/exits.mjs';
 import { feeTerms, quote, blockReady, landCover } from '../starfish-leader/fees.mjs';
@@ -127,6 +127,34 @@ const backlog = { lastLanded: T - 100, lastTime: T - 3000, window: 300, queued: 
 assert.match(refusal(T - 3000, 0, T, backlog), /overdue/, 'backlogged in the window, a block that does not reach the entry');
 assert.equal(refusal(T - 3000, 1, T, backlog), null, 'and anyone\'s block that does');
 assert.match(refusal(T - 3000, 1, T - 1, backlog), /another leader's turn/, 'a second before, the turn is the leader\'s');
+
+// a block that passes over the queue's first entries unread (word 12's first four bytes): only once the chain is stuck by the block's time
+const DAY = 86_400;
+const skipping = (t, done, skip) => { const x = timed(t, done); x.set(encode(['uint256'], [(BigInt(skip) << 224n) | (BigInt(ME) << 64n) | BigInt(t)]), 384); return x; };
+const posts = [T - 9 * DAY, T - 9 * DAY, T - 100];
+const stuck = { lastLanded: T - 8 * DAY, lastTime: T - 8 * DAY, queueDone: 0, queued: 3, queuedAt: (i) => posts[i], skipAfter: 7 * DAY };
+const skipRefusal = (done, skip, more = {}, t = T) => landRefusal(skipping(t, done, skip), { ...onChain, ...stuck, ...more }, t + 30, ME);
+assert.equal(skipRefusal(2, 2), null, 'stuck: both overdue entries passed over');
+assert.equal(skipRefusal(2, 1), null, 'or the first passed over and the second read');
+assert.match(skipRefusal(1, 1), /overdue/, 'an overdue entry after those passed over must still be reached');
+assert.match(skipRefusal(3, 3), /passes over/, 'the last one passed over must be overdue by the block\'s time');
+assert.match(skipRefusal(2, 3), /passes over/, 'no more passed over than reached');
+assert.match(skipRefusal(2, 2, { lastLanded: T - 7 * DAY + 1 }), /passes over/, 'a block landed less than SKIP_AFTER before the block\'s time');
+assert.equal(skipRefusal(2, 2, { lastLanded: T - 7 * DAY }), null, 'exactly SKIP_AFTER');
+assert.match(skipRefusal(2, 2, { queuedAt: (i) => [T - 7 * DAY - 599, T - 9 * DAY, T - 100][i] }), /passes over/, 'the first entry overdue for less than SKIP_AFTER');
+assert.equal(skipRefusal(2, 2, { queuedAt: (i) => [T - 7 * DAY - 600, T - 9 * DAY, T - 100][i] }), null, 'overdue for exactly SKIP_AFTER');
+assert.match(skipRefusal(2, 2, { queueDone: 0, queued: 0 }), /leaves the queue/, 'nothing queued');
+const flood = { queued: 20, queuedAt: () => T - 9 * DAY };
+assert.equal(skipRefusal(18, 2, flood), null, 'MAX_FORCED counts the entries read, those passed over aside');
+assert.match(skipRefusal(17, 2, flood), /overdue/);
+// stuckAt: the leader's reading of the same rule
+const at = (now, more = {}) => stuckAt({ done: 0, queued: 3, queuedAt: (i) => posts[i], lastLanded: T - 8 * DAY, forceDelay: 600, skipAfter: 7 * DAY, now, ...more });
+assert.equal(at(T), true);
+assert.equal(at(T - DAY), true, 'exactly SKIP_AFTER after the last landing');
+assert.equal(at(T - DAY - 1), false, 'a second before');
+assert.equal(at(T, { lastLanded: T - 6 * DAY }), false, 'a landing within SKIP_AFTER');
+assert.equal(at(T, { queued: 0 }), false, 'an empty queue');
+assert.equal(at(T, { queuedAt: () => T - 6 * DAY }), false, 'an entry overdue for less than SKIP_AFTER');
 
 // ──────────────────── the archive and the exits ────────────────────
 

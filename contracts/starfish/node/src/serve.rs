@@ -25,10 +25,12 @@
 //!
 //! The leader's own (`Authorization: Bearer $TACIT_NODE_ADMIN`, or, with none set, a loopback caller; `/landed`, `/queued` and
 //! `/deposited` take the caller's word for what Ethereum holds, so the public must never reach these):
-//!   POST /build       { time, feeTo?, take?, max?, maxBytes?, safeUntil?, exclude?, excludeDeposits?, only? } → the next block: the
-//!                     program's input, the public values, the lists and their memos, and the refund address of the pending deposit the
-//!                     landing takes in for each deposit record (`lists.refunds`). `take` is how many of the queue's next entries it
-//!                     takes; a spend that takes a deposit in is built only once a deposit for its record is known, cannot be reclaimed
+//!   POST /build       { time, feeTo?, take?, skip?, max?, maxBytes?, safeUntil?, exclude?, excludeDeposits?, only? } → the next block:
+//!                     the program's input, the public values, the lists and their memos, and the refund address of the pending deposit
+//!                     the landing takes in for each deposit record (`lists.refunds`). `take` is how many of the queue's next entries it
+//!                     reaches, and `skip` (at most `take`) how many of the first of those it passes over unread, by their payload hashes
+//!                     (`land` allows that only once the chain is stuck: nothing landed for SKIP_AFTER while the first waited overdue for
+//!                     all of it); a spend that takes a deposit in is built only once a deposit for its record is known, cannot be reclaimed
 //!                     before `safeUntil` and is not among `excludeDeposits` ({ record, refund }); the block's lists, the queue entries it
 //!                     takes among them, stay within `maxBytes` of a landing's calldata; a deposit that would take its pool past the
 //!                     asset's cap waits.
@@ -341,7 +343,7 @@ impl<R: Relation> Leader<R> {
 
     /// Whether a block of this spend alone could be built at `time`.
     fn takeable(&self, e: &Entry, time: u64) -> Result<(), String> {
-        self.node.build(std::slice::from_ref(&e.spend), &[], time, self.terms.fee_to).map(|_| ())
+        self.node.build(std::slice::from_ref(&e.spend), &[], &[], time, self.terms.fee_to).map(|_| ())
     }
 
     /// The pending deposits kept for `record`, by refund address, with when each may be reclaimed.
@@ -478,10 +480,10 @@ impl<R: Relation> Leader<R> {
 
     /// Of these spends (best first, none spending what an earlier one spends), the ones a block with the queue's entries takes: all of
     /// them when they build together, else each in turn that still lets the block build.
-    fn select(&self, spends: Vec<Entry>, queued: &[Vec<u8>], time: u64, fee_to: [u8; 20]) -> Vec<Entry> {
+    fn select(&self, spends: Vec<Entry>, skipped: &[[u8; 32]], queued: &[Vec<u8>], time: u64, fee_to: [u8; 20]) -> Vec<Entry> {
         let builds = |sp: &[Entry]| {
             let own: Vec<SpendIn> = sp.iter().map(|e| e.spend.clone()).collect();
-            self.node.build(&own, queued, time, fee_to).is_ok()
+            self.node.build(&own, skipped, queued, time, fee_to).is_ok()
         };
         if builds(&spends) {
             return spends;
@@ -502,7 +504,8 @@ impl<R: Relation> Leader<R> {
         e.deposit.is_none_or(|d| self.refund_for(&d, safe_until, skip).is_some())
     }
 
-    /// The next block: the waiting spends worth most to the leader that are ready, and the queue's next `take` entries.
+    /// The next block: the waiting spends worth most to the leader that are ready, and the queue's next `take` entries, the first `skip`
+    /// of them passed over unread.
     fn build(&mut self, b: &Value, now: u64) -> Result<Value, String> {
         let time = b["time"].as_u64().ok_or("time")?;
         let fee_to = match b.get("feeTo").filter(|v| !v.is_null()) {
@@ -510,6 +513,10 @@ impl<R: Relation> Leader<R> {
             None => self.terms.fee_to,
         };
         let take = b["take"].as_u64().unwrap_or(0);
+        let pass = b["skip"].as_u64().unwrap_or(0);
+        if pass > take {
+            return Err("skip is more than take".into());
+        }
         let max = b["max"].as_u64().map_or(MAX_SPENDS, |m| m as usize);
         let max_bytes = b["maxBytes"].as_u64().map_or(MAX_BYTES, |m| m as usize);
         let safe_until = b["safeUntil"].as_u64().unwrap_or(time);
@@ -518,7 +525,9 @@ impl<R: Relation> Leader<R> {
         let only = b.get("only").filter(|v| v.is_array()).map(ids_of);
         self.prune(time, now, &BTreeSet::new(), self.node.height());
         let first = self.node.state.queue_len;
-        let entries: Vec<(Vec<u8>, [u8; 20])> = (first..first + take).map(|i| self.queue.get(&i).cloned().ok_or(format!("queue entry {i} is not known"))).collect::<Result<_, _>>()?;
+        let known = |i: u64| self.queue.get(&i).cloned().ok_or(format!("queue entry {i} is not known"));
+        let skipped: Vec<[u8; 32]> = (first..first + pass).map(|i| known(i).map(|(p, _)| blk::payload_hash(&p))).collect::<Result<_, _>>()?;
+        let entries: Vec<(Vec<u8>, [u8; 20])> = (first + pass..first + take).map(known).collect::<Result<_, _>>()?;
         let queued: Vec<Vec<u8>> = entries.iter().map(|(p, _)| p.clone()).collect();
         let worth = |e: &Entry| self.tip(e) as u128 * self.terms.weights[e.asset()];
         let mut ready: Vec<&Entry> = self
@@ -544,9 +553,9 @@ impl<R: Relation> Leader<R> {
             used.extend(e.keys.iter().copied());
             chosen.push(e.clone());
         }
-        let chosen = self.select(chosen, &queued, time, fee_to);
+        let chosen = self.select(chosen, &skipped, &queued, time, fee_to);
         let own: Vec<SpendIn> = chosen.iter().map(|e| e.spend.clone()).collect();
-        let built = self.node.build_checked(&own, &queued, time, fee_to)?;
+        let built = self.node.build_checked(&own, &skipped, &queued, time, fee_to)?;
         let mut by_hash: HashMap<[u8; 32], Vec<u8>> = HashMap::new();
         for (_, m) in chosen.iter().flat_map(|e| e.outputs.iter()) {
             by_hash.insert(blk::memo_hash(m), m.clone());
@@ -583,6 +592,7 @@ impl<R: Relation> Leader<R> {
             "feeTo": hx(&fee_to),
             "includes": ids,
             "queueTaken": take,
+            "skipped": pass,
             "taken": built.taken,
             "state": hx(&built.out.next),
             "noteRoot": hx(&built.out.next_root),

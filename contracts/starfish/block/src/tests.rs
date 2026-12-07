@@ -2,6 +2,7 @@ use super::*;
 use crate::testing::*;
 
 mod engine;
+mod escape;
 mod liveness;
 
 const CHAIN_ID: u64 = 31337;
@@ -13,6 +14,9 @@ const CAROL: [u8; 20] = addr(0xca401);
 const LEADER: [u8; 20] = addr(0x1ead);
 const T1: u64 = 1_800_000_000;
 const T2: u64 = T1 + 1_000;
+/// The fixture's third block: seven days (SKIP_AFTER) and ten minutes (the fixture contract's FORCE_DELAY) after the second, when the
+/// entries it passes over were posted, the first moment the contract lets a block pass them over.
+const T3: u64 = T2 + 7 * 24 * 3600 + 600;
 const Z: [u8; 32] = [0u8; 32];
 const ALL: [[u8; 32]; ASSETS] = [ETH_ASSET, TAC_ASSET, DAI_ASSET, WSTETH_ASSET];
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../test/fixtures/tacit-blocks-v2.json");
@@ -132,11 +136,31 @@ fn block_two(c: &mut Chain) -> Landed {
     landed(c, T2, vec![], vec![], forced, built)
 }
 
+/// Block 3, after a week in which no block landed: it passes over the queue's first two entries unread, garbage and the spend alice
+/// queued to take in her new ETH deposit (the deposit stays pending, hers to queue again or take back), and reads the third, a DAI
+/// send paying the least fee, which it takes. It names no one for its tips.
+fn block_three(c: &mut Chain) -> Landed {
+    let ch = c.state.chain;
+    let r2 = c.state.notes.root;
+    let garbage = [Z.as_slice(), &ETH_ASSET, &[0u8], b"an entry no block should have to read"].concat();
+    let paid = 1_000_000;
+    let (d, di) = spend(&ch, ETH_ASSET, Z, [Z; 2], [leaf(23), Z], [buys(&c.state.pools[0], 0, paid), 0, 0], Dest::None, [paid, 0], 23);
+    let fee = least(&c.state.pools[2], 2, MIN_FEE[2]);
+    let (s, si) = spend(&ch, DAI_ASSET, r2, [nfk(17), Z], [leaf(24), Z], [0, 0, fee], Dest::None, [0, 0], 24);
+    let alices = deposit_record(&ETH_ASSET, d.dep, &d.body, paid);
+    let forced = vec![garbage, post(&d, &di), post(&s, &si)];
+    let skipped: Vec<[u8; 32]> = forced[..2].iter().map(|p| payload_hash(p)).collect();
+    let built = c.block_skipping(&skipped, &[], &forced[2..], T3, [0u8; 20]).unwrap();
+    assert_eq!((built.taken.clone(), built.out.skipped), (vec![true], 2));
+    landed(c, T3, vec![alices], vec![alices], forced, built)
+}
+
 fn scenario() -> (Chain, Vec<Landed>) {
     let mut c = fixture_chain();
     let one = block_one(&mut c);
     let two = block_two(&mut c);
-    (c, vec![one, two])
+    let three = block_three(&mut c);
+    (c, vec![one, two, three])
 }
 
 fn after_one() -> Chain {
@@ -277,13 +301,25 @@ fn scenario_moves_every_pool_and_publishes_its_lists() {
     exits.sort();
     assert_eq!(two.data.exits, exits);
     // each pool lost its exits and tips; its shares lost the exits' and every fee's, so each rate rose from one for its holders
-    assert_eq!(c.state.pools, [pool(29_720_300, 29_698_000), pool(1_098_301_800, 1_097_800_000), pool(5_004_500_500, 4_995_500_000), pool(20_010_000, 19_999_000)]);
-    assert!(c.state.pools.iter().all(|p| p.pool > p.shares));
-    assert_eq!((two.out.pools, two.out.fee_to), (c.state.pools, LEADER));
+    let after_two = [pool(29_720_300, 29_698_000), pool(1_098_301_800, 1_097_800_000), pool(5_004_500_500, 4_995_500_000), pool(20_010_000, 19_999_000)];
+    assert_eq!(blocks[1].pools, after_two);
+    assert!(after_two.iter().all(|p| p.pool > p.shares));
+    assert_eq!((two.out.pools, two.out.fee_to, two.out.skipped), (after_two, LEADER, 0));
     assert_eq!(two.out.queue_len, 6);
-    assert_eq!(c.state.caps, CAPS, "every block carries the caps");
     assert_eq!(two.out.relation, Sham::ID);
-    // the queue's hash chains every entry posted, taken or not
+
+    // the third passed over two entries and read one: the queue moved past all three, alice's ETH deposit was not taken in, and
+    // the DAI send's least fee left the pool for its holders
+    let three = &blocks[2].built;
+    assert_eq!((three.out.skipped, three.out.queue_len, three.taken.clone()), (2, 9, vec![true]));
+    assert!(three.data.deposits.is_empty() && three.data.exits.is_empty());
+    assert!(!three.data.deposits.contains(&blocks[2].passed[0]));
+    let fee = least(&after_two[2], 2, MIN_FEE[2]);
+    let mut after_three = after_two;
+    after_three[2].shares -= fee;
+    assert_eq!((c.state.pools, three.out.fee_to), (after_three, [0u8; 20]));
+    assert_eq!(c.state.caps, CAPS, "every block carries the caps");
+    // the queue's hash chains every entry posted, taken, passed over or passed over unread
     let mut q = Z;
     for p in blocks.iter().flat_map(|b| &b.forced) {
         q = queue_step(&q, &payload_hash(p));
@@ -291,7 +327,7 @@ fn scenario_moves_every_pool_and_publishes_its_lists() {
     assert_eq!(c.state.queue_hash, q);
 }
 
-/// The fixture `TacitBlocksV2Fixture.t.sol` lands on the contract: the scenario's two blocks as this program commits and publishes
+/// The fixture `TacitBlocksV2Fixture.t.sol` lands on the contract: the scenario's three blocks as this program commits and publishes
 /// them. Set TACIT_V2_WRITE_FIXTURE=1 to write it after a change; otherwise it must be what the program makes.
 #[test]
 fn fixture() {
@@ -314,12 +350,13 @@ fn fixture() {
         let forced: Vec<String> = b.forced.iter().map(|p| format!("\"{}\"", hex(p))).collect();
         let pools: Vec<String> = b.pools.iter().flat_map(|p| [p.pool.to_string(), p.shares.to_string()]).collect();
         j.push_str(&format!(
-            "{}\n    {{\n      \"time\": {},\n      \"make\": \"{}\",\n      \"passed\": \"{}\",\n      \"forced\": [{}],\n      \"publicValues\": \"{}\",\n      \"leaves\": \"{}\",\n      \"memos\": \"{}\",\n      \"nullifiers\": \"{}\",\n      \"anchors\": \"{}\",\n      \"deposits\": \"{}\",\n      \"exits\": \"{}\",\n      \"state\": \"{}\",\n      \"noteRoot\": \"{}\",\n      \"pools\": [{}]\n    }}",
+            "{}\n    {{\n      \"time\": {},\n      \"make\": \"{}\",\n      \"passed\": \"{}\",\n      \"forced\": [{}],\n      \"skipped\": {},\n      \"publicValues\": \"{}\",\n      \"leaves\": \"{}\",\n      \"memos\": \"{}\",\n      \"nullifiers\": \"{}\",\n      \"anchors\": \"{}\",\n      \"deposits\": \"{}\",\n      \"exits\": \"{}\",\n      \"state\": \"{}\",\n      \"noteRoot\": \"{}\",\n      \"pools\": [{}]\n    }}",
             if i == 0 { "" } else { "," },
             b.time,
             hex(&b.make.concat()),
             hex(&b.passed.concat()),
             forced.join(", "),
+            b.built.out.skipped,
             hex(&b.built.out.encode()),
             hex(&leaves),
             hex(&memos),
@@ -566,13 +603,13 @@ fn queued_spends() {
     assert_eq!(a.block(&[], &[good.clone()], T2 + 1).unwrap().taken, vec![false]);
 
     // a builder that says a note is spent when it is not refuses its own block
-    let (_, k) = plan::<Sham>(&c.state, &[], &[good.clone()], &[vec![None]]).unwrap();
+    let (_, k) = plan::<Sham>(&c.state, &[], &[], &[good.clone()], &[vec![None]]).unwrap();
     assert_eq!(k, vec![nfk(2)]);
-    assert!(plan::<Sham>(&c.state, &[], &[good.clone()], &[ans.clone()]).unwrap_err().contains("not in the tree"));
+    assert!(plan::<Sham>(&c.state, &[], &[], &[good.clone()], &[ans.clone()]).unwrap_err().contains("not in the tree"));
     // and answers for what is no spend, or the wrong number of them, refuse it too
     let junk = vec![1u8; 70];
-    assert!(plan::<Sham>(&c.state, &[], &[junk], &[vec![None]]).unwrap_err().contains("no spend"));
-    assert!(plan::<Sham>(&c.state, &[], &[good.clone()], &[vec![]]).unwrap_err().contains("0 answers for 1 notes"));
+    assert!(plan::<Sham>(&c.state, &[], &[], &[junk], &[vec![None]]).unwrap_err().contains("no spend"));
+    assert!(plan::<Sham>(&c.state, &[], &[], &[good.clone()], &[vec![]]).unwrap_err().contains("0 answers for 1 notes"));
 
     // a bad proof, a header that does not say what the spend does, or a body that does not check out: passed over
     let mut bad_proof = si.clone();
@@ -731,18 +768,18 @@ fn a_fee_worth_past_the_counts_is_refused() {
     refused(&c, paying(1 << 40), "a fee worth more than the counts hold");
 }
 
-/// The block program commits who its tips are paid to beside its time (word 12), from its input, and every asset's pool and shares
-/// (words 13 and 14).
+/// The block program commits who its tips are paid to beside its time (word 12, after the count of entries passed over unread: none
+/// here), from its input, and every asset's pool and shares (words 13 and 14).
 #[test]
 fn the_tip_recipient_and_every_pool_are_committed() {
     let c = after_one();
     let ch = c.state.chain;
     let r1 = c.state.notes.root;
     let own = spend(&ch, ETH_ASSET, r1, [nfk(4), Z], [leaf(20), Z], [0, 0, 1_007], Dest::None, [0, 0], 9).1;
-    let (_, keys) = plan::<Sham>(&c.state, &[own.clone()], &[], &[]).unwrap();
+    let (_, keys) = plan::<Sham>(&c.state, &[own.clone()], &[], &[], &[]).unwrap();
     let mut t = c.nfs.clone();
     let nfw: Vec<NfWitness> = keys.iter().map(|k| t.insert(k)).collect();
-    let input = BlockIn { prev: c.state.clone(), own: vec![own], queued: vec![], members: vec![], nfw, time: T2, fee_to: BOB };
+    let input = BlockIn { prev: c.state.clone(), own: vec![own], skipped: vec![], queued: vec![], members: vec![], nfw, time: T2, fee_to: BOB };
     let bytes = input.to_bytes();
     assert_eq!(BlockIn::from_bytes(&bytes).as_ref(), Some(&input));
     let words = run::<Sham>(&bytes).unwrap();
@@ -787,22 +824,29 @@ fn state_input_and_words_read_back() {
     }
     let e = blocks[1].built.out.encode();
     assert!(BlockOut::decode(&e[1..]).is_none());
-    for at in [32 * 12, 32 * 10] {
-        let mut odd = e.clone();
-        odd[at] = 1; // word 12's zero bytes, or a queue position past u64
-        assert!(BlockOut::decode(&odd).is_none());
+    let mut odd = e.clone();
+    odd[32 * 10] = 1; // a queue position past u64
+    assert!(BlockOut::decode(&odd).is_none());
+    // word 12's first four bytes are the count of entries passed over unread, any u32
+    for k in [1u32, 0x0100_0000, u32::MAX] {
+        let mut out = blocks[1].built.out.clone();
+        out.skipped = k;
+        let w = out.encode();
+        assert_eq!(&w[32 * 12..32 * 12 + 4], &k.to_be_bytes());
+        assert_eq!(BlockOut::decode(&w), Some(out));
     }
 
-    // an input naming whom to pay, with a queued entry and an answer that its note is spent
+    // an input naming whom to pay, passing over an entry, with a queued entry after it and an answer that its note is spent
     let mut a = after_one();
     let (q, qi) = spend(&a.state.chain, TAC_ASSET, a.state.notes.root, [nfk(2), Z], [leaf(40), Z], [0, 0, 1_000_000], Dest::None, [0, 0], 11);
     let posted = post(&q, &qi);
     a.block(&[], &[posted.clone()], T2).unwrap();
-    let input = BlockIn { prev: a.state.clone(), own: vec![], queued: vec![posted.clone()], members: vec![a.answers(&posted)], nfw: vec![], time: T2 + 1, fee_to: LEADER };
+    let input = BlockIn { prev: a.state.clone(), own: vec![], skipped: vec![[7u8; 32]], queued: vec![posted.clone()], members: vec![a.answers(&posted)], nfw: vec![], time: T2 + 1, fee_to: LEADER };
     assert!(input.members[0][0].is_some());
     let bytes = input.to_bytes();
     assert_eq!(BlockIn::from_bytes(&bytes), Some(input.clone()));
-    assert_eq!(run::<Sham>(&bytes).map(|w| BlockOut::decode(&w).unwrap().fee_to), Ok(LEADER));
+    let out = run::<Sham>(&bytes).map(|w| BlockOut::decode(&w).unwrap()).unwrap();
+    assert_eq!((out.fee_to, out.skipped, out.queue_len), (LEADER, 1, a.state.queue_len + 2));
     assert!(BlockIn::from_bytes(&bytes[..bytes.len() - 1]).is_none() && BlockIn::from_bytes(&[bytes.as_slice(), &[0]].concat()).is_none());
 }
 

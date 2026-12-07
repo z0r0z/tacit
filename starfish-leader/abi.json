@@ -297,6 +297,19 @@
   },
   {
    "type": "function",
+   "name": "SKIP_AFTER",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
    "name": "SPEND_VK",
    "inputs": [],
    "outputs": [
@@ -1462,6 +1475,11 @@
   {
    "type": "error",
    "name": "BadRoot",
+   "inputs": []
+  },
+  {
+   "type": "error",
+   "name": "BadSkip",
    "inputs": []
   },
   {

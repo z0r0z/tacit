@@ -141,7 +141,7 @@ fn a_node_replays_the_block_programs_fixture_from_what_it_published() {
         assert_eq!(node.state.pools.iter().flat_map(|p| [p.pool, p.shares]).collect::<Vec<_>>(), pools_of(b));
         assert_eq!(node.nf.root(), node.state.nf_root);
     }
-    assert_eq!(node.height(), 2);
+    assert_eq!(node.height(), 3, "the fixture's three blocks, the third passing over two queue entries unread");
     assert_eq!(node.memos.len() as u64, node.notes.len());
     let second = published(&fx["blocks"][1]);
     assert!(second.nullifiers.iter().all(|n| node.spent(n)), "every nullifier the chain took is in the tree");
@@ -261,7 +261,7 @@ fn a_block_the_node_builds_is_the_block_programs_and_a_follower_replays_it() {
     let junk = [Z.as_slice(), &ETH_ASSET, &[0u8]].concat();
     let own: Vec<SpendIn> = ds.iter().map(|m| m.si.clone()).collect();
     let queued = vec![forced.payload.clone(), junk];
-    let b = leader.build_checked(&own, &queued, T1, TIPS).unwrap();
+    let b = leader.build_checked(&own, &[], &queued, T1, TIPS).unwrap();
     assert_eq!(b.taken, vec![true, false]);
     let m = model.block_to(&own, &queued, T1, TIPS).unwrap();
     assert_eq!((&b.out, &b.data, &b.taken), (&m.out, &m.data, &m.taken), "the node builds what the block crate's own leader does");
@@ -283,7 +283,7 @@ fn a_block_the_node_builds_is_the_block_programs_and_a_follower_replays_it() {
     let again = send(TAC_ASSET, r1, 3, 9, MIN_FEE[1] as u64, 9);
     let own = vec![exit.si.clone(), tipping.si.clone(), tac.si.clone()];
     let queued = vec![again.payload.clone()];
-    let b = leader.build_checked(&own, &queued, T1 + 600, TIPS).unwrap();
+    let b = leader.build_checked(&own, &[], &queued, T1 + 600, TIPS).unwrap();
     let m = model.block_to(&own, &queued, T1 + 600, TIPS).unwrap();
     assert_eq!((&b.out, &b.data, &b.taken), (&m.out, &m.data, &vec![false]));
     assert!(b.data.exits.contains(&tacit_block_v2::exit_record(&ETH_ASSET, 3_000, &TIPS)), "the tip is an exit to whom the block names");
@@ -293,7 +293,24 @@ fn a_block_the_node_builds_is_the_block_programs_and_a_follower_replays_it() {
     assert_eq!(follower.state.digest(), model.state.digest());
     assert_eq!(follower.state.queue_len, 3);
     // a spend of a note the chain has spent is no block's
-    assert!(leader.build(&[send(TAC_ASSET, leader.state.notes.root, 3, 10, MIN_FEE[1] as u64, 10).si], &[], T1 + 1200, TIPS).unwrap_err().contains("spent"));
+    assert!(leader.build(&[send(TAC_ASSET, leader.state.notes.root, 3, 10, MIN_FEE[1] as u64, 10).si], &[], &[], T1 + 1200, TIPS).unwrap_err().contains("spent"));
+
+    // block 3: the queue's next entry passed over unread, by its payload hash alone (`land` allows it once the chain is stuck), and the
+    // deposit after it read and taken in
+    let poison = vec![0xffu8; 100];
+    let forced2 = deposit(DAI_ASSET, 11, 5_000_000_000, 11);
+    let skipped = [tacit_block_v2::payload_hash(&poison)];
+    let queued = vec![forced2.payload.clone()];
+    let b = leader.build_checked(&[], &skipped, &queued, T1 + 1800, TIPS).unwrap();
+    let m = model.block_skipping(&skipped, &[], &queued, T1 + 1800, TIPS).unwrap();
+    assert_eq!((&b.out, &b.data, &b.taken), (&m.out, &m.data, &m.taken), "the node passes over what the block crate's own leader does");
+    assert_eq!((b.out.skipped, &b.taken), (1, &vec![true]));
+    assert!(!b.input.to_bytes().windows(poison.len()).any(|w| w == poison.as_slice()), "the entry passed over is not in the input");
+    let p = Published::from_block(&b.out, &b.data, memos(&b.data));
+    leader.land(&p).unwrap();
+    follower.land(&p).unwrap();
+    assert_eq!(follower.state.digest(), model.state.digest());
+    assert_eq!(follower.state.queue_len, 5);
 }
 
 // ──────────────────── the mempool and the API ────────────────────
@@ -413,6 +430,26 @@ fn spends_no_block_could_take_are_refused_with_their_reason() {
     assert_eq!(fee, 1_501);
     refused(&mut l, &send(ETH_ASSET, r1, 5, 28, fee - 1, 28), "it tips 499 units of ETH, less than the 500 this leader takes", false);
     assert_eq!(submit(&mut l, &send(ETH_ASSET, r1, 5, 29, fee, 29)).unwrap()["status"], "queued");
+}
+
+#[test]
+fn a_block_passes_over_the_queues_first_entries_unread_when_told_to() {
+    let (mut l, r1) = with_notes();
+    // a poison the program cannot read, then a spend posted to the queue
+    let poison = vec![0xffu8; 100];
+    let queued = send(TAC_ASSET, r1, 2, 33, 200_000, 33);
+    submit(&mut l, &queued).unwrap();
+    admin(&mut l, "/queued", json!({ "entries": [{ "index": 0, "payload": hx(&poison), "by": hx(&BOB) }, { "index": 1, "payload": hx(&queued.payload), "by": hx(&BOB) }] })).unwrap();
+    assert!(admin(&mut l, "/build", json!({ "time": T1 + 60, "take": 1, "skip": 2 })).unwrap_err().1.contains("skip is more than take"));
+    assert!(admin(&mut l, "/build", json!({ "time": T1 + 60, "take": 3, "skip": 1 })).unwrap_err().1.contains("queue entry 2 is not known"));
+    let b = build_and_land(&mut l, json!({ "time": T1 + 60, "take": 2, "skip": 1, "only": [] }));
+    assert_eq!((&b["skipped"], &b["queueTaken"], &b["taken"]), (&json!(1), &json!(2), &json!([true])), "taken counts the entries read");
+    let input = BlockIn::from_bytes(&hexb(&b["input"])).unwrap();
+    assert_eq!(input.skipped, vec![tacit_block_v2::payload_hash(&poison)]);
+    assert_eq!(input.queued, vec![queued.payload.clone()]);
+    assert_eq!(get(&mut l, &format!("/receipt/{}", queued.id())), json!({ "id": queued.id(), "status": "landed", "height": 2 }));
+    assert_eq!(get(&mut l, "/state")["queue"]["len"], 2);
+    assert_eq!(get(&mut l, "/queue")["entries"], json!([]), "the entries passed over are let go too");
 }
 
 #[test]
