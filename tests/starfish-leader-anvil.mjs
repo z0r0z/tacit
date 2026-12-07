@@ -1,6 +1,7 @@
 // The v2 leader end to end on a local anvil: TacitBlocksV2 with mock tokens, a stub SP1 leg and the hash leg's ZirenBlockVerifier over a stand-in
-// for the generated two-step verifier (`begin`, `finish`, `verify`), tacit-node-v2 with the `checked` relation (the spend relation's note tree and
-// digests, stand-in proofs) and the leader, whose hash-leg prover is the node's native run of the block program and whose landing step is its own.
+// for the generated streaming verifier (`begin`, `step`, `verify`), tacit-node-v2 with the `checked` relation (the spend relation's note tree and
+// digests, stand-in proofs) and the leader, whose hash-leg prover is the node's native run of the block program and writes the settlement calls
+// beside its answer, as the real prover does (`{out}.calls`: `begin` and two steps, the size of the real build's), and whose landing step sends them.
 // Wallets (the wallet crate, contracts/starfish/node/examples/test_wallet.rs) deposit in all four assets, send and exit through the node's API, and
 // post spends to the forced queue; DAI is capped, so of two deposits past the cap together the leader takes one and a queued one is passed over,
 // its deposit staying pending; a block lands through a relay contract whose own calldata carries a misleading land call beside the real one; the
@@ -14,7 +15,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { keccak_256, sha256 } from '../dapp/vendor/tacit-deps.min.js';
 import { calldata, calldataOf, returned, decode, encode, landCalldata, topic, eventArgs, decodeLand, hexOf, bytesOf, wordOf } from '../starfish-leader/abi.mjs';
 
@@ -73,28 +74,36 @@ const deploy = async (code, args = '0x') => (await tx(DEPLOYER, null, hexOf(new 
 const MOCKS = `// SPDX-License-Identifier: MIT
 pragma solidity 0.8.37;
 
-/// Stands in for the verifier OPSuccinct's generator makes for Ziren's compact shrink, checked over two transactions: \`begin\` keeps the call's
-/// context as pending, \`finish\` takes it and marks the digest verified, and \`verify\` reads that mark whatever proof it is handed. It proves
-/// nothing: any packet but an empty one passes.
-contract TwoStepShrink {
-    mapping(bytes32 => bool) public pending;
+/// Stands in for the streaming build of the verifier OPSuccinct's generator makes for Ziren's compact shrink (ABI begin-steps-v3), checked over
+/// three transactions: \`begin\` records a state for step 0 and returns it, each \`step(k, state, chunk)\` takes the record for its state at its
+/// index, folds its chunk in and records the next state (the last marks the digest verified), and \`verify\` reads that mark whatever proof it is
+/// handed. It proves nothing: any packet and chunks but empty ones pass.
+contract StreamingShrink {
+    uint256 public constant STEPS = 2;
+    mapping(bytes32 => bool) public recorded;
     mapping(bytes32 => bool) public verified;
 
-    error ContextNotPending();
-    error ContextRejected();
+    error StateNotRecorded();
+    error Rejected();
 
-    function begin(bytes calldata packet, bytes32 digest) external returns (bytes memory context) {
-        context = abi.encode(digest, keccak256(packet), packet.length);
-        pending[keccak256(abi.encodePacked(digest, keccak256(context)))] = true;
+    function begin(bytes calldata packet, bytes32 digest) external returns (bytes memory state) {
+        if (packet.length == 0) revert Rejected();
+        state = abi.encode(digest, keccak256(packet));
+        recorded[keccak256(abi.encodePacked(digest, uint256(0), keccak256(state)))] = true;
     }
 
-    function finish(bytes calldata context) external {
-        (bytes32 digest,, uint256 length) = abi.decode(context, (bytes32, bytes32, uint256));
-        bytes32 k = keccak256(abi.encodePacked(digest, keccak256(context)));
-        if (!pending[k]) revert ContextNotPending();
-        delete pending[k];
-        if (length == 0) revert ContextRejected();
-        verified[digest] = true;
+    function step(uint256 k, bytes calldata state, bytes calldata chunk) external returns (bytes memory next) {
+        (bytes32 digest, bytes32 folded) = abi.decode(state, (bytes32, bytes32));
+        bytes32 key = keccak256(abi.encodePacked(digest, k, keccak256(state)));
+        if (!recorded[key]) revert StateNotRecorded();
+        delete recorded[key];
+        if (chunk.length == 0) revert Rejected();
+        if (k + 1 == STEPS) {
+            verified[digest] = true;
+            return next;
+        }
+        next = abi.encode(digest, keccak256(abi.encodePacked(folded, chunk)));
+        recorded[keccak256(abi.encodePacked(digest, k + 1, keccak256(next)))] = true;
     }
 
     function verify(bytes calldata, bytes32 digest) external view returns (bool) {
@@ -129,7 +138,7 @@ async function main() {
   const out = (f, c) => join(STARFISH, 'out', f, `${c}.json`);
   const tokens = [await deploy(artifact(out('TacitBlocksV2.t.sol', 'TokenV2'))), await deploy(artifact(out('TacitBlocksV2.t.sol', 'TokenV2'))), await deploy(artifact(out('TacitBlocksV2.t.sol', 'TokenV2')))];
   const [tac, dai, wst] = tokens;
-  const shrink = await deploy(artifact(join(mocks, 'out/Mocks.sol/TwoStepShrink.json')));
+  const shrink = await deploy(artifact(join(mocks, 'out/Mocks.sol/StreamingShrink.json')));
   const relay = await deploy(artifact(join(mocks, 'out/Mocks.sol/Relay.json')));
   const zirenLeg = await deploy(artifact(out('ZirenBlockVerifier.sol', 'ZirenBlockVerifier')), encode(['address'], [shrink]));
   const sp1Leg = await deploy(artifact(out('TacitBlocksV2.t.sol', 'BlockVerifierStub')));
@@ -162,10 +171,23 @@ async function main() {
 
   // ──────────────────── the leader ────────────────────
   const archive = join(dir, 'archive'), slow = join(dir, 'slow');
+  // the hash leg's settlement calls, written beside the prover's answer as the real prover writes them: begin(packet, digest) with a packet the
+  // size of the real build's (61 KB), then steps 0 and 1 with chunks of 75 KB and 92 KB, all made from the answer's proof
+  const callsFile = join(dir, 'calls.mjs');
+  writeFileSync(callsFile, `import { readFileSync, writeFileSync } from 'node:fs';
+import { calldataOf, bytesOf, hexOf } from ${JSON.stringify(pathToFileURL(join(ROOT, 'starfish-leader/abi.mjs')).href)};
+import { sha256 } from ${JSON.stringify(pathToFileURL(join(ROOT, 'dapp/vendor/tacit-deps.min.js')).href)};
+const out = process.argv[2];
+const [proof, words] = readFileSync(out, 'utf8').trim().split('\\n');
+const fill = (n, salt) => { const s = bytesOf(proof), b = new Uint8Array(n); for (let i = 0; i < n; i++) b[i] = s[i % s.length] ^ ((i + salt) & 0xff); return b; };
+const begin = calldataOf('begin(bytes,bytes32)', ['bytes', 'bytes32'], [fill(61_000, 0), hexOf(sha256(bytesOf(words)))]);
+const lines = [{ data: hexOf(begin) }, { step: 0, chunk: hexOf(fill(75_000, 1)) }, { step: 1, chunk: hexOf(fill(92_000, 2)) }];
+writeFileSync(out + '.calls', lines.map((l) => JSON.stringify(l)).join('\\n') + '\\n');
+`);
   const leaderEnv = {
     ...process.env, RPC_URL: RPC, TRACE_URL: RPC, BLOCKS: blocks, FROM_BLOCK: String(fromBlock), LEADER_KEY: LEADER.key, NODE_BIN, NODE_ADDR: NODE,
     TACIT_NODE_ADMIN: ADMIN, TACIT_NODE_RELATION: 'checked', TACIT_NODE_MEMPOOL: join(dir, 'mempool.json'),
-    PROVER_ZIREN: `if [ -f ${slow} ]; then sleep 25; fi; ${NODE_BIN} native {input} {out}`, PROVER_SP1: 'stub', ZIREN_LAND: 'builtin',
+    PROVER_ZIREN: `if [ -f ${slow} ]; then sleep 25; fi; ${NODE_BIN} native {input} {out} && node ${callsFile} {out}`, PROVER_SP1: 'stub', ZIREN_LAND: 'builtin',
     MIN_SPENDS: '1', MAX_WAIT_SECS: '0', POLL_SECS: '1', FORCED_SOFT_SECS: '0', ARCHIVE_DIR: archive, RECLAIM_MARGIN_SECS: '10', LAND_SLACK_SECS: '5',
     FEE_REFRESH_SECS: '2', EXIT_REST_SECS: '3', PRICE_TAC: '30000', PRICE_DAI: '3000', PRICE_WSTETH: '0.83',
   };
@@ -254,7 +276,10 @@ async function main() {
   const one1 = (await api('GET', '/blocks?from=1')).blocks[0];
   assert.equal(one1.deposits.length, 6);
   assert.equal(one1.exits.length, 1, 'the tipping deposit\'s tip is an exit to the leader');
-  assert.ok(logged((x) => x.zirenSettled === 1 && x.of === 2) && logged((x) => x.zirenSettled === 2), 'the hash leg was settled in its two transactions before the landing');
+  assert.ok(logged((x) => x.zirenSettled === 1 && x.of === 3) && logged((x) => x.zirenSettled === 3 && x.of === 3), 'the hash leg was settled in its three transactions (begin, two steps) before the landing');
+  // the digest the settlement marked is the landed block's own: SHA-256 of its words, as the Landed event carries it
+  const landed1 = eventArgs('TacitBlocksV2', 'Landed', (await rpc('eth_getLogs', [{ address: blocks, topics: [T_LANDED], fromBlock: hexNum(fromBlock), toBlock: 'latest' }]))[0]);
+  assert.equal(decode(['uint256'], bytesOf(await ethCall(shrink, calldataOf('verified(bytes32)', ['bytes32'], [landed1.words]))))[0], 1n, 'the streaming stand-in holds block 1\'s words as verified');
   await setLead(LEADER.addr);
 
   // ── block 2: sends and exits, some tipping ──
@@ -313,9 +338,10 @@ async function main() {
   assert.ok(built.ok, built.error);
   const digest = hexOf(sha256(bytesOf(built.publicValues)));
   const packet = '0x' + 'ab'.repeat(64);
-  const [context] = decode(['bytes'], bytesOf(await rpc('eth_call', [{ from: RELAYER, to: shrink, data: hexOf(calldataOf('begin(bytes,bytes32)', ['bytes', 'bytes32'], [packet, digest])) }, 'latest'])));
-  await tx(RELAYER, shrink, calldataOf('begin(bytes,bytes32)', ['bytes', 'bytes32'], [packet, digest]));
-  await tx(RELAYER, shrink, calldataOf('finish(bytes)', ['bytes'], [context]));
+  // the relayer settles the hash leg itself: begin, then each step with the state the call before it returned
+  const settleCall = async (data) => { const [next] = decode(['bytes'], bytesOf(await rpc('eth_call', [{ from: RELAYER, to: shrink, data: hexOf(data) }, 'latest']))); await tx(RELAYER, shrink, data); return next; };
+  let state = await settleCall(calldataOf('begin(bytes,bytes32)', ['bytes', 'bytes32'], [packet, digest]));
+  for (const k of [0, 1]) state = await settleCall(calldataOf('step(uint256,bytes,bytes)', ['uint256', 'bytes', 'bytes'], [BigInt(k), state, '0x' + 'cd'.repeat(32)]));
   const real = landCalldata(built.publicValues, ['0x', '0x'], built.lists);
   const decoy = landCalldata(built.publicValues, ['0x', '0x'], { ...built.lists, memos: new Uint8Array(bytesOf(built.lists.memos).length) });
   const relayed = await tx(RELAYER, relay, calldataOf('relay(address,bytes,bytes)', ['address', 'bytes', 'bytes'], [blocks, decoy, real]));
@@ -368,7 +394,7 @@ async function main() {
   assert.equal(r6.status, 'refused');
   assert.match(r6.error, /no longer pending/);
   assert.equal(await one('pendingIn', [assetWord(ETH)]), 0n, 'the reclaimed deposit is not counted');
-  assert.ok(logged((x) => x.zirenSettled === 1 && x.of === 2), 'every landing\'s hash leg was settled in its transactions first');
+  assert.ok(logged((x) => x.zirenSettled === 1 && x.of === 3), 'every landing\'s hash leg was settled in its transactions first');
 
   // ── block 9: the turn passes to another leader while the block is proven; the leader finds it before paying for the hash leg's settlement, and
   // builds again once its turn is back ──
