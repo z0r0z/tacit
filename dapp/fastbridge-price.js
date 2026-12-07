@@ -11,6 +11,8 @@ export const feeOf = (terms, amount, { lineage = false, class: noteClass = null 
 // as a rate on the amount. Optional `longHistoryBps` / `poolExitBps` price distinct stuck classes; each falls back to `lineageBps`.
 // A provider with none (null, or 0) offers no such price, and a bridger is never quoted one.
 const bpsOk = (n) => Number.isInteger(n) && n > 0 && n <= 10000;
+// True when the provider can price at least one stuck class (generic lineageBps and/or a class rate).
+// Callers that only send { lineage: true } with no class still need lineageBps (or a fallback); the UI derives class from refused notes.
 export const offersLineage = (terms) => !!terms && (bpsOk(terms.lineageBps) || bpsOk(terms.longHistoryBps) || bpsOk(terms.poolExitBps));
 export const lineageRateOf = (terms, noteClass = null) => {
   if (!terms) return 0;
@@ -30,5 +32,7 @@ export const meetsPrice = (terms, want) => !Number.isInteger(want.maxFeeBps) || 
 // Whether quote `q` is no worse for the holder than quote `than`, which the holder confirmed: no less paid out, no more kept on Bitcoin (and a take that was returned on a refund still is), no longer
 // a timelock, no more confirmations to wait for, and no warning that `than` did not carry. A press starts only a quote that is no worse than the one it confirmed.
 export const noWorse = (q, than) => BigInt(q.evmAmount) >= BigInt(than.evmAmount) && Number(q.takeSats ?? 0) <= Number(than.takeSats ?? 0)
-  && Number(q.csvBlocks ?? 0) <= Number(than.csvBlocks ?? 0) && (q.takeInLock === true || than.takeInLock !== true) && Number(q.minConfs ?? 0) <= Number(than.minConfs ?? 0)
-  && (!q.highFee || than.highFee) && (!q.highTake || than.highTake) && (!q.takeAbove || than.takeAbove) && (!q.takeUnjudged || than.takeUnjudged);
+  && Number(q.csvBlocks ?? 0) <= Number(than.csvBlocks ?? 0)
+  && (q.takeInLock === true || than.takeInLock !== true)         // a take that came back on a refund does not become one the provider keeps
+  && Number(q.minConfs ?? 1) <= Number(than.minConfs ?? 1)       // nor does the wait for confirmations grow
+  && ['highFee', 'highTake', 'takeAbove', 'aboveTerms', 'aboveWant', 'takeUnjudged'].every((k) => !q[k] || !!than[k]);
