@@ -1,0 +1,6 @@
+#!/bin/sh
+# zk-packet-encoder <zk_shrink.bin> <committed public values 0x> <out dir> [--gas <stage gas json>]
+# Writes <out dir>/packet.bin, shape.json and calls (leader JSONL: {data} for begin, then {step, chunk}).
+here=$(cd "$(dirname "$0")" && pwd)
+[ $# -ge 3 ] || { echo "usage: $0 <zk_shrink.bin> <committed 0x> <out dir> [--gas g.json]" >&2; exit 2; }
+exec python3 "$here/zkstream.py" calls "$@"
