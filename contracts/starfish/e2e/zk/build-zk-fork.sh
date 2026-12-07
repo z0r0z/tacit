@@ -28,6 +28,17 @@ grep -q "channel = \"$TOOLCHAIN\"" "$WORK/src/rust-toolchain.toml" || { echo "bu
 cp "$HERE/zkshrink-leg.rs" "$WORK/src/crates/prover/examples/zkshrink_leg.rs"
 printf '\n[[example]]\nname = "zkshrink_leg"\nrequired-features = ["zk"]\n' >> "$WORK/src/crates/prover/Cargo.toml"
 cd "$WORK/src"
-export CARGO_TARGET_DIR="$WORK/target" RUSTUP_TOOLCHAIN="$TOOLCHAIN" ZKM_SKIP_PROGRAM_BUILD=true
+# (the prover links the fork's test programs, built here for Ziren's MIPS target with Ziren's toolchain, as programs/pins.sh ziren)
+TC=$HOME/.zkm-toolchain/rust-toolchain-x86-64-unknown-linux-gnu-20260917
+rustup toolchain list | grep -q '^zkm' || rustup toolchain link zkm "$TC"
+export PATH=$PATH:$TC/bin ZIREN_ZKM_CC=mipsel-zkm-zkvm-elf-gcc
+export CARGO_TARGET_DIR="$WORK/target" RUSTUP_TOOLCHAIN="$TOOLCHAIN"
+# The commit's Cargo.lock lacks a few of its own workspace crates' path dependencies; cargo adds just those lines (no version moves, no
+# network), and the result is pinned (`lock_sha256`) before the build, which then runs `--locked` on it.
+cargo metadata --offline --format-version 1 > /dev/null
+lock=$(sha256sum Cargo.lock 2>/dev/null || shasum -a 256 Cargo.lock); lock=${lock%% *}
+[ "$lock" = "$(pin lock_sha256)" ] || { echo "build-zk-fork: the resolved Cargo.lock is $lock, not the pinned one" >&2; exit 1; }
+# (its build script compiles those programs, and is run again on every build, so that a target directory never holds a stale one)
+cargo clean --release -p test-artifacts 2> /dev/null || true
 cargo build --release --locked -p zkm-prover --features zk --example zkshrink_leg >&2
 echo "$WORK/target/release/examples/zkshrink_leg"
