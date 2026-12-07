@@ -14,7 +14,7 @@
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-keepers.onrender.com" crossorigin>
 <script async src="/front-guard.js?cb=6924ffa7"></script>
-<script src="/front-route.js?cb=dde5efc6"></script>
+<script src="/front-route.js?cb=671c0937"></script>
 <script type="module" src="/px-strip.js?cb=a9d5dc44" async fetchpriority="high"></script>
 <link rel="preload" href="/swap/card.css?cb=6be4f890" as="style">
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -37,7 +37,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=128f85e6">
+<link rel="modulepreload" href="/front/main.js?cb=79d73ebf">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -2172,20 +2172,6 @@ a.opt { color: inherit; text-decoration: none; }
 .way:disabled { opacity: .5; cursor: progress; }
 .way[aria-busy="true"] { opacity: 1; border-color: var(--ink); }
 .way[aria-busy="true"] .tk { animation: pulse 1.1s ease-in-out infinite; }
-.wl-foot { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 10px; margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--hair); }
-.wl-foot > .tk { width: 24px; height: 24px; }
-.wl-connection-copy { display: grid; gap: 2px; font-size: 13px; line-height: 1.35; }
-.wl-connection-copy > span { color: var(--mute); font-size: 12px; }
-.wl-connection-menu { position: relative; }
-.wl-connection-menu > summary { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; list-style: none; color: var(--mute); font-size: 20px; line-height: 1; cursor: pointer; }
-.wl-connection-menu > summary::-webkit-details-marker { display: none; }
-.wl-connection-menu[open] > summary { background: var(--field); color: var(--ink); }
-.wl-connection-actions { position: absolute; z-index: 2; inset-inline-end: 0; inset-block-end: calc(100% + 4px); min-width: max-content; padding: 4px; border: 1px solid var(--hair-2); border-radius: 12px; background: var(--card); box-shadow: var(--lift); }
-.wl-connection-actions > .link { display: block; width: 100%; min-height: 44px; padding: 0 12px; border-radius: 8px; color: var(--ink); text-align: start; text-decoration: none; }
-@media (hover: hover) {
-  .wl-connection-menu > summary:hover, .wl-connection-actions > .link:hover { background: var(--field); color: var(--ink); }
-}
-.wl-connection-menu :is(summary, button):focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
 .eth-line { flex-wrap: wrap; row-gap: 6px; }
 .eth-line > span:first-child { display: inline-flex; align-items: center; }
 .eth-line b { display: inline-flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; gap: 4px 12px; margin-left: auto; }
@@ -2200,22 +2186,6 @@ dialog.layer { width: min(460px, calc(100vw - 32px)); }
 .picker img { width: 28px; height: 28px; }
 .wc-qr { width: min(264px, 100%); margin: 6px auto 18px; padding: 14px; background: #fff; border: 1px solid var(--hair); }
 .wc-qr svg { display: block; width: 100%; height: auto; }
-@media (width > 640px) {
-  #sheet-wallet, #sheet-wc:has(.wc-pair) { width: 368px; }
-}
-.wc-pair { display: grid; gap: 12px; width: min(296px, 100%); margin-inline: auto; }
-.wc-pair .wc-qr { position: relative; width: 100%; margin: 0; padding: 20px; border-radius: 16px; }
-.wc-pair .wc-qr svg { shape-rendering: crispEdges; }
-.wc-qr-logo { position: absolute; inset: 50% auto auto 50%; transform: translate(-50%, -50%); width: 13%; aspect-ratio: 1; padding: 4px; border-radius: 9px; background: #fff; }
-.wc-pair > .note { margin: 0; text-align: center; }
-.wc-pair > .wc-copy { display: inline-flex; align-items: center; justify-self: center; gap: 6px; min-height: 44px; padding-inline: 8px; font-size: 13px; text-decoration: none; }
-.wc-copy-mark, .wc-copy-check { transform-origin: center; transition: opacity 140ms var(--ease), transform 140ms var(--ease); }
-.wc-copy-check, .wc-copy[data-copy-success] .wc-copy-mark { opacity: 0; transform: scale(.72); }
-.wc-copy[data-copy-success] .wc-copy-check { opacity: 1; transform: scale(1); }
-.wc-pair > .btn { margin: 0; }
-@media (max-width: 640px) {
-  #sheet-wc:has(.wc-pair) { width: 100%; max-width: 480px; }
-}
 
 .toasts { position: fixed; inset: auto 16px max(16px, env(safe-area-inset-bottom)) 16px; width: auto; height: auto; margin: 0; padding: 0; border: 0; background: transparent; overflow: visible; display: grid; gap: 8px; justify-items: center; pointer-events: none; }
 .toasts:not(:popover-open) { display: none; }
@@ -2552,146 +2522,6 @@ html:not([data-page="spx"]) {
   background: linear-gradient(180deg, var(--card-highlight), var(--card)); color: var(--ink); font: inherit; font-size: 13px; text-decoration: none; cursor: pointer;
 }
 #mobile-transaction { padding: 0 0 max(20px, env(safe-area-inset-bottom)); font-family: var(--sans); }
-#sheet-wallet { --wallet-row-radius: 14px; }
-#sheet-wallet .sheet-head { animation: none; }
-html:has(:is(#sheet-wallet, #sheet-wc, #sheet-pick)[open]) { overflow: hidden; }
-dialog#sheet-wallet[data-wallet-fits] { overflow: clip; }
-#sheet-wallet:not(:has(#w-tacit)) .sheet-head .share { display: none; }
-#sheet-wallet .wallet-sign-feedback { display: grid; align-items: start; min-block-size: 48px; margin-bottom: 8px; }
-#sheet-wallet .wallet-sign-feedback > * { grid-area: 1 / 1; }
-#sheet-wallet .wallet-sign-feedback .lede-s { margin: 0; max-width: 43ch; }
-#sheet-wallet .wallet-sign-feedback:has(#ws-status:not(:empty)) .lede-s { display: none; }
-#sheet-wallet #ws-status .status { margin: 0; text-align: start; animation: none; }
-#sheet-wallet #ws-status button { min-height: 32px; }
-#sheet-wallet #ws-in { gap: 8px; margin: 0; }
-#sheet-wallet #ws-in .opt { position: relative; min-height: 68px; align-content: center; padding: 9px 12px 9px 49px; }
-#sheet-wallet #ws-in .opt-t { font-weight: 600; }
-#sheet-wallet #ws-in .opt-t > .tk { position: absolute; inset: 0 auto 0 12px; margin-block: auto; width: 26px; height: 26px; }
-#sheet-wallet #ws-in .opt-m { overflow-wrap: anywhere; }
-#sheet-wallet #ws-in .more-in { margin: 0; }
-#sheet-wallet #ws-in .more-in > summary { min-height: 44px; align-content: center; margin: 0; }
-#sheet-wallet #ws-in :is(.wallet-create, [data-in="paste"], [data-in="local"], [data-in="wc"]) { min-height: 44px; }
-#sheet-wallet #ws-in :is(button, summary):focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
-#sheet-wallet #ws-in .wallet-create { width: 100%; margin: 0; }
-#sheet-wallet .wallet-entry-feedback { min-block-size: 0; margin: 0; }
-#sheet-wallet .wallet-entry-feedback:has(#ws-status:not(:empty)) { margin-bottom: 12px; }
-#ws-in .ws-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
-#ws-in :is(.ws-view, .ws-action, #ws-paste)[hidden] { display: none; }
-#sheet-wallet #ws-in .ws-action { min-height: 48px; margin: 0; justify-content: flex-start; text-align: start; }
-#ws-in :is(.ws-action, .ws-import #ws-paste) > svg { flex: none; width: 21px; height: 21px; }
-#ws-in .ws-action > span { margin-inline-start: auto; }
-#ws-providers .ws-provider { display: grid; grid-template-columns: 27px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 48px; margin: 0; padding: 8px 12px; border-radius: var(--wallet-row-radius); text-align: start; }
-#ws-providers .ws-provider svg { display: block; width: 18px; height: 18px; }
-#ws-providers .ws-provider-mark { display: grid; place-items: center; width: 27px; height: 27px; }
-#ws-providers .ws-provider-mark img { display: block; object-fit: contain; border-radius: 5px; }
-#ws-providers .ws-provider-name { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
-#ws-providers .ws-provider .ws-provider-badge { padding: 2px 6px; border-radius: 999px; background: var(--field); color: var(--mute); font-size: 11px; font-weight: 500; line-height: 1.3; white-space: nowrap; }
-#ws-providers .ws-provider-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-#ws-in .ws-avatar { border-radius: 50%; }
-#ws-in #ws-remembered .opt-m { padding-inline-start: 0; }
-#ws-in #ws-remembered .opt.mine:not([aria-busy="true"]) .opt-t::after { content: none; }
-#ws-in .ws-method-icon { position: absolute; inset-inline-start: 28px; top: calc(50% + 2px); display: grid; place-items: center; width: 16px; height: 16px; border: 1px solid var(--hair-2); border-radius: 50%; background: var(--card); }
-#ws-in .ws-method-icon .tk { width: 12px; height: 12px; }
-#ws-in .ws-passkey { min-height: 44px; margin-top: 9px; border-radius: 10px; text-decoration: none; }
-#ws-in .ws-passkey b { color: var(--ink); font-weight: 600; }
-#ws-in .ws-import #ws-paste { height: 48px; margin: 0; padding: 0 2px 0 16px; gap: 10px; border-radius: 12px; }
-#ws-in .ws-import #ws-paste > svg { color: var(--mute); }
-#ws-in .ws-import #ws-paste input { min-width: 0; font: 400 16px/1.4 var(--sans); padding: 0; text-overflow: ellipsis; }
-#ws-in .ws-import #ws-paste .link { min-height: 44px; padding-inline: 10px; color: var(--ink); text-decoration: none; }
-#ws-in .ws-import #ws-paste .link:disabled { color: var(--mute); }
-#ws-paste:has([aria-invalid="true"]) { border-color: var(--err); }
-#ws-key-error { margin: 0; color: var(--err); font-size: 13px; }
-#ws-key-error:not(:empty) { margin-top: 6px; }
-@media (hover: hover) { #ws-in .ws-passkey:hover { background: var(--field); } }
-@media (prefers-reduced-motion: no-preference) {
-  #ws-in .ws-import #ws-paste:not([hidden]),
-  #ws-status > .wallet-status,
-  #ws-status > .wait,
-  .wl-connection-menu[open] > .wl-connection-actions { animation: wallet-content-in 150ms var(--ease); }
-  :is(#sheet-pick, #sheet-wc)[open] { animation: wallet-dialog-in 180ms var(--ease); }
-  @keyframes wallet-content-in { from { opacity: .65; translate: 0 4px; } }
-  @keyframes wallet-dialog-in { from { opacity: 0; translate: 0 6px; } }
-}
-.ws-help-copy { margin: 0; }
-.ws-help-copy dt { font-weight: 600; }
-.ws-help-copy dd { margin: 4px 0 0; color: var(--mute); font-size: 13px; line-height: 1.5; }
-#sheet-wallet #w-tacit { margin: 0 0 12px; padding: 14px; }
-#wallet-body:has(.wallet-entry-feedback .wallet-status) { display: grid; }
-#wallet-body:has(.wallet-entry-feedback .wallet-status) > #ws-in { grid-area: 1 / 1; visibility: hidden; }
-#wallet-body:has(.wallet-entry-feedback .wallet-status) > .wl-foot { display: none; }
-#sheet-wallet .wallet-entry-feedback:has(.wallet-status) {
-  grid-area: 1 / 1;
-  align-content: center;
-  margin: 0;
-}
-#sheet-wallet .wallet-status {
-  display: grid;
-  justify-items: center;
-  align-items: center;
-  align-content: center;
-  grid-template-rows: 104px minmax(64px, auto) minmax(44px, auto);
-  gap: 10px;
-  min-inline-size: 0;
-  min-block-size: 232px;
-  padding-inline: 12px;
-  text-align: center;
-}
-#sheet-wallet .wallet-status-copy { display: grid; gap: 5px; max-inline-size: 30ch; overflow-wrap: anywhere; }
-#sheet-wallet .wallet-status-copy strong { color: var(--ink); font-size: 17px; font-weight: 600; line-height: 1.25; }
-#sheet-wallet .wallet-status-copy > span { color: var(--mute); font-size: 13px; line-height: 1.4; }
-#sheet-wallet .wallet-status:has(.wallet-status-steps) { grid-template-rows: 104px minmax(116px, auto) minmax(44px, auto); }
-.wallet-status-steps { display: grid; gap: 6px; justify-self: center; margin: 5px 0 0; padding: 0; list-style: none; text-align: start; font-size: 12px; line-height: 18px; }
-.wallet-status-steps li { position: relative; display: grid; grid-template-columns: 14px auto; align-items: center; gap: 8px; color: var(--mute); }
-.wallet-status-steps li + li::before { content: ''; position: absolute; inset-block-start: -8px; inset-inline-start: 6.5px; width: 1px; height: 10px; background: var(--hair-2); }
-.wallet-status-steps li[aria-current="step"] { color: var(--ink); font-weight: 600; }
-.wallet-status-steps .wallet-step-marker { display: grid; place-items: center; width: 14px; height: 14px; border: 1px solid var(--hair-2); border-radius: 50%; }
-.wallet-status-steps [aria-current="step"] .wallet-step-marker { border-color: var(--orange); background: var(--orange); box-shadow: inset 0 0 0 3px var(--card); }
-.wallet-status-steps .complete .wallet-step-marker { border-color: var(--mute); }
-.wallet-status-steps .wallet-step-marker svg { width: 10px; height: 10px; }
-#sheet-wallet .wallet-status-mark { position: relative; display: grid; place-items: center; inline-size: 104px; block-size: 104px; }
-#sheet-wallet .wallet-status-mark img { display: block; }
-#sheet-wallet .wallet-status-track { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; pointer-events: none; }
-#sheet-wallet .wallet-status-track rect { fill: none; stroke: var(--mute); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 18 82; }
-#sheet-wallet .wallet-status.recover .wallet-status-track rect { stroke: var(--err); stroke-dasharray: none; animation: wallet-status-error 1s ease-out forwards; }
-@keyframes wallet-status-error {
-  0%, 65% { opacity: 1; }
-  100% { opacity: 0; }
-}
-#sheet-wallet .wallet-status-retry-icon {
-  position: absolute;
-  inset-inline-end: -10px;
-  inset-block-end: -10px;
-  display: grid;
-  place-items: center;
-  inline-size: 44px;
-  block-size: 44px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  cursor: pointer;
-}
-#sheet-wallet .wallet-status-retry-icon:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
-#sheet-wallet .wallet-status-badge {
-  display: grid;
-  place-items: center;
-  inline-size: 24px;
-  block-size: 24px;
-  border-radius: 50%;
-  background: var(--field);
-  color: var(--ink);
-  box-shadow: 0 0 0 2px var(--card);
-}
-#sheet-wallet .wallet-status-badge svg { inline-size: 14px; block-size: 14px; }
-#sheet-wallet .wallet-status-actions { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px 12px; }
-#sheet-wallet .wallet-status .wallet-status-actions :is(button, a) { min-height: 44px; margin: 0; }
-@media (prefers-reduced-motion: no-preference) {
-  #sheet-wallet .wallet-status:not(.recover) .wallet-status-track rect { animation: wallet-status-trace 1.1s linear infinite; }
-  @keyframes wallet-status-trace { to { stroke-dashoffset: -100; } }
-}
-@media (prefers-reduced-motion: reduce) {
-  #sheet-wallet .wallet-status.recover .wallet-status-track rect { animation-timing-function: steps(1, end); }
-}
 dialog.mobile-drawer[data-sheet-exiting] { pointer-events: none; }
 .mobile-drawer-handle { display: none; }
 @media (max-width: 640px) {
@@ -2782,38 +2612,6 @@ dialog.mobile-drawer[data-sheet-exiting] { pointer-events: none; }
 }
 .mh-sheet-head [data-mh-back] svg { width: 20px; height: 20px; vertical-align: middle; }
 .mh-sheet-head h2:focus { outline: none; }
-.mobile-drawer-head {
-  --drawer-header-button-size: 40px;
-  display: grid; grid-template-columns: var(--drawer-header-side, var(--drawer-header-button-size)) minmax(0, 1fr) var(--drawer-header-side, var(--drawer-header-button-size));
-  grid-template-areas: "handle handle handle" "back title close"; align-items: center; gap: 0 8px;
-}
-.mobile-drawer-head > .mobile-drawer-handle { grid-area: handle; }
-.mobile-drawer-head > :is(h2, b) {
-  grid-area: title; margin: 0; text-align: center;
-  font: italic 400 26px/1.1 var(--serif); color: var(--ink);
-}
-.mobile-drawer-head > :is(.mobile-drawer-close, [data-mh-back]) {
-  display: grid; place-items: center; width: var(--drawer-header-button-size); height: var(--drawer-header-button-size); margin: 0; padding: 0;
-  color: var(--mute); background: transparent; border: 0; border-radius: 50%;
-  font: 24px/1 var(--sans); cursor: pointer;
-}
-.mobile-drawer-head button:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
-@media (hover: hover) {
-  .mobile-drawer-head button:hover { color: var(--ink); background: var(--field); }
-  .mobile-drawer-head > :is(.mobile-drawer-close, [data-mh-back]):hover {
-    background: radial-gradient(circle closest-side, var(--field) 96%, transparent) center / 36px 36px no-repeat;
-  }
-}
-.mobile-drawer-head > .mobile-drawer-close { grid-area: close; justify-self: end; }
-.mobile-drawer-head > :is([data-mh-back], #ws-back, #wc-back, #ws-help) { grid-area: back; justify-self: start; }
-.mobile-drawer-head > :is([data-mh-back], #ws-back, #wc-back, #ws-help)[hidden] { display: none; }
-.mobile-drawer-head > :is(#ws-back, #wc-back) svg { width: 20px; height: 20px; stroke-width: 2.4; }
-#sheet-wallet .mobile-drawer-head { --wallet-header-button-offset: calc(var(--wallet-row-radius) - var(--drawer-header-button-size) / 2); }
-#sheet-wallet .mobile-drawer-head > :is(#ws-back, #ws-help) { margin-inline-start: var(--wallet-header-button-offset); }
-#sheet-wallet .mobile-drawer-head > [data-close] { margin-inline-end: var(--wallet-header-button-offset); }
-#sheet-wallet:has(#w-tacit) .mobile-drawer-head { --drawer-header-side: calc(2 * var(--drawer-header-button-size)); }
-#sheet-wallet .mobile-drawer-head > .share { grid-area: close; justify-self: start; margin: 0; }
-
 #mh-action-menu { width: 100%; max-width: 480px; margin: 0 auto; }
 #mh-action-menu:not([hidden]) { display: grid; gap: 8px; }
 #mh-action-menu button {
@@ -2827,6 +2625,7 @@ dialog.mobile-drawer[data-sheet-exiting] { pointer-events: none; }
 }
 #mh-action-menu button[data-due]::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--orange); }
 </style>
+<link rel="stylesheet" href="/front/wallet.css?cb=d6c802b6">
 <!-- the hero tile is drawn with the swap card's parts (swap/card.js, which the Swap tab mounts): its styles, after the page's own -->
 <link rel="stylesheet" href="/swap/card.css?cb=6be4f890" media="print">
 <!-- chrome:head:begin inline -->
@@ -3728,6 +3527,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=128f85e6"></script>
+<script type="module" src="/front/main.js?cb=79d73ebf"></script>
 </body>
 </html>

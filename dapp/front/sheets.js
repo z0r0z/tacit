@@ -315,7 +315,7 @@ render.wallet = () => {
     const known = knownWallet(), other = otherWallet();
     const status = el.closest('dialog').open ? $('#ws-status', el) : null;
     const keyError = status && $('#ws-key-error', el)?.textContent;
-    mount(el, html`<div class="wallet-sign-feedback wallet-entry-feedback"><div id="ws-status" aria-live="polite"></div></div>${walletSignIn(known, other)}
+    mount(el, html`<div class="wallet-entry-feedback"><div id="ws-status" aria-live="polite"></div></div>${walletSignIn(known, other)}
       ${S.wallet && S.provider ? walletConnectionFooter(openerOn(known) || openerOn(other)) : ''}`);
     const menu = $('.wl-connection-menu', el);
     if (menu) {
