@@ -41,6 +41,8 @@ Full spec: `docs/TACITBLOCKS-V2.md` (read "What it is", "Changed", "Forced spend
   - a wallet's signature of the identity message (`evm-wallet.js`): the root is `signatureRoot(sig)`, taken before the signature's
     bytes are cleared. Offer such users a passkey later ("make your account quantum-safe"); the wallet then moves their notes to the
     passkey's keys.
+  - A new user's sign-up offers the passkey first and the wallet signature second: with no earlier money to bring, they can start
+    quantum-safe.
 - **Addresses.** A v2 address is long: `tacit2:` and 2,508 hex characters, because it carries a post-quantum key. Its short form,
   `tacit2:` and 64 hex characters (`shortAddress`), is what people see, copy, read out and put in name records. A sender's wallet
   fetches the whole address for a short one and checks it (`shortAddressMatches`); a mistyped short address matches nothing and can't
