@@ -15,7 +15,7 @@ fn state_decoder_is_total_for_short_inputs() {
 
 #[cfg(kani)]
 #[kani::proof]
-#[kani::unwind(2)]
+#[kani::unwind(3)]
 fn witness_decoders_are_total_for_short_inputs() {
     let bytes: [u8; 64] = kani::any();
     let _ = NfWitness::from_bytes(&bytes);

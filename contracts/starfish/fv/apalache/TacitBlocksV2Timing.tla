@@ -1,9 +1,36 @@
 ------------------------------ MODULE TacitBlocksV2Timing ------------------------------
 EXTENDS Naturals, Sequences
 
-CONSTANT ForceDelay, SkipAfter, ExodusAfter, MaxForced, TimeWindow
+Min(a, b) == IF a < b THEN a ELSE b
+Pow2(n) == IF n = 0 THEN 1 ELSE IF n = 1 THEN 2 ELSE IF n = 2 THEN 4 ELSE 8
 
-VARIABLES now, lastLanded, queuedAt, queueDone, lastSkipped, skipRun
+CONSTANT
+  \* @type: Int;
+  ForceDelay,
+  \* @type: Int;
+  SkipAfter,
+  \* @type: Int;
+  ExodusAfter,
+  \* @type: Int;
+  MaxForced,
+  \* @type: Int;
+  TimeWindow
+
+CInit == ForceDelay = 2 /\ SkipAfter = 2 /\ ExodusAfter = 8 /\ MaxForced = 2 /\ TimeWindow = 2
+
+VARIABLES
+  \* @type: Int;
+  now,
+  \* @type: Int;
+  lastLanded,
+  \* @type: Seq(Int);
+  queuedAt,
+  \* @type: Int;
+  queueDone,
+  \* @type: Int;
+  lastSkipped,
+  \* @type: Int;
+  skipRun
 
 vars == <<now, lastLanded, queuedAt, queueDone, lastSkipped, skipRun>>
 
@@ -15,7 +42,7 @@ Init ==
     /\ lastSkipped = 0
     /\ skipRun = 0
 
-Advance == now' = now + 1
+Advance == now' = now + 1 /\ UNCHANGED <<lastLanded, queuedAt, queueDone, lastSkipped, skipRun>>
 
 Post ==
     /\ queuedAt' = Append(queuedAt, now)
@@ -37,8 +64,8 @@ SkipLand(k, t) ==
     /\ k >= 1
     /\ k <= MaxForced
     /\ queueDone + k <= Len(queuedAt)
-    /\ t >= lastLanded + (SkipAfter * (2 ^ skipRun))
-    /\ t >= queuedAt[queueDone + 1] + ForceDelay + (SkipAfter * (2 ^ skipRun))
+    /\ t >= lastLanded + (SkipAfter * Pow2(skipRun))
+    /\ t >= queuedAt[queueDone + 1] + ForceDelay + (SkipAfter * Pow2(skipRun))
     /\ Overdue(queueDone + k, t)
     /\ t >= lastLanded
     /\ t <= now
@@ -48,7 +75,7 @@ SkipLand(k, t) ==
     /\ skipRun' = IF t - lastSkipped < ExodusAfter THEN Min(skipRun + 1, 3) ELSE 0
     /\ UNCHANGED <<now, queuedAt>>
 
-Next == Advance \/ Post \/ \E t \in 0..now : NormalLand(t) \/ \E k \in 1..MaxForced : \E t \in 0..now : SkipLand(k, t)
+Next == Advance \/ Post \/ (\E t \in 0..now : NormalLand(t)) \/ (\E k \in 1..MaxForced : \E u \in 0..now : SkipLand(k, u))
 
 Safety ==
     /\ now >= lastLanded

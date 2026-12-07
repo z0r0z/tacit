@@ -116,4 +116,7 @@ Stealth payments use Ethereum's standard ERC-5564 Announcer and ERC-6538 registr
 Built and run end to end: the contracts, the block program, the wallet, the leader and its node, deposit boxes, the exodus, and a
 block landed with both real proofs.
 
+Formal verification: the decoders and the timing model pass at their bounds; the funds-critical properties are not yet
+formally checked. See [Formal verification](STARFISH-V2.md#formal-verification).
+
 Next: the final Ziren verifier, both programs pinned, the code frozen, the outside audit, then the pilot at the addresses above.

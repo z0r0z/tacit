@@ -10,5 +10,5 @@ if ! command -v apalache-mc >/dev/null 2>&1; then
   exit 127
 fi
 
-exec apalache-mc check --init=Init --next=Next --inv=Safety --length="${FV_MODEL_LENGTH:-12}" \
-  --const=ForceDelay=2,SkipAfter=2,ExodusAfter=8,MaxForced=2,TimeWindow=2 "$MODEL"
+# Constants come from CInit in the model (Apalache has no --const flag).
+exec apalache-mc check --cinit=CInit --init=Init --next=Next --inv=Safety --length="${FV_MODEL_LENGTH:-12}" "$MODEL"

@@ -10,4 +10,4 @@ if ! command -v halmos >/dev/null 2>&1; then
   exit 127
 fi
 
-exec halmos --root "$STARFISH" --match-contract TacitBlocksV2Halmos --match-test 'check_.*'
+exec halmos --root "$STARFISH" --match-contract TacitBlocksV2Halmos

@@ -142,6 +142,18 @@ and the next chain in the line moves to A or C, which is the Starfish model work
 - **T3. Intake interface.** Write the Solidity interface of V2's migration intake and the exact claim statement (R1 to R4).
 - **T4. Wallet migrate step.** Build the migrate op in the chain wallet behind a flag, for test networks only.
 
+## Formal verification
+
+First real run on 2026-12-08, against commit `461610874`. Full table and commands:
+[`contracts/starfish/fv/RESULTS.md`](../contracts/starfish/fv/RESULTS.md).
+
+- **Passed:** B5 (the decoders never panic), with Kani at fixed input sizes and a 10-minute fuzz run; the timing model's
+  bookkeeping invariant (Apalache, 12 steps); Slither found nothing in the contracts.
+- **Failed:** no property. Five bugs in the harnesses themselves were fixed so they run.
+- **Not run:** S1, B1 to B4, B6 and C1 to C13. Most have no harness yet. Halmos cannot execute the test fixture's setup, and
+  Certora needs a licence key. Solvency, only-proofs-move-notes, forced inclusion, the exodus, conservation, double spends and
+  spend soundness are not formally checked yet.
+
 ## 7. Decisions for z
 
 1. Ship on option B if A's gas does not fit, or wait for A?

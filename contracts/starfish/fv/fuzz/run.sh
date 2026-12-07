@@ -13,4 +13,4 @@ fi
 CORPUS="${FV_CORPUS:-$ROOT/contracts/starfish/fv/fuzz/corpus/decode}"
 mkdir -p "$CORPUS"
 cd "$(dirname -- "$MANIFEST")"
-exec cargo fuzz run decode "$CORPUS" -- -max_total_time="${FV_FUZZ_SECONDS:-60}"
+exec cargo fuzz run --fuzz-dir . decode "$CORPUS" -- -max_total_time="${FV_FUZZ_SECONDS:-60}"
