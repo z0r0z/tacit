@@ -99,7 +99,8 @@ A fixed header the contract reads, ahead of the opaque proof: `anchor root (32) 
 ‖ [shares (8) ‖ amount (8) ‖ body (32)]`, then the spend's 10 public values, the proof (u32 length, bytes), a memo per output slot
 and the rest of its body. The block program takes a spend whose proof verifies and whose header matches it, and passes over anything
 else, so no entry can make a block unlandable. Only a deposit's refund address may queue the spend that takes it in. A spend proof
-is at most about 116 KB, so a forced spend is one ordinary transaction (`MAX_FORCED_LEN` = 128 KB, the mempool's limit).
+is at most about 116 KB, so a forced spend is one ordinary transaction (`MAX_FORCED_LEN` = 124 KiB, which leaves room under the
+public mempool's 128 KB limit on a whole transaction for the call's framing and the transaction's own fields).
 
 **Reviewed before an audit (12-07).** An outside-the-code review of the contracts found, among others, that one forced TAC deposit
 past u64 would have made every later block unprovable; that an entry posted while a block was proven could make it late; and that

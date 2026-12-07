@@ -87,8 +87,9 @@ contract TacitBlocksV2 {
     uint256 public constant MAX_FORCED = 16;
     uint256 public constant MIN_FORCE_DELAY = 10 minutes;
     uint256 public constant MAX_FORCE_DELAY = 1 days;
-    /// @notice A forced spend's size limit: one ordinary transaction.
-    uint256 public constant MAX_FORCED_LEN = 1 << 17;
+    /// @notice A forced spend's size limit: 124 KiB, so it is one transaction the public mempool takes (128 KB in all, framing
+    ///         included).
+    uint256 public constant MAX_FORCED_LEN = 126_976;
     /// @notice How long a scheduled verifier drop waits, and how long the chain must have been stuck to drop the first verifier.
     uint256 public constant DROP_DELAY = 7 days;
     uint256 public constant STUCK_AFTER = 7 days;
