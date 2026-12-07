@@ -97,6 +97,11 @@ config as the other pools are, behind a flag that is off until z turns v2 on.
 Each address was checked against the live CreateX (`computeCreate3Address`) on Ethereum on 2026-12-07, and none has code yet.
 
 - Box addresses are not in this table: each is CREATE2 by TacitV2Boxes from (asset, owner), computed with `boxOf` or by the wallet.
+- The deploy script (`contracts/starfish/script/DeployTacitBlocksV2.s.sol`) deploys to exactly these addresses from
+  `contracts/starfish/script/create3.json`, and refuses to deploy anywhere else on mainnet.
+- If ops ever switch TAC (an emergency path), the new TAC appears at the chain's `SWITCHED_TAC()`, an address fixed from deployment.
+  Read the TAC the chain uses from `tacToken()`, never from a constant, and treat `SWITCHED_TAC()` as a protocol address before a
+  switch.
 - External contracts the UI already knows stay as they are: Permit2, the TAC, DAI and wstETH tokens, the ERC-5564 Announcer
   `0x55649E01B5Df198D18D95b5cc5051630cfD45564`, and the ERC-6538 registry `0x6538E6bf4B0eBd30A8Ea093027Ac2422ce5d6538`.
 
