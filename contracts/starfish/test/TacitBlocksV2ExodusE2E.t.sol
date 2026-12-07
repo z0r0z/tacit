@@ -80,7 +80,7 @@ contract TacitBlocksV2ExodusE2ETest is Test {
         uint256 g = gasleft();
         vm.prank(anyone);
         chain.freeze(s);
-        console2.log("freeze gas", g - gasleft(), "calldata", 4 + 64 + s.length);
+        console2.log("freeze gas", g - gasleft(), "calldata", abi.encodeCall(chain.freeze, (s)).length);
         assertTrue(chain.frozen());
         assertEq(chain.noteRoot(), vm.parseJsonBytes32(json, ".noteRoot"));
         assertEq(chain.exodusNfRoot(), vm.parseJsonBytes32(json, ".nfRoot"));

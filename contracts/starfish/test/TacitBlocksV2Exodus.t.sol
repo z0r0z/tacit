@@ -898,8 +898,9 @@ contract TacitBlocksV2ExodusTest is ExodusWorld {
         chain.commit(c);
         uint256 commitGas = g - gasleft();
         vm.warp(freezeTime());
+        bytes memory s = stateBytes;
         g = gasleft();
-        chain.freeze(stateBytes);
+        chain.freeze(s);
         uint256 freezeGas = g - gasleft();
         g = gasleft();
         chain.bind(secretOf(0), aliceOut);

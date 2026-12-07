@@ -167,6 +167,88 @@ its tips are paid to; the proofs are checked after everything cheaper; a stale d
 while its owner's signature of the completion is good. `switchTac` must be sent privately (a forged TAC deposit placed just ahead of
 it would be switched too).
 
+## Exodus: every note out with no proof system (`freeze`, `commit`, `bind`, `exit`)
+
+If blocks stop for good (both legs' provers gone, a verifier that refuses every block, leaders that never serve the queue), the
+notes would be stuck behind a proof system no one runs. The exodus lets every unspent note leave with only hashes checked on
+Ethereum, at the rate of the last block, with no proof, no admin and no fee.
+
+1. **Freeze.** Anyone may call `freeze(stateBytes)`, once, when no block has landed for `EXODUS_AFTER` (30 days) and the oldest
+   queued entry no block has reached has been overdue (`queuedAt[queueDone] + FORCE_DELAY`) for all of `EXODUS_AFTER`. An idle chain
+   with an empty queue never freezes: whoever wants out queues a spend, and the chain freezes only if 30 days pass with that entry
+   unserved. No retirement is needed. The rule reads `queueDone` and `lastLanded` as landings leave them, so a landing that passes
+   entries over unread (the escape's skip, above) counts like any other. `stateBytes` are the last landed state's 2,296 bytes (the
+   block program's `State::to_bytes`; the node's `GET /exodus` serves them), checked against `state`; from them the contract keeps
+   the note root and count, the nullifier tree's root and record count, and each asset's pool and shares. For each asset it sets
+   aside `exodusHeld = min(pool × UNIT, balance − pending deposits × UNIT − credits)`, what the exits share. From then on `land`,
+   `force` and `deposit` revert for good; `reclaim` (at once: no `RECLAIM_AFTER` wait and no queued-entry check) and `withdraw` keep
+   working. Every governance call stays callable and none reaches the exodus (the contract's top NatSpec says how each one reads
+   after a freeze); a TAC switch after it pays the rest of every TAC exit in the new TAC at the share the freeze fixed.
+2. **Commit, then bind.** A note names its owner key `owner_of(secret)`; with no proof system, the owner shows the spend secret
+   itself, so a copier who reads it in the mempool must not win. `commit(c)` may be sent at any time, before the freeze or after, with
+   `c = keccak256(abi.encode(lander, secret, to))`: the landing contract's address, the spend secret as the 32-byte word the relation
+   uses (eight KoalaBear elements, 4 bytes each, big-endian) and the address the notes will pay; the contract keeps the first time
+   each `c` was sent. After the freeze, once `c` is `REVEAL_DELAY` (1 hour) old, `bind(secret, to)` works the owner key out on chain
+   and binds it to `to`, which must not be zero, the contract or a token it holds. A bind whose commitment is earlier replaces a
+   binding until a note has paid to it; a binding pays only once it is `BIND_SETTLE` (1 day) old, and its first payout locks it. A
+   copier can commit only after seeing the secret, so the owner's commitment is always the earlier one, and it takes the binding back
+   any time in the day before the copier's binding could pay.
+3. **Exit.** Anyone may send `exit(owner, notes)` for a bound owner. Each note carries its opening (asset, rho, value in shares),
+   its position and its 32 siblings in the frozen note tree, and the frozen nullifier tree's record just below the note's nullifier
+   (its value, next value, index and 32-level path). The contract works out the leaf and the nullifier with the owner's secret,
+   checks the path reaches the frozen note root, and checks the record is in the frozen nullifier tree, below the nullifier and
+   pointing past it or at nothing: the note was never spent. It marks the nullifier out and pays `value × (pool + VIRTUAL) /
+   (shares + VIRTUAL)` units, rounded down, as `units × exodusHeld / pool` base units credited to the binding's address
+   (`withdraw(asset, to)` pays them out). A zero-value note and an empty list are refused. The unspent notes' values add up to the
+   pool's shares and the block program keeps the pool at or above its shares, so the exits add up to at most the pool; the contract
+   also refuses an exit that would take an asset's units past what is left of the frozen pool, so payouts never reach pending
+   deposits or credits. If the contract held less than the pool's worth at the freeze, which it never should, every exit of that
+   asset pays the same share of its worth. What stays behind once every note is out, for good: VIRTUAL's part of what the fees
+   added, `(pool − shares) × VIRTUAL / (shares + VIRTUAL)` units, and under a unit a note of rounding.
+4. **The hasher (`TacitV2Hasher`).** Pure code, no storage and no owner: Poseidon2 over KoalaBear (width 16, the spend crate's
+   constants: compress, owner_of, leaf, nullifier, a 32-level note path) and SHA-256's compression function (the nullifier tree
+   hashes 64 bytes with no padding, which the precompile cannot do), refusing any input that is not canonical. The chain takes its
+   address in its constructor; the deploy script checks its code hash against `programs/pins.json` (`exodus.hasher_codehash`).
+   `script/gen-hasher.mjs` writes it (`--check` confirms the checked-in source is what it writes); `test/fixtures/exodus-hashes.json`,
+   from the spend and block crates (`cargo run --example exodus_vectors` in `contracts/starfish/spend`), holds permutations,
+   compressions, owner keys, leaves, nullifiers, both trees' empty roots and paths in each, and `TacitV2HasherTest` matches every one.
+5. **Clients.** The wallet (`exodus.rs`) makes the commitment, the `commit` and `bind` calls, and the `exit` calls for every unspent
+   note worth anything, five at most a call (`EXITS_PER_CALL`: about 2.7 million gas a note, and a transaction takes at most 2^24),
+   once it has scanned exactly to the frozen state and each witness shows its nullifier absent; in the browser `exodusCommitCall`,
+   `exodusBindCall`, `exodusNullifiers` and `exodusExitCalls`. The node's `GET /exodus` serves the frozen state's bytes and, asked,
+   a note's path and a nullifier's witness (asking names the note to the node; a wallet has its own paths and can build the
+   nullifier tree from `/nullifiers`). The leader refuses to land on a frozen chain.
+
+**Cost** (forge): `commit` about 25,500 gas (36 bytes of calldata), `bind` about 101,000 (68), `freeze` 177,000 to 223,000 (2,372),
+`exit` about 2.7 million a note (2,436 bytes for one, 2,336 more for each note after it; five notes 13.6 million gas in 11,780
+bytes). An exit is mostly its two paths: the note path's 32 Poseidon2 compressions (about 1.55 million) and the nullifier record's
+33 SHA-256 compressions in EVM code (about 1.0 million). A batch saves about 0.7% a note and is there for fewer transactions. A
+freeze that also kept the roots of both trees' filled parts (the caller names them, the contract folds each up with the empty
+subtrees once) would let a young chain's exits carry and hash only those levels: about half the gas while both trees hold under
+65,536 records. It is not built.
+
+**What binding reveals.** The spend secret is one per seed, the same on every TacitBlocks v2 deployment. Once bound, anyone can
+work out the nullifier of every note of that seed on every deployment: here the exits publish them anyway, elsewhere it links the
+seed's spends, past and future. Anyone could also commit with it on another deployment, so a wallet commits on every deployment its
+seed holds notes on before it binds on any, and moves what it holds elsewhere to a new seed. Anyone who knows a note's opening (its
+sender made it) can send its exit; for the owner's binding that only pays the owner sooner, but a copier's binding a day old can be
+locked by the first payout, so after binding the owner watches for another `Bound` of its owner key for a day and binds again with
+its earlier commitment if one appears.
+
+**Tests.** `TacitV2HasherTest` (every vector, every non-canonical input refused); `TacitBlocksV2ExodusTest` on a world built with
+the hasher (12 notes of three owners in four assets, some spent and one of no value; a pending and a queued deposit, a credit):
+freeze timing to the second on both clocks, a landing resetting it, the state bytes checked, everything that must revert after it,
+reclaims and withdrawals, the set-aside with and without a shortfall, binding (early, late, replaced only by an earlier commitment
+before a payout, locked after one, dead-end addresses), every refused exit (wrong opening, path, position, witness, a spent note, a
+note out, a zero-value note, an unbound or unsettled owner), anyone sending, governance after a freeze, and gas;
+`TacitBlocksV2ExodusInvariant` (exits, refused exits, reclaims, withdrawals, gifts and time in any order on a chain short of ETH:
+what is owed stays held, exits stay within the set-aside, every payout exact); and end to end, `TacitBlocksV2ExodusE2ETest` lands
+the four blocks the wallet crate's `exodus_fixture` makes with the block program over the real note tree (three wallets, every asset,
+deposits, sends, exits and tips, own and queued), freezes on the last state's bytes, runs each wallet's own commit, bind and exit
+calldata, matches every wallet's total to the frozen rate, refuses every spent note by both the frozen tree's record below its
+nullifier and a record from before it was spent, and withdraws every credit to the unit. The node's `GET /exodus` test replays the
+same blocks and its witnesses make the same exit calls.
+
 ## The block program (`contracts/starfish/block`)
 
 Forked from the live `tacit-block-common`; depends only on `sha2`. It is generic over `Relation` (the proof check, what a canonical
@@ -560,8 +642,8 @@ the gap past the highest nonce found; past those candidates, a deposit's refund 
 are found by deriving their addresses index by index until a gap of indices holds nothing, and the box counter moves past the last
 one found. What a wallet sent to others is not on the chain in a form it can read: a memo opens only for its recipient.
 
-**Browser.** Feature `wasm`: wasm-bindgen bindings for keys and the address, scanning, building and proving, the counters, and
-boxes with their completions and reclaims, which compile for `wasm32-unknown-unknown`; proving draws its blinding from
+**Browser.** Feature `wasm`: wasm-bindgen bindings for keys and the address, scanning, building and proving, the counters,
+boxes with their completions and reclaims, and the exodus's calls (above), which compile for `wasm32-unknown-unknown`; proving draws its blinding from
 `crypto.getRandomValues`.
 
 **Tests.** Memos open for their recipient and for no one else, and any changed byte or length is refused; keys come from the seed
