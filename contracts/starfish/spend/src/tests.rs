@@ -8,8 +8,8 @@ fn digest(seed: u32) -> Digest {
     core::array::from_fn(|i| F::from_u32(seed * 31 + i as u32 + 1))
 }
 
-fn rho(n: u32) -> [F; 3] {
-    [F::from_u32(n), F::from_u32(n + 1), F::from_u32(n + 2)]
+fn rho(n: u32) -> [F; RHO] {
+    core::array::from_fn(|k| F::from_u32(n + k as u32))
 }
 
 /// Every leaf's path in a tree of `leaves`, and the root.
@@ -41,13 +41,13 @@ impl Case {
 fn honest() -> Case {
     let (alice, bob) = (digest(1), digest(2));
     let eth = F::from_u32(ETH);
-    let notes = [leaf(&owner_of(&alice), &rho(11), eth, 70), leaf(&owner_of(&alice), &rho(14), eth, 30), leaf(&owner_of(&bob), &rho(17), eth, 5)];
+    let notes = [leaf(&test_owner(&alice), &rho(11), eth, 70), leaf(&test_owner(&alice), &rho(14), eth, 30), leaf(&test_owner(&bob), &rho(17), eth, 5)];
     let (p, root) = paths(&notes);
     let inputs = [
-        Some(Input { secret: alice, rho: rho(11), value: 70, index: 0, path: p[0] }),
-        Some(Input { secret: alice, rho: rho(14), value: 30, index: 1, path: p[1] }),
+        Some(Input { spend: alice, bind_hash: bind_hash(&test_bind(&alice)), rho: rho(11), value: 70, index: 0, path: p[0] }),
+        Some(Input { spend: alice, bind_hash: bind_hash(&test_bind(&alice)), rho: rho(14), value: 30, index: 1, path: p[1] }),
     ];
-    let outputs = [Some(Output { owner: owner_of(&bob), rho: rho(21), value: 60 }), Some(Output { owner: owner_of(&alice), rho: rho(24), value: 30 })];
+    let outputs = [Some(Output { owner: test_owner(&bob), rho: rho(21), value: 60 }), Some(Output { owner: test_owner(&alice), rho: rho(24), value: 30 })];
     let s = Statement::of(&inputs, &outputs, root, digest(9), eth, 0, 10, 0);
     Case { inputs, outputs, s }
 }
@@ -79,7 +79,7 @@ fn honest_spends_hold() {
 
     // a deposit of 1,000,000 TAC units into two notes, no inputs, with a fee of 3 shares
     let tac = F::from_u32(TAC);
-    let outputs = [Some(Output { owner: owner_of(&digest(3)), rho: rho(31), value: 999_997 }), None];
+    let outputs = [Some(Output { owner: test_owner(&digest(3)), rho: rho(31), value: 999_997 }), None];
     let s = Statement::of(&[None, None], &outputs, [F::ZERO; 8], digest(8), tac, 1_000_000, 0, 3);
     let d = Case { inputs: [None, None], outputs, s };
     check(&d.inputs, &d.outputs, &d.s).unwrap();
@@ -93,6 +93,46 @@ fn honest_spends_hold() {
     c.outputs[0].as_mut().unwrap().value = big + 60;
     c.restate();
     assert!(check(&c.inputs, &c.outputs, &c.s).is_ok() && holds(&c));
+}
+
+/// What an exodus reveals of alice's key, her bind key and her nullifier key, spends nothing: every slot of the AIR that names her
+/// owner key wants a preimage of the nullifier key, and the bind key alone names none of her nullifiers.
+#[test]
+fn a_revealed_bind_key_spends_nothing() {
+    let alice = digest(1);
+    let (bk, nk) = (test_bind(&alice), nullifier_key(&alice));
+    let c = honest();
+    // with the bind key, the nullifier key and every other part of the witness, but the nullifier key (or the bind key, or its
+    // hash) where the spend key goes: the slot's owner key is not hers, so its leaf is not in the tree
+    for guess in [nk, bk, bind_hash(&bk)] {
+        let mut d = honest();
+        for i in d.inputs.iter_mut().flatten() {
+            i.spend = guess;
+        }
+        assert!(check(&d.inputs, &d.outputs, &c.s).is_err());
+        assert!(!holds_trace(&build(&d.inputs, &d.outputs, &c.s), &c.s));
+    }
+    // a trace that skips the spend key: the nullifier-key row hashes anything, and its nullifier key column is set to hers
+    let mut d = honest();
+    for i in d.inputs.iter_mut().flatten() {
+        i.spend = bk;
+    }
+    let mut t = build(&d.inputs, &d.outputs, &c.s);
+    for r in 0..2 * IN_ROWS {
+        for j in 0..8 {
+            t.values[r * MAIN_WIDTH + C_SEC + j] = nk[j];
+        }
+    }
+    assert!(!holds_trace(&t, &c.s));
+    // and the bind key, its hash or the owner key in the nullifier's place names none of her nullifiers
+    let owner = owner_of(&bk, &alice);
+    for k in [bk, bind_hash(&bk), owner] {
+        for idx in [0, 1] {
+            assert!(!c.s.nf.contains(&nullifier(&k, idx)));
+        }
+    }
+    assert_eq!(c.s.nf, [nullifier(&nk, 0), nullifier(&nk, 1)]);
+    assert_eq!(owner, owner_from(&bind_hash(&bk), &nk));
 }
 
 #[test]
@@ -109,8 +149,8 @@ fn dishonest_spends_are_refused() {
     assert!(!holds(&c));
     // bob's note spent with alice's secret: its leaf is not in the tree
     let mut c = honest();
-    let (_, p) = (0, paths(&[leaf(&owner_of(&alice), &rho(11), F::from_u32(ETH), 70), leaf(&owner_of(&alice), &rho(14), F::from_u32(ETH), 30), leaf(&owner_of(&digest(2)), &rho(17), F::from_u32(ETH), 5)]).0);
-    c.inputs[1] = Some(Input { secret: alice, rho: rho(17), value: 5, index: 2, path: p[2] });
+    let (_, p) = (0, paths(&[leaf(&test_owner(&alice), &rho(11), F::from_u32(ETH), 70), leaf(&test_owner(&alice), &rho(14), F::from_u32(ETH), 30), leaf(&test_owner(&digest(2)), &rho(17), F::from_u32(ETH), 5)]).0);
+    c.inputs[1] = Some(Input { spend: alice, bind_hash: bind_hash(&test_bind(&alice)), rho: rho(17), value: 5, index: 2, path: p[2] });
     c.outputs[1].as_mut().unwrap().value = 5;
     c.restate();
     assert!(!holds(&c));
@@ -125,7 +165,7 @@ fn dishonest_spends_are_refused() {
     assert!(!holds_trace(&t, &c.s));
     // the nullifier of another position
     let mut c = honest();
-    c.s.nf[0] = nullifier(&alice, 5);
+    c.s.nf[0] = nullifier(&nullifier_key(&alice), 5);
     assert!(!holds(&c));
     // ETH notes passed off as TAC
     let mut c = honest();
@@ -138,8 +178,8 @@ fn dishonest_spends_are_refused() {
     let r = OUT_ROW;
     let o = c.outputs[0].as_ref().unwrap();
     let mut input = [F::ZERO; 16];
-    input[..8].copy_from_slice(&o.owner);
-    input[8..11].copy_from_slice(&o.rho);
+    input[..8].copy_from_slice(&salted(&o.owner, &o.rho));
+    input[8..11].copy_from_slice(&o.rho[..3]);
     input[11] = c.s.asset;
     input[12] = F::from_u32(60 + (1 << 16));
     input[13] = F::NEG_ONE;
@@ -628,7 +668,7 @@ mod with_the_block_program {
         let (alice, bob) = (digest(1), digest(2));
 
         // block 1: alice deposits 100,000 ETH units into one note, buying as many shares (the first rate is one)
-        let note = Output { owner: owner_of(&alice), rho: rho(5), value: 100_000 };
+        let note = Output { owner: test_owner(&alice), rho: rho(5), value: 100_000 };
         let leaf0 = leaf(&note.owner, &note.rho, eth, 100_000);
         let memo = vec![7u8; blk::MEMO_LEN];
         let d1 = SpendData { memo_hashes: [blk::memo_hash(&memo), Z], dest: Dest::None, amounts: [100_000, 0], salt: [1; 32] };
@@ -641,8 +681,8 @@ mod with_the_block_program {
         // block 2: she spends it against the tree the block program built: 60,000 to bob, 29,000 back, 10,000 shares out to an
         // address (9,990 units, less the exit fee) and ETH's least fee of 1,000 shares
         let path: [Digest; DEPTH] = core::array::from_fn(|d| zeros()[d]);
-        let input = Input { secret: alice, rho: rho(5), value: 100_000, index: 0, path };
-        let outs = [Output { owner: owner_of(&bob), rho: rho(8), value: 60_000 }, Output { owner: owner_of(&alice), rho: rho(9), value: 29_000 }];
+        let input = Input { spend: alice, bind_hash: bind_hash(&test_bind(&alice)), rho: rho(5), value: 100_000, index: 0, path };
+        let outs = [Output { owner: test_owner(&bob), rho: rho(8), value: 60_000 }, Output { owner: test_owner(&alice), rho: rho(9), value: 29_000 }];
         let leaves = outs.clone().map(|o| leaf(&o.owner, &o.rho, eth, o.value));
         let memos = [vec![1u8; blk::MEMO_LEN], vec![2u8; blk::MEMO_LEN]];
         let d2 = SpendData { memo_hashes: [blk::memo_hash(&memos[0]), blk::memo_hash(&memos[1])], dest: Dest::Address(BOB), amounts: [0, 9_990], salt: [2; 32] };
@@ -650,7 +690,7 @@ mod with_the_block_program {
             root: state.notes.root,
             body: Z,
             asset: blk::ETH_ASSET,
-            nf: [word_of(&nullifier(&alice, 0)), Z],
+            nf: [word_of(&nullifier(&nullifier_key(&alice), 0)), Z],
             out: [word_of(&leaves[0]), word_of(&leaves[1])],
             dep: 0,
             exit: 10_000,
@@ -672,7 +712,7 @@ mod with_the_block_program {
         let lists = land(&mut state, &mut nfs, &[SpendIn { publics: s2.publics(), proof: p2, data: d2 }], 2).unwrap();
         assert_eq!(lists.exits, vec![blk::exit_record(&blk::ETH_ASSET, 9_990, &BOB)]);
         assert_eq!(lists.outputs.len(), 2);
-        assert!(lists.nullifiers.contains(&word_of(&nullifier(&alice, 0))));
+        assert!(lists.nullifiers.contains(&word_of(&nullifier(&nullifier_key(&alice), 0))));
         assert_eq!(state.notes.len, 3);
     }
 }

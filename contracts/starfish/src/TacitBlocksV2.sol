@@ -269,9 +269,10 @@ contract TacitBlocksV2 {
         uint40 boundAt;
     }
 
-    /// @notice Each owner key's binding, and the spend secret its binding revealed.
+    /// @notice Each owner key's binding, and the nullifier key its binding revealed (what names its notes' nullifiers; it spends
+    ///         nothing, which takes the spend key it hashes).
     mapping(bytes32 => Binding) public bindings;
-    mapping(bytes32 => bytes32) public secretOf;
+    mapping(bytes32 => bytes32) public nullifierKeyOf;
     /// @notice Nullifiers of the notes that have exited.
     mapping(bytes32 => bool) public exited;
 
@@ -376,7 +377,7 @@ contract TacitBlocksV2 {
     /// which shows the nullifier never entered: the note was never spent.
     struct ExodusNote {
         bytes32 asset;
-        uint256[3] rho;
+        uint256[6] rho;
         uint256 value;
         uint256 position;
         bytes32[32] siblings;
@@ -1022,38 +1023,41 @@ contract TacitBlocksV2 {
         return abi.decode(r, (uint256));
     }
 
-    /// @notice Commits to binding a spend secret's notes to an address: `commitment` is keccak256(abi.encode(address(this), secret,
-    ///         to)), the chain's address, the secret and the address, each a 32-byte word. Anyone may commit at any time, before the
-    ///         freeze or after it; only the first time a commitment is made counts. It reveals nothing.
+    /// @notice Commits to binding an owner's notes to an address: `commitment` is keccak256(abi.encode(address(this), bindKey,
+    ///         nullifierKey, to)), the chain's address, the owner's bind key and nullifier key and the address, each a 32-byte word.
+    ///         Anyone may commit at any time, before the freeze or after it; only the first time a commitment is made counts. It
+    ///         reveals nothing.
     function commit(bytes32 commitment) external {
         if (commits[commitment] == 0) commits[commitment] = block.timestamp;
         emit Committed(commitment);
     }
 
-    /// @notice After the freeze, binds the notes of the owner key `secret` gives (`owner_of`) to `to`: anyone may reveal a
-    ///         commitment made at least REVEAL_DELAY before. It binds an owner bound to nothing, or replaces a binding made from a later
-    ///         commitment, at any time: the earliest commitment revealed holds the binding. One who copies a secret off a reveal
+    /// @notice After the freeze, binds the notes of the owner key `bindKey` and `nullifierKey` give (`ownerOf`:
+    ///         compress(compress(bindKey, [4, 0, …]), nullifierKey)) to `to`: anyone may reveal a commitment made at least REVEAL_DELAY
+    ///         before. The two keys spend nothing (a spend proves knowledge of the spend key the nullifier key hashes), on this
+    ///         deployment or any other; they name the owner's nullifiers, which every exit must, and so link its spends. It binds an owner bound to nothing, or replaces a binding made from a later
+    ///         commitment, at any time: the earliest commitment revealed holds the binding. One who copies the keys off a reveal
     ///         (here, or on another deployment the seed's notes share it with) commits only after seeing it, so the owner's
-    ///         commitment, made before it revealed the secret anywhere, is the earlier: the copier cannot bind over the owner, and
+    ///         commitment, made before it revealed the keys anywhere, is the earlier: the copier cannot bind over the owner, and
     ///         a binding the copier made first is the owner's to take back whenever it binds. What paid to the copier's binding
     ///         before then stays paid, and only a note whose opening the copier knows (one it sent) can have paid. `to` must be an
     ///         address that can pass a payout on: not zero, this contract or a token it holds.
-    function bind(bytes32 secret, address to) external {
+    function bind(bytes32 bindKey, bytes32 nullifierKey, address to) external {
         if (!frozen) revert NotFrozen();
         if (to == address(0) || _deadEnd(to)) revert BadAddress(0);
-        uint256 t = commits[keccak256(abi.encode(address(this), secret, to))];
+        uint256 t = commits[keccak256(abi.encode(address(this), bindKey, nullifierKey, to))];
         if (t == 0 || block.timestamp < t + REVEAL_DELAY) revert TooSoon();
-        bytes32 owner = HASHER.ownerOf(secret);
+        bytes32 owner = HASHER.ownerOf(bindKey, nullifierKey);
         Binding memory b = bindings[owner];
         if (b.to != address(0) && t >= b.committedAt) revert AlreadyBound();
         bindings[owner] = Binding(to, uint40(t), uint40(block.timestamp));
-        secretOf[owner] = secret;
+        nullifierKeyOf[owner] = nullifierKey;
         emit Bound(owner, to, t);
     }
 
     /// @notice After the freeze, pays out unspent notes of `owner` to the address it is bound to, once the binding is BIND_SETTLE
     ///         old; anyone may send it, with one note or many. Each note must be in the frozen note tree at its position under the
-    ///         opening given, and its nullifier, `nullifier(secret, position)`, neither in the frozen nullifier tree nor exited. A
+    ///         opening given, and its nullifier, `nullifier(nullifierKey, position)`, neither in the frozen nullifier tree nor exited. A
     ///         note pays its shares at the frozen pool's rate, value × (pool + VIRTUAL) / (shares + VIRTUAL) value units rounded
     ///         down, with no fee, scaled by the share of the pool's worth the freeze set aside (all of it unless the chain held
     ///         less), credited to `owed` for `withdraw`.
@@ -1063,23 +1067,23 @@ contract TacitBlocksV2 {
         address to = b.to;
         if (to == address(0) || block.timestamp < uint256(b.boundAt) + BIND_SETTLE) revert NotBound();
         if (notes.length == 0) revert BadValue();
-        bytes32 secret = secretOf[owner];
+        bytes32 nk = nullifierKeyOf[owner];
         // a note exited already paid this same binding, whoever sent its exit: it is passed over, so one sent ahead of a batch does
         // not undo the rest of it, and only a call that pays nothing at all is refused
         uint256 paid;
         for (uint256 i; i < notes.length; ++i) {
-            if (_exit(owner, secret, to, notes[i])) ++paid;
+            if (_exit(owner, nk, to, notes[i])) ++paid;
         }
         if (paid == 0) revert AlreadyExited();
     }
 
     /// @dev One note's exit; false when its nullifier has exited already.
-    function _exit(bytes32 owner, bytes32 secret, address to, ExodusNote calldata n) internal returns (bool) {
+    function _exit(bytes32 owner, bytes32 nk, address to, ExodusNote calldata n) internal returns (bool) {
         bytes32 asset = n.asset;
         if (!_isAsset(asset)) revert BadAsset(asset);
         if (n.value == 0) revert BadValue();
         if (n.position >= exodusNotes) revert BadNote();
-        bytes32 nf = HASHER.nullifier(secret, n.position);
+        bytes32 nf = HASHER.nullifier(nk, n.position);
         if (exited[nf]) return false;
         if (HASHER.noteRoot(HASHER.leaf(owner, n.rho, uint256(asset), n.value), n.position, n.siblings) != noteRoot) revert BadNote();
         // the record just below the nullifier is in the frozen tree and points past it: the nullifier never entered

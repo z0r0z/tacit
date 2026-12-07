@@ -194,9 +194,9 @@ contract TacitBlocksV2ExodusInvariant is ExodusWorld {
         chain.commit(commitmentOf(secretOf(2), carolOut));
         _freeze();
         assertLt(chain.exodusHeld(ETH), pool[0] * UNIT, "a shortfall");
-        chain.bind(secretOf(0), aliceOut);
-        chain.bind(secretOf(1), bobOut);
-        chain.bind(secretOf(2), carolOut);
+        chain.bind(secretOf(0), nkFor(secretOf(0)), aliceOut);
+        chain.bind(secretOf(1), nkFor(secretOf(1)), bobOut);
+        chain.bind(secretOf(2), nkFor(secretOf(2)), carolOut);
         vm.warp(now_() + chain.BIND_SETTLE());
 
         handler = new ExodusHandler(

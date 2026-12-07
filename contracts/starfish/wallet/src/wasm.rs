@@ -299,7 +299,8 @@ impl WalletJs {
     }
 
     /// Exodus (`TacitBlocksV2.freeze`): the `commit` call that commits to bind the wallet's notes to `to`. Commit on every deployment
-    /// the seed holds notes on before binding on any: binding reveals the spend secret they all share.
+    /// the seed holds notes on before binding on any: binding reveals the bind key and nullifier key they all share (which
+    /// spend nothing, but link the seed's spends and open its other deployments' exodus to a copier who commits first).
     #[wasm_bindgen(js_name = exodusCommitCall)]
     pub fn exodus_commit_call(&self, to: &[u8]) -> Result<Vec<u8>, JsError> {
         self.0.exodus_commit_call(eth_address(to)?).map_err(err)
@@ -316,7 +317,7 @@ impl WalletJs {
         Ok(format!("[{}]", items.join(",")))
     }
 
-    /// The `bind` call, which reveals the spend secret. `elsewhere` is as `exodusCommitCalls` took it, and `reads` what each of those
+    /// The `bind` call, which reveals the bind key and the nullifier key (never the spend secret). `elsewhere` is as `exodusCommitCalls` took it, and `reads` what each of those
     /// deployments (this one too) says at one block its chain has settled, 45 bytes each: the chain id (u64 BE), the landing contract,
     /// `commits(c)` for the commitment `exodusCommitCalls` sent there (u64 BE), the block's time (u64 BE) and `frozen()` (one byte, 0
     /// or 1). It refuses until every commitment is mined in a block before the one read, this chain is frozen and its commitment is an

@@ -110,8 +110,8 @@ pub fn blocks_for(n: usize, chain_id: u64, lander: &[u8; 20], times: [u64; 2]) -
     let mut own = vec![];
     let mut notes = vec![];
     for i in 0..n as u32 {
-        let (secret, rho, value) = (d(1000 + i), [F::from_u32(i), F::from_u32(7), F::from_u32(9)], 100_000 + i as u64);
-        let note = Output { owner: owner_of(&secret), rho, value };
+        let (secret, rho, value) = (d(1000 + i), [F::from_u32(i), F::from_u32(7), F::from_u32(9), F::from_u32(i), F::from_u32(3), F::from_u32(4)], 100_000 + i as u64);
+        let note = Output { owner: test_owner(&secret), rho, value };
         let lf = leaf(&note.owner, &rho, eth, value);
         let memo = vec![i as u8; blk::MEMO_LEN];
         let data = SpendData { memo_hashes: [blk::memo_hash(&memo), Z], dest: Dest::None, amounts: [value, 0], salt: [i as u8; 32] };
@@ -127,11 +127,11 @@ pub fn blocks_for(n: usize, chain_id: u64, lander: &[u8; 20], times: [u64; 2]) -
     for (i, (secret, rho, value, lf)) in notes.iter().enumerate() {
         let i = i as u32;
         let index = c.leaves.iter().position(|l| l == lf).unwrap();
-        let input = Input { secret: *secret, rho: *rho, value: *value, index: index as u32, path: c.path(index) };
+        let input = Input { spend: *secret, bind_hash: bind_hash(&test_bind(&secret)), rho: *rho, value: *value, index: index as u32, path: c.path(index) };
         // after the deposits the rate is one: 10,000 shares are worth 10,000 units and pay 9,990 less the exit fee
         let (exit, paid, fee) = if i % 2 == 0 { (10_000, 9_990, 1_000) } else { (0, 0, 2_000) };
-        let o0 = Output { owner: owner_of(&d(2000 + i)), rho: [F::from_u32(i), F::from_u32(8), F::ONE], value: 60 };
-        let o1 = Output { owner: owner_of(secret), rho: [F::from_u32(i), F::from_u32(8), F::TWO], value: value - 60 - exit - fee };
+        let o0 = Output { owner: test_owner(&d(2000 + i)), rho: [F::from_u32(i), F::from_u32(8), F::ONE, F::from_u32(i), F::from_u32(5), F::ONE], value: 60 };
+        let o1 = Output { owner: test_owner(&secret), rho: [F::from_u32(i), F::from_u32(8), F::TWO, F::from_u32(i), F::from_u32(5), F::TWO], value: value - 60 - exit - fee };
         let leaves = [&o0, &o1].map(|o| leaf(&o.owner, &o.rho, eth, o.value));
         let memos = [vec![1u8; blk::MEMO_LEN], vec![2u8; blk::MEMO_LEN]];
         let data = SpendData {
@@ -144,7 +144,7 @@ pub fn blocks_for(n: usize, chain_id: u64, lander: &[u8; 20], times: [u64; 2]) -
             root: c.state.notes.root,
             body: Z,
             asset: blk::ETH_ASSET,
-            nf: [word_of(&nullifier(secret, index as u32)), Z],
+            nf: [word_of(&nullifier(&nullifier_key(&secret), index as u32)), Z],
             out: [word_of(&leaves[0]), word_of(&leaves[1])],
             dep: 0,
             exit,

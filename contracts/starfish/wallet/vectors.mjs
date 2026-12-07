@@ -20,7 +20,8 @@ const G = secp.ProjectivePoint.BASE;
 const seed = new Uint8Array(32).fill(7);
 const scanPub = G.multiply(scalar(prf64(seed, 'tacit-v2-scan'))).toRawBytes(true);
 const kem = ml_kem768.keygen(prf64(seed, 'tacit-v2-kem'));
-assert.equal(felts(prf64(seed, 'tacit-v2-spend-secret'), 8), '314271485 95950990 617308498 1058280305 1040233979 1803321624 1080527644 1542096777');
+assert.equal(felts(prf64(seed, 'tacit-v2-spend-key'), 8), '114972297 679666205 2062615749 445999138 541355406 880564598 908948928 1737438543');
+assert.equal(felts(prf64(seed, 'tacit-v2-bind-key'), 8), '1735529567 73867338 2110205090 931777025 565864425 1108492355 1272220913 1815691032');
 assert.equal(bytesToHex(scanPub), '0349aeef329bbc7c14fdc0196e7bd03e5cc7091ad57e667b7e551a41e033e0f7e0');
 assert.equal(bytesToHex(sha256(kem.publicKey)), 'c8d24b2ecc93fd0d604580a1dd786ab3f2b2a2189ec587c6ab65ec93b11bf4be');
 
@@ -40,6 +41,6 @@ const memo = concatBytes(ct, epk, vct, tag, tail);
 assert.equal(memo.length, 1152);
 assert.equal(bytesToHex(sha256(memo)), 'ba94c79957943bc37deda2b52029fcd42af850324c1b90ca8ae4e65d0da66cb6');
 assert.equal(bytesToHex(s), 'b489e3b979e4169bb799880add27c00db7b7eb95d9386156a639ea50de07481d');
-assert.equal(felts(prf(s, 'tacit-v2-rho'), 3), '919729587 781732240 2119997164');
+assert.equal(felts(prf64(s, 'tacit-v2-rho'), 6), '1313430864 898661114 750883697 1732845639 273322 523432557');
 assert.equal(bytesToHex(ml_kem768.decapsulate(ct, kem.secretKey)), bytesToHex(kss));
 console.log('the wallet vectors agree with noble');

@@ -4,14 +4,24 @@
 //!
 //! Every row is one Poseidon2 permutation (Plonky3's own Poseidon2 AIR on the first `P2_COLS` columns). Fixed (preprocessed)
 //! columns pin what each row is:
-//! - each input slot, 35 rows: the owner key from the secret, the leaf, 32 Merkle steps up to the root, the nullifier;
+//! - each input slot, 37 rows: the nullifier key from the spend key, the owner key, the salted owner, the leaf, 32 Merkle steps
+//!   up to the root, the nullifier;
 //! - each output slot, one row: its leaf;
 //! - the remaining rows only have to be permutations.
 //!
 //! Hashes. `compress(a, b)` is the first half of the permutation of a ‖ b (Plonky3's truncated-permutation compression).
-//! A tree node is `compress(left, right)`; every path is 32 steps, so a leaf is only ever read at the bottom. A note's owner key
-//! is `compress(secret, [1, 0..])`, its leaf `compress(owner, [rho0, rho1, rho2, asset, v0, v1, v2, v3])` with the value as four
-//! 16-bit limbs, and its nullifier `compress(secret, [2, pos_lo, pos_hi, 0..])` from its position in the tree.
+//! A tree node is `compress(left, right)`; every path is 32 steps, so a leaf is only ever read at the bottom.
+//!
+//! Keys. An owner holds two secrets: a spend key, which no one but its holder ever sees, and a bind key, which an exodus reveals
+//! on chain. The nullifier key is `compress(spend, [3, 0..])` and the bind hash `compress(bind, [4, 0..])`; a note's owner key is
+//! `compress(bind_hash, nullifier_key)`, so it names both halves, and a spend proves knowledge of the spend key alone (the bind hash
+//! is a witness). A note's nullifier is `compress(nullifier_key, [2, pos_lo, pos_hi, 0..])` from its position in the tree: the
+//! spend key's alone, so the bind key neither spends a note nor names its nullifier. An exodus reveals the bind key and the
+//! nullifier key; with both, anyone can work out the owner's nullifiers (which the exit must, to refuse a note already spent), but
+//! no one can spend, which needs a preimage of the nullifier key.
+//!
+//! A note's randomness rho is six elements (about 186 bits). Its leaf is `compress(salted, [rho0, rho1, rho2, asset, v0, v1, v2,
+//! v3])` with the value as four 16-bit limbs, where `salted = compress(owner, [rho3, rho4, rho5, 5, 0..])`.
 //!
 //! Values are checked over the integers: every limb of a note's value is decomposed into 16 bits, the four running sums
 //! (inputs minus outputs) are carried limb by limb with carries in [-3, 4], and no sum comes near the field's size, so the
@@ -59,8 +69,15 @@ type P2Consts = RoundConstants<F, 16, HALF_FULL_ROUNDS, PARTIAL_ROUNDS>;
 
 /// Levels of the note tree.
 pub const DEPTH: usize = 32;
-pub const TAG_OWNER: u32 = 1;
 pub const TAG_NULLIFIER: u32 = 2;
+/// The nullifier key from the spend key.
+pub const TAG_NK: u32 = 3;
+/// The bind hash from the bind key.
+pub const TAG_BIND: u32 = 4;
+/// The salted owner: the owner key with rho's last three elements.
+pub const TAG_NOTE: u32 = 5;
+/// Elements of a note's randomness.
+pub const RHO: usize = 6;
 
 // ──────────────────── the hash ────────────────────
 
@@ -86,8 +103,40 @@ pub fn node(left: &Digest, right: &Digest) -> Digest {
     compress(left, right)
 }
 
-pub fn owner_of(secret: &Digest) -> Digest {
-    compress(secret, &[F::from_u32(TAG_OWNER), F::ZERO, F::ZERO, F::ZERO, F::ZERO, F::ZERO, F::ZERO, F::ZERO])
+fn tagged(x: &Digest, tag: u32) -> Digest {
+    compress(x, &[F::from_u32(tag), F::ZERO, F::ZERO, F::ZERO, F::ZERO, F::ZERO, F::ZERO, F::ZERO])
+}
+
+/// The nullifier key a spend key gives: what names a note's nullifiers, and the owner key's right half.
+pub fn nullifier_key(spend: &Digest) -> Digest {
+    tagged(spend, TAG_NK)
+}
+
+/// The bind hash a bind key gives: the owner key's left half.
+pub fn bind_hash(bind: &Digest) -> Digest {
+    tagged(bind, TAG_BIND)
+}
+
+/// The owner key of a bind hash and a nullifier key.
+pub fn owner_from(bind_hash: &Digest, nk: &Digest) -> Digest {
+    compress(bind_hash, nk)
+}
+
+/// The owner key of a bind key and a spend key.
+pub fn owner_of(bind: &Digest, spend: &Digest) -> Digest {
+    owner_from(&bind_hash(bind), &nullifier_key(spend))
+}
+
+/// A bind key for a spend key, in tests and benches only (a wallet derives both from its seed, apart).
+#[cfg(any(test, feature = "bench"))]
+pub fn test_bind(spend: &Digest) -> Digest {
+    tagged(spend, 99)
+}
+
+/// The owner key of a spend key and its `test_bind`.
+#[cfg(any(test, feature = "bench"))]
+pub fn test_owner(spend: &Digest) -> Digest {
+    owner_of(&test_bind(spend), spend)
 }
 
 /// A u64 as four 16-bit limbs, least significant first.
@@ -95,13 +144,19 @@ pub fn limbs(v: u64) -> [F; 4] {
     [0, 1, 2, 3].map(|k| F::from_u32(((v >> (16 * k)) & 0xffff) as u32))
 }
 
-pub fn leaf(owner: &Digest, rho: &[F; 3], asset: F, value: u64) -> Digest {
-    let v = limbs(value);
-    compress(owner, &[rho[0], rho[1], rho[2], asset, v[0], v[1], v[2], v[3]])
+/// The owner key salted with rho's last three elements: the leaf's left half.
+pub fn salted(owner: &Digest, rho: &[F; RHO]) -> Digest {
+    compress(owner, &[rho[3], rho[4], rho[5], F::from_u32(TAG_NOTE), F::ZERO, F::ZERO, F::ZERO, F::ZERO])
 }
 
-pub fn nullifier(secret: &Digest, index: u32) -> Digest {
-    compress(secret, &[F::from_u32(TAG_NULLIFIER), F::from_u32(index & 0xffff), F::from_u32(index >> 16), F::ZERO, F::ZERO, F::ZERO, F::ZERO, F::ZERO])
+pub fn leaf(owner: &Digest, rho: &[F; RHO], asset: F, value: u64) -> Digest {
+    let v = limbs(value);
+    compress(&salted(owner, rho), &[rho[0], rho[1], rho[2], asset, v[0], v[1], v[2], v[3]])
+}
+
+/// A note's nullifier, from the nullifier key (`nullifier_key` of the spend key) and the note's position.
+pub fn nullifier(nk: &Digest, index: u32) -> Digest {
+    compress(nk, &[F::from_u32(TAG_NULLIFIER), F::from_u32(index & 0xffff), F::from_u32(index >> 16), F::ZERO, F::ZERO, F::ZERO, F::ZERO, F::ZERO])
 }
 
 /// The empty subtree roots, the empty leaf (zero) first.
@@ -118,14 +173,15 @@ pub fn zeros() -> &'static [Digest; DEPTH + 1] {
 
 // ──────────────────── the layout ────────────────────
 
-/// Rows of an input slot: owner key, leaf, 32 Merkle steps, nullifier.
-const IN_ROWS: usize = DEPTH + 3;
+/// Rows of an input slot: nullifier key, owner key, salted owner, leaf, 32 Merkle steps, nullifier.
+const IN_ROWS: usize = DEPTH + 5;
 /// The first output slot's row.
 const OUT_ROW: usize = 2 * IN_ROWS;
 pub const ROWS: usize = 128;
 pub const LOG_ROWS: usize = 7;
 
 // Preprocessed columns.
+/// The owner key: compress(bind hash, nullifier key).
 const Q_OWNER: usize = 0;
 const Q_IN_LEAF: usize = 1;
 const Q_PATH: usize = 2;
@@ -144,22 +200,28 @@ const Q_CARRY: usize = 9;
 const Q_SIGN: usize = 10;
 /// Every row but the first: the running sums move on from the row before.
 const Q_NOT_FIRST: usize = 11;
-pub const PREP_WIDTH: usize = 12;
+/// The nullifier key from the spend key, the slot's first row.
+const Q_NK: usize = 12;
+/// The salted owner: the owner row's output with rho's last three elements.
+const Q_SALT: usize = 13;
+pub const PREP_WIDTH: usize = 14;
 
 pub fn layout() -> RowMajorMatrix<F> {
     let mut m = vec![F::ZERO; ROWS * PREP_WIDTH];
     let mut set = |r: usize, c: usize, v: F| m[r * PREP_WIDTH + c] = v;
     for s in 0..2 {
         let b = s * IN_ROWS;
-        set(b, Q_OWNER, F::ONE);
-        set(b + 1, Q_IN_LEAF, F::ONE);
-        set(b + 1, Q_SIGN, F::ONE);
+        set(b, Q_NK, F::ONE);
+        set(b + 1, Q_OWNER, F::ONE);
+        set(b + 2, Q_SALT, F::ONE);
+        set(b + 3, Q_IN_LEAF, F::ONE);
+        set(b + 3, Q_SIGN, F::ONE);
         for d in 0..DEPTH {
-            set(b + 2 + d, Q_PATH, F::ONE);
-            set(b + 2 + d, if d < 16 { Q_WLO } else { Q_WHI }, F::from_u32(1 << (d % 16)));
+            set(b + 4 + d, Q_PATH, F::ONE);
+            set(b + 4 + d, if d < 16 { Q_WLO } else { Q_WHI }, F::from_u32(1 << (d % 16)));
         }
-        set(b + 1 + DEPTH, Q_ROOT, F::ONE);
-        set(b + 2 + DEPTH, Q_NF, F::ONE);
+        set(b + 3 + DEPTH, Q_ROOT, F::ONE);
+        set(b + 4 + DEPTH, Q_NF, F::ONE);
         for r in b + 1..b + IN_ROWS {
             set(r, Q_CARRY, F::ONE);
         }
@@ -186,6 +248,7 @@ const P2_COLS: usize = num_cols::<16, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL_ROU
 /// The permutation's output: the last full round's post-state, the last 16 of its columns.
 const OUT: usize = P2_COLS - 16;
 const C_BIT: usize = P2_COLS;
+/// The slot's nullifier key.
 const C_SEC: usize = C_BIT + 1;
 const C_LIVE: usize = C_SEC + 8;
 const C_OLIVE: usize = C_LIVE + 1;
@@ -260,16 +323,27 @@ impl<AB: AirBuilder<F = F>> Air<AB> for SpendAir {
         let c = |v: u32| -> AB::Expr { AB::Expr::from_u32(v) };
         let one = || AB::Expr::ONE;
 
-        // An owner row hashes the secret with the owner tag; the slot keeps the secret, and its position starts at zero.
-        builder.assert_zero(q(Q_OWNER) * (x(8) - c(TAG_OWNER)));
+        // A nullifier-key row hashes the spend key with its tag; the slot keeps the nullifier key, and its position starts at zero.
+        builder.assert_zero(q(Q_NK) * (x(8) - c(TAG_NK)));
         for j in 9..16 {
-            builder.assert_zero(q(Q_OWNER) * x(j));
+            builder.assert_zero(q(Q_NK) * x(j));
         }
         for j in 0..8 {
-            builder.assert_zero(q(Q_OWNER) * (x(C_SEC + j) - x(j)));
+            builder.assert_zero(q(Q_NK) * (x(C_SEC + j) - x(OUT + j)));
         }
-        builder.assert_zero(q(Q_OWNER) * x(C_PLO));
-        builder.assert_zero(q(Q_OWNER) * x(C_PHI));
+        builder.assert_zero(q(Q_NK) * x(C_PLO));
+        builder.assert_zero(q(Q_NK) * x(C_PHI));
+
+        // An owner row hashes a bind hash (any: a witness) with the slot's nullifier key.
+        for j in 0..8 {
+            builder.assert_zero(q(Q_OWNER) * (x(8 + j) - x(C_SEC + j)));
+        }
+
+        // A salted-owner row hashes rho's last three elements and the note tag in after the owner key.
+        builder.assert_zero(q(Q_SALT) * (x(11) - c(TAG_NOTE)));
+        for j in 12..16 {
+            builder.assert_zero(q(Q_SALT) * x(j));
+        }
 
         // A leaf names the spend's asset and its value as four 16-bit limbs.
         let leaf_row = q(Q_IN_LEAF) + q(Q_OUT_LEAF);
@@ -292,7 +366,7 @@ impl<AB: AirBuilder<F = F>> Air<AB> for SpendAir {
             builder.assert_zero(q(Q_ROOT) * x(C_LIVE) * (x(OUT + j) - p(PV_ROOT + j)));
         }
 
-        // A nullifier row hashes the slot's secret with the nullifier tag and the position, and is the public nullifier; an
+        // A nullifier row hashes the slot's nullifier key with the nullifier tag and the position, and is the public nullifier; an
         // empty slot's public nullifier is zero.
         for j in 0..8 {
             builder.assert_zero(q(Q_NF) * (x(j) - x(C_SEC + j)));
@@ -327,11 +401,12 @@ impl<AB: AirBuilder<F = F>> Air<AB> for SpendAir {
 
         // Row to row, each gated by the row written into (all zero on row 0).
         for j in 0..8 {
-            // a leaf's owner key is the owner row's output
+            // a salted owner is the owner row's output, and a leaf's is the salted-owner row's
+            builder.assert_zero(qy(Q_SALT) * (y(j) - x(OUT + j)));
             builder.assert_zero(qy(Q_IN_LEAF) * (y(j) - x(OUT + j)));
             // a Merkle step hashes the row before's output with its sibling, on the side its bit says
             builder.assert_zero(qy(Q_PATH) * ((one() - y(C_BIT)) * (y(j) - x(OUT + j)) + y(C_BIT) * (y(8 + j) - x(OUT + j))));
-            // an input slot keeps its secret
+            // an input slot keeps its nullifier key
             builder.assert_zero(qy(Q_CARRY) * (y(C_SEC + j) - x(C_SEC + j)));
         }
         builder.assert_zero(qy(Q_CARRY) * (y(C_LIVE) - x(C_LIVE)));
@@ -355,12 +430,13 @@ impl<AB: AirBuilder<F = F>> Air<AB> for SpendAir {
 
 // ──────────────────── the witness and the trace ────────────────────
 
-/// A note an input slot spends: its owner's secret, its randomness, its value, its position and its path (siblings from the
-/// leaf level up).
+/// A note an input slot spends: its owner's spend key and bind hash, its randomness, its value, its position and its path
+/// (siblings from the leaf level up).
 #[derive(Clone, Debug)]
 pub struct Input {
-    pub secret: Digest,
-    pub rho: [F; 3],
+    pub spend: Digest,
+    pub bind_hash: Digest,
+    pub rho: [F; RHO],
     pub value: u64,
     pub index: u32,
     pub path: [Digest; DEPTH],
@@ -370,7 +446,7 @@ pub struct Input {
 #[derive(Clone, Debug)]
 pub struct Output {
     pub owner: Digest,
-    pub rho: [F; 3],
+    pub rho: [F; RHO],
     pub value: u64,
 }
 
@@ -395,7 +471,7 @@ impl Statement {
             root,
             body,
             asset,
-            nf: [0, 1].map(|s| inputs[s].as_ref().map_or([F::ZERO; 8], |i| nullifier(&i.secret, i.index))),
+            nf: [0, 1].map(|s| inputs[s].as_ref().map_or([F::ZERO; 8], |i| nullifier(&nullifier_key(&i.spend), i.index))),
             out: [0, 1].map(|s| outputs[s].as_ref().map_or([F::ZERO; 8], |o| leaf(&o.owner, &o.rho, asset, o.value))),
             dep,
             exit,
@@ -442,11 +518,12 @@ pub fn check(inputs: &[Option<Input>; 2], outputs: &[Option<Output>; 2], s: &Sta
     for (k, input) in inputs.iter().enumerate() {
         match input {
             Some(i) => {
-                let mut cur = leaf(&owner_of(&i.secret), &i.rho, s.asset, i.value);
+                let nk = nullifier_key(&i.spend);
+                let mut cur = leaf(&owner_from(&i.bind_hash, &nk), &i.rho, s.asset, i.value);
                 for (d, sib) in i.path.iter().enumerate() {
                     cur = if (i.index >> d) & 1 == 0 { node(&cur, sib) } else { node(sib, &cur) };
                 }
-                if cur != s.root || nullifier(&i.secret, i.index) != s.nf[k] {
+                if cur != s.root || nullifier(&nk, i.index) != s.nf[k] {
                     return Err("an input is not in the tree at the statement's root, or its nullifier is not the statement's");
                 }
             }
@@ -486,14 +563,17 @@ pub fn build(inputs: &[Option<Input>; 2], outputs: &[Option<Output>; 2], s: &Sta
     let z = [F::ZERO; 8];
     for s_i in 0..2 {
         let b = s_i * IN_ROWS;
-        let (secret, rho, value, index, path, live) = match &inputs[s_i] {
-            Some(i) => (i.secret, i.rho, i.value, i.index, i.path, true),
-            None => (z, [F::ZERO; 3], 0, 0, [z; DEPTH], false),
+        let (spend, bh, rho, value, index, path, live) = match &inputs[s_i] {
+            Some(i) => (i.spend, i.bind_hash, i.rho, i.value, i.index, i.path, true),
+            None => (z, z, [F::ZERO; RHO], 0, 0, [z; DEPTH], false),
         };
-        let owner = put(&mut t, b, [secret[0], secret[1], secret[2], secret[3], secret[4], secret[5], secret[6], secret[7], F::from_u32(TAG_OWNER), F::ZERO, F::ZERO, F::ZERO, F::ZERO, F::ZERO, F::ZERO, F::ZERO]);
+        let cat = |a: &Digest, b: [F; 8]| -> [F; 16] { core::array::from_fn(|k| if k < 8 { a[k] } else { b[k - 8] }) };
+        let nk = put(&mut t, b, cat(&spend, [F::from_u32(TAG_NK), F::ZERO, F::ZERO, F::ZERO, F::ZERO, F::ZERO, F::ZERO, F::ZERO]));
+        let owner = put(&mut t, b + 1, cat(&bh, nk));
+        let salt = put(&mut t, b + 2, cat(&owner, [rho[3], rho[4], rho[5], F::from_u32(TAG_NOTE), F::ZERO, F::ZERO, F::ZERO, F::ZERO]));
         let v = limbs(value);
-        let mut cur = put(&mut t, b + 1, [owner[0], owner[1], owner[2], owner[3], owner[4], owner[5], owner[6], owner[7], rho[0], rho[1], rho[2], s.asset, v[0], v[1], v[2], v[3]]);
-        bits(&mut t, b + 1, value);
+        let mut cur = put(&mut t, b + 3, cat(&salt, [rho[0], rho[1], rho[2], s.asset, v[0], v[1], v[2], v[3]]));
+        bits(&mut t, b + 3, value);
         let (mut lo, mut hi) = (0u32, 0u32);
         for (d, sib) in path.iter().enumerate() {
             let bit = (index >> d) & 1;
@@ -501,22 +581,22 @@ pub fn build(inputs: &[Option<Input>; 2], outputs: &[Option<Output>; 2], s: &Sta
             let (left, right) = if bit == 0 { (&cur, sib) } else { (sib, &cur) };
             input[..8].copy_from_slice(left);
             input[8..].copy_from_slice(right);
-            cur = put(&mut t, b + 2 + d, input);
-            set(&mut t, b + 2 + d, C_BIT, F::from_u32(bit));
+            cur = put(&mut t, b + 4 + d, input);
+            set(&mut t, b + 4 + d, C_BIT, F::from_u32(bit));
             if d < 16 {
                 lo += bit << d;
             } else {
                 hi += bit << (d - 16);
             }
-            set(&mut t, b + 2 + d, C_PLO, F::from_u32(lo));
-            set(&mut t, b + 2 + d, C_PHI, F::from_u32(hi));
+            set(&mut t, b + 4 + d, C_PLO, F::from_u32(lo));
+            set(&mut t, b + 4 + d, C_PHI, F::from_u32(hi));
         }
         let _ = cur;
-        let _ = put(&mut t, b + 2 + DEPTH, [secret[0], secret[1], secret[2], secret[3], secret[4], secret[5], secret[6], secret[7], F::from_u32(TAG_NULLIFIER), F::from_u32(lo), F::from_u32(hi), F::ZERO, F::ZERO, F::ZERO, F::ZERO, F::ZERO]);
-        set(&mut t, b + 2 + DEPTH, C_PLO, F::from_u32(lo));
-        set(&mut t, b + 2 + DEPTH, C_PHI, F::from_u32(hi));
+        let _ = put(&mut t, b + 4 + DEPTH, cat(&nk, [F::from_u32(TAG_NULLIFIER), F::from_u32(lo), F::from_u32(hi), F::ZERO, F::ZERO, F::ZERO, F::ZERO, F::ZERO]));
+        set(&mut t, b + 4 + DEPTH, C_PLO, F::from_u32(lo));
+        set(&mut t, b + 4 + DEPTH, C_PHI, F::from_u32(hi));
         for r in b..b + IN_ROWS {
-            for (j, x) in secret.iter().enumerate() {
+            for (j, x) in nk.iter().enumerate() {
                 set(&mut t, r, C_SEC + j, *x);
             }
             set(&mut t, r, C_LIVE, F::from_bool(live));
@@ -524,12 +604,13 @@ pub fn build(inputs: &[Option<Input>; 2], outputs: &[Option<Output>; 2], s: &Sta
     }
     for s_o in 0..2 {
         let r = OUT_ROW + s_o;
-        let (owner, rho, value, live) = match &outputs[s_o] {
-            Some(o) => (o.owner, o.rho, o.value, true),
-            None => (z, [F::ZERO; 3], 0, false),
+        // an output's salted owner is a witness: the relation names no output's owner
+        let (salt, rho, value, live) = match &outputs[s_o] {
+            Some(o) => (salted(&o.owner, &o.rho), o.rho, o.value, true),
+            None => (z, [F::ZERO; RHO], 0, false),
         };
         let v = limbs(value);
-        let _ = put(&mut t, r, [owner[0], owner[1], owner[2], owner[3], owner[4], owner[5], owner[6], owner[7], rho[0], rho[1], rho[2], s.asset, v[0], v[1], v[2], v[3]]);
+        let _ = put(&mut t, r, [salt[0], salt[1], salt[2], salt[3], salt[4], salt[5], salt[6], salt[7], rho[0], rho[1], rho[2], s.asset, v[0], v[1], v[2], v[3]]);
         bits(&mut t, r, value);
         set(&mut t, r, C_OLIVE, F::from_bool(live));
     }
@@ -691,7 +772,7 @@ pub type VerifierKey = p3_uni_stark::PreprocessedVerifierKey<Config>;
 
 /// The fixed columns' Merkle root, as `derive_verifier_key` works it out (a test checks it): written down because working it out
 /// commits a 2048-row matrix, tens of millions of instructions in a zkVM, once per block.
-pub const FIXED_COLUMNS_ROOT: [u8; 32] = [0xfc, 0xd2, 0x15, 0xb0, 0xc1, 0xac, 0xb2, 0xe6, 0xd4, 0x6d, 0x04, 0xdf, 0x70, 0x83, 0xe0, 0x23, 0x71, 0xf2, 0x2b, 0x89, 0xf9, 0x81, 0xa4, 0xe2, 0xc2, 0xf7, 0x57, 0x30, 0xda, 0x3f, 0x39, 0xc4];
+pub const FIXED_COLUMNS_ROOT: [u8; 32] = [0xdd, 0x3b, 0x2f, 0xba, 0x07, 0x27, 0xdd, 0x5a, 0x20, 0xbd, 0xbf, 0x85, 0xf7, 0x24, 0xd5, 0x4b, 0xa9, 0xab, 0x76, 0x36, 0xa3, 0xa2, 0x4d, 0xef, 0xf7, 0x26, 0x6a, 0x4c, 0x77, 0x49, 0xe0, 0xaa];
 
 pub fn verifier_key() -> &'static VerifierKey {
     static K: OnceLock<VerifierKey> = OnceLock::new();

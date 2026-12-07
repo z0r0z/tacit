@@ -1,20 +1,22 @@
 //! Exodus: what a wallet sends once its chain is frozen (`TacitBlocksV2.freeze`), when every note leaves on its own with no proof
 //! system.
 //!
-//! 1. `commit(c)`, at any time, before the freeze or after it: c = keccak256(abi.encode(lander, secret, to)), three 32-byte words,
-//!    the landing contract's address, the spend secret (`word_of(secret)`) and the address the notes are to pay (`commitment`).
-//! 2. `bind(secret, to)`, after the freeze, once the commitment is REVEAL_DELAY (1 hour) old: the contract works out the owner key
-//!    (`owner_of(secret)`) and binds it to `to`.
+//! 1. `commit(c)`, at any time, before the freeze or after it: c = keccak256(abi.encode(lander, bind, nk, to)), four 32-byte
+//!    words, the landing contract's address, the bind key, the nullifier key (`word_of` each) and the address the notes are to pay
+//!    (`commitment`).
+//! 2. `bind(bind, nk, to)`, after the freeze, once the commitment is REVEAL_DELAY (1 hour) old: the contract works out the owner
+//!    key (`owner_from(bind_hash(bind), nk)`) and binds it to `to`.
 //! 3. `exit(owner, notes)`, once the binding is BIND_SETTLE (1 day) old, for each unspent note worth anything: its opening, its
 //!    position and its 32 siblings in the frozen note tree, and the frozen nullifier tree's record just below its nullifier, which
 //!    shows the nullifier never entered (`NfLow`, from the node's `GET /exodus` or the wallet's own `NfTree`). Each pays its
 //!    shares at the frozen pool's rate into `owed`, which `withdraw(asset, to)` pays out. One call carries at most EXITS_PER_CALL
 //!    notes (each costs about 2.7 million gas; a transaction takes at most 2^24).
 //!
-//! Binding reveals the spend secret, which the seed's notes share on every TacitBlocks v2 deployment (one address serves them all):
-//! from then on anyone can work out the nullifier of each of the wallet's notes on every one of them (its spends there are linked),
-//! and can commit to bind its notes on any other deployment that freezes later. The earliest commitment revealed always holds a
-//! binding, so a commitment made before the secret is out keeps every binding the owner's: `exodus_commit_calls` gives the `commit`
+//! Binding reveals the bind key and the nullifier key, which the seed's notes share on every TacitBlocks v2 deployment (one address
+//! serves them all). Neither spends a note anywhere: a spend proves knowledge of the spend secret, which never leaves the wallet,
+//! and the nullifier key is only its hash. But from then on anyone can work out the nullifier of each of the wallet's notes on every
+//! deployment (its spends there are linked), and can commit to bind its notes on any other deployment that freezes later. The earliest commitment revealed always holds a
+//! binding, so a commitment made before the keys are out keeps every binding the owner's: `exodus_commit_calls` gives the `commit`
 //! for every deployment the seed holds notes on (chain id and landing contract), and `exodus_bind_call` refuses until each chain
 //! shows its commitment mined in a block before the one read. A deployment with no such commitment (one left out, or one the seed's
 //! notes reach only after it has bound) is lost to the first copier to commit there. A copier who binds first somewhere (the owner's own
@@ -26,7 +28,7 @@ use p3_field::PrimeField32;
 use tacit_block_v2::nf_tree::{nf_absent, NfLow};
 use tacit_block_v2::{Pool, State, ASSETS, VIRTUAL};
 use tacit_spend_v2::relation::word_of;
-use tacit_spend_v2::DEPTH;
+use tacit_spend_v2::{DEPTH, RHO};
 
 use crate::boxes::keccak;
 use crate::wallet::{Note, Wallet};
@@ -48,7 +50,7 @@ pub type Deployment = (u64, [u8; 20]);
 pub struct CommitRead {
     pub chain_id: u64,
     pub lander: [u8; 20],
-    /// `commits(c)`, c the commitment for this deployment (`commitment(lander, secret, to)`): when it was made, 0 if never
+    /// `commits(c)`, c the commitment for this deployment (`commitment(lander, bind, nk, to)`): when it was made, 0 if never
     pub committed: u64,
     /// the time of the block read
     pub now: u64,
@@ -57,8 +59,8 @@ pub struct CommitRead {
 }
 
 const COMMIT: &str = "commit(bytes32)";
-const BIND: &str = "bind(bytes32,address)";
-const EXIT: &str = "exit(bytes32,(bytes32,uint256[3],uint256,uint256,bytes32[32],bytes32,bytes32,uint256,bytes32[32])[])";
+const BIND: &str = "bind(bytes32,bytes32,address)";
+const EXIT: &str = "exit(bytes32,(bytes32,uint256[6],uint256,uint256,bytes32[32],bytes32,bytes32,uint256,bytes32[32])[])";
 
 /// What the frozen state says that every exit is checked against: the note root and count, the nullifier tree's root and record
 /// count, and each asset's pool and shares (the bytes `freeze` took, the last landed state's, as the node's `GET /exodus` serves them).
@@ -90,7 +92,7 @@ impl Frozen {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Exit {
     pub asset: u32,
-    pub rho: [u32; 3],
+    pub rho: [u32; RHO],
     pub value: u64,
     pub position: u64,
     pub siblings: [[u8; 32]; DEPTH],
@@ -128,9 +130,9 @@ impl Exit {
         }
     }
 
-    /// The note's ABI encoding: 73 words, every member static.
+    /// The note's ABI encoding: 76 words, every member static.
     pub fn encode(&self) -> Vec<u8> {
-        let mut b = Vec::with_capacity(73 * 32);
+        let mut b = Vec::with_capacity(76 * 32);
         b.extend_from_slice(&word_u64(self.asset as u64));
         for r in self.rho {
             b.extend_from_slice(&word_u64(r as u64));
@@ -150,17 +152,17 @@ impl Exit {
     }
 }
 
-/// The commitment `commit` takes: keccak256(abi.encode(lander, secret, to)).
-pub fn commitment(lander: &[u8; 20], secret: &[u8; 32], to: &[u8; 20]) -> [u8; 32] {
-    keccak(&[&word_address(lander), secret, &word_address(to)])
+/// The commitment `commit` takes: keccak256(abi.encode(lander, bind, nk, to)).
+pub fn commitment(lander: &[u8; 20], bind: &[u8; 32], nk: &[u8; 32], to: &[u8; 20]) -> [u8; 32] {
+    keccak(&[&word_address(lander), bind, nk, &word_address(to)])
 }
 
 pub fn commit_call(c: &[u8; 32]) -> Vec<u8> {
     [&selector(COMMIT)[..], c].concat()
 }
 
-pub fn bind_call(secret: &[u8; 32], to: &[u8; 20]) -> Vec<u8> {
-    [&selector(BIND)[..], secret, &word_address(to)].concat()
+pub fn bind_call(bind: &[u8; 32], nk: &[u8; 32], to: &[u8; 20]) -> Vec<u8> {
+    [&selector(BIND)[..], bind, nk, &word_address(to)].concat()
 }
 
 /// `exit(owner, notes)`: the owner key, the array's offset (two words in), its length and each note.
@@ -198,9 +200,10 @@ pub fn witness_to_bytes(nullifier: &[u8; 32], w: &NfLow) -> Vec<u8> {
 }
 
 impl Wallet {
-    /// The spend secret as `bind` takes it. Revealing it is final: see the module's note.
-    pub fn exodus_secret(&self) -> [u8; 32] {
-        word_of(&self.keys.secret)
+    /// The bind key and the nullifier key, as `bind` takes them. Revealing them spends nothing but links the seed's spends on every
+    /// deployment, and is final: see the module's note. The spend secret is never revealed.
+    pub fn exodus_keys(&self) -> ([u8; 32], [u8; 32]) {
+        (word_of(&self.keys.bind), word_of(&self.keys.nk))
     }
 
     /// The owner key every note of the wallet's names, which `exit` takes.
@@ -213,7 +216,8 @@ impl Wallet {
     pub fn exodus_commitment(&self, to: [u8; 20]) -> Result<[u8; 32], String> {
         self.payable(&to)?;
         let l = self.lander().ok_or("a wallet made for its landing contract (`Wallet::at`)")?;
-        Ok(commitment(&l.lander, &self.exodus_secret(), &to))
+        let (bind, nk) = self.exodus_keys();
+        Ok(commitment(&l.lander, &bind, &nk, &to))
     }
 
     pub fn exodus_commit_call(&self, to: [u8; 20]) -> Result<Vec<u8>, String> {
@@ -245,16 +249,16 @@ impl Wallet {
 
     /// The `commit` call for each of `exodus_deployments(to, elsewhere)`, each to send on its own chain to its landing contract.
     /// Every one must be mined, on a block its chain has settled, before binding on any (`exodus_bind_call` checks it): binding
-    /// reveals the secret they share, and a commitment made after that, or tied in time with a copier's, comes too late. `commit`
+    /// reveals the keys they share, and a commitment made after that, or tied in time with a copier's, comes too late. `commit`
     /// takes them while a chain is live as well as frozen, and a commitment reveals nothing.
     pub fn exodus_commit_calls(&self, to: [u8; 20], elsewhere: &[Deployment]) -> Result<Vec<(Deployment, Vec<u8>)>, String> {
-        let secret = self.exodus_secret();
-        Ok(self.exodus_deployments(to, elsewhere)?.into_iter().map(|d| (d, commit_call(&commitment(&d.1, &secret, &to)))).collect())
+        let (bind, nk) = self.exodus_keys();
+        Ok(self.exodus_deployments(to, elsewhere)?.into_iter().map(|d| (d, commit_call(&commitment(&d.1, &bind, &nk, &to)))).collect())
     }
 
-    /// The `bind` call, which reveals the spend secret, made only once `reads` (one `CommitRead` for each of
+    /// The `bind` call, which reveals the bind key and the nullifier key, made only once `reads` (one `CommitRead` for each of
     /// `exodus_deployments(to, elsewhere)`) show every deployment holding the wallet's commitment from a time before the block read,
-    /// and this wallet's own chain frozen with its commitment REVEAL_DELAY old. A copier commits only once it has seen the secret, in
+    /// and this wallet's own chain frozen with its commitment REVEAL_DELAY old. A copier commits only once it has seen the keys, in
     /// a block after the one read: so each commitment is strictly earlier than any copier's, and holds the binding on its chain
     /// whenever that chain freezes. A commitment timed like the block read could tie with a copier's on a chain whose blocks share a
     /// time, and a tie keeps whoever binds first: the wallet waits for a later block.
@@ -269,13 +273,14 @@ impl Wallet {
                 return Err(format!("the commitment at {} is timed like the block read: bind once a later block has settled", at(d)));
             }
             if i == 0 && !r.frozen {
-                return Err("the chain is not frozen: binding would reveal the spend secret while its notes can still be spent".into());
+                return Err("the chain is not frozen: binding would reveal the nullifier key, linking its spends, while its notes can still be spent".into());
             }
             if i == 0 && r.now < r.committed + REVEAL_DELAY {
                 return Err(format!("the commitment is not REVEAL_DELAY old yet: bind at {} or after", r.committed + REVEAL_DELAY));
             }
         }
-        Ok(bind_call(&self.exodus_secret(), &to))
+        let (bind, nk) = self.exodus_keys();
+        Ok(bind_call(&bind, &nk, &to))
     }
 
     /// The wallet's notes an exodus pays out: unspent, worth something. Their nullifiers are what `low` is asked for.
@@ -308,7 +313,7 @@ impl Wallet {
     /// With another address bound, the earliest commitment revealed holds the binding: the wallet's `bind` takes it back only if its
     /// commitment to `to` (`commits(c)`) is earlier than the bound one (`bindings(owner).committedAt`), as it is against a copier's.
     /// A commitment of the seed's own to another address made earlier still (`to` changed later) holds the binding for good: anyone
-    /// can reveal it once the secret is out, so the first address a seed commits to on a deployment is the one its notes pay.
+    /// can reveal it once the keys are out, so the first address a seed commits to on a deployment is the one its notes pay.
     pub fn exodus_exit_calls(&self, exits: &[Exit], bound: [u8; 20], to: [u8; 20]) -> Result<Vec<Vec<u8>>, String> {
         if bound == [0u8; 20] {
             return Err("the wallet's notes are not bound yet: send the bind call first".into());

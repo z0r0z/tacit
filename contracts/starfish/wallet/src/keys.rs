@@ -3,9 +3,14 @@
 //! The seed comes from the person's sign-in (`seed_from_root`): prf(root, "tacit-v2-seed"), the root a passkey's PQ ID root or, for a
 //! sign-in with a wallet's signature, `signature_root`, never a key whose public key is shown anywhere. With prf(key, label ‖ x) =
 //! HMAC-SHA256(key, label ‖ x), the seed gives:
-//! - the spend secret, eight KoalaBear elements: prf(seed, "tacit-v2-spend-secret" ‖ 0) ‖ prf(seed, "tacit-v2-spend-secret" ‖ 1),
-//!   each 8 bytes big-endian mod the field's prime; the owner key every note of the wallet's names is `owner_of(secret)`, and a note's
-//!   nullifier is `nullifier(secret, position)`;
+//! - the spend secret, eight KoalaBear elements: prf(seed, "tacit-v2-spend-key" ‖ 0) ‖ prf(seed, "tacit-v2-spend-key" ‖ 1), each
+//!   8 bytes big-endian mod the field's prime. It never leaves the wallet but inside a spend proof's witness. Its hash
+//!   `nullifier_key(secret)` names every nullifier of the wallet's notes: `nullifier(nk, position)`;
+//! - the bind key, eight KoalaBear elements the same way from "tacit-v2-bind-key": what an exodus's `bind` reveals, with the
+//!   nullifier key. The owner key every note of the wallet's names is `owner_of(bind, secret)` = compress(bind_hash(bind), nk), so
+//!   one address serves every deployment, and what a `bind` reveals on one of them (the bind key and the nullifier key) spends no
+//!   note anywhere: a spend proves knowledge of the spend secret, of which the nullifier key is a hash. It does name the owner's
+//!   nullifiers, on every deployment;
 //! - the scan key, a secp256k1 scalar: prf(seed, "tacit-v2-scan" ‖ 0) ‖ prf(seed, "tacit-v2-scan" ‖ 1) mod (n - 1), plus one;
 //! - the ML-KEM-768 key pair, FIPS 203's keygen from the 64-byte seed d ‖ z = prf(seed, "tacit-v2-kem" ‖ 0) ‖ prf(seed,
 //!   "tacit-v2-kem" ‖ 1);
@@ -30,7 +35,7 @@ use ml_kem::{DecapsulationKey, EncapsulationKey, KeyExport, MlKem768, Seed};
 use std::fmt;
 use std::str::FromStr;
 use tacit_spend_v2::relation::{digest_of, word_of};
-use tacit_spend_v2::{owner_of, Digest};
+use tacit_spend_v2::{nullifier_key, owner_of, Digest};
 
 use crate::{felt, hex, prf, prf64, scalar, sha256, unhex};
 
@@ -193,7 +198,12 @@ impl FromStr for Address {
 
 /// Everything a wallet's seed gives. It has no `Debug`: nothing here is for logs.
 pub struct Keys {
+    /// The spend secret: never revealed.
     pub secret: Digest,
+    /// The bind key: revealed by an exodus's `bind`.
+    pub bind: Digest,
+    /// `nullifier_key(secret)`: revealed by an exodus's `bind`.
+    pub nk: Digest,
     pub owner: Digest,
     pub(crate) scan: Scalar,
     pub(crate) kem: DecapsulationKey<MlKem768>,
@@ -204,15 +214,18 @@ pub struct Keys {
 
 impl Keys {
     pub fn from_seed(seed: &[u8; 32]) -> Keys {
-        let wide = prf64(seed, b"tacit-v2-spend-secret");
-        let secret: Digest = core::array::from_fn(|i| felt(&wide[8 * i..8 * i + 8]));
-        let owner = owner_of(&secret);
+        let digest = |label: &[u8]| -> Digest {
+            let wide = prf64(seed, label);
+            core::array::from_fn(|i| felt(&wide[8 * i..8 * i + 8]))
+        };
+        let (secret, bind) = (digest(b"tacit-v2-spend-key"), digest(b"tacit-v2-bind-key"));
+        let (nk, owner) = (nullifier_key(&secret), owner_of(&bind, &secret));
         let scan = scalar(prf64(seed, b"tacit-v2-scan"));
         let kem = DecapsulationKey::<MlKem768>::from_seed(Seed::from(prf64(seed, b"tacit-v2-kem")));
         let scan_pub = (ProjectivePoint::GENERATOR * scan).to_bytes();
         let ek = kem.encapsulation_key().to_bytes();
         let address = Address::new(&word_of(&owner), &scan_pub, &ek).expect("a seed's own keys make an address");
-        Keys { secret, owner, scan, kem, spend_key: prf(seed, b"tacit-v2-spend-rand", &[]), box_root: crate::boxes::BoxRoot(prf(seed, b"tacit-v2-box", &[])), address }
+        Keys { secret, bind, nk, owner, scan, kem, spend_key: prf(seed, b"tacit-v2-spend-rand", &[]), box_root: crate::boxes::BoxRoot(prf(seed, b"tacit-v2-box", &[])), address }
     }
 
     pub fn address(&self) -> &Address {

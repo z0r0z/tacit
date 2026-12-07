@@ -4,7 +4,7 @@
 //!
 //! What a relation must prove for a spend with public values `Spend` (`PUBLICS` words, in `Spend::from_publics` order):
 //! - each live input (non-zero nullifier) is a note of the spend's asset in the note tree with root `root`, owned by the prover (who
-//!   knows the secret its owner key commits to), with nullifier `nf[i]`, a hash of that secret and the note's position;
+//!   knows the spend key its owner key commits to), with nullifier `nf[i]`, a hash of that spend key's and the note's position;
 //! - each live output (non-zero leaf) is a note of the spend's asset and the value the prover chose; an empty slot holds nothing;
 //! - value balances over the integers: in0 + in1 + dep = out0 + out1 + exit + fee;
 //! - the proof is bound to all of the public values, the body hash among them, so a copied proof cannot be pointed at other outputs,

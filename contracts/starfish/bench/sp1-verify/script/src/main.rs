@@ -9,16 +9,17 @@ const ELF: sp1_sdk::Elf = include_elf!("spend-verify-guest");
 fn main() {
     let eth = F::from_u32(1);
     let d = |seed: u32| -> Digest { core::array::from_fn(|i| F::from_u32(seed * 31 + i as u32 + 1)) };
-    let (alice, bob) = (d(1), d(2));
-    let rho = [F::from_u32(5), F::from_u32(6), F::from_u32(7)];
-    let leaf0 = leaf(&owner_of(&alice), &rho, eth, 100);
+    // each owner's spend key and bind key
+    let (alice, bob, alice_bind, bob_bind) = (d(1), d(2), d(3), d(4));
+    let rho: [F; RHO] = core::array::from_fn(|i| F::from_u32(5 + i as u32));
+    let leaf0 = leaf(&owner_of(&alice_bind, &alice), &rho, eth, 100);
     let mut cur = leaf0;
     for z in zeros().iter().take(DEPTH) {
         cur = node(&cur, z);
     }
     let path: [Digest; DEPTH] = core::array::from_fn(|i| zeros()[i]);
-    let inputs = [Some(Input { secret: alice, rho, value: 100, index: 0, path }), None];
-    let outputs = [Some(Output { owner: owner_of(&bob), rho, value: 60 }), Some(Output { owner: owner_of(&alice), rho: [F::ONE; 3], value: 30 })];
+    let inputs = [Some(Input { spend: alice, bind_hash: bind_hash(&alice_bind), rho, value: 100, index: 0, path }), None];
+    let outputs = [Some(Output { owner: owner_of(&bob_bind, &bob), rho, value: 60 }), Some(Output { owner: owner_of(&alice_bind, &alice), rho: [F::ONE; RHO], value: 30 })];
     let body: Digest = core::array::from_fn(|i| F::from_u32(i as u32 + 9));
     let s = Statement::of(&inputs, &outputs, cur, body, eth, 0, 10, 0);
     let proof = prove(&inputs, &outputs, &s).unwrap();
