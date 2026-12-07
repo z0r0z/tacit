@@ -29,6 +29,7 @@ use tacit_block_v2::{self as blk, BlockData, Dest, Spend, SpendData, SpendIn, DE
 use tacit_spend_v2::relation::{digest_of, word_of};
 use tacit_spend_v2::{check, leaf, nullifier, Digest, Input, Output, Statement, DEPTH, F};
 
+use crate::boxes::{create_address, sign, BoxComplete, BoxReclaim, BoxRef, BoxesContract};
 use crate::keys::{Address, Keys};
 use crate::memo::{open, rho, seal};
 use crate::terms::Terms;
@@ -189,41 +190,102 @@ struct Plan {
     nonce: u64,
 }
 
+/// The contracts a wallet is made for (`Wallet::at`): the landing contract on its chain, and the addresses beside it that none of the
+/// wallet's exits, refunds or reclaims pays, because what reaches them stays there: the landing contract (which pays nothing out
+/// to itself), the tokens it holds (TAC, the TAC it switches to, DAI, wstETH: an exit credited to one is never withdrawn, a refund
+/// to one is refused) and the boxes contract, which moves only what its boxes hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lander {
+    pub chain_id: u64,
+    pub lander: [u8; 20],
+    pub tac: [u8; 20],
+    /// The TAC `switchTac` makes, which is the landing contract's first contract (`switched_tac_of`) until it exists.
+    pub switched_tac: [u8; 20],
+    pub dai: [u8; 20],
+    pub wsteth: [u8; 20],
+    /// The boxes contract and its `BOX_CODE_HASH`.
+    pub boxes: [u8; 20],
+    pub box_code_hash: [u8; 32],
+}
+
+impl Lander {
+    /// The TAC the landing contract at `lander` switches to: the address of the first contract it creates (nonce 1).
+    pub fn switched_tac_of(lander: &[u8; 20]) -> [u8; 20] {
+        create_address(lander, 1)
+    }
+
+    pub fn boxes_contract(&self) -> BoxesContract {
+        BoxesContract { chain_id: self.chain_id, address: self.boxes, code_hash: self.box_code_hash }
+    }
+
+    /// What `to` is, when it is one of the addresses nothing should be paid to.
+    fn dead_end(&self, to: &[u8; 20]) -> Option<&'static str> {
+        [
+            (self.lander, "the landing contract, which pays nothing out to itself"),
+            (self.tac, "TAC, a token the landing contract holds"),
+            (self.switched_tac, "the switched TAC, a token the landing contract holds"),
+            (self.dai, "DAI, a token the landing contract holds"),
+            (self.wsteth, "wstETH, a token the landing contract holds"),
+            (self.boxes, "the boxes contract, which moves only what its boxes hold"),
+        ]
+        .into_iter()
+        .find(|(a, _)| a == to)
+        .map(|(_, what)| what)
+    }
+}
+
 pub struct Wallet {
     pub keys: Keys,
     /// The chain's binding (`chain_binding`), which every spend's body carries.
     pub chain: [u8; 32],
-    /// The landing contract, when the wallet was made for it (`Wallet::at`): no exit or refund of the wallet's goes to it.
-    lander: Option<[u8; 20]>,
+    /// The contracts the wallet was made for (`Wallet::at`), none of which an exit, refund or reclaim of the wallet's pays.
+    lander: Option<Lander>,
     tree: Tree,
     notes: Vec<Note>,
     by_nullifier: HashMap<[u8; 32], usize>,
-    /// The body hashes of the deposits landed blocks took in.
+    /// The body hashes of the deposits landed blocks took in, and of those the landing contract holds pending.
     deposits_landed: HashSet<[u8; 32]>,
+    deposits_pending: HashSet<[u8; 32]>,
+    /// The next deposit nonce and the next box index to hand out: counters that only rise, which a wallet keeps (`counters`) and a
+    /// restored one rebuilds (`recover`), so no two deposits it hands out share a body.
+    next_nonce: u64,
+    next_box: u32,
     height: u64,
 }
 
 impl Wallet {
     /// A wallet for the chain bound to `chain` that has scanned no block.
     pub fn new(seed: &[u8; 32], chain: [u8; 32]) -> Wallet {
-        Wallet { keys: Keys::from_seed(seed), chain, lander: None, tree: Tree::default(), notes: vec![], by_nullifier: HashMap::new(), deposits_landed: HashSet::new(), height: 0 }
+        Wallet {
+            keys: Keys::from_seed(seed),
+            chain,
+            lander: None,
+            tree: Tree::default(),
+            notes: vec![],
+            by_nullifier: HashMap::new(),
+            deposits_landed: HashSet::new(),
+            deposits_pending: HashSet::new(),
+            next_nonce: 0,
+            next_box: 0,
+            height: 0,
+        }
     }
 
-    /// A wallet for the landing contract at `lander` on chain `chain_id` that has scanned no block. It never exits to the contract
-    /// nor names it for a deposit's refund: the contract pays nothing out to itself, so what went there would stay there.
-    pub fn at(seed: &[u8; 32], chain_id: u64, lander: [u8; 20]) -> Wallet {
-        Wallet { lander: Some(lander), ..Wallet::new(seed, blk::chain_binding(chain_id, &lander)) }
+    /// A wallet for the landing contract `l.lander` on chain `l.chain_id` that has scanned no block. None of its exits, deposit
+    /// refunds or box reclaims pays the contract, a token it holds or the boxes contract (`Lander`).
+    pub fn at(seed: &[u8; 32], l: &Lander) -> Wallet {
+        Wallet { lander: Some(*l), ..Wallet::new(seed, blk::chain_binding(l.chain_id, &l.lander)) }
     }
 
-    /// Whether the wallet's spends may pay `to` on Ethereum: an address, and not the landing contract.
+    /// Whether the wallet's spends may pay `to` on Ethereum: an address, and none of those `Lander` names.
     fn payable(&self, to: &[u8; 20]) -> Result<(), String> {
         if *to == [0u8; 20] {
             return Err("the zero address".into());
         }
-        if self.lander == Some(*to) {
-            return Err("the landing contract, which pays nothing out to itself".into());
+        match self.lander.and_then(|l| l.dead_end(to)) {
+            Some(what) => Err(what.into()),
+            None => Ok(()),
         }
-        Ok(())
     }
 
     pub fn address(&self) -> &Address {
@@ -330,9 +392,9 @@ impl Wallet {
     }
 
     /// Deposits `amount` units of the terms' asset for `shares`, less `fee` shares (all of it a tip: a deposit alone has no least),
-    /// into a note to the wallet beside a zero-value one; `refund` (not the zero address or the landing contract) gets the deposit
-    /// back if no block takes it in. `nonce` makes the spend's body new (`deposit_nonce`); the landing contract refuses a second
-    /// deposit of a body still pending, and a block never takes in a body twice.
+    /// into a note to the wallet beside a zero-value one; `refund` (an address `Lander` does not name) gets the deposit back if no
+    /// block takes it in. `nonce` makes the spend's body new (`take_nonce`); the landing contract refuses a second deposit of a body
+    /// still pending, and a block never takes in a body twice.
     pub fn deposit(&self, terms: &Terms, shares: u64, amount: u64, fee: u64, nonce: u64, refund: [u8; 20]) -> Result<Draft, String> {
         let asset = terms.asset;
         if shares == 0 || amount == 0 || !terms.covers(amount, shares) {
@@ -348,35 +410,176 @@ impl Wallet {
         Ok(d)
     }
 
-    /// The least nonce whose deposit of these terms has a body no landed block took in.
-    pub fn deposit_nonce(&self, asset: u32, shares: u64, amount: u64, fee: u64) -> Result<u64, String> {
+    /// Hands out the nonce for a deposit of these terms: the counter's next, past any whose body a landed block took in or the
+    /// landing contract holds pending, and moves the counter past it. A nonce is handed out once, so two deposits prepared before
+    /// either lands never share a body (the second would be a deposit no block can take in).
+    pub fn take_nonce(&mut self, asset: u32, shares: u64, amount: u64, fee: u64) -> Result<u64, String> {
         if fee > shares {
             return Err("a deposit whose fee is more than it buys".into());
         }
-        for n in 0.. {
-            if !self.deposits_landed.contains(&self.build(&self.deposit_plan(asset, shares, amount, fee, n))?.spend.body) {
-                return Ok(n);
+        let mut n = self.next_nonce;
+        loop {
+            let body = self.build(&self.deposit_plan(asset, shares, amount, fee, n))?.spend.body;
+            if !self.deposits_landed.contains(&body) && !self.deposits_pending.contains(&body) {
+                break;
             }
+            n += 1;
         }
-        unreachable!()
+        self.next_nonce = n + 1;
+        Ok(n)
+    }
+
+    /// The counters a wallet keeps between sessions: the next deposit nonce and the next box index.
+    pub fn counters(&self) -> (u64, u32) {
+        (self.next_nonce, self.next_box)
+    }
+
+    /// Takes back counters `counters` gave; they only rise.
+    pub fn restore_counters(&mut self, nonce: u64, next_box: u32) {
+        self.next_nonce = self.next_nonce.max(nonce);
+        self.next_box = self.next_box.max(next_box);
+    }
+
+    /// A deposit the landing contract holds pending (its record, as its `Deposited` event gives it): no nonce whose body it names is
+    /// handed out.
+    pub fn pending(&mut self, record: &[u8; DEPOSIT_LEN]) {
+        self.deposits_pending.insert(record[64..96].try_into().unwrap());
+    }
+
+    /// What a wallet restored from its seed rebuilds of what it handed out: `pending` gives every deposit the landing contract holds
+    /// pending (each one's record), `fees` the fees the wallet makes deposits with, `refund` whom their spends name for a refund,
+    /// and `funded(b)` whether box `b` holds anything or was ever used. Returns the spends of the pending deposits that are the
+    /// wallet's (`find_deposit`, over the nonces up to `gap` past the highest found) and, for a wallet made for its landing contract,
+    /// the boxes found (`find_boxes`); the nonce counter moves `gap` past the highest nonce found, so a deposit handed out but not
+    /// yet sent keeps its body to itself.
+    pub fn recover(&mut self, pending: &[[u8; DEPOSIT_LEN]], fees: &[u64], refund: [u8; 20], gap: u32, funded: impl FnMut(&BoxRef) -> bool) -> Result<(Vec<Draft>, Vec<BoxRef>), String> {
+        for r in pending {
+            self.pending(r);
+        }
+        let (mut found, mut rest) = (vec![], pending.to_vec());
+        let (mut searched, mut upto, mut next) = (0u64, gap as u64, 0u64);
+        while searched < upto && !rest.is_empty() {
+            let nonces = searched..upto;
+            searched = upto;
+            rest.retain(|r| match self.locate(r, fees, nonces.clone()) {
+                Some((fee, n)) => {
+                    upto = upto.max(n + 1 + gap as u64);
+                    next = next.max(n + 1);
+                    found.push(self.deposit_of(r, fee, n, refund).expect("a deposit just located"));
+                    false
+                }
+                None => true,
+            });
+        }
+        self.next_nonce = self.next_nonce.max(next + gap as u64);
+        let boxes = if self.lander.is_some() { self.find_boxes(gap, funded)? } else { vec![] };
+        Ok((found, boxes))
     }
 
     /// The spend that takes in a deposit of this wallet's, rebuilt from the deposit's record (asset ‖ shares ‖ body ‖ amount, as the
     /// landing contract's `Deposited` event gives it), with each fee in `fees` and each nonce in `nonces`.
     pub fn find_deposit(&self, record: &[u8; DEPOSIT_LEN], fees: &[u64], nonces: Range<u64>, refund: [u8; 20]) -> Option<Draft> {
-        let asset = asset_of(record[..32].try_into().unwrap())?;
-        let word = |w: &[u8]| (w[..24] == [0u8; 24]).then(|| u64::from_be_bytes(w[24..32].try_into().unwrap()));
-        let (shares, body, amount) = (word(&record[32..64]).filter(|s| *s > 0)?, &record[64..96], word(&record[96..128])?);
+        let (fee, n) = self.locate(record, fees, nonces)?;
+        self.deposit_of(record, fee, n, refund)
+    }
+
+    /// The fee and nonce of the wallet's deposit `record` names, among `fees` and `nonces`.
+    fn locate(&self, record: &[u8; DEPOSIT_LEN], fees: &[u64], nonces: Range<u64>) -> Option<(u64, u64)> {
+        let (asset, shares, body, amount) = Self::record_parts(record)?;
         for &fee in fees.iter().filter(|f| **f <= shares) {
             for n in nonces.clone() {
-                let mut d = self.build(&self.deposit_plan(asset, shares, amount, fee, n)).ok()?;
-                if d.spend.body[..] == *body {
-                    d.deposit = Some(DepositCall { asset: asset_word(asset), shares, amount, body: d.spend.body, refund });
-                    return Some(d);
+                if self.build(&self.deposit_plan(asset, shares, amount, fee, n)).ok()?.spend.body == body {
+                    return Some((fee, n));
                 }
             }
         }
         None
+    }
+
+    fn deposit_of(&self, record: &[u8; DEPOSIT_LEN], fee: u64, nonce: u64, refund: [u8; 20]) -> Option<Draft> {
+        let (asset, shares, _, amount) = Self::record_parts(record)?;
+        let mut d = self.build(&self.deposit_plan(asset, shares, amount, fee, nonce)).ok()?;
+        d.deposit = Some(DepositCall { asset: asset_word(asset), shares, amount, body: d.spend.body, refund });
+        Some(d)
+    }
+
+    /// A deposit record's asset, shares, body and amount.
+    fn record_parts(record: &[u8; DEPOSIT_LEN]) -> Option<(u32, u64, [u8; 32], u64)> {
+        let asset = asset_of(record[..32].try_into().unwrap())?;
+        let word = |w: &[u8]| (w[..24] == [0u8; 24]).then(|| u64::from_be_bytes(w[24..32].try_into().unwrap()));
+        Some((asset, word(&record[32..64]).filter(|s| *s > 0)?, record[64..96].try_into().unwrap(), word(&record[96..128])?))
+    }
+
+    // ──────────────────── deposit boxes ────────────────────
+
+    fn boxes_contract(&self) -> Result<BoxesContract, String> {
+        self.lander.map(|l| l.boxes_contract()).ok_or_else(|| "only a wallet made for its landing contract (`Wallet::at`) has boxes".into())
+    }
+
+    /// The wallet's box `index` of `asset`: its owner (the address of the key the seed gives for the index) and its address.
+    pub fn box_at(&self, index: u32, asset: u32) -> Result<BoxRef, String> {
+        if !ASSETS.contains(&asset) {
+            return Err("an asset the chain does not hold".into());
+        }
+        let owner = crate::boxes::eth_address(self.keys.box_root.key(index).verifying_key());
+        Ok(BoxRef { index, asset, owner, address: self.boxes_contract()?.box_of(&asset_word(asset), &owner) })
+    }
+
+    /// A new box of `asset`, at the next index; anything paid to its address is the wallet's to complete or reclaim.
+    pub fn new_box(&mut self, asset: u32) -> Result<BoxRef, String> {
+        let b = self.box_at(self.next_box, asset)?;
+        self.next_box += 1;
+        Ok(b)
+    }
+
+    /// The wallet's boxes that `funded` says hold anything or were used, found by deriving them index by index in every asset until
+    /// `gap` indices in a row have none; the box counter moves past the last index found.
+    pub fn find_boxes(&mut self, gap: u32, mut funded: impl FnMut(&BoxRef) -> bool) -> Result<Vec<BoxRef>, String> {
+        let (mut found, mut unused, mut index) = (vec![], 0, 0u32);
+        while unused < gap {
+            let mut used = false;
+            for asset in ASSETS {
+                let b = self.box_at(index, asset)?;
+                if funded(&b) {
+                    found.push(b);
+                    used = true;
+                }
+            }
+            if used {
+                unused = 0;
+                self.next_box = self.next_box.max(index + 1);
+            } else {
+                unused += 1;
+            }
+            index = index.checked_add(1).ok_or("the last box index")?;
+        }
+        Ok(found)
+    }
+
+    /// Completes box `b` into a deposit of `amount` units for `shares`, less `fee` shares, at a nonce `take_nonce` hands out: the
+    /// deposit's spend and the call, signed by the box's owner and good until `valid_until` (unix seconds). `refund` gets the
+    /// deposit back if no block takes it in, and may queue its spend (`force`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn complete_box(&mut self, b: &BoxRef, terms: &Terms, shares: u64, amount: u64, fee: u64, refund: [u8; 20], valid_until: u64) -> Result<(Draft, BoxComplete), String> {
+        if terms.asset != b.asset {
+            return Err("terms of another asset than the box's".into());
+        }
+        let contract = self.boxes_contract()?;
+        self.payable(&refund).map_err(|e| format!("a deposit refunded to {e}"))?;
+        let nonce = self.take_nonce(b.asset, shares, amount, fee)?;
+        let d = self.deposit(terms, shares, amount, fee, nonce, refund)?;
+        let mut call = BoxComplete { asset: asset_word(b.asset), owner: b.owner, shares, amount, body: d.spend.body, refund, valid_until, signature: [0; 65] };
+        call.signature = sign(&self.keys.box_root.key(b.index), &contract.complete_digest(&call));
+        Ok((d, call))
+    }
+
+    /// Reclaims box `b`'s whole balance of `token` (zero: ETH) to `to`, signed by the box's owner and good until `valid_until`.
+    pub fn reclaim_box(&self, b: &BoxRef, token: [u8; 20], to: [u8; 20], valid_until: u64) -> Result<BoxReclaim, String> {
+        let contract = self.boxes_contract()?;
+        self.payable(&to).map_err(|e| format!("a reclaim to {e}"))?;
+        let mut call = BoxReclaim { asset: asset_word(b.asset), owner: b.owner, token, to, valid_until, signature: [0; 65] };
+        call.signature = sign(&self.keys.box_root.key(b.index), &contract.reclaim_digest(&call));
+        Ok(call)
     }
 
     fn deposit_plan(&self, asset: u32, dep: u64, amount: u64, fee: u64, nonce: u64) -> Plan {
