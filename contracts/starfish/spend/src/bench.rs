@@ -1,6 +1,7 @@
 //! Real blocks for benches and the zkVM hosts (feature `bench`): spends proven with the relation, built into the block program's input
 //! as a leader builds it. `blocks(n)` gives a block of n ETH deposits on a new chain, then a block of n spends of those notes: two
 //! outputs each, and every other spend exits 10 units to an address while the rest pay whoever lands the block a fee of 1.
+//! `blocks_for` builds the same for a given landing contract (chain id, address) and block times, to land them on it.
 
 use crate::relation::{digest_of, word_of, SpendRelation};
 use crate::*;
@@ -41,12 +42,17 @@ pub struct Chain {
 
 impl Default for Chain {
     fn default() -> Chain {
-        let chain = blk::chain_binding(31337, &[0x11; 20]);
-        Chain { chain, state: blk::State::genesis::<SpendRelation>(chain), nfs: NfTree::default(), leaves: vec![] }
+        Chain::new(31337, &[0x11; 20])
     }
 }
 
 impl Chain {
+    /// A new chain for the landing contract at `lander` on chain `chain_id`.
+    pub fn new(chain_id: u64, lander: &[u8; 20]) -> Chain {
+        let chain = blk::chain_binding(chain_id, lander);
+        Chain { chain, state: blk::State::genesis::<SpendRelation>(chain), nfs: NfTree::default(), leaves: vec![] }
+    }
+
     /// The block program's input for `own`, as a leader builds it.
     pub fn input(&self, own: Vec<SpendIn>, time: u64) -> BlockIn {
         let (_, keys) = blk::plan::<SpendRelation>(&self.state, &own, &[], &[]).unwrap();
@@ -82,10 +88,23 @@ impl Chain {
     }
 }
 
+/// Every memo `blocks_for(n, ..)` writes, by which its outputs' memo hashes can be read back to the memos themselves.
+pub fn memos(n: usize) -> Vec<Vec<u8>> {
+    let mut m: Vec<Vec<u8>> = (0..n).map(|i| vec![i as u8; blk::MEMO_LEN]).collect();
+    m.push(vec![1u8; blk::MEMO_LEN]);
+    m.push(vec![2u8; blk::MEMO_LEN]);
+    m
+}
+
 /// A block of n ETH deposits (100 + i units each, one note each) on a new chain, then a block of n spends of those notes.
 pub fn blocks(n: usize) -> (BlockIn, BlockIn) {
+    blocks_for(n, 31337, &[0x11; 20], [1, 2])
+}
+
+/// `blocks(n)` for the landing contract at `lander` on chain `chain_id`, the two blocks at `times`.
+pub fn blocks_for(n: usize, chain_id: u64, lander: &[u8; 20], times: [u64; 2]) -> (BlockIn, BlockIn) {
     let eth = F::from_u32(1);
-    let mut c = Chain::default();
+    let mut c = Chain::new(chain_id, lander);
     let mut own = vec![];
     let mut notes = vec![];
     for i in 0..n as u32 {
@@ -100,7 +119,7 @@ pub fn blocks(n: usize) -> (BlockIn, BlockIn) {
         own.push(SpendIn { publics: s.publics(), proof, data });
         notes.push((secret, rho, value, lf));
     }
-    let deposits = c.input(own, 1);
+    let deposits = c.input(own, times[0]);
     c.land(&deposits);
     let mut own = vec![];
     for (i, (secret, rho, value, lf)) in notes.iter().enumerate() {
@@ -132,6 +151,6 @@ pub fn blocks(n: usize) -> (BlockIn, BlockIn) {
         let proof = prove(&[Some(input), None], &[Some(o0), Some(o1)], &st).unwrap();
         own.push(SpendIn { publics: s.publics(), proof, data });
     }
-    let spends = c.input(own, 2);
+    let spends = c.input(own, times[1]);
     (deposits, spends)
 }
