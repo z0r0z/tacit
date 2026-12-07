@@ -1,13 +1,21 @@
 # V2.0: Starfish: Start
 
+![Tacit v2](https://gist.githubusercontent.com/z0r0z/d262d7ec465ec07309b4373f13b74b6a/raw/starfish.svg)
+
 ## Post-quantum privacy with native yield
 
-Tacit v2 is private ETH, TAC, DAI and wstETH on Ethereum, built to outlast a quantum computer. Every pool earns.
+Tacit v2 is a multi-asset private pool on Ethereum, built to outlast a quantum computer. Every pool earns.
+
+- **Hash-based.** Spends are proven with hashes, and every block is checked by a hash-based proof beside a classical one.
+- **Batched.** A block costs about the same gas however many spends it carries, so the fuller the block, the less each spend pays.
+- **Migratory.** The chain is built to move: it can retire to a successor, and notes cross to it privately. A proof leg can be
+  dropped, and a new one can come in through a successor, so v2 can keep pace with new cryptography and new threats.
 
 ## Notes
 
 You hold notes. A note is a private claim on shares of one asset's pool. You send notes to anyone inside the chain, or exit them to
-any Ethereum address. No one outside sees who holds what, who paid whom, or how much.
+any Ethereum address. Inside the chain, no one sees who holds what or who paid whom. Deposits and exits are public where they touch
+Ethereum; the chain does not link one to the other.
 
 Every spend pays a small fee into its pool, and every exit leaves 0.1% behind. Both raise the value of every share. Holding is
 earning.
