@@ -598,7 +598,7 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         bool lapsed = c.cancel % 3 == 2 || (i == 0 && lands && landAt >= ts);
         uint256 lastLanded = lands ? landAt : T0;
         bool waiting = posts && !(lands && landAt >= postAt);
-        bool stuck = c.retired && end >= lastLanded + 7 days && waiting && end >= postAt + FORCE_DELAY + 7 days;
+        bool stuck = c.retired && end >= lastLanded + 8 days && waiting && end >= postAt + FORCE_DELAY + 8 days;
         bool due = !lapsed && end >= ts + 7 days;
         vm.warp(end);
         assertEq(chain.stuck(), stuck, "stuck");

@@ -352,10 +352,11 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         vm.stopPrank();
         vm.prank(bob);
         chain.force(abi.encodePacked(bytes32(0), ETH, uint8(0), hex"0b"));
-        vm.warp(t + 97 days + 10 minutes - 1);
+        assertEq(chain.STUCK_AFTER(), 8 days);
+        vm.warp(t + 98 days + 10 minutes - 1);
         vm.expectRevert(TacitBlocksV2.NotStuck.selector); // the entry has been overdue for a second less than STUCK_AFTER
         chain.drop();
-        vm.warp(t + 97 days + 10 minutes);
+        vm.warp(t + 98 days + 10 minutes);
         assertTrue(chain.stuck());
         chain.drop();
         assertEq(chain.disabled(), 1);
@@ -1209,7 +1210,10 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         // an entry left overdue for STUCK_AFTER, no block meanwhile
         vm.prank(bob);
         chain.force(abi.encodePacked(bytes32(0), ETH, uint8(0), hex"0c"));
-        vm.warp(t + 37 days + 10 minutes);
+        vm.warp(t + 38 days + 10 minutes - 1);
+        vm.expectRevert(TacitBlocksV2.NotStuck.selector); // a block that passes the entry over may land a day before
+        chain.drop();
+        vm.warp(t + 38 days + 10 minutes);
         chain.drop();
         assertEq(chain.disabled(), 1);
     }
@@ -1233,7 +1237,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
             chain.force(abi.encodePacked(bytes32(0), ETH, uint8(0), hex"0b"));
         }
         vm.warp(dropAt);
-        bool stuck = retired && posted && dropAt >= postAt + 10 minutes + 7 days;
+        bool stuck = retired && posted && dropAt >= postAt + 10 minutes + 8 days;
         assertEq(chain.stuck(), stuck);
         if (!stuck) vm.expectRevert(TacitBlocksV2.NotStuck.selector);
         chain.drop();

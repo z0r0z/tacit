@@ -51,7 +51,8 @@ interface ITurns {
 ///         BN254; deposits that name who gets a reclaim, kept by their record and that address; an optional cap on what the chain
 ///         holds of each asset for its notes, which governance sets (`setCaps`) and each block names (word 17), held to those in
 ///         force at the block's time; a block that may pass over the queue's next entries
-///         unread once the chain has been stuck for SKIP_AFTER, so no entry it cannot read holds it for good; moves to a successor
+///         unread once the chain has been stuck for SKIP_AFTER (doubled for each such block in a run, `skipWait`), so no entry it cannot
+///         read holds it for good and no one who proves blocks can keep the exodus shut by passing entries over; moves to a successor
 ///         chain in any asset (a spend's exit sent to a successor, published only as an item that hides the note it makes there and
 ///         its value, and in that successor's total for the asset, credited to it as an exit is and kept by height in `migrated`,
 ///         with the hash of the block's moves in `migrationsOf`, for the successor to make the notes from); an exodus (`freeze`)
@@ -63,8 +64,8 @@ interface ITurns {
 ///         Ethereum is ever exploited, the chain moves to a new TAC whose supply is what the chain owes in TAC, minted to itself,
 ///         while the old TAC it holds stays locked, so TAC that entered before the switch keeps its value and forged TAC cannot come
 ///         in after it); schedule the drop of a verifier, which takes effect DROP_DELAY later so anyone who disagrees can leave
-///         first, and drops the first verifier only from a retired chain that is stuck (`stuck`: no block for STUCK_AFTER while a
-///         queued entry stayed overdue for all of it, so a verifier that refuses every block cannot freeze funds, while an idle
+///         first, and drops the first verifier only from a retired chain that is stuck (`stuck`: no block for a day past the wait before
+///         a block may pass entries over while a queued entry stayed overdue for all of it, so a verifier that refuses every block cannot freeze funds, while an idle
 ///         chain keeps its hash-based leg); set each asset's cap (`setCaps`), which bounds only what deposits blocks timed from then
 ///         on take in, never an exit, a move or a reclaim; and retire the chain to a successor once (deposits stop; blocks and exits
 ///         go on). It can never add a verifier, move funds or change what a block may do. After a freeze every one of these may still
@@ -117,17 +118,22 @@ contract TacitBlocksV2 {
     /// @notice A forced spend's size limit: 124 KiB, so it is one transaction the public mempool takes (128 KB in all, framing
     ///         included).
     uint256 public constant MAX_FORCED_LEN = 126_976;
-    /// @notice How long a scheduled verifier drop waits, and how long the chain must have been stuck to drop the first verifier.
+    /// @notice How long a scheduled verifier drop waits, and how long a first stall must have lasted to drop the first verifier
+    ///         (`stuck`): a day past SKIP_AFTER, so a block that passes the stalling entry over always comes first.
     uint256 public constant DROP_DELAY = 7 days;
-    uint256 public constant STUCK_AFTER = 7 days;
+    uint256 public constant STUCK_AFTER = 8 days;
     /// @notice How long, by a block's time, the chain must have landed nothing and the first entry no block has reached have waited
     ///         overdue before that block may pass over the queue's next entries unread (`land`): an entry no block can read (one that
     ///         stops the block program, or that one verifier's program refuses and the other's takes) holds the chain for this long,
     ///         not for good, and whoever proves blocks can pass an entry over only after a week in which the chain moved not at all.
+    ///         This is the first stall's wait; each further one in a run waits twice as long as the one before (`skipWait`).
     uint256 public constant SKIP_AFTER = 7 days;
+    /// @dev The longest run `skipWait` counts: its wait (SKIP_AFTER << 3, 56 days) is past EXODUS_AFTER already.
+    uint256 internal constant MAX_SKIP_RUN = 3;
     /// @notice Exodus: how long the chain must have gone without a landing, while its oldest queued entry stayed overdue, before
     ///         anyone may freeze it; how old a commitment must be before it binds; and how old a binding must be before it pays. A
-    ///         block that passes entries over (SKIP_AFTER) is a landing, so a chain whose blocks can still land never freezes.
+    ///         block that passes entries over is a landing, but the fourth stall of a run would wait 56 days to pass them over
+    ///         (`skipWait`), so EXODUS_AFTER of it comes first: whoever proves blocks holds an entry out at most three times in a row.
     uint256 public constant EXODUS_AFTER = 30 days;
     uint256 public constant REVEAL_DELAY = 1 hours;
     uint256 public constant BIND_SETTLE = 1 days;
@@ -177,6 +183,9 @@ contract TacitBlocksV2 {
     /// @notice When governance last set the caps (`setCaps`): blocks timed from then on take deposits in under `caps`, earlier
     ///         ones under `capsBefore`.
     uint40 public capsFrom;
+    /// @notice When the last block that passed entries over landed, and how many such blocks ran (`skipWait`).
+    uint64 public lastSkipped;
+    uint8 public skipRun;
     mapping(bytes32 => bool) public knownRoot;
 
     /// A deposit waiting for its spend: who gets it back on a reclaim, when it was made, and the queue entry (+1) that takes it.
@@ -519,14 +528,33 @@ contract TacitBlocksV2 {
         emit VerifierDropped(i, verifierAt(i));
     }
 
-    /// @notice Whether the first verifier, the hash-based leg, may be dropped: the chain is retired, no block has landed for
-    ///         STUCK_AFTER, and the oldest entry still in the queue has been overdue (FORCE_DELAY old) for all of STUCK_AFTER. So the
+    /// @notice Whether the first verifier, the hash-based leg, may be dropped: the chain is retired, no block has landed for a day
+    ///         past `skipWait` (STUCK_AFTER on a first stall), and the oldest entry still in the queue has been overdue (FORCE_DELAY
+    ///         old) for all of it, so a block that passes the entry over may always land first. So the
     ///         leg goes only when there was demand the chain left unserved, which an idle chain never shows (no landing alone is not
     ///         enough), and only from a chain that takes no deposits: a way out on the other legs for those already in, never a quiet
     ///         downgrade of a chain still taking them. Anyone with both legs' provers can serve the entry and keep the leg.
     function stuck() public view returns (bool) {
-        return successor != address(0) && block.timestamp >= uint256(lastLanded) + STUCK_AFTER && queueDone < queued
-            && block.timestamp >= queuedAt[queueDone] + FORCE_DELAY + STUCK_AFTER;
+        if (successor == address(0) || queueDone >= queued) return false;
+        uint256 wait = skipWait() + (STUCK_AFTER - SKIP_AFTER);
+        return block.timestamp >= uint256(lastLanded) + wait && block.timestamp >= queuedAt[queueDone] + FORCE_DELAY + wait;
+    }
+
+    /// @notice How long, by a block's time, the chain must have landed nothing and the first entry no block has reached have waited
+    ///         overdue before a block may pass entries over (`land`): SKIP_AFTER, doubled for each block in a run that passed
+    ///         entries over. A stall continues the run when its first entry fell overdue within EXODUS_AFTER of the last such
+    ///         landing, so the run's waits are 7, 14 and 28 days and the fourth would be 56: EXODUS_AFTER of that stall comes first
+    ///         and anyone may freeze the chain. An entry posted again after each pass keeps the run going; only a month in which
+    ///         no entry fell overdue ends it.
+    function skipWait() public view returns (uint256) {
+        return SKIP_AFTER << _skipRun();
+    }
+
+    /// @dev The blocks that passed entries over in the run the queue's first entry continues (none once it fell overdue
+    ///      EXODUS_AFTER or more after the last of them landed), at most MAX_SKIP_RUN.
+    function _skipRun() internal view returns (uint256) {
+        if (queueDone < queued && queuedAt[queueDone] + FORCE_DELAY < uint256(lastSkipped) + EXODUS_AFTER) return skipRun;
+        return 0;
     }
 
     /// @notice Sets each asset's cap, in base units in asset order (type(uint256).max for none), counted in whole value units and
@@ -719,7 +747,7 @@ contract TacitBlocksV2 {
     ///         opaque rest (the proof, memos, body and openings): anchor root ‖ asset ‖ flags (bit 0: it takes a deposit in,
     ///         bit 1: it exits) ‖ for a deposit, shares (8) ‖ amount (8) ‖ body. The block program takes a spend whose proof
     ///         verifies and whose header matches it, and passes over anything else; an entry it cannot read at all, a block may
-    ///         pass over unread once the chain has been stuck on it for SKIP_AFTER (`land`), so no entry holds the chain for good.
+    ///         pass over unread once the chain has been stuck on it for `skipWait` (`land`), so no entry holds the chain for good.
     ///         Only a deposit's refund address may queue the spend that takes it in: the deposit is found by its record and the
     ///         caller, as its refund address, so no other caller finds it. What is posted is public: a queued spend's
     ///         nullifiers, outputs, memos, values, deposit and exit are linked on Ethereum to one another and to the address that
@@ -765,7 +793,7 @@ contract TacitBlocksV2 {
     ///         and it judges which queued entries are overdue only up to OVERDUE_SLACK behind the clock; the tips may go to anyone but
     ///         this contract or a token it holds. Ahead of both, word 12 counts the queue entries the block passed over unread, the
     ///         first ones it reached: the block program steps the queue's hash over their payload hashes and never sees their bytes.
-    ///         That is allowed only once the chain is stuck by the block's time (nothing landed for SKIP_AFTER while the first of them
+    ///         That is allowed only once the chain is stuck by the block's time (nothing landed for `skipWait` while the first of them
     ///         waited overdue for all of it) and only of entries overdue by then; an entry passed over loses its place in the queue
     ///         and nothing else (a spend may be posted again, and a deposit it would have taken in stays pending, its refund
     ///         address's to queue again or reclaim). A block proven against the state lands only if nothing it relies on has changed
@@ -797,14 +825,16 @@ contract TacitBlocksV2 {
         uint256 done = uint256(w[10]);
         if (done < queueDone || done > queued || w[11] != queueHash[done]) revert BadQueue();
         // the entries passed over are the first the block reached, and only once the chain is stuck, by the block's time (so by the
-        // clock too): nothing landed for SKIP_AFTER, the first entry no block had reached waited overdue for all of it, and the last
+        // clock too): nothing landed for `skipWait`, the first entry no block had reached waited overdue for all of it, and the last
         // one passed over is overdue (so every one is)
         uint256 skip = w12 >> 224;
-        if (
-            skip != 0
-                && (skip > done - queueDone || t < uint256(lastLanded) + SKIP_AFTER || t < queuedAt[queueDone] + FORCE_DELAY + SKIP_AFTER
-                    || t < queuedAt[queueDone + skip - 1] + FORCE_DELAY)
-        ) revert BadSkip();
+        if (skip != 0) {
+            uint256 wait = skipWait();
+            if (
+                skip > done - queueDone || t < uint256(lastLanded) + wait || t < queuedAt[queueDone] + FORCE_DELAY + wait
+                    || t < queuedAt[queueDone + skip - 1] + FORCE_DELAY
+            ) revert BadSkip();
+        }
         // the caps the block took deposits in under are those in force at its time
         bytes32 capsThen = capsAt(t);
         if (w[17] != capsThen) revert WrongCaps();
@@ -879,7 +909,12 @@ contract TacitBlocksV2 {
         noteRoot = w[3];
         knownRoot[w[3]] = true;
         uint64 h = height + 1;
-        if (skip != 0) emit Skipped(h, queueDone, skip);
+        if (skip != 0) {
+            uint256 run = _skipRun() + 1;
+            skipRun = uint8(run < MAX_SKIP_RUN ? run : MAX_SKIP_RUN);
+            lastSkipped = uint64(block.timestamp);
+            emit Skipped(h, queueDone, skip);
+        }
         queueDone = uint64(done);
         height = h;
         lastLanded = uint64(block.timestamp);

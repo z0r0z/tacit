@@ -29,12 +29,13 @@ share in that pool.
 ### What protects you
 
 - **Forced spends.** If the leader ignores your spend, you post it to the contract yourself. Once it has waited one hour, the contract
-  refuses every block that leaves it out. To keep refusing it, a leader would have to halt the whole chain for a week at a time, in
-  public. How the exodus answers a leader that does that is being settled before launch.
+  refuses every block that leaves it out. A leader can pass it over only after halting the whole chain for a week, in public. Post
+  it again and each further pass in a row needs twice the halt (14 days, then 28). The fourth would need 56, so the exodus opens
+  first, 30 days into it.
 - **Deposits come back.** A deposit that no block takes in goes back to its refund address after 7 days. If it no longer fits under the
   cap, it can be taken back at once.
-- **Exodus.** If the chain stops for good (30 days with no block while a forced spend waits), everyone can take their notes out with
-  no proofs at all.
+- **Exodus.** If the chain stops for good (30 days with no block while a forced spend waits), or a leader keeps passing forced spends
+  over, everyone can take their notes out with no proofs at all.
 - **No owner, no upgrades.** The ops multisig can do only four things:
   - set the deposit caps (at most once an hour);
   - schedule dropping a proof leg, which takes effect after 7 days so anyone who disagrees can leave first;
@@ -99,7 +100,7 @@ or its setup) and also find a flaw in the new Ziren verifier. So v2 is never wea
 - **Pinned and reproducible.** Each proof leg checks exactly one block program, fixed at deployment. Once the v2 code is published,
   anyone can rebuild both programs from source and get the same bytes and keys (`contracts/starfish/programs/pins.sh`).
 - **It can't trap funds.** If the Ziren leg ever refused every block, the chain could drop it only after being retired and stuck for
-  7 days, and the exodus stays open either way. An idle chain keeps its hash leg.
+  8 days, and the exodus stays open either way. An idle chain keeps its hash leg.
 
 ## Fees: what we most want your input on
 

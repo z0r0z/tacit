@@ -1137,6 +1137,19 @@
   },
   {
    "type": "function",
+   "name": "lastSkipped",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint64",
+     "internalType": "uint64"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
    "name": "lastTime",
    "inputs": [],
    "outputs": [
@@ -1459,6 +1472,32 @@
    ],
    "outputs": [],
    "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "skipRun",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint8",
+     "internalType": "uint8"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "skipWait",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "stateMutability": "view"
   },
   {
    "type": "function",

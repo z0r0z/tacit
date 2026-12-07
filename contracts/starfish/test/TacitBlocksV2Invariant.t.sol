@@ -68,6 +68,9 @@ contract V2Handler is Test {
     /// Blocks that passed queue entries over unread, and the entries they passed over.
     uint256 public skips;
     uint256 public skipped;
+    /// When the last of them landed, and how many ran (the contract's `lastSkipped` and `skipRun`).
+    uint256 public lastSkipped;
+    uint256 public skipRun;
     bytes32[] public roots;
     uint8 public dropping;
     uint256 public dropAt;
@@ -133,10 +136,22 @@ contract V2Handler is Test {
         return to == address(chain) || to == address(tac) || to == chain.tacToken() || to == address(dai) || to == address(wst);
     }
 
-    /// Whether the chain is stuck by the books: retired, no landing for STUCK_AFTER, and the oldest entry left in the queue
-    /// overdue (FORCE_DELAY old) for all of it.
+    /// The run of blocks that passed entries over which the queue's first entry continues: it fell overdue within 30 days of the
+    /// last of them landing.
+    function runNow() public view returns (uint256) {
+        return queueDone < queued && queuedAt[queueDone] + FORCE_DELAY < lastSkipped + 30 days ? skipRun : 0;
+    }
+
+    /// How long the chain must be stuck before a block may pass entries over: a week, doubled for each block of the run.
+    function skipWaitNow() public view returns (uint256) {
+        return 7 days << runNow();
+    }
+
+    /// Whether the chain is stuck by the books: retired, no landing for a day past the skip wait, and the oldest entry left in the
+    /// queue overdue (FORCE_DELAY old) for all of it.
     function stuckNow() public view returns (bool) {
-        return successor != address(0) && time >= lastLanded + 7 days && queueDone < queued && time >= queuedAt[queueDone] + FORCE_DELAY + 7 days;
+        uint256 wait = skipWaitNow() + 1 days;
+        return successor != address(0) && time >= lastLanded + wait && queueDone < queued && time >= queuedAt[queueDone] + FORCE_DELAY + wait;
     }
 
     function _virtual(uint256 a) internal pure returns (uint256) {
@@ -338,9 +353,10 @@ contract V2Handler is Test {
     }
 
     /// Whether, by the books, a block naming time `t` finds the chain stuck, so that it may pass queue entries over unread: nothing
-    /// landed for SKIP_AFTER, and the first entry no block has reached overdue for all of it.
+    /// landed for the skip wait, and the first entry no block has reached overdue for all of it.
     function _stuckBy(uint256 t) internal view returns (bool) {
-        return queueDone < queued && t >= lastLanded + 7 days && t >= queuedAt[queueDone] + FORCE_DELAY + 7 days;
+        uint256 wait = skipWaitNow();
+        return queueDone < queued && t >= lastLanded + wait && t >= queuedAt[queueDone] + FORCE_DELAY + wait;
     }
 
     /// A block: a time within TIME_WINDOW before now and no earlier than the last block's; when the chain is stuck by that time, now
@@ -409,8 +425,11 @@ contract V2Handler is Test {
         }
         _credit(b.exits);
         inChain = b.pool;
+        if (b.skip != 0) {
+            uint256 run = runNow() + 1;
+            (skips, skipped, skipRun, lastSkipped) = (skips + 1, skipped + b.skip, run < 3 ? run : 3, time);
+        }
         queueDone = b.done;
-        if (b.skip != 0) (skips, skipped) = (skips + 1, skipped + b.skip);
         lastLanded = time;
         lastTime = b.t;
         height += 1;
@@ -831,6 +850,9 @@ contract TacitBlocksV2InvariantTest is Test {
         assertLe(chain.inChain(bytes32(uint256(3))) * UNIT, 1e30, "the DAI cap");
         assertEq(chain.lastTime(), handler.lastTime(), "the last block's time");
         assertEq(chain.stuck(), handler.stuckNow(), "stuck");
+        assertEq(chain.skipWait(), handler.skipWaitNow(), "the skip wait");
+        assertEq(chain.skipRun(), handler.skipRun(), "the skip run");
+        assertEq(chain.lastSkipped(), handler.lastSkipped(), "the last skip");
         // the queue
         assertEq(chain.queued(), handler.queued(), "queued");
         assertEq(chain.queueDone(), handler.queueDone(), "queue done");

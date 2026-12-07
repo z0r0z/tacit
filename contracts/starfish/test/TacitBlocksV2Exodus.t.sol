@@ -395,6 +395,92 @@ contract TacitBlocksV2ExodusTest is ExodusWorld {
         assertTrue(chain.frozen());
     }
 
+    /// Whoever proves blocks cannot keep the exodus shut by passing an entry over again and again (an outside review): each block
+    /// of a run that passes entries over waits twice as long as the one before (7, 14, 28 days), the entry posted again at once
+    /// keeps the run going however long the censor waits, and the fourth stall would wait 56 days to pass it over, so EXODUS_AFTER
+    /// of it comes first and anyone freezes the chain.
+    function test_aCensorPassingAnEntryOverRunsIntoTheExodus() public {
+        uint256 run;
+        for (uint256 wait = 7 days; wait <= 28 days; wait *= 2) {
+            assertEq(chain.skipWait(), wait);
+            uint256 at = _stuckFor(wait);
+            vm.warp(at - 1);
+            (bytes memory w, TacitBlocksV2.Lists memory l) = _passOver(at - 1);
+            vm.expectRevert(TacitBlocksV2.BadSkip.selector); // a second early
+            chain.land(w, _proofs(), l);
+            vm.warp(at);
+            (w, l) = _passOver(at);
+            chain.land(w, _proofs(), l);
+            assertEq(chain.skipRun(), ++run);
+            assertEq(chain.lastSkipped(), at);
+            vm.prank(bob);
+            chain.force(abi.encodePacked(bytes32(0), ETH, uint8(0), bytes1(uint8(run))));
+        }
+        assertEq(chain.skipWait(), 56 days);
+        uint256 last = chain.lastSkipped();
+        // a month and a second after the last pass the run still holds: its entry fell overdue within the month
+        vm.warp(last + 30 days + 1);
+        (bytes memory w2, TacitBlocksV2.Lists memory l2) = _passOver(last + 30 days + 1);
+        vm.expectRevert(TacitBlocksV2.BadSkip.selector);
+        chain.land(w2, _proofs(), l2);
+        // and EXODUS_AFTER after the entry fell overdue, the chain freezes
+        uint256 open = chain.queuedAt(chain.queueDone()) + FORCE + chain.EXODUS_AFTER();
+        assertLt(open, _stuckFor(56 days), "the exodus opens first");
+        vm.warp(open - 1);
+        vm.expectRevert(TacitBlocksV2.NotStuck.selector);
+        chain.freeze(stateBytes);
+        vm.warp(open);
+        chain.freeze(stateBytes);
+        assertTrue(chain.frozen());
+    }
+
+    /// A run ends with a month in which no entry fell overdue: an entry first overdue EXODUS_AFTER after the last pass waits the
+    /// first stall's week again, and one overdue a second sooner continues the run.
+    function test_aMonthWithNoStallEndsTheRun() public {
+        uint256 at = _stuckFor(7 days);
+        vm.warp(at);
+        (bytes memory w, TacitBlocksV2.Lists memory l) = _passOver(at);
+        chain.land(w, _proofs(), l);
+        assertEq(chain.skipRun(), 1);
+        assertEq(chain.skipWait(), 7 days, "an empty queue");
+        uint256 snap = vm.snapshotState();
+        vm.warp(at + chain.EXODUS_AFTER() - FORCE - 1);
+        vm.prank(bob);
+        chain.force(abi.encodePacked(bytes32(0), ETH, uint8(0), hex"0b"));
+        assertEq(chain.skipWait(), 14 days);
+        vm.revertToState(snap);
+        vm.warp(at + chain.EXODUS_AFTER() - FORCE);
+        vm.prank(bob);
+        chain.force(abi.encodePacked(bytes32(0), ETH, uint8(0), hex"0b"));
+        assertEq(chain.skipWait(), 7 days);
+        uint256 next = _stuckFor(7 days);
+        vm.warp(next);
+        (w, l) = _passOver(next);
+        chain.land(w, _proofs(), l);
+        assertEq(chain.skipRun(), 1, "a run of one again");
+    }
+
+    /// The earliest time a block may pass the queue's first entry over, the chain stuck for `wait`.
+    function _stuckFor(uint256 wait) internal view returns (uint256) {
+        uint256 a = uint256(chain.lastLanded()) + wait;
+        uint256 b = chain.queuedAt(chain.queueDone()) + FORCE + wait;
+        return a > b ? a : b;
+    }
+
+    /// A block timed `t` that passes the queue's first entry over unread and moves nothing.
+    function _passOver(uint256 t) internal view returns (bytes memory, TacitBlocksV2.Lists memory) {
+        Blk memory b = _still();
+        b.time = t;
+        bytes32[18] memory words = abi.decode(_words(b), (bytes32[18]));
+        uint256 done = chain.queueDone() + 1;
+        words[1] = chain.state();
+        words[3] = chain.noteRoot();
+        words[10] = bytes32(done);
+        words[11] = chain.queueHash(done);
+        words[12] |= bytes32(uint256(1) << 224);
+        return (abi.encode(words), _lists(b));
+    }
+
     /// Only the last state's own bytes freeze it, and only once.
     function test_freezeTakesTheStateBytesOnce() public {
         vm.warp(freezeTime());

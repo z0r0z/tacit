@@ -34,12 +34,13 @@ tree (same genesis root as the live chain), the note tree's frontier, the share 
    shrink, Keccak) and the live SP1 path second, so a forged block needs both a BN254 break and a flaw in the new verifier, and
    v2 is never weaker than the live chain. The ops multisig may schedule a drop, which takes effect after `DROP_DELAY` (7 days,
    time to leave); scheduling one over another not yet made cancels that one. The first verifier, the hash leg, drops only from a
-   chain that is `stuck`: retired, with no block landed for `STUCK_AFTER` (7 days) while the oldest entry in the queue has been
-   overdue for all of it. So a verifier that refuses every block cannot freeze funds (users queue their spends, nothing lands, and
+   chain that is `stuck`: retired, with no block landed for a day past `skipWait` (below; `STUCK_AFTER`, 8 days, on a first
+   stall) while the oldest entry in the queue has been overdue for all of it. The day is the escape's: a block that passes the
+   stalling entry over may always land before the hash leg can go. So a verifier that refuses every block cannot freeze funds (users queue their spends, nothing lands, and
    after the notice the chain goes on with the other leg), while an idle chain keeps its hash leg however long nothing lands: no
    landing is not demand left unserved. Requiring retirement makes the drop a way out for those already in, never a quiet downgrade
    of a chain still taking deposits; a stall the leader and governance make together still needs a public retirement, the notice,
-   and an entry no one served for a week, which anyone with both legs' provers can serve (posting an entry costs only gas, so it
+   and an entry no one served for eight days, which anyone with both legs' provers can serve (posting an entry costs only gas, so it
    shows that nothing was served, not that anyone asked; and governance changes the caps at most once in any `TIME_WINDOW`, so it
    cannot make every block fail). A block landing cancels a scheduled drop
    of the first verifier, so a later stall needs a fresh schedule and its notice. One verifier always stays. It can never add one
@@ -170,16 +171,22 @@ very unlikely, but a stuck queue would freeze every note, so the chain has a way
    past exactly what was posted, without parsing it. An entry passed over costs the program's input 32 bytes however long it is.
 2. **The contract allows it only once the chain is stuck.** `land` reads the count (`skip`) and refuses the block (`BadSkip`)
    unless, by the block's own time `t` (at most the clock): the block reached at least `skip` entries (`skip <= done - queueDone`,
-   so none past the queue's end); nothing has landed for `SKIP_AFTER` (7 days: `t >= lastLanded + SKIP_AFTER`); the first entry no
-   block had reached has waited overdue for all of it (`t >= queuedAt[queueDone] + FORCE_DELAY + SKIP_AFTER`); and the last entry
+   so none past the queue's end); nothing has landed for `skipWait()` (`t >= lastLanded + skipWait()`); the first entry no
+   block had reached has waited overdue for all of it (`t >= queuedAt[queueDone] + FORCE_DELAY + skipWait()`); and the last entry
    passed over is overdue (`t >= queuedAt[queueDone + skip - 1] + FORCE_DELAY`, so every one is, `queuedAt` never falling). The
    entries after them are judged as ever: the block reaches every overdue one or reads `MAX_FORCED` of them, and those passed over
    count nothing toward that. The second and third conditions are `stuck` without retirement: every landing must reach an overdue
-   entry, so they hold only when no block has landed for a week while an entry was due.
+   entry, so they hold only when no block has landed for the whole wait while an entry was due.
+   `skipWait()` is `SKIP_AFTER` (7 days) doubled for each block of a run that passed entries over: a stall continues the run
+   when its first entry fell overdue within `EXODUS_AFTER` (30 days) of the last such landing (`lastSkipped`, `skipRun`, at most
+   3). So a run waits 7, 14 and 28 days, and its fourth stall would wait 56: the exodus (30 days of that stall, below) opens first.
+   Only a month in which no entry fell overdue ends a run.
 3. **What an entry passed over loses.** Nothing but its place: a forced spend is posted again; a forced deposit stays pending (its
    `forced` mark is behind the queue, so its refund address may force it again, or reclaim it once `RECLAIM_AFTER` has passed). A
-   leader that wanted to drop an honest entry this way would have to stop every block for `SKIP_AFTER`, and anyone may land after
-   the window, reading it.
+   leader that wanted to drop an honest entry this way would have to stop every block for the wait, and anyone may land after the
+   window, reading it. Whoever posted it may post it again at once, and each time it is passed over again the next wait doubles,
+   so a censor holds one entry out at most three times in a row (7 + 14 + 28 days, the whole chain halted in public) before the
+   exodus answers it.
 4. **Both legs at once.** A proof that only one leg's guest refuses stops the chain the same way (the legs commit different words
    for every block that reads it); passing it over unread clears it in both.
 
@@ -221,8 +228,11 @@ Ethereum, at the rate of the last block, with no proof, no admin and no fee.
    queued entry no block has reached has been overdue (`queuedAt[queueDone] + FORCE_DELAY`) for all of `EXODUS_AFTER`. An idle chain
    with an empty queue never freezes: whoever wants out queues a spend, and the chain freezes only if 30 days pass with that entry
    unserved. No retirement is needed. The rule reads `queueDone` and `lastLanded` as landings leave them, so a landing that passes
-   entries over unread (the escape's skip, above) counts like any other: a sole prover that lands such a block every `SKIP_AFTER`
-   keeps the chain from freezing. The exodus answers a chain no one proves, not one whose only prover censors (open). `stateBytes` are the last landed state's 2,264 bytes (the
+   entries over unread (the escape's skip, above) counts like any other; but each block of a run that passes entries over waits
+   twice as long as the one before, and the fourth would wait 56 days, past `EXODUS_AFTER`. So the exodus answers a censoring prover
+   too: one that keeps passing an entry over (posted again each time) gets three passes in a row, then the chain freezes 30 days
+   into the fourth stall. The cost is that an entry no block can read (a bug in the block program, or one leg refusing what the
+   other takes), posted four times within a month of each pass, ends the chain in an exodus instead of a stall. `stateBytes` are the last landed state's 2,264 bytes (the
    block program's `State::to_bytes`; the node's `GET /exodus` serves them), checked against `state`; from them the contract keeps
    the note root and count, the nullifier tree's root and record count, and each asset's pool and shares. For each asset it sets
    aside `exodusHeld = min(pool × UNIT, balance − pending deposits × UNIT − credits)`, what the exits share. From then on `land`,
