@@ -242,20 +242,22 @@ Ethereum, at the rate of the last block, with no proof, no admin and no fee.
    `force` and `deposit` revert for good; `reclaim` (at once: no `RECLAIM_AFTER` wait and no queued-entry check) and `withdraw` keep
    working. Every governance call stays callable and none reaches the exodus (the contract's top NatSpec says how each one reads
    after a freeze); a TAC switch after it pays the rest of every TAC exit in the new TAC at the share the freeze fixed.
-2. **Commit, then bind.** A note names its owner key `owner_of(secret)`; with no proof system, the owner shows the spend secret
-   itself, so a copier who reads it in the mempool must not win. `commit(c)` may be sent at any time, before the freeze or after, with
-   `c = keccak256(abi.encode(lander, secret, to))`: the landing contract's address, the spend secret as the 32-byte word the relation
-   uses (eight KoalaBear elements, 4 bytes each, big-endian) and the address the notes will pay; the contract keeps the first time
-   each `c` was sent. After the freeze, once `c` is `REVEAL_DELAY` (1 hour) old, `bind(secret, to)` works the owner key out on chain
-   and binds it to `to`, which must not be zero, the contract or a token it holds. A bind whose commitment is earlier replaces a
+2. **Commit, then bind.** A note names its owner key `owner_of(bind, spend)` = compress(compress(bind, [4, 0..]),
+   nullifier_key(spend)) (the spend relation's **Keys**); with no proof system, the owner shows the two halves' preimages it may
+   show, the bind key and the nullifier key, so a copier who reads them in the mempool must not win. Neither spends a note: the spend
+   key, whose hash the nullifier key is, never leaves the wallet. `commit(c)` may be sent at any time, before the freeze or after,
+   with `c = keccak256(abi.encode(lander, bind, nk, to))`: the landing contract's address, the bind key and the nullifier key as the
+   32-byte words the relation uses (eight KoalaBear elements, 4 bytes each, big-endian) and the address the notes will pay; the
+   contract keeps the first time each `c` was sent. After the freeze, once `c` is `REVEAL_DELAY` (1 hour) old, `bind(bind, nk, to)`
+   works the owner key out on chain (`ownerOf`), keeps the nullifier key (`nullifierKeyOf`) and binds the owner to `to`, which must not be zero, the contract or a token it holds. A bind whose commitment is earlier replaces a
    binding at any time, so the earliest commitment revealed holds it; a binding pays only once it is `BIND_SETTLE` (1 day) old. A
-   copier can commit only after seeing the secret, so the owner's commitment, made before the secret was out, is the earlier one:
+   copier can commit only after seeing the keys, so the owner's commitment, made before the keys were out, is the earlier one:
    the copier cannot bind over the owner, and a binding the copier made first is the owner's to take back whenever the owner binds.
    No payout locks a binding: a copier knows the opening of any note it sent the owner, and could otherwise send that note's exit to
    keep its own binding and hold the owner's other notes there for good.
-3. **Exit.** Anyone may send `exit(owner, notes)` for a bound owner. Each note carries its opening (asset, rho, value in shares),
+3. **Exit.** Anyone may send `exit(owner, notes)` for a bound owner. Each note carries its opening (asset, six-element rho, value in shares),
    its position and its 32 siblings in the frozen note tree, and the frozen nullifier tree's record just below the note's nullifier
-   (its value, next value, index and 32-level path). The contract works out the leaf and the nullifier with the owner's secret,
+   (its value, next value, index and 32-level path). The contract works out the leaf, and the nullifier with the owner's nullifier key,
    checks the path reaches the frozen note root, and checks the record is in the frozen nullifier tree, below the nullifier and
    pointing past it or at nothing: the note was never spent. It marks the nullifier out and pays `value × (pool + VIRTUAL) /
    (shares + VIRTUAL)` units, rounded down, as `units × exodusHeld / pool` base units credited to the binding's address
@@ -266,7 +268,7 @@ Ethereum, at the rate of the last block, with no proof, no admin and no fee.
    asset pays the same share of its worth. What stays behind once every note is out, for good: VIRTUAL's part of what the fees
    added, `(pool − shares) × VIRTUAL / (shares + VIRTUAL)` units, and under a unit a note of rounding.
 4. **The hasher (`TacitV2Hasher`).** Pure code, no storage and no owner: Poseidon2 over KoalaBear (width 16, the spend crate's
-   constants: compress, owner_of, leaf, nullifier, a 32-level note path) and SHA-256's compression function (the nullifier tree
+   constants: compress, `ownerOf(bind, nk)`, leaf, nullifier, a 32-level note path) and SHA-256's compression function (the nullifier tree
    hashes 64 bytes with no padding, which the precompile cannot do), refusing any input that is not canonical. The chain takes its
    address in its constructor; the deploy script checks its code hash against `programs/pins.json` (`exodus.hasher_codehash`).
    `script/gen-hasher.mjs` writes it (`--check` confirms the checked-in source is what it writes); `test/fixtures/exodus-hashes.json`,
@@ -278,7 +280,7 @@ Ethereum, at the rate of the last block, with no proof, no admin and no fee.
    (`EXITS_PER_CALL`: about 2.7 million gas a note, and a transaction takes at most 2^24). It makes the `bind` call
    (`exodus_bind_call`) only from what each deployment's chain says at one block it has settled: `commits(c)` set and earlier than
    that block's time on every one (so a copier, who commits only after the reveal, is later everywhere, never tied), this chain
-   `frozen()`, and its commitment `REVEAL_DELAY` old (a refused `bind` would still publish the secret). It makes exits once it has
+   `frozen()`, and its commitment `REVEAL_DELAY` old (a refused `bind` would still publish the keys). It makes exits once it has
    scanned exactly to the frozen state, each witness shows its nullifier absent, and the chain's `bindings(owner)` names the
    wallet's own address; with another bound it refuses, and only a commitment of the wallet's to its address that is earlier than
    the bound one (`bindings(owner).committedAt`) takes the binding back. In the browser `exodusCommitCall`, `exodusCommitCalls`, `exodusBindCall`, `exodusNullifiers` and `exodusExitCalls`. The node's `GET /exodus` serves the frozen state's bytes and, asked,
@@ -286,28 +288,27 @@ Ethereum, at the rate of the last block, with no proof, no admin and no fee.
    nullifier tree from `/nullifiers`, in Rust; the browser bindings do not offer that yet). The leader refuses to land on a frozen
    chain.
 
-**Cost** (forge): `commit` about 25,700 gas (36 bytes of calldata), `bind` about 101,000 (68), `freeze` 175,000 to 223,000 (2,340),
-`exit` about 2.7 million a note (2,436 bytes for one, 2,336 more for each note after it; five notes 13.6 million gas in 11,780
-bytes). An exit is mostly its two paths: the note path's 32 Poseidon2 compressions (about 1.55 million) and the nullifier record's
+**Cost** (forge): `commit` about 28,700 gas (36 bytes of calldata), `bind` about 150,000 (100), `freeze` 175,000 to 223,000 (2,340),
+`exit` about 2.8 million a note (2,532 bytes for one, 2,432 more for each note after it; five notes about 14.1 million gas in 12,260
+bytes). An exit is mostly its two paths: the note path's 32 Poseidon2 compressions and the leaf's two (about 1.6 million) and the nullifier record's
 33 SHA-256 compressions in EVM code (about 1.0 million). A batch saves about 0.7% a note and is there for fewer transactions. A
 freeze that also kept the roots of both trees' filled parts (the caller names them, the contract folds each up with the empty
 subtrees once) would let a young chain's exits carry and hash only those levels: about half the gas while both trees hold under
 65,536 records. It is not built.
 
-**What binding reveals.** The spend secret is one per seed, the same on every TacitBlocks v2 deployment, so one address serves
-them all and a wallet moves between them with no new address. Once bound, anyone can work out the nullifier of every note of that
-seed on every deployment: here the exits publish them anyway, elsewhere it links the seed's spends, past and future, so a wallet
-that has used the exodus moves what it holds elsewhere to a new seed. The secret alone spends nothing on a live deployment for a
-stranger, since a spend needs each note's opening as well. But a note's sender knows its opening, so once the secret is out, every
-sender can spend on a live deployment the notes it sent the seed, and the secret is out from the moment a `bind` reaches the mempool,
-before any move can land. Until the spend relation separates the key that binds from the key that spends, a seed binds only once it
-holds nothing on a live deployment. Anyone could also commit with the secret on another deployment, so
+**What binding reveals.** The bind key and the nullifier key are one pair per seed, the same on every TacitBlocks v2 deployment, so
+one address serves them all and a wallet moves between them with no new address. Neither spends anything anywhere: a spend proves
+knowledge of the spend key, which no `bind` reveals and the nullifier key only hashes (a test in each of the spend and wallet crates,
+`a_revealed_bind_key_spends_nothing`, holds it). Once bound, anyone can work out the nullifier of every note of that seed on every
+deployment, since the exit must: here the exits publish them anyway, elsewhere it links the seed's spends, past and future, so a
+wallet that has used the exodus moves what it holds elsewhere to a new seed when it wants them unlinked. The bind key alone names no
+nullifier. Anyone could also commit with the keys on another deployment, so
 a wallet commits on every deployment its seed holds notes on before it binds on any; the earliest commitment always holds a binding,
 so a copier's commitment there comes too late, and the owner's bind there takes any binding the copier made first. A deployment the
 seed had not committed on before the reveal (one left out, or one its notes reach afterwards) is the first copier's for good. Until
 the owner binds there, a note whose opening the copier knows (one it sent the owner) could pay the copier's binding once that is a
 day old, so the wallet binds on each deployment once it freezes. The first address a seed commits to on a deployment is final
-there: an earlier commitment of its own to another address holds the binding for good, and anyone may reveal it once the secret is
+there: an earlier commitment of its own to another address holds the binding for good, and anyone may reveal it once the keys are
 out. Anyone who knows a note's opening can send its exit, which pays whoever is bound; the wallet makes exits only while
 `bindings(owner)` names its own address (the openings an exit carries are public once sent).
 
@@ -365,9 +366,12 @@ over comes with its words naming the moment before it could, which the contract 
 ## The spend relation (`contracts/starfish/spend`)
 
 One Plonky3 AIR over KoalaBear, proven with a hiding FRI commitment (zero-knowledge). Every row is one Poseidon2 permutation
-(Plonky3's own Poseidon2 AIR); fixed columns pin each row's role: per input, the owner key from the secret, the leaf, 32 Merkle
-steps, the nullifier; per output, its leaf. A leaf is `compress(owner, [rho, asset, value as four 16-bit limbs])`, a nullifier
-`compress(secret, [2, position])`. Value balances over the integers: each limb decomposed into bits, sums carried limb by limb.
+(Plonky3's own Poseidon2 AIR); fixed columns pin each row's role: per input, the nullifier key from the spend key, the owner key,
+the salted owner, the leaf, 32 Merkle steps, the nullifier (37 rows); per output, its leaf. The nullifier key is `compress(spend, [3,
+0..])`, the owner key `compress(bind_hash, nk)` with `bind_hash = compress(bind, [4, 0..])` a witness (so the bind key spends
+nothing), a leaf `compress(compress(owner, [rho3, rho4, rho5, 5, 0..]), [rho0, rho1, rho2, asset, value as four 16-bit limbs])`
+(rho six elements, about 186 bits) and a nullifier `compress(nk, [2, position])`, the spend key's alone. The relation id
+(`ID_DESCRIPTION`, "relation 2 split keys rho 6") changed with them. Value balances over the integers: each limb decomposed into bits, sums carried limb by limb.
 
 The commitments and the transcript hash with SHA-256: leaves and transcript through the `sha2` crate, Merkle nodes with SHA-256's
 compression function (the nullifier tree's `h64`). It is the one hash both block zkVMs run as a precompile (SP1 and Ziren both patch
@@ -709,8 +713,10 @@ The browser bindings are `seedFromRoot` and `signatureRoot`; the tests pin both 
 
 | Key | Derivation |
 |---|---|
-| spend secret (8 KoalaBear elements) | prf(seed, "tacit-v2-spend-secret" ‖ 0) ‖ prf(seed, "tacit-v2-spend-secret" ‖ 1), each 8 bytes big-endian mod the prime |
-| owner key | `owner_of(secret)`; a note's nullifier is `nullifier(secret, position)` |
+| spend secret (8 KoalaBear elements, never revealed) | prf(seed, "tacit-v2-spend-key" ‖ 0) ‖ prf(seed, "tacit-v2-spend-key" ‖ 1), each 8 bytes big-endian mod the prime |
+| bind key (8 KoalaBear elements, revealed by an exodus `bind`) | the same from "tacit-v2-bind-key" |
+| nullifier key | `nullifier_key(secret)`; a note's nullifier is `nullifier(nk, position)` |
+| owner key | `owner_of(bind, secret)` = compress(bind_hash(bind), nk) |
 | scan key (secp256k1) | prf(seed, "tacit-v2-scan" ‖ 0) ‖ prf(seed, "tacit-v2-scan" ‖ 1) mod (n - 1), plus one |
 | ML-KEM-768 key pair | FIPS 203 keygen from d ‖ z = prf(seed, "tacit-v2-kem" ‖ 0) ‖ prf(seed, "tacit-v2-kem" ‖ 1) |
 | spend key | prf(seed, "tacit-v2-spend-rand"): every spend's salt and memo randomness |
@@ -748,7 +754,7 @@ memo  = ML-KEM-768 ciphertext (1,088) ‖ ephemeral secp256k1 key, compressed (3
 s     = SHA-256("tacit-v2-shared-secret" ‖ ML-KEM shared secret ‖ ECDH point (33) ‖ ephemeral key ‖ recipient's scan key ‖ ciphertext)
 value = BE64(value) ⊕ prf(s, "tacit-v2-memo-value")[0..8]
 tag   = prf(s, "tacit-v2-memo-tag" ‖ ciphertext ‖ ephemeral key ‖ value ciphertext ‖ pad)[0..16]
-rho   = prf(s, "tacit-v2-rho")[0..24], three 8-byte big-endian values mod the prime
+rho   = (prf(s, "tacit-v2-rho" ‖ 0) ‖ prf(s, "tacit-v2-rho" ‖ 1))[0..48], six 8-byte big-endian values mod the prime
 ```
 
 A memo's randomness is one 32-byte entropy: the ephemeral key is prf(entropy, "tacit-v2-memo-eph" ‖ 0) ‖ prf(entropy,
@@ -761,8 +767,9 @@ The tests pin fixed vectors (seed 07…07), and `vectors.mjs` reproduces them wi
 
 **A spend's randomness.** k = prf(spend key, "tacit-v2-spend" ‖ chain ‖ asset ‖ input nullifiers ‖ each output's address and value
 ‖ deposit, exit and fee ‖ destination ‖ amounts ‖ nonce); the salt is prf(k, "tacit-v2-salt") and each memo's entropy prf(k,
-"tacit-v2-memo-entropy" ‖ output slot). One spend built twice is the same spend, byte for byte; two different spends share no
-randomness.
+"tacit-v2-memo-entropy" ‖ the output's place in the plan, payment then change). Each output's slot is its place XOR
+prf(k, "tacit-v2-slots")[0] & 1, so a slot's position says nothing of which output is the change. One spend built twice is the same
+spend, byte for byte; two different spends share no randomness.
 
 **Scanning.** Each landed block in order: its leaves, memos, nullifiers and deposit records as its `Published` event carries them
 (the block's public values and every list it landed with, emitted by the contract itself, so a landing sent through another
