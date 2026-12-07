@@ -75,3 +75,27 @@ that enforces the 16,777,216-gas transaction cap:
 
 The contract's state after the landing is the program's (`0xfae3d6ad…`). Under EIP-7976's 64 gas/byte calldata floor `finish`
 would need 21,000 + 64 × 280,388 = 17.97M, over the cap: `finish` must carry less than the whole context before that fork.
+
+## Streaming settlement under the mempool limit, 2026-12-07
+
+`ziren-main-port.diff` now also holds (on top of the two-step build) a cheaper quintic multiply and a streaming settlement. The
+multiply splits each operand into even and odd coefficients in radix 2^64, so five MULs give whole convolution rows, and reduces by
+X^5 = 1 - X^2 on five sums before five MODs: about 580 gas a product in the kernels and 540 in the closing driver (from about 803
+and 2,514), which brings one verification from 22,776,097 to 17,928,841 gas. The streaming build (`native/steps.py`) cuts the
+generated WHIR tail at round boundaries so that every transaction carries at most about 115 KB of calldata (the public mempool
+takes 128 KB in all, so no block builder is needed): `begin(packet, digest)` runs every kernel on the packet with its WHIR-only
+values blank (transport mode 4 sends runs of zero hashes), and `step(k, state, chunk)` checks and clears the record for its state,
+runs segment k on the bytes it reads, and records the next state, the last one setting `verified[digest]`. Measured on a local Osaka
+node that enforces the cap:
+
+| Transaction | Calldata | Gas | Under the cap by | EIP-7976 floor |
+| --- | --- | --- | --- | --- |
+| `begin` (kernels) | 61,124 bytes | 10,883,102 | 5,894,114 | 3,932,936 |
+| `step(0)` (WHIR round 0) | 75,300 bytes | 2,999,190 | 13,778,026 | 4,840,200 |
+| `step(1)` (rounds 1-4 and the closing) | 92,388 bytes | 5,558,835 | 11,218,381 | 5,933,832 |
+| total | 228,812 bytes | 19,441,127 | | 21,657,134 under EIP-7976 |
+
+The 602-mutant suite gives the same verdict through the three transactions as through one (302 refused at `begin`, 84 at `step(0)`,
+216 at `step(1)`, the one unread field accepted by both and by Ziren's own verifier), and 34 attacks on the carried states and the
+step order (a tampered byte in every state region, a state at another index, reordered or altered chunks, a step skipped, replays,
+a step without `begin`, `begin` with another digest) are refused.

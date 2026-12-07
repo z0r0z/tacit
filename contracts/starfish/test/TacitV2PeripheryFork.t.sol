@@ -185,7 +185,7 @@ contract TacitV2PeripheryForkTest is Signatures {
     /// The deposit is pending for the wallet's refund address, the chain holds `held` of the token, and the zap holds nothing and
     /// allows the chain nothing.
     function _deposited(TacitV2Zap.Deposit memory d, address token, uint256 held) internal view {
-        (address r,,) = chain.pending(keccak256(abi.encode(d.asset, d.shares, d.body, d.amount)));
+        (address r,,) = chain.pending(chain.depositKey(d.asset, d.shares, d.amount, d.body, d.refund));
         assertEq(r, refund, "pending, reclaimable by the refund address");
         assertEq(IBalance(token).balanceOf(address(chain)), held);
         assertEq(IBalance(token).balanceOf(address(zap)), 0, "the zap holds nothing");
@@ -279,7 +279,7 @@ contract TacitV2PeripheryForkTest is Signatures {
     }
 
     function _pendingRefund(bytes32 asset, uint256 shares, bytes32 body, uint256 amount) internal view returns (address r) {
-        (r,,) = chain.pending(keccak256(abi.encode(asset, shares, body, amount)));
+        (r,,) = chain.pending(chain.depositKey(asset, shares, amount, body, refund));
     }
 
     /// A withdrawal from the live v1 EVM pool of `amount` wei to `to`, paying `fee` to the relayer: the pool's own `transact`, with

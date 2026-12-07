@@ -53,7 +53,7 @@ contract TacitV2ZapTest is Signatures {
     }
 
     function _pending(TacitV2Zap.Deposit memory d) internal view returns (address r) {
-        (r,,) = chain.pending(keccak256(abi.encode(d.asset, d.shares, d.body, d.amount)));
+        (r,,) = chain.pending(chain.depositKey(d.asset, d.shares, d.amount, d.body, d.refund));
     }
 
     /// What every zap leaves: nothing held and nothing allowed to the chain.
