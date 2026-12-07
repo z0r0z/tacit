@@ -100,7 +100,8 @@ contract TacitBlocksV2 {
     bytes32 public immutable CHAIN;
     /// @notice The TAC the chain started with.
     address public immutable TAC;
-    /// @notice The most base units of ETH and of TAC this contract may hold after a deposit (type(uint256).max for no cap).
+    /// @notice The most base units of ETH and of TAC the chain may answer for after a deposit: its notes and its pending deposits
+    ///         (type(uint256).max for no cap; within u64 value units always, the block program's counts).
     uint256 public immutable ETH_CAP;
     uint256 public immutable TAC_CAP;
 
@@ -126,6 +127,8 @@ contract TacitBlocksV2 {
     mapping(bytes32 => mapping(address => uint256)) public owed;
     /// @notice Value units each asset's notes are worth (TAC: the share pool's worth).
     mapping(bytes32 => uint256) public inChain;
+    /// @notice Value units of each asset in deposits no block has taken in yet.
+    mapping(bytes32 => uint256) public pendingIn;
     uint64 public pool;
     uint64 public shares;
     /// @notice Bit i set: verifier i is dropped for good.
@@ -146,6 +149,7 @@ contract TacitBlocksV2 {
     event Reclaimed(bytes32 indexed asset, address indexed to, uint256 amount);
     event Forced(uint256 indexed index, address indexed by, bytes payload);
     event DropScheduled(uint8 indexed index, uint256 at);
+    event DropCancelled(uint8 indexed index);
     event VerifierDropped(uint8 indexed index, address verifier);
     event Retired(address indexed successor);
     event TacSwitched(address indexed token, uint256 supply);
@@ -300,12 +304,20 @@ contract TacitBlocksV2 {
 
     /// @notice Governance: cancel a scheduled drop.
     function cancelDrop() external onlyGovernance {
+        _cancelDrop();
+    }
+
+    function _cancelDrop() internal {
+        uint8 d = dropping;
+        if (d == 0) return;
         dropping = 0;
         dropAt = 0;
+        emit DropCancelled(d - 1);
     }
 
     /// @notice Makes a scheduled drop once its time has come; anyone may call it. The first verifier drops only while no block
-    ///         has landed for STUCK_AFTER, and one verifier always stays.
+    ///         has landed for STUCK_AFTER, and one verifier always stays. A block landing cancels a scheduled drop of the first
+    ///         verifier (the chain is not stuck), so dropping it always takes a fresh schedule while it is.
     function drop() external {
         uint8 d = dropping;
         if (d == 0 || block.timestamp < dropAt) revert TooSoon();
@@ -329,7 +341,8 @@ contract TacitBlocksV2 {
     /// @notice Governance, once, at once: replace TAC in this chain. A new TAC is made with a supply equal to all the old TAC
     ///         the chain holds (notes, credits and pending deposits), minted to the chain; from then on every TAC deposit, exit,
     ///         credit and reclaim is in the new TAC, and the old TAC stays here for good. Nothing else changes: notes keep their
-    ///         shares and the pool its count.
+    ///         shares and the pool its count. Send it to builders privately: a deposit of forged TAC placed just ahead of it would
+    ///         be switched too.
     function switchTac() external onlyGovernance nonReentrant {
         if (tacToken != TAC) revert Switched();
         uint256 supply = SafeTransferLib.balanceOf(TAC, address(this));
@@ -349,19 +362,23 @@ contract TacitBlocksV2 {
         if (refund == address(0)) revert BadAddress(0);
         bytes32 key = _depositKey(asset, shareCount, amount, body);
         if (pending[key].refund != address(0)) revert DepositPending();
+        // TAC buys its shares at today's rate (a deposit stale when made could hold the cap and leave at will)
+        if (asset == TAC_ASSET && _stale(shareCount, amount)) revert BadValue();
+        // what the chain answers for in the asset stays within u64 value units (the block program's pool, shares and notes) and
+        // within the asset's cap
+        uint256 accounted = inChain[asset] + pendingIn[asset] + amount;
+        if (accounted > type(uint64).max || accounted * UNIT > (asset == ETH_ASSET ? ETH_CAP : TAC_CAP)) revert OverCap();
         uint256 base = amount * UNIT;
         if (asset == ETH_ASSET) {
             if (msg.value != base) revert BadValue();
-            if (address(this).balance > ETH_CAP) revert OverCap();
         } else {
             if (msg.value != 0) revert BadValue();
             address token = tacToken;
             uint256 before = SafeTransferLib.balanceOf(token, address(this));
             SafeTransferLib.safeTransferFrom(token, msg.sender, address(this), base);
-            uint256 after_ = SafeTransferLib.balanceOf(token, address(this));
-            if (after_ - before != base) revert BadValue();
-            if (after_ > TAC_CAP) revert OverCap();
+            if (SafeTransferLib.balanceOf(token, address(this)) - before != base) revert BadValue();
         }
+        pendingIn[asset] = pendingIn[asset] + amount;
         pending[key] = Pending(refund, uint40(block.timestamp), 0);
         emit Deposited(asset, shareCount, amount, body, refund, msg.sender);
     }
@@ -377,6 +394,7 @@ contract TacitBlocksV2 {
         if (block.timestamp < uint256(p.madeAt) + RECLAIM_AFTER && !stale) revert TooSoon();
         if (p.forced > queueDone) revert DepositQueued();
         delete pending[key];
+        pendingIn[asset] -= amount;
         _pay(asset, p.refund, amount * UNIT);
         emit Reclaimed(asset, p.refund, amount);
     }
@@ -408,6 +426,7 @@ contract TacitBlocksV2 {
         if (anchor != bytes32(0) && !knownRoot[anchor]) revert UnknownAnchor(anchor);
         bytes32 asset = bytes32(payload[32:64]);
         uint8 flags = uint8(payload[64]);
+        if (flags & ~uint8(3) != 0) revert BadPayload();
         if (flags & 2 != 0 && asset != ETH_ASSET && asset != TAC_ASSET) revert BadAsset(asset);
         uint256 i = queued;
         if (flags & 1 != 0) {
@@ -435,7 +454,8 @@ contract TacitBlocksV2 {
     // ──────────────────── landing ────────────────────
 
     /// @notice Lands a block: `publicValues` (14 words), one proof per verifier of the set (`proofs[i]` for verifier i; a dropped
-    ///         verifier's is ignored), and the lists it publishes. The ETH the block's spends pay as fees is owed to the caller.
+    ///         verifier's is ignored), and the lists it publishes. The ETH the block's spends pay as fees is owed to the address the
+    ///         block names beside its time (word 12), or to the caller where it names none.
     function land(bytes calldata publicValues, bytes[] calldata proofs, Lists calldata lists) external nonReentrant {
         if (block.timestamp < uint256(lastLanded) + WINDOW && !backlogged()) {
             address lead = TURNS.turn();
@@ -443,17 +463,22 @@ contract TacitBlocksV2 {
         }
         if (publicValues.length != 32 * PUBLIC_WORDS) revert BadPublicValues();
         if (proofs.length != VERIFIER_COUNT) revert BadProof(proofs.length);
+        bytes32[14] memory w = abi.decode(publicValues, (bytes32[14]));
+        if (w[0] != state || w[2] != noteRoot) revert NotOnTop();
+        // word 12: 4 zero bytes, who the fees are owed to, the block's time
+        uint256 w12 = uint256(w[12]);
+        uint256 t = uint64(w12);
+        if (w12 >> 224 != 0 || block.timestamp < t || block.timestamp > t + TIME_WINDOW) revert BadTime();
+        if (w[9] != SPEND_VK) revert WrongRelation();
+        uint256 done = uint256(w[10]);
+        if (done < queueDone || done > queued || w[11] != queueHash[done]) revert BadQueue();
+        // an entry is overdue by the block's own time, so one posted while a block is proven cannot make it late
+        if (done < queued && t >= queuedAt[done] + FORCE_DELAY && done - queueDone < MAX_FORCED) revert QueueOverdue();
+        // the proofs last: a block that cannot land on these grounds costs no verification
         for (uint256 i; i < VERIFIER_COUNT; ++i) {
             if (disabled & (1 << i) != 0) continue;
             if (!IBlockVerifier(verifierAt(i)).verify(publicValues, proofs[i])) revert BadProof(i);
         }
-        bytes32[14] memory w = abi.decode(publicValues, (bytes32[14]));
-        if (w[0] != state || w[2] != noteRoot) revert NotOnTop();
-        if (block.timestamp < uint256(w[12]) || block.timestamp > uint256(w[12]) + TIME_WINDOW) revert BadTime();
-        if (w[9] != SPEND_VK) revert WrongRelation();
-        uint256 done = uint256(w[10]);
-        if (done < queueDone || done > queued || w[11] != queueHash[done]) revert BadQueue();
-        if (done < queued && block.timestamp >= queuedAt[done] + FORCE_DELAY && done - queueDone < MAX_FORCED) revert QueueOverdue();
 
         _checkOutputs(lists.leaves, lists.memos, w[4]);
         if (_listHash(2, lists.nullifiers.length, abi.encodePacked(lists.nullifiers)) != w[5]) revert BadList(2);
@@ -471,7 +496,9 @@ contract TacitBlocksV2 {
             bytes32 key = keccak256(d);
             if (pending[key].refund == address(0)) revert NoSuchDeposit(i);
             delete pending[key];
-            inChain[bytes32(d[0:32])] += uint256(bytes32(d[96:128]));
+            uint256 amount = uint256(bytes32(d[96:128]));
+            pendingIn[bytes32(d[0:32])] -= amount;
+            inChain[bytes32(d[0:32])] += amount;
         }
 
         bytes calldata exits = lists.exits;
@@ -489,17 +516,20 @@ contract TacitBlocksV2 {
             owed[asset][address(uint160(to))] += out * UNIT;
         }
 
-        // word 13: the ETH the block's spends pay as fees, owed to whoever lands it, then TAC's pool and shares. TAC: the program's
-        // pool (the TAC behind the notes, by its count) is what this contract holds for them, by its own
+        // word 13: the ETH the block's spends pay as fees, then TAC's pool and shares. TAC: the program's pool (the TAC behind the
+        // notes, by its count) is what this contract holds for them, by its own
         uint256 values = uint256(w[13]);
         uint256 ethFees = uint64(values >> 128);
         pool = uint64(values >> 64);
         shares = uint64(values);
         if (values >> 192 != 0 || pool != inChain[TAC_ASSET] || ethFees > inChain[ETH_ASSET]) revert Insolvent();
         if (ethFees != 0) {
+            address feeTo = address(uint160(w12 >> 64));
             inChain[ETH_ASSET] -= ethFees;
-            owed[ETH_ASSET][msg.sender] += ethFees * UNIT;
+            owed[ETH_ASSET][feeTo == address(0) ? msg.sender : feeTo] += ethFees * UNIT;
         }
+        // a block landed: the chain is not stuck, so a scheduled drop of the first verifier lapses
+        if (dropping == 1) _cancelDrop();
 
         state = w[1];
         noteRoot = w[3];

@@ -67,6 +67,16 @@ contract TacitV2BoxesTest is Test {
         assertTrue(boxes.boxOf(i) != box);
     }
 
+    function test_afterTheDeadlineABoxOnlyGoesBack() public {
+        TacitV2Boxes.Intent memory i = _intent(TAC, 5e9, 5e9);
+        tac.mint(boxes.boxOf(i), 5e9 * UNIT);
+        vm.warp(i.deadline + 1);
+        vm.expectRevert(TacitV2Boxes.TooLate.selector); // no one can push it into the chain ahead of the refund
+        boxes.complete(i);
+        boxes.reclaim(i, address(tac));
+        assertEq(tac.balanceOf(alice), 5e9 * UNIT);
+    }
+
     function test_anUnderpaidBoxDoesNotCompleteAndGoesBackAfterTheDeadline() public {
         TacitV2Boxes.Intent memory i = _intent(TAC, 5e9, 5e9);
         address box = boxes.boxOf(i);

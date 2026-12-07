@@ -122,6 +122,14 @@ fn address_word(a: &[u8; 20]) -> [u8; 32] {
     w
 }
 
+/// Public word 12: 4 zero bytes ‖ who the block's ETH fees are owed to (20) ‖ the block's time (u64 big-endian).
+pub fn time_word(fee_to: &[u8; 20], time: u64) -> [u8; 32] {
+    let mut w = [0u8; 32];
+    w[4..24].copy_from_slice(fee_to);
+    w[24..].copy_from_slice(&time.to_be_bytes());
+    w
+}
+
 /// A block's values in one word (public word 13): 8 zero bytes ‖ the ETH its spends pay as fees, which the landing contract credits
 /// to whoever lands it ‖ TAC's pool ‖ TAC's shares (u64 big-endian each).
 pub fn value_word(eth_fees: u64, pool: u64, shares: u64) -> [u8; 32] {
@@ -622,9 +630,13 @@ pub struct BlockOut {
     /// hash against its own and that nothing left in the queue is overdue.
     pub queue_len: u64,
     pub queue_hash: [u8; 32],
-    /// The time the block names (unix seconds): it lands only from it to an hour after.
+    /// The time the block names (unix seconds): it lands only from it to an hour after, and the queue's overdue entries are those
+    /// posted FORCE_DELAY before it.
     pub time: u64,
-    /// The ETH (value units) the block's spends pay as fees, which the landing contract credits to whoever lands the block.
+    /// Who the block's ETH fees are owed to (word 12, beside the time), so a copy of the landing cannot take them; zero leaves them
+    /// to whoever lands it. `apply` leaves it zero; `run` sets the input's.
+    pub fee_to: [u8; 20],
+    /// The ETH (value units) the block's spends pay as fees, which the landing contract credits to `fee_to`.
     pub eth_fees: u64,
     /// TAC's pool and shares after the block: what each share is worth, for anyone to read. The landing contract holds the pool to the
     /// TAC it keeps for the notes.
@@ -649,7 +661,7 @@ impl BlockOut {
             self.relation,
             word(self.queue_len),
             self.queue_hash,
-            word(self.time),
+            time_word(&self.fee_to, self.time),
             value_word(self.eth_fees, self.pool, self.shares),
         ]
     }
@@ -1012,7 +1024,24 @@ fn choose<R: Relation>(prev: &State, own: &[SpendIn], queued: &[Vec<u8>], member
         .enumerate()
         .map(|(j, (p, m))| posted::<R>(prev, p, m).map_err(|e| format!("forced spend {j}: {e}")))
         .collect::<Result<Vec<_>, _>>()?;
-    let taken = take(&spends, &posted_all, |j, c| R::verify(&c.publics, &queued[j][c.proof.0..c.proof.1]));
+    // a posted spend that would carry the pool, the shares or the ETH fees past u64 is passed over (counting what comes in only), so
+    // no queued entry can make `apply` fail; the block's own spends are the builder's to keep within bounds
+    let (mut pool, mut shares, mut fees) = (prev.pool as u128, prev.shares as u128, 0u128);
+    for (_, e) in &effects_all {
+        pool += e.paid_in as u128;
+        shares += e.shares_in as u128;
+        fees += e.eth_fee as u128;
+    }
+    let taken = take(&spends, &posted_all, |j, c| {
+        let e = &c.effects;
+        let (p, s, f) = (pool + e.paid_in as u128, shares + e.shares_in as u128, fees + e.eth_fee as u128);
+        let max = u64::MAX as u128;
+        if p > max || s > max || f > max || !R::verify(&c.publics, &queued[j][c.proof.0..c.proof.1]) {
+            return false;
+        }
+        (pool, shares, fees) = (p, s, f);
+        true
+    });
     let (mut queue_len, mut queue_hash) = (prev.queue_len, prev.queue_hash);
     for (j, (p, t)) in posted_all.into_iter().zip(&taken).enumerate() {
         queue_len += 1;
@@ -1107,6 +1136,7 @@ pub fn apply<R: Relation>(prev: &State, own: &[SpendIn], queued: &[Vec<u8>], mem
         queue_len: c.queue_len,
         queue_hash: c.queue_hash,
         time,
+        fee_to: [0u8; 20],
         eth_fees,
         pool,
         shares,
@@ -1125,6 +1155,8 @@ pub struct BlockIn {
     pub members: Vec<Vec<Option<NfMember>>>,
     pub nfw: Vec<NfWitness>,
     pub time: u64,
+    /// Who the block's ETH fees are owed to (zero: whoever lands it).
+    pub fee_to: [u8; 20],
 }
 
 /// Reads `BlockIn` bytes front to back.
@@ -1148,7 +1180,7 @@ impl<'a> Reader<'a> {
 }
 
 impl BlockIn {
-    /// The state, the time (u64 BE), then each list as a u32 BE count and its items: a spend as its public values, then its proof and
+    /// The state, the time (u64 BE), the fee recipient (20 bytes), then each list as a u32 BE count and its items: a spend as its public values, then its proof and
     /// its data each with a u32 BE length; a posted entry with a u32 BE length; a posted entry's answers as a count, each a byte (0
     /// none, 1 a member) and the member's bytes after a 1; a nullifier witness as its bytes.
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -1157,6 +1189,7 @@ impl BlockIn {
         }
         let mut b = self.prev.to_bytes();
         b.extend_from_slice(&self.time.to_be_bytes());
+        b.extend_from_slice(&self.fee_to);
         count(&mut b, self.own.len());
         for s in &self.own {
             b.extend(s.publics.concat());
@@ -1196,6 +1229,7 @@ impl BlockIn {
         let mut r = Reader(b);
         let prev = State::from_bytes(r.take(STATE_LEN)?)?;
         let time = u64::from_be_bytes(r.take(8)?.try_into().ok()?);
+        let fee_to: [u8; 20] = r.take(20)?.try_into().ok()?;
         let mut own = vec![];
         for _ in 0..r.count()? {
             let p = r.take(32 * PUBLICS)?;
@@ -1224,7 +1258,7 @@ impl BlockIn {
         for _ in 0..r.count()? {
             nfw.push(NfWitness::from_bytes(r.take(NF_WITNESS_LEN)?)?);
         }
-        r.0.is_empty().then_some(BlockIn { prev, own, queued, members, nfw, time })
+        r.0.is_empty().then_some(BlockIn { prev, own, queued, members, nfw, time, fee_to })
     }
 }
 
@@ -1232,7 +1266,8 @@ impl BlockIn {
 /// there is no block. A zkVM guest commits what this returns.
 pub fn run<R: Relation>(input: &[u8]) -> Result<Vec<u8>, String> {
     let b = BlockIn::from_bytes(input).ok_or("input that is no block's")?;
-    let (_, out, _) = apply::<R>(&b.prev, &b.own, &b.queued, &b.members, &b.nfw, b.time)?;
+    let (_, mut out, _) = apply::<R>(&b.prev, &b.own, &b.queued, &b.members, &b.nfw, b.time)?;
+    out.fee_to = b.fee_to;
     Ok(out.encode())
 }
 

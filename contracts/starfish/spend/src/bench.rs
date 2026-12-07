@@ -58,7 +58,7 @@ impl Chain {
         let (_, keys) = blk::plan::<SpendRelation>(&self.state, &own, &[], &[]).unwrap();
         let mut t = self.nfs.clone();
         let nfw = keys.iter().map(|k| t.insert(k)).collect();
-        BlockIn { prev: self.state.clone(), own, queued: vec![], members: vec![], nfw, time }
+        BlockIn { prev: self.state.clone(), own, queued: vec![], members: vec![], nfw, time, fee_to: [0u8; 20] }
     }
 
     /// Lands `b` natively: the chain moves.

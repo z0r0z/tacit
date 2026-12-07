@@ -388,3 +388,54 @@ fn old_anchors_are_listed() {
     let built = c.block(&[si], &[], T2 + 1).unwrap();
     assert_eq!(built.data.anchors, vec![r1]);
 }
+
+/// A TAC deposit spend (no inputs) of `shares` shares paying `paid` units, posted to the queue as its depositor would.
+fn forced_tac_deposit(chain: &[u8; 32], shares: u64, paid: u64, salt: u8) -> Vec<u8> {
+    let out = [leaf(100 + salt), Z];
+    let s = Spend { root: Z, body: Z, asset: TAC_ASSET, nf: [Z; 2], out, dep: shares, exit: 0, fee: 0 };
+    let d = SpendData { memo_hashes: [memo_hash(&memo_of(&out[0])), Z], dest: Dest::None, amounts: [paid, 0], salt: [salt; 32] };
+    let (s, si) = sham_spend(chain, s, &d);
+    let m0 = memo_of(&out[0]);
+    let m1 = vec![0u8; MEMO_LEN];
+    forced_payload(&s, &si.proof, [&m0, &m1], &si.data)
+}
+
+/// A queued deposit that would carry the pool past u64 is passed over, so no entry can make a block fail (an outside review found
+/// that taking it refused every block that reached it, which an overdue entry would have made permanent).
+#[test]
+fn an_entry_that_would_overflow_the_pool_is_passed_over() {
+    let mut c = Chain::new(chain_binding(CHAIN_ID, &LANDER));
+    let ch = c.state.chain;
+    let honest = forced_tac_deposit(&ch, 100_000_000, 100_000_000, 1);
+    assert_eq!(c.block(&[], &[honest], T1).unwrap().taken, vec![true]);
+    assert_eq!(c.state.pool, 100_000_000);
+    // one share for u64::MAX units: its proof and header are fine, its pool is not
+    let poison = forced_tac_deposit(&ch, 1, u64::MAX, 2);
+    let built = c.block(&[], &[poison.clone()], T2).unwrap();
+    assert_eq!(built.taken, vec![false], "passed over");
+    assert_eq!((c.state.pool, c.state.queue_len), (100_000_000, 2), "the queue moves past it");
+    // beside a spend of the builder's own as well
+    let mut c2 = Chain::new(chain_binding(CHAIN_ID, &LANDER));
+    c2.block(&[], &[forced_tac_deposit(&ch, 100_000_000, 100_000_000, 1)], T1).unwrap();
+    let own = spend(&ch, ETH_ASSET, Z, [Z; 2], [leaf(30), Z], [5, 0, 0], Dest::None, [5, 0], 9).1;
+    assert_eq!(c2.block(&[own], &[poison], T2).unwrap().taken, vec![false]);
+}
+
+/// The block program commits who its ETH fees are owed to beside its time (word 12), from its input.
+#[test]
+fn the_fee_recipient_is_committed_beside_the_time() {
+    let c = after_one();
+    let ch = c.state.chain;
+    let r1 = c.state.notes.root;
+    let own = spend(&ch, ETH_ASSET, r1, [nfk(4), Z], [leaf(20), Z], [0, 0, 7], Dest::None, [0, 0], 9).1;
+    let (_, keys) = plan::<Sham>(&c.state, &[own.clone()], &[], &[]).unwrap();
+    let mut t = c.nfs.clone();
+    let nfw: Vec<NfWitness> = keys.iter().map(|k| t.insert(k)).collect();
+    let input = BlockIn { prev: c.state.clone(), own: vec![own], queued: vec![], members: vec![], nfw, time: T2, fee_to: BOB };
+    let bytes = input.to_bytes();
+    assert_eq!(BlockIn::from_bytes(&bytes).as_ref(), Some(&input));
+    let words = run::<Sham>(&bytes).unwrap();
+    let w12 = &words[32 * 12..32 * 13];
+    assert_eq!((&w12[..4], &w12[4..24], &w12[24..]), (&[0u8; 4][..], &BOB[..], &T2.to_be_bytes()[..]));
+    assert_eq!(u64::from_be_bytes(words[32 * 13 + 8..32 * 13 + 16].try_into().unwrap()), 7, "the fee it is owed");
+}

@@ -33,13 +33,16 @@ no upgrade path.
    shrink, Keccak) and the live SP1 path second, so a forged block needs both a BN254 break and a flaw in the new verifier, and
    v2 is never weaker than the live chain. The ops multisig may schedule a drop, which takes effect after `DROP_DELAY` (7 days,
    time to leave); the first verifier drops only while no block has landed for `STUCK_AFTER` (7 days), so a verifier that refuses
-   every block cannot freeze funds and the hash leg cannot be dropped while it works. One verifier always stays. It can never add
+   every block cannot freeze funds and the hash leg cannot be dropped while it works (a block landing cancels a scheduled drop of
+   the first verifier, so a later stall needs a fresh schedule and its notice). One verifier always stays. It can never add
    one or point at other code.
 2. **Two assets, fixed.** ETH is asset 1 and TAC asset 2, in the contract and in the circuit. No listing.
 3. **Deposits name their spend by its body hash.** `deposit(asset, shareCount, amount, body, refund)`: ETH by value, TAC by
    transfer; `refund` (not the caller) gets a reclaim, so a deposit box or an exit escrow can deposit for someone.
-4. **An optional cap per asset** (`ETH_CAP`, `TAC_CAP`, immutable): the first deployment can be pocket change, so whatever a
-   broken verifier could reach is bounded, and a later deployment can drop the cap.
+4. **A cap per asset** (`ETH_CAP`, `TAC_CAP`, immutable) on what the chain answers for, its notes and its pending deposits (what is
+   sent to the contract otherwise counts for nothing): the first deployment can be pocket change, so whatever a broken verifier could
+   reach is bounded, and a later deployment can drop the cap. Whatever the cap, an asset's notes and pending deposits stay within u64
+   value units, the block program's counts, and a TAC deposit must buy its shares at the rate when it is made.
 5. **Retirement.** The ops multisig may name a successor once; from then on deposits are refused, while blocks and exits go on.
    Users move by exiting into the successor.
 6. **The TAC switch.** Once, at once, the ops multisig may switch the chain to a new TAC (`switchTac`): v2 makes a token whose
@@ -67,7 +70,7 @@ blob path, ERC-20 listing, and every BN254 constant.
 | 8 | exits list hash: asset ‖ amount ‖ address (96 B) |
 | 9 | the spend relation's id (`SPEND_VK`) |
 | 10, 11 | queue position after, queue hash there |
-| 12 | block time |
+| 12 | who the block's ETH fees are owed to (20 bytes) and the block time |
 | 13 | ETH fees (owed to whoever lands the block), TAC pool and shares |
 
 ## Forced spends
@@ -77,6 +80,14 @@ A fixed header the contract reads, ahead of the opaque proof: `anchor root (32) 
 and the rest of its body. The block program takes a spend whose proof verifies and whose header matches it, and passes over anything
 else, so no entry can make a block unlandable. Only a deposit's refund address may queue the spend that takes it in. A spend proof
 is at most about 116 KB, so a forced spend is one ordinary transaction (`MAX_FORCED_LEN` = 128 KB, the mempool's limit).
+
+**Reviewed before an audit (12-07).** An outside-the-code review of the contracts found, among others, that one forced TAC deposit
+past u64 would have made every later block unprovable; that an entry posted while a block was proven could make it late; and that
+a drop of the first verifier once scheduled stayed armed. Fixed: the block program passes over an entry that would carry the pool,
+the shares or the fees past u64, and the contract keeps every asset within u64 value units; an entry is overdue by the block's own
+time; a landing cancels a scheduled drop of the first verifier; the block names who its fees are owed to; the proofs are checked
+after everything cheaper; a stale TAC deposit is refused when made; boxes complete only until their deadline. `switchTac` must be
+sent privately (a forged TAC deposit placed just ahead of it would be switched too).
 
 ## The block program (`contracts/starfish/block`)
 
@@ -167,7 +178,7 @@ Rollout:
 
 A counterfactual address per deposit: its address fixes the deposit record (asset, shares, amount, body hash), the refund address
 and a deadline. Anything can pay it with a plain transfer: an exit from the live chain, a withdrawal from the v1 pool, the pay pool
-or Tornado, an exchange withdrawal. Anyone then completes it into v2 as exactly that deposit, or after the deadline it pays its
+or Tornado, an exchange withdrawal. Anyone then completes it into v2 as exactly that deposit until its deadline, or after it it pays its
 refund address back. A holder moves from the live chain by spending there with an exit to its box; the v2 spend that takes the
 deposit in goes to the leader or the queue as any other. No owner and no admin function.
 

@@ -155,7 +155,7 @@ impl Chain {
         let (taken, keys) = plan::<Sham>(&self.state, own, queued, &members)?;
         let mut nfs = self.nfs.clone();
         let nfw: Vec<NfWitness> = keys.iter().map(|k| nfs.insert(k)).collect();
-        let input = BlockIn { prev: self.state.clone(), own: own.to_vec(), queued: queued.to_vec(), members: members.clone(), nfw: nfw.clone(), time };
+        let input = BlockIn { prev: self.state.clone(), own: own.to_vec(), queued: queued.to_vec(), members: members.clone(), nfw: nfw.clone(), time, fee_to: [0u8; 20] };
         let bytes = input.to_bytes();
         assert_eq!(BlockIn::from_bytes(&bytes).as_ref(), Some(&input), "the block program's input reads back");
         let (next, out, data) = apply::<Sham>(&self.state, own, queued, &members, &nfw, time)?;

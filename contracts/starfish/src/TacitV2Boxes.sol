@@ -53,6 +53,7 @@ contract TacitV2Boxes {
 
     error BadIntent();
     error TooEarly();
+    error TooLate();
     error Reentered();
 
     modifier nonReentrant() {
@@ -66,15 +67,19 @@ contract TacitV2Boxes {
         CHAIN = chain;
     }
 
+    /// @dev ETH a box releases to be deposited arrives here.
+    receive() external payable {}
+
     /// @notice The box address for `intent`, payable before the box exists.
     function boxOf(Intent calldata intent) public view returns (address) {
         return address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), address(this), _salt(intent), BOX_CODE_HASH)))));
     }
 
-    /// @notice Permissionless: makes the intent's deposit from the box. Reverts unless the box holds the amount (and the chain
-    ///         takes the deposit).
+    /// @notice Permissionless, until the deadline: makes the intent's deposit from the box. Reverts unless the box holds the amount
+    ///         (and the chain takes the deposit). After the deadline the box only goes back to its refund address.
     function complete(Intent calldata intent) external nonReentrant {
         if (intent.refund == address(0)) revert BadIntent();
+        if (block.timestamp > intent.deadline) revert TooLate();
         address box = _box(_salt(intent));
         uint256 base = intent.amount * CHAIN.UNIT();
         if (intent.asset == CHAIN.ETH_ASSET()) {
