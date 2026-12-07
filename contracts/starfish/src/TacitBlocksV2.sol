@@ -630,21 +630,38 @@ contract TacitBlocksV2 {
         else SafeTransferLib.safeTransfer(token, to, amount);
     }
 
-    function _checkOutputs(bytes calldata leaves, bytes calldata memos, bytes32 want) internal pure {
+    /// @dev The outputs list hash, `_listHash(1, n, leaf ‖ memo hash for each output)`, built in one buffer past the free memory
+    ///      pointer: each memo is hashed from one reused area (MEMO_DOMAIN ‖ memo) through the SHA-256 precompile, so memory does not
+    ///      grow with the number of memos.
+    function _checkOutputs(bytes calldata leaves, bytes calldata memos, bytes32 want) internal view {
         if (leaves.length % 32 != 0) revert BadList(1);
         uint256 n = leaves.length / 32;
         if (memos.length != n * MEMO_LEN) revert BadList(1);
-        bytes memory items = new bytes(64 * n);
-        for (uint256 i; i < n; ++i) {
-            bytes32 leaf = bytes32(leaves[32 * i:32 * i + 32]);
-            bytes32 m = sha256(abi.encodePacked(MEMO_DOMAIN, memos[MEMO_LEN * i:MEMO_LEN * (i + 1)]));
-            assembly {
-                let slot := add(add(items, 32), mul(64, i))
-                mstore(slot, leaf)
-                mstore(add(slot, 32), m)
+        bytes32 listDomain = "tacit-v2-list";
+        bytes32 memoDomain = "tacit-v2-memo";
+        uint256 memoLen = MEMO_LEN;
+        bool ok;
+        bytes32 got;
+        assembly ("memory-safe") {
+            // LIST_DOMAIN (13) ‖ tag 1 ‖ count (u64 BE) ‖ items, then the memo area after the items
+            let list := mload(0x40)
+            mstore(list, listDomain)
+            mstore8(add(list, 13), 1)
+            mstore(add(list, 14), shl(192, n))
+            let items := add(list, 22)
+            let memo := add(items, mul(64, n))
+            mstore(memo, memoDomain)
+            ok := 1
+            for { let i := 0 } lt(i, n) { i := add(i, 1) } {
+                let item := add(items, mul(64, i))
+                calldatacopy(add(memo, 13), add(memos.offset, mul(memoLen, i)), memoLen)
+                ok := and(ok, staticcall(gas(), 2, memo, add(13, memoLen), add(item, 32), 32))
+                mstore(item, calldataload(add(leaves.offset, mul(32, i))))
             }
+            ok := and(ok, staticcall(gas(), 2, list, add(22, mul(64, n)), 0x00, 32))
+            got := mload(0x00)
         }
-        if (_listHash(1, n, items) != want) revert BadList(1);
+        if (!ok || got != want) revert BadList(1);
     }
 
     /// @dev SHA-256(LIST_DOMAIN ‖ tag ‖ count (u64 BE) ‖ items), the block program's `list_hash`.

@@ -145,6 +145,54 @@ contract TacitBlocksV2FixtureTest is Test {
         return bytes32(uint256(sha256(b)) & 0x3fffffff3fffffff3fffffff3fffffff3fffffff3fffffff3fffffff3fffffff);
     }
 
+    /// The outputs list binds every memo and leaf byte: the first block's lists with one memo byte or one leaf byte changed, or a memo
+    /// short, are refused, and the lists as published land.
+    function test_aChangedMemoOrLeafIsRefused() public {
+        string memory k = ".blocks[0]";
+        _make(vm.parseJsonBytes(json, string.concat(k, ".make")));
+        bytes[] memory forced = vm.parseJsonBytesArray(json, string.concat(k, ".forced"));
+        for (uint256 j; j < forced.length; ++j) {
+            vm.prank(uint8(forced[j][64]) & 1 != 0 ? alice : anyone);
+            chain.force(forced[j]);
+        }
+        vm.warp(vm.parseJsonUint(json, string.concat(k, ".time")));
+        TacitBlocksV2.Lists memory l;
+        l.leaves = vm.parseJsonBytes(json, string.concat(k, ".leaves"));
+        l.memos = vm.parseJsonBytes(json, string.concat(k, ".memos"));
+        l.nullifiers = _words(vm.parseJsonBytes(json, string.concat(k, ".nullifiers")));
+        l.anchors = _words(vm.parseJsonBytes(json, string.concat(k, ".anchors")));
+        l.deposits = vm.parseJsonBytes(json, string.concat(k, ".deposits"));
+        l.exits = vm.parseJsonBytes(json, string.concat(k, ".exits"));
+        bytes memory words = vm.parseJsonBytes(json, string.concat(k, ".publicValues"));
+        bytes memory memos = l.memos;
+        bytes memory leaves = l.leaves;
+        require(memos.length >= 1152 && leaves.length >= 32, "the first block has an output");
+
+        l.memos = bytes.concat(memos);
+        l.memos[memos.length - 1] ^= 0x01;
+        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadList.selector, uint8(1)));
+        vm.prank(anyone);
+        chain.land(words, new bytes[](2), l);
+
+        l.memos = memos;
+        l.leaves = bytes.concat(leaves);
+        l.leaves[0] ^= 0x01;
+        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadList.selector, uint8(1)));
+        vm.prank(anyone);
+        chain.land(words, new bytes[](2), l);
+
+        l.leaves = leaves;
+        l.memos = _slice(memos, 0, memos.length - 1152);
+        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadList.selector, uint8(1)));
+        vm.prank(anyone);
+        chain.land(words, new bytes[](2), l);
+
+        l.memos = memos;
+        vm.prank(anyone);
+        chain.land(words, new bytes[](2), l);
+        assertEq(chain.height(), 1);
+    }
+
     function _token(bytes32 asset) internal view returns (TokenV2) {
         return asset == TAC ? tac : asset == DAI ? dai : wst;
     }
