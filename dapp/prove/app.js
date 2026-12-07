@@ -1,7 +1,7 @@
 // /prove/: the network's blocks as they land, the proofs waiting and the provers making them, and this computer's own prover, started
 // and paused from here. The computer's tacit-prover (installed once with the line the page shows) answers on 127.0.0.1; the API's chain
 // (GET /prover/blocks) and proof pool, and the points service, say what the network did and what an address has made and been paid.
-import '/relay-route.js?cb=6a45a703';
+import '/relay-route.js?cb=c7b6101a';
 import { cleanAddress, proveCommand, utcDay, mineLines, capOf, perPoint, paidAtProof } from '/community-prove.js?cb=df99edab';
 import { localState, jobView, headline, isPhone, isWindows, setupText, proverUpdate, updateText, checksumBad } from '/prove/view.js?cb=dbef5e15';
 import { keccak_256 } from '/vendor/tacit-deps.min.js';
@@ -9,7 +9,7 @@ import { invaderSvg, gpuSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { watchPfps } from '/pfp.js?cb=2d28dd31';
 import { makeTabMiner, defaultThreads, maxThreads, GPU_LEVELS, dayShare, termsFrom } from '/prove/tabmine.js?cb=0a6eb274';
 import { HELPDESK, FETCH_CMD, cleanDesk, cleanStats, reviewView, pressTurnsOn } from '/prove/review.js?cb=23bfbd4a';
-import { short, cells, opsText, tac, rewardWei, payPoints, payRuleText, ago, took, fresh, blockAgo, kindOf, KINDS, kindText, median, proofSpan, dayWorkText, dayTotals, standing, streak, dayOf, untilDayEnds, cleanBlock, cleanProof, cleanMiner } from '/prove/chain.js?cb=2acacfdf';
+import { short, cells, opsText, tac, rewardWei, payPoints, payRuleText, ago, took, fresh, blockAgo, kindOf, KINDS, kindText, median, proofSpan, dayWorkText, dayTotals, standing, streak, dayOf, nodesOnline, untilDayEnds, cleanBlock, cleanProof, cleanMiner } from '/prove/chain.js?cb=57b315d8';
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 
 const API = 'https://api.tacit.finance', POINTS = 'https://tacit-points.onrender.com', LOCAL = 'http://127.0.0.1:47815';
@@ -31,7 +31,7 @@ const BASE_TITLE = document.title;
 const clean = (t) => { const a = cleanAddress(t); return a && !checksumBad(a, keccak_256) ? a : null; };
 const addr = () => clean($('#addr').value);
 const count = (x) => (Number.isSafeInteger(Number(x)) && Number(x) >= 0 ? Number(x) : null);
-const cleanPool = (p) => (p ? { queued: count(p.queued), leased: count(p.leased), doneToday: count(p.doneToday), minersToday: count(p.minersToday),
+const cleanPool = (p) => (p ? { queued: count(p.queued), leased: count(p.leased), asking: count(p.askers?.places), doneToday: count(p.doneToday), minersToday: count(p.minersToday),
   done24h: count(p.done24h), miners24h: count(p.miners24h),
   top: (p.top || []).map(cleanMiner).filter(Boolean), terms: { pointsPerProof: count(p.terms?.pointsPerProof), proofsPerMinerDay: count(p.terms?.proofsPerMinerDay),
     pay: { fullSecs: count(p.terms?.pay?.fullSecs), floorSecs: count(p.terms?.pay?.floorSecs), floorPct: count(p.terms?.pay?.floorPct) },
@@ -320,21 +320,27 @@ function crowdFit(n, width, height) {
   const px = FACE_PX[FACE_PX.length - 1];
   return { px, show: Math.max(1, room(px) - 2) };                  // the last places hold the count of the rest
 }
-let crowdShown = null, feedTried = false, saltsTried = false, feedOk = false;   // the floor as drawn; whether each of its two readings has been tried, and whether the proofs' has answered
+let crowdShown = null, feedTried = false, saltsTried = false, feedOk = false, poolTried = false, boardTried = false;   // the floor as drawn; whether each of its four readings has been tried, and whether the proofs' has answered
 function paintCrowd() {
   const t = Date.now(), seen = new Map(), row = $('#crowd-row');
   for (const p of feed) if (t - p.at < ONLINE_MS) { const k = p.house ? 'gpu' : p.miner; if (k && !seen.has(k)) seen.set(k, p); }
   for (const m of salts?.live || []) { const k = m.house ? 'gpu' : m.miner; if (k && !seen.has(k)) seen.set(k, m); }
-  // The floor is drawn once both of its readings have been tried (the newest proofs and the salt pool), so its count does not start at a part of
-  // the nodes and jump; until then, and while neither has answered, the stand-ins stay. Answered, and no one at work: an empty floor.
-  if (!(feedTried && saltsTried) || !(feedOk || salts)) return;
-  if (!seen.size) { $('#crowd-n').textContent = 'Nodes online'; $('#crowd-r').textContent = ''; if (crowdShown !== '') { crowdShown = ''; row.innerHTML = ''; row.removeAttribute('data-sk'); } return; }
+  // the GPUs on the board that asked for work in the last two minutes or are proving (the GPU card's own count), Tacit's among them, and this page's own node
+  for (const g of gpus || []) if (gpuOn(g) && !seen.has(g.miner)) seen.set(g.miner, g);
+  if (houseGpu && !seen.has('gpu')) seen.set('gpu', { house: true });
+  const own = ownNode(); if (own && !seen.has(own)) seen.set(own, { miner: own });
+  // The floor is drawn once all four of its readings have been tried (the newest proofs, the salt pool, the pool's askers and the board), so its count does not start
+  // at a part of the nodes and jump; until then, and while neither of the first two has answered, the stand-ins stay. Answered, and no one at work: an empty floor.
+  if (!(feedTried && saltsTried && poolTried && boardTried) || !(feedOk || salts)) return;
+  // the nodes the pool counts that this page cannot name are drawn as a number after the faces
+  const total = nodesOnline(seen.size, pool);
+  if (!total) { $('#crowd-n').textContent = 'Nodes online'; $('#crowd-r').textContent = ''; if (crowdShown !== '') { crowdShown = ''; row.innerHTML = ''; row.removeAttribute('data-sk'); } return; }
   const hot = new Set(feed.filter((p) => t - p.at < HOT_MS).map((p) => (p.house ? 'gpu' : p.miner)));
   const rank = (k) => (k === me() ? 0 : hot.has(k) ? 1 : 2), keys = [...seen.keys()].sort((a, b) => rank(a) - rank(b));
-  const fit = crowdFit(keys.length, (row.clientWidth || 606) - 6, (row.clientHeight || 68) - 6), rest = keys.length - fit.show;   // less the row's own 3px of room all round
-  const html = keys.slice(0, fit.show).map((k, i) => `<span class="pod${k === me() ? ' me' : ''}${hot.has(k) ? ' hot' : ''}" style="--i:${i}" title="${k === 'gpu' ? 'Tacit GPU' : esc(short(k))}${hot.has(k) ? ' · a proof in the last few minutes' : ''}">${face(k === 'gpu' ? null : k, fit.px)}</span>`).join('')
+  const fit = crowdFit(keys.length + (total > keys.length ? 2 : 0), (row.clientWidth || 606) - 6, (row.clientHeight || 68) - 6), rest = total - Math.min(keys.length, fit.show);   // less the row's own 3px of room all round; two places for the number of the rest
+  const html = keys.slice(0, Math.min(keys.length, fit.show)).map((k, i) => `<span class="pod${k === me() ? ' me' : ''}${hot.has(k) ? ' hot' : ''}" style="--i:${i}" title="${k === 'gpu' ? 'Tacit GPU' : esc(short(k))}${hot.has(k) ? ' · a proof in the last few minutes' : ''}">${face(k === 'gpu' ? null : k, fit.px)}</span>`).join('')
     + (rest > 0 ? `<span class="more-n" style="--px:${fit.px}px" title="${rest} more">+${rest}</span>` : '');
-  $('#crowd-n').textContent = `${seen.size} ${seen.size === 1 ? 'node' : 'nodes'} online`;
+  $('#crowd-n').textContent = `${total} ${total === 1 ? 'node' : 'nodes'} online`;
   // how fast the nodes grind salts between proofs (the pool's estimate from the last hour's shares)
   $('#crowd-r').textContent = salts?.rate ? `${rateText(salts.rate).replace('/s', '')} salts a second` : '';
   if (html !== crowdShown) { crowdShown = html; row.innerHTML = html; row.removeAttribute('data-sk'); }   // drawn again only when it changes, so the invaders keep their step
@@ -636,7 +642,7 @@ function paintGpu() {
   const unit = g?.blocks ? ['proof', 'proofs'] : ['batch', 'batches'];
   if (g) $('#gpu-me').textContent = `${g.proving ? `proving ${g.proving}` : gpuOn(g) ? 'waiting for its turn' : `seen ${ago(Date.now() - (g.seen || 0) * 1000)}`} · ${g.proved} ${g.proved === 1 ? unit[0] : unit[1]}`;
 }
-async function readBoardPay() { const s = await get(`${API}/prover/board`); if (s?.pay) boardPay = s.pay; if (s) { gpus = cleanGpus(s.workers); houseGpu = houseOn(s.workers); } paintGpu(); }
+async function readBoardPay() { const s = await get(`${API}/prover/board`); if (s?.pay) boardPay = s.pay; if (s) { gpus = cleanGpus(s.workers); houseGpu = houseOn(s.workers); } boardTried = true; paintGpu(); paintCrowd(); }
 let gpuCopied = false;
 $('#gpu-copy').addEventListener('click', async () => {
   if (!addr() && !$('#desk').hidden) { askAddress(); return; }
@@ -761,6 +767,11 @@ function paintSalt() {
 // a pause: the prover is taken as stopped when it says so, or after three reads in a row with no answer. The tab's miner goes by this, so one slow read does not
 // send it to the cores and the field's address and back.
 let proverMining = false, proverMiner = null, proverSilent = 0, proverHeard = false;
+// This page's own node, which it knows without the pool saying so: its prover while it mines, or this tab while it grinds (the crowd row names it either way, so a node that is
+// running is never missing from the floor for want of a proof or a share lately).
+function ownNode() {
+  try { const k = proverMining ? proverMiner || me() : tab.state().on ? tab.state().miner || me() : null; return k ? String(k).toLowerCase() : null; } catch { return null; }
+}
 function hearProver() {
   if (mine && typeof mine.on === 'boolean') { proverMining = mine.on; proverMiner = cleanAddress(mine.miner) || proverMiner; proverSilent = 0; proverHeard = true; }
   else if (++proverSilent >= 3) { proverMining = false; proverHeard = false; }
@@ -888,7 +899,7 @@ async function copy() {
 // connect again or a relay account (whose settles are sent or seen home from any tab) has it once the page has settled; a wallet connected
 // in another tab loads it here too.
 let opsLoad = null, opsReady = false;
-const loadOps = () => (opsLoad ||= import('/prove/ops.js?cb=72f17f72').then((m) => { opsReady = true; return m; }));
+const loadOps = () => (opsLoad ||= import('/prove/ops.js?cb=a87641eb').then((m) => { opsReady = true; return m; }));
 $('#wallet').title = 'Connect an Ethereum wallet to pay the network fee';
 $('#wallet').addEventListener('click', async (e) => {
   if (opsReady) return;                                            // loaded: ops.js has its own handler on the chip
@@ -912,7 +923,7 @@ let fwdLoaded = false;
 async function loadForwarders() {
   if (fwdLoaded) return;
   fwdLoaded = true;
-  const { ROUTE } = await import('/private-route.js?cb=6c16db65');
+  const { ROUTE } = await import('/private-route.js?cb=9a20546c');
   const box = $('#fwd-box');
   const cmd = $('#fwd-cmd');
   if (cmd) cmd.textContent = `FORWARD_URL=https://your.host node tools/community-runner.mjs forward\nnode tools/private-route-check.mjs --service ${ROUTE.keeper} --gateway ${ROUTE.gateway} --forwarder https://your.host`;
@@ -1029,7 +1040,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) for 
 // The chain every six seconds, the pool and the feed every ten, the points service every half minute.
 loop(readChain, 6000, 30000);
 loop(readFeed, 10000, 60000);
-loop(async () => { const p = await get(`${API}/prover/pool`); if (p) pool = cleanPool(p); paintNet(); }, 10000, 60000);
+loop(async () => { const p = await get(`${API}/prover/pool`); if (p) pool = cleanPool(p); poolTried = true; paintNet(); paintCrowd(); }, 10000, 60000);
 loop(readRemote, 30000, 120000);
 loop(readBoardPay, 60000, 300000);
 loop(readSalts, 30000, 120000, () => tab.state().on);              // a miner in this tab takes the pool's share threshold from it

@@ -13,6 +13,8 @@
 // over (GET /prover/salt/credits, which the points service pays from beside the proof pool's tally): more machines share the same points,
 // so what a day costs never grows with them. The best bankKeep salts found (at least bankBits good) are kept (GET /prover/salt/bank): the addresses Tacit deploys
 // its next contracts to. Tacit's own machines (SALT_HOUSE, the deployer by default) are counted as grinding and banked, and never share the points.
+// A day counts at most maxSharesPerDay shares from everyone and maxSharesPerMiner from one address, so one address cannot fill the day alone; a find that enters a bank
+// (the best bankKeep salts of its kind) is the exception, it counts whatever either limit says.
 //
 // A second kind of salt is for the vanity-address market (contracts/src/VanityShop.sol, `market` below): the same layout with the shop contract's address in
 // place of the deployer's, so the shop is the only account that can turn it into a token (the market's mint is the owner's: the id's top 160 bits). The id fixes
@@ -63,6 +65,9 @@ export const SALT_POOL = Object.freeze({
   // What a day may cost to keep. A miner's address is its own choice and a share is a few seconds of a graphics card, so without a bound a fleet writes a row for each share
   // (the 23 million `sl:seen` rows that filled the database on 2026-11-27) and a miner list that every read of the pool opens one record of each miner for.
   maxSharesPerDay: 200_000, // SALT_MAX_SHARES_DAY: shares all miners together may have counted in a UTC day (Tacit's own machines are not counted against it)
+  // The day's shares are first come, so with no limit per address one fleet could take most of them in the first hours and shut the rest of the day to everyone else.
+  // With one, a day needs at least maxSharesPerDay / maxSharesPerMiner addresses to fill. A find that enters a bank is never turned away by either limit.
+  maxSharesPerMiner: 10_000, // SALT_MAX_SHARES_MINER: shares one address may have counted in a UTC day (Tacit's own machines are not counted); as high as SALT_MAX_SHARES_DAY turns it off
   maxMiners: 2_000,         // SALT_MAX_MINERS: addresses that may earn from one day's salts (one already in the day keeps earning; a new one waits for tomorrow)
   maxLive: 500,             // the grinding-now list keeps this many addresses, the newest
   readCacheMs: 20_000,      // the day's miners are read once in this long, however often the page asks
@@ -100,6 +105,7 @@ export function saltPoolConfig(env = {}) {
     floorPoints: n(env.POINTS_SALT_FLOOR, SALT_POOL.floorPoints, 0, 1_000_000),
     bankBits: n(env.SALT_BANK_BITS, SALT_POOL.bankBits, 24, 96),
     maxSharesPerDay: n(env.SALT_MAX_SHARES_DAY, SALT_POOL.maxSharesPerDay, 1000, 100_000_000),
+    maxSharesPerMiner: n(env.SALT_MAX_SHARES_MINER, SALT_POOL.maxSharesPerMiner, 1, 100_000_000),
     maxMiners: n(env.SALT_MAX_MINERS, SALT_POOL.maxMiners, 10, 1_000_000),
     spentRpcs: ((us) => (us.length ? Object.freeze(us) : SALT_POOL.spentRpcs))(
       String(env.SALT_SPENT_RPCS || '').split(',').map((u) => u.trim()).filter((u) => /^https:\/\//.test(u)).slice(0, 4)),
@@ -228,7 +234,19 @@ export function makeSaltPool({ kv, cfg = SALT_POOL, now = () => Date.now(), lock
         list = await read(`sl:miners:${day}`, []);
         if (!list.includes(miner) && list.length >= (cfg.maxMiners ?? SALT_POOL.maxMiners)) return reply(429, { ok: false, error: 'today\'s salts have all the miners they can take; try again tomorrow', retryMs: DAY_MS - (t % DAY_MS) });
       }
-      const used = house ? 0 : Number(await kv.get(`sl:cap:${day}`)) || 0, room = house ? Infinity : (cfg.maxSharesPerDay ?? SALT_POOL.maxSharesPerDay) - used;
+      const used = house ? 0 : Number(await kv.get(`sl:cap:${day}`)) || 0, dayRoom = house ? Infinity : (cfg.maxSharesPerDay ?? SALT_POOL.maxSharesPerDay) - used;
+      // One address may have only so many shares counted in a day, so a fleet on one address cannot fill the day before everyone else has sent theirs.
+      const perMiner = cfg.maxSharesPerMiner ?? SALT_POOL.maxSharesPerMiner, mineRoom = house ? Infinity : perMiner - rec.shares, room = Math.min(dayRoom, mineRoom);
+      const mineFull = `this address has reached the ${perMiner} shares a day counts from one address; try again tomorrow`;
+      // Neither limit turns away a find that enters a bank: the best salts are what a powerful machine is worth having for (the vanity shop sells what the market bank holds), and
+      // they are rare (one must beat the worst salt kept, which takes about 2^(bits - minBits) shares of work), so they cost the day next to nothing. The banks are read only when a
+      // share is over a limit, once for the whole send.
+      const banksNow = {};
+      const entersBank = async (scheme, bits) => {
+        if (bits < cfg.bankBits) return false;
+        const bank = (banksNow[scheme] ||= ((b) => (Array.isArray(b) ? b : []))(await read(scheme === 'market' ? 'sl:bank:market' : 'sl:bank', [])));
+        return bank.length < cfg.bankKeep || bits > bank.reduce((worst, b) => Math.min(worst, b.bits), Infinity);
+      };
       const rejected = [], good = [], banked = { createx: [], market: [] };
       let accepted = 0, weight = 0;
       for (const raw of [...new Set(salts.map((s) => String(s).toLowerCase()))]) {
@@ -244,7 +262,7 @@ export function makeSaltPool({ kv, cfg = SALT_POOL, now = () => Date.now(), lock
         const { address, bits } = scheme === 'market' ? marketAddress(salt, nonce, cfg) : saltAddress(salt, cfg);
         if (bits < cfg.minBits) { rejected.push({ salt: raw, why: `${bits} zero bits, under ${cfg.minBits}` }); continue; }
         if (await kv.get(`sl:seen:${salt}`) != null) { rejected.push({ salt: raw, why: 'already counted' }); continue; }
-        if (accepted >= room) { rejected.push({ salt: raw, why: 'today\'s salts are full; try again tomorrow' }); continue; }
+        if (accepted >= room && !(await entersBank(scheme, bits))) { rejected.push({ salt: raw, why: dayRoom <= mineRoom ? 'today\'s salts are full; try again tomorrow' : mineFull }); continue; }
         // Only today's and yesterday's salts are taken, so a salt of day D cannot come back after the end of day D + 1.
         const lastMs = ((saltDay === days[0] ? day : day - 1) + 2) * DAY_MS;
         await write(`sl:seen:${salt}`, { miner, at: t }, Math.max(60, Math.ceil((lastMs - t) / 1000) + cfg.seenSlackSecs));
@@ -321,7 +339,7 @@ export function makeSaltPool({ kv, cfg = SALT_POOL, now = () => Date.now(), lock
     for (const m of live) if (!m.house) software[m.sw || 'unknown'] = (software[m.sw || 'unknown'] || 0) + 1;
     return reply(200, {
       // today's pot so far: it shrinks as the day's proofs come in
-      deployer: cfg.deployer, createx: cfg.createx, schemes: cfg.schemes || ['createx'], ...(market ? { shop: cfg.shop, market: cfg.market, nonceMax: cfg.nonceMax } : {}), minBits: cfg.minBits, maxWeightBits: cfg.maxWeightBits, bankBits: cfg.bankBits, pointsPerDay: await saltPot(day), day, rate, live, software: Object.fromEntries(Object.entries(software).sort((a, b) => b[1] - a[1])),
+      deployer: cfg.deployer, createx: cfg.createx, schemes: cfg.schemes || ['createx'], ...(market ? { shop: cfg.shop, market: cfg.market, nonceMax: cfg.nonceMax } : {}), minBits: cfg.minBits, maxWeightBits: cfg.maxWeightBits, bankBits: cfg.bankBits, maxSharesPerMiner: cfg.maxSharesPerMiner ?? SALT_POOL.maxSharesPerMiner, pointsPerDay: await saltPot(day), day, rate, live, software: Object.fromEntries(Object.entries(software).sort((a, b) => b[1] - a[1])),
       today: { miners: recs.length, shares: recs.reduce((s, r) => s + r.shares, 0), weight: recs.reduce((s, r) => s + r.weight, 0) },
       top: recs.sort((a, b) => b.weight - a.weight).slice(0, 20).map((r) => ({ miner: r.miner, shares: r.shares, weight: r.weight, best: r.best })),
       bank: bank.slice(0, 10).map(bankView),

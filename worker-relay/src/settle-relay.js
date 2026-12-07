@@ -1058,11 +1058,13 @@ async function beating(detail, fn) {
 // sure two relays never send the same job.
 let openReadAt = 0;
 // TacitGasRelay (lib/gas-solver.js): an order is simulated, and sent only when its fee (TAC or the token spent, valued by a KyberSwap quote into
-// ETH) covers the gas with the margin; the contract pays the fee only if the whole swap lands.
+// ETH) covers the gas with the margin; the contract pays the fee only if the whole swap lands. Only fees in CFG.gasRelayFeeTokens are valued,
+// and the gas sent in a UTC day stops at CFG.gasRelayDailyWei.
 let gasReadAt = 0;
 const ETH_KYBER = '0xEeeeeEeeeEeEeeEeEeeEeEEEeeeeEeeeeeeeEEeE';
 async function gasFeeWei(x) {
   const o = x.order;
+  if (!CFG.gasRelayFeeTokens.includes(String(o.feeToken).toLowerCase())) return null;
   if (BigInt(o.fee) === 0n) return 0n;
   const r = await fetch(`https://aggregator-api.kyberswap.com/ethereum/api/v1/routes?${new URLSearchParams({ tokenIn: o.feeToken, tokenOut: ETH_KYBER, amountIn: String(o.fee) })}`, { signal: AbortSignal.timeout(8000) }).then((q) => (q.ok ? q.json() : null)).catch(() => null);
   const out = r?.data?.routeSummary?.amountOut;
@@ -1070,6 +1072,8 @@ async function gasFeeWei(x) {
 }
 const gasSolver = makeGasSolver({
   marginBps: CFG.gasRelayMarginBps,
+  feeTokens: CFG.gasRelayFeeTokens,
+  dailyWei: CFG.gasRelayDailyWei,
   listOrders: () => gasOrders(),
   used: (payer, nonce) => publicClient.readContract({ address: CFG.gasRelayAddr, abi: GAS_ABI, functionName: 'used', args: [payer, BigInt(nonce)] }),
   simulate: async (x) => {
