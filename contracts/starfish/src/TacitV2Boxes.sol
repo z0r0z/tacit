@@ -2,6 +2,7 @@
 pragma solidity 0.8.37;
 
 import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
+import {EIP712} from "solady/utils/EIP712.sol";
 import {TacitBlocksV2} from "./TacitBlocksV2.sol";
 
 /// @notice A box's code: it holds what was paid to its address until the boxes contract that created it releases it. Payments may
@@ -22,46 +23,71 @@ contract TacitV2Box {
     }
 }
 
+/// The live Tacit chain (TacitBlocks, TAC only): what its exits have credited an address, which anyone may send on.
+interface ILiveTacitChain {
+    function TAC() external view returns (address);
+    function owed(address to) external view returns (uint256);
+    function withdraw(address to) external;
+}
+
 /// @title TacitV2Boxes
-/// @notice Deposit boxes for TacitBlocksV2: a counterfactual address per deposit that anything can pay with a plain transfer (an exit
-///         from the live tacit chain, a withdrawal from the v1 pool, the pay pool or Tornado, an exchange withdrawal), which anyone
-///         then completes into the chain as exactly that deposit, or which pays its refund address back: after the deadline, at any
-///         time the refund address asks, and at once when the box can no longer complete.
+/// @notice Deposit boxes for TacitBlocksV2: an address per asset and owner that anything can pay with a plain transfer (an exit from
+///         the live Tacit chain, a withdrawal from the v1 EVM pool or a tETH withdrawal from the confidential pool, the pay pool or
+///         Tornado, an exchange withdrawal), whose owner's signature then completes it into the chain as a deposit, or sends what it
+///         holds anywhere. A wallet finds its boxes from its seed alone: the owner is the Ethereum address of a key the wallet derives
+///         from its seed and the box's index, and the box's address follows from the asset and the owner (`boxOf`).
 ///
-///         The box's address fixes the deposit record (asset, shares, amount, body hash) and who gets it back, so completing it can
-///         only make the deposit its owner prepared; the spend that takes it in (its proof) goes to the chain's leader or queue as
-///         any other. This is how a holder moves from the live chain without a step in between: its exit pays the box. No owner and
-///         no admin function.
-contract TacitV2Boxes {
-    /// @notice What a box is for: the chain deposit `deposit(asset, shares, amount, body, refund)`, and when `refund` may take
-    ///         the box's balance back if it was not completed. `amount` is in value units (1e-8 of the asset's token).
-    struct Intent {
-        bytes32 asset;
-        uint256 shares;
-        uint256 amount;
-        bytes32 body;
-        address refund;
-        uint64 deadline;
-    }
+///         Nothing about a deposit is fixed in advance: the owner signs it when the box completes, at the rate then (`Complete`,
+///         EIP-712), with an optional tip for whoever completes it, and anyone may send the call. The same key signs a reclaim of the
+///         box's whole balance of any token to an address it names (`Reclaim`), at any time. Each signature names the time it is good
+///         until and is taken once. A rate that moved, a retired chain or a switched TAC therefore strands nothing: the owner signs
+///         a new completion or a reclaim. A box no one signs for holds what it holds.
+///
+///         The live chain credits its exits to their address (`owed`), and anyone may send a credit on (`withdraw`), so a TAC box
+///         first collects what the live chain owes it. tETH is the confidential pool's native-ETH asset with no token of its own: a
+///         withdrawal of it pays ETH, one value unit for 1e10 wei, which is v2's unit of ETH too, so an ETH box takes it as it is.
+///         No owner and no admin function.
+contract TacitV2Boxes is EIP712 {
+    /// @notice The two messages a box's owner signs (EIP-712, domain "TacitV2Boxes", version "1", the chain id and this contract):
+    ///         a completion into the deposit `deposit(asset, shares, amount, body, refund)`, paying `tip` base units of the asset's
+    ///         token to `tipTo` (zero: whoever sends the call); and a reclaim of the box's whole balance of `token` (zero: ETH) to `to`.
+    bytes32 public constant COMPLETE_TYPEHASH = keccak256(
+        "Complete(bytes32 asset,uint256 shares,uint256 amount,bytes32 body,address refund,uint256 tip,address tipTo,uint64 validUntil)"
+    );
+    bytes32 public constant RECLAIM_TYPEHASH = keccak256("Reclaim(bytes32 asset,address token,address to,uint64 validUntil)");
+    /// @notice The hash of the code every box is created with, which its CREATE2 address depends on (`boxOf`).
+    bytes32 public constant BOX_CODE_HASH = keccak256(type(TacitV2Box).creationCode);
+    /// @dev Half the secp256k1 group order, rounded down: no signature with a larger s is taken, so none has a second form.
+    uint256 internal constant HALF_N = 0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0;
 
     TacitBlocksV2 public immutable CHAIN;
-    /// @notice The furthest ahead a box's deadline may lie: a box that can neither complete nor be taken back by its refund address
-    ///         goes back within this long.
-    uint256 public constant MAX_WAIT = 30 days;
-    bytes32 internal constant BOX_CODE_HASH = keccak256(type(TacitV2Box).creationCode);
-    /// The chain's TAC (before any switch), DAI and wstETH: tokens no refund may name.
+    /// @notice The live Tacit chain, whose exit credits a TAC box collects, and its TAC; both address(0) for none.
+    ILiveTacitChain public immutable LIVE;
+    address public immutable LIVE_TAC;
+    uint256 internal immutable UNIT;
+    /// The chain's TAC (before any switch), DAI and wstETH: tokens nothing here pays.
     address internal immutable TAC;
     address internal immutable DAI;
     address internal immutable WSTETH;
 
+    /// @notice The signatures taken, by owner and digest: each is taken once.
+    mapping(address owner => mapping(bytes32 digest => bool)) public used;
+
     bool private transient locked;
+    /// The box releasing ETH to this contract for a deposit: the only sender `receive` takes ETH from.
+    address private transient releasing;
 
-    event BoxCompleted(address indexed box, bytes32 indexed intentHash, address completer);
-    event BoxReclaimed(address indexed box, address indexed token, address refund, uint256 amount);
+    event BoxCompleted(address indexed box, bytes32 indexed digest, address tipTo, uint256 tip);
+    event BoxReclaimed(address indexed box, bytes32 indexed digest, address indexed token, address to, uint256 amount);
 
-    error BadIntent();
-    error TooEarly();
-    error TooLate();
+    error BadTarget();
+    error NoOwner();
+    error Expired();
+    error Used();
+    error BadSignature();
+    error WrongSigner();
+    error DeadEnd();
+    error NotReleasing();
     error Reentered();
 
     modifier nonReentrant() {
@@ -71,78 +97,163 @@ contract TacitV2Boxes {
         locked = false;
     }
 
-    constructor(TacitBlocksV2 chain) {
+    /// @param live The live Tacit chain whose exits may pay TAC boxes, or address(0) for none.
+    constructor(TacitBlocksV2 chain, ILiveTacitChain live) {
+        if (address(chain).code.length == 0) revert BadTarget();
+        if (address(live) != address(0) && address(live).code.length == 0) revert BadTarget();
         CHAIN = chain;
+        LIVE = live;
+        LIVE_TAC = address(live) == address(0) ? address(0) : live.TAC();
+        UNIT = chain.UNIT();
         TAC = chain.TAC();
         DAI = chain.DAI();
         WSTETH = chain.WSTETH();
     }
 
-    /// @dev ETH a box releases to be deposited arrives here.
-    receive() external payable {}
-
-    /// @notice The box address for `intent`, payable before the box exists; refused for an intent no box may have (`_valid`).
-    function boxOf(Intent calldata intent) public view returns (address) {
-        if (!_valid(intent)) revert BadIntent();
-        return address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), address(this), _salt(intent), BOX_CODE_HASH)))));
+    /// @notice Takes ETH only from the box releasing it here for a deposit, so a plain send to this contract by mistake is refused.
+    ///         ETH forced here (a self-destruct, or a payer that force-sends when its call fails) cannot be refused: nothing here
+    ///         ever pays it out, so it stays here for good.
+    receive() external payable {
+        if (msg.sender != releasing) revert NotReleasing();
     }
 
-    /// @notice Permissionless, until the deadline: makes the intent's deposit from the box. Reverts unless the box holds the amount
-    ///         (and the chain takes the deposit). After the deadline the box only goes back to its refund address.
-    function complete(Intent calldata intent) external nonReentrant {
-        if (!_valid(intent)) revert BadIntent();
-        if (block.timestamp > intent.deadline) revert TooLate();
-        address box = _box(_salt(intent));
-        uint256 base = intent.amount * CHAIN.UNIT();
-        address token = CHAIN.tokenOf(intent.asset);
+    /// @notice The box of `asset` (its 32-byte word) owned by `owner`, payable before it exists: CREATE2 by this contract with the
+    ///         salt keccak256(abi.encode(asset, owner)) and BOX_CODE_HASH. A box is created on first use, so one used and emptied
+    ///         still has code. Refused for no owner, whose box no signature could move.
+    function boxOf(bytes32 asset, address owner) external view returns (address) {
+        if (owner == address(0)) revert NoOwner();
+        return _boxAt(_salt(asset, owner));
+    }
+
+    /// @notice EIP-712's domain separator: name "TacitV2Boxes", version "1", the chain id and this contract.
+    function DOMAIN_SEPARATOR() external view returns (bytes32) {
+        return _domainSeparator();
+    }
+
+    /// @notice The digest a box's owner signs to complete it into the deposit `deposit(asset, shares, amount, body, refund)`, with a
+    ///         tip of `tip` base units of the asset's token to `tipTo` (zero: whoever sends the call), good until `validUntil`.
+    function completeDigest(
+        bytes32 asset,
+        uint256 shares,
+        uint256 amount,
+        bytes32 body,
+        address refund,
+        uint256 tip,
+        address tipTo,
+        uint64 validUntil
+    ) public view returns (bytes32) {
+        return _hashTypedData(keccak256(abi.encode(COMPLETE_TYPEHASH, asset, shares, amount, body, refund, tip, tipTo, validUntil)));
+    }
+
+    /// @notice The digest a box's owner signs to send the box's whole balance of `token` (zero: ETH) to `to`, good until `validUntil`.
+    function reclaimDigest(bytes32 asset, address token, address to, uint64 validUntil) public view returns (bytes32) {
+        return _hashTypedData(keccak256(abi.encode(RECLAIM_TYPEHASH, asset, token, to, validUntil)));
+    }
+
+    /// @notice Anyone may send it, with the owner's signature of the completion: makes the deposit `deposit(asset, shares, amount,
+    ///         body, refund)` from the box of `asset` owned by `owner` and pays `tip` base units of the asset's token from it to
+    ///         `tipTo`, or to the caller when `tipTo` is zero. A TAC box first collects what the live chain's exits have credited it.
+    ///         Reverts unless the box holds the amount and the tip in the token the chain takes for the asset and the chain takes the
+    ///         deposit (it refuses a retired chain, a rate that has passed the deposit, and anything its rules refuse); what the box
+    ///         holds above them stays for a later reclaim. `refund` gets the deposit back if no block takes it in, and may queue its
+    ///         spend (`force`).
+    function complete(
+        bytes32 asset,
+        address owner,
+        uint256 shares,
+        uint256 amount,
+        bytes32 body,
+        address refund,
+        uint256 tip,
+        address tipTo,
+        uint64 validUntil,
+        bytes calldata signature
+    ) external nonReentrant {
+        if (refund == address(0) || _deadEnd(refund) || (tipTo != address(0) && _deadEnd(tipTo))) revert DeadEnd();
+        bytes32 digest = completeDigest(asset, shares, amount, body, refund, tip, tipTo, validUntil);
+        _take(owner, digest, validUntil, signature);
+        bytes32 salt = _salt(asset, owner);
+        address box = _boxAt(salt);
+        address token = CHAIN.tokenOf(asset);
+        _collect(box, token);
+        _create(salt, box);
+        uint256 base = amount * UNIT;
         if (token == address(0)) {
+            releasing = box;
             TacitV2Box(payable(box)).release(address(0), address(this), base);
-            CHAIN.deposit{value: base}(intent.asset, intent.shares, intent.amount, intent.body, intent.refund);
+            releasing = address(0);
+            CHAIN.deposit{value: base}(asset, shares, amount, body, refund);
         } else {
             TacitV2Box(payable(box)).release(token, address(this), base);
             SafeTransferLib.safeApprove(token, address(CHAIN), base);
-            CHAIN.deposit(intent.asset, intent.shares, intent.amount, intent.body, intent.refund);
+            CHAIN.deposit(asset, shares, amount, body, refund);
         }
-        emit BoxCompleted(box, _salt(intent), msg.sender);
+        address to = tipTo == address(0) ? msg.sender : tipTo;
+        if (tip != 0) TacitV2Box(payable(box)).release(token, to, tip);
+        emit BoxCompleted(box, digest, to, tip);
     }
 
-    /// @notice The box's whole balance of `token` (address(0) = ETH) goes to `intent.refund`: by anyone's call after the deadline or
-    ///         once the box can no longer complete with that token (`_completes`), and by the refund address's own at any time. Works
-    ///         for any token, so anything paid to the box by mistake comes back too.
-    function reclaim(Intent calldata intent, address token) external nonReentrant {
-        if (intent.refund == address(0)) revert BadIntent();
-        if (block.timestamp <= intent.deadline && msg.sender != intent.refund && _completes(intent, token)) revert TooEarly();
-        address box = _box(_salt(intent));
-        uint256 bal = token == address(0) ? box.balance : SafeTransferLib.balanceOf(token, box);
-        TacitV2Box(payable(box)).release(token, intent.refund, bal);
-        emit BoxReclaimed(box, token, intent.refund, bal);
+    /// @notice Anyone may send it, with the owner's signature of the reclaim: the whole balance of `token` (zero: ETH) of the box of
+    ///         `asset` owned by `owner` goes to `to`, with what the live chain owes the box first when `token` is the live chain's
+    ///         TAC. Works for any token and at any time, so anything paid to the box by mistake comes back too.
+    function reclaim(bytes32 asset, address owner, address token, address to, uint64 validUntil, bytes calldata signature)
+        external
+        nonReentrant
+    {
+        if (to == address(0) || _deadEnd(to)) revert DeadEnd();
+        bytes32 digest = reclaimDigest(asset, token, to, validUntil);
+        _take(owner, digest, validUntil, signature);
+        bytes32 salt = _salt(asset, owner);
+        address box = _boxAt(salt);
+        _collect(box, token);
+        _create(salt, box);
+        uint256 amount = token == address(0) ? box.balance : SafeTransferLib.balanceOf(token, box);
+        TacitV2Box(payable(box)).release(token, to, amount);
+        emit BoxReclaimed(box, digest, token, to, amount);
     }
 
-    /// @dev Whether a box may have `intent`: a refund address that can pass a refund on (not none, this contract, the chain, or a
-    ///      token the chain holds: what went there would stay there), and a deadline at most MAX_WAIT ahead.
-    function _valid(Intent calldata intent) internal view returns (bool) {
-        address r = intent.refund;
-        return r != address(0) && r != address(this) && r != address(CHAIN) && r != TAC && r != DAI && r != WSTETH && r != CHAIN.tacToken()
-            && intent.deadline <= block.timestamp + MAX_WAIT;
+    /// @dev Takes `owner`'s signature of `digest` (r ‖ s ‖ v, 65 bytes): until `validUntil`, once, with s at most half the group
+    ///      order and v 27 or 28, and only when it names `owner`, which is never no one.
+    function _take(address owner, bytes32 digest, uint64 validUntil, bytes calldata signature) internal {
+        if (block.timestamp > validUntil) revert Expired();
+        if (used[owner][digest]) revert Used();
+        if (signature.length != 65) revert BadSignature();
+        bytes32 r = bytes32(signature[0:32]);
+        bytes32 s = bytes32(signature[32:64]);
+        uint8 v = uint8(signature[64]);
+        if (uint256(s) > HALF_N || (v != 27 && v != 28)) revert BadSignature();
+        address signer = ecrecover(digest, v, r, s);
+        if (signer == address(0) || signer != owner) revert WrongSigner();
+        used[owner][digest] = true;
     }
 
-    /// @dev Whether the box could still complete with what it holds of `token`: the chain still takes deposits, the intent is one a
-    ///      box may have and its deposit one the chain could take, `token` is the one the chain takes for the asset (not TAC from
-    ///      before a switch, nor anything paid by mistake), and the deposit is not stale at the chain's rate (no block lowers a rate,
-    ///      so a stale one stays stale).
-    function _completes(Intent calldata intent, address token) internal view returns (bool) {
-        if (CHAIN.successor() != address(0) || !_valid(intent)) return false;
-        try CHAIN.depositKey(intent.asset, intent.shares, intent.amount, intent.body, intent.refund) {} catch { return false; }
-        return token == CHAIN.tokenOf(intent.asset) && !CHAIN.stale(intent.asset, intent.shares, intent.amount);
+    /// @dev Where nothing paid could be passed on: this contract, the chain, the live chain, and the tokens either chain holds (TAC
+    ///      before and after a switch, the live chain's TAC, DAI and wstETH). No refund, reclaim or named tip goes to one.
+    function _deadEnd(address a) internal view returns (bool) {
+        return a == address(this) || a == address(CHAIN) || a == TAC || a == DAI || a == WSTETH || a == CHAIN.tacToken()
+            || (address(LIVE) != address(0) && (a == address(LIVE) || a == LIVE_TAC));
     }
 
-    function _salt(Intent calldata intent) internal pure returns (bytes32) {
-        return keccak256(abi.encode(intent));
+    /// @dev Sends on to `box` what the live chain's exits have credited it, when `token` is the live chain's TAC.
+    function _collect(address box, address token) internal {
+        if (token != address(0) && token == LIVE_TAC && LIVE.owed(box) != 0) LIVE.withdraw(box);
     }
 
-    /// @dev The box for `salt`, created on first use.
-    function _box(bytes32 salt) internal returns (address box) {
-        box = address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), address(this), salt, BOX_CODE_HASH)))));
-        if (box.code.length == 0) box = address(new TacitV2Box{salt: salt}());
+    function _salt(bytes32 asset, address owner) internal pure returns (bytes32) {
+        return keccak256(abi.encode(asset, owner));
+    }
+
+    function _boxAt(bytes32 salt) internal view returns (address) {
+        return address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), address(this), salt, BOX_CODE_HASH)))));
+    }
+
+    /// @dev Creates the box for `salt` at `box` on first use.
+    function _create(bytes32 salt, address box) internal {
+        if (box.code.length == 0) new TacitV2Box{salt: salt}();
+    }
+
+    function _domainNameAndVersion() internal pure override returns (string memory name, string memory version) {
+        name = "TacitV2Boxes";
+        version = "1";
     }
 }

@@ -72,7 +72,8 @@ impl Spent {
 }
 
 /// A box's call as its owner signed it: the owner and the signature `complete` or `reclaim` takes beside the arguments the wallet
-/// was given; a completion carries the deposit's proven spend, whose body, shares and amount are the call's.
+/// was given (for a completion, the refund, tip, tip address and time it is good until); a completion carries the deposit's proven
+/// spend, whose body, shares and amount are the call's.
 #[wasm_bindgen]
 pub struct BoxCall {
     owner: [u8; 20],
@@ -165,12 +166,13 @@ impl WalletJs {
 
     /// Completes box `index` of the terms' asset into a deposit of `amount` units for `shares`, less `fee` shares: the deposit,
     /// proven, and the `complete` call its owner signed, good until `valid_until` (unix seconds). `refund` gets the deposit back if no
-    /// block takes it in.
+    /// block takes it in. The box pays `tip` base units of the asset's token (1e-18 of a token) to `tip_to`, or to whoever sends the
+    /// call when `tip_to` is the zero address, so it must hold `amount` × 1e10 + `tip`.
     #[wasm_bindgen(js_name = completeBox)]
     #[allow(clippy::too_many_arguments)]
-    pub fn complete_box(&mut self, index: u32, terms: &AssetTerms, shares: u64, amount: u64, fee: u64, refund: &[u8], valid_until: u64) -> Result<BoxCall, JsError> {
+    pub fn complete_box(&mut self, index: u32, terms: &AssetTerms, shares: u64, amount: u64, fee: u64, refund: &[u8], tip: u128, tip_to: &[u8], valid_until: u64) -> Result<BoxCall, JsError> {
         let b = self.0.box_at(index, terms.0.asset).map_err(err)?;
-        let (d, call) = self.0.complete_box(&b, &terms.0, shares, amount, fee, eth_address(refund)?, valid_until).map_err(err)?;
+        let (d, call) = self.0.complete_box(&b, &terms.0, shares, amount, fee, eth_address(refund)?, tip, eth_address(tip_to)?, valid_until).map_err(err)?;
         Ok(BoxCall { owner: call.owner, signature: call.signature, spent: Some(d.prove().map_err(err)?) })
     }
 

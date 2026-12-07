@@ -3,13 +3,12 @@ pragma solidity 0.8.37;
 
 import {Script, console2} from "forge-std/Script.sol";
 import {TacitBlocksV2, ITurns} from "../src/TacitBlocksV2.sol";
-import {TacitV2Boxes} from "../src/TacitV2Boxes.sol";
+import {TacitV2Boxes, ILiveTacitChain} from "../src/TacitV2Boxes.sol";
 import {ZirenBlockVerifier, IZirenProofVerifier} from "../src/ZirenBlockVerifier.sol";
 import {SP1BlockVerifier, ISP1Verifier} from "../src/SP1BlockVerifier.sol";
 import {SP1VerifierPraxis} from "../src/sp1-praxis/SP1VerifierPraxis.sol";
 import {FixedTurns} from "../src/FixedTurns.sol";
 import {TacitV2Zap} from "../src/TacitV2Zap.sol";
-import {TacitV2MigrationBoxes, ILiveTacitChain} from "../src/TacitV2MigrationBoxes.sol";
 
 interface IERC20Metadata {
     function symbol() external view returns (string memory);
@@ -17,8 +16,8 @@ interface IERC20Metadata {
 }
 
 /// @notice Deploys TacitBlocks v2: SP1's verifier over the Tacit Praxis ceremony's key, the two legs of the verifier set (the
-///         hash-based Ziren leg first, then SP1), the chain with its four assets and caps, its deposit boxes, the one-transaction
-///         deposit zap, and the migration boxes that v1 payouts pay.
+///         hash-based Ziren leg first, then SP1), the chain with its four assets and caps, its deposit boxes (which v1 payouts pay,
+///         and which collect the live Tacit chain's exit credits for TAC), and the one-transaction deposit zap.
 ///
 ///         Which block programs the legs check is read from the committed `programs/pins.json`, never from the environment:
 ///         `sp1.vkey`, the SP1 block program's key, which the SP1 leg pins (checked once it is made), and `ziren.entry_codehash`,
@@ -31,8 +30,8 @@ interface IERC20Metadata {
 ///
 ///         The ops multisig and TAC are read from contracts/deployments/1.json (`engineAdmin`, `tacToken`), never typed here.
 ///         DAI and wstETH are Ethereum's own, and on mainnet each is checked on chain (symbol and 18 decimals) before anything is
-///         deployed, as are Permit2 (the canonical one, with code) and the live Tacit chain (whose `TAC` must be the chain's TAC),
-///         which the zap and the migration boxes take. From the environment:
+///         deployed, as are Permit2 (the canonical one, with code), which the zap takes, and the live Tacit chain (whose `TAC` must
+///         be the chain's TAC), which the boxes take. From the environment:
 ///         - ZIREN_VERIFIER: the streaming shrink entry, already deployed by its own tooling;
 ///         - RELATION_ID and EMPTY_ROOT: the spend relation's id and its empty note tree's root (a block's `block.json` carries
 ///           both as `relation` and `emptyRoot`);
@@ -82,7 +81,6 @@ contract DeployTacitBlocksV2 is Script {
         TacitBlocksV2 chain;
         TacitV2Boxes boxes;
         TacitV2Zap zap;
-        TacitV2MigrationBoxes migration;
         ZirenBlockVerifier zirenLeg;
         SP1BlockVerifier sp1Leg;
         SP1VerifierPraxis sp1;
@@ -143,17 +141,17 @@ contract DeployTacitBlocksV2 is Script {
         d.chain = new TacitBlocksV2(
             set, c.ops, c.relation, ITurns(d.turns), c.window, c.forceDelay, c.tac, c.dai, c.wsteth, c.emptyRoot, c.caps
         );
-        d.boxes = new TacitV2Boxes(d.chain);
+        d.boxes = new TacitV2Boxes(d.chain, ILiveTacitChain(c.live));
         d.zap = new TacitV2Zap(d.chain, c.permit2);
-        d.migration = new TacitV2MigrationBoxes(d.chain, ILiveTacitChain(c.live));
         vm.stopBroadcast();
 
         require(d.zirenLeg.SHRINK_CODEHASH() == c.pins.zirenEntry, "Ziren leg: not the pinned entry");
         require(d.sp1Leg.PROGRAM_VKEY() == c.pins.sp1Vkey, "SP1 leg: not the pinned program");
         console2.log("TacitBlocksV2", address(d.chain));
-        console2.log("TacitV2Boxes", address(d.boxes));
+        console2.log("TacitV2Boxes", address(d.boxes), "live chain", c.live);
+        console2.log("box code hash (each wallet's Lander takes it):");
+        console2.logBytes32(d.boxes.BOX_CODE_HASH());
         console2.log("TacitV2Zap", address(d.zap));
-        console2.log("TacitV2MigrationBoxes", address(d.migration), "live chain", c.live);
         console2.log("Ziren leg", set[0], "SP1 leg", set[1]);
         console2.log("SP1 verifier (Praxis key)", address(d.sp1));
         console2.log("turns", d.turns);

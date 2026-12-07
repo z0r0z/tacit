@@ -3,7 +3,7 @@ pragma solidity 0.8.37;
 
 import {Test} from "forge-std/Test.sol";
 import {TacitBlocksV2} from "../src/TacitBlocksV2.sol";
-import {TacitV2Boxes} from "../src/TacitV2Boxes.sol";
+import {TacitV2Boxes, ILiveTacitChain} from "../src/TacitV2Boxes.sol";
 import {BlockVerifierStub, TurnsStub, TokenV2} from "./TacitBlocksV2.t.sol";
 
 /// @notice Everything anyone may do to TacitBlocksV2 and its boxes, with bounded inputs, each refusal the rules call for asserted,
@@ -70,13 +70,19 @@ contract V2Handler is Test {
     uint8 public everDisabled;
     address public successor;
 
+    /// A box paid: its asset, its owner's key, and the token it was paid in.
     struct Box {
-        TacitV2Boxes.Intent intent;
+        bytes32 asset;
+        uint256 key;
         address token;
     }
 
+    /// The keys of the boxes' three owners.
+    uint256[3] internal ownerKeys = [uint256(0xB0C51), 0xB0C52, 0xB0C53];
     Box[] internal boxList;
     mapping(address => mapping(address => uint256)) public boxHeld;
+    /// The signatures the boxes contract has taken, by owner and digest.
+    mapping(address => mapping(bytes32 => bool)) internal taken;
     uint256 public counter;
 
     constructor(TacitBlocksV2 chain_, TacitV2Boxes boxes_, TokenV2 tac_, TokenV2 dai_, TokenV2 wst_, address gov_, uint256[4] memory caps_, uint256 t) {
@@ -93,8 +99,9 @@ contract V2Handler is Test {
         return boxList.length;
     }
 
-    function boxAt(uint256 i) external view returns (TacitV2Boxes.Intent memory, address) {
-        return (boxList[i].intent, boxList[i].token);
+    function boxAt(uint256 i) external view returns (bytes32 asset, address owner, address token_) {
+        Box memory b = boxList[i];
+        return (b.asset, vm.addr(b.key), b.token);
     }
 
     function depCount() external view returns (uint256) {
@@ -602,77 +609,115 @@ contract V2Handler is Test {
 
     // ── boxes ──
 
-    /// A box paid, for an actor or (refused) a refund address that is a dead end, with a deadline up to MAX_WAIT ahead or (refused)
-    /// past it.
-    function boxPay(uint256 assetN, uint256 amount, uint256 deadlineIn, uint256 who, uint256 over) external {
+    /// One of three owners' box of an asset, paid with a plain transfer of any amount.
+    function boxPay(uint256 assetN, uint256 keyN, uint256 paid) external {
         uint256 a = assetN % 4;
-        amount = bound(amount, 1, 1e13);
-        uint256 shares = _most(a, amount);
-        if (shares == 0) return;
-        address refund = who % 13 == 12 ? (who % 2 == 0 ? address(boxes) : deadEnds()[(who / 13) % 5]) : actors[who % actors.length];
-        deadlineIn = deadlineIn % 9 == 8 ? bound(deadlineIn, 30 days + 1, 60 days) : bound(deadlineIn, 0, 30 days);
-        TacitV2Boxes.Intent memory it = TacitV2Boxes.Intent(bytes32(a + 1), shares, amount, keccak256(abi.encode("box", counter++)) & ~BODY_TOP_BITS, refund, uint64(time + deadlineIn));
-        if (deadlineIn > 30 days || refund == address(boxes) || _deadEnd(refund)) {
-            vm.expectRevert(TacitV2Boxes.BadIntent.selector);
-            boxes.boxOf(it);
-            return;
-        }
-        address box = boxes.boxOf(it);
-        uint256 paid = over % 4 == 0 ? amount * UNIT - 1 : amount * UNIT + (over % 3 == 0 ? bound(over, 0, 1e18) : 0);
+        uint256 key = ownerKeys[keyN % 3];
+        address box = boxes.boxOf(bytes32(a + 1), vm.addr(key));
+        paid = bound(paid, 1, 1e20);
         address t = token(a);
         if (a == 1 && oldTac != address(0)) t = oldTac; // nothing mints the switched TAC: this box is paid in the old one
         if (t == address(0)) vm.deal(box, box.balance + paid);
         else TokenV2(t).mint(box, paid);
         boxHeld[box][t] += paid;
-        boxList.push(Box(it, t));
+        boxList.push(Box(bytes32(a + 1), key, t));
     }
 
-    function boxComplete(uint256 i, address caller) external {
+    function _signed(uint256 key, bytes32 digest) internal pure returns (bytes memory) {
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, digest);
+        return abi.encodePacked(r, s, v);
+    }
+
+    /// A box completed by an actor with its owner's signature: a deposit of what the box holds or more, at the chain's rate or (refused)
+    /// above it, with a tip to the actor or to another or (refused) to a dead end, refunded to an actor or (refused) a dead end, the
+    /// signature good until now or later or (refused) a second ago. The same call again is refused.
+    function boxComplete(uint256 i, uint256 amountN, uint256 slack, uint256 tipN, uint256 who, uint256 untilN) external {
         if (boxList.length == 0) return;
         Box memory b = boxList[i % boxList.length];
-        TacitV2Boxes.Intent memory it = b.intent;
-        address box = boxes.boxOf(it);
-        uint256 a = uint256(it.asset) - 1;
-        uint256 base = it.amount * UNIT;
-        Dep memory d = Dep(it.asset, it.shares, it.amount, it.body, it.refund, time, 0, true);
-        (bool kept,) = _kept(d, it.refund);
-        bool ok = time <= it.deadline && b.token == token(a) && balanceOf(b.token, box) >= base && successor == address(0) && !kept && !_stale(d)
-            && _fits(a, it.amount);
+        uint256 a = uint256(b.asset) - 1;
+        address owner = vm.addr(b.key);
+        address box = boxes.boxOf(b.asset, owner);
+        address t = token(a);
+        uint256 held = balanceOf(t, box);
+        uint256 amount = amountN % 2 == 0 ? bound(amountN, 1, 1e9) : bound(amountN, 1, held / UNIT + 1);
+        uint256 most = _most(a, amount);
+        uint256 shares = slack % 7 == 6 ? most + 1 : most - bound(slack, 0, most / 100);
+        if (shares == 0) return;
+        uint256 tip = tipN % 3 == 0 ? 0 : bound(tipN, 1, 1e18);
+        address caller = actors[who % actors.length];
+        address refund = who % 11 == 10 ? deadEnds()[(who / 11) % 5] : actors[(who / 5) % actors.length];
+        uint256 tk = tipN % 13;
+        address tipTo = tk == 12 ? (tipN % 2 == 0 ? address(boxes) : deadEnds()[(tipN / 13) % 5]) : tk < 6 ? address(0) : actors[tk % actors.length];
+        uint64 until = uint64(untilN % 9 == 8 ? time - 1 : time + bound(untilN, 0, 30 days));
+        bytes32 body = keccak256(abi.encode("box", counter++)) & ~BODY_TOP_BITS;
+        bytes memory sig = _signed(b.key, boxes.completeDigest(b.asset, shares, amount, body, refund, tip, tipTo, until));
+        if (_deadEnd(refund) || tipTo == address(boxes) || _deadEnd(tipTo)) {
+            vm.prank(caller);
+            vm.expectRevert(TacitV2Boxes.DeadEnd.selector);
+            boxes.complete(b.asset, owner, shares, amount, body, refund, tip, tipTo, until, sig);
+            return;
+        }
+        if (time > until) {
+            vm.prank(caller);
+            vm.expectRevert(TacitV2Boxes.Expired.selector);
+            boxes.complete(b.asset, owner, shares, amount, body, refund, tip, tipTo, until, sig);
+            return;
+        }
+        uint256 base = amount * UNIT;
+        Dep memory d = Dep(b.asset, shares, amount, body, refund, time, 0, true);
+        (bool kept,) = _kept(d, refund);
+        bool ok = held >= base + tip && successor == address(0) && !kept && !_stale(d) && _fits(a, amount);
+        address paidTip = tipTo == address(0) ? caller : tipTo;
+        uint256 tipBefore = balanceOf(t, paidTip);
         vm.prank(caller);
-        try boxes.complete(it) {
+        try boxes.complete(b.asset, owner, shares, amount, body, refund, tip, tipTo, until, sig) {
             assertTrue(ok, "a box completed that should not have");
         } catch {
             assertFalse(ok, "a box that should complete did not");
             return;
         }
-        boxHeld[box][b.token] -= base;
-        came[b.token] += base;
+        assertEq(balanceOf(t, box), held - base - tip, "a completion takes the deposit and the tip, no more");
+        assertEq(balanceOf(t, paidTip) - tipBefore, tip, "the tip goes where the owner signed");
+        boxHeld[box][t] -= base + tip;
+        came[t] += base;
         deps.push(d);
-        pendingIn[a] += it.amount;
+        pendingIn[a] += amount;
+        vm.prank(caller);
+        vm.expectRevert(TacitV2Boxes.Used.selector);
+        boxes.complete(b.asset, owner, shares, amount, body, refund, tip, tipTo, until, sig);
     }
 
-    /// A box's balance of a token goes back to its refund address: at that address's call at any time, at anyone's after the
-    /// deadline or once the box cannot complete with that token (retired, stale, or a token the chain does not take for the asset).
-    function boxReclaim(uint256 i, bool otherToken, address caller, bool byRefund) external {
+    /// A box's whole balance of a token goes where its owner's signed reclaim says, by any actor's call, whatever the chain's state; a
+    /// reclaim to a dead end, past its time, taken before, or signed by another key is refused.
+    function boxReclaim(uint256 i, bool otherToken, uint256 toN, uint256 how) external {
         if (boxList.length == 0) return;
         Box memory b = boxList[i % boxList.length];
-        address box = boxes.boxOf(b.intent);
+        address owner = vm.addr(b.key);
+        address box = boxes.boxOf(b.asset, owner);
         address t = otherToken ? address(dai) : b.token;
-        address who = byRefund ? b.intent.refund : caller;
-        uint256 a = uint256(b.intent.asset) - 1;
-        Dep memory d = Dep(b.intent.asset, b.intent.shares, b.intent.amount, b.intent.body, b.intent.refund, time, 0, true);
-        bool completes = successor == address(0) && t == token(a) && !_stale(d);
-        if (time <= b.intent.deadline && who != b.intent.refund && completes) {
-            vm.prank(who);
-            vm.expectRevert(TacitV2Boxes.TooEarly.selector);
-            boxes.reclaim(b.intent, t);
+        address to = toN % 9 == 8 ? (toN % 2 == 0 ? address(boxes) : deadEnds()[(toN / 9) % 5]) : actors[toN % actors.length];
+        // 0 and 3: good; 1: past its time; 2: another key
+        uint256 k = how % 4;
+        uint64 until = uint64(k == 1 ? time - 1 : time + (how / 4) % 3 * 1 days);
+        bytes32 digest = boxes.reclaimDigest(b.asset, t, to, until);
+        bytes memory sig = _signed(k == 2 ? uint256(0xBAD5) : b.key, digest);
+        bytes4 refused = to == address(boxes) || _deadEnd(to)
+            ? TacitV2Boxes.DeadEnd.selector
+            : k == 1 ? TacitV2Boxes.Expired.selector : taken[owner][digest] ? TacitV2Boxes.Used.selector : k == 2 ? TacitV2Boxes.WrongSigner.selector : bytes4(0);
+        address caller = actors[(how / 16) % actors.length];
+        if (refused != bytes4(0)) {
+            vm.prank(caller);
+            vm.expectRevert(refused);
+            boxes.reclaim(b.asset, owner, t, to, until, sig);
             return;
         }
         uint256 held = balanceOf(t, box);
-        uint256 before = balanceOf(t, b.intent.refund);
-        vm.prank(who);
-        boxes.reclaim(b.intent, t);
-        assertEq(balanceOf(t, b.intent.refund) - before, held, "a box pays its whole balance back");
+        uint256 before = balanceOf(t, to);
+        vm.prank(caller);
+        boxes.reclaim(b.asset, owner, t, to, until, sig);
+        taken[owner][digest] = true;
+        assertEq(balanceOf(t, to) - before, held, "a box pays its whole balance where its owner says");
+        assertEq(balanceOf(t, box), 0);
         assertEq(held, boxHeld[box][t], "a box held what was paid to it");
         boxHeld[box][t] = 0;
     }
@@ -683,7 +728,8 @@ contract V2Handler is Test {
 ///         what is owed, plus what was sent outside a deposit); `owed` moves only by landing exits and by withdraw, and `totalOwed`
 ///         is its sum; the pools are what the chain holds, within its cap (what is pending aside) and what it answers for within u64;
 ///         the queue, the last block's time and whether the chain is stuck are the books'; no verifier is ever added and none comes
-///         back; retirement and the TAC switch happen once; every box holds what was paid to it less what left by complete or refund.
+///         back; retirement and the TAC switch happen once; every box holds what was paid to it less what left by a completion (its
+///         deposit and tip) or a reclaim.
 ///         Runs: FOUNDRY_INVARIANT_RUNS and FOUNDRY_INVARIANT_DEPTH (defaults in foundry.toml: 256 runs of 50 calls).
 contract TacitBlocksV2InvariantTest is Test {
     uint256 constant UNIT = 1e10;
@@ -707,7 +753,7 @@ contract TacitBlocksV2InvariantTest is Test {
         // ETH and DAI capped (ETH low, so the cap is met), TAC and wstETH not
         uint256[4] memory caps = [uint256(50 ether), none, 1e30, none];
         chain = new TacitBlocksV2(set, address(0x60F), bytes32(uint256(0x5bd)), new TurnsStub(), 600, 10 minutes, address(tac), address(dai), address(wst), bytes32(uint256(0xe0)), caps);
-        boxes = new TacitV2Boxes(chain);
+        boxes = new TacitV2Boxes(chain, ILiveTacitChain(address(0)));
         handler = new V2Handler(chain, boxes, tac, dai, wst, address(0x60F), caps, 1_800_000_000);
         targetContract(address(handler));
         bytes4[] memory s = new bytes4[](15);
@@ -773,8 +819,8 @@ contract TacitBlocksV2InvariantTest is Test {
         assertEq(chain.tacToken() == chain.TAC(), old == address(0), "the TAC switch");
         // every box
         for (uint256 i; i < handler.boxCount(); ++i) {
-            (TacitV2Boxes.Intent memory it, address t) = handler.boxAt(i);
-            address box = boxes.boxOf(it);
+            (bytes32 asset, address owner, address t) = handler.boxAt(i);
+            address box = boxes.boxOf(asset, owner);
             assertEq(handler.balanceOf(t, box), handler.boxHeld(box, t), "a box's balance");
         }
         assertEq(address(boxes).balance, 0, "the boxes contract keeps no ETH");
