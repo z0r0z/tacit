@@ -8,6 +8,7 @@ import {ZirenBlockVerifier, IZirenProofVerifier} from "../src/ZirenBlockVerifier
 import {SP1BlockVerifier, ISP1Verifier} from "../src/SP1BlockVerifier.sol";
 import {SP1VerifierPraxis} from "../src/sp1-praxis/SP1VerifierPraxis.sol";
 import {FixedTurns} from "../src/FixedTurns.sol";
+import {TacitSeatsV2, IERC20Seats} from "../src/TacitSeatsV2.sol";
 import {TacitV2Zap} from "../src/TacitV2Zap.sol";
 import {TacitV2Hasher, ITacitV2Hasher} from "../src/TacitV2Hasher.sol";
 
@@ -56,14 +57,27 @@ interface ICreateX {
 ///         - CAP_ETH, CAP_TAC, CAP_DAI, CAP_WSTETH: the most base units the chain holds for each asset's notes at first, counted in
 ///           whole value units (default the pilot's: 10 ETH, 100,000 TAC, 25,000 DAI and 10 wstETH; type(uint256).max for none),
 ///           which the ops multisig sets anew after (`setCaps`);
-///         - LEADER (one leader for every turn, `FixedTurns`) or TURNS (an `ITurns` already deployed, e.g. TacitSeats);
+///         - one of HOUSE (deploy `TacitSeatsV2`: leaders by staked TAC seats, HOUSE holding HOUSE_SEATS standing seats, default 10;
+///           a seat's stake and slot length are the live TacitSeats' terms on mainnet, else SEAT_STAKE and SLOT_BLOCKS), LEADER (one
+///           leader for every turn, `FixedTurns`) or TURNS (an `ITurns` already deployed); on mainnet, with none set, HOUSE is the
+///           protocol's leader (`HOUSE_LEADER`);
 ///         - WINDOW and FORCE_DELAY (seconds; default 600 and 3,600);
 ///         - TAC_SALT (default zero): the CREATE2 salt of the TAC `switchTac` would make, which fixes its address now
 ///           (`SWITCHED_TAC`); mine it against `keccak256(type(SwitchedTac).creationCode)` and the chain's address for a short one;
 ///         - CREATE3 (default true on mainnet, false elsewhere): deploy to the addresses of `script/create3.json`;
 ///         - DAI, WSTETH, PERMIT2 and LIVE_CHAIN may stand in for the mainnet ones on another chain only (LIVE_CHAIN defaults to
 ///           none there: no TAC box then collects a live-chain credit).
+interface ITacitSeatsTerms {
+    function SEAT() external view returns (uint256);
+    function SLOT_BLOCKS() external view returns (uint256);
+}
+
 contract DeployTacitBlocksV2 is Script {
+    /// The live chain's TacitSeats on Ethereum mainnet, whose seat terms TacitSeatsV2 takes.
+    address internal constant TACIT_SEATS = 0x00000000001F703eAE70De3B528213E4802790Fb;
+    /// The protocol's leader, which holds the live TacitSeats' house seats.
+    address internal constant HOUSE_LEADER = 0x841d93ae315E3D9AF5Fd98C09299CA62148Ff65d;
+
     address public constant DAI_MAINNET = 0x6B175474E89094C44Da98b954EedeAC495271d0F;
     address public constant WSTETH_MAINNET = 0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0;
     address public constant PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
@@ -122,6 +136,10 @@ contract DeployTacitBlocksV2 is Script {
         uint256 minForcedLen;
         address turns;
         address leader;
+        address house;
+        uint256 houseSeats;
+        uint256 seatStake;
+        uint256 slotBlocks;
         bool create3;
         Places places;
     }
@@ -165,8 +183,19 @@ contract DeployTacitBlocksV2 is Script {
         c.window = vm.envOr("WINDOW", uint256(600));
         c.forceDelay = vm.envOr("FORCE_DELAY", uint256(1 hours));
         c.minForcedLen = vm.envOr("MIN_FORCED_LEN", uint256(65_536));
-        c.turns = vm.envOr("TURNS", address(0));
         c.leader = vm.envOr("LEADER", address(0));
+        c.turns = vm.envOr("TURNS", address(0));
+        // on mainnet the turns default to a TacitSeatsV2 with the protocol's leader as HOUSE: leaders hold staked TAC seats
+        bool none = c.leader == address(0) && c.turns == address(0);
+        c.house = vm.envOr("HOUSE", block.chainid == 1 && none ? HOUSE_LEADER : address(0));
+        c.houseSeats = vm.envOr("HOUSE_SEATS", uint256(10));
+        if (block.chainid == 1) {
+            c.seatStake = ITacitSeatsTerms(TACIT_SEATS).SEAT();
+            c.slotBlocks = ITacitSeatsTerms(TACIT_SEATS).SLOT_BLOCKS();
+        } else {
+            c.seatStake = vm.envOr("SEAT_STAKE", uint256(1000 ether));
+            c.slotBlocks = vm.envOr("SLOT_BLOCKS", uint256(50));
+        }
         c.create3 = vm.envOr("CREATE3", block.chainid == 1);
         if (c.create3) c.places = readPlaces(vm.readFile(PLACES));
     }
@@ -180,7 +209,8 @@ contract DeployTacitBlocksV2 is Script {
 
     /// @notice Checks `c` (on mainnet against the chain's own contracts), deploys, and checks what it deployed against the pins.
     function deploy(Config memory c) public returns (Deployed memory d) {
-        require((c.turns == address(0)) != (c.leader == address(0)), "set one of TURNS and LEADER");
+        uint256 modes = (c.turns != address(0) ? 1 : 0) + (c.leader != address(0) ? 1 : 0) + (c.house != address(0) ? 1 : 0);
+        require(modes == 1, "set one of HOUSE, LEADER and TURNS");
         // an entry posted after a block's time is never overdue while that block may still land (FORCE_DELAY + OVERDUE_SLACK at
         // least TIME_WINDOW), so no one can make a block late by posting while it is proven
         require(c.forceDelay + 10 minutes >= 1 hours, "FORCE_DELAY: under TIME_WINDOW - OVERDUE_SLACK");
@@ -208,9 +238,20 @@ contract DeployTacitBlocksV2 is Script {
 
         if (c.create3) vm.startBroadcast(c.places.deployer);
         else vm.startBroadcast();
-        d.turns = c.turns == address(0)
-            ? _make(c, c.places.turns, abi.encodePacked(type(FixedTurns).creationCode, abi.encode(c.leader)))
-            : c.turns;
+        if (c.turns != address(0)) {
+            d.turns = c.turns;
+        } else if (c.leader != address(0)) {
+            d.turns = _make(c, c.places.turns, abi.encodePacked(type(FixedTurns).creationCode, abi.encode(c.leader)));
+        } else {
+            d.turns = _make(
+                c,
+                c.places.turns,
+                abi.encodePacked(
+                    type(TacitSeatsV2).creationCode,
+                    abi.encode(IERC20Seats(c.tac), c.seatStake, c.slotBlocks, c.house, c.houseSeats)
+                )
+            );
+        }
         d.sp1 = SP1VerifierPraxis(_make(c, c.places.sp1, type(SP1VerifierPraxis).creationCode));
         d.zirenLeg = ZirenBlockVerifier(
             _make(c, c.places.zirenLeg, abi.encodePacked(type(ZirenBlockVerifier).creationCode, abi.encode(c.shrink)))
