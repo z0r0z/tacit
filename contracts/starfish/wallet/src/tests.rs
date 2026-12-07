@@ -988,6 +988,11 @@ fn an_exodus_pays_every_unspent_note_and_no_spent_one() {
 /// A wallet builds exits only against the frozen state it has scanned to, and only with witnesses that show each nullifier absent:
 /// a wallet a block behind, a witness from an older tree, one that points at a spent nullifier or none at all are refused. The
 /// commitment and the bind name an address an exit may pay, from a wallet made for its landing contract.
+/// What a frozen chain says once the wallet's commitment there (made at `committed`) is a day old: the reading `exodus_bind_call` takes.
+fn settled(l: &Lander, committed: u64) -> exodus::CommitRead {
+    exodus::CommitRead { chain_id: l.chain_id, lander: l.lander, committed, now: committed + 86_400, frozen: true }
+}
+
 #[test]
 fn an_exodus_needs_the_frozen_state_and_true_witnesses() {
     let x = exodus_world();
@@ -1010,7 +1015,7 @@ fn an_exodus_needs_the_frozen_state_and_true_witnesses() {
 
     let l = lander();
     for to in [l.lander, l.tac, l.switched_tac, l.dai, l.wsteth, l.boxes, [0; 20]] {
-        assert!(alice.exodus_commitment(to).is_err() && alice.exodus_bind_call(to).is_err());
+        assert!(alice.exodus_commitment(to).is_err() && alice.exodus_bind_call(to, &[], &[settled(&l, 1)]).is_err());
     }
     assert!(Wallet::new(&[1; 32], chain()).exodus_commitment(EXODUS_TO[0]).is_err(), "a wallet not made for its landing contract");
     let c = alice.exodus_commitment(EXODUS_TO[0]).unwrap();
@@ -1018,7 +1023,7 @@ fn an_exodus_needs_the_frozen_state_and_true_witnesses() {
     assert_ne!(c, alice.exodus_commitment(EXODUS_TO[1]).unwrap());
     assert_ne!(c, x.ws[1].exodus_commitment(EXODUS_TO[0]).unwrap());
     assert_eq!(alice.exodus_commit_call(EXODUS_TO[0]).unwrap().len(), 36);
-    let bind = alice.exodus_bind_call(EXODUS_TO[0]).unwrap();
+    let bind = alice.exodus_bind_call(EXODUS_TO[0], &[], &[settled(&l, 1)]).unwrap();
     assert_eq!((bind.len(), &bind[4..36], &bind[48..]), (68, alice.exodus_secret().as_slice(), EXODUS_TO[0].as_slice()));
     // the selectors are the contract's, as `cast sig` gives them
     assert_eq!(hex(&alice.exodus_commit_call(EXODUS_TO[0]).unwrap()[..4]), "f14fcbc8");
@@ -1029,15 +1034,37 @@ fn an_exodus_needs_the_frozen_state_and_true_witnesses() {
     assert!(alice.exodus_exit_calls(&exits, [0; 20], EXODUS_TO[0]).unwrap_err().contains("not bound yet"));
     assert!(alice.exodus_exit_calls(&exits, EXODUS_TO[1], EXODUS_TO[0]).unwrap_err().contains("another address"));
     assert_eq!(alice.exodus_exit_calls(&exits, EXODUS_TO[0], EXODUS_TO[0]).unwrap()[0], exodus::exit_call(&alice.exodus_owner(), &exits[..exits.len().min(exodus::EXITS_PER_CALL)]));
-    // a commit for every deployment: this one's first, each other once, each its own commitment
+    // a commit for every deployment: this one's first, each other once (the same address on another chain is another deployment),
+    // each its own commitment
     let other = [0x7a; 20];
-    let calls = alice.exodus_commit_calls(EXODUS_TO[0], &[other, l.lander, other, [0; 20]]).unwrap();
-    assert_eq!(calls.iter().map(|(l, _)| *l).collect::<Vec<_>>(), vec![l.lander, other]);
+    let here = (l.chain_id, l.lander);
+    let calls = alice.exodus_commit_calls(EXODUS_TO[0], &[(1, other), here, (1, other), (1, l.lander), (5, [0; 20])]).unwrap();
+    assert_eq!(calls.iter().map(|(d, _)| *d).collect::<Vec<_>>(), vec![here, (1, other), (1, l.lander)]);
     assert_eq!(calls[0].1, alice.exodus_commit_call(EXODUS_TO[0]).unwrap());
     assert_eq!(calls[1].1, exodus::commit_call(&exodus::commitment(&other, &alice.exodus_secret(), &EXODUS_TO[0])));
+    assert_eq!(calls[2].1, calls[0].1, "one address, one commitment, on each chain");
     assert_ne!(calls[0].1, calls[1].1);
-    assert!(alice.exodus_commit_calls(EXODUS_TO[0], &[EXODUS_TO[0]]).is_err(), "paying a landing contract");
-    assert!(alice.exodus_commit_calls(l.dai, &[other]).is_err(), "paying a dead end");
+    assert!(alice.exodus_commit_calls(EXODUS_TO[0], &[(1, EXODUS_TO[0])]).is_err(), "paying a landing contract");
+    assert!(alice.exodus_commit_calls(l.dai, &[(1, other)]).is_err(), "paying a dead end");
+    assert!(alice.exodus_commit_calls(EXODUS_TO[0], &[(0, other)]).is_err(), "a deployment with no chain id");
+
+    // the bind call only once every deployment's chain shows the wallet's commitment mined before the block read, this chain frozen
+    // and its commitment REVEAL_DELAY old
+    let elsewhere = [(1, other), (1, l.lander)];
+    let read = |d: (u64, [u8; 20]), committed: u64, now: u64| exodus::CommitRead { chain_id: d.0, lander: d.1, committed, now, frozen: false };
+    let all = [settled(&l, 1), read((1, other), 50, 51), read((1, l.lander), 7, 9_000)];
+    assert_eq!(alice.exodus_bind_call(EXODUS_TO[0], &elsewhere, &all).unwrap(), bind, "the other chains need not be frozen");
+    let refused = |reads: &[exodus::CommitRead]| alice.exodus_bind_call(EXODUS_TO[0], &elsewhere, reads).unwrap_err();
+    assert!(refused(&all[..2]).contains("no reading"), "a deployment with no reading");
+    assert!(refused(&[all[0], all[1], read((5, l.lander), 7, 9_000)]).contains("no reading"), "a reading of another chain");
+    assert!(refused(&[all[0], read((1, other), 0, 51), all[2]]).contains("not mined"), "a commitment not mined there");
+    assert!(refused(&[all[0], read((1, other), 51, 51), all[2]]).contains("timed like the block read"), "one a copier could tie");
+    assert!(refused(&[exodus::CommitRead { frozen: false, ..all[0] }, all[1], all[2]]).contains("not frozen"), "a live chain");
+    let young = exodus::CommitRead { committed: 1, now: exodus::REVEAL_DELAY, ..all[0] };
+    assert!(refused(&[young, all[1], all[2]]).contains("REVEAL_DELAY"), "a commitment not an hour old");
+    assert!(alice.exodus_bind_call(EXODUS_TO[0], &elsewhere, &[exodus::CommitRead { now: 1 + exodus::REVEAL_DELAY, ..young }, all[1], all[2]]).is_ok());
+    // the wallet's own deployment needs a reading too
+    assert!(alice.exodus_bind_call(EXODUS_TO[0], &[], &[]).unwrap_err().contains("no reading"));
     // a witness crosses the wasm boundary and back
     let b = exodus::witness_to_bytes(&exits[0].nullifier, &exits[0].low);
     assert_eq!(b.len(), exodus::WITNESS_LEN);
@@ -1089,7 +1116,7 @@ fn exodus_fixture() {
             hx(&to),
             hx(&w.exodus_owner()),
             hx(&w.exodus_commit_call(to).unwrap()),
-            hx(&w.exodus_bind_call(to).unwrap()),
+            hx(&w.exodus_bind_call(to, &[], &[settled(&lander(), 1)]).unwrap()),
             list(w.exodus_exit_calls(&exits, to, to).unwrap().iter().map(|c| hx(c)).collect()),
             exits.len(),
             paid.map(|p| p.to_string()).join(", ")

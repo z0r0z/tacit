@@ -252,11 +252,15 @@ Ethereum, at the rate of the last block, with no proof, no admin and no fee.
    from the spend and block crates (`cargo run --example exodus_vectors` in `contracts/starfish/spend`), holds permutations,
    compressions, owner keys, leaves, nullifiers, both trees' empty roots and paths in each, and `TacitV2HasherTest` matches every one.
 5. **Clients.** The wallet (`exodus.rs`) makes the commitment, the `commit` call for every deployment its seed holds notes on
-   (`exodus_commit_calls`: this one's and each other landing contract's, all sent before binding on any), the `bind` call, and the
-   `exit` calls for every unspent note worth anything, five at most a call (`EXITS_PER_CALL`: about 2.7 million gas a note, and a
-   transaction takes at most 2^24), once it has scanned exactly to the frozen state, each witness shows its nullifier absent, and
-   the chain's `bindings(owner)` names the wallet's own address (with any other bound it refuses, and binds again first); in the
-   browser `exodusCommitCall`, `exodusCommitCalls`, `exodusBindCall`, `exodusNullifiers` and `exodusExitCalls`. The node's `GET /exodus` serves the frozen state's bytes and, asked,
+   (`exodus_commit_calls`: each deployment a chain id and a landing contract, this one's first, so one CREATE3 address on two
+   chains is two calls), the `bind` call, and the `exit` calls for every unspent note worth anything, five at most a call
+   (`EXITS_PER_CALL`: about 2.7 million gas a note, and a transaction takes at most 2^24). It makes the `bind` call
+   (`exodus_bind_call`) only from what each deployment's chain says at one block it has settled: `commits(c)` set and earlier than
+   that block's time on every one (so a copier, who commits only after the reveal, is later everywhere, never tied), this chain
+   `frozen()`, and its commitment `REVEAL_DELAY` old (a refused `bind` would still publish the secret). It makes exits once it has
+   scanned exactly to the frozen state, each witness shows its nullifier absent, and the chain's `bindings(owner)` names the
+   wallet's own address; with another bound it refuses, and only a commitment of the wallet's to its address that is earlier than
+   the bound one (`bindings(owner).committedAt`) takes the binding back. In the browser `exodusCommitCall`, `exodusCommitCalls`, `exodusBindCall`, `exodusNullifiers` and `exodusExitCalls`. The node's `GET /exodus` serves the frozen state's bytes and, asked,
    a note's path and a nullifier's witness (asking names the note to the node; a wallet has its own paths and can build the
    nullifier tree from `/nullifiers`). The leader refuses to land on a frozen chain.
 
@@ -271,14 +275,19 @@ subtrees once) would let a young chain's exits carry and hash only those levels:
 **What binding reveals.** The spend secret is one per seed, the same on every TacitBlocks v2 deployment, so one address serves
 them all and a wallet moves between them with no new address. Once bound, anyone can work out the nullifier of every note of that
 seed on every deployment: here the exits publish them anyway, elsewhere it links the seed's spends, past and future, so a wallet
-that has used the exodus may move what it holds elsewhere to a new seed. The secret alone spends nothing on a live deployment (a
-spend needs each note's opening, which only its sender and owner know). Anyone could also commit with it on another deployment, so
+that has used the exodus moves what it holds elsewhere to a new seed. The secret alone spends nothing on a live deployment for a
+stranger, since a spend needs each note's opening as well. But a note's sender knows its opening, so once the secret is out, every
+sender can spend on a live deployment the notes it sent the seed, and the secret is out from the moment a `bind` reaches the mempool,
+before any move can land. Until the spend relation separates the key that binds from the key that spends, a seed binds only once it
+holds nothing on a live deployment. Anyone could also commit with the secret on another deployment, so
 a wallet commits on every deployment its seed holds notes on before it binds on any; the earliest commitment always holds a binding,
-so a copier's commitment there comes too late, and the owner's bind there takes any binding the copier made first. Until the owner
-binds there, a note whose opening the copier knows (one it sent the owner) could pay the copier's binding once that is a day old,
-so the wallet binds on each deployment once it freezes. Anyone who knows a note's opening can send its exit, which pays whoever is
-bound; the wallet makes exits only while `bindings(owner)` names its own address (the openings an exit carries are public once
-sent).
+so a copier's commitment there comes too late, and the owner's bind there takes any binding the copier made first. A deployment the
+seed had not committed on before the reveal (one left out, or one its notes reach afterwards) is the first copier's for good. Until
+the owner binds there, a note whose opening the copier knows (one it sent the owner) could pay the copier's binding once that is a
+day old, so the wallet binds on each deployment once it freezes. The first address a seed commits to on a deployment is final
+there: an earlier commitment of its own to another address holds the binding for good, and anyone may reveal it once the secret is
+out. Anyone who knows a note's opening can send its exit, which pays whoever is bound; the wallet makes exits only while
+`bindings(owner)` names its own address (the openings an exit carries are public once sent).
 
 **Tests.** `TacitV2HasherTest` (every vector, every non-canonical input refused); `TacitBlocksV2ExodusTest` on a world built with
 the hasher (12 notes of three owners in four assets, some spent and one of no value; a pending and a queued deposit, a credit):

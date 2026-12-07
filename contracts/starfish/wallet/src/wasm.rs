@@ -6,6 +6,7 @@
 use tacit_block_v2::Pool;
 use wasm_bindgen::prelude::*;
 
+use crate::exodus::{CommitRead, Deployment};
 use crate::{hex, Address, Built, Lander, Published, Terms, Wallet};
 
 /// An asset's terms: `new AssetTerms(asset, pool, shares)`, the asset's number (1 to 4) and its pool and shares as the last block left
@@ -142,6 +143,17 @@ fn word(b: &[u8], what: &str) -> Result<[u8; 32], JsError> {
 
 fn eth_address(b: &[u8]) -> Result<[u8; 20], JsError> {
     b.try_into().map_err(|_| err("an Ethereum address is 20 bytes"))
+}
+
+/// `exodusBindCall`'s reading of one deployment: chain id ‖ landing contract ‖ `commits(c)` ‖ block time ‖ `frozen()`.
+const READ_LEN: usize = 8 + 20 + 8 + 8 + 1;
+
+/// Deployments as `exodusCommitCalls` takes them: chain id (u64 BE) ‖ landing contract, 28 bytes each.
+fn deployments(b: &[u8]) -> Result<Vec<Deployment>, JsError> {
+    if !b.len().is_multiple_of(28) {
+        return Err(err("deployments of 28 bytes each (chain id, landing contract)"));
+    }
+    Ok(b.chunks(28).map(|c| (u64::from_be_bytes(c[..8].try_into().unwrap()), c[8..].try_into().unwrap())).collect())
 }
 
 #[wasm_bindgen(js_class = Wallet)]
@@ -293,24 +305,39 @@ impl WalletJs {
         self.0.exodus_commit_call(eth_address(to)?).map_err(err)
     }
 
-    /// The `commit` call for every deployment the seed's notes are on, as a JSON array of { to, data }: `to` the landing contract to
-    /// send it to (this wallet's first), `elsewhere` the other deployments' landing contracts, 20 bytes each. Send every one before
-    /// binding on any.
+    /// The `commit` call for every deployment the seed's notes are on, as a JSON array of { chainId, to, data }: send each on chain
+    /// `chainId` to the landing contract `to` (this wallet's first). `elsewhere` is the other deployments, 28 bytes each: the chain
+    /// id (u64, big-endian) and the landing contract. Every one must be mined before binding on any (`exodusBindCall` checks).
     #[wasm_bindgen(js_name = exodusCommitCalls)]
     pub fn exodus_commit_calls(&self, to: &[u8], elsewhere: &[u8]) -> Result<String, JsError> {
-        if !elsewhere.len().is_multiple_of(20) {
-            return Err(err("landing contracts of 20 bytes each"));
-        }
-        let others: Vec<[u8; 20]> = elsewhere.chunks(20).map(|c| c.try_into().unwrap()).collect();
-        let calls = self.0.exodus_commit_calls(eth_address(to)?, &others).map_err(err)?;
-        let items: Vec<String> = calls.iter().map(|(l, c)| format!(r#"{{"to":"0x{}","data":"0x{}"}}"#, hex(l), hex(c))).collect();
+        let calls = self.0.exodus_commit_calls(eth_address(to)?, &deployments(elsewhere)?).map_err(err)?;
+        let items: Vec<String> =
+            calls.iter().map(|((chain, l), c)| format!(r#"{{"chainId":{chain},"to":"0x{}","data":"0x{}"}}"#, hex(l), hex(c))).collect();
         Ok(format!("[{}]", items.join(",")))
     }
 
-    /// The `bind` call, once the chain is frozen and the commitment is an hour old. It reveals the spend secret.
+    /// The `bind` call, which reveals the spend secret. `elsewhere` is as `exodusCommitCalls` took it, and `reads` what each of those
+    /// deployments (this one too) says at one block its chain has settled, 45 bytes each: the chain id (u64 BE), the landing contract,
+    /// `commits(c)` for the commitment `exodusCommitCalls` sent there (u64 BE), the block's time (u64 BE) and `frozen()` (one byte, 0
+    /// or 1). It refuses until every commitment is mined in a block before the one read, this chain is frozen and its commitment is an
+    /// hour old.
     #[wasm_bindgen(js_name = exodusBindCall)]
-    pub fn exodus_bind_call(&self, to: &[u8]) -> Result<Vec<u8>, JsError> {
-        self.0.exodus_bind_call(eth_address(to)?).map_err(err)
+    pub fn exodus_bind_call(&self, to: &[u8], elsewhere: &[u8], reads: &[u8]) -> Result<Vec<u8>, JsError> {
+        if !reads.len().is_multiple_of(READ_LEN) {
+            return Err(err("readings of 45 bytes each"));
+        }
+        let u64_at = |b: &[u8], at: usize| u64::from_be_bytes(b[at..at + 8].try_into().unwrap());
+        let reads: Vec<CommitRead> = reads
+            .chunks(READ_LEN)
+            .map(|b| CommitRead {
+                chain_id: u64_at(b, 0),
+                lander: b[8..28].try_into().unwrap(),
+                committed: u64_at(b, 28),
+                now: u64_at(b, 36),
+                frozen: b[44] != 0,
+            })
+            .collect();
+        self.0.exodus_bind_call(eth_address(to)?, &deployments(elsewhere)?, &reads).map_err(err)
     }
 
     /// The nullifiers of the notes an exodus pays (unspent, worth something), 32 bytes each: the node's `GET /exodus?nullifier=`

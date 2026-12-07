@@ -15,7 +15,9 @@
 //! from then on anyone can work out the nullifier of each of the wallet's notes on every one of them (its spends there are linked),
 //! and can commit to bind its notes on any other deployment that freezes later. The earliest commitment revealed always holds a
 //! binding, so a commitment made before the secret is out keeps every binding the owner's: `exodus_commit_calls` gives the `commit`
-//! for every deployment the seed holds notes on, sent before binding on any. A copier who binds first somewhere (the owner's own
+//! for every deployment the seed holds notes on (chain id and landing contract), and `exodus_bind_call` refuses until each chain
+//! shows its commitment mined in a block before the one read. A deployment with no such commitment (one left out, or one the seed's
+//! notes reach only after it has bound) is lost to the first copier to commit there. A copier who binds first somewhere (the owner's own
 //! bind not yet sent) is overtaken whenever the owner binds; until then a note whose opening the copier knows (one it sent) could
 //! pay it once that binding is BIND_SETTLE old, so the owner binds on each deployment once it freezes. `exodus_exit_calls` makes
 //! exits only while the chain binds the wallet's notes to the wallet's own address: an exit pays whoever is bound.
@@ -33,6 +35,26 @@ use crate::wallet::{Note, Wallet};
 pub const EXITS_PER_CALL: usize = 5;
 /// `NfLow` as the wasm bindings take it: nullifier ‖ low value ‖ low next ‖ low index (u64 BE) ‖ low path (32 words).
 pub const WITNESS_LEN: usize = 32 * 3 + 8 + 32 * 32;
+/// The contract's REVEAL_DELAY: `bind` takes a commitment at least this old (seconds).
+pub const REVEAL_DELAY: u64 = 3_600;
+
+/// A TacitBlocks v2 deployment the seed's notes may be on: its chain id and its landing contract. One CREATE3 address on two chains
+/// is two deployments.
+pub type Deployment = (u64, [u8; 20]);
+
+/// What one deployment says of the wallet's commitment there, all read at one block that chain has settled (some confirmations,
+/// never a pending block, so a reorganisation cannot take the commitment back).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CommitRead {
+    pub chain_id: u64,
+    pub lander: [u8; 20],
+    /// `commits(c)`, c the commitment for this deployment (`commitment(lander, secret, to)`): when it was made, 0 if never
+    pub committed: u64,
+    /// the time of the block read
+    pub now: u64,
+    /// `frozen()` at that block
+    pub frozen: bool,
+}
 
 const COMMIT: &str = "commit(bytes32)";
 const BIND: &str = "bind(bytes32,address)";
@@ -198,27 +220,61 @@ impl Wallet {
         Ok(commit_call(&self.exodus_commitment(to)?))
     }
 
-    /// The `commit` call for each deployment the seed's notes are on, each to send to its landing contract: this wallet's first, then
-    /// each of `elsewhere` (other TacitBlocks v2 deployments' landing contracts, each once). Send them all before binding on any:
-    /// binding reveals the secret they share, and a commitment made after that comes too late. `commit` takes them while a chain is
-    /// live as well as frozen, and a commitment reveals nothing.
-    pub fn exodus_commit_calls(&self, to: [u8; 20], elsewhere: &[[u8; 20]]) -> Result<Vec<([u8; 20], Vec<u8>)>, String> {
+    /// Every deployment the seed's notes are on: this wallet's first, then each of `elsewhere` (other TacitBlocks v2 deployments,
+    /// chain id and landing contract, which may share this one's address on another chain) once. A zero landing contract is skipped.
+    pub fn exodus_deployments(&self, to: [u8; 20], elsewhere: &[Deployment]) -> Result<Vec<Deployment>, String> {
         self.exodus_commitment(to)?;
-        let mut landers = vec![self.lander().ok_or("a wallet made for its landing contract (`Wallet::at`)")?.lander];
-        for l in elsewhere {
-            if *l == to {
+        let l = self.lander().ok_or("a wallet made for its landing contract (`Wallet::at`)")?;
+        let mut out = vec![(l.chain_id, l.lander)];
+        for &(chain, lander) in elsewhere {
+            if lander == [0u8; 20] {
+                continue;
+            }
+            if chain == 0 {
+                return Err("a deployment with no chain id".into());
+            }
+            if lander == to {
                 return Err("the address to pay is a landing contract".into());
             }
-            if *l != [0u8; 20] && !landers.contains(l) {
-                landers.push(*l);
+            if !out.contains(&(chain, lander)) {
+                out.push((chain, lander));
             }
         }
-        let secret = self.exodus_secret();
-        Ok(landers.into_iter().map(|l| (l, commit_call(&commitment(&l, &secret, &to)))).collect())
+        Ok(out)
     }
 
-    pub fn exodus_bind_call(&self, to: [u8; 20]) -> Result<Vec<u8>, String> {
-        self.exodus_commitment(to)?;
+    /// The `commit` call for each of `exodus_deployments(to, elsewhere)`, each to send on its own chain to its landing contract.
+    /// Every one must be mined, on a block its chain has settled, before binding on any (`exodus_bind_call` checks it): binding
+    /// reveals the secret they share, and a commitment made after that, or tied in time with a copier's, comes too late. `commit`
+    /// takes them while a chain is live as well as frozen, and a commitment reveals nothing.
+    pub fn exodus_commit_calls(&self, to: [u8; 20], elsewhere: &[Deployment]) -> Result<Vec<(Deployment, Vec<u8>)>, String> {
+        let secret = self.exodus_secret();
+        Ok(self.exodus_deployments(to, elsewhere)?.into_iter().map(|d| (d, commit_call(&commitment(&d.1, &secret, &to)))).collect())
+    }
+
+    /// The `bind` call, which reveals the spend secret, made only once `reads` (one `CommitRead` for each of
+    /// `exodus_deployments(to, elsewhere)`) show every deployment holding the wallet's commitment from a time before the block read,
+    /// and this wallet's own chain frozen with its commitment REVEAL_DELAY old. A copier commits only once it has seen the secret, in
+    /// a block after the one read: so each commitment is strictly earlier than any copier's, and holds the binding on its chain
+    /// whenever that chain freezes. A commitment timed like the block read could tie with a copier's on a chain whose blocks share a
+    /// time, and a tie keeps whoever binds first: the wallet waits for a later block.
+    pub fn exodus_bind_call(&self, to: [u8; 20], elsewhere: &[Deployment], reads: &[CommitRead]) -> Result<Vec<u8>, String> {
+        let at = |(chain, lander): Deployment| format!("the landing contract 0x{} on chain {chain}", crate::hex(&lander));
+        for (i, d) in self.exodus_deployments(to, elsewhere)?.into_iter().enumerate() {
+            let r = reads.iter().find(|r| (r.chain_id, r.lander) == d).ok_or_else(|| format!("no reading of the commitment at {}", at(d)))?;
+            if r.committed == 0 {
+                return Err(format!("the commit call to {} is not mined in the block read: send it and bind once it has settled", at(d)));
+            }
+            if r.committed >= r.now {
+                return Err(format!("the commitment at {} is timed like the block read: bind once a later block has settled", at(d)));
+            }
+            if i == 0 && !r.frozen {
+                return Err("the chain is not frozen: binding would reveal the spend secret while its notes can still be spent".into());
+            }
+            if i == 0 && r.now < r.committed + REVEAL_DELAY {
+                return Err(format!("the commitment is not REVEAL_DELAY old yet: bind at {} or after", r.committed + REVEAL_DELAY));
+            }
+        }
         Ok(bind_call(&self.exodus_secret(), &to))
     }
 
@@ -248,15 +304,17 @@ impl Wallet {
     }
 
     /// The `exit` calls for `exits`, EXITS_PER_CALL notes each, made only while the chain binds the wallet's notes to `to`: `bound` is
-    /// `bindings(owner).to` as read from the chain. An exit pays whoever is bound and the openings it carries are public once sent,
-    /// so with another address bound (a copier's) the wallet sends its `bind` again first: its earlier commitment takes the binding
-    /// back.
+    /// `bindings(owner).to` as read from the chain. An exit pays whoever is bound and the openings it carries are public once sent.
+    /// With another address bound, the earliest commitment revealed holds the binding: the wallet's `bind` takes it back only if its
+    /// commitment to `to` (`commits(c)`) is earlier than the bound one (`bindings(owner).committedAt`), as it is against a copier's.
+    /// A commitment of the seed's own to another address made earlier still (`to` changed later) holds the binding for good: anyone
+    /// can reveal it once the secret is out, so the first address a seed commits to on a deployment is the one its notes pay.
     pub fn exodus_exit_calls(&self, exits: &[Exit], bound: [u8; 20], to: [u8; 20]) -> Result<Vec<Vec<u8>>, String> {
         if bound == [0u8; 20] {
             return Err("the wallet's notes are not bound yet: send the bind call first".into());
         }
         if bound != to {
-            return Err("the chain binds the wallet's notes to another address: send the bind call again (the earlier commitment takes the binding back) before any exit".into());
+            return Err("the chain binds the wallet's notes to another address: the bind call takes the binding back only if the wallet's commitment to this address is earlier than the bound one (`commits(c)` below `bindings(owner).committedAt`); an earlier commitment to the bound address holds it for good".into());
         }
         Ok(exits.chunks(EXITS_PER_CALL).map(|c| exit_call(&self.exodus_owner(), c)).collect())
     }

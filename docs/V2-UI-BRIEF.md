@@ -96,6 +96,9 @@ Full spec: `docs/TACITBLOCKS-V2.md` (read "What it is", "Changed", "Forced spend
   - Typical time to a block is minutes. Show "sent, waiting for a block", then "in block N".
   - Refuse any protocol contract as an exit, refund or reclaim destination: every address in section 3, the box contract's boxes,
     the tokens, and the earlier pools' contracts. Money sent there is lost, and the contracts can't refuse every case themselves.
+  - Read each asset's pool and shares (`AssetTerms`) from the landing contract's `pools(asset)` through the user's own RPC, never from
+    the node alone. The wallet prices deposits and exits from them without checking, and a deposit priced from a lying source buys
+    too few shares; the contract refuses one that asks for too many, never one that asks for too few.
 - **If the leader ignores a spend:** the user can post it to the forced queue (`TacitBlocksV2.force`, payload from `POST /forced`).
   Every block must take it within the force delay (1 hour at launch). The UI offers this after a spend has waited past a threshold, as
   "Send it yourself" (a public Ethereum transaction that costs gas). It is the user's guarantee and should be easy to find, never in
@@ -110,8 +113,11 @@ Full spec: `docs/TACITBLOCKS-V2.md` (read "What it is", "Changed", "Forced spend
     user starts a move.
 - **Exodus.** If the chain ever stops for good, there is a way out that needs no proofs. The contract, wallet calls and node
   endpoint are built; its UI comes later. Leave room for a "recover my funds" path in the account area. Don't build it yet. When it
-  is built, the wallet sends the commit call on every deployment the seed holds notes on (`exodusCommitCalls`) before binding on any,
-  and makes exits only while the chain binds the notes to the user's own address (`exodusExitCalls` checks it).
+  is built, the wallet sends the commit call on every deployment the seed holds notes on (`exodusCommitCalls`, each on its own chain),
+  waits until each has settled, reads `commits(c)`, the block's time and `frozen()` from each chain at one settled block and hands
+  them to `exodusBindCall` (which refuses until all are in order), and makes exits only while the chain binds the notes to the user's
+  own address (`exodusExitCalls` checks it). The first address a seed commits to on a deployment is final there: commit only to a
+  durable address the user controls.
 
 ## 3. Contract addresses (CREATE3, the same on every chain)
 
