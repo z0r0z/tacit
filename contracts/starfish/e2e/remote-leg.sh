@@ -23,6 +23,8 @@ R=$(on 'mktemp -d /tmp/leg.XXXXXX')
 [ -n "${KEEP_REMOTE:-}" ] || trap 'on "rm -rf $R" || true' EXIT
 rm -f "$OUT" "$OUT.calls"
 scp -q "${opts[@]}" ${cp[@]+"${cp[@]}"} "$IN" "$DEST:$R/in"
-on "${REMOTE_ENV:+. $REMOTE_ENV && }$SCRIPT $R/in $R/out $PV"
+# The leg runs on a terminal there, so it is hung up once this connection ends: the leader stops a leg by killing this script's
+# process group, and a remote job would otherwise outlive it, proving on beside the retry.
+ssh -tt "${opts[@]}" ${sp[@]+"${sp[@]}"} "$DEST" "${REMOTE_ENV:+. $REMOTE_ENV && }$SCRIPT $R/in $R/out $PV" </dev/null >&2
 if on "test -f $R/out.calls"; then scp -q "${opts[@]}" ${cp[@]+"${cp[@]}"} "$DEST:$R/out.calls" "$OUT.calls"; fi
 scp -q "${opts[@]}" ${cp[@]+"${cp[@]}"} "$DEST:$R/out" "$OUT"
