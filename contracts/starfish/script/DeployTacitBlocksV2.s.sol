@@ -168,9 +168,19 @@ contract DeployTacitBlocksV2 is Script {
         if (c.create3) c.places = readPlaces(vm.readFile(PLACES));
     }
 
+    /// @notice The root of the empty note tree (32 levels, each node the hasher's `compress` of the two below, the empty leaf zero).
+    function emptyNoteRoot(address hasher) public view returns (bytes32 z) {
+        for (uint256 i; i < 32; ++i) {
+            z = ITacitV2Hasher(hasher).compress(z, z);
+        }
+    }
+
     /// @notice Checks `c` (on mainnet against the chain's own contracts), deploys, and checks what it deployed against the pins.
     function deploy(Config memory c) public returns (Deployed memory d) {
         require((c.turns == address(0)) != (c.leader == address(0)), "set one of TURNS and LEADER");
+        // an entry posted after a block's time is never overdue while that block may still land (FORCE_DELAY + OVERDUE_SLACK at
+        // least TIME_WINDOW), so no one can make a block late by posting while it is proven
+        require(c.forceDelay + 10 minutes >= 1 hours, "FORCE_DELAY: under TIME_WINDOW - OVERDUE_SLACK");
         if (block.chainid == 1) {
             require(c.create3, "mainnet deploys to the CREATE3 addresses");
             require(c.ops.code.length == 45, "ops multisig: not the 45-byte multisig clone");
@@ -186,6 +196,9 @@ contract DeployTacitBlocksV2 is Script {
         require(c.permit2.code.length != 0, "Permit2: no code");
         require(c.live == address(0) || c.live.code.length != 0, "live chain: no code");
         checkZirenEntry(c.shrink, c.pins.zirenEntry);
+        // the chain begins from the empty note tree under the hasher (whose deployed code must match the pin): any other root could
+        // hold notes of the deployer's
+        require(c.emptyRoot == emptyNoteRoot(address(new TacitV2Hasher())), "EMPTY_ROOT: not the empty note tree's root");
         require(c.turns == address(0) || c.turns.code.length != 0, "turns: no code");
         if (c.create3) checkPlaces(c.places, c.turns == address(0));
 

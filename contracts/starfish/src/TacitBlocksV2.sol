@@ -151,6 +151,9 @@ contract TacitBlocksV2 {
     uint256 public immutable WINDOW;
     uint256 public immutable FORCE_DELAY;
     bytes32 public immutable CHAIN;
+    /// @notice The empty note tree's root the chain began from (its genesis state's), part of the runtime code: a deployment whose
+    ///         code hash matches the published one began from the root published with it, never from a tree holding planted notes.
+    bytes32 public immutable EMPTY_NOTE_ROOT;
     /// @notice The TAC the chain started with.
     address public immutable TAC;
     /// @notice The salt `switchTac` makes its TAC with (CREATE2 from this chain; mined for a short address, or zero), and the
@@ -267,6 +270,8 @@ contract TacitBlocksV2 {
     /// @notice `words` is SHA-256 of the block's public values as landed: with it, anyone reading the landing's calldata can check
     ///         the words and, through the list hashes inside them, every list it published, from logs and calldata alone.
     event Landed(uint256 indexed height, bytes32 state, bytes32 noteRoot, address indexed by, bytes32 words);
+    /// @notice A block passed over `count` queue entries unread, the first being entry `from` (`land`).
+    event Skipped(uint256 indexed height, uint256 from, uint256 count);
     event Withdrawn(bytes32 indexed asset, address indexed to, uint256 amount);
     event Reclaimed(bytes32 indexed asset, address indexed to, uint256 amount);
     event Forced(uint256 indexed index, address indexed by, bytes payload);
@@ -458,6 +463,7 @@ contract TacitBlocksV2 {
             )
         );
         noteRoot = emptyNoteRoot;
+        EMPTY_NOTE_ROOT = emptyNoteRoot;
         lastLanded = uint64(block.timestamp);
     }
 
@@ -526,7 +532,8 @@ contract TacitBlocksV2 {
     /// @notice Sets each asset's cap, in base units in asset order (type(uint256).max for none), counted in whole value units and
     ///         at most u64's: deposits are held to them from now, and blocks timed from now on take deposits in under them, earlier
     ///         ones under the caps before (so a block proven as they change still lands). Lowering one keeps no note in: exits and
-    ///         moves never read a cap, and a pending deposit that no longer fits goes back at once (`reclaim`). Governance's alone,
+    ///         moves never read a cap, and a pending deposit that no longer fits goes back (`reclaim`) once no block proven before the
+    ///         change may still take it in (TIME_WINDOW after it, or at once if it fits neither). Governance's alone,
     ///         at most once in any TIME_WINDOW: only the caps before the latest change are kept, and a block names a time at most
     ///         TIME_WINDOW before it lands, so with changes further apart than that at most one falls after any block's time and every
     ///         block finds its caps (two closer together would leave a block proven meanwhile unable to land).
@@ -625,9 +632,10 @@ contract TacitBlocksV2 {
         Pending memory p = pending[key];
         if (p.refund == address(0)) revert NotPending();
         // a deposit goes back once RECLAIM_AFTER has passed, or at once when no block could take it in: stale at today's rate, past
-        // its asset's cap now with what the chain holds, or the chain frozen
+        // its asset's cap with what the chain holds (the caps before the latest change too, while a block timed before it may still
+        // land), or the chain frozen
         if (!frozen) {
-            if (block.timestamp < uint256(p.madeAt) + RECLAIM_AFTER && !stale(asset, shareCount, amount) && inChain[asset] + amount <= _capIn(caps, asset)) {
+            if (block.timestamp < uint256(p.madeAt) + RECLAIM_AFTER && !stale(asset, shareCount, amount) && !_pastCaps(asset, amount)) {
                 revert TooSoon();
             }
             if (p.forced > queueDone) revert DepositQueued();
@@ -636,6 +644,14 @@ contract TacitBlocksV2 {
         pendingIn[asset] -= amount;
         _pay(asset, refund, amount * UNIT);
         emit Reclaimed(asset, refund, amount);
+    }
+
+    /// @dev Whether `amount` more units of `asset` would put the chain past every cap a block landing from now may take deposits in
+    ///      under: the caps now, and until TIME_WINDOW after the latest change those before it (a block timed before the change takes
+    ///      its deposits in under them and may land until then).
+    function _pastCaps(bytes32 asset, uint256 amount) internal view returns (bool) {
+        uint256 held = inChain[asset] + amount;
+        return held > _capIn(caps, asset) && (block.timestamp >= uint256(capsFrom) + TIME_WINDOW || held > _capIn(capsBefore, asset));
     }
 
     /// @notice Whether `amount` units no longer buy `shareCount` shares of `asset` at the rate the last block left: a deposit on
@@ -742,7 +758,7 @@ contract TacitBlocksV2 {
 
     // ──────────────────── landing ────────────────────
 
-    /// @notice Lands a block: `publicValues` (15 words), one proof per verifier of the set (`proofs[i]` for verifier i; a dropped
+    /// @notice Lands a block: `publicValues` (PUBLIC_WORDS words), one proof per verifier of the set (`proofs[i]` for verifier i; a dropped
     ///         verifier's is ignored), and the lists it publishes. The block's tips are among its exits, one to the address it names
     ///         beside its time (word 12) for each asset that paid any. Both are whoever proves the block's free choice, which the block
     ///         program never reads: the time must lie within TIME_WINDOW before the landing and be no earlier than the last block's,
@@ -862,8 +878,9 @@ contract TacitBlocksV2 {
         state = w[1];
         noteRoot = w[3];
         knownRoot[w[3]] = true;
-        queueDone = uint64(done);
         uint64 h = height + 1;
+        if (skip != 0) emit Skipped(h, queueDone, skip);
+        queueDone = uint64(done);
         height = h;
         lastLanded = uint64(block.timestamp);
         lastTime = uint64(t);

@@ -151,6 +151,19 @@
   },
   {
    "type": "function",
+   "name": "EMPTY_NOTE_ROOT",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
    "name": "ETH_ASSET",
    "inputs": [],
    "outputs": [
@@ -1944,6 +1957,31 @@
      "type": "address",
      "indexed": true,
      "internalType": "address"
+    }
+   ],
+   "anonymous": false
+  },
+  {
+   "type": "event",
+   "name": "Skipped",
+   "inputs": [
+    {
+     "name": "height",
+     "type": "uint256",
+     "indexed": true,
+     "internalType": "uint256"
+    },
+    {
+     "name": "from",
+     "type": "uint256",
+     "indexed": false,
+     "internalType": "uint256"
+    },
+    {
+     "name": "count",
+     "type": "uint256",
+     "indexed": false,
+     "internalType": "uint256"
     }
    ],
    "anonymous": false

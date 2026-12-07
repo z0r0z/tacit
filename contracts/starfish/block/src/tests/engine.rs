@@ -480,6 +480,10 @@ struct Model {
     /// deployed
     caps: [u64; ASSETS],
     caps0: [u64; ASSETS],
+    /// the caps before the latest change and when it was made (`capsBefore`, `capsFrom`): blocks timed before it take deposits in
+    /// under those, so a deposit past the new caps goes back at once only if it is past those too or TIME_WINDOW has passed
+    caps_before: [u64; ASSETS],
+    caps_from: u64,
     /// governance's own draws, apart from the run's, so that setting caps leaves the rest of the run as it was until then
     gov: Gen,
     genesis: [u8; 32],
@@ -519,6 +523,8 @@ impl Model {
             prof,
             caps,
             caps0: caps,
+            caps_before: caps,
+            caps_from: 0,
             gov: Gen(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x6c0f_ca95),
             genesis,
             own_in: [0; ASSETS],
@@ -795,12 +801,14 @@ impl Model {
     }
 
     /// Whether the contract would send a deposit back now, and if not why (1 TooSoon, 2 DepositQueued, in the order it checks):
-    /// stale at the rate the last block left (exactly, as its uint256 arithmetic does), past the cap now with what the pool holds, or
-    /// older than RECLAIM_AFTER, and no entry its depositor posted ahead of the chain. Also whether it is stale.
+    /// stale at the rate the last block left (exactly, as its uint256 arithmetic does), past the cap now with what the pool holds
+    /// (and past the caps before the latest change while a block timed before it may still land), or older than RECLAIM_AFTER, and no
+    /// entry its depositor posted ahead of the chain. Also whether it is stale.
     fn reclaimable(&self, p: &Pending) -> (Result<(), u8>, bool) {
         let price = Price::of(&self.pools[p.asset], p.asset);
         let stale = wide(p.amount as u128, price.s) < wide(p.shares as u128, price.p);
-        let over = self.pools[p.asset].pool as u128 + p.amount as u128 > self.caps[p.asset] as u128;
+        let held = self.pools[p.asset].pool as u128 + p.amount as u128;
+        let over = held > self.caps[p.asset] as u128 && (self.time >= self.caps_from + TIME_WINDOW || held > self.caps_before[p.asset] as u128);
         let due = if !(stale || over || self.time >= p.made + RECLAIM_AFTER) {
             Err(1)
         } else if p.forced > self.done {
@@ -905,9 +913,11 @@ impl Model {
                 self.force(who, post(&p.spend, &p.si), Some(p), Some(record), &mut ops);
             }
         }
-        // governance sets the caps again now and then: one asset's drawn anew, below what its pool holds about as often as above,
-        // or lifted
-        if !drain && self.gov.odds(40) {
+        // governance sets the caps again now and then (at most once in any TIME_WINDOW, as the contract allows): one asset's drawn
+        // anew, below what its pool holds about as often as above, or lifted
+        if !drain && self.time > self.caps_from + TIME_WINDOW && self.gov.odds(40) {
+            self.caps_before = self.caps;
+            self.caps_from = self.time;
             let a = self.gov.below(ASSETS as u64) as usize;
             let held = self.pools[a].pool;
             self.caps[a] = if self.gov.odds(150) {

@@ -54,7 +54,7 @@ contract DeployTacitBlocksV2ForkTest is Test {
         );
         c.shrink = entry;
         c.relation = bytes32(uint256(0x5bd));
-        c.emptyRoot = bytes32(uint256(0xe0));
+        c.emptyRoot = script.emptyNoteRoot(address(new TacitV2Hasher()));
         c.caps = [uint256(10 ether), 100_000 ether, 25_000 ether, 10 ether];
         c.window = 600;
         c.forceDelay = 1 hours;
@@ -132,6 +132,16 @@ contract DeployTacitBlocksV2ForkTest is Test {
         DeployTacitBlocksV2.Config memory bad = c;
         bad.pins.hasher = keccak256("another hasher");
         vm.expectRevert(bytes("exodus hasher: not the pinned code"));
+        script.deploy(bad);
+
+        bad = c;
+        bad.emptyRoot = bytes32(uint256(0xe0));
+        vm.expectRevert(bytes("EMPTY_ROOT: not the empty note tree's root"));
+        script.deploy(bad);
+
+        bad = c;
+        bad.forceDelay = 49 minutes;
+        vm.expectRevert(bytes("FORCE_DELAY: under TIME_WINDOW - OVERDUE_SLACK"));
         script.deploy(bad);
 
         bad = c;

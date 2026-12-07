@@ -2,6 +2,7 @@
 pragma solidity 0.8.39;
 
 import {Test} from "forge-std/Test.sol";
+import {Vm} from "forge-std/Vm.sol";
 import {TacitBlocksV2, IBlockVerifier, ITurns, SwitchedTac} from "../src/TacitBlocksV2.sol";
 import {TacitV2Hasher, ITacitV2Hasher} from "../src/TacitV2Hasher.sol";
 
@@ -261,6 +262,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
 
     function test_genesis() public view {
         assertEq(chain.noteRoot(), EMPTY_ROOT);
+        assertEq(chain.EMPTY_NOTE_ROOT(), EMPTY_ROOT, "the genesis root, in the runtime code");
         assertTrue(chain.state() != bytes32(0));
         assertEq(chain.VERIFIER_COUNT(), 2);
         assertEq(chain.ETH_ASSET(), ETH);
@@ -814,22 +816,34 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         assertEq(chain.capOf(DAI), type(uint64).max);
     }
 
-    /// Lowering a cap keeps no one in: a pending deposit that no longer fits goes back at once, one that still fits waits out
-    /// RECLAIM_AFTER as ever, and exits land with every pool past its cap.
+    /// Lowering a cap keeps no one in: a pending deposit that no longer fits goes back once no block proven before the change may
+    /// still take it in under the caps before (TIME_WINDOW after it), one that still fits waits out RECLAIM_AFTER as ever, and
+    /// exits land with every pool past its cap.
     function test_aLoweredCapKeepsNoOneIn() public {
         _seed();
         _deposit(DAI, 1e11, 1e11, bytes32(uint256(7))); // 1,000 DAI pending beside a pool of 2,000
         _deposit(TAC, 1e10, 1e10, bytes32(uint256(8))); // 100 TAC pending beside a pool of 1,000
+        uint256 changed = vm.getBlockTimestamp();
         vm.prank(gov);
         chain.setCaps([NONE, NONE, 2_500e18, NONE]);
+        // a block timed before the change takes deposits in under the caps before it and may land until TIME_WINDOW after it, so
+        // until then no one can pull the deposit out from under it (an outside review: anyone could make such a block fail)
+        vm.prank(bob);
+        vm.expectRevert(TacitBlocksV2.TooSoon.selector);
+        chain.reclaim(DAI, 1e11, 1e11, bytes32(uint256(7)), alice);
+        vm.warp(changed + chain.TIME_WINDOW() - 1);
+        vm.expectRevert(TacitBlocksV2.TooSoon.selector);
+        chain.reclaim(DAI, 1e11, 1e11, bytes32(uint256(7)), alice);
+        vm.warp(changed + chain.TIME_WINDOW());
         uint256 had = dai.balanceOf(alice);
         vm.prank(bob); // anyone may send a deposit back
         chain.reclaim(DAI, 1e11, 1e11, bytes32(uint256(7)), alice);
-        assertEq(dai.balanceOf(alice) - had, 1e11 * UNIT, "past the cap now: back at once");
+        assertEq(dai.balanceOf(alice) - had, 1e11 * UNIT, "past the cap, and no block may take it in under the one before");
         assertEq(chain.pendingIn(DAI), 0);
         vm.expectRevert(TacitBlocksV2.TooSoon.selector);
         chain.reclaim(TAC, 1e10, 1e10, bytes32(uint256(8)), alice);
         // every pool past its cap: exits still land and are paid
+        vm.warp(changed + chain.TIME_WINDOW() + 1);
         vm.prank(gov);
         chain.setCaps([uint256(1 ether), 1e18, 1e18, 1e18]);
         vm.warp(block.timestamp + 1);
@@ -1362,8 +1376,19 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         vm.warp(edge + 30 minutes);
         _check(alice, _skipping(b, 1, 1), b, TacitBlocksV2.BadSkip.selector);
         b.time = edge;
+        vm.recordLogs();
         _check(alice, _skipping(b, 1, 1), b, bytes4(0));
         assertEq(chain.queueDone(), 1);
+        // the landing says what it passed over: one entry, the first (entry 0), in block 1
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        uint256 skipped;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter != address(chain) || logs[i].topics[0] != TacitBlocksV2.Skipped.selector) continue;
+            assertEq(logs[i].topics[1], bytes32(uint256(chain.height())));
+            assertEq(logs[i].data, abi.encode(uint256(0), uint256(1)));
+            ++skipped;
+        }
+        assertEq(skipped, 1);
         _poison(hex"02");
         vm.warp(edge + 50 minutes);
         b.time = edge + 50 minutes;
