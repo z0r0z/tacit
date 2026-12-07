@@ -1,0 +1,204 @@
+//! The node's address book: whole v2 addresses kept by their hash, the 32 bytes a short address carries, and the registrations its
+//! leader sends to the ERC-6538 registry for wallets.
+//!
+//! A lookup needs no trust in the node: the asker takes an address only if its hash is the short form's (the wallet's
+//! `shortAddressMatches`). So the book checks only what can be checked without the wallet's keys: an address's length, version and
+//! checksum. An address is SHA-256("tacit-v2-address-id" ‖ its 1,254 bytes) by hash, as the wallet's `Address::fingerprint`.
+//!
+//! A registration is what `registerKeysOnBehalf(registrant, scheme, signature, hash)` takes, signed by the tacit1 key's Ethereum
+//! address (the registrant), with the whole address after the call's arguments as extra calldata, which the registry ignores. So the
+//! registry keeps 32 bytes and the transaction carries the address for anyone who reads it back: the last 1,254 bytes of its calldata,
+//! checked against the hash in its `StealthMetaAddressSet` log. The node holds registrations until its leader has sent them; it checks
+//! their shape, and the leader simulates each before it pays for one.
+
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashMap};
+use std::io::Write;
+
+/// version ‖ owner key ‖ scan key ‖ encapsulation key ‖ checksum, as the wallet's `ADDRESS_LEN`.
+pub const ADDRESS_LEN: usize = 1 + 32 + 33 + 1184 + 4;
+const ADDRESS_VERSION: u8 = 1;
+const ADDRESS_DOMAIN: &[u8] = b"tacit-v2-address";
+const FINGERPRINT_DOMAIN: &[u8] = b"tacit-v2-address-id";
+pub const PREFIX: &str = "tacit2:";
+/// Addresses the book keeps at most: TACIT_NODE_ADDRESS_CAP (about 1.3 KB each).
+pub const ADDRESS_CAP: usize = 100_000;
+/// Registrations waiting for the leader at most, and results kept for wallets to read.
+const MAX_WAITING: usize = 1_000;
+const MAX_RESULTS: usize = 10_000;
+
+fn sha(parts: &[&[u8]]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    for p in parts {
+        h.update(p);
+    }
+    h.finalize().into()
+}
+
+fn hx(b: &[u8]) -> String {
+    format!("0x{}", hex::encode(b))
+}
+
+/// The hash a short address carries, of an address's bytes whose length, version and checksum hold.
+pub fn fingerprint(bytes: &[u8]) -> Result<[u8; 32], &'static str> {
+    if bytes.len() != ADDRESS_LEN {
+        return Err("an address is 1,254 bytes");
+    }
+    if bytes[0] != ADDRESS_VERSION {
+        return Err("an address version this node does not read");
+    }
+    let (body, sum) = bytes.split_at(ADDRESS_LEN - 4);
+    if sha(&[ADDRESS_DOMAIN, body])[..4] != *sum {
+        return Err("the address's checksum does not match");
+    }
+    Ok(sha(&[FINGERPRINT_DOMAIN, bytes]))
+}
+
+/// The bytes of "tacit2:" and hex (either case, the colon also as %3A), or of bare hex with or without 0x.
+pub fn parse(s: &str) -> Result<Vec<u8>, &'static str> {
+    let s = s.trim().replace("%3A", ":").replace("%3a", ":");
+    let h = match s.get(..PREFIX.len()) {
+        Some(p) if p.eq_ignore_ascii_case(PREFIX) => &s[PREFIX.len()..],
+        _ => s.trim_start_matches("0x"),
+    };
+    hex::decode(h).map_err(|_| "an address that is not hex")
+}
+
+/// A registration the leader is to send.
+#[derive(Clone)]
+pub struct Registration {
+    pub registrant: [u8; 20],
+    pub signature: Vec<u8>,
+    pub hash: [u8; 32],
+}
+
+pub struct Book {
+    by_hash: HashMap<[u8; 32], Vec<u8>>,
+    file: Option<String>,
+    cap: usize,
+    /// Waiting for the leader, by id, one per registrant (a newer one replaces it).
+    waiting: BTreeMap<u64, Registration>,
+    next_id: u64,
+    /// What became of each registrant's last registration: sent (with the transaction) or refused (with why).
+    results: BTreeMap<[u8; 20], serde_json::Value>,
+}
+
+impl Book {
+    /// The book kept in `file` (one address in hex a line, appended to as addresses come; read again at start, each line checked and
+    /// hashed afresh), holding at most `cap` addresses.
+    pub fn open(file: Option<String>, cap: usize) -> Book {
+        let mut by_hash = HashMap::new();
+        if let Some(text) = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()) {
+            for line in text.lines() {
+                if by_hash.len() >= cap {
+                    break;
+                }
+                if let Some((h, b)) = parse(line).ok().and_then(|b| fingerprint(&b).ok().map(|h| (h, b))) {
+                    by_hash.insert(h, b);
+                }
+            }
+        }
+        Book { by_hash, file, cap, waiting: BTreeMap::new(), next_id: 1, results: BTreeMap::new() }
+    }
+
+    pub fn len(&self) -> usize {
+        self.by_hash.len()
+    }
+
+    /// Keeps a whole address; its short form back.
+    pub fn post(&mut self, address: &str) -> Result<[u8; 32], (u16, String)> {
+        let bytes = parse(address).map_err(|e| (400, e.to_string()))?;
+        let h = fingerprint(&bytes).map_err(|e| (400, e.to_string()))?;
+        if self.by_hash.contains_key(&h) {
+            return Ok(h);
+        }
+        if self.by_hash.len() >= self.cap {
+            return Err((507, "the node's address book is full".into()));
+        }
+        if let Some(f) = &self.file {
+            let line = format!("{PREFIX}{}\n", hex::encode(&bytes));
+            if let Err(e) = std::fs::OpenOptions::new().create(true).append(true).open(f).and_then(|mut w| w.write_all(line.as_bytes())) {
+                eprintln!("tacit-node-v2: could not write {f}: {e}");
+            }
+        }
+        self.by_hash.insert(h, bytes);
+        Ok(h)
+    }
+
+    /// The whole address for a short one ("tacit2:" and 64 hex characters, or the 32 bytes in hex).
+    pub fn get(&self, short: &str) -> Result<serde_json::Value, (u16, String)> {
+        let h: [u8; 32] = parse(short).map_err(|e| (400, e.to_string()))?.try_into().map_err(|_| (400, "a short address is 32 bytes after its prefix".to_string()))?;
+        let bytes = self.by_hash.get(&h).ok_or((404, "no address with that hash here".to_string()))?;
+        Ok(serde_json::json!({ "address": format!("{PREFIX}{}", hex::encode(bytes)), "short": format!("{PREFIX}{}", hex::encode(h)) }))
+    }
+
+    /// Takes a registration for the leader to send: { registrant, signature (65 bytes), address (whole) }. The address is kept too.
+    pub fn register(&mut self, body: &serde_json::Value) -> Result<serde_json::Value, (u16, String)> {
+        let field = |k: &str| body[k].as_str().ok_or((400, format!("{k}: a hex string")));
+        let registrant: [u8; 20] = hex::decode(field("registrant")?.trim_start_matches("0x")).ok().and_then(|b| b.try_into().ok()).ok_or((400, "registrant: a 20-byte address".to_string()))?;
+        let signature = hex::decode(field("signature")?.trim_start_matches("0x")).map_err(|_| (400, "signature: bad hex".to_string()))?;
+        if signature.len() != 65 {
+            return Err((400, "signature: 65 bytes (r, s, v)".into()));
+        }
+        if registrant == [0u8; 20] {
+            return Err((400, "registrant: not the zero address".into()));
+        }
+        let waiting_for = self.waiting.iter().find(|(_, r)| r.registrant == registrant).map(|(id, _)| *id);
+        if waiting_for.is_none() && self.waiting.len() >= MAX_WAITING {
+            return Err((503, "too many registrations waiting: ask again later".into()));
+        }
+        let hash = self.post(field("address")?)?;
+        if let Some(id) = waiting_for {
+            self.waiting.remove(&id);
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        self.waiting.insert(id, Registration { registrant, signature, hash });
+        self.results.remove(&registrant);
+        Ok(serde_json::json!({ "id": id, "short": format!("{PREFIX}{}", hex::encode(hash)), "status": "waiting" }))
+    }
+
+    /// What became of a registrant's last registration.
+    pub fn status(&self, registrant: &str) -> Result<serde_json::Value, (u16, String)> {
+        let r: [u8; 20] = hex::decode(registrant.trim_start_matches("0x")).ok().and_then(|b| b.try_into().ok()).ok_or((400, "a 20-byte address".to_string()))?;
+        if self.waiting.values().any(|w| w.registrant == r) {
+            return Ok(serde_json::json!({ "status": "waiting" }));
+        }
+        self.results.get(&r).cloned().ok_or((404, "no registration from that address here".into()))
+    }
+
+    /// The leader's: what waits to be sent, oldest first.
+    pub fn waiting(&self) -> serde_json::Value {
+        let list: Vec<_> = self
+            .waiting
+            .iter()
+            .map(|(id, r)| {
+                serde_json::json!({ "id": id, "registrant": hx(&r.registrant), "signature": hx(&r.signature), "hash": hx(&r.hash), "address": hx(&self.by_hash[&r.hash]) })
+            })
+            .collect();
+        serde_json::json!({ "registrations": list })
+    }
+
+    /// The leader's: { done: [{ id, tx? , error? }] }, each sent (its transaction) or given up on (why).
+    pub fn done(&mut self, body: &serde_json::Value) -> Result<serde_json::Value, (u16, String)> {
+        let list = body["done"].as_array().ok_or((400, "done: a list".to_string()))?;
+        let mut n = 0;
+        for d in list {
+            let Some(id) = d["id"].as_u64() else { continue };
+            let Some(r) = self.waiting.remove(&id) else { continue };
+            let result = match (d["tx"].as_str(), d["error"].as_str()) {
+                (Some(tx), _) => serde_json::json!({ "status": "sent", "tx": tx, "short": format!("{PREFIX}{}", hex::encode(r.hash)) }),
+                (None, Some(e)) => serde_json::json!({ "status": "refused", "error": e.chars().take(240).collect::<String>() }),
+                (None, None) => serde_json::json!({ "status": "refused", "error": "the leader gave it up" }),
+            };
+            if self.results.len() >= MAX_RESULTS {
+                if let Some(k) = self.results.keys().next().copied() {
+                    self.results.remove(&k);
+                }
+            }
+            self.results.insert(r.registrant, result);
+            n += 1;
+        }
+        Ok(serde_json::json!({ "done": n }))
+    }
+}

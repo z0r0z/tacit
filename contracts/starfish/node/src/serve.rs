@@ -32,6 +32,12 @@
 //!   GET  /mempool?safeUntil=T    the ids of what waits, and how many a block that may land up to T could take
 //!   POST /spend   { payload }    → { id, status }: a spend as the bytes `TacitBlocksV2.force` takes, the one form a wallet hands over
 //!   POST /forced  { payload }    → { payload, hash, header }: the bytes `force` takes for a spend no leader takes, checked as /spend checks one
+//!   POST /address { address }    → { short }: keeps a whole v2 address by its hash (addresses.rs), in TACIT_NODE_ADDRESSES if set
+//!   GET  /address/SHORT          → { address, short }: the whole address for a short one; the asker checks it against the short form
+//!   POST /register { registrant, signature, address } → { id, short, status }: a registration for the leader to send to the ERC-6538
+//!                                registry (`registerKeysOnBehalf`, signed by the registrant: the hash stored, the address as extra calldata)
+//!   GET  /register/REGISTRANT    what became of that registrant's last registration: waiting, sent (its transaction) or refused (why)
+//!                                (posts to /address and /register: TACIT_NODE_ADDRESS_POSTS_PER_HOUR from one client address)
 //!
 //! The leader's own (`Authorization: Bearer $TACIT_NODE_ADMIN`, or, with none set, a loopback caller; `/landed`, `/queued` and
 //! `/deposited` take the caller's word for what Ethereum holds, so the public must never reach these):
@@ -60,6 +66,8 @@
 //!                                                             under until given again (by this or /build) or a landed block names others
 //!   POST /restore     what waited when the node last stopped (TACIT_NODE_MEMPOOL), admitted again once the chain is replayed
 //!   POST /reset       back to the chain's genesis, what waits kept to be admitted again (after Ethereum reorganised what was told)
+//!   GET  /registrations             the registrations waiting to be sent, oldest first, each with the whole address
+//!   POST /registrations { done: [{ id, tx?, error? }] }  each sent (its transaction) or given up on (why)
 //!
 //! Every waiting spend stays one a block could take on its own: each is checked alone against the chain at admission, when a block is
 //! built and after each block lands, and one that no longer passes leaves the mempool with its reason on its receipt. So no one entry
@@ -92,6 +100,8 @@ const READERS_PER_CLIENT: usize = 4;
 /// Spends and requests for a spend's bytes a client address may send in an hour (each is checked, proof and all, before it can be
 /// refused): TACIT_NODE_SUBMITS_PER_HOUR.
 const SUBMITS_PER_HOUR: u32 = 120;
+/// Addresses and registrations a client address may post in an hour: TACIT_NODE_ADDRESS_POSTS_PER_HOUR.
+const ADDRESS_POSTS_PER_HOUR: u32 = 30;
 /// Spends refused for good, remembered so a resend costs nothing: at most this many.
 const MAX_REFUSED: usize = 4096;
 /// Deposits and queue entries kept ahead of the chain: at most this many of each.
@@ -232,6 +242,10 @@ pub struct Leader<R> {
     terms: Terms,
     /// Submissions by client address: when its hour began and how many.
     submits: BTreeMap<IpAddr, (u64, u32)>,
+    /// Whole v2 addresses by hash, and registrations for the leader to send (TACIT_NODE_ADDRESSES, TACIT_NODE_ADDRESS_CAP).
+    book: crate::addresses::Book,
+    /// Posts to /address and /register by client address: when its hour began and how many.
+    address_posts: BTreeMap<IpAddr, (u64, u32)>,
     /// Where what waits is written after every change (TACIT_NODE_MEMPOOL), and what was there at start (or before a reset), admitted
     /// again on POST /restore.
     mempool_file: Option<String>,
@@ -259,6 +273,11 @@ impl<R: Relation> Leader<R> {
             deposits: BTreeMap::new(),
             terms: Terms::default(),
             submits: BTreeMap::new(),
+            book: crate::addresses::Book::open(
+                std::env::var("TACIT_NODE_ADDRESSES").ok().filter(|f| !f.is_empty()),
+                env_or("TACIT_NODE_ADDRESS_CAP", crate::addresses::ADDRESS_CAP),
+            ),
+            address_posts: BTreeMap::new(),
             mempool_file,
             saved,
             written: vec![],
@@ -789,7 +808,7 @@ impl<R: Relation> Leader<R> {
 
     fn route(&mut self, method: &str, url: &str, body: &Value, now: u64, admin: bool, ip: Option<IpAddr>) -> Result<Value, (u16, String)> {
         let (path, query) = url.split_once('?').unwrap_or((url, ""));
-        if method == "POST" && matches!(path, "/build" | "/landed" | "/queued" | "/deposited" | "/undeposited" | "/drop" | "/fee" | "/caps" | "/restore" | "/reset") && !admin {
+        if (method == "POST" && matches!(path, "/build" | "/landed" | "/queued" | "/deposited" | "/undeposited" | "/drop" | "/fee" | "/caps" | "/restore" | "/reset") || path == "/registrations") && !admin {
             return Err((403, "the leader's own".into()));
         }
         let q = |k: &str| query.split('&').find_map(|kv| kv.split_once('=').filter(|(a, _)| *a == k).map(|(_, v)| v.to_string()));
@@ -808,6 +827,23 @@ impl<R: Relation> Leader<R> {
                 w.1 += 1;
                 if self.submits.len() > 100_000 {
                     self.submits.retain(|_, w| now < w.0 + 3600);
+                }
+            }
+        }
+        // an address is kept for good and a registration costs the leader gas once sent, so a client address may post only so many an hour
+        if method == "POST" && matches!(path, "/address" | "/register") {
+            if let Some(ip) = ip.filter(|_| !admin) {
+                let cap = env_or("TACIT_NODE_ADDRESS_POSTS_PER_HOUR", ADDRESS_POSTS_PER_HOUR);
+                let w = self.address_posts.entry(ip).or_insert((now, 0));
+                if now >= w.0 + 3600 {
+                    *w = (now, 0);
+                }
+                if w.1 >= cap {
+                    return Err((429, "too many addresses from here this hour".into()));
+                }
+                w.1 += 1;
+                if self.address_posts.len() > 100_000 {
+                    self.address_posts.retain(|_, w| now < w.0 + 3600);
                 }
             }
         }
@@ -899,6 +935,15 @@ impl<R: Relation> Leader<R> {
                 Ok(json!({ "dropped": before - self.pending.len() }))
             }
             ("POST", "/fee") => self.set_terms(body).map_err(bad),
+            ("POST", "/address") => {
+                let a = body["address"].as_str().ok_or((400u16, "address: a string".to_string()))?;
+                self.book.post(a).map(|h| json!({ "short": format!("{}{}", crate::addresses::PREFIX, hex::encode(h)) }))
+            }
+            ("GET", p) if p.starts_with("/address/") => self.book.get(&p[9..]),
+            ("POST", "/register") => self.book.register(body),
+            ("GET", p) if p.starts_with("/register/") => self.book.status(&p[10..]),
+            ("GET", "/registrations") => Ok(self.book.waiting()),
+            ("POST", "/registrations") => self.book.done(body),
             ("POST", "/restore") => Ok(self.restore(now)),
             ("POST", "/reset") => Ok(self.reset()),
             _ => Err((404, "not found".into())),

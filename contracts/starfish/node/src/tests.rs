@@ -854,3 +854,70 @@ fn the_exodus_endpoint_serves_what_the_exits_need() {
     assert_eq!(spent, fx["spent"].as_array().unwrap().len());
     assert!(unspent > spent);
 }
+
+// ──────────────────── the address book ────────────────────
+
+#[test]
+fn the_address_book_serves_whole_addresses_by_the_wallets_short_form_and_queues_registrations() {
+    let file = std::env::temp_dir().join(format!("tacit-node-v2-addresses-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    let path = Some(file.to_string_lossy().into_owned());
+    std::env::remove_var("TACIT_NODE_ADDRESSES");
+    let mut l = Leader::<Sham>::with_mempool_file(chain(), UNCAPPED, None);
+    let alice = tacit_wallet_v2::Keys::from_seed(&[1u8; 32]);
+    let bob = tacit_wallet_v2::Keys::from_seed(&[2u8; 32]);
+    let (whole, short) = (alice.address().encode(), alice.address().encode_short());
+    let post = |l: &mut Leader<Sham>, path: &str, body: Value, ip: u8| l.handle("POST", path, &body, T1, false, Some(std::net::IpAddr::V4(std::net::Ipv4Addr::new(10, 0, 1, ip))));
+
+    // the node's hash is the wallet's short form; the lookup gives the whole address back, in either case and with the colon escaped
+    assert_eq!(post(&mut l, "/address", json!({ "address": whole }), 1).unwrap()["short"], short);
+    assert_eq!(get(&mut l, &format!("/address/{short}"))["address"], whole);
+    assert_eq!(get(&mut l, &format!("/address/{}", short.to_uppercase().replace("TACIT2:", "tacit2%3A")))["address"], whole);
+    assert_eq!(get(&mut l, &format!("/address/0x{}", &short[7..]))["address"], whole);
+    assert_eq!(l.handle("GET", &format!("/address/{}", bob.address().encode_short()), &Value::Null, T1, false, CLIENT).unwrap_err().0, 404);
+    // only an address whose length, version and checksum hold is kept
+    let mut bad = alice.address().to_bytes();
+    bad[40] ^= 1;
+    assert_eq!(post(&mut l, "/address", json!({ "address": format!("tacit2:{}", hex::encode(&bad)) }), 1).unwrap_err().0, 400);
+    assert_eq!(post(&mut l, "/address", json!({ "address": short }), 1).unwrap_err().0, 400, "a short address is not a whole one");
+    assert_eq!(post(&mut l, "/address", json!({ "address": "tacit2:zz" }), 1).unwrap_err().0, 400);
+
+    // kept in its file, read back (and hashed afresh) at start, and held to its cap
+    let mut book = crate::addresses::Book::open(path.clone(), 1);
+    assert!(book.post(&whole).is_ok());
+    assert_eq!(crate::addresses::Book::open(path.clone(), 10).get(&short).unwrap()["address"], whole);
+    assert_eq!(book.post(&bob.address().encode()).unwrap_err().0, 507);
+    assert_eq!(book.post(&whole).unwrap(), tacit_wallet_v2::Address::decode_short(&short).unwrap(), "one already kept is not refused");
+
+    // a registration: its shape checked, the address kept, sent by the leader alone, its result read by the registrant's address
+    let registrant = format!("0x{}", "ab".repeat(20));
+    let sig = format!("0x{}", "11".repeat(65));
+    assert_eq!(post(&mut l, "/register", json!({ "registrant": registrant, "signature": "0x1111", "address": whole }), 2).unwrap_err().0, 400);
+    assert_eq!(post(&mut l, "/register", json!({ "registrant": "0x00", "signature": sig, "address": whole }), 2).unwrap_err().0, 400);
+    let r = post(&mut l, "/register", json!({ "registrant": registrant, "signature": sig, "address": bob.address().encode() }), 2).unwrap();
+    assert_eq!((r["status"].as_str(), r["short"].as_str()), (Some("waiting"), Some(bob.address().encode_short().as_str())));
+    assert_eq!(get(&mut l, &format!("/address/{}", bob.address().encode_short()))["address"], bob.address().encode());
+    assert_eq!(get(&mut l, &format!("/register/{registrant}"))["status"], "waiting");
+    assert_eq!(l.handle("GET", "/registrations", &Value::Null, T1, false, CLIENT).unwrap_err().0, 403, "the queue is the leader's");
+    assert_eq!(post(&mut l, "/registrations", json!({ "done": [] }), 2).unwrap_err().0, 403);
+    // a newer registration from the same registrant takes the older one's place
+    let r2 = post(&mut l, "/register", json!({ "registrant": registrant, "signature": sig, "address": whole }), 2).unwrap();
+    let waiting = l.handle("GET", "/registrations", &Value::Null, T1, true, None).unwrap();
+    let list = waiting["registrations"].as_array().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!((list[0]["id"].clone(), list[0]["address"].as_str().unwrap()), (r2["id"].clone(), format!("0x{}", hex::encode(alice.address().to_bytes())).as_str()));
+    assert_eq!(list[0]["hash"], format!("0x{}", &short[7..]));
+    admin(&mut l, "/registrations", json!({ "done": [{ "id": r["id"], "tx": "0x01" }, { "id": r2["id"], "tx": "0xfeed" }] })).unwrap();
+    let st = get(&mut l, &format!("/register/{registrant}"));
+    assert_eq!((st["status"].as_str(), st["tx"].as_str()), (Some("sent"), Some("0xfeed")), "the replaced one is gone, not reported");
+    assert!(l.handle("GET", "/registrations", &Value::Null, T1, true, None).unwrap()["registrations"].as_array().unwrap().is_empty());
+
+    // a client address posts so many an hour; the leader is not held to it
+    for i in 0..30 {
+        let r = post(&mut l, "/address", json!({ "address": whole }), 3);
+        assert!(r.is_ok(), "post {i}: {r:?}");
+    }
+    assert_eq!(post(&mut l, "/address", json!({ "address": whole }), 3).unwrap_err().0, 429);
+    assert!(l.handle("POST", "/address", &json!({ "address": whole }), T1, true, None).is_ok());
+    let _ = std::fs::remove_file(&file);
+}

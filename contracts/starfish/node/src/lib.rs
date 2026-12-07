@@ -9,6 +9,7 @@
 //! node serves is what the block's proof committed, or the node stops. `Node::build` makes the block program's input (`BlockIn`) for the
 //! next block of spends and the queue's next entries.
 
+pub mod addresses;
 pub mod relation;
 pub mod serve;
 #[cfg(feature = "sham")]
