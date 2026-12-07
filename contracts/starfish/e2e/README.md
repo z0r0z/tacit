@@ -99,3 +99,35 @@ The 602-mutant suite gives the same verdict through the three transactions as th
 216 at `step(1)`, the one unread field accepted by both and by Ziren's own verifier), and 34 attacks on the carried states and the
 step order (a tampered byte in every state region, a state at another index, reordered or altered chunks, a step skipped, replays,
 a step without `begin`, `begin` with another digest) are refused.
+
+## The leader's provers
+
+The v2 leader (`starfish-leader/`) proves each block with two commands, one a leg, which it runs with `sh -c` and fills in with the
+block's input file (`{input}`, the block program's `BlockIn` bytes), where to answer (`{out}`) and the block's public values
+(`{publicValues}`, 0x hex). Each answers with the proof (0x hex) on the first line of `{out}` and the public values it commits on the
+second; the hash leg also writes `{out}.calls`, the transactions that settle its proof on the streaming verifier, which the leader
+sends itself before `land` (`ZIREN_LAND=builtin`). On the proving machine:
+
+- `prove-ziren-leg.sh {input} {out} {publicValues}`: `ziren-block/host`'s `prove_input` proves the block compressed (refusing a block
+  whose words are not the block's), `ZSHRINK` (`zshrink-main.rs`) shrinks it, OPSuccinct's `export_fixture replay` exports it,
+  `compile-machine.py` compiles its machine, which must be the one the deployed verifier was built from (`source_program_hash` in the
+  build's `native.json`), and `ziren-calls.py` writes the calls: `begin(packet, digest)` and then each `step`, every one of them one
+  public-mempool transaction. Its settings (`ZSHRINK`, `EXPORT_FIXTURE`, `OPSUCCINCT`, `ZIREN_BUILD`, `PYTHON`) are in its header.
+- `prove-sp1-leg.sh {input} {out} {publicValues}`: `sp1-block/host`'s `prove_input` proves the block for Ethereum (Groth16) under the
+  Tacit Praxis ceremony's key (`SP1_GROTH16_CIRCUIT_PATH`, made by `setup4.sh`), checks the proof against that key (`SP1_GROTH16_VK`)
+  and writes it as the chain's SP1 verifier takes it.
+- `remote-leg.sh <ssh destination> <leg script> {input} {out} {publicValues}` runs either from the leader's machine on a prover over
+  SSH (`SSH_PORT`, `SSH_KEY`, and `REMOTE_ENV` for a settings file there to source first), copying the input there and the answer back.
+
+Both hosts' `prove_input` also take `bench <n> <file>`, which writes the input of the bench block of n spends and prints its public
+values, to try a leg without a leader:
+
+    prove_input bench 1 /tmp/b.in > /tmp/b.pv
+    prove-ziren-leg.sh /tmp/b.in /tmp/b.in.ziren "$(cat /tmp/b.pv)"
+
+The leader runs the two legs at once, so each wants a machine of its own (the Ziren CPU prover and SP1's Groth16 wrap each take
+tens of GB):
+
+    PROVER_ZIREN='contracts/starfish/e2e/remote-leg.sh root@prover-a /root/starfish/e2e/prove-ziren-leg.sh {input} {out} {publicValues}'
+    PROVER_SP1='contracts/starfish/e2e/remote-leg.sh root@prover-b /root/starfish/e2e/prove-sp1-leg.sh {input} {out} {publicValues}'
+    ZIREN_LAND=builtin REMOTE_ENV=/root/legs.env node starfish-leader/leader.mjs
