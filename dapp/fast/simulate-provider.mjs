@@ -27,7 +27,7 @@
 // The desk is built, not running, so a second valuation prices held stuck
 // TAC at a 5% order-book discount (an assumption) to show what the rule
 // does and does not cover when the desk is not the exit.
-import { priceLock, DESK_SCHEDULE } from './lineage-classes.mjs';
+import { priceLock, DESK_SCHEDULE } from './lineage-classes.js';
 
 const TAC = 100000000n;
 const BASE_BPS = 30n;
