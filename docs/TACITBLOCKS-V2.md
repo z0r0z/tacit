@@ -211,6 +211,66 @@ or Tornado, an exchange withdrawal. Anyone then completes it into v2 as exactly 
 refund address back. A holder moves from the live chain by spending there with an exit to its box; the v2 spend that takes the
 deposit in goes to the leader or the queue as any other. No owner and no admin function.
 
+## Zaps, and moving in from v1 (`TacitV2Zap`, `TacitV2MigrationBoxes`)
+
+Every deposit is one transaction from the depositor, and every move out of the v1 system one signature, the v1 spend that pays out;
+whoever completes a box does the rest. Each starts the same way: the wallet builds the deposit spend (`Wallet::deposit`), whose
+`DepositCall` is (asset, shares, amount, body, refund), the body fixing the amount, so nothing below chooses an amount, a note or a
+fee. The refund address is public (in the deposit, and in a box's intent once completed), gets reclaims and box refunds, and is the
+one address that may queue the deposit's spend: one the wallet controls and has not shown elsewhere.
+
+**Depositing.** With `cost = amount × 1e10` base units:
+
+- ETH: the chain's own `deposit{value: cost}(…)`.
+- TAC or wstETH: sign an EIP-2612 permit of exactly `cost` to the zap (the token's `nonces` and `DOMAIN_SEPARATOR`), then
+  `depositWithPermit(deposit, deadline, v, r, s)`.
+- DAI: sign DAI's permit (holder, the zap, DAI's nonce, expiry, allowed), then `depositWithDaiPermit(deposit, nonce, expiry, v, r, s)`.
+  DAI's permit allows everything; the zap pulls only from its caller, so only the holder can spend that allowance, on its own
+  deposits.
+- Any of the three tokens through Permit2: sign a `PermitTransferFrom` of (token, `cost`) with the zap as spender and an unused nonce,
+  then `depositWithPermit2(deposit, nonce, deadline, signature)`. TAC, a Solady token, gives Permit2 a standing allowance; DAI and
+  wstETH approve Permit2 once.
+- ETH into wstETH: `wstethCost(amount)` is the least ETH that mints the deposit (Lido's share count rounds down); send a little more
+  (Lido's oracle moves the rate once a day) to `depositEthAsWsteth(deposit)`. wstETH stakes it, exactly the deposit goes in, and the
+  wstETH minted above it goes to the refund address.
+
+A permit is tried and the allowance then checked: one taken from the mempool and submitted first leaves its allowance, and the
+deposit goes through; a wrong or missing one stops with `NotAllowed` before anything moves. The zap takes only from its caller, holds
+nothing between calls and allows the chain exactly the deposit, which the chain's pull spends to zero.
+
+**Moving in from v1.** A v1 payout pays a counterfactual box whose address fixes the deposit. The wallet:
+
+1. builds the v2 deposit spend and picks a deadline of a few days (a relayed v1 payout can land late, and after the deadline the box
+   only goes back to the refund address);
+2. computes the box: `TacitV2Boxes.boxOf(asset, shares, amount, body, refund, deadline)`, or `TacitV2MigrationBoxes.boxOf(…, tip,
+   tipTo)` to pay whoever completes it `tip` of the same token (to `tipTo`, or to the completer when it is zero); the intent fixes the
+   tip, so a completer chooses nothing;
+3. makes its one v1 spend pay the box exactly `cost` (plus the tip):
+   - the live Tacit chain, which holds TAC alone (no ETH): an exit of `amount` units (plus the tip ÷ 1e10) to the box; the block that
+     takes it credits the box (`owed`);
+   - the v1 EVM pool's ETH: a withdrawal with the box as `recipient` and `extAmount` = −`cost` (minus the tip); the relayer's fee is the
+     pool's own `fee`, paid apart;
+   - tETH: a withdrawal leg from the confidential pool of tETH (`0x3cba71e1…03126f34`) to the box, of `amount` units (plus the tip ÷
+     1e10). tETH is that pool's native ETH, with no token of its own: the withdrawal pays ETH from the pool's escrow, one unit for 1e10
+     wei, which is v2's unit of ETH, so nothing is left to redeem and an ETH box takes it as it is. A tETH note held on Bitcoin comes
+     back to Ethereum first (a Bitcoin-homed batch pays no escrow);
+4. hands the intent and the deposit's spend to the leader or a keeper, which completes the box once the payout lands. For an exit to a
+   `TacitV2Boxes` box that is the live chain's `withdraw(box)` (anyone may send a credit on), then `complete(intent)`; a migration box
+   sends the live chain's credit on itself in `complete`. `contracts/starfish/script/CompleteV1Migration.s.sol` does either from the
+   intent. The deposit's spend then goes to the leader or the queue as any other.
+
+A box that cannot complete (the rate has passed the deposit's slack, a deposit with the same record is pending, the chain has retired)
+pays its refund address after the deadline (`reclaim(intent, token)`, anyone may call it, for any token); a migration box pays back
+at once once the chain has retired. What a box holds above the deposit (and the tip) stays for the same refund. The move is public: the
+v1 payout's amount is the v2 deposit's.
+
+Tests: `TacitV2Zap.t.sol` and `TacitV2MigrationBoxes.t.sol` with mocks, and `TacitV2PeripheryFork.t.sol` on a mainnet fork
+(`--fork-url`, skipped without one): the real DAI, wstETH and TAC permits, Permit2 for all three, Lido's staking through wstETH (a wei
+under `wstethCost` mints too little), and a withdrawal from the v1 EVM pool, a tETH withdrawal from the confidential pool and an exit
+from the live chain, each paying a box that completes into a v2 deployed on the fork, the v1 contracts running as deployed with only
+their proof checks stubbed, and the keeper script completing both kinds of box. Not exercised: real v1 proofs (a real withdrawal needs
+a note and its key).
+
 ## The SP1 leg (`SP1BlockVerifier`)
 
 The live path as one verifier of the set: SP1's on-chain verifier against the one block program it pins. Both legs run the same
