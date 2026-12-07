@@ -32501,7 +32501,7 @@ async function _routeFetch(req, env, ctx) {
     if (url.pathname === '/watchtower/bids' && req.method === 'POST')   return handleWatchtowerBidPost(req, env, network, cors);
     if (url.pathname === '/watchtower/bids' && req.method === 'GET')    return handleWatchtowerBidsList(url, env, network, cors);
     if (url.pathname === '/take-presig' && req.method === 'POST')       return takePresigs.post(req, env, network, cors);
-    if (url.pathname === '/take-presig' && req.method === 'GET')        return takePresigs.list(url, env, network, cors);
+    if (url.pathname === '/take-presig' && req.method === 'GET')        return takePresigs.list(url, env, network, cors, req);
     // Bound swap offers (bridged tokens into watchtower bids). POST off unless BOUND_OFFERS_ENABLED=true; reads stay open.
     const mbo = url.pathname.match(/^\/assets\/([0-9a-f]{64})\/bound-offers$/);
     if (mbo && req.method === 'POST')                          return _mutateAndBust(mbo[1], () => boundOffers.post(mbo[1], req, env, network, cors));

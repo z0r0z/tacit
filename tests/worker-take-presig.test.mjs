@@ -16,8 +16,8 @@ const ok = (c, m) => { if (c) { pass++; console.log(`  ok - ${m}`); } else { fai
 const ctx = { waitUntil: () => {} };
 const te = (s) => new TextEncoder().encode(s);
 const scalar = (tag) => (BigInt('0x' + bytesToHex(sha256(te(tag)))) % (SECP_N - 1n)) + 1n;
-async function call(env, method, path, body, ip = '1.1.1.1') {
-  const init = { method, headers: { 'CF-Connecting-IP': ip } };
+async function call(env, method, path, body, ip = '1.1.1.1', extra = {}) {
+  const init = { method, headers: { 'CF-Connecting-IP': ip, ...extra } };
   if (body !== undefined) { init.body = typeof body === 'string' ? body : JSON.stringify(body); init.headers['Content-Type'] = 'application/json'; }
   const resp = await worker.fetch(new Request(`https://api.test${path}`, init), env, ctx);
   let json; try { json = JSON.parse(await resp.text()); } catch { json = {}; }
@@ -110,6 +110,17 @@ const env = () => buildEnv(createMemDriver(), { extra: {} });
   const e = buildEnv(createMemDriver(), { extra: { TAKE_PRESIG_ENABLED: 'false' } });
   ok((await call(e, 'POST', '/take-presig', { presig: presig('off') })).status === 410, 'off: the POST is refused');
   ok((await call(e, 'GET', '/take-presig')).status === 200, 'off: reads stay');
+}
+{
+  // With TAKE_PRESIG_READ_KEY set, posts stay open and reads need the key.
+  const e = buildEnv(createMemDriver(), { extra: { TAKE_PRESIG_READ_KEY: 'k'.repeat(64) } });
+  const p = presig('gated');
+  ok((await call(e, 'POST', '/take-presig', { presig: p })).status === 200, 'gated: a post is taken without a key');
+  ok((await call(e, 'GET', '/take-presig')).status === 401, 'gated: the list is refused without the key');
+  ok((await call(e, 'GET', `/take-presig?lock=${p.lock.txid}:${p.lock.vout}`)).status === 401, 'gated: a lock lookup is refused without the key');
+  ok((await call(e, 'GET', '/take-presig', undefined, '1.1.1.1', { 'x-take-presig-key': 'k'.repeat(63) + 'j' })).status === 401, 'gated: a wrong key is refused');
+  const r = await call(e, 'GET', '/take-presig', undefined, '1.1.1.1', { 'x-take-presig-key': 'k'.repeat(64) });
+  ok(r.status === 200 && r.json.count === 1, 'gated: the key reads the list');
 }
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
