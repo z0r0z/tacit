@@ -716,6 +716,65 @@ contract TacitBlocksV2Test is Test {
         assertEq(chain.queued(), 1);
     }
 
+    // ── what a deposit names, and where nothing is paid ──
+
+    /// A deposit names its spend by a body hash as the block program makes one, each 4-byte word below 2^30: one naming any other
+    /// could never be taken in, so it is refused when made, in every asset.
+    function test_aDepositNamesABodyASpendCanHave() public {
+        bytes32[3] memory bad = [bytes32(uint256(0x80) << 248), bytes32(uint256(0x40) << 216), bytes32(uint256(0xc0) << 24)];
+        bytes32 widest = bytes32(uint256(0x3fffffff3fffffff3fffffff3fffffff3fffffff3fffffff3fffffff3fffffff));
+        vm.startPrank(alice);
+        for (uint256 a; a < 4; ++a) {
+            bytes32 asset = bytes32(a + 1);
+            uint256 value = asset == ETH ? 1e8 * UNIT : 0;
+            if (asset != ETH) _token(asset).approve(address(chain), type(uint256).max);
+            for (uint256 k; k < bad.length; ++k) {
+                vm.expectRevert(TacitBlocksV2.BadBody.selector);
+                chain.deposit{value: value}(asset, 1e8, 1e8, bad[k], alice);
+            }
+            chain.deposit{value: value}(asset, 1e8, 1e8, widest, alice); // every bit a body hash may set
+            assertEq(chain.pendingIn(asset), 1e8);
+        }
+        vm.stopPrank();
+    }
+
+    /// Nothing is paid where it could never be passed on: `withdraw` pays neither this contract nor a token it holds (an exit credited
+    /// to one stays with the chain), and no deposit names one for its reclaim. After a TAC switch the new TAC is one too.
+    function test_nothingIsPaidWhereItCannotBePassedOn() public {
+        _seed();
+        address[4] memory dead = [address(chain), address(tac), address(dai), address(wst)];
+        Blk memory b = _still();
+        for (uint256 k; k < dead.length; ++k) {
+            b.exits = bytes.concat(b.exits, _exit(ETH, 1e6, dead[k]));
+        }
+        b.pool[0] -= 4e6;
+        b.shares[0] -= 4e6;
+        _land(b);
+        for (uint256 k; k < dead.length; ++k) {
+            assertEq(chain.owed(ETH, dead[k]), 1e6 * UNIT);
+            vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadAddress.selector, 0));
+            chain.withdraw(ETH, dead[k]);
+            assertEq(chain.owed(ETH, dead[k]), 1e6 * UNIT, "the credit stays with the chain");
+        }
+        vm.startPrank(alice);
+        for (uint256 k; k < dead.length; ++k) {
+            vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadAddress.selector, 0));
+            chain.deposit{value: 1e8 * UNIT}(ETH, 1e8, 1e8, bytes32(uint256(70 + k)), dead[k]);
+        }
+        vm.stopPrank();
+        vm.prank(gov);
+        chain.switchTac();
+        address switched = chain.tacToken();
+        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadAddress.selector, 0));
+        chain.withdraw(TAC, switched);
+        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadAddress.selector, 0));
+        chain.withdraw(TAC, address(tac));
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadAddress.selector, 0));
+        chain.deposit{value: 1e8 * UNIT}(ETH, 1e8, 1e8, bytes32(uint256(80)), switched);
+        assertEq(address(chain).balance, 5 ether, "every ETH unit the chain holds is still its own");
+    }
+
     /// `_words(b)` for a block that reaches only `done` entries of the queue.
     function _wordsUpTo(Blk memory b, uint256 done) internal view returns (bytes memory) {
         bytes32[15] memory w = abi.decode(_words(b), (bytes32[15]));

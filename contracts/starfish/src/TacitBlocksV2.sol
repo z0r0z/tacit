@@ -65,6 +65,9 @@ contract TacitBlocksV2 {
     uint256 internal constant EXIT_LEN = 96; // asset ‖ amount ‖ address
     uint256 internal constant FORCED_HEADER = 32 + 32 + 1; // anchor ‖ asset ‖ flags
     uint256 internal constant FORCED_DEPOSIT = 8 + 8 + 32; // shares ‖ amount ‖ body
+    /// @dev The two top bits of each 4-byte word of a 32-byte word, which a body hash (the block program's `body_hash`: SHA-256 with
+    ///      them cleared, eight values of the spend relation's 31-bit field) never sets.
+    uint256 internal constant BODY_TOP_BITS = 0xc0000000c0000000c0000000c0000000c0000000c0000000c0000000c0000000;
     /// @dev The nullifier tree before any spend (the block program's `nf_genesis_root`, the live chain's too).
     bytes32 internal constant NF_GENESIS_ROOT = 0xf17b0f821760732c27b2f8e967a3e18c976a57e176de5164378fdaf3e1796f0c;
 
@@ -181,6 +184,7 @@ contract TacitBlocksV2 {
     error BadRoot();
     error BadAsset(bytes32 asset);
     error BadValue();
+    error BadBody();
     error OverCap();
     error DepositPending();
     error NotPending();
@@ -382,10 +386,11 @@ contract TacitBlocksV2 {
     ///         (asset, shareCount, body, amount): `body` names that one spend, which buys `shareCount` shares of the asset's pool at
     ///         the chain's rate. ETH comes as msg.value; TAC, DAI and wstETH are pulled from the caller (approved here), and all of
     ///         it must arrive. `refund` gets it back if no block takes it in within RECLAIM_AFTER, so a deposit box or an exit
-    ///         escrow can deposit for someone.
+    ///         escrow can deposit for someone; it must be an address that can pass a reclaim on, not this contract or a token it
+    ///         holds.
     function deposit(bytes32 asset, uint256 shareCount, uint256 amount, bytes32 body, address refund) external payable nonReentrant {
         if (successor != address(0)) revert Retired_();
-        if (refund == address(0)) revert BadAddress(0);
+        if (refund == address(0) || _deadEnd(refund)) revert BadAddress(0);
         bytes32 key = _depositKey(asset, shareCount, amount, body);
         if (pending[key].refund != address(0)) revert DepositPending();
         // a deposit buys its shares at today's rate (one stale when made could hold the cap and leave at will)
@@ -432,12 +437,19 @@ contract TacitBlocksV2 {
     }
 
     /// @dev A deposit's key: keccak256 of the record the block program publishes for it (asset ‖ shares ‖ body ‖ amount),
-    ///      checked to be one a spend could take in: an asset of the chain's, and an amount and a share count above zero within
-    ///      u64.
+    ///      checked to be one a spend could take in: an asset of the chain's, an amount and a share count above zero within u64,
+    ///      and a body hash as the block program makes one.
     function _depositKey(bytes32 asset, uint256 shareCount, uint256 amount, bytes32 body) internal pure returns (bytes32) {
         if (!_isAsset(asset)) revert BadAsset(asset);
         if (amount == 0 || amount > type(uint64).max || shareCount == 0 || shareCount > type(uint64).max) revert BadValue();
+        if (uint256(body) & BODY_TOP_BITS != 0) revert BadBody();
         return keccak256(abi.encode(asset, shareCount, body, amount));
+    }
+
+    /// @dev Where nothing paid out could be passed on: this contract and the tokens it holds (TAC before and after a switch, DAI
+    ///      and wstETH). A credit to one stays with the chain, and no deposit names one for its reclaim.
+    function _deadEnd(address to) internal view returns (bool) {
+        return to == address(this) || to == TAC || to == tacToken || to == DAI || to == WSTETH;
     }
 
     /// @dev Whether `asset` is one of the chain's four.
@@ -475,7 +487,9 @@ contract TacitBlocksV2 {
     ///         opaque rest (the proof, memos, body and openings): anchor root ‖ asset ‖ flags (bit 0: it takes a deposit in,
     ///         bit 1: it exits) ‖ for a deposit, shares (8) ‖ amount (8) ‖ body. The block program takes a spend whose proof
     ///         verifies and whose header matches it, and passes over anything else, so no entry can make a block unlandable.
-    ///         Only a deposit's refund address may queue the spend that takes it in.
+    ///         Only a deposit's refund address may queue the spend that takes it in. What is posted is public: a queued spend's
+    ///         nullifiers, outputs, memos, values, deposit and exit are linked on Ethereum to one another and to the address that
+    ///         posts it, where a spend handed to a leader is seen whole only by whoever proves its block.
     function force(bytes calldata payload) external nonReentrant {
         if (payload.length < FORCED_HEADER || payload.length > MAX_FORCED_LEN) revert BadPayload();
         bytes32 anchor = bytes32(payload[0:32]);
@@ -511,7 +525,10 @@ contract TacitBlocksV2 {
 
     /// @notice Lands a block: `publicValues` (15 words), one proof per verifier of the set (`proofs[i]` for verifier i; a dropped
     ///         verifier's is ignored), and the lists it publishes. The block's tips are among its exits, one to the address it names
-    ///         beside its time (word 12) for each asset that paid any.
+    ///         beside its time (word 12) for each asset that paid any. A block proven against the state lands only if nothing it
+    ///         relies on has changed meanwhile, so whoever proves one leaves margins: no deposit near RECLAIM_AFTER (anyone may
+    ///         reclaim it then), a time it can land within, and no more than it can land before its turn ends. A block that is
+    ///         refused is proven again.
     function land(bytes calldata publicValues, bytes[] calldata proofs, Lists calldata lists) external nonReentrant {
         if (block.timestamp < uint256(lastLanded) + WINDOW && !backlogged()) {
             address lead = TURNS.turn();
@@ -593,10 +610,11 @@ contract TacitBlocksV2 {
         emit Landed(h, w[1], w[3], msg.sender);
     }
 
-    /// @notice Pays `to` what exits have credited it in `asset`. Anyone may call it.
+    /// @notice Pays `to` what exits have credited it in `asset`. Anyone may call it. Not to this contract or a token it holds,
+    ///         which could never pass it on: what an exit credits them stays with the chain.
     function withdraw(bytes32 asset, address to) external nonReentrant {
         if (!_isAsset(asset)) revert BadAsset(asset);
-        if (to == address(this)) revert BadAddress(0);
+        if (_deadEnd(to)) revert BadAddress(0);
         uint256 amount = owed[asset][to];
         owed[asset][to] = 0;
         _pay(asset, to, amount);

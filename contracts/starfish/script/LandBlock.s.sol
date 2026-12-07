@@ -14,8 +14,12 @@ contract NoTurns is ITurns {
     }
 }
 
-/// Accepts every proof: stands in for SP1's verifier, which this script does not exercise.
+/// Accepts every proof: stands in for SP1's verifier, which this script does not exercise (named as a version's verifier is).
 contract SP1AcceptsAll is ISP1Verifier {
+    function VERIFIER_HASH() external pure returns (bytes32) {
+        return keccak256("SP1AcceptsAll");
+    }
+
     function verifyProof(bytes32, bytes calldata, bytes calldata) external pure {}
 }
 
