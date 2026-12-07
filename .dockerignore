@@ -24,6 +24,16 @@
 !tools/tac-vault-keeper-render/start.sh
 # tacit-leader/Dockerfile: the tacit chain's leader and its block node
 !tacit-leader
+# starfish-leader/Dockerfile: TacitBlocks v2's leader and its node (the crates' sources only, never their build output)
+!starfish-leader/*.mjs
+!starfish-leader/abi.json
+!contracts/starfish/block
+!contracts/starfish/spend
+!contracts/starfish/node
+!contracts/starfish/wallet
+!contracts/starfish/vendor
+contracts/starfish/*/target
+contracts/starfish/wallet/pkg
 # worker-relay/Dockerfile.fastbridge-lp: the fast bridge liquidity provider
 !fastbridge-lp
 # what a provider run from a checkout keeps there (its key, config, swap records and wallet cache) is never part of an image
