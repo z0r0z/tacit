@@ -273,8 +273,13 @@ impl Wallet {
         Wallet { lander: Some(*l), ..Wallet::new(seed, blk::chain_binding(l.chain_id, &l.lander)) }
     }
 
+    /// The contracts the wallet was made for, when it was (`Wallet::at`).
+    pub fn lander(&self) -> Option<&Lander> {
+        self.lander.as_ref()
+    }
+
     /// Whether the wallet's spends may pay `to` on Ethereum: an address, and none of those `Lander` names.
-    fn payable(&self, to: &[u8; 20]) -> Result<(), String> {
+    pub(crate) fn payable(&self, to: &[u8; 20]) -> Result<(), String> {
         if *to == [0u8; 20] {
             return Err("the zero address".into());
         }

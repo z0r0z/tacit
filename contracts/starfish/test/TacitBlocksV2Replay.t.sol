@@ -3,6 +3,7 @@ pragma solidity 0.8.39;
 
 import {Test} from "forge-std/Test.sol";
 import {TacitBlocksV2} from "../src/TacitBlocksV2.sol";
+import {TacitV2Hasher, ITacitV2Hasher} from "../src/TacitV2Hasher.sol";
 import {BlockVerifierStub, TurnsStub, TokenV2} from "./TacitBlocksV2.t.sol";
 
 /// @notice Lands the block program's random runs on the contract: test/fixtures/tacit-blocks-v2-random.dat holds them as
@@ -160,7 +161,7 @@ contract TacitBlocksV2ReplayTest is Test {
         uint256[4] memory base = _base();
         deployCodeTo(
             "TacitBlocksV2.sol:TacitBlocksV2",
-            abi.encode(verifiers, gov, relation, address(turns), uint256(600), uint256(10 minutes), address(tac), address(dai), address(wst), emptyRoot, base),
+            abi.encode(verifiers, gov, relation, address(turns), uint256(600), uint256(10 minutes), address(tac), address(dai), address(wst), emptyRoot, base, bytes32(0), address(new TacitV2Hasher())),
             lander
         );
         chain = TacitBlocksV2(lander);

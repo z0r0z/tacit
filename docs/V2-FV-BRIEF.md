@@ -21,10 +21,10 @@ contracts in Lean) and set it aside: it proves contracts written in Verity, so u
 
 ## 2. What to verify against
 
-- **A freeze commit the lead names** on `starfish-spec`. Three things come before it:
-  - the exodus mode (being built now, branch `starfish-exodus`) is merged;
-  - z's decision on a private migration op to a successor;
-  - the move to solc 0.8.39.
+- **A freeze commit the lead names** on `starfish-spec`. Three things came before it, all done:
+  - the exodus mode is merged (`freeze`, `commit`, `bind`, `exit`, with `TacitV2Hasher`);
+  - the private migration op to a successor is built (a spend's exit sent to a successor, `migrationsOf`, `migrated`);
+  - the contracts compile with solc 0.8.39.
 - Work against that commit. If the lead changes production code after it, the lead says which properties to rerun.
 - **Read first:**
   - `docs/TACITBLOCKS-V2.md`, the spec.
@@ -44,7 +44,7 @@ All paths are under `contracts/starfish/` unless they say otherwise.
 | Deposit zap | `src/TacitV2Zap.sol` | One-transaction deposits: EIP-2612, DAI's permit, Permit2, ETH to wstETH |
 | Verifier legs | `src/SP1BlockVerifier.sol`, `src/ZirenBlockVerifier.sol`, `src/sp1-praxis/` | A block lands only if every leg says yes |
 | Leader turns | `src/FixedTurns.sol` | Who may land when |
-| Exodus | (after the merge) its contract and the KoalaBear Poseidon2 contract | The proof-free way out of a dead chain |
+| Exodus | `src/TacitBlocksV2.sol` (`freeze`, `commit`, `bind`, `exit`), `src/TacitV2Hasher.sol` (KoalaBear Poseidon2, SHA-256's compression) | The proof-free way out of a dead chain |
 | Deploy | `script/DeployTacitBlocksV2.s.sol`, `script/create3.json` | Pins, CREATE3 places, mainnet checks |
 | Block program | `block/src/lib.rs` (`run`, `plan`, `apply`, `effects`, `forced_parts`, `time_word`, `pools_word`, `deposit_record`), `block/src/nf_tree.rs` | The state transition both proofs attest to. The contract accepts whatever it allows, so funds are only as safe as this code is correct |
 | Spend relation | `spend/src/lib.rs` (the AIR's `eval`, `read`, `verify`, `check`, `leaf`, `nullifier`, `owner_of`), `spend/src/relation.rs`, `spend/src/shape.rs` (`holds`, `encoded_len`) | What one spend may do: ownership, value conservation, nullifiers |
@@ -108,8 +108,11 @@ this list and the code disagree, the code is what you verify; report the disagre
   - Neither reverts in a way that blocks a block the other leg accepts.
 - **C12 Reentrancy and dead ends.** No external call re-enters a state-changing function. No payout, refund or tip goes to the
   chain, the boxes, the tokens or `SWITCHED_TAC`.
-- **C13 Exodus** (after the merge):
-  - The freeze happens only under its rule, and is irreversible.
+- **C13 Exodus:**
+  - The freeze happens only under its rule, and is irreversible. Any landing, one that passes entries over included, resets its
+    clock.
+  - The earliest commitment revealed holds an owner's binding: a bind from a later one never replaces it, and a bind from an earlier
+    one always does, whatever has paid.
   - Each note pays out at most once, to the bound address, at the final rate.
   - The payouts never exceed what the chain holds (the pro-rata cap).
 

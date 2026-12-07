@@ -3,6 +3,7 @@ pragma solidity 0.8.39;
 
 import {Test} from "forge-std/Test.sol";
 import {TacitBlocksV2} from "../src/TacitBlocksV2.sol";
+import {TacitV2Hasher, ITacitV2Hasher} from "../src/TacitV2Hasher.sol";
 import {BlockVerifierStub, TurnsStub, TokenV2} from "./TacitBlocksV2.t.sol";
 
 /// @notice Lands what the block program makes: test/fixtures/tacit-blocks-v2.json holds four blocks as `contracts/starfish/block`
@@ -59,7 +60,9 @@ contract TacitBlocksV2FixtureTest is Test {
                 address(dai),
                 address(wst),
                 vm.parseJsonBytes32(json, ".emptyRoot"),
-                [caps[0] * UNIT, caps[1] * UNIT, caps[2] * UNIT, caps[3] * UNIT]
+                [caps[0] * UNIT, caps[1] * UNIT, caps[2] * UNIT, caps[3] * UNIT],
+                bytes32(0),
+                address(new TacitV2Hasher())
             ),
             lander
         );

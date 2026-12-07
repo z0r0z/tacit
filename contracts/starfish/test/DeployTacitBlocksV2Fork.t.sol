@@ -6,6 +6,7 @@ import {DeployTacitBlocksV2} from "../script/DeployTacitBlocksV2.s.sol";
 import {TacitBlocksV2} from "../src/TacitBlocksV2.sol";
 import {TacitV2Boxes} from "../src/TacitV2Boxes.sol";
 import {FixedTurns} from "../src/FixedTurns.sol";
+import {TacitV2Hasher} from "../src/TacitV2Hasher.sol";
 
 interface ICreateXView {
     function deployCreate3(bytes32 salt, bytes memory initCode) external payable returns (address);
@@ -44,7 +45,12 @@ contract DeployTacitBlocksV2ForkTest is Test {
         c.permit2 = script.PERMIT2();
         c.live = script.LIVE_CHAIN_MAINNET();
         c.pins = DeployTacitBlocksV2.Pins(
-            bytes32(uint256(1)), bytes32(uint256(0x5b1)), bytes32(uint256(3)), bytes32(uint256(4)), keccak256(code)
+            bytes32(uint256(1)),
+            bytes32(uint256(0x5b1)),
+            bytes32(uint256(3)),
+            bytes32(uint256(4)),
+            keccak256(code),
+            address(new TacitV2Hasher()).codehash
         );
         c.shrink = entry;
         c.relation = bytes32(uint256(0x5bd));
@@ -68,6 +74,8 @@ contract DeployTacitBlocksV2ForkTest is Test {
         assertEq(address(d.sp1), c.places.sp1.addr);
         assertEq(address(d.zirenLeg), c.places.zirenLeg.addr);
         assertEq(address(d.sp1Leg), c.places.sp1Leg.addr);
+        assertEq(address(d.hasher), c.places.hasher.addr);
+        assertEq(address(chain.HASHER()), address(d.hasher), "the chain takes the exodus hasher");
         assertEq(chain.verifierAt(0), address(d.zirenLeg), "the hash leg first");
         assertEq(chain.verifierAt(1), address(d.sp1Leg), "then SP1");
         assertEq(d.zirenLeg.SHRINK_CODEHASH(), c.pins.zirenEntry);
@@ -91,6 +99,8 @@ contract DeployTacitBlocksV2ForkTest is Test {
         assertEq(d.boxes.LIVE_TAC(), c.tac, "the live chain's TAC is the chain's");
         assertEq(address(d.zap.CHAIN()), address(chain));
         assertEq(address(d.zap.PERMIT2()), c.permit2);
+        assertEq(address(chain.HASHER()), address(d.hasher), "the exodus hasher");
+        assertEq(address(d.hasher).codehash, c.pins.hasher, "the pinned hasher");
 
         // the deployed chain takes a deposit
         address refund = address(0xA11CE);
@@ -120,6 +130,11 @@ contract DeployTacitBlocksV2ForkTest is Test {
 
     function test_fork_eachMainnetCheckRefusesWhatItIsFor() public {
         DeployTacitBlocksV2.Config memory bad = c;
+        bad.pins.hasher = keccak256("another hasher");
+        vm.expectRevert(bytes("exodus hasher: not the pinned code"));
+        script.deploy(bad);
+
+        bad = c;
         bad.live = c.dai;
         vm.expectRevert(bytes("live chain: not the one whose TAC is the chain's"));
         script.deploy(bad);

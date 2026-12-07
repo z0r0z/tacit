@@ -3,6 +3,7 @@ pragma solidity 0.8.39;
 
 import {Test} from "forge-std/Test.sol";
 import {TacitBlocksV2} from "../src/TacitBlocksV2.sol";
+import {TacitV2Hasher, ITacitV2Hasher} from "../src/TacitV2Hasher.sol";
 import {TacitV2Boxes, TacitV2Box, ILiveTacitChain} from "../src/TacitV2Boxes.sol";
 import {AcceptingVerifier, NoTurns, PermitToken, MockWstEth, MockDai, MockLiveChain, EthPayout} from "./TacitV2PeripheryMocks.sol";
 import {TacitBlocksV2Base} from "./TacitBlocksV2.t.sol";
@@ -154,7 +155,7 @@ contract TacitV2BoxesTest is BoxSigning {
         set[0] = address(new AcceptingVerifier());
         chain = new TacitBlocksV2(
             set, gov, bytes32(uint256(0x5bd)), new NoTurns(), 600, 10 minutes, address(tac), address(dai), address(wst),
-            bytes32(uint256(0xe0)), [NONE, NONE, NONE, NONE], bytes32(0)
+            bytes32(uint256(0xe0)), [NONE, NONE, NONE, NONE], bytes32(0), ITacitV2Hasher(address(new TacitV2Hasher()))
         );
         live = new MockLiveChain(address(tac));
         boxes = new TacitV2Boxes(chain, ILiveTacitChain(address(live)));
@@ -801,7 +802,8 @@ contract TacitV2BoxesVectorsTest is Test {
         set[0] = address(new AcceptingVerifier());
         TacitBlocksV2 chain = new TacitBlocksV2(
             set, address(0x60F), bytes32(uint256(0x5bd)), new NoTurns(), 600, 10 minutes, address(new PermitToken("TAC", "TAC")),
-            address(new MockDai()), address(new MockWstEth()), bytes32(uint256(0xe0)), [type(uint256).max, type(uint256).max, type(uint256).max, type(uint256).max], bytes32(0)
+            address(new MockDai()), address(new MockWstEth()), bytes32(uint256(0xe0)), [type(uint256).max, type(uint256).max, type(uint256).max, type(uint256).max],
+            bytes32(0), ITacitV2Hasher(address(new TacitV2Hasher()))
         );
         deployCodeTo("TacitV2Boxes.sol:TacitV2Boxes", abi.encode(chain, address(0)), AT);
         TacitV2Boxes boxes = TacitV2Boxes(payable(AT));

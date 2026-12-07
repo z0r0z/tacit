@@ -2,6 +2,7 @@
 pragma solidity 0.8.39;
 
 import {TacitBlocksV2} from "../src/TacitBlocksV2.sol";
+import {TacitV2Hasher, ITacitV2Hasher} from "../src/TacitV2Hasher.sol";
 import {TacitV2Boxes, ILiveTacitChain} from "../src/TacitV2Boxes.sol";
 import {TacitV2Zap} from "../src/TacitV2Zap.sol";
 import {AcceptingVerifier, NoTurns, Signatures, IBalance} from "./TacitV2PeripheryMocks.sol";
@@ -165,7 +166,7 @@ contract TacitV2PeripheryForkTest is Signatures {
         set[1] = address(new AcceptingVerifier());
         chain = new TacitBlocksV2(
             set, makeAddr("gov"), bytes32(uint256(0x5bd)), new NoTurns(), 600, 10 minutes, TAC, DAI, WSTETH, bytes32(uint256(0xe0)),
-            [NONE, NONE, NONE, NONE], bytes32(0)
+            [NONE, NONE, NONE, NONE], bytes32(0), ITacitV2Hasher(address(new TacitV2Hasher()))
         );
         zap = new TacitV2Zap(chain, PERMIT2);
         boxes = new TacitV2Boxes(chain, ILiveTacitChain(LIVE));

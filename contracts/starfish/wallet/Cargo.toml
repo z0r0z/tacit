@@ -9,7 +9,8 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-tacit-block-v2 = { path = "../block" }
+# `tree`: the nullifier tree's absence witness an exodus exit carries (`nf_tree::NfLow`, `nf_absent`).
+tacit-block-v2 = { path = "../block", features = ["tree"] }
 tacit-spend-v2 = { path = "../spend", default-features = false }
 # KoalaBear, the spend relation's field: the spend secret, rho and leaves (the revision the spend crate pins).
 p3-field = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }

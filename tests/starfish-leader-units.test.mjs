@@ -135,6 +135,8 @@ const backlog = { lastLanded: T - 100, lastTime: T - 3000, window: 300, queued: 
 assert.match(refusal(T - 3000, 0, T, backlog), /overdue/, 'backlogged in the window, a block that does not reach the entry');
 assert.equal(refusal(T - 3000, 1, T, backlog), null, 'and anyone\'s block that does');
 assert.match(refusal(T - 3000, 1, T - 1, backlog), /another leader's turn/, 'a second before, the turn is the leader\'s');
+assert.match(refusal(T, 0, T + 30, { frozen: true }), /frozen/, 'a frozen chain lands nothing');
+assert.match(refusal(T - 3000, 1, T, { ...backlog, frozen: true }), /frozen/, 'not even a block that reaches every entry');
 
 // a block that passes over the queue's first entries unread (word 12's first four bytes): only once the chain is stuck by the block's time
 const DAY = 86_400;

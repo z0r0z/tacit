@@ -74,8 +74,10 @@ Full spec: `docs/TACITBLOCKS-V2.md` (read "What it is", "Changed", "Forced spend
   4. A box can also be reclaimed to any address at any time with a signature (`reclaim_box`). Nothing is ever stuck in a box.
   - The move is public: the earlier pool's withdrawal and the box's completion are linked on chain. Say that once, plainly, where the
     user starts a move.
-- **Exodus.** If the chain ever stops for good, there is a way out that needs no proofs: being built now, with its UI to come later.
-  Leave room for a "recover my funds" path in the account area. Don't build it yet.
+- **Exodus.** If the chain ever stops for good, there is a way out that needs no proofs. The contract, wallet calls and node
+  endpoint are built; its UI comes later. Leave room for a "recover my funds" path in the account area. Don't build it yet. When it
+  is built, the wallet sends the commit call on every deployment the seed holds notes on (`exodusCommitCalls`) before binding on any,
+  and makes exits only while the chain binds the notes to the user's own address (`exodusExitCalls` checks it).
 
 ## 3. Contract addresses (CREATE3, the same on every chain)
 
@@ -92,7 +94,7 @@ config as the other pools are, behind a flag that is off until z turns v2 on.
 | SP1BlockVerifier | `0x0000000000014948b52365a4bf3456aa6cd4a5a1` | None (verifier) |
 | SP1VerifierPraxis | `0x0000000000018f42cc24fb231a34e79ab7a88ff4` | None (verifier) |
 | FixedTurns (leader turns) | `0x000000000001d9435df37952cec1fa0745303698` | None |
-| KoalaBearPoseidon2 (exodus hash) | `0x000000000001ff6d6228b14c7120565e801fbc0e` | Later, for the exodus path |
+| TacitV2Hasher (exodus hashes) | `0x000000000001ff6d6228b14c7120565e801fbc0e` | With the chain, which takes its address |
 | Ziren shrink verifier | `0x00000000000142412d89f92d9bb215f96cf8741d` | None (verifier) |
 
 Each address was checked against the live CreateX (`computeCreate3Address`) on Ethereum on 2026-12-07, and none has code yet.
@@ -392,7 +394,6 @@ v2 is not on any public chain yet. Run it locally:
 - v2 node and leader support for stealth announcements (section 6).
 - A served local stack (anvil + node + leader) for UI work, if the anvil test's setup isn't enough.
 - The CREATE3 deploy (the deploy script moves to CreateX with the salts behind section 3's addresses), and the node's public URL.
-- The exodus mode and its wallet calls, for the later recovery path.
 
 ## 11. Branch and commits
 

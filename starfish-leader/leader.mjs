@@ -401,11 +401,12 @@ function settlement(height, proof, digest) {
 /// contract holds now: whose turn it is matters most at the first, the time and the queue at the last); null when it would not.
 async function refusal(pv) {
   const [lastLanded, lastTime, queueDone, queued] = (await Promise.all(['lastLanded', 'lastTime', 'queueDone', 'queued'].map((n) => one(n)))).map(Number);
+  const frozen = Boolean(await one('frozen'));
   const done = Number(BigInt(wordOf(pv, 10))), skip = Number(BigInt(wordOf(pv, 12)) >> 224n);
   const posted = new Map(await Promise.all([...new Set([queueDone, done, queueDone + skip - 1])].filter((i) => i >= queueDone && i < queued).map(async (i) => [i, Number(await one('queuedAt', [i]))])));
   const lead = await one('turn', [], { contract: 'ITurns', to: TURNS });
   const caps = await one('capsAt', [BigInt(wordOf(pv, 12)) & 0xffffffffffffffffn]);
-  const c = { lastLanded, lastTime, queueDone, queued, queuedAt: (i) => posted.get(i), lead, window: WINDOW, forceDelay: FORCE_DELAY, maxForced: MAX_FORCED, overdueSlack: OVERDUE_SLACK, timeWindow: TIME_WINDOW, skipAfter: SKIP_AFTER, caps };
+  const c = { frozen, lastLanded, lastTime, queueDone, queued, queuedAt: (i) => posted.get(i), lead, window: WINDOW, forceDelay: FORCE_DELAY, maxForced: MAX_FORCED, overdueSlack: OVERDUE_SLACK, timeWindow: TIME_WINDOW, skipAfter: SKIP_AFTER, caps };
   // (a landing is mined after the Ethereum block the block's time was read from, so never before that time, whatever an endpoint behind says)
   const at = Math.max(await latestTime(), Number(BigInt(wordOf(pv, 12)) & 0xffffffffffffffffn));
   return landRefusal(pv, c, at, me) || landRefusal(pv, c, at + LAND_SLACK, me);

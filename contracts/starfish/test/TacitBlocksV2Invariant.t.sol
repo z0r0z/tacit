@@ -3,6 +3,7 @@ pragma solidity 0.8.39;
 
 import {Test} from "forge-std/Test.sol";
 import {TacitBlocksV2} from "../src/TacitBlocksV2.sol";
+import {TacitV2Hasher, ITacitV2Hasher} from "../src/TacitV2Hasher.sol";
 import {TacitV2Boxes, ILiveTacitChain} from "../src/TacitV2Boxes.sol";
 import {BlockVerifierStub, TurnsStub, TokenV2} from "./TacitBlocksV2.t.sol";
 
@@ -781,7 +782,7 @@ contract TacitBlocksV2InvariantTest is Test {
         uint256 none = type(uint256).max;
         // ETH and DAI capped (ETH low, so the cap is met), TAC and wstETH not
         uint256[4] memory caps = [uint256(50 ether), none, 1e30, none];
-        chain = new TacitBlocksV2(set, address(0x60F), bytes32(uint256(0x5bd)), new TurnsStub(), 600, 10 minutes, address(tac), address(dai), address(wst), bytes32(uint256(0xe0)), caps, bytes32(0));
+        chain = new TacitBlocksV2(set, address(0x60F), bytes32(uint256(0x5bd)), new TurnsStub(), 600, 10 minutes, address(tac), address(dai), address(wst), bytes32(uint256(0xe0)), caps, bytes32(0), ITacitV2Hasher(address(new TacitV2Hasher())));
         boxes = new TacitV2Boxes(chain, ILiveTacitChain(address(0)));
         handler = new V2Handler(chain, boxes, tac, dai, wst, address(0x60F), caps, 1_800_000_000);
         targetContract(address(handler));

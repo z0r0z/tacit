@@ -4,6 +4,7 @@ pragma solidity 0.8.39;
 import {Test} from "forge-std/Test.sol";
 import {DeployTacitBlocksV2} from "../script/DeployTacitBlocksV2.s.sol";
 import {ZirenBlockVerifier, IZirenProofVerifier} from "../src/ZirenBlockVerifier.sol";
+import {TacitV2Hasher} from "../src/TacitV2Hasher.sol";
 
 /// The streaming shrink entry's shape: `begin`, then `step` for each segment, settle a proof, and `verify` reads what they recorded.
 contract StreamingEntry {
@@ -87,12 +88,12 @@ contract DeployTacitBlocksV2Test is Test {
 
     /// The committed CREATE3 places: every salt the deployer's (its address, then a zero byte, so only the deployer reaches the
     /// address and it is the same on every chain), the chain, the zap and the boxes behind six zero bytes and the rest behind five,
-    /// no two alike, and the three the UI wires in as recorded.
+    /// no two alike, and the three the UI wires in and the exodus hasher as recorded.
     function test_theCommittedPlacesAreTheDeployers() public view {
         DeployTacitBlocksV2.Places memory p = d.readPlaces(vm.readFile("script/create3.json"));
         assertEq(p.deployer, 0x68575B073DE49a94e3E3ACf6F3A0d6E3b66267C7, "the protocol's deployer");
-        DeployTacitBlocksV2.Place[7] memory all = [p.chain, p.zap, p.boxes, p.turns, p.sp1, p.zirenLeg, p.sp1Leg];
-        for (uint256 i; i < 7; ++i) {
+        DeployTacitBlocksV2.Place[8] memory all = [p.chain, p.zap, p.boxes, p.turns, p.sp1, p.zirenLeg, p.sp1Leg, p.hasher];
+        for (uint256 i; i < 8; ++i) {
             assertEq(bytes20(all[i].salt), bytes20(p.deployer), "the deployer's salt");
             assertEq(uint8(all[i].salt[20]), 0, "no chain id in the salt");
             assertLt(uint160(all[i].addr), uint160(1) << (i < 3 ? 112 : 120), "six leading zero bytes for the core, five for the rest");
@@ -103,6 +104,7 @@ contract DeployTacitBlocksV2Test is Test {
         assertEq(p.chain.addr, 0x0000000000000C9e1D42cBD694a1DD3715e22D83);
         assertEq(p.zap.addr, 0x0000000000002b78A4B9cDfc4578cd47576B6D16);
         assertEq(p.boxes.addr, 0x000000000000405778DcE503380Cfc52Cd3b4116);
+        assertEq(p.hasher.addr, 0x000000000001ff6d6228b14c7120565E801FbC0E);
     }
 
     function test_theProgramsComeFromThePins() public view {
@@ -112,6 +114,12 @@ contract DeployTacitBlocksV2Test is Test {
         assertEq(p.zirenElf, bytes32(uint256(3)));
         assertEq(p.zirenVkey, bytes32(uint256(4)));
         assertEq(p.zirenEntry, bytes32(uint256(5)));
+        assertEq(p.hasher, bytes32(uint256(6)));
+    }
+
+    /// The exodus hasher's pin is the code this repository compiles for it: the deploy script refuses any other.
+    function test_theHasherPinIsTheCompiledHasher() public {
+        assertEq(address(new TacitV2Hasher()).codehash, vm.parseJsonBytes32(vm.readFile("programs/pins.json"), ".exodus.hasher_codehash"));
     }
 
     function test_aMissingOrZeroPinIsRefused() public {
@@ -119,6 +127,14 @@ contract DeployTacitBlocksV2Test is Test {
         d.readPins(_pins(bytes32(0)));
         vm.expectRevert();
         d.readPins('{"sp1": {"elf_sha256": "0x01", "vkey": "0x02"}, "ziren": {"elf_sha256": "0x03", "program_vkey": "0x04"}}');
+        vm.expectRevert();
+        d.readPins(
+            string.concat(
+                '{"sp1": {"elf_sha256": "', vm.toString(bytes32(uint256(1))), '", "vkey": "', vm.toString(bytes32(uint256(2))),
+                '"}, "ziren": {"elf_sha256": "', vm.toString(bytes32(uint256(3))), '", "program_vkey": "', vm.toString(bytes32(uint256(4))),
+                '", "entry_codehash": "', vm.toString(bytes32(uint256(5))), '"}}'
+            )
+        );
     }
 
     /// `programs/pins.json`'s shape, with the Ziren entry's code hash given.
@@ -126,7 +142,7 @@ contract DeployTacitBlocksV2Test is Test {
         return string.concat(
             '{"sp1": {"elf_sha256": "', vm.toString(bytes32(uint256(1))), '", "vkey": "', vm.toString(bytes32(uint256(2))),
             '"}, "ziren": {"elf_sha256": "', vm.toString(bytes32(uint256(3))), '", "program_vkey": "', vm.toString(bytes32(uint256(4))),
-            '", "entry_codehash": "', vm.toString(entry), '"}}'
+            '", "entry_codehash": "', vm.toString(entry), '"}, "exodus": {"hasher_codehash": "', vm.toString(bytes32(uint256(6))), '"}}'
         );
     }
 }

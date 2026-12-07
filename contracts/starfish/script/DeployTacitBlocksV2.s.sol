@@ -9,6 +9,7 @@ import {SP1BlockVerifier, ISP1Verifier} from "../src/SP1BlockVerifier.sol";
 import {SP1VerifierPraxis} from "../src/sp1-praxis/SP1VerifierPraxis.sol";
 import {FixedTurns} from "../src/FixedTurns.sol";
 import {TacitV2Zap} from "../src/TacitV2Zap.sol";
+import {TacitV2Hasher, ITacitV2Hasher} from "../src/TacitV2Hasher.sol";
 
 interface IERC20Metadata {
     function symbol() external view returns (string memory);
@@ -23,8 +24,9 @@ interface ICreateX {
 }
 
 /// @notice Deploys TacitBlocks v2: SP1's verifier over the Tacit Praxis ceremony's key, the two legs of the verifier set (the
-///         hash-based Ziren leg first, then SP1), the chain with its four assets and caps, its deposit boxes (which v1 payouts pay,
-///         and which collect the live Tacit chain's exit credits for TAC), and the one-transaction deposit zap.
+///         hash-based Ziren leg first, then SP1), the exodus hashes (`TacitV2Hasher`), the chain with its four assets and caps, its
+///         deposit boxes (which v1 payouts pay, and which collect the live Tacit chain's exit credits for TAC), and the
+///         one-transaction deposit zap.
 ///
 ///         Which block programs the legs check is read from the committed `programs/pins.json`, never from the environment:
 ///         `sp1.vkey`, the SP1 block program's key, which the SP1 leg pins (checked once it is made), and `ziren.entry_codehash`,
@@ -32,8 +34,10 @@ interface ICreateX {
 ///         `ZIREN_VERIFIER` must have before anything is deployed and which the Ziren leg records. That entry must be the streaming
 ///         build (its dispatch has `begin`, `step` and `verify`): the pinned Ziren's one-transaction verifier is past the
 ///         16,777,216-gas transaction cap, and the two-step build's `finish` carries about 280 KB, over the public mempool's limit
-///         (and over the cap under EIP-7976's calldata floor), while each streaming transaction carries at most about 115 KB. Every
-///         pin is a 0x-prefixed 32-byte hex string.
+///         (and over the cap under EIP-7976's calldata floor), while each streaming transaction carries at most about 115 KB. And
+///         `exodus.hasher_codehash`, the runtime code hash of `TacitV2Hasher` as this repository's foundry.toml compiles it, which
+///         the hasher deployed here must have before the chain that takes it is deployed. Every pin is a 0x-prefixed 32-byte hex
+///         string.
 ///
 ///         Each contract goes to the address its salt in `script/create3.json` gives through CreateX's CREATE3, every salt the
 ///         deployer's own (its address, then a zero byte), so the addresses are fixed before anything is deployed and do not depend
@@ -81,18 +85,21 @@ contract DeployTacitBlocksV2 is Script {
         Place sp1;
         Place zirenLeg;
         Place sp1Leg;
+        Place hasher;
         Place chain;
         Place boxes;
         Place zap;
     }
 
-    /// What `programs/pins.json` fixes: each leg's program (its ELF's SHA-256 and its key) and the Ziren shrink entry's code hash.
+    /// What `programs/pins.json` fixes: each leg's program (its ELF's SHA-256 and its key), the Ziren shrink entry's code hash and
+    /// the exodus hasher's.
     struct Pins {
         bytes32 sp1Elf;
         bytes32 sp1Vkey;
         bytes32 zirenElf;
         bytes32 zirenVkey;
         bytes32 zirenEntry;
+        bytes32 hasher;
     }
 
     /// Every input of a deployment.
@@ -125,6 +132,7 @@ contract DeployTacitBlocksV2 is Script {
         ZirenBlockVerifier zirenLeg;
         SP1BlockVerifier sp1Leg;
         SP1VerifierPraxis sp1;
+        TacitV2Hasher hasher;
         address turns;
     }
 
@@ -198,6 +206,8 @@ contract DeployTacitBlocksV2 is Script {
         address[] memory set = new address[](2);
         set[0] = address(d.zirenLeg);
         set[1] = address(d.sp1Leg);
+        d.hasher = TacitV2Hasher(_make(c, c.places.hasher, type(TacitV2Hasher).creationCode));
+        require(address(d.hasher).codehash == c.pins.hasher, "exodus hasher: not the pinned code");
         d.chain = TacitBlocksV2(
             payable(
                 _make(
@@ -217,7 +227,8 @@ contract DeployTacitBlocksV2 is Script {
                             c.wsteth,
                             c.emptyRoot,
                             c.caps,
-                            c.tacSalt
+                            c.tacSalt,
+                            address(d.hasher)
                         )
                     )
                 )
@@ -243,6 +254,7 @@ contract DeployTacitBlocksV2 is Script {
         console2.log("TacitV2Zap", address(d.zap));
         console2.log("Ziren leg", set[0], "SP1 leg", set[1]);
         console2.log("SP1 verifier (Praxis key)", address(d.sp1));
+        console2.log("exodus hasher", address(d.hasher));
         console2.log("turns", d.turns);
         console2.log("governance (ops multisig)", c.ops);
         console2.log("pinned SP1 program key, Ziren program key, Ziren entry code hash:");
@@ -263,6 +275,7 @@ contract DeployTacitBlocksV2 is Script {
         p.sp1 = _readPlace(json, ".SP1VerifierPraxis");
         p.zirenLeg = _readPlace(json, ".ZirenBlockVerifier");
         p.sp1Leg = _readPlace(json, ".SP1BlockVerifier");
+        p.hasher = _readPlace(json, ".TacitV2Hasher");
         p.chain = _readPlace(json, ".TacitBlocksV2");
         p.boxes = _readPlace(json, ".TacitV2Boxes");
         p.zap = _readPlace(json, ".TacitV2Zap");
@@ -276,6 +289,7 @@ contract DeployTacitBlocksV2 is Script {
         _checkPlace(p.deployer, p.sp1);
         _checkPlace(p.deployer, p.zirenLeg);
         _checkPlace(p.deployer, p.sp1Leg);
+        _checkPlace(p.deployer, p.hasher);
         _checkPlace(p.deployer, p.chain);
         _checkPlace(p.deployer, p.boxes);
         _checkPlace(p.deployer, p.zap);
@@ -288,8 +302,10 @@ contract DeployTacitBlocksV2 is Script {
         p.zirenElf = vm.parseJsonBytes32(json, ".ziren.elf_sha256");
         p.zirenVkey = vm.parseJsonBytes32(json, ".ziren.program_vkey");
         p.zirenEntry = vm.parseJsonBytes32(json, ".ziren.entry_codehash");
+        p.hasher = vm.parseJsonBytes32(json, ".exodus.hasher_codehash");
         require(
-            p.sp1Elf != 0 && p.sp1Vkey != 0 && p.zirenElf != 0 && p.zirenVkey != 0 && p.zirenEntry != 0, "pins: a pin is zero"
+            p.sp1Elf != 0 && p.sp1Vkey != 0 && p.zirenElf != 0 && p.zirenVkey != 0 && p.zirenEntry != 0 && p.hasher != 0,
+            "pins: a pin is zero"
         );
     }
 

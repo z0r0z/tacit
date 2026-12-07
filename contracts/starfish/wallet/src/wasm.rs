@@ -248,4 +248,56 @@ impl WalletJs {
         let nonce = self.0.take_nonce(terms.0.asset, shares, amount, fee).map_err(err)?;
         Ok(Spent(self.0.deposit(&terms.0, shares, amount, fee, nonce, refund).map_err(err)?.prove().map_err(err)?))
     }
+
+    /// Exodus (`TacitBlocksV2.freeze`): the `commit` call that commits to bind the wallet's notes to `to`. Commit on every deployment
+    /// the seed holds notes on before binding on any: binding reveals the spend secret they all share.
+    #[wasm_bindgen(js_name = exodusCommitCall)]
+    pub fn exodus_commit_call(&self, to: &[u8]) -> Result<Vec<u8>, JsError> {
+        self.0.exodus_commit_call(eth_address(to)?).map_err(err)
+    }
+
+    /// The `commit` call for every deployment the seed's notes are on, as a JSON array of { to, data }: `to` the landing contract to
+    /// send it to (this wallet's first), `elsewhere` the other deployments' landing contracts, 20 bytes each. Send every one before
+    /// binding on any.
+    #[wasm_bindgen(js_name = exodusCommitCalls)]
+    pub fn exodus_commit_calls(&self, to: &[u8], elsewhere: &[u8]) -> Result<String, JsError> {
+        if !elsewhere.len().is_multiple_of(20) {
+            return Err(err("landing contracts of 20 bytes each"));
+        }
+        let others: Vec<[u8; 20]> = elsewhere.chunks(20).map(|c| c.try_into().unwrap()).collect();
+        let calls = self.0.exodus_commit_calls(eth_address(to)?, &others).map_err(err)?;
+        let items: Vec<String> = calls.iter().map(|(l, c)| format!(r#"{{"to":"0x{}","data":"0x{}"}}"#, hex(l), hex(c))).collect();
+        Ok(format!("[{}]", items.join(",")))
+    }
+
+    /// The `bind` call, once the chain is frozen and the commitment is an hour old. It reveals the spend secret.
+    #[wasm_bindgen(js_name = exodusBindCall)]
+    pub fn exodus_bind_call(&self, to: &[u8]) -> Result<Vec<u8>, JsError> {
+        self.0.exodus_bind_call(eth_address(to)?).map_err(err)
+    }
+
+    /// The nullifiers of the notes an exodus pays (unspent, worth something), 32 bytes each: the node's `GET /exodus?nullifier=`
+    /// gives each one's witness.
+    #[wasm_bindgen(js_name = exodusNullifiers)]
+    pub fn exodus_nullifiers(&self) -> Vec<u8> {
+        self.0.exodus_notes().flat_map(|n| n.nullifier).collect()
+    }
+
+    /// The `exit` calls that pay out every unspent note, as a JSON array of hex calldata (each one at most five notes), from the
+    /// frozen state's bytes (the node's `GET /exodus`) and a witness for each nullifier (`exodus::WITNESS_LEN` bytes each, as the
+    /// node's `GET /exodus?nullifier=` gives it, in any order). The wallet must have scanned every block up to the frozen state.
+    /// `bound` is `bindings(owner).to` as read from the chain, and `to` the wallet's own address: with any other bound, it refuses.
+    #[wasm_bindgen(js_name = exodusExitCalls)]
+    pub fn exodus_exit_calls(&self, state: &[u8], witnesses: &[u8], bound: &[u8], to: &[u8]) -> Result<String, JsError> {
+        let frozen = crate::exodus::Frozen::from_state(state).ok_or_else(|| err("the frozen state's bytes"))?;
+        if !witnesses.len().is_multiple_of(crate::exodus::WITNESS_LEN) {
+            return Err(err(format!("witnesses are {} bytes each", crate::exodus::WITNESS_LEN)));
+        }
+        let by_nf: std::collections::HashMap<[u8; 32], tacit_block_v2::nf_tree::NfLow> =
+            witnesses.chunks(crate::exodus::WITNESS_LEN).filter_map(crate::exodus::witness_from_bytes).collect();
+        let exits = self.0.exodus_exits(&frozen, |nf| by_nf.get(nf).cloned()).map_err(err)?;
+        let calls: Vec<String> =
+            self.0.exodus_exit_calls(&exits, eth_address(bound)?, eth_address(to)?).map_err(err)?.iter().map(|c| format!(r#""0x{}""#, hex(c))).collect();
+        Ok(format!("[{}]", calls.join(",")))
+    }
 }

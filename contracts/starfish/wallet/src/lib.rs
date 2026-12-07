@@ -24,6 +24,7 @@ use sha2::{Digest as _, Sha256};
 use tacit_spend_v2::F;
 
 pub mod boxes;
+pub mod exodus;
 pub mod keys;
 pub mod memo;
 pub mod terms;

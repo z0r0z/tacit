@@ -29,7 +29,7 @@
     "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c70051223b00000f8662fad057",
     "address": "0x000000000001d9435df37952cec1fa0745303698"
   },
-  "KoalaBearPoseidon2": {
+  "TacitV2Hasher": {
     "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7005124c40000b73a17d8baaa",
     "address": "0x000000000001ff6d6228b14c7120565e801fbc0e"
   },
