@@ -1,6 +1,7 @@
 // TacitBlocksV2's ABI as the leader uses it: the interfaces forge builds (abi.json holds TacitBlocksV2, IBlockVerifier, ITurns,
 // ZirenBlockVerifier and IZirenProofVerifier from contracts/starfish/out), the slice of Solidity's encoding those calls take, the block program's list hashes, what
-// `land` refuses for whose turn it is, a block's time and the queue it reaches, and a landed block read from what the contract itself received.
+// `land` refuses for whose turn it is, a block's time and the queue it reaches (and that it lands nothing once frozen), and a landed block read
+// from what the contract itself received.
 import { readFileSync } from 'node:fs';
 import { keccak_256, sha256, concatBytes } from '../dapp/vendor/tacit-deps.min.js';
 
@@ -173,6 +174,8 @@ export function landCalldata(publicValues, proofs, l) {
 /// (word 10), as the contract judges them; null when none of these would. `c` is what the contract holds and reads then: { lastLanded, lastTime,
 /// queueDone, queued, queuedAt(i), lead (TURNS.turn()), window, forceDelay, maxForced, overdueSlack, timeWindow }, times in seconds.
 export function landRefusal(publicValues, c, at, from) {
+  // a frozen chain (its exodus, `freeze`) lands nothing ever again
+  if (c.frozen) return 'the chain is frozen for its exodus';
   const w12 = BigInt(wordOf(publicValues, 12)), t = Number(w12 & 0xffffffffffffffffn), done = Number(BigInt(wordOf(publicValues, 10)));
   // in the leader's window, anyone may land while the oldest queued entry has waited FORCE_DELAY + WINDOW, and only a block that reaches past it
   const inWindow = at < c.lastLanded + c.window;

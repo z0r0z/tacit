@@ -143,12 +143,13 @@ async function main() {
   const zirenLeg = await deploy(artifact(out('ZirenBlockVerifier.sol', 'ZirenBlockVerifier')), encode(['address'], [shrink]));
   const sp1Leg = await deploy(artifact(out('TacitBlocksV2.t.sol', 'BlockVerifierStub')));
   const turns = await deploy(artifact(out('TacitBlocksV2.t.sol', 'TurnsStub')));
+  const hasher = await deploy(artifact(out('TacitV2Hasher.sol', 'TacitV2Hasher')));
   const genesis = (lander, caps) => JSON.parse(execFileSync(NODE_BIN, ['genesis', String(CHAIN_ID), lander, ...(caps ? [caps] : [])], { env: { ...process.env, TACIT_NODE_RELATION: 'checked' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
   const g0 = genesis('0x' + '00'.repeat(20));
   // DAI's pool is capped at 6,000 DAI (in base units here; the contract keeps whole value units)
   const max = (2n ** 256n - 1n).toString(), daiCap = (6_000n * 10n ** 18n).toString();
-  const ctor = execFileSync('cast', ['abi-encode', 'constructor(address[],address,bytes32,address,uint256,uint256,address,address,address,bytes32,uint256[4])',
-    `[${zirenLeg},${sp1Leg}]`, DEPLOYER, g0.relation, turns, '600', '600', tac, dai, wst, g0.emptyRoot, `[${max},${max},${daiCap},${max}]`], { encoding: 'utf8' }).trim();
+  const ctor = execFileSync('cast', ['abi-encode', 'constructor(address[],address,bytes32,address,uint256,uint256,address,address,address,bytes32,uint256[4],address)',
+    `[${zirenLeg},${sp1Leg}]`, DEPLOYER, g0.relation, turns, '600', '600', tac, dai, wst, g0.emptyRoot, `[${max},${max},${daiCap},${max}]`, hasher], { encoding: 'utf8' }).trim();
   const blocks = await deploy(artifact(out('TacitBlocksV2.sol', 'TacitBlocksV2')), ctor);
   const fromBlock = Number(await rpc('eth_blockNumber'));
   const view = async (name, args = [], to = blocks, contract = 'TacitBlocksV2') => returned(contract, name, await ethCall(to, calldata(contract, name, args)));

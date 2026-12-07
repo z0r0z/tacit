@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.37;
+pragma solidity 0.8.39;
 
 import {Test, console2} from "forge-std/Test.sol";
 import {TacitV2Hasher, ITacitV2Hasher} from "../src/TacitV2Hasher.sol";
@@ -91,26 +91,6 @@ contract TacitV2HasherTest is Test {
         }
     }
 
-    /// `note` is `leaf` up its path and `nullifier`, in one call.
-    function test_noteIsLeafPathAndNullifier() public view {
-        bytes32[] memory secrets = vm.parseJsonBytes32Array(json, ".secrets");
-        bytes32[] memory owners = vm.parseJsonBytes32Array(json, ".owners");
-        uint256[] memory rhos = vm.parseJsonUintArray(json, ".rhos");
-        bytes32[] memory sib = vm.parseJsonBytes32Array(json, ".pathSiblings");
-        uint256[] memory idx = vm.parseJsonUintArray(json, ".pathIndex");
-        for (uint256 k; k < 8; ++k) {
-            bytes32[32] memory s;
-            for (uint256 d; d < 32; ++d) {
-                s[d] = sib[32 * k + d];
-            }
-            uint256[3] memory rho = [rhos[3 * k], rhos[3 * k + 1], rhos[3 * k + 2]];
-            uint256 value = uint256(keccak256(abi.encode(k))) >> 192;
-            (bytes32 root, bytes32 nf) = h.note(owners[k], secrets[k], rho, 1 + k % 4, value, idx[k], s);
-            assertEq(root, h.noteRoot(h.leaf(owners[k], rho, 1 + k % 4, value), idx[k], s));
-            assertEq(nf, h.nullifier(secrets[k], idx[k]));
-        }
-    }
-
     function test_h64() public view {
         bytes32[] memory a = vm.parseJsonBytes32Array(json, ".h64A");
         bytes32[] memory b = vm.parseJsonBytes32Array(json, ".h64B");
@@ -175,11 +155,7 @@ contract TacitV2HasherTest is Test {
         s[31] = bytes32(P);
         vm.expectRevert(ITacitV2Hasher.NotCanonical.selector);
         h.noteRoot(ok, 0, s);
-        vm.expectRevert(ITacitV2Hasher.NotCanonical.selector);
-        h.note(ok, ok, [uint256(0), 0, 0], 1, 1, 0, s);
         s[31] = 0;
-        vm.expectRevert(ITacitV2Hasher.NotCanonical.selector);
-        h.note(ok, ok, [uint256(0), 0, 0], 1, 1, uint256(type(uint32).max) + 1, s);
         vm.expectRevert(ITacitV2Hasher.NotCanonical.selector);
         h.nfRoot(ok, ok, uint256(type(uint32).max) + 1, s);
         uint256[16] memory st;

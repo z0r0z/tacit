@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.37;
+pragma solidity 0.8.39;
 
 import {Test} from "forge-std/Test.sol";
 import {TacitBlocksV2, IBlockVerifier, ITurns} from "../src/TacitBlocksV2.sol";
+import {TacitV2Hasher, ITacitV2Hasher} from "../src/TacitV2Hasher.sol";
 
 contract BlockVerifierStub is IBlockVerifier {
     bool public accept = true;
@@ -107,9 +108,11 @@ abstract contract TacitBlocksV2Base is Test {
     TokenV2 dai;
     TokenV2 wst;
     TacitBlocksV2 chain;
+    ITacitV2Hasher hasher;
 
-    function setUp() public {
+    function setUp() public virtual {
         vm.warp(T0);
+        hasher = ITacitV2Hasher(address(new TacitV2Hasher()));
         v0 = new BlockVerifierStub();
         v1 = new BlockVerifierStub();
         turns = new TurnsStub();
@@ -127,7 +130,7 @@ abstract contract TacitBlocksV2Base is Test {
         address[] memory set = new address[](2);
         set[0] = address(v0);
         set[1] = address(v1);
-        return new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, caps);
+        return new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, caps, hasher);
     }
 
     /// The token a test asset moves in (none for ETH).
@@ -534,7 +537,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         FeeOnTransferToken fot = new FeeOnTransferToken();
         address[] memory set = new address[](1);
         set[0] = address(v0);
-        TacitBlocksV2 c = new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(fot), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE]);
+        TacitBlocksV2 c = new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(fot), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], hasher);
         fot.mint(alice, 1e18);
         vm.startPrank(alice);
         fot.approve(address(c), 1e18);
@@ -557,8 +560,11 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         ];
         for (uint256 i; i < bad.length; ++i) {
             vm.expectRevert(TacitBlocksV2.BadToken.selector);
-            new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, bad[i][0], bad[i][1], bad[i][2], EMPTY_ROOT, caps);
+            new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, bad[i][0], bad[i][1], bad[i][2], EMPTY_ROOT, caps, hasher);
         }
+        // and the exodus hasher is a contract
+        vm.expectRevert(TacitBlocksV2.BadHasher.selector);
+        new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, caps, ITacitV2Hasher(address(0x4a5)));
     }
 
     /// Each asset's cap bounds what the chain holds for its notes, in whole value units: a deposit that could not fit at once is
@@ -1019,7 +1025,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         address[] memory set = new address[](2);
         set[0] = address(v0);
         set[1] = address(v1);
-        chain = new TacitBlocksV2(set, gov, SPEND_VK, turns, 120, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE]);
+        chain = new TacitBlocksV2(set, gov, SPEND_VK, turns, 120, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], hasher);
         turns.setLead(bob);
         vm.prank(carol);
         chain.force(abi.encodePacked(bytes32(0), ETH, uint8(0), hex"0b"));

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.37;
+pragma solidity 0.8.39;
 
 import {Test} from "forge-std/Test.sol";
 import {DeployTacitBlocksV2} from "../script/DeployTacitBlocksV2.s.sol";
 import {ZirenBlockVerifier, IZirenProofVerifier} from "../src/ZirenBlockVerifier.sol";
+import {TacitV2Hasher} from "../src/TacitV2Hasher.sol";
 
 /// The streaming shrink entry's shape: `begin`, then `step` for each segment, settle a proof, and `verify` reads what they recorded.
 contract StreamingEntry {
@@ -92,6 +93,12 @@ contract DeployTacitBlocksV2Test is Test {
         assertEq(p.zirenElf, bytes32(uint256(3)));
         assertEq(p.zirenVkey, bytes32(uint256(4)));
         assertEq(p.zirenEntry, bytes32(uint256(5)));
+        assertEq(p.hasher, bytes32(uint256(6)));
+    }
+
+    /// The exodus hasher's pin is the code this repository compiles for it: the deploy script refuses any other.
+    function test_theHasherPinIsTheCompiledHasher() public {
+        assertEq(address(new TacitV2Hasher()).codehash, vm.parseJsonBytes32(vm.readFile("programs/pins.json"), ".exodus.hasher_codehash"));
     }
 
     function test_aMissingOrZeroPinIsRefused() public {
@@ -99,6 +106,14 @@ contract DeployTacitBlocksV2Test is Test {
         d.readPins(_pins(bytes32(0)));
         vm.expectRevert();
         d.readPins('{"sp1": {"elf_sha256": "0x01", "vkey": "0x02"}, "ziren": {"elf_sha256": "0x03", "program_vkey": "0x04"}}');
+        vm.expectRevert();
+        d.readPins(
+            string.concat(
+                '{"sp1": {"elf_sha256": "', vm.toString(bytes32(uint256(1))), '", "vkey": "', vm.toString(bytes32(uint256(2))),
+                '"}, "ziren": {"elf_sha256": "', vm.toString(bytes32(uint256(3))), '", "program_vkey": "', vm.toString(bytes32(uint256(4))),
+                '", "entry_codehash": "', vm.toString(bytes32(uint256(5))), '"}}'
+            )
+        );
     }
 
     /// `programs/pins.json`'s shape, with the Ziren entry's code hash given.
@@ -106,7 +121,7 @@ contract DeployTacitBlocksV2Test is Test {
         return string.concat(
             '{"sp1": {"elf_sha256": "', vm.toString(bytes32(uint256(1))), '", "vkey": "', vm.toString(bytes32(uint256(2))),
             '"}, "ziren": {"elf_sha256": "', vm.toString(bytes32(uint256(3))), '", "program_vkey": "', vm.toString(bytes32(uint256(4))),
-            '", "entry_codehash": "', vm.toString(entry), '"}}'
+            '", "entry_codehash": "', vm.toString(entry), '"}, "exodus": {"hasher_codehash": "', vm.toString(bytes32(uint256(6))), '"}}'
         );
     }
 }

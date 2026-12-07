@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.37;
+pragma solidity 0.8.39;
 
 import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
 import {TacitBlocksV2} from "./TacitBlocksV2.sol";

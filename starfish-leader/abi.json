@@ -57,6 +57,11 @@
      "name": "caps",
      "type": "uint256[4]",
      "internalType": "uint256[4]"
+    },
+    {
+     "name": "hasher",
+     "type": "address",
+     "internalType": "contract ITacitV2Hasher"
     }
    ],
    "stateMutability": "nonpayable"
@@ -64,6 +69,19 @@
   {
    "type": "function",
    "name": "ASSETS",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "BIND_SETTLE",
    "inputs": [],
    "outputs": [
     {
@@ -167,6 +185,19 @@
   },
   {
    "type": "function",
+   "name": "EXODUS_AFTER",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
    "name": "FORCE_DELAY",
    "inputs": [],
    "outputs": [
@@ -187,6 +218,19 @@
      "name": "",
      "type": "address",
      "internalType": "address"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "HASHER",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "address",
+     "internalType": "contract ITacitV2Hasher"
     }
    ],
    "stateMutability": "view"
@@ -285,6 +329,19 @@
   {
    "type": "function",
    "name": "RECLAIM_AFTER",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "REVEAL_DELAY",
    "inputs": [],
    "outputs": [
     {
@@ -479,10 +536,94 @@
   },
   {
    "type": "function",
+   "name": "bind",
+   "inputs": [
+    {
+     "name": "secret",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    },
+    {
+     "name": "to",
+     "type": "address",
+     "internalType": "address"
+    }
+   ],
+   "outputs": [],
+   "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "bindings",
+   "inputs": [
+    {
+     "name": "",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "to",
+     "type": "address",
+     "internalType": "address"
+    },
+    {
+     "name": "committedAt",
+     "type": "uint40",
+     "internalType": "uint40"
+    },
+    {
+     "name": "boundAt",
+     "type": "uint40",
+     "internalType": "uint40"
+    },
+    {
+     "name": "paid",
+     "type": "bool",
+     "internalType": "bool"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
    "name": "cancelDrop",
    "inputs": [],
    "outputs": [],
    "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "commit",
+   "inputs": [
+    {
+     "name": "commitment",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "outputs": [],
+   "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "commits",
+   "inputs": [
+    {
+     "name": "",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "stateMutability": "view"
   },
   {
    "type": "function",
@@ -604,6 +745,148 @@
   },
   {
    "type": "function",
+   "name": "exit",
+   "inputs": [
+    {
+     "name": "owner",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    },
+    {
+     "name": "notes",
+     "type": "tuple[]",
+     "internalType": "struct TacitBlocksV2.ExodusNote[]",
+     "components": [
+      {
+       "name": "asset",
+       "type": "bytes32",
+       "internalType": "bytes32"
+      },
+      {
+       "name": "rho",
+       "type": "uint256[3]",
+       "internalType": "uint256[3]"
+      },
+      {
+       "name": "value",
+       "type": "uint256",
+       "internalType": "uint256"
+      },
+      {
+       "name": "position",
+       "type": "uint256",
+       "internalType": "uint256"
+      },
+      {
+       "name": "siblings",
+       "type": "bytes32[32]",
+       "internalType": "bytes32[32]"
+      },
+      {
+       "name": "lowValue",
+       "type": "bytes32",
+       "internalType": "bytes32"
+      },
+      {
+       "name": "lowNext",
+       "type": "bytes32",
+       "internalType": "bytes32"
+      },
+      {
+       "name": "lowIndex",
+       "type": "uint256",
+       "internalType": "uint256"
+      },
+      {
+       "name": "lowPath",
+       "type": "bytes32[32]",
+       "internalType": "bytes32[32]"
+      }
+     ]
+    }
+   ],
+   "outputs": [],
+   "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "exited",
+   "inputs": [
+    {
+     "name": "",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "",
+     "type": "bool",
+     "internalType": "bool"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "exodusHeld",
+   "inputs": [
+    {
+     "name": "",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "exodusNfRoot",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "exodusNfSize",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint64",
+     "internalType": "uint64"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "exodusNotes",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint64",
+     "internalType": "uint64"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
    "name": "force",
    "inputs": [
     {
@@ -614,6 +897,32 @@
    ],
    "outputs": [],
    "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "freeze",
+   "inputs": [
+    {
+     "name": "s",
+     "type": "bytes",
+     "internalType": "bytes"
+    }
+   ],
+   "outputs": [],
+   "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "frozen",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "bool",
+     "internalType": "bool"
+    }
+   ],
+   "stateMutability": "view"
   },
   {
    "type": "function",
@@ -986,6 +1295,25 @@
   },
   {
    "type": "function",
+   "name": "secretOf",
+   "inputs": [
+    {
+     "name": "",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
    "name": "stale",
    "inputs": [
     {
@@ -1149,6 +1477,44 @@
   },
   {
    "type": "event",
+   "name": "Bound",
+   "inputs": [
+    {
+     "name": "owner",
+     "type": "bytes32",
+     "indexed": true,
+     "internalType": "bytes32"
+    },
+    {
+     "name": "to",
+     "type": "address",
+     "indexed": true,
+     "internalType": "address"
+    },
+    {
+     "name": "committedAt",
+     "type": "uint256",
+     "indexed": false,
+     "internalType": "uint256"
+    }
+   ],
+   "anonymous": false
+  },
+  {
+   "type": "event",
+   "name": "Committed",
+   "inputs": [
+    {
+     "name": "commitment",
+     "type": "bytes32",
+     "indexed": true,
+     "internalType": "bytes32"
+    }
+   ],
+   "anonymous": false
+  },
+  {
+   "type": "event",
    "name": "Deposited",
    "inputs": [
     {
@@ -1218,6 +1584,68 @@
      "type": "uint256",
      "indexed": false,
      "internalType": "uint256"
+    }
+   ],
+   "anonymous": false
+  },
+  {
+   "type": "event",
+   "name": "Exited",
+   "inputs": [
+    {
+     "name": "owner",
+     "type": "bytes32",
+     "indexed": true,
+     "internalType": "bytes32"
+    },
+    {
+     "name": "nullifier",
+     "type": "bytes32",
+     "indexed": true,
+     "internalType": "bytes32"
+    },
+    {
+     "name": "asset",
+     "type": "bytes32",
+     "indexed": true,
+     "internalType": "bytes32"
+    },
+    {
+     "name": "units",
+     "type": "uint256",
+     "indexed": false,
+     "internalType": "uint256"
+    },
+    {
+     "name": "amount",
+     "type": "uint256",
+     "indexed": false,
+     "internalType": "uint256"
+    }
+   ],
+   "anonymous": false
+  },
+  {
+   "type": "event",
+   "name": "ExodusBegun",
+   "inputs": [
+    {
+     "name": "height",
+     "type": "uint256",
+     "indexed": true,
+     "internalType": "uint256"
+    },
+    {
+     "name": "noteRoot",
+     "type": "bytes32",
+     "indexed": false,
+     "internalType": "bytes32"
+    },
+    {
+     "name": "nfRoot",
+     "type": "bytes32",
+     "indexed": false,
+     "internalType": "bytes32"
     }
    ],
    "anonymous": false
@@ -1387,6 +1815,16 @@
   },
   {
    "type": "error",
+   "name": "AlreadyBound",
+   "inputs": []
+  },
+  {
+   "type": "error",
+   "name": "AlreadyExited",
+   "inputs": []
+  },
+  {
+   "type": "error",
    "name": "BadAddress",
    "inputs": [
     {
@@ -1424,6 +1862,11 @@
   },
   {
    "type": "error",
+   "name": "BadHasher",
+   "inputs": []
+  },
+  {
+   "type": "error",
    "name": "BadList",
    "inputs": [
     {
@@ -1432,6 +1875,11 @@
      "internalType": "uint8"
     }
    ]
+  },
+  {
+   "type": "error",
+   "name": "BadNote",
+   "inputs": []
   },
   {
    "type": "error",
@@ -1462,6 +1910,11 @@
   {
    "type": "error",
    "name": "BadRoot",
+   "inputs": []
+  },
+  {
+   "type": "error",
+   "name": "BadState",
    "inputs": []
   },
   {
@@ -1501,12 +1954,22 @@
   },
   {
    "type": "error",
+   "name": "BadWitness",
+   "inputs": []
+  },
+  {
+   "type": "error",
    "name": "DepositPending",
    "inputs": []
   },
   {
    "type": "error",
    "name": "DepositQueued",
+   "inputs": []
+  },
+  {
+   "type": "error",
+   "name": "Frozen",
    "inputs": []
   },
   {
@@ -1527,7 +1990,17 @@
   },
   {
    "type": "error",
+   "name": "NotBound",
+   "inputs": []
+  },
+  {
+   "type": "error",
    "name": "NotDepositor",
+   "inputs": []
+  },
+  {
+   "type": "error",
+   "name": "NotFrozen",
    "inputs": []
   },
   {

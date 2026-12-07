@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.37;
+pragma solidity 0.8.39;
 
 import {Verifier} from "./Groth16Verifier.sol";
 import {ISP1Verifier} from "../SP1BlockVerifier.sol";

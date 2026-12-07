@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.37;
+pragma solidity 0.8.39;
 
 import {TacitBlocksV2} from "../src/TacitBlocksV2.sol";
+import {TacitV2Hasher, ITacitV2Hasher} from "../src/TacitV2Hasher.sol";
 import {TacitV2Zap} from "../src/TacitV2Zap.sol";
 import {AcceptingVerifier, NoTurns, PermitToken, MockWstEth, MockDai, MockPermit2, Signatures, IBalance} from "./TacitV2PeripheryMocks.sol";
 
@@ -37,7 +38,7 @@ contract TacitV2ZapTest is Signatures {
         set[0] = address(new AcceptingVerifier());
         chain = new TacitBlocksV2(
             set, address(0x60F), bytes32(uint256(0x5bd)), new NoTurns(), 600, 10 minutes, address(tac), address(dai), address(wst),
-            bytes32(uint256(0xe0)), [NONE, NONE, NONE, NONE]
+            bytes32(uint256(0xe0)), [NONE, NONE, NONE, NONE], ITacitV2Hasher(address(new TacitV2Hasher()))
         );
         zap = new TacitV2Zap(chain, PERMIT2);
         alice = vm.addr(ALICE_PK);

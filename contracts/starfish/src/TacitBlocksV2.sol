@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.37;
+pragma solidity 0.8.39;
 
 import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
 import {ERC20} from "solady/tokens/ERC20.sol";
+import {ITacitV2Hasher} from "./TacitV2Hasher.sol";
 
 /// @notice The TAC that replaces TAC in this chain after `TacitBlocksV2.switchTac`: its whole supply, the old TAC the chain held at
 ///         the switch, is minted once to the chain, and nothing can mint more.
@@ -41,8 +42,10 @@ interface ITurns {
 ///         is worth above the least is a tip, which the block pays out as an exit to the address it names beside its time (word
 ///         12) or leaves in the pool where it names none; deposits named by their spend's body hash, so nothing here is tied to
 ///         BN254; deposits that name who gets a reclaim, kept by their record and that address; an optional cap on what the chain
-///         holds of each asset for its notes, which its genesis state commits; and no hops, locks, TAC inbox, moves to a successor or
-///         blobs. The block program is `contracts/starfish/block` (tacit-block-v2), the spend relation `contracts/starfish/spend`.
+///         holds of each asset for its notes, which its genesis state commits; an exodus (`freeze`) that lets every note out with no
+///         proof system once no block has landed for EXODUS_AFTER while a queued entry stayed overdue for all of it; and no hops,
+///         locks, TAC inbox, moves to a successor or blobs. The block program is `contracts/starfish/block` (tacit-block-v2), the
+///         spend relation `contracts/starfish/spend`.
 ///
 ///         Governance (the ops multisig) may only: switch TAC once, at once (`switchTac`: if the bridge that mints TAC on
 ///         Ethereum is ever exploited, the chain moves to a new TAC whose supply is what the chain owes in TAC, minted to itself,
@@ -51,7 +54,10 @@ interface ITurns {
 ///         first, and drops the first verifier only from a retired chain that is stuck (`stuck`: no block for STUCK_AFTER while a
 ///         queued entry stayed overdue for all of it, so a verifier that refuses every block cannot freeze funds, while an idle
 ///         chain keeps its hash-based leg); and retire the chain to a successor once (deposits stop; blocks and exits go on). It
-///         can never add a verifier, move funds or change what a block may do.
+///         can never add a verifier, move funds or change what a block may do. After a freeze every one of these may still be called
+///         and none reaches the exodus: no block lands to need a verifier, retiring only stops deposits that have stopped already,
+///         and a TAC switch pays the rest of every TAC exit, credit and reclaim in the new TAC at the share of the pool that the
+///         freeze fixed. Nothing governance can call changes a binding, an exit or what one pays.
 contract TacitBlocksV2 {
     bytes internal constant LIST_DOMAIN = "tacit-v2-list";
     bytes internal constant MEMO_DOMAIN = "tacit-v2-memo";
@@ -99,6 +105,16 @@ contract TacitBlocksV2 {
     /// @notice How long a scheduled verifier drop waits, and how long the chain must have been stuck to drop the first verifier.
     uint256 public constant DROP_DELAY = 7 days;
     uint256 public constant STUCK_AFTER = 7 days;
+    /// @notice Exodus: how long the chain must have gone without a landing, while its oldest queued entry stayed overdue, before
+    ///         anyone may freeze it; how old a commitment must be before it binds; and how old a binding must be before it pays.
+    uint256 public constant EXODUS_AFTER = 30 days;
+    uint256 public constant REVEAL_DELAY = 1 hours;
+    uint256 public constant BIND_SETTLE = 1 days;
+    /// @dev The block program's state bytes (`State::to_bytes`) and where the freeze reads them: the note root and count, the
+    ///      nullifier tree's root and record count, and each asset's pool and shares (u64 each, big-endian, in asset order).
+    uint256 internal constant STATE_LEN = 2296;
+    uint256 internal constant STATE_NF = 1064;
+    uint256 internal constant STATE_POOLS = 2200;
 
     address internal immutable V0;
     address internal immutable V1;
@@ -127,6 +143,8 @@ contract TacitBlocksV2 {
     uint64 public immutable TAC_CAP;
     uint64 public immutable DAI_CAP;
     uint64 public immutable WSTETH_CAP;
+    /// @notice The exodus hashes (`TacitV2Hasher`): the spend relation's Poseidon2 and the nullifier tree's SHA-256 compression.
+    ITacitV2Hasher public immutable HASHER;
 
     bytes32 public state;
     bytes32 public noteRoot;
@@ -174,8 +192,36 @@ contract TacitBlocksV2 {
     uint64 public dropAt;
     /// @notice The successor this chain was retired to; address(0) while deposits are open.
     address public successor;
+    /// @notice Whether the chain is frozen for its exodus (`freeze`): no block lands and nothing comes in, ever again.
+    bool public frozen;
     /// @notice The TAC the chain takes and pays: `TAC` until `switchTac`, then the `SwitchedTac` it made.
     address public tacToken;
+
+    /// @notice The frozen state's note count, nullifier tree root and nullifier record count, which every exit is checked against
+    ///         (with `noteRoot`, set from the same state).
+    uint64 public exodusNotes;
+    uint64 public exodusNfSize;
+    bytes32 public exodusNfRoot;
+    /// @notice What the freeze set aside for each asset's notes, in base units: its pool's worth, or what the chain held beyond its
+    ///         pending deposits and credits where that was less. Every exit of the asset pays this share of the pool's worth.
+    mapping(bytes32 => uint256) public exodusHeld;
+    /// @notice When each commitment (`commit`) was first made.
+    mapping(bytes32 => uint256) public commits;
+
+    /// Where an owner's notes exit to: the address, when the commitment it was revealed from was made, when it was bound, and
+    /// whether any of the owner's notes has paid (which fixes it).
+    struct Binding {
+        address to;
+        uint40 committedAt;
+        uint40 boundAt;
+        bool paid;
+    }
+
+    /// @notice Each owner key's binding, and the spend secret its binding revealed.
+    mapping(bytes32 => Binding) public bindings;
+    mapping(bytes32 => bytes32) public secretOf;
+    /// @notice Nullifiers of the notes that have exited.
+    mapping(bytes32 => bool) public exited;
 
     bool private transient locked;
 
@@ -191,6 +237,10 @@ contract TacitBlocksV2 {
     event VerifierDropped(uint8 indexed index, address verifier);
     event Retired(address indexed successor);
     event TacSwitched(address indexed token, uint256 supply);
+    event ExodusBegun(uint256 indexed height, bytes32 noteRoot, bytes32 nfRoot);
+    event Committed(bytes32 indexed commitment);
+    event Bound(bytes32 indexed owner, address indexed to, uint256 committedAt);
+    event Exited(bytes32 indexed owner, bytes32 indexed nullifier, bytes32 indexed asset, uint256 units, uint256 amount);
 
     error Reentered();
     error BadVerifierSet();
@@ -228,6 +278,15 @@ contract TacitBlocksV2 {
     error Retired_();
     error Switched();
     error BadFeeTo();
+    error BadHasher();
+    error Frozen();
+    error NotFrozen();
+    error BadState();
+    error AlreadyBound();
+    error NotBound();
+    error AlreadyExited();
+    error BadNote();
+    error BadWitness();
 
     /// @notice The lists a block publishes, in the block program's committed order: the new notes' leaves (32 bytes each) and
     ///         their memos (MEMO_LEN bytes each), nullifiers, anchors, deposits (128 bytes each) and exits (96); and, which the block
@@ -242,6 +301,21 @@ contract TacitBlocksV2 {
         bytes deposits;
         bytes exits;
         address[] refunds;
+    }
+
+    /// One note's exit (`exit`): its opening (asset, rho, value in shares) and position, its 32 siblings in the frozen note tree
+    /// (bottom up), and the frozen nullifier tree's record just below its nullifier (value, next value, index, 32-level path),
+    /// which shows the nullifier never entered: the note was never spent.
+    struct ExodusNote {
+        bytes32 asset;
+        uint256[3] rho;
+        uint256 value;
+        uint256 position;
+        bytes32[32] siblings;
+        bytes32 lowValue;
+        bytes32 lowNext;
+        uint256 lowIndex;
+        bytes32[32] lowPath;
     }
 
     modifier nonReentrant() {
@@ -261,6 +335,7 @@ contract TacitBlocksV2 {
     /// @param emptyNoteRoot The empty note tree's root under the relation's hash, which the block program's genesis state uses.
     /// @param caps The most base units of each asset the chain holds for its notes, in asset order (type(uint256).max for none), each
     ///        counted in whole value units and at most u64's (the block program's counts).
+    /// @param hasher The exodus hashes (`TacitV2Hasher`), whose code hash the deploy script checks against programs/pins.json.
     constructor(
         address[] memory verifiers_,
         address governance,
@@ -272,7 +347,8 @@ contract TacitBlocksV2 {
         address dai,
         address wsteth,
         bytes32 emptyNoteRoot,
-        uint256[4] memory caps
+        uint256[4] memory caps,
+        ITacitV2Hasher hasher
     ) {
         uint256 n = verifiers_.length;
         if (n == 0 || n > 4) revert BadVerifierSet();
@@ -289,6 +365,8 @@ contract TacitBlocksV2 {
         if (tac.code.length == 0 || dai.code.length == 0 || wsteth.code.length == 0) revert BadToken();
         if (tac == dai || tac == wsteth || dai == wsteth) revert BadToken();
         if (emptyNoteRoot == bytes32(0)) revert BadRoot();
+        if (address(hasher).code.length == 0) revert BadHasher();
+        HASHER = hasher;
         V0 = verifiers_[0];
         V1 = n > 1 ? verifiers_[1] : address(0);
         V2 = n > 2 ? verifiers_[2] : address(0);
@@ -433,6 +511,7 @@ contract TacitBlocksV2 {
     ///         escrow can deposit for someone; it must be an address that can pass a reclaim on, not this contract or a token it
     ///         holds. The deposit is kept by its record and `refund`: one that copies another's record is its own deposit.
     function deposit(bytes32 asset, uint256 shareCount, uint256 amount, bytes32 body, address refund) external payable nonReentrant {
+        if (frozen) revert Frozen();
         if (successor != address(0)) revert Retired_();
         if (refund == address(0) || _deadEnd(refund)) revert BadAddress(0);
         bytes32 key = depositKey(asset, shareCount, amount, body, refund);
@@ -461,13 +540,16 @@ contract TacitBlocksV2 {
 
     /// @notice Sends a deposit no block has taken in within RECLAIM_AFTER back to its refund address, unless an entry its
     ///         depositor queued to take it in is still ahead of the chain. Anyone may call it. A deposit whose amount no longer
-    ///         buys its shares at the chain's rate goes back at once (no block can take it in: no block lowers a rate).
+    ///         buys its shares at the chain's rate goes back at once (no block can take it in: no block lowers a rate), and so does
+    ///         every pending deposit once the chain is frozen.
     function reclaim(bytes32 asset, uint256 shareCount, uint256 amount, bytes32 body, address refund) external nonReentrant {
         bytes32 key = keccak256(abi.encode(asset, shareCount, body, amount, refund));
         Pending memory p = pending[key];
         if (p.refund == address(0)) revert NotPending();
-        if (block.timestamp < uint256(p.madeAt) + RECLAIM_AFTER && !stale(asset, shareCount, amount)) revert TooSoon();
-        if (p.forced > queueDone) revert DepositQueued();
+        if (!frozen) {
+            if (block.timestamp < uint256(p.madeAt) + RECLAIM_AFTER && !stale(asset, shareCount, amount)) revert TooSoon();
+            if (p.forced > queueDone) revert DepositQueued();
+        }
         delete pending[key];
         pendingIn[asset] -= amount;
         _pay(asset, refund, amount * UNIT);
@@ -543,6 +625,7 @@ contract TacitBlocksV2 {
     ///         nullifiers, outputs, memos, values, deposit and exit are linked on Ethereum to one another and to the address that
     ///         posts it, where a spend handed to a leader is seen whole only by whoever proves its block.
     function force(bytes calldata payload) external nonReentrant {
+        if (frozen) revert Frozen();
         if (payload.length < FORCED_HEADER || payload.length > MAX_FORCED_LEN) revert BadPayload();
         bytes32 anchor = bytes32(payload[0:32]);
         if (anchor != bytes32(0) && !knownRoot[anchor]) revert UnknownAnchor(anchor);
@@ -584,6 +667,7 @@ contract TacitBlocksV2 {
     ///         meanwhile, so whoever proves one leaves margins: no deposit near RECLAIM_AFTER (anyone may reclaim it then), a time it
     ///         can land within, and no more than it can land before its turn ends. A block that is refused is proven again.
     function land(bytes calldata publicValues, bytes[] calldata proofs, Lists calldata lists) external nonReentrant {
+        if (frozen) revert Frozen();
         // the leader of the turn lands until WINDOW passes with no block; in its turn, while a queued entry has waited FORCE_DELAY +
         // WINDOW (`backlogged`), anyone may land, and only a block that reaches past that entry
         bool backlog;
@@ -701,6 +785,115 @@ contract TacitBlocksV2 {
         address token = tokenOf(asset);
         if (token == address(0)) SafeTransferLib.forceSafeTransferETH(to, amount);
         else SafeTransferLib.safeTransfer(token, to, amount);
+    }
+
+    // ──────────────────── exodus ────────────────────
+
+    /// @notice Freezes the chain for its exodus, once and for good; anyone may call it once no block has landed for EXODUS_AFTER and
+    ///         the oldest entry still queued has been overdue (FORCE_DELAY old) for all of EXODUS_AFTER: there was demand and no one
+    ///         served it, which an idle chain never shows. `s` is the last state's bytes (the block program's `State::to_bytes`),
+    ///         checked against `state`; the freeze keeps its note root and count, its nullifier tree's root and record count, and each
+    ///         asset's pool and shares, and sets aside for each asset's notes its pool's worth, or what the chain holds of the asset
+    ///         beyond its pending deposits and credits where that is less. From then on no block lands and nothing is deposited or
+    ///         queued; pending deposits go back at once (`reclaim`), credits are withdrawn as ever, and each note leaves on its own
+    ///         (`commit`, `bind`, `exit`).
+    function freeze(bytes calldata s) external {
+        if (frozen) revert Frozen();
+        if (
+            block.timestamp < uint256(lastLanded) + EXODUS_AFTER || queueDone >= queued
+                || block.timestamp < queuedAt[queueDone] + FORCE_DELAY + EXODUS_AFTER
+        ) revert NotStuck();
+        if (s.length != STATE_LEN || sha256(abi.encodePacked(STATE_DOMAIN, s)) != state) revert BadState();
+        frozen = true;
+        noteRoot = bytes32(s[0:32]);
+        exodusNotes = uint64(bytes8(s[32:40]));
+        exodusNfRoot = bytes32(s[STATE_NF:STATE_NF + 32]);
+        exodusNfSize = uint64(bytes8(s[STATE_NF + 32:STATE_NF + 40]));
+        for (uint256 a; a < ASSETS; ++a) {
+            bytes32 asset = bytes32(a + 1);
+            uint256 off = STATE_POOLS + 16 * a;
+            uint64 pool = uint64(bytes8(s[off:off + 8]));
+            pools[asset] = Pool(pool, uint64(bytes8(s[off + 8:off + 16])));
+            address token = tokenOf(asset);
+            uint256 balance = token == address(0) ? address(this).balance : SafeTransferLib.balanceOf(token, address(this));
+            uint256 kept = pendingIn[asset] * UNIT + totalOwed[asset];
+            uint256 held = balance > kept ? balance - kept : 0;
+            uint256 worth = uint256(pool) * UNIT;
+            exodusHeld[asset] = held < worth ? held : worth;
+        }
+        emit ExodusBegun(height, noteRoot, exodusNfRoot);
+    }
+
+    /// @notice Commits to binding a spend secret's notes to an address: `commitment` is keccak256(abi.encode(address(this), secret,
+    ///         to)), the chain's address, the secret and the address, each a 32-byte word. Anyone may commit at any time, before the
+    ///         freeze or after it; only the first time a commitment is made counts. It reveals nothing.
+    function commit(bytes32 commitment) external {
+        if (commits[commitment] == 0) commits[commitment] = block.timestamp;
+        emit Committed(commitment);
+    }
+
+    /// @notice After the freeze, binds the notes of the owner key `secret` gives (`owner_of`) to `to`: anyone may reveal a
+    ///         commitment made at least REVEAL_DELAY before. It binds an owner bound to nothing, or replaces a binding made from a later
+    ///         commitment while none of the owner's notes has paid, so one who copies a secret off a pending reveal comes too late
+    ///         to bind it, and one whose binding was overtaken by a copier's takes it back with the earlier commitment. `to` must be
+    ///         an address that can pass a payout on: not zero, this contract or a token it holds.
+    function bind(bytes32 secret, address to) external {
+        if (!frozen) revert NotFrozen();
+        if (to == address(0) || _deadEnd(to)) revert BadAddress(0);
+        uint256 t = commits[keccak256(abi.encode(address(this), secret, to))];
+        if (t == 0 || block.timestamp < t + REVEAL_DELAY) revert TooSoon();
+        bytes32 owner = HASHER.ownerOf(secret);
+        Binding memory b = bindings[owner];
+        if (b.to != address(0) && (b.paid || t >= b.committedAt)) revert AlreadyBound();
+        bindings[owner] = Binding(to, uint40(t), uint40(block.timestamp), false);
+        secretOf[owner] = secret;
+        emit Bound(owner, to, t);
+    }
+
+    /// @notice After the freeze, pays out unspent notes of `owner` to the address it is bound to, once the binding is BIND_SETTLE
+    ///         old; anyone may send it, with one note or many. Each note must be in the frozen note tree at its position under the
+    ///         opening given, and its nullifier, `nullifier(secret, position)`, neither in the frozen nullifier tree nor exited. A
+    ///         note pays its shares at the frozen pool's rate, value × (pool + VIRTUAL) / (shares + VIRTUAL) value units rounded
+    ///         down, with no fee, scaled by the share of the pool's worth the freeze set aside (all of it unless the chain held
+    ///         less), credited to `owed` for `withdraw`. The first payout fixes the binding.
+    function exit(bytes32 owner, ExodusNote[] calldata notes) external {
+        if (!frozen) revert NotFrozen();
+        Binding storage b = bindings[owner];
+        address to = b.to;
+        if (to == address(0) || block.timestamp < uint256(b.boundAt) + BIND_SETTLE) revert NotBound();
+        if (notes.length == 0) revert BadValue();
+        bytes32 secret = secretOf[owner];
+        for (uint256 i; i < notes.length; ++i) {
+            _exit(owner, secret, to, notes[i]);
+        }
+        b.paid = true;
+    }
+
+    function _exit(bytes32 owner, bytes32 secret, address to, ExodusNote calldata n) internal {
+        bytes32 asset = n.asset;
+        if (!_isAsset(asset)) revert BadAsset(asset);
+        if (n.value == 0) revert BadValue();
+        if (n.position >= exodusNotes) revert BadNote();
+        bytes32 nf = HASHER.nullifier(secret, n.position);
+        if (exited[nf]) revert AlreadyExited();
+        if (HASHER.noteRoot(HASHER.leaf(owner, n.rho, uint256(asset), n.value), n.position, n.siblings) != noteRoot) revert BadNote();
+        // the record just below the nullifier is in the frozen tree and points past it: the nullifier never entered
+        if (
+            n.lowIndex >= exodusNfSize || n.lowValue >= nf || (n.lowNext != 0 && nf >= n.lowNext)
+                || HASHER.nfRoot(n.lowValue, n.lowNext, n.lowIndex, n.lowPath) != exodusNfRoot
+        ) revert BadWitness();
+        exited[nf] = true;
+        Pool memory p = pools[asset];
+        uint256 v = _virtual(asset);
+        uint256 units = n.value * (uint256(p.pool) + v) / (uint256(p.shares) + v);
+        // what every exit takes is counted out of what the chain holds for the asset's notes, so the exits of an asset never pay more
+        // than its pool's worth, nor touch a pending deposit or a credit
+        if (units > inChain[asset]) revert Insolvent();
+        inChain[asset] -= units;
+        uint256 amount = p.pool == 0 ? 0 : units * exodusHeld[asset] / p.pool;
+        owed[asset][to] += amount;
+        totalOwed[asset] += amount;
+        emit Exited(owner, nf, asset, units, amount);
     }
 
     /// @dev The outputs list hash, `_listHash(1, n, leaf ‖ memo hash for each output)`, built in one buffer past the free memory

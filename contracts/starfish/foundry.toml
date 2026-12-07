@@ -5,7 +5,7 @@ out = "out"
 cache_path = "cache"
 libs = ["../lib"]
 remappings = ["forge-std/=../lib/forge-std/src/", "solady/=../lib/solady/src/"]
-solc = "0.8.37"
+solc = "0.8.39"
 evm_version = "prague"
 optimizer = true
 via_ir = true

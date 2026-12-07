@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.37;
+pragma solidity 0.8.39;
 
 import {Script, console} from "forge-std/Script.sol";
 import {TacitBlocksV2, ITurns} from "../src/TacitBlocksV2.sol";
+import {TacitV2Hasher, ITacitV2Hasher} from "../src/TacitV2Hasher.sol";
 import {ZirenBlockVerifier, IZirenProofVerifier} from "../src/ZirenBlockVerifier.sol";
 import {SP1BlockVerifier, ISP1Verifier} from "../src/SP1BlockVerifier.sol";
 import {SP1Verifier as SP1Groth16V610} from "../test/sp1-v6.1.0/v6.1.0/SP1VerifierGroth16.sol";
@@ -63,6 +64,7 @@ contract LandBlock is Script {
             set[1] = address(new SP1BlockVerifier(sp1, sp1Key == bytes32(0) ? bytes32(uint256(1)) : sp1Key));
             ITurns turns = new NoTurns();
             address[3] memory tokens = [address(new NoToken()), address(new NoToken()), address(new NoToken())];
+            ITacitV2Hasher hasher = ITacitV2Hasher(address(new TacitV2Hasher()));
             vm.stopBroadcast();
             vm.startBroadcast(vm.envUint("LANDER_KEY"));
             uint256 none = type(uint256).max;
@@ -77,7 +79,8 @@ contract LandBlock is Script {
                 tokens[1],
                 tokens[2],
                 vm.parseJsonBytes32(json, ".emptyRoot"),
-                [none, none, none, none]
+                [none, none, none, none],
+                hasher
             );
             vm.stopBroadcast();
             require(address(chain) == lander, "not the contract the block was built for");
