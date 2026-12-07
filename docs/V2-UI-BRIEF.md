@@ -1,0 +1,273 @@
+# tacit.finance on TacitBlocks v2: design and UI brief
+
+For the design and UI team that reworks tacit.finance around the new pool (TacitBlocks v2). Written 2026-12-07 by the v2 lead for z.
+
+**This brief and the work it asks for are local only.** It lives on the local branch `starfish-spec`, which holds the whole v2 stack.
+Nothing from it is pushed, deployed, posted or shown outside this machine until z says so. Read "Branch and commits" before the first commit.
+
+## 1. What we are doing
+
+The ETH side of tacit.finance moves onto TacitBlocks v2, and the site handles the move for the user. Bitcoin moves to v2 later. Until
+then the Bitcoin side keeps a short list of features.
+
+- **New money goes to v2.** Every new ETH deposit on the landing page's tile goes into the v2 pool, and so does every deposit made
+  anywhere else on the site.
+- **Sends go through v2.** A send hops into v2 by default. A user who wants to stay where they are keeps a quiet option to send within
+  the earlier pool.
+- **Earlier balances find their way over.** The site finds the user's ETH in the earlier pools and offers a one-step move into v2.
+  It nudges, and never forces. An earlier balance always stays withdrawable.
+- **Kept on the earlier pool for now:** the confidential pool's farm and swap, for ETH and SPX only (SPX is the largest deposit there),
+  including the SPX shield flow.
+- **Everything else nudges into v2**, Tacit pay above all.
+- **Bitcoin side, for now:**
+  - TAC silent payments and silent BTC sends are the focus.
+  - Kept: the TAC slow and fast bridges, and the ETH↔BTC atomic swap (small amounts).
+  - All of these are phased out later, as Bitcoin comes to v2.
+- **Stealth addresses become part of v2** (section 6): paying anyone privately out of v2, and anyone paying into v2 privately.
+- **Simpler overall.** Fewer tabs, fewer assets and fewer choices on the ETH side. The user sees one pool and one balance per asset.
+
+The user should not need to know that v1 and v2 exist. No version numbers in the main UI. Where the earlier pool has to be named, call it
+"your earlier balance" or "previous pool", never "v1", "classic" or "legacy". The word "classic" already names another page, which is out
+of scope.
+
+## 2. What v2 is, as far as the UI is concerned
+
+Full spec: `docs/TACITBLOCKS-V2.md` (read "What it is", "Changed", "Forced spends", "Moving in", "Zaps", "The wallet").
+
+- **Assets:** ETH, TAC, DAI and wstETH (asset ids 1 to 4).
+  - Notes count shares of that asset's pool, and a share's value only rises.
+  - The wallet shows values in the asset; it converts shares at the current rate.
+- **Fees:**
+  - Every spend of notes pays a small least fee in shares that stays with holders: 0.00001 ETH, 0.002 TAC, 0.02 DAI, 0.00001 wstETH.
+  - On top of that, a tip pays the leader, who pays the gas; the node quotes it (`GET /fee`).
+  - An exit leaves 0.1% in the pool.
+  - Show one fee number with a breakdown on tap.
+- **Caps.** Each asset's pool has a cap fixed at deployment (a pilot amount, still to be set). Read it live from `GET /fee` (`cap`), not
+  from a constant. A deposit that would pass the cap waits, and its depositor can take it back after 7 days. Show the room left, and stop
+  a deposit that doesn't fit before the user signs.
+- **Deposits.** One transaction:
+  - ETH: the chain's `deposit` with value.
+  - TAC and wstETH: an EIP-2612 permit to the zap.
+  - DAI: DAI's own permit, which has a different shape from EIP-2612; the zap has a function just for it.
+  - Any token: Permit2 for an exact amount.
+  - ETH can also go in as wstETH (`depositEthAsWsteth`).
+  - The wallet builds the deposit spend first. Its body fixes the amount, so the call takes no free amount.
+  - A deposit names a refund address, which gets the deposit back if no block takes it in. The default is a fresh address, not the
+    connected wallet's (section 6).
+- **Sends and exits.**
+  - The wallet (`contracts/starfish/wallet`, browser bindings in `wasm.rs`) scans, builds and proves the spend on the device, and hands
+    the bytes to the node (`POST /spend`), whose leader puts it in a block.
+  - An exit pays an Ethereum address when its block lands.
+  - Typical time to a block is minutes. Show "sent, waiting for a block", then "in block N".
+  - Refuse any protocol contract as an exit, refund or reclaim destination: every address in section 3, the box contract's boxes,
+    the tokens, and the earlier pools' contracts. Money sent there is lost, and the contracts can't refuse every case themselves.
+- **If the leader ignores a spend:** the user can post it to the forced queue (`TacitBlocksV2.force`, payload from `POST /forced`).
+  Every block must take it within the force delay (1 hour at launch). The UI offers this after a spend has waited past a threshold, as
+  "Send it yourself" (a public Ethereum transaction that costs gas). It is the user's guarantee and should be easy to find, never in
+  the way.
+- **Moving in from the earlier pools: deposit boxes (`TacitV2Boxes`).**
+  1. The wallet takes its next box: an address from the seed and an index (`new_box`).
+  2. The earlier pool's withdrawal pays that address with a plain transfer.
+  3. Once the payout has landed, the wallet signs a completion (`complete_box`), and anyone can send it; the tip in the signature pays
+     whoever does.
+  4. A box can also be reclaimed to any address at any time with a signature (`reclaim_box`). Nothing is ever stuck in a box.
+  - The move is public: the earlier pool's withdrawal and the box's completion are linked on chain. Say that once, plainly, where the
+    user starts a move.
+- **Exodus.** If the chain ever stops for good, there is a way out that needs no proofs: being built now, with its UI to come later.
+  Leave room for a "recover my funds" path in the account area. Don't build it yet.
+
+## 3. Contract addresses (CREATE3, the same on every chain)
+
+These are fixed now and deployed later by the lead, through CreateX, from the protocol's deployer. The addresses follow from the salts
+alone, so they hold whatever the constructor arguments turn out to be. Nothing is deployed at them yet. Wire them through the deployment
+config as the other pools are, behind a flag that is off until z turns v2 on.
+
+| Contract | Address | What the UI does with it |
+|---|---|---|
+| TacitBlocksV2 (the chain) | `0x0000000000000c9e1d42cbd694a1dd3715e22d83` | ETH deposits, forced spends, reclaiming a waiting deposit, reading caps and state |
+| TacitV2Zap | `0x0000000000002b78a4b9cdfc4578cd47576b6d16` | Token deposits with a permit (TAC, DAI, wstETH), ETH as wstETH |
+| TacitV2Boxes | `0x000000000000405778dce503380cfc52cd3b4116` | Box addresses (`boxOf`), completions and reclaims (moving in, private receive) |
+| ZirenBlockVerifier | `0x000000000001a487b4bf52ac31f5f678f6375644` | None (verifier) |
+| SP1BlockVerifier | `0x0000000000014948b52365a4bf3456aa6cd4a5a1` | None (verifier) |
+| SP1VerifierPraxis | `0x0000000000018f42cc24fb231a34e79ab7a88ff4` | None (verifier) |
+| FixedTurns (leader turns) | `0x000000000001d9435df37952cec1fa0745303698` | None |
+| KoalaBearPoseidon2 (exodus hash) | `0x000000000001ff6d6228b14c7120565e801fbc0e` | Later, for the exodus path |
+| Ziren shrink verifier | `0x00000000000142412d89f92d9bb215f96cf8741d` | None (verifier) |
+
+Each address was checked against the live CreateX (`computeCreate3Address`) on Ethereum on 2026-12-07, and none has code yet.
+
+- Box addresses are not in this table: each is CREATE2 by TacitV2Boxes from (asset, owner), computed with `boxOf` or by the wallet.
+- External contracts the UI already knows stay as they are: Permit2, the TAC, DAI and wstETH tokens, the ERC-5564 Announcer
+  `0x55649E01B5Df198D18D95b5cc5051630cfD45564`, and the ERC-6538 registry `0x6538E6bf4B0eBd30A8Ea093027Ac2422ce5d6538`.
+
+## 4. Page by page
+
+### Landing page ETH tile
+- A deposit goes to v2: build the deposit spend in the wallet, then send `deposit{value}` to the chain.
+- One amount field, the fee line, the cap's room left, and one button.
+- After it lands, the balance shows in the v2 account.
+- If the user has an earlier balance, a quiet line under the tile says so and offers the move (below).
+- Today's 1 ETH per-deposit limit belongs to the earlier pool and doesn't carry over: v2 has its own caps (section 2).
+
+### Send
+- **Default: v2.**
+  - From a v2 balance, it's a private send inside v2 to a v2 recipient, or an exit to an Ethereum address (a one-time address where
+    the recipient has one; section 6).
+  - From an earlier balance, the send first moves the money into v2 through a box (same flow as "Move to v2"), then sends. Show it as
+    one action with two steps and their progress.
+- **Option: "Keep it in the previous pool".** A small toggle or link, off by default, shown only when the user has an earlier
+  balance. It runs today's send unchanged.
+- Recipient field: a v2 receive code, an Ethereum address, an ENS name, or a stealth meta-address (`st:eth:0x…`). Detect which, and say
+  in a few words what will happen.
+
+### Tacit pay (`/pay/`, `/pay/eth/`)
+- Moves to v2. Payment links and requests pay into v2:
+  - a payer already in v2 sends a private note;
+  - a payer outside pays a one-time box address (section 6).
+- Existing pay balances get the earlier-balance treatment: a move-to-v2 card, and withdrawals kept working.
+
+### Earlier balances: find and move
+- One place, in the account area, lists every earlier balance the wallet can find: ETH in the earlier confidential pool, ETH in the pay
+  pool, tETH, and Tacit chain TAC. Each shows its amount and has a "Move to v2" button and a plain "Withdraw" link.
+- **Move to v2:**
+  1. take the next box of the asset;
+  2. run the earlier pool's withdrawal to that box address, with the existing withdrawal code and the box as recipient;
+  3. wait for it to land;
+  4. sign the completion and hand it to the leader or keeper.
+- Show each step and survive a reload in the middle: the box index and the stage are kept on the device, and the box address can always
+  be found again from the seed.
+- **Nudges:** a dismissible banner on the pages where earlier balances live, and the line on the landing tile. No modal blocks anything,
+  and no countdown.
+
+### Confidential pool farm and swap (kept, ETH and SPX only)
+- The swap tab and the farm/earn tab stay for ETH and SPX, including the SPX shield.
+- Other assets in those tabs: withdraw-only (the button to take money out stays; the rest goes).
+- A short line in the earn tab points to v2 for everything else.
+
+### Everything else on the ETH side
+- Features not named above go withdraw-only where users may hold money, and are hidden where they can't.
+- List each one you hide or narrow in your report, with the file and the reason.
+
+### Bitcoin side
+- **Focus:**
+  - TAC silent payments (sending TAC to and from silent-payment addresses);
+  - silent BTC sends (BIP-352).
+- **Kept:**
+  - the TAC slow bridge and fast bridge;
+  - the ETH↔BTC atomic swap. Keep its amounts small, with today's limits shown plainly.
+- **Everything else on the Bitcoin side:** withdraw- or exit-only where a user may hold a balance (Bitcoin shielded pool notes, for
+  example, must stay exitable), hidden otherwise.
+- A line on the Bitcoin pages says Bitcoin is coming to v2. It makes no date promise.
+
+## 5. Design direction
+
+- **Keep the logos and animations.** Calm, not flashy; "less tacky" never means removing them.
+- **Copy:**
+  - no hedging copy, disclaimers or footnotes that undercut the page;
+  - say what happens in plain words;
+  - where a user should know something (a move is public, an exit's amount is public), say it once, short, at the point of action.
+- **Page titles** follow the existing convention (see the new-page checklist).
+- **Phones first.** Every flow works at phone width with no sideways scrolling.
+- **One balance per asset.** The account shows each asset once. Its earlier part, if any, sits underneath with the move action.
+- **Progress over spinners.** Every multi-step flow (move, box completion, forced spend) shows where it is, survives a reload and says
+  what to do if it stalls.
+- Start from the existing tokens and components; don't make a second design system.
+
+## 6. Stealth addresses in v2
+
+The site already has stealth withdrawals and Private receive on the earlier system:
+- ERC-5564 one-time exits, scheme 1, and post-quantum ERC-8441 scheme 3 behind flags;
+- an ERC-6538 registry;
+- the leader announces exits through the ERC-5564 Announcer;
+- the inbox finds payments; an ETH sweep;
+- see `docs/STEALTH-WITHDRAW.md` and `dapp/stealth-*.js`.
+
+v2 should make this the normal way money enters and leaves privately.
+
+**Paying out of v2 to anyone (stealth exit).**
+- The send flow exits to a one-time address derived from the recipient's registered meta-address, instead of to their public address,
+  whenever the recipient has one.
+- Prefer scheme 3 (post-quantum, which fits v2) when the recipient has registered it, else scheme 1.
+- The leader announces the exit. That needs v2 node and leader support, which the lead is adding. Until it lands, show the stealth option
+  disabled with "coming soon".
+- Any ERC-5564 wallet finds the payment.
+
+**Receiving into v2 from anyone (Private receive, v2).**
+- **A payer who is in v2:** a private note to the recipient's v2 receive code. Best case: nothing public at all.
+- **A payer outside v2, with a plain wallet or an exchange:** a fresh deposit box address, one per payer or per request, as a QR and a
+  link.
+  - The money sits at that address until the recipient's wallet signs its completion into v2. No gas for the recipient: the
+    completion's tip pays whoever sends it.
+  - The wallet watches its next few box indices per asset (a gap limit, as an HD wallet does) to notice payments.
+  - Each box index is used once.
+- **A payer with a stealth-aware wallet** (our own app, when paying someone's meta-address): pay the box of the one-time address,
+  `boxOf(asset, oneTimeAddress)`, instead of the one-time address itself.
+  - The recipient's one-time key then signs the box's completion: gasless, for any of the four assets, straight into v2.
+  - Announce it as a normal ERC-5564 announcement of the one-time address. The recipient's inbox checks that address's boxes.
+- **A third-party ERC-5564 payment to the one-time address itself:**
+  - ETH is swept into v2 with one transaction from the one-time key (a v2 deposit paying its own gas, as today's ETH sweep does).
+  - Tokens there need a little ETH for gas; say so.
+
+**Defaults that keep people unlinkable.**
+- Refund addresses and exit destinations default to fresh addresses derived from the wallet, not the connected wallet's address.
+- Choosing the public address is allowed, with a one-line note.
+- Never reuse a box or a one-time address.
+
+## 7. Where things are today
+
+[Filled in from the map of `origin/main`'s `dapp/`: see section 7 below once written.]
+
+## 8. Engineering rules (non-negotiable)
+
+- **The private route.** Every network read goes through the private route (`__tacitRelayFetch` and the forwarders). Never bypass it
+  to fix a test or a slow read; fix the harness or the deadline. `tests/private-route.test.mjs` must pass. Any new endpoint (the v2
+  node) goes into the route's allowed paths the same way the existing ones are.
+- **Building.** Run `npm run build` after any dapp change. Without it the site ships stale scripts. Check the CSP pins and the cache-bust
+  stamps it writes.
+- **New pages** follow the new-page checklist (title, CSP, service worker, build entry).
+- **Proving an end-to-end flow** means clicking the real page in a browser with its saved state, not calling functions from the console.
+- **Don't touch:** the "classic" page; anything under `docs/internal/`; contracts; the node, leader or wallet crates (ask the lead
+  for changes there).
+- **This laptop is small (8 GB).** One heavy build or browser run at a time, run with `nice`.
+- **Never kill processes by name pattern.**
+- **No secrets** in code, commits or logs. Never ask a user or reporter for their address.
+
+## 9. Building against v2 before it is deployed
+
+v2 is not on any public chain yet. Run it locally:
+- `tests/starfish-leader-anvil.mjs` stands up anvil, deploys v2 and runs the v2 node and leader with stand-in provers. Reuse its setup
+  (or ask the lead for a "serve" mode of it) to get a chain, a node URL and funded test accounts.
+- The deploy script `contracts/starfish/script/DeployTacitBlocksV2.s.sol` also runs whole on a mainnet fork
+  (`DeployTacitBlocksV2Fork.t.sol`), with the real tokens, Permit2 and the earlier pools, which is where "Move to v2" from a real earlier
+  pool can be rehearsed.
+- The wallet's browser bindings compile for WebAssembly but have not run in a browser yet. Getting them loaded on a page is the first
+  integration task. Ask the lead if the package build needs changes on the Rust side.
+
+## 10. What the lead still owes this work
+
+- v2 node and leader support for stealth announcements (section 6).
+- A served local stack (anvil + node + leader) for UI work, if the anvil test's setup isn't enough.
+- The CREATE3 deploy (the deploy script moves to CreateX with the salts behind section 3's addresses), and the node's public URL.
+- The exodus mode and its wallet calls, for the later recovery path.
+
+## 11. Branch and commits
+
+- **Branches.** Work on a local branch `starfish-ui` made from `starfish-spec`, in a worktree of your own:
+  `git worktree add -b starfish-ui ../tacit-wt-ui starfish-spec`. Bring in `origin/main`'s latest `dapp/` work by merging `origin/main`
+  into `starfish-ui` (on 2026-12-07 `starfish-spec` was 11 commits behind `main` and touched no `dapp/` file). The lead reviews and
+  merges `starfish-ui` into `starfish-spec`.
+- **Never push and never deploy.** No `git push`, no PR, no deploy, no live-site check that changes anything, until z says so. Ask
+  first, every time.
+- **Commit locally as soon as a piece builds and its checks pass.** Don't let work sit uncommitted for hours.
+- **Commit by explicit path**, never `git add -A` or `git add .`. The tree has other people's untracked files.
+- **Commit messages follow z's commit-message rule**, the netspek routine in the global `CLAUDE.md` every session loads. Read the rule
+  file it names before your first commit, and follow it for every commit. No Co-Authored-By or "Generated with" lines.
+- Keep commits small and about one thing, so the lead can review and merge them one by one.
+
+## 12. What to hand back
+
+- The flows built, each proven by clicking through it in a browser against the local v2 stack, with screenshots at phone and desktop
+  width.
+- A list of every feature hidden or narrowed, with file and reason.
+- The tests added or changed and their results (the private-route test and the existing UI tests included).
+- Open questions for z, short.
