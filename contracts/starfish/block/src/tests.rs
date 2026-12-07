@@ -1048,3 +1048,43 @@ fn a_queued_spend_naming_its_own_deposits_key_is_passed_over() {
     assert_eq!(c.state.queue_len, len + 1, "the queue moves past it");
     assert!((0..ASSETS).all(|a| no_lower(&before[a], &c.state.pools[a], a)));
 }
+
+/// Exodus: the record below a value that never entered shows it absent against the root, and nothing shows a value that entered
+/// absent (not its own record, not the record below it, which points at it, not a record past it).
+#[test]
+fn an_absent_nullifier_is_shown_absent_and_a_spent_one_never_is() {
+    use crate::nf_tree::{nf_absent, NfLow};
+    let mut t = NfTree::default();
+    let genesis = t.root();
+    // before any spend the head record (0, 0) shows every value absent
+    let v = canonical(b"first");
+    let w = t.absent(&v).unwrap();
+    assert_eq!((w.value, w.next, w.index), (Z, Z, 0));
+    assert!(nf_absent(&genesis, 1, &v, &w));
+    let spent: Vec<[u8; 32]> = (0u8..40).map(|i| canonical(&[b"spent".as_slice(), &[i]].concat())).collect();
+    for s in &spent {
+        t.insert(s);
+    }
+    let (root, size) = (t.root(), t.records.len() as u64);
+    for i in 0u8..40 {
+        let v = canonical(&[b"never".as_slice(), &[i]].concat());
+        let w = t.absent(&v).unwrap();
+        assert!(nf_absent(&root, size, &v, &w), "absent {i}");
+        // the same witness at another index, against another root or with the record changed, shows nothing
+        assert!(!nf_absent(&root, size, &v, &NfLow { index: w.index ^ 1, ..w.clone() }));
+        assert!(!nf_absent(&genesis, size, &v, &w));
+        assert!(!nf_absent(&root, size, &v, &NfLow { next: Z, ..w.clone() }) || w.next == Z);
+        assert!(!nf_absent(&root, w.index, &v, &w), "an index past the record count");
+    }
+    for s in &spent {
+        assert!(t.absent(s).is_none());
+        let m = t.member(s).unwrap();
+        let own = NfLow { value: *s, next: m.next, index: m.index, path: m.path };
+        assert!(!nf_absent(&root, size, s, &own), "a value's own record");
+        let (&below, &bi) = t.by_value.range(..*s).next_back().unwrap();
+        let low = NfLow { value: below, next: t.records[bi as usize].1, index: bi, path: t.path(bi) };
+        assert_eq!(low.next, *s, "the record below a value points at it");
+        assert!(!nf_absent(&root, size, s, &low), "the record below it");
+    }
+    assert!(t.absent(&Z).is_none() && !nf_absent(&root, size, &Z, &t.absent(&canonical(b"x")).unwrap()));
+}

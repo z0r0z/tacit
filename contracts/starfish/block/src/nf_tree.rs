@@ -77,4 +77,34 @@ impl NfTree {
     pub fn member(&self, v: &[u8; 32]) -> Option<NfMember> {
         self.by_value.get(v).map(|&i| NfMember { next: self.records[i as usize].1, index: i, path: self.path(i) })
     }
+
+    /// The record that shows `v` never entered, when it has not: the record just below it, which points past it.
+    pub fn absent(&self, v: &[u8; 32]) -> Option<NfLow> {
+        if *v == [0u8; 32] || self.by_value.contains_key(v) {
+            return None;
+        }
+        let (&value, &index) = self.by_value.range(..*v).next_back().expect("the head record is below every nullifier");
+        Some(NfLow { value, next: self.records[index as usize].1, index, path: self.path(index) })
+    }
+}
+
+/// That a value is not in the nullifier tree (exodus: a note whose nullifier is not in the frozen tree was never spent): the record
+/// just below it in value order, which points past it, that record's index and its path.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NfLow {
+    pub value: [u8; 32],
+    pub next: [u8; 32],
+    pub index: u64,
+    pub path: Vec<[u8; 32]>,
+}
+
+/// Whether `w` shows `v` is not one of the values of the tree with root `root` and `size` records: the record is in the tree, below
+/// `v`, and the next value up from it is past `v` (or there is none). What `TacitBlocksV2.exit` checks.
+pub fn nf_absent(root: &[u8; 32], size: u64, v: &[u8; 32], w: &NfLow) -> bool {
+    *v != [0u8; 32]
+        && w.index < size
+        && w.path.len() == NF_LEVELS
+        && w.value < *v
+        && (w.next == [0u8; 32] || *v < w.next)
+        && nf_root_of(&nf_record(&w.value, &w.next), w.index, &w.path) == *root
 }
