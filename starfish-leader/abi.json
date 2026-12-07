@@ -562,7 +562,12 @@
    "name": "bind",
    "inputs": [
     {
-     "name": "secret",
+     "name": "bindKey",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    },
+    {
+     "name": "nullifierKey",
      "type": "bytes32",
      "internalType": "bytes32"
     },
@@ -859,8 +864,8 @@
       },
       {
        "name": "rho",
-       "type": "uint256[3]",
-       "internalType": "uint256[3]"
+       "type": "uint256[6]",
+       "internalType": "uint256[6]"
       },
       {
        "name": "value",
@@ -1242,6 +1247,25 @@
   },
   {
    "type": "function",
+   "name": "nullifierKeyOf",
+   "inputs": [
+    {
+     "name": "",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
    "name": "owed",
    "inputs": [
     {
@@ -1458,25 +1482,6 @@
    ],
    "outputs": [],
    "stateMutability": "nonpayable"
-  },
-  {
-   "type": "function",
-   "name": "secretOf",
-   "inputs": [
-    {
-     "name": "",
-     "type": "bytes32",
-     "internalType": "bytes32"
-    }
-   ],
-   "outputs": [
-    {
-     "name": "",
-     "type": "bytes32",
-     "internalType": "bytes32"
-    }
-   ],
-   "stateMutability": "view"
   },
   {
    "type": "function",
