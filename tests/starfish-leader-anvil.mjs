@@ -16,10 +16,11 @@ import { execFileSync, spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { keccak_256, sha256 } from '../dapp/vendor/tacit-deps.min.js';
 import { calldata, calldataOf, returned, decode, encode, landCalldata, topic, eventArgs, decodeLand, hexOf, bytesOf, wordOf, capsOf } from '../starfish-leader/abi.mjs';
 import { registrationCalldata, addressFromCalldata, REGISTRY, SCHEME } from '../starfish-leader/registry.mjs';
+import { buildMocks, writeCallsFile } from './starfish-stack-lib.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
@@ -73,58 +74,6 @@ const artifact = (path) => JSON.parse(readFileSync(path, 'utf8')).bytecode.objec
 const deploy = async (code, args = '0x') => (await tx(DEPLOYER, null, hexOf(new Uint8Array([...bytesOf(code), ...bytesOf(args)])), 0n, 25_000_000)).contractAddress.toLowerCase();
 
 // the stand-ins this test needs beyond the project's own, built in a project of their own
-const MOCKS = `// SPDX-License-Identifier: MIT
-pragma solidity 0.8.39;
-
-/// Stands in for the streaming build of the verifier OPSuccinct's generator makes for Ziren's compact shrink (ABI begin-steps-v3), checked over
-/// three transactions: \`begin\` records a state for step 0 and returns it, each \`step(k, state, chunk)\` takes the record for its state at its
-/// index, folds its chunk in and records the next state (the last marks the digest verified), and \`verify\` reads that mark whatever proof it is
-/// handed. It proves nothing: any packet and chunks but empty ones pass.
-contract StreamingShrink {
-    uint256 public constant STEPS = 2;
-    mapping(bytes32 => bool) public recorded;
-    mapping(bytes32 => bool) public verified;
-
-    error StateNotRecorded();
-    error Rejected();
-
-    function begin(bytes calldata packet, bytes32 digest) external returns (bytes memory state) {
-        if (packet.length == 0) revert Rejected();
-        state = abi.encode(digest, keccak256(packet));
-        recorded[keccak256(abi.encodePacked(digest, uint256(0), keccak256(state)))] = true;
-    }
-
-    function step(uint256 k, bytes calldata state, bytes calldata chunk) external returns (bytes memory next) {
-        (bytes32 digest, bytes32 folded) = abi.decode(state, (bytes32, bytes32));
-        bytes32 key = keccak256(abi.encodePacked(digest, k, keccak256(state)));
-        if (!recorded[key]) revert StateNotRecorded();
-        delete recorded[key];
-        if (chunk.length == 0) revert Rejected();
-        if (k + 1 == STEPS) {
-            verified[digest] = true;
-            return next;
-        }
-        next = abi.encode(digest, keccak256(abi.encodePacked(folded, chunk)));
-        recorded[keccak256(abi.encodePacked(digest, k + 1, keccak256(next)))] = true;
-    }
-
-    function verify(bytes calldata, bytes32 digest) external view returns (bool) {
-        return verified[digest];
-    }
-}
-
-/// Makes a call for whoever calls it, its own calldata carrying other bytes beside the call it makes.
-contract Relay {
-    function relay(address target, bytes calldata, bytes calldata data) external {
-        (bool ok, bytes memory ret) = target.call(data);
-        if (!ok) {
-            assembly {
-                revert(add(ret, 32), mload(ret))
-            }
-        }
-    }
-}
-`;
 
 async function main() {
   const dir = mkdtempSync(join(tmpdir(), 'starfish-leader-'));
@@ -136,18 +85,14 @@ async function main() {
     await rpc('anvil_setCode', [c.address, c.code]);
     assert.equal(hexOf(keccak_256(bytesOf(await rpc('eth_getCode', [c.address, 'latest'])))), c.codehash);
   }
-  const mocks = join(dir, 'mocks');
-  mkdirSync(join(mocks, 'src'), { recursive: true });
-  writeFileSync(join(mocks, 'foundry.toml'), '[profile.default]\nsrc = "src"\nout = "out"\nsolc = "0.8.39"\nevm_version = "prague"\noptimizer = true\nbytecode_hash = "none"\ncbor_metadata = false\n');
-  writeFileSync(join(mocks, 'src/Mocks.sol'), MOCKS);
-  execFileSync('forge', ['build', '--root', mocks], { stdio: ['ignore', 'ignore', 'inherit'] });
+  const mockOut = buildMocks(dir);
 
   // ──────────────────── the contracts ────────────────────
   const out = (f, c) => join(STARFISH, 'out', f, `${c}.json`);
   const tokens = [await deploy(artifact(out('TacitBlocksV2.t.sol', 'TokenV2'))), await deploy(artifact(out('TacitBlocksV2.t.sol', 'TokenV2'))), await deploy(artifact(out('TacitBlocksV2.t.sol', 'TokenV2')))];
   const [tac, dai, wst] = tokens;
-  const shrink = await deploy(artifact(join(mocks, 'out/Mocks.sol/StreamingShrink.json')));
-  const relay = await deploy(artifact(join(mocks, 'out/Mocks.sol/Relay.json')));
+  const shrink = await deploy(artifact(join(mockOut, 'StreamingShrink.json')));
+  const relay = await deploy(artifact(join(mockOut, 'Relay.json')));
   const zirenLeg = await deploy(artifact(out('ZirenBlockVerifier.sol', 'ZirenBlockVerifier')), encode(['address'], [shrink]));
   const sp1Leg = await deploy(artifact(out('TacitBlocksV2.t.sol', 'BlockVerifierStub')));
   const turns = await deploy(artifact(out('TacitBlocksV2.t.sol', 'TurnsStub')));
@@ -180,19 +125,8 @@ async function main() {
 
   // ──────────────────── the leader ────────────────────
   const archive = join(dir, 'archive'), slow = join(dir, 'slow'), dead = join(dir, 'dead');
-  // the hash leg's settlement calls, written beside the prover's answer as the real prover writes them: begin(packet, digest) with a packet the
-  // size of the real build's (61 KB), then steps 0 and 1 with chunks of 75 KB and 92 KB, all made from the answer's proof
-  const callsFile = join(dir, 'calls.mjs');
-  writeFileSync(callsFile, `import { readFileSync, writeFileSync } from 'node:fs';
-import { calldataOf, bytesOf, hexOf } from ${JSON.stringify(pathToFileURL(join(ROOT, 'starfish-leader/abi.mjs')).href)};
-import { sha256 } from ${JSON.stringify(pathToFileURL(join(ROOT, 'dapp/vendor/tacit-deps.min.js')).href)};
-const out = process.argv[2];
-const [proof, words] = readFileSync(out, 'utf8').trim().split('\\n');
-const fill = (n, salt) => { const s = bytesOf(proof), b = new Uint8Array(n); for (let i = 0; i < n; i++) b[i] = s[i % s.length] ^ ((i + salt) & 0xff); return b; };
-const begin = calldataOf('begin(bytes,bytes32)', ['bytes', 'bytes32'], [fill(61_000, 0), hexOf(sha256(bytesOf(words)))]);
-const lines = [{ data: hexOf(begin) }, { step: 0, chunk: hexOf(fill(75_000, 1)) }, { step: 1, chunk: hexOf(fill(92_000, 2)) }];
-writeFileSync(out + '.calls', lines.map((l) => JSON.stringify(l)).join('\\n') + '\\n');
-`);
+  // the hash leg's settlement calls, written beside the prover's answer as the real prover writes them (starfish-stack-lib.mjs)
+  const callsFile = writeCallsFile(dir, ROOT);
   const leaderEnv = {
     ...process.env, RPC_URL: RPC, TRACE_URL: RPC, BLOCKS: blocks, FROM_BLOCK: String(fromBlock), LEADER_KEY: LEADER.key, NODE_BIN, NODE_ADDR: NODE,
     TACIT_NODE_ADMIN: ADMIN, TACIT_NODE_RELATION: 'checked', TACIT_NODE_MEMPOOL: join(dir, 'mempool.json'),

@@ -677,7 +677,17 @@ keys to one another, so an address is authenticated as any address is, where it 
 all (`encode_short`, `shortAddress`): what a person reads out, types or puts in a name record. A sender fetches the whole address from
 anyone (the node, a registry, the recipient) and takes it only if its fingerprint matches (`shortAddressMatches`), so the lookup needs
 no trust and no signature: it holds after a quantum computer as the hash does. A mistyped short address matches nothing; it cannot
-send money elsewhere. A whole address cannot be shorter: ML-KEM-768's key is 1,184 of its bytes, and every standardized post-quantum
+send money elsewhere.
+- **The node** keeps whole addresses by fingerprint (`POST /address`, `GET /address/<short>`).
+- **The registry:** a wallet that had a tacit1 address registers its new one under the tacit1 key in the ERC-6538 registry, as
+  `registerKeysOnBehalf` for scheme keccak256("tacit-v2-address-registry").
+  - The registry stores only the 32-byte fingerprint. The whole address follows the call's arguments as extra calldata, which the
+    registry ignores, and anyone recovers it as the transaction calldata's last 1,254 bytes.
+  - This costs 119,063 gas, against 994,328 to store the whole address (the live registry's code, on anvil).
+  - The node takes these registrations (`POST /register`) and its leader sends them (`starfish-leader/registry.mjs`).
+  - The registry binds the address to a classical key, so a wallet keeps the first address it resolves for a contact.
+
+A whole address cannot be shorter: ML-KEM-768's key is 1,184 of its bytes, and every standardized post-quantum
 key encapsulation has a key of 800 bytes or more (ML-KEM-512's would make the address about 870 bytes at a lower security level).
 
 **Memo** (`MEMO_LEN`, 1,152 bytes):

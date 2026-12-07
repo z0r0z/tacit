@@ -418,8 +418,24 @@ Paths are under `dapp/` on `origin/main`, with line numbers as of 2026-12-07; li
 ## 9. Building against v2 before it is deployed
 
 v2 is not on any public chain yet. Run it locally:
-- `tests/starfish-leader-anvil.mjs` stands up anvil, deploys v2 and runs the v2 node and leader with stand-in provers. Reuse its setup
-  (or ask the lead for a "serve" mode of it) to get a chain, a node URL and funded test accounts.
+- **The local stack:** `node tools/starfish-local-stack.mjs` serves a v2 chain until Ctrl-C:
+  - anvil on `127.0.0.1:8545`, chain id 31337, one block a second;
+  - v2's contracts with both proof legs stubbed, and ERC-20 stand-ins for TAC, DAI and wstETH (18 decimals);
+  - the ERC-6538 registry and ERC-5564 announcer at their mainnet addresses, with mainnet's code;
+  - the leader, which proves blocks natively in a second or two, lands them, pays exits and sends registrations;
+  - its node at `http://127.0.0.1:8797`.
+
+  It prints everything it made and writes it to `stack.json` in its folder (`STACK_DIR`; the leader's log is beside it). Set `FUND` to
+  your browser wallet's address (comma-separated for several) to give it 1,000 ETH and a million of each token; anvil's ten accounts
+  get the tokens too. Move time with `cast rpc evm_increaseTime <secs>` and `cast rpc evm_mine`.
+
+  Build first:
+  - `forge build` in `contracts/starfish`;
+  - in `contracts/starfish/node`: `cargo build --features sham --bins --examples`.
+
+  If the node isn't in its default place, point `CARGO_TARGET_DIR` or `NODE_BIN` at it. A deposit through it lands in block 1 within
+  seconds.
+- `tests/starfish-leader-anvil.mjs` is the same setup run as a test (the two share `tests/starfish-stack-lib.mjs`).
 - The deploy script `contracts/starfish/script/DeployTacitBlocksV2.s.sol` also runs whole on a mainnet fork
   (`DeployTacitBlocksV2Fork.t.sol`), with the real tokens, Permit2 and the earlier pools, which is where "Move to v2" from a real earlier
   pool can be rehearsed.
@@ -432,10 +448,20 @@ v2 is not on any public chain yet. Run it locally:
 ## 10. What the lead still owes this work
 
 - v2 node and leader support for stealth announcements (section 6).
-- A served local stack (anvil + node + leader) for UI work, if the anvil test's setup isn't enough.
-- The node's lookup of whole v2 addresses by short form (from the registry and from addresses posted to it), and the relayer path that
-  sends a wallet's registry entry (section 2).
-- The node's public URL. (The CREATE3 deploy script is done: section 3.)
+- The node's public URL.
+
+Done:
+- The CREATE3 deploy script (section 3).
+- The local stack (section 9).
+- The address book and the registry path (section 2), with routes for whole addresses, registrations and status:
+  - `POST /address { address }` gives `{ short }`.
+  - `GET /address/<short>` gives `{ address, short }`, or 404.
+  - `POST /register { registrant, signature, address }` gives `{ id, short, status }`. The signature is the registrant's EIP-712
+    signature of the registry entry for the address's 32-byte hash, under the registry's current nonce for the registrant.
+  - `GET /register/<registrant>` gives `waiting`, `sent` (with `tx`) or `refused` (with `error`).
+  - Posts are limited per client address per hour. Make them through the private route like every other node call.
+  - The leader estimates each registration before paying for it, so a bad signature is refused and costs nothing. It also fills the
+    book from the registry.
 
 ## 11. Branch and commits
 
