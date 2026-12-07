@@ -119,6 +119,7 @@ contract DeployTacitBlocksV2 is Script {
         bytes32 tacSalt;
         uint256 window;
         uint256 forceDelay;
+        uint256 minForcedLen;
         address turns;
         address leader;
         bool create3;
@@ -163,6 +164,7 @@ contract DeployTacitBlocksV2 is Script {
         c.tacSalt = vm.envOr("TAC_SALT", bytes32(0));
         c.window = vm.envOr("WINDOW", uint256(600));
         c.forceDelay = vm.envOr("FORCE_DELAY", uint256(1 hours));
+        c.minForcedLen = vm.envOr("MIN_FORCED_LEN", uint256(65_536));
         c.turns = vm.envOr("TURNS", address(0));
         c.leader = vm.envOr("LEADER", address(0));
         c.create3 = vm.envOr("CREATE3", block.chainid == 1);
@@ -182,6 +184,7 @@ contract DeployTacitBlocksV2 is Script {
         // an entry posted after a block's time is never overdue while that block may still land (FORCE_DELAY + OVERDUE_SLACK at
         // least TIME_WINDOW), so no one can make a block late by posting while it is proven
         require(c.forceDelay + 10 minutes >= 1 hours, "FORCE_DELAY: under TIME_WINDOW - OVERDUE_SLACK");
+        require(c.minForcedLen >= 32_768 && c.minForcedLen <= 98_304, "MIN_FORCED_LEN: a junk entry must pay for its bytes, a real spend (112 KB and up) must fit");
         if (block.chainid == 1) {
             require(c.create3, "mainnet deploys to the CREATE3 addresses");
             require(c.ops.code.length == 45, "ops multisig: not the 45-byte multisig clone");
@@ -242,7 +245,8 @@ contract DeployTacitBlocksV2 is Script {
                             c.emptyRoot,
                             c.caps,
                             c.tacSalt,
-                            address(d.hasher)
+                            address(d.hasher),
+                            c.minForcedLen
                         )
                     )
                 )

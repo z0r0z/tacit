@@ -101,8 +101,8 @@ async function main() {
   const g0 = genesis('0x' + '00'.repeat(20));
   // DAI's pool is capped at 6,000 DAI (in base units here; the contract keeps whole value units)
   const max = (2n ** 256n - 1n).toString(), daiCap = (6_000n * 10n ** 18n).toString();
-  const ctor = execFileSync('cast', ['abi-encode', 'constructor(address[],address,bytes32,address,uint256,uint256,address,address,address,bytes32,uint256[4],bytes32,address)',
-    `[${zirenLeg},${sp1Leg}]`, DEPLOYER, g0.relation, turns, '600', '600', tac, dai, wst, g0.emptyRoot, `[${max},${max},${daiCap},${max}]`, '0x' + '00'.repeat(32), hasher], { encoding: 'utf8' }).trim();
+  const ctor = execFileSync('cast', ['abi-encode', 'constructor(address[],address,bytes32,address,uint256,uint256,address,address,address,bytes32,uint256[4],bytes32,address,uint256)',
+    `[${zirenLeg},${sp1Leg}]`, DEPLOYER, g0.relation, turns, '600', '600', tac, dai, wst, g0.emptyRoot, `[${max},${max},${daiCap},${max}]`, '0x' + '00'.repeat(32), hasher, '0'], { encoding: 'utf8' }).trim();
   const blocks = await deploy(artifact(out('TacitBlocksV2.sol', 'TacitBlocksV2')), ctor);
   const fromBlock = Number(await rpc('eth_blockNumber'));
   const view = async (name, args = [], to = blocks, contract = 'TacitBlocksV2') => returned(contract, name, await ethCall(to, calldata(contract, name, args)));

@@ -118,6 +118,10 @@ contract TacitBlocksV2 {
     /// @notice A forced spend's size limit: 124 KiB, so it is one transaction the public mempool takes (128 KB in all, framing
     ///         included).
     uint256 public constant MAX_FORCED_LEN = 126_976;
+    /// @notice A forced entry's least size, fixed at deployment (at most MAX_FORCED_LEN): every entry a block can take carries a
+    ///         spend proof (112 to 116 KB), so a floor well under that costs a real spend nothing and makes each junk entry pay for
+    ///         its bytes, where whoever proves blocks reads up to MAX_FORCED of them a block.
+    uint256 public immutable MIN_FORCED_LEN;
     /// @notice How long a scheduled verifier drop waits, and how long a first stall must have lasted to drop the first verifier
     ///         (`stuck`): a day past SKIP_AFTER, so a block that passes the stalling entry over always comes first.
     uint256 public constant DROP_DELAY = 7 days;
@@ -279,6 +283,9 @@ contract TacitBlocksV2 {
     /// @notice `words` is SHA-256 of the block's public values as landed: with it, anyone reading the landing's calldata can check
     ///         the words and, through the list hashes inside them, every list it published, from logs and calldata alone.
     event Landed(uint256 indexed height, bytes32 state, bytes32 noteRoot, address indexed by, bytes32 words);
+    /// @notice Block `height` as landed: its public values and the lists it published, so a landing is read from logs alone, whoever
+    ///         sent it and through whatever contract.
+    event Published(uint256 indexed height, bytes publicValues, Lists lists);
     /// @notice A block passed over `count` queue entries unread, the first being entry `from` (`land`).
     event Skipped(uint256 indexed height, uint256 from, uint256 count);
     event Withdrawn(bytes32 indexed asset, address indexed to, uint256 amount);
@@ -398,6 +405,7 @@ contract TacitBlocksV2 {
     ///        none), each counted in whole value units and at most u64's (the block program's counts); governance sets them after.
     /// @param tacSalt The CREATE2 salt of the TAC `switchTac` would make (`TAC_SALT`), which fixes its address (`SWITCHED_TAC`).
     /// @param hasher The exodus hashes (`TacitV2Hasher`), whose code hash the deploy script checks against programs/pins.json.
+    /// @param minForcedLen A forced entry's least size (`MIN_FORCED_LEN`), at most MAX_FORCED_LEN.
     constructor(
         address[] memory verifiers_,
         address governance,
@@ -411,7 +419,8 @@ contract TacitBlocksV2 {
         bytes32 emptyNoteRoot,
         uint256[4] memory caps_,
         bytes32 tacSalt,
-        ITacitV2Hasher hasher
+        ITacitV2Hasher hasher,
+        uint256 minForcedLen
     ) {
         uint256 n = verifiers_.length;
         if (n == 0 || n > 4) revert BadVerifierSet();
@@ -429,6 +438,8 @@ contract TacitBlocksV2 {
         if (tac == dai || tac == wsteth || dai == wsteth) revert BadToken();
         if (emptyNoteRoot == bytes32(0)) revert BadRoot();
         if (address(hasher).code.length == 0) revert BadHasher();
+        if (minForcedLen > MAX_FORCED_LEN) revert BadPayload();
+        MIN_FORCED_LEN = minForcedLen;
         HASHER = hasher;
         V0 = verifiers_[0];
         V1 = n > 1 ? verifiers_[1] : address(0);
@@ -754,7 +765,7 @@ contract TacitBlocksV2 {
     ///         posts it, where a spend handed to a leader is seen whole only by whoever proves its block.
     function force(bytes calldata payload) external nonReentrant {
         if (frozen) revert Frozen();
-        if (payload.length < FORCED_HEADER || payload.length > MAX_FORCED_LEN) revert BadPayload();
+        if (payload.length < FORCED_HEADER || payload.length < MIN_FORCED_LEN || payload.length > MAX_FORCED_LEN) revert BadPayload();
         bytes32 anchor = bytes32(payload[0:32]);
         if (anchor != bytes32(0) && !knownRoot[anchor]) revert UnknownAnchor(anchor);
         bytes32 asset = bytes32(payload[32:64]);
@@ -920,6 +931,7 @@ contract TacitBlocksV2 {
         lastLanded = uint64(block.timestamp);
         lastTime = uint64(t);
         emit Landed(h, w[1], w[3], msg.sender, sha256(publicValues));
+        emit Published(h, publicValues, lists);
     }
 
     /// @dev A block's moves (words 15 and 16): the lists checked against the words, the hash of the moves kept for successors, and

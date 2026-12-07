@@ -67,6 +67,11 @@
      "name": "hasher",
      "type": "address",
      "internalType": "contract ITacitV2Hasher"
+    },
+    {
+     "name": "minForcedLen",
+     "type": "uint256",
+     "internalType": "uint256"
     }
    ],
    "stateMutability": "nonpayable"
@@ -282,6 +287,19 @@
   {
    "type": "function",
    "name": "MEMO_LEN",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "MIN_FORCED_LEN",
    "inputs": [],
    "outputs": [
     {
@@ -1958,6 +1976,78 @@
      "type": "uint256",
      "indexed": false,
      "internalType": "uint256"
+    }
+   ],
+   "anonymous": false
+  },
+  {
+   "type": "event",
+   "name": "Published",
+   "inputs": [
+    {
+     "name": "height",
+     "type": "uint256",
+     "indexed": true,
+     "internalType": "uint256"
+    },
+    {
+     "name": "publicValues",
+     "type": "bytes",
+     "indexed": false,
+     "internalType": "bytes"
+    },
+    {
+     "name": "lists",
+     "type": "tuple",
+     "indexed": false,
+     "internalType": "struct TacitBlocksV2.Lists",
+     "components": [
+      {
+       "name": "leaves",
+       "type": "bytes",
+       "internalType": "bytes"
+      },
+      {
+       "name": "memos",
+       "type": "bytes",
+       "internalType": "bytes"
+      },
+      {
+       "name": "nullifiers",
+       "type": "bytes32[]",
+       "internalType": "bytes32[]"
+      },
+      {
+       "name": "anchors",
+       "type": "bytes32[]",
+       "internalType": "bytes32[]"
+      },
+      {
+       "name": "deposits",
+       "type": "bytes",
+       "internalType": "bytes"
+      },
+      {
+       "name": "exits",
+       "type": "bytes",
+       "internalType": "bytes"
+      },
+      {
+       "name": "refunds",
+       "type": "address[]",
+       "internalType": "address[]"
+      },
+      {
+       "name": "migrations",
+       "type": "bytes",
+       "internalType": "bytes"
+      },
+      {
+       "name": "migrationTotals",
+       "type": "bytes",
+       "internalType": "bytes"
+      }
+     ]
     }
    ],
    "anonymous": false

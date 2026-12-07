@@ -131,7 +131,7 @@ abstract contract TacitBlocksV2Base is Test {
         address[] memory set = new address[](2);
         set[0] = address(v0);
         set[1] = address(v1);
-        return new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, caps, bytes32(0), hasher);
+        return new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, caps, bytes32(0), hasher, 0);
     }
 
     /// The token a test asset moves in (none for ETH).
@@ -417,7 +417,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         set[0] = address(v0);
         set[1] = address(v1);
         TacitBlocksV2 c = new TacitBlocksV2(
-            set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], salt, hasher
+            set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], salt, hasher, 0
         );
         address expected = vm.computeCreate2Address(salt, keccak256(type(SwitchedTac).creationCode), address(c));
         assertEq(c.TAC_SALT(), salt);
@@ -688,7 +688,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         FeeOnTransferToken fot = new FeeOnTransferToken();
         address[] memory set = new address[](1);
         set[0] = address(v0);
-        TacitBlocksV2 c = new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(fot), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], bytes32(0), hasher);
+        TacitBlocksV2 c = new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(fot), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], bytes32(0), hasher, 0);
         fot.mint(alice, 1e18);
         vm.startPrank(alice);
         fot.approve(address(c), 1e18);
@@ -711,11 +711,11 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         ];
         for (uint256 i; i < bad.length; ++i) {
             vm.expectRevert(TacitBlocksV2.BadToken.selector);
-            new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, bad[i][0], bad[i][1], bad[i][2], EMPTY_ROOT, caps, bytes32(0), hasher);
+            new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, bad[i][0], bad[i][1], bad[i][2], EMPTY_ROOT, caps, bytes32(0), hasher, 0);
         }
         // and the exodus hasher is a contract
         vm.expectRevert(TacitBlocksV2.BadHasher.selector);
-        new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, caps, bytes32(0), ITacitV2Hasher(address(0x4a5)));
+        new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, caps, bytes32(0), ITacitV2Hasher(address(0x4a5)), 0);
     }
 
     /// Each asset's cap bounds what the chain holds for its notes, in whole value units: a deposit that could not fit at once is
@@ -1167,6 +1167,43 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         assertEq(address(chain).balance, 1e6 * UNIT, "what the chain holds is alice's deposit, in its notes");
     }
 
+    /// A forced entry under the floor fixed at deployment is refused, one at it is queued, and no floor above MAX_FORCED_LEN deploys.
+    function test_aForcedEntryPaysForItsBytes() public {
+        address[] memory set = new address[](2);
+        (set[0], set[1]) = (address(new BlockVerifierStub()), address(new BlockVerifierStub()));
+        uint256[4] memory none = [NONE, NONE, NONE, NONE];
+        TacitBlocksV2 c = new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, none, bytes32(0), hasher, 65_536);
+        assertEq(c.MIN_FORCED_LEN(), 65_536);
+        bytes memory head = abi.encodePacked(bytes32(0), ETH, uint8(0));
+        vm.expectRevert(TacitBlocksV2.BadPayload.selector);
+        c.force(bytes.concat(head, new bytes(65_536 - head.length - 1)));
+        c.force(bytes.concat(head, new bytes(65_536 - head.length)));
+        assertEq(c.queued(), 1);
+        vm.expectRevert(TacitBlocksV2.BadPayload.selector);
+        new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, none, bytes32(0), hasher, 126_977);
+    }
+
+    /// A landing publishes its public values and lists in a log, so it is read whoever sent it.
+    function test_aLandingPublishesItsData() public {
+        Blk memory b = _still();
+        bytes memory w = _words(b);
+        TacitBlocksV2.Lists memory l = _lists(b);
+        vm.recordLogs();
+        chain.land(w, _proofs(), l);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        bytes32 topic = keccak256("Published(uint256,bytes,(bytes,bytes,bytes32[],bytes32[],bytes,bytes,address[],bytes,bytes))");
+        bool seen;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].topics[0] != topic) continue;
+            (bytes memory pv, TacitBlocksV2.Lists memory got) = abi.decode(logs[i].data, (bytes, TacitBlocksV2.Lists));
+            assertEq(pv, w);
+            assertEq(got.exits, l.exits);
+            assertEq(uint256(logs[i].topics[1]), chain.height());
+            seen = true;
+        }
+        assertTrue(seen);
+    }
+
     /// The hash-based leg does not drop on an idle chain: with no queued entry left unserved, a scheduled drop of the first verifier
     /// is refused however long nothing lands, retired or not.
     function test_theHashLegDoesNotDropOnAnIdleChain() public {
@@ -1286,7 +1323,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         address[] memory set = new address[](2);
         set[0] = address(v0);
         set[1] = address(v1);
-        chain = new TacitBlocksV2(set, gov, SPEND_VK, turns, 120, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], bytes32(0), hasher);
+        chain = new TacitBlocksV2(set, gov, SPEND_VK, turns, 120, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], bytes32(0), hasher, 0);
         turns.setLead(bob);
         vm.prank(carol);
         chain.force(abi.encodePacked(bytes32(0), ETH, uint8(0), hex"0b"));

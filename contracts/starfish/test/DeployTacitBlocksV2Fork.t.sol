@@ -58,6 +58,7 @@ contract DeployTacitBlocksV2ForkTest is Test {
         c.caps = [uint256(10 ether), 100_000 ether, 25_000 ether, 10 ether];
         c.window = 600;
         c.forceDelay = 1 hours;
+        c.minForcedLen = 65_536;
         c.leader = leader;
         c.create3 = true;
         c.places = script.readPlaces(vm.readFile("script/create3.json"));
