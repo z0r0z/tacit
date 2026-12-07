@@ -25,6 +25,7 @@ Result: the land transaction succeeded with **14,334,295 gas** and 209,604 bytes
 saves about 125K gas and 25 KB), and the contract's state is the one the block program computes. With SP1's leg a stand-in the same
 block landed for 14,112,070 gas.
 
-Open: a two-deposit block (22M cycles) did not prove on this box's CPU prover (the process died with no message, at least once while
-another build shared the memory); production proves on Ziren's GPU prover, and the SDK's `shard_batch_size` bounds the CPU prover's
-memory. `ziren-host.sh` is the benchmark wrapper the hosts' cycle counts came from.
+Memory: Ziren's CPU prover sizes its shards from the machine's whole memory (94 GB here: 2^22 shards, four at a time), but the
+container allows 64 GiB, so blocks past one spend were killed for memory. With one shard batch at a time
+(`ziren-block/host ... --shard-batch 1`) a two-deposit block (22M cycles) proved in 1,449 s at about 33 GB. Production proves on
+Ziren's GPU prover. `ziren-host.sh` is the benchmark wrapper the hosts' cycle counts came from.
