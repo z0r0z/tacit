@@ -247,8 +247,14 @@ v2 should make this the normal way money enters and leaves privately.
 - The send flow exits to a one-time address derived from the recipient's registered meta-address, instead of to their public address,
   whenever the recipient has one.
 - Prefer scheme 3 (post-quantum, which fits v2) when the recipient has registered it, else scheme 1.
-- The leader announces the exit. That needs v2 node and leader support, which the lead is adding. Until it lands, show the stealth option
-  disabled with "coming soon".
+- The leader announces the exit. Hand the announcement over with the spend:
+  `POST /spend { payload, announce: { scheme, ephemeralPublicKey, viewTag } }`.
+  - Scheme 1: a 33-byte key. Scheme 3: 33 + 1,088 bytes.
+  - The node takes it only with an exit to an address. It keeps it with the spend, through a restart.
+  - The leader sends `Announcer.announce` just before it pays that exit out. The metadata follows ERC-5564: view tag, then
+    `0xeeeeeeee` and `0xee…ee` for ETH, or `a9059cbb` and the token for a token, then the amount the address received. The app's
+    existing scanners already read both forms.
+  - If someone else pays the exit out first, the leader announces it on its own after two minutes.
 - Any ERC-5564 wallet finds the payment.
 
 **Receiving into v2 from anyone (Private receive, v2).**
@@ -447,11 +453,11 @@ v2 is not on any public chain yet. Run it locally:
 
 ## 10. What the lead still owes this work
 
-- v2 node and leader support for stealth announcements (section 6).
 - The node's public URL.
 
 Done:
 - The CREATE3 deploy script (section 3).
+- Stealth announcements in the node and leader (section 6).
 - The local stack (section 9).
 - The address book and the registry path (section 2), with routes for whole addresses, registrations and status:
   - `POST /address { address }` gives `{ short }`.

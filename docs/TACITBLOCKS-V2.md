@@ -631,6 +631,13 @@ What one block takes, as the end-to-end run did it by hand (`contracts/starfish/
    directly (about 200 KB, over the mempool's limit), in the leader's turn (`TacitSeats`, as the live chain) or after the window;
    rebuild on a state change.
 5. **Publish.** The lists and memos are the calldata; indexers and wallets rebuild from it. Nothing else is published.
+6. **Pay out, announcing stealth exits.** The leader pays each landed exit out (`withdraw(asset, to)`).
+   - A spend whose exit goes to a one-time address may carry its ERC-5564 announcement (`announce` on `POST /spend`: scheme 1, or
+     ERC-8441's post-quantum scheme 3).
+   - The leader sends it to the Announcer just before the payout (`starfish-leader/announce.mjs`). The metadata names the token (or
+     ETH) and the amount the landed exit credits.
+   - The announcement is not bound to the block. A leader that skips it costs the recipient finding the payment, never the money,
+     and anyone holding the fields can announce them.
 
 Measured so far: a spend checks natively in about 2 ms and proves in a wallet in about 1 s (WebAssembly with SIMD); one block costs
 about 14.3M gas whatever its size.

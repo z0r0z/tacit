@@ -46,6 +46,10 @@
 //   When TURNS is TacitSeats, this leader also keeps each epoch's seed (turn() in the epoch's first blocks, ../tacit-leader/seed.mjs); a TURNS
 //   that names one leader (FixedTurns) has no seed to keep.
 //   FEE_*, PRICE_*, MIN_TIP_*, FEE_REFRESH_SECS (60)  the tips it suggests and takes (fees.mjs)
+//   ANNOUNCE_EXITS (on; 0 leaves them out), ANNOUNCER, ANNOUNCE_GRACE_SECS (120), ANNOUNCE_KEEP_HOURS (168)  a spend that carried an ERC-5564
+//                   announcement of its exit to a one-time address has it sent before its payout (announce.mjs); the book is kept in the archive
+//                   folder, so a restart between a landing and its payout still announces it; one whose exit someone else paid out is announced
+//                   on its own after the grace, and one that never lands is let go after the keep
 //   REGISTRY, REGISTER, REGISTER_PER_HOUR, REGISTER_MAX_GWEI, REGISTER_SECS (5)  the registrations wallets hand the node, sent to the ERC-6538
 //                   registry from the leader's key, and the node's address book kept full from the registry (registry.mjs)
 
@@ -66,6 +70,7 @@ import { proveBoth, zirenLand, zirenDigest, stopAll } from './provers.mjs';
 import { settle, twoStep, readCalls, zirenVerified, fitsMempool } from './ziren.mjs';
 import { feeTerms, quote, blockReady, landCover } from './fees.mjs';
 import { makeRegistrar } from './registry.mjs';
+import { makeAnnounceBook, withAnnounce, announceLeft, ANNOUNCER, ETH_ASSET } from './announce.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const env = process.env;
@@ -183,6 +188,7 @@ async function landedInNode(height, pv, lists, { fresh = true } = {}) {
   for (let i = 0; i < d.length; i += DEPOSIT_LEN) taken.add(hexOf(d.subarray(i, i + DEPOSIT_LEN)));
   for (const m of [deposits, young]) for (const k of [...m.keys()]) if (taken.has(unkept(k).record)) m.delete(k);
   if (PAY_OUT) exitLedger.owe(payable([...exitsIn(lists.exits), ...movesIn(lists.migrationTotals)]), { fresh });
+  if (ANNOUNCE) try { announceBook.landed(lists.exits); } catch (e) { log({ announceNotNoted: height, error: said(e) }); }
 }
 
 /// A block another leader (or this one) landed: read from what the contract received (its own calldata, or the call to it a trace shows),
@@ -340,10 +346,33 @@ const deadEnd = (to) => [BLOCKS, ...TOKENS].includes(String(to).toLowerCase());
 const owedOf = async (key) => { const { asset, to } = splitKey(key); return deadEnd(to) ? 0n : one('owed', [asset, to], { via: owedRpc }); };
 const payable = (keys) => keys.filter((k) => !deadEnd(splitKey(k).to) || (log({ exitNotPaid: k, why: 'the contract pays nothing out to itself or a token it holds' }), false));
 const payOut = async (key) => { const { asset, to } = splitKey(key); return (await send(BLOCKS, calldata('TacitBlocksV2', 'withdraw', [asset, to]))).transactionHash; };
+const ANNOUNCE = env.ANNOUNCE_EXITS !== '0';
+const ANNOUNCE_FILE = join(ARCHIVE, 'announce-book.json');
+const ANNOUNCE_GRACE = Number(env.ANNOUNCE_GRACE_SECS || 120) * 1000, ANNOUNCE_KEEP = Number(env.ANNOUNCE_KEEP_HOURS || 168) * 3600e3;
+const announceBook = makeAnnounceBook({
+  log,
+  store: {
+    read: () => (existsSync(ANNOUNCE_FILE) ? readFileSync(ANNOUNCE_FILE, 'utf8') : null),
+    write: (text) => { mkdirSync(ARCHIVE, { recursive: true }); writeFileSync(`${ANNOUNCE_FILE}.tmp`, text); renameSync(`${ANNOUNCE_FILE}.tmp`, ANNOUNCE_FILE); },
+  },
+});
+const announceOut = async (data) => (await send(env.ANNOUNCER || ANNOUNCER, data)).transactionHash;
+/// The token an exit in `asset` is paid in now ('eth' for ETH): TAC's changes once, on the switch.
+const tokenOf = async (asset) => {
+  if (asset === ETH_ASSET) return 'eth';
+  const n = Number(BigInt(asset));
+  return n === 2 ? String(await one('tacToken')).toLowerCase() : TOKENS[n - 2];
+};
 const payExits = async () => {
   // (TAC's token changes once, on the switch: the one the contract pays in now is a dead end too)
   try { const t = String(await one('tacToken')).toLowerCase(); if (!TOKENS.includes(t)) TOKENS.push(t); } catch { /* read again on the next pass */ }
-  if (PAY_OUT) await payExitsPass({ ledger: exitLedger, log, owed: owedOf, pay: payOut }).catch((e) => log({ payExitsFailed: said(e) }));
+  const pay = ANNOUNCE ? withAnnounce({ book: announceBook, owed: owedOf, announce: announceOut, pay: payOut, tokenOf, log }) : payOut;
+  if (PAY_OUT) await payExitsPass({ ledger: exitLedger, log, owed: owedOf, pay }).catch((e) => log({ payExitsFailed: said(e) }));
+  if (ANNOUNCE && announceBook.size()) {
+    announceBook.expire(ANNOUNCE_KEEP);
+    await announceLeft({ book: announceBook, pending: (key) => PAY_OUT && exitLedger.has(key), announce: announceOut, tokenOf, graceMs: ANNOUNCE_GRACE, log })
+      .catch((e) => log({ announceLeftFailed: said(e) }));
+  }
 };
 function exitsFromArchive(upTo) {
   let n = 0;
@@ -503,6 +532,7 @@ async function step() {
   skipDeposits.clear();
   const passedOver = Array.from({ length: skip }, (_, k) => forced.get(done + k).payload);
   const built = await node('POST', '/build', { time: now, feeTo: FEE_TO, caps, take, skip, max: MAX_SPENDS, maxBytes: LAND_BYTES - PROOF_BYTES, safeUntil: now + RECLAIM_MARGIN, excludeDeposits });
+  if (ANNOUNCE) announceBook.take(built.announces);
   const height = nodeHeight + 1, pv = built.publicValues;
   log({ built: height, spends: built.includes.length, queueTaken: take, queueDue: overdue, deposits: bytesOf(built.lists.deposits).length / DEPOSIT_LEN, ...(skip ? { passedOver: skip } : {}), ...(late ? { backlogged: true } : {}) });
   // nothing is proven that the contract would refuse for what it holds now: its queue hash where the block leaves the queue, every deposit the

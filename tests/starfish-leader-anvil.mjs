@@ -271,13 +271,19 @@ async function main() {
   assert.equal(decode(['uint256'], bytesOf(await ethCall(shrink, calldataOf('verified(bytes32)', ['bytes32'], [landed1.words]))))[0], 1n, 'the streaming stand-in holds block 1\'s words as verified');
   await setLead(LEADER.addr);
 
-  // ── block 2: sends and exits, some tipping ──
-  for (const op of [
+  // ── block 2: sends and exits, some tipping; the two exits go to one-time addresses with their ERC-5564 announcements (scheme 1, and ERC-8441's
+  // post-quantum scheme 3), which the leader sends before it pays each out ──
+  const ANN_A = { ephemeralPublicKey: '0x02' + 'a1'.repeat(32), viewTag: '0x5a' };
+  const ANN_B = { scheme: 3, ephemeralPublicKey: '0x03' + 'b2'.repeat(32 + 1088), viewTag: '0xb7' };
+  for (const [who, op, announce] of [
     [ALICE, { kind: 'send', asset: ETH, toSeed: BOB.seed, value: 30_000_000, tip: 2_000 }],
     [ALICE, { kind: 'send', asset: TAC, toSeed: BOB.seed, value: 10_000_000_000 }],
-    [ALICE, { kind: 'exit', asset: DAI, to: EXIT_A, amount: 100_000_000_000 }],
-    [BOB, { kind: 'exit', asset: ETH, to: EXIT_B, amount: 10_000_000, tip: 500 }],
-  ]) await submit(await wallet(...op));
+    [ALICE, { kind: 'exit', asset: DAI, to: EXIT_A, amount: 100_000_000_000 }, ANN_A],
+    [BOB, { kind: 'exit', asset: ETH, to: EXIT_B, amount: 10_000_000, tip: 500 }, ANN_B],
+  ]) {
+    const r = await api('POST', '/spend', { payload: (await wallet(who, op)).payload, ...(announce ? { announce } : {}) });
+    assert.ok(r.ok, `the node refused a spend: ${r.error}`);
+  }
   await landsNext(2, 'two sends and two exits, two tipping');
   assert.equal((await api('GET', '/mempool')).spends.length, 0);
 
@@ -428,7 +434,28 @@ async function main() {
   assert.ok((await balanceOf(dai, EXIT_A)) >= 100_000_000_000n * UNIT, 'Alice\'s DAI exit reached its address');
   assert.ok(BigInt(await rpc('eth_getBalance', [EXIT_B, 'latest'])) >= 10_000_000n * UNIT, 'Bob\'s ETH exit reached his');
   assert.ok((await balanceOf(tac, EXIT_B)) >= 2_000_000_000n * UNIT, 'and his TAC exit');
-  const withdrawn = (await rpc('eth_getLogs', [{ address: blocks, topics: [topic('TacitBlocksV2', 'Withdrawn')], fromBlock: hexNum(fromBlock), toBlock: 'latest' }])).map((lg) => eventArgs('TacitBlocksV2', 'Withdrawn', lg));
+  const withdrawnLogs = await rpc('eth_getLogs', [{ address: blocks, topics: [topic('TacitBlocksV2', 'Withdrawn')], fromBlock: hexNum(fromBlock), toBlock: 'latest' }]);
+  const withdrawn = withdrawnLogs.map((lg) => ({ ...eventArgs('TacitBlocksV2', 'Withdrawn', lg), block: Number(lg.blockNumber) }));
+  // each announced exit was announced once, by the leader, before its payout, naming the token and the amount its address received
+  const T_ANNOUNCEMENT = hexOf(keccak_256(new TextEncoder().encode('Announcement(uint256,address,address,bytes,bytes)')));
+  const announcements = await rpc('eth_getLogs', [{ address: stealth.announcer.address, topics: [T_ANNOUNCEMENT], fromBlock: hexNum(fromBlock), toBlock: 'latest' }]);
+  const word32 = (v) => '0x' + BigInt(v).toString(16).padStart(64, '0');
+  for (const [to, ann, asset, token, received] of [
+    [EXIT_A, ANN_A, DAI, dai, await balanceOf(dai, EXIT_A)],
+    [EXIT_B, ANN_B, ETH, null, BigInt(await rpc('eth_getBalance', [EXIT_B, 'latest']))],
+  ]) {
+    const mine = announcements.filter((lg) => lg.topics[2] === word32(to));
+    assert.equal(mine.length, 1, `one announcement for ${to}`);
+    const [lg] = mine;
+    assert.equal(lg.topics[1], word32(ann.scheme ?? 1));
+    assert.equal(lg.topics[3], word32(LEADER.addr), 'the leader sent it');
+    const [key, metadata] = decode(['bytes', 'bytes'], bytesOf(lg.data));
+    assert.equal(hexOf(bytesOf(key)), ann.ephemeralPublicKey);
+    const head = ann.viewTag.slice(2) + (token ? 'a9059cbb' + token.slice(2) : 'eeeeeeee' + 'ee'.repeat(20));
+    assert.equal(hexOf(bytesOf(metadata)), '0x' + head + word32(received).slice(2), 'its metadata names the token and what the address received');
+    const paid = withdrawn.find((w) => w.to === to && w.asset === assetWord(asset));
+    assert.ok(paid && Number(lg.blockNumber) <= paid.block, 'announced before it was paid out');
+  }
   assert.ok(withdrawn.some((w) => w.to === LEADER.addr && w.asset === assetWord(ETH) && w.amount > 0n), 'the leader withdrew its ETH tips');
   // no transaction of the leader's reverted (a landing that would have is never sent), and every one fits the public mempool (131,072 bytes)
   let leaderTxs = 0;

@@ -14,6 +14,8 @@ import { exitsIn, movesIn, splitKey } from '../starfish-leader/exits.mjs';
 import { feeTerms, quote, blockReady, landCover } from '../starfish-leader/fees.mjs';
 import { fill, proveBoth, zirenLand, zirenDigest } from '../starfish-leader/provers.mjs';
 import { settle, twoStep, readCalls, zirenVerified, fitsMempool, MEMPOOL_TX_BYTES, TX_ENVELOPE_BYTES } from '../starfish-leader/ziren.mjs';
+import { metadataOf, announceCalldata, makeAnnounceBook, withAnnounce, announceLeft, ETH_ASSET } from '../starfish-leader/announce.mjs';
+import { registrationCalldata, addressFromCalldata } from '../starfish-leader/registry.mjs';
 
 const OUT = fileURLToPath(new URL('../contracts/starfish/out', import.meta.url));
 const b = (n, v) => new Uint8Array(n).fill(v);
@@ -267,4 +269,49 @@ await assert.rejects(settle({ rpc: streamRpc, send: sendFake, from: '0xme', veri
 assert.equal(sent.length, 0);
 assert.equal(sent.length, 0);
 writeFileSync(join(dir, 'done'), '');
+// ── stealth exits' announcements: keyed as the payout ledger keys an exit, the metadata naming the token and the landed amount ──
+{
+  const DAI_W = '0x' + '00'.repeat(31) + '03', one = '0x' + '5a'.repeat(20), dai = '0x' + 'da'.repeat(20);
+  assert.equal(metadataOf('0x7f', 5n, 'eth'), '0x7f' + 'eeeeeeee' + 'ee'.repeat(20) + '00'.repeat(31) + '05');
+  assert.equal(metadataOf('0x7f', 5n, dai), '0x7f' + 'a9059cbb' + 'da'.repeat(20) + '00'.repeat(31) + '05');
+  assert.throws(() => metadataOf('0x7f7f', 5n, 'eth'));
+  const store = { text: null, read() { return this.text; }, write(t) { this.text = t; } };
+  const book = makeAnnounceBook({ store });
+  const ann = { ephemeralPublicKey: '0x02' + '11'.repeat(32), viewTag: '0x7f' };
+  assert.equal(book.take([{ asset: DAI_W, exitTo: one.toUpperCase().replace('0X', '0x'), announce: ann }, { asset: DAI_W, exitTo: one, announce: { ...ann, viewTag: '0x7f7f' } }]), 1, 'one well-formed, keyed once');
+  const key = `${DAI_W}:${one}`;
+  assert.equal(exitsIn(hexOf(concatBytes(bytesOf(DAI_W), w(0).fill(9, 31), b(12, 0), bytesOf(one))))[0], key, 'the ledger\'s key for that exit');
+  // a landed exit list: two exits to the same address add up; the amount is in the asset's smallest unit
+  const exit = (units) => concatBytes(bytesOf(DAI_W), bytesOf('0x' + BigInt(units).toString(16).padStart(64, '0')), b(12, 0), bytesOf(one));
+  assert.equal(book.landed(concatBytes(exit(3), exit(4))), 1);
+  assert.equal(book.get(key).amount, String(7n * 10n ** 10n));
+  assert.equal(makeAnnounceBook({ store }).get(key).amount, String(7n * 10n ** 10n), 'kept across a restart');
+  // the announcement goes before the payout, once, and then the entry is done
+  const calls = [];
+  const pay = withAnnounce({ book, owed: async () => 1n, announce: async (d) => { calls.push(['announce', hexOf(d)]); return '0xa'; }, pay: async (k) => { calls.push(['pay', k]); return '0xb'; }, tokenOf: async () => dai });
+  await pay(key);
+  assert.deepEqual(calls.map((c) => c[0]), ['announce', 'pay']);
+  assert.equal(calls[0][1], hexOf(announceCalldata(one, ann, 7n * 10n ** 10n, dai)));
+  assert.equal(book.get(key), null);
+  await pay(key);
+  assert.deepEqual(calls.map((c) => c[0]), ['announce', 'pay', 'pay'], 'no second announcement');
+  // one paid out by someone else is announced on its own after the grace, with its landed amount
+  book.take([{ asset: ETH_ASSET, exitTo: one, announce: { scheme: 3, ephemeralPublicKey: '0x03' + '22'.repeat(1120), viewTag: '0x01' } }]);
+  book.landed(concatBytes(bytesOf(ETH_ASSET), bytesOf('0x' + (2n).toString(16).padStart(64, '0')), b(12, 0), bytesOf(one)));
+  const late = [];
+  assert.equal(await announceLeft({ book, announce: async (d) => { late.push(hexOf(d)); return '0xc'; }, tokenOf: async () => 'eth', now: () => Date.now() + 200_000 }), 1);
+  assert.equal(late[0], hexOf(announceCalldata(one, { scheme: 3, ephemeralPublicKey: '0x03' + '22'.repeat(1120), viewTag: '0x01' }, 2n * 10n ** 10n, 'eth')));
+  assert.equal(book.size(), 0);
+}
+
+// ── registrations: the registry call, then the whole address; read back only if its last 1,254 bytes hash to the entry ──
+{
+  const address = '0x' + 'ab'.repeat(1254);
+  const hash = hexOf(sha256(concatBytes(new TextEncoder().encode('tacit-v2-address-id'), bytesOf(address))));
+  const data = registrationCalldata({ registrant: '0x' + '11'.repeat(20), signature: '0x' + '22'.repeat(65), hash, address });
+  assert.equal(hexOf(data.subarray(0, 4)), '0x428d3d0b', 'registerKeysOnBehalf(address,uint256,bytes,bytes)');
+  assert.equal(addressFromCalldata(data, hash), address);
+  assert.equal(addressFromCalldata(data, '0x' + '00'.repeat(32)), null);
+}
+
 console.log('starfish leader units: all passed');
