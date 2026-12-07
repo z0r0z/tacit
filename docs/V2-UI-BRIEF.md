@@ -453,7 +453,12 @@ v2 is not on any public chain yet. Run it locally:
 
 ## 10. What the lead still owes this work
 
-- The node's public URL.
+- **The node's public URL will be `https://tacit-v2-node.onrender.com`.** It is one Render service, `tacit-v2-node`, that runs the
+  leader and its node from `starfish-leader/Dockerfile`. Its archive, mempool and address book live on a persistent disk at `/data`.
+  The name is reserved in this brief only. The service is created when v2 is deployed, and until then the host answers 404. Build
+  against the local stack (section 9), whose node serves the same routes, and keep the node's host in one setting so the switch is
+  one line. Route the host through the private route like the keeper and forwarders, and add it to every page's CSP `connect-src`
+  (`tests/relay-list.test.mjs` checks this).
 
 Done:
 - The CREATE3 deploy script (section 3).

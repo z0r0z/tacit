@@ -642,6 +642,12 @@ What one block takes, as the end-to-end run did it by hand (`contracts/starfish/
 Measured so far: a spend checks natively in about 2 ms and proves in a wallet in about 1 s (WebAssembly with SIMD); one block costs
 about 14.3M gas whatever its size.
 
+**Where it runs.** `starfish-leader/Dockerfile` builds one image: the node (`tacit-node-v2`, release build, the real spend relation)
+and the leader that runs it. Its planned home is one Render service, `tacit-v2-node`, at `https://tacit-v2-node.onrender.com`, the
+node's public API. Its archive, mempool and address book sit on a persistent disk at `/data`. The provers run on GPU machines:
+`PROVER_SP1` and `PROVER_ZIREN` are the commands the leader runs to reach them (`starfish-leader/provers.mjs`). Registrations are free for the address's owner and capped per hour
+(`REGISTER_PER_HOUR`, 30 by default); the leader logs each one.
+
 ## The wallet (`contracts/starfish/wallet`)
 
 The wallet core, `tacit-wallet-v2`: keys, the address, memos, scanning, spends and deposit boxes, all from one 32-byte seed and what
