@@ -314,6 +314,9 @@ paid by mistake). A deadline lies at most 30 days ahead, and neither the refund 
 boxes contract, either chain, or a token either chain holds). What a box holds above the deposit (and the tip) stays for the same
 refund. The move is public: the v1 payout's amount is the v2 deposit's.
 
+`script/DeployTacitBlocksV2.s.sol` deploys the zap and the migration boxes beside the chain; on mainnet it requires the canonical Permit2
+and the live Tacit chain whose `TAC` is the chain's (`DeployTacitBlocksV2Fork.t.sol` runs the whole script on a mainnet fork).
+
 Tests: `TacitV2Zap.t.sol` and `TacitV2MigrationBoxes.t.sol` with mocks, and `TacitV2PeripheryFork.t.sol` on a mainnet fork
 (`--fork-url`, skipped without one): the real DAI, wstETH and TAC permits, Permit2 for all three, Lido's staking through wstETH (a wei
 under `wstethCost` mints too little), and a withdrawal from the v1 EVM pool, a tETH withdrawal from the confidential pool and an exit

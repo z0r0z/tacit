@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.37;
+
+import {Test} from "forge-std/Test.sol";
+import {DeployTacitBlocksV2} from "../script/DeployTacitBlocksV2.s.sol";
+import {TacitBlocksV2} from "../src/TacitBlocksV2.sol";
+import {FixedTurns} from "../src/FixedTurns.sol";
+
+/// The two-step build's shape: `begin` and `finish`, no `step`.
+contract TwoStepShape {
+    function begin(bytes calldata, bytes32) external pure returns (bytes memory) {}
+    function finish(bytes calldata) external {}
+    function verify(bytes calldata, bytes32) external pure returns (bool) {}
+}
+
+/// The deploy script run whole on a mainnet fork (`--fork-url`, skipped without one): against Ethereum's own ops multisig, TAC,
+/// DAI, wstETH, Permit2 and the live Tacit chain, with the real generated streaming Ziren entry (its runtime code from
+/// `test/fixtures/ziren-streaming-entry.hex`) as the hash leg's verifier. Everything is wired as the script says, a deposit goes
+/// in, and each mainnet check refuses what it is there to refuse.
+contract DeployTacitBlocksV2ForkTest is Test {
+    DeployTacitBlocksV2 script;
+    DeployTacitBlocksV2.Config c;
+    address entry = address(0x5157);
+    address leader = address(0x1EAD);
+
+    function setUp() public {
+        if (block.chainid != 1) {
+            vm.skip(true);
+            return;
+        }
+        script = new DeployTacitBlocksV2();
+        bytes memory code = vm.parseBytes(vm.readFile("test/fixtures/ziren-streaming-entry.hex"));
+        vm.etch(entry, code);
+        string memory json = vm.readFile("../deployments/1.json");
+        c.ops = vm.parseJsonAddress(json, ".engineAdmin");
+        c.tac = vm.parseJsonAddress(json, ".tacToken");
+        c.dai = script.DAI_MAINNET();
+        c.wsteth = script.WSTETH_MAINNET();
+        c.permit2 = script.PERMIT2();
+        c.live = script.LIVE_CHAIN_MAINNET();
+        c.pins = DeployTacitBlocksV2.Pins(
+            bytes32(uint256(1)), bytes32(uint256(0x5b1)), bytes32(uint256(3)), bytes32(uint256(4)), keccak256(code)
+        );
+        c.shrink = entry;
+        c.relation = bytes32(uint256(0x5bd));
+        c.emptyRoot = bytes32(uint256(0xe0));
+        c.caps = [uint256(10 ether), 100_000 ether, 10_000 ether, 10 ether];
+        c.window = 600;
+        c.forceDelay = 1 hours;
+        c.leader = leader;
+    }
+
+    function test_fork_theScriptDeploysAndWiresEverything() public {
+        DeployTacitBlocksV2.Deployed memory d = script.deploy(c);
+        TacitBlocksV2 chain = d.chain;
+        assertEq(chain.verifierAt(0), address(d.zirenLeg), "the hash leg first");
+        assertEq(chain.verifierAt(1), address(d.sp1Leg), "then SP1");
+        assertEq(d.zirenLeg.SHRINK_CODEHASH(), c.pins.zirenEntry);
+        assertEq(address(d.zirenLeg.SHRINK()), entry);
+        assertEq(d.sp1Leg.PROGRAM_VKEY(), c.pins.sp1Vkey);
+        assertEq(address(d.sp1Leg.SP1()), address(d.sp1));
+        assertEq(chain.GOVERNANCE(), c.ops);
+        assertEq(chain.TAC(), c.tac);
+        assertEq(chain.DAI(), c.dai);
+        assertEq(chain.WSTETH(), c.wsteth);
+        assertEq(address(chain.TURNS()), d.turns);
+        assertEq(FixedTurns(d.turns).LEADER(), leader);
+        assertEq(chain.WINDOW(), 600);
+        assertEq(chain.FORCE_DELAY(), 1 hours);
+        assertEq(chain.ETH_CAP(), 1e9, "10 ETH in value units");
+        assertEq(chain.TAC_CAP(), 1e13);
+        assertEq(chain.DAI_CAP(), 1e12);
+        assertEq(chain.WSTETH_CAP(), 1e9);
+        assertEq(address(d.boxes.CHAIN()), address(chain));
+        assertEq(address(d.zap.CHAIN()), address(chain));
+        assertEq(address(d.zap.PERMIT2()), c.permit2);
+        assertEq(address(d.migration.CHAIN()), address(chain));
+        assertEq(address(d.migration.LIVE()), c.live);
+        assertEq(d.migration.LIVE_TAC(), c.tac, "the live chain's TAC is the chain's");
+
+        // the deployed chain takes a deposit
+        address refund = address(0xA11CE);
+        chain.deposit{value: 0.01 ether}(chain.ETH_ASSET(), 1e6, 1e6, bytes32(uint256(0xb0d1)), refund);
+        (address r,,) = chain.pending(chain.depositKey(chain.ETH_ASSET(), 1e6, 1e6, bytes32(uint256(0xb0d1)), refund));
+        assertEq(r, refund);
+        assertEq(chain.pendingIn(chain.ETH_ASSET()), 1e6);
+    }
+
+    function test_fork_eachMainnetCheckRefusesWhatItIsFor() public {
+        DeployTacitBlocksV2.Config memory bad = c;
+        bad.live = c.dai;
+        vm.expectRevert(bytes("live chain: not the one whose TAC is the chain's"));
+        script.deploy(bad);
+
+        bad = c;
+        bad.permit2 = address(0x9e2);
+        vm.expectRevert(bytes("mainnet takes the canonical Permit2"));
+        script.deploy(bad);
+
+        bad = c;
+        bad.dai = c.wsteth;
+        vm.expectRevert(bytes("mainnet takes Ethereum's own DAI and wstETH"));
+        script.deploy(bad);
+
+        bad = c;
+        bad.ops = c.tac;
+        vm.expectRevert(bytes("ops multisig: not the 45-byte multisig clone"));
+        script.deploy(bad);
+
+        bad = c;
+        bad.pins.zirenEntry = keccak256("another build");
+        vm.expectRevert(bytes("Ziren entry: not the pinned code"));
+        script.deploy(bad);
+
+        bad = c;
+        bad.shrink = address(new TwoStepShape());
+        bad.pins.zirenEntry = bad.shrink.codehash;
+        vm.expectRevert(bytes("Ziren entry: not the streaming build"));
+        script.deploy(bad);
+
+        bad = c;
+        bad.turns = address(0x7);
+        vm.expectRevert(bytes("set one of TURNS and LEADER"));
+        script.deploy(bad);
+    }
+}
