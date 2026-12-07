@@ -16,8 +16,9 @@ Fast-bridge providers that take any TAC eventually accumulate notes the regular 
 - Existing `lineageBps` already adds an extra fee when a quote is requested with `lineage: true`.
 - This entry formalises two optional distinct multipliers (`longHistoryBps`, `poolExitBps`) that fall back to a single `lineageBps` if only one is set.
 - A provider that sets none of them continues to screen (refuse) stuck notes — **safe by default**.
-- Quotes for stuck notes are marked `lineage: true` (and sealed as version `02`). The Ethereum locker already lets such a quote through the screen (`policy.screen` + `lineageScreen`).
-- Ads may optionally advertise `lineageBps` (already an allowed field). New optional fields `longHistoryBps` / `poolExitBps` are ignored by old clients.
+- Quotes for stuck notes are marked `lineage: true` (and sealed as version `02`–`05` by class). The Ethereum locker already lets such a quote through the screen (`policy.screen` + `lineageScreen`).
+- Ads may optionally advertise `lineageBps` (already an allowed field). `longHistoryBps` / `poolExitBps` are also allowed ad members in this change.
+- **Rollout:** older board/page clients reject ads that carry unknown members (`checkAd` / `AD_MEMBERS`). Publish the new fields only after boards and pages that list ads have this update; until then a provider can still set the rates in its local config and serve class-aware `/quote` responses without putting the new fields in the signed ad.
 
 ## Assumptions
 
