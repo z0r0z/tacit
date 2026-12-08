@@ -39,6 +39,9 @@ not through the deploy script on a fork. The rehearsal, from the freeze tag, on 
 
 Keep the run's `block.json`: it gives `RELATION_ID` and `EMPTY_ROOT` for step 4.
 
+The fork needs an archive RPC that stays up for the whole run: `ethereum-rpc.publicnode.com` drops the fork after about 25 minutes,
+`eth.drpc.org` held. A run takes hours with CPU provers, so pick the RPC before starting, not after a failure.
+
 ## 4. Deploy
 
 From the freeze tag, with the deployer of `script/create3.json`:
@@ -61,7 +64,18 @@ Then verify every contract on Etherscan and Sourcify, and check its address agai
 ## 5. Leader
 
 Create the Render service from `starfish-leader/Dockerfile` at the freeze tag, with `docs/V2-LAUNCH-SETTINGS.md`'s values, the
-house leader key, and `FROM_BLOCK` = the deploy block. Its host binaries are built as in step 1, so they embed the pinned programs.
+house leader key, and `FROM_BLOCK` = the deploy block.
+
+- **Build the prover hosts the `pins.sh` way.** Take `prove_input` from `$PINS_ROOT/target-<leg>/release` after `pins.sh <leg>`
+  passes. A plain `cargo build` of the same commit embeds a different program key, and the leg's `--vkey` check refuses it (or, without
+  `--vkey`, the chain refuses the proof).
+- **Give the provers their own hardware.** On a box shared with other work the two legs ran out of memory when run together, and run
+  one after the other they only just fit in `TIME_WINDOW` (1 hour): SP1 about 14 minutes, Ziren about 40 when contended, on 64 CPU
+  cores. Each leg needs its own memory headroom (Ziren's recursion step peaks near 47 GiB); run them in parallel on one machine only
+  with enough RAM for both peaks at once, or on two machines.
+- **With CPU provers the leader's exclusive `WINDOW` (600 s) never applies.** `land` gives the leader the turn only until `WINDOW`
+  has passed since the last landing, and a block takes longer than that to prove, so by the time it lands anyone may land. This is
+  safe (the leader only loses its priority), but the turn means something only once a block proves well inside 600 s.
 
 ## 6. First block
 
