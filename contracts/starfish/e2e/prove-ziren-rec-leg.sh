@@ -24,6 +24,7 @@ PYTHON=${PYTHON:-python3}
 : "${ZK_P2_WRAP:?the zk Poseidon2 wrap (the fork's zk_p2_wrap example)}" "${ZK_REC_LEG:?the step-4/5 prover (the fork's zk_rec_leg example)}"
 : "${EXPORT_FIXTURE:?OPSuccinct export_fixture}" "${OPSUCCINCT:?the OPSuccinct checkout}" "${ZIREN_BUILD:?the streaming build}"
 : "${ZIREN_VKEY:?the pinned program key (programs/pins.json ziren.program_vkey)}"
+[ "$("$ZK_REC_LEG" --build-info)" = "zk-test-hooks off" ] || { echo "rec leg: the step-4/5 prover was built with zk-test-hooks" >&2; exit 2; }
 PROVE=${ZIREN_PROVE_INPUT:-$STARFISH/ziren-block/host/target/release/prove_input}
 GEN=$OPSUCCINCT/contracts/ziren-shrink-verifier/native
 W=$(mktemp -d "${ZIREN_LEG_WORK:-${TMPDIR:-/tmp}}/ziren-rec-leg.XXXXXX")
