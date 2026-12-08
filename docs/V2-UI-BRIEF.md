@@ -474,10 +474,11 @@ v2 is not on any public chain yet. Run it locally:
 
 ## 10. What the lead still owes this work
 
-- **The node's public origin is a deployment setting, not a browser dependency.** It runs from `starfish-leader/Dockerfile`, with its
-  archive, mempool and address book on a persistent disk at `/data`. The browser sends v2 calls to the API's sealed `/v2/` proxy
-  through the private route, and the node sees the API service's daily token, never the person's address. Build against the local
-  stack (section 9), whose node serves the same routes; the deployment origin can be set when v2 is deployed.
+- **The node runs as one Render service, `tacit-v2-node`; its public origin is a deployment setting, not a browser dependency.** It
+  runs from `starfish-leader/Dockerfile`, with its archive, mempool and address book on a persistent disk at `/data`. The service
+  is created when v2 is deployed; its host then goes into `OUR_HOSTS` and the relevant CSP at deploy. Browser calls use the API's
+  sealed `/v2/` proxy through the private route, and the node sees the API service's daily token, never the person's address. Build
+  against the local stack (section 9), whose node serves the same routes.
 
 Done:
 - The CREATE3 deploy script (section 3).
