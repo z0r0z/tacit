@@ -82,7 +82,11 @@ Ziren is ZKM's zero-knowledge virtual machine, but its compact proof as it ships
 show how a block's own spends fit together: which deposit funded which outputs, which spend paid which exit, and the amounts. It
 never shows keys, note secrets, balances or memos, because every spend proof is zero-knowledge on its own.
 
-Tacit closes that gap with recursion: zero-knowledge inside, plain outside. The block is proven with a zero-knowledge Ziren proof.
+Closing that gap directly is expensive. A verifier that checks the zero-knowledge proof itself on Ethereum would cost 80M to 134M
+gas a block, spread over nine transactions: around $11 to $19 a block at today's prices, more than the fees could carry. That cost
+is what kept private, hash-based blocks off mainnet.
+
+Tacit closes the gap with recursion instead: zero-knowledge inside, plain outside. The block is proven with a zero-knowledge Ziren proof.
 A recursion program checks that proof in full, and only a plain proof of the recursion program goes on chain. What gets posted
 says nothing about the block beyond its result, and it is the same kind of proof the contract already checks, at about the same
 gas.
