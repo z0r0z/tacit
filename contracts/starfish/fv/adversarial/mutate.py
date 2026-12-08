@@ -46,6 +46,8 @@ CHAIN_MUTANTS = [
     ("M21", "C2", "        if (p.refund == address(0)) revert NotPending();\n", "        if (p.refund == address(0)) revert NotPending();\n        if (inChain[asset] + amount > _capIn(caps, asset)) revert OverCap();\n", None),
     ("M22", "C5", "        if (backlog && done == queueDone) revert QueueOverdue();", "        if (backlog && done == queueDone) revert QueueOverdue();\n        if (done > queueDone + MAX_FORCED) revert QueueOverdue();", None),
     ("M23", "C5", "skip > done - queueDone || t < uint256(lastLanded) + wait ||", "skip > done - queueDone || t < uint256(lastLanded) + 2 * wait ||", None),
+    ("M24", "C1", "        poolWords[0] = w[13];\n        poolWords[1] = w[14];", "        poolWords[0] = w[14];\n        poolWords[1] = w[13];", None),
+    ("M25", "C13", "        poolWords[1] = bytes32(s[STATE_POOLS + 32:STATE_POOLS + 64]);", "        poolWords[1] = bytes32(s[STATE_POOLS:STATE_POOLS + 32]);", None),
 ]
 CHAIN = ("TacitBlocksV2.sol", "TacitBlocksV2", "FV_CHAIN_JSON", "TacitBlocksV2AdversarialTest")
 BOXES = ("TacitV2Boxes.sol", "TacitV2Boxes", "FV_BOXES_JSON", "BoxesAdversarialTest")
