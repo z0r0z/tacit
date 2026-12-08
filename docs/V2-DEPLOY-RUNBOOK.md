@@ -70,10 +70,26 @@ house leader key, and `FROM_BLOCK` = the deploy block.
 - **Build the prover hosts the `pins.sh` way.** Take `prove_input` from `/tmp/tacit-v2-guests/target-<leg>/release` after `pins.sh <leg>`
   passes. A plain `cargo build` of the same commit embeds a different program key, and the leg's `--vkey` check refuses it (or, without
   `--vkey`, the chain refuses the proof).
-- **Give the provers their own hardware.** On a box shared with other work the two legs ran out of memory when run together, and run
-  one after the other they only just fit in `TIME_WINDOW` (1 hour): SP1 about 14 minutes, Ziren about 40 when contended, on 64 CPU
-  cores. Each leg needs its own memory headroom (Ziren's recursion step peaks near 47 GiB); run them in parallel on one machine only
-  with enough RAM for both peaks at once, or on two machines.
+- **Prover setup (measured 2026-12-08 on one box: 64 cores, 125 GiB, one 24 GB NVIDIA card, nothing else running).**
+  - **SP1 on the GPU.** Build the host with `PINS_FEATURES=cuda programs/pins.sh sp1` (default `PINS_ROOT`) and set
+    `SP1_PROVER=cuda` in the prover's `REMOTE_ENV`, with CUDA 12's `libcudart` on `LD_LIBRARY_PATH` (no Docker). A 16-spend
+    block: 80 s to prove, 1:41 in all, 1 GiB of host memory; on the 64 CPU cores the same block takes 19.6 minutes and 118 GiB.
+    `prove-sp1-leg.sh` falls back to the CPU once if the GPU prover fails. Every path proves under the Praxis key only: the
+    prover refuses to start without `SP1_GROTH16_VK` and circuit files whose `groth16_vk.bin` is that key, and checks the proof
+    names it (selector `0x37a97008`). The proof verifies on SP1VerifierPraxis (258,489 gas) and is refused by Succinct's.
+  - **Ziren recursion leg, steps 4-5** (`prove-ziren-rec-leg.sh`): step 4 takes 110 s (it took over 49 minutes before its
+    program was given the root pin class), step 5 about 10-11 minutes, peak 17.7 GiB. Run `zk_rec_leg --serve <spool>` beside
+    the leg and set `ZK_REC_SERVE=<spool>`: the step-4 and step-5 proving keys are set up once and kept for every later block
+    (each setup is 9 s and 1 s on an idle box, 47 s and 7 s on a busy one). Step 5 is the slowest part of the leg.
+  - **Plain Ziren leg (core + compress).** A 4-spend block with the pinned host: 13:12 and 86 GiB peak with the
+    defaults (shard 2^24, batch 4 on a box with over 81 GiB). `--shard-log 22` takes 14:08 at 70 GiB; `--shard-log 21
+    --shard-batch 8` is slower (16:45, 80 GiB); `TRACE_GEN_WORKERS=4 RECORDS_AND_TRACES_CHANNEL_CAPACITY=4` took 12:28 (within
+    run-to-run noise); a warm `ZIREN_PROGRAM_CACHE_DIR` saves nothing (12:51 cold, 12:58 warm). Keep the defaults. Ziren's GPU
+    prover needs Docker, so this leg stays on the CPU.
+  - **One box for both legs:** SP1 on the GPU takes about 1 GiB of host memory and under 2 minutes, so it runs beside the
+    Ziren leg on the same box. The Ziren leg needs the memory: give it at least 96 GiB (its core + compress peaks near 86 GiB
+    with the defaults; `--shard-log 22` brings that to 70 GiB for about a minute more), and 64 cores. Core + compress takes about 13
+    minutes; the recursion leg adds the zk wrap and about 12 minutes of steps 4-5.
 - **With CPU provers the leader's exclusive `WINDOW` (600 s) never applies.** `land` gives the leader the turn only until `WINDOW`
   has passed since the last landing, and a block takes longer than that to prove, so by the time it lands anyone may land. This is
   safe (the leader only loses its priority), but the turn means something only once a block proves well inside 600 s.
