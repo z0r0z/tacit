@@ -18,6 +18,7 @@ interface ISP1Verifier {
 ///         adds later, so every landing would trust that owner's key. A version's verifier names itself (`VERIFIER_HASH`, whose first
 ///         four bytes every proof it takes begins with); the gateway has no such hash, so it is refused here.
 contract SP1BlockVerifier is IBlockVerifier {
+    /// @notice The SP1 version verifier every proof is checked by.
     ISP1Verifier public immutable SP1;
     /// @notice The block program's verifying key hash.
     bytes32 public immutable PROGRAM_VKEY;
@@ -36,6 +37,7 @@ contract SP1BlockVerifier is IBlockVerifier {
         SP1_VERIFIER_HASH = abi.decode(ret, (bytes32));
     }
 
+    /// @notice True when `proof` proves `publicValues` under `PROGRAM_VKEY`; false (never a revert) otherwise.
     function verify(bytes calldata publicValues, bytes calldata proof) external view returns (bool) {
         try SP1.verifyProof(PROGRAM_VKEY, publicValues, proof) {
             return true;

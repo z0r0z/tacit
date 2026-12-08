@@ -35,8 +35,11 @@ contract TacitSeatsV2 is ITurns {
     uint256 public immutable HOUSE_SEATS;
     /// @notice The epoch from which HOUSE's standing seats are out of the draw (0 while they are in).
     uint64 public houseGoneFrom;
+    /// @notice Slots per epoch.
     uint256 public constant EPOCH_SLOTS = 16;
+    /// @notice How long after leaving a seat its TAC may be claimed.
     uint256 public constant EXIT_DELAY = 7 days;
+    /// @notice The bounds of SLOT_BLOCKS.
     uint256 public constant MIN_SLOT_BLOCKS = 5;
     uint256 public constant MAX_SLOT_BLOCKS = 300;
     /// @notice How many blocks from an epoch's start its seed can be kept in.
@@ -187,6 +190,7 @@ contract TacitSeatsV2 is ITurns {
         return seedOf[e];
     }
 
+    /// @notice The current epoch: the block number over SLOT_BLOCKS * EPOCH_SLOTS.
     function epoch() public view returns (uint256) {
         return block.number / (SLOT_BLOCKS * EPOCH_SLOTS);
     }

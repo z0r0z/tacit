@@ -16,6 +16,7 @@ contract TacitV2Box {
 
     receive() external payable {}
 
+    /// @notice Sends `amount` of `token` (zero: ETH) to `to`; only the boxes contract that created this box may call it.
     function release(address token, address to, uint256 amount) external {
         require(msg.sender == BOXES);
         if (token == address(0)) SafeTransferLib.forceSafeTransferETH(to, amount);
@@ -23,7 +24,7 @@ contract TacitV2Box {
     }
 }
 
-/// The live Tacit chain (TacitBlocks, TAC only): what its exits have credited an address, which anyone may send on.
+/// @notice The live Tacit chain (TacitBlocks, TAC only): what its exits have credited an address, which anyone may send on.
 interface ILiveTacitChain {
     function TAC() external view returns (address);
     function owed(address to) external view returns (uint256);
@@ -60,12 +61,13 @@ contract TacitV2Boxes is EIP712 {
     /// @dev Half the secp256k1 group order, rounded down: no signature with a larger s is taken, so none has a second form.
     uint256 internal constant HALF_N = 0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0;
 
+    /// @notice The chain every completion deposits into.
     TacitBlocksV2 public immutable CHAIN;
     /// @notice The live Tacit chain, whose exit credits a TAC box collects, and its TAC; both address(0) for none.
     ILiveTacitChain public immutable LIVE;
     address public immutable LIVE_TAC;
     uint256 internal immutable UNIT;
-    /// The chain's TAC (before any switch), DAI and wstETH: tokens nothing here pays.
+    /// @dev The chain's TAC (before any switch), DAI and wstETH: tokens nothing here pays.
     address internal immutable TAC;
     address internal immutable DAI;
     address internal immutable WSTETH;
@@ -74,7 +76,7 @@ contract TacitV2Boxes is EIP712 {
     mapping(address owner => mapping(bytes32 digest => bool)) public used;
 
     bool private transient locked;
-    /// The box releasing ETH to this contract for a deposit: the only sender `receive` takes ETH from.
+    /// @dev The box releasing ETH to this contract for a deposit: the only sender `receive` takes ETH from.
     address private transient releasing;
 
     event BoxCompleted(address indexed box, bytes32 indexed digest, address tipTo, uint256 tip);

@@ -4,12 +4,12 @@ pragma solidity 0.8.39;
 import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
 import {TacitBlocksV2} from "./TacitBlocksV2.sol";
 
-/// EIP-2612's permit, which TAC (the live token and the one `switchTac` makes) and wstETH have.
+/// @notice EIP-2612's permit, which TAC (the live token and the one `switchTac` makes) and wstETH have.
 interface IERC2612 {
     function permit(address owner, address spender, uint256 value, uint256 deadline, uint8 v, bytes32 r, bytes32 s) external;
 }
 
-/// DAI's own permit: by the holder's nonce, allowing all or nothing.
+/// @notice DAI's own permit: by the holder's nonce, allowing all or nothing.
 interface IDaiPermit {
     function permit(address holder, address spender, uint256 nonce, uint256 expiry, bool allowed, uint8 v, bytes32 r, bytes32 s)
         external;
@@ -19,7 +19,7 @@ interface IERC20Allowance {
     function allowance(address owner, address spender) external view returns (uint256);
 }
 
-/// Permit2's signature transfers: a one-time signed pull, with no standing allowance in Permit2.
+/// @notice Permit2's signature transfers: a one-time signed pull, with no standing allowance in Permit2.
 interface ISignatureTransfer {
     struct TokenPermissions {
         address token;
@@ -45,7 +45,7 @@ interface ISignatureTransfer {
     ) external;
 }
 
-/// wstETH's price in stETH, which is ETH one for one. ETH sent to wstETH itself is staked with Lido and the wstETH minted to the
+/// @notice wstETH's price in stETH, which is ETH one for one. ETH sent to wstETH itself is staked with Lido and the wstETH minted to the
 /// sender.
 interface IWstEth {
     function getStETHByWstETH(uint256 wstEthAmount) external view returns (uint256);
@@ -75,6 +75,7 @@ contract TacitV2Zap {
         address refund;
     }
 
+    /// @notice The chain every deposit goes to.
     TacitBlocksV2 public immutable CHAIN;
     /// @notice Permit2, for signature transfers.
     ISignatureTransfer public immutable PERMIT2;
@@ -102,6 +103,7 @@ contract TacitV2Zap {
         locked = false;
     }
 
+    /// @param chain The TacitBlocksV2 deposits go to; its tokens and unit are read from it once.
     /// @param permit2 Permit2's address (the same on every chain).
     constructor(TacitBlocksV2 chain, address permit2) {
         if (address(chain).code.length == 0 || permit2.code.length == 0) revert BadTarget();
