@@ -175,6 +175,16 @@ Each address was checked against the live CreateX (`computeCreate3Address`) on E
   - a short v2 address: fetch the whole one and check it, then send in v2;
   - a tacit1 address, or a name pointing at one: look up its v2 address (section 2) and send in v2; with none registered, send
     through the previous pool, with one line saying the recipient gets it there.
+- **Progress: three states, shown the moment the user taps send.** A block takes minutes to prove and land, so the wallet shows
+  the spend as done from the user's side as soon as the node takes it, and counts down to the landing:
+  1. **Sending:** the wallet proves the spend on the device (a few seconds).
+  2. **Accepted, landing in ~N min:** the node checked the proof and the notes, and the spend is in the next block. The spent notes
+     are locked in the wallet from here, so nothing can spend them twice. N is the node's estimate (`GET /fee` and the block's
+     status); show a progress bar, not a spinner. The user can close the page: the wallet picks the state up again on return.
+  3. **Landed:** final on Ethereum, with a link to the landing transaction. Exits show as paid.
+  - On the recipient's side, an accepted payment shows as **Incoming, landing in ~N min** and becomes spendable once it lands.
+  - If a leader drops an accepted spend, the wallet sends it again, and past the force delay offers to post it on chain itself
+    (a forced spend). The user never loses the spend, only time; say so in one line, never as an error.
 
 ### Tacit pay (`/pay/`, `/pay/eth/`)
 - Moves to v2. Payment links and requests pay into v2:
