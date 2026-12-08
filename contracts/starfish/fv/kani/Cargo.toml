@@ -6,3 +6,6 @@ publish = false
 
 [dependencies]
 tacit-block-v2 = { path = "../../block", features = ["testing"] }
+
+[dev-dependencies]
+proptest = "1"

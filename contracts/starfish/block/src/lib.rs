@@ -1522,3 +1522,7 @@ pub fn run<R: Relation>(input: &[u8]) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../fv/kani/block_props.rs"]
+mod fv_kani_props;
