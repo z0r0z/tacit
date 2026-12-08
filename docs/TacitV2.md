@@ -202,7 +202,7 @@ blocks landed with deposits in all four assets, a forced entry, a private send a
 **Formal verification:** the contract's money rules are proven with Halmos where the tool reaches, and fuzzed for millions of
 calls by an attacker who controls every verifier answer. They cover solvency, notes moving only by proof, governance never
 touching funds, deposits, withdrawals, the TAC switch, reentrancy and the exodus. Each check was shown to catch a deliberately
-broken contract (19 of them, all caught). The spend proof's value balance is proven, and the block rules are tested against a
+broken contract (44 of them, all caught). The spend proof's value balance is proven, and the block rules are tested against a
 separately written spec over 1,800 blocks. Details in
 [`fv/RESULTS.md`](https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/fv/RESULTS.md).
 
