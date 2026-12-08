@@ -30,7 +30,7 @@ subsidy without charging users more. Raise `BATCH_TARGET` to spend less; lower i
 - **Holders of each pool:** every least fee and every 0.1% exit fee, in that pool's asset. TAC notes earn the TAC pool's fees.
 - **The leader (the protocol at launch):** every tip, in the asset it was paid. ETH, DAI and wstETH tips are sold for gas as needed;
   TAC tips are kept.
-- **Users:** deposits free, exits 0.1% (Railgun: 0.25% in and 0.25% out; Privacy Pools: 0.5% on ETH deposits), no minimum tip.
+- **Users:** deposits free, exits 0.1% (Railgun: 0.25% in and 0.25% out; Privacy Pools v2: no deposit fee on its yield pools, a fifth of their Aave yield kept, a relayer fee on withdrawals), no minimum tip.
 
 ## Before launch
 

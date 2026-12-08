@@ -4,69 +4,105 @@
 
 ## Post-quantum privacy with native yield
 
-Tacit v2 is a multi-asset private pool on Ethereum, built to outlast a quantum computer. Every pool earns.
+Tacit v2 is a private pool on Ethereum for ETH, TAC, DAI and wstETH, built to outlast a quantum computer. Every pool earns.
 
 - **Private.** Send to anyone inside the chain, exit to any Ethereum address. No one sees who holds what or who paid whom.
 - **Earning.** Every spend and every exit pays into its asset's pool, so every share is worth more over time.
 - **Hash-based.** Spends are proven with hashes, and every block is checked by a hash-based proof beside a classical one.
 - **Batched.** A block costs about the same gas however many spends it carries, so the fuller the block, the less each spend pays.
-- **Migratory.** The chain can retire to a successor, and notes cross to it privately. Proof systems can be dropped or replaced
-  this way, so v2 keeps pace with new cryptography and new threats.
+- **Migratory.** The chain can retire to a successor, and notes cross to it privately. That is how a proof system gets dropped
+  or replaced, so v2 can keep pace with new cryptography and new threats.
 
 v1 stays exactly as it is. You move to v2 when you choose.
 
+## The problem
+
+A privacy pool is only as private as its crowd. Every holder who stays inside makes everyone else harder to pick out. Yet holding
+inside a pool has always meant idle money: no yield while it sits there. So people deposit, move what they need to, and leave, and
+the crowd that hides them all stays thin.
+
+v2 pays you to stay. Each pool earns from its own traffic, because every spend and every exit leaves a fee behind for the holders.
+The longer you hold, the more your notes are worth, and the larger the crowd grows for everyone in it. Busier pools pay more, and
+bigger crowds give better cover.
+
 ## Why move
 
-- **No single curve holds it up.** Most privacy pools on Ethereum rest on one Groth16 proof over one elliptic curve (BN254). A v2
-  block needs that kind of proof and a hash-based one, so breaking the curve alone forges nothing.
-- **Cheaper.** Deposits are free and exits cost 0.1%. Railgun charges 0.25% in and 0.25% out; Privacy Pools charges 0.5% on ETH
-  deposits.
-- **Your fees come back to you.** What spends and exits pay stays in the pool, for everyone who holds.
+- **No single curve holds it up.** Most privacy pools on Ethereum rest on one Groth16 proof over one elliptic curve, BN254. A v2
+  block needs that kind of proof and a hash-based one as well, so breaking the curve alone forges nothing.
+- **Fees that come back to you.** Deposits are free. Exits cost 0.1%, and that 0.1% stays in the pool for everyone who holds,
+  along with a small fee on each spend. For comparison, Railgun charges 0.25% to shield and 0.25% to unshield. Privacy Pools v2
+  charges no deposit fee on its yield pools; it keeps a fifth of their Aave yield instead, and withdrawals pay its relayer.
+- **Yield from use, not from lending.** The pool's yield is what its own activity pays. Nothing is lent out and nothing is minted.
 
 ## Notes and yield
 
 You hold notes. A note is a private claim on shares of one asset's pool. Deposits and exits are public where they touch Ethereum;
-everything between them stays inside the chain, and nothing there links one to the other.
+everything between them happens inside the chain, and nothing there links one to the other.
 
-Each spend pays a small least fee in shares, and each exit leaves 0.1% behind. Both stay in the pool, so the price of a share rises
-for everyone who holds one. The yield is what the pool's own activity pays, with nothing minted.
+Each spend pays a small least fee in shares, and each exit leaves 0.1% behind. Both stay in the pool, so the price of a share
+only rises.
 
 ## How a block lands
 
 1. Your wallet proves your spend on your device and hands it to the leader's node. Nothing secret leaves the device.
-2. The leader gathers the waiting spends into a block, proves it twice (with Ziren and with SP1), and lands it on Ethereum.
-3. The contract accepts the block only if both proofs check, then records the new state and pays out exits.
+2. The leader gathers the waiting spends into a block, proves it twice, once with Ziren and once with SP1, and lands it on
+   Ethereum.
+3. The contract accepts the block only if both proofs check. It then records the new state and pays out exits.
 
-A block costs about 19.8M gas whatever it holds, over four transactions: three settle the Ziren proof on its streaming verifier (19,441,127
-gas), then `land` checks the SP1 proof and moves the state (403,218 gas). Measured on a local Osaka node that enforces the
-16,777,216-gas transaction cap (`contracts/starfish/e2e/README.md`).
+Leaders take turns. Whose turn it is comes from TacitSeatsV2: anyone can stake TAC for a seat, and the protocol holds ten standing
+seats so a block always has a leader. If no block lands for ten minutes, anyone may land the next one.
+
+### What a block costs
+
+Private, quantum-secure blocks land directly on Ethereum mainnet, with no rollup or bridge in between. A block is about 20M gas,
+roughly 0.002 ETH at 0.1 gwei, and that one cost is shared by every spend inside it. Sixteen spends to a block puts each at about
+0.000125 ETH, a few cents. The cost barely moves as a block fills, so the busier v2 gets, the less each spend pays.
+
+The cost stays this low because the hard work happens off chain. A block of any size is proven down to one plain hash-based proof
+plus one small classical proof, and the chain only checks those two.
+
+In detail, the 20M is spread over four transactions. Three settle the Ziren proof on its streaming verifier
+(about 19.5M gas), and `land` checks the SP1 proof and moves the state (0.4M to 0.8M, depending on the block's deposits and forced
+entries). Every transaction fits under Ethereum's 16,777,216-gas cap and goes through the public mempool. These figures were
+measured on a mainnet fork, through the real deploy. A tuned Ziren verifier, now in testing, brings a block to about 18.7M. At
+0.1 gwei a block costs about 0.002 ETH, shared by every spend in it.
 
 ## Post-quantum by design
 
 - **Spends:** hash-based proofs.
-- **Memos:** ML-KEM-768 (the NIST post-quantum standard) together with a classical key. Reading one means breaking both.
+- **Memos:** ML-KEM-768, the NIST post-quantum standard, together with a classical key. Reading one means breaking both.
 - **Blocks:** two proofs, both required. Ziren's is hash-based (Keccak). SP1's is the proof system v1 runs on today. A forger has
   to break SP1 and also find a flaw in the Ziren verifier, so v2 is never weaker than v1, and a quantum computer alone is not
-  enough. Later, SP1 can be dropped on 7 days' notice for a chain that rests on hashes alone.
+  enough. Later, SP1 can be dropped on 7 days' notice, leaving a chain that rests on hashes alone.
 - **Exodus:** hashes only, no proof system at all.
 
-Ziren is ZKM's zero-knowledge virtual machine. Its compact proof, as it ships, is not zero-knowledge: it can reveal how a block's
-own spends fit together (which deposit funded which outputs, which spend paid which exit, and their amounts). It never reveals keys,
-note secrets, balances or memos, since every spend proof is zero-knowledge on its own. The pilot launches on that proof, under its
-caps. Tacit's own Ziren fork with a zero-knowledge proof is built and tested, and its on-chain verifier follows; the chain then
-retires to a successor that checks it, and notes move across privately. The verifier checks a proof over a few transactions, each under Ethereum's
-per-transaction gas cap. Each proof leg checks exactly one block program, fixed at deployment, and anyone can rebuild both programs
-from source and get the same bytes and keys (`contracts/starfish/programs/pins.sh`).
+### Private blocks
+
+Ziren is ZKM's zero-knowledge virtual machine, but its compact proof as it ships is not zero-knowledge. Posted on chain, it could
+show how a block's own spends fit together: which deposit funded which outputs, which spend paid which exit, and the amounts. It
+never shows keys, note secrets, balances or memos, because every spend proof is zero-knowledge on its own.
+
+Tacit closes that gap with recursion: zero-knowledge inside, plain outside. The block is proven with a zero-knowledge Ziren proof.
+A recursion program checks that proof in full, and only a plain proof of the recursion program goes on chain. What gets posted
+says nothing about the block beyond its result, and it is the same kind of proof the contract already checks, at about the same
+gas.
+
+This route runs end to end on real blocks today ([source](https://github.com/z0r0z/Ziren/tree/zk-recursion)). Its circuit agrees
+with Ziren's own verifier on all 2,228 cases of a corpus of tampered proofs, and three internal reviews found nothing to exploit.
+It is under review now. Until that review is done, the Ziren leg can launch on the plain proof under the pilot caps.
+
+Each proof leg checks exactly one block program, fixed at deployment. Anyone can rebuild both programs from source and get the
+same bytes and keys (`contracts/starfish/programs/pins.sh`).
 
 ## Guarantees
 
-- **Forced spends.** If the leader ignores your spend, post it to the contract yourself. An hour later, every block must include it.
-  A leader can pass it over only by halting the whole chain for a week, in public. Each further pass in a row needs twice the
+- **Forced spends.** If the leader ignores your spend, post it to the contract yourself. An hour later every block must include
+  it. A leader can pass it over only by halting the whole chain for a week, in public. Each further pass in a row needs twice the
   halt (14 days, then 28). There is no fourth: the exodus opens first.
 - **Deposits come back.** A deposit no block takes in goes back to its refund address after 7 days. One that no longer fits under
   the cap can be taken back at once.
 - **Exodus.** If the chain stops for 30 days while a forced spend waits, or a leader keeps passing forced spends over, anyone can
-  freeze it. Every note then leaves on its own.
+  freeze it. Every note then leaves on its own, with no leader and no proof.
 - **No owner, no upgrades.** The ops multisig can do four things:
   - set the deposit caps, at most once an hour;
   - schedule dropping a proof leg, which takes effect after 7 days, so anyone who disagrees can leave first (the hash-based leg
@@ -86,14 +122,21 @@ from source and get the same bytes and keys (`contracts/starfish/programs/pins.s
 
 The least fee and the exit fee stay in the pool for holders. Both are fixed in the block program and pinned by the verifiers.
 
-The tip pays the leader, who pays the gas: one spend's share of a block plus 20%, about 0.00016 ETH at 0.1 gwei, quoted live by
-the node (`GET /fee`) and payable in the asset you spend. There is no minimum tip, and a tip paid in TAC costs half.
+The tip pays the leader, who pays the gas. It is one spend's share of a block plus 20%, about 0.00016 ETH at 0.1 gwei when blocks
+are full, quoted live by the node (`GET /fee`) and payable in the asset you spend. There is no minimum tip, and a tip paid in TAC
+costs half.
 
 ## Pilot caps
 
 v2 opens with a cap on what each pool may hold: 10 ETH, 100,000 TAC, 25,000 DAI and 10 wstETH. The cap limits deposits only;
 exits, moves and reclaims always work. The live value is on the contract (`capOf`) and the node (`GET /fee`). The caps come off
 once the hash-based leg has been reviewed.
+
+## Moving from v1
+
+A deposit box moves notes from v1 into v2 in one step, with nothing to claim by hand. A box also lets anyone pay you with a plain
+transfer: they send to your box's address, and one signature from you brings the funds into v2 as your note. The zap does one-transaction deposits:
+tokens with a permit, and ETH turned into wstETH on the way in.
 
 ## Contracts
 
@@ -113,12 +156,20 @@ The same address on every chain (CREATE3 through CreateX).
 
 Stealth payments use Ethereum's standard ERC-5564 Announcer and ERC-6538 registry.
 
-## Launch
+## Where it stands
 
-Built and run end to end: the contracts, the block program, the wallet, the leader and its node, deposit boxes, the exodus, and a
-block landed with both real proofs.
+**Built and run end to end:** the contracts, the block program, the wallet, the leader and its node, deposit boxes, the exodus,
+and blocks landed with both real proofs. On a mainnet fork, the real deploy script put every contract at the address above. Then
+blocks landed with deposits in all four assets, a forced entry, a private send and an exit, and the exit paid out in full.
 
-Formal verification: the decoders and the timing model pass at their bounds; the funds-critical properties are not yet
-formally checked. See [Formal verification](STARFISH-V2.md#formal-verification).
+**Formal verification:** the contract's money rules are proven with Halmos where the tool reaches, and fuzzed for millions of
+calls by an attacker who controls every verifier answer. Those rules cover solvency, notes moving only by proof, governance never
+touching funds, deposits, withdrawals, the TAC switch, reentrancy and the exodus. Each check was shown to catch a deliberately
+broken contract (19 of them, all caught). The spend proof's value balance is proven. The block rules are tested against a
+separately written spec over 1,800 blocks. Coverage of the deposit boxes, the zap and the verifier wrappers is in progress.
+Details are in [`fv/RESULTS.md`](https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/fv/RESULTS.md).
 
-Next: the final Ziren verifier, both programs pinned, the code frozen, the outside audit, then the pilot at the addresses above.
+**Under outside audit now:** [PR #267](https://github.com/z0r0z/tacit/pull/267). Start with the
+[auditors' guide](https://github.com/z0r0z/tacit/blob/starfish-spec/docs/V2-AUDIT-GUIDE.md).
+
+**Next:** both programs pinned, the code frozen, then the pilot at the addresses above.
