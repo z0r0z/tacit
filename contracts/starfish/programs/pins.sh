@@ -54,6 +54,17 @@ case $leg in
     ;;
   *) echo "usage: pins.sh sp1|ziren [--write]" >&2; exit 2 ;;
 esac
+# The guests are built by a toolchain no pin names (`sp1up` installs whatever is current; its rustc reports no commit): print the inputs
+# a different program could come from, so two runs that disagree can be compared at once.
+{
+  echo "pins.sh toolchain: protoc $(protoc --version 2>&1 | head -1)"
+  if [ "$leg" = sp1 ]; then
+    echo "pins.sh toolchain: succinct $(rustc +succinct -vV | tr '\n' ' ')"
+    echo "pins.sh toolchain: succinct tarball sha256 $(sha256sum "$HOME/.sp1/rust-toolchain-x86_64-unknown-linux-gnu.tar.gz" 2>/dev/null | cut -d' ' -f1)"
+  else
+    echo "pins.sh toolchain: zkm tarball sha256 $(sha256sum "$HOME"/.zkm-toolchain/*20260917.tar.xz 2>/dev/null | cut -d' ' -f1)"
+  fi
+} >&2
 rm -rf "$ROOT/starfish" "$ROOT/target-$leg/elf-compilation"
 mkdir -p "$ROOT/starfish"
 for d in block spend vendor "$dir"; do
