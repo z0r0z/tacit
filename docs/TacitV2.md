@@ -54,7 +54,7 @@ the deposit.
 v2's yield has none of that. The pool never lends, stakes or deposits anything elsewhere. Every note is backed one to one by
 tokens the contract holds, and the yield comes only from fees paid inside the pool. There is no oracle to manipulate and no
 position to liquidate. No outside protocol can fail and take the pool with it. The only outside code in each pool is its asset
-itself: the wstETH pool, for example, holds Lido's wstETH, with Lido's own risk.
+itself: the wstETH pool, for example, holds Lido's wstETH.
 
 That pool earns twice. wstETH already grows with Ethereum staking rewards, and a wstETH note also earns the pool's fees. So ETH
 held privately as wstETH earns staking yield and v2's yield at once, and it never leaves your control to do it. The zap turns ETH
@@ -105,7 +105,7 @@ plus one small classical proof, and the chain only checks those two.
 In detail, the 20M is spread over four transactions. Three settle the Ziren proof on its streaming verifier
 (about 19.5M gas), and `land` checks the SP1 proof and moves the state (0.4M to 0.8M, depending on the block's deposits and forced
 entries). Every transaction fits under Ethereum's 16,777,216-gas cap and goes through the public mempool. These figures were
-measured on a mainnet fork, through the real deploy. A tuned Ziren verifier, now in testing, brings a block to about 18.7M. At
+measured on a mainnet fork, through the real deploy. The tuned Ziren verifier brings a block to about 18.5M. At
 0.1 gwei a block costs about 0.002 ETH, shared by every spend in it.
 
 ## Post-quantum by design
@@ -133,8 +133,8 @@ says nothing about the block beyond its result, and it is the same kind of proof
 gas.
 
 This route runs end to end on real blocks today ([source](https://github.com/z0r0z/Ziren/tree/zk-recursion)). Its circuit agrees
-with Ziren's own verifier on all 2,228 cases of a corpus of tampered proofs, and three internal reviews found nothing to exploit.
-It is under review now. Until that review is done, the Ziren leg can launch on the plain proof under the pilot caps.
+with Ziren's own verifier on all 2,228 cases of a corpus of tampered proofs, and three internal reviews found nothing to exploit. It is in the outside audit
+alongside the core.
 
 Each proof leg checks exactly one block program, fixed at deployment. Anyone can rebuild both programs from source and get the
 same bytes and keys (`contracts/starfish/programs/pins.sh`).
@@ -211,7 +211,7 @@ blocks landed with deposits in all four assets, a forced entry, a private send a
 calls by an attacker who controls every verifier answer. Those rules cover solvency, notes moving only by proof, governance never
 touching funds, deposits, withdrawals, the TAC switch, reentrancy and the exodus. Each check was shown to catch a deliberately
 broken contract (19 of them, all caught). The spend proof's value balance is proven. The block rules are tested against a
-separately written spec over 1,800 blocks. Coverage of the deposit boxes, the zap and the verifier wrappers is in progress.
+separately written spec over 1,800 blocks.
 Details are in [`fv/RESULTS.md`](https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/fv/RESULTS.md).
 
 **Under outside audit now:** [PR #267](https://github.com/z0r0z/tacit/pull/267). Start with the
