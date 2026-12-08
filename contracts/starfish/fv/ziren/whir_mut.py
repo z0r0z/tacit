@@ -47,8 +47,8 @@ for k in range(N):
     if k + 1 < N: st = S.state_of(out, k + 1)
 node.revert(snap)
 def run_seg(addr, inp):
-    ok, out = node.call(addr, inp, 16_777_216)
-    return (ok, out if ok else b'')
+    # The answer and, for a refusal, its revert data: a mutant that refuses at another check than the pinned tail is told apart.
+    return node.call(addr, inp, 16_777_216)
 honest_out = [run_seg(whir, x) for x in seg_in]
 assert all(o[0] for o in honest_out), honest_out
 
@@ -72,6 +72,26 @@ for k, stp in enumerate(S.steps):
     for _ in range(min(6, R)):
         i = rng.randrange(R); q = bytearray(base); q[CTX + padded + 32 + i] ^= 1 << rng.randrange(8); cand.append((k, f'resume {i}', bytes(q)))
     rng.shuffle(cand); tampers += cand[:NT]
+# Targeted: every literal calldata offset the tail reads, in the segment whose read set holds it; one canonical change (+1 on the
+# LE32 lane there, or a bit flip if it is not a canonical lane) and one non-canonical lane (v + p) each, so every check that reads
+# a fixed offset is reached by an input it must refuse.
+yul_text = open(Path(B) / 'CompiledWhirVerifier.yul').read()
+reads = [set() for _ in range(N)]
+for k, stp in enumerate(S.steps):
+    for at, _, n in stp['carried']: reads[k].update(range(at, at + n))
+    for at, _, nb, _ in stp['fields']: reads[k].update(range(at, at + nb))
+    for at, cnt, _ in stp['hashes']: reads[k].update(range(at, at + 32 * cnt))
+for K in sorted({int(x) for x in re.findall(r'calldataload\((\d+)\)', yul_text)}):
+    i = K - CTX
+    for k in range(N):
+        if i in reads[k] and i + 4 <= L:
+            base = seg_in[k]; v = int.from_bytes(base[K:K + 4], 'little')
+            q = bytearray(base)
+            if v < P: q[K:K + 4] = ((v + 1) % P).to_bytes(4, 'little')
+            else: q[K] ^= 1
+            tampers.append((k, f'literal {K} changed', bytes(q)))
+            if v < P and v + P < 2**32:
+                q = bytearray(base); q[K:K + 4] = (v + P).to_bytes(4, 'little'); tampers.append((k, f'literal {K} non-canonical', bytes(q)))
 unread = []
 kept = []
 for k, label, q in tampers:
@@ -127,6 +147,14 @@ for m, (kind, n, a, b, rep) in enumerate(chosen):
     if not why:
         for (k, label, q), ref in zip(kept, kept_ref):
             if run_seg(addr, q) != ref: why = f'tamper ({k}, {label}) answered differently'; break
+    if not why:
+        # A weaker schedule (grind, query count, index mask) answers every proof the same; params.py, run on the mutant's Yul,
+        # refuses any schedule that is not the claimed one.
+        (OUT / 'mutant.yul').write_text(src)
+        import subprocess
+        r = subprocess.run([sys.executable, str(Path(__file__).parent / 'params.py'), str(OUT / 'mutant.yul'), str(Path(W) / 'compiled/program.json')],
+                           capture_output=True, text=True)
+        if r.returncode: why = 'params.py refuses its schedule'
     verdict = 'killed: ' + why if why else 'SURVIVED'
     results.append(dict(kind=kind, line=n + 1, before=ln.strip()[:200], after=new.strip()[:200], verdict=verdict))
     if not why: survivors.append(results[-1]); print('SURVIVOR', json.dumps(results[-1]), flush=True)

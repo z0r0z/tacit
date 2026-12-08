@@ -65,5 +65,19 @@ if len(sys.argv) > 4:
         ok, _ = node.call(S.entry, S.begin_data(bytes(q), S.digest, False, False))
         bad += ok
     check(bad == 0, 'begin refuses every one-bit change of the profile id (32 bytes)')
+    # TacitBlocksV2's hash leg over this real entry: its constructor scan takes it, and an unsettled statement answers false.
+    import os, hashlib
+    art_leg = os.environ.get('LEG_ARTIFACT')
+    if art_leg:
+        leg = bytes.fromhex(json.load(open(art_leg))['bytecode']['object'].removeprefix('0x'))
+        rec = node.send(None, leg + word(int(S.entry, 16)), CAP)
+        check(int(rec['status'], 16) == 1, 'ZirenBlockVerifier accepts the real streaming entry (no reachable DELEGATECALL/CALLCODE/SELFDESTRUCT, not 7702)')
+        if int(rec['status'], 16) == 1:
+            addr = rec['contractAddress']
+            from stream import sel, pad
+            pv = b'not the committed values'
+            data = sel('verify(bytes,bytes)') + word(64) + word(96 + len(pad(pv))) + word(len(pv)) + pad(pv) + word(len(S.packet)) + pad(S.packet)
+            ok, out = node.call(addr, data, CAP)
+            check(ok and out == word(0), f'the leg answers false for values whose digest no streaming run settled, whatever the proof bytes ({ok}, {out.hex()[:80]})')
 print('SUMMARY', json.dumps(dict(failures=fails)))
 sys.exit(1 if fails else 0)
