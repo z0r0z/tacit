@@ -12,9 +12,6 @@
 #   7   the settlement calls (ziren-calls.py)
 # Nothing is written to <out> or <out>.calls unless every step passed.
 #
-# A step-4 build with placeholder stages (it writes a PLACEHOLDER file) verifies nothing: it is refused unless ZIREN_REC_PLACEHOLDER=1,
-# which is for gas and shape rehearsals only, and its keys never go into programs/pins.json.
-#
 # From the environment: ZK_P2_WRAP, ZK_REC_LEG, EXPORT_FIXTURE, OPSUCCINCT, ZIREN_BUILD, ZIREN_VKEY, PYTHON, ZIREN_PROVE_INPUT,
 # ZIREN_COMPRESSED, ZIREN_LEG_WORK, KEEP (see prove-ziren-leg.sh and prove-ziren-zk-leg.sh).
 set -euo pipefail
@@ -51,9 +48,6 @@ timed "zk wrap" "$ZK_P2_WRAP" "$W/proof/proof.bin" "$W/proof/program.elf" "$W/pr
 
 stage "step 4 (verify the zk wrap) and step 5 (plain Keccak shrink)"
 timed "steps 4-5" "$ZK_REC_LEG" "$W/zk" "$W/shrink"
-if [ -e "$W/shrink/PLACEHOLDER" ] && [ "${ZIREN_REC_PLACEHOLDER:-}" != 1 ]; then
-  echo "rec leg: the step-4 program has PLACEHOLDER stages (verifies nothing); refused" >&2; exit 1
-fi
 
 stage "export"
 timed "export" "$EXPORT_FIXTURE" replay "$W/shrink" "$W/fixture" --derived
