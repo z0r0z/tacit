@@ -1,19 +1,31 @@
 # TacitBlocks v2 formal verification: results
 
-First real run of this package, 2026-12-07/08 (UTC), against commit `461610874a60c5ba250d160181ef5224655d5a8d`
-(branch `starfish-spec`), on a rented Linux box (Ubuntu 22.04, 64 cores, each tool under a memory cap).
+Current status as of `9c60f2d42` (branch `starfish-spec`), 2026-12-08 UTC. The sections below are in the order the work was done; the
+per-property table ("Per property") is the place to look up one property. The first pass ran against `461610874a60`.
 
 ## Summary
 
-- **Passed:** B5 (decoder totality) at its stated bounds, with Kani and a 10-minute fuzz run; the P2 timing model's `Safety`
-  invariant with Apalache, at 12 steps; Slither found nothing in `src/`.
-- **Failed:** nothing on a property. Every failure seen was a harness or tool problem, listed below. No counterexample was found.
-- **Not run (first pass):** S1, B1 to B4, B6, C1 to C13. The second pass below covers C1-C8, C12 and C13. Most have no harness in this package. The ones that do (Halmos, Certora) could not run:
-  Halmos crashes inside the fixture's `setUp`, and Certora needs a licence key we do not have.
+- **Proved, for the functions named (Halmos 0.3.3, symbolic pre-states):** 11 of 11 checks pass. They cover withdraw, deposit and
+  reclaim solvency, the SP1 leg's key and gateway refusal, `land` refusing when any verifier refuses, governance access and its
+  no-fund-movement cases, and withdraw never paying a dead end. They are proofs only for the functions they call: `land`, `exit`,
+  `freeze` and `switchTac` are covered by fuzzing (below), because `land` past the verifier check hits a Halmos SHA-256 tool bug.
+- **Fuzzed (not proofs):** the adversarial suite (`fv/adversarial/`) lets the caller choose every verifier answer, every block
+  word and list, the exodus state bytes and the hash checks. 20,000 runs x 200 calls (4,000,000 calls) pass for the chain suite,
+  and 10,000 x 200 for boxes and the zap, 100,000 runs each for the two legs. Mutation testing: 44 mutants of the five contracts
+  were all killed, and after the packed-pools change the 25 chain mutants (M01 to M25) were rerun and all killed.
+- **Spend and block programs (Kani, proptest, cargo-fuzz):** S1's value balance and limb checks are proven over all values (the
+  spend's ownership and nullifier derivation are tested, not proven); B2, B3 and B5 pass at stated bounds; B1, B4 and B6 are
+  tested only (Kani ran out of memory). See "Per property" for each bound.
+- **Open:** one solvency-invariant failure in a 20,000-run campaign did not reproduce (see "Packed pools"); fixed-seed reruns are in
+  progress. The timing model (P2) checks bookkeeping only. S1 does not cover Poseidon2's own constraints or the FRI/STARK soundness.
+- **Not run:** Kontrol (needs the K toolchain), Certora (needs a licence key we do not have), solc's SMTChecker (it does not support
+  transient storage), Aderyn (download failed), and the differential suite (it is the leader end-to-end test, not a property proof).
+- **The Ziren shrink verifier** has its own section at the end: a differential against Ziren's native verifier, source mutants of the
+  generated WHIR tail, and fuzzed streaming transactions.
 
-The package so far is a skeleton. Its harnesses cover a few guards and decoder bounds, not the properties SOUNDNESS.md and
-docs/V2-FV-BRIEF.md name. None of the funds-critical properties (C1 solvency, C3 only proofs move notes, C4 governance cannot
-move funds, C5 forced inclusion, C13 exodus, B1 conservation, B2 no double spend, S1 spend soundness) has been formally checked.
+First pass (2026-12-07/08, against `461610874a60`, branch `starfish-spec`), kept for the record: the package then held a few guards
+and decoder bounds, Halmos crashed in the fixture's `setUp`, and the funds-critical properties had no harness. The second pass below
+and the per-property table supersede it.
 
 ## Contract properties, second pass (2026-12-08 UTC)
 

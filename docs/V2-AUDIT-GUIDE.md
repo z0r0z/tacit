@@ -207,6 +207,29 @@ Top invariants. Exact rules are in the spec; the constants are in `TacitBlocksV2
     - `TacitBlocksV2.land` enforces the turn only while fewer than `WINDOW` seconds have passed since the last landing (default 600)
       and the queue is not `backlogged`. A leader can delay blocks but cannot stop them.
 
+### Attacker models worth trying
+
+Each line names who the attacker is, what they control, and where to start. The public words a block carries (18, with the layout of
+words 12, 13, 14 and 17) are in [`docs/TACITBLOCKS-V2.md`](TACITBLOCKS-V2.md), section "Public words".
+
+- **A prover or leader who wants to steal or inflate.** Controls every block byte and the proofs. Start at `TacitBlocksV2.land`, the
+  block program's `run`/`apply`/`pools_word`, and the pool and share arithmetic. Goal: a block that moves value without conservation
+  (invariant 1) or reuses a nullifier (2).
+- **A prover or leader who wants to censor.** Controls which blocks exist. Start at the forced queue, `skipWait`, `stuck`, `freeze`
+  and the exodus (invariants 4 to 6). Goal: keep a forced entry out, or freeze the chain without the 30-day rule holding.
+- **An exodus participant.** After `freeze`, anyone can `commit`, `bind` and `exit`. Start at `bind`'s earliest-commitment rule, the
+  `BIND_SETTLE` wait, and the nullifier absence proof. Goal: take another owner's payout, or pay one note twice.
+- **A depositor or griefer.** Chooses refund addresses, deposit bodies and timing. Start at `deposit`, `force`, `reclaim`, `withdraw`,
+  and the caps (invariants 7 and 9). Goal: strand funds, double-take a deposit, or move a cap in a way that stops an exit.
+- **A signer or relayer around boxes and the zap.** Replays, front-runs and reorders permits and EIP-712 completions. Start at
+  `TacitV2Boxes` and `TacitV2Zap`. Goal: complete a box for someone else, or pull more than the signed amount.
+- **A token or receiver with unusual behaviour.** A re-entering ETH receiver, a token that refuses transfers, fee-on-transfer
+  surprises. Start at every payout path (invariant 9's dead ends) and the TAC switch.
+- **The ops multisig, if its signers act against users.** Holds `setCaps`, `scheduleDrop`/`drop`, `retire` and `switchTac`. Start
+  at invariant 8: show a governance sequence that moves funds or drops the hash leg while the chain is live.
+- **A forged spend proof.** Controls a client-side proof. Start at `spend`'s `eval`, `shape.rs`, and the vendored verifier's
+  quotient sizing. Goal: a proof that passes `verify` with a balance, ownership or nullifier constraint broken.
+
 ### Cryptographic parameters in one place
 
 - **Proof system security.** Ziren leg (the final shrink): at least 128 bits against classical and quantum attackers (section 3).
