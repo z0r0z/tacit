@@ -273,7 +273,7 @@ fn s1_mutation_no_spend_key() {
         let mut input = [F::ZERO; 16];
         input[..8].copy_from_slice(&bk);
         input[8] = F::from_u32(TAG_NK);
-        permute_row(&mut t, slot * IN_ROWS, input);
+        let _ = permute_row(&mut t, slot * IN_ROWS, input);
     }
     only("no spend key", &t, &c.s, &["nullifier-key row"]);
 }
@@ -293,7 +293,7 @@ fn s1_mutation_wrong_nullifier_position() {
     let r = DEPTH + 4;
     let mut input = input_of(&t, r);
     input[9] = F::from_u32(5);
-    permute_row(&mut t, r, input);
+    let _ = permute_row(&mut t, r, input);
     put(&mut t, r, C_PLO, F::from_u32(5));
     only("other nullifier position", &t, &s, &["position"]);
 }
@@ -332,7 +332,7 @@ fn s1_mutation_empty_output_holds_value() {
     let r = OUT_ROW + 1;
     let mut input = input_of(&t, r);
     input[12] = F::from_u32(30);
-    permute_row(&mut t, r, input);
+    let _ = permute_row(&mut t, r, input);
     for i in 0..64 {
         put(&mut t, r, C_VB + i, F::from_bool((30u64 >> i) & 1 == 1));
     }

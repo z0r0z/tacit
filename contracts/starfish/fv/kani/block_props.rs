@@ -13,7 +13,8 @@
 //! - The spend proof check is a stand-in relation (`KRel`): its proof verifies exactly when it is the byte 1, so "the block took only
 //!   valid proofs" is checkable. Its note tree node is a cheap mix: `Notes::append`'s correctness does not depend on the node hash.
 //! - In the `apply` harnesses the nullifier tree's `nf_insert` is a stub (it refuses zero and otherwise moves the root): the tree
-//!   itself is checked by `b2_nf_insert_*`, under a binding-commitment model of the Merkle tree (`commit_root`).
+//!   itself is checked by `b2_nf_insert_*`, under a binding-commitment model of the Merkle tree (`commit_root`). So are the note
+//!   tree's `Notes::append` (checked by `b3_*` on the real code) and the state digest (a fold), to keep the solver's problem small.
 //! - Shapes (which input and output slots are live, whether a spend deposits or exits and where) are fixed per harness, so every
 //!   list has a fixed length; all values (amounts, shares, pools, caps, assets, nullifiers, leaves, roots, who is paid) are symbolic,
 //!   with amounts below 2^BITS.
@@ -117,6 +118,28 @@ fn stub_nf_insert(root: &[u8; 32], _size: u64, v: &[u8; 32], _w: &NfWitness) -> 
         return Err("zero nullifier");
     }
     Ok(mix(root, v))
+}
+
+/// The state digest in the `apply` harnesses: a fold of what the checks here read (pools, counts, roots).
+fn stub_digest(s: &State) -> [u8; 32] {
+    let mut o = mix(&s.notes.root, &s.nf_root);
+    o[0] ^= s.notes.len as u8;
+    o[1] ^= s.nf_size as u8;
+    for (a, p) in s.pools.iter().enumerate() {
+        o[2 + a] ^= p.pool as u8;
+        o[6 + a] ^= p.shares as u8;
+    }
+    o
+}
+
+/// `Notes::append` in the `apply` harnesses: the count grows by the leaves and the root moves (the tree itself is checked by the
+/// `b3_*` harnesses on the real `append`).
+fn stub_append<R: Relation>(n: &mut Notes, leaves: &[[u8; 32]]) -> Result<(), &'static str> {
+    for l in leaves {
+        n.root = mix(&n.root, l);
+    }
+    n.len += leaves.len() as u64;
+    Ok(())
 }
 
 // ──────────────────── the specification, written apart from the program ────────────────────
@@ -418,46 +441,56 @@ const TRANSFER: Shape = Shape { ins: 2, outs: [true, true], dep: false, exit: 0 
 // The property harnesses: one, two and three spends.
 
 #[kani::proof]
-#[kani::unwind(80)]
+#[kani::unwind(34)]
 #[kani::stub(crate::sha256, fold_sha256)]
 #[kani::stub(crate::list_hash, fold_list_hash)]
 #[kani::stub(crate::nf_insert, stub_nf_insert)]
+#[kani::stub(crate::State::digest, stub_digest)]
+#[kani::stub(crate::Notes::append, stub_append)]
 fn b_apply_one_spend_exit() {
     check_block::<KRel>(&[TRANSFER_EXIT]);
 }
 
 #[kani::proof]
-#[kani::unwind(80)]
+#[kani::unwind(34)]
 #[kani::stub(crate::sha256, fold_sha256)]
 #[kani::stub(crate::list_hash, fold_list_hash)]
 #[kani::stub(crate::nf_insert, stub_nf_insert)]
+#[kani::stub(crate::State::digest, stub_digest)]
+#[kani::stub(crate::Notes::append, stub_append)]
 fn b_apply_one_spend_deposit() {
     check_block::<KRel>(&[DEPOSIT]);
 }
 
 #[kani::proof]
-#[kani::unwind(80)]
+#[kani::unwind(34)]
 #[kani::stub(crate::sha256, fold_sha256)]
 #[kani::stub(crate::list_hash, fold_list_hash)]
 #[kani::stub(crate::nf_insert, stub_nf_insert)]
+#[kani::stub(crate::State::digest, stub_digest)]
+#[kani::stub(crate::Notes::append, stub_append)]
 fn b_apply_one_spend_all() {
     check_block::<KRel>(&[ALL_IN_ONE]);
 }
 
 #[kani::proof]
-#[kani::unwind(80)]
+#[kani::unwind(34)]
 #[kani::stub(crate::sha256, fold_sha256)]
 #[kani::stub(crate::list_hash, fold_list_hash)]
 #[kani::stub(crate::nf_insert, stub_nf_insert)]
+#[kani::stub(crate::State::digest, stub_digest)]
+#[kani::stub(crate::Notes::append, stub_append)]
 fn b_apply_two_spends() {
     check_block::<KRel>(&[DEPOSIT, MOVE]);
 }
 
 #[kani::proof]
-#[kani::unwind(80)]
+#[kani::unwind(34)]
 #[kani::stub(crate::sha256, fold_sha256)]
 #[kani::stub(crate::list_hash, fold_list_hash)]
 #[kani::stub(crate::nf_insert, stub_nf_insert)]
+#[kani::stub(crate::State::digest, stub_digest)]
+#[kani::stub(crate::Notes::append, stub_append)]
 fn b_apply_three_spends() {
     check_block::<KRel>(&[ALL_IN_ONE, TRANSFER, DEPOSIT]);
 }
@@ -492,10 +525,12 @@ fn no_exit_fee(_: u128) -> u128 {
 
 #[kani::proof]
 #[kani::should_panic]
-#[kani::unwind(80)]
+#[kani::unwind(34)]
 #[kani::stub(crate::sha256, fold_sha256)]
 #[kani::stub(crate::list_hash, fold_list_hash)]
 #[kani::stub(crate::nf_insert, stub_nf_insert)]
+#[kani::stub(crate::State::digest, stub_digest)]
+#[kani::stub(crate::Notes::append, stub_append)]
 #[kani::stub(crate::Pool::covers, covers_always)]
 fn mutant_b4_covers_always() {
     check_block::<KRel>(&[DEPOSIT]);
@@ -503,10 +538,12 @@ fn mutant_b4_covers_always() {
 
 #[kani::proof]
 #[kani::should_panic]
-#[kani::unwind(80)]
+#[kani::unwind(34)]
 #[kani::stub(crate::sha256, fold_sha256)]
 #[kani::stub(crate::list_hash, fold_list_hash)]
 #[kani::stub(crate::nf_insert, stub_nf_insert)]
+#[kani::stub(crate::State::digest, stub_digest)]
+#[kani::stub(crate::Notes::append, stub_append)]
 #[kani::stub(crate::Pool::pays, pays_always)]
 fn mutant_b6_pays_always() {
     check_block::<KRel>(&[TRANSFER_EXIT]);
@@ -514,10 +551,12 @@ fn mutant_b6_pays_always() {
 
 #[kani::proof]
 #[kani::should_panic]
-#[kani::unwind(80)]
+#[kani::unwind(34)]
 #[kani::stub(crate::sha256, fold_sha256)]
 #[kani::stub(crate::list_hash, fold_list_hash)]
 #[kani::stub(crate::nf_insert, stub_nf_insert)]
+#[kani::stub(crate::State::digest, stub_digest)]
+#[kani::stub(crate::Notes::append, stub_append)]
 #[kani::stub(crate::exit_fee, no_exit_fee)]
 fn mutant_b6_no_exit_fee() {
     check_block::<KRel>(&[TRANSFER_EXIT]);
@@ -525,10 +564,12 @@ fn mutant_b6_no_exit_fee() {
 
 #[kani::proof]
 #[kani::should_panic]
-#[kani::unwind(80)]
+#[kani::unwind(34)]
 #[kani::stub(crate::sha256, fold_sha256)]
 #[kani::stub(crate::list_hash, fold_list_hash)]
 #[kani::stub(crate::nf_insert, stub_nf_insert)]
+#[kani::stub(crate::State::digest, stub_digest)]
+#[kani::stub(crate::Notes::append, stub_append)]
 #[kani::stub(crate::Pool::tip, tip_no_least)]
 fn mutant_b6_tip_no_least() {
     check_block::<KRel>(&[TRANSFER]);
@@ -536,10 +577,12 @@ fn mutant_b6_tip_no_least() {
 
 #[kani::proof]
 #[kani::should_panic]
-#[kani::unwind(80)]
+#[kani::unwind(34)]
 #[kani::stub(crate::sha256, fold_sha256)]
 #[kani::stub(crate::list_hash, fold_list_hash)]
 #[kani::stub(crate::nf_insert, stub_nf_insert)]
+#[kani::stub(crate::State::digest, stub_digest)]
+#[kani::stub(crate::Notes::append, stub_append)]
 #[kani::stub(crate::Pool::tip, tip_plus_one)]
 fn mutant_b1_tip_plus_one() {
     check_block::<KRel>(&[TRANSFER]);
@@ -547,10 +590,12 @@ fn mutant_b1_tip_plus_one() {
 
 #[kani::proof]
 #[kani::should_panic]
-#[kani::unwind(80)]
+#[kani::unwind(34)]
 #[kani::stub(crate::sha256, fold_sha256)]
 #[kani::stub(crate::list_hash, fold_list_hash)]
 #[kani::stub(crate::nf_insert, stub_nf_insert)]
+#[kani::stub(crate::State::digest, stub_digest)]
+#[kani::stub(crate::Notes::append, stub_append)]
 #[kani::stub(crate::Spend::spent_keys, keys_without_deposit)]
 fn mutant_b2_deposit_key_dropped() {
     check_block::<KRel>(&[ALL_IN_ONE]);
@@ -558,10 +603,12 @@ fn mutant_b2_deposit_key_dropped() {
 
 #[kani::proof]
 #[kani::should_panic]
-#[kani::unwind(80)]
+#[kani::unwind(34)]
 #[kani::stub(crate::sha256, fold_sha256)]
 #[kani::stub(crate::list_hash, fold_list_hash)]
 #[kani::stub(crate::nf_insert, stub_nf_insert)]
+#[kani::stub(crate::State::digest, stub_digest)]
+#[kani::stub(crate::Notes::append, stub_append)]
 fn mutant_valid_any_proof() {
     check_block::<KRelAny>(&[TRANSFER]);
 }
