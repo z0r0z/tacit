@@ -98,6 +98,7 @@ for n, (cls, label, p, d, transport, blank) in enumerate(cases):
     on = stage == 'accepted'
     row = dict(cls=cls, label=label, onchain=stage, onchain_reason=why, native=nv, native_reason=nwhy)
     rows.append(row)
+    with open(OUT / 'diff-rows.partial.jsonl', 'a') as f: f.write(json.dumps(row) + '\n')
     c = per_class.setdefault(cls, dict(cases=0, both_refuse=0, both_accept=0, disagree=0))
     c['cases'] += 1
     if on != (nv == 'accept'):

@@ -88,11 +88,20 @@ class Stream:
 
     # payloads
     def begin_data(self, p, d, transport=True, blank=True):
+        try:
+            return self._begin_data(p, d, transport, blank)
+        except ValueError:
+            # The off-chain encoder refuses a packet whose shape is not the profile's; send it untransported and unblanked.
+            return self._begin_data(p, d, False, False)
+
+    def _begin_data(self, p, d, transport, blank):
         if blank: wire = begin_wire(bytes(p), self.layout, self.nf, self.nh, transport)
         else: wire = encode_zero_runs(bytes(p), self.nf, self.nh, 8) if transport else bytes(p)
         return sel('begin(bytes,bytes32)') + word(64) + d + word(len(wire)) + pad(wire)
 
-    def chunk(self, p, k): return chunk_bytes(bytes(p), self.layout, k, self.nf)
+    def chunk(self, p, k):
+        try: return chunk_bytes(bytes(p), self.layout, k, self.nf)
+        except (ValueError, IndexError): return b''
 
     @staticmethod
     def step_data(k, state, chunk):
