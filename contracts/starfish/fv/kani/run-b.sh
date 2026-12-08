@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # S1 and B1 to B4, B6: every Kani harness one at a time, then the property tests. Run from anywhere; needs cargo-kani 0.68 on PATH.
 # Each harness's result is one line in $OUT/summary.txt and its log in $OUT/log.<harness>. A `mutant_*` harness passes when Kani finds
-# its counterexample (#[kani::should_panic]).
+# its counterexample (#[kani::should_panic]). Reach checks and memory-safety checks are off (the code is safe Rust; overflow, unwinding
+# and every assertion are checked): with them on, the depth-32 trees made tens of thousands of checks.
 #   fv/kani/run-b.sh [group...]     groups: s1 b3 b2 pricing apply mutants props s1tests (default: all)
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -16,9 +17,9 @@ one() {
   echo "$n exit=$? $(grep -E 'VERIFICATION:|Complete -|test result|Verification Time' "$OUT/log.$n" | tr '\n' ' ' | cut -c1-300)" >> "$S"
 }
 # harnesses in the block crate (fv/kani/block_props.rs, compiled in under cfg(kani))
-kb() { for h in "$@"; do one "$h" cargo kani --manifest-path block/Cargo.toml -Z stubbing --harness "fv_kani_props::$h" --exact; done; }
+kb() { for h in "$@"; do one "$h" cargo kani --manifest-path block/Cargo.toml -Z stubbing --no-assertion-reach-checks --no-memory-safety-checks --harness "fv_kani_props::$h" --exact; done; }
 # harnesses in this crate (src/lib.rs)
-kf() { for h in "$@"; do one "$h" cargo kani --manifest-path fv/kani/Cargo.toml -Z stubbing --harness "$h" --exact; done; }
+kf() { for h in "$@"; do one "$h" cargo kani --manifest-path fv/kani/Cargo.toml -Z stubbing --no-assertion-reach-checks --no-memory-safety-checks --harness "$h" --exact; done; }
 groups=${*:-s1 b3 b2 pricing apply mutants props s1tests}
 for g in $groups; do
   case $g in

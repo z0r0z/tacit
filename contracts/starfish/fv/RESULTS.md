@@ -60,13 +60,13 @@ python3 fv/halmos/gen_fixture.py && halmos --root . --contract TacitBlocksV2Halm
 | Property | Tool and harness | Result | Note |
 | --- | --- | --- | --- |
 | S1 Spend soundness | Kani `kani/src/lib.rs` (`s1_*`, transcription `s1/balance.rs`); tests `s1/air_mutation.rs` (spend crate, cfg(test)) | **Pass (partial: values only proven)** | Proven: the AIR's balance constraints imply the four limb equations over the integers for every u64 value and carry bit (`s1_balance_limb_equations_hold_over_the_integers`, 10 s; the step from those to in0+in1+dep = out0+out1+exit+fee is a two-line telescoping sum, by hand: the solver did not finish the whole sum in 25 min); a limb with its bit decomposition is below 2^16 (`s1_limb_is_16_bits`); a bool-constrained cell is 0 or 1 (enumeration of all P elements). The transcription matches `SpendAir::eval` on 64 traces. Mutants refuted: carries not bits, top limb dropped, limb bits unconstrained. Ownership and nullifier derivation: TESTED only: 13 bad witnesses (overspend, exit/fee past inputs, carry out of range by P, limb out of range, not the owner, no spend key, wrong nullifier position, hidden nullifier both ways, wrong asset, empty output with value) are each refused, and only by the one constraint group that guards it (so dropping that group admits it). Not covered: Poseidon2's own constraints, FRI/STARK soundness, the hash being collision resistant. |
-| B1 Conservation | Kani `kani/block_props.rs` `b_apply_*`; proptest `kani/tests/block_props.rs` | see section below | Pool and shares move by exactly deposits − exits − tips, exit records and move totals sum to the exits, a share's value never falls. |
-| B2 No double spend | Kani `b2_nf_insert_*`, `b_apply_*`; proptest | **Pass (bounded, model)** for `nf_insert`; see below for `apply` | Real `nf_insert` under a binding-commitment model of the tree (4 slots, 2-byte values, any witness): a present value is always refused, an accepted one leaves the ordered list with it inserted (8.8 s). Mutant (`<=` order check) refuted. |
-| B3 Notes | Kani `b3_append_*`; proptest | see section below | Real `Notes::append` vs a naive depth-32 tree, 1+1 to 3+3 symbolic leaves; proptest: the root after every block equals the naive root of every output in published order. |
-| B4 Deposits | Kani `b_apply_*`, `b4_pricing_covers`; proptest | see section below | Deposit covers its shares, published once with its record, its key entered, pool within cap. |
+| B1 Conservation | Kani `kani/block_props.rs` `b_apply_*`; proptest `kani/tests/block_props.rs` | **Tested only (Kani run out of memory)** | Pool and shares move by exactly deposits − exits − tips, exit records and move totals sum to the exits, a share's value never falls. |
+| B2 No double spend | Kani `b2_nf_insert_*`, `b_apply_*`; proptest | **Pass (bounded, model)** for `nf_insert`; `apply` tested only | Real `nf_insert` under a binding-commitment model of the tree (4 slots, 2-byte values, any witness): a present value is always refused, an accepted one leaves the ordered list with it inserted (8.8 s). Mutant (`<=` order check) refuted. |
+| B3 Notes | Kani `b3_append_*`; proptest | **Pass (bounded) for 1+1 and 1+2 leaves**; 2+3, 3+3 stopped on an unwinding-bound check (harness bound, no counterexample) | Real `Notes::append` vs a naive depth-32 tree, 1+1 to 3+3 symbolic leaves; proptest: the root after every block equals the naive root of every output in published order. |
+| B4 Deposits | Kani `b_apply_*`, `b4_pricing_covers`; proptest | **Tested only** (Kani apply out of memory; pricing at 2^40 no result in 12 min) | Deposit covers its shares, published once with its record, its key entered, pool within cap. |
 | B5 Totality | Kani `kani/src/lib.rs` (4 harnesses) | **Pass (bounded)** | Inputs of exactly 64 bytes (`State`, `NfWitness`, `NfMember`, `SpendData`) and 128 bytes (`BlockIn`), plus `STATE_LEN == 2264`. Not other lengths, and not `run`, `plan`, `apply`, `forced_parts` or `spend::read`. |
 | B5 Totality | cargo-fuzz `fuzz/fuzz_targets/decode.rs` | **Pass (no crash)** | 601 s, 80,332,939 inputs, inputs up to 4096 bytes, same five decoders. Coverage plateaued at 53 edges. |
-| B6 Fees | Kani `b_apply_*`, `b6_pricing_*`; proptest | see section below | Least fee for a spend of notes, exits leave 10 bps rounded up, tip priced as an exit. |
+| B6 Fees | Kani `b_apply_*`, `b6_pricing_*`; proptest | **Tested only** (as B4) | Least fee for a spend of notes, exits leave 10 bps rounded up, tip priced as an exit. |
 | C1 Solvency | Halmos `check_withdraw_keeps_solvency`, `check_deposit_keeps_solvency`, `check_reclaim_waits`; fuzz `invariant_C1_solvency` | **Pass: proved per function (Halmos) for withdraw, deposit, reclaim; fuzzed for all calls** | Halmos: from any solvent symbolic books, the call leaves them solvent (inductive step), ETH and a token. `land`, `exit`, `freeze`, `switchTac` are covered only by the fuzz suite, with every verifier answer, block word and list, the exodus state bytes and hash checks chosen by the caller. Killed mutants: M01, M14, M17, M18. The old Certora rule `accounted_books` is still vacuous and was not used. |
 | C2 Caps | fuzz (`land` checks: deposits within `capsAt(t)`) | **Pass (fuzzed)** | Only the landing side: deposits taken in fit the caps at the block's time. "No cap stops an exit or reclaim" is not checked. Killed mutant: M16. |
 | C3 Only proofs move notes | Halmos `check_land_needs_every_verifier`; fuzz (every successful `land` needs every enabled verifier's yes; no governance call moves `state`/`height`) | **Pass (Halmos, symbolic public values and caller) + fuzzed** | Halmos: with either verifier refusing, no path of `land` succeeds. On mutant M03 Halmos reaches a path past the check and then stops on its own SHA-256 sort bug (an ERROR, not a counterexample); the fuzz kills M03. "Exactly these public values" is not separately checked. |
@@ -147,3 +147,31 @@ The `run.sh` scripts in each directory run the same commands.
 Harnesses for the funds-critical properties: C1, C3, C4, C5 and C13 over `land`, `withdraw`, `reclaim` and governance
 (Certora with a key, or Kontrol); Kani or Lean for B1, B2, B4 and B6 on `apply`; a Halmos-compatible fixture; a P2 model
 with the exodus, stuck and forced-inclusion liveness rules; and the S1 plan in the brief.
+
+## S1 and B1 to B4, B6: second run (2026-12-08, box A, each job alone under a 12 to 25 GB cap)
+
+Kani 0.68, `-Z stubbing --no-assertion-reach-checks --no-memory-safety-checks` (overflow, unwinding and every assertion checked).
+Commands: `fv/kani/run-b.sh` (groups s1, b3, b2, pricing, apply, mutants, props, s1tests). The block harnesses live in
+`fv/kani/block_props.rs`, compiled into the block crate only under `cfg(kani)`; the S1 tests in `fv/s1/air_mutation.rs`, compiled into
+the spend crate only under `cfg(test)` (one appended `mod` line in each lib.rs; the programs' code is unchanged).
+
+| Harness or test | Result |
+| --- | --- |
+| `s1_balance_limb_equations_hold_over_the_integers` | Pass, 10.5 s |
+| `s1_balance_implies_integer_conservation` (the whole sum) | No result: stopped by hand after about 25 min |
+| `s1_limb_is_16_bits` | Pass, 3.5 s |
+| `s1_bool_constraint_is_a_bit_for_every_element` (test, all P elements) | Pass (a Kani version did not finish in 3 min) |
+| mutants `s1_carries_unconstrained`, `s1_top_limb_dropped`, `s1_limb_bits_unconstrained` | Refuted (counterexample found), as required |
+| `fv_s1` constraint-mutation tests (11 tests, 13 bad witnesses) | Pass: each refused only by its guarding group; groups checked against the AIR (371 constraints per row: 148 Poseidon2, 223 the spend's) |
+| `b2_nf_insert_refuses_present_and_keeps_order` (3 records, swapped slots) | Pass, 8.8 s; mutant (weak order) refuted, 9.1 s |
+| `b3_append_1_1`, `b3_append_1_2` | Pass, 233 s and 220 s; mutant (`filled` not kept) refuted, 269 s |
+| `b3_append_2_3`, `b3_append_3_3` | Failed only an unwinding assertion in `append`'s inner loop (the harness's bound); no property failed |
+| `b_apply_one_spend_{deposit,exit,all}` | Out of memory at a 12 GB cap (box shared with a rehearsal); two- and three-spend harnesses and the `apply` mutants not run |
+| `b4_pricing_covers` (2^40 bounds) | No result in 12 min; other pricing harnesses not run |
+| proptest `fv/kani/tests/block_props.rs` (TESTING) | Pass: the block applies exactly when the independent specification says so and takes exactly its queued entries (1,800 blocks over 300 chains: 1,286 applied, 5,073 spends, 1,413 queued taken, 581 passed over, 3,565 deposits, 1,128 exits, 569 moves, 649 tipped blocks), and B1/B2/B3/B4/B6 equations hold after each; tampered results (pool, shares, exit amount, dropped key, dropped deposit, reordered outputs, root) all caught; spent keys refused in later blocks |
+
+No property counterexample was found. What remains: the `apply` harnesses need a bigger memory budget or a smaller encoding (B1, B4, B6
+and B2's in-block part are tested, not proven); B3 at 2+ leaves per append needs the unwind bound fixed; the full S1 sum; S1's
+ownership and nullifier parts are tested by mutation, not proven (they rest on Poseidon2 and the STARK). The pins check
+(`programs/pins.sh`) was not run: it rebuilds both zkVM guests, which the box could not take beside the rehearsal; the only lines added
+to block/ and spend/ are `#[cfg(kani)]`/`#[cfg(test)]` module declarations appended at the end of each lib.rs (no line above moves).

@@ -441,7 +441,7 @@ const TRANSFER: Shape = Shape { ins: 2, outs: [true, true], dep: false, exit: 0 
 // The property harnesses: one, two and three spends.
 
 #[kani::proof]
-#[kani::unwind(34)]
+#[kani::unwind(130)]
 #[kani::stub(crate::sha256, fold_sha256)]
 #[kani::stub(crate::list_hash, fold_list_hash)]
 #[kani::stub(crate::nf_insert, stub_nf_insert)]
@@ -452,7 +452,7 @@ fn b_apply_one_spend_exit() {
 }
 
 #[kani::proof]
-#[kani::unwind(34)]
+#[kani::unwind(130)]
 #[kani::stub(crate::sha256, fold_sha256)]
 #[kani::stub(crate::list_hash, fold_list_hash)]
 #[kani::stub(crate::nf_insert, stub_nf_insert)]
@@ -463,7 +463,7 @@ fn b_apply_one_spend_deposit() {
 }
 
 #[kani::proof]
-#[kani::unwind(34)]
+#[kani::unwind(130)]
 #[kani::stub(crate::sha256, fold_sha256)]
 #[kani::stub(crate::list_hash, fold_list_hash)]
 #[kani::stub(crate::nf_insert, stub_nf_insert)]
@@ -474,7 +474,7 @@ fn b_apply_one_spend_all() {
 }
 
 #[kani::proof]
-#[kani::unwind(34)]
+#[kani::unwind(130)]
 #[kani::stub(crate::sha256, fold_sha256)]
 #[kani::stub(crate::list_hash, fold_list_hash)]
 #[kani::stub(crate::nf_insert, stub_nf_insert)]
@@ -485,7 +485,7 @@ fn b_apply_two_spends() {
 }
 
 #[kani::proof]
-#[kani::unwind(34)]
+#[kani::unwind(130)]
 #[kani::stub(crate::sha256, fold_sha256)]
 #[kani::stub(crate::list_hash, fold_list_hash)]
 #[kani::stub(crate::nf_insert, stub_nf_insert)]
@@ -525,7 +525,7 @@ fn no_exit_fee(_: u128) -> u128 {
 
 #[kani::proof]
 #[kani::should_panic]
-#[kani::unwind(34)]
+#[kani::unwind(130)]
 #[kani::stub(crate::sha256, fold_sha256)]
 #[kani::stub(crate::list_hash, fold_list_hash)]
 #[kani::stub(crate::nf_insert, stub_nf_insert)]
@@ -538,7 +538,7 @@ fn mutant_b4_covers_always() {
 
 #[kani::proof]
 #[kani::should_panic]
-#[kani::unwind(34)]
+#[kani::unwind(130)]
 #[kani::stub(crate::sha256, fold_sha256)]
 #[kani::stub(crate::list_hash, fold_list_hash)]
 #[kani::stub(crate::nf_insert, stub_nf_insert)]
@@ -551,7 +551,7 @@ fn mutant_b6_pays_always() {
 
 #[kani::proof]
 #[kani::should_panic]
-#[kani::unwind(34)]
+#[kani::unwind(130)]
 #[kani::stub(crate::sha256, fold_sha256)]
 #[kani::stub(crate::list_hash, fold_list_hash)]
 #[kani::stub(crate::nf_insert, stub_nf_insert)]
@@ -564,7 +564,7 @@ fn mutant_b6_no_exit_fee() {
 
 #[kani::proof]
 #[kani::should_panic]
-#[kani::unwind(34)]
+#[kani::unwind(130)]
 #[kani::stub(crate::sha256, fold_sha256)]
 #[kani::stub(crate::list_hash, fold_list_hash)]
 #[kani::stub(crate::nf_insert, stub_nf_insert)]
@@ -577,7 +577,7 @@ fn mutant_b6_tip_no_least() {
 
 #[kani::proof]
 #[kani::should_panic]
-#[kani::unwind(34)]
+#[kani::unwind(130)]
 #[kani::stub(crate::sha256, fold_sha256)]
 #[kani::stub(crate::list_hash, fold_list_hash)]
 #[kani::stub(crate::nf_insert, stub_nf_insert)]
@@ -590,7 +590,7 @@ fn mutant_b1_tip_plus_one() {
 
 #[kani::proof]
 #[kani::should_panic]
-#[kani::unwind(34)]
+#[kani::unwind(130)]
 #[kani::stub(crate::sha256, fold_sha256)]
 #[kani::stub(crate::list_hash, fold_list_hash)]
 #[kani::stub(crate::nf_insert, stub_nf_insert)]
@@ -603,7 +603,7 @@ fn mutant_b2_deposit_key_dropped() {
 
 #[kani::proof]
 #[kani::should_panic]
-#[kani::unwind(34)]
+#[kani::unwind(130)]
 #[kani::stub(crate::sha256, fold_sha256)]
 #[kani::stub(crate::list_hash, fold_list_hash)]
 #[kani::stub(crate::nf_insert, stub_nf_insert)]
@@ -717,18 +717,11 @@ fn slots_root(slots: &[[u8; 32]; SLOTS]) -> [u8; 32] {
 }
 
 /// A tree of n = 1..3 records forming the ordered list (head 0, then the values ascending, the last pointing at 0), the records
-/// in any slot order after the head; then one symbolic insertion with a symbolic witness.
-fn check_nf_insert() {
-    let n: u64 = kani::any();
-    kani::assume((1..=3).contains(&n));
+/// after the head in slot order or swapped; then one symbolic insertion with a symbolic witness. Values are symbolic.
+fn check_nf_insert(n: u64, swap: bool) {
     let (x1, x2): (u16, u16) = (kani::any(), kani::any());
     kani::assume(0 < x1 && x1 < x2);
-    let vals: Vec<u16> = match n {
-        1 => vec![0],
-        2 => vec![0, x1],
-        _ => vec![0, x1, x2],
-    };
-    let swap: bool = kani::any();
+    let vals: Vec<u16> = [0, x1, x2][..n as usize].to_vec();
     let mut slots = [[0u8; 32]; SLOTS];
     // slot of the k-th smallest value
     let slot_of = |k: usize| -> usize { if n == 3 && swap && k > 0 { 3 - k } else { k } };
@@ -770,7 +763,31 @@ fn check_nf_insert() {
 #[kani::stub(crate::h64, packed_h64)]
 #[kani::stub(crate::nf_root_of, commit_root)]
 fn b2_nf_insert_refuses_present_and_keeps_order() {
-    check_nf_insert();
+    check_nf_insert(3, true);
+}
+
+#[kani::proof]
+#[kani::unwind(34)]
+#[kani::stub(crate::h64, packed_h64)]
+#[kani::stub(crate::nf_root_of, commit_root)]
+fn b2_nf_insert_one_record() {
+    check_nf_insert(1, false);
+}
+
+#[kani::proof]
+#[kani::unwind(34)]
+#[kani::stub(crate::h64, packed_h64)]
+#[kani::stub(crate::nf_root_of, commit_root)]
+fn b2_nf_insert_two_records() {
+    check_nf_insert(2, false);
+}
+
+#[kani::proof]
+#[kani::unwind(34)]
+#[kani::stub(crate::h64, packed_h64)]
+#[kani::stub(crate::nf_root_of, commit_root)]
+fn b2_nf_insert_three_records_in_order() {
+    check_nf_insert(3, false);
 }
 
 /// Mutant: `nf_insert` with the order check weakened to `low_value <= v`.
@@ -801,7 +818,7 @@ fn nf_insert_weak(root: &[u8; 32], size: u64, v: &[u8; 32], w: &NfWitness) -> Re
 #[kani::stub(crate::nf_root_of, commit_root)]
 #[kani::stub(crate::nf_insert, nf_insert_weak)]
 fn mutant_b2_nf_insert_weak_order() {
-    check_nf_insert();
+    check_nf_insert(2, false);
 }
 
 // ──────────────────── B3: the note tree ────────────────────
@@ -850,7 +867,11 @@ fn check_append(p: usize, q: usize, append: fn(&mut Notes, &[[u8; 32]]) -> Resul
     assert!(t.root == naive_root(&all), "B3: root after the second append");
     let mut once = Notes::empty::<KRel>();
     append(&mut once, &all).unwrap();
-    assert!(once == t, "B3: two appends differ from one");
+    // field by field (a whole-struct compare is one 1,064-byte memcmp loop)
+    assert!(once.len == t.len && once.root == t.root, "B3: two appends differ from one");
+    for d in 0..TREE_DEPTH {
+        assert!(once.filled[d] == t.filled[d], "B3: two appends leave other left nodes than one");
+    }
 }
 
 fn real_append(t: &mut Notes, l: &[[u8; 32]]) -> Result<(), &'static str> {
