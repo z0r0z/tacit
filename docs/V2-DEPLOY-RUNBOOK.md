@@ -18,7 +18,8 @@ contracts/starfish/programs/pins.sh ziren --write
 
 Each rebuilds its leg's block program from source and records the ELF's SHA-256 and the program key in `programs/pins.json`. Run
 each twice, on two machines if possible: the second run must reproduce the first byte for byte (`pins.sh <leg>` without `--write`).
-Commit `pins.json`.
+Commit `pins.json`. The sources are staged at the fixed root `/tmp/tacit-v2-guests` (the path is built into the program: another root
+gives a different ELF and key), so `pins.sh` refuses any other `PINS_ROOT`; on a shared machine, wait for that directory to be free.
 
 ## 2. The Ziren entry
 
@@ -66,7 +67,7 @@ Then verify every contract on Etherscan and Sourcify, and check its address agai
 Create the Render service from `starfish-leader/Dockerfile` at the freeze tag, with `docs/V2-LAUNCH-SETTINGS.md`'s values, the
 house leader key, and `FROM_BLOCK` = the deploy block.
 
-- **Build the prover hosts the `pins.sh` way.** Take `prove_input` from `$PINS_ROOT/target-<leg>/release` after `pins.sh <leg>`
+- **Build the prover hosts the `pins.sh` way.** Take `prove_input` from `/tmp/tacit-v2-guests/target-<leg>/release` after `pins.sh <leg>`
   passes. A plain `cargo build` of the same commit embeds a different program key, and the leg's `--vkey` check refuses it (or, without
   `--vkey`, the chain refuses the proof).
 - **Give the provers their own hardware.** On a box shared with other work the two legs ran out of memory when run together, and run

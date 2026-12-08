@@ -159,8 +159,8 @@ with the exodus, stuck and forced-inclusion liveness rules; and the S1 plan in t
 
 Kani 0.68, `-Z stubbing --no-assertion-reach-checks --no-memory-safety-checks` (overflow, unwinding and every assertion checked).
 Commands: `fv/kani/run-b.sh` (groups s1, b3, b2, pricing, apply, mutants, props, s1tests). The block harnesses live in
-`fv/kani/block_props.rs`, compiled into the block crate only under `cfg(kani)`; the S1 tests in `fv/s1/air_mutation.rs`, compiled into
-the spend crate only under `cfg(test)` (one appended `mod` line in each lib.rs; the programs' code is unchanged).
+`fv/kani/block_props.rs`, compiled into fv/kani-block (the block crate's sources, copied unchanged by a build script) under `cfg(kani)`;
+the S1 tests in `fv/s1/air_mutation.rs`, compiled into fv/s1-spend the same way. block/ and spend/ carry no harness lines.
 
 | Harness or test | Result |
 | --- | --- |
@@ -179,6 +179,8 @@ the spend crate only under `cfg(test)` (one appended `mod` line in each lib.rs; 
 
 No property counterexample was found. What remains: the `apply` harnesses need a bigger memory budget or a smaller encoding (B1, B4, B6
 and B2's in-block part are tested, not proven); B3 at 2+ leaves per append needs the unwind bound fixed; the full S1 sum; S1's
-ownership and nullifier parts are tested by mutation, not proven (they rest on Poseidon2 and the STARK). The pins check
-(`programs/pins.sh`) was not run: it rebuilds both zkVM guests, which the box could not take beside the rehearsal; the only lines added
-to block/ and spend/ are `#[cfg(kani)]`/`#[cfg(test)]` module declarations appended at the end of each lib.rs (no line above moves).
+ownership and nullifier parts are tested by mutation, not proven (they rest on Poseidon2 and the STARK). Pins: an earlier
+version appended a `#[cfg(kani)]`/`#[cfg(test)]` `mod` line to block/ and spend/'s lib.rs; those compile to nothing yet changed the SP1
+ELF's SHA-256 (the program key stayed the same), so the harnesses moved to fv/kani-block and fv/s1-spend and block/ and spend/ are back
+to the pinned sources. `programs/pins.sh` only reproduces at its fixed staging root /tmp/tacit-v2-guests (the paths the compiler sees
+move the code), and now refuses any other PINS_ROOT.

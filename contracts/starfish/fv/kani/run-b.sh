@@ -16,8 +16,8 @@ one() {
   ( ulimit -v "${VM:-25000000}"; timeout "${TO:-5400}" "$@" ) > "$OUT/log.$n" 2>&1
   echo "$n exit=$? $(grep -E 'VERIFICATION:|Complete -|test result|Verification Time' "$OUT/log.$n" | tr '\n' ' ' | cut -c1-300)" >> "$S"
 }
-# harnesses in the block crate (fv/kani/block_props.rs, compiled in under cfg(kani))
-kb() { for h in "$@"; do one "$h" cargo kani --manifest-path block/Cargo.toml -Z stubbing --no-assertion-reach-checks --no-memory-safety-checks --harness "fv_kani_props::$h" --exact; done; }
+# harnesses in fv/kani-block (the block crate's unchanged sources plus fv/kani/block_props.rs under cfg(kani))
+kb() { for h in "$@"; do one "$h" cargo kani --manifest-path fv/kani-block/Cargo.toml -Z stubbing --no-assertion-reach-checks --no-memory-safety-checks --harness "fv_kani_props::$h" --exact; done; }
 # harnesses in this crate (src/lib.rs)
 kf() { for h in "$@"; do one "$h" cargo kani --manifest-path fv/kani/Cargo.toml -Z stubbing --no-assertion-reach-checks --no-memory-safety-checks --harness "$h" --exact; done; }
 groups=${*:-s1 b3 b2 pricing apply mutants props s1tests}
@@ -33,7 +33,7 @@ for g in $groups; do
     mutants) kb mutant_b4_covers_always mutant_b6_pays_always mutant_b6_no_exit_fee mutant_b6_tip_no_least mutant_b1_tip_plus_one \
                mutant_b2_deposit_key_dropped mutant_valid_any_proof ;;
     props) one props env PROPTEST_CASES="${CASES:-4000}" cargo test --release --manifest-path fv/kani/Cargo.toml --test block_props -- --nocapture ;;
-    s1tests) one s1tests cargo test --release --manifest-path spend/Cargo.toml fv_s1 -- --nocapture ;;
+    s1tests) one s1tests cargo test --release --manifest-path fv/s1-spend/Cargo.toml --lib fv_s1 -- --nocapture ;;
     *) echo "unknown group $g" >&2; exit 2 ;;
   esac
 done

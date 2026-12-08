@@ -1,10 +1,11 @@
 //! Kani harnesses for the block program's properties B1 to B4 and B6 (docs/V2-FV-BRIEF.md), on the real `apply`, `Pool`,
 //! `nf_insert` and `Notes::append`.
 //!
-//! This file is compiled into `tacit-block-v2` only under `cfg(kani)` (one `#[cfg(kani)] #[path = ...] mod` line at the very end of
-//! block/src/lib.rs), so it can reach the program's private functions, and the program the zkVM guests build is unchanged.
+//! This file is compiled as a child module of fv/kani-block, a crate built from the block crate's own sources (copied unchanged by
+//! its build script) under `cfg(kani)`, so it can reach the program's private functions while block/ itself stays byte-identical to
+//! the pinned guest sources.
 //!
-//! Run (from contracts/starfish): `cargo kani --manifest-path block/Cargo.toml -Z stubbing --harness <name>` (see fv/kani/run-b.sh).
+//! Run (from contracts/starfish): `cargo kani --manifest-path fv/kani-block/Cargo.toml -Z stubbing --harness <name>` (see fv/kani/run-b.sh).
 //!
 //! What is real and what is modelled:
 //! - `apply`, `choose`, `effects`, `Pool`'s pricing and every list and sum run as written.

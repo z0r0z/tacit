@@ -1,7 +1,8 @@
 //! S1 (spend soundness): constraint-mutation tests on the real AIR. Testing, not proof.
 //!
-//! Compiled into the spend crate only under `cfg(test)` (one `#[cfg(test)] #[path = ...] mod` line at the very end of
-//! spend/src/lib.rs), so it can build traces with the crate's private layout; the relation and the programs are unchanged.
+//! Compiled as a child module of fv/s1-spend, a crate built from the spend crate's own sources (copied unchanged by its build script),
+//! so it can build traces with the crate's private layout; spend/ itself stays byte-identical to the pinned guest sources.
+//! Run (from contracts/starfish): `cargo test --release --manifest-path fv/s1-spend/Cargo.toml --lib fv_s1`.
 //!
 //! Each bad witness below breaks one part of the intended relation (conservation, range, ownership, the nullifier, the asset, empty
 //! slots) and is laid out as a trace the way a cheating prover would. For each, the test checks:

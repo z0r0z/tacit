@@ -6,7 +6,7 @@
 #
 # The build is the same on every Linux x86-64 machine with those toolchains (no Docker is needed):
 # - the sources (block, spend, vendor and the leg's directory) are staged at one fixed path, and the cargo home is reached through a
-#   link at another, so every path the compiler sees is the same everywhere (they would otherwise move the program's code a little,
+#   link at another ($ROOT/cargo, ROOT fixed at /tmp/tacit-v2-guests: no other root reproduces the pins), so every path the compiler sees is the same everywhere (they would otherwise move the program's code a little,
 #   even with the paths it carries remapped);
 # - dependencies are locked (each guest's and host's Cargo.lock), and the toolchains are pinned (each host's rust-toolchain.toml;
 #   the guests' rustc is SP1's `succinct` or Ziren's `zkm`);
@@ -22,7 +22,12 @@ leg=${1:?usage: pins.sh sp1|ziren [--write]}
 write=${2:-}
 here=$(cd "$(dirname "$0")" && pwd)
 starfish=$(dirname "$here")
-ROOT=${PINS_ROOT:-/tmp/tacit-v2-guests}
+ROOT=/tmp/tacit-v2-guests
+# The staging path is part of what the compiler sees, so the pins only reproduce at this one root.
+if [ -n "${PINS_ROOT:-}" ] && [ "$PINS_ROOT" != "$ROOT" ]; then
+  echo "pins.sh: PINS_ROOT=$PINS_ROOT refused: the pins reproduce only at $ROOT (the path is built into the program); unset it" >&2
+  exit 2
+fi
 case $leg in
   sp1) dir=sp1-block ;;
   ziren)
