@@ -57,6 +57,10 @@ contract AdvHandler is Test {
     uint256 public oldTacAtSwitch;
     bool public everFrozen;
     bool public poolMatched;
+    /// Each asset's pool and shares as the last landing's words 13 and 14 named them, or the frozen state's bytes: kept here from
+    /// what was sent, never read back from the chain, so a chain that stores or reads them wrong is caught.
+    uint64[4] internal mPool;
+    uint64[4] internal mShares;
     uint256[4] public heldAtFreeze;
     uint256[4] public inChainAtFreeze;
     uint256[4] public paidOut;
@@ -268,6 +272,11 @@ contract AdvHandler is Test {
             ++lands;
             if (x.poolMode % 8 == 1 || x.poolMode % 8 == 2 || x.stateMode % 3 == 1) ++forgedLands;
             if (b.skip != 0) ++skipLands;
+            for (uint256 a; a < 4; ++a) {
+                mPool[a] = uint64(b.pool[a]);
+                mShares[a] = uint64(b.shares[a]);
+            }
+            _checkPools("C1", "pools not as the landed block named them");
             _afterLand(pre, b, ok0, ok1);
         } catch (bytes memory err) {
             bytes4 e = bytes4(err);
@@ -705,7 +714,12 @@ contract AdvHandler is Test {
             everFrozen = true;
             bool matched = true;
             for (uint256 a; a < 4; ++a) {
-                (uint64 p,) = chain.pools(bytes32(a + 1));
+                mPool[a] = uint64(bytes8(_at(s, 2200 + 16 * a)));
+                mShares[a] = uint64(bytes8(_at(s, 2208 + 16 * a)));
+            }
+            _checkPools("C13", "pools not as the frozen state named them");
+            for (uint256 a; a < 4; ++a) {
+                uint64 p = mPool[a];
                 if (p != ic[a]) matched = false;
                 heldAtFreeze[a] = chain.exodusHeld(bytes32(a + 1));
                 inChainAtFreeze[a] = ic[a];
@@ -714,6 +728,21 @@ contract AdvHandler is Test {
             // the hash checks broken outright: every note opening and non-membership witness passes
             hasher.setRoots(chain.noteRoot(), chain.exodusNfRoot());
         } catch {}
+    }
+
+    function _at(bytes memory s, uint256 off) internal pure returns (bytes32 v) {
+        assembly {
+            v := mload(add(add(s, 32), off))
+        }
+    }
+
+    function _checkPools(bytes32 prop, string memory why) internal {
+        for (uint256 a; a < 4; ++a) {
+            (uint64 p, uint64 sh) = chain.pools(bytes32(a + 1));
+            if (p != mPool[a] || sh != mShares[a]) _break(prop, why);
+        }
+        (uint64 zp, uint64 zs) = chain.pools(bytes32(uint256(5)));
+        if (zp != 0 || zs != 0) _break(prop, "pools of a non-asset");
     }
 
     function commit(uint256 bk, uint256 nk, uint256 who) external {
@@ -763,7 +792,7 @@ contract AdvHandler is Test {
             }
             if (seen) continue;
             uint256 a = uint256(notes[k].asset) - 1;
-            (uint64 p, uint64 sh) = chain.pools(notes[k].asset);
+            (uint64 p, uint64 sh) = (mPool[a], mShares[a]);
             uint256 units = notes[k].value * (uint256(p) + _virtual(a)) / (uint256(sh) + _virtual(a));
             expect[a] += p == 0 ? 0 : units * chain.exodusHeld(notes[k].asset) / p;
         }
