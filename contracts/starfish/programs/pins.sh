@@ -13,7 +13,8 @@
 # - the host's `pin` binary prints the SHA-256 of the ELF it embeds and the program key.
 # The host built there ($ROOT/target-<leg>/release) embeds exactly the pinned program: build a leader's host the same way. Each run
 # rebuilds the guests from nothing (their target directory and the host's own build are removed first, so its build script runs
-# again); the host's dependencies are kept.
+# again); the host's dependencies are kept. PINS_FEATURES builds the host with those cargo features (`cuda` for the SP1 leg's GPU
+# prover): the check then covers the host the leader runs, and its `prove_input` is built with the same features.
 set -euo pipefail
 # the Ziren host's gnark library is built with Go
 [ -d /usr/local/go/bin ] && export PATH="/usr/local/go/bin:$PATH"
@@ -41,7 +42,8 @@ ln -sfn "${CARGO_HOME:-$HOME/.cargo}" "$ROOT/cargo"
 cd "$ROOT/starfish/$dir/host"
 export CARGO_HOME="$ROOT/cargo" CARGO_TARGET_DIR="$ROOT/target-$leg"
 cargo clean --release -p "tacit-block-v2-$leg-host"
-pin=$(cargo run --release --locked --bin pin | tail -1)
+pin=$(cargo run --release --locked ${PINS_FEATURES:+--features "$PINS_FEATURES"} --bin pin | tail -1)
+[ -z "${PINS_FEATURES:-}" ] || cargo build --release --locked --features "$PINS_FEATURES" --bin prove_input
 python3 - "$here/pins.json" "$leg" "$pin" "$write" <<'PY'
 import json, sys
 path, leg, pin, write = sys.argv[1:5]

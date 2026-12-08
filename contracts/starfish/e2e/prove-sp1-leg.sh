@@ -15,6 +15,8 @@
 #   SP1_GROTH16_VK   that key's groth16_vk.bin, which the proof is checked against (the SDK's own check knows only Succinct's key)
 #   SP1_PROVE_INPUT  the host's prover (default ../sp1-block/host/target/release/prove_input)
 #   SP1_VKEY         optional: the pinned program key (programs/pins.json's sp1.vkey), checked before anything is proven
+#   SP1_PROVER       cuda proves on the GPU (prove_input built with --features cuda) and, if that fails, once more on the CPU;
+#                    unset or cpu proves on the CPU only
 set -euo pipefail
 [ $# -eq 3 ] || { echo "usage: prove-sp1-leg.sh <input> <out> <public values>" >&2; exit 2; }
 IN=$1 OUT=$2 PV=$3
@@ -30,5 +32,10 @@ rm -f "$OUT"
 echo "sp1 leg: prove $IN ($(date -u +%T))" >&2
 args=(prove "$IN" "$OUT" --expect "$PV")
 [ -z "${SP1_VKEY:-}" ] || args+=(--vkey "$SP1_VKEY")
-"$PROVE" "${args[@]}"
+if [ "${SP1_PROVER:-cpu}" = cuda ]; then
+  SP1_PROVER=cuda "$PROVE" "${args[@]}" || { echo "sp1 leg: the GPU prover failed, proving on the CPU ($(date -u +%T))" >&2
+                                            rm -f "$OUT"; SP1_PROVER=cpu "$PROVE" "${args[@]}"; }
+else
+  SP1_PROVER=cpu "$PROVE" "${args[@]}"
+fi
 echo "sp1 leg: done ($(date -u +%T))" >&2

@@ -16,5 +16,9 @@ tacit-block-v2 = { path = "../../block" }
 tacit-spend-v2 = { path = "../../spend", features = ["bench"] }
 tokio = { version = "1", features = ["full"] }
 
+[features]
+# `SP1_PROVER=cuda` proves on the GPU (SP1's sp1-gpu-server, no Docker); the default build is CPU only.
+cuda = ["sp1-sdk/cuda"]
+
 [build-dependencies]
 sp1-build = "6.10.0"
