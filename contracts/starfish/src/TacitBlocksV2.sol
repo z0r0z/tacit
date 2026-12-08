@@ -227,8 +227,9 @@ contract TacitBlocksV2 {
         uint64 shares;
     }
 
-    /// @notice Each asset's share pool as the last block left it (words 13 and 14): what a share of it is worth.
-    mapping(bytes32 => Pool) public pools;
+    /// Each asset's share pool as the last block left it, two assets a word as words 13 and 14 hold them (ETH's and TAC's at 0,
+    /// DAI's and wstETH's at 1; each asset pool ‖ shares, u64 each, the first asset's in the top half): read by `pools`.
+    mapping(uint256 => bytes32) internal poolWords;
     /// @notice Bit i set: verifier i is dropped for good.
     uint8 public disabled;
     /// @notice A scheduled drop: the verifier's index + 1 (0 for none), and when it may take effect.
@@ -697,9 +698,23 @@ contract TacitBlocksV2 {
     /// @notice Whether `amount` units no longer buy `shareCount` shares of `asset` at the rate the last block left: a deposit on
     ///         those terms is refused when made and goes back at once when pending, and a deposit box on them can never complete.
     function stale(bytes32 asset, uint256 shareCount, uint256 amount) public view returns (bool) {
-        Pool memory p = pools[asset];
+        Pool memory p = _pool(asset);
         uint256 v = _virtual(asset);
         return amount * (uint256(p.shares) + v) < shareCount * (uint256(p.pool) + v);
+    }
+
+    /// @notice Each asset's share pool as the last block left it (words 13 and 14), or the freeze fixed it: the value units behind
+    ///         its notes and the shares they count, what a share of it is worth. Zero for anything but the four assets.
+    function pools(bytes32 asset) external view returns (uint64 pool, uint64 shares) {
+        Pool memory p = _pool(asset);
+        return (p.pool, p.shares);
+    }
+
+    function _pool(bytes32 asset) internal view returns (Pool memory) {
+        if (!_isAsset(asset)) return Pool(0, 0);
+        uint256 a = uint256(asset) - 1;
+        uint256 v = uint256(poolWords[a / 2]) >> (a % 2 == 0 ? 128 : 0);
+        return Pool(uint64(v >> 64), uint64(v));
     }
 
     /// @notice A pending deposit's key: keccak256 of the record the block program publishes for it (asset ‖ shares ‖ body ‖ amount)
@@ -912,8 +927,9 @@ contract TacitBlocksV2 {
             uint256 v = uint256(w[13 + a / 2]) >> (a % 2 == 0 ? 128 : 0);
             bytes32 asset = bytes32(a + 1);
             if (uint64(v >> 64) != inChain[asset]) revert Insolvent();
-            pools[asset] = Pool(uint64(v >> 64), uint64(v));
         }
+        poolWords[0] = w[13];
+        poolWords[1] = w[14];
         // a block landed: the chain is not stuck, so a scheduled drop of the first verifier lapses
         if (dropping == 1) _cancelDrop();
 
@@ -1000,11 +1016,12 @@ contract TacitBlocksV2 {
         exodusNotes = uint64(bytes8(s[32:40]));
         exodusNfRoot = bytes32(s[STATE_NF:STATE_NF + 32]);
         exodusNfSize = uint64(bytes8(s[STATE_NF + 32:STATE_NF + 40]));
+        // the state's pools, pool ‖ shares (u64 each) per asset in asset order, are words 13 and 14 as a block names them
+        poolWords[0] = bytes32(s[STATE_POOLS:STATE_POOLS + 32]);
+        poolWords[1] = bytes32(s[STATE_POOLS + 32:STATE_POOLS + 64]);
         for (uint256 a; a < ASSETS; ++a) {
             bytes32 asset = bytes32(a + 1);
-            uint256 off = STATE_POOLS + 16 * a;
-            uint64 pool = uint64(bytes8(s[off:off + 8]));
-            pools[asset] = Pool(pool, uint64(bytes8(s[off + 8:off + 16])));
+            uint64 pool = uint64(bytes8(s[STATE_POOLS + 16 * a:STATE_POOLS + 16 * a + 8]));
             address token = tokenOf(asset);
             uint256 balance = token == address(0) ? address(this).balance : _heldOf(token);
             uint256 kept = pendingIn[asset] * UNIT + totalOwed[asset];
@@ -1092,7 +1109,7 @@ contract TacitBlocksV2 {
                 || HASHER.nfRoot(n.lowValue, n.lowNext, n.lowIndex, n.lowPath) != exodusNfRoot
         ) revert BadWitness();
         exited[nf] = true;
-        Pool memory p = pools[asset];
+        Pool memory p = _pool(asset);
         uint256 v = _virtual(asset);
         uint256 units = n.value * (uint256(p.pool) + v) / (uint256(p.shares) + v);
         // what every exit takes is counted out of what the chain holds for the asset's notes, so the exits of an asset never pay more
