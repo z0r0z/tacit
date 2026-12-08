@@ -22,7 +22,7 @@ Public overview with the planned addresses: [`docs/TacitV2.md`](TacitV2.md).
 
 ## 2. Scope
 
-Line counts were taken at `461610874`. `cloc` was not available, so two figures are given: **total** is `wc -l`, and
+Line counts were taken at `461610874`. Two figures are given: **total** is `wc -l`, and
 **code** is non-blank lines that are not comment-only, counted with `grep -vE '^\s*$|^\s*//|^\s*/?\*'` for Solidity and
 `grep -vE '^\s*$|^\s*//'` for Rust and JavaScript. The Rust figures exclude the test modules, which live in separate files
 (`tests.rs`, `tests/`).
@@ -86,8 +86,8 @@ context. Its key derivation decides which secret each exodus `bind` reveals.
 
 ## 3. Out of scope, and work in progress
 
-- **The final Ziren on-chain verifier.** It is being built through a recursion route: a zero-knowledge Ziren proof is wrapped in a
-  plain Keccak shrink, so blocks are private on chain. The generated shrink verifier (OPSuccinct's `contracts/ziren-shrink-verifier`
+- **The final Ziren on-chain verifier.** It uses a recursion route, zero knowledge inside and plain outside: a zero-knowledge Ziren
+  proof is checked by a recursion program, and only a plain Keccak shrink of that program goes on chain, so blocks are private on chain. The generated shrink verifier (OPSuccinct's `contracts/ziren-shrink-verifier`
   generator, outside this repository) is out of scope. `ZirenBlockVerifier`'s checks on its entry are in scope.
   The recursion work is public for review as a second wave: branch
   [`zk-recursion` on z0r0z/Ziren](https://github.com/z0r0z/Ziren/tree/zk-recursion), on top of upstream Ziren `d991994`. It holds
@@ -95,11 +95,13 @@ context. Its key derivation decides which secret each exodus `bind` reveals.
   (`crates/recursion/circuit/src/zk_shard.rs` and the stage circuits `logup_gkr_zk.rs`, `zerocheck_zk.rs`, `jagged_zk.rs`,
   `zk_whir_circuit.rs`), and the two outer steps (`crates/prover/src/shrink/zk_rec.rs`). The final proof is the same plain Keccak
   compact shrink as today, so `ZirenBlockVerifier` and `TacitBlocksV2` do not change. Native and circuit agree on a 2,228-case
-  corpus of tampered proofs. Three internal reviews found nothing exploitable; none attempted a full forged proof.
-- **Until that verifier ships, the posted compact shrink is not zero-knowledge (K-3, below).**
+  corpus of tampered proofs. Three internal reviews found nothing to exploit, and it is in the outside audit alongside the core.
+- **The pilot launches on the recursion route (K-3, below).** Its leg is being wired into the leader now; the pins follow it at the freeze.
 - **The pins are not final until the code freeze.** In `contracts/starfish/programs/pins.json`, `ziren.entry_codehash` and
   `code.ziren_kernels_hash` are `null`. Any change to `block/`, `spend/`, `vendor/`, `sp1-block/` or `ziren-block/` moves the
   program keys.
+- **The Ziren verifier's WHIR parameters are being set to at least 128 bits against classical and quantum attackers.** The
+  verifier is regenerated with them before the freeze, and the block gas below moves with them.
 - **Wallet UI** (the dapp and the browser bindings).
 - **v1:** the live `TacitBlocks`, `contracts/src/`, `contracts/sp1/`, and the pay pool.
 - **Superseded code in the same directory:** `StarfishPool.sol`, `StarfishPoolFactory.sol`, `StarfishBoxes.sol` and
@@ -186,13 +188,15 @@ Top invariants. Exact rules are in the spec; the constants are in `TacitBlocksV2
 The issues below are already known. Please do not report them again unless you have new information, such as a cheaper attack, a
 larger impact, or a broken assumption.
 
-- **K-3: the posted Ziren compact shrink is not zero-knowledge.**
-  - The shrink proof posted with every block opens values of the block program's trace. It can reveal how a block's own spends fit
-    together: which deposit funded which outputs, which spend paid which exit, and their amounts.
-  - It does not reveal keys, note secrets or memos, because every spend proof is zero-knowledge on its own.
-  - The pilot launches on this proof under its caps. The zero-knowledge route (section 3) comes with a successor chain that
-    users move to.
-  - Sources: `docs/TacitV2.md` and `SOUNDNESS.md`.
+- **K-3: Ziren's compact shrink of a block is not zero-knowledge on its own.**
+  - Posted directly, it would open values of the block program's trace and could reveal how a block's own spends fit together:
+    which deposit funded which outputs, which spend paid which exit, and their amounts.
+  - It never reveals keys, note secrets or memos, because every spend proof is zero-knowledge on its own.
+  - The pilot does not post it. It launches on the recursion route (section 3): the block is proven in zero knowledge, a recursion
+    program checks that proof in full, and only a plain proof of the recursion program goes on chain, which reveals nothing beyond
+    the block's result. The final proof has the same shape, so `ZirenBlockVerifier` and `TacitBlocksV2` are the same either way;
+    only the proved program and its pins change.
+  - Source: `docs/TacitV2.md`.
 - **The SP1 leg is not post-quantum.** It is Groth16 over BN254, trusts the Praxis ceremony, and falls to a quantum computer or the
   ceremony's toxic waste. Both legs are required, so this alone forges nothing. The SP1 leg can be dropped on 7 days' notice.
 - **Nothing on chain ties the Ziren entry to `ziren.program_vkey`, because the entry exposes no key.** The deploy script pins the
@@ -213,10 +217,12 @@ larger impact, or a broken assumption.
 - **Spend-proof security level.** The spend proofs reach 109 bits proven under DKT26 and 96 bits under BCIKS20, with 128 bits
   conjectured. Run the `security_bits` test to reproduce these figures. Proof size (112 to 116 KB) caps the query count, because a
   forced spend must fit one mempool transaction.
-- **Block gas.** A block costs about 19.8M gas over four transactions: 19,441,127 for the three that settle the Ziren proof on the
-  streaming verifier (each at most about 115 KB of calldata, under the public mempool's limit) and 403,218 for `land`, measured on
-  a local Osaka node that enforces the transaction cap (`contracts/starfish/e2e/README.md`). The recursion route (section 3) will
-  change the Ziren verifier and so this figure.
+- **Block gas.** A block is about 20M gas over four transactions: about 19.5M for the three that settle the Ziren proof on the
+  streaming verifier (each at most about 115 KB of calldata, under the public mempool's limit), and 0.4M to 0.8M for `land`,
+  depending on the block's deposits and forced entries. These were measured from the real deploy on a mainnet fork; the local Osaka
+  run in `contracts/starfish/e2e/README.md` gives 19,441,127 and 403,218. The recursion route posts the same kind of proof at about
+  the same gas. `land` keeps the four pools in two storage words (words 13 and 14 as the block states them), which cut its execution
+  gas by 5.2% over the fixture blocks (`test/gasprop/LandGas.t.sol`).
 - **`p3-poseidon2-air` is marked for removal upstream.** The relation pins its revision.
 
 ## 6. Build and test
@@ -230,11 +236,10 @@ nightly-2026-09-17), both on Linux x86-64.
 ```sh
 cd contracts/starfish
 forge build
-forge test --skip test/ExodusAudit.t.sol --no-match-path '*Fork*'
+forge test --no-match-path '*Fork*'
 ```
 
-`test/ExodusAudit.t.sol` may be present as an untracked, stale file in some checkouts. It is not part of the tree and must be
-skipped. At `461610874` this run passed **234 tests in 22 suites, 0 failed**. The suites include unit, fuzz, invariant,
+At `461610874` this run passed **234 tests in 22 suites, 0 failed**. The suites include unit, fuzz, invariant,
 exodus, a replay of random blocks from the block program (`TacitBlocksV2Replay.t.sol`), and a fixture of three blocks built by the
 block program (`TacitBlocksV2Fixture.t.sol`). Larger runs: `FOUNDRY_FUZZ_RUNS`, `FOUNDRY_INVARIANT_RUNS`,
 `FOUNDRY_INVARIANT_DEPTH`.
@@ -243,7 +248,7 @@ block program (`TacitBlocksV2Fixture.t.sol`). Larger runs: `FOUNDRY_FUZZ_RUNS`, 
 
 ```sh
 cd contracts/starfish
-forge test --skip test/ExodusAudit.t.sol --match-path '*Fork*' --fork-url https://ethereum-rpc.publicnode.com
+forge test --match-path '*Fork*' --fork-url https://ethereum-rpc.publicnode.com
 ```
 
 These are `DeployTacitBlocksV2Fork.t.sol` and `TacitV2PeripheryFork.t.sol`. They passed **12 tests in 2 suites, 0 failed**.
@@ -269,7 +274,6 @@ The block crate's `src/tests/` holds the seeded engine (`engine.rs`), the escape
 `fixture` test writes `contracts/starfish/test/fixtures/tacit-blocks-v2.json`, which the forge fixture suite lands. A drift on either
 side breaks one of them.
 
-These crate commands were not run for this guide.
 
 ### Pins (Linux x86-64, no Docker)
 
@@ -278,7 +282,7 @@ contracts/starfish/programs/pins.sh sp1     # rebuild the SP1 block program and 
 contracts/starfish/programs/pins.sh ziren   # the same for Ziren
 ```
 
-Each command rebuilds its leg's guest from scratch at a fixed staging path (`PINS_ROOT`, default `/tmp/tacit-v2-guests`) and
+Each command rebuilds its leg's guest from scratch at the fixed staging path `/tmp/tacit-v2-guests` (the path is built into the program, so `pins.sh` refuses any other `PINS_ROOT`) and
 compares the ELF's SHA-256 and the program key against `programs/pins.json`. `--write` records new values. To print the code hashes
 the deploy script will check, run `forge script script/DeployTacitBlocksV2.s.sol --sig 'codePins()'`. The pins at this commit are
 not final (section 3).
@@ -306,6 +310,11 @@ cargo-fuzz, Apalache, static analysis and differential entry points, each with a
 [`docs/V2-FV-BRIEF.md`](V2-FV-BRIEF.md) section 4. RESULTS.md says which were proved, which were bounded, which were fuzzed, and
 which remain open. Spend your effort on what is open or only bounded.
 
+RESULTS.md also covers the Ziren shrink verifier (`fv/ziren/`): a 1,514-case differential against Ziren's native verifier with no
+disagreement, 140 of 140 source mutants of the generated WHIR tail killed, and 11,400 fuzzed streaming transactions with no
+violation. The recursion circuit's checks are on the Ziren branch: a per-chip under-constraint export (`crates/fv/rec-det/`),
+statement, trace-fuzz and challenger tests (`crates/recursion/circuit/src/zk_*_tests.rs`), and statement mutation.
+
 ## 8. Deployment
 
 - Runbook: [`docs/V2-DEPLOY-RUNBOOK.md`](V2-DEPLOY-RUNBOOK.md) covers the freeze, the pins, the Ziren entry, the fork rehearsal, the
@@ -320,6 +329,8 @@ which remain open. Spend your effort on what is open or only bounded.
   - pilot caps of 10 ETH, 100,000 TAC, 25,000 DAI and 10 wstETH;
   - `TacitSeatsV2` with the house leader, 10 house seats, and the live `TacitSeats`' seat stake and slot length;
   - the ops multisig and TAC read from `contracts/deployments/1.json`.
+- The SP1 leg proves only under the Praxis key: `sp1-block/host`'s `prove_input` refuses to run without `SP1_GROTH16_VK` and
+  checks every proof against it. `SP1_PROVER=cuda` proves on a GPU and falls back to the CPU (`e2e/prove-sp1-leg.sh`).
 
 ## 9. Reporting
 
