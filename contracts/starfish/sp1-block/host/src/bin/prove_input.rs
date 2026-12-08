@@ -4,7 +4,7 @@
 //! natively; with `--expect` (the block's public values, 0x hex) a block that commits other words is refused before anything is
 //! proven. It executes the block in SP1, which must commit the same words, and proves it for Ethereum: Groth16, under the key in SP1's
 //! circuit files (`SP1_GROTH16_CIRCUIT_PATH` names the Tacit Praxis ceremony's, as the chain's SP1 verifier takes them). The proof is
-//! checked against `SP1_GROTH16_VK` (that key's `groth16_vk.bin`) or, without it, against Succinct's key, and with `--vkey` the
+//! checked against `SP1_GROTH16_VK` (that key's `groth16_vk.bin`, required, and the circuit files' own) and must name it; with `--vkey` the
 //! program's key must be the pinned one (`programs/pins.json`'s `sp1.vkey`). `<out>` gets the leader's answer: the proof as SP1's
 //! verifier takes it (the key's 4-byte hash, then the proof), 0x hex, on the first line, and the public values it commits on the second.
 //!
@@ -87,6 +87,24 @@ async fn prove(args: &[String]) {
         Ok("cuda") => fail("SP1_PROVER=cuda, but this host was built without the cuda feature".into()),
         Ok(other) => fail(format!("SP1_PROVER={other}: only cpu or cuda prove the leg")),
     }
+    // Only ever the Praxis key: SP1_GROTH16_CIRCUIT_PATH must hold v6.1.0/ whose groth16_vk.bin is SP1_GROTH16_VK, so SP1 never
+    // downloads Succinct's circuit, and the proof is checked against that key and must name it (selector = sha256(vk)[..4]).
+    let vk_path = std::env::var("SP1_GROTH16_VK").unwrap_or_else(|_| fail("SP1_GROTH16_VK (the Praxis groth16_vk.bin) is not set".into()));
+    let praxis_vk = std::fs::read(&vk_path).unwrap_or_else(|e| fail(format!("{vk_path}: {e}")));
+    let dir = std::env::var("SP1_GROTH16_CIRCUIT_PATH").unwrap_or_else(|_| fail("SP1_GROTH16_CIRCUIT_PATH (the Praxis circuit files) is not set".into()));
+    let files = std::path::Path::new(&dir).join("v6.1.0");
+    for f in ["groth16_pk.bin", "groth16_circuit.bin", "constraints.json"] {
+        if !files.join(f).is_file() {
+            fail(format!("{} has no {f}: SP1 would fetch Succinct's circuit", files.display()));
+        }
+    }
+    if std::fs::read(files.join("groth16_vk.bin")).ok().as_deref() != Some(praxis_vk.as_slice()) {
+        fail(format!("{}/groth16_vk.bin is not {vk_path}: not the Praxis key", files.display()));
+    }
+    let selector = {
+        use sha2::Digest;
+        sha2::Sha256::digest(&praxis_vk)[..4].to_vec()
+    };
     let client = ProverClient::from_env().await;
     let pk = client.setup(ELF).await.unwrap_or_else(|e| fail(format!("SP1's setup: {e:?}")));
     let key = pk.verifying_key().bytes32();
@@ -107,15 +125,11 @@ async fn prove(args: &[String]) {
     stdin.write_vec(input);
     let t = Instant::now();
     let proof = client.prove(&pk, stdin).groth16().await.unwrap_or_else(|e| fail(format!("SP1's prover: {e:?}")));
-    // a proof made under another Groth16 key in SP1's files (the Praxis ceremony's) is checked against that key; the SDK's own check knows
-    // only Succinct's
-    match std::env::var("SP1_GROTH16_VK") {
-        Ok(path) => {
-            let vk = std::fs::read(&path).unwrap_or_else(|e| fail(format!("{path}: {e}")));
-            sp1_verifier::Groth16Verifier::verify(&proof.bytes(), proof.public_values.as_slice(), &key, &vk)
-                .unwrap_or_else(|e| fail(format!("the proof does not verify under {path}: {e:?}")));
-        }
-        Err(_) => client.verify(&proof, pk.verifying_key(), None).unwrap_or_else(|e| fail(format!("the proof does not verify: {e:?}"))),
+    // checked against the Praxis key itself (the SDK's own check knows only Succinct's)
+    sp1_verifier::Groth16Verifier::verify(&proof.bytes(), proof.public_values.as_slice(), &key, &praxis_vk)
+        .unwrap_or_else(|e| fail(format!("the proof does not verify under {vk_path}: {e:?}")));
+    if proof.bytes()[..4] != selector[..] {
+        fail(format!("the proof names key {}, not the Praxis key {}", hex(&proof.bytes()[..4]), hex(&selector)));
     }
     if proof.public_values.as_slice() != words.as_slice() {
         fail("the proof commits other words than the block".into());
