@@ -22,7 +22,8 @@
 //!                                builds the nullifier tree from `/nullifiers` needs neither.
 //!   GET  /fee                    for each asset: the least fee in shares at the current rate, the tip the leader suggests (units), the
 //!                                shares that pay both for a spend of notes and for a deposit, the least tip the leader takes, and the
-//!                                asset's cap (the most value units its pool holds)
+//!                                asset's cap (the most value units its pool holds); `estimateSeconds` is the leader's current time
+//!                                estimate for the next landing (`TACIT_NODE_BLOCK_ESTIMATE_SECS`, five minutes by default)
 //!   GET  /queue                  the forced queue's entries the chain has not reached, as far as this node has been told of them, with who
 //!                                posted each
 //!   GET  /deposits               the deposits whose `Deposited` events are mined and that no block has taken in, each by its record and
@@ -56,7 +57,8 @@
 //!                     before `safeUntil` and is not among `excludeDeposits` ({ record, refund }); the block's lists, the queue entries it
 //!                     takes among them, stay within `maxBytes` of a landing's calldata; a deposit that would take its pool past the
 //!                     asset's cap waits.
-//!   POST /landed      { publicValues, lists: { leaves, memos, nullifiers, anchors, deposits, exits } } → replays a landed block
+//!   POST /landed      { publicValues, lists: { leaves, memos, nullifiers, anchors, deposits, exits }, txHash? } → replays a landed block; a
+//!                     supplied Ethereum transaction hash is carried through to the affected spend receipts
 //!   POST /queued      { entries: [{ index, payload, by }] }  the queue's entries and who posted each, from `Forced` events
 //!   POST /deposited   { deposits: [{ record, refund, reclaimAt }] }  deposits whose `Deposited` events are mined, with when each may
 //!                     be reclaimed
@@ -426,7 +428,7 @@ impl<R: Relation> Leader<R> {
                 })
             })
             .collect();
-        json!({ "feeTo": hx(&self.terms.fee_to), "height": self.node.height(), "assets": assets })
+        json!({ "feeTo": hx(&self.terms.fee_to), "height": self.node.height(), "estimateSeconds": env_or("TACIT_NODE_BLOCK_ESTIMATE_SECS", 300u64), "assets": assets })
     }
 
     fn refuse(&mut self, id: &str, why: String) {
@@ -742,6 +744,7 @@ impl<R: Relation> Leader<R> {
     /// leaves the mempool, its deposits and the queue's entries it passed are let go, and every spend left is checked again.
     fn landed(&mut self, b: &Value, now: u64) -> Result<Value, String> {
         let l = &b["lists"];
+        let tx_hash = b["txHash"].as_str().filter(|h| !h.is_empty()).map(str::to_string);
         let published = Published::from_lists(&hexv(&b["publicValues"])?, &hexv(&l["leaves"])?, &hexv(&l["memos"])?, words(&l["nullifiers"])?, words(&l["anchors"])?, &hexv(&l["deposits"])?, &hexv(&l["exits"])?, &hexv(&l["migrations"])?, &hexv(&l["migrationTotals"])?)?;
         self.node.land(&published)?;
         let height = self.node.height();
@@ -750,7 +753,9 @@ impl<R: Relation> Leader<R> {
         let included = if ours { self.built.take().map(|bt| bt.ids).unwrap_or_default() } else { vec![] };
         self.built = None;
         for id in &included {
-            self.receipts.insert(id.clone(), json!({ "id": id, "status": "landed", "height": height }));
+            let mut receipt = json!({ "id": id, "status": "landed", "height": height });
+            if let Some(hash) = &tx_hash { receipt["txHash"] = json!(hash); }
+            self.receipts.insert(id.clone(), receipt);
         }
         self.pending.retain(|e| !included.contains(&e.id));
         // (every deposit kept for a record taken in is one spend's, which no block takes again)

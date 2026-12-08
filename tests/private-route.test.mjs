@@ -220,6 +220,7 @@ await check('the v2 node is reached only through the route, as the API\'s /v2/, 
   assert.deepEqual(await (await f('https://api.test/v2/fee')).json(), { via: 'route', path: '/v2/fee' });
   assert.equal((await (await f('https://api.test/v2/spend', { method: 'POST', body: '{"payload":"0x00"}' })).json()).path, '/v2/spend');
   assert.equal((await (await f('https://api.test/v2/blocks?from=1&limit=100')).json()).path, '/v2/blocks?from=1&limit=100');
+  assert.equal((await (await f('https://api.test/v2/pending-notes')).json()).path, '/v2/pending-notes');
   assert.ok(calls.length && calls.every((u) => /^https:\/\/f[12]\.test\//.test(u)), calls.join(' '));
   calls.length = 0;
   const relay = route.apiFetch({ now: () => t });

@@ -9,7 +9,7 @@
 import { clientIpFrom } from './harness.mjs';
 
 export const V2_CARRIED = [
-  ['GET', /^\/v2\/(fee|state|blocks|deposits|exodus)$/],
+  ['GET', /^\/v2\/(fee|state|blocks|deposits|pending-notes|exodus)$/],
   ['GET', /^\/v2\/(receipt|address|register)\/[\w:.-]{1,160}$/],
   ['POST', /^\/v2\/(spend|forced|address|register)$/],
 ];

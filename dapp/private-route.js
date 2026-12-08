@@ -181,7 +181,7 @@ export function poolHistory(chainId, { now = () => Date.now() } = {}) {
 // A job submitted twice is one job (its id is a hash of what it holds), so a request the road dropped after the API had it is safe to send again.
 const API_PATHS = [['GET', /^\/confidential\/(status|quote|relay|open|index|armed)$/], ['POST', /^\/confidential\/(submit|landed|arm)$/], ['POST', /^\/prover\/pool\/hold$/], ['POST', /^\/shop\/order$/], ['GET', /^\/prover\/board$/], ['POST', /^\/take-presig$/],
   // a v2 wallet's calls to the v2 node, which the API serves under /v2/ (server/v2-node.mjs)
-  ['GET', /^\/v2\/(fee|state|blocks|deposits|exodus)$/], ['GET', /^\/v2\/(receipt|address|register)\/[\w:.-]{1,160}$/], ['POST', /^\/v2\/(spend|forced|address|register)$/]];
+  ['GET', /^\/v2\/(fee|state|blocks|deposits|pending-notes|exodus)$/], ['GET', /^\/v2\/(receipt|address|register)\/[\w:.-]{1,160}$/], ['POST', /^\/v2\/(spend|forced|address|register)$/]];
 const V2_PUBLIC_NODE = 'https://tacit-v2-node.onrender.com';
 let apiMade = null;
 const apiSealed = () => (apiMade ||= Promise.all([

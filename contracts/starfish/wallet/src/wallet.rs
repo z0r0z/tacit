@@ -365,6 +365,24 @@ impl Wallet {
         Ok((first..self.notes.len()).collect())
     }
 
+    /// Opens the new notes a leader is holding before a block lands without changing the wallet's tree. This is only a preview for the
+    /// recipient's UI; the notes become real and spendable only after `scan` sees their landed block.
+    pub fn pending_notes(&self, leaves: &[[u8; 32]], memos: &[Vec<u8>]) -> Result<Vec<(u32, u64)>, String> {
+        if memos.len() != leaves.len() {
+            return Err(format!("{} memos for {} leaves", memos.len(), leaves.len()));
+        }
+        let leaves = leaves.iter().map(|w| digest_of(w).ok_or("a leaf that is not eight KoalaBear elements")).collect::<Result<Vec<Digest>, _>>()?;
+        let mut found = vec![];
+        for (lf, memo) in leaves.iter().zip(memos) {
+            let Some(o) = open(&self.keys, memo) else { continue };
+            let rho = o.rho();
+            if let Some(asset) = ASSETS.into_iter().find(|a| leaf(&self.keys.owner, &rho, F::from_u32(*a), o.value) == *lf) {
+                found.push((asset, o.value));
+            }
+        }
+        Ok(found)
+    }
+
     /// Sends `value` shares of the terms' asset to `to`, paying `fee` shares (at least the asset's least, the rest a tip): up to two
     /// of the wallet's notes in, the payment and the change out.
     pub fn send(&self, terms: &Terms, to: &Address, value: u64, fee: u64) -> Result<Draft, String> {

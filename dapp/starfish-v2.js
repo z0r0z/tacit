@@ -5,7 +5,7 @@
 
 export const V2_ASSETS = Object.freeze([
   { id: 1, key: 'eth', symbol: 'ETH', name: 'Ether', decimals: 18, least: '0.00001' },
-  { id: 2, key: 'tac', symbol: 'TAC', name: 'TAC', decimals: 18, least: '0.002' },
+  { id: 2, key: 'tac', symbol: 'TAC', name: 'TAC', decimals: 18, least: '0.01' },
   { id: 3, key: 'dai', symbol: 'DAI', name: 'Dai', decimals: 18, least: '0.02' },
   { id: 4, key: 'wsteth', symbol: 'wstETH', name: 'wstETH', decimals: 18, least: '0.00001' },
 ]);
@@ -28,6 +28,8 @@ export const V2_REGISTRY_SCHEME = '0xd595edc167df8217bed6d40e5b5e537217f0289fe7b
 export const V2_NODE_STORAGE = 'tacit-v2-node';
 export const V2_ENABLED_STORAGE = 'tacit-v2-enabled';
 export const V2_NODE_URL = 'https://tacit-v2-node.onrender.com';
+export const V2_FORCE_DELAY_SECONDS = 60 * 60;
+export const V2_DEFAULT_BLOCK_SECONDS = 5 * 60;
 const LOCAL_NODE = 'http://127.0.0.1:8797';
 // The node is named by its reserved public origin, but production requests are translated by private-route.js's __tacitRelayFetch
 // to the API's sealed /v2/ proxy. The node never receives the browser's address.
@@ -73,12 +75,17 @@ export async function v2Fetch(path, init = {}) {
   const fetcher = isLocalNode(url) ? globalThis.fetch : globalThis.__tacitRelayFetch;
   if (typeof fetcher !== 'function') throw new Error('The private route is not ready for the v2 node.');
   const res = await fetcher(url, { ...init, headers: { accept: 'application/json', ...(init.headers || {}) } });
-  if (!res?.ok) throw new Error(`The v2 node returned ${res?.status || 'an error'}.`);
+  if (!res?.ok) {
+    const error = new Error(`The v2 node returned ${res?.status || 'an error'}.`);
+    error.status = Number(res?.status || 0);
+    throw error;
+  }
   return res.json();
 }
 
 export const readV2Fee = () => v2Fetch('/fee');
 export const readV2State = () => v2Fetch('/state');
+export const readV2PendingNotes = () => v2Fetch('/pending-notes');
 export const readV2Receipt = (id) => v2Fetch(`/receipt/${encodeURIComponent(id)}`);
 export const postV2Address = (address) => v2Fetch('/address', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ address }) });
 export const postV2Spend = (payload, announce) => v2Fetch('/spend', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(announce ? { payload, announce } : { payload }) });
@@ -157,14 +164,78 @@ const feeAsset = (fee, asset) => (fee?.assets || []).find((x) => Number(x.asset)
 const feeText = (f, asset) => { const v = feeValue(f); return v == null ? asset.least : formatValue(v); };
 const roomFor = (fee, state, asset) => capRoom(feeAsset(fee, asset), (state?.pools || []).find((x) => Number(x.asset) === asset.id));
 
-function defaultProgress(label, stage = 0) {
-  const stages = ['Build on this device', 'Send to the v2 node', 'Wait for a block'];
-  return `<ol class="v2-progress" aria-label="${esc(label)} progress">${stages.map((s, i) => `<li class="${i < stage ? 'done' : i === stage ? 'current' : ''}"><i aria-hidden="true"></i><span>${esc(s)}</span></li>`).join('')}</ol>`;
+function estimateNumber(...values) {
+  for (const value of values) {
+    if (value == null || value === '') continue;
+    const n = Number(value);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return null;
+}
+
+export function landingEstimateSeconds(quote, state, receipt) {
+  const estimate = quote?.estimate || state?.estimate || receipt?.estimate || {};
+  return Math.max(30, Math.round(estimateNumber(
+    receipt?.estimateSeconds, receipt?.seconds, receipt?.etaSeconds,
+    quote?.estimateSeconds, quote?.blockEstimateSeconds, quote?.etaSeconds,
+    estimate.seconds, estimate.secondsToBlock, estimate.etaSeconds,
+    state?.estimateSeconds, state?.blockEstimateSeconds,
+    V2_DEFAULT_BLOCK_SECONDS,
+  )));
+}
+
+function minutesFor(seconds) {
+  return Math.max(1, Math.ceil(Number(seconds || V2_DEFAULT_BLOCK_SECONDS) / 60));
+}
+
+function progressPercent(progress) {
+  if (progress.stage === 'sending') return 14;
+  if (progress.stage === 'landed') return 100;
+  const elapsed = Math.max(0, Date.now() - Number(progress.acceptedAt || Date.now())) / 1000;
+  return Math.min(94, Math.max(18, Math.round(18 + (elapsed / Math.max(30, Number(progress.estimateSeconds || V2_DEFAULT_BLOCK_SECONDS))) * 76)));
+}
+
+function txHashOf(value) {
+  const h = value?.txHash || value?.transactionHash || value?.tx || value?.hash;
+  return /^0x[0-9a-f]{64}$/i.test(String(h || '')) ? String(h) : '';
+}
+
+function txLink(hash) {
+  if (!hash) return '';
+  const explorer = String(globalThis.__tacitV2?.explorer || 'https://etherscan.io').replace(/\/+$/, '');
+  return `<a href="${esc(explorer)}/tx/${esc(hash)}" target="_blank" rel="noopener">${esc(hash.slice(0, 10))}… ↗</a>`;
+}
+
+function progressPanel(label, progress) {
+  if (!progress) return '';
+  const pct = progressPercent(progress), estimate = minutesFor(progress.estimateSeconds);
+  let title = 'Sending';
+  let detail = 'Your wallet is proving the spend on this device.';
+  let force = '';
+  if (progress.stage === 'accepted') {
+    title = `Accepted, landing in ~${estimate} min`;
+    detail = 'The node checked the proof and the notes. Your spent notes are locked, so they cannot be spent twice.';
+    const forceReady = progress.forceReady || Date.now() >= Number(progress.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000;
+    if (forceReady) force = `<button type="button" class="v2-link v2-force" data-v2-force>Send it yourself</button><small class="v2-force-copy">Only time was lost. Posting it yourself costs Ethereum gas.</small>`;
+  } else if (progress.stage === 'retrying') {
+    title = 'Sending again';
+    detail = 'The leader did not take it. Your wallet is sending it again; only time was lost.';
+  } else if (progress.stage === 'forced') {
+    title = 'Sent it yourself';
+    detail = 'The forced spend is on Ethereum. Only time was lost; it will land in the queue.';
+  } else if (progress.stage === 'landed') {
+    title = 'Landed';
+    detail = `Final on Ethereum${progress.height != null ? ` in block ${progress.height}` : ''}.`;
+  }
+  const link = progress.stage === 'landed' ? txLink(progress.txHash) : progress.stage === 'forced' ? txLink(progress.txHash) : '';
+  const bar = `<div class="v2-progress-track" role="progressbar" aria-label="${esc(label)} progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div>`;
+  return `<div class="v2-progress-card"><p class="v2-progress-title">${esc(title)}</p>${bar}<p class="v2-progress-detail">${esc(detail)}${link ? ` <span class="v2-landing-link">${link}</span>` : ''}</p>${force}</div>`;
 }
 
 export function createV2Ui({ getWallet = () => null, getAddress = () => null, getEarlierBalances = () => [], connect = () => {}, notify = () => {}, getBinding = () => globalThis.__tacitV2Wallet } = {}) {
-  const ui = { root: null, accountRoot: null, mode: 'deposit', asset: V2_ASSETS[0], amount: '', recipient: '', wstEthFromEth: false, status: '', busy: false, fee: null, state: null, balances: null, readAt: 0, old: [], accountOpen: false };
+  const ui = { root: null, accountRoot: null, mode: 'deposit', asset: V2_ASSETS[0], amount: '', recipient: '', wstEthFromEth: false, status: '', busy: false, fee: null, state: null, balances: null, pending: [], incoming: [], progress: null, readAt: 0, old: [], accountOpen: false };
   let readPromise = null;
+  let progressTimer = null;
   const enabled = () => v2Enabled();
   const signedIn = () => !!getWallet?.();
   // a passkey that is not synced, a key sign-in or a Bitcoin sign-in gives no v2 root, and v2 is never made from the earlier Tacit key
@@ -180,10 +251,20 @@ export function createV2Ui({ getWallet = () => null, getAddress = () => null, ge
   const refresh = () => {
     if (!enabled() || readPromise || Date.now() - ui.readAt < 10_000) return readPromise;
     // a balance is the wallet's own (its scan of the chain), never the node's: { [asset id]: value units }
-    readPromise = Promise.allSettled([readV2Fee(), readV2State(), Promise.resolve(binding()?.balances?.())]).then(([fee, state, balances]) => {
+    readPromise = Promise.allSettled([readV2Fee(), readV2State(), Promise.resolve(binding()?.balances?.()), Promise.resolve(binding()?.pending?.()), Promise.resolve(binding()?.pendingIncoming?.())]).then(([fee, state, balances, pending, incoming]) => {
       if (fee.status === 'fulfilled') ui.fee = fee.value;
       if (state.status === 'fulfilled') ui.state = state.value;
       if (balances.status === 'fulfilled' && balances.value) ui.balances = balances.value;
+      if (pending.status === 'fulfilled' && Array.isArray(pending.value)) {
+        ui.pending = pending.value;
+        const current = ui.progress?.id && pending.value.find((x) => String(x.id) === String(ui.progress.id));
+        const next = current || (!ui.busy && pending.value[0]);
+        if (next && (!ui.progress || ui.progress.stage !== 'sending')) {
+          ui.progress = { ...next, stage: next.status === 'landed' ? 'landed' : next.status === 'retrying' ? 'retrying' : 'accepted', estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, next) };
+          ui.status = `info:${ui.progress.stage === 'landed' ? 'Landed.' : `Accepted, landing in ~${minutesFor(ui.progress.estimateSeconds)} min.`}`;
+        }
+      }
+      if (incoming.status === 'fulfilled' && Array.isArray(incoming.value)) ui.incoming = incoming.value;
       ui.readAt = Date.now();
       render();
     }).finally(() => { readPromise = null; });
@@ -205,7 +286,8 @@ export function createV2Ui({ getWallet = () => null, getAddress = () => null, ge
     const rows = V2_ASSETS.map((a) => {
       const old = ui.old.find((x) => String(x.asset || x.key).toLowerCase() === a.key);
       const bal = readNum(ui.balances?.[a.id]);
-      return `<li><span class="v2-token"><b>${esc(a.symbol)}</b><small>v2 balance</small></span><span class="v2-account-value">${esc(bal == null ? '—' : formatValue(bal, 6))}</span><span class="v2-account-actions">${old ? `<span class="v2-earlier">${esc(old.value || 'Earlier balance')}</span><button type="button" data-v2-move="${a.key}">Move to v2</button><button type="button" class="v2-link" data-v2-withdraw="${a.key}">Withdraw</button>` : '<small class="v2-muted">No earlier balance found</small>'}</span></li>`;
+      const incoming = ui.incoming.filter((x) => Number(x.asset) === a.id), incomingLine = incoming.length ? `<small class="v2-incoming">Incoming, landing in ~${minutesFor(landingEstimateSeconds(ui.fee, ui.state, incoming[0]))} min · ${esc(formatValue(incoming.reduce((n, x) => n + (readNum(x.value) || 0n), 0n), 6))} ${esc(a.symbol)}</small>` : '';
+      return `<li><span class="v2-token"><b>${esc(a.symbol)}</b><small>v2 balance</small>${incomingLine}</span><span class="v2-account-value">${esc(bal == null ? '—' : formatValue(bal, 6))}</span><span class="v2-account-actions">${old ? `<span class="v2-earlier">${esc(old.value || 'Earlier balance')}</span><button type="button" data-v2-move="${a.key}">Move to v2</button><button type="button" class="v2-link" data-v2-withdraw="${a.key}">Withdraw</button>` : '<small class="v2-muted">No earlier balance found</small>'}</span></li>`;
     }).join('');
     const recover = hasRoot() && binding()?.exodus;
     host.innerHTML = `<div class="v2-account-head"><div><span class="v2-kicker">Account</span><h2>One balance per asset</h2></div><button type="button" class="v2-link" data-v2-refresh>Refresh</button></div><p class="v2-account-copy">New money and private sends use v2. Your earlier balance stays withdrawable, and a move is public on chain.</p><ul class="v2-account-list">${rows}</ul><details class="v2-recover"><summary>Recover my funds</summary><p>If the v2 chain stops, recovery commits each deployment, waits for a settled hour-old commitment, then binds your notes to your Ethereum address.</p>${recover ? '<button type="button" class="v2-link" data-v2-exodus>Start recovery</button>' : '<small>Sign in with a v2 key to prepare recovery.</small>'}</details>`;
@@ -226,8 +308,13 @@ export function createV2Ui({ getWallet = () => null, getAddress = () => null, ge
     const bindLine = !signed ? '<p class="v2-note">Sign in once to open your earlier wallet and your private v2 account.</p>'
       : !hasRoot() ? `<p class="v2-note">${esc(NO_ROOT)}</p>`
       : binding() ? '' : '<p class="v2-note">Your v2 wallet will build and prove this on your device once it is loaded.</p>';
-    const progress = ui.status ? defaultProgress(ui.mode === 'move' ? 'Move to v2' : action, ui.busy ? 0 : 0) : '';
-    ui.root.innerHTML = `<div class="v2-shell"><div class="v2-head"><div><span class="v2-kicker">Private money</span><h2>New ETH goes here.</h2></div><span class="v2-mark" aria-hidden="true">✦</span></div><div class="v2-mode" role="tablist" aria-label="v2 action"><button type="button" role="tab" aria-selected="${ui.mode === 'deposit'}" data-v2-mode="deposit">Shield</button><button type="button" role="tab" aria-selected="${ui.mode === 'send'}" data-v2-mode="send">Send</button><button type="button" role="tab" aria-selected="${ui.mode === 'move'}" data-v2-mode="move">Move in</button></div><div class="v2-form"><label class="v2-field"><span>Asset</span><select id="v2-asset">${V2_ASSETS.map((x) => `<option value="${x.key}"${x.key === a.key ? ' selected' : ''}>${esc(x.symbol)} · ${esc(x.name)}</option>`).join('')}</select></label><label class="v2-field v2-amount-field"><span>Amount</span><span class="v2-amount"><input id="v2-amount" inputmode="decimal" autocomplete="off" value="${esc(ui.amount)}" placeholder="0"><b>${esc(a.symbol)}</b></span></label>${wstEthChoice}${recipient}<div class="v2-fee"><span>Fee <button type="button" class="v2-info" data-v2-fee aria-label="Show fee details">i</button></span><b>${esc(feeText(f, a))} ${esc(a.symbol)}</b><small>${esc(capLine)}</small></div>${oldNudge}${bindLine}<button type="button" class="v2-go" data-v2-go ${ui.busy ? 'disabled' : ''}>${esc(action)}</button>${ui.status ? `<p class="v2-status ${statusBad() ? 'v2-error' : ''}" role="status">${esc(statusText())}</p>${progress}` : ''}</div><p class="v2-public">A move to v2 is public on chain. Exits remain available.</p><div class="v2-btc-note"><b>Bitcoin is coming to v2.</b><span>Silent payments stay here for now; the TAC bridges and small ETH↔BTC swap remain available.</span></div></div>`;
+    const progress = ui.progress ? progressPanel(ui.mode === 'move' ? 'Move to v2' : action, ui.progress) : '';
+    ui.root.innerHTML = `<div class="v2-shell"><div class="v2-head"><div><span class="v2-kicker">Private money</span><h2>New ETH goes here.</h2></div><span class="v2-mark" aria-hidden="true">✦</span></div><div class="v2-mode" role="tablist" aria-label="v2 action"><button type="button" role="tab" aria-selected="${ui.mode === 'deposit'}" data-v2-mode="deposit">Shield</button><button type="button" role="tab" aria-selected="${ui.mode === 'send'}" data-v2-mode="send">Send</button><button type="button" role="tab" aria-selected="${ui.mode === 'move'}" data-v2-mode="move">Move in</button></div><div class="v2-form"><label class="v2-field"><span>Asset</span><select id="v2-asset">${V2_ASSETS.map((x) => `<option value="${x.key}"${x.key === a.key ? ' selected' : ''}>${esc(x.symbol)} · ${esc(x.name)}</option>`).join('')}</select></label><label class="v2-field v2-amount-field"><span>Amount</span><span class="v2-amount"><input id="v2-amount" inputmode="decimal" autocomplete="off" value="${esc(ui.amount)}" placeholder="0"><b>${esc(a.symbol)}</b></span></label>${wstEthChoice}${recipient}<div class="v2-fee"><span>Fee <button type="button" class="v2-info" data-v2-fee aria-label="Show fee details">i</button></span><b>${esc(feeText(f, a))} ${esc(a.symbol)}</b><small>${esc(capLine)}</small></div>${oldNudge}${bindLine}<button type="button" class="v2-go" data-v2-go ${ui.busy ? 'disabled' : ''}>${esc(action)}</button>${ui.status ? `<p class="v2-status ${statusBad() ? 'v2-error' : ''}" role="status">${esc(statusText())}</p>` : ''}${progress}</div><p class="v2-public">A move to v2 is public on chain. Exits remain available.</p><div class="v2-btc-note"><b>Bitcoin is coming to v2.</b><span>Silent payments stay here for now; the TAC bridges and small ETH↔BTC swap remain available.</span></div></div>`;
+    if (ui.progress?.stage === 'accepted') {
+      clearTimeout(progressTimer);
+      progressTimer = setTimeout(() => { progressTimer = null; render(); }, 60_000);
+      progressTimer?.unref?.();
+    }
     refresh();
   };
   const move = async (assetKey) => {
@@ -257,22 +344,51 @@ export function createV2Ui({ getWallet = () => null, getAddress = () => null, ge
     if (!hasRoot()) return setStatus(NO_ROOT, true);
     const w = binding();
     if (!w) return setStatus('The v2 wallet is not loaded yet. Nothing was sent.', true);
-    ui.busy = true; ui.status = 'info:Building the private spend on this device…'; render();
+    const action = ui.mode === 'deposit' ? 'Shield into v2' : ui.mode === 'send' ? 'Send privately' : 'Move to v2';
+    ui.busy = true; ui.progress = { stage: 'sending', label: action, asset: ui.asset.id, amount: ui.amount, recipient: ui.recipient }; ui.status = 'info:Sending — proving the spend on this device…'; render();
+    const onStage = (stage, info = {}) => {
+      const base = { ...(ui.progress || {}), ...info };
+      if (stage === 'accepted') {
+        const acceptedAt = Number(info.acceptedAt || base.acceptedAt || Date.now());
+        ui.progress = { ...base, stage, acceptedAt, forceReady: info.forceReady || Date.now() >= acceptedAt + V2_FORCE_DELAY_SECONDS * 1000, estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, info.receipt || info) };
+        ui.status = `info:Accepted, landing in ~${minutesFor(ui.progress.estimateSeconds)} min.`;
+      } else if (stage === 'retrying') {
+        ui.progress = { ...base, stage };
+        ui.status = 'info:The leader did not take it. Sending it again — only time was lost.';
+      } else if (stage === 'landed') {
+        ui.progress = { ...base, stage, txHash: txHashOf(info.receipt || info), height: info.receipt?.height ?? info.height };
+        ui.status = 'info:Landed on Ethereum.';
+      } else if (stage === 'forced') {
+        ui.progress = { ...base, stage, txHash: txHashOf(info.result || info) };
+        ui.status = 'info:Sent it yourself. Only time was lost; the forced spend will land in the queue.';
+      }
+      render();
+    };
     try {
       const amount = ui.mode === 'move' ? null : parseUnits(ui.amount, VALUE_DECIMALS);
-      const result = ui.mode === 'deposit' ? await w.deposit?.(ui.asset.id, amount, { kind: ui.wstEthFromEth ? 'eth-wsteth' : null }) : ui.mode === 'send' ? await w.send?.(ui.asset.id, amount, ui.recipient) : await w.newBox?.(ui.asset.id);
+      const options = { kind: ui.wstEthFromEth ? 'eth-wsteth' : null, onStage, pending: { asset: ui.asset.id, amount: String(amount || ''), recipient: ui.recipient, kind: ui.mode } };
+      const result = ui.mode === 'deposit' ? await w.deposit?.(ui.asset.id, amount, options) : ui.mode === 'send' ? await w.send?.(ui.asset.id, amount, ui.recipient, options) : await w.newBox?.(ui.asset.id);
       if (result == null) throw new Error('This wallet binding does not expose the v2 action yet.');
-      if (result.payload) {
-        const posted = await postV2Spend(result.payload, result.announce);
-        ui.status = `info:Sent, waiting for a block · ${posted?.id || 'receipt available soon'}`;
-      } else ui.status = 'info:Built locally. The next wallet step will send it to the v2 node.';
-      notify?.('Your v2 action is ready.');
+      if (result.receipt?.status === 'landed') onStage('landed', result.receipt);
+      else if (result.id) onStage('accepted', { ...result, receipt: result.receipt });
+      else { ui.progress = null; ui.status = 'info:Built locally. The next wallet step will send it to the v2 node.'; }
+      notify?.(result.id ? 'Your v2 spend is accepted.' : 'Your v2 action is ready.');
     } catch (e) { ui.status = `error:${e?.message || 'The v2 action stopped before anything was sent.'}`; } finally { ui.busy = false; render(); }
+  };
+  const forcePending = async () => {
+    const p = ui.progress, w = binding();
+    if (!p?.payload || !w?.force) return setStatus('The accepted spend is still being prepared on this device.', true);
+    if (Date.now() < Number(p.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000) return setStatus('The node still has time to land this spend. Your notes remain locked safely.', false);
+    ui.busy = true; ui.status = 'info:Posting the forced spend on Ethereum…'; render();
+    try { const result = await w.force(p.payload); ui.progress = { ...p, stage: 'forced', txHash: txHashOf(result), forceReady: true }; ui.status = 'info:Sent it yourself. Only time was lost; the forced spend will land in the queue.'; render(); }
+    catch (e) { ui.status = `error:${e?.message || 'Ethereum did not accept the forced spend.'}`; }
+    finally { ui.busy = false; render(); }
   };
   const onClick = (e) => {
     const mode = e.target.closest?.('[data-v2-mode]')?.dataset.v2Mode;
     if (mode) { ui.mode = mode; ui.status = ''; render(); return; }
     if (e.target.closest?.('[data-v2-go]')) { go(); return; }
+    if (e.target.closest?.('[data-v2-force]')) { forcePending(); return; }
     const moveButton = e.target.closest?.('[data-v2-move]');
     if (moveButton) { move(moveButton.dataset.v2Move); return; }
     if (e.target.closest?.('[data-v2-exodus]')) { startExodus(); return; }

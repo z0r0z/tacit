@@ -100,22 +100,18 @@ export class Wallet {
      */
     exit(terms: AssetTerms, to: Uint8Array | number[], shares: bigint, fee: bigint): Spent;
     /**
-     * The `bind` call, which reveals the spend secret. `elsewhere` is as `exodusCommitCalls` took it, and `reads` what each of those
-     * deployments (this one too) says at one block its chain has settled, 45 bytes each: the chain id (u64 BE), the landing contract,
-     * `commits(c)` for the commitment `exodusCommitCalls` sent there (u64 BE), the block's time (u64 BE) and `frozen()` (one byte, 0
-     * or 1). It refuses until every commitment is mined in a block before the one read, this chain is frozen and its commitment is an
-     * hour old.
+     * The `bind` call, once the chain is frozen and the commitment is an hour old. It reveals the spend secret.
      */
-    exodusBindCall(to: Uint8Array | number[], elsewhere: Uint8Array | number[], reads: Uint8Array | number[]): Uint8Array;
+    exodusBindCall(to: Uint8Array | number[]): Uint8Array;
     /**
      * Exodus (`TacitBlocksV2.freeze`): the `commit` call that commits to bind the wallet's notes to `to`. Commit on every deployment
      * the seed holds notes on before binding on any: binding reveals the spend secret they all share.
      */
     exodusCommitCall(to: Uint8Array | number[]): Uint8Array;
     /**
-     * The `commit` call for every deployment the seed's notes are on, as a JSON array of { chainId, to, data }: send each on chain
-     * `chainId` to the landing contract `to` (this wallet's first). `elsewhere` is the other deployments, 28 bytes each: the chain
-     * id (u64, big-endian) and the landing contract. Every one must be mined before binding on any (`exodusBindCall` checks).
+     * The `commit` call for every deployment the seed's notes are on, as a JSON array of { to, data }: `to` the landing contract to
+     * send it to (this wallet's first), `elsewhere` the other deployments' landing contracts, 20 bytes each. Send every one before
+     * binding on any.
      */
     exodusCommitCalls(to: Uint8Array | number[], elsewhere: Uint8Array | number[]): string;
     /**
@@ -150,6 +146,11 @@ export class Wallet {
      * The wallet's notes as JSON: asset, value (a decimal string), position, leaf, the heights that made and spent it.
      */
     notes(): string;
+    /**
+     * Opens the notes the node is holding for this wallet before they land, without adding them to the wallet. The result is JSON so the
+     * page can say that an incoming payment is on its way while preserving the ordinary scan as the source of spendable balance.
+     */
+    pendingNotes(leaves: Uint8Array | number[], memos: Uint8Array | number[]): string;
     /**
      * A deposit the landing contract holds pending, its 128-byte record: no deposit this wallet hands out names its body.
      */
@@ -228,7 +229,7 @@ export interface InitOutput {
     readonly wallet_counters: (a: number) => [number, number];
     readonly wallet_deposit: (a: number, b: number, c: bigint, d: bigint, e: bigint, f: number, g: number) => [number, number, number];
     readonly wallet_exit: (a: number, b: number, c: number, d: number, e: bigint, f: bigint) => [number, number, number];
-    readonly wallet_exodusBindCall: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
+    readonly wallet_exodusBindCall: (a: number, b: number, c: number) => [number, number, number, number];
     readonly wallet_exodusCommitCall: (a: number, b: number, c: number) => [number, number, number, number];
     readonly wallet_exodusCommitCalls: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly wallet_exodusExitCalls: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number, number];
@@ -239,6 +240,7 @@ export interface InitOutput {
     readonly wallet_newBox: (a: number, b: number) => [number, number, number, number];
     readonly wallet_notes: (a: number) => [number, number];
     readonly wallet_pending: (a: number, b: number, c: number) => [number, number];
+    readonly wallet_pendingNotes: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly wallet_reclaimBox: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: bigint) => [number, number, number];
     readonly wallet_restoreCounters: (a: number, b: bigint, c: number) => void;
     readonly wallet_scan: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number];

@@ -3,7 +3,7 @@
 //! its spends, and its deposit boxes. Values cross as u64 (BigInt); a spend comes back as the bytes a leader or the landing contract's
 //! queue takes.
 
-use tacit_block_v2::Pool;
+use tacit_block_v2::{Pool, MEMO_LEN};
 use wasm_bindgen::prelude::*;
 
 use crate::{hex, Address, Built, Lander, Published, Terms, Wallet};
@@ -239,6 +239,19 @@ impl WalletJs {
         let nfs: Vec<[u8; 32]> = nullifiers.chunks(32).map(|c| c.try_into().unwrap()).collect();
         let b = Published::from_lists(leaves, memos, &nfs, deposits, Some(word(root, "a note root")?)).map_err(err)?;
         Ok(self.0.scan(&b).map_err(err)?.len() as u32)
+    }
+
+    /// Opens the notes the node is holding for this wallet before they land, without adding them to the wallet. The result is JSON so the
+    /// page can say that an incoming payment is on its way while preserving the ordinary scan as the source of spendable balance.
+    #[wasm_bindgen(js_name = pendingNotes)]
+    pub fn pending_notes(&self, leaves: &[u8], memos: &[u8]) -> Result<String, JsError> {
+        if !leaves.len().is_multiple_of(32) || memos.len() != leaves.len() / 32 * MEMO_LEN {
+            return Err(err("pending notes have one 32-byte leaf and one memo per output"));
+        }
+        let ls: Vec<[u8; 32]> = leaves.chunks(32).map(|c| c.try_into().unwrap()).collect();
+        let ms: Vec<Vec<u8>> = memos.chunks(MEMO_LEN).map(<[u8]>::to_vec).collect();
+        let found = self.0.pending_notes(&ls, &ms).map_err(err)?;
+        Ok(format!("[{}]", found.iter().map(|(asset, value)| format!(r#"{{"asset":{},"value":"{}"}}"#, asset, value)).collect::<Vec<_>>().join(",")))
     }
 
     /// The asset's unspent shares, as a decimal string.

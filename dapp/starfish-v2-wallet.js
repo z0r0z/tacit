@@ -7,8 +7,8 @@
 
 import initWasm, { AssetTerms, Wallet, seedFromRoot, shortAddressMatches } from './tacit_wallet_v2.js';
 import {
-  V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS,
-  v2Fetch, readV2Fee, readV2State, readV2Receipt, postV2Address, postV2Spend,
+  V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS,
+  v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced,
 } from './starfish-v2.js';
 
@@ -138,6 +138,27 @@ function restoreCounters(wallet, short) {
 function saveCounters(wallet, short) {
   try { const c = wallet.counters(); storageSet(countersKey(short), JSON.stringify([String(c[0]), String(c[1])])); } catch {}
 }
+function pendingKey(short) { return `tacit-v2-pending:${short}`; }
+function pendingRead(short) {
+  try {
+    const rows = JSON.parse(storageGet(pendingKey(short)) || '[]');
+    return Array.isArray(rows) ? rows.filter((x) => x && x.id && x.payload) : [];
+  } catch { return []; }
+}
+function pendingWrite(short, rows) { storageSet(pendingKey(short), JSON.stringify(rows.slice(-16))); }
+function pendingPut(short, row) {
+  const rows = pendingRead(short), key = String(row.id);
+  const at = rows.findIndex((x) => String(x.id) === key);
+  if (at >= 0) rows[at] = { ...rows[at], ...row };
+  else rows.push(row);
+  pendingWrite(short, rows);
+  return rows;
+}
+function pendingDrop(short, id) {
+  const rows = pendingRead(short).filter((x) => String(x.id) !== String(id));
+  pendingWrite(short, rows);
+  return rows;
+}
 function termsFor(asset, pool, shares) { return new AssetTerms(Number(asset), BigInt(pool), BigInt(shares)); }
 async function chainPool(asset) {
   const c = configuredContracts(), key = assetWord(asset);
@@ -235,9 +256,9 @@ function exodusDeployments() {
   }
   return out;
 }
-function deploymentBytes(deployments) {
-  const out = new Uint8Array(deployments.length * 28), view = new DataView(out.buffer);
-  deployments.forEach((d, i) => { view.setBigUint64(i * 28, BigInt(d.chainId)); out.set(d.lander, i * 28 + 8); });
+function deploymentAddresses(deployments) {
+  const out = new Uint8Array(deployments.length * 20);
+  deployments.forEach((d, i) => out.set(d.lander, i * 20));
   return out;
 }
 function sentHash(sent) {
@@ -281,8 +302,9 @@ async function exodusReads(wallet, calls, minimumByChain, options) {
   }
 }
 async function exodus(wallet, payout, options = {}) {
-  const to = bytes(payout || owner(), 20), deployments = exodusDeployments(), elsewhere = deploymentBytes(deployments.slice(1));
-  const calls = json(wallet.exodusCommitCalls(to, elsewhere));
+  const to = bytes(payout || owner(), 20), deployments = exodusDeployments(), elsewhere = deploymentAddresses(deployments.slice(1));
+  const rawCalls = json(wallet.exodusCommitCalls(to, elsewhere));
+  const calls = rawCalls.map((call, i) => ({ ...call, chainId: deployments[i]?.chainId }));
   if (!calls.length || calls.length !== deployments.length) throw new Error('The v2 wallet could not build its exodus commit calls.');
   options.onStage?.('committing', { calls });
   const sent = [], minimumByChain = new Map();
@@ -303,28 +325,86 @@ async function exodus(wallet, payout, options = {}) {
     await pause(Number(options.pollMs ?? 10_000));
   }
   options.onStage?.('binding', { reads });
-  const bind = hex(wallet.exodusBindCall(to, elsewhere, concat(...reads.map((r) => {
-    const out = new Uint8Array(45), view = new DataView(out.buffer);
-    view.setBigUint64(0, BigInt(r.deployment.chainId)); out.set(r.deployment.lander, 8);
-    view.setBigUint64(28, r.committed); view.setBigUint64(36, r.now); out[44] = r.frozen ? 1 : 0; return out;
-  }))));
+  const bind = hex(wallet.exodusBindCall(to));
   const binding = await sendExodusTx({ chainId: calls[0].chainId, to: calls[0].to, data: bind }, { label: 'Bind v2 recovery' });
   return { payout: hex(to), commits: sent, reads, bind: binding, revealAt: target };
 }
 function statusId(id) { return String(id || '').replace(/^0x/, ''); }
-async function waitReceipt(id) {
+async function readReceipt(id) {
+  try { return await readV2Receipt(id); }
+  catch (e) { return e?.status === 404 ? { status: 'missing', id } : null; }
+}
+function pendingInfo(record, receipt = null) {
+  return { ...record, status: receipt?.status || record.status || 'queued', forceReady: Date.now() >= Number(record.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000, receipt: receipt || undefined };
+}
+async function waitReceipt(recordOrId, options = {}) {
+  const record = typeof recordOrId === 'object' ? recordOrId : { id: recordOrId };
+  let id = statusId(record.id);
   if (!id) return null;
-  for (let i = 0; i < 180; i++) {
-    const r = await readV2Receipt(id).catch(() => null);
-    if (r && !['waiting', 'pending', 'queued'].includes(r.status)) return r;
+  const short = record.short || options.short;
+  const deadline = Date.now() + Number(options.timeoutMs ?? 180_000);
+  let lastRetry = 0;
+  for (;;) {
+    const r = await readReceipt(id);
+    if (r?.status === 'missing' && record.payload && Date.now() - lastRetry >= 2_000) {
+      lastRetry = Date.now();
+      options.onStage?.('retrying', { ...record, receipt: r });
+      try {
+        const reposted = await postV2Spend(record.payload, record.announce);
+        const nextId = statusId(reposted?.id) || id;
+        if (short && nextId !== id) pendingDrop(short, id);
+        record.id = id = nextId;
+        pendingPut(short, pendingInfo(record, reposted));
+        options.onStage?.('accepted', { ...record, receipt: reposted, acceptedAt: record.acceptedAt });
+      } catch { /* the next poll retries without turning an accepted spend into an error */ }
+    } else if (r?.status === 'landed') {
+      if (short) pendingDrop(short, id);
+      options.onStage?.('landed', { ...record, receipt: r });
+      return r;
+    } else if (r?.status === 'refused') {
+      if (short) pendingDrop(short, id);
+      return r;
+    } else if (r?.status === 'queued' || r?.status === 'pending' || r?.status === 'waiting') {
+      options.onStage?.('accepted', { ...record, receipt: r, acceptedAt: record.acceptedAt });
+    }
+    if (Date.now() >= deadline) return { status: 'waiting', id };
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
-  return { status: 'waiting', id };
+}
+async function reconcilePending(wallet, options = {}) {
+  const short = wallet.shortAddress(), rows = pendingRead(short), out = [];
+  for (const row of rows) {
+    const record = { ...row, short };
+    const receipt = await readReceipt(record.id);
+    if (receipt?.status === 'landed') {
+      pendingDrop(short, record.id);
+      options.onStage?.('landed', { ...record, receipt });
+      continue;
+    }
+    if (receipt?.status === 'missing' && record.payload) {
+      options.onStage?.('retrying', record);
+      try {
+        const reposted = await postV2Spend(record.payload, record.announce);
+        const nextId = statusId(reposted?.id) || record.id;
+        if (nextId !== record.id) pendingDrop(short, record.id);
+        pendingPut(short, pendingInfo({ ...record, id: nextId }, reposted));
+        options.onStage?.('accepted', { ...record, receipt: reposted });
+      } catch { /* keep the bytes: a later visit gets another chance */ }
+    }
+    const current = pendingRead(short).find((x) => String(x.id) === String(record.id));
+    if (current) out.push(pendingInfo(current));
+  }
+  return out;
 }
 async function announce(spent, options = {}, wait = true) {
-  const posted = await postV2Spend(hex(spent.payload()), options.announce);
-  const receipt = wait ? await waitReceipt(statusId(posted?.id)) : null;
-  return { ...posted, receipt };
+  const payload = hex(spent.payload());
+  const posted = await postV2Spend(payload, options.announce);
+  const short = options.short || null;
+  const record = { id: statusId(posted?.id), payload, announce: options.announce || null, acceptedAt: Date.now(), short, ...(options.pending || {}) };
+  if (record.id && short) pendingPut(short, pendingInfo(record, posted));
+  options.onStage?.('accepted', { ...record, receipt: posted });
+  const receipt = wait ? await waitReceipt(record, options) : null;
+  return { ...posted, receipt, payload, pending: record };
 }
 async function scanWallet(wallet) {
   const state = await readV2State();
@@ -348,7 +428,18 @@ async function scanWallet(wallet) {
   }
   const pending = await v2Fetch('/deposits').catch(() => null);
   for (const d of pending?.deposits || []) { try { wallet.pending(bytes(d.record, 128)); } catch {} }
-  return state;
+  const notes = await readV2PendingNotes().catch(() => null);
+  let incoming = [];
+  if (notes?.leaves?.length && notes?.memos?.length && typeof wallet.pendingNotes === 'function') {
+    try { incoming = json(wallet.pendingNotes(concat(...notes.leaves.map((x) => bytes(x))), concat(...notes.memos.map((x) => bytes(x))))); } catch {}
+  }
+  return { state, incoming };
+}
+async function pendingIncoming(wallet) {
+  const { incoming } = await scanWallet(wallet);
+  const pools = await Promise.all(V2_ASSETS.map((a) => chainPool(a.id)));
+  const terms = new Map(pools.map((p) => [p.asset, termsFor(p.asset, p.pool, p.shares)]));
+  return incoming.map((x) => ({ asset: Number(x.asset), value: String(terms.get(Number(x.asset))?.paidOut(BigInt(x.value)) || 0n) }));
 }
 async function poolTerms(wallet, asset) {
   const p = await chainPool(asset);
@@ -379,8 +470,10 @@ async function buildDeposit(wallet, asset, amount, kind = null) {
   return { feeQuote, state, terms, asset, value, fee, shares, refund, spent, kind };
 }
 async function deposit(wallet, asset, amount, options = {}) {
+  options.onStage?.('sending', { asset, amount: String(amount), kind: 'deposit' });
   const who = owner();
   const built = await buildDeposit(wallet, Number(asset), BigInt(amount), options.kind);
+  saveCounters(wallet, wallet.shortAddress());
   const info = await initWallet();
   const c = configuredContracts(), body = built.spent.body();
   const base = amountBase(built.value);
@@ -414,9 +507,9 @@ async function deposit(wallet, asset, amount, options = {}) {
     }
   }
   // The leader must have the proof before the Ethereum transaction is sent.
-  const posted = await announce(built.spent, options, false);
+  const posted = await announce(built.spent, { ...options, short: wallet.shortAddress(), pending: { asset: Number(asset), amount: String(amount), kind: 'deposit' } }, false);
   const txHash = await sendTx({ to: built.kind === 'eth-wsteth' ? c.zap : built.asset === 1 ? c.chain : c.zap, data, value, label: `Shield ${tokenName(built.asset)} into v2` });
-  const receipt = await waitReceipt(statusId(posted?.id));
+  const receipt = await waitReceipt(posted.pending, { ...options, short: wallet.shortAddress() });
   return { ...posted, receipt, txHash, body: hex(body), refund: hex(built.refund), value: built.value, proof: built.spent };
 }
 async function resolveRecipient(raw) {
@@ -442,8 +535,11 @@ async function resolveRecipient(raw) {
   if (/^0x[0-9a-f]{40}$/i.test(s)) return null;
   throw new Error('Enter a whole or short v2 address, or a registered tacit1 address.');
 }
-async function send(wallet, asset, amount, recipient) {
+async function send(wallet, asset, amount, recipient, options = {}) {
   await scanWallet(wallet);
+  const waiting = pendingRead(wallet.shortAddress()).find((x) => x.kind === 'send' && x.status !== 'landed');
+  if (waiting) throw new Error('An earlier spend is still landing. It is locked in this wallet until the block arrives.');
+  options.onStage?.('sending', { asset, amount: String(amount), recipient, kind: 'send' });
   const raw = String(recipient || '').trim();
   const resolved = await resolveRecipient(raw), { terms } = await poolTerms(wallet, Number(asset));
   const feeQuote = await readV2Fee(), f = feeEntry(feeQuote, Number(asset));
@@ -451,25 +547,31 @@ async function send(wallet, asset, amount, recipient) {
   const value = BigInt(amount), shares = terms.bought(value, 0n);
   if (/^0x[0-9a-f]{40}$/i.test(raw)) {
     const spent = wallet.exit(terms, bytes(raw, 20), shares, fee);
-    const posted = await announce(spent);
+    saveCounters(wallet, wallet.shortAddress());
+    const posted = await announce(spent, { ...options, short: wallet.shortAddress(), pending: { asset: Number(asset), amount: String(amount), recipient: raw, kind: 'send' } });
     saveCounters(wallet, wallet.shortAddress());
     return { ...posted, body: hex(spent.body()), proof: spent };
   }
   if (resolved) {
     const to = bytes(resolved.slice(resolved.indexOf(':') + 1), 20);
     const spent = wallet.exit(terms, to, shares, fee);
-    const posted = await announce(spent);
+    saveCounters(wallet, wallet.shortAddress());
+    const posted = await announce(spent, { ...options, short: wallet.shortAddress(), pending: { asset: Number(asset), amount: String(amount), recipient: raw, kind: 'send' } });
     saveCounters(wallet, wallet.shortAddress());
     return { ...posted, body: hex(spent.body()), proof: spent };
   }
   const spent = wallet.send(terms, resolved || raw, shares, fee);
-  const posted = await announce(spent);
+  saveCounters(wallet, wallet.shortAddress());
+  const posted = await announce(spent, { ...options, short: wallet.shortAddress(), pending: { asset: Number(asset), amount: String(amount), recipient: raw, kind: 'send' } });
   saveCounters(wallet, wallet.shortAddress());
   return { ...posted, body: hex(spent.body()), proof: spent };
 }
 async function force(wallet, payload) {
   const p = payload instanceof Uint8Array ? payload : bytes(payload);
-  return postV2Forced(hex(p));
+  const checked = await postV2Forced(hex(p));
+  const c = configuredContracts();
+  const txHash = await sendTx({ to: c.chain, data: forcedData(p), value: 0n, label: 'Post forced v2 spend' });
+  return { ...checked, txHash };
 }
 async function balances(wallet) {
   await scanWallet(wallet);
@@ -507,6 +609,7 @@ function adapter(root) {
     const short = wallet.shortAddress();
     restoreCounters(wallet, short);
     await register(wallet).catch((e) => { if (cfg.requireRegistration) throw e; });
+    await reconcilePending(wallet).catch(() => {});
     return { wallet, info, short };
   });
   const use = async () => { await ready; return wallet; };
@@ -518,7 +621,9 @@ function adapter(root) {
     balances: async () => balances(await use()),
     notes: async () => json((await use()).notes()),
     deposit: async (asset, amount, chainOrOptions) => { const w = await use(); const o = typeof chainOrOptions === 'object' ? chainOrOptions : {}; const r = await deposit(w, Number(asset), BigInt(amount), o); saveCounters(w, w.shortAddress()); return r; },
-    send: async (asset, amount, recipient) => send(await use(), Number(asset), BigInt(amount), recipient),
+    pending: async () => { const w = await use(); return reconcilePending(w).catch(() => pendingRead(w.shortAddress())); },
+    pendingIncoming: async () => pendingIncoming(await use()),
+    send: async (asset, amount, recipient, options = {}) => send(await use(), Number(asset), BigInt(amount), recipient, options),
     force: async (payload) => force(await use(), payload),
     register: async () => register(await use()),
     exodus: async (to, options = {}) => exodus(await use(), to, options),

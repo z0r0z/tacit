@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import {
-  V2_ASSETS, V2_CONTRACTS, V2_NODE_URL, capRoom, classifyRecipient, createV2Ui, feeValue, formatUnits, formatValue, isWholeV2Address, parseUnits,
+  V2_ASSETS, V2_CONTRACTS, V2_NODE_URL, V2_FORCE_DELAY_SECONDS, capRoom, classifyRecipient, createV2Ui, feeValue, formatUnits, formatValue, isWholeV2Address, landingEstimateSeconds, parseUnits,
   shortV2Address, v2Fetch, v2NodeUrl,
 } from '../dapp/starfish-v2.js';
 
 assert.deepEqual(V2_ASSETS.map((a) => a.symbol), ['ETH', 'TAC', 'DAI', 'wstETH']);
+assert.equal(V2_ASSETS.find((a) => a.id === 2).least, '0.01');
+assert.equal(V2_FORCE_DELAY_SECONDS, 3600);
 assert.equal(V2_CONTRACTS.chain, '0x0000000000000c9e1d42cbd694a1dd3715e22d83');
 assert.equal(formatUnits(parseUnits('1.234567', 18), 18, 6), '1.234567');
 assert.equal(formatUnits(parseUnits('0.000010', 18), 18, 6), '0.00001');
@@ -33,6 +35,8 @@ assert.equal(formatValue(capRoom(ethFee).room, 6), '7.5', '10 ETH cap, 2.5 ETH i
 assert.equal(capRoom({ cap: String((1n << 64n) - 1n), pool: '5' }).room, null, 'u64 max is no cap');
 assert.equal(capRoom({ cap: '10', pool: '12' }).room, 0n, 'a lowered cap leaves no room');
 assert.equal(capRoom({}, { cap: '100', pool: '40' }).room, 60n, 'from /state when /fee has not answered');
+assert.equal(landingEstimateSeconds({ estimateSeconds: 90 }, {}, {}), 90, 'the node estimate drives the landing progress');
+assert.equal(landingEstimateSeconds({}, {}, {}), 300, 'the landing progress has a five-minute fallback');
 
 // a node that is not on this machine is reached through the private route or not at all
 {
