@@ -1,6 +1,6 @@
 import { announceWalletConnect, wcSheets, WC_PROJECT_ID } from '/walletconnect.js?cb=4740866f';
 import { makeWallet, UserStopped } from '/trade/wallet.js?cb=497e124b';
-import { overlay, esc } from '/trade/sheet.js?cb=dc9667e1';
+import { overlay, esc } from '/trade/sheet.js?cb=cf3d7e5f';
 import { rpc, RPCS, short, $ } from '/trade/util.js?cb=9c8b4133';
 
 export { UserStopped };
@@ -52,7 +52,7 @@ export function makeConnect({ describe, name = 'tacit trade', rpc: read = rpc, r
     $('#wallet-label').textContent = on ? short(W.account, 4) : idle;
     $('#wallet-chip').setAttribute('aria-label', connecting ? 'Waiting for your wallet' : on ? `Wallet ${W.account}${wrong ? ', on another network' : ''}` : idle === 'Connect' ? 'Connect a wallet' : idle);
     $('#wallet-chip').toggleAttribute('aria-busy', connecting);
-    if (on) import('/pfp-ui.js?cb=0d194143').then((m) => m.paintChip(W.account)).catch(() => {}); else document.getElementById('wallet-pfp')?.remove();
+    if (on) import('/pfp-ui.js?cb=832f8baf').then((m) => m.paintChip(W.account)).catch(() => {}); else document.getElementById('wallet-pfp')?.remove();
     $('#wallet-chip').title = connecting ? 'Waiting for your wallet…' : wrong ? 'Your wallet is on another network. It is asked to switch to Ethereum when you send.' : '';
   }
   function accountSheet() {
@@ -64,7 +64,7 @@ export function makeConnect({ describe, name = 'tacit trade', rpc: read = rpc, r
     o.body.querySelector('[data-copy]').onclick = (e) => navigator.clipboard?.writeText(addr).then(() => { e.target.textContent = 'Copied'; }, () => { e.target.textContent = 'Could not copy'; });
     wire(o.body, o.close);
     o.body.querySelector('[data-change]')?.addEventListener('click', () => { o.close(); changeAccount(); });
-    o.body.querySelector('[data-pfp]')?.addEventListener('click', () => { o.close(); import('/pfp-ui.js?cb=0d194143').then((m) => m.openPicker({ W, wallet, onDone: renderChip })).catch(() => say('The picture picker could not open. Try again.', true)); });
+    o.body.querySelector('[data-pfp]')?.addEventListener('click', () => { o.close(); import('/pfp-ui.js?cb=832f8baf').then((m) => m.openPicker({ W, wallet, onDone: renderChip })).catch(() => say('The picture picker could not open. Try again.', true)); });
     o.body.querySelector('[data-leave]').onclick = async () => { o.close(); await leaveAccount(); };
   }
   $('#wallet-chip').addEventListener('click', () => { if (W.account) accountSheet(); else connect(); });
