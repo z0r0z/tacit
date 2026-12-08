@@ -501,7 +501,7 @@ function makePanel() {
     return [head,
       steps(1),
       h('p', { class: 'room' }, 'Not backed ', h('em', {}, 'up')),
-      S.kind === 'eoa' && S.sent === false ? h('p', { class: 'note' }, 'This account has never sent a transaction, so its public key is not on chain yet, and a quantum computer needs it to attack the account. Registering publishes it.') : null,
+      S.kind === 'eoa' && S.sent === false ? h('p', { class: 'note' }, 'This account has never sent a transaction, so its public key is not on chain yet, and anyone who can break secp256k1 needs it to attack the account. Registering publishes it.') : null,
       h('button', { class: 'btn', type: 'button', onclick: newPhrase, disabled: S.busy }, 'Create backup phrase'),
       hasPasskeys() ? h('button', { class: 'btn ghost', type: 'button', onclick: usePqId, disabled: S.busy, 'aria-busy': S.busy ? 'true' : null }, 'Use my PQ ID') : null,
       hasPasskeys() ? h('p', { class: 'note' }, 'A new phrase lives only on your paper. A PQ ID phrase can also be made again with its passkey, so use a new phrase for large balances.') : null,
