@@ -1,0 +1,809 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.39;
+
+import {Test} from "forge-std/Test.sol";
+import {TacitBlocksV2, ITurns} from "../../src/TacitBlocksV2.sol";
+import {ITacitV2Hasher} from "../../src/TacitV2Hasher.sol";
+import {FVVerifier, FVTurns, FVToken, FVHasher, FVReenterer, fvDeploy} from "./FVMocks.sol";
+
+/// Stateful fuzzing of TacitBlocksV2's contract properties (C1 to C8, C12, C13 of docs/V2-FV-BRIEF.md) against a caller who
+/// controls every verifier's answer, every word and list of a block, the exodus state bytes and the exodus hash checks. This is
+/// fuzzing, not proof: it checks the properties on the sequences the fuzzer reaches.
+///
+/// Each action records the first property it sees broken in `broken` (a revert inside a handler is not a failure here), and the
+/// invariants read it. The chain under test is `FV_CHAIN` (an artifact path) or the contract in src/.
+contract AdvHandler is Test {
+    uint256 constant UNIT = 1e10;
+    uint256 constant U64 = type(uint64).max;
+    uint256 constant FORCE_DELAY = 10 minutes;
+    uint256 constant WINDOW = 600;
+    bytes32 constant SPEND_VK = bytes32(uint256(0x5bd));
+    bytes32 constant BODY_TOP_BITS = 0xc0000000c0000000c0000000c0000000c0000000c0000000c0000000c0000000;
+    address constant GOV = address(0x60F);
+
+    TacitBlocksV2 public chain;
+    FVVerifier public v0;
+    FVVerifier public v1;
+    FVToken public tac;
+    FVToken public dai;
+    FVToken public wst;
+    FVHasher public hasher;
+    FVReenterer public re;
+    address[] public actors;
+    uint256 public time;
+
+    /// The first property seen broken, and a note on where.
+    bytes32 public broken;
+    string public why;
+
+    struct Dep {
+        bytes32 asset;
+        uint256 shares;
+        uint256 amount;
+        bytes32 body;
+        address refund;
+        uint256 madeAt;
+        bool live;
+    }
+
+    Dep[] public deps;
+    uint256 public counter;
+
+    // ── ghosts ──
+    uint8 public everDisabled;
+    mapping(uint8 => uint256) public scheduledAt;
+    bool public switched;
+    uint256 public switchSupply;
+    uint256 public oldTacAtSwitch;
+    bool public everFrozen;
+    bool public poolMatched;
+    uint256[4] public heldAtFreeze;
+    uint256[4] public inChainAtFreeze;
+    uint256[4] public paidOut;
+    bytes public sBytes;
+    mapping(bytes32 => uint256) public minRevealed;
+    uint256 public lands;
+    uint256 public forgedLands;
+    uint256 public skipLands;
+    uint256 public freezes;
+    uint256 public exits;
+    uint256 public binds;
+    uint256 public withdraws;
+    uint256 public reclaims;
+    uint256 public drops;
+    mapping(bytes4 => uint256) public landFails;
+    bytes4[] public failKinds;
+
+    function failKindCount() external view returns (uint256) {
+        return failKinds.length;
+    }
+
+    constructor(TacitBlocksV2 c, FVVerifier a, FVVerifier b, FVToken t, FVToken d, FVToken w, FVHasher h, FVReenterer r, uint256 t0) {
+        (chain, v0, v1, tac, dai, wst, hasher, re, time) = (c, a, b, t, d, w, h, r, t0);
+        for (uint256 i = 1; i <= 4; ++i) {
+            actors.push(address(uint160(0xAC70 + i)));
+        }
+        actors.push(address(r));
+    }
+
+    function _break(bytes32 p, string memory w) internal {
+        if (broken == 0) (broken, why) = (p, w);
+    }
+
+    function depCount() external view returns (uint256) {
+        return deps.length;
+    }
+
+    function actorCount() external view returns (uint256) {
+        return actors.length;
+    }
+
+    function token(uint256 a) public view returns (address) {
+        return a == 0 ? address(0) : a == 1 ? chain.tacToken() : a == 2 ? address(dai) : address(wst);
+    }
+
+    function bal(address t, address who) public view returns (uint256) {
+        return t == address(0) ? who.balance : FVToken(t).balanceOf(who);
+    }
+
+    function deadEnds() public view returns (address[6] memory) {
+        return [address(chain), address(tac), chain.tacToken(), chain.SWITCHED_TAC(), address(dai), address(wst)];
+    }
+
+    function _isDead(address to) internal view returns (bool) {
+        address[6] memory d = deadEnds();
+        for (uint256 i; i < 6; ++i) {
+            if (to == d[i]) return true;
+        }
+        return false;
+    }
+
+    function _capIn(bytes32 packed, uint256 a) internal pure returns (uint256) {
+        return uint64(uint256(packed) >> (64 * (3 - a)));
+    }
+
+    function _virtual(uint256 a) internal pure returns (uint256) {
+        return a == 0 || a == 3 ? 1e5 : 1e8;
+    }
+
+    // ── deposits ──
+
+    function deposit(uint256 who, uint256 assetN, uint256 amount, uint256 shareSlack, uint256 refundKind) external {
+        uint256 a = assetN % 4;
+        if (a == 1 && switched) return; // nothing mints the switched TAC
+        address actor = actors[who % 4];
+        address refund = refundKind % 7 == 0 ? address(re) : refundKind % 7 == 1 ? deadEnds()[(refundKind / 7) % 6] : actors[refundKind % 4];
+        amount = bound(amount, 1, 1e9);
+        (uint64 p, uint64 s) = chain.pools(bytes32(a + 1));
+        uint256 most = amount * (uint256(s) + _virtual(a)) / (uint256(p) + _virtual(a));
+        uint256 shares = most - (most > 0 ? shareSlack % (most > 3 ? 3 : most) : 0);
+        if (shareSlack % 13 == 0) shares = most + 1; // stale
+        if (shares == 0) shares = 1;
+        bytes32 body = keccak256(abi.encode("d", counter++)) & ~BODY_TOP_BITS;
+        uint256 base = amount * UNIT;
+        if (a == 0) vm.deal(actor, actor.balance + base);
+        else {
+            FVToken(token(a)).mint(actor, base);
+            vm.prank(actor);
+            FVToken(token(a)).approve(address(chain), base);
+        }
+        vm.prank(actor);
+        try chain.deposit{value: a == 0 ? base : 0}(bytes32(a + 1), shares, amount, body, refund) {
+            if (_isDead(refund)) _break("C12", "deposit kept for a dead end");
+            deps.push(Dep(bytes32(a + 1), shares, amount, body, refund, time, true));
+        } catch {}
+    }
+
+    function reclaim(uint256 i, uint256 callerN) external {
+        if (deps.length == 0) return;
+        Dep storage d = deps[i % deps.length];
+        uint256 a = uint256(d.asset) - 1;
+        address t = token(a);
+        uint256 before = bal(t, d.refund);
+        bool early = time < d.madeAt + 7 days && !chain.stale(d.asset, d.shares, d.amount) && !_pastCaps(a, d.amount);
+        bool frozen = chain.frozen();
+        vm.prank(actors[callerN % actors.length]);
+        try chain.reclaim(d.asset, d.shares, d.amount, d.body, d.refund) {
+            ++reclaims;
+            if (!d.live) _break("C6", "a deposit went back twice, or after a block took it in");
+            if (early && !frozen) _break("C6", "reclaimed before RECLAIM_AFTER while a block could take it");
+            if (bal(t, d.refund) - before != d.amount * UNIT && d.refund != address(re)) _break("C6", "reclaim paid other than the deposit");
+            d.live = false;
+        } catch {}
+    }
+
+    function _pastCaps(uint256 a, uint256 amount) internal view returns (bool) {
+        uint256 held = chain.inChain(bytes32(a + 1)) + amount;
+        return held > _capIn(chain.caps(), a) && (time >= uint256(chain.capsFrom()) + 1 hours || held > _capIn(chain.capsBefore(), a));
+    }
+
+    // ── the queue ──
+
+    function force(uint256 kind, uint256 i, uint256 who, uint256 len) external {
+        bytes memory payload = new bytes(bound(len, 65, 300));
+        uint256 flags = kind % 3;
+        address caller = actors[who % actors.length];
+        bytes32 asset = bytes32(kind % 5);
+        if (flags == 1 && deps.length > 0) {
+            Dep storage d = deps[i % deps.length];
+            asset = d.asset;
+            if (kind % 4 != 0) caller = d.refund;
+            payload = bytes.concat(bytes32(0), asset, bytes1(uint8(1)), bytes8(uint64(d.shares)), bytes8(uint64(d.amount)), d.body, new bytes(len % 64));
+        } else {
+            assembly {
+                mstore(add(payload, 64), asset)
+                mstore8(add(payload, 96), flags)
+            }
+        }
+        vm.prank(caller);
+        try chain.force(payload) {} catch {}
+    }
+
+    // ── landing: every word, list and verifier answer is the caller's ──
+
+    struct LandArgs {
+        uint256 accept; // bit 0: v0 accepts, bit 1: v1 accepts (mostly both)
+        uint256 pinMode; // verifiers answer only for these exact values, or for others
+        uint256 back;
+        uint256 reach;
+        uint256 skip;
+        uint256 takes;
+        uint256 exitSeed;
+        uint256 migSeed;
+        uint256 poolMode;
+        uint256 sharesSeed;
+        uint256 stateMode;
+        uint256 spoil;
+    }
+
+    struct Pre {
+        uint256 queueDone;
+        uint256 queued;
+        uint256 lastLanded;
+        uint256 lastTime;
+        uint256 wait;
+        uint256 disabled;
+        bool acc0;
+        bool acc1;
+        uint256[4] inChain;
+    }
+
+    struct Blk {
+        uint256 t;
+        uint256 done;
+        uint256 skip;
+        address feeTo;
+        bytes deposits;
+        address[] refunds;
+        uint256[] taken;
+        bytes exits;
+        bytes totals;
+        uint256[4] pool;
+        uint256[4] shares;
+        uint256[4] depIn;
+        bytes32 w1;
+        bytes32 caps;
+    }
+
+    function land(LandArgs memory x) external {
+        Pre memory pre = _pre(x);
+        Blk memory b = _block(x, pre);
+        bytes memory pv = _words(b, x);
+        TacitBlocksV2.Lists memory l;
+        l.deposits = b.deposits;
+        l.refunds = b.refunds;
+        l.exits = b.exits;
+        l.migrationTotals = b.totals;
+        // the verifiers' answers
+        bool pinned = x.pinMode % 4 == 1;
+        bytes32 want = x.pinMode % 8 == 5 ? keccak256("other values") : keccak256(pv);
+        v0.set(pre.acc0, pinned, want);
+        v1.set(pre.acc1, pinned, want);
+        bool ok0 = pre.acc0 && (!pinned || want == keccak256(pv));
+        bool ok1 = pre.acc1 && (!pinned || want == keccak256(pv));
+        try chain.land(pv, new bytes[](2), l) {
+            ++lands;
+            if (x.poolMode % 8 == 1 || x.poolMode % 8 == 2 || x.stateMode % 3 == 1) ++forgedLands;
+            if (b.skip != 0) ++skipLands;
+            _afterLand(pre, b, ok0, ok1);
+        } catch (bytes memory err) {
+            bytes4 e = bytes4(err);
+            ++landFails[e];
+            if (landFails[e] == 1) failKinds.push(e);
+        }
+    }
+
+    function _pre(LandArgs memory x) internal view returns (Pre memory pre) {
+        pre.queueDone = chain.queueDone();
+        pre.queued = chain.queued();
+        pre.lastLanded = chain.lastLanded();
+        pre.lastTime = chain.lastTime();
+        pre.wait = chain.skipWait();
+        pre.disabled = chain.disabled();
+        pre.acc0 = x.accept % 16 != 1 && x.accept % 16 != 3;
+        pre.acc1 = x.accept % 16 != 2 && x.accept % 16 != 3;
+        for (uint256 a; a < 4; ++a) {
+            pre.inChain[a] = chain.inChain(bytes32(a + 1));
+        }
+    }
+
+    function _block(LandArgs memory x, Pre memory pre) internal view returns (Blk memory b) {
+        uint256 lo = time > 1 hours && time - 1 hours > pre.lastTime ? time - 1 hours : pre.lastTime;
+        if (lo > time) lo = time;
+        b.t = lo + x.back % (time - lo + 1);
+        if (x.spoil % 32 == 1) b.t = time + 1;
+        if (x.spoil % 32 == 2 && pre.lastTime > 0) b.t = pre.lastTime - 1;
+        b.feeTo = x.spoil % 32 == 3 ? deadEnds()[(x.spoil / 16) % 6] : actors[x.spoil % actors.length];
+        b.done = pre.queued;
+        if (x.reach % 3 == 0) b.done = pre.queueDone + x.reach % (pre.queued - pre.queueDone + 1);
+        b.skip = x.skip % 5 == 0 ? (x.skip / 5) % 4 : 0;
+        if (b.skip > b.done - pre.queueDone && x.skip % 7 != 0) b.skip = b.done - pre.queueDone;
+        b.caps = x.spoil % 32 == 4 ? bytes32(x.spoil) : chain.capsAt(b.t);
+        b.pool = pre.inChain;
+        // deposits: any pending ones, under the refund kept or another
+        b.taken = new uint256[](deps.length < 8 ? deps.length : 8);
+        uint256 n;
+        for (uint256 k; k < b.taken.length; ++k) {
+            uint256 j = (x.takes + k) % deps.length;
+            if ((x.takes >> (8 + k)) & 1 == 0) continue;
+            if (!deps[j].live && x.takes % 5 != 0) continue;
+            b.taken[n++] = j;
+        }
+        b.refunds = new address[](n);
+        for (uint256 k; k < n; ++k) {
+            Dep storage d = deps[b.taken[k]];
+            b.deposits = bytes.concat(b.deposits, abi.encode(d.asset, d.shares, d.body, d.amount));
+            b.refunds[k] = x.takes % 11 == 0 ? actors[k % actors.length] : d.refund;
+            b.pool[uint256(d.asset) - 1] += d.amount;
+            b.depIn[uint256(d.asset) - 1] += d.amount;
+        }
+        assembly {
+            mstore(mload(add(b, 0xc0)), n) // b.taken.length = n
+        }
+        // exits and moves: any asset, any amount (sometimes past the pool), any address
+        for (uint256 k; k < x.exitSeed % 5; ++k) {
+            uint256 r = uint256(keccak256(abi.encode(x.exitSeed, k)));
+            uint256 a = r % 4;
+            uint256 out = (r >> 8) % 16 == 0 ? b.pool[a] + 1 + (r >> 16) % 3 : (r >> 16) % (b.pool[a] + 1);
+            address to = (r >> 80) % 5 == 0 ? deadEnds()[(r >> 90) % 6] : actors[(r >> 100) % actors.length];
+            uint256 assetWord = (r >> 120) % 17 == 0 ? 9 : a + 1;
+            if (out <= b.pool[a]) b.pool[a] -= out;
+            b.exits = bytes.concat(b.exits, abi.encode(bytes32(assetWord), out, uint256(uint160(to))));
+        }
+        for (uint256 k; k < x.migSeed % 3; ++k) {
+            uint256 r = uint256(keccak256(abi.encode(x.migSeed, k)));
+            uint256 a = r % 4;
+            uint256 out = (r >> 8) % 16 == 0 ? b.pool[a] + 1 : (r >> 16) % (b.pool[a] + 1);
+            address to = actors[(r >> 100) % actors.length];
+            if (out <= b.pool[a]) b.pool[a] -= out;
+            b.totals = bytes.concat(b.totals, abi.encode(uint256(uint160(to)), bytes32(a + 1), out));
+        }
+        for (uint256 a; a < 4; ++a) {
+            uint256 r = uint256(keccak256(abi.encode(x.sharesSeed, a)));
+            b.shares[a] = r % 3 == 0 ? r % (U64 + 1) : b.pool[a];
+            if (x.poolMode % 8 == 1 && (x.poolMode >> (3 + a)) & 1 == 1) b.pool[a] = uint64(r >> 64);
+            // a pool that leaves out what the block paid out
+            if (x.poolMode % 8 == 2) b.pool[a] = pre.inChain[a] + b.depIn[a];
+        }
+    }
+
+    function _words(Blk memory b, LandArgs memory x) internal returns (bytes memory) {
+        bytes32[18] memory w;
+        w[0] = x.spoil % 32 == 5 ? bytes32(x.spoil) : chain.state();
+        w[2] = chain.noteRoot();
+        w[3] = keccak256(abi.encode("root", x.stateMode, lands));
+        if (x.stateMode % 3 == 1) {
+            // a state whose bytes the freeze will read: any note root and count, any nullifier root, any pools and shares
+            bytes memory s = new bytes(2264);
+            bytes32 r = keccak256(abi.encode("s", x.stateMode));
+            uint64 notes = uint64(1 + x.stateMode % 1000);
+            uint256 pools;
+            assembly {
+                mstore(add(s, 32), r)
+                mstore(add(s, 64), shl(192, notes))
+                mstore(add(s, add(32, 1064)), not(r))
+                mstore(add(s, add(32, 1096)), shl(192, notes))
+            }
+            for (uint256 a; a < 4; ++a) {
+                uint256 p = (x.stateMode >> (8 + a)) & 1 == 1 ? uint64(uint256(keccak256(abi.encode(r, a)))) % 1e9 : b.pool[a];
+                uint256 sh = (x.stateMode >> (12 + a)) & 1 == 1 ? uint64(uint256(keccak256(abi.encode(r, a, 1)))) : b.shares[a];
+                pools = (p << 64) | uint64(sh);
+                uint256 off = 32 + 2200 + 16 * a;
+                assembly {
+                    mstore(add(s, off), shl(128, pools))
+                }
+            }
+            sBytes = s;
+            w[1] = sha256(abi.encodePacked("tacit-v2-state", s));
+        } else {
+            w[1] = keccak256(abi.encode("state", x.stateMode, lands));
+        }
+        w[4] = _lh(1, 0, "");
+        w[5] = _lh(2, 0, "");
+        w[6] = _lh(3, 0, "");
+        w[7] = _lh(4, b.deposits.length / 128, b.deposits);
+        w[8] = _lh(5, b.exits.length / 96, b.exits);
+        w[9] = x.spoil % 32 == 6 ? bytes32(0) : SPEND_VK;
+        w[10] = bytes32(b.done);
+        w[11] = chain.queueHash(b.done);
+        w[12] = bytes32((b.skip << 224) | (uint256(uint160(b.feeTo)) << 64) | b.t);
+        w[13] = bytes32((b.pool[0] << 192) | (uint256(uint64(b.shares[0])) << 128) | (b.pool[1] << 64) | uint64(b.shares[1]));
+        w[14] = bytes32((b.pool[2] << 192) | (uint256(uint64(b.shares[2])) << 128) | (b.pool[3] << 64) | uint64(b.shares[3]));
+        w[15] = _lh(6, 0, "");
+        w[16] = _lh(7, b.totals.length / 96, b.totals);
+        w[17] = b.caps;
+        return abi.encode(w);
+    }
+
+    function _lh(uint8 tag, uint256 count, bytes memory items) internal pure returns (bytes32) {
+        return sha256(abi.encodePacked("tacit-v2-list", tag, uint64(count), items));
+    }
+
+    function _afterLand(Pre memory pre, Blk memory b, bool ok0, bool ok1) internal {
+        // C3: a landing needs every verifier not dropped to accept these public values
+        if ((pre.disabled & 1 == 0 && !ok0) || (pre.disabled & 2 == 0 && !ok1)) _break("C3", "landed without every verifier's yes");
+        // C5: time, the queue and the escape rule
+        if (b.t > time || time > b.t + 1 hours || b.t < pre.lastTime) _break("C5", "block time outside its window or back in time");
+        uint256 judged = time > b.t + 10 minutes ? time - 10 minutes : b.t;
+        if (b.done < pre.queued && judged >= chain.queuedAt(b.done) + FORCE_DELAY && b.done - pre.queueDone - b.skip < 16) {
+            _break("C5", "an overdue entry left unreached");
+        }
+        if (b.skip != 0) {
+            if (b.skip > b.done - pre.queueDone) _break("C5", "passed over more than it reached");
+            if (b.t < pre.lastLanded + pre.wait || b.t < chain.queuedAt(pre.queueDone) + FORCE_DELAY + pre.wait) _break("C5", "passed over before stuck for skipWait");
+            if (b.t < chain.queuedAt(pre.queueDone + b.skip - 1) + FORCE_DELAY) _break("C5", "passed over an entry not overdue");
+        }
+        // C2: deposits taken in only within the caps at the block's time
+        for (uint256 a; a < 4; ++a) {
+            if (b.depIn[a] != 0 && pre.inChain[a] + b.depIn[a] > _capIn(chain.capsAt(b.t), a)) _break("C2", "deposits past the cap at the block's time");
+        }
+        // C6: each deposit taken in once, never after a reclaim
+        for (uint256 k; k < b.taken.length; ++k) {
+            Dep storage d = deps[b.taken[k]];
+            if (!d.live) _break("C6", "a deposit taken in twice or after a reclaim");
+            d.live = false;
+        }
+    }
+
+    // ── payouts ──
+
+    function withdraw(uint256 who, uint256 assetN, uint256 caller) external {
+        uint256 a = assetN % 4;
+        address to = who % 8 == 7 ? deadEnds()[(who / 8) % 6] : actors[who % actors.length];
+        address t = token(a);
+        uint256 owed = chain.owed(bytes32(a + 1), to);
+        uint256 before = bal(t, to);
+        vm.prank(actors[caller % actors.length]);
+        try chain.withdraw(bytes32(a + 1), to) {
+            ++withdraws;
+            if (_isDead(to)) _break("C12", "withdrew to a dead end");
+            if (to != address(re) && bal(t, to) - before != owed) _break("C7", "withdraw paid other than owed");
+            if (chain.owed(bytes32(a + 1), to) != 0) _break("C7", "owed left after withdraw");
+        } catch {}
+    }
+
+    function donate(uint256 assetN, uint256 amount) external {
+        uint256 a = assetN % 4;
+        amount = bound(amount, 1, 1e24);
+        if (a == 0) vm.deal(address(chain), address(chain).balance + amount);
+        else if (a == 1 && switched) return;
+        else FVToken(token(a)).mint(address(chain), amount);
+    }
+
+    /// The chain held up: an entry queued if none waits, then time enough to pass it over (`skipWait`) or to freeze.
+    function stall(uint256 seed) external {
+        if (chain.queueDone() == chain.queued()) {
+            vm.prank(actors[seed % 4]);
+            chain.force(new bytes(65));
+        }
+        time += seed % 2 == 0 ? chain.skipWait() + FORCE_DELAY + 1 hours : 30 days + FORCE_DELAY + 1;
+        vm.warp(time);
+    }
+
+    /// A commitment, then the reveal delay and the binding's settling time.
+    function commitAndWait(uint256 bk, uint256 nk, uint256 who) external {
+        this.commit(bk, nk, who);
+        time += 1 days + 1 hours + 1;
+        vm.warp(time);
+    }
+
+    function landB(LandArgs memory x) external {
+        this.land(x);
+    }
+
+    function warp(uint256 dt) external {
+        dt = dt % 5 == 0 ? bound(dt, 1 days, 40 days) : bound(dt, 0, 2 hours);
+        time += dt;
+        vm.warp(time);
+    }
+
+    // ── governance: snapshots show it moves nothing ──
+
+    struct Snap {
+        uint256[5] chainBal;
+        uint256[4] totalOwed;
+        uint256[4] inChain;
+        uint256[4] pendingIn;
+        bytes32 state;
+        uint64 height;
+    }
+
+    function _snap() internal view returns (Snap memory s) {
+        s.chainBal[0] = address(chain).balance;
+        s.chainBal[1] = tac.balanceOf(address(chain));
+        s.chainBal[2] = dai.balanceOf(address(chain));
+        s.chainBal[3] = wst.balanceOf(address(chain));
+        s.chainBal[4] = switched ? FVToken(chain.tacToken()).balanceOf(address(chain)) : 0;
+        for (uint256 a; a < 4; ++a) {
+            s.totalOwed[a] = chain.totalOwed(bytes32(a + 1));
+            s.inChain[a] = chain.inChain(bytes32(a + 1));
+            s.pendingIn[a] = chain.pendingIn(bytes32(a + 1));
+        }
+        s.state = chain.state();
+        s.height = chain.height();
+    }
+
+    function _same(Snap memory p, Snap memory q, bool tacSwitch) internal {
+        for (uint256 i; i < 5; ++i) {
+            if (tacSwitch && i == 4) continue;
+            if (p.chainBal[i] != q.chainBal[i]) _break("C4", "a governance call moved an asset");
+        }
+        for (uint256 a; a < 4; ++a) {
+            if (p.totalOwed[a] != q.totalOwed[a] || p.inChain[a] != q.inChain[a] || p.pendingIn[a] != q.pendingIn[a]) _break("C4", "a governance call moved the books");
+        }
+        if (p.state != q.state || p.height != q.height) _break("C3", "a governance call moved the state");
+    }
+
+    function gov(uint256 which, uint256 arg, uint256 asWho) external {
+        address caller = asWho % 6 == 0 ? actors[asWho % actors.length] : GOV;
+        Snap memory p = _snap();
+        uint256 op = which % 6;
+        uint8 i = uint8(arg % 3);
+        bool okCall;
+        bool wasStuck = chain.stuck();
+        uint8 dropping = chain.dropping();
+        uint256 dropAt = chain.dropAt();
+        uint256 supply = (chain.inChain(bytes32(uint256(2))) + chain.pendingIn(bytes32(uint256(2)))) * UNIT + chain.totalOwed(bytes32(uint256(2)));
+        vm.prank(caller);
+        if (op == 0) {
+            try chain.scheduleDrop(i) {
+                okCall = true;
+                scheduledAt[i] = time;
+            } catch {}
+        } else if (op == 1) {
+            try chain.cancelDrop() {
+                okCall = true;
+            } catch {}
+        } else if (op == 2) {
+            try chain.drop() {
+                ++drops;
+                uint8 d = dropping - 1;
+                if (time < dropAt || time < scheduledAt[d] + 7 days) _break("C4", "a drop before DROP_DELAY");
+                if (d == 0 && (!wasStuck || chain.successor() == address(0))) _break("C4", "the first verifier dropped from a chain not stuck");
+                everDisabled |= uint8(1 << d);
+            } catch {}
+            _same(p, _snap(), false);
+            return; // anyone may call drop
+        } else if (op == 3) {
+            try chain.retire(arg % 2 == 0 ? address(v0) : address(re)) {
+                okCall = true;
+            } catch {}
+        } else if (op == 4) {
+            try chain.switchTac() {
+                okCall = true;
+                if (switched) _break("C8", "TAC switched twice");
+                switched = true;
+                switchSupply = supply;
+                oldTacAtSwitch = tac.balanceOf(address(chain));
+                if (chain.tacToken() != chain.SWITCHED_TAC()) _break("C8", "the switched TAC is not at SWITCHED_TAC");
+                if (FVToken(chain.tacToken()).balanceOf(address(chain)) != supply) _break("C8", "the switched supply is not what the chain owes in TAC");
+            } catch {}
+        } else {
+            uint256[4] memory c;
+            for (uint256 a; a < 4; ++a) {
+                c[a] = uint256(keccak256(abi.encode(arg, a))) % 8 == 0 ? type(uint256).max : uint256(keccak256(abi.encode(arg, a, 1))) % 1e30;
+            }
+            try chain.setCaps(c) {
+                okCall = true;
+            } catch {}
+        }
+        if (okCall && caller != GOV) _break("C4", "a governance call from another address");
+        _same(p, _snap(), op == 4);
+    }
+
+    // ── exodus ──
+
+    function freeze(uint256 mode) external {
+        bool ok = chain.queueDone() < chain.queued() && time >= uint256(chain.lastLanded()) + 30 days
+            && time >= chain.queuedAt(chain.queueDone()) + FORCE_DELAY + 30 days;
+        bytes memory s = mode % 4 == 0 ? new bytes(2264) : sBytes;
+        uint256[4] memory ic;
+        for (uint256 a; a < 4; ++a) {
+            ic[a] = chain.inChain(bytes32(a + 1));
+        }
+        try chain.freeze(s) {
+            ++freezes;
+            if (!ok) _break("C13", "frozen outside its rule");
+            if (everFrozen) _break("C13", "frozen twice");
+            everFrozen = true;
+            bool matched = true;
+            for (uint256 a; a < 4; ++a) {
+                (uint64 p,) = chain.pools(bytes32(a + 1));
+                if (p != ic[a]) matched = false;
+                heldAtFreeze[a] = chain.exodusHeld(bytes32(a + 1));
+                inChainAtFreeze[a] = ic[a];
+            }
+            poolMatched = matched;
+            // the hash checks broken outright: every note opening and non-membership witness passes
+            hasher.setRoots(chain.noteRoot(), chain.exodusNfRoot());
+        } catch {}
+    }
+
+    function commit(uint256 bk, uint256 nk, uint256 who) external {
+        address to = who % 9 == 8 ? deadEnds()[(who / 9) % 6] : actors[who % actors.length];
+        chain.commit(keccak256(abi.encode(address(chain), bytes32(bk % 3 + 1), bytes32(nk % 3 + 1), to)));
+    }
+
+    function bind(uint256 bk, uint256 nk, uint256 who) external {
+        address to = who % 9 == 8 ? deadEnds()[(who / 9) % 6] : actors[who % actors.length];
+        bytes32 b = bytes32(bk % 3 + 1);
+        bytes32 n = bytes32(nk % 3 + 1);
+        uint256 t = chain.commits(keccak256(abi.encode(address(chain), b, n, to)));
+        bytes32 owner = hasher.ownerOf(b, n);
+        (address cur, uint40 curAt,) = chain.bindings(owner);
+        bool should = chain.frozen() && !_isDead(to) && t != 0 && time >= t + 1 hours && (cur == address(0) || t < curAt);
+        try chain.bind(b, n, to) {
+            ++binds;
+            if (!should) _break("C13", "bound where the rule refuses");
+            if (minRevealed[owner] == 0 || t < minRevealed[owner]) minRevealed[owner] = t;
+        } catch {
+            if (should) _break("C13", "an earlier commitment refused its binding");
+        }
+        (, uint40 at,) = chain.bindings(owner);
+        if (minRevealed[owner] != 0 && at != minRevealed[owner]) _break("C13", "the binding is not the earliest commitment revealed");
+    }
+
+    function exit(uint256 bk, uint256 nk, uint256 seed) external {
+        bytes32 owner = hasher.ownerOf(bytes32(bk % 3 + 1), bytes32(nk % 3 + 1));
+        (address to,,) = chain.bindings(owner);
+        uint256 count = seed % 3 + 1;
+        TacitBlocksV2.ExodusNote[] memory notes = new TacitBlocksV2.ExodusNote[](count);
+        for (uint256 k; k < count; ++k) {
+            uint256 r = uint256(keccak256(abi.encode(seed, k)));
+            notes[k].asset = bytes32(r % 4 + 1);
+            notes[k].value = (r >> 8) % 5 == 0 ? uint64(r >> 16) : (r >> 16) % 1e3 + 1;
+            notes[k].position = (r >> 90) % (uint256(chain.exodusNotes()) + 1);
+        }
+        // what each note should pay: once per nullifier, its shares at the frozen rate, scaled by what the freeze set aside
+        uint256[4] memory expect;
+        bytes32 nkey = bytes32(nk % 3 + 1);
+        bytes32[] memory nfs = new bytes32[](count);
+        for (uint256 k; k < count; ++k) {
+            nfs[k] = hasher.nullifier(nkey, notes[k].position);
+            bool seen = chain.exited(nfs[k]);
+            for (uint256 j; j < k; ++j) {
+                if (nfs[j] == nfs[k]) seen = true;
+            }
+            if (seen) continue;
+            uint256 a = uint256(notes[k].asset) - 1;
+            (uint64 p, uint64 sh) = chain.pools(notes[k].asset);
+            uint256 units = notes[k].value * (uint256(p) + _virtual(a)) / (uint256(sh) + _virtual(a));
+            expect[a] += p == 0 ? 0 : units * chain.exodusHeld(notes[k].asset) / p;
+        }
+        uint256[4] memory before;
+        uint256[4] memory owedBefore;
+        for (uint256 a; a < 4; ++a) {
+            before[a] = chain.totalOwed(bytes32(a + 1));
+            owedBefore[a] = to == address(0) ? 0 : chain.owed(bytes32(a + 1), to);
+        }
+        try chain.exit(owner, notes) {
+            ++exits;
+            for (uint256 a; a < 4; ++a) {
+                uint256 got = chain.totalOwed(bytes32(a + 1)) - before[a];
+                if (chain.owed(bytes32(a + 1), to) - owedBefore[a] != got) _break("C13", "an exit paid other than the bound address");
+                paidOut[a] += got;
+                if (got != expect[a]) _break("C13", "an exit paid other than once per note at the frozen rate");
+            }
+            for (uint256 k; k < count; ++k) {
+                if (!chain.exited(nfs[k])) _break("C13", "a paid note not marked exited");
+            }
+        } catch {}
+    }
+}
+
+contract TacitBlocksV2AdversarialTest is Test {
+    uint256 constant UNIT = 1e10;
+    uint256 constant T0 = 1_800_000_000;
+    AdvHandler h;
+    TacitBlocksV2 chain;
+    FVVerifier v0;
+    FVVerifier v1;
+    FVToken tac;
+
+    function setUp() public {
+        vm.warp(T0);
+        v0 = new FVVerifier();
+        v1 = new FVVerifier();
+        tac = new FVToken();
+        FVToken dai = new FVToken();
+        FVToken wst = new FVToken();
+        FVHasher hasher = new FVHasher();
+        FVReenterer re = new FVReenterer();
+        address[] memory set = new address[](2);
+        (set[0], set[1]) = (address(v0), address(v1));
+        uint256[4] memory caps = [uint256(50 ether), type(uint256).max, 1e30, type(uint256).max];
+        bytes memory args = abi.encode(
+            set, address(0x60F), bytes32(uint256(0x5bd)), ITurns(address(new FVTurns())), uint256(600), uint256(10 minutes), address(tac), address(dai),
+            address(wst), bytes32(uint256(0xe0)), caps, bytes32(0), ITacitV2Hasher(address(hasher)), uint256(0)
+        );
+        chain = TacitBlocksV2(payable(fvDeploy(vm, args)));
+        re.setChain(address(chain));
+        h = new AdvHandler(chain, v0, v1, tac, dai, wst, hasher, re, T0);
+        targetContract(address(h));
+        bytes4[] memory s = new bytes4[](15);
+        (s[12], s[13], s[14]) = (h.stall.selector, h.commitAndWait.selector, h.landB.selector);
+        (s[0], s[1], s[2], s[3], s[4], s[5]) =
+            (h.deposit.selector, h.reclaim.selector, h.force.selector, h.land.selector, h.withdraw.selector, h.donate.selector);
+        (s[6], s[7], s[8], s[9], s[10], s[11]) = (h.warp.selector, h.gov.selector, h.freeze.selector, h.commit.selector, h.bind.selector, h.exit.selector);
+        targetSelector(FuzzSelector(address(h), s));
+    }
+
+    function _broken() internal view {
+        assertEq(h.broken(), bytes32(0), h.why());
+    }
+
+    /// C1: for each asset, the token balance covers (inChain + pendingIn) x UNIT + totalOwed, after every call.
+    function invariant_C1_solvency() public view {
+        _broken();
+        for (uint256 a; a < 4; ++a) {
+            bytes32 asset = bytes32(a + 1);
+            uint256 owes = (chain.inChain(asset) + chain.pendingIn(asset)) * UNIT + chain.totalOwed(asset);
+            assertGe(h.bal(h.token(a), address(chain)), owes, "C1: the balance covers what the chain owes");
+        }
+    }
+
+    /// C3 to C8, C12, C13: the per-call checks (recorded in `broken`) and the standing ones.
+    function invariant_properties() public view {
+        _broken();
+        // C4: the set is fixed, a dropped verifier stays dropped, one always stays
+        assertEq(chain.verifierAt(0), address(v0));
+        assertEq(chain.verifierAt(1), address(v1));
+        uint8 d = chain.disabled();
+        assertEq(d, h.everDisabled(), "C4: only a drop disables, nothing enables");
+        assertTrue(d != 3, "C4: one verifier always stays");
+        // C8: one switch, a fixed supply, the old TAC never leaves
+        if (h.switched()) {
+            assertEq(FVToken(chain.tacToken()).totalSupply(), h.switchSupply(), "C8: nothing mints more switched TAC");
+            assertGe(tac.balanceOf(address(chain)), h.oldTacAtSwitch(), "C8: the old TAC never leaves");
+        } else {
+            assertEq(chain.tacToken(), address(tac));
+        }
+        // C12: nothing reached a dead end or re-entered
+        address[6] memory ends = h.deadEnds();
+        for (uint256 k = 1; k < 6; ++k) {
+            assertEq(ends[k].balance, 0, "C12: ETH at a dead end");
+            for (uint256 a = 1; a < 4; ++a) {
+                address t = h.token(a);
+                if (ends[k] != address(chain)) assertEq(FVToken(t).balanceOf(ends[k]), 0, "C12: a token at a dead end");
+            }
+        }
+        assertFalse(FVReenterer(payable(h.actors(4))).reentered(), "C12: re-entered");
+        // C13: the freeze is for good, and the exits pay within what it set aside
+        if (h.everFrozen()) {
+            assertTrue(chain.frozen(), "C13: unfrozen");
+            for (uint256 a; a < 4; ++a) {
+                assertLe(h.paidOut(a), h.inChainAtFreeze(a) * UNIT, "C13: exits paid past the pool's worth");
+                if (h.poolMatched()) assertLe(h.paidOut(a), h.heldAtFreeze(a), "C13: exits paid past what the freeze set aside");
+            }
+        }
+    }
+
+    /// The handler's actions reach a landing, a freeze, a binding and an exit (so the invariants are not vacuous on them).
+    function test_reach() public {
+        h.deposit(0, 0, 1000, 1, 2);
+        h.force(0, 0, 0, 100);
+        AdvHandler.LandArgs memory x;
+        x.reach = 1;
+        x.exitSeed = 1;
+        h.land(x);
+        assertEq(h.lands(), 1, "a landing");
+        h.force(0, 0, 0, 100);
+        h.warp(35 days);
+        x.stateMode = 1;
+        x.skip = 5;
+        x.back = 0;
+        h.land(x);
+        assertEq(h.lands(), 2, "a second landing, with a state to freeze");
+        h.force(0, 0, 0, 100);
+        h.commit(0, 0, 0);
+        h.warp(35 days);
+        h.freeze(1);
+        assertEq(h.freezes(), 1, "a freeze");
+        h.bind(0, 0, 0);
+        assertEq(h.binds(), 1, "a binding");
+        h.warp(35 days);
+        for (uint256 i; i < 20 && h.exits() == 0; ++i) {
+            h.exit(0, 0, i);
+        }
+        assertEq(h.exits(), 1, "an exit");
+        assertEq(h.broken(), bytes32(0), h.why());
+    }
+
+    /// How far the runs reached (printed with -vv on the last run's afterInvariant).
+    function afterInvariant() public {
+        emit log_named_uint("lands", h.lands());
+        emit log_named_uint("forgedLands", h.forgedLands());
+        emit log_named_uint("skipLands", h.skipLands());
+        emit log_named_uint("freezes", h.freezes());
+        emit log_named_uint("binds", h.binds());
+        emit log_named_uint("exits", h.exits());
+        emit log_named_uint("withdraws", h.withdraws());
+        emit log_named_uint("reclaims", h.reclaims());
+        emit log_named_uint("drops", h.drops());
+        for (uint256 i; i < h.failKindCount(); ++i) {
+            bytes4 e = h.failKinds(i);
+            emit log_named_bytes32("land refused", bytes32(e));
+            emit log_named_uint("  times", h.landFails(e));
+        }
+    }
+}
