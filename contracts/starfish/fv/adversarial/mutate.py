@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Non-vacuity: each mutant breaks one property of TacitBlocksV2 in a copy (test/fv/mut/, removed afterwards; src/ is never
+"""Non-vacuity: each mutant breaks one property of TacitBlocksV2 in a copy (fv/adversarial/mut/, removed afterwards; src/ is never
 touched) and the adversarial suite (or a Halmos check) must fail on it.
 
 Usage, from contracts/starfish:  python3 fv/adversarial/mutate.py [ids...]
@@ -10,9 +10,8 @@ import os, pathlib, re, subprocess, sys, time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]  # contracts/starfish
 SRC = ROOT / "src/TacitBlocksV2.sol"
-MUT_DIR = ROOT / "test/fv/mut"
+MUT_DIR = ROOT / "fv/adversarial/mut"
 MUT = MUT_DIR / "TacitBlocksV2Mut.sol"
-ARTIFACT = "TacitBlocksV2Mut.sol:TacitBlocksV2"
 
 # id, property, the exact text in src, its replacement, the Halmos check that must fail too (or None)
 MUTANTS = [
@@ -64,7 +63,9 @@ def run(cmd, env):
 
 def main():
     want = set(sys.argv[1:])
-    env = dict(os.environ, FV_CHAIN_JSON="out/TacitBlocksV2Mut.sol/TacitBlocksV2.json")
+    # forge collects tests (and compiles the mutant) from fv/adversarial; Halmos builds the default layout
+    env = dict(os.environ, FV_CHAIN_JSON="out/TacitBlocksV2Mut.sol/TacitBlocksV2.json", FOUNDRY_TEST="fv/adversarial")
+    henv = {k: v for k, v in env.items() if k != "FOUNDRY_TEST"}
     env.setdefault("FOUNDRY_INVARIANT_RUNS", os.environ.get("FV_RUNS", "256"))
     env.setdefault("FOUNDRY_INVARIANT_DEPTH", os.environ.get("FV_DEPTH", "100"))
     halmos = os.environ.get("FV_HALMOS")
@@ -88,9 +89,11 @@ def main():
                 line += " :: forge error: " + out[-400:].replace("\n", " ")
             if halmos and hcheck:
                 gen = run([sys.executable, "fv/halmos/gen_fixture.py"], env)
-                hc, hout, hdt = run([halmos, "--root", ".", "--loop", "4", "--contract", "TacitBlocksV2HalmosC", "--function", hcheck], env)
+                hc, hout, hdt = run([halmos, "--root", ".", "--loop", "4", "--contract", "TacitBlocksV2HalmosC", "--function", hcheck], henv)
                 hk = hc != 0 and ("Counterexample" in hout or "[FAIL]" in hout)
-                line += f"; halmos {hcheck} {'KILLED' if hk else 'SURVIVED'} ({hdt:.0f}s)"
+                herr = hc != 0 and "Sort mismatch" in hout and "f_sha256" in hout
+                verdict = "KILLED" if hk else "ERROR past the guard (Halmos 0.3.3 sha256 sort bug)" if herr else "SURVIVED"
+                line += f"; halmos {hcheck} {verdict} ({hdt:.0f}s)"
                 if gen[0] != 0:
                     line += " [fixture gen failed]"
             print(line, flush=True)

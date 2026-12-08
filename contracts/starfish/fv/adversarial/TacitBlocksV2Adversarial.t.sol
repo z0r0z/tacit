@@ -299,7 +299,10 @@ contract AdvHandler is Test {
         b.skip = x.skip % 5 == 0 ? (x.skip / 5) % 4 : 0;
         if (b.skip > b.done - pre.queueDone && x.skip % 7 != 0) b.skip = b.done - pre.queueDone;
         b.caps = x.spoil % 32 == 4 ? bytes32(x.spoil) : chain.capsAt(b.t);
-        b.pool = pre.inChain;
+        // a copy: memory arrays assign by reference, and `pre` must keep the books before the block
+        for (uint256 a; a < 4; ++a) {
+            b.pool[a] = pre.inChain[a];
+        }
         // deposits: any pending ones, under the refund kept or another
         b.taken = new uint256[](deps.length < 8 ? deps.length : 8);
         uint256 n;
@@ -460,6 +463,15 @@ contract AdvHandler is Test {
         vm.warp(time);
     }
 
+    /// A burst of entries, more than MAX_FORCED, so a block may read 16 and leave an overdue one unreached.
+    function forceMany(uint256 n) external {
+        n = 17 + n % 8;
+        for (uint256 i; i < n; ++i) {
+            vm.prank(actors[i % 4]);
+            chain.force(new bytes(65));
+        }
+    }
+
     /// A commitment, then the reveal delay and the binding's settling time.
     function commitAndWait(uint256 bk, uint256 nk, uint256 who) external {
         this.commit(bk, nk, who);
@@ -561,7 +573,8 @@ contract AdvHandler is Test {
         } else {
             uint256[4] memory c;
             for (uint256 a; a < 4; ++a) {
-                c[a] = uint256(keccak256(abi.encode(arg, a))) % 8 == 0 ? type(uint256).max : uint256(keccak256(abi.encode(arg, a, 1))) % 1e30;
+                uint256 r = uint256(keccak256(abi.encode(arg, a)));
+                c[a] = r % 8 == 0 ? type(uint256).max : r % 8 < 4 ? uint256(keccak256(abi.encode(arg, a, 1))) % 1e13 : uint256(keccak256(abi.encode(arg, a, 1))) % 1e30;
             }
             try chain.setCaps(c) {
                 okCall = true;
@@ -700,7 +713,8 @@ contract TacitBlocksV2AdversarialTest is Test {
         re.setChain(address(chain));
         h = new AdvHandler(chain, v0, v1, tac, dai, wst, hasher, re, T0);
         targetContract(address(h));
-        bytes4[] memory s = new bytes4[](15);
+        bytes4[] memory s = new bytes4[](16);
+        s[15] = h.forceMany.selector;
         (s[12], s[13], s[14]) = (h.stall.selector, h.commitAndWait.selector, h.landB.selector);
         (s[0], s[1], s[2], s[3], s[4], s[5]) =
             (h.deposit.selector, h.reclaim.selector, h.force.selector, h.land.selector, h.withdraw.selector, h.donate.selector);
