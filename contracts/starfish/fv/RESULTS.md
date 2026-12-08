@@ -62,6 +62,26 @@ FV_RUNS=512 FV_DEPTH=150 FV_HALMOS=$(command -v halmos) python3 fv/adversarial/m
 python3 fv/halmos/gen_fixture.py && halmos --root . --contract TacitBlocksV2HalmosC --loop 4 --solver-timeout-assertion 0
 ```
 
+## Packed pools (branch `land-gas`, 2026-12-08 UTC)
+
+`land` and `freeze` now keep the four share pools as two words, exactly as words 13 and 14 carry them (`poolWords`, read by
+`pools()`), in place of four slots: 73,554 gas less over the four fixture blocks (`test/gasprop/LandGas.t.sol`, -5.2%). Run on a
+laptop (forge 1.10, `nice 15`), one job at a time, on the rebased branch:
+
+- **Harness:** the adversarial handler now keeps its own pools and shares, from the words 13 and 14 it sends and from the bytes of
+  the state it freezes with, never read back from the chain. After every landing and freeze it checks `pools()` against them (and
+  that a non-asset reads zero), and it prices exodus exits from them.
+- **New mutants:** M24 (words 13 and 14 swapped in `land`, C1) and M25 (the freeze reads the wrong offset, C13). Both are killed by
+  the adversarial suite, and before this harness change they survived it (the unit suites killed them).
+- **Mutants, 512 x 150:** M01 to M25, **25 of 25 killed** (M08 and M14 included).
+- **Fuzz, 20000 x 200:** `invariant_properties` and `test_reach` pass (4,000,000 calls). `invariant_C1_solvency` failed once in
+  the first campaign, at run 13631 ("balance covers what the chain owes: 0 < 7717257630000000000", a 154-call sequence). It did not
+  reproduce: the exact 154 calls replayed as a plain test, with C1 checked after each, pass; a second 20000 x 200 C1 campaign on
+  this branch passes, and so does one on the unchanged contract (48cff73de) with the same harness. The handler's what-if checks
+  (`capsNeverStopAWayOut`, `livenessHolds`) revert to snapshots inside the campaign, which a straight replay does not; that is the
+  likely cause, not shown. The failure file was cleared by the mutant run that followed, so the seed is lost. Open: a seeded rerun on
+  a box.
+
 ## Per property
 
 | Property | Tool and harness | Result | Note |
