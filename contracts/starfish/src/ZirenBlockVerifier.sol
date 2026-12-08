@@ -24,6 +24,7 @@ interface IZirenProofVerifier {
 ///         That it has no owner or setter, and that every module it calls is fixed and checked, are properties of the code the
 ///         recorded hash names, for review against that hash; they cannot be read from the chain.
 contract ZirenBlockVerifier is IBlockVerifier {
+    /// @notice The shrink verifier entry every proof is checked by.
     IZirenProofVerifier public immutable SHRINK;
     /// @notice The shrink entry's code hash, as it was when this leg was made and stays.
     bytes32 public immutable SHRINK_CODEHASH;
@@ -37,6 +38,8 @@ contract ZirenBlockVerifier is IBlockVerifier {
         SHRINK_CODEHASH = address(shrink).codehash;
     }
 
+    /// @notice True when `proof` is a settled, complete proof whose committed values are `publicValues`; false (never a revert)
+    ///         otherwise.
     function verify(bytes calldata publicValues, bytes calldata proof) external view returns (bool) {
         try SHRINK.verify(proof, sha256(publicValues)) returns (bool ok) {
             return ok;

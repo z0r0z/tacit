@@ -34,44 +34,40 @@ interface IBlockVerifier {
     function verify(bytes calldata publicValues, bytes calldata proof) external view returns (bool);
 }
 
-/// Whose turn it is to land (TacitSeats); zero means no one leads now.
+/// @notice Whose turn it is to land (TacitSeats); zero means no one leads now.
 interface ITurns {
     function turn() external returns (address);
 }
 
 /// @title TacitBlocksV2
-/// @notice The staging ground as one chain: private ETH, TAC, DAI and wstETH notes, spends within the chain, and exits. It is the
-///         live TacitBlocks with these changes (docs/TACITBLOCKS-V2.md): a fixed set of block verifiers that must all accept a block
-///         (two at launch, one hash-based and one the live SP1 path, so a forged block needs both broken), with one-way, delayed
-///         drops; four assets, ETH (1), TAC (2), DAI (3) and wstETH (4), each with a share pool as the live chain's TAC: a note
-///         counts shares of its asset's pool, a deposit buys them at the rate and an exit sells them at it less 10 bps, and a spend
-///         of notes pays a fee in shares worth at least the asset's least fee, which stays in the pool for the holders; what a fee
-///         is worth above the least is a tip, which the block pays out as an exit to the address it names beside its time (word
-///         12) or leaves in the pool where it names none; deposits named by their spend's body hash, so nothing here is tied to
-///         BN254; deposits that name who gets a reclaim, kept by their record and that address; an optional cap on what the chain
-///         holds of each asset for its notes, which governance sets (`setCaps`) and each block names (word 17), held to those in
-///         force at the block's time; a block that may pass over the queue's next entries
-///         unread once the chain has been stuck for SKIP_AFTER (doubled for each such block in a run, `skipWait`), so no entry it cannot
-///         read holds it for good and no one who proves blocks can keep the exodus shut by passing entries over; moves to a successor
-///         chain in any asset (a spend's exit sent to a successor, published only as an item that hides the note it makes there and
-///         its value, and in that successor's total for the asset, credited to it as an exit is and kept by height in `migrated`,
-///         with the hash of the block's moves in `migrationsOf`, for the successor to make the notes from); an exodus (`freeze`)
-///         that lets every note out with no proof system once no block has landed for EXODUS_AFTER while a queued entry stayed
-///         overdue for all of it; and no hops, locks, TAC inbox or blobs. The block program is `contracts/starfish/block`
-///         (tacit-block-v2), the spend relation `contracts/starfish/spend`.
+/// @notice A proven chain of private notes in four assets: ETH (1), TAC (2), DAI (3) and wstETH (4). It holds every deposited token
+///         and pays every exit. It trusts only its fixed set of block verifiers (every one not dropped must accept a block) and,
+///         after a freeze, its `HASHER` for the exodus. Block program: `contracts/starfish/block`; spend relation:
+///         `contracts/starfish/spend`.
 ///
-///         Governance (the ops multisig) may only: switch TAC once, at once (`switchTac`: if the bridge that mints TAC on
-///         Ethereum is ever exploited, the chain moves to a new TAC whose supply is what the chain owes in TAC, minted to itself,
-///         while the old TAC it holds stays locked, so TAC that entered before the switch keeps its value and forged TAC cannot come
-///         in after it); schedule the drop of a verifier, which takes effect DROP_DELAY later so anyone who disagrees can leave
-///         first, and drops the first verifier only from a retired chain that is stuck (`stuck`: no block for a day past the wait before
-///         a block may pass entries over while a queued entry stayed overdue for all of it, so a verifier that refuses every block cannot freeze funds, while an idle
-///         chain keeps its hash-based leg); set each asset's cap (`setCaps`), which bounds only what deposits blocks timed from then
-///         on take in, never an exit, a move or a reclaim; and retire the chain to a successor once (deposits stop; blocks and exits
-///         go on). It can never add a verifier, move funds or change what a block may do. After a freeze every one of these may still
-///         be called and none reaches the exodus: no block lands to need a verifier or caps, retiring only stops deposits that have
-///         stopped already, and a TAC switch pays the rest of every TAC exit, credit and reclaim in the new TAC at the share of the pool that the
-///         freeze fixed. Nothing governance can call changes a binding, an exit or what one pays.
+///         - Verifiers: one to four, fixed at deployment (two at launch: a hash-based leg first and the SP1 leg, so a forged block
+///           needs both broken). Governance may drop one, DROP_DELAY after scheduling it; one always stays.
+///         - Share pools: a note counts shares of its asset's pool. A deposit buys shares at the pool's rate; an exit sells them at
+///           it less 10 bps. A spend pays a fee in shares worth at least the asset's least fee, which stays in the pool; any excess
+///           is a tip, paid as an exit to the address the block names beside its time (word 12), or left in the pool.
+///         - Deposits: named by their spend's body hash and kept by their record and refund address; unclaimed ones go back to
+///           the refund address (`reclaim`).
+///         - Caps: an optional cap per asset on what the chain holds for its notes, set by governance (`setCaps`), named by each
+///           block (word 17) and held to those in force at the block's time. Caps bound deposits only, never exits, moves or
+///           reclaims.
+///         - Forced queue: anyone may post a spend (`force`); blocks must reach overdue entries in order. Once the chain has been
+///           stuck for `skipWait` a block may pass the next entries over unread, so no unreadable entry holds the chain for good.
+///         - Moves: a spend may exit to a successor chain; a block publishes only each move's item and the successor's total per
+///           asset (`migrationsOf`, `migrated`), which the successor makes the notes from.
+///         - Exodus: once no block has landed for EXODUS_AFTER while a queued entry stayed overdue all that time, anyone may
+///           `freeze` the chain, and every note leaves with no proof system (`commit`, `bind`, `exit`).
+///
+///         Governance (the ops multisig) may only: switch TAC once (`switchTac`); schedule and cancel a verifier drop, the first
+///         verifier only from a retired chain that is `stuck`; set the caps; and retire the chain to a successor once (deposits
+///         stop; blocks and exits go on). It can never add a verifier, move funds or change what a block may do, a binding, an exit
+///         or what one pays. After a freeze none of these reaches the exodus: no block lands to need a verifier or caps, retiring
+///         stops only deposits that have stopped already, and a TAC switch pays the rest of every TAC exit, credit and reclaim in
+///         the new TAC at the pool share the freeze fixed.
 contract TacitBlocksV2 {
     bytes internal constant LIST_DOMAIN = "tacit-v2-list";
     bytes internal constant MEMO_DOMAIN = "tacit-v2-memo";
@@ -99,15 +95,21 @@ contract TacitBlocksV2 {
     bytes32 public constant TAC_ASSET = bytes32(uint256(2));
     bytes32 public constant DAI_ASSET = bytes32(uint256(3));
     bytes32 public constant WSTETH_ASSET = bytes32(uint256(4));
+    /// @notice How many assets the chain holds.
     uint256 public constant ASSETS = 4;
     /// @notice One value unit of any asset: 1e10 base units (1e-8 of a token with 18 decimals).
     uint256 public constant UNIT = 1e10;
     /// @notice How long after the time a block names it may land.
     uint256 public constant TIME_WINDOW = 1 hours;
+    /// @notice Bytes of each output's memo.
     uint256 public constant MEMO_LEN = 1152;
+    /// @notice How long a deposit stays pending before its refund address may take it back.
     uint256 public constant RECLAIM_AFTER = 7 days;
+    /// @notice The longest WINDOW a deployment may set.
     uint256 public constant MAX_WINDOW = 1 days;
+    /// @notice The most queue entries a block must read before it may stop short of an overdue one.
     uint256 public constant MAX_FORCED = 16;
+    /// @notice The bounds of FORCE_DELAY.
     uint256 public constant MIN_FORCE_DELAY = 10 minutes;
     uint256 public constant MAX_FORCE_DELAY = 1 days;
     /// @notice How long past FORCE_DELAY, by the clock, an entry may wait before every landing must reach it: a block names its own
@@ -139,7 +141,9 @@ contract TacitBlocksV2 {
     ///         block that passes entries over is a landing, but the fourth stall of a run would wait 56 days to pass them over
     ///         (`skipWait`), so EXODUS_AFTER of it comes first: whoever proves blocks holds an entry out at most three times in a row.
     uint256 public constant EXODUS_AFTER = 30 days;
+    /// @notice How old a commitment must be before `bind` may reveal it.
     uint256 public constant REVEAL_DELAY = 1 hours;
+    /// @notice How old a binding must be before `exit` pays to it.
     uint256 public constant BIND_SETTLE = 1 days;
     /// @dev The block program's state bytes (`State::to_bytes`) and where the freeze reads them: the note root and count, the
     ///      nullifier tree's root and record count, and each asset's pool and shares (u64 each, big-endian, in asset order).
@@ -157,9 +161,13 @@ contract TacitBlocksV2 {
     address public immutable GOVERNANCE;
     /// @notice The spend relation's id, which the block program commits to (public word 9).
     bytes32 public immutable SPEND_VK;
+    /// @notice Who leads each turn.
     ITurns public immutable TURNS;
+    /// @notice How long after the last landing only the turn's leader may land (unless the queue is `backlogged`).
     uint256 public immutable WINDOW;
+    /// @notice How long a queued entry waits before blocks must reach it.
     uint256 public immutable FORCE_DELAY;
+    /// @notice This chain's id in the block program: SHA-256(CHAIN_DOMAIN ‖ chain id ‖ this address).
     bytes32 public immutable CHAIN;
     /// @notice The empty note tree's root the chain began from (its genesis state's), part of the runtime code: a deployment whose
     ///         code hash matches the published one began from the root published with it, never from a tree holding planted notes.
@@ -176,10 +184,15 @@ contract TacitBlocksV2 {
     /// @notice The exodus hashes (`TacitV2Hasher`): the spend relation's Poseidon2 and the nullifier tree's SHA-256 compression.
     ITacitV2Hasher public immutable HASHER;
 
+    /// @notice The block program's state digest after the last block.
     bytes32 public state;
+    /// @notice The note tree root after the last block (the frozen root after `freeze`).
     bytes32 public noteRoot;
+    /// @notice Blocks landed.
     uint64 public height;
+    /// @notice When the last block landed (deployment time before any).
     uint64 public lastLanded;
+    /// @notice Queue entries posted, and the first no block has reached.
     uint64 public queued;
     uint64 public queueDone;
     /// @notice The time the last block named (word 12): no block names an earlier one.
@@ -190,6 +203,7 @@ contract TacitBlocksV2 {
     /// @notice When the last block that passed entries over landed, and how many such blocks ran (`skipWait`).
     uint64 public lastSkipped;
     uint8 public skipRun;
+    /// @notice Note roots a landed block produced, which a forced spend may anchor to.
     mapping(bytes32 => bool) public knownRoot;
 
     /// A deposit waiting for its spend: who gets it back on a reclaim, when it was made, and the queue entry (+1) that takes it.
@@ -202,6 +216,7 @@ contract TacitBlocksV2 {
     /// @notice Pending deposits by `depositKey`: their record, as the block program publishes it, and their refund address, so one
     ///         who copies a pending deposit's record makes a deposit of its own and keeps no one out.
     mapping(bytes32 => Pending) public pending;
+    /// @notice The queue's running hash before entry i, and when entry i was posted.
     mapping(uint256 => bytes32) public queueHash;
     mapping(uint256 => uint256) public queuedAt;
     /// @notice What exits have credited, by asset and address, in base units; `withdraw` pays it out.
@@ -400,7 +415,14 @@ contract TacitBlocksV2 {
     }
 
     /// @param verifiers_ The fixed verifier set (one to four), the hash-based leg first.
-    /// @param tac, dai, wsteth The tokens of TAC, DAI and wstETH, three different contracts.
+    /// @param governance The ops multisig (`GOVERNANCE`); address(0) for none.
+    /// @param spendVk The spend relation's id (`SPEND_VK`).
+    /// @param turns Who leads each turn (`TURNS`).
+    /// @param window How long a turn's leader has alone after the last landing (`WINDOW`), at most MAX_WINDOW.
+    /// @param forceDelay How long a queued entry waits before it is overdue (`FORCE_DELAY`).
+    /// @param tac The TAC token. TAC, DAI and wstETH must be three different contracts.
+    /// @param dai The DAI token.
+    /// @param wsteth The wstETH token.
     /// @param emptyNoteRoot The empty note tree's root under the relation's hash, which the block program's genesis state uses.
     /// @param caps_ The most base units of each asset the chain holds for its notes at first, in asset order (type(uint256).max for
     ///        none), each counted in whole value units and at most u64's (the block program's counts); governance sets them after.
