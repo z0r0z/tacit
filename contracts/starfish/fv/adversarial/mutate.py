@@ -6,15 +6,13 @@ Usage, from contracts/starfish:  python3 fv/adversarial/mutate.py [ids...]
 Env: FV_RUNS, FV_DEPTH (invariant runs and depth, default 256 x 100), FV_HALMOS (a halmos binary: also run the Halmos
 checks on each mutant that names one).
 """
-import os, pathlib, re, subprocess, sys, time
+import os, pathlib, re, shutil, subprocess, sys, time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]  # contracts/starfish
-SRC = ROOT / "src/TacitBlocksV2.sol"
 MUT_DIR = ROOT / "fv/adversarial/mut"
-MUT = MUT_DIR / "TacitBlocksV2Mut.sol"
 
 # id, property, the exact text in src, its replacement, the Halmos check that must fail too (or None)
-MUTANTS = [
+CHAIN_MUTANTS = [
     ("M01", "C1", "            inChain[asset] -= out;\n            owed[asset][address(uint160(to))] += out * UNIT;\n            totalOwed[asset] += out * UNIT;\n        }\n        _migrate(",
      "            owed[asset][address(uint160(to))] += out * UNIT;\n            totalOwed[asset] += out * UNIT;\n        }\n        _migrate(", None),
     ("M02", "C7", "        owed[asset][to] = 0;\n", "", "check_withdraw_pays_exactly_once"),
@@ -43,16 +41,56 @@ MUTANTS = [
      "check_deposit_keeps_solvency"),
     ("M19", "C4", "        capsFrom = uint40(block.timestamp);\n", "        capsFrom = uint40(block.timestamp);\n        inChain[ETH_ASSET] = 0;\n",
      "check_governance_moves_nothing"),
+    ("M20", "C2", "            if (out > inChain[asset]) revert Insolvent();\n            inChain[asset] -= out;\n            owed[asset][address(uint160(to))] += out * UNIT;\n            totalOwed[asset] += out * UNIT;\n        }\n        _migrate(",
+     "            if (inChain[asset] > _capIn(capsThen, asset)) revert OverCap();\n            if (out > inChain[asset]) revert Insolvent();\n            inChain[asset] -= out;\n            owed[asset][address(uint160(to))] += out * UNIT;\n            totalOwed[asset] += out * UNIT;\n        }\n        _migrate(", None),
+    ("M21", "C2", "        if (p.refund == address(0)) revert NotPending();\n", "        if (p.refund == address(0)) revert NotPending();\n        if (inChain[asset] + amount > _capIn(caps, asset)) revert OverCap();\n", None),
+    ("M22", "C5", "        if (backlog && done == queueDone) revert QueueOverdue();", "        if (backlog && done == queueDone) revert QueueOverdue();\n        if (done > queueDone + MAX_FORCED) revert QueueOverdue();", None),
+    ("M23", "C5", "skip > done - queueDone || t < uint256(lastLanded) + wait ||", "skip > done - queueDone || t < uint256(lastLanded) + 2 * wait ||", None),
+]
+CHAIN = ("TacitBlocksV2.sol", "TacitBlocksV2", "FV_CHAIN_JSON", "TacitBlocksV2AdversarialTest")
+BOXES = ("TacitV2Boxes.sol", "TacitV2Boxes", "FV_BOXES_JSON", "BoxesAdversarialTest")
+ZAP = ("TacitV2Zap.sol", "TacitV2Zap", "FV_ZAP_JSON", "ZapAdversarialTest")
+ZIREN = ("ZirenBlockVerifier.sol", "ZirenBlockVerifier", "FV_ZIREN_JSON", "ZirenLegTest")
+SP1 = ("SP1BlockVerifier.sol", "SP1BlockVerifier", "FV_SP1_JSON", "SP1LegTest")
+
+# id, property, target, the exact text in src, its replacement, the Halmos check that must fail too (or None)
+MUTANTS = [(m[0], m[1], CHAIN, m[2], m[3], m[4]) for m in CHAIN_MUTANTS] + [
+    ("B01", "C9", BOXES, "        used[owner][digest] = true;\n", "", None),
+    ("B02", "C9", BOXES, "        if (uint256(s) > HALF_N || (v != 27 && v != 28)) revert BadSignature();", "        if (v != 27 && v != 28) revert BadSignature();", None),
+    ("B03", "C9", BOXES, "if (signer == address(0) || signer != owner) revert WrongSigner();", "if (signer == address(0)) revert WrongSigner();", None),
+    ("B04", "C9", BOXES, "        if (block.timestamp > validUntil) revert Expired();\n", "", None),
+    ("B05", "C9", BOXES, "release(token, to, tip);", "release(token, to, tip + 1);", None),
+    ("B06", "C9", BOXES, "if (token == address(0) || token != LIVE_TAC) return;", "return;", None),
+    ("B07", "C9", BOXES, "TacitV2Box(payable(box)).release(token, to, amount);", "TacitV2Box(payable(box)).release(token, msg.sender, amount);", None),
+    ("B08", "C9", BOXES, "            CHAIN.deposit(asset, shares, amount, body, refund);\n", "            CHAIN.deposit(asset, shares, amount, body, msg.sender);\n", None),
+    ("Z01", "C10", ZAP, "            msg.sender,\n            signature", "            d.refund,\n            signature", None),
+    ("Z02", "C10", ZAP, "        if (got > base) SafeTransferLib.safeTransfer(WSTETH, d.refund, got - base);\n", "", None),
+    ("Z03", "C10", ZAP, "        try IERC2612(token).permit(msg.sender, address(this), base, deadline, v, r, s) {} catch {}", "        IERC2612(token).permit(msg.sender, address(this), base, deadline, v, r, s);", None),
+    ("Z04", "C10", ZAP, "        SafeTransferLib.safeApprove(token, address(CHAIN), base);\n        CHAIN.deposit(d.asset, d.shares, d.amount, d.body, d.refund);\n        if (IERC20Allowance(token).allowance(address(this), address(CHAIN)) != 0) SafeTransferLib.safeApprove(token, address(CHAIN), 0);\n",
+     "        SafeTransferLib.safeApprove(token, address(CHAIN), base + 1);\n        CHAIN.deposit(d.asset, d.shares, d.amount, d.body, d.refund);\n", None),
+    ("L01", "C11", ZIREN, "if or(or(eq(op, 0xf4), eq(op, 0xf2)), eq(op, 0xff)) {", "if or(eq(op, 0xf2), eq(op, 0xff)) {", None),
+    ("L02", "C11", ZIREN, "if and(gt(op, 0x5f), lt(op, 0x80)) { p := add(p, sub(op, 0x5f)) }", "", None),
+    ("L03", "C11", ZIREN, "SHRINK.verify(proof, sha256(publicValues))", "SHRINK.verify(proof, keccak256(publicValues))", None),
+    ("L04", "C11", ZIREN, "            return false;\n", "            return true;\n", None),
+    ("L05", "C11", ZIREN, "or(eq(op, 0xfd), eq(op, 0xfe)))) { live := 0 }", "or(eq(op, 0xfd), eq(op, 0xfe)))) { live := live }", None),
+    ("L06", "C11", SP1, "            return false;\n", "            return true;\n", None),
+    ("L07", "C11", SP1, " || programVKey == bytes32(0)) revert BadProgram();", ") revert BadProgram();", None),
+    ("L08", "C11", SP1, "        if (!ok || ret.length != 32 || abi.decode(ret, (bytes32)) == bytes32(0)) revert NotAVersionsVerifier();\n", "", None),
+    ("L09", "C11", SP1, "SP1.verifyProof(PROGRAM_VKEY, publicValues, proof)", "SP1.verifyProof(PROGRAM_VKEY, publicValues[1:], proof)", None),
 ]
 
 
-def write_mutant(old, new):
-    text = SRC.read_text()
+def mut_path(target):
+    return MUT_DIR / target[0].replace(".sol", "Mut.sol")
+
+
+def write_mutant(target, old, new):
+    text = (ROOT / "src" / target[0]).read_text()
     if text.count(old) != 1:
-        raise SystemExit(f"mutation text found {text.count(old)} times: {old!r}")
-    text = text.replace(old, new).replace('from "./TacitV2Hasher.sol"', 'from "../../../src/TacitV2Hasher.sol"')
+        raise SystemExit(f"mutation text found {text.count(old)} times in {target[0]}: {old!r}")
+    text = text.replace(old, new).replace('from "./', 'from "../../../src/')
     MUT_DIR.mkdir(parents=True, exist_ok=True)
-    MUT.write_text(text)
+    mut_path(target).write_text(text)
 
 
 def run(cmd, env):
@@ -64,21 +102,27 @@ def run(cmd, env):
 def main():
     want = set(sys.argv[1:])
     # forge collects tests (and compiles the mutant) from fv/adversarial; Halmos builds the default layout
-    env = dict(os.environ, FV_CHAIN_JSON="out/TacitBlocksV2Mut.sol/TacitBlocksV2.json", FOUNDRY_TEST="fv/adversarial")
-    henv = {k: v for k, v in env.items() if k != "FOUNDRY_TEST"}
-    env.setdefault("FOUNDRY_INVARIANT_RUNS", os.environ.get("FV_RUNS", "256"))
-    env.setdefault("FOUNDRY_INVARIANT_DEPTH", os.environ.get("FV_DEPTH", "100"))
+    base_env = dict(os.environ, FOUNDRY_TEST="fv/adversarial")
+    base_env.setdefault("FOUNDRY_INVARIANT_RUNS", os.environ.get("FV_RUNS", "256"))
+    base_env.setdefault("FOUNDRY_INVARIANT_DEPTH", os.environ.get("FV_DEPTH", "100"))
     halmos = os.environ.get("FV_HALMOS")
     results = []
     try:
-        for mid, prop, old, new, hcheck in MUTANTS:
+        for mid, prop, target, old, new, hcheck in MUTANTS:
             if want and mid not in want:
                 continue
-            write_mutant(old, new)
+            for f in MUT_DIR.glob("*.sol") if MUT_DIR.exists() else []:
+                f.unlink()
+            write_mutant(target, old, new)
+            # forge replays failures it persisted; start each mutant clean, so a kill is this mutant's own
+            for d in ("cache/invariant", "cache/fuzz"):
+                shutil.rmtree(ROOT / d, ignore_errors=True)
+            env = dict(base_env, **{target[2]: f"out/{mut_path(target).name}/{target[1]}.json"})
+            henv = {k: v for k, v in env.items() if k != "FOUNDRY_TEST"}
             bc, bout, _ = run(["forge", "build", "--skip", "test/ExodusAudit.t.sol"], env)
             if bc != 0:
                 raise SystemExit(f"{mid}: build failed: {bout[-800:]}")
-            code, out, dt = run(["forge", "test", "--skip", "test/ExodusAudit.t.sol", "--match-contract", "TacitBlocksV2AdversarialTest", "-vv"], env)
+            code, out, dt = run(["forge", "test", "--skip", "test/ExodusAudit.t.sol", "--match-contract", target[3], "-vv"], env)
             fails = re.findall(r"\[FAIL[^\n]*", out)
             # a kill is a property failing, never setUp or the build
             killed = code != 0 and bool(fails) and not any("setUp()" in f or "deploy failed" in f for f in fails)
@@ -88,7 +132,7 @@ def main():
             if code != 0 and not fails:
                 line += " :: forge error: " + out[-400:].replace("\n", " ")
             if halmos and hcheck:
-                gen = run([sys.executable, "fv/halmos/gen_fixture.py"], env)
+                gen = run([sys.executable, "fv/halmos/gen_fixture.py"], env) if target == CHAIN else (0, "", 0)
                 hc, hout, hdt = run([halmos, "--root", ".", "--loop", "4", "--contract", "TacitBlocksV2HalmosC", "--function", hcheck], henv)
                 hk = hc != 0 and ("Counterexample" in hout or "[FAIL]" in hout)
                 herr = hc != 0 and "Sort mismatch" in hout and "f_sha256" in hout
@@ -99,10 +143,14 @@ def main():
             print(line, flush=True)
             results.append(line)
     finally:
-        if MUT.exists():
-            MUT.unlink()
-        if MUT_DIR.exists() and not any(MUT_DIR.iterdir()):
+        if MUT_DIR.exists():
+            for f in MUT_DIR.glob("*.sol"):
+                f.unlink()
             MUT_DIR.rmdir()
+        if halmos:
+            run([sys.executable, "fv/halmos/gen_fixture.py"], base_env)  # back to src/
+        for d in ("cache/invariant", "cache/fuzz"):
+            shutil.rmtree(ROOT / d, ignore_errors=True)
     survived = [r for r in results if "SURVIVED" in r]
     print(f"{len(results) - len(survived)} of {len(results)} killed")
     sys.exit(1 if survived else 0)

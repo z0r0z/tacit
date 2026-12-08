@@ -71,6 +71,9 @@ contract AdvHandler is Test {
     uint256 public withdraws;
     uint256 public reclaims;
     uint256 public drops;
+    uint256 public escapes;
+    uint256 public capChecks;
+    uint256 public livenessChecks;
     mapping(bytes4 => uint256) public landFails;
     bytes4[] public failKinds;
 
@@ -428,6 +431,107 @@ contract AdvHandler is Test {
         }
     }
 
+    // ── C2's exit side and C5's liveness: what-if checks, each run on a snapshot and undone ──
+
+    /// A block that reaches every entry, takes nothing in and pays out `exitSeed`'s exits, with honest pools.
+    function _plainBlock(uint256 exitSeed, uint256 skip) internal view returns (Blk memory b, LandArgs memory x) {
+        x.exitSeed = exitSeed;
+        x.reach = 1;
+        x.accept = 0;
+        Pre memory pre = _pre(x);
+        x.takes = 0;
+        x.skip = 0;
+        b = _block(x, pre);
+        b.t = time;
+        b.feeTo = actors[0];
+        b.done = pre.queued;
+        b.skip = skip;
+    }
+
+    function _tryLand(Blk memory b, LandArgs memory x) internal returns (bool ok) {
+        b.caps = chain.capsAt(b.t);
+        bytes memory pv = _words(b, x);
+        TacitBlocksV2.Lists memory l;
+        l.exits = b.exits;
+        l.migrationTotals = b.totals;
+        v0.set(true, false, 0);
+        v1.set(true, false, 0);
+        try chain.land(pv, new bytes[](2), l) {
+            ok = true;
+        } catch {}
+    }
+
+    /// C2: no cap stops an exit, a move, a reclaim or a withdrawal: each goes through with every cap at zero if it goes through
+    /// as the caps are.
+    function capsNeverStopAWayOut(uint256 exitSeed, uint256 i, uint256 who) external {
+        if (chain.frozen()) return;
+        uint256 snap = vm.snapshotState();
+        (Blk memory b, LandArgs memory x) = _plainBlock(exitSeed, 0);
+        Dep memory d = deps.length == 0 ? Dep(bytes32(uint256(1)), 1, 1, 0, actors[0], 0, false) : deps[i % deps.length];
+        address to = actors[who % actors.length];
+        bytes32 asset = bytes32(who % 4 + 1);
+        bool[3] memory before;
+        before[0] = _tryLand(b, x);
+        vm.revertToState(snap);
+        try chain.reclaim(d.asset, d.shares, d.amount, d.body, d.refund) {
+            before[1] = true;
+        } catch {}
+        vm.revertToState(snap);
+        try chain.withdraw(asset, to) {
+            before[2] = true;
+        } catch {}
+        vm.revertToState(snap);
+        vm.store(address(chain), bytes32(uint256(17)), 0);
+        vm.store(address(chain), bytes32(uint256(18)), 0);
+        uint256 zeroCaps = vm.snapshotState();
+        // the verdicts are kept in memory: a state revert undoes the handler's storage too
+        string memory bad;
+        if (before[0] && !_tryLand(b, x)) bad = "a cap stopped a block's exits or moves";
+        vm.revertToState(zeroCaps);
+        if (before[1]) {
+            try chain.reclaim(d.asset, d.shares, d.amount, d.body, d.refund) {}
+            catch {
+                bad = "a cap stopped a reclaim";
+            }
+        }
+        vm.revertToState(zeroCaps);
+        if (before[2]) {
+            try chain.withdraw(asset, to) {}
+            catch {
+                bad = "a cap stopped a withdrawal";
+            }
+        }
+        vm.revertToState(snap);
+        if (bytes(bad).length != 0) _break("C2", bad);
+        ++capChecks;
+    }
+
+    /// C5, bounded liveness: from any reachable state of a chain not frozen, anyone may land a block that reads every queued entry
+    /// (outside the leader's window or while an entry is backlogged; the turns mock names no leader), and once the chain is stuck
+    /// for `skipWait` a block that passes every overdue entry over lands too. So no entry is held out for good except by the
+    /// escape rule, and the escape itself always works.
+    function livenessHolds(uint256 exitSeed) external {
+        if (chain.frozen()) return;
+        uint256 snap = vm.snapshotState();
+        (Blk memory b, LandArgs memory x) = _plainBlock(exitSeed % 5 == 0 ? exitSeed : 0, 0);
+        bool ok = _tryLand(b, x);
+        vm.revertToState(snap);
+        if (!ok) _break("C5", "a block reading every queued entry was refused");
+        uint256 qd = chain.queueDone();
+        uint256 q = chain.queued();
+        uint256 wait = chain.skipWait();
+        if (qd < q && time >= uint256(chain.lastLanded()) + wait && time >= chain.queuedAt(qd) + FORCE_DELAY + wait) {
+            uint256 over;
+            while (qd + over < q && chain.queuedAt(qd + over) + FORCE_DELAY <= time) ++over;
+            (b, x) = _plainBlock(0, over);
+            ok = _tryLand(b, x);
+            vm.revertToState(snap);
+            if (!ok) _break("C5", "a stuck chain's block passing its overdue entries over was refused");
+            ++escapes;
+        }
+        ++livenessChecks;
+    }
+
     // ── payouts ──
 
     function withdraw(uint256 who, uint256 assetN, uint256 caller) external {
@@ -713,8 +817,8 @@ contract TacitBlocksV2AdversarialTest is Test {
         re.setChain(address(chain));
         h = new AdvHandler(chain, v0, v1, tac, dai, wst, hasher, re, T0);
         targetContract(address(h));
-        bytes4[] memory s = new bytes4[](16);
-        s[15] = h.forceMany.selector;
+        bytes4[] memory s = new bytes4[](18);
+        (s[15], s[16], s[17]) = (h.forceMany.selector, h.capsNeverStopAWayOut.selector, h.livenessHolds.selector);
         (s[12], s[13], s[14]) = (h.stall.selector, h.commitAndWait.selector, h.landB.selector);
         (s[0], s[1], s[2], s[3], s[4], s[5]) =
             (h.deposit.selector, h.reclaim.selector, h.force.selector, h.land.selector, h.withdraw.selector, h.donate.selector);
@@ -781,6 +885,9 @@ contract TacitBlocksV2AdversarialTest is Test {
         x.exitSeed = 1;
         h.land(x);
         assertEq(h.lands(), 1, "a landing");
+        h.livenessHolds(0);
+        h.capsNeverStopAWayOut(1, 0, 0);
+        assertEq(h.livenessChecks() + h.capChecks(), 2, "a liveness check and a caps check");
         h.force(0, 0, 0, 100);
         h.warp(35 days);
         x.stateMode = 1;
@@ -814,6 +921,7 @@ contract TacitBlocksV2AdversarialTest is Test {
         emit log_named_uint("withdraws", h.withdraws());
         emit log_named_uint("reclaims", h.reclaims());
         emit log_named_uint("drops", h.drops());
+        emit log_named_uint("escapes", h.escapes());
         for (uint256 i; i < h.failKindCount(); ++i) {
             bytes4 e = h.failKinds(i);
             emit log_named_bytes32("land refused", bytes32(e));

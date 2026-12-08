@@ -130,3 +130,44 @@ contract FVReenterer {
         }
     }
 }
+
+/// Deploys `creationCode` with `args`, or, when the env var `envName` names a compiled artifact (a mutant in fv/adversarial/mut),
+/// that artifact's creation code instead.
+function fvDeployAs(Vm vm, string memory envName, bytes memory creationCode, bytes memory args) returns (address a) {
+    string memory path = vm.envOr(envName, string(""));
+    bytes memory code = bytes(path).length == 0 ? creationCode : vm.parseJsonBytes(vm.readFile(path), ".bytecode.object");
+    bytes memory init = bytes.concat(code, args);
+    assembly {
+        a := create(0, add(init, 32), mload(init))
+    }
+    require(a != address(0), "deploy failed");
+}
+
+/// An SP1 versioned verifier stand-in: `verifyProof` passes only for the (program key, values hash, proof hash) it was set to, and
+/// `VERIFIER_HASH` is nonzero (a gateway has none).
+contract FVSP1 {
+    bytes32 public vk;
+    bytes32 public pvHash;
+    bytes32 public proofHash;
+    bytes32 public constant VERIFIER_HASH = bytes32(uint256(0x5b1));
+
+    function set(bytes32 k, bytes32 p, bytes32 q) external {
+        (vk, pvHash, proofHash) = (k, p, q);
+    }
+
+    function verifyProof(bytes32 programVKey, bytes calldata publicValues, bytes calldata proofBytes) external view {
+        require(programVKey == vk && keccak256(publicValues) == pvHash && keccak256(proofBytes) == proofHash, "bad proof");
+    }
+}
+
+/// A gateway: it routes by version and has no VERIFIER_HASH.
+contract FVSP1Gateway {
+    function verifyProof(bytes32, bytes calldata, bytes calldata) external pure {}
+}
+
+/// A versioned verifier that reports a zero VERIFIER_HASH: not a pinned version either.
+contract FVSP1ZeroHash {
+    bytes32 public constant VERIFIER_HASH = bytes32(0);
+
+    function verifyProof(bytes32, bytes calldata, bytes calldata) external pure {}
+}

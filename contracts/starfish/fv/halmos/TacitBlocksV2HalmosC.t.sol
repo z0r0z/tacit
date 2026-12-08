@@ -3,7 +3,8 @@ pragma solidity 0.8.39;
 
 import {Test} from "forge-std/Test.sol";
 import {TacitBlocksV2} from "../../src/TacitBlocksV2.sol";
-import {FVVerifier, FVTurns, FVToken, FVHasher} from "../adversarial/FVMocks.sol";
+import {FVVerifier, FVTurns, FVToken, FVHasher, FVSP1, FVSP1Gateway} from "../adversarial/FVMocks.sol";
+import {SP1BlockVerifier, ISP1Verifier} from "../../src/SP1BlockVerifier.sol";
 import {HalmosAddrs} from "./HalmosAddrs.sol";
 import {TacitBlocksV2Fixture} from "./TacitBlocksV2Fixture.sol";
 
@@ -234,6 +235,38 @@ contract TacitBlocksV2HalmosC is Test, HalmosAddrs, TacitBlocksV2Fixture {
         TacitBlocksV2.Lists memory l;
         vm.prank(caller);
         try chain.land(abi.encode(w), new bytes[](2), l) {
+            assert(false);
+        } catch {}
+    }
+
+    // ── C11: the SP1 leg ──
+
+    /// C11: for any pinned key, the key the verifier accepts, public values (576 bytes) and proof (260 bytes), the SP1 leg returns
+    /// true only if the verifier accepted under the pinned key for exactly these values and this proof, and it never reverts.
+    function check_sp1_leg_only_under_its_key(bytes32 pinned, bytes32 k, bytes32 p, bytes32 q, bytes calldata pv, bytes calldata proof) public {
+        vm.assume(pinned != 0 && pv.length == 576 && proof.length == 260);
+        FVSP1 sp1 = new FVSP1();
+        sp1.set(k, p, q);
+        SP1BlockVerifier leg = new SP1BlockVerifier(ISP1Verifier(address(sp1)), pinned);
+        try leg.verify(pv, proof) returns (bool ok) {
+            if (ok) {
+                assertEq(k, pinned, "accepted under another key");
+                assertEq(p, keccak256(pv), "accepted for other values");
+                assertEq(q, keccak256(proof), "accepted another proof");
+            }
+        } catch {
+            assert(false);
+        }
+    }
+
+    /// C11: no SP1 leg over a gateway (no VERIFIER_HASH) or with a zero program key.
+    function check_sp1_leg_refuses_gateway(bytes32 pinned) public {
+        address g = address(new FVSP1Gateway());
+        try new SP1BlockVerifier(ISP1Verifier(g), pinned) {
+            assert(false);
+        } catch {}
+        address v = address(new FVSP1());
+        try new SP1BlockVerifier(ISP1Verifier(v), bytes32(0)) {
             assert(false);
         } catch {}
     }
