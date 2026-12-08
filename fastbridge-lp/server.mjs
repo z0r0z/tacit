@@ -326,6 +326,12 @@ if (PAIR && !DRY) {
   const auto = await wireAutomation({ C, key, prims, btc, tacit, ux, evm, service, swapStore, quoteStore, rside, rateFeed, poolTurn, turn, data, keccak256: keccak_256, log, alert, setLean: (b) => { leanBps = b; } });
   if (auto) handle = auto.wrap(handle);
 }
+// Automated stuck-TAC rebalance loop for TAC providers (lib/stuck-rebalance.mjs): off unless FB_LP_STUCK_REBALANCE=dry|on or config.stuckRebalance.mode is set
+if (!PAIR && !TETH) {
+  const { wireStuckRebalance } = await import('./lib/stuck-rebalance-wire.mjs');
+  const stuck = await wireStuckRebalance({ C, key, btc, tacit, ux, service, swapStore, rside, data, network, dry: DRY, log, alert });
+  if (stuck) handle = stuck.wrap(handle);
+}
 // /info says what the flat fees follow
 if (flat) {
   const inner = handle;
