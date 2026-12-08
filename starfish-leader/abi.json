@@ -1341,7 +1341,7 @@
    "name": "pools",
    "inputs": [
     {
-     "name": "",
+     "name": "asset",
      "type": "bytes32",
      "internalType": "bytes32"
     }

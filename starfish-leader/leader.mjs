@@ -50,7 +50,10 @@
 //                   (../tacit-leader/queue.mjs): a number above 0 takes that many a block beyond those due within LAND_MARGIN_SECS. Either way a
 //                   block reaches every entry that could be overdue by the latest it may land, so no entry posted before it is built can make it
 //                   late, however many are posted and however long it is proven
-//   LAND_GAS        the gas a landing takes at most, for the check that the wallet can pay it (default 45000000 with a landing step, else 16777216)
+//   LAND_GAS        the gas a landing takes at most, for the check that the wallet can pay it (default 45000000 with a landing step, else 16777216);
+//                   once a block is proven with ZIREN_LAND=builtin and LAND_GAS unset, its own settlement's calls not yet mined (each at the gas it
+//                   names, else one transaction's cap) and one transaction for `land`. ZIREN_PROOF=zk names the zero-knowledge shrink
+//                   (prove-ziren-zk-leg.sh), whose settlement takes more transactions: the default LAND_GAS is then 70000000 (fees.mjs too)
 //   ARCHIVE_DIR     every block seen to land is kept here, with what else the leader follows (follow.json): a restart replays from it
 //   PAY_OUT_EXITS   0 leaves exits to their holders; EXIT_REST_SECS (300), EXIT_ARCHIVE_BLOCKS (1000) as the live leader's. An exit to the
 //                   contract or a token it holds is never paid (the contract keeps what it credits them), so it is not listed. An exit worth less
@@ -82,7 +85,7 @@ import { bytesOf, hexOf, calldata, calldataOf, decode, returned, topic, eventArg
 import { archiveEntry, loadArchive } from './archive.mjs';
 import { exitsIn, movesIn, splitKey } from './exits.mjs';
 import { proveBoth, zirenLand, zirenDigest, stopAll, proverEnv } from './provers.mjs';
-import { settle, twoStep, readCalls, zirenVerified, fitsMempool } from './ziren.mjs';
+import { settle, twoStep, readCalls, zirenVerified, fitsMempool, settlementGas, TX_GAS_CAP } from './ziren.mjs';
 import { feeTerms, quote, blockReady, landCover, worthWei } from './fees.mjs';
 import { makeRegistrar } from './registry.mjs';
 import { makeAnnounceBook, withAnnounce, announceLeft, ANNOUNCER, ETH_ASSET } from './announce.mjs';
@@ -119,7 +122,9 @@ const LAND_BYTES = Number(env.LAND_BYTES || 120_000), PROOF_BYTES = Number(env.P
 const POLL = Number(env.POLL_SECS || 6) * 1000;
 const LOG_LAG = Number(env.LOG_LAG_BLOCKS ?? 2);
 const FORCED_PER_BLOCK = Number(env.FORCED_PER_BLOCK ?? 0), FORCED_SOFT = Number(env.FORCED_SOFT_SECS ?? 30);
-const LAND_GAS = BigInt(env.LAND_GAS || (ZIREN_LAND ? 45_000_000 : 16_777_216));
+const LAND_GAS = BigInt(env.LAND_GAS || (ZIREN_LAND ? (env.ZIREN_PROOF === 'zk' ? 70_000_000 : 45_000_000) : 16_777_216));
+/// What the held block's settlement and landing may still take, for the wallet check.
+const heldGas = (h) => (env.LAND_GAS || !h.calls ? LAND_GAS : settlementGas(h.calls, h.progress.mined) + BigInt(TX_GAS_CAP));
 const ARCHIVE = env.ARCHIVE_DIR || join(HERE, 'archive');
 const PROVE_DIR = join(ARCHIVE, 'prove');
 const FEE_REFRESH = Number(env.FEE_REFRESH_SECS || 60) * 1000;
@@ -650,7 +655,7 @@ function heldFailed(h, what, e) {
 /// Settles and lands the held block, then lets go of what it took.
 async function landHeld() {
   const h = held, { height, pv, built, proofs, passedOver } = h;
-  const short = landCover({ have: await rpc.call('eth_getBalance', [me, 'latest']), base: BigInt((await rpc.call('eth_getBlockByNumber', ['latest', false])).baseFeePerGas || 0), tip: await suggestedTip(rpc), gas: LAND_GAS });
+  const short = landCover({ have: await rpc.call('eth_getBalance', [me, 'latest']), base: BigInt((await rpc.call('eth_getBlockByNumber', ['latest', false])).baseFeePerGas || 0), tip: await suggestedTip(rpc), gas: heldGas(h) });
   if (short) {
     if (Date.now() - lowGasAt > 60_000) { lowGasAt = Date.now(); log({ lowGas: me, have: String(short.have), need: String(short.need), waiting: 'the leader wallet cannot pay for a landing' }); }
     return;

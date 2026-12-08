@@ -27,10 +27,10 @@ export function stopAll() {
   for (const pid of running) try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ }
 }
 
-// What a process needs to run, and the legs' own settings (prove-ziren-leg.sh's, prove-sp1-leg.sh's and remote-leg.sh's, and the node's relation
+// What a process needs to run, and the legs' own settings (prove-ziren-leg.sh's, prove-ziren-zk-leg.sh's, prove-sp1-leg.sh's and remote-leg.sh's, and the node's relation
 // for `tacit-node-v2 native`); PROVER_ENV names more, comma apart. The leader's secrets are never passed, whatever PROVER_ENV names.
 const PROVER_KEEP = new Set(['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'TZ', 'TMPDIR', 'TERM', 'LD_LIBRARY_PATH', 'ZSHRINK', 'EXPORT_FIXTURE',
-  'OPSUCCINCT', 'PYTHON', 'KEEP', 'SSH_KEY', 'SSH_PORT', 'SSH_KNOWN_HOSTS', 'SSH_AUTH_SOCK', 'REMOTE_ENV', 'KEEP_REMOTE', 'TACIT_NODE_RELATION']);
+  'OPSUCCINCT', 'PYTHON', 'KEEP', 'SSH_KEY', 'SSH_PORT', 'SSH_KNOWN_HOSTS', 'SSH_AUTH_SOCK', 'REMOTE_ENV', 'KEEP_REMOTE', 'TACIT_NODE_RELATION', 'ZK_SHRINK', 'ZK_PACKET_ENCODER']);
 const PROVER_PREFIXES = ['LC_', 'ZIREN_', 'SP1_', 'CUDA_', 'NVIDIA_', 'RUST_', 'CARGO_', 'RUSTUP_'];
 const LEADER_SECRETS = new Set(['LEADER_KEY', 'TACIT_NODE_ADMIN', 'RPC_URL', 'TRACE_URL']);
 

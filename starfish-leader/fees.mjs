@@ -10,7 +10,8 @@
 // the least tip a spend must pay this leader; one that pays less is refused with why.
 //   FEE_SPEND_GAS (60000)  FEE_BATCH (16)  FEE_MARGIN_BPS (2000)
 //   FEE_BLOCK_GAS  what a block costs to land: with a landing step (ZIREN_LAND) the streaming settlement's and `land`'s gas (19,441,127 and
-//                  403,218 measured; default 19850000), else `land`'s alone (default 14500000)
+//                  403,218 measured; default 19850000; with ZIREN_PROOF=zk the zero-knowledge shrink's settlement, estimated at 32,000,000 before
+//                  its verifier is measured, and `land`: default 32500000), else `land`'s alone (default 14500000)
 
 const ASSETS = ['ETH', 'TAC', 'DAI', 'WSTETH'];
 const SCALE = 10n ** 8n;
@@ -29,7 +30,7 @@ function decimal(s) {
 export function feeTerms(env = {}) {
   const n = (k, d) => BigInt(env[k] || d);
   return {
-    spendGas: n('FEE_SPEND_GAS', 60_000), blockGas: n('FEE_BLOCK_GAS', env.ZIREN_LAND ? 19_850_000 : 14_500_000), batch: n('FEE_BATCH', 16), marginBps: n('FEE_MARGIN_BPS', 2000),
+    spendGas: n('FEE_SPEND_GAS', 60_000), blockGas: n('FEE_BLOCK_GAS', env.ZIREN_LAND ? (env.ZIREN_PROOF === 'zk' ? 32_500_000 : 19_850_000) : 14_500_000), batch: n('FEE_BATCH', 16), marginBps: n('FEE_MARGIN_BPS', 2000),
     // how many of each asset one ETH buys, in 1e-8
     prices: [SCALE, decimal(env.PRICE_TAC), decimal(env.PRICE_DAI), decimal(env.PRICE_WSTETH)],
     floors: ASSETS.map((a) => BigInt(env[`MIN_TIP_${a}`] || 0)),

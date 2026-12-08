@@ -13,7 +13,8 @@ import { archiveEntry, loadArchive } from '../starfish-leader/archive.mjs';
 import { exitsIn, movesIn, splitKey } from '../starfish-leader/exits.mjs';
 import { feeTerms, quote, blockReady, landCover, worthWei } from '../starfish-leader/fees.mjs';
 import { fill, proveBoth, zirenLand, zirenDigest, proverEnv } from '../starfish-leader/provers.mjs';
-import { settle, twoStep, readCalls, zirenVerified, fitsMempool, MEMPOOL_TX_BYTES, TX_ENVELOPE_BYTES, TX_GAS_CAP } from '../starfish-leader/ziren.mjs';
+import { settle, twoStep, readCalls, zirenVerified, fitsMempool, settlementGas, MEMPOOL_TX_BYTES, TX_ENVELOPE_BYTES, TX_GAS_CAP } from '../starfish-leader/ziren.mjs';
+import { execFileSync } from 'node:child_process';
 import { paddedGas } from '../tacit-leader/rpc.mjs';
 import { metadataOf, announceCalldata, makeAnnounceBook, withAnnounce, announceLeft, ETH_ASSET } from '../starfish-leader/announce.mjs';
 import { registrationCalldata, addressFromCalldata } from '../starfish-leader/registry.mjs';
@@ -304,6 +305,41 @@ await assert.rejects(settle({ rpc: streamRpc, send: sendFake, from: '0xme', veri
 assert.equal(sent.length, 0);
 await assert.rejects(settle({ rpc: streamRpc, send: sendFake, from: '0xme', verifier: VER, calls: [{ data: beginCall, gas: TX_GAS_CAP + 1 }] }), /more than one transaction may carry/, 'a named gas over the cap');
 assert.equal(sent.length, 0);
+// the zero-knowledge leg (prove-ziren-zk-leg.sh): its encoder's calls are the leader's kind, each at most one transaction, the settlement's gas
+// for the wallet check is what each call names or else the cap, and its fees and wallet defaults are the zk settlement's
+{
+  const zkCalls = (packet, digest) => {
+    const d = join(mkdtempSync(join(tmpdir(), 'zk-calls-')), 'x');
+    writeFileSync(d + '.shrink', packet); writeFileSync(d + '.pv', pv);
+    execFileSync('python3', ['-I', fileURLToPath(new URL('../contracts/starfish/e2e/ziren-zk-calls.py', import.meta.url)), '--shrink', d + '.shrink', '--public-values', d + '.pv', '--expect', PV, '--out', d + '.out'], { stdio: ['ignore', 'ignore', 'pipe'] });
+    return { calls: readCalls(readFileSync(d + '.out/calls', 'utf8')), packet: readFileSync(d + '.out/packet.bin'), encoding: readFileSync(d + '.out/encoding', 'utf8').trim() };
+  };
+  const FIX = fileURLToPath(new URL('../contracts/starfish/test/fixtures/ziren-zk/zk_shrink.bin', import.meta.url));
+  if (existsSync(FIX)) {
+    // (the fixture's committed values are another block's: the encoder is run on the fixture's proof with this test's values, which only the
+    // native verifier, not the encoder, ties to the proof)
+    const { calls: zc, encoding } = zkCalls(readFileSync(FIX));
+    assert.equal(encoding, 'zk-packet-encoder', 'the generator\'s encoder is the default');
+    // (the same packet as the generator's own calls for the fixture: only begin's digest differs, this test's values being another block's)
+    const own = readCalls(readFileSync(FIX.replace('zk_shrink.bin', 'zk-calls.jsonl'), 'utf8'));
+    assert.deepEqual(zc.slice(1), own.slice(1));
+    assert.equal(zc[0].data.length, own[0].data.length);
+  } else console.log('the zk fixture proof is not here: the zk encoder is not run on it');
+  // the generator's calls for the fixture (zk-calls.jsonl): begin and two steps, each one public-mempool transaction
+  const zc = readCalls(readFileSync(fileURLToPath(new URL('../contracts/starfish/test/fixtures/ziren-zk/zk-calls.jsonl', import.meta.url)), 'utf8'));
+  assert.ok(zc.length === 3 && zc[0].data.startsWith(BEGIN) && zc.slice(1).every((c, k) => c.step === k));
+  sent.length = 0;
+  await settle({ rpc: streamRpc, send: sendFake, from: '0xme', verifier: VER, calls: zc });
+  assert.equal(sent.length, 3, 'the zk settlement is sent whole');
+  // a proof the reference decoder refuses is never encoded
+  assert.throws(() => zkCalls(b(4000, 1)), /Command failed/);
+  assert.equal(settlementGas([{ data: '0x' }, { step: 0, chunk: '0x', gas: 9_000_000 }, { step: 1, chunk: '0x' }]), 9_000_000n + 2n * BigInt(TX_GAS_CAP));
+  assert.equal(settlementGas([{ data: '0x' }, { step: 0, chunk: '0x', gas: 9_000_000 }, { step: 1, chunk: '0x' }], 2), BigInt(TX_GAS_CAP), 'only the calls not yet mined');
+  assert.equal(feeTerms({ ZIREN_LAND: 'builtin', ZIREN_PROOF: 'zk' }).blockGas, 32_500_000n);
+  assert.equal(feeTerms({ ZIREN_PROOF: 'zk' }).blockGas, 14_500_000n, 'without a landing step the proof kind does not matter');
+  const zenv = proverEnv({ PATH: '/bin', ZK_SHRINK: '/z', ZK_PACKET_ENCODER: '/e.py', ZIREN_ZK_KEY_ID: '0xe7', ZIREN_COMPRESSED: '/c', LEADER_KEY: '0x11' });
+  assert.deepEqual(Object.keys(zenv).sort(), ['PATH', 'ZIREN_COMPRESSED', 'ZIREN_ZK_KEY_ID', 'ZK_PACKET_ENCODER', 'ZK_SHRINK'], 'the zk leg\'s settings reach it');
+}
 
 // ── the settlement against the streaming entry's records (begin records (0, state); step k uses up (k, state) and records (k + 1, next), the
 // last one marks the digest verified), where anyone may send a copy of the leader's transaction and have it mined first ──

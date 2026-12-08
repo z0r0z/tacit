@@ -3,6 +3,11 @@
 #
 #   programs/pins.sh sp1   [--write]   SP1 6.10 (`sp1up`), protoc, rustup's nightly-2026-03-04
 #   programs/pins.sh ziren [--write]   Ziren's toolchain at main d991994c (`zkmup`, release 20260917), nightly-2026-09-17
+#   programs/pins.sh ziren-zk <fork tree> [<compressed proof dir>]
+#                                      the zk leg's shrink (our Ziren fork, pins.json `ziren_zk`: commit, git tree, toolchain): builds
+#                                      it with e2e/zk/build-zk-fork.sh, which refuses any other tree; given a `prove_input prove`
+#                                      directory of a block, also shrinks it and checks the zk shrink key id is `shrink_key_id` (the
+#                                      id depends on the shrink program's shape alone, the same for every block; about 4 min, 10 GB)
 #
 # The build is the same on every Linux x86-64 machine with those toolchains (no Docker is needed):
 # - the sources (block, spend, vendor and the leg's directory) are staged at one fixed path, and the cargo home is reached through a
@@ -18,7 +23,7 @@
 set -euo pipefail
 # the Ziren host's gnark library is built with Go
 [ -d /usr/local/go/bin ] && export PATH="/usr/local/go/bin:$PATH"
-leg=${1:?usage: pins.sh sp1|ziren [--write]}
+leg=${1:?usage: pins.sh sp1|ziren [--write] | ziren-zk <fork tree> [<compressed proof dir>]}
 write=${2:-}
 here=$(cd "$(dirname "$0")" && pwd)
 starfish=$(dirname "$here")
@@ -27,6 +32,17 @@ ROOT=/tmp/tacit-v2-guests
 if [ -n "${PINS_ROOT:-}" ] && [ "$PINS_ROOT" != "$ROOT" ]; then
   echo "pins.sh: PINS_ROOT=$PINS_ROOT refused: the pins reproduce only at $ROOT (the path is built into the program); unset it" >&2
   exit 2
+fi
+if [ "$leg" = ziren-zk ]; then
+  bin=$("$starfish/e2e/zk/build-zk-fork.sh" "${2:?the fork tree}" "$ROOT/ziren-zk" | tail -1)
+  echo "ziren-zk: built $bin from the pinned tree"
+  if [ -n "${3:-}" ]; then
+    id=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["ziren_zk"]["shrink_key_id"])' "$here/pins.json")
+    out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
+    "$bin" "$3/proof.bin" "$3/program.elf" "$3/public_values.bin" "$out" "$id"
+    echo "ziren-zk: matches pins.json: shrink key id $id"
+  fi
+  exit 0
 fi
 case $leg in
   sp1) dir=sp1-block ;;
