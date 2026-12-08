@@ -53,10 +53,10 @@ itself: the wstETH pool, for example, holds Lido's wstETH, which carries Lido's 
   early or late, because every note is fully backed and nothing is lent out. It only raises the share price for whoever is left.
 - **A share's price never falls.** Fees only add to the pool, and there is no lending loss, no bad debt and no impermanent loss to
   take away from it.
-- **Every new user makes everyone's spend cheaper.** A block costs the same whether it holds two spends or sixteen. More traffic
+- **Every new user makes everyone's spend cheaper.** A block costs about the same whether it holds two spends or sixteen. More traffic
   means fuller blocks and a smaller share of gas for each spend, and the same traffic means more yield for holders.
 - **TAC has a job.** Leaders stake TAC for seats and keep the tips from the blocks they land. Tips paid in TAC cost users half, so
-  TAC is the cheapest way to use v2, and every TAC tip stays with the protocol's leaders rather than being sold.
+  TAC is the cheapest way to use v2. The protocol's own leader keeps every TAC tip it earns and never sells it.
 - **Leaders compete, users don't wait.** A leader who stalls loses the block: ten minutes after the last block, anyone may land
   the next one. Ignored spends can be forced in by their owners, and a chain that stops for good opens the exodus.
 
