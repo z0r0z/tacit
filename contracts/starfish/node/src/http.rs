@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 
 /// The most headers a request may have.
 const MAX_HEADERS: usize = 100;
+/// Bodies that may be read at once from this machine's own loopback address (the leader's calls), apart from the outside limit.
+const LOCAL_READERS: usize = 16;
 /// The most bytes of a chunk's size line.
 const MAX_CHUNK_LINE: usize = 1024;
 
@@ -107,6 +109,8 @@ struct Shared {
     open: Arc<AtomicUsize>,
     peers: Counts,
     reading: Arc<AtomicUsize>,
+    /// bodies read from this machine itself (the leader), counted apart so outside senders cannot take its slots
+    local_reading: Arc<AtomicUsize>,
     readers: Counts,
 }
 
@@ -162,7 +166,7 @@ impl Drop for Counted {
 /// Accepts connections on `listener` from now on, on a thread of its own that never ends: → each request read, with where its answer goes.
 pub fn start(listener: TcpListener, limits: Limits) -> Incoming {
     let (tx, rx) = channel();
-    let shared = Arc::new(Shared { limits, open: Arc::default(), peers: Counts::default(), reading: Arc::default(), readers: Counts::default() });
+    let shared = Arc::new(Shared { limits, open: Arc::default(), peers: Counts::default(), reading: Arc::default(), local_reading: Arc::default(), readers: Counts::default() });
     std::thread::Builder::new().name("accept".into()).spawn(move || accept(listener, shared, tx)).expect("a thread to accept connections on");
     rx
 }
@@ -531,7 +535,7 @@ fn connection(s: TcpStream, peer: IpAddr, sh: &Shared, tx: &Sender<(Request, Sen
             vec![]
         } else {
             // one client may have only a few bodies being read, so a sender that never finishes cannot hold every reader
-            let Some(_reading) = Counted::take(&sh.reading, lim.readers) else { return c.close_with(503, "busy", lim.write_time) };
+            let Some(_reading) = (if peer.is_loopback() { Counted::take(&sh.local_reading, LOCAL_READERS) } else { Counted::take(&sh.reading, lim.readers) }) else { return c.close_with(503, "busy", lim.write_time) };
             let Some(_client) = Held::take(&sh.readers, client, lim.readers_per_client) else { return c.close_with(429, "too many requests from here at once", lim.write_time) };
             let until = Instant::now() + lim.body_time;
             if h.http11 && header(&h.headers, "expect").is_some_and(|v| v.eq_ignore_ascii_case("100-continue")) && !c.write(b"HTTP/1.1 100 Continue\r\n\r\n", Instant::now() + lim.write_time) {
