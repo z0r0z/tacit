@@ -25,7 +25,7 @@ STARFISH=$(dirname "$HERE")
 : "${SP1_GROTH16_CIRCUIT_PATH:?the Praxis Groth16 files}" "${SP1_GROTH16_VK:?the Praxis verifying key, groth16_vk.bin}"
 FILES=$SP1_GROTH16_CIRCUIT_PATH/v6.1.0
 [ -d "$FILES" ] || { echo "sp1 leg: no $FILES: SP1_GROTH16_CIRCUIT_PATH is the folder that holds v6.1.0/" >&2; exit 2; }
-[ ! -f "$FILES/groth16_vk.bin" ] || cmp -s "$FILES/groth16_vk.bin" "$SP1_GROTH16_VK" \
+cmp -s "$FILES/groth16_vk.bin" "$SP1_GROTH16_VK" \
   || { echo "sp1 leg: $FILES/groth16_vk.bin is not SP1_GROTH16_VK: the proof would not verify under the Praxis key" >&2; exit 2; }
 PROVE=${SP1_PROVE_INPUT:-$STARFISH/sp1-block/host/target/release/prove_input}
 rm -f "$OUT"
