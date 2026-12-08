@@ -241,10 +241,10 @@ contract TacitBlocksV2HalmosC is Test, HalmosAddrs, TacitBlocksV2Fixture {
 
     // ── C11: the SP1 leg ──
 
-    /// C11: for any pinned key, the key the verifier accepts, public values (576 bytes) and proof (260 bytes), the SP1 leg returns
+    /// C11: for any pinned key, the key the verifier accepts, public values and proof (Halmos tries lengths 0, 65 and 1024), the SP1 leg returns
     /// true only if the verifier accepted under the pinned key for exactly these values and this proof, and it never reverts.
     function check_sp1_leg_only_under_its_key(bytes32 pinned, bytes32 k, bytes32 p, bytes32 q, bytes calldata pv, bytes calldata proof) public {
-        vm.assume(pinned != 0 && pv.length == 576 && proof.length == 260);
+        vm.assume(pinned != 0);
         FVSP1 sp1 = new FVSP1();
         sp1.set(k, p, q);
         SP1BlockVerifier leg = new SP1BlockVerifier(ISP1Verifier(address(sp1)), pinned);
