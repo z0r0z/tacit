@@ -8,38 +8,78 @@ First real run of this package, 2026-12-07/08 (UTC), against commit `461610874a6
 - **Passed:** B5 (decoder totality) at its stated bounds, with Kani and a 10-minute fuzz run; the P2 timing model's `Safety`
   invariant with Apalache, at 12 steps; Slither found nothing in `src/`.
 - **Failed:** nothing on a property. Every failure seen was a harness or tool problem, listed below. No counterexample was found.
-- **Not run:** S1, B1 to B4, B6, C1 to C13. Most have no harness in this package. The ones that do (Halmos, Certora) could not run:
+- **Not run (first pass):** S1, B1 to B4, B6, C1 to C13. The second pass below covers C1-C8, C12 and C13. Most have no harness in this package. The ones that do (Halmos, Certora) could not run:
   Halmos crashes inside the fixture's `setUp`, and Certora needs a licence key we do not have.
 
 The package so far is a skeleton. Its harnesses cover a few guards and decoder bounds, not the properties SOUNDNESS.md and
 docs/V2-FV-BRIEF.md name. None of the funds-critical properties (C1 solvency, C3 only proofs move notes, C4 governance cannot
 move funds, C5 forced inclusion, C13 exodus, B1 conservation, B2 no double spend, S1 spend soundness) has been formally checked.
 
+## Contract properties, second pass (2026-12-08 UTC)
+
+Against `starfish-spec` at `bf238db36` (src/ unchanged since), on box A (Ubuntu 22.04, forge 1.10.1, solc 0.8.39, Halmos 0.3.3,
+`ulimit -v` 32-64 GB, `nice 10`). The rows for C1-C8, C12 and C13 below are this pass.
+
+- **Halmos now runs.** `fv/halmos/TacitBlocksV2HalmosC.t.sol` etches the chain's runtime code and genesis storage from a
+  concrete deployment (`gen_fixture.py` -> `TacitBlocksV2Fixture.sol`), so setUp runs no constructor (whose SHA-256 call
+  Halmos 0.3.3 cannot execute). Verifiers, tokens, turns and hasher are mocks at fixed addresses. **9 of 9 checks pass** (21 s,
+  loop bound 4, no solver timeout on assertions). These are proofs only for the functions they call, from the symbolic
+  pre-states written in each check.
+- **Fuzzing, not proof:** `fv/adversarial/TacitBlocksV2Adversarial.t.sol`. The caller chooses every verifier's answer
+  (accept, refuse, or accept only other values), every block word and list (pools, shares, exits, moves, deposits and refund
+  addresses, queue position, skips, caps word, time), the state bytes the freeze reads, and the exodus hash checks (the mock
+  hasher accepts any note opening and non-membership witness). One re-entering receiver is among the actors. Each call
+  records the first property it sees broken, and two invariants read it. **20000 runs x 200 calls (4,000,000 calls), 1546 s:
+  pass.** `test_reach` shows the handler reaches a landing, a forged-state landing, a freeze, a binding and an exit.
+- **Non-vacuity:** `fv/adversarial/mutate.py` writes 19 mutants of a copy of the contract into `fv/adversarial/mut/`. It never
+  touches src/, and it deletes the copy afterwards. **All 19 are killed by the fuzz suite (512 runs x 150 calls each).** The
+  8 that name a Halmos check: 7 are killed by it with a counterexample. On M03 (verifier answer ignored), Halmos reaches the
+  path past the guard and then stops with its own `f_sha256` sort-mismatch error (a tool bug), not a counterexample.
+- **Not covered here:** C9 (boxes), C10 (zap), C11 (legs). Also not covered: C5's liveness side, C2's "no cap stops an exit
+  or reclaim", and symbolic `land`/`exit`/`freeze` in Halmos (`land` past the verifier check hits the same SHA-256 bug).
+
+Notes:
+1. C13's pro-rata cap (exits of an asset pay at most `exodusHeld`) holds whenever the frozen state's pool equals `inChain`. It
+   does when the block proofs are sound, since `land` requires words 13/14 to equal `inChain` and the proven state carries the
+   same pools. If a forged state names a smaller pool, the exits are still bounded by `inChain` x UNIT, so C1 holds, but they can
+   pay more than `exodusHeld`. That case needs both verifier legs broken, and then `land` could pay out everything anyway. The
+   fuzz suite asserts the `exodusHeld` bound only when the pools matched, and asserts the `inChain` bound always.
+2. forge 1.10 collects tests only under the `test` directory, so the suite runs with `FOUNDRY_TEST=fv/adversarial`. Halmos
+   builds the whole project itself; it was run in a copy without `test/ExodusAudit.t.sol`.
+
+```sh
+# from contracts/starfish
+FOUNDRY_TEST=fv/adversarial FOUNDRY_INVARIANT_RUNS=20000 FOUNDRY_INVARIANT_DEPTH=200 \
+  forge test --skip test/ExodusAudit.t.sol --match-contract TacitBlocksV2AdversarialTest -vv
+FV_RUNS=512 FV_DEPTH=150 FV_HALMOS=$(command -v halmos) python3 fv/adversarial/mutate.py   # 19 of 19 killed
+python3 fv/halmos/gen_fixture.py && halmos --root . --contract TacitBlocksV2HalmosC --loop 4 --solver-timeout-assertion 0
+```
+
 ## Per property
 
 | Property | Tool and harness | Result | Note |
 | --- | --- | --- | --- |
-| S1 Spend soundness | none | **Not run** | No harness. Research-grade per the brief. |
-| B1 Conservation | none | **Not run** | No harness. |
-| B2 No double spend | none | **Not run** | No harness. |
-| B3 Notes | none | **Not run** | No harness. |
-| B4 Deposits | none | **Not run** | No harness. |
+| S1 Spend soundness | Kani `kani/src/lib.rs` (`s1_*`, transcription `s1/balance.rs`); tests `s1/air_mutation.rs` (spend crate, cfg(test)) | **Pass (partial: values only proven)** | Proven: the AIR's balance constraints imply the four limb equations over the integers for every u64 value and carry bit (`s1_balance_limb_equations_hold_over_the_integers`, 10 s; the step from those to in0+in1+dep = out0+out1+exit+fee is a two-line telescoping sum, by hand: the solver did not finish the whole sum in 25 min); a limb with its bit decomposition is below 2^16 (`s1_limb_is_16_bits`); a bool-constrained cell is 0 or 1 (enumeration of all P elements). The transcription matches `SpendAir::eval` on 64 traces. Mutants refuted: carries not bits, top limb dropped, limb bits unconstrained. Ownership and nullifier derivation: TESTED only: 13 bad witnesses (overspend, exit/fee past inputs, carry out of range by P, limb out of range, not the owner, no spend key, wrong nullifier position, hidden nullifier both ways, wrong asset, empty output with value) are each refused, and only by the one constraint group that guards it (so dropping that group admits it). Not covered: Poseidon2's own constraints, FRI/STARK soundness, the hash being collision resistant. |
+| B1 Conservation | Kani `kani/block_props.rs` `b_apply_*`; proptest `kani/tests/block_props.rs` | see section below | Pool and shares move by exactly deposits − exits − tips, exit records and move totals sum to the exits, a share's value never falls. |
+| B2 No double spend | Kani `b2_nf_insert_*`, `b_apply_*`; proptest | **Pass (bounded, model)** for `nf_insert`; see below for `apply` | Real `nf_insert` under a binding-commitment model of the tree (4 slots, 2-byte values, any witness): a present value is always refused, an accepted one leaves the ordered list with it inserted (8.8 s). Mutant (`<=` order check) refuted. |
+| B3 Notes | Kani `b3_append_*`; proptest | see section below | Real `Notes::append` vs a naive depth-32 tree, 1+1 to 3+3 symbolic leaves; proptest: the root after every block equals the naive root of every output in published order. |
+| B4 Deposits | Kani `b_apply_*`, `b4_pricing_covers`; proptest | see section below | Deposit covers its shares, published once with its record, its key entered, pool within cap. |
 | B5 Totality | Kani `kani/src/lib.rs` (4 harnesses) | **Pass (bounded)** | Inputs of exactly 64 bytes (`State`, `NfWitness`, `NfMember`, `SpendData`) and 128 bytes (`BlockIn`), plus `STATE_LEN == 2264`. Not other lengths, and not `run`, `plan`, `apply`, `forced_parts` or `spend::read`. |
 | B5 Totality | cargo-fuzz `fuzz/fuzz_targets/decode.rs` | **Pass (no crash)** | 601 s, 80,332,939 inputs, inputs up to 4096 bytes, same five decoders. Coverage plateaued at 53 edges. |
-| B6 Fees | none | **Not run** | No harness. |
-| C1 Solvency | Certora `accounted_books` | **Not run** | No Certora key. The rule as written (`a + b + c >= a`) is always true and would not prove solvency even if it ran. |
-| C2 Caps | Halmos `check_caps_are_u64` | **Not run** | Halmos crashes in `setUp` (below). Only checks a cap fits in u64, not that landings respect caps. |
-| C3 Only proofs move notes | Certora `verifier_table_is_bounded`, `configured_verifier_slots`; Halmos `check_enabled_verifier_set_is_nonempty` | **Not run** | No Certora key; Halmos crash. These check the verifier table's shape, not `land`. |
-| C4 Governance cannot move funds | none | **Not run** | No harness. |
-| C5 Forced inclusion | none (contract); see P2 | **Not run** | No contract harness. |
-| C6 Deposits | Certora `refund_domain_separation`; Halmos `check_dead_end_refunds_are_rejected` | **Not run** | No Certora key; Halmos crash. |
-| C7 Withdrawals | Certora `withdrawals_do_not_rewrite_state` | **Not run** | No Certora key. |
-| C8 TAC switch | none | **Not run** | No harness. |
+| B6 Fees | Kani `b_apply_*`, `b6_pricing_*`; proptest | see section below | Least fee for a spend of notes, exits leave 10 bps rounded up, tip priced as an exit. |
+| C1 Solvency | Halmos `check_withdraw_keeps_solvency`, `check_deposit_keeps_solvency`, `check_reclaim_waits`; fuzz `invariant_C1_solvency` | **Pass: proved per function (Halmos) for withdraw, deposit, reclaim; fuzzed for all calls** | Halmos: from any solvent symbolic books, the call leaves them solvent (inductive step), ETH and a token. `land`, `exit`, `freeze`, `switchTac` are covered only by the fuzz suite, with every verifier answer, block word and list, the exodus state bytes and hash checks chosen by the caller. Killed mutants: M01, M14, M17, M18. The old Certora rule `accounted_books` is still vacuous and was not used. |
+| C2 Caps | fuzz (`land` checks: deposits within `capsAt(t)`) | **Pass (fuzzed)** | Only the landing side: deposits taken in fit the caps at the block's time. "No cap stops an exit or reclaim" is not checked. Killed mutant: M16. |
+| C3 Only proofs move notes | Halmos `check_land_needs_every_verifier`; fuzz (every successful `land` needs every enabled verifier's yes; no governance call moves `state`/`height`) | **Pass (Halmos, symbolic public values and caller) + fuzzed** | Halmos: with either verifier refusing, no path of `land` succeeds. On mutant M03 Halmos reaches a path past the check and then stops on its own SHA-256 sort bug (an ERROR, not a counterexample); the fuzz kills M03. "Exactly these public values" is not separately checked. |
+| C4 Governance cannot move funds | Halmos `check_governance_only`, `check_governance_moves_nothing`; fuzz | **Pass (Halmos for access and for scheduleDrop/cancelDrop/setCaps/retire; fuzzed for all including switchTac and drop)** | Fuzz: no governance call changes a balance, `inChain`, `pendingIn`, `totalOwed` or `state`; the set stays fixed, a drop is never undone, one verifier stays, a drop comes DROP_DELAY after its schedule, the first verifier drops only from a retired, stuck chain. Killed mutants: M04, M05, M19. |
+| C5 Forced inclusion | fuzz (checked on every successful `land`) | **Pass (fuzzed)** | Time window and monotone time; no overdue entry left unreached unless 16 read; a skip only after `skipWait` by lastLanded and by the first entry, only of overdue entries, never more than reached. Liveness (that an entry is eventually read) is not checked. Killed mutants: M06, M07. |
+| C6 Deposits | Halmos `check_reclaim_waits`; fuzz | **Pass (Halmos for one ETH deposit and reclaim, symbolic terms, time and callers) + fuzzed** | Reclaim only after RECLAIM_AFTER or stale/over cap, pays the refund exactly, at most once; fuzz also checks no deposit is taken in twice or after a reclaim. Killed mutant: M10. |
+| C7 Withdrawals | Halmos `check_withdraw_pays_exactly_once`; fuzz | **Pass (Halmos, symbolic books, ETH and a token) + fuzzed** | Pays exactly what is owed, a second call pays nothing. Killed mutant: M02. |
+| C8 TAC switch | fuzz | **Pass (fuzzed)** | Once; supply equals (inChain + pendingIn) x UNIT + totalOwed; token at SWITCHED_TAC; total supply never changes; old TAC never leaves. Killed mutant: M11. |
 | C9 Boxes | none | **Not run** | No harness. |
 | C10 Zap | none | **Not run** | No harness. |
 | C11 Legs | none | **Not run** | No harness. |
-| C12 Reentrancy and dead ends | Slither 0.11.6 (static, all detectors) | **Pass (lint only)** | 0 findings in `src/` (tests, scripts, libs filtered). A lint, not a proof. Halmos `check_dead_end_refunds_are_rejected` and `check_oversized_forced_payload_is_rejected` not run (crash). |
-| C13 Exodus | none | **Not run** | No harness. |
+| C12 Reentrancy and dead ends | Halmos `check_withdraw_never_to_a_dead_end`; fuzz (a re-entering receiver; no ETH or token at a dead end); Slither | **Pass (Halmos for withdraw; fuzzed; lint)** | Killed mutants: M12, M13. Slither result below unchanged. |
+| C13 Exodus | fuzz (hash checks broken outright: any note opening and witness passes) | **Pass (fuzzed)** | Freeze only under its rule and for good; the earliest revealed commitment holds the binding and an earlier one always replaces it; each nullifier pays once, to the bound address, at the frozen rate scaled by `exodusHeld`; payouts within the pool's worth. See note 1. Killed mutants: M08, M09, M15. |
 | P2 Timing rules compose | Apalache `apalache/TacitBlocksV2Timing.tla` | **Pass (bounded, weak)** | `Safety` holds for every run of 12 steps with ForceDelay=2, SkipAfter=2, ExodusAfter=8, MaxForced=2. `Safety` only checks bookkeeping (`now >= lastLanded`, `queueDone <= Len(queuedAt)`, `skipRun <= 3`, `lastSkipped <= now`). The model has no exodus or stuck transitions, does not use `TimeWindow`, and does not state that a forced entry is eventually included. It does not yet prove P2. |
 
 Other entry points:
