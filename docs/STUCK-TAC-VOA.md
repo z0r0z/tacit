@@ -1302,3 +1302,21 @@ done
 node --test tests/burn-deposit-voa.test.mjs tests/voa-coverage-inventory.test.mjs \
   tests/voa-pool-backing.test.mjs tests/voa-provider-economics.test.mjs   # 62 tests
 ```
+
+## Appendix C — Cross-zkVM portability
+
+The same VOA verification logic was executed under SP1
+and Ziren, using the Ziren revision pinned by Starfish.
+Identical checkpoint and anchored-burn witnesses
+produced byte-identical public values (144 and 128
+bytes respectively). Both executors rejected an
+identical corrupted checkpoint witness.
+
+This demonstrates execution portability without changing
+the underlying accumulator or provenance verification.
+It does not demonstrate proof generation, production
+bridge integration, or historical BN254 pool-exit
+soundness.
+
+See [the reproducible experiment](../contracts/sp1/confidential/provenance-voa/bench/portability/README.md)
+for dependency pins, measurements, fixtures and limitations.

@@ -1,0 +1,17 @@
+[package]
+name = "voa-ziren-guest"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+zkm-zkvm = { git = "https://github.com/ProjectZKM/Ziren", rev = "d991994cb289fa335270f2b8f214132ddc1bc5f8" }
+cxfer-core = { path = "../../../../../cxfer-core" }
+provenance-voa = { path = "../../../.." }
+
+[patch.crates-io]
+sha2 = { git = "https://github.com/ziren-patches/RustCrypto-hashes", package = "sha2", rev = "dbfdbd088ac7b55e03c0b9eb192278efe35d67dc" }
+
+[profile.release]
+overflow-checks = true
