@@ -86,6 +86,9 @@ context. Its key derivation decides which secret each exodus `bind` reveals.
 
 ## 3. Out of scope, and work in progress
 
+- **`contracts/starfish/src/zk/`, `e2e/zk/`, `prove-ziren-zk-leg.sh`.** A streaming-verifier stage design for the zero-knowledge compact shrink
+  of the block itself, with a stub stage and a real-packet test. It is not deployed, no deploy script or other contract uses it, and
+  the pilot does not use that shrink (see K-3). Not in scope for the audit.
 - **The final Ziren on-chain verifier.** It uses a recursion route, zero knowledge inside and plain outside: a zero-knowledge Ziren
   proof is checked by a recursion program, and only a plain Keccak shrink of that program goes on chain, so blocks are private on chain. The generated shrink verifier (OPSuccinct's `contracts/ziren-shrink-verifier`
   generator, outside this repository) is out of scope. `ZirenBlockVerifier`'s checks on its entry are in scope.
