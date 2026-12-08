@@ -486,7 +486,7 @@ async function main() {
   const fee = await api('GET', '/fee');
   for (let a = ETH; a <= WSTETH; a++) {
     const [pool, shares] = await view('pools', [assetWord(a)]);
-    const v = a === ETH || a === WSTETH ? 100_000n : 100_000_000n, least = [1_000n, 200_000n, 2_000_000n, 1_000n][a - 1];
+    const v = a === ETH || a === WSTETH ? 100_000n : 100_000_000n, least = [1_000n, 1_000_000n, 2_000_000n, 1_000n][a - 1];
     assert.equal(BigInt(fee.assets[a - 1].leastFee), (least * (shares + v) + pool + v - 1n) / (pool + v), `asset ${a}'s least fee`);
   }
   assert.equal(fee.feeTo, LEADER.addr);
