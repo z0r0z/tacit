@@ -89,6 +89,13 @@ context. Its key derivation decides which secret each exodus `bind` reveals.
 - **The final Ziren on-chain verifier.** It is being built through a recursion route: a zero-knowledge Ziren proof is wrapped in a
   plain Keccak shrink, so blocks are private on chain. The generated shrink verifier (OPSuccinct's `contracts/ziren-shrink-verifier`
   generator, outside this repository) is out of scope. `ZirenBlockVerifier`'s checks on its entry are in scope.
+  The recursion work is public for review as a second wave: branch
+  [`zk-recursion` on z0r0z/Ziren](https://github.com/z0r0z/Ziren/tree/zk-recursion), on top of upstream Ziren `d991994`. It holds
+  the zero-knowledge shrink (Keccak and Poseidon2 transcripts), the whole zk shard verifier as a recursion circuit
+  (`crates/recursion/circuit/src/zk_shard.rs` and the stage circuits `logup_gkr_zk.rs`, `zerocheck_zk.rs`, `jagged_zk.rs`,
+  `zk_whir_circuit.rs`), and the two outer steps (`crates/prover/src/shrink/zk_rec.rs`). The final proof is the same plain Keccak
+  compact shrink as today, so `ZirenBlockVerifier` and `TacitBlocksV2` do not change. Native and circuit agree on a 2,228-case
+  corpus of tampered proofs. Three internal reviews found nothing exploitable; none attempted a full forged proof.
 - **Until that verifier ships, the posted compact shrink is not zero-knowledge (K-3, below).**
 - **The pins are not final until the code freeze.** In `contracts/starfish/programs/pins.json`, `ziren.entry_codehash` and
   `code.ziren_kernels_hash` are `null`. Any change to `block/`, `spend/`, `vendor/`, `sp1-block/` or `ziren-block/` moves the
