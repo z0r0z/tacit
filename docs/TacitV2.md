@@ -34,6 +34,32 @@ bigger crowds give better cover.
   charges no deposit fee on its yield pools; it keeps a fifth of their Aave yield instead, and withdrawals pay its relayer.
 - **Yield from use, not from lending.** The pool's yield is what its own activity pays. Nothing is lent out and nothing is minted.
 
+## Safer yield
+
+Most on-chain yield comes from lending money out somewhere else: to a money market, a vault or a strategy. That ties your savings
+to another protocol's code, its oracles, its liquidations and its bad debt. If any of them fails, so does the yield, and perhaps
+the deposit.
+
+v2's yield has none of that. The pool never lends, stakes or deposits anything elsewhere. Every note is backed one to one by
+tokens the contract holds, and the yield comes only from fees paid inside the pool. There is no oracle to manipulate and no
+position to liquidate. No outside protocol can fail and take the pool with it. The only outside code in each pool is its asset
+itself: the wstETH pool, for example, holds Lido's wstETH, which carries Lido's own staking yield and Lido's own risk.
+
+## Why the incentives line up
+
+- **Staying pays, and staying is what makes it private.** Holders earn from traffic, and each holder who stays is cover for
+  everyone else. The pull to stay for yield and the need for a big crowd point the same way.
+- **Leaving pays the ones who stay.** Each exit leaves 0.1% with the holders who remain. A wave of exits can't drain the pool
+  early or late, because every note is fully backed and nothing is lent out. It only raises the share price for whoever is left.
+- **A share's price never falls.** Fees only add to the pool, and there is no lending loss, no bad debt and no impermanent loss to
+  take away from it.
+- **Every new user makes everyone's spend cheaper.** A block costs the same whether it holds two spends or sixteen. More traffic
+  means fuller blocks and a smaller share of gas for each spend, and the same traffic means more yield for holders.
+- **TAC has a job.** Leaders stake TAC for seats and keep the tips from the blocks they land. Tips paid in TAC cost users half, so
+  TAC is the cheapest way to use v2, and every TAC tip stays with the protocol's leaders rather than being sold.
+- **Leaders compete, users don't wait.** A leader who stalls loses the block: ten minutes after the last block, anyone may land
+  the next one. Ignored spends can be forced in by their owners, and a chain that stops for good opens the exodus.
+
 ## Notes and yield
 
 You hold notes. A note is a private claim on shares of one asset's pool. Deposits and exits are public where they touch Ethereum;
