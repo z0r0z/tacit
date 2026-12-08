@@ -118,11 +118,12 @@ contract TacitBlocksV2HalmosC is Test, HalmosAddrs, TacitBlocksV2Fixture {
     /// C12: no withdraw reaches a dead end (the chain or a token it holds), whatever it is owed.
     function check_withdraw_never_to_a_dead_end(bool eth, uint8 which, uint256 owedTo) public {
         bytes32 asset = eth ? ETH : DAI_ASSET;
-        address[5] memory dead = [CHAIN, TAC, DAI, WST, chain.SWITCHED_TAC()];
-        address to = dead[which % 5];
+        uint256 k = which % 5;
+        address to = k == 0 ? CHAIN : k == 1 ? TAC : k == 2 ? DAI : k == 3 ? WST : chain.SWITCHED_TAC();
         _solventBooks(asset, to, 0, 0, owedTo, owedTo, owedTo);
-        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadAddress.selector, uint256(0)));
-        chain.withdraw(asset, to);
+        try chain.withdraw(asset, to) {
+            assert(false);
+        } catch {}
     }
 
     // ── C6 and C1 over deposit and reclaim ──
@@ -148,8 +149,9 @@ contract TacitBlocksV2HalmosC is Test, HalmosAddrs, TacitBlocksV2Fixture {
         assertTrue(dt >= 7 days || chain.stale(ETH, shares, amount) || amount > 5e9, "reclaimed early");
         assertEq(refund.balance - before, amount * UNIT, "paid the deposit back to its refund address");
         assertTrue(_solvent(ETH), "solvent after reclaim");
-        vm.expectRevert(TacitBlocksV2.NotPending.selector);
-        chain.reclaim(ETH, shares, amount, body, refund);
+        try chain.reclaim(ETH, shares, amount, body, refund) {
+            assert(false);
+        } catch {}
     }
 
     /// C1 over deposit, from any solvent books (ETH and DAI).

@@ -20,7 +20,7 @@ MUTANTS = [
      "            owed[asset][address(uint160(to))] += out * UNIT;\n            totalOwed[asset] += out * UNIT;\n        }\n        _migrate(", None),
     ("M02", "C7", "        owed[asset][to] = 0;\n", "", "check_withdraw_pays_exactly_once"),
     ("M03", "C3", "            if (!IBlockVerifier(verifierAt(i)).verify(publicValues, proofs[i])) revert BadProof(i);",
-     "            IBlockVerifier(verifierAt(i)).verify(publicValues, proofs[i]);", None),
+     "            IBlockVerifier(verifierAt(i)).verify(publicValues, proofs[i]);", "check_land_needs_every_verifier"),
     ("M04", "C4", "        if (i == 0 && !stuck()) revert NotStuck();\n", "", None),
     ("M05", "C4", "    function scheduleDrop(uint8 i) external onlyGovernance {", "    function scheduleDrop(uint8 i) external {",
      "check_governance_only"),
@@ -40,6 +40,10 @@ MUTANTS = [
     ("M16", "C2", "            if (held > _capIn(capsThen, asset)) revert OverCap();\n", "", None),
     ("M17", "C1", "        totalOwed[asset] -= amount;\n        _pay(asset, to, amount);", "        _pay(asset, to, amount);",
      "check_withdraw_keeps_solvency"),
+    ("M18", "C1", "        pendingIn[asset] = pendingIn[asset] + amount;\n        pending[key]", "        pendingIn[asset] = pendingIn[asset] + amount + 1;\n        pending[key]",
+     "check_deposit_keeps_solvency"),
+    ("M19", "C4", "        capsFrom = uint40(block.timestamp);\n", "        capsFrom = uint40(block.timestamp);\n        inChain[ETH_ASSET] = 0;\n",
+     "check_governance_moves_nothing"),
 ]
 
 
@@ -84,7 +88,7 @@ def main():
                 line += " :: forge error: " + out[-400:].replace("\n", " ")
             if halmos and hcheck:
                 gen = run([sys.executable, "fv/halmos/gen_fixture.py"], env)
-                hc, hout, hdt = run([halmos, "--root", ".", "--contract", "TacitBlocksV2HalmosC", "--function", hcheck], env)
+                hc, hout, hdt = run([halmos, "--root", ".", "--loop", "4", "--contract", "TacitBlocksV2HalmosC", "--function", hcheck], env)
                 hk = hc != 0 and ("Counterexample" in hout or "[FAIL]" in hout)
                 line += f"; halmos {hcheck} {'KILLED' if hk else 'SURVIVED'} ({hdt:.0f}s)"
                 if gen[0] != 0:
