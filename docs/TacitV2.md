@@ -15,6 +15,17 @@ Tacit v2 is a private pool on Ethereum for ETH, TAC, DAI and wstETH, built to ou
 
 v1 stays exactly as it is. You move to v2 when you choose.
 
+## Scope
+
+v2.0 holds four assets: ETH, wstETH, DAI and TAC. They were chosen because no issuer can freeze them. Tokens whose issuer can
+blacklist an address or freeze a balance can't back a private pool honestly: one call from outside could lock every note in it.
+The core stays small on purpose. It holds only assets that can't be taken from it, and it has no owner or upgrades.
+
+Everything else connects at the edges. Zaps are small periphery contracts that move funds into and out of the core in one
+transaction, without the core trusting them. Today's zap takes tokens with a permit and turns ETH into wstETH on the way in. The
+same pattern reaches any public liquidity: swap from any token into a core asset on the way in, or exit straight into a trade or
+another protocol on the way out. New routes are new periphery contracts, so they ship without touching the core or its audit.
+
 ## The problem
 
 A privacy pool is only as private as its crowd. Every holder who stays inside makes everyone else harder to pick out. Yet holding
