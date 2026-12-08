@@ -31,7 +31,7 @@ bigger crowds give better cover.
   block needs that kind of proof and a hash-based one as well, so breaking the curve alone forges nothing.
 - **Fees that come back to you.** Deposits are free. Exits cost 0.1%, and that 0.1% stays in the pool for everyone who holds,
   along with a small fee on each spend. For comparison, Railgun charges 0.25% to shield and 0.25% to unshield. Privacy Pools v2
-  charges no deposit fee on its yield pools; it keeps a fifth of their Aave yield instead, and withdrawals pay its relayer.
+  charges no deposit fee on its yield pools; it keeps a share of their yield instead, and withdrawals pay its relayer.
 - **Yield from use, not from lending.** The pool's yield is what its own activity pays. Nothing is lent out and nothing is minted.
 
 ## Safer yield
@@ -43,7 +43,11 @@ the deposit.
 v2's yield has none of that. The pool never lends, stakes or deposits anything elsewhere. Every note is backed one to one by
 tokens the contract holds, and the yield comes only from fees paid inside the pool. There is no oracle to manipulate and no
 position to liquidate. No outside protocol can fail and take the pool with it. The only outside code in each pool is its asset
-itself: the wstETH pool, for example, holds Lido's wstETH, which carries Lido's own staking yield and Lido's own risk.
+itself: the wstETH pool, for example, holds Lido's wstETH, with Lido's own risk.
+
+That pool earns twice. wstETH already grows with Ethereum staking rewards, and a wstETH note also earns the pool's fees. So ETH
+held privately as wstETH earns staking yield and v2's yield at once, and it never leaves your control to do it. The zap turns ETH
+into wstETH on the way in.
 
 ## Why the incentives line up
 
