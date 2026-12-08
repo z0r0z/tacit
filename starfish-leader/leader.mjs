@@ -4,45 +4,59 @@
 //
 //   RPC_URL         Ethereum JSON-RPC endpoints, comma apart: the first that answers is used, and one that refuses, rate-limits or has dropped old
 //                   logs is passed over; every call is bounded
-//   TRACE_URL       endpoints that serve debug_traceTransaction (comma apart), for a block landed through another contract (default: RPC_URL's).
-//                   Every transaction the leader sends goes to RPC_URL and fits the public mempool (131,072 bytes): it needs no block builder
+//   TRACE_URL       endpoints that serve debug_traceTransaction or trace_transaction (comma apart), for a block landed through another contract
+//                   (default: RPC_URL's). Every transaction the leader sends goes to RPC_URL and fits the public mempool (131,072 bytes) and the
+//                   per-transaction gas cap (16,777,216): it needs no block builder
 //   BLOCKS          the TacitBlocksV2 contract           FROM_BLOCK  the Ethereum block it was deployed in (where its history is read from)
 //   LEADER_KEY      the key that lands blocks and pays exits out (it needs ETH for gas); FEE_TO whom its blocks pay tips to (default: its address;
 //                   never the contract or a token it holds, which `land` refuses)
 //   NODE_BIN        tacit-node-v2 (default ../contracts/starfish/node/target/release/tacit-node-v2)
-//   NODE_ADDR       where the node serves wallets (default 127.0.0.1:8797); TACIT_NODE_ADMIN is the token its leader routes take, and the node is
+//   NODE_ADDR       where the node serves wallets (default 127.0.0.1:8797); TACIT_NODE_ADMIN is the token its leader routes take (default: one
+//                   drawn at random at each start and handed to the node: the node gives those routes to no one without a token), and the node is
 //                   given the TACIT_NODE_* settings and nothing else of the leader's (its keys stay here)
 //   PROVER_ZIREN    the hash leg's prover, which writes its proof and the transactions that settle it ({out}.calls), and PROVER_SP1 the SP1 leg's:
-//                   'stub' (an empty proof, for a verifier that takes any) or a command template (provers.mjs); PROVE_SECS bounds each (default 3600)
+//                   'stub' (an empty proof, for a verifier that takes any) or a command template (provers.mjs); PROVE_SECS bounds each (default 3600).
+//                   The commands are given what a process needs and the legs' own settings (provers.mjs proverEnv), and PROVER_ENV names more
+//                   (comma apart); never LEADER_KEY, TACIT_NODE_ADMIN or the RPC endpoints. A block proven and not landed is landed again while
+//                   `land` would take it (within TIME_WINDOW of its time, on the state it was built on): a failed settlement or landing
+//                   transaction is never a reason to prove it again
 //   ZIREN_LAND      the hash leg's settlement before `land`: 'builtin' (the leader sends the prover's calls, or the two-step build's, one transaction
 //                   after another from its key, ziren.mjs), a command template (provers.mjs), or unset for a verifier that checks a proof within
 //                   `land`; ZIREN_LAND_SECS bounds a command (default 900). ZIREN_VERIFIER: the contract whose verify(0x, digest) the step must
 //                   leave true, for a verifier 0 that names none (one that does, SHRINK(), whose code hash it holds, is the one used). Every other
 //                   leg checks its proof before the settlement is paid for: the SP1 leg takes only proofs for its verifier's version, which begin
 //                   with the first four bytes of that verifier's VERIFIER_HASH
-//   RECLAIM_MARGIN_SECS  a deposit is taken in only if it cannot be reclaimed before the block's time plus this (default 600); every deposit a block
-//                   takes in is read again right before its landing is sent, LAND_SLACK_SECS (default 60) ahead. A deposit is the contract's by its
-//                   record and its refund address, and the landing names the refund address of each it takes in
-//   LAND_MARGIN_SECS  how long a block may take from its building to its landing (default 1200): a queue entry that the contract would judge
-//                   overdue by then (by the block's time, or the clock less OVERDUE_SLACK) is taken. Before the hash leg is settled and again
-//                   before `land`, a block is held to what `land` would refuse from the latest block's time to LAND_SLACK_SECS later (whose turn
-//                   it is, its time within TIME_WINDOW, the queue it reaches) and built again if it would be refused. A chain stuck by the
+//   RECLAIM_MARGIN_SECS  a deposit is taken in only if it cannot be reclaimed before the block's time plus this (default the contract's TIME_WINDOW,
+//                   the latest a block may land after its time, so no deposit a block takes in can be reclaimed before it lands, however long it is
+//                   proven); every deposit a block takes in is read again right before its landing is sent, LAND_SLACK_SECS (default 60) ahead. A
+//                   deposit is the contract's by its record and its refund address, and the landing names the refund address of each it takes in
+//   LAND_MARGIN_SECS  how long a block may take from its building to its landing (default the contract's TIME_WINDOW, the latest it may land): a
+//                   queue entry that the contract would judge overdue by then (by the block's time, or the clock less OVERDUE_SLACK) is taken.
+//                   Before the hash leg is settled and again before `land`, a block is held to what `land` would refuse from the latest block's
+//                   time to LAND_SLACK_SECS later (whose turn it is, its time within TIME_WINDOW, the queue it reaches) and built again if it
+//                   would be refused. A chain stuck by the
 //                   contract's rule (nothing landed for SKIP_AFTER while the first entry no block reached waited overdue for all of it, which only
 //                   an entry no block can read causes) gets a block that passes over every entry overdue by its time, unread; once it lands, the
 //                   spends of those entries go back to the node's mempool, which takes the honest ones again
 //   The node takes the caps the contract holds in force (governance's `setCaps`; `capsAt` the block's time), which every block names: a deposit
 //   that would take its pool past its cap waits, and a queued one is passed over, its deposit staying pending
 //   DEPOSIT_CONFIRMATIONS  how many blocks a Deposited event must be under the head before its deposit counts (default 0: once it is mined)
-//   MIN_SPENDS (1), MAX_WAIT_SECS (20), BATCH_GWEI (0.5), BATCH_TARGET (4), BATCH_WAIT_SECS (90)  when a block is built (fees.mjs blockReady)
+//   MIN_SPENDS (1), MAX_WAIT_SECS (20), BATCH_GWEI (0: batch at any gas price), BATCH_TARGET (4), BATCH_WAIT_SECS (90)  when a block is built (fees.mjs blockReady)
 //   MAX_SPENDS      a block's own spends at most (default 45); LAND_BYTES the calldata a landing may take (default 120000, so it is one
 //                   transaction of the public mempool), PROOF_BYTES what its proofs take of that (default 1024): the node sizes a block's own
 //                   spends to what is left beside the queue entries it takes
 //   POLL_SECS       how often it looks (default 6); LOG_LAG_BLOCKS  logs are read this many blocks behind the head (default 2)
-//   FORCED_PER_BLOCK (4), FORCED_SOFT_SECS (30)  how the forced queue is taken (../tacit-leader/queue.mjs)
+//   FORCED_PER_BLOCK (0: every entry whose Forced event has been read, up to MAX_FORCED), FORCED_SOFT_SECS (30)  how the forced queue is taken
+//                   (../tacit-leader/queue.mjs): a number above 0 takes that many a block beyond those due within LAND_MARGIN_SECS. Either way a
+//                   block reaches every entry that could be overdue by the latest it may land, so no entry posted before it is built can make it
+//                   late, however many are posted and however long it is proven
 //   LAND_GAS        the gas a landing takes at most, for the check that the wallet can pay it (default 45000000 with a landing step, else 16777216)
 //   ARCHIVE_DIR     every block seen to land is kept here, with what else the leader follows (follow.json): a restart replays from it
 //   PAY_OUT_EXITS   0 leaves exits to their holders; EXIT_REST_SECS (300), EXIT_ARCHIVE_BLOCKS (1000) as the live leader's. An exit to the
-//                   contract or a token it holds is never paid (the contract keeps what it credits them), so it is not listed
+//                   contract or a token it holds is never paid (the contract keeps what it credits them), so it is not listed. An exit worth less
+//                   (at PRICE_*) than PAYOUT_DUST_GAS (default 100000) at the gas price of the last fee quote is left to its holder (anyone may send
+//                   `withdraw`), FEE_TO's own aside, and a payout whose estimate is over PAYOUT_GAS (default 250000) is not sent; each is sent
+//                   with a gas limit of at most PAYOUT_GAS
 //   When TURNS is TacitSeats, this leader also keeps each epoch's seed (turn() in the epoch's first blocks, ../tacit-leader/seed.mjs); a TURNS
 //   that names one leader (FixedTurns) has no seed to keep.
 //   FEE_*, PRICE_*, MIN_TIP_*, FEE_REFRESH_SECS (60)  the tips it suggests and takes (fees.mjs)
@@ -54,6 +68,7 @@
 //                   registry from the leader's key, and the node's address book kept full from the registry (registry.mjs)
 
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync, existsSync, renameSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -63,12 +78,12 @@ import { makeSeedKeeper, sendTurnCall, readyTurnCall } from '../tacit-leader/see
 import { makeExitLedger, payExits as payExitsPass } from '../tacit-leader/exits.mjs';
 import { queueTake, backlogged } from '../tacit-leader/queue.mjs';
 import { nodeEnv } from '../tacit-leader/node-env.mjs';
-import { bytesOf, hexOf, calldata, calldataOf, decode, returned, topic, eventArgs, readLand, landCalldata, landRefusal, stuckAt, wordOf, errorName, capsOf, DEPOSIT_LEN } from './abi.mjs';
+import { bytesOf, hexOf, calldata, calldataOf, decode, returned, topic, eventArgs, readLand, publishedLand, callTraceFromParity, landCalldata, landRefusal, stuckAt, wordOf, errorName, capsOf, DEPOSIT_LEN } from './abi.mjs';
 import { archiveEntry, loadArchive } from './archive.mjs';
 import { exitsIn, movesIn, splitKey } from './exits.mjs';
-import { proveBoth, zirenLand, zirenDigest, stopAll } from './provers.mjs';
+import { proveBoth, zirenLand, zirenDigest, stopAll, proverEnv } from './provers.mjs';
 import { settle, twoStep, readCalls, zirenVerified, fitsMempool } from './ziren.mjs';
-import { feeTerms, quote, blockReady, landCover } from './fees.mjs';
+import { feeTerms, quote, blockReady, landCover, worthWei } from './fees.mjs';
 import { makeRegistrar } from './registry.mjs';
 import { makeAnnounceBook, withAnnounce, announceLeft, ANNOUNCER, ETH_ASSET } from './announce.mjs';
 
@@ -85,21 +100,25 @@ const me = addressOf(KEY).toLowerCase();
 const FEE_TO = (env.FEE_TO || me).toLowerCase();
 const NODE_ADDR = env.NODE_ADDR || '127.0.0.1:8797';
 const NODE_BIN = env.NODE_BIN || join(HERE, '../contracts/starfish/node/target/release/tacit-node-v2');
-const ADMIN = env.TACIT_NODE_ADMIN || '';
+// (the node gives its leader routes only to the bearer of a token, so one is drawn when none is given, and handed to the node)
+const ADMIN = env.TACIT_NODE_ADMIN || randomBytes(32).toString('hex');
 const PROVER_ZIREN = env.PROVER_ZIREN || 'stub', PROVER_SP1 = env.PROVER_SP1 || 'stub';
+const PROVER_ENV = proverEnv(env);
 const ZIREN_LAND = env.ZIREN_LAND || '';
 let zirenVerifier = (env.ZIREN_VERIFIER || '').toLowerCase();
 const PROVE_MS = Number(env.PROVE_SECS || 3600) * 1000, ZIREN_LAND_MS = Number(env.ZIREN_LAND_SECS || 900) * 1000;
-const RECLAIM_MARGIN = Number(env.RECLAIM_MARGIN_SECS ?? 600), LAND_SLACK = Number(env.LAND_SLACK_SECS ?? 60);
-const LAND_MARGIN = Number(env.LAND_MARGIN_SECS ?? 1200);
+// (the margins' defaults are the contract's TIME_WINDOW, read at the start)
+let RECLAIM_MARGIN = env.RECLAIM_MARGIN_SECS == null ? null : Number(env.RECLAIM_MARGIN_SECS);
+const LAND_SLACK = Number(env.LAND_SLACK_SECS ?? 60);
+let LAND_MARGIN = env.LAND_MARGIN_SECS == null ? null : Number(env.LAND_MARGIN_SECS);
 const CONFIRMATIONS = Number(env.DEPOSIT_CONFIRMATIONS || 0);
 const MIN_SPENDS = Number(env.MIN_SPENDS || 1), MAX_WAIT = Number(env.MAX_WAIT_SECS || 20) * 1000;
-const BATCH_GWEI = Number(env.BATCH_GWEI ?? 0.5), BATCH_TARGET = Number(env.BATCH_TARGET || 4), BATCH_WAIT = Number(env.BATCH_WAIT_SECS ?? 90) * 1000;
+const BATCH_GWEI = Number(env.BATCH_GWEI ?? 0), BATCH_TARGET = Number(env.BATCH_TARGET || 4), BATCH_WAIT = Number(env.BATCH_WAIT_SECS ?? 90) * 1000;
 const MAX_SPENDS = Number(env.MAX_SPENDS || 45);
 const LAND_BYTES = Number(env.LAND_BYTES || 120_000), PROOF_BYTES = Number(env.PROOF_BYTES || 1024);
 const POLL = Number(env.POLL_SECS || 6) * 1000;
 const LOG_LAG = Number(env.LOG_LAG_BLOCKS ?? 2);
-const FORCED_PER_BLOCK = Number(env.FORCED_PER_BLOCK ?? 4), FORCED_SOFT = Number(env.FORCED_SOFT_SECS ?? 30);
+const FORCED_PER_BLOCK = Number(env.FORCED_PER_BLOCK ?? 0), FORCED_SOFT = Number(env.FORCED_SOFT_SECS ?? 30);
 const LAND_GAS = BigInt(env.LAND_GAS || (ZIREN_LAND ? 45_000_000 : 16_777_216));
 const ARCHIVE = env.ARCHIVE_DIR || join(HERE, 'archive');
 const PROVE_DIR = join(ARCHIVE, 'prove');
@@ -127,14 +146,14 @@ const sendNow = (to, data, { gas = null } = {}) => sendTx(rpc, KEY, to, data, { 
 
 async function node(method, path, body) {
   const r = await fetch(`http://${NODE_ADDR}${path}`, {
-    method, headers: { 'content-type': 'application/json', ...(ADMIN ? { authorization: `Bearer ${ADMIN}` } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(120_000),
+    method, headers: { 'content-type': 'application/json', authorization: `Bearer ${ADMIN}` }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(120_000),
   });
   const j = await r.json();
   if (!r.ok) throw new Error(`${path}: ${j.error || r.status}`);
   return j;
 }
 
-const T_LANDED = topic('TacitBlocksV2', 'Landed'), T_FORCED = topic('TacitBlocksV2', 'Forced'), T_DEPOSITED = topic('TacitBlocksV2', 'Deposited');
+const T_LANDED = topic('TacitBlocksV2', 'Landed'), T_PUBLISHED = topic('TacitBlocksV2', 'Published'), T_FORCED = topic('TacitBlocksV2', 'Forced'), T_DEPOSITED = topic('TacitBlocksV2', 'Deposited');
 const QUEUE_DOMAIN = new TextEncoder().encode('tacit-v2-queue');
 const word = (v) => { const o = new Uint8Array(32); let x = BigInt(v); for (let i = 31; i >= 0; i--) { o[i] = Number(x & 0xffn); x >>= 8n; } return o; };
 const listsJson = (l) => ({ leaves: hexOf(bytesOf(l.leaves)), memos: hexOf(bytesOf(l.memos)), nullifiers: l.nullifiers.map((n) => hexOf(bytesOf(n))), anchors: l.anchors.map((n) => hexOf(bytesOf(n))), deposits: hexOf(bytesOf(l.deposits)), exits: hexOf(bytesOf(l.exits)), migrations: hexOf(bytesOf(l.migrations || '0x')), migrationTotals: hexOf(bytesOf(l.migrationTotals || '0x')) });
@@ -191,6 +210,16 @@ async function landedInNode(height, pv, lists, { fresh = true } = {}) {
   if (ANNOUNCE) try { announceBook.landed(lists.exits); } catch (e) { log({ announceNotNoted: height, error: said(e) }); }
 }
 
+/// The call trace of a transaction, in callTracer's shape: debug_traceTransaction's, else trace_transaction's (for endpoints that serve only that).
+async function traceOf(hash) {
+  try { return await tracer.call('debug_traceTransaction', [hash, { tracer: 'callTracer' }]); } catch (e) {
+    const flat = await tracer.call('trace_transaction', [hash]).catch(() => null);
+    const t = callTraceFromParity(flat);
+    if (!t) throw e;
+    return t;
+  }
+}
+
 /// A block another leader (or this one) landed: read from what the contract received (its own calldata, or the call to it a trace shows),
 /// checked against its Landed event (the public values hash to its `words`, which name its state and note root) and against the lists those words
 /// commit, then replayed by the node, which refuses it unless the replay reaches the state the proof committed. A block that cannot be read so
@@ -202,7 +231,12 @@ async function follow(lg) {
   if (height !== nodeHeight + 1) throw new Error(`block ${height} landed and the node is at ${nodeHeight}: an earlier landing was not read`);
   const tx = await rpc.call('eth_getTransactionByHash', [lg.transactionHash]);
   if (!tx) throw new Error(`the transaction that landed block ${height} is not to be had (${lg.transactionHash})`);
-  const call = await readLand(tx, { state: e.state, noteRoot: e.noteRoot, words: e.words }, { blocks: BLOCKS, traceOf: () => tracer.call('debug_traceTransaction', [lg.transactionHash, { tracer: 'callTracer' }]) });
+  const expect = { state: e.state, noteRoot: e.noteRoot, words: e.words };
+  // the contract's own `Published` log of the block, from the same transaction; a landing made before it existed (or a log that does not
+  // match) is read from its calldata or trace as before
+  const receipt = await rpc.call('eth_getTransactionReceipt', [lg.transactionHash]).catch(() => null);
+  const pub = (receipt?.logs || []).find((x) => String(x.address).toLowerCase() === BLOCKS && x.topics?.[0] === T_PUBLISHED && BigInt(x.topics[1]) === BigInt(height));
+  const call = (pub && publishedLand(pub, expect)) || await readLand(tx, expect, { blocks: BLOCKS, traceOf: () => traceOf(lg.transactionHash) });
   if (!call) throw new Error(`block ${height} was landed by a call this leader cannot read (${lg.transactionHash})`);
   await landedInNode(height, call.publicValues, call.lists);
   archive(height, call.publicValues, call.lists, { ethBlock: num(lg.blockNumber) });
@@ -343,9 +377,33 @@ const exitLedger = makeExitLedger({ rest: Number(env.EXIT_REST_SECS || 300) * 10
 const owedRpc = makeRpc(env.RPC_URL, { retries: 0, timeoutMs: 8_000 });
 /// Whether an address can be paid: the contract pays nothing out to itself or to a token it holds (what it credits them stays with the chain).
 const deadEnd = (to) => [BLOCKS, ...TOKENS].includes(String(to).toLowerCase());
-const owedOf = async (key) => { const { asset, to } = splitKey(key); return deadEnd(to) ? 0n : one('owed', [asset, to], { via: owedRpc }); };
+// A payout costs this leader its gas whatever it pays, and an exit is any spend's to make: one worth less than a payout's gas (PAYOUT_DUST_GAS at
+// the gas price of the last fee quote) is left to its holder, who may send `withdraw` itself; what is owed FEE_TO is paid whatever it is worth.
+// A payout is sent with a gas limit of at most PAYOUT_GAS, and not at all if its estimate is over it.
+const PAYOUT_GAS = Number(env.PAYOUT_GAS || 250_000), DUST_GAS = BigInt(env.PAYOUT_DUST_GAS ?? 100_000);
+let gasPrice = 0n;
+const dustSaid = new Set();
+const owedOf = async (key) => {
+  const { asset, to } = splitKey(key);
+  if (deadEnd(to)) return 0n;
+  const owed = BigInt(await one('owed', [asset, to], { via: owedRpc }));
+  const worth = worthWei(terms, Number(BigInt(asset)), owed);
+  if (owed > 0n && to !== FEE_TO && worth != null && worth < DUST_GAS * gasPrice) {
+    if (dustSaid.size > 10_000) dustSaid.clear();
+    if (!dustSaid.has(key)) { dustSaid.add(key); log({ exitLeft: key, owed: String(owed), why: 'worth less than its payout\'s gas: left to its holder' }); }
+    return 0n;
+  }
+  return owed;
+};
 const payable = (keys) => keys.filter((k) => !deadEnd(splitKey(k).to) || (log({ exitNotPaid: k, why: 'the contract pays nothing out to itself or a token it holds' }), false));
-const payOut = async (key) => { const { asset, to } = splitKey(key); return (await send(BLOCKS, calldata('TacitBlocksV2', 'withdraw', [asset, to]))).transactionHash; };
+const payOut = async (key) => {
+  const { asset, to } = splitKey(key);
+  const data = calldata('TacitBlocksV2', 'withdraw', [asset, to]);
+  // (an ETH payout runs the recipient's code, within the contract's stipend)
+  const est = num(await rpc.call('eth_estimateGas', [{ from: me, to: BLOCKS, data: hexOf(data) }]));
+  if (est > PAYOUT_GAS) throw new Error(`its payout takes ${est} gas, more than PAYOUT_GAS (${PAYOUT_GAS})`);
+  return (await withTxLock(() => sendTx(rpc, KEY, BLOCKS, data, { chainId, gas: Math.min(Math.ceil(est * 1.25), PAYOUT_GAS) }))).transactionHash;
+};
 const ANNOUNCE = env.ANNOUNCE_EXITS !== '0';
 const ANNOUNCE_FILE = join(ARCHIVE, 'announce-book.json');
 const ANNOUNCE_GRACE = Number(env.ANNOUNCE_GRACE_SECS || 120) * 1000, ANNOUNCE_KEEP = Number(env.ANNOUNCE_KEEP_HOURS || 168) * 3600e3;
@@ -392,7 +450,9 @@ async function refreshFee(force = false) {
   if (!force && Date.now() - feeAt < FEE_REFRESH) return;
   feeAt = Date.now();
   const blk = await rpc.call('eth_getBlockByNumber', ['latest', false]);
-  await node('POST', '/fee', quote(terms, { baseFee: BigInt(blk.baseFeePerGas || 0), tipWei: await suggestedTip(rpc), feeTo: FEE_TO }));
+  const tipWei = await suggestedTip(rpc);
+  gasPrice = BigInt(blk.baseFeePerGas || 0) + tipWei;
+  await node('POST', '/fee', quote(terms, { baseFee: BigInt(blk.baseFeePerGas || 0), tipWei, feeTo: FEE_TO }));
 }
 
 // when each waiting entry of the queue was posted (the contract's `queuedAt`, fixed once written), kept until the chain passes the entry
@@ -438,7 +498,7 @@ async function refusal(pv) {
   const posted = new Map(await Promise.all([...new Set([queueDone, done, queueDone + skip - 1])].filter((i) => i >= queueDone && i < queued).map(async (i) => [i, Number(await one('queuedAt', [i]))])));
   const lead = await one('turn', [], { contract: 'ITurns', to: TURNS });
   const caps = await one('capsAt', [BigInt(wordOf(pv, 12)) & 0xffffffffffffffffn]);
-  const c = { frozen, lastLanded, lastTime, queueDone, queued, queuedAt: (i) => posted.get(i), lead, window: WINDOW, forceDelay: FORCE_DELAY, maxForced: MAX_FORCED, overdueSlack: OVERDUE_SLACK, timeWindow: TIME_WINDOW, skipAfter: SKIP_AFTER, caps };
+  const c = { frozen, lastLanded, lastTime, queueDone, queued, queuedAt: (i) => posted.get(i), lead, window: WINDOW, forceDelay: FORCE_DELAY, maxForced: MAX_FORCED, overdueSlack: OVERDUE_SLACK, timeWindow: TIME_WINDOW, skipAfter: Number(await one('skipWait')), caps };
   // (a landing is mined after the Ethereum block the block's time was read from, so never before that time, whatever an endpoint behind says)
   const at = Math.max(await latestTime(), Number(BigInt(wordOf(pv, 12)) & 0xffffffffffffffffn));
   return landRefusal(pv, c, at, me) || landRefusal(pv, c, at + LAND_SLACK, me);
@@ -455,7 +515,9 @@ async function legsAccept(pv, proofs, height, skip = []) {
     if ((await one('verify', [pv, proofs[i]], { contract: 'IBlockVerifier', to: leg })) === 1n) continue;
     const named = await rpc.call('eth_call', [{ to: leg, data: hexOf(calldataOf('SP1_VERIFIER_HASH()', [], [])) }, 'latest']).catch(() => null);
     const version = named && bytesOf(named).length === 32 ? hexOf(bytesOf(named).subarray(0, 4)) : null, begins = hexOf(bytesOf(proofs[i]).subarray(0, 4));
-    throw new Error(`verifier ${i} does not accept block ${height}'s proof` + (version && begins !== version ? ` (it begins ${begins}; the leg's SP1 verifier takes proofs that begin ${version}, its VERIFIER_HASH)` : ''));
+    const e = new Error(`verifier ${i} does not accept block ${height}'s proof` + (version && begins !== version ? ` (it begins ${begins}; the leg's SP1 verifier takes proofs that begin ${version}, its VERIFIER_HASH)` : ''));
+    e.refused = true;
+    throw e;
   }
 }
 
@@ -478,6 +540,12 @@ async function step() {
   await payExits();
   if (!restored) { restored = true; log({ restored: await node('POST', '/restore', {}).catch((e) => ({ error: said(e) })) }); }
   await refreshFee().catch((e) => log({ feeNotQuoted: said(e) }));
+  // a block already proven is landed before any other is built
+  if (held) {
+    if (held.height === nodeHeight + 1 && (await one('state')) === wordOf(held.pv, 0)) return landHeld();
+    log({ heldLetGo: held.height, why: 'the chain has moved past the state it was built on' });
+    held = null;
+  }
   const [done, queued, lastLanded, lastTime] = (await Promise.all([one('queueDone'), one('queued'), one('lastLanded'), one('lastTime')])).map(Number);
   const blk = await rpc.call('eth_getBlockByNumber', ['latest', false]);
   // the block's time: the latest Ethereum block's, never earlier than the last block named
@@ -487,14 +555,15 @@ async function step() {
   const caps = capsOf(await one('capsAt', [now]));
   if (caps.join() !== capsGiven) { await node('POST', '/caps', { caps }); capsGiven = caps.join(); log({ caps }); }
   const { ready } = await node('GET', `/mempool?safeUntil=${now + RECLAIM_MARGIN}`);
-  // the queue's entries this block takes: a few at a time as they come, oldest first, and always every one the contract needs it to
+  // the queue's entries this block takes: oldest first, every one read up to MAX_FORCED (or FORCED_PER_BLOCK a block as they come), and always
+  // every one the contract may need it to by the latest it may land
   let take = 0, skip = 0, overdue = 0, late = false;
   if (queued > done) {
     let at = await queuedAts(done, Math.min(queued - done, MAX_FORCED));
-    // a chain stuck by the contract's rule (nothing landed for SKIP_AFTER while the first entry no block reached waited overdue for all of it)
+    // a chain stuck by the contract's rule (nothing landed for `skipWait()`, SKIP_AFTER doubled for each block of a run that passed entries over, while the first entry no block reached waited overdue for all of it)
     // is held by an entry no block can read: this block passes over every entry overdue by its time, unread, and takes the rest as usual (its
     // honest spends go back to the mempool once it lands, and a deposit one would have taken in stays pending, its refund address's)
-    if (stuckAt({ done, queued, queuedAt: (i) => at.get(i), lastLanded, now, forceDelay: FORCE_DELAY, skipAfter: SKIP_AFTER })) {
+    if (stuckAt({ done, queued, queuedAt: (i) => at.get(i), lastLanded, now, forceDelay: FORCE_DELAY, skipAfter: Number(await one('skipWait')) })) {
       while (done + skip < queued) {
         if (!at.has(done + skip)) at = await queuedAts(done, Math.min(queued - done, skip + 256));
         if (at.get(done + skip) + FORCE_DELAY > now) break;
@@ -505,9 +574,13 @@ async function step() {
     const queuedAt = (i) => at.get(i);
     // the contract judges an entry overdue by the block's time or by the clock less OVERDUE_SLACK, whichever is later: one that may be overdue by
     // the landing is taken now (of those after any passed over, which do not count toward MAX_FORCED)
-    const plan = queueTake({ done: done + skip, queued, queuedAt, now, forceDelay: FORCE_DELAY, maxForced: MAX_FORCED, perBlock: FORCED_PER_BLOCK, softAge: FORCED_SOFT, margin: Math.max(0, LAND_MARGIN - OVERDUE_SLACK) });
-    ({ overdue } = plan);
-    take = skip + plan.take;
+    const margin = Math.max(0, LAND_MARGIN - OVERDUE_SLACK), first = done + skip, avail = Math.min(queued - first, MAX_FORCED);
+    const plan = queueTake({ done: first, queued, queuedAt, now, forceDelay: FORCE_DELAY, maxForced: MAX_FORCED, perBlock: FORCED_PER_BLOCK, softAge: FORCED_SOFT, margin });
+    while (overdue < avail && queuedAt(first + overdue) + FORCE_DELAY <= now + margin) overdue++;
+    // (an entry whose Forced event is not read yet waits for the next block unless it is due: a due one must be among the events read)
+    let read = 0;
+    while (read < avail && forced.has(first + read)) read++;
+    take = skip + Math.max(overdue, Math.min(plan.take, read));
     late = backlogged({ done, queued, queuedAt, now, forceDelay: FORCE_DELAY, window: WINDOW });
     for (let i = done; i < done + take; i++) if (!forced.has(i)) throw new Error(`queue entry ${i} is not among the events read`);
   }
@@ -531,7 +604,20 @@ async function step() {
   const excludeDeposits = [...skipDeposits].map(unkept);
   skipDeposits.clear();
   const passedOver = Array.from({ length: skip }, (_, k) => forced.get(done + k).payload);
-  const built = await node('POST', '/build', { time: now, feeTo: FEE_TO, caps, take, skip, max: MAX_SPENDS, maxBytes: LAND_BYTES - PROOF_BYTES, safeUntil: now + RECLAIM_MARGIN, excludeDeposits });
+  const ask = { time: now, feeTo: FEE_TO, caps, take, skip, max: MAX_SPENDS, maxBytes: LAND_BYTES - PROOF_BYTES, safeUntil: now + RECLAIM_MARGIN, excludeDeposits };
+  let built;
+  try {
+    built = await node('POST', '/build', ask);
+  } catch (e) {
+    // a queue entry the block program stops on (a panic) is one no block that reads it can be proven with: this block reads only the entries
+    // before it when every one the contract needs it to read is among them; else nothing is built until the chain is stuck and it is passed over
+    const stops = /the queue's entry (\d+) stops the block program/.exec(String(e?.message || ''));
+    const cut = stops ? Number(stops[1]) - done : -1;
+    if (!(cut >= skip + overdue && cut < take)) throw e;
+    log({ queueEntryStops: done + cut, readingOnly: cut - skip });
+    take = cut;
+    built = await node('POST', '/build', { ...ask, take });
+  }
   if (ANNOUNCE) announceBook.take(built.announces);
   const height = nodeHeight + 1, pv = built.publicValues;
   log({ built: height, spends: built.includes.length, queueTaken: take, queueDue: overdue, deposits: bytesOf(built.lists.deposits).length / DEPOSIT_LEN, ...(skip ? { passedOver: skip } : {}), ...(late ? { backlogged: true } : {}) });
@@ -541,42 +627,74 @@ async function step() {
   const early = await depositsGone(built.lists, now + RECLAIM_MARGIN);
   if (someGone(early)) return forget(early, height);
   mkdirSync(PROVE_DIR, { recursive: true });
-  const proofs = await proveBoth({ ziren: PROVER_ZIREN, sp1: PROVER_SP1, input: built.input, publicValues: pv, dir: PROVE_DIR, height, timeoutMs: PROVE_MS, env });
+  const proofs = await proveBoth({ ziren: PROVER_ZIREN, sp1: PROVER_SP1, input: built.input, publicValues: pv, dir: PROVE_DIR, height, timeoutMs: PROVE_MS, env: PROVER_ENV });
   log({ proven: height });
+  // (the settlement calls are read now: a later proving at this height writes its own in their place)
+  const calls = ZIREN_LAND === 'builtin' ? settlement(height, proofs[0], zirenDigest(pv)) : null;
+  held = { height, pv, built, proofs, passedOver, now, calls, progress: { outs: [], mined: 0 }, failed: 0 };
+  return landHeld();
+}
+
+// A block proven and not landed, kept while `land` may take it: on the state it was built on, within TIME_WINDOW of its time, every deposit it
+// takes in still pending. A settlement or landing transaction that failed is tried again on the next step, from where the settlement got to,
+// never by proving the block again; it is let go once `land` would refuse it, another block lands, a leg refuses its proof, or its
+// transactions have failed HELD_TRIES times.
+let held = null;
+const HELD_TRIES = 6;
+function heldFailed(h, what, e) {
+  h.failed++;
+  log({ heldFailed: h.height, what, failed: h.failed, error: said(e), ...(h.failed >= HELD_TRIES ? { lettingGo: true } : {}) });
+  if (h.failed >= HELD_TRIES && held === h) held = null;
+}
+
+/// Settles and lands the held block, then lets go of what it took.
+async function landHeld() {
+  const h = held, { height, pv, built, proofs, passedOver } = h;
+  const short = landCover({ have: await rpc.call('eth_getBalance', [me, 'latest']), base: BigInt((await rpc.call('eth_getBlockByNumber', ['latest', false])).baseFeePerGas || 0), tip: await suggestedTip(rpc), gas: LAND_GAS });
+  if (short) {
+    if (Date.now() - lowGasAt > 60_000) { lowGasAt = Date.now(); log({ lowGas: me, have: String(short.have), need: String(short.need), waiting: 'the leader wallet cannot pay for a landing' }); }
+    return;
+  }
   // with a landing step the hash leg is verified before `land`, which passes it an empty proof
   const landProofs = ZIREN_LAND ? ['0x', proofs[1]] : proofs;
+  const letGo = () => { if (held === h) held = null; return null; };
   const receipt = await withTxLock(async () => {
-    if ((await one('state')) !== wordOf(pv, 0)) { log({ stale: height, waiting: 'another block landed while this one was proven' }); return null; }
+    if ((await one('state')) !== wordOf(pv, 0)) { log({ stale: height, waiting: 'another block landed while this one was proven' }); return letGo(); }
     // what `land` would refuse is found before the hash leg's landing step is paid for, and again right before `land`: a deposit gone while the
     // block was proven, whose turn it is, the block's time, the queue it reaches, and a proof another leg refuses
     const proven = await depositsGone(built.lists, (await latestTime()) + LAND_SLACK);
-    if (someGone(proven)) { await forget(proven, height); return null; }
+    if (someGone(proven)) { letGo(); await forget(proven, height); return null; }
     const refused = await refusal(pv);
-    if (refused) { log({ stale: height, waiting: `land would refuse it for ${refused}`, provenInSecs: (await latestTime()) - now }); again = true; return null; }
-    await legsAccept(pv, landProofs, height, ZIREN_LAND ? [0] : []);
+    if (refused) { log({ stale: height, waiting: `land would refuse it for ${refused}`, provenInSecs: (await latestTime()) - h.now }); again = true; return letGo(); }
+    // (a leg that refuses the proof refuses it for good; a read that failed is tried again on the next step)
+    try { await legsAccept(pv, landProofs, height, ZIREN_LAND ? [0] : []); } catch (e) { if (e.refused) letGo(); throw e; }
     const digest = zirenDigest(pv);
-    if (ZIREN_LAND && !(await zirenVerified(rpc, zirenVerifier, digest))) {
-      await zirenLand({
-        command: ZIREN_LAND, proof: proofs[0], publicValues: pv, verifier: zirenVerifier, dir: PROVE_DIR, height, timeoutMs: ZIREN_LAND_MS, env,
-        builtin: () => settle({ rpc, send: sendNow, from: me, verifier: zirenVerifier, calls: settlement(height, proofs[0], digest), log }),
-        verified: () => zirenVerified(rpc, zirenVerifier, digest),
-      });
+    const verified = () => zirenVerified(rpc, zirenVerifier, digest);
+    if (ZIREN_LAND && !(await verified())) {
+      try {
+        await zirenLand({
+          command: ZIREN_LAND, proof: proofs[0], publicValues: pv, verifier: zirenVerifier, dir: PROVE_DIR, height, timeoutMs: ZIREN_LAND_MS, env: PROVER_ENV,
+          builtin: () => settle({ rpc, send: sendNow, from: me, verifier: zirenVerifier, calls: h.calls, log, verified, progress: h.progress }),
+          verified,
+        });
+      } catch (e) { heldFailed(h, 'settlement', e); throw e; }
     }
     // every leg not dropped must accept, as `land` will ask it
     await legsAccept(pv, landProofs, height);
     // right before the landing: every deposit it takes in is still pending, and cannot be reclaimed before the landing is mined
     const gone = await depositsGone(built.lists, (await latestTime()) + LAND_SLACK);
-    if (someGone(gone)) { await forget(gone, height); return null; }
+    if (someGone(gone)) { letGo(); await forget(gone, height); return null; }
     // (in the leader's window, while an entry is backlogged, only a landing that reaches past it lands: the next block takes it)
     const refusedNow = await refusal(pv);
-    if (refusedNow) { log({ stale: height, waiting: `land would refuse it for ${refusedNow}` }); again = true; return null; }
+    if (refusedNow) { log({ stale: height, waiting: `land would refuse it for ${refusedNow}` }); again = true; return letGo(); }
     const data = landCalldata(pv, landProofs, built.lists);
-    if (!fitsMempool(data.length)) { log({ landTooLarge: height, bytes: data.length, waiting: 'a landing must be one transaction of the public mempool (LAND_BYTES)' }); return null; }
+    if (!fitsMempool(data.length)) { log({ landTooLarge: height, bytes: data.length, waiting: 'a landing must be one transaction of the public mempool (LAND_BYTES)' }); return letGo(); }
     try {
       return await sendNow(BLOCKS, data);
-    } catch (e) { log({ landFailed: height, error: said(e) }); return null; }
+    } catch (e) { log({ landFailed: height, error: said(e) }); heldFailed(h, 'landing', e); return null; }
   });
   if (!receipt) { firstSeen = null; return; }
+  letGo();
   log({ landed: height, tx: receipt.transactionHash, gas: num(receipt.gasUsed) });
   archive(height, pv, built.lists, { ethBlock: num(receipt.blockNumber), includes: built.includes });
   // (a landed block's input and proofs are not needed again: the archive holds what it published)
@@ -624,8 +742,13 @@ function seedKeeper(turns) {
 async function main() {
   chainId = num(await rpc.call('eth_chainId'));
   [WINDOW, FORCE_DELAY, RECLAIM_AFTER, MAX_FORCED, VERIFIER_COUNT, OVERDUE_SLACK, TIME_WINDOW, SKIP_AFTER] = (await Promise.all(['WINDOW', 'FORCE_DELAY', 'RECLAIM_AFTER', 'MAX_FORCED', 'VERIFIER_COUNT', 'OVERDUE_SLACK', 'TIME_WINDOW', 'SKIP_AFTER'].map((n) => one(n)))).map(Number);
+  // a block lands at most TIME_WINDOW after its time: a deposit it takes in must outlast that, and every queue entry that may be overdue by then is
+  // taken
+  RECLAIM_MARGIN ??= TIME_WINDOW;
+  LAND_MARGIN ??= TIME_WINDOW;
   TURNS = await one('TURNS');
-  TOKENS = (await Promise.all(['TAC', 'DAI', 'WSTETH', 'tacToken'].map((n) => one(n)))).map((a) => String(a).toLowerCase());
+  // (SWITCHED_TAC is where `switchTac` puts TAC's successor: the contract pays nothing out to it before the switch either)
+  TOKENS = (await Promise.all(['TAC', 'DAI', 'WSTETH', 'tacToken', 'SWITCHED_TAC'].map((n) => one(n)))).map((a) => String(a).toLowerCase());
   if (deadEnd(FEE_TO)) throw new Error(`FEE_TO ${FEE_TO} is the contract or a token it holds: a landing that names it is refused`);
   // the caps the contract holds now, in value units, which the node judges spends by until the first step gives it those of a block's time
   const caps = capsOf(await one('caps'));
@@ -639,7 +762,7 @@ async function main() {
     if (shrink) { zirenVerifier = shrink; shrinkCodehash = await one('SHRINK_CODEHASH', [], { contract: 'ZirenBlockVerifier', to: leg }); }
     if (!zirenVerifier) throw new Error('verifier 0 names no entry (SHRINK()): ZIREN_VERIFIER names the contract its landing step settles on');
   }
-  const child = spawn(NODE_BIN, ['serve', String(chainId), `${BLOCKS}@${NODE_ADDR}`], { stdio: ['ignore', 'inherit', 'inherit'], env: nodeEnv(env, { TACIT_NODE_CAPS: caps.join(',') }) });
+  const child = spawn(NODE_BIN, ['serve', String(chainId), `${BLOCKS}@${NODE_ADDR}`], { stdio: ['ignore', 'inherit', 'inherit'], env: nodeEnv(env, { TACIT_NODE_CAPS: caps.join(','), TACIT_NODE_ADMIN: ADMIN }) });
   child.on('exit', (c) => { log({ nodeExited: c }); stopAll(); process.exit(1); });
   const stop = () => { child.kill(); stopAll(); };
   process.on('exit', stop);

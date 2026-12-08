@@ -6,6 +6,7 @@ import {DeployTacitBlocksV2} from "../script/DeployTacitBlocksV2.s.sol";
 import {TacitBlocksV2} from "../src/TacitBlocksV2.sol";
 import {TacitV2Boxes} from "../src/TacitV2Boxes.sol";
 import {FixedTurns} from "../src/FixedTurns.sol";
+import {TacitSeatsV2} from "../src/TacitSeatsV2.sol";
 import {TacitV2Hasher} from "../src/TacitV2Hasher.sol";
 
 interface ICreateXView {
@@ -53,14 +54,44 @@ contract DeployTacitBlocksV2ForkTest is Test {
             address(new TacitV2Hasher()).codehash
         );
         c.shrink = entry;
+        // (the fixture's immutables are blank, so its kernel list is a stand-in: one plain kernel)
+        address kernel = address(new FixedTurns(address(1)));
+        vm.mockCall(entry, abi.encodeWithSignature("kernelCount()"), abi.encode(uint256(1)));
+        vm.mockCall(entry, abi.encodeWithSignature("kernels(uint256)", uint256(0)), abi.encode(kernel));
+        c.code = script.compiledCode();
+        c.code.zirenKernels = script.zirenKernels(entry);
         c.relation = bytes32(uint256(0x5bd));
-        c.emptyRoot = bytes32(uint256(0xe0));
+        c.emptyRoot = script.emptyNoteRoot(address(new TacitV2Hasher()));
         c.caps = [uint256(10 ether), 100_000 ether, 25_000 ether, 10 ether];
         c.window = 600;
         c.forceDelay = 1 hours;
+        c.minForcedLen = 65_536;
         c.leader = leader;
         c.create3 = true;
         c.places = script.readPlaces(vm.readFile("script/create3.json"));
+    }
+
+    function test_fork_mainnetTurnsDefaultToSeatsWithTheHouse() public {
+        // with none of HOUSE, LEADER and TURNS set, the config on mainnet deploys TacitSeatsV2 on the live seats' terms
+        DeployTacitBlocksV2.Config memory h = c;
+        h.leader = address(0);
+        h.house = 0x841d93ae315E3D9AF5Fd98C09299CA62148Ff65d;
+        h.houseSeats = 10;
+        address live = 0x00000000001F703eAE70De3B528213E4802790Fb;
+        (, bytes memory r) = live.staticcall(abi.encodeWithSignature("SEAT()"));
+        h.seatStake = abi.decode(r, (uint256));
+        (, r) = live.staticcall(abi.encodeWithSignature("SLOT_BLOCKS()"));
+        h.slotBlocks = abi.decode(r, (uint256));
+        DeployTacitBlocksV2.Deployed memory d = script.deploy(h);
+        TacitSeatsV2 seats = TacitSeatsV2(d.turns);
+        assertEq(address(d.chain.TURNS()), d.turns);
+        assertEq(d.turns, c.places.turns.addr);
+        assertEq(seats.HOUSE(), h.house);
+        assertEq(seats.HOUSE_SEATS(), 10);
+        assertEq(address(seats.TAC()), c.tac);
+        assertEq(seats.SEAT(), 1000 ether);
+        assertEq(seats.SLOT_BLOCKS(), 50);
+        assertEq(seats.turn(), h.house, "the house leads an empty draw");
     }
 
     function test_fork_theScriptDeploysAndWiresEverything() public {
@@ -135,6 +166,16 @@ contract DeployTacitBlocksV2ForkTest is Test {
         script.deploy(bad);
 
         bad = c;
+        bad.emptyRoot = bytes32(uint256(0xe0));
+        vm.expectRevert(bytes("EMPTY_ROOT: not the empty note tree's root"));
+        script.deploy(bad);
+
+        bad = c;
+        bad.forceDelay = 49 minutes;
+        vm.expectRevert(bytes("FORCE_DELAY: under TIME_WINDOW - OVERDUE_SLACK"));
+        script.deploy(bad);
+
+        bad = c;
         bad.live = c.dai;
         vm.expectRevert(bytes("live chain: not the one whose TAC is the chain's"));
         script.deploy(bad);
@@ -167,7 +208,7 @@ contract DeployTacitBlocksV2ForkTest is Test {
 
         bad = c;
         bad.turns = address(0x7);
-        vm.expectRevert(bytes("set one of TURNS and LEADER"));
+        vm.expectRevert(bytes("set one of HOUSE, LEADER and TURNS"));
         script.deploy(bad);
 
         bad = c;

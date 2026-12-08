@@ -16,14 +16,16 @@ interface ITacitV2Hasher {
     /// @notice The first half of the permutation of a ‖ b (`tacit_spend_v2::compress`), the note tree's node.
     function compress(bytes32 a, bytes32 b) external pure returns (bytes32);
 
-    /// @notice A note owner's key: compress(secret, [1, 0, …]) (`owner_of`).
-    function ownerOf(bytes32 secret) external pure returns (bytes32);
+    /// @notice A note owner's key from its bind key and its nullifier key: compress(compress(bindKey, [4, 0, …]), nullifierKey)
+    ///         (`owner_from(bind_hash(bind), nk)`).
+    function ownerOf(bytes32 bindKey, bytes32 nullifierKey) external pure returns (bytes32);
 
-    /// @notice A note's leaf: compress(owner, [rho0, rho1, rho2, asset, value as four 16-bit limbs, least first]) (`leaf`).
-    function leaf(bytes32 owner, uint256[3] calldata rho, uint256 asset, uint256 value) external pure returns (bytes32);
+    /// @notice A note's leaf: compress(compress(owner, [rho3, rho4, rho5, 5, 0, …]), [rho0, rho1, rho2, asset, value as four 16-bit
+    ///         limbs, least first]) (`leaf`).
+    function leaf(bytes32 owner, uint256[6] calldata rho, uint256 asset, uint256 value) external pure returns (bytes32);
 
-    /// @notice A note's nullifier: compress(secret, [2, index mod 2^16, index / 2^16, 0, …]) (`nullifier`).
-    function nullifier(bytes32 secret, uint256 index) external pure returns (bytes32);
+    /// @notice A note's nullifier: compress(nullifierKey, [2, index mod 2^16, index / 2^16, 0, …]) (`nullifier`).
+    function nullifier(bytes32 nullifierKey, uint256 index) external pure returns (bytes32);
 
     /// @notice The root a leaf at `index` reaches through its 32 siblings, bottom up (bit d of the index: the node is the right child).
     function noteRoot(bytes32 leaf_, uint256 index, bytes32[32] calldata siblings) external pure returns (bytes32);
@@ -255,9 +257,20 @@ contract TacitV2Hasher {
                 y := x
             }
 
+            // compress(compress(owner, [rho3, rho4, rho5, 5, 0, 0, 0, 0]), [rho0, rho1, rho2, asset, value's four limbs])
             function leafOf(owner, rhoAt, asset, value) -> l {
                 if gt(value, 0xffffffffffffffff) { fail() }
                 put(owner, 0x80)
+                mstore(0x180, element(calldataload(add(rhoAt, 0x60))))
+                mstore(0x1a0, element(calldataload(add(rhoAt, 0x80))))
+                mstore(0x1c0, element(calldataload(add(rhoAt, 0xa0))))
+                mstore(0x1e0, 5)
+                mstore(0x200, 0)
+                mstore(0x220, 0)
+                mstore(0x240, 0)
+                mstore(0x260, 0)
+                permute()
+                put(digest(), 0x80)
                 mstore(0x180, element(calldataload(rhoAt)))
                 mstore(0x1a0, element(calldataload(add(rhoAt, 0x20))))
                 mstore(0x1c0, element(calldataload(add(rhoAt, 0x40))))
@@ -285,9 +298,9 @@ contract TacitV2Hasher {
                 y := digest()
             }
 
-            function nullifierOf(secret, index) -> n {
+            function nullifierOf(nk, index) -> n {
                 if gt(index, 0xffffffff) { fail() }
-                n := tagged(secret, 2, and(index, 0xffff), shr(16, index))
+                n := tagged(nk, 2, and(index, 0xffff), shr(16, index))
             }
 
             // the root above leaf l at index through the 32 siblings in calldata from at
@@ -409,13 +422,13 @@ contract TacitV2Hasher {
                 args(2)
                 ret(compress(calldataload(0x04), calldataload(0x24)))
             }
-            case 0x7dd56411 {
-                args(1)
-                ret(tagged(calldataload(0x04), 1, 0, 0))
+            case 0xa67e84b1 {
+                args(2)
+                ret(compress(tagged(calldataload(0x04), 4, 0, 0), calldataload(0x24)))
             }
-            case 0xac87baef {
-                args(6)
-                ret(leafOf(calldataload(0x04), 0x24, calldataload(0x84), calldataload(0xa4)))
+            case 0xed7f3d79 {
+                args(9)
+                ret(leafOf(calldataload(0x04), 0x24, calldataload(0xe4), calldataload(0x104)))
             }
             case 0x37d77b09 {
                 args(2)

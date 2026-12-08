@@ -152,7 +152,7 @@ fn world() -> World {
     let s1 = sham(&w.alice.send(&tac, &w.bob.address().clone(), 1_000_000_000, tac.least_fee()).unwrap());
     let e1 = sham(&w.alice.exit(&eth, OUT_TO, 100_000_000, eth.least_fee()).unwrap());
     let s2 = sham(&w.bob.send(&eth, &w.alice.address().clone(), 50_000_000, eth.fee_for_tip(500, true).unwrap()).unwrap());
-    assert_eq!((fee_of(&s1), fee_of(&e1), fee_of(&s2)), (200_000, 1_000, 1_501), "at a rate of one a share is a unit, and a tip carries the exit fee");
+    assert_eq!((fee_of(&s1), fee_of(&e1), fee_of(&s2)), (1_000_000, 1_000, 1_501), "at a rate of one a share is a unit, and a tip carries the exit fee");
     w.leader.land::<Checked>(&[&s1, &e1, &s2], &[]).unwrap();
     let mut exits = vec![blk::exit_record(&blk::ETH_ASSET, 99_900_000, &OUT_TO), blk::exit_record(&blk::ETH_ASSET, 500, &TIPS)];
     exits.sort();
@@ -244,15 +244,17 @@ fn fixed_vectors() {
     let a = keys.address();
     let h = |b: &[u8]| hex(&sha256(&[b]));
     let secret = keys.secret.map(|x| x.to_string()).join(" ");
-    assert_eq!(secret, "314271485 95950990 617308498 1058280305 1040233979 1803321624 1080527644 1542096777");
+    assert_eq!(secret, "114972297 679666205 2062615749 445999138 541355406 880564598 908948928 1737438543");
+    let bind = keys.bind.map(|x| x.to_string()).join(" ");
+    assert_eq!(bind, "1735529567 73867338 2110205090 931777025 565864425 1108492355 1272220913 1815691032");
     assert_eq!(hex(a.scan_key()), "0349aeef329bbc7c14fdc0196e7bd03e5cc7091ad57e667b7e551a41e033e0f7e0");
     assert_eq!(h(a.kem_key()), "c8d24b2ecc93fd0d604580a1dd786ab3f2b2a2189ec587c6ab65ec93b11bf4be");
-    assert_eq!(hex(&word_of(&keys.owner)), "312cc4fa1ae9a62312280e133e9c186f635ad5d84c89db627e0d42426dd834f7");
-    assert_eq!(h(&a.to_bytes()), "194fba95fa60e8b1960cbef7d73ca5b241c8152b5f17f27704d96ddab321956e");
+    assert_eq!(hex(&word_of(&keys.owner)), "2bc5fe2d0912d52f50ad1e5e46d675072d7d8d0c1444e91f1f048b9029650fbb");
+    assert_eq!(h(&a.to_bytes()), "e83cde10c5a6712de925a275bb89b91e3be4d2e0dfd9137109ddd7c3f60b894e");
     let (memo, s) = seal(a, 123_456_789, &[9; 32]);
     assert_eq!(h(&memo), "ba94c79957943bc37deda2b52029fcd42af850324c1b90ca8ae4e65d0da66cb6");
     assert_eq!(hex(&s), "b489e3b979e4169bb799880add27c00db7b7eb95d9386156a639ea50de07481d");
-    assert_eq!(rho(&s).map(|x| x.to_string()).join(" "), "919729587 781732240 2119997164");
+    assert_eq!(rho(&s).map(|x| x.to_string()).join(" "), "1313430864 898661114 750883697 1732845639 273322 523432557");
 }
 
 // ──────────────────── keys and addresses ────────────────────
@@ -264,7 +266,9 @@ fn keys_come_from_the_seed_alone() {
     assert_eq!((a.secret, a.spend_key), (again.secret, again.spend_key));
     assert_ne!(a.address(), b.address());
     assert_ne!(a.secret, b.secret);
-    assert_eq!(a.owner, tacit_spend_v2::owner_of(&a.secret));
+    assert_eq!(a.owner, tacit_spend_v2::owner_of(&a.bind, &a.secret));
+    assert_eq!(a.nk, tacit_spend_v2::nullifier_key(&a.secret));
+    assert!(a.bind != a.secret && a.bind != b.bind);
     assert_eq!(a.address().kem_key().len(), 1184);
 }
 
@@ -405,7 +409,7 @@ fn each_wallet_finds_its_own_notes_and_no_others() {
     assert!(a.is_disjoint(&b) && a.is_disjoint(&c) && b.is_disjoint(&c));
     assert_eq!(a.len() + b.len() + c.len(), w.leader.state.notes.len as usize);
     // what each holds, in shares; the zero-value notes are deposits' and exits' second outputs
-    assert_eq!(values(&w.alice, TAC), vec![(0, false), (0, false), (99_800_000, false), (500_000_000, true), (600_000_000, true)]);
+    assert_eq!(values(&w.alice, TAC), vec![(0, false), (0, false), (99_000_000, false), (500_000_000, true), (600_000_000, true)]);
     assert_eq!(values(&w.alice, ETH), vec![(0, false), (0, false), (50_000_000, false), (199_999_000, false), (300_000_000, true)]);
     assert_eq!(values(&w.bob, ETH), vec![(0, false), (60_000_000, false), (149_998_499, false), (200_000_000, true)]);
     let bob_tac = values(&w.bob, TAC);
@@ -419,7 +423,7 @@ fn each_wallet_finds_its_own_notes_and_no_others() {
         assert_eq!(x.height(), 3);
         for n in x.notes() {
             assert_eq!(word_of(&tree::root_of(&digest_of(&n.leaf).unwrap(), n.position, n.path())), w.leader.state.notes.root);
-            assert_eq!(n.nullifier, word_of(&nullifier(&x.keys.secret, n.position as u32)));
+            assert_eq!(n.nullifier, word_of(&nullifier(&x.keys.nk, n.position as u32)));
         }
     }
     // the spent marks are the published nullifiers: Alice's three, Bob's two, Carol's one
@@ -972,7 +976,7 @@ fn an_exodus_pays_every_unspent_note_and_no_spent_one() {
         let calls = w.exodus_exit_calls(&exits, EXODUS_TO[0], EXODUS_TO[0]).unwrap();
         assert_eq!(calls.len(), exits.len().div_ceil(exodus::EXITS_PER_CALL));
         for (c, chunk) in calls.iter().zip(exits.chunks(exodus::EXITS_PER_CALL)) {
-            assert_eq!(c.len(), 4 + 32 * 3 + 73 * 32 * chunk.len());
+            assert_eq!(c.len(), 4 + 32 * 3 + 76 * 32 * chunk.len());
         }
     }
     assert!(spent >= 9 && zero >= 6, "the world spends notes and makes zero-value ones: {spent} spent, {zero} of no value");
@@ -988,6 +992,46 @@ fn an_exodus_pays_every_unspent_note_and_no_spent_one() {
 /// A wallet builds exits only against the frozen state it has scanned to, and only with witnesses that show each nullifier absent:
 /// a wallet a block behind, a witness from an older tree, one that points at a spent nullifier or none at all are refused. The
 /// commitment and the bind name an address an exit may pay, from a wallet made for its landing contract.
+/// What a frozen chain says once the wallet's commitment there (made at `committed`) is a day old: the reading `exodus_bind_call` takes.
+fn settled(l: &Lander, committed: u64) -> exodus::CommitRead {
+    exodus::CommitRead { chain_id: l.chain_id, lander: l.lander, committed, now: committed + 86_400, frozen: true }
+}
+
+/// What a `bind` reveals, the bind key and the nullifier key, spends none of the wallet's notes: with every other part of an
+/// unspent note's witness, the spend relation refuses each of them (or a hash of one) in the spend secret's place, and the bind key
+/// alone names none of the note's nullifier. The wallet's own secret spends it; and the exodus that reveals them pays the note out
+/// (`an_exodus_pays_every_unspent_note_and_no_spent_one`; the fixture's run on the contract, `TacitBlocksV2ExodusE2E.t.sol`).
+#[test]
+fn a_revealed_bind_key_spends_nothing() {
+    use p3_field::PrimeCharacteristicRing;
+    use tacit_spend_v2::{bind_hash, check, nullifier_key, Input, Statement, F};
+    let x = exodus_world();
+    let alice = &x.ws[0];
+    let frozen = x.frozen();
+    let (bk, nk) = alice.exodus_keys();
+    let (bind, nk) = (digest_of(&bk).unwrap(), digest_of(&nk).unwrap());
+    assert_eq!(nk, nullifier_key(&alice.keys.secret));
+    assert_ne!(word_of(&alice.keys.secret), word_of(&nk));
+    let n = alice.exodus_notes().next().unwrap();
+    let root = digest_of(&frozen.note_root).unwrap();
+    let st = Statement::of(&[None, None], &[None, None], root, [F::ZERO; 8], F::from_u32(n.asset), 0, n.value, 0);
+    let spend_with = |spend: Digest| {
+        let input = Input { spend, bind_hash: bind_hash(&bind), rho: n.rho, value: n.value, index: n.position as u32, path: *n.path() };
+        let inputs = [Some(input), None];
+        let s = Statement { nf: [digest_of(&n.nullifier).unwrap(), [F::ZERO; 8]], ..st.clone() };
+        check(&inputs, &[None, None], &s)
+    };
+    assert!(spend_with(alice.keys.secret).is_ok(), "the spend secret spends the note");
+    for guess in [bind, nk, bind_hash(&bind), alice.keys.owner] {
+        assert!(spend_with(guess).is_err());
+    }
+    // the bind key, its hash or the owner key names no nullifier of the note; the nullifier key does, which the exit needs
+    for k in [bind, bind_hash(&bind), alice.keys.owner] {
+        assert_ne!(word_of(&nullifier(&k, n.position as u32)), n.nullifier);
+    }
+    assert_eq!(word_of(&nullifier(&nk, n.position as u32)), n.nullifier);
+}
+
 #[test]
 fn an_exodus_needs_the_frozen_state_and_true_witnesses() {
     let x = exodus_world();
@@ -1010,34 +1054,57 @@ fn an_exodus_needs_the_frozen_state_and_true_witnesses() {
 
     let l = lander();
     for to in [l.lander, l.tac, l.switched_tac, l.dai, l.wsteth, l.boxes, [0; 20]] {
-        assert!(alice.exodus_commitment(to).is_err() && alice.exodus_bind_call(to).is_err());
+        assert!(alice.exodus_commitment(to).is_err() && alice.exodus_bind_call(to, &[], &[settled(&l, 1)]).is_err());
     }
     assert!(Wallet::new(&[1; 32], chain()).exodus_commitment(EXODUS_TO[0]).is_err(), "a wallet not made for its landing contract");
     let c = alice.exodus_commitment(EXODUS_TO[0]).unwrap();
-    assert_eq!(c, crate::boxes::keccak(&[&[[0u8; 12].as_slice(), &l.lander].concat(), &alice.exodus_secret(), &[[0u8; 12].as_slice(), &EXODUS_TO[0]].concat()]));
+    let (bk, nk) = alice.exodus_keys();
+    assert_eq!(c, crate::boxes::keccak(&[&[[0u8; 12].as_slice(), &l.lander].concat(), &bk, &nk, &[[0u8; 12].as_slice(), &EXODUS_TO[0]].concat()]));
     assert_ne!(c, alice.exodus_commitment(EXODUS_TO[1]).unwrap());
     assert_ne!(c, x.ws[1].exodus_commitment(EXODUS_TO[0]).unwrap());
     assert_eq!(alice.exodus_commit_call(EXODUS_TO[0]).unwrap().len(), 36);
-    let bind = alice.exodus_bind_call(EXODUS_TO[0]).unwrap();
-    assert_eq!((bind.len(), &bind[4..36], &bind[48..]), (68, alice.exodus_secret().as_slice(), EXODUS_TO[0].as_slice()));
+    let bind = alice.exodus_bind_call(EXODUS_TO[0], &[], &[settled(&l, 1)]).unwrap();
+    assert_eq!((bind.len(), &bind[4..36], &bind[36..68], &bind[80..]), (100, bk.as_slice(), nk.as_slice(), EXODUS_TO[0].as_slice()));
     // the selectors are the contract's, as `cast sig` gives them
     assert_eq!(hex(&alice.exodus_commit_call(EXODUS_TO[0]).unwrap()[..4]), "f14fcbc8");
-    assert_eq!(hex(&bind[..4]), "1f5a71ab");
+    assert_eq!(hex(&bind[..4]), "13431471");
     let exits = alice.exodus_exits(&frozen, |nf| x.leader.nfs.absent(nf)).unwrap();
-    assert_eq!(hex(&exodus::exit_call(&alice.exodus_owner(), &exits[..1])[..4]), "fddd7cd9");
+    assert_eq!(hex(&exodus::exit_call(&alice.exodus_owner(), &exits[..1])[..4]), "28d69d47");
     // exits only while the chain binds the notes to the wallet's own address
     assert!(alice.exodus_exit_calls(&exits, [0; 20], EXODUS_TO[0]).unwrap_err().contains("not bound yet"));
     assert!(alice.exodus_exit_calls(&exits, EXODUS_TO[1], EXODUS_TO[0]).unwrap_err().contains("another address"));
     assert_eq!(alice.exodus_exit_calls(&exits, EXODUS_TO[0], EXODUS_TO[0]).unwrap()[0], exodus::exit_call(&alice.exodus_owner(), &exits[..exits.len().min(exodus::EXITS_PER_CALL)]));
-    // a commit for every deployment: this one's first, each other once, each its own commitment
+    // a commit for every deployment: this one's first, each other once (the same address on another chain is another deployment),
+    // each its own commitment
     let other = [0x7a; 20];
-    let calls = alice.exodus_commit_calls(EXODUS_TO[0], &[other, l.lander, other, [0; 20]]).unwrap();
-    assert_eq!(calls.iter().map(|(l, _)| *l).collect::<Vec<_>>(), vec![l.lander, other]);
+    let here = (l.chain_id, l.lander);
+    let calls = alice.exodus_commit_calls(EXODUS_TO[0], &[(1, other), here, (1, other), (1, l.lander), (5, [0; 20])]).unwrap();
+    assert_eq!(calls.iter().map(|(d, _)| *d).collect::<Vec<_>>(), vec![here, (1, other), (1, l.lander)]);
     assert_eq!(calls[0].1, alice.exodus_commit_call(EXODUS_TO[0]).unwrap());
-    assert_eq!(calls[1].1, exodus::commit_call(&exodus::commitment(&other, &alice.exodus_secret(), &EXODUS_TO[0])));
+    assert_eq!(calls[1].1, exodus::commit_call(&exodus::commitment(&other, &bk, &nk, &EXODUS_TO[0])));
+    assert_eq!(calls[2].1, calls[0].1, "one address, one commitment, on each chain");
     assert_ne!(calls[0].1, calls[1].1);
-    assert!(alice.exodus_commit_calls(EXODUS_TO[0], &[EXODUS_TO[0]]).is_err(), "paying a landing contract");
-    assert!(alice.exodus_commit_calls(l.dai, &[other]).is_err(), "paying a dead end");
+    assert!(alice.exodus_commit_calls(EXODUS_TO[0], &[(1, EXODUS_TO[0])]).is_err(), "paying a landing contract");
+    assert!(alice.exodus_commit_calls(l.dai, &[(1, other)]).is_err(), "paying a dead end");
+    assert!(alice.exodus_commit_calls(EXODUS_TO[0], &[(0, other)]).is_err(), "a deployment with no chain id");
+
+    // the bind call only once every deployment's chain shows the wallet's commitment mined before the block read, this chain frozen
+    // and its commitment REVEAL_DELAY old
+    let elsewhere = [(1, other), (1, l.lander)];
+    let read = |d: (u64, [u8; 20]), committed: u64, now: u64| exodus::CommitRead { chain_id: d.0, lander: d.1, committed, now, frozen: false };
+    let all = [settled(&l, 1), read((1, other), 50, 51), read((1, l.lander), 7, 9_000)];
+    assert_eq!(alice.exodus_bind_call(EXODUS_TO[0], &elsewhere, &all).unwrap(), bind, "the other chains need not be frozen");
+    let refused = |reads: &[exodus::CommitRead]| alice.exodus_bind_call(EXODUS_TO[0], &elsewhere, reads).unwrap_err();
+    assert!(refused(&all[..2]).contains("no reading"), "a deployment with no reading");
+    assert!(refused(&[all[0], all[1], read((5, l.lander), 7, 9_000)]).contains("no reading"), "a reading of another chain");
+    assert!(refused(&[all[0], read((1, other), 0, 51), all[2]]).contains("not mined"), "a commitment not mined there");
+    assert!(refused(&[all[0], read((1, other), 51, 51), all[2]]).contains("timed like the block read"), "one a copier could tie");
+    assert!(refused(&[exodus::CommitRead { frozen: false, ..all[0] }, all[1], all[2]]).contains("not frozen"), "a live chain");
+    let young = exodus::CommitRead { committed: 1, now: exodus::REVEAL_DELAY, ..all[0] };
+    assert!(refused(&[young, all[1], all[2]]).contains("REVEAL_DELAY"), "a commitment not an hour old");
+    assert!(alice.exodus_bind_call(EXODUS_TO[0], &elsewhere, &[exodus::CommitRead { now: 1 + exodus::REVEAL_DELAY, ..young }, all[1], all[2]]).is_ok());
+    // the wallet's own deployment needs a reading too
+    assert!(alice.exodus_bind_call(EXODUS_TO[0], &[], &[]).unwrap_err().contains("no reading"));
     // a witness crosses the wasm boundary and back
     let b = exodus::witness_to_bytes(&exits[0].nullifier, &exits[0].low);
     assert_eq!(b.len(), exodus::WITNESS_LEN);
@@ -1089,7 +1156,7 @@ fn exodus_fixture() {
             hx(&to),
             hx(&w.exodus_owner()),
             hx(&w.exodus_commit_call(to).unwrap()),
-            hx(&w.exodus_bind_call(to).unwrap()),
+            hx(&w.exodus_bind_call(to, &[], &[settled(&lander(), 1)]).unwrap()),
             list(w.exodus_exit_calls(&exits, to, to).unwrap().iter().map(|c| hx(c)).collect()),
             exits.len(),
             paid.map(|p| p.to_string()).join(", ")

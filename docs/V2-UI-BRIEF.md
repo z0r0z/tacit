@@ -72,7 +72,7 @@ Full spec: `docs/TACITBLOCKS-V2.md` (read "What it is", "Changed", "Forced spend
   - Notes count shares of that asset's pool, and a share's value only rises.
   - The wallet shows values in the asset; it converts shares at the current rate.
 - **Fees:**
-  - Every spend of notes pays a small least fee in shares that stays with holders: 0.00001 ETH, 0.002 TAC, 0.02 DAI, 0.00001 wstETH.
+  - Every spend of notes pays a small least fee in shares that stays with holders: 0.00001 ETH, 0.01 TAC, 0.02 DAI, 0.00001 wstETH.
   - On top of that, a tip pays the leader, who pays the gas; the node quotes it (`GET /fee`).
   - An exit leaves 0.1% in the pool.
   - Show one fee number with a breakdown on tap.
@@ -96,6 +96,9 @@ Full spec: `docs/TACITBLOCKS-V2.md` (read "What it is", "Changed", "Forced spend
   - Typical time to a block is minutes. Show "sent, waiting for a block", then "in block N".
   - Refuse any protocol contract as an exit, refund or reclaim destination: every address in section 3, the box contract's boxes,
     the tokens, and the earlier pools' contracts. Money sent there is lost, and the contracts can't refuse every case themselves.
+  - Read each asset's pool and shares (`AssetTerms`) from the landing contract's `pools(asset)` through the user's own RPC, never from
+    the node alone. The wallet prices deposits and exits from them without checking, and a deposit priced from a lying source buys
+    too few shares; the contract refuses one that asks for too many, never one that asks for too few.
 - **If the leader ignores a spend:** the user can post it to the forced queue (`TacitBlocksV2.force`, payload from `POST /forced`).
   Every block must take it within the force delay (1 hour at launch). The UI offers this after a spend has waited past a threshold, as
   "Send it yourself" (a public Ethereum transaction that costs gas). It is the user's guarantee and should be easy to find, never in
@@ -110,8 +113,16 @@ Full spec: `docs/TACITBLOCKS-V2.md` (read "What it is", "Changed", "Forced spend
     user starts a move.
 - **Exodus.** If the chain ever stops for good, there is a way out that needs no proofs. The contract, wallet calls and node
   endpoint are built; its UI comes later. Leave room for a "recover my funds" path in the account area. Don't build it yet. When it
-  is built, the wallet sends the commit call on every deployment the seed holds notes on (`exodusCommitCalls`) before binding on any,
-  and makes exits only while the chain binds the notes to the user's own address (`exodusExitCalls` checks it).
+  is built, the wallet sends the commit call on every deployment the seed holds notes on (`exodusCommitCalls`, each on its own chain),
+  waits until each has settled, reads `commits(c)`, the block's time and `frozen()` from each chain at one settled block and hands
+  them to `exodusBindCall` (which refuses until all are in order), and makes exits only while the chain binds the notes to the user's
+  own address (`exodusExitCalls` checks it). The first address a seed commits to on a deployment is final there: commit only to a
+  durable address the user controls.
+  The JS signatures are unchanged: `exodusCommitCall(to)`, `exodusCommitCalls(to, elsewhere)`, `exodusBindCall(to, elsewhere,
+  reads)`, `exodusNullifiers()`, `exodusExitCalls(state, witnesses, bound, to)`. What they encode changed with the split keys: the
+  commitment is keccak256(abi.encode(lander, bindKey, nullifierKey, to)), the bind call is `bind(bytes32 bindKey, bytes32
+  nullifierKey, address to)` (100 bytes) and each exit note's rho is six words (`uint256[6]`). A bind reveals the bind key and the
+  nullifier key, which spend nothing but link the seed's spends on every deployment: say so plainly in the recover screen.
 
 ## 3. Contract addresses (CREATE3, the same on every chain)
 
@@ -164,6 +175,16 @@ Each address was checked against the live CreateX (`computeCreate3Address`) on E
   - a short v2 address: fetch the whole one and check it, then send in v2;
   - a tacit1 address, or a name pointing at one: look up its v2 address (section 2) and send in v2; with none registered, send
     through the previous pool, with one line saying the recipient gets it there.
+- **Progress: three states, shown the moment the user taps send.** A block takes minutes to prove and land, so the wallet shows
+  the spend as done from the user's side as soon as the node takes it, and counts down to the landing:
+  1. **Sending:** the wallet proves the spend on the device (a few seconds).
+  2. **Accepted, landing in ~N min:** the node checked the proof and the notes, and the spend is in the next block. The spent notes
+     are locked in the wallet from here, so nothing can spend them twice. N is the node's estimate (`GET /fee` and the block's
+     status); show a progress bar, not a spinner. The user can close the page: the wallet picks the state up again on return.
+  3. **Landed:** final on Ethereum, with a link to the landing transaction. Exits show as paid.
+  - On the recipient's side, an accepted payment shows as **Incoming, landing in ~N min** and becomes spendable once it lands.
+  - If a leader drops an accepted spend, the wallet sends it again, and past the force delay offers to post it on chain itself
+    (a forced spend). The user never loses the spend, only time; say so in one line, never as an error.
 
 ### Tacit pay (`/pay/`, `/pay/eth/`)
 - Moves to v2. Payment links and requests pay into v2:
@@ -453,7 +474,10 @@ v2 is not on any public chain yet. Run it locally:
 
 ## 10. What the lead still owes this work
 
-- The node's public URL.
+- **The node's public origin is a deployment setting, not a browser dependency.** It runs from `starfish-leader/Dockerfile`, with its
+  archive, mempool and address book on a persistent disk at `/data`. The browser sends v2 calls to the API's sealed `/v2/` proxy
+  through the private route, and the node sees the API service's daily token, never the person's address. Build against the local
+  stack (section 9), whose node serves the same routes; the deployment origin can be set when v2 is deployed.
 
 Done:
 - The CREATE3 deploy script (section 3).

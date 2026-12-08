@@ -10,6 +10,7 @@
 //! next block of spends and the queue's next entries.
 
 pub mod addresses;
+pub mod http;
 pub mod relation;
 pub mod serve;
 #[cfg(feature = "sham")]

@@ -4,7 +4,10 @@
 // PROVER_SP1 for the SP1 leg (verifier 1). Each is 'stub' (an empty proof, for a verifier that takes any) or a command run by `sh -c` with {input}
 // (the file), {out} (where the command writes its answer: the proof, 0x hex, on the first line and the public values it committed on the second)
 // and {publicValues} (the block's, 0x hex) filled in. A proof whose public values are not the block's is refused, as is a command that fails or
-// outlasts its time.
+// outlasts its time. When one leg fails the other's command is stopped, and the attempt ends only once both have: no prover outlives its attempt.
+//
+// The commands run with the provers' environment (`proverEnv`), never the leader's whole one: its key, its node token and its RPC endpoints stay
+// with the leader.
 //
 // The hash leg's verifier settles a proof over transactions of its own, after which its `verify(proof, digest)` is true, sent before `land`, which
 // then passes an empty proof for that leg: ZIREN_LAND is that step, 'builtin' (the leader sends them itself, ziren.mjs: the calls the hash leg's
@@ -24,49 +27,86 @@ export function stopAll() {
   for (const pid of running) try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ }
 }
 
+// What a process needs to run, and the legs' own settings (prove-ziren-leg.sh's, prove-sp1-leg.sh's and remote-leg.sh's, and the node's relation
+// for `tacit-node-v2 native`); PROVER_ENV names more, comma apart. The leader's secrets are never passed, whatever PROVER_ENV names.
+const PROVER_KEEP = new Set(['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'TZ', 'TMPDIR', 'TERM', 'LD_LIBRARY_PATH', 'ZSHRINK', 'EXPORT_FIXTURE',
+  'OPSUCCINCT', 'PYTHON', 'KEEP', 'SSH_KEY', 'SSH_PORT', 'SSH_KNOWN_HOSTS', 'SSH_AUTH_SOCK', 'REMOTE_ENV', 'KEEP_REMOTE', 'TACIT_NODE_RELATION']);
+const PROVER_PREFIXES = ['LC_', 'ZIREN_', 'SP1_', 'CUDA_', 'NVIDIA_', 'RUST_', 'CARGO_', 'RUSTUP_'];
+const LEADER_SECRETS = new Set(['LEADER_KEY', 'TACIT_NODE_ADMIN', 'RPC_URL', 'TRACE_URL']);
+
+/// The environment the provers' commands and a ZIREN_LAND command run with, from the leader's.
+export function proverEnv(env) {
+  const named = new Set(String(env.PROVER_ENV || '').split(',').map((s) => s.trim()).filter(Boolean));
+  const out = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (v === undefined || LEADER_SECRETS.has(k)) continue;
+    if (PROVER_KEEP.has(k) || PROVER_PREFIXES.some((p) => k.startsWith(p)) || named.has(k)) out[k] = v;
+  }
+  return out;
+}
+
 /// Runs `command` with `sh -c` in a process group of its own, its output to this process's; rejects when it exits other than 0 or runs past
-/// `timeoutMs` (the whole group is then killed).
-export function runCommand(command, { timeoutMs = 3600e3, env = process.env } = {}) {
+/// `timeoutMs` (the whole group is then killed). `signal` stops it: the group is killed, and it rejects once the command has exited.
+export function runCommand(command, { timeoutMs = 3600e3, env = process.env, signal = null } = {}) {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new Error('stopped before it began'));
     const p = spawn('sh', ['-c', command], { stdio: ['ignore', 'inherit', 'inherit'], env, detached: true });
     running.add(p.pid);
-    const t = setTimeout(() => { try { process.kill(-p.pid, 'SIGKILL'); } catch { p.kill('SIGKILL'); } reject(new Error(`took over ${Math.round(timeoutMs / 1000)} s`)); }, timeoutMs);
-    p.on('error', (e) => { clearTimeout(t); running.delete(p.pid); reject(e); });
-    p.on('exit', (c, sig) => { clearTimeout(t); running.delete(p.pid); if (c === 0) resolve(); else reject(new Error(`exited ${c ?? sig}`)); });
+    const kill = () => { try { process.kill(-p.pid, 'SIGKILL'); } catch { try { p.kill('SIGKILL'); } catch { /* gone */ } } };
+    let stopped = false;
+    const stop = () => { stopped = true; kill(); };
+    signal?.addEventListener('abort', stop, { once: true });
+    const t = setTimeout(() => { kill(); reject(new Error(`took over ${Math.round(timeoutMs / 1000)} s`)); }, timeoutMs);
+    const end = () => { clearTimeout(t); running.delete(p.pid); signal?.removeEventListener('abort', stop); };
+    p.on('error', (e) => { end(); reject(e); });
+    p.on('exit', (c, sig) => { end(); if (c === 0 && !stopped) resolve(); else reject(new Error(stopped ? 'stopped, the other leg having failed' : `exited ${c ?? sig}`)); });
   });
 }
 
 /// One leg's proof of the block in `inputFile`: '0x' for 'stub'.
-export async function proveLeg(template, { leg, inputFile, publicValues, timeoutMs, env }) {
+export async function proveLeg(template, { leg, inputFile, publicValues, timeoutMs, env, signal = null }) {
   if (template === 'stub') return '0x';
   const out = `${inputFile}.${leg}`;
-  await runCommand(fill(template, { input: inputFile, out, publicValues }), { timeoutMs, env });
+  await runCommand(fill(template, { input: inputFile, out, publicValues }), { timeoutMs, env, signal });
   const [proof = '', pv = ''] = readFileSync(out, 'utf8').trim().split('\n').map((s) => s.trim());
   if (!/^0x([0-9a-fA-F]{2})*$/.test(proof)) throw new Error(`the ${leg} prover wrote no proof`);
   if (pv.toLowerCase() !== String(publicValues).toLowerCase()) throw new Error(`the ${leg} prover committed other public values than the block`);
   return proof;
 }
 
-/// Both legs' proofs, in the verifiers' order (the hash leg first), proven at once from the same input.
+/// Both legs' proofs, in the verifiers' order (the hash leg first), proven at once from the same input. The first leg to fail stops the other,
+/// and its error is thrown once both commands have ended.
 export async function proveBoth({ ziren, sp1, input, publicValues, dir, height, timeoutMs, env }) {
   const inputFile = join(dir, `${height}.in`);
   // (what an earlier attempt at this height wrote is not this block's)
   for (const f of ['ziren', 'ziren.calls', 'sp1']) rmSync(`${inputFile}.${f}`, { force: true });
   writeFileSync(inputFile, bytesOf(input));
-  const o = { inputFile, publicValues, timeoutMs, env };
-  return Promise.all([proveLeg(ziren, { ...o, leg: 'ziren' }), proveLeg(sp1, { ...o, leg: 'sp1' })]);
+  const stop = new AbortController();
+  const o = { inputFile, publicValues, timeoutMs, env, signal: stop.signal };
+  let first = null;
+  const legs = [proveLeg(ziren, { ...o, leg: 'ziren' }), proveLeg(sp1, { ...o, leg: 'sp1' })].map((p) => p.catch((e) => { first ??= e; stop.abort(); throw e; }));
+  const done = await Promise.allSettled(legs);
+  if (first) throw first;
+  return done.map((r) => r.value);
 }
 
 /// What the hash leg's verifier checks a proof against: SHA-256 of the public values.
 export const zirenDigest = (publicValues) => hexOf(sha256(bytesOf(publicValues)));
 
-/// The hash leg's landing step: `command` ('builtin' runs `builtin()`; none: there is nothing to send first), after which `verified()` must read true.
+/// The hash leg's landing step: `command` ('builtin' runs `builtin()`; none: there is nothing to send first), after which `verified()` must read
+/// true. A step that fails is no failure when `verified()` reads true after it: the verifier's calls are anyone's to send, and a copy of one
+/// mined first can complete the settlement the step was making.
 export async function zirenLand({ command, proof, publicValues, verifier = '', dir, height, timeoutMs, env, builtin, verified }) {
-  if (command === 'builtin') await builtin();
-  else if (command) {
-    const file = join(dir, `${height}.ziren-proof`);
-    writeFileSync(file, `${proof}\n`);
-    await runCommand(fill(command, { proof: file, digest: zirenDigest(publicValues), publicValues, verifier }), { timeoutMs, env });
+  try {
+    if (command === 'builtin') await builtin();
+    else if (command) {
+      const file = join(dir, `${height}.ziren-proof`);
+      writeFileSync(file, `${proof}\n`);
+      await runCommand(fill(command, { proof: file, digest: zirenDigest(publicValues), publicValues, verifier }), { timeoutMs, env });
+    }
+  } catch (e) {
+    if (verified && (await verified())) return;
+    throw e;
   }
   if (verified && !(await verified())) throw new Error('the hash leg\'s verifier does not hold the proof after its landing step');
 }

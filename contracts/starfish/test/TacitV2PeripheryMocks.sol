@@ -254,7 +254,15 @@ contract MockLiveChain {
         owed[to] += amount;
     }
 
+    /// A live chain that cannot pay what it owes (an insolvent or drained pool): every withdrawal reverts while set.
+    bool public broke;
+
+    function setBroke(bool b) external {
+        broke = b;
+    }
+
     function withdraw(address to) external {
+        require(!broke, "cannot pay");
         uint256 amount = owed[to];
         owed[to] = 0;
         SafeTransferLib.safeTransfer(TAC, to, amount);

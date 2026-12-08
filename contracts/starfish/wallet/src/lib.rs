@@ -1,6 +1,6 @@
 //! TacitBlocks v2's wallet core: what a wallet keeps and does, all of it from one 32-byte seed and the lists each block publishes.
 //!
-//! - Keys (`Keys::from_seed`): the spend secret, a KoalaBear digest whose owner key (`owner_of`) every note of the wallet names; the
+//! - Keys (`Keys::from_seed`): the spend secret and the bind key, KoalaBear digests whose owner key (`owner_of`) every note of the wallet names; the
 //!   memo keys, a secp256k1 scan key and an ML-KEM-768 key pair; and the key every spend's salt and memo randomness derive from.
 //! - The address (`Address`): owner key ‖ scan key ‖ ML-KEM-768 encapsulation key, everything a sender needs.
 //! - Memos (`memo::seal`, `memo::open`): MEMO_LEN bytes beside each output that only its recipient opens, with a shared secret that

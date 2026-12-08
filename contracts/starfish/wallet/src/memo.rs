@@ -7,7 +7,7 @@
 //!         ‖ the recipient's scan key (33) ‖ ciphertext)
 //! value = BE64(value) ⊕ prf(s, "tacit-v2-memo-value")[0..8]
 //! tag   = prf(s, "tacit-v2-memo-tag" ‖ ciphertext ‖ ephemeral key ‖ value ciphertext ‖ pad)[0..16]
-//! rho   = prf(s, "tacit-v2-rho")[0..24], as three 8-byte big-endian values mod KoalaBear's prime
+//! rho   = (prf(s, "tacit-v2-rho" ‖ 0) ‖ prf(s, "tacit-v2-rho" ‖ 1))[0..48], as six 8-byte big-endian values mod KoalaBear's prime
 //! ```
 //!
 //! A memo's randomness is one 32-byte entropy (`seal`): the ephemeral key is prf(entropy, "tacit-v2-memo-eph" ‖ 0) ‖ prf(entropy,
@@ -27,7 +27,7 @@ use k256::{ProjectivePoint, PublicKey};
 use ml_kem::{Decapsulate, B32};
 use sha2::Sha256;
 use tacit_block_v2::MEMO_LEN;
-use tacit_spend_v2::F;
+use tacit_spend_v2::{F, RHO};
 
 use crate::keys::{Address, Keys, SCAN_LEN};
 use crate::{felt, prf, prf64, scalar, sha256};
@@ -49,15 +49,15 @@ pub struct Opened {
 }
 
 impl Opened {
-    pub fn rho(&self) -> [F; 3] {
+    pub fn rho(&self) -> [F; RHO] {
         rho(&self.shared)
     }
 }
 
 /// A note's rho from its memo's shared secret.
-pub fn rho(shared: &[u8; 32]) -> [F; 3] {
-    let r = prf(shared, b"tacit-v2-rho", &[]);
-    [felt(&r[..8]), felt(&r[8..16]), felt(&r[16..24])]
+pub fn rho(shared: &[u8; 32]) -> [F; RHO] {
+    let r = prf64(shared, b"tacit-v2-rho");
+    core::array::from_fn(|i| felt(&r[8 * i..8 * i + 8]))
 }
 
 fn shared_secret(kem: &[u8], ecdh: &[u8], epk: &[u8], scan: &[u8], ct: &[u8]) -> [u8; 32] {

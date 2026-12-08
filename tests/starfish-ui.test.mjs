@@ -42,7 +42,7 @@ assert.equal(landingEstimateSeconds({}, {}, {}), 300, 'the landing progress has 
 {
   const realFetch = globalThis.fetch; let direct = 0;
   globalThis.fetch = async () => { direct++; return { ok: true, json: async () => ({}) }; };
-  for (const node of ['https://tacit-v2-node.onrender.com', 'http://10.0.0.5:8797', 'not a url']) {
+  for (const node of ['https://api.tacit.finance/v2', 'http://10.0.0.5:8797', 'not a url']) {
     globalThis.__tacitV2 = { node };
     await assert.rejects(v2Fetch('/fee'), /private route/, node);
   }
@@ -50,15 +50,14 @@ assert.equal(landingEstimateSeconds({}, {}, {}), 300, 'the landing progress has 
   await v2Fetch('/fee');
   assert.equal(direct, 1, 'only the loopback node was fetched directly');
   let routed = 0;
-  globalThis.__tacitV2 = { node: 'https://tacit-v2-node.onrender.com' };
-  globalThis.__tacitRelayFetch = async () => { routed++; return { ok: true, json: async () => ({ ok: 1 }) }; };
+  globalThis.__tacitV2 = { node: 'https://api.tacit.finance/v2', routeFetch: async () => { routed++; return { ok: true, json: async () => ({ ok: 1 }) }; } };
   assert.deepEqual(await v2Fetch('/fee'), { ok: 1 });
   assert.equal(routed, 1); assert.equal(direct, 1);
   globalThis.fetch = realFetch; delete globalThis.__tacitV2; delete globalThis.__tacitRelayFetch;
 }
 
 globalThis.location = { href: 'https://tacit.finance/?v2=1' };
-assert.equal(v2NodeUrl(), V2_NODE_URL, 'deployed pages use the reserved production node');
+assert.equal(v2NodeUrl(), V2_NODE_URL, 'deployed pages use the routed production node');
 delete globalThis.location;
 
 // the card's main button, with no DOM: a stand-in root that keeps the click handler

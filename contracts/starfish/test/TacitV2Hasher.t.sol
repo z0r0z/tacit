@@ -47,7 +47,8 @@ contract TacitV2HasherTest is Test {
     }
 
     function test_ownerLeafNullifier() public view {
-        bytes32[] memory secrets = vm.parseJsonBytes32Array(json, ".secrets");
+        bytes32[] memory binds = vm.parseJsonBytes32Array(json, ".bindKeys");
+        bytes32[] memory nks = vm.parseJsonBytes32Array(json, ".nullifierKeys");
         bytes32[] memory owners = vm.parseJsonBytes32Array(json, ".owners");
         uint256[] memory rhos = vm.parseJsonUintArray(json, ".rhos");
         uint256[] memory assets = vm.parseJsonUintArray(json, ".assets");
@@ -55,12 +56,15 @@ contract TacitV2HasherTest is Test {
         uint256[] memory indices = vm.parseJsonUintArray(json, ".indices");
         bytes32[] memory leaves = vm.parseJsonBytes32Array(json, ".leaves");
         bytes32[] memory nfs = vm.parseJsonBytes32Array(json, ".nullifiers");
-        assertEq(secrets.length, 128);
-        for (uint256 i; i < secrets.length; ++i) {
-            assertEq(h.ownerOf(secrets[i]), owners[i], "owner_of");
-            uint256[3] memory rho = [rhos[3 * i], rhos[3 * i + 1], rhos[3 * i + 2]];
+        assertEq(binds.length, 128);
+        for (uint256 i; i < binds.length; ++i) {
+            assertEq(h.ownerOf(binds[i], nks[i]), owners[i], "owner_from");
+            uint256[6] memory rho;
+            for (uint256 k; k < 6; ++k) {
+                rho[k] = rhos[6 * i + k];
+            }
             assertEq(h.leaf(owners[i], rho, assets[i], values[i]), leaves[i], "leaf");
-            assertEq(h.nullifier(secrets[i], indices[i]), nfs[i], "nullifier");
+            assertEq(h.nullifier(nks[i], indices[i]), nfs[i], "nullifier");
         }
     }
 
@@ -130,23 +134,27 @@ contract TacitV2HasherTest is Test {
             vm.expectRevert(ITacitV2Hasher.NotCanonical.selector);
             h.compress(ok, worst);
             vm.expectRevert(ITacitV2Hasher.NotCanonical.selector);
-            h.ownerOf(bad);
+            h.ownerOf(bad, ok);
+            vm.expectRevert(ITacitV2Hasher.NotCanonical.selector);
+            h.ownerOf(ok, bad);
             vm.expectRevert(ITacitV2Hasher.NotCanonical.selector);
             h.nullifier(bad, 0);
             vm.expectRevert(ITacitV2Hasher.NotCanonical.selector);
-            h.leaf(bad, [uint256(0), 0, 0], 1, 1);
+            h.leaf(bad, [uint256(0), 0, 0, 0, 0, 0], 1, 1);
         }
         // one below p is canonical
         h.compress(bytes32((uint256(ok) & (type(uint256).max >> 32)) | ((P - 1) << 224)), ok);
         vm.expectRevert(ITacitV2Hasher.NotCanonical.selector);
-        h.leaf(ok, [P, 0, 0], 1, 1);
+        h.leaf(ok, [P, 0, 0, 0, 0, 0], 1, 1);
         vm.expectRevert(ITacitV2Hasher.NotCanonical.selector);
-        h.leaf(ok, [uint256(0), 0, P], 1, 1);
+        h.leaf(ok, [uint256(0), 0, P, 0, 0, 0], 1, 1);
         vm.expectRevert(ITacitV2Hasher.NotCanonical.selector);
-        h.leaf(ok, [uint256(0), 0, 0], P, 1);
+        h.leaf(ok, [uint256(0), 0, 0, 0, 0, P], 1, 1);
         vm.expectRevert(ITacitV2Hasher.NotCanonical.selector);
-        h.leaf(ok, [uint256(0), 0, 0], 1, uint256(type(uint64).max) + 1);
-        h.leaf(ok, [P - 1, P - 1, P - 1], P - 1, type(uint64).max);
+        h.leaf(ok, [uint256(0), 0, 0, 0, 0, 0], P, 1);
+        vm.expectRevert(ITacitV2Hasher.NotCanonical.selector);
+        h.leaf(ok, [uint256(0), 0, 0, 0, 0, 0], 1, uint256(type(uint64).max) + 1);
+        h.leaf(ok, [P - 1, P - 1, P - 1, P - 1, P - 1, P - 1], P - 1, type(uint64).max);
         vm.expectRevert(ITacitV2Hasher.NotCanonical.selector);
         h.nullifier(ok, uint256(type(uint32).max) + 1);
         bytes32[32] memory s;

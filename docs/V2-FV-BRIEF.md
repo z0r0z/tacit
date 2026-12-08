@@ -26,6 +26,14 @@ contracts in Lean) and set it aside: it proves contracts written in Verity, so u
   - the private migration op to a successor is built (a spend's exit sent to a successor, `migrationsOf`, `migrated`);
   - the contracts compile with solc 0.8.39.
 - Work against that commit. If the lead changes production code after it, the lead says which properties to rerun.
+- **The handoff comes in two parts.** The spend relation's keys are still changing: a note's owner commits to a spend key and a
+  separate bind key, so the exodus reveals only a key that cannot spend. That change also widens the note randomness and shuffles
+  the output slots. It touches the spend relation, the block program, `TacitV2Hasher`, the exodus calls and the wallet's keys.
+  - **Part 1, now, against `d7ac3a428`:** C2, C3, C4, C5, C6, C7, C8, C9, C10, C11, C12, P2, P3, W1, W2, W3, and C1 outside the
+    exodus. These rest on code the key change does not touch: the queue, the escape and its run (`skipWait`), `stuck`, the drop
+    path, caps, reclaim, governance, boxes, the zap and the legs.
+  - **Part 2, at the freeze commit:** C13, C1 for the exodus's payouts, B1 to B6, S1, P1, P4 and W4. They wait for the key change
+    and the final Ziren proof format, and the lead names the freeze commit when both are in.
 - **Read first:**
   - `docs/TACITBLOCKS-V2.md`, the spec.
   - The internal audit dossier `docs/internal/TACITBLOCKS-V2-AUDIT.md`: section 3 (architecture), 4 (trust model), 5
@@ -75,7 +83,8 @@ this list and the code disagree, the code is what you verify; report the disagre
   drops only from a retired chain that is stuck. A drop takes `DROP_DELAY`.
 - **C5 Forced inclusion.** Once an entry is overdue (by `FORCE_DELAY`, or `FORCE_DELAY + OVERDUE_SLACK` by the clock), no landing
   leaves it unreached, except a landing that skips it under the escape rule. The escape rule holds exactly:
-  - the chain stuck for `SKIP_AFTER`;
+  - the chain stuck for `skipWait()`: `SKIP_AFTER` doubled for each block of the run that passed entries over (a stall
+    continues the run when its first entry fell overdue within `EXODUS_AFTER` of `lastSkipped`; the run counts at most 3);
   - every skipped entry overdue;
   - `MAX_FORCED` counts only entries read.
   Block times never go back.
@@ -139,10 +148,15 @@ this list and the code disagree, the code is what you verify; report the disagre
 **Protocol and liveness**
 - **P1 A way out always exists.** Under the stated assumptions, any note can leave in finite time: an honest lander lands it, or
   the chain becomes stuck and the escape passes the blocking entry, or exodus pays it.
-- **P2 The timing rules compose.** `FORCE_DELAY`, `OVERDUE_SLACK`, `SKIP_AFTER`, `STUCK_AFTER`, `DROP_DELAY`, `RECLAIM_AFTER`,
-  exodus's delays and `MAX_FORCED` hold together:
-  - no rule can be gamed to hold an entry out for good;
-  - none freezes the chain with entries no block can read;
+- **P2 The timing rules compose.** `FORCE_DELAY`, `OVERDUE_SLACK`, `SKIP_AFTER` and the run (`skipWait`), `STUCK_AFTER`,
+  `DROP_DELAY`, `RECLAIM_AFTER`, exodus's delays and `MAX_FORCED` hold together:
+  - no rule can be gamed to hold an entry out for good: an entry posted again within `EXODUS_AFTER` of each pass is either
+    read or the chain becomes freezable within a bounded time (three passes, then `EXODUS_AFTER` of the fourth stall), whoever
+    proves the blocks;
+  - a stuck chain may always pass its stalling entry over before the hash leg can be dropped (`stuck` needs a day past
+    `skipWait`);
+  - entries no block can read freeze the chain only as the fourth stall of a run (one such entry, or ones a month apart, never
+    does);
   - none lets a drop happen before users can leave.
 - **P3 The leader matches the contract.** `landRefusal` refuses exactly what `land` would revert on.
 - **P4 Replay matches the contract.** The node's replayed state equals the contract's state after every landing.
@@ -195,7 +209,7 @@ Pick the strongest method that fits each property. All the tools below are publi
   - W1 and W2: the wallet's digests and box addresses against the contract's `completeDigest`/`boxOf`.
 
 **Existing tests to build on:**
-- forge: about 170 tests, with fuzz, invariant, replay and fixture suites, and mainnet-fork suites (`*Fork.t.sol`, `--fork-url`);
+- forge: 234 tests in 22 suites, plus 12 in the 2 fork suites (at `461610874`), with fuzz, invariant, replay and fixture suites, and mainnet-fork suites (`*Fork.t.sol`, `--fork-url`);
 - block: `block/src/tests/` (a seeded engine with its own model, about 70 malformed queue entries);
 - wallet tests; node tests; `tests/starfish-leader-units.test.mjs`; `tests/starfish-leader-anvil.mjs` (9 blocks end to end).
 - The lead's gate runs all of them (ask for the script).

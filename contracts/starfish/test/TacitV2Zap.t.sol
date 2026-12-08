@@ -38,7 +38,7 @@ contract TacitV2ZapTest is Signatures {
         set[0] = address(new AcceptingVerifier());
         chain = new TacitBlocksV2(
             set, address(0x60F), bytes32(uint256(0x5bd)), new NoTurns(), 600, 10 minutes, address(tac), address(dai), address(wst),
-            bytes32(uint256(0xe0)), [NONE, NONE, NONE, NONE], bytes32(0), ITacitV2Hasher(address(new TacitV2Hasher()))
+            bytes32(uint256(0xe0)), [NONE, NONE, NONE, NONE], bytes32(0), ITacitV2Hasher(address(new TacitV2Hasher())), 0
         );
         zap = new TacitV2Zap(chain, PERMIT2);
         alice = vm.addr(ALICE_PK);

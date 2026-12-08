@@ -103,9 +103,9 @@ pub const DAI_ASSET: [u8; 32] = asset_word(3);
 pub const WSTETH_ASSET: [u8; 32] = asset_word(4);
 /// What an exit leaves in its asset's pool, in basis points of its shares' worth (rounded up).
 pub const EXIT_FEE_BPS: u128 = 10;
-/// The least a spend of notes pays, in value units, by asset: ETH 0.00001, TAC 0.002, DAI 0.02, wstETH 0.00001. A spend of no notes
+/// The least a spend of notes pays, in value units, by asset: ETH 0.00001, TAC 0.01, DAI 0.02, wstETH 0.00001. A spend of no notes
 /// (a deposit alone) has no least, so its whole fee is a tip.
-pub const MIN_FEE: [u128; ASSETS] = [1_000, 200_000, 2_000_000, 1_000];
+pub const MIN_FEE: [u128; ASSETS] = [1_000, 1_000_000, 2_000_000, 1_000];
 /// Every asset's rate counts this many units of pool and shares that no note holds, by asset: ETH 0.001, TAC 1, DAI 1, wstETH 0.001
 /// (a few dollars' worth or less). No deposit or burn can set a share's price alone, what is left in a pool with no shares is not
 /// the next depositor's, and the part of every fee these shares earn, which no note can ever take out, stays small.
@@ -1522,3 +1522,7 @@ pub fn run<R: Relation>(input: &[u8]) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../fv/kani/block_props.rs"]
+mod fv_kani_props;

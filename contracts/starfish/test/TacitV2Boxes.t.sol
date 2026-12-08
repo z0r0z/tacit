@@ -155,7 +155,7 @@ contract TacitV2BoxesTest is BoxSigning {
         set[0] = address(new AcceptingVerifier());
         chain = new TacitBlocksV2(
             set, gov, bytes32(uint256(0x5bd)), new NoTurns(), 600, 10 minutes, address(tac), address(dai), address(wst),
-            bytes32(uint256(0xe0)), [NONE, NONE, NONE, NONE], bytes32(0), ITacitV2Hasher(address(new TacitV2Hasher()))
+            bytes32(uint256(0xe0)), [NONE, NONE, NONE, NONE], bytes32(0), ITacitV2Hasher(address(new TacitV2Hasher())), 0
         );
         live = new MockLiveChain(address(tac));
         boxes = new TacitV2Boxes(chain, ILiveTacitChain(address(live)));
@@ -308,6 +308,34 @@ contract TacitV2BoxesTest is BoxSigning {
         assertEq(tac.balanceOf(address(chain)), 5e9 * UNIT);
         assertEq(tac.balanceOf(keeper), 2e18);
         assertEq(tac.balanceOf(box), 3e18, "the rest stays for a reclaim");
+    }
+
+    /// A live chain that cannot pay what it owes a TAC box holds up neither its completion nor its reclaim: what the box holds
+    /// moves, and the credit stays owed to the box until the live chain pays it, when a later reclaim collects it.
+    function test_aLiveChainThatCannotPayHoldsUpNoBox() public {
+        Completion memory c = _c(TAC, 5e9, 2e18, address(0));
+        address box = boxes.boxOf(TAC, owner);
+        live.credit(box, 7e18);
+        tac.mint(box, 5e9 * UNIT + 2e18);
+        live.setBroke(true);
+        bytes memory sig = _signed(boxes, ownerPk, c);
+        vm.prank(keeper);
+        _send(boxes, c, sig);
+        assertEq(_pendingRefund(c), refund, "completed from what the box held");
+        assertEq(tac.balanceOf(keeper), 2e18);
+        assertEq(live.owed(box), 7e18, "the credit stays owed to the box");
+        // a reclaim while the live chain still cannot pay moves what the box holds (nothing here) and keeps the credit owed
+        address to = makeAddr("reclaimed to");
+        uint64 until = uint64(block.timestamp + 1 days);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(ownerPk, boxes.reclaimDigest(TAC, address(tac), to, until));
+        boxes.reclaim(TAC, owner, address(tac), to, until, abi.encodePacked(r, s, v));
+        assertEq(live.owed(box), 7e18);
+        // once it pays, the next reclaim collects the credit
+        live.setBroke(false);
+        (v, r, s) = vm.sign(ownerPk, boxes.reclaimDigest(TAC, address(tac), to, until + 1));
+        boxes.reclaim(TAC, owner, address(tac), to, until + 1, abi.encodePacked(r, s, v));
+        assertEq(live.owed(box), 0);
+        assertEq(tac.balanceOf(to), 7e18);
     }
 
     /// A box that holds less than the deposit and the tip does not complete and is left as it was (a refused call takes no
@@ -803,7 +831,7 @@ contract TacitV2BoxesVectorsTest is Test {
         TacitBlocksV2 chain = new TacitBlocksV2(
             set, address(0x60F), bytes32(uint256(0x5bd)), new NoTurns(), 600, 10 minutes, address(new PermitToken("TAC", "TAC")),
             address(new MockDai()), address(new MockWstEth()), bytes32(uint256(0xe0)), [type(uint256).max, type(uint256).max, type(uint256).max, type(uint256).max],
-            bytes32(0), ITacitV2Hasher(address(new TacitV2Hasher()))
+            bytes32(0), ITacitV2Hasher(address(new TacitV2Hasher())), 0
         );
         deployCodeTo("TacitV2Boxes.sol:TacitV2Boxes", abi.encode(chain, address(0)), AT);
         TacitV2Boxes boxes = TacitV2Boxes(payable(AT));

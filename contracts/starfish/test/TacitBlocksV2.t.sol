@@ -2,6 +2,7 @@
 pragma solidity 0.8.39;
 
 import {Test} from "forge-std/Test.sol";
+import {Vm} from "forge-std/Vm.sol";
 import {TacitBlocksV2, IBlockVerifier, ITurns, SwitchedTac} from "../src/TacitBlocksV2.sol";
 import {TacitV2Hasher, ITacitV2Hasher} from "../src/TacitV2Hasher.sol";
 
@@ -130,7 +131,7 @@ abstract contract TacitBlocksV2Base is Test {
         address[] memory set = new address[](2);
         set[0] = address(v0);
         set[1] = address(v1);
-        return new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, caps, bytes32(0), hasher);
+        return new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, caps, bytes32(0), hasher, 0);
     }
 
     /// The token a test asset moves in (none for ETH).
@@ -261,6 +262,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
 
     function test_genesis() public view {
         assertEq(chain.noteRoot(), EMPTY_ROOT);
+        assertEq(chain.EMPTY_NOTE_ROOT(), EMPTY_ROOT, "the genesis root, in the runtime code");
         assertTrue(chain.state() != bytes32(0));
         assertEq(chain.VERIFIER_COUNT(), 2);
         assertEq(chain.ETH_ASSET(), ETH);
@@ -350,10 +352,11 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         vm.stopPrank();
         vm.prank(bob);
         chain.force(abi.encodePacked(bytes32(0), ETH, uint8(0), hex"0b"));
-        vm.warp(t + 97 days + 10 minutes - 1);
+        assertEq(chain.STUCK_AFTER(), 8 days);
+        vm.warp(t + 98 days + 10 minutes - 1);
         vm.expectRevert(TacitBlocksV2.NotStuck.selector); // the entry has been overdue for a second less than STUCK_AFTER
         chain.drop();
-        vm.warp(t + 97 days + 10 minutes);
+        vm.warp(t + 98 days + 10 minutes);
         assertTrue(chain.stuck());
         chain.drop();
         assertEq(chain.disabled(), 1);
@@ -414,7 +417,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         set[0] = address(v0);
         set[1] = address(v1);
         TacitBlocksV2 c = new TacitBlocksV2(
-            set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], salt, hasher
+            set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], salt, hasher, 0
         );
         address expected = vm.computeCreate2Address(salt, keccak256(type(SwitchedTac).creationCode), address(c));
         assertEq(c.TAC_SALT(), salt);
@@ -685,7 +688,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         FeeOnTransferToken fot = new FeeOnTransferToken();
         address[] memory set = new address[](1);
         set[0] = address(v0);
-        TacitBlocksV2 c = new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(fot), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], bytes32(0), hasher);
+        TacitBlocksV2 c = new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(fot), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], bytes32(0), hasher, 0);
         fot.mint(alice, 1e18);
         vm.startPrank(alice);
         fot.approve(address(c), 1e18);
@@ -708,11 +711,11 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         ];
         for (uint256 i; i < bad.length; ++i) {
             vm.expectRevert(TacitBlocksV2.BadToken.selector);
-            new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, bad[i][0], bad[i][1], bad[i][2], EMPTY_ROOT, caps, bytes32(0), hasher);
+            new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, bad[i][0], bad[i][1], bad[i][2], EMPTY_ROOT, caps, bytes32(0), hasher, 0);
         }
         // and the exodus hasher is a contract
         vm.expectRevert(TacitBlocksV2.BadHasher.selector);
-        new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, caps, bytes32(0), ITacitV2Hasher(address(0x4a5)));
+        new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, caps, bytes32(0), ITacitV2Hasher(address(0x4a5)), 0);
     }
 
     /// Each asset's cap bounds what the chain holds for its notes, in whole value units: a deposit that could not fit at once is
@@ -791,33 +794,57 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         vm.expectRevert(TacitBlocksV2.WrongCaps.selector);
         chain.land(abi.encode(w), _proofs(), _lists(b));
         _land(b);
+        // another change within TIME_WINDOW is refused: only the caps before the latest are kept, so a block timed before two changes
+        // could not land
+        uint256 changed = chain.capsFrom();
+        vm.warp(changed + chain.TIME_WINDOW());
+        vm.prank(gov);
+        vm.expectRevert(TacitBlocksV2.TooSoon.selector);
+        chain.setCaps([uint256(6 ether), NONE, NONE, NONE]);
+        // past it, a block timed just before the next change still finds its caps: at most one change falls after any block's time
+        vm.warp(changed + chain.TIME_WINDOW() + 1);
+        Blk memory late = _still();
+        late.time = vm.getBlockTimestamp() - 1; // (block.timestamp under via_ir may be read before the warp)
         // a second change in the same second keeps the caps before the first
-        vm.warp(block.timestamp + 50);
         vm.startPrank(gov);
         chain.setCaps([uint256(6 ether), NONE, NONE, NONE]);
         chain.setCaps([uint256(7 ether), NONE, NONE, NONE]);
         vm.stopPrank();
         assertEq(chain.capsBefore(), packed, "the caps before the first");
+        assertEq(chain.capsAt(late.time), packed);
+        _land(late);
         assertEq(chain.capOf(ETH), 7e8);
         assertEq(chain.capOf(DAI), type(uint64).max);
     }
 
-    /// Lowering a cap keeps no one in: a pending deposit that no longer fits goes back at once, one that still fits waits out
-    /// RECLAIM_AFTER as ever, and exits land with every pool past its cap.
+    /// Lowering a cap keeps no one in: a pending deposit that no longer fits goes back once no block proven before the change may
+    /// still take it in under the caps before (TIME_WINDOW after it), one that still fits waits out RECLAIM_AFTER as ever, and
+    /// exits land with every pool past its cap.
     function test_aLoweredCapKeepsNoOneIn() public {
         _seed();
         _deposit(DAI, 1e11, 1e11, bytes32(uint256(7))); // 1,000 DAI pending beside a pool of 2,000
         _deposit(TAC, 1e10, 1e10, bytes32(uint256(8))); // 100 TAC pending beside a pool of 1,000
+        uint256 changed = vm.getBlockTimestamp();
         vm.prank(gov);
         chain.setCaps([NONE, NONE, 2_500e18, NONE]);
+        // a block timed before the change takes deposits in under the caps before it and may land until TIME_WINDOW after it, so
+        // until then no one can pull the deposit out from under it (an outside review: anyone could make such a block fail)
+        vm.prank(bob);
+        vm.expectRevert(TacitBlocksV2.TooSoon.selector);
+        chain.reclaim(DAI, 1e11, 1e11, bytes32(uint256(7)), alice);
+        vm.warp(changed + chain.TIME_WINDOW() - 1);
+        vm.expectRevert(TacitBlocksV2.TooSoon.selector);
+        chain.reclaim(DAI, 1e11, 1e11, bytes32(uint256(7)), alice);
+        vm.warp(changed + chain.TIME_WINDOW());
         uint256 had = dai.balanceOf(alice);
         vm.prank(bob); // anyone may send a deposit back
         chain.reclaim(DAI, 1e11, 1e11, bytes32(uint256(7)), alice);
-        assertEq(dai.balanceOf(alice) - had, 1e11 * UNIT, "past the cap now: back at once");
+        assertEq(dai.balanceOf(alice) - had, 1e11 * UNIT, "past the cap, and no block may take it in under the one before");
         assertEq(chain.pendingIn(DAI), 0);
         vm.expectRevert(TacitBlocksV2.TooSoon.selector);
         chain.reclaim(TAC, 1e10, 1e10, bytes32(uint256(8)), alice);
         // every pool past its cap: exits still land and are paid
+        vm.warp(changed + chain.TIME_WINDOW() + 1);
         vm.prank(gov);
         chain.setCaps([uint256(1 ether), 1e18, 1e18, 1e18]);
         vm.warp(block.timestamp + 1);
@@ -1140,6 +1167,43 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         assertEq(address(chain).balance, 1e6 * UNIT, "what the chain holds is alice's deposit, in its notes");
     }
 
+    /// A forced entry under the floor fixed at deployment is refused, one at it is queued, and no floor above MAX_FORCED_LEN deploys.
+    function test_aForcedEntryPaysForItsBytes() public {
+        address[] memory set = new address[](2);
+        (set[0], set[1]) = (address(new BlockVerifierStub()), address(new BlockVerifierStub()));
+        uint256[4] memory none = [NONE, NONE, NONE, NONE];
+        TacitBlocksV2 c = new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, none, bytes32(0), hasher, 65_536);
+        assertEq(c.MIN_FORCED_LEN(), 65_536);
+        bytes memory head = abi.encodePacked(bytes32(0), ETH, uint8(0));
+        vm.expectRevert(TacitBlocksV2.BadPayload.selector);
+        c.force(bytes.concat(head, new bytes(65_536 - head.length - 1)));
+        c.force(bytes.concat(head, new bytes(65_536 - head.length)));
+        assertEq(c.queued(), 1);
+        vm.expectRevert(TacitBlocksV2.BadPayload.selector);
+        new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, none, bytes32(0), hasher, 126_977);
+    }
+
+    /// A landing publishes its public values and lists in a log, so it is read whoever sent it.
+    function test_aLandingPublishesItsData() public {
+        Blk memory b = _still();
+        bytes memory w = _words(b);
+        TacitBlocksV2.Lists memory l = _lists(b);
+        vm.recordLogs();
+        chain.land(w, _proofs(), l);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        bytes32 topic = keccak256("Published(uint256,bytes,(bytes,bytes,bytes32[],bytes32[],bytes,bytes,address[],bytes,bytes))");
+        bool seen;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].topics[0] != topic) continue;
+            (bytes memory pv, TacitBlocksV2.Lists memory got) = abi.decode(logs[i].data, (bytes, TacitBlocksV2.Lists));
+            assertEq(pv, w);
+            assertEq(got.exits, l.exits);
+            assertEq(uint256(logs[i].topics[1]), chain.height());
+            seen = true;
+        }
+        assertTrue(seen);
+    }
+
     /// The hash-based leg does not drop on an idle chain: with no queued entry left unserved, a scheduled drop of the first verifier
     /// is refused however long nothing lands, retired or not.
     function test_theHashLegDoesNotDropOnAnIdleChain() public {
@@ -1183,7 +1247,10 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         // an entry left overdue for STUCK_AFTER, no block meanwhile
         vm.prank(bob);
         chain.force(abi.encodePacked(bytes32(0), ETH, uint8(0), hex"0c"));
-        vm.warp(t + 37 days + 10 minutes);
+        vm.warp(t + 38 days + 10 minutes - 1);
+        vm.expectRevert(TacitBlocksV2.NotStuck.selector); // a block that passes the entry over may land a day before
+        chain.drop();
+        vm.warp(t + 38 days + 10 minutes);
         chain.drop();
         assertEq(chain.disabled(), 1);
     }
@@ -1207,7 +1274,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
             chain.force(abi.encodePacked(bytes32(0), ETH, uint8(0), hex"0b"));
         }
         vm.warp(dropAt);
-        bool stuck = retired && posted && dropAt >= postAt + 10 minutes + 7 days;
+        bool stuck = retired && posted && dropAt >= postAt + 10 minutes + 8 days;
         assertEq(chain.stuck(), stuck);
         if (!stuck) vm.expectRevert(TacitBlocksV2.NotStuck.selector);
         chain.drop();
@@ -1256,7 +1323,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         address[] memory set = new address[](2);
         set[0] = address(v0);
         set[1] = address(v1);
-        chain = new TacitBlocksV2(set, gov, SPEND_VK, turns, 120, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], bytes32(0), hasher);
+        chain = new TacitBlocksV2(set, gov, SPEND_VK, turns, 120, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], bytes32(0), hasher, 0);
         turns.setLead(bob);
         vm.prank(carol);
         chain.force(abi.encodePacked(bytes32(0), ETH, uint8(0), hex"0b"));
@@ -1350,8 +1417,19 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         vm.warp(edge + 30 minutes);
         _check(alice, _skipping(b, 1, 1), b, TacitBlocksV2.BadSkip.selector);
         b.time = edge;
+        vm.recordLogs();
         _check(alice, _skipping(b, 1, 1), b, bytes4(0));
         assertEq(chain.queueDone(), 1);
+        // the landing says what it passed over: one entry, the first (entry 0), in block 1
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        uint256 skipped;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter != address(chain) || logs[i].topics[0] != TacitBlocksV2.Skipped.selector) continue;
+            assertEq(logs[i].topics[1], bytes32(uint256(chain.height())));
+            assertEq(logs[i].data, abi.encode(uint256(0), uint256(1)));
+            ++skipped;
+        }
+        assertEq(skipped, 1);
         _poison(hex"02");
         vm.warp(edge + 50 minutes);
         b.time = edge + 50 minutes;

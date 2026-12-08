@@ -333,24 +333,43 @@ export class Wallet {
         return Spent.__wrap(ret[0]);
     }
     /**
-     * The `bind` call, once the chain is frozen and the commitment is an hour old. It reveals the spend secret.
+     * The `bind` call, which reveals the bind key and the nullifier key (never the spend secret). `elsewhere` is as `exodusCommitCalls` took it, and `reads` what each of those
+     * deployments (this one too) says at one block its chain has settled, 45 bytes each: the chain id (u64 BE), the landing contract,
+     * `commits(c)` for the commitment `exodusCommitCalls` sent there (u64 BE), the block's time (u64 BE) and `frozen()` (one byte, 0
+     * or 1). It refuses until every commitment is mined in a block before the one read, this chain is frozen and its commitment is an
+     * hour old.
      * @param {Uint8Array | number[]} to
+     * @param {Uint8Array | number[]} elsewhere
+     * @param {Uint8Array | number[]} reads
      * @returns {Uint8Array}
      */
-    exodusBindCall(to) {
-        const ptr0 = passArray8ToWasm0(to, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.wallet_exodusBindCall(this.__wbg_ptr, ptr0, len0);
+    exodusBindCall(to, elsewhere, reads) {
+        let ptr0, len0, ptr1, len1, ptr2, len2;
+        try {
+            ptr0 = passArray8ToWasm0(to, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(elsewhere, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passArray8ToWasm0(reads, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.wallet_exodusBindCall(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2);
         if (ret[3]) {
             throw takeFromExternrefTable0(ret[2]);
         }
-        var v2 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        var v4 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
-        return v2;
+        return v4;
     }
     /**
      * Exodus (`TacitBlocksV2.freeze`): the `commit` call that commits to bind the wallet's notes to `to`. Commit on every deployment
-     * the seed holds notes on before binding on any: binding reveals the spend secret they all share.
+     * the seed holds notes on before binding on any: binding reveals the bind key and nullifier key they all share (which
+     * spend nothing, but link the seed's spends and open its other deployments' exodus to a copier who commits first).
      * @param {Uint8Array | number[]} to
      * @returns {Uint8Array}
      */
@@ -366,9 +385,9 @@ export class Wallet {
         return v2;
     }
     /**
-     * The `commit` call for every deployment the seed's notes are on, as a JSON array of { to, data }: `to` the landing contract to
-     * send it to (this wallet's first), `elsewhere` the other deployments' landing contracts, 20 bytes each. Send every one before
-     * binding on any.
+     * The `commit` call for every deployment the seed's notes are on, as a JSON array of { chainId, to, data }: send each on chain
+     * `chainId` to the landing contract `to` (this wallet's first). `elsewhere` is the other deployments, 28 bytes each: the chain
+     * id (u64, big-endian) and the landing contract. Every one must be mined before binding on any (`exodusBindCall` checks).
      * @param {Uint8Array | number[]} to
      * @param {Uint8Array | number[]} elsewhere
      * @returns {string}

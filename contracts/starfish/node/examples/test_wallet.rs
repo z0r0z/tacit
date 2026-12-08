@@ -7,17 +7,18 @@
 //!
 //! op is { kind: "address" }, { kind: "balance" }, { kind: "deposit", asset, amount, tip?, refund, slackBps? },
 //! { kind: "send", asset, toSeed, value, tip? } or { kind: "exit", asset, to, amount, tip? } (amounts in units, values in shares); and
-//! for an exodus { kind: "exodusCommit", to }, { kind: "exodusCommits", to, elsewhere } (one for each deployment: { calls: [{ to, data }] })
-//! and { kind: "exodusBind", to } (the calls), { kind: "exodusNullifiers" } (those of the notes an exodus pays) and { kind: "exodusExits",
-//! state, witnesses, bound, to } (the `exit` calls, refused unless `bound`, the chain's `bindings(owner).to`, is `to`; from the frozen
-//! state's bytes and the node's packed witnesses). The wallet is rebuilt from the seed and the blocks on every call, as a wallet
-//! restored from its seed is.
+//! for an exodus { kind: "exodusCommit", to } and { kind: "exodusBind", to, elsewhere, reads } (each { call }; reads [{ chainId,
+//! lander, committed, now, frozen }], each deployment's `commits(c)`, block time and `frozen()`), { kind: "exodusCommits", to,
+//! elsewhere } (elsewhere [{ chainId, lander }]; { calls: [{ chainId, to, data }] }, one for each deployment), { kind:
+//! "exodusNullifiers" } (those of the notes an exodus pays) and { kind: "exodusExits", state, witnesses, bound, to } (the `exit`
+//! calls, refused unless `bound`, the chain's `bindings(owner).to`, is `to`; from the frozen state's bytes and the node's packed
+//! witnesses). The wallet is rebuilt from the seed and the blocks on every call, as a wallet restored from its seed is.
 
 use serde_json::{json, Value};
 use std::io::Read;
 use tacit_block_v2::{Pool, MEMO_LEN};
 use tacit_node_v2::sham::sham_proof;
-use tacit_wallet_v2::exodus::{witness_from_bytes, Frozen};
+use tacit_wallet_v2::exodus::{witness_from_bytes, CommitRead, Frozen};
 use tacit_wallet_v2::{Built, Draft, Keys, Lander, Published, Terms, Wallet};
 
 fn fail(msg: &str) -> ! {
@@ -48,6 +49,11 @@ fn int(v: &Value) -> u64 {
 
 fn list(v: &Value) -> Vec<Vec<u8>> {
     v.as_array().unwrap_or_else(|| fail("a list")).iter().map(bytes).collect()
+}
+
+/// Deployments, [{ chainId, lander }] (none if absent)
+fn deployments(v: &Value) -> Vec<(u64, [u8; 20])> {
+    v.as_array().map(|a| a.iter().map(|d| (int(&d["chainId"]), fixed::<20>(&d["lander"]))).collect()).unwrap_or_default()
 }
 
 /// A draft with the stand-in proof.
@@ -119,11 +125,24 @@ fn main() {
         }
         "exodusCommit" => json!({ "call": hx(&w.exodus_commit_call(fixed::<20>(&op["to"])).unwrap_or_else(|e| fail(&e))) }),
         "exodusCommits" => {
-            let elsewhere: Vec<[u8; 20]> = op["elsewhere"].as_array().map(|a| a.iter().map(|v| fixed::<20>(v)).collect()).unwrap_or_default();
-            let calls = w.exodus_commit_calls(fixed::<20>(&op["to"]), &elsewhere).unwrap_or_else(|e| fail(&e));
-            json!({ "calls": calls.iter().map(|(l, c)| json!({ "to": hx(l), "data": hx(c) })).collect::<Vec<_>>() })
+            let calls = w.exodus_commit_calls(fixed::<20>(&op["to"]), &deployments(&op["elsewhere"])).unwrap_or_else(|e| fail(&e));
+            json!({ "calls": calls.iter().map(|((chain, l), c)| json!({ "chainId": chain, "to": hx(l), "data": hx(c) })).collect::<Vec<_>>() })
         }
-        "exodusBind" => json!({ "call": hx(&w.exodus_bind_call(fixed::<20>(&op["to"])).unwrap_or_else(|e| fail(&e))) }),
+        "exodusBind" => {
+            let reads: Vec<CommitRead> = op["reads"]
+                .as_array()
+                .unwrap_or_else(|| fail("the readings"))
+                .iter()
+                .map(|r| CommitRead {
+                    chain_id: int(&r["chainId"]),
+                    lander: fixed::<20>(&r["lander"]),
+                    committed: int(&r["committed"]),
+                    now: int(&r["now"]),
+                    frozen: r["frozen"].as_bool().unwrap_or_else(|| fail("frozen, a boolean")),
+                })
+                .collect();
+            json!({ "call": hx(&w.exodus_bind_call(fixed::<20>(&op["to"]), &deployments(&op["elsewhere"]), &reads).unwrap_or_else(|e| fail(&e))) })
+        }
         "exodusNullifiers" => json!({ "owner": hx(&w.exodus_owner()), "nullifiers": w.exodus_notes().map(|n| hx(&n.nullifier)).collect::<Vec<_>>() }),
         "exodusExits" => {
             let frozen = Frozen::from_state(&bytes(&op["state"])).unwrap_or_else(|| fail("the frozen state's bytes"));

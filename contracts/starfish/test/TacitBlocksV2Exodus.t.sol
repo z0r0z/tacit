@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.39;
 
-import {Test, console2} from "forge-std/Test.sol";
+import {Test, Vm, console2} from "forge-std/Test.sol";
 import {TacitBlocksV2} from "../src/TacitBlocksV2.sol";
 import {ITacitV2Hasher} from "../src/TacitV2Hasher.sol";
 import {TacitBlocksV2Base, TokenV2} from "./TacitBlocksV2.t.sol";
@@ -60,16 +60,22 @@ abstract contract ExodusWorld is TacitBlocksV2Base {
         return vm.getBlockTimestamp();
     }
 
+    /// `who`'s bind key: what `bind` reveals, with the nullifier key (`nkFor`).
     function secretOf(uint256 who) internal pure returns (bytes32) {
         return bytes32(uint256(keccak256(abi.encode("exodus secret", who))) & LIMBS);
     }
 
-    function ownerOf(uint256 who) internal view returns (bytes32) {
-        return hasher.ownerOf(secretOf(who));
+    /// The nullifier key that goes with a bind key: in a wallet, the hash of a spend key the contract never sees.
+    function nkFor(bytes32 bindKey) internal pure returns (bytes32) {
+        return bytes32(uint256(keccak256(abi.encode("exodus nullifier key", bindKey))) & LIMBS);
     }
 
-    function rhoOf(uint256 k) internal pure returns (uint256[3] memory r) {
-        for (uint256 i; i < 3; ++i) {
+    function ownerOf(uint256 who) internal view returns (bytes32) {
+        return hasher.ownerOf(secretOf(who), nkFor(secretOf(who)));
+    }
+
+    function rhoOf(uint256 k) internal pure returns (uint256[6] memory r) {
+        for (uint256 i; i < 6; ++i) {
             r[i] = uint256(keccak256(abi.encode("rho", k, i))) % 0x7f000001;
         }
     }
@@ -96,7 +102,7 @@ abstract contract ExodusWorld is TacitBlocksV2Base {
     }
 
     function nullifierOf(uint256 k) internal view returns (bytes32) {
-        return hasher.nullifier(secretOf(notes[k].who), k);
+        return hasher.nullifier(nkFor(secretOf(notes[k].who)), k);
     }
 
     function _buildTrees() internal {
@@ -219,7 +225,7 @@ abstract contract ExodusWorld is TacitBlocksV2Base {
     }
 
     function commitmentOf(bytes32 secret, address to) internal view returns (bytes32) {
-        return keccak256(abi.encode(address(chain), secret, to));
+        return keccak256(abi.encode(address(chain), secret, nkFor(secret), to));
     }
 
     /// `who`'s secret committed for `to` now, bound REVEAL_DELAY later (the freeze first, if it has not come), settled BIND_SETTLE
@@ -228,7 +234,7 @@ abstract contract ExodusWorld is TacitBlocksV2Base {
         chain.commit(commitmentOf(secretOf(who), to));
         if (!chain.frozen()) _freeze();
         vm.warp(now_() + chain.REVEAL_DELAY());
-        chain.bind(secretOf(who), to);
+        chain.bind(secretOf(who), nkFor(secretOf(who)), to);
         vm.warp(now_() + chain.BIND_SETTLE());
     }
 
@@ -395,6 +401,92 @@ contract TacitBlocksV2ExodusTest is ExodusWorld {
         assertTrue(chain.frozen());
     }
 
+    /// Whoever proves blocks cannot keep the exodus shut by passing an entry over again and again (an outside review): each block
+    /// of a run that passes entries over waits twice as long as the one before (7, 14, 28 days), the entry posted again at once
+    /// keeps the run going however long the censor waits, and the fourth stall would wait 56 days to pass it over, so EXODUS_AFTER
+    /// of it comes first and anyone freezes the chain.
+    function test_aCensorPassingAnEntryOverRunsIntoTheExodus() public {
+        uint256 run;
+        for (uint256 wait = 7 days; wait <= 28 days; wait *= 2) {
+            assertEq(chain.skipWait(), wait);
+            uint256 at = _stuckFor(wait);
+            vm.warp(at - 1);
+            (bytes memory w, TacitBlocksV2.Lists memory l) = _passOver(at - 1);
+            vm.expectRevert(TacitBlocksV2.BadSkip.selector); // a second early
+            chain.land(w, _proofs(), l);
+            vm.warp(at);
+            (w, l) = _passOver(at);
+            chain.land(w, _proofs(), l);
+            assertEq(chain.skipRun(), ++run);
+            assertEq(chain.lastSkipped(), at);
+            vm.prank(bob);
+            chain.force(abi.encodePacked(bytes32(0), ETH, uint8(0), bytes1(uint8(run))));
+        }
+        assertEq(chain.skipWait(), 56 days);
+        uint256 last = chain.lastSkipped();
+        // a month and a second after the last pass the run still holds: its entry fell overdue within the month
+        vm.warp(last + 30 days + 1);
+        (bytes memory w2, TacitBlocksV2.Lists memory l2) = _passOver(last + 30 days + 1);
+        vm.expectRevert(TacitBlocksV2.BadSkip.selector);
+        chain.land(w2, _proofs(), l2);
+        // and EXODUS_AFTER after the entry fell overdue, the chain freezes
+        uint256 open = chain.queuedAt(chain.queueDone()) + FORCE + chain.EXODUS_AFTER();
+        assertLt(open, _stuckFor(56 days), "the exodus opens first");
+        vm.warp(open - 1);
+        vm.expectRevert(TacitBlocksV2.NotStuck.selector);
+        chain.freeze(stateBytes);
+        vm.warp(open);
+        chain.freeze(stateBytes);
+        assertTrue(chain.frozen());
+    }
+
+    /// A run ends with a month in which no entry fell overdue: an entry first overdue EXODUS_AFTER after the last pass waits the
+    /// first stall's week again, and one overdue a second sooner continues the run.
+    function test_aMonthWithNoStallEndsTheRun() public {
+        uint256 at = _stuckFor(7 days);
+        vm.warp(at);
+        (bytes memory w, TacitBlocksV2.Lists memory l) = _passOver(at);
+        chain.land(w, _proofs(), l);
+        assertEq(chain.skipRun(), 1);
+        assertEq(chain.skipWait(), 7 days, "an empty queue");
+        uint256 snap = vm.snapshotState();
+        vm.warp(at + chain.EXODUS_AFTER() - FORCE - 1);
+        vm.prank(bob);
+        chain.force(abi.encodePacked(bytes32(0), ETH, uint8(0), hex"0b"));
+        assertEq(chain.skipWait(), 14 days);
+        vm.revertToState(snap);
+        vm.warp(at + chain.EXODUS_AFTER() - FORCE);
+        vm.prank(bob);
+        chain.force(abi.encodePacked(bytes32(0), ETH, uint8(0), hex"0b"));
+        assertEq(chain.skipWait(), 7 days);
+        uint256 next = _stuckFor(7 days);
+        vm.warp(next);
+        (w, l) = _passOver(next);
+        chain.land(w, _proofs(), l);
+        assertEq(chain.skipRun(), 1, "a run of one again");
+    }
+
+    /// The earliest time a block may pass the queue's first entry over, the chain stuck for `wait`.
+    function _stuckFor(uint256 wait) internal view returns (uint256) {
+        uint256 a = uint256(chain.lastLanded()) + wait;
+        uint256 b = chain.queuedAt(chain.queueDone()) + FORCE + wait;
+        return a > b ? a : b;
+    }
+
+    /// A block timed `t` that passes the queue's first entry over unread and moves nothing.
+    function _passOver(uint256 t) internal view returns (bytes memory, TacitBlocksV2.Lists memory) {
+        Blk memory b = _still();
+        b.time = t;
+        bytes32[18] memory words = abi.decode(_words(b), (bytes32[18]));
+        uint256 done = chain.queueDone() + 1;
+        words[1] = chain.state();
+        words[3] = chain.noteRoot();
+        words[10] = bytes32(done);
+        words[11] = chain.queueHash(done);
+        words[12] |= bytes32(uint256(1) << 224);
+        return (abi.encode(words), _lists(b));
+    }
+
     /// Only the last state's own bytes freeze it, and only once.
     function test_freezeTakesTheStateBytesOnce() public {
         vm.warp(freezeTime());
@@ -485,28 +577,28 @@ contract TacitBlocksV2ExodusTest is ExodusWorld {
         chain.commit(commitmentOf(secret, aliceOut));
         uint256 committed = now_();
         vm.expectRevert(TacitBlocksV2.NotFrozen.selector);
-        chain.bind(secret, aliceOut);
+        chain.bind(secret, nkFor(secret), aliceOut);
         _freeze();
         // a commitment made just now waits REVEAL_DELAY to the second
         chain.commit(commitmentOf(secret, bobOut));
         uint256 fresh = now_();
         vm.warp(fresh + chain.REVEAL_DELAY() - 1);
         vm.expectRevert(TacitBlocksV2.TooSoon.selector);
-        chain.bind(secret, bobOut);
+        chain.bind(secret, nkFor(secret), bobOut);
         // none at all
         vm.expectRevert(TacitBlocksV2.TooSoon.selector);
-        chain.bind(secret, carolOut);
+        chain.bind(secret, nkFor(secret), carolOut);
         // the one made before the freeze binds
         assertLt(committed + chain.REVEAL_DELAY(), now_());
         bytes32 owner = ownerOf(0);
         vm.expectEmit(address(chain));
         emit TacitBlocksV2.Bound(owner, aliceOut, committed);
-        chain.bind(secret, aliceOut);
+        chain.bind(secret, nkFor(secret), aliceOut);
         (address to, uint40 committedAt, uint40 boundAt) = chain.bindings(ownerOf(0));
         assertEq(to, aliceOut);
         assertEq(committedAt, committed);
         assertEq(boundAt, now_());
-        assertEq(chain.secretOf(ownerOf(0)), secret);
+        assertEq(chain.nullifierKeyOf(ownerOf(0)), nkFor(secret));
     }
 
     /// A commitment keeps the first time it was made.
@@ -529,7 +621,7 @@ contract TacitBlocksV2ExodusTest is ExodusWorld {
         vm.warp(now_() + 1 hours);
         for (uint256 i; i < dead.length; ++i) {
             vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadAddress.selector, 0));
-            chain.bind(secretOf(0), dead[i]);
+            chain.bind(secretOf(0), nkFor(secretOf(0)), dead[i]);
         }
     }
 
@@ -540,16 +632,16 @@ contract TacitBlocksV2ExodusTest is ExodusWorld {
         chain.commit(commitmentOf(secret, bobOut));
         _freeze();
         vm.warp(now_() + 1 hours);
-        chain.bind(secret, bobOut);
+        chain.bind(secret, nkFor(secret), bobOut);
         // the copier saw the secret: a later commitment does not bind over the owner's
         vm.prank(copier);
         chain.commit(commitmentOf(secret, copier));
         vm.warp(now_() + 1 hours);
         vm.expectRevert(TacitBlocksV2.AlreadyBound.selector);
-        chain.bind(secret, copier);
+        chain.bind(secret, nkFor(secret), copier);
         // nor does the owner's own commitment again (not earlier)
         vm.expectRevert(TacitBlocksV2.AlreadyBound.selector);
-        chain.bind(secret, bobOut);
+        chain.bind(secret, nkFor(secret), bobOut);
     }
 
     function test_anEarlierCommitmentTakesTheBindingBack() public {
@@ -561,7 +653,7 @@ contract TacitBlocksV2ExodusTest is ExodusWorld {
         _freeze();
         vm.warp(now_() + 1 hours);
         // the copier binds first
-        chain.bind(secret, copier);
+        chain.bind(secret, nkFor(secret), copier);
         vm.warp(now_() + chain.BIND_SETTLE() - 1);
         // nothing pays before the binding settles
         {
@@ -571,7 +663,7 @@ contract TacitBlocksV2ExodusTest is ExodusWorld {
             chain.exit(o_, e_);
         }
         // the owner's earlier commitment takes it back, and its binding settles anew
-        chain.bind(secret, bobOut);
+        chain.bind(secret, nkFor(secret), bobOut);
         (address to, uint40 committedAt, uint40 boundAt) = chain.bindings(ownerOf(1));
         assertEq(to, bobOut);
         assertEq(committedAt, ownerCommitted);
@@ -603,19 +695,19 @@ contract TacitBlocksV2ExodusTest is ExodusWorld {
         chain.commit(commitmentOf(secret, copier));
         _freeze();
         vm.warp(now_() + 1 hours);
-        chain.bind(secret, copier);
+        chain.bind(secret, nkFor(secret), copier);
         vm.warp(now_() + chain.BIND_SETTLE());
         chain.exit(ownerOf(1), one(exitOf(6)));
         (, uint256 sent) = payoutOf(6);
         assertEq(chain.owed(TAC, copier), sent, "the note the copier knew paid it");
         // the owner binds with its earlier commitment, and its binding settles anew
-        chain.bind(secret, bobOut);
+        chain.bind(secret, nkFor(secret), bobOut);
         (address to,, uint40 boundAt) = chain.bindings(ownerOf(1));
         assertEq(to, bobOut);
         assertEq(boundAt, now_());
         // the copier cannot take it back
         vm.expectRevert(TacitBlocksV2.AlreadyBound.selector);
-        chain.bind(secret, copier);
+        chain.bind(secret, nkFor(secret), copier);
         vm.warp(now_() + chain.BIND_SETTLE());
         chain.exit(ownerOf(1), one(exitOf(1)));
         (, uint256 owner1) = payoutOf(1);
@@ -634,7 +726,7 @@ contract TacitBlocksV2ExodusTest is ExodusWorld {
         _freeze();
         vm.warp(now_() + 1 hours);
         vm.expectRevert(ITacitV2Hasher.NotCanonical.selector);
-        chain.bind(bad, aliceOut);
+        chain.bind(bad, nkFor(bad), aliceOut);
     }
 
     // ── exits ──
@@ -646,8 +738,8 @@ contract TacitBlocksV2ExodusTest is ExodusWorld {
         chain.commit(commitmentOf(secretOf(1), bobOut));
         chain.commit(commitmentOf(secretOf(2), carolOut));
         vm.warp(now_() + 1 hours);
-        chain.bind(secretOf(1), bobOut);
-        chain.bind(secretOf(2), carolOut);
+        chain.bind(secretOf(1), nkFor(secretOf(1)), bobOut);
+        chain.bind(secretOf(2), nkFor(secretOf(2)), carolOut);
         vm.warp(now_() + 1 days);
         address payable[3] memory outs = [aliceOut, bobOut, carolOut];
         uint256[4] memory paid;
@@ -751,16 +843,53 @@ contract TacitBlocksV2ExodusTest is ExodusWorld {
             vm.expectRevert(TacitBlocksV2.AlreadyExited.selector);
             chain.exit(o_, e_);
         }
-        // nor twice in one batch
+        // twice in one batch it pays once (the repeat is passed over), and the same batch again pays nothing, so it is refused
         TacitBlocksV2.ExodusNote[] memory twice = new TacitBlocksV2.ExodusNote[](2);
         twice[0] = exitOf(4);
         twice[1] = exitOf(4);
+        vm.recordLogs();
+        chain.exit(ownerOf(0), twice);
+        assertEq(_exitedLogs(), 1, "one Exited for the note given twice");
         {
             bytes32 o_ = ownerOf(0);
             TacitBlocksV2.ExodusNote[] memory e_ = twice;
             vm.expectRevert(TacitBlocksV2.AlreadyExited.selector);
             chain.exit(o_, e_);
         }
+    }
+
+    function _exitedLogs() internal returns (uint256 n) {
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].topics[0] == TacitBlocksV2.Exited.selector) ++n;
+        }
+    }
+
+    /// A note exited ahead of a batch that holds it (anyone may send an exit, and it pays the same binding) is passed over: the rest
+    /// of the batch still pays, and the owner's gas for it is not lost.
+    function test_aBatchWhoseNoteExitedAheadOfItPaysTheRest() public {
+        _bindSettled(0, aliceOut);
+        TacitBlocksV2.ExodusNote[] memory batch = new TacitBlocksV2.ExodusNote[](3);
+        batch[0] = exitOf(0);
+        batch[1] = exitOf(4);
+        batch[2] = exitOf(7);
+        vm.prank(address(0xBAD));
+        chain.exit(ownerOf(0), one(exitOf(7)));
+        vm.recordLogs();
+        chain.exit(ownerOf(0), batch);
+        assertEq(_exitedLogs(), 2, "the two notes not exited yet");
+        assertTrue(chain.exited(hasher.nullifier(nkFor(secretOf(0)), 0)) && chain.exited(hasher.nullifier(nkFor(secretOf(0)), 4)));
+    }
+
+    /// A token balance the freeze cannot read refuses the freeze (to be sent again), never fixes that asset's payout at zero.
+    function test_aBalanceTheFreezeCannotReadRefusesIt() public {
+        vm.warp(freezeTime());
+        vm.mockCallRevert(address(dai), abi.encodeWithSignature("balanceOf(address)", address(chain)), "");
+        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BalanceUnread.selector, address(dai)));
+        chain.freeze(stateBytes);
+        vm.clearMockedCalls();
+        chain.freeze(stateBytes);
+        assertGt(chain.exodusHeld(DAI), 0, "read once the call answers");
     }
 
     /// The opening, the position and the path must each be the note's.
@@ -786,7 +915,7 @@ contract TacitBlocksV2ExodusTest is ExodusWorld {
         // its path at another position (the nullifier changes with it)
         n = exitOf(0);
         n.position = 1;
-        (n.lowValue, n.lowNext, n.lowIndex, n.lowPath) = lowOf(hasher.nullifier(secretOf(0), 1));
+        (n.lowValue, n.lowNext, n.lowIndex, n.lowPath) = lowOf(hasher.nullifier(nkFor(secretOf(0)), 1));
         vm.expectRevert(TacitBlocksV2.BadNote.selector);
         chain.exit(owner, one(n));
         // past the frozen count
@@ -879,8 +1008,8 @@ contract TacitBlocksV2ExodusTest is ExodusWorld {
         chain.commit(commitmentOf(secretOf(1), bobOut));
         chain.commit(commitmentOf(secretOf(2), carolOut));
         vm.warp(now_() + 1 hours);
-        chain.bind(secretOf(1), bobOut);
-        chain.bind(secretOf(2), carolOut);
+        chain.bind(secretOf(1), nkFor(secretOf(1)), bobOut);
+        chain.bind(secretOf(2), nkFor(secretOf(2)), carolOut);
         vm.warp(now_() + 1 days);
         uint256 paidEth;
         uint256 paidTac;
@@ -929,7 +1058,7 @@ contract TacitBlocksV2ExodusTest is ExodusWorld {
         // what the old TAC paid stays in old TAC, owed; the new supply covers it and every TAC note yet to exit
         chain.commit(commitmentOf(secretOf(1), bobOut));
         vm.warp(now_() + 1 hours);
-        chain.bind(secretOf(1), bobOut);
+        chain.bind(secretOf(1), nkFor(secretOf(1)), bobOut);
         vm.warp(now_() + 1 days);
         chain.exit(ownerOf(1), one(exitOf(6)));
         (, uint256 amount) = payoutOf(6);
@@ -954,7 +1083,7 @@ contract TacitBlocksV2ExodusTest is ExodusWorld {
         chain.freeze(s);
         uint256 freezeGas = g - gasleft();
         g = gasleft();
-        chain.bind(secretOf(0), aliceOut);
+        chain.bind(secretOf(0), nkFor(secretOf(0)), aliceOut);
         uint256 bindGas = g - gasleft();
         vm.warp(now_() + 1 days);
         TacitBlocksV2.ExodusNote[] memory single = one(exitOf(0));
@@ -969,7 +1098,7 @@ contract TacitBlocksV2ExodusTest is ExodusWorld {
         uint256 batchGas = g - gasleft();
         console2.log("commit gas", commitGas, "calldata bytes", abi.encodeCall(chain.commit, (c)).length);
         console2.log("freeze gas", freezeGas, "calldata bytes", abi.encodeCall(chain.freeze, (stateBytes)).length);
-        console2.log("bind gas", bindGas, "calldata bytes", abi.encodeCall(chain.bind, (secretOf(0), aliceOut)).length);
+        console2.log("bind gas", bindGas, "calldata bytes", abi.encodeCall(chain.bind, (secretOf(0), nkFor(secretOf(0)), aliceOut)).length);
         console2.log("exit (one note) gas", exitGas, "calldata bytes", abi.encodeCall(chain.exit, (ownerOf(0), single)).length);
         console2.log("exit (two notes) gas", batchGas, "calldata bytes", abi.encodeCall(chain.exit, (ownerOf(0), batch)).length);
     }

@@ -182,7 +182,6 @@ export function poolHistory(chainId, { now = () => Date.now() } = {}) {
 const API_PATHS = [['GET', /^\/confidential\/(status|quote|relay|open|index|armed)$/], ['POST', /^\/confidential\/(submit|landed|arm)$/], ['POST', /^\/prover\/pool\/hold$/], ['POST', /^\/shop\/order$/], ['GET', /^\/prover\/board$/], ['POST', /^\/take-presig$/],
   // a v2 wallet's calls to the v2 node, which the API serves under /v2/ (server/v2-node.mjs)
   ['GET', /^\/v2\/(fee|state|blocks|deposits|pending-notes|exodus)$/], ['GET', /^\/v2\/(receipt|address|register)\/[\w:.-]{1,160}$/], ['POST', /^\/v2\/(spend|forced|address|register)$/]];
-const V2_PUBLIC_NODE = 'https://tacit-v2-node.onrender.com';
 let apiMade = null;
 const apiSealed = () => (apiMade ||= Promise.all([
   sealedModule(),
@@ -193,12 +192,11 @@ export function apiFetch({ fetchImpl = (u, i) => fetch(u, i), now = () => Date.n
   let skipUntil = 0;
   return async (url, init = {}) => {
     const original = String(url), base = ROUTE.api?.url;
-    const isV2 = original.startsWith(`${V2_PUBLIC_NODE}/`);
+    const isV2 = !!base && original.startsWith(`${base}/v2/`);
     const direct = () => fetchImpl(url, init);
     const refuse = () => Promise.reject(new Error('The private route is not answering, so nothing was sent to the v2 node. Try again in a minute.'));
-    const routed = isV2 ? `${base}/v2${original.slice(V2_PUBLIC_NODE.length)}` : original;
-    const u = routed;
-    if (!base || !ROUTE.api.gateway || !enabled() || (!isV2 && !original.startsWith(`${base}/`)) || now() < skipUntil) return isV2 ? refuse() : direct();
+    const u = original;
+    if (!base || !ROUTE.api.gateway || !enabled() || !original.startsWith(`${base}/`) || now() < skipUntil) return isV2 ? refuse() : direct();
     const method = String(init.method || 'GET').toUpperCase(), path = u.slice(base.length).split('?')[0];
     if (!API_PATHS.some(([m, re]) => m === method && re.test(path))) return isV2 ? refuse() : direct();
     try {

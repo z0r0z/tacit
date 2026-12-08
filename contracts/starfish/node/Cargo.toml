@@ -21,7 +21,6 @@ tacit-spend-v2 = { path = "../spend", default-features = false }
 sha2 = { version = "=0.10.9", default-features = false }
 serde_json = "1"
 hex = "0.4"
-tiny_http = "0.12"
 
 [features]
 # Stand-in relations that prove nothing (`sham::Checked`, the block crate's `Sham`), chosen with TACIT_NODE_RELATION: for tests only.

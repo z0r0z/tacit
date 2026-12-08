@@ -16,7 +16,9 @@ fn accepted() -> &'static Mutex<HashSet<[u8; 32]>> {
 }
 
 /// `R`, its verifications remembered: the same id, digests and tree, and `verify` true for a proof `R` has accepted for these public
-/// values. A verifier that panics is taken to refuse.
+/// values. A verifier that panics panics here too, as it does in the block program, which cannot catch it: a block that reads such a
+/// spend cannot be proven, so a block is never built as though it had been refused. Admission alone takes a panic for a refusal
+/// (`serve.rs`).
 pub struct Remembered<R>(PhantomData<R>);
 
 impl<R: Relation> Relation for Remembered<R> {
@@ -44,7 +46,7 @@ impl<R: Relation> Relation for Remembered<R> {
         if accepted().lock().map(|s| s.contains(&key)).unwrap_or(false) {
             return true;
         }
-        let ok = std::panic::catch_unwind(|| R::verify(publics, proof)).unwrap_or(false);
+        let ok = R::verify(publics, proof);
         if ok {
             if let Ok(mut s) = accepted().lock() {
                 if s.len() >= REMEMBERED {

@@ -67,6 +67,11 @@
      "name": "hasher",
      "type": "address",
      "internalType": "contract ITacitV2Hasher"
+    },
+    {
+     "name": "minForcedLen",
+     "type": "uint256",
+     "internalType": "uint256"
     }
    ],
    "stateMutability": "nonpayable"
@@ -145,6 +150,19 @@
      "name": "",
      "type": "uint256",
      "internalType": "uint256"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "EMPTY_NOTE_ROOT",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "bytes32",
+     "internalType": "bytes32"
     }
    ],
    "stateMutability": "view"
@@ -269,6 +287,19 @@
   {
    "type": "function",
    "name": "MEMO_LEN",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "MIN_FORCED_LEN",
    "inputs": [],
    "outputs": [
     {
@@ -531,7 +562,12 @@
    "name": "bind",
    "inputs": [
     {
-     "name": "secret",
+     "name": "bindKey",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    },
+    {
+     "name": "nullifierKey",
      "type": "bytes32",
      "internalType": "bytes32"
     },
@@ -828,8 +864,8 @@
       },
       {
        "name": "rho",
-       "type": "uint256[3]",
-       "internalType": "uint256[3]"
+       "type": "uint256[6]",
+       "internalType": "uint256[6]"
       },
       {
        "name": "value",
@@ -1124,6 +1160,19 @@
   },
   {
    "type": "function",
+   "name": "lastSkipped",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint64",
+     "internalType": "uint64"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
    "name": "lastTime",
    "inputs": [],
    "outputs": [
@@ -1187,6 +1236,25 @@
    "type": "function",
    "name": "noteRoot",
    "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "nullifierKeyOf",
+   "inputs": [
+    {
+     "name": "",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
    "outputs": [
     {
      "name": "",
@@ -1417,25 +1485,6 @@
   },
   {
    "type": "function",
-   "name": "secretOf",
-   "inputs": [
-    {
-     "name": "",
-     "type": "bytes32",
-     "internalType": "bytes32"
-    }
-   ],
-   "outputs": [
-    {
-     "name": "",
-     "type": "bytes32",
-     "internalType": "bytes32"
-    }
-   ],
-   "stateMutability": "view"
-  },
-  {
-   "type": "function",
    "name": "setCaps",
    "inputs": [
     {
@@ -1446,6 +1495,32 @@
    ],
    "outputs": [],
    "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "skipRun",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint8",
+     "internalType": "uint8"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "skipWait",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "stateMutability": "view"
   },
   {
    "type": "function",
@@ -1912,6 +1987,78 @@
   },
   {
    "type": "event",
+   "name": "Published",
+   "inputs": [
+    {
+     "name": "height",
+     "type": "uint256",
+     "indexed": true,
+     "internalType": "uint256"
+    },
+    {
+     "name": "publicValues",
+     "type": "bytes",
+     "indexed": false,
+     "internalType": "bytes"
+    },
+    {
+     "name": "lists",
+     "type": "tuple",
+     "indexed": false,
+     "internalType": "struct TacitBlocksV2.Lists",
+     "components": [
+      {
+       "name": "leaves",
+       "type": "bytes",
+       "internalType": "bytes"
+      },
+      {
+       "name": "memos",
+       "type": "bytes",
+       "internalType": "bytes"
+      },
+      {
+       "name": "nullifiers",
+       "type": "bytes32[]",
+       "internalType": "bytes32[]"
+      },
+      {
+       "name": "anchors",
+       "type": "bytes32[]",
+       "internalType": "bytes32[]"
+      },
+      {
+       "name": "deposits",
+       "type": "bytes",
+       "internalType": "bytes"
+      },
+      {
+       "name": "exits",
+       "type": "bytes",
+       "internalType": "bytes"
+      },
+      {
+       "name": "refunds",
+       "type": "address[]",
+       "internalType": "address[]"
+      },
+      {
+       "name": "migrations",
+       "type": "bytes",
+       "internalType": "bytes"
+      },
+      {
+       "name": "migrationTotals",
+       "type": "bytes",
+       "internalType": "bytes"
+      }
+     ]
+    }
+   ],
+   "anonymous": false
+  },
+  {
+   "type": "event",
    "name": "Reclaimed",
    "inputs": [
     {
@@ -1944,6 +2091,31 @@
      "type": "address",
      "indexed": true,
      "internalType": "address"
+    }
+   ],
+   "anonymous": false
+  },
+  {
+   "type": "event",
+   "name": "Skipped",
+   "inputs": [
+    {
+     "name": "height",
+     "type": "uint256",
+     "indexed": true,
+     "internalType": "uint256"
+    },
+    {
+     "name": "from",
+     "type": "uint256",
+     "indexed": false,
+     "internalType": "uint256"
+    },
+    {
+     "name": "count",
+     "type": "uint256",
+     "indexed": false,
+     "internalType": "uint256"
     }
    ],
    "anonymous": false
@@ -2159,6 +2331,17 @@
    "type": "error",
    "name": "BadWitness",
    "inputs": []
+  },
+  {
+   "type": "error",
+   "name": "BalanceUnread",
+   "inputs": [
+    {
+     "name": "token",
+     "type": "address",
+     "internalType": "address"
+    }
+   ]
   },
   {
    "type": "error",

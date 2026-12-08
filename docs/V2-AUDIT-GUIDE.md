@@ -1,0 +1,326 @@
+# TacitBlocks v2: guide for external auditors
+
+This guide is for auditors new to this codebase. It names what is in scope, what is not, what the system relies on, what is already
+known, and how to build and test it. Paths are relative to the repository root unless stated otherwise.
+
+## 1. What v2 is
+
+TacitBlocks v2 is a private-notes chain on Ethereum for four fixed assets: ETH (asset 1), TAC (2), DAI (3) and wstETH (4). Users
+deposit into a share pool per asset, transfer notes privately inside the chain, and exit to Ethereum addresses. Each spend carries
+a client-side, hash-based, zero-knowledge proof (a Plonky3 AIR over KoalaBear with a hiding FRI commitment). A leader batches spends
+into a block. One block program checks every spend and moves the state, and the block is proven twice, by Ziren and by SP1.
+`TacitBlocksV2.land` accepts a block only if every verifier in the fixed set accepts the same 18 public words. The contract has no
+owner and no upgrade path. An ops multisig holds four narrow powers: caps, delayed verifier drops, retirement, and a one-time TAC
+switch. Censorship is answered by a forced-spend queue, an escape rule for entries the provers cannot read, and an exodus that lets
+every note out with hashes alone once the chain has stalled for 30 days.
+
+**Commit under audit:** the tag v2-audit-1 (set when pushed), branch `starfish-spec` (public PR #267). A later freeze tag
+(`v2-freeze-<date>`, see the runbook) replaces it once the audit's fixes and the final pins are in.
+
+Specification: [`docs/TACITBLOCKS-V2.md`](TACITBLOCKS-V2.md). Per-part trust table: [`contracts/starfish/SOUNDNESS.md`](../contracts/starfish/SOUNDNESS.md).
+Public overview with the planned addresses: [`docs/TacitV2.md`](TacitV2.md).
+
+## 2. Scope
+
+Line counts were taken at `461610874`. `cloc` was not available, so two figures are given: **total** is `wc -l`, and
+**code** is non-blank lines that are not comment-only, counted with `grep -vE '^\s*$|^\s*//|^\s*/?\*'` for Solidity and
+`grep -vE '^\s*$|^\s*//'` for Rust and JavaScript. The Rust figures exclude the test modules, which live in separate files
+(`tests.rs`, `tests/`).
+
+Priority: **P0** means funds or soundness rest on it directly. **P1** means it holds or moves funds within narrower bounds.
+**P2** means liveness or a deploy-time check. **P3** means context only.
+
+### Contracts (`contracts/starfish/src/`, solc 0.8.39, via-IR, optimizer 200 runs, EVM `prague`)
+
+| File | Total | Code | Priority | Role |
+|---|---:|---:|---|---|
+| `TacitBlocksV2.sol` | 1,147 | 753 | **P0** | Holds all four assets. Handles `land`, `deposit`, `reclaim`, `force`, `withdraw`, the escape (`skipWait`), `stuck`, governance (`setCaps`, `scheduleDrop`/`cancelDrop`/`drop`, `retire`, `switchTac`) and the exodus (`freeze`, `commit`, `bind`, `exit`). Also contains `SwitchedTac` |
+| `TacitV2Hasher.sol` | 471 | 407 | **P0** | KoalaBear Poseidon2 and SHA-256's compression function, as the exodus needs them. They must match the spend relation and the nullifier tree exactly |
+| `SP1BlockVerifier.sol` | 46 | 27 | **P0** | SP1 leg. Pins the SP1 block program's vkey and requires a fixed version verifier (one exposing `VERIFIER_HASH`), never the SP1 gateway |
+| `ZirenBlockVerifier.sol` | 71 | 42 | **P0** | Hash leg. Records the shrink entry's code hash and refuses an entry that can run DELEGATECALL, CALLCODE or SELFDESTRUCT, or that is an EIP-7702 delegation |
+| `sp1-praxis/SP1VerifierPraxis.sol` | 60 | 36 | P1 | SP1 v6 Groth16 wrapper keyed by the Praxis ceremony |
+| `sp1-praxis/Groth16Verifier.sol` | 567 | 311 | P1 | Generated Groth16 (BN254) verifier holding the Praxis verifying key |
+| `TacitV2Boxes.sol` | 267 | 179 | P1 | CREATE2 deposit boxes. Completion and reclaim require the owner's EIP-712 signature. A TAC box first collects the live chain's credit |
+| `TacitV2Zap.sol` | 197 | 129 | P1 | One-transaction deposits through EIP-2612, DAI's permit, Permit2, and ETH to wstETH. Holds nothing between calls |
+| `TacitSeatsV2.sol` | 247 | 165 | P1 | Leader turns. Holds staked TAC. Affects liveness only, never soundness |
+| `FixedTurns.sol` | 20 | 12 | P3 | One fixed leader. An alternative to `TacitSeatsV2` for test deployments |
+
+### ZK programs
+
+| File | Total | Code | Priority | Role |
+|---|---:|---:|---|---|
+| `contracts/starfish/spend/src/lib.rs` | 823 | 610 | **P0** | Spend relation: the AIR (`eval`), `read`, `verify`, `check`, `leaf`, `nullifier`, `owner_of`, and value balance by 16-bit limbs |
+| `contracts/starfish/spend/src/shape.rs` | 172 | 115 | **P0** | `holds` and `encoded_len`. A proof reaches Plonky3 only in its one shape and one encoding, because a guest cannot catch a panic |
+| `contracts/starfish/spend/src/relation.rs` | 82 | 58 | **P0** | Relation id (`ID_DESCRIPTION`), `FIXED_COLUMNS_ROOT`, `SIZING` |
+| `contracts/starfish/vendor/p3-uni-stark/` | | | P1 | Plonky3 `uni-stark` vendored at `0d80373`. The only change is that the verifier key and quotient sizing are passed in as constants. Review the diff against upstream |
+| `contracts/starfish/block/src/lib.rs` | 1,524 | 1,141 | **P0** | Block program: `run`, `plan`, `apply`, `effects`, `forced_parts`, `time_word`, `pools_word`, `deposit_record`, plus share pricing (`Pool`: `covers`, `pays`, `tip`, `least_fee`) and `MIN_FEE`/`VIRTUAL` |
+| `contracts/starfish/block/src/nf_tree.rs` | 110 | 86 | **P0** | SHA-256 nullifier tree (same genesis root as the live chain) |
+| `contracts/starfish/block/src/relation.rs` | 34 | 8 | P1 | The `Relation` trait the program is generic over |
+| `contracts/starfish/sp1-block/program/src/main.rs` | 16 | 8 | P1 | SP1 guest: reads `BlockIn`, runs `tacit_block_v2::run`, commits the 18 words |
+| `contracts/starfish/ziren-block/guest/src/main.rs` | 13 | 8 | P1 | Ziren guest: the same |
+
+Both guests are thin. Soundness rests on `block` and `spend`, which both legs prove identically. The guests' `verify` crates
+(`sp1-block/verify`, `ziren-block/verify`) and the hosts are test and pinning tools.
+
+### Deploy
+
+| File | Total | Code | Priority | Role |
+|---|---:|---:|---|---|
+| `contracts/starfish/script/DeployTacitBlocksV2.s.sol` | 646 | 493 | P2 | Uses CREATE3 through CreateX (`script/create3.json`). Reads the pins from `programs/pins.json`, never from the environment, and checks creation and runtime code hashes and every immutable after deployment (`verifyDeployment`, `check()`). Refuses an `EMPTY_ROOT` other than the empty tree's root under the hasher |
+| `contracts/starfish/programs/pins.sh`, `pins.json` | | | P2 | Reproducible rebuild of both block programs, recording each ELF's SHA-256 and program key |
+
+### Leader and node (liveness only)
+
+Every block is checked on chain, so these can delay the chain but cannot make it accept an invalid block. Review them for liveness:
+blocks keep landing, forced entries get in, and the escape works.
+
+| Files | Total | Code |
+|---|---:|---:|
+| `starfish-leader/*.mjs` (`leader`, `abi`, `announce`, `provers`, `ziren`, `registry`, `fees`, `archive`, `exits`) | 1,698 | 1,221 |
+| `contracts/starfish/node/src/` excluding `tests.rs` (`serve`, `http`, `lib`, `addresses`, `main`, `relation`, `sham`) | 2,570 | 2,026 |
+
+### Reference only
+
+`contracts/starfish/wallet/` (`tacit-wallet-v2`) holds the key derivation, memos, boxes and the exodus call builders. Read it for
+context. Its key derivation decides which secret each exodus `bind` reveals.
+
+## 3. Out of scope, and work in progress
+
+- **The final Ziren on-chain verifier.** It is being built through a recursion route: a zero-knowledge Ziren proof is wrapped in a
+  plain Keccak shrink, so blocks are private on chain. The generated shrink verifier (OPSuccinct's `contracts/ziren-shrink-verifier`
+  generator, outside this repository) is out of scope. `ZirenBlockVerifier`'s checks on its entry are in scope.
+  The recursion work is public for review as a second wave: branch
+  [`zk-recursion` on z0r0z/Ziren](https://github.com/z0r0z/Ziren/tree/zk-recursion), on top of upstream Ziren `d991994`. It holds
+  the zero-knowledge shrink (Keccak and Poseidon2 transcripts), the whole zk shard verifier as a recursion circuit
+  (`crates/recursion/circuit/src/zk_shard.rs` and the stage circuits `logup_gkr_zk.rs`, `zerocheck_zk.rs`, `jagged_zk.rs`,
+  `zk_whir_circuit.rs`), and the two outer steps (`crates/prover/src/shrink/zk_rec.rs`). The final proof is the same plain Keccak
+  compact shrink as today, so `ZirenBlockVerifier` and `TacitBlocksV2` do not change. Native and circuit agree on a 2,228-case
+  corpus of tampered proofs. Three internal reviews found nothing exploitable; none attempted a full forged proof.
+- **Until that verifier ships, the posted compact shrink is not zero-knowledge (K-3, below).**
+- **The pins are not final until the code freeze.** In `contracts/starfish/programs/pins.json`, `ziren.entry_codehash` and
+  `code.ziren_kernels_hash` are `null`. Any change to `block/`, `spend/`, `vendor/`, `sp1-block/` or `ziren-block/` moves the
+  program keys.
+- **Wallet UI** (the dapp and the browser bindings).
+- **v1:** the live `TacitBlocks`, `contracts/src/`, `contracts/sp1/`, and the pay pool.
+- **Superseded code in the same directory:** `StarfishPool.sol`, `StarfishPoolFactory.sol`, `StarfishBoxes.sol` and
+  `script/DeployStarfish.s.sol`.
+- **Trusted base:** solc 0.8.39, EVM semantics, Ethereum consensus, Plonky3, SP1 v6, Ziren and their verifiers, SHA-256, Keccak-256,
+  KoalaBear Poseidon2, the Praxis Groth16 setup, external tokens (TAC, DAI, wstETH), Permit2, CreateX, and the ops multisig's
+  signers.
+
+## 4. Trust model and key invariants
+
+Read [`contracts/starfish/SOUNDNESS.md`](../contracts/starfish/SOUNDNESS.md) first. It gives, for each part, what breaks if that part
+alone is wrong. In short:
+
+- **Soundness rests on the spend relation and the block program.** Both legs prove the same program, so a bug in either is proven
+  faithfully by both.
+- **The legs are redundant against each other.** A forged block needs a flaw in the Ziren leg and in the SP1 leg at the same time.
+  The SP1 leg (Groth16, BN254) does not survive a quantum attacker. The Ziren leg is hash-based.
+- **`TacitBlocksV2` holds the funds directly.**
+
+Top invariants. Exact rules are in the spec; the constants are in `TacitBlocksV2.sol`.
+
+1. **Conservation and solvency.** For each asset, the token balance (the contract's balance for ETH) covers
+   `(inChain + pendingIn) × UNIT + totalOwed` after every call. A block's pools (words 13 and 14) must equal what the contract keeps
+   for that asset's notes. Inside the program each pool is the deposits less the exits, the share rate never falls, and a spend of
+   notes pays at least `MIN_FEE`.
+2. **Nullifier uniqueness.** No nullifier is spent twice, including twice within one spend. A deposit's nullifier is
+   `SHA-256("tacit-v2-deposit-nf" ‖ body)`. During the exodus, `exit` proves absence in the frozen nullifier tree and records each
+   payout.
+3. **Only proofs move notes.** The state, the note root, the pools and the lists change only in `land`, only on top of the current
+   `state` and `noteRoot`, and only when every enabled verifier returns true. Every published list is checked against its hash in the
+   public words.
+4. **Forced inclusion and timing.**
+   - An entry is overdue once it has waited `FORCE_DELAY` (deploy default 1 h, bounds 10 min to 1 day) by the block's own time, or
+     `FORCE_DELAY + OVERDUE_SLACK` (10 min) by the clock.
+   - Every landing reaches each overdue entry or reads `MAX_FORCED` (16) of them.
+   - A block's time is at most `TIME_WINDOW` (1 h) before the landing and never earlier than the previous block's.
+   - Entries are between `MIN_FORCED_LEN` (default 64 KiB) and `MAX_FORCED_LEN` (124 KiB) long.
+5. **Escape.** A block may pass the queue's next entries over unread (the count is in word 12) only once the chain is stuck:
+   - nothing has landed for `skipWait()`;
+   - the first unreached entry has been overdue for all of `skipWait()`;
+   - every entry passed over is overdue.
+
+   `skipWait()` is 7, 14 and then 28 days across a run of such blocks (`SKIP_AFTER << run`, with the run capped at 3). The fourth
+   wait would be 56 days, past the exodus.
+6. **Exodus.**
+   - `freeze` is allowed once no block has landed for 30 days (`EXODUS_AFTER`) and the oldest unreached entry has been overdue for
+     all of that time. An idle chain with an empty queue never freezes.
+   - After the freeze, `land`, `force` and `deposit` are closed for good. `reclaim` (immediately) and `withdraw` keep working.
+   - `commit` and then `bind` (after `REVEAL_DELAY`, 1 h) tie an owner to an address. The earliest commitment revealed holds the
+     binding, and a binding pays only once it is `BIND_SETTLE` (1 day) old.
+   - `exit` pays notes at the frozen rate from `exodusHeld`.
+7. **Caps.**
+   - Caps bound only what a landing takes in through deposits, judged by the caps in force at the block's time (`capsAt`, word 17).
+   - They never stop an exit, a move or a reclaim.
+   - `setCaps` takes effect at most once per `TIME_WINDOW`.
+   - A pending deposit that no longer fits the caps can be reclaimed early.
+8. **Governance cannot move funds.**
+   - The verifier set never grows, and one verifier always stays.
+   - `scheduleDrop` takes effect after `DROP_DELAY` (7 days).
+   - The first (hash) leg drops only from a retired chain that is `stuck`: no landing for `skipWait() + 1 day` (8 days on a first
+     stall) while the oldest unreached entry stayed overdue. A landing cancels a scheduled drop of that leg.
+   - `retire(next)` can be called once. It stops deposits, while blocks, exits and moves continue.
+   - `switchTac` can be called once. It mints exactly what the chain owes in TAC to `SWITCHED_TAC`, and the old TAC stays locked.
+9. **Deposits.**
+   - A pending deposit is keyed by its record (asset, shares, body, amount) and its refund address. Only the refund address may
+     `force` it or receive its reclaim.
+   - A deposit is taken in once or reclaimed once, never both.
+   - No payout, refund or tip goes to a dead end: the chain itself, a token it holds, or `SWITCHED_TAC`.
+10. **TacitSeatsV2 leader rule.**
+    - A seat is `SEAT` TAC locked in the contract. On mainnet the deploy script copies `SEAT` and `SLOT_BLOCKS` from the live
+      `TacitSeats`; elsewhere the defaults are 1,000 TAC and 50 blocks.
+    - Each slot (`SLOT_BLOCKS` Ethereum blocks) is led by one seat. The seat is drawn from the slot number and the epoch's
+      seed, which is `block.prevrandao` in the first of the epoch's blocks 1 to 4 (`SEED_BLOCKS`) in which anyone calls `turn`. An
+      epoch is 16 slots.
+    - A seat taken or left counts from the next epoch.
+    - `HOUSE` holds `HOUSE_SEATS` standing seats (default 10) and leads any epoch whose seed nobody kept. After `retire`, those cases
+      have no leader.
+    - A seat's TAC is returned `EXIT_DELAY` (7 days) after the seat is left. There is no owner. `turn` never reverts.
+    - `TacitBlocksV2.land` enforces the turn only while fewer than `WINDOW` seconds have passed since the last landing (default 600)
+      and the queue is not `backlogged`. A leader can delay blocks but cannot stop them.
+
+## 5. Known issues and accepted decisions
+
+The issues below are already known. Please do not report them again unless you have new information, such as a cheaper attack, a
+larger impact, or a broken assumption.
+
+- **K-3: the posted Ziren compact shrink is not zero-knowledge.**
+  - The shrink proof posted with every block opens values of the block program's trace. It can reveal how a block's own spends fit
+    together: which deposit funded which outputs, which spend paid which exit, and their amounts.
+  - It does not reveal keys, note secrets or memos, because every spend proof is zero-knowledge on its own.
+  - The pilot launches on this proof under its caps. The zero-knowledge route (section 3) comes with a successor chain that
+    users move to.
+  - Sources: `docs/TacitV2.md` and `SOUNDNESS.md`.
+- **The SP1 leg is not post-quantum.** It is Groth16 over BN254, trusts the Praxis ceremony, and falls to a quantum computer or the
+  ceremony's toxic waste. Both legs are required, so this alone forges nothing. The SP1 leg can be dropped on 7 days' notice.
+- **Nothing on chain ties the Ziren entry to `ziren.program_vkey`, because the entry exposes no key.** The deploy script pins the
+  entry's code hash and the hash of its kernels' code. At the freeze, the entry's built-in key words are recomputed from the
+  program key.
+- **A junk entry before the first block.** Until a first block lands, a single forced entry left unserved lets anyone freeze the
+  chain after 30 days. Mitigation is operational: land the first block within days (`V2-DEPLOY-RUNBOOK.md` step 6).
+- **The escape and exodus trade-off.** An entry no block can read, if re-posted after each pass within a month, ends the chain in an
+  exodus instead of a stall. This is accepted: it is what bounds a censoring prover to three passes.
+- **What `bind` reveals.**
+  - `bind` reveals the bind key and the nullifier key. These are one pair per seed, the same on every v2 deployment.
+  - The spend key is never revealed. The relation's owner key is `compress(bind_hash, nk)`, and the test
+    `a_revealed_bind_key_spends_nothing` in `spend` and in `wallet` covers this.
+  - Once a seed is bound, anyone can derive that seed's nullifiers on every deployment.
+  - A deployment the seed had not committed on before the reveal belongs to the first copier, which is why the wallet commits
+    everywhere before it binds anywhere.
+- **`switchTac` must be sent privately.** A forged TAC deposit placed just ahead of it would be switched too.
+- **Spend-proof security level.** The spend proofs reach 109 bits proven under DKT26 and 96 bits under BCIKS20, with 128 bits
+  conjectured. Run the `security_bits` test to reproduce these figures. Proof size (112 to 116 KB) caps the query count, because a
+  forced spend must fit one mempool transaction.
+- **Block gas.** A block costs about 19.8M gas over four transactions: 19,441,127 for the three that settle the Ziren proof on the
+  streaming verifier (each at most about 115 KB of calldata, under the public mempool's limit) and 403,218 for `land`, measured on
+  a local Osaka node that enforces the transaction cap (`contracts/starfish/e2e/README.md`). The recursion route (section 3) will
+  change the Ziren verifier and so this figure.
+- **`p3-poseidon2-air` is marked for removal upstream.** The relation pins its revision.
+
+## 6. Build and test
+
+Toolchains: Foundry (tested with `forge 1.5.1-stable`), solc 0.8.39 (from `foundry.toml`), Rust stable, and Node 20 or later. The
+zkVM legs additionally need SP1 6.10 (`sp1up`, `protoc`, nightly-2026-03-04) and Ziren at `d991994c` (`zkmup` release 20260917,
+nightly-2026-09-17), both on Linux x86-64.
+
+### Forge
+
+```sh
+cd contracts/starfish
+forge build
+forge test --skip test/ExodusAudit.t.sol --no-match-path '*Fork*'
+```
+
+`test/ExodusAudit.t.sol` may be present as an untracked, stale file in some checkouts. It is not part of the tree and must be
+skipped. At `461610874` this run passed **234 tests in 22 suites, 0 failed**. The suites include unit, fuzz, invariant,
+exodus, a replay of random blocks from the block program (`TacitBlocksV2Replay.t.sol`), and a fixture of three blocks built by the
+block program (`TacitBlocksV2Fixture.t.sol`). Larger runs: `FOUNDRY_FUZZ_RUNS`, `FOUNDRY_INVARIANT_RUNS`,
+`FOUNDRY_INVARIANT_DEPTH`.
+
+### Mainnet fork
+
+```sh
+cd contracts/starfish
+forge test --skip test/ExodusAudit.t.sol --match-path '*Fork*' --fork-url https://ethereum-rpc.publicnode.com
+```
+
+These are `DeployTacitBlocksV2Fork.t.sol` and `TacitV2PeripheryFork.t.sol`. They passed **12 tests in 2 suites, 0 failed**.
+
+### Rust crates
+
+```sh
+(cd contracts/starfish/spend  && cargo test --release)
+(cd contracts/starfish/block  && cargo test --release --features testing)
+(cd contracts/starfish/wallet && cargo test --release)
+(cd contracts/starfish/node   && cargo test --release)
+```
+
+Long-running tests in `spend` are `#[ignore]`d. Run them explicitly:
+
+- `cargo test --release -- --ignored malformed_proofs_are_refused_without_panicking` (native fuzz over mutants of an honest
+  proof; `FUZZ_ITERS` per thread);
+- `CORPUS_DIR=... cargo test --release -- --ignored write_the_malformed_corpus` (writes the 3,004-entry corpus that each zkVM's
+  `verify` guest replays through its host's `corpus` command);
+- `cargo test --release -- --ignored security_bits --nocapture`.
+
+The block crate's `src/tests/` holds the seeded engine (`engine.rs`), the escape (`escape.rs`) and liveness (`liveness.rs`). Its
+`fixture` test writes `contracts/starfish/test/fixtures/tacit-blocks-v2.json`, which the forge fixture suite lands. A drift on either
+side breaks one of them.
+
+These crate commands were not run for this guide.
+
+### Pins (Linux x86-64, no Docker)
+
+```sh
+contracts/starfish/programs/pins.sh sp1     # rebuild the SP1 block program and compare with pins.json
+contracts/starfish/programs/pins.sh ziren   # the same for Ziren
+```
+
+Each command rebuilds its leg's guest from scratch at a fixed staging path (`PINS_ROOT`, default `/tmp/tacit-v2-guests`) and
+compares the ELF's SHA-256 and the program key against `programs/pins.json`. `--write` records new values. To print the code hashes
+the deploy script will check, run `forge script script/DeployTacitBlocksV2.s.sol --sig 'codePins()'`. The pins at this commit are
+not final (section 3).
+
+### Leader and end to end
+
+```sh
+node tests/starfish-leader-units.test.mjs
+# local anvil, stand-in proofs, 9 blocks end to end (build first):
+(cd contracts/starfish/node && cargo build --features sham --bins --examples) && (cd contracts/starfish && forge build)
+node tests/starfish-leader-anvil.mjs
+```
+
+[`contracts/starfish/e2e/README.md`](../contracts/starfish/e2e/README.md) records how a four-asset block was proven by both zkVMs
+and landed on `TacitBlocksV2`, with both real verifiers, on a local Osaka node that enforces the 16,777,216-gas transaction cap. The
+scripts (`e2e-v2.sh`, `land-both.sh` and related) were run on a rented machine with the paths given there. They need the zkVM
+toolchains, OPSuccinct and a large CPU or GPU prover.
+
+## 7. Formal verification
+
+The verification package is [`contracts/starfish/fv/`](../contracts/starfish/fv/). It contains Halmos, Certora, Kontrol, Kani,
+cargo-fuzz, Apalache, static analysis and differential entry points, each with a `run.sh`. Its layout and assumptions are in
+[`fv/README.md`](../contracts/starfish/fv/README.md), and the results are in
+[`fv/RESULTS.md`](../contracts/starfish/fv/RESULTS.md). The property ids (C1 to C13, B1 to B6, S1, P1 to P4, W1 to W4) are those of
+[`docs/V2-FV-BRIEF.md`](V2-FV-BRIEF.md) section 4. RESULTS.md says which were proved, which were bounded, which were fuzzed, and
+which remain open. Spend your effort on what is open or only bounded.
+
+## 8. Deployment
+
+- Runbook: [`docs/V2-DEPLOY-RUNBOOK.md`](V2-DEPLOY-RUNBOOK.md) covers the freeze, the pins, the Ziren entry, the fork rehearsal, the
+  deploy, the leader, and the first block.
+- Leader settings: [`docs/V2-LAUNCH-SETTINGS.md`](V2-LAUNCH-SETTINGS.md).
+- Addresses: the table under "Contracts" in [`docs/TacitV2.md`](TacitV2.md). These are CREATE3 addresses through CreateX, from
+  the salts in `contracts/starfish/script/create3.json`, and are the same on every chain. Nothing is deployed on mainnet yet.
+- Deploy defaults are in `DeployTacitBlocksV2.s.sol`:
+  - `WINDOW` 600 s;
+  - `FORCE_DELAY` 1 h;
+  - `MIN_FORCED_LEN` 65,536 (the script accepts 32,768 to 98,304);
+  - pilot caps of 10 ETH, 100,000 TAC, 25,000 DAI and 10 wstETH;
+  - `TacitSeatsV2` with the house leader, 10 house seats, and the live `TacitSeats`' seat stake and slot length;
+  - the ops multisig and TAC read from `contracts/deployments/1.json`.
+
+## 9. Reporting
+
+Report findings through PR #267. See the PR for the contact and reporting channel.

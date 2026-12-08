@@ -1,6 +1,6 @@
 //! Writes the vectors `TacitV2Hasher` is held to, bit for bit (`contracts/starfish/test/TacitV2Hasher.t.sol`), from the spend crate's
 //! own hash and the block crate's nullifier tree: the Poseidon2 round constants and diagonal as this crate's Plonky3 has them (which
-//! `script/TacitV2Hasher.gen.mjs` writes into the contract), whole permutations, `compress`, `owner_of`, `leaf`, `nullifier`, the empty
+//! `script/TacitV2Hasher.gen.mjs` writes into the contract), whole permutations, `compress`, `owner_from`, `leaf`, `nullifier`, the empty
 //! subtree roots, 32-level note paths, SHA-256's compression function (`h64`, the nullifier tree's hash) and nullifier-tree paths, at
 //! edge values and at a few hundred random ones from a fixed seed.
 //!
@@ -17,7 +17,7 @@ use tacit_block_v2::nf_tree::nf_absent;
 use tacit_block_v2::testing::NfTree;
 use tacit_block_v2::{h64, nf_record, nf_root_of, nf_zeros, NF_LEVELS};
 use tacit_spend_v2::relation::word_of;
-use tacit_spend_v2::{compress, leaf, node, nullifier, owner_of, zeros, Digest, DEPTH, F};
+use tacit_spend_v2::{bind_hash, compress, leaf, node, nullifier, nullifier_key, owner_from, owner_of, zeros, Digest, DEPTH, F, RHO};
 
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../test/fixtures/exodus-hashes.json");
 const P: u32 = 0x7f00_0001;
@@ -130,12 +130,14 @@ fn main() {
     field("compressB", words(&cb));
     field("compressOut", words(&co));
 
-    // ── owner_of, leaf, nullifier ──
-    let (mut secrets, mut owners, mut rhos, mut assets, mut values, mut indices, mut leaves, mut nfs) = (vec![], vec![], vec![], vec![], vec![], vec![], vec![], vec![]);
+    // ── owner keys (from a bind key and a nullifier key, what an exodus reveals), leaf, nullifier ──
+    let (mut binds, mut nks, mut owners, mut rhos, mut assets, mut values, mut indices, mut leaves, mut nfs) = (vec![], vec![], vec![], vec![], vec![], vec![], vec![], vec![], vec![]);
     for i in 0..128u32 {
-        let secret = digest(&mut r);
-        let owner = owner_of(&secret);
-        let rho: [F; 3] = core::array::from_fn(|_| felt(&mut r));
+        let (bind, spend) = (digest(&mut r), digest(&mut r));
+        let nk = nullifier_key(&spend);
+        let owner = owner_from(&bind_hash(&bind), &nk);
+        assert_eq!(owner, owner_of(&bind, &spend));
+        let rho: [F; RHO] = core::array::from_fn(|_| felt(&mut r));
         let asset = 1 + (i % 4);
         let value: u64 = match i % 8 {
             0 => 0,
@@ -152,16 +154,18 @@ fn main() {
             3 => 0x1_0000,
             _ => r.random(),
         };
-        secrets.push(word_of(&secret));
+        binds.push(word_of(&bind));
+        nks.push(word_of(&nk));
         owners.push(word_of(&owner));
         rhos.extend(rho.map(canon));
         assets.push(asset);
         values.push(value);
         indices.push(index);
         leaves.push(word_of(&leaf(&owner, &rho, F::from_u32(asset), value)));
-        nfs.push(word_of(&nullifier(&secret, index)));
+        nfs.push(word_of(&nullifier(&nk, index)));
     }
-    field("secrets", words(&secrets));
+    field("bindKeys", words(&binds));
+    field("nullifierKeys", words(&nks));
     field("owners", words(&owners));
     field("rhos", nums(&rhos));
     field("assets", nums(&assets));

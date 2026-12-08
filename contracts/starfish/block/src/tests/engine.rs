@@ -26,9 +26,13 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 const RECLAIM_AFTER: u64 = 7 * 24 * 60 * 60;
 const TIME_WINDOW: u64 = 60 * 60;
 /// The landing contract's FORCE_DELAY as the replay deploys it, and its SKIP_AFTER: how long the chain must have landed nothing,
-/// and the first entry it passes over have waited overdue, before a block may pass entries over unread.
+/// and the first entry it passes over have waited overdue, before a block may pass entries over unread, on a first stall (each
+/// further one of a run waits twice as long: a stall continues the run when its first entry fell overdue within EXODUS_AFTER of the
+/// last such landing, and the run counts at most MAX_SKIP_RUN).
 const FORCE_DELAY: u64 = 10 * 60;
 const SKIP_AFTER: u64 = 7 * 24 * 60 * 60;
+const EXODUS_AFTER: u64 = 30 * 24 * 60 * 60;
+const MAX_SKIP_RUN: u32 = 3;
 const START: u64 = 1_800_000_000;
 const RANDOM_FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../test/fixtures/tacit-blocks-v2-random.dat");
 /// The committed fixture's runs: these seeds, this many random blocks each.
@@ -472,6 +476,9 @@ struct Model {
     /// when the last block landed and the time it named (the contract's `lastLanded` and `lastTime`; the deployment for the first)
     last_landed: u64,
     last_time: u64,
+    /// when the last block that passed entries over landed, and the run it ended (the contract's `lastSkipped` and `skipRun`)
+    last_skipped: u64,
+    skip_run: u32,
     /// a stall goes on: the next block lands only once it may pass over every entry waiting
     stuck: bool,
     /// deposit spends a block passed over, by who queued them: each may be queued again while its deposit is pending
@@ -480,6 +487,10 @@ struct Model {
     /// deployed
     caps: [u64; ASSETS],
     caps0: [u64; ASSETS],
+    /// the caps before the latest change and when it was made (`capsBefore`, `capsFrom`): blocks timed before it take deposits in
+    /// under those, so a deposit past the new caps goes back at once only if it is past those too or TIME_WINDOW has passed
+    caps_before: [u64; ASSETS],
+    caps_from: u64,
     /// governance's own draws, apart from the run's, so that setting caps leaves the rest of the run as it was until then
     gov: Gen,
     genesis: [u8; 32],
@@ -519,6 +530,8 @@ impl Model {
             prof,
             caps,
             caps0: caps,
+            caps_before: caps,
+            caps_from: 0,
             gov: Gen(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x6c0f_ca95),
             genesis,
             own_in: [0; ASSETS],
@@ -537,6 +550,8 @@ impl Model {
             done: 0,
             last_landed: START + seed % 1000,
             last_time: 0,
+            last_skipped: 0,
+            skip_run: 0,
             stuck: false,
             skipped_deposits: vec![],
             pending: BTreeMap::new(),
@@ -787,20 +802,30 @@ impl Model {
         self.queue.push(Entry { payload, plan, forcer: who, at: self.time });
     }
 
+    /// The run of blocks that passed entries over which the queue's first entry continues (`_skipRun`).
+    fn skip_run_now(&self) -> u32 {
+        let first = self.queue[self.done].at;
+        if first + FORCE_DELAY < self.last_skipped + EXODUS_AFTER { self.skip_run } else { 0 }
+    }
+
     /// The earliest time a block may name and pass over the queue's next `k` entries unread (k > 0), by the landing contract's rule:
-    /// nothing has landed for SKIP_AFTER, the first of them has waited overdue for SKIP_AFTER, and the last of them is overdue.
+    /// nothing has landed for the skip wait (`skipWait`), the first of them has waited overdue for as long, and the last of them is
+    /// overdue.
     fn skip_from(&self, k: usize) -> u64 {
         let (first, last) = (self.queue[self.done].at, self.queue[self.done + k - 1].at);
-        (self.last_landed + SKIP_AFTER).max(first + FORCE_DELAY + SKIP_AFTER).max(last + FORCE_DELAY)
+        let wait = SKIP_AFTER << self.skip_run_now();
+        (self.last_landed + wait).max(first + FORCE_DELAY + wait).max(last + FORCE_DELAY)
     }
 
     /// Whether the contract would send a deposit back now, and if not why (1 TooSoon, 2 DepositQueued, in the order it checks):
-    /// stale at the rate the last block left (exactly, as its uint256 arithmetic does), past the cap now with what the pool holds, or
-    /// older than RECLAIM_AFTER, and no entry its depositor posted ahead of the chain. Also whether it is stale.
+    /// stale at the rate the last block left (exactly, as its uint256 arithmetic does), past the cap now with what the pool holds
+    /// (and past the caps before the latest change while a block timed before it may still land), or older than RECLAIM_AFTER, and no
+    /// entry its depositor posted ahead of the chain. Also whether it is stale.
     fn reclaimable(&self, p: &Pending) -> (Result<(), u8>, bool) {
         let price = Price::of(&self.pools[p.asset], p.asset);
         let stale = wide(p.amount as u128, price.s) < wide(p.shares as u128, price.p);
-        let over = self.pools[p.asset].pool as u128 + p.amount as u128 > self.caps[p.asset] as u128;
+        let held = self.pools[p.asset].pool as u128 + p.amount as u128;
+        let over = held > self.caps[p.asset] as u128 && (self.time >= self.caps_from + TIME_WINDOW || held > self.caps_before[p.asset] as u128);
         let due = if !(stale || over || self.time >= p.made + RECLAIM_AFTER) {
             Err(1)
         } else if p.forced > self.done {
@@ -905,9 +930,11 @@ impl Model {
                 self.force(who, post(&p.spend, &p.si), Some(p), Some(record), &mut ops);
             }
         }
-        // governance sets the caps again now and then: one asset's drawn anew, below what its pool holds about as often as above,
-        // or lifted
-        if !drain && self.gov.odds(40) {
+        // governance sets the caps again now and then (at most once in any TIME_WINDOW, as the contract allows): one asset's drawn
+        // anew, below what its pool holds about as often as above, or lifted
+        if !drain && self.time > self.caps_from + TIME_WINDOW && self.gov.odds(40) {
+            self.caps_before = self.caps;
+            self.caps_from = self.time;
             let a = self.gov.below(ASSETS as u64) as usize;
             let held = self.pools[a].pool;
             self.caps[a] = if self.gov.odds(150) {
@@ -1412,6 +1439,10 @@ impl Model {
         self.stats.moves += d.migrations.len();
         self.stats.tips += (0..ASSETS).filter(|&a| fee_to.is_some() && tips[a] > 0).count();
         self.stats.blocks += 1;
+        if k > 0 {
+            self.skip_run = (self.skip_run_now() + 1).min(MAX_SKIP_RUN);
+            self.last_skipped = land_at;
+        }
         self.done += n;
         for r in &d.deposits {
             self.came_in[asset_index(r[..32].try_into().unwrap()).unwrap()] += u64::from_be_bytes(r[120..].try_into().unwrap()) as u128;

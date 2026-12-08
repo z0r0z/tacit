@@ -92,7 +92,7 @@ fn malformed_queue_entries_are_passed_over() {
     let r1 = base.state.notes.root;
     let other_root = Sham::zeros()[TREE_DEPTH];
     // sound spends: a TAC send with an exit, an ETH deposit, a DAI deposit beside a note
-    let (sp, spi) = spend(&ch, TAC_ASSET, r1, [notes[1][0].1, Z], [leaf(1), Z], [0, 100_000_000, 200_000], Dest::Address(BOB), [0, 99_900_000], 1);
+    let (sp, spi) = spend(&ch, TAC_ASSET, r1, [notes[1][0].1, Z], [leaf(1), Z], [0, 100_000_000, 1_000_000], Dest::Address(BOB), [0, 99_900_000], 1);
     let good = post(&sp, &spi);
     let (sd, sdi) = spend(&ch, ETH_ASSET, Z, [Z; 2], [leaf(2), Z], [5_000, 0, 0], Dest::None, [5_000, 0], 2);
     let dgood = post(&sd, &sdi);
@@ -215,14 +215,14 @@ fn malformed_queue_entries_are_passed_over() {
         post(&s, &si)
     };
     let n = notes[1][1].1;
-    add("one note in both slots", tac([n, n], [0, 0, 200_000], Dest::None, [0, 0], 1));
+    add("one note in both slots", tac([n, n], [0, 0, 1_000_000], Dest::None, [0, 0], 1));
     add("a fee under the least", tac([n, Z], [0, 0, 199_999], Dest::None, [0, 0], 2));
-    add("an exit paying a unit past its worth", tac([n, Z], [0, 1_000_000, 200_000], Dest::Address(BOB), [0, 999_001], 3));
-    add("an exit to address zero", tac([n, Z], [0, 1_000, 200_000], Dest::Address([0u8; 20]), [0, 999], 4));
-    add("an exit to nowhere", tac([n, Z], [0, 1_000, 200_000], Dest::None, [0, 999], 5));
-    add("an address with no exit", tac([n, Z], [0, 0, 200_000], Dest::Address(BOB), [0, 0], 6));
-    add("an exit of nothing paid", tac([n, Z], [0, 1_000, 200_000], Dest::Address(BOB), [0, 0], 7));
-    let (s, si) = spend(&ch, TAC_ASSET, Z, [n, Z], [leaf(60), Z], [0, 0, 200_000], Dest::None, [0, 0], 60);
+    add("an exit paying a unit past its worth", tac([n, Z], [0, 1_000_000, 1_000_000], Dest::Address(BOB), [0, 999_001], 3));
+    add("an exit to address zero", tac([n, Z], [0, 1_000, 1_000_000], Dest::Address([0u8; 20]), [0, 999], 4));
+    add("an exit to nowhere", tac([n, Z], [0, 1_000, 1_000_000], Dest::None, [0, 999], 5));
+    add("an address with no exit", tac([n, Z], [0, 0, 1_000_000], Dest::Address(BOB), [0, 0], 6));
+    add("an exit of nothing paid", tac([n, Z], [0, 1_000, 1_000_000], Dest::Address(BOB), [0, 0], 7));
+    let (s, si) = spend(&ch, TAC_ASSET, Z, [n, Z], [leaf(60), Z], [0, 0, 1_000_000], Dest::None, [0, 0], 60);
     add("a spend of notes naming no root", posted_as(&s, &si));
     let (s, si) = spend(&ch, ETH_ASSET, r1, [Z; 2], [leaf(61), Z], [5_000, 0, 0], Dest::None, [5_000, 0], 61);
     add("a deposit naming a root", post(&s, &si));
@@ -392,7 +392,7 @@ fn a_queued_spend_naming_its_own_deposits_key_is_passed_over() {
     };
     assert_eq!(s.spent_keys(), vec![s.nf[0], s.nf[0]], "its two keys are one");
     let p = post(&s, &si);
-    let own = spend(&ch, TAC_ASSET, r1, [notes[1][0].1, Z], [leaf(10), Z], [0, 0, 200_000], Dest::None, [0, 0], 10).1;
+    let own = spend(&ch, TAC_ASSET, r1, [notes[1][0].1, Z], [leaf(10), Z], [0, 0, 1_000_000], Dest::None, [0, 0], 10).1;
     holds(&mut c, &[own], &[p], &[false], T2, "a spend whose note key is its deposit's");
 }
 

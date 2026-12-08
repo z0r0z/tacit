@@ -51,7 +51,7 @@ abstract contract V2Fixture is Test {
         address[] memory set = new address[](2);
         set[0] = address(v0);
         set[1] = address(v1);
-        return new TacitBlocksV2(set, gov, SPEND_VK, turns, WINDOW, FORCE_DELAY, address(tac), address(dai), address(wst), EMPTY_ROOT, caps, bytes32(0), ITacitV2Hasher(address(new TacitV2Hasher())));
+        return new TacitBlocksV2(set, gov, SPEND_VK, turns, WINDOW, FORCE_DELAY, address(tac), address(dai), address(wst), EMPTY_ROOT, caps, bytes32(0), ITacitV2Hasher(address(new TacitV2Hasher())), 0);
     }
 
     function _token(bytes32 asset) internal view returns (TokenV2) {
@@ -598,7 +598,7 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         bool lapsed = c.cancel % 3 == 2 || (i == 0 && lands && landAt >= ts);
         uint256 lastLanded = lands ? landAt : T0;
         bool waiting = posts && !(lands && landAt >= postAt);
-        bool stuck = c.retired && end >= lastLanded + 7 days && waiting && end >= postAt + FORCE_DELAY + 7 days;
+        bool stuck = c.retired && end >= lastLanded + 8 days && waiting && end >= postAt + FORCE_DELAY + 8 days;
         bool due = !lapsed && end >= ts + 7 days;
         vm.warp(end);
         assertEq(chain.stuck(), stuck, "stuck");

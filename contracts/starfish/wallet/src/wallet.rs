@@ -2,7 +2,7 @@
 //!
 //! Scanning (`Wallet::scan`) takes each landed block's published lists in order: it opens every memo, and where one opens, recomputes
 //! the leaf for each asset with the wallet's owner key, the memo's value and the rho its shared secret gives; a match at output i is
-//! a note of that asset at the tree's length before the block plus i. Each note's nullifier is `nullifier(secret, position)`; a note
+//! a note of that asset at the tree's length before the block plus i. Each note's nullifier is `nullifier(nk, position)`; a note
 //! is spent when its nullifier is published. Everything scanning keeps follows from the seed and the published lists, so a wallet
 //! restored from the seed alone reaches the same state.
 //!
@@ -14,8 +14,12 @@
 //! k        = prf(spend key, "tacit-v2-spend" ‖ chain ‖ asset ‖ input nullifiers ‖ (address ‖ value) per output ‖ deposit ‖ exit ‖ fee
 //!                ‖ destination ‖ amounts ‖ nonce)
 //! salt     = prf(k, "tacit-v2-salt")
-//! entropy  = prf(k, "tacit-v2-memo-entropy" ‖ output slot)
+//! entropy  = prf(k, "tacit-v2-memo-entropy" ‖ output's place in the plan)
+//! flip     = prf(k, "tacit-v2-slots")[0] & 1
 //! ```
+//!
+//! An output's place in the plan (the payment first, then the change) is its slot XOR flip, so a slot's position says nothing of
+//! which output is which.
 //!
 //! so building one spend twice gives the same spend, byte for byte, and two different spends never share a memo's randomness. A
 //! deposit names its spend's body hash before the spend lands; its nonce makes each deposit's body new, and `Wallet::find_deposit`
@@ -27,7 +31,7 @@ use std::ops::Range;
 use p3_field::PrimeCharacteristicRing;
 use tacit_block_v2::{self as blk, BlockData, Dest, Spend, SpendData, SpendIn, DEPOSIT_LEN, MEMO_LEN};
 use tacit_spend_v2::relation::{digest_of, word_of};
-use tacit_spend_v2::{check, leaf, nullifier, Digest, Input, Output, Statement, DEPTH, F};
+use tacit_spend_v2::{bind_hash, check, leaf, nullifier, Digest, Input, Output, Statement, DEPTH, F, RHO};
 
 use crate::boxes::{sign, BoxComplete, BoxReclaim, BoxRef, BoxesContract};
 use crate::keys::{Address, Keys};
@@ -41,7 +45,7 @@ use crate::{asset_of, asset_word, prf, ASSETS};
 pub struct Note {
     pub asset: u32,
     pub value: u64,
-    pub rho: [F; 3],
+    pub rho: [F; RHO],
     pub position: u64,
     pub leaf: [u8; 32],
     pub nullifier: [u8; 32],
@@ -341,7 +345,7 @@ impl Wallet {
             if root_of(lf, position, &path) != tree.root {
                 return Err(format!("block {height}: a path that does not reach the root"));
             }
-            let nf = word_of(&nullifier(&self.keys.secret, position as u32));
+            let nf = word_of(&nullifier(&self.keys.nk, position as u32));
             found.push(Note { asset, value: o.value, rho: r, position, leaf: b.leaves[i], nullifier: nf, made: height, spent: None, path });
         }
         for n in &mut self.notes {
@@ -678,15 +682,18 @@ impl Wallet {
         let asset = F::from_u32(p.asset);
         let mut memos: [Vec<u8>; 2] = Default::default();
         let mut outs: [Option<Output>; 2] = [None, None];
-        for (slot, (to, value)) in p.outputs.iter().enumerate() {
-            let (memo, s) = seal(to, *value, &prf(&k, b"tacit-v2-memo-entropy", &[&[slot as u8]]));
+        // each output's slot: its place in the plan, flipped or not by the spend's own randomness
+        let flip = (prf(&k, b"tacit-v2-slots", &[])[0] & 1) as usize;
+        for (place, (to, value)) in p.outputs.iter().enumerate() {
+            let slot = place ^ flip;
+            let (memo, s) = seal(to, *value, &prf(&k, b"tacit-v2-memo-entropy", &[&[place as u8]]));
             memos[slot] = memo;
             outs[slot] = Some(Output { owner: to.owner(), rho: rho(&s), value: *value });
         }
         let inputs: [Option<Input>; 2] = [0, 1].map(|k| {
             p.inputs.get(k).map(|&i| {
                 let n = &self.notes[i];
-                Input { secret: self.keys.secret, rho: n.rho, value: n.value, index: n.position as u32, path: n.path }
+                Input { spend: self.keys.secret, bind_hash: bind_hash(&self.keys.bind), rho: n.rho, value: n.value, index: n.position as u32, path: n.path }
             })
         });
         let root = if p.inputs.is_empty() { [F::ZERO; 8] } else { self.tree.root };

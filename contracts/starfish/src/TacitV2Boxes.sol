@@ -235,9 +235,16 @@ contract TacitV2Boxes is EIP712 {
             || a == CHAIN.SWITCHED_TAC() || (address(LIVE) != address(0) && (a == address(LIVE) || a == LIVE_TAC));
     }
 
-    /// @dev Sends on to `box` what the live chain's exits have credited it, when `token` is the live chain's TAC.
+    /// @dev Sends on to `box` what the live chain's exits have credited it, when `token` is the live chain's TAC. A live chain that
+    ///      cannot pay it now (or say what it owes) keeps the credit owed to the box, for a later completion or reclaim to collect,
+    ///      and what the box already holds moves anyway: no box waits on the live chain.
     function _collect(address box, address token) internal {
-        if (token != address(0) && token == LIVE_TAC && LIVE.owed(box) != 0) LIVE.withdraw(box);
+        if (token == address(0) || token != LIVE_TAC) return;
+        try LIVE.owed(box) returns (uint256 o) {
+            if (o != 0) {
+                try LIVE.withdraw(box) {} catch {}
+            }
+        } catch {}
     }
 
     function _salt(bytes32 asset, address owner) internal pure returns (bytes32) {

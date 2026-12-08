@@ -1,0 +1,19 @@
+[package]
+name = "tacitblocks-v2-fv-fuzz"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.7"
+tacit-block-v2 = { path = "../../block", features = ["testing"] }
+
+[[bin]]
+name = "decode"
+path = "fuzz_targets/decode.rs"
+test = false
+doc = false
+bench = false

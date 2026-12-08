@@ -101,8 +101,8 @@ async function main() {
   const g0 = genesis('0x' + '00'.repeat(20));
   // DAI's pool is capped at 6,000 DAI (in base units here; the contract keeps whole value units)
   const max = (2n ** 256n - 1n).toString(), daiCap = (6_000n * 10n ** 18n).toString();
-  const ctor = execFileSync('cast', ['abi-encode', 'constructor(address[],address,bytes32,address,uint256,uint256,address,address,address,bytes32,uint256[4],bytes32,address)',
-    `[${zirenLeg},${sp1Leg}]`, DEPLOYER, g0.relation, turns, '600', '600', tac, dai, wst, g0.emptyRoot, `[${max},${max},${daiCap},${max}]`, '0x' + '00'.repeat(32), hasher], { encoding: 'utf8' }).trim();
+  const ctor = execFileSync('cast', ['abi-encode', 'constructor(address[],address,bytes32,address,uint256,uint256,address,address,address,bytes32,uint256[4],bytes32,address,uint256)',
+    `[${zirenLeg},${sp1Leg}]`, DEPLOYER, g0.relation, turns, '600', '600', tac, dai, wst, g0.emptyRoot, `[${max},${max},${daiCap},${max}]`, '0x' + '00'.repeat(32), hasher, '0'], { encoding: 'utf8' }).trim();
   const blocks = await deploy(artifact(out('TacitBlocksV2.sol', 'TacitBlocksV2')), ctor);
   const fromBlock = Number(await rpc('eth_blockNumber'));
   const view = async (name, args = [], to = blocks, contract = 'TacitBlocksV2') => returned(contract, name, await ethCall(to, calldata(contract, name, args)));
@@ -131,7 +131,7 @@ async function main() {
     ...process.env, RPC_URL: RPC, TRACE_URL: RPC, BLOCKS: blocks, FROM_BLOCK: String(fromBlock), LEADER_KEY: LEADER.key, NODE_BIN, NODE_ADDR: NODE,
     TACIT_NODE_ADMIN: ADMIN, TACIT_NODE_RELATION: 'checked', TACIT_NODE_MEMPOOL: join(dir, 'mempool.json'),
     PROVER_ZIREN: `if [ -f ${dead} ]; then exit 1; fi; if [ -f ${slow} ]; then sleep 25; fi; ${NODE_BIN} native {input} {out} && node ${callsFile} {out}`, PROVER_SP1: 'stub', ZIREN_LAND: 'builtin',
-    MIN_SPENDS: '1', MAX_WAIT_SECS: '0', POLL_SECS: '1', FORCED_SOFT_SECS: '0', ARCHIVE_DIR: archive, RECLAIM_MARGIN_SECS: '10', LAND_SLACK_SECS: '5',
+    MIN_SPENDS: '1', MAX_WAIT_SECS: '0', BATCH_GWEI: '1000', POLL_SECS: '1', FORCED_SOFT_SECS: '0', ARCHIVE_DIR: archive, RECLAIM_MARGIN_SECS: '10', LAND_SLACK_SECS: '5',
     FEE_REFRESH_SECS: '2', EXIT_REST_SECS: '3', PRICE_TAC: '30000', PRICE_DAI: '3000', PRICE_WSTETH: '0.83',
   };
   const said = [];
@@ -155,7 +155,7 @@ async function main() {
   assert.equal((await api('POST', '/build', { time: 1 })).status, 403, 'the leader\'s own routes need its token');
 
   // the wallet crate, rebuilt from its seed and the node's published blocks on every call
-  const wallet = async (who, op) => {
+  const wallet = async (who, op, stderr = 'inherit') => {
     const st = await api('GET', '/state');
     const { blocks: published } = await api('GET', '/blocks?from=1&limit=100');
     const input = JSON.stringify({ chainId: CHAIN_ID, lander: blocks, tac, switchedTac, dai, wsteth: wst, seed: who.seed, blocks: published, pools: st.pools, op });
@@ -164,8 +164,13 @@ async function main() {
     writeFileSync(file, input);
     const fd = openSync(file, 'r');
     try {
-      return JSON.parse(execFileSync(WALLET_BIN, [], { stdio: [fd, 'pipe', 'inherit'], encoding: 'utf8', timeout: 120_000 }));
+      return JSON.parse(execFileSync(WALLET_BIN, [], { stdio: [fd, 'pipe', stderr], encoding: 'utf8', timeout: 120_000 }));
     } finally { closeSync(fd); }
+  };
+  // a call the wallet refuses: why
+  const refusal = async (who, op) => {
+    try { await wallet(who, op, 'pipe'); } catch (e) { if (e.stderr == null) throw e; return String(e.stderr); }
+    assert.fail(`the wallet made ${op.kind}: ${JSON.stringify(op)}`);
   };
   const submit = async (built) => { const r = await api('POST', '/spend', { payload: built.payload }); assert.ok(r.ok, `the node refused a spend: ${r.error}`); return r.id; };
   const depositOnChain = async (who, d) => tx(who.eth, blocks, calldata('TacitBlocksV2', 'deposit', [d.asset, BigInt(d.shares), BigInt(d.amount), d.body, d.refund]), d.asset === assetWord(ETH) ? BigInt(d.amount) * UNIT : 0n);
@@ -269,7 +274,7 @@ async function main() {
   // the digest the settlement marked is the landed block's own: SHA-256 of its words, as the Landed event carries it
   const landed1 = eventArgs('TacitBlocksV2', 'Landed', (await rpc('eth_getLogs', [{ address: blocks, topics: [T_LANDED], fromBlock: hexNum(fromBlock), toBlock: 'latest' }]))[0]);
   assert.equal(decode(['uint256'], bytesOf(await ethCall(shrink, calldataOf('verified(bytes32)', ['bytes32'], [landed1.words]))))[0], 1n, 'the streaming stand-in holds block 1\'s words as verified');
-  await setLead(LEADER.addr);
+  await setLead(DEPLOYER);
 
   // ── block 2: sends and exits, some tipping; the two exits go to one-time addresses with their ERC-5564 announcements (scheme 1, and ERC-8441's
   // post-quantum scheme 3), which the leader sends before it pays each out ──
@@ -284,6 +289,9 @@ async function main() {
     const r = await api('POST', '/spend', { payload: (await wallet(who, op)).payload, ...(announce ? { announce } : {}) });
     assert.ok(r.ok, `the node refused a spend: ${r.error}`);
   }
+  // (the leader is held off until all four are ready, so one block takes them all)
+  await readyIs(4);
+  await setLead(LEADER.addr);
   await landsNext(2, 'two sends and two exits, two tipping');
   assert.equal((await api('GET', '/mempool')).spends.length, 0);
 
@@ -491,22 +499,37 @@ async function main() {
   const ex = await api('GET', '/exodus');
   assert.equal(ex.state, await one('state'), 'the node serves the last state');
   const EX = { [ALICE.seed]: '0x' + 'a1'.repeat(20), [BOB.seed]: '0x' + 'b1'.repeat(20) };
+  // what the chain says of a wallet's commitment, all read at one block, as a wallet reads it before binding: commits(c), the block's time, frozen()
+  const commitRead = async (who, at_ = 'latest') => {
+    const b = await rpc('eth_getBlockByNumber', [at_, false]);
+    const at = async (name, args) => (returned('TacitBlocksV2', name, await rpc('eth_call', [{ to: blocks, data: hexOf(bytesOf(calldata('TacitBlocksV2', name, args))) }, b.number])))[0];
+    const c = '0x' + (await wallet(who, { kind: 'exodusCommit', to: EX[who.seed] })).call.slice(10);
+    return { chainId: CHAIN_ID, lander: blocks, committed: String(await at('commits', [c])), now: String(BigInt(b.timestamp)), frozen: Boolean(await at('frozen', [])) };
+  };
+  const bindOp = async (who, at_) => ({ kind: 'exodusBind', to: EX[who.seed], elsewhere: [], reads: [await commitRead(who, at_)] });
   // alice commits as a wallet does, on every deployment its seed holds notes on (here the one) before binding on any
   const commits = (await wallet(ALICE, { kind: 'exodusCommits', to: EX[ALICE.seed], elsewhere: [] })).calls;
-  assert.deepEqual(commits.map((c) => c.to.toLowerCase()), [blocks.toLowerCase()], 'its own landing contract first');
+  assert.deepEqual(commits.map((c) => [c.chainId, c.to.toLowerCase()]), [[CHAIN_ID, blocks.toLowerCase()]], 'its own landing contract first');
   assert.equal(commits[0].data, (await wallet(ALICE, { kind: 'exodusCommit', to: EX[ALICE.seed] })).call);
-  for (const c of commits) await tx(ALICE.eth, c.to, c.data);
+  let committedIn;
+  for (const c of commits) committedIn = (await tx(ALICE.eth, c.to, c.data)).blockNumber;
+  assert.match(await refusal(ALICE, await bindOp(ALICE, committedIn)), /timed like the block read/, 'read at the block that mined it, a commitment could tie a copier\'s');
   await tx(RELAYER, blocks, calldata('TacitBlocksV2', 'force', ['0x' + '00'.repeat(65)]));
   await rpc('evm_increaseTime', [30 * 86_400 + 600 + 5]);
   await rpc('evm_mine');
+  assert.match(await refusal(ALICE, await bindOp(ALICE)), /not frozen/, 'the wallet never reveals its secret on a live chain');
   const frozeGas = Number((await tx(RELAYER, blocks, calldata('TacitBlocksV2', 'freeze', [ex.stateBytes]))).gasUsed);
   assert.equal(await one('frozen'), true);
   assert.equal(await one('height'), 10n, 'nothing landed meanwhile');
   for (let a = ETH; a <= WSTETH; a++) assert.equal(await one('exodusHeld', [assetWord(a)]), BigInt(ex.pools[a - 1].pool) * UNIT, `asset ${a}: the chain holds every unit of its pool`);
+  assert.match(await refusal(BOB, await bindOp(BOB)), /not mined/, 'bob has not committed yet');
   await tx(BOB.eth, blocks, (await wallet(BOB, { kind: 'exodusCommit', to: EX[BOB.seed] })).call);
-  await rpc('evm_increaseTime', [3_600]);
+  await rpc('evm_increaseTime', [60]);
   await rpc('evm_mine');
-  for (const who of [ALICE, BOB]) await tx(who.eth, blocks, (await wallet(who, { kind: 'exodusBind', to: EX[who.seed] })).call);
+  assert.match(await refusal(BOB, await bindOp(BOB)), /REVEAL_DELAY/, 'bob\'s commitment is not an hour old');
+  await rpc('evm_increaseTime', [3_600 - 60]);
+  await rpc('evm_mine');
+  for (const who of [ALICE, BOB]) await tx(who.eth, blocks, (await wallet(who, await bindOp(who))).call);
   await rpc('evm_increaseTime', [86_400]);
   await rpc('evm_mine');
   const exitGas = [];

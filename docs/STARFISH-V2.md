@@ -1,5 +1,10 @@
 # Tacit Starfish (V2): spec, draft 1
 
+> **Superseded draft.** This early spec is kept for history: its proof options (sections 4.3 and 7) are not the design that
+> was built. The current design is [`TACITBLOCKS-V2.md`](TACITBLOCKS-V2.md); auditors start with
+> [`V2-AUDIT-GUIDE.md`](V2-AUDIT-GUIDE.md). Formal verification results: [below](#formal-verification) and
+> [`contracts/starfish/fv/RESULTS.md`](../contracts/starfish/fv/RESULTS.md).
+
 Draft for the core team, 2026-12-07. Not published. Facts in section 2 are checked against `origin/main` 629e26239 and mainnet;
 everything after it is proposal.
 
@@ -40,9 +45,6 @@ them all with one pairing. Only the turn's leader may land until 600 s pass with
 
 **What nothing does yet.** No wallet code builds a migrate op, so no one has moved. The pay pool (`TacitEvmPool`) and the v1
 `ConfidentialPool` have no migrate op; their users leave by withdrawing.
-
-**The app today.** New deposits into the pay pools, v1, the tacit chain, and the Bitcoin pool, AMM liquidity and burn-to-Ethereum
-paths are paused in the app. Withdrawals, exits, hops and migrations stay open.
 
 ## 3. What the move must guarantee
 
@@ -144,6 +146,18 @@ and the next chain in the line moves to A or C, which is the Starfish model work
     spec is public. This is a preference, not a gate: the choice goes ahead without it.
 - **T3. Intake interface.** Write the Solidity interface of V2's migration intake and the exact claim statement (R1 to R4).
 - **T4. Wallet migrate step.** Build the migrate op in the chain wallet behind a flag, for test networks only.
+
+## Formal verification
+
+First real run on 2026-12-08, against commit `461610874`. Full table and commands:
+[`contracts/starfish/fv/RESULTS.md`](../contracts/starfish/fv/RESULTS.md).
+
+- **Passed:** B5 (the decoders never panic), with Kani at fixed input sizes and a 10-minute fuzz run; the timing model's
+  bookkeeping invariant (Apalache, 12 steps); Slither found nothing in the contracts.
+- **Failed:** no property. Five bugs in the harnesses themselves were fixed so they run.
+- **Not run:** S1, B1 to B4, B6 and C1 to C13. Most have no harness yet. Halmos cannot execute the test fixture's setup, and
+  Certora needs a licence key. Solvency, only-proofs-move-notes, forced inclusion, the exodus, conservation, double spends and
+  spend soundness are not formally checked yet.
 
 ## 7. Decisions for z
 

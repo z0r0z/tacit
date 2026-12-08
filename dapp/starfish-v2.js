@@ -27,12 +27,11 @@ export const V2_CONTRACTS = Object.freeze({
 export const V2_REGISTRY_SCHEME = '0xd595edc167df8217bed6d40e5b5e537217f0289fe7bfb442659d61d6e0658c72';
 export const V2_NODE_STORAGE = 'tacit-v2-node';
 export const V2_ENABLED_STORAGE = 'tacit-v2-enabled';
-export const V2_NODE_URL = 'https://tacit-v2-node.onrender.com';
+export const V2_NODE_URL = 'https://api.tacit.finance/v2';
 export const V2_FORCE_DELAY_SECONDS = 60 * 60;
 export const V2_DEFAULT_BLOCK_SECONDS = 5 * 60;
 const LOCAL_NODE = 'http://127.0.0.1:8797';
-// The node is named by its reserved public origin, but production requests are translated by private-route.js's __tacitRelayFetch
-// to the API's sealed /v2/ proxy. The node never receives the browser's address.
+// Production requests use the API's sealed /v2/ proxy. The node never receives the browser's address.
 export const ROUTED_NODE = 'https://api.tacit.finance/v2';
 const WHOLE_ADDRESS_HEX = 2508;
 
@@ -61,7 +60,7 @@ export function v2NodeUrl() {
   return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' ? LOCAL_NODE : V2_NODE_URL;
 }
 
-// Only a node on this machine (development) is fetched directly; any other host goes through the private route or not at all.
+// Only a node on this machine (development) is fetched directly; any other host goes through the v2-specific route or not at all.
 const isLocalNode = (url) => {
   try { const h = new URL(url).hostname; return h === 'localhost' || h === '127.0.0.1' || h === '[::1]'; } catch { return false; }
 };
@@ -72,7 +71,7 @@ export async function v2Fetch(path, init = {}) {
   const url = `${base}${String(path).startsWith('/') ? path : `/${path}`}`;
   // A production node is supplied together with the deployment's private-route
   // fetcher. Never silently turn a v2 write into a direct browser request.
-  const fetcher = isLocalNode(url) ? globalThis.fetch : globalThis.__tacitRelayFetch;
+  const fetcher = isLocalNode(url) ? globalThis.fetch : globalThis.__tacitV2?.routeFetch;
   if (typeof fetcher !== 'function') throw new Error('The private route is not ready for the v2 node.');
   const res = await fetcher(url, { ...init, headers: { accept: 'application/json', ...(init.headers || {}) } });
   if (!res?.ok) {

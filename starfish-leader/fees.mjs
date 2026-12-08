@@ -8,7 +8,9 @@
 // A token's suggested tip is the ETH tip at its price (PRICE_TAC, PRICE_DAI, PRICE_WSTETH: how many of the token one ETH buys, a decimal); a token
 // with no price has none, and its tips count for nothing in a block's order. MIN_TIP_ETH, MIN_TIP_TAC, MIN_TIP_DAI, MIN_TIP_WSTETH (units, default 0):
 // the least tip a spend must pay this leader; one that pays less is refused with why.
-//   FEE_SPEND_GAS (60000)  FEE_BLOCK_GAS (14500000)  FEE_BATCH (16)  FEE_MARGIN_BPS (2000)
+//   FEE_SPEND_GAS (60000)  FEE_BATCH (16)  FEE_MARGIN_BPS (2000)
+//   FEE_BLOCK_GAS  what a block costs to land: with a landing step (ZIREN_LAND) the streaming settlement's and `land`'s gas (19,441,127 and
+//                  403,218 measured; default 19850000), else `land`'s alone (default 14500000)
 
 const ASSETS = ['ETH', 'TAC', 'DAI', 'WSTETH'];
 const SCALE = 10n ** 8n;
@@ -27,7 +29,7 @@ function decimal(s) {
 export function feeTerms(env = {}) {
   const n = (k, d) => BigInt(env[k] || d);
   return {
-    spendGas: n('FEE_SPEND_GAS', 60_000), blockGas: n('FEE_BLOCK_GAS', 14_500_000), batch: n('FEE_BATCH', 16), marginBps: n('FEE_MARGIN_BPS', 2000),
+    spendGas: n('FEE_SPEND_GAS', 60_000), blockGas: n('FEE_BLOCK_GAS', env.ZIREN_LAND ? 19_850_000 : 14_500_000), batch: n('FEE_BATCH', 16), marginBps: n('FEE_MARGIN_BPS', 2000),
     // how many of each asset one ETH buys, in 1e-8
     prices: [SCALE, decimal(env.PRICE_TAC), decimal(env.PRICE_DAI), decimal(env.PRICE_WSTETH)],
     floors: ASSETS.map((a) => BigInt(env[`MIN_TIP_${a}`] || 0)),
@@ -45,6 +47,12 @@ export function quote(terms, { baseFee, tipWei, feeTo }) {
     // wei a unit of the asset is worth: 1e10 over how many one ETH buys
     weights: terms.prices.map((p) => (p == null || p === 0n ? '0' : String((ETH_UNIT_WEI * SCALE) / p))),
   };
+}
+
+/// What `owed` base units of asset `a` (1 ETH, 2 TAC, 3 DAI, 4 wstETH) are worth in wei at the terms' prices: null for a token with no price.
+export function worthWei(terms, a, owed) {
+  const p = terms.prices[a - 1];
+  return p == null || p === 0n ? null : (BigInt(owed) * SCALE) / p;
 }
 
 /// Whether to build now (the live leader's rule): at once for the forced queue; else once `minSpends` wait or the first has waited `maxWaitMs`, and

@@ -81,7 +81,7 @@ contract LandBlock is Script {
                 vm.parseJsonBytes32(json, ".emptyRoot"),
                 [none, none, none, none],
                 bytes32(0),
-                hasher
+                hasher, 0
             );
             vm.stopBroadcast();
             require(address(chain) == lander, "not the contract the block was built for");

@@ -425,7 +425,7 @@ fn spends_no_block_could_take_are_refused_with_their_reason() {
     refused(&mut l, &send(ETH_ASSET, r1, 1, 22, 999, 22), "less than the least fee", false);
     let greedy = make(ETH_ASSET, r1, [nfk(1), Z], [leaf(23), Z], [0, 10_000_000, 1_000], Dest::Address(BOB), [0, eth.paid_out(0, 10_000_000) + 1], 23);
     refused(&mut l, &greedy, "more than its value allows", false);
-    refused(&mut l, &make(TAC_ASSET, r1, [nfk(2), nfk(2)], [leaf(24), Z], [0, 0, 200_000], Dest::None, [0, 0], 24), "one key spent twice by one spend", false);
+    refused(&mut l, &make(TAC_ASSET, r1, [nfk(2), nfk(2)], [leaf(24), Z], [0, 0, 1_000_000], Dest::None, [0, 0], 24), "one key spent twice by one spend", false);
     // a note a waiting spend spends, and one the chain has spent
     let first = send(ETH_ASSET, r1, 1, 25, 1_000, 25);
     assert_eq!(submit(&mut l, &first).unwrap()["status"], "queued");
@@ -448,7 +448,7 @@ fn a_block_passes_over_the_queues_first_entries_unread_when_told_to() {
     let (mut l, r1) = with_notes();
     // a poison the program cannot read, then a spend posted to the queue
     let poison = vec![0xffu8; 100];
-    let queued = send(TAC_ASSET, r1, 2, 33, 200_000, 33);
+    let queued = send(TAC_ASSET, r1, 2, 33, 1_000_000, 33);
     submit(&mut l, &queued).unwrap();
     admin(&mut l, "/queued", json!({ "entries": [{ "index": 0, "payload": hx(&poison), "by": hx(&BOB) }, { "index": 1, "payload": hx(&queued.payload), "by": hx(&BOB) }] })).unwrap();
     assert!(admin(&mut l, "/build", json!({ "time": T1 + 60, "take": 1, "skip": 2 })).unwrap_err().1.contains("skip is more than take"));
@@ -467,11 +467,11 @@ fn a_block_passes_over_the_queues_first_entries_unread_when_told_to() {
 fn every_waiting_spend_is_checked_again_after_each_landing() {
     let (mut l, r1) = with_notes();
     // a spend of TAC note 2 that its owner also posts to the queue, and a spend of note 3 whose rival is posted there
-    let queued = send(TAC_ASSET, r1, 2, 30, 200_000, 30);
-    let other = send(TAC_ASSET, r1, 3, 31, 200_000, 31);
+    let queued = send(TAC_ASSET, r1, 2, 30, 1_000_000, 30);
+    let other = send(TAC_ASSET, r1, 3, 31, 1_000_000, 31);
     submit(&mut l, &queued).unwrap();
     submit(&mut l, &other).unwrap();
-    let rival = send(TAC_ASSET, r1, 3, 32, 400_000, 32);
+    let rival = send(TAC_ASSET, r1, 3, 32, 2_000_000, 32);
     admin(&mut l, "/queued", json!({ "entries": [{ "index": 0, "payload": hx(&queued.payload), "by": hx(&BOB) }, { "index": 1, "payload": hx(&rival.payload), "by": hx(&BOB) }] })).unwrap();
     assert_eq!(get(&mut l, "/queue")["entries"].as_array().unwrap().len(), 2);
     assert!(admin(&mut l, "/build", json!({ "time": T1 + 60, "take": 3 })).unwrap_err().1.contains("queue entry 2 is not known"));
@@ -576,7 +576,7 @@ fn the_api_serves_what_a_wallet_scans_and_the_leader_needs() {
     assert_eq!(f["header"]["deposit"]["body"], json!(hx(&d.s.body)));
     // waiting payments' new notes, sorted
     submit(&mut l, &m).unwrap();
-    submit(&mut l, &send(TAC_ASSET, r1, 2, 52, 200_000, 52)).unwrap();
+    submit(&mut l, &send(TAC_ASSET, r1, 2, 52, 1_000_000, 52)).unwrap();
     let pn = get(&mut l, "/pending-notes");
     let mut want = vec![hx(&leaf(50)), hx(&leaf(52))];
     want.sort();
@@ -971,4 +971,253 @@ fn an_exits_announcement_goes_with_its_spend_through_a_restart_and_into_its_bloc
     assert_eq!(b["includes"], json!([exit.id()]));
     assert_eq!(b["announces"], json!([{ "asset": hx(&ETH_ASSET), "exitTo": hx(&one_time), "announce": { "scheme": 1, "ephemeralPublicKey": key, "viewTag": "0x7f" } }]));
     let _ = std::fs::remove_file(&file);
+}
+
+// ──────────────────── a verifier that panics, a full mempool, receipts kept ────────────────────
+
+/// `Sham` under another id, whose verifier panics on a proof one byte longer than Sham's: what no prover can prove past.
+struct Touchy;
+
+impl Relation for Touchy {
+    const ID: [u8; 32] = [0x70; 32];
+
+    fn canonical(w: &[u8; 32]) -> bool {
+        Sham::canonical(w)
+    }
+
+    fn node(a: &[u8; 32], b: &[u8; 32]) -> [u8; 32] {
+        Sham::node(a, b)
+    }
+
+    fn zeros() -> &'static [[u8; 32]; TREE_DEPTH + 1] {
+        Sham::zeros()
+    }
+
+    fn verify(publics: &[[u8; 32]; tacit_block_v2::PUBLICS], proof: &[u8]) -> bool {
+        assert!(proof.len() != 33, "a verifier that stops");
+        Sham::verify(publics, proof)
+    }
+}
+
+/// `m`'s bytes with a proof `Touchy`'s verifier panics on.
+fn touchy(m: &Made) -> Vec<u8> {
+    let memos = m.s.out.map(|o| if o == Z { vec![0u8; MEMO_LEN] } else { memo_of(&o) });
+    forced_payload(&m.s, &[m.si.proof.as_slice(), &[0]].concat(), [&memos[0], &memos[1]], &m.si.data)
+}
+
+#[test]
+fn a_spend_whose_check_panics_is_refused_at_admission_and_never_built_past() {
+    let mut l = Leader::<Touchy>::with_mempool_file(chain(), UNCAPPED, None);
+    let call = |l: &mut Leader<Touchy>, path: &str, body: Value, admin: bool| l.handle("POST", path, &body, T1, admin, if admin { None } else { CLIENT });
+    let ds = [deposit(ETH_ASSET, 1, 5_000_000_000, 1), deposit(TAC_ASSET, 2, 1_000_000_000, 2)];
+    for d in &ds {
+        call(&mut l, "/spend", json!({ "payload": hx(&d.payload) }), false).unwrap();
+    }
+    let kept: Vec<Value> = ds.iter().map(|d| json!({ "record": hx(&d.record()), "refund": hx(&REFUND), "reclaimAt": T1 + 7 * DAY })).collect();
+    call(&mut l, "/deposited", json!({ "deposits": kept }), true).unwrap();
+    let b = call(&mut l, "/build", json!({ "time": T1, "feeTo": hx(&TIPS) }), true).unwrap();
+    call(&mut l, "/landed", json!({ "publicValues": b["publicValues"], "lists": b["lists"] }), true).unwrap();
+    let r1 = l.node().state.notes.root;
+
+    // the node's own check panics as the block program's does
+    let bad = send(ETH_ASSET, r1, 1, 20, 1_000, 20);
+    let poisoned = touchy(&bad);
+    let parts = forced_parts(&poisoned).unwrap();
+    let proof = poisoned[parts.proof.0..parts.proof.1].to_vec();
+    assert_eq!(proof.len(), 33);
+    assert!(std::panic::catch_unwind(|| Remembered::<Touchy>::verify(&parts.publics, &proof)).is_err(), "not taken for a refusal");
+    // admission refuses it for good, as a proof that does not verify
+    let e = call(&mut l, "/spend", json!({ "payload": hx(&touchy(&bad)) }), false).unwrap_err();
+    assert!(e.1.contains("does not verify"), "{e:?}");
+    let id = hex::encode(payload_hash(&touchy(&bad)));
+    assert_eq!(l.handle("GET", &format!("/receipt/{id}"), &Value::Null, T1, false, CLIENT).unwrap()["status"], "refused");
+
+    // posted to the queue, it is not passed over as though refused: the block that reads it is not built, and the error names it
+    let good = send(ETH_ASSET, r1, 1, 21, 1_000, 21);
+    call(&mut l, "/spend", json!({ "payload": hx(&good.payload) }), false).unwrap();
+    let poison = touchy(&send(TAC_ASSET, r1, 2, 22, 1_000_000, 22));
+    call(&mut l, "/queued", json!({ "entries": [{ "index": 0, "payload": hx(&poison), "by": hx(&BOB) }] }), true).unwrap();
+    let e = call(&mut l, "/build", json!({ "time": T1 + 60, "take": 1 }), true).unwrap_err();
+    assert!(e.1.contains("the queue's entry 0 stops the block program"), "{e:?}");
+    // the spend waiting is kept, and a block that reads none of the queue takes it
+    let b = call(&mut l, "/build", json!({ "time": T1 + 60, "take": 0 }), true).unwrap();
+    assert_eq!(b["includes"], json!([good.id()]));
+    assert_eq!(BlockIn::from_bytes(&hexb(&b["input"])).map(|i| run::<Touchy>(&i.to_bytes()).is_ok()), Some(true));
+}
+
+#[test]
+fn a_full_mempool_takes_a_spend_only_in_place_of_one_worth_less() {
+    let (mut l, r1) = with_notes();
+    admin(&mut l, "/fee", json!({ "feeTo": hx(&TIPS), "weights": ["10000000000", null, null, null] })).unwrap();
+    // 512 deposits already on Ethereum, which tip nothing
+    let ds: Vec<Made> = (0..512u32).map(|i| deposit(ETH_ASSET, 1000 + i, 1_000_000, (i % 250) as u8)).collect();
+    known(&mut l, &ds.iter().collect::<Vec<_>>(), T1 + 7 * DAY);
+    for d in &ds {
+        assert_eq!(admin(&mut l, "/spend", json!({ "payload": hx(&d.payload) })).unwrap()["status"], "queued");
+    }
+    let more = deposit(ETH_ASSET, 2000, 1_000_000, 1);
+    known(&mut l, &[&more], T1 + 7 * DAY);
+    assert!(admin(&mut l, "/spend", json!({ "payload": hx(&more.payload) })).unwrap_err().1.contains("the mempool is full"), "worth no more than the least");
+    // one that tips takes the place of the last of those worth least
+    let eth = l.node().state.pools[0];
+    let tips = send(ETH_ASSET, r1, 1, 2001, fee_for_tip(&eth, 0, 100, true).unwrap(), 9);
+    assert_eq!(submit(&mut l, &tips).unwrap()["status"], "queued");
+    let out = &ds[511];
+    let r = get(&mut l, &format!("/receipt/{}", out.id()));
+    assert_eq!(r["status"], "refused");
+    assert!(r["error"].as_str().unwrap().contains("took its place"));
+    let waiting = get(&mut l, "/mempool")["spends"].as_array().unwrap().clone();
+    assert_eq!(waiting.len(), 512);
+    assert!(waiting.contains(&json!(tips.id())) && !waiting.contains(&json!(out.id())) && waiting.contains(&json!(ds[0].id())));
+    // not refused for good: once there is room it is taken again
+    admin(&mut l, "/drop", json!({ "ids": [ds[0].id()] })).unwrap();
+    assert_eq!(admin(&mut l, "/spend", json!({ "payload": hx(&out.payload) })).unwrap()["status"], "queued");
+}
+
+#[test]
+fn receipts_are_bounded_and_a_waiting_spends_is_kept() {
+    let (mut l, r1) = with_notes();
+    let waiting = send(ETH_ASSET, r1, 1, 30, 1_000, 30);
+    submit(&mut l, &waiting).unwrap();
+    let junk = |i: u32| [b"junk".as_slice(), &i.to_be_bytes()].concat();
+    for i in 0..33_000u32 {
+        assert!(admin(&mut l, "/spend", json!({ "payload": hx(&junk(i)) })).is_err());
+    }
+    let receipt = |l: &mut Leader<Sham>, p: &[u8]| l.handle("GET", &format!("/receipt/{}", hex::encode(payload_hash(p))), &Value::Null, T1, false, CLIENT);
+    assert_eq!(receipt(&mut l, &junk(0)).unwrap_err().0, 404, "the oldest let go");
+    assert_eq!(receipt(&mut l, &junk(32_999)).unwrap()["status"], "refused");
+    assert_eq!(receipt(&mut l, &waiting.payload).unwrap()["status"], "queued", "the waiting spend's kept, though older");
+}
+
+// ──────────────────── the HTTP side ────────────────────
+
+use crate::http::{client_of, ClientRule, Limits};
+use crate::serve::{holds_token, serve_on, Settings};
+use std::io::{Read as _, Write as _};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+use std::time::{Duration, Instant};
+
+/// A leader served on a port of its own, from a thread that runs until the tests end.
+fn served(token: Option<&str>, limits: Limits) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let leader = Leader::<Sham>::with_mempool_file(chain(), UNCAPPED, None);
+    let settings = Settings { token: token.map(String::from), limits };
+    std::thread::spawn(move || serve_on(listener, leader, settings));
+    addr
+}
+
+/// What comes back on `s` until it closes or `wait` passes.
+fn read_all(s: &mut TcpStream, wait: Duration) -> String {
+    let until = Instant::now() + wait;
+    let mut got = vec![];
+    let mut buf = [0u8; 4096];
+    while Instant::now() < until {
+        s.set_read_timeout(Some(until.saturating_duration_since(Instant::now()).max(Duration::from_millis(1)))).unwrap();
+        match s.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => got.extend_from_slice(&buf[..n]),
+        }
+    }
+    String::from_utf8_lossy(&got).into_owned()
+}
+
+/// Sends `raw` on a new connection: → what came back by the time it closed (or `wait` passed).
+fn exchange(addr: SocketAddr, raw: &[u8], wait: Duration) -> String {
+    let mut s = TcpStream::connect(addr).unwrap();
+    s.write_all(raw).unwrap();
+    read_all(&mut s, wait)
+}
+
+fn status(resp: &str) -> u16 {
+    resp.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0)
+}
+
+const SECOND: Duration = Duration::from_secs(1);
+
+#[test]
+fn the_leaders_routes_need_its_token_and_none_set_means_no_one() {
+    let reset = |auth: &str| format!("POST /reset HTTP/1.1\r\nHost: n\r\n{auth}Content-Length: 2\r\nConnection: close\r\n\r\n{{}}");
+    let open = served(None, Limits::default());
+    assert_eq!(status(&exchange(open, reset("").as_bytes(), 5 * SECOND)), 403, "a loopback caller is no one's admin");
+    assert_eq!(status(&exchange(open, reset("Authorization: Bearer \r\n").as_bytes(), 5 * SECOND)), 403);
+    assert_eq!(status(&exchange(open, b"GET /state HTTP/1.1\r\nConnection: close\r\n\r\n", 5 * SECOND)), 200, "what anyone may ask, answered");
+    let kept = served(Some("tok-en"), Limits::default());
+    assert_eq!(status(&exchange(kept, reset("").as_bytes(), 5 * SECOND)), 403);
+    assert_eq!(status(&exchange(kept, reset("Authorization: Bearer tok-eN\r\n").as_bytes(), 5 * SECOND)), 403);
+    assert_eq!(status(&exchange(kept, reset("Authorization: Bearer tok-en\r\n").as_bytes(), 5 * SECOND)), 200);
+    assert!(holds_token(Some("Bearer t"), "t") && !holds_token(Some("Bearer t "), "t") && !holds_token(Some("t"), "t") && !holds_token(None, "t"));
+}
+
+#[test]
+fn a_slow_or_oversized_request_holds_up_only_its_own_connection() {
+    let limits = Limits { head_time: Duration::from_millis(400), idle_time: Duration::from_millis(600), body_time: Duration::from_millis(400), body_bytes: 1000, ..Limits::default() };
+    let addr = served(None, limits);
+    // a head that never ends, and a connection that never sends: neither stops another being answered, and each is closed in time
+    let mut slow = TcpStream::connect(addr).unwrap();
+    slow.write_all(b"GET /state HTTP/1.1\r\nX-Slow: ").unwrap();
+    let mut idle = TcpStream::connect(addr).unwrap();
+    let t0 = Instant::now();
+    assert_eq!(status(&exchange(addr, b"GET /state HTTP/1.1\r\nConnection: close\r\n\r\n", 5 * SECOND)), 200);
+    assert!(t0.elapsed() < Duration::from_millis(350), "answered while the others wait");
+    assert_eq!(status(&read_all(&mut slow, 5 * SECOND)), 408);
+    assert_eq!(read_all(&mut idle, 5 * SECOND), "", "an idle connection is closed with nothing said");
+    // a body that never comes whole
+    let mut stalled = TcpStream::connect(addr).unwrap();
+    stalled.write_all(b"POST /spend HTTP/1.1\r\nContent-Length: 100\r\n\r\n{\"pay").unwrap();
+    assert_eq!(status(&read_all(&mut stalled, 5 * SECOND)), 408);
+    // a header past the head's bound, a body past the body's, and both ways of sending a body at once
+    let long = format!("GET /state HTTP/1.1\r\nX-Long: {}\r\n\r\n", "a".repeat(20 << 10));
+    assert_eq!(status(&exchange(addr, long.as_bytes(), 5 * SECOND)), 431);
+    assert_eq!(status(&exchange(addr, b"POST /spend HTTP/1.1\r\nContent-Length: 1001\r\n\r\n", 5 * SECOND)), 413);
+    assert_eq!(status(&exchange(addr, b"POST /spend HTTP/1.1\r\nContent-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n", 5 * SECOND)), 400);
+    assert_eq!(status(&exchange(addr, b"GET /state HTTP/2.0\r\n\r\n", 5 * SECOND)), 505);
+}
+
+#[test]
+fn requests_are_kept_alive_read_chunked_and_bounded_by_connection() {
+    let addr = served(None, Limits { connections: 3, ..Limits::default() });
+    // two requests on one connection, the first's body chunked and after a 100 Continue, the second closing it
+    let mut s = TcpStream::connect(addr).unwrap();
+    s.write_all(b"POST /spend HTTP/1.1\r\nExpect: 100-continue\r\nTransfer-Encoding: chunked\r\n\r\n").unwrap();
+    let mut first = [0u8; 25];
+    s.read_exact(&mut first).unwrap();
+    assert_eq!(&first, b"HTTP/1.1 100 Continue\r\n\r\n");
+    s.write_all(b"e\r\n{\"payload\":\"0x\r\n3\r\n00\"\r\n1\r\n}\r\n0\r\n\r\nGET /state HTTP/1.1\r\nConnection: close\r\n\r\n").unwrap();
+    let both = read_all(&mut s, 5 * SECOND);
+    let answers: Vec<&str> = both.split("HTTP/1.1 ").skip(1).collect();
+    assert_eq!(answers.len(), 2, "{both}");
+    assert!(answers[0].starts_with("400") && answers[0].contains("not a spend's bytes"), "the body was read whole: {}", answers[0]);
+    assert!(answers[1].starts_with("200") && answers[1].contains("\"height\":0"));
+    // with three open, a fourth is turned away, and taken once one closes
+    drop(s);
+    std::thread::sleep(Duration::from_millis(200));
+    let held: Vec<TcpStream> = (0..3).map(|_| TcpStream::connect(addr).unwrap()).collect();
+    std::thread::sleep(Duration::from_millis(200));
+    let mut fourth = TcpStream::connect(addr).unwrap();
+    assert_eq!(status(&read_all(&mut fourth, 5 * SECOND)), 503);
+    drop(held);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(status(&exchange(addr, b"GET /state HTTP/1.1\r\nConnection: close\r\n\r\n", 5 * SECOND)), 200);
+}
+
+#[test]
+fn a_client_is_read_from_the_proxys_own_entry_only() {
+    let peer: IpAddr = "10.1.2.3".parse().unwrap();
+    let h = |pairs: &[(&str, &str)]| pairs.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect::<Vec<_>>();
+    let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+    let forged = h(&[("True-Client-IP", "1.1.1.1"), ("X-Forwarded-For", "9.9.9.9, 8.8.8.8")]);
+    assert_eq!(client_of(&forged, peer, &ClientRule::Direct), peer, "no header is read unless the node is told it is behind a proxy");
+    assert_eq!(client_of(&forged, peer, &ClientRule::Forwarded), ip("8.8.8.8"), "the entry the proxy added, never True-Client-IP");
+    // on Render: Cloudflare adds the client, Render the Cloudflare address it came from
+    assert_eq!(client_of(&h(&[("X-Forwarded-For", "9.9.9.9, 8.8.8.8, 162.158.1.1")]), peer, &ClientRule::Forwarded), ip("8.8.8.8"));
+    assert_eq!(client_of(&h(&[("X-Forwarded-For", "9.9.9.9"), ("x-forwarded-for", "8.8.4.4")]), peer, &ClientRule::Forwarded), ip("8.8.4.4"));
+    assert_eq!(client_of(&h(&[("X-Forwarded-For", "not an address")]), peer, &ClientRule::Forwarded), peer);
+    assert_eq!(client_of(&h(&[]), peer, &ClientRule::Forwarded), peer);
+    let one = ClientRule::Header("CF-Connecting-IP".into());
+    assert_eq!(client_of(&h(&[("cf-connecting-ip", "8.8.8.8"), ("X-Forwarded-For", "1.1.1.1")]), peer, &one), ip("8.8.8.8"));
+    assert_eq!(client_of(&h(&[("cf-connecting-ip", "8.8.8.8"), ("cf-connecting-ip", "7.7.7.7")]), peer, &one), peer, "one header, once");
+    // an IPv6 client is its /64; an IPv4 one mapped into IPv6 is itself
+    assert_eq!(client_of(&h(&[("X-Forwarded-For", "2001:db8:1:2:3:4:5:6")]), peer, &ClientRule::Forwarded), ip("2001:db8:1:2::"));
+    assert_eq!(client_of(&[], ip("::ffff:10.1.2.3"), &ClientRule::Direct), peer);
 }
