@@ -84,4 +84,24 @@ contract ZkShrinkStreamTest is Test {
         vm.expectRevert(ZkStreamBase.BadState.selector);
         v.step(0, state, chunks[0]);
     }
+
+    /// A field run that reaches past its chunk is refused, never read from what calldata holds beyond it.
+    function test_refusesAFieldRunPastItsChunk() public {
+        RunPastChunk bad = new RunPastChunk(ZkStubConfig.deploy());
+        vm.expectRevert(ZkStreamBase.BadField.selector);
+        bad.begin(new bytes(8), bytes32(uint256(1)));
+    }
+}
+
+/// A plan of one step whose one field run (two units from offset 4) reaches past its 8-byte chunk's end by a unit.
+contract RunPastChunk is ZkStreamBase {
+    constructor(IZkStage[6] memory s) ZkStreamBase(s) {}
+
+    function _steps() internal pure override returns (uint256) {
+        return 0;
+    }
+
+    function _plan(uint256) internal pure override returns (uint256, bytes memory, bytes memory) {
+        return (8, hex"", hex"0000000400000002");
+    }
 }
