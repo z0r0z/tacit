@@ -1,0 +1,44 @@
+diff --git a/crates/prover/tests/vk_root_pin.rs b/crates/prover/tests/vk_root_pin.rs
+new file mode 100644
+index 0000000..376965f
+--- /dev/null
++++ b/crates/prover/tests/vk_root_pin.rs
+@@ -0,0 +1,38 @@
++//! The baked recursion root (`crates/verifier/bn254-vk/vk_root.bin`, the 32 bytes the standalone verifier pins) is the Merkle root of the
++//! allowlist `vk_map.bin`, computed as `scripts/write_vk_root.rs` computes it and as the prover builds `recursion_vk_root`. A `vk_map.bin`
++//! regenerated without rerunning `write_vk_root` leaves the two apart, and a verifier pinned to a root no proof of this build opens to.
++//!
++//! ```bash
++//! cargo test -p zkm-prover --release --test vk_root_pin
++//! ```
++//! (Apply with `git apply` from the fork's root: Tacit keeps it as `contracts/starfish/programs/ziren-fork-vk-root-test.patch`;
++//! `tests/starfish-pins-consistency.test.mjs` runs it when `RUN_FORK_VK_ROOT=1`.)
++
++use std::{collections::BTreeMap, path::PathBuf};
++
++use p3_field::{PrimeCharacteristicRing, PrimeField};
++use p3_koala_bear::KoalaBear;
++use zkm_prover::{utils::koalabears_to_bn254, InnerSC, VK_MERKLE_TREE_HEIGHT};
++use zkm_recursion_circuit::merkle_tree::MerkleTree;
++
++const DIGEST_SIZE: usize = 8;
++
++#[test]
++fn the_baked_vk_root_is_the_merkle_root_of_the_vk_map() {
++    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
++    let bytes = std::fs::read(dir.join("vk_map.bin")).expect("read vk_map.bin");
++    let allowed: BTreeMap<[KoalaBear; DIGEST_SIZE], usize> = bincode::deserialize(&bytes).expect("deserialize vk_map.bin");
++    assert!(allowed.len() <= (1 << VK_MERKLE_TREE_HEIGHT), "vk_map has more keys than the fixed merkle capacity");
++
++    let mut leaves: Vec<[KoalaBear; DIGEST_SIZE]> = allowed.keys().copied().collect();
++    leaves.resize(1 << VK_MERKLE_TREE_HEIGHT, [KoalaBear::ZERO; DIGEST_SIZE]);
++    let (root, _tree) = MerkleTree::<KoalaBear, InnerSC>::commit(leaves);
++
++    let be = koalabears_to_bn254(&root).as_canonical_biguint().to_bytes_be();
++    let mut want = [0u8; 32];
++    want[32 - be.len()..].copy_from_slice(&be);
++
++    let baked = std::fs::read(dir.join("../verifier/bn254-vk/vk_root.bin")).expect("read vk_root.bin");
++    assert_eq!(baked.len(), 32, "vk_root.bin is not 32 bytes");
++    assert_eq!(baked, want, "vk_root.bin is not the Merkle root of vk_map.bin: rerun `cargo run -p zkm-prover --bin write_vk_root --release`");
++}
