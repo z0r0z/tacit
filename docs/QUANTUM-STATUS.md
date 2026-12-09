@@ -34,6 +34,7 @@ were stated wrongly. The sections below say which, and what we checked in our ow
 - **The "hash limit of 2^72.4" was misattributed.** That row of the ledger also contained a randomness term. The nominal hash term
   alone (`152 Q^3 / p^8`, with `p` the base field order) reaches probability 1/2 at log2 Q = 79.89 (66.89 at 2^-40). The correction
   does not change the 45.6 reproduction, whose limit comes from the round errors.
+- **Release build.** Both the proof-system Merkle compressor and Tacit's application hash (owner, leaf, nullifier, note tree, exodus hasher) now use the feed-forward form `prefix8(P(x)+x)` with `x = L || R`; the raw form discussed here is the earlier design, kept to explain the choice.
 - **A1, restated.** The ledger assumed the Poseidon2 hash behaves like independent random oracles in three modes. The raw
   two-to-one compressor is `C(L,R) = prefix8(P(L || R))`: the permutation `P` over 16 field elements, then keep the first 8
   (`TruncatedPermutation` in Plonky3's `symmetric/src/compression.rs`; our recursion circuit's `poseidon2_compress_v2` does the

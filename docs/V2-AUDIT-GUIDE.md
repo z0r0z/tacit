@@ -264,9 +264,9 @@ words 12, 13, 14 and 17) are in [`docs/TACITBLOCKS-V2.md`](TACITBLOCKS-V2.md), s
   against classical collisions. Against quantum collision search the textbook count is lower (about 83 bits), and counting a
   realistic quantum machine's memory cost brings it back near the classical figure. These are benchmarks for an ideal 8-element
   hash. The proof needs more than collision resistance: the assumption is whole-tree quantum extractability of the complete
-  prehashed Merkle tree plus the shared duplex. The raw two-to-one compressor `prefix8(P(L || R))` is not collision-resistant for
+  prehashed Merkle tree plus the shared duplex. The earlier raw two-to-one compressor `prefix8(P(L || R))` was not collision-resistant for
   anyone with inverse-permutation access (preimages in one call, collisions in two); that is not a Merkle forgery, because children
-  must be reachable subtree roots. The hash-only limit of the earlier ledger, "2^72.4", was misattributed: the nominal hash term alone
+  must be reachable subtree roots. Both the proof-system Merkle compressor and Tacit's application hash (owner, leaf, nullifier, note tree, exodus hasher) now use the feed-forward form `prefix8(P(x)+x)` with `x = L || R`; the raw form discussed here is the earlier design, kept to explain the choice. The hash-only limit of the earlier ledger, "2^72.4", was misattributed: the nominal hash term alone
   reaches probability 1/2 at log2 Q = 79.89. The on-chain proof's own Fiat-Shamir transcript uses Keccak. Poseidon2 has no known attack at the standard round counts;
   the recursion route's own instance is being given extra rounds for the release build (section 3).
 - **The SP1 leg** uses BN254 and a Groth16 ceremony. It is not post-quantum and can be dropped on 7 days' notice (section 5). The

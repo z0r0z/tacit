@@ -624,7 +624,7 @@ Exact limits:
     at log2 Q = 79.89.
   - The hash assumption (A1) is whole-tree quantum extractability of the complete prehashed Merkle tree plus the shared duplex. It is
     not collision resistance of the raw compressor: `prefix8(P(L || R))` has chosen-output preimages and collisions for anyone with
-    inverse-permutation access. That is not a Merkle forgery, because a node's children must be reachable subtree roots.
+    inverse-permutation access. That is not a Merkle forgery, because a node's children must be reachable subtree roots. Both the proof-system Merkle compressor and Tacit's application hash (owner, leaf, nullifier, note tree, exodus hasher) now use the feed-forward form `prefix8(P(x)+x)` with `x = L || R`; the raw form discussed here is the earlier design, kept to explain the choice.
   - Quantum recursive composition exists (CDHZ26, Theorem 10.6) but charges query shifts, factors of two and commutativity errors;
     the claim that recursion depth adds no growth is unsupported (A2).
 - The Q6 final stage, corrected: union 128.01 / 127.01 bits (weakest / union) with grinding at half credit, and 142.01 / 141.01 at
