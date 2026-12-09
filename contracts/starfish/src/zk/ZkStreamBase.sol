@@ -99,10 +99,13 @@ abstract contract ZkStreamBase {
         bool bad;
         assembly ("memory-safe") {
             let base := chunk.offset
+            let top := add(base, chunk.length)
             for { let r := add(runs, 32) let end := add(r, mload(runs)) } lt(r, end) { r := add(r, 8) } {
                 let w := mload(r)
                 let at := add(base, shr(224, w))
                 let fin := add(at, mul(4, and(shr(192, w), 0xffffffff)))
+                // a run past the chunk would read what calldata holds beyond it, not the chunk's fields
+                bad := or(bad, gt(fin, top))
                 for {} lt(at, fin) { at := add(at, 4) } {
                     bad := or(bad, iszero(lt(shr(224, calldataload(at)), 0x7f000001)))
                 }

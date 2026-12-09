@@ -115,7 +115,10 @@ contract TacitBlocksV2 {
     /// @notice How long past FORCE_DELAY, by the clock, an entry may wait before every landing must reach it: a block names its own
     ///         time (up to TIME_WINDOW before it lands), and an entry is overdue once it has waited FORCE_DELAY by that time or
     ///         FORCE_DELAY + OVERDUE_SLACK by the clock, so an entry posted while a block is proven makes it late only if proving and
-    ///         landing take longer than FORCE_DELAY + OVERDUE_SLACK, and no landing leaves an entry older than that unreached.
+    ///         landing take longer than FORCE_DELAY + OVERDUE_SLACK. A landing reaches every overdue entry or reads MAX_FORCED of
+    ///         them, so it leaves an entry older than that unreached only behind a queue deeper than MAX_FORCED: whoever proves
+    ///         blocks with no one to compete could pace its landings (each costing it junk entries of its own to read) to keep a
+    ///         deep queue's head waiting, and only a competing prover, who may land once WINDOW passes, shortens that wait.
     uint256 public constant OVERDUE_SLACK = 10 minutes;
     /// @notice A forced spend's size limit: 124 KiB, so it is one transaction the public mempool takes (128 KB in all, framing
     ///         included).
@@ -128,6 +131,9 @@ contract TacitBlocksV2 {
     ///         (`stuck`): a day past SKIP_AFTER, so a block that passes the stalling entry over always comes first.
     uint256 public constant DROP_DELAY = 7 days;
     uint256 public constant STUCK_AFTER = 8 days;
+    /// @notice How long past its time a scheduled verifier drop stays good: one that is not made within DROP_GRACE lapses, and
+    ///         governance schedules it anew (so a drop scheduled long ago and forgotten can never be made by anyone later).
+    uint256 public constant DROP_GRACE = 30 days;
     /// @notice How long, by a block's time, the chain must have landed nothing and the first entry no block has reached have waited
     ///         overdue before that block may pass over the queue's next entries unread (`land`): an entry no block can read (one that
     ///         stops the block program, or that one verifier's program refuses and the other's takes) holds the chain for this long,
@@ -170,7 +176,10 @@ contract TacitBlocksV2 {
     /// @notice This chain's id in the block program: SHA-256(CHAIN_DOMAIN ‖ chain id ‖ this address).
     bytes32 public immutable CHAIN;
     /// @notice The empty note tree's root the chain began from (its genesis state's), part of the runtime code: a deployment whose
-    ///         code hash matches the published one began from the root published with it, never from a tree holding planted notes.
+    ///         code hash matches the published one began from the root published with it. Its other genesis storage (caps, balances,
+    ///         pending entries) is not part of the code, and a CREATE3 address commits to no init code: the deploy script checks
+    ///         part of it at genesis (`checkGenesis`: the first 80 slots, getters, caps and zero balances, not mapping entries), and a
+    ///         later `check` cannot: outsiders must read the creation transaction.
     bytes32 public immutable EMPTY_NOTE_ROOT;
     /// @notice The TAC the chain started with.
     address public immutable TAC;
@@ -359,6 +368,8 @@ contract TacitBlocksV2 {
     error NotGovernance();
     error Retired_();
     error Switched();
+    error PendingTac();
+    error DropExpired();
     error BadFeeTo();
     error BadHasher();
     error Frozen();
@@ -554,6 +565,7 @@ contract TacitBlocksV2 {
     function drop() external {
         uint8 d = dropping;
         if (d == 0 || block.timestamp < dropAt) revert TooSoon();
+        if (block.timestamp > uint256(dropAt) + DROP_GRACE) revert DropExpired();
         uint8 i = d - 1;
         if (_enabledCount() < 2) revert BadVerifierSet();
         if (i == 0 && !stuck()) revert NotStuck();
@@ -628,21 +640,32 @@ contract TacitBlocksV2 {
     ///         successor this records.
     function retire(address next) external onlyGovernance {
         if (successor != address(0)) revert Retired_();
-        if (next.code.length == 0) revert BadAddress(0);
+        // a successor with code that is no dead end for credits (this contract or a token it holds) and no EIP-7702 delegation (an
+        // account whose code its owner points elsewhere at will): the call ends deposits for good, so it is not made to a dead end
+        if (next.code.length == 0 || _deadEnd(next) || _delegated(next)) revert BadAddress(0);
         successor = next;
         emit Retired(next);
     }
 
     /// @notice Governance, once, at once: replace TAC in this chain. A new TAC is made at `SWITCHED_TAC` (CREATE2 under `TAC_SALT`)
-    ///         with a supply equal to what the chain owes in TAC (its notes, the credits not yet withdrawn and its pending deposits,
-    ///         as it counts them, whatever its old TAC balance says), minted to the chain; from then on every TAC deposit, exit, credit and reclaim is in the new TAC, and the old TAC
+    ///         with a supply equal to what the chain owes in TAC (its notes and the credits not yet withdrawn, as it counts them,
+    ///         whatever its old TAC balance says), minted to the chain, and only while no TAC deposit is pending (`PendingTac`); from then on every TAC deposit, exit, credit and reclaim is in the new TAC, and the old TAC
     ///         stays here for good: nothing turns new TAC back into old. Nothing else changes: notes keep their shares and the pool its
-    ///         count. Send it to builders privately: a deposit of forged TAC placed just ahead of it would be switched too (the
-    ///         contract cannot tell such a deposit from any other once a block takes it in, and the block program knows nothing of
-    ///         the switch).
+    ///         count. A deposit of forged TAC that a block took in before the switch is switched too (the contract cannot tell such
+    ///         a deposit from any other once a block takes it in, and the block program knows nothing of the switch): the TAC cap
+    ///         bounds it, so set the cap to zero ahead of the switch, wait for its change to show in every block's time (TIME_WINDOW),
+    ///         land past any forced entry, reclaim what is pending and switch.
+    ///         Availability limit, not a loss of funds: `switchTac` needs pending TAC at zero, and a stranger can delay it by `force`ing
+    ///         an unreadable entry for a TAC deposit of its own (`reclaim` reverts `DepositQueued` while that entry is ahead of the
+    ///         chain). The remedy is an atomic land-then-reclaim bundle, or waiting for the pass-over (after `skipWait`, 7, 14 or
+    ///         28 days) or the exodus freeze (the fourth pass-over). Minting for pending deposits was refused: it is unbacked supply.
     function switchTac() external onlyGovernance nonReentrant {
         if (tacToken != TAC) revert Switched();
-        uint256 supply = (inChain[TAC_ASSET] + pendingIn[TAC_ASSET]) * UNIT + totalOwed[TAC_ASSET];
+        // pending TAC counts nothing against any cap, so a supply that covered it would mint what a forger parked there ahead of
+        // the switch, and every reclaim of it would pay the new token: the switch waits until none is pending (set the TAC cap to
+        // zero, so none is made and any pending goes back at once, then reclaim, then switch)
+        if (pendingIn[TAC_ASSET] != 0) revert PendingTac();
+        uint256 supply = inChain[TAC_ASSET] * UNIT + totalOwed[TAC_ASSET];
         switchingSupply = supply;
         address token = address(new SwitchedTac{salt: TAC_SALT}());
         switchingSupply = 0;
@@ -753,6 +776,12 @@ contract TacitBlocksV2 {
     ///      and wstETH). A credit to one stays with the chain, and no deposit names one for its reclaim.
     function _deadEnd(address to) internal view returns (bool) {
         return to == address(this) || to == TAC || to == tacToken || to == SWITCHED_TAC || to == DAI || to == WSTETH;
+    }
+
+    /// @dev Whether `a` is an EIP-7702 delegated account (code 0xef0100 ‖ address, 23 bytes), which its key can re-point at will.
+    function _delegated(address a) internal view returns (bool) {
+        bytes memory code = a.code;
+        return code.length == 23 && code[0] == 0xef && code[1] == 0x01 && code[2] == 0x00;
     }
 
     /// @dev Whether `asset` is one of the chain's four.

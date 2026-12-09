@@ -1048,7 +1048,7 @@ contract TacitBlocksV2ExodusTest is ExodusWorld {
         chain.exit(ownerOf(0), one(exitOf(4)));
         vm.startPrank(gov);
         chain.switchTac();
-        chain.retire(address(tac));
+        chain.retire(address(v1)); // any contract that is no dead end
         chain.scheduleDrop(1);
         vm.stopPrank();
         vm.warp(now_() + chain.DROP_DELAY());

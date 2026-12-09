@@ -79,6 +79,7 @@ contract TacitV2Boxes is EIP712 {
     /// @dev The box releasing ETH to this contract for a deposit: the only sender `receive` takes ETH from.
     address private transient releasing;
 
+    event Revoked(address indexed owner, bytes32 indexed digest);
     event BoxCompleted(address indexed box, bytes32 indexed digest, address tipTo, uint256 tip);
     event BoxReclaimed(address indexed box, bytes32 indexed digest, address indexed token, address to, uint256 amount);
 
@@ -212,6 +213,13 @@ contract TacitV2Boxes is EIP712 {
         uint256 amount = token == address(0) ? box.balance : SafeTransferLib.balanceOf(token, box);
         TacitV2Box(payable(box)).release(token, to, amount);
         emit BoxReclaimed(box, digest, token, to, amount);
+    }
+
+    /// @notice The caller, a box's owner, withdraws a signature it gave: the message `digest` (`completeDigest`, `reclaimDigest`)
+    ///         is marked taken, so no one can send it. A signature not yet sent is otherwise good until its `validUntil`.
+    function revoke(bytes32 digest) external {
+        used[msg.sender][digest] = true;
+        emit Revoked(msg.sender, digest);
     }
 
     /// @dev Takes `owner`'s signature of `digest` (r ‖ s ‖ v, 65 bytes): until `validUntil`, once, with s at most half the group

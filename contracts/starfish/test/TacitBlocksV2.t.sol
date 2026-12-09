@@ -372,9 +372,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
     }
 
     function test_tacSwitchMovesTheChainToAFullyBackedNewTac() public {
-        uint256 t = T0;
         _seed(); // 1,000 TAC in notes
-        _deposit(TAC, 1e8, 1e8, bytes32(uint256(5))); // 1 TAC still pending
         uint256 held = tac.balanceOf(address(chain));
         vm.expectRevert(TacitBlocksV2.NotGovernance.selector);
         chain.switchTac();
@@ -393,10 +391,6 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         chain.withdraw(TAC, bob);
         assertEq(next.balanceOf(bob), 5e10 * UNIT);
         assertEq(tac.balanceOf(address(chain)), held, "the old TAC never leaves");
-        // a deposit pending at the switch comes back in the new TAC
-        vm.warp(t + 7 days);
-        chain.reclaim(TAC, 1e8, 1e8, bytes32(uint256(5)), alice);
-        assertEq(next.balanceOf(alice), 1e8 * UNIT);
         // deposits now take the new TAC
         vm.startPrank(bob);
         next.approve(address(chain), 1e8 * UNIT);
@@ -428,16 +422,20 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         vm.prank(alice);
         vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadAddress.selector, 0));
         c.deposit{value: 0.01 ether}(ETH, 1e6, 1e6, bytes32(uint256(7)), expected);
-        // a deposit pending at the switch is covered by the new TAC's supply
+        // a TAC deposit pending at the switch holds it back (`PendingTac`)
         vm.startPrank(alice);
         tac.approve(address(c), 3e8 * UNIT);
         c.deposit(TAC, 3e8, 3e8, bytes32(uint256(8)), alice);
         vm.stopPrank();
         vm.prank(gov);
+        vm.expectRevert(TacitBlocksV2.PendingTac.selector);
+        c.switchTac();
+        vm.warp(block.timestamp + 7 days);
+        c.reclaim(TAC, 3e8, 3e8, bytes32(uint256(8)), alice);
+        vm.prank(gov);
         c.switchTac();
         assertEq(c.tacToken(), expected, "made exactly there");
-        assertEq(SwitchedTac(expected).totalSupply(), 3e8 * UNIT);
-        assertEq(SwitchedTac(expected).balanceOf(address(c)), 3e8 * UNIT, "all of it minted to the chain");
+        assertEq(SwitchedTac(expected).totalSupply(), 0, "the chain owes no TAC: nothing minted");
         assertEq(c.switchingSupply(), 0, "set only while the switch runs");
         assertEq(SwitchedTac(expected).symbol(), "TAC");
     }
@@ -1260,7 +1258,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
     function testFuzz_theFirstVerifierDropsExactlyWhenStuck(bool retired, bool posted, uint256 postAt, uint256 dropAt) public {
         uint256 t = T0;
         postAt = bound(postAt, t, t + 30 days);
-        dropAt = bound(dropAt, t + 7 days, t + 60 days);
+        dropAt = bound(dropAt, t + 7 days, t + 37 days); // up to the end of DROP_GRACE
         if (retired) {
             vm.prank(gov);
             chain.retire(address(v1));
@@ -1356,17 +1354,16 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         _check(alice, _words(c), c, bytes4(0));
     }
 
-    /// The switched TAC's supply is what the chain owes in TAC (its notes, the credits not withdrawn and its pending deposits), not
+    /// The switched TAC's supply is what the chain owes in TAC (its notes and the credits not withdrawn), not
     /// whatever its old TAC balance says: TAC sent to it outside a deposit adds nothing, and a balance an exploited TAC took from it
     /// takes nothing away.
     function test_theSwitchedSupplyIsWhatTheChainOwes() public {
         _seed(); // 1,000 TAC in notes
-        _deposit(TAC, 1e8, 1e8, bytes32(uint256(5))); // 1 TAC pending
         Blk memory b = _still();
         b.exits = _exit(TAC, 5e8, bob); // 5 TAC credited to bob, not withdrawn
         (b.pool[1], b.shares[1]) = (1e11 - 5e8, 1e11 - 5e8 - 5e5);
         _land(b);
-        uint256 owes = (1e11 - 5e8 + 1e8) * UNIT + 5e8 * UNIT;
+        uint256 owes = (1e11 - 5e8) * UNIT + 5e8 * UNIT;
         assertEq(chain.totalOwed(TAC), 5e8 * UNIT);
         uint256 snap = vm.snapshotState();
         tac.mint(address(chain), 7e18);
@@ -1395,6 +1392,67 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         chain.scheduleDrop(0);
         vm.stopPrank();
         assertEq(chain.dropping(), 1);
+    }
+
+    /// A scheduled drop is good for DROP_GRACE past its time and lapses after: no one can make a drop scheduled long ago and forgotten
+    /// (governance schedules anew), and a drop made inside the grace goes through.
+    function test_aScheduledDropLapsesAfterItsGrace() public {
+        uint256 t = T0;
+        vm.prank(gov);
+        chain.scheduleDrop(1);
+        uint256 late = t + 7 days + 30 days + 1;
+        vm.warp(late);
+        vm.expectRevert(TacitBlocksV2.DropExpired.selector);
+        chain.drop();
+        assertEq(chain.disabled(), 0);
+        vm.prank(gov);
+        chain.scheduleDrop(1); // anew
+        vm.warp(late + 7 days + 30 days);
+        chain.drop(); // the last second of the grace
+        assertEq(chain.disabled(), 2);
+    }
+
+    /// A successor is a contract that can pass credits on: never this contract or a token it holds (TAC, switched TAC, DAI, wstETH),
+    /// and never an EIP-7702 delegated account; the call ends deposits for good, so none of those may be named.
+    function test_retireRefusesDeadEndsAndDelegations() public {
+        address delegated = address(0xDE1E6A7ED);
+        vm.etch(delegated, abi.encodePacked(hex"ef0100", address(v1)));
+        address[6] memory bad =
+            [address(chain), address(tac), address(dai), address(wst), chain.SWITCHED_TAC(), delegated];
+        vm.startPrank(gov);
+        for (uint256 k; k < bad.length; ++k) {
+            vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadAddress.selector, 0));
+            chain.retire(bad[k]);
+        }
+        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadAddress.selector, 0));
+        chain.retire(address(0xBEEF)); // no code
+        chain.retire(address(v1));
+        vm.stopPrank();
+        assertEq(chain.successor(), address(v1));
+    }
+
+    /// The switch mints for notes and credits only: with any TAC deposit pending it waits (a forged TAC parked there ahead of it would
+    /// be minted as new TAC, which no cap bounds). With the TAC cap at zero none is made and what is pending goes back, and then the
+    /// switch goes through.
+    function test_theSwitchWaitsForPendingTac() public {
+        uint256 t = T0;
+        _seed();
+        _deposit(TAC, 1e8, 1e8, bytes32(uint256(5)));
+        vm.prank(gov);
+        vm.expectRevert(TacitBlocksV2.PendingTac.selector);
+        chain.switchTac();
+        // the runbook: TAC cap to zero, so nothing more is pending and the pending one goes back at once
+        vm.prank(gov);
+        chain.setCaps([NONE, uint256(0), NONE, NONE]);
+        vm.prank(alice);
+        vm.expectRevert(TacitBlocksV2.OverCap.selector);
+        chain.deposit(TAC, 1e8, 1e8, bytes32(uint256(6)), alice);
+        vm.warp(t + 1 hours + 1);
+        chain.reclaim(TAC, 1e8, 1e8, bytes32(uint256(5)), alice);
+        assertEq(chain.pendingIn(TAC), 0);
+        vm.prank(gov);
+        chain.switchTac();
+        assertEq(SwitchedTac(chain.tacToken()).totalSupply(), 1e11 * UNIT, "the notes' TAC alone");
     }
 
     // ── escape from a poisoned queue ──

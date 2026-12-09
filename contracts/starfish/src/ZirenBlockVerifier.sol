@@ -22,7 +22,10 @@ interface IZirenProofVerifier {
 ///         here, on the entry's code: it is contract code, not an EIP-7702 delegation (which its account could point elsewhere), and
 ///         no DELEGATECALL, CALLCODE or SELFDESTRUCT in it can run, so no proxy can swap what it runs and it cannot remove itself.
 ///         That it has no owner or setter, and that every module it calls is fixed and checked, are properties of the code the
-///         recorded hash names, for review against that hash; they cannot be read from the chain.
+///         recorded hash names, for review against that hash; they cannot be read from the chain. Nor can the entry's storage, which its code
+///         hash says nothing of: an entry made by init code that wrote "verified" records would show the same code, so only
+///         its creation shows what it began with (replay it), and the scan above reads the entry's own code only (code it creates, or calls by
+///         an address it keeps in storage, is for the review of that code).
 contract ZirenBlockVerifier is IBlockVerifier {
     /// @notice The shrink verifier entry every proof is checked by.
     IZirenProofVerifier public immutable SHRINK;

@@ -388,6 +388,27 @@ contract DeployTacitBlocksV2Test is Test {
         d.verifyDeployment(c, dep);
     }
 
+    /// What a deployer's init code could write beyond the constructor's own storage (it passes the code check, as a CREATE3 address
+    /// commits to no init code) is found at genesis: a slot written, value held, or a caps change past the constructor's.
+    function test_aPlantedGenesisStorageIsRefused() public {
+        DeployTacitBlocksV2.Config memory c = _config();
+        DeployTacitBlocksV2.Deployed memory dep = d.deploy(c); // checks genesis itself, and passes
+        d.checkGenesis(c, dep);
+        uint256 snap = vm.snapshotState();
+        vm.store(address(dep.chain), bytes32(uint256(79)), bytes32(uint256(1))); // a slot the constructor leaves empty
+        vm.expectRevert(bytes("chain: genesis storage is not what its constructor writes"));
+        d.checkGenesis(c, dep);
+        vm.revertToState(snap);
+        vm.deal(address(dep.chain), 1);
+        vm.expectRevert(bytes("chain: holds value at genesis"));
+        d.checkGenesis(c, dep);
+        vm.deal(address(dep.chain), 0);
+        DeployTacitBlocksV2.Config memory other = _copy(c);
+        other.caps[1] = c.caps[1] + 1e10 * 5;
+        vm.expectRevert(bytes("chain: not the caps given"));
+        d.checkGenesis(other, dep);
+    }
+
     function test_aDeploymentChecksTheKernelsAndTheCodeFirst() public {
         DeployTacitBlocksV2.Config memory c = _config();
         DeployTacitBlocksV2.Config memory bad = _copy(c);
