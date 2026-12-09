@@ -366,7 +366,7 @@ impl WalletJs {
         self.0.exodus_bind_call(eth_address(to)?, &deployments(elsewhere)?, &reads).map_err(err)
     }
 
-    /// The nullifiers of the notes an exodus pays (unspent, worth something), 32 bytes each: the node's `GET /exodus?nullifier=`
+    /// The nullifiers of the notes an exodus pays (every one worth something, spent or not by any node's say), 32 bytes each: the node's `GET /exodus?nullifier=`
     /// gives each one's witness.
     #[wasm_bindgen(js_name = exodusNullifiers)]
     pub fn exodus_nullifiers(&self) -> Vec<u8> {
