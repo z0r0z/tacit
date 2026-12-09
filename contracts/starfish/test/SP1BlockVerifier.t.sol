@@ -40,6 +40,39 @@ contract SP1ZeroHash is ISP1Verifier {
     function verifyProof(bytes32, bytes calldata, bytes calldata) external pure {}
 }
 
+/// Names itself as a version's verifier but forwards a proof to code it can swap: a proxy.
+contract SP1ProxyLike is ISP1Verifier {
+    address public impl = address(0x1234);
+
+    function VERIFIER_HASH() external pure returns (bytes32) {
+        return keccak256("SP1ProxyLike");
+    }
+
+    function verifyProof(bytes32, bytes calldata, bytes calldata) external view {
+        (bool ok,) = impl.staticcall("");
+        require(ok);
+        // the point: a DELEGATECALL can run
+    }
+
+    fallback() external {
+        (bool ok,) = impl.delegatecall(msg.data);
+        require(ok);
+    }
+}
+
+/// Names itself as a version's verifier and can remove itself.
+contract SP1Mortal is ISP1Verifier {
+    function VERIFIER_HASH() external pure returns (bytes32) {
+        return keccak256("SP1Mortal");
+    }
+
+    function verifyProof(bytes32, bytes calldata, bytes calldata) external pure {}
+
+    function die() external {
+        selfdestruct(payable(msg.sender));
+    }
+}
+
 contract SP1BlockVerifierTest is Test {
     function test_acceptsOnlyItsProgramsProofs() public {
         SP1Stub sp1 = new SP1Stub();
@@ -68,5 +101,23 @@ contract SP1BlockVerifierTest is Test {
         new SP1BlockVerifier(zero, vkey);
         vm.expectRevert(SP1BlockVerifier.BadProgram.selector);
         new SP1BlockVerifier(ISP1Verifier(address(0xdead)), vkey);
+    }
+
+    /// The leg records the verifier's code hash, and refuses one that could run other code (a proxy's DELEGATECALL, a SELFDESTRUCT)
+    /// or is an EIP-7702 delegation.
+    function test_recordsTheCodeAndRefusesProxies() public {
+        bytes32 vkey = bytes32(uint256(0xb10c));
+        SP1Stub sp1 = new SP1Stub();
+        assertEq(new SP1BlockVerifier(sp1, vkey).SP1_CODEHASH(), address(sp1).codehash);
+        SP1ProxyLike prox = new SP1ProxyLike();
+        vm.expectRevert(SP1BlockVerifier.NotAVersionsVerifier.selector);
+        new SP1BlockVerifier(prox, vkey);
+        SP1Mortal mortal = new SP1Mortal();
+        vm.expectRevert(SP1BlockVerifier.NotAVersionsVerifier.selector);
+        new SP1BlockVerifier(mortal, vkey);
+        address delegated = address(0xA11D0);
+        vm.etch(delegated, abi.encodePacked(hex"ef0100", address(sp1)));
+        vm.expectRevert(SP1BlockVerifier.NotAVersionsVerifier.selector);
+        new SP1BlockVerifier(ISP1Verifier(delegated), vkey);
     }
 }
