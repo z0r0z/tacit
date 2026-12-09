@@ -628,9 +628,11 @@ contract V2Handler is Test {
         caller = _caller(caller);
         uint8 disabled = chain.disabled();
         uint256 enabled = (disabled & 1 == 0 ? 1 : 0) + (disabled & 2 == 0 ? 1 : 0);
-        bool ok = dropping != 0 && time >= dropAt && enabled >= 2 && !(dropping == 1 && !stuckNow());
+        bool expired = dropping != 0 && time > dropAt + 30 days; // DROP_GRACE: a drop not made by then lapses
+        bool ok = dropping != 0 && time >= dropAt && !expired && enabled >= 2 && !(dropping == 1 && !stuckNow());
         vm.prank(caller);
         if (dropping == 0 || time < dropAt) vm.expectRevert(TacitBlocksV2.TooSoon.selector);
+        else if (expired) vm.expectRevert(TacitBlocksV2.DropExpired.selector);
         else if (enabled < 2) vm.expectRevert(TacitBlocksV2.BadVerifierSet.selector);
         else if (!ok) vm.expectRevert(TacitBlocksV2.NotStuck.selector);
         chain.drop();
@@ -645,18 +647,24 @@ contract V2Handler is Test {
         if (seed % 16 != 0) return;
         vm.prank(gov);
         if (successor != address(0)) vm.expectRevert(TacitBlocksV2.Retired_.selector);
-        chain.retire(address(dai));
-        if (successor == address(0)) successor = address(dai);
+        chain.retire(address(this)); // a contract that is no dead end (a token the chain holds is refused)
+        if (successor == address(0)) successor = address(this);
     }
 
     /// Rare, so that most runs keep TAC that can be minted. The new TAC is what the chain owes in TAC by its books, whatever its old
     /// TAC balance (donations stay in the old TAC).
     function switchTac(uint256 seed) external {
         if (seed % 16 != 0) return;
-        uint256 supply = (inChain[1] + pendingIn[1]) * UNIT + owedSum[1];
+        // notes and credits only: the switch waits while any TAC deposit is pending
+        uint256 supply = inChain[1] * UNIT + owedSum[1];
         vm.prank(gov);
         if (oldTac != address(0)) {
             vm.expectRevert(TacitBlocksV2.Switched.selector);
+            chain.switchTac();
+            return;
+        }
+        if (pendingIn[1] != 0) {
+            vm.expectRevert(TacitBlocksV2.PendingTac.selector);
             chain.switchTac();
             return;
         }

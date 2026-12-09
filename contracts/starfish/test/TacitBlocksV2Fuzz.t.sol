@@ -599,11 +599,14 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         uint256 lastLanded = lands ? landAt : T0;
         bool waiting = posts && !(lands && landAt >= postAt);
         bool stuck = c.retired && end >= lastLanded + 8 days && waiting && end >= postAt + FORCE_DELAY + 8 days;
-        bool due = !lapsed && end >= ts + 7 days;
+        // a drop not made within DROP_GRACE of its time lapses for good
+        bool expired = !lapsed && end > ts + 7 days + 30 days;
+        bool due = !lapsed && end >= ts + 7 days && !expired;
         vm.warp(end);
         assertEq(chain.stuck(), stuck, "stuck");
         vm.prank(c.caller);
-        if (!due) vm.expectRevert(TacitBlocksV2.TooSoon.selector);
+        if (expired) vm.expectRevert(TacitBlocksV2.DropExpired.selector);
+        else if (!due) vm.expectRevert(TacitBlocksV2.TooSoon.selector);
         else if (i == 0 && !stuck) vm.expectRevert(TacitBlocksV2.NotStuck.selector);
         chain.drop();
         bool dropped = due && (i == 1 || stuck);
@@ -1124,11 +1127,10 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         assertEq(dai.balanceOf(address(chain)), 1e8 * UNIT);
     }
 
-    /// The switched TAC's supply is what the chain owes in TAC as its books count it (notes, pending deposits and credits), not its
+    /// The switched TAC's supply is what the chain owes in TAC as its books count it (notes and credits), not its
     /// old TAC balance, which holds what was sent outside a deposit too; and both TACs are dead ends from then on.
     function test_theSwitchedSupplyIsWhatTheChainOwes() public {
         _setPool(TAC, 3e8, 3e8, T0);
-        _depositAs(bob, TAC, 1e8, 1e8, _body("pending"), bob);
         Blk memory b = _still(T0);
         b.exits = _exit(TAC, 5e7, carol);
         b.pool[1] = 3e8 - 5e7;
@@ -1138,19 +1140,16 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         chain.switchTac();
         address next = chain.tacToken();
         assertTrue(next != address(tac));
-        uint256 owes = (3e8 - 5e7 + 1e8) * UNIT + 5e7 * UNIT;
+        uint256 owes = (3e8 - 5e7) * UNIT + 5e7 * UNIT;
         assertEq(TokenV2(next).balanceOf(address(chain)), owes);
         assertEq(tac.balanceOf(address(chain)), owes + 7, "the old TAC stays");
         vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadAddress.selector, 0));
         chain.withdraw(TAC, next);
         vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadAddress.selector, 0));
         chain.withdraw(TAC, address(tac));
-        // the credit and the pending deposit are paid in the new TAC
+        // the credit is paid in the new TAC
         chain.withdraw(TAC, carol);
         assertEq(TokenV2(next).balanceOf(carol), 5e7 * UNIT);
-        vm.warp(T0 + 7 days);
-        chain.reclaim(TAC, 1e8, 1e8, _body("pending"), bob);
-        assertEq(TokenV2(next).balanceOf(bob), 1e8 * UNIT);
         assertEq(TokenV2(next).balanceOf(address(chain)), (3e8 - 5e7) * UNIT, "what is left is the notes'");
     }
 
