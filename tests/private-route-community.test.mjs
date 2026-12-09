@@ -16,7 +16,7 @@ const url = (p) => pathToFileURL(new URL(p, import.meta.url).pathname).href;
 const source = readFileSync(new URL('../dapp/private-route.js', import.meta.url), 'utf8');
 assert.equal((source.match(/\/sealed-request\.js\?cb=/g) || []).length, 1, 'one place loads the sealed module (the test points it at the file)');
 const dir = mkdtempSync(join(tmpdir(), 'private-route-community-'));
-writeFileSync(join(dir, 'private-route.mjs'), source.replace(/\/sealed-request\.js\?cb=[A-Za-z0-9_-]+/, url('../dapp/sealed-request.js')).replace(/\/route-community\.js\?cb=[A-Za-z0-9_-]+/, url('../dapp/route-community.js')));
+writeFileSync(join(dir, 'private-route.mjs'), source.replace(/\/sealed-request\.js\?cb=[A-Za-z0-9_-]+/, url('../dapp/sealed-request.js')).replace(/\/route-community\.js\?cb=[A-Za-z0-9_-]+/, url('../dapp/route-community.js')).replace("'./evm-pool-relays.js'", `'${url('../dapp/evm-pool-relays.js')}'`));
 const { ROUTE, keeperFetch, listRelays } = await import(pathToFileURL(join(dir, 'private-route.mjs')).href);
 
 const RELAYER = '0x' + 'a1'.repeat(20);
