@@ -2403,7 +2403,7 @@ function signIn(id, first = 'eth') {
   </div>`;
 }
 let signing = false, cancelSign = null, signStep = null, openAtOnce = true;
-const SIGN_SAY = { account: 'Reading your wallet…', connect: 'Connect in your wallet.', sign: 'Sign the message in your wallet.', confirm: 'Sign once more to confirm.' };
+const SIGN_SAY = { account: 'Reading your wallet…', connect: 'Connect in your wallet.', sign: 'Sign the message in your wallet.', confirm: 'Sign once more to confirm.', 'sign-v2': 'Sign the v2 wallet message in your wallet. It is a different message from the sign-in one.' };
 const signWords = (x, i) => (SIGN_SAY[x] ? `${SIGN_SAY[x]}${i?.of === 2 ? `${x === 'sign' ? ' The first time asks twice, so the same key opens every time.' : ''} Step ${x === 'confirm' ? 2 : 1} of 2.` : ''}` : '');
 const SIGN_FIRST = { eth: 'Reading your wallet…', btc: 'Sign in your Bitcoin wallet. The first time, twice.', ext: 'Sign in your Bitcoin wallet.', passkey: 'Use your passkey when your browser asks.', local: 'Opening the key saved in this browser…' };
 function signInSoon() {
@@ -3353,6 +3353,8 @@ configureV2Wallet({
   resolveTacit1: v2RegistrantOf,
   keccak: keccak_256,
   read: (to, data) => ethCall(to, data),
+  // the same read from up to four endpoints one by one, each answer or null: the v2 page takes the cheapest rate of those that agree enough to answer (starfish-v2-wallet.js chainPool)
+  readEach: async (to, data) => (await Promise.allSettled(rpcsOf(Number(globalThis.__tacitV2?.chainId || 1)).slice(0, 4).map((u) => ethCall(to, data, {}, 'latest', [u])))).map((r) => (r.status === 'fulfilled' ? r.value : null)),
   readAt: (to, data, block = 'latest', chainId = Number(globalThis.__tacitV2?.chainId || 1)) => ethCall(to, data, {}, block, rpcsOf(Number(chainId))),
   getBlock: (block = 'latest', chainId = Number(globalThis.__tacitV2?.chainId || 1)) => rpc('eth_getBlockByNumber', [block, false], rpcsOf(Number(chainId))),
   sendTx: ({ to, data, value = 0n, chainId = Number(globalThis.__tacitV2?.chainId || 1), label }) => sendTx({ to, data, value, chainId, via: 'wallet', label }),

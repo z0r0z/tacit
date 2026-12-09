@@ -160,12 +160,21 @@ function pendingDrop(short, id) {
   return rows;
 }
 function termsFor(asset, pool, shares) { return new AssetTerms(Number(asset), BigInt(pool), BigInt(shares)); }
+// The pool's rate is read from several endpoints (`cfg.readEach(to, data)`: each endpoint's answer, those that failed left out) and the page takes the one
+// that charges least per share: an endpoint that names a dearer rate than the chain's would have a deposit buy fewer shares than its amount is worth (the
+// difference stays in the pool), while one that names a cheaper rate only makes the deposit stale, which the contract refuses before it takes anything.
+// With no `readEach` (a host with one endpoint) the one read is used; with it, fewer than two answers is refused.
+const POOL_QUORUM = 2;
 async function chainPool(asset) {
-  const c = configuredContracts(), key = assetWord(asset);
-  const [poolResult, capResult] = await Promise.all([
-    read(c.chain, `0x${SEL.pools}${key}`),
-    read(c.chain, `0x${SEL.capOf}${key}`),
-  ]);
+  const c = configuredContracts(), key = assetWord(asset), data = `0x${SEL.pools}${key}`;
+  let poolResult;
+  if (typeof cfg.readEach === 'function') {
+    const answers = (await cfg.readEach(c.chain, data)).filter((x) => x != null && strip(x).length >= 128);
+    if (answers.length < POOL_QUORUM) throw new Error('Too few Ethereum endpoints answered for the page to trust the pool rate. Try again in a minute.');
+    const worth = (r) => new AssetTerms(Number(asset), readWord(r), readWord(r, 1)).paidOut(1_000_000_000n);
+    poolResult = answers.reduce((best, r) => (worth(r) < worth(best) ? r : best));
+  } else poolResult = await read(c.chain, data);
+  const capResult = await read(c.chain, `0x${SEL.capOf}${key}`);
   return { asset: Number(asset), pool: readWord(poolResult), shares: readWord(poolResult, 1), cap: readWord(capResult) };
 }
 function amountBase(amount) { return BigInt(amount) * UNIT; }
@@ -256,9 +265,23 @@ function exodusDeployments() {
   }
   return out;
 }
+// 28 bytes each, as the wallet takes them: the chain id (u64, big-endian) and the landing contract
 function deploymentAddresses(deployments) {
-  const out = new Uint8Array(deployments.length * 20);
-  deployments.forEach((d, i) => out.set(d.lander, i * 20));
+  const out = new Uint8Array(deployments.length * 28), view = new DataView(out.buffer);
+  deployments.forEach((d, i) => { view.setBigUint64(i * 28, BigInt(d.chainId)); out.set(d.lander, i * 28 + 8); });
+  return out;
+}
+// 45 bytes each, one for every deployment in the order of the commit calls: chain id (u64), landing contract, commits(c) (u64), the block's time (u64), frozen() (one byte)
+function exodusReadings(reads) {
+  const out = new Uint8Array(reads.length * 45), view = new DataView(out.buffer);
+  reads.forEach((r, i) => {
+    const at = i * 45;
+    view.setBigUint64(at, BigInt(r.deployment.chainId));
+    out.set(r.deployment.lander, at + 8);
+    view.setBigUint64(at + 28, BigInt(r.committed));
+    view.setBigUint64(at + 36, BigInt(r.now));
+    out[at + 44] = r.frozen ? 1 : 0;
+  });
   return out;
 }
 function sentHash(sent) {
@@ -325,7 +348,7 @@ async function exodus(wallet, payout, options = {}) {
     await pause(Number(options.pollMs ?? 10_000));
   }
   options.onStage?.('binding', { reads });
-  const bind = hex(wallet.exodusBindCall(to));
+  const bind = hex(wallet.exodusBindCall(to, elsewhere, exodusReadings(reads)));
   const binding = await sendExodusTx({ chainId: calls[0].chainId, to: calls[0].to, data: bind }, { label: 'Bind v2 recovery' });
   return { payout: hex(to), commits: sent, reads, bind: binding, revealAt: target };
 }
@@ -454,9 +477,34 @@ function roomFor(fee, state, asset, chain = null) {
   const room = BigInt(cap) > BigInt(pool) ? BigInt(cap) - BigInt(pool) : 0n;
   return { cap: BigInt(cap), pool: BigInt(pool), room };
 }
+// What a deposit may leave in the pool beyond what its amount buys, in basis points (the room for the rate to rise before its block lands): at most 50, and a
+// deposit the rate outruns is refused by the contract before it takes anything, so it is made again. A host may set less (`depositRoomBps`).
+const DEPOSIT_ROOM_BPS = 25n;
+function depositRoomBps() {
+  const v = cfg.depositRoomBps;
+  return v == null ? DEPOSIT_ROOM_BPS : BigInt(Math.max(0, Math.min(50, Math.floor(Number(v)))));
+}
+// The most a spend may pay as its fee, which the node names: the page refuses a quote above it. In value units (1e-8 of a token): 5% of the amount, and
+// at least a floor for each asset (ETH 0.005, wstETH 0.004, DAI 20; TAC has none: its price is the node's word too), or what the host names in
+// `maxTip` (units, an object by asset number, or a function of the asset and the amount); an `options.maxTip` of one call beats both. The fee shows as
+// the 'fee' stage before anything is proven.
+const MAX_TIP_BPS = 500n, TIP_FLOOR = { 1: 500_000n, 2: 0n, 3: 2_000_000_000n, 4: 400_000n };
+function checkFee(terms, asset, fee, amount, options = {}) {
+  const units = BigInt(terms.paidOut(fee));
+  let cap;
+  const named = options.maxTip ?? (typeof cfg.maxTip === 'function' ? cfg.maxTip(Number(asset), amount) : cfg.maxTip?.[Number(asset)]);
+  if (named != null) cap = BigInt(named);
+  else { const share = BigInt(amount) * MAX_TIP_BPS / 10_000n, floor = TIP_FLOOR[Number(asset)] ?? 0n; cap = share > floor ? share : floor; }
+  if (units > cap) throw new Error(`The node asks about ${units} units of its fee for this spend, more than this page pays (${cap}). Nothing was sent.`);
+  options.onStage?.('fee', { asset: Number(asset), shares: String(fee), units: String(units), cap: String(cap) });
+  return units;
+}
 function feeEntry(fee, asset) { return fee?.assets?.find((x) => Number(x.asset) === Number(asset)) || {}; }
-function refundAddress(wallet, asset) { return wallet.newBox(Number(asset)); }
-async function buildDeposit(wallet, asset, amount, kind = null) {
+// The refund address is the account that pays the deposit, never a fresh box: `force` takes a deposit's spend only from its refund address
+// (TacitBlocksV2.force), and a box can send nothing, so a deposit refunded to one could never be forced into a block. The account is already public
+// in the deposit's own transaction, so this shows nothing more.
+function refundAddress() { return bytes(owner(), 20); }
+async function buildDeposit(wallet, asset, amount, kind = null, options = {}) {
   const [feeQuote, state, chain] = await Promise.all([readV2Fee(), readV2State(), chainPool(asset)]);
   const room = roomFor(feeQuote, state, asset, chain);
   const value = BigInt(amount);
@@ -464,15 +512,16 @@ async function buildDeposit(wallet, asset, amount, kind = null) {
   if (room && value > room.room) throw new Error(`That deposit is over the live ${tokenName(asset)} cap.`);
   const terms = termsFor(asset, chain.pool, chain.shares), f = feeEntry(feeQuote, asset);
   const fee = BigInt(f.depositFee ?? terms.feeForTip(BigInt(f.tip ?? 0), false) ?? 0);
-  const shares = terms.bought(value, 100n);
-  const refund = refundAddress(wallet, asset);
+  checkFee(terms, asset, fee, value, options);
+  const shares = terms.bought(value, depositRoomBps());
+  const refund = refundAddress();
   const spent = wallet.deposit(terms, shares, value, fee, refund);
   return { feeQuote, state, terms, asset, value, fee, shares, refund, spent, kind };
 }
 async function deposit(wallet, asset, amount, options = {}) {
   options.onStage?.('sending', { asset, amount: String(amount), kind: 'deposit' });
   const who = owner();
-  const built = await buildDeposit(wallet, Number(asset), BigInt(amount), options.kind);
+  const built = await buildDeposit(wallet, Number(asset), BigInt(amount), options.kind, options);
   saveCounters(wallet, wallet.shortAddress());
   const info = await initWallet();
   const c = configuredContracts(), body = built.spent.body();
@@ -545,16 +594,9 @@ async function send(wallet, asset, amount, recipient, options = {}) {
   const feeQuote = await readV2Fee(), f = feeEntry(feeQuote, Number(asset));
   const fee = BigInt(f.fee ?? terms.leastFee());
   const value = BigInt(amount), shares = terms.bought(value, 0n);
+  checkFee(terms, asset, fee, value, options);
   if (/^0x[0-9a-f]{40}$/i.test(raw)) {
     const spent = wallet.exit(terms, bytes(raw, 20), shares, fee);
-    saveCounters(wallet, wallet.shortAddress());
-    const posted = await announce(spent, { ...options, short: wallet.shortAddress(), pending: { asset: Number(asset), amount: String(amount), recipient: raw, kind: 'send' } });
-    saveCounters(wallet, wallet.shortAddress());
-    return { ...posted, body: hex(spent.body()), proof: spent };
-  }
-  if (resolved) {
-    const to = bytes(resolved.slice(resolved.indexOf(':') + 1), 20);
-    const spent = wallet.exit(terms, to, shares, fee);
     saveCounters(wallet, wallet.shortAddress());
     const posted = await announce(spent, { ...options, short: wallet.shortAddress(), pending: { asset: Number(asset), amount: String(amount), recipient: raw, kind: 'send' } });
     saveCounters(wallet, wallet.shortAddress());
