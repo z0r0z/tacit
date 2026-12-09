@@ -400,6 +400,43 @@ contract DeployTacitBlocksV2Test is Test {
         d.deploy(bad);
     }
 
+    /// A genesis root that is not the empty note tree's under the hasher (a planted note's tree) is refused before anything is sent.
+    function test_aPlantedGenesisRootIsRefused() public {
+        DeployTacitBlocksV2.Config memory bad = _copy(_config());
+        bad.emptyRoot = bytes32(uint256(0xbad));
+        vm.expectRevert(bytes("EMPTY_ROOT: not the empty note tree's root"));
+        d.deploy(bad);
+        // and a deployment made with one is found by the post-deploy check
+        DeployTacitBlocksV2.Config memory c = _config();
+        DeployTacitBlocksV2.Deployed memory dep = d.deploy(c);
+        bad = _copy(c);
+        bad.emptyRoot = bytes32(uint256(0xbad));
+        vm.expectRevert();
+        d.verifyDeployment(bad, dep);
+    }
+
+    /// The Ziren entry is tied to the pinned program: the file must record the entry's baked application key and recursion root, and
+    /// they must be the pinned program key and the pinned recursion root.
+    function test_theEntryMustBeBuiltOverThePinnedProgramKey() public {
+        string memory ok = _entryPins(bytes32(uint256(4)), bytes32(uint256(4)), bytes32(uint256(7)), bytes32(uint256(7)));
+        d.checkEntryBinding(ok);
+        vm.expectRevert(bytes("Ziren entry: not built over the pinned program key"));
+        d.checkEntryBinding(_entryPins(bytes32(uint256(5)), bytes32(uint256(4)), bytes32(uint256(7)), bytes32(uint256(7))));
+        vm.expectRevert(bytes("Ziren entry: not built over the pinned recursion root"));
+        d.checkEntryBinding(_entryPins(bytes32(uint256(4)), bytes32(uint256(4)), bytes32(uint256(8)), bytes32(uint256(7))));
+        vm.expectRevert(bytes("Ziren entry: not built over the pinned program key"));
+        d.checkEntryBinding(_entryPins(bytes32(0), bytes32(0), bytes32(uint256(7)), bytes32(uint256(7))));
+        vm.expectRevert(bytes("pins: the entry's baked keys are not recorded"));
+        d.checkEntryBinding('{"ziren": {"program_vkey": "0x04"}, "ziren_zk": {"vk_root": "0x07"}}');
+    }
+
+    function _entryPins(bytes32 app, bytes32 vkey, bytes32 root, bytes32 pinnedRoot) internal pure returns (string memory) {
+        return string.concat(
+            '{"ziren": {"program_vkey": "', vm.toString(vkey), '", "entry_application": "', vm.toString(app),
+            '", "entry_recursion_root": "', vm.toString(root), '"}, "ziren_zk": {"vk_root": "', vm.toString(pinnedRoot), '"}}'
+        );
+    }
+
     /// A copy of `c` (a memory struct assigned is the same struct).
     function _copy(DeployTacitBlocksV2.Config memory c) internal pure returns (DeployTacitBlocksV2.Config memory) {
         return abi.decode(abi.encode(c), (DeployTacitBlocksV2.Config));
