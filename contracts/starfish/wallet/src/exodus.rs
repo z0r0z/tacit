@@ -1,9 +1,9 @@
 //! Exodus: what a wallet sends once its chain is frozen (`TacitBlocksV2.freeze`), when every note leaves on its own with no proof
 //! system.
 //!
-//! 1. `commit(c)`, at any time, before the freeze or after it: c = keccak256(abi.encode(lander, bind, nk, to)), four 32-byte
-//!    words, the landing contract's address, the bind key, the nullifier key (`word_of` each) and the address the notes are to pay
-//!    (`commitment`).
+//! 1. `commit(c)`, at any time, before the freeze or after it: c = keccak256(abi.encode(chainid, lander, bind, nk, to)), five
+//!    32-byte words, the chain id, the landing contract's address, the bind key, the nullifier key (`word_of` each) and the address the notes
+//!    are to pay (`commitment`).
 //! 2. `bind(bind, nk, to)`, after the freeze, once the commitment is REVEAL_DELAY (1 hour) old: the contract works out the owner
 //!    key (`owner_from(bind_hash(bind), nk)`) and binds it to `to`.
 //! 3. `exit(owner, notes)`, once the binding is BIND_SETTLE (1 day) old, for each unspent note worth anything: its opening, its
@@ -50,7 +50,7 @@ pub type Deployment = (u64, [u8; 20]);
 pub struct CommitRead {
     pub chain_id: u64,
     pub lander: [u8; 20],
-    /// `commits(c)`, c the commitment for this deployment (`commitment(lander, bind, nk, to)`): when it was made, 0 if never
+    /// `commits(c)`, c the commitment for this deployment (`commitment(chain_id, lander, bind, nk, to)`): when it was made, 0 if never
     pub committed: u64,
     /// the time of the block read
     pub now: u64,
@@ -152,9 +152,10 @@ impl Exit {
     }
 }
 
-/// The commitment `commit` takes: keccak256(abi.encode(lander, bind, nk, to)).
-pub fn commitment(lander: &[u8; 20], bind: &[u8; 32], nk: &[u8; 32], to: &[u8; 20]) -> [u8; 32] {
-    keccak(&[&word_address(lander), bind, nk, &word_address(to)])
+/// The commitment `commit` takes: keccak256(abi.encode(chainid, lander, bind, nk, to)). The chain id keeps a copy of a deployment at one
+/// address on another chain from taking the place of the owner's commitment there.
+pub fn commitment(chain_id: u64, lander: &[u8; 20], bind: &[u8; 32], nk: &[u8; 32], to: &[u8; 20]) -> [u8; 32] {
+    keccak(&[&word_u64(chain_id), &word_address(lander), bind, nk, &word_address(to)])
 }
 
 pub fn commit_call(c: &[u8; 32]) -> Vec<u8> {
@@ -217,7 +218,7 @@ impl Wallet {
         self.payable(&to)?;
         let l = self.lander().ok_or("a wallet made for its landing contract (`Wallet::at`)")?;
         let (bind, nk) = self.exodus_keys();
-        Ok(commitment(&l.lander, &bind, &nk, &to))
+        Ok(commitment(l.chain_id, &l.lander, &bind, &nk, &to))
     }
 
     pub fn exodus_commit_call(&self, to: [u8; 20]) -> Result<Vec<u8>, String> {
@@ -253,7 +254,7 @@ impl Wallet {
     /// takes them while a chain is live as well as frozen, and a commitment reveals nothing.
     pub fn exodus_commit_calls(&self, to: [u8; 20], elsewhere: &[Deployment]) -> Result<Vec<(Deployment, Vec<u8>)>, String> {
         let (bind, nk) = self.exodus_keys();
-        Ok(self.exodus_deployments(to, elsewhere)?.into_iter().map(|d| (d, commit_call(&commitment(&d.1, &bind, &nk, &to)))).collect())
+        Ok(self.exodus_deployments(to, elsewhere)?.into_iter().map(|d| (d, commit_call(&commitment(d.0, &d.1, &bind, &nk, &to)))).collect())
     }
 
     /// The `bind` call, which reveals the bind key and the nullifier key, made only once `reads` (one `CommitRead` for each of

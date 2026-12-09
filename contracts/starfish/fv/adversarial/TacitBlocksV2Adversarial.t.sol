@@ -747,14 +747,14 @@ contract AdvHandler is Test {
 
     function commit(uint256 bk, uint256 nk, uint256 who) external {
         address to = who % 9 == 8 ? deadEnds()[(who / 9) % 6] : actors[who % actors.length];
-        chain.commit(keccak256(abi.encode(address(chain), bytes32(bk % 3 + 1), bytes32(nk % 3 + 1), to)));
+        chain.commit(keccak256(abi.encode(block.chainid, address(chain), bytes32(bk % 3 + 1), bytes32(nk % 3 + 1), to)));
     }
 
     function bind(uint256 bk, uint256 nk, uint256 who) external {
         address to = who % 9 == 8 ? deadEnds()[(who / 9) % 6] : actors[who % actors.length];
         bytes32 b = bytes32(bk % 3 + 1);
         bytes32 n = bytes32(nk % 3 + 1);
-        uint256 t = chain.commits(keccak256(abi.encode(address(chain), b, n, to)));
+        uint256 t = chain.commits(keccak256(abi.encode(block.chainid, address(chain), b, n, to)));
         bytes32 owner = hasher.ownerOf(b, n);
         (address cur, uint40 curAt,) = chain.bindings(owner);
         bool should = chain.frozen() && !_isDead(to) && t != 0 && time >= t + 1 hours && (cur == address(0) || t < curAt);

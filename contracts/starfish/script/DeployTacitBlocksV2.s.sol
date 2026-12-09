@@ -180,6 +180,9 @@ contract DeployTacitBlocksV2 is Script {
         uint256 slotBlocks;
         bool create3;
         Places places;
+        /// The chain the seats take their stake token from (`TacitSeatsV2.CHAIN`): its CREATE3 place, so the seats and the chain
+        /// can each name the other before either exists; zero (TAC alone) for a deployment that is not CREATE3.
+        address seatsChain;
     }
 
     /// What a deployment made.
@@ -237,6 +240,7 @@ contract DeployTacitBlocksV2 is Script {
         }
         c.create3 = vm.envOr("CREATE3", block.chainid == 1);
         if (c.create3) c.places = readPlaces(vm.readFile(PLACES));
+        c.seatsChain = c.create3 ? c.places.chain.addr : address(0);
     }
 
     /// @notice The root of the empty note tree (32 levels, each node the hasher's `compress` of the two below, the empty leaf zero).
@@ -344,6 +348,55 @@ contract DeployTacitBlocksV2 is Script {
         console2.log("every contract is the pinned code run with the inputs given, and holds them (genesis storage is checked only by deploy, at genesis, and only in part: read the creation transaction)");
     }
 
+    /// @notice That the transaction `txHash` (read through the RPC this runs against) is the deployer's creation of `which` (one of
+    ///         "turns", "sp1", "zirenLeg", "sp1Leg", "hasher", "chain", "boxes", "zap"): sent by the deployer to CreateX, no value,
+    ///         and its input is exactly `deployCreate3(salt, initCode)` with the salt of the contract's place and the pinned creation
+    ///         code followed by its constructor's arguments, as `deploy` makes them. A CREATE3 address depends on the salt alone, so
+    ///         it commits to no init code: this check is what shows no one deployed other code (one that seeds storage, balances or
+    ///         allowances) at the place, which `check` and `checkGenesis` read only in part. Send nothing; anyone may run it
+    ///         (`creation.sh` in the runbook). Needs CREATE3 inputs and, in the environment, the deployment's own.
+    function checkCreation(string calldata which, bytes32 txHash) external {
+        Config memory c = config();
+        require(c.create3, "checkCreation: reads the CREATE3 places");
+        string memory json = string(vm.rpc("eth_getTransactionByHash", string.concat('["', vm.toString(txHash), '"]')));
+        requireCreation(c, which, vm.parseJsonAddress(json, ".from"), vm.parseJsonAddress(json, ".to"), vm.parseJsonUint(json, ".value"), vm.parseJsonBytes(json, ".input"));
+        console2.log("creation transaction is the deployer's deployCreate3 of the pinned code with its arguments:", which);
+    }
+
+    /// @notice The creation's check on a transaction already read: `from`, `to`, `value` and `input` as the chain has them.
+    function requireCreation(Config memory c, string memory which, address from, address to, uint256 value, bytes memory input) public view {
+        (Place memory place, bytes memory initCode) = creationOf(c, which);
+        require(from == c.places.deployer, "creation: not sent by the deployer");
+        require(to == CREATEX, "creation: not sent to CreateX");
+        require(value == 0, "creation: sent with value");
+        require(
+            keccak256(input) == keccak256(abi.encodeCall(ICreateX.deployCreate3, (place.salt, initCode))),
+            "creation: the input is not the pinned creation code with its arguments"
+        );
+    }
+
+    /// @notice A contract's place and its init code (creation code with the constructor's arguments) as `deploy` makes them, the
+    ///         other contracts being at their places.
+    function creationOf(Config memory c, string memory which) public view returns (Place memory place, bytes memory initCode) {
+        Deployed memory d;
+        d.turns = c.turns != address(0) ? c.turns : c.places.turns.addr;
+        d.sp1 = SP1VerifierPraxis(c.places.sp1.addr);
+        d.zirenLeg = ZirenBlockVerifier(c.places.zirenLeg.addr);
+        d.sp1Leg = SP1BlockVerifier(c.places.sp1Leg.addr);
+        d.hasher = TacitV2Hasher(c.places.hasher.addr);
+        d.chain = TacitBlocksV2(payable(c.places.chain.addr));
+        bytes32 k = keccak256(bytes(which));
+        if (k == keccak256("turns")) return (c.places.turns, turnsInit(c));
+        if (k == keccak256("sp1")) return (c.places.sp1, type(SP1VerifierPraxis).creationCode);
+        if (k == keccak256("zirenLeg")) return (c.places.zirenLeg, zirenLegInit(c));
+        if (k == keccak256("sp1Leg")) return (c.places.sp1Leg, sp1LegInit(c, d));
+        if (k == keccak256("hasher")) return (c.places.hasher, type(TacitV2Hasher).creationCode);
+        if (k == keccak256("chain")) return (c.places.chain, chainInit(c, d));
+        if (k == keccak256("boxes")) return (c.places.boxes, boxesInit(c, d));
+        if (k == keccak256("zap")) return (c.places.zap, zapInit(c, d));
+        revert("creation: not a contract of the deployment");
+    }
+
     /// @notice That what `d` names is what `c` deploys: each contract's runtime code is what its creation code (checked against
     ///         the pins by `checkCode`) leaves when run with its arguments at its address, and the immutables each holds are the
     ///         inputs: the legs' entry, program key and SP1 verifier, the chain's verifier set, governance, relation, turns,
@@ -384,6 +437,7 @@ contract DeployTacitBlocksV2 is Script {
             ch.EMPTY_NOTE_ROOT() == c.emptyRoot && c.emptyRoot == emptyNoteRoot(address(d.hasher)), "chain: not the empty note tree's root"
         );
         require(address(ch.HASHER()) == address(d.hasher), "chain: not the hasher");
+        if (_turnsKind(c) == 2) require(TacitSeatsV2(d.turns).CHAIN() == c.seatsChain && (!c.create3 || c.seatsChain == address(ch)), "seats: not the chain's");
         require(address(d.boxes.CHAIN()) == address(ch) && address(d.boxes.LIVE()) == c.live, "boxes: not the chain and live chain given");
         require(d.boxes.BOX_CODE_HASH() == c.code.box, "boxes: not the pinned box code");
         require(address(d.zap.CHAIN()) == address(ch) && address(d.zap.PERMIT2()) == c.permit2, "zap: not the chain and Permit2 given");
@@ -536,7 +590,7 @@ contract DeployTacitBlocksV2 is Script {
     function turnsInit(Config memory c) public pure returns (bytes memory) {
         if (c.leader != address(0)) return abi.encodePacked(type(FixedTurns).creationCode, abi.encode(c.leader));
         return abi.encodePacked(
-            type(TacitSeatsV2).creationCode, abi.encode(IERC20Seats(c.tac), c.seatStake, c.slotBlocks, c.house, c.houseSeats)
+            type(TacitSeatsV2).creationCode, abi.encode(IERC20Seats(c.tac), c.seatStake, c.slotBlocks, c.house, c.houseSeats, c.seatsChain)
         );
     }
 

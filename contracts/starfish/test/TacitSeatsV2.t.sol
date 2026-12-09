@@ -31,6 +31,19 @@ contract SeatToken {
     }
 }
 
+/// A chain's `tacToken()`, which a switch changes once.
+contract SeatChain {
+    address public tacToken;
+
+    constructor(address t) {
+        tacToken = t;
+    }
+
+    function switchTo(address t) external {
+        tacToken = t;
+    }
+}
+
 contract TacitSeatsV2Test is Test {
     SeatToken tac;
     TacitSeatsV2 seats;
@@ -41,7 +54,7 @@ contract TacitSeatsV2Test is Test {
 
     function setUp() public {
         tac = new SeatToken();
-        seats = new TacitSeatsV2(IERC20Seats(address(tac)), 1000e18, SLOT, house, 10);
+        seats = new TacitSeatsV2(IERC20Seats(address(tac)), 1000e18, SLOT, house, 10, address(0));
         vm.roll(EPOCH * 100);
         tac.mint(stranger, 10_000e18);
         vm.prank(stranger);
@@ -138,11 +151,59 @@ contract TacitSeatsV2Test is Test {
         assertEq(tac.balanceOf(stranger), 10_000e18);
     }
 
+    /// A seat joined after the chain switched its TAC locks the new token; one joined before stays in the TAC it locked, and each
+    /// comes back in its own token.
+    function test_stakeFollowsTheChainsTac() public {
+        SeatToken fresh = new SeatToken();
+        SeatChain chain = new SeatChain(address(tac));
+        TacitSeatsV2 s = new TacitSeatsV2(IERC20Seats(address(tac)), 1000e18, SLOT, house, 10, address(chain));
+        assertEq(s.stakeToken(), address(tac));
+        tac.mint(stranger, 0);
+        fresh.mint(stranger, 10_000e18);
+        vm.startPrank(stranger);
+        tac.approve(address(s), type(uint256).max);
+        fresh.approve(address(s), type(uint256).max);
+        s.join(); // before the switch: TAC
+        assertEq(tac.balanceOf(address(s)), 1000e18);
+        assertEq(s.tacSeatsOf(stranger), 1);
+        vm.stopPrank();
+        chain.switchTo(address(fresh));
+        assertEq(s.stakeToken(), address(fresh));
+        vm.startPrank(stranger);
+        s.join(); // after: the new token, not TAC
+        assertEq(fresh.balanceOf(address(s)), 1000e18);
+        assertEq(tac.balanceOf(address(s)), 1000e18, "no more TAC locked");
+        assertEq(s.seatsOf(stranger), 2);
+        assertEq(s.tacSeatsOf(stranger), 1);
+        // leaving: the TAC seat first, back in TAC
+        s.leave(0);
+        s.leave(0);
+        assertEq(s.tacSeatsOf(stranger), 0);
+        (uint192 a,) = s.leaving(stranger);
+        (uint192 b,) = s.leavingSwitched(stranger);
+        assertEq(uint256(a), 1000e18);
+        assertEq(uint256(b), 1000e18);
+        vm.expectRevert(TacitSeatsV2.TooSoon.selector);
+        s.claim();
+        vm.warp(block.timestamp + 7 days);
+        s.claim();
+        vm.stopPrank();
+        assertEq(tac.balanceOf(stranger), 10_000e18);
+        assertEq(fresh.balanceOf(stranger), 10_000e18);
+        assertEq(tac.balanceOf(address(s)) + fresh.balanceOf(address(s)), 0);
+    }
+
+    /// A chain that is not deployed yet (or none) leaves TAC the stake.
+    function test_noChainCodeMeansTac() public {
+        TacitSeatsV2 s = new TacitSeatsV2(IERC20Seats(address(tac)), 1000e18, SLOT, house, 10, address(0xC0DE));
+        assertEq(s.stakeToken(), address(tac));
+    }
+
     function test_badTerms() public {
         vm.expectRevert(TacitSeatsV2.BadTerms.selector);
-        new TacitSeatsV2(IERC20Seats(address(tac)), 1000e18, SLOT, address(0), 10);
+        new TacitSeatsV2(IERC20Seats(address(tac)), 1000e18, SLOT, address(0), 10, address(0));
         vm.expectRevert(TacitSeatsV2.BadTerms.selector);
-        new TacitSeatsV2(IERC20Seats(address(tac)), 1000e18, SLOT, house, 0);
+        new TacitSeatsV2(IERC20Seats(address(tac)), 1000e18, SLOT, house, 0, address(0));
     }
 
     function testFuzz_turnNeverReverts(uint256 b, bytes32 r, uint8 joins) public {

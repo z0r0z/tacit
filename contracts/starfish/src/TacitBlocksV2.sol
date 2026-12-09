@@ -59,8 +59,8 @@ interface ITurns {
 ///           stuck for `skipWait` a block may pass the next entries over unread, so no unreadable entry holds the chain for good.
 ///         - Moves: a spend may exit to a successor chain; a block publishes only each move's item and the successor's total per
 ///           asset (`migrationsOf`, `migrated`), which the successor makes the notes from.
-///         - Exodus: once no block has landed for EXODUS_AFTER while a queued entry stayed overdue all that time, anyone may
-///           `freeze` the chain, and every note leaves with no proof system (`commit`, `bind`, `exit`).
+///         - Exodus: once the oldest queued entry no block has reached has been overdue for EXODUS_AFTER, whatever has landed
+///           since, anyone may `freeze` the chain, and every note leaves with no proof system (`commit`, `bind`, `exit`).
 ///
 ///         Governance (the ops multisig) may only: switch TAC once (`switchTac`); schedule and cancel a verifier drop, the first
 ///         verifier only from a retired chain that is `stuck`; set the caps; and retire the chain to a successor once (deposits
@@ -118,7 +118,9 @@ contract TacitBlocksV2 {
     ///         landing take longer than FORCE_DELAY + OVERDUE_SLACK. A landing reaches every overdue entry or reads MAX_FORCED of
     ///         them, so it leaves an entry older than that unreached only behind a queue deeper than MAX_FORCED: whoever proves
     ///         blocks with no one to compete could pace its landings (each costing it junk entries of its own to read) to keep a
-    ///         deep queue's head waiting, and only a competing prover, who may land once WINDOW passes, shortens that wait.
+    ///         deep queue's head waiting, and only a competing prover, who may land once WINDOW passes, shortens that wait. That
+    ///         wait is bounded by the exodus all the same: an entry unreached FORCE_DELAY + EXODUS_AFTER after it was posted makes
+    ///         the chain freezable (`freeze`), whatever landed meanwhile.
     uint256 public constant OVERDUE_SLACK = 10 minutes;
     /// @notice A forced spend's size limit: 124 KiB, so it is one transaction the public mempool takes (128 KB in all, framing
     ///         included).
@@ -142,10 +144,11 @@ contract TacitBlocksV2 {
     uint256 public constant SKIP_AFTER = 7 days;
     /// @dev The longest run `skipWait` counts: its wait (SKIP_AFTER << 3, 56 days) is past EXODUS_AFTER already.
     uint256 internal constant MAX_SKIP_RUN = 3;
-    /// @notice Exodus: how long the chain must have gone without a landing, while its oldest queued entry stayed overdue, before
-    ///         anyone may freeze it; how old a commitment must be before it binds; and how old a binding must be before it pays. A
-    ///         block that passes entries over is a landing, but the fourth stall of a run would wait 56 days to pass them over
-    ///         (`skipWait`), so EXODUS_AFTER of it comes first: whoever proves blocks holds an entry out at most three times in a row.
+    /// @notice Exodus: how long the chain's oldest queued entry no block has reached must have been overdue before anyone may
+    ///         freeze it, whatever has landed meanwhile (a landing that reads past other entries but not this one does not reset
+    ///         it); how old a commitment must be before it binds; and how old a binding must be before it pays. A block that passes
+    ///         entries over is a landing, but the fourth stall of a run would wait 56 days to pass them over (`skipWait`), so
+    ///         EXODUS_AFTER of it comes first: whoever proves blocks holds an entry out at most three times in a row.
     uint256 public constant EXODUS_AFTER = 30 days;
     /// @notice How old a commitment must be before `bind` may reveal it.
     uint256 public constant REVEAL_DELAY = 1 hours;
@@ -1047,9 +1050,15 @@ contract TacitBlocksV2 {
 
     // ──────────────────── exodus ────────────────────
 
-    /// @notice Freezes the chain for its exodus, once and for good; anyone may call it once no block has landed for EXODUS_AFTER and
-    ///         the oldest entry still queued has been overdue (FORCE_DELAY old) for all of EXODUS_AFTER: there was demand and no one
-    ///         served it, which an idle chain never shows. `s` is the last state's bytes (the block program's `State::to_bytes`),
+    /// @notice Freezes the chain for its exodus, once and for good; anyone may call it once the oldest entry still queued has been
+    ///         overdue (FORCE_DELAY old) for EXODUS_AFTER: there was demand and no block served it, which an idle chain never shows.
+    ///         Landings in the meantime do not matter: a prover who lands now and then, each time reading only entries ahead of the
+    ///         one that waits (a queue of its own junk entries deeper than a landing must read, MAX_FORCED), cannot keep that entry
+    ///         out of reach of the exodus, and no entry waits longer than FORCE_DELAY + EXODUS_AFTER unreached. The price is that a
+    ///         flood of valid entries which the chain's provers cannot read for 30 days (each costs its poster the gas of 64 KiB or
+    ///         more of calldata, and a landing may read as many overdue entries as its proof can carry, MAX_FORCED being the least
+    ///         it must) freezes the chain; a chain that deep behind has stopped serving its users, and the exodus is their way out.
+    ///         `s` is the last state's bytes (the block program's `State::to_bytes`),
     ///         checked against `state`; the freeze keeps its note root and count, its nullifier tree's root and record count, and each
     ///         asset's pool and shares, and sets aside for each asset's notes its pool's worth, or what the chain holds of the asset
     ///         beyond its pending deposits and credits where that is less. From then on no block lands and nothing is deposited or
@@ -1057,10 +1066,7 @@ contract TacitBlocksV2 {
     ///         (`commit`, `bind`, `exit`).
     function freeze(bytes calldata s) external {
         if (frozen) revert Frozen();
-        if (
-            block.timestamp < uint256(lastLanded) + EXODUS_AFTER || queueDone >= queued
-                || block.timestamp < queuedAt[queueDone] + FORCE_DELAY + EXODUS_AFTER
-        ) revert NotStuck();
+        if (queueDone >= queued || block.timestamp < queuedAt[queueDone] + FORCE_DELAY + EXODUS_AFTER) revert NotStuck();
         if (s.length != STATE_LEN || sha256(abi.encodePacked(STATE_DOMAIN, s)) != state) revert BadState();
         frozen = true;
         noteRoot = bytes32(s[0:32]);
@@ -1091,8 +1097,10 @@ contract TacitBlocksV2 {
         return abi.decode(r, (uint256));
     }
 
-    /// @notice Commits to binding an owner's notes to an address: `commitment` is keccak256(abi.encode(address(this), bindKey,
-    ///         nullifierKey, to)), the chain's address, the owner's bind key and nullifier key and the address, each a 32-byte word.
+    /// @notice Commits to binding an owner's notes to an address: `commitment` is keccak256(abi.encode(block.chainid, address(this),
+    ///         bindKey, nullifierKey, to)), the chain id, the chain's address, the owner's bind key and nullifier key and the address,
+    ///         each a 32-byte word (the chain id keeps a copy of a deployment at one address on another chain from taking the place of
+    ///         the owner's commitment there).
     ///         Anyone may commit at any time, before the freeze or after it; only the first time a commitment is made counts. It
     ///         reveals nothing.
     function commit(bytes32 commitment) external {
@@ -1113,7 +1121,7 @@ contract TacitBlocksV2 {
     function bind(bytes32 bindKey, bytes32 nullifierKey, address to) external {
         if (!frozen) revert NotFrozen();
         if (to == address(0) || _deadEnd(to)) revert BadAddress(0);
-        uint256 t = commits[keccak256(abi.encode(address(this), bindKey, nullifierKey, to))];
+        uint256 t = commits[keccak256(abi.encode(block.chainid, address(this), bindKey, nullifierKey, to))];
         if (t == 0 || block.timestamp < t + REVEAL_DELAY) revert TooSoon();
         bytes32 owner = HASHER.ownerOf(bindKey, nullifierKey);
         Binding memory b = bindings[owner];

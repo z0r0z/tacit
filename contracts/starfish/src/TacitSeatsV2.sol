@@ -7,6 +7,11 @@ interface IERC20Seats {
     function balanceOf(address who) external view returns (uint256);
 }
 
+/// The chain whose `switchTac` replaces TAC (TacitBlocksV2): the token a seat is staked in from the switch on.
+interface IChainTac {
+    function tacToken() external view returns (address);
+}
+
 /// @title TacitSeatsV2
 /// @notice Whose turn it is to land the next TacitBlocksV2 block. A seat is SEAT of TAC locked here, and a holder may take as many
 ///         seats as it locks TAC for. Time runs in slots of SLOT_BLOCKS Ethereum blocks and epochs of EPOCH_SLOTS slots. Each slot one
@@ -19,11 +24,18 @@ interface IERC20Seats {
 ///         missed seed never leaves an epoch without a leader. HOUSE may retire its standing seats for good (`retire`); from then on
 ///         those cases have no leader, and anyone may land.
 ///
+///         A seat is staked in the chain's TAC: `CHAIN.tacToken()`, which is TAC until the chain's governance switches it for a new
+///         one (`switchTac`, once). A seat joined before the switch stays staked in the TAC it locked and is left and claimed in that TAC;
+///         a seat joined after it locks the new one, so a TAC the switch retired (which a break of the proof system could mint without
+///         limit) takes no seat that joins afterwards. Seats already in the draw stay in it until their holders leave.
+///
 ///         No owner: no one can take a seat away, change the terms or move a stake. A seat is left only by its holder, whose TAC comes
 ///         back EXIT_DELAY later. A turn only says who lands next: TacitBlocksV2 lets anyone land once its window passes with no block
 ///         or a forced spend is overdue, so a leader can delay blocks but never stop them. `turn` never reverts.
 contract TacitSeatsV2 is ITurns {
     IERC20Seats public immutable TAC;
+    /// @notice The chain whose TAC a seat joined from now is staked in (`stakeToken`); zero for TAC alone.
+    address public immutable CHAIN;
     /// @notice The TAC one seat locks.
     uint256 public immutable SEAT;
     /// @notice How many Ethereum blocks each turn lasts.
@@ -61,12 +73,16 @@ contract TacitSeatsV2 is ITurns {
     mapping(uint256 => bytes32) public seedOf;
     /// @notice How many seats each holder has from the next epoch on.
     mapping(address => uint256) public seatsOf;
+    /// @notice How many of a holder's seats are staked in TAC (joined before the chain's switch): the rest are in the switched TAC.
+    mapping(address => uint256) public tacSeatsOf;
     struct Leaving {
         uint192 amount;
         uint64 until;
     }
     /// @notice TAC of seats left and not yet claimed, and when it may be (the latest seat left sets it).
     mapping(address => Leaving) public leaving;
+    /// @notice The same for seats staked in the switched TAC (joined after the switch).
+    mapping(address => Leaving) public leavingSwitched;
 
     /// @notice `who` took `seat`, which is in the draw from `epoch` on.
     event Joined(address indexed who, uint256 seat, uint256 epoch);
@@ -86,10 +102,11 @@ contract TacitSeatsV2 is ITurns {
     error Nothing();
     error TransferFailed();
 
-    constructor(IERC20Seats tac, uint256 seatStake, uint256 slotBlocks, address house, uint256 houseSeats) {
+    constructor(IERC20Seats tac, uint256 seatStake, uint256 slotBlocks, address house, uint256 houseSeats, address chain) {
         if (address(tac).code.length == 0 || seatStake == 0 || seatStake > type(uint192).max / 2 ** 32) revert BadTerms();
         if (slotBlocks < MIN_SLOT_BLOCKS || slotBlocks > MAX_SLOT_BLOCKS) revert BadTerms();
         TAC = tac;
+        CHAIN = chain;
         SEAT = seatStake;
         SLOT_BLOCKS = slotBlocks;
         if (house == address(0) || houseSeats == 0 || houseSeats > 1024) revert BadTerms();
@@ -97,11 +114,22 @@ contract TacitSeatsV2 is ITurns {
         HOUSE_SEATS = houseSeats;
     }
 
-    /// @notice Locks SEAT of TAC (approved to this contract) for one more seat, in the draw from the next epoch on.
+    /// @notice The token a seat joined now locks: the chain's TAC (`CHAIN.tacToken()`), or TAC when there is no chain (yet).
+    function stakeToken() public view returns (address t) {
+        t = address(TAC);
+        if (CHAIN.code.length == 0) return t;
+        (bool ok, bytes memory r) = CHAIN.staticcall(abi.encodeWithSelector(IChainTac.tacToken.selector));
+        if (!ok || r.length < 32) revert TransferFailed();
+        t = abi.decode(r, (address));
+    }
+
+    /// @notice Locks SEAT of the stake token (approved to this contract) for one more seat, in the draw from the next epoch on.
     function join() external returns (uint256 i) {
-        uint256 before = TAC.balanceOf(address(this));
-        _call(abi.encodeWithSelector(0x23b872dd, msg.sender, address(this), SEAT));
-        if (TAC.balanceOf(address(this)) - before != SEAT) revert TransferFailed();
+        address token = stakeToken();
+        uint256 before = IERC20Seats(token).balanceOf(address(this));
+        _call(token, abi.encodeWithSelector(0x23b872dd, msg.sender, address(this), SEAT));
+        if (IERC20Seats(token).balanceOf(address(this)) - before != SEAT) revert TransferFailed();
+        if (token == address(TAC)) tacSeatsOf[msg.sender] += 1;
         uint256 next = epoch() + 1;
         i = _countAt(next);
         _setSeat(i, msg.sender);
@@ -124,20 +152,38 @@ contract TacitSeatsV2 is ITurns {
         }
         _setCount(last);
         seatsOf[msg.sender] -= 1;
-        Leaving storage l = leaving[msg.sender];
+        // a seat staked in TAC (joined before the switch) is left first: it comes back in the TAC it locked
+        Leaving storage l;
+        if (tacSeatsOf[msg.sender] != 0) {
+            tacSeatsOf[msg.sender] -= 1;
+            l = leaving[msg.sender];
+        } else {
+            l = leavingSwitched[msg.sender];
+        }
         l.amount += uint192(SEAT);
         l.until = uint64(block.timestamp + EXIT_DELAY);
         emit Left(msg.sender, i, moved, next, l.until);
     }
 
-    /// @notice Sends the caller the TAC of the seats it left, once EXIT_DELAY has passed since it left the last.
+    /// @notice Sends the caller the stake of the seats it left (TAC for those joined before the switch, the switched TAC for the
+    ///         rest), each once EXIT_DELAY has passed since it left the last of that kind.
     function claim() external {
-        Leaving memory l = leaving[msg.sender];
-        if (l.amount == 0) revert Nothing();
-        if (block.timestamp < l.until) revert TooSoon();
-        delete leaving[msg.sender];
-        _call(abi.encodeWithSelector(0xa9059cbb, msg.sender, uint256(l.amount)));
-        emit Claimed(msg.sender, l.amount);
+        Leaving memory a = leaving[msg.sender];
+        Leaving memory b = leavingSwitched[msg.sender];
+        if (a.amount == 0 && b.amount == 0) revert Nothing();
+        bool payA = a.amount != 0 && block.timestamp >= a.until;
+        bool payB = b.amount != 0 && block.timestamp >= b.until;
+        if (!payA && !payB) revert TooSoon();
+        if (payA) {
+            delete leaving[msg.sender];
+            _call(address(TAC), abi.encodeWithSelector(0xa9059cbb, msg.sender, uint256(a.amount)));
+            emit Claimed(msg.sender, a.amount);
+        }
+        if (payB) {
+            delete leavingSwitched[msg.sender];
+            _call(stakeToken(), abi.encodeWithSelector(0xa9059cbb, msg.sender, uint256(b.amount)));
+            emit Claimed(msg.sender, b.amount);
+        }
     }
 
     /// @notice HOUSE gives up its standing seats for good, from the next epoch on. After that a missed seed leaves its epoch with no
@@ -243,9 +289,9 @@ contract TacitSeatsV2 is ITurns {
         countNextFrom = next;
     }
 
-    /// @dev A TAC call that must succeed and return true or nothing.
-    function _call(bytes memory data) internal {
-        (bool ok, bytes memory ret) = address(TAC).call(data);
+    /// @dev A token call that must succeed and return true or nothing.
+    function _call(address token, bytes memory data) internal {
+        (bool ok, bytes memory ret) = token.call(data);
         if (!ok || (ret.length != 0 && !abi.decode(ret, (bool)))) revert TransferFailed();
     }
 }

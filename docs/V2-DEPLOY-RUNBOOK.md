@@ -62,6 +62,20 @@ forge script script/DeployTacitBlocksV2.s.sol --rpc-url $RPC --broadcast --verif
 
 Then verify every contract on Etherscan and Sourcify, and check its address against `TacitV2.md`'s table.
 
+**Check the creation transactions (anyone can, and the deployer must publish the hashes).** A CREATE3 address depends on the salt alone, so it commits to no
+init code: a deployer who ran other code at a place (one that wrote a credit, a known root or a token allowance in its constructor) would pass every
+check of the deployed code and slots. For each contract (`turns`, `sp1`, `zirenLeg`, `sp1Leg`, `hasher`, `chain`, `boxes`, `zap`) take the hash of
+the transaction that created it and run, with the same environment as the deploy and an Ethereum RPC (no bytecode is changed, nothing is sent):
+
+```
+forge script script/DeployTacitBlocksV2.s.sol --sig 'checkCreation(string,bytes32)' chain 0x<creation tx hash> --rpc-url $RPC
+```
+
+It reads the transaction through the RPC and requires: from the deployer of `create3.json`, to CreateX, no value, and an input that is exactly
+`deployCreate3(salt, initCode)` with the contract's own salt and the pinned creation code followed by its constructor arguments as `deploy` makes
+them. That leaves no room for seeded storage, balances or allowances. A deployment through a multisend or another contract is not covered: the
+deployer sends each creation itself, from the key of `create3.json`.
+
 ## 5. Leader
 
 Create the Render service from `starfish-leader/Dockerfile` at the freeze tag, with `docs/V2-LAUNCH-SETTINGS.md`'s values, the

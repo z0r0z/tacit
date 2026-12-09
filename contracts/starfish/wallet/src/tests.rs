@@ -1059,7 +1059,8 @@ fn an_exodus_needs_the_frozen_state_and_true_witnesses() {
     assert!(Wallet::new(&[1; 32], chain()).exodus_commitment(EXODUS_TO[0]).is_err(), "a wallet not made for its landing contract");
     let c = alice.exodus_commitment(EXODUS_TO[0]).unwrap();
     let (bk, nk) = alice.exodus_keys();
-    assert_eq!(c, crate::boxes::keccak(&[&[[0u8; 12].as_slice(), &l.lander].concat(), &bk, &nk, &[[0u8; 12].as_slice(), &EXODUS_TO[0]].concat()]));
+    let chain_word = [[0u8; 24].as_slice(), &l.chain_id.to_be_bytes()].concat();
+    assert_eq!(c, crate::boxes::keccak(&[&chain_word, &[[0u8; 12].as_slice(), &l.lander].concat(), &bk, &nk, &[[0u8; 12].as_slice(), &EXODUS_TO[0]].concat()]));
     assert_ne!(c, alice.exodus_commitment(EXODUS_TO[1]).unwrap());
     assert_ne!(c, x.ws[1].exodus_commitment(EXODUS_TO[0]).unwrap());
     assert_eq!(alice.exodus_commit_call(EXODUS_TO[0]).unwrap().len(), 36);
@@ -1081,8 +1082,10 @@ fn an_exodus_needs_the_frozen_state_and_true_witnesses() {
     let calls = alice.exodus_commit_calls(EXODUS_TO[0], &[(1, other), here, (1, other), (1, l.lander), (5, [0; 20])]).unwrap();
     assert_eq!(calls.iter().map(|(d, _)| *d).collect::<Vec<_>>(), vec![here, (1, other), (1, l.lander)]);
     assert_eq!(calls[0].1, alice.exodus_commit_call(EXODUS_TO[0]).unwrap());
-    assert_eq!(calls[1].1, exodus::commit_call(&exodus::commitment(&other, &bk, &nk, &EXODUS_TO[0])));
-    assert_eq!(calls[2].1, calls[0].1, "one address, one commitment, on each chain");
+    assert_eq!(calls[1].1, exodus::commit_call(&exodus::commitment(1, &other, &bk, &nk, &EXODUS_TO[0])));
+    assert_eq!(calls[2].1 == calls[0].1, l.chain_id == 1, "the commitment names its chain: one address on two chains is two commitments");
+    assert_eq!(calls[2].1, exodus::commit_call(&exodus::commitment(1, &l.lander, &bk, &nk, &EXODUS_TO[0])));
+    assert_ne!(exodus::commitment(1, &l.lander, &bk, &nk, &EXODUS_TO[0]), exodus::commitment(2, &l.lander, &bk, &nk, &EXODUS_TO[0]));
     assert_ne!(calls[0].1, calls[1].1);
     assert!(alice.exodus_commit_calls(EXODUS_TO[0], &[(1, EXODUS_TO[0])]).is_err(), "paying a landing contract");
     assert!(alice.exodus_commit_calls(l.dai, &[(1, other)]).is_err(), "paying a dead end");

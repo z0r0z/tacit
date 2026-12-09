@@ -214,9 +214,8 @@ abstract contract ExodusWorld is TacitBlocksV2Base {
 
     /// The first moment the freeze is allowed.
     function freezeTime() internal view returns (uint256) {
-        uint256 a = uint256(chain.lastLanded()) + chain.EXODUS_AFTER();
-        uint256 b = queuedAt + FORCE + chain.EXODUS_AFTER();
-        return a > b ? a : b;
+        // the oldest unreached entry waited FORCE_DELAY + EXODUS_AFTER: a landing since changes nothing (an outside review's M-1)
+        return queuedAt + FORCE + chain.EXODUS_AFTER();
     }
 
     function _freeze() internal {
@@ -225,7 +224,7 @@ abstract contract ExodusWorld is TacitBlocksV2Base {
     }
 
     function commitmentOf(bytes32 secret, address to) internal view returns (bytes32) {
-        return keccak256(abi.encode(address(chain), secret, nkFor(secret), to));
+        return keccak256(abi.encode(block.chainid, address(chain), secret, nkFor(secret), to));
     }
 
     /// `who`'s secret committed for `to` now, bound REVEAL_DELAY later (the freeze first, if it has not come), settled BIND_SETTLE
@@ -339,13 +338,14 @@ contract TacitBlocksV2ExodusTest is ExodusWorld {
         assertTrue(chain.frozen());
     }
 
-    /// A landing resets the clock: an entry long overdue that a landing passes over (it takes MAX_FORCED of more) still waits
-    /// EXODUS_AFTER from that landing.
-    function test_aLandingResetsTheClock() public {
-        for (uint256 i; i < 16; ++i) {
+    /// A landing does not reset the clock (an outside review's M-1): a prover with no competitor that lands a block now and then, each
+    /// time reading only the junk entries ahead of the one that waits, used to keep the exodus shut as long as it liked. Now the oldest
+    /// unreached entry decides: it waits FORCE_DELAY + EXODUS_AFTER at the most, whatever landed since.
+    function test_aLandingDoesNotResetTheClock() public {
+        for (uint256 i; i < 17; ++i) {
             chain.force(abi.encodePacked(bytes32(0), ETH, uint8(0), bytes1(uint8(i))));
         }
-        vm.warp(freezeTime() + 1 days);
+        vm.warp(queuedAt + FORCE + EXODUS_ALMOST());
         // a block that takes the 16 oldest entries, leaving the 17th, long overdue
         Blk memory b = _still();
         bytes memory w = _words(b);
@@ -356,18 +356,25 @@ contract TacitBlocksV2ExodusTest is ExodusWorld {
         words[11] = chain.queueHash(16);
         chain.land(abi.encode(words), _proofs(), _lists(b));
         assertEq(chain.queueDone(), 16);
-        assertEq(chain.queued(), 17);
-        uint256 landedAt = chain.lastLanded();
-        vm.warp(landedAt + chain.EXODUS_AFTER() - 1);
+        assertEq(chain.queued(), 18);
+        // (the 17th entry is the oldest unreached one: posted with the others, so its clock is theirs)
+        assertEq(chain.lastLanded(), queuedAt + FORCE + EXODUS_ALMOST());
+        vm.warp(freezeTime() - 1);
         vm.expectRevert(TacitBlocksV2.NotStuck.selector);
         chain.freeze(stateBytes);
-        vm.warp(landedAt + chain.EXODUS_AFTER());
+        vm.warp(freezeTime());
         chain.freeze(stateBytes);
+        assertTrue(chain.frozen());
     }
 
-    /// A block that passes an entry over (the chain stuck for SKIP_AFTER) is a landing too: it resets the clock, so a chain whose
-    /// blocks can still land never freezes, while an entry it leaves overdue still counts once EXODUS_AFTER passes from that landing.
-    function test_aBlockThatPassesAnEntryOverResetsTheClock() public {
+    /// Just under the exodus, 29 days on: the time of a landing that reads past the junk but not the waiting entry.
+    function EXODUS_ALMOST() internal view returns (uint256) {
+        return chain.EXODUS_AFTER() - 1 days;
+    }
+
+    /// A block that passes an entry over (the chain stuck for SKIP_AFTER) is a landing too, and moves nothing: the entry it leaves
+    /// overdue counts from when it was posted.
+    function test_aBlockThatPassesAnEntryOverDoesNotResetTheClock() public {
         for (uint256 i; i < 17; ++i) {
             chain.force(abi.encodePacked(bytes32(0), ETH, uint8(0), bytes1(uint8(i))));
         }
@@ -389,14 +396,11 @@ contract TacitBlocksV2ExodusTest is ExodusWorld {
         assertEq(chain.queued(), 18);
         uint256 landedAt = chain.lastLanded();
         assertEq(landedAt, t);
-        assertLt(before, landedAt + chain.EXODUS_AFTER(), "the clock moved");
+        assertLt(landedAt + chain.EXODUS_AFTER(), before + chain.EXODUS_AFTER(), "the landing is no later than the entry's clock");
+        vm.warp(before - 1);
+        vm.expectRevert(TacitBlocksV2.NotStuck.selector);
+        chain.freeze(stateBytes);
         vm.warp(before);
-        vm.expectRevert(TacitBlocksV2.NotStuck.selector);
-        chain.freeze(stateBytes);
-        vm.warp(landedAt + chain.EXODUS_AFTER() - 1);
-        vm.expectRevert(TacitBlocksV2.NotStuck.selector);
-        chain.freeze(stateBytes);
-        vm.warp(landedAt + chain.EXODUS_AFTER());
         chain.freeze(stateBytes);
         assertTrue(chain.frozen());
     }
