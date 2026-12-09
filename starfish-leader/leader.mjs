@@ -648,10 +648,13 @@ async function step() {
   const early = await depositsGone(built.lists, now + RECLAIM_MARGIN);
   if (someGone(early)) return forget(early, height);
   mkdirSync(PROVE_DIR, { recursive: true });
-  const proofs = await proveBoth({ ziren: PROVER_ZIREN, sp1: PROVER_SP1, input: built.input, publicValues: pv, dir: PROVE_DIR, height, timeoutMs: PROVE_MS, env: PROVER_ENV });
+  // (a verifier the chain has dropped is not proven for: its service may be gone, and `land` skips it)
+  const off = Number(await one('disabled')), active = [!(off & 1), !(off & 2)];
+  if (!active.every(Boolean)) log({ legsDropped: [0, 1].filter((i) => !active[i]) });
+  const proofs = await proveBoth({ ziren: PROVER_ZIREN, sp1: PROVER_SP1, input: built.input, publicValues: pv, dir: PROVE_DIR, height, timeoutMs: PROVE_MS, env: PROVER_ENV, active });
   log({ proven: height });
   // (the settlement calls are read now: a later proving at this height writes its own in their place)
-  const calls = ZIREN_LAND === 'builtin' ? settlement(height, proofs[0], zirenDigest(pv)) : null;
+  const calls = ZIREN_LAND === 'builtin' && active[0] ? settlement(height, proofs[0], zirenDigest(pv)) : null;
   held = { height, pv, built, proofs, passedOver, now, calls, progress: { outs: [], mined: 0 }, failed: 0 };
   return landHeld();
 }
@@ -691,7 +694,8 @@ async function landHeld() {
     try { await legsAccept(pv, landProofs, height, ZIREN_LAND ? [0] : []); } catch (e) { if (e.refused) letGo(); throw e; }
     const digest = zirenDigest(pv);
     const verified = () => zirenVerified(rpc, zirenVerifier, digest);
-    if (ZIREN_LAND && !(await verified())) {
+    // (the hash leg's settlement only while verifier 0 is in the set: once it is dropped `land` does not ask it)
+    if (ZIREN_LAND && !(Number(await one('disabled')) & 1) && !(await verified())) {
       try {
         await zirenLand({
           command: ZIREN_LAND, proof: proofs[0], publicValues: pv, verifier: zirenVerifier, dir: PROVE_DIR, height, timeoutMs: ZIREN_LAND_MS, env: PROVER_ENV,
