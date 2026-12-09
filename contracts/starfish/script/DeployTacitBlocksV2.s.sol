@@ -72,7 +72,7 @@ interface ICreateX {
 ///           leader for every turn, `FixedTurns`) or TURNS (an `ITurns` already deployed); on mainnet, with none set, HOUSE is the
 ///           protocol's leader (`HOUSE_LEADER`);
 ///         - WINDOW and FORCE_DELAY (seconds; default 600 and 3,600);
-///         - TAC_SALT (default zero): the CREATE2 salt of the TAC `switchTac` would make, which fixes its address now
+///         - TAC_SALT (default zero off mainnet; on mainnet fixed to `TAC_SALT_MAINNET`, which gives 0x000000000000def8...253f): the CREATE2 salt of the TAC `switchTac` would make, which fixes its address now
 ///           (`SWITCHED_TAC`); mine it against `keccak256(type(SwitchedTac).creationCode)` and the chain's address for a short one;
 ///         - CREATE3 (default true on mainnet, false elsewhere): deploy to the addresses of `script/create3.json`;
 ///         - DAI, WSTETH, PERMIT2 and LIVE_CHAIN may stand in for the mainnet ones on another chain only (LIVE_CHAIN defaults to
@@ -93,6 +93,11 @@ contract DeployTacitBlocksV2 is Script {
     address public constant PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
     address public constant LIVE_CHAIN_MAINNET = 0x00000000000A9147fFd8d41D152d730cA5F84E6c;
     address public constant CREATEX = 0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed;
+    /// @notice The mined CREATE2 salt of the TAC a switch would make on mainnet, and the address it gives from the chain's own address
+    ///         (`script/create3.json`): twelve leading zero hex digits. It holds only for this exact `SwitchedTac` creation code
+    ///         (`keccak256` 0xea629bb9...b947 at solc 0.8.39 with the settings of `foundry.toml`); `test_theMainnetTacSaltGivesItsAddress` fails when it moves.
+    bytes32 public constant TAC_SALT_MAINNET = 0x4000000018ed000000000000000000000000000000000000000000d1b0756300;
+    address public constant SWITCHED_TAC_MAINNET = 0x000000000000dEF829229AbAa65fFB6E469D253f;
     string constant PINS = "programs/pins.json";
     string constant PLACES = "script/create3.json";
 
@@ -212,7 +217,7 @@ contract DeployTacitBlocksV2 is Script {
             vm.envOr("CAP_DAI", uint256(25_000 ether)),
             vm.envOr("CAP_WSTETH", uint256(10 ether))
         ];
-        c.tacSalt = vm.envOr("TAC_SALT", bytes32(0));
+        c.tacSalt = vm.envOr("TAC_SALT", block.chainid == 1 ? TAC_SALT_MAINNET : bytes32(0));
         c.window = vm.envOr("WINDOW", uint256(600));
         c.forceDelay = vm.envOr("FORCE_DELAY", uint256(1 hours));
         c.minForcedLen = vm.envOr("MIN_FORCED_LEN", uint256(65_536));
@@ -250,6 +255,7 @@ contract DeployTacitBlocksV2 is Script {
         require(c.minForcedLen >= 32_768 && c.minForcedLen <= 98_304, "MIN_FORCED_LEN: a junk entry must pay for its bytes, a real spend (112 KB and up) must fit");
         if (block.chainid == 1) {
             require(c.create3, "mainnet deploys to the CREATE3 addresses");
+            require(c.tacSalt == TAC_SALT_MAINNET, "mainnet takes the mined TAC salt");
             require(c.ops.code.length == 45, "ops multisig: not the 45-byte multisig clone");
             require(c.tac.code.length != 0, "TAC: no code");
             require(c.dai == DAI_MAINNET && c.wsteth == WSTETH_MAINNET, "mainnet takes Ethereum's own DAI and wstETH");
@@ -368,6 +374,7 @@ contract DeployTacitBlocksV2 is Script {
         );
         require(ch.TAC() == c.tac && ch.DAI() == c.dai && ch.WSTETH() == c.wsteth, "chain: not the tokens given");
         require(ch.TAC_SALT() == c.tacSalt, "chain: not the TAC salt given");
+        if (block.chainid == 1) require(ch.SWITCHED_TAC() == SWITCHED_TAC_MAINNET, "chain: not the mined TAC address");
         require(
             ch.EMPTY_NOTE_ROOT() == c.emptyRoot && c.emptyRoot == emptyNoteRoot(address(d.hasher)), "chain: not the empty note tree's root"
         );

@@ -6,6 +6,7 @@ import {DeployTacitBlocksV2} from "../script/DeployTacitBlocksV2.s.sol";
 import {ZirenBlockVerifier, IZirenProofVerifier} from "../src/ZirenBlockVerifier.sol";
 import {TacitV2Hasher} from "../src/TacitV2Hasher.sol";
 import {TacitV2Box} from "../src/TacitV2Boxes.sol";
+import {SwitchedTac} from "../src/TacitBlocksV2.sol";
 
 /// The streaming shrink entry's shape: `begin`, then `step` for each segment, settle a proof, and `verify` reads what they recorded.
 contract StreamingEntry {
@@ -166,6 +167,16 @@ contract DeployTacitBlocksV2Test is Test {
         assertEq(have.seats, vm.parseJsonBytes32(json, ".code.TacitSeatsV2"), "TacitSeatsV2");
         // the boxes' BOX_CODE_HASH, every box address's, is the pinned box code
         assertEq(have.box, keccak256(type(TacitV2Box).creationCode));
+    }
+
+    /// The mined mainnet TAC salt gives the vanity address from the chain's own CREATE3 address and the SwitchedTac creation code
+    /// of this compile; it fails if SwitchedTac, its imports, the compiler or foundry.toml move the creation code.
+    function test_theMainnetTacSaltGivesItsAddress() public view {
+        address chain = vm.parseJsonAddress(vm.readFile("script/create3.json"), ".TacitBlocksV2.address");
+        bytes32 h = keccak256(type(SwitchedTac).creationCode);
+        address a = address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), chain, d.TAC_SALT_MAINNET(), h)))));
+        assertEq(a, d.SWITCHED_TAC_MAINNET());
+        assertEq(uint160(a) >> 112, 0, "twelve leading zero hex digits");
     }
 
     function test_anotherCompileIsRefused() public {
