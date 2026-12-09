@@ -56,7 +56,7 @@ def main():
     checks = output["contracts"][HARNESS]["SettlementHalmos"]
     names = sorted(item["name"] for item in checks["abi"] if item.get("type")=="function")
     assert len(names)==10 and all(n.startswith("check_") for n in names)
-    report = {"source_commit":"d26310b301a38dbaf3d936671218566ec77bcf45",
+    report = {"source_commit":json.loads((ROOT/"source-lock.json").read_text())["current_tacit"],
         "compiler":version,"optimizer_runs":200,"via_ir":True,"evm_version":"prague",
         "compile_status":"pass","source_sha256":hashes,"checks":names,
         "check_count":len(names),"symbolic_execution":"not run",

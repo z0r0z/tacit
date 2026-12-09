@@ -1,0 +1,382 @@
+{
+  "schema_version": 1,
+  "source_commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+  "plonky3_commit": "0d803737b681774186cd283b1fd2d8e493655c82",
+  "postcard_version": "1.2.0",
+  "postcard_crate_sha256": "5431b3dcfdf6d1985c87d11f267a171c0dec0a8cd544c6727b747d36365f1fca",
+  "serde_version": "1.0.229",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "cases": {
+    "u32": 66370,
+    "u64": 66370,
+    "monty": 320,
+    "shape": 24
+  },
+  "total_comparisons": 133084,
+  "mismatch_count": 0,
+  "mismatches": [],
+  "integer_exhaustion": "For each of u32 and u64: every 0-, 1-, and 2-byte input; additional longer boundary/suffix/overlong/truncated/overflow cases.",
+  "full_values": [
+    {
+      "siblings": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "bytes": 74719,
+      "payload_sha256": "4aef4cd9dd5bb15b2f7c3b45ff93bcaa9122d4ddd7d86c9a992dc3168452807b",
+      "seed": 1
+    },
+    {
+      "siblings": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "bytes": 74943,
+      "payload_sha256": "7ff6db940a646134f03fe0dbb336e36bc20a455708885327112e9e69228cfd05",
+      "seed": 2
+    },
+    {
+      "siblings": [
+        127,
+        127,
+        127,
+        127,
+        127,
+        127,
+        127
+      ],
+      "bytes": 103167,
+      "payload_sha256": "77677e91af69159a8f8c0503b2d46699cf0a4f9089a09324a6f7afeefe712d6e",
+      "seed": 3
+    },
+    {
+      "siblings": [
+        128,
+        128,
+        128,
+        128,
+        128,
+        128,
+        128
+      ],
+      "bytes": 103398,
+      "payload_sha256": "6e463fed3d434bdae82706f5aa7633ce977fa75df7d6ba0c46fa5eaac8ab3f8b",
+      "seed": 4
+    },
+    {
+      "siblings": [
+        420,
+        420,
+        420,
+        420,
+        330,
+        240,
+        180
+      ],
+      "bytes": 152486,
+      "payload_sha256": "37b8f90450af1160e2260d7af53a22990d31249c188a36cbfd423a1a58f064f1",
+      "seed": 5
+    },
+    {
+      "siblings": [
+        420,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "bytes": 88160,
+      "payload_sha256": "84a3c034227fc777d0bc108deddd0ec47f456541d6c6196cbc1a7daed38c6294",
+      "seed": 6
+    },
+    {
+      "siblings": [
+        0,
+        420,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "bytes": 88160,
+      "payload_sha256": "88b62fa1a0f0b210fa42bb0c5990796443442bc294143a95663cb1e7c6d3967f",
+      "seed": 7
+    },
+    {
+      "siblings": [
+        0,
+        0,
+        420,
+        0,
+        0,
+        0,
+        0
+      ],
+      "bytes": 88160,
+      "payload_sha256": "8a8227951788bed30fd07dc08b9f3aa55a4552c86f9d871a05e1e4cdba3ac3ef",
+      "seed": 8
+    },
+    {
+      "siblings": [
+        0,
+        0,
+        0,
+        420,
+        0,
+        0,
+        0
+      ],
+      "bytes": 88160,
+      "payload_sha256": "b99475a5eed0db85712ed32e2333ff1ffbb63565f233936ddd4d3a10f9bb7ec4",
+      "seed": 9
+    },
+    {
+      "siblings": [
+        0,
+        0,
+        0,
+        0,
+        330,
+        0,
+        0
+      ],
+      "bytes": 85280,
+      "payload_sha256": "aee58ce9c55c81a4a8d052f1334a48750655401c1c602d7d08cf5b6d4a1dd11b",
+      "seed": 10
+    },
+    {
+      "siblings": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        240,
+        0
+      ],
+      "bytes": 82400,
+      "payload_sha256": "8da0e622e0bb3a70c8db2474e22df81aaf067488dc20154a983c45088562de8f",
+      "seed": 11
+    },
+    {
+      "siblings": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        180
+      ],
+      "bytes": 80480,
+      "payload_sha256": "a29634f6710f3ebef523f68b01ed24c6256761d9929f2a8cce7c567b54d643ea",
+      "seed": 12
+    },
+    {
+      "siblings": [
+        380,
+        371,
+        172,
+        86,
+        295,
+        130,
+        170
+      ],
+      "bytes": 126053,
+      "payload_sha256": "4046ad17cb727f8c33d017330c1a99196bd5fc2431661fad005a5d08ab114eb3",
+      "seed": 13
+    },
+    {
+      "siblings": [
+        89,
+        132,
+        104,
+        242,
+        129,
+        69,
+        168
+      ],
+      "bytes": 104579,
+      "payload_sha256": "b37e26932b1de835e24b0f2160f8f1f516302a71c98652859ff94c15039dbe31",
+      "seed": 14
+    },
+    {
+      "siblings": [
+        89,
+        236,
+        372,
+        354,
+        168,
+        192,
+        59
+      ],
+      "bytes": 121764,
+      "payload_sha256": "d6df48bfb94fccb1d1f433f2aef24a688d04cb39a6b64779a9be37d2da47f6b2",
+      "seed": 15
+    },
+    {
+      "siblings": [
+        22,
+        323,
+        397,
+        218,
+        308,
+        35,
+        133
+      ],
+      "bytes": 120676,
+      "payload_sha256": "0ee5e843b4c440b75a658cd4b800460f09db6cdb9dbd1b7467fc8c9f18a08f84",
+      "seed": 16
+    },
+    {
+      "siblings": [
+        281,
+        208,
+        205,
+        371,
+        178,
+        46,
+        88
+      ],
+      "bytes": 118788,
+      "payload_sha256": "125cada20f5bb7e15e119cef6360def529d3e29990613d09d2cec4fa1891e3c1",
+      "seed": 17
+    },
+    {
+      "siblings": [
+        200,
+        122,
+        354,
+        139,
+        128,
+        1,
+        77
+      ],
+      "bytes": 107395,
+      "payload_sha256": "f613eabe6c1cb97fec25c07989ce189132b2276e1f59e0a0f52da816a81c0e27",
+      "seed": 18
+    },
+    {
+      "siblings": [
+        121,
+        170,
+        198,
+        65,
+        326,
+        80,
+        68
+      ],
+      "bytes": 107618,
+      "payload_sha256": "c1963259764c9c089b825d615124256a585b2d7edd4e1f14ab3832b4f8c105fd",
+      "seed": 19
+    },
+    {
+      "siblings": [
+        96,
+        138,
+        138,
+        347,
+        74,
+        65,
+        160
+      ],
+      "bytes": 107299,
+      "payload_sha256": "b7a2a831eafc6aa7b84eab5954b71603a2b1f11fc3291caf89f2389037a63552",
+      "seed": 20
+    },
+    {
+      "siblings": [
+        217,
+        77,
+        201,
+        207,
+        94,
+        188,
+        33
+      ],
+      "bytes": 107267,
+      "payload_sha256": "005ddb387d35a719e46fd9a481382a566d8994c1b56cd2fa6eefdedcb062999a",
+      "seed": 21
+    },
+    {
+      "siblings": [
+        19,
+        276,
+        32,
+        89,
+        177,
+        108,
+        31
+      ],
+      "bytes": 98145,
+      "payload_sha256": "3a621341533cb3cec7cd830d04f5739f6881ad9dd5ff4d72132768b6ced3c3e0",
+      "seed": 22
+    },
+    {
+      "siblings": [
+        346,
+        153,
+        410,
+        78,
+        49,
+        176,
+        80
+      ],
+      "bytes": 116067,
+      "payload_sha256": "48db897df05fca11a9dfe02e2bdf7c2a36cfafe9be00a7861b5e09d5d0e3b61c",
+      "seed": 23
+    },
+    {
+      "siblings": [
+        205,
+        298,
+        20,
+        266,
+        75,
+        225,
+        8
+      ],
+      "bytes": 109827,
+      "payload_sha256": "1bff6d460190dbd74fdd4a52d8f9571746d1b20498af982add53f44088a145b1",
+      "seed": 24
+    }
+  ],
+  "full_value_bytes": 2454991,
+  "source_sha256": {
+    "contracts/starfish/spend/src/lib.rs": "e68d64965d6752a8d5038cb954f62efee714832203e623a41e8608df6e529087",
+    "contracts/starfish/spend/src/shape.rs": "0c4cf76684e21cb0fa696e3cad348cbc37705f2c04f4dce17de1376f386900f3",
+    "contracts/starfish/spend/Cargo.lock": "7bef36acc27610ac2fb5632f8cdf4d992641f0958fa408716f9c796184d27552",
+    "contracts/starfish/vendor/p3-uni-stark/src/proof.rs": "73aa8cd250bdd7ebc8045bbdbcea883d79a391dd44a22be46a733765e3932aec"
+  },
+  "external_source_sha256": {
+    "Plonky3/monty-31/src/monty_31.rs": "9dc94f4efc95bae46ffd9d0faaeb13ccd2302295a785bb2a747d44dd49e94f4b",
+    "Plonky3/field/src/extension/mod.rs": "1e42f4af982a758f9027898e1c17553384ed0a1cd0894b0f704e9ee2eb3ca9c9",
+    "Plonky3/field/src/extension/quintic_extension.rs": "2c861109598a9077138f34e1cf6b47ef89795017eefc0968e40f986e7503fe74",
+    "Plonky3/util/src/array_serialization.rs": "7c56da348cc20f744927d8c4a8c21e7261cfe98835ecfb4417c46c37e8447b69",
+    "Plonky3/fri/src/proof.rs": "9c6efe2f05ec8f89f43ea1f2e706bf0fd826d9191d20d12b24ea2da10ad494a6",
+    "Plonky3/symmetric/src/hash.rs": "ec1a96e8d32d8a5ff9ee2b0a308eed4c38e6f7a57d17d1b1081e741ebe29fb77",
+    "Plonky3/merkle-tree/src/pruning.rs": "36e29db0c96cc0b8bb0b63ee73ce8087e3057e8fc76fc242aa72326a7aed475a",
+    "Plonky3/merkle-tree/src/hiding_mmcs.rs": "eabea5b76c22d873ac9ce6ed2e268981cbc9d050674e8206ea0080fb536dcafa",
+    "postcard/src/de/deserializer.rs": "2abb1ad40696e520fa76e97fd94578142db9a3104512ba42df467fb2a5ad948e",
+    "postcard/src/ser/serializer.rs": "e8ac1136c617d622e8897a0469295605239d1000f772cafa0d64f18e1a52e5bc",
+    "postcard/src/varint.rs": "ad118283a0e28ab667244652e935e086360e6175e3a910f26cf54045dc72cd9e"
+  },
+  "harness_lock_sha256": "b17e6b4b0b2ce9a0a02a3230962a38d753fd87ba97f547364e0d0bc37c9ebc8f",
+  "input_sha256": "f38dc9e4e426d6b6e01032b9cbb4545f44ca3d92a1ed5d22a5f01e72aadce8ce",
+  "expected_output_sha256": "d925ffc8faf8ec64d1c99243d7469b0191d9b7e378540b7061873079a38e851d",
+  "lean_output_sha256": "d925ffc8faf8ec64d1c99243d7469b0191d9b7e378540b7061873079a38e851d",
+  "scope": "Finite execution evidence: actual pinned Postcard and Monty31 primitives, canonical full Proof<Config> Serde plus actual shape::holds/encoded_len/read, and Lean full-payload parser in 32- and 64-bit modes. Canonical full values are synthetic shape-conforming containers; no cryptographic validity or proof verification. The universal Rust/Serde-to-Lean refinement and allocation behavior remain unproved."
+}

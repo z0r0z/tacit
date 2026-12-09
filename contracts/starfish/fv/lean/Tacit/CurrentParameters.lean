@@ -188,7 +188,7 @@ theorem member_floor (t : Term) (h : t ∈ allDktTerms) :
 theorem member_multiplicity (t : Term) (h : t ∈ allDktTerms) : 3 ≤ t.m :=
   valid_multiplicity t (certificate_requires_geometry t 112 (member_floor t h))
 
-/-- Enforced batching caps are 544, 64, 544, 544 stripes, respectively. -/
+/-- Assumed batching sizing caps are 544, 64, 544, 544 stripes; native enforcement is separate. -/
 theorem batching_curve_degrees : batchingTerms.map Term.curve =
     [curveDegree 544, curveDegree 64, curveDegree 544, curveDegree 544] := by decide
 
@@ -242,14 +242,14 @@ theorem batchingTerms_minimum : batchingTerms.all (fun t => certificate t 116) =
 /-- The 77 line expressions satisfy the direct line gate as well as the raw floor. -/
 theorem line_floor_112 : lineTerms.all (fun t => lineCertificate t 112) = true := by decide
 
-/-- Explicit finite interpolation witnesses for the four enforced stripe caps. -/
+/-- Explicit finite interpolation witnesses for the four assumed stripe sizing caps. -/
 theorem curve_interpolation_surplus : curveTerms.all (fun t => decide (CurveGeometry t)) = true := by decide
 
 /-- Both sides of the conservative curve floors; H is independently justified. -/
 theorem curve_floors_exact : curveTerms.all (fun t =>
     curveCertificate t t.floor && !(curveCertificate t (t.floor+1))) = true := by decide
 
-/-- Sufficient curve arithmetic clears 112 at every enforced stripe cap. -/
+/-- Sufficient curve arithmetic clears 112 at every assumed stripe sizing cap. -/
 theorem curve_floor_112 : curveTerms.all (fun t => curveCertificate t 112) = true := by decide
 
 /-- The current source H fails THIS sufficient interpolation test. This does

@@ -1,4 +1,4 @@
-/workspace/scratch/2162f1931c11/tacit-round3/contracts/starfish/fv/lean/.cache/tools/solc-0.8.39 --base-path /workspace/scratch/2162f1931c11/tacit-round3 --via-ir --optimize --optimize-runs 200 --evm-version prague --metadata-hash none --no-cbor-metadata --combined-json abi,bin,bin-runtime,storage-layout solady/=contracts/lib/solady/src/ contracts/starfish/fv/lean/symbolic/TacitRound3Solvency.t.sol
+/workspace/scratch/2162f1931c11/tacit-round4/contracts/starfish/fv/lean/.cache/tools/solc-0.8.39 --base-path /workspace/scratch/2162f1931c11/tacit-round4 --via-ir --optimize --optimize-runs 200 --evm-version prague --metadata-hash none --no-cbor-metadata --combined-json abi,bin,bin-runtime,storage-layout solady/=contracts/lib/solady/src/ contracts/starfish/fv/lean/symbolic/TacitRound3Solvency.t.sol
 Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
    --> contracts/lib/solady/src/tokens/ERC20.sol:149:9:
     |

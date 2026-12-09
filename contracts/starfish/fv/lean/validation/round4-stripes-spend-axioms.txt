@@ -1,0 +1,57 @@
+'Tacit.StripeBounds.stripe_area_positive' does not depend on any axioms
+'Tacit.StripeBounds.total_stripes_cons' depends on axioms: [propext, Quot.sound]
+'Tacit.StripeBounds.aligned_area_reconstruction' depends on axioms: [propext, Quot.sound]
+'Tacit.StripeBounds.aligned_sum_shift' depends on axioms: [propext, Quot.sound]
+'Tacit.StripeBounds.unaligned_sum_shift_can_differ' does not depend on any axioms
+'Tacit.StripeBounds.padded_area_is_aligned' depends on axioms: [propext]
+'Tacit.StripeBounds.padded_area_ceil_formula' depends on axioms: [propext, Quot.sound]
+'Tacit.StripeBounds.padded_area_covers_cells' depends on axioms: [propext, Quot.sound]
+'Tacit.StripeBounds.per_round_padding_changes_cardinality' does not depend on any axioms
+'Tacit.StripeBounds.declared_caps' does not depend on any axioms
+'Tacit.StripeBounds.recorded_runtime_inventory' does not depend on any axioms
+'Tacit.StripeBounds.empty_registry_rejected' does not depend on any axioms
+'Tacit.StripeBounds.accepted_shape_well_formed' depends on axioms: [propext]
+'Tacit.StripeBounds.accepted_shape_cap' depends on axioms: [propext]
+'Tacit.StripeBounds.over_cap_shape_rejected' depends on axioms: [propext, Quot.sound]
+'Tacit.StripeBounds.registry_member_accepted' depends on axioms: [propext, Quot.sound]
+'Tacit.StripeBounds.registry_member_cap' depends on axioms: [propext, Quot.sound]
+'Tacit.StripeBounds.registry_member_sum_shift' depends on axioms: [propext, Quot.sound]
+'Tacit.StripeBounds.covered_shape_cap' depends on axioms: [propext, Quot.sound]
+'Tacit.StripeBounds.curve_degree_monotone' depends on axioms: [propext, Quot.sound]
+'Tacit.StripeBounds.cap_curves_use_cap_degree' does not depend on any axioms
+'Tacit.StripeBounds.cap_curves_have_interpolation_surplus' does not depend on any axioms
+'Tacit.StripeBounds.cap_curve_floors' does not depend on any axioms
+'Tacit.StripeBounds.cap_curve_floors_exact' does not depend on any axioms
+'Tacit.StripeBounds.cap_curves_clear_112' does not depend on any axioms
+'Tacit.StripeBounds.cap_implies_batch_budget' depends on axioms: [propext, Quot.sound]
+'Tacit.StripeBounds.covered_shape_batch_budget' depends on axioms: [propext, Quot.sound]
+'Tacit.StripeBounds.accepted_shape_batch_budget' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendSecurity.pinned_opening_count' does not depend on any axioms
+'Tacit.SpendSecurity.hiding_height_and_rate' does not depend on any axioms
+'Tacit.SpendSecurity.conservative_field_cardinality' does not depend on any axioms
+'Tacit.SpendSecurity.chunked_deep_factor' does not depend on any axioms
+'Tacit.SpendSecurity.candidate_range_exact' does not depend on any axioms
+'Tacit.SpendSecurity.candidates_satisfy_geometry' does not depend on any axioms
+'Tacit.SpendSecurity.current_report_clears_109' does not depend on any axioms
+'Tacit.SpendSecurity.current_report_fails_110' does not depend on any axioms
+'Tacit.SpendSecurity.no_candidate_clears_110' does not depend on any axioms
+'Tacit.SpendSecurity.current_report_query_binds' does not depend on any axioms
+'Tacit.SpendSecurity.current_optimum_exact' does not depend on any axioms
+'Tacit.SpendSecurity.current_term_floors' does not depend on any axioms
+'Tacit.SpendSecurity.zero_credit_report_clears_89' does not depend on any axioms
+'Tacit.SpendSecurity.no_zero_credit_candidate_clears_90' does not depend on any axioms
+'Tacit.SpendSecurity.zero_credit_query_binds' does not depend on any axioms
+'Tacit.SpendSecurity.zero_credit_optimum_exact' does not depend on any axioms
+'Tacit.SpendSecurity.bciks_report_clears_96' does not depend on any axioms
+'Tacit.SpendSecurity.no_bciks_candidate_clears_97' does not depend on any axioms
+'Tacit.SpendSecurity.bciks_batch_binds' does not depend on any axioms
+'Tacit.SpendSecurity.bciks_optimum_exact' does not depend on any axioms
+'Tacit.SpendSecurity.credited_query_denominator' depends on axioms: [propext]
+'Tacit.SpendSecurity.list_geometry_valid' does not depend on any axioms
+'Tacit.SpendSecurity.source_list_size_conservative' does not depend on any axioms
+'Tacit.SpendSecurity.curve_interpolation_geometry' does not depend on any axioms
+'Tacit.SpendSecurity.curve_challenge_degree_ceilings' does not depend on any axioms
+'Tacit.SpendSecurity.curve_dimension_surpluses' does not depend on any axioms
+'Tacit.SpendSecurity.actual_agreement_covers_curve_threshold' does not depend on any axioms
+'Tacit.SpendSecurity.finite_curve_count_below_source_charge' does not depend on any axioms
+'Tacit.SpendSecurity.batch_line_H_has_no_surplus' does not depend on any axioms

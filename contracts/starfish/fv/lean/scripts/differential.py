@@ -120,7 +120,7 @@ def run() -> None:
         if r != l:
             raise AssertionError(f"mismatch at case {index}: {cases[index]}, Rust={r}, Lean={l}")
     result = {
-        "source_commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
+        "source_commit": json.loads((HERE/"source-lock.json").read_text())["current_tacit"],
         "source": "contracts/starfish/block/src/lib.rs",
         "source_sha256": hashlib.sha256(text.encode()).hexdigest(),
         "extracted_harness_sha256": hashlib.sha256(model.encode()).hexdigest(),

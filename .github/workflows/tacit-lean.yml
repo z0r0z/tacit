@@ -1,4 +1,4 @@
-name: Tacit V2 Lean round-three bridges
+name: Tacit V2 Lean round-four bridges
 
 on:
   push:
@@ -11,6 +11,13 @@ on:
       - 'contracts/starfish/src/TacitBlocksV2.sol'
       - 'contracts/starfish/src/TacitV2Hasher.sol'
       - 'contracts/starfish/programs/pins.json'
+      - 'contracts/starfish/programs/pins.sh'
+      - 'contracts/starfish/programs/check-entry-code.py'
+      - 'contracts/starfish/programs/check-binding.py'
+      - 'contracts/starfish/programs/ziren-entry.sh'
+      - 'contracts/starfish/fv/ziren/frontrun.py'
+      - 'contracts/starfish/test/fixtures/ziren-streaming-entry.hex'
+      - 'docs/QUANTUM-STATUS.md'
       - 'contracts/starfish/src/ZirenBlockVerifier.sol'
       - 'contracts/starfish/src/zk/**'
       - 'contracts/starfish/fv/ziren/params.py'
@@ -28,6 +35,13 @@ on:
       - 'contracts/starfish/src/TacitBlocksV2.sol'
       - 'contracts/starfish/src/TacitV2Hasher.sol'
       - 'contracts/starfish/programs/pins.json'
+      - 'contracts/starfish/programs/pins.sh'
+      - 'contracts/starfish/programs/check-entry-code.py'
+      - 'contracts/starfish/programs/check-binding.py'
+      - 'contracts/starfish/programs/ziren-entry.sh'
+      - 'contracts/starfish/fv/ziren/frontrun.py'
+      - 'contracts/starfish/test/fixtures/ziren-streaming-entry.hex'
+      - 'docs/QUANTUM-STATUS.md'
       - 'contracts/starfish/src/ZirenBlockVerifier.sol'
       - 'contracts/starfish/src/zk/**'
       - 'contracts/starfish/fv/ziren/params.py'
@@ -68,5 +82,7 @@ jobs:
           rustup override set 1.100.1
       - name: Prepare pinned symbolic compiler inputs
         run: python3 scripts/setup_symbolic.py
+      - name: Prepare pinned runtime hash checker
+        run: python3 scripts/setup_pin_checker.py
       - name: Clean proofs, audit, source checks, comparisons and specification compilation
-        run: python3 scripts/validate.py --clean --fetch-external --solc "$PWD/.cache/tools/solc-0.8.39"
+        run: python3 scripts/validate.py --clean --fetch-external --solc "$PWD/.cache/tools/solc-0.8.39" --cast "$PWD/.cache/tools/cast-v1.10.1"

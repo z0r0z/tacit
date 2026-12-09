@@ -389,7 +389,7 @@ def run(source_dir):
     t,e=dkt_term('calculator/mix/private/21',k,n,1)
     assert abs(Decimal(e['raw_bits'])-Decimal(str(dict(independent_rows)['final mix'])))<Decimal('1e-10')
     independent_terms.append(t); independent_evidence.append(e)
-    # Show actual smaller stripe counts without confusing them with enforced caps.
+    # Show actual smaller stripe counts without confusing them with assumed sizing caps.
     stripe_sensitivity=[]
     for batch in batches:
         for stripes in sorted(set([6,24,32,64,batch['stripes']])):
@@ -487,7 +487,7 @@ def lean_fixture(data):
       '/-- A current certificate entails theorem-side admissibility for that member. -/',
       'theorem member_multiplicity (t : Term) (h : t ∈ allDktTerms) : 3 ≤ t.m :=',
       '  valid_multiplicity t (certificate_requires_geometry t 112 (member_floor t h))', '',
-      '/-- Enforced batching caps are 544, 64, 544, 544 stripes, respectively. -/',
+      '/-- Assumed batching sizing caps are 544, 64, 544, 544 stripes; native enforcement is separate. -/',
       'theorem batching_curve_degrees : batchingTerms.map Term.curve =',
       '    [curveDegree 544, curveDegree 64, curveDegree 544, curveDegree 544] := by decide', '',
       '/-- Interleaving is not an additional factor in the bound; these are row domains. -/',
@@ -516,12 +516,12 @@ def lean_fixture(data):
     lines += [
       '/-- The 77 line expressions satisfy the direct line gate as well as the raw floor. -/',
       'theorem line_floor_112 : lineTerms.all (fun t => lineCertificate t 112) = true := by decide', '',
-      '/-- Explicit finite interpolation witnesses for the four enforced stripe caps. -/',
+      '/-- Explicit finite interpolation witnesses for the four assumed stripe sizing caps. -/',
       'theorem curve_interpolation_surplus : curveTerms.all (fun t => decide (CurveGeometry t)) = true := by decide', '',
       '/-- Both sides of the conservative curve floors; H is independently justified. -/',
       'theorem curve_floors_exact : curveTerms.all (fun t =>',
       '    curveCertificate t t.floor && !(curveCertificate t (t.floor+1))) = true := by decide', '',
-      '/-- Sufficient curve arithmetic clears 112 at every enforced stripe cap. -/',
+      '/-- Sufficient curve arithmetic clears 112 at every assumed stripe sizing cap. -/',
       'theorem curve_floor_112 : curveTerms.all (fun t => curveCertificate t 112) = true := by decide', '',
       '/-- The current source H fails THIS sufficient interpolation test. This does',
       'not prove that no different construction can achieve a smaller H. -/',

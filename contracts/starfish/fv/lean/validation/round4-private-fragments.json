@@ -1,0 +1,79 @@
+[
+  {
+    "path": "crates/pcs/src/whir/zk.rs",
+    "marker": "ZK_MASK_COORDS",
+    "first_line": 108,
+    "last_line": 108,
+    "sha256": "6d34916346288bde691f910667fbcd3cc4eb528c83563c4feaec0d21754d4c96"
+  },
+  {
+    "path": "crates/pcs/src/whir/zk.rs",
+    "marker": "INPUT_MASK_ROWS",
+    "first_line": 112,
+    "last_line": 112,
+    "sha256": "c2a7a3562bff9cd5cc30623990e60187594e433fc6c9220725662c3adad5edb6"
+  },
+  {
+    "path": "crates/pcs/src/zk_mask.rs",
+    "marker": "ZK_MASK_CELLS",
+    "first_line": 65,
+    "last_line": 65,
+    "sha256": "334ef00bfcee0282b160abc736766d69b3ec98bf5e638755ce443da5261300ad"
+  },
+  {
+    "path": "crates/pcs/src/whir/zk.rs",
+    "marker": "pub struct ZkStage {",
+    "first_line": 134,
+    "last_line": 144,
+    "sha256": "e93155ab5d45ad65b275fa84c4df52812077763bf27b0eb25652602dc0284acf"
+  },
+  {
+    "path": "crates/pcs/src/whir/zk.rs",
+    "marker": "impl ZkStage {",
+    "first_line": 146,
+    "last_line": 193,
+    "sha256": "8df541b2ccc396c95664eaa6f181bb1da168b901f83c0198f3ee08ea1a70463a"
+  },
+  {
+    "path": "crates/pcs/src/whir/zk.rs",
+    "marker": "pub fn region_cells(",
+    "first_line": 116,
+    "last_line": 118,
+    "sha256": "b40cfa898b3c351dd3a3547ad329ea1f6412c809d9ee689567c65033ff877e92"
+  },
+  {
+    "path": "crates/pcs/src/whir/zk.rs",
+    "marker": "pub fn zk_seeds(",
+    "first_line": 123,
+    "last_line": 125,
+    "sha256": "3cf44b66a906cc3271a472fc6fcc3575a3c296fae5a6ae9c0d40457ebc07ce0f"
+  },
+  {
+    "path": "crates/pcs/src/whir/zk.rs",
+    "marker": "fn ceil_log2(",
+    "first_line": 195,
+    "last_line": 197,
+    "sha256": "463d11a8ce51a6f30ef5dc596424b32fb35630c1fefba785f75cd921ddbdb3a3"
+  },
+  {
+    "path": "crates/pcs/src/whir/zk.rs",
+    "marker": "pub(crate) fn zk_stages_unchecked(",
+    "first_line": 216,
+    "last_line": 268,
+    "sha256": "2e2535889a01bd81197566864e868de771b389c4eb41ff7595710a0dc42a9bfd"
+  },
+  {
+    "path": "crates/pcs/src/whir/zk.rs",
+    "marker": "fn fold_low_bits(",
+    "first_line": 356,
+    "last_line": 365,
+    "sha256": "856eda12e130f63f0b14930f38957bbeeb8b7acd5566f69babe2076c8dd30f4e"
+  },
+  {
+    "path": "crates/pcs/src/whir/zk.rs",
+    "marker": "pub fn bits_per_query_johnson_at(",
+    "first_line": 1624,
+    "last_line": 1626,
+    "sha256": "1bff100773180b1f09dc62a14f2c580562dffdbb177f46bdec3fb90da51733b6"
+  }
+]

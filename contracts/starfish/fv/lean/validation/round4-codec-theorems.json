@@ -1,0 +1,256 @@
+{
+  "theorem_count": 49,
+  "custom_axioms": 0,
+  "logical_axioms_used": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "theorems": [
+    {
+      "name": "Tacit.ByteCodec.varint_nonempty",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 34
+    },
+    {
+      "name": "Tacit.ByteCodec.encodeVar_length",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 37
+    },
+    {
+      "name": "Tacit.ByteCodec.encodeVar_decodes",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 48
+    },
+    {
+      "name": "Tacit.ByteCodec.varint_minimum_unique",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 65
+    },
+    {
+      "name": "Tacit.ByteCodec.varint_minimum",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 102
+    },
+    {
+      "name": "Tacit.ByteCodec.varint_canonical_of_length",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 107
+    },
+    {
+      "name": "Tacit.ByteCodec.scanVar_sound",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 128
+    },
+    {
+      "name": "Tacit.ByteCodec.scanVar_complete",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 155
+    },
+    {
+      "name": "Tacit.ByteCodec.scanVar_roundtrip",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 171
+    },
+    {
+      "name": "Tacit.ByteCodec.unterminated_rejected",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 177
+    },
+    {
+      "name": "Tacit.ByteCodec.readUnsigned_sound",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 193
+    },
+    {
+      "name": "Tacit.ByteCodec.scan_empty_rejected",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 209
+    },
+    {
+      "name": "Tacit.ByteCodec.scan_no_fuel_rejected",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 212
+    },
+    {
+      "name": "Tacit.ByteCodec.read_overflow_rejected",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 214
+    },
+    {
+      "name": "Tacit.ByteCodec.atom_minimum_unique",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 241
+    },
+    {
+      "name": "Tacit.ByteCodec.parsed_minimum",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 248
+    },
+    {
+      "name": "Tacit.ByteCodec.parsed_unique_of_length",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 260
+    },
+    {
+      "name": "Tacit.ByteCodec.canonical_parses",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 276
+    },
+    {
+      "name": "Tacit.ByteCodec.parsed_append",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 286
+    },
+    {
+      "name": "Tacit.ByteCodec.parsed_length_accounting",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 293
+    },
+    {
+      "name": "Tacit.ByteCodec.monty_roundtrip",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 309
+    },
+    {
+      "name": "Tacit.ByteCodec.accepted_monty_canonical",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 314
+    },
+    {
+      "name": "Tacit.ByteCodec.monty_rejects_alias",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 328
+    },
+    {
+      "name": "Tacit.ByteCodec.monty_rejects_wrong_width",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 332
+    },
+    {
+      "name": "Tacit.SpendByteCodec.layoutLen_append",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 53
+    },
+    {
+      "name": "Tacit.SpendByteCodec.layoutLen_repeat",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 61
+    },
+    {
+      "name": "Tacit.SpendByteCodec.layoutLen_vector",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 67
+    },
+    {
+      "name": "Tacit.SpendByteCodec.layoutLen_rawVector",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 72
+    },
+    {
+      "name": "Tacit.SpendByteCodec.layoutLen_joined",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 76
+    },
+    {
+      "name": "Tacit.SpendByteCodec.fits_length",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 82
+    },
+    {
+      "name": "Tacit.SpendByteCodec.payload_length",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 89
+    },
+    {
+      "name": "Tacit.SpendByteCodec.multiproof_layout_length",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 131
+    },
+    {
+      "name": "Tacit.SpendByteCodec.spend_layout_length",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 136
+    },
+    {
+      "name": "Tacit.SpendByteCodec.canonical_size",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 154
+    },
+    {
+      "name": "Tacit.SpendByteCodec.accepted_wire_unique",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 184
+    },
+    {
+      "name": "Tacit.SpendByteCodec.canonical_wire_parses",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 189
+    },
+    {
+      "name": "Tacit.SpendByteCodec.canonical_wire_accepted",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 192
+    },
+    {
+      "name": "Tacit.SpendByteCodec.accepted_slice_unique",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 198
+    },
+    {
+      "name": "Tacit.SpendByteCodec.extra_bytes_rejected",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 208
+    },
+    {
+      "name": "Tacit.SpendByteCodec.accepted_wire_injective",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 215
+    },
+    {
+      "name": "Tacit.SpendByteParser.readItem_sound",
+      "file": "Tacit/SpendByteParser.lean",
+      "line": 48
+    },
+    {
+      "name": "Tacit.SpendByteParser.readLayout_sound",
+      "file": "Tacit/SpendByteParser.lean",
+      "line": 88
+    },
+    {
+      "name": "Tacit.SpendByteParser.readItem_roundtrip",
+      "file": "Tacit/SpendByteParser.lean",
+      "line": 113
+    },
+    {
+      "name": "Tacit.SpendByteParser.readLayout_roundtrip",
+      "file": "Tacit/SpendByteParser.lean",
+      "line": 127
+    },
+    {
+      "name": "Tacit.SpendByteParser.encode_injective_for_layout",
+      "file": "Tacit/SpendByteParser.lean",
+      "line": 145
+    },
+    {
+      "name": "Tacit.SpendByteParser.accepted_parser_canonical",
+      "file": "Tacit/SpendByteParser.lean",
+      "line": 157
+    },
+    {
+      "name": "Tacit.SpendByteParser.raw_truncation_rejected",
+      "file": "Tacit/SpendByteParser.lean",
+      "line": 167
+    },
+    {
+      "name": "Tacit.SpendByteParser.tag_mismatch_rejected",
+      "file": "Tacit/SpendByteParser.lean",
+      "line": 171
+    },
+    {
+      "name": "Tacit.SpendByteParser.count_mismatch_rejected",
+      "file": "Tacit/SpendByteParser.lean",
+      "line": 176
+    }
+  ]
+}
