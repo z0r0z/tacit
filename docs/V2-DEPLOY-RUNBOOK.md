@@ -123,6 +123,7 @@ The SP1 leg's code scan reads bytes and can fail closed on a verifier whose meta
 
 ## Operating notes from the outside review (status of its Low and Informational items)
 
+- **Measured prover cost (L-1), SP1 leg, overflow-checks on, 64-core box.** Execution: 12.6M instructions per spend (16 spends 201M, 45 spends 566M; 9 s and 16 s to execute). Compressed CPU proof of a 16-spend block: 1730 s (program key 0x00be99d1...ec697). The 45-spend proof was started and stopped after about 10 minutes: it was NOT measured. Cost is linear in spends, so the estimate is about 80 minutes on CPU, which is why a 45-spend block must be proved on GPU (or split). The 16-forced-entries-failing-late case and the Ziren leg were NOT measured (no Ziren prover on this box). MAX_SPENDS stays 45 until the GPU numbers exist.
 - **The node's request slots (L-2, I-3).** The node reads at most `readers` (256) request bodies at once, 4 per client, and 16 more
   for the machine itself (the leader), counted apart. A slow-body flood needs 64 distinct client identities, each holding its
   slots for `body_time` at most. Put an edge in front that buffers whole bodies before forwarding (nginx and Render's edge do); no
