@@ -97,3 +97,14 @@ test('demo data is labelled and self-consistent', () => {
   assert.equal(C.totals(d.rows).blocks, d.height);
   assert.equal(d.assets.length, 4);
 });
+
+test('cap meter, stage and leg pips', () => {
+  assert.equal(C.capPct(5n * 10n ** 8n, 10n * 10n ** 8n), 50);
+  assert.equal(C.capPct(1n, (1n << 64n) - 1n), 0);
+  assert.equal(C.capPct(20n, 10n), 100);
+  assert.equal(C.capPct(5n, 0n), 0);
+  assert.equal(C.stageOf({ waiting: 0, live: { state: 'ok', age: 10 } }), 3);
+  assert.equal(C.stageOf({ waiting: 2, live: { state: 'ok', age: 900 } }), 0);
+  assert.equal(C.stageOf({ waiting: 0, live: { state: 'slow', age: 5000 } }), -1);
+  assert.deepEqual(C.pipsOf([{ name: 'Ziren', enabled: true }, { name: 'SP1', enabled: false }]), [{ name: 'Ziren', lit: true }, { name: 'SP1', lit: false }]);
+});

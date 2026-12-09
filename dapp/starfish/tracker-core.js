@@ -166,6 +166,21 @@ export function chainState({ frozen, successor, dropping }) {
   return frozen ? 'frozen: exodus open' : retired ? 'retired: moved to a successor' : dropping ? 'verifier drop scheduled' : 'open';
 }
 
+
+// ---- view helpers
+export function capPct(inChain, cap) {       // share of a cap held, 0..100 (no cap or no value: 0)
+  if (cap == null || BigInt(cap) === U64_MAX || BigInt(cap) === 0n) return 0;
+  return Math.min(100, Number((BigInt(inChain) * 10000n) / BigInt(cap)) / 100);
+}
+// Which step of "how a block lands" is lit: 0 submitted (entries waiting in the queue), 3 landed (a block landed in the last minute), -1 idle.
+// Only public chain state can say this, so the two middle steps are never claimed.
+export function stageOf({ waiting, live }) {
+  if (live && live.state === 'ok' && live.age != null && live.age < 60) return 3;
+  return waiting > 0 ? 0 : -1;
+}
+// Both proof legs lit for a landed block: the chain lands a block only when every enabled leg accepted it.
+export const pipsOf = (legs) => legs.map((l) => ({ name: l.name, lit: !!l.enabled }));
+
 // ---- demo data (DEMO only, never mixed with chain reads)
 export function demoData(now = Math.floor(Date.now() / 1000)) {
   let s = 7; const rnd = () => ((s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
