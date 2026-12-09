@@ -227,10 +227,12 @@ If blocks stop for good (both legs' provers gone, or a verifier that refuses eve
 system no one runs. The exodus lets every unspent note leave with only hashes checked on
 Ethereum, at the rate of the last block, with no proof, no admin and no fee.
 
-1. **Freeze.** Anyone may call `freeze(stateBytes)`, once, when no block has landed for `EXODUS_AFTER` (30 days) and the oldest
-   queued entry no block has reached has been overdue (`queuedAt[queueDone] + FORCE_DELAY`) for all of `EXODUS_AFTER`. An idle chain
+1. **Freeze.** Anyone may call `freeze(stateBytes)`, once, when the oldest queued entry no block has reached has been overdue
+   (`queuedAt[queueDone] + FORCE_DELAY`) for `EXODUS_AFTER` (30 days), whatever has landed since (`lastLanded` is not read: a prover that lands a block now and then,
+   each time reading only the junk entries ahead of the one that waits, cannot keep it out of the exodus). An idle chain
    with an empty queue never freezes: whoever wants out queues a spend, and the chain freezes only if 30 days pass with that entry
-   unserved. No retirement is needed. The rule reads `queueDone` and `lastLanded` as landings leave them, so a landing that passes
+   unserved. No retirement is needed. The price: a flood of entries that the provers cannot read in 30 days (each entry costs its poster the gas of 64 KiB of calldata
+   or more; a landing may read as many overdue entries as its proof can carry, 16 being the least it must) freezes the chain, and the exodus is the way out for a chain that far behind. The rule reads `queueDone` as landings leave them, so a landing that passes
    entries over unread (the escape's skip, above) counts like any other; but each block of a run that passes entries over waits
    twice as long as the one before, and the fourth would wait 56 days, past `EXODUS_AFTER`. So the exodus answers a censoring prover
    too: one that keeps passing an entry over (posted again each time) gets three passes in a row, then the chain freezes 30 days
@@ -246,7 +248,7 @@ Ethereum, at the rate of the last block, with no proof, no admin and no fee.
    nullifier_key(spend)) (the spend relation's **Keys**); with no proof system, the owner shows the two halves' preimages it may
    show, the bind key and the nullifier key, so a copier who reads them in the mempool must not win. Neither spends a note: the spend
    key, whose hash the nullifier key is, never leaves the wallet. `commit(c)` may be sent at any time, before the freeze or after,
-   with `c = keccak256(abi.encode(lander, bind, nk, to))`: the landing contract's address, the bind key and the nullifier key as the
+   with `c = keccak256(abi.encode(chainid, lander, bind, nk, to))`: the chain id, the landing contract's address, the bind key and the nullifier key as the
    32-byte words the relation uses (eight KoalaBear elements, 4 bytes each, big-endian) and the address the notes will pay; the
    contract keeps the first time each `c` was sent. After the freeze, once `c` is `REVEAL_DELAY` (1 hour) old, `bind(bind, nk, to)`
    works the owner key out on chain (`ownerOf`), keeps the nullifier key (`nullifierKeyOf`) and binds the owner to `to`, which must not be zero, the contract or a token it holds. A bind whose commitment is earlier replaces a

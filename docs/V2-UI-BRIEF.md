@@ -120,7 +120,7 @@ Full spec: `docs/TACITBLOCKS-V2.md` (read "What it is", "Changed", "Forced spend
   durable address the user controls.
   The JS signatures are unchanged: `exodusCommitCall(to)`, `exodusCommitCalls(to, elsewhere)`, `exodusBindCall(to, elsewhere,
   reads)`, `exodusNullifiers()`, `exodusExitCalls(state, witnesses, bound, to)`. What they encode changed with the split keys: the
-  commitment is keccak256(abi.encode(lander, bindKey, nullifierKey, to)), the bind call is `bind(bytes32 bindKey, bytes32
+  commitment is keccak256(abi.encode(chainid, lander, bindKey, nullifierKey, to)), the bind call is `bind(bytes32 bindKey, bytes32
   nullifierKey, address to)` (100 bytes) and each exit note's rho is six words (`uint256[6]`). A bind reveals the bind key and the
   nullifier key, which spend nothing but link the seed's spends on every deployment: say so plainly in the recover screen.
 

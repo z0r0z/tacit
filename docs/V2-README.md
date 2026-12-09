@@ -1081,11 +1081,11 @@ TAC returns 7 days after it is left. There is no owner, and `turn` never reverts
 
 If the chain stops, notes must be able to leave with no leader, no proof system and no operator.
 
-1. **`freeze(state)`**: allowed once no block has landed for 30 days (`EXODUS_AFTER`) **and** the oldest unreached forced entry has
-   been overdue for all of it. An idle chain with an empty queue never freezes. It takes the full state bytes (checked against the
+1. **`freeze(state)`**: allowed once the oldest unreached forced entry has been overdue for 30 days (`EXODUS_AFTER`), **whatever
+   landed since** (a prover landing now and then, reading only entries ahead of it, cannot hold it out). An idle chain with an empty queue never freezes. It takes the full state bytes (checked against the
    state digest) and records the note root, note count and nullifier tree root and size, plus what the contract holds per asset.
    From then on `land`, `force` and `deposit` are closed for good. `reclaim` and `withdraw` still work.
-2. **`commit(c)`**: at any time, anyone records a hash commitment `keccak256(chain, bindKey, nullifierKey, to)`. It reveals nothing.
+2. **`commit(c)`**: at any time, anyone records a hash commitment `keccak256(abi.encode(block.chainid, chain, bindKey, nullifierKey, to))`. It reveals nothing.
 3. **`bind(bindKey, nullifierKey, to)`**: after the freeze and once the commitment is `REVEAL_DELAY` (1 hour) old, anyone may
    reveal it. This ties the owner key those keys give to the address `to`. The earliest commitment revealed holds the binding. A
    copier who sees the revealed keys can only commit later, so cannot bind over the owner.

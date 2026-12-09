@@ -137,10 +137,12 @@ bytes and keys (`contracts/starfish/programs/pins.sh`).
 
 - **Forced spends.** If the leader ignores your spend, post it to the contract yourself. An hour later every block must reach
   it (a block reads at most 16 overdue entries, so a longer backlog takes more blocks). A leader can pass it over only by halting the whole chain for a week, in public, and each further pass in a row doubles the
-  halt (14 days, then 28). There is no fourth: the exodus opens first.
+  halt (14 days, then 28). There is no fourth: the exodus opens first. A prover with no competitor could also land a block now and then that reads only the
+  entries ahead of yours (a queue of its own junk, each entry paid for in gas), so the chain never halts; that holds your entry no longer than
+  an hour plus 30 days, because the exodus opens on how long the oldest unreached entry has waited, whatever landed meanwhile.
 - **Deposits come back.** A deposit no block takes in returns to its refund address after 7 days. One that no longer fits under
   the cap can be taken back at once.
-- **Exodus.** If the chain stops for 30 days while a forced spend waits, or a leader keeps passing forced spends over, anyone can
+- **Exodus.** If a forced spend has gone unreached for 30 days past its hour (whether or not other blocks landed meanwhile), or a leader keeps passing forced spends over, anyone can
   freeze it. Every note then leaves on its own, with no leader and no proof.
 - **No owner, no upgrades.** The ops multisig can do four things:
   - set the deposit caps, at most once an hour;

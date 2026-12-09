@@ -197,8 +197,9 @@ Top invariants. Exact rules are in the spec; the constants are in `TacitBlocksV2
    `skipWait()` is 7, 14 and then 28 days across a run of such blocks (`SKIP_AFTER << run`, with the run capped at 3). The fourth
    wait would be 56 days, past the exodus.
 6. **Exodus.**
-   - `freeze` is allowed once no block has landed for 30 days (`EXODUS_AFTER`) and the oldest unreached entry has been overdue for
-     all of that time. An idle chain with an empty queue never freezes.
+   - `freeze` is allowed once the oldest unreached entry has been overdue for 30 days (`EXODUS_AFTER`), whatever landed since (a
+     prover that lands now and then, reading only entries ahead of the waiting one, cannot hold it out of the exodus; a flood the
+     provers cannot read in 30 days freezes the chain). An idle chain with an empty queue never freezes.
    - After the freeze, `land`, `force` and `deposit` are closed for good. `reclaim` (immediately) and `withdraw` keep working.
    - `commit` and then `bind` (after `REVEAL_DELAY`, 1 h) tie an owner to an address. The earliest commitment revealed holds the
      binding, and a binding pays only once it is `BIND_SETTLE` (1 day) old.
