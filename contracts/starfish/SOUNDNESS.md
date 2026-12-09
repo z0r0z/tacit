@@ -23,13 +23,21 @@ leg (Groth16 over BN254), each pinned to one block program. This page says, for 
 
 ## Post-quantum standing
 
+What follows says which parts are hash-based or hybrid. It is **not** a proven post-quantum level and not a NIST category: two
+independent external reviews (9 December 2026) found that the quantum proof for the Ziren leg is incomplete (whole-tree quantum
+extraction, recursion composition, quantum Fiat-Shamir for the duplex, a PRG hybrid for the masks). The challenge field is a
+degree-5 extension. See `docs/QUANTUM-STATUS.md`.
+
 - **Spends:** hash-based proofs. Owner keys and nullifiers are hashes of the wallet's secrets. The owner key is
   `compress(bind_hash, nk)`: the exodus's `bind` reveals the bind key and the nullifier key, never the spend key, so a revealed bind
   spends nothing (`a_revealed_bind_key_spends_nothing` in `spend` and `wallet`). It does let anyone derive that seed's nullifiers on
   every deployment, which links its spends; a wallet that used the exodus moves to a new seed.
 - **Memos:** ML-KEM-768 together with a classical key; reading one takes breaking both.
-- **Blocks:** the Ziren leg is hash-based; the SP1 leg is not. With both required, a quantum computer alone cannot forge a block.
-  Dropping the SP1 leg (7 days' notice) leaves a chain resting on hashes alone.
+- **Blocks:** the Ziren leg is hash-based, with no known quantum attack and no proven quantum level; the SP1 leg is not post-quantum.
+  With both required, a quantum computer alone cannot forge a block. The post-quantum statement covers the Ziren leg only and assumes
+  the SP1 leg is dropped (`scheduleDrop(1)`, then `drop()` after 7 days, by a classical governance multisig); that leaves a chain
+  resting on hash-based proofs. Wallet-signature accounts, reused deposit boxes, classical transport and any Ziren proof that is not
+  the zero-knowledge fork are outside the claim.
 - **Exodus:** hashes only; no proof system at all.
 
 ## What the pins cover

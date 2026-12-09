@@ -4,7 +4,7 @@
 
 ## Post-quantum privacy with native yield
 
-Tacit v2 is a multi-asset private pool on Ethereum, built to outlast a quantum computer. Every pool earns.
+Tacit v2 is a multi-asset private pool on Ethereum, built on hash-based proofs and hybrid post-quantum memos with a quantum computer in mind. Every pool earns.
 
 - **Private.** Send to anyone inside the chain, exit to any Ethereum address. No one sees who holds what or who paid whom.
 - **Earning.** Every spend and every exit pays into its asset's pool, so every share is worth more over time.
@@ -91,7 +91,7 @@ always a leader. If no block lands for ten minutes, anyone may land the next one
 
 ### What a block costs
 
-Private, quantum-secure blocks land directly on Ethereum mainnet, with no rollup or bridge in between. A block is about 20M gas,
+Private blocks with a hash-based proof land directly on Ethereum mainnet, with no rollup or bridge in between. A block is about 20M gas,
 roughly 0.002 ETH at 0.1 gwei, shared by every spend inside it. At sixteen spends a block, each pays about 0.000125 ETH, a few
 cents. The cost barely moves as a block fills, so the busier v2 gets, the less each spend pays.
 
@@ -105,11 +105,12 @@ a mainnet fork. The tuned Ziren verifier brings a block down to about 18.5M.
 
 ## Post-quantum by design
 
-- **Spends:** hash-based proofs.
+- **Spends:** hash-based proofs, with no known quantum attack.
 - **Memos:** ML-KEM-768, the NIST post-quantum standard, together with a classical key. Reading one means breaking both.
 - **Blocks:** two proofs, both required. Ziren's is hash-based (Keccak); SP1's is the proof system v1 runs on today. A forger has
   to break SP1 and also find a flaw in the Ziren verifier, so v2 is never weaker than v1, and a quantum computer alone is not
-  enough. SP1 can later be dropped on 7 days' notice, leaving a chain that rests on hashes alone.
+  enough. SP1 can later be dropped on 7 days' notice, leaving a chain that rests on hash-based proofs. This is not a proven quantum
+  security level: the complete proof is still open (`docs/QUANTUM-STATUS.md`).
 - **Exodus:** hashes only, no proof system at all.
 
 ### Private blocks

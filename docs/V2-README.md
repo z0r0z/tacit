@@ -95,7 +95,7 @@ Four goals shaped the design:
 |---|---|
 | Private payments | Each spend carries a zero-knowledge proof made on the user's device. Nothing secret leaves it. |
 | Batched blocks | A leader gathers spends into a block. One block proof covers every spend, so the expensive on-chain check is shared. |
-| Post-quantum memos and proofs | Spends, nullifiers and commitments are hash-based. Memos use ML-KEM-768 together with a classical key. Each block needs a hash-based proof beside a classical one. |
+| Hash-based proofs and hybrid memos | Spends, nullifiers and commitments are hash-based. Memos use ML-KEM-768 together with a classical key. Each block needs a hash-based proof beside a classical one. This is not a proven quantum security level (section 3.10, `docs/QUANTUM-STATUS.md`). |
 | Forced exits | If the operator stops or censors, users can force spends in, and after a long stall every note can leave with hashes alone (the exodus). |
 
 ### What changed from V1
@@ -165,7 +165,9 @@ the pool. Fee amounts are in section 3.7.
 If the leader ignores a spend, the owner posts it to the contract with `force`. After a delay every block must include it.
 
 **What the leader sees.** The leader's prover sees each spend whole: which nullifiers, outputs, deposit and exit belong to the
-same spend, and the values. It never sees keys or note secrets. A forced spend is posted on Ethereum in full, so its inputs,
+same spend, and the spend's public deposit, exit and fee values. Values inside private notes stay in the proof (the spend's public
+values are the root, body hash, asset, nullifiers, output leaves and those three values: `PV_DEP`, `PV_EXIT`, `PV_FEE` in
+`spend/src/lib.rs`). It never sees keys or note secrets. A forced spend is posted on Ethereum in full, so its inputs,
 outputs, memos and values are all public and linked to the posting address (`force`'s comment in `src/TacitBlocksV2.sol` says so).
 The sorted lists in a landed block hide the within-block links from everyone else.
 
@@ -258,9 +260,11 @@ the exodus are hash-based, and why the SP1 leg is the part that is not post-quan
 
 **What this does and does not claim.** No one can currently state a proven quantum security level for a whole proof stack. Upstream Ziren says
 the same of its own system: it claims post-quantum security for no configuration, because its composition theorem has no quantum statement and
-the transcript and proof-of-work steps are modelling steps. V2's claim is therefore the usual one: block validity rests on hash-based proofs with
-no elliptic-curve or pairing assumption, and no known quantum attack beats generic search against them. It is a statement about the kind of
-assumption, not a stated number of quantum bits for the system.
+the transcript and proof-of-work steps are modelling steps. Two independent external reviews (9 December 2026) reached the same conclusion for
+V2's Ziren leg: the arithmetic reproduces, local lemmas are proved, but neither certifies a quantum bound for the whole stack. V2's claim is
+therefore the usual one: block validity on the Ziren leg rests on hash-based proofs with no elliptic-curve or pairing assumption, and no
+known quantum attack beats generic search against them. It is a statement about the kind of assumption, not a stated number of quantum
+bits for the system. The open proof obligations are listed in `docs/QUANTUM-STATUS.md`.
 
 ### FRI and WHIR
 
@@ -575,32 +579,64 @@ governs a calldata-heavy landing. The proof check is separate and is not in thes
 
 ### 3.10 The honest post-quantum story
 
-**Quantum-safe today (assuming the stated hash assumptions):**
+**Hash-based, with no known quantum attack (under the stated hash assumptions; not a proven quantum level):**
 - Spend proofs: hash-based (FRI with SHA-256 commitments).
 - Commitments, nullifiers, owner keys: Poseidon2 hashes. Note and nullifier derivation involve no curve.
 - The nullifier tree: SHA-256.
-- The Ziren leg of each block proof: hash-based, checked on chain by a verifier with no pairing.
+- The Ziren leg of each block proof: hash-based, checked on chain by a verifier with no pairing. The proof that it is secure against a quantum adversary is incomplete (below).
 - Memo confidentiality: needs both ML-KEM-768 and secp256k1 to be broken.
 - The exodus: hashes only, no proof system.
 
-**Not quantum-safe:**
+**Not covered by any post-quantum statement:**
 - The SP1 leg: Groth16 over the BN254 curve. A quantum computer, or the toxic waste of its setup ceremony (Tacit's Praxis
   ceremony), forges this leg.
 - Wallet-signature sign-in: the seed is derived from a signature, so it is as safe as the wallet's own ECDSA key (the code comment
-  says so). A passkey's post-quantum identity root does not have this weakness.
+  says so). A passkey's post-quantum identity root does not have this weakness. Accounts must come from a passkey or a 24-word
+  phrase to be in scope.
+- Reused deposit boxes: deposits are in scope only through fresh boxes or directly.
+- The governance multisig and transport: both classical. Network observers are outside the claim unless the transport is hybrid.
+- A Ziren proof that is not the zero-knowledge fork: the recursion route is the one in scope (section 5.4).
 - Everything public on Ethereum: transaction signatures, the addresses that receive exits, and the deposit boxes' EIP-712
   signatures are classical.
 - The classical half of a memo: if secp256k1 falls, memos still need ML-KEM, but the scan key's secp256k1 half gives no protection.
 
+**What we can and cannot claim.** We can say: hash-based proofs with no known quantum attack, with parameters chosen for a stated
+target under named assumptions, and memos that are hybrid ML-KEM-768 and secp256k1. We do not say: "proven post-quantum", a NIST
+category, or "as secure as ML-KEM-768". Open obligations are tabulated in `docs/QUANTUM-STATUS.md`.
+
 **What this adds up to.** Every block needs both legs. A forger must break the SP1 leg and also find a flaw in the Ziren leg, so a
-quantum computer alone forges nothing, and V2 is never weaker than V1. If SP1's leg is later dropped (seven days' notice, section
-7.7), the chain rests on hashes alone. Until then the Ziren leg's soundness against a classical attacker is the part a
+quantum computer alone forges nothing, and V2 is never weaker than V1. The post-quantum statement is about the Ziren leg alone and
+excludes the SP1 leg: it assumes the SP1 leg is dropped, which governance (a classical multisig) does with `scheduleDrop(1)` and,
+7 days later, `drop()` (section 7.7). Until then the Ziren leg's soundness against a classical attacker is the part a
 quantum-capable attacker would have to attack by other means.
 
 Exact limits:
-- Collision resistance of the 8-element Poseidon2 digest: about 124 bits against a classical attacker. The textbook count against
-  quantum collision search is about 83 bits, and counting a realistic quantum machine's memory cost brings it back near the
-  classical figure (audit guide, section 4). This is the same accounting as any Keccak-256 Merkle tree.
+- Collision resistance of the 8-element Poseidon2 digest, as a generic benchmark for an ideal 8-element hash: about 124 bits
+  against a classical attacker, and about 83 bits by the textbook count against quantum collision search. Counting a realistic
+  quantum machine's memory cost brings that back near the classical figure (audit guide, section 4). This is a benchmark, not a proven
+  level for the fixed Poseidon2, and it is not the security of the proof system: the proof's needs are in the next block.
+- **The Ziren leg has no proven quantum security level.** Two independent external reviews (9 December 2026) and our follow-up
+  agree on these points (details and evidence in `docs/QUANTUM-STATUS.md`):
+  - The challenge field is a degree-5 extension of KoalaBear (`X^5 + X^2 - 1`, about 154.94 bits), never degree 4.
+  - The earlier "about 2^45.6 quantum queries" figure is a reproduction of a ledger's arithmetic under unproven assumptions. Neither
+    review certifies it, and this document does not use it as a security level.
+  - The "2^72.4 hash limit" was misattributed: the row also held a randomness term. The nominal hash term alone reaches probability 1/2
+    at log2 Q = 79.89.
+  - The hash assumption (A1) is whole-tree quantum extractability of the complete prehashed Merkle tree plus the shared duplex. It is
+    not collision resistance of the raw compressor: `prefix8(P(L || R))` has chosen-output preimages and collisions for anyone with
+    inverse-permutation access. That is not a Merkle forgery, because a node's children must be reachable subtree roots.
+  - Quantum recursive composition exists (CDHZ26, Theorem 10.6) but charges query shifts, factors of two and commutativity errors;
+    the claim that recursion depth adds no growth is unsupported (A2).
+- The Q6 final stage, corrected: union 128.01 / 127.01 bits (weakest / union) with grinding at half credit, and 142.01 / 141.01 at
+  full credit; the earlier scripts' 131.00 / 128.02 and 145.00 / 142.02 are superseded. The Jo26 form of the batching row is 117.01
+  raw. With no grinding credit the weakest component today is about 101.5 raw bits (about b = 43 in the reviewers' `T = 2b + 16`
+  convention); a b = 48 schedule (T = 112) is in progress on `p2-rounds-620-optA` and is not part of the pinned build.
+  Half credit for grinding is a convention, not a theorem.
+- Privacy of the private wrapper: local masking lemmas are proved, but the real prover expands 256-bit RNG seeds, so a quantum
+  pseudorandom-generator assumption and a commitment and programmed-oracle simulation argument remain.
+- Two soundness findings (a power-of-two auxiliary-table blind direction, and the last mixing challenge's budget) are fixed on
+  `p2-rounds-620-zkfix` (a power-of-two pad row; a 23-bit grind before the last challenge, which earns no credit under a zero-credit
+  convention). The pinned program keys predate them.
 - The spend proofs: 109 proven (DKT26), 96 proven (BCIKS20), 128 conjectured. These are classical figures from Plonky3's
   calculator. A quantum figure for the spend proof was not recorded.
 - Poseidon2 has no known attack at the standard round counts.
@@ -612,17 +648,18 @@ Exact limits:
 
 ## 4. Why each cryptographic piece
 
-Each row says what the piece is, whether it survives a quantum computer, why it was chosen and its known limits. "Partly" means
-some of what depends on it survives.
+Each row says what the piece is, how it stands against a quantum computer, why it was chosen and its known limits. "Yes" in the
+quantum column means hash-based with no known quantum attack, or hybrid with a post-quantum half; it is not a proven quantum security
+level (`docs/QUANTUM-STATUS.md`). "Partly" means some of what depends on it survives.
 
-| Piece | Role | Quantum-safe | Why chosen | Known limits |
+| Piece | Role | Quantum standing | Why chosen | Known limits |
 |---|---|---|---|---|
 | Poseidon2 over KoalaBear (width 16, standard constants) | Note commitments, owner keys, nullifiers, note-tree nodes, inside the spend proof | Yes (hash) | Cheap to prove: one permutation per AIR row. Plonky3 ships an AIR for it. | 124-bit classical collision; about 83-bit textbook quantum collision. Standard 8 full + 20 partial rounds in the spend relation and `TacitV2Hasher`. |
 | SHA-256 | Nullifier tree nodes, body hash, memo hash, deposit nullifier, address checksum, spend FRI commitments and challenger | Yes | The EVM has a precompile, so the contract checks it cheaply. Same tree and genesis root as V1. | The precompile cannot hash 64 bytes with no padding, so `TacitV2Hasher` implements SHA-256's compression itself. |
 | Keccak-256 | Ziren's final proof transcript, queue/commitment keys on chain | Yes | Native on Ethereum. | None specific. |
 | Plonky3 AIR with hiding FRI (spend proof) | One spend's validity, zero-knowledge, proven on the user's device | Yes (hash-based) | No pairing and no trusted setup. Hiding FRI makes it zero-knowledge. Early draft considered a Plonky3-family circuit, RISC Zero or a custom AIR. It also noted SP1's own STARKs are not zero-knowledge, so they cannot carry a private spend alone. | 109 proven bits (DKT26), 96 (BCIKS20), 128 conjectured. About 115 KB per proof. Poseidon2's own constraints and FRI soundness are not formally verified. |
 | SP1 zkVM, with a Groth16 wrap on BN254 | Leg 2 of the block proof | No | The sidecar: the well-tested path V1 already runs, a bridge to the hash-based route, so V2 is never weaker than V1. Groth16 is small and costs only 258,489 gas to check (runbook, real proof). Zero-knowledge. | Pairing-based: falls to a quantum computer. Trusts the Praxis ceremony. Can be dropped on seven days' notice. |
-| Ziren zkVM, WHIR, Keccak | Leg 1 of the block proof | Yes (hash-based) | The hash-based leg. Verified on chain by a generated verifier with no pairing. Early draft's option A: a STARK/FRI verifier in Solidity. Options B (Groth16 over BLS12-381 via EIP-2537, a stopgap that is not post-quantum) and C (enshrined proof verification) were weighed and set aside. | Costs about 19.7M gas over three transactions (section 5). The proof it ships is not zero-knowledge on its own, so V2 posts a plain proof of a recursion program instead (section 5). A generated verifier outside this repository. |
+| Ziren zkVM, WHIR, Keccak | Leg 1 of the block proof | Hash-based; no proven end-to-end quantum level | The hash-based leg. Verified on chain by a generated verifier with no pairing. Early draft's option A: a STARK/FRI verifier in Solidity. Options B (Groth16 over BLS12-381 via EIP-2537, a stopgap that is not post-quantum) and C (enshrined proof verification) were weighed and set aside. | Costs about 19.7M gas over three transactions (section 5). The proof it ships is not zero-knowledge on its own, so V2 posts a plain proof of a recursion program instead (section 5). A generated verifier outside this repository. |
 | Both legs required | Block validity | Partly | A forged block needs a flaw in each leg at once. | The weaker leg (SP1) is classical. See section 3.10. |
 | ML-KEM-768 plus secp256k1 hybrid | Memo confidentiality and note discovery | Yes (needs both broken) | ML-KEM-768 is NIST's post-quantum standard (FIPS 203). secp256k1 is kept beside it because ML-KEM is newer, so reading a memo needs both to fail. | 1,152 bytes per memo of calldata. The address is 1,254 bytes. The tag authenticates the memo to the recipient but there is no sender signature. |
 | HMAC-SHA256 key derivation from one seed | All wallet keys | Yes | Domain-separated labels give independent keys from one secret. | Wallet-signature sign-in is as safe as the wallet's ECDSA key. |
@@ -709,7 +746,7 @@ alone. Memos, spends and the exodus are hash-based or hybrid regardless (section
 |---|---|---|
 | Proof system | Hash-based (WHIR, Keccak) | STARK wrapped in Groth16 on BN254 |
 | On-chain check | Generated streaming verifier, three transactions, about 19.7M gas (Q6, earlier setup) | `SP1VerifierPraxis`, one call, 258,489 gas |
-| Quantum-safe | Yes | No |
+| Quantum standing | Hash-based; no proven end-to-end level | Not post-quantum |
 | Trusts | Hash assumptions and Ziren's code | The Praxis ceremony, BN254 |
 | Retire it | Only from a retired, stuck chain | `scheduleDrop(1)`, 7 days' notice |
 
@@ -862,9 +899,12 @@ chosen schedule ("Q6") is, per the audit guide and `fv/ziren/params.py`:
 | Final polynomial | 2^4 | not stated in the sources read |
 | Queries per round | 49, 41, 30, 27, 24 | 57, 37, 27, 22, 18 |
 
-Q6 measures 142.02 bits classical and 128.02 bits quantum for this final WHIR stage alone (not for the whole proof), with every grinding bit counted at half; the previous default measured
-127.15 and 113.65 (audit guide). The checker is `fv/ziren/params.py --quantum`. The 145-bit component target is chosen so that
-the union of all components still reaches 128 bits.
+Q6 measures 142.01 bits (weakest component) and 141.01 (union of components) at full grinding credit for this final WHIR stage alone, and 128.01 / 127.01
+with every grinding bit counted at half. These replace the 145.00 / 142.02 and 131.00 / 128.02 that `fv/ziren/params.py` printed before the batching row was corrected
+(the script itself is unchanged). They are accounting for one stage, not a quantum security level for the proof; the previous default measured 127.15 and 113.65 in
+the old accounting (audit guide). The checker is `fv/ziren/params.py --quantum`. The 145-bit component target was chosen so that
+the union of all components would reach 128 bits at half credit; after the batching correction that union is 127.01, so the aim is
+not met on this accounting.
 
 **Gas.** With Q6 on the earlier setup the three settlement transactions measured 19,746,216 gas on the real proof (audit guide), against
 19,563,178 for the previous default; about 250K of the difference is the new checks in `begin` (6.4). On the **regenerated verifier**
@@ -1252,7 +1292,11 @@ Where a thing is unfinished or unverified, it says so.
 - The SP1 leg, the wallet-signature sign-in, the exodus payout addresses, box signatures and the secp256k1 half of memos are
   classical (section 3.10). Spend proof security is 109 (DKT26) or 96 (BCIKS20) bits proven, and 128 conjectured, classical
   figures. No quantum figure is recorded for it.
-- The Poseidon2 digest's quantum collision resistance is about 83 bits by the textbook count.
+- The Poseidon2 digest's quantum collision resistance is about 83 bits by the textbook count, for an ideal 8-element hash; this is a
+  benchmark, not a proven level for the fixed Poseidon2.
+- The Ziren leg has no proven end-to-end quantum security level, no NIST category, and no certified query bound; see section 3.10
+  and `docs/QUANTUM-STATUS.md` for the open obligations (whole-tree quantum extraction, recursion composition census, quantum
+  Fiat-Shamir for the duplex, a PRG hybrid for the masks).
 
 **Verification and audit**
 - The outside audit of the contracts and the recursion route is in progress (PR #267). The recursion circuit is reviewed internally,
