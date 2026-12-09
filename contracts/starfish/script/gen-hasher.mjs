@@ -109,8 +109,8 @@ pragma solidity 0.8.39;
 
 /// @notice The two hashes an exodus exit from TacitBlocksV2 checks that Ethereum has no precompile for, as \`TacitV2Hasher\` computes
 ///         them. A digest is eight KoalaBear elements, each a 4-byte big-endian word below p = 2^31 - 2^24 + 1 (the spend relation's
-///         encoding, \`tacit_spend_v2::relation::word_of\`); every digest, rho element and asset taken must be canonical (below p), a value
-///         below 2^64 and an index below 2^32, or the call reverts with NotCanonical.
+///         encoding, \`tacit_spend_v2::relation::word_of\`); every Poseidon digest, rho element and asset taken (the note tree's) must be canonical (below p), a value
+///         below 2^64 and an index below 2^32, or the call reverts with NotCanonical; the SHA-256 side (\`h64\`, \`nfRoot\`) takes any bytes32.
 interface ITacitV2Hasher {
     error NotCanonical();
 

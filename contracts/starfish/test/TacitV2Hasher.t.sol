@@ -122,7 +122,7 @@ contract TacitV2HasherTest is Test {
     }
 
     /// Every limb of every digest at p or past it, every rho element and asset at p, a value past u64 and an index past u32 are
-    /// refused; and a call too short or of no selector.
+    /// refused; and a call too short (each of the eight selectors cut one byte short) or of no selector.
     function test_refusesWhatIsNotCanonical() public {
         bytes32 ok = bytes32(uint256(0x0000000100000002000000030000000400000005000000060000000700000008));
         for (uint256 i; i < 8; ++i) {
@@ -144,12 +144,12 @@ contract TacitV2HasherTest is Test {
         }
         // one below p is canonical
         h.compress(bytes32((uint256(ok) & (type(uint256).max >> 32)) | ((P - 1) << 224)), ok);
-        vm.expectRevert(ITacitV2Hasher.NotCanonical.selector);
-        h.leaf(ok, [P, 0, 0, 0, 0, 0], 1, 1);
-        vm.expectRevert(ITacitV2Hasher.NotCanonical.selector);
-        h.leaf(ok, [uint256(0), 0, P, 0, 0, 0], 1, 1);
-        vm.expectRevert(ITacitV2Hasher.NotCanonical.selector);
-        h.leaf(ok, [uint256(0), 0, 0, 0, 0, P], 1, 1);
+        for (uint256 k; k < 6; ++k) {
+            uint256[6] memory r;
+            r[k] = P;
+            vm.expectRevert(ITacitV2Hasher.NotCanonical.selector);
+            h.leaf(ok, r, 1, 1);
+        }
         vm.expectRevert(ITacitV2Hasher.NotCanonical.selector);
         h.leaf(ok, [uint256(0), 0, 0, 0, 0, 0], P, 1);
         vm.expectRevert(ITacitV2Hasher.NotCanonical.selector);
@@ -166,10 +166,34 @@ contract TacitV2HasherTest is Test {
         s[31] = 0;
         vm.expectRevert(ITacitV2Hasher.NotCanonical.selector);
         h.nfRoot(ok, ok, uint256(type(uint32).max) + 1, s);
-        uint256[16] memory st;
-        st[15] = P;
-        vm.expectRevert(ITacitV2Hasher.NotCanonical.selector);
-        h.permute(st);
+        for (uint256 k; k < 16; ++k) {
+            uint256[16] memory st;
+            st[k] = P;
+            vm.expectRevert(ITacitV2Hasher.NotCanonical.selector);
+            h.permute(st);
+        }
+
+        // every selector with its calldata cut one byte short reverts
+        bytes4[8] memory sels = [
+            ITacitV2Hasher.permute.selector,
+            ITacitV2Hasher.compress.selector,
+            ITacitV2Hasher.ownerOf.selector,
+            ITacitV2Hasher.leaf.selector,
+            ITacitV2Hasher.nullifier.selector,
+            ITacitV2Hasher.noteRoot.selector,
+            ITacitV2Hasher.h64.selector,
+            ITacitV2Hasher.nfRoot.selector
+        ];
+        uint256[8] memory words = [uint256(16), 2, 2, 9, 2, 34, 2, 35];
+        for (uint256 k; k < 8; ++k) {
+            bytes memory full = abi.encodePacked(sels[k], new bytes(32 * words[k]));
+            bytes memory cut = new bytes(full.length - 1);
+            for (uint256 j; j < cut.length; ++j) {
+                cut[j] = full[j];
+            }
+            (bool bad,) = address(h).staticcall(cut);
+            assertFalse(bad, "truncated calldata");
+        }
 
         (bool success,) = address(h).staticcall(abi.encodeWithSelector(ITacitV2Hasher.compress.selector, ok));
         assertFalse(success, "too short");
