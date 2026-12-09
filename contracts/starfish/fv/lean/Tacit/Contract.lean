@@ -45,6 +45,7 @@ inductive Event where
   | deposit (amount : Nat)
   | land (amount : Nat)
   | credit (amount : Nat)
+  | landRefund (taken back : Nat)
   | exodus (reserved paid : Nat)
   | withdraw (amount : Nat)
   | reclaim (amount : Nat)
@@ -67,6 +68,14 @@ inductive Step : State → Event → State → Prop
       (enough : s.book.pending = n + rest) :
       Step s (.land n) { s with book := { s.book with
         pending := rest, chain := s.book.chain + n } }
+  /-- A landed deposit (TacitBlocksV2.sol:963-972): of its `taken + back`
+      pending, the pool's `taken` (`Pool::cost`) moves to the chain and the
+      `back` is credited to the refund address's `owed`, as an exit's payout. -/
+  | landRefund (s : State) (taken back rest : Nat) (live : s.frozen = false)
+      (enough : s.book.pending = taken + back + rest) :
+      Step s (.landRefund taken back) { s with book := { s.book with
+        pending := rest, chain := s.book.chain + taken,
+        owed := s.book.owed + back, exited := s.book.exited + back } }
   | credit (s : State) (n rest : Nat) (live : s.frozen = false)
       (enough : s.book.chain = n + rest) :
       Step s (.credit n) { s with book := { s.book with
@@ -133,7 +142,7 @@ theorem paid_never_exceeds_deposits {s : State} (h : Reachable s) :
   omega
 
 def RequiresLive : Event → Prop
-  | .deposit _ | .land _ | .credit _ | .force => True
+  | .deposit _ | .land _ | .landRefund _ _ | .credit _ | .force => True
   | _ => False
 
 theorem freeze_is_monotone {s t : State} {e : Event}
@@ -272,5 +281,19 @@ theorem bindRun_honours_earliest (initial : Binding) (reveals : List Binding)
         simp only [bindRun]
         omega
       · exact ih (keepEarliest initial first) hrest
+
+end Tacit.Contract
+
+namespace Tacit.Contract
+
+/-- A landed deposit with a refund keeps escrow solvent and accounted, and
+moves exactly `taken + back` out of pending: nothing paid is created or lost. -/
+theorem landRefund_moves_exactly_paid {s t : State} {taken back : Nat}
+    (h : Step s (.landRefund taken back) t) :
+    t.book.chain + t.book.owed + t.book.pending =
+      s.book.chain + s.book.owed + s.book.pending := by
+  cases h
+  simp only
+  omega
 
 end Tacit.Contract

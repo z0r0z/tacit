@@ -349,7 +349,7 @@ theorem take_keys_fresh (caps : Caps) (held : Pools) (used : List Nat)
 
 theorem prepared_keys_nodup (prev : Pools) (c : Candidate)
     (h : Prepared prev c) : c.keys.Nodup := by
-  obtain ⟨_, _, guards, _⟩ := effectsArithmetic_success (prev c.args.asset) c.args c.effect h.1
+  obtain ⟨_, _, _, _, guards, _⟩ := effectsArithmetic_success (prev c.args.asset) c.args c.effect h.1
   rw [h.2]
   exact guards.1
 

@@ -1,6 +1,6 @@
 # Remaining work after round four
 
-This handoff contains **743 checked theorem declarations**, including **174 round-four additions** to the merged 569-theorem baseline. It closes substantial mathematical and implementation-directed slices. It does not complete all of claim levels L1–L4. [AXIOMS.md](AXIOMS.md) names the explicit boundaries; [README.md](README.md) identifies the delivered scope. L0–L4 retain their earlier meanings: models/arithmetic, Rust/circuit correspondence, Solidity correspondence, cryptographic reductions, and quantum extraction/composition.
+This handoff contains **760 checked theorem declarations**, including **174 round-four additions** to the merged 569-theorem baseline, plus 17 for the L-12 deposit cost and refund. It closes substantial mathematical and implementation-directed slices. It does not complete all of claim levels L1–L4. [AXIOMS.md](AXIOMS.md) names the explicit boundaries; [README.md](README.md) identifies the delivered scope. L0–L4 retain their earlier meanings: models/arithmetic, Rust/circuit correspondence, Solidity correspondence, cryptographic reductions, and quantum extraction/composition.
 
 ## 1. Final release identity
 

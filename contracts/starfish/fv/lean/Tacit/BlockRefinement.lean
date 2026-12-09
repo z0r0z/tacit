@@ -92,7 +92,10 @@ instance (a : EffectArgs) : Decidable (ancillaryGuards a) :=
   inferInstanceAs (Decidable (_ ∧ _ ∧ _ ∧ _ ∧ _ ∧ _))
 
 structure Effects where
+  /-- What the pool takes in: `Pool::cost` of the deposit's shares. -/
   paidIn : Nat
+  /-- What the landing contract credits back to the depositor: paid minus cost. -/
+  refund : Nat
   paidOut : Nat
   sharesIn : Nat
   sharesOut : Nat
@@ -101,8 +104,13 @@ structure Effects where
 
 /-- The exact numerical return fields after all source guards succeed.
 The Rust field `shares_out` already includes the fee. -/
-def returnedEffect (a : EffectArgs) (tip : Nat) : Effects :=
-  ⟨a.paidIn, a.paidOut, a.deposit, a.exit + a.fee, tip⟩
+def returnedEffect (a : EffectArgs) (tip cost : Nat) : Effects :=
+  ⟨cost, a.paidIn - cost, a.paidOut, a.deposit, a.exit + a.fee, tip⟩
+
+/-- lib.rs:1126: a deposit's pool intake is `pool.cost(asset, v)` (failing when
+the cost overflows); no deposit takes in nothing. -/
+def depositCost (p : Block.Pool) (a : EffectArgs) : Option Nat :=
+  if a.deposit = 0 then some 0 else Conformance.cost p a.asset a.deposit
 
 def feeMinimum (a : EffectArgs) : Nat :=
   if (liveKeys a).isEmpty then 0 else Conformance.minFee a.asset
@@ -112,24 +120,31 @@ The tip call precedes body and amount guards, as in the source; the ancillary
 conjunction reorders only total side-effect-free rejecting predicates. -/
 def effectsArithmetic (p : Block.Pool) (a : EffectArgs) : Option Effects := do
   let tip ← Conformance.tip p a.asset a.fee (feeMinimum a)
+  let cost ← depositCost p a
   if ancillaryGuards a ∧ depositGuard p a ∧ exitGuard p a ∧ a.exit + a.fee ≤ u64Max then
-    some (returnedEffect a tip)
+    some (returnedEffect a tip cost)
   else none
 
 theorem effectsArithmetic_success (p : Block.Pool) (a : EffectArgs) (e : Effects)
     (h : effectsArithmetic p a = some e) :
-    ∃ tip, Conformance.tip p a.asset a.fee (feeMinimum a) = some tip ∧
+    ∃ tip cost, Conformance.tip p a.asset a.fee (feeMinimum a) = some tip ∧
+      depositCost p a = some cost ∧
       ancillaryGuards a ∧ depositGuard p a ∧ exitGuard p a ∧
-      a.exit + a.fee ≤ u64Max ∧ e = returnedEffect a tip := by
+      a.exit + a.fee ≤ u64Max ∧ e = returnedEffect a tip cost := by
   unfold effectsArithmetic at h
   cases ht : Conformance.tip p a.asset a.fee (feeMinimum a) with
   | none => simp [ht] at h
   | some tip =>
       simp only [ht, Option.bind_some] at h
-      split at h
-      · rename_i hg
-        exact ⟨tip, rfl, hg.1, hg.2.1, hg.2.2.1, hg.2.2.2, (Option.some.inj h).symm⟩
-      · contradiction
+      cases hc : depositCost p a with
+      | none => simp [hc] at h
+      | some cost =>
+          simp only [hc, Option.bind_some] at h
+          split at h
+          · rename_i hg
+            exact ⟨tip, cost, rfl, rfl, hg.1, hg.2.1, hg.2.2.1, hg.2.2.2,
+              (Option.some.inj h).symm⟩
+          · contradiction
 
 theorem depositGuard_implies_covers (p : Block.Pool) (a : EffectArgs)
     (h : depositGuard p a) : Conformance.covers p a.asset a.paidIn a.deposit = true := by
@@ -151,23 +166,141 @@ only when the block actually pays a recipient. -/
 def effectFlow (payTips : Bool) (e : Effects) : Block.Flow :=
   ⟨e.paidIn, e.paidOut + (if payTips then e.tip else 0), e.sharesIn, e.sharesOut⟩
 
+theorem depositCost_priced (p : Block.Pool) (a : EffectArgs) (c : Nat)
+    (h : depositCost p a = some c) :
+    Block.Priced p (Conformance.virtual a.asset) ⟨c, 0, a.deposit, 0⟩ := by
+  unfold depositCost at h
+  split at h
+  · rename_i h0
+    have := Option.some.inj h
+    subst this
+    simp [Block.Priced, h0]
+  · have hp := Conformance.cost_priced p a.asset a.deposit c h
+    exact ⟨hp, by simp⟩
+
 /-- Source effects' actual guards imply the formerly assumed rate premises,
-including fee-share destruction, migration payments, and retained tips. -/
+including fee-share destruction, migration payments, and retained tips. The
+deposit leg is priced by the cost the pool actually takes in. -/
 theorem effectsArithmetic_priced (p : Block.Pool) (a : EffectArgs) (e : Effects)
     (payTips : Bool) (h : effectsArithmetic p a = some e) :
     Block.Priced p (Conformance.virtual a.asset) (effectFlow payTips e) := by
-  obtain ⟨tip, ht, _, hd, he, _, hr⟩ := effectsArithmetic_success p a e h
+  obtain ⟨tip, cost, ht, hcost, _, hd, he, _, hr⟩ := effectsArithmetic_success p a e h
   subst e
-  have hc := depositGuard_implies_covers p a hd
-  have hp := exitGuard_implies_pays p a he
+  have hc := depositCost_priced p a cost hcost
+  have hp := Conformance.pays_implies_priced_exit p a.asset a.paidOut a.exit
+    (exitGuard_implies_pays p a he)
   cases payTips with
   | false =>
-      simpa [effectFlow, returnedEffect, Pricing.effectFlow] using
-        Pricing.effects_priced_without_tip p a.asset a.paidIn a.paidOut a.deposit a.exit a.fee hc hp
+      have hf := Pricing.retained_fee_priced p (Conformance.virtual a.asset) a.fee
+      have h := Block.addFlow_priced hc (Block.addFlow_priced hp hf)
+      simpa [effectFlow, returnedEffect, Block.addFlow] using h
   | true =>
-      simpa [effectFlow, returnedEffect, Pricing.effectFlow] using
-        Pricing.effects_priced_with_tip p a.asset a.paidIn a.paidOut a.deposit a.exit a.fee
-          (feeMinimum a) tip hc hp ht
+      have hf := Pricing.tip_implies_priced_exit p a.asset a.fee (feeMinimum a) tip ht
+      have h := Block.addFlow_priced hc (Block.addFlow_priced hp hf)
+      simpa [effectFlow, returnedEffect, Block.addFlow] using h
+
+/-! ### Deposit cost and refund (lib.rs:1124-1127, TacitBlocksV2.sol:963-972) -/
+
+/-- The pool takes in `cost`; the depositor is refunded the rest, so nothing
+paid is lost or created: intake + refund = paidIn. -/
+theorem effectsArithmetic_intake_plus_refund (p : Block.Pool) (a : EffectArgs) (e : Effects)
+    (h : effectsArithmetic p a = some e) : e.paidIn + e.refund = a.paidIn := by
+  obtain ⟨tip, cost, _, hcost, _, hd, _, _, hr⟩ := effectsArithmetic_success p a e h
+  subst e
+  have hle : cost ≤ a.paidIn := by
+    unfold depositCost at hcost
+    split at hcost
+    · rename_i h0
+      have := Option.some.inj hcost
+      subst this
+      exact Nat.zero_le _
+    · have hcov := depositGuard_implies_covers p a hd
+      simp only [Conformance.covers, Conformance.rate, decide_eq_true_eq] at hcov
+      exact Conformance.cost_minimal p a.asset a.deposit cost a.paidIn hcost
+        (by simpa [Conformance.rate] using hcov.2.2)
+  simp only [returnedEffect]
+  omega
+
+/-- When `covers` holds (so the deposit is accepted) and the amount fits u64,
+the cost exists and is at most what was paid. -/
+theorem depositGuard_cost_le_paid (p : Block.Pool) (a : EffectArgs)
+    (hd : depositGuard p a) (hp : a.paidIn ≤ u64Max) :
+    ∃ c, depositCost p a = some c ∧ c ≤ a.paidIn := by
+  unfold depositCost
+  split
+  · exact ⟨0, rfl, Nat.zero_le _⟩
+  · exact Conformance.cost_le_paid_of_covers p a.asset a.paidIn a.deposit
+      (depositGuard_implies_covers p a hd) hp
+
+/-- The pool is never credited more than the paid amount, nor more than the
+least priced payment for the shares. -/
+theorem effectsArithmetic_pool_not_overcredited (p : Block.Pool) (a : EffectArgs) (e : Effects)
+    (h : effectsArithmetic p a = some e) :
+    e.paidIn ≤ a.paidIn ∧
+    ∀ c, a.deposit * (Conformance.rate p a.asset).1 ≤ c * (Conformance.rate p a.asset).2 →
+      e.paidIn ≤ c := by
+  have hsum := effectsArithmetic_intake_plus_refund p a e h
+  refine ⟨by omega, ?_⟩
+  obtain ⟨tip, cost, _, hcost, _, hd, _, _, hr⟩ := effectsArithmetic_success p a e h
+  subst e
+  intro c hc
+  unfold depositCost at hcost
+  split at hcost
+  · have := Option.some.inj hcost
+    subst this
+    exact Nat.zero_le _
+  · exact Conformance.cost_minimal p a.asset a.deposit cost c hcost hc
+
+/-- The refund the landing credits (`paid - cost`) is zero exactly when the
+deposit paid exactly its cost. -/
+theorem effectsArithmetic_refund_zero_iff (p : Block.Pool) (a : EffectArgs) (e : Effects)
+    (h : effectsArithmetic p a = some e) : e.refund = 0 ↔ e.paidIn = a.paidIn := by
+  have := effectsArithmetic_intake_plus_refund p a e h
+  omega
+
+/-- The contract's `owed[asset][refunds[i]] += back * UNIT`, base units. -/
+def creditRefund (owed : Nat → Nat) (who refund : Nat) : Nat → Nat :=
+  fun k => if k = who then owed k + refund else owed k
+
+/-- Landing a block's deposits: each pending deposit is deleted on landing
+(`delete pending[key]`, a missing key reverts) and credits its refund to the
+refund address the landing names for it. -/
+def landRefunds (owed : Nat → Nat) : List (Nat × Effects) → (Nat → Nat)
+  | [] => owed
+  | (who, e) :: rest => landRefunds (creditRefund owed who e.refund) rest
+
+theorem creditRefund_depositor (owed : Nat → Nat) (who refund : Nat) :
+    creditRefund owed who refund who = owed who + refund := by
+  simp [creditRefund]
+
+theorem creditRefund_others (owed : Nat → Nat) (who refund k : Nat) (hk : k ≠ who) :
+    creditRefund owed who refund k = owed k := by
+  simp [creditRefund, hk]
+
+/-- Refund credited exactly once: the depositor's balance rises by exactly the
+refund, nobody else's moves. -/
+theorem land_one_credits_exactly_once (p : Block.Pool) (a : EffectArgs) (e : Effects)
+    (h : effectsArithmetic p a = some e) (owed : Nat → Nat) (who : Nat) :
+    landRefunds owed [(who, e)] who = owed who + (a.paidIn - e.paidIn) ∧
+    ∀ k, k ≠ who → landRefunds owed [(who, e)] k = owed k := by
+  have hsum := effectsArithmetic_intake_plus_refund p a e h
+  refine ⟨?_, fun k hk => by simp [landRefunds, creditRefund, hk]⟩
+  simp only [landRefunds, creditRefund, if_true]
+  omega
+
+/-- Over a whole block's deposits, each address is credited the sum of exactly
+the refunds named for it. -/
+theorem landRefunds_sum (owed : Nat → Nat) (ds : List (Nat × Effects)) (k : Nat) :
+    landRefunds owed ds k =
+      owed k + ((ds.filter (fun d => d.1 = k)).map (fun d => d.2.refund)).sum := by
+  induction ds generalizing owed with
+  | nil => simp [landRefunds]
+  | cons d ds ih =>
+      obtain ⟨who, e⟩ := d
+      simp only [landRefunds, ih]
+      by_cases hk : who = k
+      · subst hk; simp [creditRefund]; omega
+      · simp [creditRefund, hk, Ne.symm hk]
 
 /-- Source Flow's five u128 fields, lib.rs:1238-1244. -/
 structure Flow where
@@ -201,6 +334,20 @@ theorem collect_refines_sum (payTips : Bool) (es : List Effects) :
       simp only [collect, List.map_cons, Block.sumFlows, ← ih]
       cases payTips <;> simp [toBlockFlow, addEffect, effectFlow, Block.addFlow,
         Nat.add_assoc, Nat.add_comm, Nat.add_left_comm]
+
+/-- Effect refunds of a whole block. -/
+def totalRefund : List Effects → Nat
+  | [] => 0
+  | e :: es => e.refund + totalRefund es
+
+/-- Across any number of effects: pool intake plus refunds is everything paid in. -/
+theorem collect_intake_plus_refund (es : List Effects) :
+    (collect es).paidIn + totalRefund es = (es.map (fun e => e.paidIn + e.refund)).sum := by
+  induction es with
+  | nil => simp [collect, zeroFlow, totalRefund]
+  | cons e es ih =>
+      simp only [collect, addEffect, totalRefund, List.map_cons, List.sum_cons]
+      omega
 
 /-- The source's checked subtraction and u64 conversion, written separately
 from Block.apply; an overflowing aggregate tip is rejected first. -/

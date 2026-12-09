@@ -616,7 +616,7 @@
     "source": "[block/src/lib.rs:1304\u20131309](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/block/src/lib.rs#L1304-L1309)"
   },
   "Tacit.BlockRefinement.effectsArithmetic_success": {
-    "statement": "A successful source-guard projection yields the exact numerical effects fields, including exit plus fee shares.",
+    "statement": "A successful source-guard projection yields the exact numerical effects fields: pool intake equal to `Pool::cost` of the deposit's shares, the refund (paid minus cost), and exit plus fee shares.",
     "source": "[block/src/lib.rs:1070\u20131137](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/block/src/lib.rs#L1070-L1137)"
   },
   "Tacit.BlockRefinement.depositGuard_implies_covers": {
@@ -628,7 +628,7 @@
     "source": "[block/src/lib.rs:1119\u20131133](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/block/src/lib.rs#L1119-L1133)"
   },
   "Tacit.BlockRefinement.effectsArithmetic_priced": {
-    "statement": "The actual transcribed effects guards imply the rate premises for paid or retained tips.",
+    "statement": "The actual transcribed effects guards imply the rate premises for paid or retained tips. The deposit leg is priced by the cost the pool actually takes in.",
     "source": "[block/src/lib.rs:1093\u20131137](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/block/src/lib.rs#L1093-L1137)"
   },
   "Tacit.BlockRefinement.collect_refines_sum": {
@@ -2970,5 +2970,73 @@
   "Tacit.SpendByteParser.count_mismatch_rejected": {
     "statement": "A successfully decoded unsigned count different from its declared expected count is rejected by executable item decoding.",
     "source": "[spend read guard](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/lib.rs#L799-L805), [shape::encoded_len](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L125-L182), [Proof and flat OpenedValuesRepr](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/vendor/p3-uni-stark/src/proof.rs#L15-L179), [FRI field order](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/fri/src/proof.rs#L12-L78), [Postcard unsigned decoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/de/deserializer.rs#L47-L136), [canonical unsigned encoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/varint.rs#L25-L101)"
+  },
+  "Tacit.Conformance.ceilDiv_mul_le": {
+    "statement": "For a positive divisor, `n <= ceilDiv n d * d`.",
+    "source": "[lib.rs:627\u2013630](https://github.com/z0r0z/tacit/blob/4441981790d2466f57f0dfee900d89d4892334c8/contracts/starfish/block/src/lib.rs#L627-L630)"
+  },
+  "Tacit.Conformance.ceilDiv_le_of_le_mul": {
+    "statement": "For a positive divisor, if `n <= c * d` then `ceilDiv n d <= c`.",
+    "source": "[lib.rs:627\u2013630](https://github.com/z0r0z/tacit/blob/4441981790d2466f57f0dfee900d89d4892334c8/contracts/starfish/block/src/lib.rs#L627-L630)"
+  },
+  "Tacit.Conformance.cost_priced": {
+    "statement": "A successful `Pool::cost` is worth at least the shares: `shares * pool-rate <= cost * share-rate`.",
+    "source": "[lib.rs:627\u2013630](https://github.com/z0r0z/tacit/blob/4441981790d2466f57f0dfee900d89d4892334c8/contracts/starfish/block/src/lib.rs#L627-L630)"
+  },
+  "Tacit.Conformance.cost_minimal": {
+    "statement": "`Pool::cost` is the least payment that is priced for the shares: any priced payment is at least the cost, so the pool is never credited more than the shares' worth rounded up.",
+    "source": "[lib.rs:627\u2013630](https://github.com/z0r0z/tacit/blob/4441981790d2466f57f0dfee900d89d4892334c8/contracts/starfish/block/src/lib.rs#L627-L630)"
+  },
+  "Tacit.Conformance.cost_le_paid_of_covers": {
+    "statement": "When `covers` accepts a u64 payment, `Pool::cost` exists and is at most the payment, so `paid - cost` is a true refund.",
+    "source": "[lib.rs:1124\u20131127](https://github.com/z0r0z/tacit/blob/4441981790d2466f57f0dfee900d89d4892334c8/contracts/starfish/block/src/lib.rs#L1124-L1127)"
+  },
+  "Tacit.Conformance.cost_refund_vector": {
+    "statement": "Concrete vector (ETH, pool 1000000, shares 500000): 7 shares are covered by 20 paid, cost 13, refund 7; the same vector family is compared against the Rust `cost` in the differential test.",
+    "source": "[lib.rs:627\u2013630](https://github.com/z0r0z/tacit/blob/4441981790d2466f57f0dfee900d89d4892334c8/contracts/starfish/block/src/lib.rs#L627-L630)"
+  },
+  "Tacit.BlockRefinement.depositCost_priced": {
+    "statement": "The deposit leg with the pool's intake equal to `Pool::cost` (or nothing for no deposit) is priced at the pre-block rate.",
+    "source": "[lib.rs:1124\u20131127](https://github.com/z0r0z/tacit/blob/4441981790d2466f57f0dfee900d89d4892334c8/contracts/starfish/block/src/lib.rs#L1124-L1127)"
+  },
+  "Tacit.BlockRefinement.effectsArithmetic_intake_plus_refund": {
+    "statement": "For every accepted spend, pool intake plus the refund equals the amount the depositor paid: nothing is created or lost.",
+    "source": "[lib.rs:1124\u20131127](https://github.com/z0r0z/tacit/blob/4441981790d2466f57f0dfee900d89d4892334c8/contracts/starfish/block/src/lib.rs#L1124-L1127) and [TacitBlocksV2.sol:963\u2013972](https://github.com/z0r0z/tacit/blob/4441981790d2466f57f0dfee900d89d4892334c8/contracts/starfish/src/TacitBlocksV2.sol#L963-L972)"
+  },
+  "Tacit.BlockRefinement.depositGuard_cost_le_paid": {
+    "statement": "A deposit passing the guard with a u64 payment has a cost that is at most what was paid.",
+    "source": "[lib.rs:1124\u20131127](https://github.com/z0r0z/tacit/blob/4441981790d2466f57f0dfee900d89d4892334c8/contracts/starfish/block/src/lib.rs#L1124-L1127)"
+  },
+  "Tacit.BlockRefinement.effectsArithmetic_pool_not_overcredited": {
+    "statement": "The pool takes in at most the paid amount and at most any priced payment for the shares.",
+    "source": "[lib.rs:1124\u20131127](https://github.com/z0r0z/tacit/blob/4441981790d2466f57f0dfee900d89d4892334c8/contracts/starfish/block/src/lib.rs#L1124-L1127)"
+  },
+  "Tacit.BlockRefinement.effectsArithmetic_refund_zero_iff": {
+    "statement": "The refund is zero exactly when the deposit paid exactly its cost.",
+    "source": "[TacitBlocksV2.sol:963\u2013972](https://github.com/z0r0z/tacit/blob/4441981790d2466f57f0dfee900d89d4892334c8/contracts/starfish/src/TacitBlocksV2.sol#L963-L972)"
+  },
+  "Tacit.BlockRefinement.collect_intake_plus_refund": {
+    "statement": "Across any list of effects, the block's pool intake plus its refunds equals everything paid in.",
+    "source": "[lib.rs:1124\u20131127](https://github.com/z0r0z/tacit/blob/4441981790d2466f57f0dfee900d89d4892334c8/contracts/starfish/block/src/lib.rs#L1124-L1127)"
+  },
+  "Tacit.BlockRefinement.creditRefund_depositor": {
+    "statement": "Crediting a refund raises the named address's balance by exactly the refund.",
+    "source": "[TacitBlocksV2.sol:963\u2013972](https://github.com/z0r0z/tacit/blob/4441981790d2466f57f0dfee900d89d4892334c8/contracts/starfish/src/TacitBlocksV2.sol#L963-L972)"
+  },
+  "Tacit.BlockRefinement.creditRefund_others": {
+    "statement": "Crediting a refund leaves every other address's balance unchanged.",
+    "source": "[TacitBlocksV2.sol:963\u2013972](https://github.com/z0r0z/tacit/blob/4441981790d2466f57f0dfee900d89d4892334c8/contracts/starfish/src/TacitBlocksV2.sol#L963-L972)"
+  },
+  "Tacit.BlockRefinement.land_one_credits_exactly_once": {
+    "statement": "Landing one accepted deposit credits its refund address exactly paid-minus-intake, once, and no other address.",
+    "source": "[TacitBlocksV2.sol:963\u2013972](https://github.com/z0r0z/tacit/blob/4441981790d2466f57f0dfee900d89d4892334c8/contracts/starfish/src/TacitBlocksV2.sol#L963-L972)"
+  },
+  "Tacit.BlockRefinement.landRefunds_sum": {
+    "statement": "Landing any list of deposits credits each address the sum of exactly the refunds named for it.",
+    "source": "[TacitBlocksV2.sol:963\u2013972](https://github.com/z0r0z/tacit/blob/4441981790d2466f57f0dfee900d89d4892334c8/contracts/starfish/src/TacitBlocksV2.sol#L963-L972)"
+  },
+  "Tacit.Contract.landRefund_moves_exactly_paid": {
+    "statement": "A landed deposit with a refund moves exactly its pending amount into chain plus owed credit, so the three books keep their total.",
+    "source": "[TacitBlocksV2.sol:963\u2013972](https://github.com/z0r0z/tacit/blob/4441981790d2466f57f0dfee900d89d4892334c8/contracts/starfish/src/TacitBlocksV2.sol#L963-L972)"
   }
 }

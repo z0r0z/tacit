@@ -4,7 +4,7 @@
 
 This is the concrete review package for the
 [round-four brief](https://gist.github.com/z0r0z/2ebed094755667097073aecc7bc4b397):
-**743 kernel-checked theorem declarations, 174 more than the merged
+**760 kernel-checked theorem declarations, 174 more than the merged
 round-three baseline**. The review-bundle prerequisite is
 **`f818d3562ad6d63bdcda027eb569a26e15e5c780`**, and the branch is
 **`proof/lean-round4-2026-12-09`**. The accompanying top-level `DELIVERY.json`
@@ -29,7 +29,7 @@ The changes are in `contracts/starfish/fv/lean/`, its CI workflow,
 `programs/pins.sh`, and the new `programs/check-entry-code.py`. Contracts,
 production Rust logic, parameters and existing pin values are unchanged.
 Read `README.md`, `AXIOMS.md`, `FINDINGS.md`, `REMAINING.md`, and the seven
-`ROUND4_*.md` domain reports. The README contains all 743 theorem statements
+`ROUND4_*.md` domain reports. The README contains all 760 theorem statements
 in plain English with source/paper links.
 
 ## Import the bundle

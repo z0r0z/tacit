@@ -72,9 +72,10 @@ fn main() {
         let paid = n[3] as u64;
         let shares = n[4] as u64;
         let tip = p.tip(asset, shares, n[5]).map(|x| x.to_string()).unwrap_or("none".into());
-        println!("{} {} {} {} {} {}", p.covers(asset, paid, shares) as u8,
+        let cost = p.cost(asset, shares).map(|x| x.to_string()).unwrap_or("none".into());
+        println!("{} {} {} {} {} {} {}", p.covers(asset, paid, shares) as u8,
             p.pays(asset, paid, shares) as u8, p.bought(asset, paid),
-            p.paid_out(asset, shares), tip, p.least_fee(asset));
+            p.paid_out(asset, shares), tip, p.least_fee(asset), cost);
     }
 }
 '''
@@ -125,10 +126,10 @@ def run() -> None:
         "source_sha256": hashlib.sha256(text.encode()).hexdigest(),
         "extracted_harness_sha256": hashlib.sha256(model.encode()).hexdigest(),
         "rustc": subprocess.check_output([rustc, "--version"], text=True).strip(),
-        "cases": len(cases), "comparisons_per_case": 6,
-        "comparisons": 6 * len(cases), "mismatches": 0,
+        "cases": len(cases), "comparisons_per_case": 7,
+        "comparisons": 7 * len(cases), "mismatches": 0,
         "seed": SEED,
-        "scope": ["covers", "pays", "bought", "paid_out", "tip", "least_fee"],
+        "scope": ["covers", "pays", "bought", "paid_out", "tip", "least_fee", "cost"],
         "limitations": "finite differential test; not proof of Rust/Lean refinement or full apply/run",
     }
     (HERE / "validation/pricing-differential.json").write_text(json.dumps(result, indent=2) + "\n")
