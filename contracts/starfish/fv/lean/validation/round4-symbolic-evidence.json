@@ -1,0 +1,28 @@
+{
+  "map_validation": "pass",
+  "specification_count": 15,
+  "source_commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+  "map_sha256": "2445b2f638acdadd89a3ffd3c77835db91781375df54f21d218fcb476e0a7562",
+  "harness_sha256": {
+    "symbolic/SettlementHalmos.t.sol": "da7a9b20bd29909ff105f64f2051d5a62a5592fa5126dfd6182addc25ec73b48",
+    "symbolic/TacitRound3Solvency.t.sol": "cb9f6cd6d62903edd253ebe4d69c0aaa9a8ab8136b3d04a8fd60e5848f9f34a6"
+  },
+  "compiler_evidence": [
+    {
+      "file": "validation/settlement-specs.json",
+      "sha256": "7aa5194e57aae7ffedb0210ba870b726ccc10b41f2df724bbeffe8d5331040fa",
+      "source_commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780"
+    },
+    {
+      "file": "validation/round3-solvency-solc.json",
+      "sha256": "4cd8052d2d4c16a951be2c122e6fbdfaa272959ede5a2c9144e1ca6e43b9947c",
+      "source_commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780"
+    }
+  ],
+  "user_reported_runs": true,
+  "result_artifacts_received": false,
+  "halmos_verified_results": 0,
+  "kontrol_verified_results": 0,
+  "contract_refinement_obligations_discharged_from_runner_evidence": 0,
+  "scope": "15 exact spec-to-Lean mappings and compiler provenance only. External symbolic results, solver completeness and runtime refinement have not been verified."
+}

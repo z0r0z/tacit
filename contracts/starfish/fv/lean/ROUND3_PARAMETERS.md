@@ -1,5 +1,7 @@
 # Round 3: current parameter certificates and paper alignment
 
+> Historical round-three report. Round four resolves the private-fold convention and confirms K59 final-mix conservatism in [ROUND4_PRIVATE_GEOMETRY.md](ROUND4_PRIVATE_GEOMETRY.md). Its batching caps are assumed sizing bounds; observed enforcement and the new wrap certificate are in [ROUND4_STRIPES.md](ROUND4_STRIPES.md).
+
 ## Result and scope
 
 `Tacit/DKT26.lean` and `Tacit/CurrentParameters.lean` add exact integer certificates for the current accounting source and the independently supplied calculator. The Lean kernel checks the parameter ceilings, positivity conditions, theorem multiplicity, exact integer floors, query minima, and four separate finite interpolation witnesses for batching curves. The current source, the calculator, and the paper are identified separately throughout this report.

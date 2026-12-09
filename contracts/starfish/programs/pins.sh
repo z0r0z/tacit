@@ -9,6 +9,8 @@
 #                                      and its baked recursion root is the fork's `vk_root.bin` (and the pinned `ziren_zk.vk_root`);
 #                                      it refuses an entry built over any other program (--write records `ziren.entry_application`,
 #                                      `ziren.entry_recursion_root` and `ziren_zk.vk_root`)
+#   programs/pins.sh ziren-entry-code <runtime.hex> [--cast /path/to/cast]
+#                                      check exact runtime Keccak-256 against ziren.entry_codehash; never writes pins
 #   programs/pins.sh ziren-zk <fork tree> [<compressed proof dir>]
 #                                      the zk leg's shrink (our Ziren fork, pins.json `ziren_zk`: commit, git tree, toolchain): builds
 #                                      it with e2e/zk/build-zk-fork.sh, which refuses any other tree; given a `prove_input prove`
@@ -29,7 +31,7 @@
 set -euo pipefail
 # the Ziren host's gnark library is built with Go
 [ -d /usr/local/go/bin ] && export PATH="/usr/local/go/bin:$PATH"
-leg=${1:?usage: pins.sh sp1|ziren [--write] | ziren-entry <program.json> <vk_root.bin> | ziren-zk <fork tree> [<compressed proof dir>]}
+leg=${1:?usage: pins.sh sp1|ziren [--write] | ziren-entry <program.json> <vk_root.bin> | ziren-entry-code <runtime.hex> | ziren-zk <fork tree> [<compressed proof dir>]}
 write=${2:-}
 here=$(cd "$(dirname "$0")" && pwd)
 starfish=$(dirname "$here")
@@ -38,6 +40,12 @@ ROOT=/tmp/tacit-v2-guests
 if [ -n "${PINS_ROOT:-}" ] && [ "$PINS_ROOT" != "$ROOT" ]; then
   echo "pins.sh: PINS_ROOT=$PINS_ROOT refused: the pins reproduce only at $ROOT (the path is built into the program); unset it" >&2
   exit 2
+fi
+if [ "$leg" = ziren-entry-code ]; then
+  runtime=${2:?exact entry runtime hex file required}
+  shift 2
+  python3 -I "$here/check-entry-code.py" "$runtime" "$@"
+  exit 0
 fi
 if [ "$leg" = ziren-entry ]; then
   # the binding check (programs/check-binding.py): the baked application key is the pinned block program's, the baked recursion root is

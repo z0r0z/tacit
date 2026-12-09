@@ -1,0 +1,17 @@
+[package]
+name = "tacit-round4-codec-check"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+postcard = { version = "=1.2.0", default-features = false, features = ["alloc"] }
+p3-field = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
+p3-fri = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
+p3-koala-bear = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
+p3-merkle-tree = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
+p3-symmetric = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
+p3-uni-stark = { path = "../../../../vendor/p3-uni-stark" }
+tacit-spend-v2 = { path = "../../../../spend", default-features = false }
+
+[workspace]

@@ -1,0 +1,194 @@
+{
+  "Tacit.PrivateGeometry.address_bound": {
+    "statement": "For q<K and b<width, the source address q*width+b is within the K*width message.",
+    "source": "[row layout and dimensions](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L127-L193), [actual folder](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/sumcheck.rs#L116-L159)"
+  },
+  "Tacit.PrivateGeometry.foldOne_preserves_coefficient_row": {
+    "statement": "An adjacent fold at coefficient q pairs columns 2b and 2b+1 of that same coefficient row, for any combining callback.",
+    "source": "[row layout and dimensions](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L127-L193), [actual folder](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/sumcheck.rs#L116-L159)"
+  },
+  "Tacit.PrivateGeometry.half_message_cells": {
+    "statement": "Halving a K*(2*width)-cell message produces exactly K*width cells.",
+    "source": "[row layout and dimensions](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L127-L193), [actual folder](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/sumcheck.rs#L116-L159)"
+  },
+  "Tacit.PrivateGeometry.half_oracle_cells": {
+    "statement": "Halving an n*(2*width)-cell oracle produces exactly n*width cells.",
+    "source": "[row layout and dimensions](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L127-L193), [actual folder](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/sumcheck.rs#L116-L159)"
+  },
+  "Tacit.PrivateGeometry.rate_cross_product": {
+    "statement": "The modeled remaining message and evaluation cell counts have exactly the same K/n rate as the row code.",
+    "source": "[row layout and dimensions](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L127-L193), [actual folder](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/sumcheck.rs#L116-L159)"
+  },
+  "Tacit.PrivateGeometry.final_width": {
+    "statement": "After all stage folding bits, the remaining row width equals one.",
+    "source": "[row layout and dimensions](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L127-L193), [actual folder](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/sumcheck.rs#L116-L159)"
+  },
+  "Tacit.PrivateGeometry.final_message_coefficients": {
+    "statement": "After all stage folding bits, the remaining message length equals the full per-row coefficient count.",
+    "source": "[row layout and dimensions](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L127-L193), [actual folder](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/sumcheck.rs#L116-L159)"
+  },
+  "Tacit.PrivateGeometry.final_oracle_domain": {
+    "statement": "After all stage folding bits, the remaining evaluation length equals the row-domain size.",
+    "source": "[row layout and dimensions](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L127-L193), [actual folder](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/sumcheck.rs#L116-L159)"
+  },
+  "Tacit.PrivateGeometry.fixed_K_is_distinct": {
+    "statement": "For K>0 and width>1, keeping per-row K differs from the total remaining coefficient count K*width.",
+    "source": "[row layout and dimensions](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L127-L193), [actual folder](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/sumcheck.rs#L116-L159)"
+  },
+  "Tacit.PrivateGeometry.source_stage_recurrence": {
+    "statement": "The modeled constructor recurrence with the frozen resolver outputs derives all four pinned private stages.",
+    "source": "[stage constructor](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L216-L268), [mask cells](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/zk_mask.rs#L65)"
+  },
+  "Tacit.PrivateGeometry.stage_two_auxiliary_count": {
+    "statement": "Stage two carries 100 entries plus two OOD pads: ceiling division by 16 gives seven, plus two mask rows gives nine; 9*16 is not a power of two.",
+    "source": "[stage constructor](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L216-L268), [mask cells](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/zk_mask.rs#L65)"
+  },
+  "Tacit.PrivateGeometry.stage_coefficients": {
+    "statement": "Adding seeds, main and auxiliary blocks gives the four row coefficient counts 132154, 8292, 545 and 59.",
+    "source": "[stage constructor](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L216-L268), [mask cells](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/zk_mask.rs#L65)"
+  },
+  "Tacit.PrivateGeometry.stage_seeds": {
+    "statement": "Each pinned private stage has exactly queries+1 seed coefficients per row.",
+    "source": "[stage constructor](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L216-L268), [mask cells](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/zk_mask.rs#L65)"
+  },
+  "Tacit.PrivateGeometry.source_fold_dimensions": {
+    "statement": "All sixteen current private-fold K,n pairs equal the remaining total message and evaluation cell counts after steps one through four.",
+    "source": "[row layout and dimensions](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L127-L193), [actual folder](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/sumcheck.rs#L116-L159), [fold sizing](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1716-L1758), [fold charge](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1631-L1655)"
+  },
+  "Tacit.PrivateGeometry.source_query_dimensions": {
+    "statement": "The four current private query terms use the actual per-row coefficient count, row-domain size and stage query count.",
+    "source": "[row layout and dimensions](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L127-L193), [actual folder](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/sumcheck.rs#L116-L159), [row rate](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L188-L192), [query charge](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1624-L1626), [query count resolver](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1716-L1758)"
+  },
+  "Tacit.PrivateGeometry.row_geometry_matches": {
+    "statement": "The four direct row-code DKT terms have exactly the stage row dimensions.",
+    "source": "[stage constructor](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L216-L268), [mask cells](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/zk_mask.rs#L65), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29), [interleaving and multilinear folds](https://opencryptology.org/2026/2056.pdf#page=38)"
+  },
+  "Tacit.PrivateGeometry.row_line_certificates": {
+    "statement": "The four direct row-code expressions satisfy the full line-geometry guards and their declared 120,118,118,119-bit floors.",
+    "source": "[DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29), [interleaving and multilinear folds](https://opencryptology.org/2026/2056.pdf#page=38)"
+  },
+  "Tacit.PrivateGeometry.all_sixteen_paired": {
+    "statement": "The comparison table pairs all sixteen current source private-fold expressions with the appropriate direct row-code expression.",
+    "source": "[fold sizing](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1716-L1758), [fold charge](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1631-L1655), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29), [interleaving and multilinear folds](https://opencryptology.org/2026/2056.pdf#page=38)"
+  },
+  "Tacit.PrivateGeometry.row_lists_are_johnson": {
+    "statement": "The row-code list caps are 8,26,51,79 and equal the pairwise Johnson fraction, so the jet bound is not the active list cap.",
+    "source": "[DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29), [interleaving and multilinear folds](https://opencryptology.org/2026/2056.pdf#page=38)"
+  },
+  "Tacit.PrivateGeometry.source_row_list_bounds_equal": {
+    "statement": "Each of the sixteen source fold terms has the same integer list cap as its stage row-code term.",
+    "source": "[fold sizing](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1716-L1758), [fold charge](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1631-L1655), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29), [interleaving and multilinear folds](https://opencryptology.org/2026/2056.pdf#page=38)"
+  },
+  "Tacit.PrivateGeometry.source_exceptional_dominates_row": {
+    "statement": "Each source fold exceptional-count rational is at least its direct row-code exceptional-count rational, independently of the list charge.",
+    "source": "[fold sizing](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1716-L1758), [fold charge](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1631-L1655), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29), [interleaving and multilinear folds](https://opencryptology.org/2026/2056.pdf#page=38)"
+  },
+  "Tacit.PrivateGeometry.source_dominates_row_charges": {
+    "statement": "Each source fold full DKT charge E_ord+3*list is at least its direct row-code charge by exact cross multiplication.",
+    "source": "[fold sizing](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1716-L1758), [fold charge](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1631-L1655), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29), [interleaving and multilinear folds](https://opencryptology.org/2026/2056.pdf#page=38)"
+  },
+  "Tacit.PrivateGeometry.row_thresholds_compatible": {
+    "statement": "After normalizing by domain size, every direct row-code agreement threshold is no larger than its source flattened threshold.",
+    "source": "[fold sizing](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1716-L1758), [fold charge](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1631-L1655), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29), [interleaving and multilinear folds](https://opencryptology.org/2026/2056.pdf#page=38)"
+  },
+  "Tacit.PrivateGeometry.all_fold_thresholds_inside_query_radius": {
+    "statement": "Every source fold integer agreement ceiling lies within the common K_s/n_s query radius 3/2*sqrt(K_s/n_s).",
+    "source": "[row rate](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L188-L192), [query charge](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1624-L1626), [query count resolver](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1716-L1758), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29), [interleaving and multilinear folds](https://opencryptology.org/2026/2056.pdf#page=38)"
+  },
+  "Tacit.PrivateGeometry.member_source_dominates": {
+    "statement": "An arbitrary member of the sixteen-pair table inherits the exact conservative full-charge comparison.",
+    "source": "[fold sizing](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1716-L1758), [fold charge](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1631-L1655), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29), [interleaving and multilinear folds](https://opencryptology.org/2026/2056.pdf#page=38)"
+  },
+  "Tacit.PrivateGeometry.final_mix_coefficients": {
+    "statement": "The final stage begins with 944 message cells, folds to 59 coefficients, and uses 262144 evaluation points.",
+    "source": "[full disclosed vector](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L959-L1008), [source final mix](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1601-L1610), [row layout and dimensions](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L127-L193), [actual folder](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/sumcheck.rs#L116-L159)"
+  },
+  "Tacit.PrivateGeometry.final_mix_source_count": {
+    "statement": "The source final-mix DKT input uses K=58, one less than the actual last-row coefficient count.",
+    "source": "[full disclosed vector](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L959-L1008), [source final mix](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1601-L1610)"
+  },
+  "Tacit.PrivateGeometry.final_mix_true_count": {
+    "statement": "The true final-mix DKT input uses all 59 last-row coefficients.",
+    "source": "[full disclosed vector](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L959-L1008), [source final mix](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1601-L1610)"
+  },
+  "Tacit.PrivateGeometry.final_mix_degrees": {
+    "statement": "The source K58 expression has degree 57 and the true K59 expression has degree 58.",
+    "source": "[full disclosed vector](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L959-L1008), [source final mix](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1601-L1610), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29), [interleaving and multilinear folds](https://opencryptology.org/2026/2056.pdf#page=38)"
+  },
+  "Tacit.PrivateGeometry.final_mix_source_is_conservative": {
+    "statement": "At the pinned final-mix inputs, the source K58 exact error rational is at least the true K59 error rational; no general monotonicity is claimed.",
+    "source": "[full disclosed vector](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L959-L1008), [source final mix](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1601-L1610), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29), [interleaving and multilinear folds](https://opencryptology.org/2026/2056.pdf#page=38)"
+  },
+  "Tacit.PrivateGeometry.both_final_mix_exact_floors": {
+    "statement": "Both source K58 and true K59 final-mix expressions pass the 119-bit line certificate and fail the 120-bit certificate.",
+    "source": "[full disclosed vector](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L959-L1008), [source final mix](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1601-L1610), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29), [interleaving and multilinear folds](https://opencryptology.org/2026/2056.pdf#page=38)"
+  },
+  "Tacit.PrivateGeometry.stage_two_geometry": {
+    "statement": "Stage two has K545, domain 2^20, queries+1 seeds, 512 main coefficients and nine auxiliary coefficients.",
+    "source": "[stage constructor](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L216-L268), [mask cells](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/zk_mask.rs#L65), [row rate](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L188-L192), [query charge](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1624-L1626), [query count resolver](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1716-L1758)"
+  },
+  "Tacit.PrivateGeometry.narrow_query_is_current": {
+    "statement": "The exact K545,n1048576,q23 query term is a member of the current parameter table.",
+    "source": "[row rate](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L188-L192), [query charge](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1624-L1626), [query count resolver](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1716-L1758)"
+  },
+  "Tacit.PrivateGeometry.narrow_query_matches_stage": {
+    "statement": "The narrow query term uses precisely the stage-two coefficient count, row-domain size and query count.",
+    "source": "[stage constructor](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L216-L268), [mask cells](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/zk_mask.rs#L65), [row rate](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L188-L192), [query charge](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1624-L1626), [query count resolver](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1716-L1758)"
+  },
+  "Tacit.PrivateGeometry.narrow_query_floor": {
+    "statement": "The exact integer-power stage-two query certificate passes 112 bits and fails 113 bits.",
+    "source": "[row rate](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L188-L192), [query charge](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1624-L1626), [query count resolver](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1716-L1758)"
+  },
+  "Tacit.PrivateGeometry.narrow_query_minimal": {
+    "statement": "At fixed K545 and n1048576, every natural query count below 23 fails the 112-bit certificate.",
+    "source": "[row rate](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L188-L192), [query charge](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1624-L1626), [query count resolver](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1716-L1758)"
+  },
+  "Tacit.PrivateGeometry.seed_coupled_query_minimal": {
+    "statement": "With the actual seed rule K(q)=q+522, q23 recovers the current query and every natural q below 23 fails 112 bits.",
+    "source": "[stage constructor](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L216-L268), [mask cells](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/zk_mask.rs#L65), [row rate](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L188-L192), [query charge](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1624-L1626), [query count resolver](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1716-L1758)"
+  },
+  "Tacit.PrivateGeometry.narrow_query_four_decimal_bracket": {
+    "statement": "Integer-power comparisons certify the rational-threshold bracket corresponding to 112.0095 <= raw bits < 112.0096; the real-log interpretation is external.",
+    "source": "[row rate](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L188-L192), [query charge](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1624-L1626), [query count resolver](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1716-L1758)"
+  },
+  "Tacit.PrivateGeometry.quarter_coefficient_margin": {
+    "statement": "The larger rational rate corresponding to effective K545.25 still passes the exact 112-bit query certificate.",
+    "source": "[row rate](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L188-L192), [query charge](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1624-L1626), [query count resolver](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1716-L1758)"
+  },
+  "Tacit.PrivateGeometry.one_extra_coefficient_fails": {
+    "statement": "Changing K545 to K546 while holding n and q fixed makes the exact 112-bit query certificate fail; this is sensitivity, not evidence of a source defect.",
+    "source": "[row rate](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L188-L192), [query charge](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1624-L1626), [query count resolver](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1716-L1758)"
+  },
+  "Tacit.PrivateGeometry.one_less_coefficient_passes": {
+    "statement": "Changing K545 to K544 while holding n and q fixed preserves the exact 112-bit query certificate.",
+    "source": "[row rate](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L188-L192), [query charge](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1624-L1626), [query count resolver](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1716-L1758)"
+  },
+  "Tacit.PrivateGeometry.neighboring_domains_pass": {
+    "statement": "With K545 and q23, both neighboring integer domain sizes 1048575 and 1048577 still pass 112 bits.",
+    "source": "[row rate](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L188-L192), [query charge](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1624-L1626), [query count resolver](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1716-L1758)"
+  },
+  "Tacit.PrivateGeometry.additional_query_and_seed_pass": {
+    "statement": "Adding one query and its coupled seed gives K546,q24 and passes 112 bits.",
+    "source": "[stage constructor](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L216-L268), [mask cells](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/zk_mask.rs#L65), [row rate](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L188-L192), [query charge](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1624-L1626), [query count resolver](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1716-L1758)"
+  },
+  "Tacit.PrivateGeometry.query_agreement_ceiling": {
+    "statement": "Squared positive integer comparisons identify 35859 as the ceiling of 3/2*sqrt(545*1048576).",
+    "source": "[row rate](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L188-L192), [query charge](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1624-L1626), [query count resolver](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1716-L1758)"
+  },
+  "Tacit.PrivateGeometry.rounded_agreement_passes": {
+    "statement": "The finite bad-coordinate ratio 35859/1048576 raised to 23 passes the exact 112-bit comparison.",
+    "source": "[row rate](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L188-L192), [query charge](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1624-L1626), [query count resolver](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1716-L1758)"
+  },
+  "Tacit.PrivateGeometry.one_more_agreement_passes": {
+    "statement": "Raising that ceiling by one more coordinate to 35860 still passes the exact 112-bit comparison.",
+    "source": "[row rate](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L188-L192), [query charge](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1624-L1626), [query count resolver](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1716-L1758)"
+  },
+  "Tacit.PrivateGeometry.largest_integer_agreement_at_112": {
+    "statement": "The adjacent bad-coordinate counts 35868 and 35869 straddle the 112-bit comparison at domain 1048576 and 23 queries.",
+    "source": "[row rate](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L188-L192), [query charge](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1624-L1626), [query count resolver](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1716-L1758)"
+  },
+  "Tacit.PrivateGeometry.row_agreement_inside_query_radius": {
+    "statement": "The direct DKT row threshold 35826, computed with degree 544, is within the source query radius based on coefficient count 545.",
+    "source": "[row rate](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L188-L192), [query charge](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1624-L1626), [query count resolver](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1716-L1758), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29), [interleaving and multilinear folds](https://opencryptology.org/2026/2056.pdf#page=38)"
+  }
+}

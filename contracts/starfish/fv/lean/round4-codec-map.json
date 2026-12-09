@@ -1,0 +1,198 @@
+{
+  "Tacit.ByteCodec.varint_nonempty": {
+    "statement": "Every successfully consumed unsigned varint contains at least one byte.",
+    "source": "[Postcard unsigned decoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/de/deserializer.rs#L47-L136), [canonical unsigned encoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/varint.rs#L25-L101)"
+  },
+  "Tacit.ByteCodec.encodeVar_length": {
+    "statement": "The concrete canonical unsigned byte encoder has exactly the source varint-length function.",
+    "source": "[Postcard unsigned decoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/de/deserializer.rs#L47-L136), [canonical unsigned encoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/varint.rs#L25-L101)"
+  },
+  "Tacit.ByteCodec.encodeVar_decodes": {
+    "statement": "Every natural number is decoded from its canonical unsigned byte representation by the concrete consumed-prefix grammar.",
+    "source": "[Postcard unsigned decoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/de/deserializer.rs#L47-L136), [canonical unsigned encoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/varint.rs#L25-L101)"
+  },
+  "Tacit.ByteCodec.varint_minimum_unique": {
+    "statement": "Any consumed unsigned varint is at least as long as its canonical encoding; equal lengths force byte-for-byte equality, even though the grammar permits overlong forms.",
+    "source": "[Postcard unsigned decoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/de/deserializer.rs#L47-L136), [canonical unsigned encoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/varint.rs#L25-L101)"
+  },
+  "Tacit.ByteCodec.varint_minimum": {
+    "statement": "A successfully consumed integer cannot use fewer bytes than the source canonical varint size.",
+    "source": "[Postcard unsigned decoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/de/deserializer.rs#L47-L136), [canonical unsigned encoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/varint.rs#L25-L101)"
+  },
+  "Tacit.ByteCodec.varint_canonical_of_length": {
+    "statement": "A consumed varint whose length equals the canonical source size is the canonical byte sequence.",
+    "source": "[Postcard unsigned decoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/de/deserializer.rs#L47-L136), [canonical unsigned encoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/varint.rs#L25-L101)"
+  },
+  "Tacit.ByteCodec.scanVar_sound": {
+    "statement": "Successful bounded scanning produces a genuine consumed varint, the exact prefix/suffix decomposition and a consumed length bounded by fuel.",
+    "source": "[Postcard unsigned decoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/de/deserializer.rs#L47-L136), [canonical unsigned encoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/varint.rs#L25-L101)"
+  },
+  "Tacit.ByteCodec.scanVar_complete": {
+    "statement": "Every grammar-described consumed varint scans successfully with enough fuel and preserves every arbitrary suffix.",
+    "source": "[Postcard unsigned decoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/de/deserializer.rs#L47-L136), [canonical unsigned encoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/varint.rs#L25-L101)"
+  },
+  "Tacit.ByteCodec.scanVar_roundtrip": {
+    "statement": "The executable bounded scanner inverts canonical unsigned serialization and preserves its suffix, given sufficient fuel.",
+    "source": "[Postcard unsigned decoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/de/deserializer.rs#L47-L136), [canonical unsigned encoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/varint.rs#L25-L101)"
+  },
+  "Tacit.ByteCodec.unterminated_rejected": {
+    "statement": "A byte string containing only continuation bytes is rejected at every finite scanner fuel.",
+    "source": "[Postcard unsigned decoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/de/deserializer.rs#L47-L136), [canonical unsigned encoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/varint.rs#L25-L101)"
+  },
+  "Tacit.ByteCodec.readUnsigned_sound": {
+    "statement": "Successful bounded unsigned decoding supplies the numeric range bound, a valid consumed varint, exact suffix decomposition and consumed-length bound.",
+    "source": "[Postcard unsigned decoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/de/deserializer.rs#L47-L136), [canonical unsigned encoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/varint.rs#L25-L101)"
+  },
+  "Tacit.ByteCodec.scan_empty_rejected": {
+    "statement": "Empty input is rejected by the unsigned scanner for every fuel.",
+    "source": "[Postcard unsigned decoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/de/deserializer.rs#L47-L136), [canonical unsigned encoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/varint.rs#L25-L101)"
+  },
+  "Tacit.ByteCodec.scan_no_fuel_rejected": {
+    "statement": "Zero scanner fuel rejects every input.",
+    "source": "[Postcard unsigned decoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/de/deserializer.rs#L47-L136), [canonical unsigned encoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/varint.rs#L25-L101)"
+  },
+  "Tacit.ByteCodec.read_overflow_rejected": {
+    "statement": "A successfully scanned value at or above the machine-width limit is rejected by the unsigned width guard.",
+    "source": "[Postcard unsigned decoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/de/deserializer.rs#L47-L136), [canonical unsigned encoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/varint.rs#L25-L101)"
+  },
+  "Tacit.ByteCodec.atom_minimum_unique": {
+    "statement": "Each fixed-byte or unsigned atom consumes at least its canonical size; equal sizes force every byte to be canonical.",
+    "source": "[Postcard sequence/tuple/struct decoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/de/deserializer.rs#L418-L517), [spend full canonical length](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L152-L182)"
+  },
+  "Tacit.ByteCodec.parsed_minimum": {
+    "statement": "Every successful full payload grammar derivation consumes at least the canonical encoding length, retaining all fixed content bytes.",
+    "source": "[Postcard sequence/tuple/struct decoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/de/deserializer.rs#L418-L517), [spend full canonical length](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L152-L182)"
+  },
+  "Tacit.ByteCodec.parsed_unique_of_length": {
+    "statement": "A successfully parsed full payload with total canonical length is byte-for-byte its canonical encoding; no component can cancel another component’s padding.",
+    "source": "[Postcard sequence/tuple/struct decoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/de/deserializer.rs#L418-L517), [spend full canonical length](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L152-L182)"
+  },
+  "Tacit.ByteCodec.canonical_parses": {
+    "statement": "Every canonical sequence of full payload atoms is accepted by the concrete payload grammar.",
+    "source": "[Postcard sequence/tuple/struct decoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/de/deserializer.rs#L418-L517), [spend full canonical length](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L152-L182)"
+  },
+  "Tacit.ByteCodec.parsed_append": {
+    "statement": "Concatenating parsed field lists and their consumed byte strings preserves full payload parsing.",
+    "source": "[Postcard sequence/tuple/struct decoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/de/deserializer.rs#L418-L517), [spend full canonical length](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L152-L182)"
+  },
+  "Tacit.ByteCodec.parsed_length_accounting": {
+    "statement": "Full consumed length equals canonical full payload length plus a nonnegative length difference, derived from the parser grammar.",
+    "source": "[Postcard sequence/tuple/struct decoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/de/deserializer.rs#L418-L517), [spend full canonical length](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L152-L182)"
+  },
+  "Tacit.ByteCodec.monty_roundtrip": {
+    "statement": "Four-byte little-endian serialization of an in-range Montgomery representative roundtrips through the concrete field reader.",
+    "source": "[Monty31 binary Serde](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/monty-31/src/monty_31.rs#L167-L196)"
+  },
+  "Tacit.ByteCodec.accepted_monty_canonical": {
+    "statement": "Every byte string accepted as a Montgomery representative is exactly its four-byte little-endian serialization.",
+    "source": "[Monty31 binary Serde](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/monty-31/src/monty_31.rs#L167-L196)"
+  },
+  "Tacit.ByteCodec.monty_rejects_alias": {
+    "statement": "The field reader rejects representatives at or above the KoalaBear prime instead of normalizing aliases.",
+    "source": "[Monty31 binary Serde](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/monty-31/src/monty_31.rs#L167-L196)"
+  },
+  "Tacit.ByteCodec.monty_rejects_wrong_width": {
+    "statement": "The standalone field reader rejects byte strings whose length is not exactly four.",
+    "source": "[Monty31 binary Serde](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/monty-31/src/monty_31.rs#L167-L196)"
+  },
+  "Tacit.SpendByteCodec.layoutLen_append": {
+    "statement": "Concatenating declared wire layouts adds their canonical byte lengths.",
+    "source": "[shape::encoded_len](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L125-L182), [Proof and flat OpenedValuesRepr](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/vendor/p3-uni-stark/src/proof.rs#L15-L179), [FRI field order](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/fri/src/proof.rs#L12-L78)"
+  },
+  "Tacit.SpendByteCodec.layoutLen_repeat": {
+    "statement": "Repeating a declared wire layout n times multiplies its canonical byte length by n.",
+    "source": "[shape::encoded_len](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L125-L182), [Proof and flat OpenedValuesRepr](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/vendor/p3-uni-stark/src/proof.rs#L15-L179), [FRI field order](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/fri/src/proof.rs#L12-L78)"
+  },
+  "Tacit.SpendByteCodec.layoutLen_vector": {
+    "statement": "A declared vector layout has the canonical varint prefix plus n copies of its item length.",
+    "source": "[shape::encoded_len](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L125-L182), [Proof and flat OpenedValuesRepr](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/vendor/p3-uni-stark/src/proof.rs#L15-L179), [FRI field order](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/fri/src/proof.rs#L12-L78)"
+  },
+  "Tacit.SpendByteCodec.layoutLen_rawVector": {
+    "statement": "A declared vector of fixed-width payloads has exactly the source list-size expression.",
+    "source": "[shape::encoded_len](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L125-L182), [Proof and flat OpenedValuesRepr](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/vendor/p3-uni-stark/src/proof.rs#L15-L179), [FRI field order](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/fri/src/proof.rs#L12-L78)"
+  },
+  "Tacit.SpendByteCodec.layoutLen_joined": {
+    "statement": "Flattening a list of declared layouts has the sum of their canonical lengths.",
+    "source": "[shape::encoded_len](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L125-L182), [Proof and flat OpenedValuesRepr](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/vendor/p3-uni-stark/src/proof.rs#L15-L179), [FRI field order](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/fri/src/proof.rs#L12-L78)"
+  },
+  "Tacit.SpendByteCodec.fits_length": {
+    "statement": "A full payload atom fitting its declared raw width, count or option tag has that item’s canonical byte length.",
+    "source": "[shape::encoded_len](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L125-L182), [Proof and flat OpenedValuesRepr](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/vendor/p3-uni-stark/src/proof.rs#L15-L179), [FRI field order](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/fri/src/proof.rs#L12-L78)"
+  },
+  "Tacit.SpendByteCodec.payload_length": {
+    "statement": "Every full payload atom list fitting a declared layout has exactly the layout’s canonical byte length.",
+    "source": "[shape::encoded_len](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L125-L182), [Proof and flat OpenedValuesRepr](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/vendor/p3-uni-stark/src/proof.rs#L15-L179), [FRI field order](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/fri/src/proof.rs#L12-L78)"
+  },
+  "Tacit.SpendByteCodec.multiproof_layout_length": {
+    "statement": "The explicit salts-and-sibling-hashes wire schema has exactly the source multiproof byte-size formula.",
+    "source": "[shape::encoded_len](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L125-L182), [Proof and flat OpenedValuesRepr](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/vendor/p3-uni-stark/src/proof.rs#L15-L179), [FRI field order](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/fri/src/proof.rs#L12-L78)"
+  },
+  "Tacit.SpendByteCodec.spend_layout_length": {
+    "statement": "The explicit complete accepted-shape Proof/Openings/FRI wire schema has exactly SpendShape.encodedLen, including all seven variable sibling counts.",
+    "source": "[shape::encoded_len](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L125-L182), [Proof and flat OpenedValuesRepr](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/vendor/p3-uni-stark/src/proof.rs#L15-L179), [FRI field order](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/fri/src/proof.rs#L12-L78)"
+  },
+  "Tacit.SpendByteCodec.canonical_size": {
+    "statement": "The canonical full wire value has exactly the source shape length; no payload content is erased by the encoder.",
+    "source": "[shape::encoded_len](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L125-L182), [Proof and flat OpenedValuesRepr](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/vendor/p3-uni-stark/src/proof.rs#L15-L179), [FRI field order](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/fri/src/proof.rs#L12-L78)"
+  },
+  "Tacit.SpendByteCodec.accepted_wire_unique": {
+    "statement": "Concrete full-payload parsing plus the source-style shape, no-tail and exact-size guards imply unique canonical bytes, with CodecAccounting derived rather than assumed.",
+    "source": "[spend read guard](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/lib.rs#L799-L805), [shape::encoded_len](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L125-L182), [Proof and flat OpenedValuesRepr](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/vendor/p3-uni-stark/src/proof.rs#L15-L179), [FRI field order](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/fri/src/proof.rs#L12-L78)"
+  },
+  "Tacit.SpendByteCodec.canonical_wire_parses": {
+    "statement": "The canonical bytes of every full wire value parse to that value in the concrete payload grammar.",
+    "source": "[spend read guard](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/lib.rs#L799-L805), [shape::encoded_len](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L125-L182), [Proof and flat OpenedValuesRepr](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/vendor/p3-uni-stark/src/proof.rs#L15-L179), [FRI field order](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/fri/src/proof.rs#L12-L78)"
+  },
+  "Tacit.SpendByteCodec.canonical_wire_accepted": {
+    "statement": "A full wire value whose metadata satisfies Holds has canonical bytes satisfying the modeled source read guard; actual field validity and Rust execution are separate.",
+    "source": "[spend read guard](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/lib.rs#L799-L805), [shape::encoded_len](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L125-L182), [Proof and flat OpenedValuesRepr](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/vendor/p3-uni-stark/src/proof.rs#L15-L179), [FRI field order](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/fri/src/proof.rs#L12-L78)"
+  },
+  "Tacit.SpendByteCodec.accepted_slice_unique": {
+    "statement": "For an exact consumed-prefix/suffix decomposition, full payload parsing and source read acceptance force the suffix empty and the entire input canonical.",
+    "source": "[spend read guard](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/lib.rs#L799-L805), [shape::encoded_len](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L125-L182), [Proof and flat OpenedValuesRepr](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/vendor/p3-uni-stark/src/proof.rs#L15-L179), [FRI field order](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/fri/src/proof.rs#L12-L78)"
+  },
+  "Tacit.SpendByteCodec.extra_bytes_rejected": {
+    "statement": "A nonempty trailing suffix cannot pass the source-style read guard.",
+    "source": "[spend read guard](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/lib.rs#L799-L805), [shape::encoded_len](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L125-L182), [Proof and flat OpenedValuesRepr](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/vendor/p3-uni-stark/src/proof.rs#L15-L179), [FRI field order](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/fri/src/proof.rs#L12-L78)"
+  },
+  "Tacit.SpendByteCodec.accepted_wire_injective": {
+    "statement": "The same full wire value cannot have two different accepted byte encodings.",
+    "source": "[spend read guard](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/lib.rs#L799-L805), [shape::encoded_len](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L125-L182), [Proof and flat OpenedValuesRepr](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/vendor/p3-uni-stark/src/proof.rs#L15-L179), [FRI field order](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/fri/src/proof.rs#L12-L78)"
+  },
+  "Tacit.SpendByteParser.readItem_sound": {
+    "statement": "Successful executable item decoding constructs a payload atom fitting the declared raw width, expected count or option tag and supplies its exact parsed prefix/suffix decomposition.",
+    "source": "[spend read guard](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/lib.rs#L799-L805), [shape::encoded_len](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L125-L182), [Proof and flat OpenedValuesRepr](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/vendor/p3-uni-stark/src/proof.rs#L15-L179), [FRI field order](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/fri/src/proof.rs#L12-L78), [Postcard unsigned decoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/de/deserializer.rs#L47-L136), [canonical unsigned encoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/varint.rs#L25-L101)"
+  },
+  "Tacit.SpendByteParser.readLayout_sound": {
+    "statement": "Successful executable layout decoding constructs all full payload atoms, proves their layout fit and provides an exact grammar-accepted consumed prefix and remaining suffix.",
+    "source": "[spend read guard](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/lib.rs#L799-L805), [shape::encoded_len](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L125-L182), [Proof and flat OpenedValuesRepr](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/vendor/p3-uni-stark/src/proof.rs#L15-L179), [FRI field order](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/fri/src/proof.rs#L12-L78), [Postcard unsigned decoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/de/deserializer.rs#L47-L136), [canonical unsigned encoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/varint.rs#L25-L101)"
+  },
+  "Tacit.SpendByteParser.readItem_roundtrip": {
+    "statement": "Every atom fitting its declared item roundtrips through executable decoding with any suffix when the count fits the selected width/fuel.",
+    "source": "[spend read guard](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/lib.rs#L799-L805), [shape::encoded_len](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L125-L182), [Proof and flat OpenedValuesRepr](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/vendor/p3-uni-stark/src/proof.rs#L15-L179), [FRI field order](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/fri/src/proof.rs#L12-L78), [Postcard unsigned decoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/de/deserializer.rs#L47-L136), [canonical unsigned encoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/varint.rs#L25-L101)"
+  },
+  "Tacit.SpendByteParser.readLayout_roundtrip": {
+    "statement": "Every full payload fitting a declared layout roundtrips through executable decoding with any suffix under the declared count width/fuel bounds.",
+    "source": "[spend read guard](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/lib.rs#L799-L805), [shape::encoded_len](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L125-L182), [Proof and flat OpenedValuesRepr](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/vendor/p3-uni-stark/src/proof.rs#L15-L179), [FRI field order](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/fri/src/proof.rs#L12-L78), [Postcard unsigned decoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/de/deserializer.rs#L47-L136), [canonical unsigned encoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/varint.rs#L25-L101)"
+  },
+  "Tacit.SpendByteParser.encode_injective_for_layout": {
+    "statement": "Two full payload atom lists fitting the same bounded layout have equal canonical encodings only if every atom, including every fixed content byte, is equal.",
+    "source": "[spend read guard](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/lib.rs#L799-L805), [shape::encoded_len](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L125-L182), [Proof and flat OpenedValuesRepr](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/vendor/p3-uni-stark/src/proof.rs#L15-L179), [FRI field order](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/fri/src/proof.rs#L12-L78), [Postcard unsigned decoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/de/deserializer.rs#L47-L136), [canonical unsigned encoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/varint.rs#L25-L101)"
+  },
+  "Tacit.SpendByteParser.accepted_parser_canonical": {
+    "statement": "The executable full accepted-shape parser and source-style read guard imply an empty suffix, exact canonical bytes of its constructed payload, and full layout fit; no preselected Parsed witness is required.",
+    "source": "[spend read guard](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/lib.rs#L799-L805), [shape::encoded_len](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L125-L182), [Proof and flat OpenedValuesRepr](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/vendor/p3-uni-stark/src/proof.rs#L15-L179), [FRI field order](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/fri/src/proof.rs#L12-L78), [Postcard unsigned decoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/de/deserializer.rs#L47-L136), [canonical unsigned encoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/varint.rs#L25-L101)"
+  },
+  "Tacit.SpendByteParser.raw_truncation_rejected": {
+    "statement": "An input shorter than the declared fixed payload width is rejected by executable item decoding.",
+    "source": "[spend read guard](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/lib.rs#L799-L805), [shape::encoded_len](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L125-L182), [Proof and flat OpenedValuesRepr](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/vendor/p3-uni-stark/src/proof.rs#L15-L179), [FRI field order](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/fri/src/proof.rs#L12-L78), [Postcard unsigned decoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/de/deserializer.rs#L47-L136), [canonical unsigned encoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/varint.rs#L25-L101)"
+  },
+  "Tacit.SpendByteParser.tag_mismatch_rejected": {
+    "statement": "An option-tag byte different from its declared expected value is rejected by executable item decoding.",
+    "source": "[spend read guard](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/lib.rs#L799-L805), [shape::encoded_len](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L125-L182), [Proof and flat OpenedValuesRepr](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/vendor/p3-uni-stark/src/proof.rs#L15-L179), [FRI field order](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/fri/src/proof.rs#L12-L78), [Postcard unsigned decoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/de/deserializer.rs#L47-L136), [canonical unsigned encoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/varint.rs#L25-L101)"
+  },
+  "Tacit.SpendByteParser.count_mismatch_rejected": {
+    "statement": "A successfully decoded unsigned count different from its declared expected count is rejected by executable item decoding.",
+    "source": "[spend read guard](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/lib.rs#L799-L805), [shape::encoded_len](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs#L125-L182), [Proof and flat OpenedValuesRepr](https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/vendor/p3-uni-stark/src/proof.rs#L15-L179), [FRI field order](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/fri/src/proof.rs#L12-L78), [Postcard unsigned decoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/de/deserializer.rs#L47-L136), [canonical unsigned encoder](https://github.com/jamesmunns/postcard/blob/f02e1047fb7fcab023000aa63ffca06fea44836e/source/postcard/src/varint.rs#L25-L101)"
+  }
+}

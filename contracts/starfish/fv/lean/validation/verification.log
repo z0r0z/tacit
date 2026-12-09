@@ -1,61 +1,68 @@
-Verification started: 2026-12-09T13:58:26.439784+00:00
+Verification started: 2026-12-09T15:09:20.922267+00:00
 
 RUN: /home/agent/.elan/bin/lake --version
 Lake version 5.0.0-6caaee8 (Lean version 4.19.0)
 EXIT: 0
 
 RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/check_sources.py --fetch-external
-PASS: 28 local source hashes, 23 external source hashes; 0 external hashes not fetched; 2 local calculator snapshots checked.
+PASS: 35 local source hashes, 46 external source hashes; 0 external hashes not fetched; 2 local calculator snapshots checked.
 EXIT: 0
 
 RUN: /home/agent/.elan/bin/lake clean
 EXIT: 0
 
 RUN: /home/agent/.elan/bin/lake build
-✔ [2/31] Built Tacit.ApplicationHash
-✔ [3/31] Built Tacit.Settlement
-✔ [4/31] Built Tacit.Block
-✔ [5/31] Built Tacit.SpendShape
-✔ [6/31] Built Tacit.Obligations
-✔ [7/31] Built Tacit.Conformance
-✔ [8/31] Built Tacit.Pricing
-✔ [9/31] Built Tacit.Memo
-✔ [10/31] Built Tacit.NullifierTree
-✔ [11/31] Built Tacit.Contract
-✔ [12/31] Built Tacit.Statement
-✔ [13/31] Built Tacit.MerkleRefinement
-✔ [14/31] Built Tacit.ContractRefinement
-✔ [15/31] Built Tacit.AuthenticatedOpening
-✔ [16/31] Built Tacit.BlockRefinement
-✔ [17/31] Built Tacit.BuilderCache
-✔ [18/31] Built Tacit.BlockControlFlow
-✔ [19/31] Built Tacit.CurrencySolvency
-✔ [20/31] Built Tacit.SecurityBudget
-✔ [21/31] Built Tacit.SecurityComposition
-✔ [22/31] Built Tacit.EntryPoints
-✔ [23/31] Built Tacit.DKT26
-✔ [24/31] Built Tacit.ResolverFixtures
-✔ [25/31] Built Tacit.CurrentParameters
-✔ [26/31] Built Tacit.KoalaBear
-✔ [27/31] Built Tacit.Spend
-✔ [28/31] Built Tacit.SpendAir
-✔ [29/31] Built Tacit.SpendEncoding
-✔ [30/31] Built Tacit
+✔ [2/38] Built Tacit.ApplicationHash
+✔ [3/38] Built Tacit.SpendShape
+✔ [4/38] Built Tacit.Settlement
+✔ [5/38] Built Tacit.Obligations
+✔ [6/38] Built Tacit.Block
+✔ [7/38] Built Tacit.Memo
+✔ [8/38] Built Tacit.SettlementLiveness
+✔ [9/38] Built Tacit.Conformance
+✔ [10/38] Built Tacit.Pricing
+✔ [11/38] Built Tacit.Statement
+✔ [12/38] Built Tacit.NullifierTree
+✔ [13/38] Built Tacit.Contract
+✔ [14/38] Built Tacit.MerkleRefinement
+✔ [15/38] Built Tacit.ByteCodec
+✔ [16/38] Built Tacit.AuthenticatedOpening
+✔ [17/38] Built Tacit.BlockRefinement
+✔ [18/38] Built Tacit.ContractRefinement
+✔ [19/38] Built Tacit.BuilderCache
+✔ [20/38] Built Tacit.BlockControlFlow
+✔ [21/38] Built Tacit.SpendByteCodec
+✔ [22/38] Built Tacit.SecurityBudget
+✔ [23/38] Built Tacit.CurrencySolvency
+✔ [24/38] Built Tacit.SecurityComposition
+✔ [25/38] Built Tacit.SpendByteParser
+✔ [26/38] Built Tacit.EntryPoints
+✔ [27/38] Built Tacit.DKT26
+✔ [28/38] Built Tacit.ResolverFixtures
+✔ [29/38] Built Tacit.CurrentParameters
+✔ [30/38] Built Tacit.PrivateGeometry
+✔ [31/38] Built Tacit.StripeBounds
+✔ [32/38] Built Tacit.SpendSecurity
+✔ [33/38] Built Tacit.KoalaBear
+✔ [34/38] Built Tacit.Spend
+✔ [35/38] Built Tacit.SpendAir
+✔ [36/38] Built Tacit.SpendEncoding
+✔ [37/38] Built Tacit
 Build completed successfully.
 EXIT: 0
 
 RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/audit_axioms.py
-PASS: 569 theorem declarations; no custom axioms or proof holes; logical axioms: ['Classical.choice', 'Quot.sound', 'propext']
+PASS: 743 theorem declarations; no custom axioms or proof holes; logical axioms: ['Classical.choice', 'Quot.sound', 'propext']
 EXIT: 0
 
 RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/check_documentation.py
-PASS: 569 theorems have matching README statements and source links.
+PASS: 743 theorems have matching README statements and source links.
 EXIT: 0
 
 RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/differential.py
 Build completed successfully.
 {
-  "source_commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
+  "source_commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
   "source": "contracts/starfish/block/src/lib.rs",
   "source_sha256": "174bf3066352aa8715a94134bfd969fc05be35a05f256c5c830405b99078ab55",
   "extracted_harness_sha256": "da0f09c41573d7d43b11db58009c1c31a9f6d403a68d770118ca4179ebffdc0a",
@@ -99,7 +106,7 @@ EXIT: 0
 RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/statement_differential.py
 Build completed successfully.
 {
-  "source_commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
+  "source_commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
   "cases": 346,
   "byte_comparisons": 199296,
   "field_comparisons": 10034,
@@ -118,7 +125,7 @@ EXIT: 0
 RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/nullifier_differential.py
 Build completed successfully.
 {
-  "source_commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
+  "source_commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
   "source_sha256": "174bf3066352aa8715a94134bfd969fc05be35a05f256c5c830405b99078ab55",
   "source_cargo_lock_sha256": "fca10eda029ad318bb2df90b066173dadd35f78d278eee1b3f77f84345b7dd63",
   "builder_sha256": "03e0736668a3b4dd9911556952b1e01198862b1f4653ff786e41bb99077c35b9",
@@ -136,7 +143,7 @@ EXIT: 0
 
 RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/block_selection_differential.py
 {
-  "source_commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
+  "source_commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
   "source": "contracts/starfish/block/src/lib.rs",
   "source_sha256": "174bf3066352aa8715a94134bfd969fc05be35a05f256c5c830405b99078ab55",
   "take_sha256": "20164d0b083166f7865b40ed268f2b262fe092e9755f1036af0d6ec8728a9079",
@@ -212,6 +219,29 @@ RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 s
 }
 EXIT: 0
 
+RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/private_geometry.py
+{
+  "source_commit": "6a9a8f27af5573394a4ee6965e16056d7e473a7d",
+  "source_fragments": 11,
+  "stages": 4,
+  "actual_fold_lengths": 16,
+  "source_to_row_dominance": 16,
+  "final_mix_conservative": true,
+  "narrow_raw_bits": "112.0095696572740877035492826193345103321113272843053495517937733760275491497666824040096629284648388",
+  "exact_bracket": "112.0095 <= bits < 112.0096",
+  "extra_coefficient_pass": false,
+  "status": "PASS"
+}
+EXIT: 0
+
+RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/codec_differential.py
+PASS: 133084 codec comparisons; {'u32': 66370, 'u64': 66370, 'monty': 320, 'shape': 24}; 2454991 full-payload bytes; no mismatches.
+EXIT: 0
+
+RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/round4_spend_security.py --rust
+PASS: source shape; exact DKT26 floor109 at m25; zero-credit floor89 at m128; BCIKS20 floor96 at m3; four curve-H witnesses.
+EXIT: 0
+
 RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/spend_source_tests.py
 RUN: /home/agent/.cargo/bin/cargo test --locked --release --lib tests::the_air_permutation_is_the_native_one -- --exact --nocapture
 PASS: the_air_permutation_is_the_native_one
@@ -227,9 +257,9 @@ RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 s
 PASS: 16 query minima, 62 exact fold floors, final mix, five grind counts, ten mask budgets (100-digit numerical cross-check).
 EXIT: 0
 
-RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/settlement_specs.py --solc /workspace/scratch/2162f1931c11/tacit-round3/contracts/starfish/fv/lean/.cache/tools/solc-0.8.39
+RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/settlement_specs.py --solc /workspace/scratch/2162f1931c11/tacit-round4/contracts/starfish/fv/lean/.cache/tools/solc-0.8.39
 {
-  "source_commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
+  "source_commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
   "compiler": "solc, the solidity compiler commandline interface\nVersion: 0.8.39+commit.ce47f2c8.Linux.g++",
   "optimizer_runs": 200,
   "via_ir": true,
@@ -261,9 +291,21 @@ RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 s
 }
 EXIT: 0
 
-RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/compile_round3_solvency.py --solc /workspace/scratch/2162f1931c11/tacit-round3/contracts/starfish/fv/lean/.cache/tools/solc-0.8.39
+RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/compile_round3_solvency.py --solc /workspace/scratch/2162f1931c11/tacit-round4/contracts/starfish/fv/lean/.cache/tools/solc-0.8.39
 PASS: solc 0.8.39 compiled actual contract and five financial/liveness specifications.
 NOT RUN: Halmos/Kontrol symbolic execution. Runtime hashes above are compiler templates.
 EXIT: 0
 
+RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/check_entry_pin.py --cast /workspace/scratch/2162f1931c11/tacit-round4/contracts/starfish/fv/lean/.cache/tools/cast-v1.10.1
+PASS: 13 entry-codehash checks; 13338 runtime bytes match observed pin.
+NOT CLAIMED: final release or deployed artifact identity.
+EXIT: 0
+
+RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/symbolic_results.py
+PASS: all 15 symbolic specification names map to existing Lean statements and matching compiler inputs.
+PENDING: actual Halmos/Kontrol result artifacts; zero runner discharges claimed.
+EXIT: 0
+
 PASS: all requested validation commands completed.
+OPEN: actual pinned shape registry/native cap evidence not supplied; no production cap discharge.
+OPEN: final pin commit and external Halmos/Kontrol result review remain separate gates.

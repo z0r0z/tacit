@@ -1,5 +1,5 @@
 {
-  "theorem_count": 569,
+  "theorem_count": 743,
   "custom_axioms": 0,
   "logical_axioms_used": [
     "Classical.choice",
@@ -516,6 +516,126 @@
       "name": "Tacit.BuilderCache.reachable_wellFormed",
       "file": "Tacit/BuilderCache.lean",
       "line": 453
+    },
+    {
+      "name": "Tacit.ByteCodec.varint_nonempty",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 34
+    },
+    {
+      "name": "Tacit.ByteCodec.encodeVar_length",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 37
+    },
+    {
+      "name": "Tacit.ByteCodec.encodeVar_decodes",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 48
+    },
+    {
+      "name": "Tacit.ByteCodec.varint_minimum_unique",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 65
+    },
+    {
+      "name": "Tacit.ByteCodec.varint_minimum",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 102
+    },
+    {
+      "name": "Tacit.ByteCodec.varint_canonical_of_length",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 107
+    },
+    {
+      "name": "Tacit.ByteCodec.scanVar_sound",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 128
+    },
+    {
+      "name": "Tacit.ByteCodec.scanVar_complete",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 155
+    },
+    {
+      "name": "Tacit.ByteCodec.scanVar_roundtrip",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 171
+    },
+    {
+      "name": "Tacit.ByteCodec.unterminated_rejected",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 177
+    },
+    {
+      "name": "Tacit.ByteCodec.readUnsigned_sound",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 193
+    },
+    {
+      "name": "Tacit.ByteCodec.scan_empty_rejected",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 209
+    },
+    {
+      "name": "Tacit.ByteCodec.scan_no_fuel_rejected",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 212
+    },
+    {
+      "name": "Tacit.ByteCodec.read_overflow_rejected",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 214
+    },
+    {
+      "name": "Tacit.ByteCodec.atom_minimum_unique",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 241
+    },
+    {
+      "name": "Tacit.ByteCodec.parsed_minimum",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 248
+    },
+    {
+      "name": "Tacit.ByteCodec.parsed_unique_of_length",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 260
+    },
+    {
+      "name": "Tacit.ByteCodec.canonical_parses",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 276
+    },
+    {
+      "name": "Tacit.ByteCodec.parsed_append",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 286
+    },
+    {
+      "name": "Tacit.ByteCodec.parsed_length_accounting",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 293
+    },
+    {
+      "name": "Tacit.ByteCodec.monty_roundtrip",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 309
+    },
+    {
+      "name": "Tacit.ByteCodec.accepted_monty_canonical",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 314
+    },
+    {
+      "name": "Tacit.ByteCodec.monty_rejects_alias",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 328
+    },
+    {
+      "name": "Tacit.ByteCodec.monty_rejects_wrong_width",
+      "file": "Tacit/ByteCodec.lean",
+      "line": 332
     },
     {
       "name": "Tacit.Conformance.virtual_positive",
@@ -1748,6 +1868,246 @@
       "line": 82
     },
     {
+      "name": "Tacit.PrivateGeometry.address_bound",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 57
+    },
+    {
+      "name": "Tacit.PrivateGeometry.foldOne_preserves_coefficient_row",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 66
+    },
+    {
+      "name": "Tacit.PrivateGeometry.half_message_cells",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 75
+    },
+    {
+      "name": "Tacit.PrivateGeometry.half_oracle_cells",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 79
+    },
+    {
+      "name": "Tacit.PrivateGeometry.rate_cross_product",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 83
+    },
+    {
+      "name": "Tacit.PrivateGeometry.final_width",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 87
+    },
+    {
+      "name": "Tacit.PrivateGeometry.final_message_coefficients",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 90
+    },
+    {
+      "name": "Tacit.PrivateGeometry.final_oracle_domain",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 94
+    },
+    {
+      "name": "Tacit.PrivateGeometry.fixed_K_is_distinct",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 99
+    },
+    {
+      "name": "Tacit.PrivateGeometry.source_stage_recurrence",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 134
+    },
+    {
+      "name": "Tacit.PrivateGeometry.stage_two_auxiliary_count",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 136
+    },
+    {
+      "name": "Tacit.PrivateGeometry.stage_coefficients",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 141
+    },
+    {
+      "name": "Tacit.PrivateGeometry.stage_seeds",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 143
+    },
+    {
+      "name": "Tacit.PrivateGeometry.source_fold_dimensions",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 147
+    },
+    {
+      "name": "Tacit.PrivateGeometry.source_query_dimensions",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 152
+    },
+    {
+      "name": "Tacit.PrivateGeometry.row_geometry_matches",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 176
+    },
+    {
+      "name": "Tacit.PrivateGeometry.row_line_certificates",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 179
+    },
+    {
+      "name": "Tacit.PrivateGeometry.all_sixteen_paired",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 181
+    },
+    {
+      "name": "Tacit.PrivateGeometry.row_lists_are_johnson",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 186
+    },
+    {
+      "name": "Tacit.PrivateGeometry.source_row_list_bounds_equal",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 190
+    },
+    {
+      "name": "Tacit.PrivateGeometry.source_exceptional_dominates_row",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 195
+    },
+    {
+      "name": "Tacit.PrivateGeometry.source_dominates_row_charges",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 202
+    },
+    {
+      "name": "Tacit.PrivateGeometry.row_thresholds_compatible",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 207
+    },
+    {
+      "name": "Tacit.PrivateGeometry.all_fold_thresholds_inside_query_radius",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 212
+    },
+    {
+      "name": "Tacit.PrivateGeometry.member_source_dominates",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 215
+    },
+    {
+      "name": "Tacit.PrivateGeometry.final_mix_coefficients",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 222
+    },
+    {
+      "name": "Tacit.PrivateGeometry.final_mix_source_count",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 229
+    },
+    {
+      "name": "Tacit.PrivateGeometry.final_mix_true_count",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 231
+    },
+    {
+      "name": "Tacit.PrivateGeometry.final_mix_degrees",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 233
+    },
+    {
+      "name": "Tacit.PrivateGeometry.final_mix_source_is_conservative",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 235
+    },
+    {
+      "name": "Tacit.PrivateGeometry.both_final_mix_exact_floors",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 237
+    },
+    {
+      "name": "Tacit.PrivateGeometry.stage_two_geometry",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 244
+    },
+    {
+      "name": "Tacit.PrivateGeometry.narrow_query_is_current",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 248
+    },
+    {
+      "name": "Tacit.PrivateGeometry.narrow_query_matches_stage",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 250
+    },
+    {
+      "name": "Tacit.PrivateGeometry.narrow_query_floor",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 253
+    },
+    {
+      "name": "Tacit.PrivateGeometry.narrow_query_minimal",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 257
+    },
+    {
+      "name": "Tacit.PrivateGeometry.seed_coupled_query_minimal",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 268
+    },
+    {
+      "name": "Tacit.PrivateGeometry.narrow_query_four_decimal_bracket",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 284
+    },
+    {
+      "name": "Tacit.PrivateGeometry.quarter_coefficient_margin",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 292
+    },
+    {
+      "name": "Tacit.PrivateGeometry.one_extra_coefficient_fails",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 296
+    },
+    {
+      "name": "Tacit.PrivateGeometry.one_less_coefficient_passes",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 299
+    },
+    {
+      "name": "Tacit.PrivateGeometry.neighboring_domains_pass",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 303
+    },
+    {
+      "name": "Tacit.PrivateGeometry.additional_query_and_seed_pass",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 309
+    },
+    {
+      "name": "Tacit.PrivateGeometry.query_agreement_ceiling",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 314
+    },
+    {
+      "name": "Tacit.PrivateGeometry.rounded_agreement_passes",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 324
+    },
+    {
+      "name": "Tacit.PrivateGeometry.one_more_agreement_passes",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 326
+    },
+    {
+      "name": "Tacit.PrivateGeometry.largest_integer_agreement_at_112",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 329
+    },
+    {
+      "name": "Tacit.PrivateGeometry.row_agreement_inside_query_radius",
+      "file": "Tacit/PrivateGeometry.lean",
+      "line": 335
+    },
+    {
       "name": "Tacit.ResolverFixtures.query_counts_minimal",
       "file": "Tacit/ResolverFixtures.lean",
       "line": 701
@@ -2208,6 +2568,106 @@
       "line": 476
     },
     {
+      "name": "Tacit.SettlementLiveness.verified_progress",
+      "file": "Tacit/SettlementLiveness.lean",
+      "line": 38
+    },
+    {
+      "name": "Tacit.SettlementLiveness.progress_weaken",
+      "file": "Tacit/SettlementLiveness.lean",
+      "line": 41
+    },
+    {
+      "name": "Tacit.SettlementLiveness.progress_at_end_verified",
+      "file": "Tacit/SettlementLiveness.lean",
+      "line": 48
+    },
+    {
+      "name": "Tacit.SettlementLiveness.finish_keeps_record",
+      "file": "Tacit/SettlementLiveness.lean",
+      "line": 56
+    },
+    {
+      "name": "Tacit.SettlementLiveness.advance_keeps_record",
+      "file": "Tacit/SettlementLiveness.lean",
+      "line": 69
+    },
+    {
+      "name": "Tacit.SettlementLiveness.accepted_good_step_progresses",
+      "file": "Tacit/SettlementLiveness.lean",
+      "line": 78
+    },
+    {
+      "name": "Tacit.SettlementLiveness.enabled_good_step",
+      "file": "Tacit/SettlementLiveness.lean",
+      "line": 94
+    },
+    {
+      "name": "Tacit.SettlementLiveness.transaction_preserves_progress",
+      "file": "Tacit/SettlementLiveness.lean",
+      "line": 115
+    },
+    {
+      "name": "Tacit.SettlementLiveness.stranger_preserves_progress",
+      "file": "Tacit/SettlementLiveness.lean",
+      "line": 146
+    },
+    {
+      "name": "Tacit.SettlementLiveness.history_preserves_progress",
+      "file": "Tacit/SettlementLiveness.lean",
+      "line": 151
+    },
+    {
+      "name": "Tacit.SettlementLiveness.completion_with_fuel",
+      "file": "Tacit/SettlementLiveness.lean",
+      "line": 167
+    },
+    {
+      "name": "Tacit.SettlementLiveness.completion_with_remaining_steps",
+      "file": "Tacit/SettlementLiveness.lean",
+      "line": 189
+    },
+    {
+      "name": "Tacit.SettlementLiveness.completion_after_interference",
+      "file": "Tacit/SettlementLiveness.lean",
+      "line": 196
+    },
+    {
+      "name": "Tacit.SettlementLiveness.fair_progress_reaches_rank",
+      "file": "Tacit/SettlementLiveness.lean",
+      "line": 209
+    },
+    {
+      "name": "Tacit.SettlementLiveness.eventual_verified_of_progress_fairness",
+      "file": "Tacit/SettlementLiveness.lean",
+      "line": 220
+    },
+    {
+      "name": "Tacit.SettlementLiveness.nonfinal_returns_viable_carry",
+      "file": "Tacit/SettlementLiveness.lean",
+      "line": 228
+    },
+    {
+      "name": "Tacit.SettlementLiveness.execution_verified_persists",
+      "file": "Tacit/SettlementLiveness.lean",
+      "line": 257
+    },
+    {
+      "name": "Tacit.SettlementLiveness.continuation_fair_implies_progress_fair",
+      "file": "Tacit/SettlementLiveness.lean",
+      "line": 268
+    },
+    {
+      "name": "Tacit.SettlementLiveness.eventual_verified_of_continuation_fairness",
+      "file": "Tacit/SettlementLiveness.lean",
+      "line": 284
+    },
+    {
+      "name": "Tacit.SettlementLiveness.begin_establishes_progress",
+      "file": "Tacit/SettlementLiveness.lean",
+      "line": 295
+    },
+    {
       "name": "Tacit.Spend.modEq_refl",
       "file": "Tacit/Spend.lean",
       "line": 24
@@ -2593,6 +3053,131 @@
       "line": 802
     },
     {
+      "name": "Tacit.SpendByteCodec.layoutLen_append",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 53
+    },
+    {
+      "name": "Tacit.SpendByteCodec.layoutLen_repeat",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 61
+    },
+    {
+      "name": "Tacit.SpendByteCodec.layoutLen_vector",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 67
+    },
+    {
+      "name": "Tacit.SpendByteCodec.layoutLen_rawVector",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 72
+    },
+    {
+      "name": "Tacit.SpendByteCodec.layoutLen_joined",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 76
+    },
+    {
+      "name": "Tacit.SpendByteCodec.fits_length",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 82
+    },
+    {
+      "name": "Tacit.SpendByteCodec.payload_length",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 89
+    },
+    {
+      "name": "Tacit.SpendByteCodec.multiproof_layout_length",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 131
+    },
+    {
+      "name": "Tacit.SpendByteCodec.spend_layout_length",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 136
+    },
+    {
+      "name": "Tacit.SpendByteCodec.canonical_size",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 154
+    },
+    {
+      "name": "Tacit.SpendByteCodec.accepted_wire_unique",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 184
+    },
+    {
+      "name": "Tacit.SpendByteCodec.canonical_wire_parses",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 189
+    },
+    {
+      "name": "Tacit.SpendByteCodec.canonical_wire_accepted",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 192
+    },
+    {
+      "name": "Tacit.SpendByteCodec.accepted_slice_unique",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 198
+    },
+    {
+      "name": "Tacit.SpendByteCodec.extra_bytes_rejected",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 208
+    },
+    {
+      "name": "Tacit.SpendByteCodec.accepted_wire_injective",
+      "file": "Tacit/SpendByteCodec.lean",
+      "line": 215
+    },
+    {
+      "name": "Tacit.SpendByteParser.readItem_sound",
+      "file": "Tacit/SpendByteParser.lean",
+      "line": 48
+    },
+    {
+      "name": "Tacit.SpendByteParser.readLayout_sound",
+      "file": "Tacit/SpendByteParser.lean",
+      "line": 88
+    },
+    {
+      "name": "Tacit.SpendByteParser.readItem_roundtrip",
+      "file": "Tacit/SpendByteParser.lean",
+      "line": 113
+    },
+    {
+      "name": "Tacit.SpendByteParser.readLayout_roundtrip",
+      "file": "Tacit/SpendByteParser.lean",
+      "line": 127
+    },
+    {
+      "name": "Tacit.SpendByteParser.encode_injective_for_layout",
+      "file": "Tacit/SpendByteParser.lean",
+      "line": 145
+    },
+    {
+      "name": "Tacit.SpendByteParser.accepted_parser_canonical",
+      "file": "Tacit/SpendByteParser.lean",
+      "line": 157
+    },
+    {
+      "name": "Tacit.SpendByteParser.raw_truncation_rejected",
+      "file": "Tacit/SpendByteParser.lean",
+      "line": 167
+    },
+    {
+      "name": "Tacit.SpendByteParser.tag_mismatch_rejected",
+      "file": "Tacit/SpendByteParser.lean",
+      "line": 171
+    },
+    {
+      "name": "Tacit.SpendByteParser.count_mismatch_rejected",
+      "file": "Tacit/SpendByteParser.lean",
+      "line": 176
+    },
+    {
       "name": "Tacit.SpendEncoding.digest_rejects_noncanonical",
       "file": "Tacit/SpendEncoding.lean",
       "line": 27
@@ -2646,6 +3231,151 @@
       "name": "Tacit.SpendEncoding.decoded_eval_conserves_value",
       "file": "Tacit/SpendEncoding.lean",
       "line": 180
+    },
+    {
+      "name": "Tacit.SpendSecurity.pinned_opening_count",
+      "file": "Tacit/SpendSecurity.lean",
+      "line": 40
+    },
+    {
+      "name": "Tacit.SpendSecurity.hiding_height_and_rate",
+      "file": "Tacit/SpendSecurity.lean",
+      "line": 43
+    },
+    {
+      "name": "Tacit.SpendSecurity.conservative_field_cardinality",
+      "file": "Tacit/SpendSecurity.lean",
+      "line": 47
+    },
+    {
+      "name": "Tacit.SpendSecurity.chunked_deep_factor",
+      "file": "Tacit/SpendSecurity.lean",
+      "line": 54
+    },
+    {
+      "name": "Tacit.SpendSecurity.candidate_range_exact",
+      "file": "Tacit/SpendSecurity.lean",
+      "line": 116
+    },
+    {
+      "name": "Tacit.SpendSecurity.candidates_satisfy_geometry",
+      "file": "Tacit/SpendSecurity.lean",
+      "line": 118
+    },
+    {
+      "name": "Tacit.SpendSecurity.current_report_clears_109",
+      "file": "Tacit/SpendSecurity.lean",
+      "line": 124
+    },
+    {
+      "name": "Tacit.SpendSecurity.current_report_fails_110",
+      "file": "Tacit/SpendSecurity.lean",
+      "line": 126
+    },
+    {
+      "name": "Tacit.SpendSecurity.no_candidate_clears_110",
+      "file": "Tacit/SpendSecurity.lean",
+      "line": 128
+    },
+    {
+      "name": "Tacit.SpendSecurity.current_report_query_binds",
+      "file": "Tacit/SpendSecurity.lean",
+      "line": 131
+    },
+    {
+      "name": "Tacit.SpendSecurity.current_optimum_exact",
+      "file": "Tacit/SpendSecurity.lean",
+      "line": 134
+    },
+    {
+      "name": "Tacit.SpendSecurity.current_term_floors",
+      "file": "Tacit/SpendSecurity.lean",
+      "line": 137
+    },
+    {
+      "name": "Tacit.SpendSecurity.zero_credit_report_clears_89",
+      "file": "Tacit/SpendSecurity.lean",
+      "line": 141
+    },
+    {
+      "name": "Tacit.SpendSecurity.no_zero_credit_candidate_clears_90",
+      "file": "Tacit/SpendSecurity.lean",
+      "line": 143
+    },
+    {
+      "name": "Tacit.SpendSecurity.zero_credit_query_binds",
+      "file": "Tacit/SpendSecurity.lean",
+      "line": 146
+    },
+    {
+      "name": "Tacit.SpendSecurity.zero_credit_optimum_exact",
+      "file": "Tacit/SpendSecurity.lean",
+      "line": 148
+    },
+    {
+      "name": "Tacit.SpendSecurity.bciks_report_clears_96",
+      "file": "Tacit/SpendSecurity.lean",
+      "line": 151
+    },
+    {
+      "name": "Tacit.SpendSecurity.no_bciks_candidate_clears_97",
+      "file": "Tacit/SpendSecurity.lean",
+      "line": 153
+    },
+    {
+      "name": "Tacit.SpendSecurity.bciks_batch_binds",
+      "file": "Tacit/SpendSecurity.lean",
+      "line": 156
+    },
+    {
+      "name": "Tacit.SpendSecurity.bciks_optimum_exact",
+      "file": "Tacit/SpendSecurity.lean",
+      "line": 159
+    },
+    {
+      "name": "Tacit.SpendSecurity.credited_query_denominator",
+      "file": "Tacit/SpendSecurity.lean",
+      "line": 163
+    },
+    {
+      "name": "Tacit.SpendSecurity.list_geometry_valid",
+      "file": "Tacit/SpendSecurity.lean",
+      "line": 172
+    },
+    {
+      "name": "Tacit.SpendSecurity.source_list_size_conservative",
+      "file": "Tacit/SpendSecurity.lean",
+      "line": 174
+    },
+    {
+      "name": "Tacit.SpendSecurity.curve_interpolation_geometry",
+      "file": "Tacit/SpendSecurity.lean",
+      "line": 183
+    },
+    {
+      "name": "Tacit.SpendSecurity.curve_challenge_degree_ceilings",
+      "file": "Tacit/SpendSecurity.lean",
+      "line": 187
+    },
+    {
+      "name": "Tacit.SpendSecurity.curve_dimension_surpluses",
+      "file": "Tacit/SpendSecurity.lean",
+      "line": 193
+    },
+    {
+      "name": "Tacit.SpendSecurity.actual_agreement_covers_curve_threshold",
+      "file": "Tacit/SpendSecurity.lean",
+      "line": 199
+    },
+    {
+      "name": "Tacit.SpendSecurity.finite_curve_count_below_source_charge",
+      "file": "Tacit/SpendSecurity.lean",
+      "line": 207
+    },
+    {
+      "name": "Tacit.SpendSecurity.batch_line_H_has_no_surplus",
+      "file": "Tacit/SpendSecurity.lean",
+      "line": 213
     },
     {
       "name": "Tacit.SpendShape.fixed_round_counts",
@@ -2851,6 +3581,146 @@
       "name": "Tacit.Statement.quadWord_bitOps",
       "file": "Tacit/Statement.lean",
       "line": 435
+    },
+    {
+      "name": "Tacit.StripeBounds.stripe_area_positive",
+      "file": "Tacit/StripeBounds.lean",
+      "line": 36
+    },
+    {
+      "name": "Tacit.StripeBounds.total_stripes_cons",
+      "file": "Tacit/StripeBounds.lean",
+      "line": 38
+    },
+    {
+      "name": "Tacit.StripeBounds.aligned_area_reconstruction",
+      "file": "Tacit/StripeBounds.lean",
+      "line": 43
+    },
+    {
+      "name": "Tacit.StripeBounds.aligned_sum_shift",
+      "file": "Tacit/StripeBounds.lean",
+      "line": 57
+    },
+    {
+      "name": "Tacit.StripeBounds.unaligned_sum_shift_can_differ",
+      "file": "Tacit/StripeBounds.lean",
+      "line": 63
+    },
+    {
+      "name": "Tacit.StripeBounds.padded_area_is_aligned",
+      "file": "Tacit/StripeBounds.lean",
+      "line": 72
+    },
+    {
+      "name": "Tacit.StripeBounds.padded_area_ceil_formula",
+      "file": "Tacit/StripeBounds.lean",
+      "line": 75
+    },
+    {
+      "name": "Tacit.StripeBounds.padded_area_covers_cells",
+      "file": "Tacit/StripeBounds.lean",
+      "line": 80
+    },
+    {
+      "name": "Tacit.StripeBounds.per_round_padding_changes_cardinality",
+      "file": "Tacit/StripeBounds.lean",
+      "line": 84
+    },
+    {
+      "name": "Tacit.StripeBounds.declared_caps",
+      "file": "Tacit/StripeBounds.lean",
+      "line": 101
+    },
+    {
+      "name": "Tacit.StripeBounds.recorded_runtime_inventory",
+      "file": "Tacit/StripeBounds.lean",
+      "line": 108
+    },
+    {
+      "name": "Tacit.StripeBounds.empty_registry_rejected",
+      "file": "Tacit/StripeBounds.lean",
+      "line": 132
+    },
+    {
+      "name": "Tacit.StripeBounds.accepted_shape_well_formed",
+      "file": "Tacit/StripeBounds.lean",
+      "line": 134
+    },
+    {
+      "name": "Tacit.StripeBounds.accepted_shape_cap",
+      "file": "Tacit/StripeBounds.lean",
+      "line": 139
+    },
+    {
+      "name": "Tacit.StripeBounds.over_cap_shape_rejected",
+      "file": "Tacit/StripeBounds.lean",
+      "line": 144
+    },
+    {
+      "name": "Tacit.StripeBounds.registry_member_accepted",
+      "file": "Tacit/StripeBounds.lean",
+      "line": 149
+    },
+    {
+      "name": "Tacit.StripeBounds.registry_member_cap",
+      "file": "Tacit/StripeBounds.lean",
+      "line": 155
+    },
+    {
+      "name": "Tacit.StripeBounds.registry_member_sum_shift",
+      "file": "Tacit/StripeBounds.lean",
+      "line": 160
+    },
+    {
+      "name": "Tacit.StripeBounds.covered_shape_cap",
+      "file": "Tacit/StripeBounds.lean",
+      "line": 170
+    },
+    {
+      "name": "Tacit.StripeBounds.curve_degree_monotone",
+      "file": "Tacit/StripeBounds.lean",
+      "line": 176
+    },
+    {
+      "name": "Tacit.StripeBounds.cap_curves_use_cap_degree",
+      "file": "Tacit/StripeBounds.lean",
+      "line": 197
+    },
+    {
+      "name": "Tacit.StripeBounds.cap_curves_have_interpolation_surplus",
+      "file": "Tacit/StripeBounds.lean",
+      "line": 200
+    },
+    {
+      "name": "Tacit.StripeBounds.cap_curve_floors",
+      "file": "Tacit/StripeBounds.lean",
+      "line": 203
+    },
+    {
+      "name": "Tacit.StripeBounds.cap_curve_floors_exact",
+      "file": "Tacit/StripeBounds.lean",
+      "line": 206
+    },
+    {
+      "name": "Tacit.StripeBounds.cap_curves_clear_112",
+      "file": "Tacit/StripeBounds.lean",
+      "line": 211
+    },
+    {
+      "name": "Tacit.StripeBounds.cap_implies_batch_budget",
+      "file": "Tacit/StripeBounds.lean",
+      "line": 222
+    },
+    {
+      "name": "Tacit.StripeBounds.covered_shape_batch_budget",
+      "file": "Tacit/StripeBounds.lean",
+      "line": 228
+    },
+    {
+      "name": "Tacit.StripeBounds.accepted_shape_batch_budget",
+      "file": "Tacit/StripeBounds.lean",
+      "line": 234
     }
   ]
 }

@@ -16,7 +16,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parents[3]
-COMMIT = "d26310b301a38dbaf3d936671218566ec77bcf45"
+COMMIT = json.loads((ROOT/"source-lock.json").read_text())["current_tacit"]
 SOLADY_COMMIT = "acd959aa4bd04720d640bf4e6a5c71037510cc4b"
 SOURCE = Path("contracts/starfish/src/TacitBlocksV2.sol")
 SOURCE_SHA256 = "15151e854738028320b93335ab79f5556bb4098172626ca17ebb6491675bd3d4"
@@ -42,7 +42,7 @@ def main() -> None:
     if "Version: 0.8.39+commit.ce47f2c8" not in version:
         raise SystemExit(f"Wrong compiler: {version}")
     if sha(REPO / SOURCE) != SOURCE_SHA256:
-        raise SystemExit("TacitBlocksV2.sol differs from the round-three source pin")
+        raise SystemExit("TacitBlocksV2.sol differs from the reviewed source bytes")
     solady_src = args.solady_dir.resolve() / "src"
     for relative, expected in SOLADY_FILES.items():
         if sha(solady_src / relative) != expected:

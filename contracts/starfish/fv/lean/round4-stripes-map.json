@@ -1,0 +1,114 @@
+{
+  "Tacit.StripeBounds.stripe_area_positive": {
+    "statement": "The fixed 2^21-cell stripe area is positive.",
+    "source": "[native stripe count](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/jagged_pcs.rs#L1444-L1453), [alignment and zk cap](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1160-L1185)"
+  },
+  "Tacit.StripeBounds.total_stripes_cons": {
+    "statement": "Adding one round prepends its area divided by 2^21 to the modeled sum of per-round shifts.",
+    "source": "[native stripe count](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/jagged_pcs.rs#L1444-L1453), [alignment and zk cap](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1160-L1185)"
+  },
+  "Tacit.StripeBounds.aligned_area_reconstruction": {
+    "statement": "For aligned round areas, their total cell count is 2^21 times the modeled total stripe count.",
+    "source": "[native stripe count](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/jagged_pcs.rs#L1444-L1453), [alignment and zk cap](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1160-L1185)"
+  },
+  "Tacit.StripeBounds.aligned_sum_shift": {
+    "statement": "For aligned round areas only, summing individual right shifts equals right-shifting their sum.",
+    "source": "[native stripe count](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/jagged_pcs.rs#L1444-L1453), [alignment and zk cap](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1160-L1185)"
+  },
+  "Tacit.StripeBounds.unaligned_sum_shift_can_differ": {
+    "statement": "The explicit unaligned vector [2^21-1,1] has zero stripes by separate shifts and one by shifting the sum.",
+    "source": "[native stripe count](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/jagged_pcs.rs#L1444-L1453), [alignment and zk cap](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1160-L1185)"
+  },
+  "Tacit.StripeBounds.padded_area_is_aligned": {
+    "statement": "Modeled per-round next-multiple padding always gives an area divisible by 2^21.",
+    "source": "[per-round padding convention](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/jagged_pcs.rs#L119-L138)"
+  },
+  "Tacit.StripeBounds.padded_area_ceil_formula": {
+    "statement": "The per-round padding model equals ceil(cells/2^21) times 2^21 in unbounded natural arithmetic.",
+    "source": "[per-round padding convention](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/jagged_pcs.rs#L119-L138)"
+  },
+  "Tacit.StripeBounds.padded_area_covers_cells": {
+    "statement": "The padded area is at least the supplied pre-padding cell count.",
+    "source": "[per-round padding convention](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/jagged_pcs.rs#L119-L138)"
+  },
+  "Tacit.StripeBounds.per_round_padding_changes_cardinality": {
+    "statement": "Two separately padded one-cell rounds cover two stripes, while padding their combined cell count covers one.",
+    "source": "[per-round padding convention](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/jagged_pcs.rs#L119-L138)"
+  },
+  "Tacit.StripeBounds.declared_caps": {
+    "statement": "The recorded core/compress/wrap/compact/zk sizing caps are exactly 544/64/24/544/544.",
+    "source": "[native stripe count](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/jagged_pcs.rs#L1444-L1453), [alignment and zk cap](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1160-L1185)"
+  },
+  "Tacit.StripeBounds.recorded_runtime_inventory": {
+    "statement": "The manually recorded source inventory marks only zk as having the cap check; this is not a Rust execution theorem.",
+    "source": "[native stripe count](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/jagged_pcs.rs#L1444-L1453), [alignment and zk cap](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1160-L1185)"
+  },
+  "Tacit.StripeBounds.empty_registry_rejected": {
+    "statement": "The modeled finite-registry certificate rejects an empty list.",
+    "source": "[native stripe count](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/jagged_pcs.rs#L1444-L1453), [alignment and zk cap](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1160-L1185)"
+  },
+  "Tacit.StripeBounds.accepted_shape_well_formed": {
+    "statement": "A shape passing the modeled certificate has a nonempty vector of positive aligned round areas.",
+    "source": "[native stripe count](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/jagged_pcs.rs#L1444-L1453), [alignment and zk cap](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1160-L1185)"
+  },
+  "Tacit.StripeBounds.accepted_shape_cap": {
+    "statement": "A shape passing the modeled certificate has total stripes at most its declared profile cap.",
+    "source": "[native stripe count](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/jagged_pcs.rs#L1444-L1453), [alignment and zk cap](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1160-L1185)"
+  },
+  "Tacit.StripeBounds.over_cap_shape_rejected": {
+    "statement": "Every modeled shape whose stripe total exceeds its profile cap fails the shape certificate.",
+    "source": "[native stripe count](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/jagged_pcs.rs#L1444-L1453), [alignment and zk cap](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1160-L1185)"
+  },
+  "Tacit.StripeBounds.registry_member_accepted": {
+    "statement": "Every member of a certified finite registry passes the individual shape certificate.",
+    "source": "[native stripe count](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/jagged_pcs.rs#L1444-L1453), [alignment and zk cap](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1160-L1185)"
+  },
+  "Tacit.StripeBounds.registry_member_cap": {
+    "statement": "Every member of a certified finite registry satisfies its profile stripe cap.",
+    "source": "[native stripe count](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/jagged_pcs.rs#L1444-L1453), [alignment and zk cap](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1160-L1185)"
+  },
+  "Tacit.StripeBounds.registry_member_sum_shift": {
+    "statement": "A certified registry member has aligned areas, so its sum of per-round shifts equals the shifted sum.",
+    "source": "[native stripe count](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/jagged_pcs.rs#L1444-L1453), [alignment and zk cap](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1160-L1185)"
+  },
+  "Tacit.StripeBounds.covered_shape_cap": {
+    "statement": "A runtime area vector equal to a member of a certified registry satisfies its declared profile cap, conditional on the coverage premise.",
+    "source": "[native stripe count](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/jagged_pcs.rs#L1444-L1453), [alignment and zk cap](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1160-L1185)"
+  },
+  "Tacit.StripeBounds.curve_degree_monotone": {
+    "statement": "The challenge-degree envelope max(stripes-1,1) is monotone in stripe count.",
+    "source": "[native stripe count](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/jagged_pcs.rs#L1444-L1453), [alignment and zk cap](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1160-L1185)"
+  },
+  "Tacit.StripeBounds.cap_curves_use_cap_degree": {
+    "statement": "Each of the five concrete cap witnesses uses exactly max(cap-1,1) as its challenge-degree bound.",
+    "source": "[native stripe count](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/jagged_pcs.rs#L1444-L1453), [alignment and zk cap](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1160-L1185), [DKT26 Lemmas 3.11 and 4.3](https://opencryptology.org/2026/2056.pdf#page=28)"
+  },
+  "Tacit.StripeBounds.cap_curves_have_interpolation_surplus": {
+    "statement": "Each of the five concrete cap witnesses satisfies DKT base geometry and a strict finite interpolation dimension surplus.",
+    "source": "[native stripe count](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/jagged_pcs.rs#L1444-L1453), [alignment and zk cap](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1160-L1185), [DKT26 Lemmas 3.11 and 4.3](https://opencryptology.org/2026/2056.pdf#page=28)"
+  },
+  "Tacit.StripeBounds.cap_curve_floors": {
+    "statement": "The conservative curve-certificate floors are core116, compress117, wrap120, compact113, and zk114.",
+    "source": "[native stripe count](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/jagged_pcs.rs#L1444-L1453), [alignment and zk cap](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1160-L1185), [DKT26 Lemmas 3.11 and 4.3](https://opencryptology.org/2026/2056.pdf#page=28)"
+  },
+  "Tacit.StripeBounds.cap_curve_floors_exact": {
+    "statement": "Each concrete cap curve passes its stated integer bit floor and fails the next higher bit.",
+    "source": "[native stripe count](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/jagged_pcs.rs#L1444-L1453), [alignment and zk cap](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1160-L1185), [DKT26 Lemmas 3.11 and 4.3](https://opencryptology.org/2026/2056.pdf#page=28)"
+  },
+  "Tacit.StripeBounds.cap_curves_clear_112": {
+    "statement": "Every one of the five finite-interpolation cap certificates satisfies the exact 112-bit arithmetic inequality.",
+    "source": "[native stripe count](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/jagged_pcs.rs#L1444-L1453), [alignment and zk cap](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1160-L1185), [DKT26 Lemmas 3.11 and 4.3](https://opencryptology.org/2026/2056.pdf#page=28)"
+  },
+  "Tacit.StripeBounds.cap_implies_batch_budget": {
+    "statement": "A declared stripe cap implies the bounded challenge degree and the selected cap witness's 112-bit arithmetic budget.",
+    "source": "[native stripe count](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/jagged_pcs.rs#L1444-L1453), [alignment and zk cap](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1160-L1185), [DKT26 Lemmas 3.11 and 4.3](https://opencryptology.org/2026/2056.pdf#page=28)"
+  },
+  "Tacit.StripeBounds.covered_shape_batch_budget": {
+    "statement": "A runtime vector covered by a certified registry has the conditional arithmetic batching budget; completeness and authentication remain premises.",
+    "source": "[native stripe count](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/jagged_pcs.rs#L1444-L1453), [alignment and zk cap](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1160-L1185), [DKT26 Lemmas 3.11 and 4.3](https://opencryptology.org/2026/2056.pdf#page=28)"
+  },
+  "Tacit.StripeBounds.accepted_shape_batch_budget": {
+    "statement": "Passing the modeled shape guard implies the conditional batching budget at its profile cap.",
+    "source": "[native stripe count](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/jagged_pcs.rs#L1444-L1453), [alignment and zk cap](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1160-L1185), [DKT26 Lemmas 3.11 and 4.3](https://opencryptology.org/2026/2056.pdf#page=28)"
+  }
+}

@@ -102,6 +102,30 @@
 'Tacit.BuilderCache.initial_wellFormed' depends on axioms: [propext, Quot.sound]
 'Tacit.BuilderCache.run_preserves_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Tacit.BuilderCache.reachable_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.ByteCodec.varint_nonempty' depends on axioms: [propext]
+'Tacit.ByteCodec.encodeVar_length' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.encodeVar_decodes' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.varint_minimum_unique' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.varint_minimum' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.varint_canonical_of_length' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.scanVar_sound' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.scanVar_complete' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.scanVar_roundtrip' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.unterminated_rejected' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.readUnsigned_sound' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.scan_empty_rejected' does not depend on any axioms
+'Tacit.ByteCodec.scan_no_fuel_rejected' does not depend on any axioms
+'Tacit.ByteCodec.read_overflow_rejected' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.atom_minimum_unique' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.parsed_minimum' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.parsed_unique_of_length' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.canonical_parses' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.parsed_append' depends on axioms: [propext]
+'Tacit.ByteCodec.parsed_length_accounting' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.monty_roundtrip' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.accepted_monty_canonical' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.ByteCodec.monty_rejects_alias' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.monty_rejects_wrong_width' depends on axioms: [propext]
 'Tacit.Conformance.virtual_positive' does not depend on any axioms
 'Tacit.Conformance.rate_denominator_positive' depends on axioms: [propext, Quot.sound]
 'Tacit.Conformance.covers_implies_priced_deposit' depends on axioms: [propext]
@@ -348,6 +372,54 @@
 'Tacit.Pricing.effects_priced_without_tip' depends on axioms: [propext]
 'Tacit.Pricing.successful_effect_rate' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Tacit.Pricing.successful_block_rate' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.PrivateGeometry.address_bound' depends on axioms: [propext, Quot.sound]
+'Tacit.PrivateGeometry.foldOne_preserves_coefficient_row' depends on axioms: [propext]
+'Tacit.PrivateGeometry.half_message_cells' depends on axioms: [propext]
+'Tacit.PrivateGeometry.half_oracle_cells' depends on axioms: [propext]
+'Tacit.PrivateGeometry.rate_cross_product' depends on axioms: [propext]
+'Tacit.PrivateGeometry.final_width' depends on axioms: [propext]
+'Tacit.PrivateGeometry.final_message_coefficients' depends on axioms: [propext]
+'Tacit.PrivateGeometry.final_oracle_domain' depends on axioms: [propext]
+'Tacit.PrivateGeometry.fixed_K_is_distinct' does not depend on any axioms
+'Tacit.PrivateGeometry.source_stage_recurrence' depends on axioms: [propext]
+'Tacit.PrivateGeometry.stage_two_auxiliary_count' depends on axioms: [propext]
+'Tacit.PrivateGeometry.stage_coefficients' does not depend on any axioms
+'Tacit.PrivateGeometry.stage_seeds' does not depend on any axioms
+'Tacit.PrivateGeometry.source_fold_dimensions' does not depend on any axioms
+'Tacit.PrivateGeometry.source_query_dimensions' does not depend on any axioms
+'Tacit.PrivateGeometry.row_geometry_matches' does not depend on any axioms
+'Tacit.PrivateGeometry.row_line_certificates' does not depend on any axioms
+'Tacit.PrivateGeometry.all_sixteen_paired' does not depend on any axioms
+'Tacit.PrivateGeometry.row_lists_are_johnson' does not depend on any axioms
+'Tacit.PrivateGeometry.source_row_list_bounds_equal' does not depend on any axioms
+'Tacit.PrivateGeometry.source_exceptional_dominates_row' does not depend on any axioms
+'Tacit.PrivateGeometry.source_dominates_row_charges' does not depend on any axioms
+'Tacit.PrivateGeometry.row_thresholds_compatible' does not depend on any axioms
+'Tacit.PrivateGeometry.all_fold_thresholds_inside_query_radius' does not depend on any axioms
+'Tacit.PrivateGeometry.member_source_dominates' depends on axioms: [propext, Quot.sound]
+'Tacit.PrivateGeometry.final_mix_coefficients' does not depend on any axioms
+'Tacit.PrivateGeometry.final_mix_source_count' does not depend on any axioms
+'Tacit.PrivateGeometry.final_mix_true_count' does not depend on any axioms
+'Tacit.PrivateGeometry.final_mix_degrees' does not depend on any axioms
+'Tacit.PrivateGeometry.final_mix_source_is_conservative' does not depend on any axioms
+'Tacit.PrivateGeometry.both_final_mix_exact_floors' does not depend on any axioms
+'Tacit.PrivateGeometry.stage_two_geometry' does not depend on any axioms
+'Tacit.PrivateGeometry.narrow_query_is_current' depends on axioms: [propext]
+'Tacit.PrivateGeometry.narrow_query_matches_stage' does not depend on any axioms
+'Tacit.PrivateGeometry.narrow_query_floor' does not depend on any axioms
+'Tacit.PrivateGeometry.narrow_query_minimal' depends on axioms: [propext, Quot.sound]
+'Tacit.PrivateGeometry.seed_coupled_query_minimal' depends on axioms: [propext, Quot.sound]
+'Tacit.PrivateGeometry.narrow_query_four_decimal_bracket' does not depend on any axioms
+'Tacit.PrivateGeometry.quarter_coefficient_margin' does not depend on any axioms
+'Tacit.PrivateGeometry.one_extra_coefficient_fails' does not depend on any axioms
+'Tacit.PrivateGeometry.one_less_coefficient_passes' does not depend on any axioms
+'Tacit.PrivateGeometry.neighboring_domains_pass' does not depend on any axioms
+'Tacit.PrivateGeometry.additional_query_and_seed_pass' does not depend on any axioms
+'Tacit.PrivateGeometry.query_agreement_ceiling' does not depend on any axioms
+'Tacit.PrivateGeometry.rounded_agreement_passes' does not depend on any axioms
+'Tacit.PrivateGeometry.one_more_agreement_passes' does not depend on any axioms
+'Tacit.PrivateGeometry.largest_integer_agreement_at_112' does not depend on any axioms
+'Tacit.PrivateGeometry.row_agreement_inside_query_radius' does not depend on any axioms
 'Tacit.ResolverFixtures.query_counts_minimal' does not depend on any axioms
 'Tacit.ResolverFixtures.fold_floors_exact' does not depend on any axioms
 'Tacit.ResolverFixtures.returned_fold_minimum' does not depend on any axioms
@@ -440,6 +512,26 @@
 'Tacit.Settlement.verified_checks_every_index' depends on axioms: [propext, Quot.sound]
 'Tacit.Settlement.step_consumes_of_binding' depends on axioms: [propext, Quot.sound]
 'Tacit.Settlement.no_replay_of_binding' depends on axioms: [propext, Quot.sound]
+'Tacit.SettlementLiveness.verified_progress' does not depend on any axioms
+'Tacit.SettlementLiveness.progress_weaken' does not depend on any axioms
+'Tacit.SettlementLiveness.progress_at_end_verified' depends on axioms: [propext, Quot.sound]
+'Tacit.SettlementLiveness.finish_keeps_record' depends on axioms: [propext, Quot.sound]
+'Tacit.SettlementLiveness.advance_keeps_record' depends on axioms: [propext, Quot.sound]
+'Tacit.SettlementLiveness.accepted_good_step_progresses' depends on axioms: [propext, Quot.sound]
+'Tacit.SettlementLiveness.enabled_good_step' depends on axioms: [propext, Quot.sound]
+'Tacit.SettlementLiveness.transaction_preserves_progress' depends on axioms: [propext, Quot.sound]
+'Tacit.SettlementLiveness.stranger_preserves_progress' depends on axioms: [propext, Quot.sound]
+'Tacit.SettlementLiveness.history_preserves_progress' depends on axioms: [propext, Quot.sound]
+'Tacit.SettlementLiveness.completion_with_fuel' depends on axioms: [propext, Quot.sound]
+'Tacit.SettlementLiveness.completion_with_remaining_steps' depends on axioms: [propext, Quot.sound]
+'Tacit.SettlementLiveness.completion_after_interference' depends on axioms: [propext, Quot.sound]
+'Tacit.SettlementLiveness.fair_progress_reaches_rank' depends on axioms: [propext, Quot.sound]
+'Tacit.SettlementLiveness.eventual_verified_of_progress_fairness' depends on axioms: [propext, Quot.sound]
+'Tacit.SettlementLiveness.nonfinal_returns_viable_carry' depends on axioms: [propext, Quot.sound]
+'Tacit.SettlementLiveness.execution_verified_persists' depends on axioms: [propext, Quot.sound]
+'Tacit.SettlementLiveness.continuation_fair_implies_progress_fair' depends on axioms: [propext, Quot.sound]
+'Tacit.SettlementLiveness.eventual_verified_of_continuation_fairness' depends on axioms: [propext, Quot.sound]
+'Tacit.SettlementLiveness.begin_establishes_progress' depends on axioms: [propext, Quot.sound]
 'Tacit.Spend.modEq_refl' depends on axioms: [propext]
 'Tacit.Spend.modEq_trans' depends on axioms: [propext, Quot.sound]
 'Tacit.Spend.modEq_add' depends on axioms: [propext, Quot.sound]
@@ -517,6 +609,31 @@
 'Tacit.SpendAir.position_weighted_value' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Tacit.SpendAir.position_halves_from_eval' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Tacit.SpendAir.weighted_expansion_16' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.layoutLen_append' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.layoutLen_repeat' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.layoutLen_vector' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.layoutLen_rawVector' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.layoutLen_joined' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.fits_length' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.payload_length' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.multiproof_layout_length' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.spend_layout_length' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.canonical_size' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.accepted_wire_unique' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.canonical_wire_parses' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.canonical_wire_accepted' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.accepted_slice_unique' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.extra_bytes_rejected' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.accepted_wire_injective' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteParser.readItem_sound' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteParser.readLayout_sound' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteParser.readItem_roundtrip' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteParser.readLayout_roundtrip' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteParser.encode_injective_for_layout' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteParser.accepted_parser_canonical' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteParser.raw_truncation_rejected' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteParser.tag_mismatch_rejected' depends on axioms: [propext]
+'Tacit.SpendByteParser.count_mismatch_rejected' depends on axioms: [propext]
 'Tacit.SpendEncoding.digest_rejects_noncanonical' depends on axioms: [propext, Quot.sound]
 'Tacit.SpendEncoding.digest_word_roundtrip' depends on axioms: [propext, Quot.sound]
 'Tacit.SpendEncoding.word_digest_roundtrip' depends on axioms: [propext, Quot.sound]
@@ -528,6 +645,35 @@
 'Tacit.SpendEncoding.statement_publics_canonical' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Tacit.SpendEncoding.public_values_length' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Tacit.SpendEncoding.decoded_eval_conserves_value' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.SpendSecurity.pinned_opening_count' does not depend on any axioms
+'Tacit.SpendSecurity.hiding_height_and_rate' does not depend on any axioms
+'Tacit.SpendSecurity.conservative_field_cardinality' does not depend on any axioms
+'Tacit.SpendSecurity.chunked_deep_factor' does not depend on any axioms
+'Tacit.SpendSecurity.candidate_range_exact' does not depend on any axioms
+'Tacit.SpendSecurity.candidates_satisfy_geometry' does not depend on any axioms
+'Tacit.SpendSecurity.current_report_clears_109' does not depend on any axioms
+'Tacit.SpendSecurity.current_report_fails_110' does not depend on any axioms
+'Tacit.SpendSecurity.no_candidate_clears_110' does not depend on any axioms
+'Tacit.SpendSecurity.current_report_query_binds' does not depend on any axioms
+'Tacit.SpendSecurity.current_optimum_exact' does not depend on any axioms
+'Tacit.SpendSecurity.current_term_floors' does not depend on any axioms
+'Tacit.SpendSecurity.zero_credit_report_clears_89' does not depend on any axioms
+'Tacit.SpendSecurity.no_zero_credit_candidate_clears_90' does not depend on any axioms
+'Tacit.SpendSecurity.zero_credit_query_binds' does not depend on any axioms
+'Tacit.SpendSecurity.zero_credit_optimum_exact' does not depend on any axioms
+'Tacit.SpendSecurity.bciks_report_clears_96' does not depend on any axioms
+'Tacit.SpendSecurity.no_bciks_candidate_clears_97' does not depend on any axioms
+'Tacit.SpendSecurity.bciks_batch_binds' does not depend on any axioms
+'Tacit.SpendSecurity.bciks_optimum_exact' does not depend on any axioms
+'Tacit.SpendSecurity.credited_query_denominator' depends on axioms: [propext]
+'Tacit.SpendSecurity.list_geometry_valid' does not depend on any axioms
+'Tacit.SpendSecurity.source_list_size_conservative' does not depend on any axioms
+'Tacit.SpendSecurity.curve_interpolation_geometry' does not depend on any axioms
+'Tacit.SpendSecurity.curve_challenge_degree_ceilings' does not depend on any axioms
+'Tacit.SpendSecurity.curve_dimension_surpluses' does not depend on any axioms
+'Tacit.SpendSecurity.actual_agreement_covers_curve_threshold' does not depend on any axioms
+'Tacit.SpendSecurity.finite_curve_count_below_source_charge' does not depend on any axioms
+'Tacit.SpendSecurity.batch_line_H_has_no_surplus' does not depend on any axioms
 'Tacit.SpendShape.fixed_round_counts' depends on axioms: [propext]
 'Tacit.SpendShape.opened_dimensions' depends on axioms: [propext]
 'Tacit.SpendShape.unground_witnesses_zero' depends on axioms: [propext]
@@ -569,3 +715,31 @@
 'Tacit.Statement.bytesBE_readBE' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Tacit.Statement.timeWord_bitOps' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Tacit.Statement.quadWord_bitOps' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.StripeBounds.stripe_area_positive' does not depend on any axioms
+'Tacit.StripeBounds.total_stripes_cons' depends on axioms: [propext, Quot.sound]
+'Tacit.StripeBounds.aligned_area_reconstruction' depends on axioms: [propext, Quot.sound]
+'Tacit.StripeBounds.aligned_sum_shift' depends on axioms: [propext, Quot.sound]
+'Tacit.StripeBounds.unaligned_sum_shift_can_differ' does not depend on any axioms
+'Tacit.StripeBounds.padded_area_is_aligned' depends on axioms: [propext]
+'Tacit.StripeBounds.padded_area_ceil_formula' depends on axioms: [propext, Quot.sound]
+'Tacit.StripeBounds.padded_area_covers_cells' depends on axioms: [propext, Quot.sound]
+'Tacit.StripeBounds.per_round_padding_changes_cardinality' does not depend on any axioms
+'Tacit.StripeBounds.declared_caps' does not depend on any axioms
+'Tacit.StripeBounds.recorded_runtime_inventory' does not depend on any axioms
+'Tacit.StripeBounds.empty_registry_rejected' does not depend on any axioms
+'Tacit.StripeBounds.accepted_shape_well_formed' depends on axioms: [propext]
+'Tacit.StripeBounds.accepted_shape_cap' depends on axioms: [propext]
+'Tacit.StripeBounds.over_cap_shape_rejected' depends on axioms: [propext, Quot.sound]
+'Tacit.StripeBounds.registry_member_accepted' depends on axioms: [propext, Quot.sound]
+'Tacit.StripeBounds.registry_member_cap' depends on axioms: [propext, Quot.sound]
+'Tacit.StripeBounds.registry_member_sum_shift' depends on axioms: [propext, Quot.sound]
+'Tacit.StripeBounds.covered_shape_cap' depends on axioms: [propext, Quot.sound]
+'Tacit.StripeBounds.curve_degree_monotone' depends on axioms: [propext, Quot.sound]
+'Tacit.StripeBounds.cap_curves_use_cap_degree' does not depend on any axioms
+'Tacit.StripeBounds.cap_curves_have_interpolation_surplus' does not depend on any axioms
+'Tacit.StripeBounds.cap_curve_floors' does not depend on any axioms
+'Tacit.StripeBounds.cap_curve_floors_exact' does not depend on any axioms
+'Tacit.StripeBounds.cap_curves_clear_112' does not depend on any axioms
+'Tacit.StripeBounds.cap_implies_batch_budget' depends on axioms: [propext, Quot.sound]
+'Tacit.StripeBounds.covered_shape_batch_budget' depends on axioms: [propext, Quot.sound]
+'Tacit.StripeBounds.accepted_shape_batch_budget' depends on axioms: [propext, Quot.sound]

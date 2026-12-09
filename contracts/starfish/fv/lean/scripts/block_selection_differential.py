@@ -17,7 +17,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT.parents[1] / "block/src/lib.rs"
-PIN = "d26310b301a38dbaf3d936671218566ec77bcf45"
+PIN = json.loads((ROOT/"source-lock.json").read_text())["current_tacit"]
 M = 2**64 - 1
 
 
