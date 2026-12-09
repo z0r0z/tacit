@@ -12,7 +12,7 @@ to. Everything here is a leader setting on the Render service, changed without a
 | `PRICE_DAI`, `PRICE_WSTETH` | market, refreshed daily | These tips are sold to pay gas |
 | `PRICE_TAC` | **half the market rate** (TAC per ETH × 0.5), refreshed daily | TAC tips are kept, never sold: a spend tipping in TAC pays half, so TAC is the cheapest way to use v2 and every TAC tip stays with the protocol |
 | `FEE_BATCH` | `16` (default) | The tip assumes a full block; the leader carries the difference while blocks are emptier |
-| `FEE_BLOCK_GAS` | default (19.85M under `ZIREN_LAND`) | The measured cost of a block on the streaming Ziren path: 19,441,127 gas for the three settlement transactions plus 403,218 for `land`, on a local Osaka node that enforces the 16,777,216-gas transaction cap (`contracts/starfish/e2e/README.md`) |
+| `FEE_BLOCK_GAS` | default (20.4M under `ZIREN_LAND`) | The measured cost of a block on the streaming Ziren path: 19,951,281 gas for the three settlement transactions (`begin` 11,641,140, `step0` 2,960,100, `step1` 5,350,041; Q6 with 30-round Poseidon2, `docs/V2-AUDIT-GUIDE.md` and `docs/V2-README.md`) plus 403,218 for `land` (`contracts/starfish/e2e/README.md`) = 20,354,499, on a local Osaka node that enforces the 16,777,216-gas transaction cap. The earlier 19.85M came from the older 19,441,127 settlement figure |
 
 ## Batching
 

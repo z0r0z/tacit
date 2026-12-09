@@ -95,6 +95,8 @@ node that enforces the cap:
 | `step(1)` (rounds 1-4 and the closing) | 92,388 bytes | 5,558,835 | 11,218,381 | 5,933,832 |
 | total | 228,812 bytes | 19,441,127 | | 21,657,134 under EIP-7976 |
 
+This table is the earlier schedule. The latest measurement (Q6 compact proof with 30-round Poseidon2, `docs/V2-AUDIT-GUIDE.md`) is `begin` 11,641,140, `step(0)` 2,960,100, `step(1)` 5,350,041, 19,951,281 gas in all; it was not re-run from this README's fixtures.
+
 The 602-mutant suite gives the same verdict through the three transactions as through one (302 refused at `begin`, 84 at `step(0)`,
 216 at `step(1)`, the one unread field accepted by both and by Ziren's own verifier), and 34 attacks on the carried states and the
 step order (a tampered byte in every state region, a state at another index, reordered or altered chunks, a step skipped, replays,

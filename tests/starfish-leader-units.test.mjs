@@ -221,8 +221,8 @@ assert.ok(blockReady({ waiting: 0, forced: 1 }) && !blockReady({ waiting: 0 }));
 assert.ok(!blockReady({ waiting: 1, firstSeen: 0, now: 1000, minSpends: 2, maxWaitMs: 5000, baseFee: 0 }) && blockReady({ waiting: 1, firstSeen: 0, now: 5000, minSpends: 2, maxWaitMs: 5000, baseFee: 0 }));
 assert.equal(landCover({ have: 10n, base: 1n, tip: 1n, gas: 3n }), null);
 assert.deepEqual(landCover({ have: 8n, base: 1n, tip: 1n, gas: 3n }), { have: 8n, need: 9n });
-// with a landing step a block costs the streaming settlement and `land` (19.85M gas), else `land` alone
-assert.equal(feeTerms({ ZIREN_LAND: 'builtin' }).blockGas, 19_850_000n);
+// with a landing step a block costs the streaming settlement and `land` (20.4M gas), else `land` alone
+assert.equal(feeTerms({ ZIREN_LAND: 'builtin' }).blockGas, 20_400_000n);
 assert.equal(feeTerms({}).blockGas, 14_500_000n);
 assert.equal(feeTerms({ ZIREN_LAND: 'builtin', FEE_BLOCK_GAS: '1000' }).blockGas, 1000n);
 // what an amount owed is worth in wei at the leader's prices: ETH as it is, a token at how many of it one ETH buys, none for a token with no price
