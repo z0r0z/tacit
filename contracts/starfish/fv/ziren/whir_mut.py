@@ -92,6 +92,45 @@ for K in sorted({int(x) for x in re.findall(r'calldataload\((\d+)\)', yul_text)}
             tampers.append((k, f'literal {K} changed', bytes(q)))
             if v < P and v + P < 2**32:
                 q = bytearray(base); q[K:K + 4] = (v + P).to_bytes(4, 'little'); tampers.append((k, f'literal {K} non-canonical', bytes(q)))
+# Q6 corpus gap (found 2026-12-09): the random picks above rarely reach (a) the LAST query of each Merkle loop (a mutant that checks one
+# query fewer survived), (b) the ABI and length words of the segment call, (c) the carried sponge state the tail range-checks. Targeted:
+# a path bit (first and last sibling) and a leaf byte of the first and last query of every Merkle loop, the offset word, the length word,
+# a trailing word and a truncation of the segment call, and the carried pending-length / left words set out of range.
+def forward_stub(node, solc, real, out):
+    """A contract that forwards every call to the real closing module unchanged (a different code hash, the same answers)."""
+    import subprocess
+    src = f'''object "S" {{ code {{ datacopy(0, dataoffset("r"), datasize("r")) return(0, datasize("r")) }}
+object "r" {{ code {{ calldatacopy(0,0,calldatasize())
+ if iszero(staticcall(gas(), {real}, 0, calldatasize(), 0, 0)) {{ returndatacopy(0,0,returndatasize()) revert(0,returndatasize()) }}
+ returndatacopy(0,0,returndatasize()) return(0,returndatasize()) }} }} }}'''
+    p = out / 'forward-stub.yul'; p.write_text(src)
+    r = subprocess.run([solc, '--strict-assembly', '--bin', str(p)], capture_output=True, text=True); assert r.returncode == 0, r.stderr
+    rec = node.send(None, bytes.fromhex(r.stdout.strip().splitlines()[-1]), 5_000_000); assert int(rec['status'], 16) == 1
+    return rec['contractAddress']
+def seg_of(offset):
+    for kk, stp in enumerate(S.steps):
+        if any(a <= offset < a + 32 * c for a, c, _ in stp['hashes']) or any(a <= offset < a + nb for a, _, nb, _ in stp['fields']): return kk
+loop_re = re.compile(r'for \{ let q:=0 \} lt\(q,(\d+)\) \{ q:=add\(q,1\) \} \{\n\s+merkle(\d+)\(add\((\d+),mul\(q,(\d+)\)\),(\d+),add\((\d+),mul\(q,(\d+)\)\)')
+for m in loop_re.finditer(yul_text):
+    n, lev, leaf0, leafsz, _, path0, pathsz = map(int, m.groups()); kk = seg_of(path0)
+    if kk is None: continue
+    for q in sorted({0, n - 1}):
+        for lvl in (0, lev - 1):
+            i = path0 + q * pathsz + 32 * lvl + 5; b = bytearray(seg_in[kk]); b[i] ^= 1; tampers.append((kk, f'merkle{lev} q{q}/{n} path level {lvl}', bytes(b)))
+        i = leaf0 + q * leafsz + 1; b = bytearray(seg_in[kk]); b[i] ^= 1; tampers.append((kk, f'merkle{lev} q{q}/{n} leaf byte', bytes(b)))
+fwd = forward_stub(node, SOLC, two['closing_module_address'], OUT)
+for kk in range(N):
+    b = bytearray(seg_in[kk]); b[0] ^= 1; tampers.append((kk, 'selector word', bytes(b)))
+    b = bytearray(seg_in[kk]); b[36:68] = bytes(12) + bytes.fromhex(fwd[2:]); tampers.append((kk, 'closing = forwarding stub (other code hash)', bytes(b)))
+    b = bytearray(seg_in[kk]); b[4:36] = (96).to_bytes(32, 'big'); tampers.append((kk, 'abi offset word', bytes(b)))
+    b = bytearray(seg_in[kk]); b[68:100] = (int.from_bytes(b[68:100], 'big') + 1).to_bytes(32, 'big'); tampers.append((kk, 'length word +1', bytes(b)))
+    tampers.append((kk, 'trailing word', seg_in[kk] + bytes(32))); tampers.append((kk, 'truncated 1', seg_in[kk][:-1]))
+for m in re.finditer(r'calldatacopy\(256,(\d+),288\)', yul_text):
+    off = int(m.group(1))
+    for kk in range(N):
+        if len(seg_in[kk]) > off + 288:
+            for lab, o, v in (('pending length 100', 32, 100), ('pending length 2^255', 32, 2**255), ('left 9', 64, 9), ('left 2^255', 64, 2**255)):
+                b = bytearray(seg_in[kk]); b[off + o:off + o + 32] = v.to_bytes(32, 'big'); tampers.append((kk, f'carried {lab} at {off}', bytes(b)))
 unread = []
 kept = []
 for k, label, q in tampers:

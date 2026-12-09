@@ -12,16 +12,17 @@ BCHKS25 Theorem 4.2 in the Johnson regime) recomputed here independently:
   * query phase i:  q_i * (-log2(sqrt(rho_i) * (1 + 1/(2m)))) + query grind >= TARGET
   * every folding step: floor(fold_soundness_bits) + folding grind >= TARGET
   * OOD samples, batching and sumcheck rounds are reported (not targets of the Rust resolver)
-and the claimed configuration: Ziren's CompactWhirParameters::default (folds [1,3,4,4,4], queried rates [4,6,8,10,12], m = 3,
-128-bit component target, 27-bit grinding, 2 OOD samples) must reproduce exactly the Yul's query counts and grinds.
+and the claimed configuration: Ziren's CompactWhirParameters::default (Q6: folds [3,4,4,3,3], queried rates [6,7,9,10,11], m = 1,
+145-bit component target, 28-bit grinding, 2 OOD samples, final polynomial 2^4) must reproduce exactly the Yul's query counts and grinds.
+(Schedule Q6 since 2026-12-09: the old default folds [1,3,4,4,4], rates [4,6,8,10,12], m = 3, 128-bit target, 27-bit grinding is superseded.)
 
-usage: params.py COMPILED_WHIR.yul PROGRAM.json [--m 3] [--target 128]
+usage: params.py COMPILED_WHIR.yul PROGRAM.json [--m 1] [--target 145]
 """
 import argparse, json, math, re, sys
 
 ap = argparse.ArgumentParser()
 ap.add_argument('yul'); ap.add_argument('program')
-ap.add_argument('--m', type=int, default=3); ap.add_argument('--target', type=float, default=128.0)
+ap.add_argument('--m', type=int, default=1); ap.add_argument('--target', type=float, default=145.0)
 a = ap.parse_args()
 yul = open(a.yul).read(); prog = json.load(open(a.program)); md = prog['metadata']; wc = md['whir_config']
 fails = []
@@ -73,9 +74,11 @@ check([wc['starting_log_inv_rate']] + [x['log_inv_rate'] for x in rp[:-1]] == ra
 check(wc['batch_pow_bits'] == batch[1], 'batching grind equals whir_config')
 check(all(x['pow_bits'] == r['fold_grinds'] and x['queries_pow_bits'] == r['query_grind'] for x, r in zip(rp, rounds)), 'fold and query grinds equal whir_config')
 
-# The claimed configuration (Ziren crates/pcs/src/whir/compact_params.rs, CompactWhirParameters::default).
-CLAIM = dict(folds=[1, 3, 4, 4, 4], rates=[4, 6, 8, 10, 12], m=3, target=128.0, grind=27, ood=2)
+# The claimed configuration (Ziren crates/pcs/src/whir/compact_params.rs, CompactWhirParameters::default, schedule Q6).
+CLAIM = dict(folds=[3, 4, 4, 3, 3], rates=[6, 7, 9, 10, 11], m=1, target=145.0, grind=28, ood=2, final_degree=4, queries=[49, 41, 30, 27, 24])
 check(folds == CLAIM['folds'] and rates == CLAIM['rates'], f'Yul schedule equals the claimed default folds {CLAIM["folds"]} rates {CLAIM["rates"]}')
+check([r['queries'] for r in rounds] == CLAIM['queries'] and final_deg == CLAIM['final_degree'], f'Yul query counts equal the claimed {CLAIM["queries"]} and the final polynomial is 2^{CLAIM["final_degree"]}')
+check(batch[1] == CLAIM['grind'] and all(set(r['fold_grinds']) == {CLAIM['grind']} and r['query_grind'] == CLAIM['grind'] for r in rounds), f'every grind is {CLAIM["grind"]} bits')
 
 def bpq(rate, m): return -math.log2(math.sqrt(2.0 ** -rate) * (1 + 1 / (2 * m)))
 def fold_bits(rate, log_dim, m):

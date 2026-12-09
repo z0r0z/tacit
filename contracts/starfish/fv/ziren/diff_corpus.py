@@ -13,6 +13,13 @@ Corpus (seeded, reproducible):
   length     the packet truncated or extended at several points (sent untransported and unblanked)
   transport  the honest packet sent raw, zero-run and unblanked to begin; a flipped byte in begin's transported wire
 
+Expected disagreement (the documented hardening, native/steps.py canonical_packet_checks): begin refuses a packet whose opened
+local_cumulative_sum slots, or whose WHIR-only slots a later step supplies (begin carries them blank), are nonzero, because each proof
+has exactly one accepted packet; Ziren's native verifier reads neither and accepts. A case is EXPECTED only if the on-chain verifier
+refuses it in begin with InvalidPacket(), native accepts it, and the packet as sent to begin holds a nonzero such slot (computed here
+from the schema and the step layout, independent of the generator). Any other disagreement, any hardened packet that on-chain accepts,
+and any case on-chain accepts that native refuses is UNEXPECTED and fails the run.
+
 usage: [SHARD=i/n] diff_corpus.py BUILD FIXTURE MEASURED.json RPC EXPORTER OUTDIR [PER_CLASS] [LIMIT]
 """
 import json, random, sys, time
@@ -91,7 +98,19 @@ data = S.begin_data(pk, dg)
 for _ in range(40):
     i = rng.randrange(4 + 96, len(data)); q = bytearray(data); q[i] ^= 1 << rng.randrange(8); wire_cases.append(bytes(q))
 
-rows = []; disagree = []; per_class = {}; t0 = time.time()
+# Slots the hardening requires to be zero in what begin receives: every local_cumulative_sum field, and (unless the sender blanked them)
+# every field and hash a WHIR step supplies.
+cum_ix = [ix for kind, ix, path in all_slots if kind == 'f' and 'local_cumulative_sum' in path]
+whir_f = [first + j for st in S.steps for _, _, nb, first in st['fields'] for j in range(nb // 4)]
+whir_h = [first + j for st in S.steps for _, cnt, first in st['hashes'] for j in range(cnt)]
+def hardened(p, blank):
+    """Does the packet, as sent to begin, hold a nonzero slot the hardening refuses?"""
+    if any(get_field(p, ix) for ix in cum_ix): return 'local_cumulative_sum'
+    if not blank:
+        if any(get_field(p, ix) for ix in whir_f): return 'WHIR-only field'
+        if any(any(p[HOFF(ix):HOFF(ix) + 32]) for ix in whir_h): return 'WHIR-only hash'
+    return None
+rows = []; disagree = []; per_class = {}; t0 = time.time(); unexpected = []; expected = []
 for n, (cls, label, p, d, transport, blank) in enumerate(cases):
     stage, why = S.run(p, d, transport, blank)
     nv, nwhy = native(EXP, W, p, OUT) if d == dg else ('reject', 'statement digest differs')
@@ -101,8 +120,15 @@ for n, (cls, label, p, d, transport, blank) in enumerate(cases):
     with open(OUT / 'diff-rows.partial.jsonl', 'a') as f: f.write(json.dumps(row) + '\n')
     c = per_class.setdefault(cls, dict(cases=0, both_refuse=0, both_accept=0, disagree=0))
     c['cases'] += 1
+    hz = hardened(p, blank) if d == dg and len(p) == len(pk) else None
+    if hz and on:
+        unexpected.append(row); print('UNEXPECTED (hardened packet accepted on-chain)', json.dumps(row), flush=True)
     if on != (nv == 'accept'):
-        c['disagree'] += 1; disagree.append(row); print('DISAGREEMENT', json.dumps(row), flush=True)
+        c['disagree'] += 1; disagree.append(row)
+        if hz and not on and stage == 'begin' and 'InvalidPacket' in str(why) and nv == 'accept':
+            row['expected'] = 'hardening: nonzero ' + hz; expected.append(row)
+        else:
+            unexpected.append(row); print('UNEXPECTED DISAGREEMENT', json.dumps(row), flush=True)
     elif on: c['both_accept'] += 1
     else: c['both_refuse'] += 1
     if n % 50 == 0: print(f'{n}/{len(cases)} {time.time() - t0:.0f}s disagreements={len(disagree)}', flush=True)
@@ -120,10 +146,14 @@ for q in wire_cases:
     finally:
         node.revert(s)
 
-summary = dict(cases=len(rows), disagreements=len(disagree), per_class=per_class, wire=wire,
+by_why = {}
+for r in expected: by_why[r['expected']] = by_why.get(r['expected'], 0) + 1
+summary = dict(cases=len(rows), disagreements=len(disagree), expected_hardening=len(expected), expected_by_slot=by_why, unexpected=len(unexpected),
+               onchain_accepts_native_refuses=sum(r['onchain'] == 'accepted' and r['native'] != 'accept' for r in rows), per_class=per_class, wire=wire,
                onchain_accepted=sum(r['onchain'] == 'accepted' for r in rows), native_accepted=sum(r['native'] == 'accept' for r in rows),
                entry=S.entry, steps=S.n, seconds=round(time.time() - t0))
 (OUT / 'diff-rows.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in rows))
 (OUT / 'diff-summary.json').write_text(json.dumps(summary, indent=1) + '\n')
 print('SUMMARY', json.dumps({k: v for k, v in summary.items() if k != 'per_class'}), flush=True)
-print('DISAGREEMENTS', json.dumps(disagree), flush=True)
+print('UNEXPECTED', json.dumps(unexpected), flush=True)
+sys.exit(1 if unexpected else 0)

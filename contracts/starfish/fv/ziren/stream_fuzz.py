@@ -2,7 +2,7 @@
 """Fuzz of the streaming entry's multi-transaction state machine (begin-steps-v3).
 
 Sources: the honest proof H and mutants of it whose change sits in begin's part (B), in chunk 0 (C0) or in the last chunk (CL),
-plus a mutant whose change is unread (U, which both verifiers accept, so it is honest for this purpose). Each sequence starts from
+plus a mutant whose change is a nonzero local_cumulative_sum (U: native accepts it as unread, the hardened begin refuses it). Each sequence starts from
 a fresh snapshot and sends SEQ random transactions from four senders: begin of any source; step k with a state drawn from every
 state seen so far (recorded or not, honest or not, or one with a flipped byte) and the chunk of any source at any index; replays of
 earlier transactions. Every transaction is sent (no eth_call short cut) and checked against a model:
@@ -40,7 +40,9 @@ cums = [ix for kind, ix, path in slots(S.program['schema']) if kind == 'f' and '
 begin_only = [ix for kind, ix, path in slots(S.program['schema']) if kind == 'f' and ix not in owned and 'local_cumulative_sum' not in path]
 src = {'H': pk, 'B': bump(pk, rng.choice(begin_only)), 'C0': bump(pk, rng.choice(whir_fields[0])),
        'CL': bump(pk, rng.choice(whir_fields[N - 1])), 'U': bump(pk, rng.choice(cums))}
-good = {'H', 'U'}
+# U is refused by begin since the hardening (a nonzero local_cumulative_sum is refused: each proof has one accepted packet); it is no longer
+# an honest mutant, so only H is good and U must be refused like B.
+good = {'H'}
 # Judged by content, not by name: a mutant's begin wire or chunk equals the honest one wherever its change is elsewhere.
 good_begin = {S.begin_data(src[g], dg) for g in good}
 good_chunk = {k: {S.chunk(src[g], k) for g in good} for k in range(N)}
