@@ -16,13 +16,19 @@ and the claimed configuration: Ziren's CompactWhirParameters::default (Q6: folds
 145-bit component target, 28-bit grinding, 2 OOD samples, final polynomial 2^4) must reproduce exactly the Yul's query counts and grinds.
 (Schedule Q6 since 2026-12-09: the old default folds [1,3,4,4,4], rates [4,6,8,10,12], m = 3, 128-bit target, 27-bit grinding is superseded.)
 
-usage: params.py COMPILED_WHIR.yul PROGRAM.json [--m 1] [--target 145]
+usage: params.py COMPILED_WHIR.yul PROGRAM.json [--m 1] [--target 145] [--quantum]
+
+--quantum counts every grinding (proof-of-work) bit at half (Grover) and leaves the statistical query, folding, OOD and batching
+terms unchanged; the per-component checks and the union then use those quantum-counted bits. The least-query-count check stays on
+the classical rule. This is an accounting of this final stage only, not a quantum security statement for the proof system.
 """
 import argparse, json, math, re, sys
 
 ap = argparse.ArgumentParser()
 ap.add_argument('yul'); ap.add_argument('program')
 ap.add_argument('--m', type=int, default=1); ap.add_argument('--target', type=float, default=145.0)
+ap.add_argument('--quantum', action='store_true', help='count every grinding bit at half (Grover)')
+ap.add_argument('--quantum-target', type=float, default=128.0, help='per-component target in --quantum mode')
 a = ap.parse_args()
 yul = open(a.yul).read(); prog = json.load(open(a.program)); md = prog['metadata']; wc = md['whir_config']
 fails = []
@@ -89,21 +95,23 @@ def fold_bits(rate, log_dim, m):
         gap = (2 * mp ** 5 + 3 * mp * gamma * rho) * n / (3 * rho * sr) + mp / sr; lst = mp / sr
     return log_field - math.log2(3 * lst + gap)
 
-m, T = a.m, a.target
+m, T = a.m, (a.quantum_target if a.quantum else a.target)
 print(f'      Johnson multiplicity m = {m}, per-component target {T} bits')
+K = 0.5 if a.quantum else 1.0  # weight of a grinding bit
+print('      ' + ('quantum: grinding counted at half' if a.quantum else 'classical'))
 weakest = []
 for i, (r, f, dm, rate) in enumerate(zip(rounds, folds, dims, rates)):
     b = bpq(rate, m)
     check(b > 0, f'round {i}: Johnson agreement sqrt(rho)(1+1/2m) = {2 ** -b:.4f} < 1 (proven regime, BCIKS20/BCHKS25)')
-    qbits = r['queries'] * b + r['query_grind']
+    qbits = r['queries'] * b + K * r['query_grind']
     need = math.ceil((T - r['query_grind']) / b)
-    check(qbits >= T, f'round {i}: rate 2^-{rate}, {r["queries"]} queries x {b:.4f} + {r["query_grind"]} = {qbits:.2f} bits')
-    check(r['queries'] == need, f'round {i}: query count is the least that reaches {T} ({need})')
+    check(qbits >= T, f'round {i}: rate 2^-{rate}, {r["queries"]} queries x {b:.4f} + {K * r["query_grind"]:g} = {qbits:.2f} bits')
+    if not a.quantum: check(r['queries'] == need, f'round {i}: query count is the least that reaches {T} ({need})')
     weakest.append(qbits)
     for s in range(1, f + 1):
-        fb = fold_bits(rate, dm - s, m); tot = math.floor(fb) + r['fold_grinds'][s - 1]
-        check(tot >= T, f'round {i} fold step {s}: {fb:.2f} bits + {r["fold_grinds"][s - 1]} grind = {tot:.2f}')
-        weakest.append(math.floor(fb) + r['fold_grinds'][s - 1])
+        fb = fold_bits(rate, dm - s, m); tot = math.floor(fb) + K * r['fold_grinds'][s - 1]
+        check(tot >= T, f'round {i} fold step {s}: {fb:.2f} bits + {K * r["fold_grinds"][s - 1]:g} grind = {tot:.2f}')
+        weakest.append(tot)
 
 # Reported, not resolver targets.
 ood = [x['ood_samples'] for x in rp]
@@ -116,14 +124,14 @@ for i, (o, rate, dm) in enumerate(zip(ood, rates[1:] + [None], dims[1:] + [None]
 stripes = prog.get('stripes', [])
 nb = sum(stripes) if stripes else 1
 L0 = (m + .5) / math.sqrt(2.0 ** -rates[0]); n0 = lsh + rates[0]
-bb = log_field - math.log2(max(1, nb - 1) * (3 * L0 + 2 ** n0)) + batch[1]
-print(f'      batching {stripes}: about {bb:.1f} bits (power batching, degree {nb - 1}, domain 2^{n0}, + {batch[1]} grind)')
+bb = log_field - math.log2(max(1, nb - 1) * (3 * L0 + 2 ** n0)) + K * batch[1]
+print(f'      batching {stripes}: about {bb:.1f} bits (power batching, degree {nb - 1}, domain 2^{n0}, + {K * batch[1]:g} grind)')
 weakest.append(bb)
 sc = log_field - math.log2(3)
 print(f'      each sumcheck round (degree <= 3 over E5): {sc:.1f} bits; GKR grind {md.get("gkr_grinding_bits")} bits')
 total = -math.log2(sum(2.0 ** -w for w in weakest))
 print(f'      weakest component {min(weakest):.2f} bits; union over the {len(weakest)} WHIR components: {total:.2f} bits')
 check(min(weakest) >= T, f'every WHIR component reaches {T} bits')
-print('SUMMARY', json.dumps(dict(folds=folds, rates=rates, queries=[r['queries'] for r in rounds], lsh=lsh, m=m, weakest=round(min(weakest), 2),
+print('SUMMARY', json.dumps(dict(quantum=a.quantum, folds=folds, rates=rates, queries=[r['queries'] for r in rounds], lsh=lsh, m=m, weakest=round(min(weakest), 2),
                                  union=round(total, 2), failures=fails)))
 sys.exit(1 if fails else 0)
