@@ -51,35 +51,58 @@ From the freeze tag, with the deployer of `script/create3.json`:
 |---|---|
 | `RELATION_ID`, `EMPTY_ROOT` | from the rehearsal's `block.json` |
 | `MIN_FORCED_LEN` | default (65,536) |
-| `CAP_*` | defaults (10 ETH, 100,000 TAC, 25,000 DAI, 10 wstETH) |
-| `WINDOW`, `FORCE_DELAY` | defaults (600 s, 3,600 s) |
-| `HOUSE`, `LEADER`, `TURNS` | unset: TacitSeatsV2 with the house leader and the live seats' terms |
+| `CAP_*` | defaults (10 ETH, 100,000 TAC, 25,000 DAI, 10 wstETH); on chain id 1 the script refuses any cap above these |
+| `WINDOW`, `FORCE_DELAY` | defaults (600 s, 3,600 s); on chain id 1 WINDOW must be 300 to 3,600 s and FORCE_DELAY 3,600 s to 1 day |
+| `HOUSE`, `LEADER`, `TURNS` | unset: TacitSeatsV2 with the house leader and the live seats' terms; on chain id 1 only this mode is taken (`HOUSE` may only be the house leader, `HOUSE_SEATS` 1 to 10) |
+| `RELATION_ID` | on chain id 1 it must equal `relation_id` in `programs/pins.json` (printed by both legs' `pin` binaries) |
 | `TAC_SALT` | the mined salt for `SWITCHED_TAC` |
 
 ```
 forge script script/DeployTacitBlocksV2.s.sol --rpc-url $RPC --broadcast --verify
 ```
 
+**What the script takes on mainnet, whatever the environment says.** On chain id 1 `config()` refuses any input but the canonical one: governance is
+the ops multisig literal `0x006CD14F36F65eCbB29b2519cCBe63A0DC8549F2` (`OPS_MULTISIG`, the same address `contracts/deployments/1.json` and
+`tools/verify-roles.mjs` hold), no cap above the pilot's, the house's `TacitSeatsV2` and no `LEADER` or `TURNS`, WINDOW and FORCE_DELAY in the
+ranges above, and `RELATION_ID` the pinned relation id. `deploy` and `check` print the **canonical config hash**
+(`configHash`: the chain id and every input of the deployment, hashed): the deployer publishes it here before broadcasting, and anyone who
+runs `check` with the published environment must print the same one.
+
+> Canonical config hash (mainnet, to be filled in at the freeze, after `pins.json` and the Ziren build are final): `0x...`
+
 Then verify every contract on Etherscan and Sourcify, and check its address against `TacitV2.md`'s table.
 
 **Check the creation transactions (anyone can, and the deployer must publish the hashes).** A CREATE3 address depends on the salt alone, so it commits to no
 init code: a deployer who ran other code at a place (one that wrote a credit, a known root or a token allowance in its constructor) would pass every
-check of the deployed code and slots. For each contract (`turns`, `sp1`, `zirenLeg`, `sp1Leg`, `hasher`, `chain`, `boxes`, `zap`) take the hash of
-the transaction that created it and run, with the same environment as the deploy and an Ethereum RPC (no bytecode is changed, nothing is sent):
+check of the deployed code and slots. For each contract (`turns`, `sp1`, `zirenLeg`, `sp1Leg`, `hasher`, `chain`, `boxes`, `zap`, and from the Ziren
+build directory `zirenEntry`, `zirenTail`, `zirenClosing` and `zirenKernel0` to `zirenKernel37`) take the hash of the transaction that created it and run,
+with the same environment as the deploy (and `ZIREN_BUILD` for the Ziren ones) and an Ethereum RPC (no bytecode is changed, nothing is sent):
 
 ```
 forge script script/DeployTacitBlocksV2.s.sol --sig 'checkCreation(string,bytes32)' chain 0x<creation tx hash> --rpc-url $RPC
+forge script script/DeployTacitBlocksV2.s.sol --sig 'checkCreationFound(string)' chain --rpc-url $RPC   # finds the transaction itself from CreateX's logs (archive RPC)
 ```
 
-It reads the transaction through the RPC and requires: from the deployer of `create3.json`, to CreateX, no value, and an input that is exactly
-`deployCreate3(salt, initCode)` with the contract's own salt and the pinned creation code followed by its constructor arguments as `deploy` makes
-them. That leaves no room for seeded storage, balances or allowances. A deployment through a multisend or another contract is not covered: the
-deployer sends each creation itself, from the key of `create3.json`.
+It reads the transaction and its receipt through the RPC and requires: from the deployer of `create3.json`, to CreateX, no value, an input that is
+exactly `deployCreate3(salt, initCode)` with the contract's own salt and the pinned creation code followed by its constructor arguments as `deploy`
+makes them, **a receipt with status 1** (a reverted transaction has the right input and creates nothing), and CreateX's own `ContractCreation` log for the
+place's address and the guarded salt. `checkCreationFound` takes no hash: it finds the creation from CreateX's logs for the place and requires exactly one.
+That leaves no room for seeded storage, balances or allowances. A deployment through a multisend or another contract is not covered: the deployer sends
+each creation itself, from the key of `create3.json`.
+
+The Ziren entry is native generated code whose constructor takes only addresses. `deployZiren` checks its first 80 storage slots and its balance are empty
+right after it makes it (`checkZirenEntryEmpty`), and `checkZirenEntryUnused()` repeats that against a chain before the first block lands. After the first
+`begin` the slots are the verifier's own and its mappings cannot be listed, so the entry's creation transaction (`checkCreation zirenEntry <hash>`) is the check
+that stays true.
 
 ## 5. Leader
 
-Create the Render service from `starfish-leader/Dockerfile` at the freeze tag, with `docs/V2-LAUNCH-SETTINGS.md`'s values, the
-house leader key, and `FROM_BLOCK` = the deploy block.
+Create the Render service from `starfish-leader/Dockerfile` at the freeze tag, with `docs/V2-LAUNCH-SETTINGS.md`'s values (the tip floors, the
+batching, `SUBSIDY_BUDGET_WEI`, `MIN_BALANCE_WEI`, the node's per-client limits), the house leader key, and `FROM_BLOCK` = the deploy block.
+
+**Single operator.** At launch only the house leader can realistically land. Watch its wallet balance (the leader logs `lowGas` and `notBuilt`), that
+blocks keep landing, and its prover hosts; keep the kill switch at hand (`touch $ARCHIVE_DIR/PAUSE` stops new blocks, deleting it resumes), and consider a
+second leader (a second seat holder with its own provers). If the house leader stops, forced entries wait for the pass-over timers.
 
 - **Build the prover hosts the `pins.sh` way.** Take `prove_input` from `/tmp/tacit-v2-guests/target-<leg>/release` after `pins.sh <leg>`
   passes. A plain `cargo build` of the same commit embeds a different program key, and the leg's `--vkey` check refuses it (or, without
@@ -115,7 +138,17 @@ Then announce.
 
 ## TAC switch (`switchTac`)
 
-`switchTac` needs pending TAC at zero. Set the TAC cap to zero, wait TIME_WINDOW, land past any forced entry, reclaim what is pending, then switch. A stranger can delay it by `force`ing a poisoned TAC deposit of its own (`reclaim` reverts `DepositQueued` while that entry is ahead of the chain); the remedy is an atomic land-then-reclaim bundle, or waiting for the pass-over (7, 14 or 28 days) or the exodus freeze. This is an availability limit, not a loss of funds; minting for pending deposits was refused because it is unbacked supply.
+`switchTac` needs pending TAC at zero, and must be sent privately (a forged TAC deposit placed just ahead of it would be switched too). The sequence,
+every step checked before the next:
+
+- [ ] 1. `setCaps` with the TAC cap at zero (the ops multisig). No TAC deposit can be made from here, and what is pending goes back at once.
+- [ ] 2. Wait `TIME_WINDOW` (1 hour) so the change shows in every block's time (`capsFrom`).
+- [ ] 3. Land a block past any forced entry that is due, so the queue ahead of every pending TAC deposit is read.
+- [ ] 4. `reclaim` every pending TAC deposit (`pendingIn(TAC_ASSET) == 0`).
+- [ ] 5. `switchTac()`, through a private relay.
+- [ ] 6. Read `tacToken()`: it is `SWITCHED_TAC`. Then set the TAC cap to its new value.
+
+A stranger can delay step 4 by `force`ing a poisoned TAC deposit of its own (`reclaim` reverts `DepositQueued` while that entry is ahead of the chain); the remedy is an atomic land-then-reclaim bundle, or waiting for the pass-over (7, 14 or 28 days) or the exodus freeze. This is an availability limit, not a loss of funds; minting for pending deposits was refused because it is unbacked supply.
 
 `checkGenesis` (run by `deploy`) reads only the first 80 storage slots, the genesis getters, the caps and the balances; mapping entries are not checked, so outsiders must read the creation transaction.
 
