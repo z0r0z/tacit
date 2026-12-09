@@ -11,7 +11,7 @@ import { sha256, concatBytes } from '../dapp/vendor/tacit-deps.min.js';
 import { ABI, decodeLand, readLand, landCalldata, landRefusal, stuckAt, capsOf, landInputFromTrace, callTraceFromParity, listsMatch, listHash, memoHash, calldata, calldataOf, returned, encode, decode, eventArgs, topic, errorName, hexOf, bytesOf, wordOf } from '../starfish-leader/abi.mjs';
 import { archiveEntry, loadArchive } from '../starfish-leader/archive.mjs';
 import { exitsIn, movesIn, splitKey } from '../starfish-leader/exits.mjs';
-import { feeTerms, quote, blockReady, landCover, worthWei } from '../starfish-leader/fees.mjs';
+import { feeTerms, quote, blockReady, landCover, worthWei, blockCostWei, blockPays, subsidyLedger } from '../starfish-leader/fees.mjs';
 import { fill, proveBoth, zirenLand, zirenDigest, proverEnv } from '../starfish-leader/provers.mjs';
 import { settle, twoStep, readCalls, zirenVerified, fitsMempool, settlementGas, MEMPOOL_TX_BYTES, TX_ENVELOPE_BYTES, TX_GAS_CAP } from '../starfish-leader/ziren.mjs';
 import { execFileSync } from 'node:child_process';
@@ -221,6 +221,35 @@ assert.ok(blockReady({ waiting: 0, forced: 1 }) && !blockReady({ waiting: 0 }));
 assert.ok(!blockReady({ waiting: 1, firstSeen: 0, now: 1000, minSpends: 2, maxWaitMs: 5000, baseFee: 0 }) && blockReady({ waiting: 1, firstSeen: 0, now: 5000, minSpends: 2, maxWaitMs: 5000, baseFee: 0 }));
 assert.equal(landCover({ have: 10n, base: 1n, tip: 1n, gas: 3n }), null);
 assert.deepEqual(landCover({ have: 8n, base: 1n, tip: 1n, gas: 3n }), { have: 8n, need: 9n });
+// a block pays for itself, or draws on the daily subsidy, or is not built: the cheap-spend gas drain
+{
+  const t = feeTerms({ ZIREN_LAND: 'builtin' });
+  const cost = blockCostWei(t, { baseFee: 1_000_000_000n, tipWei: 100_000_000n });
+  assert.equal(cost, 20_400_000n * 1_100_000_000n, 'a block costs FEE_BLOCK_GAS at the base fee and the tip');
+  assert.deepEqual(blockPays({ worth: cost, cost }), { ok: true, shortfall: 0n }, 'a block that covers its cost is built with no budget');
+  assert.deepEqual(blockPays({ worth: cost * 2n, cost, budget: 0n }), { ok: true, shortfall: 0n });
+  assert.equal(blockPays({ worth: 1n, cost, budget: null }).ok, true, 'no budget set: no limit (the anvil default)');
+  const lone = blockPays({ worth: 1000n, cost, spent: 0n, budget: cost / 2n });
+  assert.equal(lone.ok, false, 'one cheap spend whose block costs more than the budget left is not built');
+  assert.equal(lone.shortfall, cost - 1000n);
+  assert.equal(blockPays({ worth: 0n, cost, spent: 0n, budget: cost }).ok, true, 'a block within the budget is built');
+  assert.equal(blockPays({ worth: 0n, cost, spent: 1n, budget: cost }).ok, false, 'and the next is not once the day has spent it');
+  assert.equal(blockPays({ worth: 0n, cost, budget: 0n, forced: true }).ok, true, 'a due forced entry is built whatever it costs');
+  assert.equal(blockPays({ worth: cost, cost, paused: true }).why, 'paused by the operator', 'the kill switch stops every build');
+  assert.equal(blockPays({ worth: cost, cost, forced: true, paused: true }).ok, false);
+  assert.equal(blockPays({ worth: cost, cost, have: 9n, minBalance: 10n }).ok, false, 'below the minimum balance nothing is built');
+  assert.equal(blockPays({ worth: cost, cost, have: 10n, minBalance: 10n }).ok, true);
+  // an attacker's one cheap spend every 90 seconds: the day's subsidy runs out after budget / cost blocks, not 960
+  const day = 86_400_000, led = subsidyLedger(day), budget = cost * 10n;
+  let built = 0;
+  for (let at = 0; at < day; at += 90_000) {
+    const v = blockPays({ worth: 1000n, cost, spent: led.spent(at), budget });
+    if (v.ok) { built++; led.record(at, v.shortfall); }
+  }
+  assert.ok(built <= 10, `the drain stopped at the budget: ${built} blocks of 960 attempts`);
+  assert.equal(led.spent(day - 1) > 0n, true);
+  assert.equal(led.spent(day * 3), 0n, 'the window slides: a day later the budget is whole again');
+}
 // with a landing step a block costs the streaming settlement and `land` (20.4M gas), else `land` alone
 assert.equal(feeTerms({ ZIREN_LAND: 'builtin' }).blockGas, 20_400_000n);
 assert.equal(feeTerms({}).blockGas, 14_500_000n);

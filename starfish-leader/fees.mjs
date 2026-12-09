@@ -8,6 +8,9 @@
 // A token's suggested tip is the ETH tip at its price (PRICE_TAC, PRICE_DAI, PRICE_WSTETH: how many of the token one ETH buys, a decimal); a token
 // with no price has none, and its tips count for nothing in a block's order. MIN_TIP_ETH, MIN_TIP_TAC, MIN_TIP_DAI, MIN_TIP_WSTETH (units, default 0):
 // the least tip a spend must pay this leader; one that pays less is refused with why.
+//
+// A block that pays for itself is always built; one that does not draws on a daily budget of the leader's own money (blockPays, subsidyLedger:
+// SUBSIDY_BUDGET_WEI), and nothing is built below MIN_BALANCE_WEI or while the leader is paused (docs/V2-LAUNCH-SETTINGS.md).
 //   FEE_SPEND_GAS (60000)  FEE_BATCH (16)  FEE_MARGIN_BPS (2000)
 //   FEE_BLOCK_GAS  what a block costs to land: with a landing step (ZIREN_LAND) the streaming settlement's and `land`'s gas (19,951,281 and
 //                  403,218 measured; default 20400000; with ZIREN_PROOF=zk the zero-knowledge shrink's settlement, estimated at 32,000,000 before
@@ -71,4 +74,35 @@ export function blockReady({ waiting, forced = 0, firstSeen, now, baseFee, minSp
 export function landCover({ have, base, tip, gas }) {
   const need = BigInt(gas) * (2n * BigInt(base) + BigInt(tip));
   return BigInt(have) >= need ? null : { have: BigInt(have), need };
+}
+
+/// What landing a block costs the leader (wei): the terms' block gas at the base fee and the tip it pays.
+export function blockCostWei(terms, { baseFee, tipWei }) {
+  return terms.blockGas * (BigInt(baseFee) + BigInt(tipWei));
+}
+
+/// What the leader has paid out of its own pocket for blocks that did not pay for themselves, over a sliding window (default one day): `record`
+/// a block's shortfall (wei) when it is built, `spent` the sum still inside the window.
+export function subsidyLedger(windowMs = 86_400_000) {
+  const rows = [];
+  const trim = (now) => { while (rows.length && rows[0][0] <= now - windowMs) rows.shift(); };
+  return {
+    spent(now) { trim(now); return rows.reduce((a, r) => a + r[1], 0n); },
+    record(now, wei) { trim(now); if (wei > 0n) rows.push([now, wei]); },
+  };
+}
+
+/// Whether the leader builds a block it must pay to land: { ok, why?, shortfall } (wei). `worth` is what the tips of the block's spends are worth to
+/// it, `cost` what landing costs (blockCostWei). A block whose tips cover its cost is always built. One that does not draws on the daily
+/// subsidy `budget` (wei, null for no limit): it is built while what the window has spent plus its shortfall stays within the budget. `forced`
+/// (an entry is due, and a chain that nothing lands on opens its exodus) is built whatever its shortfall, and counts against the budget. `paused`
+/// (the operator's kill switch) and a wallet below `minBalance` (wei, null for none) build nothing at all: a block already proven is still landed.
+export function blockPays({ worth, cost, spent = 0n, budget = null, forced = false, have = null, minBalance = null, paused = false }) {
+  const shortfall = BigInt(cost) > BigInt(worth) ? BigInt(cost) - BigInt(worth) : 0n;
+  if (paused) return { ok: false, why: 'paused by the operator', shortfall };
+  if (minBalance != null && have != null && BigInt(have) < BigInt(minBalance)) return { ok: false, why: 'the leader wallet is below its minimum balance', shortfall };
+  if (shortfall === 0n || forced) return { ok: true, shortfall };
+  if (budget == null) return { ok: true, shortfall };
+  if (BigInt(spent) + shortfall > BigInt(budget)) return { ok: false, why: 'the block does not pay for itself and the daily subsidy is spent', shortfall };
+  return { ok: true, shortfall };
 }

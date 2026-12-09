@@ -30,7 +30,8 @@
 //!                                refund address (the landing contract keeps them so)
 //!   GET  /pending-notes          the new notes of the payments waiting (not deposits), one list sorted by leaf, as a block lists them
 //!   GET  /receipt/ID             a submission: queued, landed in a block, or refused (with why)
-//!   GET  /mempool?safeUntil=T    the ids of what waits, and how many a block that may land up to T could take
+//!   GET  /mempool?safeUntil=T[&max=N]  the ids of what waits, how many a block that may land up to T could take, and `readyWorth`: what the
+//!                                tips of the N (45) of those worth most are worth to the leader, in wei
 //!   POST /spend   { payload, announce? } → { id, status }: a spend as the bytes `TacitBlocksV2.force` takes, the one form a wallet hands
 //!                                over. `announce` { scheme? (1, or 3 for ERC-8441's post-quantum one), ephemeralPublicKey, viewTag }: for an
 //!                                exit to a one-time (stealth) address, the ERC-5564 announcement the leader sends before paying it out
@@ -108,6 +109,9 @@ const MAX_PENDING: usize = 512;
 const MAX_UNFUNDED: usize = 256;
 /// How many of those one client address may have waiting: TACIT_NODE_UNFUNDED_PER_CLIENT.
 const UNFUNDED_PER_CLIENT: usize = 16;
+/// How many spends of any kind one client address may have waiting: TACIT_NODE_PENDING_PER_CLIENT. Each one that waits can start a block the
+/// leader pays for, so one address cannot hold the mempool and keep a block coming.
+const PENDING_PER_CLIENT: usize = 16;
 /// How long such a spend waits for its deposit before it is refused: TACIT_NODE_UNFUNDED_SECS.
 const UNFUNDED_SECS: u64 = 3600;
 /// How many request bodies are read at once (each connection on its own thread, so a slow sender holds up only itself).
@@ -625,10 +629,18 @@ impl<R: Relation> Leader<R> {
                 }
             }
         }
-        // (a deposit already on Ethereum has left its depositor's hands: its spend is not refused for what it tips)
+        if let Some(ip) = from {
+            let cap = env_or("TACIT_NODE_PENDING_PER_CLIENT", PENDING_PER_CLIENT);
+            if self.pending.iter().filter(|p| p.from == Some(ip)).count() >= cap {
+                return Err("this address already has as many spends waiting as it may".into());
+            }
+        }
+        // (a deposit already on Ethereum has left its depositor's hands: a spend that only takes it in is not refused for what it tips;
+        // one that also spends notes tips like any other, or a deposit would carry a free spend)
         let a = e.asset();
         let tip = self.tip(&e);
-        if tip < self.terms.floors[a] && (e.deposit.is_none() || self.unfunded(&e)) {
+        let tip_free = e.deposit.is_some() && e.s.live_nullifiers().is_empty() && !self.unfunded(&e);
+        if tip < self.terms.floors[a] && !tip_free {
             return Err(format!("it tips {tip} units of {}, less than the {} this leader takes", NAMES[a], self.terms.floors[a]));
         }
         // a full mempool takes a spend only in place of the one worth least (of those, the one that came last: the mempool keeps the order
@@ -1108,6 +1120,14 @@ impl<R: Relation> Leader<R> {
                 Ok(json!({
                     "spends": self.pending.iter().map(|e| e.id.clone()).collect::<Vec<_>>(),
                     "ready": self.pending.iter().filter(|e| self.ready(e, safe_until, &[])).count(),
+                    // what the tips of the `max` (default 45) ready spends worth most are worth to the leader, in wei: a block that
+                    // does not pay for itself is the leader's to weigh (the leader's gate)
+                    "readyWorth": {
+                        let max = q("max").and_then(|v| v.parse::<usize>().ok()).unwrap_or(45);
+                        let mut w: Vec<u128> = self.pending.iter().filter(|e| self.ready(e, safe_until, &[])).map(|e| self.worth(e)).collect();
+                        w.sort_unstable_by(|a, b| b.cmp(a));
+                        w.iter().take(max).fold(0u128, |a, b| a.saturating_add(*b)).to_string()
+                    },
                 }))
             }
             ("POST", "/spend") => {

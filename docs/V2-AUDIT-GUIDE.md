@@ -313,6 +313,36 @@ larger impact, or a broken assumption.
   - Once a seed is bound, anyone can derive that seed's nullifiers on every deployment.
   - A deployment the seed had not committed on before the reveal belongs to the first copier, which is why the wallet commits
     everywhere before it binds anywhere.
+- **An exodus reveals keys and a payout address, permanently, on every deployment.**
+  - `bind` posts the bind key, the nullifier key and the payout address `to` in calldata. The owner key of every note of that seed is
+    derived from the two keys, and a v2 address contains that owner key, so the reveal links the ETH payout address to the seed's
+    tacit2 address.
+  - The nullifier key names every nullifier of the seed, so anyone can compute which of its notes were spent, and when, from the nullifier
+    tree: the spend history of the seed is exposed. The pair is the same on every deployment the seed has notes on, so the
+    exposure holds on all of them, even where no exodus happened.
+  - The reveal is chain data and cannot be taken back. The spend key is never revealed (see "What `bind` reveals"), so funds are not at risk; privacy is.
+- **Single-operator alpha.** At launch only HOUSE (the house leader, holding the standing seats of `TacitSeatsV2`) can realistically
+  land blocks: the hash leg's prover is run by one party. If it stops, blocks stop (forced entries wait, then are passed over and
+  the exodus follows its timers, invariants 4 to 6). Operators monitor the leader's wallet balance and that blocks keep landing, and a second leader (a second seat holder with its own provers) is advisable; the
+  contracts allow it and the runbook (`V2-DEPLOY-RUNBOOK.md`) keeps the leader's settings.
+- **Caps are global.** One holder can fill an asset's whole cap and leave nothing for anyone else until it exits. Accepted for the alpha:
+  the caps bound the loss, not the access. Governance may raise them (`setCaps`, visible to every block by its time).
+- **`retire(next)` is a unilateral, irreversible kill switch for deposits.** The ops multisig can call it once, at any time: from then
+  on no deposit is taken (blocks, exits and moves go on), and nothing undoes it. It is also the first condition of dropping the hash leg (below). Users are never locked in: they exit, or move to `next`.
+- **`scheduleDrop(1)` reduces the chain to the hash leg.** Governance can schedule dropping the SP1 leg (index 1) at any time, and
+  `drop()` makes it after `DROP_DELAY` (7 days) unless cancelled; the hash leg then proves every block alone. That is the intended
+  post-quantum posture and a decision for governance: a chain that drops the SP1 leg trusts the Ziren leg alone. Dropping the hash leg
+  (index 0) is harder: it needs a retired chain (`retire` first) and `stuck()` (no landing for a day past `skipWait` while the first
+  queue entry stays overdue), and one leg always stays.
+- **Cheap forced-entry flooding can stall landings, and eventually open the exodus.** `force` costs its sender the calldata of one entry, at least `MIN_FORCED_LEN`
+  (default 65,536) bytes, which is cheap next to the block the leader would otherwise build for it. Entries that no block can read stall a landing until the chain passes them over after `skipWait` (7, 14,
+  then 28 days); re-posting one after each pass takes the chain to the fourth wait, where anyone may freeze it and the exodus opens.
+  This is an availability limit, not a loss of funds: every holder can leave through the exodus. The leader holds entries until one is due
+  so they do not make it pay for blocks (`HOLD_FORCED`).
+- **Wallets must add slippage margin to exact-cost deposits.** `deposit` refuses (`BadValue`) one whose amount no longer buys its shares at the
+  rate the last block left (`stale`). A wallet that deposits the exact cost of a spend will see it revert whenever a block that moves the
+  rate lands between its quote and its transaction; it must add margin (the wallet's `slackBps`) and take the
+  difference back in the spend, or retry.
 - **`switchTac` must be sent privately.** A forged TAC deposit placed just ahead of it would be switched too.
 - **Spend-proof security level.** The spend proofs reach 113 bits under DKT26 (including 20 bits of query-grinding work credit, a classical credit and not a quantum figure; about 93 bits raw; 112 with grinding counted only) and 96.6 bits under BCIKS20, with 128 bits
   conjectured. Run the `security_bits` test to reproduce these figures. Proof size (about 120.5 KB, 119 to 123 KB) caps the query count, because a

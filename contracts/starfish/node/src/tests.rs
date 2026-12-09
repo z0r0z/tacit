@@ -1268,3 +1268,47 @@ fn a_receipt_binds_the_spend_and_says_building_only_while_its_block_is_built() {
     let again = get(&mut l, &format!("/receipt/{}", m.id()));
     assert!(again["status"] == "queued" || again["status"] == "building");
 }
+
+
+#[test]
+fn a_deposit_that_also_spends_a_note_tips_like_any_other_spend() {
+    let (mut l, r1) = with_notes();
+    admin(&mut l, "/fee", json!({ "feeTo": hx(&TIPS), "floors": ["700", null, null, null] })).unwrap();
+    // a deposit already on Ethereum that also spends note 1, tipping nothing: the free pass is for a deposit alone
+    let both = make(ETH_ASSET, r1, [nfk(1), Z], [leaf(60), Z], [1_000_000, 0, 0], Dest::None, [1_000_000, 0], 60);
+    known(&mut l, &[&both], T1 + 7 * DAY);
+    let e = submit(&mut l, &both).unwrap_err();
+    assert!(e.contains("less than the 700 this leader takes"), "{e}");
+    let alone = deposit(ETH_ASSET, 61, 1_000_000, 61);
+    known(&mut l, &[&alone], T1 + 7 * DAY);
+    assert_eq!(submit(&mut l, &alone).unwrap()["status"], "queued", "a deposit alone is still tip-free");
+}
+
+#[test]
+fn one_client_address_holds_only_so_many_places_in_the_mempool() {
+    let (mut l, _r1) = with_notes();
+    let ds: Vec<Made> = (0..17u32).map(|i| deposit(ETH_ASSET, 3000 + i, 1_000_000, i as u8)).collect();
+    known(&mut l, &ds.iter().collect::<Vec<_>>(), T1 + 7 * DAY);
+    for d in &ds[..16] {
+        assert_eq!(submit(&mut l, d).unwrap()["status"], "queued");
+    }
+    let e = submit(&mut l, &ds[16]).unwrap_err();
+    assert!(e.contains("as many spends waiting as it may"), "{e}");
+    // the leader's own (no client address) is not held to it
+    assert_eq!(admin(&mut l, "/spend", json!({ "payload": hx(&ds[16].payload) })).unwrap()["status"], "queued");
+}
+
+#[test]
+fn the_mempool_says_what_its_ready_tips_are_worth_to_the_leader() {
+    let (mut l, r1) = with_notes();
+    let eth = l.node().state.pools[0];
+    admin(&mut l, "/fee", json!({ "feeTo": hx(&TIPS), "weights": ["10000000000", null, null, null] })).unwrap();
+    assert_eq!(get(&mut l, "/mempool?safeUntil=0")["readyWorth"], "0");
+    let low = send(ETH_ASSET, r1, 1, 70, fee_for_tip(&eth, 0, 100, true).unwrap(), 70);
+    let high = send(ETH_ASSET, r1, 9, 71, fee_for_tip(&eth, 0, 5_000, true).unwrap(), 71);
+    submit(&mut l, &low).unwrap();
+    submit(&mut l, &high).unwrap();
+    // 5,000 units and 100 units of ETH at 1e10 wei each
+    assert_eq!(get(&mut l, "/mempool?safeUntil=0")["readyWorth"], "51000000000000");
+    assert_eq!(get(&mut l, "/mempool?safeUntil=0&max=1")["readyWorth"], "50000000000000");
+}

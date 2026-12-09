@@ -475,7 +475,7 @@ contract DeployTacitBlocksV2Test is Test {
         c.permit2 = address(new Plain());
         c.pins = DeployTacitBlocksV2.Pins(
             bytes32(uint256(1)), bytes32(uint256(0x5b1)), bytes32(uint256(3)), bytes32(uint256(4)), entry.codehash,
-            address(new TacitV2Hasher()).codehash
+            address(new TacitV2Hasher()).codehash, bytes32(uint256(0x5bd))
         );
         c.code = d.compiledCode();
         c.code.zirenKernels = d.zirenKernels(entry);
@@ -506,6 +506,199 @@ contract DeployTacitBlocksV2Test is Test {
         try d.requireCreation(c, "hasher", deployer, address(0xBAD), 0, good) { revert("another target passed"); } catch {}
         try d.requireCreation(c, "hasher", deployer, createx, 1, good) { revert("value passed"); } catch {}
         try d.requireCreation(c, "nothing", deployer, createx, 0, good) { revert("an unknown contract passed"); } catch {}
+    }
+
+    /// A receipt as `eth_getTransactionReceipt` gives it, for a transaction of `from` to `to` with one log.
+    function _receipt(bytes32 txHash, string memory status, address from, address to, address emitter, bytes32 t0, address created, bytes32 salt)
+        internal
+        pure
+        returns (string memory)
+    {
+        return string.concat(
+            '{"transactionHash":"', vm.toString(txHash), '","status":"', status, '","from":"', vm.toString(from), '","to":"', vm.toString(to),
+            '","logs":[{"address":"', vm.toString(emitter), '","topics":["', vm.toString(t0), '","',
+            vm.toString(bytes32(uint256(uint160(created)))), '","', vm.toString(salt), '"],"data":"0x"}]}'
+        );
+    }
+
+    /// The creation check reads the receipt: a transaction that REVERTED has the right input and creates nothing (the reviewer's benign
+    /// reverted-transaction case), so it fails; so do another transaction's receipt, a receipt with no CreateX creation log, a log of
+    /// another emitter, another address or another salt; only the successful creation of the place passes.
+    function test_theCreationCheckReadsTheReceipt() public view {
+        DeployTacitBlocksV2.Config memory c;
+        c.places = d.readPlaces(vm.readFile("script/create3.json"));
+        address deployer = c.places.deployer;
+        address createx = d.CREATEX();
+        bytes32 tx1 = keccak256("the creation");
+        bytes32 topic0 = keccak256("ContractCreation(address,bytes32)");
+        bytes32 guarded = keccak256(abi.encode(bytes32(uint256(uint160(deployer))), c.places.hasher.salt));
+        d.requireReceipt(c, "hasher", tx1, _receipt(tx1, "0x1", deployer, createx, createx, topic0, c.places.hasher.addr, guarded));
+        // a reverted transaction: the same sender, target and logs-free receipt, status 0
+        string memory reverted = string.concat(
+            '{"transactionHash":"', vm.toString(tx1), '","status":"0x0","from":"', vm.toString(deployer), '","to":"', vm.toString(createx), '","logs":[]}'
+        );
+        try d.requireReceipt(c, "hasher", tx1, reverted) { revert("a reverted transaction passed"); } catch {}
+        // a reverted transaction can carry a creation log only if the receipt lies: status still decides
+        try d.requireReceipt(c, "hasher", tx1, _receipt(tx1, "0x0", deployer, createx, createx, topic0, c.places.hasher.addr, guarded)) { revert("status 0 passed"); } catch {}
+        try d.requireReceipt(c, "hasher", tx1, _receipt(keccak256("another"), "0x1", deployer, createx, createx, topic0, c.places.hasher.addr, guarded)) { revert("another transaction passed"); } catch {}
+        try d.requireReceipt(c, "hasher", tx1, _receipt(tx1, "0x1", deployer, createx, address(0xBAD), topic0, c.places.hasher.addr, guarded)) { revert("another emitter passed"); } catch {}
+        try d.requireReceipt(c, "hasher", tx1, _receipt(tx1, "0x1", deployer, createx, createx, topic0, c.places.sp1.addr, guarded)) { revert("another address passed"); } catch {}
+        try d.requireReceipt(c, "hasher", tx1, _receipt(tx1, "0x1", deployer, createx, createx, topic0, c.places.hasher.addr, bytes32(uint256(1)))) { revert("another salt passed"); } catch {}
+        try d.requireReceipt(c, "hasher", tx1, _receipt(tx1, "0x1", deployer, createx, createx, keccak256("Other(address,bytes32)"), c.places.hasher.addr, guarded)) { revert("another event passed"); } catch {}
+        try d.requireReceipt(c, "hasher", tx1, _receipt(tx1, "0x1", address(0xBAD), createx, createx, topic0, c.places.hasher.addr, guarded)) { revert("another sender passed"); } catch {}
+    }
+
+    /// The Ziren entry, its WHIR tail, its closing module and its kernels are checked as the chain's own contracts are: their init code
+    /// is the build directory's (here `test/creation-fixture`), the entry's with its constructor arguments.
+    function test_theCreationCheckCoversTheZirenContracts() public {
+        vm.setEnv("ZIREN_BUILD", "test/creation-fixture");
+        DeployTacitBlocksV2.Config memory c;
+        c.places = d.readPlaces(vm.readFile("script/create3.json"));
+        address deployer = c.places.deployer;
+        address createx = d.CREATEX();
+        string memory native = vm.readFile("test/creation-fixture/native.json");
+        bytes memory entryInit = vm.readFileBinary("test/creation-fixture/entry-creation.bin");
+        address[] memory ks = new address[](38);
+        for (uint256 i; i < 38; ++i) {
+            ks[i] = c.places.zirenKernels[i].addr;
+        }
+        bytes memory entryFull = bytes.concat(entryInit, abi.encode(ks, c.places.zirenTail.addr, c.places.zirenClosing.addr));
+        bytes memory k37 = vm.parseBytes(string.concat("0x", vm.parseJsonString(native, ".kernels[37].bytecode")));
+        bytes memory k0 = vm.parseBytes(string.concat("0x", vm.parseJsonString(native, ".kernels[0].bytecode")));
+        bytes memory tail = vm.readFileBinary("test/creation-fixture/whir-creation.bin");
+        bytes memory closing = vm.readFileBinary("test/creation-fixture/closing-creation.bin");
+        d.requireCreation(c, "zirenEntry", deployer, createx, 0, abi.encodeWithSignature("deployCreate3(bytes32,bytes)", c.places.zirenEntry.salt, entryFull));
+        d.requireCreation(c, "zirenTail", deployer, createx, 0, abi.encodeWithSignature("deployCreate3(bytes32,bytes)", c.places.zirenTail.salt, tail));
+        d.requireCreation(c, "zirenClosing", deployer, createx, 0, abi.encodeWithSignature("deployCreate3(bytes32,bytes)", c.places.zirenClosing.salt, closing));
+        d.requireCreation(c, "zirenKernel0", deployer, createx, 0, abi.encodeWithSignature("deployCreate3(bytes32,bytes)", c.places.zirenKernels[0].salt, k0));
+        d.requireCreation(c, "zirenKernel37", deployer, createx, 0, abi.encodeWithSignature("deployCreate3(bytes32,bytes)", c.places.zirenKernels[37].salt, k37));
+        // the entry deployed without its constructor arguments, or a kernel's code at another kernel's place, or a seeded tail, fails
+        try d.requireCreation(c, "zirenEntry", deployer, createx, 0, abi.encodeWithSignature("deployCreate3(bytes32,bytes)", c.places.zirenEntry.salt, entryInit)) { revert("entry without its arguments passed"); } catch {}
+        try d.requireCreation(c, "zirenKernel37", deployer, createx, 0, abi.encodeWithSignature("deployCreate3(bytes32,bytes)", c.places.zirenKernels[37].salt, k0)) { revert("another kernel's code passed"); } catch {}
+        try d.requireCreation(c, "zirenTail", deployer, createx, 0, abi.encodeWithSignature("deployCreate3(bytes32,bytes)", c.places.zirenTail.salt, bytes.concat(tail, hex"00"))) { revert("a seeded tail passed"); } catch {}
+        vm.expectRevert(bytes("creation: no such Ziren kernel"));
+        d.creationOf(c, "zirenKernel38");
+    }
+
+    /// The Ziren entry's first storage slots and balance must be empty (before its first use).
+    function test_theZirenEntryMustHaveEmptyStorage() public {
+        address entry = address(new StreamingEntry());
+        d.checkZirenEntryEmpty(entry);
+        vm.store(entry, bytes32(uint256(79)), bytes32(uint256(1)));
+        vm.expectRevert(bytes("Ziren entry: a storage slot is not empty"));
+        d.checkZirenEntryEmpty(entry);
+        vm.store(entry, bytes32(uint256(79)), bytes32(0));
+        vm.deal(entry, 1);
+        vm.expectRevert(bytes("Ziren entry: holds ETH"));
+        d.checkZirenEntryEmpty(entry);
+    }
+
+    /// Mainnet takes only the canonical inputs, whatever the environment says.
+    function test_theMainnetConfigIsCanonical() public {
+        DeployTacitBlocksV2.Config memory c;
+        c.ops = d.OPS_MULTISIG();
+        c.caps = [uint256(10 ether), 100_000 ether, 25_000 ether, 10 ether];
+        c.house = 0x841d93ae315E3D9AF5Fd98C09299CA62148Ff65d;
+        c.houseSeats = 10;
+        c.window = 600;
+        c.forceDelay = 1 hours;
+        c.relation = bytes32(uint256(0x5bd));
+        c.pins.relationId = bytes32(uint256(0x5bd));
+        d.checkMainnetConfig(c);
+        c.caps = [uint256(1 ether), 1_000 ether, 1_000 ether, 1 ether];
+        d.checkMainnetConfig(c);
+        c.caps = [uint256(10 ether), 100_000 ether, 25_000 ether, 10 ether];
+        // each override outside the canonical one is refused
+        DeployTacitBlocksV2.Config memory b = _copy(c);
+        b.ops = address(0x1234);
+        vm.expectRevert(bytes("ops: not the ops multisig of deployments/1.json"));
+        d.checkMainnetConfig(b);
+        for (uint256 i; i < 4; ++i) {
+            b = _copy(c);
+            b.caps[i] += 1;
+            vm.expectRevert(bytes("CAP: over the pilot's caps"));
+            d.checkMainnetConfig(b);
+        }
+        b = _copy(c);
+        b.leader = address(0x1EAD);
+        b.house = address(0);
+        vm.expectRevert(bytes("turns: mainnet takes the house's seats only"));
+        d.checkMainnetConfig(b);
+        b = _copy(c);
+        b.turns = address(0x7);
+        vm.expectRevert(bytes("turns: mainnet takes the house's seats only"));
+        d.checkMainnetConfig(b);
+        b = _copy(c);
+        b.house = address(0xBEEF);
+        vm.expectRevert(bytes("turns: mainnet takes the house's seats only"));
+        d.checkMainnetConfig(b);
+        b = _copy(c);
+        b.houseSeats = 11;
+        vm.expectRevert(bytes("HOUSE_SEATS: not between 1 and 10"));
+        d.checkMainnetConfig(b);
+        b = _copy(c);
+        b.window = 299;
+        vm.expectRevert(bytes("WINDOW: outside the range mainnet takes"));
+        d.checkMainnetConfig(b);
+        b.window = 1 hours + 1;
+        vm.expectRevert(bytes("WINDOW: outside the range mainnet takes"));
+        d.checkMainnetConfig(b);
+        b = _copy(c);
+        b.forceDelay = 1 days + 1;
+        vm.expectRevert(bytes("FORCE_DELAY: outside the range mainnet takes"));
+        d.checkMainnetConfig(b);
+        b = _copy(c);
+        b.relation = bytes32(uint256(0x5be));
+        vm.expectRevert(bytes("RELATION_ID: not the relation id the pins record"));
+        d.checkMainnetConfig(b);
+        b = _copy(c);
+        b.pins.relationId = 0;
+        b.relation = 0;
+        vm.expectRevert(bytes("RELATION_ID: not the relation id the pins record"));
+        d.checkMainnetConfig(b);
+    }
+
+    /// The canonical-config hash moves with every input.
+    function test_theConfigHashMovesWithEveryInput() public view {
+        DeployTacitBlocksV2.Config memory c;
+        c.caps = [uint256(10 ether), 100_000 ether, 25_000 ether, 10 ether];
+        bytes32 h = d.configHash(c);
+        assertEq(h, d.configHash(_copy(c)), "a copy hashes alike");
+        DeployTacitBlocksV2.Config memory b = _copy(c);
+        b.caps[2] = 1;
+        assertTrue(h != d.configHash(b), "caps");
+        b = _copy(c);
+        b.relation = bytes32(uint256(1));
+        assertTrue(h != d.configHash(b), "relation");
+        b = _copy(c);
+        b.pins.relationId = bytes32(uint256(1));
+        assertTrue(h != d.configHash(b), "relation pin");
+        b = _copy(c);
+        b.window = 1;
+        assertTrue(h != d.configHash(b), "window");
+    }
+
+    /// The relation id is pinned for both legs or neither, and the two agree.
+    function test_theRelationIdPinNamesBothLegsAlike() public view {
+        string memory base = _pins(bytes32(uint256(5)));
+        assertEq(d.readPins(base).relationId, bytes32(0), "an unpinned id reads as zero (mainnet refuses it)");
+        string memory both = string.concat(
+            '{"sp1": {"elf_sha256": "', vm.toString(bytes32(uint256(1))), '", "vkey": "', vm.toString(bytes32(uint256(2))), '", "relation_id": "', vm.toString(bytes32(uint256(0x5bd))),
+            '"}, "ziren": {"elf_sha256": "', vm.toString(bytes32(uint256(3))), '", "program_vkey": "', vm.toString(bytes32(uint256(4))),
+            '", "entry_codehash": "', vm.toString(bytes32(uint256(5))), '", "relation_id": "', vm.toString(bytes32(uint256(0x5bd))),
+            '"}, "exodus": {"hasher_codehash": "', vm.toString(bytes32(uint256(6))), '"}}'
+        );
+        assertEq(d.readPins(both).relationId, bytes32(uint256(0x5bd)));
+    }
+
+    function test_aRelationIdPinnedForOneLegOnlyIsRefused() public {
+        string memory one = string.concat(
+            '{"sp1": {"elf_sha256": "', vm.toString(bytes32(uint256(1))), '", "vkey": "', vm.toString(bytes32(uint256(2))), '", "relation_id": "', vm.toString(bytes32(uint256(0x5bd))),
+            '"}, "ziren": {"elf_sha256": "', vm.toString(bytes32(uint256(3))), '", "program_vkey": "', vm.toString(bytes32(uint256(4))),
+            '", "entry_codehash": "', vm.toString(bytes32(uint256(5))), '"}, "exodus": {"hasher_codehash": "', vm.toString(bytes32(uint256(6))), '"}}'
+        );
+        vm.expectRevert(bytes("pins: the relation id is pinned for one leg only"));
+        d.readPins(one);
     }
 
     function test_aMissingOrZeroPinIsRefused() public {

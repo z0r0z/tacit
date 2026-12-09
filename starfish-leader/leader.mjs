@@ -42,6 +42,11 @@
 //   that would take its pool past its cap waits, and a queued one is passed over, its deposit staying pending
 //   DEPOSIT_CONFIRMATIONS  how many blocks a Deposited event must be under the head before its deposit counts (default 0: once it is mined)
 //   MIN_SPENDS (1), MAX_WAIT_SECS (20), BATCH_GWEI (0: batch at any gas price), BATCH_TARGET (4), BATCH_WAIT_SECS (90)  when a block is built (fees.mjs blockReady)
+//   SUBSIDY_BUDGET_WEI  what the leader may pay in a day (a sliding 24 hours) toward blocks whose tips do not cover their landing; unset: no limit.
+//                   A block whose tips (what the node says the spends it takes are worth to this leader) cover its cost is always built; a forced
+//                   entry that is due is built whatever it costs, and counts. MIN_BALANCE_WEI: nothing is built while the wallet holds less.
+//                   PAUSE_FILE (default ARCHIVE_DIR/PAUSE) or LEADER_PAUSED=1: build nothing (a block already proven is still landed). A restart
+//                   starts the day's count again
 //   MAX_SPENDS      a block's own spends at most (default 45); LAND_BYTES the calldata a landing may take (default 120000, so it is one
 //                   transaction of the public mempool), PROOF_BYTES what its proofs take of that (default 1024): the node sizes a block's own
 //                   spends to what is left beside the queue entries it takes
@@ -88,7 +93,7 @@ import { archiveEntry, loadArchive } from './archive.mjs';
 import { exitsIn, movesIn, splitKey } from './exits.mjs';
 import { proveBoth, zirenLand, zirenDigest, stopAll, proverEnv } from './provers.mjs';
 import { settle, twoStep, readCalls, zirenVerified, fitsMempool, settlementGas, TX_GAS_CAP } from './ziren.mjs';
-import { feeTerms, quote, blockReady, landCover, worthWei } from './fees.mjs';
+import { feeTerms, quote, blockReady, landCover, worthWei, blockCostWei, blockPays, subsidyLedger } from './fees.mjs';
 import { makeRegistrar } from './registry.mjs';
 import { makeAnnounceBook, withAnnounce, announceLeft, ANNOUNCER, ETH_ASSET } from './announce.mjs';
 
@@ -120,6 +125,8 @@ const CONFIRMATIONS = Number(env.DEPOSIT_CONFIRMATIONS || 0);
 const MIN_SPENDS = Number(env.MIN_SPENDS || 1), MAX_WAIT = Number(env.MAX_WAIT_SECS || 20) * 1000;
 const BATCH_GWEI = Number(env.BATCH_GWEI ?? 0), BATCH_TARGET = Number(env.BATCH_TARGET || 4), BATCH_WAIT = Number(env.BATCH_WAIT_SECS ?? 90) * 1000;
 const MAX_SPENDS = Number(env.MAX_SPENDS || 45);
+const SUBSIDY_BUDGET = env.SUBSIDY_BUDGET_WEI ? BigInt(env.SUBSIDY_BUDGET_WEI) : null, MIN_BALANCE = env.MIN_BALANCE_WEI ? BigInt(env.MIN_BALANCE_WEI) : null;
+const ledger = subsidyLedger();
 const LAND_BYTES = Number(env.LAND_BYTES || 120_000), PROOF_BYTES = Number(env.PROOF_BYTES || 1024);
 const POLL = Number(env.POLL_SECS || 6) * 1000;
 const LOG_LAG = Number(env.LOG_LAG_BLOCKS ?? 2);
@@ -130,6 +137,8 @@ const LAND_GAS = BigInt(env.LAND_GAS || (ZIREN_LAND ? (env.ZIREN_PROOF === 'zk' 
 const heldGas = (h) => (env.LAND_GAS || !h.calls ? LAND_GAS : settlementGas(h.calls, h.progress.mined) + BigInt(TX_GAS_CAP));
 const ARCHIVE = env.ARCHIVE_DIR || join(HERE, 'archive');
 const PROVE_DIR = join(ARCHIVE, 'prove');
+const PAUSE_FILE = env.PAUSE_FILE || join(ARCHIVE, 'PAUSE');
+const isPaused = () => env.LEADER_PAUSED === '1' || existsSync(PAUSE_FILE);
 const FEE_REFRESH = Number(env.FEE_REFRESH_SECS || 60) * 1000;
 const DEPOSIT_READS = 32;                    // deposits whose events have come confirmed, read in one step at most (the rest on the next)
 const terms = feeTerms(env);
@@ -550,7 +559,7 @@ const someGone = (d) => d.gone.length + d.unread.length > 0;
 // deposits whose read failed, left out of the next block built (and read again for the one after)
 const skipDeposits = new Set();
 
-let firstSeen = null, lowGasAt = 0, waitingSaid = '', again = false, capsGiven = '';
+let firstSeen = null, lowGasAt = 0, gateAt = 0, waitingSaid = '', again = false, capsGiven = '';
 async function step() {
   await sync();
   if (!(await inStep())) return;
@@ -571,7 +580,7 @@ async function step() {
   // the caps the contract holds in force at the block's time (its governance sets them): spends are judged by them, and the block names them
   const caps = capsOf(await one('capsAt', [now]));
   if (caps.join() !== capsGiven) { await node('POST', '/caps', { caps }); capsGiven = caps.join(); log({ caps }); }
-  const { ready } = await node('GET', `/mempool?safeUntil=${now + RECLAIM_MARGIN}`);
+  const { ready, readyWorth } = await node('GET', `/mempool?safeUntil=${now + RECLAIM_MARGIN}&max=${MAX_SPENDS}`);
   // the queue's entries this block takes: oldest first, every one read up to MAX_FORCED (or FORCED_PER_BLOCK a block as they come), and always
   // every one the contract may need it to by the latest it may land
   let take = 0, skip = 0, overdue = 0, late = false;
@@ -617,7 +626,14 @@ async function step() {
     }
   }
   waitingSaid = '';
-  const short = landCover({ have: await rpc.call('eth_getBalance', [me, 'latest']), base: baseFee, tip: await suggestedTip(rpc), gas: LAND_GAS });
+  const have = await rpc.call('eth_getBalance', [me, 'latest']), tipWei = await suggestedTip(rpc);
+  // a block that does not pay for itself is the leader's own money: it is built within the daily budget, never while paused or below the minimum balance
+  const verdict = blockPays({ worth: BigInt(readyWorth ?? 0), cost: blockCostWei(terms, { baseFee, tipWei }), spent: ledger.spent(Date.now()), budget: SUBSIDY_BUDGET, forced: due, have, minBalance: MIN_BALANCE, paused: isPaused() });
+  if (!verdict.ok) {
+    if (Date.now() - gateAt > 60_000) { gateAt = Date.now(); log({ notBuilt: verdict.why, shortfall: String(verdict.shortfall), waiting: ready }); }
+    return;
+  }
+  const short = landCover({ have, base: baseFee, tip: tipWei, gas: LAND_GAS });
   if (short) {
     if (Date.now() - lowGasAt > 60_000) { lowGasAt = Date.now(); log({ lowGas: me, have: String(short.have), need: String(short.need), waiting: 'the leader wallet cannot pay for a landing' }); }
     return;
@@ -655,6 +671,7 @@ async function step() {
   log({ proven: height });
   // (the settlement calls are read now: a later proving at this height writes its own in their place)
   const calls = ZIREN_LAND === 'builtin' && active[0] ? settlement(height, proofs[0], zirenDigest(pv)) : null;
+  ledger.record(Date.now(), verdict.shortfall);
   held = { height, pv, built, proofs, passedOver, now, calls, progress: { outs: [], mined: 0 }, failed: 0 };
   return landHeld();
 }

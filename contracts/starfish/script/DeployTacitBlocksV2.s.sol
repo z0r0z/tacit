@@ -94,6 +94,21 @@ contract DeployTacitBlocksV2 is Script {
     address public constant PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
     address public constant LIVE_CHAIN_MAINNET = 0x00000000000A9147fFd8d41D152d730cA5F84E6c;
     address public constant CREATEX = 0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed;
+    /// @notice The ops multisig, governance of every Tacit contract: `contracts/deployments/1.json` `engineAdmin`, which
+    ///         `tools/verify-roles.mjs` checks against the live role holders (`docs/DEPLOYMENTS.md` lists it). Mainnet takes no other.
+    address public constant OPS_MULTISIG = 0x006CD14F36F65eCbB29b2519cCBe63A0DC8549F2;
+    /// @notice The pilot's caps in base units, the most a mainnet deployment starts with (governance sets them anew after).
+    uint256 public constant PILOT_CAP_ETH = 10 ether;
+    uint256 public constant PILOT_CAP_TAC = 100_000 ether;
+    uint256 public constant PILOT_CAP_DAI = 25_000 ether;
+    uint256 public constant PILOT_CAP_WSTETH = 10 ether;
+    /// @notice Mainnet's WINDOW (the leader's exclusive turn after a landing) lies in this range, in seconds, and FORCE_DELAY in its own.
+    uint256 public constant MIN_WINDOW = 300;
+    uint256 public constant MAX_WINDOW = 1 hours;
+    uint256 public constant MAX_FORCE_DELAY = 1 days;
+    /// @dev CreateX's `ContractCreation(address indexed newContract, bytes32 indexed salt)`, emitted by `deployCreate3` with the guarded salt.
+    uint256 internal constant ENTRY_SLOTS = 80;
+    bytes32 internal constant CONTRACT_CREATION = keccak256("ContractCreation(address,bytes32)");
     /// @notice The mined CREATE2 salt of the TAC a switch would make on mainnet, and the address it gives from the chain's own address
     ///         (`script/create3.json`): twelve leading zero hex digits. It holds only for this exact `SwitchedTac` creation code
     ///         (`keccak256` 0xea629bb9...b947 at solc 0.8.39 with the settings of `foundry.toml`); `test_theMainnetTacSaltGivesItsAddress` fails when it moves.
@@ -137,6 +152,9 @@ contract DeployTacitBlocksV2 is Script {
         bytes32 zirenVkey;
         bytes32 zirenEntry;
         bytes32 hasher;
+        /// The spend relation's id the `pin` binaries print (`relation_id`, the same in both legs): mainnet's `RELATION_ID` must be it. Zero
+        /// until the pins record it.
+        bytes32 relationId;
     }
 
     /// What `programs/pins.json` fixes of the contracts' own code (`code`): each one's creation code hash, and the Ziren entry's
@@ -241,6 +259,8 @@ contract DeployTacitBlocksV2 is Script {
         c.create3 = vm.envOr("CREATE3", block.chainid == 1);
         if (c.create3) c.places = readPlaces(vm.readFile(PLACES));
         c.seatsChain = c.create3 ? c.places.chain.addr : address(0);
+        // whatever the environment says, mainnet takes the canonical inputs only (`run`, `check` and `checkCreation` all read them here)
+        if (block.chainid == 1) checkMainnetConfig(c);
     }
 
     /// @notice The root of the empty note tree (32 levels, each node the hasher's `compress` of the two below, the empty leaf zero).
@@ -304,6 +324,8 @@ contract DeployTacitBlocksV2 is Script {
 
         verifyDeployment(c, d);
         checkGenesis(c, d);
+        console2.log("canonical config hash (the runbook publishes it; compare before trusting a deployment):");
+        console2.logBytes32(configHash(c));
         console2.log("TacitBlocksV2", address(d.chain));
         console2.log("the TAC a switch would make (SWITCHED_TAC)", d.chain.SWITCHED_TAC());
         console2.log("TacitV2Boxes", address(d.boxes), "live chain", c.live);
@@ -330,6 +352,8 @@ contract DeployTacitBlocksV2 is Script {
     function check() external {
         Config memory c = config();
         require(c.create3, "check: reads the CREATE3 places");
+        console2.log("canonical config hash:");
+        console2.logBytes32(configHash(c));
         Deployed memory d;
         d.turns = c.turns != address(0) ? c.turns : c.places.turns.addr;
         d.sp1 = SP1VerifierPraxis(c.places.sp1.addr);
@@ -348,19 +372,71 @@ contract DeployTacitBlocksV2 is Script {
         console2.log("every contract is the pinned code run with the inputs given, and holds them (genesis storage is checked only by deploy, at genesis, and only in part: read the creation transaction)");
     }
 
-    /// @notice That the transaction `txHash` (read through the RPC this runs against) is the deployer's creation of `which` (one of
-    ///         "turns", "sp1", "zirenLeg", "sp1Leg", "hasher", "chain", "boxes", "zap"): sent by the deployer to CreateX, no value,
-    ///         and its input is exactly `deployCreate3(salt, initCode)` with the salt of the contract's place and the pinned creation
-    ///         code followed by its constructor's arguments, as `deploy` makes them. A CREATE3 address depends on the salt alone, so
-    ///         it commits to no init code: this check is what shows no one deployed other code (one that seeds storage, balances or
-    ///         allowances) at the place, which `check` and `checkGenesis` read only in part. Send nothing; anyone may run it
-    ///         (`creation.sh` in the runbook). Needs CREATE3 inputs and, in the environment, the deployment's own.
+    /// @notice That the deployment's inputs are mainnet's canonical ones, whatever the environment says: governance is the ops
+    ///         multisig literal (`OPS_MULTISIG`), no cap is above the pilot's, the turns are the house's TacitSeatsV2 (no `LEADER`, no
+    ///         `TURNS`), WINDOW and FORCE_DELAY lie in their ranges, and `RELATION_ID` is the relation id the pins record. Run by
+    ///         `config()` on chain id 1, so `run`, `check` and `checkCreation` all take it.
+    function checkMainnetConfig(Config memory c) public pure {
+        require(c.ops == OPS_MULTISIG, "ops: not the ops multisig of deployments/1.json");
+        require(
+            c.caps[0] <= PILOT_CAP_ETH && c.caps[1] <= PILOT_CAP_TAC && c.caps[2] <= PILOT_CAP_DAI && c.caps[3] <= PILOT_CAP_WSTETH,
+            "CAP: over the pilot's caps"
+        );
+        require(c.leader == address(0) && c.turns == address(0) && c.house == HOUSE_LEADER, "turns: mainnet takes the house's seats only");
+        require(c.houseSeats != 0 && c.houseSeats <= 10, "HOUSE_SEATS: not between 1 and 10");
+        require(c.window >= MIN_WINDOW && c.window <= MAX_WINDOW, "WINDOW: outside the range mainnet takes");
+        require(c.forceDelay >= 1 hours && c.forceDelay <= MAX_FORCE_DELAY, "FORCE_DELAY: outside the range mainnet takes");
+        require(c.pins.relationId != 0 && c.relation == c.pins.relationId, "RELATION_ID: not the relation id the pins record");
+    }
+
+    /// @notice The hash of every input of a deployment (`Config`, the chain id first): the pins, the code hashes, the places, the
+    ///         tokens, the caps, the timings, the relation and the turns. `docs/V2-DEPLOY-RUNBOOK.md` publishes the one mainnet is
+    ///         to be deployed with; `deploy` and `check` print this one.
+    function configHash(Config memory c) public view returns (bytes32) {
+        return keccak256(abi.encode(block.chainid, c));
+    }
+
+    /// @notice That the creation of `which` is the deployer's: its transaction `txHash` (read through the RPC this runs against) is
+    ///         sent by the deployer to CreateX, no value, with an input exactly `deployCreate3(salt, initCode)` for the contract's
+    ///         place and init code (`creationOf`: the pinned creation code followed by its constructor's arguments, as `deploy`
+    ///         makes them), and its receipt shows that transaction SUCCEEDED (status 1) with CreateX's own `ContractCreation` log
+    ///         for the place's address and the guarded salt. `which` is "turns", "sp1", "zirenLeg", "sp1Leg", "hasher", "chain",
+    ///         "boxes" or "zap", or, from the Ziren build directory (`ZIREN_BUILD`), "zirenEntry", "zirenTail", "zirenClosing" or
+    ///         "zirenKernel<i>". A CREATE3 address depends on the salt alone, so it commits to no init code: this check is what
+    ///         shows no one deployed other code (one that seeds storage, balances or allowances) at the place. Send nothing;
+    ///         anyone may run it. Needs CREATE3 inputs and, in the environment, the deployment's own.
     function checkCreation(string calldata which, bytes32 txHash) external {
         Config memory c = config();
         require(c.create3, "checkCreation: reads the CREATE3 places");
-        string memory json = string(vm.rpc("eth_getTransactionByHash", string.concat('["', vm.toString(txHash), '"]')));
+        _checkCreationOf(c, which, txHash);
+        console2.log("creation transaction is the deployer's successful deployCreate3 of the pinned code with its arguments:", which);
+    }
+
+    /// @notice `checkCreation` for a contract whose creation transaction the caller does not name: it is found from CreateX's
+    ///         `ContractCreation` logs for the place's address (`eth_getLogs`, topics: the event and the address), of which there must
+    ///         be exactly one (a place is created once), and that transaction is checked in full. Some public RPCs refuse a log
+    ///         query over the whole chain: use an archive node, or `checkCreation` with the hash.
+    function checkCreationFound(string calldata which) external {
+        Config memory c = config();
+        require(c.create3, "checkCreationFound: reads the CREATE3 places");
+        (Place memory place,) = creationOf(c, which);
+        string memory filter = string.concat(
+            '[{"address":"', vm.toString(CREATEX), '","fromBlock":"0x0","toBlock":"latest","topics":["', vm.toString(CONTRACT_CREATION),
+            '","', vm.toString(bytes32(uint256(uint160(place.addr)))), '"]}]'
+        );
+        string memory logs = string(vm.rpc("eth_getLogs", filter));
+        bytes32[] memory hashes = vm.parseJsonBytes32Array(logs, "[*].transactionHash");
+        require(hashes.length == 1, "creation: not exactly one creation log for the place");
+        _checkCreationOf(c, which, hashes[0]);
+        console2.log("creation found and checked, transaction:");
+        console2.logBytes32(hashes[0]);
+    }
+
+    function _checkCreationOf(Config memory c, string memory which, bytes32 txHash) internal {
+        string memory arg = string.concat('["', vm.toString(txHash), '"]');
+        string memory json = string(vm.rpc("eth_getTransactionByHash", arg));
         requireCreation(c, which, vm.parseJsonAddress(json, ".from"), vm.parseJsonAddress(json, ".to"), vm.parseJsonUint(json, ".value"), vm.parseJsonBytes(json, ".input"));
-        console2.log("creation transaction is the deployer's deployCreate3 of the pinned code with its arguments:", which);
+        requireReceipt(c, which, txHash, string(vm.rpc("eth_getTransactionReceipt", arg)));
     }
 
     /// @notice The creation's check on a transaction already read: `from`, `to`, `value` and `input` as the chain has them.
@@ -375,8 +451,31 @@ contract DeployTacitBlocksV2 is Script {
         );
     }
 
+    /// @notice The creation's check on a receipt (`eth_getTransactionReceipt`'s JSON) of the transaction `txHash`: it is that
+    ///         transaction, it succeeded (a reverted transaction has the right input and creates nothing), it was the deployer's
+    ///         to CreateX, and one of its logs is CreateX's `ContractCreation(newContract, salt)` for this place's address and the
+    ///         salt guarded as CreateX guards the deployer's own (`keccak256(deployer, salt)`).
+    function requireReceipt(Config memory c, string memory which, bytes32 txHash, string memory receipt) public view {
+        (Place memory place,) = creationOf(c, which);
+        require(vm.parseJsonBytes32(receipt, ".transactionHash") == txHash, "creation: not the transaction's receipt");
+        require(vm.parseJsonUint(receipt, ".status") == 1, "creation: the transaction failed");
+        require(vm.parseJsonAddress(receipt, ".from") == c.places.deployer && vm.parseJsonAddress(receipt, ".to") == CREATEX, "creation: the receipt is not the deployer's to CreateX");
+        bytes32 guarded = keccak256(abi.encode(bytes32(uint256(uint160(c.places.deployer))), place.salt));
+        address[] memory emitters = vm.parseJsonAddressArray(receipt, ".logs[*].address");
+        bool found;
+        for (uint256 i; i < emitters.length && !found; ++i) {
+            if (emitters[i] != CREATEX) continue;
+            bytes32[] memory topics = vm.parseJsonBytes32Array(receipt, string.concat(".logs[", vm.toString(i), "].topics"));
+            found = topics.length == 3 && topics[0] == CONTRACT_CREATION && address(uint160(uint256(topics[1]))) == place.addr && topics[2] == guarded;
+        }
+        require(found, "creation: no ContractCreation log of CreateX for the place");
+    }
+
     /// @notice A contract's place and its init code (creation code with the constructor's arguments) as `deploy` makes them, the
-    ///         other contracts being at their places.
+    ///         other contracts being at their places. The Ziren contracts' init code is the build directory's (`ZIREN_BUILD`,
+    ///         default `ziren-build`, the files `deployZiren` reads, each checked against the build's manifest): the kernels' from
+    ///         `native.json`, the tail's and the closing module's from their creation files, and the entry's the entry creation
+    ///         code with its constructor arguments (kernels, tail, closing).
     function creationOf(Config memory c, string memory which) public view returns (Place memory place, bytes memory initCode) {
         Deployed memory d;
         d.turns = c.turns != address(0) ? c.turns : c.places.turns.addr;
@@ -394,7 +493,49 @@ contract DeployTacitBlocksV2 is Script {
         if (k == keccak256("chain")) return (c.places.chain, chainInit(c, d));
         if (k == keccak256("boxes")) return (c.places.boxes, boxesInit(c, d));
         if (k == keccak256("zap")) return (c.places.zap, zapInit(c, d));
+        if (_startsWith(which, "ziren") && !_startsWith(which, "zirenLeg")) return _zirenCreationOf(c, which);
         revert("creation: not a contract of the deployment");
+    }
+
+    /// @dev The Ziren contracts' place and init code, from `ZIREN_BUILD`.
+    function _zirenCreationOf(Config memory c, string memory which) internal view returns (Place memory place, bytes memory initCode) {
+        string memory dir = vm.envOr("ZIREN_BUILD", string("ziren-build"));
+        string memory native = vm.readFile(string.concat(dir, "/native.json"));
+        uint256 n = c.places.zirenKernels.length;
+        require(vm.parseJsonUint(native, ".kernel_count") == n, "build: not the kernels of the places");
+        bytes32 k = keccak256(bytes(which));
+        if (k == keccak256("zirenTail")) {
+            initCode = vm.readFileBinary(string.concat(dir, "/whir-creation.bin"));
+            return (c.places.zirenTail, initCode);
+        }
+        if (k == keccak256("zirenClosing")) {
+            initCode = vm.readFileBinary(string.concat(dir, "/closing-creation.bin"));
+            return (c.places.zirenClosing, initCode);
+        }
+        if (k == keccak256("zirenEntry")) {
+            address[] memory ks = new address[](n);
+            for (uint256 i; i < n; ++i) {
+                ks[i] = c.places.zirenKernels[i].addr;
+            }
+            bytes memory entryInit = vm.readFileBinary(string.concat(dir, "/entry-creation.bin"));
+            require(keccak256(entryInit) == vm.parseJsonBytes32(native, ".entry_creation_hash"), "build: not the entry creation code of its manifest");
+            return (c.places.zirenEntry, bytes.concat(entryInit, abi.encode(ks, c.places.zirenTail.addr, c.places.zirenClosing.addr)));
+        }
+        require(_startsWith(which, "zirenKernel"), "creation: not a contract of the deployment");
+        uint256 i = vm.parseUint(_after(which, bytes("zirenKernel").length));
+        require(i < n, "creation: no such Ziren kernel");
+        string memory at = string.concat(".kernels[", vm.toString(i), "]");
+        initCode = vm.parseBytes(string.concat("0x", vm.parseJsonString(native, string.concat(at, ".bytecode"))));
+        return (c.places.zirenKernels[i], initCode);
+    }
+
+    function _after(string memory s, uint256 from) internal pure returns (string memory) {
+        bytes memory a = bytes(s);
+        bytes memory r = new bytes(a.length - from);
+        for (uint256 i; i < r.length; ++i) {
+            r[i] = a[from + i];
+        }
+        return string(r);
     }
 
     /// @notice That what `d` names is what `c` deploys: each contract's runtime code is what its creation code (checked against
@@ -821,6 +962,7 @@ contract DeployTacitBlocksV2 is Script {
 
         checkZirenKernelPlaces(entry, p);
         checkZirenParts(entry, p);
+        checkZirenEntryEmpty(entry);
         bytes32 kernelsHash = zirenKernels(entry);
         console2.log("Ziren entry", entry);
         console2.log("entry code hash:");
@@ -833,8 +975,27 @@ contract DeployTacitBlocksV2 is Script {
         }
     }
 
+    /// @notice That the Ziren entry's first `ENTRY_SLOTS` storage slots are zero (`vm.load`, `eth_getStorageAt`): a CREATE3 address commits to
+    ///         no init code, and the entry is native code whose constructor takes only addresses, so a constructor that wrote storage is
+    ///         what this finds. It holds only before the entry's first use (`begin` and `verify` write the streaming state and
+    ///         `verified[digest]`): `deployZiren` runs it right after the creation, and anyone may rerun it (`checkZirenEntryUnused()`)
+    ///         against a block before the first landing; after that the slots are the verifier's own and mapping entries are never
+    ///         enumerable, so the creation transaction (`checkCreation zirenEntry <hash>`) is the check that stays true.
+    function checkZirenEntryEmpty(address entry) public view {
+        for (uint256 i; i < ENTRY_SLOTS; ++i) {
+            require(vm.load(entry, bytes32(i)) == bytes32(0), "Ziren entry: a storage slot is not empty");
+        }
+        require(entry.balance == 0, "Ziren entry: holds ETH");
+    }
+
+    /// @notice `checkZirenEntryEmpty` on the entry of `script/create3.json`, for use before its first `begin`.
+    function checkZirenEntryUnused() external view {
+        checkZirenEntryEmpty(readPlaces(vm.readFile(PLACES)).zirenEntry.addr);
+        console2.log("the Ziren entry's first storage slots and balance are empty (valid before its first use only)");
+    }
+
     /// @notice The pins `json` holds (`programs/pins.json`): every one there, none zero.
-    function readPins(string memory json) public pure returns (Pins memory p) {
+    function readPins(string memory json) public view returns (Pins memory p) {
         p.sp1Elf = vm.parseJsonBytes32(json, ".sp1.elf_sha256");
         p.sp1Vkey = vm.parseJsonBytes32(json, ".sp1.vkey");
         p.zirenElf = vm.parseJsonBytes32(json, ".ziren.elf_sha256");
@@ -845,6 +1006,15 @@ contract DeployTacitBlocksV2 is Script {
             p.sp1Elf != 0 && p.sp1Vkey != 0 && p.zirenElf != 0 && p.zirenVkey != 0 && p.zirenEntry != 0 && p.hasher != 0,
             "pins: a pin is zero"
         );
+        // the relation id, printed by both legs' `pin` binaries: the two agree, and a pin file that names one leg's and not the other's
+        // is refused (a file that names neither reads as zero, which `checkMainnetConfig` refuses)
+        bool sp1Id = vm.keyExistsJson(json, ".sp1.relation_id");
+        bool zirenId = vm.keyExistsJson(json, ".ziren.relation_id");
+        require(sp1Id == zirenId, "pins: the relation id is pinned for one leg only");
+        if (sp1Id) {
+            p.relationId = vm.parseJsonBytes32(json, ".sp1.relation_id");
+            require(p.relationId != 0 && p.relationId == vm.parseJsonBytes32(json, ".ziren.relation_id"), "pins: the legs disagree on the relation id");
+        }
     }
 
     /// @notice That `json` (`programs/pins.json`) records the Ziren entry as built over the pinned block program: the application key
