@@ -22,6 +22,8 @@ const sel = (sig) => '0x' + Buffer.from(keccak_256(new TextEncoder().encode(sig)
 // Memory: the state at 0x80-0x27f; the round constants, eight to a word (element i of a word in its bits 255-32i … 224-32i), at RCI
 // (the 4 initial full rounds, two words each), RCP (the 20 partial rounds) and RCF (the 4 final full rounds); SHA-256's 64 constants
 // one to a word at KK and its message schedule at WW.
+// SAVE keeps the permutation's first eight input elements, which the feed-forward adds back to its output.
+const SAVE = 0x1500;
 const RCI = 0x280, RCP = 0x380, RCF = 0x3e0, KK = 0x4e0, WW = 0xce0;
 const pack = (xs) => '0x' + xs.map((x) => x.toString(16).padStart(8, '0')).join('').padEnd(64, '0');
 const words = (xs) => Array.from({ length: Math.ceil(xs.length / 8) }, (_, k) => pack(xs.slice(8 * k, 8 * k + 8)));
@@ -117,7 +119,7 @@ interface ITacitV2Hasher {
     /// @notice Plonky3's KoalaBear Poseidon2 permutation of width 16 (\`default_koalabear_poseidon2_16\`), each element below p.
     function permute(uint256[16] calldata state) external pure returns (uint256[16] memory);
 
-    /// @notice The first half of the permutation of a ‖ b (\`tacit_spend_v2::compress\`), the note tree's node.
+    /// @notice The first half of the permutation of a ‖ b plus a ‖ b's first half, lane by lane (prefix8(P(x) + x), \`tacit_spend_v2::compress\`), the note tree's node.
     function compress(bytes32 a, bytes32 b) external pure returns (bytes32);
 
     /// @notice A note owner's key from its bind key and its nullifier key: compress(compress(bindKey, [4, 0, …]), nullifierKey)
@@ -205,6 +207,7 @@ ${partial}            }
 
             // the permutation of the state at ${st(0)}-${st(15)}, each element below p on the way in; the elements come out unreduced
             function permute() {
+                for { let i := 0 } lt(i, 8) { i := add(i, 1) } { mstore(add(${at(SAVE)}, shl(5, i)), mload(add(${st(0)}, shl(5, i)))) }
                 mds()
                 for { let r := 0 } lt(r, 4) { r := add(r, 1) } { full(add(${at(RCI)}, shl(6, r))) }
                 for { let r := 0 } lt(r, 20) { r := add(r, 1) } {
@@ -222,9 +225,12 @@ ${partial}            }
                 }
             }
 
-            // the first eight elements of the state, reduced, as a digest
+            // the first eight elements of the state plus the input's first eight that permute() saved, reduced, as a digest
             function digest() -> w {
-                for { let i := 0 } lt(i, 8) { i := add(i, 1) } { w := or(w, shl(sub(224, shl(5, i)), mod(mload(add(${st(0)}, shl(5, i))), 0x7f000001))) }
+                for { let i := 0 } lt(i, 8) { i := add(i, 1) } {
+                    let o := shl(5, i)
+                    w := or(w, shl(sub(224, o), mod(add(mload(add(${st(0)}, o)), mload(add(${at(SAVE)}, o))), 0x7f000001)))
+                }
             }
 
             function compress(a, b) -> c {

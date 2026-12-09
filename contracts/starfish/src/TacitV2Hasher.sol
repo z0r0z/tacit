@@ -13,7 +13,7 @@ interface ITacitV2Hasher {
     /// @notice Plonky3's KoalaBear Poseidon2 permutation of width 16 (`default_koalabear_poseidon2_16`), each element below p.
     function permute(uint256[16] calldata state) external pure returns (uint256[16] memory);
 
-    /// @notice The first half of the permutation of a ‖ b (`tacit_spend_v2::compress`), the note tree's node.
+    /// @notice The first half of the permutation of a ‖ b plus a ‖ b's first half, lane by lane (prefix8(P(x) + x), `tacit_spend_v2::compress`), the note tree's node.
     function compress(bytes32 a, bytes32 b) external pure returns (bytes32);
 
     /// @notice A note owner's key from its bind key and its nullifier key: compress(compress(bindKey, [4, 0, …]), nullifierKey)
@@ -223,6 +223,7 @@ contract TacitV2Hasher {
 
             // the permutation of the state at 0x80-0x260, each element below p on the way in; the elements come out unreduced
             function permute() {
+                for { let i := 0 } lt(i, 8) { i := add(i, 1) } { mstore(add(0x1500, shl(5, i)), mload(add(0x80, shl(5, i)))) }
                 mds()
                 for { let r := 0 } lt(r, 4) { r := add(r, 1) } { full(add(0x280, shl(6, r))) }
                 for { let r := 0 } lt(r, 20) { r := add(r, 1) } {
@@ -240,9 +241,12 @@ contract TacitV2Hasher {
                 }
             }
 
-            // the first eight elements of the state, reduced, as a digest
+            // the first eight elements of the state plus the input's first eight that permute() saved, reduced, as a digest
             function digest() -> w {
-                for { let i := 0 } lt(i, 8) { i := add(i, 1) } { w := or(w, shl(sub(224, shl(5, i)), mod(mload(add(0x80, shl(5, i))), 0x7f000001))) }
+                for { let i := 0 } lt(i, 8) { i := add(i, 1) } {
+                    let o := shl(5, i)
+                    w := or(w, shl(sub(224, o), mod(add(mload(add(0x80, o)), mload(add(0x1500, o))), 0x7f000001)))
+                }
             }
 
             function compress(a, b) -> c {

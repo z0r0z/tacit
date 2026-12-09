@@ -79,7 +79,7 @@ fn put(t: &mut RowMajorMatrix<F>, r: usize, c: usize, v: F) {
 fn permute_row(t: &mut RowMajorMatrix<F>, r: usize, input: [F; 16]) -> Digest {
     let cells = permutation_row(input);
     t.values[r * MAIN_WIDTH..r * MAIN_WIDTH + P2_COLS].copy_from_slice(&cells);
-    cells[OUT..OUT + 8].try_into().unwrap()
+    core::array::from_fn(|j| cells[OUT + j] + input[j])
 }
 
 fn input_of(t: &RowMajorMatrix<F>, r: usize) -> [F; 16] {
