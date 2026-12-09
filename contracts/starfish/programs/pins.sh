@@ -43,15 +43,32 @@ if [ "$leg" = ziren-entry ]; then
   # the binding check (programs/check-binding.py): the baked application key is the pinned block program's, the baked recursion root is
   # the fork's vk_root.bin (and the pinned `ziren_zk.vk_root`, when pinned); --write records both
   python3 -I "$here/check-binding.py" "${2:?the compiled program.json of the generator}" "$here/pins.json" "${3:?crates/verifier/bn254-vk/vk_root.bin of the fork}"
-  python3 -I - "$here/pins.json" "$2" "$3" "${4:-}" <<'PY'
+  # The FIRST pin of the recursion root (`ziren_zk.vk_root` absent) is what every later deployment is compared with, and the one file the
+  # operator names (the fork's vk_root.bin) would be both the value and its only witness. So the first pin needs a second, independent
+  # derivation: INDEPENDENT_VK_ROOT names a file holding the root derived from the reviewed Ziren tree and its complete key map by a tool other
+  # than the one that wrote vk_root.bin (32 bytes, or 64 hex digits). Without it, or when it differs, nothing is pinned or accepted. Once
+  # pinned, a different root is refused as before.
+  python3 -I - "$here/pins.json" "$2" "$3" "${4:-}" "${INDEPENDENT_VK_ROOT:-}" <<'PY'
 import json, sys
-path, prog, rootbin, write = sys.argv[1:5]
+path, prog, rootbin, write, independent = sys.argv[1:6]
 b = json.load(open(prog))["metadata"]["public_binding"]
 bn = lambda ws: sum(w << (31 * (len(ws) - 1 - i)) for i, w in enumerate(ws))
 app = "0x" + bn(b["application"]).to_bytes(32, "big").hex(); root = "0x" + bn(b["recursion_root"]).to_bytes(32, "big").hex()
 pins = json.load(open(path))
-if "vk_root" in pins["ziren_zk"] and pins["ziren_zk"]["vk_root"] != root:
-    sys.exit("ziren-entry: the baked recursion root is not the pinned ziren_zk.vk_root")
+if "vk_root" in pins["ziren_zk"]:
+    if pins["ziren_zk"]["vk_root"] != root:
+        sys.exit("ziren-entry: the baked recursion root is not the pinned ziren_zk.vk_root")
+else:
+    if not independent:
+        sys.exit("ziren-entry: no recursion root is pinned yet, and the first pin needs an independent derivation of it: set INDEPENDENT_VK_ROOT to a file holding the root derived from the reviewed Ziren tree and its complete key map")
+    raw = open(independent, "rb").read()
+    try:
+        text = raw.decode().strip()
+        other = bytes.fromhex(text.removeprefix("0x")) if len(text.removeprefix("0x")) == 64 else raw
+    except (UnicodeDecodeError, ValueError):
+        other = raw
+    if len(other) != 32 or "0x" + other.hex() != root:
+        sys.exit("ziren-entry: the independently derived recursion root is not the baked one")
 if write == "--write":
     pins["ziren"]["entry_application"] = app; pins["ziren"]["entry_recursion_root"] = root; pins["ziren_zk"]["vk_root"] = root
     line = lambda d: "{ " + ", ".join(f'"{k}": {json.dumps(v)}' for k, v in d.items()) + " }"

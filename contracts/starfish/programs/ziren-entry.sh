@@ -25,6 +25,8 @@
 #
 # EXERCISE_ONLY=1 (never with --write) goes on after a key mismatch, to try the flow on artifacts of another program.
 # FORK_VK_ROOT: the fork's crates/verifier/bn254-vk/vk_root.bin (the recursion root the entry must bake).
+# INDEPENDENT_VK_ROOT: while pins.json holds no `ziren_zk.vk_root`, a file with the root derived from the reviewed Ziren tree and its
+#   complete key map by a tool other than the one that wrote vk_root.bin; the first pin is refused without it (pins.sh ziren-entry).
 # Environment (defaults are the rented-box layout): OP (OPSuccinct tree), VENV, EXP (export_fixture binary), SOLC (solc 0.8.30),
 # PORT (first of two anvil ports, default 18950). Needs foundry (anvil, forge, cast).
 set -euo pipefail
