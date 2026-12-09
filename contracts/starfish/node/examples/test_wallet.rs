@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use std::io::Read;
 use tacit_block_v2::{Pool, MEMO_LEN};
 use tacit_node_v2::sham::sham_proof;
-use tacit_wallet_v2::exodus::{witness_from_bytes, CommitRead, Frozen};
+use tacit_wallet_v2::exodus::{witness_from_bytes, CommitRead, Elsewhere, Frozen};
 use tacit_wallet_v2::{Built, Draft, Keys, Lander, Published, Terms, Wallet};
 
 fn fail(msg: &str) -> ! {
@@ -52,8 +52,23 @@ fn list(v: &Value) -> Vec<Vec<u8>> {
 }
 
 /// Deployments, [{ chainId, lander }] (none if absent)
-fn deployments(v: &Value) -> Vec<(u64, [u8; 20])> {
-    v.as_array().map(|a| a.iter().map(|d| (int(&d["chainId"]), fixed::<20>(&d["lander"]))).collect()).unwrap_or_default()
+fn deployments(v: &Value) -> Vec<Elsewhere> {
+    // a deployment names its landing contract and the tokens that contract's `bind` refuses a payout to; one left out is the zero address
+    let addr = |d: &Value, k: &str| if d[k].is_null() { [0u8; 20] } else { fixed::<20>(&d[k]) };
+    v.as_array()
+        .map(|a| {
+            a.iter()
+                .map(|d| Elsewhere {
+                    chain_id: int(&d["chainId"]),
+                    lander: fixed::<20>(&d["lander"]),
+                    tac: addr(d, "tac"),
+                    switched_tac: addr(d, "switchedTac"),
+                    dai: addr(d, "dai"),
+                    wsteth: addr(d, "wsteth"),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// A draft with the stand-in proof.
