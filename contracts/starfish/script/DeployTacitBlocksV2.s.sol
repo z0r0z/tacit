@@ -262,6 +262,7 @@ contract DeployTacitBlocksV2 is Script {
             _token(c.dai, "DAI");
             _token(c.wsteth, "wstETH");
             require(c.permit2 == PERMIT2, "mainnet takes the canonical Permit2");
+            checkEntryBinding(vm.readFile(PINS));
             require(
                 c.live == LIVE_CHAIN_MAINNET && ILiveTacitChain(c.live).TAC() == c.tac, "live chain: not the one whose TAC is the chain's"
             );
@@ -731,6 +732,19 @@ contract DeployTacitBlocksV2 is Script {
             p.sp1Elf != 0 && p.sp1Vkey != 0 && p.zirenElf != 0 && p.zirenVkey != 0 && p.zirenEntry != 0 && p.hasher != 0,
             "pins: a pin is zero"
         );
+    }
+
+    /// @notice That `json` (`programs/pins.json`) records the Ziren entry as built over the pinned block program: the application key
+    ///         its generator baked in (`ziren.entry_application`, written by `pins.sh ziren-entry` only after `check-binding.py`
+    ///         compared it with the generator's compiled program) is the pinned `ziren.program_vkey`, and its baked recursion root
+    ///         (`ziren.entry_recursion_root`) is the pinned `ziren_zk.vk_root`. The entry exposes no key on chain, so its code hash
+    ///         (`ziren.entry_codehash`) is what carries this; a file that does not say it is refused.
+    function checkEntryBinding(string memory json) public view {
+        require(vm.keyExistsJson(json, ".ziren.entry_application") && vm.keyExistsJson(json, ".ziren.entry_recursion_root"), "pins: the entry's baked keys are not recorded");
+        bytes32 app = vm.parseJsonBytes32(json, ".ziren.entry_application");
+        bytes32 root = vm.parseJsonBytes32(json, ".ziren.entry_recursion_root");
+        require(app != 0 && app == vm.parseJsonBytes32(json, ".ziren.program_vkey"), "Ziren entry: not built over the pinned program key");
+        require(root != 0 && vm.keyExistsJson(json, ".ziren_zk.vk_root") && root == vm.parseJsonBytes32(json, ".ziren_zk.vk_root"), "Ziren entry: not built over the pinned recursion root");
     }
 
     /// @notice That `entry` is the pinned shrink entry (`codehash`) and the streaming build: `begin(bytes,bytes32)`,
