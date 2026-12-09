@@ -186,7 +186,7 @@ fn dishonest_spends_are_refused() {
     let cells = permutation_row(input);
     t.values[r * MAIN_WIDTH..r * MAIN_WIDTH + P2_COLS].copy_from_slice(&cells);
     let mut s = c.s.clone();
-    s.out[0] = cells[OUT..OUT + 8].try_into().unwrap();
+    s.out[0] = core::array::from_fn(|j| cells[OUT + j] + input[j]);
     assert!(!holds_trace(&t, &s));
 }
 

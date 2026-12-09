@@ -249,8 +249,8 @@ fn fixed_vectors() {
     assert_eq!(bind, "1735529567 73867338 2110205090 931777025 565864425 1108492355 1272220913 1815691032");
     assert_eq!(hex(a.scan_key()), "0349aeef329bbc7c14fdc0196e7bd03e5cc7091ad57e667b7e551a41e033e0f7e0");
     assert_eq!(h(a.kem_key()), "c8d24b2ecc93fd0d604580a1dd786ab3f2b2a2189ec587c6ab65ec93b11bf4be");
-    assert_eq!(hex(&word_of(&keys.owner)), "2bc5fe2d0912d52f50ad1e5e46d675072d7d8d0c1444e91f1f048b9029650fbb");
-    assert_eq!(h(&a.to_bytes()), "e83cde10c5a6712de925a275bb89b91e3be4d2e0dfd9137109ddd7c3f60b894e");
+    assert_eq!(hex(&word_of(&keys.owner)), "194867931f917c48650abf5d163aa3a32bbf25c35d4e416d34f114d35c1202aa");
+    assert_eq!(h(&a.to_bytes()), "e0d67be54e2d5b565f5565463cd6f4538da6cb6f0fe62aaa2e2ddcca606bcdb6");
     let (memo, s) = seal(a, 123_456_789, &[9; 32]);
     assert_eq!(h(&memo), "ba94c79957943bc37deda2b52029fcd42af850324c1b90ca8ae4e65d0da66cb6");
     assert_eq!(hex(&s), "b489e3b979e4169bb799880add27c00db7b7eb95d9386156a639ea50de07481d");

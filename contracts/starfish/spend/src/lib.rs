@@ -9,7 +9,8 @@
 //! - each output slot, one row: its leaf;
 //! - the remaining rows only have to be permutations.
 //!
-//! Hashes. `compress(a, b)` is the first half of the permutation of a ‖ b (Plonky3's truncated-permutation compression).
+//! Hashes. `compress(a, b)` is the first half of the permutation of a ‖ b with the input's first half added back, prefix8(P(x) + x) (a
+//! truncated permutation with the feed-forward).
 //! A tree node is `compress(left, right)`; every path is 32 steps, so a leaf is only ever read at the bottom.
 //!
 //! Keys. An owner holds two secrets: a spend key, which no one but its holder ever sees, and a bind key, which an exodus reveals
@@ -91,12 +92,15 @@ fn round_constants() -> &'static P2Consts {
     C.get_or_init(|| RoundConstants::new(KOALABEAR_POSEIDON2_RC_16_EXTERNAL_INITIAL, KOALABEAR_POSEIDON2_RC_16_INTERNAL, KOALABEAR_POSEIDON2_RC_16_EXTERNAL_FINAL))
 }
 
-/// The first half of the permutation of a ‖ b.
+/// The first half of the permutation of a ‖ b with the input added back, lane by lane: prefix8(P(x) + x). The feed-forward makes the
+/// map one-way (without it, whoever evaluates P^-1 picks a ‖ b for any output with the other eight lanes free, and a forged path or
+/// a second preimage costs about the birthday bound, not a preimage's 2^248).
 pub fn compress(a: &Digest, b: &Digest) -> Digest {
     let mut s = [F::ZERO; 16];
     s[..8].copy_from_slice(a);
     s[8..].copy_from_slice(b);
-    poseidon2().permute(s)[..8].try_into().unwrap()
+    let o = poseidon2().permute(s);
+    core::array::from_fn(|j| o[j] + a[j])
 }
 
 pub fn node(left: &Digest, right: &Digest) -> Digest {
@@ -322,6 +326,8 @@ impl<AB: AirBuilder<F = F>> Air<AB> for SpendAir {
         let p = |i: usize| -> AB::Expr { pv[i].into() };
         let c = |v: u32| -> AB::Expr { AB::Expr::from_u32(v) };
         let one = || AB::Expr::ONE;
+        // a row's digest: the permutation's output plus its input, lane by lane (the feed-forward; linear, so no degree added)
+        let out = |j: usize| -> AB::Expr { l[OUT + j].into() + l[j].into() };
 
         // A nullifier-key row hashes the spend key with its tag; the slot keeps the nullifier key, and its position starts at zero.
         builder.assert_zero(q(Q_NK) * (x(8) - c(TAG_NK)));
@@ -329,7 +335,7 @@ impl<AB: AirBuilder<F = F>> Air<AB> for SpendAir {
             builder.assert_zero(q(Q_NK) * x(j));
         }
         for j in 0..8 {
-            builder.assert_zero(q(Q_NK) * (x(C_SEC + j) - x(OUT + j)));
+            builder.assert_zero(q(Q_NK) * (x(C_SEC + j) - out(j)));
         }
         builder.assert_zero(q(Q_NK) * x(C_PLO));
         builder.assert_zero(q(Q_NK) * x(C_PHI));
@@ -363,7 +369,7 @@ impl<AB: AirBuilder<F = F>> Air<AB> for SpendAir {
         // A Merkle step's bit is a bit; the last step's output is the root, for a slot that spends a note.
         builder.assert_zero(q(Q_PATH) * x(C_BIT) * (one() - x(C_BIT)));
         for j in 0..8 {
-            builder.assert_zero(q(Q_ROOT) * x(C_LIVE) * (x(OUT + j) - p(PV_ROOT + j)));
+            builder.assert_zero(q(Q_ROOT) * x(C_LIVE) * (out(j) - p(PV_ROOT + j)));
         }
 
         // A nullifier row hashes the slot's nullifier key with the nullifier tag and the position, and is the public nullifier; an
@@ -379,14 +385,14 @@ impl<AB: AirBuilder<F = F>> Air<AB> for SpendAir {
         }
         for j in 0..8 {
             let nf = (one() - q(Q_SLOT1)) * p(PV_NF + j) + q(Q_SLOT1) * p(PV_NF + 8 + j);
-            builder.assert_zero(q(Q_NF) * x(C_LIVE) * (x(OUT + j) - nf.clone()));
+            builder.assert_zero(q(Q_NF) * x(C_LIVE) * (out(j) - nf.clone()));
             builder.assert_zero(q(Q_NF) * (one() - x(C_LIVE)) * nf);
         }
 
         // An output leaf is the public output; an empty output's public leaf is zero and it holds nothing.
         for j in 0..8 {
             let o = (one() - q(Q_SLOT1)) * p(PV_OUT + j) + q(Q_SLOT1) * p(PV_OUT + 8 + j);
-            builder.assert_zero(q(Q_OUT_LEAF) * x(C_OLIVE) * (x(OUT + j) - o.clone()));
+            builder.assert_zero(q(Q_OUT_LEAF) * x(C_OLIVE) * (out(j) - o.clone()));
             builder.assert_zero(q(Q_OUT_LEAF) * (one() - x(C_OLIVE)) * o);
         }
         for k in 0..4 {
@@ -402,10 +408,10 @@ impl<AB: AirBuilder<F = F>> Air<AB> for SpendAir {
         // Row to row, each gated by the row written into (all zero on row 0).
         for j in 0..8 {
             // a salted owner is the owner row's output, and a leaf's is the salted-owner row's
-            builder.assert_zero(qy(Q_SALT) * (y(j) - x(OUT + j)));
-            builder.assert_zero(qy(Q_IN_LEAF) * (y(j) - x(OUT + j)));
+            builder.assert_zero(qy(Q_SALT) * (y(j) - out(j)));
+            builder.assert_zero(qy(Q_IN_LEAF) * (y(j) - out(j)));
             // a Merkle step hashes the row before's output with its sibling, on the side its bit says
-            builder.assert_zero(qy(Q_PATH) * ((one() - y(C_BIT)) * (y(j) - x(OUT + j)) + y(C_BIT) * (y(8 + j) - x(OUT + j))));
+            builder.assert_zero(qy(Q_PATH) * ((one() - y(C_BIT)) * (y(j) - out(j)) + y(C_BIT) * (y(8 + j) - out(j))));
             // an input slot keeps its nullifier key
             builder.assert_zero(qy(Q_CARRY) * (y(C_SEC + j) - x(C_SEC + j)));
         }
@@ -552,7 +558,7 @@ pub fn build(inputs: &[Option<Input>; 2], outputs: &[Option<Output>; 2], s: &Sta
     let put = |t: &mut Vec<F>, r: usize, input: [F; 16]| -> Digest {
         let cells = permutation_row(input);
         t[r * MAIN_WIDTH..r * MAIN_WIDTH + P2_COLS].copy_from_slice(&cells);
-        cells[OUT..OUT + 8].try_into().unwrap()
+        core::array::from_fn(|j| cells[OUT + j] + input[j])
     };
     let set = |t: &mut Vec<F>, r: usize, c: usize, v: F| t[r * MAIN_WIDTH + c] = v;
     let bits = |t: &mut Vec<F>, r: usize, value: u64| {

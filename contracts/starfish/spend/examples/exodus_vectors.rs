@@ -121,7 +121,8 @@ fn main() {
         let mut s = [F::ZERO; 16];
         s[..8].copy_from_slice(&a);
         s[8..].copy_from_slice(&b);
-        assert_eq!(perm.permute(s)[..8], out, "compress is the first half of the permutation");
+        let p = perm.permute(s);
+        assert_eq!(core::array::from_fn::<F, 8, _>(|j| p[j] + a[j]), out, "compress is the first half of the permutation plus the input");
         ca.push(word_of(&a));
         cb.push(word_of(&b));
         co.push(word_of(&out));
