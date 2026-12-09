@@ -162,7 +162,7 @@ the pool. Fee amounts are in section 3.7.
 7. **Later, an exit.** A spend can set its exit slot. The block then credits an Ethereum address, which calls `withdraw` to be
    paid in the asset.
 
-If the leader ignores a spend, the owner posts it to the contract with `force`. After a delay every block must include it.
+If the leader ignores a spend, the owner posts it to the contract with `force`. After a delay every block must reach it (a block reads at most 16 overdue entries, so a longer backlog takes more blocks).
 
 **What the leader sees.** The leader's prover sees each spend whole: which nullifiers, outputs, deposit and exit belong to the
 same spend, and the spend's public deposit, exit and fee values. Values inside private notes stay in the proof (the spend's public
@@ -1127,7 +1127,7 @@ balance (fuzzed; Halmos for access and for `scheduleDrop`, `cancelDrop`, `setCap
 | Prover (any) | Build a block | Land one the verifiers reject |
 
 **Can a leader censor?** In the short run, a leader can decline to include a spend. The remedy is `force`: after `FORCE_DELAY`
-every block must include the entry. A leader can avoid it only by halting the chain, and the contract bounds that: three escapes (7,
+every block must reach the entry (16 overdue entries per block at most). A leader can avoid it only by halting the chain, and the contract bounds that: three escapes (7,
 14 and 28 days), each in public, then the exodus opens. So censorship costs the leader a halted chain, it does not silently
 exclude a user. Landing a block still needs both legs' provers, so "anyone may land" is only as real as access to provers.
 

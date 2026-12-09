@@ -135,8 +135,8 @@ bytes and keys (`contracts/starfish/programs/pins.sh`).
 
 ## Guarantees
 
-- **Forced spends.** If the leader ignores your spend, post it to the contract yourself. An hour later every block must include
-  it. A leader can pass it over only by halting the whole chain for a week, in public, and each further pass in a row doubles the
+- **Forced spends.** If the leader ignores your spend, post it to the contract yourself. An hour later every block must reach
+  it (a block reads at most 16 overdue entries, so a longer backlog takes more blocks). A leader can pass it over only by halting the whole chain for a week, in public, and each further pass in a row doubles the
   halt (14 days, then 28). There is no fourth: the exodus opens first.
 - **Deposits come back.** A deposit no block takes in returns to its refund address after 7 days. One that no longer fits under
   the cap can be taken back at once.
