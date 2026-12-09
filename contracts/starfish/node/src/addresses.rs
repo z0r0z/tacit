@@ -12,7 +12,7 @@
 //! their shape, and the leader simulates each before it pays for one.
 
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::Write;
 
 /// version ‖ owner key ‖ scan key ‖ encapsulation key ‖ checksum, as the wallet's `ADDRESS_LEN`.
@@ -26,6 +26,10 @@ pub const ADDRESS_CAP: usize = 100_000;
 /// Registrations waiting for the leader at most, and results kept for wallets to read.
 const MAX_WAITING: usize = 1_000;
 const MAX_RESULTS: usize = 10_000;
+/// Registrations waiting at once from one registrant. The node cannot check a signature (the registry's nonce is the chain's), so a later
+/// post naming a registrant never displaces an earlier one: anyone could otherwise keep a registrant's real registration from the leader by
+/// posting an unsigned one in its place. The leader simulates each and sends the one that holds; a registrant at its limit waits for it.
+const MAX_PER_REGISTRANT: usize = 4;
 
 fn sha(parts: &[&[u8]]) -> [u8; 32] {
     let mut h = Sha256::new();
@@ -74,9 +78,14 @@ pub struct Registration {
 
 pub struct Book {
     by_hash: HashMap<[u8; 32], Vec<u8>>,
+    /// The hashes in the order they came, oldest first: a full book drops the oldest address nothing holds (it is not named by a registration
+    /// waiting for the leader or one the leader sent), so a flood of throwaway addresses cannot shut real ones out.
+    order: VecDeque<[u8; 32]>,
+    /// The addresses of registrations the leader sent: kept while the node runs.
+    registered: HashSet<[u8; 32]>,
     file: Option<String>,
     cap: usize,
-    /// Waiting for the leader, by id, one per registrant (a newer one replaces it).
+    /// Waiting for the leader, by id, up to MAX_PER_REGISTRANT for each registrant (the leader sends the one that simulates).
     waiting: BTreeMap<u64, Registration>,
     next_id: u64,
     /// What became of each registrant's last registration: sent (with the transaction) or refused (with why).
@@ -88,17 +97,23 @@ impl Book {
     /// hashed afresh), holding at most `cap` addresses.
     pub fn open(file: Option<String>, cap: usize) -> Book {
         let mut by_hash = HashMap::new();
+        let mut order = VecDeque::new();
         if let Some(text) = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()) {
             for line in text.lines() {
-                if by_hash.len() >= cap {
-                    break;
-                }
                 if let Some((h, b)) = parse(line).ok().and_then(|b| fingerprint(&b).ok().map(|h| (h, b))) {
-                    by_hash.insert(h, b);
+                    if by_hash.insert(h, b).is_none() {
+                        order.push_back(h);
+                    }
+                    // the newest `cap` are kept
+                    if by_hash.len() > cap {
+                        if let Some(old) = order.pop_front() {
+                            by_hash.remove(&old);
+                        }
+                    }
                 }
             }
         }
-        Book { by_hash, file, cap, waiting: BTreeMap::new(), next_id: 1, results: BTreeMap::new() }
+        Book { by_hash, order, registered: HashSet::new(), file, cap, waiting: BTreeMap::new(), next_id: 1, results: BTreeMap::new() }
     }
 
     pub fn len(&self) -> usize {
@@ -112,7 +127,7 @@ impl Book {
         if self.by_hash.contains_key(&h) {
             return Ok(h);
         }
-        if self.by_hash.len() >= self.cap {
+        if self.by_hash.len() >= self.cap && !self.evict() {
             return Err((507, "the node's address book is full".into()));
         }
         if let Some(f) = &self.file {
@@ -122,7 +137,18 @@ impl Book {
             }
         }
         self.by_hash.insert(h, bytes);
+        self.order.push_back(h);
         Ok(h)
+    }
+
+    /// Drops the oldest address that no registration holds, waiting or sent; false when every one is held.
+    fn evict(&mut self) -> bool {
+        let held: HashSet<[u8; 32]> = self.waiting.values().map(|r| r.hash).collect();
+        let Some(at) = self.order.iter().position(|h| !held.contains(h) && !self.registered.contains(h)) else { return false };
+        if let Some(h) = self.order.remove(at) {
+            self.by_hash.remove(&h);
+        }
+        true
     }
 
     /// The whole address for a short one ("tacit2:" and 64 hex characters, or the 32 bytes in hex).
@@ -143,14 +169,18 @@ impl Book {
         if registrant == [0u8; 20] {
             return Err((400, "registrant: not the zero address".into()));
         }
-        let waiting_for = self.waiting.iter().find(|(_, r)| r.registrant == registrant).map(|(id, _)| *id);
-        if waiting_for.is_none() && self.waiting.len() >= MAX_WAITING {
+        let hash_of = fingerprint(&parse(field("address")?).map_err(|e| (400, e.to_string()))?).map_err(|e| (400, e.to_string()))?;
+        // the same registration again is the one waiting: its id back
+        if let Some((id, _)) = self.waiting.iter().find(|(_, r)| r.registrant == registrant && r.signature == signature && r.hash == hash_of) {
+            return Ok(serde_json::json!({ "id": id, "short": format!("{PREFIX}{}", hex::encode(hash_of)), "status": "waiting" }));
+        }
+        if self.waiting.len() >= MAX_WAITING {
             return Err((503, "too many registrations waiting: ask again later".into()));
         }
-        let hash = self.post(field("address")?)?;
-        if let Some(id) = waiting_for {
-            self.waiting.remove(&id);
+        if self.waiting.values().filter(|r| r.registrant == registrant).count() >= MAX_PER_REGISTRANT {
+            return Err((503, "registrations from that address are waiting for the leader: ask again once they are sent".into()));
         }
+        let hash = self.post(field("address")?)?;
         let id = self.next_id;
         self.next_id += 1;
         self.waiting.insert(id, Registration { registrant, signature, hash });
@@ -195,6 +225,9 @@ impl Book {
                 if let Some(k) = self.results.keys().next().copied() {
                     self.results.remove(&k);
                 }
+            }
+            if result["status"] == "sent" {
+                self.registered.insert(r.hash);
             }
             self.results.insert(r.registrant, result);
             n += 1;

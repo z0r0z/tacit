@@ -886,7 +886,14 @@ fn the_address_book_serves_whole_addresses_by_the_wallets_short_form_and_queues_
     let mut book = crate::addresses::Book::open(path.clone(), 1);
     assert!(book.post(&whole).is_ok());
     assert_eq!(crate::addresses::Book::open(path.clone(), 10).get(&short).unwrap()["address"], whole);
-    assert_eq!(book.post(&bob.address().encode()).unwrap_err().0, 507);
+    // a full book drops its oldest address nothing holds, so throwaway addresses do not shut real ones out
+    assert!(book.post(&bob.address().encode()).is_ok());
+    assert_eq!(book.get(&short).unwrap_err().0, 404, "the oldest went");
+    assert!(book.get(&bob.address().encode_short()).is_ok());
+    // one a registration waits with is held: a full book of held addresses refuses
+    book.register(&json!({ "registrant": format!("0x{}", "cd".repeat(20)), "signature": format!("0x{}", "11".repeat(65)), "address": bob.address().encode() })).unwrap();
+    assert_eq!(book.post(&whole).unwrap_err().0, 507);
+    let mut book = crate::addresses::Book::open(path.clone(), 1);
     assert_eq!(book.post(&whole).unwrap(), tacit_wallet_v2::Address::decode_short(&short).unwrap(), "one already kept is not refused");
 
     // a registration: its shape checked, the address kept, sent by the leader alone, its result read by the registrant's address
@@ -900,16 +907,27 @@ fn the_address_book_serves_whole_addresses_by_the_wallets_short_form_and_queues_
     assert_eq!(get(&mut l, &format!("/register/{registrant}"))["status"], "waiting");
     assert_eq!(l.handle("GET", "/registrations", &Value::Null, T1, false, CLIENT).unwrap_err().0, 403, "the queue is the leader's");
     assert_eq!(post(&mut l, "/registrations", json!({ "done": [] }), 2).unwrap_err().0, 403);
-    // a newer registration from the same registrant takes the older one's place
+    // a later registration from the same registrant never takes an earlier one's place (an unsigned post could otherwise keep the real one from the
+    // leader): both wait, up to four, and the same one again is the one waiting
     let r2 = post(&mut l, "/register", json!({ "registrant": registrant, "signature": sig, "address": whole }), 2).unwrap();
+    assert_ne!(r2["id"], r["id"]);
+    assert_eq!(post(&mut l, "/register", json!({ "registrant": registrant, "signature": sig, "address": whole }), 2).unwrap()["id"], r2["id"]);
     let waiting = l.handle("GET", "/registrations", &Value::Null, T1, true, None).unwrap();
     let list = waiting["registrations"].as_array().unwrap();
-    assert_eq!(list.len(), 1);
-    assert_eq!((list[0]["id"].clone(), list[0]["address"].as_str().unwrap()), (r2["id"].clone(), format!("0x{}", hex::encode(alice.address().to_bytes())).as_str()));
-    assert_eq!(list[0]["hash"], format!("0x{}", &short[7..]));
-    admin(&mut l, "/registrations", json!({ "done": [{ "id": r["id"], "tx": "0x01" }, { "id": r2["id"], "tx": "0xfeed" }] })).unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!((list[1]["id"].clone(), list[1]["address"].as_str().unwrap()), (r2["id"].clone(), format!("0x{}", hex::encode(alice.address().to_bytes())).as_str()));
+    assert_eq!(list[1]["hash"], format!("0x{}", &short[7..]));
+    for k in 0..2 {
+        let other = format!("0x{}", format!("{:02x}", 0x20 + k).repeat(65));
+        post(&mut l, "/register", json!({ "registrant": registrant, "signature": other, "address": whole }), 2).unwrap();
+    }
+    let full = post(&mut l, "/register", json!({ "registrant": registrant, "signature": format!("0x{}", "33".repeat(65)), "address": whole }), 2).unwrap_err();
+    assert_eq!(full.0, 503, "four waiting from one registrant");
+    let ids: Vec<Value> = l.handle("GET", "/registrations", &Value::Null, T1, true, None).unwrap()["registrations"].as_array().unwrap().iter().map(|x| x["id"].clone()).collect();
+    assert_eq!(ids.len(), 4);
+    admin(&mut l, "/registrations", json!({ "done": [{ "id": r["id"], "tx": "0x01" }, { "id": r2["id"], "tx": "0xfeed" }, { "id": ids[2], "error": "refused" }, { "id": ids[3], "error": "refused" }] })).unwrap();
     let st = get(&mut l, &format!("/register/{registrant}"));
-    assert_eq!((st["status"].as_str(), st["tx"].as_str()), (Some("sent"), Some("0xfeed")), "the replaced one is gone, not reported");
+    assert_eq!(st["status"].as_str(), Some("refused"), "the last one the leader reported");
     assert!(l.handle("GET", "/registrations", &Value::Null, T1, true, None).unwrap()["registrations"].as_array().unwrap().is_empty());
 
     // a client address posts so many an hour; the leader is not held to it
@@ -1207,19 +1225,23 @@ fn a_client_is_read_from_the_proxys_own_entry_only() {
     let h = |pairs: &[(&str, &str)]| pairs.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect::<Vec<_>>();
     let ip = |s: &str| s.parse::<IpAddr>().unwrap();
     let forged = h(&[("True-Client-IP", "1.1.1.1"), ("X-Forwarded-For", "9.9.9.9, 8.8.8.8")]);
-    assert_eq!(client_of(&forged, peer, &ClientRule::Direct), peer, "no header is read unless the node is told it is behind a proxy");
-    assert_eq!(client_of(&forged, peer, &ClientRule::Forwarded), ip("8.8.8.8"), "the entry the proxy added, never True-Client-IP");
+    assert_eq!(client_of(&forged, peer, &ClientRule::Direct, None), peer, "no header is read unless the node is told it is behind a proxy");
+    assert_eq!(client_of(&forged, peer, &ClientRule::Forwarded, None), ip("8.8.8.8"), "the entry the proxy added, never True-Client-IP");
     // on Render: Cloudflare adds the client, Render the Cloudflare address it came from
-    assert_eq!(client_of(&h(&[("X-Forwarded-For", "9.9.9.9, 8.8.8.8, 162.158.1.1")]), peer, &ClientRule::Forwarded), ip("8.8.8.8"));
-    assert_eq!(client_of(&h(&[("X-Forwarded-For", "9.9.9.9"), ("x-forwarded-for", "8.8.4.4")]), peer, &ClientRule::Forwarded), ip("8.8.4.4"));
-    assert_eq!(client_of(&h(&[("X-Forwarded-For", "not an address")]), peer, &ClientRule::Forwarded), peer);
-    assert_eq!(client_of(&h(&[]), peer, &ClientRule::Forwarded), peer);
+    assert_eq!(client_of(&h(&[("X-Forwarded-For", "9.9.9.9, 8.8.8.8, 162.158.1.1")]), peer, &ClientRule::Forwarded, None), ip("8.8.8.8"));
+    assert_eq!(client_of(&h(&[("X-Forwarded-For", "9.9.9.9"), ("x-forwarded-for", "8.8.4.4")]), peer, &ClientRule::Forwarded, None), ip("8.8.4.4"));
+    assert_eq!(client_of(&h(&[("X-Forwarded-For", "not an address")]), peer, &ClientRule::Forwarded, None), peer);
+    assert_eq!(client_of(&h(&[]), peer, &ClientRule::Forwarded, None), peer);
     let one = ClientRule::Header("CF-Connecting-IP".into());
-    assert_eq!(client_of(&h(&[("cf-connecting-ip", "8.8.8.8"), ("X-Forwarded-For", "1.1.1.1")]), peer, &one), ip("8.8.8.8"));
-    assert_eq!(client_of(&h(&[("cf-connecting-ip", "8.8.8.8"), ("cf-connecting-ip", "7.7.7.7")]), peer, &one), peer, "one header, once");
+    assert_eq!(client_of(&h(&[("cf-connecting-ip", "8.8.8.8"), ("X-Forwarded-For", "1.1.1.1")]), peer, &one, None), ip("8.8.8.8"));
+    assert_eq!(client_of(&h(&[("cf-connecting-ip", "8.8.8.8"), ("cf-connecting-ip", "7.7.7.7")]), peer, &one, None), peer, "one header, once");
+    // with a secret named, the header is read only from a request that holds it: any other caller is its own address
+    assert_eq!(client_of(&h(&[("cf-connecting-ip", "8.8.8.8")]), peer, &one, Some("s3cret")), peer, "no secret, no identity from the header");
+    assert_eq!(client_of(&h(&[("cf-connecting-ip", "8.8.8.8"), ("x-tacit-proxy", "wrong")]), peer, &one, Some("s3cret")), peer);
+    assert_eq!(client_of(&h(&[("cf-connecting-ip", "8.8.8.8"), ("X-Tacit-Proxy", "s3cret")]), peer, &one, Some("s3cret")), ip("8.8.8.8"));
     // an IPv6 client is its /64; an IPv4 one mapped into IPv6 is itself
-    assert_eq!(client_of(&h(&[("X-Forwarded-For", "2001:db8:1:2:3:4:5:6")]), peer, &ClientRule::Forwarded), ip("2001:db8:1:2::"));
-    assert_eq!(client_of(&[], ip("::ffff:10.1.2.3"), &ClientRule::Direct), peer);
+    assert_eq!(client_of(&h(&[("X-Forwarded-For", "2001:db8:1:2:3:4:5:6")]), peer, &ClientRule::Forwarded, None), ip("2001:db8:1:2::"));
+    assert_eq!(client_of(&[], ip("::ffff:10.1.2.3"), &ClientRule::Direct, None), peer);
 }
 
 #[test]

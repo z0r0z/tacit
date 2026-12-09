@@ -3,6 +3,7 @@
 //! so a client that sends slowly, or never finishes, holds up only its own connection. Connections are bounded in all and from one address
 //! that connects directly, bodies being read in all and from one client, and accepting goes on whatever one accept does.
 
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, Shutdown, TcpListener, TcpStream};
@@ -65,6 +66,9 @@ pub enum ClientRule {
 #[derive(Clone, Debug)]
 pub struct Limits {
     pub client: ClientRule,
+    /// With a `Header` rule: the secret the proxy in front sends in `x-tacit-proxy` (TACIT_NODE_PROXY_SECRET). A request without it is a client of its own
+    /// address, so a header any caller can send names no one: identity comes only from the channel that holds the secret.
+    pub proxy_secret: Option<String>,
     /// The most bytes a request's line and headers may take (431 past it).
     pub head_bytes: usize,
     /// The most bytes a request's body may take (413 past it).
@@ -88,6 +92,7 @@ impl Default for Limits {
     fn default() -> Limits {
         Limits {
             client: ClientRule::Direct,
+            proxy_secret: None,
             head_bytes: 16 << 10,
             body_bytes: 1 << 20,
             head_time: Duration::from_secs(10),
@@ -530,7 +535,7 @@ fn connection(s: TcpStream, peer: IpAddr, sh: &Shared, tx: &Sender<(Request, Sen
             Err(Stop::Status(code, why)) => return c.close_with(code, why, lim.write_time),
         };
         let (h, framing) = head;
-        let client = client_of(&h.headers, peer, &lim.client);
+        let client = client_of(&h.headers, peer, &lim.client, lim.proxy_secret.as_deref());
         let body = if matches!(framing, Body::None) {
             vec![]
         } else {
@@ -607,10 +612,18 @@ pub fn canonical(ip: IpAddr) -> IpAddr {
     }
 }
 
+/// Two secrets compared in a time that does not depend on where they differ.
+fn same_secret(a: &str, b: &str) -> bool {
+    let (x, y) = (Sha256::digest(a.as_bytes()), Sha256::digest(b.as_bytes()));
+    x.iter().zip(y.iter()).fold(0u8, |d, (p, q)| d | (p ^ q)) == 0
+}
+
 /// Who is asking, by `rule`: the address that connected (`peer`) when the rule's header is missing or holds no address.
-pub fn client_of(headers: &[(String, String)], peer: IpAddr, rule: &ClientRule) -> IpAddr {
+pub fn client_of(headers: &[(String, String)], peer: IpAddr, rule: &ClientRule, secret: Option<&str>) -> IpAddr {
     let read = match rule {
         ClientRule::Direct => None,
+        // a header only the proxy may set: honoured when the request holds the proxy's secret (when one is set)
+        ClientRule::Header(_) if !secret.is_none_or(|s| header(headers, "x-tacit-proxy").is_some_and(|v| same_secret(v.trim(), s))) => None,
         ClientRule::Header(name) => {
             let mut all = headers.iter().filter(|(n, _)| n.eq_ignore_ascii_case(name));
             match (all.next(), all.next()) {

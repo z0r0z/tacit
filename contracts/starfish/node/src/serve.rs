@@ -1189,6 +1189,7 @@ impl Settings {
             token: std::env::var("TACIT_NODE_ADMIN").ok().filter(|t| !t.is_empty()),
             limits: Limits {
                 client,
+                proxy_secret: std::env::var("TACIT_NODE_PROXY_SECRET").ok().filter(|t| !t.is_empty()),
                 body_bytes: MAX_BODY,
                 connections: env_or("TACIT_NODE_CONNECTIONS", d.connections).max(1),
                 connections_per_peer: env_or("TACIT_NODE_CONNECTIONS_PER_CLIENT", d.connections_per_peer).max(1),
