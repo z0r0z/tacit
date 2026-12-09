@@ -7,8 +7,9 @@ to. Everything here is a leader setting on the Render service, changed without a
 
 | Setting | Launch value | Why |
 |---|---|---|
-| `MIN_TIP_ETH`, `MIN_TIP_TAC`, `MIN_TIP_DAI`, `MIN_TIP_WSTETH` | `0` | No floor: a spend pays its share of the block and no more |
-| Deposit-only spends | tip-free (built in) | Getting in costs only the deposit's own gas |
+| `MIN_TIP_ETH` | `88000` (0.00088 ETH) | The least a spend that touches a note tips: half the suggested tip at 1.1 gwei (176,220 units, 0.00176 ETH). A cheaper spend is refused with the floor named. See "Gas drain" below |
+| `MIN_TIP_DAI`, `MIN_TIP_WSTETH`, `MIN_TIP_TAC` | `MIN_TIP_ETH` × the asset's `PRICE_*`, rounded up, set with each price refresh | The same worth in each asset. At 3,000 DAI and 0.85 wstETH per ETH: `264000000` and `74800`. TAC uses the half-rate `PRICE_TAC`, so its floor is half as many TAC as the market rate gives |
+| Deposit-only spends | tip-free (built in) | Getting in costs only the deposit's own gas. The floor applies to every spend that also spends a note, so a deposit cannot carry a free spend |
 | `PRICE_DAI`, `PRICE_WSTETH` | market, refreshed daily | These tips are sold to pay gas |
 | `PRICE_TAC` | **half the market rate** (TAC per ETH × 0.5), refreshed daily | TAC tips are kept, never sold: a spend tipping in TAC pays half, so TAC is the cheapest way to use v2 and every TAC tip stays with the protocol |
 | `FEE_BATCH` | `16` (default) | The tip assumes a full block; the leader carries the difference while blocks are emptier |
@@ -20,10 +21,40 @@ to. Everything here is a leader setting on the Render service, changed without a
 |---|---|---|
 | `BATCH_GWEI` | `0` (default) | Batch at any gas price |
 | `BATCH_TARGET` | `4` (default) | A block waits for four spends... |
-| `BATCH_WAIT_SECS` | `90` (default) | ...or 90 seconds, whichever comes first |
+| `MIN_SPENDS` | `4` | ...and never builds for fewer, until one has waited `MAX_WAIT_SECS` |
+| `MAX_WAIT_SECS` | `900` | A lone spend waits at most 15 minutes for company, then gets its own block (within the budget below) |
+| `BATCH_WAIT_SECS` | `90` (default) | Applies to a block that has its `MIN_SPENDS`; a lone spend's wait is `MAX_WAIT_SECS` |
 
 At today's gas a block below about 13 spends costs the leader more than its tips. Batching to four roughly halves that launch
-subsidy without charging users more. Raise `BATCH_TARGET` to spend less; lower it for faster blocks.
+subsidy without charging users more. With `MIN_SPENDS` at 4 the longest a user waits alone is 15 minutes, and the most blocks a
+single sender can make the leader build is one per 15 minutes (96 a day) instead of one per 90 seconds (960 a day).
+
+## Gas drain: what the leader pays out of its own pocket
+
+A block costs the leader `FEE_BLOCK_GAS` (20.4M) at the base fee plus its tip, before proving: 0.0224 ETH at 1.1 gwei (0.0204 ETH for each gwei of base
+fee and tip). The tips of the spends in it are what pays that back. Three settings and a node limit keep
+a stranger from making the leader pay for blocks that tip next to nothing; the launch values:
+
+| Setting | Launch value | What it does |
+|---|---|---|
+| `SUBSIDY_BUDGET_WEI` | `250000000000000000` (0.25 ETH a day) | A block whose spends' tips (as the leader values them, `readyWorth` on the node's `/mempool`) cover its landing cost is always built. One that does not draws its shortfall on this budget over a sliding 24 hours and is not built once the budget is spent: the leader says `notBuilt` in its log and waits until the day's spending falls out of the window or the waiting tips grow. About 11 blocks that tip nothing at 1.1 gwei. A forced entry that is due is built whatever the budget says (a chain nothing lands on opens its exodus), and counts against it. The count restarts with the process |
+| `MIN_BALANCE_WEI` | `500000000000000000` (0.5 ETH) | The leader builds nothing while its wallet holds less. About five times the wallet check for one landing at 1 gwei (`LAND_GAS` 45M at twice the base fee and the tip: 0.1 ETH), so the wallet is stopped before a landing it cannot pay half way. Refill it, or the leader stays idle (blocks already proven still land) |
+| `PAUSE_FILE` (default `ARCHIVE_DIR/PAUSE`) or `LEADER_PAUSED=1` | not set | The kill switch: while the file exists (or the variable is `1`) the leader builds no block. A block already proven is still landed and exits are still paid. `touch` the file to stop, delete it to resume |
+| node `TACIT_NODE_PENDING_PER_CLIENT` | `8` (code default 16) | How many spends one client address may have waiting; the next is refused until one lands |
+| node `TACIT_NODE_SUBMITS_PER_HOUR` | `60` (code default 120) | Spends one client address may submit in an hour, each checked, proof and all, before it can be refused |
+
+What this leaves. Before: `MIN_TIP_*` at 0 and a block after 90 seconds for one waiting spend let one cheap spend per 90 seconds cost the leader a
+full block each: a spend could tip nothing against 0.0224 ETH of block cost, an amplification the audit's reviewer put at about 2,000 times
+what the spend paid. Now each spend that touches a
+note pays at least 0.00088 ETH, so a lone one funds 3.9% of its block (about 25 times its cost) and four funding one block pay 15.7% (about
+6 times); and whatever the amplification, the leader's loss is capped at the daily budget. Deposit-only spends still tip nothing by design and
+draw on the same budget. A sender with many addresses can still spend the whole budget: the cost is the budget a day, after which blocks
+pay for themselves or wait, so honest spends that tip the suggested amount keep landing (their tips cover a block as soon as about 16 of them
+wait) and tip-free deposits wait for the budget to roll. Watch the `notBuilt` lines and the wallet balance; raise the budget only with a
+reason.
+
+Set `MIN_TIP_*` again whenever the gas level moves for good: the floor is a number, not a function of the base fee. At a base fee ten times
+higher the suggested tip is ten times higher and the floor is a smaller part of it; the budget is what holds then.
 
 ## Where the value goes
 
