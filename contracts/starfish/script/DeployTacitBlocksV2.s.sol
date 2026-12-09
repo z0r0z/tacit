@@ -341,7 +341,7 @@ contract DeployTacitBlocksV2 is Script {
         checkZirenKernelPlaces(c.shrink, c.places);
         checkZirenParts(c.shrink, c.places);
         verifyDeployment(c, d);
-        console2.log("every contract is the pinned code run with the inputs given, and holds them (its genesis storage is checked by deploy, at genesis, and not here: a CREATE3 address commits to no init code)");
+        console2.log("every contract is the pinned code run with the inputs given, and holds them (genesis storage is checked only by deploy, at genesis, and only in part: read the creation transaction)");
     }
 
     /// @notice That what `d` names is what `c` deploys: each contract's runtime code is what its creation code (checked against
@@ -389,10 +389,12 @@ contract DeployTacitBlocksV2 is Script {
         require(address(d.zap.CHAIN()) == address(ch) && address(d.zap.PERMIT2()) == c.permit2, "zap: not the chain and Permit2 given");
     }
 
-    /// @notice That the chain just deployed holds exactly the storage its constructor writes, and nothing else: its first 80 storage
+    /// @notice That the chain just deployed holds the storage its constructor writes, as far as this reads it: its first 80 storage
     ///         slots are what they are after its constructor ran from empty (so no init code of a deployer's wrote more, as a CREATE3
     ///         address, which depends on the salt and not the init code, would not show), it stands at genesis (no block, entry,
-    ///         deposit, credit, successor, drop or caps change), holds the caps given and no value at all. Run by `deploy`, which
+    ///         deposit, credit, successor, drop or caps change), holds the caps given and no ETH (and on mainnet no TAC, DAI or wstETH).
+    ///         Mapping entries are NOT checked (only the slots, these getters, the caps and the balances): outsiders who need more
+    ///         must read the creation transaction itself. Run by `deploy`, which
     ///         can say what the creation was; later the chain has moved on and `check` cannot.
     function checkGenesis(Config memory c, Deployed memory d) public {
         TacitBlocksV2 ch = d.chain;

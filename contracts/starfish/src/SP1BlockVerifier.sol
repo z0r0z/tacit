@@ -32,6 +32,8 @@ contract SP1BlockVerifier is IBlockVerifier {
 
     constructor(ISP1Verifier sp1, bytes32 programVKey) {
         bytes memory code = address(sp1).code;
+        // the scan reads the code's bytes, so it can fail closed on a verifier whose metadata holds a JUMPDEST (0x5b) followed by
+        // 0xf2, 0xf4 or 0xff: the deploy rehearsal against the real verifier must pass
         // contract code, not an EIP-7702 delegation (which its account could point elsewhere) and no DELEGATECALL, CALLCODE or
         // SELFDESTRUCT in it that can run: no proxy can swap what it runs and it cannot remove itself
         if (code.length == 0 || programVKey == bytes32(0)) revert BadProgram();

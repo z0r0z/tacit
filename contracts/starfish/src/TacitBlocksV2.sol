@@ -178,7 +178,8 @@ contract TacitBlocksV2 {
     /// @notice The empty note tree's root the chain began from (its genesis state's), part of the runtime code: a deployment whose
     ///         code hash matches the published one began from the root published with it. Its other genesis storage (caps, balances,
     ///         pending entries) is not part of the code, and a CREATE3 address commits to no init code: the deploy script checks
-    ///         it at genesis (`checkGenesis`), and a later `check` cannot.
+    ///         part of it at genesis (`checkGenesis`: the first 80 slots, getters, caps and zero balances, not mapping entries), and a
+    ///         later `check` cannot: outsiders must read the creation transaction.
     bytes32 public immutable EMPTY_NOTE_ROOT;
     /// @notice The TAC the chain started with.
     address public immutable TAC;
@@ -654,6 +655,10 @@ contract TacitBlocksV2 {
     ///         a deposit from any other once a block takes it in, and the block program knows nothing of the switch): the TAC cap
     ///         bounds it, so set the cap to zero ahead of the switch, wait for its change to show in every block's time (TIME_WINDOW),
     ///         land past any forced entry, reclaim what is pending and switch.
+    ///         Availability limit, not a loss of funds: `switchTac` needs pending TAC at zero, and a stranger can delay it by `force`ing
+    ///         an unreadable entry for a TAC deposit of its own (`reclaim` reverts `DepositQueued` while that entry is ahead of the
+    ///         chain). The remedy is an atomic land-then-reclaim bundle, or waiting for the pass-over (after `skipWait`, 7, 14 or
+    ///         28 days) or the exodus freeze (the fourth pass-over). Minting for pending deposits was refused: it is unbacked supply.
     function switchTac() external onlyGovernance nonReentrant {
         if (tacToken != TAC) revert Switched();
         // pending TAC counts nothing against any cap, so a supply that covered it would mint what a forger parked there ahead of

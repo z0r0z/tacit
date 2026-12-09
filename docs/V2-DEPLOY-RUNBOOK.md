@@ -98,3 +98,11 @@ house leader key, and `FROM_BLOCK` = the deploy block.
 
 Land the first block within days, never near the 30-day mark: until a block lands, one junk forced entry could freeze the chain.
 Then announce.
+
+## TAC switch (`switchTac`)
+
+`switchTac` needs pending TAC at zero. Set the TAC cap to zero, wait TIME_WINDOW, land past any forced entry, reclaim what is pending, then switch. A stranger can delay it by `force`ing a poisoned TAC deposit of its own (`reclaim` reverts `DepositQueued` while that entry is ahead of the chain); the remedy is an atomic land-then-reclaim bundle, or waiting for the pass-over (7, 14 or 28 days) or the exodus freeze. This is an availability limit, not a loss of funds; minting for pending deposits was refused because it is unbacked supply.
+
+`checkGenesis` (run by `deploy`) reads only the first 80 storage slots, the genesis getters, the caps and the balances; mapping entries are not checked, so outsiders must read the creation transaction.
+
+The SP1 leg's code scan reads bytes and can fail closed on a verifier whose metadata holds 0x5b followed by 0xf2, 0xf4 or 0xff; the deploy rehearsal against the real verifier must pass.
