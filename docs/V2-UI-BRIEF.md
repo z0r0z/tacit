@@ -39,10 +39,10 @@ Full spec: `docs/TACITBLOCKS-V2.md` (read "What it is", "Changed", "Forced spend
   it would fall to a quantum computer with it. The spec's "The wallet" section has the rule; in short:
   - passkey: the root is the PQ ID root, the passkey's PRF output for `CHAIN_SALT` (`prf-wallet.js`), asked for in the same prompt;
   - a wallet's signature of the identity message (`evm-wallet.js`): the root is `signatureRoot(sig)`, taken before the signature's
-    bytes are cleared. Offer such users a passkey later ("make your account quantum-safe"); the wallet then moves their notes to the
+    bytes are cleared. Offer such users a passkey later ("move to a passkey"; do not call a wallet-signature account quantum-safe: its keys rest on the Ethereum signature, see `docs/QUANTUM-STATUS.md`); the wallet then moves their notes to the
     passkey's keys.
   - A new user's sign-up offers the passkey first and the wallet signature second: with no earlier money to bring, they can start
-    quantum-safe.
+    on a passkey, whose keys do not rest on an Ethereum signature.
 - **Addresses.** A v2 address is long: `tacit2:` and 2,508 hex characters, because it carries a post-quantum key. Its short form,
   `tacit2:` and 64 hex characters (`shortAddress`), is what people see, copy, read out and put in name records. A sender's wallet
   fetches the whole address for a short one and checks it (`shortAddressMatches`); a mistyped short address matches nothing and can't
