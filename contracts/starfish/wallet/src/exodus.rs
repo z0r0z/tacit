@@ -320,15 +320,16 @@ impl Wallet {
         Ok(bind_call(&bind, &nk, &to))
     }
 
-    /// The wallet's notes an exodus pays out: unspent, worth something. Their nullifiers are what `low` is asked for.
+    /// The wallet's notes an exodus asks the chain about: every one worth something, whatever a node's nullifier lists said (a lying
+    /// node could mark a note spent). Their nullifiers are what `low` is asked for; only the frozen tree says which are spent.
     pub fn exodus_notes(&self) -> impl Iterator<Item = &Note> {
-        self.notes().iter().filter(|n| n.spent.is_none() && n.value > 0)
+        self.notes().iter().filter(|n| n.value > 0)
     }
 
     /// Each unspent note's exit against the frozen state, `low` giving the nullifier tree's record below each note's nullifier. The
     /// wallet must have scanned exactly to the frozen state (its tree at the frozen root and count), and each record must show its
-    /// nullifier absent from the frozen nullifier tree: a nullifier with no such record was spent in a block the wallet has not
-    /// scanned.
+    /// nullifier absent from the frozen nullifier tree. A note with no record, or a record that does not show its nullifier absent, is
+    /// left out: its nullifier is in the frozen tree, so the chain spent it (a bad record cannot make a note exit, only skip one).
     pub fn exodus_exits(&self, frozen: &Frozen, mut low: impl FnMut(&[u8; 32]) -> Option<NfLow>) -> Result<Vec<Exit>, String> {
         let tree = self.tree();
         if tree.len != frozen.note_count || word_of(&tree.root) != frozen.note_root {
@@ -336,9 +337,9 @@ impl Wallet {
         }
         let mut out = vec![];
         for n in self.exodus_notes() {
-            let w = low(&n.nullifier).ok_or_else(|| format!("no record shows the nullifier of the note at {} absent: spent in a block not scanned?", n.position))?;
+            let Some(w) = low(&n.nullifier) else { continue };
             if !nf_absent(&frozen.nf_root, frozen.nf_size, &n.nullifier, &w) {
-                return Err(format!("the record given for the note at {} does not show its nullifier absent from the frozen tree", n.position));
+                continue;
             }
             out.push(Exit::of(n, w));
         }

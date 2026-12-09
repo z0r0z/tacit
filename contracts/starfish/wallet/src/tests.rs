@@ -1012,7 +1012,7 @@ fn a_revealed_bind_key_spends_nothing() {
     let (bind, nk) = (digest_of(&bk).unwrap(), digest_of(&nk).unwrap());
     assert_eq!(nk, nullifier_key(&alice.keys.secret));
     assert_ne!(word_of(&alice.keys.secret), word_of(&nk));
-    let n = alice.exodus_notes().next().unwrap();
+    let n = alice.exodus_notes().find(|n| n.spent.is_none()).unwrap();
     let root = digest_of(&frozen.note_root).unwrap();
     let st = Statement::of(&[None, None], &[None, None], root, [F::ZERO; 8], F::from_u32(n.asset), 0, n.value, 0);
     let spend_with = |spend: Digest| {
@@ -1042,12 +1042,20 @@ fn an_exodus_needs_the_frozen_state_and_true_witnesses() {
         behind.scan(b).unwrap();
     }
     assert!(behind.exodus_exits(&frozen, |nf| x.leader.nfs.absent(nf)).unwrap_err().contains("not the frozen one"));
-    assert!(alice.exodus_exits(&frozen, |_| None).unwrap_err().contains("no record"));
-    assert!(alice.exodus_exits(&frozen, |nf| x.nfs_one.absent(nf)).unwrap_err().contains("does not show"));
+    // no record or a bad one leaves a note out (never fails the batch, never lets it exit)
+    assert!(alice.exodus_exits(&frozen, |_| None).unwrap().is_empty());
+    assert!(alice.exodus_exits(&frozen, |nf| x.nfs_one.absent(nf)).unwrap().is_empty());
     let spent = alice.notes().iter().find(|n| n.spent.is_some()).unwrap();
-    assert!(alice.exodus_exits(&frozen, |_| Some(below(&x.leader.nfs, &spent.nullifier))).unwrap_err().contains("does not show"));
+    assert!(alice.exodus_exits(&frozen, |_| Some(below(&x.leader.nfs, &spent.nullifier))).unwrap().is_empty());
+    // one note without a record is skipped, the rest still exit
+    let all = alice.exodus_exits(&frozen, |nf| x.leader.nfs.absent(nf)).unwrap();
+    let first = all[0].nullifier;
+    let rest = alice.exodus_exits(&frozen, |nf| if *nf == first { None } else { x.leader.nfs.absent(nf) }).unwrap();
+    assert_eq!(rest.len() + 1, all.len());
+    // a note a node's lists marked spent is still asked about
+    assert!(alice.exodus_notes().count() > alice.notes().iter().filter(|n| n.spent.is_none() && n.value > 0).count());
     // a witness for the nullifier just past another, or a record past it, shows nothing
-    let n = alice.exodus_notes().next().unwrap();
+    let n = alice.exodus_notes().find(|n| n.spent.is_none()).unwrap();
     let mut w = x.leader.nfs.absent(&n.nullifier).unwrap();
     w.index += 1;
     assert!(!nf_absent(&frozen.nf_root, frozen.nf_size, &n.nullifier, &w));
