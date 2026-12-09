@@ -1,6 +1,6 @@
 {
-  "tacit": "fc06a10af2c275290882acf36c9d2db492f6eb6c",
-  "ziren": "d639ec4a8ee1726dc336446290872f045ba1ecfa",
+  "tacit": "c04d14c19557d446b238364cfff8e128645e3aea",
+  "ziren": "7b8ba2963f8388ffa4d563ad05360007eb374665",
   "scope": "Defaults at lsh=21; mathematical source formulas, not deployed artifacts or protocol security.",
   "precision_decimal_digits": 100,
   "queries": [
@@ -800,8 +800,8 @@
     }
   ],
   "known_differences": [
-    "Pinned final-mix cap is 14; test setting 20 does not lower it.",
-    "floor_bits(51)=1579 is below the true floor1580.",
+    "Round-one final-mix regression and floor_bits documentation are fixed at this pin.",
+    "leaf_guess_bits is one component, not the complete simulation error.",
     "params.py legacy batching and union claims are not certified."
   ]
 }

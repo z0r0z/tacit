@@ -28,7 +28,7 @@ def tool(name: str) -> str:
     found = shutil.which(name)
     if found:
         return found
-    extra = Path.home() / (".cargo/bin" if name == "rustc" else ".elan/bin") / name
+    extra = Path.home() / (".cargo/bin" if name in ("rustc", "cargo") else ".elan/bin") / name
     if extra.is_file():
         return str(extra)
     raise SystemExit(f"{name} not found; install the pinned toolchains first")
@@ -120,7 +120,7 @@ def run() -> None:
         if r != l:
             raise AssertionError(f"mismatch at case {index}: {cases[index]}, Rust={r}, Lean={l}")
     result = {
-        "source_commit": "fc06a10af2c275290882acf36c9d2db492f6eb6c",
+        "source_commit": "c04d14c19557d446b238364cfff8e128645e3aea",
         "source": "contracts/starfish/block/src/lib.rs",
         "source_sha256": hashlib.sha256(text.encode()).hexdigest(),
         "extracted_harness_sha256": hashlib.sha256(model.encode()).hexdigest(),

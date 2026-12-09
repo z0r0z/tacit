@@ -119,4 +119,4 @@ The final mix uses degree 58, domain 2^18: numerical raw bits **116.390452461057
 | 9 | 1066 | 143 | 12285 |
 | 10 | 1161 | 143 | 13055 |
 
-The leaf-count census is 13,893,632 (ceiling log₂ = 24). At 2^64 oracle queries the source formula returns 252 bits for one main stripe and 1,244 bits for three. These arithmetic outputs do not establish leaf entropy, simulation security or a quantum claim.
+The leaf-guessing component census is 13,893,632 (ceiling log₂ = 24). At 2^64 oracle queries the source formula returns 252 bits for one main stripe and 1,244 bits for three. These arithmetic outputs do not establish leaf entropy, simulation security or a quantum claim.

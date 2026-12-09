@@ -1,0 +1,94 @@
+{
+  "Tacit.MerkleRefinement.tree_ext": {
+    "statement": "A complete binary tree is determined by all of its leaves.",
+    "source": "[block/src/lib.rs:272–278](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L272-L278), [block/src/nf_tree.rs:36–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L36-L69)"
+  },
+  "Tacit.MerkleRefinement.leftIndex_injective": {
+    "statement": "Distinct parent indices have distinct even-child indices.",
+    "source": "[block/src/lib.rs:272–278](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L272-L278), [block/src/nf_tree.rs:36–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L36-L69)"
+  },
+  "Tacit.MerkleRefinement.rightIndex_injective": {
+    "statement": "Distinct parent indices have distinct odd-child indices.",
+    "source": "[block/src/lib.rs:272–278](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L272-L278), [block/src/nf_tree.rs:36–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L36-L69)"
+  },
+  "Tacit.MerkleRefinement.leftIndex_ne_rightIndex": {
+    "statement": "An even child index never equals an odd child index.",
+    "source": "[block/src/lib.rs:272–278](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L272-L278), [block/src/nf_tree.rs:36–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L36-L69)"
+  },
+  "Tacit.MerkleRefinement.parentIndex_left": {
+    "statement": "Dividing an even child index by two recovers its parent.",
+    "source": "[block/src/lib.rs:272–278](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L272-L278), [block/src/nf_tree.rs:36–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L36-L69)"
+  },
+  "Tacit.MerkleRefinement.parentIndex_right": {
+    "statement": "Dividing an odd child index by two recovers its parent.",
+    "source": "[block/src/lib.rs:272–278](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L272-L278), [block/src/nf_tree.rs:36–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L36-L69)"
+  },
+  "Tacit.MerkleRefinement.siblingIndex_left": {
+    "statement": "The sibling of an even child is its paired odd child.",
+    "source": "[block/src/lib.rs:272–278](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L272-L278), [block/src/nf_tree.rs:36–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L36-L69)"
+  },
+  "Tacit.MerkleRefinement.siblingIndex_right": {
+    "statement": "The sibling of an odd child is its paired even child.",
+    "source": "[block/src/lib.rs:272–278](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L272-L278), [block/src/nf_tree.rs:36–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L36-L69)"
+  },
+  "Tacit.MerkleRefinement.index_as_child": {
+    "statement": "Every in-range index is exactly an even or odd child of an in-range parent.",
+    "source": "[block/src/lib.rs:272–278](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L272-L278), [block/src/nf_tree.rs:36–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L36-L69)"
+  },
+  "Tacit.MerkleRefinement.update_same": {
+    "statement": "A leaf update writes the requested value at its selected index.",
+    "source": "[block/src/lib.rs:272–278](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L272-L278), [block/src/nf_tree.rs:36–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L36-L69)"
+  },
+  "Tacit.MerkleRefinement.update_other": {
+    "statement": "A leaf update leaves every other index unchanged.",
+    "source": "[block/src/lib.rs:272–278](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L272-L278), [block/src/nf_tree.rs:36–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L36-L69)"
+  },
+  "Tacit.MerkleRefinement.update_identity": {
+    "statement": "Writing a leaf’s existing value leaves the complete tree unchanged.",
+    "source": "[block/src/lib.rs:272–278](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L272-L278), [block/src/nf_tree.rs:36–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L36-L69)"
+  },
+  "Tacit.MerkleRefinement.parents_update_left": {
+    "statement": "An even-leaf replacement changes exactly its parent hash, with the genuine right sibling.",
+    "source": "[block/src/lib.rs:272–278](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L272-L278), [block/src/nf_tree.rs:36–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L36-L69)"
+  },
+  "Tacit.MerkleRefinement.parents_update_right": {
+    "statement": "An odd-leaf replacement changes exactly its parent hash, with the genuine left sibling.",
+    "source": "[block/src/lib.rs:272–278](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L272-L278), [block/src/nf_tree.rs:36–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L36-L69)"
+  },
+  "Tacit.MerkleRefinement.path_length": {
+    "statement": "A genuine sibling path has exactly one element per tree level.",
+    "source": "[block/src/lib.rs:272–278](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L272-L278), [block/src/nf_tree.rs:36–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L36-L69)"
+  },
+  "Tacit.MerkleRefinement.rootOf_update": {
+    "statement": "At arbitrary height, source rootOf over genuine old siblings equals the root after replacing that leaf.",
+    "source": "[block/src/lib.rs:272–278](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L272-L278), [block/src/nf_tree.rs:36–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L36-L69)"
+  },
+  "Tacit.MerkleRefinement.rootOf_genuine_path": {
+    "statement": "The genuine leaf and sibling path reconstruct the actual complete-tree root.",
+    "source": "[block/src/lib.rs:272–278](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L272-L278), [block/src/nf_tree.rs:36–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L36-L69)"
+  },
+  "Tacit.MerkleRefinement.nfInsert_genuine_paths": {
+    "statement": "The original predecessor path and the post-predecessor empty-slot path derive every verifier root check and its final updated root.",
+    "source": "[block/src/lib.rs:325–347](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L325-L347), [block/src/nf_tree.rs:36–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L36-L69)"
+  },
+  "Tacit.MerkleRefinement.bound_record_leaf": {
+    "statement": "An occupied leaf in a bound complete tree equals its indexed record hash.",
+    "source": "[block/src/lib.rs:272–278](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L272-L278), [block/src/nf_tree.rs:36–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L36-L69)"
+  },
+  "Tacit.MerkleRefinement.bound_empty_leaf": {
+    "statement": "An unoccupied leaf in a bound complete tree is the literal zero digest.",
+    "source": "[block/src/lib.rs:272–278](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L272-L278), [block/src/nf_tree.rs:36–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L36-L69)"
+  },
+  "Tacit.MerkleRefinement.twoWrites_preserves_record_binding": {
+    "statement": "Predecessor replacement plus append preserves the full leaf-by-leaf correspondence with insertRecords.",
+    "source": "[block/src/lib.rs:325–347](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L325-L347), [block/src/nf_tree.rs:36–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L36-L69)"
+  },
+  "Tacit.MerkleRefinement.nfInsert_record_root": {
+    "statement": "Genuine indexed-record openings derive both the returned nf_insert root and the updated complete-tree/record-array binding.",
+    "source": "[block/src/lib.rs:325–347](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L325-L347), [block/src/nf_tree.rs:36–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L36-L69)"
+  },
+  "Tacit.MerkleRefinement.genuine_insert_refines_abstract": {
+    "statement": "A genuine insertion simultaneously derives the verifier result, new root/array binding, ordered uniqueness, and abstract spent-key insertion, without assuming freshness.",
+    "source": "[block/src/lib.rs:325–347](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L325-L347), [block/src/nf_tree.rs:36–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L36-L69)"
+  }
+}

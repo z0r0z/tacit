@@ -1,0 +1,10 @@
+{
+  "source": "contracts/starfish/spend/src/lib.rs",
+  "source_sha256": "e68d64965d6752a8d5038cb954f62efee714832203e623a41e8608df6e529087",
+  "extracted_function_sha256": "3d8c2ecaec44756abbf198146477d63f2e0ba4798eeafdcb5283622eadb72895",
+  "rows": 128,
+  "columns": 14,
+  "comparisons": 1792,
+  "mismatches": [],
+  "scope": "Verbatim Rust layout control flow vs Lean layout; signed F constants adapter; excludes chip/field/runtime refinement."
+}

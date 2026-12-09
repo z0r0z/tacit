@@ -1,4 +1,4 @@
-import Std
+import Tacit.ApplicationHash
 
 /-!
 # Research interfaces, deliberately uninhabited by this project
@@ -16,19 +16,15 @@ are sufficient.
 -/
 namespace Tacit.Obligations
 
-abbrev Cell := Fin 2130706433
-abbrev PermState := Fin 16 → Cell
-abbrev Digest := Fin 8 → Cell
+abbrev Cell := Tacit.ApplicationHash.Cell
+abbrev PermState := Tacit.ApplicationHash.PermState
+abbrev Digest := Tacit.ApplicationHash.Digest
+abbrev Permutation := Tacit.ApplicationHash.Permutation
 
-structure Permutation where
-  forward : PermState → PermState
-  inverse : PermState → PermState
-  leftInverse : ∀ x, inverse (forward x) = x
-  rightInverse : ∀ x, forward (inverse x) = x
-
-/-- B1's actual function, matching kb31_poseidon2.rs:73-80, not an independent RO. -/
-def feedForward (p : Permutation) (x : PermState) : Digest :=
-  fun i => p.forward x ⟨i.val, by omega⟩ + x ⟨i.val, by omega⟩
+/-- The actual shared application/PCS feed-forward construction. Its ideal-
+permutation bound remains the obligation below; this alias uses the definition
+in ApplicationHash rather than a second independent function. -/
+abbrev feedForward := Tacit.ApplicationHash.feedForward
 
 structure RationalBound where
   numerator : Nat

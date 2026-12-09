@@ -3,14 +3,16 @@ import Std
 /-!
 # Exact security-accounting certificates (A4)
 
-Hand-written transcription of Ziren `d639ec4a8ee1726dc336446290872f045ba1ecfa`:
+Hand-written transcription of Ziren `7b8ba2963f8388ffa4d563ad05360007eb374665`:
 `zk_budget.rs`, `whir/zk.rs`, `whir/jagged.rs`, `whir/compact_params.rs`;
-and Tacit `fc06a10af2c275290882acf36c9d2db492f6eb6c` `fv/ziren/params.py`.
+and Tacit `c04d14c19557d446b238364cfff8e128645e3aea` `fv/ziren/params.py`.
 
 These are integer certificates for explicitly stated rational/radical error
 expressions. They do NOT prove that a cryptographic experiment has those error
 probabilities, the floating-point implementation refines these expressions, or
-arbitrary environment-overridden schedules satisfy the same bounds. The
+arbitrary environment-overridden schedules satisfy the same bounds.
+`ResolverFixtures.lean` separately certifies observed resolver outputs at
+heights 4..26, with its precise scope and one below-112 fold made explicit. The
 algebraic translation from the paper's real logarithms/radicals is documented
 in `validation/security_notes.md`; real-analysis equivalence is not formalized.
 All closed computations use kernel `decide`, never `native_decide`.
@@ -111,7 +113,8 @@ def finalMixPow (finalPow : Nat) : Nat := min finalPow 14
 
 theorem final_mix_cap : finalMixPow 27 = 14 := by decide
 
-/-- Exposes a stale regression test: setting 20 is not a shorter capped grind. -/
+/-- Historical regression witness: setting 20 is not a shorter capped grind.
+The actual regression test is fixed at the round-two Ziren pin. -/
 theorem stale_final_mix_test : finalMixPow 20 = finalMixPow 27 := by decide
 
 theorem genuinely_shorter_mix : finalMixPow 13 < finalMixPow 27 := by decide
@@ -402,8 +405,12 @@ def privateLeafBits (mainStripes : Nat) : Nat :=
 
 def privateLeaves : Nat := 2^23+2^22+2^20+2^18
 
-def simulationBits (mainStripes : Nat) : Nat :=
+def leafGuessBits (mainStripes : Nat) : Nat :=
   privateLeafBits mainStripes - (64 + ceilLog2 privateLeaves)
+
+/-- Compatibility name retained from round one. This is ONLY the leaf-guess
+component; it is not the whole simulation error. -/
+abbrev simulationBits := leafGuessBits
 
 /-- Exact finite census used by zk_budget.rs's own tests (interactions1..10,
 max rows20, main stripes3, total stripes6), now kernel checked. -/
@@ -412,6 +419,8 @@ theorem budget_test_census :
       decide (maskSoundnessBits 20 (i+1) 4 ≥ 140 ∧
         maskCellsUsed 20 (i+1) 6 ≤ 2^14)) = true := by decide
 
+/-- Historical theorem name; the certified expression is the renamed
+source leaf_guess_bits component only, not a complete simulation bound. -/
 theorem simulation_census :
     privateLeaves = 13893632 ∧ ceilLog2 privateLeaves = 24 ∧
     simulationBits 1 = 252 ∧ simulationBits 3 = 1244 := by decide
