@@ -3,6 +3,10 @@
 #
 #   programs/pins.sh sp1   [--write]   SP1 6.10 (`sp1up`), protoc, rustup's nightly-2026-03-04
 #   programs/pins.sh ziren [--write]   Ziren's guest toolchain at main d991994c (`zkmup`, release 20260917), nightly-2026-09-17; the host's SDK is our fork at c7e7058 (Cargo.toml)
+#   programs/pins.sh ziren-entry <program.json> [--write]
+#                                      the Ziren shrink entry's baked application key (`public_binding.application` of the generator's
+#                                      compiled program, Ziren's koalabears_to_bn254) is the block program's key (`ziren.program_vkey`);
+#                                      it refuses an entry built over any other program (--write records it as `ziren.entry_application`)
 #   programs/pins.sh ziren-zk <fork tree> [<compressed proof dir>]
 #                                      the zk leg's shrink (our Ziren fork, pins.json `ziren_zk`: commit, git tree, toolchain): builds
 #                                      it with e2e/zk/build-zk-fork.sh, which refuses any other tree; given a `prove_input prove`
@@ -23,7 +27,7 @@
 set -euo pipefail
 # the Ziren host's gnark library is built with Go
 [ -d /usr/local/go/bin ] && export PATH="/usr/local/go/bin:$PATH"
-leg=${1:?usage: pins.sh sp1|ziren [--write] | ziren-zk <fork tree> [<compressed proof dir>]}
+leg=${1:?usage: pins.sh sp1|ziren [--write] | ziren-entry <program.json> | ziren-zk <fork tree> [<compressed proof dir>]}
 write=${2:-}
 here=$(cd "$(dirname "$0")" && pwd)
 starfish=$(dirname "$here")
@@ -32,6 +36,30 @@ ROOT=/tmp/tacit-v2-guests
 if [ -n "${PINS_ROOT:-}" ] && [ "$PINS_ROOT" != "$ROOT" ]; then
   echo "pins.sh: PINS_ROOT=$PINS_ROOT refused: the pins reproduce only at $ROOT (the path is built into the program); unset it" >&2
   exit 2
+fi
+if [ "$leg" = ziren-entry ]; then
+  python3 -I - "$here/pins.json" "${2:?the compiled program.json of the generator}" "${3:-}" <<'PY'
+import json, sys
+path, prog, write = sys.argv[1:4]
+words = json.load(open(prog))["metadata"]["public_binding"]["application"]
+assert len(words) == 8 and all(0 <= w < 2**31 for w in words), "public_binding.application: not 8 koalabear words"
+acc = 0
+for w in words:
+    acc = acc * 2**31 + w
+got = "0x" + acc.to_bytes(32, "big").hex()
+pins = json.load(open(path))
+want = pins["ziren"]["program_vkey"]
+print(f"ziren-entry: baked application key {got}, pinned program key {want}")
+if got != want:
+    sys.exit("ziren-entry: the entry is built over another program than the pinned block program")
+if write == "--write":
+    pins["ziren"]["entry_application"] = got
+    line = lambda d: "{ " + ", ".join(f'"{k}": {json.dumps(v)}' for k, v in d.items()) + " }"
+    with open(path, "w") as f:
+        f.write("{\n" + ",\n".join(f'  "{k}": {line(v)}' for k, v in pins.items()) + "\n}\n")
+print("ziren-entry: matches")
+PY
+  exit 0
 fi
 if [ "$leg" = ziren-zk ]; then
   bin=$("$starfish/e2e/zk/build-zk-fork.sh" "${2:?the fork tree}" "$ROOT/ziren-zk" | tail -1)
