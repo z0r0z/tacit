@@ -260,7 +260,17 @@ contract V2Handler is Test {
     }
 
     /// A reclaim of a record made here, for its refund address or, now and then, another (for which none may be kept).
+    /// A caller the fuzzer may pick: one of the actors, or a stranger that no CREATE2 box can sit at. A counterfactual box is funded but
+    /// undeployed, so nobody can send a transaction from it; pranking as one bumps its nonce and a later box creation hits CreateCollision.
+    function _caller(address c) internal view returns (address) {
+        for (uint256 i; i < actors.length; ++i) {
+            if (actors[i] == c) return c;
+        }
+        return address(uint160(uint256(keccak256(abi.encode("stranger", c)))));
+    }
+
     function reclaim(uint256 i, uint256 jump, address caller, uint256 other) external {
+        caller = _caller(caller);
         if (deps.length == 0) return;
         _warp(jump % 3 == 0 ? bound(jump, 0, 8 days) : 0);
         Dep memory e = deps[i % deps.length];
@@ -551,6 +561,7 @@ contract V2Handler is Test {
 
     /// A withdrawal to an actor, or (refused) to a dead end, which keeps whatever exits credit it.
     function withdraw(uint256 who, uint256 assetN, address caller, uint256 toKind) external {
+        caller = _caller(caller);
         uint256 a = assetN % 4;
         address to = toKind % 6 == 0 ? deadEnds()[(toKind / 6) % 5] : actors[who % actors.length];
         if (_deadEnd(to)) {
@@ -614,6 +625,7 @@ contract V2Handler is Test {
     }
 
     function drop(address caller) external {
+        caller = _caller(caller);
         uint8 disabled = chain.disabled();
         uint256 enabled = (disabled & 1 == 0 ? 1 : 0) + (disabled & 2 == 0 ? 1 : 0);
         bool ok = dropping != 0 && time >= dropAt && enabled >= 2 && !(dropping == 1 && !stuckNow());
