@@ -386,8 +386,8 @@ export class Wallet {
     }
     /**
      * The `commit` call for every deployment the seed's notes are on, as a JSON array of { chainId, to, data }: send each on chain
-     * `chainId` to the landing contract `to` (this wallet's first). `elsewhere` is the other deployments, 28 bytes each: the chain
-     * id (u64, big-endian) and the landing contract. Every one must be mined before binding on any (`exodusBindCall` checks).
+     * `chainId` to the landing contract `to` (this wallet's first). `elsewhere` is the other deployments, 108 bytes each: the chain
+     * id (u64, big-endian), the landing contract and the tokens its `bind` refuses a payout to. Every one must be mined before binding on any (`exodusBindCall` checks).
      * @param {Uint8Array | number[]} to
      * @param {Uint8Array | number[]} elsewhere
      * @returns {string}
