@@ -105,13 +105,13 @@ def main():
         used = 60*5+4*32*5+2*32*5+3*5+sum(5*n*5+4*5 for n in v)+6*5
         assert 154-ceil_log >= 140 and used <= 2**14
         census.append(dict(interactions=i,units=units,soundness_floor=154-ceil_log,mask_cells=used))
-    out = dict(tacit='fc06a10af2c275290882acf36c9d2db492f6eb6c',
-               ziren='d639ec4a8ee1726dc336446290872f045ba1ecfa',
+    out = dict(tacit='c04d14c19557d446b238364cfff8e128645e3aea',
+               ziren='7b8ba2963f8388ffa4d563ad05360007eb374665',
                scope='Defaults at lsh=21; mathematical source formulas, not deployed artifacts or protocol security.',
                precision_decimal_digits=100,queries=queries,folds=folds,
                final_mix_raw=decimal_string(final_mix),grinding=grinds,zk_error_census=census,
-               known_differences=['Pinned final-mix cap is 14; test setting 20 does not lower it.',
-                                  'floor_bits(51)=1579 is below the true floor1580.',
+               known_differences=['Round-one final-mix regression and floor_bits documentation are fixed at this pin.',
+                                  'leaf_guess_bits is one component, not the complete simulation error.',
                                   'params.py legacy batching and union claims are not certified.'])
     args.output_dir.mkdir(parents=True,exist_ok=True)
     (args.output_dir/'security_census.json').write_text(json.dumps(out,indent=2)+'\n')
@@ -137,7 +137,7 @@ def main():
          '| Interaction variables | Soundness units | Conservative bit count | Mask cells used of 16,384 |','|---:|---:|---:|---:|']
     for c in census:
         md.append(f'| {c["interactions"]} | {c["units"]} | {c["soundness_floor"]} | {c["mask_cells"]} |')
-    md+=['','The leaf-count census is 13,893,632 (ceiling log₂ = 24). At 2^64 oracle queries the source formula returns 252 bits for one main stripe and 1,244 bits for three. These arithmetic outputs do not establish leaf entropy, simulation security or a quantum claim.','']
+    md+=['','The leaf-guessing component census is 13,893,632 (ceiling log₂ = 24). At 2^64 oracle queries the source formula returns 252 bits for one main stripe and 1,244 bits for three. These arithmetic outputs do not establish leaf entropy, simulation security or a quantum claim.','']
     (args.output_dir/'security_table.md').write_text('\n'.join(md))
     print('PASS: 16 query minima, 62 exact fold floors, final mix, five grind counts, ten mask budgets (100-digit numerical cross-check).')
 

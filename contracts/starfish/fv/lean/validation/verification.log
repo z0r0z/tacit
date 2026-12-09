@@ -1,41 +1,53 @@
-Verification started: 2026-12-09T09:14:08.609922+00:00
+Verification started: 2026-12-09T11:21:33.912022+00:00
 
 RUN: /home/agent/.elan/bin/lake --version
 Lake version 5.0.0-6caaee8 (Lean version 4.19.0)
 EXIT: 0
 
 RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/check_sources.py --fetch-external
-PASS: 13 local source hashes, 6 external source hashes; 0 external hashes not fetched.
+PASS: 20 local source hashes, 14 external source hashes; 0 external hashes not fetched.
 EXIT: 0
 
 RUN: /home/agent/.elan/bin/lake clean
 EXIT: 0
 
 RUN: /home/agent/.elan/bin/lake build
-✔ [2/11] Built Tacit.Obligations
-✔ [3/11] Built Tacit.Block
-✔ [4/11] Built Tacit.Memo
-✔ [5/11] Built Tacit.Conformance
-✔ [6/11] Built Tacit.Pricing
-✔ [7/11] Built Tacit.Contract
-✔ [8/11] Built Tacit.Spend
-✔ [9/11] Built Tacit.SecurityBudget
-✔ [10/11] Built Tacit
+✔ [2/23] Built Tacit.ApplicationHash
+✔ [3/23] Built Tacit.Obligations
+✔ [4/23] Built Tacit.SpendShape
+✔ [5/23] Built Tacit.Block
+✔ [6/23] Built Tacit.Memo
+✔ [7/23] Built Tacit.Conformance
+✔ [8/23] Built Tacit.Pricing
+✔ [9/23] Built Tacit.Statement
+✔ [10/23] Built Tacit.NullifierTree
+✔ [11/23] Built Tacit.Contract
+✔ [12/23] Built Tacit.MerkleRefinement
+✔ [13/23] Built Tacit.ContractRefinement
+✔ [14/23] Built Tacit.BlockRefinement
+✔ [15/23] Built Tacit.SecurityBudget
+✔ [16/23] Built Tacit.SecurityComposition
+✔ [17/23] Built Tacit.ResolverFixtures
+✔ [18/23] Built Tacit.KoalaBear
+✔ [19/23] Built Tacit.Spend
+✔ [20/23] Built Tacit.SpendAir
+✔ [21/23] Built Tacit.SpendEncoding
+✔ [22/23] Built Tacit
 Build completed successfully.
 EXIT: 0
 
 RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/audit_axioms.py
-PASS: 135 theorem declarations; no custom axioms or proof holes; logical axioms: ['Classical.choice', 'Quot.sound', 'propext']
+PASS: 343 theorem declarations; no custom axioms or proof holes; logical axioms: ['Classical.choice', 'Quot.sound', 'propext']
 EXIT: 0
 
 RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/check_documentation.py
-PASS: 135 theorems have matching README statements and source links.
+PASS: 343 theorems have matching README statements and source links.
 EXIT: 0
 
 RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/differential.py
 Build completed successfully.
 {
-  "source_commit": "fc06a10af2c275290882acf36c9d2db492f6eb6c",
+  "source_commit": "c04d14c19557d446b238364cfff8e128645e3aea",
   "source": "contracts/starfish/block/src/lib.rs",
   "source_sha256": "174bf3066352aa8715a94134bfd969fc05be35a05f256c5c830405b99078ab55",
   "extracted_harness_sha256": "da0f09c41573d7d43b11db58009c1c31a9f6d403a68d770118ca4179ebffdc0a",
@@ -62,6 +74,7 @@ RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 s
   "status": "pass",
   "vectors": 3767,
   "zero_residue_vectors": 1009,
+  "mismatches": 0,
   "compared": "28 value limbs, 3 canonical carries, 4 field residues, 1 integer-balance predicate",
   "source": "contracts/starfish/fv/s1/balance.rs",
   "source_sha256": "78811c1ec306ea339c32cb58684016c4aedb6d17630d78a77c0f971dc5be7d37",
@@ -69,6 +82,75 @@ RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 s
   "output_sha256": "62523d1382efb7b04e1796e238588ed8d58802ba2b8802c80a70b45cc8998893",
   "scope": "Rust S1 transcription vs Lean model; not SpendAir::eval equivalence"
 }
+EXIT: 0
+
+RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/spend_layout_differential.py
+PASS: all 1792 preprocessing cells match the verbatim pinned Rust layout.
+EXIT: 0
+
+RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/statement_differential.py
+Build completed successfully.
+{
+  "source_commit": "c04d14c19557d446b238364cfff8e128645e3aea",
+  "cases": 346,
+  "byte_comparisons": 199296,
+  "field_comparisons": 10034,
+  "rust_decode_negative_checks": 1038,
+  "mismatches": 0,
+  "source_sha256": "174bf3066352aa8715a94134bfd969fc05be35a05f256c5c830405b99078ab55",
+  "solidity_sha256": "3dbfeaaf8ae3ed01bafa5dc061805ca1340fe683abfdb808508e0208bf791666",
+  "extracted_rust_sha256": "ae20166970c38e1287484050fb97eb92f095991dac65089a33f3768c7a5c58d8",
+  "reviewed_solidity_snippets": 20,
+  "seed": 22012580683928645,
+  "scope": "Verbatim Rust word/time_word/caps_word/pools_word/BlockOut words+encode+decode versus Lean encodeBytes; handwritten Solidity shift/cast adapter",
+  "limitations": "Finite differential evidence. No EVM execution, extraction proof, SHA-256 collision resistance, or compiler correctness theorem."
+}
+EXIT: 0
+
+RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/nullifier_differential.py
+Build completed successfully.
+{
+  "source_commit": "c04d14c19557d446b238364cfff8e128645e3aea",
+  "source_sha256": "174bf3066352aa8715a94134bfd969fc05be35a05f256c5c830405b99078ab55",
+  "source_cargo_lock_sha256": "fca10eda029ad318bb2df90b066173dadd35f78d278eee1b3f77f84345b7dd63",
+  "builder_sha256": "03e0736668a3b4dd9911556952b1e01198862b1f4653ff786e41bb99077c35b9",
+  "driver_sha256": "099390866f49a2a462a2738c384f76d9f2bd4f10546433bfbb2e4976a8cd80f5",
+  "corpus_sha256": "ace3c3ec3160e800d791af06d7436adbe5fa36f97baf25976c3b3c4e06221f28",
+  "cargo_lock_sha256": "1679b4c5ea8cdf08f2e36f9cf5d30109aa61989308059353419f4c00db68175e",
+  "cases": 768,
+  "accepted": 64,
+  "rejected": 704,
+  "mismatches": 0,
+  "cryptographic_oracle": "Actual SHA-256 compression via unchanged Rust h64; finite per-vector query tables",
+  "limitations": "finite differential check of nf_insert and rootOf; not full program refinement, hash security, or authenticated-opening proof"
+}
+EXIT: 0
+
+RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/resolver_differential.py
+{
+  "compiler": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "source_commit": "7b8ba2963f8388ffa4d563ad05360007eb374665",
+  "source_fragments": 63,
+  "harness_sha256": "ce38a1259bc041a6c4f2f56828ac7365f35724520714d9055c16834519fc4dbd",
+  "accepted_configurations": 50,
+  "rejected_configurations": 42,
+  "query_minima": 138,
+  "fold_floors": 547,
+  "lowest_returned_fold_floor": 111,
+  "mismatches": 0,
+  "scope": "Exact selected Rust bodies; default environment; field constants fixed; no full PCS build, Rust semantics proof, environment override or deployed artifact claim."
+}
+EXIT: 0
+
+RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/spend_source_tests.py
+RUN: /home/agent/.cargo/bin/cargo test --locked --release --lib tests::the_air_permutation_is_the_native_one -- --exact --nocapture
+PASS: the_air_permutation_is_the_native_one
+RUN: /home/agent/.cargo/bin/cargo test --locked --release --lib tests::honest_spends_hold -- --exact --nocapture
+PASS: honest_spends_hold
+RUN: /home/agent/.cargo/bin/cargo test --locked --release --lib tests::the_written_key_is_the_fixed_columns -- --exact --nocapture
+PASS: the_written_key_is_the_fixed_columns
+RUN: /home/agent/.cargo/bin/cargo test --locked --release --lib tests::the_shape_is_the_airs_and_the_parameters -- --exact --nocapture
+PASS: the_shape_is_the_airs_and_the_parameters
 EXIT: 0
 
 RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/security_census.py

@@ -1,0 +1,12 @@
+{
+  "source_commit": "c04d14c19557d446b238364cfff8e128645e3aea",
+  "tests": [
+    "the_air_permutation_is_the_native_one",
+    "honest_spends_hold",
+    "the_written_key_is_the_fixed_columns",
+    "the_shape_is_the_airs_and_the_parameters"
+  ],
+  "passed": 4,
+  "failed": 0,
+  "scope": "Four existing focused implementation tests; no complete Rust test-suite or proof-system soundness claim."
+}

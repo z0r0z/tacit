@@ -1,17 +1,33 @@
-name: Tacit V2 Lean models
+name: Tacit V2 Lean implementation bridges
 
 on:
   push:
     paths:
       - 'contracts/starfish/fv/lean/**'
+      - 'contracts/starfish/block/**'
+      - 'contracts/starfish/spend/**'
+      - 'contracts/starfish/vendor/p3-uni-stark/**'
+      - 'contracts/starfish/wallet/src/**'
+      - 'contracts/starfish/src/TacitBlocksV2.sol'
+      - 'contracts/starfish/src/TacitV2Hasher.sol'
+      - 'contracts/starfish/fv/ziren/params.py'
+      - 'contracts/starfish/fv/s1/balance.rs'
+      - 'contracts/starfish/fv/halmos/TacitBlocksV2HalmosC.t.sol'
+      - 'contracts/starfish/fv/RESULTS.md'
       - '.github/workflows/tacit-lean.yml'
   pull_request:
     paths:
       - 'contracts/starfish/fv/lean/**'
-      - 'contracts/starfish/block/src/**'
-      - 'contracts/starfish/spend/src/**'
+      - 'contracts/starfish/block/**'
+      - 'contracts/starfish/spend/**'
+      - 'contracts/starfish/vendor/p3-uni-stark/**'
       - 'contracts/starfish/wallet/src/**'
       - 'contracts/starfish/src/TacitBlocksV2.sol'
+      - 'contracts/starfish/src/TacitV2Hasher.sol'
+      - 'contracts/starfish/fv/ziren/params.py'
+      - 'contracts/starfish/fv/s1/balance.rs'
+      - 'contracts/starfish/fv/halmos/TacitBlocksV2HalmosC.t.sol'
+      - 'contracts/starfish/fv/RESULTS.md'
       - '.github/workflows/tacit-lean.yml'
   workflow_dispatch:
 
@@ -25,7 +41,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: contracts/starfish/fv/lean
@@ -40,21 +56,9 @@ jobs:
           tar -xzf "$RUNNER_TEMP/tacit-elan.tar.gz" -C "$RUNNER_TEMP/tacit-elan"
           "$RUNNER_TEMP/tacit-elan/elan-init" -y --no-modify-path --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-      - name: Check source alignment
-        run: python3 scripts/check_sources.py --fetch-external
-      - name: Check every Lean proof
-        run: lake build
-      - name: Audit theorem axiom dependencies
-        run: python3 scripts/audit_axioms.py
-      - name: Check theorem documentation coverage
-        run: python3 scripts/check_documentation.py
       - name: Install pinned Rust compiler
         run: |
           rustup toolchain install 1.100.1 --profile minimal
           rustup override set 1.100.1
-      - name: Compare pricing and spend arithmetic to Rust
-        run: |
-          python3 scripts/differential.py
-          python3 scripts/spend_differential.py
-      - name: Regenerate numerical presentation table
-        run: python3 scripts/security_census.py
+      - name: Clean proofs, audit, source checks and implementation comparisons
+        run: python3 scripts/validate.py --clean --fetch-external

@@ -1,3 +1,5 @@
+> Historical round-one notes, retained with their original source pins. Round two supersedes parts of the open-work list. See [current bridge notes](../ROUND2_N3.md), [contract notes](../ROUND2_STATEMENT_CONTRACT.md), [AXIOMS](../AXIOMS.md) and [REMAINING](../REMAINING.md) for current claims.
+
 # A1 and A3: checked model proofs and refinement boundary
 
 Source commit: `fc06a10af2c275290882acf36c9d2db492f6eb6c` in `z0r0z/tacit`.

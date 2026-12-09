@@ -94,6 +94,7 @@ def run():
                 assert cells[35] == 1, (row, cells)
         report = {
             "status": "pass", "vectors": len(rows), "zero_residue_vectors": accepted,
+            "mismatches": 0,
             "compared": "28 value limbs, 3 canonical carries, 4 field residues, 1 integer-balance predicate",
             "source": "contracts/starfish/fv/s1/balance.rs",
             "source_sha256": hashlib.sha256(SOURCE.read_bytes()).hexdigest(),
@@ -101,6 +102,7 @@ def run():
             "output_sha256": hashlib.sha256(rust.encode()).hexdigest(),
             "scope": "Rust S1 transcription vs Lean model; not SpendAir::eval equivalence",
         }
+        (ROOT / "validation/spend-differential.json").write_text(json.dumps(report, indent=2) + "\n")
         print(json.dumps(report, indent=2))
 
 

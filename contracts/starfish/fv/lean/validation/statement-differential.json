@@ -1,0 +1,15 @@
+{
+  "source_commit": "c04d14c19557d446b238364cfff8e128645e3aea",
+  "cases": 346,
+  "byte_comparisons": 199296,
+  "field_comparisons": 10034,
+  "rust_decode_negative_checks": 1038,
+  "mismatches": 0,
+  "source_sha256": "174bf3066352aa8715a94134bfd969fc05be35a05f256c5c830405b99078ab55",
+  "solidity_sha256": "3dbfeaaf8ae3ed01bafa5dc061805ca1340fe683abfdb808508e0208bf791666",
+  "extracted_rust_sha256": "ae20166970c38e1287484050fb97eb92f095991dac65089a33f3768c7a5c58d8",
+  "reviewed_solidity_snippets": 20,
+  "seed": 22012580683928645,
+  "scope": "Verbatim Rust word/time_word/caps_word/pools_word/BlockOut words+encode+decode versus Lean encodeBytes; handwritten Solidity shift/cast adapter",
+  "limitations": "Finite differential evidence. No EVM execution, extraction proof, SHA-256 collision resistance, or compiler correctness theorem."
+}

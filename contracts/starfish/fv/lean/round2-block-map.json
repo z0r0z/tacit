@@ -1,0 +1,130 @@
+{
+  "Tacit.NullifierTree.between_implies_absent": {
+    "statement": "An authentic strict predecessor whose successor is the next larger stored key proves the inserted key was absent.",
+    "source": "[block/src/lib.rs:325–340](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L325-L340)"
+  },
+  "Tacit.NullifierTree.insert_old_value": {
+    "statement": "The predecessor rewrite and append leave every old record value unchanged.",
+    "source": "[block/src/nf_tree.rs:61–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L61-L69)"
+  },
+  "Tacit.NullifierTree.insert_new_record": {
+    "statement": "The first free index holds the new value and the predecessor’s former successor.",
+    "source": "[block/src/nf_tree.rs:61–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L61-L69)"
+  },
+  "Tacit.NullifierTree.insert_predecessor_record": {
+    "statement": "The predecessor retains its value and points to the inserted value.",
+    "source": "[block/src/nf_tree.rs:61–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L61-L69)"
+  },
+  "Tacit.NullifierTree.insert_membership": {
+    "statement": "After the two record writes, membership consists exactly of the old values plus the inserted key.",
+    "source": "[block/src/nf_tree.rs:61–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L61-L69)"
+  },
+  "Tacit.NullifierTree.insert_unique": {
+    "statement": "Appending a fresh key preserves uniqueness of indexed record values.",
+    "source": "[block/src/nf_tree.rs:61–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L61-L69)"
+  },
+  "Tacit.NullifierTree.insert_ordered": {
+    "statement": "A strict predecessor insertion preserves every immediate-successor invariant for arbitrary finite record counts.",
+    "source": "[block/src/nf_tree.rs:61–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L61-L69)"
+  },
+  "Tacit.NullifierTree.genesis_ordered": {
+    "statement": "The genesis sentinel record has a valid terminal successor.",
+    "source": "[block/src/nf_tree.rs:17–23](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L17-L23)"
+  },
+  "Tacit.NullifierTree.genesis_unique": {
+    "statement": "Genesis has a unique indexed record value.",
+    "source": "[block/src/nf_tree.rs:17–23](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L17-L23)"
+  },
+  "Tacit.NullifierTree.nfInsert_success_iff": {
+    "statement": "The insertion transcription succeeds exactly when every source guard passes and returns the source root formula.",
+    "source": "[block/src/lib.rs:325–347](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L325-L347)"
+  },
+  "Tacit.NullifierTree.nfInsert_authenticates_predecessor": {
+    "statement": "Accepted insertion plus the local authenticated-opening premise identifies the actual predecessor record.",
+    "source": "[block/src/lib.rs:335–336](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L335-L336)"
+  },
+  "Tacit.NullifierTree.nfInsert_fresh": {
+    "statement": "Accepted insertion is nonzero and fresh under ordered records and authenticated predecessor opening.",
+    "source": "[block/src/lib.rs:325–340](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L325-L340)"
+  },
+  "Tacit.NullifierTree.nfInsert_rejects_present": {
+    "statement": "An already present key cannot pass the insertion verifier under those named premises.",
+    "source": "[block/src/lib.rs:325–340](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L325-L340)"
+  },
+  "Tacit.NullifierTree.genesis_represents_empty": {
+    "statement": "The sentinel-only genesis represents an empty abstract spent-key set; zero is not a spent key.",
+    "source": "[block/src/nf_tree.rs:17–23](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L17-L23)"
+  },
+  "Tacit.NullifierTree.insert_represents_cons": {
+    "statement": "The record update represents exactly the abstract insertion of one nonzero spent key.",
+    "source": "[block/src/nf_tree.rs:61–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L61-L69)"
+  },
+  "Tacit.NullifierTree.nfInsert_refines_spendNullifier": {
+    "statement": "Accepted authenticated insertion discharges the round-one spendNullifier guard rather than assuming absence.",
+    "source": "[block/src/lib.rs:325–347](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L325-L347)"
+  },
+  "Tacit.NullifierTree.nfInsert_preserves_record_invariant": {
+    "statement": "The two record writes for accepted authenticated insertion preserve ordering and indexed uniqueness.",
+    "source": "[block/src/lib.rs:325–347](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L325-L347), [block/src/nf_tree.rs:61–69](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/nf_tree.rs#L61-L69)"
+  },
+  "Tacit.NullifierTree.verifiedRun_refines": {
+    "statement": "Any finite authenticated insertion history refines NullifierRun and preserves the indexed invariants.",
+    "source": "[block/src/lib.rs:1304–1309](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L1304-L1309)"
+  },
+  "Tacit.NullifierTree.verifiedRun_cannot_respend": {
+    "statement": "A spent key remains present through any authenticated finite insertion history.",
+    "source": "[block/src/lib.rs:1304–1309](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L1304-L1309)"
+  },
+  "Tacit.BlockRefinement.effectsArithmetic_success": {
+    "statement": "A successful source-guard projection yields the exact numerical effects fields, including exit plus fee shares.",
+    "source": "[block/src/lib.rs:1070–1137](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L1070-L1137)"
+  },
+  "Tacit.BlockRefinement.depositGuard_implies_covers": {
+    "statement": "Every accepted deposit branch satisfies covers, including the zero-deposit branch.",
+    "source": "[block/src/lib.rs:1111–1118](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L1111-L1118)"
+  },
+  "Tacit.BlockRefinement.exitGuard_implies_pays": {
+    "statement": "Every accepted ordinary exit or migration satisfies pays, including the no-exit branch.",
+    "source": "[block/src/lib.rs:1119–1133](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L1119-L1133)"
+  },
+  "Tacit.BlockRefinement.effectsArithmetic_priced": {
+    "statement": "The actual transcribed effects guards imply the rate premises for paid or retained tips.",
+    "source": "[block/src/lib.rs:1093–1137](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L1093-L1137)"
+  },
+  "Tacit.BlockRefinement.collect_refines_sum": {
+    "statement": "The five-column source flow sum projects to exactly the sum of round-one per-effect flows.",
+    "source": "[block/src/lib.rs:1275–1285](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L1275-L1285)"
+  },
+  "Tacit.BlockRefinement.applyPool_refines": {
+    "statement": "A successful source-style checked pool settlement is a round-one Block.apply step.",
+    "source": "[block/src/lib.rs:1317–1331](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L1317-L1331)"
+  },
+  "Tacit.BlockRefinement.applyPool_conservation": {
+    "statement": "Successful settlement conserves units and shares, with tips counted only when paid.",
+    "source": "[block/src/lib.rs:1317–1331](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L1317-L1331)"
+  },
+  "Tacit.BlockRefinement.effects_settlement_rate": {
+    "statement": "Any finite collection of accepted same-asset effects preserves the pre-block virtual-share rate after successful settlement.",
+    "source": "[block/src/lib.rs:1070–1137](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L1070-L1137), [block/src/lib.rs:1275–1331](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L1275-L1331)"
+  },
+  "Tacit.BlockRefinement.collect_column_bound": {
+    "statement": "Every flow column is bounded by the number of effects times its per-effect bound.",
+    "source": "[block/src/lib.rs:1275–1285](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L1275-L1285)"
+  },
+  "Tacit.BlockRefinement.two_u32_batches_fit_u128": {
+    "statement": "Two u32-bounded batches of u64 values, including combined outgoing payments and tips, fit u128.",
+    "source": "[block/src/lib.rs:1471–1490](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L1471-L1490), [block/src/lib.rs:1275–1285](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L1275-L1285)"
+  },
+  "Tacit.BlockRefinement.sorted_adjacentDistinct_nodup": {
+    "statement": "An ascending list with no adjacent equal keys has no duplicate anywhere.",
+    "source": "[block/src/lib.rs:1227–1232](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L1227-L1232)"
+  },
+  "Tacit.BlockRefinement.planKeys_success": {
+    "statement": "The transcribed sort-and-adjacent-check yields a duplicate-free permutation of all supplied keys.",
+    "source": "[block/src/lib.rs:1225–1233](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L1225-L1233)"
+  },
+  "Tacit.BlockRefinement.planKeys_preserves_keys": {
+    "statement": "Successful planning retains exactly the supplied keys.",
+    "source": "[block/src/lib.rs:1225–1233](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L1225-L1233)"
+  }
+}

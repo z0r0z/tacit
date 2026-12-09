@@ -1,13 +1,16 @@
 import Std
+import Tacit.KoalaBear
 
 /-!
 # Spend AIR reference model
 
 Hand-written integer and hash-row models of `spend/src/lib.rs` at
-`fc06a10af2c275290882acf36c9d2db492f6eb6c`.  This file does not extract Rust,
+`c04d14c19557d446b238364cfff8e128645e3aea`.  This file does not extract Rust,
 verify Plonky3's Poseidon2 AIR, or prove STARK soundness.  In particular,
-`ModEq` is the intended semantics of equality in KoalaBear, and the bridge
-from Rust's field operations to this relation remains a refinement obligation.
+`ModEq` is the intended semantics of equality in KoalaBear. `SpendAir.lean`
+now proves the arithmetic/local-wiring bridge from a faithful source constraint
+transcription, while the Rust field backend and full witness reconstruction
+remain explicit implementation obligations.
 -/
 
 namespace Tacit.Spend
@@ -45,17 +48,32 @@ theorem small_zero_residue (x : Int) (lo : -modulus < x) (hi : x < modulus)
   dsimp [modulus] at *
   omega
 
-/-- Standard field fact supplied explicitly at the AIR-to-integers boundary.
-This file does not prove KoalaBear primality or the Rust field implementation. -/
+/-- The concrete prime-modulus no-zero-divisors property. The next theorem
+discharges it mathematically; Rust field representation remains a separate bridge. -/
 def NoZeroDivisorsModP : Prop :=
   ∀ a b : Int, ModEq (a * b) 0 → ModEq a 0 ∨ ModEq b 0
 
-/-- `eval`'s b(1-b)=0 really gives a bit, conditional on the field fact above.
+/-- KoalaBear has no zero divisors, derived from its checked primality. -/
+theorem noZeroDivisorsModP : NoZeroDivisorsModP := by
+  intro a b h
+  obtain ⟨q, hq⟩ := h
+  have hd : (Tacit.KoalaBear.p : Int) ∣ a * b := by
+    refine ⟨q, ?_⟩
+    simpa [modulus, Tacit.KoalaBear.p] using hq
+  rcases Tacit.KoalaBear.int_dvd_mul a b hd with ha | hb
+  · left
+    obtain ⟨k, hk⟩ := ha
+    exact ⟨k, by simpa [modulus, Tacit.KoalaBear.p] using hk⟩
+  · right
+    obtain ⟨k, hk⟩ := hb
+    exact ⟨k, by simpa [modulus, Tacit.KoalaBear.p] using hk⟩
+
+/-- `eval`'s b(1-b)=0 gives a bit with the field fact proved above.
 Source: lib.rs:355,364,396-400. -/
-theorem boolean_constraint_is_bit (field : NoZeroDivisorsModP)
+theorem boolean_constraint_is_bit
     (b : Int) (range : 0 ≤ b ∧ b < modulus)
     (constraint : ModEq (b * (1 - b)) 0) : b = 0 ∨ b = 1 := by
-  rcases field b (1 - b) constraint with h | h
+  rcases noZeroDivisorsModP b (1 - b) constraint with h | h
   · left
     apply small_zero_residue b (by dsimp [modulus] at *; omega) range.2 h
   · right

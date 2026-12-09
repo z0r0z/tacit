@@ -26,6 +26,11 @@ def main():
                  [sys.executable,"scripts/check_documentation.py"],
                  [sys.executable,"scripts/differential.py"],
                  [sys.executable,"scripts/spend_differential.py"],
+                 [sys.executable,"scripts/spend_layout_differential.py"],
+                 [sys.executable,"scripts/statement_differential.py"],
+                 [sys.executable,"scripts/nullifier_differential.py"],
+                 [sys.executable,"scripts/resolver_differential.py"],
+                 [sys.executable,"scripts/spend_source_tests.py"],
                  [sys.executable,"scripts/security_census.py"]]
     log=ROOT/"validation/verification.log"
     with log.open("w") as output:

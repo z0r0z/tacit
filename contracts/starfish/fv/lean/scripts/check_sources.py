@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Verify the unchanged source files used by the handwritten models.
 
-Local Tacit files are mandatory. --fetch-external also checks immutable Ziren
+Local Tacit files are mandatory. --fetch-external also checks immutable dependency
 raw URLs. Source hashing is an alignment guard, not an extraction proof.
 """
 from __future__ import annotations

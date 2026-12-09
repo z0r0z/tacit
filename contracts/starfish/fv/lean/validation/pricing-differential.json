@@ -1,5 +1,5 @@
 {
-  "source_commit": "fc06a10af2c275290882acf36c9d2db492f6eb6c",
+  "source_commit": "c04d14c19557d446b238364cfff8e128645e3aea",
   "source": "contracts/starfish/block/src/lib.rs",
   "source_sha256": "174bf3066352aa8715a94134bfd969fc05be35a05f256c5c830405b99078ab55",
   "extracted_harness_sha256": "da0f09c41573d7d43b11db58009c1c31a9f6d403a68d770118ca4179ebffdc0a",
