@@ -4,7 +4,7 @@ import Std
 # Spend proof shape and the byte-codec boundary
 
 Faithful metadata transcription of `spend/src/shape.rs` at
-`c04d14c19557d446b238364cfff8e128645e3aea`. The shape guard only inspects
+`d26310b301a38dbaf3d936671218566ec77bcf45`. The shape guard only inspects
 lengths, option tags, and zero grinding witnesses, so this model erases other
 contents while retaining every value the guard reads. The serializer/parser
 are NOT extracted. Their exact outstanding law is `CodecAccounting` below;

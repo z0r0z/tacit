@@ -1,3 +1,11 @@
+import Tacit.CurrentParameters
+import Tacit.DKT26
+import Tacit.BlockControlFlow
+import Tacit.AuthenticatedOpening
+import Tacit.BuilderCache
+import Tacit.EntryPoints
+import Tacit.CurrencySolvency
+import Tacit.Settlement
 import Tacit.ApplicationHash
 import Tacit.KoalaBear
 import Tacit.Block
@@ -17,4 +25,4 @@ import Tacit.SecurityComposition
 import Tacit.Memo
 import Tacit.Obligations
 
-/-! Entry point for the Tacit V2 round-two source-directed proof package. -/
+/-! Entry point for the Tacit V2 round-three source-directed proof package. -/

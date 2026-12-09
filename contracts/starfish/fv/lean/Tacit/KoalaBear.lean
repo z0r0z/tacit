@@ -6,7 +6,7 @@ import Std
 Elementary divisor proofs and a kernel-evaluated trial-division certificate.
 No primality oracle, native evaluation, custom axiom, or external mathematics
 library is used.  The prime is the modulus in `spend/src/relation.rs:19` at
-`c04d14c19557d446b238364cfff8e128645e3aea`.
+`d26310b301a38dbaf3d936671218566ec77bcf45`.
 -/
 namespace Tacit.KoalaBear
 

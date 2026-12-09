@@ -1,4 +1,4 @@
-name: Tacit V2 Lean implementation bridges
+name: Tacit V2 Lean round-three bridges
 
 on:
   push:
@@ -10,6 +10,9 @@ on:
       - 'contracts/starfish/wallet/src/**'
       - 'contracts/starfish/src/TacitBlocksV2.sol'
       - 'contracts/starfish/src/TacitV2Hasher.sol'
+      - 'contracts/starfish/programs/pins.json'
+      - 'contracts/starfish/src/ZirenBlockVerifier.sol'
+      - 'contracts/starfish/src/zk/**'
       - 'contracts/starfish/fv/ziren/params.py'
       - 'contracts/starfish/fv/s1/balance.rs'
       - 'contracts/starfish/fv/halmos/TacitBlocksV2HalmosC.t.sol'
@@ -24,6 +27,9 @@ on:
       - 'contracts/starfish/wallet/src/**'
       - 'contracts/starfish/src/TacitBlocksV2.sol'
       - 'contracts/starfish/src/TacitV2Hasher.sol'
+      - 'contracts/starfish/programs/pins.json'
+      - 'contracts/starfish/src/ZirenBlockVerifier.sol'
+      - 'contracts/starfish/src/zk/**'
       - 'contracts/starfish/fv/ziren/params.py'
       - 'contracts/starfish/fv/s1/balance.rs'
       - 'contracts/starfish/fv/halmos/TacitBlocksV2HalmosC.t.sol'
@@ -60,5 +66,7 @@ jobs:
         run: |
           rustup toolchain install 1.100.1 --profile minimal
           rustup override set 1.100.1
-      - name: Clean proofs, audit, source checks and implementation comparisons
-        run: python3 scripts/validate.py --clean --fetch-external
+      - name: Prepare pinned symbolic compiler inputs
+        run: python3 scripts/setup_symbolic.py
+      - name: Clean proofs, audit, source checks, comparisons and specification compilation
+        run: python3 scripts/validate.py --clean --fetch-external --solc "$PWD/.cache/tools/solc-0.8.39"

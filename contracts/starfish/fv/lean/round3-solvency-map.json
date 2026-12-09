@@ -1,0 +1,266 @@
+{
+  "Tacit.CurrencySolvency.put_balanced": {
+    "statement": "Replacing one currency book by a balanced book preserves conservation in every currency book; this is a ledger helper, not an EVM claim.",
+    "source": "[TacitBlocksV2.sol:662\u2013711](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L662-L711)"
+  },
+  "Tacit.CurrencySolvency.deposit_balanced": {
+    "statement": "An exact deposit receipt increases active-currency cash and received funding equally, preserving every currency conservation equation.",
+    "source": "[TacitBlocksV2.sol:684\u2013711](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L684-L711)"
+  },
+  "Tacit.CurrencySolvency.withdraw_balanced": {
+    "statement": "A cash-funded withdrawal preserves each currency conservation equation while increasing the active payout counter.",
+    "source": "[TacitBlocksV2.sol:1031\u20131046](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L1031-L1046)"
+  },
+  "Tacit.CurrencySolvency.reclaim_balanced": {
+    "statement": "A cash-funded pending-deposit refund preserves each currency conservation equation while increasing the active payout counter.",
+    "source": "[TacitBlocksV2.sol:716\u2013733](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L716-L733)"
+  },
+  "Tacit.CurrencySolvency.donate_balanced": {
+    "statement": "Recording an active-currency donation increases cash and the donation counter equally, preserving conservation.",
+    "source": "[TacitBlocksV2.sol:1076\u20131081](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L1076-L1081)"
+  },
+  "Tacit.CurrencySolvency.switch_balanced": {
+    "statement": "Installing the replacement book with equal cash and minted backing preserves currency conservation; the operational switch additionally requires a fresh book.",
+    "source": "[TacitBlocksV2.sol:662\u2013674](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L662-L674)"
+  },
+  "Tacit.CurrencySolvency.step_preserves_currency_accounting": {
+    "statement": "Every modeled successful transition or whole-transaction revert preserves separate conservation equations for all actual currencies.",
+    "source": "[TacitBlocksV2.sol:662\u20131173](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L662-L1173)"
+  },
+  "Tacit.CurrencySolvency.step_preserves_solvency": {
+    "statement": "Each guarded financial transition preserves total nominal liabilities no greater than active-currency cash, under the model's exact-transfer and fresh-creation semantics.",
+    "source": "[TacitBlocksV2.sol:662\u20131173](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L662-L1173)"
+  },
+  "Tacit.CurrencySolvency.owed_is_payable": {
+    "statement": "A credit-bounded withdrawal has sufficient active cash whenever all nominal liabilities are backed.",
+    "source": "[TacitBlocksV2.sol:1031\u20131046](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L1031-L1046)"
+  },
+  "Tacit.CurrencySolvency.pending_is_refundable": {
+    "statement": "A pending-liability-bounded refund has sufficient active cash whenever all nominal liabilities are backed.",
+    "source": "[TacitBlocksV2.sol:716\u2013733](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L716-L733)"
+  },
+  "Tacit.CurrencySolvency.switch_preserves_old_book": {
+    "statement": "Switching to a distinct currency leaves the original currency's entire cash and history book unchanged.",
+    "source": "[TacitBlocksV2.sol:662\u2013674](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L662-L674)"
+  },
+  "Tacit.CurrencySolvency.switch_exact_active_backing": {
+    "statement": "With zero pending deposits, replacement-token cash exactly equals the liabilities retained by switch.",
+    "source": "[TacitBlocksV2.sol:662\u2013674](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L662-L674)"
+  },
+  "Tacit.CurrencySolvency.switch_keeps_liabilities": {
+    "statement": "The currency-replacement update preserves the chain, pending and owed liability sum.",
+    "source": "[TacitBlocksV2.sol:662\u2013674](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L662-L674)"
+  },
+  "Tacit.CurrencySolvency.switch_never_mints_for_pending": {
+    "statement": "An accepted switch step necessarily has zero pending liabilities and mints exactly chain plus owed base units.",
+    "source": "[TacitBlocksV2.sol:662\u2013674](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L662-L674)"
+  },
+  "Tacit.CurrencySolvency.switch_cannot_repeat": {
+    "statement": "A successful switch to a distinct replacement currency prevents another successful switch.",
+    "source": "[TacitBlocksV2.sol:662\u2013674](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L662-L674)"
+  },
+  "Tacit.CurrencySolvency.replacement_stays_active": {
+    "statement": "After replacement becomes active, every modeled step keeps it active.",
+    "source": "[TacitBlocksV2.sol:662\u20131173](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L662-L1173)"
+  },
+  "Tacit.CurrencySolvency.retired_book_unchanged": {
+    "statement": "Once a distinct replacement is active, a single modeled transition leaves the retired currency book unchanged.",
+    "source": "[TacitBlocksV2.sol:662\u20131173](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L662-L1173)"
+  },
+  "Tacit.CurrencySolvency.step_payout_bounded_by_liabilities": {
+    "statement": "Each modeled physical payout is at most the pre-transition liability sum; land and exodus create credits rather than physical payouts.",
+    "source": "[TacitBlocksV2.sol:716\u20131173](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L716-L1173)"
+  },
+  "Tacit.CurrencySolvency.step_payout_has_cash_backing": {
+    "statement": "From a solvent prestate, the physical payout of every modeled step is bounded by the prestate's active-currency cash.",
+    "source": "[TacitBlocksV2.sol:716\u20131173](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L716-L1173)"
+  },
+  "Tacit.CurrencySolvency.step_paid_counter_exact": {
+    "statement": "For every currency, a step increases its payout counter by exactly the physical payment when that currency is active, and by zero otherwise.",
+    "source": "[TacitBlocksV2.sol:662\u20131173](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L662-L1173)"
+  },
+  "Tacit.CurrencySolvency.step_paid_counter_monotone": {
+    "statement": "No modeled step decreases any currency's cumulative successful physical-payout counter.",
+    "source": "[TacitBlocksV2.sol:662\u20131173](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L662-L1173)"
+  },
+  "Tacit.CurrencySolvency.execution_preserves_currency_accounting": {
+    "statement": "An arbitrary finite mixed execution preserves all per-currency conservation equations from a balanced starting state.",
+    "source": "[TacitBlocksV2.sol:662\u20131173](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L662-L1173)"
+  },
+  "Tacit.CurrencySolvency.execution_preserves_solvency": {
+    "statement": "An arbitrary finite mixed execution preserves nominal liability backing from a solvent starting state.",
+    "source": "[TacitBlocksV2.sol:662\u20131173](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L662-L1173)"
+  },
+  "Tacit.CurrencySolvency.retired_book_fixed_for_history": {
+    "statement": "Across an arbitrary finite continuation after replacement activation, the original currency book stays fixed.",
+    "source": "[TacitBlocksV2.sol:662\u20131173](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L662-L1173)"
+  },
+  "Tacit.CurrencySolvency.genesis_balanced": {
+    "statement": "The model's empty initial books satisfy conservation for every currency.",
+    "source": "[TacitBlocksV2.sol:445\u2013523](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L445-L523)"
+  },
+  "Tacit.CurrencySolvency.genesis_solvent": {
+    "statement": "The model's empty initial state has backed zero liabilities.",
+    "source": "[TacitBlocksV2.sol:445\u2013523](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L445-L523)"
+  },
+  "Tacit.CurrencySolvency.per_currency_payouts_bounded": {
+    "statement": "From empty genesis, each physical currency's cumulative successful payouts are at most its deposits, switch mint and donations, separately for every finite modeled history.",
+    "source": "[TacitBlocksV2.sol:662\u20131173](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L662-L1173)"
+  },
+  "Tacit.CurrencySolvency.all_history_liabilities_backed": {
+    "statement": "Every finite guarded model history from empty genesis retains nominal liabilities bounded by cash in the currently active currency.",
+    "source": "[TacitBlocksV2.sol:662\u20131173](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L662-L1173)"
+  },
+  "Tacit.CurrencySolvency.freeze_is_permanent": {
+    "statement": "Every modeled step preserves the frozen flag once it is set, including withdrawals, refunds, exodus and switch.",
+    "source": "[TacitBlocksV2.sol:1058\u20131173](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L1058-L1173)"
+  },
+  "Tacit.CurrencySolvency.donation_switch_example": {
+    "statement": "A checked old-currency book with 100 funded liabilities and a 10-unit donation retains its 110 old units after switch while the replacement has exactly 100 units.",
+    "source": "[TacitBlocksV2.sol:662\u2013674](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L662-L674)"
+  },
+  "Tacit.EntryPoints.reverted_call_preserves_state": {
+    "statement": "The explicit atomic-call model returns the entire prestate for a failed call; correspondence to EVM rollback remains a semantic boundary.",
+    "source": "[TacitBlocksV2.sol:1031\u20131046](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L1031-L1046)"
+  },
+  "Tacit.EntryPoints.committed_call_returns_state": {
+    "statement": "The explicit atomic-call model returns the supplied successful poststate.",
+    "source": "[TacitBlocksV2.sol:1031\u20131046](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L1031-L1046)"
+  },
+  "Tacit.EntryPoints.withdrawCall_refines": {
+    "statement": "A successful guarded withdrawal projection is a credit- and cash-bounded CurrencySolvency withdrawal step.",
+    "source": "[TacitBlocksV2.sol:1031\u20131046](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L1031-L1046)"
+  },
+  "Tacit.EntryPoints.reclaimCall_refines": {
+    "statement": "A successful guarded refund projection is a pending- and cash-bounded CurrencySolvency reclaim step.",
+    "source": "[TacitBlocksV2.sol:716\u2013733](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L716-L733)"
+  },
+  "Tacit.EntryPoints.depositCall_refines": {
+    "statement": "A live deposit projection with accepted source predicates and an exact receipt refines a financial deposit step.",
+    "source": "[TacitBlocksV2.sol:684\u2013711](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L684-L711)"
+  },
+  "Tacit.EntryPoints.forceCall_refines": {
+    "statement": "A live force projection with accepted header/owner predicates refines a queue-only step with unchanged financial ledger.",
+    "source": "[TacitBlocksV2.sol:833\u2013859](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L833-L859)"
+  },
+  "Tacit.EntryPoints.switchCall_refines": {
+    "statement": "A successful switch projection has original-token identity, zero pending liabilities, a distinct fresh replacement book and accepted creation semantics, and refines the switch step.",
+    "source": "[TacitBlocksV2.sol:662\u2013674](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L662-L674)"
+  },
+  "Tacit.EntryPoints.failed_transfer_rolls_back": {
+    "statement": "In the explicit atomic model, a failed external transfer rolls back both withdrawal and reclaim projections to their prestates.",
+    "source": "[TacitBlocksV2.sol:716\u2013733](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L716-L733)"
+  },
+  "Tacit.EntryPoints.rejected_receipt_rolls_back": {
+    "statement": "In the explicit atomic model, a failed exact-receipt predicate rolls a deposit back to its prestate.",
+    "source": "[TacitBlocksV2.sol:684\u2013711](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L684-L711)"
+  },
+  "Tacit.EntryPoints.solvent_withdraw_needs_no_extra_cash_guard": {
+    "statement": "A solvent state and credit-bounded amount suffice for successful projected withdrawal when address and exact-transfer predicates hold.",
+    "source": "[TacitBlocksV2.sol:1031\u20131046](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L1031-L1046)"
+  },
+  "Tacit.EntryPoints.solvent_reclaim_needs_no_extra_cash_guard": {
+    "statement": "A solvent state and pending-bounded amount suffice for successful projected reclaim when record/timing and exact-transfer predicates hold.",
+    "source": "[TacitBlocksV2.sol:716\u2013733](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L716-L733)"
+  },
+  "Tacit.EntryPoints.execution_append": {
+    "statement": "Two adjacent finite financial executions compose into the concatenation of their event lists.",
+    "source": "[TacitBlocksV2.sol:938\u2013979](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L938-L979)"
+  },
+  "Tacit.EntryPoints.landInputs_refines": {
+    "statement": "Every accepted ordered deposit loop refines a sequence of pending-to-chain steps and preserves live status; each source-order cap and pending check is executed.",
+    "source": "[TacitBlocksV2.sol:938\u2013956](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L938-L956)"
+  },
+  "Tacit.EntryPoints.creditMany_refines": {
+    "statement": "Every accepted ordered exit or migration-total loop refines checked chain-to-owed credits and preserves live status.",
+    "source": "[TacitBlocksV2.sol:958\u20131027](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L958-L1027)"
+  },
+  "Tacit.EntryPoints.landCall_refines": {
+    "statement": "The successful land financial projection refines deposits, then exits, then migrations, and derives exact equality to the final pool word. Remaining source checks are explicit predicates.",
+    "source": "[TacitBlocksV2.sol:880\u20131004](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L880-L1004)"
+  },
+  "Tacit.EntryPoints.landCall_keeps_solvency": {
+    "statement": "A successful land financial projection preserves nominal liability backing from a solvent prestate.",
+    "source": "[TacitBlocksV2.sol:880\u20131004](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L880-L1004)"
+  },
+  "Tacit.EntryPoints.land_failure_rolls_back": {
+    "statement": "Failure anywhere in the projected ordered land call restores its full financial prestate under the explicit atomic-call boundary.",
+    "source": "[TacitBlocksV2.sol:880\u20131004](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L880-L1004)"
+  },
+  "Tacit.EntryPoints.exodus_credits_keep_pending_and_owed": {
+    "statement": "For accepted checked exodus unit debits and observed coverage of pending plus old owed funds, all scaled note credits together with those protected amounts do not exceed the freeze balance.",
+    "source": "[TacitBlocksV2.sol:1073\u20131082](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L1073-L1082)"
+  },
+  "Tacit.EntryPoints.scaled_note_refines": {
+    "statement": "The source freeze-reserve bound derives paid no greater than nominal debit for each checked scaled note, producing a financial exodus step.",
+    "source": "[TacitBlocksV2.sol:1159\u20131173](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L1159-L1173)"
+  },
+  "Tacit.EntryPoints.exitOne_skips_already_exited": {
+    "statement": "After basic note checks succeed, an already-exited nullifier returns the same exit state without a fresh-credit marker.",
+    "source": "[TacitBlocksV2.sol:1149\u20131173](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L1149-L1173)"
+  },
+  "Tacit.EntryPoints.exitOne_financial_step": {
+    "statement": "Each accepted single-note projection is either an identity step for a duplicate or a backed scaled exodus step, assuming frozen state and the freeze reserve bound.",
+    "source": "[TacitBlocksV2.sol:1149\u20131173](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L1149-L1173)"
+  },
+  "Tacit.EntryPoints.exitOne_marks_new_nullifier": {
+    "statement": "Every single-note projection reporting a fresh credit marks that note's nullifier as exited.",
+    "source": "[TacitBlocksV2.sol:1149\u20131173](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L1149-L1173)"
+  },
+  "Tacit.EntryPoints.exitOne_cannot_credit_same_nullifier_twice": {
+    "statement": "After a note receives a fresh projected credit, replaying that same basic-valid note skips it and leaves the entire exit state unchanged.",
+    "source": "[TacitBlocksV2.sol:1149\u20131173](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L1149-L1173)"
+  },
+  "Tacit.EntryPoints.exitNotes_refines": {
+    "statement": "Every accepted finite exodus-note batch refines a finite financial execution, preserving the actual ordered duplicate behavior under frozen/reserve premises.",
+    "source": "[TacitBlocksV2.sol:1132\u20131173](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L1132-L1173)"
+  },
+  "Tacit.EntryPoints.exitCall_preserves_solvency": {
+    "statement": "An accepted nonempty exodus batch with at least one fresh credit preserves nominal liability backing from a solvent prestate and bounded freeze reserve.",
+    "source": "[TacitBlocksV2.sol:1132\u20131173](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L1132-L1173)"
+  },
+  "Tacit.EntryPoints.already_exited_notes_pay_nothing": {
+    "statement": "An arbitrary list of basic-valid notes whose nullifiers were already exited returns the same state and zero fresh-credit count.",
+    "source": "[TacitBlocksV2.sol:1132\u20131173](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L1132-L1173)"
+  },
+  "Tacit.EntryPoints.all_duplicate_exit_batch_reverts": {
+    "statement": "A batch consisting entirely of basic-valid already-exited notes is rejected by the projected exit call rather than accepted as an empty success.",
+    "source": "[TacitBlocksV2.sol:1132\u20131146](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L1132-L1146)"
+  },
+  "Tacit.EntryPoints.failed_exit_batch_rolls_back_nullifiers_and_books": {
+    "statement": "The explicit atomic-exit boundary restores both financial books and exited-nullifier state on batch failure.",
+    "source": "[TacitBlocksV2.sol:1132\u20131173](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L1132-L1173)"
+  },
+  "Tacit.EntryPoints.landing_clock_exact": {
+    "statement": "For timestamps below 2^64, the modeled uint64 lastLanded write equals the full landing timestamp.",
+    "source": "[TacitBlocksV2.sol:989\u20131000](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L989-L1000)"
+  },
+  "Tacit.EntryPoints.skip_only_landing_shuts_exodus": {
+    "statement": "After any successful landing, including skip-only land, freeze eligibility is impossible before its timestamp plus 30 days, assuming the timestamp fits uint64.",
+    "source": "[TacitBlocksV2.sol:989\u20131064](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L989-L1064)"
+  },
+  "Tacit.EntryPoints.empty_queue_shuts_exodus": {
+    "statement": "An empty or fully consumed queue prevents freeze eligibility regardless of elapsed time.",
+    "source": "[TacitBlocksV2.sol:1058\u20131064](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L1058-L1064)"
+  },
+  "Tacit.EntryPoints.freeze_demands_full_stall": {
+    "statement": "Freeze eligibility entails both 30-day landing inactivity and 30 days of overdue unserved queue demand.",
+    "source": "[TacitBlocksV2.sol:1058\u20131064](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L1058-L1064)"
+  },
+  "Tacit.EntryPoints.fourth_skip_wait_exceeds_exodus": {
+    "statement": "The continuing fourth skip wait is 56 days, strictly longer than the 30-day exodus inactivity threshold. This alone is not a global eventual-exit guarantee.",
+    "source": "[TacitBlocksV2.sol:590\u2013604](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L590-L604)"
+  },
+  "Tacit.ContractRefinement.switchTac_preserves_liabilities": {
+    "statement": "The current original-token/zero-pending guarded switch projection preserves all three liability fields and the chain-plus-owed minted supply.",
+    "source": "[TacitBlocksV2.sol:662\u2013674](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L662-L674)"
+  },
+  "Tacit.ContractRefinement.switchTac_once": {
+    "statement": "After a successful current guarded switch to a distinct token, a second projected switch is rejected.",
+    "source": "[TacitBlocksV2.sol:662\u2013674](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L662-L674)"
+  },
+  "Tacit.ContractRefinement.switched_supply_exact_backing": {
+    "statement": "With the new source-required zero-pending premise, minted chain-plus-owed supply equals all recorded liabilities in base units.",
+    "source": "[TacitBlocksV2.sol:662\u2013674](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/TacitBlocksV2.sol#L662-L674)"
+  }
+}

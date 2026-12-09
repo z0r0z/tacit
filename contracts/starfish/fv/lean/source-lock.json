@@ -1,210 +1,373 @@
 {
-  "version": 2,
+  "version": 3,
   "handwritten_models": true,
   "sources": [
     {
       "repository": "z0r0z/tacit",
-      "commit": "c04d14c19557d446b238364cfff8e128645e3aea",
+      "commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
       "path": "contracts/starfish/block/src/lib.rs",
-      "sha256": "174bf3066352aa8715a94134bfd969fc05be35a05f256c5c830405b99078ab55"
+      "sha256": "174bf3066352aa8715a94134bfd969fc05be35a05f256c5c830405b99078ab55",
+      "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "c04d14c19557d446b238364cfff8e128645e3aea",
+      "commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
       "path": "contracts/starfish/block/src/nf_tree.rs",
-      "sha256": "03e0736668a3b4dd9911556952b1e01198862b1f4653ff786e41bb99077c35b9"
+      "sha256": "03e0736668a3b4dd9911556952b1e01198862b1f4653ff786e41bb99077c35b9",
+      "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "c04d14c19557d446b238364cfff8e128645e3aea",
+      "commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
       "path": "contracts/starfish/spend/src/lib.rs",
-      "sha256": "e68d64965d6752a8d5038cb954f62efee714832203e623a41e8608df6e529087"
+      "sha256": "e68d64965d6752a8d5038cb954f62efee714832203e623a41e8608df6e529087",
+      "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "c04d14c19557d446b238364cfff8e128645e3aea",
+      "commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
       "path": "contracts/starfish/spend/src/shape.rs",
-      "sha256": "0c4cf76684e21cb0fa696e3cad348cbc37705f2c04f4dce17de1376f386900f3"
+      "sha256": "0c4cf76684e21cb0fa696e3cad348cbc37705f2c04f4dce17de1376f386900f3",
+      "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "c04d14c19557d446b238364cfff8e128645e3aea",
+      "commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
       "path": "contracts/starfish/spend/src/relation.rs",
-      "sha256": "98b3162989480d84bf01e19478c4889f6a2b9ffc016c468c44c8c80f5456c136"
+      "sha256": "98b3162989480d84bf01e19478c4889f6a2b9ffc016c468c44c8c80f5456c136",
+      "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "c04d14c19557d446b238364cfff8e128645e3aea",
+      "commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
       "path": "contracts/starfish/src/TacitBlocksV2.sol",
-      "sha256": "3dbfeaaf8ae3ed01bafa5dc061805ca1340fe683abfdb808508e0208bf791666"
+      "sha256": "15151e854738028320b93335ab79f5556bb4098172626ca17ebb6491675bd3d4",
+      "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "c04d14c19557d446b238364cfff8e128645e3aea",
+      "commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
       "path": "contracts/starfish/wallet/src/memo.rs",
-      "sha256": "a6b702602174b0e1cf0d3c4b342aff2323510798ffd2191559f1e18a4cc1fad1"
+      "sha256": "a6b702602174b0e1cf0d3c4b342aff2323510798ffd2191559f1e18a4cc1fad1",
+      "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "c04d14c19557d446b238364cfff8e128645e3aea",
+      "commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
       "path": "contracts/starfish/wallet/src/keys.rs",
-      "sha256": "8281442345df1413564e54f69bd9d27bdc3fff6821ddcd49b6fc8713c78ef040"
+      "sha256": "8281442345df1413564e54f69bd9d27bdc3fff6821ddcd49b6fc8713c78ef040",
+      "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "c04d14c19557d446b238364cfff8e128645e3aea",
+      "commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
       "path": "contracts/starfish/wallet/src/lib.rs",
-      "sha256": "1209af26eef052d73466bda3c8652029ea6d0751cd76cb506b4e88a1a0efd4fb"
+      "sha256": "1209af26eef052d73466bda3c8652029ea6d0751cd76cb506b4e88a1a0efd4fb",
+      "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "c04d14c19557d446b238364cfff8e128645e3aea",
+      "commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
       "path": "contracts/starfish/fv/ziren/params.py",
-      "sha256": "d71657c67b1a43362615493fac482580b79a84d4a5f900c805287047ed2e295d"
+      "sha256": "d71657c67b1a43362615493fac482580b79a84d4a5f900c805287047ed2e295d",
+      "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "c04d14c19557d446b238364cfff8e128645e3aea",
+      "commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
       "path": "contracts/starfish/fv/s1/balance.rs",
-      "sha256": "78811c1ec306ea339c32cb58684016c4aedb6d17630d78a77c0f971dc5be7d37"
+      "sha256": "78811c1ec306ea339c32cb58684016c4aedb6d17630d78a77c0f971dc5be7d37",
+      "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "c04d14c19557d446b238364cfff8e128645e3aea",
+      "commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
       "path": "contracts/starfish/fv/halmos/TacitBlocksV2HalmosC.t.sol",
-      "sha256": "ccc45b3d8c61c58a574e53fb3dfdcf4bf82a504b048889e7c62b47e2653807a1"
+      "sha256": "ccc45b3d8c61c58a574e53fb3dfdcf4bf82a504b048889e7c62b47e2653807a1",
+      "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "c04d14c19557d446b238364cfff8e128645e3aea",
+      "commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
       "path": "contracts/starfish/fv/RESULTS.md",
-      "sha256": "df11654e586c24ddcd739c8efaae6187f2f1dfa3ddd489c58821d233229055ee"
+      "sha256": "df11654e586c24ddcd739c8efaae6187f2f1dfa3ddd489c58821d233229055ee",
+      "role": "current source"
     },
     {
       "repository": "z0r0z/Ziren",
       "commit": "7b8ba2963f8388ffa4d563ad05360007eb374665",
       "path": "crates/pcs/src/zk_budget.rs",
-      "sha256": "522b92e74f60606a748a4fe2ff0079992f14e8c44d69918d301ee1fc28d0f023"
+      "sha256": "522b92e74f60606a748a4fe2ff0079992f14e8c44d69918d301ee1fc28d0f023",
+      "role": "historical round-two arithmetic fixtures"
     },
     {
       "repository": "z0r0z/Ziren",
       "commit": "7b8ba2963f8388ffa4d563ad05360007eb374665",
       "path": "crates/pcs/src/kb31_poseidon2.rs",
-      "sha256": "3dee0605f97071b5e26e37ebf8141d9b7ed32af830fa0a2644dff57a0c0f03b2"
+      "sha256": "3dee0605f97071b5e26e37ebf8141d9b7ed32af830fa0a2644dff57a0c0f03b2",
+      "role": "historical round-two arithmetic fixtures"
     },
     {
       "repository": "z0r0z/Ziren",
       "commit": "7b8ba2963f8388ffa4d563ad05360007eb374665",
       "path": "crates/pcs/src/whir/zk.rs",
-      "sha256": "6dc008239e713433eaae893b16e422b2e36fd169a0d0423f1e4fd37ca884d88f"
+      "sha256": "6dc008239e713433eaae893b16e422b2e36fd169a0d0423f1e4fd37ca884d88f",
+      "role": "historical round-two arithmetic fixtures"
     },
     {
       "repository": "z0r0z/Ziren",
       "commit": "7b8ba2963f8388ffa4d563ad05360007eb374665",
       "path": "crates/pcs/src/whir/jagged.rs",
-      "sha256": "dfa7fd3f150893dbdfa4306c8d09e0e056ff3a0447e4e4da4e73f03052b279ab"
+      "sha256": "dfa7fd3f150893dbdfa4306c8d09e0e056ff3a0447e4e4da4e73f03052b279ab",
+      "role": "historical round-two arithmetic fixtures"
     },
     {
       "repository": "z0r0z/Ziren",
       "commit": "7b8ba2963f8388ffa4d563ad05360007eb374665",
       "path": "crates/pcs/src/whir/compact_params.rs",
-      "sha256": "d43e19b192f3d9b4642200a92f0c452f514d03a6079459f9173a4e3b8a684123"
+      "sha256": "d43e19b192f3d9b4642200a92f0c452f514d03a6079459f9173a4e3b8a684123",
+      "role": "historical round-two arithmetic fixtures"
     },
     {
       "repository": "z0r0z/Ziren",
       "commit": "7b8ba2963f8388ffa4d563ad05360007eb374665",
       "path": "crates/pcs/src/zk_mask.rs",
-      "sha256": "eec3fb8b98796928a427adcaa296fa53400e44dc4aee8221e8e04f3b0c4d5023"
+      "sha256": "eec3fb8b98796928a427adcaa296fa53400e44dc4aee8221e8e04f3b0c4d5023",
+      "role": "historical round-two arithmetic fixtures"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "c04d14c19557d446b238364cfff8e128645e3aea",
+      "commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
       "path": "contracts/starfish/src/TacitV2Hasher.sol",
-      "sha256": "444aa6a512d24e6dd47aa33091e14744060dee63189cd81ad73dc5da11473873"
+      "sha256": "444aa6a512d24e6dd47aa33091e14744060dee63189cd81ad73dc5da11473873",
+      "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "c04d14c19557d446b238364cfff8e128645e3aea",
+      "commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
       "path": "contracts/starfish/block/src/relation.rs",
-      "sha256": "61a4d5bd43099d28f3f6d34cdccc6cd280e22a2ce06d8209c484cac4a96da06a"
+      "sha256": "61a4d5bd43099d28f3f6d34cdccc6cd280e22a2ce06d8209c484cac4a96da06a",
+      "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "c04d14c19557d446b238364cfff8e128645e3aea",
+      "commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
       "path": "contracts/starfish/spend/Cargo.toml",
-      "sha256": "b1bce80bc85774a2870191db742a616cf9ca0fb8168552457bde596cdd143a2d"
+      "sha256": "b1bce80bc85774a2870191db742a616cf9ca0fb8168552457bde596cdd143a2d",
+      "role": "current source"
     },
     {
       "repository": "z0r0z/Ziren",
       "commit": "7b8ba2963f8388ffa4d563ad05360007eb374665",
       "path": "crates/pcs/src/whir/config.rs",
-      "sha256": "b3c206cdac1d3cd969769498b1f5aa944ccaf46e6c3ee5b61d2efa04d1bb15b7"
+      "sha256": "b3c206cdac1d3cd969769498b1f5aa944ccaf46e6c3ee5b61d2efa04d1bb15b7",
+      "role": "historical round-two arithmetic fixtures"
     },
     {
       "repository": "z0r0z/Ziren",
       "commit": "7b8ba2963f8388ffa4d563ad05360007eb374665",
       "path": "crates/pcs/src/jagged_pcs.rs",
-      "sha256": "e45b9baf4560211039259f0d6af5f45f5bbb232823848213a599847df86a7f27"
+      "sha256": "e45b9baf4560211039259f0d6af5f45f5bbb232823848213a599847df86a7f27",
+      "role": "historical round-two arithmetic fixtures"
     },
     {
       "repository": "z0r0z/Ziren",
       "commit": "7b8ba2963f8388ffa4d563ad05360007eb374665",
       "path": "crates/pcs/src/whir/stacked.rs",
-      "sha256": "e56396ec55b02b7a5393b4f235b77050dfd6881dcba4bddcbd5ef4f8e75394bb"
+      "sha256": "e56396ec55b02b7a5393b4f235b77050dfd6881dcba4bddcbd5ef4f8e75394bb",
+      "role": "historical round-two arithmetic fixtures"
     },
     {
       "repository": "Plonky3/Plonky3",
       "commit": "0d803737b681774186cd283b1fd2d8e493655c82",
       "path": "poseidon2-air/src/air.rs",
-      "sha256": "43f95252d1816706b93e18c13693fd5f3052760b023cdbbd6f89be3a0b859d5b"
+      "sha256": "43f95252d1816706b93e18c13693fd5f3052760b023cdbbd6f89be3a0b859d5b",
+      "role": "spend dependency"
     },
     {
       "repository": "Plonky3/Plonky3",
       "commit": "0d803737b681774186cd283b1fd2d8e493655c82",
       "path": "poseidon2-air/src/columns.rs",
-      "sha256": "0bc1335a7cc373451a4240a6d6adf30ad59660de0643e18aae42ce02aac59bbb"
+      "sha256": "0bc1335a7cc373451a4240a6d6adf30ad59660de0643e18aae42ce02aac59bbb",
+      "role": "spend dependency"
     },
     {
       "repository": "Plonky3/Plonky3",
       "commit": "0d803737b681774186cd283b1fd2d8e493655c82",
       "path": "poseidon2-air/src/constants.rs",
-      "sha256": "a012f930c2b58f3601153b35d4fdb0d7835ac2e177aeb7e3670bd2f54171bc98"
+      "sha256": "a012f930c2b58f3601153b35d4fdb0d7835ac2e177aeb7e3670bd2f54171bc98",
+      "role": "spend dependency"
     },
     {
       "repository": "Plonky3/Plonky3",
       "commit": "0d803737b681774186cd283b1fd2d8e493655c82",
       "path": "poseidon2-air/src/generation.rs",
-      "sha256": "17bfc074183734c7b4e422fcf7509f1d6330353b295954d72f49bb8d6f3430a7"
+      "sha256": "17bfc074183734c7b4e422fcf7509f1d6330353b295954d72f49bb8d6f3430a7",
+      "role": "spend dependency"
     },
     {
       "repository": "Plonky3/Plonky3",
       "commit": "0d803737b681774186cd283b1fd2d8e493655c82",
       "path": "koala-bear/src/poseidon2.rs",
-      "sha256": "24b781a20423b1523bb3c0bcc8f4939b116765333289dda662177ab2f68cd380"
+      "sha256": "24b781a20423b1523bb3c0bcc8f4939b116765333289dda662177ab2f68cd380",
+      "role": "spend dependency"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "c04d14c19557d446b238364cfff8e128645e3aea",
+      "commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
       "path": "contracts/starfish/spend/src/tests.rs",
-      "sha256": "7a7c7bb15177a6812287738d94f5959c38dbe730c5004b7bf1741d392e4bd1c5"
+      "sha256": "7a7c7bb15177a6812287738d94f5959c38dbe730c5004b7bf1741d392e4bd1c5",
+      "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "c04d14c19557d446b238364cfff8e128645e3aea",
+      "commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
       "path": "contracts/starfish/spend/Cargo.lock",
-      "sha256": "7bef36acc27610ac2fb5632f8cdf4d992641f0958fa408716f9c796184d27552"
+      "sha256": "7bef36acc27610ac2fb5632f8cdf4d992641f0958fa408716f9c796184d27552",
+      "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "c04d14c19557d446b238364cfff8e128645e3aea",
+      "commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
       "path": "contracts/starfish/block/Cargo.toml",
-      "sha256": "b7f0ed02dbff68b70ddb54c8722abc0589facd95031ba2db2375ab9c511251f3"
+      "sha256": "b7f0ed02dbff68b70ddb54c8722abc0589facd95031ba2db2375ab9c511251f3",
+      "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "c04d14c19557d446b238364cfff8e128645e3aea",
+      "commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
       "path": "contracts/starfish/block/Cargo.lock",
-      "sha256": "fca10eda029ad318bb2df90b066173dadd35f78d278eee1b3f77f84345b7dd63"
+      "sha256": "fca10eda029ad318bb2df90b066173dadd35f78d278eee1b3f77f84345b7dd63",
+      "role": "current source"
+    },
+    {
+      "repository": "z0r0z/tacit",
+      "commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
+      "path": "contracts/starfish/src/zk/ZkStreamBase.sol",
+      "sha256": "ee415bd873228e659b6895742b0e59ca5a4a162adca476fade67687734b5a30b",
+      "role": "current source"
+    },
+    {
+      "repository": "z0r0z/tacit",
+      "commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
+      "path": "contracts/starfish/src/zk/ZkShrinkStream.sol",
+      "sha256": "a79bc2eb6e137d5ebdb6d9fb04a8041a66c1995a9b6aab8999662229a697629b",
+      "role": "current source"
+    },
+    {
+      "repository": "z0r0z/tacit",
+      "commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
+      "path": "contracts/starfish/src/zk/IZkStage.sol",
+      "sha256": "dd01e6cbc499a6857bc4ee444aa9acb86b4188e51aaa72ab2cddfe32478201e7",
+      "role": "current source"
+    },
+    {
+      "repository": "z0r0z/tacit",
+      "commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
+      "path": "contracts/starfish/src/zk/ZkStubStage.sol",
+      "sha256": "a794a106e90783273140a4b08280f8bdc27b106dd6bddb74e31234448b5004fd",
+      "role": "current source"
+    },
+    {
+      "repository": "z0r0z/tacit",
+      "commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
+      "path": "contracts/starfish/src/ZirenBlockVerifier.sol",
+      "sha256": "95d2b20525366e9507aa79064e3346ff5c58f265b40471f1a4cab76c88ece0ba",
+      "role": "current source"
+    },
+    {
+      "repository": "z0r0z/tacit",
+      "commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
+      "path": "contracts/starfish/test/ZkShrinkStream.t.sol",
+      "sha256": "24b9a5463d0b1b19e811097e9d01270090e4a459bac50f8cbd8f5b3cb4cdf41c",
+      "role": "current source"
+    },
+    {
+      "repository": "z0r0z/tacit",
+      "commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
+      "path": "contracts/starfish/programs/pins.json",
+      "sha256": "c602109e4d0464bd2f9f648c6c21ceb952447816b412569f491c603b8c535368",
+      "role": "observed pending release artifact"
+    },
+    {
+      "repository": "z0r0z/tacit",
+      "commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
+      "path": "contracts/starfish/ziren-block/host/Cargo.toml",
+      "sha256": "e939e12994ddcdd76228dfe8f721c8bb950905d4efc9b13beb7b9c936a192e37",
+      "role": "current source"
+    },
+    {
+      "repository": "z0r0z/Ziren",
+      "commit": "6a9a8f27af5573394a4ee6965e16056d7e473a7d",
+      "path": "crates/pcs/src/whir/config.rs",
+      "sha256": "b3c206cdac1d3cd969769498b1f5aa944ccaf46e6c3ee5b61d2efa04d1bb15b7",
+      "role": "current DKT26 accounting"
+    },
+    {
+      "repository": "z0r0z/Ziren",
+      "commit": "6a9a8f27af5573394a4ee6965e16056d7e473a7d",
+      "path": "crates/pcs/src/whir/jagged.rs",
+      "sha256": "1b2bb1da77ab832f0f692b2029ea9e6e58806fd78669b7596b5bd1184046bc05",
+      "role": "current DKT26 accounting"
+    },
+    {
+      "repository": "z0r0z/Ziren",
+      "commit": "6a9a8f27af5573394a4ee6965e16056d7e473a7d",
+      "path": "crates/pcs/src/whir/compact_params.rs",
+      "sha256": "c7ff4d0b12f739db02633c5efb4387f4f0fa0cb2b0a1e56abf378d70f3708c79",
+      "role": "current DKT26 accounting"
+    },
+    {
+      "repository": "z0r0z/Ziren",
+      "commit": "6a9a8f27af5573394a4ee6965e16056d7e473a7d",
+      "path": "crates/pcs/src/whir/zk.rs",
+      "sha256": "759cb61f4b61fc840fbdb82ffe87e9fb7ab32c7a137f54cd2db071e6dd8b776f",
+      "role": "current DKT26 accounting"
+    },
+    {
+      "repository": "z0r0z/Ziren",
+      "commit": "6a9a8f27af5573394a4ee6965e16056d7e473a7d",
+      "path": "crates/pcs/src/zk_budget.rs",
+      "sha256": "3627a18dbbf4c579e0c4ce5e8aea8c4c275fe497cae47167e5c68903360ac292",
+      "role": "current DKT26 accounting"
+    },
+    {
+      "repository": "z0r0z/Ziren",
+      "commit": "6a9a8f27af5573394a4ee6965e16056d7e473a7d",
+      "path": "crates/pcs/src/zk_mask.rs",
+      "sha256": "eec3fb8b98796928a427adcaa296fa53400e44dc4aee8221e8e04f3b0c4d5023",
+      "role": "current DKT26 accounting"
+    },
+    {
+      "repository": "z0r0z/Ziren",
+      "commit": "6a9a8f27af5573394a4ee6965e16056d7e473a7d",
+      "path": "crates/pcs/src/params.rs",
+      "sha256": "9aa24898f65453275384dabc78e99ce462b4cefd8456b9d8350c1818c775f004",
+      "role": "current DKT26 accounting"
+    },
+    {
+      "repository": "gist:z0r0z/9ae6837ddb12852e2aab9971c67fae0a",
+      "commit": "b73a6c0c3d83cc3514f36de4a3c3536454eb64cf",
+      "path": "calc.py",
+      "sha256": "841caa7161f43596dc2c2c1dc607c2455a6d21a365da538c8d905b5eb251ca3b",
+      "url": "https://gist.githubusercontent.com/z0r0z/9ae6837ddb12852e2aab9971c67fae0a/raw/206b148c49a50f04bbba2f1f5b1b2a483ce0d44f/calc.py",
+      "local_snapshot": "validation/independent-calculator/calc.py",
+      "role": "independent calculator supplied by user"
+    },
+    {
+      "repository": "gist:z0r0z/9ae6837ddb12852e2aab9971c67fae0a",
+      "commit": "b73a6c0c3d83cc3514f36de4a3c3536454eb64cf",
+      "path": "dkt.py",
+      "sha256": "f898fc6650d5b00984d0c759c73b71b07f069e33acf864f2bfcee9addedc7d0a",
+      "url": "https://gist.githubusercontent.com/z0r0z/9ae6837ddb12852e2aab9971c67fae0a/raw/40fb023d06be7317a85c2239224e5615754a0512/dkt.py",
+      "local_snapshot": "validation/independent-calculator/dkt.py",
+      "role": "independent calculator supplied by user"
     }
-  ]
+  ],
+  "current_tacit": "d26310b301a38dbaf3d936671218566ec77bcf45",
+  "release_artifacts_final": false,
+  "release_note": "User brief marks vk_map, program keys, pins.json and entry code hash pending. Source pin is current PR267, not release artifact verification.",
+  "current_ziren": "6a9a8f27af5573394a4ee6965e16056d7e473a7d",
+  "accounting_introduced": "16fd2fe734f8d172569ebe6baaa8df52258b671a",
+  "calculator_revision": "b73a6c0c3d83cc3514f36de4a3c3536454eb64cf"
 }

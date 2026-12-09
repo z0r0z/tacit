@@ -5,7 +5,7 @@ import Tacit.NullifierTree
 # Source-directed block arithmetic refinement
 
 Handwritten projection of `block/src/lib.rs` at
-c04d14c19557d446b238364cfff8e128645e3aea: `effects` (1070-1137), the
+d26310b301a38dbaf3d936671218566ec77bcf45: `effects` (1070-1137), the
 five u128 flow accumulators (1275-1285), pool settlement (1317-1331),
 and sorted duplicate checking (1225-1233,1300-1303).
 

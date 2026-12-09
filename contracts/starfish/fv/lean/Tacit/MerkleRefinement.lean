@@ -6,7 +6,7 @@ import Tacit.NullifierTree
 A height-indexed full binary tree is represented by all `2^height` leaves.
 Parents hash adjacent even/odd children recursively. This matches
 `block/src/lib.rs:272-278` and `nf_tree.rs:36-57` at
-c04d14c19557d446b238364cfff8e128645e3aea. Hashes remain arbitrary natural
+d26310b301a38dbaf3d936671218566ec77bcf45. Hashes remain arbitrary natural
 numbers and compression is an arbitrary function: these are deterministic
 Merkle-algorithm facts, not collision-resistance claims.
 

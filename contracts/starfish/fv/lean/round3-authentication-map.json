@@ -1,0 +1,38 @@
+{
+  "Tacit.AuthenticatedOpening.inputPair_injective": {
+    "statement": "At a fixed index parity, equal ordered compression input pairs imply equal node values and equal siblings; no hash injectivity is assumed.",
+    "source": "[block/src/lib.rs:272\u2013278](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L272-L278)"
+  },
+  "Tacit.AuthenticatedOpening.rootOf_cons_input": {
+    "statement": "The first rootOf iteration equals compressing its source-parity-ordered pair and continuing at index divided by two.",
+    "source": "[block/src/lib.rs:272\u2013278](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L272-L278)"
+  },
+  "Tacit.AuthenticatedOpening.calls_length": {
+    "statement": "The exact compression-input trace has one call for each supplied path sibling.",
+    "source": "[block/src/lib.rs:272\u2013278](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L272-L278)"
+  },
+  "Tacit.AuthenticatedOpening.equal_root_openings_or_collision": {
+    "statement": "Equal roots from equal-length openings at the same index imply equal leaves and paths, or unequal compression input pairs encountered on the two actual paths with equal outputs.",
+    "source": "[block/src/lib.rs:272\u2013278](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L272-L278)"
+  },
+  "Tacit.AuthenticatedOpening.accepted_opening_or_collision": {
+    "statement": "An exact-height opening accepted against a complete tree root is the genuine leaf/path at its fixed index, or yields encountered compression collision inputs.",
+    "source": "[block/src/lib.rs:272\u2013278](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L272-L278)"
+  },
+  "Tacit.AuthenticatedOpening.false_opening_exposes_collision": {
+    "statement": "An accepted exact-height opening that differs in leaf or path from the genuine tree opening exposes a concrete compression collision on those computations.",
+    "source": "[block/src/lib.rs:272\u2013278](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L272-L278)"
+  },
+  "Tacit.AuthenticatedOpening.indexed_record_or_collision": {
+    "statement": "An accepted exact-height record opening has the genuine value, successor and path, or exposes a record-hash collision between the actual and claimed fields, or an encountered path-compression collision.",
+    "source": "[block/src/lib.rs:240\u2013278](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L240-L278)"
+  },
+  "Tacit.AuthenticatedOpening.nfInsert_predecessor_or_collision": {
+    "statement": "Successful nfInsert checks and an actual record/tree binding imply a genuine indexed predecessor/path or explicit record/path collision inputs; no OpeningBinds premise is used.",
+    "source": "[block/src/lib.rs:325\u2013347](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L325-L347)"
+  },
+  "Tacit.AuthenticatedOpening.nfInsert_fresh_or_collision": {
+    "statement": "Successful nfInsert into an ordered bound record tree yields a nonzero fresh key or an explicit record/path collision witness; this supplies no probability or computational-security bound.",
+    "source": "[block/src/lib.rs:325\u2013347](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L325-L347)"
+  }
+}

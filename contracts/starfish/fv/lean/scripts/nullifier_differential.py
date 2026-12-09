@@ -34,7 +34,7 @@ def main():
         assert results.count("accept")==64,results.count("accept")
         assert results.count("reject")==704,results.count("reject")
         report={
-          "source_commit":"c04d14c19557d446b238364cfff8e128645e3aea",
+          "source_commit":"d26310b301a38dbaf3d936671218566ec77bcf45",
           "source_sha256":hashlib.sha256((BLOCK/"src/lib.rs").read_bytes()).hexdigest(),
           "source_cargo_lock_sha256":hashlib.sha256((BLOCK/"Cargo.lock").read_bytes()).hexdigest(),
           "builder_sha256":hashlib.sha256((BLOCK/"src/nf_tree.rs").read_bytes()).hexdigest(),

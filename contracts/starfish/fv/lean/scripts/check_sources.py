@@ -20,13 +20,18 @@ def main() -> None:
     ap.add_argument("--fetch-external", action="store_true")
     args = ap.parse_args()
     locked = json.loads((ROOT/"source-lock.json").read_text())
-    local = external = skipped = 0
+    local = external = skipped = snapshots = 0
     for item in locked["sources"]:
+        if "local_snapshot" in item:
+            snapshot = ROOT/item["local_snapshot"]
+            if hashlib.sha256(snapshot.read_bytes()).hexdigest() != item["sha256"]:
+                raise SystemExit("CALCULATOR SNAPSHOT DRIFT: " + str(snapshot))
+            snapshots += 1
         if item["repository"] == "z0r0z/tacit":
             data = (REPO/item["path"]).read_bytes()
             local += 1
         elif args.fetch_external:
-            url = f'https://raw.githubusercontent.com/{item["repository"]}/{item["commit"]}/{item["path"]}'
+            url = item.get('url') or f'https://raw.githubusercontent.com/{item["repository"]}/{item["commit"]}/{item["path"]}'
             request = urllib.request.Request(url, headers={"User-Agent":"tacit-lean-source-lock/1"})
             with urllib.request.urlopen(request, timeout=45) as response:
                 data = response.read()
@@ -37,7 +42,7 @@ def main() -> None:
         actual = hashlib.sha256(data).hexdigest()
         if actual != item["sha256"]:
             raise SystemExit(f'SOURCE DRIFT: {item["repository"]}:{item["path"]}; expected {item["sha256"]}, got {actual}. Review the model before repinning.')
-    print(f"PASS: {local} local source hashes, {external} external source hashes; {skipped} external hashes not fetched.")
+    print(f"PASS: {local} local source hashes, {external} external source hashes; {skipped} external hashes not fetched; {snapshots} local calculator snapshots checked.")
 
 
 if __name__ == "__main__":

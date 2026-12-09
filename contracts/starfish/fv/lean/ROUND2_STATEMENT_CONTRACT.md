@@ -1,3 +1,5 @@
+> Retained round-two derivation notes. Current source pins and proof scope are in the round-three README and reports. Historical Ziren arithmetic in these notes is not current DKT26 certification.
+
 # N4 / N5 handoff notes
 
 Pinned source: `c04d14c19557d446b238364cfff8e128645e3aea`.

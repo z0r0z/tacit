@@ -1,0 +1,110 @@
+{
+  "Tacit.BlockControlFlow.makeCandidate_prepared": {
+    "statement": "A successful candidate construction has passed effectsArithmetic and carries exactly the source spent-key list.",
+    "source": "[block source](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1070-L1137)"
+  },
+  "Tacit.BlockControlFlow.prepareOwn_good": {
+    "statement": "A successful own-spend preparation has passed effectsArithmetic and its explicit proof-decision input is true.",
+    "source": "[block source](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1167-L1176)"
+  },
+  "Tacit.BlockControlFlow.prepareOwns_good": {
+    "statement": "Every candidate in a successfully prepared own-spend list has passed arithmetic/ancillary guards and its proof decision.",
+    "source": "[block source](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1167-L1176)"
+  },
+  "Tacit.BlockControlFlow.preparePosted_candidate_prepared": {
+    "statement": "Any candidate emitted by successful posted-entry preparation has passed effectsArithmetic and carries the source spent keys; proof validity is deliberately deferred.",
+    "source": "[block source](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L999-L1026)"
+  },
+  "Tacit.BlockControlFlow.preparePosts_prepared": {
+    "statement": "Successful posted-list preparation preserves effects guard and spent-key provenance for every nonempty candidate.",
+    "source": "[block source](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L999-L1026)"
+  },
+  "Tacit.BlockControlFlow.take_length": {
+    "statement": "Queue selection emits exactly one taken flag per read posted entry.",
+    "source": "[block source](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1031-L1046), [selection callback](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1193-L1203)"
+  },
+  "Tacit.BlockControlFlow.take_good": {
+    "statement": "Given prepared posted candidates, every selected queued candidate has passed its explicit proof decision as well as effectsArithmetic.",
+    "source": "[block source](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1031-L1046), [selection callback](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1193-L1203)"
+  },
+  "Tacit.BlockControlFlow.take_preserves_queue_order": {
+    "statement": "Selected queued candidates form a sublist of the available candidates, preserving queue order.",
+    "source": "[block source](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1031-L1046), [selection callback](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1193-L1203)"
+  },
+  "Tacit.BlockControlFlow.take_keys_fresh": {
+    "statement": "Every key of a selected queued candidate is absent from the initial used-key collection, regardless of duplicates already in that collection.",
+    "source": "[block source](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1031-L1046), [selection callback](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1193-L1203)"
+  },
+  "Tacit.BlockControlFlow.prepared_keys_nodup": {
+    "statement": "Successful effectsArithmetic preparation implies that each candidate has a duplicate-free spent-key list.",
+    "source": "[block source](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1070-L1137)"
+  },
+  "Tacit.BlockControlFlow.take_keys_nodup": {
+    "statement": "If each available candidate has duplicate-free keys, the selected queued candidates collectively have no duplicate keys, even when the initial used collection itself contains duplicates.",
+    "source": "[block source](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1031-L1046), [selection callback](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1193-L1203)"
+  },
+  "Tacit.BlockControlFlow.preparePosts_length": {
+    "statement": "Successful posted preparation preserves the number of read queue entries.",
+    "source": "[block source](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L999-L1026)"
+  },
+  "Tacit.BlockControlFlow.take_absent_rejected": {
+    "statement": "A read entry without a candidate receives a false taken flag.",
+    "source": "[block source](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1031-L1046), [selection callback](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1193-L1203)"
+  },
+  "Tacit.BlockControlFlow.take_conflict_rejected": {
+    "statement": "An entry with any key already used by own or earlier accepted spends receives a false taken flag.",
+    "source": "[block source](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1031-L1046), [selection callback](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1193-L1203)"
+  },
+  "Tacit.BlockControlFlow.take_eligible_taken": {
+    "statement": "A candidate satisfying conflict, cap, u64 and proof predicates is selected at the head and appears first in the selected effects.",
+    "source": "[block source](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1031-L1046), [selection callback](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1193-L1203)"
+  },
+  "Tacit.BlockControlFlow.take_rejected_passes_state": {
+    "statement": "A rejected candidate passes the same held balances and used-key collection to the recursive selection of later entries.",
+    "source": "[block source](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1031-L1046), [selection callback](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1193-L1203)"
+  },
+  "Tacit.BlockControlFlow.eligible_capacity_bounds": {
+    "statement": "An eligible queued candidate updates its asset to u64-bounded units/shares and, when it deposits positive units, stays within that asset cap.",
+    "source": "[block source](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1031-L1046), [selection callback](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1193-L1203)"
+  },
+  "Tacit.BlockControlFlow.choose_success": {
+    "statement": "Successful choose decomposes into own preparation, posted preparation, own cap accumulation, own-before-queued effects, an exact taken mask, skip/count fields, and skip-before-read queue hashing; skip count fits u32 and member-group count matches queued length.",
+    "source": "[block source](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1157-L1220)"
+  },
+  "Tacit.BlockControlFlow.choose_good": {
+    "statement": "Every effect selected by successful choose has passed effectsArithmetic and a true explicit proof decision; the theorem derives these facts from selector control flow.",
+    "source": "[block source](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1157-L1220)"
+  },
+  "Tacit.BlockControlFlow.choose_mask_length": {
+    "statement": "Successful choose has exactly one taken flag per read queued entry, excluding skipped entries.",
+    "source": "[block source](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1157-L1220)"
+  },
+  "Tacit.BlockControlFlow.choose_rejects_empty": {
+    "statement": "A block with no own spends, skipped entries or read queued entries is rejected.",
+    "source": "[block source](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1157-L1220)"
+  },
+  "Tacit.BlockControlFlow.choose_rejects_wrong_members": {
+    "statement": "A block whose membership-answer-group count differs from its read queued-entry count is rejected.",
+    "source": "[block source](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1157-L1220)"
+  },
+  "Tacit.BlockControlFlow.settle_rejects_duplicate_keys": {
+    "statement": "The per-asset settlement projection rejects any chosen effect list containing a duplicate spent key, including duplicates among own spends.",
+    "source": "[block source](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1225-L1233)"
+  },
+  "Tacit.BlockControlFlow.plan_no_duplicate": {
+    "statement": "Successful final key planning returns a duplicate-free permutation of all selected spent keys.",
+    "source": "[block source](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1225-L1233)"
+  },
+  "Tacit.BlockControlFlow.selected_asset_effects_valid": {
+    "statement": "Filtering good selected candidates by asset yields actual effectsArithmetic witnesses for that asset, supplying the existing financial proof without assuming an already-priced flow.",
+    "source": "[block source](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1258-L1331), [effects](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1070-L1137)"
+  },
+  "Tacit.BlockControlFlow.choose_settlement_rate": {
+    "statement": "Successful choose followed by successful final-key-gated per-asset settlement satisfies virtual-offset cross-multiplied non-dilution, for either paid or retained tips.",
+    "source": "[block source](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1157-L1220), [effects](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1070-L1137)"
+  },
+  "Tacit.BlockControlFlow.settle_conservation": {
+    "statement": "Successful final-key-gated per-asset settlement conserves units and shares exactly, including aggregate tips only when paid.",
+    "source": "[block source](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1258-L1331), [effects](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L1070-L1137)"
+  }
+}

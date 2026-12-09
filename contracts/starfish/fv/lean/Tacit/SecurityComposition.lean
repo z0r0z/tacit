@@ -2,6 +2,11 @@ import Tacit.SecurityBudget
 import Tacit.Memo
 
 /-!
+Historical Round 2 scope: numerical component premises in this module are
+pinned to the old accounting. Generic conditional composition lemmas remain
+valid, but these tables do not certify the current DKT26 parameterization.
+See ROUND3_PARAMETERS.md and CurrentParameters.
+
 # Explicit conditional batching and union bookkeeping
 
 These theorems bound event counts on finite tapes. Every claimed per-component
