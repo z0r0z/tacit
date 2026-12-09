@@ -259,6 +259,7 @@ words 12, 13, 14 and 17) are in [`docs/TACITBLOCKS-V2.md`](TACITBLOCKS-V2.md), s
 
 ### Cryptographic parameters in one place
 
+- **Ziren profile digest.** The fork's frozen schedule (profile digest) is `33571d26120d736b0c9756710a33860f4248ef1420e74317001b107676267f82`, pinned in `crates/pcs/src/profile.rs` and `crates/prover/vk_map_profile.txt` of the fork commit in `programs/pins.json` (`ziren_zk.commit`); the 420-chunk key map was built under it.
 - **Proof system security.** Ziren leg (the final shrink): 142.01 bits (weakest component) classical accounting and 128.01 / 127.01 (weakest / union) with grinding bits at half, for that final WHIR stage only (section 3). **No end-to-end quantum security level is claimed for the proof system**; upstream Ziren claims none either, and neither of two independent external reviews (9 December 2026) certifies one. The challenge field is a degree-5 extension (`X^5 + X^2 - 1`). The "about 2^45.6 queries" ledger figure is a reproduction under unproven assumptions, not a result. Open obligations: `docs/QUANTUM-STATUS.md`.
   Spend proofs: 113 bits proven under DKT26 (grind counted), 96.6 under BCIKS20, 128 conjectured (section 5).
 - **Hash digests.** Ziren and the spend relation use KoalaBear Poseidon2 with 8-element (about 248-bit) digests: about 124 bits

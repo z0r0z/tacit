@@ -1117,17 +1117,16 @@ impl<R: Relation> Leader<R> {
             ("GET", p) if p.starts_with("/receipt/") => self.receipts.get(&p[9..]).cloned().ok_or((404, "no such submission".to_string())),
             ("GET", "/mempool") => {
                 let safe_until = q("safeUntil").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+                // what the tips of the `max` (default 45) ready spends worth most are worth to the leader, in wei: a block that
+                // does not pay for itself is the leader's to weigh (the leader's gate)
+                let max = q("max").and_then(|v| v.parse::<usize>().ok()).unwrap_or(45);
+                let mut w: Vec<u128> = self.pending.iter().filter(|e| self.ready(e, safe_until, &[])).map(|e| self.worth(e)).collect();
+                w.sort_unstable_by(|a, b| b.cmp(a));
+                let ready_worth = w.iter().take(max).fold(0u128, |a, b| a.saturating_add(*b)).to_string();
                 Ok(json!({
                     "spends": self.pending.iter().map(|e| e.id.clone()).collect::<Vec<_>>(),
                     "ready": self.pending.iter().filter(|e| self.ready(e, safe_until, &[])).count(),
-                    // what the tips of the `max` (default 45) ready spends worth most are worth to the leader, in wei: a block that
-                    // does not pay for itself is the leader's to weigh (the leader's gate)
-                    "readyWorth": {
-                        let max = q("max").and_then(|v| v.parse::<usize>().ok()).unwrap_or(45);
-                        let mut w: Vec<u128> = self.pending.iter().filter(|e| self.ready(e, safe_until, &[])).map(|e| self.worth(e)).collect();
-                        w.sort_unstable_by(|a, b| b.cmp(a));
-                        w.iter().take(max).fold(0u128, |a, b| a.saturating_add(*b)).to_string()
-                    },
+                    "readyWorth": ready_worth,
                 }))
             }
             ("POST", "/spend") => {
