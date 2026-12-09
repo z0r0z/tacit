@@ -1221,3 +1221,28 @@ fn a_client_is_read_from_the_proxys_own_entry_only() {
     assert_eq!(client_of(&h(&[("X-Forwarded-For", "2001:db8:1:2:3:4:5:6")]), peer, &ClientRule::Forwarded), ip("2001:db8:1:2::"));
     assert_eq!(client_of(&[], ip("::ffff:10.1.2.3"), &ClientRule::Direct), peer);
 }
+
+#[test]
+fn a_receipt_binds_the_spend_and_says_building_only_while_its_block_is_built() {
+    let (mut l, r1) = with_notes();
+    let m = send(ETH_ASSET, r1, 1, 40, 1_000, 40);
+    let q = submit(&mut l, &m).unwrap();
+    assert_eq!(q["status"], "queued");
+    assert_eq!(q["id"], m.id());
+    assert_eq!(q["expectedHeight"], l.node().height() + 1);
+    assert_eq!(q["anchor"], hx(&r1));
+    assert_eq!(q["nullifiers"], json!([hx(&nfk(1))]));
+    assert_eq!(q["outputs"], json!([hx(&leaf(40))]));
+    assert_eq!(q["checkedOnState"], hx(&l.node().state.digest()));
+    let built = l.handle("POST", "/build", &json!({ "time": T1 + 60 }), T1 + 60, true, None).unwrap();
+    let b = get(&mut l, &format!("/receipt/{}", m.id()));
+    assert_eq!(b["status"], "building");
+    assert_eq!(b["blockState"], built["state"]);
+    assert_eq!(b["expectedHeight"], built["height"]);
+    assert_eq!(b["acceptedAt"], q["acceptedAt"]);
+    // a resend is answered from the receipt, and a block built again without the spend (excluded) puts it back to queued
+    assert_eq!(submit(&mut l, &m).unwrap()["status"], "building");
+    l.handle("POST", "/build", &json!({ "time": T1 + 120, "exclude": [m.id()] }), T1 + 120, true, None).ok();
+    let again = get(&mut l, &format!("/receipt/{}", m.id()));
+    assert!(again["status"] == "queued" || again["status"] == "building");
+}

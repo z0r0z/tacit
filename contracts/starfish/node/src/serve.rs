@@ -441,6 +441,29 @@ impl<R: Relation> Leader<R> {
         Ok(r)
     }
 
+    /// The receipt of a spend taken into the mempool: what the node checked (its proof, its notes unspent on its state, a trial block of it) and
+    /// what it is bound to, the spend's bytes (`id`), its keys, its new notes, the root it names and the state it was checked on, for the
+    /// block after the chain's height. It is the node's word that a block it builds may take the spend, not a block: only `landed` is final.
+    fn accepted(&self, e: &Entry, now: u64) -> Value {
+        json!({
+            "id": e.id, "status": "queued", "acceptedAt": now, "expectedHeight": self.node.height() + 1,
+            "checkedOnState": hx(&self.node.state.digest()), "anchor": hx(&e.s.root),
+            "nullifiers": e.keys.iter().map(|k| hx(k)).collect::<Vec<_>>(), "outputs": e.outputs.iter().map(|(l, _)| hx(l)).collect::<Vec<_>>(),
+        })
+    }
+
+    /// The spends of the block last built, still waiting, read as only accepted again (that block was not landed).
+    fn requeue_building(&mut self) {
+        let Some(b) = self.built.take() else { return };
+        for id in b.ids {
+            let Some(e) = self.pending.iter().find(|e| e.id == id) else { continue };
+            if self.receipts.get(&id).is_some_and(|r| r["status"] == "building") {
+                let r = self.accepted(e, self.receipts[&id]["acceptedAt"].as_u64().unwrap_or(0));
+                self.receipt(&id, r);
+            }
+        }
+    }
+
     fn fee_quote(&self) -> Value {
         let s = &self.node.state;
         let assets: Vec<Value> = (0..ASSETS)
@@ -630,7 +653,7 @@ impl<R: Relation> Leader<R> {
             // (not refused for good: it may be sent again, tipping more or once there is room)
             self.receipt(&old, json!({ "id": old, "status": "refused", "error": "the mempool is full, and a spend worth more to the leader took its place" }));
         }
-        let r = json!({ "id": id, "status": "queued" });
+        let r = self.accepted(&e, now);
         self.pending.push(e);
         self.receipt(&id, r.clone());
         Ok(r)
@@ -843,6 +866,19 @@ impl<R: Relation> Leader<R> {
                 "migrationTotals": hx(&built.data.migration_totals.concat()),
             },
         });
+        // (a block built again in place of one not landed: the spends of the first it no longer holds wait again)
+        self.requeue_building();
+        for id in &ids {
+            if let Some(e) = self.pending.iter().find(|e| &e.id == id) {
+                let mut r = self.accepted(e, self.receipts.get(id).and_then(|r| r["acceptedAt"].as_u64()).unwrap_or(now));
+                r["status"] = json!("building");
+                r["expectedHeight"] = result["height"].clone();
+                r["blockState"] = result["state"].clone();
+                r["blockNoteRoot"] = result["noteRoot"].clone();
+                r["builtAt"] = json!(now);
+                self.receipt(id, r);
+            }
+        }
         self.built = Some(LastBuilt { ids, leaves, nullifiers: built.data.nullifiers });
         Ok(result)
     }
