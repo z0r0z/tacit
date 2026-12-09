@@ -1,0 +1,542 @@
+{
+  "Tacit.Block.apply_conservation": {
+    "statement": "A successful update satisfies `new pool + outgoing = old pool + incoming` and the same equation for minted/burned shares.",
+    "source": "[lib.rs:1319–1331](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/block/src/lib.rs#L1319-L1331)"
+  },
+  "Tacit.Block.apply_bounded": {
+    "statement": "Successful output pool and share counts fit u64.",
+    "source": "[lib.rs:1328–1331](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/block/src/lib.rs#L1328-L1331)"
+  },
+  "Tacit.Block.addFlow_priced": {
+    "statement": "Two flows priced at the same pre-block rate remain priced when added.",
+    "source": "[lib.rs:1275–1285](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/block/src/lib.rs#L1275-L1285)"
+  },
+  "Tacit.Block.sumFlows_priced": {
+    "statement": "The preceding statement holds for any finite number of spends.",
+    "source": "[lib.rs:1275–1285](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/block/src/lib.rs#L1275-L1285)"
+  },
+  "Tacit.Block.apply_rate_nondecreasing": {
+    "statement": "The virtual-share exchange rate cannot fall when accepted incoming and outgoing flows satisfy the cover/pay inequalities.",
+    "source": "[lib.rs:591–621](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/block/src/lib.rs#L591-L621), [1109–1137](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/block/src/lib.rs#L1109-L1137)"
+  },
+  "Tacit.Block.run_conservation": {
+    "statement": "Initial pool plus all incoming funds equals final pool plus all outgoing funds across any accepted finite sequence.",
+    "source": "[lib.rs:1319–1331](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/block/src/lib.rs#L1319-L1331)"
+  },
+  "Tacit.Block.run_no_excess_exit": {
+    "statement": "Cumulative outgoing funds never exceed the initial pool plus incoming funds.",
+    "source": "[lib.rs:1319–1331](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/block/src/lib.rs#L1319-L1331)"
+  },
+  "Tacit.Block.pools_word_injective": {
+    "statement": "The four ordered numerical lanes uniquely identify both pools. This is a lane model, not a theorem about bytes.",
+    "source": "[lib.rs:184–190](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/block/src/lib.rs#L184-L190)"
+  },
+  "Tacit.Block.deposit_key_input_injective": {
+    "statement": "The four-word record plus refund word uniquely determines asset, shares, body, amount, and refund before hashing.",
+    "source": "[lib.rs:553–555](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/block/src/lib.rs#L553-L555), [TacitBlocksV2.sol:742–749](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L742-L749)"
+  },
+  "Tacit.Block.spendNullifier_rejects_present": {
+    "statement": "An abstract nullifier already in the spent set is refused.",
+    "source": "[lib.rs:325–347](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/block/src/lib.rs#L325-L347)"
+  },
+  "Tacit.Block.spendNullifier_nodup": {
+    "statement": "One accepted abstract insertion preserves distinctness.",
+    "source": "[lib.rs:325–347](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/block/src/lib.rs#L325-L347)"
+  },
+  "Tacit.Block.nullifier_run_nodup": {
+    "statement": "Any finite accepted abstract insertion history preserves distinctness.",
+    "source": "[lib.rs:1298–1310](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/block/src/lib.rs#L1298-L1310)"
+  },
+  "Tacit.Block.nullifier_run_keeps_used": {
+    "statement": "Once spent, a key stays in the spent set throughout a finite history.",
+    "source": "[lib.rs:1298–1310](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/block/src/lib.rs#L1298-L1310)"
+  },
+  "Tacit.Block.nullifier_cannot_be_respent": {
+    "statement": "A key spent before an accepted history is rejected afterward.",
+    "source": "[lib.rs:1298–1310](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/block/src/lib.rs#L1298-L1310)"
+  },
+  "Tacit.Block.queue_due_progress": {
+    "statement": "If the next unreached entry is overdue, an accepted landing must have read at least 16 entries, excluding explicit skips.",
+    "source": "[TacitBlocksV2.sol:874–895](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L874-L895)"
+  },
+  "Tacit.Block.queue_no_due_left_below_cap": {
+    "statement": "With ordered queue timestamps and fewer than 16 reads, every unreached entry is not yet overdue at the judged time.",
+    "source": "[TacitBlocksV2.sol:874–895](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L874-L895)"
+  },
+  "Tacit.Conformance.virtual_positive": {
+    "statement": "The virtual reserve used by the arithmetic model is always positive.",
+    "source": "[Pool arithmetic](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/block/src/lib.rs#L591-L645)"
+  },
+  "Tacit.Conformance.rate_denominator_positive": {
+    "statement": "A model pool plus its virtual shares has a positive denominator.",
+    "source": "[Pool arithmetic](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/block/src/lib.rs#L591-L645)"
+  },
+  "Tacit.Conformance.covers_implies_priced_deposit": {
+    "statement": "The executable checked cover predicate implies the incoming pricing inequality.",
+    "source": "[Pool arithmetic](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/block/src/lib.rs#L591-L645)"
+  },
+  "Tacit.Conformance.pays_implies_priced_exit": {
+    "statement": "The executable checked pay predicate implies the outgoing pricing inequality after exit-fee retention.",
+    "source": "[Pool arithmetic](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/block/src/lib.rs#L591-L645)"
+  },
+  "Tacit.Conformance.checked_products_fit": {
+    "statement": "Products accepted by the executable cover predicate fit unsigned 128-bit arithmetic.",
+    "source": "[Pool arithmetic](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/block/src/lib.rs#L591-L645)"
+  },
+  "Tacit.Contract.accounting_preserved": {
+    "statement": "Every modeled successful transition preserves the three financial book identities.",
+    "source": "[deposit/reclaim:661–709](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L661-L709), [land:911–951](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L911-L951), [migrate/withdraw:980–1009](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L980-L1009), [exodus:1132–1144](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L1132-L1144)"
+  },
+  "Tacit.Contract.accounting_implies_solvency": {
+    "statement": "The three identities imply cash covers chain funds, pending deposits, and owed credits.",
+    "source": "[deposit/reclaim:661–709](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L661-L709), [land:911–951](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L911-L951), [migrate/withdraw:980–1009](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L980-L1009), [exodus:1132–1144](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L1132-L1144)"
+  },
+  "Tacit.Contract.solvency_preserved": {
+    "statement": "One modeled successful transition from solvent books leaves solvent books.",
+    "source": "[deposit/reclaim:661–709](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L661-L709), [land:911–951](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L911-L951), [migrate/withdraw:980–1009](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L980-L1009), [exodus:1132–1144](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L1132-L1144)"
+  },
+  "Tacit.Contract.reachable_accounting": {
+    "statement": "All finite histories from zero balances satisfy the financial identities.",
+    "source": "[deposit/reclaim:661–709](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L661-L709), [land:911–951](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L911-L951), [migrate/withdraw:980–1009](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L980-L1009), [exodus:1132–1144](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L1132-L1144)"
+  },
+  "Tacit.Contract.reachable_solvency": {
+    "statement": "All such histories remain solvent.",
+    "source": "[deposit/reclaim:661–709](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L661-L709), [land:911–951](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L911-L951), [migrate/withdraw:980–1009](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L980-L1009), [exodus:1132–1144](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L1132-L1144)"
+  },
+  "Tacit.Contract.exits_never_exceed_deposits": {
+    "statement": "Cumulative normal, migration, and exodus exit credits cannot exceed cumulative deposits.",
+    "source": "[deposit/reclaim:661–709](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L661-L709), [land:911–951](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L911-L951), [migrate/withdraw:980–1009](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L980-L1009), [exodus:1132–1144](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L1132-L1144)"
+  },
+  "Tacit.Contract.paid_never_exceeds_deposits": {
+    "statement": "Withdrawals plus refunds cannot exceed deposits.",
+    "source": "[deposit/reclaim:661–709](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L661-L709), [land:911–951](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L911-L951), [migrate/withdraw:980–1009](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L980-L1009), [exodus:1132–1144](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L1132-L1144)"
+  },
+  "Tacit.Contract.freeze_is_monotone": {
+    "statement": "A successful transition cannot unfreeze a frozen state.",
+    "source": "[freeze:1020–1056](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L1020-L1056) and entry guards"
+  },
+  "Tacit.Contract.freeze_closes_live_entries": {
+    "statement": "No successful deposit, land, normal credit, or force transition exists from frozen state.",
+    "source": "[deposit:661–663](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L661-L663), [force:804–806](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L804-L806), [land:851–853](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L851-L853)"
+  },
+  "Tacit.Contract.freeze_persists_for_entire_execution": {
+    "statement": "Freeze persists across arbitrarily many further modeled calls.",
+    "source": "[freeze:1020–1056](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L1020-L1056) and entry guards"
+  },
+  "Tacit.Contract.consume_clears_slot": {
+    "statement": "Successful pending consumption removes that key.",
+    "source": "[reclaim:693–709](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L693-L709), [land:915–921](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L915-L921)"
+  },
+  "Tacit.Contract.consume_pays_recorded_amount": {
+    "statement": "The consumed amount is exactly the amount associated with the slot in the model.",
+    "source": "[reclaim:693–709](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L693-L709), [land:915–921](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L915-L921)"
+  },
+  "Tacit.Contract.reclaim_cannot_pay_twice": {
+    "statement": "Without a new funded deposit at that key, land/reclaim consumption cannot succeed again.",
+    "source": "[reclaim:693–709](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L693-L709), [land:915–921](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L915-L921)"
+  },
+  "Tacit.Contract.consume_keeps_other_slots": {
+    "statement": "Consuming one key preserves every other pending key.",
+    "source": "[reclaim:693–709](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L693-L709), [land:915–921](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L915-L921)"
+  },
+  "Tacit.Contract.bind_only_replaces_with_earlier": {
+    "statement": "A successful replacement must have a strictly earlier commitment timestamp.",
+    "source": "[Binding update](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L1084-L1097)"
+  },
+  "Tacit.Contract.bind_refuses_ties_or_later": {
+    "statement": "Equal or later commitment timestamps cannot replace the current binding.",
+    "source": "[Binding update](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L1084-L1097)"
+  },
+  "Tacit.Contract.keepEarliest_agrees_with_bind": {
+    "statement": "Retaining the old binding on a rejected reveal gives the executable earliest-binding fold.",
+    "source": "[Binding update](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L1084-L1097)"
+  },
+  "Tacit.Contract.keepEarliest_no_later": {
+    "statement": "The retained timestamp is no later than either candidate.",
+    "source": "[Binding update](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L1084-L1097)"
+  },
+  "Tacit.Contract.bindRun_no_later_than_initial": {
+    "statement": "Arbitrarily many eligible reveals cannot move a binding to a later commitment.",
+    "source": "[Binding update](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L1084-L1097)"
+  },
+  "Tacit.Contract.bindRun_honours_earliest": {
+    "statement": "The final binding's timestamp is no later than every eligible revealed commitment.",
+    "source": "[Binding update](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/src/TacitBlocksV2.sol#L1084-L1097)"
+  },
+  "Tacit.Memo.domain_length": {
+    "statement": "The literal memo domain separator is exactly 22 bytes.",
+    "source": "[Memo combiner and callers](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/wallet/src/memo.rs#L63-L109)"
+  },
+  "Tacit.Memo.encoded_length": {
+    "statement": "The complete fixed-width combiner input is exactly 1241 bytes.",
+    "source": "[Memo combiner and callers](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/wallet/src/memo.rs#L63-L109)"
+  },
+  "Tacit.Memo.bytes_ext": {
+    "statement": "Fixed-length byte structures with equal byte lists are equal (encoding helper).",
+    "source": "[Memo combiner and callers](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/wallet/src/memo.rs#L63-L109)"
+  },
+  "Tacit.Memo.encode_injective": {
+    "statement": "Equal encoded combiner inputs imply equality of all five fields; concatenation is unambiguous.",
+    "source": "[Memo combiner and callers](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/wallet/src/memo.rs#L63-L109)"
+  },
+  "Tacit.Memo.eval_patch_of_not_queried": {
+    "statement": "Reprogramming an unqueried oracle input cannot change a terminating adaptive classical program result.",
+    "source": "[Memo combiner and callers](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/wallet/src/memo.rs#L63-L109)"
+  },
+  "Tacit.Memo.count_mono": {
+    "statement": "If one event implies another on every sampled tape, its tape count cannot be larger (counting helper).",
+    "source": "[Memo combiner and callers](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/wallet/src/memo.rs#L63-L109)"
+  },
+  "Tacit.Memo.count_or_le": {
+    "statement": "The count of the union of two events is at most the sum of their counts.",
+    "source": "[Memo combiner and callers](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/wallet/src/memo.rs#L63-L109)"
+  },
+  "Tacit.Memo.count_union_le": {
+    "statement": "The finite union bound holds for any finite list of events.",
+    "source": "[Memo combiner and callers](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/wallet/src/memo.rs#L63-L109)"
+  },
+  "Tacit.Memo.union_guess_bound": {
+    "statement": "Per-query guessing-count bounds imply a query-count times single-query bound, without independent events.",
+    "source": "[Memo combiner and callers](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/wallet/src/memo.rs#L63-L109)"
+  },
+  "Tacit.Memo.changed_implies_hit": {
+    "statement": "A changed result after single-point oracle replacement requires that the original run queried that point.",
+    "source": "[Memo combiner and callers](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/wallet/src/memo.rs#L63-L109)"
+  },
+  "Tacit.Memo.changed_implies_kemHit": {
+    "statement": "Such a changed result implies an original query contained the target KEM component.",
+    "source": "[Memo combiner and callers](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/wallet/src/memo.rs#L63-L109)"
+  },
+  "Tacit.Memo.changed_implies_ecdhHit": {
+    "statement": "Such a changed result implies an original query contained the target ECDH component.",
+    "source": "[Memo combiner and callers](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/wallet/src/memo.rs#L63-L109)"
+  },
+  "Tacit.Memo.either_component_bound": {
+    "statement": "If either component-query hit count meets the explicit S-times-count bound, coupled output disagreements meet that bound.",
+    "source": "[Memo combiner and callers](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/wallet/src/memo.rs#L63-L109)"
+  },
+  "Tacit.Memo.acceptance_count_bound": {
+    "statement": "A Boolean acceptance count in one coupled experiment exceeds the other by at most their disagreement count.",
+    "source": "[Memo combiner and callers](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/wallet/src/memo.rs#L63-L109)"
+  },
+  "Tacit.Obligations.first_shift_accounts_for_work": {
+    "statement": "The first composed extraction query budget includes the original budget plus both verifiers and the second extractor.",
+    "source": "[CDHZ26 Theorem 10.6, pp.72–73](https://opencryptology.org/2025/2166/versions/20260428T172000Z.pdf#page=73)"
+  },
+  "Tacit.Obligations.second_shift_accounts_for_work": {
+    "statement": "The second composed extraction query budget includes the original budget plus the first verifier.",
+    "source": "[CDHZ26 Theorem 10.6, pp.72–73](https://opencryptology.org/2025/2166/versions/20260428T172000Z.pdf#page=73)"
+  },
+  "Tacit.Obligations.commutation_shift_accounts_for_work": {
+    "statement": "The commutation query budget includes at least all work charged by the first extraction shift.",
+    "source": "[CDHZ26 Theorem 10.6, pp.72–73](https://opencryptology.org/2025/2166/versions/20260428T172000Z.pdf#page=73)"
+  },
+  "Tacit.Obligations.composition_bookkeeping_example": {
+    "statement": "A concrete arithmetic check yields shifted budgets 21, 12, 41 and commutation coefficient 16400; it asserts no cryptographic bound.",
+    "source": "[CDHZ26 Theorem 10.6, pp.72–73](https://opencryptology.org/2025/2166/versions/20260428T172000Z.pdf#page=73)"
+  },
+  "Tacit.Pricing.tip_implies_priced_exit": {
+    "statement": "A successfully computed rounded tip costs at most the worth of its burned fee shares.",
+    "source": "[lib.rs:612–621](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/block/src/lib.rs#L612-L621)"
+  },
+  "Tacit.Pricing.retained_fee_priced": {
+    "statement": "If no tip leaves the pool, burning fee shares satisfies the same outgoing-value bound.",
+    "source": "[lib.rs:1316–1325](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/block/src/lib.rs#L1316-L1325)"
+  },
+  "Tacit.Pricing.effects_priced_with_tip": {
+    "statement": "Passing the mirrored deposit, exit, and tip checks implies the aggregate spend's two pricing inequalities.",
+    "source": "[lib.rs:1080–1137](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/block/src/lib.rs#L1080-L1137)"
+  },
+  "Tacit.Pricing.effects_priced_without_tip": {
+    "statement": "Passing the deposit and exit checks implies those inequalities when the entire fee stays in the pool.",
+    "source": "[Pricing and effects](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/block/src/lib.rs#L591-L645)"
+  },
+  "Tacit.Pricing.successful_effect_rate": {
+    "statement": "A successful numerical update satisfying all three mirrored pricing checks cannot reduce the virtual-share rate.",
+    "source": "[lib.rs:1319–1331](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/block/src/lib.rs#L1319-L1331)"
+  },
+  "Tacit.Pricing.successful_block_rate": {
+    "statement": "Any finite collection of such effects, all priced at the pre-block rate, cannot reduce the rate when its aggregate update succeeds.",
+    "source": "[lib.rs:1275–1331](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/block/src/lib.rs#L1275-L1331)"
+  },
+  "Tacit.SecurityBudget.base_centibits": {
+    "statement": "`3098 <= 100 log2(p) < 3099`, expressed as integer powers.",
+    "source": "[B lines36–37](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/zk_budget.rs#L36-L37)"
+  },
+  "Tacit.SecurityBudget.field_card_bits": {
+    "statement": "The degree-five field cardinality lies between `2^154` and `2^155`.",
+    "source": "[B lines38–39](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/zk_budget.rs#L38-L39)"
+  },
+  "Tacit.SecurityBudget.field_floor_bits": {
+    "statement": "The source's centibit function returns 154 for five cells and 247 for eight.",
+    "source": "[B lines50–53](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/zk_budget.rs#L50-L53)"
+  },
+  "Tacit.SecurityBudget.floorBits_conservative": {
+    "statement": "For every natural cell count, integer division never rounds the centibit estimate upward.",
+    "source": "[B lines50–53](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/zk_budget.rs#L50-L53)"
+  },
+  "Tacit.SecurityBudget.floorBits_exact_lower": {
+    "statement": "For every number of cells, `2^floorBits(n) <= p^n`, so the estimate is a true cardinality lower bound.",
+    "source": "[B lines36–53](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/zk_budget.rs#L36-L53)"
+  },
+  "Tacit.SecurityBudget.centibit_estimate_is_not_exact": {
+    "statement": "At 51 cells, the source returns 1579 while the exact whole-bit entropy is 1580.",
+    "source": "[B lines50–53](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/zk_budget.rs#L50-L53)"
+  },
+  "Tacit.SecurityBudget.accepted_indexes": {
+    "statement": "For every grind length, `k` indexes an accepted low-bit-zero sample exactly when `k*2^g < p`.",
+    "source": "[B lines59–71](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/zk_budget.rs#L59-L71)"
+  },
+  "Tacit.SecurityBudget.grinding_counts": {
+    "statement": "Exact accepted sample counts for 0, 14, 23, 27, 28 grind bits are checked.",
+    "source": "[B lines59–71](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/zk_budget.rs#L59-L71)"
+  },
+  "Tacit.SecurityBudget.grind_14_half_bit_certificate": {
+    "statement": "The 14-bit field grind's work ratio exceeds 13.5 bits.",
+    "source": "[B lines59–71](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/zk_budget.rs#L59-L71)"
+  },
+  "Tacit.SecurityBudget.grind_27_half_bit_certificate": {
+    "statement": "The 27-bit field grind's work ratio exceeds 26.5 bits.",
+    "source": "[B lines59–71](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/zk_budget.rs#L59-L71)"
+  },
+  "Tacit.SecurityBudget.grind_28_half_bit_certificate": {
+    "statement": "The 28-bit field grind's work ratio exceeds 27.5 bits.",
+    "source": "[B lines59–71](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/zk_budget.rs#L59-L71)"
+  },
+  "Tacit.SecurityBudget.grind_is_not_nominal": {
+    "statement": "For each positive grind above, the exact field work ratio is strictly below its nominal integer bits.",
+    "source": "[B lines59–71](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/zk_budget.rs#L59-L71)"
+  },
+  "Tacit.SecurityBudget.final_mix_cap": {
+    "statement": "A nominal 27-bit final-query grind gives a 14-bit pre-mix grind.",
+    "source": "[Z lines1575–1590](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/whir/zk.rs#L1575-L1590)"
+  },
+  "Tacit.SecurityBudget.stale_final_mix_test": {
+    "statement": "Replacing 27 by 20 does not change the capped pre-mix grind.",
+    "source": "[Z lines2316–2319](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/whir/zk.rs#L2316-L2319)"
+  },
+  "Tacit.SecurityBudget.genuinely_shorter_mix": {
+    "statement": "Replacing 27 by 13 actually lowers the capped pre-mix grind.",
+    "source": "[Z lines1578–1589](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/whir/zk.rs#L1578-L1589)"
+  },
+  "Tacit.SecurityBudget.row_seed_spare": {
+    "statement": "For every query count, the source assigns strictly more seed coefficients than queries.",
+    "source": "[Z lines120–125](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/whir/zk.rs#L120-L125)"
+  },
+  "Tacit.SecurityBudget.mask_spare": {
+    "statement": "For every fold-variable count, the source's mask has exactly one more coefficient than revealed values.",
+    "source": "[B lines200–201](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/zk_budget.rs#L200-L201)"
+  },
+  "Tacit.SecurityBudget.all_queries_raw_floor": {
+    "statement": "All 16 listed query phases satisfy the exact 112-bit raw certificate.",
+    "source": "[J lines1113–1165](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/whir/jagged.rs#L1113-L1165), [Z lines2267–2292](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/whir/zk.rs#L2267-L2292), [C lines25–35](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/whir/compact_params.rs#L25-L35)"
+  },
+  "Tacit.SecurityBudget.all_query_counts_minimal": {
+    "statement": "Each listed query count is the smallest meeting its raw target.",
+    "source": "[J lines175–185](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/whir/jagged.rs#L175-L185), [Z lines1684–1690](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/whir/zk.rs#L1684-L1690)"
+  },
+  "Tacit.SecurityBudget.query_member_raw_floor": {
+    "statement": "Any member of the listed query table inherits its 112-bit certificate.",
+    "source": "[J lines1113–1165](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/whir/jagged.rs#L1113-L1165), [Z lines2267–2292](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/whir/zk.rs#L2267-L2292), [C lines25–35](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/whir/compact_params.rs#L25-L35)"
+  },
+  "Tacit.SecurityBudget.all_folds_raw_floor": {
+    "statement": "All 62 listed folds satisfy the exact 112-bit raw certificate.",
+    "source": "[J lines527–545](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/whir/jagged.rs#L527-L545), [Z lines1628–1640](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/whir/zk.rs#L1628-L1640)"
+  },
+  "Tacit.SecurityBudget.all_fold_floors_exact": {
+    "statement": "Each reported fold floor is bounded on both sides.",
+    "source": "[J lines527–545](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/whir/jagged.rs#L527-L545), [Z lines1628–1640](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/whir/zk.rs#L1628-L1640)"
+  },
+  "Tacit.SecurityBudget.fold_member_raw_floor": {
+    "statement": "Any member of the listed folding table inherits its 112-bit certificate.",
+    "source": "[J lines527–545](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/whir/jagged.rs#L527-L545), [Z lines1628–1640](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/whir/zk.rs#L1628-L1640)"
+  },
+  "Tacit.SecurityBudget.number_of_components": {
+    "statement": "The checked census contains 16 query phases and 62 folds.",
+    "source": "[J lines1113–1165](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/whir/jagged.rs#L1113-L1165), [Z lines2267–2292](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/whir/zk.rs#L2267-L2292), [C lines25–35](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/whir/compact_params.rs#L25-L35)"
+  },
+  "Tacit.SecurityBudget.final_mix_floor_exact": {
+    "statement": "The final-mix certificate passes at 116 bits and fails at 117.",
+    "source": "[Z lines1598–1607](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/whir/zk.rs#L1598-L1607)"
+  },
+  "Tacit.SecurityBudget.final_mix_raw_floor": {
+    "statement": "The same final-mix expression passes the 112-bit raw threshold.",
+    "source": "[Z lines1598–1607](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/whir/zk.rs#L1598-L1607)"
+  },
+  "Tacit.SecurityBudget.final_mix_credited_target": {
+    "statement": "Floor 116 plus a 13.5-bit lower certificate for the actual capped grind reaches the 129.5 accounting target.",
+    "source": "[Z lines1613–1617](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/whir/zk.rs#L1613-L1617)"
+  },
+  "Tacit.SecurityBudget.q6_ood_floor_certificates": {
+    "statement": "The four Q6 OOD expressions have floors 266, 272, 279, 284.",
+    "source": "[P lines117–123](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/fv/ziren/params.py#L117-L123)"
+  },
+  "Tacit.SecurityBudget.sumcheck_floor": {
+    "statement": "The expression 3/p^5 has a 153-bit floor.",
+    "source": "[P lines130–131](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/fv/ziren/params.py#L130-L131)"
+  },
+  "Tacit.SecurityBudget.legacy_eight_column_batch_floor": {
+    "statement": "For the illustrative arity 8, the script's legacy batching expression has raw floor 125; this is not a valid soundness certification.",
+    "source": "[P lines124–129](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/fv/ziren/params.py#L124-L129)"
+  },
+  "Tacit.SecurityBudget.zero_credit": {
+    "statement": "Zero grind credit leaves twice the raw bit count.",
+    "source": "[P lines100–108](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/fv/ziren/params.py#L100-L108)"
+  },
+  "Tacit.SecurityBudget.half_credit": {
+    "statement": "Half credit adds the grind count in half-bit units.",
+    "source": "[P lines100–108](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/fv/ziren/params.py#L100-L108)"
+  },
+  "Tacit.SecurityBudget.full_credit": {
+    "statement": "Full nominal credit adds the raw and grind bit counts.",
+    "source": "[P lines100–108](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/fv/ziren/params.py#L100-L108)"
+  },
+  "Tacit.SecurityBudget.q6_nominal_fold_target": {
+    "statement": "Every Q6 fold's integer floor plus nominal 28 reaches 145.",
+    "source": "[P lines111–114](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/fv/ziren/params.py#L111-L114)"
+  },
+  "Tacit.SecurityBudget.budget_test_census": {
+    "statement": "All 10 source-test interaction shapes meet the 140-bit mask accounting threshold and fit 16,384 cells.",
+    "source": "[B lines433–450](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/zk_budget.rs#L433-L450), [M lines122–165](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/zk_mask.rs#L122-L165)"
+  },
+  "Tacit.SecurityBudget.simulation_census": {
+    "statement": "The source simulation arithmetic gives 252 or 1244 bits for one or three main stripes.",
+    "source": "[B lines410–412](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/zk_budget.rs#L410-L412)"
+  },
+  "Tacit.SecurityBudget.ood_pad_counts": {
+    "statement": "The three folded private stages have 6, 12, 15 spare OOD pad cells, each covering two samples.",
+    "source": "[Z lines236–245](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/whir/zk.rs#L236-L245)"
+  },
+  "Tacit.SecurityBudget.column_coordinates": {
+    "statement": "Two degree-five extension openings account for ten base coordinates.",
+    "source": "[B lines220–221](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/zk_budget.rs#L220-L221)"
+  },
+  "Tacit.SecurityBudget.certificate_side_conditions": {
+    "statement": "All certified entries have positive valid rates and domains, and positive Johnson radii where used.",
+    "source": "[J lines527–545](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/whir/jagged.rs#L527-L545), [Z lines1628–1640](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/whir/zk.rs#L1628-L1640)"
+  },
+  "Tacit.SecurityBudget.final_mix_side_conditions": {
+    "statement": "The final-mix parameters satisfy the same positive-rate and positive-radius conditions.",
+    "source": "[Z lines1598–1607](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/whir/zk.rs#L1598-L1607)"
+  },
+  "Tacit.SecurityBudget.mask_error_census_exact": {
+    "statement": "Each conservative mask bit count directly upper-bounds its rational units/p^5 error expression.",
+    "source": "[B lines380–405](https://github.com/z0r0z/Ziren/blob/d639ec4a8ee1726dc336446290872f045ba1ecfa/crates/pcs/src/zk_budget.rs#L380-L405)"
+  },
+  "Tacit.Spend.modEq_refl": {
+    "statement": "Integer congruence is reflexive, transitive, and preserved by addition. Quotients are unbounded integers.",
+    "source": "Mathematical helpers for [field arithmetic in `eval`](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L307-L428)"
+  },
+  "Tacit.Spend.modEq_trans": {
+    "statement": "Integer congruence is reflexive, transitive, and preserved by addition. Quotients are unbounded integers.",
+    "source": "Mathematical helpers for [field arithmetic in `eval`](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L307-L428)"
+  },
+  "Tacit.Spend.modEq_add": {
+    "statement": "Integer congruence is reflexive, transitive, and preserved by addition. Quotients are unbounded integers.",
+    "source": "Mathematical helpers for [field arithmetic in `eval`](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L307-L428)"
+  },
+  "Tacit.Spend.small_zero_residue": {
+    "statement": "An integer strictly between -p and p that is zero modulo p is zero.",
+    "source": "[Four balance equations](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L420-L427)"
+  },
+  "Tacit.Spend.boolean_constraint_is_bit": {
+    "statement": "Given the explicit no-zero-divisors field hypothesis, a canonical field cell satisfying b(1-b)=0 is 0 or 1.",
+    "source": "[Bit and carry constraints](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L351-L400)"
+  },
+  "Tacit.Spend.bitValue_lt_pow": {
+    "statement": "Any n bits encode a number below 2^n; 16 bits bound a limb below 65536; a canonical field limb equal to this encoding modulo p equals it as an integer.",
+    "source": "[Value decomposition](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L348-L360)"
+  },
+  "Tacit.Spend.sixteen_bits_bound": {
+    "statement": "Any n bits encode a number below 2^n; 16 bits bound a limb below 65536; a canonical field limb equal to this encoding modulo p equals it as an integer.",
+    "source": "[Value decomposition](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L348-L360)"
+  },
+  "Tacit.Spend.limb_constraint_lifts": {
+    "statement": "Any n bits encode a number below 2^n; 16 bits bound a limb below 65536; a canonical field limb equal to this encoding modulo p equals it as an integer.",
+    "source": "[Value decomposition](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L348-L360)"
+  },
+  "Tacit.Spend.carry_bounds": {
+    "statement": "Three Boolean carry cells encode a signed carry from -3 through 4.",
+    "source": "[Carry definition](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L420-L421)"
+  },
+  "Tacit.Spend.value_is_u64": {
+    "statement": "Four 16-bit limbs represent a u64 without wrap, and splitting any u64 into these limbs reconstructs it exactly.",
+    "source": "[`limbs`](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L142-L145)"
+  },
+  "Tacit.Spend.limbsOf_reconstructs_u64": {
+    "statement": "Four 16-bit limbs represent a u64 without wrap, and splitting any u64 into these limbs reconstructs it exactly.",
+    "source": "[`limbs`](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L142-L145)"
+  },
+  "Tacit.Spend.one_difference_bound": {
+    "statement": "Each signed balance limb lies between -262140 and 196605 before carry propagation.",
+    "source": "[Balance definition](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L420-L427)"
+  },
+  "Tacit.Spend.difference_bounds": {
+    "statement": "Each signed balance limb lies between -262140 and 196605 before carry propagation.",
+    "source": "[Balance definition](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L420-L427)"
+  },
+  "Tacit.Spend.balance_equations_do_not_wrap": {
+    "statement": "Every last-row modular equation is the same equation over the integers under those bounds.",
+    "source": "[Four final equations](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L423-L427)"
+  },
+  "Tacit.Spend.balance_conserves_value": {
+    "statement": "Weighting the four integer equations by powers of 65536 cancels all carries, giving complete integer conservation. The latter also handles canonical representatives of negative field accumulators/carries.",
+    "source": "[AIR balance](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L420-L427), [native check](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L540-L544)"
+  },
+  "Tacit.Spend.native_sums_fit_u128": {
+    "statement": "Summing the two inputs and deposit, or the two outputs, exit and fee, cannot overflow u128 when each is u64.",
+    "source": "[Native aggregate arithmetic](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L540-L544)"
+  },
+  "Tacit.Spend.accumulator_telescopes": {
+    "statement": "Local modular accumulator transitions telescope for any trace length. At the specified 128-row layout, the final accumulator equals inputs minus outputs modulo p.",
+    "source": "[Accumulator constraints](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L415-L417)"
+  },
+  "Tacit.Spend.four_leaf_accumulator": {
+    "statement": "Local modular accumulator transitions telescope for any trace length. At the specified 128-row layout, the final accumulator equals inputs minus outputs modulo p.",
+    "source": "[Accumulator constraints](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L415-L417)"
+  },
+  "Tacit.Spend.spend_contributions_have_128_rows": {
+    "statement": "The written sign layout has 128 rows and nonzero contributions exactly at input rows 3 and 40 and output rows 74 and 75.",
+    "source": "[Fixed layout](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L209-L243)"
+  },
+  "Tacit.Spend.sum_zero_replicate": {
+    "statement": "Zero-sign rows sum to zero and concatenated integer contribution lists add their sums.",
+    "source": "Mathematical helpers for the same [layout](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L209-L243)"
+  },
+  "Tacit.Spend.sum_append_int": {
+    "statement": "Zero-sign rows sum to zero and concatenated integer contribution lists add their sums.",
+    "source": "Mathematical helpers for the same [layout](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L209-L243)"
+  },
+  "Tacit.Spend.spend_contributions_sum": {
+    "statement": "The written sign layout has 128 rows and nonzero contributions exactly at input rows 3 and 40 and output rows 74 and 75.",
+    "source": "[Fixed layout](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L209-L243)"
+  },
+  "Tacit.Spend.full_layout_accumulator": {
+    "statement": "Local modular accumulator transitions telescope for any trace length. At the specified 128-row layout, the final accumulator equals inputs minus outputs modulo p.",
+    "source": "[Accumulator constraints](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L415-L417)"
+  },
+  "Tacit.Spend.raw_last_row_conserves_value": {
+    "statement": "Weighting the four integer equations by powers of 65536 cancels all carries, giving complete integer conservation. The latter also handles canonical representatives of negative field accumulators/carries.",
+    "source": "[AIR balance](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L420-L427), [native check](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L540-L544)"
+  },
+  "Tacit.Spend.owner_of_is_split": {
+    "statement": "The owner function is compress(compress(bind,tag4),compress(spend,tag3)).",
+    "source": "[Key functions](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L110-L128)"
+  },
+  "Tacit.Spend.carried_key_constant": {
+    "statement": "A key copied through each of the 36 transitions is the initial key at every input-slot row.",
+    "source": "[Key carry](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L409-L410)"
+  },
+  "Tacit.Spend.input_rows_derive_relation": {
+    "statement": "Correct local hash rows and their wiring imply the specified nullifier key, split owner, salted input leaf and nullifier derivations.",
+    "source": "[Key/leaf rows](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L326-L358), [nullifier/wiring](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L369-L410)"
+  },
+  "Tacit.Spend.output_row_is_leaf_from_salt": {
+    "statement": "An output row hashes the witnessed salted owner with rho0..2, asset, and value limbs. It does not assert knowledge of an output-owner preimage.",
+    "source": "[Output AIR](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L386-L394), [witness construction](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L605-L613)"
+  },
+  "Tacit.Spend.path_rows_compute_root": {
+    "statement": "Any length of locally constrained Merkle steps computes the corresponding ordered path fold.",
+    "source": "[Path constraints](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L363-L366), [side selection](https://github.com/z0r0z/tacit/blob/fc06a10af2c275290882acf36c9d2db492f6eb6c/contracts/starfish/spend/src/lib.rs#L407-L408)"
+  }
+}

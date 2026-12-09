@@ -1,0 +1,60 @@
+name: Tacit V2 Lean models
+
+on:
+  push:
+    paths:
+      - 'contracts/starfish/fv/lean/**'
+      - '.github/workflows/tacit-lean.yml'
+  pull_request:
+    paths:
+      - 'contracts/starfish/fv/lean/**'
+      - 'contracts/starfish/block/src/**'
+      - 'contracts/starfish/spend/src/**'
+      - 'contracts/starfish/wallet/src/**'
+      - 'contracts/starfish/src/TacitBlocksV2.sol'
+      - '.github/workflows/tacit-lean.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tacit-lean-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: contracts/starfish/fv/lean
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install pinned Lean launcher
+        run: |
+          mkdir -p "$RUNNER_TEMP/tacit-elan"
+          curl -fsSL https://github.com/leanprover/elan/releases/download/v4.1.2/elan-x86_64-unknown-linux-gnu.tar.gz -o "$RUNNER_TEMP/tacit-elan.tar.gz"
+          tar -xzf "$RUNNER_TEMP/tacit-elan.tar.gz" -C "$RUNNER_TEMP/tacit-elan"
+          "$RUNNER_TEMP/tacit-elan/elan-init" -y --no-modify-path --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Check source alignment
+        run: python3 scripts/check_sources.py --fetch-external
+      - name: Check every Lean proof
+        run: lake build
+      - name: Audit theorem axiom dependencies
+        run: python3 scripts/audit_axioms.py
+      - name: Check theorem documentation coverage
+        run: python3 scripts/check_documentation.py
+      - name: Install pinned Rust compiler
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup override set 1.100.1
+      - name: Compare pricing and spend arithmetic to Rust
+        run: |
+          python3 scripts/differential.py
+          python3 scripts/spend_differential.py
+      - name: Regenerate numerical presentation table
+        run: python3 scripts/security_census.py

@@ -1,0 +1,686 @@
+{
+  "theorem_count": 135,
+  "custom_axioms": 0,
+  "logical_axioms_used": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "theorems": [
+    {
+      "name": "Tacit.Block.apply_conservation",
+      "file": "Tacit/Block.lean",
+      "line": 35
+    },
+    {
+      "name": "Tacit.Block.apply_bounded",
+      "file": "Tacit/Block.lean",
+      "line": 46
+    },
+    {
+      "name": "Tacit.Block.addFlow_priced",
+      "file": "Tacit/Block.lean",
+      "line": 70
+    },
+    {
+      "name": "Tacit.Block.sumFlows_priced",
+      "file": "Tacit/Block.lean",
+      "line": 81
+    },
+    {
+      "name": "Tacit.Block.apply_rate_nondecreasing",
+      "file": "Tacit/Block.lean",
+      "line": 91
+    },
+    {
+      "name": "Tacit.Block.run_conservation",
+      "file": "Tacit/Block.lean",
+      "line": 126
+    },
+    {
+      "name": "Tacit.Block.run_no_excess_exit",
+      "file": "Tacit/Block.lean",
+      "line": 144
+    },
+    {
+      "name": "Tacit.Block.pools_word_injective",
+      "file": "Tacit/Block.lean",
+      "line": 153
+    },
+    {
+      "name": "Tacit.Block.deposit_key_input_injective",
+      "file": "Tacit/Block.lean",
+      "line": 171
+    },
+    {
+      "name": "Tacit.Block.spendNullifier_rejects_present",
+      "file": "Tacit/Block.lean",
+      "line": 181
+    },
+    {
+      "name": "Tacit.Block.spendNullifier_nodup",
+      "file": "Tacit/Block.lean",
+      "line": 190
+    },
+    {
+      "name": "Tacit.Block.nullifier_run_nodup",
+      "file": "Tacit/Block.lean",
+      "line": 200
+    },
+    {
+      "name": "Tacit.Block.nullifier_run_keeps_used",
+      "file": "Tacit/Block.lean",
+      "line": 206
+    },
+    {
+      "name": "Tacit.Block.nullifier_cannot_be_respent",
+      "file": "Tacit/Block.lean",
+      "line": 218
+    },
+    {
+      "name": "Tacit.Block.queue_due_progress",
+      "file": "Tacit/Block.lean",
+      "line": 230
+    },
+    {
+      "name": "Tacit.Block.queue_no_due_left_below_cap",
+      "file": "Tacit/Block.lean",
+      "line": 239
+    },
+    {
+      "name": "Tacit.Conformance.virtual_positive",
+      "file": "Tacit/Conformance.lean",
+      "line": 60
+    },
+    {
+      "name": "Tacit.Conformance.rate_denominator_positive",
+      "file": "Tacit/Conformance.lean",
+      "line": 64
+    },
+    {
+      "name": "Tacit.Conformance.covers_implies_priced_deposit",
+      "file": "Tacit/Conformance.lean",
+      "line": 70
+    },
+    {
+      "name": "Tacit.Conformance.pays_implies_priced_exit",
+      "file": "Tacit/Conformance.lean",
+      "line": 76
+    },
+    {
+      "name": "Tacit.Conformance.checked_products_fit",
+      "file": "Tacit/Conformance.lean",
+      "line": 84
+    },
+    {
+      "name": "Tacit.Contract.accounting_preserved",
+      "file": "Tacit/Contract.lean",
+      "line": 95
+    },
+    {
+      "name": "Tacit.Contract.accounting_implies_solvency",
+      "file": "Tacit/Contract.lean",
+      "line": 99
+    },
+    {
+      "name": "Tacit.Contract.solvency_preserved",
+      "file": "Tacit/Contract.lean",
+      "line": 104
+    },
+    {
+      "name": "Tacit.Contract.reachable_accounting",
+      "file": "Tacit/Contract.lean",
+      "line": 112
+    },
+    {
+      "name": "Tacit.Contract.reachable_solvency",
+      "file": "Tacit/Contract.lean",
+      "line": 118
+    },
+    {
+      "name": "Tacit.Contract.exits_never_exceed_deposits",
+      "file": "Tacit/Contract.lean",
+      "line": 123
+    },
+    {
+      "name": "Tacit.Contract.paid_never_exceeds_deposits",
+      "file": "Tacit/Contract.lean",
+      "line": 129
+    },
+    {
+      "name": "Tacit.Contract.freeze_is_monotone",
+      "file": "Tacit/Contract.lean",
+      "line": 139
+    },
+    {
+      "name": "Tacit.Contract.freeze_closes_live_entries",
+      "file": "Tacit/Contract.lean",
+      "line": 143
+    },
+    {
+      "name": "Tacit.Contract.freeze_persists_for_entire_execution",
+      "file": "Tacit/Contract.lean",
+      "line": 152
+    },
+    {
+      "name": "Tacit.Contract.consume_clears_slot",
+      "file": "Tacit/Contract.lean",
+      "line": 172
+    },
+    {
+      "name": "Tacit.Contract.consume_pays_recorded_amount",
+      "file": "Tacit/Contract.lean",
+      "line": 182
+    },
+    {
+      "name": "Tacit.Contract.reclaim_cannot_pay_twice",
+      "file": "Tacit/Contract.lean",
+      "line": 192
+    },
+    {
+      "name": "Tacit.Contract.consume_keeps_other_slots",
+      "file": "Tacit/Contract.lean",
+      "line": 196
+    },
+    {
+      "name": "Tacit.Contract.bind_only_replaces_with_earlier",
+      "file": "Tacit/Contract.lean",
+      "line": 220
+    },
+    {
+      "name": "Tacit.Contract.bind_refuses_ties_or_later",
+      "file": "Tacit/Contract.lean",
+      "line": 229
+    },
+    {
+      "name": "Tacit.Contract.keepEarliest_agrees_with_bind",
+      "file": "Tacit/Contract.lean",
+      "line": 236
+    },
+    {
+      "name": "Tacit.Contract.keepEarliest_no_later",
+      "file": "Tacit/Contract.lean",
+      "line": 240
+    },
+    {
+      "name": "Tacit.Contract.bindRun_no_later_than_initial",
+      "file": "Tacit/Contract.lean",
+      "line": 250
+    },
+    {
+      "name": "Tacit.Contract.bindRun_honours_earliest",
+      "file": "Tacit/Contract.lean",
+      "line": 262
+    },
+    {
+      "name": "Tacit.Memo.domain_length",
+      "file": "Tacit/Memo.lean",
+      "line": 36
+    },
+    {
+      "name": "Tacit.Memo.encoded_length",
+      "file": "Tacit/Memo.lean",
+      "line": 38
+    },
+    {
+      "name": "Tacit.Memo.bytes_ext",
+      "file": "Tacit/Memo.lean",
+      "line": 42
+    },
+    {
+      "name": "Tacit.Memo.encode_injective",
+      "file": "Tacit/Memo.lean",
+      "line": 48
+    },
+    {
+      "name": "Tacit.Memo.eval_patch_of_not_queried",
+      "file": "Tacit/Memo.lean",
+      "line": 80
+    },
+    {
+      "name": "Tacit.Memo.count_mono",
+      "file": "Tacit/Memo.lean",
+      "line": 100
+    },
+    {
+      "name": "Tacit.Memo.count_or_le",
+      "file": "Tacit/Memo.lean",
+      "line": 111
+    },
+    {
+      "name": "Tacit.Memo.count_union_le",
+      "file": "Tacit/Memo.lean",
+      "line": 122
+    },
+    {
+      "name": "Tacit.Memo.union_guess_bound",
+      "file": "Tacit/Memo.lean",
+      "line": 131
+    },
+    {
+      "name": "Tacit.Memo.changed_implies_hit",
+      "file": "Tacit/Memo.lean",
+      "line": 170
+    },
+    {
+      "name": "Tacit.Memo.changed_implies_kemHit",
+      "file": "Tacit/Memo.lean",
+      "line": 177
+    },
+    {
+      "name": "Tacit.Memo.changed_implies_ecdhHit",
+      "file": "Tacit/Memo.lean",
+      "line": 182
+    },
+    {
+      "name": "Tacit.Memo.either_component_bound",
+      "file": "Tacit/Memo.lean",
+      "line": 188
+    },
+    {
+      "name": "Tacit.Memo.acceptance_count_bound",
+      "file": "Tacit/Memo.lean",
+      "line": 202
+    },
+    {
+      "name": "Tacit.Obligations.first_shift_accounts_for_work",
+      "file": "Tacit/Obligations.lean",
+      "line": 113
+    },
+    {
+      "name": "Tacit.Obligations.second_shift_accounts_for_work",
+      "file": "Tacit/Obligations.lean",
+      "line": 116
+    },
+    {
+      "name": "Tacit.Obligations.commutation_shift_accounts_for_work",
+      "file": "Tacit/Obligations.lean",
+      "line": 119
+    },
+    {
+      "name": "Tacit.Obligations.composition_bookkeeping_example",
+      "file": "Tacit/Obligations.lean",
+      "line": 126
+    },
+    {
+      "name": "Tacit.Pricing.tip_implies_priced_exit",
+      "file": "Tacit/Pricing.lean",
+      "line": 15
+    },
+    {
+      "name": "Tacit.Pricing.retained_fee_priced",
+      "file": "Tacit/Pricing.lean",
+      "line": 33
+    },
+    {
+      "name": "Tacit.Pricing.effects_priced_with_tip",
+      "file": "Tacit/Pricing.lean",
+      "line": 42
+    },
+    {
+      "name": "Tacit.Pricing.effects_priced_without_tip",
+      "file": "Tacit/Pricing.lean",
+      "line": 55
+    },
+    {
+      "name": "Tacit.Pricing.successful_effect_rate",
+      "file": "Tacit/Pricing.lean",
+      "line": 69
+    },
+    {
+      "name": "Tacit.Pricing.successful_block_rate",
+      "file": "Tacit/Pricing.lean",
+      "line": 82
+    },
+    {
+      "name": "Tacit.SecurityBudget.base_centibits",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 32
+    },
+    {
+      "name": "Tacit.SecurityBudget.field_card_bits",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 34
+    },
+    {
+      "name": "Tacit.SecurityBudget.field_floor_bits",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 36
+    },
+    {
+      "name": "Tacit.SecurityBudget.floorBits_conservative",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 39
+    },
+    {
+      "name": "Tacit.SecurityBudget.floorBits_exact_lower",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 44
+    },
+    {
+      "name": "Tacit.SecurityBudget.centibit_estimate_is_not_exact",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 62
+    },
+    {
+      "name": "Tacit.SecurityBudget.accepted_indexes",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 69
+    },
+    {
+      "name": "Tacit.SecurityBudget.grinding_counts",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 86
+    },
+    {
+      "name": "Tacit.SecurityBudget.grind_14_half_bit_certificate",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 98
+    },
+    {
+      "name": "Tacit.SecurityBudget.grind_27_half_bit_certificate",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 100
+    },
+    {
+      "name": "Tacit.SecurityBudget.grind_28_half_bit_certificate",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 102
+    },
+    {
+      "name": "Tacit.SecurityBudget.grind_is_not_nominal",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 105
+    },
+    {
+      "name": "Tacit.SecurityBudget.final_mix_cap",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 112
+    },
+    {
+      "name": "Tacit.SecurityBudget.stale_final_mix_test",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 115
+    },
+    {
+      "name": "Tacit.SecurityBudget.genuinely_shorter_mix",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 117
+    },
+    {
+      "name": "Tacit.SecurityBudget.row_seed_spare",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 124
+    },
+    {
+      "name": "Tacit.SecurityBudget.mask_spare",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 127
+    },
+    {
+      "name": "Tacit.SecurityBudget.all_queries_raw_floor",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 205
+    },
+    {
+      "name": "Tacit.SecurityBudget.all_query_counts_minimal",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 210
+    },
+    {
+      "name": "Tacit.SecurityBudget.query_member_raw_floor",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 215
+    },
+    {
+      "name": "Tacit.SecurityBudget.all_folds_raw_floor",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 293
+    },
+    {
+      "name": "Tacit.SecurityBudget.all_fold_floors_exact",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 297
+    },
+    {
+      "name": "Tacit.SecurityBudget.fold_member_raw_floor",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 301
+    },
+    {
+      "name": "Tacit.SecurityBudget.number_of_components",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 305
+    },
+    {
+      "name": "Tacit.SecurityBudget.final_mix_floor_exact",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 311
+    },
+    {
+      "name": "Tacit.SecurityBudget.final_mix_raw_floor",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 314
+    },
+    {
+      "name": "Tacit.SecurityBudget.final_mix_credited_target",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 318
+    },
+    {
+      "name": "Tacit.SecurityBudget.q6_ood_floor_certificates",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 338
+    },
+    {
+      "name": "Tacit.SecurityBudget.sumcheck_floor",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 343
+    },
+    {
+      "name": "Tacit.SecurityBudget.legacy_eight_column_batch_floor",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 354
+    },
+    {
+      "name": "Tacit.SecurityBudget.zero_credit",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 362
+    },
+    {
+      "name": "Tacit.SecurityBudget.half_credit",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 365
+    },
+    {
+      "name": "Tacit.SecurityBudget.full_credit",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 368
+    },
+    {
+      "name": "Tacit.SecurityBudget.q6_nominal_fold_target",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 371
+    },
+    {
+      "name": "Tacit.SecurityBudget.budget_test_census",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 410
+    },
+    {
+      "name": "Tacit.SecurityBudget.simulation_census",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 415
+    },
+    {
+      "name": "Tacit.SecurityBudget.ood_pad_counts",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 422
+    },
+    {
+      "name": "Tacit.SecurityBudget.column_coordinates",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 426
+    },
+    {
+      "name": "Tacit.SecurityBudget.certificate_side_conditions",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 430
+    },
+    {
+      "name": "Tacit.SecurityBudget.final_mix_side_conditions",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 437
+    },
+    {
+      "name": "Tacit.SecurityBudget.mask_error_census_exact",
+      "file": "Tacit/SecurityBudget.lean",
+      "line": 443
+    },
+    {
+      "name": "Tacit.Spend.modEq_refl",
+      "file": "Tacit/Spend.lean",
+      "line": 21
+    },
+    {
+      "name": "Tacit.Spend.modEq_trans",
+      "file": "Tacit/Spend.lean",
+      "line": 24
+    },
+    {
+      "name": "Tacit.Spend.modEq_add",
+      "file": "Tacit/Spend.lean",
+      "line": 32
+    },
+    {
+      "name": "Tacit.Spend.small_zero_residue",
+      "file": "Tacit/Spend.lean",
+      "line": 42
+    },
+    {
+      "name": "Tacit.Spend.boolean_constraint_is_bit",
+      "file": "Tacit/Spend.lean",
+      "line": 55
+    },
+    {
+      "name": "Tacit.Spend.bitValue_lt_pow",
+      "file": "Tacit/Spend.lean",
+      "line": 73
+    },
+    {
+      "name": "Tacit.Spend.sixteen_bits_bound",
+      "file": "Tacit/Spend.lean",
+      "line": 80
+    },
+    {
+      "name": "Tacit.Spend.limb_constraint_lifts",
+      "file": "Tacit/Spend.lean",
+      "line": 88
+    },
+    {
+      "name": "Tacit.Spend.carry_bounds",
+      "file": "Tacit/Spend.lean",
+      "line": 101
+    },
+    {
+      "name": "Tacit.Spend.value_is_u64",
+      "file": "Tacit/Spend.lean",
+      "line": 118
+    },
+    {
+      "name": "Tacit.Spend.limbsOf_reconstructs_u64",
+      "file": "Tacit/Spend.lean",
+      "line": 137
+    },
+    {
+      "name": "Tacit.Spend.one_difference_bound",
+      "file": "Tacit/Spend.lean",
+      "line": 156
+    },
+    {
+      "name": "Tacit.Spend.difference_bounds",
+      "file": "Tacit/Spend.lean",
+      "line": 165
+    },
+    {
+      "name": "Tacit.Spend.balance_equations_do_not_wrap",
+      "file": "Tacit/Spend.lean",
+      "line": 192
+    },
+    {
+      "name": "Tacit.Spend.balance_conserves_value",
+      "file": "Tacit/Spend.lean",
+      "line": 216
+    },
+    {
+      "name": "Tacit.Spend.native_sums_fit_u128",
+      "file": "Tacit/Spend.lean",
+      "line": 226
+    },
+    {
+      "name": "Tacit.Spend.accumulator_telescopes",
+      "file": "Tacit/Spend.lean",
+      "line": 247
+    },
+    {
+      "name": "Tacit.Spend.four_leaf_accumulator",
+      "file": "Tacit/Spend.lean",
+      "line": 258
+    },
+    {
+      "name": "Tacit.Spend.spend_contributions_have_128_rows",
+      "file": "Tacit/Spend.lean",
+      "line": 274
+    },
+    {
+      "name": "Tacit.Spend.sum_zero_replicate",
+      "file": "Tacit/Spend.lean",
+      "line": 278
+    },
+    {
+      "name": "Tacit.Spend.sum_append_int",
+      "file": "Tacit/Spend.lean",
+      "line": 283
+    },
+    {
+      "name": "Tacit.Spend.spend_contributions_sum",
+      "file": "Tacit/Spend.lean",
+      "line": 290
+    },
+    {
+      "name": "Tacit.Spend.full_layout_accumulator",
+      "file": "Tacit/Spend.lean",
+      "line": 298
+    },
+    {
+      "name": "Tacit.Spend.raw_last_row_conserves_value",
+      "file": "Tacit/Spend.lean",
+      "line": 370
+    },
+    {
+      "name": "Tacit.Spend.owner_of_is_split",
+      "file": "Tacit/Spend.lean",
+      "line": 416
+    },
+    {
+      "name": "Tacit.Spend.carried_key_constant",
+      "file": "Tacit/Spend.lean",
+      "line": 460
+    },
+    {
+      "name": "Tacit.Spend.input_rows_derive_relation",
+      "file": "Tacit/Spend.lean",
+      "line": 473
+    },
+    {
+      "name": "Tacit.Spend.output_row_is_leaf_from_salt",
+      "file": "Tacit/Spend.lean",
+      "line": 501
+    },
+    {
+      "name": "Tacit.Spend.path_rows_compute_root",
+      "file": "Tacit/Spend.lean",
+      "line": 527
+    }
+  ]
+}

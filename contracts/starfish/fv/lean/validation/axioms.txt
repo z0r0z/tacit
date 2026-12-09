@@ -1,0 +1,135 @@
+'Tacit.Block.apply_conservation' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.Block.apply_bounded' does not depend on any axioms
+'Tacit.Block.addFlow_priced' depends on axioms: [propext]
+'Tacit.Block.sumFlows_priced' depends on axioms: [propext]
+'Tacit.Block.apply_rate_nondecreasing' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.Block.run_conservation' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.Block.run_no_excess_exit' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.Block.pools_word_injective' depends on axioms: [propext]
+'Tacit.Block.deposit_key_input_injective' depends on axioms: [propext]
+'Tacit.Block.spendNullifier_rejects_present' depends on axioms: [propext, Quot.sound]
+'Tacit.Block.spendNullifier_nodup' depends on axioms: [propext, Quot.sound]
+'Tacit.Block.nullifier_run_nodup' depends on axioms: [propext, Quot.sound]
+'Tacit.Block.nullifier_run_keeps_used' depends on axioms: [propext, Quot.sound]
+'Tacit.Block.nullifier_cannot_be_respent' depends on axioms: [propext, Quot.sound]
+'Tacit.Block.queue_due_progress' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.Block.queue_no_due_left_below_cap' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.Conformance.virtual_positive' does not depend on any axioms
+'Tacit.Conformance.rate_denominator_positive' depends on axioms: [propext, Quot.sound]
+'Tacit.Conformance.covers_implies_priced_deposit' depends on axioms: [propext]
+'Tacit.Conformance.pays_implies_priced_exit' depends on axioms: [propext]
+'Tacit.Conformance.checked_products_fit' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.Contract.accounting_preserved' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.Contract.accounting_implies_solvency' depends on axioms: [propext, Quot.sound]
+'Tacit.Contract.solvency_preserved' depends on axioms: [propext, Quot.sound]
+'Tacit.Contract.reachable_accounting' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.Contract.reachable_solvency' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.Contract.exits_never_exceed_deposits' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.Contract.paid_never_exceeds_deposits' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.Contract.freeze_is_monotone' depends on axioms: [propext]
+'Tacit.Contract.freeze_closes_live_entries' depends on axioms: [propext]
+'Tacit.Contract.freeze_persists_for_entire_execution' depends on axioms: [propext]
+'Tacit.Contract.consume_clears_slot' depends on axioms: [propext]
+'Tacit.Contract.consume_pays_recorded_amount' depends on axioms: [propext]
+'Tacit.Contract.reclaim_cannot_pay_twice' depends on axioms: [propext]
+'Tacit.Contract.consume_keeps_other_slots' depends on axioms: [propext]
+'Tacit.Contract.bind_only_replaces_with_earlier' does not depend on any axioms
+'Tacit.Contract.bind_refuses_ties_or_later' depends on axioms: [propext]
+'Tacit.Contract.keepEarliest_agrees_with_bind' depends on axioms: [propext]
+'Tacit.Contract.keepEarliest_no_later' depends on axioms: [propext, Quot.sound]
+'Tacit.Contract.bindRun_no_later_than_initial' depends on axioms: [propext, Quot.sound]
+'Tacit.Contract.bindRun_honours_earliest' depends on axioms: [propext, Quot.sound]
+'Tacit.Memo.domain_length' depends on axioms: [propext, Quot.sound]
+'Tacit.Memo.encoded_length' depends on axioms: [propext, Quot.sound]
+'Tacit.Memo.bytes_ext' does not depend on any axioms
+'Tacit.Memo.encode_injective' depends on axioms: [propext, Quot.sound]
+'Tacit.Memo.eval_patch_of_not_queried' depends on axioms: [propext]
+'Tacit.Memo.count_mono' depends on axioms: [propext, Quot.sound]
+'Tacit.Memo.count_or_le' depends on axioms: [propext, Quot.sound]
+'Tacit.Memo.count_union_le' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.Memo.union_guess_bound' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.Memo.changed_implies_hit' depends on axioms: [propext]
+'Tacit.Memo.changed_implies_kemHit' depends on axioms: [propext, Quot.sound]
+'Tacit.Memo.changed_implies_ecdhHit' depends on axioms: [propext, Quot.sound]
+'Tacit.Memo.either_component_bound' depends on axioms: [propext, Quot.sound]
+'Tacit.Memo.acceptance_count_bound' depends on axioms: [propext, Quot.sound]
+'Tacit.Obligations.first_shift_accounts_for_work' depends on axioms: [propext, Quot.sound]
+'Tacit.Obligations.second_shift_accounts_for_work' depends on axioms: [propext]
+'Tacit.Obligations.commutation_shift_accounts_for_work' depends on axioms: [propext, Quot.sound]
+'Tacit.Obligations.composition_bookkeeping_example' does not depend on any axioms
+'Tacit.Pricing.tip_implies_priced_exit' depends on axioms: [propext]
+'Tacit.Pricing.retained_fee_priced' depends on axioms: [propext]
+'Tacit.Pricing.effects_priced_with_tip' depends on axioms: [propext]
+'Tacit.Pricing.effects_priced_without_tip' depends on axioms: [propext]
+'Tacit.Pricing.successful_effect_rate' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.Pricing.successful_block_rate' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.SecurityBudget.base_centibits' does not depend on any axioms
+'Tacit.SecurityBudget.field_card_bits' does not depend on any axioms
+'Tacit.SecurityBudget.field_floor_bits' does not depend on any axioms
+'Tacit.SecurityBudget.floorBits_conservative' depends on axioms: [propext]
+'Tacit.SecurityBudget.floorBits_exact_lower' depends on axioms: [propext, Quot.sound]
+'Tacit.SecurityBudget.centibit_estimate_is_not_exact' does not depend on any axioms
+'Tacit.SecurityBudget.accepted_indexes' depends on axioms: [propext, Quot.sound]
+'Tacit.SecurityBudget.grinding_counts' does not depend on any axioms
+'Tacit.SecurityBudget.grind_14_half_bit_certificate' does not depend on any axioms
+'Tacit.SecurityBudget.grind_27_half_bit_certificate' does not depend on any axioms
+'Tacit.SecurityBudget.grind_28_half_bit_certificate' does not depend on any axioms
+'Tacit.SecurityBudget.grind_is_not_nominal' does not depend on any axioms
+'Tacit.SecurityBudget.final_mix_cap' does not depend on any axioms
+'Tacit.SecurityBudget.stale_final_mix_test' does not depend on any axioms
+'Tacit.SecurityBudget.genuinely_shorter_mix' does not depend on any axioms
+'Tacit.SecurityBudget.row_seed_spare' depends on axioms: [propext]
+'Tacit.SecurityBudget.mask_spare' depends on axioms: [propext, Quot.sound]
+'Tacit.SecurityBudget.all_queries_raw_floor' does not depend on any axioms
+'Tacit.SecurityBudget.all_query_counts_minimal' does not depend on any axioms
+'Tacit.SecurityBudget.query_member_raw_floor' depends on axioms: [propext, Quot.sound]
+'Tacit.SecurityBudget.all_folds_raw_floor' does not depend on any axioms
+'Tacit.SecurityBudget.all_fold_floors_exact' does not depend on any axioms
+'Tacit.SecurityBudget.fold_member_raw_floor' depends on axioms: [propext, Quot.sound]
+'Tacit.SecurityBudget.number_of_components' does not depend on any axioms
+'Tacit.SecurityBudget.final_mix_floor_exact' does not depend on any axioms
+'Tacit.SecurityBudget.final_mix_raw_floor' does not depend on any axioms
+'Tacit.SecurityBudget.final_mix_credited_target' does not depend on any axioms
+'Tacit.SecurityBudget.q6_ood_floor_certificates' does not depend on any axioms
+'Tacit.SecurityBudget.sumcheck_floor' does not depend on any axioms
+'Tacit.SecurityBudget.legacy_eight_column_batch_floor' does not depend on any axioms
+'Tacit.SecurityBudget.zero_credit' depends on axioms: [propext]
+'Tacit.SecurityBudget.half_credit' depends on axioms: [propext]
+'Tacit.SecurityBudget.full_credit' depends on axioms: [propext]
+'Tacit.SecurityBudget.q6_nominal_fold_target' does not depend on any axioms
+'Tacit.SecurityBudget.budget_test_census' does not depend on any axioms
+'Tacit.SecurityBudget.simulation_census' does not depend on any axioms
+'Tacit.SecurityBudget.ood_pad_counts' does not depend on any axioms
+'Tacit.SecurityBudget.column_coordinates' does not depend on any axioms
+'Tacit.SecurityBudget.certificate_side_conditions' does not depend on any axioms
+'Tacit.SecurityBudget.final_mix_side_conditions' does not depend on any axioms
+'Tacit.SecurityBudget.mask_error_census_exact' does not depend on any axioms
+'Tacit.Spend.modEq_refl' depends on axioms: [propext]
+'Tacit.Spend.modEq_trans' depends on axioms: [propext, Quot.sound]
+'Tacit.Spend.modEq_add' depends on axioms: [propext, Quot.sound]
+'Tacit.Spend.small_zero_residue' depends on axioms: [propext, Quot.sound]
+'Tacit.Spend.boolean_constraint_is_bit' depends on axioms: [propext, Quot.sound]
+'Tacit.Spend.bitValue_lt_pow' depends on axioms: [propext, Quot.sound]
+'Tacit.Spend.sixteen_bits_bound' depends on axioms: [propext, Quot.sound]
+'Tacit.Spend.limb_constraint_lifts' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.Spend.carry_bounds' does not depend on any axioms
+'Tacit.Spend.value_is_u64' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.Spend.limbsOf_reconstructs_u64' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.Spend.one_difference_bound' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.Spend.difference_bounds' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.Spend.balance_equations_do_not_wrap' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.Spend.balance_conserves_value' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.Spend.native_sums_fit_u128' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.Spend.accumulator_telescopes' depends on axioms: [propext, Quot.sound]
+'Tacit.Spend.four_leaf_accumulator' depends on axioms: [propext, Quot.sound]
+'Tacit.Spend.spend_contributions_have_128_rows' depends on axioms: [propext]
+'Tacit.Spend.sum_zero_replicate' depends on axioms: [propext]
+'Tacit.Spend.sum_append_int' depends on axioms: [propext, Quot.sound]
+'Tacit.Spend.spend_contributions_sum' depends on axioms: [propext, Quot.sound]
+'Tacit.Spend.full_layout_accumulator' depends on axioms: [propext, Quot.sound]
+'Tacit.Spend.raw_last_row_conserves_value' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.Spend.owner_of_is_split' does not depend on any axioms
+'Tacit.Spend.carried_key_constant' depends on axioms: [propext, Quot.sound]
+'Tacit.Spend.input_rows_derive_relation' depends on axioms: [propext, Quot.sound]
+'Tacit.Spend.output_row_is_leaf_from_salt' depends on axioms: [propext]
+'Tacit.Spend.path_rows_compute_root' does not depend on any axioms
