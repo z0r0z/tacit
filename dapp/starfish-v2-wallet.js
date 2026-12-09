@@ -149,7 +149,8 @@ async function initWallet() {
   return chainInfo();
 }
 function storageGet(k) { try { return globalThis.localStorage?.getItem(k) || null; } catch { return null; } }
-function storageSet(k, v) { try { globalThis.localStorage?.setItem(k, v); } catch {} }
+let storageFailed = false;
+function storageSet(k, v) { try { globalThis.localStorage?.setItem(k, v); return true; } catch { storageFailed = true; return false; } }
 function countersKey(short) { return `tacit-v2-counters:${short}`; }
 function restoreCounters(wallet, short) {
   try {
@@ -167,7 +168,7 @@ function pendingRead(short) {
     return Array.isArray(rows) ? rows.filter((x) => x && x.id && x.payload) : [];
   } catch { return []; }
 }
-function pendingWrite(short, rows) { storageSet(pendingKey(short), JSON.stringify(rows.slice(-16))); }
+function pendingWrite(short, rows) { return storageSet(pendingKey(short), JSON.stringify(rows.slice(-16))); }
 function pendingPut(short, row) {
   const rows = pendingRead(short), key = String(row.id);
   const at = rows.findIndex((x) => String(x.id) === key);
@@ -498,7 +499,11 @@ async function announce(spent, options = {}, wait = true) {
   const posted = await postV2Spend(payload, options.announce);
   const short = options.short || null;
   const record = { id: statusId(posted?.id), payload, announce: options.announce || null, acceptedAt: Date.now(), short, ...(options.pending || {}) };
-  if (record.id && short) pendingPut(short, pendingInfo(record, posted));
+  if (record.id && short) {
+    pendingPut(short, pendingInfo(record, posted));
+    // the browser's storage is full or blocked: the spend's bytes (the only copy for a forced send) are NOT saved
+    if (!pendingRead(short).some((x) => String(x.id) === String(record.id))) options.onStage?.('warning', { message: 'This browser could not save the spend for later: if the node drops it, "Send it yourself" will not be available after you leave this page. Keep this tab open until it lands.' });
+  }
   options.onStage?.('accepted', { ...record, receipt: posted });
   const receipt = wait ? await waitReceipt(record, options) : null;
   return { ...posted, receipt, payload, pending: record };
@@ -647,7 +652,7 @@ async function buildDeposit(wallet, asset, amount, kind = null, options = {}) {
   const terms = termsFor(asset, chain.pool, chain.shares), f = feeEntry(feeQuote, asset);
   const fee = BigInt(f.depositFee ?? terms.feeForTip(BigInt(f.tip ?? 0), false) ?? 0);
   const feeUnits = checkFee(terms, asset, fee, value, options);
-  await confirmSpend(options, { kind: 'deposit', asset: tokenName(asset), amount: String(value), fee: String(feeUnits) });
+  await confirmSpend(options, { kind: 'deposit', asset: tokenName(asset), amount: String(value), fee: String(feeUnits), note: Number(asset) === 3 && kind !== 'permit2' ? 'The DAI permit approves the v2 zap contract to take any amount of your DAI, with no expiry on the allowance.' : undefined });
   const shares = terms.bought(value, depositRoomBps());
   const refund = refundAddress();
   const spent = wallet.deposit(terms, shares, value, fee, refund);
@@ -818,7 +823,12 @@ function adapter(root) {
     ready,
     address: async () => (await use()).address(),
     shortAddress: async () => (await use()).shortAddress(),
-    newBox: async (asset) => { const w = await use(), b = w.newBox(Number(asset)); saveCounters(w, w.shortAddress()); return hex(b); },
+    // a Move deposit box is kept per asset and handed out again until the user asks for a new one: a second press does not burn another index
+    newBox: async (asset, fresh = false) => {
+      const w = await use(), key = `tacit-v2-box:${w.shortAddress()}:${Number(asset)}`, kept = storageGet(key);
+      if (kept && !fresh && /^0x[0-9a-f]{40}$/i.test(kept)) return kept;
+      const b = hex(w.newBox(Number(asset))); saveCounters(w, w.shortAddress()); storageSet(key, b); return b;
+    },
     balances: async () => balances(await use()),
     notes: async () => json((await use()).notes()),
     deposit: async (asset, amount, chainOrOptions) => { const w = await use(); const o = typeof chainOrOptions === 'object' ? chainOrOptions : {}; const r = await deposit(w, Number(asset), BigInt(amount), o); saveCounters(w, w.shortAddress()); return r; },

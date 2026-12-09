@@ -242,7 +242,7 @@ function progressPanel(label, progress) {
   return `<div class="v2-progress-card"><p class="v2-progress-title">${esc(title)}</p>${bar}<p class="v2-progress-detail">${esc(detail)}${link ? ` <span class="v2-landing-link">${link}</span>` : ''}</p>${force}</div>`;
 }
 
-export function createV2Ui({ confirmSpend = async (i) => (typeof globalThis.confirm === 'function' ? globalThis.confirm(`${i.kind === 'deposit' ? 'Shield' : i.exit ? 'Withdraw to Ethereum' : 'Send privately'} ${formatValue(BigInt(i.amount), 6)} ${i.asset}\nNode fee: ${formatValue(BigInt(i.fee), 6)} ${i.asset}${i.recipient ? `\nTo: ${i.recipient}` : ''}\n\nContinue?`) : true), getWallet = () => null, getAddress = () => null, getEarlierBalances = () => [], connect = () => {}, notify = () => {}, getBinding = () => globalThis.__tacitV2Wallet } = {}) {
+export function createV2Ui({ confirmSpend = async (i) => (typeof globalThis.confirm === 'function' ? globalThis.confirm(`${i.kind === 'deposit' ? 'Shield' : i.exit ? 'Withdraw to Ethereum' : 'Send privately'} ${formatValue(BigInt(i.amount), 6)} ${i.asset}\nNode fee: ${formatValue(BigInt(i.fee), 6)} ${i.asset}${i.recipient ? `\nTo: ${i.recipient}` : ''}${i.note ? `\n\n${i.note}` : ''}\n\nContinue?`) : true), getWallet = () => null, getAddress = () => null, getEarlierBalances = () => [], connect = () => {}, notify = () => {}, getBinding = () => globalThis.__tacitV2Wallet } = {}) {
   const ui = { root: null, accountRoot: null, mode: 'deposit', asset: V2_ASSETS[0], amount: '', recipient: '', wstEthFromEth: false, status: '', busy: false, fee: null, state: null, balances: null, pending: [], incoming: [], progress: null, readAt: 0, old: [], accountOpen: false };
   let readPromise = null;
   let progressTimer = null;
@@ -338,7 +338,7 @@ export function createV2Ui({ confirmSpend = async (i) => (typeof globalThis.conf
     if (!hasRoot()) return setStatus(NO_ROOT, true);
     const w = binding();
     if (!w?.newBox) return setStatus('The v2 wallet is not loaded yet. Your earlier balance remains withdrawable.', true);
-    try { const box = await w.newBox(ui.asset.id); ui.status = `info:Box ready: ${String(box).slice(0, 24)}…`; render(); } catch (e) { setStatus(e?.message || 'Could not prepare the box.', true); }
+    try { const box = await w.newBox(ui.asset.id); ui.status = `info:Your deposit box for ${ui.asset.symbol} (send only ${ui.asset.symbol} to this exact address, then copy it): ${String(box)}`; render(); } catch (e) { setStatus(e?.message || 'Could not prepare the box.', true); }
   };
   const startExodus = async () => {
     if (!hasRoot()) return setStatus(NO_ROOT, true);
@@ -364,6 +364,7 @@ export function createV2Ui({ confirmSpend = async (i) => (typeof globalThis.conf
     ui.busy = true; ui.progress = { stage: 'sending', label: action, asset: ui.asset.id, amount: ui.amount, recipient: ui.recipient }; ui.status = 'info:Sending — proving the spend on this device…'; render();
     const onStage = (stage, info = {}) => {
       const base = { ...(ui.progress || {}), ...info };
+      if (stage === 'warning') { notify?.(info.message); ui.status = `error:${info.message}`; render(); return; }
       if (stage === 'accepted') {
         const acceptedAt = Number(info.acceptedAt || base.acceptedAt || Date.now());
         ui.progress = { ...base, stage, acceptedAt, forceReady: info.forceReady || Date.now() >= acceptedAt + V2_FORCE_DELAY_SECONDS * 1000, estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, info.receipt || info) };
