@@ -76,7 +76,11 @@ export async function proveLeg(template, { leg, inputFile, publicValues, timeout
 
 /// Both legs' proofs, in the verifiers' order (the hash leg first), proven at once from the same input. The first leg to fail stops the other,
 /// and its error is thrown once both commands have ended.
-export async function proveBoth({ ziren, sp1, input, publicValues, dir, height, timeoutMs, env }) {
+/// `active` names the legs still in the verifier set ([hash leg, SP1 leg], from the contract's `disabled` mask): a dropped leg's prover is
+/// not started and its proof is '0x' (`land` skips a dropped verifier), so a retired service being offline neither costs the healthy leg
+/// its proof nor stops the block. At least one leg must be active.
+export async function proveBoth({ ziren, sp1, input, publicValues, dir, height, timeoutMs, env, active = [true, true] }) {
+  if (!active[0] && !active[1]) throw new Error('no verifier is left to prove for');
   const inputFile = join(dir, `${height}.in`);
   // (what an earlier attempt at this height wrote is not this block's)
   for (const f of ['ziren', 'ziren.calls', 'sp1']) rmSync(`${inputFile}.${f}`, { force: true });
@@ -84,7 +88,7 @@ export async function proveBoth({ ziren, sp1, input, publicValues, dir, height, 
   const stop = new AbortController();
   const o = { inputFile, publicValues, timeoutMs, env, signal: stop.signal };
   let first = null;
-  const legs = [proveLeg(ziren, { ...o, leg: 'ziren' }), proveLeg(sp1, { ...o, leg: 'sp1' })].map((p) => p.catch((e) => { first ??= e; stop.abort(); throw e; }));
+  const legs = [active[0] ? proveLeg(ziren, { ...o, leg: 'ziren' }) : Promise.resolve('0x'), active[1] ? proveLeg(sp1, { ...o, leg: 'sp1' }) : Promise.resolve('0x')].map((p) => p.catch((e) => { first ??= e; stop.abort(); throw e; }));
   const done = await Promise.allSettled(legs);
   if (first) throw first;
   return done.map((r) => r.value);

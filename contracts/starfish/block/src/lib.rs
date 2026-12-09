@@ -621,6 +621,14 @@ impl Pool {
         u64::try_from((above - exit_fee(above)) / s).map_err(|_| too_much)
     }
 
+    /// The fewest units `shares` cost (`covers`): their worth at the rate, rounded up. A deposit pays at least this, the pool takes in
+    /// this much, and the rest of what was paid is the depositor's again (TacitBlocksV2 computes the same, from the pool counts of the
+    /// block it lands on). None when it is past u64.
+    pub fn cost(&self, asset: usize, shares: u64) -> Option<u64> {
+        let (p, s) = self.rate(asset);
+        u64::try_from((shares as u128).checked_mul(p)?.div_ceil(s)).ok()
+    }
+
     /// The most shares `paid` units buy (`covers`), none when `paid` is past what the counts hold.
     pub fn bought(&self, asset: usize, paid: u64) -> u64 {
         let (p, s) = self.rate(asset);
@@ -1112,8 +1120,10 @@ fn effects(prev: &State, s: &Spend, d: &SpendData) -> Result<Effects, &'static s
     match (s.dep, paid_in) {
         (0, 0) => {}
         (v, a) if v > 0 && a > 0 && pool.covers(asset, a, v) => {
+            // the record names what was paid (the depositor's pending deposit is keyed by it), the pool takes in only what the shares are
+            // worth at the rate before the block (`Pool::cost`), and the landing contract credits the rest back to the depositor
             e.deposit = Some(deposit_record(&s.asset, v, &s.body, a));
-            (e.shares_in, e.paid_in) = (v, a);
+            (e.shares_in, e.paid_in) = (v, pool.cost(asset, v).ok_or("the deposit's shares are worth more than the counts hold")?);
         }
         _ => return Err("the deposit's amount is missing, of nothing, or less than its value"),
     }

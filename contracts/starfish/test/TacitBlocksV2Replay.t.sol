@@ -362,9 +362,25 @@ contract TacitBlocksV2ReplayTest is Test {
             pos += 1;
         }
         vm.warp(landAt);
+        uint64[4] memory poolBefore;
+        uint64[4] memory sharesBefore;
+        for (uint256 a; a < 4; ++a) (poolBefore[a], sharesBefore[a]) = chain.pools(bytes32(a + 1));
         vm.prank(anyone);
         chain.land(words, new bytes[](2), l);
         landed += 1;
+        // a deposit paid at least its shares' cost at the rate before the block: the pool took that, and the rest is credited back to
+        // the refund address the landing named for it
+        for (uint256 i; i < l.deposits.length / 128; ++i) {
+            uint256 a = _uint(l.deposits, 128 * i, 32) - 1;
+            uint256 v = a == 0 || a == 3 ? 1e5 : 1e8;
+            uint256 shares = _uint(l.deposits, 128 * i + 32, 32);
+            uint256 paid = _uint(l.deposits, 128 * i + 96, 32);
+            uint256 cost = (shares * (uint256(poolBefore[a]) + v) + uint256(sharesBefore[a]) + v - 1) / (uint256(sharesBefore[a]) + v);
+            uint256 w;
+            while (w < people.length && people[w] != l.refunds[i]) ++w;
+            require(w < people.length && cost <= paid, "fixture: a deposit's refund address outside the table, or one under its cost");
+            ghost[w][a] += (paid - cost) * UNIT;
+        }
         // every exit, tips among them, credits its address
         for (uint256 i; i < n; ++i) {
             uint256 a = _uint(l.exits, 96 * i, 32) - 1;

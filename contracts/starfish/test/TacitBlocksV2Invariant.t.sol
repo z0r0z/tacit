@@ -128,12 +128,12 @@ contract V2Handler is Test {
     }
 
     /// Where nothing paid out could be passed on: the chain and the tokens it holds (TAC before and after a switch, DAI, wstETH).
-    function deadEnds() public view returns (address[5] memory) {
-        return [address(chain), address(tac), chain.tacToken(), address(dai), address(wst)];
+    function deadEnds() public view returns (address[6] memory) {
+        return [address(chain), address(tac), chain.tacToken(), address(dai), address(wst), chain.SWITCHED_TAC()];
     }
 
     function _deadEnd(address to) internal view returns (bool) {
-        return to == address(chain) || to == address(tac) || to == chain.tacToken() || to == address(dai) || to == address(wst);
+        return to == address(chain) || to == address(tac) || to == chain.tacToken() || to == address(dai) || to == address(wst) || to == chain.SWITCHED_TAC();
     }
 
     /// The run of blocks that passed entries over which the queue's first entry continues: it fell overdue within 30 days of the
@@ -170,6 +170,13 @@ contract V2Handler is Test {
     }
 
     /// The most value units of asset `a` the chain holds for notes.
+    /// What `shares` of asset `a` cost at the pool counts the chain holds now (what the pool takes a deposit in for; the rest paid goes
+    /// back to the refund address).
+    function costNow(uint256 a, uint256 shares) public view returns (uint256) {
+        (uint64 p, uint64 s) = chain.pools(bytes32(a + 1));
+        return (shares * (uint256(p) + _virtual(a)) + uint256(s) + _virtual(a) - 1) / (uint256(s) + _virtual(a));
+    }
+
     function capUnits(uint256 a) public view returns (uint256) {
         return caps[a] / UNIT > U64 ? U64 : caps[a] / UNIT;
     }
@@ -215,7 +222,7 @@ contract V2Handler is Test {
     function deposit(uint256 who, uint256 assetN, uint256 amount, uint256 slack, uint256 refundKind, uint256 copy) external {
         address actor = actors[who % actors.length];
         address refund = refundKind % 3 == 0 ? actors[(who % actors.length + 1) % actors.length] : actor;
-        if (refundKind % 11 == 10) refund = deadEnds()[(refundKind / 11) % 5];
+        if (refundKind % 11 == 10) refund = deadEnds()[(refundKind / 11) % 6];
         bytes32 body = keccak256(abi.encode("deposit", counter++)) & ~BODY_TOP_BITS;
         if (successor != address(0) || _deadEnd(refund)) {
             vm.prank(actor);
@@ -240,7 +247,7 @@ contract V2Handler is Test {
         }
         uint256 ai = uint256(d.asset) - 1;
         (bool kept,) = _kept(d, refund);
-        bytes4 why = kept ? TacitBlocksV2.DepositPending.selector : _stale(d) ? TacitBlocksV2.BadValue.selector : !_fits(ai, d.amount) ? TacitBlocksV2.OverCap.selector : bytes4(0);
+        bytes4 why = kept ? TacitBlocksV2.DepositPending.selector : (d.amount > type(uint64).max || d.shares > type(uint64).max) ? TacitBlocksV2.BadValue.selector : _stale(d) ? TacitBlocksV2.BadValue.selector : !_fits(ai, d.amount) ? TacitBlocksV2.OverCap.selector : bytes4(0);
         if (why != 0) {
             vm.prank(actor);
             vm.expectRevert(why);
@@ -392,6 +399,7 @@ contract V2Handler is Test {
         if (time < lastLanded + WINDOW && queueDone < queued && time >= queuedAt[queueDone] + FORCE_DELAY + WINDOW && b.done == queueDone) b.done = queued;
         b.pool = inChain;
         uint256[] memory taken = new uint256[](40);
+        uint256[] memory costBefore = new uint256[](40);
         uint256 nTaken;
         uint256 over = type(uint256).max;
         for (uint256 k; k < deps.length && k < 40 && x.takes % 5 != 0; ++k) {
@@ -399,11 +407,14 @@ contract V2Handler is Test {
             Dep storage d = deps[j];
             if (!d.live || (x.takes >> k) & 1 == 0) continue;
             uint256 a = uint256(d.asset) - 1;
-            if (b.pool[a] + d.amount > capUnits(a)) {
+            // (a deposit the rate has passed is not one a block takes in: the program checks `covers`)
+            if (costNow(a, d.shares) > d.amount) continue;
+            if (b.pool[a] + costNow(a, d.shares) > capUnits(a)) {
                 if (over == type(uint256).max) over = j;
                 continue;
             }
-            b.pool[a] += d.amount;
+            costBefore[nTaken] = costNow(a, d.shares);
+            b.pool[a] += costBefore[nTaken];
             taken[nTaken++] = j;
         }
         b.refunds = new address[](nTaken);
@@ -418,7 +429,7 @@ contract V2Handler is Test {
             uint256 out = (r >> 8) % (b.pool[a] + 1);
             if (out == 0) continue;
             uint256 kind = (r >> 80) % 23;
-            address to = kind < 5 ? deadEnds()[kind] : actors[(r >> 100) % actors.length];
+            address to = kind < 6 ? deadEnds()[kind] : actors[(r >> 100) % actors.length];
             b.pool[a] -= out;
             b.exits = bytes.concat(b.exits, abi.encode(bytes32(a + 1), out, uint256(uint160(to))));
         }
@@ -433,6 +444,11 @@ contract V2Handler is Test {
             Dep storage d = deps[taken[k]];
             d.live = false;
             pendingIn[uint256(d.asset) - 1] -= d.amount;
+            // what was paid above the shares' cost (at the counts before the block) is credited to the refund address
+            uint256 ai = uint256(d.asset) - 1;
+            uint256 back = d.amount - costBefore[k];
+            owed[ai][d.refund] += back * UNIT;
+            owedSum[ai] += back * UNIT;
         }
         _credit(b.exits);
         inChain = b.pool;
@@ -479,7 +495,7 @@ contract V2Handler is Test {
             c.t = lastTime - 1;
             why = abi.encodeWithSelector(TacitBlocksV2.BadTime.selector);
         } else if (s == 2) {
-            c.feeTo = deadEnds()[(spoil / 8) % 5];
+            c.feeTo = deadEnds()[(spoil / 8) % 6];
             why = abi.encodeWithSelector(TacitBlocksV2.BadFeeTo.selector);
         } else if (s == 3 && c.refunds.length > 0) {
             uint256 k = (spoil / 8) % c.refunds.length;
@@ -563,7 +579,7 @@ contract V2Handler is Test {
     function withdraw(uint256 who, uint256 assetN, address caller, uint256 toKind) external {
         caller = _caller(caller);
         uint256 a = assetN % 4;
-        address to = toKind % 6 == 0 ? deadEnds()[(toKind / 6) % 5] : actors[who % actors.length];
+        address to = toKind % 6 == 0 ? deadEnds()[(toKind / 6) % 6] : actors[who % actors.length];
         if (_deadEnd(to)) {
             vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadAddress.selector, 0));
             chain.withdraw(bytes32(a + 1), to);
@@ -715,9 +731,9 @@ contract V2Handler is Test {
         if (shares == 0) return;
         uint256 tip = tipN % 3 == 0 ? 0 : bound(tipN, 1, 1e18);
         address caller = actors[who % actors.length];
-        address refund = who % 11 == 10 ? deadEnds()[(who / 11) % 5] : actors[(who / 5) % actors.length];
+        address refund = who % 11 == 10 ? deadEnds()[(who / 11) % 6] : actors[(who / 5) % actors.length];
         uint256 tk = tipN % 13;
-        address tipTo = tk == 12 ? (tipN % 2 == 0 ? address(boxes) : deadEnds()[(tipN / 13) % 5]) : tk < 6 ? address(0) : actors[tk % actors.length];
+        address tipTo = tk == 12 ? (tipN % 2 == 0 ? address(boxes) : deadEnds()[(tipN / 13) % 6]) : tk < 6 ? address(0) : actors[tk % actors.length];
         uint64 until = uint64(untilN % 9 == 8 ? time - 1 : time + bound(untilN, 0, 30 days));
         bytes32 body = keccak256(abi.encode("box", counter++)) & ~BODY_TOP_BITS;
         bytes memory sig = _signed(b.key, boxes.completeDigest(b.asset, shares, amount, body, refund, tip, tipTo, until));
@@ -765,7 +781,7 @@ contract V2Handler is Test {
         address owner = vm.addr(b.key);
         address box = boxes.boxOf(b.asset, owner);
         address t = otherToken ? address(dai) : b.token;
-        address to = toN % 9 == 8 ? (toN % 2 == 0 ? address(boxes) : deadEnds()[(toN / 9) % 5]) : actors[toN % actors.length];
+        address to = toN % 9 == 8 ? (toN % 2 == 0 ? address(boxes) : deadEnds()[(toN / 9) % 6]) : actors[toN % actors.length];
         // 0 and 3: good; 1: past its time; 2: another key
         uint256 k = how % 4;
         uint64 until = uint64(k == 1 ? time - 1 : time + (how / 4) % 3 * 1 days);
@@ -857,8 +873,8 @@ contract TacitBlocksV2InvariantTest is Test {
                 address who = handler.actors(w);
                 assertEq(chain.owed(asset, who), handler.owed(a, who), "owed");
             }
-            address[5] memory ends = handler.deadEnds();
-            for (uint256 k; k < 5; ++k) {
+            address[6] memory ends = handler.deadEnds();
+            for (uint256 k; k < 6; ++k) {
                 assertEq(chain.owed(asset, ends[k]), handler.owed(a, ends[k]), "owed to a dead end, for good");
             }
             assertEq(chain.totalOwed(asset), handler.owedSum(a), "totalOwed is what is owed");

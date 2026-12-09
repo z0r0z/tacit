@@ -44,6 +44,40 @@ pub const REVEAL_DELAY: u64 = 3_600;
 /// is two deployments.
 pub type Deployment = (u64, [u8; 20]);
 
+/// Another deployment the seed's notes are on, with the addresses its `bind` refuses a payout to (it refuses zero, the landing
+/// contract itself and the tokens it holds: TAC before and after a switch, DAI and wstETH): they differ from this deployment's, so a
+/// payout fit for one chain may be refused on another, and a commitment to it would be made and counted ready with no `bind` ever
+/// able to use it. A deployment is not accepted without them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Elsewhere {
+    pub chain_id: u64,
+    pub lander: [u8; 20],
+    pub tac: [u8; 20],
+    pub switched_tac: [u8; 20],
+    pub dai: [u8; 20],
+    pub wsteth: [u8; 20],
+}
+
+impl Elsewhere {
+    pub fn deployment(&self) -> Deployment {
+        (self.chain_id, self.lander)
+    }
+
+    /// Why that chain's `bind` refuses `to`, when it does.
+    fn refuses(&self, to: &[u8; 20]) -> Option<&'static str> {
+        [
+            (self.lander, "a landing contract"),
+            (self.tac, "TAC, a token a landing contract holds"),
+            (self.switched_tac, "the switched TAC, a token a landing contract holds"),
+            (self.dai, "DAI, a token a landing contract holds"),
+            (self.wsteth, "wstETH, a token a landing contract holds"),
+        ]
+        .into_iter()
+        .find(|(a, _)| a == to)
+        .map(|(_, what)| what)
+    }
+}
+
 /// What one deployment says of the wallet's commitment there, all read at one block that chain has settled (some confirmations,
 /// never a pending block, so a reorganisation cannot take the commitment back).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -227,22 +261,24 @@ impl Wallet {
 
     /// Every deployment the seed's notes are on: this wallet's first, then each of `elsewhere` (other TacitBlocks v2 deployments,
     /// chain id and landing contract, which may share this one's address on another chain) once. A zero landing contract is skipped.
-    pub fn exodus_deployments(&self, to: [u8; 20], elsewhere: &[Deployment]) -> Result<Vec<Deployment>, String> {
+    pub fn exodus_deployments(&self, to: [u8; 20], elsewhere: &[Elsewhere]) -> Result<Vec<Deployment>, String> {
         self.exodus_commitment(to)?;
         let l = self.lander().ok_or("a wallet made for its landing contract (`Wallet::at`)")?;
         let mut out = vec![(l.chain_id, l.lander)];
-        for &(chain, lander) in elsewhere {
-            if lander == [0u8; 20] {
+        for e in elsewhere {
+            if e.lander == [0u8; 20] {
                 continue;
             }
-            if chain == 0 {
+            if e.chain_id == 0 {
                 return Err("a deployment with no chain id".into());
             }
-            if lander == to {
-                return Err("the address to pay is a landing contract".into());
+            // the payout must be one every deployment's `bind` takes: checked here, before a commitment is made on any chain and
+            // again before the first key is revealed (`exodus_bind_call` asks for the deployments too)
+            if let Some(what) = e.refuses(&to) {
+                return Err(format!("the address to pay is {what} on chain {}, whose `bind` refuses it", e.chain_id));
             }
-            if !out.contains(&(chain, lander)) {
-                out.push((chain, lander));
+            if !out.contains(&e.deployment()) {
+                out.push(e.deployment());
             }
         }
         Ok(out)
@@ -252,7 +288,7 @@ impl Wallet {
     /// Every one must be mined, on a block its chain has settled, before binding on any (`exodus_bind_call` checks it): binding
     /// reveals the keys they share, and a commitment made after that, or tied in time with a copier's, comes too late. `commit`
     /// takes them while a chain is live as well as frozen, and a commitment reveals nothing.
-    pub fn exodus_commit_calls(&self, to: [u8; 20], elsewhere: &[Deployment]) -> Result<Vec<(Deployment, Vec<u8>)>, String> {
+    pub fn exodus_commit_calls(&self, to: [u8; 20], elsewhere: &[Elsewhere]) -> Result<Vec<(Deployment, Vec<u8>)>, String> {
         let (bind, nk) = self.exodus_keys();
         Ok(self.exodus_deployments(to, elsewhere)?.into_iter().map(|d| (d, commit_call(&commitment(d.0, &d.1, &bind, &nk, &to)))).collect())
     }
@@ -263,7 +299,7 @@ impl Wallet {
     /// a block after the one read: so each commitment is strictly earlier than any copier's, and holds the binding on its chain
     /// whenever that chain freezes. A commitment timed like the block read could tie with a copier's on a chain whose blocks share a
     /// time, and a tie keeps whoever binds first: the wallet waits for a later block.
-    pub fn exodus_bind_call(&self, to: [u8; 20], elsewhere: &[Deployment], reads: &[CommitRead]) -> Result<Vec<u8>, String> {
+    pub fn exodus_bind_call(&self, to: [u8; 20], elsewhere: &[Elsewhere], reads: &[CommitRead]) -> Result<Vec<u8>, String> {
         let at = |(chain, lander): Deployment| format!("the landing contract 0x{} on chain {chain}", crate::hex(&lander));
         for (i, d) in self.exodus_deployments(to, elsewhere)?.into_iter().enumerate() {
             let r = reads.iter().find(|r| (r.chain_id, r.lander) == d).ok_or_else(|| format!("no reading of the commitment at {}", at(d)))?;

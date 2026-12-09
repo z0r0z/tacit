@@ -62,6 +62,7 @@ tree (same genesis root as the live chain), the note tree's frontier, the share 
    refused); `refund` (not the caller) gets a reclaim, so a deposit box or an exit escrow can deposit for someone. The body must be
    one a spend can have (each 4-byte word below 2^30, as `body_hash` makes it), and neither `refund` nor whom `withdraw` pays is
    ever the contract itself or a token it holds, which could not pass a payment on (an exit credited to one stays with the chain).
+   **A deposit pays what it says and the pool takes in what its shares cost.** The block program checks a deposit pays at least the cost of its shares at the rate before the block (`Pool::cost`, their worth rounded up) and adds only that cost to the pool; the landing contract works the same cost out from the pool counts of the block it lands on (`_cost`) and credits the rest of what was paid to the deposit's refund address in `owed`, as an exit's payout, so a page that asks for a little fewer shares than the amount buys (room against a rate that moves) loses nothing: the room comes back. A block that took a deposit in for less than it costs would not match the pool its words state, and fails to land.
    A pending deposit is kept by its record (asset, shares, body, amount) and its refund address, so one who copies a pending
    deposit's record makes a deposit of its own and keeps no one out. A landing names, beside the block's deposit records, the
    refund address of the pending deposit it takes in for each (two kept for one record are one spend's: whichever is taken, the
@@ -345,6 +346,8 @@ its asset's pool past its cap, or its pool or shares past u64, is passed over. I
 checks the program makes (`covers`, `pays`, `tip`) and the most or least each takes (`bought`, `paid_out`, `least_fee`), which the
 wallet builds with.
 
+A deposit's record names what was paid; the pool takes in only `Pool::cost` of its shares at the rate before the block, and the landing contract credits the difference to the deposit's refund address (see Deposits name their spend). Both guests build with `overflow-checks = true` (`[profile.release]` in each guest manifest), so an arithmetic wrap panics and makes the block unprovable, never a block that proves a wrapped value; the block crate's corpus, the random engine and the mutation suite run the same checks.
+
 The body binds the chain, the asset, the output leaves, the three values, each output's memo hash, the exit address, the amounts
 that cross the edge and the spender's salt. A deposit names the body hash, so it names its whole spend; its nullifier is
 SHA-256("tacit-v2-deposit-nf" ‖ body). The body hash is SHA-256 with the top two bits of each 4-byte word cleared, so it is eight
@@ -364,6 +367,21 @@ way out exiting) checks after each block, in each asset, that the pool is at lea
 the notes' and the pool is what came in less what went out (`src/tests/engine.rs`). Its runs, smaller, are the replay fixture
 (`tacit-blocks-v2-random.dat`, version 3) that `TacitBlocksV2Replay.t.sol` lands block by block; each block that passes entries
 over comes with its words naming the moment before it could, which the contract must refuse.
+
+## Notes for a successor and for any reuse of the relation
+
+Written down from an outside review (its I-7 to I-10); none is a defect of this chain.
+
+- **Note tag and asset number share a cell.** A note's tag is 5 and sits in the cell the asset number also uses, so no fifth asset may
+  be numbered 5. A successor with more assets keeps the tag outside the asset numbers, or gives it a cell of its own.
+- **The same note in both input slots.** The relation's AIR accepts it; the block program refuses the spend (`block/src/lib.rs`, the
+  keys-spent-twice check). Whoever reuses the relation under another block program carries that guard with it.
+- **A block reading 1,100,000 queue entries** runs natively and stops in the Ziren guest on memory. Only a builder can make such a
+  block, and the contract obliges at most `MAX_FORCED` (16) entries a landing, so no landing reaches it.
+- **Four constraints for a successor.** It counts what it makes from `migrated` (what this chain credited to it), never from its
+  balance, which anyone can raise; moves can precede its retirement notice, so it takes moves from heights before and after;
+  it keys each claim by predecessor, block height and position in the moves list, each once; and it expects the switched TAC, not the
+  token a predecessor held before `switchTac`.
 
 ## The spend relation (`contracts/starfish/spend`)
 

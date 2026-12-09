@@ -249,6 +249,11 @@ const echo = (proof, pvOut) => `printf '%s\\n%s\\n' ${proof} ${pvOut} > {out}`;
 assert.deepEqual(await proveBoth({ ziren: echo('0xabcd', '{publicValues}'), sp1: 'stub', input: b(10, 1), publicValues: PV, dir, height: 2 }), ['0xabcd', '0x']);
 assert.equal(readFileSync(join(dir, '2.in')).length, 10, 'both legs prove the same input file');
 await assert.rejects(proveBoth({ ziren: 'stub', sp1: echo('0x01', '0x' + '00'.repeat(480)), input: b(1, 1), publicValues: PV, dir, height: 3 }), /other public values/);
+// a dropped verifier's service may be offline: its prover is never started, the healthy leg proves, in each single-leg configuration
+assert.deepEqual(await proveBoth({ ziren: 'exit 9', sp1: echo('0xbeef', '{publicValues}'), input: b(1, 1), publicValues: PV, dir, height: 20, active: [false, true] }), ['0x', '0xbeef'], 'the hash leg dropped, its service offline');
+assert.deepEqual(await proveBoth({ ziren: echo('0xabcd', '{publicValues}'), sp1: 'exit 9', input: b(1, 1), publicValues: PV, dir, height: 21, active: [true, false] }), ['0xabcd', '0x'], 'the SP1 leg dropped, its service offline');
+await assert.rejects(proveBoth({ ziren: 'stub', sp1: 'stub', input: b(1, 1), publicValues: PV, dir, height: 22, active: [false, false] }), /no verifier is left/);
+await assert.rejects(proveBoth({ ziren: 'exit 9', sp1: echo('0xbeef', '{publicValues}'), input: b(1, 1), publicValues: PV, dir, height: 23 }), /exited 9/, 'a leg still in the set that fails is still an error');
 await assert.rejects(proveBoth({ ziren: 'exit 3', sp1: 'stub', input: b(1, 1), publicValues: PV, dir, height: 4 }), /exited 3/);
 await assert.rejects(proveBoth({ ziren: 'sleep 5', sp1: 'stub', input: b(1, 1), publicValues: PV, dir, height: 5, timeoutMs: 300 }), /took over/);
 await assert.rejects(proveBoth({ ziren: `echo nothing > {out}`, sp1: 'stub', input: b(1, 1), publicValues: PV, dir, height: 6 }), /wrote no proof/);

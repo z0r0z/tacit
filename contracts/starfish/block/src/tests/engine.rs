@@ -36,7 +36,7 @@ const MAX_SKIP_RUN: u32 = 3;
 const START: u64 = 1_800_000_000;
 const RANDOM_FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../test/fixtures/tacit-blocks-v2-random.dat");
 /// The committed fixture's runs: these seeds, this many random blocks each.
-const FIXTURE_SEEDS: [u64; 6] = [2, 3, 4, 5, 6, 15];
+const FIXTURE_SEEDS: [u64; 8] = [2, 3, 4, 5, 6, 7, 14, 15];
 const FIXTURE_BLOCKS: usize = 18;
 
 /// The fixture's address table: who posts queue entries that take no deposit in, three depositors (each the refund address of its
@@ -136,6 +136,11 @@ impl Price {
 
     pub(super) fn covers(&self, paid: u64, shares: u64) -> bool {
         matches!((Self::fits(wide(paid as u128, self.s)), Self::fits(wide(shares as u128, self.p))), (Some(a), Some(b)) if a >= b)
+    }
+
+    /// What `shares` cost: their worth at the rate rounded up (the model's own division, apart from the block program's).
+    pub(super) fn cost(&self, shares: u64) -> Option<u64> {
+        Self::fits(wide(shares as u128, self.p)).map(|w| w.div_ceil(self.s)).and_then(|c| u64::try_from(c).ok())
     }
 
     pub(super) fn most_shares(&self, paid: u64) -> u64 {
@@ -735,7 +740,7 @@ impl Model {
             if !price.covers(a, sh) {
                 return Err("a deposit the rate has passed");
             }
-            (shares_in, paid_in, deposit) = (sh, a, p.record());
+            (shares_in, paid_in, deposit) = (sh, price.cost(sh).ok_or("a deposit's shares past the counts")?, p.record());
         }
         let (mut shares_out, mut paid_out, mut exit, mut migration) = (p.fee, 0, None, None);
         if let Some((sh, a, to)) = p.exit {
@@ -1445,7 +1450,14 @@ impl Model {
         }
         self.done += n;
         for r in &d.deposits {
-            self.came_in[asset_index(r[..32].try_into().unwrap()).unwrap()] += u64::from_be_bytes(r[120..].try_into().unwrap()) as u128;
+            // the pool takes in what the shares cost at the rate before the block; the rest of what was paid is credited to the refund
+            // address, as an exit's payout is
+            let a = asset_index(r[..32].try_into().unwrap()).unwrap();
+            let cost = Price::of(&before[a], a).cost(u64::from_be_bytes(r[56..64].try_into().unwrap())).unwrap() as u128;
+            self.came_in[a] += cost;
+            let paid = u64::from_be_bytes(r[120..128].try_into().unwrap()) as u128;
+            assert!(cost <= paid, "{}", self.at("a deposit taken in for under its cost"));
+            *self.owed.entry((a, whose[r])).or_default() += paid - cost;
         }
         for x in &d.exits {
             let a = asset_index(x[..32].try_into().unwrap()).unwrap();

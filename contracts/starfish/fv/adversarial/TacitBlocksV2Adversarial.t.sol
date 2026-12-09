@@ -700,6 +700,7 @@ contract AdvHandler is Test {
     // ── exodus ──
 
     function freeze(uint256 mode) external {
+        // the oldest entry no block has reached has waited FORCE_DELAY + EXODUS_AFTER, whatever has landed since
         bool ok = chain.queueDone() < chain.queued() && time >= chain.queuedAt(chain.queueDone()) + FORCE_DELAY + 30 days;
         bytes memory s = mode % 4 == 0 ? new bytes(2264) : sBytes;
         uint256[4] memory ic;
