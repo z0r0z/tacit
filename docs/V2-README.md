@@ -246,7 +246,7 @@ computer would break it. Using both means a message stays private unless both fa
 is more plausible than in a well-worn scheme, and the curve alone would not survive a quantum computer. The memo's shared secret
 hashes both exchanges together, so reading a memo takes breaking both (`wallet/src/memo.rs`).
 
-### Hash-based proofs, and why they are the quantum-resistant route
+### Hash-based proofs, and why they are the route with the best quantum outlook
 
 **In plain terms.** A hash function scrambles data in a way nobody can undo. Some proof systems lean on special maths that a quantum
 computer solves easily (curves and pairings). Others lean only on hash functions. A quantum computer weakens hashes only modestly.
@@ -255,6 +255,12 @@ computer solves easily (curves and pairings). Others lean only on hash functions
 large quantum computer. Hash-based proofs (FRI and WHIR over Merkle commitments) rely on collision and preimage resistance, which
 a quantum computer attacks only with Grover-style search, roughly halving the exponent. That is why V2's spend proofs, the Ziren leg and
 the exodus are hash-based, and why the SP1 leg is the part that is not post-quantum (section 3.10).
+
+**What this does and does not claim.** No one can currently state a proven quantum security level for a whole proof stack. Upstream Ziren says
+the same of its own system: it claims post-quantum security for no configuration, because its composition theorem has no quantum statement and
+the transcript and proof-of-work steps are modelling steps. V2's claim is therefore the usual one: block validity rests on hash-based proofs with
+no elliptic-curve or pairing assumption, and no known quantum attack beats generic search against them. It is a statement about the kind of
+assumption, not a stated number of quantum bits for the system.
 
 ### FRI and WHIR
 
@@ -856,7 +862,7 @@ chosen schedule ("Q6") is, per the audit guide and `fv/ziren/params.py`:
 | Final polynomial | 2^4 | not stated in the sources read |
 | Queries per round | 49, 41, 30, 27, 24 | 57, 37, 27, 22, 18 |
 
-Q6 measures 142.02 bits classical and 128.02 bits quantum, with every grinding bit counted at half; the previous default measured
+Q6 measures 142.02 bits classical and 128.02 bits quantum for this final WHIR stage alone (not for the whole proof), with every grinding bit counted at half; the previous default measured
 127.15 and 113.65 (audit guide). The checker is `fv/ziren/params.py --quantum`. The 145-bit component target is chosen so that
 the union of all components still reaches 128 bits.
 
@@ -1150,7 +1156,7 @@ fixture suite lands, so a drift on either side breaks one of them.
 `fv/adversarial/` holds a handler that lets the caller choose every verifier answer, every block word and list, the exodus state
 bytes and the hash checks. Recorded results (`fv/RESULTS.md`): 20,000 runs x 200 calls (4,000,000 calls) pass for the chain suite
 (before the packed-pools change), 10,000 x 200 for boxes and the zap, and 100,000 runs each for the two legs. Run commands are in
-the file. One check, solvency, has an open failure (section 9).
+the file. One check, solvency, fails only on forge 1.5.1 to 1.7.1 (section 9).
 
 ### Formal verification, as recorded in `fv/RESULTS.md`
 
@@ -1227,10 +1233,12 @@ Where a thing is unfinished or unverified, it says so.
   until a deployment rehearsal. Nothing on chain ties the Ziren entry to the program key (the entry exposes no key).
 - The runbook's fork rehearsal script is not written.
 
-**Open: packed-pools solvency invariant (cause not shown, points at the forge version)**
+**Packed-pools solvency invariant: a forge artifact on 1.5.1 to 1.7.1 (mechanism not identified)**
 - The solvency invariant fails for fixed seeds under **forge 1.5.1** and passes under **forge 1.10.0**, deterministically per seed and version:
   seeds `0x101` (current head) and `0x1` (old commit `48cff73de`) FAIL on 1.5.1 and PASS on 1.10.0. Replays of the saved calls never fail.
-  This points to a forge 1.5.1 issue, but that is **not shown inside forge**. A fresh-seed run and the mutant run under 1.10.0 are pending.
+  More runs: forge 1.10.0 passes 30 of 30 fresh seeds and kills 25 of 25 mutants; 1.8.0 or later never failed; 1.5.1 fails 3 of 3 seeds and passes the same
+  seeds with `--isolate`; 1.7.1 fails. The mechanism inside forge is **not identified**, so a contract path is excluded only by the absence of any failure on
+  1.8.0 or later. Fuzz on forge 1.8.0 or later.
 - Record the forge version next to every fuzz result. `fv/RESULTS.md` says forge 1.10.1 for its runs; the audit guide says 1.5.1 was
   the tested version, so its recorded pass counts (244 tests) came from the version that fails this seed. The audit guide's "six of six
   fixed seeds pass" is superseded.

@@ -137,7 +137,7 @@ context. Its key derivation decides which secret each exodus `bind` reveals.
   program keys.
 - **The Ziren verifier's WHIR parameters are fixed at 128 bits against classical and quantum attackers.** The chosen schedule
   (folds 3,4,4,3,3; rates 2^-6 to 2^-11; `johnson_m` 1; 28-bit grinding; final polynomial 2^4) measures 142.02 bits classical and
-  128.02 bits quantum, with every grinding bit counted at half (the checker is `fv/ziren/params.py --quantum`). The previous
+  128.02 bits quantum for this final WHIR stage alone (not a statement about the whole proof), with every grinding bit counted at half (the checker is `fv/ziren/params.py --quantum`). The previous
   default schedule measured 127.15 and 113.65. The verifier is regenerated with Q6 and 30-round Poseidon2 (`params.py`: weakest
   component 145.00 bits, union of 27 components 142.02). On local Anvil with the transaction cap enforced it accepts a complete real
   Ziren shrink proof in three transactions: `begin` 11,641,140, `step0` 2,960,100, `step1` 5,350,041, **19,951,281 gas in total**,
@@ -253,7 +253,7 @@ words 12, 13, 14 and 17) are in [`docs/TACITBLOCKS-V2.md`](TACITBLOCKS-V2.md), s
 
 ### Cryptographic parameters in one place
 
-- **Proof system security.** Ziren leg (the final shrink): at least 128 bits against classical and quantum attackers (section 3).
+- **Proof system security.** Ziren leg (the final shrink): 142.02 bits classical and 128.02 bits under our quantum accounting of that final WHIR stage (grinding bits at half; section 3). No end-to-end quantum security level is claimed for the proof system; upstream Ziren claims none either.
   Spend proofs: 109 bits proven under DKT26, 96 under BCIKS20, 128 conjectured (section 5).
 - **Hash digests.** Ziren and the spend relation use KoalaBear Poseidon2 with 8-element (about 248-bit) digests: about 124 bits
   against classical collisions. Against quantum collision search the textbook count is lower (about 83 bits), and counting a
@@ -306,8 +306,8 @@ larger impact, or a broken assumption.
 - **One solvency-invariant failure whose cause is not yet known.** The adversarial fuzz harness's solvency check failed in one
   20,000-run campaign on the packed-pools code, and again, for one fixed seed, on the earlier contract. Replaying the saved failing
   calls passes in both cases. The failure follows the forge version: seeds `0x101` (current contract) and `0x1` (earlier contract) fail under forge 1.5.1 and
-  pass under forge 1.10.0, deterministically for each seed and version, and replays never fail. That points to a forge 1.5.1
-  issue, which is not shown inside forge. A fresh-seed run and the mutant run under 1.10.0 are pending. The earlier statement that six
+  pass under forge 1.10.0, deterministically for each seed and version, and replays never fail. The failure also disappears on 1.5.1 with `--isolate` and on every run of forge 1.8.0 or later (30 of 30 fresh seeds and 25 of
+  25 mutants on 1.10.0). That points to a forge issue in non-isolated mode on 1.5.1 to 1.7.1; the mechanism inside forge is not identified. The earlier statement that six
   of six fixed seeds pass is superseded. Recorded as open in `fv/RESULTS.md` ("Packed pools").
 
 ## 6. Build and test

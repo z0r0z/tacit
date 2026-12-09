@@ -16,7 +16,7 @@ per-property table ("Per property") is the place to look up one property. The fi
 - **Spend and block programs (Kani, proptest, cargo-fuzz):** S1's value balance and limb checks are proven over all values (the
   spend's ownership and nullifier derivation are tested, not proven); B2, B3 and B5 pass at stated bounds; B1, B4 and B6 are
   tested only (Kani ran out of memory). See "Per property" for each bound.
-- **Open:** one solvency-invariant failure in a 20,000-run campaign did not reproduce under a straight replay (see "Packed pools"). Update 2026-12-09: it follows the forge version (seeds 0x101 and 0x1 fail under forge 1.5.1, pass under 1.10.0; a fresh-seed run and the mutant run under 1.10.0 are pending). Earlier note: fixed-seed reruns are in
+- **Open:** one solvency-invariant failure in a 20,000-run campaign did not reproduce under a straight replay (see "Packed pools"). Update 2026-12-09: it follows the forge version, not the contract: fails only on forge 1.5.1 to 1.7.1 (non-isolated mode), passes on 1.5.1 with `--isolate` and on every run of 1.8.0 or later (30 of 30 fresh seeds on 1.10.0, 25 of 25 mutants killed); the mechanism inside forge is not identified (see "Packed pools"). Earlier note: fixed-seed reruns are in
   progress. The timing model (P2) checks bookkeeping only. S1 does not cover Poseidon2's own constraints or the FRI/STARK soundness.
 - **Not run:** Kontrol (needs the K toolchain), Certora (needs a licence key we do not have), solc's SMTChecker (it does not support
   transient storage), Aderyn (download failed), and the differential suite (it is the leader end-to-end test, not a property proof).
@@ -95,8 +95,13 @@ laptop (forge 1.10, `nice 15`), one job at a time, on the rebased branch:
   a box.
 
 Update 2026-12-09: the failure follows the forge version. Seeds `0x101` (current contract) and `0x1` (earlier contract, `48cff73de`) FAIL
-under forge 1.5.1 and PASS under forge 1.10.0, deterministically per seed and version, and replays of the saved calls never fail. This
-points to a forge 1.5.1 issue but is not shown inside forge. A fresh-seed run and the mutant run under 1.10.0 are pending. Every fuzz
+under forge 1.5.1 and PASS under forge 1.10.0, deterministically per seed and version, and replays of the saved calls never fail. Further runs (current head `9c60f2d42`, 20,000 x 200,
+`invariant_C1_solvency` only): forge 1.10.0 passes 30 of 30 fresh seeds (`0x5eed01` to `0x5eed1e`) and kills 25 of 25 mutants (512 x 150); forge
+1.8.0 passes with and without `--no-isolate` (`0x101`, `0x5eed02`, `0x5eed09`); the real 1.7.1 fails `0x101`; forge 1.5.1 fails `0x101`,
+`0x5eed02` and `0x5eed09` and passes the same three seeds with `--isolate`. Forge's own replay of a persisted failure passes (also
+`0x5eed09`, whose failure showed a nonzero balance and was not replayed with balance logs). Reading: a forge artifact of non-isolated
+mode in 1.5.1 to 1.7.1, fixed by 1.8.0 (by more than the isolate default); the mechanism is not identified and a contract path is not
+excluded by a mechanism, only by no failure on 1.8.0 or later. Fuzz on forge 1.8.0 or later. Every fuzz
 result above should be read with its forge version: the results in this file were run under 1.10.x; the audit guide's recorded test
 counts came from 1.5.1. The earlier "six of six fixed seeds pass" is superseded.
 
