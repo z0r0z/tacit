@@ -102,9 +102,9 @@ contract DeployTacitBlocksV2Test is Test {
         d.checkZirenEntry(address(0xdead), bytes32(0));
     }
 
-    /// The streaming entry OPSuccinct's generator (with `e2e/ziren-main-port.diff`) built on Ziren main for the block program before
-    /// the four assets (the build the streaming settlement was measured on; its source program hash 0x43449f5b...), as its runtime
-    /// code with the immutables blank: the deploy script takes it, and so does the Ziren leg's scan.
+    /// The streaming entry OPSuccinct's generator built for the 30-round Poseidon2 and the Q6 WHIR schedule (source program hash
+    /// 0xc5795173...), from a real shrink proof of the block program, as its runtime code with the immutables blank: the deploy
+    /// script takes it, and so does the Ziren leg's scan.
     function test_theGeneratedStreamingEntryPassesBothChecks() public {
         bytes memory code = vm.parseBytes(vm.readFile("test/fixtures/ziren-streaming-entry.hex"));
         address entry = address(0x5157);
