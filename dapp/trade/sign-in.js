@@ -4,7 +4,7 @@
 // What the sheet looks like is trade/sheet.js's; this file is what it says and does.
 import { overlay, esc, mark } from '/trade/sheet.js?cb=dc9667e1';
 import { short } from '/trade/util.js?cb=9c8b4133';
-import { waitLine, cancellable } from '/sign-wait.js?cb=ab42ced1';
+import { waitLine, cancellable } from '/sign-wait.js?cb=a6e65de0';
 
 export class Cancelled extends Error { constructor(m = 'Cancelled.') { super(m); this.unlockCancelled = true; } }
 
