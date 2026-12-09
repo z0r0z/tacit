@@ -52,7 +52,7 @@ const json = (x) => { try { return JSON.parse(x); } catch { return []; } };
 const SEL = Object.freeze({
   tokenOf: 'bae667bc', tac: '60a0d00d', switchedTac: 'e6fa71d8', dai: 'e0bab4c4', wsteth: 'd9fb643a',
   boxHash: '34ec6c91', pools: 'b5217bb4', capOf: '6cc6a48c', wstethCost: '20a67ade',
-  commits: '47885781', frozen: '054f7d9c',
+  commits: '47885781', frozen: '054f7d9c', noteRoot: 'aec543b9', height: '0ef26743',
   nonces: '7ecebe00', name: '06fdde03', domain: '3644e515', allowance: 'dd62ed3e',
   registryNonce: 'ed2a2d64', registryDomain: '3644e515', registryMeta: '7aa8b5ad',
   permit2Nonce: '927da105', registryTypeHash: 'fe04b106',
@@ -247,12 +247,23 @@ function blockTime(block) {
   try { return BigInt(block?.timestamp ?? 0); } catch { return 0n; }
 }
 function blockTag(number) { return `0x${BigInt(number).toString(16)}`; }
-function deploymentOf(value) {
+// The tokens a deployment's `bind` refuses a payout to (TAC, the TAC it switches to, DAI, wstETH): another deployment is not used without
+// them, since a payout fit for this chain may be refused there and the commitment made for it could never be bound.
+const OTHER_TOKENS = [['tac', 'tac'], ['switchedTac', 'switched_tac'], ['dai', 'dai'], ['wsteth', 'wsteth']];
+function deploymentOf(value, needTokens = false) {
   const chainId = Array.isArray(value) ? value[0] : value?.chainId ?? value?.chain;
   const lander = Array.isArray(value) ? value[1] : value?.lander ?? value?.to ?? value?.address;
   const chain = Number(chainId);
   if (!Number.isSafeInteger(chain) || chain <= 0) throw new Error('An exodus deployment needs a chain id.');
-  return { chainId: chain, lander: bytes(lander, 20) };
+  const d = { chainId: chain, lander: bytes(lander, 20) };
+  if (needTokens) {
+    d.tokens = OTHER_TOKENS.map(([camel, snake]) => {
+      const t = value?.[camel] ?? value?.[snake] ?? value?.tokens?.[camel];
+      if (t == null) throw new Error(`An exodus deployment on chain ${chain} needs its ${camel} address.`);
+      return bytes(t, 20);
+    });
+  }
+  return d;
 }
 function exodusDeployments() {
   const c = configuredContracts();
@@ -260,15 +271,19 @@ function exodusDeployments() {
   const configured = typeof cfg.exodusDeployments === 'function' ? cfg.exodusDeployments() : cfg.exodusDeployments || globalThis.__tacitV2?.deployments || [];
   const out = [current], seen = new Set([`${current.chainId}:${hex(current.lander)}`]);
   for (const item of configured) {
-    const d = deploymentOf(item), key = `${d.chainId}:${hex(d.lander)}`;
+    const d = deploymentOf(item, true), key = `${d.chainId}:${hex(d.lander)}`;
     if (!seen.has(key)) { seen.add(key); out.push(d); }
   }
   return out;
 }
-// 28 bytes each, as the wallet takes them: the chain id (u64, big-endian) and the landing contract
+// 108 bytes each, as the wallet takes them: the chain id (u64, big-endian), the landing contract and its TAC, switched TAC, DAI and wstETH
 function deploymentAddresses(deployments) {
-  const out = new Uint8Array(deployments.length * 28), view = new DataView(out.buffer);
-  deployments.forEach((d, i) => { view.setBigUint64(i * 28, BigInt(d.chainId)); out.set(d.lander, i * 28 + 8); });
+  const out = new Uint8Array(deployments.length * 108), view = new DataView(out.buffer);
+  deployments.forEach((d, i) => {
+    view.setBigUint64(i * 108, BigInt(d.chainId));
+    out.set(d.lander, i * 108 + 8);
+    d.tokens.forEach((t, k) => out.set(t, i * 108 + 28 + 20 * k));
+  });
   return out;
 }
 // 45 bytes each, one for every deployment in the order of the commit calls: chain id (u64), landing contract, commits(c) (u64), the block's time (u64), frozen() (one byte)
@@ -432,6 +447,7 @@ async function announce(spent, options = {}, wait = true) {
 async function scanWallet(wallet) {
   const state = await readV2State();
   const from = Number(wallet.height()) + 1, to = Number(state?.height || 0);
+  let scanned = null;
   if (from <= to) {
     let at = from;
     while (at <= to) {
@@ -444,9 +460,19 @@ async function scanWallet(wallet) {
         const nullifiers = concat(...(b.nullifiers || []).map((x) => bytes(x)));
         const deposits = concat(...(b.deposits || []).map((x) => bytes(x)));
         wallet.scan(leaves, memos, nullifiers, deposits, bytes(b.noteRoot, 32));
+        scanned = { height: Number(b.height), root: bytes(b.noteRoot, 32) };
         at = Number(b.height) + 1;
       }
       if (blocks[blocks.length - 1].height >= to) break;
+    }
+  }
+  // the node's blocks are held to the chain: where they reach the chain's own height, their note root is the contract's (a node that
+  // shows notes that do not exist, hides one or leaves a spent one in the balance cannot make the tree it sends reach that root)
+  if (scanned) {
+    const c = configuredContracts();
+    const [h, r] = await Promise.all([read(c.chain, `0x${SEL.height}`), read(c.chain, `0x${SEL.noteRoot}`)]);
+    if (readWord(h) === BigInt(scanned.height) && `0x${strip(r).slice(0, 64)}`.toLowerCase() !== hex(scanned.root).toLowerCase()) {
+      throw new Error('The node\'s blocks do not end at the landing contract\'s note root.');
     }
   }
   const pending = await v2Fetch('/deposits').catch(() => null);
@@ -664,6 +690,9 @@ function adapter(root) {
     notes: async () => json((await use()).notes()),
     deposit: async (asset, amount, chainOrOptions) => { const w = await use(); const o = typeof chainOrOptions === 'object' ? chainOrOptions : {}; const r = await deposit(w, Number(asset), BigInt(amount), o); saveCounters(w, w.shortAddress()); return r; },
     pending: async () => { const w = await use(); return reconcilePending(w).catch(() => pendingRead(w.shortAddress())); },
+    // lets the user clear a send the node says is still queued (a node that answers so for ever keeps every later send refused): the record
+    // goes, and the spend, if it lands after all, is read from the blocks as any other
+    clearPending: async (id = null) => { const w = await use(), short = w.shortAddress(); for (const r of pendingRead(short)) if (id == null || String(r.id) === String(id)) pendingDrop(short, r.id); return pendingRead(short); },
     pendingIncoming: async () => pendingIncoming(await use()),
     send: async (asset, amount, recipient, options = {}) => send(await use(), Number(asset), BigInt(amount), recipient, options),
     force: async (payload) => force(await use(), payload),

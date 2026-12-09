@@ -6,7 +6,7 @@
 use tacit_block_v2::{Pool, MEMO_LEN};
 use wasm_bindgen::prelude::*;
 
-use crate::exodus::{CommitRead, Deployment};
+use crate::exodus::{CommitRead, Elsewhere};
 use crate::{hex, Address, Built, Lander, Published, Terms, Wallet};
 
 /// An asset's terms: `new AssetTerms(asset, pool, shares)`, the asset's number (1 to 4) and its pool and shares as the last block left
@@ -148,12 +148,24 @@ fn eth_address(b: &[u8]) -> Result<[u8; 20], JsError> {
 /// `exodusBindCall`'s reading of one deployment: chain id ‖ landing contract ‖ `commits(c)` ‖ block time ‖ `frozen()`.
 const READ_LEN: usize = 8 + 20 + 8 + 8 + 1;
 
-/// Deployments as `exodusCommitCalls` takes them: chain id (u64 BE) ‖ landing contract, 28 bytes each.
-fn deployments(b: &[u8]) -> Result<Vec<Deployment>, JsError> {
-    if !b.len().is_multiple_of(28) {
-        return Err(err("deployments of 28 bytes each (chain id, landing contract)"));
+/// Deployments as `exodusCommitCalls` takes them, 108 bytes each: chain id (u64 BE) ‖ landing contract ‖ the tokens it refuses a
+/// payout to: TAC ‖ switched TAC ‖ DAI ‖ wstETH (20 bytes each).
+const ELSEWHERE_LEN: usize = 8 + 20 * 5;
+fn deployments(b: &[u8]) -> Result<Vec<Elsewhere>, JsError> {
+    if !b.len().is_multiple_of(ELSEWHERE_LEN) {
+        return Err(err("deployments of 108 bytes each (chain id, landing contract, TAC, switched TAC, DAI, wstETH)"));
     }
-    Ok(b.chunks(28).map(|c| (u64::from_be_bytes(c[..8].try_into().unwrap()), c[8..].try_into().unwrap())).collect())
+    Ok(b
+        .chunks(ELSEWHERE_LEN)
+        .map(|c| Elsewhere {
+            chain_id: u64::from_be_bytes(c[..8].try_into().unwrap()),
+            lander: c[8..28].try_into().unwrap(),
+            tac: c[28..48].try_into().unwrap(),
+            switched_tac: c[48..68].try_into().unwrap(),
+            dai: c[68..88].try_into().unwrap(),
+            wsteth: c[88..108].try_into().unwrap(),
+        })
+        .collect())
 }
 
 #[wasm_bindgen(js_class = Wallet)]
@@ -320,8 +332,8 @@ impl WalletJs {
     }
 
     /// The `commit` call for every deployment the seed's notes are on, as a JSON array of { chainId, to, data }: send each on chain
-    /// `chainId` to the landing contract `to` (this wallet's first). `elsewhere` is the other deployments, 28 bytes each: the chain
-    /// id (u64, big-endian) and the landing contract. Every one must be mined before binding on any (`exodusBindCall` checks).
+    /// `chainId` to the landing contract `to` (this wallet's first). `elsewhere` is the other deployments, 108 bytes each: the chain
+    /// id (u64, big-endian), the landing contract and the tokens its `bind` refuses a payout to. Every one must be mined before binding on any (`exodusBindCall` checks).
     #[wasm_bindgen(js_name = exodusCommitCalls)]
     pub fn exodus_commit_calls(&self, to: &[u8], elsewhere: &[u8]) -> Result<String, JsError> {
         let calls = self.0.exodus_commit_calls(eth_address(to)?, &deployments(elsewhere)?).map_err(err)?;

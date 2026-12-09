@@ -1079,7 +1079,9 @@ fn an_exodus_needs_the_frozen_state_and_true_witnesses() {
     // each its own commitment
     let other = [0x7a; 20];
     let here = (l.chain_id, l.lander);
-    let calls = alice.exodus_commit_calls(EXODUS_TO[0], &[(1, other), here, (1, other), (1, l.lander), (5, [0; 20])]).unwrap();
+    // (a deployment on another chain, its own tokens: none is a payout of the tests)
+    let el = |chain: u64, lander: [u8; 20]| exodus::Elsewhere { chain_id: chain, lander, tac: [0x31; 20], switched_tac: [0x32; 20], dai: [0x33; 20], wsteth: [0x34; 20] };
+    let calls = alice.exodus_commit_calls(EXODUS_TO[0], &[el(1, other), el(here.0, here.1), el(1, other), el(1, l.lander), el(5, [0; 20])]).unwrap();
     assert_eq!(calls.iter().map(|(d, _)| *d).collect::<Vec<_>>(), vec![here, (1, other), (1, l.lander)]);
     assert_eq!(calls[0].1, alice.exodus_commit_call(EXODUS_TO[0]).unwrap());
     assert_eq!(calls[1].1, exodus::commit_call(&exodus::commitment(1, &other, &bk, &nk, &EXODUS_TO[0])));
@@ -1087,13 +1089,29 @@ fn an_exodus_needs_the_frozen_state_and_true_witnesses() {
     assert_eq!(calls[2].1, exodus::commit_call(&exodus::commitment(1, &l.lander, &bk, &nk, &EXODUS_TO[0])));
     assert_ne!(exodus::commitment(1, &l.lander, &bk, &nk, &EXODUS_TO[0]), exodus::commitment(2, &l.lander, &bk, &nk, &EXODUS_TO[0]));
     assert_ne!(calls[0].1, calls[1].1);
-    assert!(alice.exodus_commit_calls(EXODUS_TO[0], &[(1, EXODUS_TO[0])]).is_err(), "paying a landing contract");
-    assert!(alice.exodus_commit_calls(l.dai, &[(1, other)]).is_err(), "paying a dead end");
-    assert!(alice.exodus_commit_calls(EXODUS_TO[0], &[(0, other)]).is_err(), "a deployment with no chain id");
+    assert!(alice.exodus_commit_calls(EXODUS_TO[0], &[el(1, EXODUS_TO[0])]).is_err(), "paying a landing contract");
+    assert!(alice.exodus_commit_calls(l.dai, &[el(1, other)]).is_err(), "paying a dead end");
+    assert!(alice.exodus_commit_calls(EXODUS_TO[0], &[el(0, other)]).is_err(), "a deployment with no chain id");
+    // another deployment's own tokens are dead ends of its chain: a payout that is one of them is refused when the commitments are
+    // made and again when the keys would be revealed, whatever this chain's own tokens are
+    let (to, there) = ([0x5e; 20], el(1, other));
+    assert!(alice.exodus_commit_calls(to, &[there]).is_ok());
+    for (what, d) in [
+        ("TAC", exodus::Elsewhere { tac: to, ..there }),
+        ("the switched TAC", exodus::Elsewhere { switched_tac: to, ..there }),
+        ("DAI", exodus::Elsewhere { dai: to, ..there }),
+        ("wstETH", exodus::Elsewhere { wsteth: to, ..there }),
+        ("its landing contract", exodus::Elsewhere { lander: to, ..there }),
+    ] {
+        let why = alice.exodus_commit_calls(to, &[d]).unwrap_err();
+        assert!(why.contains("whose `bind` refuses it"), "{what}: {why}");
+        let reads = [settled(&l, 1), exodus::CommitRead { chain_id: d.chain_id, lander: d.lander, committed: 50, now: 9_000, frozen: false }];
+        assert!(alice.exodus_bind_call(to, &[d], &reads).is_err(), "{what}: no key is revealed for a payout that chain refuses");
+    }
 
     // the bind call only once every deployment's chain shows the wallet's commitment mined before the block read, this chain frozen
     // and its commitment REVEAL_DELAY old
-    let elsewhere = [(1, other), (1, l.lander)];
+    let elsewhere = [el(1, other), el(1, l.lander)];
     let read = |d: (u64, [u8; 20]), committed: u64, now: u64| exodus::CommitRead { chain_id: d.0, lander: d.1, committed, now, frozen: false };
     let all = [settled(&l, 1), read((1, other), 50, 51), read((1, l.lander), 7, 9_000)];
     assert_eq!(alice.exodus_bind_call(EXODUS_TO[0], &elsewhere, &all).unwrap(), bind, "the other chains need not be frozen");
