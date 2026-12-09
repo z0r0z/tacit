@@ -1,0 +1,78 @@
+Verification started: 2026-12-09T09:14:08.609922+00:00
+
+RUN: /home/agent/.elan/bin/lake --version
+Lake version 5.0.0-6caaee8 (Lean version 4.19.0)
+EXIT: 0
+
+RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/check_sources.py --fetch-external
+PASS: 13 local source hashes, 6 external source hashes; 0 external hashes not fetched.
+EXIT: 0
+
+RUN: /home/agent/.elan/bin/lake clean
+EXIT: 0
+
+RUN: /home/agent/.elan/bin/lake build
+✔ [2/11] Built Tacit.Obligations
+✔ [3/11] Built Tacit.Block
+✔ [4/11] Built Tacit.Memo
+✔ [5/11] Built Tacit.Conformance
+✔ [6/11] Built Tacit.Pricing
+✔ [7/11] Built Tacit.Contract
+✔ [8/11] Built Tacit.Spend
+✔ [9/11] Built Tacit.SecurityBudget
+✔ [10/11] Built Tacit
+Build completed successfully.
+EXIT: 0
+
+RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/audit_axioms.py
+PASS: 135 theorem declarations; no custom axioms or proof holes; logical axioms: ['Classical.choice', 'Quot.sound', 'propext']
+EXIT: 0
+
+RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/check_documentation.py
+PASS: 135 theorems have matching README statements and source links.
+EXIT: 0
+
+RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/differential.py
+Build completed successfully.
+{
+  "source_commit": "fc06a10af2c275290882acf36c9d2db492f6eb6c",
+  "source": "contracts/starfish/block/src/lib.rs",
+  "source_sha256": "174bf3066352aa8715a94134bfd969fc05be35a05f256c5c830405b99078ab55",
+  "extracted_harness_sha256": "da0f09c41573d7d43b11db58009c1c31a9f6d403a68d770118ca4179ebffdc0a",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "cases": 22384,
+  "comparisons_per_case": 6,
+  "comparisons": 134304,
+  "mismatches": 0,
+  "seed": 23715655292573234,
+  "scope": [
+    "covers",
+    "pays",
+    "bought",
+    "paid_out",
+    "tip",
+    "least_fee"
+  ],
+  "limitations": "finite differential test; not proof of Rust/Lean refinement or full apply/run"
+}
+EXIT: 0
+
+RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/spend_differential.py
+{
+  "status": "pass",
+  "vectors": 3767,
+  "zero_residue_vectors": 1009,
+  "compared": "28 value limbs, 3 canonical carries, 4 field residues, 1 integer-balance predicate",
+  "source": "contracts/starfish/fv/s1/balance.rs",
+  "source_sha256": "78811c1ec306ea339c32cb58684016c4aedb6d17630d78a77c0f971dc5be7d37",
+  "corpus_sha256": "11960b67a3237b126161fec1f230521239c8364ec47044e61817197103451b03",
+  "output_sha256": "62523d1382efb7b04e1796e238588ed8d58802ba2b8802c80a70b45cc8998893",
+  "scope": "Rust S1 transcription vs Lean model; not SpendAir::eval equivalence"
+}
+EXIT: 0
+
+RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/security_census.py
+PASS: 16 query minima, 62 exact fold floors, final mix, five grind counts, ten mask budgets (100-digit numerical cross-check).
+EXIT: 0
+
+PASS: all requested validation commands completed.

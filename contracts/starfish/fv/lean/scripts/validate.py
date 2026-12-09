@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Run the reproducible handoff checks and retain their actual output."""
+from __future__ import annotations
+import argparse
+from datetime import datetime, timezone
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def main():
+    ap=argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--fetch-external",action="store_true")
+    ap.add_argument("--clean",action="store_true")
+    args=ap.parse_args()
+    lake=shutil.which("lake") or str(Path.home()/".elan/bin/lake")
+    source=[sys.executable,"scripts/check_sources.py"]
+    if args.fetch_external:source.append("--fetch-external")
+    commands=[[lake,"--version"],source]
+    if args.clean:commands.append([lake,"clean"])
+    commands += [[lake,"build"],
+                 [sys.executable,"scripts/audit_axioms.py"],
+                 [sys.executable,"scripts/check_documentation.py"],
+                 [sys.executable,"scripts/differential.py"],
+                 [sys.executable,"scripts/spend_differential.py"],
+                 [sys.executable,"scripts/security_census.py"]]
+    log=ROOT/"validation/verification.log"
+    with log.open("w") as output:
+        output.write("Verification started: "+datetime.now(timezone.utc).isoformat()+"\n")
+        for command in commands:
+            title="RUN: "+" ".join(command)
+            print(title,flush=True)
+            output.write("\n"+title+"\n")
+            result=subprocess.run(command,cwd=ROOT,text=True,
+                                  stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+            print(result.stdout,end="",flush=True)
+            output.write(result.stdout)
+            output.write(f"EXIT: {result.returncode}\n")
+            output.flush()
+            if result.returncode:
+                raise SystemExit(result.returncode)
+        output.write("\nPASS: all requested validation commands completed.\n")
+    print("PASS: all checks; actual output saved to validation/verification.log",flush=True)
+
+
+if __name__ == "__main__":
+    main()
