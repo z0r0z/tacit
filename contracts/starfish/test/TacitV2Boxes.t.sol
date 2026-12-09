@@ -688,6 +688,9 @@ contract TacitV2BoxesTest is BoxSigning {
         vm.prank(box); // a box sending by itself is not a box releasing
         (ok,) = address(boxes).call{value: 1 ether}("");
         assertFalse(ok);
+        // a pranked call moves the pranked address's nonce under --isolate and on newer forge, and a nonzero nonce makes the box's
+        // CREATE2 collide below; a real box has no key and so no nonce of its own until it is created
+        vm.setNonceUnsafe(box, 0);
         v1.pay{value: 2 ether}(address(boxes)); // the call fails, then a self-destruct sends it
         assertEq(address(boxes).balance, 2 ether, "forced");
         vm.deal(box, 0.3 ether - 1);
