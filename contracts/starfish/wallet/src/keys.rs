@@ -61,7 +61,8 @@ pub fn seed_from_root(root: &[u8; 32]) -> [u8; 32] {
     prf(root, b"tacit-v2-seed", &[])
 }
 
-/// The root of a sign-in made with a wallet's signature of the Tacit identity message (the 65 bytes, v 27 or 28): prf(signature,
+/// The root of a sign-in made with a wallet's signature of the v2 wallet's own message (`v2IdentityMessage`, dapp/identity-message.js: never the Tacit
+/// identity message, which every Tacit app asks for and whose signature is the earlier Tacit key; the 65 bytes, v 27 or 28): prf(signature,
 /// "tacit-v2-identity-root"). The earlier Tacit key is the signature's SHA-256, a different function of it, so the key read off a tacit1
 /// address leads back to neither the signature nor this root. It is as safe as the wallet's own key: whoever can make that signature
 /// again can make this root.

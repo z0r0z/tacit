@@ -2,7 +2,7 @@
 // of a signature over these exact bytes, so this test pins them. A failure here means every such identity would change.
 import assert from 'node:assert';
 import { secp, sha256, keccak_256, hmac, bytesToHex, hexToBytes } from '../dapp/vendor/tacit-deps.min.js';
-import { identityMessage } from '../dapp/identity-message.js';
+import { identityMessage, v2IdentityMessage } from '../dapp/identity-message.js';
 import { prfBytesToScalar } from '../dapp/prf-wallet.js';
 
 secp.etc.hmacSha256Sync = (k, ...m) => hmac(sha256, k, secp.etc.concatBytes(...m)); // as tacit.js sets it
@@ -21,6 +21,15 @@ ok('message bytes are pinned (mainnet)', () => {
     'network: mainnet',
     'version: 1',
   ].join('\n'));
+});
+
+ok('the v2 wallet message is its own text, never the sign-in message', () => {
+  const v2 = v2IdentityMessage({ netName: 'mainnet' });
+  assert.notEqual(v2, identityMessage({ netName: 'mainnet' }));
+  assert.match(v2, /^Tacit v2 wallet\n/);
+  assert.match(v2, /\npurpose: tacit-v2-wallet-seed\n/);
+  assert.notEqual(v2, v2IdentityMessage({ netName: 'signet' }));
+  assert.throws(() => v2IdentityMessage({ netName: 'testnet' }));
 });
 
 ok('networks derive distinct messages; unknown networks are refused', () => {
