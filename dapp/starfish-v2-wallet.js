@@ -57,7 +57,7 @@ const SEL = Object.freeze({
   registryNonce: 'ed2a2d64', registryDomain: '3644e515', registryMeta: '7aa8b5ad',
   permit2Nonce: '927da105', registryTypeHash: 'fe04b106',
   deposit: 'c86a63b1', permit: 'e26b203f', daiPermit: '7eda8e7a', permit2: '0c560a84', ethWst: 'b0508348',
-  force: '4965c9d5',
+  force: '4965c9d5', reclaim: '1daa57fb',
 });
 
 let cfg = {};
@@ -203,7 +203,7 @@ function daiPermitData(asset, spent, refund, nonce, expiry, sig) {
 }
 function permit2Data(asset, spent, refund, nonce, deadline, signature) {
   const d = depositTuple(asset, spent, refund), s = strip(signature);
-  return `0x${SEL.permit2}${d}${word(nonce)}${word(deadline)}${word(224)}${dynamicBytes(s)}`;
+  return `0x${SEL.permit2}${d}${word(nonce)}${word(deadline)}${word(256)}${dynamicBytes(s)}`;
 }
 function chainDepositData(asset, spent, refund) { return staticCall(SEL.deposit, [assetWord(asset), word(spent.depositShares()), word(spent.depositAmount()), wordBytes(hex(spent.body())), addr(refund)]); }
 function ethWstethData(asset, spent, refund) { return staticCall(SEL.ethWst, [assetWord(asset), word(spent.depositShares()), word(spent.depositAmount()), wordBytes(hex(spent.body())), addr(refund)]); }
@@ -265,12 +265,23 @@ function deploymentOf(value, needTokens = false) {
   }
   return d;
 }
+// The deployments an exodus covers, pinned in the page: the primary landing contract (chain 1, `V2_CONTRACTS.chain`) is the wallet's own, and
+// `PINNED_EXODUS_DEPLOYMENTS` lists every other one (chain id, landing contract, TAC, switched TAC, DAI, wstETH). A host's `exodusDeployments`
+// may add to this list and never drop from it; whatever it adds, or a primary it changes, is a visible warning.
+const PINNED_EXODUS_DEPLOYMENTS = Object.freeze([]);
+function exodusCoverage() {
+  const all = exodusDeployments(), pinned = new Set([`1:${V2_CONTRACTS.chain.toLowerCase()}`, ...PINNED_EXODUS_DEPLOYMENTS.map((d) => { const x = deploymentOf(d, true); return `${x.chainId}:${hex(x.lander)}`; })]);
+  const warnings = [];
+  for (const d of all) if (!pinned.has(`${d.chainId}:${hex(d.lander)}`)) warnings.push(`Deployment ${hex(d.lander)} on chain ${d.chainId} is not in this page's pinned list: it was added by the host.`);
+  for (const k of pinned) if (!all.some((d) => `${d.chainId}:${hex(d.lander)}` === k)) warnings.push(`Pinned deployment ${k} is not covered by this wallet.`);
+  return { count: all.length, deployments: all.map((d) => ({ chainId: d.chainId, lander: hex(d.lander) })), warnings };
+}
 function exodusDeployments() {
   const c = configuredContracts();
   const current = { chainId: Number(cfg.chainId || globalThis.__tacitV2?.chainId || 1), lander: bytes(c.chain, 20) };
   const configured = typeof cfg.exodusDeployments === 'function' ? cfg.exodusDeployments() : cfg.exodusDeployments || globalThis.__tacitV2?.deployments || [];
   const out = [current], seen = new Set([`${current.chainId}:${hex(current.lander)}`]);
-  for (const item of configured) {
+  for (const item of [...PINNED_EXODUS_DEPLOYMENTS, ...configured]) {
     const d = deploymentOf(item, true), key = `${d.chainId}:${hex(d.lander)}`;
     if (!seen.has(key)) { seen.add(key); out.push(d); }
   }
@@ -339,12 +350,22 @@ async function exodusReads(wallet, calls, minimumByChain, options) {
     await pause(Number(options.pollMs ?? 10_000));
   }
 }
+// The contract keeps the EARLIEST commitment a seed made on a deployment: a later commit to another address would lose to an earlier one that
+// anyone can reveal once the keys are out. So the page remembers the first payout address a seed committed to and refuses any other.
+function exodusPayoutKey(short) { return `tacit-v2-exodus-payout:${short}`; }
+function checkExodusPayout(stored, to) {
+  const was = String(stored || '').toLowerCase(), now = String(to).toLowerCase();
+  if (was && was !== now) throw new Error(`This v2 key already committed its recovery to ${was}. The chain pays the earliest commitment, so a new commitment to ${now} cannot replace it. Recover to ${was}, or use a different v2 key. Nothing was sent.`);
+}
 async function exodus(wallet, payout, options = {}) {
   const to = bytes(payout || owner(), 20), deployments = exodusDeployments(), elsewhere = deploymentAddresses(deployments.slice(1));
+  const payoutKey = exodusPayoutKey(wallet.shortAddress());
+  checkExodusPayout(storageGet(payoutKey), hex(to));
   const rawCalls = json(wallet.exodusCommitCalls(to, elsewhere));
   const calls = rawCalls.map((call, i) => ({ ...call, chainId: deployments[i]?.chainId }));
   if (!calls.length || calls.length !== deployments.length) throw new Error('The v2 wallet could not build its exodus commit calls.');
   options.onStage?.('committing', { calls });
+  storageSet(payoutKey, hex(to));
   const sent = [], minimumByChain = new Map();
   for (const call of calls) {
     const tx = await sendExodusTx(call, { label: `Commit v2 recovery on chain ${call.chainId}` });
@@ -372,6 +393,9 @@ async function readReceipt(id) {
   try { return await readV2Receipt(id); }
   catch (e) { return e?.status === 404 ? { status: 'missing', id } : null; }
 }
+// A node that evicted a spend for a richer one, or a receipt it no longer has, did not refuse it for good: it is posted again.
+const EVICTED = /took its place|mempool is full/i;
+function needsRepost(r) { return r?.status === 'missing' || (r?.status === 'refused' && EVICTED.test(String(r.error || ''))); }
 function pendingInfo(record, receipt = null) {
   return { ...record, status: receipt?.status || record.status || 'queued', forceReady: Date.now() >= Number(record.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000, receipt: receipt || undefined };
 }
@@ -384,7 +408,7 @@ async function waitReceipt(recordOrId, options = {}) {
   let lastRetry = 0;
   for (;;) {
     const r = await readReceipt(id);
-    if (r?.status === 'missing' && record.payload && Date.now() - lastRetry >= 2_000) {
+    if (needsRepost(r) && record.payload && Date.now() - lastRetry >= 2_000) {
       lastRetry = Date.now();
       options.onStage?.('retrying', { ...record, receipt: r });
       try {
@@ -400,7 +424,8 @@ async function waitReceipt(recordOrId, options = {}) {
       options.onStage?.('landed', { ...record, receipt: r });
       return r;
     } else if (r?.status === 'refused') {
-      if (short) pendingDrop(short, id);
+      // a deposit's spend is the only copy of what the contract holds for it: its record stays (as refused) until it lands
+      if (short) { if (record.kind === 'deposit' || record.pending?.kind === 'deposit') pendingPut(short, pendingInfo({ ...record, id }, r)); else pendingDrop(short, id); }
       return r;
     } else if (r?.status === 'queued' || r?.status === 'pending' || r?.status === 'waiting') {
       options.onStage?.('accepted', { ...record, receipt: r, acceptedAt: record.acceptedAt });
@@ -419,7 +444,11 @@ async function reconcilePending(wallet, options = {}) {
       options.onStage?.('landed', { ...record, receipt });
       continue;
     }
-    if (receipt?.status === 'missing' && record.payload) {
+    if (receipt?.status === 'refused' && !needsRepost(receipt)) {
+      if (record.kind !== 'deposit') { pendingDrop(short, record.id); continue; }
+      pendingPut(short, pendingInfo(record, receipt));
+    }
+    if (needsRepost(receipt) && record.payload) {
       options.onStage?.('retrying', record);
       try {
         const reposted = await postV2Spend(record.payload, record.announce);
@@ -434,7 +463,15 @@ async function reconcilePending(wallet, options = {}) {
   }
   return out;
 }
+// The contract refuses a forced entry above MAX_FORCED_LEN (and the node refuses to queue one), so a proven spend over it could never be forced
+// onto Ethereum if the node dropped it: refuse before anything is sent.
+const MAX_FORCED_LEN = 126_976;
+function checkForcedFits(payload) {
+  const n = payload instanceof Uint8Array ? payload.length : bytes(payload).length;
+  if (n > MAX_FORCED_LEN) throw new Error(`This spend proves to ${n} bytes, over the ${MAX_FORCED_LEN} bytes Ethereum takes for a forced entry. It could not be forced on-chain if the node dropped it. Nothing was sent: spend fewer notes at once.`);
+}
 async function announce(spent, options = {}, wait = true) {
+  checkForcedFits(spent.payload());
   const payload = hex(spent.payload());
   const posted = await postV2Spend(payload, options.announce);
   const short = options.short || null;
@@ -444,36 +481,68 @@ async function announce(spent, options = {}, wait = true) {
   const receipt = wait ? await waitReceipt(record, options) : null;
   return { ...posted, receipt, payload, pending: record };
 }
+// The landing contract's own `Published(height indexed, publicValues, lists)` log is what a block's lists are held to: its public values
+// carry the note root after the block (word 3) and the hash of each list (outputs 4, nullifiers 5, deposits 7), as `land` checked them.
+const PUBLISHED_TOPIC = '0x48e8ae899223da1e5ce9475cb52ee864ebe68cc2f92e86ed0c97fe7af17be6e4';
+const MEMO_LEN = 1152;
+const te = new TextEncoder();
+async function sha256(b) { return new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', b)); }
+function u64be(n) { const o = new Uint8Array(8); new DataView(o.buffer).setBigUint64(0, BigInt(n)); return o; }
+async function listHash(tag, count, items) { return hex(await sha256(concat(te.encode('tacit-v2-list'), Uint8Array.of(tag), u64be(count), items))); }
+function pvWord(pv, i) { return hex(pv.subarray(32 * i, 32 * i + 32)).toLowerCase(); }
+function publishedValues(log) {
+  const d = bytes(log.data), off = Number(BigInt(hex(d.subarray(0, 32)))), len = Number(BigInt(hex(d.subarray(off, off + 32))));
+  if (len < 32 * 17 || off + 32 + len > d.length) throw new Error('A Published log with malformed public values.');
+  return d.subarray(off + 32, off + 32 + len);
+}
+// Holds node-served blocks to the chain's own record of each height: the note root, and the outputs, nullifiers and deposits it published.
+// A node that marks a note spent, hides one or invents one cannot make its lists hash to what the contract recorded.
+async function verifyBlocks(blocks) {
+  if (!blocks.length) return;
+  if (typeof cfg.getLogs !== 'function') throw new Error('This page cannot read the landing contract\'s block records, so it cannot check the node\'s blocks.');
+  const c = configuredContracts(), heights = blocks.map((b) => Number(b.height));
+  const logs = await cfg.getLogs({ address: c.chain, topics: [PUBLISHED_TOPIC, heights.map((h) => `0x${word(h)}`)], fromBlock: cfg.v2FromBlock ?? globalThis.__tacitV2?.fromBlock ?? '0x0', toBlock: 'latest' });
+  const byHeight = new Map();
+  for (const l of logs || []) byHeight.set(Number(BigInt(l.topics[1])), publishedValues(l));
+  for (const b of blocks) {
+    const h = Number(b.height), pv = byHeight.get(h);
+    if (!pv) throw new Error(`The chain has no record of block ${h}: the node's blocks are not checked.`);
+    const fail = (what) => { throw new Error(`The node's block ${h} does not match the landing contract's record (${what}).`); };
+    if (pvWord(pv, 3) !== hex(bytes(b.noteRoot, 32)).toLowerCase()) fail('note root');
+    const leaves = (b.leaves || []).map((x) => bytes(x, 32)), memos = (b.memos || []).map((x) => bytes(x));
+    if (memos.length !== leaves.length || memos.some((m) => m.length !== MEMO_LEN)) fail('outputs');
+    const items = concat(new Uint8Array(0), ...(await Promise.all(leaves.map(async (l, i) => concat(l, await sha256(concat(te.encode('tacit-v2-memo'), memos[i])))))));
+    if (await listHash(1, leaves.length, items) !== pvWord(pv, 4)) fail('outputs');
+    const nfs = (b.nullifiers || []).map((x) => bytes(x, 32));
+    if (await listHash(2, nfs.length, concat(new Uint8Array(0), ...nfs)) !== pvWord(pv, 5)) fail('nullifiers');
+    const deps = (b.deposits || []).map((x) => bytes(x));
+    if (deps.some((x) => x.length !== 128) || await listHash(4, deps.length, concat(new Uint8Array(0), ...deps)) !== pvWord(pv, 7)) fail('deposits');
+  }
+}
+// Every block is fetched and checked against the chain BEFORE the wallet takes any of them: a failed check leaves the wallet as it was
+// (counters are the only thing the page saves, and nothing is saved after a failed scan).
 async function scanWallet(wallet) {
   const state = await readV2State();
   const from = Number(wallet.height()) + 1, to = Number(state?.height || 0);
-  let scanned = null;
-  if (from <= to) {
-    let at = from;
-    while (at <= to) {
-      const page = await v2Fetch(`/blocks?from=${at}&limit=100`);
-      const blocks = page?.blocks || [];
-      if (!blocks.length) break;
-      for (const b of blocks) {
-        const leaves = concat(...(b.leaves || []).map((x) => bytes(x)));
-        const memos = concat(...(b.memos || []).map((x) => bytes(x)));
-        const nullifiers = concat(...(b.nullifiers || []).map((x) => bytes(x)));
-        const deposits = concat(...(b.deposits || []).map((x) => bytes(x)));
-        wallet.scan(leaves, memos, nullifiers, deposits, bytes(b.noteRoot, 32));
-        scanned = { height: Number(b.height), root: bytes(b.noteRoot, 32) };
-        at = Number(b.height) + 1;
-      }
-      if (blocks[blocks.length - 1].height >= to) break;
+  const fetched = [];
+  let at = from;
+  while (at <= to) {
+    const page = await v2Fetch(`/blocks?from=${at}&limit=100`);
+    const blocks = page?.blocks || [];
+    if (!blocks.length) break;
+    for (const b of blocks) {
+      if (Number(b.height) !== at) throw new Error(`The node skipped block ${at}.`);
+      fetched.push(b);
+      at++;
     }
+    await verifyBlocks(blocks);
   }
-  // the node's blocks are held to the chain: where they reach the chain's own height, their note root is the contract's (a node that
-  // shows notes that do not exist, hides one or leaves a spent one in the balance cannot make the tree it sends reach that root)
-  if (scanned) {
-    const c = configuredContracts();
-    const [h, r] = await Promise.all([read(c.chain, `0x${SEL.height}`), read(c.chain, `0x${SEL.noteRoot}`)]);
-    if (readWord(h) === BigInt(scanned.height) && `0x${strip(r).slice(0, 64)}`.toLowerCase() !== hex(scanned.root).toLowerCase()) {
-      throw new Error('The node\'s blocks do not end at the landing contract\'s note root.');
-    }
+  for (const b of fetched) {
+    const leaves = concat(...(b.leaves || []).map((x) => bytes(x)));
+    const memos = concat(...(b.memos || []).map((x) => bytes(x)));
+    const nullifiers = concat(...(b.nullifiers || []).map((x) => bytes(x)));
+    const deposits = concat(...(b.deposits || []).map((x) => bytes(x)));
+    wallet.scan(leaves, memos, nullifiers, deposits, bytes(b.noteRoot, 32));
   }
   const pending = await v2Fetch('/deposits').catch(() => null);
   for (const d of pending?.deposits || []) { try { wallet.pending(bytes(d.record, 128)); } catch {} }
@@ -547,7 +616,7 @@ async function buildDeposit(wallet, asset, amount, kind = null, options = {}) {
 async function deposit(wallet, asset, amount, options = {}) {
   options.onStage?.('sending', { asset, amount: String(amount), kind: 'deposit' });
   const who = owner();
-  const built = await buildDeposit(wallet, Number(asset), BigInt(amount), options.kind, options);
+  const built = await buildDeposit(wallet, Number(asset), BigInt(amount), Number(asset) === 4 ? options.kind : null, options);
   saveCounters(wallet, wallet.shortAddress());
   const info = await initWallet();
   const c = configuredContracts(), body = built.spent.body();
@@ -582,15 +651,23 @@ async function deposit(wallet, asset, amount, options = {}) {
     }
   }
   // The leader must have the proof before the Ethereum transaction is sent.
-  const posted = await announce(built.spent, { ...options, short: wallet.shortAddress(), pending: { asset: Number(asset), amount: String(amount), kind: 'deposit' } }, false);
-  const txHash = await sendTx({ to: built.kind === 'eth-wsteth' ? c.zap : built.asset === 1 ? c.chain : c.zap, data, value, label: `Shield ${tokenName(built.asset)} into v2` });
+  const posted = await announce(built.spent, { ...options, short: wallet.shortAddress(), pending: { asset: Number(asset), amount: String(amount), kind: 'deposit', reclaim: { asset: assetWord(built.asset), shares: String(spent_shares(built.spent)), amount: String(built.spent.depositAmount()), body: hex(body), refund: hex(built.refund) } } }, false);
+  let txHash;
+  try { txHash = await sendTx({ to: built.kind === 'eth-wsteth' ? c.zap : built.asset === 1 ? c.chain : c.zap, data, value, label: `Shield ${tokenName(built.asset)} into v2` }); }
+  catch (e) {
+    // a refused wallet prompt sent nothing: its pending row would only be posted again and again
+    if (e?.code === 4001 || /reject|denied|cancel/i.test(String(e?.message || e))) pendingDrop(wallet.shortAddress(), posted.pending.id);
+    throw e;
+  }
   const receipt = await waitReceipt(posted.pending, { ...options, short: wallet.shortAddress() });
   return { ...posted, receipt, txHash, body: hex(body), refund: hex(built.refund), value: built.value, proof: built.spent };
 }
+// the route and the node carry a path's `:` as it is (an encoded %3A is not a carried path)
+const pathPart = (x) => encodeURIComponent(x).replace(/%3A/gi, ':');
 async function resolveRecipient(raw) {
   const s = String(raw || '').trim();
   if (/^tacit2:/i.test(s) && s.length <= 72) {
-    const got = await v2Fetch(`/address/${encodeURIComponent(s)}`);
+    const got = await v2Fetch(`/address/${pathPart(s)}`);
     if (!got?.address || !shortAddressMatches(s, got.address)) throw new Error('That short v2 address did not match the whole address returned by the node.');
     return got.address;
   }
@@ -602,8 +679,8 @@ async function resolveRecipient(raw) {
     const stored = strip(await read(c.registry, `0x${SEL.registryMeta}${addr(registrant)}${word(V2_REGISTRY_SCHEME)}`));
     const hash = stored.slice(-64);
     if (!hash || /^0+$/.test(hash)) throw new Error('That tacit1 address has not registered a v2 address.');
-    const short = `tacit2:0x${hash}`;
-    const got = await v2Fetch(`/address/${encodeURIComponent(short)}`);
+    const short = `tacit2:${hash}`;
+    const got = await v2Fetch(`/address/${pathPart(short)}`);
     if (!got?.address || !shortAddressMatches(short, got.address)) throw new Error('The registered v2 address did not match its short address.');
     return got.address;
   }
@@ -634,9 +711,21 @@ async function send(wallet, asset, amount, recipient, options = {}) {
   saveCounters(wallet, wallet.shortAddress());
   return { ...posted, body: hex(spent.body()), proof: spent };
 }
+const spent_shares = (spent) => spent.depositShares();
+// A deposit no block took in goes back to its refund address (the contract's `reclaim`, anyone may call it once it is allowed).
+async function reclaim(wallet, id) {
+  const row = pendingRead(wallet.shortAddress()).find((x) => String(x.id) === String(id));
+  if (!row?.reclaim) throw new Error('No deposit record to reclaim.');
+  const r = row.reclaim, c = configuredContracts();
+  const data = `0x${SEL.reclaim}${strip(r.asset)}${word(r.shares)}${word(r.amount)}${strip(r.body)}${addr(r.refund)}`;
+  return { txHash: await sendTx({ to: c.chain, data, value: 0n, label: 'Reclaim a v2 deposit' }) };
+}
 async function force(wallet, payload) {
   const p = payload instanceof Uint8Array ? payload : bytes(payload);
-  const checked = await postV2Forced(hex(p));
+  checkForcedFits(p);
+  // the node's check is advisory: with the node down the forced entry is still sent (the escape hatch must not depend on the node)
+  let checked = {};
+  try { checked = (await postV2Forced(hex(p))) || {}; } catch (e) { checked = { nodeCheck: 'failed', nodeError: e?.message || String(e) }; }
   const c = configuredContracts();
   const txHash = await sendTx({ to: c.chain, data: forcedData(p), value: 0n, label: 'Post forced v2 spend' });
   return { ...checked, txHash };
@@ -696,8 +785,10 @@ function adapter(root) {
     pendingIncoming: async () => pendingIncoming(await use()),
     send: async (asset, amount, recipient, options = {}) => send(await use(), Number(asset), BigInt(amount), recipient, options),
     force: async (payload) => force(await use(), payload),
+    reclaim: async (id) => reclaim(await use(), id),
     register: async () => register(await use()),
     exodus: async (to, options = {}) => exodus(await use(), to, options),
+    exodusCoverage: () => exodusCoverage(),
     benchmark: async (asset = 1, amount = 1000000n) => {
       const w = await use(), { terms } = await poolTerms(w, asset), refund = w.newBox(asset), start = performance.now();
       const proof = w.deposit(terms, terms.bought(BigInt(amount), 100n), BigInt(amount), 0n, refund);
@@ -709,6 +800,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
+export const __test = { force, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   return { forRoot(root) { const k = keyOf(root); if (!instances.has(k)) instances.set(k, adapter(root)); return instances.get(k); } };

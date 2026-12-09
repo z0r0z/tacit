@@ -201,8 +201,15 @@ function txHashOf(value) {
 
 function txLink(hash) {
   if (!hash) return '';
-  const explorer = String(globalThis.__tacitV2?.explorer || 'https://etherscan.io').replace(/\/+$/, '');
+  const asked = String(globalThis.__tacitV2?.explorer || ''), explorer = (/^https:\/\/[^\s"'<>]+$/i.test(asked) ? asked : 'https://etherscan.io').replace(/\/+$/, '');
   return `<a href="${esc(explorer)}/tx/${esc(hash)}" target="_blank" rel="noopener">${esc(hash.slice(0, 10))}… ↗</a>`;
+}
+
+// "Send it yourself" posts the spend on Ethereum without the node, whenever the page holds its bytes; a deposit also offers its reclaim.
+function forceButtons(progress) {
+  if (!progress?.payload) return '';
+  const reclaim = progress.kind === 'deposit' && progress.reclaim ? '<button type="button" class="v2-link v2-reclaim" data-v2-reclaim>Reclaim my deposit</button>' : '';
+  return `<button type="button" class="v2-link v2-force" data-v2-force>Send it yourself</button>${reclaim}<small class="v2-force-copy">Only time was lost. Posting it yourself costs Ethereum gas.</small>`;
 }
 
 function progressPanel(label, progress) {
@@ -215,7 +222,11 @@ function progressPanel(label, progress) {
     title = `Accepted, landing in ~${estimate} min`;
     detail = 'The node checked the proof and the notes. Your spent notes are locked, so they cannot be spent twice.';
     const forceReady = progress.forceReady || Date.now() >= Number(progress.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000;
-    if (forceReady) force = `<button type="button" class="v2-link v2-force" data-v2-force>Send it yourself</button><small class="v2-force-copy">Only time was lost. Posting it yourself costs Ethereum gas.</small>`;
+    if (forceReady || progress.payload) force = forceButtons(progress);
+  } else if (progress.stage === 'refused') {
+    title = 'The node refused this spend';
+    detail = `${progress.receipt?.error || progress.error || 'The node did not take it.'} Nothing has landed. Your notes are not spent${progress.kind === 'deposit' ? '; the deposit stays in the contract until it lands or you reclaim it' : ''}.`;
+    force = forceButtons(progress);
   } else if (progress.stage === 'retrying') {
     title = 'Sending again';
     detail = 'The leader did not take it. Your wallet is sending it again; only time was lost.';
@@ -259,8 +270,8 @@ export function createV2Ui({ getWallet = () => null, getAddress = () => null, ge
         const current = ui.progress?.id && pending.value.find((x) => String(x.id) === String(ui.progress.id));
         const next = current || (!ui.busy && pending.value[0]);
         if (next && (!ui.progress || ui.progress.stage !== 'sending')) {
-          ui.progress = { ...next, stage: next.status === 'landed' ? 'landed' : next.status === 'retrying' ? 'retrying' : 'accepted', estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, next) };
-          ui.status = `info:${ui.progress.stage === 'landed' ? 'Landed.' : `Accepted, landing in ~${minutesFor(ui.progress.estimateSeconds)} min.`}`;
+          ui.progress = { ...next, stage: next.status === 'landed' ? 'landed' : next.status === 'retrying' ? 'retrying' : next.status === 'refused' ? 'refused' : 'accepted', estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, next) };
+          ui.status = ui.progress.stage === 'refused' ? 'error:The node refused this spend. Nothing has landed.' : `info:${ui.progress.stage === 'landed' ? 'Landed.' : `Accepted, landing in ~${minutesFor(ui.progress.estimateSeconds)} min.`}`;
         }
       }
       if (incoming.status === 'fulfilled' && Array.isArray(incoming.value)) ui.incoming = incoming.value;
@@ -278,6 +289,12 @@ export function createV2Ui({ getWallet = () => null, getAddress = () => null, ge
     if (!host) { host = document.createElement('div'); host.id = 'v2-account'; ui.accountRoot.append(host); }
     return host;
   };
+  const exodusPanel = () => {
+    let covered = null; try { covered = binding()?.exodusCoverage?.() || null; } catch {}
+    const n = covered ? `<p class="v2-exodus-coverage">Deployments covered: ${covered.count}</p>${(covered.warnings || []).map((x) => `<p class="v2-exodus-warning">${esc(x)}</p>`).join('')}` : '';
+    if (!ui.exodusAsk) return `${n}<button type="button" class="v2-link" data-v2-exodus>Start recovery</button>`;
+    return `${n}<div class="v2-exodus-consent" role="alertdialog"><p><b>Before you start, know what this does.</b></p><ul><li>Recovery publishes your bind key and your nullifier key on chain, permanently. This cannot be undone.</li><li>It links your Ethereum payout address to your tacit2 address.</li><li>It reveals your full spend history, on every deployment.</li><li>The commit transactions are sent from your connected Ethereum address, on every configured chain.</li></ul><p>Use a fresh payout address that you have not used before.</p><button type="button" class="v2-link" data-v2-exodus-confirm>I understand, start recovery</button> <button type="button" class="v2-link" data-v2-exodus-cancel>Cancel</button></div>`;
+  };
   const renderAccount = () => {
     const host = accountHost();
     if (!host) return;
@@ -289,7 +306,7 @@ export function createV2Ui({ getWallet = () => null, getAddress = () => null, ge
       return `<li><span class="v2-token"><b>${esc(a.symbol)}</b><small>v2 balance</small>${incomingLine}</span><span class="v2-account-value">${esc(bal == null ? '—' : formatValue(bal, 6))}</span><span class="v2-account-actions">${old ? `<span class="v2-earlier">${esc(old.value || 'Earlier balance')}</span><button type="button" data-v2-move="${a.key}">Move to v2</button><button type="button" class="v2-link" data-v2-withdraw="${a.key}">Withdraw</button>` : '<small class="v2-muted">No earlier balance found</small>'}</span></li>`;
     }).join('');
     const recover = hasRoot() && binding()?.exodus;
-    host.innerHTML = `<div class="v2-account-head"><div><span class="v2-kicker">Account</span><h2>One balance per asset</h2></div><button type="button" class="v2-link" data-v2-refresh>Refresh</button></div><p class="v2-account-copy">New money and private sends use v2. Your earlier balance stays withdrawable, and a move is public on chain.</p><ul class="v2-account-list">${rows}</ul><details class="v2-recover"><summary>Recover my funds</summary><p>If the v2 chain stops, recovery commits each deployment, waits for a settled hour-old commitment, then binds your notes to your Ethereum address.</p>${recover ? '<button type="button" class="v2-link" data-v2-exodus>Start recovery</button>' : '<small>Sign in with a v2 key to prepare recovery.</small>'}</details>`;
+    host.innerHTML = `<div class="v2-account-head"><div><span class="v2-kicker">Account</span><h2>One balance per asset</h2></div><button type="button" class="v2-link" data-v2-refresh>Refresh</button></div><p class="v2-account-copy">New money and private sends use v2. Your earlier balance stays withdrawable, and a move is public on chain.</p><ul class="v2-account-list">${rows}</ul><details class="v2-recover"><summary>Recover my funds</summary><p>If the v2 chain stops, recovery commits each deployment, waits for a settled hour-old commitment, then binds your notes to your Ethereum address.</p>${recover ? exodusPanel() : '<small>Sign in with a v2 key to prepare recovery.</small>'}</details>`;
     host.hidden = !enabled() || !signedIn();
   };
   const renderMain = () => {
@@ -365,10 +382,16 @@ export function createV2Ui({ getWallet = () => null, getAddress = () => null, ge
     };
     try {
       const amount = ui.mode === 'move' ? null : parseUnits(ui.amount, VALUE_DECIMALS);
-      const options = { kind: ui.wstEthFromEth ? 'eth-wsteth' : null, onStage, pending: { asset: ui.asset.id, amount: String(amount || ''), recipient: ui.recipient, kind: ui.mode } };
+      const options = { kind: ui.asset.id === 4 && ui.wstEthFromEth ? 'eth-wsteth' : null, onStage, pending: { asset: ui.asset.id, amount: String(amount || ''), recipient: ui.recipient, kind: ui.mode } };
       const result = ui.mode === 'deposit' ? await w.deposit?.(ui.asset.id, amount, options) : ui.mode === 'send' ? await w.send?.(ui.asset.id, amount, ui.recipient, options) : await w.newBox?.(ui.asset.id);
       if (result == null) throw new Error('This wallet binding does not expose the v2 action yet.');
       if (result.receipt?.status === 'landed') onStage('landed', result.receipt);
+      else if (result.receipt?.status === 'refused') {
+        ui.progress = { ...(ui.progress || {}), ...(result.pending || {}), payload: result.payload, stage: 'refused', receipt: result.receipt };
+        ui.status = `error:The node refused this spend: ${result.receipt.error || 'no reason given'}. Nothing has landed.`;
+        notify?.('The v2 node refused your spend.');
+        return;
+      }
       else if (result.id) onStage('accepted', { ...result, receipt: result.receipt });
       else { ui.progress = null; ui.status = 'info:Built locally. The next wallet step will send it to the v2 node.'; }
       notify?.(result.id ? 'Your v2 spend is accepted.' : 'Your v2 action is ready.');
@@ -377,20 +400,31 @@ export function createV2Ui({ getWallet = () => null, getAddress = () => null, ge
   const forcePending = async () => {
     const p = ui.progress, w = binding();
     if (!p?.payload || !w?.force) return setStatus('The accepted spend is still being prepared on this device.', true);
-    if (Date.now() < Number(p.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000) return setStatus('The node still has time to land this spend. Your notes remain locked safely.', false);
+    if (p.stage !== 'refused' && Date.now() < Number(p.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000) return setStatus('The node still has time to land this spend. Your notes remain locked safely.', false);
     ui.busy = true; ui.status = 'info:Posting the forced spend on Ethereum…'; render();
     try { const result = await w.force(p.payload); ui.progress = { ...p, stage: 'forced', txHash: txHashOf(result), forceReady: true }; ui.status = 'info:Sent it yourself. Only time was lost; the forced spend will land in the queue.'; render(); }
     catch (e) { ui.status = `error:${e?.message || 'Ethereum did not accept the forced spend.'}`; }
     finally { ui.busy = false; render(); }
   };
+  const reclaimPending = async () => {
+    const p = ui.progress, w = binding();
+    if (!p?.id || !w?.reclaim) return setStatus('No deposit record to reclaim.', true);
+    ui.busy = true; ui.status = 'info:Reclaiming the deposit on Ethereum…'; render();
+    try { const r = await w.reclaim(p.id); ui.status = `info:Reclaim sent${r?.txHash ? ` (${String(r.txHash).slice(0, 12)}…)` : ''}. It goes back to your refund address once the contract allows it.`; }
+    catch (e) { ui.status = `error:${e?.message || 'Ethereum did not accept the reclaim.'}`; }
+    finally { ui.busy = false; render(); }
+  };
   const onClick = (e) => {
+    if (e.target.closest?.('[data-v2-reclaim]')) { reclaimPending(); return; }
     const mode = e.target.closest?.('[data-v2-mode]')?.dataset.v2Mode;
     if (mode) { ui.mode = mode; ui.status = ''; render(); return; }
     if (e.target.closest?.('[data-v2-go]')) { go(); return; }
     if (e.target.closest?.('[data-v2-force]')) { forcePending(); return; }
     const moveButton = e.target.closest?.('[data-v2-move]');
     if (moveButton) { move(moveButton.dataset.v2Move); return; }
-    if (e.target.closest?.('[data-v2-exodus]')) { startExodus(); return; }
+    if (e.target.closest?.('[data-v2-exodus]')) { ui.exodusAsk = true; render(); return; }
+    if (e.target.closest?.('[data-v2-exodus-cancel]')) { ui.exodusAsk = false; render(); return; }
+    if (e.target.closest?.('[data-v2-exodus-confirm]')) { ui.exodusAsk = false; startExodus(); return; }
     if (e.target.closest?.('[data-v2-refresh]')) { ui.readAt = 0; refresh(); return; }
     if (e.target.closest?.('[data-v2-withdraw]')) { setStatus('Withdrawals stay in the earlier flow for now.', false); return; }
     if (e.target.closest?.('[data-v2-fee]')) { const a = ui.asset, f = feeAsset(ui.fee, a); notify?.(`Fee: ${feeText(f, a)} ${a.symbol}: ${readNum(f?.least) == null ? a.least : formatValue(readNum(f.least))} ${a.symbol} stays with holders, the rest is the leader's tip, quoted live by the node.`); }

@@ -3357,6 +3357,7 @@ configureV2Wallet({
   readEach: async (to, data) => (await Promise.allSettled(rpcsOf(Number(globalThis.__tacitV2?.chainId || 1)).slice(0, 4).map((u) => ethCall(to, data, {}, 'latest', [u])))).map((r) => (r.status === 'fulfilled' ? r.value : null)),
   readAt: (to, data, block = 'latest', chainId = Number(globalThis.__tacitV2?.chainId || 1)) => ethCall(to, data, {}, block, rpcsOf(Number(chainId))),
   getBlock: (block = 'latest', chainId = Number(globalThis.__tacitV2?.chainId || 1)) => rpc('eth_getBlockByNumber', [block, false], rpcsOf(Number(chainId))),
+  getLogs: (filter, chainId = Number(globalThis.__tacitV2?.chainId || 1)) => rpc('eth_getLogs', [filter], Number(chainId) === 1 ? ETH_LOG_NODES : rpcsOf(Number(chainId))),
   sendTx: ({ to, data, value = 0n, chainId = Number(globalThis.__tacitV2?.chainId || 1), label }) => sendTx({ to, data, value, chainId, via: 'wallet', label }),
   waitTx: (hash, chainId) => waitTx(hash, { chainId: Number(chainId) }),
   signErc2612: (p) => evm.signErc2612({ ...p, provider: S.provider }),
