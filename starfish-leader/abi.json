@@ -156,6 +156,19 @@
   },
   {
    "type": "function",
+   "name": "DROP_GRACE",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
    "name": "EMPTY_NOTE_ROOT",
    "inputs": [],
    "outputs": [
@@ -2355,6 +2368,11 @@
   },
   {
    "type": "error",
+   "name": "DropExpired",
+   "inputs": []
+  },
+  {
+   "type": "error",
    "name": "Frozen",
    "inputs": []
   },
@@ -2417,6 +2435,11 @@
   {
    "type": "error",
    "name": "OverCap",
+   "inputs": []
+  },
+  {
+   "type": "error",
+   "name": "PendingTac",
    "inputs": []
   },
   {
