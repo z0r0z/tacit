@@ -17,6 +17,7 @@ V2 can and cannot claim about quantum computers. It does not certify anything.
 - that V2 has a NIST security category;
 - that V2 is "as secure as ML-KEM-768";
 - a number such as "128 quantum bits" or "2^45.6 quantum queries" for the proof system.
+- that every proof in V2 reaches the 112-bit raw floor of the block-proof schedules: the client spend proof (the forced-spend path) is proven at 109 bits under DKT26 and 96 under BCIKS20, with 128 conjectured. A forced spend must fit one mempool transaction, which caps its query count; raising it would change the proof size limit, so it is left as is and stated as is.
 
 **Why.** Neither review found an attack on an accepted block or a recoverable witness. They found that the proof of the claim is
 incomplete: the number that was circulating is arithmetic under assumptions nobody has proved, and a few of those assumptions
