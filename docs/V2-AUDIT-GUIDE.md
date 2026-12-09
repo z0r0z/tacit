@@ -313,7 +313,7 @@ larger impact, or a broken assumption.
   - A deployment the seed had not committed on before the reveal belongs to the first copier, which is why the wallet commits
     everywhere before it binds anywhere.
 - **`switchTac` must be sent privately.** A forged TAC deposit placed just ahead of it would be switched too.
-- **Spend-proof security level.** The spend proofs reach 109 bits proven under DKT26 and 96 bits under BCIKS20, with 128 bits
+- **Spend-proof security level.** The spend proofs reach 109 bits under DKT26 (including 20 bits of query-grinding work credit; about 90 bits raw) and 96 bits under BCIKS20, with 128 bits
   conjectured. Run the `security_bits` test to reproduce these figures. Proof size (112 to 116 KB) caps the query count, because a
   forced spend must fit one mempool transaction.
 - **Block gas.** A block is about 20M gas over four transactions: about 19.7M for the three that settle the Ziren proof on the

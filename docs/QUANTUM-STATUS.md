@@ -16,8 +16,10 @@ V2 can and cannot claim about quantum computers. It does not certify anything.
 - that V2 is "proven post-quantum" or has a proven quantum security level;
 - that V2 has a NIST security category;
 - that V2 is "as secure as ML-KEM-768";
+- that the whole of V2, or every proof family, has at least 112 raw bits: the independently summed identified-event probabilities (round-2 review, no grinding credit) are 111.51 for a core shard, 111.51 for the native global proof, 111.51 for normalize/ordinary recursion, 111.35 for the root/step 4 and 110.87 for the private step 3, 113.59 for compact step 5 (conditional), and four interface terms are not yet charged; each single query, fold and mix term is at least 112 raw under DKT26, which is a different statement;
+- that every compact component has 145 bits (the corrected batching certificate gives about 142.2 at 544 stripes under the work-credit convention);
 - a number such as "128 quantum bits" or "2^45.6 quantum queries" for the proof system.
-- that every proof in V2 reaches the 112-bit raw floor of the block-proof schedules: the client spend proof (the forced-spend path) is proven at 109 bits under DKT26 and 96 under BCIKS20, with 128 conjectured. A forced spend must fit one mempool transaction, which caps its query count; raising it would change the proof size limit, so it is left as is and stated as is.
+- that every proof in V2 reaches the 112-bit raw floor of the block-proof schedules: the client spend proof (the forced-spend path) is 109 bits under DKT26 including 20 bits of query-grinding work credit (about 90 bits raw, without grinding), 96 under BCIKS20, with 128 conjectured; at blowup 64 thirty ungrounded queries cannot give more than about 90 through the Johnson formula. A forced spend must fit one mempool transaction, which caps its query count; raising it would change the proof size limit, so it is left as is and stated as is.
 
 **Why.** Neither review found an attack on an accepted block or a recoverable witness. They found that the proof of the claim is
 incomplete: the number that was circulating is arithmetic under assumptions nobody has proved, and a few of those assumptions
