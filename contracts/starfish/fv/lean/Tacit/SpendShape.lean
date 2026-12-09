@@ -16,7 +16,7 @@ abbrev Base := Fin 2130706433
 
 def mainWidth : Nat := 254
 def prepWidth : Nat := 14
-def queries : Nat := 30
+def queries : Nat := 32
 def extensionDegree : Nat := 5
 def quotientChunks : Nat := 8
 def degreeBits : Nat := 8

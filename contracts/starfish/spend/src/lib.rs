@@ -724,12 +724,13 @@ type Dft = p3_dft::Radix2DitParallel<F>;
 type Pcs = HidingFriPcs<F, Dft, ValMmcs, ChallengeMmcs, StdRng>;
 pub type Config = StarkConfig<Pcs, Challenge, Challenger>;
 
-/// FRI: blowup 64, folding by 8, 30 queries and 20 bits of query grinding: 109 bits proven and 128 conjectured as Plonky3's calculator
+/// FRI: blowup 64, folding by 8, 32 queries and 20 bits of query grinding: 113 bits proven and 128 conjectured as Plonky3's calculator
 /// counts them for this AIR, its proven figure resting on the 2026 proximity-gap bound (DKT26); the 2020 bound (BCIKS20, ethSTARK's)
-/// gives 96 proven (`security_bits` in the tests). Proofs are about 115 KB, so a forced spend still fits one ordinary transaction
-/// (128 KB). More grinding buys little here (24 bits: 112 proven) and costs a wallet 16 times the hashing.
+/// gives 96.6 proven (`security_bits` in the tests). The 113 counts the 20 grinding bits as work credit (about 93 without them). Proofs are about
+/// 120.5 KB (122.6 KB the largest measured), so a forced spend still fits one ordinary transaction (128 KB). More grinding buys little here
+/// (24 bits at 30 queries: 112 proven) and costs a wallet 16 times the hashing.
 pub const LOG_BLOWUP: usize = 6;
-pub const NUM_QUERIES: usize = 30;
+pub const NUM_QUERIES: usize = 32;
 pub const QUERY_POW_BITS: usize = 20;
 /// FRI folds by up to 2^3 a round, down to a constant (the final polynomial's log length).
 pub const MAX_LOG_ARITY: usize = 3;

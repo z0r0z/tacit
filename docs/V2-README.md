@@ -415,8 +415,8 @@ nothing about the notes. Its public values are ten words: the anchor, the body h
 leaves, and the deposit, exit and fee amounts.
 
 Proof parameters (`spend/src/lib.rs`): blowup 64, folding by 8, 30 queries, 20 bits of query grinding. The code comment records
-109 bits proven under the 2026 proximity-gap bound (DKT26), 96 under the older BCIKS20 bound, and 128 conjectured. The audit guide
-repeats these. A proof is about 115 KB (the audit guide says 112 to 116 KB), which is why a forced spend must fit one
+113 bits proven under the 2026 proximity-gap bound (DKT26, grinding counted), 96.6 under the older BCIKS20 bound, and 128 conjectured. The audit guide
+repeats these. A proof is about 120.5 KB (the audit guide says 119 to 123 KB), which is why a forced spend must fit one
 mempool transaction. More grinding buys little (24 bits gives 112 proven) and costs the wallet 16 times the hashing.
 
 `spend/src/shape.rs` accepts a proof only in its one shape and one encoding, because a zkVM guest cannot catch a panic and a
@@ -637,7 +637,7 @@ Exact limits:
 - Two soundness findings (a power-of-two auxiliary-table blind direction, and the last mixing challenge's budget) are fixed on
   `p2-rounds-620-zkfix` (a power-of-two pad row; a 23-bit grind before the last challenge, which earns no credit under a zero-credit
   convention). The pinned program keys predate them.
-- The spend proofs: 109 proven (DKT26), 96 proven (BCIKS20), 128 conjectured. These are classical figures from Plonky3's
+- The spend proofs: 113 proven (DKT26, grinding counted), 96.6 proven (BCIKS20), 128 conjectured. These are classical figures from Plonky3's
   calculator. A quantum figure for the spend proof was not recorded.
 - Poseidon2 has no known attack at the standard round counts.
 

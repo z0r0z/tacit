@@ -81,7 +81,7 @@ pub const MIGRATION_TOTAL_LEN: usize = 96;
 /// in; bit 1: it exits), then for a deposit its shares (8) ‖ amount (8) ‖ body hash.
 pub const FORCED_HEADER: usize = 32 + 32 + 1;
 pub const FORCED_DEPOSIT: usize = 8 + 8 + 32;
-/// The landing contract's limit on what one may post: 124 KiB, so a forced spend (at most about 119 KB with its proof, memos and
+/// The landing contract's limit on what one may post: 124 KiB, so a forced spend (at most about 125 KB with its proof, memos and
 /// data) is one transaction the public mempool takes (128 KB in all, framing included).
 pub const MAX_FORCED_LEN: usize = 126_976;
 

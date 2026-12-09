@@ -147,7 +147,7 @@ and the rest of its body. The block program takes a spend whose proof verifies a
 else; an entry it cannot read at all (one that would stop the program, or that one leg's build refuses and the other's takes) a block
 passes over unread once the chain has been stuck on it for `skipWait()` (below), so no entry holds the chain for good. Only a
 deposit's refund address may queue the spend that takes it in. A spend proof
-measures 112 to 116 KB (no bound in the code fixes that; `MAX_FORCED_LEN` refuses a longer entry), so a forced spend is one ordinary transaction (`MAX_FORCED_LEN` = 124 KiB, which leaves room under the
+measures 119 to 123 KB (no bound in the code fixes that; `MAX_FORCED_LEN` refuses a longer entry), so a forced spend is one ordinary transaction (`MAX_FORCED_LEN` = 124 KiB, which leaves room under the
 public mempool's 128 KB limit on a whole transaction for the call's framing and the transaction's own fields). An entry must also be
 at least `MIN_FORCED_LEN` long, fixed at deployment (the deploy script sets 64 KiB and accepts 32 to 96 KiB): every entry a block
 can take carries a spend proof, so the floor costs a real spend nothing, while each junk entry pays for its bytes. Whoever proves
@@ -380,19 +380,19 @@ the quotient sizing are written down as constants that tests check (`FIXED_COLUM
 verify, about 78M zkVM instructions for the sizing alone. Plonky3's `uni-stark` is vendored at `0d80373` with that one addition
 (`contracts/starfish/vendor/p3-uni-stark`).
 
-The challenge field is KoalaBear's quintic extension (X^5 + X^2 - 1) and FRI runs at blowup 64 with 30 queries and 20 bits of query
-grinding. Plonky3's own calculator (`p3-security`) counts **109 bits proven and 128 conjectured** (classical: a quantum attacker's
+The challenge field is KoalaBear's quintic extension (X^5 + X^2 - 1) and FRI runs at blowup 64 with 32 queries and 20 bits of query
+grinding. Plonky3's own calculator (`p3-security`) counts **113 bits proven and 128 conjectured** (classical: a quantum attacker's
 search counts for less) for this AIR (the `security_bits`
 test prints the sweep). The proven figure is the list-decoding regime's, and it rests on the 2026 Johnson-regime proximity-gap bound
 (Dao, Kominers and Thaler, DKT26, Theorem 5.12) for FRI's folding rounds and the opening batch. With the 2020 bound those two terms
-used before (Ben-Sasson et al., BCIKS20, Theorem 1.5, which ethSTARK's analysis also uses), the same composite gives **96 bits**;
+used before (Ben-Sasson et al., BCIKS20, Theorem 1.5, which ethSTARK's analysis also uses), the same composite gives **96.6 bits**;
 the test computes both and checks that its composite with the 2026 bound is the calculator's own. The unique-decoding regime, which
-neither bound touches, gives 49. The calculator is fed the height every committed matrix has (2^8 rows with the zero-knowledge
-ones, which the shape tests check); fed twice that, it would give 108 and 94.6. The quartic extension caps near 90 proven bits
+neither bound touches, gives 51. The calculator is fed the height every committed matrix has (2^8 rows with the zero-knowledge
+ones, which the shape tests check); fed twice that, it would give 113 and 94.6. The quartic extension caps near 90 proven bits
 whatever the other parameters, and the previous setting (quartic, blowup 8, 28 queries, 16 bits) gave 57 proven. More queries would
-buy more, but a spend proof must stay under about 120 KB so that a forced spend fits one ordinary transaction.
+buy more, but a spend proof must stay under about 124 KB so that a forced spend fits one ordinary transaction.
 
-Measured on a rented box (2016 Xeon, no SHA extensions): a spend proof is **112-116 KB**, proves in **0.5-1.0 s** and verifies in
+Measured on a rented box (2016 Xeon, no SHA extensions): a spend proof is **119-123 KB** (mean 120.5 KB over twelve), proves in **0.5-1.0 s** and verifies in
 about **1 ms**.
 
 Tests: the AIR's permutation is the native one; honest spends hold (ETH transfer with exit, TAC deposit with fee, values that

@@ -124,7 +124,7 @@ contract TacitBlocksV2 {
     ///         included).
     uint256 public constant MAX_FORCED_LEN = 126_976;
     /// @notice A forced entry's least size, fixed at deployment (at most MAX_FORCED_LEN): every entry a block can take carries a
-    ///         spend proof (112 to 116 KB), so a floor well under that costs a real spend nothing and makes each junk entry pay for
+    ///         spend proof (119 to 123 KB), so a floor well under that costs a real spend nothing and makes each junk entry pay for
     ///         its bytes, where whoever proves blocks reads up to MAX_FORCED of them a block.
     uint256 public immutable MIN_FORCED_LEN;
     /// @notice How long a scheduled verifier drop waits, and how long a first stall must have lasted to drop the first verifier

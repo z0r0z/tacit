@@ -224,7 +224,7 @@ Pick the strongest method that fits each property. All the tools below are publi
   - SHA-256;
   - KoalaBear Poseidon2;
   - BN254 for the SP1 leg's Groth16 only, while the Ziren leg is hash-based.
-- **The spend proofs' security level.** 109 bits proven under DKT26, 96.6 under BCIKS20 (`security_bits`).
+- **The spend proofs' security level.** 113 bits proven under DKT26 (grind counted), 96.6 under BCIKS20 (`security_bits`).
 - **External tokens and contracts.** TAC, DAI, wstETH, Permit2, CreateX and the live Tacit chain behave as deployed.
 - **The governance multisig.**
 

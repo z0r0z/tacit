@@ -259,7 +259,7 @@ words 12, 13, 14 and 17) are in [`docs/TACITBLOCKS-V2.md`](TACITBLOCKS-V2.md), s
 ### Cryptographic parameters in one place
 
 - **Proof system security.** Ziren leg (the final shrink): 142.01 bits (weakest component) classical accounting and 128.01 / 127.01 (weakest / union) with grinding bits at half, for that final WHIR stage only (section 3). **No end-to-end quantum security level is claimed for the proof system**; upstream Ziren claims none either, and neither of two independent external reviews (9 December 2026) certifies one. The challenge field is a degree-5 extension (`X^5 + X^2 - 1`). The "about 2^45.6 queries" ledger figure is a reproduction under unproven assumptions, not a result. Open obligations: `docs/QUANTUM-STATUS.md`.
-  Spend proofs: 109 bits proven under DKT26, 96 under BCIKS20, 128 conjectured (section 5).
+  Spend proofs: 113 bits proven under DKT26 (grind counted), 96.6 under BCIKS20, 128 conjectured (section 5).
 - **Hash digests.** Ziren and the spend relation use KoalaBear Poseidon2 with 8-element (about 248-bit) digests: about 124 bits
   against classical collisions. Against quantum collision search the textbook count is lower (about 83 bits), and counting a
   realistic quantum machine's memory cost brings it back near the classical figure. These are benchmarks for an ideal 8-element
@@ -313,8 +313,8 @@ larger impact, or a broken assumption.
   - A deployment the seed had not committed on before the reveal belongs to the first copier, which is why the wallet commits
     everywhere before it binds anywhere.
 - **`switchTac` must be sent privately.** A forged TAC deposit placed just ahead of it would be switched too.
-- **Spend-proof security level.** The spend proofs reach 109 bits under DKT26 (including 20 bits of query-grinding work credit; about 90 bits raw) and 96 bits under BCIKS20, with 128 bits
-  conjectured. Run the `security_bits` test to reproduce these figures. Proof size (112 to 116 KB) caps the query count, because a
+- **Spend-proof security level.** The spend proofs reach 113 bits under DKT26 (including 20 bits of query-grinding work credit, a classical credit and not a quantum figure; about 93 bits raw; 112 with grinding counted only) and 96.6 bits under BCIKS20, with 128 bits
+  conjectured. Run the `security_bits` test to reproduce these figures. Proof size (about 120.5 KB, 119 to 123 KB) caps the query count, because a
   forced spend must fit one mempool transaction.
 - **Block gas.** A block is about 20M gas over four transactions: about 19.7M for the three that settle the Ziren proof on the
   streaming verifier (each at most about 115 KB of calldata, under the public mempool's limit), and 0.4M to 0.8M for `land`,
