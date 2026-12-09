@@ -237,6 +237,10 @@ assert.deepEqual(landCover({ have: 8n, base: 1n, tip: 1n, gas: 3n }), { have: 8n
   assert.equal(blockPays({ worth: 0n, cost, budget: 0n, forced: true }).ok, true, 'a due forced entry is built whatever it costs');
   assert.equal(blockPays({ worth: cost, cost, paused: true }).why, 'paused by the operator', 'the kill switch stops every build');
   assert.equal(blockPays({ worth: cost, cost, forced: true, paused: true }).ok, false);
+  assert.deepEqual(blockPays({ worth: 0n, cost, spent: 1n, budget: cost, soft: true }), { ok: true, shortfall: cost, warn: 'the daily subsidy is spent' }, 'soft: an overspent budget warns and still builds');
+  assert.equal(blockPays({ worth: cost, cost, have: 1n, minBalance: 2n, soft: true }).warn, 'the leader wallet is below its minimum balance', 'soft: a low balance warns');
+  assert.equal(blockPays({ worth: cost, cost, have: 1n, minBalance: 2n, soft: true }).ok, true);
+  assert.equal(blockPays({ worth: cost, cost, paused: true, soft: true }).ok, false, 'soft never overrides the operator pause');
   assert.equal(blockPays({ worth: cost, cost, have: 9n, minBalance: 10n }).ok, false, 'below the minimum balance nothing is built');
   assert.equal(blockPays({ worth: cost, cost, have: 10n, minBalance: 10n }).ok, true);
   // an attacker's one cheap spend every 90 seconds: the day's subsidy runs out after budget / cost blocks, not 960
