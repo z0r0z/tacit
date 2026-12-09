@@ -14,3 +14,8 @@ tacit-spend-v2 = { path = "../../spend", default-features = false }
 # The zkVM's SHA-256 (precompile) in place of software rounds: the block's nullifier tree, list hashes and digests.
 [patch.crates-io]
 sha2 = { git = "https://github.com/ziren-patches/RustCrypto-hashes", package = "sha2", rev = "dbfdbd088ac7b55e03c0b9eb192278efe35d67dc" }
+
+# A guest that wraps on overflow would prove a wrong block as readily as a right one: arithmetic past a type panics, so the block
+# is unprovable instead. The block crate's own corpus runs with the same checks (tests build in debug).
+[profile.release]
+overflow-checks = true
