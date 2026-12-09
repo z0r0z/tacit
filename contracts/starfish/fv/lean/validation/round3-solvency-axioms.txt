@@ -1,0 +1,63 @@
+'Tacit.CurrencySolvency.put_balanced' depends on axioms: [propext]
+'Tacit.CurrencySolvency.deposit_balanced' depends on axioms: [propext, Quot.sound]
+'Tacit.CurrencySolvency.withdraw_balanced' depends on axioms: [propext, Quot.sound]
+'Tacit.CurrencySolvency.reclaim_balanced' depends on axioms: [propext, Quot.sound]
+'Tacit.CurrencySolvency.donate_balanced' depends on axioms: [propext, Quot.sound]
+'Tacit.CurrencySolvency.switch_balanced' depends on axioms: [propext]
+'Tacit.CurrencySolvency.step_preserves_currency_accounting' depends on axioms: [propext, Quot.sound]
+'Tacit.CurrencySolvency.step_preserves_solvency' depends on axioms: [propext, Quot.sound]
+'Tacit.CurrencySolvency.owed_is_payable' depends on axioms: [propext, Quot.sound]
+'Tacit.CurrencySolvency.pending_is_refundable' depends on axioms: [propext, Quot.sound]
+'Tacit.CurrencySolvency.switch_preserves_old_book' depends on axioms: [propext]
+'Tacit.CurrencySolvency.switch_exact_active_backing' depends on axioms: [propext]
+'Tacit.CurrencySolvency.switch_keeps_liabilities' does not depend on any axioms
+'Tacit.CurrencySolvency.switch_never_mints_for_pending' depends on axioms: [propext]
+'Tacit.CurrencySolvency.switch_cannot_repeat' does not depend on any axioms
+'Tacit.CurrencySolvency.replacement_stays_active' depends on axioms: [propext, Quot.sound]
+'Tacit.CurrencySolvency.retired_book_unchanged' depends on axioms: [propext, Quot.sound]
+'Tacit.CurrencySolvency.step_payout_bounded_by_liabilities' depends on axioms: [propext, Quot.sound]
+'Tacit.CurrencySolvency.step_payout_has_cash_backing' depends on axioms: [propext, Quot.sound]
+'Tacit.CurrencySolvency.step_paid_counter_exact' depends on axioms: [propext, Quot.sound]
+'Tacit.CurrencySolvency.step_paid_counter_monotone' depends on axioms: [propext, Quot.sound]
+'Tacit.CurrencySolvency.execution_preserves_currency_accounting' depends on axioms: [propext, Quot.sound]
+'Tacit.CurrencySolvency.execution_preserves_solvency' depends on axioms: [propext, Quot.sound]
+'Tacit.CurrencySolvency.retired_book_fixed_for_history' depends on axioms: [propext, Quot.sound]
+'Tacit.CurrencySolvency.genesis_balanced' depends on axioms: [propext]
+'Tacit.CurrencySolvency.genesis_solvent' depends on axioms: [propext]
+'Tacit.CurrencySolvency.per_currency_payouts_bounded' depends on axioms: [propext, Quot.sound]
+'Tacit.CurrencySolvency.all_history_liabilities_backed' depends on axioms: [propext, Quot.sound]
+'Tacit.CurrencySolvency.freeze_is_permanent' depends on axioms: [propext, Quot.sound]
+'Tacit.CurrencySolvency.donation_switch_example' does not depend on any axioms
+'Tacit.EntryPoints.reverted_call_preserves_state' does not depend on any axioms
+'Tacit.EntryPoints.committed_call_returns_state' does not depend on any axioms
+'Tacit.EntryPoints.withdrawCall_refines' does not depend on any axioms
+'Tacit.EntryPoints.reclaimCall_refines' does not depend on any axioms
+'Tacit.EntryPoints.depositCall_refines' does not depend on any axioms
+'Tacit.EntryPoints.forceCall_refines' does not depend on any axioms
+'Tacit.EntryPoints.switchCall_refines' does not depend on any axioms
+'Tacit.EntryPoints.failed_transfer_rolls_back' depends on axioms: [propext]
+'Tacit.EntryPoints.rejected_receipt_rolls_back' depends on axioms: [propext]
+'Tacit.EntryPoints.solvent_withdraw_needs_no_extra_cash_guard' depends on axioms: [propext, Quot.sound]
+'Tacit.EntryPoints.solvent_reclaim_needs_no_extra_cash_guard' depends on axioms: [propext, Quot.sound]
+'Tacit.EntryPoints.execution_append' does not depend on any axioms
+'Tacit.EntryPoints.landInputs_refines' depends on axioms: [propext]
+'Tacit.EntryPoints.creditMany_refines' depends on axioms: [propext]
+'Tacit.EntryPoints.landCall_refines' depends on axioms: [propext]
+'Tacit.EntryPoints.landCall_keeps_solvency' depends on axioms: [propext, Quot.sound]
+'Tacit.EntryPoints.land_failure_rolls_back' depends on axioms: [propext]
+'Tacit.EntryPoints.exodus_credits_keep_pending_and_owed' depends on axioms: [propext, Quot.sound]
+'Tacit.EntryPoints.scaled_note_refines' depends on axioms: [propext, Quot.sound]
+'Tacit.EntryPoints.exitOne_skips_already_exited' depends on axioms: [propext, Quot.sound]
+'Tacit.EntryPoints.exitOne_financial_step' depends on axioms: [propext, Quot.sound]
+'Tacit.EntryPoints.exitOne_marks_new_nullifier' depends on axioms: [propext, Quot.sound]
+'Tacit.EntryPoints.exitOne_cannot_credit_same_nullifier_twice' depends on axioms: [propext, Quot.sound]
+'Tacit.EntryPoints.exitNotes_refines' depends on axioms: [propext, Quot.sound]
+'Tacit.EntryPoints.exitCall_preserves_solvency' depends on axioms: [propext, Quot.sound]
+'Tacit.EntryPoints.already_exited_notes_pay_nothing' depends on axioms: [propext, Quot.sound]
+'Tacit.EntryPoints.all_duplicate_exit_batch_reverts' depends on axioms: [propext, Quot.sound]
+'Tacit.EntryPoints.failed_exit_batch_rolls_back_nullifiers_and_books' does not depend on any axioms
+'Tacit.EntryPoints.landing_clock_exact' depends on axioms: [propext]
+'Tacit.EntryPoints.skip_only_landing_shuts_exodus' depends on axioms: [propext, Quot.sound]
+'Tacit.EntryPoints.empty_queue_shuts_exodus' depends on axioms: [propext, Quot.sound]
+'Tacit.EntryPoints.freeze_demands_full_stall' does not depend on any axioms
+'Tacit.EntryPoints.fourth_skip_wait_exceeds_exodus' does not depend on any axioms

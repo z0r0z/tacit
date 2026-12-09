@@ -1,3 +1,5 @@
+> Retained round-two derivation notes. Current source pins and proof scope are in the round-three README and reports. Historical Ziren arithmetic in these notes is not current DKT26 certification.
+
 # N3 supplement: Merkle root and indexed-record update correspondence
 
 `Tacit/MerkleRefinement.lean` closes the deterministic tree-update gap listed

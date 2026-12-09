@@ -1,0 +1,14 @@
+{
+  "gist": "https://gist.github.com/z0r0z/9ae6837ddb12852e2aab9971c67fae0a",
+  "revision": "b73a6c0c3d83cc3514f36de4a3c3536454eb64cf",
+  "files": [
+    {
+      "path": "calc.py",
+      "sha256": "841caa7161f43596dc2c2c1dc607c2455a6d21a365da538c8d905b5eb251ca3b"
+    },
+    {
+      "path": "dkt.py",
+      "sha256": "f898fc6650d5b00984d0c759c73b71b07f069e33acf864f2bfcee9addedc7d0a"
+    }
+  ]
+}

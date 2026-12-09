@@ -1,0 +1,54 @@
+'Tacit.DKT26.theorem_multiplicity_ge_three' depends on axioms: [propext]
+'Tacit.DKT26.radius_one_charges_three' does not depend on any axioms
+'Tacit.DKT26.theorem_multiplicity_ne_one' depends on axioms: [propext, Quot.sound]
+'Tacit.DKT26.valid_multiplicity' does not depend on any axioms
+'Tacit.DKT26.multiplicity_one_invalid' depends on axioms: [propext, Quot.sound]
+'Tacit.DKT26.denominator_pos' depends on axioms: [propext, Quot.sound]
+'Tacit.DKT26.list_bounded_by_jet' depends on axioms: [propext]
+'Tacit.DKT26.list_denominator_pos' depends on axioms: [propext, Quot.sound]
+'Tacit.DKT26.list_charge_is_additional' does not depend on any axioms
+'Tacit.DKT26.batching_has_no_list_charge' depends on axioms: [propext]
+'Tacit.DKT26.certificate_requires_geometry' depends on axioms: [propext]
+'Tacit.DKT26.certificate_rejects_multiplicity_one' depends on axioms: [propext, Quot.sound]
+'Tacit.DKT26.certificate_has_exact_bound' depends on axioms: [propext]
+'Tacit.DKT26.line_certificate_requires_degree_one' depends on axioms: [propext]
+'Tacit.DKT26.curve_certificate_requires_surplus' depends on axioms: [propext]
+'Tacit.DKT26.curve_certificate_multiplicity' depends on axioms: [propext]
+'Tacit.DKT26.curve_certificate_rejects_no_surplus' depends on axioms: [propext, Quot.sound]
+'Tacit.DKT26.curve_certificate_exact_bound' depends on axioms: [propext]
+'Tacit.DKT26.source_H_recovers_source_expression' does not depend on any axioms
+'Tacit.DKT26.curve_degree_positive' depends on axioms: [propext]
+'Tacit.DKT26.curve_degree_of_multiple_stripes' depends on axioms: [propext, Quot.sound]
+'Tacit.DKT26.final_fold_uses_row_domain' depends on axioms: [propext]
+'Tacit.DKT26.final_fold_coefficient_conventions_agree' depends on axioms: [propext]
+'Tacit.CurrentParameters.all_geometry_valid' does not depend on any axioms
+'Tacit.CurrentParameters.all_floors_exact' does not depend on any axioms
+'Tacit.CurrentParameters.radius_one_exists' does not depend on any axioms
+'Tacit.CurrentParameters.old_multiplicity_mutations_rejected' does not depend on any axioms
+'Tacit.CurrentParameters.declared_expression_floor_112' does not depend on any axioms
+'Tacit.CurrentParameters.unique_folds_exact' does not depend on any axioms
+'Tacit.CurrentParameters.unique_folds_raw_floor' does not depend on any axioms
+'Tacit.CurrentParameters.query_counts_minimal' does not depend on any axioms
+'Tacit.CurrentParameters.query_floor_112' does not depend on any axioms
+'Tacit.CurrentParameters.member_floor' depends on axioms: [propext, Quot.sound]
+'Tacit.CurrentParameters.member_multiplicity' depends on axioms: [propext, Quot.sound]
+'Tacit.CurrentParameters.batching_curve_degrees' does not depend on any axioms
+'Tacit.CurrentParameters.batching_row_domains' does not depend on any axioms
+'Tacit.CurrentParameters.batching_has_zero_list_charge' does not depend on any axioms
+'Tacit.CurrentParameters.private_coefficient_conventions_differ' does not depend on any axioms
+'Tacit.CurrentParameters.final_mix_conventions_differ' does not depend on any axioms
+'Tacit.CurrentParameters.both_final_mix_floors_119' does not depend on any axioms
+'Tacit.CurrentParameters.coreFolds_minimum' does not depend on any axioms
+'Tacit.CurrentParameters.compressFolds_minimum' does not depend on any axioms
+'Tacit.CurrentParameters.q6Folds_minimum' does not depend on any axioms
+'Tacit.CurrentParameters.privateFolds_minimum' does not depend on any axioms
+'Tacit.CurrentParameters.calculatorPrivateFolds_minimum' does not depend on any axioms
+'Tacit.CurrentParameters.batchingTerms_minimum' does not depend on any axioms
+'Tacit.CurrentParameters.line_floor_112' does not depend on any axioms
+'Tacit.CurrentParameters.curve_interpolation_surplus' does not depend on any axioms
+'Tacit.CurrentParameters.curve_floors_exact' does not depend on any axioms
+'Tacit.CurrentParameters.curve_floor_112' does not depend on any axioms
+'Tacit.CurrentParameters.source_curve_H_has_no_surplus' does not depend on any axioms
+'Tacit.CurrentParameters.source_curve_H_rejected_by_interpolation_gate' does not depend on any axioms
+'Tacit.CurrentParameters.curve_challenge_degrees' does not depend on any axioms
+'Tacit.CurrentParameters.curve_floor_values' does not depend on any axioms

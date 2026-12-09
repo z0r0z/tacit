@@ -4,7 +4,7 @@ import Tacit.Contract
 # N5: source-derived accounting and exodus lemmas
 
 Handwritten local transcriptions of TacitBlocksV2.sol at
-c04d14c19557d446b238364cfff8e128645e3aea. Theorems cover record sums,
+d26310b301a38dbaf3d936671218566ec77bcf45. Theorems cover record sums,
 source arithmetic updates, freeze reserve and aggregate exodus scaling,
 commit timing, skip/stuck predicates, and the one-time TAC switch.
 They do not establish whole-EVM refinement, hash/owner authentication,
@@ -394,12 +394,12 @@ structure TacAccount where
   deriving Repr, DecidableEq
 
 def switchSupply (s : TacAccount) : Nat :=
-  (s.chainUnits + s.pendingUnits) * unit + s.totalOwed
+  s.chainUnits * unit + s.totalOwed
 
 /-- Successful constructor creation is abstracted by its fixed fresh address.
 Actual token deployment and minting behavior are explicit external premises. -/
 def switchTac (initialTac newTac : Nat) (s : TacAccount) : Option TacAccount :=
-  if s.token = initialTac then some {s with token := newTac} else none
+  if s.token = initialTac ∧ s.pendingUnits = 0 then some {s with token := newTac} else none
 
 theorem switchTac_preserves_liabilities (initialTac newTac : Nat) (s t : TacAccount)
     (h : switchTac initialTac newTac s = some t) :
@@ -423,9 +423,10 @@ theorem switchTac_once (initialTac newTac : Nat) (s t : TacAccount)
   · contradiction
 
 /-- If the fresh token mints precisely switchingSupply to the chain, its
-balance backs all three TAC liabilities exactly, regardless of old balance. -/
-theorem switched_supply_exact_backing (s : TacAccount) :
+balance backs all three TAC liabilities exactly when the source pending guard holds,
+regardless of old balance. -/
+theorem switched_supply_exact_backing (s : TacAccount) (pending : s.pendingUnits = 0) :
     switchSupply s = s.chainUnits * unit + s.pendingUnits * unit + s.totalOwed := by
-  simp [switchSupply, Nat.add_mul]
+  simp [switchSupply, pending]
 
 end Tacit.ContractRefinement

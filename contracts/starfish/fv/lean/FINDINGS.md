@@ -1,53 +1,39 @@
-# Round-two findings and model boundaries
+# Round-three findings and claim qualifications
 
-Tacit `c04d14c19557d446b238364cfff8e128645e3aea`; Ziren `7b8ba2963f8388ffa4d563ad05360007eb374665`. Production source is unchanged by this package. The items below concern proof scope, parameter accounting, and documentation; no production funds-loss vulnerability is established.
+Sources: Tacit `d26310b301a38dbaf3d936671218566ec77bcf45`, Ziren `6a9a8f27af5573394a4ee6965e16056d7e473a7d`, and the user-supplied independent calculator. These findings concern model/source alignment and accounting assumptions. They do not establish an accepted-proof attack or a production funds-loss trace.
 
-## R2-1 — TAC replacement needs a currency-aware financial projection
+## R3-1 — private-fold coefficient convention differs
 
-**Location:** [TacitBlocksV2.sol:643–650](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L643-L650); round-one `Tacit/Contract.lean` cash/ghost bookkeeping and `Step.other`.
+The independent calculator holds each private stage's coefficient count `K` fixed while its binary fold domain shrinks. The current source helper holds the stage rate fixed, so its supplied `K` changes with that domain. For example, the stage with 8,292 coefficients and folding factor 4 passes 66,336 coefficients at its first binary fold in the source, while the independent version uses 8,292. The minimum private fold result is therefore approximately 115.685306 in source arithmetic and 112.699374 under the independent convention. Both sets are independently recorded and exactly certified for their declared expressions. The report does not decide which geometry describes the intended protocol without a further connection to the actual folded polynomial.
 
-**Property that fails in the proposed model connection:** treating `switchTac` as an unchanged-cash `Step.other` while `book.cash` means holdings of the active TAC token.
+## R3-2 — final mix has a separate degree/count difference
 
-**Concrete arithmetic example:** liabilities total 100 base units; the old token balance is 110 after a 10-unit donation. The source creates 100 replacement tokens for the contract and leaves the old 110 tokens there. Active-token cash becomes 100, whereas `Step.other` would retain 110. This is a currency projection mismatch, not a transfer of the old excess to an attacker.
+The final-mix source passes coefficient count 58 to a helper that then uses degree 57; the calculator passes 59 and uses degree 58. The resulting values are approximately 119.519545 and 119.544117, respectively. Both have exact integer floor 119. Agreement after integer rounding does not remove this source/calc difference. See `final_mix_conventions_differ` and `both_final_mix_floors_119`.
 
-**Suggested model fix:** track physical balances and funding histories by token, or specify a separate one-time currency-replacement transition. The new `switchTac_once`, `switchTac_preserves_liabilities` and `switched_supply_exact_backing` prove the actual liability/supply facts without claiming that this call is a financial no-op. Full EVM creation/mint semantics remain explicit premises.
+## R3-3 — curve batching requires a challenge-degree witness
 
-## R2-2 — height-21 fold certificates cannot be generalized to every resolver input
+The current source and calculator put curve degree into the ordinary exceptional-count expression while retaining the line interpolant's challenge degree. The [DKT26 paper](https://opencryptology.org/2026/2056.pdf), Lemma 4.3, Remark 6.1 and Eq. (18), treats that challenge degree as a separate obligation. Corollary 6.6 removes interleaving-width cost; it does not establish the line degree for a higher-degree curve.
 
-**Location:** [core resolver, jagged.rs:268–310](https://github.com/z0r0z/Ziren/blob/7b8ba2963f8388ffa4d563ad05360007eb374665/crates/pcs/src/whir/jagged.rs#L268-L310); [fold formula:527–545](https://github.com/z0r0z/Ziren/blob/7b8ba2963f8388ffa4d563ad05360007eb374665/crates/pcs/src/whir/jagged.rs#L527-L545).
+The package therefore separates source-expression arithmetic from a stronger curve gate. An explicit finite interpolation construction yields sufficient `H` values 11504, 1102, 14156 and 14092 for core, compress, Q6 and private at stripe caps 544, 64, 544 and 544. Its certified raw floors are 116, 117, 113 and 114; all exceed 112. The source's smaller `H` values fail this particular sufficient surplus test. That failure is not a nonexistence theorem for a better interpolant. An alternative proof of the smaller `H`, or a different actual affine/curve relation, could change the conclusion. See `ROUND3_PARAMETERS.md` for the exact integer inequality and paper locations.
 
-**Property that does not generalize:** every returned core schedule at every stacking height has at least 112 raw bits in every folding term. The resolver's own zero-credit-floor comment specifically concerns **query phases**; it does not promise this stronger property for all folds/heights.
+The guide's batching range of 119–124 bits also depends on stripe count. The source caps are larger than some illustrative actual arities. Deployment arity and the final protocol error ledger remain open. In particular, the historical conditional 114-bit batching premise is not discharged by a Q6 curve certificate whose floor is 113.
 
-**Concrete parameter calculation:** with default core parameters and height logarithm 26, round 3 step 1 has rate `1/1024`, code-domain size `1048576`, multiplicity 3. The source formula gives approximately **111.491597758180** raw bits. `ResolverFixtures.fold_floors_exact` certifies the integer floor 111, including failure at 112. The actual selected Rust resolver returns this configuration. This is a parameter calculation, not an accepted-proof or exploit trace.
+## R3-4 — settlement replay and stranger behavior need precise scope
 
-**Production scope check:** [jagged_pcs.rs:97,118–139](https://github.com/z0r0z/Ziren/blob/7b8ba2963f8388ffa4d563ad05360007eb374665/crates/pcs/src/jagged_pcs.rs#L97-L139) fixes the standard stacking height to 21, and [verification decoding:597–605](https://github.com/z0r0z/Ziren/blob/7b8ba2963f8388ffa4d563ad05360007eb374665/crates/pcs/src/jagged_pcs.rs#L597-L605) rejects another committed height. The original height-21 all-fold certificate remains valid. No deployed parameter mismatch is inferred.
+A successful step consumes its recorded key before running the next plan, and a failed transaction restores it. The consumed record cannot be immediately replayed within that incarnation under the stated local key-binding conditions. A fresh successful `begin` can recreate the same record. Consequently “no replay” cannot mean that the same statement/state is forbidden forever.
 
-**Suggested specification treatment:** enumerate certified heights or add a fold-floor precondition when exposing a generic all-height claim. If supporting larger heights becomes a product requirement, recheck/retune that schedule or add an explicit raw-fold check. Do not relabel a query-only resolver guarantee as an all-fold guarantee.
+The framework is permissionless: strangers execute the same checked transitions, with caller neutrality as stated in the model. It does not by itself prove that every valid continuation preserves every other party's preferred completion path. Stronger anti-griefing/liveness needs valid-continuation uniqueness or extendibility, stage semantics and execution availability. Source-order safety and eventual completion are distinct claims.
 
-## R2-3 — one final-mix comment still quotes the older geometry
+## R3-5 — currency-aware switching repairs the round-two donation projection
 
-**Location:** [whir/zk.rs:1592–1597](https://github.com/z0r0z/Ziren/blob/7b8ba2963f8388ffa4d563ad05360007eb374665/crates/pcs/src/whir/zk.rs#L1592-L1597).
+The old currency can retain both backing and donations when the contract creates the replacement TAC token. Modeling that operation as unchanged active-token cash was incorrect. `CurrencySolvency` now keeps physical balances, receipts, minting, donations and payouts separately for each token identity. Switching mints only the current chain and owed liability supply in a fresh token; the current source requires zero pending TAC. The old ledger remains unchanged through modeled contract continuations after the one permitted switch. Direct later donations to the retired token are outside this active-currency event vocabulary. Arbitrary finite guarded histories preserve currency-specific funding conservation and active liability backing.
 
-**Failing property:** the prose attached to the current final-mix formula mentions a `2^-13.27` rate and about 107.6 raw bits. The current default uses maximum-degree rate `58/2^18`, with approximately 116.390452 raw bits.
+This is a model repair, not a production token transfer. Exact token creation/transfer effects, authenticated storage inputs and revert atomicity remain implementation obligations.
 
-**Concrete calculation:** the 59-coefficient final polynomial has degree 58; the exact certificate passes at 116 and fails at 117. The current source regression test itself checks 116.390452, and the pre-mix cap is 14.
+## R3-6 — source pinning does not finalize release artifacts
 
-**Suggested fix:** identify 107.6 as historical or update that paragraph to the current degree/rate. This comment discrepancy does not change runtime arithmetic.
+The current source is pinned, but final program keys, vk-map, pins file and entry code hash remain pending according to the brief. The reported schedule digest and begin gas result were not independently reproduced. The compiled financial runtime is a compiler template, and settlement fixtures do not execute the real proof stages. See `ROUND3_SOURCE_STATUS.md`.
 
-## Resolved round-one findings
+## Historical finding retained
 
-- **Final-mix regression test:** fixed. [Current test:2316–2322](https://github.com/z0r0z/Ziren/blob/7b8ba2963f8388ffa4d563ad05360007eb374665/crates/pcs/src/whir/zk.rs#L2316-L2322) weakens the parameter to `ZK_FINAL_MIX_POW_BITS - 1`, rather than 20 above the 14-bit cap. The historical Lean equality `stale_final_mix_test` is retained as a regression fact, not a claim that the test remains broken.
-- **`floor_bits` docstring:** fixed. [Current documentation:50–54](https://github.com/z0r0z/Ziren/blob/7b8ba2963f8388ffa4d563ad05360007eb374665/crates/pcs/src/zk_budget.rs#L50-L54) describes a conservative whole-bit estimate and includes the 51-cell counterexample. The generic conservative cardinality theorem remains applicable.
-- **Simulation naming:** the current Ziren source calls the counted component `leaf_guess_bits` and states that it is only one component. The Lean compatibility name `simulationBits` now aliases `leafGuessBits`; its scope is equally restricted.
-
-## Retained specification distinctions
-
-**Forced inclusion:** a landing reaches every overdue entry or meets the 16-read work cap, subject to explicit skip rules. Reaching an entry is not a guarantee of executing its payload. The round-two brief now uses this wording.
-
-**Nullifier tree:** `NfTree::insert` builds witnesses and does not itself promise duplicate rejection. The verified path is `nf_insert` plus the sorted key checks. Its freshness proof requires an authenticated predecessor in ordered records.
-
-**Deposit refund:** the Rust record has four words; Solidity appends the refund word before hashing the key. The combined preimage is modeled accordingly.
-
-**Output ownership:** the output AIR takes a salted-owner witness; it does not prove knowledge of that salted owner's preimage. The bridge proves the actual row relation and does not silently strengthen it.
-
-**Batching:** the supplied audit guide and pinned FV results already identify the legacy `params.py` batching row as superseded. This round adds a conditional finite-event union theorem, but the 114-bit batching premise remains explicit. Rounded guide numbers alone cannot establish a corrected proximity theorem or its implementation arity. See [round2-security.md](validation/round2-security.md).
+The earlier height-26 core-fold result below 112 belongs to Ziren `7b8ba29`. It remains a regression datum for that historical resolver. It is not silently promoted to a finding about the current source. Current certificates are explicitly scoped to the frozen height-21 profiles and listed inputs.

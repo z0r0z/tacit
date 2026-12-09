@@ -1,7 +1,12 @@
 import Std
 
 /-!
-# Exact security-accounting certificates (A4)
+# Historical Round 2 security-accounting certificates (A4)
+
+These historical formulas remain pinned for reproducibility. Their Johnson
+folding certificates, including theorem-m=1 rows, are not current DKT26
+certificates. Use `DKT26` and `CurrentParameters` for Round 3, including the
+separate interpolation guard for batching curves.
 
 Hand-written transcription of Ziren `7b8ba2963f8388ffa4d563ad05360007eb374665`:
 `zk_budget.rs`, `whir/zk.rs`, `whir/jagged.rs`, `whir/compact_params.rs`;

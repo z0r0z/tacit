@@ -2,7 +2,7 @@ import Std
 
 /-!
 Hand-written successful-transition model of TacitBlocksV2.sol at
-c04d14c19557d446b238364cfff8e128645e3aea. All amounts in this module are
+d26310b301a38dbaf3d936671218566ec77bcf45. All amounts in this module are
 BASE TOKEN UNITS: multiply the source's inChain/pendingIn by UNIT.
 No EVM, external-token, verifier, timestamp-cast or byte-encoding refinement
 is claimed. See the accompanying README/AXIOMS.md and validation notes.

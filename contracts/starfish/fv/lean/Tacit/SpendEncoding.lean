@@ -5,7 +5,7 @@ import Tacit.SpendAir
 
 Faithful lane-level transcription of `spend/src/relation.rs:23-63` and
 `Statement::public_values` in `spend/src/lib.rs:488-502` at
-`c04d14c19557d446b238364cfff8e128645e3aea`. A Word is its eight big-endian
+`d26310b301a38dbaf3d936671218566ec77bcf45`. A Word is its eight big-endian
 32-bit lanes, in byte order. Connecting the Rust byte slices/from_be_bytes
 primitives to these lanes is an explicit representation boundary.
 -/

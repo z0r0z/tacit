@@ -1,3 +1,5 @@
+> Retained round-two derivation notes. Current source pins and proof scope are in the round-three README and reports. Historical Ziren arithmetic in these notes is not current DKT26 certification.
+
 # N3: source-directed block and nullifier refinement
 
 ## Scope and level

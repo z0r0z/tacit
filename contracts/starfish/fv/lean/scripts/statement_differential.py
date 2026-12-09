@@ -134,7 +134,7 @@ def run():
     for i,(case,r,l) in enumerate(zip(cases,rust,lean)):
         if r!=l:raise AssertionError(f"Rust/Lean byte mismatch case {i}")
         if solidity_adapter(bytes.fromhex(r))!=case:raise AssertionError(f"Solidity adapter mismatch case {i}")
-    report={"source_commit":"c04d14c19557d446b238364cfff8e128645e3aea", "cases":len(cases),
+    report={"source_commit":"d26310b301a38dbaf3d936671218566ec77bcf45", "cases":len(cases),
       "byte_comparisons":len(cases)*576,"field_comparisons":len(cases)*29,
       "rust_decode_negative_checks":len(cases)*3,"mismatches":0,
       "source_sha256":hashlib.sha256(text.encode()).hexdigest(),

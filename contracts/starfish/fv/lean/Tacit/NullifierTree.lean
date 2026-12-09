@@ -5,7 +5,7 @@ import Tacit.Block
 
 Faithful hand transcription of the control flow in `block/src/lib.rs:272-278,
 325-347`, and the two record writes in `block/src/nf_tree.rs:61-69`, at
-c04d14c19557d446b238364cfff8e128645e3aea. Keys denote the unsigned big-endian
+d26310b301a38dbaf3d936671218566ec77bcf45. Keys denote the unsigned big-endian
 interpretation of the 32-byte arrays; Rust's array comparison has that order.
 The SHA-256 compression function is a parameter, not an injective function.
 `OpeningBinds` is a *local authenticated-opening premise*, not a global hash

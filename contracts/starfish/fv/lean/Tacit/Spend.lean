@@ -5,7 +5,7 @@ import Tacit.KoalaBear
 # Spend AIR reference model
 
 Hand-written integer and hash-row models of `spend/src/lib.rs` at
-`c04d14c19557d446b238364cfff8e128645e3aea`.  This file does not extract Rust,
+`d26310b301a38dbaf3d936671218566ec77bcf45`.  This file does not extract Rust,
 verify Plonky3's Poseidon2 AIR, or prove STARK soundness.  In particular,
 `ModEq` is the intended semantics of equality in KoalaBear. `SpendAir.lean`
 now proves the arithmetic/local-wiring bridge from a faithful source constraint

@@ -1,4 +1,126 @@
-RUN: /Users/z/.cargo/bin/cargo test --locked --release --lib tests::the_air_permutation_is_the_native_one -- --exact --nocapture
+RUN: /home/agent/.cargo/bin/cargo test --locked --release --lib tests::the_air_permutation_is_the_native_one -- --exact --nocapture
+    Updating git repository `https://github.com/Plonky3/Plonky3`
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded chacha20 v0.10.2
+  Downloaded autocfg v1.5.1
+  Downloaded allocator-api2 v0.2.22
+  Downloaded itoa v1.0.19
+  Downloaded embedded-io v0.6.1
+  Downloaded quote v1.0.47
+  Downloaded serde v1.0.229
+  Downloaded thiserror v2.0.21
+  Downloaded crunchy v0.2.4
+  Downloaded scopeguard v1.2.0
+  Downloaded cobs v0.3.0
+  Downloaded equivalent v1.0.3
+  Downloaded embedded-io v0.4.0
+  Downloaded cpufeatures v0.3.1
+  Downloaded tiny-keccak v2.0.2
+  Downloaded zmij v1.0.23
+  Downloaded lock_api v0.4.14
+  Downloaded postcard v1.2.0
+  Downloaded rand_core v0.10.1
+  Downloaded num-integer v0.1.47
+  Downloaded paste v1.0.15
+  Downloaded thiserror-impl v2.0.21
+  Downloaded either v1.19.0
+  Downloaded foldhash v0.2.0
+  Downloaded pin-project-lite v0.2.19
+  Downloaded tracing-attributes v0.1.31
+  Downloaded spin v0.12.3
+  Downloaded unicode-ident v1.0.27
+  Downloaded getrandom v0.4.3
+  Downloaded num-traits v0.2.19
+  Downloaded serde_core v1.0.229
+  Downloaded serde_derive v1.0.229
+  Downloaded tracing-core v0.1.36
+  Downloaded proc-macro2 v1.0.107
+  Downloaded rand v0.10.4
+  Downloaded libm v0.2.16
+  Downloaded memchr v2.8.4
+  Downloaded num-bigint v0.5.1
+  Downloaded hashbrown v0.17.2
+  Downloaded serde_json v1.0.156
+  Downloaded itertools v0.15.0
+  Downloaded syn v3.0.10
+  Downloaded syn v2.0.119
+  Downloaded tracing v0.1.44
+  Downloaded libc v0.2.191
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling serde_core v1.0.229
+   Compiling autocfg v1.5.1
+   Compiling cfg-if v1.0.5
+   Compiling libc v0.2.191
+   Compiling serde v1.0.229
+   Compiling getrandom v0.4.3
+   Compiling rand_core v0.10.1
+   Compiling cpufeatures v0.3.1
+   Compiling paste v1.0.15
+   Compiling chacha20 v0.10.2
+   Compiling pin-project-lite v0.2.19
+   Compiling tracing-core v0.1.36
+   Compiling thiserror v2.0.21
+   Compiling p3-maybe-rayon v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling either v1.19.0
+   Compiling scopeguard v1.2.0
+   Compiling lock_api v0.4.14
+   Compiling itertools v0.15.0
+   Compiling version_check v0.9.5
+   Compiling num-traits v0.2.19
+   Compiling spin v0.12.3
+   Compiling generic-array v0.14.7
+   Compiling crunchy v0.2.4
+   Compiling equivalent v1.0.3
+   Compiling tiny-keccak v2.0.2
+   Compiling typenum v1.20.1
+   Compiling allocator-api2 v0.2.22
+   Compiling foldhash v0.2.0
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling libm v0.2.16
+   Compiling hashbrown v0.17.2
+   Compiling num-integer v0.1.47
+   Compiling rand v0.10.4
+   Compiling num-bigint v0.5.1
+   Compiling zmij v1.0.23
+   Compiling serde_json v1.0.156
+   Compiling cpufeatures v0.2.17
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling memchr v2.8.4
+   Compiling digest v0.10.7
+   Compiling sha2 v0.10.9
+   Compiling itoa v1.0.19
+   Compiling tacit-block-v2 v0.1.0 (/workspace/scratch/2162f1931c11/tacit-round3/contracts/starfish/block)
+   Compiling serde_derive v1.0.229
+   Compiling thiserror-impl v2.0.21
+   Compiling cobs v0.3.0
+   Compiling tracing-attributes v0.1.31
+   Compiling p3-util v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling postcard v1.2.0
+   Compiling tracing v0.1.44
+   Compiling p3-field v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-matrix v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-symmetric v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-keccak v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-challenger v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-dft v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-air v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-mds v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-commit v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-poseidon2 v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-poseidon1 v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-monty-31 v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-merkle-tree v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-security v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-poseidon2-air v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-koala-bear v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-fri v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-uni-stark v0.8.0 (/workspace/scratch/2162f1931c11/tacit-round3/contracts/starfish/vendor/p3-uni-stark)
+   Compiling tacit-spend-v2 v0.1.0 (/workspace/scratch/2162f1931c11/tacit-round3/contracts/starfish/spend)
 warning: use of deprecated function `p3_poseidon2_air::generate_trace_rows_for_perm`: p3-poseidon2-air is planned for removal in a future release.
   --> src/lib.rs:52:24
    |
@@ -80,8 +202,8 @@ warning: use of deprecated associated function `p3_poseidon2_air::Poseidon2Air::
     |                               ^^^
 
 warning: `tacit-spend-v2` (lib test) generated 13 warnings
-    Finished `release` profile [optimized] target(s) in 0.96s
-     Running unittests src/lib.rs (target/release/deps/tacit_spend_v2-67b737d2adb1469a)
+    Finished `release` profile [optimized] target(s) in 38.17s
+     Running unittests src/lib.rs (target/release/build/tacit-spend-v2/9e2b31748c4fd4d4/out/tacit_spend_v2-9e2b31748c4fd4d4)
 
 running 1 test
 test tests::the_air_permutation_is_the_native_one ... ok
@@ -89,7 +211,7 @@ test tests::the_air_permutation_is_the_native_one ... ok
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.00s
 
 EXIT: 0
-RUN: /Users/z/.cargo/bin/cargo test --locked --release --lib tests::honest_spends_hold -- --exact --nocapture
+RUN: /home/agent/.cargo/bin/cargo test --locked --release --lib tests::honest_spends_hold -- --exact --nocapture
 warning: use of deprecated function `p3_poseidon2_air::generate_trace_rows_for_perm`: p3-poseidon2-air is planned for removal in a future release.
   --> src/lib.rs:52:24
    |
@@ -171,16 +293,16 @@ warning: use of deprecated associated function `p3_poseidon2_air::Poseidon2Air::
     |                               ^^^
 
 warning: `tacit-spend-v2` (lib test) generated 13 warnings
-    Finished `release` profile [optimized] target(s) in 1.45s
-     Running unittests src/lib.rs (target/release/deps/tacit_spend_v2-67b737d2adb1469a)
+    Finished `release` profile [optimized] target(s) in 0.05s
+     Running unittests src/lib.rs (target/release/build/tacit-spend-v2/9e2b31748c4fd4d4/out/tacit_spend_v2-9e2b31748c4fd4d4)
 
 running 1 test
 test tests::honest_spends_hold ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.00s
 
 EXIT: 0
-RUN: /Users/z/.cargo/bin/cargo test --locked --release --lib tests::the_written_key_is_the_fixed_columns -- --exact --nocapture
+RUN: /home/agent/.cargo/bin/cargo test --locked --release --lib tests::the_written_key_is_the_fixed_columns -- --exact --nocapture
 warning: use of deprecated function `p3_poseidon2_air::generate_trace_rows_for_perm`: p3-poseidon2-air is planned for removal in a future release.
   --> src/lib.rs:52:24
    |
@@ -262,16 +384,16 @@ warning: use of deprecated associated function `p3_poseidon2_air::Poseidon2Air::
     |                               ^^^
 
 warning: `tacit-spend-v2` (lib test) generated 13 warnings
-    Finished `release` profile [optimized] target(s) in 2.10s
-     Running unittests src/lib.rs (target/release/deps/tacit_spend_v2-67b737d2adb1469a)
+    Finished `release` profile [optimized] target(s) in 0.04s
+     Running unittests src/lib.rs (target/release/build/tacit-spend-v2/9e2b31748c4fd4d4/out/tacit_spend_v2-9e2b31748c4fd4d4)
 
 running 1 test
 test tests::the_written_key_is_the_fixed_columns ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.02s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.01s
 
 EXIT: 0
-RUN: /Users/z/.cargo/bin/cargo test --locked --release --lib tests::the_shape_is_the_airs_and_the_parameters -- --exact --nocapture
+RUN: /home/agent/.cargo/bin/cargo test --locked --release --lib tests::the_shape_is_the_airs_and_the_parameters -- --exact --nocapture
 warning: use of deprecated function `p3_poseidon2_air::generate_trace_rows_for_perm`: p3-poseidon2-air is planned for removal in a future release.
   --> src/lib.rs:52:24
    |
@@ -353,12 +475,12 @@ warning: use of deprecated associated function `p3_poseidon2_air::Poseidon2Air::
     |                               ^^^
 
 warning: `tacit-spend-v2` (lib test) generated 13 warnings
-    Finished `release` profile [optimized] target(s) in 1.35s
-     Running unittests src/lib.rs (target/release/deps/tacit_spend_v2-67b737d2adb1469a)
+    Finished `release` profile [optimized] target(s) in 0.04s
+     Running unittests src/lib.rs (target/release/build/tacit-spend-v2/9e2b31748c4fd4d4/out/tacit_spend_v2-9e2b31748c4fd4d4)
 
 running 1 test
 test tests::the_shape_is_the_airs_and_the_parameters ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.02s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.01s
 
 EXIT: 0

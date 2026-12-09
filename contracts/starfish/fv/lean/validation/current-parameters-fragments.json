@@ -1,0 +1,590 @@
+[
+  {
+    "path": "crates/pcs/src/whir/config.rs",
+    "marker": "pub struct RoundConfig {",
+    "first_line": 19,
+    "last_line": 34,
+    "sha256": "5699f1d42dd227e010104f2bf8cb1aa35030a2692fd62d8b6e3adb353c2df4ac"
+  },
+  {
+    "path": "crates/pcs/src/whir/config.rs",
+    "marker": "pub struct WhirConfig {",
+    "first_line": 38,
+    "last_line": 67,
+    "sha256": "ecaf44d611873cd9a041d9cc16c50bb2a8d28e6b331cea136ca4d4bf9d83f07c"
+  },
+  {
+    "path": "crates/pcs/src/whir/config.rs",
+    "marker": "impl WhirConfig {",
+    "first_line": 69,
+    "last_line": 108,
+    "sha256": "11df406aacf3fa7229a1bbba384477f7a9f0493c7bb479b0262a0c00e31ab854"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "DEFAULT_PER_COMPONENT_TARGET_BITS",
+    "first_line": 167,
+    "last_line": 167,
+    "sha256": "025e7093f3b031b39051276a370afbfc10ffe9ef9dde9faea374a244e6232428"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "DEFAULT_ZERO_CREDIT_FLOOR_BITS",
+    "first_line": 170,
+    "last_line": 170,
+    "sha256": "89c71dc70dfd858e09b7acca4145919c3c7ad2af16755c945cb8adac255b7d63"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "COMPRESS_LOG_INV_RATES",
+    "first_line": 478,
+    "last_line": 478,
+    "sha256": "5d3883aa34198af2d321030443a1aa433a4d57071658afdcff34e1392b192be9"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "CORE_MAX_STRIPES",
+    "first_line": 153,
+    "last_line": 153,
+    "sha256": "9b7bbbe748c9b59a30d01d7dbbabfa93d94754394902df909f4fd8c95bd07e1a"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "COMPRESS_MAX_STRIPES",
+    "first_line": 661,
+    "last_line": 661,
+    "sha256": "b066033c4e0a86d05c4044973e66e5285e086e41de57b83063c9eebe642a3147"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "WRAP_MAX_STRIPES",
+    "first_line": 664,
+    "last_line": 664,
+    "sha256": "c7ae8c2e15cb6a1d7a439a9c666ff2a8361fa480d814dc16f957282bd8a10ab1"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "BCHKS_MIN_M",
+    "first_line": 638,
+    "last_line": 638,
+    "sha256": "043003d0d87750b07f9c09a8a25a4bdd72d5eaf5941a9af469ed9474b5183c7e"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "BATCHING_TARGET_BITS",
+    "first_line": 658,
+    "last_line": 658,
+    "sha256": "6d1306137ef4966c3ec1a491deb41d4866680f5db2141a59036424d28f21e752"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "pub fn whir_config_for_fold_schedule(",
+    "first_line": 69,
+    "last_line": 96,
+    "sha256": "d34ed13d6a66e10e9880a277143dbcd5586c0b266995467bea055cbd011d48bf"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "pub fn core_whir_config(",
+    "first_line": 135,
+    "last_line": 137,
+    "sha256": "1203b6dc31677ef7775f0a696a430319e34ba8ff5274a00384d5922a46c96e63"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "fn core_schedule(",
+    "first_line": 155,
+    "last_line": 165,
+    "sha256": "77064ec9c4e12cad4b9252c199e4ea0b0e30624169b42bcfd07c4e10a2f79a21"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "pub fn zero_credit_floor_bits(",
+    "first_line": 178,
+    "last_line": 180,
+    "sha256": "5f7f56a5d1bf404054cdae646b6f427e2e77acebd2bb2788dfcf4da0fe123009"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "fn queries_with_floor(",
+    "first_line": 184,
+    "last_line": 196,
+    "sha256": "2961379be4734a6628a10a199377e92cf3587ec081954dbb0cea6a961e34eec4"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "pub fn per_component_target_bits(",
+    "first_line": 205,
+    "last_line": 207,
+    "sha256": "52837a696dd4751f1a2521ae11a656dae2b2b57d8f820008a214840783e36730"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "pub fn query_grinding_bits(",
+    "first_line": 223,
+    "last_line": 225,
+    "sha256": "a9360773b375f7827d5ae9f6bb1c625edc1ad4f3b6dd71cba17ce821281fc93f"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "pub fn whir_batch_grinding_bits(",
+    "first_line": 236,
+    "last_line": 238,
+    "sha256": "9b34c75ebddb6fd6bd3c835883eb18e6fbdb357cb5b25500328b91bd36964a57"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "fn start_log_inv_rate(",
+    "first_line": 250,
+    "last_line": 252,
+    "sha256": "7be41d1db6c37d100f2af460b2e624b515743a72fa56d7c6a37febe7b9afe5f7"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "pub fn later_round_johnson_m(",
+    "first_line": 266,
+    "last_line": 268,
+    "sha256": "bb0f2651e3c27d45f8310379047c4dd268e4d575b189fe8652d42baa1ad569d3"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "fn core_whir_config_without_batch_grind(",
+    "first_line": 277,
+    "last_line": 318,
+    "sha256": "316b9a190c0f6d3a6092558e28e16e6987d201cdc76ba649a851c3ff70bab33f"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "pub fn core_round_johnson_m(",
+    "first_line": 323,
+    "last_line": 329,
+    "sha256": "f07e8d049fde4d565b1ee4be1e03a838ba6b7cb7db2020916456dac2090b96c9"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "pub fn bits_per_query(",
+    "first_line": 333,
+    "last_line": 335,
+    "sha256": "b5544a46d5ce64361cada3575163d1316a249ab61bdafedb63a6891ce60fd17d"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "fn queried_log_inv_rate(",
+    "first_line": 340,
+    "last_line": 342,
+    "sha256": "35a4e2f7e65f087b35267a6052f1d3b8351541386e0fa22fbd87690f7a6fa063"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "pub fn compress_log_inv_rate(",
+    "first_line": 434,
+    "last_line": 436,
+    "sha256": "abbf23bd94f63c461a0c235343728ddd23e6b18a5b26d49f01ce6757161ad66f"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "pub fn compress_round0_folding(",
+    "first_line": 442,
+    "last_line": 444,
+    "sha256": "ee6096c1aa4163a912d210b56111d5604f1753b5a6ebb35ec56bb2f83f1105fa"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "pub fn compress_later_folding(",
+    "first_line": 456,
+    "last_line": 458,
+    "sha256": "301939e205ff15312114647235ba3fb95a32a4e935d8cb1d87d1d5392e7a7495"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "pub fn compress_johnson_m(",
+    "first_line": 468,
+    "last_line": 470,
+    "sha256": "f537bc4baea347f1ba6a656fba9655e9a08266f38bba0ad3816230a5c4082f48"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "pub fn compress_query_grinding_bits(",
+    "first_line": 481,
+    "last_line": 483,
+    "sha256": "42802d5f14921f0c80431ff0946028e89da98c9e1359501b9efa4bd4b8b1f9ec"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "pub fn compress_fold_grinding_bits(",
+    "first_line": 492,
+    "last_line": 494,
+    "sha256": "0c3538c5b458d0a208e336af506d619268230c3d5fa168ab7c23c5caa296cd79"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "pub fn compress_batch_grinding_bits(",
+    "first_line": 498,
+    "last_line": 500,
+    "sha256": "fa859c60e5384315eb3b4b1c8125e85c67cc6ebf743ca70dcd029fe302742905"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "pub fn bits_per_query_johnson(",
+    "first_line": 506,
+    "last_line": 509,
+    "sha256": "0a587131d41260c2464eccf60b7cfe9c00789e54cb91c745c3fb5827889c04a3"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "fn min_queries_johnson_for_target(",
+    "first_line": 518,
+    "last_line": 522,
+    "sha256": "3373ed4a283f67dc421587946479670aff42476d6c80b12ec034115b7cf21774"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "pub fn fold_soundness_bits(",
+    "first_line": 539,
+    "last_line": 567,
+    "sha256": "96b695d181e8dd9ad23578887f6ede2891f1d8ee38ab6200cf202406a8cfdd76"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "pub fn fold_grinding_bits(",
+    "first_line": 723,
+    "last_line": 725,
+    "sha256": "9de5b4ab35aae8f490f03dd62c3806449648a1c5008ff5cfc71e411f8b18a242"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "fn fold_grinding_bits_for_target(",
+    "first_line": 727,
+    "last_line": 741,
+    "sha256": "4fbda9f74426a22923b3a847d748ea7d48798954f7c74d02202c540a313474d4"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "fn fold_soundness_bits_sizing(",
+    "first_line": 618,
+    "last_line": 634,
+    "sha256": "e88881f44ff361e47277b0d49007065019aabf4603738d5adf053b82a7ce1524"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "fn dkt_psi(",
+    "first_line": 578,
+    "last_line": 580,
+    "sha256": "178d9d2532406eb1b7fd9d8389d6abb7b10c8661eb6c533d9220068f64dbfbcc"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "pub fn dkt_bounds(",
+    "first_line": 587,
+    "last_line": 612,
+    "sha256": "d37cbff9f9a0de79f24d3cea1805fe5f1dbfb4e389474341ab3267acce521206"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "pub fn theorem_m(",
+    "first_line": 643,
+    "last_line": 645,
+    "sha256": "0c3ecdb4021868199e9e7c45cce3395bf35a6d6952b7fbb47629d83905a0719f"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "pub fn curve_theorem_m(",
+    "first_line": 653,
+    "last_line": 655,
+    "sha256": "b385e1681b8b41a3cdc79f742fc6426d33454d7a694d2617eaa56bb0ace91db9"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "pub fn grind_credit_bits(",
+    "first_line": 668,
+    "last_line": 675,
+    "sha256": "da4f67560f023cdb34985701b60f2de4af48e0bdbd8b56e121495a6d59d91fd6"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "pub fn batching_soundness_bits(",
+    "first_line": 706,
+    "last_line": 718,
+    "sha256": "915c56fff8cf725cf9f6f41fe462f6ea07f5998560709fea90a4797c3131b327"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "pub fn batching_credit_bits(",
+    "first_line": 683,
+    "last_line": 700,
+    "sha256": "95e68b551ade59a64ad723f50c0a35b10f2674dd728d1cd0b24713bf110ddd61"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "pub fn compress_whir_config(",
+    "first_line": 891,
+    "last_line": 893,
+    "sha256": "62b1b3d5c19581c33fb5535b198ab5c301a0141a397f18ea08e07b9c3df8652f"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "pub fn size_tuned_whir_config(",
+    "first_line": 907,
+    "last_line": 909,
+    "sha256": "d4bdf2740d8610b7f6ec2e1077ac0156fa3488f97c2944b7cdd67bcbf3e25cbc"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "fn size_tuned_whir_config_for_target(",
+    "first_line": 912,
+    "last_line": 967,
+    "sha256": "3a316da67e77fe62222344d26dd7c66d65ebb89aa3051a4b9e1221140d308b24"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "pub struct SizeTunedParams {",
+    "first_line": 746,
+    "last_line": 775,
+    "sha256": "cd4b1cf7e948eff13eccf3b1b11697f12c53afeac3a9765ed0e4cb149ae2220e"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "    pub fn queried_rates(",
+    "first_line": 779,
+    "last_line": 794,
+    "sha256": "f11b88252233ebc742a6d1f7065acc40ae9125333c696cb0779f6f53b51f7146"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "    pub fn compress(",
+    "first_line": 799,
+    "last_line": 820,
+    "sha256": "7dcbc1aaa21d90a92e69adf90d9f8799defe0b23c869a1bcb1d8efc659eabf81"
+  },
+  {
+    "path": "crates/pcs/src/whir/jagged.rs",
+    "marker": "pub enum DktRadius {",
+    "first_line": 571,
+    "last_line": 576,
+    "sha256": "c3e731de009f0029b42940c653c1852d8ac91a12aa537da668f1b435a7d0e9ff"
+  },
+  {
+    "path": "crates/pcs/src/whir/compact_params.rs",
+    "marker": "pub struct CompactWhirParameters {",
+    "first_line": 15,
+    "last_line": 26,
+    "sha256": "44138a1928248575789932120f70d639ce34916e58e4ebc7385908eac8a3021f"
+  },
+  {
+    "path": "crates/pcs/src/whir/compact_params.rs",
+    "marker": "impl Default for CompactWhirParameters {",
+    "first_line": 28,
+    "last_line": 41,
+    "sha256": "0f4f1c02ae7d50549bc2f3a483b781e8bf085b744fdd045c7f480aa56e03495e"
+  },
+  {
+    "path": "crates/pcs/src/whir/compact_params.rs",
+    "marker": "impl CompactWhirParameters {",
+    "first_line": 43,
+    "last_line": 137,
+    "sha256": "d78ef08a706d8ab40119e4c5629cd152ffbe063597c592ae2d31643006574bd9"
+  },
+  {
+    "path": "crates/pcs/src/whir/compact_params.rs",
+    "marker": "COMPACT_MAX_STRIPES",
+    "first_line": 11,
+    "last_line": 11,
+    "sha256": "1f1cff90f58675e024ac6a4644d825d73358fc40cf2cf2acf0e663469fb88fb6"
+  },
+  {
+    "path": "crates/pcs/src/whir/compact_params.rs",
+    "marker": "pub fn compact_whir_config(",
+    "first_line": 142,
+    "last_line": 146,
+    "sha256": "2112810ab14f2d25681b02d46d6f344a4a731a01069c051726cfb58644f30800"
+  },
+  {
+    "path": "crates/pcs/src/zk_mask.rs",
+    "marker": "ZK_MASK_CELLS",
+    "first_line": 65,
+    "last_line": 65,
+    "sha256": "334ef00bfcee0282b160abc736766d69b3ec98bf5e638755ce443da5261300ad"
+  },
+  {
+    "path": "crates/pcs/src/whir/zk.rs",
+    "marker": "ZK_MASK_COORDS",
+    "first_line": 108,
+    "last_line": 108,
+    "sha256": "6d34916346288bde691f910667fbcd3cc4eb528c83563c4feaec0d21754d4c96"
+  },
+  {
+    "path": "crates/pcs/src/whir/zk.rs",
+    "marker": "INPUT_MASK_ROWS",
+    "first_line": 112,
+    "last_line": 112,
+    "sha256": "c2a7a3562bff9cd5cc30623990e60187594e433fc6c9220725662c3adad5edb6"
+  },
+  {
+    "path": "crates/pcs/src/whir/zk.rs",
+    "marker": "ZK_MAX_STRIPES",
+    "first_line": 1667,
+    "last_line": 1667,
+    "sha256": "1230668a584b12d219f444e9d4204660865494196171058df250ce6c287ba160"
+  },
+  {
+    "path": "crates/pcs/src/whir/zk.rs",
+    "marker": "ZK_FINAL_MIX_POW_BITS",
+    "first_line": 1582,
+    "last_line": 1582,
+    "sha256": "d4e550a9c7dc4bd48e1a6f9658d6d7fff2390d29f2d7a6dcaaa8920c1904db5f"
+  },
+  {
+    "path": "crates/pcs/src/whir/zk.rs",
+    "marker": "pub struct ZkStage {",
+    "first_line": 134,
+    "last_line": 144,
+    "sha256": "e93155ab5d45ad65b275fa84c4df52812077763bf27b0eb25652602dc0284acf"
+  },
+  {
+    "path": "crates/pcs/src/whir/zk.rs",
+    "marker": "impl ZkStage {",
+    "first_line": 146,
+    "last_line": 193,
+    "sha256": "8df541b2ccc396c95664eaa6f181bb1da168b901f83c0198f3ee08ea1a70463a"
+  },
+  {
+    "path": "crates/pcs/src/whir/zk.rs",
+    "marker": "pub fn region_cells(",
+    "first_line": 116,
+    "last_line": 118,
+    "sha256": "b40cfa898b3c351dd3a3547ad329ea1f6412c809d9ee689567c65033ff877e92"
+  },
+  {
+    "path": "crates/pcs/src/whir/zk.rs",
+    "marker": "pub fn zk_seeds(",
+    "first_line": 123,
+    "last_line": 125,
+    "sha256": "3cf44b66a906cc3271a472fc6fcc3575a3c296fae5a6ae9c0d40457ebc07ce0f"
+  },
+  {
+    "path": "crates/pcs/src/whir/zk.rs",
+    "marker": "fn ceil_log2(",
+    "first_line": 195,
+    "last_line": 197,
+    "sha256": "463d11a8ce51a6f30ef5dc596424b32fb35630c1fefba785f75cd921ddbdb3a3"
+  },
+  {
+    "path": "crates/pcs/src/whir/zk.rs",
+    "marker": "pub fn zk_stages(",
+    "first_line": 203,
+    "last_line": 213,
+    "sha256": "d229b21eedb92d317fd3263ce1732df092815de5fc114900822a5c4650972d3e"
+  },
+  {
+    "path": "crates/pcs/src/whir/zk.rs",
+    "marker": "pub(crate) fn zk_stages_unchecked(",
+    "first_line": 216,
+    "last_line": 268,
+    "sha256": "2e2535889a01bd81197566864e868de771b389c4eb41ff7595710a0dc42a9bfd"
+  },
+  {
+    "path": "crates/pcs/src/whir/zk.rs",
+    "marker": "pub fn final_mix_pow_bits(",
+    "first_line": 1591,
+    "last_line": 1593,
+    "sha256": "5c739758eedcc0a7f7d125691f6a4c2d2d0724c3718d1ffcaf72cb71a8293975"
+  },
+  {
+    "path": "crates/pcs/src/whir/zk.rs",
+    "marker": "pub fn final_mix_bits(",
+    "first_line": 1601,
+    "last_line": 1610,
+    "sha256": "d91a0873be62abff829ed499962536f472c019f08209facee3fdf1663cc727e8"
+  },
+  {
+    "path": "crates/pcs/src/whir/zk.rs",
+    "marker": "pub fn terminal_mix_credit(",
+    "first_line": 1616,
+    "last_line": 1620,
+    "sha256": "24873960be71f93ef4108ef7cfbaca48b019f07ca09d28bbe7a2e0a3d8d4e838"
+  },
+  {
+    "path": "crates/pcs/src/whir/zk.rs",
+    "marker": "pub fn bits_per_query_johnson_at(",
+    "first_line": 1624,
+    "last_line": 1626,
+    "sha256": "1bff100773180b1f09dc62a14f2c580562dffdbb177f46bdec3fb90da51733b6"
+  },
+  {
+    "path": "crates/pcs/src/whir/zk.rs",
+    "marker": "pub fn fold_soundness_bits_at(",
+    "first_line": 1631,
+    "last_line": 1655,
+    "sha256": "89447e9b3571a560936f4b3f47305df58638ede2d4ab5cedbafa25aca71d1fcb"
+  },
+  {
+    "path": "crates/pcs/src/whir/zk.rs",
+    "marker": "pub fn zk_batching_bits(",
+    "first_line": 1671,
+    "last_line": 1676,
+    "sha256": "b8cfd3bb02f9b2c2e65d3cb74d91a57d94f667c638b52bc3dbabd4d487cf6cd5"
+  },
+  {
+    "path": "crates/pcs/src/whir/zk.rs",
+    "marker": "pub fn zk_compact_parameters(",
+    "first_line": 1685,
+    "last_line": 1696,
+    "sha256": "c7b616b7896fc08a66581b98a4773bf37f8f10155efb69256cb94bfe9de18633"
+  },
+  {
+    "path": "crates/pcs/src/whir/zk.rs",
+    "marker": "pub fn zk_compact_whir_config(",
+    "first_line": 1706,
+    "last_line": 1783,
+    "sha256": "614284a90f2b1989c0ed30ccc412fd7cb888720c652c8724bdcd6590439bc207"
+  },
+  {
+    "path": "crates/pcs/src/zk_budget.rs",
+    "marker": "FOLD_MESSAGE_FREE",
+    "first_line": 46,
+    "last_line": 46,
+    "sha256": "fdfe038fb44b29d859fbcb8af426d391ec62433c6b5000e9d3a81d7a8a3328c0"
+  },
+  {
+    "path": "crates/pcs/src/zk_budget.rs",
+    "marker": "pub fn effective_grind_bits(",
+    "first_line": 67,
+    "last_line": 74,
+    "sha256": "cd8f5e97f359ca39030eceff0284d0d7fb8892f591db43b71a0baedaafdcd249"
+  },
+  {
+    "path": "crates/pcs/src/zk_budget.rs",
+    "marker": "fn structural_counts(",
+    "first_line": 114,
+    "last_line": 132,
+    "sha256": "08c4d648a5de3dce15b0eb7a1406614e60d22a0f31f19de4f546d0bfe6b97245"
+  },
+  {
+    "path": "crates/pcs/src/zk_budget.rs",
+    "marker": "    pub fn stage_violations(",
+    "first_line": 243,
+    "last_line": 282,
+    "sha256": "a911f5799a6ff612547fad856d4edffed1b677db7d2403268b3a98b95c3b4452"
+  },
+  {
+    "path": "crates/pcs/src/params.rs",
+    "marker": "pub fn env_usize(",
+    "first_line": 16,
+    "last_line": 26,
+    "sha256": "845db1179ad2bef2f45a499a6d59a10a1005211978b18beb71579ee1637314de"
+  },
+  {
+    "path": "crates/pcs/src/params.rs",
+    "marker": "pub fn env_opt_usize(",
+    "first_line": 30,
+    "last_line": 40,
+    "sha256": "d03965de9e45f709c70dc0b359422b05eea2aa7af9143122eecd89f66264a217"
+  },
+  {
+    "path": "crates/pcs/src/params.rs",
+    "marker": "pub fn env_f64(",
+    "first_line": 43,
+    "last_line": 53,
+    "sha256": "09edd8c3a13f21e8b2239e883eaaebb131c07b9fac6332122a44511ab3cbbe0f"
+  }
+]

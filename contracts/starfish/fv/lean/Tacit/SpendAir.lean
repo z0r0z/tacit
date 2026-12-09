@@ -6,7 +6,7 @@ import Tacit.ApplicationHash
 
 Faithful hand transcription of the arithmetic constraints in
 `spend/src/lib.rs:311-433`, specialized to the fixed 128-row layout at
-`c04d14c19557d446b238364cfff8e128645e3aea`. It is not Rust extraction.
+`d26310b301a38dbaf3d936671218566ec77bcf45`. It is not Rust extraction.
 All field assertions use exact integer congruence. A `Canonical` premise
 expresses `as_canonical_u32`, not an extra circuit constraint.
 

@@ -1,0 +1,267 @@
+/workspace/scratch/2162f1931c11/tacit-round3/contracts/starfish/fv/lean/.cache/tools/solc-0.8.39 --base-path /workspace/scratch/2162f1931c11/tacit-round3 --via-ir --optimize --optimize-runs 200 --evm-version prague --metadata-hash none --no-cbor-metadata --combined-json abi,bin,bin-runtime,storage-layout solady/=contracts/lib/solady/src/ contracts/starfish/fv/lean/symbolic/TacitRound3Solvency.t.sol
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/tokens/ERC20.sol:149:9:
+    |
+149 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/tokens/ERC20.sol:157:9:
+    |
+157 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/tokens/ERC20.sol:175:9:
+    |
+175 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/tokens/ERC20.sol:189:13:
+    |
+189 |             assembly {
+    |             ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/tokens/ERC20.sol:198:9:
+    |
+198 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/tokens/ERC20.sol:220:9:
+    |
+220 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/tokens/ERC20.sol:262:13:
+    |
+262 |             assembly {
+    |             ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/tokens/ERC20.sol:305:13:
+    |
+305 |             assembly {
+    |             ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/tokens/ERC20.sol:365:9:
+    |
+365 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/tokens/ERC20.sol:377:9:
+    |
+377 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/tokens/ERC20.sol:400:13:
+    |
+400 |             assembly {
+    |             ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/tokens/ERC20.sol:413:9:
+    |
+413 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/tokens/ERC20.sol:478:9:
+    |
+478 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/tokens/ERC20.sol:499:9:
+    |
+499 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/tokens/ERC20.sol:532:9:
+    |
+532 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/tokens/ERC20.sol:562:9:
+    |
+562 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/tokens/ERC20.sol:599:9:
+    |
+599 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/tokens/ERC20.sol:625:13:
+    |
+625 |             assembly {
+    |             ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/tokens/ERC20.sol:634:9:
+    |
+634 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+  --> contracts/lib/solady/src/utils/SafeTransferLib.sol:97:9:
+   |
+97 |         assembly {
+   |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/utils/SafeTransferLib.sol:108:9:
+    |
+108 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/utils/SafeTransferLib.sol:120:9:
+    |
+120 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/utils/SafeTransferLib.sol:137:9:
+    |
+137 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/utils/SafeTransferLib.sol:150:9:
+    |
+150 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/utils/SafeTransferLib.sol:167:9:
+    |
+167 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/utils/SafeTransferLib.sol:184:9:
+    |
+184 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/utils/SafeTransferLib.sol:195:9:
+    |
+195 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/utils/SafeTransferLib.sol:205:9:
+    |
+205 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/utils/SafeTransferLib.sol:256:9:
+    |
+256 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/utils/SafeTransferLib.sol:282:9:
+    |
+282 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/utils/SafeTransferLib.sol:306:9:
+    |
+306 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/utils/SafeTransferLib.sol:340:9:
+    |
+340 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/utils/SafeTransferLib.sol:360:9:
+    |
+360 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/utils/SafeTransferLib.sol:392:9:
+    |
+392 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/utils/SafeTransferLib.sol:413:9:
+    |
+413 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/utils/SafeTransferLib.sol:444:9:
+    |
+444 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/utils/SafeTransferLib.sol:467:9:
+    |
+467 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/utils/SafeTransferLib.sol:483:9:
+    |
+483 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/utils/SafeTransferLib.sol:512:9:
+    |
+512 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/utils/SafeTransferLib.sol:550:9:
+    |
+550 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/utils/SafeTransferLib.sol:606:9:
+    |
+606 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/utils/SafeTransferLib.sol:652:9:
+    |
+652 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
+   --> contracts/lib/solady/src/utils/SafeTransferLib.sol:670:9:
+    |
+670 |         assembly {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning: Contract code size is 43813 bytes and exceeds 24576 bytes (a limit introduced in Spurious Dragon). This contract may not be deployable on Mainnet. Consider enabling the optimizer (with a low "runs" value!), turning off revert strings, or using libraries.
+  --> contracts/starfish/fv/lean/symbolic/TacitRound3Solvency.t.sol:56:1:
+   |
+56 | contract TacitRound3Solvency {
+   | ^ (Relevant source part starts here and spans across multiple lines).
+
+
+EXIT=0

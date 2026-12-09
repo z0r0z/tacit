@@ -3,7 +3,7 @@ import Std
 /-!
 Hand-written arithmetic and transition model of the pinned block program.
 This is not extraction of Rust, a model of its byte parser, or a proof of its hash functions.
-Source: z0r0z/tacit@c04d14c19557d446b238364cfff8e128645e3aea,
+Source: z0r0z/tacit@d26310b301a38dbaf3d936671218566ec77bcf45,
 contracts/starfish/block/src/lib.rs:184-190, 325-347, 553-555, 591-609,
 1031-1046, 1109-1137, 1275-1331, 1517-1521.
 -/

@@ -15,6 +15,7 @@ def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--fetch-external",action="store_true")
     ap.add_argument("--clean",action="store_true")
+    ap.add_argument("--solc", help="Also compile both symbolic harnesses with solc 0.8.39; does not run Halmos/Kontrol")
     args=ap.parse_args()
     lake=shutil.which("lake") or str(Path.home()/".elan/bin/lake")
     source=[sys.executable,"scripts/check_sources.py"]
@@ -29,9 +30,14 @@ def main():
                  [sys.executable,"scripts/spend_layout_differential.py"],
                  [sys.executable,"scripts/statement_differential.py"],
                  [sys.executable,"scripts/nullifier_differential.py"],
+                 [sys.executable,"scripts/block_selection_differential.py"],
                  [sys.executable,"scripts/resolver_differential.py"],
+                 [sys.executable,"scripts/current_parameters.py"],
                  [sys.executable,"scripts/spend_source_tests.py"],
                  [sys.executable,"scripts/security_census.py"]]
+    if args.solc:
+        commands += [[sys.executable,"scripts/settlement_specs.py","--solc",args.solc],
+                     [sys.executable,"scripts/compile_round3_solvency.py","--solc",args.solc]]
     log=ROOT/"validation/verification.log"
     with log.open("w") as output:
         output.write("Verification started: "+datetime.now(timezone.utc).isoformat()+"\n")

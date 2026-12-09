@@ -1,175 +1,51 @@
-# Remaining work after round two
+# Remaining work after round three
 
-This delivery contains **343 checked theorems**, including 208 additions to the
-135-theorem round-one baseline. It closes mathematical M9 and adds substantial
-implementation-directed slices. It does not complete L1, L2, L3 or L4 as a whole.
-The task-by-task table in [README.md](README.md) and the named premises in
-[AXIOMS.md](AXIOMS.md) define the scope. These are outstanding proofs, not axioms
-silently accepted by `lake build`.
+This handoff contains **569 checked theorem declarations**, including 226 additions to the merged 343-theorem baseline. It closes substantial mathematical and implementation-directed slices. It does not complete all of claim levels L1–L4. [AXIOMS.md](AXIOMS.md) names the explicit boundaries; [README.md](README.md) identifies the delivered scope.
 
-## N1 — field arithmetic and re-pin
+## 1. Final release identity
 
-**Delivered:** exact source pins, a kernel-checked proof that 2130706433 is prime,
-integer Euclid's lemma, `Spend.noZeroDivisorsModP`, and an unconditional
-`boolean_constraint_is_bit` field lemma. The shared application compressor is
-`prefix8(P(x) + x)`.
+Source pins are current, but the brief marks vk-map, program keys, pins.json and generated entry code hash pending. When final inputs exist, compare source hashes, actual stage plans/step count, program/public-statement keys, recursion configuration and stripe counts. Recompute the frozen schedule digest and repeat the reported begin gas measurement on the actual release artifact. The current compiled templates and fixture plans are not substitutes for those identities.
 
-**Remaining implementation boundary:** show that the source KoalaBear field
-representation, operations and canonical conversions implement this modular
-integer interpretation. Primality itself is no longer an assumption.
+## 2. Settlement: remaining implementation and progress connection
 
-## N2 — complete the spend trace and verifier connection (L1)
+Delivered: per-index statement/state records, clear-before-advance, transactional rollback, final ACCEPT-only verification, monotone verified state, valid-prefix order/no-skip, caller neutrality and per-incarnation replay refusal. A new begin may recreate a record. The supplied harness imports actual `ZkStreamBase` and defines ten checks.
 
-The transcribed non-chip `eval` assertions now derive Boolean/range facts,
-signed carry bounds, every arithmetic accumulator transition, final balance,
-local live/empty/copy/public bindings and both position halves. The exact
-128-by-14 fixed layout is compared to the unchanged Rust layout. Shape and
-public-value encoding models also have checked lemmas; see
-[SPEND_BRIDGE.md](SPEND_BRIDGE.md).
+Remaining: source-to-EVM storage/call semantics, cryptographic local key binding, real stage/plan correctness, final release identity and user-run symbolic execution. To claim stronger stranger non-griefing, show that any accepted continuation is uniquely determined or remains extendible to valid completion; add transaction availability and gas assumptions. Permissionless access alone does not prove this progress property.
 
-Next work:
+## 3. Funds: remaining contract connection
 
-1. Derive a satisfying canonical 128-row trace from actual accepted proof
-   verification, accounting for the hiding expansion to 256 rows. Keep the
-   proof-system soundness/extraction assumptions separate from implementation
-   refinement.
-2. Connect the committed preprocessing key and verifier's fixed columns to
-   `FixedBinding`, including configuration and key/artifact identity.
-3. Prove or explicitly instantiate the vendor chip interface for the exact
-   KoalaBear Poseidon2 round constants and layers. `ChipCorrect` already implies
-   the shared feed-forward `RowCorrect`; the vendor round constraints do not yet
-   imply `ChipCorrect` in Lean.
-4. Assemble the local consequences into the entire input/output/path witness
-   relation (`InputWiring`, `PathRows`, roots and nullifiers). Position and
-   conservation are available components; full witness reconstruction is not
-   yet established. Preserve the source's salted-owner output witness semantics
-   without strengthening it to knowledge of an owner preimage.
-5. Refine actual Rust byte/field conversions and `relation.rs` parsing.
-   Instantiate `SpendShape.CodecAccounting` for complete decoded proof values
-   and the actual postcard reader, including canonical encoding, truncation,
-   trailing data and variable-length fields. Shape metadata alone cannot
-   identify proof bytes.
+Delivered: arbitrary finite currency-aware histories conserve funding and payouts, preserve active liability backing, include one-time guarded TAC replacement and preserve old-token donations. Separate freeze/exodus lemmas bound note credits while protecting covered pending/owed amounts. Guarded financial entry points, ordered financial land lists and rollback refine this model. Skip-only accepted landing updates the casted last-landed time and keeps the time-triggered exodus condition closed for the stated interval.
 
-## N3 — complete Rust block refinement (L1)
+Remaining: full Solidity/EVM execution correspondence; actual storage enumeration; proof/owner/commitment/hash authentication; all governance, reentrancy and external-token interactions; concrete deployment constructor parameters; and timestamp/cast bounds. Exact-transfer/fresh-mint semantics are named assumptions. Fee-on-transfer behavior, unrecorded adverse rebases or malicious extra debits cannot be covered by ordinary balance equations without additional modeling. The five actual-contract financial/liveness specifications are compiled; Halmos/Kontrol runs are still the next gate.
 
-Delivered slices include `effects` guards to pricing, all five flow columns,
-checked pool settlement, finite aggregation, sorted-key duplicate refusal,
-indexed immediate-successor preservation, and abstract spent-set histories.
-The Merkle supplement also proves the two-write root update and complete
-occupied/empty record-array correspondence for genuine paths. The updated-root
-equation is derived, not a premise. See [ROUND2_N3.md](ROUND2_N3.md) and
-[ROUND2_MERKLE.md](ROUND2_MERKLE.md).
+## 4. Current parameter and paper connection
 
-Next work:
+Delivered: exact Theorem 4.4 multiplicity, ceilings, domains and raw-floor checks; rejection of theorem m=1; current Rust fragment outputs; independent calculator snapshot/reconciliation; minimal query counts; and explicit sufficient finite interpolation witnesses for four curve batching caps. Historical fixtures are labeled historical.
 
-1. Refine complete `run`, `choose`, `plan` and `apply`, including success/failure,
-   count parsing, list selection, actual pre-block pools and inputs to the
-   numerical effects projection. Connect source count guards to the proved
-   u128 accumulator bounds.
-2. Prove that actual `NfTree.levels` and `NfTree.by_value` implement the full
-   logical tree and indexed records, and connect SHA-256 byte encoding to the
-   generic compression parameter.
-3. Instantiate the authentication argument turning an accepted adversarial
-   predecessor/path into genuine semantic openings at the old and intermediate
-   roots. The deterministic update proof does not itself give hash binding.
-4. Refine note-frontier append, recent-root tracking, migration grouping and
-   output/list construction. Connect their digests to N4 under computational
-   hash binding.
-5. Refine forced queue/cap/skip decisions. Preserve the actual guarantee:
-   reach all overdue entries or meet the 16-read cap, subject to skips.
-   Eventual execution requires separate scheduling/progress assumptions.
+Remaining decisions and proofs:
 
-## N4 — finish the public interface connection (L1/L2 slices)
+1. Connect private binary folds to the intended polynomial coefficient count. The source holds a rate fixed; the calculator holds a coefficient count fixed. Their declared results differ, and both interpretations are recorded.
+2. Resolve the final-mix coefficient-count/degree convention against the actual polynomial, where source K=58 and calculator K=59.
+3. Justify the source's smaller curve challenge degree by another construction, or adopt/derive a sound bound with an explicit interpolation witness. The conservative witnesses supplied here clear 112 raw bits but do not prove that the source's larger reported bits are theorem-backed. Failure of this sufficient test is not a lower bound on all possible interpolants.
+4. Formally connect the integer inequalities to real roots/logs, the paper's linear algebra and coding theory, the finite field/challenge distribution and Rust f64 branch decisions. At present this application is conditional and explained in the parameter report.
+5. Bind parameter tables to final keys/configuration and actual stripe counts. Assemble the complete current event budget, with recursion, transcripts and all non-WHIR terms. The Q6 conservative curve floor 113 does not instantiate the historical conditional 114-bit batching premise. Raw per-term floors do not by themselves prove a whole-protocol bit claim.
 
-**Delivered:** exact 18-word / 576-byte layout, injectivity in all bounded
-fields, word-12's 4/20/8-byte split, pool/cap lane packing, seven list tags,
-counts and record widths, and injectivity of the list-hash preimages.
-Rust encoder/decoder and reviewed Solidity numeric-adapter comparisons pass.
+## 5. Full block, builder and adversarial opening connection
 
-**Remaining:** connect these hand models to compiler/EVM semantics and actual
-upstream/downstream use; prove the seven actual list producers and hash calls
-use the modeled preimages. The differential harness covers statement bytes and
-decode behavior, not SHA-256 or the seven list implementations. Digest equality
-requires computational binding when used to identify lists. It is not an
-unconditional injectivity property of a finite hash.
+Delivered: source-directed own-before-queued selection, proof/cap/conflict branches, order-preserving selected queues, key freshness/no-duplicate facts, selected effects and numerical settlement/rate consequences. Builder cache writes derive all mathematical ancestor levels and the two-write witness root; complete record/map/order/uniqueness invariants hold from sentinel genesis through arbitrary finite fresh histories. Exact-height accepted openings now imply genuine leaf/path or a concrete encountered compression collision, and successful insertion implies fresh key or a record/path collision.
 
-## N5 — finish contract refinement (L2)
+Remaining: complete Rust `run`/`plan`/`apply` parsing and return-state correspondence, actual count-to-overflow bounds, note frontier/appends, public list/anchor/migration outputs, exact stored pre-block inputs and guest execution. The complete cache algorithm uses a mathematical level representation; Rust Vec layout and BTreeMap predecessor semantics are representation boundaries. Adversarial authentication still needs actual byte/hash correspondence and computational collision bounds. The new deterministic reduction does not establish a quantum extractor or full adversarial insertion history security.
 
-The new proofs derive pending/owed aggregates from finite individual records,
-cover successful deposit/consume/reclaim/credit/withdraw projections, prove the
-freeze cap and exodus rounded-payout bound, derive the old reserve premise,
-and cover commit/bind timing, skip/stuck arithmetic and one-time TAC supply.
-See [ROUND2_STATEMENT_CONTRACT.md](ROUND2_STATEMENT_CONTRACT.md).
+## 6. Spend AIR, trace and byte codec
 
-Next work:
+The earlier source-ordered non-chip AIR, canonical limbs/carries, integer conservation, selectors, positions, fixed layout, shape metadata and public encoding remain checked. Mathematical KoalaBear primality/no-zero-divisors remains closed.
 
-1. Link finite record indices to distinct authenticated storage keys. Pending
-   amounts are reconstructed from deposit keys; prove consumed keys name the
-   same amounts. Preserve units: pending/inChain use value units, owed/credits
-   use base units, and `UNIT = 10^10` connects them.
-2. Refine every guard, storage write and revert path of complete `land`,
-   `force`, governance and the other entry points. Model token calls,
-   reentrancy/revert atomicity, checked uint arithmetic and supported transfer
-   behavior. No new Halmos or EVM execution result is claimed here.
-3. Establish authenticated frozen-state and note/share semantics, the initial
-   `inChain = frozen pool` relation, and the actual quotient supplying accepted
-   exodus units. The scaling theorem does not prove note ownership/membership
-   or nullifier absence.
-4. Discharge source timestamp narrowing conditions (`2^40`/`2^64`), zero-sentinel
-   interpretations and positive first-commit time.
-5. Extend histories with currency-indexed physical balances or an explicit
-   one-time currency replacement. `switchTac` preserves liabilities and mints
-   exact backing, but generally changes active-token cash and cannot be the
-   old unchanged-cash `Step.other`. [FINDINGS.md](FINDINGS.md) gives the concrete
-   accounting counterexample and proposed repair.
+Still open: accepted proof to canonical satisfying trace; fixed-column/key identity; exact vendor Poseidon2 round constraints; full witness assembly and root/nullifier relation; and concrete Rust/serde/postcard decoding, variable lengths, canonical encodings, truncation and trailing-data semantics. This round does not close the requested byte-codec refinement. Existing encoding comparisons are finite executable evidence.
 
-## N6 — security formulas, resolver and composition
+## 7. L3/L4 cryptographic research
 
-**Delivered:** selected actual resolver bodies executed for four profiles over
-heights 4–26; 50 returned configurations, 138 query minima and 547 fold floors;
-kernel certificates and independent 100-digit numerical comparisons; explicit
-finite-event union theorems. The standard pinned PCS still fixes height 21.
-The generalized table has a 111-bit fold at core height 26, so a universal
-112-bit fold claim is false. See [validation/round2-security.md](validation/round2-security.md).
+The classical memo coupling and finite-count components remain available. Real memo secrecy still needs correlated-entropy/HMAC/ML-KEM/ECDH game instantiation. Application hash security needs a shared ideal-permutation treatment of `prefix8(P(x)+x)` and the duplex. Whole-tree extraction, quantum Fiat–Shamir, masking/PRG hybrids, recursion composition and wallet unlinkability remain uninstantiated research obligations. No quantum or end-to-end cryptographic security claim is made.
 
-Next work:
+## Recommended next bounded pass
 
-1. Prove the real-logarithm and positive-radical equivalence of the displayed
-   expressions and integer certificates. The algebra is documented, but the
-   real-analysis theorem is not in the Std-only project.
-2. Refine actual Rust floating-point behavior, resolver control flow and all
-   intended environment overrides. Executing unchanged bodies with explicit
-   default-only harness inputs is evidence, not a formal compiler theorem.
-3. Supply the precise corrected batching expression, arities, hypotheses and
-   proximity theorem. The public guide's rounded numbers are insufficient.
-   The example 27-event union has an explicit assumed batching floor of 114;
-   only the conditional sum and count bound are proved.
-4. Bind every component, transcript, challenge distribution and generated
-   verifier artifact to the actual protocol. Account for all required events
-   before assigning a protocol union bound. The dyadic normalization premise
-   and each per-event probability bound must be instantiated.
-5. Justify grinding credit, mask/leaf-guess entropy and nominal security
-   conventions cryptographically. A scalar count is not a simulation theorem.
-
-## N7 and L3 — cryptographic reductions
-
-The existing classical memo coupling remains a useful reduction component.
-Instantiate its actual/random-key games, side-information-conditioned guessing
-bounds, ML-KEM/ECDH reductions, common-entropy HMAC hybrids and implementation
-encoding. Its classical finite-query bound is not a QROM result.
-
-The feed-forward construction is now shared by the circuit model and research
-interfaces. Still prove ideal-permutation preimage/collision bounds with forward
-and inverse access and all uses sharing the same permutation. Proximity and
-wallet unlinkability reductions remain separate obligations. No new L3
-security reduction is delivered in this round.
-
-## L4 — quantum extraction and recursive composition
-
-Keep `WholeTreeQuantumExtractability` and `RecursiveCompositionObligation` as
-uninstantiated proposition definitions. Supply quantum game semantics, one
-efficient straightline extractor, compatible shared-oracle simulation,
-commutation losses, actual recursion graph and complete query census before
-assigning an end-to-end numerical claim. The existing composition ledger records
-the cited theorem's coefficients; it does not prove that theorem or its Tacit
-instantiation. All research assumptions remain centralized in [AXIOMS.md](AXIOMS.md).
+Run the 15 supplied symbolic checks on the pinned compiler/source and retain solver/runner versions and results. Finalize release artifacts and resolve the three parameter interpretation issues before publishing protocol-level bit figures. Then extend full block state and byte-codec correspondence, reusing the existing selector/cache/record, opening-or-collision and arithmetic lemmas.
