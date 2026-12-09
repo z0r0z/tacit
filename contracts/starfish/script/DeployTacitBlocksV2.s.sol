@@ -15,6 +15,7 @@ import {TacitV2Hasher, ITacitV2Hasher} from "../src/TacitV2Hasher.sol";
 interface IERC20Metadata {
     function symbol() external view returns (string memory);
     function decimals() external view returns (uint8);
+    function balanceOf(address who) external view returns (uint256);
 }
 
 /// CreateX, at one address on every chain: a CREATE3 deployment's address depends on its salt alone, and for a salt that starts with
@@ -258,6 +259,7 @@ contract DeployTacitBlocksV2 is Script {
             require(c.tacSalt == TAC_SALT_MAINNET, "mainnet takes the mined TAC salt");
             require(c.ops.code.length == 45, "ops multisig: not the 45-byte multisig clone");
             require(c.tac.code.length != 0, "TAC: no code");
+            require(IERC20Metadata(c.tac).decimals() == 18, "TAC: not 18 decimals");
             require(c.dai == DAI_MAINNET && c.wsteth == WSTETH_MAINNET, "mainnet takes Ethereum's own DAI and wstETH");
             _token(c.dai, "DAI");
             _token(c.wsteth, "wstETH");
@@ -297,6 +299,7 @@ contract DeployTacitBlocksV2 is Script {
         vm.stopBroadcast();
 
         verifyDeployment(c, d);
+        checkGenesis(c, d);
         console2.log("TacitBlocksV2", address(d.chain));
         console2.log("the TAC a switch would make (SWITCHED_TAC)", d.chain.SWITCHED_TAC());
         console2.log("TacitV2Boxes", address(d.boxes), "live chain", c.live);
@@ -338,7 +341,7 @@ contract DeployTacitBlocksV2 is Script {
         checkZirenKernelPlaces(c.shrink, c.places);
         checkZirenParts(c.shrink, c.places);
         verifyDeployment(c, d);
-        console2.log("every contract is the pinned code run with the inputs given, and holds them");
+        console2.log("every contract is the pinned code run with the inputs given, and holds them (its genesis storage is checked by deploy, at genesis, and not here: a CREATE3 address commits to no init code)");
     }
 
     /// @notice That what `d` names is what `c` deploys: each contract's runtime code is what its creation code (checked against
@@ -361,6 +364,7 @@ contract DeployTacitBlocksV2 is Script {
         require(d.zirenLeg.SHRINK_CODEHASH() == c.pins.zirenEntry, "Ziren leg: not the pinned entry");
         require(address(d.sp1Leg.SP1()) == address(d.sp1), "SP1 leg: not the Praxis verifier");
         require(d.sp1Leg.PROGRAM_VKEY() == c.pins.sp1Vkey, "SP1 leg: not the pinned program");
+        require(d.sp1Leg.SP1_CODEHASH() == address(d.sp1).codehash, "SP1 leg: not the verifier's code");
         TacitBlocksV2 ch = d.chain;
         require(
             ch.VERIFIER_COUNT() == 2 && ch.verifierAt(0) == address(d.zirenLeg) && ch.verifierAt(1) == address(d.sp1Leg),
@@ -383,6 +387,59 @@ contract DeployTacitBlocksV2 is Script {
         require(address(d.boxes.CHAIN()) == address(ch) && address(d.boxes.LIVE()) == c.live, "boxes: not the chain and live chain given");
         require(d.boxes.BOX_CODE_HASH() == c.code.box, "boxes: not the pinned box code");
         require(address(d.zap.CHAIN()) == address(ch) && address(d.zap.PERMIT2()) == c.permit2, "zap: not the chain and Permit2 given");
+    }
+
+    /// @notice That the chain just deployed holds exactly the storage its constructor writes, and nothing else: its first 80 storage
+    ///         slots are what they are after its constructor ran from empty (so no init code of a deployer's wrote more, as a CREATE3
+    ///         address, which depends on the salt and not the init code, would not show), it stands at genesis (no block, entry,
+    ///         deposit, credit, successor, drop or caps change), holds the caps given and no value at all. Run by `deploy`, which
+    ///         can say what the creation was; later the chain has moved on and `check` cannot.
+    function checkGenesis(Config memory c, Deployed memory d) public {
+        TacitBlocksV2 ch = d.chain;
+        require(
+            ch.height() == 0 && ch.queued() == 0 && ch.queueDone() == 0 && ch.lastTime() == 0 && ch.capsFrom() == 0 && !ch.frozen()
+                && ch.successor() == address(0) && ch.disabled() == 0 && ch.dropping() == 0 && ch.tacToken() == c.tac
+                && ch.noteRoot() == c.emptyRoot && ch.caps() == ch.capsBefore(),
+            "chain: not at genesis"
+        );
+        for (uint256 a = 1; a <= 4; ++a) {
+            bytes32 asset = bytes32(a);
+            uint256 cap = c.caps[a - 1] / ch.UNIT();
+            require(uint256(ch.capOf(asset)) == (cap > type(uint64).max ? type(uint64).max : cap), "chain: not the caps given");
+            require(ch.inChain(asset) == 0 && ch.pendingIn(asset) == 0 && ch.totalOwed(asset) == 0, "chain: holds value at genesis");
+        }
+        require(address(ch).balance == 0, "chain: holds value at genesis");
+        // the tokens' balances where they are the real ones (a test's stand-ins may not answer)
+        if (block.chainid == 1) {
+            require(
+                IERC20Metadata(c.tac).balanceOf(address(ch)) == 0 && IERC20Metadata(c.dai).balanceOf(address(ch)) == 0
+                    && IERC20Metadata(c.wsteth).balanceOf(address(ch)) == 0,
+                "chain: holds value at genesis"
+            );
+        }
+        _sameGenesisSlots(address(ch), chainInit(c, d), 80);
+    }
+
+    /// @dev That the first `n` storage slots at `at` are what the constructor in `initCode` writes when it runs there from empty
+    ///      storage: in a snapshot the slots are read, cleared, and the constructor run, then they are compared; the snapshot is
+    ///      then dropped.
+    function _sameGenesisSlots(address at, bytes memory initCode, uint256 n) internal {
+        bytes32[] memory have = new bytes32[](n);
+        for (uint256 i; i < n; ++i) {
+            have[i] = vm.load(at, bytes32(i));
+        }
+        uint256 snap = vm.snapshotState();
+        for (uint256 i; i < n; ++i) {
+            vm.store(at, bytes32(i), bytes32(0));
+        }
+        vm.etch(at, initCode);
+        (bool ok,) = at.call("");
+        bool same = ok;
+        for (uint256 i; i < n && same; ++i) {
+            same = vm.load(at, bytes32(i)) == have[i];
+        }
+        vm.revertToState(snap);
+        require(same, "chain: genesis storage is not what its constructor writes");
     }
 
     /// @notice That this compile's creation code is the pinned code (`code` in `programs/pins.json`) for every contract the
