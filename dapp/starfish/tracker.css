@@ -1,0 +1,46 @@
+/* STARFISH tracker: black panel, monospace, palette of the banner art (#e8e8e8 #39ff9c #ff2e88 #27d3ff). No libs, light. */
+.sft { --bg: #000; --fg: #e8e8e8; --dim: #7a7a7a; --ac: #39ff9c; --mg: #ff2e88; --cy: #27d3ff; --line: #262626;
+  background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; margin: 18px 0 8px; padding: 14px 16px; text-align: left; font: 12.5px/1.55 var(--mono, ui-monospace, monospace); }
+body { grid-template-rows: auto auto 1fr auto !important; grid-template-columns: minmax(0, 1fr); }
+.sft { min-width: 0; }
+.sft h3 { margin: 16px 0 6px; font: 500 11px/1.4 inherit; font-family: inherit; text-transform: uppercase; letter-spacing: .14em; color: var(--dim); }
+.sft p { margin: 4px 0; }
+.sft a { color: var(--cy); text-decoration: none; border-bottom: 1px dotted var(--cy); word-break: break-all; }
+.sft-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.sft-title { font-weight: 500; letter-spacing: .12em; color: var(--ac); }
+.sft-title::before { content: '* '; color: var(--mg); }
+.sft-badge { padding: 1px 8px; border: 1px solid var(--dim); border-radius: 3px; font-size: 11px; letter-spacing: .1em; color: var(--dim); }
+.sft-badge.ok { color: var(--ac); border-color: var(--ac); }
+.sft-badge.slow { color: var(--cy); border-color: var(--cy); }
+.sft-badge.stalled { color: var(--mg); border-color: var(--mg); animation: sft-blink 1.1s steps(2, end) infinite; }
+.sft-demo { padding: 1px 8px; background: var(--mg); color: #000; border-radius: 3px; font-size: 11px; letter-spacing: .1em; }
+.sft-note { color: var(--dim); } .sft-note.warn { color: var(--mg); }
+.sft-art { margin: 10px 0; color: var(--ac); font: inherit; white-space: pre; overflow-x: auto; text-shadow: 1px 0 var(--mg), -1px 0 var(--cy); }
+.sft-top { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin: 14px 0; }
+.sft-cell { border: 1px solid var(--line); padding: 8px 10px; }
+.sft-cell b { display: block; font-size: 18px; font-weight: 500; overflow-wrap: anywhere; }
+.sft-cell i { font-style: normal; color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .1em; }
+.sft-cell.ok b { color: var(--ac); } .sft-cell.slow b { color: var(--cy); } .sft-cell.stalled b { color: var(--mg); }
+.sft-strip { display: flex; gap: 8px; overflow-x: auto; padding: 4px 0 10px; scroll-snap-type: x proximity; }
+.sft-block { flex: 0 0 148px; scroll-snap-align: start; border: 1px solid var(--ac); padding: 8px 10px; display: flex; flex-direction: column; gap: 1px; position: relative; font-size: 11.5px; }
+.sft-block::after { content: ''; position: absolute; right: -9px; top: 50%; width: 8px; border-top: 1px dashed var(--ac); }
+.sft-block:last-child::after { display: none; }
+.sft-block:first-child { animation: sft-in .6s ease-out; }
+.sft-block b { color: var(--ac); font-size: 14px; font-weight: 500; }
+.sft-block.bad { border-color: var(--mg); } .sft-block.bad b { color: var(--mg); }
+.sft-block .dim, .dim { color: var(--dim); }
+.sft-tvl { display: grid; gap: 8px; }
+.sft-asset { display: grid; grid-template-columns: 70px 1fr; gap: 0 10px; align-items: baseline; }
+.sft-asset .bar { grid-column: 1 / 3; height: 4px; background: var(--line); position: relative; margin: 3px 0; }
+.sft-asset .bar::after { content: ''; position: absolute; inset: 0 auto 0 0; width: var(--w); background: var(--ac); }
+.sft-asset i { grid-column: 1 / 3; font-style: normal; color: var(--dim); font-size: 11px; }
+.sft-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 24px; }
+.sft p.on { color: var(--ac); } .sft p.off { color: var(--mg); }
+.sft-bounty { margin-top: 14px; padding: 8px 12px; border: 1px dashed var(--mg); }
+.sft-bounty h3 { margin-top: 2px; color: var(--mg); }
+.sft .placeholder { color: var(--mg); }
+.sft-foot { margin-top: 14px; color: var(--dim); font-size: 11px; }
+@keyframes sft-blink { 50% { opacity: .35; } }
+@keyframes sft-in { from { opacity: 0; transform: translateX(-12px); } }
+@media (prefers-reduced-motion: reduce) { .sft *, .sft *::before, .sft *::after { animation: none !important; } }
+@media (max-width: 520px) { .sft { padding: 12px; } .sft-block { flex-basis: 132px; } }
