@@ -196,17 +196,18 @@ contract DeployTacitBlocksV2Test is Test {
         d.checkCode(bad, 1);
         vm.expectRevert(bytes("TacitSeatsV2: not the pinned code"));
         d.checkCode(bad, 2);
-        vm.expectRevert(); // (the kernel list is blank until the entry is deployed: nothing deploys)
-        d.readCodePins(vm.readFile("programs/pins.json"));
+        // the entry's kernel list is pinned now: the pins read back, kernels hash included
+        string memory pinned = vm.readFile("programs/pins.json");
+        assertEq(d.readCodePins(pinned).zirenKernels, vm.parseJsonBytes32(pinned, ".code.ziren_kernels_hash"));
     }
 
-    /// The Ziren entry's places: the entry, its WHIR tail and closing module and 38 kernels, every one the deployer's salt, where
+    /// The Ziren entry's places: the entry, its WHIR tail and closing module and 40 kernels, every one the deployer's salt, where
     /// CreateX itself puts it (CreateX's code etched in), none alike or like a core place, and none mined (no leading zero bytes
     /// are required of them).
     function test_theZirenPlacesAreCreateXsAndTheDeployers() public {
         vm.etch(d.CREATEX(), vm.parseBytes(vm.readFile("test/fixtures/createx.hex")));
         DeployTacitBlocksV2.Places memory p = d.readPlaces(vm.readFile("script/create3.json"));
-        assertEq(p.zirenKernels.length, 38, "the entry's 38 kernels");
+        assertEq(p.zirenKernels.length, 40, "the entry's 40 kernels");
         assertEq(p.zirenEntry.addr, 0x00000000000142412d89F92d9bB215f96Cf8741d, "the entry's place is the one recorded");
         d.checkZirenPlaces(p, true);
         // a salt that is not the deployer's, an address that is not its salt's, a repeat
@@ -233,13 +234,13 @@ contract DeployTacitBlocksV2Test is Test {
     /// The entry given must be the entry's place and list the kernel places in order.
     function test_theZirenEntryListsTheKernelPlaces() public {
         DeployTacitBlocksV2.Places memory p = d.readPlaces(vm.readFile("script/create3.json"));
-        address[] memory ks = new address[](38);
-        for (uint256 i; i < 38; ++i) {
+        address[] memory ks = new address[](40);
+        for (uint256 i; i < 40; ++i) {
             ks[i] = p.zirenKernels[i].addr;
         }
         vm.etch(p.zirenEntry.addr, address(new KernelEntry(new address[](0))).code);
-        vm.mockCall(p.zirenEntry.addr, abi.encodeWithSignature("kernelCount()"), abi.encode(uint256(38)));
-        for (uint256 i; i < 38; ++i) {
+        vm.mockCall(p.zirenEntry.addr, abi.encodeWithSignature("kernelCount()"), abi.encode(uint256(40)));
+        for (uint256 i; i < 40; ++i) {
             vm.mockCall(p.zirenEntry.addr, abi.encodeWithSignature("kernels(uint256)", i), abi.encode(ks[i]));
         }
         d.checkZirenKernelPlaces(p.zirenEntry.addr, p);

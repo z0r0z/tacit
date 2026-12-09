@@ -6,11 +6,11 @@ description = "Runs TacitBlocks v2's block program in Ziren on blocks of real sp
 publish = false
 
 [dependencies]
-zkm-sdk = { git = "https://github.com/z0r0z/Ziren.git", rev = "c7e7058a9eb9c2dafcb6025eabe46275bc021d77" }
+zkm-sdk = { git = "https://github.com/z0r0z/Ziren.git", rev = "d0613bca0fee1d9cd85e67a8d04251a75a6a162a" }
 # The pin tool's ELF hash.
 sha2 = "0.10"
 tacit-block-v2 = { path = "../../block" }
 tacit-spend-v2 = { path = "../../spend", features = ["bench"] }
 
 [build-dependencies]
-zkm-build = { git = "https://github.com/z0r0z/Ziren.git", rev = "c7e7058a9eb9c2dafcb6025eabe46275bc021d77" }
+zkm-build = { git = "https://github.com/z0r0z/Ziren.git", rev = "d0613bca0fee1d9cd85e67a8d04251a75a6a162a" }

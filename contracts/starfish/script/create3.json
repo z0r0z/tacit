@@ -196,5 +196,13 @@
   "ZirenKernel37": {
     "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700d87df5b27e1aa4213870ec",
     "address": "0x034a4bb779a9b7446412f618e2446805e11a218a"
+  },
+  "ZirenKernel38": {
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7005f17d0ece8d4d4c5947a29",
+    "address": "0x8da09bda3538a11a8747b8e88ec948de1e5ba709"
+  },
+  "ZirenKernel39": {
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c70070828aafb0982baab8b90e",
+    "address": "0x44eb939f61387668afcb0e481ecc23971ae9d56d"
   }
 }
