@@ -1,8 +1,8 @@
 import { esc, fmtUnits, parseUnits, plain, E10 } from '/trade/util.js?cb=9c8b4133';
 import { tabKeyRead, onTabKey } from '/tab-key.js?cb=18dd5b40';
 
-const BTC_MODULE = '/trade/btc.js?cb=2c95ad16';
-const PAIR_WIRE = '/fast/pair-wire.js?cb=33be4108';
+const BTC_MODULE = '/trade/btc.js?cb=4f793dc7';
+const PAIR_WIRE = '/fast/pair-wire.js?cb=9f01dc46';
 const TETH_ID = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
 const NO_ANSWER = 'No answer just now. Nothing was sent. Try again soon.', RETRY_MS = [2000, 4000, 8000, 15000, 30000], RETRY_SHOWN = 3;
 const DEC = 8, POLL_MS = 5000, HIDDEN_POLL_MS = 20000, QUOTE_MS = 300, REFRESH_MS = 15000, MARKET_MS = 60000, PEEK_MS = 3000;
@@ -43,6 +43,7 @@ export const cleanAmt = (v) => {
 export const fmt = (v) => tidy(fmtUnits(v, DEC, DEC));
 const mostOf = (v) => { const n = BigInt(v), cut = BigInt(Math.max(0, n.toString().length - 4)); return (n / 10n ** cut) * 10n ** cut; };
 export const fmtMost = (v) => fmt(mostOf(v));
+const niceUp = (v) => { const n = BigInt(v), u = 10n ** BigInt(Math.max(0, n.toString().length - 2)); return ((n + u - 1n) / u) * u; };       // up to two significant digits: 0.0251 -> 0.026
 export const smallAmt = (v, sym) => { const n = BigInt(v); return n > 0n && n < 100000n ? (sym === 'BTC' ? `\u2248 ${n.toLocaleString('en-US')} sats` : `${tidy(fmtUnits(n, DEC, 6))} ${sym}`) : `${fmt(n)} ${sym}`; };
 const nowSecs = () => Math.floor(Date.now() / 1000);
 
@@ -425,6 +426,21 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     if (payout && L.dir === 'b2e' && L.payTo.mode !== 'private' && !L.payTo.address) return { label: 'Enter an Ethereum address', off: true };
     return { label: `Swap ${COINS[SIDES[L.dir][0]].sym} → ${COINS[SIDES[L.dir][1]].sym}`, act: 'swap' };
   }
+  // A high Bitcoin fee is a share of the amount, so a larger swap pays a smaller share. The quote names the amount at which the fee is comfortable (highFee.fairPay); that amount, made
+  // tidy, is offered as one tap when the provider takes it and the balance can pay it (the same checks as gate()), with the share it would be. Nothing is started by the tap: it only fills
+  // the amount in, and the next quote and the button say the rest.
+  function nudge(q, amount) {
+    const hf = q && q.highFee, t = termsFor(L.dir), [pk] = SIDES[L.dir], bal = balOf(pk);
+    if (!hf || !Number.isSafeInteger(hf.fairPay) || hf.fairPay <= 0 || !amount || !t || bal == null) return null;
+    const to = niceUp(hf.fairPay);
+    if (to <= amount || to < t.min || to > t.max) return null;
+    let ok;
+    if (L.dir === 'b2e') ok = to + BigInt(q.networkFeeSats ?? LOCK_GUESS_SATS) <= bal;
+    else if (fromWallet()) ok = L.pub != null && L.pub >= to + WALLET_KEEP;
+    else { const add = shield ? addUnits(to, bal) : 0n; ok = add === 0n ? to <= bal : L.pub != null && L.pub >= add + WALLET_KEEP; }
+    if (!ok) return null;
+    return { to, sym: COINS[pk].sym, quick: tidy(plain(to, DEC)), pct: ((hf.bps * Number(amount)) / Number(to) / 100).toFixed(1) };
+  }
   function pressGate(q, amount, bal) {
     if (q.blocked) return { label: 'Not at this price', off: true };
     if (q.renewed) return { label: 'Accept the new price', act: 'accept' };
@@ -621,7 +637,12 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     else if (L.qErr && !L.busy) say(esc(L.qErr), 'err');
     else if (L.q?.blocked && !L.busy) say(esc(L.q.blocked.charAt(0).toUpperCase() + L.q.blocked.slice(1) + (/[.!?]$/.test(L.q.blocked) ? '' : '.')), 'err');
     else if (gt.short && !L.busy) say(`${esc(gt.short)}${gt.alt ? ` <button class="link" type="button" data-src="${esc(gt.alt.src)}">${esc(gt.alt.text)}</button>` : ''}`, 'warn');
-    else if (L.q?.highFee && !L.q.feeAccepted && !L.q.renewed && !L.busy) { const asks = /^Accept the fee/.test(gt.label || ''); say(esc(`Network fee ≈ ${L.q.highFee.sats.toLocaleString('en-US')} sats (${(L.q.highFee.bps / 100).toFixed(1)}% of the amount).${asks ? ' Accept it, or swap more.' : ' A larger amount pays a smaller share of it.'}`), asks ? 'warn' : 'qnote'); }
+    else if (L.q?.highFee && !L.q.feeAccepted && !L.q.renewed && !L.busy) {
+      const asks = /^Accept the fee/.test(gt.label || ''), nd = nudge(L.q, amountBase()), head = `Network fee ≈ ${L.q.highFee.sats.toLocaleString('en-US')} sats (${(L.q.highFee.bps / 100).toFixed(1)}% of the amount).`;
+      const btn = (cap) => `<button class="link" type="button" data-quick="${esc(nd.quick)}">${esc(`${cap ? 'Swap' : 'swap'} ${fmt(nd.to)} ${nd.sym} instead`)}</button>`;
+      say(nd ? `${esc(head)} ${asks ? `${esc('Accept it, or')} ${btn(false)}${esc(` (fee\u00a0about\u00a0${nd.pct}%).`)}` : `${btn(true)}${esc(` for a fee of about\u00a0${nd.pct}%.`)}`}`
+        : esc(`${head}${asks ? ' Accept it, or swap more.' : ' A larger amount pays a smaller share of it.'}`), asks ? 'warn' : 'qnote');
+    }
     else if (L.cls === 'err' && !L.busy && !L.sticky) say('');
   }
 

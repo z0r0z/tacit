@@ -1,5 +1,5 @@
 // node tests/prove-chain.test.mjs -- the prove page's day figures: an address's work across the proof pool and the board, and how long a proof takes
-import { dayWorkText, dayTotals, proofSpan, cleanMiner, payPoints, payRuleText } from '../dapp/prove/chain.js';
+import { dayWorkText, dayTotals, proofSpan, cleanMiner, cleanProof, payPoints, payRuleText, standing, dayOf, streak, nodesOnline } from '../dapp/prove/chain.js';
 let fails = 0; const check = (n, c) => { console.log((c ? 'ok   ' : 'FAIL ') + n); if (!c) fails++; };
 
 const A = '0x66f5A1225e6ac772c461f2b4d8028bf9568f3db5', B = '0x9194efdf03174a804f3552f4f7b7a4bb74badb7f', a = A.toLowerCase();
@@ -52,6 +52,58 @@ const A = '0x66f5A1225e6ac772c461f2b4d8028bf9568f3db5', B = '0x9194efdf03174a804
   check('an older pool that sends no terms pays the most', payPoints(20, 900, undefined) === 20 && payPoints(20, 900, { fullSecs: null, floorSecs: null, floorPct: null }) === 20);
   check('a floor of 100 pays every proof the same', payPoints(20, 900, { ...pay, floorPct: 100 }) === 20);
   check('nothing is paid when no points are', payPoints(0, 900, pay) === null && payPoints(null, 900, pay) === null);
+}
+
+// --- the pool's two-part pay: a share at the proof, the rest when the deposit lands
+{
+  const pay = { fullSecs: 60, floorSecs: 600, floorPct: 50 };
+  check('the rule says what is paid at the proof and what waits', payRuleText(pay, 20, { pct: 25, windowSecs: 259200 })
+    === 'A proof pays up to 20 points: all of them within 60 s, down to half at 10 min and after. A quarter is paid when it is proved, the rest when its deposit lands on the pool, within 3 days.');
+  check('other shares and windows read plainly', payRuleText(pay, 20, { pct: 50, windowSecs: 43200 }).endsWith('Half is paid when it is proved, the rest when its deposit lands on the pool, within 12 hours.')
+    && payRuleText(pay, 20, { pct: 30, windowSecs: 86400 }).includes('30% is paid when it is proved') && payRuleText(pay, 20, { pct: 0, windowSecs: 86400 }).includes('None of it is paid when it is proved'));
+  check('a pool with no landing rule keeps the old line', payRuleText(pay, 20, { pct: null, windowSecs: null }) === payRuleText(pay, 20) && !payRuleText(pay, 20).includes('lands'));
+  check('a feed entry keeps what is still to come', cleanProof({ miner: A, at: 5, points: 5, pending: 15, secs: 11 }).pending === 15 && cleanProof({ miner: A, at: 5, points: 20, secs: 11 }).pending === 0);
+  check('and a bad pending is no pending', cleanProof({ miner: A, at: 5, points: 5, pending: '<b>', secs: 11 }).pending === 0 && cleanProof({ miner: A, at: 5, points: 5, pending: -4, secs: 11 }).pending === 0);
+}
+
+// --- where an address stands in a day (the board's own order)
+{
+  const day = dayTotals([{ miner: A, proofs: 3, points: 60 }, { miner: B, proofs: 5, points: 100 }, { miner: '0x' + 'cd'.repeat(20), proofs: 1, points: 20 }, { miner: '0x' + 'ef'.repeat(20), proofs: 4, points: 60 }]);
+  const mid = standing(day, A);
+  check('an address is placed by points, then proofs, among all that have work', mid.rank === 3 && mid.n === 4);
+  check('the one above it, and the points to pass it, which is one more than the gap', mid.above.rank === 2 && mid.above.need === 1 && mid.above.miner === '0x' + 'ef'.repeat(20));
+  check('and past a real gap it is one more than the gap', standing(day, '0x' + 'cd'.repeat(20)).above.need === 41 && standing(day, '0x' + 'cd'.repeat(20)).above.rank === 3);
+  check('the climb is its points against the next one\'s', standing(day, '0x' + 'cd'.repeat(20)).share === 20 / 60 && mid.share === 1);
+  const top = standing(day, B);
+  check('the leader has nothing above, and is ahead by the gap to the second', top.rank === 1 && top.above === null && top.lead === 40 && top.share === 1);
+  check('an address with no work is not placed, and the day still counts', (() => { const x = standing(day, '0x' + '12'.repeat(20)); return x.rank === null && x.n === 4 && x.above === null; })());
+  check('an address is found whichever way its capitals are written', standing(day, A.toUpperCase().replace('0X', '0x')).rank === 3);
+  check('no address, or no day, is nobody placed', standing(day, null).rank === null && standing(new Map(), A).n === 0 && standing(null, A).n === 0);
+  check('the same points and proofs keep the order the board draws', (() => { const t = dayTotals([{ miner: A, proofs: 1, points: 5 }, { miner: B, proofs: 1, points: 5 }]); return standing(t, A).rank === 1 && standing(t, B).rank === 2; })());
+}
+
+// --- days in a row: a paid day's record cut to one address, and the run counted back from today
+{
+  const rec = { record: { tally: [{ miner: A, proofs: 9, points: 80 }, { miner: B, proofs: 4, points: 20 }], credits: [{ address: a, wei: '320000000000000000' }] } };
+  check('a paid day gives an address its proofs, points and what it was credited, whatever the case of its address', (() => { const d = dayOf(rec, A.toUpperCase().replace('0X', '0x')); return d.proofs === 9 && d.points === 80 && d.wei === '320000000000000000'; })());
+  check('an address the day does not hold earned nothing that day: a record, with nothing in it', (() => { const d = dayOf(rec, '0x' + '12'.repeat(20)); return d.proofs === 0 && d.points === 0 && d.wei === '0'; })());
+  check('an answer that is not a record is null, never a day with nothing in it', dayOf(null, A) === null && dayOf({}, A) === null && dayOf({ record: { tally: 5 } }, A) === null && dayOf(rec, '') === null);
+  const days = (n) => new Map(n.map((p, i) => [100 - 1 - i, { points: p }]));   // yesterday is day 99, then 98 ...
+  check('today and the days before it with points are the run', streak(days([5, 3]), 100, true).days === 3);
+  check('a day with no points ends it', streak(days([5, 0, 7]), 100, true).days === 2);
+  check('a day not read is not a day earned', streak(days([]), 100, true).days === 1);
+  check('with nothing yet today the run is yesterday\'s and back, and it ends tonight', (() => { const s = streak(days([2, 4]), 100, false); return s.days === 2 && s.risk === true; })());
+  check('no run, no risk', (() => { const s = streak(days([0]), 100, false); return s.days === 0 && s.risk === false; })());
+  check('a run kept today is not at risk', streak(days([2]), 100, true).risk === false);
+}
+
+// --- the nodes at work now: the larger of those the page names and those the pool counts, and nothing read from rubbish
+{
+  check('with none asking, the named nodes are the count', nodesOnline(3, { asking: 0, leased: 0 }) === 3 && nodesOnline(3, null) === 3 && nodesOnline(3, {}) === 3);
+  check('hundreds asking for work are counted though three proved lately', nodesOnline(3, { asking: 700, leased: 0 }) === 700);
+  check('the leases under way are nodes too: they are not asking while they prove', nodesOnline(3, { asking: 700, leased: 4 }) === 704);
+  check('more named than the pool counts: the named are never fewer than drawn', nodesOnline(346, { asking: 5, leased: 2 }) === 346);
+  check('nothing negative, fractional or not a number is believed', nodesOnline('x', { asking: 'y', leased: -3 }) === 0 && nodesOnline(2.5, { asking: 1.5 }) === 0 && nodesOnline(-1, { asking: null, leased: undefined }) === 0);
 }
 
 console.log(fails ? `prove chain: ${fails} failed` : 'prove chain: all tests passed');

@@ -160,6 +160,24 @@ async function runSuite(label, driver) {
   await sleep(1100);
   const swept = await driver.sweepExpired();
   ok('sweepExpired reclaims rows', swept >= 1, swept);
+
+  // withJsonLock: basic read-modify-write semantics
+  await kv.delete('lock:list');
+  const v1 = await kv.withJsonLock('lock:list', [], (cur) => [...cur, 'a']);
+  ok('withJsonLock uses init when the key is absent', JSON.stringify(v1) === JSON.stringify(['a']), v1);
+  const v2 = await kv.withJsonLock('lock:list', [], (cur) => [...cur, 'b']);
+  ok('withJsonLock\'s return is stored and handed to the next call', JSON.stringify(v2) === JSON.stringify(['a', 'b']), v2);
+  ok('withJsonLock\'s result round-trips through get', JSON.stringify(await kv.get('lock:list', 'json')) === JSON.stringify(['a', 'b']));
+
+  // withJsonLock under real concurrency: N callers each appending their own id must all survive — the
+  // property a plain get()-then-put() does not have, and the one the Q-Day boards needed (see
+  // worker/src/qday-board.js). Each call goes through createKVNamespace independently, so on the pg driver
+  // this exercises N separate pool connections racing on one row, not just N promises in one queue.
+  await kv.delete('lock:race');
+  const N = 24;
+  await Promise.all(Array.from({ length: N }, (_, i) => kv.withJsonLock('lock:race', [], (cur) => [...cur, i])));
+  const raced = await kv.get('lock:race', 'json');
+  ok('withJsonLock loses nothing under concurrent callers', raced.length === N && new Set(raced).size === N, raced);
 }
 
 await runSuite('mem driver', createMemDriver());
@@ -169,7 +187,7 @@ if (process.env.TEST_DATABASE_URL) {
   const pgDriver = await createPgDriver(process.env.TEST_DATABASE_URL);
   // isolate runs: clear both namespaces' test keys
   for (const ns of ['REGISTRY_KV', 'UPLOAD_KV']) {
-    for (const prefix of ['t:', 'ttl:', 'pm:', 'pmx:', 'exp:', 'sweep:']) {
+    for (const prefix of ['t:', 'ttl:', 'pm:', 'pmx:', 'exp:', 'sweep:', 'lock:']) {
       let cur = null;
       do {
         const page = await createKVNamespace(pgDriver, ns).list({ prefix, cursor: cur });

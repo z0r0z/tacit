@@ -189,6 +189,57 @@ test('short of public ETH it unshields first, holds the shield off while it wait
   assert.equal(w.unshields.length, 1, 'unshielded once');
 });
 
+test('an unshield that lands a little under the aim (the relay took more than the margin) still goes: the swap and its gas are there, only the reserve is short', async () => {
+  const w = world({ publicWei: ETH(0.0206) });
+  assert.equal((await w.r.step()).did, 'unshielding');
+  w.publicWei = ETH(0.3196);                       // the aim was 0.32: this is what the live provider had when it stopped
+  assert.equal((await w.r.step()).did, 'sent', 'sold from what landed');
+  assert.equal(w.sent.length, 1);
+  assert.equal(w.alerts.filter((a) => a.level === 'error').length, 0);
+  // below the amount and its gas it still waits
+  const v = world({ publicWei: ETH(0.0206) });
+  await v.r.step(); v.publicWei = ETH(0.3);
+  assert.equal((await v.r.step()).did, 'waiting for the unshield');
+  assert.equal(v.sent.length, 0);
+});
+
+test('a swap that sent nothing is dropped when the holdings have come back into band: no halt, nothing sent, and the shield is no longer held off', async () => {
+  const inv = { ethWei: ETH(8), sats: Math.round(2 / MARKET * 1e8) };
+  const w = world({ publicWei: ETH(0.0206), inv });
+  assert.equal((await w.r.step()).did, 'unshielding');
+  assert.equal(w.r.holding(), true);
+  inv.ethWei = ETH(2);                              // the sides are level now (swaps of users moved them)
+  w.clock += 100;                                   // too soon: the ETH on its way would be counted as gone, so it is not looked at yet
+  assert.equal((await w.r.step()).did, 'waiting for the unshield');
+  w.publicWei = ETH(0.3189);                        // the live state: under the aim, and over the amount
+  w.clock += 1000;
+  assert.equal((await w.r.step()).did, 'dropped');
+  assert.equal(w.r.holding(), false, 'the shield takes the public ETH again');
+  assert.equal(w.r.halted(), null);
+  assert.equal(w.sent.length, 0);
+  assert.equal(w.r.info().pending, null);
+  assert.match(String(w.r.info().last.plan), /dropped/);
+  // a restart finds nothing pending and does not halt
+  const again = w.build();
+  assert.notEqual((await again.step()).did, 'halted');
+  assert.equal(again.halted(), null);
+});
+
+test('a swap whose ETH is ready but whose sides have come back is dropped before any quote is asked; one still called for goes on', async () => {
+  const kept = (clock) => ({ id: 'rebalance', v: 1, moved: '0', day: Math.floor(clock / 86400), done: 0, fresh: { next: 0 }, pending: { id: '1', dir: 'eth2btc', stage: 'send', amountWei: String(ETH(0.3)), targetPublic: String(ETH(0.32)), from: ETH_DEST, fi: null, at: clock } });
+  // the swap was started with the ETH public, and then the sides level out before it is sent (a venue that had no quote held it at this step)
+  const inv = { ethWei: ETH(2), sats: Math.round(2 / MARKET * 1e8) };
+  const w = world({ publicWei: ETH(0.4), inv });
+  w.store = kept(w.clock); w.r = w.build();
+  assert.equal((await w.r.step()).did, 'dropped');
+  assert.equal(w.sent.length, 0);
+  assert.equal(w.r.halted(), null);
+  // still eth-heavy: it sends
+  const v = world({ publicWei: ETH(0.4), inv: { ethWei: ETH(8), sats: Math.round(2 / MARKET * 1e8) } });
+  v.store = kept(v.clock); v.r = v.build();
+  assert.equal((await v.r.step()).did, 'sent', JSON.stringify(v.alerts.slice(-2)));
+});
+
 test('a quote over the cost limit is not taken; a swap busy with others, or a restart after a send that may have gone out, does not send twice', async () => {
   const dear = world({ publicWei: ETH(1), quoteOut: '700000' });
   assert.equal((await dear.r.step()).did, 'dear');

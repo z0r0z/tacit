@@ -19,6 +19,7 @@ export const API_CARRIED = [
   ['POST', /^\/confidential\/(submit|landed|arm)$/],
   ['POST', /^\/prover\/pool\/hold$/],
   ['POST', /^\/shop\/order$/],
+  ['POST', /^\/take-presig$/],          // a pre-signed take (dapp/take-presig.js), posted where the API sees the forwarder, not the poster
   ['GET', /^\/prover\/board$/],          // which prover machine takes sealed work, asked at the moment of a private buy          // a private buy's order (dapp/shop/cards-private.js): the API sees the forwarder, not the buyer
 ];
 const TOKEN = /^[0-9a-f]{12}$/;
@@ -27,6 +28,10 @@ const json = (res, code, body) => { res.writeHead(code, { 'Content-Type': 'appli
 
 // The address a token stands for: in the first 64 bits, which is what the API counts an IPv6 caller by.
 export const senderAddress = (token) => `fd00:${token.slice(0, 4)}:${token.slice(4, 8)}:${token.slice(8, 12)}::1`;
+// The Nostr road carries no sender, so a read on it is counted under an address made for that request alone (reads stay unlinkable). A request that changes
+// state (every carried method but GET) is counted under one of these few shared addresses instead, taken in turn: the API's per-sender limits (queue share,
+// submit and hold buckets, order limits) then bind the road as a whole, at this many times one sender's allowance. Taking them in turn ties no request to another.
+export const ROAD_WRITERS = ['000000000000', '000000000001', '000000000002', '000000000003'].map(senderAddress);
 
 // → (nodeReq, nodeRes, handle) => true when the request was for the gateway. `forwarders`: the addresses of the forwarders whose tokens are believed.
 export function makeApiSealed({ env = {}, secret, forwarders = [], ratePerMin = 20, log = () => {} }) {
@@ -35,12 +40,14 @@ export function makeApiSealed({ env = {}, secret, forwarders = [], ratePerMin = 
   process.env.PROXY_TRUST_KEY ||= randomBytes(24).toString('hex');
   const listed = new Set(forwarders.map((a) => String(a).trim()).filter(Boolean));
   const fromListed = (outer) => listed.has(clientIpFrom(outer, env));
-  const innerHeaders = (outer) => {
+  let writer = 0;
+  const roadSender = (method) => (method === 'GET' ? senderAddress(randomBytes(6).toString('hex')) : ROAD_WRITERS[writer++ % ROAD_WRITERS.length]);
+  const innerHeaders = (outer, { method } = {}) => {
     const token = String(outer.headers['x-tacit-sender'] || '');
-    // An envelope that came by the Nostr road (worker-relay/src/lib/evm-pool-keeper-nostr.js) has no sender at all: it is counted under an address made for it alone, and the road's own
-    // limits (a proof of work on each request, one allowance for the road) bind it.
+    // An envelope that came by the Nostr road (worker-relay/src/lib/evm-pool-keeper-nostr.js) has no sender at all: see ROAD_WRITERS for how its requests are counted. The road's own
+    // limits (a proof of work on each request, one allowance for the road) bind it too.
     const road = outer.socket?.remoteAddress === NOSTR_ROAD;
-    const ip = road ? senderAddress(randomBytes(6).toString('hex')) : fromListed(outer) && TOKEN.test(token) ? senderAddress(token) : clientIpFrom(outer, env);
+    const ip = road ? roadSender(method) : fromListed(outer) && TOKEN.test(token) ? senderAddress(token) : clientIpFrom(outer, env);
     return { 'x-tacit-proxy-key': env.PROXY_TRUST_KEY || process.env.PROXY_TRUST_KEY, 'x-tacit-forwarded-ip': ip };
   };
   // The API's handler answers by piping a response into a stream; the gateway collects an answer through writeHead/write/end. This is the stream between them.

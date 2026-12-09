@@ -763,8 +763,7 @@ node fastbridge-lp/setup.mjs</code></pre></div>
 <section class="part" id="integrate">
   <h2>Integrate</h2>
   <p>Providers answer over HTTP and through a board, and pages sign and prove on the user’s device.</p>
-  <div class="code"><pre><code>curl https://tacit-fast-board.onrender.com/ads   <span class="c"># providers' signed ads</span>
-curl https://api.tacit.finance/take-presig        <span class="c"># signed-ahead takes, for a watcher</span></code></pre></div>
+  <div class="code"><pre><code>curl https://tacit-fast-board.onrender.com/ads   <span class="c"># providers' signed ads</span></code></pre></div>
   <ul>
     <li><b>A provider:</b> <code>GET /info</code>, <code>POST /quote</code>, <code>POST /reserve</code>, <code>POST /offer</code> for BTC to ETH. <code>GET /reverse/info</code>, <code>POST /reverse/quote</code>, <code>POST /reverse/start</code> for ETH to BTC. Requests can also go through the board, sealed to the provider’s gateway key.</li>
     <li><b>The client:</b> <a href="https://github.com/src-company/tacit/blob/main/dapp/fastbridge-pair.js" target="_blank" rel="noopener noreferrer"><code>dapp/fastbridge-pair.js</code></a> is the user’s side of both directions. <a href="https://github.com/src-company/tacit/blob/main/dapp/adaptor-xswap.js" target="_blank" rel="noopener noreferrer"><code>dapp/adaptor-xswap.js</code></a> holds the terms and checks. <a href="https://github.com/src-company/tacit/blob/main/dapp/take-presig.js" target="_blank" rel="noopener noreferrer"><code>dapp/take-presig.js</code></a> makes the take signed ahead.</li>

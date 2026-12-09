@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- One page, one inline module. The module's sha256 is pinned in script-src (build/build.mjs recomputes it and
      the ?cb= tokens on every build), so nothing else can run on this origin from here. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-8iC5qjWY33tDrp9P5nHNGENtMhAtBWshJmZQorhZXTg=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' http://*.onion https://api.0xbow.io https://api.routescan.io https://fastrelay.xyz https://v1.privacypools.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://aggregator-api.kyberswap.com https://tacit-points.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://ethereum-rpc.publicnode.com https://mainnet.gateway.tenderly.co https://eth.drpc.org https://1rpc.io https://rpc.flashbots.net https://mainnet.base.org https://base-rpc.publicnode.com https://base-mainnet.public.blastapi.io https://base.drpc.org https://rpc.mainnet.chain.robinhood.com https://robinhood.drpc.org https://robinhood-rpc.publicnode.com https://tacit-evm-pool-keepers.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://public.pimlico.io https://api.candide.dev https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-4b/RYE/qZD1NnwOGbMZ5VKtSHAaPizKmBOU9CNGjRuo=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' http://*.onion https://api.0xbow.io https://api.routescan.io https://fastrelay.xyz https://v1.privacypools.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://aggregator-api.kyberswap.com https://tacit-points.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://ethereum-rpc.publicnode.com https://mainnet.gateway.tenderly.co https://eth.drpc.org https://1rpc.io https://rpc.flashbots.net https://mainnet.base.org https://base-rpc.publicnode.com https://base-mainnet.public.blastapi.io https://base.drpc.org https://rpc.mainnet.chain.robinhood.com https://robinhood.drpc.org https://robinhood-rpc.publicnode.com https://tacit-evm-pool-keepers.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://public.pimlico.io https://api.candide.dev https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
@@ -31,6 +31,7 @@
 <link rel="modulepreload" href="/evm-wallet.js?cb=997f4b15">
 <link rel="modulepreload" href="/identity-message.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
+<link rel="modulepreload" href="/deposit-pause.js">
 <link rel="modulepreload" href="/walletconnect.js?cb=4740866f">
 <link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/tacit-address.js">
@@ -42,7 +43,7 @@
 <link rel="modulepreload" href="/json-rpc.js">
 <link rel="modulepreload" href="/rpc-pace.js">
 <link rel="modulepreload" href="/evm-pool-tokens.js?cb=16e0e196">
-<link rel="modulepreload" href="/private-route.js?cb=6c16db65">
+<link rel="modulepreload" href="/private-route.js?cb=9a20546c">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <!-- preload:end -->
 <!-- The first reads go to these four: their connections open while the modules load. -->
@@ -308,7 +309,10 @@ input::placeholder { color: var(--mute); opacity: 1; }
 .addr { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; background: var(--field); border: 1px solid var(--hair); border-radius: 14px; }
 .addr code { flex: 1; min-width: 0; font: 400 12.5px/1.5 var(--mono); overflow-wrap: anywhere; word-break: break-all; }
 .addr .link { flex: none; }
-.blk + .blk { margin-top: 18px; }
+.blk + .blk, #f-up + .blk { margin-top: 18px; }
+.otwhy { margin: 4px 0 0; font-size: 13px; }
+.otwhy summary { cursor: pointer; color: var(--mute); width: max-content; }
+.otwhy .note { margin-top: 6px; }
 .blk > .lbl:first-child { margin-top: 0; }
 .callout { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; margin: 14px 0 0;
   font-size: 12.5px; background: var(--field); border-left: 2px solid var(--orange); border-radius: 0 10px 10px 0; }
@@ -984,6 +988,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <script type="module">
 import { secp, keccak_256, sha256, hmac, bytesToHex, hexToBytes, concatBytes } from '/vendor/tacit-deps.min.js';
 import { ETH_NODES, BASE_NODES, ROBINHOOD_NODES } from '/eth-nodes.js';
+import { assertNotPausedDeposit, DEPOSITS_PAUSED } from '/deposit-pause.js';
 import { prfBytesToScalar, prfLogin, prfRegister, loadPrfMap, savePrfMap, isPasskeyAvailable } from '/prf-wallet.js';
 import { knownWallets } from '/tacit-wallet-known.js?cb=ec5b5193';
 import { makeEvmWallet, declinedWords } from '/evm-wallet.js?cb=997f4b15';
@@ -997,7 +1002,7 @@ import { addressId } from '/address-id.js?cb=01f14d36';
 import { addrView } from '/address-view.js?cb=58dd4914';
 import { qrSvg as qrMarkup } from '/qr.js?cb=7ca24213';
 import { keeperIdOf, KEEPERS as POOL_KEEPERS } from '/evm-pool-tokens.js?cb=16e0e196';
-import { keeperFetch, rpcFetch, walletRpcFetch, bundlerFetch, poolHistory, available as routeAvailable, enabled as routeOn, listRelays, setRouteEndpoints } from '/private-route.js?cb=6c16db65';
+import { keeperFetch, rpcFetch, walletRpcFetch, bundlerFetch, poolHistory, available as routeAvailable, enabled as routeOn, listRelays, setRouteEndpoints } from '/private-route.js?cb=9a20546c';
 globalThis.__tacitBundlerFetch ||= bundlerFetch();
 import { signBoxSync as signBox, boxSigOk as boxRecordOk } from '/box-record.js?cb=c66c8473';
 import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyWatch } from '/tab-key.js?cb=18dd5b40';
@@ -1005,7 +1010,7 @@ import { keptRoot, keepRoot, dropRoot } from '/tacit-chain-root.js';
 
 if (!secp.etc.hmacSha256Sync) secp.etc.hmacSha256Sync = (k, ...m) => hmac(sha256, k, concatBytes(...m));
 // preload-later:begin
-for (const u of ["/evm-pool-zk.js","/btc-pool-zk.js","/amm-bjj.js","/evm-pool-wallet.js?cb=05d0702b","/btc-shielded-pool.js","/vendor/tacit-poseidon.min.js","/btc-pool-zk-boundary.js","/amm-sigma.js","/bulletproofs.js","/bulletproofs-plus.js","/evm-pool-scan.js","/stealth-withdraw.js","/evm-pool-open-relays.js","/evm-pool-gateway.js","/evm-pool-zk-prover.js?cb=00ff69c2"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
+for (const u of ["/evm-pool-zk.js","/btc-pool-zk.js","/amm-bjj.js","/evm-pool-wallet.js?cb=fed3dd7e","/btc-shielded-pool.js","/vendor/tacit-poseidon.min.js","/btc-pool-zk-boundary.js","/amm-sigma.js","/bulletproofs.js","/bulletproofs-plus.js","/evm-pool-scan.js","/stealth-withdraw.js","/evm-pool-open-relays.js","/evm-pool-gateway.js","/evm-pool-zk-prover.js?cb=00ff69c2"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
 
 const POOL = '0x000000c2A20657CE25f2Ba99737933D031AFBEE9', ROUTER = '0x0000006C96Afa6f1cD4DF8FE19bc0d8B6A6Cd7B5';
@@ -1228,7 +1233,7 @@ function sayLive(el, view) {
 
 const mods = lazy(async () => {
   const [zkm, wm, gw, pm, pos] = await Promise.all([
-    import('/evm-pool-zk.js'), import('/evm-pool-wallet.js?cb=05d0702b'), import('/evm-pool-gateway.js'),
+    import('/evm-pool-zk.js'), import('/evm-pool-wallet.js?cb=fed3dd7e'), import('/evm-pool-gateway.js'),
     import('/evm-pool-zk-prover.js?cb=00ff69c2'), import('/vendor/tacit-poseidon.min.js'),
   ]);
   const PO = { 2: pos.poseidon2, 3: pos.poseidon3, 4: pos.poseidon4, 5: pos.poseidon5, 7: pos.poseidon7 };
@@ -1419,7 +1424,7 @@ async function prove(input) {
 const warm = () => { if (!navigator.connection?.saveData) prover().catch(() => {}); };
 const warmIfSaved = () => { if (PROVER.cached) (globalThis.requestIdleCallback || setTimeout)(warm); };
 
-const S = { key: null, keys: null, wallet: null, provider: null, chain: chainOf(readJson(CHAIN_PREF)) || CHAINS[0], tab: 'deposit', depMode: 'wallet', dest: 'addr', busy: 0, chainOnly: false };
+const S = { key: null, keys: null, wallet: null, provider: null, chain: chainOf(readJson(CHAIN_PREF)) || CHAINS[0], tab: DEPOSITS_PAUSED ? 'send' : 'deposit', depMode: 'wallet', dest: 'addr', busy: 0, chainOnly: false };
 const KEPT = { on: !!tabKeyRead(), opening: false };
 // The pool mode of Deposit is off until switched on: open the page once with ?pool=1 (?pool=0 turns it off again).
 const POOL_ON = (() => {
@@ -1463,7 +1468,7 @@ function otherWallet() { return knownWallets(KNOWN_IDS).other; }
 const viaText = (k) => ({ eth: `Ethereum ${short(k.address || '')}`, btc: `Bitcoin ${short(k.address || '', 6)}`, ext: `a key funded by ${short(k.address || '', 6)}`,
   passkey: `passkey “${k.label || 'Tacit'}”`, local: 'the key saved in this browser', key: 'a pasted key' })[k.mode] || 'your wallet';
 
-const TACIT_URL = '/tacit.js?cb=3bd2b968';
+const TACIT_URL = '/tacit.js?cb=a098d92e';
 const SHARED_NET = 'tacit-network-v1', PREV_NET = 'tacit-pay-prev-net-v1';
 const SHARED_WALLET_KEYS = ['tacit-eth-identity', 'tacit-btc-identity', 'tacit-active-mode-v1', 'tacit-ext-mode-v1', 'tacit-ext-state-v1',
   ...['mainnet', 'signet'].flatMap((n) => [`tacit-eth-identity:${n}`, `tacit-btc-identity:${n}`, `tacit-active-mode-v1:${n}`])];
@@ -1771,6 +1776,7 @@ async function ensureChain(id) {
 // A send through the wallet, with what the page asked for and the nonce the wallet most likely used noted (activity.js sendGuess): where no node holds the transaction (a wallet on a
 // private mempool) a speed-up can still be followed from it.
 async function walletSend(c, tx) {
+  assertNotPausedDeposit(tx);
   const A = await import('/activity.js').catch(() => null), ask = () => S.provider.request({ method: 'eth_sendTransaction', params: [tx] });
   return A?.sendGuess ? A.sendGuess({ read: await rpcOn(c), request: ask, from: tx.from, to: tx.to, value: tx.value ? BigInt(tx.value) : 0n, data: tx.data || '0x' }) : ask();
 }
@@ -1791,7 +1797,7 @@ const PSW = { w: null, n: 0, wait: new Map() };
 function pswDrop() { PSW.w?.terminate(); PSW.w = null; for (const f of PSW.wait.values()) f({ ok: false }); PSW.wait.clear(); }
 function pswWorker() {
   if (PSW.w) return PSW.w;
-  try { PSW.w = new Worker('/evm-pool-sync-worker.js?cb=87632581', { type: 'module' }); } catch { return null; }
+  try { PSW.w = new Worker('/evm-pool-sync-worker.js?cb=de71e4f7', { type: 'module' }); } catch { return null; }
   PSW.w.onmessage = (e) => PSW.wait.get(e.data?.id)?.(e.data);
   PSW.w.onerror = pswDrop;
   return PSW.w;
@@ -1866,7 +1872,7 @@ function backfillChain(c) {
     syncChain(c, true).then(() => historyOf(c, true));
   });
 }
-const sealing = lazy(() => import('/evm-pool-wallet.js?cb=05d0702b'));
+const sealing = lazy(() => import('/evm-pool-wallet.js?cb=fed3dd7e'));
 // `whole`: a state that held the whole history is read whole again, in the worker, before a wallet is made from it (syncInWorker, walletOn), and the
 // balance it showed stays on screen, as older history being read, until then; without it the new state begins at a catch-up point.
 async function freshWallet(c, whole = false) {
@@ -2688,11 +2694,12 @@ async function poolKept(c, q) {
   return q.deep;
 }
 async function poolKeep(c, q, v) {
-  if (q.deep && q.deep.through >= v.through) return;
+  if (q.deep && (q.deep.through >= v.through || q.deep.ins.length > v.ins.length)) return;
   q.deep = v;
   if (await idbPut(poolKey(c), v)) writeJson(poolKey(c), null); else writeJson(poolKey(c), v);
 }
-const poolShow = (q, v, tip) => { if (!q.v || q.v.through <= tip) Object.assign(q, { v, at: Date.now() }); };
+// deposits only add up: a view built from less of the chain (a part of the history) never replaces one that counted more, so the privacy note's count cannot drop
+const poolShow = (q, v, tip) => { if (!q.v || (q.v.through <= tip && v.ins.length >= q.v.ins.length)) Object.assign(q, { v, at: Date.now() }); };
 function poolStats(c) {
   const q = poolq(c);
   if (q.p) return q.p;
@@ -2897,7 +2904,7 @@ function switchChain(c, tab = null) {
   if (!c) return;
   S.chain = c; writeJson(CHAIN_PREF, c.chainId);
   if (S.tok && S.tok.chain !== c) { S.tok = null; writeJson(TOK_PREF, null); dropAmounts(); }
-  if (tab) S.tab = tab;
+  if (tab) S.tab = DEPOSITS_PAUSED && tab === 'deposit' ? 'send' : tab;
   if (S.dest !== 'addr' && c.chainId !== 1) S.dest = 'addr';
   say($('#status'), '');
   renderApp();
@@ -2973,7 +2980,7 @@ function paintBal() {
   const v = st.bal != null ? ethDown(st.bal) : st.last != null ? html`<span class="stale">${ethDown(st.last)}</span>` : null;
   const re = st.err ? 'retry' : st.bal != null ? 'refresh' : null;
   keepFocus(el, () => mountOnce(el, html`<span class="pair"><svg class="tk md" aria-hidden="true"><use href="#tk-eth"/></svg><svg class="tk md" aria-hidden="true"><use href="#tk-peth"/></svg></span>
-    <div><div class="v num">${v ?? (st.err ? html`<span class="err">—</span>` : html`<span class="sk" style="--w:8ch"></span>`)}</div><div class="u">ETH, private on ${cname(c)}${st.behind && v != null ? ' · reading older history' : ''}${st.err && v == null ? html` · <span class="err">${errText(st.err)}</span>` : ''}</div></div>
+    <div><div class="v num">${v ?? (st.err ? html`<span class="err">—</span>` : html`<span class="sk" style="--w:8ch"></span>`)}</div><div class="u">ETH, private on ${cname(c)}${st.behind && v != null ? html` · <span class="spin" aria-hidden="true"></span><span title="This device reads the pool’s history from its start once. Payments older than where it began show as it reaches them, so the balance may still go up.">loading older payments</span>` : ''}${st.err && v == null ? html` · <span class="err">${errText(st.err)}</span>` : ''}</div></div>
     <div class="side">${re ? html`<button class="link" type="button" id="bal-re" ${S.busyChain === c.chainId ? 'disabled' : ''} ${REFRESHING.has(c.chainId) ? html`aria-disabled="true"` : ''}>${re}</button>` : 'loading…'}</div>`));
   const b = $('#bal-re');
   if (b) b.onclick = () => {
@@ -2982,7 +2989,7 @@ function paintBal() {
     syncChain(c, true).finally(() => { REFRESHING.delete(c.chainId); paintBal(); });
   };
 }
-const TABS = [['deposit', 'Deposit'], ['send', 'Send'], ['withdraw', 'Withdraw'], ['receive', 'Receive']];
+const TABS = [['deposit', 'Deposit'], ['send', 'Send'], ['withdraw', 'Withdraw'], ['receive', 'Receive']].filter(([k]) => !(DEPOSITS_PAUSED && k === 'deposit'));
 function renderApp() { paintProof(); paintGift(); paintReq(); paintDue(); paintChains(); paintBal(); renderTabs(); renderForm(); $('#points').hidden = linkOnly() || !!S.tok; }
 const linkOnly = () => !S.key && !!(GIFT.v || REQ.v);
 function renderTabs() {
@@ -3284,7 +3291,7 @@ let poolP = null, poolFor = null;
 function poolPanel() {
   if (poolFor !== S.key.pubHex) { poolP = null; poolFor = S.key.pubHex; }
   return (poolP ||= (async () => {
-    const ui = await import('/assoc-pool-ui.js?cb=e471a29d'), c = CHAINS[0], call = await rpcOn(c);
+    const ui = await import('/assoc-pool-ui.js?cb=bb0c7f15'), c = CHAINS[0], call = await rpcOn(c);
     return ui.makeAssocPanel({
       html, mount, copy, toast, fmt, parseUnits, short, amountField,
       tacitPriv: hexToBytes(S.key.priv),
@@ -3336,7 +3343,7 @@ async function largeWithdraw(c, onNotes) {
   const host = $('#lg-wd');
   if (!host) return null;
   try {
-    const m = await import('/fixed-pool-pay.js?cb=014b34b8');
+    const m = await import('/fixed-pool-pay.js?cb=78197a69');
     if (!host.isConnected) return null;
     const ctl = m.attachWithdraw({
       host, chain: c, store: kv, workerUrl: '/fixed-pool-worker.js?cb=2999c092',
@@ -3353,7 +3360,7 @@ async function largeIntake(c) {
   const host = $('#lg-in');
   if (!host) return null;
   try {
-    const m = await import('/fixed-pool-pay.js?cb=014b34b8');
+    const m = await import('/fixed-pool-pay.js?cb=78197a69');
     if (!host.isConnected) return null;
     return m.attachIntake({
       host, chain: c, store: kv,
@@ -3376,7 +3383,7 @@ async function largeCards(c, amountInput, hooks) {
   const host = $('#lg-split'), notesHost = $('#lg-notes');
   if (!host || !notesHost) return;
   try {
-    const m = await import('/fixed-pool-pay.js?cb=014b34b8');
+    const m = await import('/fixed-pool-pay.js?cb=78197a69');
     if (!host.isConnected) return;
     m.attach({
       host, notesHost, amountInput, chain: c, store: kv, workerUrl: '/fixed-pool-worker.js?cb=2999c092',
@@ -3397,7 +3404,7 @@ async function largeName(c, W) {
   const host = $('#lg-name');
   if (!host || !S.key || !S.keys) return;
   try {
-    const m = await import('/fixed-pool-pay.js?cb=014b34b8');
+    const m = await import('/fixed-pool-pay.js?cb=78197a69');
     if (!host.isConnected) return;
     m.attachName({
       host, account: () => S.wallet, shownBox: () => W.receiveBox, ownPool: () => S.key.bp,
@@ -3509,6 +3516,10 @@ function formDeposit(f) {
       if (!wbEl?.isConnected) return;
       wb = BigInt(b); wbEl.textContent = fmt(wb, 18, 4, true); maxOff(mx, null); FORM.check?.();
     }).catch(() => { if (wbEl?.isConnected) { wbEl.textContent = '—'; maxOff(mx, `Could not read your wallet’s balance on ${c.full}`); } });
+    // what a wallet needs left for a deposit's own fee (one deposit's gas, 700k, at the gas price now; the set sum elsewhere): a typed amount that leaves less
+    // is refused by the wallet ("insufficient funds") after it was proved, so the form says so first
+    let feeKeep = c.chainId === 1 ? null : c.gasReserve;
+    if (S.wallet && c.chainId === 1) rpcApart(c).then((r) => r('eth_gasPrice')).then((g) => { feeKeep = 700000n * BigInt(g); FORM.check?.(); }, () => {});
     // Ethereum: Max leaves twice a deposit's gas (700k) at the gas price now; the other chains keep their set sum, since most of their fee is the data posted to Ethereum, which their own gas price does not show
     mx?.addEventListener('click', async () => {
       if (wb == null) return;
@@ -3517,6 +3528,26 @@ function formDeposit(f) {
     });
     const R = receipt(rc);
     FORM.check = () => { check(); R.done(); };
+    // A plain deposit's proof is made ahead (wallet.prepareDeposit) once the amount has stood still a moment, so pressing Deposit goes straight to the wallet: the
+    // deposit of that amount takes it while the pool's head has not moved, and proves its own otherwise. One at a time, the latest amount; nothing is sent.
+    // Only where proving costs little: not on a phone or tablet (a touch screen as the main pointer), not with Data Saver on, not with under four cores, and not on
+    // battery when the browser says it is; the amount must also stand still for 3 s. Elsewhere the proof is made when Deposit is pressed, as before.
+    let prepT = 0;
+    const aheadOk = () => {
+      try {
+        if (matchMedia?.('(pointer: coarse)').matches || navigator.connection?.saveData || (navigator.hardwareConcurrency || 0) < 4) return false;
+      } catch { return false; }
+      return true;
+    };
+    const prepAhead = (a) => {
+      clearTimeout(prepT);
+      if (!aheadOk()) return;
+      prepT = setTimeout(async () => {
+        if (S.busy || !amt.isConnected || parseUnits(amt.value) !== a) return;
+        try { const b = await navigator.getBattery?.(); if (b && !b.charging) return; } catch { }
+        walletOn(c).then((W2) => W2.prepareDeposit?.(a)).catch(() => {});
+      }, 3000);
+    };
     const check = () => {
       if (!S.wallet) { go.disabled = false; return; }
       const a = parseUnits(amt.value), raw = toEl.value.trim();
@@ -3539,9 +3570,10 @@ function formDeposit(f) {
           <p class="note">Sold for ETH and deposited in one transaction; any ETH the sale makes over the deposit goes back to your wallet. Your wallet asks to let the deposit take this ${t.s} first, unless it already may.</p>`);
       }
       if (a && wb != null && a > wb) { say_(html`<p class="note err" role="alert">More than your wallet holds on ${c.full}.</p>`); go.disabled = true; }
+      else if (a && wb != null && feeKeep != null && a + feeKeep > wb) { say_(html`<p class="note err" role="alert">Leave about ${fmt(feeKeep, 18, 6)} ETH in your wallet for the network fee: deposit up to ${fmt(wb > feeKeep ? wb - feeKeep : 0n, 18, 6)} ETH, or press Max.</p>`); go.disabled = true; }
       else if (a && dto?.bp) say_(html`${kvRow('To', html`${dto.label ? `${dto.label} → ` : ''}${viewAddr(dto.bp, 8)}`)}${dto.id ? kvRow('ID', dto.id) : ''}${kvRow('Into their private balance', html`${fmt(a, 18, 6)} ETH on ${cname(c)}`)}${kvRow('Relay fee', 'none · your wallet pays the network fee')}${pointsRow(a)}${split ? html`<p class="note">Whole notes are for your own balance. Clear “To” to deposit this amount as notes and the rest.</p>` : ''}`);
       else if (a && split && !raw) say_(html`${kvRow('Relay fee', 'none · your wallet pays the network fees')}${split.remainder ? pointsRow(split.remainder) : ''}`);
-      else if (a) say_(html`${kvRow('Into your private balance', `${fmt(a, 18, 6)} ETH`)}${kvRow('Relay fee', 'none · your wallet pays the network fee')}${pointsRow(a)}`);
+      else if (a) { prepAhead(a); say_(html`${kvRow('Into your private balance', `${fmt(a, 18, 6)} ETH`)}${kvRow('Relay fee', 'none · your wallet pays the network fee')}${pointsRow(a)}`); }
       go.textContent = !S.wallet ? 'Connect wallet' : dto?.bp ? 'Deposit to them privately' : split && !raw ? split.label : 'Deposit privately';
     };
     go.onclick = () => {
@@ -4161,17 +4193,65 @@ function formWithdraw(f) {
       ${chainShown(CHAINS[2]) ? html`<button type="button" role="tab" id="dest-4663" data-dest="4663" aria-selected="${l2?.chainId === 4663 ? 'true' : 'false'}" tabindex="${l2?.chainId === 4663 ? '0' : '-1'}" aria-label="Your Robinhood Chain balance" title="Your Robinhood Chain balance">${cname(CHAINS[2], true)}</button>` : ''}
     </div>` : ''}
     ${l2 ? '' : html`<div class="lbl"><span>To</span>${S.wallet ? html`<button type="button" id="f-me">My wallet</button>` : ''}</div>
-      <div class="amt text"><input id="f-wto" placeholder="0x… or name.wei, a fresh address" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" autocapitalize="off" spellcheck="false" aria-label="Recipient address"></div>`}
+      <div class="amt text"><input id="f-wto" placeholder="${S.oneTime && c.chainId === 1 ? 'st:eth:… or an 0x address that registered one' : '0x… or name.wei, a fresh address'}" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" autocapitalize="off" spellcheck="false" aria-label="Recipient address"></div>
+      ${c.chainId === 1 ? html`<label class="chk" id="f-otl"><input type="checkbox" id="f-ot"${S.oneTime ? ' checked' : ''}>Withdraw to a one-time address (ERC-5564). The amount and time stay public.</label>
+      <details class="otwhy"><summary>What is this?</summary><p class="note">A one-time address is a fresh Ethereum address made for this payment alone from the recipient’s st:eth: address. Only their key can find it and spend from it, so nobody watching the chain can tell the payment went to them, and two payments to them are not linked. They find it in Private receive on tacit.finance, and anyone can make a st:eth: address there or on Receive here.</p></details>
+      <p class="note" id="f-othint" hidden>This name has a one-time address. <button class="link" type="button" id="f-otuse">Pay it there instead</button></p>` : ''}`}
     ${amountField('f-wamt', 'Amount', html`<button type="button" id="f-max">Max</button>`)}
     ${!l2 && c.chainId === 1 ? html`<div class="lbl" id="f-woutrow"><span>Receive as<select id="f-wout" aria-label="Receive as"><option value="">ETH</option></select></span></div>` : ''}
-    ${l2 ? '' : routeSeg(tab, quoteFee(c))}
+    ${l2 ? '' : routeSeg(tab, S.oneTime && c.chainId === 1 ? null : quoteFee(c))}
     <div class="rcpt" id="f-rcpt" role="status" hidden></div>
     <button class="btn" type="button" id="f-go" aria-describedby="f-rcpt" disabled>${l2 ? `Move to ${l2.full}` : 'Withdraw'}</button>
     <p class="note">${l2 ? `Moves ETH over ${l2.full}’s canonical bridge into your private balance there, usually within minutes. The move, its amount and your deposit address there show on Ethereum; which of your notes paid does not.`
+      : S.oneTime && c.chainId === 1 ? html`The amount and the fresh address it lands at show on chain, ${routeNote(tab, 'but nothing links them to you or to the recipient’s own address.', 'and so does your wallet as the sender; nothing links the address to the recipient’s own.')}`
       : html`The address and the amount show on chain, ${routeNote(tab, 'but nothing links them to you, and the relay cannot change them.', 'and so does your wallet as the sender.')}`}</p>${wdOn ? html`<div id="lg-wd"></div><div id="lg-in"></div>` : ''}`);
   wireRoute(f, tab);
   $$('[data-dest]', f).forEach((b) => b.onclick = () => { S.dest = b.dataset.dest; renderForm(); if (S.dest !== 'addr') bridgeQuote(S.dest); });
   const to = $('#f-wto'), amt = $('#f-wamt'), go = $('#f-go'), rc = $('#f-rcpt');
+  // A one-time address (dapp/pay-stealth.js; Ethereum): a st:eth: meta-address, or an 0x address with the option on that registered one (ERC-6538), is paid by the
+  // wallet's withdrawStealth: one withdraw-and-call whose escrow pays a fresh address and announces it, so the recipient's own address is not linked to it.
+  if (c.chainId === 1 && !l2) loadOneTime();
+  const otBox = $('#f-ot');
+  if (otBox) otBox.onchange = () => { S.oneTime = otBox.checked; S.oneAuto = false; renderForm(); };      // a click is the reader's own choice
+  $('#f-otuse')?.addEventListener('click', () => { S.oneTime = true; S.oneAuto = false; renderForm(); });
+  const oneOn = () => !!S.oneTime && c.chainId === 1;
+  const oneWay = () => (!l2 && OT ? OT.oneTimeWay(wto(to), oneOn()) : null);
+  const oneFee = () => (routeOf(tab) !== 'relay' ? 0n : OTQ.chain === c.chainId ? OTQ.fee : null);
+  // an 0x address's registration (dapp/pay-stealth.js `registrations`): trusted for a minute, and kept on the form while it is read again; the Withdraw click reads it anew
+  const oneReg = (raw) => OTQ.reg.get(`${c.chainId}:${lc(raw)}`, () => rpcOn(c).then((rpc) => OT.lookupTarget(raw, rpc)));
+  // the relay's fee for the gas a one-time withdrawal needs (more than an ordinary one: the escrow makes two calls), read again after 45 s, or 10 s after a failure
+  const oneQuote = () => {
+    const q = OTQ;
+    if (q.busy || routeOf(tab) !== 'relay' || !relayUp()) return;
+    if (q.chain === c.chainId && q.at && Date.now() - q.at < (q.failed ? 10_000 : 45_000)) return;
+    q.busy = true;
+    walletOn(c).then((W) => W.spendQuote(OT.ONE_TIME_GAS)).then(
+      (x) => Object.assign(q, { fee: x?.fee != null ? BigInt(x.fee) : null, failed: x?.fee == null, at: Date.now(), chain: c.chainId }),
+      () => Object.assign(q, { fee: null, failed: true, at: Date.now(), chain: c.chainId }),
+    ).finally(() => { q.busy = false; FORM.check?.(); if (q.failed) setTimeout(() => FORM.check?.(), 10_100); });
+  };
+  const oneCheck = (says, raw, a, fee, bal, bad) => {
+    if (says.err) return bad(says.err);
+    if (says.wait || says.note) return R.set(html`<p class="note">${says.wait || says.note}</p>`);
+    // a pasted meta-address is a one-time payment whatever the option says: the option follows it, so the form reads as what it does (and leaves with it: see check())
+    if (!S.oneTime) queueMicrotask(() => { if (!S.oneTime && !S.busy) { S.oneTime = true; S.oneAuto = true; renderForm(); } });
+    go.textContent = 'Withdraw to a one-time address';
+    $('#f-max').hidden = false;
+    oneQuote();
+    if (!a) return;
+    if (fee == null) return R.set(html`<p class="note">${relayUp() ? 'Reading the relay’s fee…' : 'The relay can’t take this one right now. Send it from your wallet instead, or try again in a moment.'}</p>`);
+    const cap = atCap(fee), plan = spendPlan(a, cap), self = routeOf(tab) === 'wallet';
+    if (bal != null && !plan) return bad(tooSpread(a, cap) ? spreadText(c, cur(), maxSpend(cap, 0n), 'Withdraw up to') : 'More than your private balance covers with the fee.');
+    const change = bal != null && plan ? bal - plan.total : null, name = wtoName(to) || nameFor(raw);
+    R.set(html`${kvRow('To', says.ok === 'meta' ? html`<span class="mono">${OT.metaShort(raw)}</span>` : html`${name ? html`${name} ` : ''}<span class="mute">${short(raw)}</span>`)}
+      ${kvRow('They get', html`${fmt(a, 18, 6)} ETH at a fresh one-time address`)}
+      ${feeRow(fee, self)}
+      ${mergeRow(fee, plan?.merges, self)}
+      ${change != null ? keptRow(change, fee) : ''}
+      ${privacyView(c, a, null, self ? 'self' : null)}
+      <p class="note">${OT.WORDS.how} They find it in <a href="/#private-receive">Private receive</a> on tacit.finance.</p>`);
+    go.disabled = false;
+  };
   // Receive as a token (Ethereum): the withdrawal's ETH is sold through zRouter in the same transaction, paying the token to the address (dapp/pay-with.js)
   const outSel = $('#f-wout');
   let outToks = [], wq = { key: '', q: null, fee: null, busy: false, failed: false, at: 0 }, wqT = 0;
@@ -4200,9 +4280,9 @@ function formWithdraw(f) {
   };
   // whole notes in the large pools: an amount of a whole note or more takes these first, the rest comes from the private balance
   let wd = null, wdPlan = null, wdWarn = null, wdList = [], wdFeePct = MAX_NOTE_FEE_PERCENT;
-  const notesFor = (a) => (!l2 && !outTok() && wdPlan && wdList.length && a ? wdPlan(a, wdList.map((x) => x.den)) : null);
+  const notesFor = (a) => (!l2 && !outTok() && !oneWay() && wdPlan && wdList.length && a ? wdPlan(a, wdList.map((x) => x.den)) : null);
   $('#f-me')?.addEventListener('click', () => { to.value = S.wallet; to.dispatchEvent(new Event('input')); });
-  const feeNow = () => (l2 ? (BRIDGE_Q.fee[S.dest] ?? null) : relayFee(tab));
+  const feeNow = () => (l2 ? (BRIDGE_Q.fee[S.dest] ?? null) : oneWay() ? oneFee() : relayFee(tab));
   const prepay = () => (l2 ? BRIDGE_Q.prepay[S.dest] || 0n : 0n);
   $('#f-max').onclick = () => {
     const fee = feeNow(); if (fee == null || cur().bal == null) return;
@@ -4221,8 +4301,20 @@ function formWithdraw(f) {
     maxOff($('#f-max'), l2 && fee == null ? 'Max fills in once the relay’s fee for the move is read' : maxWhy(fee, bal));
     go.disabled = true; go.textContent = l2 ? `Move to ${l2.full}` : 'Withdraw';
     const bad = (t) => R.set(html`<p class="note err" role="alert">${t}</p>`);
+    // the option a pasted meta-address ticked goes when the meta leaves the field (part of one still counts as one): the address asked for it, not the reader
+    if (S.oneAuto && S.oneTime && !S.busy && OT?.metaLeft(raw)) { S.oneAuto = S.oneTime = false; return queueMicrotask(renderForm); }
     const nm = !l2 ? wtoSay(to) : null;
     if (nm) return nm.err ? bad(nm.err) : R.set(html`<p class="note">${nm.wait}</p>`);
+    if (!l2 && !OT && oneOn() && raw) { loadOneTime(); return R.set(html`<p class="note">${OTERR >= 3 ? 'The one-time address option did not load. Reload this page, or turn the option off.' : OTERR ? 'The one-time address option did not load. Trying again…' : 'Loading the one-time address option…'}</p>`); }
+    const sumBad = !l2 && !!OT && oneOn() && OT.isAddress(raw) && badSum(raw);   // a capital mistyped in an 0x address is said as it is everywhere on this page, not as "not registered"
+    const ots = !l2 && OT ? OT.recipientSays({ raw, on: oneOn(), chainId: c.chainId, reg: oneOn() && OT.isAddress(raw) && !sumBad ? oneReg(raw) : undefined }) : null;
+    const orow = $('#f-woutrow'); if (orow) orow.hidden = !!ots;      // a one-time payment is in ETH: no token to receive as
+    if (otBox) otBox.disabled = ots?.ok === 'meta';                   // a meta-address is paid this way only: the option stays ticked while one is in the field
+    // a name (.wei, .eth) whose address registered a one-time address (ERC-6538) offers to pay it there, with the option off
+    const offer = !l2 && OT && !ots && c.chainId === 1 && !oneOn() && wtoName(to) && isAddr(raw) && !badSum(raw) ? oneReg(raw) : null, hint = $('#f-othint');
+    if (hint) hint.hidden = offer?.state !== 'ok';
+    if (sumBad) return bad(SUM_MSG);
+    if (ots) return oneCheck(ots, raw, a, fee, bal, bad);
     if (!l2 && raw && !isAddr(raw)) return /^0x[0-9a-fA-F]{0,39}$/.test(raw) ? R.set(html`<p class="note">An address is 0x and 40 more characters.</p>`) : bad(/^bp1/i.test(raw) ? 'That is a pool address. Use Send to pay it privately.' : /^0x/i.test(raw) ? NOT_ADDR : 'Withdraw takes a 0x address. To pay a Tacit address or a name, use Send.');
     if (!l2 && raw && badSum(raw)) return bad(SUM_MSG);
     if (!l2 && raw && (BigInt(raw) === 0n || [lc(POOL), lc(ROUTER)].includes(lc(raw)))) return bad('That address cannot receive a withdrawal.');
@@ -4297,6 +4389,25 @@ function formWithdraw(f) {
     act(go, async (step) => {
     const a = parseUnits(amt.value);
     if (!a) throw new Error('Enter an amount.');
+    if (!l2 && !OT && oneOn()) throw new Error('The one-time address option is still loading. Try again in a moment.');
+    const way = oneWay();
+    if (way) {
+      const raw = wto(to), fee = feeNow(), via = viaFor(tab);
+      if (way === 'addr' && badSum(raw)) throw new Error(SUM_MSG);
+      if (via) await signerFor(c).ready();
+      const [W, rpc] = await Promise.all([walletOn(c), rpcOn(c)]), found = await OT.lookupTarget(raw, rpc);
+      if (!found.ok) throw Object.assign(new Error(found.text), { said: true });
+      let r;
+      try { r = await W.withdrawStealth({ to: raw, amount: a, via, maxFee: via ? null : capOf(fee), onStep: step }); }
+      catch (e) { if (e?.feeMoved != null) Object.assign(OTQ, { fee: BigInt(e.feeMoved), failed: false, at: Date.now(), chain: c.chainId }); throw e; }
+      clearDraft('f-wamt');
+      const who = wtoName(to) || nameFor(raw) || (way === 'meta' ? OT.metaShort(raw) : short(raw));
+      rememberOneTime(r.hash, { to: r.to, who });
+      await finish(c, r.hash, via, `Paid ${who} ${exact(a)} ETH at a one-time address.`);
+      $('#status').insertAdjacentHTML('beforeend', html` <span class="mute">It went to ${viewAddr(r.to)}. They find it in <a href="/#private-receive">Private receive</a>.</span> <button class="link" type="button" id="f-otnote">Copy a note for them</button>`.s);
+      OT_NOTE = `I sent you ${exact(a)} ETH at a one-time address (ERC-5564). To find it and move it, open Private receive with your Tacit wallet: https://tacit.finance/#private-receive`;
+      return;
+    }
     const tOut = !l2 ? outTok() : null;
     if (tOut) {
       const raw = wto(to), shown = wq.q, fee = wq.fee;
@@ -4372,6 +4483,30 @@ function formWithdraw(f) {
 }
 const MAX_NOTE_FEE_PERCENT = 3;
 const BRIDGE_Q = { fee: {}, prepay: {}, busy: {}, failed: {} };
+// The one-time address option of the Withdraw form (dapp/pay-stealth.js, loaded when the form first draws on Ethereum): `OT` is the module; OTQ keeps the relay's fee for its
+// gas and each 0x address's registration across the form's redraws. A payment made here is remembered by its transaction, so Activity names it
+// (the chain shows a withdrawal to a call escrow, not to the one-time address) and who it was for.
+let OT = null, OTERR = 0, OTBUSY = false, OTAT = 0;
+const OTQ = { fee: null, at: 0, busy: false, failed: false, chain: 0, reg: null };
+const ONE_TIME_AT = '/pay-stealth.js?cb=c0b9c124';
+// a module that failed to load stays failed for its address in the browser, so each new try asks for a fresh one
+const ONE_TIME = lazy(() => import(OTERR ? `${ONE_TIME_AT}&r=${OTERR}` : ONE_TIME_AT));
+// Read when the form draws on Ethereum, and again, six seconds after a failure and three tries in all, while it cannot be. Until it is in, a form with the option on is held
+// (check()) and sends nothing: an 0x address typed with the option on is never withdrawn to as an ordinary one.
+function loadOneTime() {
+  if (OT || OTBUSY || OTERR >= 3 || (OTERR && Date.now() - OTAT < 6_000)) return;
+  OTBUSY = true;
+  ONE_TIME().then((m) => { OTQ.reg = m.registrations({ changed: () => FORM.check?.() }); OT = m; OTERR = 0; }, () => { OTERR++; OTAT = Date.now(); })
+    .finally(() => { OTBUSY = false; FORM.check?.(); if (OTERR && OTERR < 3) setTimeout(() => FORM.check?.(), 6_100); });
+}
+const ONE_SENT = 'tacit-pay-onetime-v1';
+const oneSent = () => readJson(ONE_SENT) || {};
+function rememberOneTime(h, v) {
+  const all = oneSent(), keys = Object.keys(all);
+  if (keys.length >= 100) delete all[keys[0]];
+  all[lc(h)] = v;
+  writeJson(ONE_SENT, all);
+}
 async function bridgeQuote(dest) {
   if (BRIDGE_Q.busy[dest]) return;
   BRIDGE_Q.busy[dest] = true;
@@ -4479,7 +4614,30 @@ function formReceive(f) {
     : html`<div class="blk"><div class="lbl"><span>Your pool address</span><span>same on every chain</span></div>
       <div class="addr"><code>${S.key.bp}</code><button class="link" type="button" data-copy="${S.key.bp}">copy</button></div>
       <p class="note">ID <b class="num nw">${addressId(S.key.bp)}</b>. Whoever pays you sees the same ID.</p>
-      <p class="note">For private payments from other Tacit users. It never appears on chain, and also receives in the Bitcoin pool. From an exchange, use Deposit.</p></div>`}`);
+      <p class="note">For private payments from other Tacit users. It never appears on chain, and also receives in the Bitcoin pool. From an exchange, use Deposit.</p></div>`}
+    <div class="blk" id="f-st"><div class="lbl"><span>Your one-time address</span><span>ERC-5564, on Ethereum</span></div>
+      <div class="addr"><code id="f-stv">…</code><button class="link" type="button" id="f-stc" disabled>copy</button></div>
+      <p class="note" id="f-streg" role="status" hidden></p>
+      <details class="otwhy" id="f-stqd"><summary>Show QR code</summary><div class="qrbox" id="f-stq"></div></details>
+      <p class="note">Anyone can pay it from an ordinary wallet or app that sends to st:eth: addresses. Each payment lands at a fresh address only your key can find, so payments are not linked to you or to each other. The amount and time stay public. Find and move them in <a href="/#private-receive">Private receive</a>, where you can also register it so a payer needs only your 0x address.</p></div>`);
+  import('/stealth-receive.js?cb=7a909ca2').then((SR) => {
+    const st = SR.stealthKeys(S.key.priv).st, v = $('#f-stv'), b = $('#f-stc');
+    if (!v?.isConnected) return;
+    v.textContent = st; b.disabled = false;
+    // copying it is showing it to someone: the front page's quiet look for payments (stealth-inbox.js quietCheck) then runs for this key on this device
+    b.onclick = () => { try { localStorage.setItem(`tacit-stealth-shared:${S.key.pubHex.slice(0, 24)}`, '1'); } catch { } copy(st, 'One-time address copied'); };
+    const qd = $('#f-stqd'), q = $('#f-stq');
+    qd?.addEventListener('toggle', () => { if (qd.open && q && !q.firstChild) mount(q, qrSvg(st, Math.min(q.clientWidth || 220, 220), 'QR code of your one-time address')); });
+    // whether the connected wallet's address names it in the ERC-6538 registry: then a payer needs only that 0x address
+    const reg = $('#f-streg'), who = S.wallet;
+    if (reg && who) rpcOn(CHAINS[0]).then((rpc) => SR.registration(who, st, rpc)).then((r) => {
+      if (!reg.isConnected || S.wallet !== who) return;
+      mount(reg, r === 'same' ? html`<span class="ok">Registered to ${short(who)}</span>: a payer can type that address instead.`
+        : r === 'other' ? html`${short(who)} has registered a different one-time address. <a href="/#private-receive">Register this one</a> so payments to that address reach this wallet.`
+        : html`Not registered yet. <a href="/#private-receive">Register it</a> so a payer needs only ${short(who)}.`);
+      reg.hidden = false;
+    }).catch(() => {});
+  }).catch(() => { const el = $('#f-st'); if (el) el.hidden = true; });
   if (UNIFIED_LIVE) nameUpgrade().then((plan) => { const el = $('#f-up'); if (plan && el?.isConnected) { mount(el, upgradeView(plan)); wireUpgrade(el, plan, () => mount(el, html``)); } });
   $$('[data-copy]', f).forEach((b) => b.onclick = () => copy(b.dataset.copy));
   f.querySelector('.blk').addEventListener('click', (e) => {
@@ -4613,7 +4771,8 @@ function drawReq() {
   const held = !own && !r.paid && S.busy > 0, mine = held && S.tab === 'send' && S.sendMode !== 'link' && lc(DRAFT['f-to'] || '') === lc(r.bp);
   if (!own) checkReqBox(r, c);
   const used = r.boxPaid?.[c.chainId] === true, reading = r.boxPaid?.[c.chainId] === null;
-  const walletBtn = used ? '' : html`<button class="btn ${privFirst ? 'ghost' : ''}" type="button" id="req-wallet" ${reading ? html`disabled aria-busy="true"` : ''}>Pay from a wallet</button>`;
+  const noWallet = used || DEPOSITS_PAUSED;
+  const walletBtn = noWallet ? '' : html`<button class="btn ${privFirst ? 'ghost' : ''}" type="button" id="req-wallet" ${reading ? html`disabled aria-busy="true"` : ''}>Pay from a wallet</button>`;
   mount($('#req-body'), html`
     <div class="lbl"><span>Payment request</span><button class="link" type="button" id="req-x">dismiss</button></div>
     <div class="req-a num">${r.amount ? html`${exact(r.amount)} <small>ETH</small>` : 'Any amount'}</div>
@@ -4621,9 +4780,9 @@ function drawReq() {
     ${isNameReq(r) && !r.rid ? '' : html`<div class="req-m">ID <b class="num nw">${r.rid || addressId(r.bp)}</b> · they see the same ID under their Tacit address</div>`}
     ${own ? html`<p class="note">This is your own request. Share its link or QR code from Receive.</p>` : r.paid ? '' : html`
       ${!r.amount ? html`<div class="amt act"><input id="req-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="Amount"><span class="u">${ethIcon}ETH</span></div>` : ''}
-      ${held || r.state === 'confirm' || r.state === 'proving' ? '' : html`<div class="row2">${privFirst || used ? html`<button class="btn" type="button" id="req-priv"${used ? html` style="grid-column:1 / -1"` : ''}>Pay privately</button>` : ''}${walletBtn}${privFirst || used ? '' : html`<button class="btn ghost" type="button" id="req-priv">Pay privately</button>`}</div>`}
+      ${held || r.state === 'confirm' || r.state === 'proving' ? '' : html`<div class="row2">${privFirst || noWallet ? html`<button class="btn" type="button" id="req-priv"${noWallet ? html` style="grid-column:1 / -1"` : ''}>Pay privately</button>` : ''}${walletBtn}${privFirst || noWallet ? '' : html`<button class="btn ghost" type="button" id="req-priv">Pay privately</button>`}</div>`}
       ${used ? html`<p class="note warn">${BOX_USED}</p>` : ''}
-      <p class="note">${r.n && r.ns ? 'From a wallet: your address and the amount show on chain, as a payment to their deposit address.' : 'From a wallet: your address and the amount show on chain; who you paid does not. Proved on this device first (a one-time download).'} It earns you TAC points. Privately, from your own private ETH: nothing on chain links you to them.</p>`}`);
+      <p class="note">${DEPOSITS_PAUSED ? '' : (r.n && r.ns ? 'From a wallet: your address and the amount show on chain, as a payment to their deposit address.' : 'From a wallet: your address and the amount show on chain; who you paid does not. Proved on this device first (a one-time download).') + ' It earns you TAC points. '}Privately, from your own private ETH: nothing on chain links you to them.</p>`}`);
   sayLive($('#req-status'), own ? '' : r.paid ? html`${{
     mining: html`<span class="spin" aria-hidden="true"></span>Paid ${exact(r.paid.a)} ETH · waiting for the block`,
     pending: html`<span class="warn">Paid ${exact(r.paid.a)} ETH, still pending. Check it on the explorer before paying again.</span>`,
@@ -4926,11 +5085,11 @@ function paintRecover() {
     </details>
     ${all.length ? html`<div class="foot-a"><span class="mute">Latest first</span><button class="link" type="button" id="rc-csv">Download as CSV</button></div>` : ''}
     ${all.length ? html`<ul class="rows">${all.slice(0, 50).map((r) => {
-      const [label, isIn] = KIND[r.kind];
+      const [label, isIn] = KIND[r.kind], one = r.kind === 'out' && oneSent()[lc(r.tx)];
       const dest = r.kind === 'bridge' && CHAINS.find((x) => x.full === r.dest);
       const bits = [r.time ? ago(r.time) : null, r.fee ? `fee ${fmt(r.fee, 18, 6)}` : null, (r.kind === 'sent' || r.kind === 'out' || r.kind === 'bridge' || r.kind === 'gift') && r.kept ? `kept ${eth(r.kept)}` : null,
         r.kind === 'gift' ? (r.taken === 'taken' ? 'taken' : r.taken === 'back' ? 'taken back' : 'not taken yet') : null].filter(Boolean).join(' · ');
-      return html`<li><div class="h"><b>${label}${r.kind === 'out' ? html` to <span class="nw">${viewAddr(r.to)}</span>` : r.kind === 'bridge' ? html` to ${dest ? cname(dest, true) : r.dest}` : ''}</b><span class="${isIn ? 'in' : ''}">${isIn ? '+' : r.kind === 'self' ? '' : '−'}${fmt(r.v, 18, 6)} ETH</span></div>
+      return html`<li><div class="h"><b>${one ? 'Paid a one-time address' : label}${one ? html` for <span class="nw">${one.who}</span>` : r.kind === 'out' ? html` to <span class="nw">${viewAddr(r.to)}</span>` : r.kind === 'bridge' ? html` to ${dest ? cname(dest, true) : r.dest}` : ''}</b><span class="${isIn ? 'in' : ''}">${isIn ? '+' : r.kind === 'self' ? '' : '−'}${fmt(r.v, 18, 6)} ETH</span></div>
         <div class="f">${cmark(r.chain)}${bits ? ` · ${bits}` : ''} · ${txLink(r.chain, r.tx)}${r.proof ? html` · <button class="link" type="button" id="prove-${r.chain.chainId}-${r.tx}-${r.proof.k}" data-proof="${r.chain.key}:${r.tx}:${r.proof.k}:${r.proof.e.toString(16).padStart(64, '0')}">copy proof</button>` : ''}</div></li>`;
     })}</ul>
     <p class="note">Only you and the recipient know who a private payment went to: the chain holds the amount sealed to their key.</p>` : CHAINS.every((c) => CH[c.chainId].hist) ? html`<p class="note">No payments yet. Deposit to start.</p>` : ''}`));
@@ -5150,6 +5309,9 @@ const allRelays = (c) => { if (!RELAYS_ALL.has(c.chainId)) RELAYS_ALL.set(c.chai
   const all = await o.openRelays({ call: (to, data) => rpc('eth_call', [{ to, data }, 'latest']), chainId: c.chainId, own: chainKeeper(c), pinned: real, extra: c.chainId === 1 ? reg?.relays || [] : [], openOff, max: 64 });
   RELAYS_SEEN.set(c.chainId, [...(RELAYS_SEEN.get(c.chainId) || []), ...all]);
 })().catch(() => { RELAYS_ALL.delete(c.chainId); })); return RELAYS_ALL.get(c.chainId); };
+// the note a one-time payment's status offers to copy: read at the click, as the status line is drawn again after the form redraws (a listener on the button would go with it)
+let OT_NOTE = '';
+document.addEventListener('click', (e) => { if (e.target.closest?.('#f-otnote') && OT_NOTE) copy(OT_NOTE, 'Note copied: send it to them'); });
 document.addEventListener('click', (e) => {
   if (!e.target.closest?.('[data-relays]')) return;
   e.preventDefault(); const c = S.chain; renderRelays(c); if (!$('#sheet-relays').open) $('#sheet-relays').showModal();
@@ -5352,6 +5514,7 @@ async function canBatch(c) {
   return ['supported', 'ready'].includes(caps[at(c.chainId) ?? at(0)]?.atomic?.status);
 }
 async function sendBatch(c, calls, sent = () => {}) {
+  assertNotPausedDeposit(calls);
   await ensureChain(c.chainId);
   let id;
   try {
@@ -5383,7 +5546,7 @@ function tokSigner(t) {
   return s;
 }
 const ROUTE_MOD = lazy(() => import('/swap/route.js?cb=5238ddec'));
-const PAY_WITH = lazy(() => import('/pay-with.js?cb=0ae27e84'));
+const PAY_WITH = lazy(() => import('/pay-with.js?cb=8bfdd646'));
 const PAY_TOKENS = lazy(async () => { const [PW, L] = await Promise.all([PAY_WITH(), import('/swap/tokens.js?cb=73f33d2c')]); return PW.payTokens(L.LIST); });
 // Waits for a transaction of the wallet's own on chain `c`; a failed one throws (`failed` says what did not happen).
 async function minedOn(c, h, failed = 'The approval failed. Nothing was lost but its network fee.') {

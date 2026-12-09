@@ -164,6 +164,20 @@ const u256 = (v) => BigInt(v).toString(16).padStart(64, '0');
   assert.strictEqual(JSON.parse(map.get(key)).status, 'minted', 'and its record is not demoted');
   ok('recordCrossoutMint takes the storage verdict, keeps the earliest minting tx per claim, and never demotes a recorded mint');
 
+  // A tx decided 'rejected' is not read again; a tick's read allowance defers the rest.
+  let reads = 0;
+  const ccCount = { mintStatus: async (claim, l) => { reads++; return l === leaf ? verdict : 'rejected'; }, consumer: { getRecorded: async () => { throw new Error('not consulted'); } } };
+  const r6 = await recordCrossoutMint(env, 'mainnet', ccCount, { cm, txidHex: 'cc'.repeat(32), tx: { vout: [{ scriptpubkey: '5120' + '11'.repeat(32) }] }, height: 180, txIndex: 0 });
+  assert.deepStrictEqual([r6.status, reads], ['rejected', 0], 'a decided rejection is final and costs no read');
+  const budget = { left: 1 };
+  const r7 = await recordCrossoutMint(env, 'mainnet', ccCount, { cm: { ...cm, claimId: b32('claimT') }, txidHex: 'ee'.repeat(32), tx, height: 220, txIndex: 0 }, budget);
+  const r8 = await recordCrossoutMint(env, 'mainnet', ccCount, { cm: { ...cm, claimId: b32('claimU') }, txidHex: 'ef'.repeat(32), tx, height: 220, txIndex: 1 }, budget);
+  assert.deepStrictEqual([r7.status !== 'deferred', r8.status, reads], [true, 'deferred', 1], 'reads stop at the tick allowance and the rest is deferred');
+  assert.ok(![...map.keys()].some((k) => k === 'crossout-tx:mainnet:' + 'ef'.repeat(32)), 'a deferred mint records nothing');
+  const r9 = await recordCrossoutMint(env, 'mainnet', ccCount, { cm, txidHex: 'aa'.repeat(32), tx, height: 190, txIndex: 1 }, { left: 0 });
+  assert.strictEqual(r9.status, 'minted', 'a recorded mint needs no read and is never deferred');
+  ok('recordCrossoutMint skips decided rejections and defers reads past the tick allowance');
+
   // GET /crossout/minted: a tx that is not its claim's record is decided by its own verdict.
   const { handleCrossoutMinted } = await import('../worker/src/index.js');
   const minted = async (txid, claim) => (await handleCrossoutMinted(new URL(`https://api.test/crossout/minted?network=mainnet&asset=${strip(cm.assetId)}&claim=${strip(claim)}&txid=${txid}`), env, {})).json();
@@ -181,4 +195,4 @@ const u256 = (v) => BigInt(v).toString(16).padStart(64, '0');
   ok('/crossout/minted decides every rejected attempt at a claim, not only the one the claim records');
 }
 
-console.log(`\n${n}/6 worker cross-out consumer (factory + leaf-parity + storage verdict + minted status) checks passed`);
+console.log(`\n${n}/7 worker cross-out consumer (factory + leaf-parity + storage verdict + minted status) checks passed`);

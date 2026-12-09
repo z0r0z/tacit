@@ -52,6 +52,16 @@ test('the fee is paid in TAC or the token spent, and a swap into itself is refus
   assert.equal(mk({ feeToken: gr.TAC, tokenIn: USDC, tokenOut: '0x0000000000000000000000000000000000000000' }).order.tokenIn, USDC);
 });
 
+test('an order paying its fee in a token the relay does not value is refused, whatever the address case', async () => {
+  const junk = '0x' + '42'.repeat(20);
+  const x = await signed({ tokenIn: junk, feeToken: junk, tokenOut: USDC });
+  assert.match(checkGasOrder(x, { now: NOW }), /fee must be paid in TAC, WETH, USDC, USDT or wstETH/);
+  const r = await makeGasBoard({ kv: kvOf(), now: () => NOW }).post(x);
+  assert.equal(r.ok, false);
+  const y = await signed({ tokenIn: USDC.toLowerCase(), feeToken: USDC.toLowerCase(), tokenOut: '0x0000000000000000000000000000000000000000' });
+  assert.equal(checkGasOrder(y, { now: NOW }), null);
+});
+
 test('fee and the no-ETH test', async () => {
   assert.equal(await gr.feeFor({ gasPriceWei: 10n ** 9n, ethToToken: async (w) => w * 20000n }), (10n ** 9n * 450000n * 15000n / 10000n) * 20000n);
   assert.equal(await gr.feeFor({ gasPriceWei: 1n, ethToToken: async () => null }), null);

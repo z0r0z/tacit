@@ -82,6 +82,41 @@ export async function createPgDriver(databaseUrl, { max = 10 } = {}) {
   }
 
   return {
+    // Locks (ns,key) across every connection and every process talking to this database — a rolling
+    // deploy briefly runs two — then reads the current row, hands it to fn, and stores what fn returns, all
+    // before anything else touching this exact key can run. pg_advisory_xact_lock is held by the
+    // transaction, not the Node process, and auto-releases on COMMIT/ROLLBACK, so there is nothing to leak
+    // if the connection dies mid-way. This is what a key several writers share (qday's all-time board; any
+    // future one like it) needs and worker/src/kv-counter.js's withKeyLock cannot give it: that lock is
+    // only ever a promise chain in one process's memory, gone the moment that process is replaced.
+    async withLock(ns, key, fn, { expiresAt = null } = {}) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        // The two-int4 form, hashing ns and key separately, not a NUL-joined string: postgres's text
+        // parameters reject an embedded NUL byte outright, so `ns + '\0' + key` as one parameter fails
+        // before the query even runs.
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))', [ns, key]);
+        const { rows } = await client.query(
+          `SELECT v FROM kv WHERE ns = $1 AND k = $2 AND (expires_at IS NULL OR expires_at > now())`,
+          [ns, key],
+        );
+        const value = await fn(rows.length ? rows[0].v : null);
+        await client.query(
+          `INSERT INTO kv (ns, k, v, metadata, expires_at) VALUES ($1, $2, $3, NULL, $4)
+           ON CONFLICT (ns, k) DO UPDATE SET v = EXCLUDED.v, metadata = NULL, expires_at = EXCLUDED.expires_at`,
+          [ns, key, value, expiresAt == null ? null : new Date(expiresAt)],
+        );
+        await client.query('COMMIT');
+        return value;
+      } catch (e) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw e;
+      } finally {
+        client.release();
+      }
+    },
+
     async get(ns, key) {
       // Named statement: get() runs several times per uncached request and
       // its text never varies, so let each connection parse/plan it once.

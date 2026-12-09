@@ -956,7 +956,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
           <li><b>Use it in the pay pool</b><span>In the <a href="/pay/eth/">pay pool</a>, under Post-quantum notes, the same 24 words seal your new payments too.</span></li>
         </ol>
       </div>
-      <p class="zk"><b>The proofs give nothing away.</b> Tacit proves each payment is valid without revealing it, with proofs (Groth16) that hide by pure randomness, so even a quantum computer finds nothing in them to decode. <b>Unforgeable comes next.</b> No computer that exists can fake today's proofs, and V2 moves every one to hashing alone before a quantum computer could. <a href="#starfish">Tacit Starfish ↓</a></p>
+      <p class="zk"><b>The proofs give nothing away.</b> Tacit proves each payment is valid without revealing it, with proofs (Groth16) that hide by pure randomness, so even a quantum computer finds nothing in them to decode. <b>Unforgeable comes next.</b> V2 moves every proof to hashing alone (STARKs), which neither classical nor quantum computers can fake. <a href="#starfish">Tacit Starfish ↓</a></p>
     </section>
 
     <section class="cat" aria-labelledby="third">
@@ -1014,7 +1014,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
           <li><b>Keys</b><em><span class="dot"></span>live</em><span>PQ ID: a passkey or 24 words that nothing public leads back to.</span></li>
           <li><b>Migration</b><em><span class="dot"></span>live</em><span>Built into the live chain: one step carries your coins to the next one, still private.</span></li>
           <li><b>Custody</b><em><span class="dot o"></span>SRC CO</em><span>Vaults signed with quantum-safe signatures, from a Tacit node (below).</span></li>
-          <li class="next"><b>Proofs</b><em><span class="dot n"></span>regrowing</em><span>No computer that exists can forge today's proofs. V2 moves them to hashing alone (STARKs), which quantum computers can't forge either.</span></li>
+          <li class="next"><b>Proofs</b><em><span class="dot n"></span>regrowing</em><span>Today's proofs rest on elliptic curves. V2 moves them to hashing alone (STARKs), which neither classical nor quantum computers can forge.</span></li>
         </ol>
       </div>
 
@@ -1142,7 +1142,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         </details>
         <details>
           <summary>Could a quantum computer fake a Tacit proof?</summary>
-          <p>No computer that exists can. It would take a quantum computer far beyond today's, and V2 moves every proof to hashing alone ahead of that day, with the migrate step carrying your coins across.</p>
+          <p>Today's proofs rest on elliptic curves, which a large enough quantum computer could break. V2 moves every proof to hashing alone (STARKs), which it cannot, and the migrate step carries your coins across.</p>
         </details>
         <details>
           <summary>Does a PQ ID depend on the passkey's own curve?</summary>
@@ -1200,6 +1200,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/quantum/praxis-wall.js?cb=0f11a550"></script>
+<script type="module" src="/quantum/praxis-wall.js?cb=e7aad7ac"></script>
 </body>
 </html>

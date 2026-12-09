@@ -9,6 +9,7 @@
 // (V_int ‖ A ‖ N): v alone does not see them, (v, v_int) does, and n adds which notes are spent.
 
 import { poseidon2, poseidon3, poseidon4, poseidon5 } from './vendor/tacit-poseidon.min.js';
+import { assertDepositsOpen } from './deposit-pause.js';
 import {
   makeBtcPoolZk, assetField, bodyHash, hsL, spendPublics, pedersenBJJ, mulB8, L_BJJ, P_FR, ZK_N_IN, ZK_N_OUT,
 } from './btc-pool-zk.js';
@@ -654,6 +655,7 @@ export function makeBtcShieldedPool({ secp, keccak256, sha256, randomBytes, ripe
   // recipientAddress. Returns the body, the kernel signature and the circuit witness; prove with a proof
   // system and assembleShield(built, wire).
   function buildShieldEnvelope({ asset, inputs, recipientAddress, outputs = null, network, rPool, rBjj, e, aux, seedKey }) {
+    assertDepositsOpen();
     if (!inputs || inputs.length < 1 || inputs.length > BTC_POOL_SHIELD_MAX_IN) throw new Error('btc-pool: shield n_in must be 1..8');
     const outpoints = new Set(inputs.map((i) => `${hx(toBytes(i.txid, 32))}:${checkU32(i.vout, 'vout')}`));
     if (outpoints.size !== inputs.length) throw new Error('btc-pool: repeated shield input');
