@@ -46,6 +46,8 @@
 //                   transaction of the public mempool), PROOF_BYTES what its proofs take of that (default 1024): the node sizes a block's own
 //                   spends to what is left beside the queue entries it takes
 //   POLL_SECS       how often it looks (default 6); LOG_LAG_BLOCKS  logs are read this many blocks behind the head (default 2)
+//   HOLD_FORCED (default on; 0 builds at once for any entry): entries not yet due wait for one that is, or for a block built for spends, so a stranger's cheap entry
+//                   does not make the leader pay a whole landing
 //   FORCED_PER_BLOCK (0: every entry whose Forced event has been read, up to MAX_FORCED), FORCED_SOFT_SECS (30)  how the forced queue is taken
 //                   (../tacit-leader/queue.mjs): a number above 0 takes that many a block beyond those due within LAND_MARGIN_SECS. Either way a
 //                   block reaches every entry that could be overdue by the latest it may land, so no entry posted before it is built can make it
@@ -121,6 +123,7 @@ const MAX_SPENDS = Number(env.MAX_SPENDS || 45);
 const LAND_BYTES = Number(env.LAND_BYTES || 120_000), PROOF_BYTES = Number(env.PROOF_BYTES || 1024);
 const POLL = Number(env.POLL_SECS || 6) * 1000;
 const LOG_LAG = Number(env.LOG_LAG_BLOCKS ?? 2);
+const HOLD_FORCED = env.HOLD_FORCED !== '0';
 const FORCED_PER_BLOCK = Number(env.FORCED_PER_BLOCK ?? 0), FORCED_SOFT = Number(env.FORCED_SOFT_SECS ?? 30);
 const LAND_GAS = BigInt(env.LAND_GAS || (ZIREN_LAND ? (env.ZIREN_PROOF === 'zk' ? 70_000_000 : 45_000_000) : 16_777_216));
 /// What the held block's settlement and landing may still take, for the wallet check.
@@ -172,6 +175,10 @@ async function logs(topics0, from, to) {
 // ──────────────────── following the contract ────────────────────
 
 let syncedTo = FROM_BLOCK - 1, nodeHeight = 0;
+// Every pass reads again the REREAD blocks behind the cursor (a public endpoint answers from several nodes, and a log a lagging one left out of one read
+// shows in a later one): a log read once is kept by (block, index) until it is older than twice the window, so it is handled once.
+const REREAD = Number(env.REREAD_BLOCKS || 64);
+const handled = new Map();     // "block:logIndex" → block number, for the logs read in the last two windows
 const forced = new Map();      // queue index → { payload, by }: what was posted and who posted it, from Forced events, until the chain passes it
 const deposits = new Map();    // "record:refund" → when it may be reclaimed, from mined Deposited events, until a block takes the record in
 const young = new Map();       // "record:refund" → the Ethereum block its event is in, until it is DEPOSIT_CONFIRMATIONS under the head
@@ -270,12 +277,12 @@ async function confirmDeposits(head) {
 async function sync() {
   // LOG_LAG_BLOCKS behind the head: a public endpoint answers from several nodes, and the logs of the newest blocks may not be on all of them
   let head = num(await rpc.call('eth_blockNumber')) - LOG_LAG;
-  if (head > syncedTo) {
+  if (head > syncedTo || (REREAD > 0 && head > FROM_BLOCK)) {
     // a public endpoint answers from several nodes, and one a block behind refuses logs up to another's head: the read steps back a block at a
     // time (three at most), and what was read is what counts as followed
     let found;
     for (let back = 0; ; back++) {
-      try { found = await logs([T_LANDED, T_FORCED, T_DEPOSITED], syncedTo + 1, head); break; } catch (e) {
+      try { found = await logs([T_LANDED, T_FORCED, T_DEPOSITED], Math.max(FROM_BLOCK, syncedTo + 1 - REREAD), head); break; } catch (e) {
         if (!/beyond current head|block range/i.test(said(e))) throw e;
         if (back >= 3 || head - 1 <= syncedTo) return;
         head -= 1;
@@ -285,6 +292,10 @@ async function sync() {
     const entries = [];
     for (const lg of found) {
       if (String(lg.address).toLowerCase() !== BLOCKS || lg.removed) continue;
+      const id = `${num(lg.blockNumber)}:${num(lg.logIndex)}`;
+      // a log of the window read before is not handled twice; one past the cursor is new, and a Landed one is followed by its height anyway
+      if (handled.has(id)) continue;
+      handled.set(id, num(lg.blockNumber));
       if (lg.topics[0] === T_FORCED) {
         const e = eventArgs('TacitBlocksV2', 'Forced', lg);
         const entry = { payload: hexOf(e.payload), by: String(e.by).toLowerCase() };
@@ -296,7 +307,8 @@ async function sync() {
       } else if (lg.topics[0] === T_LANDED) await follow(lg);
     }
     if (entries.length) await node('POST', '/queued', { entries });
-    syncedTo = head;
+    syncedTo = Math.max(syncedTo, head);
+    for (const [id, b] of handled) if (b < syncedTo - 2 * REREAD) handled.delete(id);
   }
   await confirmDeposits(head);
   keepFollowing();
@@ -589,9 +601,13 @@ async function step() {
     late = backlogged({ done, queued, queuedAt, now, forceDelay: FORCE_DELAY, window: WINDOW });
     for (let i = done; i < done + take; i++) if (!forced.has(i)) throw new Error(`queue entry ${i} is not among the events read`);
   }
-  if (!ready && !take) { firstSeen = null; return; }
+  // entries that are not due ride in a block built for other reasons but never make one: whoever posts an entry pays its gas, the leader would pay a
+  // whole landing's, so a block waits until an entry is due (turns FORCE_DELAY old by the latest it may land, or passed over, or backlogged), and then takes
+  // every entry waiting together
+  const due = HOLD_FORCED ? skip > 0 || overdue > 0 || late : take > 0;
+  if (!ready && !due) { firstSeen = null; return; }
   firstSeen ??= Date.now();
-  if (!blockReady({ waiting: ready, forced: take, firstSeen, now: Date.now(), baseFee, minSpends: MIN_SPENDS, maxWaitMs: MAX_WAIT, batchGwei: BATCH_GWEI, target: BATCH_TARGET, waitMs: BATCH_WAIT })) return;
+  if (!blockReady({ waiting: ready, forced: due ? take : 0, firstSeen, now: Date.now(), baseFee, minSpends: MIN_SPENDS, maxWaitMs: MAX_WAIT, batchGwei: BATCH_GWEI, target: BATCH_TARGET, waitMs: BATCH_WAIT })) return;
   // whose turn it is: the seat that leads (anyone where none does), or anyone once WINDOW has passed with no block or the queue is backlogged
   if (now < lastLanded + WINDOW && !late) {
     const lead = String(await one('turn', [], { contract: 'ITurns', to: TURNS })).toLowerCase();

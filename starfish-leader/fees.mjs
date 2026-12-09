@@ -56,7 +56,7 @@ export function worthWei(terms, a, owed) {
   return p == null || p === 0n ? null : (BigInt(owed) * SCALE) / p;
 }
 
-/// Whether to build now (the live leader's rule): at once for the forced queue; else once `minSpends` wait or the first has waited `maxWaitMs`, and
+/// Whether to build now (the live leader's rule): at once for forced entries that are due (`forced` counts none otherwise: the leader holds entries until one is due); else once `minSpends` wait or the first has waited `maxWaitMs`, and
 /// while gas is dear (over `batchGwei`), once `target` wait or the first has waited `waitMs`.
 export function blockReady({ waiting, forced = 0, firstSeen, now, baseFee, minSpends = 1, maxWaitMs = 20e3, batchGwei = 0.5, target = 4, waitMs = 90e3 }) {
   if (forced > 0) return true;
