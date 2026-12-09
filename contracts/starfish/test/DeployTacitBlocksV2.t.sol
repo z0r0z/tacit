@@ -189,6 +189,132 @@ contract DeployTacitBlocksV2Test is Test {
         d.readCodePins(vm.readFile("programs/pins.json"));
     }
 
+    /// The Ziren entry's places: the entry, its WHIR tail and closing module and 38 kernels, every one the deployer's salt, where
+    /// CreateX itself puts it (CreateX's code etched in), none alike or like a core place, and none mined (no leading zero bytes
+    /// are required of them).
+    function test_theZirenPlacesAreCreateXsAndTheDeployers() public {
+        vm.etch(d.CREATEX(), vm.parseBytes(vm.readFile("test/fixtures/createx.hex")));
+        DeployTacitBlocksV2.Places memory p = d.readPlaces(vm.readFile("script/create3.json"));
+        assertEq(p.zirenKernels.length, 38, "the entry's 38 kernels");
+        assertEq(p.zirenEntry.addr, 0x00000000000142412d89F92d9bB215f96Cf8741d, "the entry's place is the one recorded");
+        d.checkZirenPlaces(p, true);
+        // a salt that is not the deployer's, an address that is not its salt's, a repeat
+        DeployTacitBlocksV2.Places memory bad = abi.decode(abi.encode(p), (DeployTacitBlocksV2.Places));
+        bad.zirenKernels[3].salt = bytes32(uint256(bad.zirenKernels[3].salt) ^ (uint256(1) << 255));
+        vm.expectRevert(bytes("CREATE3: a salt not the deployer's"));
+        d.checkZirenPlaces(bad, true);
+        bad = abi.decode(abi.encode(p), (DeployTacitBlocksV2.Places));
+        bad.zirenClosing.addr = address(uint160(bad.zirenClosing.addr) ^ 1);
+        vm.expectRevert(bytes("CREATE3: a place not its salt's"));
+        d.checkZirenPlaces(bad, true);
+        bad = abi.decode(abi.encode(p), (DeployTacitBlocksV2.Places));
+        bad.zirenKernels[5] = bad.zirenKernels[4];
+        vm.expectRevert(bytes("CREATE3: two places alike"));
+        d.checkZirenPlaces(bad, true);
+        // before the deploy nothing holds code; after it every place must
+        vm.expectRevert(bytes("CREATE3: a place holds no code"));
+        d.checkZirenPlaces(p, false);
+        vm.etch(p.zirenEntry.addr, address(new Plain()).code);
+        vm.expectRevert(bytes("CREATE3: a place already taken"));
+        d.checkZirenPlaces(p, true);
+    }
+
+    /// The entry given must be the entry's place and list the kernel places in order.
+    function test_theZirenEntryListsTheKernelPlaces() public {
+        DeployTacitBlocksV2.Places memory p = d.readPlaces(vm.readFile("script/create3.json"));
+        address[] memory ks = new address[](38);
+        for (uint256 i; i < 38; ++i) {
+            ks[i] = p.zirenKernels[i].addr;
+        }
+        vm.etch(p.zirenEntry.addr, address(new KernelEntry(new address[](0))).code);
+        vm.mockCall(p.zirenEntry.addr, abi.encodeWithSignature("kernelCount()"), abi.encode(uint256(38)));
+        for (uint256 i; i < 38; ++i) {
+            vm.mockCall(p.zirenEntry.addr, abi.encodeWithSignature("kernels(uint256)", i), abi.encode(ks[i]));
+        }
+        d.checkZirenKernelPlaces(p.zirenEntry.addr, p);
+        vm.mockCall(p.zirenEntry.addr, abi.encodeWithSignature("kernels(uint256)", uint256(7)), abi.encode(ks[8]));
+        vm.expectRevert(bytes("Ziren entry: a kernel not at its place"));
+        d.checkZirenKernelPlaces(p.zirenEntry.addr, p);
+        vm.mockCall(p.zirenEntry.addr, abi.encodeWithSignature("kernelCount()"), abi.encode(uint256(37)));
+        vm.expectRevert(bytes("Ziren entry: not the kernels of the places"));
+        d.checkZirenKernelPlaces(p.zirenEntry.addr, p);
+        vm.expectRevert(bytes("Ziren entry: not its CREATE3 place"));
+        d.checkZirenKernelPlaces(address(0x1234), p);
+    }
+
+    /// The entry's other parts (tail, closing module, cache module, closing driver) must be plain code too, and its kernel table
+    /// the STOP and the kernel places in order.
+    function test_theZirenPartsAreScannedAndTheTableIsThePlaces() public {
+        DeployTacitBlocksV2.Places memory p = d.readPlaces(vm.readFile("script/create3.json"));
+        address plain = address(new Plain());
+        vm.etch(p.zirenTail.addr, plain.code);
+        vm.etch(p.zirenClosing.addr, plain.code);
+        address cache = address(0xCAC4E);
+        address driver = address(0xD71FE);
+        vm.etch(cache, plain.code);
+        vm.etch(driver, plain.code);
+        bytes memory tableCode = hex"00";
+        for (uint256 i; i < p.zirenKernels.length; ++i) {
+            tableCode = bytes.concat(tableCode, bytes20(p.zirenKernels[i].addr));
+        }
+        address table = address(0x7AB1E);
+        vm.etch(table, tableCode);
+        address entry = p.zirenEntry.addr;
+        vm.mockCall(entry, abi.encodeWithSignature("proofCacheModule()"), abi.encode(cache));
+        vm.mockCall(entry, abi.encodeWithSignature("kernelTable()"), abi.encode(table));
+        vm.mockCall(p.zirenClosing.addr, abi.encodeWithSignature("closingDriver()"), abi.encode(driver));
+        d.checkZirenParts(entry, p);
+        vm.etch(driver, address(new Proxyish()).code);
+        vm.expectRevert(bytes("Ziren entry: a part not plain code that runs only itself"));
+        d.checkZirenParts(entry, p);
+        vm.etch(driver, plain.code);
+        vm.etch(p.zirenTail.addr, address(new Proxyish()).code);
+        vm.expectRevert(bytes("Ziren entry: a part not plain code that runs only itself"));
+        d.checkZirenParts(entry, p);
+        vm.etch(p.zirenTail.addr, plain.code);
+        vm.etch(cache, hex"");
+        vm.expectRevert(bytes("Ziren entry: a part not plain code that runs only itself"));
+        d.checkZirenParts(entry, p);
+        vm.etch(cache, plain.code);
+        vm.etch(table, bytes.concat(tableCode, hex"01"));
+        vm.expectRevert(bytes("Ziren entry: the kernel table is not the places'"));
+        d.checkZirenParts(entry, p);
+    }
+
+    /// The pinned entry code hash is the code a deployment leaves at the entry's place (its immutables filled: the kernel count, table
+    /// and cache module, the WHIR tail and closing module's places), not the generator's template, and the entry is built over the
+    /// pinned block program (its baked application key is `program_vkey`).
+    function test_thePinnedEntryIsTheDeployedEntryAtItsPlace() public {
+        string memory json = vm.readFile("programs/pins.json");
+        DeployTacitBlocksV2.Places memory p = d.readPlaces(vm.readFile("script/create3.json"));
+        bytes memory code = vm.parseBytes(vm.readFile("test/fixtures/ziren-streaming-entry.hex"));
+        vm.etch(p.zirenEntry.addr, code);
+        assertEq(keccak256(code), vm.parseJsonBytes32(json, ".ziren.entry_codehash"), "the pin is the deployed entry's code");
+        d.checkZirenEntry(p.zirenEntry.addr, d.readPins(json).zirenEntry);
+        (bool ok, bytes memory r) = p.zirenEntry.addr.staticcall(abi.encodeWithSignature("kernelCount()"));
+        assertTrue(ok && abi.decode(r, (uint256)) == p.zirenKernels.length, "the kernel count is filled in");
+        (ok, r) = p.zirenEntry.addr.staticcall(abi.encodeWithSignature("kernelTable()"));
+        assertTrue(ok && abi.decode(r, (address)) != address(0), "the kernel table is filled in");
+        (ok, r) = p.zirenEntry.addr.staticcall(abi.encodeWithSignature("proofCacheModule()"));
+        assertTrue(ok && abi.decode(r, (address)) != address(0), "the cache module is filled in");
+        // the entry is over the pinned block program
+        assertEq(vm.parseJsonBytes32(json, ".ziren.entry_application"), vm.parseJsonBytes32(json, ".ziren.program_vkey"), "the entry's baked key");
+        // and holds the places of its tail and closing module
+        assertTrue(_holds(code, p.zirenTail.addr) && _holds(code, p.zirenClosing.addr), "the tail and closing module are the places'");
+    }
+
+    function _holds(bytes memory code, address a) internal pure returns (bool) {
+        bytes memory needle = abi.encodePacked(a);
+        for (uint256 i; i + 20 <= code.length; ++i) {
+            bool same = true;
+            for (uint256 j; j < 20 && same; ++j) {
+                same = code[i + j] == needle[j];
+            }
+            if (same) return true;
+        }
+        return false;
+    }
+
     /// The Ziren entry's kernels: each must be plain code that runs only itself, and their (address, code hash) list is what the
     /// pin fixes.
     function test_theZirenKernelsArePinnedAndScanned() public {

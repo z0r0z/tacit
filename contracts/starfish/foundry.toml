@@ -13,7 +13,7 @@ optimizer_runs = 200
 bytecode_hash = "none"
 cbor_metadata = false
 
-fs_permissions = [{ access = "read", path = "../deployments" }, { access = "read", path = "./test/fixtures" }, { access = "read", path = "./out" }, { access = "read", path = "./src/sp1-praxis" }, { access = "read", path = "./programs" }, { access = "read", path = "./script/create3.json" }]
+fs_permissions = [{ access = "read", path = "../deployments" }, { access = "read", path = "./test/fixtures" }, { access = "read", path = "./out" }, { access = "read", path = "./src/sp1-praxis" }, { access = "read", path = "./programs" }, { access = "read", path = "./script/create3.json" }, { access = "read", path = "./ziren-build" }]
 
 # Moderate by default; FOUNDRY_INVARIANT_RUNS and FOUNDRY_INVARIANT_DEPTH (and FOUNDRY_FUZZ_RUNS) run them big.
 [profile.default.invariant]

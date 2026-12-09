@@ -114,6 +114,12 @@ contract DeployTacitBlocksV2 is Script {
         Place chain;
         Place boxes;
         Place zap;
+        // the Ziren streaming entry and every contract it is built over: its WHIR tail and closing module, whose addresses are
+        // immutables in its code, and its kernels in the order of its list (`kernels(i)`)
+        Place zirenEntry;
+        Place zirenTail;
+        Place zirenClosing;
+        Place[] zirenKernels;
     }
 
     /// What `programs/pins.json` fixes: each leg's program (its ELF's SHA-256 and its key), the Ziren shrink entry's code hash and
@@ -263,7 +269,12 @@ contract DeployTacitBlocksV2 is Script {
         // hold notes of the deployer's
         require(c.emptyRoot == emptyNoteRoot(address(new TacitV2Hasher())), "EMPTY_ROOT: not the empty note tree's root");
         require(c.turns == address(0) || c.turns.code.length != 0, "turns: no code");
-        if (c.create3) checkPlaces(c.places, c.turns == address(0));
+        if (c.create3) {
+            checkPlaces(c.places, c.turns == address(0));
+            checkZirenPlaces(c.places, false);
+            checkZirenKernelPlaces(c.shrink, c.places);
+            checkZirenParts(c.shrink, c.places);
+        }
 
         if (c.create3) vm.startBroadcast(c.places.deployer);
         else vm.startBroadcast();
@@ -316,6 +327,9 @@ contract DeployTacitBlocksV2 is Script {
         d.zap = TacitV2Zap(c.places.zap.addr);
         checkCode(c.code, _turnsKind(c));
         require(zirenKernels(c.shrink) == c.code.zirenKernels, "Ziren entry: not the pinned kernels");
+        checkZirenPlaces(c.places, false);
+        checkZirenKernelPlaces(c.shrink, c.places);
+        checkZirenParts(c.shrink, c.places);
         verifyDeployment(c, d);
         console2.log("every contract is the pinned code run with the inputs given, and holds them");
     }
@@ -557,6 +571,30 @@ contract DeployTacitBlocksV2 is Script {
         p.chain = _readPlace(json, ".TacitBlocksV2");
         p.boxes = _readPlace(json, ".TacitV2Boxes");
         p.zap = _readPlace(json, ".TacitV2Zap");
+        p.zirenEntry = _readPlace(json, ".ZirenShrinkVerifier");
+        p.zirenTail = _readPlace(json, ".ZirenWhirTail");
+        p.zirenClosing = _readPlace(json, ".ZirenClosing");
+        // the kernels: ZirenKernel00, ZirenKernel01, ... with no gap, and no key of that name unread
+        string[] memory keys = vm.parseJsonKeys(json, "$");
+        uint256 n;
+        for (uint256 i; i < keys.length; ++i) {
+            if (_startsWith(keys[i], "ZirenKernel")) ++n;
+        }
+        require(n != 0 && n <= 256, "create3.json: no Ziren kernels");
+        p.zirenKernels = new Place[](n);
+        for (uint256 i; i < n; ++i) {
+            p.zirenKernels[i] = _readPlace(json, string.concat(".ZirenKernel", i < 10 ? "0" : "", vm.toString(i)));
+        }
+    }
+
+    function _startsWith(string memory s, string memory prefix) internal pure returns (bool) {
+        bytes memory a = bytes(s);
+        bytes memory b = bytes(prefix);
+        if (a.length < b.length) return false;
+        for (uint256 i; i < b.length; ++i) {
+            if (a[i] != b[i]) return false;
+        }
+        return true;
     }
 
     /// @notice That each place of `p` is the deployer's (its salt starts with the deployer's address and a zero byte), is where
@@ -571,6 +609,107 @@ contract DeployTacitBlocksV2 is Script {
         _checkPlace(p.deployer, p.chain);
         _checkPlace(p.deployer, p.boxes);
         _checkPlace(p.deployer, p.zap);
+    }
+
+    /// @notice That each Ziren place of `p` (the entry, its WHIR tail and closing module, every kernel) is the deployer's, is where
+    ///         CreateX's CREATE3 puts its salt, no two are alike (nor like the other places), and: `free` they hold no code yet (before
+    ///         `deployZiren`), not `free` each holds code (before the chain is deployed over them).
+    function checkZirenPlaces(Places memory p, bool free) public view {
+        require(CREATEX.code.length != 0, "CreateX: no code");
+        Place[] memory all = new Place[](3 + p.zirenKernels.length);
+        all[0] = p.zirenEntry;
+        all[1] = p.zirenTail;
+        all[2] = p.zirenClosing;
+        for (uint256 i; i < p.zirenKernels.length; ++i) {
+            all[3 + i] = p.zirenKernels[i];
+        }
+        Place[8] memory core = [p.chain, p.zap, p.boxes, p.turns, p.sp1, p.zirenLeg, p.sp1Leg, p.hasher];
+        for (uint256 i; i < all.length; ++i) {
+            _checkPlace(p.deployer, all[i], free);
+            for (uint256 j; j < i; ++j) {
+                require(all[i].addr != all[j].addr && all[i].salt != all[j].salt, "CREATE3: two places alike");
+            }
+            for (uint256 j; j < 8; ++j) {
+                require(all[i].addr != core[j].addr && all[i].salt != core[j].salt, "CREATE3: two places alike");
+            }
+        }
+    }
+
+    /// @notice That `entry` is the Ziren place's and lists the kernel places in their order: its kernel count is the places', and
+    ///         `kernels(i)` is the i-th place's address. (The entry's code hash, pinned, fixes its WHIR tail and closing module.)
+    function checkZirenKernelPlaces(address entry, Places memory p) public view {
+        require(entry == p.zirenEntry.addr, "Ziren entry: not its CREATE3 place");
+        uint256 n = abi.decode(_view(entry, abi.encodeWithSignature("kernelCount()")), (uint256));
+        require(n == p.zirenKernels.length, "Ziren entry: not the kernels of the places");
+        for (uint256 i; i < n; ++i) {
+            address k = abi.decode(_view(entry, abi.encodeWithSignature("kernels(uint256)", i)), (address));
+            require(k == p.zirenKernels[i].addr, "Ziren entry: a kernel not at its place");
+        }
+    }
+
+    /// @notice The rest of what the Ziren entry runs: its WHIR tail and closing module (at their places), the proof cache module it
+    ///         made and the closing driver the closing module made are plain code that runs only itself (the scan the kernels get),
+    ///         and its kernel table holds exactly a STOP and the kernel places' addresses in order. (Each of these is also fixed by
+    ///         a code hash in the code that made it, and the entry's code hash fixes the addresses it holds.)
+    function checkZirenParts(address entry, Places memory p) public view {
+        address cache = abi.decode(_view(entry, abi.encodeWithSignature("proofCacheModule()")), (address));
+        address driver = abi.decode(_view(p.zirenClosing.addr, abi.encodeWithSignature("closingDriver()")), (address));
+        address[4] memory parts = [p.zirenTail.addr, p.zirenClosing.addr, cache, driver];
+        for (uint256 i; i < 4; ++i) {
+            bytes memory code = parts[i].code;
+            require(code.length != 0 && code[0] != 0xef && _runsOnlyItself(code), "Ziren entry: a part not plain code that runs only itself");
+        }
+        address table = abi.decode(_view(entry, abi.encodeWithSignature("kernelTable()")), (address));
+        bytes memory want = hex"00";
+        for (uint256 i; i < p.zirenKernels.length; ++i) {
+            want = bytes.concat(want, bytes20(p.zirenKernels[i].addr));
+        }
+        require(keccak256(table.code) == keccak256(want), "Ziren entry: the kernel table is not the places'");
+    }
+
+    /// @notice Deploys the Ziren streaming entry's contracts at their CREATE3 places (`script/create3.json`), in this order: each
+    ///         kernel, the WHIR tail, the closing module, then the entry with those addresses as its constructor arguments, so its
+    ///         runtime code (immutables included) is the same on every chain. They come from the generator's build directory
+    ///         (`ZIREN_BUILD`, default `ziren-build`: `native.json`, `whir-creation.bin`, `closing-creation.bin`,
+    ///         `entry-creation.bin`), each checked against the build's manifest. With `CHECK_PINS` (default on mainnet) the entry's
+    ///         code hash and the kernel list's hash must be those of `programs/pins.json`; the hashes are logged either way.
+    function deployZiren() external {
+        string memory dir = vm.envOr("ZIREN_BUILD", string("ziren-build"));
+        Places memory p = readPlaces(vm.readFile(PLACES));
+        checkZirenPlaces(p, true);
+        string memory native = vm.readFile(string.concat(dir, "/native.json"));
+        uint256 n = p.zirenKernels.length;
+        require(vm.parseJsonUint(native, ".kernel_count") == n, "build: not the kernels of the places");
+        bytes memory entryInit = vm.readFileBinary(string.concat(dir, "/entry-creation.bin"));
+        require(keccak256(entryInit) == vm.parseJsonBytes32(native, ".entry_creation_hash"), "build: not the entry creation code of its manifest");
+
+        vm.startBroadcast(p.deployer);
+        address[] memory ks = new address[](n);
+        for (uint256 i; i < n; ++i) {
+            string memory at = string.concat(".kernels[", vm.toString(i), "]");
+            bytes memory init = vm.parseBytes(string.concat("0x", vm.parseJsonString(native, string.concat(at, ".bytecode"))));
+            ks[i] = _makeAt(p.zirenKernels[i], init);
+            require(ks[i].codehash == vm.parseJsonBytes32(native, string.concat(at, ".code_hash")), "build: a kernel not its manifest's code");
+        }
+        address tail = _makeAt(p.zirenTail, vm.readFileBinary(string.concat(dir, "/whir-creation.bin")));
+        require(tail.codehash == vm.parseJsonBytes32(native, ".approved_whir_runtime_hash"), "build: the WHIR tail not its manifest's code");
+        address closing = _makeAt(p.zirenClosing, vm.readFileBinary(string.concat(dir, "/closing-creation.bin")));
+        require(closing.codehash == vm.parseJsonBytes32(native, ".closing_module_runtime_hash"), "build: the closing module not its manifest's code");
+        address entry = _makeAt(p.zirenEntry, bytes.concat(entryInit, abi.encode(ks, tail, closing)));
+        vm.stopBroadcast();
+
+        checkZirenKernelPlaces(entry, p);
+        checkZirenParts(entry, p);
+        bytes32 kernelsHash = zirenKernels(entry);
+        console2.log("Ziren entry", entry);
+        console2.log("entry code hash:");
+        console2.logBytes32(entry.codehash);
+        console2.log("ziren_kernels_hash:");
+        console2.logBytes32(kernelsHash);
+        if (vm.envOr("CHECK_PINS", block.chainid == 1)) {
+            require(entry.codehash == readPins(vm.readFile(PINS)).zirenEntry, "Ziren entry: not the pinned code");
+            require(kernelsHash == readCodePins(vm.readFile(PINS)).zirenKernels, "Ziren entry: not the pinned kernels");
+        }
     }
 
     /// @notice The pins `json` holds (`programs/pins.json`): every one there, none zero.
@@ -620,10 +759,21 @@ contract DeployTacitBlocksV2 is Script {
 
     /// @dev CreateX guards a salt that starts with its caller's address and a zero byte as keccak256(caller, salt).
     function _checkPlace(address deployer, Place memory p) internal view {
+        _checkPlace(deployer, p, true);
+    }
+
+    function _checkPlace(address deployer, Place memory p, bool free) internal view {
         require(bytes20(p.salt) == bytes20(deployer) && p.salt[20] == 0, "CREATE3: a salt not the deployer's");
         bytes32 guarded = keccak256(abi.encode(bytes32(uint256(uint160(deployer))), p.salt));
         require(ICreateX(CREATEX).computeCreate3Address(guarded) == p.addr, "CREATE3: a place not its salt's");
-        require(p.addr.code.length == 0, "CREATE3: a place already taken");
+        if (free) require(p.addr.code.length == 0, "CREATE3: a place already taken");
+        else require(p.addr.code.length != 0, "CREATE3: a place holds no code");
+    }
+
+    /// @dev Deploys `initCode` with CREATE3 through CreateX to `p` and nowhere else.
+    function _makeAt(Place memory p, bytes memory initCode) internal returns (address a) {
+        a = ICreateX(CREATEX).deployCreate3(p.salt, initCode);
+        require(a == p.addr, "CREATE3: not where its salt says");
     }
 
     /// @dev Deploys `initCode`: with CREATE3 through CreateX, to `p` and nowhere else, or with plain CREATE.

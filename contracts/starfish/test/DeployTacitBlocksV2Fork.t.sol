@@ -27,7 +27,7 @@ contract TwoStepShape {
 contract DeployTacitBlocksV2ForkTest is Test {
     DeployTacitBlocksV2 script;
     DeployTacitBlocksV2.Config c;
-    address entry = address(0x5157);
+    address entry;
     address leader = address(0x1EAD);
 
     function setUp() public {
@@ -36,8 +36,14 @@ contract DeployTacitBlocksV2ForkTest is Test {
             return;
         }
         script = new DeployTacitBlocksV2();
+        c.create3 = true;
+        c.places = script.readPlaces(vm.readFile("script/create3.json"));
+        // the entry is at its CREATE3 place with its final runtime code, over its tail, closing module and kernels at theirs
+        entry = c.places.zirenEntry.addr;
         bytes memory code = vm.parseBytes(vm.readFile("test/fixtures/ziren-streaming-entry.hex"));
         vm.etch(entry, code);
+        vm.etch(c.places.zirenTail.addr, address(new FixedTurns(address(1))).code);
+        vm.etch(c.places.zirenClosing.addr, address(new FixedTurns(address(1))).code);
         string memory json = vm.readFile("../deployments/1.json");
         c.ops = vm.parseJsonAddress(json, ".engineAdmin");
         c.tac = vm.parseJsonAddress(json, ".tacToken");
@@ -54,10 +60,23 @@ contract DeployTacitBlocksV2ForkTest is Test {
             address(new TacitV2Hasher()).codehash
         );
         c.shrink = entry;
-        // (the fixture's immutables are blank, so its kernel list is a stand-in: one plain kernel)
-        address kernel = address(new FixedTurns(address(1)));
-        vm.mockCall(entry, abi.encodeWithSignature("kernelCount()"), abi.encode(uint256(1)));
-        vm.mockCall(entry, abi.encodeWithSignature("kernels(uint256)", uint256(0)), abi.encode(kernel));
+        // (the entry's kernels are not deployed here: plain code stands at each place and the entry's list is mocked to them)
+        uint256 n = c.places.zirenKernels.length;
+        vm.mockCall(entry, abi.encodeWithSignature("kernelCount()"), abi.encode(n));
+        for (uint256 i; i < n; ++i) {
+            vm.etch(c.places.zirenKernels[i].addr, address(new FixedTurns(address(1))).code);
+            vm.mockCall(entry, abi.encodeWithSignature("kernels(uint256)", i), abi.encode(c.places.zirenKernels[i].addr));
+        }
+        // the entry's cache module, the closing module's driver and the kernel table (a STOP and the kernel addresses)
+        vm.mockCall(entry, abi.encodeWithSignature("proofCacheModule()"), abi.encode(c.places.zirenTail.addr));
+        vm.mockCall(c.places.zirenClosing.addr, abi.encodeWithSignature("closingDriver()"), abi.encode(c.places.zirenTail.addr));
+        address table = address(0x7AB1E);
+        bytes memory tableCode = hex"00";
+        for (uint256 i; i < n; ++i) {
+            tableCode = bytes.concat(tableCode, bytes20(c.places.zirenKernels[i].addr));
+        }
+        vm.etch(table, tableCode);
+        vm.mockCall(entry, abi.encodeWithSignature("kernelTable()"), abi.encode(table));
         c.code = script.compiledCode();
         c.code.zirenKernels = script.zirenKernels(entry);
         c.relation = bytes32(uint256(0x5bd));
@@ -67,8 +86,6 @@ contract DeployTacitBlocksV2ForkTest is Test {
         c.forceDelay = 1 hours;
         c.minForcedLen = 65_536;
         c.leader = leader;
-        c.create3 = true;
-        c.places = script.readPlaces(vm.readFile("script/create3.json"));
     }
 
     function test_fork_mainnetTurnsDefaultToSeatsWithTheHouse() public {
