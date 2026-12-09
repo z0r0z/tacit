@@ -45,6 +45,7 @@
 //   SUBSIDY_BUDGET_WEI  what the leader may pay in a day (a sliding 24 hours) toward blocks whose tips do not cover their landing; unset: no limit.
 //                   A block whose tips (what the node says the spends it takes are worth to this leader) cover its cost is always built; a forced
 //                   entry that is due is built whatever it costs, and counts. MIN_BALANCE_WEI: nothing is built while the wallet holds less.
+//                   SOFT_LIMITS=1 (the demo days): the budget and the minimum balance only log a `softLimit` warning and never stop a build; the pause and the landing wallet check stay hard.
 //                   PAUSE_FILE (default ARCHIVE_DIR/PAUSE) or LEADER_PAUSED=1: build nothing (a block already proven is still landed). A restart
 //                   starts the day's count again
 //   MAX_SPENDS      a block's own spends at most (default 45); LAND_BYTES the calldata a landing may take (default 120000, so it is one
@@ -628,7 +629,8 @@ async function step() {
   waitingSaid = '';
   const have = await rpc.call('eth_getBalance', [me, 'latest']), tipWei = await suggestedTip(rpc);
   // a block that does not pay for itself is the leader's own money: it is built within the daily budget, never while paused or below the minimum balance
-  const verdict = blockPays({ worth: BigInt(readyWorth ?? 0), cost: blockCostWei(terms, { baseFee, tipWei }), spent: ledger.spent(Date.now()), budget: SUBSIDY_BUDGET, forced: due, have, minBalance: MIN_BALANCE, paused: isPaused() });
+  const verdict = blockPays({ worth: BigInt(readyWorth ?? 0), cost: blockCostWei(terms, { baseFee, tipWei }), spent: ledger.spent(Date.now()), budget: SUBSIDY_BUDGET, forced: due, have, minBalance: MIN_BALANCE, paused: isPaused(), soft: env.SOFT_LIMITS === '1' });
+  if (verdict.warn && Date.now() - gateAt > 60_000) { gateAt = Date.now(); log({ softLimit: verdict.warn, shortfall: String(verdict.shortfall), waiting: ready }); }
   if (!verdict.ok) {
     if (Date.now() - gateAt > 60_000) { gateAt = Date.now(); log({ notBuilt: verdict.why, shortfall: String(verdict.shortfall), waiting: ready }); }
     return;

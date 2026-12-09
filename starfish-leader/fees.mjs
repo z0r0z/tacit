@@ -97,12 +97,21 @@ export function subsidyLedger(windowMs = 86_400_000) {
 /// subsidy `budget` (wei, null for no limit): it is built while what the window has spent plus its shortfall stays within the budget. `forced`
 /// (an entry is due, and a chain that nothing lands on opens its exodus) is built whatever its shortfall, and counts against the budget. `paused`
 /// (the operator's kill switch) and a wallet below `minBalance` (wei, null for none) build nothing at all: a block already proven is still landed.
-export function blockPays({ worth, cost, spent = 0n, budget = null, forced = false, have = null, minBalance = null, paused = false }) {
+/// `soft` (SOFT_LIMITS=1, the demo days): the budget and the minimum balance only warn (`warn` in the answer, ok stays true) and never stop a build, so costs and
+/// subsidies can be worked out by hand; the operator's pause and the landing wallet check (landCover) stay hard.
+export function blockPays({ worth, cost, spent = 0n, budget = null, forced = false, have = null, minBalance = null, paused = false, soft = false }) {
   const shortfall = BigInt(cost) > BigInt(worth) ? BigInt(cost) - BigInt(worth) : 0n;
   if (paused) return { ok: false, why: 'paused by the operator', shortfall };
-  if (minBalance != null && have != null && BigInt(have) < BigInt(minBalance)) return { ok: false, why: 'the leader wallet is below its minimum balance', shortfall };
-  if (shortfall === 0n || forced) return { ok: true, shortfall };
-  if (budget == null) return { ok: true, shortfall };
-  if (BigInt(spent) + shortfall > BigInt(budget)) return { ok: false, why: 'the block does not pay for itself and the daily subsidy is spent', shortfall };
-  return { ok: true, shortfall };
+  let warn;
+  if (minBalance != null && have != null && BigInt(have) < BigInt(minBalance)) {
+    if (!soft) return { ok: false, why: 'the leader wallet is below its minimum balance', shortfall };
+    warn = 'the leader wallet is below its minimum balance';
+  }
+  if (shortfall === 0n || forced) return warn ? { ok: true, shortfall, warn } : { ok: true, shortfall };
+  if (budget == null) return warn ? { ok: true, shortfall, warn } : { ok: true, shortfall };
+  if (BigInt(spent) + shortfall > BigInt(budget)) {
+    if (!soft) return { ok: false, why: 'the block does not pay for itself and the daily subsidy is spent', shortfall };
+    warn = warn ? warn + '; the daily subsidy is spent' : 'the daily subsidy is spent';
+  }
+  return warn ? { ok: true, shortfall, warn } : { ok: true, shortfall };
 }
