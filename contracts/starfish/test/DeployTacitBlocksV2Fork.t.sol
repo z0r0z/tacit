@@ -57,7 +57,8 @@ contract DeployTacitBlocksV2ForkTest is Test {
             bytes32(uint256(3)),
             bytes32(uint256(4)),
             keccak256(code),
-            address(new TacitV2Hasher()).codehash
+            address(new TacitV2Hasher()).codehash,
+            bytes32(uint256(0x5bd))
         );
         c.shrink = entry;
         // (the entry's kernels are not deployed here: plain code stands at each place and the entry's list is mocked to them)
