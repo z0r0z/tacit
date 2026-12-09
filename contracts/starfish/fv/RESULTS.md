@@ -16,7 +16,7 @@ per-property table ("Per property") is the place to look up one property. The fi
 - **Spend and block programs (Kani, proptest, cargo-fuzz):** S1's value balance and limb checks are proven over all values (the
   spend's ownership and nullifier derivation are tested, not proven); B2, B3 and B5 pass at stated bounds; B1, B4 and B6 are
   tested only (Kani ran out of memory). See "Per property" for each bound.
-- **Open:** one solvency-invariant failure in a 20,000-run campaign did not reproduce (see "Packed pools"); fixed-seed reruns are in
+- **Open:** one solvency-invariant failure in a 20,000-run campaign did not reproduce under a straight replay (see "Packed pools"). Update 2026-12-09: it follows the forge version (seeds 0x101 and 0x1 fail under forge 1.5.1, pass under 1.10.0; a fresh-seed run and the mutant run under 1.10.0 are pending). Earlier note: fixed-seed reruns are in
   progress. The timing model (P2) checks bookkeeping only. S1 does not cover Poseidon2's own constraints or the FRI/STARK soundness.
 - **Not run:** Kontrol (needs the K toolchain), Certora (needs a licence key we do not have), solc's SMTChecker (it does not support
   transient storage), Aderyn (download failed), and the differential suite (it is the leader end-to-end test, not a property proof).
@@ -93,6 +93,12 @@ laptop (forge 1.10, `nice 15`), one job at a time, on the rebased branch:
   (`capsNeverStopAWayOut`, `livenessHolds`) revert to snapshots inside the campaign, which a straight replay does not; that is the
   likely cause, not shown. The failure file was cleared by the mutant run that followed, so the seed is lost. Open: a seeded rerun on
   a box.
+
+Update 2026-12-09: the failure follows the forge version. Seeds `0x101` (current contract) and `0x1` (earlier contract, `48cff73de`) FAIL
+under forge 1.5.1 and PASS under forge 1.10.0, deterministically per seed and version, and replays of the saved calls never fail. This
+points to a forge 1.5.1 issue but is not shown inside forge. A fresh-seed run and the mutant run under 1.10.0 are pending. Every fuzz
+result above should be read with its forge version: the results in this file were run under 1.10.x; the audit guide's recorded test
+counts came from 1.5.1. The earlier "six of six fixed seeds pass" is superseded.
 
 ## Per property
 
@@ -217,7 +223,36 @@ ELF's SHA-256 (the program key stayed the same), so the harnesses moved to fv/ka
 to the pinned sources. `programs/pins.sh` only reproduces at its fixed staging root /tmp/tacit-v2-guests (the paths the compiler sees
 move the code), and now refuses any other PINS_ROOT.
 
-## The Ziren shrink verifier (`fv/ziren/`, 2026-12-08)
+## The Ziren shrink verifier (`fv/ziren/`)
+
+### Regenerated verifier: 30-round Poseidon2, Q6 schedule (2026-12-09; logs in `/Users/z/q6-final/results/`, outside the repo)
+
+Build: the streaming (begin + 2 steps) verifier regenerated for the 30-round Poseidon2 and the Q6 schedule (folds [3,4,4,3,3], rates
+[6,7,9,10,11], queries [49,41,30,27,24], grind 28, Johnson m=1, final polynomial 2^4). Entry runtime code hash
+`0xcb04bb9a489b4ab750707177b9fee0a3a388514927cf98f80e08da4e7d6fee06` (13,338 bytes), recorded in `programs/pins.json`; one build, a
+second rebuild to confirm it reproduces was not run. Program key `0x00c2ea52...fa1e7` (fork commit `c7e7058`).
+
+| Check | Kind | Result |
+| --- | --- | --- |
+| Real shrink proof, 3 transactions on local Anvil with the transaction cap enforced | Measured | Accepted. `begin` 11,641,140, `step0` 2,960,100, `step1` 5,350,041: **19,951,281 gas** (+1.04% over the earlier Q6 figure 19,746,216; `begin` +283K, plausibly the added hardening, not isolated). Packet 225,246 bytes |
+| `diff_corpus.py` vs Ziren's native verifier, 1,515 cases (PER_CLASS=10) | Fuzz | 47 disagreements: 45 nonzero `local_cumulative_sum`, 2 nonzero WHIR-only slots; all on-chain refuses and native accepts (the `begin` hardening). The comparator now computes the hardening predicate independently: 0 unexpected, 0 cases of on-chain accepts and native refuses; the wire check refused 40 of 40 |
+| `wire_scan.py`, all 61,248 wire bytes of `begin` | Exhaustive (one flip per byte) | 40 accepted, each with the same state but for the calldata running hash, each finishing `verified` (previous build: 51 of 60,864) |
+| `stream_fuzz.py` | Fuzz | 550 sequences, 6,600 transactions, 423 verified, 0 violations (previous build: 11,400 transactions) |
+| `whir_mut.py` over all 542 mutation sites with the extended corpus | Mutation | 510 killed, 3 do not compile, 29 survivors, all accounted for (below). Previous build: 140 of 140 |
+| `params.py` at Q6 (m=1, target 145) | Static | Weakest component 145.00 bits, union of 27 components 142.02 bits |
+
+The 29 survivors: Merkle loops for the 41- and 30-query rounds and several call offset, length and carried-state guards were a gap in
+the tamper corpus, now killed by added tampers. The final-polynomial checks (Yul lines 716, 718, 728) cannot be reached by tampering a
+real proof, because the coefficients and query points enter the Fiat-Shamir transcript first; they were separated by fault injection
+after the transcript, which shows the checks are live but does **not** prove that a transcript-consistent forgery is impossible. 21
+`returndatasize` and header guards were separated by a forwarding stub that bends one answer. Mutant 369 is equivalent (implied by the
+`calldatasize` checks). Mutants 53, 149, 233 and 394 compile to identical bytecode.
+
+**Not run on the regenerated build:** `testSavedFullShrinkWhirComponent` and `testSavedPackedWhirComponentParity` (they need a file no
+generator produces); Halmos on the new Yul; a second rebuild to confirm the entry code hash reproduces; a build without the `begin`
+hardening to isolate the gas change; Q6 fixtures for some starfish tests.
+
+### Previous build (2026-12-08): default schedule, 20-round Poseidon2, kept for the record
 
 Build: the streaming (begin + 2 steps) verifier OPSuccinct's generator made for the real step-5 compact shrink
 (profile `0x1223f30c…`, program hash `0x973f2fe9…`). Not the pinned block-program build; rerun at the freeze.
