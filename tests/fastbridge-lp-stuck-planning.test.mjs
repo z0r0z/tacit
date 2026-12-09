@@ -170,3 +170,31 @@ test('the live adapters send through the dapp\'s own signed order-book calls, an
   assert.equal((await l.reconcile({ action: 'sell', ref: sold.ref })).status, 'filled');
   assert.deepEqual(calls.map((x) => x[0]), ['list', 'buy', 'sell']);
 });
+
+// Follow-up review of PR #166 (dialethia, 2026-12-09): a listing being cancelled can still be taken by a buyer until the cancel confirms.
+const closingOf = (extra = {}) => ({ id: 'closing', note: `${'b'.repeat(64)}:0`, txid: 'b'.repeat(64), vout: 0, amount: String(100n * T), cancelAt: NOW, ...extra });
+const room = (extra = {}) => stuckCfg({ maxOpen: 1, maxPerTickTac: 100, maxPerDayTac: 100, ...extra });
+const planWith = (c, state, now = NOW) => planTick({ cfg: c, now, notes: [note('a')], book: bidBook, state: { day: DAY_OF_NOW, daySold: '0', ...state } });
+
+test('closing listings count against maxOpen and maxPerDayTac, through a day change, until the cancel confirms or the buyer fill is booked', () => {
+  assert.equal(planWith(room(), { closing: [closingOf()] }).why, 'maxOpen');
+  assert.equal(planWith(room({ maxOpen: 2 }), { closing: [closingOf()] }).why, 'maxPerDayTac', '100 TAC may still fill; another 100 would be 200 under a 100 cap');
+  assert.equal(planWith(room({ maxOpen: 2, maxPerDayTac: 200 }), { closing: [closingOf()] }).action, 'sell', 'room for both');
+  assert.equal(planWith(room({ maxOpen: 2 }), { open: [closingOf({ cancelAt: undefined })] }).why, 'maxPerDayTac', 'an open listing is reserved the same way');
+  // the reservation outlives the day it was made on, and is added to what the new day has sold
+  assert.equal(planWith(room(), { day: DAY_OF_NOW - 1, closing: [closingOf()] }).why, 'maxOpen');
+  assert.equal(planWith(room({ maxOpen: 2 }), { day: DAY_OF_NOW - 1, daySold: String(50n * T), closing: [closingOf()] }).why, 'maxPerDayTac');
+  assert.equal(planWith(room({ maxOpen: 2 }), { day: DAY_OF_NOW - 1, daySold: String(50n * T) }).action, 'sell', 'yesterday\'s sales are not counted today');
+  // released: the cancel confirmed
+  assert.equal(planWith(room(), { closing: [] }).action, 'sell');
+});
+
+test('a confirmed cancel releases the reserved capacity, and a buyer fill replaces the reservation with a booked sale', async () => {
+  const mk = (status) => { const m = memory({ day: DAY_OF_NOW, daySold: '0', closing: [closingOf()] });
+    return { m, loop: makeStuckLoop({ cfg: room(), ...m, now: () => NOW, ...reads({ notes: async () => [note('a')], book: async () => bidBook }),
+      reconcileOpen: async () => (status === 'cancelled' ? { status } : { status, sats: 10000, fillUnit: 100 }), sell: async () => ({ pending: true, ref: {} }) }) }; };
+  const a = mk('cancelled'); assert.equal((await a.loop.step()).did, 'pending', 'the freed note is sold at once'); assert.equal(a.m.read().sales.length, 1); assert.equal(a.m.read().closing.length, 0); assert.equal(a.m.read().daySold, '0');
+  const b = mk('filled'); await b.loop.step();
+  assert.equal(b.m.read().closing.length, 0); assert.equal(b.m.read().daySold, String(100n * T)); assert.equal(b.m.read().proceedsSats, 10000);
+  assert.equal(planWith(room(), { daySold: String(100n * T) }).why, 'maxPerDayTac', 'the booked sale now holds the day\'s allowance');
+});

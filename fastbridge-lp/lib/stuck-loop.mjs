@@ -101,8 +101,10 @@ export function planTick({ cfg, notes = [], verdicts = {}, book, state = {}, bus
     const buy = planBuy(book, { spendSats: state.proceedsSats, maxUnit: cfg.maxBuyUnit, includeIntents: false });
     return buy.fills.length ? { action: 'buy', plan: buy } : { action: 'hold-proceeds', sats: state.proceedsSats };
   }
-  if (open.length >= cfg.maxOpen) return { action: 'cap', why: 'maxOpen' };
-  const daySold = state.day === utcDay(now) ? BigInt(state.daySold || 0) + open.reduce((s, x) => s + BigInt(x.amount || 0), 0n) : 0n;
+  // a listing being cancelled can still be taken by a buyer until the cancel confirms, so it stays reserved like an open one, across a day change too
+  const outstanding = [...open, ...(state.closing || [])];
+  if (outstanding.length >= cfg.maxOpen) return { action: 'cap', why: 'maxOpen' };
+  const daySold = (state.day === utcDay(now) ? BigInt(state.daySold || 0) : 0n) + outstanding.reduce((s, x) => s + BigInt(x.amount || 0), 0n);
   const tickRoom = BigInt(cfg.maxPerTickTac) * TAC, dayRoom = BigInt(cfg.maxPerDayTac) * TAC - daySold;
   if (dayRoom <= 0n) return { action: 'cap', why: 'maxPerDayTac' };
   // a note is offered once: not while it is listed, being cancelled, in the journal, waiting for a payment (also after its timeout), or bought and not yet judged
@@ -303,6 +305,8 @@ export function makeStuckLoop({ cfg, load, save, notes, verdicts, book, swaps = 
       const send = adapters[p.action];
       if (typeof send !== 'function') return halt(`no ${p.action} sign/broadcast adapter`, 'stuck loop halted: no send adapter', { action: p.action });
       st.pending = journalOf(p, t);
+      // the cancel intent is kept on the listing itself: if the spend goes out and the reply is lost, the journal is cleared but the next look still reads that spend as the cancel
+      if (p.action === 'cancel') { const o = st.open.find((x) => sameListing(x, p.listing)); if (o && !o.cancelAt) o.cancelAt = t; }
       await save(st); // before every externally visible send
       let result;
       try { result = await send(p); }

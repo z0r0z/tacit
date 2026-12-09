@@ -130,3 +130,31 @@ test('a sale waiting for its payment survives a cancel, its failure or its wait,
     assert.equal(m.read().proceedsSats, 10000, `${outcome}: credited once`); assert.equal(m.read().daySold, String(100n * T));
   }
 });
+
+// Follow-up review of PR #166 (dialethia, 2026-12-09): the lost-reply regression is adapted from their offline patch.
+test('a cancel that broadcast but lost its reply is read as the cancel once it confirms, after a restart: no false halt, nothing unbooked, one spend', async () => {
+  const spends = {};
+  let sends = 0;
+  const l = live({ btc: chain(spends), inventory: { notes: async () => [held] },
+    tacit: { buildAndBroadcastCXferMulti: async () => { sends++; spends[`${LISTED}:0`] = { txid: CANCEL, confirmed: false, vout: [{ value: 546, scriptpubkey: spkHex }] }; throw new Error('broadcast accepted, reply lost'); } } });
+  const m = memory({ day: DAY_OF_NOW, daySold: '0', open: [stale()] });
+  const restart = () => makeStuckLoop({ cfg: c2, ...m, now: () => NOW, ...reads(), cancel: l.cancel, reconcileOpen: l.reconcileOpen });
+  assert.equal((await restart().step()).did, 'cancel-retry');
+  assert.equal(m.read().pending, null); assert.equal(m.read().open[0].cancelAt, NOW, 'the cancel intent is on the listing');
+  spends[`${LISTED}:0`].confirmed = true;
+  const r = await restart().step();
+  assert.notEqual(r.did, 'halted'); assert.equal(m.read().halted ?? null, null);
+  assert.deepEqual([m.read().unbooked, m.read().open, m.read().closing], [[], [], []]);
+  assert.equal(m.read().proceedsSats ?? 0, 0); assert.equal(sends, 1);
+});
+
+test('a cancel that failed before anything went out leaves its intent on the listing, and a buyer who then pays is still booked as a sale', async () => {
+  const spends = {};
+  const l = live({ btc: chain(spends), inventory: { notes: async () => [held] }, tacit: { buildAndBroadcastCXferMulti: async () => { throw new Error('node unreachable'); } } });
+  const m = memory({ day: DAY_OF_NOW, daySold: '0', open: [stale()] });
+  const loop = () => makeStuckLoop({ cfg: c2, ...m, now: () => NOW, ...reads(), cancel: l.cancel, reconcileOpen: l.reconcileOpen });
+  assert.equal((await loop().step()).did, 'cancel-retry');
+  spends[`${LISTED}:0`] = { txid: BUYER, confirmed: true, vout: [{ value: 10000, scriptpubkey: spkHex }] };
+  await loop().step();
+  assert.equal(m.read().proceedsSats, 10000); assert.equal(m.read().daySold, String(100n * T)); assert.deepEqual(m.read().open, []);
+});
