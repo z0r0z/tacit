@@ -30,7 +30,7 @@ container allows 64 GiB, so blocks past one spend were killed for memory. With o
 (`ziren-block/host ... --shard-batch 1`) a two-deposit block (22M cycles) proved in 1,449 s at about 33 GB. Production proves on
 Ziren's GPU prover. `ziren-host.sh` is the benchmark wrapper the hosts' cycle counts came from.
 
-## On Ziren main (post-quantum), 2026-12-07
+## On Ziren main (hash-based), 2026-12-07
 
 The commit above (`d1932fd9`) still proves cross-shard memory with a septic-curve sum; Ziren main (`d991994c`, after PR #597)
 replaces it with a hash chain under a global challenge and moves the challenge field to the quintic extension (X^5 + X^2 - 1), and

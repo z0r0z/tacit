@@ -135,11 +135,16 @@ context. Its key derivation decides which secret each exodus `bind` reveals.
   `0x00afefab...1292` belongs to the build before the Poseidon2 change. `code.ziren_kernels_hash` stays `null` until a deployment
   rehearsal (it hashes the kernels at their deployed addresses). Any change to `block/`, `spend/`, `vendor/`, `sp1-block/` or `ziren-block/` changes the
   program keys.
-- **The Ziren verifier's WHIR parameters are fixed at 128 bits against classical and quantum attackers.** The chosen schedule
-  (folds 3,4,4,3,3; rates 2^-6 to 2^-11; `johnson_m` 1; 28-bit grinding; final polynomial 2^4) measures 142.02 bits classical and
-  128.02 bits quantum for this final WHIR stage alone (not a statement about the whole proof), with every grinding bit counted at half (the checker is `fv/ziren/params.py --quantum`). The previous
-  default schedule measured 127.15 and 113.65. The verifier is regenerated with Q6 and 30-round Poseidon2 (`params.py`: weakest
-  component 145.00 bits, union of 27 components 142.02). On local Anvil with the transaction cap enforced it accepts a complete real
+- **The Ziren verifier's final WHIR stage is accounted at about 128 bits, under conventions; this is not a quantum security level.**
+  The chosen schedule (folds 3,4,4,3,3; rates 2^-6 to 2^-11; `johnson_m` 1; 28-bit grinding; final polynomial 2^4) measures
+  142.01 bits (weakest component) and 141.01 (union) at full grinding credit, and 128.01 / 127.01 with every grinding bit counted at
+  half, for this final WHIR stage alone. Two independent reviews corrected the batching row: the earlier figures 145.00 / 142.02 and
+  131.00 / 128.02 that `fv/ziren/params.py` prints are superseded (the script is unchanged; `--quantum` is the half-credit
+  accounting). Half credit for grinding is a convention, not a theorem. With no grinding credit the batching row is 114.01 raw
+  (8-column union), or 117.01 in the Jo26 form (a lead, not checked by us), and the weakest component of the whole stack today is
+  about 101.5 raw (the compress root and step 4). A b = 48 schedule (112 raw) is in progress on `p2-rounds-620-optA`. The previous
+  default schedule measured 127.15 and 113.65 in the old accounting. See `docs/QUANTUM-STATUS.md`. The verifier is regenerated with Q6 and 30-round Poseidon2 (`params.py` as shipped prints weakest
+  component 145.00 bits, union of 27 components 142.02; with the batching row corrected, 142.01 and 141.01). On local Anvil with the transaction cap enforced it accepts a complete real
   Ziren shrink proof in three transactions: `begin` 11,641,140, `step0` 2,960,100, `step1` 5,350,041, **19,951,281 gas in total**,
   +1.04% over the earlier Q6 figure of 19,746,216 (the previous default schedule measured 19,563,178). `begin` is about 283K higher,
   plausibly the added `begin` checks that refuse a nonzero unread field and nonzero blank slots; this was not isolated by a build
@@ -253,14 +258,29 @@ words 12, 13, 14 and 17) are in [`docs/TACITBLOCKS-V2.md`](TACITBLOCKS-V2.md), s
 
 ### Cryptographic parameters in one place
 
-- **Proof system security.** Ziren leg (the final shrink): 142.02 bits classical and 128.02 bits under our quantum accounting of that final WHIR stage (grinding bits at half; section 3). No end-to-end quantum security level is claimed for the proof system; upstream Ziren claims none either.
+- **Proof system security.** Ziren leg (the final shrink): 142.01 bits (weakest component) classical accounting and 128.01 / 127.01 (weakest / union) with grinding bits at half, for that final WHIR stage only (section 3). **No end-to-end quantum security level is claimed for the proof system**; upstream Ziren claims none either, and neither of two independent external reviews (9 December 2026) certifies one. The challenge field is a degree-5 extension (`X^5 + X^2 - 1`). The "about 2^45.6 queries" ledger figure is a reproduction under unproven assumptions, not a result. Open obligations: `docs/QUANTUM-STATUS.md`.
   Spend proofs: 109 bits proven under DKT26, 96 under BCIKS20, 128 conjectured (section 5).
 - **Hash digests.** Ziren and the spend relation use KoalaBear Poseidon2 with 8-element (about 248-bit) digests: about 124 bits
   against classical collisions. Against quantum collision search the textbook count is lower (about 83 bits), and counting a
-  realistic quantum machine's memory cost brings it back near the classical figure. This is the same accounting as any Keccak-256
-  Merkle tree. The on-chain proof's own Fiat-Shamir transcript uses Keccak. Poseidon2 has no known attack at the standard round counts;
+  realistic quantum machine's memory cost brings it back near the classical figure. These are benchmarks for an ideal 8-element
+  hash. The proof needs more than collision resistance: the assumption is whole-tree quantum extractability of the complete
+  prehashed Merkle tree plus the shared duplex. The raw two-to-one compressor `prefix8(P(L || R))` is not collision-resistant for
+  anyone with inverse-permutation access (preimages in one call, collisions in two); that is not a Merkle forgery, because children
+  must be reachable subtree roots. The hash-only limit of the earlier ledger, "2^72.4", was misattributed: the nominal hash term alone
+  reaches probability 1/2 at log2 Q = 79.89. The on-chain proof's own Fiat-Shamir transcript uses Keccak. Poseidon2 has no known attack at the standard round counts;
   the recursion route's own instance is being given extra rounds for the release build (section 3).
-- **The SP1 leg** uses BN254 and a Groth16 ceremony. It is not post-quantum and can be dropped on 7 days' notice (section 5).
+- **The SP1 leg** uses BN254 and a Groth16 ceremony. It is not post-quantum and can be dropped on 7 days' notice (section 5). The
+  post-quantum statement excludes it and assumes it is dropped (`scheduleDrop(1)`, then `drop()` after 7 days, by a classical
+  governance multisig). Also outside the claim: wallet-signature accounts, reused deposit boxes, classical transport, and any Ziren
+  proof that is not the zero-knowledge fork.
+- **What we can and cannot claim.** Hash-based proofs with no known quantum attack, parameters chosen for a stated target under named
+  assumptions, memos hybrid ML-KEM-768 and secp256k1. Not "proven post-quantum", not a NIST category, not "as secure as ML-KEM-768".
+- **Open quantum proof obligations** (full table in `docs/QUANTUM-STATUS.md`): whole-tree quantum extraction (A1); recursion composition
+  with its query shifts, factors of two and commutativity errors (A2, the "depth adds no growth" rule is unsupported); quantum
+  Fiat-Shamir for the duplex; a PRG hybrid for the masks (the prover expands 256-bit seeds in `random_cells`, `crates/pcs/src/whir/zk.rs`);
+  a joint model for the one shared permutation; a census of nodes, rounds and queries; binding regenerated artifacts to the intended
+  application key. Fixed on `p2-rounds-620-zkfix` (not in the pinned build): a power-of-two auxiliary-table blind direction (F1)
+  and the last mixing challenge's budget, now a 23-bit grind that earns no credit under a zero-credit convention (F2).
 
 ## 5. Known issues and accepted decisions
 
