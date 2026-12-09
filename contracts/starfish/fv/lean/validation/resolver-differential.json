@@ -1,5 +1,5 @@
 {
-  "compiler": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "compiler": "rustc 1.95.0 (59807616e 2026-04-14)",
   "source_commit": "7b8ba2963f8388ffa4d563ad05360007eb374665",
   "source_fragments": 63,
   "harness_sha256": "ce38a1259bc041a6c4f2f56828ac7365f35724520714d9055c16834519fc4dbd",

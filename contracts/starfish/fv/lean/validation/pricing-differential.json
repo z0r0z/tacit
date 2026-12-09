@@ -3,7 +3,7 @@
   "source": "contracts/starfish/block/src/lib.rs",
   "source_sha256": "174bf3066352aa8715a94134bfd969fc05be35a05f256c5c830405b99078ab55",
   "extracted_harness_sha256": "da0f09c41573d7d43b11db58009c1c31a9f6d403a68d770118ca4179ebffdc0a",
-  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
   "cases": 22384,
   "comparisons_per_case": 6,
   "comparisons": 134304,

@@ -1,26 +1,26 @@
-Verification started: 2026-12-09T11:21:33.912022+00:00
+Verification started: 2026-12-09T11:38:09.624216+00:00
 
-RUN: /home/agent/.elan/bin/lake --version
+RUN: /Users/z/.elan/bin/lake --version
 Lake version 5.0.0-6caaee8 (Lean version 4.19.0)
 EXIT: 0
 
-RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/check_sources.py --fetch-external
+RUN: /opt/homebrew/opt/python@3.15/bin/python3.15 scripts/check_sources.py --fetch-external
 PASS: 20 local source hashes, 14 external source hashes; 0 external hashes not fetched.
 EXIT: 0
 
-RUN: /home/agent/.elan/bin/lake clean
+RUN: /Users/z/.elan/bin/lake clean
 EXIT: 0
 
-RUN: /home/agent/.elan/bin/lake build
+RUN: /Users/z/.elan/bin/lake build
 ✔ [2/23] Built Tacit.ApplicationHash
 ✔ [3/23] Built Tacit.Obligations
-✔ [4/23] Built Tacit.SpendShape
-✔ [5/23] Built Tacit.Block
-✔ [6/23] Built Tacit.Memo
+✔ [4/23] Built Tacit.Memo
+✔ [5/23] Built Tacit.SpendShape
+✔ [6/23] Built Tacit.Block
 ✔ [7/23] Built Tacit.Conformance
 ✔ [8/23] Built Tacit.Pricing
-✔ [9/23] Built Tacit.Statement
-✔ [10/23] Built Tacit.NullifierTree
+✔ [9/23] Built Tacit.NullifierTree
+✔ [10/23] Built Tacit.Statement
 ✔ [11/23] Built Tacit.Contract
 ✔ [12/23] Built Tacit.MerkleRefinement
 ✔ [13/23] Built Tacit.ContractRefinement
@@ -36,22 +36,22 @@ RUN: /home/agent/.elan/bin/lake build
 Build completed successfully.
 EXIT: 0
 
-RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/audit_axioms.py
+RUN: /opt/homebrew/opt/python@3.15/bin/python3.15 scripts/audit_axioms.py
 PASS: 343 theorem declarations; no custom axioms or proof holes; logical axioms: ['Classical.choice', 'Quot.sound', 'propext']
 EXIT: 0
 
-RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/check_documentation.py
+RUN: /opt/homebrew/opt/python@3.15/bin/python3.15 scripts/check_documentation.py
 PASS: 343 theorems have matching README statements and source links.
 EXIT: 0
 
-RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/differential.py
+RUN: /opt/homebrew/opt/python@3.15/bin/python3.15 scripts/differential.py
 Build completed successfully.
 {
   "source_commit": "c04d14c19557d446b238364cfff8e128645e3aea",
   "source": "contracts/starfish/block/src/lib.rs",
   "source_sha256": "174bf3066352aa8715a94134bfd969fc05be35a05f256c5c830405b99078ab55",
   "extracted_harness_sha256": "da0f09c41573d7d43b11db58009c1c31a9f6d403a68d770118ca4179ebffdc0a",
-  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
   "cases": 22384,
   "comparisons_per_case": 6,
   "comparisons": 134304,
@@ -69,7 +69,7 @@ Build completed successfully.
 }
 EXIT: 0
 
-RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/spend_differential.py
+RUN: /opt/homebrew/opt/python@3.15/bin/python3.15 scripts/spend_differential.py
 {
   "status": "pass",
   "vectors": 3767,
@@ -84,11 +84,11 @@ RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 s
 }
 EXIT: 0
 
-RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/spend_layout_differential.py
+RUN: /opt/homebrew/opt/python@3.15/bin/python3.15 scripts/spend_layout_differential.py
 PASS: all 1792 preprocessing cells match the verbatim pinned Rust layout.
 EXIT: 0
 
-RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/statement_differential.py
+RUN: /opt/homebrew/opt/python@3.15/bin/python3.15 scripts/statement_differential.py
 Build completed successfully.
 {
   "source_commit": "c04d14c19557d446b238364cfff8e128645e3aea",
@@ -107,7 +107,7 @@ Build completed successfully.
 }
 EXIT: 0
 
-RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/nullifier_differential.py
+RUN: /opt/homebrew/opt/python@3.15/bin/python3.15 scripts/nullifier_differential.py
 Build completed successfully.
 {
   "source_commit": "c04d14c19557d446b238364cfff8e128645e3aea",
@@ -126,9 +126,9 @@ Build completed successfully.
 }
 EXIT: 0
 
-RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/resolver_differential.py
+RUN: /opt/homebrew/opt/python@3.15/bin/python3.15 scripts/resolver_differential.py
 {
-  "compiler": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "compiler": "rustc 1.95.0 (59807616e 2026-04-14)",
   "source_commit": "7b8ba2963f8388ffa4d563ad05360007eb374665",
   "source_fragments": 63,
   "harness_sha256": "ce38a1259bc041a6c4f2f56828ac7365f35724520714d9055c16834519fc4dbd",
@@ -142,18 +142,18 @@ RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 s
 }
 EXIT: 0
 
-RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/spend_source_tests.py
-RUN: /home/agent/.cargo/bin/cargo test --locked --release --lib tests::the_air_permutation_is_the_native_one -- --exact --nocapture
+RUN: /opt/homebrew/opt/python@3.15/bin/python3.15 scripts/spend_source_tests.py
+RUN: /Users/z/.cargo/bin/cargo test --locked --release --lib tests::the_air_permutation_is_the_native_one -- --exact --nocapture
 PASS: the_air_permutation_is_the_native_one
-RUN: /home/agent/.cargo/bin/cargo test --locked --release --lib tests::honest_spends_hold -- --exact --nocapture
+RUN: /Users/z/.cargo/bin/cargo test --locked --release --lib tests::honest_spends_hold -- --exact --nocapture
 PASS: honest_spends_hold
-RUN: /home/agent/.cargo/bin/cargo test --locked --release --lib tests::the_written_key_is_the_fixed_columns -- --exact --nocapture
+RUN: /Users/z/.cargo/bin/cargo test --locked --release --lib tests::the_written_key_is_the_fixed_columns -- --exact --nocapture
 PASS: the_written_key_is_the_fixed_columns
-RUN: /home/agent/.cargo/bin/cargo test --locked --release --lib tests::the_shape_is_the_airs_and_the_parameters -- --exact --nocapture
+RUN: /Users/z/.cargo/bin/cargo test --locked --release --lib tests::the_shape_is_the_airs_and_the_parameters -- --exact --nocapture
 PASS: the_shape_is_the_airs_and_the_parameters
 EXIT: 0
 
-RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/security_census.py
+RUN: /opt/homebrew/opt/python@3.15/bin/python3.15 scripts/security_census.py
 PASS: 16 query minima, 62 exact fold floors, final mix, five grind counts, ten mask budgets (100-digit numerical cross-check).
 EXIT: 0
 
