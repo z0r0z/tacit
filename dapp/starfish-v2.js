@@ -242,7 +242,7 @@ function progressPanel(label, progress) {
   return `<div class="v2-progress-card"><p class="v2-progress-title">${esc(title)}</p>${bar}<p class="v2-progress-detail">${esc(detail)}${link ? ` <span class="v2-landing-link">${link}</span>` : ''}</p>${force}</div>`;
 }
 
-export function createV2Ui({ getWallet = () => null, getAddress = () => null, getEarlierBalances = () => [], connect = () => {}, notify = () => {}, getBinding = () => globalThis.__tacitV2Wallet } = {}) {
+export function createV2Ui({ confirmSpend = async (i) => (typeof globalThis.confirm === 'function' ? globalThis.confirm(`${i.kind === 'deposit' ? 'Shield' : i.exit ? 'Withdraw to Ethereum' : 'Send privately'} ${formatValue(BigInt(i.amount), 6)} ${i.asset}\nNode fee: ${formatValue(BigInt(i.fee), 6)} ${i.asset}${i.recipient ? `\nTo: ${i.recipient}` : ''}\n\nContinue?`) : true), getWallet = () => null, getAddress = () => null, getEarlierBalances = () => [], connect = () => {}, notify = () => {}, getBinding = () => globalThis.__tacitV2Wallet } = {}) {
   const ui = { root: null, accountRoot: null, mode: 'deposit', asset: V2_ASSETS[0], amount: '', recipient: '', wstEthFromEth: false, status: '', busy: false, fee: null, state: null, balances: null, pending: [], incoming: [], progress: null, readAt: 0, old: [], accountOpen: false };
   let readPromise = null;
   let progressTimer = null;
@@ -382,7 +382,7 @@ export function createV2Ui({ getWallet = () => null, getAddress = () => null, ge
     };
     try {
       const amount = ui.mode === 'move' ? null : parseUnits(ui.amount, VALUE_DECIMALS);
-      const options = { kind: ui.asset.id === 4 && ui.wstEthFromEth ? 'eth-wsteth' : null, onStage, pending: { asset: ui.asset.id, amount: String(amount || ''), recipient: ui.recipient, kind: ui.mode } };
+      const options = { confirm: confirmSpend, kind: ui.asset.id === 4 && ui.wstEthFromEth ? 'eth-wsteth' : null, onStage, pending: { asset: ui.asset.id, amount: String(amount || ''), recipient: ui.recipient, kind: ui.mode } };
       const result = ui.mode === 'deposit' ? await w.deposit?.(ui.asset.id, amount, options) : ui.mode === 'send' ? await w.send?.(ui.asset.id, amount, ui.recipient, options) : await w.newBox?.(ui.asset.id);
       if (result == null) throw new Error('This wallet binding does not expose the v2 action yet.');
       if (result.receipt?.status === 'landed') onStage('landed', result.receipt);

@@ -95,11 +95,33 @@ function readWord(result, index = 0) {
   const s = strip(result);
   return BigInt(`0x${s.slice(index * 64, index * 64 + 64).padEnd(64, '0')}`);
 }
-async function readAddress(to, selector, fallback = null) {
-  try { return `0x${readWord(await read(to, selector)).toString(16).padStart(40, '0')}`.toLowerCase(); } catch { return fallback; }
+// A chain read the wallet builds its keys and box addresses on: at least POOL_QUORUM endpoints must give the same word (`cfg.readEach`), and a
+// failed read is an error, never a zero that would be remembered (a wrong token or box hash makes a box address nobody can recover).
+async function readWordQuorum(to, selector) {
+  if (typeof cfg.readEach === 'function') {
+    const seen = new Map();
+    for (const x of await cfg.readEach(to, `0x${selector}`)) {
+      if (x == null || strip(x).length < 64) continue;
+      const w = strip(x).slice(0, 64).toLowerCase();
+      seen.set(w, (seen.get(w) || 0) + 1);
+    }
+    const [best, n] = [...seen.entries()].sort((x, y) => y[1] - x[1])[0] || [null, 0];
+    if (n < POOL_QUORUM || seen.size > 1) throw new Error('Too few Ethereum endpoints agreed on a v2 contract setting. Try again in a minute; nothing was prepared.');
+    return best;
+  }
+  const w = strip(await read(to, `0x${selector}`));
+  if (w.length < 64) throw new Error('An Ethereum read of the v2 contracts failed. Nothing was prepared.');
+  return w.slice(0, 64).toLowerCase();
 }
-async function readBytes32(to, selector, fallback = ZERO32) {
-  try { return bytes(`0x${strip(await read(to, selector)).slice(0, 64)}`, 32); } catch { return fallback; }
+async function readAddress(to, selector, fallback = null) {
+  const a = `0x${(await readWordQuorum(to, selector)).slice(24)}`;
+  if (fallback && fallback.toLowerCase() !== a) throw new Error(`The chain names ${a} where this page was configured with ${fallback}. Nothing was prepared.`);
+  return a;
+}
+async function readBytes32(to, selector, fallback = null) {
+  const w = await readWordQuorum(to, selector);
+  if (fallback && strip(fallback).toLowerCase() !== w) throw new Error('The chain\'s box code hash is not the one this page expects. Nothing was prepared.');
+  return bytes(`0x${w}`, 32);
 }
 async function chainInfo() {
   const c = configuredContracts();
@@ -117,7 +139,7 @@ async function chainInfo() {
   const [tac, switchedTac, dai, wsteth, boxHash] = await Promise.all([
     readAddress(c.chain, SEL.tac, fallback.tac), readAddress(c.chain, SEL.switchedTac, fallback.switchedTac),
     readAddress(c.chain, SEL.dai, fallback.dai), readAddress(c.chain, SEL.wsteth, fallback.wsteth),
-    readBytes32(c.boxes, SEL.boxHash, fallback.boxHash ? bytes(fallback.boxHash, 32) : ZERO32),
+    readBytes32(c.boxes, SEL.boxHash, fallback.boxHash),
   ]);
   return { ...fallback, tac, switchedTac, dai, wsteth, boxHash };
 }
@@ -594,6 +616,22 @@ function checkFee(terms, asset, fee, amount, options = {}) {
   options.onStage?.('fee', { asset: Number(asset), shares: String(fee), units: String(units), cap: String(cap) });
   return units;
 }
+// EIP-55 mixed-case form of an address (`cfg.keccak`): a typed exit address is shown, and held, to it.
+function checksumAddress(a) {
+  const lower = strip(a).toLowerCase(), keccak = cfg.keccak;
+  if (typeof keccak !== 'function') return `0x${lower}`;
+  const h = strip(keccak(new TextEncoder().encode(lower)));
+  return `0x${[...lower].map((ch, i) => (parseInt(h[i], 16) >= 8 ? ch.toUpperCase() : ch)).join('')}`;
+}
+function checkTypedAddress(raw) {
+  const body = raw.slice(2);
+  if (body !== body.toLowerCase() && body !== body.toUpperCase() && checksumAddress(raw) !== `0x${body}`) throw new Error('That Ethereum address has a bad checksum: a character was mistyped. Nothing was sent.');
+}
+// What the user is shown before anything is proven or sent: the amount, the node's fee, and where it goes. `options.confirm` answers.
+async function confirmSpend(options, info) {
+  if (typeof options.confirm !== 'function') return;
+  if (!(await options.confirm(info))) throw new Error('Cancelled. Nothing was sent.');
+}
 function feeEntry(fee, asset) { return fee?.assets?.find((x) => Number(x.asset) === Number(asset)) || {}; }
 // The refund address is the account that pays the deposit, never a fresh box: `force` takes a deposit's spend only from its refund address
 // (TacitBlocksV2.force), and a box can send nothing, so a deposit refunded to one could never be forced into a block. The account is already public
@@ -604,10 +642,12 @@ async function buildDeposit(wallet, asset, amount, kind = null, options = {}) {
   const room = roomFor(feeQuote, state, asset, chain);
   const value = BigInt(amount);
   if (value <= 0n) throw new Error('Enter a positive amount.');
+  if (value >= 1n << 64n) throw new Error('That amount is too large.');
   if (room && value > room.room) throw new Error(`That deposit is over the live ${tokenName(asset)} cap.`);
   const terms = termsFor(asset, chain.pool, chain.shares), f = feeEntry(feeQuote, asset);
   const fee = BigInt(f.depositFee ?? terms.feeForTip(BigInt(f.tip ?? 0), false) ?? 0);
-  checkFee(terms, asset, fee, value, options);
+  const feeUnits = checkFee(terms, asset, fee, value, options);
+  await confirmSpend(options, { kind: 'deposit', asset: tokenName(asset), amount: String(value), fee: String(feeUnits) });
   const shares = terms.bought(value, depositRoomBps());
   const refund = refundAddress();
   const spent = wallet.deposit(terms, shares, value, fee, refund);
@@ -676,8 +716,7 @@ async function resolveRecipient(raw) {
     if (typeof cfg.resolveTacit1 !== 'function') throw new Error('This page cannot resolve tacit1 recipients yet.');
     const registrant = await cfg.resolveTacit1(s);
     const c = configuredContracts();
-    const stored = strip(await read(c.registry, `0x${SEL.registryMeta}${addr(registrant)}${word(V2_REGISTRY_SCHEME)}`));
-    const hash = stored.slice(-64);
+    const hash = (await readWordQuorum(c.registry, `${SEL.registryMeta}${addr(registrant)}${word(V2_REGISTRY_SCHEME)}`)).slice(-64);
     if (!hash || /^0+$/.test(hash)) throw new Error('That tacit1 address has not registered a v2 address.');
     const short = `tacit2:${hash}`;
     const got = await v2Fetch(`/address/${pathPart(short)}`);
@@ -696,9 +735,14 @@ async function send(wallet, asset, amount, recipient, options = {}) {
   const resolved = await resolveRecipient(raw), { terms } = await poolTerms(wallet, Number(asset));
   const feeQuote = await readV2Fee(), f = feeEntry(feeQuote, Number(asset));
   const fee = BigInt(f.fee ?? terms.leastFee());
-  const value = BigInt(amount), shares = terms.bought(value, 0n);
-  checkFee(terms, asset, fee, value, options);
-  if (/^0x[0-9a-f]{40}$/i.test(raw)) {
+  const value = BigInt(amount);
+  if (value <= 0n || value >= 1n << 64n) throw new Error('Enter an amount between zero and the largest this wallet can send.');
+  const shares = terms.bought(value, 0n);
+  const feeUnits = checkFee(terms, asset, fee, value, options);
+  const typed = /^0x[0-9a-f]{40}$/i.test(raw);
+  if (typed) checkTypedAddress(raw);
+  await confirmSpend(options, { kind: 'send', asset: tokenName(asset), amount: String(value), fee: String(feeUnits), recipient: typed ? checksumAddress(raw) : raw.length > 80 ? `${raw.slice(0, 24)}…${raw.slice(-12)} (${raw.length} characters)` : raw, exit: typed });
+  if (typed) {
     const spent = wallet.exit(terms, bytes(raw, 20), shares, fee);
     saveCounters(wallet, wallet.shortAddress());
     const posted = await announce(spent, { ...options, short: wallet.shortAddress(), pending: { asset: Number(asset), amount: String(amount), recipient: raw, kind: 'send' } });
@@ -800,7 +844,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
-export const __test = { force, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
+export const __test = { checkTypedAddress, checksumAddress, confirmSpend, force, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   return { forRoot(root) { const k = keyOf(root); if (!instances.has(k)) instances.set(k, adapter(root)); return instances.get(k); } };

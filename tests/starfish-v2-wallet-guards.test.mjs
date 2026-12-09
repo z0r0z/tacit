@@ -73,4 +73,15 @@ assert.equal(c.count, 2);
 assert.match(c.warnings[0], /added by the host/);
 T.configure({ contracts: { chain: '0x' + '33'.repeat(20) }, exodusDeployments: () => [] });
 assert.match(T.exodusCoverage().warnings.join(' '), /Pinned deployment/, 'a changed primary is a warning');
+// a typed exit address: all-lower or all-upper is taken, mixed case must be its checksum; a declined confirm sends nothing
+{
+  const { keccak_256 } = await import('../dapp/vendor/tacit-deps.min.js');
+  T.configure({ keccak: keccak_256 });
+  const a = '0x' + 'ab'.repeat(20), good = T.checksumAddress(a);
+  T.checkTypedAddress(a); T.checkTypedAddress(good);
+  const bad = good.replace(/[a-f]/, (ch) => ch.toUpperCase()) === good ? good.replace(/[A-F]/, (ch) => ch.toLowerCase()) : good.replace(/[a-f]/, (ch) => ch.toUpperCase());
+  assert.throws(() => T.checkTypedAddress(bad), /bad checksum/);
+  await assert.rejects(T.confirmSpend({ confirm: async () => false }, {}), /Nothing was sent/);
+  await T.confirmSpend({ confirm: async () => true }, {});
+}
 console.log('starfish v2 wallet guards: ok');
