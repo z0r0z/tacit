@@ -30,7 +30,7 @@
 set -euo pipefail
 REC=$(cd "${1:?REC_DIR}" && pwd); mkdir -p "${2:?OUT_DIR}"; OUT=$(cd "$2" && pwd); write=${3:-}
 here=$(cd "$(dirname "$0")" && pwd); starfish=$(dirname "$here")
-: "${OP:=/root/opsuccinct-tune}" "${VENV:=/root/vk/venv}" "${EXP:=/root/vk/tgt-op/release/examples/export_fixture}" "${SOLC:=/usr/local/bin/solc-0.8.30}" "${PORT:=18950}"
+: "${OP:=/root/opsuccinct-tune}" "${VENV:=/root/vk/venv}" "${EXP:=/root/vk/tgt-op/release/examples/export_fixture}" "${SOLC:=/usr/local/bin/solc-0.8.30}" "${PORT:=18950}" "${PINS_SH:=$(cd "$(dirname "$0")" && pwd)/pins.sh}"
 export PYTHONDONTWRITEBYTECODE=1 PATH=$HOME/.foundry/bin:$PATH GEN=$OP/contracts/ziren-shrink-verifier/native
 . "$VENV/bin/activate"
 exec > >(tee -a "$OUT/ziren-entry.log") 2>&1
@@ -44,7 +44,7 @@ for X in A B; do
   (cd "$OP" && python3 contracts/ziren-shrink-verifier/compile-machine.py "$OUT/fx$X/machine" "$OUT/fx$X/compiled" | tail -2 | cut -c1-200)
   cp "$OUT/fx$X/statement.json" "$OUT/fx$X/compiled/"
   if [ "$X" = A ]; then
-    if ! "$here/pins.sh" ziren-entry "$OUT/fxA/compiled/program.json" "${FORK_VK_ROOT:?FORK_VK_ROOT: the fork crates/verifier/bn254-vk/vk_root.bin}"; then
+    if ! "$PINS_SH" ziren-entry "$OUT/fxA/compiled/program.json" "${FORK_VK_ROOT:?FORK_VK_ROOT: the fork crates/verifier/bn254-vk/vk_root.bin}"; then
       # only to exercise the flow on artifacts known to be built over another program: nothing is recorded then
       [ "${EXERCISE_ONLY:-}" = 1 ] && [ "$write" != --write ] || exit 1
       echo "!! EXERCISE_ONLY: the entry's baked key is NOT the pinned program's; these artifacts must never be pinned"
@@ -53,7 +53,9 @@ for X in A B; do
   (cd "$OP" && python3 scripts/build-native.py --fixtures "$OUT/fx$X" --out "$OUT/build$X" --solc "$SOLC" --two-step --fresh | tail -2 | cut -c1-300)
 done
 for f in entry-creation.bin whir-creation.bin closing-creation.bin native.json entry-artifact.json whir-artifact.json closing-artifact.json; do
-  cmp "$OUT/buildA/$f" "$OUT/buildB/$f" && echo "build A = build B: $f"
+  # (each comparison is required: a mismatch stops the script before anything is recorded)
+  cmp "$OUT/buildA/$f" "$OUT/buildB/$f" || { echo "build A != build B: $f" >&2; exit 1; }
+  echo "build A = build B: $f"
 done
 sha256sum "$OUT"/build?/entry-creation.bin
 
@@ -78,6 +80,7 @@ KERNELS=$(grep -A1 "ziren_kernels_hash" "$OUT/deployZiren.log" | tail -1 | tr -d
 APP=$(python3 -I -c 'import json,sys;w=json.load(open(sys.argv[1]))["metadata"]["public_binding"]["application"];a=0
 for x in w:a=a*2**31+x
 print("0x"+a.to_bytes(32,"big").hex())' "$OUT/fxA/compiled/program.json")
+[[ "$CODEHASH" =~ ^0x[0-9a-f]{64}$ && "$KERNELS" =~ ^0x[0-9a-f]{64}$ && "$APP" =~ ^0x[0-9a-f]{64}$ ]] || { echo "a pin is missing or malformed: codehash '$CODEHASH' kernels '$KERNELS' application '$APP'" >&2; exit 1; }
 printf 'entry_codehash %s\nziren_kernels_hash %s\nentry_application %s\n' "$CODEHASH" "$KERNELS" "$APP" | tee "$OUT/pins.out"
 
 echo "== measure.py --places on a fresh anvil: the real proof, streaming, under the cap"
@@ -93,21 +96,29 @@ t = m["two_step"]["transactions"]
 print("entry at its place; gas per transaction:", {k: v["transaction_gas"] for k, v in t.items()}, "cap 16777216")
 assert all(v["transaction_gas"] < 16777216 for v in t.values())
 PY
-[ "$(cast keccak "$(cast code "$ENTRY" --rpc-url "$M")")" = "$CODEHASH" ] && echo "same runtime code hash on both anvils: $CODEHASH"
+SECOND=$(cast keccak "$(cast code "$ENTRY" --rpc-url "$M")")
+[ "$SECOND" = "$CODEHASH" ] || { echo "the entry's runtime code differs between the two anvils: $CODEHASH != $SECOND" >&2; exit 1; }
+echo "same runtime code hash on both anvils: $CODEHASH"
 echo "== front-run and resume from the logs"
 (cd "$here/../fv/ziren" && python3 frontrun.py "$OUT/buildA" "$OUT/fxA" "$OUT/measured.json" "$M")
 
 if [ "$write" = --write ]; then
-  python3 -I - "$here/pins.json" "$CODEHASH" "$KERNELS" "$APP" <<'PY'
+  # every check above has passed. The two files change together: on any failure from here the originals are put back.
+  cp "$here/pins.json" "$OUT/pins.json.orig"; cp "$starfish/test/fixtures/ziren-streaming-entry.hex" "$OUT/ziren-streaming-entry.hex.orig"
+  restore() { cp "$OUT/pins.json.orig" "$here/pins.json"; cp "$OUT/ziren-streaming-entry.hex.orig" "$starfish/test/fixtures/ziren-streaming-entry.hex"; echo "!! write failed: pins.json and the fixture put back" >&2; }
+  trap 'restore; kill $A1 $A2 2>/dev/null || true' ERR
+  python3 -I - "$here/pins.json.new" "$here/pins.json" "$CODEHASH" "$KERNELS" "$APP" <<'PY'
 import json, sys
-path, entry, kernels, app = sys.argv[1:5]
+out, path, entry, kernels, app = sys.argv[1:6]
 pins = json.load(open(path))
 pins["ziren"]["entry_codehash"] = entry; pins["ziren"]["entry_application"] = app; pins["code"]["ziren_kernels_hash"] = kernels
 line = lambda d: "{ " + ", ".join(f'"{k}": {json.dumps(v)}' for k, v in d.items()) + " }"
-open(path, "w").write("{\n" + ",\n".join(f'  "{k}": {line(v)}' for k, v in pins.items()) + "\n}\n")
+open(out, "w").write("{\n" + ",\n".join(f'  "{k}": {line(v)}' for k, v in pins.items()) + "\n}\n")
 PY
-  cp "$OUT/entry-runtime.hex" "$starfish/test/fixtures/ziren-streaming-entry.hex"
-  "$here/pins.sh" ziren-entry "$OUT/fxA/compiled/program.json" "$FORK_VK_ROOT" --write
+  cp "$OUT/entry-runtime.hex" "$starfish/test/fixtures/ziren-streaming-entry.hex.new"
+  mv "$here/pins.json.new" "$here/pins.json"; mv "$starfish/test/fixtures/ziren-streaming-entry.hex.new" "$starfish/test/fixtures/ziren-streaming-entry.hex"
+  "$PINS_SH" ziren-entry "$OUT/fxA/compiled/program.json" "$FORK_VK_ROOT" --write
+  trap 'kill $A1 $A2 2>/dev/null || true' EXIT
   echo "recorded the pins and the fixture"
 else
   echo "(dry: pins.json and the fixture untouched; rerun with --write to record)"
