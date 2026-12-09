@@ -120,3 +120,23 @@ Then announce.
 `checkGenesis` (run by `deploy`) reads only the first 80 storage slots, the genesis getters, the caps and the balances; mapping entries are not checked, so outsiders must read the creation transaction.
 
 The SP1 leg's code scan reads bytes and can fail closed on a verifier whose metadata holds 0x5b followed by 0xf2, 0xf4 or 0xff; the deploy rehearsal against the real verifier must pass.
+
+## Operating notes from the outside review (status of its Low and Informational items)
+
+- **The node's request slots (L-2, I-3).** The node reads at most `readers` (256) request bodies at once, 4 per client, and 16 more
+  for the machine itself (the leader), counted apart. A slow-body flood needs 64 distinct client identities, each holding its
+  slots for `body_time` at most. Put an edge in front that buffers whole bodies before forwarding (nginx and Render's edge do); no
+  per-address connection cap is added behind a proxy, where every client comes from the proxy's own addresses and a cap would cap
+  everyone at once.
+- **Client identity (L-3).** With `TACIT_NODE_TRUST_PROXY=1` the node takes the entry the proxy appended to `X-Forwarded-For`; with a
+  header rule it takes the named header only from a request that carries `x-tacit-proxy` equal to `TACIT_NODE_PROXY_SECRET`, so a
+  header any caller can send names no one. Put the secret on the API server (`server/v2-node.mjs` sends it) and on the node, and
+  do not publish the node's port beside the API.
+- **The prover box (I-2).** The proving machine writes the settlement calls and sees every spend of the block it proves. The leader
+  holds the returned public values to the block it built (`proveLeg`), so a prover cannot commit other words, but it is a holder of
+  the block's private data: run it on a box you control.
+- **A settlement paid twice (I-1).** The leader asks what `land` would refuse (state, turn, time, queue) before the hash leg's
+  settlement and again right before `land`; a block another leader lands between the two still wastes one settlement.
+- **The WHIR base-case step (I-4).** The review's 107.58-bit figure is for the schedule it read; the Ziren branch in use grinds
+  before the last mix (`final_mix_pow_bits`) and asserts its budget (`ZkBudget::stage_violations`). It is not re-measured here:
+  re-run the budget formula on the final schedule before launch.

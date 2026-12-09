@@ -515,3 +515,16 @@ Done:
 - A list of every feature hidden or narrowed, with file and reason.
 - The tests added or changed and their results (the private-route test and the existing UI tests included).
 - Open questions for z, short.
+
+## Known limits of the page (from the outside review)
+
+- **What the node learns (L-15).** At each start the page posts its whole address and polls its spends' receipts, and before a private
+  send to a short or `tacit1` address it asks the node for the payee's address (a whole `tacit2` address is not looked up). Behind the
+  sealed route the node also sees one pseudonym per client network per day. So the node operator can tie a user's spends, exits and
+  deposits to an address and name each private payee. This is a privacy limit of using a node, not of the chain: run your own node,
+  or send to whole `tacit2` addresses.
+- **What the page believes (L-14, I-13).** The page takes leaves, memos and nullifiers from the node. Where its scan reaches the
+  chain's own height, the tree it built must end at the landing contract's note root, or the scan fails; a lying node cannot make a
+  tree with false notes reach that root. Memos and nullifiers are not bound to anything on the chain, so a node can still hide an
+  incoming note or leave a spent one in the balance until the user scans from another node. A send the node keeps answering "queued"
+  to locks later sends: `clearPending()` drops the record.
