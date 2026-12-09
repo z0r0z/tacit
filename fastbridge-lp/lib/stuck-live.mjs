@@ -73,7 +73,28 @@ export function makeStuckLive({ cfg, C, tacit, key, prims, btc, inventory, netwo
     const r = await tacit.publishPreauthSale({ utxoTxid: p.note.txid, utxoVout: Number(p.note.vout), minPriceSats: p.sats, expiry: now() + cfg.listingTtlSecs, preResolvedTarget: target, preResolvedAssetIdHex: clean(C.btcAsset) });
     return { id: r.sale_id, saleId: r.sale_id, unit: p.unit, sats: p.sats };
   };
-  const cancel = async (p) => { setWallet(); await tacit.cancelPreauthSale({ assetIdHex: clean(C.btcAsset), saleIdHex: p.listing.saleId || p.listing.id }); return { id: p.listing.id }; };
+  // A hard cancel. Deleting the book's record alone (the worker's signed DELETE) is a soft cancel: anyone who saved the listing can still complete the
+  // pre-signed sale. So the listed note is first spent to this wallet's own key (the dapp's own transfer, as its "Cancel" button does), which makes the
+  // pre-signed spend invalid; the book's record is then deleted, and a 404 there changes nothing. Idempotent: a note that is already spent (taken by a buyer,
+  // or cancelled by an earlier try whose reply was lost) is not spent again, and the loop's reconcile of the listing books whichever it was.
+  const cancel = async (p) => {
+    setWallet();
+    const l = p.listing, txid = clean(l.txid), vout = Number(l.vout);
+    let cancelTxid = null, spentBy = null;
+    if (/^[0-9a-f]{64}$/.test(txid)) {
+      spentBy = await btc.outspend(txid, vout);
+      if (!spentBy) {
+        const held = (await inventory.notes()).find((n) => noteKey(n) === `${txid}:${vout}`);
+        if (!held) throw new Error('the listed note is unspent but not in the inventory yet: the cancel is tried again next look');
+        const r = await tacit.buildAndBroadcastCXferMulti({ assetIdHex: clean(C.btcAsset), recipients: [{ pubHex, amount: BigInt(held.amount) }],
+          forceUtxos: [{ utxo: { txid, vout, value: Number(held.value ?? held.sats ?? 546) }, amount: BigInt(held.amount), blinding: BigInt(held.blinding) }] });
+        cancelTxid = clean(r?.revealTxid) || null;
+      }
+    }
+    const saleId = l.saleId || l.id;
+    if (saleId) { try { await tacit.cancelPreauthSale({ assetIdHex: clean(C.btcAsset), saleIdHex: saleId }); } catch { /* the record is gone or the listing is already spent: nothing to undo */ } }
+    return { id: l.id, cancelTxid, spentBy: spentBy ? clean(spentBy) : null };
+  };
   const buy = async (p) => {
     const f = p.plan.fills[0];
     // nothing was sent: a known refusal, not an uncertain broadcast
@@ -90,18 +111,51 @@ export function makeStuckLive({ cfg, C, tacit, key, prims, btc, inventory, netwo
     // The claim is only an invitation to the watchtower. The loop waits for the note outpoint to be spent and the payout to confirm.
     return { pending: true, ref: { txid: p.note.txid, vout: Number(p.note.vout), amount: String(p.note.amount), expectedSats: f.sats, bidId: f.bid.raw.bid_id, offerId: posted.offer?.intent_id || null } };
   };
-  const paid = async ({ txid, vout, amount, expectedSats = null }) => {
+  // What spent a listed or sold note. A buyer's take pays exactly the planned sats to this wallet's script (the pre-signed spend binds that output). A
+  // cancelled listing (cancelAt set) spent by this wallet's own transfer (its cancelTxid, or a spend that returns the note here and pays no planned sats) is
+  // "cancelled"; anything else is "failed", which the loop halts on with the record kept.
+  const paid = async ({ txid, vout, amount, expectedSats = null, cancelAt = null, cancelTxid = null }) => {
     const by = await btc.outspend(txid, vout);
     if (!by) return { status: 'waiting' };
     const tx = await btc.fetchTx(by);
-    if (!tx?.status?.confirmed) return { status: 'waiting', spent: true }; // the buyer's payment is in the mempool: the record must stay
+    if (!tx?.status?.confirmed) return { status: 'waiting', spent: true }; // the buyer's payment (or the cancel) is in the mempool: the record must stay
     const own = (tx.vout || []).filter((o) => String(o.scriptpubkey || '').toLowerCase() === mainSpk).map((o) => Number(o.value || 0));
     const sats = expectedSats == null ? Math.max(0, ...own) : (own.includes(Number(expectedSats)) ? Number(expectedSats) : 0);
-    if (!Number.isSafeInteger(sats) || sats < 546) return { status: 'failed' };
+    if (cancelAt && (clean(by) === clean(cancelTxid) || (sats === 0 && own.length > 0))) return { status: 'cancelled', txid: by };
+    if (!Number.isSafeInteger(sats) || sats < 546) return { status: 'failed', txid: by };
     const fillUnit = sats * 1e8 / Number(BigInt(amount));
     return { status: 'filled', sats, fillUnit, txid: by };
   };
-  const reconcile = (pending) => pending?.action === 'sell' ? paid(pending.ref || {}) : Promise.resolve({ status: 'failed' });
+  // A list begun before a restart: was its note listed (the book holds one live sale per outpoint), or spent already?
+  const listedAs = async ({ ref }) => {
+    if (!ref?.txid) return { status: 'failed' };
+    if (await btc.outspend(ref.txid, ref.vout)) return { status: 'spent' };
+    const aid = clean(C.btcAsset), root = String(cfg.bookBase || '').replace(/\/$/, '');
+    const j = await json(await fetchImpl(`${root}/assets/${aid}/preauth-sales?network=${encodeURIComponent(network)}`, { signal: AbortSignal.timeout(15000) }), 'preauth sales');
+    const sales = Array.isArray(j) ? j : j?.sales || j?.listings || [];
+    const mine = pubHex.toLowerCase(), xOnly = mine.slice(2);
+    const s = sales.find((x) => { const k = String(x?.seller_pubkey || '').toLowerCase(), o = x?.asset_outpoint || {};
+      return (k === mine || k === xOnly) && clean(o.txid) === clean(ref.txid) && Number(o.vout) === Number(ref.vout); });
+    return s ? { status: 'listed', id: s.sale_id } : { status: 'not-sent' };
+  };
+  // A buy begun before a restart: the sale's note unspent means nothing was taken; spent by a reveal whose first output (the bought note) pays this
+  // wallet means the buy landed; spent otherwise, another buyer took it.
+  const boughtAs = async ({ ref }) => {
+    if (!ref?.txid) return { status: 'failed' };
+    const by = await btc.outspend(ref.txid, ref.vout);
+    if (!by) return { status: 'not-sent' };
+    const tx = await btc.fetchTx(by);
+    if (!tx?.status?.confirmed) return { status: 'waiting', spent: true };
+    const first = (tx.vout || [])[0];
+    if (String(first?.scriptpubkey || '').toLowerCase() === mainSpk) return { status: 'bought', sats: ref.sats ?? null, note: { txid: clean(by), vout: 0, amount: ref.amount } };
+    return { status: 'lost' };
+  };
+  const reconcile = (pending) => {
+    if (pending?.action === 'sell') return paid(pending.ref || {});
+    if (pending?.action === 'list') return listedAs(pending);
+    if (pending?.action === 'buy') return boughtAs(pending);
+    return Promise.resolve({ status: 'failed' });
+  };
   const reconcileOpen = (open) => paid(open);
   const bridgeHome = async (p) => {
     setWallet();

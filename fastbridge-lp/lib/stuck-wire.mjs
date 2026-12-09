@@ -6,7 +6,6 @@ import { SATS_ASSET } from '../../dapp/fastbridge-pair.js';
 import { makeFileStore } from './store.mjs';
 import { busyOutpoints } from './recycle.mjs';
 import { stuckLoopConfig, makeStuckLoop } from './stuck-loop.mjs';
-import { makeStuckLive } from './stuck-live.mjs';
 import { makeReverseInventory } from './reverse.mjs';
 
 const assetHex = (h) => String(h || '').trim().replace(/^0x/i, '').toLowerCase();
@@ -38,13 +37,15 @@ export function withDeadlines(deps, { readMs = 5 * 60_000, sendMs = 30 * 60_000,
 
 // The adapters for the loop, or null when it is off, or in a dry run of the daemon (which sends nothing).
 // A standard provider's reverse side holds the process's wallet for its own key, which the loop's signing would take over: the two are not run together.
-export function stuckDepsFor({ C, pair = false, dry = false, env = process.env, tacit, key, prims, btc, network, storage, log = () => {}, reverseOn = false, makeLive = makeStuckLive }) {
+// The live adapters (lib/stuck-live.mjs, which pull in the dapp's bridge and order-book code) are loaded only when the loop is on: a daemon with it off never imports them.
+const loadStuckLive = async () => (await import('./stuck-live.mjs')).makeStuckLive;
+export async function stuckDepsFor({ C, pair = false, dry = false, env = process.env, tacit, key, prims, btc, network, storage, log = () => {}, reverseOn = false, makeLive = null, loadLive = loadStuckLive }) {
   const cfg = stuckLoopConfig(C, env);
   if (cfg.mode === 'off' || dry) return null;
   const tac = stuckTacAsset(C, { pair });
   if (!pair && reverseOn) throw new Error('the stuck loop and the reverse side both use the process wallet: turn one of them off');
   tacit.wallet.priv = key; tacit.wallet.pub = prims.wallet.pub;
-  const live = makeLive({ cfg, C: { ...C, btcAsset: tac }, tacit, key, prims, btc, inventory: makeReverseInventory({ tacit, asset: tac, log }), network, storage });
+  const live = (makeLive || await loadLive())({ cfg, C: { ...C, btcAsset: tac }, tacit, key, prims, btc, inventory: makeReverseInventory({ tacit, asset: tac, log }), network, storage });
   log({ level: 'info', msg: 'the stuck loop is bound to the TAC asset', mode: cfg.mode, asset: tac });
   return withDeadlines({ notes: live.notes, verdicts: live.verdicts, book: live.book, sell: live.sell, list: live.list, cancel: live.cancel, buy: live.buy, bridgeHome: live.bridgeHome, reconcile: live.reconcile, reconcileOpen: live.reconcileOpen });
 }
@@ -65,8 +66,8 @@ export function startStuckLoop({ cfg, stuckDeps, kv, swapStore, rside = null, lo
 }
 
 // The standard (TAC) provider's own start: the pair provider's goes through lib/automation-wire.mjs.
-export function startStandardStuckLoop({ C, env = process.env, data, swapStore, log, alert, ...deps }) {
-  const stuckDeps = stuckDepsFor({ C, pair: false, env, log, ...deps });
+export async function startStandardStuckLoop({ C, env = process.env, data, swapStore, log, alert, ...deps }) {
+  const stuckDeps = await stuckDepsFor({ C, pair: false, env, log, ...deps });
   if (!stuckDeps) return null;
   return startStuckLoop({ cfg: stuckLoopConfig(C, env), stuckDeps, kv: makeFileStore(resolve(data, 'upkeep')), swapStore, rside: null, log, alert, setTimer: deps.setTimer, setEvery: deps.setEvery });
 }
