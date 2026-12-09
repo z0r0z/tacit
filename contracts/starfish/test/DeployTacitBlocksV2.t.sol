@@ -488,6 +488,25 @@ contract DeployTacitBlocksV2Test is Test {
         c.leader = address(0x1EAD);
     }
 
+    /// The creation check reads a transaction: only the deployer's `deployCreate3` to CreateX, with no value, of the pinned creation code
+    /// and the place's salt, passes; other code, another sender, another target, value, or another place's salt each fail.
+    function test_theCreationCheckAcceptsOnlyThePinnedCreation() public view {
+        DeployTacitBlocksV2.Config memory c;
+        c.places = d.readPlaces(vm.readFile("script/create3.json"));
+        address deployer = c.places.deployer;
+        address createx = d.CREATEX();
+        bytes memory good = abi.encodeWithSignature("deployCreate3(bytes32,bytes)", c.places.hasher.salt, type(TacitV2Hasher).creationCode);
+        d.requireCreation(c, "hasher", deployer, createx, 0, good);
+        bytes memory seeded = abi.encodeWithSignature("deployCreate3(bytes32,bytes)", c.places.hasher.salt, bytes.concat(type(TacitV2Hasher).creationCode, hex"00"));
+        bytes memory elsewhere = abi.encodeWithSignature("deployCreate3(bytes32,bytes)", c.places.sp1.salt, type(TacitV2Hasher).creationCode);
+        try d.requireCreation(c, "hasher", deployer, createx, 0, seeded) { revert("other code passed"); } catch {}
+        try d.requireCreation(c, "hasher", deployer, createx, 0, elsewhere) { revert("another salt passed"); } catch {}
+        try d.requireCreation(c, "hasher", address(0xBAD), createx, 0, good) { revert("another sender passed"); } catch {}
+        try d.requireCreation(c, "hasher", deployer, address(0xBAD), 0, good) { revert("another target passed"); } catch {}
+        try d.requireCreation(c, "hasher", deployer, createx, 1, good) { revert("value passed"); } catch {}
+        try d.requireCreation(c, "nothing", deployer, createx, 0, good) { revert("an unknown contract passed"); } catch {}
+    }
+
     function test_aMissingOrZeroPinIsRefused() public {
         vm.expectRevert(bytes("pins: a pin is zero"));
         d.readPins(_pins(bytes32(0)));

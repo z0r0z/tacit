@@ -199,17 +199,24 @@ abstract contract V2Fixture is Test {
         return abi.encode(asset, amount, uint256(uint160(to)));
     }
 
-    /// Sets `asset`'s pool to `pool` units behind `shares` shares: a deposit of the units, taken in by a block that says so.
+    /// Sets `asset`'s pool to about `pool` units behind `shares` shares: a deposit of the shares the units buy at the rate, taken in by
+    /// a block that says so (the pool takes in what those shares cost, which is the units exactly on a chain at its start).
     function _setPool(bytes32 asset, uint256 pool, uint256 shares, uint256 time) internal {
         Blk memory b = _still(time);
+        uint256 taken;
         if (pool > 0) {
+            (uint64 p0, uint64 s0) = chain.pools(asset);
+            uint256 v = _virtual(asset);
+            uint256 dshares = pool * (uint256(s0) + v) / (uint256(p0) + v);
+            if (dshares == 0) dshares = 1;
+            taken = (dshares * (uint256(p0) + v) + uint256(s0) + v - 1) / (uint256(s0) + v);
             bytes32 body = _body(keccak256(abi.encode("set pool", asset, pool, shares, time)));
-            _depositAs(alice, asset, 1, pool, body, alice);
-            b.deposits = _dep(asset, 1, pool, body);
+            _depositAs(alice, asset, dshares, pool, body, alice);
+            b.deposits = _dep(asset, dshares, pool, body);
             b.refunds = _one(alice);
         }
         uint256 a = uint256(asset) - 1;
-        (b.pool[a], b.shares[a]) = (chain.inChain(asset) + pool, shares);
+        (b.pool[a], b.shares[a]) = (chain.inChain(asset) + taken, shares);
         _land(b);
     }
 }
@@ -222,6 +229,46 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
     function setUp() public {
         _base();
         chain = _deploy([NONE, NONE, NONE, NONE]);
+    }
+
+    /// A deposit pays at least its shares' cost at the rate before the block: the pool takes in that cost (rounded up), what was paid
+    /// above it is credited to the deposit's refund address in `owed`, and the chain's balance stays what it answers for.
+    function test_aDepositPaysItsCostAndTheRestIsCreditedBack() public {
+        bytes32 asset = ETH;
+        _setPool(asset, 1000, 800, T0);
+        (uint64 p0, uint64 s0) = chain.pools(asset);
+        assertEq(uint256(p0), 1000);
+        assertEq(uint256(s0), 800);
+        uint256 v = _virtual(asset);
+        uint256 shares = 100;
+        uint256 cost = (shares * (uint256(p0) + v) + uint256(s0) + v - 1) / (uint256(s0) + v);
+        assertEq(cost, 101, "the cost at this rate, rounded up");
+        uint256 paid = 250;
+        bytes32 body = _body("pays more than its cost");
+        _depositAs(bob, asset, shares, paid, body, alice);
+        Blk memory b = _still(T0);
+        b.deposits = _dep(asset, shares, paid, body);
+        b.refunds = _one(alice);
+        b.pool[0] = p0 + cost;
+        b.shares[0] = s0 + shares;
+        uint256 before = _balance(asset, address(chain));
+        _land(b);
+        assertEq(chain.inChain(asset), p0 + cost, "the pool takes in only the cost");
+        assertEq(chain.owed(asset, alice), (paid - cost) * UNIT, "the rest is the refund address's");
+        assertEq(chain.totalOwed(asset), (paid - cost) * UNIT);
+        assertEq(chain.pendingIn(asset), 0);
+        assertEq(_balance(asset, address(chain)), before, "the balance did not move: the credit is owed, not paid");
+        // a block that took the deposit in for the whole of what was paid does not match the pool its words state
+        _depositAs(bob, asset, shares, paid, _body("again"), alice);
+        Blk memory c = _still(T0);
+        c.deposits = _dep(asset, shares, paid, _body("again"));
+        c.refunds = _one(alice);
+        c.pool[0] = chain.inChain(asset) + paid;
+        c.shares[0] = s0 + 2 * shares;
+        bytes memory words = abi.encode(_words(c));
+        TacitBlocksV2.Lists memory l = _lists(c);
+        vm.expectRevert(TacitBlocksV2.Insolvent.selector);
+        chain.land(words, _proofs(), l);
     }
 
     // ── deposit ──
@@ -1044,7 +1091,7 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         for (uint256 a; a < 4; ++a) {
             bytes32 asset = bytes32(a + 1);
             _setPool(asset, 1e8, 1e8, T0); // held
-            _depositAs(bob, asset, 1e8, 2e8, _body("pending"), bob); // pending, up to the cap alone
+            _depositAs(bob, asset, 2e8, 2e8, _body("pending"), bob); // pending, up to the cap alone (2e8 shares cost 2e8 at the rate of 1)
             uint256 base = 2e8 * UNIT + UNIT;
             vm.deal(alice, base);
             if (asset != ETH) {
@@ -1057,24 +1104,24 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
             vm.expectRevert(TacitBlocksV2.OverCap.selector);
             chain.deposit{value: asset == ETH ? base : 0}(asset, 1, 2e8 + 1, _body("over"), alice);
             vm.prank(alice);
-            chain.deposit{value: asset == ETH ? 2e8 * UNIT : 0}(asset, 1, 2e8, _body("to the cap"), alice);
+            chain.deposit{value: asset == ETH ? 2e8 * UNIT : 0}(asset, 2e8, 2e8, _body("to the cap"), alice);
             assertEq(chain.pendingIn(asset), 4e8, "pending past the cap together");
             // a landing that takes both in is refused; one that takes either lands, and the other stays pending
             Blk memory b = _still(T0);
-            b.deposits = bytes.concat(_dep(asset, 1e8, 2e8, _body("pending")), _dep(asset, 1, 2e8, _body("to the cap")));
+            b.deposits = bytes.concat(_dep(asset, 2e8, 2e8, _body("pending")), _dep(asset, 2e8, 2e8, _body("to the cap")));
             b.refunds = _two(bob, alice);
             b.pool[a] = 5e8;
             bytes memory words = abi.encode(_words(b));
             TacitBlocksV2.Lists memory l = _lists(b);
             vm.expectRevert(TacitBlocksV2.OverCap.selector);
             chain.land(words, _proofs(), l);
-            b.deposits = _dep(asset, 1, 2e8, _body("to the cap"));
+            b.deposits = _dep(asset, 2e8, 2e8, _body("to the cap"));
             b.refunds = _one(alice);
             b.pool[a] = 3e8;
             _land(b);
             assertEq(chain.inChain(asset), 3e8);
             assertEq(chain.pendingIn(asset), 2e8);
-            assertEq(_pendingRefund(asset, 1e8, _body("pending"), 2e8, bob), bob);
+            assertEq(_pendingRefund(asset, 2e8, _body("pending"), 2e8, bob), bob);
         }
     }
 

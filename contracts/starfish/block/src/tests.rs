@@ -503,13 +503,14 @@ fn refused_spends() {
     refused(&c, sham_spend(&ch, s, &memo.data).1, "a memo for an empty output");
 
     for (a, asset) in ALL.iter().enumerate() {
-        // a deposit buys its shares at the rate (one unit a share here); paying more gives the difference to the holders
+        // a deposit buys its shares at the rate (one unit a share here); paying more is the depositor's again (the landing credits it back)
         refused(&c, spend(&ch, *asset, Z, [Z; 2], [leaf(20), Z], [1_000, 0, 0], Dest::None, [999, 0], 9).1, "the deposit's amount");
         refused(&c, spend(&ch, *asset, Z, [Z; 2], [leaf(20), Z], [1_000, 0, 0], Dest::None, [0, 0], 9).1, "the deposit's amount");
         let (s, more) = spend(&ch, *asset, Z, [Z; 2], [leaf(20), Z], [1_000, 0, 0], Dest::None, [1_001, 0], 9);
         let mut d = c.clone();
         assert_eq!(d.block(&[more], &[], T2).unwrap().data.deposits, vec![deposit_record(asset, 1_000, &s.body, 1_001)]);
-        assert_eq!(d.state.pools[a], pool(c.state.pools[a].pool + 1_001, c.state.pools[a].shares + 1_000));
+        // the pool takes in the shares' cost, 1_000 units here; the unit paid above it goes back to the depositor
+        assert_eq!(d.state.pools[a], pool(c.state.pools[a].pool + 1_000, c.state.pools[a].shares + 1_000));
         // an exit pays out at most its shares' worth less 10 bps
         let exit = |paid: u64| spend(&ch, *asset, r1, [nfk(30), Z], [Z; 2], [0, 1_000_000, MIN_FEE[a] as u64], Dest::Address(BOB), [0, paid], 9).1;
         refused(&c, exit(999_001), "more than its value allows");
@@ -782,8 +783,8 @@ fn an_entry_that_would_overflow_its_pool_is_passed_over() {
         let ch = c.state.chain;
         assert_eq!(c.block(&[], &[forced_deposit(&ch, ALL[a], 100_000_000, 100_000_000, 1)], T1).unwrap().taken, vec![true]);
         assert_eq!(c.state.pools[a].pool, 100_000_000);
-        // one share for u64::MAX units: its proof and header are fine, its pool is not
-        let poison = forced_deposit(&ch, ALL[a], 1, u64::MAX, 2);
+        // u64::MAX shares: its proof and header are fine, its shares count is not (a deposit pays what its shares cost, so many units for one share is no poison: the rest goes back)
+        let poison = forced_deposit(&ch, ALL[a], u64::MAX, u64::MAX, 2);
         let built = c.block(&[], &[poison.clone()], T2).unwrap();
         assert_eq!(built.taken, vec![false], "passed over");
         assert_eq!((c.state.pools[a].pool, c.state.queue_len), (100_000_000, 2), "the queue moves past it");
@@ -1122,7 +1123,8 @@ fn random_blocks_keep_every_pool_whole() {
         let (mut ins, mut outs, mut tipped) = ([0u128; ASSETS], [0u128; ASSETS], [vec![], vec![], vec![], vec![]]);
         for d in &built.data.deposits {
             let a = asset_index(d[..32].try_into().unwrap()).unwrap();
-            ins[a] += u64::from_be_bytes(d[120..].try_into().unwrap()) as u128;
+            // (the pool takes in the shares' cost at the rate before the block; the rest of the amount paid goes back to the depositor)
+            ins[a] += prev[a].cost(a, u64::from_be_bytes(d[56..64].try_into().unwrap())).unwrap() as u128;
         }
         for x in &built.data.exits {
             let a = asset_index(x[..32].try_into().unwrap()).unwrap();

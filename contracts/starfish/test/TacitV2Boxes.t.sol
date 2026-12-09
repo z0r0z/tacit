@@ -684,10 +684,13 @@ contract TacitV2BoxesTest is BoxSigning {
         assertFalse(ok, "a plain send is refused");
         assertEq(bytes4(ret), TacitV2Boxes.NotReleasing.selector);
         address box = boxes.boxOf(ETH, owner);
+        // (in a snapshot: forge 1.10 counts a pranked call as a transaction of its sender, which would leave the box address uncreatable)
+        uint256 snap = vm.snapshotState();
         vm.deal(box, 1 ether);
         vm.prank(box); // a box sending by itself is not a box releasing
         (ok,) = address(boxes).call{value: 1 ether}("");
         assertFalse(ok);
+        vm.revertToState(snap);
         v1.pay{value: 2 ether}(address(boxes)); // the call fails, then a self-destruct sends it
         assertEq(address(boxes).balance, 2 ether, "forced");
         vm.deal(box, 0.3 ether - 1);

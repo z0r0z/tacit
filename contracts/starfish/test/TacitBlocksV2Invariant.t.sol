@@ -170,6 +170,13 @@ contract V2Handler is Test {
     }
 
     /// The most value units of asset `a` the chain holds for notes.
+    /// What `shares` of asset `a` cost at the pool counts the chain holds now (what the pool takes a deposit in for; the rest paid goes
+    /// back to the refund address).
+    function costNow(uint256 a, uint256 shares) public view returns (uint256) {
+        (uint64 p, uint64 s) = chain.pools(bytes32(a + 1));
+        return (shares * (uint256(p) + _virtual(a)) + uint256(s) + _virtual(a) - 1) / (uint256(s) + _virtual(a));
+    }
+
     function capUnits(uint256 a) public view returns (uint256) {
         return caps[a] / UNIT > U64 ? U64 : caps[a] / UNIT;
     }
@@ -392,6 +399,7 @@ contract V2Handler is Test {
         if (time < lastLanded + WINDOW && queueDone < queued && time >= queuedAt[queueDone] + FORCE_DELAY + WINDOW && b.done == queueDone) b.done = queued;
         b.pool = inChain;
         uint256[] memory taken = new uint256[](40);
+        uint256[] memory costBefore = new uint256[](40);
         uint256 nTaken;
         uint256 over = type(uint256).max;
         for (uint256 k; k < deps.length && k < 40 && x.takes % 5 != 0; ++k) {
@@ -399,11 +407,14 @@ contract V2Handler is Test {
             Dep storage d = deps[j];
             if (!d.live || (x.takes >> k) & 1 == 0) continue;
             uint256 a = uint256(d.asset) - 1;
-            if (b.pool[a] + d.amount > capUnits(a)) {
+            // (a deposit the rate has passed is not one a block takes in: the program checks `covers`)
+            if (costNow(a, d.shares) > d.amount) continue;
+            if (b.pool[a] + costNow(a, d.shares) > capUnits(a)) {
                 if (over == type(uint256).max) over = j;
                 continue;
             }
-            b.pool[a] += d.amount;
+            costBefore[nTaken] = costNow(a, d.shares);
+            b.pool[a] += costBefore[nTaken];
             taken[nTaken++] = j;
         }
         b.refunds = new address[](nTaken);
@@ -433,6 +444,11 @@ contract V2Handler is Test {
             Dep storage d = deps[taken[k]];
             d.live = false;
             pendingIn[uint256(d.asset) - 1] -= d.amount;
+            // what was paid above the shares' cost (at the counts before the block) is credited to the refund address
+            uint256 ai = uint256(d.asset) - 1;
+            uint256 back = d.amount - costBefore[k];
+            owed[ai][d.refund] += back * UNIT;
+            owedSum[ai] += back * UNIT;
         }
         _credit(b.exits);
         inChain = b.pool;

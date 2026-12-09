@@ -816,6 +816,14 @@ contract TacitBlocksV2 {
         return cap / UNIT > type(uint64).max ? type(uint64).max : uint64(cap / UNIT);
     }
 
+    /// @dev What `shares` cost at the pool counts of the last block landed (the block program's `Pool::cost`): their worth at the
+    ///      rate, rounded up.
+    function _cost(bytes32 asset, uint256 shares) internal view returns (uint256) {
+        Pool memory p = _pool(asset);
+        uint256 v = _virtual(asset);
+        return (shares * (uint256(p.pool) + v) + uint256(p.shares) + v - 1) / (uint256(p.shares) + v);
+    }
+
     /// @dev The units of pool and shares an asset's rate counts that no note holds (the block program's `VIRTUAL`): ETH and wstETH
     ///      0.001, TAC and DAI 1.
     function _virtual(bytes32 asset) internal pure returns (uint256) {
@@ -951,9 +959,20 @@ contract TacitBlocksV2 {
             bytes32 asset = bytes32(d[0:32]);
             uint256 amount = uint256(bytes32(d[96:128]));
             pendingIn[asset] -= amount;
+            // the pool takes in what the deposit's shares are worth at the rate before the block, as the block program counts it
+            // (`Pool::cost`: shares × (pool + VIRTUAL) / (shares count + VIRTUAL), rounded up); what the depositor paid above it is
+            // theirs again, owed to the deposit's refund address like an exit's payout. A deposit pays at least its cost (the block
+            // program checks `covers`); a block that took one in for less than it costs would not match the pool its words state.
+            uint256 taken = _cost(asset, uint256(bytes32(d[32:64])));
+            if (taken > amount) revert Insolvent();
+            if (taken < amount) {
+                uint256 back = amount - taken;
+                owed[asset][lists.refunds[i]] += back * UNIT;
+                totalOwed[asset] += back * UNIT;
+            }
             // what the chain holds for the asset's notes stays within its cap, counted as the block program counts its pool (what
             // comes in, exits aside), whatever a block says
-            uint256 held = inChain[asset] + amount;
+            uint256 held = inChain[asset] + taken;
             if (held > _capIn(capsThen, asset)) revert OverCap();
             inChain[asset] = held;
         }

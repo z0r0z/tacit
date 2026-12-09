@@ -83,7 +83,9 @@ pub struct Limits {
     /// proxy in front, where every client comes from the proxy's addresses).
     pub connections: usize,
     pub connections_per_peer: usize,
-    /// How many bodies may be read at once, and for one client.
+    /// How many bodies may be read at once, and for one client. (No per-address connection cap is added with a proxy in front: every
+    /// client comes from the proxy's own addresses, so a cap there would cap everyone at once; the per-client reader cap and the proxy's
+    /// own limits are the guard.)
     pub readers: usize,
     pub readers_per_client: usize,
 }
@@ -101,7 +103,9 @@ impl Default for Limits {
             idle_time: Duration::from_secs(30),
             connections: 512,
             connections_per_peer: 32,
-            readers: 64,
+            // (past the 16 loopback ones for the leader: a slow-body flood needs readers / readers_per_client distinct client identities, 64 of
+            // them, each holding 4 slots for body_time at most; an edge that buffers whole bodies before forwarding removes it)
+            readers: 256,
             readers_per_client: 4,
         }
     }

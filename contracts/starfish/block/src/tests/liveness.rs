@@ -294,10 +294,14 @@ fn deposits_at_the_top_of_u64_never_stop_a_block() {
         let price = super::engine::Price::of(&c.state.pools[a], a);
         let most = price.most_shares(rest);
         assert!(most > 0);
-        holds(&mut c, &[], &[d(1, rest + 0, 0, 2), d(most, rest, 0, 3)], &[true, false], T2, "one fills it, the next would pass it");
-        assert_eq!(c.state.pools[a].pool, u64::MAX);
+        // (a deposit's pool takes in its shares' cost, so the one that nearly fills it is the shares `rest` buys; paying more than the cost
+        // would be given back, not added)
+        let cost = price.cost(most).unwrap();
+        assert!(cost <= rest && rest - cost < cost);
+        holds(&mut c, &[], &[d(most, rest, 0, 2), d(most, rest, 0, 3)], &[true, false], T2, "one nearly fills it, the next would pass it");
+        assert_eq!(c.state.pools[a].pool, p + cost);
         let own = spend(&ch, ALL[(a + 1) % ASSETS], Z, [Z; 2], [leaf(4), Z], [10, 0, 0], Dest::None, [10, 0], 4).1;
-        holds(&mut c, &[own], &[d(1, 1, 0, 5)], &[false], T2 + 1, "a full pool passes deposits over, another asset goes on");
+        holds(&mut c, &[own], &[d(most, rest, 0, 5)], &[false], T2 + 1, "a full pool passes deposits over, another asset goes on");
     }
 }
 
