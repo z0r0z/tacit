@@ -50,14 +50,24 @@ try:
     honest0 = S.step_data(0, st0, S.chunk(S.packet, 0))
     ok, out = node.call(S.entry, honest0); assert ok
     honest1_state = S.state_of(out, 1)
-    # a re-encoded chunk 0 the entry accepts: flip one bit past the field section until a call succeeds with another state
-    chunk = S.chunk(S.packet, 0); fb = S.steps[0]['field_bytes']; evil = None
-    for i in range(fb, len(chunk)):
-        q = bytearray(chunk); q[i] ^= 1; d = S.step_data(0, st0, bytes(q))
-        ok, o = node.call(S.entry, d)
-        if ok and S.state_of(o, 1) != honest1_state:
-            evil = d; evil_state = S.state_of(o, 1); print('re-encoded chunk accepted: byte', i); break
-    assert evil, 'no accepted re-encoding found'
+    # a re-encoded chunk 0 the entry accepts: the first literal run of 2 or more hashes in the hash section is split in two commands,
+    # which decodes to the same hashes but is other calldata, so another running hash, state and key
+    chunk = S.chunk(S.packet, 0); fb = S.steps[0]['field_bytes']; at = fb; other = None
+    while at < len(chunk):
+        cmd = int.from_bytes(chunk[at:at + 2], 'big')
+        if cmd & 0x8000:
+            n = cmd & 0x7fff; lit = chunk[at + 2:at + 2 + 32 * n]
+            if n >= 2:
+                other = chunk[:at] + (0x8001).to_bytes(2, 'big') + lit[:32] + (0x8000 + n - 1).to_bytes(2, 'big') + lit[32:] + chunk[at + 2 + 32 * n:]
+                break
+            at += 2 + 32 * n
+        else:
+            at += 2
+    assert other, 'no literal run of 2 or more in chunk 0'
+    evil = S.step_data(0, st0, other)
+    ok, o = node.call(S.entry, evil); assert ok, ('the re-encoded chunk is refused', o)
+    evil_state = S.state_of(o, 1); assert evil_state != honest1_state, 'same state: not a re-encoding'
+    print('re-encoded chunk accepted (first literal run split in two); another running hash')
     rec = node.send(S.entry, evil, sender=1); assert int(rec['status'], 16) == 1       # the front-runner
     check_recorded(rec, 1, evil_state)
     ok, why = node.call(S.entry, honest0); assert not ok and why == 'StateNotPending()', why   # the honest tx is dead
