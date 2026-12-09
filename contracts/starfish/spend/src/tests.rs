@@ -546,7 +546,7 @@ fn security_bits() {
 
     /// The proven list-decoding composite with BCIKS20's exceptional line count for the folding rounds and the opening batch (or,
     /// `dkt26`, the count p3-security uses, which must give its own figure), best over m.
-    fn composite(p: &StarkSecurityParams, degree_bits: usize, dkt26: bool) -> f64 {
+    fn composite_terms(p: &StarkSecurityParams, degree_bits: usize, dkt26: bool) -> (f64, [f64; 6]) {
         let air = StarkAirParams { num_constraints: p.num_constraints, max_constraint_degree: p.air_max_constraint_degree, num_quotient_chunks: p.num_quotient_chunks, max_combo: p.max_combo };
         let shape = InstanceShape { log_trace_length: degree_bits, modulus_bits: p.num_modulus_bits, collision_resistance: p.collision_resistance, num_batched_functions: p.num_batched_functions };
         let (log_n, rho) = ((degree_bits + p.fri_log_blowup) as f64, (-(p.fri_log_blowup as f64)).exp2());
@@ -561,7 +561,7 @@ fn security_bits() {
             .map(|m| {
                 let (k, lde) = ((1u64 << degree_bits) as f64, log_n.exp2());
                 if alpha_ldr_m(p.fri_log_blowup, m) >= 1.0 || k + p.max_combo as f64 >= (1.0 - gamma_ldr_m(p.fri_log_blowup, m)) * lde {
-                    return 0.0;
+                    return (0.0, [0.0; 6]);
                 }
                 let list = list_size_ldr_m(p.fri_log_blowup, m);
                 let ali = p3_security::air::composition_error(p.num_constraints, list, p.num_modulus_bits).bits();
@@ -573,17 +573,24 @@ fn security_bits() {
                 let commit_weighted = q - arity.log2() - log_n - (2.0 * m as f64 + 1.0).log2() + 0.5 * rho.log2() + p.fri_commit_proof_of_work_bits as f64;
                 // the opening batch: a curve of degree (functions - 1)
                 let batch = q - line_count(m) - (p.num_batched_functions as f64 - 1.0).log2();
-                [ali, deep, query, commit_lines.min(commit_weighted), batch, p.collision_resistance as f64].into_iter().fold(f64::INFINITY, f64::min)
+                let t = [ali, deep, query, commit_lines.min(commit_weighted), batch, p.collision_resistance as f64];
+                (t.into_iter().fold(f64::INFINITY, f64::min), t)
             })
-            .fold(0.0, f64::max)
+            .fold((0.0, [0.0; 6]), |a, b| if b.0 > a.0 { b } else { a })
+    }
+    fn composite(p: &StarkSecurityParams, d: usize, dkt: bool) -> f64 {
+        composite_terms(p, d, dkt).0
     }
 
-    fn bits<EF: ExtensionField<F>>(field: &str, modulus_bits: usize, log_blowup: usize, queries: usize, pow: usize, log_rows: usize)
+    fn bits<EF: ExtensionField<F>>(field: &str, modulus_bits: usize, log_blowup: usize, queries: usize, pow: usize, log_rows: usize) {
+        bits_at::<EF>(field, modulus_bits, log_blowup, queries, pow, log_rows, MAX_LOG_ARITY)
+    }
+    fn bits_at<EF: ExtensionField<F>>(field: &str, modulus_bits: usize, log_blowup: usize, queries: usize, pow: usize, log_rows: usize, arity: usize)
     where
         SpendAir: Air<SymbolicAirBuilder<F, EF>>,
     {
         let air = SpendAir::default();
-        let fri = FriRegime { log_blowup, num_queries: queries, log_final_poly_len: LOG_FINAL_POLY_LEN, max_log_arity: MAX_LOG_ARITY, commit_pow_bits: 0, query_pow_bits: pow };
+        let fri = FriRegime { log_blowup, num_queries: queries, log_final_poly_len: LOG_FINAL_POLY_LEN, max_log_arity: arity, commit_pow_bits: 0, query_pow_bits: pow };
         let params = StarkSecurityParams::from_air::<F, EF, _>(
             fri,
             &air,
@@ -606,6 +613,9 @@ fn security_bits() {
             proven.list_decoding_bits,
             composite(&params, log_rows + 1, false)
         );
+        let (_, td) = composite_terms(&params, log_rows + 1, true);
+        let (_, tb) = composite_terms(&params, log_rows + 1, false);
+        println!("    arity 2^{arity} terms [ali deep query commit batch coll] dkt26 {td:.0?} bciks {tb:.0?}");
     }
     bits::<Challenge>("in use", 154, LOG_BLOWUP, NUM_QUERIES, QUERY_POW_BITS, LOG_ROWS);
     bits::<Challenge>("taller", 154, LOG_BLOWUP, NUM_QUERIES, QUERY_POW_BITS, LOG_ROWS + 1);
@@ -614,6 +624,18 @@ fn security_bits() {
         bits::<Challenge>("quintic", 154, b, q, p, LOG_ROWS);
     }
     let _ = QuinticTrinomialExtensionField::<F>::ZERO;
+    if std::env::var("SWEEP").is_ok() {
+        for (b, q, p) in [(6, 30, 20), (6, 32, 22), (6, 34, 20), (6, 36, 20), (6, 40, 20), (6, 44, 20), (6, 36, 24), (6, 48, 24), (5, 36, 20), (5, 40, 20), (5, 44, 24), (5, 60, 20), (7, 28, 20), (7, 32, 24), (7, 36, 20), (4, 60, 20), (4, 70, 24)] {
+            bits::<Challenge>("sweep", 154, b, q, p, LOG_ROWS);
+        }
+        type Oct = p3_field::extension::BinomialExtensionField<F, 8>;
+        for (b, q, p) in [(6, 31, 20), (6, 32, 20), (6, 33, 20), (6, 34, 20), (6, 36, 20), (6, 38, 20), (5, 36, 20), (5, 38, 20), (5, 40, 20), (5, 42, 20), (5, 44, 20), (5, 48, 20), (4, 52, 20), (4, 56, 20), (4, 60, 20), (4, 64, 20), (4, 68, 20), (6, 28, 24), (6, 30, 24), (6, 28, 22)] {
+            bits::<Oct>("octic", 247, b, q, p, LOG_ROWS);
+        }
+        for a in [1, 2, 3, 4] {
+            bits_at::<Challenge>("arity", 154, 6, 30, 20, LOG_ROWS, a);
+        }
+    }
 }
 
 mod with_the_block_program {
