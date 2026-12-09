@@ -507,6 +507,24 @@ contract TacitV2BoxesTest is BoxSigning {
         assertEq(dai.balanceOf(carol), 4e9 * UNIT + 1e18);
     }
 
+    /// An owner withdraws a signature it gave and has not been sent (a reclaim that would sweep the box whenever it is sent): only
+    /// its own, and the box keeps what it holds.
+    function test_anOwnerRevokesASignature() public {
+        address box = boxes.boxOf(DAI, owner);
+        dai.mint(box, 1e18);
+        Reclaim memory r = Reclaim(DAI, owner, address(dai), carol, type(uint64).max);
+        bytes memory rsig = _signed(boxes, ownerPk, r);
+        bytes32 digest = _reclaimDigest(address(boxes), r);
+        vm.prank(carol); // another's revoke touches nothing of the owner's
+        boxes.revoke(digest);
+        vm.prank(owner);
+        boxes.revoke(digest);
+        assertTrue(boxes.used(owner, digest));
+        vm.expectRevert(TacitV2Boxes.Used.selector);
+        _send(boxes, r, rsig);
+        assertEq(dai.balanceOf(box), 1e18);
+    }
+
     /// What is taken is the owner's signature of a message: two owners who sign the same message (the same reclaim to the same
     /// address, good until the same time, one digest) are each taken once.
     function test_twoOwnersMaySignTheSameMessage() public {
