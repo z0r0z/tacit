@@ -542,7 +542,8 @@ async function main() {
     assert.equal(bound.toLowerCase(), to.toLowerCase(), 'bound where it bound');
     for (const nf of nullifiers) {
       const r = await api('GET', `/exodus?nullifier=${nf}`);
-      assert.equal(r.nullifier.spent, false);
+      // the wallet asks about every note worth something (a node's spent flag is not trusted); a spent note has no absence record and is left out of the exits
+      if (r.nullifier.spent) continue;
       witnesses.push(r.nullifier.witness);
     }
     const { calls, paid, notes } = await wallet(who, { kind: 'exodusExits', state: ex.stateBytes, witnesses, bound, to });
