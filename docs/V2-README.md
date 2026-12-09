@@ -1116,7 +1116,7 @@ alternative route.
 ## 8. How to run and test it
 
 Toolchains: Foundry (the audit guide says tested with `forge 1.5.1-stable`; the formal-verification results used forge 1.10.1),
-solc 0.8.39 (from `foundry.toml`), Rust stable, Node 20 or later. The zkVM legs need SP1 6.10 and Ziren at `d991994c` on Linux x86-64.
+solc 0.8.39 (from `foundry.toml`), Rust stable, Node 20 or later. The zkVM legs need SP1 6.10 and Ziren's guest toolchain at `d991994c` (the host SDK is our fork at `c7e7058`) on Linux x86-64.
 
 ### Contracts
 
@@ -1203,9 +1203,8 @@ Where a thing is unfinished or unverified, it says so.
   (`efcce84a...ed2842`) and program key (`0x006dcdbb...9f6d`) equal the pins. Ziren's ELF SHA-256 (`afdcbb65...b435`) is unchanged and its
   **program key is now `0x00c2ea52047ddec53a48a279ccfd3a1a626c68e1c080c778d4c8052a615fa1e7`** (unchanged when recomputed at fork
   commit `c7e7058` with Q6, published at `github.com/z0r0z/Ziren` branch `p2-rounds`; `pins.json` records it and the host's `Cargo.toml`
-  depends on that rev). The previous key `0x00afefab...1292` belongs to the build before the Poseidon2 change. The header of `pins.sh`
-  still says it builds Ziren at `d991994c`, and a rebuild with `pins.sh` was not rerun for this guide, so whether it reproduces the new key
-  is unconfirmed.
+  depends on that rev). The previous key `0x00afefab...1292` belongs to the build before the Poseidon2 change. `pins.sh ziren` and `pins.sh sp1` were rerun on a second, physically different machine from the committed state and both report
+  "matches pins.json".
 - Key map and root: 41,910 keys, root in 6.2.
 - **Regenerated verifier** (30-round Poseidon2, Q6): accepts a complete real Ziren shrink proof in 3 transactions on local Anvil with the
   transaction cap enforced, total 19,951,281 gas (`begin` 11,641,140, `step0` 2,960,100, `step1` 5,350,041; +1.04% over 19,746,216).
@@ -1267,7 +1266,6 @@ Where a thing is unfinished or unverified, it says so.
 ## 10. Where the documents and the code disagree
 
 - `fv/RESULTS.md` ("a second campaign passes") and the audit guide ("six of six fixed seeds pass") are superseded: the failure follows the forge version (1.5.1 fails, 1.10.0 passes), section 9.
-- `pins.sh`'s header still says it builds Ziren at `d991994c`, while `pins.json` and the host's `Cargo.toml` now name the fork (`c7e7058`) and the new key `0x00c2ea52...a1e7`.
 - Ziren verifier figures (140 of 140 mutants, 0 disagreements in 1,514 cases, 51 of 60,864 wire flips) belong to the previous build. `fv/RESULTS.md` and the audit guide now label them so and give the regenerated build's figures.
 - The key map had 41,911 keys before and has 41,910 now; the difference is unexplained.
 - `docs/TacitV2.md` says "the tuned Ziren verifier brings a block down to about 18.5M" and about 19.5M for the three Ziren

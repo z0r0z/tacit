@@ -313,8 +313,8 @@ larger impact, or a broken assumption.
 ## 6. Build and test
 
 Toolchains: Foundry (use `forge 1.10.x`: the solvency fuzz invariant fails for fixed seeds under 1.5.1 and passes under 1.10.0, see section 5; the test counts below were recorded under 1.5.1), solc 0.8.39 (from `foundry.toml`), Rust stable, and Node 20 or later. The
-zkVM legs additionally need SP1 6.10 (`sp1up`, `protoc`, nightly-2026-03-04) and Ziren at `d991994c` (`zkmup` release 20260917,
-nightly-2026-09-17), both on Linux x86-64.
+zkVM legs additionally need SP1 6.10 (`sp1up`, `protoc`, nightly-2026-03-04) and Ziren's guest toolchain at `d991994c` (`zkmup` release 20260917,
+nightly-2026-09-17; the host SDK is our fork, `c7e7058`), both on Linux x86-64.
 
 ### Forge
 

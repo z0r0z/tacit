@@ -2,7 +2,7 @@
 # Rebuilds the block program for one leg of the verifier set and checks its pin in pins.json, or records it with --write.
 #
 #   programs/pins.sh sp1   [--write]   SP1 6.10 (`sp1up`), protoc, rustup's nightly-2026-03-04
-#   programs/pins.sh ziren [--write]   Ziren's toolchain at main d991994c (`zkmup`, release 20260917), nightly-2026-09-17
+#   programs/pins.sh ziren [--write]   Ziren's guest toolchain at main d991994c (`zkmup`, release 20260917), nightly-2026-09-17; the host's SDK is our fork at c7e7058 (Cargo.toml)
 #   programs/pins.sh ziren-zk <fork tree> [<compressed proof dir>]
 #                                      the zk leg's shrink (our Ziren fork, pins.json `ziren_zk`: commit, git tree, toolchain): builds
 #                                      it with e2e/zk/build-zk-fork.sh, which refuses any other tree; given a `prove_input prove`
