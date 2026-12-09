@@ -299,6 +299,7 @@ contract DeployTacitBlocksV2Test is Test {
         assertTrue(ok && abi.decode(r, (address)) != address(0), "the cache module is filled in");
         // the entry is over the pinned block program
         assertEq(vm.parseJsonBytes32(json, ".ziren.entry_application"), vm.parseJsonBytes32(json, ".ziren.program_vkey"), "the entry's baked key");
+        assertEq(vm.parseJsonBytes32(json, ".ziren.entry_recursion_root"), vm.parseJsonBytes32(json, ".ziren_zk.vk_root"), "the entry's baked recursion root");
         // and holds the places of its tail and closing module
         assertTrue(_holds(code, p.zirenTail.addr) && _holds(code, p.zirenClosing.addr), "the tail and closing module are the places'");
     }

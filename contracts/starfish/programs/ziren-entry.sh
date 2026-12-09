@@ -13,7 +13,8 @@
 #  1. twice, from clean directories: the exporter replays the proof (`export_fixture replay`, which verifies it natively), then
 #     compile-machine.py and the generator's build-native.py (solc, two-step streaming) build the entry, WHIR tail, closing module and
 #     kernels; the two builds' creation code, manifests and artifacts must be byte-identical;
-#  2. `pins.sh ziren-entry`: the entry's baked application key is the pinned block program's key (`ziren.program_vkey`);
+#  2. `pins.sh ziren-entry` (programs/check-binding.py): the entry's baked application key is the pinned block program's key
+#     (`ziren.program_vkey`) and its baked recursion root is the fork's vk_root.bin;
 #  3. a local anvil with CreateX: `deployZiren()` puts every kernel, the tail, the closing module and then the entry at their CREATE3
 #     places (script/create3.json), so the entry's runtime code (immutables included) is final; its code hash and the kernels' hash are
 #     the pins, and the script's own checks (places, kernel list, parts' scan, table) pass;
@@ -23,6 +24,7 @@
 #     StateRecorded log alone and the statement verifies.
 #
 # EXERCISE_ONLY=1 (never with --write) goes on after a key mismatch, to try the flow on artifacts of another program.
+# FORK_VK_ROOT: the fork's crates/verifier/bn254-vk/vk_root.bin (the recursion root the entry must bake).
 # Environment (defaults are the rented-box layout): OP (OPSuccinct tree), VENV, EXP (export_fixture binary), SOLC (solc 0.8.30),
 # PORT (first of two anvil ports, default 18950). Needs foundry (anvil, forge, cast).
 set -euo pipefail
@@ -42,7 +44,7 @@ for X in A B; do
   (cd "$OP" && python3 contracts/ziren-shrink-verifier/compile-machine.py "$OUT/fx$X/machine" "$OUT/fx$X/compiled" | tail -2 | cut -c1-200)
   cp "$OUT/fx$X/statement.json" "$OUT/fx$X/compiled/"
   if [ "$X" = A ]; then
-    if ! "$here/pins.sh" ziren-entry "$OUT/fxA/compiled/program.json"; then
+    if ! "$here/pins.sh" ziren-entry "$OUT/fxA/compiled/program.json" "${FORK_VK_ROOT:?FORK_VK_ROOT: the fork crates/verifier/bn254-vk/vk_root.bin}"; then
       # only to exercise the flow on artifacts known to be built over another program: nothing is recorded then
       [ "${EXERCISE_ONLY:-}" = 1 ] && [ "$write" != --write ] || exit 1
       echo "!! EXERCISE_ONLY: the entry's baked key is NOT the pinned program's; these artifacts must never be pinned"
@@ -105,7 +107,7 @@ line = lambda d: "{ " + ", ".join(f'"{k}": {json.dumps(v)}' for k, v in d.items(
 open(path, "w").write("{\n" + ",\n".join(f'  "{k}": {line(v)}' for k, v in pins.items()) + "\n}\n")
 PY
   cp "$OUT/entry-runtime.hex" "$starfish/test/fixtures/ziren-streaming-entry.hex"
-  "$here/pins.sh" ziren-entry "$OUT/fxA/compiled/program.json"
+  "$here/pins.sh" ziren-entry "$OUT/fxA/compiled/program.json" "$FORK_VK_ROOT" --write
   echo "recorded the pins and the fixture"
 else
   echo "(dry: pins.json and the fixture untouched; rerun with --write to record)"
