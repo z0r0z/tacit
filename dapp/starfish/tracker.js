@@ -2,11 +2,11 @@
 // Every value is read from Ethereum (eth_call and eth_getLogs at one pinned block), through the wallet-read route of the private
 // route (private-route.js walletRpcFetch), never through the v2 node. A landing's Published log is checked against the sha256 the
 // chain committed in its Landed log. `?demo=1` draws labelled mock data and sends nothing.
-import { TRACKER } from '/starfish/tracker-config.js?cb=00000000';
+import { TRACKER } from '/starfish/tracker-config.js?cb=3bc0ccc2';
 import {
   TOPIC, SIG, ASSETS, callData, word, asNumber, decodeLanded, decodePublished, compact, foldBlocks, totals, capsFrom, balanceFrom,
   sharePrice, fmtUnits, fmtCap, ageText, liveness, legsStatus, chainState, demoData,
-} from '/starfish/tracker-core.js?cb=00000000';
+} from '/starfish/tracker-core.js?cb=7c8c9392';
 
 const root = document.getElementById('sf-tracker');
 const qs = new URLSearchParams(location.search);
@@ -90,7 +90,7 @@ function bountyBox(d) {
 let rpc = null;
 async function reader() {
   if (rpc) return rpc;
-  const [{ walletRpcFetch }, { jsonRpc }] = await Promise.all([import('/private-route.js?cb=9f7efd56'), import('/json-rpc.js?cb=00000000')]);
+  const [{ walletRpcFetch }, { jsonRpc }] = await Promise.all([import('/private-route.js?cb=9a20546c'), import('/json-rpc.js?cb=03f17406')]);
   return (rpc = jsonRpc(TRACKER.rpc, walletRpcFetch(TRACKER.chainId)));
 }
 const S = { landed: new Map(), published: new Map(), times: new Map(), scanned: TRACKER.startBlock - 1, backfill: null };
