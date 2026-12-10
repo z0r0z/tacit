@@ -280,3 +280,55 @@ test('demo data takes a block count (0, 1, several) and its stats and tiles come
   assert.equal(C.demoData(1_800_000_000).height, 41);
   assert.equal(C.totals(d.rows).spends, C.statsOf(d.rows).spends);
 });
+
+test('the page never calls a landing chain slow; a long gap reads as waiting, calmly', () => {
+  assert.equal(C.shownState('slow'), 'ok');
+  assert.equal(C.shownState('ok'), 'ok');
+  assert.equal(C.shownState('stalled'), 'stalled');
+  assert.equal(C.pillState({ state: 'slow', age: 4000 }), 'ok');
+  assert.equal(C.pillState({ state: 'stalled', age: 9000 }), 'quiet');
+  assert.equal(C.pillState({ state: 'idle', age: null }), 'soon');
+  assert.equal(C.pillState(null), 'soon');
+  for (const t of [...Object.values(C.BADGE_TEXT), ...Object.values(C.PILL_TEXT)]) assert.ok(!/slow|stall|fail|down/i.test(t), t);
+  // the user-visible source says none of it either: no SLOW/Slow/STALLED word in the page, its script or its labels
+  for (const f of ['index.html', 'tracker.js']) {
+    const src = readFileSync(new URL('../dapp/starfish/' + f, import.meta.url), 'utf8');
+    assert.ok(!/'(SLOW|Slow|STALLED|Stalled)'/.test(src), f);
+    assert.ok(!/>(SLOW|Slow|STALLED|Stalled)</.test(src), f);
+  }
+});
+
+test('deposit yield: how far a share has risen from 1, from the pool and share counts, never a projection', () => {
+  // the live pilot after block 1: ETH pool 257,465 units behind 257,336 shares (1 unit = 1e-8)
+  const t = C.yieldTiles([{ pool: 257465n, shares: 257336n }, { pool: 0n, shares: 0n }, {}, null]);
+  assert.equal(t.length, 4);
+  assert.deepEqual(t.map((x) => x.key), ['yield-ETH', 'yield-TAC', 'yield-DAI', 'yield-wstETH']);
+  assert.equal(t[0].value, '+0.036%');
+  assert.equal(t[0].sub, '1 share = 1.000361 ETH');
+  assert.equal(t[0].dim, false);
+  assert.ok(t[0].gain > 0.0360 && t[0].gain < 0.0362);
+  for (const x of t.slice(1)) { assert.equal(x.value, '--'); assert.equal(x.dim, true); assert.equal(x.sub, 'starts with the first deposit'); }
+  // a pool that has not earned yet reads 0%, and a share is never worth less than 1
+  const z = C.yieldTiles([{ pool: 10n ** 8n, shares: 10n ** 8n }])[0];
+  assert.equal(z.value, '0%'); assert.equal(z.dim, true);
+  // a bigger rise shows more digits to the left, never a rounded-up promise
+  assert.equal(C.yieldTiles([{ pool: 102n * 10n ** 6n, shares: 10n ** 8n }])[0].value, '+2.00%');
+  assert.equal(C.yieldTiles([{ pool: 10n ** 8n + 5n, shares: 10n ** 8n }, , , ])[0].value, '<0.0001%');
+  // no assets read (the chain is not live): four quiet tiles, nothing invented
+  assert.ok(C.yieldTiles(undefined).every((x) => x.value === '--'));
+  assert.ok(clean(C.yieldTiles([{ pool: 257465n, shares: 257336n }])));
+  // the demo data draws a yield on every asset
+  const d = C.demoData(1_700_000_000, 5);
+  assert.ok(C.yieldTiles(d.assets).every((x) => /^\+/.test(x.value)));
+});
+
+test('the hero copy is short and says only what the contracts do', () => {
+  const html = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
+  const h1 = html.match(/<h1>(.*?)<\/h1>/)[1].replace(/<[^>]+>/g, ''), root = html.match(/<p class="root">(.*?)<\/p>/)[1];
+  assert.equal(h1, 'Tacit Starfish is private money on Ethereum.');
+  assert.equal(root, 'Deposit ETH, TAC, DAI or wstETH, spend privately, and earn from every spend. Your keys stay yours.');
+  const desc = html.match(/<meta name="description" content="([^"]*)"/)[1], og = html.match(/<meta property="og:description" content="([^"]*)"/)[1];
+  assert.equal(desc, og);
+  assert.ok(desc.startsWith('Tacit Starfish is private money on Ethereum.'));
+  assert.ok(!/separate chains/.test(html));
+});
