@@ -21,8 +21,10 @@ import { dirname, join, relative } from 'node:path';
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const NOWEB = join(ROOT, 'tools', 'noweb.cjs');
 
-// The suites the gate covers: worker-relay's own, and the tests/ suites that exercise worker or relay source.
+// The suites the gate covers: worker-relay's own, the tests/ suites that exercise worker or relay source, and the
+// standalone ERC-8441 dapp conformance suite (which is intentionally included here because it exercises dapp crypto).
 const DIRS = [join(ROOT, 'worker-relay', 'tests'), join(ROOT, 'tests')];
+const DAPP_CONFORMANCE = 'tests/erc8441-conformance-payments.test.mjs';
 
 // Skipped, each with the reason it cannot sit in a push gate. Keep the reason: it is what tells a later reader whether
 // the suite can come back. A suite that is merely SLOW does not belong here — raise --timeout instead.
@@ -67,8 +69,10 @@ const CACHE_DIR = process.env.NODE_COMPILE_CACHE || join(tmpdir(), 'tacit-js-com
 
 const named = process.argv.slice(2).filter((a) => /\.mjs$/.test(a) && !a.startsWith('--'));
 const discovered = DIRS.flatMap((d) => (existsSync(d) ? readdirSync(d).filter((f) => f.endsWith('.test.mjs')).map((f) => relative(ROOT, join(d, f))) : []));
-// A tests/ suite is in scope when it exercises worker, relay, message-watcher or commit-feed source; worker-relay's own suites always are.
+// A tests/ suite is in scope when it is the explicit dapp conformance suite or exercises worker, relay, message-watcher
+// or commit-feed source; worker-relay's own suites always are.
 const inScope = async (rel) => {
+  if (rel === DAPP_CONFORMANCE) return true;
   if (rel.startsWith('worker-relay/')) return true;
   const { readFile } = await import('node:fs/promises');
   const src = await readFile(join(ROOT, rel), 'utf8').catch(() => '');
