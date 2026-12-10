@@ -241,6 +241,23 @@ export function sharePrice(pool, shares, assetIndex) {   // (pool + V) / (shares
   const v = VIRTUAL[assetIndex], num_ = BigInt(pool) + v, den = BigInt(shares) + v;
   return Number((num_ * 10n ** 9n) / den) / 1e9;
 }
+// ---- deposit yield. Every spend's least fee and every exit fee stays in the asset's share pool, so one share is worth more after every block: the yield a depositor
+// earns is how far the share's worth has risen from 1 (a pool opens at 1). Read from the pool and share counts the last landed block left (pools()): no estimate, no projection.
+function fmtShare(p) { return p.toFixed(6); }
+function fmtGain(g) {                              // g in percent
+  if (!(g > 0)) return '0%';
+  if (g < 0.0001) return '<0.0001%';
+  return '+' + g.toFixed(g >= 1 ? 2 : g >= 0.01 ? 3 : 4) + '%';
+}
+export function yieldTiles(assets) {
+  return ASSETS.map((name, i) => {
+    const a = Array.isArray(assets) ? assets[i] : null;
+    if (!a || a.pool == null || a.shares == null || BigInt(a.shares) <= 0n) return { key: 'yield-' + name, value: '--', label: name + ' earned so far', sub: 'starts with the first deposit', dim: true, gain: 0, price: 1 };
+    const price = sharePrice(a.pool, a.shares, i), gain = (price - 1) * 100;
+    return { key: 'yield-' + name, value: fmtGain(gain), label: name + ' earned so far', sub: `1 share = ${fmtShare(price)} ${name}`, dim: !(gain > 0), gain, price };
+  });
+}
+
 export function capsFrom(word32) {                      // caps(): ETH, TAC, DAI, wstETH, u64 each from the top
   const v = num(word32);
   return [0, 1, 2, 3].map((a) => (v >> BigInt(64 * (3 - a))) & U64_MAX);
@@ -262,6 +279,16 @@ export function liveness({ now, lastLanded, window: win, height }) {
   const age = now - lastLanded;
   return { state: age > 2 * win + 600 ? 'stalled' : age > win ? 'slow' : 'ok', age };
 }
+// What the page says about the chain's state. The chain lands a block when there are spends to land, so a gap after a landing is quiet, never trouble:
+// a chain that has landed a block reads LIVE (a "slow" liveness is shown as ok), and only a long gap with nothing landing reads as waiting for the next block.
+export const shownState = (s) => (s === 'slow' ? 'ok' : s);
+export const BADGE_TEXT = { ok: 'LIVE', stalled: 'WAITING FOR NEXT BLOCK', idle: 'WAITING FOR BLOCK 1' };
+export const PILL_TEXT = { soon: 'Soon', ok: 'Live', quiet: 'Between blocks' };
+export function pillState(live) {     // the hero pill: soon (nothing landed), ok, or quiet (a long gap)
+  if (!live || live.state === 'idle') return 'soon';
+  return live.state === 'stalled' ? 'quiet' : 'ok';
+}
+
 export function legsStatus(disabledMask, addrs, names = {}) {
   return addrs.map((a, i) => ({ index: i, address: a, name: names[String(a).toLowerCase()] || 'leg ' + i, enabled: (disabledMask & (1 << i)) === 0 }));
 }

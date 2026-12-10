@@ -6,7 +6,8 @@ import { TRACKER } from '/starfish/tracker-config.js?cb=c028fa69';
 import {
   TOPIC, SIG, ASSETS, callData, word, asNumber, decodeLanded, decodePublished, compact, foldBlocks, totals, capsFrom, balanceFrom,
   fmtUnits, fmtCap, ageText, liveness, legsStatus, demoData, capPct, stageOf, pipsOf, statsOf, statTiles, flowRows, pendingText,
-} from '/starfish/tracker-core.js?cb=61d5640f';
+  shownState, BADGE_TEXT, PILL_TEXT, pillState, yieldTiles,
+} from '/starfish/tracker-core.js?cb=de5c495a';
 
 const root = document.getElementById('sf-tracker');
 const qs = new URLSearchParams(location.search);
@@ -109,6 +110,21 @@ function statsPanel(d, wait) {
   return sec;
 }
 
+// Deposit yield: one tile per asset, from the pool and share counts the last landed block left (no estimate, no projection).
+function yieldPanel(d) {
+  const sec = el('div', 'sft-sec sft-yieldsec');
+  sec.append(el('h3', null, 'deposit yield'));
+  sec.append(el('p', 'sft-yieldnote', 'Every spend\'s fee and every exit fee stays in the pool, so each share is worth more after every block.'));
+  const grid = el('div', 'sft-stats');
+  for (const t of yieldTiles(d.assets)) {
+    const c = el('div', 'sft-stat' + (t.dim ? ' dim' : '')); c.dataset.stat = t.key;
+    c.append(el('b', null, t.value), el('i', null, t.label), el('small', null, t.sub));
+    grid.append(c);
+  }
+  sec.append(grid);
+  return sec;
+}
+
 function timeline(stage) {
   const t = el('ol', 'sft-steps'); t.setAttribute('aria-label', 'block flow');
   STAGES.forEach((s, i) => t.append(el('li', i === stage ? 'now' : i < stage ? 'done' : '', s)));
@@ -117,9 +133,10 @@ function timeline(stage) {
 
 function hero(d, wait) {
   const h = el('div', 'sft-hero'), lv = d.live;
-  const label = wait ? (d.reconnect ? 'RECONNECTING' : 'PILOT OPENS SOON') : lv ? ({ ok: 'LIVE', slow: 'SLOW', stalled: 'STALLED', idle: 'WAITING FOR BLOCK 1' })[lv.state] : 'RECONNECTING';
+  const shown = lv ? shownState(lv.state) : null;       // a slow-but-landing chain is just LIVE; a long gap reads as waiting, in a calm colour
+  const label = wait ? (d.reconnect ? 'RECONNECTING' : 'PILOT OPENS SOON') : lv ? BADGE_TEXT[shown] : 'RECONNECTING';
   const head = el('div', 'sft-head');
-  head.append(mark(28), el('span', 'sft-title', 'TRACKER'), el('span', 'sft-badge ' + (wait ? 'idle' : lv ? lv.state : 'idle'), label));
+  head.append(mark(28), el('span', 'sft-title', 'TRACKER'), el('span', 'sft-badge ' + (wait || !lv || shown !== 'ok' ? 'idle' : 'ok'), label));
   if (d.demo) head.append(el('span', 'sft-demo', 'DEMO DATA'));
   h.append(head);
   const big = el('div', 'sft-big');
@@ -164,9 +181,9 @@ function feed(d, wait) {
 // the hero's status word follows the chain: "Soon" until a block lands, then the live state
 function status(d, wait) {
   const s = document.getElementById('sf-state'); if (!s) return;
-  const st = wait || !d.live ? 'soon' : d.live.state === 'idle' ? 'soon' : d.live.state;
+  const st = wait ? 'soon' : pillState(d.live);
   s.dataset.state = st;
-  const t = s.querySelector('.txt'); if (t) t.textContent = ({ soon: 'Soon', ok: 'Live', slow: 'Slow', stalled: 'Stalled' })[st];
+  const t = s.querySelector('.txt'); if (t) t.textContent = PILL_TEXT[st];
 }
 
 const wrap = (cls, ...kids) => { const w = el('div', cls); w.append(...kids); return w; };
@@ -180,11 +197,12 @@ function view(d) {            // d: the whole picture; pure drawing, textContent
   root.append(hero(d, wait));
   if (d.reconnect || d.error) root.append(el('p', 'sft-note recon', 'reconnecting to Ethereum...'));
   if (d.indexing) root.append(el('p', 'sft-note', `reading history: ${d.indexing}`));
-  if (d.live && d.live.state === 'stalled') root.append(el('p', 'sft-note warn', `No block for ${ageText(d.live.age)}. Queued entries can be forced in (${d.queued - d.queueDone} waiting).`));
+  if (d.live && d.live.state === 'stalled' && d.queued - d.queueDone > 0) { const n = d.queued - d.queueDone; root.append(el('p', 'sft-note', `${plural(n, 'queued entry is', 'queued entries are')} waiting for the next block. Anyone can force an entry in.`)); }
   if (wait && !d.reconnect) root.append(el('p', 'sft-lede', 'The pilot opens soon. Blocks, spends and shielded value show here the moment it does.'));
   const rows = wait ? [] : d.rows.slice(-TRACKER.strip).reverse();
   root.append(wrap('sft-sec', el('h3', null, 'recent blocks'), stripOf(d, rows, !rows.length), el('h3', 'sft-sub', 'block flow'), timeline(wait ? -1 : stageOf({ waiting: d.queued - d.queueDone, live: d.live }))));
   root.append(statsPanel(d, wait));
+  root.append(yieldPanel(d));
   const left = wrap('sft-col', el('h3', null, 'asset balances'), meters(d.assets, !wait));
   if (!wait) {
     const lg = el('div', 'sft-chips'); for (const l of d.legs) lg.append(el('span', 'chip ' + (l.enabled ? 'on' : 'mg'), `${l.name} leg: ${l.enabled ? 'on' : 'disabled'}`));
