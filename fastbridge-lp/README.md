@@ -90,9 +90,11 @@ Try it first with `--dry-run`: it answers `/info` and `/quote`, takes nothing an
 | Pool | TAC notes owned by the pool identity printed at start (`poolAccount` is its Ethereum address). Shield TAC from that address, or by any route that ends in notes for this identity; the process finds its notes by scanning the pool with its key. A note of exactly the quoted amount is cut from a larger one when there is none, so a few big notes are enough. |
 | Host | Node 22, the repository checked out, and its packages installed in both `worker-relay/` (the note validator needs jsdom) and `worker/` (the noble libraries it imports): `npm ci --omit=dev --ignore-scripts` in each, as the image does. One process per key: two would lock the same swap twice. |
 | Network | Outbound to the Bitcoin explorers (`btcBases`), the Ethereum RPCs the pool wallet module uses, and the relay at `api.tacit.finance`. Inbound on `port` for the users' pages. |
-| Disk | `dataDir`: the swap records (`swaps/`), the quotes (`quotes/`), the wallet's scan cache (`wallet-cache.json`, `logs/`). |
+| Disk | `dataDir`: the swap records (`swaps/`), the quotes (`quotes/`), the wallet's file-backed state (`wallet-cache.json`), and logs (`logs/`). |
 
 File-backed wallet storage starts empty only when its file is missing. If an existing file cannot be read, is invalid JSON, or is not an object of string values, startup stops and leaves it untouched. Preserve the file and restore a valid backup or correct its read permissions before restarting. This also applies to bridge-home's `storage.json`, which holds bridge journals and plans; do not delete that file merely to clear a startup error.
+
+This storage backs the dapp’s localStorage interface and is not guaranteed to contain only rebuildable scan hints. Depending on the caller’s execution path, it may contain pending-operation records or recovery-sensitive state. Startup therefore deliberately stops when an existing file cannot be read or validated, preserving it for recovery rather than silently starting empty.
 
 ## Running
 
