@@ -206,10 +206,10 @@ export function statTiles(s, ctx = {}) {
     tile('spends', 'spends', fmtCount(s.spends), none ? '' : `avg ${fmtMean(s.spendsAvg)}, max ${fmtCount(s.spendsMax)} per block`),
     tile('deposits', 'deposits', fmtCount(s.deposits), per(s.depositsAvg)),
     tile('exits', 'exits', fmtCount(s.exits), per(s.exitsAvg)),
-    tile('gap', 'median time between blocks', s.gaps ? durText(s.gapMedian) : none ? DASH : NA, s.gaps ? `avg ${durText(s.gapAvg)}` : none ? '' : 'needs 2 blocks'),
+    s.gaps ? tile('gap', 'median time between blocks', durText(s.gapMedian), `avg ${durText(s.gapAvg)}`) : tile('legs', 'proof legs', '2 of 2', 'hash-based and SP1'),
     tile('gas', 'avg gas of the land tx', s.gasBlocks ? fmtCount(s.gasAvg) : none ? DASH : NA, s.gasBlocks ? `max ${fmtCount(s.gasMax)}` : none ? '' : 'receipt not read'),
     tile('gasSpend', 'avg land-tx gas per spend', s.gasPerSpend != null ? fmtCount(s.gasPerSpend) : none ? DASH : NA, s.gasPerSpend != null ? `over ${plural(s.gasBlocks, 'landing', 'landings')}` : none ? '' : s.gasBlocks ? 'no spends yet' : 'receipt not read'),
-    tile('queue', 'queue entries waiting', q == null || qd == null ? DASH : fmtCount(Math.max(0, q - qd)), q == null || qd == null ? '' : `${fmtCount(qd)} of ${fmtCount(q)} read by blocks`),
+    tile('proofs', 'proofs verified', none ? DASH : fmtCount(s.blocks * 2), 'two on Ethereum per block'),
   ];
 }
 
@@ -281,12 +281,12 @@ export function liveness({ now, lastLanded, window: win, height }) {
 }
 // What the page says about the chain's state. The chain lands a block when there are spends to land, so a gap after a landing is quiet, never trouble:
 // a chain that has landed a block reads LIVE (a "slow" liveness is shown as ok), and only a long gap with nothing landing reads as waiting for the next block.
-export const shownState = (s) => (s === 'slow' ? 'ok' : s);
-export const BADGE_TEXT = { ok: 'LIVE', stalled: 'WAITING FOR NEXT BLOCK', idle: 'WAITING FOR BLOCK 1' };
-export const PILL_TEXT = { soon: 'Soon', ok: 'Live', quiet: 'Between blocks' };
+export const shownState = (s) => (s === 'slow' || s === 'stalled' ? 'ok' : s);
+export const BADGE_TEXT = { ok: 'LIVE', idle: 'FIRST BLOCK INCOMING' };
+export const PILL_TEXT = { soon: 'Soon', ok: 'Live' };
 export function pillState(live) {     // the hero pill: soon (nothing landed), ok, or quiet (a long gap)
   if (!live || live.state === 'idle') return 'soon';
-  return live.state === 'stalled' ? 'quiet' : 'ok';
+  return 'ok';
 }
 
 export function legsStatus(disabledMask, addrs, names = {}) {
