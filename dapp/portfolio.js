@@ -1,7 +1,7 @@
 // What a key and its wallet hold, as the Portfolio groups it. The front page keeps one row for each thing held (its "Your Tacit"
 // items); this sorts those rows into the places they are held, splits TAC into its private and its public part, and counts a pool's
 // liquidity once whether it is farming or not. Pure: no DOM and no network, so it runs in a test.
-const PLACES = [['private', 'Private'], ['pay', 'Pay pool'], ['lp', 'Liquidity'], ['public', 'Public'], ['bitcoin', 'On Bitcoin'], ['earned', 'Rewards'], ['owed', 'Loans']];
+export const PLACES = [['private', 'Private'], ['pay', 'Pay pool'], ['lp', 'Liquidity'], ['public', 'Public'], ['bitcoin', 'On Bitcoin'], ['earned', 'Rewards'], ['owed', 'Loans']];
 const EARNED = new Set(['pts', 'air', 'farm', 'rtac']);
 const ON_BITCOIN = /^(btc|btc-.+|sats-.+|tethbtc|usdtbtc|tacbridged|xbtc-.+)$/;
 // The order of a group's rows: the asset a place is known for first, the rest as the page lists them.

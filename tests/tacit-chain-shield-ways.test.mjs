@@ -15,7 +15,7 @@ import { makeChainClient, chainStatus, leaderTerms, UNIT } from '../dapp/tacit-c
 
 const T = 100_000_000n;
 const HERE = dirname(fileURLToPath(import.meta.url));
-const BIN = join(HERE, '../contracts/sp1/confidential/tacit-block/node/target/release/tacit-block-node');
+const BIN = process.env.CHAIN_NODE_BIN || join(HERE, '../contracts/sp1/confidential/tacit-block/node/target/release/tacit-block-node');
 const D = join(HERE, '../dapp/btc-pool/');
 const PORT = 19800 + Math.floor(Math.random() * 90);
 const LEADER = `http://127.0.0.1:${PORT}`;
@@ -63,9 +63,16 @@ try {
   // the leader's terms, its sweep fee in TAC's own wei (18 decimals)
   const SWEEP = 123_450_000_000_000_000n;
   assert.ok((await api('POST', '/fee', { fee: '0', shieldCap: '0', sweepFee: String(SWEEP) })).ok);
-  assert.deepEqual(leaderTerms({ fee: '7', shieldCap: '0', sweepFee: 'x' }), { fee: 7n, shieldCap: null, sweepFee: 0n }, 'terms read plainly; a bad figure is none');
+  assert.deepEqual(leaderTerms({ fee: '7', shieldCap: '0', sweepFee: 'x', announceFee: '9', announcePqFee: 'y' }), { fee: 7n, shieldCap: null, sweepFee: 0n, announceFee: 9n, announcePqFee: 0n, stealthExits: false, pqExits: false }, 'terms read plainly; a bad figure is none');
+  // whether the leader announces one-time exits is read as a plain true: a word or a number is no, and a post-quantum exit needs the stealth flag too
+  const flags = (f) => { const t = leaderTerms({ fee: '1', ...f }); return [t.stealthExits, t.pqExits]; };
+  assert.deepEqual(flags({ stealthExits: true }), [true, false], 'the stealth flag alone');
+  assert.deepEqual(flags({ stealthExits: true, pqExits: true }), [true, true], 'both flags');
+  assert.deepEqual(flags({ pqExits: true }), [false, false], 'a post-quantum flag with no stealth flag is no exit at all');
+  assert.deepEqual(flags({ stealthExits: 'true', pqExits: 'true' }), [false, false], 'a word is not a yes');
+  assert.deepEqual(flags({ stealthExits: 1 }), [false, false], 'a number is not a yes');
   const seen = await chainStatus({ cfg, rpcCall });
-  assert.deepEqual(seen.leader, { fee: 0n, shieldCap: null, sweepFee: SWEEP }, 'anyone reads the leader\'s terms with no key');
+  assert.deepEqual(seen.leader, { fee: 0n, shieldCap: null, sweepFee: SWEEP, announceFee: 0n, announcePqFee: 0n, stealthExits: false, pqExits: false }, 'anyone reads the leader\'s terms with no key');
   assert.equal(seen.lastLanded, 1_700_000_000);
   const off = await chainStatus({ cfg: { ...cfg, leader: 'http://127.0.0.1:9' }, rpcCall });
   assert.equal(off.leader, null, 'a leader that does not answer is none, and the contract is still read');

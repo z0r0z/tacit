@@ -412,6 +412,11 @@ The same swap in the log: `swap` lines show each phase change (`accepted`, `lock
   makes another, which covers every case but a Bitcoin reorganisation of the user's lock in the same window.
 - **Restarting is safe.** The process reads its records and goes on from the stored step; a lock that was sent just before
   the stop is found by its leaf, not sent again.
+- **Update the code by pulling and restarting.** In the checkout, `git pull` (and `npm ci --omit=dev --ignore-scripts` again in `worker-relay/` and
+  `worker/` when their lock files changed), then restart. With Docker, `git pull`, build the image again with the same `docker build` line, stop the old
+  container and `run` the new image on the same volume. The records carry over, so open swaps go on. The boards and pages list
+  only ads of the current version: an ad from older code is refused with "the ad is from an older provider: update it" in the
+  log, and the provider is not shown until it is updated.
 - **Update `config.json` by restarting.** Quotes already given keep the terms they carry; a changed fee or limit applies to
   new quotes. To stop taking swaps, set `quote.maxAmount` below `quote.minAmount` and restart; open swaps finish.
 - **Do not run two processes on one key.**
@@ -438,6 +443,18 @@ node tests/fastbridge-fork.mjs          # the Ethereum side against the live poo
 ```
 
 ## TAC out of the Bitcoin shielded pool
+
+`tools/fastbridge-lp-inventory.mjs` reports the positive TAC notes it can open in the current confirmed holdings scan. Its
+`$TMPDIR/fastbridge-lp-inventory.json` remains a JSON array for `tools/fastbridge-lp-bridge-home.mjs`. A rerun reuses completed
+traces only for matching current outpoints and amounts; spent notes and notes belonging to a previously scanned wallet leave the
+report. `unknown`, unclassified `other`, malformed and duplicate cached records are traced again. The current snapshot is saved
+before tracing and after each answer using an atomic file replacement, so an interrupted run can resume; an empty scan saves `[]`.
+Notes the tool could not open are reported separately in its log, not assigned a guessed amount in the JSON totals.
+
+Use `--refresh` to retrace every current note after a classification-rule update or a change in reflection tracking. The tool still
+opens the wallet's notes afresh on every run; the cache only avoids repeating completed provenance traces. The default output path
+contains the most recent run's wallet, so use separate `TMPDIR` directories for concurrent inventories or reports you want to keep
+for multiple wallets. No transaction is signed or sent by the inventory tool.
 
 The daemon takes any TAC the note validator accepts, a note made by an exit from the Bitcoin shielded pool included, and says so in its terms
 and ad (`anyTac: true`), so bridgers send it such notes. That TAC cannot be bridged home afterwards, only traded on Bitcoin. The daemon has no

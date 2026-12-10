@@ -120,7 +120,10 @@ test('the tracked set is read once, with the page\'s own lookup, and a read that
     console.log(JSON.stringify({ t, dumps, threw }));
     process.exit(0);`;
   const run = (fails) => {
-    const r = spawnSync(process.execPath, ['--no-experimental-global-navigator', '--input-type=module', '-e', script], { encoding: 'utf8', timeout: 240000, env: { ...process.env, DUMP_FAILS: fails ? '1' : '0' } });
+    // Node 20 has no global navigator to disable; newer Node versions need the
+    // flag so the test can install the jsdom navigator consistently.
+    const navigatorFlag = Number(process.versions.node.split('.')[0]) >= 21 ? ['--no-experimental-global-navigator'] : [];
+    const r = spawnSync(process.execPath, [...navigatorFlag, '--input-type=module', '-e', script], { encoding: 'utf8', timeout: 240000, env: { ...process.env, DUMP_FAILS: fails ? '1' : '0' } });
     assert.equal(r.status, 0, r.stderr);
     return JSON.parse(r.stdout.trim().split('\n').pop());
   };

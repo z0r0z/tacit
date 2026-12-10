@@ -306,6 +306,7 @@ const EVENTS_PAGE = 5000;
 export function createIntakeHandler({
   store, chain, zk, assetField, cfg, now = () => Math.floor(Date.now() / 1000), log = () => {}, isReady = () => true,
   revertName = defaultRevertName, leafSync = null, pipeline = null,
+  revertBudget = null,   // the chain's day of gas for mined reverts (makeGasBudget), shared by every pool on it
   onDue = () => {},   // called when a box is registered or asked about again: the keeper's loop looks at once instead of at its next poll
 }) {
   // A forwarder (an address in cfg.forwarders) carries many callers, so it may send ten times as much as one.
@@ -425,6 +426,43 @@ export function createIntakeHandler({
     return null;
   };
 
+  // A send that reverts once mined (the block it landed in differed from the state it was simulated on) spends no note and costs the keeper its
+  // gas. For a send through the router (a call or a wrap), its nullifiers and call escrow are refused for cfg.revertHoldSecs, kept in the store
+  // (in memory, bounded, for a store without it). Every mined revert's gas is charged to revertBudget; once that is used, sends with a call wait
+  // for the day to roll, and plain withdrawals and transfers go on.
+  const revertMem = new Map();   // key → until (unix seconds)
+  const revertKeys = (args, call) => [...[args[3][7], args[3][8]].filter((x) => x !== 0n).map((x) => `nf:${x}`), ...(call ? [`escrow:${args[4].toLowerCase()}`] : [])];
+  const revertHeld = (keys) => {
+    const t = now();
+    return keys.some((k) => (store.revertHeld ? store.revertHeld(k, t) : (revertMem.get(k) ?? 0) > t));
+  };
+  function noteRevert(rc, keys, what) {
+    const t = now();
+    if (keys.length) {
+      const until = t + (cfg.revertHoldSecs ?? 86400);
+      if (store.holdReverted) store.holdReverted(keys, until, t);
+      else {
+        for (const k of keys) { revertMem.delete(k); revertMem.set(k, until); }
+        for (const [k, u] of revertMem) if (u <= t || revertMem.size > 10_000) revertMem.delete(k);
+      }
+    }
+    const wei = BigInt(rc.gasUsed ?? 0n) * BigInt(rc.effectiveGasPrice ?? 0n) + BigInt(rc.l1Fee ?? 0n);
+    revertBudget?.charge(wei);
+    log(`relayed ${what} ${rc.transactionHash ?? ''} reverted once mined: ${wei} wei of gas${keys.length ? `; its spend is refused for ${cfg.revertHoldSecs ?? 86400}s` : ''}`);
+  }
+  const mined = (rc) => rc && rc.status !== 'reverted' && rc.status !== 0 && rc.status !== '0x0' ? 'ok' : rc ? 'reverted' : null;
+  // Follows a sent relay to its receipt. → the receipt, or null when none came in time.
+  const follow = (hash, keys, what) => chain.waitReceipt(hash, Math.max(cfg.receiptWaitSecs, cfg.revertWatchSecs ?? 0) * 1000).then((rc) => {
+    if (mined(rc) === 'reverted') noteRevert(rc, keys, what);
+    return rc;
+  });
+  const heldBack = () => new IntakeError(409, "a relayed send of this spend reverted on chain lately, so this relay will not send it again for a while. Sending it from your own wallet works, and shows your address as the sender");
+  // A send with a call, once the chain's revert allowance is used (or would be by this send at its gas limit), is refused before it is signed.
+  const callRoom = (functionName, wei) => {
+    if (functionName !== 'withdrawAndCall' || !revertBudget || revertBudget.left() >= wei) return;
+    throw new IntakeError(503, "the relay is not sending transactions with a call on this chain again until tomorrow. A plain withdrawal still works, and so does sending it from your own wallet");
+  };
+
   // A keeper that cannot front a send says so up front, so a wallet sends it itself instead of proving for a relay
   // that would fail. Its own fees refill it once it is running.
   async function mustFront(gas) {
@@ -505,6 +543,8 @@ export function createIntakeHandler({
   async function relay(body) {
     const parsed = parseRelaySubmission(body, { keeper: chain.address, cfg, router: chain.router, now: now() });
     const { args, fee, wrap, functionName, sendArgs } = parsed;
+    const keys = revertKeys(args, parsed.call);
+    if (revertHeld(keys)) throw heldBack();
     if (wrap) {
       if (!chain.v1 || chain.v1.toLowerCase() === ETH) throw bad('this router has no wrap target');
       if ((await chain.wrapBoxOf(wrap)).toLowerCase() !== args[4].toLowerCase()) throw bad('tx.recipient is not the wrap intent\'s box');
@@ -512,6 +552,7 @@ export function createIntakeHandler({
     const inserts = args[3][9] !== 0n || args[3][10] !== 0n;
     if (!pipeline || !inserts) return relayChecked(parsed);
     const plain = functionName === 'pool.transact';
+    if (!plain) callRoom(functionName, 0n);
     if (!plain && await pipeline.busy()) throw new IntakeError(429, 'transactions ahead of this one are still landing; try again in a few seconds');
     let est = cfg.relayGas;
     if (!plain) {
@@ -521,10 +562,12 @@ export function createIntakeHandler({
     const price = await gasPrice(), l1 = await l1For(chain, functionName, sendArgs);
     const cov = coverCheck({ reward: fee, token: chain.asset, gas: est, gasPrice: price, cfg, marginBps: relayMarginOf(cfg), l1 });
     if (!cov.ok) throw Object.assign(bad(`fee too low: ${cov.reason}`), { needFee: quoteFee({ token: chain.asset, gas: est, gasPrice: price, cfg, l1 }).toString() });
+    callRoom(functionName, cov.gas * price + l1);
     await mustFront(cov.gas);
     if (cfg.dryRun) return { dryRun: true, gas: est.toString() };
     const send = async ({ simulate }) => {
       const hash = await chain.send(functionName, sendArgs, { gas: cov.gas, simulate });
+      follow(hash, plain ? [] : keys, functionName).catch(() => {});
       log(`relayed ${plain ? (args[5] < 0n ? 'withdrawal' : 'transfer') : functionName} ${hash} fee ${fee}${simulate ? '' : ' (queued)'}`);
       return hash;
     };
@@ -555,10 +598,11 @@ export function createIntakeHandler({
   }
 
   // queued: follows the keeper's unmined transactions, so it is sent unsimulated at the relay gas budget.
-  async function relayChecked({ args, fee, functionName, sendArgs }, { queued = false } = {}) {
+  async function relayChecked({ args, fee, functionName, sendArgs, call }, { queued = false } = {}) {
     const keys = relayKeys(args);
     const t0 = Date.now();
     { const c = conflict(keys, t0); if (c) throw c; }
+    callRoom(functionName, 0n);
     let est = cfg.relayGas;
     if (!queued) {
       try { est = await chain.estimate(functionName, sendArgs); }
@@ -567,6 +611,7 @@ export function createIntakeHandler({
     const price = await gasPrice(), l1 = await l1For(chain, functionName, sendArgs);
     const cov = coverCheck({ reward: fee, token: chain.asset, gas: est, gasPrice: price, cfg, marginBps: relayMarginOf(cfg), l1 });
     if (!cov.ok) throw Object.assign(bad(`fee too low: ${cov.reason}`), { needFee: quoteFee({ token: chain.asset, gas: est, gasPrice: price, cfg, l1 }).toString() });
+    callRoom(functionName, cov.gas * price + l1);
     await mustFront(cov.gas);
     if (cfg.dryRun) return { dryRun: true, gas: est.toString() };
     { const c = conflict(keys, Date.now()); if (c) throw c; }
@@ -582,7 +627,8 @@ export function createIntakeHandler({
       throw e;
     }
     // Held until a receipt settles it; with none in time the hold simply lapses (a failed send is released above).
-    chain.waitReceipt(hash, cfg.receiptWaitSecs * 1000).then((rc) => { if (rc) for (const k of keys) inflight.delete(k); }).catch(() => {});
+    const router = functionName !== 'pool.transact';
+    follow(hash, router ? revertKeys(args, call) : [], functionName).then((rc) => { if (rc) for (const k of keys) inflight.delete(k); }).catch(() => {});
     for (const [k, until] of inflight) if (until <= Date.now()) inflight.delete(k);
     log(`relayed ${functionName === 'pool.transact' ? (args[5] < 0n ? 'withdrawal' : 'transfer') : functionName} ${hash} fee ${fee}`);
     return { txHash: hash };

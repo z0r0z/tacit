@@ -1,4 +1,5 @@
 import { secp } from './vendor/tacit-deps.min.js';
+import { assertNotPausedDeposit, assertDepositsOpen } from './deposit-pause.js';
 import { sha256 } from './vendor/tacit-deps.min.js';
 import { ripemd160 } from './vendor/tacit-deps.min.js';
 import { keccak_256 } from './vendor/tacit-deps.min.js';
@@ -1286,6 +1287,7 @@ const btcWallet = {
     }
     if (ext.provider === 'sats-connect') {
       const SatsConnect = await ensureSatsConnect();
+      if (ext.providerId) SatsConnect.providerId = ext.providerId;
       const r = await SatsConnect.request('signMessage', {
         address: ext.address,
         message: msg,
@@ -1836,8 +1838,19 @@ const extWallet = {
     throw new Error('no Bitcoin wallet detected — install Xverse, Leather, or UniSat');
   },
 
-  async connectSatsConnect() {
+  async connectSatsConnect(providerId) {
     const SatsConnect = await ensureSatsConnect();
+    const previous = SatsConnect.providerId;
+    if (providerId) SatsConnect.providerId = providerId;
+    try {
+      return await this.readSatsConnectAccount(SatsConnect, providerId);
+    } catch (error) {
+      if (providerId) SatsConnect.providerId = previous;
+      throw error;
+    }
+  },
+
+  async readSatsConnectAccount(SatsConnect, providerId) {
     const resp = await SatsConnect.request('getAccounts', {
       purposes: ['payment', 'ordinals'],
       message: 'tacit needs your wallet address to fund confidential token operations',
@@ -1859,6 +1872,7 @@ const extWallet = {
     }
     this.state = {
       provider: 'sats-connect',
+      ...(providerId ? { providerId } : {}),
       address: acct.address,
       pubkey:  acct.publicKey,
       network,
@@ -1908,6 +1922,7 @@ const extWallet = {
       txid = await window.unisat.sendBitcoin(toAddress, Number(sats));
     } else if (this.state.provider === 'sats-connect') {
       const SatsConnect = await ensureSatsConnect();
+      if (this.state.providerId) SatsConnect.providerId = this.state.providerId;
       const resp = await SatsConnect.request('sendTransfer', {
         recipients: [{ address: toAddress, amount: Number(sats) }],
       });
@@ -3951,6 +3966,7 @@ const ethNamesBridge = {
       try { await provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] }); }
       catch { throw new Error('Switch your wallet to Ethereum mainnet to publish the record.'); }
     }
+    assertNotPausedDeposit({ to, data });
     return provider.request({ method: 'eth_sendTransaction', params: [{ from, to, data }] });
   },
 };
@@ -3983,6 +3999,7 @@ const evmTradeLaneWallet = {
     }
     const params = { from, to, data };
     if (value) params.value = value;
+    assertNotPausedDeposit(params);
     return provider.request({ method: 'eth_sendTransaction', params: [params] });
   },
 };
@@ -5698,8 +5715,7 @@ function decodeEnvelopeScript(script) {
       if (p + ln > script.length) return null;
       data = script.slice(p, p + ln); p += ln;
     }
-    else if (op === OP_FALSE) { data = new Uint8Array(0); }
-    else { return null; }
+    else { return null; } // an empty push (OP_0) in the body is not an envelope, matching the proving program's parser
     pushes.push(data);
   }
   if (!sawEndif) return null;
@@ -6793,6 +6809,7 @@ function dropReclaimMsg({ reclaimDropId, assetId, capAmount }) {
 }
 
 function encodeTDepositPayload({ assetId, denomination, leafCommitment, kernelSig }) {
+  assertDepositsOpen();
   if (assetId.length !== 32) throw new Error('asset_id 32 bytes');
   if (leafCommitment.length !== 32) throw new Error('leaf_commitment 32 bytes');
   if (kernelSig.length !== 64) throw new Error('kernel_sig 64 bytes');
@@ -8723,6 +8740,7 @@ function bridgeDecompose(weiAmount) {
 }
 
 async function bridgeBatchDepositETH({ provider, weiAmount, onProgress }) {
+  assertDepositsOpen(weiAmount);
   if (!_bridgeConfigured()) throw new Error('tETH bridge not configured');
   const _p = (s) => { try { onProgress?.(s); } catch {} };
   const { chunks, dust } = bridgeDecompose(weiAmount);
@@ -8907,6 +8925,7 @@ function _deriveBridgeImportKeys(privkey, prevTxidInternal, prevVout) {
 }
 
 async function bridgeDepositETH({ provider, denomination, onProgress }) {
+  assertDepositsOpen(denomination);
   if (!_bridgeConfigured()) throw new Error('tETH bridge not configured. Set contract address first.');
   const _p = (s) => { try { onProgress?.(s); } catch {} };
   const denomWei = BigInt(denomination);
@@ -16429,6 +16448,17 @@ function _bridgedNonLegacy(assetIdHex) {
 function _refuseBridgedPlain(assetIdHex) {
   const tk = _bridgedNonLegacy(assetIdHex);
   if (tk) throw Object.assign(new Error(`${tk} bridged to Bitcoin is sold into a buyer's bid, not by a listing: a listed sale of it would leave the buyer's ${tk} unable to return to Ethereum.`), { bridgedOnly: true });
+}
+// A pool share changes hands only through the pool: the reflection reads no plain transfer or sale of it.
+async function _refuseShareMove(assetIdHex) {
+  const id = String(assetIdHex || '').toLowerCase().replace(/^0x/, '');
+  if (!_lpSyntheticMeta(id)) await _ensureAmmPoolLookup(5 * 60_000);
+  if (_lpSyntheticMeta(id)) throw new Error("Pool shares can't be sent, split or sold.");
+}
+// Both sides of an atomic sale: neither a bridged token nor a pool share is bought or sold by one.
+async function _refuseAtomicSale(assetIdHex) {
+  _refuseBridgedPlain(assetIdHex);
+  await _refuseShareMove(assetIdHex);
 }
 async function _bridgedOpen(assetIdHex) {
   const pubHex = bytesToHex(wallet.pub);
@@ -24457,6 +24487,7 @@ async function _buildAndBroadcastCXferMulti({ assetIdHex, recipients, forceUtxos
   const boundTarget = boundTicker ? _confidentialChainBinding(currentNetworkName()) : null;
   if (boundTicker && !/^0x[0-9a-fA-F]{64}$/.test(String(boundTarget || ''))) throw new Error(`${boundTicker} on Bitcoin moves by a transfer bound to the pool, and this network has no pool to bind it to`);
   if (boundTicker && recipients.some((r) => r && typeof r.stealthAddress === 'string' && r.stealthAddress.length > 0)) throw new Error(`${boundTicker} on Bitcoin is sent to a private-payment address, not a stealth one`);
+  await _refuseShareMove(assetIdHex);
 
   const parsed = recipients.map((r, i) => {
     if (!r) throw new Error(`recipients[${i}] missing`);
@@ -24520,6 +24551,11 @@ async function _buildAndBroadcastCXferMulti({ assetIdHex, recipients, forceUtxos
   }
   const changeAmt = inAmt - totalSendAmt;
   if (changeAmt < 0n) throw new Error('internal: change negative');
+  // A note in the reflection's set stays in it only by a transfer the reflection reads: plain for TAC, bound for a bridged token.
+  if (!boundTicker && String(assetIdHex).toLowerCase().replace(/^0x/, '') !== CANONICAL_TAC_ASSET_ID_HEX) {
+    const set = (await _trackedNotesReady(8000)) || _trackedNow();
+    if (set && pickedAssetUtxos.some((x) => x.utxo && set.get(x.utxo.txid, Number(x.utxo.vout)))) throw new Error("These notes can't be sent on Bitcoin.");
+  }
 
   {
     const _xlPool = (CROSSLANE_DEPLOYMENTS[currentNetworkName()] || {}).pool;
@@ -24998,7 +25034,7 @@ async function buildAxferOffer({ utxoTxid, utxoVout, recipientPubHex, priceSats,
   } else {
     ({ target, assetIdHex } = await _resolveHoldingsUtxo(utxoTxid, utxoVout));
   }
-  _refuseBridgedPlain(assetIdHex);
+  await _refuseAtomicSale(assetIdHex);
   const amt = target.amount;
   const inBlinding = BigInt(target.blinding);
 
@@ -25272,6 +25308,7 @@ async function takeAxferOffer(offer, { onProgress = null } = {}) {
   const _progress = (stage) => { try { onProgress && onProgress(stage); } catch {} };
   _progress('verify-start');
   const { recipBlinding, makerPub, anchorBytes } = verifyAxferOffer(offer);
+  await _refuseAtomicSale(offer.asset_id);
 
   {
     const _env = decodeEnvelopeScript(hexToBytes(offer.partial_reveal.inputs[0].witness[1]));
@@ -25782,7 +25819,7 @@ async function publishAxferIntent({ utxoTxid, utxoVout, priceSats, expiry, onPro
   } else {
     ({ target, assetIdHex } = await _resolveHoldingsUtxo(utxoTxid, utxoVout));
   }
-  _refuseBridgedPlain(assetIdHex);
+  await _refuseAtomicSale(assetIdHex);
   const _conflict = _localUtxoListedConflict(assetIdHex, utxoTxid, utxoVout);
   if (_conflict) throw new Error(`UTXO ${utxoTxid}:${utxoVout} is already listed as a live ${_conflict.kind} — cancel that listing first`);
 
@@ -25952,7 +25989,7 @@ async function publishAxferVarIntent({ utxoTxid, utxoVout, priceSats, expiry, mi
   } else {
     ({ target, assetIdHex } = await _resolveHoldingsUtxo(utxoTxid, utxoVout));
   }
-  _refuseBridgedPlain(assetIdHex);
+  await _refuseAtomicSale(assetIdHex);
   const _conflict = _localUtxoListedConflict(assetIdHex, utxoTxid, utxoVout);
   if (_conflict) throw new Error(`UTXO ${utxoTxid}:${utxoVout} is already listed as a live ${_conflict.kind} — cancel that listing first`);
 
@@ -26119,6 +26156,7 @@ async function fetchAxferIntentFresh(assetIdHex, intentIdHex) {
 
 async function claimAxferIntent({ assetIdHex, intentIdHex, priceSats }) {
   await ensurePrivkey();
+  await _refuseAtomicSale(assetIdHex);
   if (!WORKER_BASE) throw new Error('worker disabled');
   if (!Number.isInteger(priceSats) || priceSats < 1) {
     throw new Error('price_sats must be a positive integer to reserve');
@@ -26198,6 +26236,7 @@ async function claimAxferVarIntent({ assetIdHex, intentIdHex, intent, requestedA
     throw new Error('Variable-amount intents are disabled in this build. Set ENABLE_T_AXFER_VARIABLE=true to enable.');
   }
   await ensurePrivkey();
+  await _refuseAtomicSale(assetIdHex);
   if (!WORKER_BASE) throw new Error('worker disabled');
   if (!intent || !intent.amount || !intent.price_sats || !intent.min_take_amount) {
     throw new Error('intent record must include amount, price_sats, min_take_amount');
@@ -26280,6 +26319,7 @@ async function claimAxferVarIntent({ assetIdHex, intentIdHex, intent, requestedA
 }
 
 async function fulfilAxferIntent({ assetIdHex, intentIdHex, intent, claim, autoMode = false }) {
+  await _refuseAtomicSale(assetIdHex);
   await ensurePrivkey();
   if (!WORKER_BASE) throw new Error('worker disabled');
   if (intent.maker_pubkey !== bytesToHex(wallet.pub)) throw new Error('not your intent');
@@ -26403,6 +26443,7 @@ function _axintentFulfilMsgVar(assetIdBytes, intentIdBytes, takerPubBytes, reque
 }
 
 async function fulfilAxferVarIntent({ assetIdHex, intentIdHex, intent, claim, autoMode = false }) {
+  await _refuseAtomicSale(assetIdHex);
   if (!ENABLE_T_AXFER_VARIABLE) {
     throw new Error('Variable-amount intents are disabled in this build. Set ENABLE_T_AXFER_VARIABLE=true to enable.');
   }
@@ -26594,6 +26635,7 @@ async function finalizeAxferVarTake({ assetIdHex, intentIdHex, intent, fulfilmen
     throw new Error('Variable-amount intents are disabled in this build. Set ENABLE_T_AXFER_VARIABLE=true to enable.');
   }
   await ensurePrivkey();
+  await _refuseAtomicSale(assetIdHex);
   if (!WORKER_BASE) throw new Error('worker disabled');
   if (!intent || !intent.min_take_amount) throw new Error('intent is not variable-amount (no min_take_amount)');
   const _progress = (stage) => { try { onProgress && onProgress(stage); } catch {} };
@@ -26942,7 +26984,7 @@ async function publishPreauthSale({ utxoTxid, utxoVout, minPriceSats, expiry, se
   } else {
     ({ target, assetIdHex } = await _resolveHoldingsUtxo(utxoTxid, utxoVout));
   }
-  _refuseBridgedPlain(assetIdHex);
+  await _refuseAtomicSale(assetIdHex);
   const _conflict = _localUtxoListedConflict(assetIdHex, utxoTxid, utxoVout);
   if (_conflict) throw new Error(`UTXO ${utxoTxid}:${utxoVout} is already listed as a live ${_conflict.kind} — cancel that listing first`);
 
@@ -28293,7 +28335,7 @@ async function fetchPreauthSale({ assetIdHex, saleIdHex }) {
   return j.sale;
 }
 
-async function takePreauthSale(args) { _refuseBridgedPlain(args?.assetIdHex); return _takePreauthSale(args); }
+async function takePreauthSale(args) { await _refuseAtomicSale(args?.assetIdHex); return _takePreauthSale(args); }
 async function _takePreauthSale({ assetIdHex, saleIdHex, sale = null, onProgress = null, _skipApiFailurePrompt = false }) {
   let _commitTxidHexForRecovery = null;
   let _commitValueForRecovery = 0;
@@ -28553,7 +28595,7 @@ async function _takePreauthSale({ assetIdHex, saleIdHex, sale = null, onProgress
   }
 }
 
-async function takePreauthSaleBatch(args) { _refuseBridgedPlain(args?.assetIdHex); return _takePreauthSaleBatch(args); }
+async function takePreauthSaleBatch(args) { await _refuseAtomicSale(args?.assetIdHex); return _takePreauthSaleBatch(args); }
 async function _takePreauthSaleBatch({ assetIdHex, sales, onProgress = null }) {
   let _commitTxidHexForRecovery = null;
   let _commitValueForRecovery = 0;
@@ -28971,6 +29013,7 @@ function _bidOverCommitCheck(assetIdHex, addedSats) {
 async function publishBidIntent({ assetIdHex, amount, priceSats, expiry, minFillAmount = 0, skipOverCommitCheck = false, bound = false }) {
   // a bridged token's bid is filled only by a seller's bound offer (bound swaps, below), which the reflection folds; never by an atomic sale
   if (!bound) _refuseBridgedPlain(assetIdHex);
+  await _refuseShareMove(assetIdHex);
   await ensurePrivkey();
   if (!skipOverCommitCheck) {
     const _oc = _bidOverCommitCheck(assetIdHex, priceSats);
@@ -43181,7 +43224,7 @@ async function refreshAssetSelect() {
     return;
   }
   const holdings = await scanHoldings().catch(() => new Map());
-  const knownNonZero = [...holdings.values()].filter(h => !h.unknownAsset && h.balance > 0n);
+  const knownNonZero = [...holdings.values()].filter(h => !h.unknownAsset && h.balance > 0n && !_lpSyntheticMeta(h.assetIdHex));
   _transferHoldings.clear();
   for (const h of knownNonZero) _transferHoldings.set(h.assetIdHex, h);
   const current = sel.value;
@@ -50359,13 +50402,14 @@ async function renderHoldings() {
         ? `<span style="display:inline-block;padding:1px 6px;background:var(--purple);color:#fff;font-size:9px;border-radius:2px;margin-left:6px;cursor:help;" title="Permissionless fair-launch (SPEC §3.4). Cumulative supply is publicly observable; per-mint amount is fixed at deploy. No mint authority — anyone can mint until the cap fills.">⚡ public mint</span>`
         : '';
       const isMintAuthority = meta?.mintable && meta?.mintAuthorityHex === bytesToHex(wallet.xonly());
-      const canMarket = WORKER_BASE && h.utxos.length && !h.unknownAsset;
+      const isShare = !!(_lpSyntheticMeta(h.assetIdHex) || meta?.syntheticLpAsset);   // a pool share leaves only through the pool
+      const canMarket = WORKER_BASE && h.utxos.length && !h.unknownAsset && !isShare;
       const primaryButtons = [
-        h.balance > 0n && !h.unknownAsset ? `<button class="primary" data-act="send" data-aid="${h.assetIdHex}">Send privately</button>` : '',
-        h.balance > 0n && !h.unknownAsset ? `<button data-act="split" data-aid="${h.assetIdHex}" title="Carve a smaller note off this balance — useful for the Bitcoin bridge's 1,000 TAC cap or a specific listing size.">Split into a smaller note</button>` : '',
-        !h.unknownAsset ? `<button data-act="show-receive" data-aid="${h.assetIdHex}">Receive</button>` : '',
+        h.balance > 0n && !h.unknownAsset && !isShare ? `<button class="primary" data-act="send" data-aid="${h.assetIdHex}">Send privately</button>` : '',
+        h.balance > 0n && !h.unknownAsset && !isShare ? `<button data-act="split" data-aid="${h.assetIdHex}" title="Carve a smaller note off this balance — useful for the Bitcoin bridge's 1,000 TAC cap or a specific listing size.">Split into a smaller note</button>` : '',
+        !h.unknownAsset && !isShare ? `<button data-act="show-receive" data-aid="${h.assetIdHex}">Receive</button>` : '',
         isMintAuthority ? `<button data-act="mint" data-aid="${h.assetIdHex}">Mint more</button>` : '',
-        !h.unknownAsset && WORKER_BASE ? `<button data-act="open-market-asset" data-aid="${h.assetIdHex}" title="Open the live ${escapeHtml(h.ticker || 'asset')} orderbook — buy more, watch the chart, or flip the swap tile to sell.">Buy more ${escapeHtml(h.ticker || 'on market')} →</button>` : '',
+        !h.unknownAsset && !isShare && WORKER_BASE ? `<button data-act="open-market-asset" data-aid="${h.assetIdHex}" title="Open the live ${escapeHtml(h.ticker || 'asset')} orderbook — buy more, watch the chart, or flip the swap tile to sell.">Buy more ${escapeHtml(h.ticker || 'on market')} →</button>` : '',
       ].filter(Boolean).join('');
       const discloseButtons = [
         h.isEtcher && WORKER_BASE ? `<button data-act="reveal-supply" data-aid="${h.assetIdHex}">Reveal initial supply</button>` : '',
@@ -50386,7 +50430,7 @@ async function renderHoldings() {
             `</div>` +
           `</details>`
         : '';
-      const dangerButtons = h.balance > 0n && !h.unknownAsset ? `<button class="danger" data-act="burn" data-aid="${h.assetIdHex}">Burn</button>` : '';
+      const dangerButtons = h.balance > 0n && !h.unknownAsset && !isShare ? `<button class="danger" data-act="burn" data-aid="${h.assetIdHex}">Burn</button>` : '';
       const bridgeButtons = (h.assetIdHex === CANONICAL_TAC_ASSET_ID_HEX && WORKER_BASE && h.utxos.length)
         ? `<button data-act="bridge-eth" data-aid="${h.assetIdHex}" title="Move a single TAC note to a private balance on Ethereum. Beta: capped at 1,000 TAC per bridge.">Bridge to Ethereum</button>` : '';
 

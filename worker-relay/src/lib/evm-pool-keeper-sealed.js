@@ -65,7 +65,7 @@ function run(handle, inner, timeoutMs) {
 // { key, handle(req, res, send) }: `handle` is the keeper's own request handler, `prefix` the path its routes live under, `send`
 // the handler's way of answering with JSON. `idPrefixed` is for a gateway in front of several keepers: the paths it carries name
 // the keeper (/<id>/evm-pool/keeper/…), and it hands them to `handle` as they are.
-// `carried`: the [method, path pattern] pairs this gateway carries (the relay's by default). `innerHeaders(outerRequest)`: the headers an inner request gets in place of
+// `carried`: the [method, path pattern] pairs this gateway carries (the relay's by default). `innerHeaders(outerRequest, { method, path })`: the headers an inner request gets in place of
 // the outer request's address headers: for a service that must count each caller without being told who it is.
 export function makeSealedGateway({ secret, handle, prefix, now = () => Math.floor(Date.now() / 1000), timeoutMs = 200_000, maxSeen = MAX_SEEN, idPrefixed = false, carried: carriedList = CARRIED, innerHeaders = null }) {
   const keys = gatewayKeys(secret);
@@ -113,7 +113,7 @@ export function makeSealedGateway({ secret, handle, prefix, now = () => Math.flo
         inner.url = `${prefix}${path}`;
         inner.socket = req.socket;
         inner.headers = { ...(json ? { 'content-type': 'application/json', 'content-length': String(json.length) } : {}) };
-        if (innerHeaders) Object.assign(inner.headers, innerHeaders(req));
+        if (innerHeaders) Object.assign(inner.headers, innerHeaders(req, { method, path }));
         else for (const h of FORWARDED) if (req.headers[h] !== undefined) inner.headers[h] = req.headers[h];
         return run(handle, inner, timeoutMs);
       };

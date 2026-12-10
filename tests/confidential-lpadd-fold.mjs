@@ -159,6 +159,35 @@ const v0RefundArgs = (txidHex) => [REFUND_A_XONLY, REFUND_B_XONLY, pool.outpoint
   eq(st.counts().note, noteBefore + 2, 'expired refund onboards two notes');
 }
 
+// ── limits the guest has: a refund note must be a curve point, reserves are u64, an empty reserve mints nothing ──
+{
+  const ZERO = '0x' + '00'.repeat(32), sA2 = '0x' + '9a'.repeat(32), sB2 = '0x' + '9b'.repeat(32), txid = '0x' + '9e'.repeat(32);
+  const run = (dA2, blindA, reserves) => {
+    const st = seedInit();
+    foldInit(st);
+    if (reserves) st.pools.set(poolId, { ...st.pools.get(poolId), ...reserves });
+    const rA2 = 0xCC04n, rB2 = 0xDD04n, dB2 = 9000n, shareR2 = 0x6969n;
+    const cA2 = pool.commitXY(dA2, rA2), cB2 = pool.commitXY(dB2, rB2);
+    const shareCsecp2 = pool.compressXY(...Object.values(pool.commitXY(1n, shareR2)));
+    seedNotes(st, [[sA2, cA2, ASSET_A], [sB2, cB2, ASSET_B]]);
+    const kA0 = kSig(0, poolId, ASSET_A, dA2, 1n, shareCsecp2, sA2, rA2, { expiryHeight: 200, refundXonlyHex: REFUND_A_XONLY, refundBlindingHex: blindA });
+    const kB0 = kSig(0, poolId, ASSET_B, dB2, 1n, shareCsecp2, sB2, rB2, { expiryHeight: 200, refundXonlyHex: REFUND_B_XONLY, refundBlindingHex: REFUND_B_BLIND });
+    const env0 = { type: 'lp_add', variant: 0, assetA: ASSET_A, assetB: ASSET_B, deltaA: dA2.toString(), deltaB: dB2.toString(), shareAmount: '1', shareCsecp: shareCsecp2, shareR: beHex(shareR2), kernelSigA: kA0, kernelSigB: kB0, feeBps: 0, capabilityFlags: 0, protocolFeeAddress: PROTO_FEE_ADDR, protocolFeeBps: 0, expiryHeight: 200, refundABlinding: blindA, refundBBlinding: REFUND_B_BLIND };
+    const spends0 = [{ cx: cA2.cx, cy: cA2.cy, asset: ASSET_A, outpoint: [sA2, 0] }, { cx: cB2.cx, cy: cB2.cy, asset: ASSET_B, outpoint: [sB2, 0] }];
+    const notes = st.counts().note;
+    const w = st.foldLpAdd(env0, spends0, beHex(shareR2), pool.outpointKey(txid, 0), SHARE_AUTH, 100, ...v0RefundArgs(txid));
+    return { w, added: st.counts().note - notes, reserveA: BigInt(st.pools.get(poolId).reserveA) };
+  };
+  const empty = run(0n, ZERO);
+  ok(empty.w === null && empty.added === 0, 'refund of nothing under a zero blinding → no notes');
+  eq(run(0n, REFUND_A_BLIND).added, 2, 'refund of nothing under a blinding → both notes');
+  const U64 = (1n << 64n) - 1n;
+  const full = run(4000n, REFUND_A_BLIND, { reserveA: U64 - 10n, totalShares: 1n << 62n });
+  ok(full.w === null && full.added === 0, 'an add past a u64 reserve → skip');
+  eq(full.reserveA, U64 - 10n, 'past a u64 reserve: pool unchanged');
+  eq(pool.lpAddShares(1000n, 1n, 1n, 0n, 5n), 0n, 'an empty reserve mints nothing');
+}
+
 // ── gates ──
 {
   const st = seedInit();

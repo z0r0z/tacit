@@ -3,7 +3,7 @@
 // two dollars to their payments pools, and any other token as its own private form in the DeFi pool (the page registers it with the pool on the first
 // shield). Nothing is sold on the way in. The To side reads the token, wearing its own logo in the private ring, and the button says Shield and the token.
 // Withdraw still lists only private coins and offers no search. Serves dapp/ locally with no outside network and reads the picker and the card's sides; nothing is quoted or sent
-// (the card's quote of a token into the pool, and a pasted address, are read live: tests/swap-private-fork.mjs and the scratch walk for those).
+// (the card's quote of a token into the pool, and a pasted address, are read live, so they are not covered here).
 //
 //   node tests/shield-any-token.mjs
 

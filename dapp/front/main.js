@@ -2,12 +2,14 @@
 for (const u of ["/weld/stats/read.js?cb=b98861d7","/tacit-chain-config.js?cb=74171404"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
 // preload-intent:begin
-const WARM_MODULES = ["/confidential-pool-ux.js?cb=7400b130","/confidential-deployments.js","/confidential-deployments.generated.js","/confidential-indexer.js","/confidential-pool.js","/confidential-tree-core.js","/evm-confidential.js","/bulletproofs.js","/bulletproofs-plus.js","/burn-deposit-bitcoin.js","/burn-deposit-provenance.js","/burn-deposit-assembler.js","/confidential-memo.js","/confidential-memo-probe.js","/confidential-memo-workers.js","/worker-count.js","/worker-start.js","/confidential-bridge-workers.js","/confidential-evm-log.js","/confidential-relay.js","/confidential-invoice.js","/confidential-recovery-guard.js","/confidential-router.js","/confidential-transfer.js","/confidential-route.js","/confidential-swap.js","/confidential-swap-coordinator.js","/confidential-lp.js","/confidential-cdp.js","/confidential-farm.js","/confidential-farm-program.js","/confidential-defi-actions.js","/confidential-stealth.js","/confidential-airdrop.js","/confidential-lock-scan.js","/confidential-bridge-mint.js","/bridge-burn-broadcast.js","/pool-snapshot.js","/confidential-tree-workers-shared.js","/confidential-tree-workers.js","/confidential-recovery.js","/bridge-mint-recovery.js","/confidential-bridge-walk.js","/point-multiples.js","/confidential-secret-store.js","/confidential-recovery-btc.js","/bitcoin-taproot-wallet.js","/cbtc-note-recovery.js"];
+const WARM_MODULES = ["/confidential-pool-ux.js?cb=92e8ccb2","/confidential-deployments.js","/confidential-deployments.generated.js","/confidential-indexer.js","/confidential-pool.js","/confidential-tree-core.js","/evm-confidential.js","/bulletproofs.js","/bulletproofs-plus.js","/burn-deposit-bitcoin.js","/burn-deposit-provenance.js","/burn-deposit-assembler.js","/confidential-memo.js","/confidential-memo-probe.js","/confidential-memo-workers.js","/worker-count.js","/worker-start.js","/confidential-bridge-workers.js","/confidential-evm-log.js","/confidential-relay.js","/confidential-invoice.js","/confidential-recovery-guard.js","/confidential-router.js","/confidential-transfer.js","/confidential-route.js","/confidential-swap.js","/confidential-swap-coordinator.js","/confidential-lp.js","/confidential-cdp.js","/confidential-farm.js","/confidential-farm-program.js","/confidential-defi-actions.js","/confidential-stealth.js","/confidential-airdrop.js","/confidential-lock-scan.js","/confidential-bridge-mint.js","/bridge-burn-broadcast.js","/pool-snapshot.js","/confidential-tree-workers-shared.js","/confidential-tree-workers.js","/confidential-recovery.js","/bridge-mint-recovery.js","/confidential-bridge-walk.js","/point-multiples.js","/confidential-secret-store.js","/confidential-recovery-btc.js","/bitcoin-taproot-wallet.js","/cbtc-note-recovery.js"];
 // preload-intent:end
 import '/storage-fallback.js';
 import * as OWNNODE from '/own-node.js?cb=ed1de110';
 import { secp, keccak_256, sha256, hmac, bytesToHex, hexToBytes, concatBytes } from '/vendor/tacit-deps.min.js';
+import { isMeta as isStealthMeta, parseMeta as parseStealthMeta, moveMinimumWei, TAC_UNIT as STEALTH_UNIT } from '/stealth-withdraw.js?cb=ffeac526';
 import { ETH_NODES, ETH_LOG_NODES, BASE_NODES, ROBINHOOD_NODES, walletNode } from '/eth-nodes.js';
+import { assertNotPausedDeposit, DEPOSITS_PAUSED } from '/deposit-pause.js';
 import * as ETHN from '/eth-nodes.js';
 import { hedgedRpc, nodeHealth } from '/trade/rpc.js';
 import { prfBytesToScalar, prfLogin, prfRegister, loadPrfMap, savePrfMap, isPasskeyAvailable } from '/prf-wallet.js';
@@ -17,8 +19,8 @@ import { btcAddressOf, pubHexOf, elsewhere } from '/pub-address.js?cb=cb1da32d';
 import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyWatch, onTabKey } from '/tab-key.js?cb=18dd5b40';
 import { makeTacitAddress, poolKeysOf } from '/tacit-address.js';
 import { bip352TaggedHash } from '/bip352.js';
-import { makeEvmWallet, declinedWords, stillWaiting } from '/evm-wallet.js?cb=997f4b15';
-import { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID } from '/walletconnect.js?cb=4740866f';
+import { makeEvmWallet, declinedWords, stillWaiting } from '/evm-wallet.js?cb=f5c85841';
+import { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID, WALLETCONNECT_APPS } from '/walletconnect.js?cb=ee561a77';
 import { makeEvmAccount } from '/evm-account.js';
 import { makeEvmTx } from '/evm-tx.js';
 import { makeTacAirdrop, makeRpcCall } from '/tac-airdrop.js';
@@ -30,8 +32,8 @@ import { poolNote } from '/pool-hint.js?cb=a5413c70';
 import { addressId } from '/address-id.js?cb=01f14d36';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 import { balanceRows } from '/wallet-balances.js?cb=1cd3e7a4';
-import { portfolio, byAsset } from '/portfolio.js?cb=e405a3be';
-import { PXS_KEY, PX_CALLS, pxFigures, paintPx, pxState, pxEarly } from '/px-strip.js?cb=e591019d';
+import { PLACES, portfolio, byAsset } from '/portfolio.js?cb=7f4a025e';
+import { PXS_KEY, PXS_MS, PX_CALLS, pxFigures, pxUsd, paintPx, pxState, pxEarly } from '/px-strip.js?cb=a9d5dc44';
 import { zapPlan, zapPlanFor, zapCalldata, zapSettleCalldata, zapSplitSearch, zapPlanExt, zapPlanExtFor, addRoute, zapWorth, foundingPlan, zapEntry, farmPick, offMarket, ackFor, pairCost, payback, streamDays } from '/lp-zap.js?cb=1cc6342a';
 import { newIntent, autoNext, afterStep, stageOf, autoLine } from '/lockmint-auto.js?cb=596b11e2';
 import { recvLoad, recvSave, recvSee, recvRows, recvCsv } from '/chain-received.js';
@@ -49,8 +51,11 @@ import { SERVED as SERVED_POOLS, keeperIdOf, makeTokenPools, KEEPERS as POOL_KEE
 import { bridgeError, checkText, listNotes as listBridgeNotes, begin as beginBridge, toSelf as noteToSelf, through as brThrough, transfers as brTransfers, longCount as brLongCount, longReason as brLongReason, needsSend as brNeedsSend, firstStep as brFirst, haltText as bridgeHaltText, halts as brHalts, mergeSend, startNote, tryAgain, bulkFee, prepsAfterPass, runMerge as bridgeRunMerge, runAll as bridgeRunAll, proofWait as brProofWait, whyText as brWhy, splitTag as brSplitTag, waitFor as brWaitFor, splitFee as brSplitFeeOf, PREP_KEY as BR_PREP } from '/bridge-in.js?cb=5414e5a9';
 import { stepIn, stepOut, advanceOut, outPubs, discoverIn, unsearched, discoverEvery, IN_DONE, IN_HELD, IN_BURN_SENT, waitRanOut } from '/bridge-tick.js?cb=8f677598';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
-import { actCsv, ACT_KEY, ACT_MAX, JOB_LABEL, ENDS, ended, listed as listedOf, actBridge, actOpen, actDone, makeJournal, makeFollow, makeOffers, makeRelayState, makePace, WAIT_WHY, OPENISH, ahead, fastItem, lookReplaced, landedHash, traceTx, guessSeen, REPLACED_TEXT } from '/activity.js?cb=ca969f85';
-import('/private-route.js?cb=6c16db65').then((m) => { globalThis.__tacitRelayFetch ||= m.apiFetch(); }, () => {});
+import { actCsv, ACT_KEY, ACT_MAX, JOB_LABEL, ENDS, ended, listed as listedOf, activityHistory, actBridge, actOpen, actDone, makeJournal, makeFollow, makeOffers, makeRelayState, makePace, WAIT_WHY, OPENISH, ahead, fastItem, lookReplaced, landedHash, traceTx, guessSeen, REPLACED_TEXT } from '/activity.js?cb=ae939f76';
+import { mountActivityPreview } from '/activity-preview.js?cb=7aa373c2';
+import { maskedAvatarSeed, walletAvatarSrc, walletMasked, setWalletMasked } from '/wallet-avatar.js?cb=434041ab';
+import { backdropClose, mountMobilePicker, mountSheet } from '/sheet.js?cb=243e0ad1';
+import('/private-route.js?cb=9a20546c').then((m) => { globalThis.__tacitRelayFetch ||= m.apiFetch(); }, () => {});
 if (window.__tacitAway) await new Promise(() => {});
 document.querySelector('link[rel="stylesheet"][href^="/swap/card.css"]')?.setAttribute('media', 'all');
 
@@ -73,7 +78,7 @@ function anonRow(k) {
   return ['Privacy', `${d.toLocaleString('en-US')} deposit${d === 1 ? '' : 's'} in 30 days · ${word}`, d < 10 ? 'warn' : '', `How many deposits of this asset the pool took in the last ${v.windowDays} days (${a ? a.total.toLocaleString('en-US') : 0} ever). The pool shows only deposits and withdrawals, so this is a hint of how many others you could be mistaken for, not a count of who holds it. A few deposits make a match easy to guess.`];
 }
 var TACP = { on: /^\/tac\/?$/.test(location.pathname), tab: 'pay', act: null, actT: '', home: null, boot: true, why: null, pay: null, yld: null };
-var TCARD = { side: null, tab: 'shield', dest: 'wallet', way: null, rc: null, seq: 0, eth: false, flow: null };
+var TCARD = { side: null, tab: DEPOSITS_PAUSED ? 'send' : 'shield', dest: 'wallet', way: null, rc: null, seq: 0, eth: false, flow: null };
 const SCAN = 'https://etherscan.io';
 const MEMPOOL = 'https://mempool.space';
 const ESPLORA = ['https://mempool.space/api', 'https://tacit-node-gw.onrender.com/btc/api', 'https://blockstream.info/api', 'https://mempool.emzy.de/api'];
@@ -420,7 +425,7 @@ function sayLive(el, view) {
 const idRow = (a) => (/^(tacit1|bp1|sp1|bc1)/i.test(a || '') ? html`<div class="kv"><span>ID</span><b class="num">${addressId(a)}</b></div>` : '');
 
 const INFLIGHT = {}, deferred = new Set();
-const sheetOf = (el) => (el.closest?.('#hx') ? '' : el.closest?.('dialog.sheet:not(.layer), #sheet-tac')?.id.replace(/^sheet-/, '') || '');
+const sheetOf = (el) => (el.closest?.('#hx') ? '' : el.closest?.('#tpg-card') ? 'tac' : el.closest?.('dialog.sheet:not(.layer), #sheet-tac')?.id.replace(/^sheet-/, '') || '');
 const shown = (name) => (name === 'tac' ? !!TACP.on : !!$(`#sheet-${name}`)?.open);
 const running = (name) => (INFLIGHT[name] || 0) > 0;
 async function busy(btn, fn) {
@@ -457,7 +462,7 @@ function keep(root, fn) {
     if (i.type === 'checkbox') { if (i.closest('.pick') && TICKED[i.id] != null) i.checked = TICKED[i.id]; continue; }
     const v = i.type === 'password' ? secret[i.id] : KEPT[i.id];
     if (i.value || !v) continue;
-    i.value = v; i.closest('[id$="-paste"][hidden]')?.removeAttribute('hidden'); i.dispatchEvent(new Event('input'));
+    i.value = v; i.closest('[id$="-paste"][hidden]')?.removeAttribute('hidden'); i.dispatchEvent(new CustomEvent('input', { detail: { restored: true } }));
   }
   if (focus) { const i = root.querySelector('#' + CSS.escape(focus.id)); if (i && i !== document.activeElement) { i.focus(); if (focus.s != null) try { i.setSelectionRange(focus.s, focus.e); } catch {} } }
   else if (byData) { try { const i = root.querySelector(byData); if (i && i !== document.activeElement) i.focus(); } catch {} }
@@ -1726,11 +1731,22 @@ function proveBar(status, secs) {
   paceTick();
   return () => { if (el.__bar === bar) el.__bar = null; bar.remove(); };
 }
+let homeActivity = null, homeActivityPub = null;
+function paintHomeActivity(items) {
+  if (!homeActivity || !S.key) return;
+  const pub = S.key.pubHex;
+  const history = activityHistory(items.filter((item) => item.pub === pub));
+  const active = history.find((item) => !actDone(item));
+  const item = active || history[0];
+  homeActivity.update(item && HMH.balanceHidden ? { ...item, label: 'Transaction' } : item, { inProgress: !!active });
+  homeActivityPub = pub;
+}
 function hxLivePaint(items) {
   const hx = $('#hx');
   if (!hx) return;
   let el = hx.querySelector(':scope > .hx-live');
   const on = items.filter((x) => !actDone(x));
+  paintHomeActivity(items);
   if (!on.length) { el?.remove(); return; }
   if (!el) { el = Object.assign(document.createElement('button'), { type: 'button', className: 'hx-live' }); el.onclick = () => openAct(); hx.prepend(el); }
   const it = on[0], more = on.length - 1, eta = it.kind === 'job' ? boardEta() : null;
@@ -1826,7 +1842,7 @@ const render = {}, load = {};
 const tacCtx = () => ({ $, $$, xbCompact, ADDR, chainRecvRows, chainRecvCsv, BR, BRM, BR_SEEN, BR_TO_ON, BSW, BTC, BTC_TOKENS, CETH_POOL_ASSET_ID, CHAIN_HOP_WAIT, CHAIN_SWEEP, CSEND, E10, FLASH, HELD, HX, HXWB, MEMPOOL, NOTIFY_KEY, P, PERMIT_WAIT, S, TACB, TACSEND, TAC_BOOK, TAC_BTC_ID, TAC_POOL_ASSET_ID, TK, TPG_FLOOR, TPG_KNOWN, TPG_KNOWN_AT, TPX, XA, acctUsed, actBtc, addressId, ago, assetSendForm, brAct, brBridgeNow, brCheckText, brDiscover, brFail, brFirst, brId, brList, brLineWaiting, brHolds, brLongReason, brMarked, brPaid, brPrepSet, brPrepState, brPrepTick, brPreps, brRecords, brRow, brSplitDone, brSplitFee, brSplitLooking, brTagged, brTk, brTransfers, brTry, brUx, brWhy, bridgeRunAll, bridgeRunMerge, bswHas, bswMod, bswOpen, bswTick, bulkFee, busy, byValue, bytesToHex, calmMotion, chainAhead, chainCap, chainCapLine, chainClient, chainHeld, chainHopRun, chainInRun, chainMark, chainMods, chainNotTo, chainOn, chainOutRun, chainOverCap, chainPayRun, chainQuote, chainRecipient, chainSaid, chainScan, chainSentLine, chainSettle, chainShieldAhead, chainShieldRun, chainSweepFee, chainWarm, chainWayOf, chainWrapWarm, clearField, connect, copy, countAll, dashSoon, decodeTacitAddress, depositCallout, devBal, devOn, errText, ethCall, evm, fastRoute, fmt, freeNotes, gasNow, getDeviceMods, getUx, hexToBytes, html, hxChainEth, hxDevAny, hxLive, hxPreset, hxUsd, hxWalletBal, hxWalletBals, hxWays, keep, keyRow, load, loadBridge, loadBtc, loadHeld, loadTacHoldings, loadTacPrice, loadTacit, mergeSend, mount, multicall, nameAddrM, needKey, onEdit, openAddresses, openSheet, opsCompared, ownNow, parseUnits, payer, payingAccount, plain, planAll, planMerge, planPick, privateOf, qrModule, quoteErr, readPublicTac, render, rerender, resolveTo, resolveToM, satsFmt, say, sayErr, scanPrivate, segSub, setNotify, setPayer, heldParts, shLookingNote, short, shown, shownAs, sig, sleep, spendable, startNote, stepLi, store, strip, syncLink, tacPageOpen, tacPublicNow, tacWrapNow, tacitIsMine, tacitLanes, takeDraft, tcardQuoteSoon, toSelf, toast, tokOutNow, tokenSync, tokenWallet, tpgAct, tpgBusy, tpgPrice, viewAddr, vouchers, walletPriv, warn, wireFinish, wireSub, withKey, xoOn, xoOut, xoShown, your, txLink, chainShieldCost, chainCostPct, chainCostWorth, chainCostBlockLine, get CH() { return CH; }, get T() { return T; }, get TACP() { return TACP; }, get TCARD() { return TCARD; }, get TCO() { return TCO; }, get TPOOL() { return TPOOL; }, get TREQ() { return TREQ; }, get brLooking() { return brLooking; } });
 // front-tac:end
 let TAC_CODE = null;
-const tacReady = lazy(() => import('/front/tac.js?cb=c80edcc7').then((m) => { TAC_CODE ||= m.default(tacCtx()); }));
+const tacReady = lazy(() => import('/front/tac.js?cb=d5b58824').then((m) => { TAC_CODE ||= m.default(tacCtx()); }));
 const withTac = (f) => (TAC_CODE ? f() : tacReady().then(f, () => {}));
 for (const k of ["tac"]) render[k] = () => { if (!TAC_CODE) withTac(() => rerender(k)); };
 for (const k of ["tac"]) load[k] = () => tacReady().then(() => load[k]());
@@ -1835,17 +1851,57 @@ function tpgPayLink(...a) { if (TAC_CODE) return TAC_CODE.tpgPayLink(...a); with
 function tpgTab(...a) { if (TAC_CODE) return TAC_CODE.tpgTab(...a); withTac(() => { tpgTab(...a); }); }
 function tacPoolOpen(...a) { if (TAC_CODE) return TAC_CODE.tacPoolOpen(...a); withTac(() => { tacPoolOpen(...a); }); }
 function tacPool(...a) { if (TAC_CODE) return TAC_CODE.tacPool(...a); return tacReady().then(() => TAC_CODE.tacPool(...a)); }
+function tcard() { if (TAC_CODE) return TAC_CODE.tcard(); }
+function openHomeStake() { return TAC_CODE.openHomeStake(); }
 function tcardQuote(...a) { if (TAC_CODE) return TAC_CODE.tcardQuote(...a); }
 function tacNotesOpen(...a) { if (TAC_CODE) return TAC_CODE.tacNotesOpen(...a); withTac(() => { tacNotesOpen(...a); }); }
 const tacWarm = (e) => { if (!TAC_CODE && e.target.closest?.('a[href^="/tac/"], a[href^="/chain/"]')) tacReady().catch(() => {}); };
 for (const t of ['pointerover', 'focusin']) document.addEventListener(t, tacWarm, { passive: true });
 // front-sheets:begin
-const sheetsCtx = () => ({ $, $$, OWNNODE, actCsv, SWPAY, loadSwapPayouts, ACT, ADDR, ASSET_SEND_SATS, BASE_NODES, BF, BR_DONE, BTC, BTC_NOTE_ASSETS, BTC_TOKENS, BWB, BWX, riskNote, CETH_ID, CHAIN_ASSETS, CHAIN_META, CSEND, CS_ASSETS, DEV, DEVICE_CHAINS, DEV_JOB, DEV_PREF, DISTRIBUTOR, E10, ETHERSCAN, ETH_DP, ETH_LOG_NODES, EVM_POOL, EVM_ROUTER, EXIT_AHEAD, FARM, FLASH, HARVEST_WORTH, HOLD, HOLD_CONSENT, HX, HX_FLIGHT, JOBS, JOIN, KEEP_READY, KEPT, L2BAL, LK, LOCAL, LOCK, LOGO, farmIcons, icoHtml, LP_KEEP_ETH, MEMPOOL, NOTIFY_KEY, OFFERED, OPENISH, OPEN_OFFERED, OUT, P, PGM, POOL_TK, PTS, PTS_BOARD, REDEEM, RETRY, REVERTS, REWARD_PAID, RS, RUNS, Raw, S, SATS_DUST, SEALED, SEL, SELF, SELFDO, SP, SP_PREF, SP_SEAL, SWAP_ASSETS, TAB, TAC_BTC_ID, TAC_DP, TK, TOKEN_POOLS, US, V1, VOUCH, WAIT_WHY, WAL, WNS, WTAC, XA, XA_REDEEM, XO_AT, XO_STEPS, ZAP_SETTLE_GAS, ZROUTER, ZSWAP, aFor, aboutEth, acked, actBridge, actBtc, actDone, actGet, actSave, addrFlat, addrWord, addressFor, addressId, ago, alts, aprLong, aprOf, aprShort, assetById, assetSendForm, bFor, badStatus, big, bondAck, bondDue, bondElsewhere, bondFunds, bondNoWallet, bondNotes, bondVia, bondsNow, brJournal, btcQr, btcRouteM, btcSendNow, busy, bwCanWst, byValue, bytesToHex, chainFull, chainMark, chainMarks, chainNow, chainOwed, chainRpc, chainTag, clearField, clock, concatBytes, connect, copy, cutAhead, dashGo, dashSoon, dayFmt, dayShort, deadline, debounce, depositCallout, devBal, devDepositSend, devNow, devOn, devOutSend, devProver, devResolve, devSaid, deviceSync, deviceWallet, dfmt, earnRows, earnedNow, ended, errText, etaWords, ethBalance, ethBase, ethCall, ethKeep, ethOfTac, evm, exitAheadFor, exitGo, exitKind, exitPosition, failText, farmLinkOf, feeRoom, feesLine, fmt, freeNotes, getDeviceMods, getUx, heldLabel, hexToBytes, hmac, holdBehind, holdConsented, holdPayTo, holderTier, holdingRound, html, hxBwInflight, hxDraft, hxLive, hxPts, hxWarmWrap, idRow, inUse, joinAhead, joinMax, joinNow, joinOnePlan, joinPairPlan, joinSides, joinTerms, kLock, kNote, kOfAsset, kPos, keccak_256, keep, keepKey, keepReady, keepSizes, keeperDown, keeperRead, keeperTrouble, keeperTx, keyRow, knownWallet, lastEnd, lastSeen, leftWords, linkNote, linked, listed, loadBonds, loadBorrow, loadBtc, loadBridged, tacTaproot, loadFarms, loadHeld, loadLocks, loadPoints, loadPositions, loadUnified, loadUsdtBal, lockAhead, lockId, lockLine, lockList, lockNext, lossGate, lossOk, lpCost, lpKeep, lpPoolFor, lpSays, lpSendNow, lpShare, lpTicker, lsKv, maxAria, lockWallet, midAction, mine, mount, multicall, needKey, nfmt, noRelayFee, noteFor, noteKeep, now, offerMore, offerSelf, okStatus, onEdit, onTheWay, opParts, openLink, openOf, openProve, openSheet, openerOn, otherKey, otherSelf, otherWallet, overBalance, ownAccount, ownJob, ownNow, ownOn, ownWord, paceOf, paintAct, paintProve, paintSp, paintWallet, paintWalletBal, pairName, parseUnits, payFrom, payFromTok, payer, payingAccount, pct, pctFmt, pendingFor, pendingSent, perProof, permitSig, plain, pointsWho, poolLine, poolMaking, poolVsMarket, poolWorth, potTac, precisionApr, privateOf, proofsBusy, proofsFor, proveAhead, proveFmt, proveFor, proveOr, proveOwn, prover, provingNote, ptChain, ptsDays, ptsEnd, ptsFmt, ptsWhy, pubExitSend, pubOutData, pubPreview, pubSend, quoteErr, rankRows, rateStr, reProve, readOutlook, readPublicTac, readRow, readWrapTip, recipientOf, redeemBuild, redeemOn, redeemRefresh, redeemSend, redeemSent, redeemStep, refreshAll, refreshFarm, refreshWalletBal, relayDeposit, relayProving, relayWhy, render, rerender, resetPrivate, resolveToM, revertText, rewardPop, rewardWorth, rpc, running, samePos, say, sayErr, sayLive, scanIfNew, scanPrivate, scanShielded, scheduled, sealOn, secp, segSub, selfDo, selfOffer, selfWork, sendTx, setDeviceChain, setNotify, setPayer, settleBorrow, shLookingNote, sha256, sharePct, sharesEth, sheetOf, shieldedApr, short, shown, shownAs, sig, signIn, sizesNow, sleep, spApply, spMod, spOn, spRead, spSaid, spendable, stealthSendNow, stepBond, stepHarvest, stepLi, stepOf, stepRedeem, stepTakeOut, stepUnbond, store, strip, swapAsset, syncAccount, syncLink, tacOf, tacShort, tacitShort, takeBond, takeDraft, takenByOther, tickerOf, lockDec, tkPin, toSelf, toast, tokDepositSend, tokRecipient, tokenSync, tokenWallet, tooFine, txFail, txLink, txMark, txSite, txUrl, unharvested, unitOf, unwrapNow, usdtExitFee, usdtOwner, usdtWrapNow, utcDay, viaText, viewAddr, vouchers, waitRanOut, waitTx, walletBalances, walletPriv, warn, wireAck, wireFinish, wireSignIn, wireSub, withKey, word, wordAt, wrapMax, wrapNow, wtacHere, xaOf, xbHeld, xbOf, xoCovered, xoDue, xoErr, xoFundRow, xoJournal, xoKeyOpen, xoLink, xoNoteText, xoOut, xoRecords, xoShown, your, zapAhead, zapNow, zapQuote, zapUnit, zapsFinish, zapsMine, zapsRead, offMarket, offSay, offRow, offBetter, payback, streamDays, btcAddressOf, elsewhere, pubHexOf, newRun, endRun, autoClaimPick, autoClaimOff, lockWhat, autoClaimSet, autoClaimHint, sealedTo, tsLink, get PTSINFO() { return PTSINFO; }, get T() { return T; }, get UNI() { return UNI; } });
+const sheetsCtx = () => ({ $, $$, OWNNODE, actCsv, SWPAY, loadSwapPayouts, ACT, ADDR, ASSET_SEND_SATS, BASE_NODES, BF, BR_DONE, BTC, BTC_NOTE_ASSETS, BTC_TOKENS, BWB, BWX, riskNote, CETH_ID, CHAIN_ASSETS, CHAIN_META, CSEND, CS_ASSETS, DEV, DEVICE_CHAINS, DEV_JOB, DEV_PREF, DISTRIBUTOR, E10, ETHERSCAN, ETH_DP, ETH_LOG_NODES, EVM_POOL, EVM_ROUTER, EXIT_AHEAD, FARM, FLASH, HARVEST_WORTH, HOLD, HOLD_CONSENT, HX, HX_FLIGHT, JOBS, JOIN, KEEP_READY, KEPT, L2BAL, LK, LOCAL, LOCK, LOGO, farmIcons, icoHtml, LP_KEEP_ETH, MEMPOOL, NOTIFY_KEY, OFFERED, OPENISH, OPEN_OFFERED, OUT, P, PGM, POOL_TK, PTS, PTS_BOARD, REDEEM, RETRY, REVERTS, REWARD_PAID, RS, RUNS, Raw, S, SATS_DUST, SEALED, SEL, SELF, SELFDO, SP, SP_PREF, SP_SEAL, SWAP_ASSETS, TAB, TAC_BTC_ID, TAC_DP, TK, TOKEN_POOLS, US, V1, VOUCH, WAIT_WHY, WAL, WNS, WTAC, XA, XA_REDEEM, XO_AT, XO_STEPS, ZAP_SETTLE_GAS, ZROUTER, ZSWAP, aFor, aboutEth, acked, actBridge, actBtc, actDone, actGet, actSave, addrFlat, addrWord, addressFor, addressId, ago, alts, aprLong, aprOf, aprShort, assetById, assetSendForm, bFor, badStatus, big, bondAck, bondDue, bondElsewhere, bondFunds, bondNoWallet, bondNotes, bondVia, bondsNow, brJournal, btcQr, btcRouteM, btcSendNow, busy, bwCanWst, byValue, bytesToHex, chainFull, chainMark, chainMarks, chainNow, chainOwed, chainRpc, chainTag, clearField, clock, concatBytes, connect, copy, cutAhead, dashGo, dashSoon, dayFmt, dayShort, deadline, debounce, depositCallout, devBal, devDepositSend, devNow, devOn, devOutSend, devProver, devResolve, devSaid, deviceSync, deviceWallet, dfmt, earnRows, earnedNow, ended, errText, etaWords, ethBalance, ethBase, ethCall, ethKeep, ethOfTac, evm, exitAheadFor, exitGo, exitKind, exitPosition, failText, farmLinkOf, feeRoom, feesLine, fmt, freeNotes, getDeviceMods, getUx, heldLabel, hexToBytes, hmac, holdBehind, holdConsented, holdPayTo, holderTier, holdingRound, html, hxBwInflight, hxDraft, hxLive, hxPts, hxWarmWrap, idRow, inUse, joinAhead, joinMax, joinNow, joinOnePlan, joinPairPlan, joinSides, joinTerms, kLock, kNote, kOfAsset, kPos, keccak_256, keep, keepKey, keepReady, keepSizes, keeperDown, keeperRead, keeperTrouble, keeperTx, keyRow, knownWallet, lastEnd, lastSeen, leftWords, linkNote, linked, listed, loadBonds, loadBorrow, loadBtc, loadBridged, tacTaproot, loadFarms, loadHeld, loadLocks, loadPoints, loadPositions, loadUnified, loadUsdtBal, lockAhead, lockId, lockLine, lockList, lockNext, lossGate, lossOk, lpCost, lpKeep, lpPoolFor, lpSays, lpSendNow, lpShare, lpTicker, lsKv, maxAria, lockWallet, midAction, mine, mount, multicall, needKey, nfmt, noRelayFee, noteFor, noteKeep, now, offerMore, offerSelf, okStatus, onEdit, onTheWay, opParts, openLink, openOf, openProve, openSheet, openerOn, otherKey, otherSelf, otherWallet, overBalance, ownAccount, ownJob, ownNow, ownOn, ownWord, paceOf, paintAct, paintProve, paintSp, paintWallet, paintWalletBal, pairName, takenOut, parseUnits, payFrom, payFromTok, payer, payingAccount, pct, pctFmt, pendingFor, pendingSent, perProof, permitSig, plain, pointsWho, poolLine, poolMaking, poolVsMarket, poolWorth, potTac, precisionApr, privateOf, proofsBusy, proofsFor, proveAhead, proveFmt, proveFor, proveOr, proveOwn, prover, provingNote, ptChain, ptsDays, ptsEnd, ptsFmt, ptsWhy, pubExitSend, pubOutData, pubPreview, pubSend, quoteErr, rankRows, rateStr, reProve, readOutlook, readPublicTac, readRow, readWrapTip, recipientOf, redeemBuild, redeemOn, redeemRefresh, redeemSend, redeemSent, redeemStep, refreshAll, refreshFarm, refreshWalletBal, relayDeposit, relayProving, relayWhy, render, rerender, resetPrivate, resolveToM, revertText, rewardPop, rewardWorth, rpc, running, samePos, say, sayErr, sayLive, scanIfNew, scanPrivate, scanShielded, scheduled, sealOn, secp, segSub, selfDo, selfOffer, selfWork, sendTx, setDeviceChain, setNotify, setPayer, settleBorrow, shLookingNote, sha256, sharePct, sharesEth, sheetOf, shieldedApr, short, shown, shownAs, sig, signIn, sizesNow, sleep, spApply, spMod, spOn, spRead, spSaid, spendable, stealthSendNow, stepBond, stepHarvest, stepLi, stepOf, stepRedeem, stepTakeOut, stepUnbond, store, strip, swapAsset, syncAccount, syncLink, tacOf, tacShort, tacitShort, takeBond, takeDraft, takenByOther, tickerOf, lockDec, tkPin, toSelf, toast, tokDepositSend, tokRecipient, tokenSync, tokenWallet, tooFine, txFail, txLink, txMark, txSite, txUrl, unharvested, unitOf, unwrapNow, usdtExitFee, usdtOwner, usdtWrapNow, utcDay, viaText, viewAddr, vouchers, waitRanOut, waitTx, walletBalances, walletPriv, walletSignIn, warn, wireAck, wireFinish, wireSignIn, wireSub, withKey, word, wordAt, wrapMax, wrapNow, wtacHere, xaOf, xbHeld, xbOf, xoCovered, xoDue, xoErr, xoFundRow, xoJournal, xoKeyOpen, xoLink, xoNoteText, xoOut, xoRecords, xoShown, your, zapAhead, zapNow, zapQuote, zapUnit, zapsFinish, zapsMine, zapsRead, offMarket, offSay, offRow, offBetter, payback, streamDays, btcAddressOf, elsewhere, pubHexOf, newRun, endRun, autoClaimPick, autoClaimOff, lockWhat, autoClaimSet, autoClaimHint, sealedTo, tsLink, get PTSINFO() { return PTSINFO; }, get T() { return T; }, get UNI() { return UNI; } });
 // front-sheets:end
 let SHEET_CODE = null;
-const sheetsReady = lazy(() => import('/front/sheets.js?cb=30ba0a76').then((m) => { SHEET_CODE ||= m.default(sheetsCtx()); }));
+const sheetsReady = lazy(() => import('/front/sheets.js?cb=89c30fd3').then((m) => { SHEET_CODE ||= m.default(sheetsCtx()); }));
 const withSheets = (f) => (SHEET_CODE ? f() : sheetsReady().then(f, () => {}));
 for (const k of ["wallet","eth","usdt","btc","pts","farm","borrow"]) render[k] = () => { if (!SHEET_CODE) withSheets(() => rerender(k)); };
+const walletStatusCopy = (title, subtitle, step) => html`
+  <strong>${title}</strong><span>${subtitle}</span>
+  ${step ? html`<ol class="wallet-status-steps" role="list" aria-label="Wallet approval steps">
+    <li${step === 1 ? html` aria-current="step"` : html` class="complete"`}>
+      <span class="wallet-step-marker" aria-hidden="true">${step === 2 ? html`<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m2.5 6 2.5 2.5 4.5-5"/></svg>` : ''}</span>
+      <span>First signature${step === 2 ? html`<span class="sr"> (complete)</span>` : ''}</span>
+    </li>
+    <li${step === 2 ? html` aria-current="step"` : ''}><span class="wallet-step-marker" aria-hidden="true"></span><span>Second signature</span></li>
+  </ol>` : ''}`;
+const walletStatus = (title, subtitle, { loading = false, retry, action = '' } = {}) => {
+  const retryData = retry && html`data-ws-retry="${retry.method || ''}" data-ws-provider="${retry.provider || ''}"`;
+  return html`
+  <div class="wallet-status${retry ? ' recover' : ''}" role="${loading ? 'status' : 'group'}">
+    <span class="wallet-status-mark">
+      <img src="/brand/app-icon.svg" alt="" width="88" height="88">
+      <svg class="wallet-status-track" viewBox="0 0 104 104" aria-hidden="true"><rect x="2" y="2" width="100" height="100" rx="28" pathLength="100"/></svg>
+      ${retry ? html`<button class="wallet-status-retry-icon" type="button" aria-label="Retry" ${retryData}>
+        <span class="wallet-status-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5v5h-5m4.6 0a8 8 0 1 0-.8 7"/></svg></span>
+      </button>` : ''}
+    </span>
+    <div class="wallet-status-copy">${walletStatusCopy(title, subtitle)}</div>
+    <div class="wallet-status-actions">
+      ${retry ? html`<button class="btn ghost" type="button" ${retryData}>Try again</button>` : ''}
+      ${action}
+    </div>
+  </div>`;
+};
+function loadWalletSheet() {
+  const el = $('#wallet-body');
+  mount(el, walletStatus('Loading wallet…', 'Preparing your sign-in options.', { loading: true }));
+  sheetsReady().then(() => rerender('wallet'), () => {
+    if (!el.closest('dialog').open || SHEET_CODE) return;
+    mount(el, walletStatus('Couldn’t load the wallet', 'Check your connection and try again.', {
+      loading: true, retry: {},
+    }));
+    for (const button of $$('[data-ws-retry]', el)) button.onclick = () => location.reload();
+  });
+}
 function renderProve(...a) { if (SHEET_CODE) return SHEET_CODE.renderProve(...a); withSheets(() => { if ($('#sheet-prove').open) reProve(); }); }
 function renderAct(...a) { if (SHEET_CODE) return SHEET_CODE.renderAct(...a); withSheets(() => { if ($('#sheet-act').open) renderAct(); }); }
 function autoClaim(...a) { if (SHEET_CODE) return SHEET_CODE.autoClaim(...a); return withSheets(() => SHEET_CODE?.autoClaim?.(...a)); }
@@ -1858,15 +1914,18 @@ if (document.readyState === 'complete') (window.requestIdleCallback || setTimeou
 else addEventListener('load', () => (window.requestIdleCallback || setTimeout)(sheetsWarm), { once: true });
 
 const evm = makeEvmWallet({ secp, sha256, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar, netName: 'mainnet' });
-announceWalletConnect({
+const walletConnect = announceWalletConnect({
   projectId: WC_PROJECT_ID,
   chains: DEVICE_CHAINS.map((c) => c.chainId),
   rpcMap: Object.fromEntries(DEVICE_CHAINS.map((c) => [c.chainId, c.rpc.find((u) => u !== OWNNODE.OWN_NODE)])),
   metadata: { name: 'tacit', description: 'Private DeFi on Bitcoin and Ethereum', url: location.origin, icons: [`${location.origin}/tac-logo.png`] },
-  onPair: (x) => { const done = wcSheet.onPair(x); wcNoApp(x.cancel); return done; },
-  onAsk: (x) => wcSheet.onAsk(x),
+  brandedQr: true,
+  onPair: (x) => { const done = wcSheet.onPair({ ...x, ...walletConnectChoice }); wcNoApp(x.cancel); return done; },
+  onAsk: (x) => walletConnectApproval ? walletConnectApproval(x) : wcSheet.onAsk(x),
 });
-const wcSheet = wcSheets(dialogHost({ dialog: $('#sheet-wc'), title: $('#wc-h'), body: $('#wc-body') }));
+const wcSheet = wcSheets(dialogHost({ dialog: $('#sheet-wc'), title: $('#wc-h'), body: $('#wc-body'), backButton: $('#wc-back') }), {
+  qrFirst: true, canGoBack: () => $('#sheet-wallet').open && !!$('#ws-providers:not([hidden])'),
+});
 document.addEventListener('click', (e) => {
   const off = e.target.closest?.('[data-wc-off]'), change = e.target.closest?.('[data-wc-change]');
   if (!(off || change) || midAction()) return;
@@ -1880,11 +1939,12 @@ const PQK = { pub: null, p: null, v: null };
 const pqReady = () => {
   if (!S.key) return Promise.resolve(null);
   if (PQK.pub !== S.key.pubHex) {
-    const priv = S.key.priv;
-    PQK.pub = S.key.pubHex;
+    const priv = S.key.priv, pub = S.key.pubHex;
+    PQK.pub = pub;
     PQK.v = null;
     PQK.p = Promise.all([import('/pq-keys.js').then((m) => m.pqFor(priv)), import('/tacit-chain-root.js').then((m) => m.keptRoot(priv)?.root || null)])
-      .then(([pq, root]) => (PQK.v = pq && root ? { pq, root } : null), () => null);
+      .then(([pq, root]) => (PQK.v = pq && root ? { pq, root } : null), () => null)
+      .then((v) => { if (!v && PQK.pub === pub) PQK.pub = null; return v; });   // (no PQ ID yet is not remembered: one turned on in this page load is read at once, without a reload)
   }
   return PQK.p;
 };
@@ -1985,6 +2045,7 @@ function setKey(k, { quiet = false } = {}) {
   if (shUnsearched(pubHex)) setTimeout(() => shDiscover(pubHex), 14000);
   setTimeout(() => xbDiscover(pubHex).catch(() => {}), 18000);
   setTimeout(() => chainStart(), 0);
+  S.stNew = 0; stQuiet(key);
   pqReady().then((v) => { if (v && S.key === key && UNI) { const a = addressFor(key.priv); if (a !== key.tacit) { key.tacit = a; rememberKey(key); paintWallet(); for (const n of SHEETS) rerender(n); } } });
   const opened = () => { if (S.key === key && !quiet) toast(`Opened ${short(key.tacit, 8)}`); };
   if (UNI) return opened();
@@ -2004,6 +2065,96 @@ var CHAIN_ON = (() => {
   return !!(TACIT_CHAIN_PAGE.blocks && TACIT_CHAIN_PAGE.leader);
 })();
 function chainOn() { return !!CHAIN_ON; }
+// The node's GET /state.pqExits (TACIT_PQ_EXITS=1). Off until the leader says otherwise, so the front's PQ toggle stays hidden on a node without it.
+// GET /state.stealthExits is the same for the plain (ERC-5564) option: the leader's quote says it announces them. Off until the node says so, so a page
+// never offers a stealth exit to a node or leader that would pay it unannounced (the recipient could not find it).
+const CHP = { asked: false, on: false, st: false, p: null };
+const chainPqExits = () => !!CHP.on;
+const chainStealthExits = () => !!CHP.st;
+function chainPqWarm() {
+  if (CHP.asked || !chainOn()) return CHP.p;
+  const base = CH?.cfg?.leader || TACIT_CHAIN_PAGE.leader;
+  if (!base) return CHP.p;
+  CHP.asked = true;
+  return (CHP.p = fetch(base + '/state', { signal: AbortSignal.timeout(8000) }).then((r) => r.json()).then((s) => {
+    const st = s?.stealthExits === true;
+    if (st !== CHP.st) {
+      CHP.st = st;
+      if (!st) HX.stealth = false;
+      const sl = $('#hx-stealth-l'), si = $('#hx-stealth');
+      if (sl) { sl.hidden = !(HX.send === 'ctac' && st); if (si && !st) si.checked = false; }
+      else if (HX.tab === 'send' && HX.send === 'ctac') paintHx();
+    }
+    const on = s?.pqExits === true && st;
+    if (on === CHP.on) return;
+    CHP.on = on;
+    if (!on) HX.stealthPq = false;
+    const el = $('#hx-pq-l'), i = $('#hx-pq');
+    if (el) { el.hidden = !(HX.send === 'ctac' && on); if (i) { i.disabled = !on; if (!on) i.checked = false; } }
+    else if (HX.tab === 'send' && HX.send === 'ctac') paintHx();
+  }).catch(() => { CHP.asked = false; CHP.p = null; }));
+}
+// The Send form's privacy note for a stealth withdrawal, shown while one applies (a st:eth: meta-address, or an 0x address with the toggle on).
+const HX_STEALTH_NOTE = 'Private withdrawal: it lands at a fresh one-time address that only their keys can find, so their public address is not linked to it. The amount and the time stay public. To an 0x address it goes only if that address registered a stealth meta-address (ERC-6538); if it has none, nothing is sent.';
+const hxStealthOn = () => HX.send === 'ctac' && (isStealthMeta(HX.rcpt) || (!!HX.stealth && /^0x[0-9a-fA-F]{40}$/.test(String(HX.rcpt || '').trim())));
+const hxStealthNote = () => { const n = $('#hx-stealth-note'); if (n) n.hidden = !hxStealthOn(); };
+// Private receive (stealth-inbox.js, loaded when opened): the recipient's meta-address, its registration, the scan, and moving each payment on.
+async function stealthInboxOpen() {
+  if (!S.key) { toast('Open your Tacit wallet first, then Private receive.', false); openSheet('wallet'); return; }
+  // the sheet reads whether the node takes scheme 3 once, as it opens: wait (a few seconds at most) for that answer rather than open without it
+  await Promise.race([chainPqWarm(), new Promise((r) => setTimeout(r, 4000))]).catch(() => {});
+  const [m, ctx] = await stealthCtx();
+  S.stNew = 0; paintStNew();
+  m.openStealthInbox(ctx);
+}
+// what Private receive is handed: the wallet's keys, nodes, and the ways it sends
+async function stealthCtx() {
+  const [m, [cf]] = await Promise.all([import('/stealth-inbox.js?cb=ba645361'), chainMods()]);
+  const cfg = cf.tacitChain();
+  return [m, {
+    walletPriv, pubHex: S.key.pubHex,
+    rpc: (k, p) => rpc(k, p), logRpc: (k, p) => rpc(k, p, ETH_LOG_NODES),
+    chainId: 1,   // an ETH sweep is signed for Ethereum, whatever a node says its chain is
+    chainClient,
+    shieldBack: async (units) => {
+      const t = await getUx(), priv = walletPriv(), index = await t.nextWrapIndex({ walletPriv: priv, ticker: 'TAC' });
+      return { back: '0x' + strip(t.buildWrap({ walletPriv: priv, amountWei: (BigInt(units) * E10).toString(), ticker: 'TAC', index }).commit).toLowerCase(), release: () => t.releaseWrapIndex?.({ walletPriv: priv, ticker: 'TAC', index }) };
+    },
+    // the address registered is the one that sends the registration: the connected wallet, or this key's own address when it pays
+    payingAccount: async () => { const a = payer() === 'tacit' ? S.acct?.address : S.wallet || S.address; if (!a) throw new Error('no wallet connected'); return a; },
+    sendTx: (o) => sendTx(o),
+    sendRaw: (raw) => rpc('eth_sendRawTransaction', [raw]),
+    blocks: cfg?.blocks || null, scanFrom: cfg?.seatsFrom || 0,
+    storage: { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { } } },
+    txUrl: (h) => `${SCAN}/tx/${h}`, toast: (t) => toast(t),
+    // ERC-8441 scheme 3 receive, where the node takes post-quantum exits (GET /state.pqExits)
+    pq: chainPqExits, loadPq: () => import('/stealth-receive-pq.js?cb=20b46282'),
+    // the keys of scheme 3 come from this wallet's PQ ID root (a passkey's, or its 24 words), never from the Tacit key; null where this device keeps none
+    pqRoot: async () => (await pqReady())?.root || null,
+    // a deposit into this wallet's private ETH balance on Ethereum, sent by `signer` (a one-time address, stealth-receive.js oneTimeSigner): a wallet over
+    // the same keys, kept in memory only, so the device wallet's own state is not shared with it
+    privateDeposit: async ({ signer, amount, onStep }) => {
+      const m = await getDeviceMods(), c = DEVICE_CHAINS.find((x) => x.chainId === 1);
+      const keys = await withPq(m.evmPoolKeys(m.zk, walletPriv()));
+      const W = m.makeEvmPoolWallet({
+        zk: m.zk, keys, keeper: c.keeper, store: null, partial: true, signer,
+        chain: { chainId: c.chainId, pool: EVM_POOL, router: EVM_ROUTER, rpc: m.jsonRpc(c.rpc), deployBlock: c.deployBlock, confirmations: c.confirmations, logChunk: c.logChunk },
+        prove: async (input) => (await prover(provingNote))(input),
+      });
+      const h = await W.deposit({ amount, onStep });
+      if (DEV.W && DEV.chain.chainId === 1) DEV.W.sync?.().catch(() => {});
+      return h;
+    },
+  }];
+}
+// a quiet look for payments when a wallet that has used Private receive here opens: a badge on its row in the wallet sheet, nothing else
+function paintStNew() { for (const b of document.querySelectorAll('[data-st-new]')) { b.textContent = S.stNew ? `${S.stNew} new` : ''; b.hidden = !S.stNew; } document.querySelector('#wallet')?.classList.toggle('st-dot', !!S.stNew); }
+function stQuiet(key) {
+  setTimeout(async () => {
+    if (S.key !== key) return;
+    try { const [m, ctx] = await stealthCtx(); const r = await m.quietCheck(ctx); if (S.key === key && r) { S.stNew = r.unseen; paintStNew(); } } catch { }
+  }, 20000);
+}
 var CH = null;
 const chainOwed = () => (S.key && CH.pub === S.key.pubHex ? CH.owed ?? 0n : 0n);
 function chainReset(pub = null) { CH = { pub, cfg: null, p: null, bal: null, at: 0, scanP: null, err: null, lane: null, pubd: false, kept: [], hops: [], qs: new Map(), delay: null, cap: null, capAt: 0 }; }
@@ -2019,7 +2170,7 @@ function pqNudge(privHex, pubHex) {
 const CHAIN_HOP_WAIT = 5 * 60e3;
 const chainHopsStuck = () => (chainOn() && S.key && CH.pub === S.key.pubHex ? CH.hops.filter((h) => Date.now() - h.at > CHAIN_HOP_WAIT) : []);
 function chainLaneOf(privHex) { try { return LANE && chainOn() ? LANE.chainLane(privHex) : undefined; } catch { return undefined; } }
-const chainMods = lazy(() => Promise.all([import('/tacit-chain-config.js?cb=74171404'), import('/tacit-chain-client.js?cb=d8c50b63'), import('/btc-pool-client.js?cb=59199aee'), import('/tacit-chain-route.js?cb=518fd1f3')]));
+const chainMods = lazy(() => Promise.all([import('/tacit-chain-config.js?cb=74171404'), import('/tacit-chain-client.js?cb=c5903996'), import('/btc-pool-client.js?cb=59199aee'), import('/tacit-chain-route.js?cb=518fd1f3')]));
 function chainClient() {
   if (!chainOn() || !S.key) return Promise.reject(Object.assign(new Error('Open your Tacit wallet first.'), { said: true }));
   if (CH.pub !== S.key.pubHex) chainReset(S.key.pubHex);
@@ -2047,7 +2198,7 @@ function chainScan(force = false) {
   const p = mine.scanP = chainClient().then((c) => c.scan().then(() => { mine.settling = !!c.settling?.(); mine.sh = c.balance?.() ?? null; return Promise.all([c.worth(), c.incoming ? c.incoming().catch(() => null) : null]); }))
     .then(([b, inc]) => { mine.bal = b; mine.err = null; chainIncoming(mine, inc); chainClient().then((c) => chainRecvLook(mine, c, { notes: true, pending: c.incomingLast?.() })); return b; }, (e) => { mine.err = e; return null; })
     .finally(() => { mine.scanP = null; mine.at = Date.now(); if (CH === mine) { try { if (hxSendChainAuto() || hxSendAuto()) { const f = document.activeElement?.id; paintHx(); if (f) document.getElementById(f)?.focus(); } hxBalPaint(); dashSoon();
-      if (!!mine.settling !== !!mine.settlingSeen || mine.sh !== mine.shSeen) { mine.settlingSeen = !!mine.settling; mine.shSeen = mine.sh; mine.qs?.clear?.(); HX.q = null; hxQuote(); if (TACP.on) tcardQuoteSoon(); } } catch { } } });
+      if (!!mine.settling !== !!mine.settlingSeen || mine.sh !== mine.shSeen) { mine.settlingSeen = !!mine.settling; mine.shSeen = mine.sh; mine.qs?.clear?.(); HX.q = null; hxQuote(); if (TACP.on || homeStakeActive()) tcardQuoteSoon(); } } catch { } } });
   return p;
 }
 function chainIncoming(mine, inc) {
@@ -2159,7 +2310,7 @@ const chainSaid = (m) => Object.assign(new Error(m), { said: true });
 const CHAIN_PROVE_S = globalThis.crossOriginIsolated ? 8 : 30;
 const chainProveSay = () => (globalThis.crossOriginIsolated ? 'a few seconds' : 'about half a minute');
 
-const TACIT_URL = '/tacit.js?cb=7e51f18b';
+const TACIT_URL = '/tacit.js?cb=0f02bbff';
 let T = null;
 const TS = makeTacitSession({ url: TACIT_URL, key: () => S.key, secp, bytesToHex, hexToBytes, onLoad: (m) => { T = m; m.setHoldingsAwaitMixer?.(false); try { xtEngines(m); } catch { } } });
 const loadTacit = TS.load, tacitTurn = TS.turn, withKey = TS.withKey, dropTacitKey = TS.drop, tPriv = TS.tPriv;
@@ -2167,8 +2318,8 @@ const mainnetBtc = (a) => { if (!/^(bc1|[13])/i.test(String(a || ''))) throw new
 
 const stopped = (signal) => { if (signal?.aborted) throw Object.assign(new Error('Cancelled in your wallet.'), { code: 4001, unlockCancelled: true }); };
 const open = {
-  async eth(k, { wc = false, signal } = {}) {
-    const id = await evm.deriveIdentity({ pick: pickWallet, expect: k?.address, wc, signal, onStep: (x, i) => signStep?.(x, i) });
+  async eth(k, { wc = false, uuid, signal } = {}) {
+    const id = await evm.deriveIdentity({ pick: pickWallet, expect: k?.address, wc, uuid, signal, onStep: (x, i) => signStep?.(x, i) });
     stopped(signal);
     const was = S.wallet;
     S.provider = id.provider; S.wallet = '0x' + id.address;
@@ -2200,12 +2351,13 @@ const open = {
     setKey({ mode: 'passkey', priv, pubHex: r.pubHex, label, credentialId: r.credentialId });
     pqNudge(priv, r.pubHex);
   },
-  async btc(k, { signal } = {}) {
+  async btc(k, { wallet, signal } = {}) {
     const opened = await tacitTurn(async () => {
       T.wallet.priv = null; T.wallet.pub = null; T.wallet.mode = null;
       const av = T.extWallet.available();
       if (!av.satsConnect && !av.unisat) throw new Error('No Bitcoin wallet found in this browser. Install Xverse, Leather or UniSat.');
-      const st = await T.extWallet.connectDefault();
+      const st = wallet === 'unisat' ? await T.extWallet.connectUnisat()
+        : wallet ? await T.extWallet.connectSatsConnect(wallet) : await T.extWallet.connectDefault();
       mainnetBtc(st.address);
       if (k?.address && st.address !== k.address) { T.extWallet.state = null; throw new Error(`Switch your Bitcoin wallet to ${short(k.address, 6)}, the account this Tacit wallet was opened with.`); }
       const ext = { ...T.extWallet.state };
@@ -2236,14 +2388,103 @@ const open = {
   },
   key(hex) {
     const h = String(hex || '').trim().toLowerCase().replace(/^0x/, '');
-    if (!/^[0-9a-f]{64}$/.test(h)) throw new Error('A Tacit key is 64 hex characters.');
-    if (!BigInt('0x' + h) || BigInt('0x' + h) >= secp.CURVE.n) throw new Error('That is not a valid Tacit key.');
+    if (h.length !== 64) throw new Error('Enter a 64-character Tacit private key.');
+    if (!/^[0-9a-f]{64}$/.test(h) || !BigInt('0x' + h) || BigInt('0x' + h) >= secp.CURVE.n) throw new Error('This Tacit private key is invalid.');
     setKey({ mode: 'key', priv: h });
   },
 };
 
 const viaMark =(k) => html`<svg class="tk" aria-hidden="true"><use href="#${k.mode === 'eth' ? 'tk-eth' : k.mode === 'btc' || k.mode === 'ext' ? 'tk-btc' : 'i-key'}"/></svg>`;
 const openerOn = (k) => !!(k?.mode === 'eth' && S.wallet && S.provider && String(k.address || '').toLowerCase() === S.wallet.toLowerCase());
+function walletProviders() {
+  evm.soleWallet();
+  const ethereum = evm.listProviders().filter((w) => !w.walletConnect);
+  const brands = [
+    ...WALLETCONNECT_APPS.map((app) => ({ ...app, walletApp: app.name })),
+    { name: 'Rabby Wallet', alias: 'Rabby', rdns: 'io.rabby', logo: 'rabby' },
+  ];
+  const matches = (wallet, brand) => wallet.rdns === brand.rdns || wallet.name === brand.name || (brand.alias && wallet.name === brand.alias);
+  const detected = ethereum.map((w) => ({
+    name: w.name || 'Browser wallet', chain: 'eth', id: w.uuid, logo: brands.find((brand) => matches(w, brand))?.logo,
+  }));
+  if (!ethereum.length && evm.hasBrowserWallet()) detected.push({ name: 'Browser wallet', chain: 'eth', id: 'injected' });
+  const missing = brands.filter((brand) => !ethereum.some((w) => matches(w, brand)))
+    .map(({ name, logo, walletApp }) => ({ name, chain: 'eth', logo, walletApp }));
+  for (const [name, logo, id, present] of [
+    ['UniSat', 'unisat', 'unisat', window.unisat],
+    ['Xverse', 'xverse', 'XverseProviders.BitcoinProvider', window.XverseProviders?.BitcoinProvider],
+    ['Leather', 'leather', 'LeatherProvider', window.LeatherProvider],
+  ]) {
+    if (present) detected.push({ name, chain: 'btc', id, logo });
+    else missing.push({ name, chain: 'btc', logo });
+  }
+  if (window.btc_providers?.length && !window.XverseProviders?.BitcoinProvider && !window.LeatherProvider) {
+    detected.push({ name: 'Bitcoin wallet', chain: 'btc', id: '' });
+  }
+  return [...detected, ...missing];
+}
+function walletSignIn(known, other) {
+  const pk = isPasskeyAvailable();
+  const opened = $('#sheet-wallet').open;
+  const providers = opened && $('#ws-providers:not([hidden])');
+  const help = opened && $('#ws-help-view:not([hidden])');
+  const returning = known || other;
+  const choosing = returning && (!opened || !$('#ws-entry:not([hidden]), #ws-providers:not([hidden])'));
+  const saved = known?.mode !== 'local' && other?.mode !== 'local' && isPub(readJson('tacit-wallet-v1:mainnet')?.pub);
+  const importing = opened && $('#ws-paste:not([hidden])');
+  const icon = (id) => html`<svg aria-hidden="true"><use href="#${id}"/></svg>`;
+  const providerMark = (logo, fallback) => html`<span class="ws-provider-mark" aria-hidden="true">${logo ? html`<img src="/brand/wallets/${logo}.svg" alt="" width="22" height="22">` : fallback}</span>`;
+  const remembered = [['known', known], ['other', other]].filter(([, wallet]) => wallet);
+  if (openerOn(other) && !openerOn(known)) remembered.reverse();
+  return html`<div class="opts" id="ws-in">
+    ${returning ? html`<div class="ws-view" id="ws-remembered"${choosing ? '' : ' hidden'}>
+      ${remembered.map(([method, wallet]) => {
+        const address = seenAddr(wallet);
+        const name = address ? tacitShort(address) : 'Tacit wallet';
+        const avatar = walletAvatarSrc(wallet.address?.startsWith('0x') ? wallet.address : '0x' + wallet.pubHex.replace(/^0x/, ''));
+        const [type, source] = ({
+          eth: ['Ethereum wallet', short(wallet.address)],
+          btc: ['Bitcoin wallet', short(wallet.address, 6)],
+          ext: ['Key funded by Bitcoin', short(wallet.address, 6)],
+          passkey: ['Passkey', wallet.label || 'Tacit'],
+          local: ['Saved key', 'Saved in this browser'],
+        })[wallet.mode] || ['Tacit key', ''];
+        return html`<button class="opt mine" type="button" data-in="${method}" aria-label="${[name, 'Opens with ' + type, source].filter(Boolean).join(', ')}">
+          <span class="opt-t"><img class="tk ws-avatar" src="${avatar}" alt=""><span class="ws-method-icon">${viaMark(wallet)}</span><span class="num">${name}</span></span>
+          ${source ? html`<span class="opt-m">${source}</span>` : ''}
+        </button>`;
+      })}
+      <button class="link ws-passkey" id="ws-other" type="button" aria-controls="ws-entry">Other ways to sign in</button>
+    </div>` : ''}
+    <div class="ws-view" id="ws-entry"${choosing || providers || help ? ' hidden' : ''}>
+      <button class="btn ws-action" id="ws-connect" type="button">${icon('g-wallet')} Connect a wallet <span aria-hidden="true">›</span></button>
+      ${pk ? html`<button class="btn ghost ws-action" type="button" data-in="new">${icon('i-key')} Create with a passkey</button>` : ''}
+      <div class="ws-import">
+        <button class="btn ghost ws-action" type="button" data-in="paste" aria-controls="ws-paste"${importing ? ' hidden' : ''}>${icon('g-import')} Import a Tacit private key</button>
+        <div class="amt text" id="ws-paste"${importing ? '' : ' hidden'}>${icon('g-import')}<input id="ws-hex" type="password" placeholder="Tacit private key" aria-label="Tacit private key" aria-describedby="ws-key-error" autocomplete="new-password" spellcheck="false" autocapitalize="off" autocorrect="off"><button class="link" type="button" data-in="key" disabled>Open</button></div>
+        <p id="ws-key-error" role="alert"></p>
+      </div>
+      ${pk ? html`<button class="link ws-passkey" type="button" data-in="passkey">Already have a passkey? <b>Sign in</b></button>` : ''}
+      ${saved ? html`<button class="link ws-passkey" type="button" data-in="local">Open saved wallet</button>` : ''}
+    </div>
+    <dl class="ws-view ws-help-copy" id="ws-help-view"${help ? '' : ' hidden'}>
+      <div><dt>What happens when I sign in?</dt><dd>Signing in opens your private balances. It’s free and sends nothing.</dd></div>
+      <div><dt>Where do I find my Tacit private key?</dt><dd>Sign in, then open <b>Back up your key</b> in your wallet.</dd></div>
+    </dl>
+    <div class="ws-view" id="ws-providers"${providers ? '' : ' hidden'}>
+      ${walletProviders().map(({ name, chain, id, logo, walletApp }, index) => {
+        const detected = id !== undefined;
+        return html`<button class="btn ghost ws-provider" type="button" data-in="${detected ? chain : walletApp ? 'wc' : 'missing'}" data-provider="${id ?? walletApp ?? ''}" id="ws-provider-${index}" aria-label="${name}, ${chain === 'eth' ? 'Ethereum' : 'Bitcoin'}${detected ? ', Detected' : walletApp ? ', via WalletConnect' : ''}">
+          ${providerMark(logo, detected ? name[0] : icon('g-wallet'))}
+          <span class="ws-provider-name"><span>${name}</span>${detected || walletApp ? '' : html`<small class="ws-provider-badge" hidden>Not detected</small>`}</span>
+          ${icon('tk-' + chain)}
+        </button>`;
+      })}
+      <button class="btn ghost ws-provider" type="button" data-in="wc">${providerMark('walletconnect')}<span>WalletConnect</span></button>
+      <p class="ws-provider-announcement" role="status"></p>
+    </div>
+  </div>`;
+}
 function signIn(id, first = 'eth') {
   const known = knownWallet(), other = otherWallet();
   const saved = known?.mode !== 'local' && other?.mode !== 'local' && isPub(readJson('tacit-wallet-v1:mainnet')?.pub);
@@ -2288,65 +2529,250 @@ function signIn(id, first = 'eth') {
     </details>
   </div>`;
 }
-let signing = false, cancelSign = null, signStep = null, openAtOnce = true;
+let signing = false, cancelSign = null, signStep = null, walletConnectApproval = null, walletConnectChoice = null;
 const SIGN_SAY = { account: 'Reading your wallet…', connect: 'Connect in your wallet.', sign: 'Sign the message in your wallet.', confirm: 'Sign once more to confirm.' };
 const signWords = (x, i) => (SIGN_SAY[x] ? `${SIGN_SAY[x]}${i?.of === 2 ? `${x === 'sign' ? ' The first time asks twice, so the same key opens every time.' : ''} Step ${x === 'confirm' ? 2 : 1} of 2.` : ''}` : '');
 const SIGN_FIRST = { eth: 'Reading your wallet…', btc: 'Sign in your Bitcoin wallet. The first time, twice.', ext: 'Sign in your Bitcoin wallet.', passkey: 'Use your passkey when your browser asks.', local: 'Opening the key saved in this browser…' };
-function signInSoon() {
-  if (S.key || signing || !openAtOnce || !navigator.userActivation?.isActive) return;
-  const known = knownWallet(), other = otherWallet(), one = known && other ? null : known || other;
-  if (!one || !['eth', 'btc', 'passkey'].includes(one.mode)) return;
-  withSheets(() => { if (!S.key && !signing && $('#sheet-wallet').open) $(`#ws-in [data-in="${known ? 'known' : 'other'}"]`)?.click(); });
+const walletStatusStep = (step, info, name) => {
+  if (step === 'account') return ['Checking your wallet', 'Getting your account ready to sign in.'];
+  if (step === 'connect') return ['Connection requested', 'Open your wallet to approve the connection.'];
+  const wallet = name || 'your wallet';
+  if (info?.of === 2) return step === 'confirm'
+    ? ['Sign once more', `Confirm in ${wallet}.`, 2]
+    : ['Sign in your wallet', `Approve the request in ${wallet}.`, 1];
+  return name
+    ? ['Approve in your wallet', `Approve the request in ${name}.`]
+    : ['Signature requested', 'Sign the message in your wallet.'];
+};
+const walletStatusStart = (method) => method === 'eth' ? walletStatusStep('account')
+  : [method === 'passkey' ? 'Waiting for your passkey' : method === 'local' ? 'Opening your wallet' : 'Waiting for your wallet',
+    SIGN_FIRST[method] || 'Open your wallet to respond to the request.'];
+function animateWalletState(el, direction = 0) {
+  if (!el?.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  for (const animation of el.getAnimations()) if (animation.id === 'wallet-state') animation.cancel();
+  const style = getComputedStyle(el);
+  const x = direction * (style.direction === 'rtl' ? -8 : 8);
+  el.animate([
+    { opacity: .65, transform: `translate(${x}px, ${direction ? 0 : 4}px)` },
+    { opacity: 1, transform: 'none' },
+  ], { id: 'wallet-state', duration: 150, easing: style.getPropertyValue('--ease').trim() });
 }
 function wireSignIn(root, id, after) {
   loadUnified().catch(() => {});
   evm.warm();
   const box = root.querySelector(`#${id}-in`);
   if (!box) return;
+  const status = root.querySelector('#ws-status');
   const known = knownWallet(), other = otherWallet();
-  for (const b of box.querySelectorAll('[data-in]')) b.onclick = () => {
+  const entry = box.querySelector('#ws-entry');
+  const input = box.querySelector(`#${id}-hex`), paste = box.querySelector(`#${id}-paste`);
+  const openKey = box.querySelector('[data-in="key"]'), keyError = box.querySelector('#ws-key-error');
+  const announcement = box.querySelector('.ws-provider-announcement');
+  const clearProviderBadge = () => {
+    const badge = box.querySelector('.ws-provider-badge:not([hidden])');
+    if (badge) badge.hidden = true;
+    if (announcement) announcement.textContent = '';
+  };
+  if (entry) {
+    const providers = box.querySelector('#ws-providers'), connect = box.querySelector('#ws-connect');
+    const remembered = box.querySelector('#ws-remembered'), otherWays = box.querySelector('#ws-other');
+    const dialog = root.closest('dialog');
+    const title = $('#wallet-h'), back = $('#ws-back');
+    const helpButton = $('#ws-help'), helpView = box.querySelector('#ws-help-view');
+    const views = [remembered, entry, providers, helpView].filter(Boolean);
+    status.onclick = (event) => {
+      const retry = event.target.closest('[data-ws-retry]');
+      if (retry) Array.from(box.querySelectorAll('[data-in]:not([hidden])')).find(b =>
+        b.dataset.in === retry.dataset.wsRetry && (b.dataset.provider || '') === retry.dataset.wsProvider)?.click();
+      else if (event.target.closest('[data-ws-methods]')) setView(entry, connect, -1);
+    };
+    const syncImport = (event) => {
+      openKey.disabled = signing || !input.value.trim();
+      if (event?.detail?.restored) return;
+      input.removeAttribute('aria-invalid');
+      keyError.textContent = '';
+    };
+    input.addEventListener('input', syncImport);
+    syncImport();
+    const paintView = () => {
+      helpButton.hidden = !!remembered || entry.hidden;
+      back.hidden = helpView.hidden && providers.hidden && (!remembered || !remembered.hidden);
+      title.textContent = !helpView.hidden ? 'Wallet help' : !providers.hidden ? 'Connect a wallet'
+        : remembered ? remembered.hidden ? 'Other ways to sign in' : known && other ? 'Choose a wallet' : 'Open your wallet'
+        : 'Sign in';
+    };
+    const setView = (view, focus, direction = 1) => {
+      if (signing) return;
+      const resize = dialog.open && dialog.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const from = resize ? dialog.getBoundingClientRect().height : 0;
+      dialog.getAnimations?.().find((animation) => animation.id === 'wallet-height')?.cancel();
+      for (const panel of views) panel.hidden = panel !== view;
+      status.replaceChildren();
+      clearProviderBadge();
+      if (view === remembered) {
+        clearField(input);
+        paste.hidden = true;
+        box.querySelector('[data-in="paste"]').hidden = false;
+        syncImport();
+      }
+      paintView();
+      if (from) {
+        const to = dialog.getBoundingClientRect().height;
+        if (Math.abs(to - from) >= 1) dialog.animate(
+          [{ blockSize: `${from}px` }, { blockSize: `${to}px` }],
+          { id: 'wallet-height', duration: 180, easing: getComputedStyle(dialog).getPropertyValue('--ease').trim() },
+        );
+      }
+      focus.focus({ preventScroll: true });
+      animateWalletState(view, direction);
+    };
+    if (otherWays) otherWays.onclick = () => setView(entry, title);
+    connect.onclick = () => {
+      setView(providers, title);
+      if (matchMedia('(pointer: coarse)').matches) walletConnect.warm();
+    };
+    helpButton.onclick = () => setView(helpView, title);
+    back.onclick = () => {
+      if (!helpView.hidden) setView(entry, helpButton, -1);
+      else if (!providers.hidden) setView(entry, connect, -1);
+      else if (remembered) setView(remembered, otherWays, -1);
+    };
+    paintView();
+  }
+  for (const b of box.querySelectorAll('[data-in]')) b.onclick = (event) => {
     const k = b.dataset.in;
-    if (k === 'paste') { const p = box.querySelector(`#${id}-paste`); p.hidden = false; p.querySelector('input').focus(); return; }
+    if (k === 'paste') {
+      if (entry) b.hidden = true;
+      paste.hidden = false;
+      input.focus();
+      return;
+    }
     if (signing || midAction()) return;
+    if (k === 'missing') {
+      const badge = b.querySelector('.ws-provider-badge');
+      if (!badge.hidden) return;
+      clearProviderBadge();
+      badge.hidden = false;
+      announcement.textContent = `${b.querySelector('.ws-provider-name > span').textContent} wasn’t detected in this browser.`;
+      return;
+    }
+    clearProviderBadge();
+    status?.replaceChildren();
     busy(b, async () => {
       signing = true;
-      const rest = $$('[data-in]').filter((x) => x !== b && !x.disabled);
+      walletConnectChoice = k === 'wc' ? { openOnPhone: event?.isTrusted === true, walletApp: b.dataset.provider } : null;
+      const rest = $$('[data-in], #ws-connect, #ws-other, #ws-back, #ws-help').filter((x) => x !== b && !x.disabled);
       rest.forEach((x) => { x.disabled = true; });
       const ac = new AbortController(), signal = ac.signal;
       const stop = new Promise((_, no) => { cancelSign = () => { ac.abort(); no(Object.assign(new Error('Cancelled in your wallet.'), { code: 4001 })); }; });
-      const wait = document.createElement('p');
-      wait.className = 'status wait';
       const how = k === 'known' ? known.mode : k === 'other' ? other.mode : k === 'wc' ? 'eth' : k === 'new' ? 'passkey' : k;
-      mount(wait, html`<span>${SIGN_FIRST[how] || 'Waiting for your wallet…'}</span> <button class="link" type="button">Cancel</button>`);
-      wait.querySelector('button').onclick = () => cancelSign?.();
-      const say = wait.querySelector('span');
+      const useWalletStatus = entry && k !== 'key';
+      const cancelAction = html`<button class="link" type="button">Cancel</button>`;
+      const progress = document.createElement(useWalletStatus ? 'div' : 'p');
+      progress.className = useWalletStatus ? 'wait' : 'status wait';
+      if (useWalletStatus) {
+        const [title, subtitle] = walletStatusStart(how);
+        mount(progress, walletStatus(title, subtitle, { action: cancelAction }));
+      } else mount(progress, html`<span>${SIGN_FIRST[how] || 'Waiting for your wallet…'}</span> ${cancelAction}`);
+      const cancel = progress.querySelector('button');
+      cancel.onclick = () => cancelSign?.();
+      const say = progress.querySelector(useWalletStatus ? '.wallet-status-copy' : 'span');
       let slow = null, slower = null;
       const t0 = performance.now();
-      let lastStep = null, stepAt = t0, firstAt = null, lagMax = 0, tick = t0;
+      let lastStep = null, lastStepInfo, stepAt = t0, firstAt = null, lagMax = 0, tick = t0;
       const lagIv = setInterval(() => { const n = performance.now(); lagMax = Math.max(lagMax, n - tick - 250); tick = n; }, 250);
       const asked = () => `(${lastStep ? `Your wallet was asked at “${SIGN_SAY[lastStep]}” ${((firstAt - t0) / 1000).toFixed(1)} s after you pressed, ${Math.round((performance.now() - stepAt) / 1000)} s ago` : 'Your wallet has not been asked yet'}; this page ${lagMax > 2000 ? `froze for up to ${Math.round(lagMax / 1000)} s meanwhile` : 'stayed responsive'}.)`;
-      signStep = (x, i) => { if (SIGN_SAY[x]) { lastStep = x; stepAt = performance.now(); firstAt ??= stepAt; } if (SIGN_SAY[x]) say.textContent = signWords(x, i); clearTimeout(slow); clearTimeout(slower); slow = setTimeout(() => { say.textContent = 'Still waiting. Open your wallet to answer.'; slower = setTimeout(() => { say.textContent = `Nothing in your wallet? Cancel, then press again. If it keeps happening, reload this page. ${asked()}`; }, 15000); }, 10000); };
+      signStep = (x, i) => {
+        const details = walletStatusStep(x, i);
+        if (SIGN_SAY[x]) {
+          const enteredSignature = (x === 'sign' || x === 'confirm') && lastStep !== x;
+          lastStep = x; lastStepInfo = i; stepAt = performance.now(); firstAt ??= stepAt;
+          if (useWalletStatus) {
+            mount(say, walletStatusCopy(...details));
+            if (enteredSignature) animateWalletState(say);
+          }
+          else say.textContent = signWords(x, i);
+        }
+        clearTimeout(slow); clearTimeout(slower);
+        slow = setTimeout(() => {
+          if (useWalletStatus) mount(say, walletStatusCopy('Waiting for your wallet', 'Open your wallet to respond to the request.', details[2]));
+          else say.textContent = 'Still waiting. Open your wallet to answer.';
+          slower = setTimeout(() => {
+            if (useWalletStatus) mount(say, walletStatusCopy('No response from your wallet', 'Cancel and check your wallet before trying again.', details[2]));
+            else say.textContent = `Nothing in your wallet? Cancel, then press again. If it keeps happening, reload this page. ${asked()}`;
+          }, 15000);
+        }, 10000);
+      };
       const more = box.querySelector('details.more-in') || box.querySelector('.more');
-      const shown = k === 'key' ? null : setTimeout(() => { if (more?.isConnected) { more.style.display = 'none'; more.after(wait); } else box.append(wait); }, 600);
+      if (status && k !== 'key') status.append(progress);
+      const shown = status || k === 'key' ? null : setTimeout(() => { if (more?.isConnected) { more.style.display = 'none'; more.after(progress); } else box.append(progress); }, 600);
       const dlg = root.closest?.('dialog'), onClose = () => cancelSign?.();
+      if (useWalletStatus && how === 'eth') walletConnectApproval = (request) => {
+        const { method, name, link } = request;
+        if (method !== 'personal_sign' || !progress.isConnected || (lastStep !== 'sign' && lastStep !== 'confirm')) return wcSheet.onAsk(request);
+        mount(say, walletStatusCopy(...walletStatusStep(lastStep, lastStepInfo, name)));
+        if (!link || !matchMedia('(pointer: coarse)').matches) return;
+        const app = document.createElement('a');
+        app.className = 'link';
+        app.href = link;
+        app.textContent = `Open ${name}`;
+        if (app.protocol === 'https:') { app.target = '_blank'; app.rel = 'noopener'; }
+        cancel.before(app);
+        return () => {
+          if (document.activeElement === app) cancel.focus({ preventScroll: true });
+          app.remove();
+        };
+      };
       dlg?.addEventListener('close', onClose, { once: true });
       try {
         await Promise.race([(async () => {
-          if (k === 'known') await open[known.mode](known, { signal });
-          else if (k === 'other') await open[other.mode](other, { signal });
-          else if (k === 'key') open.key(box.querySelector(`#${id}-hex`).value);
+          const remembered = k === 'known' ? known : k === 'other' ? other : null;
+          if (remembered) await open[remembered.mode](remembered, { signal });
+          else if (k === 'key') open.key(input.value);
           else if (k === 'new') await open.newPasskey({ signal });
           else if (k === 'local') await open.local({ pubHex: readJson('tacit-wallet-v1:mainnet')?.pub }, { signal });
           else if (k === 'wc') await open.eth(undefined, { wc: true, signal });
-          else await open[k](undefined, { signal });
+          else await open[k](undefined, { signal, uuid: b.dataset.provider || undefined, wallet: b.dataset.provider });
         })(), stop]);
-        openAtOnce = true;
         after?.();
-      } catch (e) { openAtOnce = false; if (!/cancel/i.test(e?.message || '') && e?.name !== 'NotAllowedError' && e?.code !== 4001 && !e?.unlockCancelled && errText(e) !== 'Cancelled in your wallet.') toast(errText(e), true); }
-      finally { signing = false; cancelSign = null; signStep = null; clearInterval(lagIv); clearTimeout(shown); clearTimeout(slow); clearTimeout(slower); wait.remove(); if (more) more.style.display = ''; dlg?.removeEventListener('close', onClose); rest.forEach((x) => { x.disabled = false; }); }
+      } catch (e) {
+        const message = errText(e);
+        const cancelled = /cancel/i.test(e?.message || '') || e?.name === 'NotAllowedError' || e?.code === 4001 || e?.unlockCancelled || message === 'Cancelled in your wallet.';
+        const restoreFocus = status && dlg?.open && document.activeElement === cancel;
+        if (status && dlg?.open) {
+          if (e?.returnToPicker) {
+            status.replaceChildren();
+            animateWalletState(dlg.querySelector('#ws-providers'), -1);
+            requestAnimationFrame(() => {
+              $$('#ws-providers [data-in="wc"]', dlg).find((option) =>
+                (option.dataset.provider || '') === (b.dataset.provider || ''))?.focus({ preventScroll: true });
+            });
+          } else if (k === 'key' && keyError) {
+            input.setAttribute('aria-invalid', 'true');
+            keyError.textContent = message;
+            input.focus({ preventScroll: true });
+          } else if (useWalletStatus) {
+            const canGoBack = !$('#ws-back').hidden;
+            const subtitle = cancelled ? (canGoBack ? 'Go back to choose a different wallet.' : 'Try again or choose another sign-in method.') : message;
+            mount(status, walletStatus(cancelled ? 'Sign-in cancelled' : 'Couldn’t open wallet', subtitle, {
+              retry: { method: k, provider: b.dataset.provider },
+              action: canGoBack ? '' : html`<button class="link" type="button" data-ws-methods>Other methods</button>`,
+            }));
+          } else mount(status, html`<p class="status${cancelled ? '' : ' err'}">${cancelled ? 'Sign-in cancelled. Try again when you’re ready.' : message}</p>`);
+          if (restoreFocus || (useWalletStatus && !dlg.contains(document.activeElement))) requestAnimationFrame(() => {
+            if (dlg.open) (dlg.querySelector('.wallet-status-actions [data-ws-retry]') || (b.isConnected ? b : dlg.querySelector(`[data-in="${k}"]`)))?.focus({ preventScroll: true });
+          });
+        } else if (!cancelled && !status) toast(message, true);
+      } finally {
+        signing = false; cancelSign = null; signStep = null; walletConnectApproval = null; walletConnectChoice = null;
+        clearInterval(lagIv); clearTimeout(shown); clearTimeout(slow); clearTimeout(slower);
+        progress.remove(); if (more && !status) more.style.display = ''; dlg?.removeEventListener('close', onClose);
+        rest.forEach((x) => { x.disabled = false; });
+        if (entry && k !== 'key') input.dispatchEvent(new Event('input'));
+      }
     });
   };
-  box.querySelector(`#${id}-hex`)?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); box.querySelector('[data-in="key"]')?.click(); } });
+  input?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); openKey?.click(); } });
 }
 
 function pickWallet(list) {
@@ -2414,6 +2840,7 @@ async function ensureChain(id) {
   if (Number(await S.provider.request({ method: 'eth_chainId' })) !== id) throw new Error(`Switch your wallet to ${CHAIN_META[id].chainName}, then try again.`);
 }
 async function sendTx({ to, data, value = 0n, chainId = 1, via = payer(), label, nest = null, finishes = null, sweep = false, protect = false }) {
+  assertNotPausedDeposit({ to, data });
   if (via === 'tacit') return actTx(await sendFromTacit({ to, data, value: BigInt(value), chainId, sweep, protect }), { label, chainId, nest, finishes });
   if (!S.provider || !S.wallet) await connect();
   await ensureChain(chainId);
@@ -2571,12 +2998,24 @@ function btcSend(to, sats) {
   });
 }
 
+let walletAvatarAddress = null;
 function paintWallet() {
   try { hxPathPaint(); } catch { }
+  const avatarAddress = S.key ? S.acct?.address ?? null : null;
+  if (avatarAddress !== walletAvatarAddress) {
+    const avatar = $('#wallet-avatar');
+    if (avatarAddress) {
+      avatar.src = walletAvatarSrc(avatarAddress);
+      const placeholder = $('#wallet-avatar-placeholder');
+      if (!placeholder.hasAttribute('src')) placeholder.src = walletAvatarSrc(maskedAvatarSeed);
+    } else avatar.removeAttribute('src');
+    walletAvatarAddress = avatarAddress;
+  }
   $('#wallet-dot').className = 'dot' + (S.key ? ' on' : S.address ? ' live' : '');
   $('#wallet').setAttribute('aria-haspopup', S.key ? 'menu' : 'dialog');
   if (ACM) acctMenu(ACM.open);
   const wid = $('#wd-id'); if (wid) wid.textContent = S.key?.tacit ? short(S.key.tacit, 6) : 'tacit1…';
+  hxHomePaint();
   mount($('#wallet-label'), S.key ? (S.key.tacit ? chipView(S.key.tacit) : html`Opening…`) : html`${knownWallet() || otherWallet() ? 'Open wallet' : S.address ? short(S.address) : 'Sign in'}`);
 }
 var ACM = { open: false };
@@ -2593,13 +3032,13 @@ function lockWallet() {
 }
 $('#wallet').onclick = (e) => {
   if (S.key) return acctMenu(!ACM.open, e.detail === 0);
-  openSheet('wallet'); getUx().catch(() => {});
+  openSheet('wallet', e); getUx().catch(() => {});
 };
 $('#acct-pop').onclick = (e) => {
   const k = e.target.closest('[data-acct]')?.dataset.acct;
   if (!k) return;
   acctMenu(false); $('#wallet').focus({ preventScroll: true });
-  if (k === 'wallet') openSheet('wallet'); else if (k === 'addresses') openAddresses(); else if (k === 'proofs') openLink('prove-self'); else if (k === 'out') lockWallet();
+  if (k === 'wallet') openSheet('wallet', e); else if (k === 'addresses') openAddresses(); else if (k === 'receive') stealthInboxOpen().catch((e) => toast(errText(e), false)); else if (k === 'proofs') openLink('prove-self'); else if (k === 'out') lockWallet();
 };
 document.addEventListener('click', (e) => { if (ACM.open && !e.target.closest?.('#acct')) acctMenu(false); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ACM.open) { acctMenu(false); $('#wallet').focus(); } });
@@ -2662,6 +3101,7 @@ function paintPortfolio() { paintPfPage(); }
 const PFP = { on: false, open: null };
 const SECV = { hash: '' };
 const PF_HUE = { private: 'var(--blue)', pay: 'var(--green)', lp: 'var(--ok)', public: 'var(--faint)', bitcoin: 'var(--orange)' };
+const pfHeldGroups = (groups) => groups.filter((g) => PF_HUE[g.id] && Number.isFinite(g.usd) && g.usd > 0);
 const PF_FULL = { eth: 'Ether', btc: 'Bitcoin' };
 const PF_ACTS = { tac: [['Send', '/#/payments/send'], ['Bridge', '/#/chains/bridge'], ['Swap', '/#/defi/swap'], ['Stake', '/tac/?v=stake#private']], eth: [['Send', '/#/payments/send'], ['Make private', '/#card=shield'], ['Swap', '/#/defi/swap']],
   btc: [['Send', '/#/payments/send'], ['Lock for cBTC', '/vault/#btc']], usd: [['Send', '/#/payments/send'], ['Move', '/#card=shield']] };
@@ -2671,7 +3111,7 @@ function pfPageView() {
   const row = (r) => wbRow({ ...r, delta: isTac(r) ? (tacRows === 1 ? DASH.delta?.tac : null) : DASH.delta?.[r.key] });
   const dot = (id) => html`<i style="background:${PF_HUE[id] || 'var(--faint)'}"></i>`;
   const empty = !!w && w.all === 0 && !wbReading && !!S.key && !!P.scan && !P.scan.reading && !!DASH.items?.every((it) => it.key === 'pts' || (!it.v && (!it.core || it.v != null)));
-  const held = groups.filter((g) => PF_HUE[g.id] && g.usd != null && g.usd >= 0.005);
+  const held = pfHeldGroups(groups).filter((g) => g.usd >= 0.005);
   const total = html`<div class="ppg-card ppg-o1"><div class="ppg-lbl"><span role="heading" aria-level="2">Total</span>${w?.all > 0 ? html`<span>${w.priv >= w.all * 0.999 ? 'all private' : `${Math.round(w.priv / w.all * 100)}% private`}</span>` : ''}</div>
     ${w?.all > 0 ? html`<p class="ppg-big num">${usdFmt(w.all)}</p><div class="ppg-bar" aria-hidden="true">${held.map((g) => html`<i style="flex:${g.usd.toFixed(2)};background:${PF_HUE[g.id]}"></i>`)}</div><div class="ppg-tags">${held.map((g) => html`<span class="ppg-tag">${dot(g.id)}${g.name} ${usdFmt(g.usd)}</span>`)}</div>`
       : empty ? html`<p class="ppg-big num">${usdFmt(0)}</p><p class="note">Nothing held yet.</p>`
@@ -2684,6 +3124,11 @@ function pfPageView() {
   };
   const go = (r, word) => (r.href ? html`<a class="ppg-go" href="${r.href}">${word}</a>` : r.open ? html`<button class="ppg-go" type="button" data-dash-open="${r.open}">${word}</button>` : '');
   const needs = [];
+  // Payments sent to this key, and its own that were never claimed: the front page's lines and presses.
+  if (S.key && LK.pub === S.key.pubHex) for (const [kind, act, word] of [['claim', 'claim', 'Claim'], ['refund', 'back', 'Take back']]) {
+    const ls = lockList(kind);
+    if (ls.length) needs.push(html`<div class="ppg-need hot"><span>${lockLine(ls, kind)}</span><button class="ppg-go" type="button" data-dash-do="${act}">${word}</button></div>`);
+  }
   for (const g of groups) for (const r of g.rows) {
     const dust = r.key === 'farm' && dashPx()?.tac && Number(r.v ?? 0n) / 1e18 * dashPx().tac < 1;
     if (r.live && !dust && typeof r.meta === 'string' && /to claim|^claim by/.test(r.meta)) needs.push(html`<div class="ppg-need hot"><span><b>${r.label}</b> · ${r.meta}</span>${go(r, 'Claim')}</div>`);
@@ -2729,7 +3174,7 @@ function secView() {
   if (spec) { hxPreset(spec, ''); if (ask) { HX.ask = true; paintHx(); } window.scrollTo(0, 0); }
   return true;
 }
-document.addEventListener('tacit:sec', () => { viewTitle(); if (SECV.hash !== location.hash) secView(); if (TACP.on && TPG_PATH.test(location.pathname) && !running('tac')) keep($('#sheet-tac'), render.tac); });
+document.addEventListener('tacit:sec', () => { hxHomePaint(); viewTitle(); if (SECV.hash !== location.hash) secView(); if (TACP.on && TPG_PATH.test(location.pathname) && !running('tac')) keep($('#sheet-tac'), render.tac); });
 document.addEventListener('click', (e) => {
   if (!SECV.hash || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   const a = e.target.closest?.('a[href^="#"]:not([data-link], [data-asset])'), h = a?.getAttribute('href').slice(1) || '', head = h.split('/')[0];
@@ -2740,6 +3185,7 @@ document.addEventListener('click', (e) => {
 function pfPageSet(on) {
   if (PFP.on === on) { if (on) paintPfPage(); return; }
   PFP.on = on;
+  hxHomePaint();
   if (on) document.documentElement.dataset.view = 'portfolio'; else delete document.documentElement.dataset.view;
   viewTitle();
   for (const a of $$('a[href="/#portfolio"]')) { if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
@@ -2751,6 +3197,8 @@ $('#ppg-body').onclick = (e) => {
   const a = e.target.closest('[data-pf-open]');
   if (a) { PFP.open = PFP.open === a.dataset.pfOpen ? null : a.dataset.pfOpen; paintPfPage(); return; }
   if (e.target.closest('[data-pf-act]')) return openAct();
+  const d = e.target.closest('[data-dash-do]');
+  if (d) return dashDo(d.dataset.dashDo);
   const b = e.target.closest('[data-dash-open]');
   if (!b) return;
   e.preventDefault(); e.stopPropagation();
@@ -2933,8 +3381,8 @@ const ALIAS = { bridge: ['tac', 'bridge'], private: ['eth', 'v1'], device: ['eth
   points: ['pts'], names: ['pts'], bitcoin: ['btc'], earn: ['farm'], lp: ['farm'], lock: ['borrow'], leaderboard: ['pts'] };
 const linkName = (sheet) => Object.keys(ALIAS).find((k) => ALIAS[k][0] === sheet && ALIAS[k][1] && ALIAS[k][1] === TAB[sheet]) || ({ btc: 'bitcoin', pts: 'points' }[sheet] ?? sheet);
 const VIEW = {
-  v1: { wrap: '', send: 'send', swap: 'swap', out: 'withdraw', btc: 'bitcoin' },
-  dev: { deposit: '', send: 'send', out: 'withdraw', receive: 'receive' },
+  v1: DEPOSITS_PAUSED ? { send: '', swap: 'swap', out: 'withdraw', btc: 'bitcoin' } : { wrap: '', send: 'send', swap: 'swap', out: 'withdraw', btc: 'bitcoin' },
+  dev: DEPOSITS_PAUSED ? { send: '', out: 'withdraw', receive: 'receive' } : { deposit: '', send: 'send', out: 'withdraw', receive: 'receive' },
   btc: { send: '', receive: 'receive', notes: 'notes' },
   pts: { all: '', day: 'today' },
   wallet: { add: '', out: 'send' },
@@ -2965,7 +3413,7 @@ const SUBLINK = {
   },
   usdt: {
     get: () => (US.mode === 'btc' ? ['bitcoin', ...(XSEG.cusdt === 'back' ? ['back'] : XSEG.cusdt === 'out' ? ['out'] : [])] : US.mode === 'out' ? ['withdraw'] : []),
-    set: (_, [p, side]) => { US.mode = p === 'bitcoin' ? 'btc' : p === 'withdraw' ? 'out' : 'wrap'; if (US.mode === 'btc' && (side === 'back' || side === 'out')) XSEG.cusdt = side; },
+    set: (_, [p, side]) => { US.mode = p === 'bitcoin' ? 'btc' : p === 'withdraw' || DEPOSITS_PAUSED ? 'out' : 'wrap'; if (US.mode === 'btc' && (side === 'back' || side === 'out')) XSEG.cusdt = side; },
   },
   borrow: {
     get: () => (BWB.open ? ['bitcoin', BWB.k, ...(XSEG[BWB.k] === 'back' ? ['back'] : [])] : []),
@@ -3085,7 +3533,23 @@ function paintBack(sheet) {
   else if (b.link) line.firstChild.addEventListener('click', () => { FARM.back = null; b.then?.(); });
   head.after(line);
 }
-function openSheet(name) {
+const walletSheetDialog = $('#sheet-wallet');
+const walletSheet = mountSheet(walletSheetDialog, { slide: true, dismissOnBackdrop: true });
+const walletSheetContent = walletSheetDialog.querySelector('.sheet-in');
+if ('ResizeObserver' in window) {
+  const fit = new ResizeObserver(() => {
+    walletSheetDialog.toggleAttribute('data-wallet-fits',
+      walletSheetDialog.clientHeight > 0 && walletSheetContent.scrollHeight <= walletSheetDialog.clientHeight + 1);
+  });
+  fit.observe(walletSheetDialog);
+  fit.observe(walletSheetContent);
+}
+walletSheetDialog.addEventListener('close', () => {
+  walletSheetDialog.getAnimations?.().find((animation) => animation.id === 'wallet-height')?.cancel();
+  const key = $('#ws-entry #ws-hex');
+  if (key) clearField(key);
+});
+function openSheet(name, event) {
   if (Object.hasOwn(CARD, name)) return toCard(name);
   if (Object.hasOwn(AWAY, name)) return goAway(name);
   const [sheet, tab] = Object.hasOwn(ALIAS, name) ? ALIAS[name] : [name];
@@ -3096,28 +3560,30 @@ function openSheet(name) {
   if (sheet === 'farm') FARM.back = null;
   for (const o of $$('dialog.sheet[open]:not(.layer)')) if (o !== d) o.close();
   if (tab && !running(sheet)) selectTab(sheet, tab);
-  if (render[sheet]) { if (running(sheet)) deferred.add(sheet); else keep(d, render[sheet]); }
-  if (!d.open) d.showModal();
-  if (sheet === 'wallet') signInSoon();
+  if (sheet === 'wallet' && !SHEET_CODE) loadWalletSheet();
+  else if (render[sheet]) { if (running(sheet)) deferred.add(sheet); else keep(d, render[sheet]); }
+  if (sheet === 'wallet') {
+    walletSheet.open(document.activeElement, { animate: event?.detail > 0 && matchMedia('(max-width: 640px)').matches });
+  } else if (!d.open) d.showModal();
   paintBack(sheet);
   paintSp();
   syncLink();
   load[sheet]?.().then(() => rerender(sheet)).catch(() => {});
 }
 function rerender(name) {
+  if (name === 'tac' && homeStakeActive()) {
+    if (running(name)) { deferred.add(name); return; }
+    if ($('#tpg-card', transactionDialog) && TAC_CODE) keep($('#tpg-card'), tcard);
+    return;
+  }
   const d = $(`#sheet-${name}`);
   if (!d || !shown(name) || !render[name]) return;
   if (running(name)) { deferred.add(name); return; }
   keep(d, render[name]);
   syncLink();
 }
-const backdropClose = (d) => {
-  let down = null;
-  d.addEventListener('pointerdown', (e) => { down = e.target; });
-  d.addEventListener('click', (e) => { const hit = e.target === d && down === d; down = null; if (hit) d.close(); });
-};
 for (const d of $$('dialog.sheet:not(.layer)')) {
-  backdropClose(d);
+  if (d !== walletSheetDialog) backdropClose(d);
   d.addEventListener('close', () => {
     for (const k of Object.keys(FLASH)) if (FLASH_OF[k] === d.id) delete FLASH[k];
     for (const k of Object.keys(KEPT)) delete KEPT[k];
@@ -3133,7 +3599,7 @@ $('#sheet-act').addEventListener('close', syncLink);
 backdropClose($('#sheet-prove'));
 $('#sheet-prove').addEventListener('close', () => { clearInterval(SP.timer); delete KEPT['sp-amt']; for (const k of Object.keys(FLASH)) if (FLASH_OF[k] === 'sheet-prove') delete FLASH[k]; syncLink(); });
 $('#asset-card').addEventListener('close', () => { assetOpen = null; syncLink(); });
-for (const b of $$('dialog [data-close]')) b.onclick = () => b.closest('dialog').close();
+for (const b of $$('dialog [data-close]:not([data-sheet-close])')) b.onclick = () => b.closest('dialog').close();
 $$('[data-open]').forEach((t) => t.onclick = (e) => { e.preventDefault(); openSheet(t.dataset.open); });
 const TABS = { eth: 'eth-mode', tac: 'tac-mode' };
 const TAB = { eth: 'v1', tac: 'home' };
@@ -3172,13 +3638,15 @@ function needKey(el, why, first) {
 }
 const SEG_NAME = { us: 'USDT', brm: 'Bridge direction', xseg: 'Bridge direction', bwbx: 'Asset', wal: 'Key address', wala: 'Asset', walc: 'Chain', v1: 'Tacit pool', swf: 'Swap from', swt: 'Swap for', chain: 'Chain', dev: 'On this device',
   dest: 'Withdraw to', sps: 'Pay with', btcm: 'Bitcoin', btca: 'Asset', plv: 'Leaderboard period', pfp: 'Share to withdraw', pfr: 'Withdraw as', pfm: 'Farm with' };
-const segSub = (name, cur, items) => html`<div class="seg sub" role="tablist"${SEG_NAME[name] ? html` aria-label="${SEG_NAME[name]}"` : ''}>${items.map(([k, label]) => html`<button type="button" role="tab" data-${name}="${k}" aria-selected="${k === cur}">${label}</button>`)}</div>`;
+const segSubAll = (name, cur, items) => html`<div class="seg sub" role="tablist"${SEG_NAME[name] ? html` aria-label="${SEG_NAME[name]}"` : ''}>${items.map(([k, label]) => html`<button type="button" role="tab" data-${name}="${k}" aria-selected="${k === cur}">${label}</button>`)}</div>`;
+const SEG_DEPOSIT = { v1: 'wrap', us: 'wrap', dev: 'deposit' };
+const segSub = (name, cur, items) => segSubAll(name, cur, DEPOSITS_PAUSED ? items.filter(([k]) => SEG_DEPOSIT[name] !== k) : items);
 function wireSub(el, name, set) { $$(`[data-${name}]`, el).forEach((b) => b.onclick = () => { if (!running(sheetOf(b))) { set(b.getAttribute(`data-${name}`)); syncLink(); } }); }
 
 const warmPool = (() => { let on = false; return () => { if (on) return; on = true; for (const u of WARM_MODULES) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u })); }; })();
 const getUx = lazy(async () => {
   warmPool();
-  const [{ makeConfidentialPoolUx, setExternalTacHolders }, dep] = await Promise.all([import('/confidential-pool-ux.js?cb=7400b130'), import('/confidential-deployments.js')]);
+  const [{ makeConfidentialPoolUx, setExternalTacHolders }, dep] = await Promise.all([import('/confidential-pool-ux.js?cb=92e8ccb2'), import('/confidential-deployments.js')]);
   dep.setActiveNetwork('mainnet');
   setExternalTacHolders(() => (S.wallet ? [S.wallet] : []));
   const ux = makeConfidentialPoolUx({ secp, keccak256: keccak_256, sha256, network: 'mainnet' });
@@ -3363,7 +3831,7 @@ async function finishDeposits(run, sheet, status, { self = false } = {}) {
   else { say(status, html`<span class="ok">Done. They are private now.</span>`); toast('Deposits made private'); }
 }
 
-const V1 = { mode: 'wrap' };
+const V1 = { mode: DEPOSITS_PAUSED ? 'send' : 'wrap' };
 async function scanIfNew() {
   if (!S.key) return null;
   if (P.scanning) return P.scanning;
@@ -4562,7 +5030,7 @@ function xoOut(el, status, a, side) {
 }
 
 const USDT_TOKEN = { address: '0xdac17f958d2ee523a2206206994597c13d831ec7', sym: 'USDT', dec: 6, permit2: true };
-const US = { mode: 'wrap', bal: null, at: 0, who: null, loading: null };
+const US = { mode: DEPOSITS_PAUSED ? 'out' : 'wrap', bal: null, at: 0, who: null, loading: null };
 const usdtOwner = (via = payer()) => (via === 'tacit' ? S.acct?.address : S.wallet || S.address) || null;
 function loadUsdtBal(force = false) {
   const who = usdtOwner();
@@ -5549,10 +6017,10 @@ async function usdtBackRows(t, arrives) {
       ['Then to take it out', ex.net > 0n ? `${fmt(ex.fee, 6, 2)} to the relay, ${fmt(ex.net, 6, 2)} out` : `${fmt(ex.floor, 6, 2)} to the relay, more than it holds: it stays private until gas is lower`]];
   } catch { return []; }
 }
-const DEV = { chain: DEVICE_CHAINS.find((c) => c.chainId === store.get('tacit-lite-device-chain')) || DEVICE_CHAINS[0], tok: null, mode: 'deposit', dest: 'addr', W: null, bal: null, key: null, quote: null, gq: {}, err: null, self: false };
+const DEV = { chain: DEVICE_CHAINS.find((c) => c.chainId === store.get('tacit-lite-device-chain')) || DEVICE_CHAINS[0], tok: null, mode: DEPOSITS_PAUSED ? 'send' : 'deposit', dest: 'addr', W: null, bal: null, key: null, quote: null, gq: {}, err: null, self: false };
 const getDeviceMods = lazy(async () => {
   const [zkm, wm, pm, pos] = await Promise.all([
-    import('/evm-pool-zk.js'), import('/evm-pool-wallet.js?cb=19e231ce'), import('/evm-pool-zk-prover.js?cb=00ff69c2'), import('/vendor/tacit-poseidon.min.js'),
+    import('/evm-pool-zk.js'), import('/evm-pool-wallet.js?cb=fed3dd7e'), import('/evm-pool-zk-prover.js?cb=00ff69c2'), import('/vendor/tacit-poseidon.min.js'),
   ]);
   const PO = { 2: pos.poseidon2, 3: pos.poseidon3, 4: pos.poseidon4, 5: pos.poseidon5, 7: pos.poseidon7 };
   return { zk: zkm.makeEvmPoolZk({ poseidon: (xs) => PO[xs.length](xs) }), ...wm, vkHash: pm.vkHash };
@@ -5630,7 +6098,7 @@ const PSW = { w: null, n: 0, wait: new Map(), q: Promise.resolve() };
 function pswWorker() {
   try {
     if (PSW.w) return PSW.w;
-    const w = PSW.w = new Worker('/evm-pool-sync-worker.js?cb=7d278956', { type: 'module' });
+    const w = PSW.w = new Worker('/evm-pool-sync-worker.js?cb=de71e4f7', { type: 'module' });
     w.onmessage = (e) => { const f = PSW.wait.get(e.data?.id); if (f) { if (!e.data.write && e.data.part == null) PSW.wait.delete(e.data.id); f(e.data); } };
     w.onerror = () => { for (const f of PSW.wait.values()) f({ ok: false }); PSW.wait.clear(); PSW.w = null; };
     return w;
@@ -6013,6 +6481,7 @@ async function canBatch() {
   return ['supported', 'ready'].includes(caps[at(1) ?? at(0)]?.atomic?.status);
 }
 async function sendBatch(calls, label, sent = () => {}) {
+  assertNotPausedDeposit(calls);
   await ensureChain(1);
   let id;
   try {
@@ -6381,6 +6850,10 @@ function loadTacPrice(force = false, book = false) {
 function paintPxs(v = TPX.v) {
   const el = $('#pxs');
   if (el) paintPx(el, v);
+  if (hxHomeOn()) {
+    paintHomePrices(v);
+    if (v) dashSoon();
+  }
 }
 const sig = (x, n = 3) => (x >= 1 ? nfmt({ maximumFractionDigits: 2 }).format(x) : nfmt({ maximumSignificantDigits: n, maximumFractionDigits: 20 }).format(x));
 const satsFmt = (n) => (n >= 100 ? Math.round(n).toLocaleString('en-US') : nfmt({ maximumFractionDigits: 1 }).format(n));
@@ -6715,7 +7188,7 @@ const FAST_OFF = 'tacit-fast-route-off-v1';
 try { const q = new URLSearchParams(location.search).get('fast'); if (q === '0') store.set(FAST_OFF, 1); else if (q === '1') store.set(FAST_OFF, null); } catch {}
 const fastOn = () => !store.get(FAST_OFF);
 const FASTR = { route: null, pub: null, fr: null, frP: null, offers: new Map(), slow: null, stop: null, recs: [], open: new Set() };
-const fastMods = lazy(() => Promise.all([import('/fast/route.js?cb=7da579ca'), import('/fast/wire.js?cb=e1991c0c'), fetch('/fast/lp.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => ({}))]));
+const fastMods = lazy(() => Promise.all([import('/fast/route.js?cb=7da579ca'), import('/fast/wire.js?cb=ae905463'), fetch('/fast/lp.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => ({}))]));
 const TF = { pub: null, sP: null, at: 0, p: null, offer: null, recs: [], stop: null, starting: false, sure: 0, say: '', open: new Set() };
 const TF_KEPT = (pub) => `tacit-fastbridge-teth-v1:mainnet:${pub}:`;
 function tfForget() { TF.stop?.(); Object.assign(TF, { pub: null, sP: null, at: 0, p: null, offer: null, recs: [], stop: null, starting: false, sure: 0, say: '' }); TF.open.clear(); }
@@ -7197,7 +7670,7 @@ async function tacPublicNow({ run, raw = '', status, line, sheet = 'tac', after 
     await Promise.allSettled([scanPrivate(true), loadTacHoldings(true)]); after();
   } catch (e) { run.fail(status, e); }
 }
-var TPOOL = { api: null, p: null, host: null, open: false, want: ['shield'], claim: null, at: 0 };
+var TPOOL = { api: null, p: null, host: null, open: false, want: [DEPOSITS_PAUSED ? 'send' : 'shield'], claim: null, at: 0 };
 function tacClaimOpen(payload) {
   TPOOL.claim = payload; TAB.tac = 'home';
   openSheet('tac');
@@ -8155,6 +8628,23 @@ const farmMark = (t) => LOGO[t] || (() => {
 })();
 const farmIcons = (p) => { const ts = String(p?.pair || '').split('/'); return (ts.includes('cETH') ? ['cETH', ts.find((t) => t !== 'cETH')] : ts).map(farmMark); };
 const pairName = (pair) => { const k = String(pair).split('/').map((x) => (x === 'cETH' ? 'tETH' : x)); if (k[1] === 'tETH') k.reverse(); return k.join(' / '); };
+// What a pool pair's coins can do once they are private notes again. Taking liquidity out ended on "private notes", and a person holding
+// cUSD notes had nowhere to go from there: the page's Swap tab trades one coin for the other inside the pool (cutting or combining notes
+// by itself), and its Send tab pays a coin out, to their own account as the public token or to anyone. The coin that is not tETH is the one
+// shown (tETH is what the other side of every pool is). A pair this does not know (SPX) says only the lead.
+const PAIR_KEY = { cETH: ['eth', 'tETH'], cUSD: ['cusd', 'cUSD'], cBTC: ['cbtc', 'cBTC'], TAC: ['tac', 'TAC'] };
+const takenOut = (pair, lead) => {
+  const [a, b] = String(pair).split('/').map((x) => PAIR_KEY[x]);
+  if (!a || !b) return lead;
+  const [from, to] = b[0] === 'eth' ? [a, b] : a[0] === 'eth' ? [b, a] : [a, b];
+  return html`${lead} <button class="link" type="button" data-hx-go="swap:${from[0]}:${to[0]}:private">Swap ${from[1]} to ${to[1]}</button> · <button class="link" type="button" data-hx-go="send:${from[0]}">Send or withdraw ${from[1]}</button>`;
+};
+document.addEventListener('click', (e) => {
+  const g = e.target.closest?.('[data-hx-go]');
+  if (!g) return;
+  e.preventDefault();
+  hxPreset(g.dataset.hxGo);
+});
 function farmLinkOf(it) {
   const p = (FARM.program?.pools || []).find((x) => it?.label === `Add ${pairName(x.pair)} liquidity and farm it`);
   return p ? `farm/private-${p.pid}` : null;
@@ -9828,7 +10318,7 @@ const dashId = () => (S.key || S.wallet ? `tacit-lite-dash-v1:${S.key?.pubHex ||
 const lastSeen = (key) => { const id = dashId(); return id ? big(store.get(id)?.v?.[key]?.v) : null; };
 const sharePct = (f) => (f * 100 < 0.1 ? 'under 0.1%' : pctFmt(f * 100));
 let dashQ = 0, dashSaveT = 0;
-function dashSoon() { if (!dashQ) dashQ = requestAnimationFrame(() => { dashQ = 0; paintDash(); hxSync(); if (TACP.on) rerender('tac'); }); }
+function dashSoon() { if (!dashQ) dashQ = requestAnimationFrame(() => { dashQ = 0; paintDash(); hxSync(); if (TACP.on || homeStakeActive()) rerender('tac'); }); }
 const noteVals = (g, scale = 1n) => (g?.notes ? g.notes.map((n) => BigInt(n.value) * scale).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0)) : null);
 function dashItems() {
   const k = S.key?.pubHex, s = k ? P.scan : null, scanErr = !!(k && !s && P.err), out = [];
@@ -10033,7 +10523,7 @@ function dashWorth(items) {
 const usdFmt = (n) => `$${n >= 1000 ? Math.round(n).toLocaleString('en-US') : n.toFixed(2)}`;
 const usdSmall = (n) => (n > 0 && n < 0.005 ? '<$0.01' : usdFmt(n));
 function paintDash() {
-  try { return paintDash0(); } finally { paintHints(); try { hxFinishPaint(); } catch { } }
+  try { return paintDash0(); } finally { hxHomePaint(); paintHints(); try { hxFinishPaint(); } catch { } }
 }
 function paintDash0() {
   const id = dashId(), sec = $('#dash');
@@ -10041,7 +10531,10 @@ function paintDash0() {
   if (DASH.id !== id) { if (!(id in DASH.bases)) DASH.bases[id] = store.get(id); Object.assign(DASH, { id, base: DASH.bases[id], cur: {} }); }
   const base = DASH.base?.v || {}, k = S.key?.pubHex;
   const items = dashItems().filter((it) => it.core || it.show || Number(base[it.key]?.v || 0) > 0);
-  const worth = id ? dashWorth(items) : null, tot = $('#hold-tot'), delta = {};
+  // A connected public wallet has a complete public portfolio even when its
+  // Tacit key is still locked. Do not leave the aggregate blank while the
+  // individual public rows are already priced.
+  const worth = dashWorth(items), delta = {};
   for (const it of items) {
     const raw = base[it.key]?.v, prev = it.noDelta || raw == null ? null : it.num ? (Number.isFinite(Number(raw)) ? Number(raw) : null) : big(raw);
     if (it.v != null && prev != null) {
@@ -10056,7 +10549,6 @@ function paintDash0() {
   if ($('#sheet-wallet').open) paintWalletBal();
   paintPortfolio();
   mount($('#dash-worth'), worth && worth.all > 0 ? html`≈ <b>${usdFmt(worth.all)}</b>${worth.priv > 0 ? html` · ${worth.priv >= worth.all * 0.999 ? 'all private' : `${usdFmt(worth.priv)} private`}` : ''}` : html``);
-  if (tot) { tot.hidden = !(worth && worth.all > 0); if (worth) tot.querySelector('b').textContent = usdFmt(worth.all); }
   const due = [];
   if (k) { const stuck = listed().filter((x) => x.self?.exit && selfWork(x)); if (stuck.length) due.push([stuck.length === 1 ? `${stuck[0].label} has been in line for a few minutes. You can send it now from ${your()}, with no relay fee.` : `${stuck.length} withdrawals have been in line for a few minutes. You can send them now from ${your()}, with no relay fee.`, 'act', 'See how']); }
   if (k && P.scan) for (const sheet of ['eth', 'tac', 'borrow', 'usdt']) { const ps = pendingFor(sheet); if (ps.some((p) => p.ticker)) due.push([waitingText(ps), sheet, 'Finish']); }
@@ -10128,7 +10620,7 @@ function paintDash0() {
     const n = window.tacitBridges?.().under || 0;
     if (n) due.push([n === 1 ? 'A bridge is under way in this browser. Open your Tacit wallet to follow it and send its next step.' : `${n} bridges are under way in this browser. Open your Tacit wallet to follow them and send their next steps.`, 'key', 'Open your Tacit wallet']);
   }
-  const dueHtml = html`${due.map(([t, go, label, href]) => html`<div class="callout${Array.isArray(go) ? ' claim' : ''}"><span>${t}</span>${Array.isArray(go) ? html`<span class="cl-do">${go.map(([g, l]) => html`<button class="btn ghost" type="button" data-dash-do="${g}">${l}</button>`)}</span>`
+  const dueHtml = html`${due.map(([t, go, label, href]) => html`<div class="callout${Array.isArray(go) ? ' claim' : ''}"><span class="dash-due-detail">${t}</span><span class="dash-due-masked">Wallet action needs attention.</span>${Array.isArray(go) ? html`<span class="cl-do">${go.map(([g, l]) => html`<button class="btn ghost" type="button" data-dash-do="${g}">${l}</button>`)}</span>`
     : href ? html`<a class="btn ghost" href="${href}" target="_blank" rel="noopener">${label}</a>`
     : String(go).startsWith('hop:') ? html`<button class="btn ghost" type="button" data-chainhop="${go.slice(4)}">${label}</button>`
     : label ? html`<button class="btn ghost" type="button" data-dash-do="${go}">${label}</button>` : html``}</div>`)}`.s;
@@ -10254,7 +10746,7 @@ function paintTape(d, rec) {
 }
 const refreshTape = () => Promise.all([readStats().catch(() => null), readRecent()]).then(([d, rec]) => paintTape(d, rec)).catch(() => {});
 
-const HX = { tab: 'swap', flow: 'shield', mode: 'swap', from: 'ether', pool: 'precision', lp: false, dir: 'in', send: 'eth', amt: '', rcpt: '', draft: null, seq: 0, q: null,
+const HX = { tab: 'swap', flow: DEPOSITS_PAUSED ? null : 'shield', mode: 'swap', from: 'ether', pool: 'precision', lp: false, dir: 'in', send: 'eth', amt: '', rcpt: '', draft: null, seq: 0, q: null,
   sf: 'ether', sd: 'defi', chain: 1, bm: 'cusd', bsrc: 'btc', bwr: '200', swq: 'to=USDC&private=to', ern: 'ether', br: 'btc' };
 const HX_SWQ0 = HX.swq;
 const HXM = { key: null, cb: null, amt: '', all: '' };
@@ -10282,8 +10774,9 @@ const spxPooled = () => xtOf(`xp${SPX_A}`)?.pooled === true;
 const hxViaKey = () => (hxBrTo(HX.br) === 'private' ? 'shield' : HX_SH[HX.br]?.priv ? 'withdraw' : null);
 const hxHeadKey = () => (HX.tab === 'swap' ? HX.flow || 'swap' : HX.tab === 'bridge' && HX.via && hxViaKey() ? hxViaKey() : HX.tab === 'bridge' || HX.tab === 'borrow' ? 'more' : HX.tab);
 const hxTabKey = () => (hxHeadKey() === 'withdraw' ? 'shield' : hxHeadKey());
-const hxTabWord = (k, word) => (k === 'shield' && hxHeadKey() === 'withdraw' ? 'Withdraw' : SPXP && k === 'more' ? 'Bridge' : word);
+const hxTabWord = (k, word) => (k === 'shield' && (DEPOSITS_PAUSED || hxHeadKey() === 'withdraw') ? 'Withdraw' : SPXP && k === 'more' ? 'Bridge' : word);
 function hxSetTab(k) {
+  if (DEPOSITS_PAUSED && k === 'shield') k = 'withdraw';
   HX.via = false;
   if (k === 'shield' || k === 'withdraw' || k === 'swap') { HX.tab = 'swap'; HX.flow = k === 'swap' ? null : k; }
   else if (k === 'more') HX.tab = HX.more || 'bridge';
@@ -10446,7 +10939,7 @@ function hxWalletBals(force = false) {
       HXWB.at = Date.now() - 60e3 + Math.min(3e3 * HXWB.miss, 15e3);
       if (HXWB.miss <= 6) setTimeout(() => { if (HXWB.who === who && S.address === who) hxWalletBals(); }, Math.min(3e3 * HXWB.miss, 15e3) + 50);
     })
-    .finally(() => { if (HXWB.who === who) HXWB.p = null; dashSoon(); try { chainWayPaint(); if (TACP.on) tcardQuoteSoon(); } catch { } });
+    .finally(() => { if (HXWB.who === who) HXWB.p = null; dashSoon(); try { chainWayPaint(); if (TACP.on || homeStakeActive()) tcardQuoteSoon(); } catch { } });
   dashSoon();
   return HXWB.p;
 }
@@ -10842,7 +11335,7 @@ async function hxChainInQuote(units) {
   if (!units) return { out: null, go, rc: [['Arrives', 'TAC on the Tacit chain'], ['Relay fee', 'out of it, shown next'], sees] };
   const t = await getUx(), held = S.key && P.scan && !P.scan.reading ? spendable('tac') : null, notes = freeNotes(P.scan?.tac?.notes);
   const exact = notes.some((x) => BigInt(x.value) === units), minFee = BigInt(await t.quoteOpFee('cTAC', exact ? 'unwrap' : 'sendunwrap')), fee = t.quoteUnwrapFee(units, 'cTAC', { minFee }).fee, least = feeFloor(t, 'cTAC', minFee);
-  const size = held == null || notes.some((x) => BigInt(x.value) >= units) ? 0n : BigInt(await t.quoteOpFee('cTAC', 'transfer'));
+  const size = !S.key || notes.some((x) => BigInt(x.value) >= units) ? 0n : BigInt(await t.quoteOpFee('cTAC', 'transfer'));
   const over = held != null && units + size > held, small = units <= fee;
   const q = !over && !small && S.key && chainOn() ? await chainQuote('shield', units - fee).catch(() => null) : null;
   if (chainOverCap(q, units - fee)) return { out: '—', go, warn: true, fee, line: chainCapLine(q.cap), rc: [] };
@@ -10856,7 +11349,7 @@ async function hxOutQuote(units) {
   const minFee = own ? 0n : await t.quoteOpFee('cETH', exitKind('eth', units));
   const fee = own ? 0n : t.quoteUnwrapFee(units, 'cETH', { minFee }).fee;
   const least = own ? 0n : feeFloor(t, 'cETH', minFee);
-  const size = own || held == null || notes.some((n) => BigInt(n.value) >= units) ? 0n : BigInt(await t.quoteOpFee('cETH', 'transfer'));
+  const size = own || !S.key || notes.some((n) => BigInt(n.value) >= units) ? 0n : BigInt(await t.quoteOpFee('cETH', 'transfer'));
   const over = held != null && units + size > held, small = units <= fee;
   return { out: over || small ? '—' : fmt(units - fee, 8, 6), go: 'Withdraw ETH', warn: over || small, fee,
     line: over ? feeRoom(units, size, held, P.scan?.eth.notes, (v) => `${fmt(v, 8, 6)} tETH`) || `You hold ${fmt(held, 8, 6)} tETH.`
@@ -10885,9 +11378,9 @@ async function hxSendQuote(units) {
   if (hxRcptKind() === 'eth') return hxSendOutQuote(units);
   const k = HX.send, [, unit, , dp] = hxSendOf(k), tk = POOL_TK[k], d8 = xtDec(k), show = (v) => `${fmt(v, d8, dp)} ${unit}`;
   const t = await getUx(), held = S.key && P.scan && !P.scan.reading ? spendable(k) : null, notes = freeNotes(P.scan?.[k]?.notes), exact = notes.some((n) => BigInt(n.value) === units);
-  const [split, claim] = await Promise.all([held != null && !exact && !ownNow(['transfer', 'stealthlock']) ? t.quoteOpFee(tk, 'transfer').then(BigInt) : 0n, t.quoteOpFee(tk, 'stealthclaim').then(BigInt)]);
+  const [split, claim] = await Promise.all([S.key && !exact && !ownNow(['transfer', 'stealthlock']) ? t.quoteOpFee(tk, 'transfer').then(BigInt) : 0n, t.quoteOpFee(tk, 'stealthclaim').then(BigInt)]);
   const over = held != null && units + split > held, small = units <= claim * 2n;
-  if (split && !over && !small) cutAhead(k, units, split);
+  if (split && held != null && !over && !small) cutAhead(k, units, split);
   else if (!over && !small) hxLockAhead(k, units);
   return { warn: over || small,
     line: over ? feeRoom(units, split, held, P.scan?.[k]?.notes, show, dp) || `You hold ${show(held)}.`
@@ -10898,14 +11391,24 @@ async function hxSendQuote(units) {
 }
 async function hxSendChainQuote(units) {
   chainWarm();
-  const out = hxRcptKind() === 'eth', held = chainHeld(), q = await chainQuote(out ? 'withdraw' : 'pay', units).catch(() => null), most = q?.most ?? held;
+  // a st:eth: meta-address, or an 0x address with the one-time toggle on, is a withdrawal to a fresh ERC-5564 address (stealth-withdraw.js)
+  const stealth = chainStealthExits() && (isStealthMeta(HX.rcpt) || (hxRcptKind() === 'eth' && !!HX.stealth));
+  const pq = stealth && !!HX.stealthPq && chainPqExits();
+  let qErr = null;
+  const out = hxRcptKind() === 'eth' || stealth, held = chainHeld(), q = await chainQuote(stealth ? (pq ? 'withdraw-stealth-pq' : 'withdraw-stealth') : out ? 'withdraw' : 'pay', units).catch((e) => { qErr = e; return null; }), most = q?.most ?? held;
+  // the leader this spend would go to does not announce stealth exits (the switch above reads the house leader's /state only): said before anything is proved
+  if (stealth && qErr?.noAnnounce) return { warn: true, line: qErr.message, rc: [] };
   const wait = CH.settling && held != null && units < held, over = most != null && units > most && !wait;
-  if (!over && !wait && units && HX.rcpt) chainAhead(HX.rcChain?.raw === HX.rcpt ? HX.rcChain.to : hxTo(), units);
+  // what the recipient must hold at the one-time address to move it into their Tacit balance (the leader's sweep fee and the chain's own come out of it): less than that waits there
+  const moveMin = stealth && q?.move && units ? (moveMinimumWei(q.move.sweepFee, q.move.minUnits) + STEALTH_UNIT - 1n) / STEALTH_UNIT : null;
+  const dust = !over && moveMin != null && BigInt(units) < moveMin, moveShown = moveMin != null ? (moveMin + 9_999n) / 10_000n * 10_000n : null;   // shown rounded UP to 4 places: sending the figure shown always clears the minimum
+  if (!over && !wait && units && HX.rcpt && !stealth) chainAhead(HX.rcChain?.raw === HX.rcpt ? HX.rcChain.to : hxTo(), units);
   return { warn: over, line: over ? (held != null && units <= held && most > 0n ? `With its fees, up to ${fmt(most, 8, 4)} TAC.` : `You hold ${fmt(held ?? 0n, 8, 4)} TAC on the Tacit chain.`)
     : wait && most != null && units > most ? 'Your last payment is settling: this one goes once it lands, in about a minute.' : '',
-    rc: over ? [] : [['They get', `${fmt(units, 8, 4)} TAC ${out ? 'at that address, public' : 'on the Tacit chain'}`],
+    rc: over ? [] : [['They get', `${fmt(units, 8, 4)} TAC ${stealth ? (pq ? 'at a post-quantum one-time address only they can open (ERC-8441 scheme 3); the amount is public' : 'at a one-time address only they can open; the amount is public') : out ? 'at that address, public' : 'on the Tacit chain'}`],
       chainFeeRow(q, out ? 'the exit fee, 0.1% and at least 0.002 TAC' : 'a pool share, at least 0.002 TAC') || ['Fees', out ? 'the exit fee and the leader’s fee' : 'a pool share and the leader’s fee'],
-      chainMergeRow(q), ['Proof', `on this device, ${chainProveSay()}`], out ? ['Sent out', 'by the leader once its block lands, no ETH from you'] : null, ...hxSendSees()],
+      chainMergeRow(q), ['Proof', `on this device, ${chainProveSay()}`], out ? ['Sent out', 'by the leader once its block lands, no ETH from you'] : null,
+      dust ? ['Heads up', `They need about ${fmt(moveShown, 8, 4)} TAC at the one-time address to move it into their Tacit balance: the leader’s fee and the chain’s come out of it. Sent below that, it waits there.`, 'warn'] : null, ...hxSendSees()],
     note: !over && q ? `Fees about ${fmt(q.holders + q.fee + (q.merge?.fee ?? 0n), 8, 4)} TAC.` : '' };
 }
 const hxLockAhead = (k = HX.send, units = hxUnits()) => {
@@ -10928,7 +11431,7 @@ async function hxSendOutQuote(units) {
   const k = HX.send, [, unit, , dp] = hxSendOf(k), tk = POOL_TK[k], as = { eth: 'ETH', tac: 'TAC', cusd: 'tacUSD', cbtc: 'tacBTC', rtac: 'wTAC' }[k] || xtOf(k)?.sym, d8 = xtDec(k), show = (v) => `${fmt(v, d8, dp)} ${unit}`;
   const t = await getUx(), own = ownNow(['sendunwrap', 'unwrap']), held = S.key && P.scan && !P.scan.reading ? spendable(k) : null, notes = freeNotes(P.scan?.[k]?.notes);
   const minFee = own ? 0n : await t.quoteOpFee(tk, exitKind(k, units)), fee = own ? 0n : t.quoteUnwrapFee(units, tk, { minFee }).fee, least = own ? 0n : feeFloor(t, tk, minFee);
-  const size = own || held == null || notes.some((n) => BigInt(n.value) >= units) ? 0n : BigInt(await t.quoteOpFee(tk, 'transfer'));
+  const size = own || !S.key || notes.some((n) => BigInt(n.value) >= units) ? 0n : BigInt(await t.quoteOpFee(tk, 'transfer'));
   const over = held != null && units + size > held, small = units <= fee;
   clearTimeout(EXIT_AHEAD.typing);
   const to = hxTo();
@@ -11065,6 +11568,11 @@ function hxRcptCheck() {
   }, full ? 450 : 900);
 }
 function hxRcptChain(raw, full, show) {
+  // a stealth meta-address (ERC-6538 scheme 1, st:eth:0x… or 0x + 132 hex): the exit goes to a fresh one-time address derived from it
+  if (isStealthMeta(raw)) {
+    try { parseStealthMeta(raw); } catch { return show(true, html`That stealth meta-address does not read. Copy it again, whole.`); }
+    return show(false, html`Stealth meta-address · leaves the Tacit chain at a fresh one-time address only they can open (ERC-5564): the amount is seen, not who receives it`);
+  }
   if (/\.(eth|wei|gwei)$/i.test(raw)) {
     hxRcT = setTimeout(async () => {
       const my = hxRcSeq, r = await resolveToM(raw).catch(() => null), lanes = r?.address ? tacitLanes(r.address) : null;
@@ -11912,6 +12420,7 @@ function hxPreset(spec, amt, inCard = false, route = null, lp = false) {
   if (amt != null && !bare && HX.tab !== 'swap') { HX.amt = amt; HX.max = false; }
   paintHx();
   if (inCard) { if (HX.tab === 'swap') SWC.card?.focus(); else $('#hx-amt')?.focus(); return; }
+  if (hxHomeRequest()) return;
   const card = $('#hx'), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   card.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'center' });
   if (!calm) card.animate([{ outline: '2px solid var(--orange)', outlineOffset: '2px' }, { outline: '2px solid transparent', outlineOffset: '12px' }], { duration: 1100, easing: 'ease-out' });
@@ -12711,7 +13220,7 @@ const hxChainMarks = () => {
   const names = DEVICE_CHAINS.map((c) => chainFull(c.chainId)).join(', ');
   return DEVICE_CHAINS.length > 1 ? html`<span class="cm" role="img" aria-label="${names}" title="${names}">${DEVICE_CHAINS.map((c) => html`<svg class="tk" aria-hidden="true"><use href="#${CHAIN_MARK[c.chainId] || 'c-eth'}"/></svg>`)}</span>` : names;
 };
-function hxPick(sel, opener) {
+function hxPick(sel, opener, animate = false) {
   const card = $('#hx'), panel = $('#hx-panel');
   card.__pkClose?.();
   const os = [...sel.options];
@@ -12746,7 +13255,10 @@ function hxPick(sel, opener) {
   const kindBtn = (p) => html`<button type="button" role="radio" data-kind="${p}" aria-checked="${String(p === kind)}" tabindex="${p === kind ? 0 : -1}" title="${HX_KIND[p].tip}">${p === 'wallet' ? HX_WALLET_MARK : p === 'bitcoin' ? html`<svg class="tk" aria-hidden="true"><use href="#c-btc"/></svg>` : html`<span class="lock" aria-hidden="true"></span>`}${HX_PLACE[p]}</button>`;
   box.innerHTML = html`<div class="pk-s" role="dialog" aria-modal="true" aria-label="${title}"><div class="pk-h"><b>${title}</b><button type="button" class="pk-x" aria-label="Close">×</button></div>${tabbed ? html`<div class="pk-kind" role="radiogroup" aria-label="Where it is held">${kinds.map(kindBtn)}</div>` : ''}<div class="pk-l">${rows}</div></div>`.s;
   panel.append(box);
-  {
+  const id = sel.id, back = () => $(`[data-pk="${id}"]`)?.focus({ preventScroll: !!drawer });
+  const dismiss = () => { close(); back(); };
+  const drawer = mountMobilePicker(box, { animate, onDismiss: dismiss });
+  if (!drawer) {
     const sheet = box.firstElementChild, around = box.getBoundingClientRect();
     if (around.bottom > innerHeight || around.top < 0) {
       const most = `${Math.round(Math.min(innerHeight * .8, around.height * .92))}px`;
@@ -12756,7 +13268,6 @@ function hxPick(sel, opener) {
       sheet.style.marginTop = `${Math.round(Math.max(0, Math.min(around.height - tall, Math.max(wanted, 8) - around.top)))}px`;
     }
   }
-  const id = sel.id, back = () => $(`[data-pk="${id}"]`)?.focus();
   const applyKind = (p) => {
     kind = p;
     for (const el of $$('.pk-l [data-kind]', box)) el.hidden = el.dataset.kind !== p;
@@ -12765,6 +13276,7 @@ function hxPick(sel, opener) {
   };
   const onKey = (e) => {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); back(); return; }
+    if (drawer?.exiting) { e.preventDefault(); e.stopPropagation(); return; }
     const rows = $$('.pk-r', box).filter((b) => !b.hidden), on = box.querySelector('.pk-kind [aria-checked="true"]'), all = [$('.pk-x', box), ...(on ? [on] : []), ...rows];
     const i = all.indexOf(document.activeElement), r = rows.indexOf(document.activeElement);
     if (e.key === 'Tab') { e.preventDefault(); all[(i + (e.shiftKey ? -1 : 1) + all.length) % all.length].focus(); return; }
@@ -12776,7 +13288,7 @@ function hxPick(sel, opener) {
     if (j != null) { e.preventDefault(); rows[(j + rows.length) % rows.length].focus(); }
   };
   const away = (e) => { if (!card.contains(e.target)) close(); };
-  const close = () => { box.remove(); document.removeEventListener('keydown', onKey, true); document.removeEventListener('pointerdown', away, true); if (card.__pkClose === close) { card.__pkClose = null; card.__pkBals = null; } };
+  const close = () => { drawer?.release(); box.remove(); document.removeEventListener('keydown', onKey, true); document.removeEventListener('pointerdown', away, true); if (card.__pkClose === close) { card.__pkClose = null; card.__pkBals = null; } };
   card.__pkClose = close;
   card.__pkBals = () => {
     if (sel.id === 'hx-to') return;
@@ -12789,15 +13301,20 @@ function hxPick(sel, opener) {
   if (sel.id !== 'hx-to') hxWarmBals(os.map((o) => o.value));
   document.addEventListener('keydown', onKey, true); document.addEventListener('pointerdown', away, true);
   box.onclick = (e) => {
+    if (drawer?.exiting) return;
     const k = e.target.closest('.pk-kind [data-kind]');
     if (k) { applyKind(k.dataset.kind); return; }
     const r = e.target.closest('.pk-r');
     if (r) { close(); if (sel.value !== r.dataset.v) { sel.value = r.dataset.v; sel.dispatchEvent(new Event('change')); } back(); return; }
-    if (e.target === box || e.target.closest('.pk-x')) { close(); back(); }
+    if (e.target === box || e.target.closest('.pk-x')) {
+      if (drawer) drawer.dismiss(e, dismiss);
+      else dismiss();
+    }
   };
   const now = box.querySelector('.pk-r[aria-current="true"]:not([hidden])') || box.querySelector('.pk-r:not([hidden])');
   if (tabbed && now) { const l = $('.pk-l', box); if (now.offsetTop - l.offsetTop > l.clientHeight * .6) l.scrollTop = now.offsetTop - l.offsetTop - l.clientHeight / 3; }
-  now?.focus({ preventScroll: true });
+  if (drawer) drawer.focus(now);
+  else now?.focus({ preventScroll: true });
 }
 function hxPrivOut() {
   const m = HX.mode;
@@ -13443,7 +13960,7 @@ function chainAcctKind(who) {
     const code = strip(c || '');
     if (!code || code.startsWith('ef0100')) return;
     CHAIN_NO_PERMIT.add(a);
-    try { HX.q = null; hxQuote(); if (TACP.on) tcardQuoteSoon(); } catch { }
+    try { HX.q = null; hxQuote(); if (TACP.on || homeStakeActive()) tcardQuoteSoon(); } catch { }
   }, () => { CHAIN_KIND.delete(a); });
 }
 const chainWrapWarm = () => { if (!S.key || Date.now() - (CH.wrapWarm || 0) < 60e3) return; CH.wrapWarm = Date.now(); getUx().then((t) => t.warmWrapLogs?.({ ticker: 'TAC' })).catch(() => {}); };
@@ -13496,11 +14013,11 @@ async function chainShieldInbox(run, c, s, units, held, st, way = hxChainWay(), 
       const own = way === 'own', sweepFee = own ? 0n : BigInt(s.sweepFee ?? 0n), value = s.permitValue(sweepFee);
       const shown = !own && CHAIN_SWEEP.at ? (CHAIN_SWEEP.v ?? 0n) : null;
       if (shown != null && sweepFee > shown + shown / 5n + E10) {
-        CHAIN_SWEEP.at = 0; try { HX.q = null; hxQuote(); if (TACP.on) tcardQuoteSoon(); } catch { }
+        CHAIN_SWEEP.at = 0; try { HX.q = null; hxQuote(); if (TACP.on || homeStakeActive()) tcardQuoteSoon(); } catch { }
         throw chainSaid(`The leader’s fee is now ${fmt(sweepFee, 18, 4)} TAC, up from ${fmt(shown, 18, 4)} (it follows Ethereum’s gas). Check the quote and press again.`);
       }
       if (held != null && value > held) {
-        CHAIN_SWEEP.at = 0; try { HX.q = null; hxQuote(); if (TACP.on) tcardQuoteSoon(); } catch { }
+        CHAIN_SWEEP.at = 0; try { HX.q = null; hxQuote(); if (TACP.on || homeStakeActive()) tcardQuoteSoon(); } catch { }
         const fits = held > sweepFee ? held - sweepFee : 0n;
         throw chainSaid(own ? `More than the ${fmt(held, 18, 4)} TAC in ${your(via)}.`
           : fits ? `The leader’s fee is ${fmt(sweepFee, 18, 4)} TAC now (it follows Ethereum’s gas), so up to ${fmt(fits, 18, 4)} TAC fits in ${your(via)}. Press Max${hxChainEth() ? ', or pay the gas in ETH: no fee' : ''}.`
@@ -13512,7 +14029,7 @@ async function chainShieldInbox(run, c, s, units, held, st, way = hxChainWay(), 
       catch (e) {
         if (!permitUnsupported(e)) throw e;
         CHAIN_NO_PERMIT.add(owner.toLowerCase());
-        try { HX.q = null; hxQuote(); if (TACP.on) tcardQuoteSoon(); } catch { }
+        try { HX.q = null; hxQuote(); if (TACP.on || homeStakeActive()) tcardQuoteSoon(); } catch { }
         if (!hxChainEth()) throw chainSaid(`${via === 'tacit' ? 'This key’s address' : 'Your wallet'} cannot sign a permit. With a little ETH in it, the TAC goes in as one transaction.`);
         way = 'tx';
         phase?.('transfer');
@@ -13713,7 +14230,7 @@ function chainShieldTail(st, lead, arrives, hash, landing, was, after, done = ()
   });
 }
 const chainAheadKey = (raw, units) => `${S.key?.pubHex}|${String(raw).trim().toLowerCase()}|${units}`;
-const chainWarm = () => { if (!CHA.warmed && chainOn() && S.key) { CHA.warmed = true; chainClient().then((c) => c.warm?.()).catch(() => { CHA.warmed = false; }); } };
+const chainWarm = () => { chainPqWarm(); if (!CHA.warmed && chainOn() && S.key) { CHA.warmed = true; chainClient().then((c) => c.warm?.()).catch(() => { CHA.warmed = false; }); } };
 function chainAhead(raw, units) {
   chainWarm();
   if (!chainOn() || !S.key || !units || !raw) return;
@@ -13848,6 +14365,22 @@ async function chainPayRun(run, st, units, raw, { status = () => st, clear = nul
   run.go({ label: `Send ${fmt(units, 8, 4)} TAC on the Tacit chain`, status, clear });
   let bar = () => {};
   try {
+    // Stealth exit: the "one-time address" toggle with an 0x address (its ERC-6538 meta-address), or a st:eth: meta-address typed in. The exit
+    // goes to a fresh ERC-5564 address only they can open (stealth-withdraw.js); nothing is proved ahead for it, as the address is new each time.
+    if (chainStealthExits() && (isStealthMeta(raw) || (/^0x[0-9a-fA-F]{40}$/.test(raw) && HX.stealth))) {
+      const c = await chainClient();
+      if (!isStealthMeta(raw)) chainNotTo(raw);
+      const pq = !!HX.stealthPq && chainPqExits();
+      bar(); say(st, pq ? 'Looking up their post-quantum stealth address, then proving it on this device…' : 'Looking up their stealth address, then proving it on this device…'); bar = proveBar(st, CHAIN_PROVE_S);
+      const { landing } = await chainHanded((o) => c.withdrawStealth(raw, units, pq ? { ...o, pq: true } : o), st, () => bar(), run.to?.label);
+      bar();
+      sent(st, html`<span class="ok">Sent.</span> ${fmt(units, 8, 4)} TAC to a one-time address for <span class="mono">${viewAddr(isStealthMeta(raw) ? raw.replace(/^st:eth:/i, '').slice(0, 42) : raw, 8)}</span>, announced and paid out there by the leader. The amount and time stay public.`, landing, raw);
+      toast('Sent from the Tacit chain to a one-time address');
+      clear?.();
+      chainScan(true);
+      after?.();
+      return;
+    }
     if (/^0x[0-9a-fA-F]{40}$/.test(raw)) {
       const c = await chainClient();
       chainNotTo(raw);
@@ -14654,7 +15187,14 @@ function swcKey() {
   if (S.key) return Promise.resolve();
   return new Promise((ok, no) => {
     const d = $('#sheet-wallet'), w = { ok: () => { done(); if (d.open) d.close(); ok(); } };
-    const shut = () => { if (!S.key) { done(); no(Object.assign(new Error('Cancelled.'), { unlockCancelled: true })); } };
+    const resumeCard = hxHomePhone() && !HMH.requested;
+    if (resumeCard) hxHomeRequest();
+    const shut = () => {
+      if (S.key) return;
+      if (resumeCard) HMH.requested = false;
+      done();
+      no(Object.assign(new Error('Cancelled.'), { unlockCancelled: true }));
+    };
     const done = () => { SWC.keyw.delete(w); d.removeEventListener('close', shut); };
     SWC.keyw.add(w); d.addEventListener('close', shut);
     openSheet('wallet');
@@ -14676,7 +15216,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=56f9af45').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=79937f1b').catch((e) => { SWC.p = null; throw e; }));
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
 const LBT = { p: null, at: 0 };
 const lbToday = () => {
@@ -14731,6 +15271,7 @@ function hxHeadSync() {
   hxWhereSync(); hxLeadPaint();
 }
 function hxLeadPaint() {
+  hxHomeTitle();
   const el = $('#hx-lead');
   if (!el) return;
   const hk = hxHeadKey(), br = HX.tab === 'bridge', mk = HX.tab === 'swap' && chainOn() ? HXM.key : null;
@@ -14798,6 +15339,392 @@ function hxSwap() {
     if (HX.tab === 'swap') put();
   }, () => { const s = $('#hx-swap'); if (s && !SWC.el) mount(s, html`<p class="hx-q warn">The swap could not be loaded. <a href="${location.pathname + location.search}">Try again →</a></p>`); });
 }
+
+const HMH = { home: $('#mobile-home'), phone: matchMedia('(max-width: 640px)'), requested: false, balancePub: null, balanceHidden: false };
+const hxHomePhone = () => HMH.home && HMH.phone.matches && location.pathname === '/' && !document.documentElement.hasAttribute('data-sec') && !PFP.on && !TACP.on;
+const hxHomeOn = () => hxHomePhone() && !!S.key;
+const transactionDialog = $('#mobile-transaction');
+const homeLauncher = $('#mh-action-menu');
+const homeTransactionBack = $('[data-mh-back]', transactionDialog);
+let homeLauncherTrigger;
+const homeStakeActive = () => transactionDialog.open && transactionDialog.hasAttribute('data-home-stake');
+const homeStakeStatus = $('#mh-stake-status');
+let homeStakeSession = 0;
+function homeStakeRestore() {
+  homeStakeSession++;
+  transactionDialog.removeAttribute('data-home-stake');
+  homeStakeStatus.hidden = true;
+  const card = $('#tpg-card', transactionDialog);
+  if (card) $('#tpg-side').append(card);
+}
+async function homeStakeLoad() {
+  const session = ++homeStakeSession;
+  homeStakeStatus.textContent = 'Loading TAC staking…';
+  homeStakeStatus.hidden = false;
+  try {
+    await tacReady();
+    if (session !== homeStakeSession || !homeStakeActive()) return;
+    if (!chainOn()) throw new Error('Tacit chain unavailable');
+    transactionDialog.append($('#tpg-card'));
+    openHomeStake();
+    homeStakeStatus.hidden = true;
+  } catch {
+    if (session !== homeStakeSession || !homeStakeActive()) return;
+    mount(homeStakeStatus, html`TAC staking is unavailable here. <a class="link" href="/tac/?v=stake&amp;in=tac#private">Open the Stake page</a>`);
+  }
+}
+const homeTransaction = mountSheet(transactionDialog, {
+  slide: true,
+  beforeOpen(trigger) {
+    homeLauncher.hidden = trigger?.dataset.mhMode !== 'more';
+    transactionDialog.toggleAttribute('data-home-more', !homeLauncher.hidden);
+    const stake = trigger?.dataset.mhMode === 'stake';
+    transactionDialog.toggleAttribute('data-home-stake', stake);
+    if (!stake) transactionDialog.append($('#hx'), $('#hx-fback'));
+    hxHomeTitle();
+  },
+  onClose() {
+    HMH.requested = false;
+    if (transactionDialog.hasAttribute('data-home-stake')) homeStakeRestore();
+    else {
+      $('#hx').__pkClose?.();
+      SWC.card?.closePicker();
+      $('.hero-t').after($('#hx'), $('#hx-fback'));
+    }
+    homeLauncher.hidden = true;
+    homeLauncherTrigger = null;
+    transactionDialog.removeAttribute('data-home-more');
+    hxHomeTitle();
+  },
+  canRestoreFocus: hxHomeOn,
+});
+const homeBreakdown = mountSheet($('#mh-portfolio-sheet'), {
+  dismissOnBackdrop: true,
+  slide: true,
+  onClose() {
+    const body = $('#mh-portfolio-body');
+    body.replaceChildren();
+    body.__view = '';
+  },
+  canRestoreFocus: hxHomeOn,
+});
+function hxHomeTitle() {
+  const head = hxHeadKey(), mode = head === 'more' ? HX.tab : head;
+  const title = $('#mh-mode-title');
+  const label = transactionDialog.hasAttribute('data-home-stake') ? 'Stake TAC' : homeLauncher.hidden ? mode[0].toUpperCase() + mode.slice(1) : 'More';
+  if (title.textContent !== label) title.textContent = label;
+  homeTransactionBack.hidden = !homeLauncher.hidden || !transactionDialog.hasAttribute('data-home-more');
+  const panel = $('#hx-panel');
+  if (transactionDialog.contains(panel)) {
+    panel.removeAttribute('role');
+    panel.removeAttribute('aria-labelledby');
+  } else if (panel && !panel.hasAttribute('role')) {
+    panel.setAttribute('role', 'tabpanel');
+    panel.setAttribute('aria-labelledby', `hx-tab-${head === 'more' ? mode : hxTabKey()}`);
+  }
+}
+function hxHomeShowLauncher() {
+  homeLauncher.hidden = false;
+  for (const [mode, description, due] of [
+    ['bridge', 'A bridge waits for you', (window.tacitBridges?.().needs || 0) > 0],
+    ['borrow', 'A step of your lock waits for you', hxBwDue()],
+  ]) {
+    const button = $(`[data-mh-launch="${mode}"]`, homeLauncher);
+    button.toggleAttribute('data-due', !!due);
+    if (due) button.setAttribute('aria-description', description);
+    else button.removeAttribute('aria-description');
+  }
+  transactionDialog.scrollTop = 0;
+  hxHomeTitle();
+}
+function hxHomeOpen(opener, animate = false) {
+  if (!hxHomeOn()) return;
+  if (!opener && homeStakeActive()) {
+    homeStakeRestore();
+    transactionDialog.append($('#hx'), $('#hx-fback'));
+    transactionDialog.scrollTop = 0;
+    hxHomeTitle();
+    $('#mh-mode-title').focus();
+    return;
+  }
+  if (!opener && homeTransaction.isOpen && !homeLauncher.hidden) {
+    homeLauncher.hidden = true;
+    hxHomeTitle();
+    $('#mh-mode-title').focus();
+    return;
+  }
+  if (homeTransaction.open(opener || $('[data-mh-mode="swap"]', HMH.home), { animate })) {
+    if (homeStakeActive()) homeStakeLoad();
+    else if (!homeLauncher.hidden) hxHomeShowLauncher();
+  }
+}
+function hxHomeRequest() {
+  if (!hxHomePhone()) return false;
+  HMH.requested = true;
+  if (!hxHomeOn()) return false;
+  hxHomeOpen(null);
+  return true;
+}
+function mobilePortfolioSummary() {
+  const groups = DASH.id === dashId() ? DASH.groups : null;
+  const held = pfHeldGroups(groups || []).sort((a, b) => b.usd - a.usd);
+  const total = held.reduce((sum, group) => sum + group.usd, 0);
+  const pub = S.key.pubHex;
+  const scanned = !!P.scan && !P.scan.partial && !P.scan.reading && !P.scan.cbtcUnread;
+  const payIds = [...DEVICE_CHAINS.map((c) => c.chainId), ...TOKEN_POOLS.map((p) => p.slug)];
+  const who = [...new Set([S.wallet, S.acct?.address].filter(Boolean).map((a) => a.toLowerCase()))].join();
+  const read = {
+    private: scanned,
+    pay: payIds.every((id) => devBal(id, pub) != null && !devBehind(id, pub)),
+    lp: scanned && Array.isArray(FARM.positions ?? P.scan?.farmPositions) && (!S.address || FARM.precision?.who === S.address),
+    public: !who || (TACB.who === who && TACB.erc != null && PUBX.who === who),
+    bitcoin: BTC.pub === pub && BTC.got === 3 && !BTC.part && !BTC.unread,
+  };
+  const categories = PLACES.filter(([id]) => PF_HUE[id]).map(([id, name]) => {
+    const group = groups?.find((g) => g.id === id);
+    const unknown = !groups || !read[id] || group?.rows.some((row) => row.v == null || (row.v > 0n && row.usd == null));
+    const usd = group?.usd > 0 ? group.usd : unknown ? null : 0;
+    return { id, name, usd, unknown };
+  });
+  const partial = categories.some((category) => category.unknown);
+  const amount = total > 0 || !partial ? usdSmall(total) : '—';
+  return { held, total, categories, partial, amount };
+}
+function paintHeaderTotal(summary) {
+  const button = $('#hold-tot');
+  const worth = DASH.id === dashId() ? DASH.worth : null;
+  const masked = !!summary && HMH.balanceHidden;
+  button.hidden = !summary && !(worth?.all > 0);
+  document.documentElement.toggleAttribute('data-wallet-masked', masked);
+  $('b', button).textContent = masked ? '****' : summary?.amount ?? (worth ? usdFmt(worth.all) : '—');
+  if (masked) button.setAttribute('aria-label', 'Total balance hidden, open Portfolio');
+  else button.removeAttribute('aria-label');
+}
+function hxHomePortfolioPaint({ held, total, categories, partial, amount } = mobilePortfolioSummary()) {
+  const badge = $('#mh-portfolio-badge'), value = $('#mh-portfolio-value');
+  const shownAmount = HMH.balanceHidden ? '****' : amount;
+  value.toggleAttribute('data-masked', HMH.balanceHidden);
+  const label = $('span', value);
+  if (label.textContent !== shownAmount) label.textContent = shownAmount;
+  value.setAttribute('aria-label', HMH.balanceHidden ? 'Show total balance' : `Hide total balance, ${amount === '—' ? 'unavailable' : amount}`);
+  const shareText = (usd) => {
+    const share = usd > 0 ? usd / total * 100 : 0;
+    return share > 0 && share < 0.1 ? '<0.1%' : `${Number(share.toFixed(1))}%`;
+  };
+  const lead = HMH.balanceHidden ? null : held.find((group) => group.id === 'private') || held[0];
+  const caption = lead ? `${lead.name} ${shareText(lead.usd)}` : 'Balance breakdown';
+  const badgeLabel = $('.mh-portfolio-caption', badge);
+  if (badgeLabel.textContent !== caption) badgeLabel.textContent = caption;
+  badge.setAttribute('aria-label', lead ? `Portfolio balance breakdown, ${caption}` : 'Portfolio balance breakdown');
+
+  let end = 0;
+  const stops = HMH.balanceHidden ? [] : held.map((group, i) => {
+    const start = end;
+    end = i === held.length - 1 ? 100 : end + (group.usd / total) * 100;
+    return `${PF_HUE[group.id]} ${start}% ${end}%`;
+  });
+  const ring = $('.mh-portfolio-ring', badge);
+  ring.toggleAttribute('data-empty', !stops.length);
+  ring.style.background = stops.length ? `conic-gradient(${stops.join(', ')})` : '';
+  if (!homeBreakdown.isOpen) return;
+
+  const body = $('#mh-portfolio-body');
+  const view = html`
+    ${partial ? html`<p class="note">${total > 0 ? 'Some balances or prices are unavailable.' : 'Portfolio estimate unavailable.'}</p>` : ''}
+    <ul class="mh-portfolio-list">${categories.map((category) => html`<li class="mh-detail">
+      <span class="mh-portfolio-group"><i style="background:${PF_HUE[category.id]}" aria-hidden="true"></i><span>${category.name}</span></span>
+      <span>${HMH.balanceHidden ? html`<b aria-label="Balance hidden">****</b>`
+        : category.usd == null ? html`<b aria-label="Unavailable">—</b>`
+        : html`<b>${usdSmall(category.usd)}</b><small class="mh-muted">${shareText(category.usd)}</small>`}</span>
+    </li>`)}</ul>`;
+  if (body.__view !== view.s) { body.__view = view.s; mount(body, view); }
+}
+function homeShieldShare(asset) {
+  if (asset.v == null || asset.v <= 0n || asset.rows.some((r) => r.err)) return '';
+  const shielded = asset.rows.reduce((total, row) => {
+    return row.place === 'private' || row.place === 'pay'
+      ? total + row.v * 10n ** BigInt(asset.dec - (row.dec ?? 18))
+      : total;
+  }, 0n);
+  if (shielded <= 0n) return '';
+  const share = shielded * 100n / asset.v;
+  const label = share === 0n ? '<1%' : `${share}%`;
+  return html`<span class="mh-shield-share" title="Share held in Private and Pay pools">
+    <svg class="mh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 4 2 7 7 10 5-3 7-6 7-10V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></svg>
+    <span>${label}<span class="sr"> shielded</span></span>
+  </span>`;
+}
+function paintHomeHoldings() {
+  const list = $('#mh-holdings');
+  const groups = S.key && DASH.id === dashId() ? DASH.groups : null;
+  const masked = HMH.balanceHidden;
+  const assets = byAsset(groups, { kind: dashKind }).assets.filter((a) => a.rows.some((r) => r.v > 0n));
+  const mask = html`<span aria-label="Balance hidden">****</span>`;
+  const view = html`${assets.map((a) => {
+    const rounded = a.v == null ? null : fmt(a.v, a.dec, a.max);
+    const amount = rounded === '0' && a.v > 0n ? fmt(a.v, a.dec, a.dec) : rounded;
+    const icon = a.id === 'eth' ? icoHtml('tk-teth') : pfMark(a);
+    return html`<li><a href="/#portfolio" data-link="portfolio" data-mh-holding="${a.id}">
+      <span class="ppg-ic">${icon}</span>
+      <span class="mh-asset-copy"><b>${a.name}</b><small class="mh-muted mh-asset-quantity">${masked ? mask
+        : amount == null ? html`<span title="Balance unavailable">—</span>`
+        : html`<span>${amount} ${a.name}</span>${homeShieldShare(a)}`}</small></span>
+      <span class="mh-asset-value">${masked ? mask
+        : a.usd == null ? html`<span class="mh-muted" title="USD value unavailable">—</span>` : usdSmall(a.usd)}</span>
+    </a></li>`;
+  })}`;
+  if (list.__view !== view.s) {
+    const focused = list.contains(document.activeElement) ? document.activeElement.dataset.mhHolding : null;
+    list.__view = view.s;
+    mount(list, view);
+    if (focused) (list.querySelector(`[data-mh-holding="${CSS.escape(focused)}"]`) || $('#mh-assets')).focus({ preventScroll: true });
+  }
+  list.hidden = !assets.length;
+  $('#mh-market').hidden = !!assets.length;
+}
+function paintHomePrices(v = TPX.v) {
+  const saved = v ? null : store.get(PXS_KEY);
+  const prices = pxUsd(v ?? (Date.now() - (saved?.at ?? 0) < PXS_MS ? saved.v : null));
+  for (const price of $$('[data-mh-price]', HMH.home)) {
+    const asset = price.dataset.mhPrice, usd = prices[asset];
+    const known = Number.isFinite(usd) && usd > 0;
+    const text = !known ? '—' : asset === 'tac' && usd < 1 ? '$' + usd.toFixed(3) : usdFmt(usd);
+    if (price.textContent !== text) price.textContent = text;
+    if (known) price.removeAttribute('title');
+    else price.title = 'Price unavailable';
+  }
+}
+function hxHomePaint() {
+  if (!HMH.home) return;
+  const depositRow = $('#mh-deposits');
+  const on = hxHomeOn(), was = !HMH.home.hidden;
+  const pub = S.key?.pubHex ?? null;
+  if (pub !== HMH.balancePub) {
+    HMH.balancePub = pub;
+    HMH.balanceHidden = !!pub && walletMasked(pub);
+  }
+  HMH.home.hidden = !on;
+  document.documentElement.classList.toggle('mobile-home', on);
+  const summary = S.key && HMH.phone.matches && !SPXP ? mobilePortfolioSummary() : null;
+  paintHeaderTotal(summary);
+  if (!on) {
+    homeBreakdown.close();
+    if (!S.key) {
+      homeActivity?.update(null);
+      homeActivityPub = null;
+      paintHomeHoldings();
+      if (depositRow.__view) { depositRow.replaceChildren(); depositRow.__view = ''; }
+      HMH.balanceHidden = false;
+      const value = $('#mh-portfolio-value');
+      $('span', value).textContent = '';
+      value.removeAttribute('data-masked');
+      value.removeAttribute('aria-label');
+      const badge = $('#mh-portfolio-badge');
+      const ring = $('.mh-portfolio-ring', badge);
+      ring.setAttribute('data-empty', '');
+      ring.style.background = '';
+      $('.mh-portfolio-caption', badge).textContent = 'Balance breakdown';
+      badge.setAttribute('aria-label', 'Portfolio balance breakdown');
+    }
+    if (!hxHomePhone()) HMH.requested = false;
+    homeTransaction.close();
+    return;
+  }
+  if (!was) {
+    SWC.promoFree?.();
+    hxPromoBack();
+    homeActivity ||= mountActivityPreview($('#mh-activity'), { controls: 'sheet-act', onOpen: openAct, showHeading: false });
+    paintHomePrices();
+    payBals([...DEVICE_CHAINS.map((c) => c.chainId), ...TOKEN_POOLS.map((p) => p.slug)]).catch(() => {});
+  }
+  if (!was || homeActivityPub !== S.key.pubHex) hxLivePaint(listed());
+  hxHomePortfolioPaint(summary);
+  paintHomeHoldings();
+  const deposits = ['eth', 'tac', 'borrow', 'usdt'].flatMap(pendingFor).filter((p) => p.ticker);
+  const first = deposits[0], link = first && DASH_DO[first.sheet][0];
+  const view = first ? html`<div class="mh-breakdown"><a class="mh-detail" href="#${link}" data-link="${link}"><span>${deposits.length === 1 ? 'Deposit to finish' : 'Deposits to finish'}</span><span>${HMH.balanceHidden ? '' : deposits.length === 1 ? `${fmt(first.value, first.dec, 6)} ${first.shown}` : deposits.length}<span class="mh-arrow" aria-hidden="true">→</span></span></a></div>` : html``;
+  if (depositRow.__view !== view.s) {
+    const focused = depositRow.contains(document.activeElement);
+    depositRow.__view = view.s;
+    mount(depositRow, view);
+    if (focused) ($('a', depositRow) || $('#mh-portfolio-badge')).focus({ preventScroll: true });
+  }
+  if (HMH.requested && !$('dialog[open]')) hxHomeOpen(null);
+}
+function hxHomeInit() {
+  if (!HMH.home) return;
+  HMH.requested = !!SWC.url;
+  HMH.phone.addEventListener('change', hxHomePaint);
+  const tablist = $('.mh-tabs', HMH.home);
+  const tabs = [...$$('[role="tab"]', tablist)];
+  const selectTab = (tab) => {
+    for (const button of tabs) {
+      const on = button === tab;
+      button.setAttribute('aria-selected', String(on));
+      button.tabIndex = on ? 0 : -1;
+      document.getElementById(button.getAttribute('aria-controls')).hidden = !on;
+    }
+  };
+  tablist.addEventListener('click', (event) => {
+    const tab = event.target.closest('[role="tab"]');
+    if (tab) selectTab(tab);
+  });
+  tablist.addEventListener('keydown', (event) => {
+    const index = tabs.indexOf(event.target);
+    const next = { ArrowRight: (index + 1) % tabs.length, ArrowLeft: (index + tabs.length - 1) % tabs.length, Home: 0, End: tabs.length - 1 }[event.key];
+    if (index < 0 || next == null) return;
+    event.preventDefault();
+    selectTab(tabs[next]);
+    tabs[next].focus();
+  });
+  HMH.home.addEventListener('click', (e) => {
+    const opener = e.target.closest('[data-mh-mode]');
+    if (!opener) return;
+    const mode = opener.dataset.mhMode;
+    if (mode === 'shield' && hxHeadKey() === 'withdraw' && !SWC.card?.busy) hxPreset('shield', undefined, true);
+    else if (mode !== 'more' && mode !== 'stake' && hxHeadKey() !== mode) hxPickTab(mode);
+    hxHomeOpen(opener, e.detail > 0);
+  });
+  $('#mh-portfolio-value').onclick = () => {
+    HMH.balanceHidden = !HMH.balanceHidden;
+    setWalletMasked(HMH.balancePub, HMH.balanceHidden);
+    hxHomePaint();
+    paintHomeActivity(listed());
+  };
+  const portfolioBadge = $('#mh-portfolio-badge');
+  portfolioBadge.onclick = (event) => {
+    if (hxHomeOn() && homeBreakdown.open(portfolioBadge, { animate: event.detail > 0 })) hxHomePortfolioPaint();
+  };
+  $('#sheet-wallet').addEventListener('close', hxHomePaint);
+  homeLauncher.onclick = (event) => {
+    const option = event.target.closest('[data-mh-launch]');
+    if (!option) return;
+    homeLauncherTrigger = option;
+    const mode = option.dataset.mhLaunch;
+    if (mode === 'withdraw') hxPreset('withdraw', undefined, true);
+    else hxPickTab(mode);
+    homeLauncher.hidden = true;
+    transactionDialog.scrollTop = 0;
+    hxHomeTitle();
+    $('#mh-mode-title').focus();
+  };
+  homeTransactionBack.onclick = () => {
+    $('#hx').__pkClose?.();
+    SWC.card?.closePicker();
+    hxHomeShowLauncher();
+    homeLauncherTrigger?.focus({ preventScroll: true });
+  };
+}
+
+function hxPickTab(k, focusIt) {
+  if (SPXP && k === 'swap') { if (!spxPooled()) return; if (hxTabKey() !== 'swap') { hxKeepAmt(() => { hxSetTab('swap'); HX.q = null; SWC.ask = new URLSearchParams({ from: 'teth', to: SPX_A, private: 'both' }); }); paintHx(); if (focusIt) $('[data-hxm="swap"]')?.focus(); } return; }
+  if (SPXP && (k === 'send' || k === 'more') && hxTabKey() !== k) { hxPreset(k === 'send' ? `send:xp${SPX_A}` : `bridge:xp${SPX_A}`, undefined, true); if (focusIt) $(`[data-hxm="${k}"]`)?.focus(); return; }
+  if (HX.via && hxTabKey() === k) { hxSetTab(hxHeadKey()); paintHx(); return; }
+  if (hxTabKey() !== k) hxPromoLeave();
+  if (hxTabKey() === k || ((k === 'bridge' || k === 'borrow') && HX.tab === k)) return;
+  if (HX.tab === 'swap' && ['shield', 'swap', 'withdraw'].includes(k) && SWC.card?.busy) return; hxKeepAmt(() => { hxSetTab(k); HX.q = null; }); paintHx(); if (focusIt) $(`[data-hxm="${k}"]`)?.focus();
+}
+
 function paintHx() {
   const el = $('#hx-body');
   if (!el) return;
@@ -14910,7 +15837,7 @@ function paintHx() {
       ${button(HX.askFor ? (hxCanShare() ? 'Share payment link' : 'Copy payment link') : 'Sign in to make the link')}`
     : html`${sw}${what('You send', 'Asset to send')}
       ${mid()}
-      ${field('To', html`<span class="where">${btcPay ? 'anyone with a Bitcoin address' : hxBtcX(HX.send) ? 'anyone with a tacit1 address' : 'anyone, on either chain'}</span>`, html`<input class="addr" id="hx-rcpt" placeholder="${btcPay ? 'tacit1…, sp1… or bc1…' : HX.send === 'tacb' || hxBtcX(HX.send) ? 'tacit1… or name.wei' : hxSendWallet() ? '0x…, tacit1… or a name' : 'tacit1…, name.wei or 0x…'}" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Recipient" value="${HX.rcpt}">`, '', false, false, html`<div class="hx-rc" id="hx-rc" aria-live="polite" hidden></div><div class="hx-recent" id="hx-recent" hidden></div><p class="hx-way" id="hx-way" hidden></p>`)}
+      ${field('To', html`<span class="where">${btcPay ? 'anyone with a Bitcoin address' : hxBtcX(HX.send) ? 'anyone with a tacit1 address' : 'anyone, on either chain'}</span>`, html`<input class="addr" id="hx-rcpt" placeholder="${btcPay ? 'tacit1…, sp1… or bc1…' : HX.send === 'tacb' || hxBtcX(HX.send) ? 'tacit1… or name.wei' : hxSendWallet() ? '0x…, tacit1… or a name' : 'tacit1…, name.wei or 0x…'}" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Recipient" value="${HX.rcpt}">`, '', false, false, html`<label class="hx-stealth" id="hx-stealth-l"${HX.send === 'ctac' && chainStealthExits() ? '' : html` hidden`}><input type="checkbox" id="hx-stealth"${HX.stealth ? html` checked` : ''}> Withdraw to a one-time address (ERC-5564). The amount and time stay public.</label><label class="hx-stealth" id="hx-pq-l"${HX.send === 'ctac' && chainPqExits() ? '' : html` hidden`}><input type="checkbox" id="hx-pq"${HX.stealthPq ? html` checked` : ''}${chainPqExits() ? '' : html` disabled`}> Use a post-quantum one-time address (ERC-8441 scheme 3).</label><p class="hx-rc" id="hx-stealth-note"${hxStealthOn() ? '' : html` hidden`}>${HX_STEALTH_NOTE} <a href="#private-receive">Private receive</a> is where a recipient finds and moves it.</p><div class="hx-rc" id="hx-rc" aria-live="polite" hidden></div><div class="hx-recent" id="hx-recent" hidden></div><p class="hx-way" id="hx-way" hidden></p>`)}
       ${chainRow}<dl class="rcpt" id="hx-receipt" hidden></dl>
       <div class="hx-have" id="hx-have" hidden></div>
       ${button(hxSendLabel())}
@@ -14921,26 +15848,19 @@ function paintHx() {
   hxWhereSync(); hxLeadPaint();
   if (m === 'borrow' && HX.bsrc === 'btc') hxBwHold();
   for (const c of $$('.coin[data-pk]:not(.one)', el)) {
-    c.onclick = (e) => { e.preventDefault(); hxPick($('#' + c.dataset.pk), c); };
+    c.onclick = (e) => { e.preventDefault(); hxPick($('#' + c.dataset.pk), c, e.detail > 0); };
     c.onkeydown = (e) => { if (['Enter', ' ', 'ArrowDown'].includes(e.key)) { e.preventDefault(); hxPick($('#' + c.dataset.pk), c); } };
   }
-  const pickTab = (k, focusIt) => {
-    if (SPXP && k === 'swap') { if (!spxPooled()) return; if (hxTabKey() !== 'swap') { hxKeepAmt(() => { hxSetTab('swap'); HX.q = null; SWC.ask = new URLSearchParams({ from: 'teth', to: SPX_A, private: 'both' }); }); paintHx(); if (focusIt) $('[data-hxm="swap"]')?.focus(); } return; }
-    if (SPXP && (k === 'send' || k === 'more') && hxTabKey() !== k) { hxPreset(k === 'send' ? `send:xp${SPX_A}` : `bridge:xp${SPX_A}`, undefined, true); if (focusIt) $(`[data-hxm="${k}"]`)?.focus(); return; }
-    if (HX.via && hxTabKey() === k) { hxSetTab(hxHeadKey()); paintHx(); return; }
-    if (hxTabKey() !== k) hxPromoLeave();
-    if (hxTabKey() === k || ((k === 'bridge' || k === 'borrow') && HX.tab === k)) return;
-    if (HX.tab === 'swap' && ['shield', 'swap', 'withdraw'].includes(k) && SWC.card?.busy) return; hxKeepAmt(() => { hxSetTab(k); HX.q = null; }); paintHx(); if (focusIt) $(`[data-hxm="${k}"]`)?.focus(); };
-  for (const b of $$('[data-hxm]', el)) b.onclick = () => pickTab(b.dataset.hxm);
+  for (const b of $$('[data-hxm]', el)) b.onclick = () => hxPickTab(b.dataset.hxm);
   for (const b of $$('[data-hxm="send"]', el)) for (const ev of ['pointerenter', 'pointerdown', 'focus']) b.addEventListener(ev, hxWarm, { once: true });
   for (const b of $$('[data-hxm="swap"], [data-hxm="shield"]', el)) for (const ev of ['pointerenter', 'pointerdown', 'focus']) b.addEventListener(ev, hxActionWarm, { once: true });
   for (const b of $$('[data-hxm="more"]', el)) for (const ev of ['pointerenter', 'pointerdown', 'focus']) b.addEventListener(ev, () => hxBwLoad(), { once: true });
   const mt = $('.hx-more', el);
-  if (mt) mt.onkeydown = (e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d) return; e.preventDefault(); const i = HX_MORE.findIndex(([x]) => x === HX.tab); pickTab(HX_MORE[(i + d + HX_MORE.length) % HX_MORE.length][0], true); };
+  if (mt) mt.onkeydown = (e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d) return; e.preventDefault(); const i = HX_MORE.findIndex(([x]) => x === HX.tab); hxPickTab(HX_MORE[(i + d + HX_MORE.length) % HX_MORE.length][0], true); };
   $('.hx-h', el).onkeydown = (e) => {
     const i = HX_HEAD.findIndex(([k]) => k === hxTabKey()), j = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: HX_HEAD.length - 1 }[e.key];
     if (j == null) return;
-    e.preventDefault(); pickTab(HX_HEAD[(j + HX_HEAD.length) % HX_HEAD.length][0], true);
+    e.preventDefault(); hxPickTab(HX_HEAD[(j + HX_HEAD.length) % HX_HEAD.length][0], true);
   };
   if (focus) { const f = (focus.id && document.getElementById(focus.id)) || (focus.pk && $(`.coin[data-pk="${focus.pk}"]`, el)) || (focus.hxd && $(`[data-hxd="${focus.hxd}"]`, el)) || (focus.hxm && $(`[data-hxm="${focus.hxm}"]`, el)); if (f && f !== document.activeElement) f.focus(); }
   if (m === 'swap') { el.onclick = (e) => { const g = e.target.closest?.('[data-hxin]'); if (g) hxPreset(g.dataset.hxin, undefined, true); }; hxSwap(); return; }
@@ -14979,7 +15899,10 @@ function paintHx() {
     }
     if (sa) sa.onchange = (e) => { HX.sendPick = true; hxKeepAmt(() => { HX.send = e.target.value; }); paintHx(); };
     const r = $('#hx-rcpt');
-    if (r) { r.oninput = (e) => { HX.rcpt = e.target.value.trim(); if (e.isTrusted) hxSelfOff(); if (hxSendChainAuto()) { paintHx(); const f = $('#hx-rcpt'); f?.focus(); f?.setSelectionRange?.(f.value.length, f.value.length); return; } hxRcptChanged(); hxRcptCheck(); hxRecentPaint(); hxHave(); }; r.onkeydown = enter; }
+    { const sx = $('#hx-stealth'); if (sx) sx.onchange = (e) => { HX.stealth = !!e.target.checked; if (!HX.stealth && HX.stealthPq) { HX.stealthPq = false; const q = $('#hx-pq'); if (q) q.checked = false; } hxStealthNote(); hxQuoteSoon(true); }; }
+    { const pq = $('#hx-pq'); if (pq) pq.onchange = (e) => { HX.stealthPq = !!e.target.checked; if (HX.stealthPq && !HX.stealth) { HX.stealth = true; const sx = $('#hx-stealth'); if (sx) sx.checked = true; hxStealthNote(); } hxQuoteSoon(true); }; }
+    chainPqWarm();
+    if (r) { r.oninput = (e) => { HX.rcpt = e.target.value.trim(); if (e.isTrusted) hxSelfOff(); if (hxSendChainAuto()) { paintHx(); const f = $('#hx-rcpt'); f?.focus(); f?.setSelectionRange?.(f.value.length, f.value.length); return; } hxRcptChanged(); hxRcptCheck(); hxRecentPaint(); hxHave(); hxStealthNote(); }; r.onkeydown = enter; }
     $('#hx-ask')?.addEventListener('click', () => { HX.ask = true; paintHx(); $('#hx-amt')?.focus(); });
     $('#hx-pay')?.addEventListener('click', () => { HX.ask = false; paintHx(); $('#hx-amt')?.focus(); });
     $('#hx-chain-sel')?.addEventListener('change', (e) => { HX.chain = Number(e.target.value); HX.q = null; paintHx(); });
@@ -15116,7 +16039,7 @@ function hxPosPaint() {
           toast('In the farm'); say(at(), html`<span class="ok">In the farm: TAC streams to your private position.</span>`);
           await Promise.allSettled([loadPositions()]); await refreshFarm();
         } else if (b.dataset.ptake != null) {
-          if (await stepTakeOut(run, r.p, freeNotes(P.scan?.notes).filter(isLp(r.p)), tell, at())) { toast('Liquidity taken out'); say(at(), html`<span class="ok">Taken out: both assets are private notes again.</span>`); }
+          if (await stepTakeOut(run, r.p, freeNotes(P.scan?.notes).filter(isLp(r.p)), tell, at())) { toast('Liquidity taken out'); say(at(), html`<span class="ok">${takenOut(r.p.pair, 'Taken out: both assets are private notes again.')}</span>`); }
           await refreshFarm();
         } else if (turn) {
           await stepRedeem(run, tell, at());
@@ -15129,7 +16052,7 @@ function hxPosPaint() {
         } else {
           const worth = sharesEth(r.p, big(r.pos.shares)), unclaimed = r.pos.pendingTac;
           const out = await exitPosition(run, r.p, r.pos, tell, at());
-          if (out === 'out') { toast('Out of the farm'); say(at(), html`<span class="ok">Out: your liquidity${worth != null ? ` (${aboutEth(worth)})` : ''} is private ${pairName(r.p.pair)} notes again${run.harvested ? ', and the rewards are wTAC notes' : ''}.</span>${run.left > 0n ? html` The ${unclaimed} TAC it had earned was too small to collect, so it stayed in the farm.` : ''}`); }
+          if (out === 'out') { toast('Out of the farm'); say(at(), html`<span class="ok">Out: your liquidity${worth != null ? ` (${aboutEth(worth)})` : ''} is private ${pairName(r.p.pair)} notes again${run.harvested ? ', and the rewards are wTAC notes' : ''}.</span> ${takenOut(r.p.pair, '')}${run.left > 0n ? html` The ${unclaimed} TAC it had earned was too small to collect, so it stayed in the farm.` : ''}`); }
           else if (out === 'unseen') say(at(), html`<span class="ok">Unbonded.</span> Its liquidity note is still being found: in a minute this row reads LP only, and Take out gives you both coins.`);
           await refreshFarm();
         }
@@ -15323,7 +16246,7 @@ async function hxBtcMarket(addr) {
   const r = xtOf(addr), b = r && xtBridge(r);
   if (!b) return;
   try {
-    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=2bc3183f')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
+    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=455b2515')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
     await BTC_MKT.get(b.hex).open();
   } catch (e) { toast(`The ${b.name} market on Bitcoin did not open: ${errText(e)}`, true); }
 }
@@ -15364,6 +16287,7 @@ function hxSync() {
 hxRecall();
 hxAskFromUrl();
 hxPromoStart();
+hxHomeInit();
 paintHx();
 paintHints();
 if (!TACP.on) refreshTape();
@@ -15583,6 +16507,7 @@ const route = () => {
     if (later) openSheet('wallet');
     return;
   }
+  if (h === 'private-receive') { history.replaceState(null, '', location.pathname + location.search); stealthInboxOpen().catch((e) => toast(errText(e), false)); return; }
   const tacClaim = h.match(/^tacclaim=([^&\s]+)$/);
   if (tacClaim) tacClaimOpen(tacClaim[1]);
   else if (pay) { BTC.mode = 'receive'; BTC.check = { kind: pay[1], txid: pay[2].toLowerCase() }; openSheet('btc'); }

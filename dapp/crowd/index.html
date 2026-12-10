@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self' https://api.tacit.finance; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>tacit crowd</title>
 <meta name="description" content="Everyone building and backing Tacit.">
@@ -13,11 +13,11 @@
 <meta property="og:url" content="https://tacit.finance/crowd/">
 <meta property="og:title" content="tacit crowd">
 <meta property="og:description" content="Everyone building and backing Tacit.">
-<meta property="og:image" content="https://tacit.finance/crowd/card.png?v=db6533d8">
+<meta property="og:image" content="https://tacit.finance/crowd/card.png?v=1c0557d5">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:image" content="https://tacit.finance/crowd/card.png?v=db6533d8">
+<meta name="twitter:image" content="https://tacit.finance/crowd/card.png?v=1c0557d5">
 <meta name="theme-color" content="#E8E0CC" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#15130E" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
@@ -109,6 +109,11 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 .tiles span { color: var(--mute); font-size: 11.5px; line-height: 1.4; }
 @media (hover: hover) { .tiles a:hover { border-color: var(--hair-2); transform: translateY(-2px); } }
 @media (max-width: 900px) { .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.qday { margin: 10px 0 0; }
+.qday a { display: inline-flex; align-items: baseline; gap: 8px; padding: 10px 16px; text-decoration: none; background: var(--card); border: 1px solid var(--hair); border-radius: 999px; transition: border-color .15s, transform .2s; }
+.qday b { font: 400 20px/1 var(--serif); font-variant-numeric: lining-nums tabular-nums; color: var(--ink); }
+.qday span { color: var(--mute); font-size: 12.5px; }
+@media (hover: hover) { .qday a:hover { border-color: var(--hair-2); transform: translateY(-2px); } }
 .dao { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 14px; }
 .chain { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 16px; align-items: center; padding: 18px; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
 .chain img { grid-row: span 2; width: 52px; height: 52px; border-radius: 50%; }
@@ -307,6 +312,7 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
 /* the phone's bar: the first four sections and More, fixed to the foot of the window; the footer keeps clear of it */
 .bn { display: none; }
 @media (max-width: 539px) {
+  header.top .sn > .sm { display: none; }
   .bn { position: fixed; z-index: 29; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(5, 1fr); padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
     background: color-mix(in srgb, var(--paper, var(--bg, #fff)) 92%, transparent); border-top: 1px solid var(--hair); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
   .bn a { display: grid; justify-items: center; gap: 3px; min-height: 44px; padding: 5px 2px 3px; border-radius: 12px; color: var(--mute); font: 500 10.5px/1.1 var(--mono); text-decoration: none; -webkit-tap-highlight-color: transparent; }
@@ -314,6 +320,10 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
   .bn a[aria-current="page"] { color: var(--ink); background: var(--hair); }
   .bn a { position: relative; }
   .bn a > .bd { position: absolute; top: 4px; left: calc(50% + 7px); width: 7px; height: 7px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--paper, transparent); pointer-events: none; }      /* a vote open (chrome.js): at the glyph's corner */
+  body:has(header.top .sn[data-owed]) .bn a[href="/#/menu"]::after {
+    content: ''; position: absolute; top: 5px; left: calc(50% + 7px); width: 7px; height: 7px; border-radius: 50%;
+    background: var(--orange); box-shadow: 0 0 0 2px var(--paper, transparent);
+  }
   .bn a:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
   footer.sf { margin-bottom: calc(64px + env(safe-area-inset-bottom)); }
   #hw { bottom: calc(76px + env(safe-area-inset-bottom)) !important; }      /* the help button, clear of the bar */
@@ -349,6 +359,12 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
 @media (prefers-reduced-motion: reduce) { .sh-t .sh-i { transition: none; } }
 .sh p.sh-n { margin-top: 14px; max-width: 52em; font-size: 12.5px; color: var(--faint, var(--mute)); min-height: 1.5em; }
 .sh p.sh-n:empty { display: none; }      /* a view that has no line of its own (DeFi's Swap: the card says it) */
+/* $TAC's views open on their own figures: the section's name and tabs say where this is, so the head is short (the same on every view, so the tabs stay put) */
+.sh[data-of="tac"] { margin-top: 14px; }
+.sh[data-of="tac"] h1 { font-size: clamp(34px, 4vw, 42px); }
+.sh[data-of="tac"] > p:not(.sh-n) { display: none; }
+.sh[data-of="tac"] .sh-t { margin-top: 12px; }
+html[data-sec="tac/price"] .sh[data-of="tac"] p.sh-n { display: none; }
 .sh.sh-l { max-width: 560px; text-align: left; } .sh.sh-l .sh-more { margin-top: 18px; }
 @media (hover: hover) { .sh-t a:hover { color: var(--ink); } }
 @media (max-width: 520px) { .sh { margin-top: 18px; } .sh-t { display: grid; grid-auto-columns: 1fr; } .sh-t a { padding: 6px 6px; font-size: 12px; } }
@@ -358,7 +374,15 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
   .sh[data-of="chains"] .sh-t { display: flex; justify-content: flex-start; width: 100%; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
   .sh[data-of="chains"] .sh-t::-webkit-scrollbar { display: none; }
   .sh[data-of="chains"] .sh-t a { flex: none; padding-inline: 12px; }
-  .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }      /* seven tabs: four and three */
+}
+/* wider than a phone, Bridge's head is as wide as on its other pages even where the page itself is a narrow column, and each tab is as wide as its name */
+@media (min-width: 641px) {
+  .bx > .sh[data-of="chains"] { --shw: min(776px, calc(100vw - 32px)); width: var(--shw); margin-left: calc(50% - var(--shw) / 2); margin-right: 0; }
+  .sh[data-of="chains"] .sh-t { grid-auto-columns: auto; }
+}
+/* seven tabs need about 720px in one row: below that, four and three */
+@media (max-width: 719px) {
+  .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }
   .sh[data-of="tac"] .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
 }
 .sh-more { list-style: none; margin: 22px auto 0; padding: 4px 18px; max-width: 560px; text-align: left; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
@@ -428,11 +452,10 @@ canvas.gx-field { position: fixed; top: 0; left: 0; z-index: -1; max-width: 100%
 :where(.shell > main) { min-height: calc(100vh - 300px); min-height: calc(100svh - 300px); }
 
 /* the footer: where it is said to be, then the places outside the app. In a wide footer the protocol's own (paper, build, security, source, contract, stats) are words and the
-   places that have a mark of their own are that mark; in a narrow one every place is an icon that says its name on hover and to a screen reader (they narrow a little on a small
-   phone before they would run off the page) */
+   places that have a mark of their own are that mark. On a phone the label sits above a centered row of social links. */
 footer.sf { container: foot / inline-size; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 20px; margin-top: 56px; padding: 10px 0 22px; border-top: 1px solid var(--hair); color: var(--mute); font: 400 12px/1.4 var(--mono); }
 footer.sf { font: 400 13px/1.4 var(--sans, var(--mono)); }
-footer.sf nav { display: flex; align-items: center; max-width: 100%; margin: 0 -10px 0 auto; }
+footer.sf nav { display: flex; align-items: center; max-width: 100%; margin-inline-start: auto; }
 footer.sf nav a { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; flex: 0 1 40px; min-width: 28px; height: 40px; border-radius: 12px; color: var(--mute); text-decoration: none; transition: color .15s, background-color .15s, transform .25s var(--spring, ease); }
 footer.sf nav a:active { transform: scale(.92); }
 footer.sf svg { width: 18px; height: 18px; }
@@ -445,7 +468,12 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   footer.sf nav a.fw + a:not(.fw) { margin-left: 8px; }
 }
 @media (hover: hover) { footer.sf nav a:hover { color: var(--ink); background: var(--hair); } }
-@media (max-width: 480px) { footer.sf nav { margin: 0 0 0 -11px; } }
+@media (max-width: 539px) {
+  footer.sf { flex-direction: column; row-gap: 4px; text-align: center; }
+  footer.sf nav { width: 100%; justify-content: center; margin-inline-start: 0; }
+  footer.sf nav a:not([data-foot-mobile]) { display: none; }
+  footer.sf nav a { flex: 0 0 44px; min-height: 44px; }
+}
 
 /* what only one page has to point at (papers, the pool on each chain): a quiet line above the footer */
 .sf-x { display: flex; flex-wrap: wrap; align-items: center; gap: 0 18px; margin-top: 48px; color: var(--mute); font: 400 12px/1.4 var(--mono); }
@@ -489,7 +517,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=0200f2e8" defer></script>
+<script src="/chrome.js?cb=8bc01e7b" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -545,19 +573,21 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <h1 id="h">The <em>crowd</em></h1>
       <p class="sub">Everyone building and backing Tacit, in the open.</p>
       <!-- faces:begin -->
-      <div class="faces" aria-hidden="true"><img src="/crowd/avatars/0xc0de4c0ffee.png?v=70cb77b0" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/0xyuji.jpg?v=39d501ac" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/kalilkai.jpg?v=b9b7f0ed" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/nerderlyne.jpg?v=b8b39a4b" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/pucedoteth.jpg?v=2423a428" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/thanksia.png?v=da42b415" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/unhappyben.png?v=8f16514b" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/z0r0z.png?v=0d0186e1" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/art/zorg-42.svg?v=4ba80f93" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/crowd/art/zorg-7.svg?v=4f791c19" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/crowd/art/zorg-1337.svg?v=87ec291c" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/crowd/art/zorg-2500.svg?v=029e1619" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/crowd/art/zorg-100.svg?v=294cf0b9" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-1.png?v=517ad66f" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-500.png?v=6e219040" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-2500.png?v=2d7fd1a0" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-7777.png?v=f9c5f94e" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/zombi/assets/nft/zorg-14.png?v=21fae29e" alt="" width="52" height="52" loading="lazy" decoding="async"></div>
+      <div class="faces" aria-hidden="true"><img src="/crowd/avatars/0xc0de4c0ffee.png?v=70cb77b0" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/0xyuji.jpg?v=39d501ac" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/asianviking.jpg?v=5db9c99a" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/kalilkai.jpg?v=b9b7f0ed" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/nerderlyne.jpg?v=b8b39a4b" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/pucedoteth.jpg?v=2423a428" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/siriusthemaster.png?v=dd8d885d" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/thanksia.png?v=da42b415" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/unhappyben.png?v=8f16514b" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/z0r0z.png?v=0d0186e1" alt="" width="52" height="52" loading="lazy" decoding="async" class="round"><img src="/crowd/art/zorg-42.svg?v=4ba80f93" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/crowd/art/zorg-7.svg?v=4f791c19" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/crowd/art/zorg-1337.svg?v=87ec291c" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/crowd/art/zorg-2500.svg?v=029e1619" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/crowd/art/zorg-100.svg?v=294cf0b9" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-1.png?v=517ad66f" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-500.png?v=6e219040" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-2500.png?v=2d7fd1a0" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-7777.png?v=f9c5f94e" alt="" width="52" height="52" loading="lazy" decoding="async"><img src="/zombi/assets/nft/zorg-14.png?v=21fae29e" alt="" width="52" height="52" loading="lazy" decoding="async"></div>
       <!-- faces:end -->
       <!-- totals:begin -->
-      <p class="tally"><b>30,029</b><span>in the crowd</span></p>
+      <p class="tally"><b>30,436</b><span>in the crowd</span></p>
       <div class="tiles">
-        <a href="#code"><b>8</b><span>code contributors</span></a>
-        <a href="#swarm"><b>3,420</b><span>in the swarm</span></a>
-        <a href="#ceremonies"><b>34,988</b><span>ceremony contributions</span></a>
-        <a href="#holders"><b>6,255</b><span>TAC wallets</span></a>
-        <a href="#nfts"><b>4,259</b><span>NFT wearers</span></a>
+        <a href="#code"><b>10</b><span>code contributors</span></a>
+        <a href="#swarm"><b>3,511</b><span>in the swarm</span></a>
+        <a href="#ceremonies"><b>35,002</b><span>ceremony contributions</span></a>
+        <a href="#holders"><b>6,742</b><span>TAC wallets</span></a>
+        <a href="#nfts"><b>4,142</b><span>NFT wearers</span></a>
         <a href="#build"><b>8</b><span>task masters</span></a>
       </div>
       <!-- totals:end -->
+      <!-- a live peek at today's Q-Day board (dapp/pq/), not part of the snapshot above: fetched fresh, never baked in -->
+      <p class="qday" id="qday" hidden><a href="/pq/#qday"><b id="qday-score"></b><span id="qday-line"></span></a></p>
     </section>
 
     <nav class="jump" aria-label="On this page"><a href="#code">Code</a><a href="#nodes">Nodes</a><a href="#ecosystem">Ecosystem</a><a href="#swarm">Swarm</a><a href="#ceremonies">Ceremonies</a><a href="#build">Task masters</a><a href="#holders">Holders</a><a href="#nfts">NFTs</a></nav>
@@ -566,25 +596,36 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <div class="sec"><h2 id="code">Contributors</h2><a class="act" href="https://github.com/src-company/tacit" target="_blank" rel="noopener noreferrer">Contribute code →</a></div>
       <p class="line">Everyone on GitHub who has committed to Tacit.</p>
       <!-- people:begin -->
-      <ul class="people" data-n="8">
+      <ul class="people" data-n="10">
         <li><a href="https://github.com/z0r0z" target="_blank" rel="noopener noreferrer">
           <img src="/crowd/avatars/z0r0z.png?v=0d0186e1" alt="" width="72" height="72" decoding="async">
           <span class="who"><b>@z0r0z</b><span class="name">ross</span></span>
           <span class="bio">codeslaw chef</span>
-          <span class="did"><span>7,387 commits</span><span>95 merged PRs</span></span>
+          <span class="did"><span>7,629 commits</span><span>101 merged PRs</span></span>
         </a></li>
         <li><a href="https://github.com/0xyuji" target="_blank" rel="noopener noreferrer">
           <img src="/crowd/avatars/0xyuji.jpg?v=39d501ac" alt="" width="72" height="72" decoding="async">
           <span class="who"><b>@0xyuji</b><span class="name">itadori</span></span>
-          <span class="did"><span>45 commits</span><span>4 merged PRs</span></span>
+          <span class="did"><span>46 commits</span><span>5 merged PRs</span></span>
+        </a></li>
+        <li><a href="https://github.com/siriusthemaster" target="_blank" rel="noopener noreferrer">
+          <img src="/crowd/avatars/siriusthemaster.png?v=dd8d885d" alt="" width="72" height="72" decoding="async">
+          <span class="who"><b>@siriusthemaster</b><span class="name">Sirius 🐂💹🧲</span></span>
+          <span class="bio">building ephemeral · private payments on ethereum (erc-5564) · og 2015</span>
+          <span class="did"><span>28 commits</span><span>4 merged PRs</span></span>
+        </a></li>
+        <li><a href="https://github.com/asianviking" target="_blank" rel="noopener noreferrer">
+          <img src="/crowd/avatars/asianviking.jpg?v=5db9c99a" alt="" width="72" height="72" decoding="async">
+          <span class="who"><b>@asianviking</b><span class="name">ayvee</span></span>
+          <span class="did"><span>14 commits</span><span>1 merged PR</span></span>
         </a></li>
         <li><a href="https://github.com/unhappyben" target="_blank" rel="noopener noreferrer">
-          <img src="/crowd/avatars/unhappyben.png?v=8f16514b" alt="" width="72" height="72" decoding="async">
+          <img src="/crowd/avatars/unhappyben.png?v=8f16514b" alt="" width="72" height="72" loading="lazy" decoding="async">
           <span class="who"><b>@unhappyben</b><span class="name">Ben</span></span>
           <span class="did"><span>7 commits</span><span>1 merged PR</span></span>
         </a></li>
         <li><a href="https://github.com/nerderlyne" target="_blank" rel="noopener noreferrer">
-          <img src="/crowd/avatars/nerderlyne.jpg?v=b8b39a4b" alt="" width="72" height="72" decoding="async">
+          <img src="/crowd/avatars/nerderlyne.jpg?v=b8b39a4b" alt="" width="72" height="72" loading="lazy" decoding="async">
           <span class="who"><b>@nerderlyne</b><span class="name">shiv</span></span>
           <span class="did"><span>6 commits</span><span>6 merged PRs</span></span>
         </a></li>
@@ -638,34 +679,34 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <section class="cat" aria-labelledby="swarm">
       <div class="sec"><h2 id="swarm">Swarm</h2><a class="act" href="/prove/">Run a prover →</a></div>
       <!-- swarm:begin -->
-      <p class="line" data-n="3420">3,420 addresses proving, grinding vanity-address salts and running the <a href="/help/" title="Machines the community runs answer questions from the docs and review code">help desk</a>. <a href="https://github.com/src-company/tacit/blob/main/helpdesk/README.md" target="_blank" rel="noopener noreferrer">How it works →</a></p>
+      <p class="line" data-n="3511">3,511 addresses proving, grinding vanity-address salts and running the <a href="/help/" title="Machines the community runs answer questions from the docs and review code">help desk</a>. <a href="https://github.com/src-company/tacit/blob/main/helpdesk/README.md" target="_blank" rel="noopener noreferrer">How it works →</a></p>
       <ol class="top-list swarm">
-        <li><a href="https://etherscan.io/address/0x6f1c0dc1b24ab44dd902e5b90ade67461632a5e3" target="_blank" rel="noopener noreferrer">0x6f1c…a5e3</a><span>221,011 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x5e9e7e37e553d6cc79ed671e8b861b1693cfa5ff" target="_blank" rel="noopener noreferrer">0x5e9e…a5ff</a><span>81,793 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x855986efe38b8d29ce8f23fae3e0526efb74ca03" target="_blank" rel="noopener noreferrer">0x8559…ca03</a><span>63,801 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x6f1c0dc1b24ab44dd902e5b90ade67461632a5e3" target="_blank" rel="noopener noreferrer">0x6f1c…a5e3</a><span>242,166 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x5e9e7e37e553d6cc79ed671e8b861b1693cfa5ff" target="_blank" rel="noopener noreferrer">0x5e9e…a5ff</a><span>120,164 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x855986efe38b8d29ce8f23fae3e0526efb74ca03" target="_blank" rel="noopener noreferrer">0x8559…ca03</a><span>65,115 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x31c3b4a3c8deba6c8e625569ba7bd443b6be65dc" target="_blank" rel="noopener noreferrer">0x31c3…65dc</a><span>34,557 pts</span></li>
         <li><a href="https://etherscan.io/address/0x9194efdf03174a804f3552f4f7b7a4bb74badb7f" target="_blank" rel="noopener noreferrer">0x9194…db7f</a><span>34,116 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x31c3b4a3c8deba6c8e625569ba7bd443b6be65dc" target="_blank" rel="noopener noreferrer">0x31c3…65dc</a><span>32,967 pts</span></li>
         <li><a href="https://etherscan.io/address/0x86e9fb71205a344baf5bbaedd0af5aa6f9b1ba27" target="_blank" rel="noopener noreferrer">0x86e9…ba27</a><span>31,789 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x88289ac519efb1cba5f522970e63264a969bed06" target="_blank" rel="noopener noreferrer">0x8828…ed06</a><span>27,064 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x88289ac519efb1cba5f522970e63264a969bed06" target="_blank" rel="noopener noreferrer">0x8828…ed06</a><span>27,086 pts</span></li>
         <li><a href="https://etherscan.io/address/0xee5de9939059b530d3825f90a16ad5a5ead4a741" target="_blank" rel="noopener noreferrer">0xee5d…a741</a><span>22,333 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x1c0aa8ccd568d90d61659f060d1bfb1e6f855a20" target="_blank" rel="noopener noreferrer">0x1c0a…5a20</a><span>21,768 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x1c0aa8ccd568d90d61659f060d1bfb1e6f855a20" target="_blank" rel="noopener noreferrer">0x1c0a…5a20</a><span>22,019 pts</span></li>
         <li><a href="https://etherscan.io/address/0x2935d6ad86640402a288d594805e2639e5136c8f" target="_blank" rel="noopener noreferrer">0x2935…6c8f</a><span>18,333 pts</span></li>
         <li><a href="https://etherscan.io/address/0x97c389a350622158586c690bdef493b27ce44f48" target="_blank" rel="noopener noreferrer">0x97c3…4f48</a><span>14,417 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x06cdedf4c792981846264493882c5d4feda64cf9" target="_blank" rel="noopener noreferrer">0x06cd…4cf9</a><span>13,949 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x29efedd968f92e4de7a6725da2681e2eb9ab6293" target="_blank" rel="noopener noreferrer">0x29ef…6293</a><span>12,733 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x287cfafede3e1f2fbd45e59b8d67f917591e5301" target="_blank" rel="noopener noreferrer">0x287c…5301</a><span>11,345 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x06cdedf4c792981846264493882c5d4feda64cf9" target="_blank" rel="noopener noreferrer">0x06cd…4cf9</a><span>14,047 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x29efedd968f92e4de7a6725da2681e2eb9ab6293" target="_blank" rel="noopener noreferrer">0x29ef…6293</a><span>13,901 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x51c56a45be22824e3ac135a5fc2e402021a5c475" target="_blank" rel="noopener noreferrer">0x51c5…c475</a><span>12,869 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x287cfafede3e1f2fbd45e59b8d67f917591e5301" target="_blank" rel="noopener noreferrer">0x287c…5301</a><span>11,383 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x01c35a87b907216adf72feeda6b83e6d1d3696f5" target="_blank" rel="noopener noreferrer">0x01c3…96f5</a><span>10,856 pts</span></li>
         <li><a href="https://etherscan.io/address/0x08f2321226147c55070876e97765afb55c730ba4" target="_blank" rel="noopener noreferrer">0x08f2…0ba4</a><span>10,452 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x99fa48ccea8a38cde6b437450ff9bbddafaa4fc8" target="_blank" rel="noopener noreferrer">0x99fa…4fc8</a><span>9,976 pts</span></li>
-        <li><a href="https://etherscan.io/address/0xb9ce276a385fd418f4a6cc48f496f652559782ba" target="_blank" rel="noopener noreferrer">0xb9ce…82ba</a><span>9,853 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x7dd858f668ef8d15f54c7fae484e6287def2c4db" target="_blank" rel="noopener noreferrer">0x7dd8…c4db</a><span>10,404 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x99fa48ccea8a38cde6b437450ff9bbddafaa4fc8" target="_blank" rel="noopener noreferrer">0x99fa…4fc8</a><span>10,297 pts</span></li>
+        <li><a href="https://etherscan.io/address/0xb9ce276a385fd418f4a6cc48f496f652559782ba" target="_blank" rel="noopener noreferrer">0xb9ce…82ba</a><span>10,222 pts</span></li>
+        <li><a href="https://etherscan.io/address/0xa6249f1c007bd2d73799d05b4acddb1553aa9874" target="_blank" rel="noopener noreferrer">0xa624…9874</a><span>9,855 pts</span></li>
         <li><a href="https://etherscan.io/address/0xf33ce75baed614c6d41246ecb8d076e2ceedd3fe" target="_blank" rel="noopener noreferrer">0xf33c…d3fe</a><span>9,807 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x01c35a87b907216adf72feeda6b83e6d1d3696f5" target="_blank" rel="noopener noreferrer">0x01c3…96f5</a><span>9,792 pts</span></li>
-        <li><a href="https://etherscan.io/address/0xa6249f1c007bd2d73799d05b4acddb1553aa9874" target="_blank" rel="noopener noreferrer">0xa624…9874</a><span>9,788 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x296f7b91f2fd2cfb536166a166992d89ef3323fc" target="_blank" rel="noopener noreferrer">0x296f…23fc</a><span>9,464 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x24efe17913f9b81c0a384580f9e6429adb69ff3f" target="_blank" rel="noopener noreferrer">0x24ef…ff3f</a><span>9,324 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x2aeaefe1f89cfc630b042dee87fc757b3b4aef77" target="_blank" rel="noopener noreferrer">0x2aea…ef77</a><span>9,010 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x3bc3c8af8cfe3dfc9ba1a57c7c3b653e3f6d6951" target="_blank" rel="noopener noreferrer">0x3bc3…6951</a><span>8,883 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x296f7b91f2fd2cfb536166a166992d89ef3323fc" target="_blank" rel="noopener noreferrer">0x296f…23fc</a><span>9,593 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x24efe17913f9b81c0a384580f9e6429adb69ff3f" target="_blank" rel="noopener noreferrer">0x24ef…ff3f</a><span>9,357 pts</span></li>
       </ol>
-      <details class="fold" data-list="/crowd/lists/swarm.html?v=c6c87c04"><summary>All 3,420</summary><div class="fold-body"><a href="/crowd/lists/swarm.html?v=c6c87c04">Open the list</a></div></details>
+      <details class="fold" data-list="/crowd/lists/swarm.html?v=e4773610"><summary>All 3,511</summary><div class="fold-body"><a href="/crowd/lists/swarm.html?v=e4773610">Open the list</a></div></details>
       <!-- swarm:end -->
     </section>
 
@@ -673,7 +714,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <div class="sec"><h2 id="ceremonies">Ceremonies</h2><a class="act" href="/praxis/">See it →</a></div>
       <h3>Tacit Praxis ceremony</h3>
       <!-- praxis:begin -->
-      <p class="line" data-n="251">251 contributions.</p>
+      <p class="line" data-n="265">265 contributions.</p>
       <ul class="chips">
         <li><a href="https://x.com/tacitfinance" target="_blank" rel="noopener noreferrer">Tacit <i>×2</i></a></li>
         <li><a href="https://etherscan.io/address/0x86e9fb71205a344baf5bbaedd0af5aa6f9b1ba27" target="_blank" rel="noopener noreferrer">0x86e9…ba27</a></li>
@@ -913,6 +954,19 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <li><a href="https://etherscan.io/address/0x16f66FA4623C55BF851D3462667448fFB8E3a5f4" target="_blank" rel="noopener noreferrer">0x16f6…a5f4</a></li>
         <li><a href="https://etherscan.io/address/0xDFF5641aFF8cf1708032b8a032122cA7f59A0a6F" target="_blank" rel="noopener noreferrer">0xDFF5…0a6F</a></li>
         <li><a href="https://etherscan.io/address/0x95BC3Da2C98C2a59da9D5733C065184A73CEDacC" target="_blank" rel="noopener noreferrer">0x95BC…DacC</a></li>
+        <li><a href="https://etherscan.io/address/0x3CDC87BABF7B4E5d4B39375BD7BaE5034b379bdB" target="_blank" rel="noopener noreferrer">MrJA</a></li>
+        <li><a href="https://etherscan.io/address/0x6E90F07B9F7b77eabefDe6577c61ad7eAE80B1B2" target="_blank" rel="noopener noreferrer">0x6E90…B1B2</a></li>
+        <li><a href="https://etherscan.io/address/0x4da910b4948fDD39D8A222843fB6AA44F96Ab457" target="_blank" rel="noopener noreferrer">0x4da9…b457</a></li>
+        <li><a href="https://etherscan.io/address/0x8aD2951cda576EBbEe9Ec34a0150BE9CDF47F41b" target="_blank" rel="noopener noreferrer">john</a></li>
+        <li><a href="https://etherscan.io/address/0xaC2bED8EA5398820FB1A4A4b418Dd0A21e1bC6EA" target="_blank" rel="noopener noreferrer">0xaC2b…C6EA</a></li>
+        <li><a href="https://etherscan.io/address/0xC3a834E7750b9E0B3Bac1071f1d7B7d5A892AdD8" target="_blank" rel="noopener noreferrer">0xC3a8…AdD8</a></li>
+        <li><a href="https://etherscan.io/address/0x53fA747DeDC9B9820058b9076FBb00f9e5274075" target="_blank" rel="noopener noreferrer">0x53fA…4075</a></li>
+        <li><a href="https://etherscan.io/address/0xB7B2a7A16AB5A3F3bc821F911E5198D6F2fF47CA" target="_blank" rel="noopener noreferrer">0xB7B2…47CA</a></li>
+        <li><a href="https://etherscan.io/address/0x036b7F9C493f3eDfEF6450342BCA5e2EFf16Fba2" target="_blank" rel="noopener noreferrer">0x036b…Fba2</a></li>
+        <li><a href="https://etherscan.io/address/0x29ebd89e78bff4874100b4a895ec84facecf7ef2" target="_blank" rel="noopener noreferrer">solo-29ebd89e-5-79101</a></li>
+        <li><a href="https://etherscan.io/address/0x4113bdcdad734fe3a4911f8fb069a01f5a88ec8a" target="_blank" rel="noopener noreferrer">s5-4113bdcd-18-79104</a></li>
+        <li><a href="https://etherscan.io/address/0x6c3BB3aa9113B642Bf3A43124c3CcC5bf7Fd8502" target="_blank" rel="noopener noreferrer">A</a></li>
+        <li><a href="https://etherscan.io/address/0xb1feea04bd78b95289a7578fac4ab844ac6a4156" target="_blank" rel="noopener noreferrer">solo-b1feea04-3-79105</a></li>
       </ul>
       <!-- praxis:end -->
       <!-- closed:begin -->
@@ -958,12 +1012,12 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <div class="sec"><h2 id="holders">Holders</h2><a class="act" href="/govern/">Govern →</a></div>
       <p class="line">TAC holders are Tacit's DAO.</p>
       <!-- holders:begin -->
-      <div class="dao" data-n="6255" data-btc="3443">
+      <div class="dao" data-n="6742" data-btc="3560">
         <div class="chain"><img src="/tac-logo-200.png?v=303608c1" alt="" width="52" height="52" loading="lazy" decoding="async">
-          <p><b>2,812</b><span>TAC wallets on Ethereum</span></p>
+          <p><b>3,182</b><span>TAC wallets on Ethereum</span></p>
           <p class="links"><a href="https://etherscan.io/token/0xA1313eb9f3A445606D9583bcAc3ebeB56a858279" target="_blank" rel="noopener noreferrer">Etherscan ↗</a></p></div>
         <div class="chain"><img src="/tac-logo-200.png?v=303608c1" alt="" width="52" height="52" loading="lazy" decoding="async">
-          <p><b>3,443</b><span>TAC wallets on Bitcoin</span></p>
+          <p><b>3,560</b><span>TAC wallets on Bitcoin</span></p>
           <p class="links"><a href="https://tacitscan.io/assets/f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b" target="_blank" rel="noopener noreferrer">tacitscan ↗</a><a href="https://uniscan.cc/tacit/f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b" target="_blank" rel="noopener noreferrer">Uniscan ↗</a></p></div>
       </div>
       <!-- holders:end -->
@@ -974,25 +1028,25 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <section class="cat" aria-labelledby="nfts">
       <div class="sec"><h2 id="nfts">NFTs</h2></div>
       <!-- nfts:begin -->
-      <div class="closed" data-n="4259">
+      <div class="closed" data-n="4142">
         <div class="cer">
           <h3>zOrgz</h3>
           <div class="art"><img src="/crowd/art/zorg-42.svg?v=4ba80f93" alt="zOrg #42" title="zOrg #42" width="72" height="72" loading="lazy" decoding="async"><img src="/crowd/art/zorg-7.svg?v=4f791c19" alt="zOrg #7" title="zOrg #7" width="72" height="72" loading="lazy" decoding="async"><img src="/crowd/art/zorg-1337.svg?v=87ec291c" alt="zOrg #1337" title="zOrg #1337" width="72" height="72" loading="lazy" decoding="async"><img src="/crowd/art/zorg-2500.svg?v=029e1619" alt="zOrg #2500" title="zOrg #2500" width="72" height="72" loading="lazy" decoding="async"><img src="/crowd/art/zorg-100.svg?v=294cf0b9" alt="zOrg #100" title="zOrg #100" width="72" height="72" loading="lazy" decoding="async"></div>
-          <p class="line">10,000 cards held by 1,598 addresses.</p>
-          <details class="fold" data-list="/crowd/lists/zorgz.html?v=1d0afec0"><summary>All 10,000, by owner</summary><div class="fold-body"><a href="/crowd/lists/zorgz.html?v=1d0afec0">Open the list</a></div></details>
+          <p class="line">10,000 cards held by 1,608 addresses.</p>
+          <details class="fold" data-list="/crowd/lists/zorgz.html?v=677e90b1"><summary>All 10,000, by owner</summary><div class="fold-body"><a href="/crowd/lists/zorgz.html?v=677e90b1">Open the list</a></div></details>
         </div>
         <div class="cer">
           <h3>Zombi</h3>
           <div class="art"><img src="/zombi/assets/nft/era-1.png?v=517ad66f" alt="Zombi #1" title="Zombi #1" width="72" height="72" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-500.png?v=6e219040" alt="Zombi #500" title="Zombi #500" width="72" height="72" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-2500.png?v=2d7fd1a0" alt="Zombi #2500" title="Zombi #2500" width="72" height="72" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-7777.png?v=f9c5f94e" alt="Zombi #7777" title="Zombi #7777" width="72" height="72" loading="lazy" decoding="async"><img src="/zombi/assets/nft/zorg-14.png?v=21fae29e" alt="Zorgified #14" title="Zorgified #14" width="72" height="72" loading="lazy" decoding="async"></div>
-          <p class="line">10,000 cards held by 2,881 addresses. Z marks a Zorgified Zombi.</p>
+          <p class="line">10,000 cards held by 2,763 addresses. Z marks a Zorgified Zombi.</p>
           <p class="note">Minted with a signed statement of support for our recovery fork research and plan. <a href="/zombi/">Project Zombi →</a></p>
-          <details class="fold" data-list="/crowd/lists/zombi.html?v=6d2b7eea"><summary>All 10,000, by owner</summary><div class="fold-body"><a href="/crowd/lists/zombi.html?v=6d2b7eea">Open the list</a></div></details>
+          <details class="fold" data-list="/crowd/lists/zombi.html?v=64650a86"><summary>All 10,000, by owner</summary><div class="fold-body"><a href="/crowd/lists/zombi.html?v=64650a86">Open the list</a></div></details>
         </div>
       </div>
       <!-- nfts:end -->
     </section>
       <!-- updated:begin -->
-      <p class="updated">Updated <time datetime="2026-12-02">2026-12-02</time></p>
+      <p class="updated">Updated <time datetime="2026-12-05">2026-12-05</time></p>
       <!-- updated:end -->
   </main>
 
@@ -1003,14 +1057,14 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <a class="fw" href="/tacit-v1.pdf" title="Whitepaper" aria-label="Whitepaper"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg><span>Whitepaper</span></a>
       <a class="fw" href="/build/" title="Build" aria-label="Build"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7l-5 5 5 5"/><path d="M16 7l5 5-5 5"/><path d="M14 4l-4 16"/></svg><span>Build</span></a>
       <a class="fw" href="https://github.com/src-company/tacit/blob/main/SECURITY.md" title="Security" aria-label="Security" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span>Security</span></a>
-      <a class="fw" href="https://github.com/src-company/tacit" title="Source" aria-label="Source" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg><span>Source</span></a>
+      <a class="fw" data-foot-mobile href="https://github.com/src-company/tacit" title="Source" aria-label="Source" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg><span>Source</span></a>
       <a class="fw" href="https://etherscan.io/address/0x000000000Ed1eabD231Be41d93b719056F7febFC" title="Pool contract" aria-label="Pool contract" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5"/><path d="M12 12v9"/></svg><span>Contract</span></a>
       <a class="fw" href="/weld/stats/" title="Stats" aria-label="Stats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-6"/><path d="M12 20V5"/><path d="M19 20v-10"/></svg><span>Stats</span></a>
       <a href="/nodes/" title="Nodes" aria-label="Nodes"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="M11 7l-5 10M13 7l5 10M7 19h10"/></svg></a>
-      <a href="https://defillama.com/protocol/tacit" title="DefiLlama" aria-label="DefiLlama" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><g transform="translate(2.2 1) scale(.34375)"><path d="M17.62 51.872 17.21 64H5.786a5.8 5.8 0 0 1-4.09-1.691A5.77 5.77 0 0 1 0 58.23v-2.58a42.7 42.7 0 0 0 17.62-3.78"/><path d="M14.08 20.449a1.46 1.46 0 0 1-.121 1.149 1.46 1.46 0 0 1-.938.677 1.43 1.43 0 0 1-1.137-.234l-3.618-2.605a.973.973 0 0 1 .976-1.675l4.067 1.821a1.43 1.43 0 0 1 .772.867m0 23.74a1.42 1.42 0 0 1-.776.861l-4.067 1.826a.98.98 0 0 1-1.267-.39.97.97 0 0 1 .29-1.29l3.619-2.6a1.434 1.434 0 0 1 1.997.322c.029.039.053.083.078.122a1.46 1.46 0 0 1 .122 1.149M6.752 33.72 5.2 33.19a1.19 1.19 0 0 1-.804-1.12 1.18 1.18 0 0 1 .804-1.12l1.552-.531a1.75 1.75 0 0 1 1.892.49 1.742 1.742 0 0 1-.769 2.81 1.77 1.77 0 0 1-1.123 0M24.763 0H15.79a15.73 15.73 0 0 1-4.625 11.134A15.82 15.82 0 0 1 0 15.75v39.9a42.7 42.7 0 0 0 17.62-3.779l.698-20.623c-1.235-.609-2.118-2.226-2.118-4.114 0-2.128 1.113-3.896 2.582-4.295.2-1.28.655-2.509 1.338-3.612a2.13 2.13 0 0 1-1.567-1.013c-1.328-1.947-3.12-3.944-4.492-7.172a1.71 1.71 0 0 1 .186-1.728.855.855 0 0 1 1.303-.063c2.124 2.006 4.677 2.604 6.089 4.528q.155-.36.405-.663a2.96 2.96 0 0 1 3.496-.915 3 3 0 0 1 1.089-1.559 3.028 3.028 0 0 1 4.706 1.56 2.8 2.8 0 0 1 2.03-.098A42.2 42.2 0 0 1 39.372 3.5 32 32 0 0 0 24.763 0"/><path d="m51.668 33.185-1.557.53a1.75 1.75 0 0 1-2.197-1.097 1.74 1.74 0 0 1 1.074-2.204 1.77 1.77 0 0 1 1.123 0l1.557.531a1.19 1.19 0 0 1 .804 1.12 1.18 1.18 0 0 1-.804 1.12m-3.286 13.282a.976.976 0 0 1-1.245.404l-4.067-1.826a1.42 1.42 0 0 1-.722-1.87l.073-.14a1.42 1.42 0 0 1 1.425-.704c.186.025.366.087.528.182l.122.078 3.618 2.6a.973.973 0 0 1 .273 1.276m-6.093-26.019a1.43 1.43 0 0 1 .776-.862l4.067-1.82a.98.98 0 0 1 1.247.397.97.97 0 0 1-.27 1.277l-3.618 2.605a1.44 1.44 0 0 1-2.002-.336l-.068-.107a1.43 1.43 0 0 1-.132-1.154m-.161-15.356A32 32 0 0 0 39.37 3.5a42.2 42.2 0 0 0-6.006 8.603 3.05 3.05 0 0 1 1.465 1.013q.244.305.405.662c1.323-1.806 3.652-2.215 5.693-4.153a1.198 1.198 0 0 1 1.816.112 1.17 1.17 0 0 1 .142 1.217l-.059.136c-1.367 3.165-3.149 5.18-4.467 7.123a2.14 2.14 0 0 1-1.592 1.013 9.6 9.6 0 0 1 1.314 3.613c1.323.36 2.353 1.82 2.548 3.66q.036.316.034.634c0 1.777-.78 3.315-1.909 3.992a1.3 1.3 0 0 1-.21.122v.307l.977 28.852A32.05 32.05 0 0 0 52.163 48.62a31.93 31.93 0 0 0 4.666-16.618 31.9 31.9 0 0 0-3.906-15.325 32 32 0 0 0-10.79-11.585"/><path d="M15.79 0a15.73 15.73 0 0 1-4.626 11.134A15.82 15.82 0 0 1 0 15.75V5.77A5.77 5.77 0 0 1 1.696 1.69 5.8 5.8 0 0 1 5.786 0z"/><path d="M34.535 30.187a1.91 1.91 0 0 1-.107 2.03c-1.392 2.025-3.34 3.564-5.82 3.564h-.527c-2.144-.185-4.395-1.582-5.786-3.262a1.945 1.945 0 0 1-.18-2.206 5.83 5.83 0 0 0 .834-3.004c0-.993-.244-1.971-.713-2.848a1.9 1.9 0 0 1 .108-2.01q.16.212.366.384a2.856 2.856 0 0 0 3.462.049c0 1.105 1.118 2 2.49 2q.187.015.376 0c1.2-.146 2.118-.973 2.118-1.976a2.86 2.86 0 0 0 3.51-.073l.138-.122a1.94 1.94 0 0 1-.181 1.631 5.8 5.8 0 0 0-.82 2.985 6 6 0 0 0 .732 2.872m8.197-20.463a1 1 0 0 0-.268-.263 1.2 1.2 0 0 0-1.528.151c-2.041 1.947-4.394 2.347-5.693 4.153a3.2 3.2 0 0 0-.405-.662 3.05 3.05 0 0 0-1.465-1.013 2.8 2.8 0 0 0-2.031.098 3 3 0 0 0-1.09-1.56 3.028 3.028 0 0 0-4.705 1.56 2.966 2.966 0 0 0-3.496.915q-.25.302-.405.662c-1.411-1.923-3.965-2.522-6.089-4.528a.85.85 0 0 0-1.206-.063.7.7 0 0 0-.117.126 1.71 1.71 0 0 0-.185 1.729c1.372 3.228 3.163 5.214 4.492 7.171a2.13 2.13 0 0 0 1.586 1.013 9.7 9.7 0 0 0-1.337 3.613c-1.465.399-2.583 2.166-2.583 4.294 0 1.889.883 3.505 2.119 4.114l-.698 20.624L17.218 64h7.547a32 32 0 0 0 14.608-3.5l.171-.093-.971-28.852v-.307q.11-.051.21-.122c1.127-.677 1.909-2.215 1.909-3.992q0-.318-.035-.633c-.195-1.84-1.225-3.301-2.548-3.661a9.5 9.5 0 0 0-1.338-3.613 2.15 2.15 0 0 0 1.592-1.013c1.318-1.947 3.1-3.958 4.467-7.122l.059-.137a1.17 1.17 0 0 0-.142-1.217" fill-opacity="0.3"/><path d="m31.334 27.854-1.626 1.49c-.14.131-.24.3-.288.486-.107.429-.317 1.271-.488 2.07a.49.49 0 0 1-.488.37.49.49 0 0 1-.489-.37l-.517-2.07a.97.97 0 0 0-.288-.487l-1.626-1.49a.486.486 0 0 1 0-.686.49.49 0 0 1 .415-.15l2.441.33h.132l.19-.024 2.251-.307a.49.49 0 0 1 .488.273.485.485 0 0 1-.112.565m2.441-.546a5.8 5.8 0 0 1 .85-2.965 1.94 1.94 0 0 0 .156-1.611l-.112.102a2.86 2.86 0 0 1-3.486.03c0 .992-.908 1.83-2.12 1.966q-.187.015-.375 0c-1.372 0-2.49-.896-2.49-2.001a2.856 2.856 0 0 1-3.486-.03 2.3 2.3 0 0 1-.366-.384 1.9 1.9 0 0 0-.108 2.011 6 6 0 0 1 .713 2.882 5.8 5.8 0 0 1-.81 2.975 1.94 1.94 0 0 0-.255 1.13c.033.395.137.788.388 1.094 1.4 1.68 3.69 3.059 5.833 3.244h.527c2.48 0 4.428-1.539 5.82-3.564a1.91 1.91 0 0 0 .083-2.001 6 6 0 0 1-.732-2.873" fill-rule="evenodd" fill-opacity="0.3"/><path d="m31.337 27.854-1.626 1.49c-.14.131-.24.3-.288.486a64 64 0 0 0-.488 2.07.486.486 0 0 1-.488.37.49.49 0 0 1-.488-.37l-.518-2.07a.97.97 0 0 0-.288-.486l-1.626-1.49a.486.486 0 0 1 0-.687.49.49 0 0 1 .415-.15l2.441.33h.132l.19-.024 2.251-.307a.49.49 0 0 1 .489.273.485.485 0 0 1-.113.565" fill-rule="evenodd"/></g></svg></a>
+      <a data-foot-mobile href="https://defillama.com/protocol/tacit" title="DefiLlama" aria-label="DefiLlama" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><g transform="translate(2.2 1) scale(.34375)"><path d="M17.62 51.872 17.21 64H5.786a5.8 5.8 0 0 1-4.09-1.691A5.77 5.77 0 0 1 0 58.23v-2.58a42.7 42.7 0 0 0 17.62-3.78"/><path d="M14.08 20.449a1.46 1.46 0 0 1-.121 1.149 1.46 1.46 0 0 1-.938.677 1.43 1.43 0 0 1-1.137-.234l-3.618-2.605a.973.973 0 0 1 .976-1.675l4.067 1.821a1.43 1.43 0 0 1 .772.867m0 23.74a1.42 1.42 0 0 1-.776.861l-4.067 1.826a.98.98 0 0 1-1.267-.39.97.97 0 0 1 .29-1.29l3.619-2.6a1.434 1.434 0 0 1 1.997.322c.029.039.053.083.078.122a1.46 1.46 0 0 1 .122 1.149M6.752 33.72 5.2 33.19a1.19 1.19 0 0 1-.804-1.12 1.18 1.18 0 0 1 .804-1.12l1.552-.531a1.75 1.75 0 0 1 1.892.49 1.742 1.742 0 0 1-.769 2.81 1.77 1.77 0 0 1-1.123 0M24.763 0H15.79a15.73 15.73 0 0 1-4.625 11.134A15.82 15.82 0 0 1 0 15.75v39.9a42.7 42.7 0 0 0 17.62-3.779l.698-20.623c-1.235-.609-2.118-2.226-2.118-4.114 0-2.128 1.113-3.896 2.582-4.295.2-1.28.655-2.509 1.338-3.612a2.13 2.13 0 0 1-1.567-1.013c-1.328-1.947-3.12-3.944-4.492-7.172a1.71 1.71 0 0 1 .186-1.728.855.855 0 0 1 1.303-.063c2.124 2.006 4.677 2.604 6.089 4.528q.155-.36.405-.663a2.96 2.96 0 0 1 3.496-.915 3 3 0 0 1 1.089-1.559 3.028 3.028 0 0 1 4.706 1.56 2.8 2.8 0 0 1 2.03-.098A42.2 42.2 0 0 1 39.372 3.5 32 32 0 0 0 24.763 0"/><path d="m51.668 33.185-1.557.53a1.75 1.75 0 0 1-2.197-1.097 1.74 1.74 0 0 1 1.074-2.204 1.77 1.77 0 0 1 1.123 0l1.557.531a1.19 1.19 0 0 1 .804 1.12 1.18 1.18 0 0 1-.804 1.12m-3.286 13.282a.976.976 0 0 1-1.245.404l-4.067-1.826a1.42 1.42 0 0 1-.722-1.87l.073-.14a1.42 1.42 0 0 1 1.425-.704c.186.025.366.087.528.182l.122.078 3.618 2.6a.973.973 0 0 1 .273 1.276m-6.093-26.019a1.43 1.43 0 0 1 .776-.862l4.067-1.82a.98.98 0 0 1 1.247.397.97.97 0 0 1-.27 1.277l-3.618 2.605a1.44 1.44 0 0 1-2.002-.336l-.068-.107a1.43 1.43 0 0 1-.132-1.154m-.161-15.356A32 32 0 0 0 39.37 3.5a42.2 42.2 0 0 0-6.006 8.603 3.05 3.05 0 0 1 1.465 1.013q.244.305.405.662c1.323-1.806 3.652-2.215 5.693-4.153a1.198 1.198 0 0 1 1.816.112 1.17 1.17 0 0 1 .142 1.217l-.059.136c-1.367 3.165-3.149 5.18-4.467 7.123a2.14 2.14 0 0 1-1.592 1.013 9.6 9.6 0 0 1 1.314 3.613c1.323.36 2.353 1.82 2.548 3.66q.036.316.034.634c0 1.777-.78 3.315-1.909 3.992a1.3 1.3 0 0 1-.21.122v.307l.977 28.852A32.05 32.05 0 0 0 52.163 48.62a31.93 31.93 0 0 0 4.666-16.618 31.9 31.9 0 0 0-3.906-15.325 32 32 0 0 0-10.79-11.585"/><path d="M15.79 0a15.73 15.73 0 0 1-4.626 11.134A15.82 15.82 0 0 1 0 15.75V5.77A5.77 5.77 0 0 1 1.696 1.69 5.8 5.8 0 0 1 5.786 0z"/><path d="M34.535 30.187a1.91 1.91 0 0 1-.107 2.03c-1.392 2.025-3.34 3.564-5.82 3.564h-.527c-2.144-.185-4.395-1.582-5.786-3.262a1.945 1.945 0 0 1-.18-2.206 5.83 5.83 0 0 0 .834-3.004c0-.993-.244-1.971-.713-2.848a1.9 1.9 0 0 1 .108-2.01q.16.212.366.384a2.856 2.856 0 0 0 3.462.049c0 1.105 1.118 2 2.49 2q.187.015.376 0c1.2-.146 2.118-.973 2.118-1.976a2.86 2.86 0 0 0 3.51-.073l.138-.122a1.94 1.94 0 0 1-.181 1.631 5.8 5.8 0 0 0-.82 2.985 6 6 0 0 0 .732 2.872m8.197-20.463a1 1 0 0 0-.268-.263 1.2 1.2 0 0 0-1.528.151c-2.041 1.947-4.394 2.347-5.693 4.153a3.2 3.2 0 0 0-.405-.662 3.05 3.05 0 0 0-1.465-1.013 2.8 2.8 0 0 0-2.031.098 3 3 0 0 0-1.09-1.56 3.028 3.028 0 0 0-4.705 1.56 2.966 2.966 0 0 0-3.496.915q-.25.302-.405.662c-1.411-1.923-3.965-2.522-6.089-4.528a.85.85 0 0 0-1.206-.063.7.7 0 0 0-.117.126 1.71 1.71 0 0 0-.185 1.729c1.372 3.228 3.163 5.214 4.492 7.171a2.13 2.13 0 0 0 1.586 1.013 9.7 9.7 0 0 0-1.337 3.613c-1.465.399-2.583 2.166-2.583 4.294 0 1.889.883 3.505 2.119 4.114l-.698 20.624L17.218 64h7.547a32 32 0 0 0 14.608-3.5l.171-.093-.971-28.852v-.307q.11-.051.21-.122c1.127-.677 1.909-2.215 1.909-3.992q0-.318-.035-.633c-.195-1.84-1.225-3.301-2.548-3.661a9.5 9.5 0 0 0-1.338-3.613 2.15 2.15 0 0 0 1.592-1.013c1.318-1.947 3.1-3.958 4.467-7.122l.059-.137a1.17 1.17 0 0 0-.142-1.217" fill-opacity="0.3"/><path d="m31.334 27.854-1.626 1.49c-.14.131-.24.3-.288.486-.107.429-.317 1.271-.488 2.07a.49.49 0 0 1-.488.37.49.49 0 0 1-.489-.37l-.517-2.07a.97.97 0 0 0-.288-.487l-1.626-1.49a.486.486 0 0 1 0-.686.49.49 0 0 1 .415-.15l2.441.33h.132l.19-.024 2.251-.307a.49.49 0 0 1 .488.273.485.485 0 0 1-.112.565m2.441-.546a5.8 5.8 0 0 1 .85-2.965 1.94 1.94 0 0 0 .156-1.611l-.112.102a2.86 2.86 0 0 1-3.486.03c0 .992-.908 1.83-2.12 1.966q-.187.015-.375 0c-1.372 0-2.49-.896-2.49-2.001a2.856 2.856 0 0 1-3.486-.03 2.3 2.3 0 0 1-.366-.384 1.9 1.9 0 0 0-.108 2.011 6 6 0 0 1 .713 2.882 5.8 5.8 0 0 1-.81 2.975 1.94 1.94 0 0 0-.255 1.13c.033.395.137.788.388 1.094 1.4 1.68 3.69 3.059 5.833 3.244h.527c2.48 0 4.428-1.539 5.82-3.564a1.91 1.91 0 0 0 .083-2.001 6 6 0 0 1-.732-2.873" fill-rule="evenodd" fill-opacity="0.3"/><path d="m31.337 27.854-1.626 1.49c-.14.131-.24.3-.288.486a64 64 0 0 0-.488 2.07.486.486 0 0 1-.488.37.49.49 0 0 1-.488-.37l-.518-2.07a.97.97 0 0 0-.288-.486l-1.626-1.49a.486.486 0 0 1 0-.687.49.49 0 0 1 .415-.15l2.441.33h.132l.19-.024 2.251-.307a.49.49 0 0 1 .489.273.485.485 0 0 1-.113.565" fill-rule="evenodd"/></g></svg></a>
       <a href="https://ethbeat.org/privacy/projects/tacit-pay" title="Listed on ETHBeat" aria-label="Listed on ETHBeat" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><g transform="scale(.03785) translate(0 36.5)"><mask id="eb-cut" maskUnits="userSpaceOnUse" x="0" y="-36.5" width="634" height="634"><path fill="#fff" d="M307.096 560.329C215.105 476.865 24.6334 315.428 2.25121 198.915C-19.4595 86.099 120.653 13.5025 216.336 34.6765C272.292 47.112 272.18 64.9251 307.655 97.5263C315.489 89.572 320.525 79.4892 327.911 71.1988C353.763 42.2947 388.903 18.3199 426.169 7.34079C533.156 -24.0281 640.926 48.2323 633.651 165.081C627.944 255.379 414.183 471.709 414.183 471.709C384.863 499.605 343.019 545.205 307.096 560.329Z"/><path fill="#000" d="M253.41 202.969C236.176 199.72 199.917 216.189 189.062 196.247C180.109 179.667 210.884 175.522 220.061 172.945C256.208 162.75 310.037 143.929 346.184 141.24C381.436 138.439 369.797 166.559 347.415 176.978C337.343 181.683 325.928 183.14 316.192 188.629C310.149 221.342 318.227 266.099 319.905 299.709C321.472 332.086 321 362.08 322.347 394.992C323.866 432.098 335.231 492.294 293.633 492.294C252.034 492.294 259.851 428.828 257.999 399.361C255.984 367.32 257.887 217.757 253.41 202.969Z M148.071 279.359C158.436 280.844 229.014 270.225 224.199 292.285C220.132 310.727 163.131 310.927 148.792 319.134C147.668 335.55 148.759 392.688 154.905 406.118C173.918 410.952 215.29 395.48 229.142 413.866C238.258 425.941 214.156 436.451 205.726 438.475C181.765 444.158 117.892 457.181 96.8035 445.367C79.8402 435.853 81.4586 390.265 80.3631 371.585C77.4223 324.051 64.1845 199.571 77.436 159.116C80.4219 149.913 88.946 141.942 96.9131 136.797C116.893 124.1 177.327 111.89 200.192 117.801C205.963 119.248 215.006 124.039 212.837 131.303C207.438 150.023 161.915 146.042 148.826 157.449C139.314 165.909 142.997 264.765 148.071 279.359Z M502.421 243.903C484.11 247.936 466.595 246.062 449.151 248.415C447.249 215.453 455.642 151.844 448.927 125.516C445.57 112.52 432.812 100.421 418.711 104.118C390.062 111.4 389.055 143.889 386.481 167.752C383.236 197.44 384.131 227.129 383.124 256.705C381.781 291.995 369.023 364.144 382.676 395.4C399.239 433.379 438.296 411.645 442.213 366.048C444.115 342.409 445.796 317.216 447.249 292.443C461.122 288.634 474.258 288.634 502.421 288.634C504.91 317.216 498.859 342.384 502.421 363.359C508.128 396.969 548.536 397.319 557.455 366.048C562.929 351.138 569.231 164.055 566.322 135.823C563.972 112.744 565.762 77.2305 537.673 69.1642C519.095 63.7867 504.883 78.3508 501.078 95.6037C498.341 135.823 507.099 222.797 502.421 243.903Z"/></mask><path mask="url(#eb-cut)" d="M307.096 560.329C215.105 476.865 24.6334 315.428 2.25121 198.915C-19.4595 86.099 120.653 13.5025 216.336 34.6765C272.292 47.112 272.18 64.9251 307.655 97.5263C315.489 89.572 320.525 79.4892 327.911 71.1988C353.763 42.2947 388.903 18.3199 426.169 7.34079C533.156 -24.0281 640.926 48.2323 633.651 165.081C627.944 255.379 414.183 471.709 414.183 471.709C384.863 499.605 343.019 545.205 307.096 560.329Z"/></g></svg></a>
-      <a href="https://x.com/tacitfi" title="@tacitfi on X" aria-label="@tacitfi on X" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg></a>
-      <a href="https://discord.gg/VxYx9XSBrM" title="Tacit Discord community" aria-label="Tacit Discord community" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></a>
+      <a data-foot-mobile href="https://x.com/tacitfi" title="@tacitfi on X" aria-label="@tacitfi on X" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg></a>
+      <a data-foot-mobile href="https://discord.gg/VxYx9XSBrM" title="Tacit Discord community" aria-label="Tacit Discord community" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></a>
     </nav>
   </footer>
   <nav class="bn" aria-label="Sections">
@@ -1018,10 +1072,10 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <a href="/trade/tac/?src=menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.1 9.3h7.2"/><path d="M13 6.1L10 16.3Q10 17.9 13.3 17.2"/></svg><span>$TAC</span></a>
     <a href="/#/defi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10l-3-3"/><path d="M17 17H7l3 3"/></svg><span>DeFi</span></a>
     <a href="/#/payments"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg><span>Pay</span></a>
-    <a href="/#/menu" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg><span>More</span></a>
+    <a href="/#/menu" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.7"/></svg><span>More</span></a>
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/crowd/app.js?cb=922821df"></script>
+<script type="module" src="/crowd/app.js?cb=54b5ef4a"></script>
 </body>
 </html>

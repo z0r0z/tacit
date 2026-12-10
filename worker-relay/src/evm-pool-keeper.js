@@ -23,6 +23,7 @@ import { createKeeper } from './lib/evm-pool-keeper-loop.js';
 import { makePointPoster } from './lib/evm-pool-keeper-points.js';
 import { makeRateFeed } from './lib/evm-pool-keeper-rates.js';
 import { safeErr } from './lib/safe-err.js';
+import { makeGasBudget } from './lib/evm-pool-gas-budget.js';
 
 const log = (...a) => console.log(`[evm-pool-keeper ${new Date().toISOString()}]`, ...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -55,7 +56,7 @@ async function main() {
   log(`keeper ${account.address} on chain ${chain.chainId}: pool ${chain.pool} router ${chain.router} asset ${chain.asset} vk ${prover.vkHash.slice(0, 16)}${cfg.dryRun ? ' (dry run)' : ''}`);
 
   let lastTickOk = true;
-  const handler = createIntakeHandler({ store, chain, zk, assetField, cfg, log, leafSync, pipeline, isReady: () => lastTickOk });
+  const handler = createIntakeHandler({ store, chain, zk, assetField, cfg, log, leafSync, pipeline, revertBudget: makeGasBudget({ dayWei: cfg.revertDayWei }), isReady: () => lastTickOk });
   createServer(handler).listen(cfg.port, () => log(`listening on ${cfg.port}`));
 
   // The history's public facts fill in on their own loop: a backfill or a slow node never delays a relay or a proof.

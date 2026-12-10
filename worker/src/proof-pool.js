@@ -65,6 +65,18 @@ export function parseMinLand(raw, assets = CONFIDENTIAL_DEPLOYMENTS?.mainnet?.as
 }
 export const DEFAULT_MIN_LAND = 'cETH=0.01,cTAC=10,cBTC=0.0001,cUSD=10,cUSDT=10';
 
+// The assets a wrap can honestly be of: the pool's own table (cETH, TAC and cTAC, cBTC, cUSD, cUSDT), the share asset of each farm pool and of each standalone farm (the
+// app keeps wraps of these ready; the share asset id is the keccak of the pool id and "lp", as dapp/confidential-lp.js names it, and is used from the config when it is listed),
+// and any 0x id named in `extra` (POOL_EXTRA_ASSETS, comma separated) for a pool the farms do not list.
+export function knownAssets(extra = '', deployment = CONFIDENTIAL_DEPLOYMENTS?.mainnet) {
+  const out = new Set(), id32 = /^0x[0-9a-f]{64}$/, low = (x) => String(x).toLowerCase();
+  const share = (p) => (id32.test(low(p?.lpAsset)) ? low(p.lpAsset) : id32.test(low(p?.poolId)) ? '0x' + bytesToHex(keccak_256(concatBytes(hexToBytes(low(p.poolId).slice(2)), new TextEncoder().encode('lp')))) : null);
+  for (const a of deployment?.assets || []) if (id32.test(low(a?.assetId))) out.add(low(a.assetId));
+  for (const p of [...(deployment?.farm?.pools || []), ...(deployment?.farm?.standalone || [])]) { const id = share(p); if (id) out.add(id); }
+  for (const x of String(extra || '').split(',').map((v) => low(v.trim()))) if (id32.test(x)) out.add(x);
+  return out;
+}
+
 export const PROOF_POOL = Object.freeze({
   types: Object.freeze(['wrap']),
   maxStdinBytes: 8 * 1024,           // bincode SP1Stdin; a wrap's is under 1 KiB (it was 64 KiB: 2000 pending jobs could then hold 128 MB for nothing)
@@ -90,6 +102,8 @@ export const PROOF_POOL = Object.freeze({
   backpay: true,                     // POOL_BACKPAY: 'off' skips it
   landPerSweep: 600,                 // looks made in one sweep at most
   landWaitMs: 6000,                  // POOL_LAND_WAIT_MS: the longest a request waits on the chain for this
+  known: knownAssets(),              // POOL_EXTRA_ASSETS adds to it: the assets a wrap can honestly be of (see knownAssets)
+  assetGuard: false,                 // POOL_ASSET_GUARD (on from proofPoolConfig unless 0, off or false): a wrap of an asset with no floor that is not in `known` earns nothing
   minLand: Object.freeze({}),        // POOL_MIN_LAND: the least a wrap can be, per asset id, for its proof to earn points (see parseMinLand); none unless set here or by proofPoolConfig
   minLandView: Object.freeze({}),
   pointsPerProof: 20,                // POINTS_MINE_PER_PROOF
@@ -124,6 +138,8 @@ export function proofPoolConfig(env = {}) {
   const ml = parseMinLand(env.POOL_MIN_LAND === undefined || env.POOL_MIN_LAND === null || env.POOL_MIN_LAND === '' ? DEFAULT_MIN_LAND : env.POOL_MIN_LAND);
   return Object.freeze({
     ...PROOF_POOL,
+    known: knownAssets(env.POOL_EXTRA_ASSETS),
+    assetGuard: !['0', 'off', 'false'].includes(String(env.POOL_ASSET_GUARD ?? '').trim().toLowerCase()),
     minLand: Object.freeze(ml.floors),
     minLandView: Object.freeze(ml.view),
     reqPerClientDay: n(env.POOL_REQ_IP_DAILY, PROOF_POOL.reqPerClientDay, 0, 100_000),
@@ -353,7 +369,7 @@ export function makeProofPool({ kv, cfg = PROOF_POOL, verify, now, lock, random,
   const clock = now || (() => Date.now());
   const exclusive = lock || makeLock();
   const token = random || (() => bytesToHex(crypto.getRandomValues(new Uint8Array(16))));
-  const K = { queue: 'pp:queue', leases: 'pp:leases', job: (id) => `pp:job:${id}`, day: (d) => `pp:day:${d}`, req: (d, c) => `pp:req:${d}:${c}`, newDay: (d) => `pp:new:${d}`, urg: (d, c) => `pp:urg:${d}:${c}`, minerSeen: 'pp:miner-seen', hold: 'pp:hold', mined: (leaf) => `pp:mined:${leaf}`, paid: (dep) => `pp:paid:${dep}`, recent: 'pp:recent', pend: (dep) => `pp:pend:${dep}`, got: (dep) => `pp:got:${dep}`, chk: (slot) => `pp:chk:${slot}`, chkAt: 'pp:chkat', backpay: 'pp:backpay' };
+  const K = { queue: 'pp:queue', leases: 'pp:leases', job: (id) => `pp:job:${id}`, day: (d) => `pp:day:${d}`, req: (d, c) => `pp:req:${d}:${c}`, newDay: (d) => `pp:new:${d}`, posts: (d) => `pp:posts:${d}`, urg: (d, c) => `pp:urg:${d}:${c}`, minerSeen: 'pp:miner-seen', hold: 'pp:hold', mined: (leaf) => `pp:mined:${leaf}`, paid: (dep) => `pp:paid:${dep}`, recent: 'pp:recent', pend: (dep) => `pp:pend:${dep}`, got: (dep) => `pp:got:${dep}`, chk: (slot) => `pp:chk:${slot}`, chkAt: 'pp:chkat', backpay: 'pp:backpay' };
   const read = async (key, dflt) => { const s = await kv.get(key); if (s == null) return dflt; try { return JSON.parse(s); } catch { return dflt; } };
   const write = (key, v, ttlSecs) => kv.put(key, JSON.stringify(v), ttlSecs ? { expirationTtl: ttlSecs } : undefined);
   const dayRec = async (d) => { const r = await read(K.day(d), null); return { done: 0, points: 0, miners: {}, clients: {}, ...(r && typeof r === 'object' ? r : {}) }; };
@@ -364,16 +380,46 @@ export function makeProofPool({ kv, cfg = PROOF_POOL, verify, now, lock, random,
   const workOf = (points) => (landing && cfg.workPct > 0 && points > 0 ? Math.max(1, Math.round((points * cfg.workPct) / 100)) : 0);
   // The share of a day's work points that stand once the day is read: all of them up to the budget, and the budget's part of them beyond it.
   const workScale = (rec) => (cfg.workBudget > 0 && (rec.work || 0) > cfg.workBudget ? cfg.workBudget / rec.work : 1);
-  // Whether a job's wrap is smaller than the least that earns points for its asset (cfg.minLand): by the asset and value its request kept, or read from the input of a job
-  // posted before requests kept them. An asset with no floor, or an input that cannot be read, is not below one.
-  function belowMinimum(job) {
-    if (!job || !cfg.minLand || !Object.keys(cfg.minLand).length) return false;
+  // Whether a job's proof earns nothing for what its wrap is: smaller than the least that earns points for its asset (cfg.minLand), or, with cfg.assetGuard, of an asset that has no
+  // floor and is not one the pool knows (cfg.known). By the asset and value its request kept, or read from the input of a job posted before requests kept them; an input that
+  // cannot be read is not held to either. The proof is still made and kept for its page: only the points are not paid.
+  function unpriced(job) {
+    const floors = !!cfg.minLand && Object.keys(cfg.minLand).length > 0, guard = !!cfg.assetGuard && !!cfg.known?.size;
+    if (!job || (!floors && !guard)) return false;
     let asset = job.asset, value = job.value != null ? BigInt(job.value) : null;
     if (asset == null || value == null) {
       try { const w = readWrapStdin(hexToBytes(String(job.stdin).replace(/^0x/, ''))); asset = '0x' + bytesToHex(w.asset); value = w.value; } catch { return false; }
     }
-    const floor = cfg.minLand[String(asset).toLowerCase()];
-    return floor != null && value < floor;
+    const a = String(asset).toLowerCase(), floor = cfg.minLand?.[a];
+    if (floor != null) return value < floor;
+    return guard && !cfg.known.has(a);
+  }
+
+  // What a day's new jobs looked like, kept as counts and never as anything that names a place or an address: how many were marked urgent, how many places had posted that
+  // many jobs by the time of the last one (`places`, in bands), and the jobs by size against their asset's floor (`sizes`: under the floor, up to ten times it, more, or no floor).
+  const BANDS = [[1, 1, '1'], [2, 3, '2-3'], [4, 9, '4-9'], [10, 24, '10-24'], [25, Infinity, '25+']];
+  const bandOf = (n) => BANDS.find(([lo, hi]) => n >= lo && n <= hi)[2];
+  const sizeBand = (asset, value) => {
+    const a = String(asset).toLowerCase(), floor = cfg.minLand?.[a];
+    if (floor != null) return value < floor ? 'dust' : value < floor * 10n ? 'small' : 'large';
+    return cfg.known?.has(a) ? 'open' : 'unknown';   // no floor: an asset the pool knows (the farms' pool shares) or one it does not
+  };
+  const digitBand = (value) => { const n = String(value).length; return n <= 6 ? '<=6' : n <= 9 ? '7-9' : n <= 12 ? '10-12' : '13+'; };
+  const OPEN_ASSETS_KEPT = 40;
+  async function tallyPost(d, before, w, urgent) {
+    const r = (await read(K.posts(d), null)) || {}, places = r.places || {}, sizes = r.sizes || {}, open = r.open || { assets: {}, more: 0, digits: {} };
+    if (before > 0) places[bandOf(before)] = Math.max(0, (places[bandOf(before)] || 0) - 1);
+    places[bandOf(before + 1)] = (places[bandOf(before + 1)] || 0) + 1;
+    const asset = '0x' + bytesToHex(w.asset), value = BigInt(w.value), b = sizeBand(asset, value);
+    sizes[b] = (sizes[b] || 0) + 1;
+    // the assets with no floor, by their first bytes (an asset id is public and names no one), and how big those jobs were, by digits
+    if (b === 'open' || b === 'unknown') {
+      const k = asset.slice(2, 14);
+      if (k in open.assets || Object.keys(open.assets).length < OPEN_ASSETS_KEPT) open.assets[k] = (open.assets[k] || 0) + 1; else open.more++;
+      const g = digitBand(value);
+      open.digits[g] = (open.digits[g] || 0) + 1;
+    }
+    await write(K.posts(d), { urgent: (r.urgent || 0) + (urgent ? 1 : 0), places, sizes, open }, 2 * 86400);
   }
 
   // Who is asking for work, by (address, client), kept in memory: a miner asks every few seconds, and a restart only means the next
@@ -512,6 +558,7 @@ export function makeProofPool({ kv, cfg = PROOF_POOL, verify, now, lock, random,
       changed = true;
       await save();
       await kv.put(K.req(d, client), String(n + 1), { expirationTtl: 2 * 86400 });
+      await tallyPost(d, n, w, mark).catch(() => {});   // the stats' view of who posts: a failure here never costs a page its job
       if (mark) await kv.put(K.urg(d, client), String(u + 1), { expirationTtl: 2 * 86400 });
       return reply(200, { ok: true, id });
     });
@@ -570,7 +617,7 @@ export function makeProofPool({ kv, cfg = PROOF_POOL, verify, now, lock, random,
         L[e.id] = l;
         askers.delete(`${m}|${client}`);          // proving now: not asking again until it asks
         await save();
-        return reply(200, { ok: true, id: e.id, type: job.type, stdin: job.stdin, lease: l.lease, leaseMs: cfg.leaseMs, points: house || belowMinimum(job) ? 0 : earns(rec, m) });
+        return reply(200, { ok: true, id: e.id, type: job.type, stdin: job.stdin, lease: l.lease, leaseMs: cfg.leaseMs, points: house || unpriced(job) ? 0 : earns(rec, m) });
       }
       // Nothing waiting: Tacit's own prover, free, takes over the lease that has been held the longest past `houseTakeoverMs` without a proof, so a page's wrap does
       // not wait out the whole lease for a miner that is not proving it (a lease taken and sat on). The miner's lease is gone (its late proof is not taken) and the
@@ -656,7 +703,7 @@ export function makeProofPool({ kv, cfg = PROOF_POOL, verify, now, lock, random,
         await refuse(L, id, l, t, true);
         return { r: reply(400, { ok: false, code: 'bad_proof', error: 'these public values are not this job\'s: they must be exactly its wrap\'s (its deposit, its leaf, its chain binding and memo root, and no root)' }) };
       }
-      return { r: null, dep: String(job.expect?.depositId || '').toLowerCase(), house: !!l.house, small: belowMinimum(job) };
+      return { r: null, dep: String(job.expect?.depositId || '').toLowerCase(), house: !!l.house, small: unpriced(job) };
     });
     if (first.r) return first.r;
     let v;
@@ -708,7 +755,7 @@ export function makeProofPool({ kv, cfg = PROOF_POOL, verify, now, lock, random,
       // A job that came back (a lease ran out or was handed back, so its page has waited) is paid by its age from the page's request, not from the lease that
       // proved it: whoever takes it up after the wait does not earn full speed pay for the page's wait. A job on its first lease is timed from the lease as ever.
       const waited = (l.tries || 0) > 0 ? Math.max(0, Math.round((t - l.at) / 1000)) : 0, paySecs = Math.max(secs, waited);
-      const small = belowMinimum(job), mr = minerIn(rec, l.miner), points = !again && !small && earns(rec, l.miner) > 0 ? payFor(paySecs, cfg) : 0;
+      const small = unpriced(job), mr = minerIn(rec, l.miner), points = !again && !small && earns(rec, l.miner) > 0 ? payFor(paySecs, cfg) : 0;
       mr.proofs++;
       // A proof pays in two parts (see PROOF_POOL.workPct and landMs): the work share now, the rest when its deposit has landed on the pool. One whose deposit is there
       // already pays all now; any other waits for the rest in pp:pend:<deposit> until a look at the pool (check) finds it there, and the rest lapses after landMs. A
@@ -925,6 +972,7 @@ export function makeProofPool({ kv, cfg = PROOF_POOL, verify, now, lock, random,
     const live = Object.values(L).filter((l) => l.until > t).length;
     const miners = Object.entries(rec.miners).filter(([, m]) => m.proofs > 0);
     const day = await lastDay(t), back = landing ? await read(K.backpay, null) : null;
+    const posts = (await read(K.posts(dayOf(t)), null)) || {}, postedToday = Number(await kv.get(K.newDay(dayOf(t)))) || 0;
     const secs = (ms) => Math.max(0, Math.round(ms / 1000));
     return reply(200, {
       // today is inside the last 24 hours, so never fewer than today's (the hours count only from when this began keeping them)
@@ -937,6 +985,11 @@ export function makeProofPool({ kv, cfg = PROOF_POOL, verify, now, lock, random,
       lapsedToday: Object.values(rec.lapses || {}).reduce((a, n) => a + n, 0), lapsedPlacesToday: Object.keys(rec.lapses || {}).length,
       // proofs Tacit's own prover made today (the backstop: nobody else took the job in time) and the leases it took over from a miner that sat on them
       houseToday: rec.house || 0, takeoversToday: rec.takeovers || 0,
+      // the jobs taken today and who posted them, as counts only: how many (against what a day may take, and what one place may post), how many were marked urgent, how many
+      // places posted so many each (bands), and the jobs by size against their asset's floor (under it, up to ten times it, more, or no floor)
+      posted: { today: postedToday, cap: cfg.maxNewPerDay, perPlace: cfg.reqPerClientDay, urgent: posts.urgent || 0, places: posts.places || {}, sizes: posts.sizes || {},
+        // the jobs whose asset has no floor: how many different assets (those kept, then `more` jobs of others), the busiest by the first bytes of their ids, and the sizes by digits
+        open: { assets: Object.keys(posts.open?.assets || {}).length, more: posts.open?.more || 0, top: Object.entries(posts.open?.assets || {}).sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1)).slice(0, 5), digits: posts.open?.digits || {} } },
       // proofs paid today because their deposit landed on the pool (they may be earlier days' proofs)
       // Whether the landing check is running and what it finds, so a day with nothing landed can be told from a check that is not looking: proofs that waited for
       // their deposit, deposits looked for on the pool, proofs with no look left, and this process's last sweep and last look (`how`: the chain answered for all,
@@ -957,7 +1010,9 @@ export function makeProofPool({ kv, cfg = PROOF_POOL, verify, now, lock, random,
         // of a proof's points, the share paid when it is proved, and the most the day's shares add up to (absent: nothing is paid until the deposit lands)
         ...(landing && cfg.workPct > 0 ? { work: { pct: cfg.workPct, ...(cfg.workBudget > 0 ? { budget: cfg.workBudget } : {}) } } : {}),
         // the least a wrap can be, per asset, for its proof to earn points (absent: no floors)
-        ...(Object.keys(cfg.minLandView || {}).length ? { minLand: cfg.minLandView } : {}) },
+        ...(Object.keys(cfg.minLandView || {}).length ? { minLand: cfg.minLandView } : {}),
+        // and whether a wrap of an asset the pool does not list earns nothing (absent: it does not)
+        ...(cfg.assetGuard && cfg.known?.size ? { listedAssetsOnly: true } : {}) },
     });
   }
 

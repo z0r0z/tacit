@@ -21,7 +21,7 @@ import * as TP from '../../dapp/take-presig.js';
 
 const strip = (h) => String(h ?? '').replace(/^0x/, '').toLowerCase();
 const hx = (n) => '0x' + n.toString(16).padStart(64, '0');
-export const WATCHER_DEFAULTS = { bumpSecs: 900, maxBumps: 8, claimLookbackSecs: 12 * 3600, maxFundSats: 20000, rateSlack: 1, maxList: 500, doneKeepSecs: 3 * 86400 };
+export const WATCHER_DEFAULTS = { bumpSecs: 900, maxBumps: 8, claimLookbackSecs: 12 * 3600, maxFundSats: 20000, rateSlack: 1, maxList: 200000, doneKeepSecs: 3 * 86400, unseenSecs: 6 * 3600, recheckSecs: 600, probeEach: 6 };
 
 // The inputs and outputs a funder adds so that the take pays `feeRate`: one coin in, the change out. Null when the committed fee already pays it, or the coin
 // cannot cover the rest (or the rest is more than `maxFund`).
@@ -87,6 +87,7 @@ export function makeTakeWatcher({ source, pool, chain, store, funder = null, now
   async function step(st) {
     const p = st.presig, t0 = now();
     if (['done', 'refunded', 'gone', 'expired'].includes(st.phase)) return st;
+    if (st.unseenAt && !st.spkOk && t0 - st.unseenAt < policy.recheckSecs) return st;   // (a lock the chain did not show a moment ago is asked again later, not every pass)
     // What spends the lock decides what is left to do: our own take confirmed is the end; a spend that is none of ours and is confirmed (the user's own take, or the
     // provider's refund) is the end too; one that is none of ours and still waits is left alone (the user's page may be taking, and a take is not fought over).
     const spent = await chain.outspend(p.lock.txid, p.lock.vout).catch(() => null);
@@ -100,8 +101,12 @@ export function makeTakeWatcher({ source, pool, chain, store, funder = null, now
     // The output the pre-signature names must be, on the chain, the script its own terms make: a pre-signature for an output that is not that (anyone can post one
     // for any outpoint) is let go. An output the chain does not show yet is asked again.
     if (chain.outputSpk && !st.spkOk) {
-      const spk = await chain.outputSpk(p.lock.txid, p.lock.vout).catch(() => null);
-      if (spk == null) return st;
+      let spk = null, asked = true;
+      try { spk = await chain.outputSpk(p.lock.txid, p.lock.vout); } catch { asked = false; }   // (an explorer that did not answer says nothing about the output)
+      if (spk == null) {
+        if (asked && t0 - (st.since || t0) > policy.unseenSecs) return save(st, { phase: 'gone', why: 'the chain shows no such output' });
+        return asked ? save(st, { unseenAt: t0 }) : st;
+      }
       if (strip(spk) !== TP.verifyPresig(p).spk) return save(st, { phase: 'gone', why: 'the output is not the lock these terms make' });
       st = await save(st, { spkOk: true });
     }
@@ -138,11 +143,17 @@ export function makeTakeWatcher({ source, pool, chain, store, funder = null, now
     try { posted = await source.list(); } catch (e) { log({ msg: 'take-watcher: the pre-signatures could not be read', why: String((e && e.message) || e).slice(0, 120) }); }
     const added = await take(posted);
     const out = { added, watching: 0, claimed: 0, done: 0 };
-    for (const st of await store.list()) {
+    const run = async (st) => {
       try { await step(st); } catch (e) { await save(st, { lastError: String((e && e.message) || e).slice(0, 160), errorAt: now() }); }
       if (st.phase === 'watching') out.watching++; else if (st.phase === 'claimed') out.claimed++; else out.done++;
       if (['done', 'refunded', 'gone', 'expired'].includes(st.phase) && now() - (st.updated || 0) > policy.doneKeepSecs) await store.delete(st.id);
-    }
+    };
+    // What is in motion goes first and one at a time; the rest a few at a time, those already shown on the chain before those not yet seen (newest first).
+    const first = [], rest = [];
+    for (const st of await store.list()) (st.phase === 'claimed' || ['done', 'refunded', 'gone', 'expired'].includes(st.phase) ? first : rest).push(st);
+    rest.sort((a, b) => (b.spkOk ? 1 : 0) - (a.spkOk ? 1 : 0) || (b.since || 0) - (a.since || 0));
+    for (const st of first) await run(st);
+    for (let i = 0; i < rest.length; i += policy.probeEach) await Promise.all(rest.slice(i, i + policy.probeEach).map(run));
     return out;
   }
   return { pass, step, take, build, idOf };

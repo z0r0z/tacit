@@ -3,6 +3,7 @@ import { poseidon2, poseidon3, poseidon4, poseidon5 } from './vendor/tacit-posei
 import { makeChainWallet, hopOp, poolOp, worthOf, sharesFor, sharesToPay, poolShare, VIRTUAL, voteBodyBytes, proposeBodyBytes, needShares } from './tacit-chain-wallet.js';
 import { makeChainMemoWorkers } from './confidential-chain-memo-workers.js';
 import { chainSeed, rootSeed, keptRoot, keepRoot } from './tacit-chain-lane.js';
+import { stealthExitFor, resolveTarget } from './stealth-withdraw.js';
 
 export const UNIT = 10n ** 10n;
 const te = new TextEncoder();
@@ -120,7 +121,19 @@ export function forcedBytes(submission, hints) {
 
 export function leaderTerms(f) {
   const n = (v) => (/^\d+$/.test(String(v ?? '')) ? BigInt(v) : 0n);
-  return { fee: n(f?.fee), shieldCap: null, sweepFee: n(f?.sweepFee) };      // no cap on a shield: the contract has none, and the page sets none
+  // stealthExits / pqExits: the quote says this leader announces the exits it pays to one-time addresses (ERC-5564 scheme 1, ERC-8441 scheme 3); one that does not say so is taken not to
+  return { fee: n(f?.fee), shieldCap: null, sweepFee: n(f?.sweepFee), announceFee: n(f?.announceFee), announcePqFee: n(f?.announcePqFee), stealthExits: f?.stealthExits === true, pqExits: f?.stealthExits === true && f?.pqExits === true };      // no cap on a shield: the contract has none, and the page sets none
+}
+
+/// The least a shield can carry, in chain units, for `shield` to take it: it refuses an amount whose shares do not exceed the leader's fee's, so the
+/// chain's own fee (`feeUnits`) and a hair over it (the shield's margin and the rounding of shares) is the floor. What a shield below it would be told
+/// is "too little to cover the leader's fee": the receive side and a sender both want the number before that.
+export function minShieldUnits(feeUnits, rate) {
+  const fee = BigInt(feeUnits), feeSh = fee > 0n ? sharesWorth(fee, rate) : 0n, ok = (u) => sharesFor(u, rate) > feeSh;
+  let lo = fee, hi = fee * 2n + 16n;
+  while (!ok(hi)) hi *= 2n;
+  while (lo < hi) { const mid = (lo + hi) / 2n; if (ok(mid)) hi = mid; else lo = mid + 1n; }
+  return lo;
 }
 
 export const FEE_CEILING = 2n * 10n ** 8n;
@@ -137,7 +150,7 @@ export async function chooseLeader({ cfg, route = null, fetchImpl = (...a) => gl
     let hit = memo.get(t.base);
     if (!hit || Date.now() - hit.at > 5e3) { hit = { at: Date.now(), f: await ask(t.base) }; memo.set(t.base, hit); }
     const terms = hit.f ? leaderTerms(hit.f) : null;
-    if (terms && terms.fee <= FEE_CEILING && terms.sweepFee <= SWEEP_FEE_CEILING && valid(hit.f)) return { base: t.base, until: t.until, f: hit.f };
+    if (terms && terms.fee <= FEE_CEILING && terms.announceFee <= FEE_CEILING && terms.announcePqFee <= FEE_CEILING && terms.sweepFee <= SWEEP_FEE_CEILING && valid(hit.f)) return { base: t.base, until: t.until, f: hit.f };
   }
   return { base: cfg.leader, until: Infinity, f: await ask(cfg.leader) };
 }
@@ -386,18 +399,28 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
   const quoted = new Map();
   const termsOf = (f) => {
     const t = leaderTerms(f);
-    if (t.fee === 0n) return { units: 0n, to: null, shieldCap: t.shieldCap, sweepFee: t.sweepFee };
+    if (t.fee === 0n) return { units: 0n, to: null, shieldCap: t.shieldCap, sweepFee: t.sweepFee, announceUnits: 0n, announcePqUnits: 0n, stealthExits: t.stealthExits, pqExits: t.pqExits };
     if (typeof f.address !== 'string') throw new Error('the leader asks a fee but names no address for it');
-    return { units: t.fee, to: w.decodeAddress(f.address), shieldCap: t.shieldCap, sweepFee: t.sweepFee };
+    return { units: t.fee, to: w.decodeAddress(f.address), shieldCap: t.shieldCap, sweepFee: t.sweepFee, announceUnits: t.announceFee, announcePqUnits: t.announcePqFee, stealthExits: t.stealthExits, pqExits: t.pqExits };
   };
-  async function pick() {
+  // `need(terms)`: a routed leader that does not meet it is passed over for the house leader (what the page asked first)
+  async function pick(need = null) {
     await ready();
-    const c = await chooseLeader({ cfg, route, routeMs, fetchImpl, memo: quoted, valid: (f) => { try { termsOf(f); return true; } catch { return false; } } });
+    const c = await chooseLeader({ cfg, route, routeMs, fetchImpl, memo: quoted, valid: (f) => { try { const t = termsOf(f); return !need || !!need(t); } catch { return false; } } });
     let t = null;
     try { t = c.f ? termsOf(c.f) : null; } catch { }
     return { ...(t || { units: 0n, to: null, shieldCap: null, sweepFee: 0n }), base: c.base, until: c.until };
   }
-  const feeNow = pick;
+  const feeNow = () => pick();
+  // A stealth exit needs a leader whose quote says it announces (stealthExits; pqExits for scheme 3): one that does not would pay the exit to a one-time
+  // address the recipient is never told of. The page's switch reads the house leader's /state, but a spend can be routed to another leader, so the
+  // leader the spend goes to is asked too: a routed one that does not announce is passed over, and when the house leader does not either, nothing is sent.
+  const announces = (pq) => (t) => !!(pq ? t.pqExits : t.stealthExits);
+  async function feeNowStealth(pq = false) {
+    const f = await pick(announces(pq));
+    if (!announces(pq)(f)) throw Object.assign(new Error(pq ? 'No leader is announcing post-quantum exits right now, so nothing was sent.' : 'No leader is announcing stealth exits right now, so nothing was sent: the recipient could not find the payment.'), { noAnnounce: true });
+    return f;
+  }
   const overCap = (cap) => {
     const whole = (cap / 10n ** 8n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ','), frac = (cap % 10n ** 8n).toString().padStart(8, '0').replace(/0+$/, '');
     return Object.assign(new Error(`For now the Tacit chain takes up to ${whole}${frac ? '.' + frac : ''} TAC a shield.`), { overCap: true, cap });
@@ -541,15 +564,34 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     const ins = inputs(shares + pool + (out[0]?.value ?? 0n));
     return { kind: 'pay', units: amount, at: Date.now(), base: f.base, until: f.until, spent: await spend({ inputs: ins, outputs: [{ to, value: shares }, ...out], exit: { v: pool, amount: 0n, op: poolOp() }, onProgress: o.onProgress }) };
   }
+  // `o.stealth`: a scheme 1 meta-address (st:eth:0x… or 0x + 132 hex), or a scheme 3 one (ERC-8441, 1,250 bytes, stealth-pq.js). The exit then goes to a fresh one-time ERC-5564 address derived from it,
+  // the spend carries the announcement's public half for the leader to emit (stealth-withdraw.js), and the wallet keeps the same fields so it
+  // can be announced again by anyone. `to` is then only what the person typed, for the record.
   async function prepareWithdraw(to, amount, o = {}) {
+    const st = o.stealth ? await stealthExitFor(o.stealth) : null;
+    if (st) to = st.to;
     if (!/^0x[0-9a-fA-F]{40}$/.test(to)) throw new Error('an Ethereum address');
     await ready();
-    const [r, f] = await Promise.all([rate(), feeNow()]);
-    const shares = sharesToPay(amount, r), out = feeOut(f, r);
-    return { kind: 'withdraw', units: amount, meta: { to }, at: Date.now(), base: f.base, until: f.until, spent: await spend({ inputs: inputs(shares + (out[0]?.value ?? 0n)), outputs: out, exit: { v: shares, amount: BigInt(amount), to }, onProgress: o.onProgress }) };
+    const pqSt = !!st && (st.announce.scheme ?? 1) === 3;
+    const [r, f] = await Promise.all([rate(), st ? feeNowStealth(pqSt) : feeNow()]);   // a stealth exit goes only to a leader that announces it
+    // a stealth exit also pays for the announcement the leader sends (the quote's announceFee, announcePqFee for scheme 3)
+    const extra = st ? (pqSt ? (f.announcePqUnits || 0n) : (f.announceUnits || 0n)) : 0n;
+    const shares = sharesToPay(amount, r), out = feeOut(st && f.units > 0n ? { ...f, units: f.units + extra } : f, r);
+    const meta = st ? { to, stealth: { scheme: st.announce.scheme ?? 1, meta: st.kept.meta, ephemeralPublicKey: st.announce.ephemeralPublicKey, viewTag: st.announce.viewTag } } : { to };
+    return { kind: 'withdraw', units: amount, meta, ...(st ? { extra: { announce: st.announce } } : {}), at: Date.now(), base: f.base, until: f.until, spent: await spend({ inputs: inputs(shares + (out[0]?.value ?? 0n)), outputs: out, exit: { v: shares, amount: BigInt(amount), to }, onProgress: o.onProgress }) };
+  }
+  /// The withdraw form's input → a stealth withdrawal: a meta-address as given, or the one an 0x address registered (ERC-6538). With none
+  /// registered it throws with `noMeta` set, so the page asks before an ordinary withdrawal.
+  // `o.pq`: post-quantum exits (ERC-8441 scheme 3), off by default; the node takes them only when run with TACIT_PQ_EXITS=1.
+  async function withdrawStealth(input, amount, o = {}) {
+    const t = await resolveTarget(input, rpcCall, { pq: !!o.pq });
+    if (!t.meta) throw Object.assign(new Error(t.scheme === 3 ? 'That address has no post-quantum one-time address registered (ERC-8441 scheme 3), so nothing was sent. Turn the post-quantum option off to pay its plain one-time address, or withdraw to it as usual.' : 'That address has no stealth meta-address registered (ERC-6538). Withdraw to it as usual, or ask for their st:eth: address.'), { noMeta: true });
+    await feeNowStealth(t.scheme === 3);   // before any notes are combined: a leader that does not announce would have the recipient never find the payment
+    await combine('withdraw', amount, o);
+    return send(await prepareWithdraw(t.address || '0x' + '0'.repeat(40), amount, { ...o, stealth: t.meta }), o);
   }
   const fresh = (p) => !!p?.spent && Date.now() - p.at < AHEAD_MS && Date.now() < (p.until ?? Infinity) && (p.spent.nullifiers || []).every((nf) => owned().some((n) => strip(n.nullifier) === strip(nf)));
-  const send = (p, o = {}) => submit(p.spent, {}, { ...o, kind: p.kind, units: p.units, base: p.base || cfg.leader, ...(p.meta ? { meta: p.meta } : {}) });
+  const send = (p, o = {}) => submit(p.spent, p.extra || {}, { ...o, kind: p.kind, units: p.units, base: p.base || cfg.leader, ...(p.meta ? { meta: p.meta } : {}) });
 
   async function forcePayload(submission) {
     let last = new Error('no node could make the posting');
@@ -743,6 +785,8 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     incomingLast: () => incomingList,
     // the chain's height as the leader reads it, or null: a page dates what it first saw by it
     height: async () => { const s = await leader.state().catch(() => null); return Number.isSafeInteger(s?.height) ? s.height : null; },
+    // whether this leader's node advertises post-quantum stealth exits (GET /state pqExits, TACIT_PQ_EXITS=1)
+    pqExits: async () => { const s = await leader.state().catch(() => null); return s?.pqExits === true; },
     async noteList() {
       await ready();
       const r = await rate();
@@ -784,21 +828,27 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     reclaimAfter: async () => Number(big(await call('RECLAIM_AFTER()'))),
     reclaimCalldata: (d) => '0x' + sel('reclaim(uint256,uint256,bytes32,bytes32,bytes32)') + depWords(d),
     giveBackCalldata: (d, back) => '0x' + sel('giveBack(uint256,uint256,bytes32,bytes32,bytes32,bytes32)') + depWords(d) + strip(back),
+    // 'withdraw-stealth' / 'withdraw-stealth-pq': a withdrawal to a one-time address, which also pays the leader's announceFee / announcePqFee
     async quote(kind, units = 0n) {
       await ready();
-      const [r, f] = await Promise.all([rate(), feeNow()]);
+      const stealthOut = kind === 'withdraw-stealth' || kind === 'withdraw-stealth-pq', pqOut = kind === 'withdraw-stealth-pq';
+      const [r, f0] = await Promise.all([rate(), stealthOut ? feeNowStealth(pqOut) : feeNow()]);
+      if (stealthOut) kind = 'withdraw';
+      const f = stealthOut && f0.units > 0n ? { ...f0, units: f0.units + ((pqOut ? f0.announcePqUnits : f0.announceUnits) || 0n) } : f0;
       const feeSh = f.units > 0n ? sharesWorth(f.units, r) : 0n;
       const u = BigInt(units || 0n);
       if (kind === 'shield') {
         const sh = sharesFor(u, r);
         const arrives = sh > feeSh ? worthOf(sh - feeSh, r) : 0n;
-        return { fee: f.units, holders: u > arrives + f.units ? u - arrives - f.units : 0n, arrives, most: null, cap: f.shieldCap, sweepFee: f.sweepFee };
+        return { fee: f.units, holders: u > arrives + f.units ? u - arrives - f.units : 0n, arrives, most: null, cap: f.shieldCap, sweepFee: f.sweepFee, minUnits: minShieldUnits(f.units, r) };
       }
       const values = owned().map((n) => BigInt(n.value)), first = worthOf(values.reduce((m, v) => (v > m ? v : m), 0n), r);
       const most = mostOf(kind, values, r, feeSh), steps = u > 0n && u <= most ? mergeSteps(kind, values, u, r, feeSh) : 0;
       const merge = steps ? { steps, fee: worthOf(BigInt(steps) * (feeSh + poolShare(r)), r) } : null;
       if (kind === 'pay') return { fee: f.units, holders: worthOf(poolShare(r), r), most, first, merge };
-      return { fee: f.units, holders: u > 0n ? worthOf(sharesToPay(u, r), r) - u : 0n, most, first, merge };
+      // for a stealth exit: what its recipient will need at the one-time address to move it into their Tacit balance (the leader's sweep fee and the chain's own, at this leader's terms)
+      const move = stealthOut ? { sweepFee: f0.sweepFee, fee: f0.units, minUnits: minShieldUnits(f0.units, r) } : null;
+      return { fee: f.units, holders: u > 0n ? worthOf(sharesToPay(u, r), r) - u : 0n, most, first, merge, ...(move ? { move } : {}) };
     },
     async shield(amount, { onProgress } = {}) {
       await ready();
@@ -842,7 +892,7 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
       + strip(p.back).padStart(64, '0') + strip(p.owner).padStart(64, '0') + word(p.fee) + word(p.deadline) + word(p.v) + strip(p.r).padStart(64, '0') + strip(p.s).padStart(64, '0'),
     pay: async (to, amount, o = {}) => { await combine('pay', amount, o); return send(await preparePay(to, amount, o), o); },
     withdraw: async (to, amount, o = {}) => { await combine('withdraw', amount, o); return send(await prepareWithdraw(to, amount, o), o); },
-    preparePay, prepareWithdraw, fresh, send, combine,
+    preparePay, prepareWithdraw, withdrawStealth, fresh, send, combine,
     warm: async () => { await ready(); const s = await Promise.resolve(system()); await s.ready?.(); },
     async hop(commit, amount, o = {}) {
       await combine('hop', amount, o);

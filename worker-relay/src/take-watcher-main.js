@@ -6,6 +6,7 @@
 // It holds no key of any user and nothing it does can pay anyone but the user whose pre-signature it finishes. A coin of its own for fees is optional.
 //
 //   TAKE_WATCHER_API            the Tacit API that keeps the pre-signatures (default https://api.tacit.finance)
+//   TAKE_PRESIG_READ_KEY        the key the API asks of a reader of the pre-signatures (sent as x-take-presig-key when set)
 //   TAKE_WATCHER_DATA_DIR       where it keeps its state (default ./take-watcher-data): losing it only means asking the API again
 //   TAKE_WATCHER_EVERY_SECS     seconds between passes (default 60)
 //   TAKE_WATCHER_BTC_BASES      comma-separated esplora bases (default mempool.space and blockstream.info)
@@ -21,6 +22,7 @@ if (String(env.TAKE_WATCHER_ENABLED || '') !== 'true') { console.log('take watch
 const log = (o) => console.log(JSON.stringify({ ts: new Date().toISOString(), ...o }));
 const list = (v) => String(v || '').split(',').map((s) => s.trim()).filter(Boolean);
 const API = String(env.TAKE_WATCHER_API || 'https://api.tacit.finance').replace(/\/+$/, '');
+const READ_KEY = String(env.TAKE_PRESIG_READ_KEY || '');
 const BASES = list(env.TAKE_WATCHER_BTC_BASES).length ? list(env.TAKE_WATCHER_BTC_BASES) : ['https://mempool.space/api', 'https://blockstream.info/api'];
 const EVERY = Math.max(15, Number(env.TAKE_WATCHER_EVERY_SECS || 60));
 const dir = resolve(env.TAKE_WATCHER_DATA_DIR || 'take-watcher-data');
@@ -36,7 +38,23 @@ const store = {
 };
 
 // the pre-signatures from the API
-const source = { list: async () => { const r = await fetch(`${API}/take-presig`, { signal: AbortSignal.timeout(20000) }); if (!r.ok) throw new Error(`the API answered ${r.status}`); return (await r.json()).presigs || []; } };
+const source = { list: async () => {
+  // every page, following the cursor to the end
+  const out = [], seen = new Set();
+  let cursor = '';
+  for (let i = 0; i < 4000; i++) {
+    try {
+      const r = await fetch(`${API}/take-presig${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`, { headers: READ_KEY ? { 'x-take-presig-key': READ_KEY } : {}, signal: AbortSignal.timeout(20000) });
+      if (!r.ok) throw new Error(`the API answered ${r.status}`);
+      const j = await r.json();
+      out.push(...(j.presigs || []));
+      cursor = j.cursor ? String(j.cursor) : '';
+    } catch (e) { if (!out.length) throw e; log({ level: 'warn', msg: 'take watcher: the list stopped part way', pages: i, why: String((e && e.message) || e).slice(0, 120) }); break; }
+    if (!cursor || seen.has(cursor)) break;
+    seen.add(cursor);
+  }
+  return out;
+} };
 
 // Bitcoin through the explorers: a read is tried at each base in turn, a broadcast goes to every one
 async function ask(path, init) {

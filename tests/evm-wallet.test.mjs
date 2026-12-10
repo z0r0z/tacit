@@ -457,4 +457,14 @@ ok('a locked wallet that opened this account before is the one asked to connect,
   delete window.braveEthereum;
 }
 
+{
+  const one = wallet('PickerOne', 'b1'.repeat(32)), two = wallet('PickerTwo', 'b2'.repeat(32));
+  const picker = makeEvmWallet({ secp, sha256, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar });
+  const first = await picker.deriveIdentity({ uuid: 'uuid-PickerOne' });
+  const second = await picker.deriveIdentity({ uuid: 'uuid-PickerTwo' });
+  ok('a wallet row signs with its chosen provider even when another wallet was active', first.provider === one.provider && second.provider === two.provider);
+  await assert.rejects(picker.deriveIdentity({ uuid: 'uuid-missing' }), /Wallet not detected/);
+  ok('a missing wallet row does not change the active provider', picker.provider() === two.provider);
+}
+
 console.log(`\n${pass} passed, 0 failed`);

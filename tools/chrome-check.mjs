@@ -56,7 +56,7 @@ for (const [vname, viewport] of Object.entries(VIEWS)) {
     page.on('console', (m) => { if (m.type() === 'error' && /Content Security Policy|Refused to/.test(m.text())) errs.push(m.text().slice(0, 140)); });
     await page.goto(`http://127.0.0.1:${WEB}${path}`, { waitUntil: 'domcontentloaded' }).catch(() => {});      // /chain/ goes on at once
     if (path === '/chain/') await page.waitForURL(/\/tac\/$/);
-    await page.waitForSelector('.sn .sm > summary');
+    await page.waitForSelector('.sn .sm > summary', { state: 'attached' });
     await page.waitForTimeout(600);
     const seen = await page.evaluate(() => {
       const list = (s) => [...document.querySelectorAll(s)].map((a) => `${a.textContent.trim()}:${a.getAttribute('href')}`).join(' ');
@@ -64,6 +64,7 @@ for (const [vname, viewport] of Object.entries(VIEWS)) {
       const visible = (a) => { const b = a.getBoundingClientRect(); return b.width > 0 && b.height > 0; };
       return {
         at: location.pathname, header: [...document.querySelectorAll('.sn > a')].filter(visible).map((a) => `${a.textContent.trim()}:${a.getAttribute('href')}`).join(' '),
+        topMore: visible(document.querySelector('.sn .sm > summary')),
         menu: list('.sm-p a:not(.pr)'), phone: list('.sm-p a.pr'), dividers: document.querySelectorAll('.sm-p hr:not(.pr)').length,
         marked: [...new Set([...document.querySelectorAll('.sn > a[aria-current="page"], .sm-p a[aria-current="page"]')].map((a) => a.textContent.trim()))].join(','),
         bar: [...document.querySelectorAll('nav.bn a')].filter(visible).map((a) => `${a.textContent.trim()}:${a.getAttribute('href')}`).join(' '),
@@ -82,11 +83,16 @@ for (const [vname, viewport] of Object.entries(VIEWS)) {
     ok(seen.foot === FOOTER && seen.footHref.Build === '/build/' && seen.footHref.Stats === '/weld/stats/', `${tag}: the footer has Build and Stats among its icons`, seen.foot);
     ok(seen.footIn && !seen.scroll, `${tag}: the footer is on the page, which does not scroll sideways`);
     ok(errs.length === 0, `${tag}: no page or CSP errors`, errs.slice(0, 2).join(' | '));
-    if (path === '/') {
+    ok(seen.topMore === (vname === 'desktop'), `${tag}: the header menu is visible on desktop only`);
+    if (path === '/' && vname === 'desktop') {
       await page.click('.sn .sm > summary');
       ok(await page.$eval('.sm', (d) => d.open), `${tag}: the menu opens`);
       await page.keyboard.press('Escape');
       ok(!(await page.$eval('.sm', (d) => d.open)), `${tag}: and Escape shuts it`);
+    } else if (path === '/') {
+      await page.click('.bn a[href="/#/menu"]');
+      await page.waitForSelector('html[data-sec="menu/"] #sec-head a[href="/#/chains"]');
+      ok(new URL(page.url()).hash === '#/menu', `${tag}: bottom More opens the menu with Bridge`);
     }
     await page.close();
   }

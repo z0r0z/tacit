@@ -139,6 +139,40 @@ export function esplora(base, fetchImpl = (...a) => fetch(...a)) {
   };
 }
 
+/**
+ * BIP350: the address of a taproot output, which a Praxis lock's output key is. The witness v1 program takes the
+ * bech32m checksum, which the vendored bech32 encoder does not offer. hrp is 'tb' on signet and 'bc' on mainnet.
+ * The key comes as 32 bytes or as their hex, whichever the caller holds.
+ */
+export function taprootAddress(hrp, outputKey) {
+  const alphabet = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
+  const key = outputKey instanceof Uint8Array ? outputKey : fixed(outputKey).match(/../g).map((b) => parseInt(b, 16));
+  if (key.length !== 32) throw new Error('expected 32 bytes: ' + outputKey);
+  const words = [1];
+  let acc = 0, bits = 0;
+  for (const byte of key) {
+    acc = (acc << 8) | byte;
+    for (bits += 8; bits >= 5; bits -= 5) words.push((acc >> (bits - 5)) & 31);
+  }
+  if (bits) words.push((acc << (5 - bits)) & 31);
+  const chars = [...hrp].map((c) => c.charCodeAt(0));
+  let c = 1;
+  for (const v of [...chars.map((x) => x >> 5), 0, ...chars.map((x) => x & 31), ...words, 0, 0, 0, 0, 0, 0]) {
+    const top = c >> 25;
+    c = ((c & 0x1ffffff) << 5) ^ v;
+    [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3].forEach((g, i) => { if ((top >> i) & 1) c ^= g; });
+  }
+  c ^= 0x2bc830a3;
+  const checksum = Array.from({ length: 6 }, (_, i) => (c >> (5 * (5 - i))) & 31);
+  return hrp + '1' + [...words, ...checksum].map((w) => alphabet[w]).join('');
+}
+
+/** what claimPlan reads from the header relay. `call(to, data)` is an eth_call. */
+export const relayView = (call, relay) => ({
+  tipHeight: async () => Number(BigInt(await call(relay, '0x' + SELECTOR.tipHeight))),
+  knows: async (hash) => BigInt(await call(relay, encodeCall(SELECTOR.blockHeight, [['bytes32', hash]]))) !== 0n,
+});
+
 /** the highest block at or below `from` that the relay holds and the explorer still has on its chain */
 export async function sharedHeight({ chain, relay, from }) {
   for (let back = 0; !(await relay.knows(reverseHex(await chain.hashAt(from)))); back++, from--) {
