@@ -29,7 +29,6 @@
 
 export const UNIT = 10n ** 8n;                         // TAC base units in one TAC
 export const DUST = 546;
-export const BPS = 10000n;
 export const STUCK_CLASSES = Object.freeze(['shielded-pool exit', 'too long', 'pool/farm trade', 'arrived from Ethereum', 'other']);
 const DAY = 86400;
 

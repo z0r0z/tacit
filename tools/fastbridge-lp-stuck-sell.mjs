@@ -2,7 +2,7 @@
 // Puts the fast bridge provider's stuck Bitcoin TAC back to work: the notes the regular bridge cannot carry home (out of the Bitcoin shielded pool, or a history
 // longer than the burn's proof folds) are listed on the Bitcoin order book at a price never under the floor in the config, and what they fetch, and only
 // that, buys TAC on the same book that the bridge's own trace says it can carry. Those notes are added to the inventory that tools/fastbridge-lp-bridge-home.mjs
-// reads, which brings them to the pool. The rules are tools/fastbridge-lp-stuck-sell-rules.mjs; docs/STUCK-TAC-SELL.md says what it does and assumes.
+// reads, which brings them to the pool. The rules are tools/lib/fastbridge-lp-stuck-sell.mjs; docs/STUCK-TAC-SELL.md says what it does and assumes.
 //
 //   FB_LP_KEY=$(security find-generic-password -s tacit-fastbridge-lp -w) \
 //   EXPECT_ADDRESS=bc1q8c9uen node --no-experimental-global-navigator tools/fastbridge-lp-stuck-sell.mjs <mode> [options]
@@ -27,7 +27,7 @@ import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync } from '
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { stuckSellConfig, makeStuckSeller, newState, resolveBuy, exposureOf, budgetOf, fmtTac, classifyTrace, planBuys, perTacOf } from './fastbridge-lp-stuck-sell-rules.mjs';
+import { stuckSellConfig, makeStuckSeller, newState, resolveBuy, exposureOf, budgetOf, fmtTac, classifyTrace, planBuys, perTacOf } from './lib/fastbridge-lp-stuck-sell.mjs';
 import { openHeldNote } from '../fastbridge-lp/lib/note-open.mjs';
 
 export const TAC = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
