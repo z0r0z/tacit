@@ -36,7 +36,7 @@ export const V2_NODE_URL = 'https://api.tacit.finance/v2';
 export const V2_FORCE_DELAY_SECONDS = 60 * 60;
 export const V2_DEFAULT_BLOCK_SECONDS = 5 * 60;
 const LOCAL_NODE = 'http://127.0.0.1:8797';
-// Production requests use the API's sealed /v2/ proxy. The node never receives the browser's address.
+// Production requests use the API's sealed /v2/ proxy. The page does not send the node its address when it opens; the node learns it only when the page registers it on purpose or looks up a payee's short address.
 export const ROUTED_NODE = 'https://api.tacit.finance/v2';
 const WHOLE_ADDRESS_HEX = 2508;
 

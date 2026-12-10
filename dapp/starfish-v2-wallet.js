@@ -857,7 +857,8 @@ function adapter(root) {
     wallet = new Wallet(seedFromRoot(rootBytes(root)), BigInt(cfg.chainId || globalThis.__tacitV2?.chainId || 1), bytes(info.chain, 20), bytes(info.tac || ZERO20, 20), bytes(info.switchedTac || ZERO20, 20), bytes(info.dai || ZERO20, 20), bytes(info.wsteth || ZERO20, 20), bytes(info.boxes, 20), info.boxHash);
     const short = wallet.shortAddress();
     restoreCounters(wallet, short);
-    await register(wallet).catch((e) => { if (cfg.requireRegistration) throw e; });
+    // Opening the tile does not hand the node the whole address: it learns it only when the page asks for it (adapter.register), so a spend cannot be tied to an address by what the page sent at start.
+    if (cfg.registerAtStart === true) await register(wallet).catch((e) => { if (cfg.requireRegistration) throw e; });
     await reconcilePending(wallet).catch(() => {});
     return { wallet, info, short };
   });
