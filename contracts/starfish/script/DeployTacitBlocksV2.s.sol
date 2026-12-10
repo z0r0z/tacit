@@ -461,14 +461,16 @@ contract DeployTacitBlocksV2 is Script {
         require(vm.parseJsonUint(receipt, ".status") == 1, "creation: the transaction failed");
         require(vm.parseJsonAddress(receipt, ".from") == c.places.deployer && vm.parseJsonAddress(receipt, ".to") == CREATEX, "creation: the receipt is not the deployer's to CreateX");
         bytes32 guarded = keccak256(abi.encode(bytes32(uint256(uint160(c.places.deployer))), place.salt));
-        address[] memory emitters = vm.parseJsonAddressArray(receipt, ".logs[*].address");
-        bool found;
-        for (uint256 i; i < emitters.length && !found; ++i) {
-            if (emitters[i] != CREATEX) continue;
+        // log by log (a wildcard read returns a bare value, not an array, when the receipt has exactly one log). One CreateX
+        // `deployCreate3` for a place emits exactly one `ContractCreation(newContract, salt)` for it (a second creation at the same
+        // address reverts), so a receipt with two matching logs is not that transaction.
+        uint256 found;
+        for (uint256 i; vm.keyExistsJson(receipt, string.concat(".logs[", vm.toString(i), "]")); ++i) {
+            if (vm.parseJsonAddress(receipt, string.concat(".logs[", vm.toString(i), "].address")) != CREATEX) continue;
             bytes32[] memory topics = vm.parseJsonBytes32Array(receipt, string.concat(".logs[", vm.toString(i), "].topics"));
-            found = topics.length == 3 && topics[0] == CONTRACT_CREATION && address(uint160(uint256(topics[1]))) == place.addr && topics[2] == guarded;
+            if (topics.length == 3 && topics[0] == CONTRACT_CREATION && address(uint160(uint256(topics[1]))) == place.addr && topics[2] == guarded) ++found;
         }
-        require(found, "creation: no ContractCreation log of CreateX for the place");
+        require(found == 1, "creation: not exactly one ContractCreation log of CreateX for the place");
     }
 
     /// @notice A contract's place and its init code (creation code with the constructor's arguments) as `deploy` makes them, the

@@ -548,6 +548,36 @@ contract DeployTacitBlocksV2Test is Test {
         try d.requireReceipt(c, "hasher", tx1, _receipt(tx1, "0x1", address(0xBAD), createx, createx, topic0, c.places.hasher.addr, guarded)) { revert("another sender passed"); } catch {}
     }
 
+    /// A receipt's CreateX log may stand alone, come first or last among other logs, and must be the only one for the place.
+    function test_theReceiptNeedsExactlyOneCreationLogForThePlace() public {
+        DeployTacitBlocksV2.Config memory c;
+        c.places = d.readPlaces(vm.readFile("script/create3.json"));
+        address deployer = c.places.deployer;
+        address createx = d.CREATEX();
+        bytes32 tx1 = keccak256("the creation");
+        bytes32 topic0 = keccak256("ContractCreation(address,bytes32)");
+        bytes32 guarded = keccak256(abi.encode(bytes32(uint256(uint160(deployer))), c.places.hasher.salt));
+        string memory head = string.concat('{"transactionHash":"', vm.toString(tx1), '","status":"0x1","from":"', vm.toString(deployer), '","to":"', vm.toString(createx), '","logs":[');
+        string memory match_ = _log(createx, topic0, c.places.hasher.addr, guarded);
+        string memory other = _log(address(0xBAD), keccak256("Other(address,bytes32)"), address(0xBEEF), bytes32(uint256(7)));
+        // one log
+        d.requireReceipt(c, "hasher", tx1, string.concat(head, match_, "]}"));
+        // another log before, another log after
+        d.requireReceipt(c, "hasher", tx1, string.concat(head, other, ",", match_, "]}"));
+        d.requireReceipt(c, "hasher", tx1, string.concat(head, match_, ",", other, "]}"));
+        // no logs, only another place's creation, or the same creation twice
+        try d.requireReceipt(c, "hasher", tx1, string.concat(head, "]}")) { revert("no log passed"); } catch {}
+        try d.requireReceipt(c, "hasher", tx1, string.concat(head, other, "]}")) { revert("another log passed"); } catch {}
+        try d.requireReceipt(c, "hasher", tx1, string.concat(head, match_, ",", match_, "]}")) { revert("two creation logs passed"); } catch {}
+        try d.requireReceipt(c, "hasher", tx1, string.concat(head, match_, ",", other, ",", match_, "]}")) { revert("two creation logs apart passed"); } catch {}
+    }
+
+    function _log(address emitter, bytes32 t0, address created, bytes32 salt) internal pure returns (string memory) {
+        return string.concat(
+            '{"address":"', vm.toString(emitter), '","topics":["', vm.toString(t0), '","', vm.toString(bytes32(uint256(uint160(created)))), '","', vm.toString(salt), '"],"data":"0x"}'
+        );
+    }
+
     /// The Ziren entry, its WHIR tail, its closing module and its kernels are checked as the chain's own contracts are: their init code
     /// is the build directory's (here `test/creation-fixture`), the entry's with its constructor arguments.
     function test_theCreationCheckCoversTheZirenContracts() public {
@@ -558,12 +588,13 @@ contract DeployTacitBlocksV2Test is Test {
         address createx = d.CREATEX();
         string memory native = vm.readFile("test/creation-fixture/native.json");
         bytes memory entryInit = vm.readFileBinary("test/creation-fixture/entry-creation.bin");
-        address[] memory ks = new address[](38);
-        for (uint256 i; i < 38; ++i) {
+        uint256 n = c.places.zirenKernels.length;
+        address[] memory ks = new address[](n);
+        for (uint256 i; i < n; ++i) {
             ks[i] = c.places.zirenKernels[i].addr;
         }
         bytes memory entryFull = bytes.concat(entryInit, abi.encode(ks, c.places.zirenTail.addr, c.places.zirenClosing.addr));
-        bytes memory k37 = vm.parseBytes(string.concat("0x", vm.parseJsonString(native, ".kernels[37].bytecode")));
+        bytes memory k37 = vm.parseBytes(string.concat("0x", vm.parseJsonString(native, string.concat(".kernels[", vm.toString(n - 1), "].bytecode"))));
         bytes memory k0 = vm.parseBytes(string.concat("0x", vm.parseJsonString(native, ".kernels[0].bytecode")));
         bytes memory tail = vm.readFileBinary("test/creation-fixture/whir-creation.bin");
         bytes memory closing = vm.readFileBinary("test/creation-fixture/closing-creation.bin");
@@ -571,13 +602,13 @@ contract DeployTacitBlocksV2Test is Test {
         d.requireCreation(c, "zirenTail", deployer, createx, 0, abi.encodeWithSignature("deployCreate3(bytes32,bytes)", c.places.zirenTail.salt, tail));
         d.requireCreation(c, "zirenClosing", deployer, createx, 0, abi.encodeWithSignature("deployCreate3(bytes32,bytes)", c.places.zirenClosing.salt, closing));
         d.requireCreation(c, "zirenKernel0", deployer, createx, 0, abi.encodeWithSignature("deployCreate3(bytes32,bytes)", c.places.zirenKernels[0].salt, k0));
-        d.requireCreation(c, "zirenKernel37", deployer, createx, 0, abi.encodeWithSignature("deployCreate3(bytes32,bytes)", c.places.zirenKernels[37].salt, k37));
+        d.requireCreation(c, string.concat("zirenKernel", vm.toString(n - 1)), deployer, createx, 0, abi.encodeWithSignature("deployCreate3(bytes32,bytes)", c.places.zirenKernels[n - 1].salt, k37));
         // the entry deployed without its constructor arguments, or a kernel's code at another kernel's place, or a seeded tail, fails
         try d.requireCreation(c, "zirenEntry", deployer, createx, 0, abi.encodeWithSignature("deployCreate3(bytes32,bytes)", c.places.zirenEntry.salt, entryInit)) { revert("entry without its arguments passed"); } catch {}
-        try d.requireCreation(c, "zirenKernel37", deployer, createx, 0, abi.encodeWithSignature("deployCreate3(bytes32,bytes)", c.places.zirenKernels[37].salt, k0)) { revert("another kernel's code passed"); } catch {}
+        try d.requireCreation(c, string.concat("zirenKernel", vm.toString(n - 1)), deployer, createx, 0, abi.encodeWithSignature("deployCreate3(bytes32,bytes)", c.places.zirenKernels[n - 1].salt, k0)) { revert("another kernel's code passed"); } catch {}
         try d.requireCreation(c, "zirenTail", deployer, createx, 0, abi.encodeWithSignature("deployCreate3(bytes32,bytes)", c.places.zirenTail.salt, bytes.concat(tail, hex"00"))) { revert("a seeded tail passed"); } catch {}
         vm.expectRevert(bytes("creation: no such Ziren kernel"));
-        d.creationOf(c, "zirenKernel38");
+        d.creationOf(c, string.concat("zirenKernel", vm.toString(n)));
     }
 
     /// The Ziren entry's first storage slots and balance must be empty (before its first use).
