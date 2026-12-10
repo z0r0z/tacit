@@ -59,6 +59,9 @@ body { grid-template-rows: auto auto 1fr auto !important; grid-template-columns:
 .sft-bounty h3 { margin-top: 2px; color: var(--mg); } .sft-bounty h3::before { color: var(--mg); }
 .sft-how { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px 24px; margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); }
 .sft-how b { color: var(--fg); font-weight: 500; } .sft-how p { color: var(--dim); }
+.sft-contracts { list-style: none; margin: 0; padding: 0; display: grid; }
+.sft-contracts li { display: grid; grid-template-columns: 120px 1fr auto; gap: 10px; padding: 5px 0; border-bottom: 1px solid #161616; }
+.sft-contracts b { color: var(--fg); font-weight: 500; } .sft-links { white-space: nowrap; color: var(--dim); }
 .sft-foot { margin-top: 18px !important; color: var(--dim); font-size: 11px; }
 @keyframes sft-blink { 50% { opacity: .35; } }
 @keyframes sft-spin { to { transform: rotate(360deg); } }
@@ -66,3 +69,4 @@ body { grid-template-rows: auto auto 1fr auto !important; grid-template-columns:
 @keyframes sft-in { from { opacity: 0; transform: translateX(-12px); } }
 @media (prefers-reduced-motion: reduce) { .sft *, .sft *::before, .sft *::after { animation: none !important; transition: none !important; } }
 @media (max-width: 520px) { .sft { padding: 14px 12px; } .sft-block { flex-basis: 140px; } .sft-cell b { font-size: 20px; } .sft-feed li { grid-template-columns: 48px 1fr; } .sft-feed i { grid-column: 2; } }
+@media (max-width: 520px) { .sft-contracts li { grid-template-columns: 1fr auto; } .sft-contracts .dim { grid-column: 1 / -1; order: 3; } }

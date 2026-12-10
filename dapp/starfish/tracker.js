@@ -2,7 +2,7 @@
 // Every value is read from Ethereum (eth_call and eth_getLogs at one pinned block), through the wallet-read route of the private
 // route (private-route.js walletRpcFetch), never through the v2 node. A landing's Published log is checked against the sha256 the
 // chain committed in its Landed log. `?demo=1` draws labelled mock data and sends nothing.
-import { TRACKER } from '/starfish/tracker-config.js?cb=c7c76f00';
+import { TRACKER } from '/starfish/tracker-config.js?cb=c028fa69';
 import {
   TOPIC, SIG, ASSETS, callData, word, asNumber, decodeLanded, decodePublished, compact, foldBlocks, totals, capsFrom, balanceFrom,
   fmtUnits, fmtCap, ageText, liveness, legsStatus, demoData, capPct, stageOf, pipsOf,
@@ -123,9 +123,22 @@ function view(d) {            // d: the whole picture; pure drawing, textContent
     root.append(el('h3', null, 'proof legs'), lg);
   }
   root.append(badges(wait ? null : d), bountyBox(d), how());
+  if (TRACKER.contracts && TRACKER.contracts.length) root.append(el('h3', null, 'live contracts'), contractsList());
   const ad = el('p', 'sft-foot', ''); ad.append('contract ', addrLink(d.chainAddr || TRACKER.chain));
   if (!wait) ad.append(d.demo ? ' / demo data' : ` / read at block ${d.atBlock}, each landing checked against its committed hash`);
   root.append(ad);
+}
+
+function contractsList() {
+  const ul = el('ul', 'sft-contracts'); ul.setAttribute('aria-label', 'live contracts');
+  for (const c of TRACKER.contracts || []) {
+    const li = el('li'); li.append(el('b', null, c.name), el('span', 'dim', c.note));
+    const ln = el('span', 'sft-links');
+    const a = el('a', 'tx', short(c.addr)); a.href = `${TRACKER.explorer}/address/${c.addr}#code`; a.rel = 'noopener noreferrer'; a.target = '_blank'; a.title = c.addr;
+    const v = el('a', 'tx', 'source'); v.href = `${TRACKER.sourcify}/${c.addr}`; v.rel = 'noopener noreferrer'; v.target = '_blank';
+    ln.append(a, ' ', v); li.append(ln); ul.append(li);
+  }
+  return ul;
 }
 
 function bountyBox(d) {
