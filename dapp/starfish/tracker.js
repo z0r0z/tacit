@@ -6,7 +6,7 @@ import { TRACKER } from '/starfish/tracker-config.js?cb=c028fa69';
 import {
   TOPIC, SIG, ASSETS, callData, word, asNumber, decodeLanded, decodePublished, compact, foldBlocks, totals, capsFrom, balanceFrom,
   fmtUnits, fmtCap, ageText, liveness, legsStatus, demoData, capPct, stageOf, pipsOf, statsOf, statTiles, flowRows, pendingText,
-} from '/starfish/tracker-core.js?cb=235941dc';
+} from '/starfish/tracker-core.js?cb=61d5640f';
 
 const root = document.getElementById('sf-tracker');
 const qs = new URLSearchParams(location.search);
