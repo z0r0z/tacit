@@ -29,7 +29,7 @@ const { ripemd160 } = await import('@noble/hashes/ripemd160');
 const { hexToBytes, bytesToHex, concatBytes } = await import('@noble/hashes/utils');
 const T = await import('../dapp/tacit.js');
 const { publishArgs, TAC } = await import('../tools/fastbridge-lp-stuck-sell.mjs');
-const { saleSats, tacUnits, stuckSellConfig, planSells, newState } = await import('../fastbridge-lp/lib/stuck-sell.mjs');
+const { saleSats, tacUnits, stuckSellConfig, planSells, newState } = await import('../tools/fastbridge-lp-stuck-sell-rules.mjs');
 
 let fails = 0;
 const ok = (c, m, d = '') => { console.log((c ? 'ok   ' : 'FAIL ') + m + (c || !d ? '' : ` — ${d}`)); if (!c) fails++; };

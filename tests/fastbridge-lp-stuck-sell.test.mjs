@@ -1,4 +1,4 @@
-// The stuck TAC seller (fastbridge-lp/lib/stuck-sell.mjs, tools/fastbridge-lp-stuck-sell.mjs): its settings, its prices, its caps, how it reads a take, what
+// The stuck TAC seller (tools/fastbridge-lp-stuck-sell-rules.mjs, tools/fastbridge-lp-stuck-sell.mjs): its settings, its prices, its caps, how it reads a take, what
 // it buys, and the loop with the chain and the book stood in for. The rule every case comes back to: no price under the floor is ever signed, and a note's
 // price only goes down.
 //   node tests/fastbridge-lp-stuck-sell.test.mjs        (Node 22)
@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import {
   stuckSellConfig, saleSats, perTacOf, atMost, refAsk, planSells, markOffered, settleOf, applySettle, planBuys, buyAccepts, markBuying, classifyTrace,
   newState, rollDay, budgetOf, exposureOf, makeStuckSeller, spentNothing, resolveBuy, tacUnits, UNIT, DUST,
-} from '../fastbridge-lp/lib/stuck-sell.mjs';
+} from '../tools/fastbridge-lp-stuck-sell-rules.mjs';
 import { readConfigFile, addToInventory, parseArgs } from '../tools/fastbridge-lp-stuck-sell.mjs';
 
 const tests = [];
