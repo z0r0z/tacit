@@ -5,14 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self' https://tacit-evm-pool-rpc.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
-<title>tacit starfish</title>
-<meta name="description" content="Tacit Starfish is private, yield-bearing DeFi on Ethereum: quantum-resistant hash-based STARKs, batched to be affordable on mainnet today, built to evolve.">
+<title>Tacit Starfish: private, yield-bearing DeFi on Ethereum</title>
+<meta name="description" content="Tacit Starfish is private, yield-bearing DeFi on Ethereum: quantum-resistant hash-based STARKs, batched to be affordable on mainnet today, regenerative by design.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="tacit">
 <link rel="canonical" href="https://tacit.finance/starfish/">
 <meta property="og:url" content="https://tacit.finance/starfish/">
-<meta property="og:title" content="tacit starfish">
-<meta property="og:description" content="Tacit Starfish is private, yield-bearing DeFi on Ethereum: quantum-resistant hash-based STARKs, batched to be affordable on mainnet today, built to evolve.">
+<meta property="og:title" content="Tacit Starfish: private, yield-bearing DeFi on Ethereum">
+<meta property="og:description" content="Tacit Starfish is private, yield-bearing DeFi on Ethereum: quantum-resistant hash-based STARKs, batched to be affordable on mainnet today, regenerative by design.">
 <meta property="og:image" content="https://tacit.finance/tacit-card.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="https://tacit.finance/tacit-card.png">
@@ -37,33 +37,32 @@
 html, body { margin: 0; background: var(--paper); color: var(--ink); }
 body {
   font: 14px/1.6 var(--mono); letter-spacing: -.01em;
-  background-image: radial-gradient(var(--hair) 1px, transparent 1px); background-size: 24px 24px;
+  background-image: radial-gradient(var(--hair) 1px, transparent 1px); background-size: 32px 32px;
   display: flex; flex-direction: column; min-height: 100svh;
   padding: max(20px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
 }
 a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-.top, .page, footer { width: 100%; max-width: 1240px; margin-left: auto; margin-right: auto; }
-@media (min-width: 1800px) { .top, .page, footer { max-width: 1360px; } }
-.top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; }
-.brand svg { width: 28px; height: 28px; }
-.brand b { font: italic 400 30px/1 var(--serif); }
+.top, .page, footer { width: 100%; max-width: 1180px; margin-left: auto; margin-right: auto; }
+.top { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 4px; }
+.brand { display: inline-flex; align-items: center; gap: 11px; text-decoration: none; }
+.brand svg { width: 30px; height: 30px; }
+.brand b { font: italic 400 32px/1 var(--serif); }
 .brand i { font-style: normal; font-size: 12px; color: var(--mute); text-transform: uppercase; letter-spacing: .12em; }
-.pill { padding: 3px 10px; font: 500 12px/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--card); background: var(--kem); border-radius: 999px; }
-.page { flex: 1 0 auto; display: flex; flex-direction: column; gap: 36px; padding-top: 28px; }
-.hero { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 28px 72px; padding: 12px 0 0; }
-.hero-copy { max-width: 760px; }
-.state { display: inline-flex; align-items: center; gap: 10px; margin: 0 0 20px; padding: 4px 14px 4px 12px; border: 1px solid var(--hair-2); border-radius: 999px; font: 500 12px/1.5 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--mute); }
+.pill { padding: 5px 12px; font: 500 12px/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--card); background: var(--ink); border-radius: 999px; }
+.page { flex: 1 0 auto; display: flex; flex-direction: column; gap: 44px; padding-top: 40px; }
+.hero { position: relative; display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(250px, .72fr); align-items: center; gap: 36px 88px; padding: 0; }
+.hero-copy { max-width: 700px; }
+.state { display: inline-flex; align-items: center; gap: 10px; margin: 0 0 24px; padding: 4px 14px 4px 12px; border: 1px solid var(--hair-2); border-radius: 999px; font: 500 12px/1.5 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--mute); background: color-mix(in srgb, var(--card) 76%, transparent); }
 .state .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--kem); animation: sf-tip 3.2s ease-in-out infinite; }
 .state[data-state="ok"] { color: var(--kem); border-color: var(--kem); }
-h1 { margin: 0; font: 400 clamp(32px, 4vw, 56px)/1.1 var(--serif); letter-spacing: -.008em; text-wrap: balance; }
+h1 { max-width: 19ch; margin: 0; font: 400 clamp(34px, 4.1vw, 58px)/1.08 var(--serif); letter-spacing: -.008em; text-wrap: balance; }
 h1 em { font-style: italic; }
 h1 span { display: block; }
-.root { margin: 22px 0 0; max-width: 60ch; color: var(--mute); font-size: 15px; line-height: 1.7; }
-.hero-art { position: relative; display: grid; place-items: center; }
+.root { margin: 24px 0 0; max-width: 54ch; color: var(--mute); font-size: 15px; line-height: 1.7; }
+.hero-art { position: relative; display: grid; place-items: center; padding: 8px; }
 .hero-art::before { content: ''; position: absolute; inset: -14% 0; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--kem) 16%, transparent), transparent); pointer-events: none; }
-.star { position: relative; width: clamp(230px, 25vw, 340px); height: auto; overflow: visible; }
+.star { position: relative; width: clamp(220px, 24vw, 310px); height: auto; overflow: visible; }
 .star .sf-edge { fill: var(--card); stroke: var(--hair-2); stroke-width: 2.6; stroke-linejoin: round; }
 .star .sf-arm { fill: var(--card); stroke: none; }
 .star .sf-skin { fill: url(#sf-dots); stroke: none; }
@@ -91,7 +90,7 @@ h1 span { display: block; }
 .pillars article::before { content: counter(pl, decimal-leading-zero); display: block; margin: 0 0 12px; font: 500 11px/1 var(--mono); letter-spacing: .16em; color: var(--kem); }
 .pillars h2 { margin: 0; font: 400 clamp(20px, 1.9vw, 25px)/1.2 var(--serif); letter-spacing: -.005em; }
 .pillars p { margin: 9px 0 0; max-width: 42ch; color: var(--mute); font-size: 13px; line-height: 1.65; }
-footer { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px 28px; padding: 44px 0 6px; color: var(--mute); }
+footer { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px 28px; margin-top: 8px; padding: 24px 0 4px; border-top: 1px solid var(--hair); color: var(--mute); }
 footer a { color: var(--mute); }
 footer a:hover { color: var(--ink); }
 @media (max-width: 1100px) {
@@ -99,23 +98,28 @@ footer a:hover { color: var(--ink); }
   .pillars article:nth-child(3) { padding-left: 0; border-left: 0; }
   .pillars article:nth-child(n + 3) { margin-top: 22px; border-top: 1px solid var(--hair); }
 }
-@media (max-width: 760px) {
-  .pillars { grid-template-columns: minmax(0, 1fr); }
-  .pillars article, .pillars article + article { padding: 18px 0 2px; border-left: 0; }
-  .pillars article:nth-child(n + 2) { margin-top: 18px; border-top: 1px solid var(--hair); }
-  .root { font-size: 14px; }
+@media (max-width: 899px) {
+  .page { gap: 32px; padding-top: 28px; }
+  .hero { grid-template-columns: minmax(0, 1fr) minmax(190px, .55fr); gap: 24px 40px; }
+  h1 { font-size: clamp(34px, 5.6vw, 50px); }
 }
 @media (max-width: 760px) {
   body { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
-  .page { gap: 28px; padding-top: 18px; }
-  .hero { grid-template-columns: minmax(0, 1fr); gap: 20px; padding-top: 0; }
-  .hero-art { order: -1; justify-self: start; }
-  .star { width: 168px; }
-  .brand b { font-size: 26px; }
+  .top { padding-top: 0; }
+  .brand b { font-size: 28px; }
+  .page { gap: 28px; padding-top: 22px; }
+  .hero { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .hero-art { order: -1; justify-self: start; padding: 0; }
+  .star { width: 176px; }
+  h1 { max-width: 20ch; }
+  .pillars { grid-template-columns: minmax(0, 1fr); }
+  .pillars article, .pillars article + article { padding: 18px 0 2px; border-left: 0; }
+  .pillars article:nth-child(n + 2) { margin-top: 18px; border-top: 1px solid var(--hair); }
+  footer { justify-content: flex-start; gap: 8px 20px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
 </style>
-<link rel="stylesheet" href="/starfish/tracker.css?cb=27858135">
+<link rel="stylesheet" href="/starfish/tracker.css?cb=9725c721">
 <link rel="preconnect" href="https://tacit-evm-pool-forwarder.onrender.com" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-forwarder-2.onrender.com" crossorigin>
 <!-- preload-roots: /starfish/tracker.js | /private-route.js /json-rpc.js /sealed-request.js -->
@@ -136,7 +140,7 @@ footer a:hover { color: var(--ink); }
   <div class="hero-copy">
     <p class="state" id="sf-state" data-state="soon"><span class="dot" aria-hidden="true"></span><span class="txt">Soon</span></p>
     <h1><span><em>Tacit Starfish</em> is</span> <span>private, yield-bearing</span> <span>DeFi on Ethereum.</span></h1>
-    <p class="root">Quantum-resistant hash-based STARKs, batched to be affordable on mainnet today, and built to evolve: notes move to a successor chain privately. Deposit ETH, TAC, DAI or wstETH and earn on every spend.</p>
+    <p class="root">Quantum-resistant hash-based STARKs, batched to be affordable on mainnet today. Deposit ETH, TAC, DAI or wstETH and earn on every spend. Regenerative by design: when cryptography moves on, notes move to a successor chain privately.</p>
   </div>
   <div class="hero-art">
   <svg class="star" viewBox="0 0 320 320" role="img" aria-label="A starfish regrowing its fifth arm">
@@ -145,10 +149,10 @@ footer a:hover { color: var(--ink); }
   </div>
 </section>
 <section class="pillars" aria-label="What Starfish is built on">
-  <article><h2>Quantum-resistant core</h2><p>Every block carries a hash-based STARK proof: no elliptic curves and no known quantum attack. Memos pair ML-KEM-768 with secp256k1 to resist harvest-now-decrypt-later: reading one takes breaking both.</p></article>
-  <article><h2>Two independent proofs</h2><p>A second zkVM, SP1, proves the same block, and both proofs must verify on Ethereum before it lands. A quantum computer that breaks SP1's elliptic-curve proof still faces the hash-based one.</p></article>
-  <article><h2>Built to evolve</h2><p>A chain can retire to a successor with new cryptography. Notes move across in one spend that shows only each asset's total, exits stay open, and the history stays on Ethereum.</p></article>
-  <article><h2>Your exit is yours</h2><p>Anyone can force an exit in and walk out by note. No operator needed.</p></article>
+  <article><h2>Quantum-resistant core</h2><p>Every block is proved with hash-based STARKs: no elliptic curves and no known quantum attack. Memos pair ML-KEM-768 with secp256k1, so recording one today to decrypt later takes breaking both.</p></article>
+  <article><h2>Two independent proofs</h2><p>SP1 proves every block a second time, on a different zkVM, and both proofs must verify on Ethereum before it lands. A quantum computer that breaks SP1's elliptic-curve proof still faces the hash-based one.</p></article>
+  <article><h2>Regenerative by design</h2><p>A chain can retire to a successor with new cryptography, the way a starfish regrows an arm. Notes move across in one spend that shows only each asset's total, exits stay open, and the history stays on Ethereum.</p></article>
+  <article><h2>Your exit is yours</h2><p>Post an exit straight to Ethereum and every block must take it in order. If a chain ever stops serving its users, anyone can open the exodus and each note withdraws on its own.</p></article>
 </section>
 <section id="sf-tracker" class="sft sft-loading" aria-live="polite" aria-busy="true" aria-label="Loading Starfish tracker">
   <div class="sft-head">
