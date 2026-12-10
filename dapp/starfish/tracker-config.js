@@ -2,10 +2,10 @@
 // The chain address below is the CREATE3 place in contracts/starfish/script/create3.json (TacitBlocksV2); it is fixed before the
 // deployment, but the page treats the chain as live only when `live` is true AND the address has code.
 export const TRACKER = {
-  live: false,                      // DEPLOY: set true once the chain is deployed and the values below are checked
+  live: true,                       // the chain is deployed (block 26599069) and its values are checked
   chainId: 1,
   chain: '0x0000000000000c9e1d42cbd694a1dd3715e22d83',   // TacitBlocksV2 (create3.json)
-  startBlock: 0,                    // DEPLOY: the block TacitBlocksV2 was deployed in (log scans start here)
+  startBlock: 26599069,             // the block TacitBlocksV2 was deployed in (log scans start here)
   rpc: ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1rpc.io/eth'],   // read through the private route first (walletRpcFetch)
   legs: {                           // the verifier legs by address (create3.json), to name the chain's verifier set
     '0x000000000001a487b4bf52ac31f5f678f6375644': 'Ziren',
