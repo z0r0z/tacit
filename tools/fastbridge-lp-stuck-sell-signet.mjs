@@ -3,7 +3,7 @@
 //
 // Two keys. A is the provider: it holds a note that came to it by transfer, as a provider's stuck notes do, and the seller lists it, lowers it, and books
 // its sale. A spends no sats (a listing is a signature, taking it off the book is a call). B is everyone else: it etches the asset, sends A the note, and
-// buys it on the book. Only B needs signet coins (100,000 sats is plenty).
+// buys it on the book. Only B needs signet coins (10,000 sats is enough at signet's fees).
 //
 //   SIGNET_KEY_A=<hex> SIGNET_KEY_B=<hex> node --no-experimental-global-navigator tools/fastbridge-lp-stuck-sell-signet.mjs <step> [--home DIR]
 //
@@ -11,7 +11,7 @@
 //   next       the next step that can run now; run it again until it says done (each step waits for the one before it to confirm)
 //   report     what was done, with each transaction, and every check
 //
-// The steps: etch (B makes 100 STKTEST, 8 decimals) -> send (B sends A 10) -> list (the seller, A: lists at its start price) -> lower (the seller, A, ten
+// The steps: etch (B makes 100 STKTEST, 8 decimals) -> send (B sends A 1) -> list (the seller, A: lists at its start price) -> lower (the seller, A, ten
 // minutes on: one step down, never under the floor) -> take (B buys A's listing) -> settle (the seller, A: books the sale from the chain alone).
 // On signet the bridge's trace does not run, so A's note is put in the seller's inventory under a stuck class by this script: that, and buying, which
 // rests on the trace, are what this does not try. The keys are read from the environment and never printed; signet coins are worth nothing.
@@ -31,7 +31,7 @@ const step = args[0] || 'next';
 const flag = (n, d) => { const i = args.indexOf(n); return i >= 0 && args[i + 1] ? args[i + 1] : d; };
 const HOME = resolve(flag('--home', join(homedir(), '.tacit-lp-stuck-sell-signet')));
 const RUN = join(HOME, 'run.json'), INV = join(HOME, 'inventory.json'), CFG = join(HOME, 'config.json'), SELLER = join(HOME, 'seller');
-const SUPPLY = 100n * 100_000_000n, SENT = 10n * 100_000_000n;
+const SUPPLY = 100n * 100_000_000n, SENT = 100_000_000n;
 // the seller's config for the run: starts at 2,000 sats for one, lowers by 20% at most every 10 minutes, never under 1,000
 const CONFIG = { stuckSell: { floorSatsPerTac: 1000, startSatsPerTac: 2000, stepBps: 2000, stepSecs: 600, expirySecs: 3 * 3600, classes: ['shielded-pool exit'], minNoteTac: '1', minRefTac: '10', maxListedTac: '20', maxOfferedPerDayTac: '40' } };
 
@@ -93,7 +93,7 @@ const STEPS = {
     const B = await wallet(keyOf('SIGNET_KEY_B')), aPub = await pubOf(keyOf('SIGNET_KEY_A'));
     const r = await B.T.buildAndBroadcastCXfer({ assetIdHex: run.asset, recipientPubHex: aPub, amount: SENT });
     run.tx.send = r.revealTxid;
-    check(BigInt(r.sendAmount) === SENT, 'B sent A 10 STKTEST by transfer, as a provider\'s notes come to it', r.revealTxid);
+    check(BigInt(r.sendAmount) === SENT, 'B sent A 1 STKTEST by transfer, as a provider\'s notes come to it', r.revealTxid);
   },
   async inventory() {
     // A's note, opened from the chain with A's key alone (fastbridge-lp/lib/note-open.mjs): its output and its amount
@@ -103,7 +103,7 @@ const STEPS = {
     const tx = await get(`${EXPLORER}/tx/${run.tx.send}`);
     let found = null;
     for (let v = 0; v < tx.vout.length && !found; v++) { const n = openHeldNote(B.T, { priv, pub: secp.getPublicKey(priv, true), tx, vout: v }); if (!n.why) found = { vout: v, amount: n.amount }; }
-    if (!check(found && found.amount === SENT, 'A opens its note from the chain: 10 STKTEST', found ? `output ${found.vout}` : 'not opened')) return;
+    if (!check(found && found.amount === SENT, 'A opens its note from the chain: 1 STKTEST', found ? `output ${found.vout}` : 'not opened')) return;
     run.sendVout = found.vout;
     // the class the bridge's trace would give a provider's stuck note (the trace reads mainnet only): set here, which is what this run does not test
     writeJsonAtomic(INV, [{ txid: run.tx.send, vout: found.vout, amount: found.amount.toString(), cls: 'shielded-pool exit' }]);
@@ -114,9 +114,9 @@ const STEPS = {
     const r = seller(['--send']);
     const st = sellerState(), e = st && st.notes[noteKey()];
     check(r.code === 0, 'the seller ran (tick --send)', `exit ${r.code}`);
-    if (!check(e && e.status === 'listed' && e.signedLow === 2000, 'it listed A\'s note at its start price: 2,000 sats for one, 20,000 sats', e ? `${e.status} at ${e.signedLow}` : 'not in its state')) return;
+    if (!check(e && e.status === 'listed' && e.signedLow === 2000, 'it listed A\'s note at its start price: 2,000 sats for one, 2,000 sats', e ? `${e.status} at ${e.signedLow}` : 'not in its state')) return;
     const s = (await sales()).find((x) => x.sale_id === e.saleId);
-    check(s && Number(s.min_price_sats) === 20000 && `${s.asset_outpoint.txid}:${s.asset_outpoint.vout}` === noteKey(), 'the book shows the listing: A\'s note for 20,000 sats', e.saleId);
+    check(s && Number(s.min_price_sats) === 2000 && `${s.asset_outpoint.txid}:${s.asset_outpoint.vout}` === noteKey(), 'the book shows the listing: A\'s note for 2,000 sats', e.saleId);
     run.listedAt = Math.floor(Date.now() / 1000); run.firstSale = e.saleId;
   },
   async lower() {
@@ -125,9 +125,9 @@ const STEPS = {
     const r = seller(['--send']);
     const st = sellerState(), e = st && st.notes[noteKey()];
     check(r.code === 0, 'the seller ran again (tick --send)', `exit ${r.code}`);
-    if (!check(e && e.signedLow === 1600 && e.saleId !== run.firstSale, 'it lowered one step: 1,600 sats for one, 16,000 sats, under a new listing', e ? `${e.signedLow}, ${e.saleId === run.firstSale ? 'same' : 'new'} listing` : 'not in its state')) return;
+    if (!check(e && e.signedLow === 1600 && e.saleId !== run.firstSale, 'it lowered one step: 1,600 sats for one, 1,600 sats, under a new listing', e ? `${e.signedLow}, ${e.saleId === run.firstSale ? 'same' : 'new'} listing` : 'not in its state')) return;
     const live = (await sales()).filter((x) => `${x.asset_outpoint.txid}:${x.asset_outpoint.vout}` === noteKey());
-    check(live.length === 1 && live[0].sale_id === e.saleId && Number(live[0].min_price_sats) === 16000, 'the book shows only the lower listing (the first was taken off)', live.map((x) => x.min_price_sats).join(', '));
+    check(live.length === 1 && live[0].sale_id === e.saleId && Number(live[0].min_price_sats) === 1600, 'the book shows only the lower listing (the first was taken off)', live.map((x) => x.min_price_sats).join(', '));
     check(e.prices.every((p) => p.satsPerTac >= CONFIG.stuckSell.floorSatsPerTac), 'no price it signed is under the floor', e.prices.map((p) => p.satsPerTac).join(' -> '));
     run.lowered = e.saleId;
   },
@@ -143,12 +143,12 @@ const STEPS = {
     const r = seller([]);
     const st = sellerState(), e = st && st.notes[noteKey()];
     check(r.code === 0, 'the seller ran (tick, nothing to sign)', `exit ${r.code}`);
-    check(e && e.status === 'sold' && Number(e.soldFor) >= 16000, 'it booked the sale from the chain: A\'s note sold, for at least its price', e ? `${e.status}${e.soldFor ? ` for ${e.soldFor} sats` : ''}` : 'not in its state');
-    check(st && Number(st.proceedsSats) >= 16000, 'the proceeds are counted, for buys that would spend them', st ? `${st.proceedsSats} sats` : '');
+    check(e && e.status === 'sold' && Number(e.soldFor) >= 1600, 'it booked the sale from the chain: A\'s note sold, for at least its price', e ? `${e.status}${e.soldFor ? ` for ${e.soldFor} sats` : ''}` : 'not in its state');
+    check(st && Number(st.proceedsSats) >= 1600, 'the proceeds are counted, for buys that would spend them', st ? `${st.proceedsSats} sats` : '');
     const tx = await get(`${EXPLORER}/tx/${run.tx.take}`);
     const aScript = (await wallet(keyOf('SIGNET_KEY_B'))).T.p2wpkhScript(Uint8Array.from((await pubOf(keyOf('SIGNET_KEY_A'))).match(/../g).map((x) => parseInt(x, 16))));
     const hex = Buffer.from(aScript).toString('hex');
-    check(tx.vout[1] && tx.vout[1].scriptpubkey === hex && tx.vout[1].value >= 16000, 'on the chain: the take paid A\'s own address at least 16,000 sats', `${tx.vout[1] && tx.vout[1].value} sats`);
+    check(tx.vout[1] && tx.vout[1].scriptpubkey === hex && tx.vout[1].value >= 1600, 'on the chain: the take paid A\'s own address at least 1,600 sats', `${tx.vout[1] && tx.vout[1].value} sats`);
     run.done = true;
   },
 };
