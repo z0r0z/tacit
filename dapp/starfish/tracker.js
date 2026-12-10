@@ -28,6 +28,7 @@ const STAGES = ['submitted', 'batched', 'proved on two legs', 'landed on Ethereu
 
 function meters(assets, held) {
   const tv = el('div', 'sft-tvl');
+  const head = el('div', 'sft-asset-head'); head.setAttribute('aria-hidden', 'true'); head.append(el('span', null, 'asset'), el('span', null, 'balance'), el('span', null, 'cap')); tv.append(head);
   assets.forEach((a) => {
     const row = el('div', 'sft-asset'), pct = held ? capPct(a.inChain, a.cap) : 0;
     const cap = a.cap == null ? TRACKER.caps[a.name] : fmtCap(a.cap);
@@ -60,7 +61,7 @@ function stripOf(d, rows, ghost) {
 }
 
 function timeline(stage) {
-  const t = el('ol', 'sft-steps'); t.setAttribute('aria-label', 'how a block lands');
+  const t = el('ol', 'sft-steps'); t.setAttribute('aria-label', 'block flow');
   STAGES.forEach((s, i) => t.append(el('li', i === stage ? 'now' : i < stage ? 'done' : '', s)));
   return t;
 }
@@ -83,20 +84,21 @@ function hero(d, wait) {
 function badges(d) {
   const b = el('div', 'sft-chips');
   const chip = (t, cls) => b.append(el('span', 'chip ' + (cls || ''), t));
-  chip('bounty: open', 'mg');
-  chip(d && d.frozen ? 'exodus: open' : 'exits: always available', d && d.frozen ? 'mg' : 'on');
-  chip(d && d.frozen ? 'chain: frozen' : 'chain: not frozen', d && d.frozen ? 'mg' : '');
+  chip('bounty open', 'mg');
+  chip(d && d.frozen ? 'exodus open' : 'exits open', d && d.frozen ? 'mg' : 'on');
+  chip(d && d.frozen ? 'chain frozen' : 'chain active', d && d.frozen ? 'mg' : '');
   return b;
 }
 
 function how() {
   const h = el('div', 'sft-how');
-  for (const [t, p] of [['Two independent proofs', 'Every block is checked by a hash-based proof and an SP1 proof. Both must accept before it lands.'], ['Hash-based leg', 'One of the two checks uses only hash functions, no elliptic curves.'], ['Exits always available', 'If blocks ever stop, anyone can force an entry in and walk out by note.']]) { const c = el('div'); c.append(el('b', null, t), el('p', null, p)); h.append(c); }
+  for (const [t, p] of [['Two proof legs', 'Every block is checked by a hash-based proof and an SP1 proof. Both must accept before it lands.'], ['Hash-based proof', 'One of the two checks uses only hash functions, no elliptic curves.'], ['Exits stay open', 'If blocks ever stop, anyone can force an entry in and walk out by note.']]) { const c = el('div'); c.append(el('b', null, t), el('p', null, p)); h.append(c); }
   return h;
 }
 
 function feed(d, wait) {
   const f = el('ul', 'sft-feed'); f.setAttribute('aria-label', 'recent activity');
+  const head = el('li', 'sft-feed-head'); head.setAttribute('aria-hidden', 'true'); head.append(el('span', null, 'block'), el('span', null, 'activity'), el('span', null, 'time')); f.append(head);
   const rows = wait ? [] : d.rows.slice(-TRACKER.strip).reverse().filter((r) => !r.missing && !r.mismatch);
   if (!rows.length) {     // nothing has landed: a quiet placeholder that holds the column's shape
     f.append(el('li', 'none', 'Nothing has landed yet.'));
@@ -104,7 +106,7 @@ function feed(d, wait) {
     return f;
   }
   for (const r of rows) {
-    const li = el('li'); li.append(el('b', null, '#' + r.height), el('span', null, `${r.spends} spend${r.spends === 1 ? '' : 's'}, ${r.deposits} deposit${r.deposits === 1 ? '' : 's'}, ${r.exits} exit${r.exits === 1 ? '' : 's'}${r.forced ? ', ' + r.forced + ' forced in' : ''}`), el('i', null, r.time ? ageText(d.now - r.time) + ' ago' : ''));
+    const li = el('li', 'sft-feed-row'); li.append(el('b', null, '#' + r.height), el('span', null, `${r.spends} spend${r.spends === 1 ? '' : 's'}, ${r.deposits} deposit${r.deposits === 1 ? '' : 's'}, ${r.exits} exit${r.exits === 1 ? '' : 's'}${r.forced ? ', ' + r.forced + ' forced in' : ''}`), el('i', null, r.time ? ageText(d.now - r.time) + ' ago' : ''));
     f.append(li);
   }
   return f;
@@ -132,15 +134,15 @@ function view(d) {            // d: the whole picture; pure drawing, textContent
   if (d.live && d.live.state === 'stalled') root.append(el('p', 'sft-note warn', `No block for ${ageText(d.live.age)}. Queued entries can be forced in (${d.queued - d.queueDone} waiting).`));
   if (wait && !d.reconnect) root.append(el('p', 'sft-lede', 'The pilot opens soon. Blocks, spends and shielded value show here the moment it does.'));
   const rows = wait ? [] : d.rows.slice(-TRACKER.strip).reverse();
-  root.append(wrap('sft-sec', el('h3', null, 'chain of blocks'), stripOf(d, rows, !rows.length), el('h3', 'sft-sub', 'how a block lands'), timeline(wait ? -1 : stageOf({ waiting: d.queued - d.queueDone, live: d.live }))));
-  const left = wrap('sft-col', el('h3', null, 'shielded value against the launch caps'), meters(d.assets, !wait));
+  root.append(wrap('sft-sec', el('h3', null, 'recent blocks'), stripOf(d, rows, !rows.length), el('h3', 'sft-sub', 'block flow'), timeline(wait ? -1 : stageOf({ waiting: d.queued - d.queueDone, live: d.live }))));
+  const left = wrap('sft-col', el('h3', null, 'asset balances'), meters(d.assets, !wait));
   if (!wait) {
     const lg = el('div', 'sft-chips'); for (const l of d.legs) lg.append(el('span', 'chip ' + (l.enabled ? 'on' : 'mg'), `${l.name} leg: ${l.enabled ? 'on' : 'disabled'}`));
     left.append(el('h3', null, 'proof legs'), lg);
-  } else left.append(el('h3', null, 'status'));
+  } else left.append(el('h3', null, 'network status'));
   left.append(badges(wait ? null : d));
   root.append(wrap('sft-cols', left, wrap('sft-col', el('h3', null, 'recent activity'), feed(d, wait))));
-  if (TRACKER.contracts && TRACKER.contracts.length) root.append(wrap('sft-sec', el('h3', null, 'live contracts'), contractsList()));
+  if (TRACKER.contracts && TRACKER.contracts.length) root.append(wrap('sft-sec', el('h3', null, 'contracts'), contractsList()));
   root.append(wrap('sft-sec', bountyBox(d), how()));
   const ad = el('p', 'sft-foot', ''); ad.append('contract ', addrLink(d.chainAddr || TRACKER.chain));
   if (!wait) ad.append(d.demo ? ' / demo data' : ` / read at block ${d.atBlock}, each landing checked against its committed hash`);
@@ -160,7 +162,7 @@ function contractsList() {
 }
 
 function bountyBox(d) {
-  const b = el('div', 'sft-bounty'); b.append(el('h3', null, 'bounty: come and break it'));
+  const b = el('div', 'sft-bounty'); b.append(el('h3', null, 'protocol bounty'));
   if (d.tacPot != null) b.append(el('p', 'pot', `pot: ${fmtUnits(d.tacPot / 10n ** 10n)} TAC`));
   const rules = TRACKER.bounty.rules;
   if (rules && rules.length) for (const l of rules) b.append(el('p', null, l));

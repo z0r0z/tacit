@@ -6,13 +6,13 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self' https://tacit-evm-pool-rpc.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>tacit starfish</title>
-<meta name="description" content="Tacit Starfish, the V2 preview: a chain of chains whose cryptography can regrow, rooted in TAC.">
+<meta name="description" content="Tacit Starfish is a privacy network made of separate chains. Each chain keeps its history while its cryptography can evolve.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="tacit">
 <link rel="canonical" href="https://tacit.finance/starfish/">
 <meta property="og:url" content="https://tacit.finance/starfish/">
 <meta property="og:title" content="tacit starfish">
-<meta property="og:description" content="Tacit Starfish, the V2 preview: a chain of chains whose cryptography can regrow, rooted in TAC.">
+<meta property="og:description" content="Tacit Starfish is a privacy network made of separate chains. Each chain keeps its history while its cryptography can evolve.">
 <meta property="og:image" content="https://tacit.finance/tacit-card.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="https://tacit.finance/tacit-card.png">
@@ -111,8 +111,8 @@ footer a:hover { color: var(--ink); }
 <section class="hero">
   <div class="hero-copy">
     <p class="state" id="sf-state" data-state="soon"><span class="dot" aria-hidden="true"></span><span class="txt">Soon</span></p>
-    <h1><em>Tacit Starfish</em>, a chain of chains. Every arm of its cryptography can regrow, each chain stays immutable, and your keys stay yours.</h1>
-    <p class="root">Rooted in the tacit chain live today: its migrate step is already in place, so TAC holders carry their coins and their quantum-safe privacy straight in.</p>
+    <h1><em>Tacit Starfish</em> is a privacy network made of separate chains.</h1>
+    <p class="root">Each chain keeps its history while its cryptography can evolve. The TAC migration path is live on the Tacit chain, and your keys stay yours.</p>
   </div>
   <div class="hero-art">
   <svg class="star" viewBox="0 0 320 320" role="img" aria-label="A starfish regrowing its fifth arm">
@@ -131,7 +131,7 @@ footer a:hover { color: var(--ink); }
     <div class="sft-cell"><span class="sft-skeleton sft-skeleton-value short"></span><i>spends so far</i></div>
   </div>
   <div class="sft-sec">
-    <h3>chain of blocks</h3>
+    <h3>recent blocks</h3>
     <div class="sft-strip sft-loading-strip" aria-hidden="true">
       <div class="sft-block sft-loading-block"><span class="sft-skeleton line-lg"></span><span class="sft-skeleton line-md"></span><span class="sft-skeleton line-sm"></span></div>
       <div class="sft-block sft-loading-block"><span class="sft-skeleton line-lg"></span><span class="sft-skeleton line-md"></span><span class="sft-skeleton line-sm"></span></div>
@@ -140,13 +140,14 @@ footer a:hover { color: var(--ink); }
       <div class="sft-block sft-loading-block"><span class="sft-skeleton line-lg"></span><span class="sft-skeleton line-md"></span><span class="sft-skeleton line-sm"></span></div>
       <div class="sft-block sft-loading-block"><span class="sft-skeleton line-lg"></span><span class="sft-skeleton line-md"></span><span class="sft-skeleton line-sm"></span></div>
     </div>
-    <h3 class="sft-sub">how a block lands</h3>
+    <h3 class="sft-sub">block flow</h3>
     <ol class="sft-steps sft-loading-steps" aria-hidden="true"><li><span class="sft-skeleton line-md"></span></li><li><span class="sft-skeleton line-md"></span></li><li><span class="sft-skeleton line-md"></span></li><li><span class="sft-skeleton line-md"></span></li></ol>
   </div>
   <div class="sft-cols">
     <div class="sft-col">
-      <h3>shielded value against the launch caps</h3>
+      <h3>asset balances</h3>
       <div class="sft-tvl sft-loading-assets" aria-hidden="true">
+        <div class="sft-asset-head"><span>asset</span><span>balance</span><span>cap</span></div>
         <div class="sft-asset sft-loading-asset"><span class="sft-skeleton line-label"></span><span class="sft-skeleton line-amt"></span><span class="sft-skeleton line-cap"></span><span class="sft-skeleton line-bar"></span></div>
         <div class="sft-asset sft-loading-asset"><span class="sft-skeleton line-label"></span><span class="sft-skeleton line-amt"></span><span class="sft-skeleton line-cap"></span><span class="sft-skeleton line-bar"></span></div>
         <div class="sft-asset sft-loading-asset"><span class="sft-skeleton line-label"></span><span class="sft-skeleton line-amt"></span><span class="sft-skeleton line-cap"></span><span class="sft-skeleton line-bar"></span></div>
@@ -156,6 +157,7 @@ footer a:hover { color: var(--ink); }
     <div class="sft-col">
       <h3>recent activity</h3>
       <ul class="sft-feed sft-loading-feed" aria-hidden="true">
+        <li class="sft-feed-head"><span>block</span><span>activity</span><span>time</span></li>
         <li class="sft-loading-row"><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-copy"></span><span class="sft-skeleton line-time"></span></li>
         <li class="sft-loading-row"><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-copy"></span><span class="sft-skeleton line-time"></span></li>
         <li class="sft-loading-row"><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-copy"></span><span class="sft-skeleton line-time"></span></li>
