@@ -108,3 +108,17 @@ test('cap meter, stage and leg pips', () => {
   assert.equal(C.stageOf({ waiting: 0, live: { state: 'slow', age: 5000 } }), -1);
   assert.deepEqual(C.pipsOf([{ name: 'Ziren', enabled: true }, { name: 'SP1', enabled: false }]), [{ name: 'Ziren', lit: true }, { name: 'SP1', lit: false }]);
 });
+
+test('a log\'s blockNumber, a hex string from a node, is a number in the decoded landing and block', () => {
+  const pv = pubWords({ 12: 10n }), L = lists(1, 0, 0);
+  for (const bn of ['0x195a2b3', '0x65']) {
+    const want = Number(BigInt(bn));
+    assert.equal(C.decodeLanded({ ...landLog(1, pv), blockNumber: bn }).block, want);
+    assert.equal(C.decodePublished({ ...pubLog(1, pv, L), blockNumber: bn }).block, want);
+  }
+  // the page asks the node for the block's time with '0x' + hex(number): from a string that was '0x0x195a2b3'
+  const tag = (n) => '0x' + n.toString(16);
+  assert.equal(tag(C.decodeLanded({ ...landLog(1, pv), blockNumber: '0x195a2b3' }).block), '0x195a2b3');
+  // a plain number (the other tests) still works
+  assert.equal(C.decodeLanded(landLog(1, pv)).block, 101);
+});
