@@ -25,8 +25,12 @@ fi
 export NODE_ADDR="0.0.0.0:${PORT:-10000}"
 # Operator test traffic, off unless COVER_ENABLED=1 and its file is on the service as a secret file. It sends only from the leader's own funds,
 # within its own caps, and its state lives on /data/cover. Its output goes to this service's log; COVER_ENABLED=0 (or no file) leaves it out.
+# A secret file may be a symlink, and node then runs a script's main only when it is started by its real path: so the file is copied first (as the
+# prover key is), and a line in the log says the sidecar was launched, so a sidecar that prints nothing cannot pass for one that never started.
 if [ "${COVER_ENABLED:-0}" = "1" ] && [ -f /etc/secrets/cover.mjs ]; then
   mkdir -p /data/cover
-  ( COVER_FUNDER_KEY="$LEADER_KEY" COVER_STATE_DIR=/data/cover node /etc/secrets/cover.mjs run 2>&1 | sed -u 's/^/cover: /' ) &
+  cp /etc/secrets/cover.mjs /tmp/cover.mjs
+  echo "cover: sidecar launching"
+  ( COVER_FUNDER_KEY="$LEADER_KEY" COVER_STATE_DIR=/data/cover node /tmp/cover.mjs run 2>&1 | sed -u 's/^/cover: /' ) &
 fi
 exec node starfish-leader/leader.mjs
