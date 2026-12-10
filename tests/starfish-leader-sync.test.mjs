@@ -21,14 +21,16 @@ const modPath = join(mkdtempSync(join(tmpdir(), 'leader-sync-')), 'sync.mjs');
 writeFileSync(modPath, `
 import { bytesOf, hexOf, topic, eventArgs, encode } from '${href('../starfish-leader/abi.mjs')}';
 import { num } from '${href('../tacit-leader/rpc.mjs')}';
+import { readLogs, mayGiveUp } from '${href('../starfish-leader/reads.mjs')}';
 import { concatBytes } from '${href('../dapp/vendor/tacit-deps.min.js')}';
-export const world = { head: 100, logs: [], txMissing: 0, queuedFails: 0, calls: { queued: [], tx: 0, landed: 0, reset: 0 }, events: [] };
+export const world = { head: 100, logs: [], txMissing: 0, queuedFails: 0, rangeLimit: 0, getLogsCalls: 0, calls: { queued: [], tx: 0, landed: 0, reset: 0 }, events: [] };
+const logSpan = { n: 4000, good: 0 };
 const BLOCKS = '0x' + 'b1'.repeat(20), FROM_BLOCK = 1, LOG_LAG = 2, REREAD = 64;
 const said = (e) => String(e?.message || e);
 const log = (o) => world.events.push(o);
 const rpc = { call: async (m, p) => {
   if (m === 'eth_blockNumber') return '0x' + world.head.toString(16);
-  if (m === 'eth_getLogs') { const f = Number(p[0].fromBlock), t = Number(p[0].toBlock); return world.logs.filter((l) => Number(l.blockNumber) >= f && Number(l.blockNumber) <= t && p[0].topics[0].includes(l.topics[0])); }
+  if (m === 'eth_getLogs') { const f = Number(p[0].fromBlock), t = Number(p[0].toBlock); world.getLogsCalls++; if (world.rangeLimit && t - f + 1 > world.rangeLimit) throw new Error('eth_getLogs: query exceeds max block range ' + world.rangeLimit); return world.logs.filter((l) => Number(l.blockNumber) >= f && Number(l.blockNumber) <= t && p[0].topics[0].includes(l.topics[0])); }
   if (m === 'eth_getTransactionByHash') { world.calls.tx++; if (world.txMissing > 0) { world.txMissing--; return null; } return { to: BLOCKS, hash: p[0] }; }
   if (m === 'eth_getTransactionReceipt') return { logs: [] };
   throw new Error('rpc ' + m);
@@ -139,4 +141,28 @@ for (const [tag, count, size] of [['F5', 5, 126_976], ['F8', 8, 65_536], ['F12',
   const all = world.calls.queued.flat();
   for (let i = 0; i < 6; i++) assert.equal(all.filter((x) => x === i).length, 1, `G: entry ${i} reached the node ${all.filter((x) => x === i).length} times`);
 }
-console.log('ok: the leader log sync (A to G)');
+// H: a Landed log the leader cannot take in (its transaction is not to be had) is never given up on, however many passes it takes: the cursor holds,
+// and the landing is followed as soon as the endpoint has the transaction (a log that is given up on, as in D, would leave the node a block behind
+// the contract for good, and say nothing)
+{
+  const { world, api, landedLog } = await fresh('H');
+  world.logs.push(landedLog(90, 0, 1)); world.txMissing = 100000;
+  for (let i = 0; i < 230; i++) { world.head += 1; await quiet(api.sync); }
+  assert.ok(!world.events.some((e) => e.logGivenUp), 'H: a landing was given up on');
+  assert.ok(api.syncedTo() < 90, 'H: the cursor moved past a landing that was not taken');
+  world.txMissing = 0;
+  world.head += 1; await quiet(api.sync);
+  assert.equal(api.nodeHeight(), 1, 'H: the landing was not followed once its transaction could be read');
+}
+// I: an endpoint that refuses a log range over 100 blocks (a free plan's limit): the read asks for fewer blocks, the entry in it reaches the node, the
+// cursor reaches the head, and the refusal is said (before, the same range was asked for each pass and the leader never read a log again)
+{
+  const { world, api, forcedLog } = await fresh('I');
+  world.head = 2000; world.rangeLimit = 100;
+  world.logs.push(forcedLog(1500, 0, 7));
+  await api.sync();
+  assert.ok(world.calls.queued.flat().includes(7), 'I: the entry never reached the node on an endpoint with a range limit');
+  assert.ok(api.syncedTo() >= 1990, 'I: the cursor did not reach the head');
+  assert.ok(world.events.some((e) => e.logsRefused), 'I: the refusal was not said');
+}
+console.log('ok: the leader log sync (A to I)');

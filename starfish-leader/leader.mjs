@@ -99,6 +99,7 @@ import { proveBoth, zirenLand, zirenDigest, stopAll, proverEnv } from './provers
 import { settle, twoStep, readCalls, zirenVerified, fitsMempool, settlementGas, TX_GAS_CAP } from './ziren.mjs';
 import { feeTerms, quote, blockReady, landCover, payoutGas, worthWei, blockCostWei, blockPays, subsidyLedger } from './fees.mjs';
 import { makeRegistrar } from './registry.mjs';
+import { readLogs, mayGiveUp, allBehind } from './reads.mjs';
 import { makeSeatTaker } from './seat.mjs';
 import { makeAnnounceBook, withAnnounce, announceLeft, ANNOUNCER, ETH_ASSET } from './announce.mjs';
 
@@ -125,6 +126,8 @@ const PROVE_MS = Number(env.PROVE_SECS || 3600) * 1000, ZIREN_LAND_MS = Number(e
 // (the margins' defaults are the contract's TIME_WINDOW, read at the start)
 let RECLAIM_MARGIN = env.RECLAIM_MARGIN_SECS == null ? null : Number(env.RECLAIM_MARGIN_SECS);
 const LAND_SLACK = Number(env.LAND_SLACK_SECS ?? 60);
+// (the settlement's calls still to send are each mined in an Ethereum block or more: the check before they are paid for looks that far ahead too)
+const SETTLE_STEP_SECS = Number(env.SETTLE_STEP_SECS ?? 12);
 let LAND_MARGIN = env.LAND_MARGIN_SECS == null ? null : Number(env.LAND_MARGIN_SECS);
 const CONFIRMATIONS = Number(env.DEPOSIT_CONFIRMATIONS || 0);
 const MIN_SPENDS = Number(env.MIN_SPENDS || 1), MAX_WAIT = Number(env.MAX_WAIT_SECS || 20) * 1000;
@@ -168,10 +171,12 @@ const latestTime = () => rpc.call('eth_getBlockByNumber', ['latest', false]).the
 // one transaction at a time from the leader's key, so a landing's, its landing step's and the payouts' never take the same nonce
 let txLock = Promise.resolve();
 const withTxLock = (fn) => { const r = txLock.then(fn); txLock = r.catch(() => {}); return r; };
-const send = (to, data) => withTxLock(() => sendTx(rpc, KEY, to, data, { chainId }));
+// (a call not mined is no longer silent: each 90 s it waits, a line names its nonce; and a failed read of its receipt is looked at again, never a reason to sign it twice)
+const stalled = (s) => log({ txStalled: { nonce: s.nonce, secs: s.secs, hashes: s.hashes.length }, ...(s.readError ? { receiptReadError: s.readError } : {}) });
+const send = (to, data) => withTxLock(() => sendTx(rpc, KEY, to, data, { chainId, keepPolling: true, onStall: stalled }));
 // (within the lock: the hash leg's settlement and the landing, one after another with consecutive nonces)
 // (the V1 leader sends from this key too: a call whose nonce it took is signed again at the next one, not waited on)
-const sendNow = (to, data, { gas = null } = {}) => sendTx(rpc, KEY, to, data, { chainId, gas, giveUpWhenNonceTaken: true });
+const sendNow = (to, data, { gas = null } = {}) => sendTx(rpc, KEY, to, data, { chainId, gas, giveUpWhenNonceTaken: true, keepPolling: true, onStall: stalled });
 
 async function node(method, path, body) {
   const r = await fetch(`http://${NODE_ADDR}${path}`, {
@@ -187,10 +192,10 @@ const QUEUE_DOMAIN = new TextEncoder().encode('tacit-v2-queue');
 const word = (v) => { const o = new Uint8Array(32); let x = BigInt(v); for (let i = 31; i >= 0; i--) { o[i] = Number(x & 0xffn); x >>= 8n; } return o; };
 const listsJson = (l) => ({ leaves: hexOf(bytesOf(l.leaves)), memos: hexOf(bytesOf(l.memos)), nullifiers: l.nullifiers.map((n) => hexOf(bytesOf(n))), anchors: l.anchors.map((n) => hexOf(bytesOf(n))), deposits: hexOf(bytesOf(l.deposits)), exits: hexOf(bytesOf(l.exits)), migrations: hexOf(bytesOf(l.migrations || '0x')), migrationTotals: hexOf(bytesOf(l.migrationTotals || '0x')) });
 
+// (an endpoint that refuses a range or an answer's size is asked for fewer blocks: reads.mjs; the width that went through is kept between passes)
+const logSpan = { n: 4000, good: 0 };
 async function logs(topics0, from, to) {
-  const out = [];
-  for (let a = from; a <= to; a += 4000) out.push(...(await rpc.call('eth_getLogs', [{ address: BLOCKS, topics: [topics0], fromBlock: '0x' + a.toString(16), toBlock: '0x' + Math.min(a + 3999, to).toString(16) }])));
-  return out;
+  return readLogs((m, p) => rpc.call(m, p), { address: BLOCKS, topics: [topics0] }, from, to, { span: logSpan, log });
 }
 
 // ──────────────────── following the contract ────────────────────
@@ -281,19 +286,20 @@ async function follow(lg) {
 /// The deposits whose events are now DEPOSIT_CONFIRMATIONS deep, each read from the contract: one still pending counts, with when it may be reclaimed.
 async function confirmDeposits(head) {
   const ripe = [...young].filter(([, at]) => at <= head - CONFIRMATIONS).slice(0, DEPOSIT_READS);
-  const fed = [];
+  const fed = [], fedKeys = [];
   for (const [k] of ripe) {
     const { record, refund } = unkept(k);
     // (a read that fails leaves the deposit to the next step: it holds up nothing else)
     let held, madeAt;
     try { [held, madeAt] = await view('pending', [pendingKey(record, refund)]); } catch (e) { log({ depositUnread: record.slice(0, 18), error: said(e) }); continue; }
-    young.delete(k);
-    if (BigInt(held) === 0n) continue;
+    if (BigInt(held) === 0n) { young.delete(k); continue; }
     const reclaimAt = Number(madeAt) + RECLAIM_AFTER;
     deposits.set(k, reclaimAt);
     fed.push({ record, refund, reclaimAt });
+    fedKeys.push(k);
   }
-  if (fed.length) await node('POST', '/deposited', { deposits: fed });
+  // (a deposit stays among the young until the node has answered: a request that failed is made again next pass, and the node takes a deposit it has once)
+  if (fed.length) { await node('POST', '/deposited', { deposits: fed }); for (const k of fedKeys) young.delete(k); }
 }
 
 /// Gives the node queue entries in requests it takes. The node refuses a request body over 1 MiB, and one entry is up to twice MAX_FORCED_LEN bytes
@@ -357,9 +363,10 @@ async function sync() {
         // a log that cannot be taken after many passes (a malformed one never will be) is given up on, loudly, so it does not hold the cursor for good
         const n = (tries.get(id) || 0) + 1;
         tries.set(id, n);
-        if (n >= LOG_TRIES) { handled.set(id, num(lg.blockNumber)); tries.delete(id); log({ logGivenUp: id, tries: n, error: said(e) }); continue; }
+        // (a landing is never given up on: a block the leader did not take leaves every later one unreadable, so the cursor stays and the line below goes on)
+        if (mayGiveUp(lg.topics[0] === T_LANDED, n, LOG_TRIES)) { handled.set(id, num(lg.blockNumber)); tries.delete(id); log({ logGivenUp: id, tries: n, error: said(e) }); continue; }
         unread = true;
-        if (Date.now() - unreadAt > 60_000) { unreadAt = Date.now(); log({ logUnhandled: id, tries: n, error: said(e) }); }
+        if (Date.now() - unreadAt > 60_000) { unreadAt = Date.now(); log({ logUnhandled: id, tries: n, ...(lg.topics[0] === T_LANDED && n >= LOG_TRIES ? { landingNotTaken: true, waiting: 'a landed block this leader cannot take in yet; it is tried again each pass' } : {}), error: said(e) }); }
       }
     }
     if (entries.length) {
@@ -382,13 +389,32 @@ async function sync() {
 
 /// Whether the node holds the contract's chain: then it may build on it. A node ahead of the contract, or at its height with another state, was told
 /// what Ethereum no longer holds (a reorganisation): seen twice running, it is rebuilt.
-let diverged = 0, restored = false;
+let diverged = 0, restored = false, behindAt = 0;
+/// The contract's height and state as each endpoint reads them (those that answer).
+async function chainViews() {
+  const hd = hexOf(calldata('TacitBlocksV2', 'height', [])), sd = hexOf(calldata('TacitBlocksV2', 'state', []));
+  const read = (u, data) => rpc.ask(u, 'eth_call', [{ to: BLOCKS, data }, 'latest']);
+  const views = await Promise.all(rpc.urls.map(async (u) => {
+    try {
+      const [h, s] = await Promise.all([read(u, hd), read(u, sd)]);
+      return { height: Number(returned('TacitBlocksV2', 'height', h)[0]), state: returned('TacitBlocksV2', 'state', s)[0] };
+    } catch { return null; }
+  }));
+  return views.filter(Boolean);
+}
 async function inStep() {
   const [h, s] = await Promise.all([one('height'), one('state')]);
   const st = await node('GET', '/state');
   if (st.height === Number(h) && st.state === s) { diverged = 0; return true; }
-  if (st.height < Number(h)) return false;
+  if (st.height < Number(h)) {
+    // (the node is behind the contract: nothing is built until it has the blocks, and the leader says so, not nothing)
+    if (Date.now() - behindAt > 60_000) { behindAt = Date.now(); log({ nodeBehind: { node: st.height, chain: Number(h) }, waiting: 'the node takes in the contract\'s blocks first' }); }
+    return false;
+  }
   if (++diverged < 2) { log({ notInStep: { node: st.height, chain: Number(h) } }); return false; }
+  // seen twice running; a reset throws away what the node holds and replays it, so it is for a chain EVERY endpoint reads behind the node (one
+  // that lags answers the same way each time, and is not a reorganisation)
+  if (!allBehind(await chainViews(), st)) { diverged = 1; if (Date.now() - behindAt > 60_000) { behindAt = Date.now(); log({ notInStep: { node: st.height, chain: Number(h) }, endpointsDisagree: true, waiting: 'no reset until every endpoint reads the chain behind the node' }); } return false; }
   await resync(`the node is at ${st.height} (${st.state}) and the contract at ${Number(h)} (${s})`);
   return false;
 }
@@ -575,7 +601,7 @@ function settlement(height, proof, digest) {
 
 /// Why `land` would refuse block `pv` mined between the latest Ethereum block's time and LAND_SLACK later (landRefusal at both ends, with what the
 /// contract holds now: whose turn it is matters most at the first, the time and the queue at the last); null when it would not.
-async function refusal(pv) {
+async function refusal(pv, ahead = 0) {
   const [lastLanded, lastTime, queueDone, queued] = (await Promise.all(['lastLanded', 'lastTime', 'queueDone', 'queued'].map((n) => one(n)))).map(Number);
   const frozen = Boolean(await one('frozen'));
   const done = Number(BigInt(wordOf(pv, 10))), skip = Number(BigInt(wordOf(pv, 12)) >> 224n);
@@ -585,7 +611,7 @@ async function refusal(pv) {
   const c = { frozen, lastLanded, lastTime, queueDone, queued, queuedAt: (i) => posted.get(i), lead, window: WINDOW, forceDelay: FORCE_DELAY, maxForced: MAX_FORCED, overdueSlack: OVERDUE_SLACK, timeWindow: TIME_WINDOW, skipAfter: Number(await one('skipWait')), caps };
   // (a landing is mined after the Ethereum block the block's time was read from, so never before that time, whatever an endpoint behind says)
   const at = Math.max(await latestTime(), Number(BigInt(wordOf(pv, 12)) & 0xffffffffffffffffn));
-  return landRefusal(pv, c, at, me) || landRefusal(pv, c, at + LAND_SLACK, me);
+  return landRefusal(pv, c, at, me) || landRefusal(pv, c, at + LAND_SLACK + ahead, me);
 }
 
 /// Throws unless every leg not dropped, those in `skip` aside, takes its proof of `pv` (verify, as `land` asks it). An SP1 leg takes proofs for
@@ -607,8 +633,17 @@ async function legsAccept(pv, proofs, height, skip = []) {
 
 /// Deposits a block may not take in: those gone, whose spends the node refuses, and those unread, which the next block leaves out; it is built at once.
 async function forget({ gone, unread }, height) {
+  // the node is told first: a request that fails leaves them out of the next block built (and is logged), where before the leader had forgotten
+  // them already and the node never learned they were gone
+  if (gone.length) {
+    try {
+      await node('POST', '/undeposited', { deposits: gone, reason: 'its deposit is no longer pending on Ethereum, or its refund address may reclaim it before a block lands; that address may post the spend to the queue' });
+    } catch (e) {
+      for (const it of gone) skipDeposits.add(kept(it.record, it.refund));
+      log({ undepositedNotSent: gone.length, error: said(e) });
+    }
+  }
   for (const it of gone) deposits.delete(kept(it.record, it.refund));
-  if (gone.length) await node('POST', '/undeposited', { deposits: gone, reason: 'its deposit is no longer pending on Ethereum, or its refund address may reclaim it before a block lands; that address may post the spend to the queue' });
   for (const it of unread) skipDeposits.add(kept(it.record, it.refund));
   log({ depositGone: gone.length, depositUnread: unread.length, height, rebuild: true });
   again = true;
@@ -764,8 +799,10 @@ async function landHeld() {
     // block was proven, whose turn it is, the block's time, the queue it reaches, and a proof another leg refuses
     const proven = await depositsGone(built.lists, (await latestTime()) + LAND_SLACK);
     if (someGone(proven)) { letGo(); await forget(proven, height); return null; }
-    const refused = await refusal(pv);
-    if (refused) { log({ stale: height, waiting: `land would refuse it for ${refused}`, provenInSecs: (await latestTime()) - h.now }); again = true; return letGo(); }
+    // (before the settlement is paid for the block must still be taken when its calls, each mined in a block or more, are done: not only 60 s from now)
+    const settling = ZIREN_LAND === 'builtin' && h.calls ? Math.max(0, h.calls.length - h.progress.mined) * SETTLE_STEP_SECS : 0;
+    const refused = await refusal(pv, settling);
+    if (refused) { log({ stale: height, waiting: `land would refuse it for ${refused}`, provenInSecs: (await latestTime()) - h.now, ...(settling ? { lookedAheadSecs: LAND_SLACK + settling } : {}) }); again = true; return letGo(); }
     // (a leg that refuses the proof refuses it for good; a read that failed is tried again on the next step)
     try { await legsAccept(pv, landProofs, height, ZIREN_LAND ? [0] : []); } catch (e) { if (e.refused) letGo(); throw e; }
     const digest = zirenDigest(pv);
@@ -897,7 +934,10 @@ async function main() {
     }
   }
   // registrations go out one at a time from the leader's key like its other transactions, not waited on, so a landing is never held up by one
-  const registrar = makeRegistrar({ rpc, node, send: (to, data) => withTxLock(() => sendTx(rpc, KEY, to, data, { chainId, wait: false })), log, said, fromBlock: FROM_BLOCK });
+  // (a registration is anyone's to post and goes out from the landing key without being waited for: its fee cap is five times the base fee, so a rise
+  // of it cannot strand it ahead of every call the leader sends after, and it goes only while the leader is not paused and holds its minimum balance)
+  const registrar = makeRegistrar({ rpc, node, send: (to, data) => withTxLock(() => sendTx(rpc, KEY, to, data, { chainId, wait: false, feeCapMultiple: 5 })), log, said, fromBlock: FROM_BLOCK,
+    allowed: async () => !isPaused() && (MIN_BALANCE == null || BigInt(await rpc.call('eth_getBalance', [me, 'latest'])) >= MIN_BALANCE) });
   setInterval(() => registrar.tick(), Number(env.REGISTER_SECS || 5) * 1000);
   for (;;) {
     try { await step(); } catch (e) { log({ error: said(e), ...(e?.attempts?.length > 1 ? { endpoints: e.attempts } : {}) }); }

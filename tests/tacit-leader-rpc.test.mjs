@@ -171,4 +171,64 @@ assert.equal(seedTip(9_000_000_000n), 5_000_000_000n, 'at most 5 gwei');
   } };
   assert.equal((await send(same, key, to, new Uint8Array([1]), { chainId: 1, gas: 50_000, giveUpWhenNonceTaken: true })).status, '0x1', 'a call that mined is returned as before');
 }
+// a receipt that cannot be read (every endpoint failing, after their retries) is not the end of a wait for a call that was sent: with `keepPolling` the
+// loop looks again and the call is returned when it is mined, sent ONCE (a caller that signed it again on the failed read paid for it twice); by
+// default the failed read still throws, as for the V1 leader. `onStall` names the call that waits, with the read error.
+{
+  const key = `0x${'11'.repeat(32)}`, to = `0x${'22'.repeat(20)}`;
+  const stub = (failReads) => {
+    const st = { reads: 0, raws: [] };
+    st.rpc = { urls: ['u'], call: async (m, p) => {
+      if (m === 'eth_getTransactionCount') return '0x5';
+      if (m === 'eth_getBlockByNumber') return { baseFeePerGas: '0x3b9aca00' };
+      if (m === 'eth_maxPriorityFeePerGas') return '0x5f5e100';
+      if (m === 'eth_sendRawTransaction') { st.raws.push(p[0]); return '0xhash'; }
+      if (m === 'eth_getTransactionReceipt') { if (++st.reads <= failReads) throw new Error('eth_getTransactionReceipt: every endpoint failed'); return { status: '0x1', transactionHash: '0xhash' }; }
+      throw new Error(`unexpected ${m}`);
+    } };
+    return st;
+  };
+  const stalls = [];
+  const kept = stub(2);
+  const r = await send(kept.rpc, key, to, new Uint8Array([1]), { chainId: 1, gas: 50_000, keepPolling: true, stallEvery: 1, onStall: (x) => stalls.push(x) });
+  assert.equal(r.status, '0x1', 'the call is returned once it is mined');
+  assert.equal(kept.raws.length, 1, 'it was sent once: a failed read is not a reason to sign it again');
+  assert.ok(stalls.length >= 1 && /every endpoint failed/.test(stalls[0].readError) && stalls[0].hashes.length === 1, 'a waiting call says so, with the read error');
+  const plain = stub(1);
+  await assert.rejects(send(plain.rpc, key, to, new Uint8Array([1]), { chainId: 1, gas: 50_000 }), /every endpoint failed/, 'without keepPolling a failed read throws, as before');
+  // a nonce the chain has passed, and a receipt that cannot be read: no verdict that another transaction took it (this call may be the one mined)
+  const t0 = Date.now(), asked = { count: 0 }, rawsTaken = [];
+  const unsure = { urls: ['u'], call: async (m, p) => {
+    if (m === 'eth_getTransactionCount') return asked.count++ === 0 ? '0x5' : '0x6';
+    if (m === 'eth_getBlockByNumber') return { baseFeePerGas: '0x3b9aca00' };
+    if (m === 'eth_maxPriorityFeePerGas') return '0x5f5e100';
+    if (m === 'eth_sendRawTransaction') { rawsTaken.push(p[0]); return '0xhash'; }
+    if (m === 'eth_getTransactionReceipt') { if (++unsure.reads <= 7) throw new Error('receipt read failed'); return { status: '0x1', transactionHash: '0xhash' }; }
+    throw new Error(`unexpected ${m}`);
+  }, reads: 0 };
+  const got = await send(unsure, key, to, new Uint8Array([1]), { chainId: 1, gas: 50_000, giveUpWhenNonceTaken: true, keepPolling: true });
+  assert.equal(got.status, '0x1', 'the mined call is returned, not reported as taken by another transaction');
+  assert.ok(Date.now() - t0 < 30_000);
+}
+// the fee cap is `feeCapMultiple` times the base fee plus the tip (2 by default): a call that must not be stranded by a rise of the base fee asks for more
+{
+  const key = `0x${'11'.repeat(32)}`, to = `0x${'22'.repeat(20)}`;
+  const rawOf = async (opts) => {
+    const raws = [];
+    const rpc2 = { urls: ['u'], call: async (m, p) => {
+      if (m === 'eth_getTransactionCount') return '0x5';
+      if (m === 'eth_getBlockByNumber') return { baseFeePerGas: '0x3b9aca00' };
+      if (m === 'eth_maxPriorityFeePerGas') return '0x5f5e100';
+      if (m === 'eth_sendRawTransaction') { raws.push(p[0]); return '0xhash'; }
+      throw new Error(`unexpected ${m}`);
+    } };
+    await send(rpc2, key, to, new Uint8Array([1]), { chainId: 1, gas: 50_000, wait: false, ...opts });
+    return raws[0];
+  };
+  const base = 1_000_000_000n, tip = 100_000_000n;
+  const cap = (n) => (base * BigInt(n) + tip).toString(16);
+  const dflt = await rawOf({}), five = await rawOf({ feeCapMultiple: 5 });
+  assert.ok(dflt.includes(cap(2)) && !dflt.includes(cap(5)), 'by default twice the base fee plus the tip');
+  assert.ok(five.includes(cap(5)) && !five.includes(cap(2)), 'five times the base fee plus the tip when asked');
+}
 console.log('leader rpc: all passed');

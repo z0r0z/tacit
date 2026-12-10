@@ -102,7 +102,13 @@ export function paddedGas(est, pad = 1.25) {
 /// `giveUpWhenNonceTaken`: for a key another process also sends from (the V1 leader's): when the chain's count for the key passes this call's nonce
 /// and none of its hashes has a receipt, another transaction took the nonce and none of these can be mined, so it throws `nonceTaken` at once
 /// instead of waiting out the loop below; the caller signs again at the next nonce.
-export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = null, wait = true, gas = null, everywhere = false, nonce: atNonce = null, baseFee = null, bumpEvery = 60, maxBumps = 4, giveUpWhenNonceTaken = false } = {}) {
+/// `keepPolling`: a read of the receipt that fails (every endpoint, after its retries) is not the end of the wait: the call was sent and may be mined,
+/// so the loop looks again, and ends only with a receipt, a revert, `nonceTaken`, or `timedOut` with the hashes (a caller that signed the same call
+/// again on a failed read would pay for it twice).
+/// `feeCapMultiple`: the fee cap is this many times the base fee, plus the tip (2): a call that must not be stranded by a rise in the base fee asks
+/// for more; only the base fee itself is ever paid.
+/// `onStall({ nonce, hashes, secs, readError })`: called each `stallEvery` seconds of waiting, so a call that is not mined is not silent.
+export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = null, wait = true, gas = null, everywhere = false, nonce: atNonce = null, baseFee = null, bumpEvery = 60, maxBumps = 4, giveUpWhenNonceTaken = false, keepPolling = false, feeCapMultiple = 2, onStall = null, stallEvery = 90 } = {}) {
   const from = addressOf(priv);
   const [nonce, block, est, suggested] = await Promise.all([
     atNonce ?? rpc.call('eth_getTransactionCount', [from, 'pending']),
@@ -112,7 +118,7 @@ export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = 
   ]);
   tip ??= suggested;
   const base = BigInt(block.baseFeePerGas || 0);
-  const maxFee = base * 2n + tip;
+  const maxFee = base * BigInt(Math.max(2, Math.floor(feeCapMultiple))) + tip;
   const gasLimit = gas == null ? paddedGas(est, gasPad) : BigInt(gas);
   const sign = (tipNow, maxNow) => evmTx.signEip1559({ chainId, nonce: BigInt(nonce), maxPriorityFeePerGas: tipNow, maxFeePerGas: maxNow, gasLimit, to, value: 0n, data: hexOf(data) }, hexOf(bytesOf(priv)).slice(2));
   const { raw, txHash: signed } = sign(tip, maxFee);
@@ -122,20 +128,25 @@ export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = 
   // again at the SAME nonce with a fee 12.5% higher (the least a node takes as a replacement is 10%), at most `maxBumps` times: only one of them
   // can be mined, so a slow call is never paid twice, and its price follows the market instead of staying where it was set
   const hashes = [txHash];
-  let tipNow = tip, maxNow = maxFee, bumps = 0;
+  let tipNow = tip, maxNow = maxFee, bumps = 0, readError = null;
+  const receiptOf = keepPolling ? async (h) => { try { return await rpc.call('eth_getTransactionReceipt', [h]); } catch (e) { readError = e; return null; } } : (h) => rpc.call('eth_getTransactionReceipt', [h]);
   for (let i = 0; i < 360; i++) {
     for (const h of hashes) {
-      const r = await rpc.call('eth_getTransactionReceipt', [h]);
+      const r = await receiptOf(h);
       if (r) { if (r.status !== '0x1') throw new Error(`tx ${h} reverted`); return r; }
     }
     await new Promise((r2) => setTimeout(r2, 1000));
+    if (onStall && i > 0 && i % stallEvery === 0) { try { onStall({ nonce, hashes: [...hashes], secs: i, readError: readError ? String(readError.message || readError).slice(0, 120) : null }); } catch { /* a log must not end the wait */ } }
     if (giveUpWhenNonceTaken && i > 0 && i % 5 === 0) {
       const used = await rpc.call('eth_getTransactionCount', [from, 'latest']).then((x) => BigInt(x), () => null);
       if (used != null && used > BigInt(nonce)) {
-        let mined = null;
-        for (const h of hashes) { const r = await rpc.call('eth_getTransactionReceipt', [h]); if (r) { mined = r; break; } }
+        let mined = null, unknown = false;
+        for (const h of hashes) {
+          // (a receipt that could not be read leaves it open whether this call was the one mined: no verdict until it can be)
+          try { const r = await rpc.call('eth_getTransactionReceipt', [h]); if (r) { mined = r; break; } } catch (e) { if (!keepPolling) throw e; unknown = true; readError = e; }
+        }
         if (mined) { if (mined.status !== '0x1') throw new Error(`tx ${mined.transactionHash} reverted`); return mined; }
-        throw Object.assign(new Error(`nonce ${nonce} of ${from} was taken by another transaction`), { nonceTaken: true, hashes });
+        if (!unknown) throw Object.assign(new Error(`nonce ${nonce} of ${from} was taken by another transaction`), { nonceTaken: true, hashes });
       }
     }
     if (i > 0 && i % bumpEvery === 0 && bumps < maxBumps) {

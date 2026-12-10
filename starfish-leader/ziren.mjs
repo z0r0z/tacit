@@ -63,11 +63,12 @@ function returnedBytes(r) {
   try { return decode(['bytes'], b)[0]; } catch { return b; }
 }
 
-/// The receipt of the first of `hashes` mined within `secs`, if one is (a reverted one throws like a send).
+/// The receipt of the first of `hashes` mined within `secs`, if one is (a reverted one throws like a send). A read that fails is looked at again: the
+/// calls are in flight, and a throw here would have the settlement sign the same call at the next nonce, to be paid twice.
 async function lateReceipt(rpc, hashes, secs) {
   for (let t = 0; t < secs; t++) {
     for (const h of hashes) {
-      const r = await rpc.call('eth_getTransactionReceipt', [h]);
+      const r = await rpc.call('eth_getTransactionReceipt', [h]).catch(() => null);
       if (r) { if (r.status !== '0x1') throw new Error(`tx ${h} reverted`); return r; }
     }
     await new Promise((res) => setTimeout(res, 1000));

@@ -9,11 +9,14 @@
 //   REGISTRY            the ERC-6538 registry (default the canonical 0x6538…6538); with no code there the registrar is off. REGISTER=0 turns it off
 //   REGISTER_PER_HOUR   registrations sent in an hour at most (default 30); the rest wait in the node
 //   REGISTER_MAX_GWEI   none is sent while the base fee is above this (default 5)
+//   `allowed()` (the leader's): none is sent while it says no (the leader paused, or below its minimum balance): a registration costs the leader gas
+//   whoever posts it.
 //   Each is simulated (estimated) before it is sent: one the registry would refuse (a bad signature, a used nonce) is given up on with its reason
 //   and costs nothing.
 
 import { keccak_256, sha256, concatBytes } from '../dapp/vendor/tacit-deps.min.js';
 import { bytesOf, hexOf, calldataOf, decode, errorName } from './abi.mjs';
+import { readLogs } from './reads.mjs';
 
 export const REGISTRY = '0x6538e6bf4b0ebd30a8ea093027ac2422ce5d6538';
 /// keccak256("tacit-v2-address-registry")
@@ -35,9 +38,10 @@ export function addressFromCalldata(input, hash) {
   return hexOf(sha256(concatBytes(FINGERPRINT_DOMAIN, a))) === hexOf(bytesOf(hash)) ? hexOf(a) : null;
 }
 
-export function makeRegistrar({ rpc, node, send, log, said, fromBlock, env = process.env }) {
+export function makeRegistrar({ rpc, node, send, log, said, fromBlock, allowed = async () => true, env = process.env }) {
   const registry = (env.REGISTRY || REGISTRY).toLowerCase();
   const perHour = Number(env.REGISTER_PER_HOUR ?? 30), maxFee = BigInt(Math.round(Number(env.REGISTER_MAX_GWEI ?? 5) * 1e9));
+  const logSpan = { n: 4000, good: 0 };
   const sent = [];                    // when each registration of the last hour was sent
   let on = env.REGISTER !== '0' ? null : false, scanned = fromBlock - 1, busy = false;
 
@@ -52,6 +56,7 @@ export function makeRegistrar({ rpc, node, send, log, said, fromBlock, env = pro
   async function sendWaiting() {
     const { registrations } = await node('GET', '/registrations');
     if (!registrations.length) return;
+    if (!(await allowed())) return;
     const now = Date.now();
     while (sent.length && now - sent[0] > 3_600_000) sent.shift();
     const block = await rpc.call('eth_getBlockByNumber', ['latest', false]);
@@ -78,7 +83,8 @@ export function makeRegistrar({ rpc, node, send, log, said, fromBlock, env = pro
     let kept = 0;
     for (let a = scanned + 1; a <= head; a += 4000) {
       const to = Math.min(a + 3999, head);
-      const found = await rpc.call('eth_getLogs', [{ address: registry, topics: [T_SET, null, SCHEME], fromBlock: '0x' + a.toString(16), toBlock: '0x' + to.toString(16) }]);
+      // (an endpoint that refuses a range or an answer's size is asked for fewer blocks)
+      const found = await readLogs((m, p) => rpc.call(m, p), { address: registry, topics: [T_SET, null, SCHEME] }, a, to, { span: logSpan, log });
       for (const lg of found) {
         const [entry] = decode(['bytes'], bytesOf(lg.data));
         const e = bytesOf(entry);
