@@ -8,7 +8,7 @@ import { WORDS } from '/vendor/bip39-english.js';
 import { makePqCore, REGISTRY, DEADLINE_SECONDS, ROTATION_DELAY } from '/pq/core.js?cb=a0fb3f9b';
 import { bodyType } from '../rpc-body.js';
 import { guardProvider, declinedWords } from '../wallet-prompts.js';
-import { announceWalletConnect, wcSheets, overlayHost, WC_PROJECT_ID } from '/walletconnect.js?cb=4740866f';
+import { announceWalletConnect, wcSheets, overlayHost, WC_PROJECT_ID } from '/walletconnect.js?cb=ee561a77';
 import { ETH_NODES } from '/eth-nodes.js';
 import { ensureWeiNames, weiName } from '/wei-names.js?cb=5c01b5fc';
 
