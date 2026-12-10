@@ -100,6 +100,7 @@ import { settle, twoStep, readCalls, zirenVerified, fitsMempool, settlementGas, 
 import { feeTerms, quote, blockReady, landCover, payoutGas, worthWei, blockCostWei, blockPays, subsidyLedger, shortfallAccount } from './fees.mjs';
 import { makeRegistrar } from './registry.mjs';
 import { readLogs, mayGiveUp, allBehind } from './reads.mjs';
+import { followStore } from './follow-store.mjs';
 import { makeSeatTaker } from './seat.mjs';
 import { makeAnnounceBook, withAnnounce, announceLeft, ANNOUNCER, ETH_ASSET } from './announce.mjs';
 
@@ -221,13 +222,9 @@ const kept = (record, refund) => `${hexOf(bytesOf(record))}:${String(refund).toL
 const unkept = (k) => { const [record, refund] = k.split(':'); return { record, refund }; };
 const pendingKey = (record, refund) => hexOf(keccak_256(concatBytes(bytesOf(record), word(BigInt(refund)))));
 
-const FOLLOW = join(ARCHIVE, 'follow.json');
+const followFiles = followStore(ARCHIVE);   // follow.json, and each forced payload in a file of its own: a pass writes only what is new
 function keepFollowing() {
-  try {
-    mkdirSync(ARCHIVE, { recursive: true });
-    writeFileSync(`${FOLLOW}.tmp`, JSON.stringify({ syncedTo, height: nodeHeight, forced: [...forced], deposits: [...deposits], young: [...young] }));
-    renameSync(`${FOLLOW}.tmp`, FOLLOW);
-  } catch (e) { log({ followNotKept: said(e) }); }
+  try { followFiles.save({ syncedTo, height: nodeHeight, forced, deposits, young }); } catch (e) { log({ followNotKept: said(e) }); }
 }
 
 /// Keeps a landed block on the disk (a file already there for the height is replaced only by one with other public values).
@@ -450,8 +447,7 @@ async function replayArchive() {
   if (!seq.ok) return log({ archiveSkipped: seq.why });
   if (seq.first !== (await node('GET', '/state')).state || seq.last !== s) return log({ archiveSkipped: 'its blocks do not lead from the empty chain to the contract\'s state' });
   for (const b of seq.blocks) await landedInNode(b.height, b.pv, b.lists, { fresh: false });
-  let f = null;
-  try { f = JSON.parse(readFileSync(FOLLOW, 'utf8')); } catch { /* none: the logs are read for the rest */ }
+  const f = followFiles.load();   // null when there is none (or a payload file is missing): the logs are read for the rest
   const head = num(await rpc.call('eth_blockNumber'));
   if (!f || !(f.syncedTo >= FROM_BLOCK - 1) || f.syncedTo > head || !(await followed(f))) {
     forced.clear(); deposits.clear(); young.clear();
