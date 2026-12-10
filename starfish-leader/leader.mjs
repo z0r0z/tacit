@@ -69,7 +69,8 @@
 //                   contract or a token it holds is never paid (the contract keeps what it credits them), so it is not listed. An exit worth less
 //                   (at PRICE_*) than PAYOUT_DUST_GAS (default 100000) at the gas price of the last fee quote is left to its holder (anyone may send
 //                   `withdraw`), FEE_TO's own aside, and a payout whose estimate is over PAYOUT_GAS (default 250000) is not sent; each is sent
-//                   with a gas limit of at most PAYOUT_GAS
+//                   with a gas limit of at most PAYOUT_GAS and at least PAYOUT_GAS_FLOOR (default 120000: an estimate taken before the credit is
+//                   visible is too low for the payout that follows, and gas not used is not paid for)
 //   When TURNS is TacitSeats, this leader also keeps each epoch's seed (turn() in the epoch's first blocks, ../tacit-leader/seed.mjs); a TURNS
 //   that names one leader (FixedTurns) has no seed to keep.
 //   FEE_*, PRICE_*, MIN_TIP_*, FEE_REFRESH_SECS (60)  the tips it suggests and takes (fees.mjs)
@@ -96,7 +97,7 @@ import { archiveEntry, loadArchive } from './archive.mjs';
 import { exitsIn, movesIn, splitKey } from './exits.mjs';
 import { proveBoth, zirenLand, zirenDigest, stopAll, proverEnv } from './provers.mjs';
 import { settle, twoStep, readCalls, zirenVerified, fitsMempool, settlementGas, TX_GAS_CAP } from './ziren.mjs';
-import { feeTerms, quote, blockReady, landCover, worthWei, blockCostWei, blockPays, subsidyLedger } from './fees.mjs';
+import { feeTerms, quote, blockReady, landCover, payoutGas, worthWei, blockCostWei, blockPays, subsidyLedger } from './fees.mjs';
 import { makeRegistrar } from './registry.mjs';
 import { makeSeatTaker } from './seat.mjs';
 import { makeAnnounceBook, withAnnounce, announceLeft, ANNOUNCER, ETH_ASSET } from './announce.mjs';
@@ -461,8 +462,8 @@ const owedRpc = makeRpc(env.RPC_URL, { retries: 0, timeoutMs: 8_000 });
 const deadEnd = (to) => [BLOCKS, ...TOKENS].includes(String(to).toLowerCase());
 // A payout costs this leader its gas whatever it pays, and an exit is any spend's to make: one worth less than a payout's gas (PAYOUT_DUST_GAS at
 // the gas price of the last fee quote) is left to its holder, who may send `withdraw` itself; what is owed FEE_TO is paid whatever it is worth.
-// A payout is sent with a gas limit of at most PAYOUT_GAS, and not at all if its estimate is over it.
-const PAYOUT_GAS = Number(env.PAYOUT_GAS || 250_000), DUST_GAS = BigInt(env.PAYOUT_DUST_GAS ?? 100_000);
+// A payout is sent with a gas limit of at most PAYOUT_GAS and at least PAYOUT_GAS_FLOOR, and not at all if its estimate is over PAYOUT_GAS.
+const PAYOUT_GAS = Number(env.PAYOUT_GAS || 250_000), PAYOUT_GAS_FLOOR = Number(env.PAYOUT_GAS_FLOOR || 120_000), DUST_GAS = BigInt(env.PAYOUT_DUST_GAS ?? 100_000);
 let gasPrice = 0n;
 const dustSaid = new Set();
 const owedOf = async (key) => {
@@ -484,7 +485,7 @@ const payOut = async (key) => {
   // (an ETH payout runs the recipient's code, within the contract's stipend)
   const est = num(await rpc.call('eth_estimateGas', [{ from: me, to: BLOCKS, data: hexOf(data) }]));
   if (est > PAYOUT_GAS) throw new Error(`its payout takes ${est} gas, more than PAYOUT_GAS (${PAYOUT_GAS})`);
-  return (await withTxLock(() => sendTx(rpc, KEY, BLOCKS, data, { chainId, gas: Math.min(Math.ceil(est * 1.25), PAYOUT_GAS) }))).transactionHash;
+  return (await withTxLock(() => sendTx(rpc, KEY, BLOCKS, data, { chainId, gas: payoutGas(est, { floor: PAYOUT_GAS_FLOOR, cap: PAYOUT_GAS }) }))).transactionHash;
 };
 const ANNOUNCE = env.ANNOUNCE_EXITS !== '0';
 const ANNOUNCE_FILE = join(ARCHIVE, 'announce-book.json');

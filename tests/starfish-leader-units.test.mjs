@@ -11,7 +11,7 @@ import { sha256, concatBytes } from '../dapp/vendor/tacit-deps.min.js';
 import { ABI, decodeLand, readLand, landCalldata, landRefusal, stuckAt, capsOf, landInputFromTrace, callTraceFromParity, listsMatch, listHash, memoHash, calldata, calldataOf, returned, encode, decode, eventArgs, topic, errorName, hexOf, bytesOf, wordOf } from '../starfish-leader/abi.mjs';
 import { archiveEntry, loadArchive } from '../starfish-leader/archive.mjs';
 import { exitsIn, movesIn, splitKey } from '../starfish-leader/exits.mjs';
-import { feeTerms, quote, blockReady, landCover, worthWei, blockCostWei, blockPays, subsidyLedger } from '../starfish-leader/fees.mjs';
+import { feeTerms, quote, blockReady, landCover, payoutGas, worthWei, blockCostWei, blockPays, subsidyLedger } from '../starfish-leader/fees.mjs';
 import { fill, proveBoth, zirenLand, zirenDigest, proverEnv } from '../starfish-leader/provers.mjs';
 import { settle, twoStep, readCalls, zirenVerified, fitsMempool, settlementGas, MEMPOOL_TX_BYTES, TX_ENVELOPE_BYTES, TX_GAS_CAP } from '../starfish-leader/ziren.mjs';
 import { execFileSync } from 'node:child_process';
@@ -571,6 +571,19 @@ writeFileSync(join(dir, 'done'), '');
   assert.equal(hexOf(data.subarray(0, 4)), '0x428d3d0b', 'registerKeysOnBehalf(address,uint256,bytes,bytes)');
   assert.equal(addressFromCalldata(data, hash), address);
   assert.equal(addressFromCalldata(data, '0x' + '00'.repeat(32)), null);
+}
+
+// ── a payout's gas limit: its estimate and a quarter more, but not below the floor, nor above the cap ──
+// V2 block 1's first payout was sent with 40,129 (an estimate of 32,103 before the landing's tip was visible, plus a quarter) and ran out of gas;
+// the same payout, estimated once the tip was there (44,891), took 39,502 after refunds on a limit of 56,114.
+{
+  const o = { floor: 120_000, cap: 250_000 };
+  assert.equal(payoutGas(32_103, o), 120_000, 'an estimate taken before the credit is visible still gets the floor');
+  assert.equal(payoutGas(44_891, o), 120_000, 'an estimate with the credit still gets the floor');
+  assert.equal(payoutGas(100_000, o), 125_000, 'above the floor: the estimate and a quarter more');
+  assert.equal(payoutGas(200_000, o), 250_000, 'never above the cap');
+  assert.equal(payoutGas(1, { floor: 300_000, cap: 250_000 }), 250_000, 'a floor over the cap gives the cap');
+  assert.ok(payoutGas(32_103, o) >= 56_114, 'the floor covers what the first payout needed');
 }
 
 console.log('starfish leader units: all passed');

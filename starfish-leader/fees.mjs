@@ -96,6 +96,13 @@ export function landCover({ have, base, tip, gas }) {
   return BigInt(have) >= need ? null : { have: BigInt(have), need };
 }
 
+/// The gas limit a payout (`withdraw`) is sent with: its estimate and a quarter more, never below `floor` and never above `cap`. The estimate can be
+/// taken before the credit it pays is visible (a landing's tip, an exit): a payout of nothing costs less than one of something, so a limit of the
+/// estimate alone runs out of gas once the credit is there (block 1's first payout did). Gas not used is not paid for, so the floor costs nothing.
+export function payoutGas(est, { floor, cap }) {
+  return Math.min(Math.max(Math.ceil(est * 1.25), floor), cap);
+}
+
 /// What landing a block costs the leader (wei): the terms' block gas, and the gas each of its `spends` adds (`spendGas`, the allowance the quote asks
 /// every spend to pay for), at the base fee and the tip it pays.
 export function blockCostWei(terms, { baseFee, tipWei, spends = 0 }) {
