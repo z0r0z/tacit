@@ -86,11 +86,37 @@ fn value(counts: [usize;7], seed: u32) -> Proof<Config> {
     Proof { commitments,opened_values,opening_proof:(random,fri),degree_bits:shape::DEGREE_BITS,ood_pow_witness:F::ZERO }
 }
 
+// Count the actual typed payload, independently of the Lean census formula.
+// Extension coordinates count as five base elements; digest bytes do not.
+fn field_elements(p: &Proof<Config>) -> usize {
+    let o = &p.opened_values;
+    let opened = o.trace_local.len()
+        + o.trace_next.as_ref().map_or(0, Vec::len)
+        + o.preprocessed.as_ref().map_or(0, |p| p.local.len() + p.next.as_ref().map_or(0, Vec::len))
+        + o.quotient_chunks.iter().map(Vec::len).sum::<usize>()
+        + o.random.as_ref().map_or(0, Vec::len);
+    let (random, fri) = &p.opening_proof;
+    let random = random.iter().flatten().flatten().map(Vec::len).sum::<usize>();
+    let inputs = fri.input_openings.iter().map(|b|
+        b.opened_values.iter().flatten().map(Vec::len).sum::<usize>()
+        + b.opening_proof.0.iter().flatten().map(Vec::len).sum::<usize>()
+    ).sum::<usize>();
+    let folds = fri.commit_phase_openings.iter().map(|s|
+        shape::EXT * s.sibling_values.iter().map(Vec::len).sum::<usize>()
+        + s.opening_proof.0.iter().flatten().map(Vec::len).sum::<usize>()
+    ).sum::<usize>();
+    shape::EXT * (opened + random + fri.final_poly.len()) + inputs + folds
+        + fri.commit_pow_witnesses.len() + 3 // batch, query, and OOD witnesses
+}
+
 fn main() {
     for line in io::stdin().lock().lines() {
         let line = line.unwrap();
         let parts: Vec<_> = line.split('|').collect();
         match parts[0] {
+            "config" => println!("config|{}|{}|{}|{}", tacit_spend_v2::NUM_QUERIES,
+                shape::ROUNDS.len(), shape::LOG_LDE,
+                shape::ROUND_HEIGHTS.iter().map(|h| h.to_string()).collect::<Vec<_>>().join(",")),
             "u32" => {
                 let data = bytes(parts[1]);
                 match postcard::take_from_bytes::<u32>(&data) {
@@ -120,7 +146,7 @@ fn main() {
                 assert_eq!(data.len(),shape::encoded_len(&proof));
                 let decoded = tacit_spend_v2::read(&data).unwrap();
                 assert_eq!(data,postcard::to_allocvec(&decoded).unwrap());
-                println!("shape|{}|{}|{}",parts[1],data.len(),hex(&data));
+                println!("shape|{}|{}|{}|{}",parts[1],data.len(),field_elements(&proof),hex(&data));
             }
             other => panic!("unexpected kind {other}"),
         }

@@ -1,0 +1,22 @@
+import Tacit.BlockControlFlow
+#print axioms Tacit.Conformance.cost_eq_some_iff
+#print axioms Tacit.Conformance.cost_success
+#print axioms Tacit.Conformance.cost_eq_none_iff
+#print axioms Tacit.Conformance.cost_zero
+#print axioms Tacit.Conformance.cost_positive
+#print axioms Tacit.Conformance.cost_rounding_bounds
+#print axioms Tacit.BlockRefinement.effectsArithmetic_accepts_covered
+#print axioms Tacit.BlockRefinement.effectsArithmetic_no_deposit
+#print axioms Tacit.BlockRefinement.effectsArithmetic_funded_record
+#print axioms Tacit.BlockRefinement.effectsArithmetic_cost_absent_rejected
+#print axioms Tacit.BlockRefinement.effectsArithmetic_bad_deposit_rejected
+#print axioms Tacit.BlockRefinement.accepted_intake_plus_refunds
+#print axioms Tacit.BlockControlFlow.prepared_raised_funding_split
+#print axioms Tacit.BlockControlFlow.prepared_deposit_intake_positive
+#print axioms Tacit.BlockRefinement.effectsArithmetic_success
+#print axioms Tacit.BlockRefinement.collect_intake_plus_refund
+#print axioms Tacit.BlockRefinement.creditRefund_depositor
+#print axioms Tacit.BlockRefinement.creditRefund_others
+#print axioms Tacit.BlockRefinement.land_one_credits_exactly_once
+#print axioms Tacit.BlockRefinement.landRefunds_sum
+#print axioms Tacit.Conformance.cost_refund_vector

@@ -3,8 +3,8 @@ import Tacit.BlockRefinement
 /-!
 # Source-controlled block selection and its financial projection
 
-Handwritten projection of block/src/lib.rs:999-1331 at
-`d26310b301a38dbaf3d936671218566ec77bcf45`.
+Handwritten projection of block/src/lib.rs `posted`, `take`, `choose` and
+settlement, reviewed through `8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45`.
 
 Public/header decoding, body hash and proof/membership verification outcomes
 are explicit inputs. The selector transcribes own-before-queued order,
@@ -194,6 +194,22 @@ theorem makeCandidate_prepared (prev : Pools) (a : EffectArgs) (proof : Bool)
     simp only [he, Option.some.injEq] at h
     cases h
     exact ⟨he, rfl⟩
+
+/-- The cap accumulator adds the rounded pool intake; adding the corresponding
+refund recovers the original funded amount, so it does not count excess funding. -/
+theorem prepared_raised_funding_split (prev held : Pools) (c : Candidate)
+    (h : Prepared prev c) :
+    (raised held c).units + c.effect.refund =
+      (held c.args.asset).units + c.args.paidIn := by
+  have hs := effectsArithmetic_intake_plus_refund (prev c.args.asset) c.args c.effect h.1
+  simp only [raised]
+  omega
+
+/-- Every prepared positive deposit has positive cost, so the source's
+`paid_in > 0` cap test cannot be bypassed by rounding its cost to zero. -/
+theorem prepared_deposit_intake_positive (prev : Pools) (c : Candidate)
+    (h : Prepared prev c) (hd : 0 < c.args.deposit) : 0 < c.effect.paidIn := by
+  exact (effectsArithmetic_funded_record (prev c.args.asset) c.args c.effect 0 h.1 hd).2.2.1
 
 theorem prepareOwn_good (prev : Pools) (raw : Own) (c : Candidate)
     (h : prepareOwn prev raw = some c) : Good prev c := by

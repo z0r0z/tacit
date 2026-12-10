@@ -1,0 +1,2 @@
+RUN: lake env lean --run scripts/CodecVectors.lean <temporary vector file>
+EXIT: 0

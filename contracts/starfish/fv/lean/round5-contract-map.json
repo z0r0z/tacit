@@ -1,0 +1,474 @@
+{
+  "Tacit.Contract.landRefund_moves_exactly_paid": {
+    "status": "new",
+    "statement": "A successful deposit-refund transition preserves chain plus pending plus owed exactly; the source-funded amount splits into cost and owed excess.",
+    "source": "[TacitBlocksV2.sol:956–980](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L956-L980)"
+  },
+  "Tacit.Contract.landRefund_no_external_payment": {
+    "status": "new",
+    "statement": "A successful landed-deposit refund changes neither physical cash nor cumulative withdrawn/reclaimed cash; excess is an owed credit.",
+    "source": "[TacitBlocksV2.sol:956–980](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L956-L980)"
+  },
+  "Tacit.Contract.landRefund_credits_exact_excess": {
+    "status": "new",
+    "statement": "A successful landed-deposit refund adds exactly taken to chain and back to owed while removing taken plus back from pending.",
+    "source": "[TacitBlocksV2.sol:956–980](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L956-L980)"
+  },
+  "Tacit.Contract.accounting_preserved": {
+    "status": "changed",
+    "statement": "Every modeled successful transition preserves the three financial book identities. The current transition set includes the cost/refund deposit split.",
+    "source": "[TacitBlocksV2.sol:684–1200](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L684-L1200)",
+    "change": "rechecked with landRefund added since baseline"
+  },
+  "Tacit.Contract.solvency_preserved": {
+    "status": "changed",
+    "statement": "One modeled successful transition from solvent books leaves solvent books. The current transition set includes the cost/refund deposit split.",
+    "source": "[TacitBlocksV2.sol:684–1200](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L684-L1200)",
+    "change": "rechecked with landRefund added since baseline"
+  },
+  "Tacit.Contract.reachable_accounting": {
+    "status": "changed",
+    "statement": "All finite histories from zero balances satisfy the financial identities. The current transition set includes the cost/refund deposit split.",
+    "source": "[TacitBlocksV2.sol:684–1200](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L684-L1200)",
+    "change": "rechecked with landRefund added since baseline"
+  },
+  "Tacit.Contract.reachable_solvency": {
+    "status": "changed",
+    "statement": "All such histories remain solvent. The current transition set includes the cost/refund deposit split.",
+    "source": "[TacitBlocksV2.sol:684–1200](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L684-L1200)",
+    "change": "rechecked with landRefund added since baseline"
+  },
+  "Tacit.Contract.exits_never_exceed_deposits": {
+    "status": "changed",
+    "statement": "All cumulative exit and deposit-refund credits, including those already withdrawn, are bounded by deposited funding in the reachable aggregate model. The current transition set includes the cost/refund deposit split.",
+    "source": "[TacitBlocksV2.sol:684–1200](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L684-L1200)",
+    "change": "rechecked with landRefund added since baseline"
+  },
+  "Tacit.Contract.paid_never_exceeds_deposits": {
+    "status": "changed",
+    "statement": "Withdrawals plus refunds cannot exceed deposits. The current transition set includes the cost/refund deposit split.",
+    "source": "[TacitBlocksV2.sol:684–1200](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L684-L1200)",
+    "change": "rechecked with landRefund added since baseline"
+  },
+  "Tacit.Contract.freeze_is_monotone": {
+    "status": "changed",
+    "statement": "A successful transition cannot unfreeze a frozen state. The current transition set includes the cost/refund deposit split.",
+    "source": "[TacitBlocksV2.sol:684–1200](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L684-L1200)",
+    "change": "rechecked with landRefund added since baseline"
+  },
+  "Tacit.Contract.freeze_closes_live_entries": {
+    "status": "changed",
+    "statement": "No successful deposit, land, normal credit, or force transition exists from frozen state. The current transition set includes the cost/refund deposit split.",
+    "source": "[TacitBlocksV2.sol:684–1200](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L684-L1200)",
+    "change": "rechecked with landRefund added since baseline"
+  },
+  "Tacit.Contract.freeze_persists_for_entire_execution": {
+    "status": "changed",
+    "statement": "Freeze persists across arbitrarily many further modeled calls. The current transition set includes the cost/refund deposit split.",
+    "source": "[TacitBlocksV2.sol:684–1200](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L684-L1200)",
+    "change": "rechecked with landRefund added since baseline"
+  },
+  "Tacit.ContractRefinement.land_record_refines": {
+    "status": "changed",
+    "statement": "Consuming an authenticated pending amount now refines landRefund: only taken enters chain; the funded excess enters owed/exited; every amount scales from value units to base units by UNIT.",
+    "source": "[TacitBlocksV2.sol:956–980](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L956-L980)",
+    "change": "signature adds taken and a covers bound; event changed from land to landRefund"
+  },
+  "Tacit.ContractRefinement.landRefundRecord_coherent": {
+    "status": "new",
+    "statement": "Erasing the complete pending record and crediting its scaled funded excess preserves finite-record pendingIn and totalOwed coherence.",
+    "source": "[TacitBlocksV2.sol:956–980](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L956-L980)"
+  },
+  "Tacit.ContractRefinement.landRefundRecord_pending_consumed": {
+    "status": "new",
+    "statement": "The selected pending record is zero after the record-level deposit-refund update.",
+    "source": "[TacitBlocksV2.sol:956–980](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L956-L980)"
+  },
+  "Tacit.ContractRefinement.landRefundRecord_total_credit_exact": {
+    "status": "new",
+    "statement": "The record-level deposit-refund update raises totalOwed by exactly (funded minus taken) times UNIT.",
+    "source": "[TacitBlocksV2.sol:956–980](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L956-L980)"
+  },
+  "Tacit.CurrencySolvency.step_preserves_currency_accounting": {
+    "status": "changed",
+    "statement": "Every modeled successful transition or whole-transaction revert preserves separate conservation equations for all actual currencies. The transition set now includes full pending consumption, cost-only chain addition and owed excess refunds.",
+    "source": "[TacitBlocksV2.sol:669–1200](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L669-L1200)",
+    "change": "extended financial transition set with landRefund; statement remains equally strong"
+  },
+  "Tacit.CurrencySolvency.step_preserves_solvency": {
+    "status": "changed",
+    "statement": "Each guarded financial transition preserves total nominal liabilities no greater than active-currency cash, under the model's exact-transfer and fresh-creation semantics. The transition set now includes full pending consumption, cost-only chain addition and owed excess refunds.",
+    "source": "[TacitBlocksV2.sol:669–1200](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L669-L1200)",
+    "change": "extended financial transition set with landRefund; statement remains equally strong"
+  },
+  "Tacit.CurrencySolvency.replacement_stays_active": {
+    "status": "changed",
+    "statement": "After replacement becomes active, every modeled step keeps it active. The transition set now includes full pending consumption, cost-only chain addition and owed excess refunds.",
+    "source": "[TacitBlocksV2.sol:669–1200](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L669-L1200)",
+    "change": "extended financial transition set with landRefund; statement remains equally strong"
+  },
+  "Tacit.CurrencySolvency.retired_book_unchanged": {
+    "status": "changed",
+    "statement": "Once a distinct replacement is active, a single modeled transition leaves the retired currency book unchanged. The transition set now includes full pending consumption, cost-only chain addition and owed excess refunds.",
+    "source": "[TacitBlocksV2.sol:669–1200](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L669-L1200)",
+    "change": "extended financial transition set with landRefund; statement remains equally strong"
+  },
+  "Tacit.CurrencySolvency.step_payout_bounded_by_liabilities": {
+    "status": "changed",
+    "statement": "Each modeled physical payout is at most the pre-transition liability sum; land and exodus create credits rather than physical payouts. The transition set now includes full pending consumption, cost-only chain addition and owed excess refunds.",
+    "source": "[TacitBlocksV2.sol:669–1200](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L669-L1200)",
+    "change": "extended financial transition set with landRefund; statement remains equally strong"
+  },
+  "Tacit.CurrencySolvency.step_payout_has_cash_backing": {
+    "status": "changed",
+    "statement": "From a solvent prestate, the physical payout of every modeled step is bounded by the prestate's active-currency cash. The transition set now includes full pending consumption, cost-only chain addition and owed excess refunds.",
+    "source": "[TacitBlocksV2.sol:669–1200](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L669-L1200)",
+    "change": "extended financial transition set with landRefund; statement remains equally strong"
+  },
+  "Tacit.CurrencySolvency.step_paid_counter_exact": {
+    "status": "changed",
+    "statement": "For every currency, a step increases its payout counter by exactly the physical payment when that currency is active, and by zero otherwise. The transition set now includes full pending consumption, cost-only chain addition and owed excess refunds.",
+    "source": "[TacitBlocksV2.sol:669–1200](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L669-L1200)",
+    "change": "extended financial transition set with landRefund; statement remains equally strong"
+  },
+  "Tacit.CurrencySolvency.step_paid_counter_monotone": {
+    "status": "changed",
+    "statement": "No modeled step decreases any currency's cumulative successful physical-payout counter. The transition set now includes full pending consumption, cost-only chain addition and owed excess refunds.",
+    "source": "[TacitBlocksV2.sol:669–1200](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L669-L1200)",
+    "change": "extended financial transition set with landRefund; statement remains equally strong"
+  },
+  "Tacit.CurrencySolvency.execution_preserves_currency_accounting": {
+    "status": "changed",
+    "statement": "An arbitrary finite mixed execution preserves all per-currency conservation equations from a balanced starting state. The transition set now includes full pending consumption, cost-only chain addition and owed excess refunds.",
+    "source": "[TacitBlocksV2.sol:669–1200](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L669-L1200)",
+    "change": "extended financial transition set with landRefund; statement remains equally strong"
+  },
+  "Tacit.CurrencySolvency.execution_preserves_solvency": {
+    "status": "changed",
+    "statement": "An arbitrary finite mixed execution preserves nominal liability backing from a solvent starting state. The transition set now includes full pending consumption, cost-only chain addition and owed excess refunds.",
+    "source": "[TacitBlocksV2.sol:669–1200](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L669-L1200)",
+    "change": "extended financial transition set with landRefund; statement remains equally strong"
+  },
+  "Tacit.CurrencySolvency.retired_book_fixed_for_history": {
+    "status": "changed",
+    "statement": "Across an arbitrary finite continuation after replacement activation, the original currency book stays fixed. The transition set now includes full pending consumption, cost-only chain addition and owed excess refunds.",
+    "source": "[TacitBlocksV2.sol:669–1200](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L669-L1200)",
+    "change": "extended financial transition set with landRefund; statement remains equally strong"
+  },
+  "Tacit.CurrencySolvency.per_currency_payouts_bounded": {
+    "status": "changed",
+    "statement": "From empty genesis, each physical currency's cumulative successful payouts are at most its deposits, switch mint and donations, separately for every finite modeled history. The transition set now includes full pending consumption, cost-only chain addition and owed excess refunds.",
+    "source": "[TacitBlocksV2.sol:669–1200](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L669-L1200)",
+    "change": "extended financial transition set with landRefund; statement remains equally strong"
+  },
+  "Tacit.CurrencySolvency.all_history_liabilities_backed": {
+    "status": "changed",
+    "statement": "Every finite guarded model history from empty genesis retains nominal liabilities bounded by cash in the currently active currency. The transition set now includes full pending consumption, cost-only chain addition and owed excess refunds.",
+    "source": "[TacitBlocksV2.sol:669–1200](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L669-L1200)",
+    "change": "extended financial transition set with landRefund; statement remains equally strong"
+  },
+  "Tacit.CurrencySolvency.freeze_is_permanent": {
+    "status": "changed",
+    "statement": "Every modeled step preserves the frozen flag once it is set, including withdrawals, refunds, exodus and switch. The transition set now includes full pending consumption, cost-only chain addition and owed excess refunds.",
+    "source": "[TacitBlocksV2.sol:669–1200](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L669-L1200)",
+    "change": "extended financial transition set with landRefund; statement remains equally strong"
+  },
+  "Tacit.CurrencySolvency.landRefund_liabilities_exact": {
+    "status": "new",
+    "statement": "A funded and covered deposit-refund update preserves the total of chain, pending and owed liabilities exactly.",
+    "source": "[TacitBlocksV2.sol:956–980](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L956-L980)"
+  },
+  "Tacit.CurrencySolvency.landRefund_books_unchanged": {
+    "status": "new",
+    "statement": "Deposit-refund landing leaves every physical currency cash/funding/mint/donation/payout book unchanged.",
+    "source": "[TacitBlocksV2.sol:956–980](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L956-L980)"
+  },
+  "Tacit.CurrencySolvency.landRefund_excess_credit_exact": {
+    "status": "new",
+    "statement": "A deposit-refund update credits owed by precisely funded minus taken.",
+    "source": "[TacitBlocksV2.sol:956–980](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L956-L980)"
+  },
+  "Tacit.CurrencySolvency.landRefund_exact_cost_is_land": {
+    "status": "new",
+    "statement": "The retained all-funded-to-chain primitive is exactly the zero-excess special case of the current landRefund update.",
+    "source": "[TacitBlocksV2.sol:956–980](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L956-L980)"
+  },
+  "Tacit.EntryPoints.landInputs_refines": {
+    "status": "changed",
+    "statement": "Every accepted ordered deposit loop refines landRefund events with full-funded pending debit, cost-only cap accounting, excess owed credit, and preserved live status.",
+    "source": "[TacitBlocksV2.sol:896–1038](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L896-L1038)",
+    "change": "deposit parameter is List LandInput with separate funded/taken amounts"
+  },
+  "Tacit.EntryPoints.landCall_refines": {
+    "status": "changed",
+    "statement": "Every accepted land projection refines cost/refund deposits followed by exits and migrations, and establishes final chain equality to the published pool.",
+    "source": "[TacitBlocksV2.sol:896–1038](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L896-L1038)",
+    "change": "deposit parameter is List LandInput with separate funded/taken amounts"
+  },
+  "Tacit.EntryPoints.landCall_keeps_solvency": {
+    "status": "changed",
+    "statement": "The current cost/refund land projection preserves nominal active-currency liability backing from a solvent prestate.",
+    "source": "[TacitBlocksV2.sol:896–1038](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L896-L1038)",
+    "change": "deposit parameter is List LandInput with separate funded/taken amounts"
+  },
+  "Tacit.EntryPoints.land_failure_rolls_back": {
+    "status": "changed",
+    "statement": "A failed current cost/refund land projection returns the full financial prestate through the explicit atomic boundary.",
+    "source": "[TacitBlocksV2.sol:896–1038](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L896-L1038)",
+    "change": "deposit parameter is List LandInput with separate funded/taken amounts"
+  },
+  "Tacit.EntryPoints.freeze_ignores_last_landed": {
+    "status": "new",
+    "statement": "Changing only lastLanded does not change current freeze eligibility.",
+    "source": "[TacitBlocksV2.sol:1088–1090](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L1088-L1090)"
+  },
+  "Tacit.EntryPoints.landing_preserves_unserved_exodus": {
+    "status": "new",
+    "statement": "A landing that leaves the oldest unserved queue position and its timestamp unchanged cannot postpone that entry's freeze eligibility.",
+    "source": "[TacitBlocksV2.sol:1088–1090](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L1088-L1090)"
+  },
+  "Tacit.EntryPoints.freeze_demands_unserved_queue_age": {
+    "status": "new",
+    "statement": "Freeze eligibility entails remaining queue demand and that the oldest unserved entry has aged FORCE_DELAY plus EXODUS_AFTER.",
+    "source": "[TacitBlocksV2.sol:1088–1090](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L1088-L1090)"
+  },
+  "Tacit.EntryPoints.unserved_queue_deadline_suffices": {
+    "status": "new",
+    "statement": "A live chain with remaining queue demand is freeze-eligible at the exact oldest-entry deadline, independently of lastLanded.",
+    "source": "[TacitBlocksV2.sol:1088–1090](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L1088-L1090)"
+  },
+  "Tacit.EntryPoints.unserved_queue_age_necessary": {
+    "status": "new",
+    "statement": "Before the oldest unserved entry reaches FORCE_DELAY plus EXODUS_AFTER, the current freeze eligibility predicate is false.",
+    "source": "[TacitBlocksV2.sol:1088–1090](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L1088-L1090)"
+  },
+  "Tacit.EntryPoints.recent_landing_can_remain_freezable": {
+    "status": "new",
+    "statement": "A kernel-checked concrete model state is freezable immediately after a recent landing that leaves an old queue entry unserved.",
+    "source": "[TacitBlocksV2.sol:1088–1090](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L1088-L1090)"
+  },
+  "Tacit.EntryPoints.empty_queue_shuts_exodus": {
+    "status": "changed",
+    "statement": "An empty or fully consumed queue prevents the current queue-age freeze predicate, regardless of elapsed time.",
+    "source": "[TacitBlocksV2.sol:1088–1090](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L1088-L1090)",
+    "change": "rechecked under queue-age predicate without lastLanded guard"
+  },
+  "Tacit.EntryPoints.fourth_skip_wait_exceeds_exodus": {
+    "status": "changed",
+    "statement": "The fourth continuing skip wait is 56 days, longer than the 30-day overdue-age freeze threshold for the same unserved entry; no global eventual-transaction claim follows.",
+    "source": "[TacitBlocksV2.sol:590–607](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L590-L607)",
+    "change": "numeric theorem retained; stale inactivity interpretation removed"
+  },
+  "Tacit.EntryPoints.skip_only_landing_shuts_exodus": {
+    "status": "retired",
+    "statement": "RETIRED: The former claim that any recent landing excludes freeze for thirty days no longer follows from source; freeze ignores lastLanded.",
+    "source": "[TacitBlocksV2.sol:1088–1090](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L1088-L1090)",
+    "replaced_by": [
+      "Tacit.EntryPoints.landing_preserves_unserved_exodus",
+      "Tacit.EntryPoints.recent_landing_can_remain_freezable"
+    ]
+  },
+  "Tacit.EntryPoints.freeze_demands_full_stall": {
+    "status": "retired",
+    "statement": "RETIRED: Current freeze does not require thirty days of landing inactivity.",
+    "source": "[TacitBlocksV2.sol:1088–1090](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L1088-L1090)",
+    "replaced_by": [
+      "Tacit.EntryPoints.freeze_demands_unserved_queue_age"
+    ]
+  },
+  "Tacit.ContractDelta.virtual_bounded": {
+    "status": "new",
+    "statement": "Each modeled supported-asset virtual amount is at most 100000000 source value units.",
+    "source": "[TacitBlocksV2.sol:829–833](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L829-L833)"
+  },
+  "Tacit.ContractDelta.sourceCost_uint256_safe": {
+    "status": "new",
+    "statement": "With u64 pool words and authenticated u64 deposit shares, Solidity cost numerator arithmetic fits uint256 and its divisor is positive; no division by zero or subtract-one underflow occurs.",
+    "source": "[TacitBlocksV2.sol:821–828](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L821-L828)"
+  },
+  "Tacit.ContractDelta.u64_amount_to_base_uint256_safe": {
+    "status": "new",
+    "statement": "A u64 source value amount multiplied by UNIT fits uint256.",
+    "source": "[TacitBlocksV2.sol:101–101](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L101-L101)"
+  },
+  "Tacit.ContractDelta.sourceCost_eq_ceilDiv": {
+    "status": "new",
+    "statement": "The hand-transcribed Solidity _cost expression equals the shared ceiling-division expression exactly.",
+    "source": "[TacitBlocksV2.sol:821–828](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L821-L828)"
+  },
+  "Tacit.ContractDelta.rust_cost_agrees_with_source": {
+    "status": "new",
+    "statement": "Every successful bounded Rust cost result equals the Solidity mathematical cost expression at the same pre-block pool rate.",
+    "source": "[TacitBlocksV2.sol:821–828](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L821-L828)"
+  },
+  "Tacit.ContractDelta.sourceCost_le_funded_iff": {
+    "status": "new",
+    "statement": "Solidity ceiling cost is at most funded exactly when the full rational shares-worth inequality is covered; all rounding boundaries are included.",
+    "source": "[TacitBlocksV2.sol:747–754](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L747-L754)"
+  },
+  "Tacit.ContractDelta.nonstale_exactly_covers_sourceCost": {
+    "status": "new",
+    "statement": "The negation of the source stale inequality is equivalent to covering the rounded-up source cost.",
+    "source": "[TacitBlocksV2.sol:747–754](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L747-L754)"
+  },
+  "Tacit.ContractDelta.pricedInput_covers": {
+    "status": "new",
+    "statement": "An accepted Rust covers predicate guarantees taken is at most funded in the base-unit financial input.",
+    "source": "[TacitBlocksV2.sol:963–970](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L963-L970)"
+  },
+  "Tacit.ContractDelta.pricedInput_refund_unit_exact": {
+    "status": "new",
+    "statement": "Subtracting cost after scaling both values by UNIT gives exactly (funded minus cost) times UNIT.",
+    "source": "[TacitBlocksV2.sol:963–972](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L963-L972)"
+  },
+  "Tacit.ContractDelta.current_cap_fit_blocks_early_nonstale_reclaim": {
+    "status": "new",
+    "statement": "Before the reclaim wait and without stale pricing, a cost that fits the current cap blocks live reclaim, regardless of how much excess was funded.",
+    "source": "[TacitBlocksV2.sol:719–745](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L719-L745)"
+  },
+  "Tacit.ContractDelta.previous_cap_protects_during_window": {
+    "status": "new",
+    "statement": "A cost fitting the previous cap cannot satisfy _pastCaps before the cap-change TIME_WINDOW expires.",
+    "source": "[TacitBlocksV2.sol:740–745](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L740-L745)"
+  },
+  "Tacit.ContractDelta.previous_cap_expires_at_window": {
+    "status": "new",
+    "statement": "At or after the exact cap-change TIME_WINDOW boundary, _pastCaps depends only on exceeding the current cap.",
+    "source": "[TacitBlocksV2.sol:740–745](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L740-L745)"
+  },
+  "Tacit.ContractDelta.pastCaps_monotone": {
+    "status": "new",
+    "statement": "Increasing cost preserves a true _pastCaps result; this does not justify substituting larger funded amounts for cost.",
+    "source": "[TacitBlocksV2.sol:740–745](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L740-L745)"
+  },
+  "Tacit.ContractDelta.live_queued_deposit_cannot_reclaim": {
+    "status": "new",
+    "statement": "An outstanding forced-queue position blocks live reclaim even if timing, staleness or cap conditions otherwise qualify.",
+    "source": "[TacitBlocksV2.sol:727–732](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L727-L732)"
+  },
+  "Tacit.ContractDelta.frozen_reclaim_bypasses_time_and_queue": {
+    "status": "new",
+    "statement": "Frozen reclaim bypasses timing and forced-queue restrictions in the eligibility projection.",
+    "source": "[TacitBlocksV2.sol:727–732](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L727-L732)"
+  },
+  "Tacit.ContractDelta.reclaim_exact_wait_boundary": {
+    "status": "new",
+    "statement": "A served or unforced record becomes timing-eligible at its exact seven-day stored-timestamp boundary.",
+    "source": "[TacitBlocksV2.sol:727–732](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L727-L732)"
+  },
+  "Tacit.ContractDelta.overfunding_does_not_trigger_cost_cap_reclaim": {
+    "status": "new",
+    "statement": "A checked concrete regression distinguishes a fitting cost from a larger funded amount that would incorrectly trigger early reclaim.",
+    "source": "[TacitBlocksV2.sol:727–745](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L727-L745)"
+  },
+  "Tacit.ContractDelta.reclaimAtCall_refines": {
+    "status": "new",
+    "statement": "The detailed record/timing/cap reclaim projection returns a financial reclaim step for the complete funded value scaled once by UNIT.",
+    "source": "[TacitBlocksV2.sol:719–736](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L719-L736)"
+  },
+  "Tacit.ContractDelta.reclaimAtCall_success_timing": {
+    "status": "new",
+    "statement": "Every successful detailed reclaim projection satisfies its actual frozen/time/stale/cost-cap/forced-queue eligibility predicate.",
+    "source": "[TacitBlocksV2.sol:719–736](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L719-L736)"
+  },
+  "Tacit.ContractDelta.cost_fit_reclaim_rolls_back": {
+    "status": "new",
+    "statement": "An early, nonstale, current-cost-fitting live reclaim returns the complete financial prestate through the atomic boundary.",
+    "source": "[TacitBlocksV2.sol:719–745](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L719-L745)"
+  },
+  "Tacit.ContractDelta.landOne_success": {
+    "status": "new",
+    "statement": "A successful keyed landing returns its exact provisional cost/refund state and satisfies live, funded, covers and cost-based cap checks.",
+    "source": "[TacitBlocksV2.sol:956–980](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L956-L980)"
+  },
+  "Tacit.ContractDelta.landOne_refines": {
+    "status": "new",
+    "statement": "A successful authenticated-key projection refines the currency-aware landRefund transition.",
+    "source": "[TacitBlocksV2.sol:956–980](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L956-L980)"
+  },
+  "Tacit.ContractDelta.landOne_keeps_solvency": {
+    "status": "new",
+    "statement": "A successful keyed cost/refund landing preserves nominal solvency from a solvent financial prestate.",
+    "source": "[TacitBlocksV2.sol:956–980](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L956-L980)"
+  },
+  "Tacit.ContractDelta.landOne_deletes_pending": {
+    "status": "new",
+    "statement": "Successful keyed landing deletes the consumed pending instance.",
+    "source": "[TacitBlocksV2.sol:956–962](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L956-L962)"
+  },
+  "Tacit.ContractDelta.landOne_keeps_other_pending": {
+    "status": "new",
+    "statement": "Successful keyed landing leaves all other pending instances unchanged.",
+    "source": "[TacitBlocksV2.sol:956–962](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L956-L962)"
+  },
+  "Tacit.ContractDelta.landOne_refund_exact": {
+    "status": "new",
+    "statement": "Successful keyed landing credits the selected refund address and aggregate owed by the same exact funded excess.",
+    "source": "[TacitBlocksV2.sol:963–972](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L963-L972)"
+  },
+  "Tacit.ContractDelta.landOne_keeps_other_credits": {
+    "status": "new",
+    "statement": "Successful keyed landing changes no other address's refund credit.",
+    "source": "[TacitBlocksV2.sol:963–972](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L963-L972)"
+  },
+  "Tacit.ContractDelta.absent_pending_rejects": {
+    "status": "new",
+    "statement": "An absent keyed pending instance is rejected before any financial update.",
+    "source": "[TacitBlocksV2.sol:956–962](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L956-L962)"
+  },
+  "Tacit.ContractDelta.landOne_cannot_consume_twice": {
+    "status": "new",
+    "statement": "After an instance lands successfully, any immediate claim at the same key is rejected, without assuming permanent key tombstones.",
+    "source": "[TacitBlocksV2.sol:956–962](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L956-L962)"
+  },
+  "Tacit.ContractDelta.over_cost_land_rejects": {
+    "status": "new",
+    "statement": "A claim whose cost exceeds its funding is rejected.",
+    "source": "[TacitBlocksV2.sol:963–968](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L963-L968)"
+  },
+  "Tacit.ContractDelta.over_cap_land_rejects": {
+    "status": "new",
+    "statement": "A claim whose cost plus old chain holdings exceeds the current landing cap is rejected even if it would provisionally create a refund.",
+    "source": "[TacitBlocksV2.sol:969–980](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L969-L980)"
+  },
+  "Tacit.ContractDelta.cap_failure_rolls_back_refund_and_pending": {
+    "status": "new",
+    "statement": "The explicit atomic keyed-call boundary restores pending, per-address credits and the complete financial ledger after a cost-based cap failure.",
+    "source": "[TacitBlocksV2.sol:956–980](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L956-L980)"
+  },
+  "Tacit.ContractDelta.duplicate_deposit_batch_rejects": {
+    "status": "new",
+    "statement": "A two-element batch repeating one authenticated deposit instance rejects on its second consumption.",
+    "source": "[TacitBlocksV2.sol:956–980](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L956-L980)"
+  },
+  "Tacit.ContractDelta.duplicate_batch_rolls_back_first_refund": {
+    "status": "new",
+    "statement": "The explicit atomic boundary rolls a duplicate two-deposit batch back, including the first provisional refund and deletion.",
+    "source": "[TacitBlocksV2.sol:956–980](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L956-L980)"
+  },
+  "Tacit.ContractDelta.bindWords_injective": {
+    "status": "new",
+    "statement": "The five-word bind preimage is injective in chain id, deployment, bind key, nullifier key and destination as mathematical ABI-word values.",
+    "source": "[TacitBlocksV2.sol:1120–1146](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L1120-L1146)"
+  },
+  "Tacit.ContractDelta.different_chain_ids_have_distinct_bind_inputs": {
+    "status": "new",
+    "statement": "Distinct chain ids produce distinct five-word bind inputs even at the same deployment address with identical keys and destination.",
+    "source": "[TacitBlocksV2.sol:1120–1146](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L1120-L1146)"
+  },
+  "Tacit.ContractDelta.domainBindCall_requires_current_domain_commitment": {
+    "status": "new",
+    "statement": "The domain-aware bind projection rejects when its exact current-chain commitment lookup is absent.",
+    "source": "[TacitBlocksV2.sol:1141–1153](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L1141-L1153)"
+  },
+  "Tacit.ContractDelta.domainBindCall_success_uses_chain_commitment": {
+    "status": "new",
+    "statement": "A successful domain-aware bind uses a nonzero sufficiently aged current-chain commitment and refines the existing earliest-reveal binding transition.",
+    "source": "[TacitBlocksV2.sol:1141–1153](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L1141-L1153)"
+  },
+  "Tacit.ContractDelta.different_chain_commitments_under_noncollision": {
+    "status": "new",
+    "statement": "Distinct chain-id bind inputs have different digest keys only under an explicit pairwise noncollision premise; no unconditional Keccak injectivity is claimed.",
+    "source": "[TacitBlocksV2.sol:1120–1146](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L1120-L1146)"
+  }
+}

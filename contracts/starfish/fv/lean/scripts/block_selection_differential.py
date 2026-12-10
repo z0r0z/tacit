@@ -49,6 +49,10 @@ def corpus():
                          (1, 1, 1, 1, 1, [8]), (1, 1, 1, 1, 1, [8])]))
     rows += [
         fixture([], [0]*8, [M]*4, []),
+        # Intake from the funded-20/cost-13/refund-7 effects vector fits a cap
+        # only 13 above the held pool. A competing deposit is rejected at cap.
+        fixture([], [1000000,500000,0,0,0,0,0,0], [1000013,M,M,M],
+                [(1,0,13,7,1,[7]), (1,0,13,7,1,[8]), (1,0,0,0,1,[8])]),
         fixture([1, 1], [0]*8, [M]*4, [(1,0,0,0,1,[1]), (1,0,0,0,1,[2])]),
         fixture([], [0]*8, [M]*4, [(0,0,M,M,1,[9]), (1,0,1,1,0,[9]), (1,0,1,1,1,[9])]),
         fixture([], [0]*8, [M]*4, [(1,0,0,0,1,[]), (1,0,0,0,1,[2,2]), (1,0,0,0,1,[2])]),
@@ -74,7 +78,7 @@ def main():
     ap.add_argument("--rustc", default=shutil.which("rustc") or str(Path.home()/".cargo/bin/rustc"))
     args = ap.parse_args()
     source = SOURCE.read_text()
-    expected = "174bf3066352aa8715a94134bfd969fc05be35a05f256c5c830405b99078ab55"
+    expected = "5a54237dbe083d382af770d9fdedb654a1da2c35fcde773ae7114ba6a14b7388"
     if sha(source) != expected:
         raise SystemExit("block/src/lib.rs changed; review the pinned selector projection before updating its digest")
     start = source.index("pub fn take(spends:")

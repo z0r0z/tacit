@@ -1,7 +1,8 @@
 import Tacit.Block
 
 /-!
-Executable arithmetic mirror of block/src/lib.rs:99-112,585-645.
+Executable arithmetic mirror of the constants and Pool methods in
+block/src/lib.rs, reviewed through 8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45.
 This is hand-written, not extraction. scripts/differential.py compares these
 definitions against verbatim Rust functions from the pinned source, including
 u128 overflow rejection and u64 saturation. No full-block refinement follows
@@ -76,6 +77,41 @@ theorem rate_denominator_positive (p : Block.Pool) (asset : Nat) :
   simp only [rate]
   omega
 
+/-- Successful Rust-cost projection: exact round-up result and both machine
+width guards. The exact expression is also Solidity `_cost` on matching pools. -/
+theorem cost_eq_some_iff (p : Block.Pool) (asset shares c : Nat) :
+    cost p asset shares = some c ↔
+      shares * (rate p asset).1 ≤ maxU128 ∧
+      c = ceilDiv (shares * (rate p asset).1) (rate p asset).2 ∧ c ≤ maxU64 := by
+  simp only [cost]
+  split
+  · split <;> simp_all <;> omega
+  · simp_all <;> omega
+
+theorem cost_success (p : Block.Pool) (asset shares c : Nat)
+    (h : cost p asset shares = some c) :
+    shares * (rate p asset).1 ≤ maxU128 ∧
+      c = ceilDiv (shares * (rate p asset).1) (rate p asset).2 ∧ c ≤ maxU64 :=
+  (cost_eq_some_iff p asset shares c).mp h
+
+/-- Cost has no zero-denominator failure: virtual shares make it positive.
+Its only absent-result cases are the checked product and u64 result bounds. -/
+theorem cost_eq_none_iff (p : Block.Pool) (asset shares : Nat) :
+    cost p asset shares = none ↔
+      maxU128 < shares * (rate p asset).1 ∨
+      maxU64 < ceilDiv (shares * (rate p asset).1) (rate p asset).2 := by
+  simp only [cost]
+  split
+  · split <;> simp_all <;> omega
+  · simp_all <;> omega
+
+theorem cost_zero (p : Block.Pool) (asset : Nat) : cost p asset 0 = some 0 := by
+  have hd := rate_denominator_positive p asset
+  have hdiv : ((rate p asset).2 - 1) / (rate p asset).2 = 0 :=
+    Nat.div_eq_of_lt (by omega)
+  apply (cost_eq_some_iff p asset 0 0).mpr
+  simp [ceilDiv, hdiv, maxU128, maxU64]
+
 theorem covers_implies_priced_deposit (p : Block.Pool) (asset paid shares : Nat)
     (h : covers p asset paid shares = true) :
     Block.Priced p (virtual asset) ⟨paid, 0, shares, 0⟩ := by
@@ -120,6 +156,34 @@ theorem cost_priced (p : Block.Pool) (asset shares c : Nat)
       exact ceilDiv_mul_le _ _ (rate_denominator_positive p asset)
     · contradiction
   · contradiction
+
+/-- A positive number of shares cannot enter a positive-virtual pool for zero
+units, even when the pre-block pool has no real units or shares. -/
+theorem cost_positive (p : Block.Pool) (asset shares c : Nat)
+    (h : cost p asset shares = some c) (hs : 0 < shares) : 0 < c := by
+  have hp := virtual_positive asset
+  have hn : 0 < shares * (rate p asset).1 :=
+    Nat.mul_pos hs (by simp only [rate]; omega)
+  have hc := cost_priced p asset shares c h
+  by_cases hz : c = 0
+  · simp only [hz, Nat.zero_mul] at hc
+    omega
+  · omega
+
+/-- Exact ceiling error: the scaled cost covers the worth, and the extra
+scaled payment is strictly less than one whole unit at that denominator. -/
+theorem cost_rounding_bounds (p : Block.Pool) (asset shares c : Nat)
+    (h : cost p asset shares = some c) :
+    shares * (rate p asset).1 ≤ c * (rate p asset).2 ∧
+      c * (rate p asset).2 < shares * (rate p asset).1 + (rate p asset).2 := by
+  refine ⟨cost_priced p asset shares c h, ?_⟩
+  have hd := rate_denominator_positive p asset
+  have he := (cost_success p asset shares c h).2.1
+  rw [he]
+  unfold ceilDiv
+  have hb := Nat.div_mul_le_self
+    (shares * (rate p asset).1 + (rate p asset).2 - 1) (rate p asset).2
+  omega
 
 /-- The cost is the least whole payment that is priced: the pool is never
 credited more than the shares' worth rounded up. -/

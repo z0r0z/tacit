@@ -1,0 +1,69 @@
+{
+  "Tacit/Block.lean": {
+    "round4_count": 16,
+    "upstream_head_count": 16,
+    "round5_count": 16,
+    "retained_upstream_additions": [],
+    "round5_additions": [],
+    "removed_theorems": []
+  },
+  "Tacit/Conformance.lean": {
+    "round4_count": 5,
+    "upstream_head_count": 11,
+    "round5_count": 17,
+    "retained_upstream_additions": [
+      "ceilDiv_le_of_le_mul",
+      "ceilDiv_mul_le",
+      "cost_le_paid_of_covers",
+      "cost_minimal",
+      "cost_priced",
+      "cost_refund_vector"
+    ],
+    "round5_additions": [
+      "cost_eq_none_iff",
+      "cost_eq_some_iff",
+      "cost_positive",
+      "cost_rounding_bounds",
+      "cost_success",
+      "cost_zero"
+    ],
+    "removed_theorems": []
+  },
+  "Tacit/BlockRefinement.lean": {
+    "round4_count": 13,
+    "upstream_head_count": 23,
+    "round5_count": 29,
+    "retained_upstream_additions": [
+      "collect_intake_plus_refund",
+      "creditRefund_depositor",
+      "creditRefund_others",
+      "depositCost_priced",
+      "depositGuard_cost_le_paid",
+      "effectsArithmetic_intake_plus_refund",
+      "effectsArithmetic_pool_not_overcredited",
+      "effectsArithmetic_refund_zero_iff",
+      "landRefunds_sum",
+      "land_one_credits_exactly_once"
+    ],
+    "round5_additions": [
+      "accepted_intake_plus_refunds",
+      "effectsArithmetic_accepts_covered",
+      "effectsArithmetic_bad_deposit_rejected",
+      "effectsArithmetic_cost_absent_rejected",
+      "effectsArithmetic_funded_record",
+      "effectsArithmetic_no_deposit"
+    ],
+    "removed_theorems": []
+  },
+  "Tacit/BlockControlFlow.lean": {
+    "round4_count": 27,
+    "upstream_head_count": 27,
+    "round5_count": 29,
+    "retained_upstream_additions": [],
+    "round5_additions": [
+      "prepared_deposit_intake_positive",
+      "prepared_raised_funding_split"
+    ],
+    "removed_theorems": []
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "status": "PASS",
+  "source_commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
+  "lean_version": "Lean (version 4.19.0, x86_64-unknown-linux-gnu, commit 6caaee842e94, Release)",
+  "checks": [
+    {
+      "file": "Tacit/Contract.lean",
+      "sha256": "d708f6590866b867128fc79f2d088badd555a7e828f013fbc2409ab7e3c360c7",
+      "exit_code": 0
+    },
+    {
+      "file": "Tacit/ContractRefinement.lean",
+      "sha256": "b1b7cec5f0af2c40924ae7c75a7b726c3b2956e4138fa9e1eec191688b9b18d4",
+      "exit_code": 0
+    },
+    {
+      "file": "Tacit/CurrencySolvency.lean",
+      "sha256": "dc8b1c8229e21f0ca1bf92f6a3d1a4251baf2e157d70fe8234b2b58702b48947",
+      "exit_code": 0
+    },
+    {
+      "file": "Tacit/EntryPoints.lean",
+      "sha256": "f3050d1c3f02e5b507008f182a2c3d7d42785adeee1450bd6f2403e7b9135439",
+      "exit_code": 0
+    },
+    {
+      "file": "Tacit/ContractDelta.lean",
+      "sha256": "e37fb81fd6a81180e94ab184b523e5c416b5364674607f3479110d683de4d489",
+      "exit_code": 0
+    }
+  ],
+  "scope": "Direct Lean source elaboration of all five contract lane modules after targeted lake build; not whole-EVM refinement or symbolic execution."
+}

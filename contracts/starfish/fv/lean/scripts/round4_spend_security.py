@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exact fractions for the pinned spend report; optionally probe its real AIR.
+"""Historical Round 4 30-query report; use round5_spend_security.py currently.
 
 This checks the source's round-by-round minimum convention. It does not
 turn that convention into a sum bound or prove the cryptographic reduction.
@@ -25,7 +25,7 @@ REPO = STARFISH.parents[1]
 SPEND = STARFISH / "spend"
 VALIDATION = ROOT / "validation"
 P3_COMMIT = "0d803737b681774186cd283b1fd2d8e493655c82"
-TACIT_COMMIT = json.loads((ROOT/"source-lock.json").read_text())["current_tacit"]
+TACIT_COMMIT = "f818d3562ad6d63bdcda027eb569a26e15e5c780"
 EXPECTED = {
     "collision_resistance": 128, "commit_pow_bits": 0, "conjectured": 128,
     "degree_bits": 8, "log_blowup": 6, "log_final_poly_len": 0,
@@ -165,6 +165,10 @@ def main():
     parser.add_argument("--rust", action="store_true", help="compile the real AIR probe before checking arithmetic")
     parser.add_argument("--offline", action="store_true", help="use cached Cargo dependencies only")
     args = parser.parse_args()
+    if json.loads((ROOT/"source-lock.json").read_text())["current_tacit"] != TACIT_COMMIT:
+        raise SystemExit("Historical Round 4 reproducer requires its original source pin; "
+                         "use scripts/round5_spend_security.py for the 32-query source. "
+                         "Historical validation/round4-spend-* outputs were left unchanged.")
     observed = rust_probe(args.offline) if args.rust else json.loads(
         (VALIDATION/"round4-spend-source-shape.json").read_text())
     assert observed == EXPECTED, {k: (EXPECTED.get(k), observed.get(k)) for k in EXPECTED if EXPECTED.get(k) != observed.get(k)}

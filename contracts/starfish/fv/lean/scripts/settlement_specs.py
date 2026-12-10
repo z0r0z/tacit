@@ -64,7 +64,7 @@ def main():
         "runtime_sha256":hashlib.sha256(bytes.fromhex(checks["evm"]["deployedBytecode"]["object"])).hexdigest(),
         "warnings":[e["formattedMessage"] for e in errors],
         "scope":"Actual ZkStreamBase with two-step test plan and deliberately non-cryptographic deterministic stages. Compilation only; no Halmos, Kontrol, EVM execution, real proof verification, final release plan or gas claim."}
-    (ROOT/"validation/settlement-specs.json").write_text(json.dumps(report,indent=2)+"\n")
+    (ROOT/"validation/round5-settlement-specs.json").write_text(json.dumps(report,indent=2)+"\n")
     print(json.dumps(report,indent=2))
 
 

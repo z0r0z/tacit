@@ -32,6 +32,8 @@
 'Tacit.Block.queue_due_progress' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Tacit.Block.queue_no_due_left_below_cap' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Tacit.BlockControlFlow.makeCandidate_prepared' depends on axioms: [propext]
+'Tacit.BlockControlFlow.prepared_raised_funding_split' depends on axioms: [propext, Quot.sound]
+'Tacit.BlockControlFlow.prepared_deposit_intake_positive' depends on axioms: [propext, Quot.sound]
 'Tacit.BlockControlFlow.prepareOwn_good' depends on axioms: [propext]
 'Tacit.BlockControlFlow.prepareOwns_good' depends on axioms: [propext, Quot.sound]
 'Tacit.BlockControlFlow.preparePosted_candidate_prepared' depends on axioms: [propext]
@@ -65,6 +67,11 @@
 'Tacit.BlockRefinement.effectsArithmetic_priced' depends on axioms: [propext, Quot.sound]
 'Tacit.BlockRefinement.effectsArithmetic_intake_plus_refund' depends on axioms: [propext, Quot.sound]
 'Tacit.BlockRefinement.depositGuard_cost_le_paid' depends on axioms: [propext, Quot.sound]
+'Tacit.BlockRefinement.effectsArithmetic_accepts_covered' depends on axioms: [propext, Quot.sound]
+'Tacit.BlockRefinement.effectsArithmetic_no_deposit' depends on axioms: [propext, Quot.sound]
+'Tacit.BlockRefinement.effectsArithmetic_funded_record' depends on axioms: [propext, Quot.sound]
+'Tacit.BlockRefinement.effectsArithmetic_cost_absent_rejected' depends on axioms: [propext, Quot.sound]
+'Tacit.BlockRefinement.effectsArithmetic_bad_deposit_rejected' depends on axioms: [propext, Quot.sound]
 'Tacit.BlockRefinement.effectsArithmetic_pool_not_overcredited' depends on axioms: [propext, Quot.sound]
 'Tacit.BlockRefinement.effectsArithmetic_refund_zero_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Tacit.BlockRefinement.creditRefund_depositor' depends on axioms: [propext]
@@ -73,6 +80,7 @@
 'Tacit.BlockRefinement.landRefunds_sum' depends on axioms: [propext, Quot.sound]
 'Tacit.BlockRefinement.collect_refines_sum' depends on axioms: [propext]
 'Tacit.BlockRefinement.collect_intake_plus_refund' depends on axioms: [propext, Quot.sound]
+'Tacit.BlockRefinement.accepted_intake_plus_refunds' depends on axioms: [propext, Quot.sound]
 'Tacit.BlockRefinement.applyPool_refines' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Tacit.BlockRefinement.applyPool_conservation' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Tacit.BlockRefinement.effects_settlement_rate' depends on axioms: [propext, Classical.choice, Quot.sound]
@@ -138,11 +146,17 @@
 'Tacit.ByteCodec.monty_rejects_wrong_width' depends on axioms: [propext]
 'Tacit.Conformance.virtual_positive' does not depend on any axioms
 'Tacit.Conformance.rate_denominator_positive' depends on axioms: [propext, Quot.sound]
+'Tacit.Conformance.cost_eq_some_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.Conformance.cost_success' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.Conformance.cost_eq_none_iff' depends on axioms: [propext]
+'Tacit.Conformance.cost_zero' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Tacit.Conformance.covers_implies_priced_deposit' depends on axioms: [propext]
 'Tacit.Conformance.pays_implies_priced_exit' depends on axioms: [propext]
 'Tacit.Conformance.ceilDiv_mul_le' depends on axioms: [propext, Quot.sound]
 'Tacit.Conformance.ceilDiv_le_of_le_mul' depends on axioms: [propext, Quot.sound]
 'Tacit.Conformance.cost_priced' depends on axioms: [propext, Quot.sound]
+'Tacit.Conformance.cost_positive' depends on axioms: [propext, Quot.sound]
+'Tacit.Conformance.cost_rounding_bounds' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Tacit.Conformance.cost_minimal' depends on axioms: [propext, Quot.sound]
 'Tacit.Conformance.cost_le_paid_of_covers' depends on axioms: [propext, Quot.sound]
 'Tacit.Conformance.cost_refund_vector' does not depend on any axioms
@@ -168,6 +182,47 @@
 'Tacit.Contract.bindRun_no_later_than_initial' depends on axioms: [propext, Quot.sound]
 'Tacit.Contract.bindRun_honours_earliest' depends on axioms: [propext, Quot.sound]
 'Tacit.Contract.landRefund_moves_exactly_paid' depends on axioms: [propext, Quot.sound]
+'Tacit.Contract.landRefund_no_external_payment' depends on axioms: [propext]
+'Tacit.Contract.landRefund_credits_exact_excess' depends on axioms: [propext, Quot.sound]
+'Tacit.ContractDelta.virtual_bounded' does not depend on any axioms
+'Tacit.ContractDelta.sourceCost_uint256_safe' depends on axioms: [propext, Quot.sound]
+'Tacit.ContractDelta.u64_amount_to_base_uint256_safe' does not depend on any axioms
+'Tacit.ContractDelta.sourceCost_eq_ceilDiv' does not depend on any axioms
+'Tacit.ContractDelta.rust_cost_agrees_with_source' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.ContractDelta.sourceCost_le_funded_iff' depends on axioms: [propext, Quot.sound]
+'Tacit.ContractDelta.nonstale_exactly_covers_sourceCost' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.ContractDelta.pricedInput_covers' depends on axioms: [propext, Quot.sound]
+'Tacit.ContractDelta.pricedInput_refund_unit_exact' depends on axioms: [propext]
+'Tacit.ContractDelta.current_cap_fit_blocks_early_nonstale_reclaim' depends on axioms: [propext, Quot.sound]
+'Tacit.ContractDelta.previous_cap_protects_during_window' depends on axioms: [propext, Quot.sound]
+'Tacit.ContractDelta.previous_cap_expires_at_window' depends on axioms: [propext]
+'Tacit.ContractDelta.pastCaps_monotone' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.ContractDelta.live_queued_deposit_cannot_reclaim' depends on axioms: [propext, Quot.sound]
+'Tacit.ContractDelta.frozen_reclaim_bypasses_time_and_queue' does not depend on any axioms
+'Tacit.ContractDelta.reclaim_exact_wait_boundary' does not depend on any axioms
+'Tacit.ContractDelta.overfunding_does_not_trigger_cost_cap_reclaim' does not depend on any axioms
+'Tacit.ContractDelta.reclaimAtCall_refines' does not depend on any axioms
+'Tacit.ContractDelta.reclaimAtCall_success_timing' does not depend on any axioms
+'Tacit.ContractDelta.cost_fit_reclaim_rolls_back' depends on axioms: [propext, Quot.sound]
+'Tacit.ContractDelta.landOne_success' depends on axioms: [propext, Quot.sound]
+'Tacit.ContractDelta.landOne_refines' depends on axioms: [propext, Quot.sound]
+'Tacit.ContractDelta.landOne_keeps_solvency' depends on axioms: [propext, Quot.sound]
+'Tacit.ContractDelta.landOne_deletes_pending' depends on axioms: [propext, Quot.sound]
+'Tacit.ContractDelta.landOne_keeps_other_pending' depends on axioms: [propext, Quot.sound]
+'Tacit.ContractDelta.landOne_refund_exact' depends on axioms: [propext, Quot.sound]
+'Tacit.ContractDelta.landOne_keeps_other_credits' depends on axioms: [propext, Quot.sound]
+'Tacit.ContractDelta.absent_pending_rejects' depends on axioms: [propext, Quot.sound]
+'Tacit.ContractDelta.landOne_cannot_consume_twice' depends on axioms: [propext, Quot.sound]
+'Tacit.ContractDelta.over_cost_land_rejects' depends on axioms: [propext, Quot.sound]
+'Tacit.ContractDelta.over_cap_land_rejects' depends on axioms: [propext, Quot.sound]
+'Tacit.ContractDelta.cap_failure_rolls_back_refund_and_pending' depends on axioms: [propext, Quot.sound]
+'Tacit.ContractDelta.duplicate_deposit_batch_rejects' depends on axioms: [propext, Quot.sound]
+'Tacit.ContractDelta.duplicate_batch_rolls_back_first_refund' depends on axioms: [propext, Quot.sound]
+'Tacit.ContractDelta.bindWords_injective' depends on axioms: [propext]
+'Tacit.ContractDelta.different_chain_ids_have_distinct_bind_inputs' depends on axioms: [propext]
+'Tacit.ContractDelta.domainBindCall_requires_current_domain_commitment' depends on axioms: [propext]
+'Tacit.ContractDelta.domainBindCall_success_uses_chain_commitment' does not depend on any axioms
+'Tacit.ContractDelta.different_chain_commitments_under_noncollision' depends on axioms: [propext]
 'Tacit.ContractRefinement.creditAt_sum' depends on axioms: [propext, Quot.sound]
 'Tacit.ContractRefinement.clearAt_sum' depends on axioms: [propext, Quot.sound]
 'Tacit.ContractRefinement.amountAt_le_sum' depends on axioms: [propext, Quot.sound]
@@ -179,6 +234,9 @@
 'Tacit.ContractRefinement.record_cannot_pay_twice' depends on axioms: [propext]
 'Tacit.ContractRefinement.deposit_record_refines' depends on axioms: [propext, Quot.sound]
 'Tacit.ContractRefinement.land_record_refines' depends on axioms: [propext, Quot.sound]
+'Tacit.ContractRefinement.landRefundRecord_coherent' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.ContractRefinement.landRefundRecord_pending_consumed' depends on axioms: [propext]
+'Tacit.ContractRefinement.landRefundRecord_total_credit_exact' does not depend on any axioms
 'Tacit.ContractRefinement.reclaim_record_refines' depends on axioms: [propext, Quot.sound]
 'Tacit.ContractRefinement.credit_record_refines' depends on axioms: [propext, Quot.sound]
 'Tacit.ContractRefinement.withdraw_record_refines' depends on axioms: [propext, Quot.sound]
@@ -230,6 +288,10 @@
 'Tacit.CurrencySolvency.all_history_liabilities_backed' depends on axioms: [propext, Quot.sound]
 'Tacit.CurrencySolvency.freeze_is_permanent' depends on axioms: [propext, Quot.sound]
 'Tacit.CurrencySolvency.donation_switch_example' does not depend on any axioms
+'Tacit.CurrencySolvency.landRefund_liabilities_exact' depends on axioms: [propext, Quot.sound]
+'Tacit.CurrencySolvency.landRefund_books_unchanged' does not depend on any axioms
+'Tacit.CurrencySolvency.landRefund_excess_credit_exact' does not depend on any axioms
+'Tacit.CurrencySolvency.landRefund_exact_cost_is_land' depends on axioms: [propext]
 'Tacit.CurrentParameters.all_geometry_valid' does not depend on any axioms
 'Tacit.CurrentParameters.all_floors_exact' does not depend on any axioms
 'Tacit.CurrentParameters.radius_one_exists' does not depend on any axioms
@@ -313,9 +375,13 @@
 'Tacit.EntryPoints.all_duplicate_exit_batch_reverts' depends on axioms: [propext, Quot.sound]
 'Tacit.EntryPoints.failed_exit_batch_rolls_back_nullifiers_and_books' does not depend on any axioms
 'Tacit.EntryPoints.landing_clock_exact' depends on axioms: [propext]
-'Tacit.EntryPoints.skip_only_landing_shuts_exodus' depends on axioms: [propext, Quot.sound]
+'Tacit.EntryPoints.freeze_ignores_last_landed' does not depend on any axioms
+'Tacit.EntryPoints.landing_preserves_unserved_exodus' does not depend on any axioms
 'Tacit.EntryPoints.empty_queue_shuts_exodus' depends on axioms: [propext, Quot.sound]
-'Tacit.EntryPoints.freeze_demands_full_stall' does not depend on any axioms
+'Tacit.EntryPoints.freeze_demands_unserved_queue_age' does not depend on any axioms
+'Tacit.EntryPoints.unserved_queue_deadline_suffices' does not depend on any axioms
+'Tacit.EntryPoints.unserved_queue_age_necessary' does not depend on any axioms
+'Tacit.EntryPoints.recent_landing_can_remain_freezable' depends on axioms: [propext]
 'Tacit.EntryPoints.fourth_skip_wait_exceeds_exodus' does not depend on any axioms
 'Tacit.KoalaBear.modulus_formula' does not depend on any axioms
 'Tacit.KoalaBear.trial_certificate_checked' does not depend on any axioms
@@ -662,20 +728,25 @@
 'Tacit.SpendEncoding.statement_publics_canonical' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Tacit.SpendEncoding.public_values_length' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Tacit.SpendEncoding.decoded_eval_conserves_value' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.SpendSecurity.query_count_matches_shape' does not depend on any axioms
 'Tacit.SpendSecurity.pinned_opening_count' does not depend on any axioms
 'Tacit.SpendSecurity.hiding_height_and_rate' does not depend on any axioms
 'Tacit.SpendSecurity.conservative_field_cardinality' does not depend on any axioms
 'Tacit.SpendSecurity.chunked_deep_factor' does not depend on any axioms
 'Tacit.SpendSecurity.candidate_range_exact' does not depend on any axioms
 'Tacit.SpendSecurity.candidates_satisfy_geometry' does not depend on any axioms
-'Tacit.SpendSecurity.current_report_clears_109' does not depend on any axioms
-'Tacit.SpendSecurity.current_report_fails_110' does not depend on any axioms
-'Tacit.SpendSecurity.no_candidate_clears_110' does not depend on any axioms
+'Tacit.SpendSecurity.current_report_clears_113' does not depend on any axioms
+'Tacit.SpendSecurity.current_report_fails_114' does not depend on any axioms
+'Tacit.SpendSecurity.no_candidate_clears_114' does not depend on any axioms
 'Tacit.SpendSecurity.current_report_query_binds' does not depend on any axioms
 'Tacit.SpendSecurity.current_optimum_exact' does not depend on any axioms
 'Tacit.SpendSecurity.current_term_floors' does not depend on any axioms
-'Tacit.SpendSecurity.zero_credit_report_clears_89' does not depend on any axioms
-'Tacit.SpendSecurity.no_zero_credit_candidate_clears_90' does not depend on any axioms
+'Tacit.SpendSecurity.zero_credit_report_clears_95' does not depend on any axioms
+'Tacit.SpendSecurity.no_zero_credit_candidate_clears_96' does not depend on any axioms
+'Tacit.SpendSecurity.fixed_credited_optimum_without_credit_clears_93' does not depend on any axioms
+'Tacit.SpendSecurity.fixed_credited_optimum_without_credit_fails_94' does not depend on any axioms
+'Tacit.SpendSecurity.fixed_credited_optimum_without_credit_query_binds' does not depend on any axioms
+'Tacit.SpendSecurity.zero_credit_term_floors' does not depend on any axioms
 'Tacit.SpendSecurity.zero_credit_query_binds' does not depend on any axioms
 'Tacit.SpendSecurity.zero_credit_optimum_exact' does not depend on any axioms
 'Tacit.SpendSecurity.bciks_report_clears_96' does not depend on any axioms
@@ -691,6 +762,8 @@
 'Tacit.SpendSecurity.actual_agreement_covers_curve_threshold' does not depend on any axioms
 'Tacit.SpendSecurity.finite_curve_count_below_source_charge' does not depend on any axioms
 'Tacit.SpendSecurity.batch_line_H_has_no_surplus' does not depend on any axioms
+'Tacit.SpendShape.current_query_and_sibling_caps' does not depend on any axioms
+'Tacit.SpendShape.fixed_field_elements_32_queries' does not depend on any axioms
 'Tacit.SpendShape.fixed_round_counts' depends on axioms: [propext]
 'Tacit.SpendShape.opened_dimensions' depends on axioms: [propext]
 'Tacit.SpendShape.unground_witnesses_zero' depends on axioms: [propext]

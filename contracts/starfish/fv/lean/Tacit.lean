@@ -11,6 +11,7 @@ import Tacit.BlockControlFlow
 import Tacit.AuthenticatedOpening
 import Tacit.BuilderCache
 import Tacit.EntryPoints
+import Tacit.ContractDelta
 import Tacit.CurrencySolvency
 import Tacit.Settlement
 import Tacit.ApplicationHash
@@ -32,4 +33,4 @@ import Tacit.SecurityComposition
 import Tacit.Memo
 import Tacit.Obligations
 
-/-! Entry point for the Tacit V2 round-four source-directed proof package. -/
+/-! Entry point for the Tacit V2 round-five source-directed proof package. -/

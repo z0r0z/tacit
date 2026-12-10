@@ -3,7 +3,7 @@ import Tacit.CurrencySolvency
 /-!
 # Guarded financial entry projections and exodus liveness
 
-Tacit d26310b301a38dbaf3d936671218566ec77bcf45. Amounts in financial functions
+Tacit 8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45. Amounts in financial functions
 are BASE units; source u64 value units must be multiplied by UNIT first.
 `checkedGuards` denotes the remaining authenticated parsing/verifier/address
 predicates, not a proof that they hold. Each ordered land loop and its checked
@@ -120,12 +120,24 @@ theorem solvent_reclaim_needs_no_extra_cash_guard (s : State) (amount : Nat)
   have cash := pending_is_refundable s amount solvent pending
   simp [reclaimCall, pending, cash]
 
+/-- Values are BASE units. `taken` is the source `_cost` evaluated against
+pre-block pool words and scaled by UNIT; `funded` comes from the authenticated
+pending record. `ContractDelta` supplies the pricing/keyed-storage bridges. -/
+structure LandInput where
+  funded : Nat
+  taken : Nat
+  deriving Repr, DecidableEq
+
+def LandInput.event (n : LandInput) : Event := .landRefund n.funded n.taken
+
 /-- Source land's deposit loop, projected to one asset, in source order.
-The cap comparison is made after each incoming amount and before exits. -/
-def landInputs (cap : Nat) : State → List Nat → Option State
+The full funding leaves pending, its excess becomes owed, and the cap compares
+chain plus cost before exits/migrations. Reverts discard all provisional writes. -/
+def landInputs (cap : Nat) : State → List LandInput → Option State
   | s, [] => some s
   | s, n :: ns =>
-    if n ≤ s.pending ∧ s.chain + n ≤ cap then landInputs cap (land s n) ns else none
+    if n.funded ≤ s.pending ∧ n.taken ≤ n.funded ∧ s.chain + n.taken ≤ cap then
+      landInputs cap (landRefund s n.funded n.taken) ns else none
 
 /-- Source exit and migration-total loops debit chain before adding credits. -/
 def creditMany : State → List Nat → Option State
@@ -134,7 +146,7 @@ def creditMany : State → List Nat → Option State
 
 /-- The financial loop order of land: deposits, exits, migrations, then exact
 agreement with the final pool word. All other source checks are in checkedGuards. -/
-def landCall (s : State) (cap expectedPool : Nat) (deposits exits migrations : List Nat)
+def landCall (s : State) (cap expectedPool : Nat) (deposits : List LandInput) (exits migrations : List Nat)
     (checkedGuards : Bool) : Option State := do
   if s.frozen = false ∧ checkedGuards = true then
     let a ← landInputs cap s deposits
@@ -151,9 +163,9 @@ theorem execution_append {original replacement : Nat} {s m t : State}
   | nil => exact h2
   | cons head tail ih => exact Execution.cons head (ih h2)
 
-theorem landInputs_refines {original replacement : Nat} (cap : Nat) (ns : List Nat)
+theorem landInputs_refines {original replacement : Nat} (cap : Nat) (ns : List LandInput)
     {s t : State} (live : s.frozen = false) (h : landInputs cap s ns = some t) :
-    Execution original replacement s (ns.map Event.land) t ∧ t.frozen = false := by
+    Execution original replacement s (ns.map LandInput.event) t ∧ t.frozen = false := by
   induction ns generalizing s with
   | nil =>
     simp only [landInputs, Option.some.injEq] at h
@@ -163,8 +175,8 @@ theorem landInputs_refines {original replacement : Nat} (cap : Nat) (ns : List N
     simp only [landInputs] at h
     split at h
     · rename_i hg
-      obtain ⟨tail, stillLive⟩ := ih (s := land s n) (by simp [land, live]) h
-      exact ⟨Execution.cons (Step.land s n live hg.1) tail, stillLive⟩
+      obtain ⟨tail, stillLive⟩ := ih (s := landRefund s n.funded n.taken) (by simp [landRefund, live]) h
+      exact ⟨Execution.cons (Step.landRefund s n.funded n.taken live hg.1 hg.2.1) tail, stillLive⟩
     · contradiction
 
 theorem creditMany_refines {original replacement : Nat} (ns : List Nat)
@@ -184,10 +196,10 @@ theorem creditMany_refines {original replacement : Nat} (ns : List Nat)
     · contradiction
 
 theorem landCall_refines {original replacement : Nat} {s t : State}
-    {cap expectedPool : Nat} {deposits exits migrations : List Nat} {checkedGuards : Bool}
+    {cap expectedPool : Nat} {deposits : List LandInput} {exits migrations : List Nat} {checkedGuards : Bool}
     (h : landCall s cap expectedPool deposits exits migrations checkedGuards = some t) :
     Execution original replacement s
-      (deposits.map Event.land ++ exits.map Event.credit ++ migrations.map Event.credit) t ∧
+      (deposits.map LandInput.event ++ exits.map Event.credit ++ migrations.map Event.credit) t ∧
     t.chain = expectedPool := by
   unfold landCall at h
   split at h
@@ -211,14 +223,14 @@ theorem landCall_refines {original replacement : Nat} {s t : State}
   · contradiction
 
 theorem landCall_keeps_solvency {s t : State}
-    {cap expectedPool : Nat} {deposits exits migrations : List Nat} {checkedGuards : Bool}
+    {cap expectedPool : Nat} {deposits : List LandInput} {exits migrations : List Nat} {checkedGuards : Bool}
     (h : landCall s cap expectedPool deposits exits migrations checkedGuards = some t)
     (solvent : Solvent s) : Solvent t := by
   exact execution_preserves_solvency
     (landCall_refines (original := 0) (replacement := 1) h).1 solvent
 
 theorem land_failure_rolls_back (s : State) (cap expectedPool : Nat)
-    (deposits exits migrations : List Nat) (checkedGuards : Bool)
+    (deposits : List LandInput) (exits migrations : List Nat) (checkedGuards : Bool)
     (h : landCall s cap expectedPool deposits exits migrations checkedGuards = none) :
     atomic s (landCall s cap expectedPool deposits exits migrations checkedGuards) = s := by
   simp [h, atomic]
@@ -429,8 +441,8 @@ structure Clocks where
 def exodusAfter : Nat := 2592000
 
 def freezeEligible (s : Clocks) (now forceDelay : Nat) : Prop :=
-  s.frozen = false ∧ s.lastLanded + exodusAfter ≤ now ∧
-  s.queueDone < s.queued ∧ s.firstQueuedAt + forceDelay + exodusAfter ≤ now
+  s.frozen = false ∧ s.queueDone < s.queued ∧
+  s.firstQueuedAt + forceDelay + exodusAfter ≤ now
 
 /-- Every successful landing, including a skip-only one, writes the current
 clock through the actual uint64 narrowing cast. -/
@@ -441,16 +453,17 @@ theorem landing_clock_exact (s : Clocks) (now done : Nat) (bounded : now < 2^64)
     (markLanded s now done).lastLanded = now := by
   simp [markLanded, Nat.mod_eq_of_lt bounded]
 
-/-- Valid for skip-only landings as well: no transaction can freeze before
-30 days from the most recent successful landing, even if demand remains. -/
-theorem skip_only_landing_shuts_exodus (s : Clocks) (now done later forceDelay : Nat)
-    (bounded : now < 2^64) (soon : later < now + exodusAfter) :
-    ¬ freezeEligible (markLanded s now done) later forceDelay := by
-  intro h
-  have clock := landing_clock_exact s now done bounded
-  unfold freezeEligible at h
-  rw [clock] at h
-  omega
+/-- `lastLanded` is still written, but no longer participates in freeze's
+eligibility guard. Equal queue metadata gives equal eligibility at every clock. -/
+theorem freeze_ignores_last_landed (s : Clocks) (landed now forceDelay : Nat) :
+    freezeEligible {s with lastLanded := landed} now forceDelay ↔
+      freezeEligible s now forceDelay := Iff.rfl
+
+/-- A landing that leaves the oldest unserved queue entry unchanged cannot
+postpone its exodus deadline, including a recent or skip-only landing. -/
+theorem landing_preserves_unserved_exodus (s : Clocks) (landed now forceDelay : Nat) :
+    freezeEligible (markLanded s landed s.queueDone) now forceDelay ↔
+      freezeEligible s now forceDelay := Iff.rfl
 
 theorem empty_queue_shuts_exodus (s : Clocks) (now forceDelay : Nat)
     (empty : s.queued ≤ s.queueDone) : ¬ freezeEligible s now forceDelay := by
@@ -458,14 +471,35 @@ theorem empty_queue_shuts_exodus (s : Clocks) (now forceDelay : Nat)
   unfold freezeEligible at h
   omega
 
-theorem freeze_demands_full_stall (s : Clocks) (now forceDelay : Nat)
+theorem freeze_demands_unserved_queue_age (s : Clocks) (now forceDelay : Nat)
     (h : freezeEligible s now forceDelay) :
-    s.lastLanded + exodusAfter ≤ now ∧
     s.firstQueuedAt + forceDelay + exodusAfter ≤ now ∧ s.queueDone < s.queued := by
-  exact ⟨h.2.1, h.2.2.2, h.2.2.1⟩
+  exact ⟨h.2.2, h.2.1⟩
+
+/-- At the exact oldest-entry deadline a live chain with remaining demand is
+eligible, irrespective of recent landings. This is eligibility, not a promise
+that anyone submits freeze or that its authenticated-state guard succeeds. -/
+theorem unserved_queue_deadline_suffices (s : Clocks) (forceDelay : Nat)
+    (live : s.frozen = false) (demand : s.queueDone < s.queued) :
+    freezeEligible s (s.firstQueuedAt + forceDelay + exodusAfter) forceDelay := by
+  exact ⟨live, demand, Nat.le_refl _⟩
+
+theorem unserved_queue_age_necessary (s : Clocks) (now forceDelay : Nat)
+    (young : now < s.firstQueuedAt + forceDelay + exodusAfter) :
+    ¬ freezeEligible s now forceDelay := by
+  intro h
+  exact Nat.not_le_of_lt young h.2.2
+
+/-- A concrete current-source model state refutes the retired round-three
+claim that every recent landing shuts exodus for another thirty days. -/
+theorem recent_landing_can_remain_freezable :
+    let s : Clocks := ⟨0, 0, 1, 0, false⟩
+    freezeEligible (markLanded s (exodusAfter + 3600) 0)
+      (exodusAfter + 3600) 3600 := by
+  simp [freezeEligible, markLanded, exodusAfter]
 
 /-- A continuing fourth skip stall has a 56-day wait, so the 30-day freeze
-age arrives first when demand and the original clock persist. -/
+age arrives first for the same unserved queue entry. -/
 theorem fourth_skip_wait_exceeds_exodus :
     exodusAfter < ContractRefinement.skipWait 3 := by decide
 

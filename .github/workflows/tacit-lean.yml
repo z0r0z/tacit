@@ -1,4 +1,4 @@
-name: Tacit V2 Lean round-four bridges
+name: Tacit V2 Lean round-five source review
 
 on:
   push:
@@ -11,6 +11,7 @@ on:
       - 'contracts/starfish/src/TacitBlocksV2.sol'
       - 'contracts/starfish/src/TacitV2Hasher.sol'
       - 'contracts/starfish/programs/pins.json'
+      - 'contracts/starfish/ziren-block/host/Cargo.toml'
       - 'contracts/starfish/programs/pins.sh'
       - 'contracts/starfish/programs/check-entry-code.py'
       - 'contracts/starfish/programs/check-binding.py'
@@ -35,6 +36,7 @@ on:
       - 'contracts/starfish/src/TacitBlocksV2.sol'
       - 'contracts/starfish/src/TacitV2Hasher.sol'
       - 'contracts/starfish/programs/pins.json'
+      - 'contracts/starfish/ziren-block/host/Cargo.toml'
       - 'contracts/starfish/programs/pins.sh'
       - 'contracts/starfish/programs/check-entry-code.py'
       - 'contracts/starfish/programs/check-binding.py'

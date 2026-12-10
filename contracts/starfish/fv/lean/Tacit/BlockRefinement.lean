@@ -4,10 +4,9 @@ import Tacit.NullifierTree
 /-!
 # Source-directed block arithmetic refinement
 
-Handwritten projection of `block/src/lib.rs` at
-d26310b301a38dbaf3d936671218566ec77bcf45: `effects` (1070-1137), the
-five u128 flow accumulators (1275-1285), pool settlement (1317-1331),
-and sorted duplicate checking (1225-1233,1300-1303).
+Handwritten projection of `block/src/lib.rs` reviewed through
+8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45: `effects`, the five u128
+flow accumulators, pool settlement, and sorted duplicate checking.
 
 `EffectArgs` retains the exact numerical and zero/nonzero guard decisions.
 The parser, `body_hash(body_bytes(...))`, proof verification, and output/list
@@ -94,7 +93,8 @@ instance (a : EffectArgs) : Decidable (ancillaryGuards a) :=
 structure Effects where
   /-- What the pool takes in: `Pool::cost` of the deposit's shares. -/
   paidIn : Nat
-  /-- What the landing contract credits back to the depositor: paid minus cost. -/
+  /-- Ghost accounting field in pool units: funded amount minus cost. Rust's
+  Effects has no refund field; Solidity credits this amount times UNIT. -/
   refund : Nat
   paidOut : Nat
   sharesIn : Nat
@@ -102,22 +102,30 @@ structure Effects where
   tip : Nat
   deriving DecidableEq, Repr
 
-/-- The exact numerical return fields after all source guards succeed.
-The Rust field `shares_out` already includes the fee. -/
+/-- The numerical source return fields plus the ghost refund after all guards
+succeed. The Rust field `shares_out` already includes the fee. -/
 def returnedEffect (a : EffectArgs) (tip cost : Nat) : Effects :=
   ⟨cost, a.paidIn - cost, a.paidOut, a.deposit, a.exit + a.fee, tip⟩
 
-/-- lib.rs:1126: a deposit's pool intake is `pool.cost(asset, v)` (failing when
-the cost overflows); no deposit takes in nothing. -/
+/-- A deposit's pool intake is `pool.cost(asset, v)` (failing when the cost
+overflows); the absent-deposit branch takes in zero. -/
 def depositCost (p : Block.Pool) (a : EffectArgs) : Option Nat :=
   if a.deposit = 0 then some 0 else Conformance.cost p a.asset a.deposit
+
+/-- Numerical record projection. The record retains the FUNDED amount, not
+the cost credited to the pool. `body` is the already-checked digest input;
+the source public asset word is the zero-based asset index plus one. This
+projects the four record words, not their byte encoding or hash binding. -/
+def emittedDeposit (a : EffectArgs) (body : Nat) : Option Block.DepositRecord :=
+  if a.deposit = 0 then none else some ⟨a.asset + 1, a.deposit, body, a.paidIn⟩
 
 def feeMinimum (a : EffectArgs) : Nat :=
   if (liveKeys a).isEmpty then 0 else Conformance.minFee a.asset
 
 /-- Numeric/guard projection of effects. Option collapses error strings.
 The tip call precedes body and amount guards, as in the source; the ancillary
-conjunction reorders only total side-effect-free rejecting predicates. -/
+conjunction and early cost call reorder only total side-effect-free rejecting
+predicates. This models acceptance, not which error is reported first. -/
 def effectsArithmetic (p : Block.Pool) (a : EffectArgs) : Option Effects := do
   let tip ← Conformance.tip p a.asset a.fee (feeMinimum a)
   let cost ← depositCost p a
@@ -232,6 +240,61 @@ theorem depositGuard_cost_le_paid (p : Block.Pool) (a : EffectArgs)
   · exact Conformance.cost_le_paid_of_covers p a.asset a.paidIn a.deposit
       (depositGuard_implies_covers p a hd) hp
 
+/-- The new cost call cannot introduce a rejection after the source's covered
+deposit guard when the funded amount has its source u64 type. -/
+theorem effectsArithmetic_accepts_covered (p : Block.Pool) (a : EffectArgs) (tip : Nat)
+    (ht : Conformance.tip p a.asset a.fee (feeMinimum a) = some tip)
+    (ha : ancillaryGuards a) (hd : depositGuard p a) (he : exitGuard p a)
+    (hs : a.exit + a.fee ≤ u64Max) (hp : a.paidIn ≤ u64Max) :
+    ∃ e, effectsArithmetic p a = some e ∧ e.paidIn ≤ a.paidIn := by
+  obtain ⟨cost, hc, hle⟩ := depositGuard_cost_le_paid p a hd hp
+  refine ⟨returnedEffect a tip cost, ?_, hle⟩
+  simp [effectsArithmetic, ht, hc, ha, hd, he, hs]
+
+/-- Absent deposit means no record, no intake, no minted shares and no refund;
+the independently checked exit/fee legs may still be present. -/
+theorem effectsArithmetic_no_deposit (p : Block.Pool) (a : EffectArgs) (e : Effects)
+    (body : Nat) (h : effectsArithmetic p a = some e) (hz : a.deposit = 0) :
+    a.paidIn = 0 ∧ e.paidIn = 0 ∧ e.sharesIn = 0 ∧ e.refund = 0 ∧
+      emittedDeposit a body = none := by
+  obtain ⟨tip, cost, _, hc, _, hd, _, _, hr⟩ := effectsArithmetic_success p a e h
+  have hpaid : a.paidIn = 0 := by
+    rcases hd with hd | hd
+    · exact hd.2
+    · omega
+  have hcost : cost = 0 := by simpa [depositCost, hz] using hc.symm
+  subst e
+  simp [returnedEffect, hcost, hpaid, hz, emittedDeposit]
+
+/-- The accepted record keeps the original funding even when the pool intake
+is smaller. The cost is positive, and the difference is exactly the refund. -/
+theorem effectsArithmetic_funded_record (p : Block.Pool) (a : EffectArgs) (e : Effects)
+    (body : Nat) (h : effectsArithmetic p a = some e) (hd : 0 < a.deposit) :
+    emittedDeposit a body = some ⟨a.asset + 1, a.deposit, body, a.paidIn⟩ ∧
+      Conformance.cost p a.asset a.deposit = some e.paidIn ∧
+      0 < e.paidIn ∧ e.paidIn + e.refund = a.paidIn := by
+  have hsum := effectsArithmetic_intake_plus_refund p a e h
+  obtain ⟨tip, cost, _, hc, _, _, _, _, hr⟩ := effectsArithmetic_success p a e h
+  have hz : a.deposit ≠ 0 := by omega
+  have hcost : Conformance.cost p a.asset a.deposit = some cost := by
+    simpa [depositCost, hz] using hc
+  have hpos := Conformance.cost_positive p a.asset a.deposit cost hcost hd
+  subst e
+  exact ⟨by simp [emittedDeposit, hz], hcost, hpos, hsum⟩
+
+theorem effectsArithmetic_cost_absent_rejected (p : Block.Pool) (a : EffectArgs)
+    (hc : depositCost p a = none) : effectsArithmetic p a = none := by
+  unfold effectsArithmetic
+  cases ht : Conformance.tip p a.asset a.fee (feeMinimum a) <;> simp [hc]
+
+/-- Missing or zero funding for positive shares, and funding without shares,
+are rejected by the same source deposit branch. -/
+theorem effectsArithmetic_bad_deposit_rejected (p : Block.Pool) (a : EffectArgs)
+    (hd : ¬ depositGuard p a) : effectsArithmetic p a = none := by
+  unfold effectsArithmetic
+  cases ht : Conformance.tip p a.asset a.fee (feeMinimum a) <;> simp
+  cases hc : depositCost p a <;> simp [hd]
+
 /-- The pool is never credited more than the paid amount, nor more than the
 least priced payment for the shares. -/
 theorem effectsArithmetic_pool_not_overcredited (p : Block.Pool) (a : EffectArgs) (e : Effects)
@@ -258,13 +321,14 @@ theorem effectsArithmetic_refund_zero_iff (p : Block.Pool) (a : EffectArgs) (e :
   have := effectsArithmetic_intake_plus_refund p a e h
   omega
 
-/-- The contract's `owed[asset][refunds[i]] += back * UNIT`, base units. -/
+/-- Credit summation in pool units. Matching Solidity owed balances requires
+the contract refinement's UNIT conversion and keyed pending-deposit checks. -/
 def creditRefund (owed : Nat → Nat) (who refund : Nat) : Nat → Nat :=
   fun k => if k = who then owed k + refund else owed k
 
-/-- Landing a block's deposits: each pending deposit is deleted on landing
-(`delete pending[key]`, a missing key reverts) and credits its refund to the
-refund address the landing names for it. -/
+/-- Address-indexed summation of already accepted refund effects, in pool
+units. This helper has no pending map, no deletion and no replay/absence guard;
+those obligations belong to ContractRefinement and ContractDelta. -/
 def landRefunds (owed : Nat → Nat) : List (Nat × Effects) → (Nat → Nat)
   | [] => owed
   | (who, e) :: rest => landRefunds (creditRefund owed who e.refund) rest
@@ -277,8 +341,8 @@ theorem creditRefund_others (owed : Nat → Nat) (who refund k : Nat) (hk : k �
     creditRefund owed who refund k = owed k := by
   simp [creditRefund, hk]
 
-/-- Refund credited exactly once: the depositor's balance rises by exactly the
-refund, nobody else's moves. -/
+/-- A SINGLE supplied effect adds its refund once to its named address and
+does not change other addresses. This is not a keyed replay-prevention theorem. -/
 theorem land_one_credits_exactly_once (p : Block.Pool) (a : EffectArgs) (e : Effects)
     (h : effectsArithmetic p a = some e) (owed : Nat → Nat) (who : Nat) :
     landRefunds owed [(who, e)] who = owed who + (a.paidIn - e.paidIn) ∧
@@ -302,7 +366,7 @@ theorem landRefunds_sum (owed : Nat → Nat) (ds : List (Nat × Effects)) (k : N
       · subst hk; simp [creditRefund]; omega
       · simp [creditRefund, hk, Ne.symm hk]
 
-/-- Source Flow's five u128 fields, lib.rs:1238-1244. -/
+/-- Source Flow's five u128 fields, lib.rs:1247-1253. -/
 structure Flow where
   paidIn : Nat
   paidOut : Nat
@@ -340,13 +404,28 @@ def totalRefund : List Effects → Nat
   | [] => 0
   | e :: es => e.refund + totalRefund es
 
-/-- Across any number of effects: pool intake plus refunds is everything paid in. -/
+/-- Algebraic aggregation of intake and ghost refunds. Relating this to the
+original funded amounts additionally requires accepted effects; see below. -/
 theorem collect_intake_plus_refund (es : List Effects) :
     (collect es).paidIn + totalRefund es = (es.map (fun e => e.paidIn + e.refund)).sum := by
   induction es with
   | nil => simp [collect, zeroFlow, totalRefund]
   | cons e es ih =>
       simp only [collect, addEffect, totalRefund, List.map_cons, List.sum_cons]
+      omega
+
+/-- For any finite list of accepted effects, aggregate pool intake plus the
+refunds equals the original funding recorded in their EffectArgs. -/
+theorem accepted_intake_plus_refunds (p : Block.Pool) (aes : List (EffectArgs × Effects))
+    (h : ∀ ae ∈ aes, effectsArithmetic p ae.1 = some ae.2) :
+    (collect (aes.map Prod.snd)).paidIn + totalRefund (aes.map Prod.snd) =
+      (aes.map (fun ae => ae.1.paidIn)).sum := by
+  induction aes with
+  | nil => simp [collect, zeroFlow, totalRefund]
+  | cons ae aes ih =>
+      have hone := effectsArithmetic_intake_plus_refund p ae.1 ae.2 (h ae (by simp))
+      have htail := ih (fun next hn => h next (by simp [hn]))
+      simp only [List.map_cons, List.sum_cons, collect, addEffect, totalRefund]
       omega
 
 /-- The source's checked subtraction and u64 conversion, written separately

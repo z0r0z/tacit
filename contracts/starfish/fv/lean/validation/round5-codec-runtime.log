@@ -1,0 +1,189 @@
+RUN: /home/agent/.cargo/bin/cargo run --locked --release --manifest-path /workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/fv/lean/harnesses/round4-codec/Cargo.toml
+CONFIG:
+config|32|4|14|11,8,6
+warning: unused import: `prove_with_preprocessed`
+  --> /workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/spend/src/lib.rs:55:20
+   |
+55 | use p3_uni_stark::{prove_with_preprocessed, setup_preprocessed, verify_with_preprocessed_cached, QuotientSizing, StarkConfig, SubAir...
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: use of deprecated function `p3_poseidon2_air::generate_trace_rows_for_perm`: p3-poseidon2-air is planned for removal in a future release.
+  --> /workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/spend/src/lib.rs:52:24
+   |
+52 | use p3_poseidon2_air::{generate_trace_rows_for_perm, num_cols, Poseidon2Air, Poseidon2Cols, RoundConstants};
+   |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(deprecated)]` on by default
+
+warning: use of deprecated function `p3_poseidon2_air::num_cols`: p3-poseidon2-air is planned for removal in a future release.
+  --> /workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/spend/src/lib.rs:52:54
+   |
+52 | use p3_poseidon2_air::{generate_trace_rows_for_perm, num_cols, Poseidon2Air, Poseidon2Cols, RoundConstants};
+   |                                                      ^^^^^^^^
+
+warning: use of deprecated struct `p3_poseidon2_air::Poseidon2Air`: p3-poseidon2-air is planned for removal in a future release.
+  --> /workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/spend/src/lib.rs:52:64
+   |
+52 | use p3_poseidon2_air::{generate_trace_rows_for_perm, num_cols, Poseidon2Air, Poseidon2Cols, RoundConstants};
+   |                                                                ^^^^^^^^^^^^
+
+warning: use of deprecated struct `p3_poseidon2_air::Poseidon2Cols`: p3-poseidon2-air is planned for removal in a future release.
+  --> /workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/spend/src/lib.rs:52:78
+   |
+52 | use p3_poseidon2_air::{generate_trace_rows_for_perm, num_cols, Poseidon2Air, Poseidon2Cols, RoundConstants};
+   |                                                                              ^^^^^^^^^^^^^
+
+warning: use of deprecated struct `p3_poseidon2_air::RoundConstants`: p3-poseidon2-air is planned for removal in a future release.
+  --> /workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/spend/src/lib.rs:52:93
+   |
+52 | use p3_poseidon2_air::{generate_trace_rows_for_perm, num_cols, Poseidon2Air, Poseidon2Cols, RoundConstants};
+   |                                                                                             ^^^^^^^^^^^^^^
+
+warning: use of deprecated struct `p3_poseidon2_air::Poseidon2Air`: p3-poseidon2-air is planned for removal in a future release.
+  --> /workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/spend/src/lib.rs:67:14
+   |
+67 | type P2Air = Poseidon2Air<F, GenericPoseidon2LinearLayersKoalaBear, 16, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL_ROUNDS, PARTIAL_ROUNDS>;
+   |              ^^^^^^^^^^^^
+
+warning: use of deprecated struct `p3_poseidon2_air::Poseidon2Cols`: p3-poseidon2-air is planned for removal in a future release.
+  --> /workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/spend/src/lib.rs:68:18
+   |
+68 | type P2Cols<T> = Poseidon2Cols<T, 16, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL_ROUNDS, PARTIAL_ROUNDS>;
+   |                  ^^^^^^^^^^^^^
+
+warning: use of deprecated struct `p3_poseidon2_air::RoundConstants`: p3-poseidon2-air is planned for removal in a future release.
+  --> /workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/spend/src/lib.rs:69:17
+   |
+69 | type P2Consts = RoundConstants<F, 16, HALF_FULL_ROUNDS, PARTIAL_ROUNDS>;
+   |                 ^^^^^^^^^^^^^^
+
+warning: use of deprecated struct `p3_poseidon2_air::RoundConstants`: p3-poseidon2-air is planned for removal in a future release.
+  --> /workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/spend/src/lib.rs:92:22
+   |
+92 |     C.get_or_init(|| RoundConstants::new(KOALABEAR_POSEIDON2_RC_16_EXTERNAL_INITIAL, KOALABEAR_POSEIDON2_RC_16_INTERNAL, KOALABEAR_P...
+   |                      ^^^^^^^^^^^^^^
+
+warning: use of deprecated function `p3_poseidon2_air::num_cols`: p3-poseidon2-air is planned for removal in a future release.
+   --> /workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/spend/src/lib.rs:251:24
+    |
+251 | const P2_COLS: usize = num_cols::<16, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL_ROUNDS, PARTIAL_ROUNDS>();
+    |                        ^^^^^^^^
+
+warning: use of deprecated function `p3_poseidon2_air::generate_trace_rows_for_perm`: p3-poseidon2-air is planned for removal in a future release.
+   --> /workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/spend/src/lib.rs:506:5
+    |
+506 |     generate_trace_rows_for_perm::<F, GenericPoseidon2LinearLayersKoalaBear, 16, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL_ROUNDS, PAR...
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: use of deprecated associated function `p3_poseidon2_air::RoundConstants::<F, WIDTH, HALF_FULL_ROUNDS, PARTIAL_ROUNDS>::new`: p3-poseidon2-air is planned for removal in a future release.
+  --> /workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/spend/src/lib.rs:92:38
+   |
+92 |     C.get_or_init(|| RoundConstants::new(KOALABEAR_POSEIDON2_RC_16_EXTERNAL_INITIAL, KOALABEAR_POSEIDON2_RC_16_INTERNAL, KOALABEAR_P...
+   |                                      ^^^
+
+warning: use of deprecated associated function `p3_poseidon2_air::Poseidon2Air::<F, LinearLayers, WIDTH, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL_ROUNDS, PARTIAL_ROUNDS>::new`: p3-poseidon2-air is planned for removal in a future release.
+   --> /workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/spend/src/lib.rs:289:31
+    |
+289 |         SpendAir { p2: P2Air::new(round_constants().clone()) }
+    |                               ^^^
+
+warning: `tacit-spend-v2` (lib) generated 14 warnings (run `cargo fix --lib -p tacit-spend-v2` to apply 1 suggestion)
+    Finished `release` profile [optimized] target(s) in 0.07s
+     Running `.lake/round4-codec-target/release/tacit-round4-codec-check`
+
+CORPUS:
+warning: unused import: `prove_with_preprocessed`
+  --> /workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/spend/src/lib.rs:55:20
+   |
+55 | use p3_uni_stark::{prove_with_preprocessed, setup_preprocessed, verify_with_preprocessed_cached, QuotientSizing, StarkConfig, SubAir...
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: use of deprecated function `p3_poseidon2_air::generate_trace_rows_for_perm`: p3-poseidon2-air is planned for removal in a future release.
+  --> /workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/spend/src/lib.rs:52:24
+   |
+52 | use p3_poseidon2_air::{generate_trace_rows_for_perm, num_cols, Poseidon2Air, Poseidon2Cols, RoundConstants};
+   |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(deprecated)]` on by default
+
+warning: use of deprecated function `p3_poseidon2_air::num_cols`: p3-poseidon2-air is planned for removal in a future release.
+  --> /workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/spend/src/lib.rs:52:54
+   |
+52 | use p3_poseidon2_air::{generate_trace_rows_for_perm, num_cols, Poseidon2Air, Poseidon2Cols, RoundConstants};
+   |                                                      ^^^^^^^^
+
+warning: use of deprecated struct `p3_poseidon2_air::Poseidon2Air`: p3-poseidon2-air is planned for removal in a future release.
+  --> /workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/spend/src/lib.rs:52:64
+   |
+52 | use p3_poseidon2_air::{generate_trace_rows_for_perm, num_cols, Poseidon2Air, Poseidon2Cols, RoundConstants};
+   |                                                                ^^^^^^^^^^^^
+
+warning: use of deprecated struct `p3_poseidon2_air::Poseidon2Cols`: p3-poseidon2-air is planned for removal in a future release.
+  --> /workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/spend/src/lib.rs:52:78
+   |
+52 | use p3_poseidon2_air::{generate_trace_rows_for_perm, num_cols, Poseidon2Air, Poseidon2Cols, RoundConstants};
+   |                                                                              ^^^^^^^^^^^^^
+
+warning: use of deprecated struct `p3_poseidon2_air::RoundConstants`: p3-poseidon2-air is planned for removal in a future release.
+  --> /workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/spend/src/lib.rs:52:93
+   |
+52 | use p3_poseidon2_air::{generate_trace_rows_for_perm, num_cols, Poseidon2Air, Poseidon2Cols, RoundConstants};
+   |                                                                                             ^^^^^^^^^^^^^^
+
+warning: use of deprecated struct `p3_poseidon2_air::Poseidon2Air`: p3-poseidon2-air is planned for removal in a future release.
+  --> /workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/spend/src/lib.rs:67:14
+   |
+67 | type P2Air = Poseidon2Air<F, GenericPoseidon2LinearLayersKoalaBear, 16, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL_ROUNDS, PARTIAL_ROUNDS>;
+   |              ^^^^^^^^^^^^
+
+warning: use of deprecated struct `p3_poseidon2_air::Poseidon2Cols`: p3-poseidon2-air is planned for removal in a future release.
+  --> /workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/spend/src/lib.rs:68:18
+   |
+68 | type P2Cols<T> = Poseidon2Cols<T, 16, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL_ROUNDS, PARTIAL_ROUNDS>;
+   |                  ^^^^^^^^^^^^^
+
+warning: use of deprecated struct `p3_poseidon2_air::RoundConstants`: p3-poseidon2-air is planned for removal in a future release.
+  --> /workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/spend/src/lib.rs:69:17
+   |
+69 | type P2Consts = RoundConstants<F, 16, HALF_FULL_ROUNDS, PARTIAL_ROUNDS>;
+   |                 ^^^^^^^^^^^^^^
+
+warning: use of deprecated struct `p3_poseidon2_air::RoundConstants`: p3-poseidon2-air is planned for removal in a future release.
+  --> /workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/spend/src/lib.rs:92:22
+   |
+92 |     C.get_or_init(|| RoundConstants::new(KOALABEAR_POSEIDON2_RC_16_EXTERNAL_INITIAL, KOALABEAR_POSEIDON2_RC_16_INTERNAL, KOALABEAR_P...
+   |                      ^^^^^^^^^^^^^^
+
+warning: use of deprecated function `p3_poseidon2_air::num_cols`: p3-poseidon2-air is planned for removal in a future release.
+   --> /workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/spend/src/lib.rs:251:24
+    |
+251 | const P2_COLS: usize = num_cols::<16, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL_ROUNDS, PARTIAL_ROUNDS>();
+    |                        ^^^^^^^^
+
+warning: use of deprecated function `p3_poseidon2_air::generate_trace_rows_for_perm`: p3-poseidon2-air is planned for removal in a future release.
+   --> /workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/spend/src/lib.rs:506:5
+    |
+506 |     generate_trace_rows_for_perm::<F, GenericPoseidon2LinearLayersKoalaBear, 16, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL_ROUNDS, PAR...
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: use of deprecated associated function `p3_poseidon2_air::RoundConstants::<F, WIDTH, HALF_FULL_ROUNDS, PARTIAL_ROUNDS>::new`: p3-poseidon2-air is planned for removal in a future release.
+  --> /workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/spend/src/lib.rs:92:38
+   |
+92 |     C.get_or_init(|| RoundConstants::new(KOALABEAR_POSEIDON2_RC_16_EXTERNAL_INITIAL, KOALABEAR_POSEIDON2_RC_16_INTERNAL, KOALABEAR_P...
+   |                                      ^^^
+
+warning: use of deprecated associated function `p3_poseidon2_air::Poseidon2Air::<F, LinearLayers, WIDTH, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL_ROUNDS, PARTIAL_ROUNDS>::new`: p3-poseidon2-air is planned for removal in a future release.
+   --> /workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/spend/src/lib.rs:289:31
+    |
+289 |         SpendAir { p2: P2Air::new(round_constants().clone()) }
+    |                               ^^^
+
+warning: `tacit-spend-v2` (lib) generated 14 warnings (run `cargo fix --lib -p tacit-spend-v2` to apply 1 suggestion)
+    Finished `release` profile [optimized] target(s) in 0.05s
+     Running `.lake/round4-codec-target/release/tacit-round4-codec-check`
+
+EXIT: 0

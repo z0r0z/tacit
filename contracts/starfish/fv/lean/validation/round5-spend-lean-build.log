@@ -1,0 +1,9 @@
+RUN: /home/agent/.elan/bin/lake build Tacit.SpendSecurity Tacit.SpendByteParser Tacit.SpendEncoding
+✔ [10/14] Built Tacit.SpendShape
+✔ [11/14] Built Tacit.ByteCodec
+✔ [12/14] Built Tacit.SpendByteCodec
+✔ [13/14] Built Tacit.SpendByteParser
+✔ [14/14] Built Tacit.SpendSecurity
+Build completed successfully.
+
+EXIT: 0

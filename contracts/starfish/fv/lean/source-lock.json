@@ -1,94 +1,94 @@
 {
-  "version": 4,
+  "version": 5,
   "handwritten_models": true,
   "sources": [
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/block/src/lib.rs",
-      "sha256": "174bf3066352aa8715a94134bfd969fc05be35a05f256c5c830405b99078ab55",
+      "sha256": "5a54237dbe083d382af770d9fdedb654a1da2c35fcde773ae7114ba6a14b7388",
       "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/block/src/nf_tree.rs",
       "sha256": "03e0736668a3b4dd9911556952b1e01198862b1f4653ff786e41bb99077c35b9",
       "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/spend/src/lib.rs",
-      "sha256": "e68d64965d6752a8d5038cb954f62efee714832203e623a41e8608df6e529087",
+      "sha256": "a17f6a7cd2adc1722fce3697104e53d798311a3847af4a5b0ecc578475786649",
       "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/spend/src/shape.rs",
       "sha256": "0c4cf76684e21cb0fa696e3cad348cbc37705f2c04f4dce17de1376f386900f3",
       "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/spend/src/relation.rs",
-      "sha256": "98b3162989480d84bf01e19478c4889f6a2b9ffc016c468c44c8c80f5456c136",
+      "sha256": "5bd2bb88e7b6f1e209dd9c924b4b981ec0737e7a04a7638ba30a17f48f973c94",
       "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/src/TacitBlocksV2.sol",
-      "sha256": "15151e854738028320b93335ab79f5556bb4098172626ca17ebb6491675bd3d4",
+      "sha256": "fb326480d98043b026255263aa53671309987476fdb99e26d3e94d98c9ad31b3",
       "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/wallet/src/memo.rs",
       "sha256": "a6b702602174b0e1cf0d3c4b342aff2323510798ffd2191559f1e18a4cc1fad1",
       "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/wallet/src/keys.rs",
-      "sha256": "8281442345df1413564e54f69bd9d27bdc3fff6821ddcd49b6fc8713c78ef040",
+      "sha256": "b8dd5dc94f01652c476857b64848972eec5492dea5533ca1ab438febe9dfd740",
       "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/wallet/src/lib.rs",
       "sha256": "1209af26eef052d73466bda3c8652029ea6d0751cd76cb506b4e88a1a0efd4fb",
       "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/fv/ziren/params.py",
       "sha256": "d71657c67b1a43362615493fac482580b79a84d4a5f900c805287047ed2e295d",
       "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/fv/s1/balance.rs",
       "sha256": "78811c1ec306ea339c32cb58684016c4aedb6d17630d78a77c0f971dc5be7d37",
       "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/fv/halmos/TacitBlocksV2HalmosC.t.sol",
       "sha256": "ccc45b3d8c61c58a574e53fb3dfdcf4bf82a504b048889e7c62b47e2653807a1",
       "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/fv/RESULTS.md",
       "sha256": "df11654e586c24ddcd739c8efaae6187f2f1dfa3ddd489c58821d233229055ee",
       "role": "current source"
@@ -137,21 +137,21 @@
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/src/TacitV2Hasher.sol",
       "sha256": "444aa6a512d24e6dd47aa33091e14744060dee63189cd81ad73dc5da11473873",
       "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/block/src/relation.rs",
       "sha256": "61a4d5bd43099d28f3f6d34cdccc6cd280e22a2ce06d8209c484cac4a96da06a",
       "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/spend/Cargo.toml",
       "sha256": "b1bce80bc85774a2870191db742a616cf9ca0fb8168552457bde596cdd143a2d",
       "role": "current source"
@@ -214,86 +214,86 @@
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/spend/src/tests.rs",
       "sha256": "7a7c7bb15177a6812287738d94f5959c38dbe730c5004b7bf1741d392e4bd1c5",
       "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/spend/Cargo.lock",
       "sha256": "7bef36acc27610ac2fb5632f8cdf4d992641f0958fa408716f9c796184d27552",
       "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/block/Cargo.toml",
       "sha256": "b7f0ed02dbff68b70ddb54c8722abc0589facd95031ba2db2375ab9c511251f3",
       "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/block/Cargo.lock",
       "sha256": "fca10eda029ad318bb2df90b066173dadd35f78d278eee1b3f77f84345b7dd63",
       "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/src/zk/ZkStreamBase.sol",
       "sha256": "ee415bd873228e659b6895742b0e59ca5a4a162adca476fade67687734b5a30b",
       "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/src/zk/ZkShrinkStream.sol",
       "sha256": "a79bc2eb6e137d5ebdb6d9fb04a8041a66c1995a9b6aab8999662229a697629b",
       "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/src/zk/IZkStage.sol",
       "sha256": "dd01e6cbc499a6857bc4ee444aa9acb86b4188e51aaa72ab2cddfe32478201e7",
       "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/src/zk/ZkStubStage.sol",
       "sha256": "a794a106e90783273140a4b08280f8bdc27b106dd6bddb74e31234448b5004fd",
       "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/src/ZirenBlockVerifier.sol",
       "sha256": "95d2b20525366e9507aa79064e3346ff5c58f265b40471f1a4cab76c88ece0ba",
       "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/test/ZkShrinkStream.t.sol",
       "sha256": "24b9a5463d0b1b19e811097e9d01270090e4a459bac50f8cbd8f5b3cb4cdf41c",
       "role": "current source"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/programs/pins.json",
-      "sha256": "c602109e4d0464bd2f9f648c6c21ceb952447816b412569f491c603b8c535368",
+      "sha256": "7dda810c73aaaaa89903d020faa4a300514ad781aec50f7702fe948cd9ca0d4d",
       "role": "observed pending release artifact"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/ziren-block/host/Cargo.toml",
-      "sha256": "e939e12994ddcdd76228dfe8f721c8bb950905d4efc9b13beb7b9c936a192e37",
+      "sha256": "8f92167a4c6af5aa4acd0a4b205c0ab0da9627b991e9e5bf42918b65b62f78e5",
       "role": "current source"
     },
     {
@@ -380,16 +380,16 @@
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/vendor/p3-uni-stark/src/security.rs",
       "sha256": "d3b692c49faad781971a9fba002153f01b899daaa20170cbe3b77bf568117510",
       "role": "round-four spend configuration and source-report evidence"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "docs/QUANTUM-STATUS.md",
-      "sha256": "ff5dcb7e2b4547e59fa463ac009be9b120b4297588a581199809808842c8160b",
+      "sha256": "4f43d3ae2293064ea3b4a6a827d87fa87795687f5357fd72086f48885fc87587",
       "role": "round-four spend configuration and source-report evidence"
     },
     {
@@ -464,35 +464,35 @@
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/test/fixtures/ziren-streaming-entry.hex",
-      "sha256": "31bd6027505d0cc13a94a98881152e00111e6d9f3e3281051d7bab348b3e9d15",
+      "sha256": "f11d4ba3d76d3d5bb5d943e079077f180e34cbf2000c3bfbb08eceee89c56b52",
       "role": "round-four runtime identity or continuation-recovery boundary"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/programs/check-binding.py",
       "sha256": "a870555efb0630f9772ed9876df97a3a72335cac039a53822c2e1da3ea636a65",
       "role": "round-four runtime identity or continuation-recovery boundary"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/programs/ziren-entry.sh",
-      "sha256": "9d05e2e5a7fa104da42a6184275758293232627f28adf35bd2d2ecaf284042b8",
+      "sha256": "aa32e916e1c1d3a00f6bfee0acbe7bd014fd950b099f6fdb3133ada8bf677e48",
       "role": "round-four runtime identity or continuation-recovery boundary"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/fv/ziren/frontrun.py",
       "sha256": "796ba38244a26c568090d319ecf881683ad3450455e7e51e35a9d3b725a2b51e",
       "role": "round-four runtime identity or continuation-recovery boundary"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
       "path": "contracts/starfish/vendor/p3-uni-stark/src/proof.rs",
       "sha256": "73aa8cd250bdd7ebc8045bbdbcea883d79a391dd44a22be46a733765e3932aec",
       "role": "round-four spend byte-codec source"
@@ -575,13 +575,18 @@
       "role": "round-four spend byte-codec source"
     }
   ],
-  "current_tacit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+  "current_tacit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
   "release_artifacts_final": false,
-  "release_note": "The round-four brief reserves a separately named final pin commit. It has not been supplied. f818d35 is the latest reviewed source snapshot, including a docs-only security qualification update; no final key/plan/deployment identity is asserted.",
+  "release_note": "Round-five source delta reviewed at8e8dfab2 and all35 local source hashes pinned. Current keys/runtime are observed pins; independent final build/key-map/plan correspondence and deployment identity are not asserted. No separate final release designation was supplied.",
   "current_ziren": "6a9a8f27af5573394a4ee6965e16056d7e473a7d",
   "accounting_introduced": "16fd2fe734f8d172569ebe6baaa8df52258b671a",
   "calculator_revision": "b73a6c0c3d83cc3514f36de4a3c3536454eb64cf",
-  "reviewed_bundle_base": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+  "reviewed_bundle_base": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
   "brief_base": "bb9cc015b5f42e07a917e280441bcb76c93956d4",
-  "final_pin_commit": null
+  "final_pin_commit": null,
+  "previous_reviewed_tacit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+  "previous_proof_delivery": "4d812ae553970b280fa16ea548ec973d99a28e9b",
+  "observed_artifact_ziren": "df22272f0501ff5e83c33a3bcafbd308f2cea8c8",
+  "current_ziren_scope": "Reviewed mathematical accounting source, retained at6a9a8f2; not the newly observed host/artifact build revision.",
+  "source_delta_review": "validation/round5-source-review.json"
 }

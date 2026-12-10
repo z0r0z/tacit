@@ -1,0 +1,46 @@
+{
+  "status": "PASS_STANDALONE_AND_SHALLOW_RELATION_BINDING",
+  "source_commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
+  "standalone_evidence": {
+    "current_tacit_verified": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
+    "reviewed_sha256_and_source_lock_verified": true,
+    "frozen_source_sha256": {
+      "contracts/starfish/spend/src/lib.rs": "a17f6a7cd2adc1722fce3697104e53d798311a3847af4a5b0ecc578475786649",
+      "contracts/starfish/spend/src/relation.rs": "5bd2bb88e7b6f1e209dd9c924b4b981ec0737e7a04a7638ba30a17f48f973c94",
+      "contracts/starfish/spend/Cargo.toml": "b1bce80bc85774a2870191db742a616cf9ca0fb8168552457bde596cdd143a2d",
+      "contracts/starfish/programs/pins.json": "7dda810c73aaaaa89903d020faa4a300514ad781aec50f7702fe948cd9ca0d4d"
+    },
+    "git_metadata_available": false,
+    "git_frozen_object_available": false,
+    "git_object_comparison_performed": false,
+    "git_evidence": "unavailable_standalone",
+    "mode": "reviewed_hashes_standalone"
+  },
+  "shallow_evidence": {
+    "current_tacit_verified": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
+    "reviewed_sha256_and_source_lock_verified": true,
+    "frozen_source_sha256": {
+      "contracts/starfish/spend/src/lib.rs": "a17f6a7cd2adc1722fce3697104e53d798311a3847af4a5b0ecc578475786649",
+      "contracts/starfish/spend/src/relation.rs": "5bd2bb88e7b6f1e209dd9c924b4b981ec0737e7a04a7638ba30a17f48f973c94",
+      "contracts/starfish/spend/Cargo.toml": "b1bce80bc85774a2870191db742a616cf9ca0fb8168552457bde596cdd143a2d",
+      "contracts/starfish/programs/pins.json": "7dda810c73aaaaa89903d020faa4a300514ad781aec50f7702fe948cd9ca0d4d"
+    },
+    "git_metadata_available": true,
+    "git_frozen_object_available": false,
+    "git_object_comparison_performed": false,
+    "git_evidence": "unavailable_shallow_checkout",
+    "mode": "reviewed_hashes_unavailable_shallow_checkout"
+  },
+  "artifact_relation_pins": {
+    "sp1.relation_id": "0x43f9d81777712d01fb2f81e718e7633476c3de291f1c563e112e8bd23907519d",
+    "ziren.relation_id": "0x43f9d81777712d01fb2f81e718e7633476c3de291f1c563e112e8bd23907519d"
+  },
+  "binding_negative_case_count": 7,
+  "standalone_gate_rejections": [
+    "standalone_wrong_current_tacit",
+    "standalone_source_drift",
+    "standalone_source_and_lock_hash_drift"
+  ],
+  "unexpected_git_read_failure_rejected": true,
+  "scope": "Temporary copies only; production source unchanged; no network fetch; shared checkout was not committed."
+}

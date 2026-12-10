@@ -4,11 +4,12 @@ import Std
 # Spend proof shape and the byte-codec boundary
 
 Faithful metadata transcription of `spend/src/shape.rs` at
-`d26310b301a38dbaf3d936671218566ec77bcf45`. The shape guard only inspects
+`8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45` (32-query configuration).
+The shape guard only inspects
 lengths, option tags, and zero grinding witnesses, so this model erases other
 contents while retaining every value the guard reads. The serializer/parser
-are NOT extracted. Their exact outstanding law is `CodecAccounting` below;
-the uniqueness result is conditional on that explicit interface.
+are not extracted. `SpendByteCodec` supplies `CodecAccounting` for the Lean
+full-payload model; the Rust/Serde-to-Lean correspondence remains external.
 -/
 namespace Tacit.SpendShape
 
@@ -32,6 +33,25 @@ structure Round where
 def rounds : List Round := [⟨1,10,1,5⟩, ⟨1,259,2,5⟩, ⟨8,10,1,5⟩, ⟨1,14,2,0⟩]
 def logArities : List Nat := [3,3,2]
 def roundHeights : List Nat := [11,8,6]
+
+/-- Per-round multiproof caps derived from the current source query count. -/
+def inputSiblingCaps : List Nat := List.replicate rounds.length (queries*logLde)
+def foldSiblingCaps : List Nat := roundHeights.map (fun h => queries*h)
+def siblingCaps : List Nat := inputSiblingCaps ++ foldSiblingCaps
+
+theorem current_query_and_sibling_caps :
+    queries = 32 ∧ siblingCaps = [448,448,448,448,352,256,192] := by decide
+
+/-- Base-field elements in the fixed accepted-shape contents, including every
+extension coordinate, salt, and grinding witness; digest bytes are separate. -/
+def fixedFieldElements : Nat :=
+  extensionDegree*(2*mainWidth + 2*prepWidth + quotientChunks*extensionDegree +
+    extensionDegree + (rounds.map (fun r => r.matrices*r.points*r.random)).sum + 1) +
+  queries*((rounds.map (fun r => r.matrices*(r.width+4))).sum +
+    (logArities.map (fun a => (2^a-1)*extensionDegree+4)).sum) +
+  logArities.length + 3
+
+theorem fixed_field_elements_32_queries : fixedFieldElements = 19319 := by decide
 
 structure InputOpening where
   rowWidths : List (List Nat)
@@ -163,6 +183,24 @@ def encodedLen (p : Proof) : Nat :=
   let fri := 4 + listBytes logArities.length capBytes + listBytes logArities.length 4 +
     inputs + folds + listBytes 1 20 + 4
   commitments + opening + random + fri + varint degreeBits + 4
+
+/-- Source-shaped metadata used by the deterministic codec probes. Contents
+remain arbitrary; these lengths do not imply cryptographic proof validity. -/
+def metadataWithSiblings (counts : List Nat) : Proof := {
+  traceRoots := 1, quotientRoots := 1, randomRoots := some 1,
+  traceLocal := mainWidth, traceNext := some mainWidth,
+  preprocessed := some (prepWidth,some prepWidth),
+  quotientWidths := List.replicate quotientChunks extensionDegree,
+  randomOpened := some extensionDegree,
+  randomValues := rounds.map (fun r => List.replicate r.matrices (List.replicate r.points r.random)),
+  inputs := ((counts.take 4).zip rounds).map (fun (n,r) => {
+    rowWidths := List.replicate queries (List.replicate r.matrices r.width),
+    saltLengths := List.replicate queries (List.replicate r.matrices 4), siblings := n }),
+  foldRoots := List.replicate 3 1, foldPow := List.replicate 3 0,
+  folds := ((counts.drop 4).zip logArities).map (fun (n,a) => {
+    siblingValueCounts := List.replicate queries (2^a-1),
+    saltLengths := List.replicate queries [4], siblings := n }),
+  finalPoly := 1, batchPow := 0, oodPow := 0, degree := degreeBits }
 
 /-- Source read() acceptance AFTER successful postcard decoding, lib.rs:799-805. -/
 def ReadAccepts (p : Proof) (byteLength trailingLength : Nat) : Prop :=

@@ -3,9 +3,9 @@ import Std
 /-!
 Hand-written arithmetic and transition model of the pinned block program.
 This is not extraction of Rust, a model of its byte parser, or a proof of its hash functions.
-Source: z0r0z/tacit@d26310b301a38dbaf3d936671218566ec77bcf45,
-contracts/starfish/block/src/lib.rs:184-190, 325-347, 553-555, 591-609,
-1031-1046, 1109-1137, 1275-1331, 1517-1521.
+Source reviewed through z0r0z/tacit@8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45,
+contracts/starfish/block/src/lib.rs: pool settlement, virtual-share pricing,
+record fields, key selection, and nullifier projection.
 -/
 namespace Tacit.Block
 
@@ -164,9 +164,9 @@ structure DepositRecord where
 
 def deposit_record (d : DepositRecord) : List Nat := [d.asset, d.shares, d.body, d.amount]
 
-/-- The refund ADDRESS is appended by Solidity `depositKey`, not part of Rust's record
-    (the refund AMOUNT, paid minus `Pool::cost`, is credited at landing: see
-    `BlockRefinement.landRefunds`). -/
+/-- The refund ADDRESS is appended by Solidity `depositKey`, not part of Rust's
+record. Its amount remains the original funding; the separate refund credit
+is funding minus rounded cost. Keyed consumption belongs to ContractRefinement. -/
 def deposit_key_input (d : DepositRecord) (refund : Nat) : List Nat :=
   deposit_record d ++ [refund]
 

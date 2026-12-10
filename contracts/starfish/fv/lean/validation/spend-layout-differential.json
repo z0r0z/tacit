@@ -1,6 +1,6 @@
 {
   "source": "contracts/starfish/spend/src/lib.rs",
-  "source_sha256": "e68d64965d6752a8d5038cb954f62efee714832203e623a41e8608df6e529087",
+  "source_sha256": "a17f6a7cd2adc1722fce3697104e53d798311a3847af4a5b0ecc578475786649",
   "extracted_function_sha256": "3d8c2ecaec44756abbf198146477d63f2e0ba4798eeafdcb5283622eadb72895",
   "rows": 128,
   "columns": 14,

@@ -1,0 +1,124 @@
+Build completed successfully.
+{
+  "source_commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
+  "source": "contracts/starfish/block/src/lib.rs",
+  "source_sha256": "5a54237dbe083d382af770d9fdedb654a1da2c35fcde773ae7114ba6a14b7388",
+  "extracted_harness_sha256": "809fea960f7569e32f83018d1d0425d401e99d90ec488cdb567bc0a8071ba287",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "cases": 22393,
+  "comparisons_per_case": 7,
+  "comparisons": 156751,
+  "mismatches": 0,
+  "seed": 23715655292573234,
+  "scope": [
+    "covers",
+    "pays",
+    "bought",
+    "paid_out",
+    "tip",
+    "least_fee",
+    "cost"
+  ],
+  "named_cost_cases": {
+    "funded_20_cost_13_refund_7": {
+      "input": [
+        0,
+        1000000,
+        500000,
+        20,
+        7,
+        0
+      ],
+      "output": "1 0 10 12 12 546 13"
+    },
+    "funded_exact_cost": {
+      "input": [
+        0,
+        1000000,
+        500000,
+        13,
+        7,
+        0
+      ],
+      "output": "1 0 7 12 12 546 13"
+    },
+    "funded_below_cost": {
+      "input": [
+        0,
+        1000000,
+        500000,
+        12,
+        7,
+        0
+      ],
+      "output": "0 1 6 12 12 546 13"
+    },
+    "zero_shares": {
+      "input": [
+        0,
+        18446744073709551615,
+        18446744073709551615,
+        0,
+        0,
+        0
+      ],
+      "output": "1 1 0 0 0 1000 0"
+    },
+    "positive_cost_below_unit_rate": {
+      "input": [
+        0,
+        0,
+        18446744073709551615,
+        1,
+        1,
+        0
+      ],
+      "output": "1 0 184467440737096 0 0 184467440737096517 1"
+    },
+    "u64_exact_cost": {
+      "input": [
+        0,
+        0,
+        0,
+        18446744073709551615,
+        18446744073709551615,
+        0
+      ],
+      "output": "1 0 18446744073709551615 18428297329635842063 18428297329635842063 1000 18446744073709551615"
+    },
+    "u64_cost_overflow": {
+      "input": [
+        0,
+        18446744073709551615,
+        0,
+        18446744073709551615,
+        18446744073709551615,
+        0
+      ],
+      "output": "0 0 99999 0 none 1 none"
+    },
+    "u128_product_overflow": {
+      "input": [
+        0,
+        18446744073709551615,
+        18446744073709551615,
+        18446744073709551615,
+        18446744073709551615,
+        0
+      ],
+      "output": "0 0 0 0 none 1000 none"
+    },
+    "ceil_numerator_above_u128_cost_fits": {
+      "input": [
+        0,
+        18446744073709451616,
+        18446744073709551615,
+        0,
+        18446744073709551615,
+        0
+      ],
+      "output": "0 1 0 18428297329635742164 18428297329635742164 1001 18446744073709451617"
+    }
+  },
+  "limitations": "finite differential test; not proof of Rust/Lean refinement or full apply/run"
+}

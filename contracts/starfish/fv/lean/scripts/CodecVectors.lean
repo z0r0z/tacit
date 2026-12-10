@@ -17,21 +17,6 @@ private def hexChar (n : Nat) : Char :=
 private def hex (bytes : Bytes) : String :=
   String.mk (bytes.flatMap fun b => [hexChar (b.val/16),hexChar (b.val%16)])
 
-private def metadata (counts : List Nat) : Proof := {
-  traceRoots := 1, quotientRoots := 1, randomRoots := some 1,
-  traceLocal := mainWidth, traceNext := some mainWidth,
-  preprocessed := some (prepWidth,some prepWidth),
-  quotientWidths := List.replicate quotientChunks extensionDegree,
-  randomOpened := some extensionDegree,
-  randomValues := rounds.map (fun r => List.replicate r.matrices (List.replicate r.points r.random)),
-  inputs := ((counts.take 4).zip rounds).map (fun (n,r) => {
-    rowWidths := List.replicate queries (List.replicate r.matrices r.width),
-    saltLengths := List.replicate queries (List.replicate r.matrices 4), siblings := n }),
-  foldRoots := List.replicate 3 1, foldPow := List.replicate 3 0,
-  folds := ((counts.drop 4).zip logArities).map (fun (n,a) => {
-    siblingValueCounts := List.replicate queries (2^a-1),
-    saltLengths := List.replicate queries [4], siblings := n }),
-  finalPoly := 1, batchPow := 0, oodPow := 0, degree := degreeBits }
 
 def main (args : List String) : IO Unit := do
   let input ← IO.FS.readFile args[0]!
@@ -52,16 +37,17 @@ def main (args : List String) : IO Unit := do
       | some n => IO.println s!"monty|{hex (encodeMonty n)}"
     else if kind == "shape" then
       let counts := (parts[1]!.splitOn ",").map String.toNat!
-      let p := metadata counts
-      let bytes := parseHex parts[3]!.toList
+      let p := metadataWithSiblings counts
+      let bytes := parseHex parts[4]!.toList
       let announced := parts[2]!.toNat!
+      let announcedFields := parts[3]!.toNat!
       let native := readLayout 10 (2^64) (spendLayout p) bytes
       let guest := readLayout 5 (2^32) (spendLayout p) bytes
       match native,guest with
       | some (atoms,[]),some (guestAtoms,[]) =>
           if atoms == guestAtoms && encode atoms == bytes && bytes.length == encodedLen p &&
-              bytes.length == announced then
-            IO.println s!"shape|{parts[1]!}|{announced}|OK32+64"
-          else IO.println s!"shape|{parts[1]!}|{announced}|MISMATCH"
-      | _,_ => IO.println s!"shape|{parts[1]!}|{announced}|ERR"
+              bytes.length == announced && announcedFields == fixedFieldElements then
+            IO.println s!"shape|{parts[1]!}|{announced}|{announcedFields}|OK32+64"
+          else IO.println s!"shape|{parts[1]!}|{announced}|{announcedFields}|MISMATCH"
+      | _,_ => IO.println s!"shape|{parts[1]!}|{announced}|{announcedFields}|ERR"
     else throw (IO.userError s!"unknown record {kind}")

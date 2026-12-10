@@ -22,6 +22,18 @@ HERE = Path(__file__).resolve().parents[1]
 SOURCE = HERE.parents[1] / "block/src/lib.rs"
 U64 = 2**64 - 1
 SEED = 0x54414349545632
+REVIEWED_SHA256 = "5a54237dbe083d382af770d9fdedb654a1da2c35fcde773ae7114ba6a14b7388"
+NAMED_COST_CASES = {
+    "funded_20_cost_13_refund_7": (0, 1000000, 500000, 20, 7, 0),
+    "funded_exact_cost": (0, 1000000, 500000, 13, 7, 0),
+    "funded_below_cost": (0, 1000000, 500000, 12, 7, 0),
+    "zero_shares": (0, U64, U64, 0, 0, 0),
+    "positive_cost_below_unit_rate": (0, 0, U64, 1, 1, 0),
+    "u64_exact_cost": (0, 0, 0, U64, U64, 0),
+    "u64_cost_overflow": (0, U64, 0, U64, U64, 0),
+    "u128_product_overflow": (0, U64, U64, U64, U64, 0),
+    "ceil_numerator_above_u128_cost_fits": (0, U64 - 100000 + 1, U64, 0, U64, 0),
+}
 
 
 def tool(name: str) -> str:
@@ -84,7 +96,7 @@ fn main() {
 
 def corpus() -> list[tuple[int, ...]]:
     edges = [0, 1, 999, 1000, 65535, 65536, U64 - 1, U64]
-    cases = []
+    cases = list(NAMED_COST_CASES.values())
     for asset in range(4):
         fee = [1000, 1000000, 2000000, 1000][asset]
         for pool, supply, paid, shares in itertools.product(edges, repeat=4):
@@ -100,6 +112,8 @@ def corpus() -> list[tuple[int, ...]]:
 
 def run() -> None:
     text = SOURCE.read_text()
+    if hashlib.sha256(text.encode()).hexdigest() != REVIEWED_SHA256:
+        raise SystemExit("block source changed; review the pricing projection before changing its digest")
     model = rust_source(text)
     cases = corpus()
     wire = "".join(" ".join(map(str, c)) + "\n" for c in cases)
@@ -130,6 +144,8 @@ def run() -> None:
         "comparisons": 7 * len(cases), "mismatches": 0,
         "seed": SEED,
         "scope": ["covers", "pays", "bought", "paid_out", "tip", "least_fee", "cost"],
+        "named_cost_cases": {name: {"input": case, "output": rust[i]}
+                             for i, (name, case) in enumerate(NAMED_COST_CASES.items())},
         "limitations": "finite differential test; not proof of Rust/Lean refinement or full apply/run",
     }
     (HERE / "validation/pricing-differential.json").write_text(json.dumps(result, indent=2) + "\n")

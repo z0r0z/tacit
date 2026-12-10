@@ -33,11 +33,13 @@ def main():
                  [sys.executable,"scripts/statement_differential.py"],
                  [sys.executable,"scripts/nullifier_differential.py"],
                  [sys.executable,"scripts/block_selection_differential.py"],
+                 [sys.executable,"scripts/deposit_effects_differential.py"],
                  [sys.executable,"scripts/resolver_differential.py"],
                  [sys.executable,"scripts/current_parameters.py"],
                  [sys.executable,"scripts/private_geometry.py"],
                  [sys.executable,"scripts/codec_differential.py"],
-                 [sys.executable,"scripts/round4_spend_security.py","--rust"],
+                 [sys.executable,"scripts/round5_spend_security.py","--rust"],
+                 [sys.executable,"scripts/round5_relation_binding.py"],
                  [sys.executable,"scripts/spend_source_tests.py"],
                  [sys.executable,"scripts/security_census.py"]]
     if args.solc:

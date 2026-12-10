@@ -4,7 +4,7 @@ import Tacit.Contract
 # N5: source-derived accounting and exodus lemmas
 
 Handwritten local transcriptions of TacitBlocksV2.sol at
-d26310b301a38dbaf3d936671218566ec77bcf45. Theorems cover record sums,
+8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45. Theorems cover record sums,
 source arithmetic updates, freeze reserve and aggregate exodus scaling,
 commit timing, skip/stuck predicates, and the one-time TAC switch.
 They do not establish whole-EVM refinement, hash/owner authentication,
@@ -143,19 +143,46 @@ theorem deposit_record_refines (s : Tacit.Contract.State) (records : List Nat)
   rw [he]
   exact Tacit.Contract.Step.deposit s (amount * unit) live
 
-/-- The actual record consumed by land determines both pending subtraction
-and chain addition. Summation proves the subtraction is funded. -/
-theorem land_record_refines (s : Tacit.Contract.State) (records : List Nat) (i : Nat)
-    (live : s.frozen = false) (pending : s.book.pending = records.sum * unit) :
-    Tacit.Contract.Step s (.land (amountAt records i * unit))
+/-- The current land consumes the full authenticated funded record, adds
+only its cost to chain, and credits the difference to owed. Values in `records`
+and `taken` are source value units; all three ledger updates scale by UNIT. -/
+theorem land_record_refines (s : Tacit.Contract.State) (records : List Nat) (i taken : Nat)
+    (live : s.frozen = false) (pending : s.book.pending = records.sum * unit)
+    (covers : taken ≤ amountAt records i) :
+    Tacit.Contract.Step s
+      (.landRefund (taken * unit) ((amountAt records i - taken) * unit))
       {s with book := {s.book with
         pending := (clearAt records i).sum * unit,
-        chain := s.book.chain + amountAt records i * unit}} := by
+        chain := s.book.chain + taken * unit,
+        owed := s.book.owed + (amountAt records i - taken) * unit,
+        exited := s.book.exited + (amountAt records i - taken) * unit}} := by
   have hh := congrArg (fun n => n * unit) (clearAt_sum records i)
-  simp only [Nat.add_mul] at hh
-  apply Tacit.Contract.Step.land s (amountAt records i * unit)
-    ((clearAt records i).sum * unit) live
+  have splitAmount : taken + (amountAt records i - taken) = amountAt records i := by omega
+  have scaled := congrArg (fun n => n * unit) splitAmount
+  simp only [Nat.add_mul] at hh scaled
+  apply Tacit.Contract.Step.landRefund s (taken * unit)
+    ((amountAt records i - taken) * unit) ((clearAt records i).sum * unit) live
   omega
+
+/-- A concrete refund slot receives exactly the base-unit funded excess while
+the full pending record is erased. Record enumeration/authentication is explicit. -/
+def landRefundRecord (s : Records) (pendingIndex refundIndex taken : Nat) : Records :=
+  creditRecord (consumeRecord s pendingIndex) refundIndex
+    ((amountAt s.pending pendingIndex - taken) * unit)
+
+theorem landRefundRecord_coherent (s : Records) (pendingIndex refundIndex taken : Nat)
+    (refundSlot : refundIndex < s.credits.length) (h : Coherent s) :
+    Coherent (landRefundRecord s pendingIndex refundIndex taken) := by
+  exact creditRecord_coherent (consumeRecord s pendingIndex) refundIndex _ refundSlot
+    (consumeRecord_coherent s pendingIndex h)
+
+theorem landRefundRecord_pending_consumed (s : Records) (pendingIndex refundIndex taken : Nat) :
+    amountAt (landRefundRecord s pendingIndex refundIndex taken).pending pendingIndex = 0 := by
+  exact clearAt_same _ _
+
+theorem landRefundRecord_total_credit_exact (s : Records) (pendingIndex refundIndex taken : Nat) :
+    (landRefundRecord s pendingIndex refundIndex taken).totalOwed =
+      s.totalOwed + (amountAt s.pending pendingIndex - taken) * unit := rfl
 
 /-- Reclaim removes exactly the selected pending record; a successful exact
 transfer supplies the explicit cash equation. -/
@@ -323,7 +350,7 @@ theorem commit_new_then_repeat (first later : Nat) (h : first ≠ 0) :
   simp [commitTime, h]
 
 /-- Local bind control flow. `committed` is the timestamp from the
-commitment keyed by this deployment, the two keys, and destination. Owner/hash
+commitment keyed by chain id, this deployment, the two keys, and destination. Owner/hash
 authentication is not inferred from this timestamp. Values are mathematical
 uint40 timestamps under the caller's explicit non-truncation boundary. -/
 def bindCall (frozen validDestination : Bool) (now committed destination : Nat)

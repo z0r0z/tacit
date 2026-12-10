@@ -1,0 +1,86 @@
+{
+  "Tacit.Conformance.cost_eq_some_iff": {
+    "statement": "Cost succeeds exactly at the checked-u128 product, exact ceiling result, and u64 result bound; the ceiling is the Solidity _cost arithmetic on matching pools.",
+    "source": "[Pool::cost](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/block/src/lib.rs#L624-L630)"
+  },
+  "Tacit.Conformance.cost_success": {
+    "statement": "Successful cost exposes its exact ceiling expression and the checked product/result bounds.",
+    "source": "[Pool::cost](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/block/src/lib.rs#L624-L630)"
+  },
+  "Tacit.Conformance.cost_eq_none_iff": {
+    "statement": "The total cost model returns no result exactly when the u128 product or u64 result bound fails; virtual shares exclude a zero denominator.",
+    "source": "[Pool::cost](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/block/src/lib.rs#L624-L630)"
+  },
+  "Tacit.Conformance.cost_zero": {
+    "statement": "Zero shares cost exactly zero for every modeled pool and asset.",
+    "source": "[Pool::cost](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/block/src/lib.rs#L624-L630)"
+  },
+  "Tacit.Conformance.cost_positive": {
+    "statement": "Any successful cost for positive shares is positive; rounding cannot make a positive deposit bypass the paid_in cap guard.",
+    "source": "[Pool::cost](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/block/src/lib.rs#L624-L630) and [own and queued cap accounting](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/block/src/lib.rs#L1193-L1213)"
+  },
+  "Tacit.Conformance.cost_rounding_bounds": {
+    "statement": "The scaled whole-unit cost covers the shares worth and is strictly below that worth plus one rate denominator: exact ceiling error bounds.",
+    "source": "[Pool::cost](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/block/src/lib.rs#L624-L630)"
+  },
+  "Tacit.BlockRefinement.effectsArithmetic_accepts_covered": {
+    "statement": "With the other modeled guards satisfied and u64 funding, the covered-deposit guard guarantees a successful cost and effect; adding cost cannot introduce a rejection after covers.",
+    "source": "[effects](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/block/src/lib.rs#L1078-L1147)"
+  },
+  "Tacit.BlockRefinement.effectsArithmetic_no_deposit": {
+    "statement": "An accepted zero-deposit effect has zero funding, zero pool intake, zero minted shares, zero ghost refund and no emitted deposit record.",
+    "source": "[funded deposit and cost intake](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/block/src/lib.rs#L1120-L1127)"
+  },
+  "Tacit.BlockRefinement.effectsArithmetic_funded_record": {
+    "statement": "An accepted positive deposit record retains its full original funding and the public asset word; pool intake is its positive rounded cost and intake plus ghost refund equals funding.",
+    "source": "[deposit_record](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/block/src/lib.rs#L552-L555) and [funded deposit and cost intake](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/block/src/lib.rs#L1120-L1127)"
+  },
+  "Tacit.BlockRefinement.effectsArithmetic_cost_absent_rejected": {
+    "statement": "An absent deposit-cost result rejects the effects arithmetic projection.",
+    "source": "[funded deposit and cost intake](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/block/src/lib.rs#L1120-L1127)"
+  },
+  "Tacit.BlockRefinement.effectsArithmetic_bad_deposit_rejected": {
+    "statement": "Failure of the modeled source deposit branch, including missing/zero funding or funding without shares, rejects the effect.",
+    "source": "[funded deposit and cost intake](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/block/src/lib.rs#L1120-L1127)"
+  },
+  "Tacit.BlockRefinement.accepted_intake_plus_refunds": {
+    "statement": "For any finite list of accepted effects, aggregate pool intake plus ghost refunds equals the sum of their original funded amounts.",
+    "source": "[funded deposit and cost intake](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/block/src/lib.rs#L1120-L1127) and [source flow accumulation](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/block/src/lib.rs#L1288-L1298) and [landing deposit/refund loop](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L954-L981)"
+  },
+  "Tacit.BlockControlFlow.prepared_raised_funding_split": {
+    "statement": "Prepared candidate cap accounting adds rounded intake; held units after that addition plus its ghost refund equal old held units plus original funding.",
+    "source": "[funded deposit and cost intake](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/block/src/lib.rs#L1120-L1127) and [own and queued cap accounting](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/block/src/lib.rs#L1193-L1213)"
+  },
+  "Tacit.BlockControlFlow.prepared_deposit_intake_positive": {
+    "statement": "A prepared candidate with positive deposit shares has positive pool intake, so the positive-intake cap guard applies.",
+    "source": "[funded deposit and cost intake](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/block/src/lib.rs#L1120-L1127) and [own and queued cap accounting](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/block/src/lib.rs#L1193-L1213)"
+  },
+  "Tacit.BlockRefinement.effectsArithmetic_success": {
+    "statement": "A successful guard projection exposes source numerical fields including rounded pool intake and exit-plus-fee shares, together with the ghost refund in pool units; refund is not a Rust Effects field.",
+    "source": "[effects](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/block/src/lib.rs#L1078-L1147)"
+  },
+  "Tacit.BlockRefinement.collect_intake_plus_refund": {
+    "statement": "For an arbitrary effect list, aggregate intake plus ghost refunds equals the sum of per-effect intake-plus-refund; relating this to original funding requires accepted_intake_plus_refunds.",
+    "source": "[source flow accumulation](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/block/src/lib.rs#L1288-L1298) and [landing deposit/refund loop](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L954-L981)"
+  },
+  "Tacit.BlockRefinement.creditRefund_depositor": {
+    "statement": "The pool-unit credit-summation helper increases the named address by exactly its supplied ghost refund; UNIT scaling and pending-entry checks are separate.",
+    "source": "[landing deposit/refund loop](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L954-L981)"
+  },
+  "Tacit.BlockRefinement.creditRefund_others": {
+    "statement": "The pool-unit credit-summation helper leaves every other address unchanged.",
+    "source": "[landing deposit/refund loop](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L954-L981)"
+  },
+  "Tacit.BlockRefinement.land_one_credits_exactly_once": {
+    "statement": "Summing a single accepted effect adds paid-minus-intake once to its supplied address and leaves other addresses unchanged; this theorem has no pending-map or replay-prevention claim.",
+    "source": "[landing deposit/refund loop](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L954-L981)"
+  },
+  "Tacit.BlockRefinement.landRefunds_sum": {
+    "statement": "The pool-unit refund-summation helper adds to each address the sum of ghost refunds supplied for it; keyed pending deletion and UNIT scaling are separate contract obligations.",
+    "source": "[landing deposit/refund loop](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol#L954-L981)"
+  },
+  "Tacit.Conformance.cost_refund_vector": {
+    "statement": "Kernel-checked ETH vector: pool 1000000 and shares 500000 price 7 shares at cost 13; funding 20 is covered and leaves refund 7. The exact vector is now included in pricing and effects differentials.",
+    "source": "[Pool::cost](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/block/src/lib.rs#L624-L630) and [funded deposit and cost intake](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/block/src/lib.rs#L1120-L1127)"
+  }
+}

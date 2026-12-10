@@ -51,11 +51,12 @@ def main():
         wrong=json.loads(json.dumps(base));wrong['ziren']['entry_codehash']='0x'+hashlib.sha3_256(raw).hexdigest()
         f=temp/'sha3.json';f.write_text(json.dumps(wrong));run_case('sha3_is_not_ethereum_keccak',runtime,f,1)
     report={'status':'pass','case_count':len(records),'cases':records,
+      'source_commit':json.loads((ROOT/'source-lock.json').read_text())['current_tacit'],
       'checker_sha256':hashlib.sha256((STARFISH/'programs/check-entry-code.py').read_bytes()).hexdigest(),
       'pins_sh_sha256':hashlib.sha256((STARFISH/'programs/pins.sh').read_bytes()).hexdigest(),
       'release_finality_checked':False,'deployment_identity_verified':False,
       'scope':'Current supplied fixture-to-observed-pin equality and fail-closed input checks only; final release commit/runtime remain separately identified.'}
-    (ROOT/'validation/round4-entry-pin.json').write_text(json.dumps(report,indent=2)+'\n')
+    (ROOT/'validation/round5-entry-pin.json').write_text(json.dumps(report,indent=2)+'\n')
     print(f'PASS: {len(records)} entry-codehash checks; {positive["runtime_bytes"]} runtime bytes match observed pin.')
     print('NOT CLAIMED: final release or deployed artifact identity.')
 

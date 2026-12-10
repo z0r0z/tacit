@@ -4,7 +4,7 @@ import Tacit.ContractRefinement
 # Currency-aware successful and reverting contract histories
 
 Source-directed financial projection of TacitBlocksV2.sol at
-`d26310b301a38dbaf3d936671218566ec77bcf45`. All amounts here are base token
+`8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45`. All amounts here are base token
 units. Apply one instance per asset; only TAC has a currency-replacement step.
 Every physical balance, funding receipt, donation and payout is indexed by
 actual token identity. Replacing TAC mints liability backing in a fresh token
@@ -58,6 +58,14 @@ def deposit (s : State) (n : Nat) : State :=
 def land (s : State) (n : Nat) : State :=
   {s with pending := s.pending - n, chain := s.chain + n}
 
+/-- The deposit's funded amount leaves pending; only its ceiling cost enters
+chain, while the funded excess becomes an owed refund. Both inputs are BASE
+units. The successful constructor requires `taken ≤ funded`. -/
+def landRefund (s : State) (funded taken : Nat) : State :=
+  {s with
+    pending := s.pending - funded, chain := s.chain + taken,
+    owed := s.owed + (funded - taken)}
+
 def credit (s : State) (n : Nat) : State :=
   {s with chain := s.chain - n, owed := s.owed + n}
 
@@ -87,6 +95,7 @@ def switch (s : State) (replacement : Nat) : State :=
 inductive Event where
   | deposit (n : Nat)
   | land (n : Nat)
+  | landRefund (funded taken : Nat)
   | credit (n : Nat)
   | exodus (reserve paid : Nat)
   | withdraw (n : Nat)
@@ -107,6 +116,9 @@ inductive Step (original replacement : Nat) : State → Event → State → Prop
       Step original replacement s (.deposit n) (deposit s n)
   | land (s : State) (n : Nat) (live : s.frozen = false) (funded : n ≤ s.pending) :
       Step original replacement s (.land n) (land s n)
+  | landRefund (s : State) (funded taken : Nat) (live : s.frozen = false)
+      (record : funded ≤ s.pending) (covers : taken ≤ funded) :
+      Step original replacement s (.landRefund funded taken) (landRefund s funded taken)
   | credit (s : State) (n : Nat) (live : s.frozen = false) (funded : n ≤ s.chain) :
       Step original replacement s (.credit n) (credit s n)
   | exodus (s : State) (reserve paid : Nat) (frozen : s.frozen = true)
@@ -166,6 +178,7 @@ theorem step_preserves_currency_accounting {original replacement : Nat}
   cases h with
   | deposit n _ => exact deposit_balanced _ n balanced
   | land => exact balanced
+  | landRefund => exact balanced
   | credit => exact balanced
   | exodus => exact balanced
   | withdraw n _ hc => exact withdraw_balanced _ n hc balanced
@@ -180,7 +193,7 @@ theorem step_preserves_currency_accounting {original replacement : Nat}
 theorem step_preserves_solvency {original replacement : Nat}
     {s t : State} {event : Event} (h : Step original replacement s event t)
     (solvent : Solvent s) : Solvent t := by
-  cases h <;> simp_all [Solvent, liabilities, activeCash, deposit, land, credit,
+  cases h <;> simp_all [Solvent, liabilities, activeCash, deposit, land, landRefund, credit,
     exodus, withdraw, reclaim, donate, switch, put] <;> omega
 
 /-- A withdrawal's cash sufficiency follows from backing and its credit bound.
@@ -229,15 +242,15 @@ replacement. This also covers reverted transactions. -/
 theorem replacement_stays_active {original replacement : Nat} {s t : State} {e : Event}
     (active : s.token = replacement)
     (h : Step original replacement s e t) : t.token = replacement := by
-  cases h <;> simp_all [deposit, land, credit, exodus, withdraw, reclaim, donate, switch, put]
+  cases h <;> simp_all [deposit, land, landRefund, credit, exodus, withdraw, reclaim, donate, switch, put]
 
 theorem retired_book_unchanged {original replacement : Nat} {s t : State} {e : Event}
     (different : replacement ≠ original) (active : s.token = replacement)
     (h : Step original replacement s e t) : t.books original = s.books original := by
   have reverse := Ne.symm different
-  cases h <;> simp_all [deposit, land, credit, exodus, withdraw, reclaim, donate, switch, put]
+  cases h <;> simp_all [deposit, land, landRefund, credit, exodus, withdraw, reclaim, donate, switch, put]
 
-/-- Physical payouts occur only at withdraw/reclaim. Land and exodus create
+/-- Physical payouts occur only at withdraw/reclaim. Deposit refunds and exodus create
 credits, while force changes queue metadata only. -/
 def paidBy : Event → Nat
   | .withdraw n | .reclaim n => n
@@ -260,7 +273,7 @@ theorem step_paid_counter_exact {original replacement : Nat}
     (currency : Nat) :
     (t.books currency).paid = (s.books currency).paid +
       (if currency = s.token then paidBy event else 0) := by
-  cases h <;> simp_all [paidBy, deposit, land, credit, exodus, withdraw,
+  cases h <;> simp_all [paidBy, deposit, land, landRefund, credit, exodus, withdraw,
     reclaim, donate, switch, put]
   all_goals split <;> simp_all
 
@@ -326,7 +339,7 @@ theorem all_history_liabilities_backed {original replacement : Nat} {t : State}
 
 theorem freeze_is_permanent {original replacement : Nat} {s t : State} {e : Event}
     (h : Step original replacement s e t) (frozen : s.frozen = true) : t.frozen = true := by
-  cases h <;> simp_all [deposit, land, credit, exodus, withdraw, reclaim, donate, switch, put]
+  cases h <;> simp_all [deposit, land, landRefund, credit, exodus, withdraw, reclaim, donate, switch, put]
 
 /-- Regression for the round-two projection finding: the old donation survives
 in the old currency; the new active balance is exactly 100 liabilities. -/
@@ -335,5 +348,25 @@ theorem donation_switch_example :
     activeCash (switch s 2) = 100 ∧
     (switch s 2).books 1 = s.books 1 ∧
     liabilities (switch s 2) = 100 := by decide
+
+/-- Refunding overfunding reallocates liabilities without creating physical
+cash or changing any currency's received/minted/donated/paid counters. -/
+theorem landRefund_liabilities_exact (s : State) (funded taken : Nat)
+    (record : funded ≤ s.pending) (covers : taken ≤ funded) :
+    liabilities (landRefund s funded taken) = liabilities s := by
+  simp only [liabilities, landRefund]
+  omega
+
+theorem landRefund_books_unchanged (s : State) (funded taken : Nat) :
+    (landRefund s funded taken).books = s.books := rfl
+
+theorem landRefund_excess_credit_exact (s : State) (funded taken : Nat) :
+    (landRefund s funded taken).owed = s.owed + (funded - taken) := rfl
+
+/-- The original pending-to-chain primitive is the exact-cost case of the
+current deposit-refund update, retained as an arithmetic special case. -/
+theorem landRefund_exact_cost_is_land (s : State) (funded : Nat) :
+    landRefund s funded funded = land s funded := by
+  simp [landRefund, land]
 
 end Tacit.CurrencySolvency

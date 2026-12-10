@@ -1,0 +1,398 @@
+{
+  "schema_version": 1,
+  "source_base": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
+  "proof_baseline": "4d812ae553970b280fa16ea548ec973d99a28e9b",
+  "upstream_query_delta_commit": "65c7fba00bbde22751710b4a41823302cb92d8e8",
+  "scope": "Round5 spend 32-query delta; exact round-by-round minimum arithmetic, source identity binding, and codec shape/byte correspondence evidence.",
+  "counts": {
+    "audited_baseline": 96,
+    "audited_current": 103,
+    "net_change": 7,
+    "new": 12,
+    "changed": 18,
+    "revalidated": 13,
+    "deleted": 5
+  },
+  "theorems": {
+    "Tacit.SpendSecurity.query_count_matches_shape": {
+      "source": "[spend 32-query configuration](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/lib.rs#L727-L756), [source FRI expressions](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/fri.rs#L205-L280)",
+      "statement": "The exact security report and the codec shape use the same Lean query-count definition, equal to 32 and checked against the frozen Rust constant.",
+      "status": "new",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.pinned_opening_count": {
+      "statement": "The actual main/preprocessed widths, hiding columns, quotient chunks, and randomizing word consume exactly 636 batching powers.",
+      "source": "[actual AIR shape and opening count](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/vendor/p3-uni-stark/src/security.rs#L87-L133), [spend configuration](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/lib.rs#L727-L755)",
+      "status": "revalidated",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.hiding_height_and_rate": {
+      "statement": "The modeled hiding coefficient count is 2^(7+1)=256, its domain is 64 times that count, and the FRI degree is 255.",
+      "source": "[actual AIR shape and opening count](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/vendor/p3-uni-stark/src/security.rs#L87-L133), [spend configuration](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/lib.rs#L727-L755)",
+      "status": "revalidated",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.conservative_field_cardinality": {
+      "statement": "The report's denominator 2^154 is no larger than KoalaBear's quintic extension cardinality.",
+      "source": "[spend security configuration/test](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/tests.rs#L528-L633), [source FRI expressions](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/fri.rs#L205-L280)",
+      "status": "revalidated",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.chunked_deep_factor": {
+      "statement": "The maximum of the two modeled DEEP factors, including eight hiding quotient chunks, is exactly 2305.",
+      "source": "[actual AIR shape and opening count](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/vendor/p3-uni-stark/src/security.rs#L87-L133), [spend configuration](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/lib.rs#L727-L755)",
+      "status": "revalidated",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.candidate_range_exact": {
+      "statement": "The capped exact source multiplicity test admits precisely the integers 3 through 128.",
+      "source": "[spend security configuration/test](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/tests.rs#L528-L633), [source FRI expressions](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/fri.rs#L205-L280)",
+      "status": "revalidated",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.candidates_satisfy_geometry": {
+      "statement": "Every admitted multiplicity has valid source agreement and DEEP geometry guards and lies between 3 and 128.",
+      "source": "[spend security configuration/test](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/tests.rs#L528-L633), [source FRI expressions](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/fri.rs#L205-L280)",
+      "status": "revalidated",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.current_report_clears_113": {
+      "statement": "At m=9 with 20 query-grinding credit bits and 32 queries, each of the seven modeled round error fractions is at most 2^-113.",
+      "source": "[spend security configuration/test](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/tests.rs#L528-L633), [source FRI expressions](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/fri.rs#L205-L280)",
+      "status": "new",
+      "replaces": "Tacit.SpendSecurity.current_report_clears_109",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.current_report_fails_114": {
+      "statement": "At m=9 and credit 20, the 32-query per-round report does not clear 114 bits.",
+      "source": "[spend security configuration/test](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/tests.rs#L528-L633), [source FRI expressions](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/fri.rs#L205-L280)",
+      "status": "new",
+      "replaces": "Tacit.SpendSecurity.current_report_fails_110",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.no_candidate_clears_114": {
+      "statement": "No admitted multiplicity 3..128 clears 114 bits for every modeled 32-query round.",
+      "source": "[spend security configuration/test](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/tests.rs#L528-L633), [source FRI expressions](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/fri.rs#L205-L280)",
+      "status": "new",
+      "replaces": "Tacit.SpendSecurity.no_candidate_clears_110",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.current_report_query_binds": {
+      "statement": "At the credited 32-query optimum m=9, the exact query fraction is the largest modeled round error.",
+      "source": "[spend security configuration/test](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/tests.rs#L528-L633), [source FRI expressions](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/fri.rs#L205-L280)",
+      "status": "changed",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.current_optimum_exact": {
+      "statement": "Among all admitted multiplicities 3..128, m=9 minimizes the largest credited 32-query round error by exact rational comparison.",
+      "source": "[spend security configuration/test](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/tests.rs#L528-L633), [source FRI expressions](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/fri.rs#L205-L280)",
+      "status": "changed",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.current_term_floors": {
+      "statement": "At m=9 and credit 20, the exact term floors are ALI 139, DEEP 136, query 113, fold-curve 120, fold-weighted 129, batch 113, collision 128.",
+      "source": "[spend security configuration/test](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/tests.rs#L528-L633), [source FRI expressions](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/fri.rs#L205-L280)",
+      "status": "changed",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.zero_credit_report_clears_95": {
+      "statement": "At m=128 with query-grinding credit disabled and 32 queries, each modeled round error is at most 2^-95.",
+      "source": "[spend security configuration/test](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/tests.rs#L528-L633), [source FRI expressions](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/fri.rs#L205-L280)",
+      "status": "new",
+      "replaces": "Tacit.SpendSecurity.zero_credit_report_clears_89",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.no_zero_credit_candidate_clears_96": {
+      "statement": "No admitted multiplicity clears 96 bits for every modeled 32-query round when query-grinding credit is disabled.",
+      "source": "[spend security configuration/test](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/tests.rs#L528-L633), [source FRI expressions](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/fri.rs#L205-L280)",
+      "status": "new",
+      "replaces": "Tacit.SpendSecurity.no_zero_credit_candidate_clears_90",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.fixed_credited_optimum_without_credit_clears_93": {
+      "source": "[spend 32-query configuration](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/lib.rs#L727-L756), [source FRI expressions](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/fri.rs#L205-L280)",
+      "statement": "With 32 queries, holding the credited optimum m=9 fixed while removing query-grinding credit makes every modeled round clear 93 bits.",
+      "status": "new",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.fixed_credited_optimum_without_credit_fails_94": {
+      "source": "[spend 32-query configuration](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/lib.rs#L727-L756), [source FRI expressions](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/fri.rs#L205-L280)",
+      "statement": "With 32 queries, holding m=9 fixed without query-grinding credit does not clear 94 bits; this is distinct from reoptimizing to m=128.",
+      "status": "new",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.fixed_credited_optimum_without_credit_query_binds": {
+      "source": "[spend 32-query configuration](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/lib.rs#L727-L756), [source FRI expressions](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/fri.rs#L205-L280)",
+      "statement": "At m=9 without query-grinding credit, the exact 32-query fraction is the largest modeled round error.",
+      "status": "new",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.zero_credit_term_floors": {
+      "source": "[spend 32-query configuration](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/lib.rs#L727-L756), [source FRI expressions](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/fri.rs#L205-L280)",
+      "statement": "At the reoptimized zero-credit m=128 with 32 queries, the exact floors are ALI 135, DEEP 132, query 95, fold-curve 108, fold-weighted 125, batch 102, collision 128.",
+      "status": "new",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.zero_credit_query_binds": {
+      "statement": "At the reoptimized zero-credit 32-query optimum m=128, the query fraction is the largest modeled round error.",
+      "source": "[spend security configuration/test](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/tests.rs#L528-L633), [source FRI expressions](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/fri.rs#L205-L280)",
+      "status": "changed",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.zero_credit_optimum_exact": {
+      "statement": "Among all admitted multiplicities 3..128, m=128 minimizes the largest 32-query modeled round error without grinding credit.",
+      "source": "[spend security configuration/test](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/tests.rs#L528-L633), [source FRI expressions](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/fri.rs#L205-L280)",
+      "status": "changed",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.bciks_report_clears_96": {
+      "statement": "At m=3 with credit20 and the source BCIKS20 comparison expression, all modeled round terms clear 96 bits.",
+      "source": "[spend security configuration/test](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/tests.rs#L528-L633), [source FRI expressions](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/fri.rs#L205-L280)",
+      "status": "changed",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.no_bciks_candidate_clears_97": {
+      "statement": "No admitted multiplicity makes the source BCIKS20 comparison expression clear 97 bits for all modeled rounds.",
+      "source": "[spend security configuration/test](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/tests.rs#L528-L633), [source FRI expressions](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/fri.rs#L205-L280)",
+      "status": "changed",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.bciks_batch_binds": {
+      "statement": "The degree635 batching fraction is the binding source BCIKS20 comparison term at m=3.",
+      "source": "[spend security configuration/test](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/tests.rs#L528-L633), [source FRI expressions](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/fri.rs#L205-L280)",
+      "status": "changed",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.bciks_optimum_exact": {
+      "statement": "Among all admitted multiplicities, m=3 minimizes the largest source BCIKS20 comparison term.",
+      "source": "[spend security configuration/test](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/tests.rs#L528-L633), [source FRI expressions](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/fri.rs#L205-L280)",
+      "status": "changed",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.credited_query_denominator": {
+      "statement": "For every m, adding 20 credited query-grinding bits multiplies the exact query denominator by 2^20.",
+      "source": "[spend security configuration/test](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/tests.rs#L528-L633), [source FRI expressions](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/fri.rs#L205-L280)",
+      "status": "changed",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.list_geometry_valid": {
+      "statement": "The separate ALI/DEEP list code has degree 256, domain 16384, m 9, agreement 2162, jet 75 and line-H 1925, and satisfies the exact DKT geometry guard.",
+      "source": "[source curve derivation](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/proximity.rs#L23-L113), [DKT26 Lemma 4.3 / Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)",
+      "status": "changed",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.source_list_size_conservative": {
+      "statement": "The finite m 9 list bound for the degree 256 code is at most the source list-size charge 76.",
+      "source": "[source curve derivation](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/proximity.rs#L23-L113), [DKT26 Lemma 4.3 / Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)",
+      "status": "changed",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.curve_interpolation_geometry": {
+      "statement": "All four m 9/m 128 folding and degree 635 batch witnesses satisfy base geometry and strict finite interpolation surplus.",
+      "source": "[source curve derivation](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/proximity.rs#L23-L113), [DKT26 Lemma 4.3 / Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)",
+      "status": "changed",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.curve_challenge_degree_ceilings": {
+      "statement": "The m 9 and m 128 degree 7/635 curve witnesses satisfy both exact integer H-ceiling inequalities, retaining curve degree inside the ceiling.",
+      "source": "[source curve derivation](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/proximity.rs#L23-L113), [DKT26 Lemma 4.3 / Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)",
+      "status": "changed",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.curve_dimension_surpluses": {
+      "statement": "The four variable-minus-equation counts for m 9/fold, m 9/batch, m 128/fold, m 128/batch are 45838170,4157294718,51537191647,4675150380014.",
+      "source": "[source curve derivation](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/proximity.rs#L23-L113), [DKT26 Lemma 4.3 / Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)",
+      "status": "changed",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.actual_agreement_covers_curve_threshold": {
+      "statement": "For each m 9/m 128 curve witness, the source nominal-rate agreement is at least the stricter finite threshold used by the certificate.",
+      "source": "[source curve derivation](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/proximity.rs#L23-L113), [DKT26 Lemma 4.3 / Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)",
+      "status": "changed",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.finite_curve_count_below_source_charge": {
+      "statement": "Each independently evaluated finite E_ord(H) count at the m 9/m 128 witnesses is strictly below the source ell*n^2*(2m+1)^3/(3D) charge.",
+      "source": "[source curve derivation](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/proximity.rs#L23-L113), [DKT26 Lemma 4.3 / Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)",
+      "status": "changed",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendSecurity.batch_line_H_has_no_surplus": {
+      "statement": "Reusing the m 9 line-H 1932 for the degree 635 opening batch supplies no strict interpolation dimension surplus.",
+      "source": "[source curve derivation](https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/proximity.rs#L23-L113), [DKT26 Lemma 4.3 / Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)",
+      "status": "changed",
+      "claim_level": "exact arithmetic for source round-by-round minimum; cryptographic applicability remains external"
+    },
+    "Tacit.SpendShape.current_query_and_sibling_caps": {
+      "source": "[shape dimensions, guards and encoded_len](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/shape.rs#L30-L179), [source 32-query constant](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/lib.rs#L733-L756)",
+      "statement": "The shared query count is 32; the four input sibling caps are 448 each and the fold caps are 352,256,192, all derived from that count and source heights.",
+      "status": "new"
+    },
+    "Tacit.SpendShape.fixed_field_elements_32_queries": {
+      "source": "[shape dimensions, guards and encoded_len](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/shape.rs#L30-L179), [source 32-query constant](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/lib.rs#L733-L756)",
+      "statement": "The source-shaped 32-query payload census has exactly 19,319 base-field elements, counting extension coordinates, salts, and every grinding witness, and excluding digest bytes.",
+      "status": "new"
+    },
+    "Tacit.SpendShape.fixed_round_counts": {
+      "statement": "Shape acceptance fixes four opening rounds and three FRI folds, roots and fold witnesses.",
+      "source": "[spend/src/shape.rs:72\u2013120](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/shape.rs#L72-L120)",
+      "status": "revalidated"
+    },
+    "Tacit.SpendShape.opened_dimensions": {
+      "statement": "Shape acceptance fixes trace width 254, fixed width 14, eight quotient chunks and five random openings.",
+      "source": "[spend/src/shape.rs:72\u2013120](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/shape.rs#L72-L120)",
+      "status": "revalidated"
+    },
+    "Tacit.SpendShape.unground_witnesses_zero": {
+      "statement": "Shape acceptance requires exactly zero batching, OOD and fold grinding witnesses.",
+      "source": "[spend/src/shape.rs:72\u2013120](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/shape.rs#L72-L120)",
+      "status": "revalidated"
+    },
+    "Tacit.SpendShape.degree_bits_fixed": {
+      "statement": "Shape acceptance fixes degree bits 8; this alone is not a proof of an underlying 128-row trace.",
+      "source": "[spend/src/shape.rs:72\u2013120](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/shape.rs#L72-L120)",
+      "status": "revalidated"
+    },
+    "Tacit.SpendShape.read_guard": {
+      "statement": "The transcribed read guard rejects trailing bytes and enforces canonical total size and shape.",
+      "source": "[spend/src/lib.rs:797\u2013805](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/lib.rs#L797-L805)",
+      "status": "revalidated"
+    },
+    "Tacit.SpendShape.sum_padding_zero": {
+      "statement": "Nonnegative component padding with zero total must be zero for every component.",
+      "source": "[spend/src/shape.rs:123\u2013171](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/shape.rs#L123-L171)",
+      "status": "revalidated"
+    },
+    "Tacit.SpendShape.read_unique_encoding": {
+      "statement": "The source\u2019s shape/length guard implies unique bytes for each full decoded proof value, conditional on the explicitly uninstantiated postcard accounting/uniqueness interface; metadata alone does not determine bytes.",
+      "source": "[spend/src/lib.rs:797\u2013805](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/lib.rs#L797-L805)",
+      "status": "revalidated"
+    }
+  },
+  "deleted": [
+    {
+      "name": "Tacit.SpendSecurity.current_report_clears_109",
+      "replaced_by": "Tacit.SpendSecurity.current_report_clears_113",
+      "reason": "Historical 30-query numerical name is replaced by its current 32-query certificate; Round 4 numerical report and map remain archived."
+    },
+    {
+      "name": "Tacit.SpendSecurity.current_report_fails_110",
+      "replaced_by": "Tacit.SpendSecurity.current_report_fails_114",
+      "reason": "Historical 30-query numerical name is replaced by its current 32-query certificate; Round 4 numerical report and map remain archived."
+    },
+    {
+      "name": "Tacit.SpendSecurity.no_candidate_clears_110",
+      "replaced_by": "Tacit.SpendSecurity.no_candidate_clears_114",
+      "reason": "Historical 30-query numerical name is replaced by its current 32-query certificate; Round 4 numerical report and map remain archived."
+    },
+    {
+      "name": "Tacit.SpendSecurity.zero_credit_report_clears_89",
+      "replaced_by": "Tacit.SpendSecurity.zero_credit_report_clears_95",
+      "reason": "Historical 30-query numerical name is replaced by its current 32-query certificate; Round 4 numerical report and map remain archived."
+    },
+    {
+      "name": "Tacit.SpendSecurity.no_zero_credit_candidate_clears_90",
+      "replaced_by": "Tacit.SpendSecurity.no_zero_credit_candidate_clears_96",
+      "reason": "Historical 30-query numerical name is replaced by its current 32-query certificate; Round 4 numerical report and map remain archived."
+    }
+  ],
+  "revalidated_unchanged_modules": {
+    "SpendEncoding": {
+      "theorem_count": 11,
+      "reason": "Generic codec/public-decoder proof text is unchanged; targeted build and transitive axiom audit pass. Query-dependent layout is instantiated through current SpendShape."
+    },
+    "ByteCodec": {
+      "theorem_count": 24,
+      "reason": "Generic codec/public-decoder proof text is unchanged; targeted build and transitive axiom audit pass. Query-dependent layout is instantiated through current SpendShape."
+    },
+    "SpendByteCodec": {
+      "theorem_count": 16,
+      "reason": "Generic codec/public-decoder proof text is unchanged; targeted build and transitive axiom audit pass. Query-dependent layout is instantiated through current SpendShape."
+    },
+    "SpendByteParser": {
+      "theorem_count": 9,
+      "reason": "Generic codec/public-decoder proof text is unchanged; targeted build and transitive axiom audit pass. Query-dependent layout is instantiated through current SpendShape."
+    }
+  },
+  "current_results": {
+    "queries": 32,
+    "dkt26_credit20": {
+      "m": 9,
+      "floor": 113
+    },
+    "dkt26_zero_credit_fixed_m9": {
+      "m": 9,
+      "floor": 93,
+      "reoptimized": false
+    },
+    "dkt26_zero_credit_reoptimized": {
+      "m": 128,
+      "floor": 95,
+      "reoptimized": true
+    },
+    "bciks20_credit20": {
+      "m": 3,
+      "floor": 96
+    },
+    "base_field_elements": 19319,
+    "sibling_caps": [
+      448,
+      448,
+      448,
+      448,
+      352,
+      256,
+      192
+    ],
+    "synthetic_encoded_length_endpoints": [
+      78831,
+      161782
+    ]
+  },
+  "historical": {
+    "round4_spend_report": "validation/round4-spend-security.json",
+    "round4_codec_report": "validation/round4-codec-differential.json",
+    "unchanged": true,
+    "round4_queries": 30,
+    "round4_credit20_floor": 109,
+    "round4_reoptimized_zero_credit_floor": 89
+  },
+  "artifacts": [
+    "validation/round5-spend-security.json",
+    "validation/round5-spend-source-shape.json",
+    "validation/round5-spend-probe-rust.log",
+    "validation/round5-spend-lean-build.log",
+    "validation/round5-spend-axioms.txt",
+    "validation/round5-spend-theorems.json",
+    "validation/round5-relation-binding.json",
+    "validation/round5-codec-differential.json",
+    "validation/round5-codec-runtime.log",
+    "validation/round5-codec-lean.log",
+    "validation/round5-spend-historical-guard.log",
+    "validation/round5-relation-portability.json"
+  ],
+  "boundaries": [
+    "No whole-protocol sum bound: source report takes a minimum across separately charged rounds.",
+    "No quantum security claim or cryptographic Fiat-Shamir/grinding reduction.",
+    "DKT26 coding theorem and ALI/DEEP applicability remain external.",
+    "Exact relation hash is an executable Python/Rust source check, not a formal SHA-256 theorem.",
+    "Codec differential cases are synthetic containers; no cryptographic proof validity or complete Rust/Serde refinement.",
+    "Synthetic maximum 161782 bytes is a shape cap endpoint, not an honest-proof measurement or an EVM transaction-size guarantee."
+  ],
+  "report": "ROUND5_SPEND_SECURITY.md",
+  "relation_binding_checks": {
+    "binding_negative_cases": 7,
+    "artifact_pins": [
+      "sp1.relation_id",
+      "ziren.relation_id"
+    ],
+    "required_evidence": "frozen current_tacit plus hardcoded reviewed SHA256 and matching source-lock entries",
+    "additional_checkout_evidence": "frozen Git-object byte equality when locally available; explicit unavailable_shallow_checkout otherwise",
+    "standalone_gate_negative_cases": 3,
+    "portability_environments": [
+      "standalone_without_git",
+      "shallow_without_frozen_object"
+    ],
+    "unexpected_git_read_failure_rejected": true
+  }
+}

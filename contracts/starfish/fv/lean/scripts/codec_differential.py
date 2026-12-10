@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare Lean bytes with actual pinned Postcard / Monty31 / spend Serde.
+"""Round 5: compare Lean bytes with frozen 32-query spend Serde.
 
 The integer corpus exhausts all zero-, one- and two-byte inputs for both u32
 and u64, then adds longer boundary, suffix, overlong, truncation and overflow
@@ -18,6 +18,8 @@ import random
 import shutil
 import subprocess
 import tempfile
+
+from round5_relation_binding import FROZEN_TACIT_COMMIT, run_check as relation_binding
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parents[3]
@@ -41,7 +43,7 @@ def varint(n):
     return bytes(out)
 
 
-def corpus():
+def corpus(caps):
     rows = []
     integers = {0,1,2,126,127,128,129,255,256,16383,16384}
     for bit in (21,28,32,35,42,49,56,63,64):
@@ -72,7 +74,6 @@ def corpus():
         monty.add(data+b"\x00")
         monty.add(data+b"\xff\x7e")
     rows.extend("monty|"+data.hex() for data in sorted(monty,key=lambda b:(len(b),b)))
-    caps = [420,420,420,420,330,240,180]
     counts = [[0]*7,[1]*7,[127]*7,[128]*7,caps]
     for index in range(7):
         count = [0]*7
@@ -95,9 +96,21 @@ def main():
     # Keep all generated build output under Lake's ignored build directory.
     env["CARGO_TARGET_DIR"] = str(ROOT / ".lake/round4-codec-target")
     command = [cargo,"run","--locked","--release","--manifest-path",str(HARNESS/"Cargo.toml")]
-    rows = corpus()
+    binding = relation_binding()
+    config_run = subprocess.run(command,input="config\n",text=True,capture_output=True,env=env)
+    if config_run.returncode:
+        (ROOT/"validation/round5-codec-runtime.log").write_text(config_run.stderr)
+        raise SystemExit(config_run.stderr)
+    kind,query_count,input_rounds,log_lde,round_heights = config_run.stdout.strip().split("|")
+    assert kind == "config"
+    query_count,input_rounds,log_lde = map(int,(query_count,input_rounds,log_lde))
+    round_heights = list(map(int,round_heights.split(",")))
+    assert query_count == binding["constants"]["NUM_QUERIES"] == 32
+    caps = [query_count*log_lde]*input_rounds + [query_count*h for h in round_heights]
+    assert caps == [448,448,448,448,352,256,192]
+    rows = corpus(caps)
     result = subprocess.run(command,input="\n".join(rows)+"\n",text=True,capture_output=True,env=env)
-    (ROOT/"validation/round4-codec-runtime.log").write_text("RUN: "+" ".join(command)+"\n"+result.stderr+f"\nEXIT: {result.returncode}\n")
+    (ROOT/"validation/round5-codec-runtime.log").write_text("RUN: "+" ".join(command)+"\nCONFIG:\n"+config_run.stdout+config_run.stderr+"\nCORPUS:\n"+result.stderr+f"\nEXIT: {result.returncode}\n")
     if result.returncode:
         raise SystemExit(result.stderr)
     rust = result.stdout.splitlines()
@@ -105,10 +118,11 @@ def main():
     lean_inputs,expected,shapes = [],[],[]
     for request,response in zip(rows,rust):
         if request.startswith("shape|"):
-            _,counts,length,data = response.split("|")
+            _,counts,length,fields,data = response.split("|")
             lean_inputs.append(response)
-            expected.append(f"shape|{counts}|{length}|OK32+64")
-            shapes.append(dict(siblings=list(map(int,counts.split(","))),bytes=int(length),
+            expected.append(f"shape|{counts}|{length}|{fields}|OK32+64")
+            assert int(fields) == 19319
+            shapes.append(dict(siblings=list(map(int,counts.split(","))),bytes=int(length),base_field_elements=int(fields),
                 payload_sha256=hashlib.sha256(bytes.fromhex(data)).hexdigest(),seed=int(request.split("|")[2])))
         else:
             lean_inputs.append(request)
@@ -118,7 +132,7 @@ def main():
         input_file.write_text("\n".join(lean_inputs)+"\n")
         lean_command = [lake,"env","lean","--run","scripts/CodecVectors.lean",str(input_file)]
         lean_result = subprocess.run(lean_command,cwd=ROOT,text=True,capture_output=True,env=env)
-    (ROOT/"validation/round4-codec-lean.log").write_text("RUN: lake env lean --run scripts/CodecVectors.lean <temporary vector file>\n"+lean_result.stderr+f"EXIT: {lean_result.returncode}\n")
+    (ROOT/"validation/round5-codec-lean.log").write_text("RUN: lake env lean --run scripts/CodecVectors.lean <temporary vector file>\n"+lean_result.stderr+f"EXIT: {lean_result.returncode}\n")
     if lean_result.returncode:
         raise SystemExit(lean_result.stderr[:4000]+lean_result.stdout[-2000:])
     lean = lean_result.stdout.splitlines()
@@ -142,9 +156,10 @@ def main():
     for path in ["src/de/deserializer.rs","src/ser/serializer.rs","src/varint.rs"]:
         external["postcard/"+path] = digest(postcard/path)
     counts = dict(Counter(row.split("|")[0] for row in rows))
-    source_lock = json.loads((ROOT/"source-lock.json").read_text())
     report = dict(
-        schema_version=1,source_commit=source_lock["current_tacit"],
+        schema_version=2,source_commit=FROZEN_TACIT_COMMIT,
+        query_count=query_count,sibling_caps=caps,base_field_elements=19319,
+        historical_round4_artifact="validation/round4-codec-differential.json",
         plonky3_commit="0d803737b681774186cd283b1fd2d8e493655c82",postcard_version="1.2.0",
         postcard_crate_sha256="5431b3dcfdf6d1985c87d11f267a171c0dec0a8cd544c6727b747d36365f1fca",
         serde_version=packages["serde"]["version"],rustc=subprocess.check_output([tool("rustc"),"--version"],text=True).strip(),
@@ -156,7 +171,9 @@ def main():
         expected_output_sha256=hashlib.sha256(("\n".join(expected)+"\n").encode()).hexdigest(),
         lean_output_sha256=hashlib.sha256(lean_result.stdout.encode()).hexdigest(),
         scope="Finite execution evidence: actual pinned Postcard and Monty31 primitives, canonical full Proof<Config> Serde plus actual shape::holds/encoded_len/read, and Lean full-payload parser in 32- and 64-bit modes. Canonical full values are synthetic shape-conforming containers; no cryptographic validity or proof verification. The universal Rust/Serde-to-Lean refinement and allocation behavior remain unproved.")
-    (ROOT/"validation/round4-codec-differential.json").write_text(json.dumps(report,indent=2)+"\n")
+    assert min(v["bytes"] for v in shapes) == 78831
+    assert max(v["bytes"] for v in shapes) == 161782
+    (ROOT/"validation/round5-codec-differential.json").write_text(json.dumps(report,indent=2)+"\n")
     if mismatches:
         raise SystemExit(f"FAIL: {len(mismatches)} differing codec records: {mismatches[:5]}")
     print(f"PASS: {len(rows)} codec comparisons; {counts}; {report['full_value_bytes']} full-payload bytes; no mismatches.")

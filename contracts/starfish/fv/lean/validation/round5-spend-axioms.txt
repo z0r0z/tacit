@@ -1,0 +1,103 @@
+'Tacit.SpendShape.current_query_and_sibling_caps' does not depend on any axioms
+'Tacit.SpendShape.fixed_field_elements_32_queries' does not depend on any axioms
+'Tacit.SpendShape.fixed_round_counts' depends on axioms: [propext]
+'Tacit.SpendShape.opened_dimensions' depends on axioms: [propext]
+'Tacit.SpendShape.unground_witnesses_zero' depends on axioms: [propext]
+'Tacit.SpendShape.degree_bits_fixed' depends on axioms: [propext]
+'Tacit.SpendShape.read_guard' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendShape.sum_padding_zero' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendShape.read_unique_encoding' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendSecurity.query_count_matches_shape' does not depend on any axioms
+'Tacit.SpendSecurity.pinned_opening_count' does not depend on any axioms
+'Tacit.SpendSecurity.hiding_height_and_rate' does not depend on any axioms
+'Tacit.SpendSecurity.conservative_field_cardinality' does not depend on any axioms
+'Tacit.SpendSecurity.chunked_deep_factor' does not depend on any axioms
+'Tacit.SpendSecurity.candidate_range_exact' does not depend on any axioms
+'Tacit.SpendSecurity.candidates_satisfy_geometry' does not depend on any axioms
+'Tacit.SpendSecurity.current_report_clears_113' does not depend on any axioms
+'Tacit.SpendSecurity.current_report_fails_114' does not depend on any axioms
+'Tacit.SpendSecurity.no_candidate_clears_114' does not depend on any axioms
+'Tacit.SpendSecurity.current_report_query_binds' does not depend on any axioms
+'Tacit.SpendSecurity.current_optimum_exact' does not depend on any axioms
+'Tacit.SpendSecurity.current_term_floors' does not depend on any axioms
+'Tacit.SpendSecurity.zero_credit_report_clears_95' does not depend on any axioms
+'Tacit.SpendSecurity.no_zero_credit_candidate_clears_96' does not depend on any axioms
+'Tacit.SpendSecurity.fixed_credited_optimum_without_credit_clears_93' does not depend on any axioms
+'Tacit.SpendSecurity.fixed_credited_optimum_without_credit_fails_94' does not depend on any axioms
+'Tacit.SpendSecurity.fixed_credited_optimum_without_credit_query_binds' does not depend on any axioms
+'Tacit.SpendSecurity.zero_credit_term_floors' does not depend on any axioms
+'Tacit.SpendSecurity.zero_credit_query_binds' does not depend on any axioms
+'Tacit.SpendSecurity.zero_credit_optimum_exact' does not depend on any axioms
+'Tacit.SpendSecurity.bciks_report_clears_96' does not depend on any axioms
+'Tacit.SpendSecurity.no_bciks_candidate_clears_97' does not depend on any axioms
+'Tacit.SpendSecurity.bciks_batch_binds' does not depend on any axioms
+'Tacit.SpendSecurity.bciks_optimum_exact' does not depend on any axioms
+'Tacit.SpendSecurity.credited_query_denominator' depends on axioms: [propext]
+'Tacit.SpendSecurity.list_geometry_valid' does not depend on any axioms
+'Tacit.SpendSecurity.source_list_size_conservative' does not depend on any axioms
+'Tacit.SpendSecurity.curve_interpolation_geometry' does not depend on any axioms
+'Tacit.SpendSecurity.curve_challenge_degree_ceilings' does not depend on any axioms
+'Tacit.SpendSecurity.curve_dimension_surpluses' does not depend on any axioms
+'Tacit.SpendSecurity.actual_agreement_covers_curve_threshold' does not depend on any axioms
+'Tacit.SpendSecurity.finite_curve_count_below_source_charge' does not depend on any axioms
+'Tacit.SpendSecurity.batch_line_H_has_no_surplus' does not depend on any axioms
+'Tacit.SpendEncoding.digest_rejects_noncanonical' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendEncoding.digest_word_roundtrip' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendEncoding.word_digest_roundtrip' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendEncoding.wordOf_injective' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendEncoding.value_rejects_high_lane' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendEncoding.value_word_roundtrip' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendEncoding.decoded_value_limbs' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.SpendEncoding.decoded_digest_canonical' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.SpendEncoding.statement_publics_canonical' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.SpendEncoding.public_values_length' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.SpendEncoding.decoded_eval_conserves_value' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.ByteCodec.varint_nonempty' depends on axioms: [propext]
+'Tacit.ByteCodec.encodeVar_length' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.encodeVar_decodes' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.varint_minimum_unique' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.varint_minimum' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.varint_canonical_of_length' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.scanVar_sound' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.scanVar_complete' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.scanVar_roundtrip' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.unterminated_rejected' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.readUnsigned_sound' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.scan_empty_rejected' does not depend on any axioms
+'Tacit.ByteCodec.scan_no_fuel_rejected' does not depend on any axioms
+'Tacit.ByteCodec.read_overflow_rejected' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.atom_minimum_unique' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.parsed_minimum' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.parsed_unique_of_length' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.canonical_parses' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.parsed_append' depends on axioms: [propext]
+'Tacit.ByteCodec.parsed_length_accounting' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.monty_roundtrip' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.accepted_monty_canonical' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.ByteCodec.monty_rejects_alias' depends on axioms: [propext, Quot.sound]
+'Tacit.ByteCodec.monty_rejects_wrong_width' depends on axioms: [propext]
+'Tacit.SpendByteCodec.layoutLen_append' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.layoutLen_repeat' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.layoutLen_vector' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.layoutLen_rawVector' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.layoutLen_joined' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.fits_length' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.payload_length' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.multiproof_layout_length' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.spend_layout_length' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.canonical_size' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.accepted_wire_unique' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.canonical_wire_parses' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.canonical_wire_accepted' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.accepted_slice_unique' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.extra_bytes_rejected' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteCodec.accepted_wire_injective' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteParser.readItem_sound' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteParser.readLayout_sound' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteParser.readItem_roundtrip' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteParser.readLayout_roundtrip' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteParser.encode_injective_for_layout' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteParser.accepted_parser_canonical' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteParser.raw_truncation_rejected' depends on axioms: [propext, Quot.sound]
+'Tacit.SpendByteParser.tag_mismatch_rejected' depends on axioms: [propext]
+'Tacit.SpendByteParser.count_mismatch_rejected' depends on axioms: [propext]

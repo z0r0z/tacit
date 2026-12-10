@@ -1,46 +1,20 @@
-# Round-four agent handoff
+# Round-five agent handoff
 
-## Delivery and source prerequisite
+## Delivery and exact prerequisite
 
-This is the concrete review package for the
-[round-four brief](https://gist.github.com/z0r0z/2ebed094755667097073aecc7bc4b397):
-**760 kernel-checked theorem declarations, 174 more than the merged
-round-three baseline**. The review-bundle prerequisite is
-**`f818d3562ad6d63bdcda027eb569a26e15e5c780`**, and the branch is
-**`proof/lean-round4-2026-12-09`**. The accompanying top-level `DELIVERY.json`
-identifies the exact deliverable commit and tree, avoiding a self-referential
-commit ID inside this file.
+This package completes the requested model review and source repin for the ten drifted files after `4d812ae55`. It is based on **`8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45`**, the reviewed `starfish-spec` snapshot, and uses local branch **`proof/lean-round5-2026-12-10`**. The accompanying top-level `DELIVERY.json` records the actual deliverable commit and tree without embedding a self-referential commit ID here.
 
-**This is not the final-release repin requested in M2.** The brief says the
-final pin commit will be named after the key-map/pin regeneration. It has not
-been supplied. The native stripe-cap/shape-enumeration output and raw
-Halmos/Kontrol result artifacts are also absent. All three remain explicit
-external gates; the review package is usable now without claiming those
-gates passed.
+The final development has **833 kernel-checked theorem declarations**. It starts from a 760-declaration baseline, including the 17 upstream cost/refund additions, and updates the changed source interfaces with new or revised results. Obsolete freeze/security names are retired explicitly in the domain maps and reports. All 35 local source inputs were compared with the reviewed Git bytes: exactly ten hashes changed and 25 did not. All 46 external inputs retain their own immutable revisions.
 
-The reviewed PR update from the brief's `bb9cc015b` to `f818d35` changes only
-two security documents. Previously reviewed production-source bytes are
-unchanged. Ziren accounting remains
-`6a9a8f27af5573394a4ee6965e16056d7e473a7d`, introduced in
-`16fd2fe734f8d172569ebe6baaa8df52258b671a`. All 81 locked inputs have hashes;
-the source lock records `final_pin_commit: null` and finality false.
+## Import and validate
 
-The changes are in `contracts/starfish/fv/lean/`, its CI workflow,
-`programs/pins.sh`, and the new `programs/check-entry-code.py`. Contracts,
-production Rust logic, parameters and existing pin values are unchanged.
-Read `README.md`, `AXIOMS.md`, `FINDINGS.md`, `REMAINING.md`, and the seven
-`ROUND4_*.md` domain reports. The README contains all 760 theorem statements
-in plain English with source/paper links.
-
-## Import the bundle
-
-From an existing Tacit clone containing the exact prerequisite commit:
+Use an existing Tacit clone containing the exact prerequisite commit:
 
 ```sh
-git bundle verify ../tacit-v2-lean-round4.bundle
-git fetch ../tacit-v2-lean-round4.bundle \
-  refs/heads/proof/lean-round4-2026-12-09:refs/heads/proof/lean-round4-2026-12-09
-git switch proof/lean-round4-2026-12-09
+git bundle verify ../tacit-v2-lean-round5.bundle
+git fetch ../tacit-v2-lean-round5.bundle \
+  refs/heads/proof/lean-round5-2026-12-10:refs/heads/proof/lean-round5-2026-12-10
+git switch proof/lean-round5-2026-12-10
 cd contracts/starfish/fv/lean
 python3 scripts/setup_symbolic.py
 python3 scripts/setup_pin_checker.py
@@ -49,76 +23,47 @@ python3 scripts/validate.py --clean --fetch-external \
   --cast "$PWD/.cache/tools/cast-v1.10.1"
 ```
 
-Use another local branch name if this one already contains unrelated work;
-no forced checkout/reset is required. The bundle contains the round-four
-change relative to the reviewed prerequisite, not all upstream history.
-The ZIP contains the proof project, actual validation evidence, local source
-inputs and focused crates, the two pinned Solady files/licenses, updated pin
-tools, CI workflow, input brief and artifact manifest in the same relative
-layout. It excludes compiler binaries, dependency caches and build outputs.
+Use another destination branch name if that branch already contains unrelated work. The bundle contains this round’s changes relative to the prerequisite, not all upstream history. The ZIP preserves the repository layout for the proof project, local source inputs, focused block/spend/vendor crates, pin tools, pinned Solady files/licenses, CI workflow, validation evidence and manifest. Compiler binaries, dependency caches and build outputs are excluded.
 
-Lean 4.19.0 uses bundled `Std` only. Full validation also uses Rust 1.100.1,
-Python 3, solc 0.8.39, Solady v0.1.26 and Foundry cast v1.10.1. Setup helpers
-support Linux x86-64; supply native tools on other platforms. Immutable
-source/Cargo downloads may be needed. The Lean-only build is offline after
-the toolchain is installed. A successful local run does not assert a hosted
-CI run or a symbolic solver result.
+Tools are Lean 4.19.0, Rust 1.100.1, Python 3, solc 0.8.39, Solady v0.1.26 and Foundry cast 1.10.1. Setup helpers support Linux x86-64. The full validation may download immutable dependencies; the Lean build is offline after installation. A local validation pass is not a hosted CI or symbolic solver result.
 
-## Results to preserve
+## Changes to preserve
 
-| Area | Checked result | Boundary to keep |
+| Area | Current model/evidence | Boundary |
 |---|---|---|
-| Settlement | Viable continuation survives arbitrary finite interference; an existential remaining-step completion and eventual verification under explicit fairness are proved. | Policy closure for all accepted intermediate outputs, continuation availability, local key binding, fixed execution and fairness need production instantiation. Replay refusal is per attempt. |
-| Private geometry | All 16 source fold charges conservatively cover direct row geometry; final mix really has K59, and source K58 is conservative at this pin. | The paper's coding/interleaving results and protocol application remain external. |
-| Query margin | K545, n=2^20, q23 has 112.009569657… bits and an exact 112.0095–112.0096 enclosure. | Hypothetical K546 fails 112; no such source error was found. General f64 refinement remains open. |
-| Stripes | Sum of per-round padded-area shifts, registry certificate infrastructure and cap batching floors 116/117/120/113/114 are proved. | Actual registry, completeness/area authentication and new native guard are pending; only zk enforcement is observed. |
-| Codec | Concrete scanner/Montgomery/layout/parser results and derived accounting laws; 133,084 actual-source comparisons pass. | Supplied metadata, raw-payload-to-metadata consistency and full field-validation composition remain before Rust acceptance equivalence. |
-| Spend | Source DKT floor 109 with 20 query-grinding credit bits; zero-credit floor 89; explicit higher-degree curve witnesses. | Minimum-of-terms arithmetic, not whole-protocol error or grinding/quantum security. |
-| Runtime pin | Exact supplied runtime Keccak comparison passes for the 13,338-byte current fixture; 13 positive/rejection cases pass. | File equality does not establish final release, deployment, application key or codePins identity. |
-| Symbolic checks | All 15 specs map to existing Lean statements and bounded harness behaviors; production-import harnesses compile. | No supplied/reviewed runner logs, hence zero solver-result discharges. |
+| Deposit record and pool intake | Original funding remains in the authenticated record; rounded-up share cost enters the pool; the difference is the refund. Existing rate proofs remain valid. | Source arithmetic and guarded projections; full parser/hash/guest/EVM refinement remains. |
+| Land accounting | Full pending funding is consumed, cost becomes in-chain backing, refund becomes the named recipient’s owed credit, with explicit UNIT scaling and rollback. | Storage/authentication, checked-machine and exact-token correspondence remain named premises. |
+| Early reclaim | Current/previous caps apply to share cost and preserve the one-hour transition boundary. | Record, asset, time and token inputs must match actual storage. |
+| Freeze | The current queued head’s age controls eligibility. A recent landing alone does not restart its clock. Advancing to a younger head can change eligibility. | Eligibility does not imply transaction submission, authentication success or scheduling fairness. |
+| Bind commitment | Chain ID is included in the preimage and commitment lookup. | Preimage distinction and explicit pairwise noncollision; no global Keccak injectivity. |
+| Spend/codec | Query count is 32 throughout. Actual relation description, literal and pin agree; the corpus uses current shape bounds. | No valid-proof generation or full accepted-language equivalence is claimed. |
+| Wallet | Only signature-root documentation changes; non-doc-comment bytes match the prior file. | Correct v2 message selection and key secrecy remain external. |
+| Pins | All requested source hashes are current; runtime fixture equality is checked using Ethereum Keccak. | Observed pins do not establish independent generation or deployed identity. |
 
-The source framework has no `StateRecorded` event. Recovery from such an
-event belongs to the separately generated entry and needs final-artifact
-correspondence. Arbitrary-history financial and builder results from round
-three remain available with their exact-token, authentication and
-representation assumptions.
+The numeric spend results distinguish three questions: with 20 query-grinding credit bits, the DKT26 list-decoding optimum has floor 113 at m9; removing credit at that same m gives floor 93; reoptimizing with zero credit gives floor 95 at m128. The BCIKS20 comparison remains floor 96. These are minimum-of-terms arithmetic results, not whole-protocol or quantum-security figures.
 
-## Validation and claim levels
+## Read these files first
 
-`validation/verification.log` retains the clean aggregate build, all-theorem
-axiom audit, complete documentation mapping, all source hashes, inherited and
-new executable comparisons, real spend AIR probe/tests, compiler checks,
-runtime-pin cases and exact 15-spec mapping check. Per-domain logs provide
-inputs and detail. The symbolic and shape statuses remain visibly pending;
-synthetic checker cases do not count as production shapes.
+- `README.md`: current overview and complete theorem index.
+- `ROUND5_BLOCK.md`: source effects, record/funding split and finite Rust comparison.
+- `ROUND5_CONTRACT.md`: cost/refund accounting, reclaim, freeze and bind interfaces.
+- `ROUND5_SPEND_SECURITY.md`: query/relation/codec change, exact accounting and optimization conventions.
+- `ROUND5_SOURCE_STATUS.md`: every drift classification and artifact scope.
+- `ROUND5_SYMBOLIC.md`: 21 current specifications and their exact limits.
+- `AXIOMS.md`, `LIMITATIONS.md`, `FINDINGS.md`, `REMAINING.md`: logical premises, implementation boundaries and retained open work.
 
-The only permitted logical foundations are `propext`, `Classical.choice` and
-`Quot.sound`. There are zero project-defined axioms and no proof holes. The
-bundle import is separately checked in an isolated repository containing its
-prerequisite, and the imported tree is compared with the deliverable tree.
-The archive carries a file manifest; external checksums identify the bundle,
-ZIP and handoff files.
+`validation/round5-source-review.json` holds the ten before/after hashes and the 25 unchanged paths. Current theorem and axiom inventories are `validation/theorems.json` and `validation/axioms.txt`. `validation/verification.log` records the clean aggregate run and actual command exits. New per-domain JSON/logs retain the current source hashes and comparisons. Historical round-four numerical and symbolic artifacts keep their original input meanings.
 
-L0 means mathematical models/arithmetic; L1 Rust/circuit correspondence;
-L2 Solidity correspondence; L3 cryptographic reductions; L4 quantum
-extraction/composition. All improvements are scoped slices. No final
-production verification, complete paper formalization, end-to-end protocol
-soundness or quantum security is claimed.
+## Revision and evidence boundaries
 
-## Next integration work
+The mathematical Ziren accounting/geometry/cap inputs remain **`6a9a8f27af5573394a4ee6965e16056d7e473a7d`**, introduced by `16fd2fe734f8d172569ebe6baaa8df52258b671a`. The observed host/artifact revision is instead **`df22272f0501ff5e83c33a3bcafbd308f2cea8c8`**. The source lock records both purposes; this pass does not transfer historical certificates to the newer build merely by updating hashes.
 
-1. Supply the explicitly named final pin commit and final build/key-map/plan
-   outputs. Review its affected source before repinning. Run the existing
-   `ziren-entry` application/recursion binding check and new `ziren-entry-code`
-   check on its exact runtime, then regenerate the bundle against that base.
-2. Supply the native cap patch and unedited shape enumeration at full pins.
-   Use `round4-stripe-shapes.schema.json` and the checker to certify the actual
-   round vectors; establish enumeration completeness and runtime-area
-   authentication separately. A missing registry exits 2, deliberately.
-3. Attach unedited Halmos/Kontrol commands, versions, source/harness hashes,
-   coverage settings and all 15 outcomes. Review each row of
-   `round4-symbolic-map.json` under the precise limits in `ROUND4_SYMBOLIC.md`.
-4. Connect payload atoms to decoded proof metadata and compose field validity,
-   then continue the complete block state/output and contract authentication
-   refinements in `REMAINING.md`. Complete the current event ledger and
-   cryptographic reductions before promoting any protocol-level bit claim.
+The source repin is complete. `final_pin_commit` remains null and release finality remains false because independent final build/key-map/plan correspondence and deployment identity were not supplied or established. Actual shape enumeration and native-cap correspondence remain open. Both current symbolic harnesses compile and all 21 specifications map to Lean statements, but no raw Halmos/Kontrol results were reviewed: **zero solver-result discharges**.
+
+The only permitted logical foundations are `propext`, `Classical.choice` and `Quot.sound`. There are no project-defined axioms or proof holes. Source hashing and finite tests are correspondence evidence; they do not change the theorem premises or complete L1–L4.
+
+## Integration checks
+
+The bundle is verified and imported into an isolated repository containing the exact prerequisite, and its commit/tree is compared with the deliverable. The ZIP carries a per-file SHA-256 manifest and a `DELIVERY.json` describing its base and scope. External checksums identify the bundle, ZIP, handoff and validation log.
+
+Apply these proof/validation changes to the reviewed base, rerun the validator, and review any later source drift before repinning again. A future release pass must bind its final source, keys, runtime and stage plan, then review actual solver/shape evidence with the precise source, compiler and runner provenance. The remaining full Rust/EVM and cryptographic obligations are listed in `REMAINING.md`.

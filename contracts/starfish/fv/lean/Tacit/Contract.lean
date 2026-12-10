@@ -2,7 +2,7 @@ import Std
 
 /-!
 Hand-written successful-transition model of TacitBlocksV2.sol at
-d26310b301a38dbaf3d936671218566ec77bcf45. All amounts in this module are
+8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45. All amounts in this module are
 BASE TOKEN UNITS: multiply the source's inChain/pendingIn by UNIT.
 No EVM, external-token, verifier, timestamp-cast or byte-encoding refinement
 is claimed. See the accompanying README/AXIOMS.md and validation notes.
@@ -64,11 +64,12 @@ inductive Step : State → Event → State → Prop
       Step s (.deposit n) { s with book := { s.book with
         cash := s.book.cash + n, pending := s.book.pending + n,
         deposited := s.book.deposited + n } }
+  /-- Exact-cost special case; current overfunded land uses `landRefund`. -/
   | land (s : State) (n rest : Nat) (live : s.frozen = false)
       (enough : s.book.pending = n + rest) :
       Step s (.land n) { s with book := { s.book with
         pending := rest, chain := s.book.chain + n } }
-  /-- A landed deposit (TacitBlocksV2.sol:963-972): of its `taken + back`
+  /-- A landed deposit (TacitBlocksV2.sol:956-980): of its `taken + back`
       pending, the pool's `taken` (`Pool::cost`) moves to the chain and the
       `back` is credited to the refund address's `owed`, as an exit's payout. -/
   | landRefund (s : State) (taken back rest : Nat) (live : s.frozen = false)
@@ -127,7 +128,7 @@ theorem reachable_accounting {s : State} (h : Reachable s) : Accounting s := by
 theorem reachable_solvency {s : State} (h : Reachable s) : Solvent s :=
   accounting_implies_solvency (reachable_accounting h)
 
-/-- All normal/migration/exodus exit credits, including already withdrawn ones,
+/-- All normal/migration/exodus and deposit-refund credits, including withdrawn ones,
     never exceed deposits. Donations do not mint additional chain credit. -/
 theorem exits_never_exceed_deposits {s : State} (h : Reachable s) :
     s.book.exited ≤ s.book.deposited := by
@@ -282,10 +283,6 @@ theorem bindRun_honours_earliest (initial : Binding) (reveals : List Binding)
         omega
       · exact ih (keepEarliest initial first) hrest
 
-end Tacit.Contract
-
-namespace Tacit.Contract
-
 /-- A landed deposit with a refund keeps escrow solvent and accounted, and
 moves exactly `taken + back` out of pending: nothing paid is created or lost. -/
 theorem landRefund_moves_exactly_paid {s t : State} {taken back : Nat}
@@ -295,5 +292,20 @@ theorem landRefund_moves_exactly_paid {s t : State} {taken back : Nat}
   cases h
   simp only
   omega
+
+/-- Owed refunds are liabilities, not an external transfer at landing. -/
+theorem landRefund_no_external_payment {s t : State} {taken back : Nat}
+    (h : Step s (.landRefund taken back) t) :
+    t.book.cash = s.book.cash ∧ t.book.withdrawn = s.book.withdrawn ∧
+    t.book.refunded = s.book.refunded := by
+  cases h
+  simp
+
+theorem landRefund_credits_exact_excess {s t : State} {taken back : Nat}
+    (h : Step s (.landRefund taken back) t) :
+    t.book.owed = s.book.owed + back ∧
+    t.book.chain = s.book.chain + taken ∧
+    t.book.pending + taken + back = s.book.pending := by
+  cases h <;> simp_all <;> omega
 
 end Tacit.Contract

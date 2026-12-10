@@ -1,0 +1,33 @@
+{
+  "status": "pass",
+  "source_commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
+  "clean_build": true,
+  "validator_stages": 25,
+  "nested_rust_test_commands": 4,
+  "total_reported_commands": 29,
+  "all_validator_stage_exit_codes_zero": true,
+  "verification_log_sha256": "d4054241953be3dd56ee43fa5aa2cd7a0b83e16d4dc35e780309de22050653fd",
+  "theorems": 833,
+  "custom_axioms": 0,
+  "logical_axioms": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "source_inputs": 81,
+  "local_source_inputs": 35,
+  "external_source_inputs": 46,
+  "changed_local_inputs": 10,
+  "unchanged_local_inputs": 25,
+  "pricing_comparisons": 156751,
+  "deposit_effects_cases": 1575,
+  "selector_cases": 863,
+  "codec_comparisons": 133084,
+  "codec_full_payload_bytes": 2650964,
+  "relation_negative_cases": 7,
+  "entry_pin_cases": 13,
+  "entry_runtime_bytes": 15452,
+  "current_symbolic_specifications": 21,
+  "symbolic_runner_results_reviewed": 0,
+  "scope": "Aggregate clean validation evidence; finite comparisons and compiler checks retain their documented limits. No deployment, final-build, EVM execution or symbolic runner proof is claimed."
+}

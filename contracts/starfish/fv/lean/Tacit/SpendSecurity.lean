@@ -1,4 +1,5 @@
 import Tacit.DKT26
+import Tacit.SpendShape
 
 /-!
 # Exact arithmetic for the pinned forced-spend security report
@@ -16,7 +17,7 @@ degree H. Four finite H witnesses below check that premise explicitly.
 
 The coding-theory results of DKT26, the ALI/DEEP reduction, commitments,
 uniformity and grinding assumptions, and Rust-to-model correspondence
-remain external. See ROUND4_SPEND_SECURITY.md and the exact reproducer.
+remain external. The Round 4 30-query certificate is historical. See ROUND5_SPEND_SECURITY.md and the exact reproducer.
 -/
 
 namespace Tacit.SpendSecurity
@@ -34,8 +35,11 @@ def maxConstraintDegree : Nat := 3
 def quotientChunks : Nat := 8
 def maxCombo : Nat := 2
 def batchedFunctions : Nat := 636
-def queries : Nat := 30
+def queries : Nat := Tacit.SpendShape.queries
 def queryGrindingCredit : Nat := 20
+
+/-- Security and codec geometry share one current query-count definition. -/
+theorem query_count_matches_shape : queries = Tacit.SpendShape.queries ∧ queries = 32 := by decide
 
 theorem pinned_opening_count :
     2*(254+5) + 2*14 + 8*(5+5) + (5+5) = batchedFunctions := by decide
@@ -121,27 +125,42 @@ theorem candidates_satisfy_geometry : candidates.all (fun m => decide
      (coefficients+maxCombo)*agreementDenominator m < agreementNumerator m*domain))
     = true := by decide
 
-theorem current_report_clears_109 : reportCertificate 25 20 109 = true := by decide
+theorem current_report_clears_113 : reportCertificate 9 20 113 = true := by decide
 
-theorem current_report_fails_110 : reportCertificate 25 20 110 = false := by decide
+theorem current_report_fails_114 : reportCertificate 9 20 114 = false := by decide
 
-theorem no_candidate_clears_110 :
-    candidates.all (fun m => !(reportCertificate m 20 110)) = true := by decide
+theorem no_candidate_clears_114 :
+    candidates.all (fun m => !(reportCertificate m 20 114)) = true := by decide
 
-theorem current_report_query_binds : worstTerm 25 20 = queryError 25 20 := by decide
+theorem current_report_query_binds : worstTerm 9 20 = queryError 9 20 := by decide
 
-/-- The exact fractions, not floating-point tie breaking, select m=25. -/
+/-- The exact fractions, not floating-point tie breaking, select m=9. -/
 theorem current_optimum_exact : candidates.all (fun m => decide
-    (fractionLE (worstTerm 25 20) (worstTerm m 20))) = true := by decide
+    (fractionLE (worstTerm 9 20) (worstTerm m 20))) = true := by decide
 
 theorem current_term_floors :
-    ((terms 25 20).zip [137,135,109,115,128,109,128]).all
+    ((terms 9 20).zip [139,136,113,120,129,113,128]).all
       (fun (e,b) => withinBits e b && !(withinBits e (b+1))) = true := by decide
 
-theorem zero_credit_report_clears_89 : reportCertificate 128 0 89 = true := by decide
+theorem zero_credit_report_clears_95 : reportCertificate 128 0 95 = true := by decide
 
-theorem no_zero_credit_candidate_clears_90 :
-    candidates.all (fun m => !(reportCertificate m 0 90)) = true := by decide
+theorem no_zero_credit_candidate_clears_96 :
+    candidates.all (fun m => !(reportCertificate m 0 96)) = true := by decide
+
+/-- Removing credit at the credited optimum keeps m fixed; it is not the
+reoptimized zero-credit report. This is the source comment's approximate 93. -/
+theorem fixed_credited_optimum_without_credit_clears_93 :
+    reportCertificate 9 0 93 = true := by decide
+
+theorem fixed_credited_optimum_without_credit_fails_94 :
+    reportCertificate 9 0 94 = false := by decide
+
+theorem fixed_credited_optimum_without_credit_query_binds :
+    worstTerm 9 0 = queryError 9 0 := by decide
+
+theorem zero_credit_term_floors :
+    ((terms 128 0).zip [135,132,95,108,125,102,128]).all
+      (fun (e,b) => withinBits e b && !(withinBits e (b+1))) = true := by decide
 
 theorem zero_credit_query_binds : worstTerm 128 0 = queryError 128 0 := by decide
 
@@ -166,17 +185,17 @@ theorem credited_query_denominator (m : Nat) :
 
 /-- The list code may have degree K after the opening quotient is multiplied
 by a linear factor. Its D=256 is separate from the FRI D=255. -/
-def listGeometry25 : Term :=
-  ⟨"spend/ALI-DEEP/list/m25",257,16384,25,25,2089,203,13871,1,0,0⟩
+def listGeometry9 : Term :=
+  ⟨"spend/ALI-DEEP/list/m9",257,16384,9,9,2162,75,1925,1,0,0⟩
 
-theorem list_geometry_valid : Geometry listGeometry25 := by decide
+theorem list_geometry_valid : Geometry listGeometry9 := by decide
 
 theorem source_list_size_conservative :
-    listBound listGeometry25 ≤ listSize 25 := by decide
+    listBound listGeometry9 ≤ listSize 9 := by decide
 
 def curveWitnesses : List CurveTerm := [
-  ⟨⟨"spend/fold/m25",256,16384,25,25,2085,204,13926,7,0,0⟩,97484,0⟩,
-  ⟨⟨"spend/batch/m25",256,16384,25,25,2085,204,13926,635,0,0⟩,8843263,0⟩,
+  ⟨⟨"spend/fold/m9",256,16384,9,9,2158,76,1932,7,0,0⟩,13530,0⟩,
+  ⟨⟨"spend/batch/m9",256,16384,9,9,2158,76,1932,635,0,0⟩,1227381,0⟩,
   ⟨⟨"spend/fold/m128",256,16384,128,128,2052,1030,353642,7,0,0⟩,2475499,0⟩,
   ⟨⟨"spend/batch/m128",256,16384,128,128,2052,1030,353642,635,0,0⟩,224563146,0⟩]
 
@@ -192,7 +211,7 @@ theorem curve_challenge_degree_ceilings : curveWitnesses.all (fun w => decide
 
 theorem curve_dimension_surpluses :
     curveWitnesses.map (fun w => interpolationVariables w-interpolationConstraints w) =
-      [562336475,51011429600,51537191647,4675150380014] := by decide
+      [45838170,4157294718,51537191647,4675150380014] := by decide
 
 /-- Higher actual agreement, using sqrt(K/n), meets the stricter witness
 threshold based on sqrt((K-1)/n); no favorable floating rounding is used. -/
@@ -212,7 +231,7 @@ theorem finite_curve_count_below_source_charge :
 
 theorem batch_line_H_has_no_surplus :
     let w : CurveTerm :=
-      ⟨⟨"spend/batch/line-H",256,16384,25,25,2085,204,13926,635,0,0⟩,13926,0⟩
+      ⟨⟨"spend/batch/line-H",256,16384,9,9,2158,76,1932,635,0,0⟩,1932,0⟩
     interpolationVariables w ≤ interpolationConstraints w := by decide
 
 end Tacit.SpendSecurity

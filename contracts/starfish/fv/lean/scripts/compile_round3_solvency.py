@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile the actual production contract and round-three solvency harness.
+"""Compile the actual production contract and round-five revision of the solvency harness.
 
 This is a reproducible compiler check, not a symbolic execution or EVM proof.
 Only Python's standard library and solc 0.8.39 are required. Solady's two used
@@ -16,10 +16,10 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parents[3]
-COMMIT = json.loads((ROOT/"source-lock.json").read_text())["current_tacit"]
+COMMIT = "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45"
 SOLADY_COMMIT = "acd959aa4bd04720d640bf4e6a5c71037510cc4b"
 SOURCE = Path("contracts/starfish/src/TacitBlocksV2.sol")
-SOURCE_SHA256 = "15151e854738028320b93335ab79f5556bb4098172626ca17ebb6491675bd3d4"
+SOURCE_SHA256 = "fb326480d98043b026255263aa53671309987476fdb99e26d3e94d98c9ad31b3"
 HARNESS = Path("contracts/starfish/fv/lean/symbolic/TacitRound3Solvency.t.sol")
 SOLADY_FILES = {
     "tokens/ERC20.sol": "0b96ce470f2ab3facccaa56c7aa9dd244dffb967ac9331f0747b5ad1c68f203d",
@@ -38,6 +38,8 @@ def main() -> None:
     args = parser.parse_args()
     if not args.solc:
         parser.error("supply --solc /path/to/solc-0.8.39 or put solc 0.8.39 on PATH")
+    # Preserve an explicit relative tool path when solc later runs from REPO.
+    args.solc = str(Path(shutil.which(args.solc) or args.solc).resolve())
     version = subprocess.check_output([args.solc, "--version"], text=True).strip()
     if "Version: 0.8.39+commit.ce47f2c8" not in version:
         raise SystemExit(f"Wrong compiler: {version}")
@@ -59,7 +61,7 @@ def main() -> None:
     result = subprocess.run(command, cwd=REPO, capture_output=True, text=True)
     out = ROOT / "validation"
     out.mkdir(exist_ok=True)
-    (out / "round3-solvency-solc.log").write_text(
+    (out / "round5-solvency-solc.log").write_text(
         shlex.join(command) + "\n" + result.stderr + f"\nEXIT={result.returncode}\n")
     if result.returncode:
         raise SystemExit(result.stderr)
@@ -79,10 +81,13 @@ def main() -> None:
         "solady_used_source_sha256": SOLADY_FILES,
         "harness_sha256": sha(REPO / HARNESS), "source_sha256": sha(REPO / SOURCE),
         "contracts": contracts, "symbolic_execution": "NOT RUN",
-        "scope": "Compiled actual production contract and direct-call harness; exact-transfer token and accepted-proof stubs; no deployed runtime or formal EVM verification claim.",
+        "scope": "Compiled actual production contract and direct-call harness; exact-transfer token, accepted-proof and owner-hasher stubs; no deployed runtime, test execution or formal EVM verification claim.",
+        "specifications": sorted(entry["name"] for entry in
+            compiled["contracts"][str(HARNESS) + ":TacitRound3Solvency"]["abi"]
+            if entry.get("type") == "function" and entry["name"].startswith("check_")),
     }
-    (out / "round3-solvency-solc.json").write_text(json.dumps(record, indent=2) + "\n")
-    print("PASS: solc 0.8.39 compiled actual contract and five financial/liveness specifications.")
+    (out / "round5-solvency-solc.json").write_text(json.dumps(record, indent=2) + "\n")
+    print(f"PASS: solc 0.8.39 compiled actual contract and {len(record['specifications'])} financial/liveness/domain specifications.")
     print("NOT RUN: Halmos/Kontrol symbolic execution. Runtime hashes above are compiler templates.")
 
 
