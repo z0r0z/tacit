@@ -18,7 +18,7 @@ private def runVector (ns : List Nat) : String :=
     let offset := 17 + 9*j
     let candidate := if ns[offset]! = 0 then none else
       some ⟨fixtureArgs ns[offset+1]!,
-        ⟨ns[offset+2]!, 0, ns[offset+3]!, 0, 0⟩,
+        ⟨ns[offset+2]!, 0, 0, ns[offset+3]!, 0, 0⟩,
         (ns.drop (offset+6)).take (ns[offset+5]!), ns[offset+4]! != 0⟩
     ⟨j, candidate⟩
   let selected := Tacit.BlockControlFlow.take caps held used posts
