@@ -34,7 +34,7 @@ test('topics and selectors match the Solidity source', async () => {
   assert.equal('0x' + k('Landed(uint256,bytes32,bytes32,address,bytes32)'), C.TOPIC.Landed);
   assert.equal('0x' + k('Published(uint256,bytes,(bytes,bytes,bytes32[],bytes32[],bytes,bytes,address[],bytes,bytes))'), C.TOPIC.Published);
   assert.equal('0x' + k('ExodusBegun(uint256,bytes32,bytes32)'), C.TOPIC.ExodusBegun);
-  for (const [name, sig] of Object.entries({ height: 'height()', lastLanded: 'lastLanded()', queued: 'queued()', queueDone: 'queueDone()', disabled: 'disabled()', frozen: 'frozen()', successor: 'successor()', caps: 'caps()', pools: 'pools(bytes32)', inChain: 'inChain(bytes32)', WINDOW: 'WINDOW()', VERIFIER_COUNT: 'VERIFIER_COUNT()', verifierAt: 'verifierAt(uint256)', balanceOf: 'balanceOf(address)', tacToken: 'tacToken()' }))
+  for (const [name, sig] of Object.entries({ height: 'height()', lastLanded: 'lastLanded()', queued: 'queued()', queueDone: 'queueDone()', disabled: 'disabled()', frozen: 'frozen()', successor: 'successor()', caps: 'caps()', pools: 'pools(bytes32)', inChain: 'inChain(bytes32)', WINDOW: 'WINDOW()', VERIFIER_COUNT: 'VERIFIER_COUNT()', verifierAt: 'verifierAt(uint256)', pendingIn: 'pendingIn(bytes32)', balanceOf: 'balanceOf(address)', tacToken: 'tacToken()' }))
     assert.equal('0x' + k(sig).slice(0, 8), C.SIG[name], name);
 });
 
@@ -49,6 +49,14 @@ test('Published and Landed decode into a row with counts and forced deltas', asy
   assert.equal(rows[0].height, 1); assert.equal(rows[0].forced, 0);
   assert.equal(rows[1].spends, 5); assert.equal(rows[1].exits, 2); assert.equal(rows[1].forced, 3); assert.equal(rows[1].skipped, 2); assert.equal(rows[1].time, 5600);
   assert.deepEqual(C.totals(rows), { blocks: 2, spends: 8, notes: 10, deposits: 2, exits: 3, forced: 3, unread: 0 });
+});
+
+test('a log\'s blockNumber, a hex string from a node, is a number in the decoded landing and block', () => {
+  const pv = pubWords({ 12: 10n });
+  assert.equal(C.decodeLanded({ ...landLog(1, pv), blockNumber: '0x195a2b3' }).block, 0x195a2b3);
+  assert.equal(C.decodePublished({ ...pubLog(1, pv, lists(1, 0, 0)), blockNumber: '0x195a2b3' }).block, 0x195a2b3);
+  assert.equal(C.decodeLanded(landLog(1, pv, 105)).block, 105);
+  assert.equal(typeof C.decodeLanded({ ...landLog(1, pv), blockNumber: '0x65' }).block, 'number');
 });
 
 test('a Published log that does not hash to the landing is flagged, a missing one is unread', async () => {
@@ -109,16 +117,166 @@ test('cap meter, stage and leg pips', () => {
   assert.deepEqual(C.pipsOf([{ name: 'Ziren', enabled: true }, { name: 'SP1', enabled: false }]), [{ name: 'Ziren', lit: true }, { name: 'SP1', lit: false }]);
 });
 
-test('a log\'s blockNumber, a hex string from a node, is a number in the decoded landing and block', () => {
-  const pv = pubWords({ 12: 10n }), L = lists(1, 0, 0);
-  for (const bn of ['0x195a2b3', '0x65']) {
-    const want = Number(BigInt(bn));
-    assert.equal(C.decodeLanded({ ...landLog(1, pv), blockNumber: bn }).block, want);
-    assert.equal(C.decodePublished({ ...pubLog(1, pv, L), blockNumber: bn }).block, want);
+// ---- block statistics
+const dep = (asset, amount) => w(asset) + w(7) + w(8) + w(amount);        // a deposit record: asset, shares, body, amount
+const exitRec = (asset, amount) => w(asset) + w(amount) + w(0xabc);       // an exit record: asset, amount, address
+const row = (height, time, over = {}) => ({ height, time, spends: 2, notes: 4, deposits: 1, exits: 0, forced: 0, gas: 1_000_000, vol: { in: [0n, 0n, 0n, 0n], out: [0n, 0n, 0n, 0n] }, ...over });
+const clean = (tiles) => tiles.every((t) => ![t.value, t.sub, t.label].some((x) => /NaN|Infinity|undefined|null/.test(String(x))));
+
+test('volumeOf reads deposit and exit amounts per asset and leaves out a record of an unknown asset', () => {
+  const v = C.volumeOf({ deposits: dep(1, 500) + dep(2, 70) + dep(1, 5) + dep(9, 999) + dep(0, 999), exits: exitRec(4, 12) + exitRec(2, 3) + exitRec(5, 1) });
+  assert.deepEqual(v.in, [505n, 70n, 0n, 0n]);
+  assert.deepEqual(v.out, [0n, 3n, 0n, 12n]);
+  assert.deepEqual(C.volumeOf({ deposits: '', exits: '' }), { in: [0n, 0n, 0n, 0n], out: [0n, 0n, 0n, 0n] });
+  assert.deepEqual(C.volumeOf({}).in, [0n, 0n, 0n, 0n]);
+});
+
+test('a decoded block carries its volume into the row, and a landing shares no gas when its transaction lands another block', async () => {
+  const pv1 = pubWords({ 10: 0n, 12: 1000n }), pv2 = pubWords({ 10: 0n, 12: 2000n });
+  const L1 = { ...lists(1, 2, 1), deposits: dep(1, 10) + dep(3, 4), exits: exitRec(1, 6) }, L2 = lists(1, 0, 0);
+  const p1 = C.decodePublished(pubLog(1, pv1, L1)), p2 = C.decodePublished(pubLog(2, pv2, L2));
+  assert.deepEqual(p1.volume, { in: [10n, 0n, 4n, 0n], out: [6n, 0n, 0n, 0n] });
+  const landed = [C.decodeLanded(landLog(1, pv1)), C.decodeLanded(landLog(2, pv2))], pub = new Map([[1, C.compact(p1)], [2, C.compact(p2)]]);
+  assert.deepEqual(C.compact(p1).volume, p1.volume);
+  const gas = new Map([[landed[0].tx, 1_234_567], [landed[1].tx, 999]]);
+  let rows = await C.foldBlocks(landed, pub, new Map(), sha, gas);
+  assert.equal(rows[0].gas, 1_234_567); assert.deepEqual(rows[0].vol.in, [10n, 0n, 4n, 0n]);
+  assert.equal(rows[1].gas, 999);
+  assert.equal((await C.foldBlocks(landed, pub, new Map(), sha)).every((r) => r.gas === null), true);   // no receipts read: no gas
+  const shared = [{ ...landed[0], tx: '0xaa' }, { ...landed[1], tx: '0xaa' }];     // two blocks, one transaction
+  rows = await C.foldBlocks(shared, pub, new Map(), sha, new Map([['0xaa', 5_000_000]]));
+  assert.deepEqual(rows.map((r) => r.gas), [null, null]);
+});
+
+test('median: odd, even, one, none, and numbers only', () => {
+  assert.equal(C.median([5, 1, 3]), 3);
+  assert.equal(C.median([4, 1, 3, 10]), 3.5);
+  assert.equal(C.median([7]), 7);
+  assert.equal(C.median([]), null);
+  assert.equal(C.median([NaN, 2, undefined, 4]), 3);
+});
+
+test('statsOf with no blocks gives zero counts and null for everything that needs one', () => {
+  for (const rows of [[], null, undefined]) {
+    const s = C.statsOf(rows);
+    assert.equal(s.blocks, 0); assert.equal(s.spends, 0); assert.equal(s.unread, 0);
+    for (const k of ['spendsAvg', 'spendsMax', 'depositsAvg', 'exitsAvg', 'gapMedian', 'gapAvg', 'gasAvg', 'gasMax', 'gasPerSpend', 'lastTime']) assert.equal(s[k], null, k);
+    assert.equal(s.gaps, 0); assert.equal(s.gasBlocks, 0);
+    assert.deepEqual(s.volume, { in: [0n, 0n, 0n, 0n], out: [0n, 0n, 0n, 0n] });
   }
-  // the page asks the node for the block's time with '0x' + hex(number): from a string that was '0x0x195a2b3'
-  const tag = (n) => '0x' + n.toString(16);
-  assert.equal(tag(C.decodeLanded({ ...landLog(1, pv), blockNumber: '0x195a2b3' }).block), '0x195a2b3');
-  // a plain number (the other tests) still works
-  assert.equal(C.decodeLanded(landLog(1, pv)).block, 101);
+});
+
+test('statsOf with one block has per-block figures and no times between blocks', () => {
+  const s = C.statsOf([row(1, 5000, { spends: 3, deposits: 2, exits: 1, forced: 1, gas: 1_500_000 })]);
+  assert.equal(s.blocks, 1); assert.equal(s.spends, 3); assert.equal(s.spendsAvg, 3); assert.equal(s.spendsMax, 3); assert.equal(s.depositsAvg, 2); assert.equal(s.exitsAvg, 1); assert.equal(s.forced, 1);
+  assert.equal(s.gaps, 0); assert.equal(s.gapMedian, null); assert.equal(s.gapAvg, null);
+  assert.equal(s.gasBlocks, 1); assert.equal(s.gasAvg, 1_500_000); assert.equal(s.gasMax, 1_500_000); assert.equal(s.gasPerSpend, 500_000);
+  assert.equal(s.lastTime, 5000);
+});
+
+test('statsOf with several blocks: totals, mean and max, gaps (median odd and even), gas, volume', () => {
+  const rows = [
+    row(1, 1000, { spends: 1, gas: 1_000_000, vol: { in: [5n, 0n, 0n, 0n], out: [0n, 0n, 0n, 0n] } }),
+    row(2, 1600, { spends: 4, deposits: 3, exits: 1, gas: 1_300_000, vol: { in: [0n, 20n, 0n, 0n], out: [2n, 0n, 0n, 0n] } }),
+    row(3, 3400, { spends: 7, deposits: 0, exits: 2, gas: 2_000_000, vol: { in: [1n, 0n, 0n, 0n], out: [0n, 9n, 0n, 0n] } }),
+  ];
+  const s = C.statsOf(rows);
+  assert.equal(s.blocks, 3); assert.equal(s.spends, 12); assert.equal(s.deposits, 4); assert.equal(s.exits, 3);
+  assert.equal(s.spendsAvg, 4); assert.equal(s.spendsMax, 7);
+  assert.equal(s.gaps, 2); assert.equal(s.gapMedian, 1200); assert.equal(s.gapAvg, 1200);            // gaps 600 and 1800
+  assert.equal(C.statsOf([...rows, row(4, 3500)]).gapMedian, 600);                                     // gaps 600, 1800, 100: odd, the middle one
+  assert.equal(C.statsOf([...rows, row(4, 3500), row(5, 3900)]).gapMedian, 500);                       // gaps 600, 1800, 100, 400: even, the mean of the middle two (400 and 600)
+  assert.equal(s.gasBlocks, 3); assert.equal(s.gasAvg, 4_300_000 / 3); assert.equal(s.gasMax, 2_000_000); assert.equal(s.gasPerSpend, 4_300_000 / 12);
+  assert.deepEqual(s.volume.in, [6n, 20n, 0n, 0n]); assert.deepEqual(s.volume.out, [2n, 9n, 0n, 0n]);
+  assert.equal(s.lastTime, 3400);
+  assert.equal(C.statsOf(rows.slice().reverse()).gapMedian, 1200);                                     // row order does not matter
+});
+
+test('statsOf: unread and flagged blocks, missing fields, gaps that skip a height, bigint figures', () => {
+  const s = C.statsOf([
+    row(1, 1000), { height: 2, missing: true, time: null }, row(3, 1500, { spends: 4 }), { height: 4, mismatch: true, time: 1600 }, row(5, 1900),
+  ]);
+  assert.equal(s.blocks, 3); assert.equal(s.unread, 2); assert.equal(s.spends, 8);
+  assert.equal(s.gaps, 2); assert.equal(s.gapMedian, 200);                    // 3 to 4 (100) and 4 to 5 (300) are consecutive and timed; 1 to 3 skips a height
+  const lean = C.statsOf([{ height: 1 }, { height: 2, time: 90 }, { height: 3, time: 60 }, { height: 4, time: 'x', spends: 'x', gas: 0 }]);
+  assert.equal(lean.blocks, 4); assert.equal(lean.spends, 0); assert.equal(lean.gaps, 0);             // a negative gap and a time that is not a number are left out
+  assert.equal(lean.gasBlocks, 0); assert.equal(lean.gasPerSpend, null); assert.equal(lean.volume, null);   // no row carries a volume
+  const b = C.statsOf([{ height: 1, time: 10, spends: 2n, deposits: 1n, gas: 300000n }, { height: 2, time: 40, spends: 4n, gas: '600000', vol: { in: [1n, 2n, 3n, 4n], out: [0n, 0n, 0n, 0n] } }]);
+  assert.equal(b.spends, 6); assert.equal(b.gapMedian, 30); assert.equal(b.gasAvg, 450000); assert.equal(b.gasPerSpend, 150000); assert.deepEqual(b.volume.in, [1n, 2n, 3n, 4n]);
+  assert.equal(C.statsOf([row(1, 10, { spends: 0, gas: 800 })]).gasPerSpend, null);                    // gas but no spend: no per-spend figure
+});
+
+test('text: durations, counts, means', () => {
+  assert.equal(C.durText(0), '0s'); assert.equal(C.durText(59), '59s'); assert.equal(C.durText(60), '1m'); assert.equal(C.durText(942), '15m 42s');
+  assert.equal(C.durText(3600), '1h'); assert.equal(C.durText(5400), '1h 30m'); assert.equal(C.durText(3 * 86400 + 7200), '3d 2h');
+  assert.equal(C.durText(-5), '0s'); assert.equal(C.durText(null), '-'); assert.equal(C.durText(NaN), '-'); assert.equal(C.durText(119.6), '2m');
+  assert.equal(C.fmtCount(1234567), '1,234,567'); assert.equal(C.fmtCount(2.6), '3'); assert.equal(C.fmtCount(undefined), '-'); assert.equal(C.fmtCount(7n), '7');
+  assert.equal(C.fmtMean(4), '4'); assert.equal(C.fmtMean(4.25), '4.3'); assert.equal(C.fmtMean(1234.56), '1,234.6'); assert.equal(C.fmtMean(null), '-'); assert.equal(C.fmtMean(NaN), '-');
+});
+
+test('statTiles: 0 blocks shows dashes, 1 block n/a for what needs two, several blocks real figures; no NaN anywhere', () => {
+  const by = (t) => Object.fromEntries(t.map((x) => [x.key, x]));
+  const ctx0 = { height: 0, queued: 2, queueDone: 0 };
+  const t0 = C.statTiles(C.statsOf([]), ctx0), z = by(t0);
+  assert.equal(t0.length, 8); assert.ok(clean(t0));
+  assert.equal(z.blocks.value, '0'); assert.equal(z.blocks.since, null); assert.equal(z.spends.value, '0'); assert.equal(z.spends.sub, '');
+  for (const k of ['gap', 'gas', 'gasSpend']) { assert.equal(z[k].value, '--', k); assert.ok(z[k].dim); }
+  assert.equal(z.queue.value, '2'); assert.equal(z.queue.sub, '0 of 2 read by blocks');
+  assert.ok(clean(C.statTiles(C.statsOf([]))));
+  assert.equal(by(C.statTiles(C.statsOf([]), {})).queue.value, '--');                                  // queue unknown (the page is not reading the chain)
+
+  const one = C.statsOf([row(1, 5000, { spends: 3, gas: 1_500_000 })]), t1 = C.statTiles(one, { height: 1, queued: 0, queueDone: 0, lastLanded: 5000 }), o = by(t1);
+  assert.ok(clean(t1));
+  assert.equal(o.blocks.value, '1'); assert.equal(o.blocks.since, 5000); assert.equal(o.blocks.sub, 'last block ');
+  assert.equal(o.spends.value, '3'); assert.equal(o.spends.sub, 'avg 3, max 3 per block');
+  assert.equal(o.gap.value, 'n/a'); assert.equal(o.gap.sub, 'needs 2 blocks'); assert.ok(o.gap.dim);
+  assert.equal(o.gas.value, '1,500,000'); assert.equal(o.gas.sub, 'max 1,500,000'); assert.equal(o.gasSpend.value, '500,000'); assert.equal(o.gasSpend.sub, 'over 1 landing');
+  assert.equal(o.queue.value, '0');
+  const noGas = by(C.statTiles(C.statsOf([row(1, 5000, { gas: null })]), {}));
+  assert.equal(noGas.gas.value, 'n/a'); assert.equal(noGas.gasSpend.value, 'n/a'); assert.ok(clean(Object.values(noGas)));
+
+  const many = C.statsOf([row(1, 1000, { spends: 1 }), row(2, 1900, { spends: 5, deposits: 2 }), row(3, 3100, { spends: 3, exits: 1 })]);
+  const t3 = C.statTiles(many, { height: 3, queued: 9, queueDone: 4, lastLanded: 3100 }), m = by(t3);
+  assert.ok(clean(t3));
+  assert.equal(m.blocks.value, '3'); assert.equal(m.spends.value, '9'); assert.equal(m.spends.sub, 'avg 3, max 5 per block');
+  assert.equal(m.deposits.value, '4'); assert.equal(m.deposits.sub, 'avg 1.3 per block'); assert.equal(m.exits.sub, 'avg 0.3 per block');
+  assert.equal(m.gap.value, '17m 30s'); assert.equal(m.gap.sub, 'avg 17m 30s');                 // gaps 900 and 1200
+  assert.equal(m.queue.value, '5'); assert.equal(m.queue.sub, '4 of 9 read by blocks');
+  assert.equal(by(C.statTiles(many, { height: 40, queued: 1, queueDone: 3 })).queue.value, '0');       // never negative
+  assert.equal(by(C.statTiles(many, { height: 40 })).blocks.value, '40');                              // the chain's own count when more blocks landed than were read
+});
+
+test('fmtAmt: short figures, never a positive amount shown as 0', () => {
+  assert.equal(C.fmtAmt(0n), '0'); assert.equal(C.fmtAmt(-5n), '0'); assert.equal(C.fmtAmt(undefined), '0'); assert.equal(C.fmtAmt('x'), '0');
+  assert.equal(C.fmtAmt(1n), '<0.0001'); assert.equal(C.fmtAmt(9999n), '<0.0001'); assert.equal(C.fmtAmt(10000n), '0.0001');
+  assert.equal(C.fmtAmt(386240000n), '3.8624'); assert.equal(C.fmtAmt(1233333333n), '12.33'); assert.equal(C.fmtAmt(3729639830000n), '37,296');
+  assert.equal(C.fmtAmt(99999999999n), '999.99'); assert.equal(C.fmtAmt(100000000000n), '1,000');
+});
+
+test('flowRows and pendingText: deposited, exited and waiting per asset', () => {
+  const v = { in: [5n * 10n ** 8n, 0n, 0n, 0n], out: [0n, 2500n * 10n ** 8n, 0n, 0n] };
+  const r = C.flowRows(v, [10n ** 7n, 0n, 0n, 3n * 10n ** 8n]);
+  assert.deepEqual(r.map((x) => x.name), ['ETH', 'TAC', 'DAI', 'wstETH']);
+  assert.deepEqual([r[0].dep, r[0].out, r[0].wait, r[0].live], ['5', '0', '0.1', true]);
+  assert.deepEqual([r[1].dep, r[1].out, r[1].wait], ['0', '2,500', '0']);
+  assert.equal(r[2].live, false); assert.equal(r[3].wait, '3');
+  assert.deepEqual(C.flowRows(null, null).map((x) => [x.dep, x.out, x.wait]), Array(4).fill(['--', '--', '--']));
+  assert.equal(C.pendingText(null), null); assert.equal(C.pendingText([null, null, null, null]), null); assert.equal(C.pendingText([0n, 0n, 0n, 0n]), 'none');
+  assert.equal(C.pendingText([4n * 10n ** 7n, 1500n * 10n ** 8n, 0n, null]), '0.4 ETH, 1,500 TAC'); assert.equal(C.pendingText([1n, 0n, 0n, 0n]), '<0.0001 ETH');
+});
+
+test('demo data takes a block count (0, 1, several) and its stats and tiles come out clean', () => {
+  for (const n of [0, 1, 2, 7, 41]) {
+    const d = C.demoData(1_800_000_000, n);
+    assert.equal(d.height, n); assert.equal(d.rows.length, n); assert.ok(d.rows.every((r) => r.demo && r.vol && r.gas > 0));
+    const s = C.statsOf(d.rows), t = C.statTiles(s, { height: d.height, queued: d.queued, queueDone: d.queueDone, lastLanded: d.lastLanded });
+    assert.equal(s.blocks, n); assert.ok(clean(t), 'blocks=' + n); assert.equal(d.assets.length, 4);
+    assert.equal(s.gaps, Math.max(0, n - 1)); assert.ok(d.queued >= d.queueDone);
+    if (n) assert.ok(d.assets.every((a) => a.inChain >= 0n));
+    else assert.ok(d.assets.every((a) => a.inChain === 0n) && C.pendingText(d.assets.map((a) => a.pending)) !== 'none');
+  }
+  const d = C.demoData(1_800_000_000, 41), v = C.statsOf(d.rows).volume;
+  assert.ok(v.in.every((x) => x > 0n) && v.out.some((x) => x > 0n));    // a mix of assets
+  assert.equal(C.demoData(1_800_000_000).height, 41);
+  assert.equal(C.totals(d.rows).spends, C.statsOf(d.rows).spends);
 });

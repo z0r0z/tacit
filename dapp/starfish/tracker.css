@@ -83,6 +83,23 @@
 .sft-feed li.sft-feed-row:hover { background: rgba(155, 208, 176, .06); }
 .sft-feed li.sft-feed-row > i { text-align: right; white-space: nowrap; }
 
+/* block stats: eight tiles, then what was deposited, exited and is waiting, by asset */
+.sft-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: rgba(255, 255, 255, .02); }
+.sft-stat { padding: 16px 20px 14px; border-left: 1px solid var(--line); min-width: 0; }
+.sft-stat:nth-child(4n + 1) { border-left: 0; } .sft-stat:nth-child(n + 5) { border-top: 1px solid var(--line); }
+.sft-stat b { display: block; font-size: clamp(20px, 2.1vw, 26px); line-height: 1.25; font-weight: 500; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.sft-stat i { display: block; margin-top: 2px; font-style: normal; color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .12em; }
+.sft-stat small { display: block; margin-top: 8px; color: var(--dim); font-size: 12px; line-height: 1.45; font-variant-numeric: tabular-nums; }
+.sft-stat.dim b { color: var(--dim); }
+.sft-statsec .sft-lede + .sft-stats { margin-top: 18px; }
+.sft-statlinks { margin: 8px 0 18px !important; padding-left: 13px; color: var(--dim); font-size: 12px; }
+.sft-flow { display: grid; max-width: 760px; margin-top: 22px; }
+.sft-flow-row { display: grid; grid-template-columns: 82px repeat(3, minmax(0, 1fr)); gap: 0 16px; align-items: baseline; padding: 9px 0; border-bottom: 1px solid var(--line-2); }
+.sft-flow-row b { font-weight: 500; } .sft-flow-row .amt { text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; } .sft-flow-row .zero { color: var(--dim); }
+.sft-flow-head { padding: 0 0 8px; border-bottom-color: var(--line); color: var(--dim); font-size: 10px; letter-spacing: .12em; text-transform: uppercase; }
+.sft-flow-head span:nth-child(n + 2) { text-align: right; }
+.sft-statnote { margin: 12px 0 0 !important; color: var(--dim); font-size: 12px; }
+
 /* chips */
 .sft-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .sft h3 + .sft-chips { margin-top: 0; }
@@ -125,6 +142,8 @@
 .sft-loading-asset .line-amt { width: 62%; height: 14px; }
 .sft-loading-asset .line-cap { width: 48px; height: 10px; }
 .sft-loading-asset .line-bar { grid-column: 1 / 4; width: 100%; height: 7px; margin-top: 6px; }
+.sft-loading-stats .sft-skeleton-value { height: 26px; width: 56%; }
+.sft-loading-stats .sft-stat:nth-child(2n) .sft-skeleton-value { width: 42%; }
 .sft-loading-feed { max-height: 300px; }
 .sft-loading-row { align-items: center; min-height: 36px; }
 .sft-loading-row .line-num { width: 40px; height: 13px; }
@@ -146,11 +165,14 @@
   .sft-feed li.gh:nth-child(n + 5) { display: none; }
   .sft-big { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sft-cell:nth-child(odd) { border-left: 0; } .sft-cell:nth-child(n + 3) { border-top: 1px solid var(--line); }
+  .sft-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sft-stat, .sft-stat:nth-child(4n + 1) { border-left: 1px solid var(--line); } .sft-stat:nth-child(odd) { border-left: 0; }
+  .sft-stat:nth-child(n + 3) { border-top: 1px solid var(--line); }
 }
 @media (max-width: 640px) { .sft-steps { grid-template-columns: minmax(0, 1fr); gap: 8px; } .sft-steps li { padding-top: 6px; } }
 @media (max-width: 520px) {
   .sft { padding: 18px 14px 16px; border-radius: 10px; }
-  .sft-cell { padding: 14px 14px 12px; } .sft-block { flex-basis: 156px; } .sft-feed li { grid-template-columns: 48px 1fr; } .sft-feed i { grid-column: 2; }
+  .sft-cell { padding: 14px 14px 12px; } .sft-stat { padding: 14px 14px 12px; } .sft-flow-row { grid-template-columns: 64px repeat(3, minmax(0, 1fr)); gap: 0 10px; } .sft-block { flex-basis: 156px; } .sft-feed li { grid-template-columns: 48px 1fr; } .sft-feed i { grid-column: 2; }
   .sft-feed li.sft-feed-head { grid-template-columns: 48px 1fr; } .sft-feed li.sft-feed-head span:last-child { grid-column: 2; }
   .sft-contracts li { grid-template-columns: 1fr auto; row-gap: 0; } .sft-contracts .dim { grid-column: 1 / -1; order: 3; }
 }
