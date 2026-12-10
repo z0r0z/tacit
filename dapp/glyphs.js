@@ -11,13 +11,11 @@
 //   3. the stamp    in the card, the mark of whatever a move goes INTO, struck across its "To" side, see-through, with the
 //                   light behind each side taken from its asset's own mark (--tone);
 //   4. the cipher   a tile of glyphs the stylesheet lays under whatever side of a move is private (--cipher);
-//   5. the way in   in the wallet sheet, Tacit's mark struck across the ways to sign in, and the mark of whichever way is
-//                   pointed at struck across that way's row alone.
 //
 // chrome.js imports it once the page is idle and calls start(); what start() returns takes it all away again (every canvas, timer,
 // observer and listener).
 // A page works the same without this file, and chrome.js ignores a failure to load it. It reads no
-// key, balance or network, only the page's own markup (which asset a side names, which way in a row is) and its --ink. It
+// key, balance or network, only the page's own markup (which asset a side names) and its --ink. It
 // adds canvases and two custom properties and changes nothing else. Under prefers-reduced-motion each piece is drawn once and
 // left still; a hidden tab draws nothing, and a field nobody is touching is redrawn twice a second, not forty-five.
 
@@ -370,44 +368,6 @@ export function start() {
       place();
       pieces.push(() => { art?.stop(); art = paint ? picture(stamp, strike) : null; });
       ends.push(() => { watch.disconnect(); art?.stop(); stamp.remove(); for (const f of card.querySelectorAll('.swc .f[data-gx-tone]')) { delete f.dataset.gxTone; f.style.removeProperty('--tone'); } });
-    }
-
-    // 5. the way in. Tacit's own mark is struck across the wallet sheet's ways to sign in, seen through the rows. A way that is pointed at or
-    // focused takes its own mark (Ethereum's, Bitcoin's, a key) struck across that row alone, as the card's "To" side takes its asset's; the
-    // row is solid while it does, so the sheet's mark does not show through it. The stylesheet shows the sheet's canvas only while the ways in
-    // are on the sheet.
-    const sheet = document.querySelector('#sheet-wallet .sheet-in');
-    if (sheet) {
-      const stamp = canvasOf('gx-stamp'), way = canvasOf('gx-stamp gx-way');
-      let art = null, paint = null, wart = null, wpaint = null, row = null, want = null, timer = 0;
-      sheet.append(stamp);
-      // the sheet's: lower right, turned as the card's stamp is, running off the sheet's edge
-      const strike = (ctx, w, h) => { if (!paint) return; const d = Math.min(w * 0.66, h * 0.7, 340); ctx.translate(w - d * 0.36, h * 0.6); ctx.rotate(0.38); ctx.drawImage(paint, -d / 2, -d / 2, d, d); };
-      paintOf(document.querySelector('#tk-tac') ? '#tk-tac' : '#i-key').then((p) => { if (!p || over) return; paint = p; art = picture(stamp, strike); });
-      // a row's: right of centre, a quarter taller than the row so its disc runs off the row's edges, never wider than half the row
-      const wstrike = (ctx, w, h) => { if (!wpaint) return; const d = Math.min(Math.max(h * 1.275, 96), w * 0.5); ctx.translate(w * 0.8, h * 0.5); ctx.rotate(0.38); ctx.drawImage(wpaint, -d / 2, -d / 2, d, d); };
-      const rowOf = (el) => el?.closest?.('#ws-in .opt') || null;
-      const markOf = (r) => r?.querySelector('svg.tk use, svg use')?.getAttribute('href') || '';
-      // a short wait before a change, so a pointer crossing the rows does not flick through every mark
-      const show = (el) => {
-        const r = rowOf(el), key = markOf(r);
-        want = key ? r : null; clearTimeout(timer);
-        timer = setTimeout(() => {
-          if (!want) { way.remove(); row = null; return; }
-          if (want === row && way.parentNode === row) return;
-          paintOf(key).then((p) => {
-            if (!p || over || want !== r) return;
-            row = r; wpaint = p; r.append(way);
-            if (wart) wart.again(); else wart = picture(way, wstrike);
-          });
-        }, row ? 60 : 0);
-      };
-      const onOver = (e) => show(e.target), onLeave = () => show(document.activeElement);
-      sheet.addEventListener('pointerover', onOver);
-      sheet.addEventListener('pointerleave', onLeave);
-      sheet.addEventListener('focusin', onOver);
-      pieces.push(() => { art?.stop(); art = paint ? picture(stamp, strike) : null; wart?.stop(); wart = wpaint && way.parentNode ? picture(way, wstrike) : null; });
-      ends.push(() => { clearTimeout(timer); art?.stop(); wart?.stop(); stamp.remove(); way.remove(); sheet.removeEventListener('pointerover', onOver); sheet.removeEventListener('pointerleave', onLeave); sheet.removeEventListener('focusin', onOver); });
     }
   }
   return () => { over = true; ends.splice(0).forEach((end) => end()); };

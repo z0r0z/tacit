@@ -39,7 +39,7 @@ export function makeEvmWallet({ secp, sha256, keccak256, bytesToHex, hexToBytes,
   const available = () => !!currentProvider() || providers.length > 0;
   const hasBrowserWallet = () => !!injected() || providers.some((p) => !p.provider.isWalletConnect);
   const ordered = () => [...providers].sort((a, b) => !!a.provider.isWalletConnect - !!b.provider.isWalletConnect);
-  function listProviders() { return ordered().map((p) => ({ uuid: p.info.uuid, name: p.info.name, icon: p.info.icon, rdns: p.info.rdns })); }
+  function listProviders() { return ordered().map((p) => ({ uuid: p.info.uuid, name: p.info.name, icon: p.info.icon, rdns: p.info.rdns, walletConnect: !!p.provider.isWalletConnect })); }
   const pairing = () => providers.find((p) => p.provider.isWalletConnect) || null;
   function sole() {
     if (selected) return providers.find((p) => p.provider === selected) || { info: { name: BARE }, provider: selected };
@@ -97,12 +97,15 @@ export function makeEvmWallet({ secp, sha256, keccak256, bytesToHex, hexToBytes,
     return id ? ordered().find((p) => idOf(p.info) === id)?.provider || null : null;
   };
 
-  async function reach({ pick, silent = false, expect = null, wc = false, ask = false, onConnect } = {}) {
+  async function reach({ pick, silent = false, expect = null, wc = false, ask = false, uuid, onConnect } = {}) {
     hear();
     if (!selected && !providers.length) await new Promise((r) => setTimeout(r, 120));
-    let provider = wc || ask ? null : selected, chosen = null, guessed = false;
+    let provider = wc || ask || uuid ? null : selected, chosen = null, guessed = false;
     if (!provider) {
-      if (wc) {
+      if (uuid) {
+        chosen = uuid === 'injected' ? injected() : providers.find((p) => p.info.uuid === uuid && !p.provider.isWalletConnect)?.provider;
+        if (!chosen) throw new Error('Wallet not detected. Reopen the wallet picker and try again.');
+      } else if (wc) {
         chosen = pairing()?.provider || null;
         if (!chosen) throw new Error('WalletConnect is not available on this page. Reload and try again.');
       } else if (silent && !ask) {
@@ -247,14 +250,14 @@ export function makeEvmWallet({ secp, sha256, keccak256, bytesToHex, hexToBytes,
 
   // `signal`: aborted when the person cancels. A wallet's request cannot be taken back, so a prompt already open stays open there, but nothing
   // is asked after it, and a signature that arrives late opens nothing.
-  async function deriveIdentity({ pick, expect, onStep, wc = false, signal = null } = {}) {
+  async function deriveIdentity({ pick, expect, onStep, wc = false, uuid, signal = null } = {}) {
     const step = (s, info) => { try { onStep?.(s, info); } catch { } };
     const live = () => { if (signal?.aborted) throw Object.assign(new Error('Cancelled in your wallet.'), { code: 4001, cancelled: true }); };
     live();
     step('account');
     const want = expect ? String(expect).toLowerCase().replace(/^0x/, '') : null;
     const onConnect = () => step('connect');
-    let c = await reach({ pick, silent: true, expect: want, wc, onConnect });
+    let c = await reach({ pick, silent: true, expect: want, wc, uuid, onConnect });
     live();
     if (want && c.address !== want && c.guessed && providers.length >= 2 && typeof pick === 'function') { c = await reach({ pick, silent: true, ask: true, onConnect }); live(); }
     const { provider, address } = c;
