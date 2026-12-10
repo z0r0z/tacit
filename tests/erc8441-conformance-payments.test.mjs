@@ -69,6 +69,7 @@ t('P01 [2.4] eight sends with fixed randomness give the frozen address, ephemera
   const d = PQ.deriveStealthPq(B.metaAddress, { esk: G.paymentB.esk, m: G.paymentB.m });
   assert.equal(lc(d.stealthAddress), lc(G.paymentB.stealthAddress));
   assert.equal(lc(d.ephemeralPublicKey), lc(G.paymentB.ephemeralPubKey));
+  assert.equal(parseInt(d.viewTag, 16), G.paymentB.viewTag);
 });
 
 t('P02 [2.5] the scanner finds every payment to A', () => {
