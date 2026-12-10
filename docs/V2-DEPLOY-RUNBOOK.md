@@ -79,20 +79,28 @@ build directory `zirenEntry`, `zirenTail`, `zirenClosing` and `zirenKernel0` to 
 with the same environment as the deploy (and `ZIREN_BUILD` for the Ziren ones) and an Ethereum RPC (no bytecode is changed, nothing is sent):
 
 ```
-forge script script/DeployTacitBlocksV2.s.sol --sig 'checkCreation(string,bytes32)' chain 0x<creation tx hash> --rpc-url $RPC
-forge script script/DeployTacitBlocksV2.s.sol --sig 'checkCreationFound(string)' chain --rpc-url $RPC   # finds the transaction itself from CreateX's logs (archive RPC)
+TX=0x<creation tx hash>
+forge script script/DeployTacitBlocksV2.s.sol --sig 'checkCreation(string,string,string)' chain \
+  "$(cast rpc eth_getTransactionByHash $TX --rpc-url $RPC)" "$(cast rpc eth_getTransactionReceipt $TX --rpc-url $RPC)" --rpc-url $RPC
+# the hash of the transaction that made a place, from CreateX's logs (an archive RPC, or CREATION_FROM_BLOCK and CREATION_TO_BLOCK set to the deploy block):
+forge script script/DeployTacitBlocksV2.s.sol --sig 'checkCreationFound(string)' chain --rpc-url $RPC
 ```
 
-It reads the transaction and its receipt through the RPC and requires: from the deployer of `create3.json`, to CreateX, no value, an input that is
+The transaction and its receipt are given as the JSON `cast rpc` prints (a script cannot read an RPC's JSON itself: in forge 1.5.1 `vm.rpc` returns an ABI-encoded copy of the answer, not its text).
+The check requires: from the deployer of `create3.json`, to CreateX, no value, an input that is
 exactly `deployCreate3(salt, initCode)` with the contract's own salt and the pinned creation code followed by its constructor arguments as `deploy`
-makes them, **a receipt with status 1** (a reverted transaction has the right input and creates nothing), and CreateX's own `ContractCreation` log for the
-place's address and the guarded salt. `checkCreationFound` takes no hash: it finds the creation from CreateX's logs for the place and requires exactly one.
+makes them, the receipt of that same transaction with **status 1** (a reverted transaction has the right input and creates nothing), and CreateX's own two logs
+for the place: `Create3ProxyContractCreation(proxy, guardedSalt)` with the proxy CREATE2 gives the guarded salt, and the one-argument `ContractCreation(newContract)` for the
+place's address (that is what `deployCreate3` emits; the two-argument `ContractCreation(address,bytes32)` is `deployCreate2`'s). `checkCreationFound` takes no hash: it finds
+the creation from CreateX's `ContractCreation` logs for the place, requires exactly one, and prints its transaction hash for the first command.
 That leaves no room for seeded storage, balances or allowances. A deployment through a multisend or another contract is not covered: the deployer sends
-each creation itself, from the key of `create3.json`.
+each creation itself, from the key of `create3.json`. The check ran on mainnet against the deployer's own creation transactions of block 26,599,069
+(the hasher's `0xcc5be9c4...1c23` and the chain's `0x9f4d5711...083d`), and `test/fixtures/createx-hasher-creation-{tx,receipt}.json` hold the real hasher
+transaction and receipt for `forge test`.
 
 The Ziren entry is native generated code whose constructor takes only addresses. `deployZiren` checks its first 80 storage slots and its balance are empty
 right after it makes it (`checkZirenEntryEmpty`), and `checkZirenEntryUnused()` repeats that against a chain before the first block lands. After the first
-`begin` the slots are the verifier's own and its mappings cannot be listed, so the entry's creation transaction (`checkCreation zirenEntry <hash>`) is the check
+`begin` the slots are the verifier's own and its mappings cannot be listed, so the entry's creation transaction (`checkCreation zirenEntry` on its transaction and receipt) is the check
 that stays true.
 
 ## 5. Leader
@@ -138,15 +146,48 @@ Then announce.
 
 ## TAC switch (`switchTac`)
 
-`switchTac` needs pending TAC at zero, and must be sent privately (a forged TAC deposit placed just ahead of it would be switched too). The sequence,
+**What bounds the switch.** `switchTac` mints new TAC equal to `inChain(TAC_ASSET) * UNIT + totalOwed(TAC_ASSET)`: every TAC note, and every TAC
+credit not yet withdrawn (an exit's payout, a move's total, and the refund a deposit gets for what it paid above its shares' cost). The TAC cap
+does not bound this. It holds the notes (`inChain`) only: a credit counts against no cap, so a deposit of the whole room that exits in the same
+block, or a one-share deposit that overpays (its refund is a credit), leaves the room free for the next block, and each block can add another
+credit. TAC that a forger of the old token took into the chain before the switch is switched too: that is the authors' stated choice (the chain
+cannot tell such a deposit from any other once a block has taken it in, and the block program knows nothing of the switch). **What bounds it
+is how long TAC deposits stay open after the forgery, not the cap.** Each landed block that takes a TAC deposit in can add credits, so the
+first step is the one that matters: close TAC deposits at once, then pay the credits in old TAC, then switch.
+
+Pay the credits before the switch because `withdraw` pays in whatever `tacToken()` is when it is called: before the switch that is the
+old TAC, after it the new one. Honest holders of a TAC credit are paid in old TAC too, so say so ahead of time. `withdraw(asset, to)` is open to
+anyone and pays `to` (never this contract or a token it holds).
+
+`switchTac` also needs pending TAC at zero (`PendingTac`) and is sent from the ops multisig `0x006CD14F36F65eCbB29b2519cCBe63A0DC8549F2`
+(`GOVERNANCE`), through a private relay as before (with the TAC cap at zero a TAC deposit placed just ahead of it is refused anyway). The sequence,
 every step checked before the next:
 
-- [ ] 1. `setCaps` with the TAC cap at zero (the ops multisig). No TAC deposit can be made from here, and what is pending goes back at once.
-- [ ] 2. Wait `TIME_WINDOW` (1 hour) so the change shows in every block's time (`capsFrom`).
+- [ ] 1. `setCaps` with the TAC cap at zero (the ops multisig). Read each cap now (`capOf(ETH_ASSET)`, `capOf(TAC_ASSET)`, `capOf(DAI_ASSET)`,
+  `capOf(WSTETH_ASSET)`, in value units; `setCaps` takes base units, so multiply by `UNIT` = 1e10) and send the other three unchanged as
+  `[ethCap, 0, daiCap, wstethCap]`: `setCaps` sets all four, and only once in any `TIME_WINDOW`. From this transaction no new TAC deposit can be made
+  (`deposit` reverts `OverCap`). A pending TAC deposit can be reclaimed at once if it fits neither cap, and in any case once step 2's hour has passed.
+- [ ] 2. Wait until `block.timestamp >= capsFrom() + TIME_WINDOW` (`TIME_WINDOW` = 1 hour). A block names a time at most `TIME_WINDOW` before it
+  lands, and the caps it takes deposits in under are the ones in force at that time; a block timed before step 1 may still land until then and
+  take a TAC deposit in under the old cap. After the hour every landing is held to the zero cap, so no landing takes a TAC deposit in.
 - [ ] 3. Land a block past any forced entry that is due, so the queue ahead of every pending TAC deposit is read.
-- [ ] 4. `reclaim` every pending TAC deposit (`pendingIn(TAC_ASSET) == 0`).
-- [ ] 5. `switchTac()`, through a private relay.
-- [ ] 6. Read `tacToken()`: it is `SWITCHED_TAC`. Then set the TAC cap to its new value.
+- [ ] 4. `reclaim` every pending TAC deposit until `pendingIn(TAC_ASSET) == 0` (anyone may call it; it pays the deposit's refund address in old TAC).
+- [ ] 5. Pay every TAC credit in old TAC: call `withdraw(TAC_ASSET, to)` for each address that is credited. List them from the `Published` logs since the
+  deploy block, TAC entries only (asset 2): the addresses in each block's `exits` list (the exits' payees), its `refunds` list (a refund address is credited only when its deposit
+  paid more than its shares' cost), and its `migrationTotals` list (a move's successor); `owed(TAC_ASSET, to)` is the amount for each. Read
+  `totalOwed(TAC_ASSET)` after the last one. It reads zero, or only what is owed to the addresses `withdraw` refuses (this contract, old TAC,
+  `SWITCHED_TAC`, DAI and wstETH: such a credit stays with the chain and is switched with it); any other remainder means an address was
+  missed. Exits can still land after step 2 (they take notes out and move TAC from `inChain` to credits), so run this step again right
+  before step 6 and send step 6 at once after it.
+- [ ] 6. `switchTac()`, through a private relay.
+- [ ] 7. Read `tacToken()`: it is `SWITCHED_TAC`. Then set the TAC cap to its new value.
+
+Forged old TAC that a block took in before step 1 and that is still held in notes (or in a credit left in step 5) is switched: new TAC is minted for
+it. Nothing in this sequence undoes that, and nothing in the contract can. Closing deposits at once (step 1) and paying credits in old TAC (step 5)
+are what keep a forger from turning credits into new TAC without limit. The window that matters runs from the first forged deposit a block takes in to the end of
+step 2. Every block that lands in it may take up to 45 spends (the node's `MAX_SPENDS`), and each deposit that overpays gives a credit of up to the
+whole room under the cap (pending deposits count against no cap, so many can each claim the whole room). Run step 1 on the first sign of a
+forgery: the time the multisig takes to sign counts as time the deposits stay open.
 
 A stranger can delay step 4 by `force`ing a poisoned TAC deposit of its own (`reclaim` reverts `DepositQueued` while that entry is ahead of the chain); the remedy is an atomic land-then-reclaim bundle, or waiting for the pass-over (7, 14 or 28 days) or the exodus freeze. This is an availability limit, not a loss of funds; minting for pending deposits was refused because it is unbacked supply.
 
@@ -162,10 +203,43 @@ The SP1 leg's code scan reads bytes and can fail closed on a verifier whose meta
   slots for `body_time` at most. Put an edge in front that buffers whole bodies before forwarding (nginx and Render's edge do); no
   per-address connection cap is added behind a proxy, where every client comes from the proxy's own addresses and a cap would cap
   everyone at once.
-- **Client identity (L-3).** With `TACIT_NODE_TRUST_PROXY=1` the node takes the entry the proxy appended to `X-Forwarded-For`; with a
-  header rule it takes the named header only from a request that carries `x-tacit-proxy` equal to `TACIT_NODE_PROXY_SECRET`, so a
-  header any caller can send names no one. Put the secret on the API server (`server/v2-node.mjs` sends it) and on the node, and
-  do not publish the node's port beside the API.
+- **The page's wallet wasm (FR-8).** `dapp/tacit_wallet_v2_bg.wasm` and its glue (`dapp/tacit_wallet_v2.js`, `.d.ts`) are built from `contracts/starfish/wallet` with
+  `tools/starfish-wallet-glue.sh` (`wasm-bindgen` 0.2.130 as the lockfile pins, rustc 1.100.1: `RUSTUP_TOOLCHAIN=1.100.1`). Rebuild it from the freeze tag and commit the three
+  files together: the wasm in the repo was once older than the last change of `wallet/src/exodus.rs` (it ran the exodus functions before `bde7213ca`), and a wasm built on
+  another host or path differs in bytes, so check a rebuild by its exports and by the same calls through both builds, not by hash. The page calls only `exodusCommitCalls`
+  and `exodusBindCall`; nothing in `dapp/*.js` calls `exodusExitCalls` or `exodusNullifiers`, so the page's exodus stops at `bind`.
+- **Client identity (L-3): set the proxy secret on both ends, or every page user is one client.** The node counts its per-client limits by the
+  address it reads for a caller. The leader image sets `TACIT_NODE_TRUST_PROXY=1` (the node takes the entry the proxy appended to `X-Forwarded-For`),
+  and every page user reaches the node through the API server (`server/v2-node.mjs`), so the node sees one address for all of them: it then allows
+  `TACIT_NODE_PENDING_PER_CLIENT` (8) waiting spends in all, and deposit-only spends are tip-free, so one user can fill them without a tip, a higher tip does not displace them, and every other user's next
+  spend is refused. The fix is three settings, and the secret alone does nothing without the header:
+  1. Pick a long random value `S` (for example `openssl rand -hex 32`) and keep it as a secret on both services; never in the repository.
+  2. On the leader/node service: `TACIT_NODE_PROXY_SECRET=S` and `TACIT_NODE_CLIENT_HEADER=x-tacit-v2-client` (the header the API server sets). With a
+     header rule the node takes that header only from a request that carries `x-tacit-proxy` equal to `S`, and a request without it counts as its
+     own address; `TACIT_NODE_TRUST_PROXY` is then not used. The leader passes every `TACIT_NODE_*` variable on to its node.
+  3. On the API server: the same `TACIT_NODE_PROXY_SECRET=S` beside `V2_NODE_URL` (it sends `x-tacit-proxy` with each request it forwards).
+  Do not publish the node's port beside the API: with a header rule and no secret any caller who reaches the node names whatever address it likes.
+  `starfish-leader/start.sh` prints a `WARNING:` line at start when `TACIT_NODE_PROXY_SECRET` is unset (and another when it is set without
+  `TACIT_NODE_CLIENT_HEADER`, where the secret is never read): read the leader's start log after each deploy.
+- **A flood of queue entries can freeze the chain (FR-7).** A landing must read every overdue queue entry or, if more wait, `MAX_FORCED` = 16 of them
+  (it may read more; the leader reads at most 16 a block), so an attacker who keeps the queue deeper than 16 entries per landing keeps the head
+  unread. Once the head entry has waited `FORCE_DELAY + EXODUS_AFTER` (3,600 s + 30 days, 30 days 1 hour on mainnet) unread, anyone may call `freeze`,
+  and a freeze is final (the exodus is then the users' way out: no funds are lost). Each entry costs the attacker its calldata: at the deployed
+  `MIN_FORCED_LEN` of 65,536 bytes (up to `MAX_FORCED_LEN` = 126,976): 0.94M gas for a zero-filled entry (`force`'s own execution measured at 658k with
+  `forge test --isolate`, its calldata priced by the EIP-7623 rule; 1.78M at the maximum length) and 2.63M for one of random bytes (the calldata floor),
+  so the cheap kind is the one that matters.
+  One landing an hour for 30 days is 16 x 24 x 30 = 11,520 entries, about 10.8 billion gas: about 2.2 ETH at 0.2 gwei, 10.8 ETH at 1 gwei. The price
+  scales with how often blocks land (one landing every 15 minutes is four times that), not with anything the leader can raise except that rate.
+  What the leader pays per landing under load does not grow with the junk it reads: `FEE_BLOCK_GAS` (20.4M gas, 0.0204 ETH per gwei) plus its
+  proving, which was NOT measured for 16 junk entries the block program passes over (see the L-1 note above); so it pays about as much per landing as the
+  attacker does to keep it busy (16 entries x 0.94M = 15M gas). To watch: `queued() - queueDone()` (the queue's depth; it must fall back to zero between
+  landings: a depth that grows by more than 16 per landing means the head will not be reached), and the head's age, `block.timestamp - queuedAt(queueDone())`,
+  against 30 days 1 hour (`freeze` opens then). The only levers are to land more often (each landing takes 16 more off the head) and to have a second
+  prover land too (anyone may land once `WINDOW` has passed since the last landing). Before the first block lands there is nothing to read the queue,
+  so the 30 days run from the first entry: see "First block".
+- **Deposits near a cap (FR-9).** `deposit` tests the amount the depositor funds (margin included) against the cap, where `land` and `reclaim` test only the
+  shares' cost, so near a cap a deposit that would have fitted by its cost is refused with `OverCap`. What users see: "the cap is nearly full:
+  deposit with less margin or wait for room". A deposit already pending is not cut short by this (reclaim tests the cost).
 - **What the raw node tells a reader (M-01).** `GET /mempool` lists the ids of the spends held only to the leader (the admin bearer); a client is told how many. A receipt is read by its id (the hash of the spend's bytes) and holds which keys and which new notes the one spend carried, so a list of ids would give out the grouping the block's sorted lists keep back. `/v2/` carries a receipt by its id and no listing. Keep the raw port off the public internet all the same.
 - **The address book's file (L-03).** `addresses.txt` is read a line at a time, written again with the live addresses alone at start and whenever its lines pass twice `TACIT_NODE_ADDRESS_CAP` (about 2,516 bytes a line), and an address the node could not write is refused (503), not taken as kept.
 - **A grind can have no nonce (round-2 review).** A grind searches the field's own elements (p = 2^31 - 2^24 + 1). At the plain Keccak shrink's 28 bits a search finds none with probability (1 - 2^-28)^p, about 0.036 %, and the shrink makes 23 grinds, so about one proof in 120 reaches no nonce in some round and the prover stops ("failed to find a PoW witness"); the wrap's own 21 grinds (27 bits over Poseidon2) fail about once in 400,000. These are model-qualified figures, not measured rates. Steps 4-5 take no coins, so `prove-ziren-rec-leg.sh` proves the wrap again (it draws fresh coins) up to `ZK_REC_ATTEMPTS` times (default 4) when steps 4-5 report no nonce or their server dies, and stops at once on any other failure; a stopped serve daemon is started again by the operator, and the next attempt runs in a fresh process meanwhile. The leader still ends an attempt that fails and builds the block again. `tests/starfish-rec-leg-retry.test.mjs` covers the loop with stub provers.

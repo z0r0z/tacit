@@ -468,7 +468,7 @@ export class Wallet {
         }
     }
     /**
-     * The nullifiers of the notes an exodus pays (unspent, worth something), 32 bytes each: the node's `GET /exodus?nullifier=`
+     * The nullifiers of the notes an exodus pays (every one worth something, spent or not by any node's say), 32 bytes each: the node's `GET /exodus?nullifier=`
      * gives each one's witness.
      * @returns {Uint8Array}
      */

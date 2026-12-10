@@ -6,6 +6,15 @@
 # with the provers' SSH key in a secret file (PROVER_SSH_KEY_FILE) and their host keys in another (SSH_KNOWN_HOSTS, known_hosts lines,
 # "[host]:port" for a port other than 22), so a prover is reached only at the key it was pinned to.
 set -eu
+# The node tells its callers apart by the client address it reads: with the image's TACIT_NODE_TRUST_PROXY=1 that is the last X-Forwarded-For entry, which
+# for every page user who comes through the API server (server/v2-node.mjs) is the API server's own. To count each user apart, the node must read the
+# header the API server sets (TACIT_NODE_CLIENT_HEADER=x-tacit-v2-client) and take it only from a request that holds the proxy secret
+# (TACIT_NODE_PROXY_SECRET, the same value on the API server): without the secret any caller who reaches the node names whatever address it likes.
+if [ -z "${TACIT_NODE_PROXY_SECRET:-}" ]; then
+  echo "WARNING: TACIT_NODE_PROXY_SECRET is not set. The node counts every caller that comes through the proxy as one client (the proxy's address), or, with TACIT_NODE_CLIENT_HEADER set, takes any caller's own claim of its address. Set the same TACIT_NODE_PROXY_SECRET on the node and on the proxy in front of it (the API server's V2_NODE_URL service), with TACIT_NODE_CLIENT_HEADER=x-tacit-v2-client on the node (docs/V2-DEPLOY-RUNBOOK.md, 'Client identity')." >&2
+elif [ -z "${TACIT_NODE_CLIENT_HEADER:-}" ]; then
+  echo "WARNING: TACIT_NODE_PROXY_SECRET is set but TACIT_NODE_CLIENT_HEADER is not: the node reads X-Forwarded-For and never looks at the secret, so every caller through the proxy is still one client. Set TACIT_NODE_CLIENT_HEADER=x-tacit-v2-client (docs/V2-DEPLOY-RUNBOOK.md, 'Client identity')." >&2
+fi
 mkdir -p /data/archive
 if [ -n "${PROVER_SSH_KEY_FILE:-}" ]; then
   # a secret file is readable by others, and ssh takes only a key file private to its owner

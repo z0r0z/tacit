@@ -101,10 +101,13 @@ tree (same genesis root as the live chain), the note tree's frontier, the share 
    on Ethereum: TAC that entered before the switch keeps its value, forged TAC cannot come in after it. It must be immediate (a
    notice would let a forger deposit first), and it cannot take anything: each new TAC answers for one old TAC the chain owed.
    Nothing turns new TAC back into old: the new TAC is worth what the DAO and the indexers recognize it as, so a switch made without
-   cause would leave every TAC note and credit in a token not yet recognized. A deposit of forged TAC placed just ahead of the
-   switch is switched too, so the switch is sent to builders privately: deposits made in its own block are not refunded in old TAC,
-   since once a block takes one in the contract cannot tell it from any other (the block program knows nothing of the switch), and
-   refusing such a block would let one queued entry stop the chain.
+   cause would leave every TAC note and credit in a token not yet recognized. Forged TAC that a block took in before the switch is
+   switched too, since once a block takes a deposit in the contract cannot tell it from any other (the block program knows nothing of
+   the switch), and refusing such a block would let one queued entry stop the chain. The TAC cap does not bound this: it holds the
+   notes only, and credits (an exit's payout, the refund of a deposit that paid above its shares' cost) count against no cap, yet the
+   switch mints new TAC for each. What bounds it is how long TAC deposits stay open after a forgery. So the switch is made in an order
+   (deploy run book, "TAC switch"): the TAC cap to zero first, a wait of `TIME_WINDOW`, pending TAC reclaimed, every TAC credit paid
+   with `withdraw` (open to anyone, and in old TAC, honest credits included), then `switchTac`, sent to builders privately.
 
 ## Dropped
 
@@ -219,8 +222,8 @@ drop of the first verifier once scheduled stayed armed. Fixed: the block program
 pool or shares past u64, and the contract keeps every asset within u64 value units; an entry is overdue by the block's own time (and
 by the clock once `OVERDUE_SLACK` more has passed); a landing cancels a scheduled drop of the first verifier; the block names who
 its tips are paid to; the proofs are checked after everything cheaper; a stale deposit is refused when made; a box completes only
-while its owner's signature of the completion is good. `switchTac` must be sent privately (a forged TAC deposit placed just ahead of
-it would be switched too).
+while its owner's signature of the completion is good. `switchTac` must be sent privately, after the TAC cap is set to zero and every TAC credit is paid in old TAC (the cap does not bound what it
+switches: see the TAC switch above).
 
 ## Exodus: every note out with no proof system (`freeze`, `commit`, `bind`, `exit`)
 

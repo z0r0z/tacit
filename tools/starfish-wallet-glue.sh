@@ -3,6 +3,9 @@
 #   sh tools/starfish-wallet-glue.sh [wallet crate dir]
 # WALLET (or the first argument) names the crate (default: the starfish-spec worktree's), CARGO_TARGET_DIR its build directory and
 # WASM_BINDGEN a wasm-bindgen CLI of the version the crate pins. Run `npm run build` after it, so the pages' cache-bust stamps follow.
+# The wasm records the compiler that made it (`rustc` in its producers section): the one in the repo was built by rustc 1.100.1, so run this with
+# RUSTUP_TOOLCHAIN=1.100.1 (rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown) for a binary of the same make. The bytes still differ by
+# build host and source paths; compare function by function (the exports, and the same calls through both) rather than by hash.
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 WALLET=${1:-${WALLET:-/Users/z/tacit-wt-starfish/contracts/starfish/wallet}}

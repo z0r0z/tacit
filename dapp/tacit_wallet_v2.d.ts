@@ -127,7 +127,7 @@ export class Wallet {
      */
     exodusExitCalls(state: Uint8Array | number[], witnesses: Uint8Array | number[], bound: Uint8Array | number[], to: Uint8Array | number[]): string;
     /**
-     * The nullifiers of the notes an exodus pays (unspent, worth something), 32 bytes each: the node's `GET /exodus?nullifier=`
+     * The nullifiers of the notes an exodus pays (every one worth something, spent or not by any node's say), 32 bytes each: the node's `GET /exodus?nullifier=`
      * gives each one's witness.
      */
     exodusNullifiers(): Uint8Array;

@@ -230,7 +230,8 @@ Top invariants. Exact rules are in the spec; the constants are in `TacitBlocksV2
    - The first (hash) leg drops only from a retired chain that is `stuck`: no landing for `skipWait() + 1 day` (8 days on a first
      stall) while the oldest unreached entry stayed overdue. A landing cancels a scheduled drop of that leg.
    - `retire(next)` can be called once. It stops deposits, while blocks, exits and moves continue.
-   - `switchTac` can be called once. It mints exactly what the chain owes in TAC to `SWITCHED_TAC`, and the old TAC stays locked.
+   - `switchTac` can be called once. It mints exactly what the chain owes in TAC (its TAC notes and unwithdrawn TAC credits, counted by the chain) to
+     `SWITCHED_TAC`, and the old TAC stays locked. No cap bounds that amount: credits count against none (section 5, `switchTac`).
 9. **Deposits.**
    - A pending deposit is keyed by its record (asset, shares, body, amount) and its refund address. Only the refund address may
      `force` it or receive its reclaim.
@@ -360,7 +361,13 @@ larger impact, or a broken assumption.
   rate the last block left (`stale`). A wallet that deposits the exact cost of a spend will see it revert whenever a block that moves the
   rate lands between its quote and its transaction; it must add margin (the wallet's `slackBps`) and take the
   difference back in the spend, or retry.
-- **`switchTac` must be sent privately.** A forged TAC deposit placed just ahead of it would be switched too.
+- **`switchTac` must be sent privately, and the TAC cap does not bound what it switches.** It mints new TAC for every TAC note and every TAC credit
+  not yet withdrawn (`inChain * UNIT + totalOwed`). Credits (an exit's payout and the refund of a deposit that paid above its shares' cost) count against no
+  cap: the cap holds the notes only, so a deposit of the cap's room that exits in the same block, or a one-share deposit that overpays, leaves the same room
+  free for the next block. TAC that a forger of the old token took in before the switch is switched too, which is the authors' choice (the contract cannot
+  tell a deposit from any other once a block took it in). What bounds it is how long TAC deposits stay open after a forgery, not the cap: the run book
+  (`V2-DEPLOY-RUNBOOK.md`, "TAC switch") sets the TAC cap to zero first, waits `TIME_WINDOW`, reclaims what is pending, pays every TAC credit with
+  `withdraw` (open to anyone; it pays the old TAC, honest credits included) and only then calls `switchTac`. The natspec on `switchTac` in the deployed source says the TAC cap bounds a forged deposit; it is wrong for credits, and the source cannot change, so this entry and the run book are the statement to rely on. Found by the outside fix review (FR-1).
 - **Spend-proof security level.** The spend proofs (32 queries, blowup 64, 20 grinding bits) reach about 113.5 bits under DKT26 (including 20 bits of query-grinding work credit, a classical credit and not a quantum figure; about 95.8 bits raw by an independent port of the calculator, which the `security_bits` test should confirm; the same calculator at 30 queries, the earlier setting, gives 109.14 and 89.83) and 96.6 bits under BCIKS20, with 128 bits
   conjectured. Run the `security_bits` test to reproduce these figures. Proof size (about 120.5 KB, 119 to 123 KB) caps the query count, because a
   forced spend must fit one mempool transaction.

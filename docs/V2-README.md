@@ -1111,7 +1111,7 @@ The ops multisig has exactly four powers (`TacitBlocksV2.sol`, header comment an
 | `setCaps` | At most once per hour. Deposits only. |
 | `scheduleDrop` / `cancelDrop` / `drop` | Takes effect after `DROP_DELAY` (7 days). The verifier set never grows and one verifier always stays. The first (hash) leg can be dropped only from a retired chain that is `stuck` (no landing for `skipWait + 1 day`, 8 days on a first stall, with the oldest unreached entry overdue throughout). A landing cancels a scheduled drop of that leg. |
 | `retire(next)` | Once. Stops deposits. Blocks, exits and moves go on. |
-| `switchTac` | Once. For a bridge exploit that inflates TAC. Mints exactly what the chain owes in TAC to `SWITCHED_TAC`, a fixed Solady token made by CREATE2 under a salt set at deployment. The old TAC stays locked. Must be sent privately. |
+| `switchTac` | Once. For a bridge exploit that inflates TAC. Mints exactly what the chain owes in TAC (its TAC notes and its unwithdrawn TAC credits) to `SWITCHED_TAC`, a fixed Solady token made by CREATE2 under a salt set at deployment. The old TAC stays locked. The TAC cap does not bound the amount (credits count against no cap): the run book sets the cap to zero first and pays every TAC credit in old TAC before it. Must be sent privately. |
 
 It **cannot** add a verifier, move funds, change what a block may do, or change a binding or an exit. No governance call moves a
 balance (fuzzed; Halmos for access and for `scheduleDrop`, `cancelDrop`, `setCaps`, `retire`).

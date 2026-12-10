@@ -45,6 +45,7 @@ a stranger from making the leader pay for blocks that tip next to nothing; the l
 | `PAUSE_FILE` (default `ARCHIVE_DIR/PAUSE`) or `LEADER_PAUSED=1` | not set | The kill switch: while the file exists (or the variable is `1`) the leader builds no block. A block already proven is still landed and exits are still paid. `touch` the file to stop, delete it to resume |
 | node `TACIT_NODE_PENDING_PER_CLIENT` | `8` (code default 16) | How many spends one client address may have waiting; the next is refused until one lands |
 | node `TACIT_NODE_SUBMITS_PER_HOUR` | `60` (code default 120) | Spends one client address may submit in an hour, each checked, proof and all, before it can be refused |
+| node `TACIT_NODE_CLIENT_HEADER` and `TACIT_NODE_PROXY_SECRET` (the same secret on the API server) | `x-tacit-v2-client` and a long random secret | Without them the node counts every page user behind the API server as one client address, so the per-client limits above are shared by all of them. See `V2-DEPLOY-RUNBOOK.md`, "Client identity"; `starfish-leader/start.sh` warns at start when the secret is unset |
 
 What this leaves. Before: `MIN_TIP_*` at 0 and a block after 90 seconds for one waiting spend let one cheap spend per 90 seconds cost the leader a
 full block each: a spend could tip nothing against 0.0224 ETH of block cost, an amplification the audit's reviewer put at about 2,000 times

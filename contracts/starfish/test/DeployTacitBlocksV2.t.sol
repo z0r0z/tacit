@@ -508,59 +508,144 @@ contract DeployTacitBlocksV2Test is Test {
         try d.requireCreation(c, "nothing", deployer, createx, 0, good) { revert("an unknown contract passed"); } catch {}
     }
 
-    /// A receipt as `eth_getTransactionReceipt` gives it, for a transaction of `from` to `to` with one log.
-    function _receipt(bytes32 txHash, string memory status, address from, address to, address emitter, bytes32 t0, address created, bytes32 salt)
-        internal
-        pure
-        returns (string memory)
-    {
+    /// The receipt of a real mainnet creation: the deployer's `deployCreate3` of the hasher through CreateX (block 26,599,069), as
+    /// `eth_getTransactionReceipt` returned it (`test/fixtures/createx-hasher-creation-receipt.json`).
+    bytes32 internal constant REAL_TX = 0xcc5be9c4c6f814a7ca39a49c71213633a42c459ba8eca88139f7027b4c9a1c23;
+    /// The init code of the proxy CreateX makes under the guarded salt (CREATE2) to create a CREATE3 place.
+    bytes32 internal constant PROXY_INITCODE_HASH = keccak256(hex"67363d3d37363d34f03d5260086018f3");
+
+    function _guardedSalt(address deployer, bytes32 salt) internal pure returns (bytes32) {
+        return keccak256(abi.encode(bytes32(uint256(uint160(deployer))), salt));
+    }
+
+    function _proxyOf(address createx, bytes32 guarded) internal pure returns (address) {
+        return address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), createx, guarded, PROXY_INITCODE_HASH)))));
+    }
+
+    /// A receipt as `eth_getTransactionReceipt` gives it, for a transaction of `from` to `to` with the logs `logs` (the logs' JSON, comma-joined).
+    function _receipt(bytes32 txHash, string memory status, address from, address to, string memory logs) internal pure returns (string memory) {
         return string.concat(
             '{"transactionHash":"', vm.toString(txHash), '","status":"', status, '","from":"', vm.toString(from), '","to":"', vm.toString(to),
-            '","logs":[{"address":"', vm.toString(emitter), '","topics":["', vm.toString(t0), '","',
-            vm.toString(bytes32(uint256(uint160(created)))), '","', vm.toString(salt), '"],"data":"0x"}]}'
+            '","logs":[', logs, "]}"
         );
+    }
+
+    /// A log with `n` indexed topics after the event's own: `a` and then `b` (none for 0 topics, one for 1, both for 2).
+    function _log(address emitter, bytes32 t0, uint256 n, address a, bytes32 b) internal pure returns (string memory) {
+        string memory topics = string.concat('"', vm.toString(t0), '"');
+        if (n >= 1) topics = string.concat(topics, ',"', vm.toString(bytes32(uint256(uint160(a)))), '"');
+        if (n >= 2) topics = string.concat(topics, ',"', vm.toString(b), '"');
+        return string.concat('{"address":"', vm.toString(emitter), '","topics":[', topics, '],"data":"0x"}');
+    }
+
+    /// The two logs CreateX's `deployCreate3` emits, in the shapes the real receipt has (see `test_theRealCreationReceiptHasTheShapesTheCheckReads`):
+    /// `Create3ProxyContractCreation(proxy, guardedSalt)` (two indexed topics), then `ContractCreation(created)` (one).
+    function _creation(address emitter, address proxy, bytes32 guarded, address created) internal pure returns (string memory) {
+        return string.concat(
+            _log(emitter, keccak256("Create3ProxyContractCreation(address,bytes32)"), 2, proxy, guarded), ",",
+            _log(emitter, keccak256("ContractCreation(address)"), 1, created, 0)
+        );
+    }
+
+    /// The real creation's receipt (a mainnet transaction of the deployer's through CreateX) passes the check for the place it created, and
+    /// only for that one: it fails for another place, another transaction hash, and a deployer that is not the sender.
+    function test_theCreationCheckAcceptsTheRealMainnetReceipt() public view {
+        DeployTacitBlocksV2.Config memory c;
+        c.places = d.readPlaces(vm.readFile("script/create3.json"));
+        string memory real = vm.readFile("test/fixtures/createx-hasher-creation-receipt.json");
+        d.requireReceipt(c, "hasher", REAL_TX, real);
+        try d.requireReceipt(c, "sp1", REAL_TX, real) { revert("another place passed on the real receipt"); } catch {}
+        try d.requireReceipt(c, "hasher", keccak256("another"), real) { revert("another transaction hash passed on the real receipt"); } catch {}
+        c.places.deployer = address(0xBAD);
+        try d.requireReceipt(c, "hasher", REAL_TX, real) { revert("another deployer passed on the real receipt"); } catch {}
+    }
+
+    /// The whole check on a real mainnet creation, from the JSON an RPC gave for the transaction and for its receipt (the two the runbook
+    /// has `cast rpc` fetch): the deployer's `deployCreate3` of the hasher, with this compile's creation code, passes. It fails when either
+    /// text is another's (a receipt for another transaction, a transaction of another place).
+    function test_theCreationCheckAcceptsTheRealMainnetTransaction() public {
+        DeployTacitBlocksV2.Config memory c;
+        c.places = d.readPlaces(vm.readFile("script/create3.json"));
+        string memory txJson = vm.readFile("test/fixtures/createx-hasher-creation-tx.json");
+        string memory receiptJson = vm.readFile("test/fixtures/createx-hasher-creation-receipt.json");
+        d.requireCreationJson(c, "hasher", txJson, receiptJson);
+        try d.requireCreationJson(c, "sp1", txJson, receiptJson) { revert("another place passed on the real transaction"); } catch {}
+        // the receipt of another transaction beside this one's text
+        string memory other = _receipt(keccak256("another"), "0x1", c.places.deployer, d.CREATEX(), "");
+        try d.requireCreationJson(c, "hasher", txJson, other) { revert("another transaction's receipt passed"); } catch {}
+    }
+
+    /// The real receipt holds the shapes this test file's `_creation` builds, which the check reads: CreateX's `deployCreate3` emits
+    /// `Create3ProxyContractCreation(address,bytes32)` (three topics: the event, the proxy, the guarded salt) and then the ONE-argument
+    /// `ContractCreation(address)` (two topics: the event, the place), and no `ContractCreation(address,bytes32)` (that is `deployCreate2`'s).
+    function test_theRealCreationReceiptHasTheShapesTheCheckReads() public view {
+        DeployTacitBlocksV2.Config memory c;
+        c.places = d.readPlaces(vm.readFile("script/create3.json"));
+        string memory real = vm.readFile("test/fixtures/createx-hasher-creation-receipt.json");
+        address createx = d.CREATEX();
+        bytes32 guarded = _guardedSalt(c.places.deployer, c.places.hasher.salt);
+        bytes32[] memory proxyTopics = vm.parseJsonBytes32Array(real, ".logs[0].topics");
+        bytes32[] memory createdTopics = vm.parseJsonBytes32Array(real, ".logs[1].topics");
+        assertEq(proxyTopics.length, 3);
+        assertEq(proxyTopics[0], keccak256("Create3ProxyContractCreation(address,bytes32)"));
+        assertEq(address(uint160(uint256(proxyTopics[1]))), _proxyOf(createx, guarded));
+        assertEq(proxyTopics[2], guarded);
+        assertEq(createdTopics.length, 2);
+        assertEq(createdTopics[0], keccak256("ContractCreation(address)"));
+        assertEq(address(uint160(uint256(createdTopics[1]))), c.places.hasher.addr);
+        assertFalse(vm.keyExistsJson(real, ".logs[2]"), "the real receipt holds exactly two logs");
+        assertEq(vm.parseJsonAddress(real, ".logs[0].address"), createx);
+        assertEq(vm.parseJsonAddress(real, ".logs[1].address"), createx);
+        // and the logs this file builds for the other cases are those, log for log
+        string memory built = _receipt(REAL_TX, "0x1", c.places.deployer, createx, _creation(createx, _proxyOf(createx, guarded), guarded, c.places.hasher.addr));
+        d.requireReceipt(c, "hasher", REAL_TX, built);
     }
 
     /// The creation check reads the receipt: a transaction that REVERTED has the right input and creates nothing (the reviewer's benign
     /// reverted-transaction case), so it fails; so do another transaction's receipt, a receipt with no CreateX creation log, a log of
-    /// another emitter, another address or another salt; only the successful creation of the place passes.
+    /// another emitter, another address, another proxy or another salt, and the two-argument `ContractCreation(address,bytes32)` of
+    /// `deployCreate2`, which `deployCreate3` never emits; only the successful creation of the place passes.
     function test_theCreationCheckReadsTheReceipt() public view {
         DeployTacitBlocksV2.Config memory c;
         c.places = d.readPlaces(vm.readFile("script/create3.json"));
         address deployer = c.places.deployer;
         address createx = d.CREATEX();
         bytes32 tx1 = keccak256("the creation");
-        bytes32 topic0 = keccak256("ContractCreation(address,bytes32)");
-        bytes32 guarded = keccak256(abi.encode(bytes32(uint256(uint160(deployer))), c.places.hasher.salt));
-        d.requireReceipt(c, "hasher", tx1, _receipt(tx1, "0x1", deployer, createx, createx, topic0, c.places.hasher.addr, guarded));
+        bytes32 guarded = _guardedSalt(deployer, c.places.hasher.salt);
+        address proxy = _proxyOf(createx, guarded);
+        address place = c.places.hasher.addr;
+        d.requireReceipt(c, "hasher", tx1, _receipt(tx1, "0x1", deployer, createx, _creation(createx, proxy, guarded, place)));
         // a reverted transaction: the same sender, target and logs-free receipt, status 0
-        string memory reverted = string.concat(
-            '{"transactionHash":"', vm.toString(tx1), '","status":"0x0","from":"', vm.toString(deployer), '","to":"', vm.toString(createx), '","logs":[]}'
-        );
-        try d.requireReceipt(c, "hasher", tx1, reverted) { revert("a reverted transaction passed"); } catch {}
+        try d.requireReceipt(c, "hasher", tx1, _receipt(tx1, "0x0", deployer, createx, "")) { revert("a reverted transaction passed"); } catch {}
         // a reverted transaction can carry a creation log only if the receipt lies: status still decides
-        try d.requireReceipt(c, "hasher", tx1, _receipt(tx1, "0x0", deployer, createx, createx, topic0, c.places.hasher.addr, guarded)) { revert("status 0 passed"); } catch {}
-        try d.requireReceipt(c, "hasher", tx1, _receipt(keccak256("another"), "0x1", deployer, createx, createx, topic0, c.places.hasher.addr, guarded)) { revert("another transaction passed"); } catch {}
-        try d.requireReceipt(c, "hasher", tx1, _receipt(tx1, "0x1", deployer, createx, address(0xBAD), topic0, c.places.hasher.addr, guarded)) { revert("another emitter passed"); } catch {}
-        try d.requireReceipt(c, "hasher", tx1, _receipt(tx1, "0x1", deployer, createx, createx, topic0, c.places.sp1.addr, guarded)) { revert("another address passed"); } catch {}
-        try d.requireReceipt(c, "hasher", tx1, _receipt(tx1, "0x1", deployer, createx, createx, topic0, c.places.hasher.addr, bytes32(uint256(1)))) { revert("another salt passed"); } catch {}
-        try d.requireReceipt(c, "hasher", tx1, _receipt(tx1, "0x1", deployer, createx, createx, keccak256("Other(address,bytes32)"), c.places.hasher.addr, guarded)) { revert("another event passed"); } catch {}
-        try d.requireReceipt(c, "hasher", tx1, _receipt(tx1, "0x1", address(0xBAD), createx, createx, topic0, c.places.hasher.addr, guarded)) { revert("another sender passed"); } catch {}
+        try d.requireReceipt(c, "hasher", tx1, _receipt(tx1, "0x0", deployer, createx, _creation(createx, proxy, guarded, place))) { revert("status 0 passed"); } catch {}
+        try d.requireReceipt(c, "hasher", tx1, _receipt(keccak256("another"), "0x1", deployer, createx, _creation(createx, proxy, guarded, place))) { revert("another transaction passed"); } catch {}
+        try d.requireReceipt(c, "hasher", tx1, _receipt(tx1, "0x1", deployer, createx, _creation(address(0xBAD), proxy, guarded, place))) { revert("another emitter passed"); } catch {}
+        try d.requireReceipt(c, "hasher", tx1, _receipt(tx1, "0x1", deployer, createx, _creation(createx, proxy, guarded, c.places.sp1.addr))) { revert("another address passed"); } catch {}
+        bytes32 other = bytes32(uint256(1));
+        try d.requireReceipt(c, "hasher", tx1, _receipt(tx1, "0x1", deployer, createx, _creation(createx, _proxyOf(createx, other), other, place))) { revert("another salt passed"); } catch {}
+        try d.requireReceipt(c, "hasher", tx1, _receipt(tx1, "0x1", deployer, createx, _creation(createx, address(0xBEEF), guarded, place))) { revert("another proxy passed"); } catch {}
+        // one log without the other
+        try d.requireReceipt(c, "hasher", tx1, _receipt(tx1, "0x1", deployer, createx, _log(createx, keccak256("ContractCreation(address)"), 1, place, 0))) { revert("no proxy log passed"); } catch {}
+        try d.requireReceipt(c, "hasher", tx1, _receipt(tx1, "0x1", deployer, createx, _log(createx, keccak256("Create3ProxyContractCreation(address,bytes32)"), 2, proxy, guarded))) { revert("no creation log passed"); } catch {}
+        // the shape this check once looked for (three topics: ContractCreation(address,bytes32) for the place and the guarded salt) is deployCreate2's, not a creation here
+        try d.requireReceipt(c, "hasher", tx1, _receipt(tx1, "0x1", deployer, createx, _log(createx, keccak256("ContractCreation(address,bytes32)"), 2, place, guarded))) { revert("the deployCreate2 shape passed"); } catch {}
+        try d.requireReceipt(c, "hasher", tx1, _receipt(tx1, "0x1", deployer, createx, _log(createx, keccak256("Other(address,bytes32)"), 2, place, guarded))) { revert("another event passed"); } catch {}
+        try d.requireReceipt(c, "hasher", tx1, _receipt(tx1, "0x1", address(0xBAD), createx, _creation(createx, proxy, guarded, place))) { revert("another sender passed"); } catch {}
     }
 
-    /// A receipt's CreateX log may stand alone, come first or last among other logs, and must be the only one for the place.
-    function test_theReceiptNeedsExactlyOneCreationLogForThePlace() public {
+    /// A receipt's CreateX logs may stand alone, come first or last among other logs, and must hold exactly one of each for the place.
+    function test_theReceiptNeedsExactlyOneCreationLogForThePlace() public view {
         DeployTacitBlocksV2.Config memory c;
         c.places = d.readPlaces(vm.readFile("script/create3.json"));
         address deployer = c.places.deployer;
         address createx = d.CREATEX();
         bytes32 tx1 = keccak256("the creation");
-        bytes32 topic0 = keccak256("ContractCreation(address,bytes32)");
-        bytes32 guarded = keccak256(abi.encode(bytes32(uint256(uint160(deployer))), c.places.hasher.salt));
+        bytes32 guarded = _guardedSalt(deployer, c.places.hasher.salt);
         string memory head = string.concat('{"transactionHash":"', vm.toString(tx1), '","status":"0x1","from":"', vm.toString(deployer), '","to":"', vm.toString(createx), '","logs":[');
-        string memory match_ = _log(createx, topic0, c.places.hasher.addr, guarded);
-        string memory other = _log(address(0xBAD), keccak256("Other(address,bytes32)"), address(0xBEEF), bytes32(uint256(7)));
-        // one log
+        string memory match_ = _creation(createx, _proxyOf(createx, guarded), guarded, c.places.hasher.addr);
+        string memory other = _log(address(0xBAD), keccak256("Other(address,bytes32)"), 2, address(0xBEEF), bytes32(uint256(7)));
+        // the two logs alone
         d.requireReceipt(c, "hasher", tx1, string.concat(head, match_, "]}"));
         // another log before, another log after
         d.requireReceipt(c, "hasher", tx1, string.concat(head, other, ",", match_, "]}"));
@@ -568,14 +653,13 @@ contract DeployTacitBlocksV2Test is Test {
         // no logs, only another place's creation, or the same creation twice
         try d.requireReceipt(c, "hasher", tx1, string.concat(head, "]}")) { revert("no log passed"); } catch {}
         try d.requireReceipt(c, "hasher", tx1, string.concat(head, other, "]}")) { revert("another log passed"); } catch {}
-        try d.requireReceipt(c, "hasher", tx1, string.concat(head, match_, ",", match_, "]}")) { revert("two creation logs passed"); } catch {}
-        try d.requireReceipt(c, "hasher", tx1, string.concat(head, match_, ",", other, ",", match_, "]}")) { revert("two creation logs apart passed"); } catch {}
-    }
-
-    function _log(address emitter, bytes32 t0, address created, bytes32 salt) internal pure returns (string memory) {
-        return string.concat(
-            '{"address":"', vm.toString(emitter), '","topics":["', vm.toString(t0), '","', vm.toString(bytes32(uint256(uint160(created)))), '","', vm.toString(salt), '"],"data":"0x"}'
-        );
+        try d.requireReceipt(c, "hasher", tx1, string.concat(head, match_, ",", match_, "]}")) { revert("two creations passed"); } catch {}
+        try d.requireReceipt(c, "hasher", tx1, string.concat(head, match_, ",", other, ",", match_, "]}")) { revert("two creations apart passed"); } catch {}
+        // a second creation log for the place, or a second proxy log of the guarded salt, is not that transaction
+        string memory second = _log(createx, keccak256("ContractCreation(address)"), 1, c.places.hasher.addr, 0);
+        try d.requireReceipt(c, "hasher", tx1, string.concat(head, match_, ",", second, "]}")) { revert("two creation logs for the place passed"); } catch {}
+        string memory secondProxy = _log(createx, keccak256("Create3ProxyContractCreation(address,bytes32)"), 2, _proxyOf(createx, guarded), guarded);
+        try d.requireReceipt(c, "hasher", tx1, string.concat(head, match_, ",", secondProxy, "]}")) { revert("two proxy logs passed"); } catch {}
     }
 
     /// The Ziren entry, its WHIR tail, its closing module and its kernels are checked as the chain's own contracts are: their init code

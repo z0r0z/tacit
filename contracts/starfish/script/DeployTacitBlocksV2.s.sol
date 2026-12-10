@@ -2,6 +2,7 @@
 pragma solidity 0.8.39;
 
 import {Script, console2} from "forge-std/Script.sol";
+import {Vm} from "forge-std/Vm.sol";
 import {TacitBlocksV2, ITurns} from "../src/TacitBlocksV2.sol";
 import {TacitV2Boxes, TacitV2Box, ILiveTacitChain} from "../src/TacitV2Boxes.sol";
 import {ZirenBlockVerifier, IZirenProofVerifier} from "../src/ZirenBlockVerifier.sol";
@@ -106,9 +107,15 @@ contract DeployTacitBlocksV2 is Script {
     uint256 public constant MIN_WINDOW = 300;
     uint256 public constant MAX_WINDOW = 1 hours;
     uint256 public constant MAX_FORCE_DELAY = 1 days;
-    /// @dev CreateX's `ContractCreation(address indexed newContract, bytes32 indexed salt)`, emitted by `deployCreate3` with the guarded salt.
     uint256 internal constant ENTRY_SLOTS = 80;
-    bytes32 internal constant CONTRACT_CREATION = keccak256("ContractCreation(address,bytes32)");
+    /// @dev What CreateX's `deployCreate3` emits, in this order (read from its verified ABI and from the real creation transactions of this
+    ///      deployment): `Create3ProxyContractCreation(address indexed newContract, bytes32 indexed salt)` for the proxy it makes (`newContract`
+    ///      is the proxy, `salt` the guarded salt), then the ONE-argument `ContractCreation(address indexed newContract)` for the contract at the
+    ///      place. The two-argument `ContractCreation(address,bytes32)` is `deployCreate2`'s, never `deployCreate3`'s.
+    bytes32 internal constant CONTRACT_CREATION = keccak256("ContractCreation(address)");
+    bytes32 internal constant CREATE3_PROXY_CREATION = keccak256("Create3ProxyContractCreation(address,bytes32)");
+    /// @dev The init code of the proxy CreateX makes with CREATE2 (guarded salt) to create the contract at a CREATE3 place.
+    bytes32 internal constant CREATE3_PROXY_INITCODE_HASH = keccak256(hex"67363d3d37363d34f03d5260086018f3");
     /// @notice The mined CREATE2 salt of the TAC a switch would make on mainnet, and the address it gives from the chain's own address
     ///         (`script/create3.json`): twelve leading zero hex digits. It holds only for this exact `SwitchedTac` creation code
     ///         (`keccak256` 0xea629bb9...b947 at solc 0.8.39 with the settings of `foundry.toml`); `test_theMainnetTacSaltGivesItsAddress` fails when it moves.
@@ -410,47 +417,50 @@ contract DeployTacitBlocksV2 is Script {
         return keccak256(abi.encode(block.chainid, c));
     }
 
-    /// @notice That the creation of `which` is the deployer's: its transaction `txHash` (read through the RPC this runs against) is
-    ///         sent by the deployer to CreateX, no value, with an input exactly `deployCreate3(salt, initCode)` for the contract's
+    /// @notice That the creation of `which` is the deployer's: its transaction (`txJson`, the JSON `eth_getTransactionByHash` returns)
+    ///         is sent by the deployer to CreateX, no value, with an input exactly `deployCreate3(salt, initCode)` for the contract's
     ///         place and init code (`creationOf`: the pinned creation code followed by its constructor's arguments, as `deploy`
-    ///         makes them), and its receipt shows that transaction SUCCEEDED (status 1) with CreateX's own `ContractCreation` log
-    ///         for the place's address and the guarded salt. `which` is "turns", "sp1", "zirenLeg", "sp1Leg", "hasher", "chain",
-    ///         "boxes" or "zap", or, from the Ziren build directory (`ZIREN_BUILD`), "zirenEntry", "zirenTail", "zirenClosing" or
-    ///         "zirenKernel<i>". A CREATE3 address depends on the salt alone, so it commits to no init code: this check is what
-    ///         shows no one deployed other code (one that seeds storage, balances or allowances) at the place. Send nothing;
-    ///         anyone may run it. Needs CREATE3 inputs and, in the environment, the deployment's own.
-    function checkCreation(string calldata which, bytes32 txHash) external {
+    ///         makes them), and its receipt (`receiptJson`, `eth_getTransactionReceipt`'s) shows that transaction SUCCEEDED (status 1)
+    ///         with CreateX's own two logs for the place: `Create3ProxyContractCreation` for the guarded salt (and the proxy it gives)
+    ///         and the one-argument `ContractCreation` for the place's address. `which` is "turns", "sp1", "zirenLeg", "sp1Leg",
+    ///         "hasher", "chain", "boxes" or "zap", or, from the Ziren build directory (`ZIREN_BUILD`), "zirenEntry", "zirenTail",
+    ///         "zirenClosing" or "zirenKernel<i>". A CREATE3 address depends on the salt alone, so it commits to no init code: this
+    ///         check is what shows no one deployed other code (one that seeds storage, balances or allowances) at the place. Send
+    ///         nothing; anyone may run it. Needs CREATE3 inputs and, in the environment, the deployment's own.
+    ///         The two JSON texts are given as arguments (`"$(cast rpc eth_getTransactionByHash <hash> --rpc-url $RPC)"` and
+    ///         `"$(cast rpc eth_getTransactionReceipt <hash> --rpc-url $RPC)"`), not read by the script: `vm.rpc` hands a script
+    ///         an ABI-encoded copy of the answer, not its JSON.
+    function checkCreation(string calldata which, string calldata txJson, string calldata receiptJson) external {
         Config memory c = config();
         require(c.create3, "checkCreation: reads the CREATE3 places");
-        _checkCreationOf(c, which, txHash);
+        requireCreationJson(c, which, txJson, receiptJson);
         console2.log("creation transaction is the deployer's successful deployCreate3 of the pinned code with its arguments:", which);
     }
 
-    /// @notice `checkCreation` for a contract whose creation transaction the caller does not name: it is found from CreateX's
-    ///         `ContractCreation` logs for the place's address (`eth_getLogs`, topics: the event and the address), of which there must
-    ///         be exactly one (a place is created once), and that transaction is checked in full. Some public RPCs refuse a log
-    ///         query over the whole chain: use an archive node, or `checkCreation` with the hash.
+    /// @notice The transaction that created `which`, found from CreateX's one-argument `ContractCreation` logs for the place's address
+    ///         (`eth_getLogs` through the cheatcode: topics are the event and the address), of which there must be exactly one (a place is
+    ///         created once): its hash is printed, for `checkCreation` with that transaction's JSON and its receipt's. The log query
+    ///         runs from block `CREATION_FROM_BLOCK` (default 0) to `CREATION_TO_BLOCK` (default the latest); some public RPCs refuse a
+    ///         query over the whole chain: use an archive node, or the deploy block for both.
     function checkCreationFound(string calldata which) external {
         Config memory c = config();
         require(c.create3, "checkCreationFound: reads the CREATE3 places");
         (Place memory place,) = creationOf(c, which);
-        string memory filter = string.concat(
-            '[{"address":"', vm.toString(CREATEX), '","fromBlock":"0x0","toBlock":"latest","topics":["', vm.toString(CONTRACT_CREATION),
-            '","', vm.toString(bytes32(uint256(uint160(place.addr)))), '"]}]'
-        );
-        string memory logs = string(vm.rpc("eth_getLogs", filter));
-        bytes32[] memory hashes = vm.parseJsonBytes32Array(logs, "[*].transactionHash");
-        require(hashes.length == 1, "creation: not exactly one creation log for the place");
-        _checkCreationOf(c, which, hashes[0]);
-        console2.log("creation found and checked, transaction:");
-        console2.logBytes32(hashes[0]);
+        bytes32[] memory topics = new bytes32[](2);
+        topics[0] = CONTRACT_CREATION;
+        topics[1] = bytes32(uint256(uint160(place.addr)));
+        Vm.EthGetLogs[] memory found = vm.eth_getLogs(vm.envOr("CREATION_FROM_BLOCK", uint256(0)), vm.envOr("CREATION_TO_BLOCK", block.number), CREATEX, topics);
+        require(found.length == 1, "creation: not exactly one creation log for the place");
+        console2.log("creation transaction of the place (check it with checkCreation):");
+        console2.logBytes32(found[0].transactionHash);
     }
 
-    function _checkCreationOf(Config memory c, string memory which, bytes32 txHash) internal {
-        string memory arg = string.concat('["', vm.toString(txHash), '"]');
-        string memory json = string(vm.rpc("eth_getTransactionByHash", arg));
-        requireCreation(c, which, vm.parseJsonAddress(json, ".from"), vm.parseJsonAddress(json, ".to"), vm.parseJsonUint(json, ".value"), vm.parseJsonBytes(json, ".input"));
-        requireReceipt(c, which, txHash, string(vm.rpc("eth_getTransactionReceipt", arg)));
+    /// @notice `checkCreation`'s whole check on the transaction's and the receipt's JSON as an RPC gives them (the transaction's
+    ///         `from`, `to`, `value` and `input`; the receipt's status, sender, target and logs; and that the receipt is the
+    ///         transaction's).
+    function requireCreationJson(Config memory c, string memory which, string memory txJson, string memory receiptJson) public view {
+        requireCreation(c, which, vm.parseJsonAddress(txJson, ".from"), vm.parseJsonAddress(txJson, ".to"), vm.parseJsonUint(txJson, ".value"), vm.parseJsonBytes(txJson, ".input"));
+        requireReceipt(c, which, vm.parseJsonBytes32(txJson, ".hash"), receiptJson);
     }
 
     /// @notice The creation's check on a transaction already read: `from`, `to`, `value` and `input` as the chain has them.
@@ -468,24 +478,31 @@ contract DeployTacitBlocksV2 is Script {
 
     /// @notice The creation's check on a receipt (`eth_getTransactionReceipt`'s JSON) of the transaction `txHash`: it is that
     ///         transaction, it succeeded (a reverted transaction has the right input and creates nothing), it was the deployer's
-    ///         to CreateX, and one of its logs is CreateX's `ContractCreation(newContract, salt)` for this place's address and the
-    ///         salt guarded as CreateX guards the deployer's own (`keccak256(deployer, salt)`).
+    ///         to CreateX, and its logs hold, from CreateX, exactly one `Create3ProxyContractCreation(proxy, guardedSalt)` (the salt
+    ///         guarded as CreateX guards the deployer's own, `keccak256(deployer, salt)`, and the proxy CREATE2 gives it) and exactly one
+    ///         `ContractCreation(newContract)` for this place's address.
     function requireReceipt(Config memory c, string memory which, bytes32 txHash, string memory receipt) public view {
         (Place memory place,) = creationOf(c, which);
         require(vm.parseJsonBytes32(receipt, ".transactionHash") == txHash, "creation: not the transaction's receipt");
         require(vm.parseJsonUint(receipt, ".status") == 1, "creation: the transaction failed");
         require(vm.parseJsonAddress(receipt, ".from") == c.places.deployer && vm.parseJsonAddress(receipt, ".to") == CREATEX, "creation: the receipt is not the deployer's to CreateX");
         bytes32 guarded = keccak256(abi.encode(bytes32(uint256(uint160(c.places.deployer))), place.salt));
+        // the proxy CreateX makes with CREATE2 under the guarded salt, which creates the contract at the place
+        address proxy = address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), CREATEX, guarded, CREATE3_PROXY_INITCODE_HASH)))));
         // log by log (a wildcard read returns a bare value, not an array, when the receipt has exactly one log). One CreateX
-        // `deployCreate3` for a place emits exactly one `ContractCreation(newContract, salt)` for it (a second creation at the same
-        // address reverts), so a receipt with two matching logs is not that transaction.
-        uint256 found;
+        // `deployCreate3` for a place emits exactly one `Create3ProxyContractCreation(proxy, guardedSalt)` and then exactly one
+        // `ContractCreation(newContract)` for it (a second creation at the same address reverts), so a receipt with two matching
+        // logs of either is not that transaction.
+        uint256 proxies;
+        uint256 created;
         for (uint256 i; vm.keyExistsJson(receipt, string.concat(".logs[", vm.toString(i), "]")); ++i) {
             if (vm.parseJsonAddress(receipt, string.concat(".logs[", vm.toString(i), "].address")) != CREATEX) continue;
             bytes32[] memory topics = vm.parseJsonBytes32Array(receipt, string.concat(".logs[", vm.toString(i), "].topics"));
-            if (topics.length == 3 && topics[0] == CONTRACT_CREATION && address(uint160(uint256(topics[1]))) == place.addr && topics[2] == guarded) ++found;
+            if (topics.length == 3 && topics[0] == CREATE3_PROXY_CREATION && address(uint160(uint256(topics[1]))) == proxy && topics[2] == guarded) ++proxies;
+            if (topics.length == 2 && topics[0] == CONTRACT_CREATION && address(uint160(uint256(topics[1]))) == place.addr) ++created;
         }
-        require(found == 1, "creation: not exactly one ContractCreation log of CreateX for the place");
+        require(proxies == 1, "creation: not exactly one Create3ProxyContractCreation log of CreateX for the guarded salt");
+        require(created == 1, "creation: not exactly one ContractCreation log of CreateX for the place");
     }
 
     /// @notice A contract's place and its init code (creation code with the constructor's arguments) as `deploy` makes them, the
