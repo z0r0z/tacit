@@ -1287,6 +1287,7 @@ const btcWallet = {
     }
     if (ext.provider === 'sats-connect') {
       const SatsConnect = await ensureSatsConnect();
+      if (ext.providerId) SatsConnect.providerId = ext.providerId;
       const r = await SatsConnect.request('signMessage', {
         address: ext.address,
         message: msg,
@@ -1837,8 +1838,19 @@ const extWallet = {
     throw new Error('no Bitcoin wallet detected — install Xverse, Leather, or UniSat');
   },
 
-  async connectSatsConnect() {
+  async connectSatsConnect(providerId) {
     const SatsConnect = await ensureSatsConnect();
+    const previous = SatsConnect.providerId;
+    if (providerId) SatsConnect.providerId = providerId;
+    try {
+      return await this.readSatsConnectAccount(SatsConnect, providerId);
+    } catch (error) {
+      if (providerId) SatsConnect.providerId = previous;
+      throw error;
+    }
+  },
+
+  async readSatsConnectAccount(SatsConnect, providerId) {
     const resp = await SatsConnect.request('getAccounts', {
       purposes: ['payment', 'ordinals'],
       message: 'tacit needs your wallet address to fund confidential token operations',
@@ -1860,6 +1872,7 @@ const extWallet = {
     }
     this.state = {
       provider: 'sats-connect',
+      ...(providerId ? { providerId } : {}),
       address: acct.address,
       pubkey:  acct.publicKey,
       network,
@@ -1909,6 +1922,7 @@ const extWallet = {
       txid = await window.unisat.sendBitcoin(toAddress, Number(sats));
     } else if (this.state.provider === 'sats-connect') {
       const SatsConnect = await ensureSatsConnect();
+      if (this.state.providerId) SatsConnect.providerId = this.state.providerId;
       const resp = await SatsConnect.request('sendTransfer', {
         recipients: [{ address: toAddress, amount: Number(sats) }],
       });
