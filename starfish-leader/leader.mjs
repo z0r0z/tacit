@@ -170,7 +170,8 @@ let txLock = Promise.resolve();
 const withTxLock = (fn) => { const r = txLock.then(fn); txLock = r.catch(() => {}); return r; };
 const send = (to, data) => withTxLock(() => sendTx(rpc, KEY, to, data, { chainId }));
 // (within the lock: the hash leg's settlement and the landing, one after another with consecutive nonces)
-const sendNow = (to, data, { gas = null } = {}) => sendTx(rpc, KEY, to, data, { chainId, gas });
+// (the V1 leader sends from this key too: a call whose nonce it took is signed again at the next one, not waited on)
+const sendNow = (to, data, { gas = null } = {}) => sendTx(rpc, KEY, to, data, { chainId, gas, giveUpWhenNonceTaken: true });
 
 async function node(method, path, body) {
   const r = await fetch(`http://${NODE_ADDR}${path}`, {

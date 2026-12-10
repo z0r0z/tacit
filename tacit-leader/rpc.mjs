@@ -99,7 +99,10 @@ export function paddedGas(est, pad = 1.25) {
 /// at the block it is mined in.
 /// `everywhere`: the transaction goes to every endpoint at once, not to the first that answers (a call that must be mined within a few blocks).
 /// `nonce` and `baseFee`, when given, were read beforehand (seed.mjs readyTurnCall): the call is then signed and sent with no read first.
-export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = null, wait = true, gas = null, everywhere = false, nonce: atNonce = null, baseFee = null, bumpEvery = 60, maxBumps = 4 } = {}) {
+/// `giveUpWhenNonceTaken`: for a key another process also sends from (the V1 leader's): when the chain's count for the key passes this call's nonce
+/// and none of its hashes has a receipt, another transaction took the nonce and none of these can be mined, so it throws `nonceTaken` at once
+/// instead of waiting out the loop below; the caller signs again at the next nonce.
+export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = null, wait = true, gas = null, everywhere = false, nonce: atNonce = null, baseFee = null, bumpEvery = 60, maxBumps = 4, giveUpWhenNonceTaken = false } = {}) {
   const from = addressOf(priv);
   const [nonce, block, est, suggested] = await Promise.all([
     atNonce ?? rpc.call('eth_getTransactionCount', [from, 'pending']),
@@ -126,6 +129,15 @@ export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = 
       if (r) { if (r.status !== '0x1') throw new Error(`tx ${h} reverted`); return r; }
     }
     await new Promise((r2) => setTimeout(r2, 1000));
+    if (giveUpWhenNonceTaken && i > 0 && i % 5 === 0) {
+      const used = await rpc.call('eth_getTransactionCount', [from, 'latest']).then((x) => BigInt(x), () => null);
+      if (used != null && used > BigInt(nonce)) {
+        let mined = null;
+        for (const h of hashes) { const r = await rpc.call('eth_getTransactionReceipt', [h]); if (r) { mined = r; break; } }
+        if (mined) { if (mined.status !== '0x1') throw new Error(`tx ${mined.transactionHash} reverted`); return mined; }
+        throw Object.assign(new Error(`nonce ${nonce} of ${from} was taken by another transaction`), { nonceTaken: true, hashes });
+      }
+    }
     if (i > 0 && i % bumpEvery === 0 && bumps < maxBumps) {
       bumps++;
       tipNow = tipNow * 1125n / 1000n + 1n;

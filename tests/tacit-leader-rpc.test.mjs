@@ -145,4 +145,30 @@ assert.equal(seedTip(9_000_000_000n), 5_000_000_000n, 'at most 5 gwei');
   clearTimeout(alive);
   assert.ok(Date.now() - t0 < 1000, 'the hung endpoint cost about its time bound, not the default 45 seconds');
 }
+// a key another process also sends from: when the chain's count for it passes this call's nonce and no hash of the call has a receipt, the call gives
+// up at once (`nonceTaken`) instead of waiting out its loop; with a receipt present at that moment it returns the receipt
+{
+  const key = `0x${'11'.repeat(32)}`, to = `0x${'22'.repeat(20)}`;
+  const t0 = Date.now(), asked = [];
+  const taken = { urls: ['u'], call: async (m) => {
+    asked.push(m);
+    if (m === 'eth_getTransactionCount') return asked.filter((x) => x === 'eth_getTransactionCount').length === 1 ? '0x5' : '0x6';   // pending 5 when signed, latest 6 later
+    if (m === 'eth_getBlockByNumber') return { baseFeePerGas: '0x3b9aca00' };
+    if (m === 'eth_maxPriorityFeePerGas') return '0x5f5e100';
+    if (m === 'eth_sendRawTransaction') return '0xhash';
+    if (m === 'eth_getTransactionReceipt') return null;
+    throw new Error(`unexpected ${m}`);
+  } };
+  await assert.rejects(send(taken, key, to, new Uint8Array([1]), { chainId: 1, gas: 50_000, giveUpWhenNonceTaken: true }), (e) => e.nonceTaken === true && !e.timedOut && /taken by another transaction/.test(e.message));
+  assert.ok(Date.now() - t0 < 20_000, 'it gave up within seconds, not after the 360 second loop');
+  const same = { urls: ['u'], call: async (m) => {
+    if (m === 'eth_getTransactionCount') return '0x5';
+    if (m === 'eth_getBlockByNumber') return { baseFeePerGas: '0x3b9aca00' };
+    if (m === 'eth_maxPriorityFeePerGas') return '0x5f5e100';
+    if (m === 'eth_sendRawTransaction') return '0xhash';
+    if (m === 'eth_getTransactionReceipt') return { status: '0x1', transactionHash: '0xhash' };
+    throw new Error(`unexpected ${m}`);
+  } };
+  assert.equal((await send(same, key, to, new Uint8Array([1]), { chainId: 1, gas: 50_000, giveUpWhenNonceTaken: true })).status, '0x1', 'a call that mined is returned as before');
+}
 console.log('leader rpc: all passed');
