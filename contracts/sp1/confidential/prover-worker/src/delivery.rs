@@ -12,8 +12,18 @@ pub(super) enum BeforeClaim {
 }
 
 impl VoucherDelivery {
-    pub(super) fn submit(&mut self, agent: &ureq::Agent, base: &str, body: serde_json::Value, file: &str, background_retry: bool) {
-        assert!(self.0.is_none(), "a voucher delivery already owns the lease file");
+    pub(super) fn submit(
+        &mut self,
+        agent: &ureq::Agent,
+        base: &str,
+        body: serde_json::Value,
+        file: &str,
+        background_retry: bool,
+    ) {
+        assert!(
+            self.0.is_none(),
+            "a voucher delivery already owns the lease file"
+        );
         let url = format!("{base}/prover/pool/submit");
         let Some(mut delay) = submit_once(agent, &url, &body) else {
             let _ = std::fs::remove_file(file);
@@ -51,7 +61,13 @@ impl VoucherDelivery {
                 handle.join().expect("voucher delivery thread panicked");
             }
         }
-        if paused { BeforeClaim::Pause } else if reload { BeforeClaim::Reload } else { BeforeClaim::Poll }
+        if paused {
+            BeforeClaim::Pause
+        } else if reload {
+            BeforeClaim::Reload
+        } else {
+            BeforeClaim::Poll
+        }
     }
 }
 
@@ -60,10 +76,22 @@ fn submit_once(agent: &ureq::Agent, url: &str, body: &serde_json::Value) -> Opti
     let seconds = match agent.post(url).send_json(body) {
         Ok(_) => return None,
         Err(ureq::Error::Status(503, _)) | Err(ureq::Error::Transport(_)) => 20,
-        Err(ureq::Error::Status(429, response)) => response.header("Retry-After")
-            .and_then(|s| s.trim().parse::<u64>().ok()).unwrap_or(20).clamp(1, 120),
+        Err(ureq::Error::Status(429, response)) => response
+            .header("Retry-After")
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .unwrap_or(20)
+            .clamp(1, 120),
         Err(ureq::Error::Status(code, response)) => {
-            println!("pool job {}: not taken ({code}): {}", body["id"], response.into_string().unwrap_or_default().chars().take(200).collect::<String>());
+            println!(
+                "pool job {}: not taken ({code}): {}",
+                body["id"],
+                response
+                    .into_string()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(200)
+                    .collect::<String>()
+            );
             return None;
         }
     };

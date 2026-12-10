@@ -15,9 +15,17 @@ impl MockPool {
         let socket = TcpListener::bind("127.0.0.1:0").unwrap();
         socket.set_nonblocking(true).unwrap();
         let addr = socket.local_addr().unwrap();
-        let lease = std::env::temp_dir().join(format!("tacit-voucher-test-{}-{}", std::process::id(), addr.port()));
+        let lease = std::env::temp_dir().join(format!(
+            "tacit-voucher-test-{}-{}",
+            std::process::id(),
+            addr.port()
+        ));
         std::fs::write(&lease, "lease").unwrap();
-        Self { socket, base: format!("http://{addr}"), lease }
+        Self {
+            socket,
+            base: format!("http://{addr}"),
+            lease,
+        }
     }
 
     fn request(&self, path: &str) -> (TcpStream, Vec<u8>) {
@@ -25,7 +33,9 @@ impl MockPool {
         let mut conn = loop {
             match self.socket.accept() {
                 Ok((stream, _)) => break stream,
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline =>
+                {
                     thread::sleep(Duration::from_millis(5));
                 }
                 Err(e) => panic!("waiting for {path}: {e}"),
@@ -40,7 +50,9 @@ impl MockPool {
         loop {
             line.clear();
             assert!(reader.read_line(&mut line).unwrap() > 0);
-            if line == "\r\n" { break; }
+            if line == "\r\n" {
+                break;
+            }
             if let Some((key, value)) = line.split_once(':') {
                 if key.eq_ignore_ascii_case("content-length") {
                     size = Some(value.trim().parse::<usize>().unwrap());
@@ -58,11 +70,17 @@ fn reply(mut conn: TcpStream, status: &str, headers: &str, body: &str) {
 }
 
 fn start(base: &str, lease: &std::path::Path) -> (VoucherDelivery, ureq::Agent) {
-    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(5)).build();
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(5))
+        .build();
     let mut delivery = VoucherDelivery::default();
-    delivery.submit(&agent, base,
+    delivery.submit(
+        &agent,
+        base,
         serde_json::json!({"id":"v","lease":"lease","publicValues":"0xaa","proof":"0x0123"}),
-        lease.to_str().unwrap(), true);
+        lease.to_str().unwrap(),
+        true,
+    );
     (delivery, agent)
 }
 
@@ -86,8 +104,12 @@ fn claims_during_backoff_then_retries_the_same_voucher() {
     let (mut delivery, agent) = start(&base, &lease);
     assert_eq!(delivery.before_claim(false, false), BeforeClaim::Poll);
     assert!(delivery.pending());
-    let claim: serde_json::Value = agent.post(&format!("{base}/prover/community/claim"))
-        .send_json(serde_json::json!({"programs":["confidential"]})).unwrap().into_json().unwrap();
+    let claim: serde_json::Value = agent
+        .post(&format!("{base}/prover/community/claim"))
+        .send_json(serde_json::json!({"programs":["confidential"]}))
+        .unwrap()
+        .into_json()
+        .unwrap();
     assert_eq!(claim["job"]["jobId"], "board-job");
     server.join().unwrap();
     assert_eq!(delivery.before_claim(false, true), BeforeClaim::Reload);
@@ -110,7 +132,14 @@ fn pause_and_reload_drain_delivery_before_acknowledging() {
         });
         let (mut delivery, _) = start(&base, &lease);
         let action = delivery.before_claim(paused, true);
-        assert_eq!(action, if paused { BeforeClaim::Pause } else { BeforeClaim::Reload });
+        assert_eq!(
+            action,
+            if paused {
+                BeforeClaim::Pause
+            } else {
+                BeforeClaim::Reload
+            }
+        );
         assert!(!delivery.pending());
         assert!(!lease.exists());
         assert_eq!(delivery.before_claim(false, true), BeforeClaim::Reload);
