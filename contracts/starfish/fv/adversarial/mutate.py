@@ -25,7 +25,7 @@ CHAIN_MUTANTS = [
     ("M07", "C5", "skip > done - queueDone || t < uint256(lastLanded) + wait ||", "skip > done - queueDone ||", None),
     ("M08", "C13", "        if (b.to != address(0) && t >= b.committedAt) revert AlreadyBound();\n", "", None),
     ("M09", "C13", "        exited[nf] = true;\n", "", None),
-    ("M10", "C6", "            if (block.timestamp < uint256(p.madeAt) + RECLAIM_AFTER && !stale(asset, shareCount, amount) && !_pastCaps(asset, amount)) {\n                revert TooSoon();\n            }\n",
+    ("M10", "C6", "            if (block.timestamp < uint256(p.madeAt) + RECLAIM_AFTER && !stale(asset, shareCount, amount) && !_pastCaps(asset, _cost(asset, shareCount))) {\n                revert TooSoon();\n            }\n",
      "", "check_reclaim_waits"),
     ("M11", "C8", "* UNIT + totalOwed[TAC_ASSET];\n        switchingSupply = supply;", "* UNIT + totalOwed[TAC_ASSET] + 1;\n        switchingSupply = supply;", None),
     ("M12", "C12", "        if (_deadEnd(to)) revert BadAddress(0);\n        uint256 amount = owed[asset][to];", "        uint256 amount = owed[asset][to];",

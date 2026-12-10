@@ -290,8 +290,8 @@ contract V2Handler is Test {
         }
         Dep storage d = deps[k];
         uint256 a = uint256(d.asset) - 1;
-        // as the contract: stale, RECLAIM_AFTER old, or past the cap with what the chain holds (the caps never change here)
-        bool due = _stale(d) || time >= d.madeAt + 7 days || chain.inChain(d.asset) + d.amount > capUnits(a);
+        // as the contract: stale, RECLAIM_AFTER old, or past the cap with what the chain holds, counting the shares' cost, not the funded amount (the caps never change here)
+        bool due = _stale(d) || time >= d.madeAt + 7 days || chain.inChain(d.asset) + costNow(a, d.shares) > capUnits(a);
         if (!due || d.forced > queueDone) {
             vm.expectRevert(!due ? TacitBlocksV2.TooSoon.selector : TacitBlocksV2.DepositQueued.selector);
             chain.reclaim(d.asset, d.shares, d.amount, d.body, refund);

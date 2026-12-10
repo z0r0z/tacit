@@ -815,6 +815,74 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         assertEq(chain.capOf(DAI), type(uint64).max);
     }
 
+    /// Reclaiming early for the cap counts what landing takes in (the shares' cost), not the funded amount: a deposit that pays
+    /// above its cost and whose cost still fits cannot be cut short (an outside review, L-01); one whose cost does not fit can.
+    function test_earlyCapReclaimCountsTheCostNotTheAmount() public {
+        _seed(); // 2,000 DAI in the chain (2e11 units), rate 1
+        _deposit(DAI, 1e11, 2e11, bytes32(uint256(70))); // buys 1e11 shares (cost 1e11), funds 2e11
+        _deposit(DAI, 2e11, 2e11, bytes32(uint256(71))); // cost 2e11
+        vm.prank(gov);
+        chain.setCaps([NONE, NONE, 3_500e18, NONE]); // headroom 1.5e11
+        vm.warp(block.timestamp + chain.TIME_WINDOW() + 1); // past the previous-cap grace, well before 7 days
+        // (a) cost 1e11 fits (3e11 <= 3.5e11) though 2e11 funded would not: not reclaimable
+        vm.prank(bob);
+        vm.expectRevert(TacitBlocksV2.TooSoon.selector);
+        chain.reclaim(DAI, 1e11, 2e11, bytes32(uint256(70)), alice);
+        // (b) cost 2e11 does not fit (4e11): reclaimable at once
+        uint256 had = dai.balanceOf(alice);
+        vm.prank(bob);
+        chain.reclaim(DAI, 2e11, 2e11, bytes32(uint256(71)), alice);
+        assertEq(dai.balanceOf(alice) - had, 2e11 * UNIT);
+        // (d) after RECLAIM_AFTER the first goes back as ever
+        vm.warp(block.timestamp + chain.RECLAIM_AFTER());
+        chain.reclaim(DAI, 1e11, 2e11, bytes32(uint256(70)), alice);
+        assertEq(chain.pendingIn(DAI), 0);
+    }
+
+    /// The same rule under the previous caps: while a block timed before the latest change may still land, a deposit is only cut
+    /// short if its cost is past the caps before it too.
+    function test_earlyCapReclaimCostAgainstThePreviousCaps() public {
+        _seed();
+        _deposit(DAI, 2e11, 2e11, bytes32(uint256(72))); // cost 2e11: past both 3.5e11 and 2.5e11
+        _deposit(DAI, 1e11, 2e11, bytes32(uint256(73))); // cost 1e11, funded 2e11
+        _deposit(DAI, 1e11, 1e11, bytes32(uint256(74))); // cost 1e11
+        vm.prank(gov);
+        chain.setCaps([NONE, NONE, 3_500e18, NONE]);
+        vm.warp(block.timestamp + chain.TIME_WINDOW() + 1);
+        vm.prank(gov);
+        chain.setCaps([NONE, NONE, 2_500e18, NONE]); // now 5e10 headroom; before 1.5e11
+        // 72 is past the caps before as well (4e11 > 3.5e11): goes back at once
+        chain.reclaim(DAI, 2e11, 2e11, bytes32(uint256(72)), alice);
+        // 73 and 74 are past the new cap (3e11 > 2.5e11) but fit the caps before (3e11 <= 3.5e11): kept until the window passes
+        vm.expectRevert(TacitBlocksV2.TooSoon.selector);
+        chain.reclaim(DAI, 1e11, 2e11, bytes32(uint256(73)), alice);
+        vm.expectRevert(TacitBlocksV2.TooSoon.selector);
+        chain.reclaim(DAI, 1e11, 1e11, bytes32(uint256(74)), alice);
+        vm.warp(block.timestamp + chain.TIME_WINDOW());
+        chain.reclaim(DAI, 1e11, 2e11, bytes32(uint256(73)), alice);
+        chain.reclaim(DAI, 1e11, 1e11, bytes32(uint256(74)), alice);
+    }
+
+    /// Over shares, funded amount and headroom: an early cap reclaim succeeds exactly when the shares' cost is past the cap.
+    function testFuzz_earlyCapReclaimIffCostPastCap(uint256 shares, uint256 extra, uint256 headroom) public {
+        _seed(); // 2e11 DAI units, 1:1
+        shares = bound(shares, 1, 1e12);
+        extra = bound(extra, 0, 1e12);
+        headroom = bound(headroom, 0, 1e12);
+        uint256 amount = shares + extra; // pays at least its cost (rate 1)
+        _deposit(DAI, shares, amount, bytes32(uint256(80)));
+        vm.prank(gov);
+        chain.setCaps([NONE, NONE, (2e11 + headroom) * UNIT, NONE]);
+        vm.warp(block.timestamp + chain.TIME_WINDOW() + 1);
+        if (2e11 + shares > 2e11 + headroom) {
+            chain.reclaim(DAI, shares, amount, bytes32(uint256(80)), alice);
+            assertEq(chain.pendingIn(DAI), 0);
+        } else {
+            vm.expectRevert(TacitBlocksV2.TooSoon.selector);
+            chain.reclaim(DAI, shares, amount, bytes32(uint256(80)), alice);
+        }
+    }
+
     /// Lowering a cap keeps no one in: a pending deposit that no longer fits goes back once no block proven before the change may
     /// still take it in under the caps before (TIME_WINDOW after it), one that still fits waits out RECLAIM_AFTER as ever, and
     /// exits land with every pool past its cap.

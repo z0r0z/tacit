@@ -167,7 +167,7 @@ contract AdvHandler is Test {
         uint256 a = uint256(d.asset) - 1;
         address t = token(a);
         uint256 before = bal(t, d.refund);
-        bool early = time < d.madeAt + 7 days && !chain.stale(d.asset, d.shares, d.amount) && !_pastCaps(a, d.amount);
+        bool early = time < d.madeAt + 7 days && !chain.stale(d.asset, d.shares, d.amount) && !_pastCaps(a, _costNow(a, d.shares));
         bool frozen = chain.frozen();
         vm.prank(actors[callerN % actors.length]);
         try chain.reclaim(d.asset, d.shares, d.amount, d.body, d.refund) {
@@ -177,6 +177,13 @@ contract AdvHandler is Test {
             if (bal(t, d.refund) - before != d.amount * UNIT && d.refund != address(re)) _break("C6", "reclaim paid other than the deposit");
             d.live = false;
         } catch {}
+    }
+
+    /// What `shares` cost at the pool counts the chain holds now: what landing takes in for a deposit (L-01).
+    function _costNow(uint256 a, uint256 shares) internal view returns (uint256) {
+        (uint64 p, uint64 s) = chain.pools(bytes32(a + 1));
+        uint256 v = _virtual(a);
+        return (shares * (uint256(p) + v) + uint256(s) + v - 1) / (uint256(s) + v);
     }
 
     function _pastCaps(uint256 a, uint256 amount) internal view returns (bool) {

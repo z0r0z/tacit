@@ -722,9 +722,10 @@ contract TacitBlocksV2 {
         if (p.refund == address(0)) revert NotPending();
         // a deposit goes back once RECLAIM_AFTER has passed, or at once when no block could take it in: stale at today's rate, past
         // its asset's cap with what the chain holds (the caps before the latest change too, while a block timed before it may still
-        // land), or the chain frozen
+        // land), or the chain frozen. The cap test counts what landing would take in, the shares' cost at today's rate (`land` adds
+        // `_cost`, not the funded amount, to what the chain holds and refunds the overage), so a deposit that still fits is not cut short
         if (!frozen) {
-            if (block.timestamp < uint256(p.madeAt) + RECLAIM_AFTER && !stale(asset, shareCount, amount) && !_pastCaps(asset, amount)) {
+            if (block.timestamp < uint256(p.madeAt) + RECLAIM_AFTER && !stale(asset, shareCount, amount) && !_pastCaps(asset, _cost(asset, shareCount))) {
                 revert TooSoon();
             }
             if (p.forced > queueDone) revert DepositQueued();
@@ -735,7 +736,7 @@ contract TacitBlocksV2 {
         emit Reclaimed(asset, refund, amount);
     }
 
-    /// @dev Whether `amount` more units of `asset` would put the chain past every cap a block landing from now may take deposits in
+    /// @dev Whether `amount` more units of `asset` (what landing takes in: a deposit's cost, not its funded amount) would put the chain past every cap a block landing from now may take deposits in
     ///      under: the caps now, and until TIME_WINDOW after the latest change those before it (a block timed before the change takes
     ///      its deposits in under them and may land until then).
     function _pastCaps(bytes32 asset, uint256 amount) internal view returns (bool) {
