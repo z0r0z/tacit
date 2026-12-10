@@ -92,6 +92,8 @@ Try it first with `--dry-run`: it answers `/info` and `/quote`, takes nothing an
 | Network | Outbound to the Bitcoin explorers (`btcBases`), the Ethereum RPCs the pool wallet module uses, and the relay at `api.tacit.finance`. Inbound on `port` for the users' pages. |
 | Disk | `dataDir`: the swap records (`swaps/`), the quotes (`quotes/`), the wallet's scan cache (`wallet-cache.json`, `logs/`). |
 
+File-backed wallet storage starts empty only when its file is missing. If an existing file cannot be read, is invalid JSON, or is not an object of string values, startup stops and leaves it untouched. Preserve the file and restore a valid backup or correct its read permissions before restarting. This also applies to bridge-home's `storage.json`, which holds bridge journals and plans; do not delete that file merely to clear a startup error.
+
 ## Running
 
 ```
