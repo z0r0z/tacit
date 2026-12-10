@@ -16,6 +16,9 @@
 //   --send            sign, publish and buy. Without it nothing leaves the tool
 //   --inventory FILE  tools/fastbridge-lp-inventory.mjs's results (default $TMPDIR/fastbridge-lp-inventory.json): the class of each note comes from there
 //   --home DIR        where it keeps its state (default ~/.tacit-lp-stuck-sell)
+//   --network NAME    mainnet (default) or signet, to try the selling on a test asset of one's own first. On signet nothing is bought: the bridge's
+//                     trace that buying rests on reads mainnet only
+//   --asset HEX       the asset whose notes are sold (default TAC); on mainnet only TAC
 //   EXPECT_ADDRESS    refuse to run unless the key's Bitcoin address starts with this (a wrong key moves nothing)
 //
 // The key is read from the environment and never printed. Node 22, from the repository root.
@@ -29,7 +32,11 @@ import { openHeldNote } from '../fastbridge-lp/lib/note-open.mjs';
 
 export const TAC = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
 export const API = 'https://api.tacit.finance';
-const BASES = ['https://mempool.bitaroo.net/api', 'https://mempool.emzy.de/api', 'https://blockstream.info/api'];
+// the explorers the chain is read from, by network
+export const EXPLORERS = {
+  mainnet: ['https://mempool.bitaroo.net/api', 'https://mempool.emzy.de/api', 'https://blockstream.info/api'],
+  signet: ['https://mempool.space/signet/api', 'https://blockstream.info/signet/api'],
+};
 
 // The `stuckSell` block of a config file (or the file itself when it is only that block)
 export function readConfigFile(path) {
@@ -53,11 +60,11 @@ export function addToInventory(path, rec) {
   return true;
 }
 // What publishPreauthSale is given for a note this tool opened: the note as the chain has it (its output's value is signed over), its opening, and the price
-export function publishArgs({ note, opened, priceSats, expiry }) {
+export function publishArgs({ note, opened, priceSats, expiry, assetIdHex = TAC }) {
   if (!Number.isInteger(priceSats) || priceSats < 546) throw new Error('a price must be whole sats, at least dust');
   return {
     utxoTxid: note.txid, utxoVout: note.vout, minPriceSats: priceSats, expiry,
-    preResolvedTarget: { utxo: { txid: note.txid, vout: note.vout, value: opened.value }, amount: opened.amount, blinding: opened.blinding, ticker: 'TAC', decimals: 8 }, preResolvedAssetIdHex: TAC,
+    preResolvedTarget: { utxo: { txid: note.txid, vout: note.vout, value: opened.value }, amount: opened.amount, blinding: opened.blinding, ticker: assetIdHex === TAC ? 'TAC' : 'TEST', decimals: 8 }, preResolvedAssetIdHex: assetIdHex,
   };
 }
 export function parseArgs(argv) {
@@ -68,7 +75,11 @@ export function parseArgs(argv) {
     mode, send: args.includes('--send'), watch: args.includes('--watch'), every: Number(flag('--every', 15)),
     config: flag('--config'), home: resolve(flag('--home', join(homedir(), '.tacit-lp-stuck-sell'))),
     inventory: resolve(flag('--inventory', join(tmpdir(), 'fastbridge-lp-inventory.json'))), rest: mode === 'resolve' ? args.slice(1, 4) : [],
+    network: flag('--network', 'mainnet'), asset: String(flag('--asset', TAC)).toLowerCase(),
   };
+  if (!EXPLORERS[o.network]) throw new Error('--network is mainnet or signet');
+  if (!/^[0-9a-f]{64}$/.test(o.asset)) throw new Error('--asset is an asset id: 64 hex characters');
+  if (o.network === 'mainnet' && o.asset !== TAC) throw new Error('on mainnet this sells TAC only');
   if (!(o.every >= 5 && o.every <= 24 * 60)) throw new Error('--every must be 5 to 1440 minutes');
   if (o.send && mode !== 'tick') throw new Error('--send goes with tick only');
   if (o.send && !o.config) throw new Error('--send needs --config: the floor it never sells under is read from there');
@@ -112,6 +123,7 @@ async function main() {
   }
   if (!existsSync(o.inventory)) { console.log(`no inventory at ${o.inventory}: run tools/fastbridge-lp-inventory.mjs first (or point --inventory at its results)`); process.exit(1); }
   if (o.mode === 'tick' && !o.send) console.log('(no --send: this only says what it would do)');
+  if (o.network !== 'mainnet' && cfg.canBuy) { console.log(`buying rests on the bridge's trace, which reads mainnet only: on ${o.network} the config must set no buying`); process.exit(1); }
   if (o.send && !cfg.canSell && !cfg.canBuy) { console.log('the config sets no floor and no buying: nothing to do'); process.exit(1); }
 
   const keyHex = String(process.env.FB_LP_KEY || '').trim().replace(/^0x/, '');
@@ -127,15 +139,16 @@ async function main() {
   if (!globalThis.navigator) globalThis.navigator = dom.window.navigator;
   // the wallet asks before a take whose listing it could not check: here that is always no (nothing is spent on a guess)
   globalThis.confirm = dom.window.confirm = () => false; globalThis.prompt = dom.window.prompt = () => null; globalThis.alert = dom.window.alert = () => {};
-  store.setItem('tacit-network-v1', 'mainnet');
+  store.setItem('tacit-network-v1', o.network);
   const { secp, bytesToHex } = await import(pathToFileURL(join(REPO, 'dapp/vendor/tacit-deps.min.js')).href);
   const T = await import(pathToFileURL(join(REPO, 'dapp/tacit.js')).href);
   const priv = Uint8Array.from(keyHex.match(/../g).map((x) => parseInt(x, 16)));
   T.wallet.priv = priv; T.wallet.pub = secp.getPublicKey(priv, true);
   const addr = T.wallet.address(), ourPub = bytesToHex(T.wallet.pub), payoutScriptHex = bytesToHex(T.p2wpkhScript(T.wallet.pub));
   if (process.env.EXPECT_ADDRESS && !addr.startsWith(process.env.EXPECT_ADDRESS)) { console.log('the key\'s Bitcoin address is not the one expected: nothing done'); process.exit(1); }
-  console.log(`key's address starts ${addr.slice(0, 10)}…; inventory ${o.inventory}; state ${STATE}`);
+  console.log(`${o.network}${o.asset === TAC ? '' : ` asset ${o.asset.slice(0, 12)}…`}; key's address starts ${addr.slice(0, 10)}…; inventory ${o.inventory}; state ${STATE}`);
 
+  const BASES = EXPLORERS[o.network], ASSET = o.asset;
   let turn = 0;
   const ex = async (path) => {
     for (let pass = 0; pass < 4; pass++) {
@@ -148,7 +161,7 @@ async function main() {
     }
     throw new Error('explorers unreachable for ' + path.slice(0, 40));
   };
-  const api = async (path) => { const r = await fetch(`${API}${path}${path.includes('?') ? '&' : '?'}network=mainnet`, { signal: AbortSignal.timeout(30000) }); if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`); return r.json(); };
+  const api = async (path) => { const r = await fetch(`${API}${path}${path.includes('?') ? '&' : '?'}network=${o.network}`, { signal: AbortSignal.timeout(30000) }); if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`); return r.json(); };
   const opened = new Map();                                                         // outpoint -> { value, amount, blinding }
 
   const io = {
@@ -159,11 +172,11 @@ async function main() {
       const busy = new Map();
       const mark = (rows, kind) => { for (const l of rows || []) { const u = l.asset_utxo || l; if (!l.expired && /^[0-9a-f]{64}$/.test(String(u.txid || ''))) busy.set(`${u.txid}:${Number(u.vout)}`, kind); } };
       try {
-        mark((await api(`/assets/${TAC}/listings`)).listings, 'an opening listing');
+        mark((await api(`/assets/${ASSET}/listings`)).listings, 'an opening listing');
         // the intents come in pages: every page is read, or none is listed
         let cursor = null, pages = 0;
         do {
-          const j = await api(`/assets/${TAC}/atomic-intents?limit=500${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+          const j = await api(`/assets/${ASSET}/atomic-intents?limit=500${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
           mark(j.intents, 'an atomic intent');
           cursor = j.next_cursor || null;
           if (++pages > 40) throw new Error('more than 40 pages of intents');
@@ -189,20 +202,20 @@ async function main() {
       }
       return out;
     },
-    async sales() { return (await api(`/assets/${TAC}/preauth-sales`)).sales || []; },
+    async sales() { return (await api(`/assets/${ASSET}/preauth-sales`)).sales || []; },
     outspend: (txid, vout) => ex(`/tx/${txid}/outspend/${vout}`),
     fetchTx: (txid) => ex('/tx/' + txid),
     async publish({ note, priceSats, expiry }) {
       const got = opened.get(`${note.txid}:${note.vout}`);
       if (!got) throw new Error('the note was not opened this run');
-      const r = await T.publishPreauthSale(publishArgs({ note, opened: got, priceSats, expiry }));
+      const r = await T.publishPreauthSale(publishArgs({ note, opened: got, priceSats, expiry, assetIdHex: ASSET }));
       return r.sale_id;
     },
-    cancel: (saleIdHex) => T.cancelPreauthSale({ assetIdHex: TAC, saleIdHex }),
+    cancel: (saleIdHex) => T.cancelPreauthSale({ assetIdHex: ASSET, saleIdHex }),
     async trace(note) {
       for (let a = 0; a < 8; a++) {
         let r;
-        try { r = await fetch(`${API}/reflection/burndep/trace`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ note, assetId: TAC, maxDepth: 256 }), signal: AbortSignal.timeout(120000) }); }
+        try { r = await fetch(`${API}/reflection/burndep/trace`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ note, assetId: ASSET, maxDepth: 256 }), signal: AbortSignal.timeout(120000) }); }
         catch { return null; }
         const j = await r.json().catch(() => ({}));
         const c = classifyTrace(r.status, j);
@@ -211,7 +224,7 @@ async function main() {
       }
       return null;
     },
-    take: (sale) => T.takePreauthSale({ assetIdHex: TAC, saleIdHex: sale.sale_id, sale }),
+    take: (sale) => T.takePreauthSale({ assetIdHex: ASSET, saleIdHex: sale.sale_id, sale }),
     addBridgeable: async (rec) => addToInventory(o.inventory, rec),
   };
   const logLine = (x) => console.log(`${new Date().toISOString()} ${x.level} ${x.msg}${Object.keys(x).length > 2 ? ' ' + JSON.stringify(Object.fromEntries(Object.entries(x).filter(([k]) => k !== 'level' && k !== 'msg'))) : ''}`);

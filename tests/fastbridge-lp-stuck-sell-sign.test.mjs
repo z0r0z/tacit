@@ -78,6 +78,11 @@ ok(!verifies(body.seller_asset_spend_sig, at(a.priceSats, PAYOUT, 600)), 'and ov
 
 let threw = null;
 try { publishArgs({ note, opened, priceSats: 500, expiry: 1 }); } catch (e) { threw = e; }
+{ // a test asset of one's own (--network signet --asset): the listing names it, not TAC
+  const other = 'ab'.repeat(32), pa = publishArgs({ note, opened, priceSats: 1000, expiry: 1, assetIdHex: other });
+  if (pa.preResolvedAssetIdHex !== other || publishArgs({ note, opened, priceSats: 1000, expiry: 1 }).preResolvedAssetIdHex !== TAC) { console.log('FAIL the listing names the asset it was given, TAC by default'); process.exitCode = 1; }
+  else console.log('ok   the listing names the asset it was given, TAC by default');
+}
 ok(!!threw, 'the tool will not hand the wallet a price under dust');
 
 console.log(fails ? `\n${fails} stuck-sell signing check(s) FAILED` : '\nstuck-sell signing: all checks passed');

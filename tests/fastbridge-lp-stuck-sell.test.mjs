@@ -61,6 +61,13 @@ test('settings file: a `stuckSell` block or the block alone; the arguments: --se
   assert.throws(() => parseArgs(['plan', '--send', '--config', 'x']), /tick only/);
   assert.equal(parseArgs(['tick', '--send', '--config', 'x']).send, true);
   assert.throws(() => parseArgs(['tick', '--every', '1']), /--every/);
+  // the network: mainnet and TAC unless told otherwise; signet takes a test asset of one's own; mainnet sells TAC only
+  assert.equal(parseArgs([]).network, 'mainnet');
+  assert.equal(parseArgs([]).asset, 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b');
+  assert.deepEqual((({ network, asset }) => ({ network, asset }))(parseArgs(['plan', '--network', 'signet', '--asset', 'AB'.repeat(32)])), { network: 'signet', asset: 'ab'.repeat(32) });
+  assert.throws(() => parseArgs(['plan', '--network', 'testnet']), /mainnet or signet/);
+  assert.throws(() => parseArgs(['plan', '--network', 'signet', '--asset', 'xyz']), /64 hex/);
+  assert.throws(() => parseArgs(['plan', '--asset', 'ab'.repeat(32)]), /TAC only/);
 });
 
 // ---------------------------------------------------------------- prices
