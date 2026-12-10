@@ -29,6 +29,8 @@ export const callData = (sig, ...args) => sig + args.map((a) => (typeof a === 's
 const num = (hex) => BigInt('0x' + (strip(hex) || '0'));
 const wordAt = (hex, i) => strip(hex).slice(i * 64, i * 64 + 64);
 export const asNumber = (n) => { if (n > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('number too large'); return Number(n); };
+// a log's blockNumber is a hex string from a node (a number in a test): always a number here, so it can be asked for again (`eth_getBlockByNumber`) and used as a key
+const blockNum = (b) => asNumber(BigInt(b));
 
 function readBytes(hex, at) {          // `at` in bytes, from the start of `hex`: length word then the bytes
   const s = strip(hex), len = asNumber(BigInt('0x' + s.slice(at * 2, at * 2 + 64)));
@@ -53,7 +55,7 @@ export function decodePublished(log) {
     deposits: readBytes(d, off(4)), exits: readBytes(d, off(5)), refunds: readWords(d, off(6)),
     migrations: readBytes(d, off(7)), migrationTotals: readBytes(d, off(8)),
   };
-  return { height, publicValues, lists, counts: countsOf(lists), tx: log.transactionHash, block: log.blockNumber };
+  return { height, publicValues, lists, counts: countsOf(lists), tx: log.transactionHash, block: blockNum(log.blockNumber) };
 }
 
 // What a block's lists count, so the lists themselves (memos, openings) can be dropped once read.
@@ -63,7 +65,7 @@ export const compact = (p) => ({ height: p.height, publicValues: p.publicValues,
 // Landed(uint256 indexed height, bytes32 state, bytes32 noteRoot, address indexed by, bytes32 words)
 export function decodeLanded(log) {
   const d = strip(log.data);
-  return { height: asNumber(num(log.topics[1])), state: '0x' + wordAt(d, 0), noteRoot: '0x' + wordAt(d, 1), by: '0x' + wordAt(log.topics[2], 0).slice(24), words: '0x' + wordAt(d, 2), tx: log.transactionHash, block: log.blockNumber };
+  return { height: asNumber(num(log.topics[1])), state: '0x' + wordAt(d, 0), noteRoot: '0x' + wordAt(d, 1), by: '0x' + wordAt(log.topics[2], 0).slice(24), words: '0x' + wordAt(d, 2), tx: log.transactionHash, block: blockNum(log.blockNumber) };
 }
 
 // The block program's 18 public words (publicValues): done (10), time and skip (12), pools (13, 14).
