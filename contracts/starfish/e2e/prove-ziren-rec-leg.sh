@@ -27,6 +27,7 @@ PYTHON=${PYTHON:-python3}
 : "${EXPORT_FIXTURE:?OPSuccinct export_fixture}" "${OPSUCCINCT:?the OPSuccinct checkout}" "${ZIREN_BUILD:?the streaming build}"
 : "${ZIREN_VKEY:?the pinned program key (programs/pins.json ziren.program_vkey)}"
 [ "$("$ZK_REC_LEG" --build-info)" = "zk-test-hooks off" ] || { echo "rec leg: the step-4/5 prover was built with zk-test-hooks" >&2; exit 2; }
+[ "$("$ZK_P2_WRAP" --build-info)" = "zk-test-hooks off" ] || { echo "rec leg: the zk wrap prover was built with zk-test-hooks" >&2; exit 2; }
 PROVE=${ZIREN_PROVE_INPUT:-$STARFISH/ziren-block/host/target/release/prove_input}
 GEN=$OPSUCCINCT/contracts/ziren-shrink-verifier/native
 W=$(mktemp -d "${ZIREN_LEG_WORK:-${TMPDIR:-/tmp}}/ziren-rec-leg.XXXXXX")
