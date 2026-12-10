@@ -422,6 +422,8 @@ assert.equal(sent.length, 0);
   assert.equal(feeTerms({ ZIREN_LAND: 'builtin', ZIREN_PROOF: 'zk' }).blockGas, 32_500_000n);
   assert.equal(feeTerms({ ZIREN_PROOF: 'zk' }).blockGas, 14_500_000n, 'without a landing step the proof kind does not matter');
   const zenv = proverEnv({ PATH: '/bin', ZK_SHRINK: '/z', ZK_PACKET_ENCODER: '/e.py', ZIREN_ZK_KEY_ID: '0xe7', ZIREN_COMPRESSED: '/c', LEADER_KEY: '0x11' });
+  // the registrations' own key is no more a prover's than the landing key is, even when PROVER_ENV names it
+  assert.deepEqual(Object.keys(proverEnv({ PATH: '/bin', LEADER_KEY: '0x11', REGISTRAR_KEY: '0x22', PROVER_ENV: 'REGISTRAR_KEY,LEADER_KEY' })), ['PATH'], 'a key of the leader reached the provers');
   assert.deepEqual(Object.keys(zenv).sort(), ['PATH', 'ZIREN_COMPRESSED', 'ZIREN_ZK_KEY_ID', 'ZK_PACKET_ENCODER', 'ZK_SHRINK'], 'the zk leg\'s settings reach it');
 }
 

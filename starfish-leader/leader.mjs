@@ -10,6 +10,9 @@
 //   BLOCKS          the TacitBlocksV2 contract           FROM_BLOCK  the Ethereum block it was deployed in (where its history is read from)
 //   LEADER_KEY      the key that lands blocks and pays exits out (it needs ETH for gas); FEE_TO whom its blocks pay tips to (default: its address;
 //                   never the contract or a token it holds, which `land` refuses)
+//   REGISTRAR_KEY   an optional key of its own that sends the address registrations (a small balance is enough: REGISTRAR_MIN_WEI, default 0.002 ETH,
+//                   is where they stop). Unset, they go out from LEADER_KEY under its lock; set, a registration that is never mined can hold up no
+//                   landing, because it and the landings no longer share a nonce. Never given to the provers or the node
 //   NODE_BIN        tacit-node-v2 (default ../contracts/starfish/node/target/release/tacit-node-v2)
 //   NODE_ADDR       where the node serves wallets (default 127.0.0.1:8797); TACIT_NODE_ADMIN is the token its leader routes take (default: one
 //                   drawn at random at each start and handed to the node: the node gives those routes to no one without a token), and the node is
@@ -951,8 +954,15 @@ async function main() {
   // registrations go out one at a time from the leader's key like its other transactions, not waited on, so a landing is never held up by one
   // (a registration is anyone's to post and goes out from the landing key without being waited for: its fee cap is five times the base fee, so a rise
   // of it cannot strand it ahead of every call the leader sends after, and it goes only while the leader is not paused and holds its minimum balance)
-  const registrar = makeRegistrar({ rpc, node, send: (to, data) => withTxLock(() => sendTx(rpc, KEY, to, data, { chainId, wait: false, feeCapMultiple: 5 })), log, said, fromBlock: FROM_BLOCK,
-    allowed: async () => !isPaused() && (MIN_BALANCE == null || BigInt(await rpc.call('eth_getBalance', [me, 'latest'])) >= MIN_BALANCE) });
+  // (with REGISTRAR_KEY they go from a key of their own instead: no lock, and no nonce shared with a landing, so one that is never mined holds up nothing
+  // but the registrations after it)
+  const regKey = env.REGISTRAR_KEY && env.REGISTRAR_KEY !== KEY ? env.REGISTRAR_KEY : null;
+  const regMe = regKey ? addressOf(regKey).toLowerCase() : null, regMin = BigInt(env.REGISTRAR_MIN_WEI || '2000000000000000');
+  if (regKey) log({ registrarKey: regMe, stopsBelowWei: String(regMin) });
+  const registrar = makeRegistrar({ rpc, node, log, said, fromBlock: FROM_BLOCK,
+    send: regKey ? (to, data) => sendTx(rpc, regKey, to, data, { chainId, wait: false, feeCapMultiple: 5 }) : (to, data) => withTxLock(() => sendTx(rpc, KEY, to, data, { chainId, wait: false, feeCapMultiple: 5 })),
+    allowed: regKey ? async () => !isPaused() && BigInt(await rpc.call('eth_getBalance', [regMe, 'latest'])) >= regMin
+      : async () => !isPaused() && (MIN_BALANCE == null || BigInt(await rpc.call('eth_getBalance', [me, 'latest'])) >= MIN_BALANCE) });
   setInterval(() => registrar.tick(), Number(env.REGISTER_SECS || 5) * 1000);
   for (;;) {
     try { await step(); } catch (e) { log({ error: said(e), ...(e?.attempts?.length > 1 ? { endpoints: e.attempts } : {}) }); }

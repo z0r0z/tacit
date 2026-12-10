@@ -32,7 +32,7 @@ export function stopAll() {
 const PROVER_KEEP = new Set(['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'TZ', 'TMPDIR', 'TERM', 'LD_LIBRARY_PATH', 'ZSHRINK', 'EXPORT_FIXTURE',
   'OPSUCCINCT', 'PYTHON', 'KEEP', 'SSH_KEY', 'SSH_PORT', 'SSH_KNOWN_HOSTS', 'SSH_AUTH_SOCK', 'REMOTE_ENV', 'KEEP_REMOTE', 'TACIT_NODE_RELATION', 'ZK_SHRINK', 'ZK_PACKET_ENCODER']);
 const PROVER_PREFIXES = ['LC_', 'ZIREN_', 'SP1_', 'CUDA_', 'NVIDIA_', 'RUST_', 'CARGO_', 'RUSTUP_'];
-const LEADER_SECRETS = new Set(['LEADER_KEY', 'TACIT_NODE_ADMIN', 'RPC_URL', 'TRACE_URL']);
+const LEADER_SECRETS = new Set(['LEADER_KEY', 'REGISTRAR_KEY', 'TACIT_NODE_ADMIN', 'RPC_URL', 'TRACE_URL']);
 
 /// The environment the provers' commands and a ZIREN_LAND command run with, from the leader's.
 export function proverEnv(env) {
