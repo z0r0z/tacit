@@ -117,7 +117,13 @@ pins["ziren"]["entry_codehash"] = entry; pins["ziren"]["entry_application"] = ap
 line = lambda d: "{ " + ", ".join(f'"{k}": {json.dumps(v)}' for k, v in d.items()) + " }"
 open(out, "w").write("{\n" + ",\n".join(f'  "{k}": {line(v)}' for k, v in pins.items()) + "\n}\n")
 PY
-  cp "$OUT/entry-runtime.hex" "$starfish/test/fixtures/ziren-streaming-entry.hex.new"
+  tr -d '\n' < "$OUT/entry-runtime.hex" > "$starfish/test/fixtures/ziren-streaming-entry.hex.new"   # no trailing newline: vm.parseBytes refuses one
+  cp "$OUT"/buildA/{whir-creation.bin,closing-creation.bin,entry-creation.bin} "$starfish/test/creation-fixture/"   # the creation check's build (the .bin files are committed with `git add -f`)
+  # its manifest keeps the entry's hash and the kernel count; each kernel's code is a distinct 4-byte stub (the check needs two different ones, not the 3.5 MB of real code)
+  python3 -I -c 'import json,sys
+j=json.load(open(sys.argv[1])); n=int(j["kernel_count"]); assert n==len(j["kernels"])
+out={"kernel_count":n,"entry_creation_hash":j["entry_creation_hash"],"kernels":[{"bytecode":"60%02x6000"%(i+1),"code_hash":k["code_hash"]} for i,k in enumerate(j["kernels"])]}
+open(sys.argv[2],"w").write(json.dumps(out,indent=2)+"\n")' "$OUT/buildA/native.json" "$starfish/test/creation-fixture/native.json"
   mv "$here/pins.json.new" "$here/pins.json"; mv "$starfish/test/fixtures/ziren-streaming-entry.hex.new" "$starfish/test/fixtures/ziren-streaming-entry.hex"
   "$PINS_SH" ziren-entry "$OUT/fxA/compiled/program.json" "$FORK_VK_ROOT" --write
   trap 'kill $A1 $A2 2>/dev/null || true' EXIT
