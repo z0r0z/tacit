@@ -122,6 +122,7 @@ const wrap = (cls, ...kids) => { const w = el('div', cls); w.append(...kids); re
 
 function view(d) {            // d: the whole picture; pure drawing, textContent only
   root.replaceChildren();
+  root.setAttribute('aria-busy', 'false');
   const wait = !!d.notLive;
   if (wait) d.assets = d.assets || ASSETS.map((n) => ({ name: n, inChain: 0n, cap: null }));
   status(d, wait);

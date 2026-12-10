@@ -97,10 +97,40 @@
 .sft-how b { color: var(--fg); font-weight: 500; } .sft-how p { color: var(--dim); margin: 3px 0 0; }
 .sft-foot { margin: 28px 0 0 !important; padding-top: 14px; border-top: 1px solid var(--line-2); color: var(--dim); font-size: 12px; }
 
+/* Keep the tracker shaped while the first pinned chain read is in flight. */
+.sft-loading-mark { width: 28px; height: 28px; flex: none; border: 1px solid var(--line); border-top-color: var(--ac); border-radius: 50%; animation: sft-spin 1.2s linear infinite; }
+.sft-skeleton { display: block; border-radius: 999px; background: linear-gradient(100deg, rgba(238, 241, 237, .08) 20%, rgba(238, 241, 237, .2) 42%, rgba(238, 241, 237, .08) 64%); background-size: 220% 100%; animation: sft-shimmer 1.8s ease-in-out infinite; }
+.sft-skeleton-value { width: 74%; height: 38px; margin-bottom: 6px; }
+.sft-skeleton-value.short { width: 58%; }
+.sft-loading-strip { overflow: hidden; }
+.sft-loading-block { flex-basis: 178px; min-height: 118px; border-color: var(--line); background: rgba(255, 255, 255, .025); animation: sft-shimmer 1.8s ease-in-out infinite; }
+.sft-loading-block::after { display: none; }
+.sft-loading-block:nth-child(2), .sft-loading-row:nth-child(2), .sft-loading-asset:nth-child(2) { animation-delay: .2s; }
+.sft-loading-block:nth-child(3), .sft-loading-row:nth-child(3), .sft-loading-asset:nth-child(3) { animation-delay: .4s; }
+.sft-loading-block:nth-child(4), .sft-loading-row:nth-child(4), .sft-loading-asset:nth-child(4) { animation-delay: .6s; }
+.sft-loading-block:nth-child(5), .sft-loading-row:nth-child(5) { animation-delay: .8s; }
+.sft-loading-block:nth-child(6) { animation-delay: 1s; }
+.sft-loading-block .line-lg { width: 42%; height: 18px; margin-bottom: 16px; }
+.sft-loading-block .line-md { width: 66%; height: 9px; margin-bottom: 9px; }
+.sft-loading-block .line-sm { width: 48%; height: 8px; }
+.sft-loading-steps .line-md { width: 78%; height: 11px; }
+.sft-loading-assets { gap: 16px; }
+.sft-loading-asset { grid-template-columns: 74px 1fr auto; }
+.sft-loading-asset .line-label { width: 42px; height: 12px; }
+.sft-loading-asset .line-amt { width: 62%; height: 14px; }
+.sft-loading-asset .line-cap { width: 48px; height: 10px; }
+.sft-loading-asset .line-bar { grid-column: 1 / 4; width: 100%; height: 7px; margin-top: 6px; }
+.sft-loading-feed { max-height: 300px; }
+.sft-loading-row { align-items: center; min-height: 36px; }
+.sft-loading-row .line-num { width: 40px; height: 13px; }
+.sft-loading-row .line-copy { width: 74%; height: 12px; }
+.sft-loading-row .line-time { width: 42px; height: 10px; }
+
 @keyframes sft-blink { 50% { opacity: .35; } }
 @keyframes sft-spin { to { transform: rotate(360deg); } }
 @keyframes sft-wait { 50% { opacity: .35; } }
 @keyframes sft-in { from { opacity: 0; transform: translateX(-12px); } }
+@keyframes sft-shimmer { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
 @media (prefers-reduced-motion: reduce) { .sft *, .sft *::before, .sft *::after { animation: none !important; transition: none !important; } }
 
 @media (max-width: 1099px) { .sft-contracts { grid-template-columns: minmax(0, 1fr); } }
