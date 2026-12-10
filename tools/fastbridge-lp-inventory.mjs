@@ -45,27 +45,15 @@ const utxos = await ex(`/address/${addr}/utxo`);
 const dust = utxos.filter((u) => u.value === 546 && u.status && u.status.confirmed);
 console.log(`${at()} ${utxos.length} outputs at the address, ${dust.length} of the note size, in ${new Set(dust.map((u) => u.txid)).size} transactions`);
 
-const { concatBytes } = await import(REPO + '/dapp/vendor/tacit-deps.min.js').then((m) => ({ concatBytes: m.concatBytes || ((...a) => Uint8Array.from(a.flatMap((x) => [...x]))) }));
-const hexB = (h) => Uint8Array.from(String(h).match(/../g).map((x) => parseInt(x, 16)));
-const rev = (b) => Uint8Array.from([...b].reverse());
+const { openHeldNote } = await import(REPO + '/fastbridge-lp/lib/note-open.mjs');
 const notes = [], unopened = [];
 const txCache = new Map();
 for (const [i, u] of dust.entries()) {
   let tx = txCache.get(u.txid);
   if (!tx) { tx = await ex('/tx/' + u.txid); txCache.set(u.txid, tx); await new Promise((x) => setTimeout(x, 300)); }
-  let opened = null, why = '';
-  try {
-    const env = T.txOutputEnvelope(tx);
-    const dec = env && (env.opcode === 0x22 ? T.decodeCXferBppPayload(env.payload) : env.opcode === 0x23 ? T.decodeCXferPayload(env.payload) : null);
-    if (!dec) why = 'envelope opcode 0x' + (env ? env.opcode.toString(16) : '??');
-    else if (tx.vin.length < 2) why = 'no second input';
-    else {
-      const f = tx.vin[1], le = new Uint8Array(4); new DataView(le.buffer).setUint32(0, f.vout >>> 0, true);
-      const out = dec.outputs[u.vout];
-      if (!out) why = 'no such output';
-      else opened = T.openTransferOutput({ priv: T.wallet.priv, pub: T.wallet.pub, senderPubHex: T.firstInputSenderKey(f), anchorBytes: concatBytes(rev(hexB(f.txid)), le), vout: u.vout, ct: out.encryptedAmount, commitment: out.commitment });
-    }
-  } catch (e) { why = 'error ' + String(e.message).slice(0, 40); }
+  // a transfer to the key, or a purchase of an ask on the order book (fastbridge-lp/lib/note-open.mjs)
+  const got = openHeldNote(T, { priv: T.wallet.priv, pub: T.wallet.pub, tx, vout: u.vout });
+  const opened = got.why ? null : got, why = got.why || '';
   if (opened) notes.push({ txid: u.txid, vout: u.vout, amount: BigInt(opened.amount) }); else unopened.push({ txid: u.txid, vout: u.vout, why });
   if ((i + 1) % 25 === 0 || i + 1 === dust.length) console.log(`${at()} opened ${i + 1}/${dust.length}: ${notes.length} notes opened, ${unopened.length} not`);
 }
