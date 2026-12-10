@@ -30,7 +30,7 @@ export const TRACKER = {
   strip: 14,                        // blocks drawn in the strip
   bounty: {
     token: null,                    // DEPLOY: the TAC token address; null reads the chain's tacToken()
-    pot: null,                      // DEPLOY: the address whose TAC balance is the pot; null uses the chain itself
+    pot: null,                      // DEPLOY: the address whose TAC balance is the pot; null shows no pot (the chain's own balance is depositors' TAC, not a bounty)
     rules: null,                    // DEPLOY: the bounty rules text (array of lines); null shows a marked placeholder. Not invented here.
   },
 };

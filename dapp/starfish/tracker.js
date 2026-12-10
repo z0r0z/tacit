@@ -2,7 +2,7 @@
 // Every value is read from Ethereum (eth_call and eth_getLogs at one pinned block), through the wallet-read route of the private
 // route (private-route.js walletRpcFetch), never through the v2 node. A landing's Published log is checked against the sha256 the
 // chain committed in its Landed log. `?demo=1` draws labelled mock data and sends nothing.
-import { TRACKER } from '/starfish/tracker-config.js?cb=c028fa69';
+import { TRACKER } from '/starfish/tracker-config.js?cb=b5fb8233';
 import {
   TOPIC, SIG, ASSETS, callData, word, asNumber, decodeLanded, decodePublished, compact, foldBlocks, totals, capsFrom, balanceFrom,
   fmtUnits, fmtCap, ageText, liveness, legsStatus, demoData, capPct, stageOf, pipsOf, statsOf, statTiles, flowRows, pendingText,
@@ -269,8 +269,8 @@ async function round() {
     const [held, pw, pend] = await Promise.all([w(SIG.inChain, i + 1), w(SIG.pools, i + 1), w(SIG.pendingIn, i + 1).catch(() => null)]);   // pendingIn: deposits not yet taken into a block (a read that fails leaves it unknown)
     return { name, inChain: BigInt(held), cap: caps[i], pool: BigInt('0x' + pw.slice(2, 66)), shares: BigInt('0x' + pw.slice(66, 130)), pending: pend == null ? null : BigInt(pend) };
   }));
-  const tok = TRACKER.bounty.token || '0x' + tacTok.slice(26), pot = TRACKER.bounty.pot || TRACKER.chain;
-  const tacPot = balanceFrom(await call(tok, callData(SIG.balanceOf, pot)));
+  const tok = TRACKER.bounty.token || '0x' + tacTok.slice(26), pot = TRACKER.bounty.pot;      // an explicit address only: the chain's own TAC balance is depositors' money, never a bounty
+  const tacPot = pot ? balanceFrom(await call(tok, callData(SIG.balanceOf, pot))) : null;
 
   // landings since the last scan, then the lists of the newest blocks, then history a chunk a round
   const H = n(height);
