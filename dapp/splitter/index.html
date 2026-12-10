@@ -392,11 +392,10 @@ canvas.gx-field { position: fixed; top: 0; left: 0; z-index: -1; max-width: 100%
 :where(.shell > main) { min-height: calc(100vh - 300px); min-height: calc(100svh - 300px); }
 
 /* the footer: where it is said to be, then the places outside the app. In a wide footer the protocol's own (paper, build, security, source, contract, stats) are words and the
-   places that have a mark of their own are that mark; in a narrow one every place is an icon that says its name on hover and to a screen reader (they narrow a little on a small
-   phone before they would run off the page) */
+   places that have a mark of their own are that mark. On a phone the label sits above a centered row of social links. */
 footer.sf { container: foot / inline-size; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 20px; margin-top: 56px; padding: 10px 0 22px; border-top: 1px solid var(--hair); color: var(--mute); font: 400 12px/1.4 var(--mono); }
 footer.sf { font: 400 13px/1.4 var(--sans, var(--mono)); }
-footer.sf nav { display: flex; align-items: center; max-width: 100%; margin: 0 -10px 0 auto; }
+footer.sf nav { display: flex; align-items: center; max-width: 100%; margin-inline-start: auto; }
 footer.sf nav a { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; flex: 0 1 40px; min-width: 28px; height: 40px; border-radius: 12px; color: var(--mute); text-decoration: none; transition: color .15s, background-color .15s, transform .25s var(--spring, ease); }
 footer.sf nav a:active { transform: scale(.92); }
 footer.sf svg { width: 18px; height: 18px; }
@@ -410,10 +409,11 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 }
 @media (hover: hover) { footer.sf nav a:hover { color: var(--ink); background: var(--hair); } }
 @media (max-width: 539px) {
+  footer.sf { flex-direction: column; row-gap: 4px; text-align: center; }
+  footer.sf nav { width: 100%; justify-content: center; margin-inline-start: 0; }
   footer.sf nav a:not([data-foot-mobile]) { display: none; }
   footer.sf nav a { flex: 0 0 44px; min-height: 44px; }
 }
-@media (max-width: 480px) { footer.sf nav { margin: 0 0 0 -11px; } }
 
 /* what only one page has to point at (papers, the pool on each chain): a quiet line above the footer */
 .sf-x { display: flex; flex-wrap: wrap; align-items: center; gap: 0 18px; margin-top: 48px; color: var(--mute); font: 400 12px/1.4 var(--mono); }

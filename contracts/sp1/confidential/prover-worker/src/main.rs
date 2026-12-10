@@ -53,7 +53,9 @@
 //
 // The prover client and the proving key are built once: the cost of a proof on a warm GPU is the proof, not the start-up.
 
+mod delivery;
 mod helpdesk;
+use delivery::{BeforeClaim, VoucherDelivery};
 mod salt;
 use std::time::{Duration, Instant};
 
@@ -342,13 +344,14 @@ fn main() {
             }
         });
     }
+    let mut delivery = VoucherDelivery::default();
     // A pool lease left from before a restart is proved first: letting it run out would count against this place for the day.
     if pool_on {
         let fresh = std::fs::metadata(&pool_lease_file).ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).map_or(false, |a| a < Duration::from_secs(40 * 60));
         match std::fs::read(&pool_lease_file).ok().and_then(|b| serde_json::from_slice::<PoolLease>(&b).ok()) {
             Some(l) if fresh => {
                 println!("[{name}] pool wrap {} was in hand before the restart: proving it", &l.id[..l.id.len().min(12)]);
-                match pool_prove(&agent, &base, &l, &pool_lease_file, &job_since, |stdin| {
+                match pool_prove(&mut delivery, &agent, &base, &l, &pool_lease_file, &job_since, |stdin| {
                     let p = client.prove(&pk, stdin).groth16().cycle_limit(512_000_000).run().map_err(|e| format!("groth16 proof failed: {e}"))?;
                     Ok((p.public_values.as_slice().to_vec(), p.bytes()))
                 }) {
@@ -364,16 +367,19 @@ fn main() {
         }
     }
     loop {
-        if std::path::Path::new(&pause_flag).exists() {
-            if quiet % 30 == 0 { println!("[{name}] paused ({pause_flag} exists): not taking jobs"); }
-            quiet += 1;
-            std::thread::sleep(Duration::from_secs(2));
-            continue;
-        }
-        if reload_due() {
-            let _ = std::fs::remove_file(&reload_flag);
-            println!("[{name}] reload asked for; exiting between jobs");
-            return;
+        match delivery.before_claim(std::path::Path::new(&pause_flag).exists(), reload_due()) {
+            BeforeClaim::Pause => {
+                if quiet % 30 == 0 { println!("[{name}] paused ({pause_flag} exists): not taking jobs"); }
+                quiet += 1;
+                std::thread::sleep(Duration::from_secs(2));
+                continue;
+            }
+            BeforeClaim::Reload => {
+                let _ = std::fs::remove_file(&reload_flag);
+                println!("[{name}] reload asked for; exiting between jobs");
+                return;
+            }
+            BeforeClaim::Poll => {}
         }
         let eth_claims = eth_on && !matches!(eth_key, Some(Err(_)));
         let btc_claims = btc_on && !matches!(btc_key, Some(Err(_)));
@@ -401,18 +407,18 @@ fn main() {
         let job = match claimed {
             Ok(Claim { job: Some(j) }) => j,
             Ok(Claim { job: None }) => {
-                if std::path::Path::new(&recycle_flag).exists() {
+                if !delivery.pending() && std::path::Path::new(&recycle_flag).exists() {
                     let _ = std::fs::remove_file(&recycle_flag);
                     println!("[{name}] the GPU server's Groth16 step has slowed and nothing is waiting; exiting so the loop starts a fresh worker and GPU server");
                     std::process::exit(4);
                 }
-                if jobs_done >= jobs_per_server {
+                if !delivery.pending() && jobs_done >= jobs_per_server {
                     println!("[{name}] {jobs_done} jobs on this GPU server and nothing waiting; exiting so the loop starts a fresh worker and GPU server");
                     std::process::exit(4);
                 }
                 while pool_hour.front().map_or(false, |t| t.elapsed() >= Duration::from_secs(3600)) { pool_hour.pop_front(); }
                 let today = now_secs() / 86_400;
-                if pool_on && pool_rest_day != Some(today) && board_last.elapsed() >= pool_idle && pool_hour.len() < pool_max_hour && pool_last.map_or(true, |t| t.elapsed() >= pool_every) {
+                if pool_on && !delivery.pending() && pool_rest_day != Some(today) && board_last.elapsed() >= pool_idle && pool_hour.len() < pool_max_hour && pool_last.map_or(true, |t| t.elapsed() >= pool_every) {
                     pool_last = Some(Instant::now());
                     match pool_lease(&agent, &base, &auth, community.as_deref(), pool_min_age_ms) {
                         Leased::Job(l) => {
@@ -422,7 +428,7 @@ fn main() {
                                 println!("[{name}] the pool pays this address nothing more today: proving the wrap in hand, then none until 00:00 UTC");
                             }
                             let hold = helpdesk::hold();   // the review model gives the GPU back before the proof starts
-                            let outcome = pool_prove(&agent, &base, &l, &pool_lease_file, &job_since, |stdin| {
+                            let outcome = pool_prove(&mut delivery, &agent, &base, &l, &pool_lease_file, &job_since, |stdin| {
                                 let p = client.prove(&pk, stdin).groth16().cycle_limit(512_000_000).run().map_err(|e| format!("groth16 proof failed: {e}"))?;
                                 Ok((p.public_values.as_slice().to_vec(), p.bytes()))
                             });
@@ -453,7 +459,7 @@ fn main() {
                 }
                 // nothing to prove for a while: the GPU goes to the help desk's model for a spell (the loop around the worker lets the prover go)
                 if let Some(flag) = review_flag.as_ref() {
-                    if last_proof.elapsed() >= review_after && std::fs::write(flag, b"").is_ok() {
+                    if !delivery.pending() && last_proof.elapsed() >= review_after && std::fs::write(flag, b"").is_ok() {
                         println!("[{name}] no proof for {} min: a review spell on this GPU, back to proofs after it or when the pool has work", review_after.as_secs() / 60);
                         std::process::exit(5);
                     }
@@ -563,7 +569,7 @@ fn main() {
         jobs_done += 1;
         // A Bitcoin-state batch is slow by its nature, not a sign of a slowing server: it leaves the count as it was.
         if !is_btc { slow_in_a_row = if outcome.is_ok() && t.elapsed().as_secs_f64() > slow_secs { slow_in_a_row + 1 } else { 0 }; }
-        if std::path::Path::new(&recycle_flag).exists() {
+        if !delivery.pending() && std::path::Path::new(&recycle_flag).exists() {
             let from = *recycle_from.get_or_insert(jobs_done);
             if jobs_done - from >= recycle_max {
                 let _ = std::fs::remove_file(&recycle_flag);
@@ -571,7 +577,7 @@ fn main() {
                 std::process::exit(4);
             }
         }
-        if jobs_done >= 2 * jobs_per_server || slow_in_a_row >= 2 {
+        if !delivery.pending() && (jobs_done >= 2 * jobs_per_server || slow_in_a_row >= 2) {
             println!("[{name}] {}; exiting so the loop starts a fresh worker and GPU server", if slow_in_a_row >= 2 { format!("two proofs in a row took over {slow_secs} s") } else { format!("{jobs_done} jobs on this GPU server") });
             std::process::exit(4);
         }
@@ -759,6 +765,7 @@ fn pool_lease(agent: &ureq::Agent, base: &str, auth: &str, miner: Option<&str>, 
 // A leased pool job proved with `prove` and its proof (or why it could not be made) sent back, the lease kept in `file` until then.
 // → how long the proof took, or why it failed. The job watchdog sees it as a job.
 fn pool_prove(
+    delivery: &mut VoucherDelivery,
     agent: &ureq::Agent,
     base: &str,
     l: &PoolLease,
@@ -785,22 +792,7 @@ fn pool_prove(
         Ok((pv, proof)) => serde_json::json!({ "id": l.id, "lease": l.lease, "publicValues": format!("0x{}", hex::encode(pv)), "proof": format!("0x{}", hex::encode(proof)) }),
         Err(e) => serde_json::json!({ "id": l.id, "lease": l.lease, "error": e.chars().take(300).collect::<String>() }),
     };
-    // The API asks Ethereum's verifier before it keeps a proof; while no node answers (503), or this place has sent too many just now (429,
-    // after its Retry-After), the lease holds and the proof is sent again.
-    for _ in 0..6 {
-        match agent.post(&format!("{base}/prover/pool/submit")).send_json(body.clone()) {
-            Ok(_) => break,
-            Err(ureq::Error::Status(503, _)) | Err(ureq::Error::Transport(_)) => std::thread::sleep(Duration::from_secs(20)),
-            Err(ureq::Error::Status(429, r)) => {
-                let wait = r.header("Retry-After").and_then(|s| s.trim().parse().ok()).unwrap_or(20u64).clamp(1, 120);
-                std::thread::sleep(Duration::from_secs(wait));
-            }
-            Err(ureq::Error::Status(code, r)) => {
-                println!("pool job {}: not taken ({code}): {}", l.id, r.into_string().unwrap_or_default().chars().take(200).collect::<String>());
-                break;
-            }
-        }
-    }
-    let _ = std::fs::remove_file(file);
+    // Keep proving-error reports synchronous before GPU recovery can exit.
+    delivery.submit(agent, base, body, file, outcome.is_ok());
     outcome.map(|_| t.elapsed().as_secs_f64())
 }
