@@ -33,7 +33,7 @@ await test('the price: the lineage rate is on top of the fee, and a provider wit
   assert.equal(feeOf({ feeBps: 30, flatFee: TAC }, a, { lineage: true }), 4n * TAC, 'a provider with no price keeps no more');
 });
 
-await test('the quoter: a lineage quote pays out less by the rate, is sealed as version 02, and reads back as one; a provider with no rate refuses to quote it', async () => {
+await test('the quoter: lineage quote classes are sealed and read back; a provider with no rate refuses to quote them', async () => {
   const q = quoterOf({ lineageBps: 200 }), a = 1000n * TAC;
   const plain = await q.quote(a), priced = await q.quote(a, { lineage: true });
   assert.equal(BigInt(plain.btcValue) - BigInt(plain.evmAmount), 4n * TAC);
@@ -42,6 +42,13 @@ await test('the quoter: a lineage quote pays out less by the rate, is sealed as 
   assert.ok(priced.id.startsWith('02') && priced.lineage === true);
   assert.equal((await q.get(priced.id)).lineage, true, 'read back from its id alone');
   assert.ok(!(await q.get(plain.id)).lineage);
+  for (const [noteClass, version] of [['long', '03'], ['pool', '04'], ['shielded', '05']]) {
+    const classified = await q.quote(a, { lineage: true, class: noteClass });
+    assert.ok(classified.id.startsWith(version), `${noteClass} quote version`);
+    const restored = await q.get(classified.id);
+    assert.equal(restored.lineage, true);
+    assert.equal(restored.class, noteClass);
+  }
   // the version byte is under the MAC: a 01 quote cannot be turned into a 02 one (or the reverse) to change what the screen lets through
   const flip = (id) => (id.startsWith('01') ? '02' : '01') + id.slice(2);
   assert.equal(q.sealed(flip(plain.id)), false); assert.equal(q.sealed(flip(priced.id)), false);

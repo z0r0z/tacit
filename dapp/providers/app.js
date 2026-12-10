@@ -1,7 +1,7 @@
 // The providers page (/providers/): everyone who swaps across the chains for a fee, one list per pair (TAC, tETH, BTC and ETH), with each
 // one's fee and room, and where to run one. It only reads: a swap is made on the pair's own card, and a provider is run from its own page.
-import { discoverProviders, TAC_PAIR } from '/fast/discover.js?cb=6873210f';
-import { readMarket } from '/swap/atomic-market.js?cb=23805e8b';
+import { discoverProviders, TAC_PAIR } from '/fast/discover.js?cb=979ea1a6';
+import { readMarket } from '/swap/atomic-market.js?cb=18d41787';
 
 // tETH's asset id (fastbridge-teth.js TETH_ASSET, which loads the bridge's proving code with it: tests/providers-page.test.mjs keeps the two the same)
 export const TETH_ASSET = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';

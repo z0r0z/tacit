@@ -87,7 +87,7 @@ export function makeFastBridgeClient({ lp, btc, evm, store, seed, pins = {}, pol
       if (rate == null) takeUnjudged = true;
       else { const fair = fairTakeAt(rate); highTake = takeSats > TAKE_FLAG * fair; takeAbove = takeSats > TAKE_FAIR * fair; }
     }
-    return { ...q, claimPub: strip(q.claimPub), btcAsset: strip(q.btcAsset), evmAsset: strip(q.evmAsset), btcValue, evmAmount, fee, csvBlocks, takeSats, takeInLock: takeSats > 0 && q.takeInLock === true, highFee, highTake, takeAbove, takeUnjudged, ...(opts.lineage === true && q.lineage === true ? { lineage: true } : {}) };
+    return { ...q, claimPub: strip(q.claimPub), btcAsset: strip(q.btcAsset), evmAsset: strip(q.evmAsset), btcValue, evmAmount, fee, csvBlocks, takeSats, takeInLock: takeSats > 0 && q.takeInLock === true, highFee, highTake, takeAbove, takeUnjudged, ...(opts.lineage === true && q.lineage === true ? { lineage: true } : {}), ...(opts.lineage === true && (q.class === 'long' || q.class === 'pool' || q.class === 'shielded') ? { class: q.class } : {}) };
   }
 
   const outpointsOf = (ns) => new Set(ns.map((n) => `${n.txid}:${n.vout}`));
@@ -235,15 +235,15 @@ export function makeFastBridgeMarket({ btc, evm, store, seed, pins = {}, policy,
   // Each quote is also checked against the provider's own terms (`aboveTerms`: it keeps more than its ad says) and against the most the holder said
   // it will pay (`maxFeeBps`, a kept want's price: `aboveWant`). Quotes are ranked by what they cost the holder: one with a take above fair or a fee
   // above its word comes after every one without, then the most paid out first.
-  // `lineage`: the price a provider that screens by history asks for a note the bridge's proof cannot follow (its `lineageBps`): only such providers are asked
-  async function quoteAll(providers, amount, { timeoutMs = QUOTE_WAIT_MS, maxFeeBps = null, lineage = false } = {}) {
+  // `lineage`: the price a provider that screens by history asks for a note the bridge's proof cannot follow: only such providers are asked
+  async function quoteAll(providers, amount, { timeoutMs = QUOTE_WAIT_MS, maxFeeBps = null, lineage = false, class: noteClass = null } = {}) {
     if (lineage) providers = providers.filter((p) => offersLineage(p.terms));
     const got = await Promise.all(providers.map(async (provider) => {
       try {
-        const q = await withTimeout(clientFor(provider.ref).quote(amount, lineage ? { lineage: true } : {}), timeoutMs);
+        const q = await withTimeout(clientFor(provider.ref).quote(amount, lineage ? { lineage: true, class: noteClass } : {}), timeoutMs);
         let aboveTerms = false;
         // (for one asset on both sides the fee is what is not paid out; a provider that lists no terms is judged as before)
-        try { aboveTerms = !!provider.terms && q.btcAsset === q.evmAsset && q.fee > feeOf(provider.terms, q.btcValue, { lineage: q.lineage === true }); } catch { }
+        try { aboveTerms = !!provider.terms && q.btcAsset === q.evmAsset && q.fee > feeOf(provider.terms, q.btcValue, { lineage, class: q.class || noteClass }); } catch { }
         const aboveWant = Number.isInteger(maxFeeBps) && maxFeeBps >= 0 && q.fee * 10000n > q.btcValue * BigInt(maxFeeBps);
         return { provider, quote: { ...q, aboveTerms, aboveWant } };
       } catch (error) { return { provider, error }; }
@@ -418,6 +418,8 @@ export const termsOf = (i) => ({
   available: i.available == null ? null : BigInt(i.available),
   anyTac: i.anyTac === true,
   lineageBps: i.anyTac !== true && Number.isInteger(i.lineageBps) && i.lineageBps > 0 && i.lineageBps <= 10000 ? i.lineageBps : null,
+  longHistoryBps: i.anyTac !== true && Number.isInteger(i.longHistoryBps) && i.longHistoryBps > 0 && i.longHistoryBps <= 10000 ? i.longHistoryBps : null,
+  poolExitBps: i.anyTac !== true && Number.isInteger(i.poolExitBps) && i.poolExitBps > 0 && i.poolExitBps <= 10000 ? i.poolExitBps : null,
 });
 
 export function makeLocalStore(prefix, storage = globalThis.localStorage) {

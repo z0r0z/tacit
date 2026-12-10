@@ -492,7 +492,10 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, se
           if (at < 0 && refused && seq === S.seq) {
             const priced = others().filter((p) => offersLineage(p.terms) && units >= p.terms.minAmount && units <= capOf(p));
             if (priced.length) {
-              const r2 = await sess.quoteAll(priced, units, { ...wantPrice(units), lineage: true });
+              const list = Array.isArray(refused.refused) ? refused.refused : (Array.isArray(refused) ? refused : []);
+              const noteClass = list.length && list.every((n) => n.through === 'pool' || n.through === 'shielded') ? 'pool'
+                : list.length && list.every((n) => n.state === 'long' || (n.state === 'unprovable' && !n.through)) ? 'long' : null;
+              const r2 = await sess.quoteAll(priced, units, { ...wantPrice(units), lineage: true, ...(noteClass ? { class: noteClass } : {}) });
               if (seq === S.seq && r2.quotes.length) { S.quotes = pinFirst(r2.quotes); S.quote = S.quotes[0].quote; S.best = S.quotes[0].provider; S.lineagePriced = true; refused = null; await costFrom(); }
             }
           }
@@ -624,7 +627,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, se
     try {
       const soon = Math.floor(Date.now() / 1000) + 150;
       if (quotes.some((x) => Number(x.quote.validUntil) <= soon)) {
-        const r = await S.sess.quoteAll(quotes.map((x) => x.provider), S.quote.btcValue, { ...wantPrice(S.quote.btcValue), ...(S.quote.lineage ? { lineage: true } : {}) });
+        const r = await S.sess.quoteAll(quotes.map((x) => x.provider), S.quote.btcValue, { ...wantPrice(S.quote.btcValue), ...(S.quote.lineage ? { lineage: true, ...(S.quote.class ? { class: S.quote.class } : {}) } : {}) });
         if (!r.quotes.length) throw new Error('the quote expired');
         quotes = pinFirst(r.quotes);
       }

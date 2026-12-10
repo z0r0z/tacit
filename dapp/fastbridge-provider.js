@@ -1,4 +1,3 @@
-
 export const TAKE_VB = 750;
 export const takeSatsAt = (feeRate) => 546 + Math.ceil(TAKE_VB * feeRate * 2);
 const FEE_WARM_MS = 30000;
@@ -15,7 +14,7 @@ const te = new TextEncoder();
 // A quote whose id carries its own terms: a version, when it was made and until when it stands, the fee of the take, the two amounts and a nonce, then a MAC over
 // those and this side's fixed terms under a key of its seed. Such a quote is stored only once it holds something (a hold, a lock seen for it), and is read back
 // from its id until then; a quote id of 32 hex digits is one stored when it was given (as every quote was before), and is read from the store.
-export const SEALED_QUOTE = /^0[12][0-9a-f]{120}$/;      // version 02 is a quote priced for a history the bridge's proof cannot follow (lineage)
+export const SEALED_QUOTE = /^0[1-5][0-9a-f]{120}$/;      // 01 normal; 02 lineage; 03 long; 04 pool; 05 shielded
 const LEGACY_QUOTE = /^[0-9a-f]{32}$/;
 export const isQuoteId = (v) => LEGACY_QUOTE.test(String(v)) || SEALED_QUOTE.test(String(v));
 const WIDTHS = [8, 8, 8, 16, 32];                                     // created, validUntil, takeSats, btcValue, evmAmount (hex digits)
@@ -25,6 +24,8 @@ export function makeQuoter({ store, now, params, macKey = null }) {
   const p = params;
   const min = BigInt(p.minAmount), max = BigInt(p.maxAmount), bps = BigInt(p.feeBps ?? 0);
   const lineageBps = Number.isInteger(p.lineageBps) && p.lineageBps > 0 && p.lineageBps <= 10000 ? BigInt(p.lineageBps) : 0n;
+  const longHistoryBps = Number.isInteger(p.longHistoryBps) && p.longHistoryBps > 0 && p.longHistoryBps <= 10000 ? BigInt(p.longHistoryBps) : lineageBps;
+  const poolExitBps = Number.isInteger(p.poolExitBps) && p.poolExitBps > 0 && p.poolExitBps <= 10000 ? BigInt(p.poolExitBps) : lineageBps;
   // `rate` is { num, den } (what the provider's side pays for one unit of what it takes), or a function that gives that now (dapp/fastbridge-rate.js feed.rate):
   // a price that moves with the market. A function that has none (its sources are down or disagree) means no quote, and the page is told to ask again.
   // the flat part of the fee: a number, or a function that gives it now (a provider whose flat part follows its own costs); read per quote, so a quote given keeps what it was priced at
@@ -35,12 +36,13 @@ export function makeQuoter({ store, now, params, macKey = null }) {
     return { num: BigInt(r?.num ?? 1), den: BigInt(r?.den ?? 1) };
   };
 
-  function price(amount, { lineage = false } = {}) {
+  function price(amount, { lineage = false, class: noteClass = null } = {}) {
     const a = BigInt(amount);
-    if (lineage && !lineageBps) throw Object.assign(new Error('this provider does not take TAC with a history the bridge does not follow'), { status: 400 });
+    const extraBps = noteClass === 'long' ? longHistoryBps : noteClass === 'pool' || noteClass === 'shielded' ? poolExitBps : lineageBps;
+    if (lineage && !extraBps) throw Object.assign(new Error('this provider does not take TAC with a history the bridge does not follow'), { status: 400 });
     if (a < min || a > max) throw Object.assign(new Error(`the amount must be between ${min} and ${max}`), { status: 400 });
     const { num, den } = rateNow();
-    const fee = (a * bps) / 10000n + flatNow() + (lineage ? (a * lineageBps) / 10000n : 0n);
+    const fee = (a * bps) / 10000n + flatNow() + (lineage ? (a * extraBps) / 10000n : 0n);
     const out = ((a - fee) * num) / den;
     if (a <= fee || out <= 0n) throw Object.assign(new Error('the amount does not cover the fee'), { status: 400 });
     return { btcValue: a, evmAmount: out, fee };
@@ -49,7 +51,11 @@ export function makeQuoter({ store, now, params, macKey = null }) {
   const inLock = (takeSats) => p.takeInLock === true && Number(takeSats) > 0;
   const macOf = (body) => bytesToHex(hmac(sha256, macKey, te.encode(['tacit-fastbridge-quote-v1', body, p.claimPub, p.btcAsset, p.evmAsset, p.csvBlocks, p.evmWindowSecs].join('|')))).slice(0, 32);
   const sealedId = (q) => {
-    const ver = q.lineage ? '02' : '01';
+    const ver = !q.lineage ? '01'
+      : q.class === 'long' ? '03'
+      : q.class === 'pool' ? '04'
+      : q.class === 'shielded' ? '05'
+      : '02';
     const parts = [q.created, q.validUntil, q.takeSats, q.btcValue, q.evmAmount].map((v, i) => BigInt(v).toString(16).padStart(WIDTHS[i], '0'));
     if (parts.some((h, i) => h.length !== WIDTHS[i])) return null;
     const body = ver + parts.join('') + randomHex(8);
@@ -70,12 +76,15 @@ export function makeQuoter({ store, now, params, macKey = null }) {
     };
     if (inLock(q.takeSats)) q.takeInLock = true;
     q.legVouts = 1;      // (as the quote given says)
-    if (id.startsWith('02')) q.lineage = true;
+    if (id[1] === '2') q.lineage = true;
+    else if (id[1] === '3') { q.lineage = true; q.class = 'long'; }
+    else if (id[1] === '4') { q.lineage = true; q.class = 'pool'; }
+    else if (id[1] === '5') { q.lineage = true; q.class = 'shielded'; }
     return q;
   }
 
-  async function quote(amount, { lineage = false } = {}) {
-    const { btcValue, evmAmount } = price(amount, { lineage });
+  async function quote(amount, { lineage = false, class: noteClass = null } = {}) {
+    const { btcValue, evmAmount } = price(amount, { lineage, class: noteClass });
     const q = {
       id: randomHex(16), btcAsset: p.btcAsset, btcValue: String(btcValue), evmAsset: p.evmAsset, evmAmount: String(evmAmount),
       claimPub: p.claimPub, csvBlocks: p.csvBlocks, evmWindowSecs: p.evmWindowSecs, minConfs: p.minConfsFor(btcValue),
@@ -84,6 +93,7 @@ export function makeQuoter({ store, now, params, macKey = null }) {
     // a provider that takes the fee of its take from a second output of the lock's own script says so; a page that does not know the word locks as it always did
     if (inLock(q.takeSats)) q.takeInLock = true;
     if (lineage) q.lineage = true;      // the price is for a history the bridge's proof cannot follow: the lock is let through the screen (fastbridge-el.js)
+    if (lineage && noteClass) q.class = noteClass;
     // this side answers a lock at any output of a transaction that holds several (the swap id names the output: adaptor-xswap.js legSwapId), and weighs its confirmations by
     // the total the transaction locks (fastbridge-el.js confValue): a page splits a swap across providers only among those that say so
     q.legVouts = 1;
@@ -107,7 +117,7 @@ export function makeQuoter({ store, now, params, macKey = null }) {
     const q = unseal(id);
     return q ? (await store.get(id)) || q : null;
   };
-  return { price, quote, get, maxAmountFor, flat: flatNow, sealed: (id) => !!unseal(id), lineageBps: Number(lineageBps) };
+  return { price, quote, get, maxAmountFor, flat: flatNow, sealed: (id) => !!unseal(id), lineageBps: Number(lineageBps), longHistoryBps: Number(longHistoryBps), poolExitBps: Number(poolExitBps) };
 }
 
 const TERMINAL = new Set(['done', 'refunded', 'rejected', 'aborted', 'lost']);
@@ -470,12 +480,13 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
       if (method === 'GET' && path === '/health') return reply({ ok: health.ok, lastTick: health.lastTick, error: health.lastError }, health.ok ? 200 : 503);
       if (method === 'GET' && path === '/info') {
         const q = config.quote, a = await availableAmount();
-        return reply({ v: 1, ...(quoter.lineageBps ? { lineageBps: quoter.lineageBps } : {}), claimPub: config.claimPub, btcAsset: q.btcAsset, evmAsset: q.evmAsset, minAmount: String(q.minAmount), maxAmount: String(q.maxAmount), available: a == null ? null : String(a), feeBps: q.feeBps, flatFee: String(quoter.flat()), csvBlocks: config.csvBlocks, evmWindowSecs: config.policy.evmWindowSecs, minClaimSecs: config.policy.minClaimSecs, reserveSecs: hold.reserveSecs, anyTac: config.anyTac !== false });
+        return reply({ v: 1, ...(quoter.lineageBps ? { lineageBps: quoter.lineageBps } : {}), ...(quoter.longHistoryBps ? { longHistoryBps: quoter.longHistoryBps } : {}), ...(quoter.poolExitBps ? { poolExitBps: quoter.poolExitBps } : {}), claimPub: config.claimPub, btcAsset: q.btcAsset, evmAsset: q.evmAsset, minAmount: String(q.minAmount), maxAmount: String(q.maxAmount), available: a == null ? null : String(a), feeBps: q.feeBps, flatFee: String(quoter.flat()), csvBlocks: config.csvBlocks, evmWindowSecs: config.policy.evmWindowSecs, minClaimSecs: config.policy.minClaimSecs, reserveSecs: hold.reserveSecs, anyTac: config.anyTac !== false });
       }
       if (method === 'POST' && path === '/quote') {
         if (!body || !amountOk(body.amount)) return reply({ error: 'amount must be a whole number' }, 400);
         const lineage = body.lineage === true;
-        return reply(await exclusive(async () => { await capacity(quoter.price(body.amount, { lineage }).evmAmount); const made = await quoter.quote(body.amount, { lineage }); if (quotesHeld !== null && !quoter.sealed(made.id)) quotesHeld++; return made; }));
+        const noteClass = lineage && ['long', 'pool', 'shielded'].includes(body.class) ? body.class : null;
+        return reply(await exclusive(async () => { await capacity(quoter.price(body.amount, { lineage, class: noteClass }).evmAmount); const made = await quoter.quote(body.amount, { lineage, class: noteClass }); if (quotesHeld !== null && !quoter.sealed(made.id)) quotesHeld++; return made; }));
       }
       if (method === 'POST' && path === '/reserve') {
         if (!body || !isId(body.quoteId)) return reply({ error: 'quoteId is required' }, 400);
