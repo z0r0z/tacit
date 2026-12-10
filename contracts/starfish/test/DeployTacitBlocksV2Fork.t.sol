@@ -87,6 +87,9 @@ contract DeployTacitBlocksV2ForkTest is Test {
         c.forceDelay = 1 hours;
         c.minForcedLen = 65_536;
         c.leader = leader;
+        // the canonical mainnet inputs the script now requires: the mined TAC salt, and the seats' link to the chain's CREATE3 place
+        c.tacSalt = script.TAC_SALT_MAINNET();
+        c.seatsChain = c.places.chain.addr;
     }
 
     function test_fork_mainnetTurnsDefaultToSeatsWithTheHouse() public {
