@@ -127,17 +127,12 @@ async function ex(path) {
   }
   throw new Error('explorers unreachable');
 }
-const hexB = (h) => Uint8Array.from(String(h).match(/../g).map((x) => parseInt(x, 16)));
+const { openHeldNote } = await import(REPO + '/fastbridge-lp/lib/note-open.mjs');
 async function openNote(r) {
   const tx = await ex('/tx/' + r.txid);
-  const env = T.txOutputEnvelope(tx);
-  const dec = env && (env.opcode === 0x22 ? T.decodeCXferBppPayload(env.payload) : env.opcode === 0x23 ? T.decodeCXferPayload(env.payload) : null);
-  if (!dec || tx.vin.length < 2) throw new Error('not a transfer this tool can open');
-  const f = tx.vin[1], le = new Uint8Array(4); new DataView(le.buffer).setUint32(0, f.vout >>> 0, true);
-  const out = dec.outputs[r.vout];
-  const rev = Uint8Array.from([...hexB(f.txid)].reverse()), anchorBytes = new Uint8Array(36); anchorBytes.set(rev, 0); anchorBytes.set(le, 32);
-  const o = T.openTransferOutput({ priv, pub: T.wallet.pub, senderPubHex: T.firstInputSenderKey(f), anchorBytes, vout: r.vout, ct: out.encryptedAmount, commitment: out.commitment });
-  if (!o) throw new Error('this key cannot open the note');
+  // a transfer to the key, or a purchase of an ask on the order book: fastbridge-lp/lib/note-open.mjs
+  const o = openHeldNote(T, { priv, pub: T.wallet.pub, tx, vout: r.vout });
+  if (o.why) throw new Error(/envelope|second input/.test(o.why) ? 'not a transfer this tool can open' : o.why);
   const status = tx.status || {};
   return { txid: r.txid, vout: r.vout, sats: 546, assetId: TAC_BTC_ID, amount: BigInt(o.amount), blinding: BigInt(o.blinding), confirmed: !!status.confirmed, height: status.block_height, stealth: false, stealthTweakedSk: null, form: 'tacit', p2tr: false };
 }
