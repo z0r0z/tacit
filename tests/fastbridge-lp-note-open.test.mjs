@@ -84,5 +84,24 @@ for (const kind of ['axfer', 'axfer_bpp', 'cxfer', 'cxfer_bpp']) {
   ok(/envelope opcode/.test(openHeldNote(T, { priv: BUYER.priv, pub: BUYER.pub, tx: { vin: [{ witness: [] }, {}], vout: [] }, vout: 0 }).why || ''), 'nor one with no envelope');
 }
 
+// Real purchases from mainnet (tests/fixtures/fastbridge-axfer-takes-2026-12-10.json): the CXFER-only opener stopped at their envelope; this one decodes
+// them, reads the seller's key and its listing signature (0x83) from input 1, and reaches the key check. A key that did not buy them does not open them.
+{
+  const { readFileSync } = await import('node:fs');
+  const fx = JSON.parse(readFileSync(new URL('./fixtures/fastbridge-axfer-takes-2026-12-10.json', import.meta.url), 'utf8'));
+  ok(fx.txs.length === 3, 'three real takes in the fixture');
+  for (const tx of fx.txs) {
+    const id = tx.txid.slice(0, 12);
+    const env = T.txOutputEnvelope(tx);
+    const dec = env && env.opcode === 0x26 ? T.decodeAxferPayload(env.payload) : null;
+    ok(!!dec && dec.assetInputCount === 1 && dec.outputs.length === 1, `${id}: a T_AXFER of one listed note to one output`);
+    ok(!(env.opcode === 0x22 || env.opcode === 0x23), `${id}: an envelope the CXFER-only opener did not decode`);
+    const w = tx.vin[1].witness;
+    ok(w.length === 2 && /83$/.test(w[0]) && T.firstInputSenderKey(tx.vin[1]) === w[1], `${id}: input 1 is the listed note, spent by its seller's SIGHASH_SINGLE|ANYONECANPAY signature, whose key is read`);
+    const got = openHeldNote(T, { priv: STRANGER.priv, pub: STRANGER.pub, tx, vout: 0 });
+    ok(got.why === 'this key cannot open the note', `${id}: decoded through to the key check (a key that did not buy it cannot open it)`, got.why);
+  }
+}
+
 console.log(fails ? `\n${fails} note-open check(s) FAILED` : '\nnote-open: all checks passed');
 process.exit(fails ? 1 : 0);
