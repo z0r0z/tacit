@@ -279,6 +279,8 @@ contract DeployTacitBlocksV2 is Script {
         require(c.forceDelay + 10 minutes >= 1 hours, "FORCE_DELAY: under TIME_WINDOW - OVERDUE_SLACK");
         require(c.minForcedLen >= 32_768 && c.minForcedLen <= 98_304, "MIN_FORCED_LEN: a junk entry must pay for its bytes, a real spend (112 KB and up) must fit");
         if (block.chainid == 1) {
+            // `config()` is not the only way in: a direct `deploy(c)` takes the same canonical inputs, pins and code pins
+            checkCanonical(c);
             require(c.create3, "mainnet deploys to the CREATE3 addresses");
             require(c.tacSalt == TAC_SALT_MAINNET, "mainnet takes the mined TAC salt");
             require(c.ops.code.length == 45, "ops multisig: not the 45-byte multisig clone");
@@ -389,6 +391,18 @@ contract DeployTacitBlocksV2 is Script {
         require(c.pins.relationId != 0 && c.relation == c.pins.relationId, "RELATION_ID: not the relation id the pins record");
     }
 
+    /// @notice On chain id 1: that `c` is the canonical deployment, whoever built it (`config()` or a direct caller): the canonical
+    ///         policy (`checkMainnetConfig`) and the very pins and code pins of `programs/pins.json` (compared whole, so a different
+    ///         program's self-consistent entry cannot pass beside a correct pin file). Elsewhere nothing is checked. `deploy`,
+    ///         `verifyDeployment` and `requireCreation` all run it.
+    function checkCanonical(Config memory c) public view {
+        if (block.chainid != 1) return;
+        checkMainnetConfig(c);
+        string memory json = vm.readFile(PINS);
+        require(keccak256(abi.encode(c.pins)) == keccak256(abi.encode(readPins(json))), "pins: not those of programs/pins.json");
+        require(keccak256(abi.encode(c.code)) == keccak256(abi.encode(readCodePins(json))), "code pins: not those of programs/pins.json");
+    }
+
     /// @notice The hash of every input of a deployment (`Config`, the chain id first): the pins, the code hashes, the places, the
     ///         tokens, the caps, the timings, the relation and the turns. `docs/V2-DEPLOY-RUNBOOK.md` publishes the one mainnet is
     ///         to be deployed with; `deploy` and `check` print this one.
@@ -441,6 +455,7 @@ contract DeployTacitBlocksV2 is Script {
 
     /// @notice The creation's check on a transaction already read: `from`, `to`, `value` and `input` as the chain has them.
     function requireCreation(Config memory c, string memory which, address from, address to, uint256 value, bytes memory input) public view {
+        checkCanonical(c);
         (Place memory place, bytes memory initCode) = creationOf(c, which);
         require(from == c.places.deployer, "creation: not sent by the deployer");
         require(to == CREATEX, "creation: not sent to CreateX");
@@ -546,6 +561,7 @@ contract DeployTacitBlocksV2 is Script {
     ///         window, forced delay and size, tokens, TAC salt, empty root and hasher, the boxes' chain, live chain and box code,
     ///         and the zap's chain and Permit2. Each constructor is run again in a snapshot that is then dropped.
     function verifyDeployment(Config memory c, Deployed memory d) public {
+        checkCanonical(c);
         require(address(d.hasher).codehash == c.pins.hasher, "exodus hasher: not the pinned code");
         require(c.shrink.codehash == c.pins.zirenEntry, "Ziren entry: not the pinned code");
         if (c.turns == address(0)) _sameRuntime(d.turns, turnsInit(c), "turns");
@@ -695,7 +711,7 @@ contract DeployTacitBlocksV2 is Script {
     ///         (not an EIP-7702 delegation) in which no DELEGATECALL, CALLCODE or SELFDESTRUCT can run, as the Ziren leg checks the
     ///         entry: → the hash over their (address, code hash) list, which `ziren_kernels_hash` pins. The entry's code hash fixes
     ///         the kernels' addresses; this fixes the code at them.
-    function zirenKernels(address entry) public view returns (bytes32) {
+    function zirenKernels(address entry) public view virtual returns (bytes32) {
         uint256 n = abi.decode(_view(entry, abi.encodeWithSignature("kernelCount()")), (uint256));
         require(n != 0 && n <= 256, "Ziren entry: no kernel list");
         bytes memory list;

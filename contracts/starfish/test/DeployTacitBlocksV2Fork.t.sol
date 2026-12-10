@@ -20,14 +20,24 @@ contract TwoStepShape {
     function verify(bytes calldata, bytes32) external pure returns (bool) {}
 }
 
+/// The script as the fork test runs it, with one stand-in: the entry's kernels here are mocked (plain stub code at each place, since the
+/// real kernels come from the Ziren build, which this tree does not hold), so their hash cannot be `ziren_kernels_hash` of `pins.json`;
+/// it answers that pinned value. Every other check, `checkCanonical` (the pins and code pins of `pins.json`, whole) included, is the script's.
+contract KernelStubbedScript is DeployTacitBlocksV2 {
+    function zirenKernels(address) public view override returns (bytes32) {
+        return readCodePins(vm.readFile(PINS)).zirenKernels;
+    }
+}
+
 /// The deploy script run whole on a mainnet fork (`--fork-url`, skipped without one): against Ethereum's own ops multisig, TAC,
 /// DAI, wstETH, Permit2 and the live Tacit chain, with the real generated streaming Ziren entry (its runtime code from
 /// `test/fixtures/ziren-streaming-entry.hex`) as the hash leg's verifier. Everything is wired as the script says, a deposit goes
 /// in, a box completes into the chain with its owner's signature, and each mainnet check refuses what it is there to refuse.
 contract DeployTacitBlocksV2ForkTest is Test {
-    DeployTacitBlocksV2 script;
+    KernelStubbedScript script;
     DeployTacitBlocksV2.Config c;
     address entry;
+    address constant HOUSE = 0x841d93ae315E3D9AF5Fd98C09299CA62148Ff65d;
     address leader = address(0x1EAD);
 
     function setUp() public {
@@ -35,7 +45,7 @@ contract DeployTacitBlocksV2ForkTest is Test {
             vm.skip(true);
             return;
         }
-        script = new DeployTacitBlocksV2();
+        script = new KernelStubbedScript();
         c.create3 = true;
         c.places = script.readPlaces(vm.readFile("script/create3.json"));
         // the entry is at its CREATE3 place with its final runtime code, over its tail, closing module and kernels at theirs
@@ -51,15 +61,11 @@ contract DeployTacitBlocksV2ForkTest is Test {
         c.wsteth = script.WSTETH_MAINNET();
         c.permit2 = script.PERMIT2();
         c.live = script.LIVE_CHAIN_MAINNET();
-        c.pins = DeployTacitBlocksV2.Pins(
-            bytes32(uint256(1)),
-            bytes32(uint256(0x5b1)),
-            bytes32(uint256(3)),
-            bytes32(uint256(4)),
-            keccak256(code),
-            address(new TacitV2Hasher()).codehash,
-            bytes32(uint256(0x5bd))
-        );
+        // the canonical pins: programs/pins.json, which the fixture entry's code hash and the compiled hasher must be
+        string memory pinsJson = vm.readFile("programs/pins.json");
+        c.pins = script.readPins(pinsJson);
+        require(keccak256(code) == c.pins.zirenEntry, "fixture: not the pinned Ziren entry");
+        require(address(new TacitV2Hasher()).codehash == c.pins.hasher, "fixture: not the pinned hasher");
         c.shrink = entry;
         // (the entry's kernels are not deployed here: plain code stands at each place and the entry's list is mocked to them)
         uint256 n = c.places.zirenKernels.length;
@@ -78,41 +84,44 @@ contract DeployTacitBlocksV2ForkTest is Test {
         }
         vm.etch(table, tableCode);
         vm.mockCall(entry, abi.encodeWithSignature("kernelTable()"), abi.encode(table));
-        c.code = script.compiledCode();
-        c.code.zirenKernels = script.zirenKernels(entry);
-        c.relation = bytes32(uint256(0x5bd));
+        c.code = script.readCodePins(pinsJson);
+        // the compile is the pinned code (the L-01 pin update)
+        DeployTacitBlocksV2.CodePins memory have = script.compiledCode();
+        require(have.chain == c.code.chain && have.boxes == c.code.boxes && have.box == c.code.box && have.zap == c.code.zap, "fixture: code pins moved");
+        require(have.zirenLeg == c.code.zirenLeg && have.sp1Leg == c.code.sp1Leg && have.sp1 == c.code.sp1 && have.seats == c.code.seats, "fixture: code pins moved");
+        c.relation = c.pins.relationId;
         c.emptyRoot = script.emptyNoteRoot(address(new TacitV2Hasher()));
         c.caps = [uint256(10 ether), 100_000 ether, 25_000 ether, 10 ether];
         c.window = 600;
         c.forceDelay = 1 hours;
         c.minForcedLen = 65_536;
-        c.leader = leader;
-        // the canonical mainnet inputs the script now requires: the mined TAC salt, and the seats' link to the chain's CREATE3 place
+        // the canonical mainnet policy: the house's seats (no leader, no turns), on the live seats' terms
+        c.leader = address(0);
+        c.turns = address(0);
+        c.house = HOUSE;
+        c.houseSeats = 10;
+        address live = 0x00000000001F703eAE70De3B528213E4802790Fb;
+        (, bytes memory r) = live.staticcall(abi.encodeWithSignature("SEAT()"));
+        c.seatStake = abi.decode(r, (uint256));
+        (, r) = live.staticcall(abi.encodeWithSignature("SLOT_BLOCKS()"));
+        c.slotBlocks = abi.decode(r, (uint256));
+        // the mined TAC salt, and the seats' link to the chain's CREATE3 place
         c.tacSalt = script.TAC_SALT_MAINNET();
         c.seatsChain = c.places.chain.addr;
     }
 
     function test_fork_mainnetTurnsDefaultToSeatsWithTheHouse() public {
-        // with none of HOUSE, LEADER and TURNS set, the config on mainnet deploys TacitSeatsV2 on the live seats' terms
-        DeployTacitBlocksV2.Config memory h = c;
-        h.leader = address(0);
-        h.house = 0x841d93ae315E3D9AF5Fd98C09299CA62148Ff65d;
-        h.houseSeats = 10;
-        address live = 0x00000000001F703eAE70De3B528213E4802790Fb;
-        (, bytes memory r) = live.staticcall(abi.encodeWithSignature("SEAT()"));
-        h.seatStake = abi.decode(r, (uint256));
-        (, r) = live.staticcall(abi.encodeWithSignature("SLOT_BLOCKS()"));
-        h.slotBlocks = abi.decode(r, (uint256));
-        DeployTacitBlocksV2.Deployed memory d = script.deploy(h);
+        // the canonical config on mainnet deploys TacitSeatsV2 on the live seats' terms
+        DeployTacitBlocksV2.Deployed memory d = script.deploy(c);
         TacitSeatsV2 seats = TacitSeatsV2(d.turns);
         assertEq(address(d.chain.TURNS()), d.turns);
         assertEq(d.turns, c.places.turns.addr);
-        assertEq(seats.HOUSE(), h.house);
+        assertEq(seats.HOUSE(), c.house);
         assertEq(seats.HOUSE_SEATS(), 10);
         assertEq(address(seats.TAC()), c.tac);
         assertEq(seats.SEAT(), 1000 ether);
         assertEq(seats.SLOT_BLOCKS(), 50);
-        assertEq(seats.turn(), h.house, "the house leads an empty draw");
+        assertEq(seats.turn(), c.house, "the house leads an empty draw");
     }
 
     function test_fork_theScriptDeploysAndWiresEverything() public {
@@ -139,7 +148,7 @@ contract DeployTacitBlocksV2ForkTest is Test {
         assertEq(chain.DAI(), c.dai);
         assertEq(chain.WSTETH(), c.wsteth);
         assertEq(address(chain.TURNS()), d.turns);
-        assertEq(FixedTurns(d.turns).LEADER(), leader);
+        assertEq(TacitSeatsV2(d.turns).HOUSE(), HOUSE, "the house seats are the turns");
         assertEq(chain.WINDOW(), 600);
         assertEq(chain.FORCE_DELAY(), 1 hours);
         assertEq(chain.capOf(chain.ETH_ASSET()), 1e9, "10 ETH in value units");
@@ -183,7 +192,7 @@ contract DeployTacitBlocksV2ForkTest is Test {
     function test_fork_eachMainnetCheckRefusesWhatItIsFor() public {
         DeployTacitBlocksV2.Config memory bad = c;
         bad.pins.hasher = keccak256("another hasher");
-        vm.expectRevert(bytes("exodus hasher: not the pinned code"));
+        vm.expectRevert(bytes("pins: not those of programs/pins.json"));
         script.deploy(bad);
 
         bad = c;
@@ -213,18 +222,20 @@ contract DeployTacitBlocksV2ForkTest is Test {
 
         bad = c;
         bad.ops = c.tac;
-        vm.expectRevert(bytes("ops multisig: not the 45-byte multisig clone"));
+        vm.expectRevert(bytes("ops: not the ops multisig of deployments/1.json"));
         script.deploy(bad);
 
-        bad = c;
-        bad.pins.zirenEntry = keccak256("another build");
-        vm.expectRevert(bytes("Ziren entry: not the pinned code"));
-        script.deploy(bad);
-
+        // another entry with its own pin altered to match is not pins.json's
         bad = c;
         bad.shrink = address(new TwoStepShape());
         bad.pins.zirenEntry = bad.shrink.codehash;
-        vm.expectRevert(bytes("Ziren entry: not the streaming build"));
+        vm.expectRevert(bytes("pins: not those of programs/pins.json"));
+        script.deploy(bad);
+
+        // pins as pins.json says, another entry behind them
+        bad = c;
+        bad.shrink = address(new TwoStepShape());
+        vm.expectRevert(bytes("Ziren entry: not the pinned code"));
         script.deploy(bad);
 
         bad = c;
@@ -250,6 +261,54 @@ contract DeployTacitBlocksV2ForkTest is Test {
         vm.etch(c.places.boxes.addr, hex"00");
         vm.expectRevert(bytes("CREATE3: a place already taken"));
         script.deploy(c);
+    }
+
+    /// A direct `deploy(c)` takes the canonical policy and the pins of `pins.json` as `config()` does.
+    function test_fork_directDeployTakesTheCanonicalInputsOnly() public {
+        // (a) another ops address that also has 45 bytes of code
+        DeployTacitBlocksV2.Config memory bad = c;
+        address other = address(0x0b5);
+        vm.etch(other, new bytes(45));
+        bad.ops = other;
+        vm.expectRevert(bytes("ops: not the ops multisig of deployments/1.json"));
+        script.deploy(bad);
+
+        // (b) caps above the pilot's
+        bad = c;
+        bad.caps = [uint256(10 ether) + 1, 100_000 ether, 25_000 ether, 10 ether];
+        vm.expectRevert(bytes("CAP: over the pilot's caps"));
+        script.deploy(bad);
+
+        // (c) another entry in the pins
+        bad = c;
+        bad.pins.zirenEntry = keccak256("another program's entry");
+        vm.expectRevert(bytes("pins: not those of programs/pins.json"));
+        script.deploy(bad);
+
+        // (d) other code pins
+        bad = c;
+        bad.code.chain = keccak256("another chain");
+        vm.expectRevert(bytes("code pins: not those of programs/pins.json"));
+        script.deploy(bad);
+
+        // (e) a leader in the house's place
+        bad = c;
+        bad.house = address(0);
+        bad.leader = leader;
+        vm.expectRevert(bytes("turns: mainnet takes the house's seats only"));
+        script.deploy(bad);
+    }
+
+    /// The post-deploy and creation checks, run alone, take the same canonical inputs.
+    function test_fork_verifyAndCreationChecksTakeTheCanonicalInputsToo() public {
+        DeployTacitBlocksV2.Config memory bad = c;
+        bad.pins.zirenEntry = keccak256("another program's entry");
+        DeployTacitBlocksV2.Deployed memory none;
+        vm.expectRevert(bytes("pins: not those of programs/pins.json"));
+        script.verifyDeployment(bad, none);
+        address createx = script.CREATEX();
+        vm.expectRevert(bytes("pins: not those of programs/pins.json"));
+        script.requireCreation(bad, "hasher", c.places.deployer, createx, 0, "");
     }
 
     /// The deployer's salts are its own: from any other broadcaster CreateX puts the contract elsewhere, which the script refuses.
