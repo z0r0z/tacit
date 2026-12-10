@@ -12,7 +12,7 @@ Things that look like bugs and are not:
 - Fixed constants such as the staging root `/tmp/tacit-v2-guests` are deliberate: the path is built into the program.
 - The Ziren verifier contract that the chain calls is generated code held outside this repository (section 3). `ZirenBlockVerifier`
   checks it by code hash.
-- `contracts/starfish/src/zk/` is an unused experiment: a verifier design that no deployed contract calls. Skip it (section 3).
+- `contracts/starfish/src/zk/`, `e2e/zk/` and `prove-ziren-zk-leg.sh` are the *direct* route (post the zero-knowledge Keccak shrink itself). No deployed contract uses them and the launch route does not (section 3). Skip them.
 
 A useful finding names the file and line, the state or input that breaks the invariant (section 4), and a test or trace that
 shows it. Everything builds and tests offline except the mainnet-fork tests and the two zkVM provers (section 6).
@@ -112,46 +112,61 @@ context. Its key derivation decides which secret each exodus `bind` reveals.
 
 ## 3. Out of scope, and work in progress
 
-- **`contracts/starfish/src/zk/`, `e2e/zk/`, `prove-ziren-zk-leg.sh`.** An unused experiment: a design for a verifier that checks a
-  private version of Ziren's shrink proof of the block directly. No deploy script or contract uses it, and the initial launch does
-  not use that proof (see the first known issue in section 5). Not in scope.
+- **`contracts/starfish/src/zk/`, `e2e/zk/`, `prove-ziren-zk-leg.sh`: the direct route, not used at launch.** A design in which the
+  chain checks a zero-knowledge Keccak shrink of the block directly (80M to 134M gas over nine transactions). No deploy script or
+  contract uses it. Be aware that `programs/pins.json` `ziren_zk.shrink_key_id`, `programs/pins.sh ziren-zk` and
+  `e2e/zk/build-zk-fork.sh` pin and build *this* route's binary (`zkshrink_leg`); they say nothing about the launch route below.
 - **Ziren's on-chain verifier contract.** It is generated code (OPSuccinct's `contracts/ziren-shrink-verifier` generator, outside
   this repository) and is out of scope. `ZirenBlockVerifier`'s checks on it are in scope.
-- **The Ziren recursion work, in our fork.** The initial launch keeps blocks private on chain with a *recursion route*: Ziren proves
-  the block with a zero-knowledge proof, a recursion program checks that proof in full, and only a plain, small proof of the
-  recursion program goes on chain. That plain proof reveals nothing beyond the block's result, and it has the same shape as today's,
-  so `ZirenBlockVerifier` and `TacitBlocksV2` do not change. The recursion code is a second part of the review, separate from this
-  repository: branch [`zk-recursion` in our Ziren fork (z0r0z/Ziren)](https://github.com/z0r0z/Ziren/tree/zk-recursion), on top of
-  upstream Ziren `d991994`. It holds the zero-knowledge shrink (Keccak and Poseidon2 transcripts), the whole shard verifier as a
-  recursion circuit (`crates/recursion/circuit/src/zk_shard.rs` and the stage circuits `logup_gkr_zk.rs`, `zerocheck_zk.rs`,
-  `jagged_zk.rs`, `zk_whir_circuit.rs`), and the two outer steps (`crates/prover/src/shrink/zk_rec.rs`). Native code and the circuit
-  agree on a 2,228-case corpus of tampered proofs. Three internal reviews found nothing to exploit. It is in the outside audit
-  alongside this repository.
-- **The proving script for that route** (`e2e/prove-ziren-rec-leg.sh`) and the leader's hand-off to it are in this branch.
-- **The pins are not final until the release build.** In `contracts/starfish/programs/pins.json`, `ziren.entry_codehash` is now
-  recorded (`0xcb04bb9a...6fee06`, 13,338 bytes of runtime code, from the regenerated 30-round, Q6 entry; one build, not yet rebuilt
-  to confirm it is reproducible) and the Ziren program key is `0x00c2ea52...fa1e7` (fork commit `c7e7058`, published at
-  `github.com/z0r0z/Ziren` branch `p2-rounds`, which the host's `Cargo.toml` now depends on by rev). The previous key
-  `0x00afefab...1292` belongs to the build before the Poseidon2 change. `code.ziren_kernels_hash` stays `null` until a deployment
-  rehearsal (it hashes the kernels at their deployed addresses). Any change to `block/`, `spend/`, `vendor/`, `sp1-block/` or `ziren-block/` changes the
-  program keys.
+- **The Ziren recursion route and the zero-knowledge wrap, in our fork (in the outside review).** The launch route
+  (`e2e/prove-ziren-rec-leg.sh`) is: (1) Ziren core and compress prove the block program, an ordinary proof that is **not**
+  zero-knowledge; (2) a zero-knowledge wrap of that compress proof over Poseidon2-KoalaBear (hiding WHIR, example `zk_p2_wrap`),
+  which is never posted; (3) step 4, a plain recursion proof of a program that verifies the whole zk wrap and re-commits its
+  statement (the SHA-256 digest of the public values, the application key digest and the recursion root); (4) step 5, a plain
+  compact Keccak shrink over step 4 with the step-4 key fixed in its program; (5) the generator's streaming entry contract checks
+  step 5's proof on chain. **The only Ziren proof on chain is that plain step-5 shrink**; it has the same shape as the plain
+  shrink, so `ZirenBlockVerifier` and `TacitBlocksV2` do not change. Its trace data is derived from the zk wrap, so the privacy
+  of the block rests on the hiding of the wrap. The chain checks the entry's code hash only: the entry bakes in the block
+  program's key and the recursion root and exposes neither, and `checkEntryBinding` and `checkZirenEntry` in
+  `script/DeployTacitBlocksV2.s.sol` compare `pins.json` fields with each other and the entry's code hash with its pin. The
+  program key is therefore carried by the pinned entry code hash.
+  The recursion code is in our Ziren fork, [`z0r0z/Ziren`](https://github.com/z0r0z/Ziren) at the commit `programs/pins.json`
+  names (`ziren_zk.commit`, branch `final`), on top of upstream Ziren `d991994`. It holds the zero-knowledge wrap (Keccak and
+  Poseidon2 rings), the shard verifier as a recursion circuit (`crates/recursion/circuit/src/zk_shard.rs`, `logup_gkr_zk.rs`,
+  `zerocheck_zk.rs`, `jagged_zk.rs`, `zk_whir_circuit.rs`, `machine/zk_rec.rs`) and the two outer steps
+  (`crates/prover/src/shrink/zk_rec.rs`). Native code and the circuit agree on a 2,228-case corpus of tampered proofs. Internal
+  reviews found nothing to exploit. A written hiding argument for the wrap, its evidence and its open gaps are in the external
+  review package (a separate gist); nothing in it has had outside review, and a written argument that the plain step-4 and step-5
+  proofs add nothing to what a simulated wrap shows is not yet written.
+- **The proving script for that route** (`e2e/prove-ziren-rec-leg.sh`) and the leader's hand-off to it are in this repository.
+- **The pins are final only with the release build.** In `contracts/starfish/programs/pins.json` at this commit the Ziren program
+  key is `0x003476c2...2e91`, `ziren.entry_codehash` is `0xebdaade5...b864c`, `ziren_zk.vk_root` and `ziren.entry_recursion_root` are
+  `0x00fa748b...2943`, `code.ziren_kernels_hash` is `0xf245a113...3e6b`, and the fork commit is `df22272f` (`ziren_zk.commit` and the
+  `rev` in `ziren-block/host/Cargo.toml`): `d0613bca` plus two commits, a prover-side check that the zero-knowledge prover respects
+  its hiding budgets (no verifier change) and a build guard on the zk wrap prover. Checked on one real 1-spend block through the launch
+  route with the patched prover: the final shrink's key and the public values are byte-identical to the unpatched run. `pins.sh ziren`
+  at the new revision and `pins.sh ziren-entry` on the new proof were not re-run. Any change to `block/`, `spend/`, `vendor/`,
+  `sp1-block/` or `ziren-block/` changes the program keys.
 - **The Ziren verifier's final WHIR stage is accounted at about 128 bits, under conventions; this is not a quantum security level.**
   The chosen schedule (folds 3,4,4,3,3; rates 2^-6 to 2^-11; `johnson_m` 1; 28-bit grinding; final polynomial 2^4) measures
-  142.01 bits (weakest component) and 141.01 (union) at full grinding credit, and 128.01 / 127.01 with every grinding bit counted at
-  half, for this final WHIR stage alone. Two independent reviews corrected the batching row: the earlier figures 145.00 / 142.02 and
+  141.99 bits (weakest component) at full grinding credit and 127.99 with every grinding bit counted at half, for this final WHIR stage
+  alone (the pinned scoring function floors the batching term, 114.2 raw bits at 21 stacking-height bits and 544 stripes, to 114 and adds the
+  exact 28-bit grinding credit, 27.989; an earlier outside review found the previous 142.01 / 128.01 did not follow from it, so the
+  half-credit figure is about 128, not above it; the union figure was not recomputed). Two independent reviews corrected the batching row: the earlier figures 145.00 / 142.02 and
   131.00 / 128.02 that `fv/ziren/params.py` prints are superseded (the script is unchanged; `--quantum` is the half-credit
-  accounting). Half credit for grinding is a convention, not a theorem. With no grinding credit the batching row is 114.01 raw
+  accounting). Half credit for grinding is a convention, not a theorem. 128 is a per-component accounting target, not an end-to-end block-proof level: the Ziren security section (`docs/paper/sections/065_security.tex` in the fork) states a per-component error target of 2^-128 and derives a lower composite level for a recursion tree, about 123 bits from the hash-collision term alone, under further assumptions. With no grinding credit the batching row is 114.01 raw
   (8-column union), or 117.01 in the Jo26 form (a lead, not checked by us), and the weakest component of the whole stack today is
   about 101.5 raw (the compress root and step 4). A b = 48 schedule (112 raw) is in progress on `p2-rounds-620-optA`. The previous
   default schedule measured 127.15 and 113.65 in the old accounting. See `docs/QUANTUM-STATUS.md`. The verifier is regenerated with Q6 and 30-round Poseidon2 (`params.py` as shipped prints weakest
-  component 145.00 bits, union of 27 components 142.02; with the batching row corrected, 142.01 and 141.01). On local Anvil with the transaction cap enforced it accepts a complete real
+  component 145.00 bits, union of 27 components 142.02; with the batching row corrected, about 141.99 for the weakest component). On local Anvil with the transaction cap enforced it accepts a complete real
   Ziren shrink proof in three transactions: `begin` 11,641,140, `step0` 2,960,100, `step1` 5,350,041, **19,951,281 gas in total**,
   +1.04% over the earlier Q6 figure of 19,746,216 (the previous default schedule measured 19,563,178). `begin` is about 283K higher,
   plausibly the added `begin` checks that refuse a nonzero unread field and nonzero blank slots; this was not isolated by a build
   without them.
-- **Ziren's Poseidon2 is being hardened for the release build.** The recursion and the Ziren prover move from 20 to 30 internal
-  rounds, with constants regenerated by Plonky3's own script. Every key, the recursion key map and the generated verifier change
-  with it. It touches Ziren's hash only. The spend proofs and `TacitV2Hasher.sol` keep the standard parameters.
+- **Ziren's Poseidon2 has 30 internal rounds in the pinned fork** (upstream 20), constants regenerated by Plonky3's own script;
+  the key map, the recursion root and the generated verifier were rebuilt under it. It touches Ziren's hash only. The spend proofs
+  and `TacitV2Hasher.sol` keep the standard parameters. Consistency of the count across the code is in the external review
+  package; the official round-number script was not run.
 - **Wallet UI** (the dapp and the browser bindings).
 - **v1:** the live `TacitBlocks`, `contracts/src/`, `contracts/sp1/`, and the pay pool.
 - **Superseded code in the same directory:** `StarfishPool.sol`, `StarfishPoolFactory.sol`, `StarfishBoxes.sol` and
@@ -260,8 +275,8 @@ words 12, 13, 14 and 17) are in [`docs/TACITBLOCKS-V2.md`](TACITBLOCKS-V2.md), s
 ### Cryptographic parameters in one place
 
 - **Ziren profile digest.** The fork's frozen schedule (profile digest) is `33571d26120d736b0c9756710a33860f4248ef1420e74317001b107676267f82`, pinned in `crates/pcs/src/profile.rs` and `crates/prover/vk_map_profile.txt` of the fork commit in `programs/pins.json` (`ziren_zk.commit`); the 420-chunk key map was built under it.
-- **Proof system security.** Ziren leg (the final shrink): 142.01 bits (weakest component) classical accounting and 128.01 / 127.01 (weakest / union) with grinding bits at half, for that final WHIR stage only (section 3). **No end-to-end quantum security level is claimed for the proof system**; upstream Ziren claims none either, and neither of two independent external reviews (9 December 2026) certifies one. The challenge field is a degree-5 extension (`X^5 + X^2 - 1`). The "about 2^45.6 queries" ledger figure is a reproduction under unproven assumptions, not a result. Open obligations: `docs/QUANTUM-STATUS.md`.
-  Spend proofs: 113 bits proven under DKT26 (grind counted), 96.6 under BCIKS20, 128 conjectured (section 5).
+- **Proof system security.** Ziren leg (the final shrink): 141.99 bits (weakest component) classical accounting and 127.99 (weakest component; the union was not recomputed) with grinding bits at half, for that final WHIR stage only (section 3). **No end-to-end quantum security level is claimed for the proof system**; upstream Ziren claims none either, and neither of two independent external reviews (9 December 2026) certifies one. The challenge field is a degree-5 extension (`X^5 + X^2 - 1`). The "about 2^45.6 queries" ledger figure is a reproduction under unproven assumptions, not a result. Open obligations: `docs/QUANTUM-STATUS.md`.
+  Spend proofs (32 queries, blowup 64, 20 grinding bits): about 113.5 bits proven under DKT26 with the 20 grinding bits credited (about 95.8 with no credit, by an independent port of the calculator's formulas; the repo's `security_bits` test prints its own figures), 96.6 under BCIKS20, 128 conjectured (section 5). Figures of 109.14 and 89.83 in other reports are the same calculator at 30 queries, the parameters before the change to 32.
 - **Hash digests.** Ziren and the spend relation use KoalaBear Poseidon2 with 8-element (about 248-bit) digests: about 124 bits
   against classical collisions. Against quantum collision search the textbook count is lower (about 83 bits), and counting a
   realistic quantum machine's memory cost brings it back near the classical figure. These are benchmarks for an ideal 8-element
@@ -270,7 +285,7 @@ words 12, 13, 14 and 17) are in [`docs/TACITBLOCKS-V2.md`](TACITBLOCKS-V2.md), s
   anyone with inverse-permutation access (preimages in one call, collisions in two); that is not a Merkle forgery, because children
   must be reachable subtree roots. Both the proof-system Merkle compressor and Tacit's application hash (owner, leaf, nullifier, note tree, exodus hasher) now use the feed-forward form `prefix8(P(x)+x)` with `x = L || R`; the raw form discussed here is the earlier design, kept to explain the choice. The hash-only limit of the earlier ledger, "2^72.4", was misattributed: the nominal hash term alone
   reaches probability 1/2 at log2 Q = 79.89. The on-chain proof's own Fiat-Shamir transcript uses Keccak. Poseidon2 has no known attack at the standard round counts;
-  the recursion route's own instance is being given extra rounds for the release build (section 3).
+  the pinned fork's instance has 30 internal rounds in place of upstream's 20 (section 3).
 - **The SP1 leg** uses BN254 and a Groth16 ceremony. It is not post-quantum and can be dropped on 7 days' notice (section 5). The
   post-quantum statement excludes it and assumes it is dropped (`scheduleDrop(1)`, then `drop()` after 7 days, by a classical
   governance multisig). Also outside the claim: wallet-signature accounts, reused deposit boxes, classical transport, and any Ziren
@@ -293,10 +308,11 @@ larger impact, or a broken assumption.
   - Posted directly, it would open values of the block program's trace and could reveal how a block's own spends fit together:
     which deposit funded which outputs, which spend paid which exit, and their amounts.
   - It never reveals keys, note secrets or memos, because every spend proof is zero-knowledge on its own.
-  - The initial launch does not post it. It uses the recursion route (section 3): the block is proven in zero knowledge, a recursion
-    program checks that proof in full, and only a plain proof of the recursion program goes on chain, which reveals nothing beyond
-    the block's result. The final proof has the same shape, so `ZirenBlockVerifier` and `TacitBlocksV2` are the same either way;
-    only the proved program and its pins differ.
+  - The initial launch does not post it. It uses the recursion route (section 3): an ordinary proof of the block is wrapped in
+    zero knowledge, a recursion program checks that wrap in full, and only a plain proof of the recursion program goes on chain.
+    The design intent is that this reveals nothing beyond the block's result, which rests on the hiding of the wrap; that
+    argument is written but not externally reviewed. The final proof has the same shape, so `ZirenBlockVerifier` and
+    `TacitBlocksV2` are the same either way; only the proved program and its pins differ.
   - Source: `docs/TacitV2.md`.
 - **The SP1 leg is not post-quantum.** It is Groth16 over BN254, trusts the Praxis ceremony, and falls to a quantum computer or the
   ceremony's toxic waste. Both legs are required, so this alone forges nothing. The SP1 leg can be dropped on 7 days' notice.
@@ -345,7 +361,7 @@ larger impact, or a broken assumption.
   rate lands between its quote and its transaction; it must add margin (the wallet's `slackBps`) and take the
   difference back in the spend, or retry.
 - **`switchTac` must be sent privately.** A forged TAC deposit placed just ahead of it would be switched too.
-- **Spend-proof security level.** The spend proofs reach 113 bits under DKT26 (including 20 bits of query-grinding work credit, a classical credit and not a quantum figure; about 93 bits raw; 112 with grinding counted only) and 96.6 bits under BCIKS20, with 128 bits
+- **Spend-proof security level.** The spend proofs (32 queries, blowup 64, 20 grinding bits) reach about 113.5 bits under DKT26 (including 20 bits of query-grinding work credit, a classical credit and not a quantum figure; about 95.8 bits raw by an independent port of the calculator, which the `security_bits` test should confirm; the same calculator at 30 queries, the earlier setting, gives 109.14 and 89.83) and 96.6 bits under BCIKS20, with 128 bits
   conjectured. Run the `security_bits` test to reproduce these figures. Proof size (about 120.5 KB, 119 to 123 KB) caps the query count, because a
   forced spend must fit one mempool transaction.
 - **Block gas.** A block is about 20M gas over four transactions: about 19.7M for the three that settle the Ziren proof on the
@@ -366,7 +382,7 @@ larger impact, or a broken assumption.
 
 Toolchains: Foundry (use `forge 1.10.x`: the solvency fuzz invariant fails for fixed seeds under 1.5.1 and passes under 1.10.0, see section 5; the test counts below were recorded under 1.5.1), solc 0.8.39 (from `foundry.toml`), Rust stable, and Node 20 or later. The
 zkVM legs additionally need SP1 6.10 (`sp1up`, `protoc`, nightly-2026-03-04) and Ziren's guest toolchain at `d991994c` (`zkmup` release 20260917,
-nightly-2026-09-17; the host SDK is our fork, `c7e7058`), both on Linux x86-64.
+nightly-2026-09-17; the host SDK is our fork at the commit `ziren_zk.commit` names, `df22272f`), both on Linux x86-64.
 
 ### Forge
 
