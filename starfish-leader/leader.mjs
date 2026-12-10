@@ -127,7 +127,6 @@ const MIN_SPENDS = Number(env.MIN_SPENDS || 1), MAX_WAIT = Number(env.MAX_WAIT_S
 const BATCH_GWEI = Number(env.BATCH_GWEI ?? 0), BATCH_TARGET = Number(env.BATCH_TARGET || 4), BATCH_WAIT = Number(env.BATCH_WAIT_SECS ?? 90) * 1000;
 const MAX_SPENDS = Number(env.MAX_SPENDS || 45);
 const SUBSIDY_BUDGET = env.SUBSIDY_BUDGET_WEI ? BigInt(env.SUBSIDY_BUDGET_WEI) : null, MIN_BALANCE = env.MIN_BALANCE_WEI ? BigInt(env.MIN_BALANCE_WEI) : null;
-const ledger = subsidyLedger();
 const LAND_BYTES = Number(env.LAND_BYTES || 120_000), PROOF_BYTES = Number(env.PROOF_BYTES || 1024);
 const POLL = Number(env.POLL_SECS || 6) * 1000;
 const LOG_LAG = Number(env.LOG_LAG_BLOCKS ?? 2);
@@ -138,6 +137,12 @@ const LAND_GAS = BigInt(env.LAND_GAS || (ZIREN_LAND ? (env.ZIREN_PROOF === 'zk' 
 const heldGas = (h) => (env.LAND_GAS || !h.calls ? LAND_GAS : settlementGas(h.calls, h.progress.mined) + BigInt(TX_GAS_CAP));
 const ARCHIVE = env.ARCHIVE_DIR || join(HERE, 'archive');
 const PROVE_DIR = join(ARCHIVE, 'prove');
+// what the leader has paid out of its own pocket in the last day outlives a restart (a price change needs one): the budget is not handed back by it
+const SUBSIDY_FILE = join(ARCHIVE, 'subsidy.json');
+const ledger = subsidyLedger(undefined, {
+  load: () => (existsSync(SUBSIDY_FILE) ? JSON.parse(readFileSync(SUBSIDY_FILE, 'utf8')) : []),
+  save: (rows) => { mkdirSync(ARCHIVE, { recursive: true }); writeFileSync(`${SUBSIDY_FILE}.tmp`, JSON.stringify(rows)); renameSync(`${SUBSIDY_FILE}.tmp`, SUBSIDY_FILE); },
+});
 const PAUSE_FILE = env.PAUSE_FILE || join(ARCHIVE, 'PAUSE');
 const isPaused = () => env.LEADER_PAUSED === '1' || existsSync(PAUSE_FILE);
 const FEE_REFRESH = Number(env.FEE_REFRESH_SECS || 60) * 1000;
@@ -629,7 +634,7 @@ async function step() {
   waitingSaid = '';
   const have = await rpc.call('eth_getBalance', [me, 'latest']), tipWei = await suggestedTip(rpc);
   // a block that does not pay for itself is the leader's own money: it is built within the daily budget, never while paused or below the minimum balance
-  const verdict = blockPays({ worth: BigInt(readyWorth ?? 0), cost: blockCostWei(terms, { baseFee, tipWei }), spent: ledger.spent(Date.now()), budget: SUBSIDY_BUDGET, forced: due, have, minBalance: MIN_BALANCE, paused: isPaused(), soft: env.SOFT_LIMITS === '1' });
+  const verdict = blockPays({ worth: BigInt(readyWorth ?? 0), cost: blockCostWei(terms, { baseFee, tipWei, spends: Number(ready) || 0 }), spent: ledger.spent(Date.now()), budget: SUBSIDY_BUDGET, forced: due, have, minBalance: MIN_BALANCE, paused: isPaused(), soft: env.SOFT_LIMITS === '1' });
   if (verdict.warn && Date.now() - gateAt > 60_000) { gateAt = Date.now(); log({ softLimit: verdict.warn, shortfall: String(verdict.shortfall), waiting: ready }); }
   if (!verdict.ok) {
     if (Date.now() - gateAt > 60_000) { gateAt = Date.now(); log({ notBuilt: verdict.why, shortfall: String(verdict.shortfall), waiting: ready }); }
@@ -818,6 +823,8 @@ async function main() {
   if (height === 0 && st.state !== state) throw new Error('the node\'s genesis is not the contract\'s (another chain id or contract address?)');
   log({ leader: me, blocks: BLOCKS, feeTo: FEE_TO, caps, chainHeight: height, zirenLand: ZIREN_LAND ? (ZIREN_LAND === 'builtin' ? 'builtin' : 'command') : null, zirenVerifier: zirenVerifier || null, shrinkCodehash });
   await refreshFee(true);
+  // the quote follows the gas of the moment while a block is being proved too (a step awaits the whole proving): its own timer, throttled by refreshFee
+  setInterval(() => refreshFee().catch((e) => log({ feeNotQuoted: said(e) })), Math.max(FEE_REFRESH, 5000));
   await replayArchive().catch((e) => log({ archiveReplayFailed: said(e) }));
   if (PAY_OUT) log({ exitsFromArchive: exitsFromArchive(nodeHeight) });
   // the epoch's seed has a window of a few blocks: watched on its own, not between a block's proving and landing

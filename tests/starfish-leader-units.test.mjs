@@ -260,7 +260,17 @@ assert.deepEqual(landCover({ have: 8n, base: 1n, tip: 1n, gas: 3n }), { have: 8n
   const lone = blockPays({ worth: 1000n, cost, spent: 0n, budget: cost / 2n });
   assert.equal(lone.ok, false, 'one cheap spend whose block costs more than the budget left is not built');
   assert.equal(lone.shortfall, cost - 1000n);
-  assert.equal(blockPays({ worth: 0n, cost, spent: 0n, budget: cost }).ok, true, 'a block within the budget is built');
+    // the cost counts the gas each spend adds, and the day's spending outlives a restart
+  const withSpends = blockCostWei(t, { baseFee: 1_000_000_000n, tipWei: 100_000_000n, spends: 10 });
+  assert.equal(withSpends - cost, 10n * t.spendGas * 1_100_000_000n, 'ten spends add ten times the spend gas');
+  { const kept = []; const store = { load: () => kept.slice(), save: (rows) => { kept.length = 0; kept.push(...rows); } };
+    const a = subsidyLedger(86_400_000, store); const now = Date.now();
+    a.record(now - 1000, 7n); a.record(now - 500, 5n); a.record(now, 0n);
+    const b = subsidyLedger(86_400_000, store);
+    assert.equal(b.spent(now), 12n, 'a ledger built on the same store has the same day');
+    assert.equal(subsidyLedger(86_400_000, { load: () => [[now - 90_000_000, '9'], ['x', 'y'], [now, '3']], save() {} }).spent(now), 3n, 'rows past the window or not rows are dropped');
+    assert.equal(subsidyLedger(86_400_000, { load() { throw new Error('unreadable'); }, save() {} }).spent(now), 0n, 'an unreadable store starts empty'); }
+assert.equal(blockPays({ worth: 0n, cost, spent: 0n, budget: cost }).ok, true, 'a block within the budget is built');
   assert.equal(blockPays({ worth: 0n, cost, spent: 1n, budget: cost }).ok, false, 'and the next is not once the day has spent it');
   assert.equal(blockPays({ worth: 0n, cost, budget: 0n, forced: true }).ok, true, 'a due forced entry is built whatever it costs');
   assert.equal(blockPays({ worth: cost, cost, paused: true }).why, 'paused by the operator', 'the kill switch stops every build');

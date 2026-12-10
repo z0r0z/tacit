@@ -96,19 +96,34 @@ export function landCover({ have, base, tip, gas }) {
   return BigInt(have) >= need ? null : { have: BigInt(have), need };
 }
 
-/// What landing a block costs the leader (wei): the terms' block gas at the base fee and the tip it pays.
-export function blockCostWei(terms, { baseFee, tipWei }) {
-  return terms.blockGas * (BigInt(baseFee) + BigInt(tipWei));
+/// What landing a block costs the leader (wei): the terms' block gas, and the gas each of its `spends` adds (`spendGas`, the allowance the quote asks
+/// every spend to pay for), at the base fee and the tip it pays.
+export function blockCostWei(terms, { baseFee, tipWei, spends = 0 }) {
+  return (terms.blockGas + terms.spendGas * BigInt(spends)) * (BigInt(baseFee) + BigInt(tipWei));
 }
 
 /// What the leader has paid out of its own pocket for blocks that did not pay for themselves, over a sliding window (default one day): `record`
-/// a block's shortfall (wei) when it is built, `spent` the sum still inside the window.
-export function subsidyLedger(windowMs = 86_400_000) {
+/// a block's shortfall (wei) when it is built, `spent` the sum still inside the window. With a `store` ({ load() -> rows, save(rows) }, rows of
+/// [time ms, wei as a string]) the rows outlive a restart: a restart (a price change needs one) does not hand the day's budget back.
+export function subsidyLedger(windowMs = 86_400_000, store = null) {
   const rows = [];
   const trim = (now) => { while (rows.length && rows[0][0] <= now - windowMs) rows.shift(); };
+  if (store) {
+    let saved = [];
+    try { saved = store.load() || []; } catch { saved = []; }
+    for (const r of saved) { try { rows.push([Number(r[0]), BigInt(r[1])]); } catch { /* a row that is not one is dropped */ } }
+    rows.sort((a, b) => a[0] - b[0]);
+    trim(Date.now());
+  }
   return {
     spent(now) { trim(now); return rows.reduce((a, r) => a + r[1], 0n); },
-    record(now, wei) { trim(now); if (wei > 0n) rows.push([now, wei]); },
+    record(now, wei) {
+      trim(now);
+      if (wei > 0n) {
+        rows.push([now, wei]);
+        if (store) { try { store.save(rows.map((r) => [r[0], String(r[1])])); } catch { /* the day's rows stay in memory */ } }
+      }
+    },
   };
 }
 
