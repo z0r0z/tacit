@@ -38,6 +38,17 @@ export PYTHONDONTWRITEBYTECODE=1 PATH=$HOME/.foundry/bin:$PATH GEN=$OP/contracts
 exec > >(tee -a "$OUT/ziren-entry.log") 2>&1
 echo "== ziren-entry.sh $(date -u +%FT%TZ) rec $REC"
 sha256sum "$REC"/*.bin
+# what built the artifacts, written beside them: the generator's commit (and whether its tree was clean), the exporter binary, the compiler and
+# the tree this runs from, so a reviewer can tie the build to its inputs (the exporter's own source is the fork commit in pins.json)
+{
+  echo "== build record"
+  echo "generator ($OP): $(git -C "$OP" rev-parse HEAD 2>/dev/null || echo unknown), $([ -z "$(git -C "$OP" status --porcelain 2>/dev/null)" ] && echo clean || echo 'NOT CLEAN or not a checkout')"
+  [ ! -f "$OP/Cargo.lock" ] || echo "generator Cargo.lock sha256: $(sha256sum "$OP/Cargo.lock" | cut -d' ' -f1)"
+  echo "exporter ($EXP): sha256 $(sha256sum "$EXP" 2>/dev/null | cut -d' ' -f1)"
+  echo "solc ($SOLC): $("$SOLC" --version 2>/dev/null | tail -1), sha256 $(sha256sum "$SOLC" 2>/dev/null | cut -d' ' -f1)"
+  echo "python: $(python3 --version 2>&1)"
+  echo "tacit: $(git -C "$starfish" rev-parse HEAD 2>/dev/null || echo unknown) (fork commit in pins.json: $(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["ziren_zk"]["commit"])' "$here/pins.json" 2>/dev/null || echo unknown))"
+} | tee "$OUT/build-record.txt"
 
 for X in A B; do
   echo "== build $X (clean)"
