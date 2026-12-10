@@ -18,5 +18,8 @@ def main : IO Unit := do
       let t := match Conformance.tip p asset shares minimum with
         | some n => toString n
         | none => "none"
-      stdout.putStrLn s!"{c} {e} {Conformance.bought p asset paid} {Conformance.paidOut p asset shares} {t} {Conformance.leastFee p asset}"
+      let k := match Conformance.cost p asset shares with
+        | some n => toString n
+        | none => "none"
+      stdout.putStrLn s!"{c} {e} {Conformance.bought p asset paid} {Conformance.paidOut p asset shares} {t} {Conformance.leastFee p asset} {k}"
     | _ => throw <| IO.userError "expected asset pool supply paid shares minimum"

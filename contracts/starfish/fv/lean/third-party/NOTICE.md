@@ -19,6 +19,17 @@ unchanged source fragments from Ziren at
 texts are retained. The complete source files are checked before extraction.
 The current harness includes actual production default environment accessors.
 
+The round-four `validation/round4-private-source.rs` contains 11 selected
+unchanged fragments from that same Ziren commit. Its fragment manifest and
+supplemental source lock identify the inputs; the same dual-license texts
+apply. The adapter checks dimensions and lengths, not the full upstream
+field/challenger implementation.
+
+The round-four codec and spend probes compile the locked Plonky3 and
+Postcard dependencies. Their supplemental source manifests identify the
+reviewed upstream files and Postcard crate checksum. Dependency caches and
+compiler binaries are not included in the deliverable archive.
+
 `validation/independent-calculator/` preserves the two calculator files supplied
 by the user through gist `9ae6837ddb12852e2aab9971c67fae0a`, with provenance and
 hashes in `source.json`. No independent license grant is inferred here.

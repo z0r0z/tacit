@@ -164,7 +164,9 @@ structure DepositRecord where
 
 def deposit_record (d : DepositRecord) : List Nat := [d.asset, d.shares, d.body, d.amount]
 
-/-- Refund is appended by Solidity `depositKey`, not part of Rust's record. -/
+/-- The refund ADDRESS is appended by Solidity `depositKey`, not part of Rust's record
+    (the refund AMOUNT, paid minus `Pool::cost`, is credited at landing: see
+    `BlockRefinement.landRefunds`). -/
 def deposit_key_input (d : DepositRecord) (refund : Nat) : List Nat :=
   deposit_record d ++ [refund]
 

@@ -1,7 +1,7 @@
 {
   "status": "compiled",
   "compiler": "solc, the solidity compiler commandline interface\nVersion: 0.8.39+commit.ce47f2c8.Linux.g++",
-  "source_commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
+  "source_commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
   "solady_tag": "v0.1.26",
   "solady_commit": "acd959aa4bd04720d640bf4e6a5c71037510cc4b",
   "solady_used_source_sha256": {

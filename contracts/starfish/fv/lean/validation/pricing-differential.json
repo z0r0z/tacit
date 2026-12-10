@@ -1,12 +1,12 @@
 {
-  "source_commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
+  "source_commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
   "source": "contracts/starfish/block/src/lib.rs",
-  "source_sha256": "174bf3066352aa8715a94134bfd969fc05be35a05f256c5c830405b99078ab55",
-  "extracted_harness_sha256": "da0f09c41573d7d43b11db58009c1c31a9f6d403a68d770118ca4179ebffdc0a",
-  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "source_sha256": "5a54237dbe083d382af770d9fdedb654a1da2c35fcde773ae7114ba6a14b7388",
+  "extracted_harness_sha256": "809fea960f7569e32f83018d1d0425d401e99d90ec488cdb567bc0a8071ba287",
+  "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
   "cases": 22384,
-  "comparisons_per_case": 6,
-  "comparisons": 134304,
+  "comparisons_per_case": 7,
+  "comparisons": 156688,
   "mismatches": 0,
   "seed": 23715655292573234,
   "scope": [
@@ -15,7 +15,8 @@
     "bought",
     "paid_out",
     "tip",
-    "least_fee"
+    "least_fee",
+    "cost"
   ],
   "limitations": "finite differential test; not proof of Rust/Lean refinement or full apply/run"
 }

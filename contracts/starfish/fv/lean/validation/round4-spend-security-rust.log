@@ -1,0 +1,232 @@
+    Updating git repository `https://github.com/Plonky3/Plonky3`
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded equivalent v1.0.3
+  Downloaded cfg-if v1.0.5
+  Downloaded generic-array v0.14.7
+  Downloaded scopeguard v1.2.0
+  Downloaded embedded-io v0.4.0
+  Downloaded cpufeatures v0.2.17
+  Downloaded version_check v0.9.5
+  Downloaded embedded-io v0.6.1
+  Downloaded itoa v1.0.19
+  Downloaded block-buffer v0.10.4
+  Downloaded cobs v0.3.0
+  Downloaded crypto-common v0.1.7
+  Downloaded crunchy v0.2.4
+  Downloaded digest v0.10.7
+  Downloaded lock_api v0.4.14
+  Downloaded rand_core v0.10.1
+  Downloaded cpufeatures v0.3.1
+  Downloaded paste v1.0.15
+  Downloaded num-integer v0.1.47
+  Downloaded tiny-keccak v2.0.2
+  Downloaded either v1.19.0
+  Downloaded zmij v1.0.23
+  Downloaded quote v1.0.47
+  Downloaded sha2 v0.10.9
+  Downloaded thiserror-impl v2.0.21
+  Downloaded chacha20 v0.10.2
+  Downloaded pin-project-lite v0.2.19
+  Downloaded tracing-attributes v0.1.31
+  Downloaded autocfg v1.5.1
+  Downloaded foldhash v0.2.0
+  Downloaded spin v0.12.3
+  Downloaded thiserror v2.0.21
+  Downloaded allocator-api2 v0.2.22
+  Downloaded serde_derive v1.0.229
+  Downloaded getrandom v0.4.3
+  Downloaded proc-macro2 v1.0.107
+  Downloaded unicode-ident v1.0.27
+  Downloaded tracing-core v0.1.36
+  Downloaded num-traits v0.2.19
+  Downloaded postcard v1.2.0
+  Downloaded serde_core v1.0.229
+  Downloaded serde v1.0.229
+  Downloaded memchr v2.8.4
+  Downloaded rand v0.10.4
+  Downloaded typenum v1.20.1
+  Downloaded num-bigint v0.5.1
+  Downloaded serde_json v1.0.156
+  Downloaded itertools v0.15.0
+  Downloaded libm v0.2.16
+  Downloaded hashbrown v0.17.2
+  Downloaded syn v2.0.119
+  Downloaded syn v3.0.10
+  Downloaded tracing v0.1.44
+  Downloaded libc v0.2.191
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling serde_core v1.0.229
+   Compiling cfg-if v1.0.5
+   Compiling autocfg v1.5.1
+   Compiling libc v0.2.191
+   Compiling serde v1.0.229
+   Compiling getrandom v0.4.3
+   Compiling rand_core v0.10.1
+   Compiling paste v1.0.15
+   Compiling cpufeatures v0.3.1
+   Compiling pin-project-lite v0.2.19
+   Compiling either v1.19.0
+   Compiling chacha20 v0.10.2
+   Compiling p3-maybe-rayon v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling tracing-core v0.1.36
+   Compiling thiserror v2.0.21
+   Compiling num-traits v0.2.19
+   Compiling itertools v0.15.0
+   Compiling scopeguard v1.2.0
+   Compiling version_check v0.9.5
+   Compiling lock_api v0.4.14
+   Compiling generic-array v0.14.7
+   Compiling crunchy v0.2.4
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling spin v0.12.3
+   Compiling tiny-keccak v2.0.2
+   Compiling equivalent v1.0.3
+   Compiling allocator-api2 v0.2.22
+   Compiling typenum v1.20.1
+   Compiling foldhash v0.2.0
+   Compiling num-integer v0.1.47
+   Compiling hashbrown v0.17.2
+   Compiling libm v0.2.16
+   Compiling num-bigint v0.5.1
+   Compiling rand v0.10.4
+   Compiling zmij v1.0.23
+   Compiling serde_json v1.0.156
+   Compiling cpufeatures v0.2.17
+   Compiling memchr v2.8.4
+   Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.7
+   Compiling itoa v1.0.19
+   Compiling digest v0.10.7
+   Compiling sha2 v0.10.9
+   Compiling serde_derive v1.0.229
+   Compiling thiserror-impl v2.0.21
+   Compiling tacit-block-v2 v0.1.0 (/workspace/scratch/2162f1931c11/tacit-round4/contracts/starfish/block)
+   Compiling cobs v0.3.0
+   Compiling tracing-attributes v0.1.31
+   Compiling p3-util v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling postcard v1.2.0
+   Compiling tracing v0.1.44
+   Compiling p3-field v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-matrix v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-symmetric v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-keccak v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-challenger v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-dft v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-air v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-mds v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-commit v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-poseidon2 v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-poseidon1 v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-monty-31 v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-merkle-tree v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-koala-bear v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-security v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-poseidon2-air v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-fri v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-uni-stark v0.8.0 (/workspace/scratch/2162f1931c11/tacit-round4/contracts/starfish/vendor/p3-uni-stark)
+   Compiling tacit-spend-v2 v0.1.0 (/workspace/scratch/2162f1931c11/tacit-round4/contracts/starfish/spend)
+warning: use of deprecated function `p3_poseidon2_air::generate_trace_rows_for_perm`: p3-poseidon2-air is planned for removal in a future release.
+  --> src/lib.rs:52:24
+   |
+52 | use p3_poseidon2_air::{generate_trace_rows_for_perm, num_cols, Poseidon2Air, Poseidon2Cols, RoundConstants};
+   |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(deprecated)]` on by default
+
+warning: use of deprecated function `p3_poseidon2_air::num_cols`: p3-poseidon2-air is planned for removal in a future release.
+  --> src/lib.rs:52:54
+   |
+52 | use p3_poseidon2_air::{generate_trace_rows_for_perm, num_cols, Poseidon2Air, Poseidon2Cols, RoundConstants};
+   |                                                      ^^^^^^^^
+
+warning: use of deprecated struct `p3_poseidon2_air::Poseidon2Air`: p3-poseidon2-air is planned for removal in a future release.
+  --> src/lib.rs:52:64
+   |
+52 | use p3_poseidon2_air::{generate_trace_rows_for_perm, num_cols, Poseidon2Air, Poseidon2Cols, RoundConstants};
+   |                                                                ^^^^^^^^^^^^
+
+warning: use of deprecated struct `p3_poseidon2_air::Poseidon2Cols`: p3-poseidon2-air is planned for removal in a future release.
+  --> src/lib.rs:52:78
+   |
+52 | use p3_poseidon2_air::{generate_trace_rows_for_perm, num_cols, Poseidon2Air, Poseidon2Cols, RoundConstants};
+   |                                                                              ^^^^^^^^^^^^^
+
+warning: use of deprecated struct `p3_poseidon2_air::RoundConstants`: p3-poseidon2-air is planned for removal in a future release.
+  --> src/lib.rs:52:93
+   |
+52 | use p3_poseidon2_air::{generate_trace_rows_for_perm, num_cols, Poseidon2Air, Poseidon2Cols, RoundConstants};
+   |                                                                                             ^^^^^^^^^^^^^^
+
+warning: use of deprecated struct `p3_poseidon2_air::Poseidon2Air`: p3-poseidon2-air is planned for removal in a future release.
+  --> src/lib.rs:67:14
+   |
+67 | type P2Air = Poseidon2Air<F, GenericPoseidon2LinearLayersKoalaBear, 16, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL_ROUNDS, PARTIAL_ROUNDS>;
+   |              ^^^^^^^^^^^^
+
+warning: use of deprecated struct `p3_poseidon2_air::Poseidon2Cols`: p3-poseidon2-air is planned for removal in a future release.
+  --> src/lib.rs:68:18
+   |
+68 | type P2Cols<T> = Poseidon2Cols<T, 16, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL_ROUNDS, PARTIAL_ROUNDS>;
+   |                  ^^^^^^^^^^^^^
+
+warning: use of deprecated struct `p3_poseidon2_air::RoundConstants`: p3-poseidon2-air is planned for removal in a future release.
+  --> src/lib.rs:69:17
+   |
+69 | type P2Consts = RoundConstants<F, 16, HALF_FULL_ROUNDS, PARTIAL_ROUNDS>;
+   |                 ^^^^^^^^^^^^^^
+
+warning: use of deprecated struct `p3_poseidon2_air::RoundConstants`: p3-poseidon2-air is planned for removal in a future release.
+  --> src/lib.rs:92:22
+   |
+92 |     C.get_or_init(|| RoundConstants::new(KOALABEAR_POSEIDON2_RC_16_EXTERNAL_INITIAL, KOALABEAR_POSEIDON2_RC_16_INTERNAL, KOALABEAR_P...
+   |                      ^^^^^^^^^^^^^^
+
+warning: use of deprecated function `p3_poseidon2_air::num_cols`: p3-poseidon2-air is planned for removal in a future release.
+   --> src/lib.rs:251:24
+    |
+251 | const P2_COLS: usize = num_cols::<16, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL_ROUNDS, PARTIAL_ROUNDS>();
+    |                        ^^^^^^^^
+
+warning: use of deprecated function `p3_poseidon2_air::generate_trace_rows_for_perm`: p3-poseidon2-air is planned for removal in a future release.
+   --> src/lib.rs:506:5
+    |
+506 |     generate_trace_rows_for_perm::<F, GenericPoseidon2LinearLayersKoalaBear, 16, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL_ROUNDS, PAR...
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: use of deprecated associated function `p3_poseidon2_air::RoundConstants::<F, WIDTH, HALF_FULL_ROUNDS, PARTIAL_ROUNDS>::new`: p3-poseidon2-air is planned for removal in a future release.
+  --> src/lib.rs:92:38
+   |
+92 |     C.get_or_init(|| RoundConstants::new(KOALABEAR_POSEIDON2_RC_16_EXTERNAL_INITIAL, KOALABEAR_POSEIDON2_RC_16_INTERNAL, KOALABEAR_P...
+   |                                      ^^^
+
+warning: use of deprecated associated function `p3_poseidon2_air::Poseidon2Air::<F, LinearLayers, WIDTH, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL_ROUNDS, PARTIAL_ROUNDS>::new`: p3-poseidon2-air is planned for removal in a future release.
+   --> src/lib.rs:289:31
+    |
+289 |         SpendAir { p2: P2Air::new(round_constants().clone()) }
+    |                               ^^^
+
+warning: `tacit-spend-v2` (lib test) generated 13 warnings
+    Finished `release` profile [optimized] target(s) in 38.46s
+     Running unittests src/lib.rs (target/release/build/tacit-spend-v2/e8e20d724110d2b8/out/tacit_spend_v2-e8e20d724110d2b8)
+
+running 1 test
+in use   blowup 2^6 queries  30 pow 20: proven 109 (udr  49, ldr 109), bciks20  96.6, conjectured ConjecturedSecurity { security_bits: 128 }
+    arity 2^3 terms [ali deep query commit batch coll] dkt26 [138, 135, 109, 116, 109, 128] bciks [141, 138, 103, 103, 97, 128]
+taller   blowup 2^6 queries  30 pow 20: proven 108 (udr  49, ldr 108), bciks20  94.6, conjectured ConjecturedSecurity { security_bits: 128 }
+    arity 2^3 terms [ali deep query commit batch coll] dkt26 [138, 134, 109, 115, 109, 128] bciks [141, 137, 103, 101, 95, 128]
+quartic  blowup 2^3 queries  28 pow 16: proven  57 (udr  39, ldr  57), bciks20  57.1, conjectured ConjecturedSecurity { security_bits: 98 }
+    arity 2^3 terms [ali deep query commit batch coll] dkt26 [106, 103, 58, 84, 77, 128] bciks [108, 106, 57, 64, 57, 128]
+quintic  blowup 2^5 queries  36 pow 24: proven 112 (udr  58, ldr 112), bciks20 100.1, conjectured ConjecturedSecurity { security_bits: 128 }
+    arity 2^3 terms [ali deep query commit batch coll] dkt26 [139, 136, 113, 119, 113, 128] bciks [141, 139, 106, 107, 100, 128]
+quintic  blowup 2^6 queries  30 pow 24: proven 112 (udr  53, ldr 112), bciks20  96.6, conjectured ConjecturedSecurity { security_bits: 128 }
+    arity 2^3 terms [ali deep query commit batch coll] dkt26 [139, 136, 112, 119, 112, 128] bciks [141, 138, 107, 103, 97, 128]
+quintic  blowup 2^6 queries  32 pow 22: proven 114 (udr  53, ldr 114), bciks20  96.6, conjectured ConjecturedSecurity { security_bits: 128 }
+    arity 2^3 terms [ali deep query commit batch coll] dkt26 [140, 137, 115, 121, 115, 128] bciks [141, 138, 111, 103, 97, 128]
+test tests::security_bits ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.04s
+

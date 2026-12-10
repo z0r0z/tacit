@@ -1,39 +1,136 @@
-# Round-three findings and claim qualifications
+# Round-four findings and resolved qualifications
 
-Sources: Tacit `d26310b301a38dbaf3d936671218566ec77bcf45`, Ziren `6a9a8f27af5573394a4ee6965e16056d7e473a7d`, and the user-supplied independent calculator. These findings concern model/source alignment and accounting assumptions. They do not establish an accepted-proof attack or a production funds-loss trace.
+Reviewed inputs: Tacit `f818d3562ad6d63bdcda027eb569a26e15e5c780`, Ziren
+`6a9a8f27af5573394a4ee6965e16056d7e473a7d`, the pinned Plonky3/Postcard
+sources and DKT26 PDF. These are findings about the stated models, arithmetic
+and implementation boundaries. They do not establish a production funds-loss
+trace or an accepted-proof attack.
 
-## R3-1 — private-fold coefficient convention differs
+## R4-1 — private-fold convention reconciled
 
-The independent calculator holds each private stage's coefficient count `K` fixed while its binary fold domain shrinks. The current source helper holds the stage rate fixed, so its supplied `K` changes with that domain. For example, the stage with 8,292 coefficients and folding factor 4 passes 66,336 coefficients at its first binary fold in the source, while the independent version uses 8,292. The minimum private fold result is therefore approximately 115.685306 in source arithmetic and 112.699374 under the independent convention. Both sets are independently recorded and exactly certified for their declared expressions. The report does not decide which geometry describes the intended protocol without a further connection to the actual folded polynomial.
+The source's fixed stage rate follows the message layout: message and
+evaluation cell counts scale together as interleaving width halves. The
+actual row code keeps its row coefficient count and row domain. The earlier
+calculator combined the per-row coefficient count with a flattened domain,
+so it described a different rate. All 16 current source charges are now
+proved to conservatively dominate direct row-code charges, including equal
+list caps and compatible agreement thresholds. The private source minimum
+remains about 115.685305905 raw bits.
 
-## R3-2 — final mix has a separate degree/count difference
+This resolves the numerical convention dispute. The paper's interleaving
+and fold-composition theorems and their full protocol application remain
+external. A flattened batched DFT is not assumed to be a scalar RS code solely
+from its array size. See `ROUND4_PRIVATE_GEOMETRY.md`.
 
-The final-mix source passes coefficient count 58 to a helper that then uses degree 57; the calculator passes 59 and uses degree 58. The resulting values are approximately 119.519545 and 119.544117, respectively. Both have exact integer floor 119. Agreement after integer rounding does not remove this source/calc difference. See `final_mix_conventions_differ` and `both_final_mix_floors_119`.
+## R4-2 — final mix uses 59 coefficients; source 58 is conservative here
 
-## R3-3 — curve batching requires a challenge-degree witness
+The final row contains 59 coefficients. Source arithmetic supplies K58 and
+then uses degree 57; the direct geometry uses K59 and degree 58. Their current
+raw values are 119.519544740 and 119.544117173 bits respectively. Exact
+rational comparison proves the source charges a larger error for these
+inputs. Both floors are 119. This is a finite conservatism result, not a
+monotonicity rule allowing a coefficient decrement on a changed schedule.
 
-The current source and calculator put curve degree into the ordinary exceptional-count expression while retaining the line interpolant's challenge degree. The [DKT26 paper](https://opencryptology.org/2026/2056.pdf), Lemma 4.3, Remark 6.1 and Eq. (18), treats that challenge degree as a separate obligation. Corollary 6.6 removes interleaving-width cost; it does not establish the line degree for a higher-degree curve.
+## R4-3 — the 112.010 figure has a real, narrow margin
 
-The package therefore separates source-expression arithmetic from a stronger curve gate. An explicit finite interpolation construction yields sufficient `H` values 11504, 1102, 14156 and 14092 for core, compress, Q6 and private at stripe caps 544, 64, 544 and 544. Its certified raw floors are 116, 117, 113 and 114; all exceed 112. The source's smaller `H` values fail this particular sufficient surplus test. That failure is not a nonexistence theorem for a better interpolant. An alternative proof of the smaller `H`, or a different actual affine/curve relation, could change the conclusion. See `ROUND3_PARAMETERS.md` for the exact integer inequality and paper locations.
+The actual stage-two query has K545, n=1048576 and q23. Its calculated value
+is 112.009569657274… raw bits. Exact integer-power certificates give the
+112.0095–112.0096 enclosure, establish the 112 floor, and show all q<23 fail,
+including the resolver's query/seed coupling K(q)=q+522.
 
-The guide's batching range of 119–124 bits also depends on stripe count. The source caps are larger than some illustrative actual arities. Deployment arity and the final protocol error ledger remain open. In particular, the historical conditional 114-bit batching premise is not discharged by a Q6 curve certificate whose floor is 113.
+Ceiling the agreement threshold, and one extra coordinate beyond that, remain
+above 112. A hypothetical K546 at the same query count gives 111.979155363 and
+fails 112. This is a sensitivity result; the independently derived source
+count is 545 and no source off-by-one defect was found. Floating-point
+execution agrees at this pin, but a universal IEEE/libm refinement theorem
+is not supplied.
 
-## R3-4 — settlement replay and stranger behavior need precise scope
+## R4-4 — all stripe caps must not be called enforced
 
-A successful step consumes its recorded key before running the next plan, and a failed transaction restores it. The consumed record cannot be immediately replayed within that incarnation under the stated local key-binding conditions. A fresh successful `begin` can recreate the same record. Consequently “no replay” cannot mean that the same statement/state is forbidden forever.
+At the reviewed Ziren pin, only zk has the total-stripe cap check. Core 544,
+compress 64, wrap 24 and compact 544 remain assumed sizing caps. The new model
+uses the sum of shifts of separately padded committed round areas. Moving
+the shift outside the sum requires stripe alignment; flooring raw area sums
+or padding after aggregation can count a different number of stripes.
 
-The framework is permissionless: strangers execute the same checked transitions, with caller neutrality as stated in the model. It does not by itself prove that every valid continuation preserves every other party's preferred completion path. Stronger anti-griefing/liveness needs valid-continuation uniqueness or extendibility, stage semantics and execution availability. Source-order safety and eventual completion are distinct claims.
+Generic finite-registry and conditional batching theorems are ready. The
+independent cap certificates have floors 116, 117, 120, 113, 114 for core,
+compress, wrap, compact, zk. The actual shape registry, its completeness and
+authentication bridge, and the promised native cap patch remain pending.
+Zero actual shapes have been certified. Earlier “enforced caps” docstrings
+and their generator have been corrected. See `ROUND4_STRIPES.md`.
 
-## R3-5 — currency-aware switching repairs the round-two donation projection
+## R4-5 — 109 spend bits include 20 grinding-credit bits
 
-The old currency can retain both backing and donations when the contract creates the replacement TAC token. Modeling that operation as unchanged active-token cash was incorrect. `CurrencySolvency` now keeps physical balances, receipts, minting, donations and payouts separately for each token identity. Switching mints only the current chain and owed liability supply in a fresh token; the current source requires zero pending TAC. The old ledger remains unchanged through modeled contract continuations after the one permitted switch. Direct later donations to the retired token are outside this active-currency event vocabulary. Arbitrary finite guarded histories preserve currency-specific funding conservation and active liability backing.
+The real AIR probe and exact finite search reproduce the source report at
+m25: query 109.142925434 bits, batching 109.251427130 bits, floor 109. The
+geometry includes hiding-expanded K256, domain 16384, degree 255 and 636 batch
+powers, with challenge-curve degree 635. Explicit higher-degree interpolation
+witnesses certify the arithmetic used for the folding and batching envelopes.
 
-This is a model repair, not a production token transfer. Exact token creation/transfer effects, authenticated storage inputs and revert atomicity remain implementation obligations.
+Setting the query-grinding credit to zero gives 89.831263524 bits at m128,
+with exact floor 89. The BCIKS20 source comparison gives 96.622865265,
+floor 96; conjectured 128 remains a conjectured source cap. These reports use
+the minimum across separately charged terms. They do not provide a complete
+summed-error bound, a proof of adversarial grinding cost, or a quantum bit
+claim. Upstream `f818d35` already acknowledges the credit and event-sum
+qualifications; the new result supplies exact floors and geometry.
+See `ROUND4_SPEND_SECURITY.md`.
 
-## R3-6 — source pinning does not finalize release artifacts
+## R4-6 — conditional continuation preservation, per-attempt replay
 
-The current source is pinned, but final program keys, vk-map, pins file and entry code hash remain pending according to the brief. The reported schedule digest and begin gas result were not independently reproduced. The compiled financial runtime is a compiler template, and settlement fixtures do not execute the real proof stages. See `ROUND3_SOURCE_STATUS.md`.
+A successful call consuming a viable frontier either advances it to another
+viable frontier or verifies the statement, provided every successful
+intermediate output preserves the continuation policy. Arbitrary finite
+interference preserves an existential completion under local record-key
+binding. Actual eventual completion additionally requires successful valid
+continuations to be included, with recoverable data and fixed execution
+semantics. This is stronger than permissionless access or transaction
+submission. It does not guarantee bounded time/gas or freedom from failed
+raced transactions.
 
-## Historical finding retained
+New begin calls can recreate consumed records, so replay refusal is per
+recorded attempt. The reviewed `ZkStreamBase` exposes only the `Verified`
+event; it does not emit `StateRecorded`. Public recovery from that event
+belongs to a different generated runtime and cannot be attributed to this
+framework without final-artifact correspondence. See `ROUND4_LIVENESS.md`.
 
-The earlier height-26 core-fold result below 112 belongs to Ziren `7b8ba29`. It remains a regression datum for that historical resolver. It is not silently promoted to a finding about the current source. Current certificates are explicitly scoped to the frozen height-21 profiles and listed inputs.
+## R4-7 — concrete codec progress retains two composition boundaries
+
+The unsigned scanner and Montgomery primitives, complete wire-atom layout,
+minimality, exact length and operational parser now have 49 checked theorems.
+The parser produces its own payload atoms; accepted canonicality does not
+assume equality to an encoding. The actual-source comparison passes 133,084
+records, including 24 full canonical serialization containers.
+
+The full parser still receives decoded metadata externally. Its raw payload
+spans are not tied to metadata's grinding witnesses, and field validity is
+not composed into `readLayout`. Thus model canonicality and the derived
+accounting laws do not establish that its entire accepted language equals
+Rust `read()` acceptance. These concrete remaining bridges are documented
+in `ROUND4_CODEC.md`; complete block control flow and computational opening
+authentication remain open as well.
+
+## R4-8 — final artifacts and symbolic results are external gates
+
+The runtime checker matches the current 13,338-byte fixture to its observed
+Keccak pin and rejects malformed/mismatching inputs. A match does not
+establish final release or deployed identity. The final pin commit has not
+been named or supplied; the review bundle uses the latest reviewed snapshot
+and keeps finality false.
+
+The 15 specifications are mapped individually to Lean statements with exact
+harness limits. Both harnesses compile, but the user-reported Halmos/Kontrol
+runs have no supplied artifacts for review. Zero verified solver results or
+contract-level runner discharges are claimed. See `ROUND4_SOURCE_STATUS.md`
+and `ROUND4_SYMBOLIC.md`.
+
+## Earlier results retained
+
+Round-three currency-aware switching preserves separate physical ledgers and
+mints replacement backing only for chain-plus-owed liabilities with zero
+pending TAC. That repair and its exact-token/authentication hypotheses remain.
+The historical height 26 result below 112 belongs to Ziren 7b8ba29 and is not
+recast as a current-source finding. The historical conditional 114-bit Q6
+batching premise remains uninstantiated by a current conservative floor 113.
+No quantum or complete protocol security claim is added in this round.

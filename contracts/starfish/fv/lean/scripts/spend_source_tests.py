@@ -41,7 +41,7 @@ def main():
                 raise SystemExit(result.returncode or 1)
             print("PASS: "+name,flush=True)
     (ROOT/"validation/spend-implementation-tests.json").write_text(json.dumps(dict(
-        source_commit="d26310b301a38dbaf3d936671218566ec77bcf45",tests=TESTS,
+        source_commit=json.loads((ROOT/"source-lock.json").read_text())["current_tacit"],tests=TESTS,
         passed=4,failed=0,scope="Four existing focused implementation tests; no complete Rust test-suite or proof-system soundness claim."),indent=2)+"\n")
 
 
