@@ -143,6 +143,10 @@ export function blockPays({ worth, cost, spent = 0n, budget = null, forced = fal
     warn = 'the leader wallet is below its minimum balance';
   }
   if (shortfall === 0n || forced) return warn ? { ok: true, shortfall, warn } : { ok: true, shortfall };
+  // a soft limit only warns, but a block that does not pay for itself is never built past two hard stops: the wallet keeps what three landings
+  // cost (a due forced entry must still be served), and the subsidy never runs past four times its daily budget
+  if (soft && have != null && BigInt(have) < BigInt(cost) * 3n) return { ok: false, why: 'the leader wallet holds less than three blocks cost, kept for forced entries', shortfall };
+  if (soft && budget != null && BigInt(spent) + shortfall > BigInt(budget) * 4n) return { ok: false, why: 'the block does not pay for itself and four times the daily subsidy is spent', shortfall };
   if (budget == null) return warn ? { ok: true, shortfall, warn } : { ok: true, shortfall };
   if (BigInt(spent) + shortfall > BigInt(budget)) {
     if (!soft) return { ok: false, why: 'the block does not pay for itself and the daily subsidy is spent', shortfall };

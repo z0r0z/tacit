@@ -276,6 +276,13 @@ assert.equal(blockPays({ worth: 0n, cost, spent: 0n, budget: cost }).ok, true, '
   assert.equal(blockPays({ worth: cost, cost, paused: true }).why, 'paused by the operator', 'the kill switch stops every build');
   assert.equal(blockPays({ worth: cost, cost, forced: true, paused: true }).ok, false);
   assert.deepEqual(blockPays({ worth: 0n, cost, spent: 1n, budget: cost, soft: true }), { ok: true, shortfall: cost, warn: 'the daily subsidy is spent' }, 'soft: an overspent budget warns and still builds');
+  // soft limits still stop a block that does not pay for itself past two hard stops (FR-6): three blocks' cost kept in the wallet, four times the budget
+  assert.equal(blockPays({ worth: 0n, cost, spent: cost * 4n, budget: cost, soft: true }).ok, false, 'soft: four times the daily subsidy spent is a hard stop');
+  assert.equal(blockPays({ worth: 0n, cost, spent: cost * 3n, budget: cost, soft: true }).ok, true, 'soft: below four times the budget it still warns and builds');
+  assert.equal(blockPays({ worth: 0n, cost, have: cost * 3n - 1n, soft: true }).ok, false, 'soft: a wallet under three blocks cost builds no block that does not pay');
+  assert.equal(blockPays({ worth: 0n, cost, have: cost * 3n, soft: true }).ok, true);
+  assert.equal(blockPays({ worth: cost, cost, have: 1n, soft: true }).ok, true, 'soft: a block that pays for itself is built whatever the wallet holds');
+  assert.equal(blockPays({ worth: 0n, cost, have: 1n, spent: cost * 9n, budget: cost, forced: true, soft: true }).ok, true, 'soft: a due forced entry is always served');
   assert.equal(blockPays({ worth: cost, cost, have: 1n, minBalance: 2n, soft: true }).warn, 'the leader wallet is below its minimum balance', 'soft: a low balance warns');
   assert.equal(blockPays({ worth: cost, cost, have: 1n, minBalance: 2n, soft: true }).ok, true);
   assert.equal(blockPays({ worth: cost, cost, paused: true, soft: true }).ok, false, 'soft never overrides the operator pause');

@@ -193,6 +193,8 @@ let syncedTo = FROM_BLOCK - 1, nodeHeight = 0;
 // Every pass reads again the REREAD blocks behind the cursor (a public endpoint answers from several nodes, and a log a lagging one left out of one read
 // shows in a later one): a log read once is kept by (block, index) until it is older than twice the window, so it is handled once.
 const REREAD = Number(env.REREAD_BLOCKS || 64);
+let unreadAt = 0;
+const LOG_TRIES = 200, tries = new Map();   // passes a log may fail before it is given up on
 const handled = new Map();     // "block:logIndex" → block number, for the logs read in the last two windows
 const forced = new Map();      // queue index → { payload, by }: what was posted and who posted it, from Forced events, until the chain passes it
 const deposits = new Map();    // "record:refund" → when it may be reclaimed, from mined Deposited events, until a block takes the record in
@@ -304,24 +306,48 @@ async function sync() {
       }
     }
     found.sort((a, b) => num(a.blockNumber) - num(b.blockNumber) || num(a.logIndex) - num(b.logIndex));
-    const entries = [];
+    const entries = [], taken = [];
+    let unread = false;
     for (const lg of found) {
       if (String(lg.address).toLowerCase() !== BLOCKS || lg.removed) continue;
-      const id = `${num(lg.blockNumber)}:${num(lg.logIndex)}`;
-      // a log of the window read before is not handled twice; one past the cursor is new, and a Landed one is followed by its height anyway
+      // the block's hash is part of the id: a log of a block that was reorganised away is not the log now at the same place
+      const id = `${num(lg.blockNumber)}:${num(lg.logIndex)}:${lg.blockHash || ''}`;
+      // a log of the window read before is not handled twice; one past the cursor is new, and a Landed one is followed by its height anyway.
+      // A log counts as handled only once what it carries is taken (the node has the entry, the deposit is held, the landing is followed): one
+      // that failed stays unhandled, so the next pass reads it again, and the cursor does not move past it
       if (handled.has(id)) continue;
-      handled.set(id, num(lg.blockNumber));
-      if (lg.topics[0] === T_FORCED) {
-        const e = eventArgs('TacitBlocksV2', 'Forced', lg);
-        const entry = { payload: hexOf(e.payload), by: String(e.by).toLowerCase() };
-        forced.set(Number(e.index), entry);
-        entries.push({ index: Number(e.index), ...entry });
-      } else if (lg.topics[0] === T_DEPOSITED) {
-        const e = eventArgs('TacitBlocksV2', 'Deposited', lg);
-        young.set(kept(concatBytes(bytesOf(e.asset), word(e.shares), bytesOf(e.body), word(e.amount)), e.refund), num(lg.blockNumber));
-      } else if (lg.topics[0] === T_LANDED) await follow(lg);
+      try {
+        if (lg.topics[0] === T_FORCED) {
+          const e = eventArgs('TacitBlocksV2', 'Forced', lg);
+          const entry = { payload: hexOf(e.payload), by: String(e.by).toLowerCase() };
+          forced.set(Number(e.index), entry);
+          entries.push({ index: Number(e.index), ...entry });
+          taken.push([id, num(lg.blockNumber)]);      // handled once the node has taken the entries (below)
+        } else if (lg.topics[0] === T_DEPOSITED) {
+          const e = eventArgs('TacitBlocksV2', 'Deposited', lg);
+          young.set(kept(concatBytes(bytesOf(e.asset), word(e.shares), bytesOf(e.body), word(e.amount)), e.refund), num(lg.blockNumber));
+          handled.set(id, num(lg.blockNumber));
+        } else if (lg.topics[0] === T_LANDED) {
+          await follow(lg);
+          handled.set(id, num(lg.blockNumber));
+        }
+      } catch (e) {
+        // a log that cannot be taken after many passes (a malformed one never will be) is given up on, loudly, so it does not hold the cursor for good
+        const n = (tries.get(id) || 0) + 1;
+        tries.set(id, n);
+        if (n >= LOG_TRIES) { handled.set(id, num(lg.blockNumber)); tries.delete(id); log({ logGivenUp: id, tries: n, error: said(e) }); continue; }
+        unread = true;
+        if (Date.now() - unreadAt > 60_000) { unreadAt = Date.now(); log({ logUnhandled: id, tries: n, error: said(e) }); }
+      }
     }
-    if (entries.length) await node('POST', '/queued', { entries });
+    if (entries.length) {
+      try { await node('POST', '/queued', { entries }); for (const [id, b] of taken) handled.set(id, b); } catch (e) {
+        unread = true;
+        if (Date.now() - unreadAt > 60_000) { unreadAt = Date.now(); log({ queuedNotTaken: entries.length, error: said(e) }); }
+      }
+    }
+    // the cursor stays where it was while a log is unhandled: the next pass reads the window again and takes what is left
+    if (unread) { await confirmDeposits(head); keepFollowing(); return; }
     syncedTo = Math.max(syncedTo, head);
     for (const [id, b] of handled) if (b < syncedTo - 2 * REREAD) handled.delete(id);
   }
@@ -351,6 +377,7 @@ async function resync(why) {
   forced.clear();
   deposits.clear();
   young.clear();
+  handled.clear();   // the logs are read again from the start, none of them is handled
   restored = false;
   await replayArchive().catch((e) => log({ archiveReplayFailed: said(e) }));
 }
