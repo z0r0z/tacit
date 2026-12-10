@@ -68,14 +68,14 @@ ranges above, and `RELATION_ID` the pinned relation id. `deploy` and `check` pri
 (`configHash`: the chain id and every input of the deployment, hashed): the deployer publishes it here before broadcasting, and anyone who
 runs `check` with the published environment must print the same one.
 
-> Canonical config hash (mainnet, to be filled in at the freeze, after `pins.json` and the Ziren build are final): `0x...`
+> Canonical config hash (mainnet, for the final `pins.json` and Ziren build: `ZIREN_VERIFIER` the entry's CREATE3 place `0x00000000000142412d89F92d9bB215f96Cf8741d`, `RELATION_ID` the pinned one, `EMPTY_ROOT` `0x22b9a0ca0ab64bc716cc0d725d4a01805724e64e08c28ee65c1bd5364be067fd`, every other input its default, read on a mainnet fork): `0x63fd88970d9ec63ebd3d005b33f655dd52964c2e2b09cccfb1205e2f389688d4`. Any change to `pins.json`, `create3.json` or an input changes it: rerun `check` and replace it.
 
 Then verify every contract on Etherscan and Sourcify, and check its address against `TacitV2.md`'s table.
 
 **Check the creation transactions (anyone can, and the deployer must publish the hashes).** A CREATE3 address depends on the salt alone, so it commits to no
 init code: a deployer who ran other code at a place (one that wrote a credit, a known root or a token allowance in its constructor) would pass every
 check of the deployed code and slots. For each contract (`turns`, `sp1`, `zirenLeg`, `sp1Leg`, `hasher`, `chain`, `boxes`, `zap`, and from the Ziren
-build directory `zirenEntry`, `zirenTail`, `zirenClosing` and `zirenKernel0` to `zirenKernel37`) take the hash of the transaction that created it and run,
+build directory `zirenEntry`, `zirenTail`, `zirenClosing` and `zirenKernel0` to `zirenKernel39`) take the hash of the transaction that created it and run,
 with the same environment as the deploy (and `ZIREN_BUILD` for the Ziren ones) and an Ethereum RPC (no bytecode is changed, nothing is sent):
 
 ```
