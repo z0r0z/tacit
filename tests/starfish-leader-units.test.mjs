@@ -13,6 +13,7 @@ import { archiveEntry, loadArchive } from '../starfish-leader/archive.mjs';
 import { exitsIn, movesIn, splitKey } from '../starfish-leader/exits.mjs';
 import { feeTerms, quote, blockReady, landCover, payoutGas, worthWei, blockCostWei, blockPays, subsidyLedger, shortfallAccount } from '../starfish-leader/fees.mjs';
 import { fill, proveBoth, zirenLand, zirenDigest, proverEnv } from '../starfish-leader/provers.mjs';
+import { heldToJson, heldFromJson } from '../starfish-leader/held-store.mjs';
 import { settle, twoStep, readCalls, zirenVerified, fitsMempool, settlementGas, MEMPOOL_TX_BYTES, TX_ENVELOPE_BYTES, TX_GAS_CAP } from '../starfish-leader/ziren.mjs';
 import { execFileSync } from 'node:child_process';
 import { paddedGas } from '../tacit-leader/rpc.mjs';
@@ -501,6 +502,32 @@ assert.equal(sent.length, 0);
   await go(h, progress);
   assert.deepEqual(h.mine, ['step 2'], 'begin and the steps before are not sent again');
   assert.ok(e.verified.has(DIGEST));
+  // a restart between two calls (A-7): the progress the leader keeps on disk (held-store.mjs) lets the next attempt go on from the call it stopped
+  // at; a settlement started from nothing sends begin again and every step after it
+  const keptOnDisk = (pr) => heldFromJson(JSON.stringify(heldToJson({ height: 10, pv: PV, built: { lists: {}, includes: [] }, proofs: ['0x', '0x'], passedOver: [], now: 1, calls: streamCalls, progress: pr }))).progress;
+  e = new Entry(); h = harness(e, { down: ['step 2'] });
+  const before = { outs: [], mined: 0 };
+  await assert.rejects(go(h, before), /no call of the hash leg's settlement runs from call 3 on/);
+  const after = keptOnDisk(before);
+  assert.equal(after.mined, 3, 'the calls mined are kept');
+  h.mine.length = 0;
+  await go(h, after);
+  assert.deepEqual(h.mine, ['step 2'], 'a restart sent a call again that was mined before it');
+  assert.ok(e.verified.has(DIGEST));
+  e = new Entry(); h = harness(e, { down: ['step 2'] });
+  await assert.rejects(go(h, { outs: [], mined: 0 }), /no call of the hash leg's settlement runs from call 3 on/);
+  h.mine.length = 0;
+  await go(h);
+  assert.ok(h.mine[0] === 'begin' && h.mine.length > 1, 'without the kept progress the settlement starts again from begin (what A-7 closes)');
+  // `onProgress` is told as the settlement moves, ends on every call mined, and a hook that fails never fails the settlement
+  const moved = [], tracked = { outs: [], mined: 0 };
+  e = new Entry(); h = harness(e);
+  await settle({ rpc: h.rpc, send: h.send, from: '0xme', verifier: VER, calls: streamCalls, verified: h.verified, progress: tracked, onProgress: () => moved.push(tracked.mined) });
+  assert.equal(moved[moved.length - 1], 4, 'the last call mined was not reported');
+  assert.ok(moved.every((m, i) => i === 0 || m >= moved[i - 1]), 'progress went backwards');
+  e = new Entry(); h = harness(e);
+  await settle({ rpc: h.rpc, send: h.send, from: '0xme', verifier: VER, calls: streamCalls, verified: h.verified, onProgress: () => { throw new Error('disk full'); } });
+  assert.ok(e.verified.has(DIGEST), 'a hook that failed stopped the settlement');
   // a call that keeps failing is sent `tries` times, then the attempt fails
   e = new Entry(); h = harness(e, { lose: [1, 2, 3].map(() => ({ call: 'step 0' })) });
   await assert.rejects(go(h), /call 1 of the hash leg's settlement failed 3 times/);

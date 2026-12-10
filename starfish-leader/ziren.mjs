@@ -86,7 +86,7 @@ async function lateReceipt(rpc, hashes, secs) {
 /// one attempt. `progress` ({ outs, mined }) is the caller's to keep across attempts: `outs[i]` is what call i returned when run (what call i + 1
 /// is given), `mined` how many calls from the first are used up. An attempt given the same `progress` starts from the furthest call that still
 /// runs, so a call once mined is not sent again.
-export async function settle({ rpc, send, from, verifier, calls, log = () => {}, verified = null, progress = { outs: [], mined: 0 }, tries = 3, lateSecs = 600 }) {
+export async function settle({ rpc, send, from, verifier, calls, log = () => {}, verified = null, progress = { outs: [], mined: 0 }, onProgress = () => {}, tries = 3, lateSecs = 600 }) {
   // every call's size is known before the first is sent, a streaming step's within the bound on the state it carries
   const fixed = calls.map((c) => (c.data != null ? bytesOf(c.data).length : c.step != null ? 4 + 32 * 5 + bytesOf(c.chunk).length + STATE_BOUND_BYTES : null)).filter((n) => n != null);
   const over = fixed.find((n) => !fitsMempool(n));
@@ -100,7 +100,9 @@ export async function settle({ rpc, send, from, verifier, calls, log = () => {},
     return data;
   };
   let unrun = null;
-  const run = async (i) => { outs[i] = returnedBytes(await rpc.call('eth_call', [{ from, to: verifier, data: hexOf(dataOf(i)), gas: '0x' + TX_GAS_CAP.toString(16) }, 'latest'])); };
+  // (`onProgress` is told whenever `progress` moves, for a caller that keeps it across a restart; a failure of its own never fails the settlement)
+  const moved = () => { try { onProgress(); } catch { /* the caller's record, not the settlement */ } };
+  const run = async (i) => { outs[i] = returnedBytes(await rpc.call('eth_call', [{ from, to: verifier, data: hexOf(dataOf(i)), gas: '0x' + TX_GAS_CAP.toString(16) }, 'latest'])); moved(); };
   // the furthest call, from `top` down to the first not known used up, that runs on what the call before it returned (-1 for none): a call
   // whose record is used up runs no more, and the one after the last used up does
   const resume = async (top) => {
@@ -125,6 +127,7 @@ export async function settle({ rpc, send, from, verifier, calls, log = () => {},
         if (!r) throw e;
       }
       progress.mined = i + 1;
+      moved();
       log({ zirenSettled: i + 1, of: calls.length, tx: r.transactionHash, gas: Number(BigInt(r.gasUsed)) });
       if (i + 1 === calls.length) return;
       i = await resume(i + 1);

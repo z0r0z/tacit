@@ -101,6 +101,7 @@ import { feeTerms, quote, blockReady, landCover, payoutGas, worthWei, blockCostW
 import { makeRegistrar } from './registry.mjs';
 import { readLogs, mayGiveUp, allBehind } from './reads.mjs';
 import { followStore } from './follow-store.mjs';
+import { heldStore } from './held-store.mjs';
 import { makeSeatTaker } from './seat.mjs';
 import { makeAnnounceBook, withAnnounce, announceLeft, ANNOUNCER, ETH_ASSET } from './announce.mjs';
 
@@ -222,6 +223,7 @@ const kept = (record, refund) => `${hexOf(bytesOf(record))}:${String(refund).toL
 const unkept = (k) => { const [record, refund] = k.split(':'); return { record, refund }; };
 const pendingKey = (record, refund) => hexOf(keccak_256(concatBytes(bytesOf(record), word(BigInt(refund)))));
 
+const heldFile = heldStore(ARCHIVE);        // the block proven and not landed (held.json): kept while it waits, so a restart does not lose its proving
 const followFiles = followStore(ARCHIVE);   // follow.json, and each forced payload in a file of its own: a pass writes only what is new
 function keepFollowing() {
   try { followFiles.save({ syncedTo, height: nodeHeight, forced, deposits, young }); } catch (e) { log({ followNotKept: said(e) }); }
@@ -665,7 +667,7 @@ async function step() {
   if (held) {
     if (held.height === nodeHeight + 1 && (await one('state')) === wordOf(held.pv, 0)) return landHeld();
     log({ heldLetGo: held.height, why: 'the chain has moved past the state it was built on' });
-    held = null;
+    dropHeld(held);
   }
   const [done, queued, lastLanded, lastTime] = (await Promise.all([one('queueDone'), one('queued'), one('lastLanded'), one('lastTime')])).map(Number);
   const blk = await rpc.call('eth_getBlockByNumber', ['latest', false]);
@@ -772,6 +774,7 @@ async function step() {
     log({ forcedOnlyBlock: height, shortfall: String(verdict.shortfall), today: String(forcedLedger.spent(Date.now())) });
   } else ledger.record(Date.now(), verdict.shortfall);
   held = { height, pv, built, proofs, passedOver, now, calls, progress: { outs: [], mined: 0 }, failed: 0 };
+  keepHeld(held);
   return landHeld();
 }
 
@@ -781,10 +784,13 @@ async function step() {
 // transactions have failed HELD_TRIES times.
 let held = null;
 const HELD_TRIES = 6;
+/// The held block is on disk while it is held (written when it is proven and as its settlement moves), and gone from it when it is let go or landed.
+function keepHeld(h) { try { heldFile.save(h); } catch (e) { log({ heldNotKept: said(e) }); } }
+function dropHeld(h) { if (held !== h) return; held = null; try { heldFile.clear(); } catch (e) { log({ heldNotCleared: said(e) }); } }
 function heldFailed(h, what, e) {
   h.failed++;
   log({ heldFailed: h.height, what, failed: h.failed, error: said(e), ...(h.failed >= HELD_TRIES ? { lettingGo: true } : {}) });
-  if (h.failed >= HELD_TRIES && held === h) held = null;
+  if (h.failed >= HELD_TRIES && held === h) dropHeld(h);
 }
 
 /// Settles and lands the held block, then lets go of what it took.
@@ -797,7 +803,7 @@ async function landHeld() {
   }
   // with a landing step the hash leg is verified before `land`, which passes it an empty proof
   const landProofs = ZIREN_LAND ? ['0x', proofs[1]] : proofs;
-  const letGo = () => { if (held === h) held = null; return null; };
+  const letGo = () => { dropHeld(h); return null; };
   const receipt = await withTxLock(async () => {
     if ((await one('state')) !== wordOf(pv, 0)) { log({ stale: height, waiting: 'another block landed while this one was proven' }); return letGo(); }
     // what `land` would refuse is found before the hash leg's landing step is paid for, and again right before `land`: a deposit gone while the
@@ -817,7 +823,7 @@ async function landHeld() {
       try {
         await zirenLand({
           command: ZIREN_LAND, proof: proofs[0], publicValues: pv, verifier: zirenVerifier, dir: PROVE_DIR, height, timeoutMs: ZIREN_LAND_MS, env: PROVER_ENV,
-          builtin: () => settle({ rpc, send: sendNow, from: me, verifier: zirenVerifier, calls: h.calls, log, verified, progress: h.progress }),
+          builtin: () => settle({ rpc, send: sendNow, from: me, verifier: zirenVerifier, calls: h.calls, log, verified, progress: h.progress, onProgress: () => keepHeld(h) }),
           verified,
         });
       } catch (e) { heldFailed(h, 'settlement', e); throw e; }
@@ -920,6 +926,10 @@ async function main() {
   // the quote follows the gas of the moment while a block is being proved too (a step awaits the whole proving): its own timer, throttled by refreshFee
   setInterval(() => refreshFee().catch((e) => log({ feeNotQuoted: said(e) })), Math.max(FEE_REFRESH, 5000));
   await replayArchive().catch((e) => log({ archiveReplayFailed: said(e) }));
+  // a block proven before a restart and not landed: held again, and the next step checks it as it checks any held block (the state it was built on,
+  // its time, its deposits, a leg that accepts its proof) before a transaction is sent for it
+  const heldBefore = heldFile.load();
+  if (heldBefore) { held = heldBefore; log({ heldRestored: heldBefore.height, settled: heldBefore.progress.mined, of: heldBefore.calls ? heldBefore.calls.length : null }); }
   if (PAY_OUT) log({ exitsFromArchive: exitsFromArchive(nodeHeight) });
   // the epoch's seed has a window of a few blocks: watched on its own, not between a block's proving and landing
   if (await seats(TURNS)) {
