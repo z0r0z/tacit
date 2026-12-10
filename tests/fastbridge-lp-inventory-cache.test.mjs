@@ -31,7 +31,12 @@ function fixture(t) {
     export const decodeCXferPayload = decodeCXferBppPayload;
     export const firstInputSenderKey = () => 'fixture-sender';
     export const openTransferOutput = ({ ct }) => ct == null ? null : ({ amount: ct });
-    export const bridgeUx = () => ({ noteTracking: async notes => new Map(notes.map(n => [n.txid + ':' + n.vout, 'untracked'])) });
+    export const bridgeUx = () => ({ noteTracking: async notes => {
+      const { readFileSync } = await import('node:fs');
+      const f = JSON.parse(readFileSync(process.env.INVENTORY_SCENARIO, 'utf8'));
+      if (f.tracking === 'offline') throw new Error('reflection unavailable');
+      return new Map(notes.map(n => [n.txid + ':' + n.vout, f.tracking[n.txid] || 'untracked']));
+    } });
   `);
   writeFileSync(join(dir, 'network.mjs'), `
     import { readFileSync, appendFileSync } from 'node:fs';
@@ -54,7 +59,7 @@ function fixture(t) {
         if (answer === 'offline') throw new Error('fixture offline');
         if (answer === 'crash') process.exit(75);
         if (answer === 'other') return reply({ error: 'fixture service unavailable' }, 503);
-        return reply({ ok: true, hops: 3 });
+        return reply(typeof answer === 'object' ? answer : { ok: true, hops: 3 });
       }
       throw new Error('unexpected network request: ' + url);
     };
@@ -66,8 +71,8 @@ function fixture(t) {
     output,
     read: () => JSON.parse(readFileSync(output, 'utf8')),
     calls: () => existsSync(callsFile) ? readFileSync(callsFile, 'utf8').trim().split('\n').filter(Boolean) : [],
-    run: (notes, { answers = {}, key = '01', refresh = false, exit = 0 } = {}) => {
-      writeFileSync(join(dir, 'scenario.json'), JSON.stringify({ notes, answers }));
+    run: (notes, { answers = {}, tracking = {}, key = '01', refresh = false, exit = 0 } = {}) => {
+      writeFileSync(join(dir, 'scenario.json'), JSON.stringify({ notes, answers, tracking }));
       const r = spawnSync(process.execPath, ['--import', join(dir, 'network.mjs'), join(dir, 'tools/fastbridge-lp-inventory.mjs'), ...(refresh ? ['--refresh'] : [])], {
         encoding: 'utf8', timeout: 10000,
         env: { ...process.env, TMPDIR: join(dir, 'state'), TMP: join(dir, 'state'), TEMP: join(dir, 'state'),
@@ -169,4 +174,40 @@ test('non-array cache is discarded with a warning', () => {
     assert.deepEqual(readInventoryCache(join(dir, 'missing'), m => warnings.push(m)), []);
     assert.equal(warnings.length, 1);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('CLI rechecks a legacy cached 256-hop bridgeable result once, then reuses the corrected result', t => {
+  const f = fixture(t), n = note('a');
+  writeFileSync(f.output, JSON.stringify([{ ...n, cls: 'bridgeable', hops: 256 }]));
+  const opts = { answers: { [n.txid]: { ok: true, hops: 256 } } };
+  f.run([n], opts);
+  assert.equal(f.read()[0].cls, 'too long');
+  assert.equal(f.calls().length, 1);
+  f.run([n], opts);
+  assert.equal(f.calls().length, 1, 'unchanged classification context still reuses the trace');
+});
+
+for (const next of ['untracked', 'offline']) test(`CLI rechecks a tracked exception when tracking becomes ${next}`, t => {
+  const f = fixture(t), n = note('a'), answers = { [n.txid]: { ok: true, hops: 256 } };
+  f.run([n], { answers, tracking: { [n.txid]: 'tracked' } });
+  assert.equal(f.read()[0].cls, 'bridgeable');
+  f.run([n], { answers, tracking: next === 'offline' ? next : { [n.txid]: next } });
+  assert.equal(f.read()[0].cls, 'too long');
+  assert.equal(f.calls().length, 2);
+});
+
+test('CLI rechecks a cached too-long result when the reflection starts tracking the note', t => {
+  const f = fixture(t), n = note('a'), answers = { [n.txid]: { ok: true, hops: 256 } };
+  f.run([n], { answers });
+  assert.equal(f.read()[0].cls, 'too long');
+  f.run([n], { answers, tracking: { [n.txid]: 'tracked' } });
+  assert.equal(f.read()[0].cls, 'bridgeable');
+  assert.equal(f.calls().length, 2);
+});
+
+test('CLI saves an unknown result before a changed-context retrace is interrupted', t => {
+  const f = fixture(t), n = note('a');
+  f.run([n], { answers: { [n.txid]: { ok: true, hops: 256 } }, tracking: { [n.txid]: 'tracked' } });
+  f.run([n], { answers: { [n.txid]: 'crash' }, exit: 75 });
+  assert.equal(f.read()[0].cls, 'unknown');
 });
