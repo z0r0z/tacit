@@ -34,6 +34,7 @@ STARFISH=$(dirname "$HERE")
 PYTHON=${PYTHON:-python3}
 pin() { "$PYTHON" -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v:=(v.get(k) or {}) for k in sys.argv[2:]]; print(v or "")' "$STARFISH/programs/pins.json" "$@"; }
 : "${ZK_SHRINK:?the zkshrink_leg of the fork (zk/build-zk-fork.sh)}"
+"$ZK_SHRINK" --build-info | grep -qx 'zk-test-hooks off' || { echo "zk leg: the zk shrink prover was built with zk-test-hooks" >&2; exit 2; }
 KEY_ID=${ZIREN_ZK_KEY_ID:-$(pin ziren_zk shrink_key_id)}
 VKEY=${ZIREN_VKEY:-$(pin ziren program_vkey)}
 [[ $KEY_ID =~ ^(0x)?[0-9a-f]{64}$ ]] || { echo "zk leg: no pinned zk shrink key id" >&2; exit 2; }

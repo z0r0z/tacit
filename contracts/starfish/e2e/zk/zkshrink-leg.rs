@@ -1,6 +1,7 @@
 //! The hash leg's zero-knowledge compact shrink of a saved compressed block proof (prove-ziren-zk-leg.sh). Built as an example of our
 //! Ziren fork (zk-main, pinned in programs/pins.json `ziren_zk`), copied in as `crates/prover/examples/zkshrink_leg.rs`:
 //!
+//!   zkshrink_leg --build-info   (prints the feature set; the leg refuses to run with zk-test-hooks on)
 //!   zkshrink_leg <proof.bin> <program.elf> <public_values.bin> <out dir> <zk shrink key id, hex>
 //!
 //! It shrinks with `ZkCompactShrink<Keccak256Suite>` and requires the shrink key's id to be the pinned one (never trusting the key the
@@ -19,7 +20,17 @@ use zkm_prover::{components::DefaultProverComponents, shrink::zk::decode_zk_shri
 
 type Zk = zkm_pcs::ZkCompactShrink<Keccak256Suite>;
 
+/// The features this binary was built with, one `name on|off` word each: the test hooks fix the prover's randomness and must never
+/// be in a shipped prover (the pcs crate also refuses to build them without ZKM_ZK_TEST_HOOKS=1).
+const HOOKS: bool = cfg!(feature = "zk-test-hooks");
+
 fn main() -> anyhow::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("--build-info") {
+        println!("features: zk");
+        println!("zk-test-hooks {}", if HOOKS { "on" } else { "off" });
+        return Ok(());
+    }
+    anyhow::ensure!(!HOOKS, "zkshrink_leg: built with zk-test-hooks (a fixed prover seed); build it without that feature");
     let a: Vec<String> = std::env::args().skip(1).collect();
     anyhow::ensure!(a.len() == 5, "zkshrink_leg <proof.bin> <program.elf> <public_values.bin> <out dir> <zk shrink key id>");
     let out = Path::new(&a[3]);
