@@ -7,7 +7,7 @@ import {
   TOPIC, SIG, ASSETS, callData, word, asNumber, decodeLanded, decodePublished, compact, foldBlocks, totals, capsFrom, balanceFrom,
   fmtUnits, fmtCap, ageText, liveness, legsStatus, demoData, capPct, stageOf, pipsOf, statsOf, statTiles, flowRows, pendingText,
   shownState, BADGE_TEXT, PILL_TEXT, pillState, yieldTiles,
-} from '/starfish/tracker-core.js?cb=de5c495a';
+} from '/starfish/tracker-core.js?cb=d3f44e59';
 
 const root = document.getElementById('sf-tracker');
 const qs = new URLSearchParams(location.search);
@@ -150,15 +150,15 @@ function hero(d, wait) {
 function badges(d) {
   const b = el('div', 'sft-chips');
   const chip = (t, cls) => b.append(el('span', 'chip ' + (cls || ''), t));
-  chip('bounty open', 'mg');
+  if (TRACKER.bounty && TRACKER.bounty.pot) chip('bounty open', 'on');
   chip(d && d.frozen ? 'exodus open' : 'exits open', d && d.frozen ? 'mg' : 'on');
-  chip(d && d.frozen ? 'chain frozen' : 'chain active', d && d.frozen ? 'mg' : '');
+  chip(d && d.frozen ? 'chain frozen' : 'chain live', d && d.frozen ? 'mg' : 'on');
   return b;
 }
 
 function how() {
   const h = el('div', 'sft-how');
-  for (const [t, p] of [['Two proof legs', 'Every block is checked by a hash-based proof and an SP1 proof. Both must accept before it lands.'], ['Hash-based proof', 'One of the two checks uses only hash functions, no elliptic curves.'], ['Exits stay open', 'If blocks ever stop, anyone can force an entry in and walk out by note.']]) { const c = el('div'); c.append(el('b', null, t), el('p', null, p)); h.append(c); }
+  for (const [t, p] of [['Quantum-resistant proofs', 'Every block is proved with hash functions alone: no elliptic curves and no known quantum attack. Memos pair ML-KEM-768 with secp256k1.'], ['Verified twice', 'SP1 independently re-checks every block. Both proofs must accept before it lands on Ethereum.'], ['Your exit is yours', 'Anyone can force an exit in and walk out by note. No operator needed.']]) { const c = el('div'); c.append(el('b', null, t), el('p', null, p)); h.append(c); }
   return h;
 }
 
@@ -197,7 +197,6 @@ function view(d) {            // d: the whole picture; pure drawing, textContent
   root.append(hero(d, wait));
   if (d.reconnect || d.error) root.append(el('p', 'sft-note recon', 'reconnecting to Ethereum...'));
   if (d.indexing) root.append(el('p', 'sft-note', `reading history: ${d.indexing}`));
-  if (d.live && d.live.state === 'stalled' && d.queued - d.queueDone > 0) { const n = d.queued - d.queueDone; root.append(el('p', 'sft-note', `${plural(n, 'queued entry is', 'queued entries are')} waiting for the next block. Anyone can force an entry in.`)); }
   if (wait && !d.reconnect) root.append(el('p', 'sft-lede', 'The pilot opens soon. Blocks, spends and shielded value show here the moment it does.'));
   const rows = wait ? [] : d.rows.slice(-TRACKER.strip).reverse();
   root.append(wrap('sft-sec', el('h3', null, 'recent blocks'), stripOf(d, rows, !rows.length), el('h3', 'sft-sub', 'block flow'), timeline(wait ? -1 : stageOf({ waiting: d.queued - d.queueDone, live: d.live }))));
@@ -211,7 +210,7 @@ function view(d) {            // d: the whole picture; pure drawing, textContent
   left.append(badges(wait ? null : d));
   root.append(wrap('sft-cols', left, wrap('sft-col', el('h3', null, 'recent activity'), feed(d, wait))));
   if (TRACKER.contracts && TRACKER.contracts.length) root.append(wrap('sft-sec', el('h3', null, 'contracts'), contractsList()));
-  root.append(wrap('sft-sec', bountyBox(d), how()));
+  root.append(wrap('sft-sec', ...[bountyBox(d), how()].filter(Boolean)));
   const ad = el('p', 'sft-foot', ''); ad.append('contract ', addrLink(d.chainAddr || TRACKER.chain));
   if (!wait) ad.append(d.demo ? ' / demo data' : ` / read at block ${d.atBlock}, each landing checked against its committed hash`);
   root.append(ad);
@@ -230,11 +229,11 @@ function contractsList() {
 }
 
 function bountyBox(d) {
+  const rules = TRACKER.bounty.rules;
+  if (d.tacPot == null && !(rules && rules.length)) return null;      // nothing real to show yet: no box
   const b = el('div', 'sft-bounty'); b.append(el('h3', null, 'protocol bounty'));
   if (d.tacPot != null) b.append(el('p', 'pot', `pot: ${fmtUnits(d.tacPot / 10n ** 10n)} TAC`));
-  const rules = TRACKER.bounty.rules;
   if (rules && rules.length) for (const l of rules) b.append(el('p', null, l));
-  else b.append(el('p', 'dim', 'Rules are published at launch.'));
   return b;
 }
 

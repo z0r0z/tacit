@@ -214,24 +214,22 @@ test('text: durations, counts, means', () => {
   assert.equal(C.fmtMean(4), '4'); assert.equal(C.fmtMean(4.25), '4.3'); assert.equal(C.fmtMean(1234.56), '1,234.6'); assert.equal(C.fmtMean(null), '-'); assert.equal(C.fmtMean(NaN), '-');
 });
 
-test('statTiles: 0 blocks shows dashes, 1 block n/a for what needs two, several blocks real figures; no NaN anywhere', () => {
+test('statTiles: 0 blocks shows dashes, 1 block shows the proof legs where a gap needs two, several blocks real figures; no NaN anywhere', () => {
   const by = (t) => Object.fromEntries(t.map((x) => [x.key, x]));
   const ctx0 = { height: 0, queued: 2, queueDone: 0 };
   const t0 = C.statTiles(C.statsOf([]), ctx0), z = by(t0);
   assert.equal(t0.length, 8); assert.ok(clean(t0));
   assert.equal(z.blocks.value, '0'); assert.equal(z.blocks.since, null); assert.equal(z.spends.value, '0'); assert.equal(z.spends.sub, '');
-  for (const k of ['gap', 'gas', 'gasSpend']) { assert.equal(z[k].value, '--', k); assert.ok(z[k].dim); }
-  assert.equal(z.queue.value, '2'); assert.equal(z.queue.sub, '0 of 2 read by blocks');
+  for (const k of ['gas', 'gasSpend', 'proofs']) { assert.equal(z[k].value, '--', k); assert.ok(z[k].dim); }
+  assert.equal(z.legs.value, '2 of 2'); assert.equal(z.legs.sub, 'hash-based and SP1');
   assert.ok(clean(C.statTiles(C.statsOf([]))));
-  assert.equal(by(C.statTiles(C.statsOf([]), {})).queue.value, '--');                                  // queue unknown (the page is not reading the chain)
 
   const one = C.statsOf([row(1, 5000, { spends: 3, gas: 1_500_000 })]), t1 = C.statTiles(one, { height: 1, queued: 0, queueDone: 0, lastLanded: 5000 }), o = by(t1);
   assert.ok(clean(t1));
   assert.equal(o.blocks.value, '1'); assert.equal(o.blocks.since, 5000); assert.equal(o.blocks.sub, 'last block ');
   assert.equal(o.spends.value, '3'); assert.equal(o.spends.sub, 'avg 3, max 3 per block');
-  assert.equal(o.gap.value, 'n/a'); assert.equal(o.gap.sub, 'needs 2 blocks'); assert.ok(o.gap.dim);
+  assert.equal(o.legs.value, '2 of 2'); assert.equal(o.proofs.value, '2'); assert.equal(o.proofs.sub, 'two on Ethereum per block'); assert.ok(!o.legs.dim);
   assert.equal(o.gas.value, '1,500,000'); assert.equal(o.gas.sub, 'max 1,500,000'); assert.equal(o.gasSpend.value, '500,000'); assert.equal(o.gasSpend.sub, 'over 1 landing');
-  assert.equal(o.queue.value, '0');
   const noGas = by(C.statTiles(C.statsOf([row(1, 5000, { gas: null })]), {}));
   assert.equal(noGas.gas.value, 'n/a'); assert.equal(noGas.gasSpend.value, 'n/a'); assert.ok(clean(Object.values(noGas)));
 
@@ -241,8 +239,7 @@ test('statTiles: 0 blocks shows dashes, 1 block n/a for what needs two, several 
   assert.equal(m.blocks.value, '3'); assert.equal(m.spends.value, '9'); assert.equal(m.spends.sub, 'avg 3, max 5 per block');
   assert.equal(m.deposits.value, '4'); assert.equal(m.deposits.sub, 'avg 1.3 per block'); assert.equal(m.exits.sub, 'avg 0.3 per block');
   assert.equal(m.gap.value, '17m 30s'); assert.equal(m.gap.sub, 'avg 17m 30s');                 // gaps 900 and 1200
-  assert.equal(m.queue.value, '5'); assert.equal(m.queue.sub, '4 of 9 read by blocks');
-  assert.equal(by(C.statTiles(many, { height: 40, queued: 1, queueDone: 3 })).queue.value, '0');       // never negative
+  assert.equal(m.proofs.value, '6'); assert.equal(m.proofs.sub, 'two on Ethereum per block');       // two verifiers per landed block
   assert.equal(by(C.statTiles(many, { height: 40 })).blocks.value, '40');                              // the chain's own count when more blocks landed than were read
 });
 
@@ -281,12 +278,12 @@ test('demo data takes a block count (0, 1, several) and its stats and tiles come
   assert.equal(C.totals(d.rows).spends, C.statsOf(d.rows).spends);
 });
 
-test('the page never calls a landing chain slow; a long gap reads as waiting, calmly', () => {
+test('the page never calls a landing chain slow or stalled: a long gap is just LIVE', () => {
   assert.equal(C.shownState('slow'), 'ok');
   assert.equal(C.shownState('ok'), 'ok');
-  assert.equal(C.shownState('stalled'), 'stalled');
+  assert.equal(C.shownState('stalled'), 'ok');
   assert.equal(C.pillState({ state: 'slow', age: 4000 }), 'ok');
-  assert.equal(C.pillState({ state: 'stalled', age: 9000 }), 'quiet');
+  assert.equal(C.pillState({ state: 'stalled', age: 9000 }), 'ok');
   assert.equal(C.pillState({ state: 'idle', age: null }), 'soon');
   assert.equal(C.pillState(null), 'soon');
   for (const t of [...Object.values(C.BADGE_TEXT), ...Object.values(C.PILL_TEXT)]) assert.ok(!/slow|stall|fail|down/i.test(t), t);
