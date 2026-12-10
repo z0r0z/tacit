@@ -158,7 +158,7 @@ function badges(d) {
 
 function how() {
   const h = el('div', 'sft-how');
-  for (const [t, p] of [['Quantum-resistant proofs', 'Every block is proved with hash functions alone: no elliptic curves and no known quantum attack. Memos pair ML-KEM-768 with secp256k1.'], ['Verified twice', 'SP1 independently re-checks every block. Both proofs must accept before it lands on Ethereum.'], ['Your exit is yours', 'Anyone can force an exit in and walk out by note. No operator needed.']]) { const c = el('div'); c.append(el('b', null, t), el('p', null, p)); h.append(c); }
+  for (const [t, p] of [['Quantum-resistant core', 'Every block carries a hash-based STARK proof: no elliptic curves and no known quantum attack. Memos pair ML-KEM-768 with secp256k1.'], ['Two independent proofs', 'A second zkVM, SP1, proves the same block. Both must verify on Ethereum before it lands, so a quantum computer alone cannot forge one.'], ['Your exit is yours', 'Anyone can force an exit in and walk out by note. No operator needed.']]) { const c = el('div'); c.append(el('b', null, t), el('p', null, p)); h.append(c); }
   return h;
 }
 
