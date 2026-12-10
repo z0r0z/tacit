@@ -57,10 +57,15 @@ were stated wrongly. The sections below say which, and what we checked in our ow
   grinding at half credit, 131.00 / 128.02. The corrected figures are **142.01 / 141.01** and **128.01 / 127.01**, and the earlier
   ones are superseded. Under no grinding credit the batching row is 114.01 raw (8-column union), or 117.01 raw in the interleaved
   form of Jo26, which is a lead we have not checked. "Half credit for grinding" is an accounting convention, not a theorem.
-- **Where we are with no grinding credit.** Today's weakest component is about **101.5 raw bits** (the compress root and step 4,
-  fold step 3.1), which is about b = 43 in the reviewers' `T = 2b + 16` convention. A schedule for b = 48 (T = 112 on every query
-  and fold term) is in progress on branch `p2-rounds-620-optA`; it is not merged and not yet reflected in any key or verifier. A
-  target of b = 64 cannot be reached at degree 5 whatever the query count, so it needs a larger extension.
+- **Where we are with no grinding credit.** In the pinned build (`df22272f0`, see `contracts/starfish/programs/pins.json`) every
+  query phase and every folding step of the compact schedule is solved to at least **112 raw bits** with no grinding credit, which
+  is b = 48 in the reviewers' `T = 2b + 16` convention. The batching term at the 544-stripe cap is also above 112 raw before any
+  grind, and the final mix is 119.52 raw bits. Unit tests in `crates/pcs/src/whir/zk.rs` hold these in place
+  (`the_zk_compact_schedule_is_at_the_zero_credit_floor`, `the_batching_term_is_sized_for_the_stripe_cap`,
+  `the_final_mix_meets_the_target`). The weakest component of about 101.5 raw bits (b = 43) belongs to the build the reviewers
+  first read. Summed over a whole proof family the figure is still just under 112 (the sums in the list above), and four
+  interface terms are not yet charged. A target of b = 64 cannot be reached at degree 5 whatever the query count, so it needs a
+  larger extension.
 - **Privacy.** Local masking lemmas are proved: seeded row openings, a full-rank sumcheck mask, and the out-of-domain pads. The
   pad-rank failure bound is about 2^-149 under independent ideal randomness. The real prover does not use ideal randomness: it
   expands 256-bit seeds (`random_cells` in `crates/pcs/src/whir/zk.rs` fills each block from `StdRng::from_seed`, seeds from
@@ -68,12 +73,12 @@ were stated wrongly. The sections below say which, and what we checked in our ow
   remain. What a leader sees is each spend's public values only: root, nullifiers, output leaves, memos, asset and the deposit,
   exit and fee values (`PV_DEP`, `PV_EXIT`, `PV_FEE` in `spend/src/lib.rs`); the private note values stay inside the proof. A
   forced spend posted to Ethereum is fully public.
-- **Two soundness holes were found and are fixed on branch `p2-rounds-620-zkfix`** (not in the Ziren branch the reviewers read):
-  F1, a blind direction when the private wrapper's auxiliary table fills a power-of-two cube, closed by an extra pad row
-  (`zk_stages_unchecked`, `is_power_of_two` check); F2, the last private mixing step, which had been budgeted at a single 1/|K|,
-  now has a 23-bit grind before the last challenge (`ZK_FINAL_MIX_POW_BITS`). That grind gives no credit under a zero-credit
-  convention: the mixing step is 107.66 raw bits, which is still not the weakest step-3 term (102.55). The pinned program
-  keys in this repository come from the earlier build, so they have to be regenerated from that branch at the release build.
+- **Two soundness holes were found and are fixed in the pinned build:** F1, a blind direction when the private wrapper's
+  auxiliary table fills a power-of-two cube, closed by an extra pad row (`zk_stages_unchecked`, `is_power_of_two` check); F2, the
+  last private mixing step, which had been budgeted at a single 1/|K|, now has a 14-bit grind before the last challenge
+  (`ZK_FINAL_MIX_POW_BITS`). The final mix is 119.52 raw bits before that grind and meets the 129.5 credited target with it, so
+  the grind is not what carries it past the 112 raw floor. The program keys in this repository come from that build
+  (`contracts/starfish/programs/pins.json`).
 
 ## Scope of any post-quantum statement
 

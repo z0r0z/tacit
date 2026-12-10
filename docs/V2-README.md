@@ -629,14 +629,13 @@ Exact limits:
     the claim that recursion depth adds no growth is unsupported (A2).
 - The Q6 final stage, corrected: union 128.01 / 127.01 bits (weakest / union) with grinding at half credit, and 142.01 / 141.01 at
   full credit; the earlier scripts' 131.00 / 128.02 and 145.00 / 142.02 are superseded. The Jo26 form of the batching row is 117.01
-  raw. With no grinding credit the weakest component today is about 101.5 raw bits (about b = 43 in the reviewers' `T = 2b + 16`
-  convention); a b = 48 schedule (T = 112) is in progress on `p2-rounds-620-optA` and is not part of the pinned build.
+  raw. In the pinned build every query phase and folding step of the compact schedule is solved to at least 112 raw bits with no
+  grinding credit (b = 48 in the reviewers' `T = 2b + 16` convention); an earlier build's weakest component was about 101.5 raw bits.
   Half credit for grinding is a convention, not a theorem.
 - Privacy of the private wrapper: local masking lemmas are proved, but the real prover expands 256-bit RNG seeds, so a quantum
   pseudorandom-generator assumption and a commitment and programmed-oracle simulation argument remain.
-- Two soundness findings (a power-of-two auxiliary-table blind direction, and the last mixing challenge's budget) are fixed on
-  `p2-rounds-620-zkfix` (a power-of-two pad row; a 23-bit grind before the last challenge, which earns no credit under a zero-credit
-  convention). The pinned program keys predate them.
+- Two soundness findings (a power-of-two auxiliary-table blind direction, and the last mixing challenge's budget) are fixed in the
+  pinned build (a power-of-two pad row; a 14-bit grind before the last challenge, with the final mix itself at 119.52 raw bits).
 - The spend proofs: 113 proven (DKT26, grinding counted), 96.6 proven (BCIKS20), 128 conjectured. These are classical figures from Plonky3's
   calculator. A quantum figure for the spend proof was not recorded.
 - Poseidon2 has no known attack at the standard round counts.

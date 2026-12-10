@@ -155,8 +155,9 @@ context. Its key derivation decides which secret each exodus `bind` reveals.
   half-credit figure is about 128, not above it; the union figure was not recomputed). Two independent reviews corrected the batching row: the earlier figures 145.00 / 142.02 and
   131.00 / 128.02 that `fv/ziren/params.py` prints are superseded (the script is unchanged; `--quantum` is the half-credit
   accounting). Half credit for grinding is a convention, not a theorem. 128 is a per-component accounting target, not an end-to-end block-proof level: the Ziren security section (`docs/paper/sections/065_security.tex` in the fork) states a per-component error target of 2^-128 and derives a lower composite level for a recursion tree, about 123 bits from the hash-collision term alone, under further assumptions. With no grinding credit the batching row is 114.01 raw
-  (8-column union), or 117.01 in the Jo26 form (a lead, not checked by us), and the weakest component of the whole stack today is
-  about 101.5 raw (the compress root and step 4). A b = 48 schedule (112 raw) is in progress on `p2-rounds-620-optA`. The previous
+  (8-column union), or 117.01 in the Jo26 form (a lead, not checked by us), and in the pinned build every query phase and folding step of
+  the compact schedule is solved to at least 112 raw with no grinding credit (b = 48; an earlier build's weakest component was about
+  101.5 raw). The previous
   default schedule measured 127.15 and 113.65 in the old accounting. See `docs/QUANTUM-STATUS.md`. The verifier is regenerated with Q6 and 30-round Poseidon2 (`params.py` as shipped prints weakest
   component 145.00 bits, union of 27 components 142.02; with the batching row corrected, about 141.99 for the weakest component). On local Anvil with the transaction cap enforced it accepts a complete real
   Ziren shrink proof in three transactions: `begin` 11,641,140, `step0` 2,960,100, `step1` 5,350,041, **19,951,281 gas in total**,
@@ -297,8 +298,8 @@ words 12, 13, 14 and 17) are in [`docs/TACITBLOCKS-V2.md`](TACITBLOCKS-V2.md), s
   with its query shifts, factors of two and commutativity errors (A2, the "depth adds no growth" rule is unsupported); quantum
   Fiat-Shamir for the duplex; a PRG hybrid for the masks (the prover expands 256-bit seeds in `random_cells`, `crates/pcs/src/whir/zk.rs`);
   a joint model for the one shared permutation; a census of nodes, rounds and queries; binding regenerated artifacts to the intended
-  application key. Fixed on `p2-rounds-620-zkfix` (not in the pinned build): a power-of-two auxiliary-table blind direction (F1)
-  and the last mixing challenge's budget, now a 23-bit grind that earns no credit under a zero-credit convention (F2).
+  application key. Fixed in the pinned build: a power-of-two auxiliary-table blind direction (F1)
+  and the last mixing challenge's budget, now a 14-bit grind before the challenge, with the final mix itself at 119.52 raw bits (F2).
 
 ## 5. Known issues and accepted decisions
 
