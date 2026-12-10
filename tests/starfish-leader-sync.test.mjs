@@ -14,6 +14,8 @@ const SRC = process.env.LEADER_SRC || here('../starfish-leader/leader.mjs');
 const src = readFileSync(SRC, 'utf8');
 const cut = (name) => { const a = src.indexOf(`async function ${name}(`); assert.ok(a >= 0, `leader.mjs has no ${name}()`); const b = src.indexOf('\n}\n', a); return src.slice(a, b + 3); };
 const href = (p) => pathToFileURL(here(p)).href;
+// the hand-over of queue entries in requests the node takes (an older copy of the leader has none: it posts them all at once)
+const postQueued = src.includes('async function postQueued(') ? `const QUEUED_BODY = ${src.match(/const QUEUED_BODY = ([0-9_]+)/)[1]};\n${cut('postQueued')}` : '';
 
 const modPath = join(mkdtempSync(join(tmpdir(), 'leader-sync-')), 'sync.mjs');
 writeFileSync(modPath, `
@@ -32,7 +34,11 @@ const rpc = { call: async (m, p) => {
   throw new Error('rpc ' + m);
 } };
 async function node(method, path, body) {
-  if (path === '/queued') { if (world.queuedFails > 0) { world.queuedFails--; throw new Error('/queued: 503'); } world.calls.queued.push(body.entries.map((e) => e.index)); return {}; }
+  if (path === '/queued') {
+    world.calls.queuedTries = (world.calls.queuedTries || 0) + 1;
+    if (JSON.stringify(body).length > 1 << 20) throw new Error('/queued: too large');   // the node's body limit (MAX_BODY, 1 MiB)
+    if (world.queuedFailOn === world.calls.queuedTries) throw new Error('/queued: 503');
+    if (world.queuedFails > 0) { world.queuedFails--; throw new Error('/queued: 503'); } world.calls.queued.push(body.entries.map((e) => e.index)); return {}; }
   if (path === '/reset') { world.calls.reset++; return {}; }
   throw new Error('node ' + path);
 }
@@ -47,11 +53,13 @@ const publishedLand = () => null, readLand = async () => ({ publicValues: '0x', 
 const landedInNode = async (height) => { world.calls.landed++; nodeHeight = height; };
 ${cut('logs')}
 ${cut('follow')}
+${postQueued}
 ${cut('sync')}
 ${cut('resync')}
 export const api = { sync, resync, forced: () => [...forced.keys()], syncedTo: () => syncedTo, nodeHeight: () => nodeHeight, handled: () => handled.size };
 const w = (n) => '0x' + BigInt(n).toString(16).padStart(64, '0');
 export const forcedLog = (block, idx, index, hash = w(0xabc)) => ({ address: BLOCKS, blockNumber: '0x' + block.toString(16), logIndex: '0x' + idx.toString(16), blockHash: hash, transactionHash: w(block * 1000 + idx), topics: [T_FORCED, w(index), w(0xabc)], data: hexOf(encode(['bytes'], ['0x' + 'ee'.repeat(40)])) });
+export const forcedBig = (block, idx, index, size) => ({ ...forcedLog(block, idx, index), data: hexOf(encode(['bytes'], ['0x' + 'ee'.repeat(size)])) });
 export const landedLog = (block, idx, height) => ({ address: BLOCKS, blockNumber: '0x' + block.toString(16), logIndex: '0x' + idx.toString(16), blockHash: w(0xabc), transactionHash: w(block * 1000 + idx), topics: [T_LANDED, w(height), w(0xabc)], data: hexOf(concatBytes(bytesOf(w(1)), bytesOf(w(2)), bytesOf(w(3)))) });
 export const brokenLog = (block, idx, index) => ({ ...forcedLog(block, idx, index), data: '0x12' });
 `);
@@ -108,4 +116,27 @@ const quiet = async (f) => { try { await f(); return null; } catch (e) { return 
   await api.sync();
   assert.ok(world.calls.queued.flat().includes(8), 'E: the entry of the new block was skipped for the old one at the same position');
 }
-console.log('ok: the leader log sync (A to E)');
+// F: entries posted in one Ethereum block that together pass the node's 1 MiB body limit reach the node in several requests (five of the contract's
+// largest entries, and eight of half that), and the leader does not stall on them
+for (const [tag, count, size] of [['F5', 5, 126_976], ['F8', 8, 65_536], ['F12', 12, 126_976]]) {
+  const { world, api, forcedBig } = await fresh(tag);
+  for (let i = 0; i < count; i++) world.logs.push(forcedBig(90, i, i, size));
+  for (let i = 0; i < 3; i++) { world.head += 1; await quiet(api.sync); }
+  const got = new Set(world.calls.queued.flat());
+  for (let i = 0; i < count; i++) assert.ok(got.has(i), `${tag}: entry ${i} never reached the node (the request was over its body limit)`);
+  assert.ok(world.calls.queued.every((r) => r.length >= 1), `${tag}: an empty request`);
+  assert.ok(api.syncedTo() >= 100, `${tag}: the cursor never moved past the entries`);
+}
+// G: when the second of several requests fails once, the entries of the first are not handed over again, the rest are on a later pass
+{
+  const { world, api, forcedBig } = await fresh('G');
+  for (let i = 0; i < 6; i++) world.logs.push(forcedBig(90, i, i, 126_976));
+  world.queuedFailOn = 2;
+  await quiet(api.sync);
+  const first = world.calls.queued.flat();
+  assert.ok(first.length >= 1 && first.length < 6, 'G: the first pass took none or all of the entries');
+  for (let i = 0; i < 3; i++) { world.head += 1; await quiet(api.sync); }
+  const all = world.calls.queued.flat();
+  for (let i = 0; i < 6; i++) assert.equal(all.filter((x) => x === i).length, 1, `G: entry ${i} reached the node ${all.filter((x) => x === i).length} times`);
+}
+console.log('ok: the leader log sync (A to G)');

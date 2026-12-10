@@ -290,6 +290,22 @@ async function confirmDeposits(head) {
   if (fed.length) await node('POST', '/deposited', { deposits: fed });
 }
 
+/// Gives the node queue entries in requests it takes. The node refuses a request body over 1 MiB, and one entry is up to twice MAX_FORCED_LEN bytes
+/// as hex, so a handful of big entries posted in one Ethereum block make a request it never takes: the leader would send the same one every pass
+/// and the node would never know the entries. Entries go oldest first, a request of at most QUEUED_BODY characters (one entry at least), and a
+/// request the node refuses stops the rest. Returns how many entries from the first the node took, and the error that stopped the others.
+const QUEUED_BODY = 700_000;
+async function postQueued(entries) {
+  let took = 0;
+  while (took < entries.length) {
+    let n = 0, size = 0;
+    while (took + n < entries.length && (n === 0 || size + entries[took + n].payload.length + 200 <= QUEUED_BODY)) { size += entries[took + n].payload.length + 200; n++; }
+    try { await node('POST', '/queued', { entries: entries.slice(took, took + n) }); } catch (error) { return { took, error }; }
+    took += n;
+  }
+  return { took, error: null };
+}
+
 /// Reads what happened on the contract since the last look: blocks landed, the queue's entries, the deposits made.
 async function sync() {
   // LOG_LAG_BLOCKS behind the head: a public endpoint answers from several nodes, and the logs of the newest blocks may not be on all of them
@@ -341,9 +357,12 @@ async function sync() {
       }
     }
     if (entries.length) {
-      try { await node('POST', '/queued', { entries }); for (const [id, b] of taken) handled.set(id, b); } catch (e) {
+      // the entries the node took are handled; the ones after a request it refused stay unhandled, and the next pass hands them over again
+      const { took, error } = await postQueued(entries);
+      for (let i = 0; i < took; i++) handled.set(taken[i][0], taken[i][1]);
+      if (error) {
         unread = true;
-        if (Date.now() - unreadAt > 60_000) { unreadAt = Date.now(); log({ queuedNotTaken: entries.length, error: said(e) }); }
+        if (Date.now() - unreadAt > 60_000) { unreadAt = Date.now(); log({ queuedNotTaken: entries.length - took, error: said(error) }); }
       }
     }
     // the cursor stays where it was while a log is unhandled: the next pass reads the window again and takes what is left
@@ -420,7 +439,7 @@ async function followed(f) {
   }
   if (entries.length !== [...held.keys()].filter((i) => i < queued).length) return false;
   for (const e of entries) forced.set(e.index, { payload: e.payload, by: e.by });
-  if (entries.length) await node('POST', '/queued', { entries });
+  if (entries.length) { const { error } = await postQueued(entries); if (error) throw error; }
   for (const [k, at] of [...(f.young || []), ...(f.deposits || []).map(([k]) => [k, 0])]) if (String(k).includes(':')) young.set(k, at);
   return true;
 }
