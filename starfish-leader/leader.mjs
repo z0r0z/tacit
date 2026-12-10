@@ -97,7 +97,7 @@ import { archiveEntry, loadArchive } from './archive.mjs';
 import { exitsIn, movesIn, splitKey } from './exits.mjs';
 import { proveBoth, zirenLand, zirenDigest, stopAll, proverEnv } from './provers.mjs';
 import { settle, twoStep, readCalls, zirenVerified, fitsMempool, settlementGas, TX_GAS_CAP } from './ziren.mjs';
-import { feeTerms, quote, blockReady, landCover, payoutGas, worthWei, blockCostWei, blockPays, subsidyLedger } from './fees.mjs';
+import { feeTerms, quote, blockReady, landCover, payoutGas, worthWei, blockCostWei, blockPays, subsidyLedger, shortfallAccount } from './fees.mjs';
 import { makeRegistrar } from './registry.mjs';
 import { readLogs, mayGiveUp, allBehind } from './reads.mjs';
 import { makeSeatTaker } from './seat.mjs';
@@ -150,6 +150,12 @@ const SUBSIDY_FILE = join(ARCHIVE, 'subsidy.json');
 const ledger = subsidyLedger(undefined, {
   load: () => (existsSync(SUBSIDY_FILE) ? JSON.parse(readFileSync(SUBSIDY_FILE, 'utf8')) : []),
   save: (rows) => { mkdirSync(ARCHIVE, { recursive: true }); writeFileSync(`${SUBSIDY_FILE}.tmp`, JSON.stringify(rows)); renameSync(`${SUBSIDY_FILE}.tmp`, SUBSIDY_FILE); },
+});
+// (a block that carries no spend and is built only for a due queue entry is the chain's own cost, kept apart: shortfallAccount in fees.mjs)
+const FORCED_FILE = join(ARCHIVE, 'subsidy-forced.json');
+const forcedLedger = subsidyLedger(undefined, {
+  load: () => (existsSync(FORCED_FILE) ? JSON.parse(readFileSync(FORCED_FILE, 'utf8')) : []),
+  save: (rows) => { mkdirSync(ARCHIVE, { recursive: true }); writeFileSync(`${FORCED_FILE}.tmp`, JSON.stringify(rows)); renameSync(`${FORCED_FILE}.tmp`, FORCED_FILE); },
 });
 const PAUSE_FILE = env.PAUSE_FILE || join(ARCHIVE, 'PAUSE');
 const isPaused = () => env.LEADER_PAUSED === '1' || existsSync(PAUSE_FILE);
@@ -765,7 +771,10 @@ async function step() {
   log({ proven: height });
   // (the settlement calls are read now: a later proving at this height writes its own in their place)
   const calls = ZIREN_LAND === 'builtin' && active[0] ? settlement(height, proofs[0], zirenDigest(pv)) : null;
-  ledger.record(Date.now(), verdict.shortfall);
+  if (shortfallAccount({ due, spends: ready }) === 'forced') {
+    forcedLedger.record(Date.now(), verdict.shortfall);
+    log({ forcedOnlyBlock: height, shortfall: String(verdict.shortfall), today: String(forcedLedger.spent(Date.now())) });
+  } else ledger.record(Date.now(), verdict.shortfall);
   held = { height, pv, built, proofs, passedOver, now, calls, progress: { outs: [], mined: 0 }, failed: 0 };
   return landHeld();
 }

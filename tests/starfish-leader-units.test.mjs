@@ -11,7 +11,7 @@ import { sha256, concatBytes } from '../dapp/vendor/tacit-deps.min.js';
 import { ABI, decodeLand, readLand, landCalldata, landRefusal, stuckAt, capsOf, landInputFromTrace, callTraceFromParity, listsMatch, listHash, memoHash, calldata, calldataOf, returned, encode, decode, eventArgs, topic, errorName, hexOf, bytesOf, wordOf } from '../starfish-leader/abi.mjs';
 import { archiveEntry, loadArchive } from '../starfish-leader/archive.mjs';
 import { exitsIn, movesIn, splitKey } from '../starfish-leader/exits.mjs';
-import { feeTerms, quote, blockReady, landCover, payoutGas, worthWei, blockCostWei, blockPays, subsidyLedger } from '../starfish-leader/fees.mjs';
+import { feeTerms, quote, blockReady, landCover, payoutGas, worthWei, blockCostWei, blockPays, subsidyLedger, shortfallAccount } from '../starfish-leader/fees.mjs';
 import { fill, proveBoth, zirenLand, zirenDigest, proverEnv } from '../starfish-leader/provers.mjs';
 import { settle, twoStep, readCalls, zirenVerified, fitsMempool, settlementGas, MEMPOOL_TX_BYTES, TX_ENVELOPE_BYTES, TX_GAS_CAP } from '../starfish-leader/ziren.mjs';
 import { execFileSync } from 'node:child_process';
@@ -586,4 +586,19 @@ writeFileSync(join(dir, 'done'), '');
   assert.ok(payoutGas(32_103, o) >= 56_114, 'the floor covers what the first payout needed');
 }
 
+// a block with no spend, built only for a due queue entry, is not charged to the daily subsidy spends are admitted against: entries posted to use the
+// budget up cannot close it to users; a block that carries a spend is charged as before, due entry or not
+assert.equal(shortfallAccount({ due: true, spends: 0 }), 'forced');
+assert.equal(shortfallAccount({ due: true, spends: undefined }), 'forced');
+assert.equal(shortfallAccount({ due: true, spends: 3 }), 'users', 'a block that takes spends is theirs, with the entry in it');
+assert.equal(shortfallAccount({ due: false, spends: 2 }), 'users');
+assert.equal(shortfallAccount({ due: false, spends: 0 }), 'users', 'nothing due, nothing waiting: not a block that is built at all, and never a forced one');
+{
+  const users = subsidyLedger(86_400_000), forced = subsidyLedger(86_400_000), now = Date.now(), cost = 20_000_000n * 300_000_000n;
+  // sixteen junk entries a day, each served by a block of its own: the users' budget is untouched, the forced ledger shows the day's cost
+  for (let i = 0; i < 16; i++) (shortfallAccount({ due: true, spends: 0 }) === 'forced' ? forced : users).record(now, cost);
+  assert.equal(users.spent(now), 0n);
+  assert.equal(forced.spent(now), cost * 16n);
+  assert.equal(blockPays({ worth: 1000n, cost, spent: users.spent(now), budget: cost * 2n }).ok, true, 'the next small spend is still admitted');
+}
 console.log('starfish leader units: all passed');

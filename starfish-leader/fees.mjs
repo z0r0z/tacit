@@ -134,6 +134,11 @@ export function subsidyLedger(windowMs = 86_400_000, store = null) {
   };
 }
 
+/// Whose account a built block's shortfall goes to: 'users' (the daily subsidy that tips are measured against) or 'forced'. A block that carries no spend
+/// and is built only because a queue entry is due is the cost of the chain serving its own rules: anyone may post such an entry for the gas of the
+/// post alone, so it is kept in a ledger of its own and cannot use up the budget that spends are admitted against.
+export const shortfallAccount = ({ due, spends }) => (due && !(Number(spends) > 0) ? 'forced' : 'users');
+
 /// Whether the leader builds a block it must pay to land: { ok, why?, shortfall } (wei). `worth` is what the tips of the block's spends are worth to
 /// it, `cost` what landing costs (blockCostWei). A block whose tips cover its cost is always built. One that does not draws on the daily
 /// subsidy `budget` (wei, null for no limit): it is built while what the window has spent plus its shortfall stays within the budget. `forced`
