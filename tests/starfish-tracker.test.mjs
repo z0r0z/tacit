@@ -322,12 +322,14 @@ test('deposit yield: how far a share has risen from 1, from the pool and share c
 test('the proof notes keep each claim to its own proof: hash-based core, SP1 as the second, both required, notes that can move on', () => {
   const html = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
   const pillars = html.match(/<section class="pillars"[\s\S]*?<\/section>/)[0];
-  assert.ok(/Every block carries a hash-based STARK proof/.test(pillars));
-  assert.ok(/Memos pair ML-KEM-768 with secp256k1 to resist harvest-now-decrypt-later: reading one takes breaking both/.test(pillars));
-  assert.ok(/A second zkVM, SP1, proves the same block, and both proofs must verify on Ethereum before it lands/.test(pillars));
+  assert.ok(/Every block is proved with hash-based STARKs: no elliptic curves and no known quantum attack/.test(pillars));
+  assert.ok(/Memos pair ML-KEM-768 with secp256k1, so recording one today to decrypt later takes breaking both/.test(pillars));
+  assert.ok(/SP1 proves every block a second time, on a different zkVM, and both proofs must verify on Ethereum before it lands/.test(pillars));
   assert.ok(/A quantum computer that breaks SP1's elliptic-curve proof still faces the hash-based one/.test(pillars));
-  assert.ok(/A chain can retire to a successor with new cryptography\. Notes move across in one spend that shows only each asset's total/.test(pillars));
-  assert.ok(/Anyone can force an exit in and walk out by note\. No operator needed\./.test(pillars));
+  assert.ok(/<h2>Regenerative by design<\/h2>/.test(pillars));
+  assert.ok(/A chain can retire to a successor with new cryptography, the way a starfish regrows an arm\. Notes move across in one spend that shows only each asset's total/.test(pillars));
+  assert.ok(/Post an exit straight to Ethereum and every block must take it in order\. If a chain ever stops serving its users, anyone can open the exodus and each note withdraws on its own/.test(pillars));
+  assert.ok(!/exit in and walk out/.test(html));
   assert.ok(!/hash functions alone/.test(html));
   // the notes are static markup, drawn with the first paint, not by the tracker script
   assert.equal((pillars.match(/<article>/g) || []).length, 4);
@@ -350,7 +352,7 @@ test('the hero copy is short and says only what the contracts do', () => {
   const html = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
   const h1 = html.match(/<h1>(.*?)<\/h1>/)[1].replace(/<[^>]+>/g, ''), root = html.match(/<p class="root">(.*?)<\/p>/)[1];
   assert.equal(h1, 'Tacit Starfish is private, yield-bearing DeFi on Ethereum.');
-  assert.equal(root, 'Quantum-resistant hash-based STARKs, batched to be affordable on mainnet today, and built to evolve: notes move to a successor chain privately. Deposit ETH, TAC, DAI or wstETH and earn on every spend.');
+  assert.equal(root, 'Quantum-resistant hash-based STARKs, batched to be affordable on mainnet today. Deposit ETH, TAC, DAI or wstETH and earn on every spend. Regenerative by design: when cryptography moves on, notes move to a successor chain privately.');
   const desc = html.match(/<meta name="description" content="([^"]*)"/)[1], og = html.match(/<meta property="og:description" content="([^"]*)"/)[1];
   assert.equal(desc, og);
   assert.ok(desc.startsWith('Tacit Starfish is private, yield-bearing DeFi on Ethereum'));
