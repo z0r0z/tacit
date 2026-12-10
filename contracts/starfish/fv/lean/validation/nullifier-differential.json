@@ -1,0 +1,15 @@
+{
+  "source_commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+  "source_sha256": "174bf3066352aa8715a94134bfd969fc05be35a05f256c5c830405b99078ab55",
+  "source_cargo_lock_sha256": "fca10eda029ad318bb2df90b066173dadd35f78d278eee1b3f77f84345b7dd63",
+  "builder_sha256": "03e0736668a3b4dd9911556952b1e01198862b1f4653ff786e41bb99077c35b9",
+  "driver_sha256": "099390866f49a2a462a2738c384f76d9f2bd4f10546433bfbb2e4976a8cd80f5",
+  "corpus_sha256": "ace3c3ec3160e800d791af06d7436adbe5fa36f97baf25976c3b3c4e06221f28",
+  "cargo_lock_sha256": "1679b4c5ea8cdf08f2e36f9cf5d30109aa61989308059353419f4c00db68175e",
+  "cases": 768,
+  "accepted": 64,
+  "rejected": 704,
+  "mismatches": 0,
+  "cryptographic_oracle": "Actual SHA-256 compression via unchanged Rust h64; finite per-vector query tables",
+  "limitations": "finite differential check of nf_insert and rootOf; not full program refinement, hash security, or authenticated-opening proof"
+}

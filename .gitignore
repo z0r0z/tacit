@@ -89,6 +89,13 @@ cache/
 tests/.airdrop/
 out/
 contracts/sp1/confidential/harnesses/target/
+contracts/starfish/block/target/
+contracts/starfish/circuit/target/
+contracts/starfish/spend/target/
+contracts/starfish/wallet/target/
+contracts/starfish/node/target/
+contracts/starfish/ziren-block/verify/target/
+contracts/starfish/sp1-block/verify/target/
 contracts/sp1/confidential/dist/
 
 # One-off local scratch (never part of the repo)
@@ -108,3 +115,10 @@ tools/.live-check-*.json
 fastbridge-lp/config.json
 fastbridge-lp/data/
 fastbridge-lp/data-*/
+contracts/starfish/bench/sp1-verify/program/target/
+contracts/starfish/bench/sp1-verify/script/target/
+contracts/starfish/sp1-block/program/target/
+contracts/starfish/sp1-block/host/target/
+contracts/starfish/vendor/p3-uni-stark/target/
+contracts/starfish/ziren-block/guest/target/
+contracts/starfish/ziren-block/host/target/

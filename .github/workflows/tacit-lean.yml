@@ -1,0 +1,88 @@
+name: Tacit V2 Lean round-four bridges
+
+on:
+  push:
+    paths:
+      - 'contracts/starfish/fv/lean/**'
+      - 'contracts/starfish/block/**'
+      - 'contracts/starfish/spend/**'
+      - 'contracts/starfish/vendor/p3-uni-stark/**'
+      - 'contracts/starfish/wallet/src/**'
+      - 'contracts/starfish/src/TacitBlocksV2.sol'
+      - 'contracts/starfish/src/TacitV2Hasher.sol'
+      - 'contracts/starfish/programs/pins.json'
+      - 'contracts/starfish/programs/pins.sh'
+      - 'contracts/starfish/programs/check-entry-code.py'
+      - 'contracts/starfish/programs/check-binding.py'
+      - 'contracts/starfish/programs/ziren-entry.sh'
+      - 'contracts/starfish/fv/ziren/frontrun.py'
+      - 'contracts/starfish/test/fixtures/ziren-streaming-entry.hex'
+      - 'docs/QUANTUM-STATUS.md'
+      - 'contracts/starfish/src/ZirenBlockVerifier.sol'
+      - 'contracts/starfish/src/zk/**'
+      - 'contracts/starfish/fv/ziren/params.py'
+      - 'contracts/starfish/fv/s1/balance.rs'
+      - 'contracts/starfish/fv/halmos/TacitBlocksV2HalmosC.t.sol'
+      - 'contracts/starfish/fv/RESULTS.md'
+      - '.github/workflows/tacit-lean.yml'
+  pull_request:
+    paths:
+      - 'contracts/starfish/fv/lean/**'
+      - 'contracts/starfish/block/**'
+      - 'contracts/starfish/spend/**'
+      - 'contracts/starfish/vendor/p3-uni-stark/**'
+      - 'contracts/starfish/wallet/src/**'
+      - 'contracts/starfish/src/TacitBlocksV2.sol'
+      - 'contracts/starfish/src/TacitV2Hasher.sol'
+      - 'contracts/starfish/programs/pins.json'
+      - 'contracts/starfish/programs/pins.sh'
+      - 'contracts/starfish/programs/check-entry-code.py'
+      - 'contracts/starfish/programs/check-binding.py'
+      - 'contracts/starfish/programs/ziren-entry.sh'
+      - 'contracts/starfish/fv/ziren/frontrun.py'
+      - 'contracts/starfish/test/fixtures/ziren-streaming-entry.hex'
+      - 'docs/QUANTUM-STATUS.md'
+      - 'contracts/starfish/src/ZirenBlockVerifier.sol'
+      - 'contracts/starfish/src/zk/**'
+      - 'contracts/starfish/fv/ziren/params.py'
+      - 'contracts/starfish/fv/s1/balance.rs'
+      - 'contracts/starfish/fv/halmos/TacitBlocksV2HalmosC.t.sol'
+      - 'contracts/starfish/fv/RESULTS.md'
+      - '.github/workflows/tacit-lean.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tacit-lean-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: contracts/starfish/fv/lean
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install pinned Lean launcher
+        run: |
+          mkdir -p "$RUNNER_TEMP/tacit-elan"
+          curl -fsSL https://github.com/leanprover/elan/releases/download/v4.1.2/elan-x86_64-unknown-linux-gnu.tar.gz -o "$RUNNER_TEMP/tacit-elan.tar.gz"
+          tar -xzf "$RUNNER_TEMP/tacit-elan.tar.gz" -C "$RUNNER_TEMP/tacit-elan"
+          "$RUNNER_TEMP/tacit-elan/elan-init" -y --no-modify-path --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Install pinned Rust compiler
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup override set 1.100.1
+      - name: Prepare pinned symbolic compiler inputs
+        run: python3 scripts/setup_symbolic.py
+      - name: Prepare pinned runtime hash checker
+        run: python3 scripts/setup_pin_checker.py
+      - name: Clean proofs, audit, source checks, comparisons and specification compilation
+        run: python3 scripts/validate.py --clean --fetch-external --solc "$PWD/.cache/tools/solc-0.8.39" --cast "$PWD/.cache/tools/cast-v1.10.1"

@@ -1,0 +1,472 @@
+import Tacit.CurrencySolvency
+
+/-!
+# Guarded financial entry projections and exodus liveness
+
+Tacit d26310b301a38dbaf3d936671218566ec77bcf45. Amounts in financial functions
+are BASE units; source u64 value units must be multiplied by UNIT first.
+`checkedGuards` denotes the remaining authenticated parsing/verifier/address
+predicates, not a proof that they hold. Each ordered land loop and its checked
+subtractions is executable here. None of the entry projections extracts EVM
+semantics, token code or hash authentication. Revert rollback is represented
+explicitly at the transaction boundary, and requires EVM semantic refinement.
+-/
+namespace Tacit.EntryPoints
+open Tacit.CurrencySolvency
+
+/-- Commit only a successful whole call; no partial state escapes a revert. -/
+def atomic (before : State) : Option State → State
+  | none => before
+  | some after => after
+
+theorem reverted_call_preserves_state (s : State) : atomic s none = s := rfl
+
+theorem committed_call_returns_state (s t : State) : atomic s (some t) = t := rfl
+
+/-- `transferOK` represents an exact successful physical transfer. The explicit
+cash bound is its natural-number debit precondition. Actual `_pay` provides it
+through supported token/ETH semantics; it is derived from solvency below. -/
+def withdrawCall (s : State) (amount : Nat) (addressOK transferOK : Bool) : Option State :=
+  if addressOK = true ∧ amount ≤ s.owed ∧ amount ≤ activeCash s ∧ transferOK = true
+  then some (withdraw s amount) else none
+
+def reclaimCall (s : State) (amount : Nat) (recordAndTimingOK transferOK : Bool) : Option State :=
+  if recordAndTimingOK = true ∧ amount ≤ s.pending ∧ amount ≤ activeCash s ∧ transferOK = true
+  then some (reclaim s amount) else none
+
+def depositCall (s : State) (amount : Nat) (checkedGuards exactReceipt : Bool) : Option State :=
+  if s.frozen = false ∧ checkedGuards = true ∧ exactReceipt = true
+  then some (deposit s amount) else none
+
+def forceCall (s : State) (checkedHeaderAndOwner : Bool) : Option State :=
+  if s.frozen = false ∧ checkedHeaderAndOwner = true then some s else none
+
+def switchCall (original replacement : Nat) (s : State) (creationOK : Bool) : Option State :=
+  if s.token = original ∧ s.pending = 0 ∧ replacement ≠ original ∧
+      s.books replacement = ({} : CashBook) ∧ creationOK = true
+  then some (switch s replacement) else none
+
+theorem withdrawCall_refines {original replacement : Nat} {s t : State}
+    {amount : Nat} {addressOK transferOK : Bool}
+    (h : withdrawCall s amount addressOK transferOK = some t) :
+    Step original replacement s (.withdraw amount) t := by
+  unfold withdrawCall at h
+  split at h
+  · rename_i hg
+    cases Option.some.inj h
+    exact Step.withdraw s amount hg.2.1 hg.2.2.1
+  · contradiction
+
+theorem reclaimCall_refines {original replacement : Nat} {s t : State}
+    {amount : Nat} {recordAndTimingOK transferOK : Bool}
+    (h : reclaimCall s amount recordAndTimingOK transferOK = some t) :
+    Step original replacement s (.reclaim amount) t := by
+  unfold reclaimCall at h
+  split at h
+  · rename_i hg
+    cases Option.some.inj h
+    exact Step.reclaim s amount hg.2.1 hg.2.2.1
+  · contradiction
+
+theorem depositCall_refines {original replacement : Nat} {s t : State}
+    {amount : Nat} {checkedGuards exactReceipt : Bool}
+    (h : depositCall s amount checkedGuards exactReceipt = some t) :
+    Step original replacement s (.deposit amount) t := by
+  unfold depositCall at h
+  split at h
+  · rename_i hg
+    cases Option.some.inj h
+    exact Step.deposit s amount hg.1
+  · contradiction
+
+theorem forceCall_refines {original replacement : Nat} {s t : State}
+    {checkedHeaderAndOwner : Bool} (h : forceCall s checkedHeaderAndOwner = some t) :
+    Step original replacement s .force t := by
+  unfold forceCall at h
+  split at h
+  · rename_i hg
+    cases Option.some.inj h
+    exact Step.force s hg.1
+  · contradiction
+
+theorem switchCall_refines {original replacement : Nat} {s t : State} {creationOK : Bool}
+    (h : switchCall original replacement s creationOK = some t) :
+    Step original replacement s .switchTac t := by
+  unfold switchCall at h
+  split at h
+  · rename_i hg
+    cases Option.some.inj h
+    exact Step.switchTac s hg.1 hg.2.1 hg.2.2.1 hg.2.2.2.1
+  · contradiction
+
+theorem failed_transfer_rolls_back (s : State) (amount : Nat) (guards : Bool) :
+    atomic s (withdrawCall s amount guards false) = s ∧
+    atomic s (reclaimCall s amount guards false) = s := by
+  simp [withdrawCall, reclaimCall, atomic]
+
+theorem rejected_receipt_rolls_back (s : State) (amount : Nat) (guards : Bool) :
+    atomic s (depositCall s amount guards false) = s := by
+  simp [depositCall, atomic]
+
+theorem solvent_withdraw_needs_no_extra_cash_guard (s : State) (amount : Nat)
+    (solvent : Solvent s) (credit : amount ≤ s.owed) :
+    withdrawCall s amount true true = some (withdraw s amount) := by
+  have cash := owed_is_payable s amount solvent credit
+  simp [withdrawCall, credit, cash]
+
+theorem solvent_reclaim_needs_no_extra_cash_guard (s : State) (amount : Nat)
+    (solvent : Solvent s) (pending : amount ≤ s.pending) :
+    reclaimCall s amount true true = some (reclaim s amount) := by
+  have cash := pending_is_refundable s amount solvent pending
+  simp [reclaimCall, pending, cash]
+
+/-- Source land's deposit loop, projected to one asset, in source order.
+The cap comparison is made after each incoming amount and before exits. -/
+def landInputs (cap : Nat) : State → List Nat → Option State
+  | s, [] => some s
+  | s, n :: ns =>
+    if n ≤ s.pending ∧ s.chain + n ≤ cap then landInputs cap (land s n) ns else none
+
+/-- Source exit and migration-total loops debit chain before adding credits. -/
+def creditMany : State → List Nat → Option State
+  | s, [] => some s
+  | s, n :: ns => if n ≤ s.chain then creditMany (credit s n) ns else none
+
+/-- The financial loop order of land: deposits, exits, migrations, then exact
+agreement with the final pool word. All other source checks are in checkedGuards. -/
+def landCall (s : State) (cap expectedPool : Nat) (deposits exits migrations : List Nat)
+    (checkedGuards : Bool) : Option State := do
+  if s.frozen = false ∧ checkedGuards = true then
+    let a ← landInputs cap s deposits
+    let b ← creditMany a exits
+    let c ← creditMany b migrations
+    if c.chain = expectedPool then some c else none
+  else none
+
+theorem execution_append {original replacement : Nat} {s m t : State}
+    {xs ys : List Event} (h1 : Execution original replacement s xs m)
+    (h2 : Execution original replacement m ys t) :
+    Execution original replacement s (xs ++ ys) t := by
+  induction h1 with
+  | nil => exact h2
+  | cons head tail ih => exact Execution.cons head (ih h2)
+
+theorem landInputs_refines {original replacement : Nat} (cap : Nat) (ns : List Nat)
+    {s t : State} (live : s.frozen = false) (h : landInputs cap s ns = some t) :
+    Execution original replacement s (ns.map Event.land) t ∧ t.frozen = false := by
+  induction ns generalizing s with
+  | nil =>
+    simp only [landInputs, Option.some.injEq] at h
+    cases h
+    exact ⟨Execution.nil _, live⟩
+  | cons n ns ih =>
+    simp only [landInputs] at h
+    split at h
+    · rename_i hg
+      obtain ⟨tail, stillLive⟩ := ih (s := land s n) (by simp [land, live]) h
+      exact ⟨Execution.cons (Step.land s n live hg.1) tail, stillLive⟩
+    · contradiction
+
+theorem creditMany_refines {original replacement : Nat} (ns : List Nat)
+    {s t : State} (live : s.frozen = false) (h : creditMany s ns = some t) :
+    Execution original replacement s (ns.map Event.credit) t ∧ t.frozen = false := by
+  induction ns generalizing s with
+  | nil =>
+    simp only [creditMany, Option.some.injEq] at h
+    cases h
+    exact ⟨Execution.nil _, live⟩
+  | cons n ns ih =>
+    simp only [creditMany] at h
+    split at h
+    · rename_i hg
+      obtain ⟨tail, stillLive⟩ := ih (s := credit s n) (by simp [credit, live]) h
+      exact ⟨Execution.cons (Step.credit s n live hg) tail, stillLive⟩
+    · contradiction
+
+theorem landCall_refines {original replacement : Nat} {s t : State}
+    {cap expectedPool : Nat} {deposits exits migrations : List Nat} {checkedGuards : Bool}
+    (h : landCall s cap expectedPool deposits exits migrations checkedGuards = some t) :
+    Execution original replacement s
+      (deposits.map Event.land ++ exits.map Event.credit ++ migrations.map Event.credit) t ∧
+    t.chain = expectedPool := by
+  unfold landCall at h
+  split at h
+  · rename_i hg
+    cases ha : landInputs cap s deposits with
+    | none => simp [ha] at h
+    | some a =>
+      cases hb : creditMany a exits with
+      | none => simp [ha, hb] at h
+      | some b =>
+        cases hc : creditMany b migrations with
+        | none => simp [ha, hb, hc] at h
+        | some c =>
+          simp [ha, hb, hc] at h
+          obtain ⟨hp, ht⟩ := h
+          cases ht
+          obtain ⟨ea, la⟩ := landInputs_refines (original := original) (replacement := replacement) cap deposits hg.1 ha
+          obtain ⟨eb, lb⟩ := creditMany_refines (original := original) (replacement := replacement) exits la hb
+          obtain ⟨ec, _⟩ := creditMany_refines (original := original) (replacement := replacement) migrations lb hc
+          exact ⟨execution_append (execution_append ea eb) ec, hp⟩
+  · contradiction
+
+theorem landCall_keeps_solvency {s t : State}
+    {cap expectedPool : Nat} {deposits exits migrations : List Nat} {checkedGuards : Bool}
+    (h : landCall s cap expectedPool deposits exits migrations checkedGuards = some t)
+    (solvent : Solvent s) : Solvent t := by
+  exact execution_preserves_solvency
+    (landCall_refines (original := 0) (replacement := 1) h).1 solvent
+
+theorem land_failure_rolls_back (s : State) (cap expectedPool : Nat)
+    (deposits exits migrations : List Nat) (checkedGuards : Bool)
+    (h : landCall s cap expectedPool deposits exits migrations checkedGuards = none) :
+    atomic s (landCall s cap expectedPool deposits exits migrations checkedGuards) = s := by
+  simp [h, atomic]
+
+/-- Accepted checked note units and actual freeze reserve jointly bound all
+exodus credits plus the pending/owed amounts protected at the freeze. -/
+theorem exodus_credits_keep_pending_and_owed (balance pendingUnits oldOwed pool rest : Nat)
+    (units : List Nat) (covered : pendingUnits * ContractRefinement.unit + oldOwed ≤ balance)
+    (accepted : ContractRefinement.takeUnits pool units = some rest) :
+    (units.map (ContractRefinement.payout pool
+      (ContractRefinement.freezeHeld balance pendingUnits oldOwed pool))).sum +
+      pendingUnits * ContractRefinement.unit + oldOwed ≤ balance := by
+  have aggregate := ContractRefinement.aggregate_exodus_le_held pool
+    (ContractRefinement.freezeHeld balance pendingUnits oldOwed pool) rest units accepted
+  have kept := ContractRefinement.freezeHeld_preserves_kept balance pendingUnits oldOwed pool covered
+  omega
+
+/-- Per-note checked source scaling derives the currency model's reserve
+premise; no paid<=reserve hypothesis is inserted at this interface. -/
+theorem scaled_note_refines {original replacement : Nat} (s : State)
+    (pool held units : Nat) (frozen : s.frozen = true)
+    (enough : units * ContractRefinement.unit ≤ s.chain)
+    (freezeBound : held ≤ pool * ContractRefinement.unit) :
+    Step original replacement s
+      (.exodus (units * ContractRefinement.unit) (ContractRefinement.payout pool held units))
+      (exodus s (units * ContractRefinement.unit) (ContractRefinement.payout pool held units)) := by
+  exact Step.exodus s _ _ frozen enough
+    (ContractRefinement.payout_le_reserved pool held units freezeBound)
+
+/-- Financial projection of one exodus note. `basicOK` is the source's asset,
+nonzero-value and position checks. `openingOK` is note membership plus the
+nullifier predecessor witness; it is deliberately not proved by arithmetic. -/
+structure ExitNote where
+  nullifier : Nat
+  shares : Nat
+  basicOK : Bool
+  openingOK : Bool
+  deriving Repr, DecidableEq
+
+structure ExitState where
+  ledger : State
+  exited : List Nat
+
+def noteUnits (pool shares virtual : Nat) (n : ExitNote) : Nat :=
+  n.shares * (pool + virtual) / (shares + virtual)
+
+/-- The latest source first validates basic fields, skips an already-exited
+nullifier, then checks its openings and debits the source quotient. -/
+def exitOne (pool shares virtual held : Nat) (s : ExitState) (n : ExitNote) :
+    Option (ExitState × Bool) :=
+  if n.basicOK = true then
+    if n.nullifier ∈ s.exited then some (s, false)
+    else
+      let units := noteUnits pool shares virtual n
+      if n.openingOK = true ∧ units * ContractRefinement.unit ≤ s.ledger.chain then
+        some (⟨exodus s.ledger (units * ContractRefinement.unit)
+          (ContractRefinement.payout pool held units), n.nullifier :: s.exited⟩, true)
+      else none
+  else none
+
+def exitNotes (pool shares virtual held : Nat) : ExitState → List ExitNote → Option (ExitState × Nat)
+  | s, [] => some (s, 0)
+  | s, n :: ns => do
+    let (a, didPay) ← exitOne pool shares virtual held s n
+    let (b, count) ← exitNotes pool shares virtual held a ns
+    some (b, count + if didPay then 1 else 0)
+
+def exitCall (pool shares virtual held : Nat) (s : ExitState) (ns : List ExitNote)
+    (bindingOK : Bool) : Option ExitState := do
+  if s.ledger.frozen = true ∧ bindingOK = true ∧ ns ≠ [] then
+    let (t, count) ← exitNotes pool shares virtual held s ns
+    if count = 0 then none else some t
+  else none
+
+def atomicExit (s : ExitState) : Option ExitState → ExitState
+  | none => s
+  | some t => t
+
+theorem exitOne_skips_already_exited (pool shares virtual held : Nat) (s : ExitState)
+    (n : ExitNote) (basic : n.basicOK = true) (seen : n.nullifier ∈ s.exited) :
+    exitOne pool shares virtual held s n = some (s, false) := by
+  simp [exitOne, basic, seen]
+
+theorem exitOne_financial_step {original replacement : Nat} (pool shares virtual held : Nat)
+    {s t : ExitState} {n : ExitNote} {didPay : Bool}
+    (h : exitOne pool shares virtual held s n = some (t, didPay))
+    (frozen : s.ledger.frozen = true) (bound : held ≤ pool * ContractRefinement.unit) :
+    ∃ event, Step original replacement s.ledger event t.ledger := by
+  unfold exitOne at h
+  split at h
+  · split at h
+    · have he := Option.some.inj h
+      have ht := congrArg Prod.fst he
+      cases ht
+      exact ⟨.other, Step.other s.ledger⟩
+    · dsimp only at h
+      split at h
+      · rename_i hg
+        have he := Option.some.inj h
+        have ht := congrArg Prod.fst he
+        cases ht
+        exact ⟨_, scaled_note_refines s.ledger pool held (noteUnits pool shares virtual n)
+          frozen hg.2 bound⟩
+      · contradiction
+  · contradiction
+
+theorem exitOne_marks_new_nullifier (pool shares virtual held : Nat) {s t : ExitState}
+    {n : ExitNote} (h : exitOne pool shares virtual held s n = some (t, true)) :
+    n.nullifier ∈ t.exited := by
+  unfold exitOne at h
+  split at h
+  · split at h
+    · simp at h
+    · dsimp only at h
+      split at h
+      · have ht := congrArg Prod.fst (Option.some.inj h)
+        cases ht
+        simp
+      · contradiction
+  · contradiction
+
+theorem exitOne_cannot_credit_same_nullifier_twice (pool shares virtual held : Nat)
+    {s t : ExitState} {n : ExitNote}
+    (first : exitOne pool shares virtual held s n = some (t, true))
+    (basic : n.basicOK = true) :
+    exitOne pool shares virtual held t n = some (t, false) := by
+  exact exitOne_skips_already_exited pool shares virtual held t n basic
+    (exitOne_marks_new_nullifier pool shares virtual held first)
+
+theorem exitNotes_refines {original replacement : Nat} (pool shares virtual held : Nat)
+    (ns : List ExitNote) {s t : ExitState} {count : Nat}
+    (h : exitNotes pool shares virtual held s ns = some (t, count))
+    (frozen : s.ledger.frozen = true) (bound : held ≤ pool * ContractRefinement.unit) :
+    ∃ events, Execution original replacement s.ledger events t.ledger := by
+  induction ns generalizing s t count with
+  | nil =>
+    simp only [exitNotes, Option.some.injEq, Prod.mk.injEq] at h
+    rw [← h.1]
+    exact ⟨[], Execution.nil _⟩
+  | cons n ns ih =>
+    unfold exitNotes at h
+    cases ha : exitOne pool shares virtual held s n with
+    | none => simp [ha] at h
+    | some a =>
+      rcases a with ⟨a, didPay⟩
+      cases hb : exitNotes pool shares virtual held a ns with
+      | none => simp [ha, hb] at h
+      | some b =>
+        rcases b with ⟨b, restCount⟩
+        simp [ha, hb] at h
+        obtain ⟨event, hs⟩ := exitOne_financial_step (original := original)
+          (replacement := replacement) pool shares virtual held ha frozen bound
+        have stillFrozen := freeze_is_permanent hs frozen
+        obtain ⟨events, tail⟩ := ih hb stillFrozen
+        have ht := h.1
+        cases ht
+        exact ⟨event :: events, Execution.cons hs tail⟩
+
+theorem exitCall_preserves_solvency (pool shares virtual held : Nat)
+    {s t : ExitState} {ns : List ExitNote} {bindingOK : Bool}
+    (h : exitCall pool shares virtual held s ns bindingOK = some t)
+    (bound : held ≤ pool * ContractRefinement.unit) (solvent : Solvent s.ledger) :
+    Solvent t.ledger := by
+  unfold exitCall at h
+  split at h
+  · rename_i hg
+    cases he : exitNotes pool shares virtual held s ns with
+    | none => simp [he] at h
+    | some p =>
+      rcases p with ⟨a, count⟩
+      simp [he] at h
+      obtain ⟨countNonzero, ht⟩ := h
+      cases ht
+      obtain ⟨events, trace⟩ := exitNotes_refines (original := 0) (replacement := 1)
+        pool shares virtual held ns he hg.1 bound
+      exact execution_preserves_solvency trace solvent
+  · contradiction
+
+theorem already_exited_notes_pay_nothing (pool shares virtual held : Nat) (s : ExitState)
+    (ns : List ExitNote)
+    (seen : ∀ n ∈ ns, n.basicOK = true ∧ n.nullifier ∈ s.exited) :
+    exitNotes pool shares virtual held s ns = some (s, 0) := by
+  induction ns with
+  | nil => rfl
+  | cons n ns ih =>
+    have hn := seen n (by simp)
+    have ht : ∀ n ∈ ns, n.basicOK = true ∧ n.nullifier ∈ s.exited := by
+      intro n h; exact seen n (by simp [h])
+    simp [exitNotes, exitOne_skips_already_exited pool shares virtual held s n hn.1 hn.2, ih ht]
+
+theorem all_duplicate_exit_batch_reverts (pool shares virtual held : Nat) (s : ExitState)
+    (ns : List ExitNote) (bindingOK : Bool)
+    (seen : ∀ n ∈ ns, n.basicOK = true ∧ n.nullifier ∈ s.exited) :
+    exitCall pool shares virtual held s ns bindingOK = none := by
+  simp [exitCall, already_exited_notes_pay_nothing pool shares virtual held s ns seen]
+
+theorem failed_exit_batch_rolls_back_nullifiers_and_books (s : ExitState) :
+    atomicExit s none = s := rfl
+
+structure Clocks where
+  lastLanded : Nat
+  queueDone : Nat
+  queued : Nat
+  firstQueuedAt : Nat
+  frozen : Bool
+  deriving Repr, DecidableEq
+
+def exodusAfter : Nat := 2592000
+
+def freezeEligible (s : Clocks) (now forceDelay : Nat) : Prop :=
+  s.frozen = false ∧ s.lastLanded + exodusAfter ≤ now ∧
+  s.queueDone < s.queued ∧ s.firstQueuedAt + forceDelay + exodusAfter ≤ now
+
+/-- Every successful landing, including a skip-only one, writes the current
+clock through the actual uint64 narrowing cast. -/
+def markLanded (s : Clocks) (now done : Nat) : Clocks :=
+  {s with lastLanded := now % 2^64, queueDone := done}
+
+theorem landing_clock_exact (s : Clocks) (now done : Nat) (bounded : now < 2^64) :
+    (markLanded s now done).lastLanded = now := by
+  simp [markLanded, Nat.mod_eq_of_lt bounded]
+
+/-- Valid for skip-only landings as well: no transaction can freeze before
+30 days from the most recent successful landing, even if demand remains. -/
+theorem skip_only_landing_shuts_exodus (s : Clocks) (now done later forceDelay : Nat)
+    (bounded : now < 2^64) (soon : later < now + exodusAfter) :
+    ¬ freezeEligible (markLanded s now done) later forceDelay := by
+  intro h
+  have clock := landing_clock_exact s now done bounded
+  unfold freezeEligible at h
+  rw [clock] at h
+  omega
+
+theorem empty_queue_shuts_exodus (s : Clocks) (now forceDelay : Nat)
+    (empty : s.queued ≤ s.queueDone) : ¬ freezeEligible s now forceDelay := by
+  intro h
+  unfold freezeEligible at h
+  omega
+
+theorem freeze_demands_full_stall (s : Clocks) (now forceDelay : Nat)
+    (h : freezeEligible s now forceDelay) :
+    s.lastLanded + exodusAfter ≤ now ∧
+    s.firstQueuedAt + forceDelay + exodusAfter ≤ now ∧ s.queueDone < s.queued := by
+  exact ⟨h.2.1, h.2.2.2, h.2.2.1⟩
+
+/-- A continuing fourth skip stall has a 56-day wait, so the 30-day freeze
+age arrives first when demand and the original clock persist. -/
+theorem fourth_skip_wait_exceeds_exodus :
+    exodusAfter < ContractRefinement.skipWait 3 := by decide
+
+end Tacit.EntryPoints

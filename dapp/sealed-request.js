@@ -11,7 +11,7 @@
 //               3 reply key, 4 reply iv (the first 12 bytes of each iv)
 //   ct ‖ tag  AES-256-GCM (WebCrypto) of the plaintext under that key and iv, the bytes before ct as additional data
 //   plaintext be32(n) ‖ JSON { t, m, p, b } (time, method, path, body), or { t, r: [{ m, p, b }, …] } for up to 24 requests
-//             ‖ zeros, up to the next of 4, 8, 16, 32, 64 KiB
+//             ‖ zeros, up to the next of 4, 8, 16, 32, 64, 128, 256, 512 KiB
 //   reply     0x02 ‖ reply nonce (16) ‖ ct ‖ tag (16); plaintext be32(n) ‖ JSON { s, h, z, l } (status, headers, gzip,
 //             body length), or { r: [{ s, h, z, l }, …] } one for each request ‖ the bodies in order ‖ zeros, up to the next
 //             of 1, 4, 16, 64 KiB and then each 64 KiB
@@ -37,7 +37,8 @@ const N = secp.CURVE.n;
 const VERSION = 2;
 const TAG = te.encode('tacit-sealed-v2');
 const KID_TAG = te.encode('tacit-sealed-kid-v1');
-const REQUEST_SIZES = [4096, 8192, 16384, 32768, 65536];
+// the three largest carry a v2 spend (the proof is 112 KB and up, hex in JSON twice that, a forced entry up to 126,976 bytes)
+const REQUEST_SIZES = [4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288];
 const REPLY_SIZES = [1024, 4096, 16384, 65536];
 const REPLY_STEP = 65536;
 export const MAX_REPLY = 8 << 20;

@@ -1,0 +1,35 @@
+[package]
+name = "tacit-node-v2"
+version = "0.1.0"
+edition = "2021"
+description = "TacitBlocks v2's node: the chain rebuilt from what landed blocks publish, a mempool of spends, the next block's input, and the HTTP API wallets and the leader use"
+publish = false
+
+[workspace]
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "tacit-node-v2"
+path = "src/main.rs"
+
+[dependencies]
+tacit-block-v2 = { path = "../block", features = ["tree"] }
+# The spend relation's verifier alone: the node checks proofs, it never makes them.
+tacit-spend-v2 = { path = "../spend", default-features = false }
+sha2 = { version = "=0.10.9", default-features = false }
+serde_json = "1"
+hex = "0.4"
+
+[features]
+# Stand-in relations that prove nothing (`sham::Checked`, the block crate's `Sham`), chosen with TACIT_NODE_RELATION: for tests only.
+sham = ["tacit-block-v2/testing"]
+
+[dev-dependencies]
+tacit-block-v2 = { path = "../block", features = ["testing"] }
+tacit-wallet-v2 = { path = "../wallet", default-features = false }
+
+[[example]]
+name = "test_wallet"
+required-features = ["sham"]

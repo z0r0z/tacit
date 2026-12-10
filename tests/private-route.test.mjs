@@ -38,7 +38,7 @@ globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
   calls.push(u);
   if (/^https:\/\/f[12]\.test\/health$/.test(u)) { if (!forwarderUp) throw new Error('connection refused'); return new Response('{"ok":true}', { status: 200 }); }
-  if (u.startsWith('https://f1.test/f/k') || u.startsWith('https://f2.test/f/k')) {
+  if (/^https:\/\/f[12]\.test\/f\/[ka](?:[/?]|$)/.test(u)) {
     if (!forwarderUp) throw new Error('connection refused');
     const opened = await openRequest(keys, init.body, { seen: (id) => (seen.has(id) ? false : (seen.add(id), true)) });
     const answers = opened.requests.map((r) => ({ status: 200, headers: { 'content-type': 'application/json' }, body: te.encode(JSON.stringify({ via: 'route', path: r.path })), gzip: false }));
@@ -207,6 +207,40 @@ await check('the pay page gives each fixed-pool flow the route\'s pool history, 
 await check('the pay page\'s policy does not allow the published history host, so the page cannot contact it', () => {
   const page = readFileSync(new URL('../dapp/pay/eth/index.html', import.meta.url), 'utf8');
   assert.doesNotMatch(/http-equiv="Content-Security-Policy"[^>]*>/s.exec(page)?.[0] || '', /saga\.0000000000\.org/);
+});
+
+await check('the v2 node is reached only through the route, as the API\'s /v2/, and a road that fails sends nothing', async () => {
+  const api = { ...ROUTE.api };
+  Object.assign(ROUTE, { gateway: PUB, forwarders: ['https://f1.test', 'https://f2.test'] });
+  ROUTE.api = { url: 'https://api.test', id: 'a', gateway: PUB };
+  forwarderUp = true;
+  let t = 1e12;
+  const f = route.v2RouteFetch({ now: () => t });
+  calls.length = 0;
+  assert.deepEqual(await (await f('https://api.test/v2/fee')).json(), { via: 'route', path: '/v2/fee' });
+  assert.equal((await (await f('https://api.test/v2/spend', { method: 'POST', body: '{"payload":"0x00"}' })).json()).path, '/v2/spend');
+  assert.equal((await (await f('https://api.test/v2/blocks?from=1&limit=100')).json()).path, '/v2/blocks?from=1&limit=100');
+  assert.equal((await (await f('https://api.test/v2/pending-notes')).json()).path, '/v2/pending-notes');
+  assert.equal((await (await f(`https://api.test/v2/address/tacit2:${'ab'.repeat(32)}`)).json()).path, `/v2/address/tacit2:${'ab'.repeat(32)}`, 'a short address lookup is carried');
+  assert.ok(calls.length && calls.every((u) => /^https:\/\/f[12]\.test\//.test(u)), calls.join(' '));
+  calls.length = 0;
+  const relay = route.apiFetch({ now: () => t });
+  assert.deepEqual(await (await relay('https://api.test/v2/fee')).json(), { via: 'route', path: '/v2/fee' });
+  assert.ok(calls.length && calls.every((u) => /^https:\/\/f[12]\.test\//.test(u)), calls.join(' '));
+  calls.length = 0;
+  await assert.rejects(f('https://api.test/v2/build', { method: 'POST', body: '{}' }), /private route/, 'a leader\'s call is not carried, and not sent');
+  forwarderUp = false;
+  await assert.rejects(f('https://api.test/v2/spend', { method: 'POST', body: '{}' }), /private route/, 'no forwarder: refused');
+  t += 1000;
+  await assert.rejects(f('https://api.test/v2/state'), /private route/, 'and while the road rests');
+  assert.ok(!calls.some((u) => u.startsWith('https://api.test')), `nothing went direct: ${calls.join(' ')}`);
+  forwarderUp = true; ROUTE.api = api;
+  assert.equal(route.V2_NODE, 'https://api.tacit.finance/v2');
+  const front = readFileSync(new URL('../dapp/front/main.js', import.meta.url), 'utf8');
+  assert.match(front, /\(globalThis\.__tacitV2 \|\|= \{\}\)\.routeFetch \|\|= m\.v2RouteFetch\(\)/, 'the page installs it');
+  const v2 = readFileSync(new URL('../dapp/starfish-v2.js', import.meta.url), 'utf8');
+  assert.match(v2, /isLocalNode\(url\) \? globalThis\.fetch : globalThis\.__tacitV2\?\.routeFetch/, 'only a node on this machine is fetched directly');
+  assert.match(v2, /V2_NODE_URL = 'https:\/\/api\.tacit\.finance\/v2'/);
 });
 
 console.log(`\n${n} checks passed`);

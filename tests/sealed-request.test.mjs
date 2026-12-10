@@ -50,7 +50,9 @@ await check('requests are padded to a few sizes, so an envelope does not say whi
   assert.equal(await size(relay), small);
   assert.equal(await size({ method: 'POST', path: '/relay', body: { pad: 'x'.repeat(5000) } }), 8192 + REQUEST_OVERHEAD);
   assert.equal(await size({ method: 'POST', path: '/relay', body: { pad: 'x'.repeat(60000) } }), 65536 + REQUEST_OVERHEAD);
-  await assert.rejects(size({ method: 'POST', path: '/relay', body: { pad: 'x'.repeat(70000) } }), /too large/);
+  assert.equal(await size({ method: 'POST', path: '/relay', body: { pad: 'x'.repeat(70000) } }), 131072 + REQUEST_OVERHEAD);
+  assert.equal(await size({ method: 'POST', path: '/v2/spend', body: { payload: 'ab'.repeat(126976) } }), 262144 + REQUEST_OVERHEAD, 'a largest forced spend in hex fits');
+  await assert.rejects(size({ method: 'POST', path: '/relay', body: { pad: 'x'.repeat(600000) } }), /too large/);
 });
 
 await check('the envelope shows nothing of the request, and two seals of one request differ throughout', async () => {

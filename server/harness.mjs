@@ -316,7 +316,8 @@ const memTraceBytes = (() => {
 // so a browser reads the status and Retry-After instead of reporting a CORS failure for what is really a 503.
 const CORS_HEAD = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, GET, DELETE, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Expose-Headers': 'Retry-After' };
 
-export function createTacitServer({ workerModule, env, driver, ctxFactory, sealed = null }) {
+// `v2`: the v2 node's proxy (server/v2-node.mjs), which answers every request under /v2/.
+export function createTacitServer({ workerModule, env, driver, ctxFactory, sealed = null, v2 = null }) {
   // `srv` is named so the handler can read `srv.memGuard`, which the caller attaches
   // after construction — the guard needs the shutdown routine, which needs
   // the server, so one of the two has to be wired up late.
@@ -368,6 +369,7 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
         nodeRes.end(JSON.stringify({ error: 'busy: try again later', retryAfter: adm.retryAfter }));
         return;
       }
+      if (v2 && /^\/v2\//.test(nodeReq.url)) { await v2(nodeReq, nodeRes); return; }
       // Reject an oversize body on its declared length, before a byte of it is
       // read — the streaming cap in `toWebRequest` is the backstop for a body
       // that arrives chunked or under-declares itself.

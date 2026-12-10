@@ -1,0 +1,24 @@
+[package]
+name = "tacit-block-v2-sp1-host"
+version = "0.1.0"
+edition = "2021"
+description = "Builds blocks of real spends, runs TacitBlocks v2's block program natively and in SP1, and counts what it costs"
+publish = false
+
+[dependencies]
+# Groth16 through gnark built natively (Go), with no Docker.
+sp1-sdk = { version = "6.10.0", features = ["native-gnark"] }
+# Checks a Groth16 proof against a verifying key given at run time (the SDK's own check knows only Succinct's key).
+sp1-verifier = "6.10.0"
+# The pin tool's ELF hash.
+sha2 = "0.10"
+tacit-block-v2 = { path = "../../block" }
+tacit-spend-v2 = { path = "../../spend", features = ["bench"] }
+tokio = { version = "1", features = ["full"] }
+
+[features]
+# `SP1_PROVER=cuda` proves on the GPU (SP1's sp1-gpu-server, no Docker); the default build is CPU only.
+cuda = ["sp1-sdk/cuda"]
+
+[build-dependencies]
+sp1-build = "6.10.0"

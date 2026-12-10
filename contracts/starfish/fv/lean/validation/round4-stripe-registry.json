@@ -1,0 +1,23 @@
+{
+  "status": "PENDING_EXTERNAL_REGISTRY",
+  "tacit_commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+  "ziren_commit": "6a9a8f27af5573394a4ee6965e16056d7e473a7d",
+  "assumed_caps": {
+    "core": 544,
+    "compress": 64,
+    "wrap": 24,
+    "compact": 544,
+    "zk": 544
+  },
+  "observed_runtime_cap_at_6a9a8f2": {
+    "core": false,
+    "compress": false,
+    "wrap": false,
+    "compact": false,
+    "zk": true
+  },
+  "actual_registry_supplied": false,
+  "native_cap_patch_supplied": false,
+  "certified_actual_shape_count": 0,
+  "note": "Generic Lean cap lemmas and input checker are ready; no shape enumeration is invented."
+}

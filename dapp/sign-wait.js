@@ -2,7 +2,7 @@
 // and a last one after 25. A wallet that has lost its link to the page (an extension that was put to sleep) shows nothing and answers nothing, and
 // all a page can do is say so and let the person start again. The front page's own sheet (index.html wireSignIn) says the same words.
 
-export const SAY = { account: 'Reading your wallet…', connect: 'Connect in your wallet.', sign: 'Sign the message in your wallet.', confirm: 'Sign once more to confirm.' };
+export const SAY = { account: 'Reading your wallet…', connect: 'Connect in your wallet.', sign: 'Sign the message in your wallet.', confirm: 'Sign once more to confirm.', 'sign-v2': 'Sign the v2 wallet message in your wallet. It is a different message from the sign-in one.' };
 export const STILL = 'Still waiting. Open your wallet to answer.';
 export const LOST = 'Nothing in your wallet? Cancel, then press again. If it keeps happening, reload this page.';
 export const STILL_MS = 10e3, LOST_MS = 25e3;

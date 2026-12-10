@@ -1,0 +1,218 @@
+{
+  "Tacit.DKT26.theorem_multiplicity_ge_three": {
+    "statement": "The theorem multiplicity max(radiusM,3) is at least three for every radius parameter.",
+    "source": "[dkt_bounds](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L587-L612), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)"
+  },
+  "Tacit.DKT26.radius_one_charges_three": {
+    "statement": "Radius parameter one is charged at theorem multiplicity three.",
+    "source": "[dkt_bounds](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L587-L612), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)"
+  },
+  "Tacit.DKT26.theorem_multiplicity_ne_one": {
+    "statement": "The clamped theorem multiplicity cannot equal one.",
+    "source": "[dkt_bounds](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L587-L612), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)"
+  },
+  "Tacit.DKT26.valid_multiplicity": {
+    "statement": "Every accepted base parameter geometry has theorem multiplicity at least three.",
+    "source": "[dkt_bounds](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L587-L612), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)"
+  },
+  "Tacit.DKT26.multiplicity_one_invalid": {
+    "statement": "A term charged at theorem multiplicity one cannot satisfy the base geometry guard.",
+    "source": "[dkt_bounds](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L587-L612), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)"
+  },
+  "Tacit.DKT26.denominator_pos": {
+    "statement": "The exact E_ord denominator A-D is positive under the declared geometry conditions.",
+    "source": "[dkt_bounds](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L587-L612), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)"
+  },
+  "Tacit.DKT26.list_bounded_by_jet": {
+    "statement": "The declared list bound is at most the jet-degree bound.",
+    "source": "[dkt_bounds](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L587-L612), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)"
+  },
+  "Tacit.DKT26.list_denominator_pos": {
+    "statement": "The list-bound denominator A squared minus nD is positive under the geometry guard.",
+    "source": "[dkt_bounds](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L587-L612), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)"
+  },
+  "Tacit.DKT26.list_charge_is_additional": {
+    "statement": "Adding the declared list charge cannot decrease the exceptional numerator.",
+    "source": "[dkt_bounds](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L587-L612), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)"
+  },
+  "Tacit.DKT26.batching_has_no_list_charge": {
+    "statement": "With list charge zero, the declared numerator equals the exceptional numerator.",
+    "source": "[batching_soundness_bits](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L706-L718), [Lemma 3.11 / Eq.15](https://opencryptology.org/2026/2056.pdf#page=19), [Lemma 4.3 / Eq.33](https://opencryptology.org/2026/2056.pdf#page=28), [Remark 6.1](https://opencryptology.org/2026/2056.pdf#page=36)"
+  },
+  "Tacit.DKT26.certificate_requires_geometry": {
+    "statement": "Every arithmetic certificate includes all base line-parameter side conditions.",
+    "source": "[dkt_bounds](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L587-L612), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)"
+  },
+  "Tacit.DKT26.certificate_rejects_multiplicity_one": {
+    "statement": "For every bit target, charging theorem multiplicity one makes the arithmetic certificate fail.",
+    "source": "[dkt_bounds](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L587-L612), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)"
+  },
+  "Tacit.DKT26.certificate_has_exact_bound": {
+    "statement": "An accepted arithmetic certificate entails the stated exact integer power comparison.",
+    "source": "[dkt_bounds](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L587-L612), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)"
+  },
+  "Tacit.DKT26.line_certificate_requires_degree_one": {
+    "statement": "A direct line certificate requires curve degree one.",
+    "source": "[dkt_bounds](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L587-L612), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)"
+  },
+  "Tacit.DKT26.curve_certificate_requires_surplus": {
+    "statement": "An accepted curve certificate entails a strict excess of interpolation variables over the scalar constraint bound.",
+    "source": "[batching_soundness_bits](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L706-L718), [Lemma 3.11 / Eq.15](https://opencryptology.org/2026/2056.pdf#page=19), [Lemma 4.3 / Eq.33](https://opencryptology.org/2026/2056.pdf#page=28), [Remark 6.1](https://opencryptology.org/2026/2056.pdf#page=36)"
+  },
+  "Tacit.DKT26.curve_certificate_multiplicity": {
+    "statement": "An accepted finite-interpolation curve certificate requires theorem multiplicity at least three.",
+    "source": "[batching_soundness_bits](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L706-L718), [Lemma 3.11 / Eq.15](https://opencryptology.org/2026/2056.pdf#page=19), [Lemma 4.3 / Eq.33](https://opencryptology.org/2026/2056.pdf#page=28), [Remark 6.1](https://opencryptology.org/2026/2056.pdf#page=36)"
+  },
+  "Tacit.DKT26.curve_certificate_rejects_no_surplus": {
+    "statement": "A curve fails the stronger certificate when its interpolation variables do not exceed its constraint bound.",
+    "source": "[batching_soundness_bits](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L706-L718), [Lemma 3.11 / Eq.15](https://opencryptology.org/2026/2056.pdf#page=19), [Lemma 4.3 / Eq.33](https://opencryptology.org/2026/2056.pdf#page=28), [Remark 6.1](https://opencryptology.org/2026/2056.pdf#page=36)"
+  },
+  "Tacit.DKT26.curve_certificate_exact_bound": {
+    "statement": "An accepted curve certificate entails the exact integer power bound using its separate challenge degree.",
+    "source": "[batching_soundness_bits](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L706-L718), [Lemma 3.11 / Eq.15](https://opencryptology.org/2026/2056.pdf#page=19), [Lemma 4.3 / Eq.33](https://opencryptology.org/2026/2056.pdf#page=28), [Remark 6.1](https://opencryptology.org/2026/2056.pdf#page=36)"
+  },
+  "Tacit.DKT26.source_H_recovers_source_expression": {
+    "statement": "Using source line H in the curve expression reproduces E_ord arithmetic, without supplying an interpolation premise.",
+    "source": "[batching_soundness_bits](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L706-L718), [Lemma 3.11 / Eq.15](https://opencryptology.org/2026/2056.pdf#page=19), [Lemma 4.3 / Eq.33](https://opencryptology.org/2026/2056.pdf#page=28), [Remark 6.1](https://opencryptology.org/2026/2056.pdf#page=36)"
+  },
+  "Tacit.DKT26.curve_degree_positive": {
+    "statement": "The stripe curve degree max(stripes-1,1) is positive.",
+    "source": "[batching_soundness_bits](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L706-L718), [Lemma 3.11 / Eq.15](https://opencryptology.org/2026/2056.pdf#page=19), [Lemma 4.3 / Eq.33](https://opencryptology.org/2026/2056.pdf#page=28), [Remark 6.1](https://opencryptology.org/2026/2056.pdf#page=36)"
+  },
+  "Tacit.DKT26.curve_degree_of_multiple_stripes": {
+    "statement": "For at least two stripes, the curve degree equals stripes minus one.",
+    "source": "[batching_soundness_bits](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L706-L718), [Lemma 3.11 / Eq.15](https://opencryptology.org/2026/2056.pdf#page=19), [Lemma 4.3 / Eq.33](https://opencryptology.org/2026/2056.pdf#page=28), [Remark 6.1](https://opencryptology.org/2026/2056.pdf#page=36)"
+  },
+  "Tacit.DKT26.final_fold_uses_row_domain": {
+    "statement": "At the final binary fold the modeled domain equals the stage row domain.",
+    "source": "[fold_soundness_bits_at](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1631-L1655), [calculator revision](https://gist.github.com/z0r0z/9ae6837ddb12852e2aab9971c67fae0a/b73a6c0c3d83cc3514f36de4a3c3536454eb64cf)"
+  },
+  "Tacit.DKT26.final_fold_coefficient_conventions_agree": {
+    "statement": "At the final binary fold, the source-scaled coefficient count equals the stage coefficient count.",
+    "source": "[fold_soundness_bits_at](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1631-L1655), [calculator revision](https://gist.github.com/z0r0z/9ae6837ddb12852e2aab9971c67fae0a/b73a6c0c3d83cc3514f36de4a3c3536454eb64cf)"
+  },
+  "Tacit.CurrentParameters.all_geometry_valid": {
+    "statement": "All 81 declared source/calculator expressions satisfy the base line-parameter ceilings and geometry comparisons; this alone does not establish a curve interpolant.",
+    "source": "[dkt_bounds](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L587-L612), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)"
+  },
+  "Tacit.CurrentParameters.all_floors_exact": {
+    "statement": "All 81 declared expressions meet their integer floor and fail at the next bit; the curve interpolation premise is checked separately.",
+    "source": "[dkt_bounds](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L587-L612), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)"
+  },
+  "Tacit.CurrentParameters.radius_one_exists": {
+    "statement": "Current source expressions include radius one with theorem multiplicity three.",
+    "source": "[dkt_bounds](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L587-L612), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)"
+  },
+  "Tacit.CurrentParameters.old_multiplicity_mutations_rejected": {
+    "statement": "Changing any of the 81 terms to theorem multiplicity one fails even a zero-bit certificate.",
+    "source": "[dkt_bounds](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L587-L612), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)"
+  },
+  "Tacit.CurrentParameters.declared_expression_floor_112": {
+    "statement": "All 81 declared expressions meet 112 bits arithmetically, without claiming the line H is justified for higher-degree curves.",
+    "source": "[dkt_bounds](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L587-L612), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)"
+  },
+  "Tacit.CurrentParameters.unique_folds_exact": {
+    "statement": "All three unique-decoding source folds have exact integer floors under their separate expression.",
+    "source": "[fold_soundness_bits](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L539-L567)"
+  },
+  "Tacit.CurrentParameters.unique_folds_raw_floor": {
+    "statement": "All three unique-decoding fold expressions meet the 112-bit comparison.",
+    "source": "[fold_soundness_bits](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L539-L567)"
+  },
+  "Tacit.CurrentParameters.query_counts_minimal": {
+    "statement": "All sixteen query counts meet their declared raw targets and miss those targets with one fewer query.",
+    "source": "[bits_per_query_johnson](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L506-L509), [bits_per_query_johnson_at](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1624-L1626)"
+  },
+  "Tacit.CurrentParameters.query_floor_112": {
+    "statement": "All sixteen query expressions meet the raw 112-bit target.",
+    "source": "[bits_per_query_johnson](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L506-L509), [bits_per_query_johnson_at](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1624-L1626)"
+  },
+  "Tacit.CurrentParameters.member_floor": {
+    "statement": "Any member of the declared-expression table inherits its exact 112-bit arithmetic certificate.",
+    "source": "[dkt_bounds](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L587-L612), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)"
+  },
+  "Tacit.CurrentParameters.member_multiplicity": {
+    "statement": "Any member of the declared-expression table has theorem multiplicity at least three.",
+    "source": "[dkt_bounds](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L587-L612), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)"
+  },
+  "Tacit.CurrentParameters.batching_curve_degrees": {
+    "statement": "The four cap curve degrees follow from stripe caps 544,64,544,544.",
+    "source": "[batching_soundness_bits](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L706-L718), [Lemma 3.11 / Eq.15](https://opencryptology.org/2026/2056.pdf#page=19), [Lemma 4.3 / Eq.33](https://opencryptology.org/2026/2056.pdf#page=28), [Remark 6.1](https://opencryptology.org/2026/2056.pdf#page=36)"
+  },
+  "Tacit.CurrentParameters.batching_row_domains": {
+    "statement": "The four batching inputs use the first-oracle row domains rather than interleaved cell counts.",
+    "source": "[batching_credit_bits](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L683-L700), [zk_batching_bits](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1671-L1676), [Corollary 6.6](https://opencryptology.org/2026/2056.pdf#page=38)"
+  },
+  "Tacit.CurrentParameters.batching_has_zero_list_charge": {
+    "statement": "All source batching expressions have zero list charge.",
+    "source": "[batching_soundness_bits](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L706-L718), [Lemma 3.11 / Eq.15](https://opencryptology.org/2026/2056.pdf#page=19), [Lemma 4.3 / Eq.33](https://opencryptology.org/2026/2056.pdf#page=28), [Remark 6.1](https://opencryptology.org/2026/2056.pdf#page=36)"
+  },
+  "Tacit.CurrentParameters.private_coefficient_conventions_differ": {
+    "statement": "At private stage one, binary step one, source K=66336 differs from calculator K=8292, with shared domain 2^25.",
+    "source": "[fold_soundness_bits_at](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1631-L1655), [calculator revision](https://gist.github.com/z0r0z/9ae6837ddb12852e2aab9971c67fae0a/b73a6c0c3d83cc3514f36de4a3c3536454eb64cf)"
+  },
+  "Tacit.CurrentParameters.final_mix_conventions_differ": {
+    "statement": "The source final mix uses K=58,D=57 while the calculator uses K=59,D=58.",
+    "source": "[final_mix_bits](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1601-L1610), [fold_soundness_bits_at](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1631-L1655), [calculator revision](https://gist.github.com/z0r0z/9ae6837ddb12852e2aab9971c67fae0a/b73a6c0c3d83cc3514f36de4a3c3536454eb64cf)"
+  },
+  "Tacit.CurrentParameters.both_final_mix_floors_119": {
+    "statement": "Both explicit final-mix expressions have exact integer floor 119.",
+    "source": "[final_mix_bits](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1601-L1610), [fold_soundness_bits_at](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1631-L1655), [calculator revision](https://gist.github.com/z0r0z/9ae6837ddb12852e2aab9971c67fae0a/b73a6c0c3d83cc3514f36de4a3c3536454eb64cf)"
+  },
+  "Tacit.CurrentParameters.coreFolds_minimum": {
+    "statement": "The current-source Johnson core fold expressions have minimum integer floor 124.",
+    "source": "[dkt_bounds](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L587-L612), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)"
+  },
+  "Tacit.CurrentParameters.compressFolds_minimum": {
+    "statement": "The current-source compress fold expressions have minimum integer floor 113.",
+    "source": "[dkt_bounds](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L587-L612), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)"
+  },
+  "Tacit.CurrentParameters.q6Folds_minimum": {
+    "statement": "The current-source Q6 fold expressions have minimum integer floor 117.",
+    "source": "[dkt_bounds](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L587-L612), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)"
+  },
+  "Tacit.CurrentParameters.privateFolds_minimum": {
+    "statement": "The current-source private fold expressions have minimum integer floor 115.",
+    "source": "[fold_soundness_bits_at](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1631-L1655), [calculator revision](https://gist.github.com/z0r0z/9ae6837ddb12852e2aab9971c67fae0a/b73a6c0c3d83cc3514f36de4a3c3536454eb64cf)"
+  },
+  "Tacit.CurrentParameters.calculatorPrivateFolds_minimum": {
+    "statement": "The calculator private fold expressions have minimum integer floor 112.",
+    "source": "[fold_soundness_bits_at](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs#L1631-L1655), [calculator revision](https://gist.github.com/z0r0z/9ae6837ddb12852e2aab9971c67fae0a/b73a6c0c3d83cc3514f36de4a3c3536454eb64cf)"
+  },
+  "Tacit.CurrentParameters.batchingTerms_minimum": {
+    "statement": "The source batching expressions have minimum arithmetic floor 116; this does not justify their H for curves.",
+    "source": "[batching_soundness_bits](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L706-L718), [Lemma 3.11 / Eq.15](https://opencryptology.org/2026/2056.pdf#page=19), [Lemma 4.3 / Eq.33](https://opencryptology.org/2026/2056.pdf#page=28), [Remark 6.1](https://opencryptology.org/2026/2056.pdf#page=36)"
+  },
+  "Tacit.CurrentParameters.line_floor_112": {
+    "statement": "All 77 source/calculator line expressions pass the line gate and the 112-bit target.",
+    "source": "[dkt_bounds](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L587-L612), [DKT26 Theorem 4.4](https://opencryptology.org/2026/2056.pdf#page=29)"
+  },
+  "Tacit.CurrentParameters.curve_interpolation_surplus": {
+    "statement": "All four conservative cap curve expressions satisfy the finite interpolation variable-surplus guard.",
+    "source": "[batching_soundness_bits](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L706-L718), [Lemma 3.11 / Eq.15](https://opencryptology.org/2026/2056.pdf#page=19), [Lemma 4.3 / Eq.33](https://opencryptology.org/2026/2056.pdf#page=28), [Remark 6.1](https://opencryptology.org/2026/2056.pdf#page=36)"
+  },
+  "Tacit.CurrentParameters.curve_floors_exact": {
+    "statement": "All four conservative curves have exact floors under their explicit H and interpolation gate.",
+    "source": "[batching_soundness_bits](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L706-L718), [Lemma 3.11 / Eq.15](https://opencryptology.org/2026/2056.pdf#page=19), [Lemma 4.3 / Eq.33](https://opencryptology.org/2026/2056.pdf#page=28), [Remark 6.1](https://opencryptology.org/2026/2056.pdf#page=36)"
+  },
+  "Tacit.CurrentParameters.curve_floor_112": {
+    "statement": "Every conservative cap curve expression passes the interpolation gate and the 112-bit comparison.",
+    "source": "[batching_soundness_bits](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L706-L718), [Lemma 3.11 / Eq.15](https://opencryptology.org/2026/2056.pdf#page=19), [Lemma 4.3 / Eq.33](https://opencryptology.org/2026/2056.pdf#page=28), [Remark 6.1](https://opencryptology.org/2026/2056.pdf#page=36)"
+  },
+  "Tacit.CurrentParameters.source_curve_H_has_no_surplus": {
+    "statement": "All four source H values fail this sufficient interpolation test; a different construction is not ruled out.",
+    "source": "[batching_soundness_bits](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L706-L718), [Lemma 3.11 / Eq.15](https://opencryptology.org/2026/2056.pdf#page=19), [Lemma 4.3 / Eq.33](https://opencryptology.org/2026/2056.pdf#page=28), [Remark 6.1](https://opencryptology.org/2026/2056.pdf#page=36)"
+  },
+  "Tacit.CurrentParameters.source_curve_H_rejected_by_interpolation_gate": {
+    "statement": "All four source H values fail the stronger curve gate even at zero bits.",
+    "source": "[batching_soundness_bits](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L706-L718), [Lemma 3.11 / Eq.15](https://opencryptology.org/2026/2056.pdf#page=19), [Lemma 4.3 / Eq.33](https://opencryptology.org/2026/2056.pdf#page=28), [Remark 6.1](https://opencryptology.org/2026/2056.pdf#page=36)"
+  },
+  "Tacit.CurrentParameters.curve_challenge_degrees": {
+    "statement": "The finite interpolation witnesses use H values 11504,1102,14156,14092.",
+    "source": "[batching_soundness_bits](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L706-L718), [Lemma 3.11 / Eq.15](https://opencryptology.org/2026/2056.pdf#page=19), [Lemma 4.3 / Eq.33](https://opencryptology.org/2026/2056.pdf#page=28), [Remark 6.1](https://opencryptology.org/2026/2056.pdf#page=36)"
+  },
+  "Tacit.CurrentParameters.curve_floor_values": {
+    "statement": "The conservative curve witnesses have exact floors 116,117,113,114.",
+    "source": "[batching_soundness_bits](https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs#L706-L718), [Lemma 3.11 / Eq.15](https://opencryptology.org/2026/2056.pdf#page=19), [Lemma 4.3 / Eq.33](https://opencryptology.org/2026/2056.pdf#page=28), [Remark 6.1](https://opencryptology.org/2026/2056.pdf#page=36)"
+  }
+}

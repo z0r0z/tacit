@@ -1,0 +1,23 @@
+RUN: /home/agent/.elan/bin/lake build Tacit.PrivateGeometry
+✔ [4/5] Built Tacit.CurrentParameters
+✔ [5/5] Built Tacit.PrivateGeometry
+Build completed successfully.
+EXIT: 0
+
+RUN: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 scripts/private_geometry.py
+{
+  "source_commit": "6a9a8f27af5573394a4ee6965e16056d7e473a7d",
+  "source_fragments": 11,
+  "stages": 4,
+  "actual_fold_lengths": 16,
+  "source_to_row_dominance": 16,
+  "final_mix_conservative": true,
+  "narrow_raw_bits": "112.0095696572740877035492826193345103321113272843053495517937733760275491497666824040096629284648388",
+  "exact_bracket": "112.0095 <= bits < 112.0096",
+  "extra_coefficient_pass": false,
+  "status": "PASS"
+}
+EXIT: 0
+
+PASS: all 48 theorem mappings complete; individual axiom output unchanged.
+PASS: module build and immutable-source ordinary reproduction.

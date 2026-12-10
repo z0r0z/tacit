@@ -25,7 +25,7 @@ export const available = () => !!(ROUTE.gateway && ROUTE.forwarders.length);
 export const enabled = available;
 
 let made = null;
-const sealedModule = () => import('/sealed-request.js?cb=381c7733');
+const sealedModule = () => import('/sealed-request.js?cb=8d1be58f');
 // The sealed fetch, with Nostr behind the forwarders when the page names relays and this browser has a WebSocket. The Nostr carrier loads only here, so a
 // page that never needs it never fetches it.
 const sealed = () => (made ||= Promise.all([
@@ -179,7 +179,9 @@ export function poolHistory(chainId, { now = () => Date.now() } = {}) {
 // the API answers it as it would a direct one (an answer of its own, an error included, is the answer). Only a road that fails (no forwarder answers) sends it straight to the API, as
 // before: the relay is what a person's money moves through, and a page that stopped using it whenever a forwarder did would be of no use. A road that fails is left alone for a minute.
 // A job submitted twice is one job (its id is a hash of what it holds), so a request the road dropped after the API had it is safe to send again.
-const API_PATHS = [['GET', /^\/confidential\/(status|quote|relay|open|index|armed)$/], ['POST', /^\/confidential\/(submit|landed|arm)$/], ['POST', /^\/prover\/pool\/hold$/], ['POST', /^\/shop\/order$/], ['GET', /^\/prover\/board$/], ['POST', /^\/take-presig$/]];
+const API_PATHS = [['GET', /^\/confidential\/(status|quote|relay|open|index|armed)$/], ['POST', /^\/confidential\/(submit|landed|arm)$/], ['POST', /^\/prover\/pool\/hold$/], ['POST', /^\/shop\/order$/], ['GET', /^\/prover\/board$/], ['POST', /^\/take-presig$/],
+  // a v2 wallet's calls to the v2 node, which the API serves under /v2/ (server/v2-node.mjs)
+  ['GET', /^\/v2\/(fee|state|blocks|deposits|pending-notes|exodus)$/], ['GET', /^\/v2\/(receipt|address|register)\/[\w:.-]{1,160}$/], ['POST', /^\/v2\/(spend|forced|address|register)$/]];
 let apiMade = null;
 const apiSealed = () => (apiMade ||= Promise.all([
   sealedModule(),
@@ -189,11 +191,14 @@ const apiSealed = () => (apiMade ||= Promise.all([
 export function apiFetch({ fetchImpl = (u, i) => fetch(u, i), now = () => Date.now() } = {}) {
   let skipUntil = 0;
   return async (url, init = {}) => {
+    const original = String(url), base = ROUTE.api?.url;
+    const isV2 = !!base && original.startsWith(`${base}/v2/`);
     const direct = () => fetchImpl(url, init);
-    const u = String(url), base = ROUTE.api?.url;
-    if (!base || !ROUTE.api.gateway || !enabled() || !u.startsWith(`${base}/`) || now() < skipUntil) return direct();
+    const refuse = () => Promise.reject(new Error('The private route is not answering, so nothing was sent to the v2 node. Try again in a minute.'));
+    const u = original;
+    if (!base || !ROUTE.api.gateway || !enabled() || !original.startsWith(`${base}/`) || now() < skipUntil) return isV2 ? refuse() : direct();
     const method = String(init.method || 'GET').toUpperCase(), path = u.slice(base.length).split('?')[0];
-    if (!API_PATHS.some(([m, re]) => m === method && re.test(path))) return direct();
+    if (!API_PATHS.some(([m, re]) => m === method && re.test(path))) return isV2 ? refuse() : direct();
     try {
       let timer;
       const go = apiSealed().then((f) => f(u, init));
@@ -206,6 +211,15 @@ export function apiFetch({ fetchImpl = (u, i) => fetch(u, i), now = () => Date.n
       if (init.signal?.aborted) throw e;
       skipUntil = now() + RPC_PAUSE_MS;
     }
-    return direct();
+    return isV2 ? refuse() : direct();
   };
+}
+
+// The v2 node's fetch (dapp/starfish-v2.js): the node is reached as the API's /v2/ (V2_NODE), and only through the route. A v2 call shows what a wallet holds
+// and spends, so unlike the relay's calls above it is never sent in the open: a road that fails, a path the route does not carry or any other host is refused.
+export const V2_NODE = `${ROUTE.api.url}/v2`;
+export function v2RouteFetch({ now } = {}) {
+  const refuse = () => Promise.reject(new Error('The private route is not answering, so nothing was sent to the v2 node. Try again in a minute.'));
+  const routed = apiFetch({ fetchImpl: refuse, ...(now ? { now } : {}) });
+  return (url, init = {}) => (String(url).startsWith(`${ROUTE.api.url}/v2/`) && ROUTE.api.gateway && enabled() ? routed(url, init) : refuse());
 }

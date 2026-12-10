@@ -1,0 +1,31 @@
+{
+  "source_commit": "d26310b301a38dbaf3d936671218566ec77bcf45",
+  "compiler": "solc, the solidity compiler commandline interface\nVersion: 0.8.39+commit.ce47f2c8.Linux.g++",
+  "optimizer_runs": 200,
+  "via_ir": true,
+  "evm_version": "prague",
+  "compile_status": "pass",
+  "source_sha256": {
+    "contracts/starfish/src/zk/ZkStreamBase.sol": "ee415bd873228e659b6895742b0e59ca5a4a162adca476fade67687734b5a30b",
+    "contracts/starfish/src/zk/IZkStage.sol": "dd01e6cbc499a6857bc4ee444aa9acb86b4188e51aaa72ab2cddfe32478201e7",
+    "contracts/starfish/fv/lean/symbolic/SettlementHalmos.t.sol": "da7a9b20bd29909ff105f64f2051d5a62a5592fa5126dfd6182addc25ec73b48"
+  },
+  "checks": [
+    "check_begin_only_records_zero",
+    "check_cannot_skip_index",
+    "check_consumed_record_rejects_replay",
+    "check_failed_calls_restore_record",
+    "check_restart_can_recreate_consumed_key",
+    "check_stranger_can_advance",
+    "check_unrecorded_rejected",
+    "check_verified_stays_true",
+    "check_verifies_only_after_last",
+    "check_wrong_accept_reverts_final"
+  ],
+  "check_count": 10,
+  "symbolic_execution": "not run",
+  "runtime_bytes": 10087,
+  "runtime_sha256": "02e859ebdc1abf44d39fe2d4fc25ebc15b973e4fab9cd166e8fb290ba3301990",
+  "warnings": [],
+  "scope": "Actual ZkStreamBase with two-step test plan and deliberately non-cryptographic deterministic stages. Compilation only; no Halmos, Kontrol, EVM execution, real proof verification, final release plan or gas claim."
+}

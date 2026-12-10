@@ -1,0 +1,48 @@
+'Tacit.PrivateGeometry.address_bound' depends on axioms: [propext, Quot.sound]
+'Tacit.PrivateGeometry.foldOne_preserves_coefficient_row' depends on axioms: [propext]
+'Tacit.PrivateGeometry.half_message_cells' depends on axioms: [propext]
+'Tacit.PrivateGeometry.half_oracle_cells' depends on axioms: [propext]
+'Tacit.PrivateGeometry.rate_cross_product' depends on axioms: [propext]
+'Tacit.PrivateGeometry.final_width' depends on axioms: [propext]
+'Tacit.PrivateGeometry.final_message_coefficients' depends on axioms: [propext]
+'Tacit.PrivateGeometry.final_oracle_domain' depends on axioms: [propext]
+'Tacit.PrivateGeometry.fixed_K_is_distinct' does not depend on any axioms
+'Tacit.PrivateGeometry.source_stage_recurrence' depends on axioms: [propext]
+'Tacit.PrivateGeometry.stage_two_auxiliary_count' depends on axioms: [propext]
+'Tacit.PrivateGeometry.stage_coefficients' does not depend on any axioms
+'Tacit.PrivateGeometry.stage_seeds' does not depend on any axioms
+'Tacit.PrivateGeometry.source_fold_dimensions' does not depend on any axioms
+'Tacit.PrivateGeometry.source_query_dimensions' does not depend on any axioms
+'Tacit.PrivateGeometry.row_geometry_matches' does not depend on any axioms
+'Tacit.PrivateGeometry.row_line_certificates' does not depend on any axioms
+'Tacit.PrivateGeometry.all_sixteen_paired' does not depend on any axioms
+'Tacit.PrivateGeometry.row_lists_are_johnson' does not depend on any axioms
+'Tacit.PrivateGeometry.source_row_list_bounds_equal' does not depend on any axioms
+'Tacit.PrivateGeometry.source_exceptional_dominates_row' does not depend on any axioms
+'Tacit.PrivateGeometry.source_dominates_row_charges' does not depend on any axioms
+'Tacit.PrivateGeometry.row_thresholds_compatible' does not depend on any axioms
+'Tacit.PrivateGeometry.all_fold_thresholds_inside_query_radius' does not depend on any axioms
+'Tacit.PrivateGeometry.member_source_dominates' depends on axioms: [propext, Quot.sound]
+'Tacit.PrivateGeometry.final_mix_coefficients' does not depend on any axioms
+'Tacit.PrivateGeometry.final_mix_source_count' does not depend on any axioms
+'Tacit.PrivateGeometry.final_mix_true_count' does not depend on any axioms
+'Tacit.PrivateGeometry.final_mix_degrees' does not depend on any axioms
+'Tacit.PrivateGeometry.final_mix_source_is_conservative' does not depend on any axioms
+'Tacit.PrivateGeometry.both_final_mix_exact_floors' does not depend on any axioms
+'Tacit.PrivateGeometry.stage_two_geometry' does not depend on any axioms
+'Tacit.PrivateGeometry.narrow_query_is_current' depends on axioms: [propext]
+'Tacit.PrivateGeometry.narrow_query_matches_stage' does not depend on any axioms
+'Tacit.PrivateGeometry.narrow_query_floor' does not depend on any axioms
+'Tacit.PrivateGeometry.narrow_query_minimal' depends on axioms: [propext, Quot.sound]
+'Tacit.PrivateGeometry.seed_coupled_query_minimal' depends on axioms: [propext, Quot.sound]
+'Tacit.PrivateGeometry.narrow_query_four_decimal_bracket' does not depend on any axioms
+'Tacit.PrivateGeometry.quarter_coefficient_margin' does not depend on any axioms
+'Tacit.PrivateGeometry.one_extra_coefficient_fails' does not depend on any axioms
+'Tacit.PrivateGeometry.one_less_coefficient_passes' does not depend on any axioms
+'Tacit.PrivateGeometry.neighboring_domains_pass' does not depend on any axioms
+'Tacit.PrivateGeometry.additional_query_and_seed_pass' does not depend on any axioms
+'Tacit.PrivateGeometry.query_agreement_ceiling' does not depend on any axioms
+'Tacit.PrivateGeometry.rounded_agreement_passes' does not depend on any axioms
+'Tacit.PrivateGeometry.one_more_agreement_passes' does not depend on any axioms
+'Tacit.PrivateGeometry.largest_integer_agreement_at_112' does not depend on any axioms
+'Tacit.PrivateGeometry.row_agreement_inside_query_radius' does not depend on any axioms

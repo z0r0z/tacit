@@ -1,0 +1,13 @@
+[package]
+name = "zshrink"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+zkm-pcs = { git = "https://github.com/ProjectZKM/Ziren.git", rev = "d991994cb289fa335270f2b8f214132ddc1bc5f8", features = ["compact-shrink"] }
+zkm-prover = { git = "https://github.com/ProjectZKM/Ziren.git", rev = "d991994cb289fa335270f2b8f214132ddc1bc5f8", features = ["compact-shrink"] }
+zkm-core-machine = { git = "https://github.com/ProjectZKM/Ziren.git", rev = "d991994cb289fa335270f2b8f214132ddc1bc5f8" }
+zkm-primitives = { git = "https://github.com/ProjectZKM/Ziren.git", rev = "d991994cb289fa335270f2b8f214132ddc1bc5f8" }
+bincode = "1.3.3"
+anyhow = "1"

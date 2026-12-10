@@ -1,0 +1,31 @@
+{
+  "source_commit": "6a9a8f27af5573394a4ee6965e16056d7e473a7d",
+  "sources": [
+    {
+      "repository": "z0r0z/Ziren",
+      "commit": "6a9a8f27af5573394a4ee6965e16056d7e473a7d",
+      "path": "crates/pcs/src/whir/zk.rs",
+      "sha256": "759cb61f4b61fc840fbdb82ffe87e9fb7ab32c7a137f54cd2db071e6dd8b776f"
+    },
+    {
+      "repository": "z0r0z/Ziren",
+      "commit": "6a9a8f27af5573394a4ee6965e16056d7e473a7d",
+      "path": "crates/pcs/src/zk_mask.rs",
+      "sha256": "eec3fb8b98796928a427adcaa296fa53400e44dc4aee8221e8e04f3b0c4d5023"
+    },
+    {
+      "repository": "z0r0z/Ziren",
+      "commit": "6a9a8f27af5573394a4ee6965e16056d7e473a7d",
+      "path": "crates/pcs/src/whir/sumcheck.rs",
+      "sha256": "f61cf8409dc8d80fde58eec06b689ae3302b4dda867f2ffbe4d56f2f15cb5ed9"
+    },
+    {
+      "repository": "DKT26 primary paper",
+      "commit": "PDF SHA256 76a387313adbbd8bc1dd74b5450a4c6efa5a2a61012ac54bd6feaa3954339c6f",
+      "path": "2026/2056.pdf",
+      "url": "https://opencryptology.org/2026/2056.pdf",
+      "sha256": "76a387313adbbd8bc1dd74b5450a4c6efa5a2a61012ac54bd6feaa3954339c6f",
+      "role": "Theorem 4.4 and Corollaries 6.6/6.7; external paper applicability"
+    }
+  ]
+}

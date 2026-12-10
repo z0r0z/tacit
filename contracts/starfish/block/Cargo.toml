@@ -1,0 +1,15 @@
+[package]
+name = "tacit-block-v2"
+version = "0.1.0"
+edition = "2021"
+description = "TacitBlocks v2's block state transition (the staging ground), for any spend relation"
+publish = false
+
+[dependencies]
+sha2 = { version = "0.10", default-features = false, features = ["compress"] }
+
+[features]
+# `nf_tree::NfTree`, the nullifier tree kept in full: for whoever builds blocks (a leader's node, tests and fixtures).
+tree = []
+# `testing::Sham`, a stand-in relation that proves nothing, and `testing::Chain`: for tests and fixtures only.
+testing = ["tree"]

@@ -1,0 +1,4 @@
+# The cargo that builds the host and, through `build.rs`, the guests (whose rustc is SP1 6.10's `succinct`): part of what makes the
+# pinned program's ELF the same on every machine.
+[toolchain]
+channel = "nightly-2026-03-04"

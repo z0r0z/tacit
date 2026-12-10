@@ -1,0 +1,19 @@
+{
+  "source_commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+  "source": "contracts/starfish/block/src/lib.rs",
+  "source_sha256": "174bf3066352aa8715a94134bfd969fc05be35a05f256c5c830405b99078ab55",
+  "take_sha256": "20164d0b083166f7865b40ed268f2b262fe092e9755f1036af0d6ec8728a9079",
+  "callback_sha256": "9b16d0dce71b465390b6e0f76896613e3e85590ca59bdcee8356a3cd34a6b44a",
+  "rust_adapter_sha256": "9381e08c83b6af24813e9078565396cb7bcd11c3c7c1ed06f967d6a0813a96a4",
+  "lean_adapter_sha256": "b1aff7babbbaf554bafdc9ebea8be6daaccb74e3a064b01d30f944574368d9f1",
+  "lean_model_sha256": "bb54c77d5d332e3a77c97cc477912f87ce8850273ed78325a281b64043d492a9",
+  "case_count": 862,
+  "mismatches": [],
+  "corpus_sha256": "11690359a0979fcbadc56ea6689fafbfbbe520d9fc3f55e0191e6b7daad25ea3",
+  "rust_output_sha256": "c3d7956746cccaa93f6ea0187bcb89a132d059b780368b09543916aaa98f291e",
+  "lean_output_sha256": "c3d7956746cccaa93f6ea0187bcb89a132d059b780368b09543916aaa98f291e",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "lean": "Lean (version 4.19.0, x86_64-unknown-linux-gnu, commit 6caaee842e94, Release)",
+  "status": "pass",
+  "scope": "Finite selector/callback transcription comparison only. Verbatim take and choose callback; explicit candidate fields and stub proof decisions. Includes deliberately unprepared candidates. Does not verify parser, crypto, full choose/apply/run, queue hash or EVM."
+}
