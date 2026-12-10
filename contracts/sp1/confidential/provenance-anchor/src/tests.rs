@@ -2150,3 +2150,56 @@ fn real_prover_envelope_parses_and_reads_the_same_as_the_dapp() {
         "a one-sat difference must not open"
     );
 }
+
+// ================= CHAINED EXIT FIXTURE (prover dapp asli) =================
+// Fixture kedua dari prover dapp: exit tidak dari note shield langsung, tapi dari
+// note yang LAHIR di spend sebelumnya (shield 500 -> spend pecah 250+250 -> exit 250).
+// Ini yang dituntut kriteria 1: dua transaksi berantai, bukan satu envelope.
+
+fn chained_exit_envelope() -> Vec<u8> {
+    const HEX: &str = include_str!("chained_exit_envelope.hex");
+    let h = HEX.trim();
+    assert_eq!(
+        h.len(),
+        972 * 2,
+        "the fixture is one 972-byte T_BTC_SPEND envelope"
+    );
+    let mut out = Vec::with_capacity(972);
+    for i in 0..972 {
+        out.push(u8::from_str_radix(&h[i * 2..i * 2 + 2], 16).expect("hex"));
+    }
+    out
+}
+
+#[test]
+fn chained_exit_envelope_parses_and_exit_reads_250() {
+    let env = chained_exit_envelope();
+    assert_eq!(env[0], 0x6D, "opcode T_BTC_SPEND");
+    let body = parse_spend(&env).expect("the chained prover envelope parses");
+    assert_eq!(body.asset, [0xB7; 32]);
+    assert_eq!(body.nullifiers.len(), 1, "one input note (the change note)");
+    let exit = body.exit.expect("the envelope carries an exit");
+    assert_eq!(exit.exit_vout, 0);
+    assert_eq!(exit.dest_spk_hash, [0x33; 32]);
+
+    // Nilai exit adalah 250 — separuh dari shield asal, lahir dari spend pertama,
+    // bukan langsung dari shield. Kalau verifier Rust menolak angka ini, prover JS
+    // dan verifier Rust tidak sepakat tentang note yang dipecah.
+    let blinding_bytes: [u8; 32] = {
+        const BLINDING: &str = "0xa7380e980225323ee0fa9d62a5498a0e785fc83186d316f55dcdeaab03331658";
+        let h = BLINDING.trim_start_matches("0x");
+        let mut b = [0u8; 32];
+        for i in 0..32 {
+            b[i] = u8::from_str_radix(&h[i * 2..i * 2 + 2], 16).unwrap();
+        }
+        b
+    };
+    assert!(
+        boundary_opens(&exit.boundary, 250, &blinding_bytes),
+        "the chained exit must open to 250 — half the shield, born in the previous spend"
+    );
+    assert!(
+        !boundary_opens(&exit.boundary, 251, &blinding_bytes),
+        "a one-sat difference must not open"
+    );
+}

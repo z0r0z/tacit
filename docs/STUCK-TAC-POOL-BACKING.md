@@ -3,7 +3,7 @@
 Status: design + tests. No deployed contract, verifying key or ELF changes. Entry for
 `docs/STUCK-TAC-BOUNTY.md` option D.
 
-- Code: `contracts/sp1/confidential/provenance-anchor/` (crate `provenance-anchor`, 33 offline tests)
+- Code: `contracts/sp1/confidential/provenance-anchor/` (crate `provenance-anchor`, 34 offline tests)
 - Read first: `docs/STUCK-TAC-BOUNTY.md` §1, `contracts/sp1/confidential/DESIGN-btc-shielded-pool.md` §3
 - Fold it changes: `contracts/sp1/confidential/cxfer-core/src/burn_deposit.rs`
   (`fold_burn_deposit`, the `ncx > 256` bound), `contracts/sp1/confidential/src/reflect.rs` step 4
@@ -445,7 +445,7 @@ digest-compatible.
 
 All offline: `cargo +stable test -p provenance-anchor` (no prover, no network, no pool).
 
-Line counts: 3 350 lines of Rust (1 198 `lib.rs`, 2 152 `tests.rs`).
+Line counts: 3 403 lines of Rust (1 198 `lib.rs`, 2 205 `tests.rs`).
 
 | Test | What it pins |
 | --- | --- |
@@ -474,6 +474,7 @@ Line counts: 3 350 lines of Rust (1 198 `lib.rs`, 2 152 `tests.rs`).
 | `admit_exit_refuses_an_anchor_in_another_asset` | one asset's backing cannot pay another asset's exit |
 | `valid_leaves_adds_each_anchor_once` | dedupe; the base set is never re-pointed |
 | `real_prover_envelope_parses_and_reads_the_same_as_the_dapp` | an envelope built by the dapp's own `buildSpendBody` + `assembleSpendEnvelope` — prover `proveBoundary` (cross-curve sigma + BPP), not this crate's stub — parses canonically, and its boundary opens to 500 with the prover's own blinding, refused at 501. The first fixture this crate does not generate itself |
+| `chained_exit_envelope_parses_and_exit_reads_250` | a second prover-built envelope where the exit note is not the shielded note but one born in a previous spend (shield 500 → spend splits 250+250 → exit 250): two chained transactions, the shape a real provider's flow takes |
 | `witness_reading_is_panic_free_on_every_truncation` | every prefix of a carrier; missing `OP_ENDIF`; trailing bytes; foreign magic |
 | `boundary_opens_verifies_a_real_prover_output_and_refuses_a_doctored_one` | the JS prover's own 825-byte boundary, pinned: accepted for its value and blinding, refused for a different value, a different blinding, a zero value, one flipped byte in the range proof, one flipped byte in the sigma, and a one-byte-short proof |
 | `read_exit_refuses_a_carrier_whose_vin0_holds_a_transparent_op` | `ctx.vin0TacitOp`: a transparent `0x39` in vin[0] refuses the exit; a pool op in vin[0] does not |
@@ -485,7 +486,7 @@ Line counts: 3 350 lines of Rust (1 198 `lib.rs`, 2 152 `tests.rs`).
 | `valid_leaves_refuses_an_anchor_of_another_asset` | the leaf set of one fold cannot bottom out at another asset's exit |
 
 Run: `cd contracts/sp1/confidential/provenance-anchor && cargo test`
-Result: `test result: ok. 33 passed; 0 failed; 0 ignored` (rust 1.100.0, 20 s).
+Result: `test result: ok. 34 passed; 0 failed; 0 ignored` (rust 1.100.0, 20 s).
 
 `cxfer-core` and `btc-pool-core` are tested the same way: no workspace membership, `cargo test` from the
 crate's own directory. `cargo test -p <crate>` from `contracts/sp1/confidential/` fails for all three —
@@ -527,7 +528,7 @@ Stated the way the brief asks, worst first.
    unresolved outpoint is a dangling input the DAG already rejects. I believe the argument, but it is an
    argument, not a machine-checked proof, and the re-anchoring path is exercised only on synthetic
    lineages in this crate — not against the real DAG.
-5. **Scope.** 3 350 lines of Rust (1 198 `lib.rs`, 2 152 `tests.rs`) for a design entry is more than the
+5. **Scope.** 3 403 lines of Rust (1 198 `lib.rs`, 2 205 `tests.rs`) for a design entry is more than the
    brief needs. If a maintainer wants less surface to review, the survivable cut is the whole `Lineage`
    half (§5), leaving the ledger and the exit reader: that is the part that is specific to pool exits, and
    it stands alone.
