@@ -387,10 +387,10 @@
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
+      "commit": "5b1f6890bb1c4c165eecb268e1ad1b205d006f51",
       "path": "docs/QUANTUM-STATUS.md",
-      "sha256": "4f43d3ae2293064ea3b4a6a827d87fa87795687f5357fd72086f48885fc87587",
-      "role": "round-four spend configuration and source-report evidence"
+      "sha256": "80f839fb5a90b11596d376232f939ffadda2b49d45fb4129a6c92345347d705a",
+      "role": "round-four spend configuration and source-report evidence; text of the Ziren schedule and F1/F2 paragraphs corrected 11 Dec 2026 to the pinned build (the spend models hash this file and do not read those lines)"
     },
     {
       "repository": "z0r0z/Ziren",
