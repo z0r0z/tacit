@@ -69,7 +69,7 @@ function hero(d, wait) {
   const h = el('div', 'sft-hero'), lv = d.live;
   const label = wait ? (d.reconnect ? 'RECONNECTING' : 'PILOT OPENS SOON') : lv ? ({ ok: 'LIVE', slow: 'SLOW', stalled: 'STALLED', idle: 'WAITING FOR BLOCK 1' })[lv.state] : 'RECONNECTING';
   const head = el('div', 'sft-head');
-  head.append(mark(30), el('span', 'sft-title', 'STARFISH'), el('span', 'sft-badge ' + (wait ? 'idle' : lv ? lv.state : 'idle'), label));
+  head.append(mark(28), el('span', 'sft-title', 'TRACKER'), el('span', 'sft-badge ' + (wait ? 'idle' : lv ? lv.state : 'idle'), label));
   if (d.demo) head.append(el('span', 'sft-demo', 'DEMO DATA'));
   h.append(head);
   const big = el('div', 'sft-big');
@@ -95,35 +95,52 @@ function how() {
   return h;
 }
 
-function feed(d) {
+function feed(d, wait) {
   const f = el('ul', 'sft-feed'); f.setAttribute('aria-label', 'recent activity');
-  for (const r of d.rows.slice(-TRACKER.strip).reverse()) {
-    if (r.missing || r.mismatch) continue;
+  const rows = wait ? [] : d.rows.slice(-TRACKER.strip).reverse().filter((r) => !r.missing && !r.mismatch);
+  if (!rows.length) {     // nothing has landed: a quiet placeholder that holds the column's shape
+    f.append(el('li', 'none', 'Nothing has landed yet.'));
+    for (let i = 0; i < 7; i++) { const g = el('li', 'gh'); g.setAttribute('aria-hidden', 'true'); f.append(g); }
+    return f;
+  }
+  for (const r of rows) {
     const li = el('li'); li.append(el('b', null, '#' + r.height), el('span', null, `${r.spends} spend${r.spends === 1 ? '' : 's'}, ${r.deposits} deposit${r.deposits === 1 ? '' : 's'}, ${r.exits} exit${r.exits === 1 ? '' : 's'}${r.forced ? ', ' + r.forced + ' forced in' : ''}`), el('i', null, r.time ? ageText(d.now - r.time) + ' ago' : ''));
     f.append(li);
   }
   return f;
 }
 
+// the hero's status word follows the chain: "Soon" until a block lands, then the live state
+function status(d, wait) {
+  const s = document.getElementById('sf-state'); if (!s) return;
+  const st = wait || !d.live ? 'soon' : d.live.state === 'idle' ? 'soon' : d.live.state;
+  s.dataset.state = st;
+  const t = s.querySelector('.txt'); if (t) t.textContent = ({ soon: 'Soon', ok: 'Live', slow: 'Slow', stalled: 'Stalled' })[st];
+}
+
+const wrap = (cls, ...kids) => { const w = el('div', cls); w.append(...kids); return w; };
+
 function view(d) {            // d: the whole picture; pure drawing, textContent only
   root.replaceChildren();
   const wait = !!d.notLive;
   if (wait) d.assets = d.assets || ASSETS.map((n) => ({ name: n, inChain: 0n, cap: null }));
+  status(d, wait);
   root.append(hero(d, wait));
   if (d.reconnect || d.error) root.append(el('p', 'sft-note recon', 'reconnecting to Ethereum...'));
   if (d.indexing) root.append(el('p', 'sft-note', `reading history: ${d.indexing}`));
   if (d.live && d.live.state === 'stalled') root.append(el('p', 'sft-note warn', `No block for ${ageText(d.live.age)}. Queued entries can be forced in (${d.queued - d.queueDone} waiting).`));
   if (wait && !d.reconnect) root.append(el('p', 'sft-lede', 'The pilot opens soon. Blocks, spends and shielded value show here the moment it does.'));
-  root.append(el('h3', null, 'chain of blocks'), stripOf(d, wait ? [] : d.rows.slice(-TRACKER.strip).reverse(), wait));
-  root.append(el('h3', null, 'how a block lands'), timeline(wait ? -1 : stageOf({ waiting: d.queued - d.queueDone, live: d.live })));
-  root.append(el('h3', null, 'shielded value against the launch caps'), meters(d.assets, !wait));
+  const rows = wait ? [] : d.rows.slice(-TRACKER.strip).reverse();
+  root.append(wrap('sft-sec', el('h3', null, 'chain of blocks'), stripOf(d, rows, !rows.length), el('h3', 'sft-sub', 'how a block lands'), timeline(wait ? -1 : stageOf({ waiting: d.queued - d.queueDone, live: d.live }))));
+  const left = wrap('sft-col', el('h3', null, 'shielded value against the launch caps'), meters(d.assets, !wait));
   if (!wait) {
-    root.append(el('h3', null, 'recent activity'), feed(d));
     const lg = el('div', 'sft-chips'); for (const l of d.legs) lg.append(el('span', 'chip ' + (l.enabled ? 'on' : 'mg'), `${l.name} leg: ${l.enabled ? 'on' : 'disabled'}`));
-    root.append(el('h3', null, 'proof legs'), lg);
-  }
-  root.append(badges(wait ? null : d), bountyBox(d), how());
-  if (TRACKER.contracts && TRACKER.contracts.length) root.append(el('h3', null, 'live contracts'), contractsList());
+    left.append(el('h3', null, 'proof legs'), lg);
+  } else left.append(el('h3', null, 'status'));
+  left.append(badges(wait ? null : d));
+  root.append(wrap('sft-cols', left, wrap('sft-col', el('h3', null, 'recent activity'), feed(d, wait))));
+  if (TRACKER.contracts && TRACKER.contracts.length) root.append(wrap('sft-sec', el('h3', null, 'live contracts'), contractsList()));
+  root.append(wrap('sft-sec', bountyBox(d), how()));
   const ad = el('p', 'sft-foot', ''); ad.append('contract ', addrLink(d.chainAddr || TRACKER.chain));
   if (!wait) ad.append(d.demo ? ' / demo data' : ` / read at block ${d.atBlock}, each landing checked against its committed hash`);
   root.append(ad);
@@ -143,7 +160,7 @@ function contractsList() {
 
 function bountyBox(d) {
   const b = el('div', 'sft-bounty'); b.append(el('h3', null, 'bounty: come and break it'));
-  if (d.tacPot != null) b.append(el('p', null, `pot: ${fmtUnits(d.tacPot / 10n ** 10n)} TAC`));
+  if (d.tacPot != null) b.append(el('p', 'pot', `pot: ${fmtUnits(d.tacPot / 10n ** 10n)} TAC`));
   const rules = TRACKER.bounty.rules;
   if (rules && rules.length) for (const l of rules) b.append(el('p', null, l));
   else b.append(el('p', 'dim', 'Rules are published at launch.'));
