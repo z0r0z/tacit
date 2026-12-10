@@ -336,6 +336,11 @@ fn get(l: &mut Leader<Sham>, path: &str) -> Value {
     l.handle("GET", path, &Value::Null, T1, false, CLIENT).unwrap_or_else(|e| panic!("{path}: {e:?}"))
 }
 
+/// The ids of the spends held: the leader's to read (admin), a client is told how many only.
+fn held(l: &mut Leader<Sham>) -> Value {
+    l.handle("GET", "/mempool", &Value::Null, T1, true, None).unwrap()["spends"].clone()
+}
+
 fn submit(l: &mut Leader<Sham>, m: &Made) -> Result<Value, String> {
     l.handle("POST", "/spend", &json!({ "payload": hx(&m.payload) }), T1, false, CLIENT).map_err(|(_, e)| e)
 }
@@ -378,6 +383,9 @@ fn a_deposit_is_built_only_once_its_deposit_is_known_and_cannot_be_reclaimed_bef
     assert!(admin(&mut l, "/build", json!({ "time": T1 })).unwrap_err().1.contains("an empty block"));
     known(&mut l, &[&d], T1 + 600);
     assert_eq!(get(&mut l, "/mempool")["ready"], 1);
+    // the ids of the spends held are the leader's alone: a receipt is read by its id and says which keys and notes one spend carried
+    assert!(get(&mut l, "/mempool").get("spends").is_none());
+    assert_eq!(held(&mut l), json!([d.id()]));
     // a block that may land after the deposit can be reclaimed does not take it in
     assert!(admin(&mut l, "/build", json!({ "time": T1, "safeUntil": T1 + 900 })).unwrap_err().1.contains("an empty block"));
     let b = admin(&mut l, "/build", json!({ "time": T1, "safeUntil": T1 + 300 })).unwrap();
@@ -483,7 +491,8 @@ fn every_waiting_spend_is_checked_again_after_each_landing() {
     let r = get(&mut l, &format!("/receipt/{}", other.id()));
     assert_eq!(r["status"], "refused");
     assert!(r["error"].as_str().unwrap().contains("no longer takeable"));
-    assert_eq!(get(&mut l, "/mempool")["spends"], json!([]));
+    assert_eq!(held(&mut l), json!([]));
+    assert_eq!(get(&mut l, "/mempool")["pending"], 0);
     assert_eq!(get(&mut l, "/queue")["entries"], json!([]), "the queue's entries the chain passed are let go");
     assert_eq!(get(&mut l, "/state")["queue"]["len"], 2);
 }
@@ -607,7 +616,7 @@ fn what_waits_is_written_down_and_admitted_again() {
     // a node started again admits what waited once its chain is replayed
     let mut again = Leader::<Sham>::with_mempool_file(chain(), UNCAPPED, path);
     assert_eq!(admin(&mut again, "/restore", json!({})).unwrap(), json!({ "restored": 2, "refused": [] }));
-    assert_eq!(get(&mut again, "/mempool")["spends"], json!(ds.iter().map(Made::id).collect::<Vec<_>>()));
+    assert_eq!(held(&mut again), json!(ds.iter().map(Made::id).collect::<Vec<_>>()));
     // after a reset (Ethereum reorganised what the node was told) the chain is replayed from genesis and what waited admitted again
     known(&mut again, &[&ds[0], &ds[1]], T1 + 7 * DAY);
     let b = build_and_land(&mut again, json!({ "time": T1 }));
@@ -617,11 +626,11 @@ fn what_waits_is_written_down_and_admitted_again() {
     let second = send(ETH_ASSET, again.node().state.notes.root, 1, 60, 1_000, 60);
     submit(&mut again, &second).unwrap();
     assert_eq!(admin(&mut again, "/reset", json!({})).unwrap()["state"], json!(hx(&genesis)));
-    assert_eq!(get(&mut again, "/mempool")["spends"], json!([]));
+    assert_eq!(held(&mut again), json!([]));
     admin(&mut again, "/landed", landed).unwrap();
     assert_eq!(again.node().state.digest(), one);
     assert_eq!(admin(&mut again, "/restore", json!({})).unwrap()["restored"], 1);
-    assert_eq!(get(&mut again, "/mempool")["spends"], json!([second.id()]));
+    assert_eq!(held(&mut again), json!([second.id()]));
     let _ = std::fs::remove_file(&file);
 }
 
@@ -690,7 +699,7 @@ fn a_deposit_already_on_ethereum_is_not_refused_for_its_tip_and_one_unread_is_le
     // a deposit the leader could not read now waits for the next block; the rest is built
     let b = admin(&mut l, "/build", json!({ "time": T1, "excludeDeposits": [{ "record": hx(&on_chain.record()), "refund": hx(&REFUND) }] })).unwrap();
     assert_eq!(b["includes"], json!([tac.id()]));
-    assert_eq!(get(&mut l, "/mempool")["spends"].as_array().unwrap().len(), 2, "and is not refused");
+    assert_eq!(held(&mut l).as_array().unwrap().len(), 2, "and is not refused");
 }
 
 #[test]
@@ -756,7 +765,7 @@ fn a_built_block_names_the_refund_address_of_each_deposit_it_takes_in() {
     assert!(b["lists"]["refunds"].as_array().unwrap().contains(&json!(hx(&early))));
     // one gone leaves the spend to the other; with both gone it is refused with why
     admin(&mut l, "/undeposited", json!({ "deposits": [{ "record": hx(&own.record()), "refund": hx(&late) }] })).unwrap();
-    assert_eq!(get(&mut l, "/mempool")["spends"], json!([own.id()]));
+    assert_eq!(held(&mut l), json!([own.id()]));
     admin(&mut l, "/undeposited", json!({ "deposits": [{ "record": hx(&own.record()), "refund": hx(&early) }], "reason": "reclaimed" })).unwrap();
     assert_eq!(get(&mut l, &format!("/receipt/{}", own.id()))["error"], "reclaimed");
 }
@@ -969,7 +978,7 @@ fn an_exits_announcement_goes_with_its_spend_through_a_restart_and_into_its_bloc
     }
     let transfer = send(ETH_ASSET, r1, 1, 7, MIN_FEE[0] as u64, 7);
     assert!(post(&mut l, &transfer, json!({ "ephemeralPublicKey": key, "viewTag": "0x7f" })).unwrap_err().1.contains("an exit to an address"));
-    assert!(get(&mut l, "/mempool")["spends"].as_array().unwrap().is_empty(), "nothing was admitted, and nothing refused for good");
+    assert!(held(&mut l).as_array().unwrap().is_empty(), "nothing was admitted, and nothing refused for good");
     assert_eq!(submit(&mut l, &transfer).unwrap()["status"], "queued", "the same spend without it is taken");
     admin(&mut l, "/drop", json!({ "ids": [transfer.id()] })).unwrap();
     let pq_key = format!("0x03{}", "22".repeat(32 + 1088));
@@ -1084,7 +1093,7 @@ fn a_full_mempool_takes_a_spend_only_in_place_of_one_worth_less() {
     let r = get(&mut l, &format!("/receipt/{}", out.id()));
     assert_eq!(r["status"], "refused");
     assert!(r["error"].as_str().unwrap().contains("took its place"));
-    let waiting = get(&mut l, "/mempool")["spends"].as_array().unwrap().clone();
+    let waiting = held(&mut l).as_array().unwrap().clone();
     assert_eq!(waiting.len(), 512);
     assert!(waiting.contains(&json!(tips.id())) && !waiting.contains(&json!(out.id())) && waiting.contains(&json!(ds[0].id())));
     // not refused for good: once there is room it is taken again
@@ -1311,4 +1320,48 @@ fn the_mempool_says_what_its_ready_tips_are_worth_to_the_leader() {
     // 5,000 units and 100 units of ETH at 1e10 wei each
     assert_eq!(get(&mut l, "/mempool?safeUntil=0")["readyWorth"], "51000000000000");
     assert_eq!(get(&mut l, "/mempool?safeUntil=0&max=1")["readyWorth"], "50000000000000");
+}
+
+#[test]
+fn the_address_file_is_held_to_the_cap_as_the_book_is() {
+    use sha2::{Digest, Sha256};
+    let path = std::env::temp_dir().join(format!("tacit-node-v2-addresses-cap-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let path = Some(path.to_string_lossy().to_string());
+    let whole = |n: u32| {
+        let mut b = vec![0u8; crate::addresses::ADDRESS_LEN];
+        b[0] = 1;
+        b[1..5].copy_from_slice(&n.to_be_bytes());
+        let sum = Sha256::new().chain_update(b"tacit-v2-address").chain_update(&b[..b.len() - 4]).finalize();
+        let at = b.len() - 4;
+        b[at..].copy_from_slice(&sum[..4]);
+        format!("tacit2:{}", hex::encode(b))
+    };
+    let lines = |p: &Option<String>| std::fs::read_to_string(p.as_ref().unwrap()).unwrap().lines().count();
+    let mut book = crate::addresses::Book::open(path.clone(), 3);
+    for n in 0..40 {
+        book.post(&whole(n)).unwrap();
+        assert!(lines(&path) <= 6, "the file passed twice the cap: {} lines", lines(&path));
+    }
+    assert_eq!(book.len(), 3);
+    // a start reads the live addresses alone, the newest, and writes the file down to them
+    let again = crate::addresses::Book::open(path.clone(), 3);
+    assert_eq!(again.len(), 3);
+    assert!(again.get(&format!("tacit2:{}", hex::encode(crate::addresses::fingerprint(&crate::addresses::parse(&whole(39)).unwrap()).unwrap()))).is_ok());
+    // history longer than the cap, and a line no address could fill, are read past and written away
+    let mut text = String::new();
+    for n in 100..130 {
+        text += &whole(n);
+        text += "\n";
+    }
+    text += &"z".repeat(100_000);
+    text += "\n";
+    std::fs::write(path.as_ref().unwrap(), text).unwrap();
+    let shrunk = crate::addresses::Book::open(path.clone(), 3);
+    assert_eq!(shrunk.len(), 3);
+    assert_eq!(lines(&path), 3, "the file is written again with the live addresses alone");
+    // an address the node cannot keep is refused, not taken
+    let mut broken = crate::addresses::Book::open(Some("/nonexistent-dir/addresses.txt".into()), 3);
+    assert_eq!(broken.post(&whole(1)).unwrap_err().0, 503);
+    let _ = std::fs::remove_file(path.unwrap());
 }

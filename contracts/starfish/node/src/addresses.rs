@@ -13,7 +13,7 @@
 
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::io::Write;
+use std::io::{BufRead, Write};
 
 /// version ‖ owner key ‖ scan key ‖ encapsulation key ‖ checksum, as the wallet's `ADDRESS_LEN`.
 pub const ADDRESS_LEN: usize = 1 + 32 + 33 + 1184 + 4;
@@ -23,6 +23,8 @@ const FINGERPRINT_DOMAIN: &[u8] = b"tacit-v2-address-id";
 pub const PREFIX: &str = "tacit2:";
 /// Addresses the book keeps at most: TACIT_NODE_ADDRESS_CAP (about 1.3 KB each).
 pub const ADDRESS_CAP: usize = 100_000;
+/// The longest line the file is read in: "tacit2:", an address in hex and a newline.
+const MAX_LINE: usize = PREFIX.len() + 2 * ADDRESS_LEN + 2;
 /// Registrations waiting for the leader at most, and results kept for wallets to read.
 const MAX_WAITING: usize = 1_000;
 const MAX_RESULTS: usize = 10_000;
@@ -84,6 +86,8 @@ pub struct Book {
     /// The addresses of registrations the leader sent: kept while the node runs.
     registered: HashSet<[u8; 32]>,
     file: Option<String>,
+    /// Lines the file holds now (the stale and the live): when they pass twice the cap the file is written again with the live ones alone.
+    file_lines: usize,
     cap: usize,
     /// Waiting for the leader, by id, up to MAX_PER_REGISTRANT for each registrant (the leader sends the one that simulates).
     waiting: BTreeMap<u64, Registration>,
@@ -94,26 +98,77 @@ pub struct Book {
 
 impl Book {
     /// The book kept in `file` (one address in hex a line, appended to as addresses come; read again at start, each line checked and
-    /// hashed afresh), holding at most `cap` addresses.
+    /// hashed afresh), holding at most `cap` addresses. The file is read a line at a time, none longer than an address's, and is written
+    /// again with the live addresses alone when it holds history, here and again whenever its lines pass twice the cap: its size, and
+    /// what a start reads, is held to the cap too, not only the book in memory.
     pub fn open(file: Option<String>, cap: usize) -> Book {
         let mut by_hash = HashMap::new();
         let mut order = VecDeque::new();
-        if let Some(text) = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()) {
-            for line in text.lines() {
-                if let Some((h, b)) = parse(line).ok().and_then(|b| fingerprint(&b).ok().map(|h| (h, b))) {
-                    if by_hash.insert(h, b).is_none() {
-                        order.push_back(h);
+        let mut file_lines = 0usize;
+        if let Some(f) = &file {
+            if let Ok(fh) = std::fs::File::open(f) {
+                let mut r = std::io::BufReader::new(fh);
+                let mut buf = String::new();
+                loop {
+                    buf.clear();
+                    // a line is at most the prefix, an address in hex and its newline: more is read past, never held
+                    let n = match std::io::Read::take(&mut r, MAX_LINE as u64 + 1).read_line(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => n,
+                    };
+                    if n > MAX_LINE && !buf.ends_with('\n') {
+                        let mut rest = Vec::new();
+                        if r.read_until(b'\n', &mut rest).unwrap_or(0) == 0 {
+                            break;
+                        }
+                        buf.clear();
                     }
-                    // the newest `cap` are kept
-                    if by_hash.len() > cap {
-                        if let Some(old) = order.pop_front() {
-                            by_hash.remove(&old);
+                    file_lines += 1;
+                    if let Some((h, b)) = parse(buf.trim_end()).ok().and_then(|b| fingerprint(&b).ok().map(|h| (h, b))) {
+                        if by_hash.insert(h, b).is_none() {
+                            order.push_back(h);
+                        }
+                        // the newest `cap` are kept
+                        if by_hash.len() > cap {
+                            if let Some(old) = order.pop_front() {
+                                by_hash.remove(&old);
+                            }
                         }
                     }
                 }
             }
         }
-        Book { by_hash, order, registered: HashSet::new(), file, cap, waiting: BTreeMap::new(), next_id: 1, results: BTreeMap::new() }
+        let mut book = Book { by_hash, order, registered: HashSet::new(), file, file_lines, cap, waiting: BTreeMap::new(), next_id: 1, results: BTreeMap::new() };
+        if book.file_lines > book.by_hash.len() {
+            book.compact();
+        }
+        book
+    }
+
+    /// Writes the file again with the live addresses, oldest first, to a new file put in the old one's place whole.
+    fn compact(&mut self) {
+        let Some(f) = self.file.clone() else { return };
+        let tmp = format!("{f}.tmp");
+        let written = (|| -> std::io::Result<()> {
+            let mut w = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
+            for h in &self.order {
+                if let Some(b) = self.by_hash.get(h) {
+                    writeln!(w, "{PREFIX}{}", hex::encode(b))?;
+                }
+            }
+            w.flush()?;
+            w.get_ref().sync_all()?;
+            std::fs::rename(&tmp, &f)
+        })();
+        match written {
+            Ok(()) => self.file_lines = self.by_hash.len(),
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                eprintln!("tacit-node-v2: could not rewrite {f}: {e}");
+                // tried again after another cap's worth of addresses, not on every one
+                self.file_lines = self.cap;
+            }
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -130,14 +185,21 @@ impl Book {
         if self.by_hash.len() >= self.cap && !self.evict() {
             return Err((507, "the node's address book is full".into()));
         }
+        // an address the node could not keep is refused, not taken as kept: a wallet asks again, where one taken and lost at the next
+        // start would be read back as 404 by whoever it was given to
         if let Some(f) = &self.file {
             let line = format!("{PREFIX}{}\n", hex::encode(&bytes));
             if let Err(e) = std::fs::OpenOptions::new().create(true).append(true).open(f).and_then(|mut w| w.write_all(line.as_bytes())) {
                 eprintln!("tacit-node-v2: could not write {f}: {e}");
+                return Err((503, "the node could not keep the address: ask again later".into()));
             }
+            self.file_lines += 1;
         }
         self.by_hash.insert(h, bytes);
         self.order.push_back(h);
+        if self.file.is_some() && self.file_lines >= self.cap.saturating_mul(2).max(2) {
+            self.compact();
+        }
         Ok(h)
     }
 

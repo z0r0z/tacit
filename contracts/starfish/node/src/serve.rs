@@ -1123,11 +1123,17 @@ impl<R: Relation> Leader<R> {
                 let mut w: Vec<u128> = self.pending.iter().filter(|e| self.ready(e, safe_until, &[])).map(|e| self.worth(e)).collect();
                 w.sort_unstable_by(|a, b| b.cmp(a));
                 let ready_worth = w.iter().take(max).fold(0u128, |a, b| a.saturating_add(*b)).to_string();
-                Ok(json!({
-                    "spends": self.pending.iter().map(|e| e.id.clone()).collect::<Vec<_>>(),
+                // the ids of the spends held go to the leader alone: a receipt is read by its id, and holds which keys and which new notes one
+                // spend carried, so a list of ids to anyone would hand out the very grouping a block's sorted lists keep back
+                let mut r = json!({
+                    "pending": self.pending.len(),
                     "ready": self.pending.iter().filter(|e| self.ready(e, safe_until, &[])).count(),
                     "readyWorth": ready_worth,
-                }))
+                });
+                if admin {
+                    r["spends"] = json!(self.pending.iter().map(|e| e.id.clone()).collect::<Vec<_>>());
+                }
+                Ok(r)
             }
             ("POST", "/spend") => {
                 let p = hexv(&body["payload"]).map_err(bad)?;
