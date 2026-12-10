@@ -1,0 +1,65 @@
+# Limitations
+
+What the Lean development (`contracts/starfish/fv/lean`, 760 theorems, Lean 4.19.0) does not prove. Read with `AXIOMS.md` (premises per theorem family) and `README.md` (theorem index).
+
+## What is formalized
+
+An accounting and refinement specification of TacitBlocks v2, hand-transcribed from the Rust block guest (`block/src/lib.rs`) and the Solidity contract (`TacitBlocksV2.sol`) at the pinned sources:
+
+- Deposits with the round-up pool cost (`Pool::cost`) and the refund credit (L-12): intake plus refund equals what was paid, each refund is credited once to its named address (`BlockRefinement`, `Conformance`, `Contract`).
+- Pricing, fee, tip, cover and pay arithmetic, with u64/u128 overflow guards (`Pricing`, `Conformance`).
+- Caps, masks, queue order, conflict rejection, settlement and per-currency solvency, exodus scaling (`BlockControlFlow`, `Settlement`, `CurrencySolvency`, `Contract`).
+- Byte codecs and the spend relation's arithmetic, and conditional security-parameter calculations (`ByteCodec`, `SpendAir`, `StripeBounds`, `DKT26`, ...).
+
+These are theorems about Lean models of the rules. A theorem applies to the real system only through the correspondences listed below.
+
+## What is not formalized
+
+- The Rust guest and the Solidity contract themselves. There is no machine-checked refinement from either to the Lean. Compilers, the EVM, and u64/u128 machine behaviour are assumed to match the arithmetic projection.
+- Soundness or zero-knowledge of the hash-based proof systems (Plonky3 / DKT26-style folding, FRI-like queries). Only finite parameter arithmetic and deterministic reductions are checked; the batching premise, grinding credit and curve envelope are external (`AXIOMS.md` M14, M15, M19, M21).
+- The Ziren and SP1 verifiers, and accepted-proof-to-trace soundness.
+- Poseidon2 and SHA-256: abstract. Hash collisions appear as explicit alternatives in deterministic disjunctions, with no probability bound.
+- Networking, inclusion fairness, censorship resistance, gas and liveness beyond the conditional theorems in `SettlementLiveness`.
+- Economic assumptions: token behaviour (no unrecorded negative rebases), price or incentive models, governance multisig honesty.
+- Privacy. No theorem states that the protocol is private.
+- Quantum security. All reductions are classical.
+- Deployment identity. The source pin is not final ("final release repinning remains pending"); the entry-code check shows equality to an observed pin only.
+- Symbolic tools: the Halmos and Kontrol harnesses compile, but no solver results are recorded as discharged (`ROUND4_SYMBOLIC.md`).
+
+Nothing here establishes that the protocol, its privacy or its deployment is "formally verified".
+
+## Trust base
+
+- The Lean 4.19.0 kernel and correct hardware.
+- Exactly three standard axioms: `propext`, `Classical.choice`, `Quot.sound`. No project-defined axiom, no `sorry`/`sorryAx`, no `native_decide`, no `unsafe`. Closed certificates use kernel `decide`. `scripts/audit_axioms.py` asks Lean for the transitive axioms of every declaration; its output, `validation/axioms.txt`, has 760 lines, one per theorem, each listing only those three or none.
+- The premises M1-M21 in `AXIOMS.md` are theorem parameters, not axioms. The statements assume them; they are not proved here.
+
+## Matched by hand versus extracted
+
+The Lean is not extracted from the Rust or Solidity. Each Lean definition (`Conformance.cost`, `rate`, `covers`, `pays`, the effects guards, the statement encoding) is a hand transcription, with a source reference per theorem in the README index. Correspondence is checked only by evidence:
+
+- `scripts/differential.py` extracts the pinned Rust `Pool` methods verbatim into a temporary harness and compares seven functions (`covers`, `pays`, `bought`, `paid_out`, `tip`, `least_fee`, `cost`) against the Lean mirror: 22,384 cases, 156,688 comparisons, 0 mismatches (`validation/pricing-differential.json`). It is a finite test of the arithmetic, not a refinement proof, and it excludes `run`, `apply`, proof verification, hashing and Solidity.
+- Further differentials exist for statements, nullifiers, the codec (133,084 comparisons), spend layout and block selection (`validation/*-differential.json`), plus source hashes (`scripts/check_sources.py`, `check_entry_pin.py`).
+
+## Known deviations and approximations
+
+- Natural numbers model u64/u128; overflow is handled by explicit guards in `cost`, `covers` and `pays`, not by machine semantics.
+- Several modules cite earlier source commits in comments and links than the main pin `f818d35`; the L-12 theorems link `4441981`. The differential and source locks record `f818d35`. A final repin is pending.
+- Block flows are successful-transition projections; the full note frontier, migration lists and complete `run`/`apply` state are not modeled.
+- Several security figures are conservative or credited calculator results (for example 109 includes 20 query-grinding bits; the zero-credit floor is 89), not whole-protocol theorems.
+
+## How to check
+
+From `contracts/starfish/fv/lean`:
+
+```sh
+lake build                              # every theorem is kernel-checked
+python3 scripts/audit_axioms.py         # axioms per declaration; fails on anything but the three
+python3 scripts/check_documentation.py  # every theorem has a plain-English entry and source link
+grep -c "depends on\|does not depend" validation/axioms.txt   # 760
+grep -rnE "sorry|native_decide|^axiom" Tacit            # no proof shortcut (one comment mention of native_decide)
+python3 scripts/differential.py         # re-runs the pricing differential (needs rustc)
+python3 scripts/validate.py --clean --fetch-external ...   # full source/Rust/solc/pin checks (Linux x86-64)
+```
+
+`validation/verification.log` keeps the recorded exit statuses.
