@@ -293,7 +293,7 @@ async function main() {
   await readyIs(4);
   await setLead(LEADER.addr);
   await landsNext(2, 'two sends and two exits, two tipping');
-  assert.equal((await api('GET', '/mempool')).spends.length, 0);
+  assert.equal((await api('GET', '/mempool', undefined, true)).spends.length, 0);
 
   // ── block 3: the forced queue alone: a send and a deposit's spend, each posted by its owner ──
   await setLead(DEPLOYER);
@@ -367,7 +367,7 @@ async function main() {
   startLeader();
   await waitFor('the archive replayed', async () => logged((x) => x.replayedFromArchive === 6));
   await waitFor('the waiting spend restored', async () => logged((x) => x.restored?.restored === 1));
-  assert.deepEqual((await api('GET', '/mempool')).spends, [waiting]);
+  assert.deepEqual((await api('GET', '/mempool', undefined, true)).spends, [waiting]);
   await setLead(LEADER.addr);
   await landsNext(7, 'after a restart from the archive, the spend that waited through it');
   assert.equal((await api('GET', `/receipt/${waiting}`)).status, 'landed');
