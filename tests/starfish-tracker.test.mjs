@@ -319,18 +319,38 @@ test('deposit yield: how far a share has risen from 1, from the pool and share c
   assert.ok(C.yieldTiles(d.assets).every((x) => /^\+/.test(x.value)));
 });
 
-test('the proof notes keep each claim to its own proof: hash-based core, SP1 as the second, both required', () => {
-  const js = readFileSync(new URL('../dapp/starfish/tracker.js', import.meta.url), 'utf8');
-  assert.ok(/Every block carries a hash-based STARK proof/.test(js));
-  assert.ok(/A second zkVM, SP1, proves the same block/.test(js));
-  assert.ok(!/hash functions alone/.test(js));
+test('the proof notes keep each claim to its own proof: hash-based core, SP1 as the second, both required, notes that can move on', () => {
+  const html = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
+  const pillars = html.match(/<section class="pillars"[\s\S]*?<\/section>/)[0];
+  assert.ok(/Every block carries a hash-based STARK proof/.test(pillars));
+  assert.ok(/Memos pair ML-KEM-768 with secp256k1 to resist harvest-now-decrypt-later: reading one takes breaking both/.test(pillars));
+  assert.ok(/A second zkVM, SP1, proves the same block, and both proofs must verify on Ethereum before it lands/.test(pillars));
+  assert.ok(/A quantum computer that breaks SP1's elliptic-curve proof still faces the hash-based one/.test(pillars));
+  assert.ok(/A chain can retire to a successor with new cryptography\. Notes move across in one spend that shows only each asset's total/.test(pillars));
+  assert.ok(/Anyone can force an exit in and walk out by note\. No operator needed\./.test(pillars));
+  assert.ok(!/hash functions alone/.test(html));
+  // the notes are static markup, drawn with the first paint, not by the tracker script
+  assert.equal((pillars.match(/<article>/g) || []).length, 4);
+  assert.ok(!/sft-how|function how\(/.test(readFileSync(new URL('../dapp/starfish/tracker.js', import.meta.url), 'utf8')));
+});
+
+test('the docs page names the deployed chain and keeps to what the contracts do', async () => {
+  const { TRACKER } = await import('../dapp/starfish/tracker-config.js');
+  const docs = readFileSync(new URL('../dapp/starfish/docs/index.html', import.meta.url), 'utf8');
+  assert.ok(docs.includes(TRACKER.chain) && docs.includes(String(TRACKER.startBlock)));
+  for (const t of ['hash-based STARK proof', 'harvest-now-decrypt-later', 'ML-KEM-768 with secp256k1', 'retire once to a successor', 'exits charge 10 bps', '1,152 bytes']) assert.ok(docs.includes(t), t);
+  // every page of the product speaks as the live chain it is: no waiting words, no pre-launch tag
+  const page = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
+  for (const [name, text] of [['tracker page', page], ['docs page', docs]]) assert.ok(!/stalled|\bslow\b|pre-launch|not finished|Do not treat/i.test(text), name);
+  // the links the docs page offers all point at the public repository or back into the app
+  for (const m of docs.matchAll(/href="([^"#][^"]*)"/g)) assert.ok(/^(\/|https:\/\/(github\.com\/z0r0z\/tacit|tacit\.finance)\/)/.test(m[1]), m[1]);
 });
 
 test('the hero copy is short and says only what the contracts do', () => {
   const html = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
   const h1 = html.match(/<h1>(.*?)<\/h1>/)[1].replace(/<[^>]+>/g, ''), root = html.match(/<p class="root">(.*?)<\/p>/)[1];
   assert.equal(h1, 'Tacit Starfish is private, yield-bearing DeFi on Ethereum.');
-  assert.equal(root, 'Quantum-resistant hash-based STARKs, batched to be affordable on mainnet today. Deposit ETH, TAC, DAI or wstETH and earn on every spend.');
+  assert.equal(root, 'Quantum-resistant hash-based STARKs, batched to be affordable on mainnet today, and built to evolve: notes move to a successor chain privately. Deposit ETH, TAC, DAI or wstETH and earn on every spend.');
   const desc = html.match(/<meta name="description" content="([^"]*)"/)[1], og = html.match(/<meta property="og:description" content="([^"]*)"/)[1];
   assert.equal(desc, og);
   assert.ok(desc.startsWith('Tacit Starfish is private, yield-bearing DeFi on Ethereum'));
