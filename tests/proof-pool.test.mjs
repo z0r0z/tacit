@@ -1548,6 +1548,30 @@ test('asset guard: a wrap of an asset with no floor that the pool does not know 
   for (const c of [{ ...cfg, assetGuard: false }, { ...cfg, known: new Set() }, { ...cfg, known: undefined }]) assert.deepEqual((await proveFor(harness({ cfg: c }), mk(1, other))).body, { ok: true, points: 20 });
 });
 
+for (const withFloors of [false, true]) test(`asset guard: an unlisted zero-point lease leaves paid work available that day (floors: ${withFloors})`, async () => {
+  const other = '0x' + 'ee'.repeat(32);
+  const h = harness({ cfg: { assetGuard: true, known: new Set([TEST_ASSET]), proofsPerMinerDay: 1,
+    minLand: withFloors ? { [TEST_ASSET]: 1000n } : {} } });
+  const jobs = [wrapJob(0, null, 0x77n, other), wrapJob(1), wrapJob(2, null, 0x79n, other)];
+  for (const j of jobs) {
+    const r = await h.pool.request({ type: 'wrap', stdin: j.stdin, expect: j.expect, client: 'page' });
+    assert.equal(r.status, 200);
+  }
+  for (const [i, points] of [0, 20].entries()) {
+    const { status, body: l } = await h.pool.lease({ miner: MINER, client: 'm1' });
+    assert.equal(status, 200);
+    assert.deepEqual([l.id, l.points, l.dailyCapReached, l.rewardsDisabled], [jobs[i].id, points, undefined, undefined]);
+    const r = await h.pool.submit({ id: l.id, lease: l.lease, publicValues: pvFor(jobs[i].expect), proof: PROOF });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.points, points);
+  }
+  assert.equal(h.t, T0, 'both proofs finish on the same UTC day');
+  assert.equal((await h.pool.results([jobs[0].id])).body.results[jobs[0].id].status, 'done', 'the unlisted proof is still kept');
+  const { body: capped } = await h.pool.lease({ miner: MINER, client: 'm1' });
+  assert.deepEqual([capped.id, capped.points, capped.dailyCapReached, capped.rewardsDisabled], [jobs[2].id, 0, true, undefined],
+    'after the paid proof, the real daily cap is explicit even on another unlisted job');
+});
+
 test('asset guard: every wrap the front page keeps ready (cETH and TAC, and the shares of each farm and standalone pool), built by the app\'s own module, is an asset the pool knows', () => {
   const ux = makeConfidentialPoolUx({ secp, keccak256: keccak_256, sha256, network: 'mainnet', fetchImpl: async () => { throw new Error('unused'); } });
   const priv = '0x' + '44'.repeat(32), known = proofPoolConfig({}).known, farm = CONFIDENTIAL_DEPLOYMENTS.mainnet.farm;
