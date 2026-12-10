@@ -77,3 +77,13 @@ export function setupText(os) {
     copied: 'Copied. Paste it in Terminal: it takes about a minute, and this page sees it start.',
   };
 }
+
+// An address typed or pasted as mixed capitals carries a checksum (EIP-55: each letter's case is the next hex digit of the keccak of the lowercase address): when it does
+// not match, a letter was mistyped, and TAC sent there would be lost. All lowercase or all capitals claim no checksum and pass. `keccak` is keccak_256, handed in so this stays
+// free of imports: bytes in, bytes out.
+export function checksumBad(address, keccak) {
+  const h = String(address || '').replace(/^0x/i, '');
+  if (!/^[0-9a-fA-F]{40}$/.test(h) || h === h.toLowerCase() || h === h.toUpperCase()) return false;
+  const hash = Array.from(keccak(new TextEncoder().encode(h.toLowerCase())), (b) => b.toString(16).padStart(2, '0')).join('');
+  return Array.from(h).some((c, i) => /[a-f]/i.test(c) && (parseInt(hash[i], 16) >= 8) !== (c === c.toUpperCase()));
+}

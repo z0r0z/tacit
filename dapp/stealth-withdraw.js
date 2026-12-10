@@ -17,6 +17,15 @@ export const TAC_TOKEN = '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279';
 export const ERC20_TRANSFER = 'a9059cbb';
 export const TAC_UNIT = 10n ** 10n;                      // a chain unit (1e-8 TAC) in the ERC-20's 18-decimal units, as TacitBlocks.UNIT
 
+/// What a one-time address must hold for its owner to move it into the Tacit chain with no ETH there: the leader's sweep fee (TAC wei) and `margin`
+/// of it (a fraction, kept back for the fee to rise before the leader sends), plus the least the shield itself can carry (`minUnits`, chain units:
+/// the chain's own fee and a hair over it, tacit-chain-client.js quote's `minUnits`). → TAC wei. The page asks the same of a sender, who sees it
+/// before paying, and of the receive side, which sees it before offering the move.
+export function moveMinimumWei(sweepFee, minUnits = 0n, { margin = 0.2 } = {}) {
+  const fee = BigInt(sweepFee);
+  return fee + (fee * BigInt(Math.round(margin * 1000))) / 1000n + BigInt(minUnits) * TAC_UNIT;
+}
+
 const te = new TextEncoder();
 const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 const hx = (b) => '0x' + hex(b);
@@ -89,7 +98,12 @@ export async function metaOf(address, rpcCall) {
 /// is preferred to its scheme 1. Without it a scheme 3 meta-address is refused rather than read as something else.
 export async function resolveTarget(input, rpcCall, { pq = false } = {}) {
   const v = String(input || '').trim();
-  if (isMeta(v)) return { meta: parseMeta(v).meta, from: 'meta', scheme: 1 };
+  // With `pq` a payment is post-quantum or it is not made: a plain meta-address, or an address with no scheme 3 registration, is never paid by scheme 1 under
+  // the post-quantum option's name (the page tells the sender that this one is protected against a quantum computer)
+  if (isMeta(v)) {
+    if (pq) throw new Error('stealth: that is a plain one-time address (ERC-5564 scheme 1), not a post-quantum one. Turn the post-quantum option off to pay it.');
+    return { meta: parseMeta(v).meta, from: 'meta', scheme: 1 };
+  }
   if (isPqMeta(v)) {
     if (!pq) throw new Error('stealth: that is a post-quantum (ERC-8441) meta-address, and post-quantum exits are off');
     return { meta: (await import('./stealth-pq.js')).parsePqMeta(v).meta, from: 'meta', scheme: 3 };
@@ -97,7 +111,7 @@ export async function resolveTarget(input, rpcCall, { pq = false } = {}) {
   if (!/^0x[0-9a-fA-F]{40}$/.test(v)) throw new Error('stealth: an 0x address or a meta-address (st:eth:0x…)');
   if (pq) {
     const m3 = await (await import('./stealth-pq.js')).pqMetaOf(v, rpcCall);
-    if (m3) return { meta: m3, from: 'registry', address: checksum(v), scheme: 3 };
+    return m3 ? { meta: m3, from: 'registry', address: checksum(v), scheme: 3 } : { meta: null, from: 'registry', address: checksum(v), scheme: 3 };
   }
   return { meta: await metaOf(v, rpcCall), from: 'registry', address: checksum(v), scheme: 1 };
 }

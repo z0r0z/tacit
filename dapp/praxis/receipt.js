@@ -35,8 +35,9 @@ export async function verifyReceipt(r, keyHex = COORDINATOR_KEY, subtle = global
 }
 
 // Each receipt continues the file before it: the first from the base file, each next from the last one's file, and the last is the head.
-// Returns the index of the first receipt that does not link (or -1 when all do, and the head is the last file).
+// The chain must start at the pinned base (BASE_INDEX, BASE_SHA256), not at whatever the transcript names. Returns the index of the first receipt that does not link (or -1 when all do, and the head is the last file).
 export function brokenLink(t) {
+  if (t.base_sha256 !== BASE_SHA256 || t.base_index !== BASE_INDEX) return 0;   // the list must start from Succinct's file, not one of its own
   let prevSha = t.base_sha256, prevIdx = t.base_index;
   const rs = t.receipts || [];
   for (let i = 0; i < rs.length; i++) {

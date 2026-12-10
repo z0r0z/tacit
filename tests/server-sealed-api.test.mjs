@@ -4,11 +4,14 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createTacitServer } from '../server/harness.mjs';
-import { makeApiSealed, senderAddress, API_CARRIED } from '../server/sealed-api.mjs';
+import { makeApiSealed, senderAddress, API_CARRIED, ROAD_WRITERS } from '../server/sealed-api.mjs';
+import { Readable } from 'node:stream';
 import { newGatewayKey, gatewayKeys, sealRequest } from '../dapp/sealed-request.js';
 
 process.env.TRUST_PROXY = '1';
 let n = 0;
+// the network (first 64 bits) an IPv6 address is counted by, however it is written
+const net = (ip) => String(ip).split(':').slice(0, 4).map((g) => parseInt(g || '0', 16)).join(':');
 const check = async (name, fn) => { await fn(); n++; console.log(`ok - ${name}`); };
 
 const secret = newGatewayKey(), PUB = Buffer.from(gatewayKeys(secret).pub).toString('hex');
@@ -60,6 +63,43 @@ await check('a token is believed only from a listed forwarder; anyone else is co
   assert.equal(seen[1].ip, '198.51.100.7', 'a listed forwarder with a bad token is its own address');
   await ask({ method: 'GET', path: '/confidential/relay' }, { from: '198.51.100.7' });
   assert.equal(seen[2].ip, '198.51.100.7', 'and with none');
+});
+
+// an envelope as the Nostr road hands it over (worker-relay/src/lib/evm-pool-keeper-nostr.js runTake): from 127.0.0.9, no sender
+const viaRoad = async (reqs) => {
+  const sl = await sealRequest(PUB, reqs);
+  const bytes = Buffer.from(sl.bytes), rq = Readable.from([bytes]);
+  rq.method = 'POST'; rq.url = '/sealed'; rq.headers = { 'content-length': String(bytes.length) }; rq.socket = { remoteAddress: '127.0.0.9' };
+  const body = await new Promise((resolve) => { const c = []; sealed(rq, { headersSent: false, setHeader() {}, writeHead() { this.headersSent = true; }, write(d) { c.push(Buffer.from(d)); }, end(d) { if (d) c.push(Buffer.from(d)); resolve(Buffer.concat(c)); } }, srv.handle); });
+  return sl.open(new Uint8Array(body));
+};
+const pooled = ROAD_WRITERS.map(net);
+
+await check('on the Nostr road a request that changes state is counted under one of a few shared addresses, taken in turn', async () => {
+  seen.length = 0;
+  const writes = [['/confidential/submit', { type: 'swap', op: {} }], ['/prover/pool/hold', {}], ['/shop/order', {}], ['/confidential/landed', {}], ['/confidential/arm', {}]];
+  for (let i = 0; i < 2; i++) for (const [path, body] of writes) await viaRoad({ method: 'POST', path, body });
+  assert.equal(seen.length, 10);
+  assert.ok(seen.every((x) => pooled.includes(net(x.ip))), seen.map((x) => x.ip).join(' '));
+  assert.equal(new Set(seen.map((x) => net(x.ip))).size, ROAD_WRITERS.length, 'every shared address is used, and no others');
+  assert.ok(!seen.some((x) => /127\.0\.0\.(1|9)/.test(x.ip)));
+});
+
+await check('on the Nostr road a read stays counted under an address of its own, also inside a batch with a write', async () => {
+  seen.length = 0;
+  for (let i = 0; i < 6; i++) await viaRoad({ method: 'GET', path: '/confidential/relay' });
+  await viaRoad([{ method: 'GET', path: '/confidential/relay' }, { method: 'POST', path: '/confidential/submit', body: { type: 'swap', op: {} } }]);
+  const reads = seen.filter((x) => x.path === '/confidential/relay').map((x) => x.ip), write = seen.find((x) => x.path === '/confidential/submit').ip;
+  assert.equal(reads.length, 7); assert.equal(new Set(reads).size, 7, 'seven reads, seven addresses');
+  assert.ok(reads.every((ip) => /^fd00:/.test(ip) && !pooled.includes(net(ip))), reads.join(' '));
+  assert.ok(pooled.includes(net(write)));
+});
+
+await check('off the road a write is counted as before: the forwarder\'s token, or the address it came from', async () => {
+  seen.length = 0;
+  await ask({ method: 'POST', path: '/confidential/submit', body: { type: 'swap', op: {} } }, { token: '444444444444' });
+  await ask({ method: 'POST', path: '/confidential/submit', body: { type: 'swap', op: {} } }, { from: '203.0.113.9' });
+  assert.equal(seen[0].ip, 'fd00:4444:4444:4444::/64'); assert.equal(seen[1].ip, '203.0.113.9');
 });
 
 await check('a submission is carried with its body, and what the relay\'s own services call is not carried', async () => {

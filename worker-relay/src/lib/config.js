@@ -322,6 +322,12 @@ export const CFG = {
   gasRelayAddr: opt('GAS_RELAY_ADDR', '0x000000197E8f0B64463B2010e568fF42090Af88d'),
   gasRelayMarginBps: num('GAS_RELAY_MARGIN_BPS', 12000),
   gasRelayPollSecs: num('GAS_RELAY_POLL_SECS', 5),
+  // The fee tokens an order may pay in for the relay to send it: FEE_ASSETS (ETH as WETH, USDC, USDT, wstETH), which the settle wallet converts,
+  // and TAC, which it holds. A fee in any other token is not valued. GAS_RELAY_FEE_TOKENS replaces the list (comma-separated addresses).
+  gasRelayFeeTokens: opt('GAS_RELAY_FEE_TOKENS', '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2,0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48,0xdAC17F958D2ee523a2206206994597C13D831ec7,0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0,0xA1313eb9f3A445606D9583bcAc3ebeB56a858279')
+    .split(',').map((a) => a.trim().toLowerCase()).filter((a) => /^0x[0-9a-f]{40}$/.test(a)),
+  // The most gas (limit x price, wei) the gas relay commits to in a UTC day; past it the relay sends no order until the next day.
+  gasRelayDailyWei: BigInt(opt('GAS_RELAY_DAILY_WEI', '50000000000000000')), // 0.05 ETH
   // TacitShop's private-buy board (worker/src/shop-board.js): fill a paid order, refund a dead one. Off until SHOP_ADDR names the deployed shop.
   shopAddr: /^0x[0-9a-fA-F]{40}$/.test(opt('SHOP_ADDR', '')) ? opt('SHOP_ADDR', '') : null,
   shopPollSecs: num('SHOP_POLL_SECS', 15),

@@ -1,20 +1,21 @@
-// The /pq/ page: back an Ethereum account up to a post-quantum key in the PQ Recovery Registry (ERC-8810), change that key, and look
+// The /pq/ page: back an Ethereum account up to a post-quantum key in the PQ Recovery Registry (ERC-8543), change that key, and look
 // entries up. The phrase is made in this tab from the browser's random source, or is the person's Tacit PQ ID phrase (the passkey gives
 // its root, and the person types three of its words back from their copy). It is never stored, copied or sent: only the registration's
 // hashes leave the page. The one thing kept is a sent registration's transaction and commitment (both public), so that a reload while it
 // is on its way shows it instead of offering a second one. Reads go to Ethereum's nodes one after another; the wallet signs and sends.
 import { ml_dsa44, keccak_256, sha256 } from '/vendor/tacit-mldsa.min.js';
 import { WORDS } from '/vendor/bip39-english.js';
-import { makePqCore, REGISTRY, DEADLINE_SECONDS, ROTATION_DELAY } from '/pq/core.js?cb=e2156938';
+import { makePqCore, REGISTRY, DEADLINE_SECONDS, ROTATION_DELAY } from '/pq/core.js?cb=a0fb3f9b';
 import { bodyType } from '../rpc-body.js';
 import { guardProvider, declinedWords } from '../wallet-prompts.js';
-import { announceWalletConnect, wcSheets, overlayHost, WC_PROJECT_ID } from '/walletconnect.js?cb=4740866f';
+import { announceWalletConnect, wcSheets, overlayHost, WC_PROJECT_ID } from '/walletconnect.js?cb=ee561a77';
 import { ETH_NODES } from '/eth-nodes.js';
+import { ensureWeiNames, weiName } from '/wei-names.js?cb=5c01b5fc';
 
 const WORDS_SHA256 = '2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda';
 const C = makePqCore({ ml_dsa44, keccak_256, sha256, words: WORDS });
 const ERC = 'https://github.com/ethereum/ERCs/pull/2313';
-const THREAD = 'https://ethereum-magicians.org/t/erc-8810-post-quantum-recovery-registry/30626';
+const THREAD = 'https://ethereum-magicians.org/t/30626';
 const OFFLINE = 'https://github.com/z0r0z/tacit/blob/main/tools/pq-offline.mjs';
 const SCHEMES = { 0xd1: 'ML-DSA-44', 0xfa: 'Falcon-512', 0xfb: 'Falcon-512 (Keccak)' };
 
@@ -76,7 +77,7 @@ const why = (e) => (e?.revert && ERRORS[String(e.data || '').slice(0, 10)]) || w
 // app paired through WalletConnect: a QR code on a computer, the app's own button on a phone. Its code loads only when it is used.
 const WC = announceWalletConnect({
   projectId: WC_PROJECT_ID, chains: [1], rpcMap: { 1: ETH_NODES[0] },
-  metadata: { name: 'tacit pq', description: 'A post-quantum backup for your Ethereum account (ERC-8810).', url: location.origin, icons: [`${location.origin}/tac-logo.png`] },
+  metadata: { name: 'tacit pq', description: 'A post-quantum backup for your Ethereum account (ERC-8543).', url: location.origin, icons: [`${location.origin}/tac-logo.png`] },
   ...wcSheets(overlayHost()),
 });
 const injected = () => window.ethereum || null;
@@ -139,6 +140,7 @@ async function useAccount(a) {
   S.entry = null; S.kind = null; S.sent = null;
   paint();
   if (!S.account) return;
+  ensureWeiNames([S.account]); // so Q-Day can offer the connected account's .wei name as a default, once it resolves
   const at = S.account;
   const [entry, kind, count] = await Promise.all([readEntry(at), readKind(at), rpc('eth_getTransactionCount', [at, 'latest'])]);
   if (at !== S.account) return;
@@ -422,8 +424,8 @@ function checkPhrase() {
 
 // ── paint ──
 // Q-Day, the page's game, and the formation behind the page: loaded after the page is up, and quiet whenever words are on screen.
-const arcade = () => import('/pq/invaders.js?cb=9e6f4714');
-const playQDay = () => arcade().then((m) => m.play()).catch(() => {});
+const arcade = () => import('/pq/invaders.js?cb=6af59fae');
+const playQDay = () => arcade().then((m) => m.play(S.account, () => (S.account ? weiName(S.account) : ''))).catch(() => {});
 // On a phone the site's help button (a round button fixed at the bottom right) steps aside, as it already does while the page scrolls down,
 // whenever it would sit over a button or a field of this page: the Connect button above all, which it covers on the first screen. (Rows and
 // links have a wide area to tap, so they do not make it step aside.)
@@ -499,7 +501,7 @@ function makePanel() {
     return [head,
       steps(1),
       h('p', { class: 'room' }, 'Not backed ', h('em', {}, 'up')),
-      S.kind === 'eoa' && S.sent === false ? h('p', { class: 'note' }, 'This account has never sent a transaction, so its public key is not on chain yet, and a quantum computer needs it to attack the account. Registering publishes it.') : null,
+      S.kind === 'eoa' && S.sent === false ? h('p', { class: 'note' }, 'This account has never sent a transaction, so its public key is not on chain yet, and anyone who can break secp256k1 needs it to attack the account. Registering publishes it.') : null,
       h('button', { class: 'btn', type: 'button', onclick: newPhrase, disabled: S.busy }, 'Create backup phrase'),
       hasPasskeys() ? h('button', { class: 'btn ghost', type: 'button', onclick: usePqId, disabled: S.busy, 'aria-busy': S.busy ? 'true' : null }, 'Use my PQ ID') : null,
       hasPasskeys() ? h('p', { class: 'note' }, 'A new phrase lives only on your paper. A PQ ID phrase can also be made again with its passkey, so use a new phrase for large balances.') : null,
@@ -608,7 +610,7 @@ function boot() {
   }).catch(() => {});
   paint();
   // a shared score links to /pq/#qday, which opens the game
-  if (location.hash === '#qday') playQDay();
+  if (location.hash === '#qday' || location.hash.startsWith('#qday?')) playQDay();
   // The faint sky is decoration: it waits until the page has been idle a while, and is skipped on slow or data-saving phones.
   const lean = navigator.connection?.saveData || (navigator.deviceMemory || 8) <= 2 || (navigator.hardwareConcurrency || 8) <= 2;
   if (!lean) setTimeout(() => (self.requestIdleCallback || setTimeout)(() => arcade().then((m) => m.sky()).catch(() => {}), { timeout: 4000 }), 5000);

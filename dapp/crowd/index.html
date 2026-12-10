@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self' https://api.tacit.finance; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>tacit crowd</title>
 <meta name="description" content="Everyone building and backing Tacit.">
@@ -109,6 +109,11 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 .tiles span { color: var(--mute); font-size: 11.5px; line-height: 1.4; }
 @media (hover: hover) { .tiles a:hover { border-color: var(--hair-2); transform: translateY(-2px); } }
 @media (max-width: 900px) { .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.qday { margin: 10px 0 0; }
+.qday a { display: inline-flex; align-items: baseline; gap: 8px; padding: 10px 16px; text-decoration: none; background: var(--card); border: 1px solid var(--hair); border-radius: 999px; transition: border-color .15s, transform .2s; }
+.qday b { font: 400 20px/1 var(--serif); font-variant-numeric: lining-nums tabular-nums; color: var(--ink); }
+.qday span { color: var(--mute); font-size: 12.5px; }
+@media (hover: hover) { .qday a:hover { border-color: var(--hair-2); transform: translateY(-2px); } }
 .dao { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 14px; }
 .chain { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 16px; align-items: center; padding: 18px; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
 .chain img { grid-row: span 2; width: 52px; height: 52px; border-radius: 50%; }
@@ -581,6 +586,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <a href="#build"><b>8</b><span>task masters</span></a>
       </div>
       <!-- totals:end -->
+      <!-- a live peek at today's Q-Day board (dapp/pq/), not part of the snapshot above: fetched fresh, never baked in -->
+      <p class="qday" id="qday" hidden><a href="/pq/#qday"><b id="qday-score"></b><span id="qday-line"></span></a></p>
     </section>
 
     <nav class="jump" aria-label="On this page"><a href="#code">Code</a><a href="#nodes">Nodes</a><a href="#ecosystem">Ecosystem</a><a href="#swarm">Swarm</a><a href="#ceremonies">Ceremonies</a><a href="#build">Task masters</a><a href="#holders">Holders</a><a href="#nfts">NFTs</a></nav>
@@ -1069,6 +1076,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/crowd/app.js?cb=922821df"></script>
+<script type="module" src="/crowd/app.js?cb=54b5ef4a"></script>
 </body>
 </html>

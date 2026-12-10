@@ -413,7 +413,16 @@ func verifyChain(args []string) error {
 	if err1 != nil || err2 != nil || to < from {
 		return usageErr("verify-chain <dir> <from> <to>")
 	}
-	prev, err := ceremony.Read(filepath.Join(args[0], fmt.Sprintf("phase2-%d", from)))
+	start := filepath.Join(args[0], fmt.Sprintf("phase2-%d", from))
+	if from == ceremony.BaseIndex {
+		if err := ceremony.CheckBase(start, ceremony.BaseSHA256); err != nil {
+			return err
+		}
+		fmt.Printf("ok phase2-%d %s (Succinct's file, pinned)\n", from, ceremony.BaseSHA256)
+	} else {
+		fmt.Printf("partial range: phase2-%d is not checked against Succinct's pinned phase2-%d (%s); only the links from it are\n", from, ceremony.BaseIndex, ceremony.BaseSHA256)
+	}
+	prev, err := ceremony.Read(start)
 	if err != nil {
 		return err
 	}
@@ -429,7 +438,11 @@ func verifyChain(args []string) error {
 		fmt.Printf("ok phase2-%d %s\n", i, h)
 		prev = next
 	}
-	fmt.Println("the chain verifies")
+	if from == ceremony.BaseIndex {
+		fmt.Println("the chain verifies, from Succinct's phase2-17")
+	} else {
+		fmt.Println("the links verify (a partial range)")
+	}
 	return nil
 }
 

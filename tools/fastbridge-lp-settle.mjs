@@ -4,10 +4,11 @@
 // by a proof that consumes it, which is this key's own wrap op, so the deposit is safe and recoverable by whoever holds the key. This asks the relay for that settle again.
 // It NEVER sends a deposit, so nothing is spent twice.
 //
-//   FB_LP_KEY=<64 hex> node tools/fastbridge-lp-settle.mjs <the deposit's transaction hash> [--index N] [--max N] [--send]
+//   FB_LP_KEY=<64 hex> node tools/fastbridge-lp-settle.mjs <the deposit's transaction hash> [--index N] [--max N] [--send] [--self]
 //
 //   <hash>     the deposit's transaction (the "deposit" in the daemon's alert)
 //   --index N  the wrap index of that deposit; without it the first --max (200) indexes of the key are tried until one makes the deposit the pool recorded
+//   --self     with --send: the relay only proves, and this address sends the settle itself (a few cents of gas), for when the relay refuses the free settle (its day's budget is used up)
 //   --send     ask the relay to settle it. Without it, only checks: that this key made the deposit, that the pool shows it pending, and which index it is
 //
 // It refuses: a transaction another address sent, one with no Wrap event of the pool, a deposit the pool shows as settled already (nothing to do) or not at all.
@@ -35,7 +36,7 @@ async function main() {
   if (!/^[0-9a-f]{64}$/i.test(keyHex)) die('FB_LP_KEY must be 64 hex characters (set it in the environment)');
   delete process.env.FB_LP_KEY;                               // not left in the environment of anything this process starts
   let tx;
-  try { tx = parseTx(args.find((a) => /^0x/i.test(a))); } catch (e) { die(`${e.message}\nusage: FB_LP_KEY=<64 hex> node tools/fastbridge-lp-settle.mjs <deposit tx hash> [--index N] [--max N] [--send]`); }
+  try { tx = parseTx(args.find((a) => /^0x/i.test(a))); } catch (e) { die(`${e.message}\nusage: FB_LP_KEY=<64 hex> node tools/fastbridge-lp-settle.mjs <deposit tx hash> [--index N] [--max N] [--send] [--self]`); }
   for (const n of ['--index', '--max']) if (flag(n) != null && !/^\d+$/.test(flag(n))) die(`${n} must be a whole number`);
   const { makeFileStorage } = await import('../fastbridge-lp/lib/storage.mjs');
   const { settleDeposit } = await import('../fastbridge-lp/lib/shield-core.mjs');
@@ -52,7 +53,7 @@ async function main() {
   const topic = wrapTopic(keccak_256);
   const out = await run({
     ux, key, tx, topic, index: flag('--index'), max: flag('--max') ? Number(flag('--max')) : 200, send: args.includes('--send'), say: console.log,
-    settle: ({ sent }) => settleDeposit({ ux, key, address, sent, say: console.log }),
+    settle: ({ sent }) => settleDeposit({ ux, key, address, sent, forceSelf: args.includes('--self'), say: console.log }),
   }).catch((e) => die(String((e && e.message) || e).slice(0, 400)));
   const show = (wei) => `${(Number(wei / 10n ** 10n) / 1e8).toLocaleString('en-US', { maximumFractionDigits: 8 })} ${out.ticker}`;
   if (out.did === 'settled-already') { console.log(`nothing to do: ${show(out.amountWei)} is already in the pool as private notes of this key`); process.exit(0); }

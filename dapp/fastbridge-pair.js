@@ -60,6 +60,18 @@ export const PAIR_POLICY = {
   // a swap that more than one provider fills (fast/split-plan.js): at most splitLegs providers, each leg at least splitMinLegSats; `split: false` turns it off
   splitLegs: SPLIT_POLICY.maxLegs, splitMinLegSats: SPLIT_POLICY.minLegSats, splitMinGainBps: SPLIT_POLICY.minGainBps,
 };
+
+// A Bitcoin fee that is a large share of what is swapped, as a quote says it: { sats, bps, fairPay }, or null when it is not. `feeOn` is the sats the share is of (b2e: what the
+// user pays; e2b: what the user is sent) and `pay` what the user pays. `fairPay` is the amount to pay (in the units of `pay`, a whole number) at which the same fee is 80% of the share that warns:
+// what the page offers as "swap this instead". The fee does not grow with the amount, so the amount scales with the sats it is a share of.
+const highFeeOf = (feeSats, feeOn, pay, maxShareBps) => {
+  if (feeSats == null || !(feeOn > 0n)) return null;
+  const fee = BigInt(Math.ceil(Number(feeSats))), max = BigInt(maxShareBps);
+  if (fee * 10000n <= feeOn * max) return null;
+  const fairOn = max > 0n ? (fee * 100000n + max * 8n - 1n) / (max * 8n) : null;
+  const fair = fairOn == null ? null : (pay * fairOn + feeOn - 1n) / feeOn;          // a Number, like the rest: the quote's highFee is plain data
+  return { sats: Number(feeSats), bps: Number((fee * 10000n) / feeOn), fairPay: fair != null && fair <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(fair) : null };
+};
 // How long a swap's step may go without moving before the page reads it afresh (seconds; a wait for a Bitcoin block is not on it: it takes what it takes, and the
 // page says when a block is slow). Each is a few times what the step takes when it goes well.
 export const WATCH = {
@@ -617,7 +629,7 @@ export function makePairClient({ btc, evm, seed, stores, discover, counterFor, r
     }
     // a Bitcoin fee that is a large share of what is swapped: the lock's (b2e, of the sats paid) or the take's (e2b, of the sats received)
     const feeSats = dir === 'b2e' ? networkFeeSats : takeFeeSats, feeOn = dir === 'b2e' ? best.pay : best.get;
-    const highFee = feeSats != null && feeOn > 0n && BigInt(Math.ceil(Number(feeSats))) * 10000n > feeOn * BigInt(policy.maxFeeShareBps) ? { sats: Number(feeSats), bps: Number((BigInt(Math.ceil(Number(feeSats))) * 10000n) / feeOn) } : null;
+    const highFee = highFeeOf(feeSats, feeOn, best.pay, policy.maxFeeShareBps);
     return {
       dir, provider: { id: best.p.id, name: best.p.name }, pay: best.pay, get: best.get, takeFeeSats, highFee, rate, market: market && versus != null ? market.ethPerBtc : null, vsMarketBps: versus,
       feeBps: versus == null ? 0 : Math.max(0, -versus), etaSecs: dir === 'b2e' ? FWD_SAYS.built[3] + 60 : REV_SAYS.accepted[3] + 120, networkFeeSats, expiresAt: Number(best.r.validUntil), warnings, blocked, short, ref: best,
@@ -716,7 +728,7 @@ export function makePairClient({ btc, evm, seed, stores, discover, counterFor, r
     let networkFeeSats = null, short = null;
     const c = await batchCost(legs).catch(() => null);
     if (c && c.short) { short = c.short; networkFeeSats = Number(c.short.need - pay); } else if (c) networkFeeSats = c.fee;
-    const highFee = networkFeeSats != null && pay > 0n && BigInt(Math.ceil(Number(networkFeeSats))) * 10000n > pay * BigInt(policy.maxFeeShareBps) ? { sats: Number(networkFeeSats), bps: Number((BigInt(Math.ceil(Number(networkFeeSats))) * 10000n) / pay) } : null;
+    const highFee = highFeeOf(networkFeeSats, pay, pay, policy.maxFeeShareBps);
     // the confirmations the providers ask are by the total the transaction locks (fastbridge-el.js confValue)
     const etaSecs = FWD_SAYS.built[3] + 60 + (confsForSats(pay) - 1) * 600;
     const expiresAt = Math.min(...legs.map((l) => Number(l.r.validUntil)));

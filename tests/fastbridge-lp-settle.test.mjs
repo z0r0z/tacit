@@ -134,6 +134,29 @@ test('the key is never printed: nothing the tool says contains its hex, and the 
   assert.ok(/delete process\.env\.FB_LP_KEY/.test(readFileSync(new URL('../tools/fastbridge-lp-settle.mjs', import.meta.url), 'utf8')), 'the key is not left in the environment');
 });
 
+test('--self: the relay only proves and this address sends the settle, even with the relay ok; without it an ok relay settles it', async () => {
+  const { settleDeposit } = await import('../fastbridge-lp/lib/shield-core.mjs');
+  const mk = () => {
+    const seen = { selfSettle: [], relay: 0, rpc: [], sentFromAccount: 0 };
+    const ux = {
+      cfg: { pool: POOL }, relay: { state: async () => ({ state: 'ok' }) },
+      rpc: async (m) => { seen.rpc.push(m); return '0x'; }, settleCalldata: () => '0xabcdef',
+      settleFromAccount: async () => { seen.sentFromAccount++; return { txHash: '0x' + '9a'.repeat(32) }; },
+      submitWrapSettle: async (a) => { if (a.selfSettle) { seen.selfSettle.push(await a.selfSettle({ publicValues: '0x01', proof: '0x02', memos: [] })); } else seen.relay++; return { status: 'settled' }; },
+    };
+    return { ux, seen };
+  };
+  const a = mk();
+  await settleDeposit({ ux: a.ux, key: new Uint8Array(32).fill(1), address: ADDR, sent: { txHash: TX } });
+  assert.equal(a.seen.relay, 1); assert.equal(a.seen.sentFromAccount, 0, 'an ok relay settles it: nothing is sent from the address');
+  const b = mk();
+  await settleDeposit({ ux: b.ux, key: new Uint8Array(32).fill(1), address: ADDR, sent: { txHash: TX }, forceSelf: true });
+  assert.equal(b.seen.relay, 0); assert.equal(b.seen.sentFromAccount, 1, 'the settle is sent from the address once');
+  assert.ok(b.seen.rpc.includes('eth_call'), 'checked with a call first');
+  const src = readFileSync(new URL('../tools/fastbridge-lp-settle.mjs', import.meta.url), 'utf8');
+  assert.match(src, /forceSelf: args\.includes\('--self'\)/, 'the flag is what turns it on');
+});
+
 let passed = 0;
 for (const [name, fn] of tests) {
   try { await fn(); passed++; console.log(`  ok - ${name}`); } catch (e) { console.log(`  FAIL - ${name}\n${e.stack}`); process.exitCode = 1; }

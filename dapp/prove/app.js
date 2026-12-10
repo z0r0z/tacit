@@ -1,14 +1,15 @@
 // /prove/: the network's blocks as they land, the proofs waiting and the provers making them, and this computer's own prover, started
 // and paused from here. The computer's tacit-prover (installed once with the line the page shows) answers on 127.0.0.1; the API's chain
 // (GET /prover/blocks) and proof pool, and the points service, say what the network did and what an address has made and been paid.
-import '/relay-route.js?cb=6a45a703';
-import { cleanAddress, proveCommand, utcDay, mineLines, capOf, perPoint } from '/community-prove.js?cb=e2a65259';
-import { localState, jobView, headline, isPhone, isWindows, setupText, proverUpdate, updateText } from '/prove/view.js?cb=f0f73815';
+import '/relay-route.js?cb=c7b6101a';
+import { cleanAddress, proveCommand, utcDay, mineLines, capOf, perPoint, paidAtProof } from '/community-prove.js?cb=df99edab';
+import { localState, jobView, headline, isPhone, isWindows, setupText, proverUpdate, updateText, checksumBad } from '/prove/view.js?cb=dbef5e15';
+import { keccak_256 } from '/vendor/tacit-deps.min.js';
 import { invaderSvg, gpuSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { watchPfps } from '/pfp.js?cb=2d28dd31';
 import { makeTabMiner, defaultThreads, maxThreads, GPU_LEVELS, dayShare, termsFrom } from '/prove/tabmine.js?cb=0a6eb274';
 import { HELPDESK, FETCH_CMD, cleanDesk, cleanStats, reviewView, pressTurnsOn } from '/prove/review.js?cb=23bfbd4a';
-import { short, cells, opsText, tac, rewardWei, payPoints, payRuleText, ago, took, fresh, blockAgo, kindOf, KINDS, kindText, median, proofSpan, dayWorkText, dayTotals, untilDayEnds, cleanBlock, cleanProof, cleanMiner } from '/prove/chain.js?cb=a14bed01';
+import { short, cells, opsText, tac, rewardWei, payPoints, payRuleText, ago, took, fresh, blockAgo, kindOf, KINDS, kindText, median, proofSpan, dayWorkText, dayTotals, standing, streak, dayOf, nodesOnline, untilDayEnds, cleanBlock, cleanProof, cleanMiner } from '/prove/chain.js?cb=57b315d8';
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 
 const API = 'https://api.tacit.finance', POINTS = 'https://tacit-points.onrender.com', LOCAL = 'http://127.0.0.1:47815';
@@ -26,12 +27,16 @@ const rateText = (r) => (r >= 1e6 ? `${(r / 1e6).toFixed(1)} M/s` : `${Math.roun
 let blocks = [], ethHead = null, headReadAt = 0, shownTop = null, picked = null, feed = [], feedTop = 0, saltTop = 0, lastProved = null;
 
 const BASE_TITLE = document.title;
-const addr = () => cleanAddress($('#addr').value);
+// The address in the field, when it is one and its checksum (if it claims one) holds.
+const clean = (t) => { const a = cleanAddress(t); return a && !checksumBad(a, keccak_256) ? a : null; };
+const addr = () => clean($('#addr').value);
 const count = (x) => (Number.isSafeInteger(Number(x)) && Number(x) >= 0 ? Number(x) : null);
-const cleanPool = (p) => (p ? { queued: count(p.queued), leased: count(p.leased), doneToday: count(p.doneToday), minersToday: count(p.minersToday),
+const cleanPool = (p) => (p ? { queued: count(p.queued), leased: count(p.leased), asking: count(p.askers?.places), doneToday: count(p.doneToday), minersToday: count(p.minersToday),
   done24h: count(p.done24h), miners24h: count(p.miners24h),
   top: (p.top || []).map(cleanMiner).filter(Boolean), terms: { pointsPerProof: count(p.terms?.pointsPerProof), proofsPerMinerDay: count(p.terms?.proofsPerMinerDay),
-    pay: { fullSecs: count(p.terms?.pay?.fullSecs), floorSecs: count(p.terms?.pay?.floorSecs), floorPct: count(p.terms?.pay?.floorPct) } } } : null);
+    pay: { fullSecs: count(p.terms?.pay?.fullSecs), floorSecs: count(p.terms?.pay?.floorSecs), floorPct: count(p.terms?.pay?.floorPct) },
+    // a proof's points are paid in two parts when the pool says its deposit has to land: `work.pct` of them at the proof, the rest at the landing
+    work: { pct: count(p.terms?.work?.pct) }, landing: { windowSecs: count(p.terms?.landing?.windowSecs) } } } : null);
 const me = () => addr()?.toLowerCase() || null;
 // What a point earned today is paid so far (perPoint): the day's amount over today's proof points, the pool's tally and the board's, never
 // more than the cap. Unknown until the pool's tally of today is read; a board tally not read yet counts nothing.
@@ -91,6 +96,36 @@ async function readRemote() {
   points = m || (same ? points : null);
   tally = t ? { ...t, miners: (t.miners || []).map(cleanMiner).filter(Boolean) } : same ? tally : null;
   paintNet(); paintFeed(); paintDetail(); paintGpu(); paintPot();
+  readHistory();
+}
+
+// The streak: days in a row this address earned points. Each paid day is a public record the points service keeps (/mine/day/<n>), the same for everyone, so asking for one says
+// nothing about this address. They are read yesterday first and then back while the address earned; a past day never changes, so what was read is kept in this browser.
+const SAVED_DAYS = 'tacit-prove-days:', STREAK_MAX = 30;
+let pastDays = new Map(), historyFor = null, historyKey = null, historyBusy = false, historyTried = 0, historyTriedFor = null;
+const loadDays = (a) => { try { return new Map(JSON.parse(localStorage.getItem(SAVED_DAYS + a) || '[]').filter((r) => Array.isArray(r) && Number.isSafeInteger(r[0])).map(([d, proofs, pts, wei]) => [d, { proofs, points: pts, wei: String(wei) }])); } catch { return new Map(); } };
+const saveDays = (a) => { try { localStorage.setItem(SAVED_DAYS + a, JSON.stringify([...pastDays].sort((x, y) => y[0] - x[0]).slice(0, STREAK_MAX + 10).map(([d, r]) => [d, r.proofs, r.points, r.wei]))); } catch {} };
+async function readHistory() {
+  const a = me(), today = utcDay();
+  if (!a || historyBusy || historyKey === `${a}:${today}` || (historyTriedFor === a && Date.now() - historyTried < 60000)) return;   // a read that failed is not asked again for a minute
+  historyBusy = true; historyTried = Date.now(); historyTriedFor = a;
+  try {
+    if (historyFor !== a) { pastDays = loadDays(a); historyFor = a; historyKey = null; }
+    const from = Number(points?.terms?.fromDay), last = Number.isSafeInteger(from) ? Math.max(from, today - STREAK_MAX) : today - STREAK_MAX;
+    let whole = true;
+    for (let d = today - 1; d >= last; d--) {
+      let r = pastDays.get(d);
+      if (!r) {
+        r = dayOf(await get(`${POINTS}/mine/day/${d}`, 15000), a);
+        if (a !== me()) return;
+        if (!r) { whole = false; break; }   // not read yet (a day is a record only once it is paid): the run is not known, and is asked again
+        pastDays.set(d, r); saveDays(a);
+      }
+      if (!(r.points > 0)) break;
+    }
+    if (whole) historyKey = `${a}:${today}`;
+  } finally { historyBusy = false; }
+  paint();
 }
 
 // The chain, read often: a new block lands at the front of the strip. Once the strip is drawn only the newest few are asked for, and the
@@ -268,7 +303,9 @@ function paintFeed() {
     if (p.kind === 'salt') return `<li class="${['salt', fresh ? 'new' : '', mine ? 'me' : ''].filter(Boolean).join(' ')}"${mine ? ' title="Your node"' : ''}><span class="by">${byOf(p, false)}<small>good salt, ${Math.floor(p.bits / 8)} zero bytes</small></span><b${award ? ' title="Its part of today\'s salt pot so far, paid after the day ends"' : ''}>${esc(awardText(award))}</b><small>${esc(ago(p.at))}</small></li>`;
     // A proof of today's at today's rate so far; one from an earlier UTC day is already paid, at its day's rate (not read here).
     const r = p.at >= utcStart() ? rewardWei(p.points, pointRate()) : null;
-    return `<li class="${[fresh ? 'new' : '', mine ? 'me' : ''].filter(Boolean).join(' ')}"${mine ? ' title="Your node"' : ''}><span class="by">${byOf(p, false)}<small>a deposit, proved in ${esc(took(p.secs))}</small></span><b>${r ? `+${tac(r)} TAC` : ''}</b><small>${esc(ago(p.at))}</small></li>`;
+    // a proof whose deposit has not landed yet is paid its share now and the rest when it does: the feed says what is still to come
+    const rest = p.at >= utcStart() && p.pending > 0 ? rewardWei(p.pending, pointRate()) : null;
+    return `<li class="${[fresh ? 'new' : '', mine ? 'me' : ''].filter(Boolean).join(' ')}"${mine ? ' title="Your node"' : ''}><span class="by">${byOf(p, false)}<small>a deposit, proved in ${esc(took(p.secs))}</small>${rest ? `<small class="rest">+${esc(tac(rest))} when its deposit lands</small>` : ''}</span><b>${r ? `+${tac(r)} TAC` : ''}</b><small>${esc(ago(p.at))}</small></li>`;
   }).join('');
 }
 
@@ -283,21 +320,27 @@ function crowdFit(n, width, height) {
   const px = FACE_PX[FACE_PX.length - 1];
   return { px, show: Math.max(1, room(px) - 2) };                  // the last places hold the count of the rest
 }
-let crowdShown = null, feedTried = false, saltsTried = false, feedOk = false;   // the floor as drawn; whether each of its two readings has been tried, and whether the proofs' has answered
+let crowdShown = null, feedTried = false, saltsTried = false, feedOk = false, poolTried = false, boardTried = false;   // the floor as drawn; whether each of its four readings has been tried, and whether the proofs' has answered
 function paintCrowd() {
   const t = Date.now(), seen = new Map(), row = $('#crowd-row');
   for (const p of feed) if (t - p.at < ONLINE_MS) { const k = p.house ? 'gpu' : p.miner; if (k && !seen.has(k)) seen.set(k, p); }
   for (const m of salts?.live || []) { const k = m.house ? 'gpu' : m.miner; if (k && !seen.has(k)) seen.set(k, m); }
-  // The floor is drawn once both of its readings have been tried (the newest proofs and the salt pool), so its count does not start at a part of
-  // the nodes and jump; until then, and while neither has answered, the stand-ins stay. Answered, and no one at work: an empty floor.
-  if (!(feedTried && saltsTried) || !(feedOk || salts)) return;
-  if (!seen.size) { $('#crowd-n').textContent = 'Nodes online'; $('#crowd-r').textContent = ''; if (crowdShown !== '') { crowdShown = ''; row.innerHTML = ''; row.removeAttribute('data-sk'); } return; }
+  // the GPUs on the board that asked for work in the last two minutes or are proving (the GPU card's own count), Tacit's among them, and this page's own node
+  for (const g of gpus || []) if (gpuOn(g) && !seen.has(g.miner)) seen.set(g.miner, g);
+  if (houseGpu && !seen.has('gpu')) seen.set('gpu', { house: true });
+  const own = ownNode(); if (own && !seen.has(own)) seen.set(own, { miner: own });
+  // The floor is drawn once all four of its readings have been tried (the newest proofs, the salt pool, the pool's askers and the board), so its count does not start
+  // at a part of the nodes and jump; until then, and while neither of the first two has answered, the stand-ins stay. Answered, and no one at work: an empty floor.
+  if (!(feedTried && saltsTried && poolTried && boardTried) || !(feedOk || salts)) return;
+  // the nodes the pool counts that this page cannot name are drawn as a number after the faces
+  const total = nodesOnline(seen.size, pool);
+  if (!total) { $('#crowd-n').textContent = 'Nodes online'; $('#crowd-r').textContent = ''; if (crowdShown !== '') { crowdShown = ''; row.innerHTML = ''; row.removeAttribute('data-sk'); } return; }
   const hot = new Set(feed.filter((p) => t - p.at < HOT_MS).map((p) => (p.house ? 'gpu' : p.miner)));
   const rank = (k) => (k === me() ? 0 : hot.has(k) ? 1 : 2), keys = [...seen.keys()].sort((a, b) => rank(a) - rank(b));
-  const fit = crowdFit(keys.length, (row.clientWidth || 606) - 6, (row.clientHeight || 68) - 6), rest = keys.length - fit.show;   // less the row's own 3px of room all round
-  const html = keys.slice(0, fit.show).map((k, i) => `<span class="pod${k === me() ? ' me' : ''}${hot.has(k) ? ' hot' : ''}" style="--i:${i}" title="${k === 'gpu' ? 'Tacit GPU' : esc(short(k))}${hot.has(k) ? ' · a proof in the last few minutes' : ''}">${face(k === 'gpu' ? null : k, fit.px)}</span>`).join('')
+  const fit = crowdFit(keys.length + (total > keys.length ? 2 : 0), (row.clientWidth || 606) - 6, (row.clientHeight || 68) - 6), rest = total - Math.min(keys.length, fit.show);   // less the row's own 3px of room all round; two places for the number of the rest
+  const html = keys.slice(0, Math.min(keys.length, fit.show)).map((k, i) => `<span class="pod${k === me() ? ' me' : ''}${hot.has(k) ? ' hot' : ''}" style="--i:${i}" title="${k === 'gpu' ? 'Tacit GPU' : esc(short(k))}${hot.has(k) ? ' · a proof in the last few minutes' : ''}">${face(k === 'gpu' ? null : k, fit.px)}</span>`).join('')
     + (rest > 0 ? `<span class="more-n" style="--px:${fit.px}px" title="${rest} more">+${rest}</span>` : '');
-  $('#crowd-n').textContent = `${seen.size} ${seen.size === 1 ? 'node' : 'nodes'} online`;
+  $('#crowd-n').textContent = `${total} ${total === 1 ? 'node' : 'nodes'} online`;
   // how fast the nodes grind salts between proofs (the pool's estimate from the last hour's shares)
   $('#crowd-r').textContent = salts?.rate ? `${rateText(salts.rate).replace('/s', '')} salts a second` : '';
   if (html !== crowdShown) { crowdShown = html; row.innerHTML = html; row.removeAttribute('data-sk'); }   // drawn again only when it changes, so the invaders keep their step
@@ -315,7 +358,10 @@ const kindSaid = (b) => (kindOf(b) === 'batch' ? `a batch of ${(b.notes || 0) + 
 function paintNow() {
   const q = pool?.queued || 0, l = pool?.leased || 0;
   let state = '', html = 'Reading the network…';
-  if (landed && Date.now() - landed.at < NEW_MS) {
+  // The chain has gone unanswered for a while (three reads, about eighteen seconds): what is drawn is the last that was seen, and the sentence says so
+  // instead of going on describing proofs that may be over.
+  if (chainMisses >= 3 && blocks.length) { state = 'lost'; html = 'Lost the network. Showing what was last seen, trying again…'; }
+  else if (landed && Date.now() - landed.at < NEW_MS) {
     const b = landed.b, by = byOf(b, false);
     state = 'landed'; html = `Block <b>#${b.height.toLocaleString('en-US')}</b> just landed: ${esc(kindSaid(b))}${by ? `, proved by ${by}` : ''}.`;
   } else if (pool && l) { state = 'busy'; html = `<b>${many(l, 'proof')}</b> ${l === 1 ? 'is' : 'are'} being made right now${q ? `, ${q.toLocaleString('en-US')} more waiting` : ''}.`; }
@@ -338,8 +384,13 @@ function setNum(sel, text) {
 // What a proof pays, on the stage's button: its points at what a point is paid today so far, said as today's figure once that is under the most a point
 // may be paid (the day's points have outgrown the day's amount); the most while it is not, or while the day's points are unread.
 function paintOffer() {
-  const pts = pool?.terms?.pointsPerProof, most = rewardWei(pts, capOf(points)), now = rewardWei(pts, pointRate());
-  $('#net-join-pay').textContent = now != null && most != null && now < most ? `${tac(now)} TAC a proof today` : most ? `up to ${tac(most)} TAC a proof` : '';
+  const t = pool?.terms, pts = t?.pointsPerProof, cap = capOf(points), rate = pointRate();
+  // what a point is paid: today's so far once the day's points are read, else the most; a pool that pays part of a proof when its deposit lands says what is
+  // paid at the proof, and the most with the rest
+  const unit = rate ?? cap, full = rewardWei(pts, unit), atProof = paidAtProof(pts, t), first = rewardWei(atProof, unit);
+  const today = rate != null && cap != null && BigInt(rate) < BigInt(cap) ? ' today' : '';
+  $('#net-join-pay').textContent = !full ? '' : atProof < pts ? (first ? `${tac(first)} TAC a proof${today}, up to ${tac(full)}` : `up to ${tac(full)} TAC a proof`)
+    : today ? `${tac(full)} TAC a proof today` : `up to ${tac(full)} TAC a proof`;
 }
 
 // With proofs waiting, what waits; with none, the nodes grinding salts meanwhile.
@@ -369,6 +420,9 @@ function paintNet() {
   const provers = pool?.miners24h ?? pool?.minersToday, done = pool?.done24h ?? pool?.doneToday;
   setNum('#n-provers', provers == null ? '—' : provers.toLocaleString('en-US'));
   setNum('#n-done', done == null ? '—' : done.toLocaleString('en-US'));
+  // what the mining campaign has paid out so far, from the points service's pot (the same figure as "Prover pot" under More numbers)
+  const credited = points?.pocket?.creditedWei;
+  setNum('#n-paid', /^\d+$/.test(String(credited ?? '')) ? Number(tac(credited, 0)).toLocaleString('en-US') : '—');
   paintIdle(); paintNow(); paintOffer();
   const cells = nextCells(), ghost = $('#chain .cube.ghost');
   if (cells !== nextShown && ghost) { nextShown = cells; ghost.innerHTML = cells; }   // drawn again only when the counts change, so the lit squares keep their beat
@@ -385,7 +439,7 @@ function paintBoard() {
   $('#board-rate').hidden = !said;
   if (said) $('#board-rate').textContent = `Up to ${Number(tac(daily, 0)).toLocaleString('en-US')} TAC a day · ${tac(per, 4)} TAC a point so far · paid after the UTC day ends`;
   // how a proof's points follow the time it took (the pool's terms.pay), so a faster proof earning more is no surprise
-  const rule = payRuleText(pool?.terms?.pay, pool?.terms?.pointsPerProof);
+  const rule = payRuleText(pool?.terms?.pay, pool?.terms?.pointsPerProof, { pct: pool?.terms?.work?.pct, windowSecs: pool?.terms?.landing?.windowSecs });
   $('#board-rule').textContent = rule; $('#board-rule').hidden = !rule;
   const by = (m) => (day.size ? m.points : m.proofs) || 0, lead = Math.max(1, ...top.map(by));
   if (!top.length) { if (!$('#board .empty')) $('#board').innerHTML = '<li class="empty">Nobody yet. Be first.</li>'; return; }
@@ -409,9 +463,10 @@ function paintPot() {
   if (ok) $('#pot').textContent = `${Number(tac(k.remainingWei, 0)).toLocaleString('en-US')} TAC left · ${Number(tac(k.creditedWei, 0)).toLocaleString('en-US')} paid`;
 }
 
-let paidShown = null;
+let paidShown = null, rankShown = null, streakShown = null;
 function paint() {
   const state = localState(health, mine), h = headline(state, mine), job = jobView(mine?.job);
+  const day = today(), mineRow = me() ? day.get(me()) || null : null, earned = mineRow ? rewardWei(mineRow.points, pointRate()) : null;
   $('#state').dataset.s = state;
   // the stage's button says what this computer is doing once its node is on (it still goes to the node's card)
   const jt = state === 'proving' && mine?.on ? 'Your node is proving' : state === 'waiting' ? 'Your node is on' : 'Start proving', js = $('#net-join span');
@@ -422,7 +477,9 @@ function paint() {
   $('#state').classList.toggle('copied', state === 'none' && copied && !tabOn);
   $('#state').classList.toggle('tab', state === 'none' && tabOn);
   // A tab left open shows what the node is doing; a browser that blocks the page from the computer's prover says so.
-  document.title = state === 'proving' ? `Proving · ${BASE_TITLE}` : BASE_TITLE;
+  // and what it has earned today, so a tab in the background still shows how the day is going
+  const total = earned ? ` · ≈ ${tac(earned)} TAC today` : '';
+  document.title = state === 'proving' ? `Proving${total} · ${BASE_TITLE}` : state === 'waiting' ? `Node on${total} · ${BASE_TITLE}` : state === 'none' && tabOn ? `Mining in this tab${total} · ${BASE_TITLE}` : BASE_TITLE;
   $('#blocked').hidden = !(blocked && state === 'none');
   const forge = $('#forge');
   forge.hidden = !job;
@@ -437,7 +494,7 @@ function paint() {
     if (lastProved != null && mine.proved > lastProved) {
       // at the pace this address has been proving (the median of its proofs in the feed): a slower machine's proof earns less (payPoints)
       const pace = median(feed.filter((p) => String(p.miner).toLowerCase() === me()).map((p) => p.secs));
-      const r = rewardWei(payPoints(pool?.terms?.pointsPerProof, pace, pool?.terms?.pay), pointRate()), w = $('#win');
+      const r = rewardWei(paidAtProof(payPoints(pool?.terms?.pointsPerProof, pace, pool?.terms?.pay), pool?.terms), pointRate()), w = $('#win');
       w.textContent = r ? `+${tac(r)} TAC` : 'Proved';
       w.classList.remove('go'); void w.offsetWidth; w.classList.add('go');
       readRemote(); readFeed();
@@ -466,10 +523,23 @@ function paint() {
   const l = mineLines(pool, points, { tally, address: addr(), dayPoints: dayPoints() });
   $('#pays').textContent = l.pays || '—';
   paintPot();
-  const mineRow = me() ? today().get(me()) || null : null;
-  const earned = mineRow ? rewardWei(mineRow.points, pointRate()) : null;
   $('#today').textContent = mineRow ? `${dayWorkText(mineRow)}${earned ? ` · ≈ ${tac(earned)} TAC` : ''}` : (l.today || '—');
   $('#today-row').hidden = !mineRow && !l.today;
+  // where this address stands among today's provers, and how far it is to the next place
+  const st = standing(day, me()), rk = $('#rank-row'), nf = (x) => x.toLocaleString('en-US');
+  rk.hidden = !me() || !st.n;
+  if (!rk.hidden) {
+    const more = st.rank ? (st.above ? `${nf(st.above.need)} more ${st.above.need === 1 ? 'point' : 'points'} to pass #${st.above.rank}` : st.lead ? `ahead by ${nf(st.lead)} ${st.lead === 1 ? 'point' : 'points'}` : 'first today') : `${nf(st.n)} ${st.n === 1 ? 'prover has' : 'provers have'} earned today`;
+    const html = st.rank ? `#${nf(st.rank)} of ${nf(st.n)}<small>${esc(more)}</small><span class="climb" style="--w:${Math.round(st.share * 100)}%"></span>` : `Not yet<small>${esc(more)}</small>`;
+    if (html !== rankShown) { rankShown = html; $('#rank').innerHTML = html; }
+  }
+  // days in a row this address has earned points, once the paid days' records are read (readHistory)
+  const sk = $('#streak-row'), run = me() && historyKey === `${me()}:${utcDay()}` ? streak(pastDays, utcDay(), !!(mineRow && mineRow.points > 0)) : null;
+  sk.hidden = !run || !(run.days >= 2 || run.risk);
+  if (!sk.hidden) {
+    const html = `${run.days} ${run.days === 1 ? 'day' : 'days'}<small>${run.risk ? 'prove today to keep it' : 'kept today'}</small>`;
+    if (html !== streakShown) { streakShown = html; $('#streak').innerHTML = html; }
+  }
   $('#payout-row').hidden = !mineRow;
   if (mineRow) $('#payout').textContent = `estimate, settled after the UTC day ends (in ${untilDayEnds().replace(/ /g, '\u00a0')})`;
   // At this address's rate so far today (from two hours into the day: there are only as many proofs as people press for), never past what
@@ -513,7 +583,7 @@ function addressChanged() {
   paintMe();
   const typed = $('#addr').value.trim();
   $('#addr').setAttribute('aria-invalid', typed && !a ? 'true' : 'false');
-  $('#addr-bad').textContent = typed && !a ? (/\.eth$/i.test(typed) ? 'Use the 0x address, not the name.' : 'That is not an address: 0x and 40 letters or digits.') : '';
+  $('#addr-bad').textContent = typed && !a ? (/\.eth$/i.test(typed) ? 'Use the 0x address, not the name.' : cleanAddress(typed) ? 'The capitals in that address do not match its checksum, so a letter is mistyped. Copy it again.' : 'That is not an address: 0x and 40 letters or digits.') : '';
   if (a) { try { localStorage.setItem(SAVED_ADDR, a); } catch {} if (!proverMining) tab.setMiner(a); }   // the tab's shares follow the address in the field (beside the prover, the prover's)
   misses = 0;
   paint();
@@ -572,7 +642,7 @@ function paintGpu() {
   const unit = g?.blocks ? ['proof', 'proofs'] : ['batch', 'batches'];
   if (g) $('#gpu-me').textContent = `${g.proving ? `proving ${g.proving}` : gpuOn(g) ? 'waiting for its turn' : `seen ${ago(Date.now() - (g.seen || 0) * 1000)}`} · ${g.proved} ${g.proved === 1 ? unit[0] : unit[1]}`;
 }
-async function readBoardPay() { const s = await get(`${API}/prover/board`); if (s?.pay) boardPay = s.pay; if (s) { gpus = cleanGpus(s.workers); houseGpu = houseOn(s.workers); } paintGpu(); }
+async function readBoardPay() { const s = await get(`${API}/prover/board`); if (s?.pay) boardPay = s.pay; if (s) { gpus = cleanGpus(s.workers); houseGpu = houseOn(s.workers); } boardTried = true; paintGpu(); paintCrowd(); }
 let gpuCopied = false;
 $('#gpu-copy').addEventListener('click', async () => {
   if (!addr() && !$('#desk').hidden) { askAddress(); return; }
@@ -697,6 +767,11 @@ function paintSalt() {
 // a pause: the prover is taken as stopped when it says so, or after three reads in a row with no answer. The tab's miner goes by this, so one slow read does not
 // send it to the cores and the field's address and back.
 let proverMining = false, proverMiner = null, proverSilent = 0, proverHeard = false;
+// This page's own node, which it knows without the pool saying so: its prover while it mines, or this tab while it grinds (the crowd row names it either way, so a node that is
+// running is never missing from the floor for want of a proof or a share lately).
+function ownNode() {
+  try { const k = proverMining ? proverMiner || me() : tab.state().on ? tab.state().miner || me() : null; return k ? String(k).toLowerCase() : null; } catch { return null; }
+}
 function hearProver() {
   if (mine && typeof mine.on === 'boolean') { proverMining = mine.on; proverMiner = cleanAddress(mine.miner) || proverMiner; proverSilent = 0; proverHeard = true; }
   else if (++proverSilent >= 3) { proverMining = false; proverHeard = false; }
@@ -824,7 +899,7 @@ async function copy() {
 // connect again or a relay account (whose settles are sent or seen home from any tab) has it once the page has settled; a wallet connected
 // in another tab loads it here too.
 let opsLoad = null, opsReady = false;
-const loadOps = () => (opsLoad ||= import('/prove/ops.js?cb=72f17f72').then((m) => { opsReady = true; return m; }));
+const loadOps = () => (opsLoad ||= import('/prove/ops.js?cb=0046c510').then((m) => { opsReady = true; return m; }));
 $('#wallet').title = 'Connect an Ethereum wallet to pay the network fee';
 $('#wallet').addEventListener('click', async (e) => {
   if (opsReady) return;                                            // loaded: ops.js has its own handler on the chip
@@ -848,7 +923,7 @@ let fwdLoaded = false;
 async function loadForwarders() {
   if (fwdLoaded) return;
   fwdLoaded = true;
-  const { ROUTE } = await import('/private-route.js?cb=6c16db65');
+  const { ROUTE } = await import('/private-route.js?cb=9a20546c');
   const box = $('#fwd-box');
   const cmd = $('#fwd-cmd');
   if (cmd) cmd.textContent = `FORWARD_URL=https://your.host node tools/community-runner.mjs forward\nnode tools/private-route-check.mjs --service ${ROUTE.keeper} --gateway ${ROUTE.gateway} --forwarder https://your.host`;
@@ -946,7 +1021,7 @@ $('#chain').addEventListener('click', (e) => {
   paintDetail();
 });
 
-try { const saved = localStorage.getItem(SAVED_ADDR); if (cleanAddress(saved)) $('#addr').value = saved; } catch {}
+try { const saved = localStorage.getItem(SAVED_ADDR); if (clean(saved)) $('#addr').value = saved; } catch {}
 paintMe();
 // One read that throws is let go: the next goes on at its time. `ms` may be a function, asked before each wait. In a hidden tab a read after
 // the first waits, unless `always` says it is needed there too, and every read that waited runs as soon as the tab is shown again.
@@ -965,7 +1040,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) for 
 // The chain every six seconds, the pool and the feed every ten, the points service every half minute.
 loop(readChain, 6000, 30000);
 loop(readFeed, 10000, 60000);
-loop(async () => { const p = await get(`${API}/prover/pool`); if (p) pool = cleanPool(p); paintNet(); }, 10000, 60000);
+loop(async () => { const p = await get(`${API}/prover/pool`); if (p) pool = cleanPool(p); poolTried = true; paintNet(); paintCrowd(); }, 10000, 60000);
 loop(readRemote, 30000, 120000);
 loop(readBoardPay, 60000, 300000);
 loop(readSalts, 30000, 120000, () => tab.state().on);              // a miner in this tab takes the pool's share threshold from it
@@ -1011,10 +1086,16 @@ if (isPhone(navigator.userAgent)) {
   paint();
   // The computer is read every two seconds: it is on this machine. With nothing answering after a few tries it is read every ten, and every
   // two again once the line is copied or the address changes (a prover may be about to start).
+  // Where the browser already lets this site reach programs on the computer (the permission is granted) looking asks the person nothing and says nothing in the console,
+  // so a returning prover is found at once and not after a first click.
+  const granted = new Set();
+  for (const name of ['loopback-network', 'local-network-access']) {
+    navigator.permissions?.query({ name }).then((st) => { const set = () => { if (st.state === 'granted') granted.add(name); else granted.delete(name); }; set(); st.addEventListener?.('change', set); }).catch(() => {});
+  }
   loop(async () => {
-    // Do not make a public page probe localhost until the holder has interacted.
+    // Do not make a public page probe localhost until the holder has interacted, or the browser has already said yes.
     // Chrome's private-network policy otherwise emits a console error on every load.
-    if (navigator.userActivation?.hasBeenActive) await readLocal();
+    if (navigator.userActivation?.hasBeenActive || granted.size) await readLocal();
     misses = health ? 0 : misses + 1; paint();
   }, () => (misses > 5 ? 10000 : 2000), 10000, () => true);
 }
