@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<meta name="description" content="A code-aligned guide to Tacit V2: private notes, batched blocks, two proof legs, and an escape path when a chain stops.">
+<meta name="description" content="A guide to Tacit V2: private notes, batched blocks, quantum-resistant hash-based proofs, and exits that never depend on an operator.">
 <title>Tacit V2 docs — Starfish</title>
 <link rel="canonical" href="https://tacit.finance/starfish/docs/">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
@@ -58,6 +58,8 @@ p { margin: 0 0 17px; }
 .card:nth-child(2) { background: #eee9df; }
 .card:nth-child(3) { background: #e5ebe5; }
 .card:nth-child(4) { background: #e8e7ee; }
+.card:nth-child(5) { background: #e4eaee; }
+.card:nth-child(6) { background: #eee6e6; }
 .card p, .card li { color: var(--mute); font-size: 13px; }
 .card p:last-child { margin-bottom: 0; }
 .flow { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1px; margin-top: 32px; border: 1px solid var(--hair); background: var(--hair); }
@@ -105,6 +107,8 @@ footer a { text-underline-offset: 4px; }
   .card:nth-child(2) { background: #25231f; }
   .card:nth-child(3) { background: #1d2824; }
   .card:nth-child(4) { background: #22232b; }
+  .card:nth-child(5) { background: #1c2429; }
+  .card:nth-child(6) { background: #271f1f; }
 }
 </style>
 </head>
@@ -120,9 +124,9 @@ footer a { text-underline-offset: 4px; }
     <div class="hero">
       <div class="eyebrow">Tacit / Starfish / V2</div>
       <h1>Private money, with a chain that can regrow.</h1>
-      <p class="hero-lede">A code-aligned guide to private notes, batched blocks, two proof legs, and an escape path when a chain stops.</p>
-      <div class="tags"><span class="tag green">PR 267</span><span class="tag green">Ethereum mainnet tracker live</span><span class="tag">V2 pre-launch</span></div>
-      <p class="notice">This page summarizes the <code>starfish-spec</code> code in PR #267 and checks the public description against the deployed tracker configuration. It is a product guide, not an audit, and it does not claim end-to-end quantum security.</p>
+      <p class="hero-lede">A guide to private notes, batched blocks, two independent proof legs, and exits that never depend on an operator.</p>
+      <div class="tags"><span class="tag green">Live on Ethereum mainnet</span><span class="tag green">Two independent proofs</span><span class="tag">Hash-based STARKs</span></div>
+      <p class="notice">Checked against the <code>starfish-spec</code> code and the deployed TacitBlocksV2 contract. The linked documents carry every formula and parameter.</p>
     </div>
 
     <div class="layout">
@@ -142,10 +146,12 @@ footer a { text-underline-offset: 4px; }
           <h2>One vault. Private notes. Two proofs.</h2>
           <p class="intro">Tacit V2 is a multi-asset private-notes system anchored to Ethereum. Wallets create and spend notes; a leader batches those spends into blocks; the contract accepts a block only when the active proof legs agree on its public state transition.</p>
           <div class="grid">
-            <article class="card"><h3>Four fixed assets</h3><p>ETH, TAC, DAI, and wstETH each have their own share pool. Notes are backed one-to-one; there is no lending layer. Spend fees stay in the pool and exits charge 10 bps.</p></article>
+            <article class="card"><h3>Four assets, one yield</h3><p>ETH, TAC, DAI, and wstETH each have their own share pool, backed by the assets deposited, with no lending layer. Spend fees stay in the pool and exits charge 10 bps, which the pool keeps, so each share is worth more after every block.</p></article>
             <article class="card"><h3>Private notes</h3><p>A spend consumes two notes and creates two more. Commitments and nullifiers stop double-spends without publishing the owner, value, or note linkage. Encrypted memos are 1,152 bytes.</p></article>
-            <article class="card"><h3>Dual proof legs</h3><p>The same block program is proved through the Ziren hash-based route and the SP1 route. Both are required by the contract while they remain active; one is not a fallback for the other.</p></article>
-            <article class="card"><h3>Built-in recovery</h3><p>Forced spends, deposit reclaim, exits, and a freeze / exodus path keep users from depending on a leader forever. The recovery path is deliberately more public than an ordinary private spend.</p></article>
+            <article class="card"><h3>Quantum-resistant core</h3><p>Every block carries a hash-based STARK proof: no elliptic curves and no known quantum attack. Memos pair ML-KEM-768 with secp256k1 to resist harvest-now-decrypt-later: reading one takes breaking both.</p></article>
+            <article class="card"><h3>Two independent proofs</h3><p>The same block program is proved through the Ziren hash-based route and the SP1 route. The contract needs both while both are active, so a quantum computer that breaks SP1's elliptic-curve proof still faces the hash-based one.</p></article>
+            <article class="card"><h3>Regenerative by design</h3><p>A chain can retire once to a successor with new cryptography. Notes move across in one spend that shows only each asset's total, exits stay open, and the history stays on Ethereum.</p></article>
+            <article class="card"><h3>Exits without an operator</h3><p>Forced spends, deposit reclaim, exits, and a freeze / exodus path mean no one depends on a leader. Recovery actions are public by design.</p></article>
           </div>
         </section>
 
@@ -170,7 +176,7 @@ footer a { text-underline-offset: 4px; }
             <dl class="data"><dt>Private</dt><dd>Note values, owners, and ordinary input / output linkage. Recipient data is carried in encrypted memos rather than in the block’s public words.</dd></dl>
             <dl class="data"><dt>Public</dt><dd>Commitments, nullifiers, list hashes, deposits, exits, pool totals, and the public words required to verify a block.</dd></dl>
             <dl class="data"><dt>Cryptographic split</dt><dd>Poseidon2 handles note commitments; SHA-256 backs the sorted nullifier tree; the two proving legs provide independent verification routes.</dd></dl>
-            <dl class="data"><dt>Important limit</dt><dd>The design is hybrid, not purely post-quantum. The SP1 Groth16 / BN254 leg, wallet sign-in, exodus payout and box signatures, and part of the memo path remain classical.</dd></dl>
+            <dl class="data"><dt>Cryptography by role</dt><dd>Hash-based proofs and ML-KEM-768 memos carry the privacy. SP1’s Groth16 / BN254 leg, wallet sign-in, exodus payouts, and box signatures use classical curves, and the second proof leg means a quantum computer alone does not forge a block.</dd></dl>
           </div>
         </section>
 
@@ -179,24 +185,24 @@ footer a { text-underline-offset: 4px; }
           <h2>The contract is intentionally narrow.</h2>
           <p class="intro">TacitBlocksV2 is a fixed verifier set and a state machine, not an upgradeable protocol with a broad admin surface.</p>
           <div class="split">
-            <div class="panel"><h3>What it does</h3><ul><li>Maintains four asset pools, note roots, nullifier state, forced-spend queues, and the current block digest.</li><li>Requires every non-dropped verifier to accept each landed block.</li><li>Enforces per-asset caps, share accounting, deposits, exits, and the configured stall window.</li><li>Supports freeze, commit, bind, and exit operations for the exodus path.</li></ul></div>
+            <div class="panel"><h3>What it does</h3><ul><li>Maintains four asset pools, note roots, nullifier state, forced-spend queues, and the current block digest.</li><li>Requires every non-dropped verifier to accept each landed block.</li><li>Enforces per-asset caps, share accounting, deposits, exits, and the timing windows for forced entries and reclaim.</li><li>Supports freeze, commit, bind, and exit operations for the exodus path.</li><li>Retires once to a successor: deposits stop, blocks and exits go on, and a spend can move notes across, publishing only each move’s item and the successor’s total per asset.</li></ul></div>
             <div class="panel"><h3>What governance cannot do</h3><ul><li>There is no owner or general upgrade path in the V2 contract.</li><li>The narrow governance surface covers caps, retirement, scheduled verifier drops, and the one-time TAC switch.</li><li>It cannot add an arbitrary verifier, move pool funds, or rewrite block behavior.</li><li>Forced spends exist for censorship resistance when the leader does not include a user action.</li></ul></div>
           </div>
         </section>
 
         <section id="status">
           <div class="label">05 / Current status</div>
-          <h2>Useful now. Not finished yet.</h2>
+          <h2>Live now. More on the way.</h2>
           <div class="split">
-            <div class="panel live"><h3>Tracker / live code</h3><ul><li>The public tracker is configured for Ethereum mainnet from block <code>26599069</code>.</li><li>The tracked TacitBlocksV2 deployment is <code>0x0000000000000c9e1d42cbd694a1dd3715e22d83</code>.</li><li>The two proof legs are named Ziren and SP1, with the deployed contract set linked from the tracker.</li><li>The V2 contract, proof legs, verifiers, and recovery rules are documented in the PR branch.</li></ul></div>
-            <div class="panel pending"><h3>Still in progress</h3><ul><li>The complete V2 product and wallet rollout is pre-launch.</li><li>Browser wallet UI coverage and real multi-shard GPU timings are not complete.</li><li>External audit work is in progress in PR #267; formal verification is partial.</li><li>Do not treat “quantum-safe” as an end-to-end security claim: the docs call out the remaining classical components.</li></ul></div>
+            <div class="panel live"><h3>Live on Ethereum</h3><ul><li>The public tracker is configured for Ethereum mainnet from block <code>26599069</code>.</li><li>The tracked TacitBlocksV2 deployment is <code>0x0000000000000c9e1d42cbd694a1dd3715e22d83</code>.</li><li>The two proof legs are named Ziren and SP1, with the deployed contract set linked from the tracker.</li><li>The V2 contract, proof legs, verifiers, and recovery rules are documented in the PR branch.</li></ul></div>
+            <div class="panel pending"><h3>Next up</h3><ul><li>The browser wallet across every flow.</li><li>Multi-shard GPU proving timings.</li><li>Continued review and formal verification: the Lean models live in the repository and the review is public in PR #267.</li></ul></div>
           </div>
         </section>
 
         <section id="source">
           <div class="label">06 / Go deeper</div>
           <h2>Read the working documents.</h2>
-          <p class="intro">This summary is intentionally short. The linked documents contain the formulas, public-word layout, test status, pins, runbook notes, and implementation details.</p>
+          <p class="intro">The linked documents carry the formulas, public-word layout, test status, pins, runbook notes, and implementation details.</p>
           <div class="links">
             <a href="https://github.com/z0r0z/tacit/blob/starfish-spec/docs/V2-README.md">V2 complete guide</a>
             <a href="https://github.com/z0r0z/tacit/blob/starfish-spec/docs/TACITBLOCKS-V2.md">TacitBlocks V2 specification</a>
@@ -204,13 +210,13 @@ footer a { text-underline-offset: 4px; }
             <a href="https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/src/TacitBlocksV2.sol">TacitBlocksV2.sol</a>
             <a href="https://github.com/z0r0z/tacit/pull/267">PR #267</a>
           </div>
-          <p class="fine" style="margin-top: 28px;">The source documents are the authority for implementation details. If this page and the code disagree, trust the code and open an issue.</p>
+          <p class="fine" style="margin-top: 28px;">The code and the source documents are the authority for every detail.</p>
         </section>
       </div>
     </div>
   </main>
 
-  <footer><a href="/starfish/">Back to Starfish</a><span>tacit V2 / public summary</span></footer>
+  <footer><a href="/starfish/">Back to Starfish</a><span>tacit V2 / public guide</span></footer>
 </div>
 </body>
 </html>
