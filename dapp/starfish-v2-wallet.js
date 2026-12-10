@@ -7,7 +7,7 @@
 
 import initWasm, { AssetTerms, Wallet, seedFromRoot, shortAddressMatches } from './tacit_wallet_v2.js';
 import {
-  V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS,
+  V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, formatValue,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced,
 } from './starfish-v2.js';
@@ -183,19 +183,35 @@ function pendingDrop(short, id) {
   return rows;
 }
 function termsFor(asset, pool, shares) { return new AssetTerms(Number(asset), BigInt(pool), BigInt(shares)); }
-// The pool's rate is read from several endpoints (`cfg.readEach(to, data)`: each endpoint's answer, those that failed left out) and the page takes the one
-// that charges least per share: an endpoint that names a dearer rate than the chain's would have a deposit buy fewer shares than its amount is worth (the
-// difference stays in the pool), while one that names a cheaper rate only makes the deposit stale, which the contract refuses before it takes anything.
+// The pool's rate is read from several endpoints (`cfg.readEach(to, data)`: each endpoint's answer, those that failed left out), and which rate the page
+// builds on depends on what it builds, because the two directions fail on opposite sides:
+//  - a DEPOSIT takes the answer where a share is worth LEAST: an endpoint that names a dearer rate than the chain's would have the deposit buy fewer shares
+//    than its amount is worth (the difference stays in the pool), while one that names a cheaper rate only makes the deposit stale, which the contract
+//    refuses before it takes anything;
+//  - a SEND or an EXIT turns the typed amount into shares at the rate and the block program pays any payout up to the shares' real worth, so a rate an
+//    endpoint names too low has the user give up more shares than the amount needs (the difference stays in the pool, or is the payee's), and one named too
+//    high makes a spend the block refuses. The rate only rises from block to block, so the answers that are honest differ by no more than the pool
+//    gained between the blocks they are at: far less than POOL_AGREE_BPS (the page's own room for a rate rising before a deposit's block, at most 50 bps).
+//    The page therefore asks the answers to agree within POOL_AGREE_BPS, and refuses to build when they do not; of those that agree it takes the dearest
+//    (an endpoint a block behind is the one that is low). One endpoint can then only stop a spend, never move the rate it is built on by more than that.
+// The fee ceiling (`checkFee`) and the payout the wallet shows read the same terms the shares were made from.
 // With no `readEach` (a host with one endpoint) the one read is used; with it, fewer than two answers is refused.
 const POOL_QUORUM = 2;
-async function chainPool(asset) {
+const POOL_AGREE_BPS = 50n;
+const poolWorth = (asset, r) => { const t = new AssetTerms(Number(asset), readWord(r), readWord(r, 1)); try { return BigInt(t.paidOut(1_000_000_000n)); } finally { t.free?.(); } };
+async function chainPool(asset, direction = 'deposit') {
   const c = configuredContracts(), key = assetWord(asset), data = `0x${SEL.pools}${key}`;
   let poolResult;
   if (typeof cfg.readEach === 'function') {
     const answers = (await cfg.readEach(c.chain, data)).filter((x) => x != null && strip(x).length >= 128);
-    if (answers.length < POOL_QUORUM) throw new Error('Too few Ethereum endpoints answered for the page to trust the pool rate. Try again in a minute.');
-    const worth = (r) => new AssetTerms(Number(asset), readWord(r), readWord(r, 1)).paidOut(1_000_000_000n);
-    poolResult = answers.reduce((best, r) => (worth(r) < worth(best) ? r : best));
+    if (answers.length < POOL_QUORUM) throw said('Too few Ethereum endpoints answered for the page to trust the pool rate. Try again in a minute.');
+    const worths = answers.map((r) => poolWorth(asset, r));
+    const at = (better) => worths.reduce((best, w, i) => (better(w, worths[best]) ? i : best), 0);
+    if (direction === 'spend') {
+      const hi = at((a, b) => a > b), lo = at((a, b) => a < b);
+      if ((worths[hi] - worths[lo]) * 10_000n > worths[hi] * POOL_AGREE_BPS) throw said('The network endpoints disagree about the pool. Try again in a minute.');
+      poolResult = answers[hi];
+    } else poolResult = answers[at((a, b) => a < b)];
   } else poolResult = await read(c.chain, data);
   const capResult = await read(c.chain, `0x${SEL.capOf}${key}`);
   return { asset: Number(asset), pool: readWord(poolResult), shares: readWord(poolResult, 1), cap: readWord(capResult) };
@@ -429,29 +445,32 @@ async function waitReceipt(recordOrId, options = {}) {
   const short = record.short || options.short;
   const deadline = Date.now() + Number(options.timeoutMs ?? 180_000);
   let lastRetry = 0;
+  // the page is told of a stage when it changes, not at every poll (the caller has shown 'accepted' by the time it waits here)
+  let told = options.told ?? 'accepted';
+  const tell = (stage, info) => { if (told === stage) return; told = stage; options.onStage?.(stage, info); };
   for (;;) {
     const r = await readReceipt(id);
     if (needsRepost(r) && record.payload && Date.now() - lastRetry >= 2_000) {
       lastRetry = Date.now();
-      options.onStage?.('retrying', { ...record, receipt: r });
+      tell('retrying', { ...record, receipt: r });
       try {
         const reposted = await postV2Spend(record.payload, record.announce);
         const nextId = statusId(reposted?.id) || id;
         if (short && nextId !== id) pendingDrop(short, id);
         record.id = id = nextId;
         pendingPut(short, pendingInfo(record, reposted));
-        options.onStage?.('accepted', { ...record, receipt: reposted, acceptedAt: record.acceptedAt });
+        tell('accepted', { ...record, receipt: reposted, acceptedAt: record.acceptedAt });
       } catch { /* the next poll retries without turning an accepted spend into an error */ }
     } else if (r?.status === 'landed') {
       if (short) pendingDrop(short, id);
-      options.onStage?.('landed', { ...record, receipt: r });
+      tell('landed', { ...record, receipt: r });
       return r;
     } else if (r?.status === 'refused') {
       // a deposit's spend is the only copy of what the contract holds for it: its record stays (as refused) until it lands
       if (short) { if (record.kind === 'deposit' || record.pending?.kind === 'deposit') pendingPut(short, pendingInfo({ ...record, id }, r)); else pendingDrop(short, id); }
       return r;
     } else if (r?.status === 'queued' || r?.status === 'pending' || r?.status === 'waiting') {
-      options.onStage?.('accepted', { ...record, receipt: r, acceptedAt: record.acceptedAt });
+      tell('accepted', { ...record, receipt: r, acceptedAt: record.acceptedAt });
     }
     if (Date.now() >= deadline) return { status: 'waiting', id };
     await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -582,12 +601,13 @@ async function scanWallet(wallet) {
 }
 async function pendingIncoming(wallet) {
   const { incoming } = await scanWallet(wallet);
-  const pools = await Promise.all(V2_ASSETS.map((a) => chainPool(a.id)));
+  const pools = await Promise.all(V2_ASSETS.map((a) => chainPool(a.id, 'spend')));
   const terms = new Map(pools.map((p) => [p.asset, termsFor(p.asset, p.pool, p.shares)]));
   return incoming.map((x) => ({ asset: Number(x.asset), value: String(terms.get(Number(x.asset))?.paidOut(BigInt(x.value)) || 0n) }));
 }
-async function poolTerms(wallet, asset) {
-  const p = await chainPool(asset);
+// `direction`: 'spend' (a send or an exit, and what a balance can pay out) or 'deposit', as chainPool takes it
+async function poolTerms(wallet, asset, direction = 'spend') {
+  const p = await chainPool(asset, direction);
   return { wallet, pool: p, terms: termsFor(asset, p.pool, p.shares) };
 }
 function roomFor(fee, state, asset, chain = null) {
@@ -638,12 +658,26 @@ async function confirmSpend(options, info) {
   if (!(await options.confirm(info))) throw new Error('Cancelled. Nothing was sent.');
 }
 function feeEntry(fee, asset) { return fee?.assets?.find((x) => Number(x.asset) === Number(asset)) || {}; }
+// An error whose words are already plain: the page shows its message as it is (`said`).
+const said = (message, extra = {}) => Object.assign(new Error(message), { said: true }, extra);
+// What a failed Ethereum send says, in plain words and never the wallet's own raw text (a JSON-RPC body, a node's URL, a storage slot).
+// `cfg.revertText(e)` (the page's own words for a contract's known refusals) is asked first.
+function sendFailureText(e, asset) {
+  const m = String(e?.shortMessage || e?.message || e || '');
+  if (e?.code === 4001 || e?.code === 'ACTION_REJECTED' || /user (rejected|denied|cancel)|rejected the request|denied transaction|request (was )?rejected|cancell?ed|declined/i.test(m)) return 'You cancelled the deposit in your wallet. Nothing was sent.';
+  if (e?.lowFunds || /insufficient funds|exceeds the balance|insufficient balance|not enough funds/i.test(m)) return Number(asset) === 1 ? 'Not enough ETH for this deposit and its network fee. Nothing was sent.' : 'Not enough ETH to pay the network fee. Nothing was sent.';
+  let known = ''; try { known = typeof cfg.revertText === 'function' ? cfg.revertText(e) || '' : ''; } catch {}
+  if (known) return `${String(known).replace(/\s+$/, '')} Nothing was sent.`;
+  if (/revert|out of gas|intrinsic gas|unpredictable_gas_limit|always failing/i.test(m)) return 'Ethereum refused this deposit when your wallet checked it, so nothing moved. The pool rate or the cap may have just changed. Press again for a fresh quote.';
+  if (/failed to fetch|network|load failed|timed? ?out|timeout|rate.?limit|too many requests|\b[45]\d\d\b|rpc|archive|storage|estimate ?gas|gas required|econn|offline/i.test(m)) return 'Your wallet could not reach Ethereum to set up this deposit. Nothing was sent. Try again in a moment.';
+  return 'Your wallet could not send the deposit. Nothing was sent. Try again.';
+}
 // The refund address is the account that pays the deposit, never a fresh box: `force` takes a deposit's spend only from its refund address
 // (TacitBlocksV2.force), and a box can send nothing, so a deposit refunded to one could never be forced into a block. The account is already public
 // in the deposit's own transaction, so this shows nothing more.
 function refundAddress() { return bytes(owner(), 20); }
 async function buildDeposit(wallet, asset, amount, kind = null, options = {}) {
-  const [feeQuote, state, chain] = await Promise.all([readV2Fee(), readV2State(), chainPool(asset)]);
+  const [feeQuote, state, chain] = await Promise.all([readV2Fee(), readV2State(), chainPool(asset, 'deposit')]);
   const room = roomFor(feeQuote, state, asset, chain);
   const value = BigInt(amount);
   if (value <= 0n) throw new Error('Enter a positive amount.');
@@ -651,9 +685,11 @@ async function buildDeposit(wallet, asset, amount, kind = null, options = {}) {
   if (room && value > room.room) throw new Error(`That deposit is over the live ${tokenName(asset)} cap.`);
   const terms = termsFor(asset, chain.pool, chain.shares), f = feeEntry(feeQuote, asset);
   const fee = BigInt(f.depositFee ?? terms.feeForTip(BigInt(f.tip ?? 0), false) ?? 0);
+  // a deposit must buy more than its fee (the wallet refuses one that does not): said before anything is asked of the user
+  const shares = terms.bought(value, depositRoomBps());
+  if (shares <= fee) throw said(`Deposit more than the ${formatValue(terms.paidOut(fee))} ${tokenName(asset)} node fee.`);
   const feeUnits = checkFee(terms, asset, fee, value, options);
   await confirmSpend(options, { kind: 'deposit', asset: tokenName(asset), amount: String(value), fee: String(feeUnits), note: Number(asset) === 3 && kind !== 'permit2' ? 'The DAI permit approves the v2 zap contract to take any amount of your DAI, with no expiry on the allowance.' : undefined });
-  const shares = terms.bought(value, depositRoomBps());
   const refund = refundAddress();
   const spent = wallet.deposit(terms, shares, value, fee, refund);
   return { feeQuote, state, terms, asset, value, fee, shares, refund, spent, kind };
@@ -695,16 +731,23 @@ async function deposit(wallet, asset, amount, options = {}) {
       data = permit2Data(built.asset, built.spent, built.refund, permitNonce, permitDeadline, sig);
     }
   }
-  // The leader must have the proof before the Ethereum transaction is sent.
-  const posted = await announce(built.spent, { ...options, short: wallet.shortAddress(), pending: { asset: Number(asset), amount: String(amount), kind: 'deposit', reclaim: { asset: assetWord(built.asset), shares: String(spent_shares(built.spent)), amount: String(built.spent.depositAmount()), body: hex(body), refund: hex(built.refund) } } }, false);
+  // The leader must have the proof before the Ethereum transaction is sent: once the transaction is out, a closed tab or a lost connection cannot strand
+  // the deposit, because the node already holds the spend that takes it in. (A spend whose deposit is not on Ethereum yet waits at the node for up to an
+  // hour, then it is refused, so one that is never followed by its transaction costs nothing.) The page is told 'accepted' only once the transaction is out.
+  const short = wallet.shortAddress();
+  const quiet = { ...options, onStage: (stage, info) => { if (stage !== 'accepted') options.onStage?.(stage, info); } };
+  const posted = await announce(built.spent, { ...quiet, short, pending: { asset: Number(asset), amount: String(amount), kind: 'deposit', reclaim: { asset: assetWord(built.asset), shares: String(spent_shares(built.spent)), amount: String(built.spent.depositAmount()), body: hex(body), refund: hex(built.refund) } } }, false);
+  options.onStage?.('wallet', { ...posted.pending });
   let txHash;
   try { txHash = await sendTx({ to: built.kind === 'eth-wsteth' ? c.zap : built.asset === 1 ? c.chain : c.zap, data, value, label: `Shield ${tokenName(built.asset)} into v2` }); }
   catch (e) {
-    // a refused wallet prompt sent nothing: its pending row would only be posted again and again
-    if (e?.code === 4001 || /reject|denied|cancel/i.test(String(e?.message || e))) pendingDrop(wallet.shortAddress(), posted.pending.id);
-    throw e;
+    // Whatever stopped it (a refused prompt, a gas estimate that failed, a revert, the network), nothing went to Ethereum: the spend's record goes at once,
+    // so it is never posted again, and the page gets plain words, never the wallet's raw text.
+    pendingDrop(short, posted.pending.id);
+    throw said(sendFailureText(e, built.asset), { dropped: true, droppedId: posted.pending.id, cause: e });
   }
-  const receipt = await waitReceipt(posted.pending, { ...options, short: wallet.shortAddress() });
+  options.onStage?.('accepted', { ...posted.pending, receipt: posted, txHash });
+  const receipt = await waitReceipt(posted.pending, { ...options, short });
   return { ...posted, receipt, txHash, body: hex(body), refund: hex(built.refund), value: built.value, proof: built.spent };
 }
 // the route and the node carry a path's `:` as it is (an encoded %3A is not a carried path)
@@ -781,7 +824,7 @@ async function force(wallet, payload) {
 }
 async function balances(wallet) {
   await scanWallet(wallet);
-  const pools = await Promise.all(V2_ASSETS.map((a) => chainPool(a.id))), out = {};
+  const pools = await Promise.all(V2_ASSETS.map((a) => chainPool(a.id, 'spend'))), out = {};
   for (const p of pools) out[p.asset] = String(termsFor(p.asset, p.pool, p.shares).paidOut(BigInt(wallet.balance(p.asset))));
   return out;
 }
@@ -844,7 +887,7 @@ function adapter(root) {
     exodus: async (to, options = {}) => exodus(await use(), to, options),
     exodusCoverage: () => exodusCoverage(),
     benchmark: async (asset = 1, amount = 1000000n) => {
-      const w = await use(), { terms } = await poolTerms(w, asset), refund = w.newBox(asset), start = performance.now();
+      const w = await use(), { terms } = await poolTerms(w, asset, 'deposit'), refund = w.newBox(asset), start = performance.now();
       const proof = w.deposit(terms, terms.bought(BigInt(amount), 100n), BigInt(amount), 0n, refund);
       const elapsedMs = performance.now() - start;
       saveCounters(w, w.shortAddress());
@@ -854,7 +897,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
-export const __test = { checkTypedAddress, checksumAddress, confirmSpend, force, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
+export const __test = { chainPool, poolTerms, send, checkTypedAddress, checksumAddress, confirmSpend, force, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, sendFailureText, pendingRead, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   return { forRoot(root) { const k = keyOf(root); if (!instances.has(k)) instances.set(k, adapter(root)); return instances.get(k); } };

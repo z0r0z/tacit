@@ -27,6 +27,11 @@ export const V2_CONTRACTS = Object.freeze({
 export const V2_REGISTRY_SCHEME = '0xd595edc167df8217bed6d40e5b5e537217f0289fe7bfb442659d61d6e0658c72';
 export const V2_NODE_STORAGE = 'tacit-v2-node';
 export const V2_ENABLED_STORAGE = 'tacit-v2-enabled';
+// THE switch, as shipped: v2 is off for everyone. A browser turns it on with `?v2=1` in the address or the stored flag `tacit-v2-enabled` = 1; to turn it
+// on for every visitor, flip this one constant. Off, a sign-in asks for the signatures it always did, nothing of v2 is drawn, and the v2 node is never called.
+export const V2_DEFAULT_ON = false;
+// The tile's stylesheet comes with the tile (the build keeps this URL's ?cb= token): a browser with v2 off never asks for it.
+const V2_CSS = '/v2.css?cb=0e6bfd74';
 export const V2_NODE_URL = 'https://api.tacit.finance/v2';
 export const V2_FORCE_DELAY_SECONDS = 60 * 60;
 export const V2_DEFAULT_BLOCK_SECONDS = 5 * 60;
@@ -49,7 +54,7 @@ const locationNow = () => {
 export function v2Enabled() {
   if (globalThis.__tacitV2?.enabled === true) return true;
   const u = locationNow();
-  return u?.searchParams.get('v2') === '1' || localStorageGet(V2_ENABLED_STORAGE) === '1';
+  return V2_DEFAULT_ON || u?.searchParams.get('v2') === '1' || localStorageGet(V2_ENABLED_STORAGE) === '1';
 }
 
 export function v2NodeUrl() {
@@ -160,7 +165,12 @@ function esc(value) {
 }
 function readNum(x) { if (x == null || x === '') return null; try { return BigInt(x); } catch { return null; } }
 const feeAsset = (fee, asset) => (fee?.assets || []).find((x) => Number(x.asset) === asset.id) || null;
-const feeText = (f, asset) => { const v = feeValue(f); return v == null ? asset.least : formatValue(v); };
+/// The fee a spend of this kind pays, in value units, once the node has quoted it: a deposit pays the leader's tip alone (it has no least), a spend of
+/// notes pays the least and the tip. Null until the node has answered: nothing is guessed meanwhile.
+export function feeShown(f, mode) {
+  if (!f) return null;
+  return mode === 'deposit' ? readNum(f.tip) ?? feeValue(f) : feeValue(f);
+}
 const roomFor = (fee, state, asset) => capRoom(feeAsset(fee, asset), (state?.pools || []).find((x) => Number(x.asset) === asset.id));
 
 function estimateNumber(...values) {
@@ -218,7 +228,10 @@ function progressPanel(label, progress) {
   let title = 'Sending';
   let detail = 'Your wallet is proving the spend on this device.';
   let force = '';
-  if (progress.stage === 'accepted') {
+  if (progress.stage === 'sending' && progress.wallet) {
+    title = 'Waiting for your wallet';
+    detail = 'Confirm the deposit in your wallet. Nothing moves until you do.';
+  } else if (progress.stage === 'accepted') {
     title = `Accepted, landing in ~${estimate} min`;
     detail = 'The node checked the proof and the notes. Your spent notes are locked, so they cannot be spent twice.';
     const forceReady = progress.forceReady || Date.now() >= Number(progress.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000;
@@ -242,15 +255,22 @@ function progressPanel(label, progress) {
   return `<div class="v2-progress-card"><p class="v2-progress-title">${esc(title)}</p>${bar}<p class="v2-progress-detail">${esc(detail)}${link ? ` <span class="v2-landing-link">${link}</span>` : ''}</p>${force}</div>`;
 }
 
-export function createV2Ui({ confirmSpend = async (i) => (typeof globalThis.confirm === 'function' ? globalThis.confirm(`${i.kind === 'deposit' ? 'Shield' : i.exit ? 'Withdraw to Ethereum' : 'Send privately'} ${formatValue(BigInt(i.amount), 6)} ${i.asset}\nNode fee: ${formatValue(BigInt(i.fee), 6)} ${i.asset}${i.recipient ? `\nTo: ${i.recipient}` : ''}${i.note ? `\n\n${i.note}` : ''}\n\nContinue?`) : true), getWallet = () => null, getAddress = () => null, getEarlierBalances = () => [], connect = () => {}, notify = () => {}, getBinding = () => globalThis.__tacitV2Wallet } = {}) {
-  const ui = { root: null, accountRoot: null, mode: 'deposit', asset: V2_ASSETS[0], amount: '', recipient: '', wstEthFromEth: false, status: '', busy: false, fee: null, state: null, balances: null, pending: [], incoming: [], progress: null, readAt: 0, old: [], accountOpen: false };
+export function createV2Ui({ confirmSpend = async (i) => (typeof globalThis.confirm === 'function' ? globalThis.confirm(`${i.kind === 'deposit' ? 'Shield' : i.exit ? 'Withdraw to Ethereum' : 'Send privately'} ${formatValue(BigInt(i.amount), 6)} ${i.asset}\nNode fee: ${formatValue(BigInt(i.fee), 6)} ${i.asset}${i.recipient ? `\nTo: ${i.recipient}` : ''}${i.note ? `\n\n${i.note}` : ''}\n\nContinue?`) : true), getWallet = () => null, getAddress = () => null, getEarlierBalances = () => [], connect = () => {}, notify = () => {}, getBinding = () => globalThis.__tacitV2Wallet, resign = null, canResign = () => false, errorText = null } = {}) {
+  const ui = { root: null, accountRoot: null, mode: 'deposit', asset: V2_ASSETS[0], amount: '', recipient: '', wstEthFromEth: false, status: '', busy: false, fee: null, state: null, balances: null, pending: [], incoming: [], progress: null, readAt: 0, old: [], accountOpen: false, readFailed: false, signing: null, noRootKey: null, dropped: new Set() };
   let readPromise = null;
   let progressTimer = null;
+  let retryTimer = null, retries = 0;
+  let flowSeq = 0;   // each press of the main button is a flow; one that a newer press has taken over no longer paints the card
   const enabled = () => v2Enabled();
   const signedIn = () => !!getWallet?.();
   // a passkey that is not synced, a key sign-in or a Bitcoin sign-in gives no v2 root, and v2 is never made from the earlier Tacit key
   const hasRoot = () => !!getWallet?.()?.v2Root;
   const NO_ROOT = 'This sign-in gives no v2 key. Sign in with a synced passkey or an Ethereum wallet to use v2.';
+  // The v2 key is never saved, so a page that was reloaded holds the sign-in without it: an Ethereum wallet or a passkey signs once more to bring it back.
+  // A sign-in that answered without a v2 key is not asked again (a passkey that is not synced would only answer the same).
+  const resignable = () => signedIn() && !hasRoot() && typeof resign === 'function' && !!canResign?.() && getWallet?.() !== ui.noRootKey;
+  const explain = (e, fallback) => { let t = ''; try { t = errorText ? errorText(e) : ''; } catch {} return String(t || e?.message || fallback || '').trim(); };
+  const cancelled = (e) => e?.code === 4001 || /cancel/i.test(String(e?.message || ''));
   const binding = () => {
     const root = getWallet?.()?.v2Root;
     if (!root) return null;
@@ -258,6 +278,20 @@ export function createV2Ui({ confirmSpend = async (i) => (typeof globalThis.conf
     return factory?.forRoot ? factory.forRoot(root) : factory;
   };
   const syncOld = () => { try { ui.old = getEarlierBalances?.() || []; } catch { ui.old = []; } };
+  // The sheet is asked for when the tile is first to be drawn, and the tile is drawn when it is in (a sheet that fails to load draws it plain).
+  let styled = typeof document === 'undefined';
+  const styles = () => {
+    if (styled) return true;
+    let link = document.querySelector?.('link[data-v2-css]');
+    if (link?.sheet) { styled = true; return true; }
+    if (!link) {
+      link = document.createElement('link'); link.rel = 'stylesheet'; link.href = V2_CSS; link.setAttribute('data-v2-css', '');
+      const done = () => { styled = true; render(); };
+      link.addEventListener('load', done, { once: true }); link.addEventListener('error', done, { once: true });
+      document.head.append(link);
+    }
+    return false;
+  };
   const refresh = () => {
     if (!enabled() || readPromise || Date.now() - ui.readAt < 10_000) return readPromise;
     // a balance is the wallet's own (its scan of the chain), never the node's: { [asset id]: value units }
@@ -266,16 +300,25 @@ export function createV2Ui({ confirmSpend = async (i) => (typeof globalThis.conf
       if (state.status === 'fulfilled') ui.state = state.value;
       if (balances.status === 'fulfilled' && balances.value) ui.balances = balances.value;
       if (pending.status === 'fulfilled' && Array.isArray(pending.value)) {
-        ui.pending = pending.value;
-        const current = ui.progress?.id && pending.value.find((x) => String(x.id) === String(ui.progress.id));
-        const next = current || (!ui.busy && pending.value[0]);
+        // (a send that failed took its record away: a read that began before that must not bring its card back)
+        ui.pending = pending.value.filter((x) => !ui.dropped.has(String(x.id)));
+        const current = ui.progress?.id && ui.pending.find((x) => String(x.id) === String(ui.progress.id));
+        const next = current || (!ui.busy && ui.pending[0]);
         if (next && (!ui.progress || ui.progress.stage !== 'sending')) {
           ui.progress = { ...next, stage: next.status === 'landed' ? 'landed' : next.status === 'retrying' ? 'retrying' : next.status === 'refused' ? 'refused' : 'accepted', estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, next) };
           ui.status = ui.progress.stage === 'refused' ? 'error:The node refused this spend. Nothing has landed.' : `info:${ui.progress.stage === 'landed' ? 'Landed.' : `Accepted, landing in ~${minutesFor(ui.progress.estimateSeconds)} min.`}`;
         }
       }
       if (incoming.status === 'fulfilled' && Array.isArray(incoming.value)) ui.incoming = incoming.value;
-      ui.readAt = Date.now();
+      // the node's fee and state are what the tile shows first: when either read failed, the next try is soon (3 s, then slower while it keeps failing)
+      ui.readFailed = fee.status !== 'fulfilled' || state.status !== 'fulfilled';
+      clearTimeout(retryTimer); retryTimer = null;
+      if (ui.readFailed) {
+        const wait = Math.min(30_000, 3_000 * 2 ** Math.min(retries++, 4));
+        ui.readAt = Date.now() - 10_000 + wait;   // (the 10 s gate in `refresh` then holds any other render back as long)
+        retryTimer = setTimeout(() => { retryTimer = null; refresh(); }, wait + 50);
+        retryTimer?.unref?.();
+      } else { retries = 0; ui.readAt = Date.now(); }
       render();
     }).finally(() => { readPromise = null; });
     return readPromise;
@@ -306,7 +349,7 @@ export function createV2Ui({ confirmSpend = async (i) => (typeof globalThis.conf
       return `<li><span class="v2-token"><b>${esc(a.symbol)}</b><small>v2 balance</small>${incomingLine}</span><span class="v2-account-value">${esc(bal == null ? '—' : formatValue(bal, 6))}</span><span class="v2-account-actions">${old ? `<span class="v2-earlier">${esc(old.value || 'Earlier balance')}</span><button type="button" data-v2-move="${a.key}">Move to v2</button><button type="button" class="v2-link" data-v2-withdraw="${a.key}">Withdraw</button>` : '<small class="v2-muted">No earlier balance found</small>'}</span></li>`;
     }).join('');
     const recover = hasRoot() && binding()?.exodus;
-    host.innerHTML = `<div class="v2-account-head"><div><span class="v2-kicker">Account</span><h2>One balance per asset</h2></div><button type="button" class="v2-link" data-v2-refresh>Refresh</button></div><p class="v2-account-copy">New money and private sends use v2. Your earlier balance stays withdrawable, and a move is public on chain.</p><ul class="v2-account-list">${rows}</ul><details class="v2-recover"><summary>Recover my funds</summary><p>If the v2 chain stops, recovery commits each deployment, waits for a settled hour-old commitment, then binds your notes to your Ethereum address.</p>${recover ? exodusPanel() : '<small>Sign in with a v2 key to prepare recovery.</small>'}</details>`;
+    host.innerHTML = `<div class="v2-account-head"><div><span class="v2-kicker">Account</span><h2>One balance per asset</h2></div><button type="button" class="v2-link" data-v2-refresh>Refresh</button></div><p class="v2-account-copy">New money and private sends use v2. Your earlier balance stays withdrawable, and a move is public on chain.</p><ul class="v2-account-list">${rows}</ul><details class="v2-recover"><summary>Recover my funds</summary><p>If the v2 chain stops, recovery commits each deployment, waits for a settled hour-old commitment, then binds your notes to your Ethereum address.</p>${recover ? exodusPanel() : resignable() ? '<small>Sign once to open your v2 account and prepare recovery.</small> <button type="button" class="v2-link" data-v2-resign>Sign to open</button>' : '<small>Sign in with a v2 key to prepare recovery.</small>'}</details>`;
     host.hidden = !enabled() || !signedIn();
   };
   const renderMain = () => {
@@ -314,7 +357,8 @@ export function createV2Ui({ confirmSpend = async (i) => (typeof globalThis.conf
     if (!enabled()) { ui.root.innerHTML = ''; return; }
     syncOld();
     const a = ui.asset, f = feeAsset(ui.fee, a), room = roomFor(ui.fee, ui.state, a), rec = classifyRecipient(ui.recipient);
-    const capLine = !room ? 'Reading this asset’s live cap…' : room.room == null ? 'No cap' : `${formatValue(room.room, 6)} ${a.symbol} room left`;
+    const capLine = !room ? (ui.readFailed ? 'The node did not answer. Trying again…' : 'Reading this asset’s live cap…') : room.room == null ? 'No cap' : `${formatValue(room.room, 6)} ${a.symbol} room left`;
+    const fv = feeShown(f, ui.mode), feeLine = fv == null ? 'Reading…' : `${formatValue(fv)} ${a.symbol}`;
     const oldLine = ui.old.find((x) => String(x.asset || x.key).toLowerCase() === a.key);
     const signed = signedIn();
     const action = ui.mode === 'deposit' ? 'Shield into v2' : ui.mode === 'send' ? 'Send privately' : 'Move to v2';
@@ -322,10 +366,15 @@ export function createV2Ui({ confirmSpend = async (i) => (typeof globalThis.conf
     const wstEthChoice = ui.mode === 'deposit' && a.id === 4 ? `<label class="v2-check"><input id="v2-eth-wsteth" type="checkbox"${ui.wstEthFromEth ? ' checked' : ''}> Stake ETH and deposit the resulting wstETH</label>` : '';
     const oldNudge = oldLine ? `<div class="v2-nudge"><span>You have ${esc(oldLine.value || 'an')} ${esc(a.symbol)} in your earlier balance.</span><button type="button" data-v2-mode="move">Move to v2</button></div>` : '';
     const bindLine = !signed ? '<p class="v2-note">Sign in once to open your earlier wallet and your private v2 account.</p>'
-      : !hasRoot() ? `<p class="v2-note">${esc(NO_ROOT)}</p>`
+      : ui.signing ? '<p class="v2-note">Sign the message in your wallet. <button type="button" class="v2-link" data-v2-cancel>Cancel</button></p>'
+      : !hasRoot() ? (resignable() ? '<p class="v2-note">Your v2 account opens with one signature of its own message in your wallet. This page does not keep the v2 key between visits. <button type="button" class="v2-link" data-v2-resign>Sign to open</button></p>' : `<p class="v2-note">${esc(NO_ROOT)}</p>`)
       : binding() ? '' : '<p class="v2-note">Your v2 wallet will build and prove this on your device once it is loaded.</p>';
     const progress = ui.progress ? progressPanel(ui.mode === 'move' ? 'Move to v2' : action, ui.progress) : '';
-    ui.root.innerHTML = `<div class="v2-shell"><div class="v2-head"><div><span class="v2-kicker">Private money</span><h2>New ETH goes here.</h2></div><span class="v2-mark" aria-hidden="true">✦</span></div><div class="v2-mode" role="tablist" aria-label="v2 action"><button type="button" role="tab" aria-selected="${ui.mode === 'deposit'}" data-v2-mode="deposit">Shield</button><button type="button" role="tab" aria-selected="${ui.mode === 'send'}" data-v2-mode="send">Send</button><button type="button" role="tab" aria-selected="${ui.mode === 'move'}" data-v2-mode="move">Move in</button></div><div class="v2-form"><label class="v2-field"><span>Asset</span><select id="v2-asset">${V2_ASSETS.map((x) => `<option value="${x.key}"${x.key === a.key ? ' selected' : ''}>${esc(x.symbol)} · ${esc(x.name)}</option>`).join('')}</select></label><label class="v2-field v2-amount-field"><span>Amount</span><span class="v2-amount"><input id="v2-amount" inputmode="decimal" autocomplete="off" value="${esc(ui.amount)}" placeholder="0"><b>${esc(a.symbol)}</b></span></label>${wstEthChoice}${recipient}<div class="v2-fee"><span>Fee <button type="button" class="v2-info" data-v2-fee aria-label="Show fee details">i</button></span><b>${esc(feeText(f, a))} ${esc(a.symbol)}</b><small>${esc(capLine)}</small></div>${oldNudge}${bindLine}<button type="button" class="v2-go" data-v2-go ${ui.busy ? 'disabled' : ''}>${esc(action)}</button>${ui.status ? `<p class="v2-status ${statusBad() ? 'v2-error' : ''}" role="status">${esc(statusText())}</p>` : ''}${progress}</div><p class="v2-public">A move to v2 is public on chain. Exits remain available.</p><div class="v2-btc-note"><b>Bitcoin is coming to v2.</b><span>Silent payments stay here for now; the TAC bridges and small ETH↔BTC swap remain available.</span></div></div>`;
+    // a draw that comes while the user types keeps the field, the caret and the selection
+    const held = typeof document !== 'undefined' && ui.root.contains?.(document.activeElement) && document.activeElement?.id ? document.activeElement : null;
+    const keep = held ? { id: held.id, from: held.selectionStart, to: held.selectionEnd } : null;
+    ui.root.innerHTML = `<div class="v2-shell"><div class="v2-head"><div><span class="v2-kicker">Private money</span><h2>New ETH goes here.</h2></div><span class="v2-mark" aria-hidden="true">✦</span></div><div class="v2-mode" role="tablist" aria-label="v2 action"><button type="button" role="tab" aria-selected="${ui.mode === 'deposit'}" data-v2-mode="deposit">Shield</button><button type="button" role="tab" aria-selected="${ui.mode === 'send'}" data-v2-mode="send">Send</button><button type="button" role="tab" aria-selected="${ui.mode === 'move'}" data-v2-mode="move">Move in</button></div><div class="v2-form"><label class="v2-field"><span>Asset</span><select id="v2-asset">${V2_ASSETS.map((x) => `<option value="${x.key}"${x.key === a.key ? ' selected' : ''}>${esc(x.symbol)} · ${esc(x.name)}</option>`).join('')}</select></label><label class="v2-field v2-amount-field"><span>Amount</span><span class="v2-amount"><input id="v2-amount" inputmode="decimal" autocomplete="off" value="${esc(ui.amount)}" placeholder="0"><b>${esc(a.symbol)}</b></span></label>${wstEthChoice}${recipient}<div class="v2-fee"><span>Fee <button type="button" class="v2-info" data-v2-fee aria-label="Show fee details">i</button></span><b>${esc(feeLine)}</b><small>${esc(capLine)}</small></div>${oldNudge}${bindLine}<button type="button" class="v2-go" data-v2-go ${ui.busy ? 'disabled' : ''}>${esc(action)}</button>${ui.status ? `<p class="v2-status ${statusBad() ? 'v2-error' : ''}" role="status">${esc(statusText())}</p>` : ''}${progress}</div><p class="v2-public">A move to v2 is public on chain. Exits remain available.</p><div class="v2-btc-note"><b>Bitcoin is coming to v2.</b><span>Silent payments stay here for now; the TAC bridges and small ETH↔BTC swap remain available.</span></div></div>`;
+    if (keep) { const el = ui.root.querySelector?.(`#${keep.id}`); if (el) { try { el.focus({ preventScroll: true }); if (keep.from != null) el.setSelectionRange(keep.from, keep.to); } catch {} } }
     if (ui.progress?.stage === 'accepted') {
       clearTimeout(progressTimer);
       progressTimer = setTimeout(() => { progressTimer = null; render(); }, 60_000);
@@ -333,9 +382,27 @@ export function createV2Ui({ confirmSpend = async (i) => (typeof globalThis.conf
     }
     refresh();
   };
+  // Brings the v2 key back for a sign-in that lacks it, with one more signature: true once the page holds it.
+  const signAgain = async () => {
+    if (ui.busy || ui.signing || !resignable()) return hasRoot();
+    const ac = new AbortController();
+    ui.signing = ac; ui.busy = true; ui.status = 'info:Sign the v2 wallet message in your wallet. It is a different message from the sign-in one.'; render();
+    const was = getWallet?.();
+    try {
+      await resign({ signal: ac.signal, onStep: (text) => { if (ui.signing === ac && text) { ui.status = `info:${text}`; render(); } } });
+      if (hasRoot()) ui.status = 'info:Your v2 account is open.';
+      else { ui.noRootKey = getWallet?.() ?? was; ui.status = `error:${NO_ROOT}`; }
+    } catch (e) { ui.status = cancelled(e) ? 'info:Cancelled. Nothing was changed.' : `error:${explain(e, 'The wallet did not sign. Nothing was changed.')}`; }
+    finally { ui.signing = null; ui.busy = false; render(); }
+    return hasRoot();
+  };
   const move = async (assetKey) => {
     ui.mode = 'move'; ui.asset = assetOf(assetKey); ui.status = 'info:Preparing a deposit box…'; render();
-    if (!hasRoot()) return setStatus(NO_ROOT, true);
+    if (!hasRoot()) {
+      if (!resignable()) return setStatus(NO_ROOT, true);
+      if (!(await signAgain())) return;
+      ui.status = 'info:Preparing a deposit box…'; render();
+    }
     const w = binding();
     if (!w?.newBox) return setStatus('The v2 wallet is not loaded yet. Your earlier balance remains withdrawable.', true);
     try { const box = await w.newBox(ui.asset.id); ui.status = `info:Your deposit box for ${ui.asset.symbol} (send only ${ui.asset.symbol} to this exact address, then copy it): ${String(box)}`; render(); } catch (e) { setStatus(e?.message || 'Could not prepare the box.', true); }
@@ -355,20 +422,32 @@ export function createV2Ui({ confirmSpend = async (i) => (typeof globalThis.conf
   // (the card's click handler sends a signed-out click here too, which opens the sign-in)
   const go = async () => {
     if (!signedIn()) return connect?.();
+    if (ui.busy) return;
     if (!ui.amount && ui.mode !== 'move') return setStatus('Enter an amount.', true);
     if (ui.mode === 'send' && classifyRecipient(ui.recipient).kind === 'unknown') return setStatus('Enter a v2, tacit1, Ethereum, name or stealth recipient.', true);
-    if (!hasRoot()) return setStatus(NO_ROOT, true);
+    if (!hasRoot()) {
+      // after a reload the page holds the sign-in without its v2 key: ask for the one signature that brings it back, then go on with what was pressed
+      if (!resignable()) return setStatus(NO_ROOT, true);
+      if (!(await signAgain())) return;
+    }
     const w = binding();
     if (!w) return setStatus('The v2 wallet is not loaded yet. Nothing was sent.', true);
-    const action = ui.mode === 'deposit' ? 'Shield into v2' : ui.mode === 'send' ? 'Send privately' : 'Move to v2';
+    const kind = ui.mode, action = kind === 'deposit' ? 'Shield into v2' : kind === 'send' ? 'Send privately' : 'Move to v2';
+    const flow = ++flowSeq, live = () => flow === flowSeq;
     ui.busy = true; ui.progress = { stage: 'sending', label: action, asset: ui.asset.id, amount: ui.amount, recipient: ui.recipient }; ui.status = 'info:Sending — proving the spend on this device…'; render();
     const onStage = (stage, info = {}) => {
+      if (!live()) return;   // a newer press owns the card now
       const base = { ...(ui.progress || {}), ...info };
       if (stage === 'warning') { notify?.(info.message); ui.status = `error:${info.message}`; render(); return; }
-      if (stage === 'accepted') {
+      if (stage === 'wallet') {
+        ui.progress = { ...base, stage: 'sending', wallet: true };
+        ui.status = 'info:Confirm the deposit in your wallet. Nothing moves until you do.';
+      } else if (stage === 'accepted') {
         const acceptedAt = Number(info.acceptedAt || base.acceptedAt || Date.now());
-        ui.progress = { ...base, stage, acceptedAt, forceReady: info.forceReady || Date.now() >= acceptedAt + V2_FORCE_DELAY_SECONDS * 1000, estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, info.receipt || info) };
+        ui.progress = { ...base, stage, wallet: false, acceptedAt, forceReady: info.forceReady || Date.now() >= acceptedAt + V2_FORCE_DELAY_SECONDS * 1000, estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, info.receipt || info) };
         ui.status = `info:Accepted, landing in ~${minutesFor(ui.progress.estimateSeconds)} min.`;
+        // a deposit is sent and taken by the node once it is accepted: the card stays, and another deposit may be made while this one waits for its block
+        if (kind === 'deposit') ui.busy = false;
       } else if (stage === 'retrying') {
         ui.progress = { ...base, stage };
         ui.status = 'info:The leader did not take it. Sending it again — only time was lost.';
@@ -382,10 +461,11 @@ export function createV2Ui({ confirmSpend = async (i) => (typeof globalThis.conf
       render();
     };
     try {
-      const amount = ui.mode === 'move' ? null : parseUnits(ui.amount, VALUE_DECIMALS);
-      const options = { confirm: confirmSpend, kind: ui.asset.id === 4 && ui.wstEthFromEth ? 'eth-wsteth' : null, onStage, pending: { asset: ui.asset.id, amount: String(amount || ''), recipient: ui.recipient, kind: ui.mode } };
-      const result = ui.mode === 'deposit' ? await w.deposit?.(ui.asset.id, amount, options) : ui.mode === 'send' ? await w.send?.(ui.asset.id, amount, ui.recipient, options) : await w.newBox?.(ui.asset.id);
+      const amount = kind === 'move' ? null : parseUnits(ui.amount, VALUE_DECIMALS);
+      const options = { confirm: confirmSpend, kind: ui.asset.id === 4 && ui.wstEthFromEth ? 'eth-wsteth' : null, onStage, pending: { asset: ui.asset.id, amount: String(amount || ''), recipient: ui.recipient, kind } };
+      const result = kind === 'deposit' ? await w.deposit?.(ui.asset.id, amount, options) : kind === 'send' ? await w.send?.(ui.asset.id, amount, ui.recipient, options) : await w.newBox?.(ui.asset.id);
       if (result == null) throw new Error('This wallet binding does not expose the v2 action yet.');
+      if (!live()) return;
       if (result.receipt?.status === 'landed') onStage('landed', result.receipt);
       else if (result.receipt?.status === 'refused') {
         ui.progress = { ...(ui.progress || {}), ...(result.pending || {}), payload: result.payload, stage: 'refused', receipt: result.receipt };
@@ -396,7 +476,13 @@ export function createV2Ui({ confirmSpend = async (i) => (typeof globalThis.conf
       else if (result.id) onStage('accepted', { ...result, receipt: result.receipt });
       else { ui.progress = null; ui.status = 'info:Built locally. The next wallet step will send it to the v2 node.'; }
       notify?.(result.id ? 'Your v2 spend is accepted.' : 'Your v2 action is ready.');
-    } catch (e) { ui.status = `error:${e?.message || 'The v2 action stopped before anything was sent.'}`; } finally { ui.busy = false; render(); }
+    } catch (e) {
+      if (!live()) return;
+      // a send that failed left nothing waiting: the card of it goes, and so does its record (a read that began earlier must not bring it back)
+      if (e?.dropped) { ui.dropped.add(String(e.droppedId)); ui.pending = ui.pending.filter((x) => String(x.id) !== String(e.droppedId)); }
+      if (e?.dropped || ui.progress?.stage === 'sending') ui.progress = null;
+      ui.status = `error:${explain(e, 'The v2 action stopped before anything was sent.')}`;
+    } finally { if (live()) { ui.busy = false; render(); } }
   };
   const forcePending = async () => {
     const p = ui.progress, w = binding();
@@ -420,6 +506,8 @@ export function createV2Ui({ confirmSpend = async (i) => (typeof globalThis.conf
     const mode = e.target.closest?.('[data-v2-mode]')?.dataset.v2Mode;
     if (mode) { ui.mode = mode; ui.status = ''; render(); return; }
     if (e.target.closest?.('[data-v2-go]')) { go(); return; }
+    if (e.target.closest?.('[data-v2-resign]')) { signAgain(); return; }
+    if (e.target.closest?.('[data-v2-cancel]')) { ui.signing?.abort(); return; }
     if (e.target.closest?.('[data-v2-force]')) { forcePending(); return; }
     const moveButton = e.target.closest?.('[data-v2-move]');
     if (moveButton) { move(moveButton.dataset.v2Move); return; }
@@ -428,7 +516,12 @@ export function createV2Ui({ confirmSpend = async (i) => (typeof globalThis.conf
     if (e.target.closest?.('[data-v2-exodus-confirm]')) { ui.exodusAsk = false; startExodus(); return; }
     if (e.target.closest?.('[data-v2-refresh]')) { ui.readAt = 0; refresh(); return; }
     if (e.target.closest?.('[data-v2-withdraw]')) { setStatus('Withdrawals stay in the earlier flow for now.', false); return; }
-    if (e.target.closest?.('[data-v2-fee]')) { const a = ui.asset, f = feeAsset(ui.fee, a); notify?.(`Fee: ${feeText(f, a)} ${a.symbol}: ${readNum(f?.least) == null ? a.least : formatValue(readNum(f.least))} ${a.symbol} stays with holders, the rest is the leader's tip, quoted live by the node.`); }
+    if (e.target.closest?.('[data-v2-fee]')) {
+      const a = ui.asset, f = feeAsset(ui.fee, a), v = feeShown(f, ui.mode);
+      if (v == null) { notify?.('The node has not quoted its fee yet. It is read again in a moment.'); return; }
+      if (ui.mode === 'deposit' && readNum(f?.tip) != null) notify?.(`Fee: ${formatValue(v)} ${a.symbol}. It is the leader's tip, quoted live by the node, and comes out of the deposit once a block takes it in.`);
+      else notify?.(`Fee: ${formatValue(v)} ${a.symbol}: ${readNum(f?.least) == null ? a.least : formatValue(readNum(f.least))} ${a.symbol} stays with holders, the rest is the leader's tip, quoted live by the node.`);
+    }
   };
   const onInput = (e) => {
     if (e.target.id === 'v2-amount') ui.amount = e.target.value;
@@ -438,7 +531,8 @@ export function createV2Ui({ confirmSpend = async (i) => (typeof globalThis.conf
   };
   const render = ({ root = ui.root, accountRoot = ui.accountRoot } = {}) => {
     ui.root = root || ui.root; ui.accountRoot = accountRoot || ui.accountRoot;
-    if (!enabled()) { ui.root && (ui.root.innerHTML = ''); const host = accountHost(); if (host) host.hidden = true; return; }
+    if (!enabled()) { ui.root && (ui.root.innerHTML = ''); const host = ui.accountRoot?.querySelector('#v2-account'); if (host) host.hidden = true; return; }
+    if (!styles()) return;
     renderMain(); renderAccount();
     if (ui.root && !ui.root.__v2Listeners) { ui.root.__v2Listeners = true; ui.root.addEventListener('click', onClick); ui.root.addEventListener('input', onInput); ui.root.addEventListener('change', onInput); }
     if (ui.accountRoot && !ui.accountRoot.__v2Listeners) { ui.accountRoot.__v2Listeners = true; ui.accountRoot.addEventListener('click', onClick); }

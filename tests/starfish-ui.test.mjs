@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {
-  V2_ASSETS, V2_CONTRACTS, V2_NODE_URL, V2_FORCE_DELAY_SECONDS, capRoom, classifyRecipient, createV2Ui, feeValue, formatUnits, formatValue, isWholeV2Address, landingEstimateSeconds, parseUnits,
-  shortV2Address, v2Fetch, v2NodeUrl,
+  V2_ASSETS, V2_CONTRACTS, V2_NODE_URL, V2_FORCE_DELAY_SECONDS, capRoom, classifyRecipient, createV2Ui, feeShown, feeValue, formatUnits, formatValue, isWholeV2Address, landingEstimateSeconds, parseUnits,
+  shortV2Address, v2Enabled, v2Fetch, v2NodeUrl, V2_DEFAULT_ON, V2_ENABLED_STORAGE,
 } from '../dapp/starfish-v2.js';
 
 assert.deepEqual(V2_ASSETS.map((a) => a.symbol), ['ETH', 'TAC', 'DAI', 'wstETH']);
@@ -60,6 +60,45 @@ globalThis.location = { href: 'https://tacit.finance/?v2=1' };
 assert.equal(v2NodeUrl(), V2_NODE_URL, 'deployed pages use the routed production node');
 delete globalThis.location;
 
+// the one switch: v2 is off in a browser that did not turn it on, and the build default is off
+{
+  assert.equal(V2_DEFAULT_ON, false, 'v2 ships off: flipping V2_DEFAULT_ON is the one line that turns it on for everyone');
+  const keep = { location: globalThis.location, localStorage: globalThis.localStorage, v2: globalThis.__tacitV2 };
+  const store = new Map();
+  globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) };
+  delete globalThis.__tacitV2; delete globalThis.location;
+  assert.equal(v2Enabled(), false, 'no page address, nothing stored: off');
+  globalThis.location = { href: 'https://tacit.finance/' };
+  assert.equal(v2Enabled(), false, 'an ordinary page address: off');
+  globalThis.location = { href: 'https://tacit.finance/?v2=0' };
+  assert.equal(v2Enabled(), false, 'v2=0 is not on');
+  globalThis.location = { href: 'https://tacit.finance/?v2=1' };
+  assert.equal(v2Enabled(), true, '?v2=1 turns it on');
+  globalThis.location = { href: 'https://tacit.finance/' };
+  store.set(V2_ENABLED_STORAGE, '1');
+  assert.equal(v2Enabled(), true, 'the stored flag turns it on');
+  store.set(V2_ENABLED_STORAGE, '0');
+  assert.equal(v2Enabled(), false, 'a stored 0 is not on');
+  assert.equal(V2_ENABLED_STORAGE, 'tacit-v2-enabled');
+  globalThis.__tacitV2 = { enabled: true };
+  assert.equal(v2Enabled(), true, 'the preview hook still turns it on');
+  // off: nothing is drawn, no node is asked, no key is opened, no stylesheet is added
+  delete globalThis.__tacitV2; store.clear();
+  const realFetch = globalThis.fetch; let asked = 0;
+  globalThis.fetch = async () => { asked++; return { ok: false, status: 503 }; };
+  globalThis.__tacitV2 = { routeFetch: async () => { asked++; return { ok: false, status: 503 }; } };
+  const host = { hidden: false, innerHTML: 'x' }, root = { innerHTML: '<b>old</b>', querySelector: () => null, addEventListener: () => { asked++; } };
+  const accountRoot = { querySelector: (q) => (q === '#v2-account' ? host : null), append: () => { asked++; }, addEventListener: () => { asked++; } };
+  const ui = createV2Ui({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => { asked++; return null; } });
+  ui.render({ root, accountRoot }); ui.sync(); await ui.refresh();
+  assert.equal(ui.enabled(), false);
+  assert.equal(root.innerHTML, '', 'the tile is emptied');
+  assert.equal(host.hidden, true, 'the account block stays hidden');
+  assert.equal(asked, 0, 'v2 off: no node request, no wallet binding, no listener, nothing appended');
+  globalThis.fetch = realFetch;
+  for (const [k, v] of Object.entries(keep)) { if (v === undefined) delete globalThis[k === 'v2' ? '__tacitV2' : k]; else globalThis[k === 'v2' ? '__tacitV2' : k] = v; }
+}
+
 // the card's main button, with no DOM: a stand-in root that keeps the click handler
 async function click({ wallet, binding = null, amount = '1' }) {
   globalThis.__tacitV2 = { enabled: true, node: 'http://127.0.0.1:1' };
@@ -86,6 +125,168 @@ assert.match((await click({ wallet: { v2Root: new Uint8Array(32) } })).status, /
   const r = await click({ wallet: { v2Root: new Uint8Array(32) }, binding });
   assert.deepEqual(asked, { asset: 1, amount: 10n ** 8n }, 'the binding is asked for the deposit in node value units');
   assert.match(r.status, /Built locally/);
+}
+
+// ---- the card's behaviour with a stand-in root, node and binding
+const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+const feeBody = { assets: [{ asset: 1, least: '1000', tip: '17168', fee: '18000', depositFee: '17200', pool: '250000000', shares: '250000000', cap: '1000000000' }] };
+const stateBody = { height: 3, pools: [{ asset: 1, pool: '250000000', cap: '1000000000' }] };
+function mount(options = {}, { nodeUp = true } = {}) {
+  globalThis.__tacitV2 = { enabled: true, node: 'http://127.0.0.1:1' };
+  const net = { up: nodeUp, reads: 0 };
+  globalThis.fetch = async (url) => {
+    net.reads++;
+    if (!net.up) return { ok: false, status: 503 };
+    const path = new URL(url).pathname;
+    return { ok: true, json: async () => (path === '/fee' ? feeBody : path === '/state' ? stateBody : {}) };
+  };
+  let handler = null;
+  const root = { innerHTML: '', querySelector: () => null, addEventListener: (t, f) => { if (t === 'click') handler = f; } };
+  const ui = createV2Ui(options);
+  ui.render({ root });
+  const press = (attr) => handler({ target: { closest: (sel) => (sel === `[${attr}]` ? {} : null) } });
+  const goDisabled = () => /data-v2-go\s+disabled/.test(root.innerHTML);
+  return { ui, root, press, net, goDisabled, html: () => root.innerHTML, end: () => { globalThis.fetch = undefined; delete globalThis.__tacitV2; } };
+}
+
+// D6: no fee is shown until the node has quoted one (not the asset's least), a deposit shows its own fee, and a failed first read tries again
+assert.equal(feeShown(null, 'deposit'), null);
+assert.equal(feeShown(feeBody.assets[0], 'deposit'), 17168n, 'a deposit pays the tip alone');
+assert.equal(feeShown(feeBody.assets[0], 'send'), 18168n, 'a spend of notes pays the least and the tip');
+{
+  const m = mount({}, { nodeUp: false });
+  await tick(50);
+  assert.match(m.html(), /<b>Reading…<\/b>/, 'no number before the node has quoted');
+  assert.doesNotMatch(m.html(), /0\.00001 ETH/, 'the least is not shown as the fee');
+  assert.match(m.html(), /The node did not answer\. Trying again…/);
+  m.net.up = true;
+  await tick(3300);
+  assert.match(m.html(), /<b>0\.00017168 ETH<\/b>/, 'the retry found the fee (a deposit: the tip alone)');
+  assert.match(m.html(), /7.5 ETH room left/);
+  m.end();
+}
+
+// D3 / FR-5: a sign-in that lacks the v2 key (a fresh Ethereum sign-in does not ask for it; a reloaded page does not keep it) asks for it when the v2 wallet is used; it is not saved
+{
+  const keyless = { mode: 'eth', priv: '01' };
+  const state = { wallet: keyless };
+  let signed = 0, deposits = 0;
+  const binding = { deposit: async () => { deposits++; return {}; } };
+  const resign = async ({ onStep }) => { signed++; onStep('Sign the v2 wallet message in your wallet.'); state.wallet = { mode: 'eth', priv: '01', v2Root: new Uint8Array(32) }; };
+  const m = mount({ getWallet: () => state.wallet, getBinding: () => binding, canResign: () => true, resign });
+  await tick();
+  assert.match(m.html(), /data-v2-resign>Sign to open<\/button>/, 'a way forward is on the tile');
+  assert.match(m.html(), /one signature of its own message/, 'it says what is asked');
+  assert.doesNotMatch(m.html(), /gives no v2 key/);
+  m.ui.state.amount = '1';
+  m.press('data-v2-go'); await tick(60);
+  assert.equal(signed, 1, 'the main button signs again');
+  assert.equal(deposits, 1, 'and goes on with what was pressed');
+  assert.doesNotMatch(m.html(), /Sign to open/);
+  m.end();
+}
+{
+  let signed = 0;
+  const state = { wallet: { mode: 'eth', priv: '01' } };
+  const m = mount({ getWallet: () => state.wallet, canResign: () => true, resign: async () => { signed++; state.wallet = { mode: 'eth', priv: '01', v2Root: new Uint8Array(32) }; } });
+  m.press('data-v2-resign'); await tick(40);
+  assert.equal(signed, 1); assert.match(m.ui.state.status, /^info:Your v2 account is open/);
+  m.end();
+}
+{
+  // a sign-in that cannot give a v2 key says so and offers no loop; one that signs and still has none is not asked again
+  const m = mount({ getWallet: () => ({ mode: 'btc', priv: '01' }), canResign: () => false, resign: async () => { throw new Error('never'); } });
+  await tick();
+  assert.match(m.html(), /gives no v2 key/); assert.doesNotMatch(m.html(), /data-v2-resign/);
+  m.end();
+  let signed = 0; const w = { mode: 'passkey', priv: '01' };
+  const n = mount({ getWallet: () => w, canResign: () => true, resign: async () => { signed++; } });
+  n.ui.state.amount = '1';
+  n.press('data-v2-go'); await tick(40);
+  assert.equal(signed, 1); assert.match(n.ui.state.status, /gives no v2 key/);
+  assert.doesNotMatch(n.html(), /data-v2-resign/, 'not offered again for the same sign-in');
+  n.press('data-v2-go'); await tick(40);
+  assert.equal(signed, 1, 'and not asked again');
+  n.end();
+  // a cancelled signature is a calm line, not an error
+  const c = mount({ getWallet: () => ({ mode: 'eth', priv: '01' }), canResign: () => true, resign: async () => { throw Object.assign(new Error('User rejected the request.'), { code: 4001 }); } });
+  c.press('data-v2-resign'); await tick(40);
+  assert.match(c.ui.state.status, /^info:Cancelled\. Nothing was changed\.$/);
+  assert.equal(c.ui.state.busy, false);
+  c.end();
+  // a failed one goes through the page's own words
+  const f = mount({ getWallet: () => ({ mode: 'eth', priv: '01' }), canResign: () => true, errorText: () => 'Switch your wallet to the account you opened with.', resign: async () => { throw new Error('signature is from 0xabc, not 0xdef'); } });
+  f.press('data-v2-resign'); await tick(40);
+  assert.equal(f.ui.state.status, 'error:Switch your wallet to the account you opened with.');
+  f.end();
+}
+
+// D5: a deposit the node has accepted frees the button (and keeps its card); a newer press owns the card, and an older one finishing late does not take it back
+{
+  const root32 = new Uint8Array(32);
+  const calls = [];
+  const finish = [], accepts = [];
+  const binding = { deposit: (asset, amount, options) => new Promise((resolve) => {
+    const n = calls.push({ asset, amount }); options.onStage('sending', {}); options.onStage('wallet', {});
+    const accept = () => options.onStage('accepted', { id: `id${n}`, acceptedAt: Date.now() });
+    if (n === 1) setTimeout(accept, 5); else accepts.push(accept);
+    finish.push(() => { options.onStage('landed', { receipt: { status: 'landed', height: 5 } }); resolve({ id: `id${n}`, receipt: { status: 'landed', height: 5 }, pending: { id: `id${n}` } }); });
+  }) };
+  const m = mount({ getWallet: () => ({ v2Root: root32 }), getBinding: () => binding });
+  m.ui.state.amount = '1';
+  m.press('data-v2-go'); await tick(2);
+  assert.equal(m.goDisabled(), true, 'busy while it asks the wallet');
+  assert.match(m.html(), /Waiting for your wallet/);
+  await tick(40);
+  assert.equal(m.goDisabled(), false, 'accepted: the button is back');
+  assert.match(m.html(), /Accepted, landing in ~\d+ min/, 'and the card stays');
+  m.press('data-v2-go'); await tick(2);
+  assert.equal(calls.length, 2, 'a second deposit may be made while the first waits');
+  assert.equal(m.goDisabled(), true);
+  finish[0](); await tick(20);
+  assert.equal(m.goDisabled(), true, 'the first one landing late does not free the second');
+  assert.match(m.html(), /Waiting for your wallet/, 'nor take its card');
+  accepts[0](); await tick(10);
+  assert.equal(m.goDisabled(), false, 'the second one accepted: the button is back');
+  assert.match(m.html(), /Accepted, landing in/);
+  finish[1](); await tick(20);
+  assert.equal(m.goDisabled(), false);
+  assert.match(m.html(), /Landed/);
+  m.end();
+}
+
+// D7: a deposit whose send failed leaves no card, no record in the list, and says why in plain words
+{
+  const root32 = new Uint8Array(32);
+  const raw = '{"jsonrpc":"2.0","error":{"code":-32602,"message":"Archive requests require a personal token."}}';
+  let pendingRows = [{ id: 'dropped-1', status: 'queued', payload: '0x01', kind: 'deposit' }];
+  const binding = {
+    pending: async () => pendingRows,
+    deposit: async (asset, amount, options) => {
+      options.onStage('sending', {}); options.onStage('wallet', {});
+      throw Object.assign(new Error('Your wallet could not reach Ethereum to set up this deposit. Nothing was sent. Try again in a moment.'), { said: true, dropped: true, droppedId: 'dropped-1' });
+    },
+  };
+  const m = mount({ getWallet: () => ({ v2Root: root32 }), getBinding: () => binding });
+  m.ui.state.amount = '1';
+  m.press('data-v2-go'); await tick(30);
+  assert.equal(m.ui.state.progress, null, 'the card is gone');
+  assert.doesNotMatch(m.html(), /v2-progress-card/);
+  assert.equal(m.ui.state.status, 'error:Your wallet could not reach Ethereum to set up this deposit. Nothing was sent. Try again in a moment.');
+  assert.equal(m.goDisabled(), false);
+  assert.equal(m.ui.state.amount, '1', 'the amount stays');
+  // a read that began before the failure cannot bring the row back as a card
+  m.ui.state.readAt = 0; await m.ui.refresh(); await tick(10);
+  assert.equal(m.ui.state.progress, null); assert.deepEqual(m.ui.state.pending, []);
+  m.end();
+  // an error that is not in plain words goes through the page's translation, never raw
+  const n = mount({ getWallet: () => ({ v2Root: root32 }), getBinding: () => ({ deposit: async () => { throw new Error(raw); } }), errorText: () => 'The network took too long to answer. Try again.' });
+  n.ui.state.amount = '1';
+  n.press('data-v2-go'); await tick(30);
+  assert.equal(n.ui.state.status, 'error:The network took too long to answer. Try again.');
+  assert.doesNotMatch(n.html(), /jsonrpc/);
+  assert.equal(n.ui.state.progress, null, 'the "Sending" card of a send that never went is cleared too');
+  n.end();
 }
 
 console.log('starfish UI: all passed');

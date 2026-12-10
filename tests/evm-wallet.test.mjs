@@ -457,4 +457,49 @@ ok('a locked wallet that opened this account before is the one asked to connect,
   delete window.braveEthereum;
 }
 
+// The v2 message: never asked at sign-in. A sign-in asks the wallet for exactly what it did before v2 (hmac handed in or not); the v2 root is one signature of its
+// own message, asked when the v2 wallet is opened (deriveV2Root).
+{
+  const { v2IdentityMessage } = await import('../dapp/identity-message.js');
+  const V = wallet('V2sw', 'b5'.repeat(32));
+  const asks = () => V.calls.filter((c) => c === 'personal_sign').length;
+  const pickOfName = (name) => async (list) => list.find((x) => x.name === name)?.uuid;
+  const fresh = () => { for (const k of [...store.keys()]) if (k.startsWith('tacit-eth-identity-anchor:')) store.delete(k); V.calls.length = 0; };   // as a first sign-in on this browser
+  const make = (extra) => makeEvmWallet({ secp, sha256, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar, netName: 'mainnet', ...extra });
+  const signIn = async (extra) => { fresh(); const steps = []; const id = await make(extra).deriveIdentity({ pick: pickOfName('V2sw'), onStep: (x) => steps.push(x) }); return { id, asks: asks(), steps }; };
+  const plain = await signIn({});                                                         // as main calls it: no hmac
+  ok('a first sign-in asks the wallet for two signatures, as it always did', plain.asks === 2 && !('v2Root' in plain.id));
+  const withHmac = await signIn({ hmac });                                                // as this page calls it
+  ok('with hmac handed in, a sign-in asks the same two signatures: no v2 message, no root', withHmac.asks === plain.asks && !withHmac.steps.includes('sign-v2') && !('v2Root' in withHmac.id));
+  ok('and opens the same Tacit key', withHmac.id.priv === plain.id.priv && withHmac.id.pubHex === plain.id.pubHex && withHmac.id.address === plain.id.address);
+  const again = await (async () => { V.calls.length = 0; return make({ hmac }).deriveIdentity({ pick: pickOfName('V2sw') }); })();
+  ok('a later sign-in (the account is known) asks one signature, as it always did', asks() === 1 && again.priv === plain.id.priv);
+
+  // opening the v2 wallet: one signature, the v2 message, and the root is the HMAC of that signature under the root's label (the derivation as it was)
+  const ev = make({ hmac }), steps = [];
+  V.calls.length = 0;
+  const root = await ev.deriveV2Root({ pick: pickOfName('V2sw'), expect: V.addr, onStep: (x) => steps.push(x) });
+  ok('opening the v2 wallet asks exactly one signature, and it is the v2 step', asks() === 1 && steps.includes('sign-v2') && !steps.includes('sign') && !steps.includes('confirm'));
+  const msg = v2IdentityMessage({ netName: 'mainnet' }), m = enc(msg);
+  const sg = secp.sign(keccak_256(new Uint8Array([...enc(`\x19Ethereum Signed Message:\n${m.length}`), ...m])), hexToBytes('b5'.repeat(32)));
+  const sig65 = new Uint8Array([...sg.toCompactRawBytes(), 27 + sg.recovery]);
+  ok('the root is HMAC-SHA256(signature of the v2 message, "tacit-v2-identity-root"), 32 bytes', root instanceof Uint8Array && root.length === 32 && bytesToHex(root) === bytesToHex(hmac(sha256, sig65, enc('tacit-v2-identity-root'))));
+  ok('it is not the Tacit key', bytesToHex(root) !== plain.id.priv);
+  const root2 = await make({ hmac }).deriveV2Root({ pick: pickOfName('V2sw'), expect: V.addr });
+  ok('the same account gives the same root every time', bytesToHex(root2) === bytesToHex(root));
+  // refusals: nothing is derived from another account, without hmac, or after a cancel
+  V.calls.length = 0;
+  await assert.rejects(make({ hmac }).deriveV2Root({ pick: pickOfName('V2sw'), expect: '0x' + '9'.repeat(40) }), /Switch your wallet/);
+  ok('another account than the one signed in is refused before any signature', asks() === 0);
+  await assert.rejects(make({}).deriveV2Root({ pick: pickOfName('V2sw'), expect: V.addr }), /cannot make a v2 key/);
+  ok('a page without hmac cannot make one', asks() === 0);
+  const ac = new AbortController(); ac.abort();
+  await assert.rejects(make({ hmac }).deriveV2Root({ pick: pickOfName('V2sw'), expect: V.addr, signal: ac.signal }), (e) => e.code === 4001);
+  ok('a cancelled one asks the wallet nothing', asks() === 0);
+  V.refuse.add('personal_sign');
+  await assert.rejects(make({ hmac }).deriveV2Root({ pick: pickOfName('V2sw'), expect: V.addr }), /rejected/);
+  V.refuse.clear();
+  ok('a wallet that refuses the v2 message opens no v2 key', true);
+}
+
 console.log(`\n${pass} passed, 0 failed`);

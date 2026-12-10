@@ -320,10 +320,6 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
         + 'anything sent to it could not be opened again. Nothing was derived. Use a passkey or another wallet.');
       }
     }
-    // The v2 identity root comes from a signature of its own message (v2IdentityMessage), never from the one above: the Tacit identity message is public and asked
-    // by every Tacit app, so one signature of it must not also be every v2 key. The wallet signed the first message the same twice, so it signs this one the same.
-    // It is never persisted with the earlier key.
-    const v2Root = typeof hmac === 'function' ? await signV2Root({ provider, address, step, live }) : null;
     const priv = prfBytesToScalar(sha256(sigBytes)); sigBytes.fill(0);
     const privHex = priv instanceof Uint8Array ? bytesToHex(priv) : String(priv);
     const pubHex = bytesToHex(secp.getPublicKey(priv instanceof Uint8Array ? priv : hexToBytes(privHex), true));
@@ -335,7 +331,29 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
     }
     if (!prior) writeAnchor(address, pubHex);
     use(c);
-    return { priv: privHex, pubHex, v2Root, address, provider, label: providerLabel() };
+    return { priv: privHex, pubHex, address, provider, label: providerLabel() };
+  }
+
+  // The v2 identity root comes from a signature of its own message (v2IdentityMessage), never from the sign-in one: the Tacit identity message is public and asked
+  // by every Tacit app, so one signature of it must not also be every v2 key. It is asked here, when the v2 wallet is opened, and never at sign-in (deriveIdentity
+  // asks what it always did). The wallet signs the same message the same way every time, so the same account gives the same root. Never persisted.
+  // `expect`: the account the sign-in opened, as for a sign-in. One signature, nothing else is asked.
+  async function deriveV2Root({ pick, expect, onStep, wc = false, signal = null } = {}) {
+    if (typeof hmac !== 'function') throw new Error('This page cannot make a v2 key.');
+    const step = (s, info) => { try { onStep?.(s, info); } catch { } };
+    const live = () => { if (signal?.aborted) throw Object.assign(new Error('Cancelled in your wallet.'), { code: 4001, cancelled: true }); };
+    live();
+    step('account');
+    const want = expect ? String(expect).toLowerCase().replace(/^0x/, '') : null;
+    const onConnect = () => step('connect');
+    let c = await reach({ pick, silent: true, expect: want, wc, onConnect });
+    live();
+    if (want && c.address !== want && c.guessed && providers.length >= 2 && typeof pick === 'function') { c = await reach({ pick, silent: true, ask: true, onConnect }); live(); }
+    const { provider, address } = c;
+    if (want && address !== want) throw new Error(`Switch your wallet to 0x${want.slice(0, 4)}…${want.slice(-4)}, the account this Tacit wallet was opened with.`);
+    const root = await signV2Root({ provider, address, step, live });
+    use(c);
+    return root;
   }
 
   async function fundTx({ from, to, data, valueWei = 0n }) {
@@ -380,5 +398,5 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
   }
 
   const provider = () => currentProvider() || null;
-  return { provider, available, hasBrowserWallet, listProviders, soleWallet, canPair, selectProvider, deselectProvider, providerLabel, connect, changeAccount, restore, onElsewhere, forget, disconnect, deriveIdentity, warm, signErc2612, fundTx, chainId, derivationMsg };
+  return { provider, available, hasBrowserWallet, listProviders, soleWallet, canPair, selectProvider, deselectProvider, providerLabel, connect, changeAccount, restore, onElsewhere, forget, disconnect, deriveIdentity, deriveV2Root, warm, signErc2612, fundTx, chainId, derivationMsg };
 }

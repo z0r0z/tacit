@@ -19,7 +19,7 @@ import { btcAddressOf, pubHexOf, elsewhere } from '/pub-address.js?cb=cb1da32d';
 import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyWatch, onTabKey } from '/tab-key.js?cb=18dd5b40';
 import { makeTacitAddress, poolKeysOf } from '/tacit-address.js';
 import { bip352TaggedHash } from '/bip352.js';
-import { makeEvmWallet, declinedWords, stillWaiting } from '/evm-wallet.js?cb=193928f6';
+import { makeEvmWallet, declinedWords, stillWaiting } from '/evm-wallet.js?cb=b9f8b0f5';
 import { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID } from '/walletconnect.js?cb=4740866f';
 import { makeEvmAccount } from '/evm-account.js';
 import { makeEvmTx } from '/evm-tx.js';
@@ -55,8 +55,8 @@ import { actCsv, ACT_KEY, ACT_MAX, JOB_LABEL, ENDS, ended, listed as listedOf, a
 import { mountActivityPreview } from '/activity-preview.js?cb=7aa373c2';
 import { maskedAvatarSeed, walletAvatarSrc, walletMasked, setWalletMasked } from '/wallet-avatar.js?cb=434041ab';
 import { backdropClose, mountMobilePicker, mountSheet } from '/sheet.js?cb=243e0ad1';
-import { createV2Ui } from '/starfish-v2.js?cb=1bba7762';
-import { configureV2Wallet } from '/starfish-v2-wallet.js?cb=d6a692de';
+import { createV2Ui, v2Enabled } from '/starfish-v2.js?cb=bedbab49';
+import { configureV2Wallet } from '/starfish-v2-wallet.js?cb=ac2dee3a';
 import('/private-route.js?cb=9754e5fb').then((m) => { globalThis.__tacitRelayFetch ||= m.apiFetch(); (globalThis.__tacitV2 ||= {}).routeFetch ||= m.v2RouteFetch(); }, () => {});
 if (window.__tacitAway) await new Promise(() => {});
 document.querySelector('link[rel="stylesheet"][href^="/swap/card.css"]')?.setAttribute('media', 'all');
@@ -2279,6 +2279,9 @@ const TS = makeTacitSession({ url: TACIT_URL, key: () => S.key, secp, bytesToHex
 const loadTacit = TS.load, tacitTurn = TS.turn, withKey = TS.withKey, dropTacitKey = TS.drop, tPriv = TS.tPriv;
 const mainnetBtc = (a) => { if (!/^(bc1|[13])/i.test(String(a || ''))) throw new Error('Your Bitcoin wallet is on a test network. Switch it to mainnet.'); };
 
+// a passkey gives its v2 root at the same touch as its sign-in (the second PRF output): it rides along only while v2 is on in this browser, so with v2 off a
+// sign-in keeps exactly the key it has always had. An Ethereum wallet gives it only when the v2 wallet is opened (v2Resign), never at sign-in.
+const v2Of = (root) => (root && v2Enabled() ? { v2Root: root } : {});
 const stopped = (signal) => { if (signal?.aborted) throw Object.assign(new Error('Cancelled in your wallet.'), { code: 4001, unlockCancelled: true }); };
 const open = {
   async eth(k, { wc = false, signal } = {}) {
@@ -2298,7 +2301,7 @@ const open = {
     m[label] = { credentialId: r.credentialId, pubkey: pubHex, createdAt: m[label]?.createdAt || Date.now(), lastUsed: Date.now() };
     savePrfMap(m);
     const priv = bytesToHex(r.priv); r.priv.fill(0);
-    setKey({ mode: 'passkey', priv, pubHex, label, credentialId: r.credentialId });
+    setKey({ mode: 'passkey', priv, ...v2Of(r.v2Root), pubHex, label, credentialId: r.credentialId });
     pqNudge(priv, pubHex);
   },
   async newPasskey({ signal } = {}) {
@@ -2311,7 +2314,7 @@ const open = {
     m[label] = { credentialId: r.credentialId, pubkey: r.pubHex, createdAt: Date.now(), lastUsed: Date.now() };
     savePrfMap(m);
     const priv = bytesToHex(r.priv); r.priv.fill(0);
-    setKey({ mode: 'passkey', priv, pubHex: r.pubHex, label, credentialId: r.credentialId });
+    setKey({ mode: 'passkey', priv, ...v2Of(r.v2Root), pubHex: r.pubHex, label, credentialId: r.credentialId });
     pqNudge(priv, r.pubHex);
   },
   async btc(k, { signal } = {}) {
@@ -3353,7 +3356,7 @@ configureV2Wallet({
   resolveTacit1: v2RegistrantOf,
   keccak: keccak_256,
   read: (to, data) => ethCall(to, data),
-  // the same read from up to four endpoints one by one, each answer or null: the v2 page takes the cheapest rate of those that agree enough to answer (starfish-v2-wallet.js chainPool)
+  // the same read from up to four endpoints one by one, each answer or null: the v2 wallet picks the rate to build on by what it builds (deposit: the lowest; send and exit: the answers must agree, starfish-v2-wallet.js chainPool)
   readEach: async (to, data) => (await Promise.allSettled(rpcsOf(Number(globalThis.__tacitV2?.chainId || 1)).slice(0, 4).map((u) => ethCall(to, data, {}, 'latest', [u])))).map((r) => (r.status === 'fulfilled' ? r.value : null)),
   readAt: (to, data, block = 'latest', chainId = Number(globalThis.__tacitV2?.chainId || 1)) => ethCall(to, data, {}, block, rpcsOf(Number(chainId))),
   getBlock: (block = 'latest', chainId = Number(globalThis.__tacitV2?.chainId || 1)) => rpc('eth_getBlockByNumber', [block, false], rpcsOf(Number(chainId))),
@@ -3366,8 +3369,37 @@ configureV2Wallet({
     return S.provider.request({ method: 'eth_signTypedData_v4', params: [who || S.wallet, JSON.stringify(typed)] });
   },
   signDigest: v2SignDigest,
+  revertText,
 });
+// The v2 key is never saved (setKey keeps it out of both stores) and an Ethereum sign-in does not ask for it, so the page holds a sign-in without it until the
+// v2 wallet is opened. An Ethereum wallet then signs ONE message, the v2 one, and the page keeps its key in memory only; a passkey opens again with its touch
+// (the same one that signs in gives the v2 key).
+const V2_RESIGN = ['eth', 'passkey'];
+const v2CanResign = () => V2_RESIGN.includes(S.key?.mode);
+async function v2Resign({ onStep, signal } = {}) {
+  const k = S.key;
+  if (!k || !v2CanResign()) throw Object.assign(new Error('This sign-in gives no v2 key.'), { said: true });
+  if (signing) throw Object.assign(new Error('Another sign-in is open. Finish or cancel it first.'), { said: true });
+  signing = true;
+  const ac = new AbortController();
+  const stop = new Promise((_, no) => {
+    const off = () => { ac.abort(); no(Object.assign(new Error('Cancelled in your wallet.'), { code: 4001 })); };
+    cancelSign = off;
+    if (signal?.aborted) off(); else signal?.addEventListener('abort', off, { once: true });
+  });
+  signStep = (x, i) => { const t = signWords(x, i); if (t) onStep?.(t); };
+  try {
+    if (k.mode === 'eth') {
+      const root = await Promise.race([evm.deriveV2Root({ pick: pickWallet, expect: k.address, signal: ac.signal, onStep: (x, i) => signStep?.(x, i) }), stop]);
+      if (S.key === k) k.v2Root = root;   // this tab's memory only: setKey and tabKeyWrite keep it out of both stores
+      else root?.fill?.(0);               // the sign-in changed meanwhile: the key is not this one's
+    } else await Promise.race([open[k.mode](k, { signal: ac.signal }), stop]);
+  } finally { signing = false; cancelSign = null; signStep = null; }
+}
 V2_UI = createV2Ui({
+  resign: v2Resign,
+  canResign: v2CanResign,
+  errorText: errText,
   getWallet: () => S.key,
   getAddress: () => S.wallet,
   getEarlierBalances: () => {
@@ -14940,7 +14972,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=61f360d7').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=e2453808').catch((e) => { SWC.p = null; throw e; }));
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
 const LBT = { p: null, at: 0 };
 const lbToday = () => {
@@ -15971,7 +16003,7 @@ async function hxBtcMarket(addr) {
   const r = xtOf(addr), b = r && xtBridge(r);
   if (!b) return;
   try {
-    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=b8b22de4')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
+    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=90abbdcf')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
     await BTC_MKT.get(b.hex).open();
   } catch (e) { toast(`The ${b.name} market on Bitcoin did not open: ${errText(e)}`, true); }
 }
