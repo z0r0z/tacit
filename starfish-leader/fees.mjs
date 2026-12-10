@@ -6,7 +6,9 @@
 //                                           × (1 + FEE_MARGIN_BPS / 10,000)
 //
 // A token's suggested tip is the ETH tip at its price (PRICE_TAC, PRICE_DAI, PRICE_WSTETH: how many of the token one ETH buys, a decimal); a token
-// with no price has none, and its tips count for nothing in a block's order. MIN_TIP_ETH, MIN_TIP_TAC, MIN_TIP_DAI, MIN_TIP_WSTETH (units, default 0):
+// with no price has none, and its tips count for nothing in a block's order. TAC_TIP_DISCOUNT_BPS (default 0) quotes TAC tips and floors that far below
+// that price while a block still counts them at it. MIN_TIP_BPS (default 0): every asset's least tip is at least that share of its suggested tip at the gas
+// of the moment (5000 = half), so a floor follows the base fee. MIN_TIP_ETH, MIN_TIP_TAC, MIN_TIP_DAI, MIN_TIP_WSTETH (units, default 0):
 // the least tip a spend must pay this leader; one that pays less is refused with why.
 //
 // A block that pays for itself is always built; one that does not draws on a daily budget of the leader's own money (blockPays, subsidyLedger:
@@ -37,17 +39,35 @@ export function feeTerms(env = {}) {
     // how many of each asset one ETH buys, in 1e-8
     prices: [SCALE, decimal(env.PRICE_TAC), decimal(env.PRICE_DAI), decimal(env.PRICE_WSTETH)],
     floors: ASSETS.map((a) => BigInt(env[`MIN_TIP_${a}`] || 0)),
+    // TAC tips are quoted (and floored) at this many bps below the market price, and still counted at it: a discount is a gift of the leader's, so a block
+    // is judged on what its tips are worth at market and the rest draws the subsidy budget (PRICE_TAC is the market price)
+    tacDiscountBps: bps(env, 'TAC_TIP_DISCOUNT_BPS'),
+    // the least tip is at least this many bps of the suggested tip, at the gas of the moment, in every asset (MIN_TIP_<ASSET> stays a lower bound)
+    floorBps: bps(env, 'MIN_TIP_BPS'),
   };
+}
+
+/// An env value in basis points, 0 to 10,000 (default 0).
+function bps(env, k) {
+  const v = BigInt(env[k] || 0);
+  if (v < 0n || v > 10_000n) throw new Error(`${k} is 0 to 10000 basis points: ${env[k]}`);
+  return v;
 }
 
 /// What POST /fee takes at a base fee and the tip the leader offers (wei): { feeTo, tips, floors, weights }, numbers as strings.
 export function quote(terms, { baseFee, tipWei, feeTo }) {
   const gas = terms.spendGas + ceilDiv(terms.blockGas, terms.batch);
   const eth = ceilDiv(ceilDiv(gas * (BigInt(baseFee) + BigInt(tipWei)), ETH_UNIT_WEI) * (10_000n + terms.marginBps), 10_000n);
+  // what a spend of asset `i` is asked to tip: the ETH tip at the asset's price, TAC at its discount
+  const tip = (i, p) => (i === 1 ? ceilDiv(eth * p * (10_000n - terms.tacDiscountBps), SCALE * 10_000n) : ceilDiv(eth * p, SCALE));
   return {
     feeTo,
-    tips: terms.prices.map((p) => (p == null ? null : String(ceilDiv(eth * p, SCALE)))),
-    floors: terms.floors.map(String),
+    tips: terms.prices.map((p, i) => (p == null ? null : String(tip(i, p)))),
+    floors: terms.floors.map((f, i) => {
+      const p = terms.prices[i];
+      const live = terms.floorBps && p != null ? ceilDiv(tip(i, p) * terms.floorBps, 10_000n) : 0n;
+      return String(f > live ? f : live);
+    }),
     // wei a unit of the asset is worth: 1e10 over how many one ETH buys
     weights: terms.prices.map((p) => (p == null || p === 0n ? '0' : String((ETH_UNIT_WEI * SCALE) / p))),
   };

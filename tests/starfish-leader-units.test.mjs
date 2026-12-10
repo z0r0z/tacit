@@ -217,6 +217,34 @@ const q = quote(t, { baseFee: 1_000_000_000n, tipWei: 100_000_000n, feeTo: '0x' 
 assert.deepEqual(q.tips, ['127546', null, '382638000', '105864']);
 assert.deepEqual(q.floors, ['500', '0', '0', '0']);
 assert.deepEqual(q.weights, ['10000000000', '0', '3333333', '12048192771']);
+// a TAC discount is quoted, never counted: a block is judged on what its tips are worth at the market price, and the least tip follows the gas
+{
+  const feeTo = '0x' + 'fe'.repeat(20);
+  const plain = feeTerms({ PRICE_TAC: '1350', PRICE_DAI: '1475' });
+  assert.equal(plain.tacDiscountBps, 0n); assert.equal(plain.floorBps, 0n);
+  const base = quote(plain, { baseFee: 1_000_000_000n, tipWei: 100_000_000n, feeTo });
+  const d = feeTerms({ PRICE_TAC: '1350', PRICE_DAI: '1475', TAC_TIP_DISCOUNT_BPS: '5000' });
+  const qd = quote(d, { baseFee: 1_000_000_000n, tipWei: 100_000_000n, feeTo });
+  assert.equal(qd.tips[0], base.tips[0], 'ETH is not discounted');
+  assert.equal(qd.tips[1], String((BigInt(base.tips[1]) + 1n) / 2n), 'a TAC tip is asked at half');
+  assert.equal(qd.tips[2], base.tips[2], 'DAI is not discounted');
+  assert.deepEqual(qd.weights, base.weights, 'the weights stay the market price: the discount is not counted as value');
+  // a TAC tip at the discount is worth half the ETH tip to the block, not all of it
+  const tacTip = BigInt(qd.tips[1]);
+  const worth = worthWei(d, 2, tacTip), ethWorth = worthWei(d, 1, BigInt(qd.tips[0]));
+  assert.ok(worth * 2n <= ethWorth + 2n * 7407407n && worth * 2n + 2n * 7407407n >= ethWorth, `half of it: ${worth} vs ${ethWorth}`);
+  // the least tip follows the gas: half the suggested tip in every asset, MIN_TIP_<ASSET> a lower bound
+  const f = feeTerms({ PRICE_TAC: '1350', PRICE_DAI: '1475', TAC_TIP_DISCOUNT_BPS: '5000', MIN_TIP_BPS: '5000', MIN_TIP_DAI: '1' });
+  const lo = quote(f, { baseFee: 95_000_000n, tipWei: 10_000_000n, feeTo }), hi = quote(f, { baseFee: 1_100_000_000n, tipWei: 10_000_000n, feeTo });
+  assert.equal(BigInt(lo.floors[0]), (BigInt(lo.tips[0]) + 1n) / 2n);
+  assert.equal(BigInt(hi.floors[0]), (BigInt(hi.tips[0]) + 1n) / 2n);
+  assert.ok(BigInt(hi.floors[0]) > 10n * BigInt(lo.floors[0]), 'the floor rises with the base fee');
+  assert.equal(BigInt(lo.floors[1]), (BigInt(lo.tips[1]) + 1n) / 2n, 'TAC floor is half of its discounted tip');
+  assert.equal(lo.floors[3], '0', 'a token with no price has no floor from the gas');
+  assert.equal(quote(feeTerms({ MIN_TIP_ETH: '500', MIN_TIP_BPS: '1' }), { baseFee: 1n, tipWei: 0n, feeTo }).floors[0], '500', 'the static floor is the lower bound');
+  assert.throws(() => feeTerms({ TAC_TIP_DISCOUNT_BPS: '10001' }), /basis points/);
+  assert.throws(() => feeTerms({ MIN_TIP_BPS: '-1' }), /basis points/);
+}
 assert.ok(blockReady({ waiting: 0, forced: 1 }) && !blockReady({ waiting: 0 }));
 assert.ok(!blockReady({ waiting: 1, firstSeen: 0, now: 1000, minSpends: 2, maxWaitMs: 5000, baseFee: 0 }) && blockReady({ waiting: 1, firstSeen: 0, now: 5000, minSpends: 2, maxWaitMs: 5000, baseFee: 0 }));
 assert.equal(landCover({ have: 10n, base: 1n, tip: 1n, gas: 3n }), null);

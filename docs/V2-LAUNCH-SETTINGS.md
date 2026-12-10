@@ -7,11 +7,13 @@ to. Everything here is a leader setting on the Render service, changed without a
 
 | Setting | Launch value | Why |
 |---|---|---|
-| `MIN_TIP_ETH` | `88000` (0.00088 ETH) | The least a spend that touches a note tips: half the suggested tip at 1.1 gwei (176,220 units, 0.00176 ETH). A cheaper spend is refused with the floor named. See "Gas drain" below |
-| `MIN_TIP_DAI`, `MIN_TIP_WSTETH`, `MIN_TIP_TAC` | `MIN_TIP_ETH` × the asset's `PRICE_*`, rounded up, set with each price refresh | The same worth in each asset. At 3,000 DAI and 0.85 wstETH per ETH: `264000000` and `74800`. TAC uses the half-rate `PRICE_TAC`, so its floor is half as many TAC as the market rate gives |
+| `MIN_TIP_BPS` | `5000` | The least a spend that touches a note tips, in every asset: half the suggested tip at the gas of the moment, so the floor follows the base fee (at 1.1 gwei it is about 88,900 units, 0.00089 ETH; at 0.09 gwei about 8,400 units, 0.000084 ETH). A cheaper spend is refused with the floor named. See "Gas drain" below |
+| `MIN_TIP_ETH` | `5000` (0.00005 ETH) | A lower bound for the live floor, so it never falls to nothing when the base fee does |
+| `MIN_TIP_DAI`, `MIN_TIP_WSTETH`, `MIN_TIP_TAC` | unset (0) | Each asset's floor is `MIN_TIP_BPS` of its own suggested tip, from its `PRICE_*`; these are lower bounds only. TAC's floor is half as many TAC as the market rate gives, because its tip is discounted (below) |
 | Deposit-only spends | tip-free (built in) | Getting in costs only the deposit's own gas. The floor applies to every spend that also spends a note, so a deposit cannot carry a free spend |
-| `PRICE_DAI`, `PRICE_WSTETH` | market, refreshed daily | These tips are sold to pay gas |
-| `PRICE_TAC` | **half the market rate** (TAC per ETH × 0.5), refreshed daily | TAC tips are kept, never sold: a spend tipping in TAC pays half, so TAC is the cheapest way to use v2 and every TAC tip stays with the protocol |
+| `PRICE_DAI`, `PRICE_WSTETH` | market, set at deploy and again after a move of about 20% (the leader reads them once at start: restart it with new values) | These tips are sold to pay gas |
+| `PRICE_TAC` | **the market rate** (TAC per ETH), set at deploy and again after a move of about 20% | The price TAC tips are counted at |
+| `TAC_TIP_DISCOUNT_BPS` | `5000` | TAC tips are kept, never sold: a spend tipping in TAC is asked half the market amount (and its floor is half), so TAC is the cheapest way to use v2 and every TAC tip stays with the protocol. The leader still counts a TAC tip at the market price, so a block of discounted TAC tips is judged on half of what its ETH equivalent pays and the rest draws the daily subsidy budget: the discount is the leader's gift, and it is metered. (Earlier the discount was `PRICE_TAC` at half the market rate, which the block-pays check counted as full value: a hidden loss of about 1 USD a full all-TAC block at 0.1 gwei, 12 USD at 1.1 gwei)|
 | `FEE_BATCH` | `16` (default) | The tip assumes a full block; the leader carries the difference while blocks are emptier |
 | `FEE_BLOCK_GAS` | default (20.4M under `ZIREN_LAND`) | The measured cost of a block on the streaming Ziren path: 19,951,281 gas for the three settlement transactions (`begin` 11,641,140, `step0` 2,960,100, `step1` 5,350,041; Q6 with 30-round Poseidon2, `docs/V2-AUDIT-GUIDE.md` and `docs/V2-README.md`) plus 403,218 for `land` (`contracts/starfish/e2e/README.md`) = 20,354,499, on a local Osaka node that enforces the 16,777,216-gas transaction cap. The earlier 19.85M came from the older 19,441,127 settlement figure |
 
@@ -25,7 +27,7 @@ to. Everything here is a leader setting on the Render service, changed without a
 | `MAX_WAIT_SECS` | `900` | A lone spend waits at most 15 minutes for company, then gets its own block (within the budget below) |
 | `BATCH_WAIT_SECS` | `90` (default) | Applies to a block that has its `MIN_SPENDS`; a lone spend's wait is `MAX_WAIT_SECS` |
 
-At today's gas a block below about 13 spends costs the leader more than its tips. Batching to four roughly halves that launch
+At 1.1 gwei (the planning price here; the base fee on 2026-12-10 was about 0.09 gwei) a block below about 13 spends costs the leader more than its tips. Batching to four roughly halves that launch
 subsidy without charging users more. With `MIN_SPENDS` at 4 the longest a user waits alone is 15 minutes, and the most blocks a
 single sender can make the leader build is one per 15 minutes (96 a day) instead of one per 90 seconds (960 a day).
 
@@ -47,15 +49,14 @@ a stranger from making the leader pay for blocks that tip next to nothing; the l
 What this leaves. Before: `MIN_TIP_*` at 0 and a block after 90 seconds for one waiting spend let one cheap spend per 90 seconds cost the leader a
 full block each: a spend could tip nothing against 0.0224 ETH of block cost, an amplification the audit's reviewer put at about 2,000 times
 what the spend paid. Now each spend that touches a
-note pays at least 0.00088 ETH, so a lone one funds 3.9% of its block (about 25 times its cost) and four funding one block pay 15.7% (about
+note pays at least half the suggested tip (0.00088 ETH at 1.1 gwei), so a lone one funds 3.9% of its block (about 25 times its cost) and four funding one block pay 15.7% (about
 6 times); and whatever the amplification, the leader's loss is capped at the daily budget. Deposit-only spends still tip nothing by design and
 draw on the same budget. A sender with many addresses can still spend the whole budget: the cost is the budget a day, after which blocks
 pay for themselves or wait, so honest spends that tip the suggested amount keep landing (their tips cover a block as soon as about 16 of them
 wait) and tip-free deposits wait for the budget to roll. Watch the `notBuilt` lines and the wallet balance; raise the budget only with a
 reason.
 
-Set `MIN_TIP_*` again whenever the gas level moves for good: the floor is a number, not a function of the base fee. At a base fee ten times
-higher the suggested tip is ten times higher and the floor is a smaller part of it; the budget is what holds then.
+With `MIN_TIP_BPS` the floor is a function of the base fee, so it follows the gas without a restart. `PRICE_*` are still numbers set at start: when a token's price moves for good, restart the leader with the new one (a stale TAC price misstates its floor and what a TAC tip is counted at).
 
 ## Where the value goes
 
