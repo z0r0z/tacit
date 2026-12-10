@@ -93,7 +93,7 @@
 .sft-yieldnote { margin: 8px 0 18px; max-width: 70ch; color: var(--dim); }
 .sft-yieldsec .sft-stat b { color: var(--ac); } .sft-yieldsec .sft-stat.dim b { color: var(--dim); }
 .sft-statlinks { margin: 8px 0 18px !important; padding-left: 13px; color: var(--dim); font-size: 12px; }
-.sft-flow { display: grid; max-width: 760px; margin-top: 22px; }
+.sft-flow { display: grid; margin-top: 22px; }
 .sft-flow-row { display: grid; grid-template-columns: 82px repeat(3, minmax(0, 1fr)); gap: 0 16px; align-items: baseline; padding: 9px 0; border-bottom: 1px solid var(--line-2); }
 .sft-flow-row b { font-weight: 500; } .sft-flow-row .amt { text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; } .sft-flow-row .zero { color: var(--dim); }
 .sft-flow-head { padding: 0 0 8px; border-bottom-color: var(--line); color: var(--dim); font-size: 10px; letter-spacing: .12em; text-transform: uppercase; }
@@ -115,8 +115,6 @@
 .sft-bounty { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 36px; padding: 14px 20px; border: 1px dashed var(--mg-dim); border-radius: 8px; background: rgba(255, 46, 136, .025); }
 .sft-bounty h3 { margin: 0; color: var(--mg); } .sft-bounty h3::before { color: var(--mg); }
 .sft-bounty p { margin: 0; } .sft-bounty .pot { font-size: 16px; }
-.sft-how { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 36px; margin: 22px 0 0; padding: 20px 0 0; border-top: 1px solid var(--line-2); }
-.sft-how b { color: var(--fg); font-weight: 500; } .sft-how p { color: var(--dim); margin: 3px 0 0; }
 .sft-foot { margin: 28px 0 0 !important; padding-top: 14px; border-top: 1px solid var(--line-2); color: var(--dim); font-size: 12px; }
 
 /* Keep the tracker shaped while the first pinned chain read is in flight. */
@@ -160,7 +158,6 @@
 @media (max-width: 1099px) { .sft-contracts { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 899px) {
   .sft { padding: 22px 20px 18px; }
-  .sft-how { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .sft-cols { grid-template-columns: minmax(0, 1fr); gap: 28px; }
   .sft-feed li.gh:nth-child(n + 5) { display: none; }
   .sft-big { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -241,7 +238,6 @@ footer { margin-top: 8px; border-top: 1px solid var(--hair); padding-top: 24px; 
 .sft-contracts { column-gap: 56px; }
 .sft-contracts li { padding: 10px 0; }
 .sft-bounty { border-style: solid; border-color: rgba(229, 160, 146, .42); border-radius: 14px; background: rgba(229, 160, 146, .045); padding: 16px 20px; }
-.sft-how { gap: 18px 40px; }
 .sft-foot { margin-top: 32px !important; }
 
 @media (max-width: 899px) {

@@ -8,6 +8,9 @@ import {
   fmtUnits, fmtCap, ageText, liveness, legsStatus, demoData, capPct, stageOf, pipsOf, statsOf, statTiles, flowRows, pendingText,
   shownState, BADGE_TEXT, PILL_TEXT, pillState, yieldTiles,
 } from '/starfish/tracker-core.js?cb=d3f44e59';
+// preload-later:begin
+for (const u of ["/private-route.js?cb=9a20546c","/evm-pool-relays.js","/json-rpc.js?cb=03f17406","/eth-nodes.js","/wallet-prompts.js","/deposit-pause.js","/rpc-pace.js","/sealed-request.js?cb=381c7733","/vendor/tacit-deps.min.js"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
+// preload-later:end
 
 const root = document.getElementById('sf-tracker');
 const qs = new URLSearchParams(location.search);
@@ -156,12 +159,6 @@ function badges(d) {
   return b;
 }
 
-function how() {
-  const h = el('div', 'sft-how');
-  for (const [t, p] of [['Quantum-resistant core', 'Every block carries a hash-based STARK proof: no elliptic curves and no known quantum attack. Memos pair ML-KEM-768 with secp256k1.'], ['Two independent proofs', 'A second zkVM, SP1, proves the same block. Both must verify on Ethereum before it lands, so a quantum computer alone cannot forge one.'], ['Your exit is yours', 'Anyone can force an exit in and walk out by note. No operator needed.']]) { const c = el('div'); c.append(el('b', null, t), el('p', null, p)); h.append(c); }
-  return h;
-}
-
 function feed(d, wait) {
   const f = el('ul', 'sft-feed'); f.setAttribute('aria-label', 'recent activity');
   const head = el('li', 'sft-feed-head'); head.setAttribute('aria-hidden', 'true'); head.append(el('span', null, 'block'), el('span', null, 'activity'), el('span', null, 'time')); f.append(head);
@@ -210,7 +207,7 @@ function view(d) {            // d: the whole picture; pure drawing, textContent
   left.append(badges(wait ? null : d));
   root.append(wrap('sft-cols', left, wrap('sft-col', el('h3', null, 'recent activity'), feed(d, wait))));
   if (TRACKER.contracts && TRACKER.contracts.length) root.append(wrap('sft-sec', el('h3', null, 'contracts'), contractsList()));
-  root.append(wrap('sft-sec', ...[bountyBox(d), how()].filter(Boolean)));
+  root.append(wrap('sft-sec', ...[bountyBox(d)].filter(Boolean)));
   const ad = el('p', 'sft-foot', ''); ad.append('contract ', addrLink(d.chainAddr || TRACKER.chain));
   if (!wait) ad.append(d.demo ? ' / demo data' : ` / read at block ${d.atBlock}, each landing checked against its committed hash`);
   root.append(ad);
@@ -252,27 +249,8 @@ async function logs(r, topics, from, to) {
   return out;
 }
 
-async function round() {
-  const r = await reader(), now = Math.floor(Date.now() / 1000);
-  const B = asNumber(BigInt(await r('eth_blockNumber'))), tag = hex(B);
-  const call = (to, data) => r('eth_call', [{ to, data }, tag]);
-  const code = await r('eth_getCode', [TRACKER.chain, tag]);
-  if (!code || code === '0x') return { notLive: 'x', now };
-  const ctx = TRACKER.chain, w = (sig, ...a) => call(ctx, callData(sig, ...a));
-  const [height, lastLanded, queued, queueDone, disabled, frozen, successor, capsW, win, nVer, tacTok] = await Promise.all([
-    w(SIG.height), w(SIG.lastLanded), w(SIG.queued), w(SIG.queueDone), w(SIG.disabled), w(SIG.frozen), w(SIG.successor), w(SIG.caps), w(SIG.WINDOW), w(SIG.VERIFIER_COUNT), w(SIG.tacToken)]);
-  const n = (x) => asNumber(BigInt(x));
-  const addrs = await Promise.all(Array.from({ length: n(nVer) }, (_, i) => w(SIG.verifierAt, i).then((x) => '0x' + x.slice(26))));
-  const caps = capsFrom(capsW);
-  const assets = await Promise.all(ASSETS.map(async (name, i) => {
-    const [held, pw, pend] = await Promise.all([w(SIG.inChain, i + 1), w(SIG.pools, i + 1), w(SIG.pendingIn, i + 1).catch(() => null)]);   // pendingIn: deposits not yet taken into a block (a read that fails leaves it unknown)
-    return { name, inChain: BigInt(held), cap: caps[i], pool: BigInt('0x' + pw.slice(2, 66)), shares: BigInt('0x' + pw.slice(66, 130)), pending: pend == null ? null : BigInt(pend) };
-  }));
-  const tok = TRACKER.bounty.token || '0x' + tacTok.slice(26), pot = TRACKER.bounty.pot;      // an explicit address only: the chain's own TAC balance is depositors' money, never a bounty
-  const tacPot = pot ? balanceFrom(await call(tok, callData(SIG.balanceOf, pot))) : null;
-
-  // landings since the last scan, then the lists of the newest blocks, then history a chunk a round
-  const H = n(height);
+// landings since the last scan, then the lists of the newest blocks, then history a chunk a round; resolves to the rows read so far
+async function history(r, B) {
   for (const l of await logs(r, [TOPIC.Landed], Math.max(S.scanned + 1, TRACKER.startBlock || B - 50000), B)) { const d = decodeLanded(l); S.landed.set(d.height, d); }
   S.scanned = B;
   const want = [...S.landed.keys()].sort((a, b) => b - a).filter((h) => !S.published.has(h));
@@ -291,7 +269,33 @@ async function round() {
     if (b) S.times.set(l.block, asNumber(BigInt(b.timestamp)));
     if (rc && rc.gasUsed) S.gas.set(l.tx, asNumber(BigInt(rc.gasUsed)));
   }
-  const rows = await foldBlocks([...S.landed.values()], S.published, S.times, sha256hex, S.gas);
+  return foldBlocks([...S.landed.values()], S.published, S.times, sha256hex, S.gas);
+}
+
+async function round() {
+  const r = await reader(), now = Math.floor(Date.now() / 1000);
+  const B = asNumber(BigInt(await r('eth_blockNumber'))), tag = hex(B);
+  const call = (to, data) => r('eth_call', [{ to, data }, tag]);
+  const ctx = TRACKER.chain, w = (sig, ...a) => call(ctx, callData(sig, ...a));
+  const n = (x) => asNumber(BigInt(x));
+  // the pinned block is all a read needs, so the chain's code, state, pools and history are read side by side: a round trip, not one after another
+  const codeP = r('eth_getCode', [ctx, tag]);
+  const stateP = Promise.all([w(SIG.height), w(SIG.lastLanded), w(SIG.queued), w(SIG.queueDone), w(SIG.disabled), w(SIG.frozen), w(SIG.successor), w(SIG.caps), w(SIG.WINDOW), w(SIG.VERIFIER_COUNT), w(SIG.tacToken)]);
+  const addrsP = stateP.then((st) => Promise.all(Array.from({ length: n(st[9]) }, (_, i) => w(SIG.verifierAt, i).then((x) => '0x' + x.slice(26)))));
+  const poolsP = Promise.all(ASSETS.map(async (name, i) => {
+    const [held, pw, pend] = await Promise.all([w(SIG.inChain, i + 1), w(SIG.pools, i + 1), w(SIG.pendingIn, i + 1).catch(() => null)]);   // pendingIn: deposits not yet taken into a block (a read that fails leaves it unknown)
+    return { name, held, pw, pend };
+  }));
+  const historyP = history(r, B);
+  for (const p of [codeP, stateP, addrsP, poolsP, historyP]) p.catch(() => {});      // each is looked at below, once the chain's code is known to be there
+  const code = await codeP;
+  if (!code || code === '0x') return { notLive: 'x', now };
+  const [[height, lastLanded, queued, queueDone, disabled, frozen, successor, capsW, win, , tacTok], addrs, pools, rows] = await Promise.all([stateP, addrsP, poolsP, historyP]);
+  const caps = capsFrom(capsW);
+  const assets = pools.map(({ name, held, pw, pend }, i) => ({ name, inChain: BigInt(held), cap: caps[i], pool: BigInt('0x' + pw.slice(2, 66)), shares: BigInt('0x' + pw.slice(66, 130)), pending: pend == null ? null : BigInt(pend) }));
+  const tok = TRACKER.bounty.token || '0x' + tacTok.slice(26), pot = TRACKER.bounty.pot;      // an explicit address only: the chain's own TAC balance is depositors' money, never a bounty
+  const tacPot = pot ? balanceFrom(await call(tok, callData(SIG.balanceOf, pot))) : null;
+  const H = n(height);
   // rows older than the lists read so far are not yet known: totals say so
   const known = rows.filter((x) => !x.missing);
   const t = totals(known), missingOlder = S.landed.size - known.length;
