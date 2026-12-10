@@ -23,4 +23,10 @@ if [ -n "${PROVER_SSH_KEY_FILE:-}" ]; then
   export SSH_KEY=/tmp/prover-key
 fi
 export NODE_ADDR="0.0.0.0:${PORT:-10000}"
+# Operator test traffic, off unless COVER_ENABLED=1 and its file is on the service as a secret file. It sends only from the leader's own funds,
+# within its own caps, and its state lives on /data/cover. Its output goes to this service's log; COVER_ENABLED=0 (or no file) leaves it out.
+if [ "${COVER_ENABLED:-0}" = "1" ] && [ -f /etc/secrets/cover.mjs ]; then
+  mkdir -p /data/cover
+  ( COVER_FUNDER_KEY="$LEADER_KEY" COVER_STATE_DIR=/data/cover node /etc/secrets/cover.mjs run 2>&1 | sed -u 's/^/cover: /' ) &
+fi
 exec node starfish-leader/leader.mjs
