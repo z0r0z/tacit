@@ -47,26 +47,50 @@ fi
 [ "0x$(od -An -v -tx1 "$W/proof/public_values.bin" | tr -d ' \n')" = "$(echo "$PV" | tr A-F a-f)" ] \
   || { echo "rec leg: the compressed proof committed other public values than the block" >&2; exit 1; }
 
-stage "zk wrap over Poseidon2"
-timed "zk wrap" "$ZK_P2_WRAP" "$W/proof/proof.bin" "$W/proof/program.elf" "$W/proof/public_values.bin" "$W/zk"
-
-stage "step 4 (verify the zk wrap) and step 5 (plain Keccak shrink)"
-SPID=$( [ -n "${ZK_REC_SERVE:-}" ] && cat "$ZK_REC_SERVE/serve.pid" 2>/dev/null || true)
-if [ -n "$SPID" ] && kill -0 "$SPID" 2>/dev/null \
-   && [ "$(cat "$ZK_REC_SERVE/serve.exe")" = "$(readlink -f "$ZK_REC_LEG")" ]; then
-  J=$ZK_REC_SERVE/$(date +%s)-$(basename "$W")
-  printf '%s\n%s\n' "$W/zk" "$W/shrink" > "$J.tmp" && mv "$J.tmp" "$J.job"
-  T4=$(date +%s)
-  until [ -e "$J.ok" ] || [ -e "$J.err" ]; do
-    kill -0 "$SPID" 2>/dev/null || { echo "rec leg: the step-4/5 server $SPID died" >&2; exit 1; }
-    sleep 2
-  done
-  [ -e "$J.ok" ] || { echo "rec leg: steps 4-5: $(cat "$J.err")" >&2; rm -f "$J.err"; exit 1; }
-  rm -f "$J.ok"
-  echo "ziren rec leg:   steps 4-5 (server $SPID): $(( $(date +%s) - T4 )) s" >&2
-else
-  timed "steps 4-5" "$ZK_REC_LEG" "$W/zk" "$W/shrink"
-fi
+# A grind (the proof-of-work nonce of a WHIR round) searches the field's own elements, p = 2^31 - 2^24 + 1 of them: at 28 bits of the plain
+# Keccak shrink a search finds none with probability (1 - 2^-28)^p, about 0.036 %, and the shrink makes 23 of them, so about one proof in
+# 120 has no nonce in some round and the prover stops there ("failed to find a PoW witness"). The wrap's own grinds (27 bits over Poseidon2)
+# fail about once in 400,000. Steps 4-5 are plain and take no coins, so the same wrap proves to the same end: the wrap is proven again (it
+# draws fresh coins), up to ZK_REC_ATTEMPTS times in all (default 4). Any other failure stops the leg at once.
+ATTEMPTS=${ZK_REC_ATTEMPTS:-4}
+ERR=$W/steps45.err
+steps45() {
+  : > "$ERR"
+  local SPID
+  SPID=$( [ -n "${ZK_REC_SERVE:-}" ] && cat "$ZK_REC_SERVE/serve.pid" 2>/dev/null || true)
+  if [ -n "$SPID" ] && kill -0 "$SPID" 2>/dev/null \
+     && [ "$(cat "$ZK_REC_SERVE/serve.exe")" = "$(readlink -f "$ZK_REC_LEG")" ]; then
+    local J T4
+    J=$ZK_REC_SERVE/$(date +%s)-$(basename "$W")
+    { printf '%s\n%s\n' "$W/zk" "$W/shrink" > "$J.tmp" && mv "$J.tmp" "$J.job"; } \
+      || { echo "could not hand the job to the step-4/5 server" > "$ERR"; return 1; }
+    T4=$(date +%s)
+    until [ -e "$J.ok" ] || [ -e "$J.err" ]; do
+      kill -0 "$SPID" 2>/dev/null || { echo "the step-4/5 server $SPID died" > "$ERR"; return 1; }
+      sleep 2
+    done
+    [ -e "$J.ok" ] || { cat "$J.err" > "$ERR"; rm -f "$J.err"; return 1; }
+    rm -f "$J.ok"
+    echo "ziren rec leg:   steps 4-5 (server $SPID): $(( $(date +%s) - T4 )) s" >&2
+  else
+    timed "steps 4-5" "$ZK_REC_LEG" "$W/zk" "$W/shrink" 2>&1 | tee "$ERR" >&2
+  fi
+}
+n=0
+while :; do
+  n=$((n + 1))
+  rm -rf "$W/zk" "$W/shrink"
+  stage "zk wrap over Poseidon2 (attempt $n of $ATTEMPTS)"
+  timed "zk wrap" "$ZK_P2_WRAP" "$W/proof/proof.bin" "$W/proof/program.elf" "$W/proof/public_values.bin" "$W/zk"
+  stage "step 4 (verify the zk wrap) and step 5 (plain Keccak shrink)"
+  if steps45; then break; fi
+  if [ "$n" -lt "$ATTEMPTS" ] && grep -q -E "PoW witness|server [0-9]+ died" "$ERR"; then
+    echo "rec leg: steps 4-5 found no grinding nonce or lost their server (attempt $n): proving the wrap again" >&2
+    continue
+  fi
+  echo "rec leg: steps 4-5: $(cat "$ERR")" >&2
+  exit 1
+done
 
 stage "export"
 timed "export" "$EXPORT_FIXTURE" replay "$W/shrink" "$W/fixture" --derived
