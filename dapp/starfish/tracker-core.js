@@ -207,8 +207,8 @@ export function statTiles(s, ctx = {}) {
     tile('deposits', 'deposits', fmtCount(s.deposits), per(s.depositsAvg)),
     tile('exits', 'exits', fmtCount(s.exits), per(s.exitsAvg)),
     tile('gap', 'median time between blocks', s.gaps ? durText(s.gapMedian) : none ? DASH : NA, s.gaps ? `avg ${durText(s.gapAvg)}` : none ? '' : 'needs 2 blocks'),
-    tile('gas', 'avg gas per landing', s.gasBlocks ? fmtCount(s.gasAvg) : none ? DASH : NA, s.gasBlocks ? `max ${fmtCount(s.gasMax)}` : none ? '' : 'receipt not read'),
-    tile('gasSpend', 'avg gas per spend', s.gasPerSpend != null ? fmtCount(s.gasPerSpend) : none ? DASH : NA, s.gasPerSpend != null ? `over ${plural(s.gasBlocks, 'landing', 'landings')}` : none ? '' : s.gasBlocks ? 'no spends yet' : 'receipt not read'),
+    tile('gas', 'avg gas of the land tx', s.gasBlocks ? fmtCount(s.gasAvg) : none ? DASH : NA, s.gasBlocks ? `max ${fmtCount(s.gasMax)}` : none ? '' : 'receipt not read'),
+    tile('gasSpend', 'avg land-tx gas per spend', s.gasPerSpend != null ? fmtCount(s.gasPerSpend) : none ? DASH : NA, s.gasPerSpend != null ? `over ${plural(s.gasBlocks, 'landing', 'landings')}` : none ? '' : s.gasBlocks ? 'no spends yet' : 'receipt not read'),
     tile('queue', 'queue entries waiting', q == null || qd == null ? DASH : fmtCount(Math.max(0, q - qd)), q == null || qd == null ? '' : `${fmtCount(qd)} of ${fmtCount(q)} read by blocks`),
   ];
 }
