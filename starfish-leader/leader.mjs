@@ -48,6 +48,8 @@
 //                   SOFT_LIMITS=1 (the demo days): the budget and the minimum balance only log a `softLimit` warning and never stop a build; the pause and the landing wallet check stay hard.
 //                   PAUSE_FILE (default ARCHIVE_DIR/PAUSE) or LEADER_PAUSED=1: build nothing (a block already proven is still landed). A restart
 //                   starts the day's count again
+//   LEADER_SEATS (0)  how many seats of the seats this leader's own key holds (0 to 10): it takes them when the wallet holds a seat's TAC and its ETH
+//                   floor and the gas, one at a time, and never gives one up (seat.mjs)
 //   MAX_SPENDS      a block's own spends at most (default 45); LAND_BYTES the calldata a landing may take (default 120000, so it is one
 //                   transaction of the public mempool), PROOF_BYTES what its proofs take of that (default 1024): the node sizes a block's own
 //                   spends to what is left beside the queue entries it takes
@@ -96,6 +98,7 @@ import { proveBoth, zirenLand, zirenDigest, stopAll, proverEnv } from './provers
 import { settle, twoStep, readCalls, zirenVerified, fitsMempool, settlementGas, TX_GAS_CAP } from './ziren.mjs';
 import { feeTerms, quote, blockReady, landCover, worthWei, blockCostWei, blockPays, subsidyLedger } from './fees.mjs';
 import { makeRegistrar } from './registry.mjs';
+import { makeSeatTaker } from './seat.mjs';
 import { makeAnnounceBook, withAnnounce, announceLeft, ANNOUNCER, ETH_ASSET } from './announce.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -129,6 +132,7 @@ const MAX_SPENDS = Number(env.MAX_SPENDS || 45);
 const SUBSIDY_BUDGET = env.SUBSIDY_BUDGET_WEI ? BigInt(env.SUBSIDY_BUDGET_WEI) : null, MIN_BALANCE = env.MIN_BALANCE_WEI ? BigInt(env.MIN_BALANCE_WEI) : null;
 const LAND_BYTES = Number(env.LAND_BYTES || 120_000), PROOF_BYTES = Number(env.PROOF_BYTES || 1024);
 const POLL = Number(env.POLL_SECS || 6) * 1000;
+const SEATS_WANT = Number(env.LEADER_SEATS || 0);
 const LOG_LAG = Number(env.LOG_LAG_BLOCKS ?? 2);
 const HOLD_FORCED = env.HOLD_FORCED !== '0';
 const FORCED_PER_BLOCK = Number(env.FORCED_PER_BLOCK ?? 0), FORCED_SOFT = Number(env.FORCED_SOFT_SECS ?? 30);
@@ -878,6 +882,17 @@ async function main() {
     const keeper = seedKeeper(TURNS);
     setInterval(() => keeper.keep().catch((e) => log({ seedNotKept: said(e) })), 3000);
     log({ seats: TURNS, keepsSeeds: true });
+    if (SEATS_WANT !== 0) {
+      const eth = async (to, sig, types, args = [], argTypes = []) => decode(types, bytesOf(await rpc.call('eth_call', [{ to, data: hexOf(calldataOf(sig, argTypes, args)) }, 'latest'])));
+      const taker = makeSeatTaker({
+        want: SEATS_WANT, me, seats: TURNS, call: eth, minEth: MIN_BALANCE ?? 0n, withLock: withTxLock, log,
+        send: (to, data) => sendTx(rpc, KEY, to, data, { chainId }),
+        ethBalance: async () => BigInt(await rpc.call('eth_getBalance', [me, 'latest'])),
+      });
+      const tryTake = () => taker.tick().then((done) => { if (done) clearInterval(seatTimer); }).catch((e) => log({ seatNotTaken: said(e) }));
+      const seatTimer = setInterval(tryTake, 60_000);
+      setTimeout(tryTake, 15_000);
+    }
   }
   // registrations go out one at a time from the leader's key like its other transactions, not waited on, so a landing is never held up by one
   const registrar = makeRegistrar({ rpc, node, send: (to, data) => withTxLock(() => sendTx(rpc, KEY, to, data, { chainId, wait: false })), log, said, fromBlock: FROM_BLOCK });
