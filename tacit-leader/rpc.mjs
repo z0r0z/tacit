@@ -108,7 +108,7 @@ export function paddedGas(est, pad = 1.25) {
 /// `feeCapMultiple`: the fee cap is this many times the base fee, plus the tip (2): a call that must not be stranded by a rise in the base fee asks
 /// for more; only the base fee itself is ever paid.
 /// `onStall({ nonce, hashes, secs, readError })`: called each `stallEvery` seconds of waiting, so a call that is not mined is not silent.
-export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = null, wait = true, gas = null, everywhere = false, nonce: atNonce = null, baseFee = null, bumpEvery = 60, maxBumps = 4, giveUpWhenNonceTaken = false, keepPolling = false, feeCapMultiple = 2, onStall = null, stallEvery = 90 } = {}) {
+export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = null, wait = true, gas = null, everywhere = false, nonce: atNonce = null, baseFee = null, bumpEvery = 60, maxBumps = 4, giveUpWhenNonceTaken = false, keepPolling = false, feeCapMultiple = 2, onStall = null, stallEvery = 90, tend = false, pollMs = 5000 } = {}) {
   const from = addressOf(priv);
   const [nonce, block, est, suggested] = await Promise.all([
     atNonce ?? rpc.call('eth_getTransactionCount', [from, 'pending']),
@@ -123,6 +123,28 @@ export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = 
   const sign = (tipNow, maxNow) => evmTx.signEip1559({ chainId, nonce: BigInt(nonce), maxPriorityFeePerGas: tipNow, maxFeePerGas: maxNow, gasLimit, to, value: 0n, data: hexOf(data) }, hexOf(bytesOf(priv)).slice(2));
   const { raw, txHash: signed } = sign(tip, maxFee);
   const txHash = everywhere && rpc.ask && rpc.urls.length > 1 ? await sendEverywhere(rpc, raw, signed) : await rpc.call('eth_sendRawTransaction', [raw]);
+  // `tend`: a call sent without waiting is still looked after, in the background. While the chain's count for the key has not passed its nonce it is sent
+  // again at the SAME nonce with a fee 12.5% higher each `bumpEvery` seconds (at most `maxBumps` times), so a call that a rise of the base fee strands is
+  // replaced instead of holding up every call sent from the same key after it. It stops when the nonce is used (mined, or taken by another transaction),
+  // never throws, and does not keep the process alive. Off by default: the V1 leader tracks its unsent calls by hash and sends them its own way.
+  if (!wait && tend) {
+    let tipNow = tip, maxNow = maxFee, bumps = 0, sentAt = Date.now();
+    (async () => {
+      for (;;) {
+        await new Promise((r) => { const t = setTimeout(r, pollMs); t.unref?.(); });
+        let used = null;
+        try { used = BigInt(await rpc.call('eth_getTransactionCount', [from, 'latest'])); } catch { /* looked at again */ }
+        if (used != null && used > BigInt(nonce)) return;
+        if (bumps >= maxBumps) return;
+        if (Date.now() - sentAt < bumpEvery * 1000) continue;
+        bumps++; sentAt = Date.now();
+        tipNow = tipNow * 1125n / 1000n + 1n;
+        maxNow = maxNow * 1125n / 1000n + 1n;
+        // (a refusal as already known, or a nonce too low, means an earlier one was mined: the count shows it next)
+        try { await rpc.call('eth_sendRawTransaction', [sign(tipNow, maxNow).raw]); } catch { /* looked at again */ }
+      }
+    })().catch(() => {});
+  }
   if (!wait) return { hash: txHash };
   // looked for each second: a block lands (and its payouts follow) as soon as Ethereum includes it. A call not mined within `bumpEvery` seconds is sent
   // again at the SAME nonce with a fee 12.5% higher (the least a node takes as a replacement is 10%), at most `maxBumps` times: only one of them

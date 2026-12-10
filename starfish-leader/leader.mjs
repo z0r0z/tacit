@@ -953,14 +953,14 @@ async function main() {
   }
   // registrations go out one at a time from the leader's key like its other transactions, not waited on, so a landing is never held up by one
   // (a registration is anyone's to post and goes out from the landing key without being waited for: its fee cap is five times the base fee, so a rise
-  // of it cannot strand it ahead of every call the leader sends after, and it goes only while the leader is not paused and holds its minimum balance)
+  // of it cannot strand it ahead of every call the leader sends after, and one that a larger rise strands is sent again at the same nonce, dearer, until it is mined (`tend`), and it goes only while the leader is not paused and holds its minimum balance)
   // (with REGISTRAR_KEY they go from a key of their own instead: no lock, and no nonce shared with a landing, so one that is never mined holds up nothing
   // but the registrations after it)
   const regKey = env.REGISTRAR_KEY && env.REGISTRAR_KEY !== KEY ? env.REGISTRAR_KEY : null;
   const regMe = regKey ? addressOf(regKey).toLowerCase() : null, regMin = BigInt(env.REGISTRAR_MIN_WEI || '2000000000000000');
   if (regKey) log({ registrarKey: regMe, stopsBelowWei: String(regMin) });
   const registrar = makeRegistrar({ rpc, node, log, said, fromBlock: FROM_BLOCK,
-    send: regKey ? (to, data) => sendTx(rpc, regKey, to, data, { chainId, wait: false, feeCapMultiple: 5 }) : (to, data) => withTxLock(() => sendTx(rpc, KEY, to, data, { chainId, wait: false, feeCapMultiple: 5 })),
+    send: regKey ? (to, data) => sendTx(rpc, regKey, to, data, { chainId, wait: false, feeCapMultiple: 5, tend: true, maxBumps: 8 }) : (to, data) => withTxLock(() => sendTx(rpc, KEY, to, data, { chainId, wait: false, feeCapMultiple: 5, tend: true, maxBumps: 8 })),
     allowed: regKey ? async () => !isPaused() && BigInt(await rpc.call('eth_getBalance', [regMe, 'latest'])) >= regMin
       : async () => !isPaused() && (MIN_BALANCE == null || BigInt(await rpc.call('eth_getBalance', [me, 'latest'])) >= MIN_BALANCE) });
   setInterval(() => registrar.tick(), Number(env.REGISTER_SECS || 5) * 1000);

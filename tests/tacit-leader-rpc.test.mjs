@@ -231,4 +231,47 @@ assert.equal(seedTip(9_000_000_000n), 5_000_000_000n, 'at most 5 gwei');
   assert.ok(dflt.includes(cap(2)) && !dflt.includes(cap(5)), 'by default twice the base fee plus the tip');
   assert.ok(five.includes(cap(5)) && !five.includes(cap(2)), 'five times the base fee plus the tip when asked');
 }
+// `tend`: a call sent without waiting is still looked after: while the chain's count for the key has not passed its nonce it is sent again at the same
+// nonce, 12.5% dearer each `bumpEvery` seconds, at most `maxBumps` times, and the looking stops when the nonce is used. Off by default.
+{
+  const key = `0x${'11'.repeat(32)}`, to = `0x${'22'.repeat(20)}`;
+  const run = async ({ usedAfter, opts }) => {
+    const raws = [];
+    const rpc3 = { urls: ['u'], call: async (m, p) => {
+      if (m === 'eth_getTransactionCount') return p[1] === 'latest' && raws.length >= usedAfter ? '0x6' : '0x5';
+      if (m === 'eth_getBlockByNumber') return { baseFeePerGas: '0x3b9aca00' };
+      if (m === 'eth_maxPriorityFeePerGas') return '0x5f5e100';
+      if (m === 'eth_sendRawTransaction') { raws.push(p[0]); return '0xhash'; }
+      throw new Error(`unexpected ${m}`);
+    } };
+    await send(rpc3, key, to, new Uint8Array([1]), { chainId: 1, gas: 50_000, wait: false, feeCapMultiple: 5, bumpEvery: 0.03, pollMs: 10, ...opts });
+    await new Promise((r) => setTimeout(r, 400));
+    return raws;
+  };
+  const first = 5_000_000_000n + 100_000_000n, bump = (x) => x * 1125n / 1000n + 1n;
+  // a call never mined until it has been replaced twice: it is sent three times, each dearer than the last, and the looking stops when the nonce is used
+  const three = await run({ usedAfter: 3, opts: { tend: true, maxBumps: 8 } });
+  assert.equal(three.length, 3, 'sent again twice, then the nonce was used and it stopped');
+  assert.ok(three[0].includes(first.toString(16)) && three[1].includes(bump(first).toString(16)) && three[2].includes(bump(bump(first)).toString(16)), 'each at the same nonce, 12.5% dearer');
+  // a call mined at once is not sent again
+  assert.equal((await run({ usedAfter: 1, opts: { tend: true, maxBumps: 8 } })).length, 1, 'mined: nothing more sent');
+  // never mined: sent again at most maxBumps times
+  assert.equal((await run({ usedAfter: 99, opts: { tend: true, maxBumps: 2 } })).length, 3, 'at most maxBumps replacements');
+  // not asked: not looked after, as before
+  assert.equal((await run({ usedAfter: 99, opts: {} })).length, 1, 'without tend a call that is not waited for is sent once');
+  // a refusal of a replacement (already known, nonce too low) ends nothing badly: the next look at the count shows what happened
+  {
+    const raws = [];
+    const flaky = { urls: ['u'], call: async (m, p) => {
+      if (m === 'eth_getTransactionCount') return p[1] === 'latest' && raws.length >= 3 ? '0x6' : '0x5';
+      if (m === 'eth_getBlockByNumber') return { baseFeePerGas: '0x3b9aca00' };
+      if (m === 'eth_maxPriorityFeePerGas') return '0x5f5e100';
+      if (m === 'eth_sendRawTransaction') { raws.push(p[0]); if (raws.length === 2) throw new Error('replacement transaction underpriced'); return '0xhash'; }
+      throw new Error(`unexpected ${m}`);
+    } };
+    await send(flaky, key, to, new Uint8Array([1]), { chainId: 1, gas: 50_000, wait: false, feeCapMultiple: 5, bumpEvery: 0.03, pollMs: 10, tend: true, maxBumps: 8 });
+    await new Promise((r) => setTimeout(r, 400));
+    assert.equal(raws.length, 3, 'a refused replacement does not stop the looking');
+  }
+}
 console.log('leader rpc: all passed');
