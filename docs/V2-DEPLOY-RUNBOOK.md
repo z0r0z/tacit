@@ -68,7 +68,7 @@ ranges above, and `RELATION_ID` the pinned relation id. `deploy` and `check` pri
 (`configHash`: the chain id and every input of the deployment, hashed): the deployer publishes it here before broadcasting, and anyone who
 runs `check` with the published environment must print the same one.
 
-> Canonical config hash (mainnet, for the final `pins.json` and Ziren build: `ZIREN_VERIFIER` the entry's CREATE3 place `0x00000000000142412d89F92d9bB215f96Cf8741d`, `RELATION_ID` the pinned one, `EMPTY_ROOT` `0x22b9a0ca0ab64bc716cc0d725d4a01805724e64e08c28ee65c1bd5364be067fd`, every other input its default, read on a mainnet fork): `0x63fd88970d9ec63ebd3d005b33f655dd52964c2e2b09cccfb1205e2f389688d4`. Any change to `pins.json`, `create3.json` or an input changes it: rerun `check` and replace it.
+> Canonical config hash (mainnet, for the final `pins.json` and Ziren build: `ZIREN_VERIFIER` the entry's CREATE3 place `0x00000000000142412d89F92d9bB215f96Cf8741d`, `RELATION_ID` the pinned one, `EMPTY_ROOT` `0x22b9a0ca0ab64bc716cc0d725d4a01805724e64e08c28ee65c1bd5364be067fd`, every other input its default, read on a mainnet fork): `0x5b2cef249efa0379031ee9201d49e551fb663921645e886e613431379f2e7606`. A change to an input, to a code or program pin, to the Ziren entry pin or to `create3.json` changes it: rerun `check` and replace it. It covers the deployment's normalized inputs (`Config`), not every field of `pins.json`: `ziren_zk.commit` and `ziren_zk.tree` (the fork's provenance) are in no input, so a change to them leaves it as it was. Publish the exact `pins.json` (its SHA-256 or the release commit) beside it for provenance. `deploy`, `verifyDeployment` and `requireCreation` also hold `c.pins` and `c.code` to those of `programs/pins.json` on mainnet (`checkCanonical`), so a direct call cannot take others.
 
 Then verify every contract on Etherscan and Sourcify, and check its address against `TacitV2.md`'s table.
 
@@ -166,6 +166,9 @@ The SP1 leg's code scan reads bytes and can fail closed on a verifier whose meta
   header rule it takes the named header only from a request that carries `x-tacit-proxy` equal to `TACIT_NODE_PROXY_SECRET`, so a
   header any caller can send names no one. Put the secret on the API server (`server/v2-node.mjs` sends it) and on the node, and
   do not publish the node's port beside the API.
+- **What the raw node tells a reader (M-01).** `GET /mempool` lists the ids of the spends held only to the leader (the admin bearer); a client is told how many. A receipt is read by its id (the hash of the spend's bytes) and holds which keys and which new notes the one spend carried, so a list of ids would give out the grouping the block's sorted lists keep back. `/v2/` carries a receipt by its id and no listing. Keep the raw port off the public internet all the same.
+- **The address book's file (L-03).** `addresses.txt` is read a line at a time, written again with the live addresses alone at start and whenever its lines pass twice `TACIT_NODE_ADDRESS_CAP` (about 2,516 bytes a line), and an address the node could not write is refused (503), not taken as kept.
+- **A prover daemon outlives its binary (I-05).** `prove-ziren-rec-leg.sh` checks the binary on disk; restart the daemons after any release change (a new binary path or version), or a process may still hold the earlier code.
 - **The prover box (I-2).** The proving machine writes the settlement calls and sees every spend of the block it proves. The leader
   holds the returned public values to the block it built (`proveLeg`), so a prover cannot commit other words, but it is a holder of
   the block's private data: run it on a box you control.
