@@ -692,7 +692,7 @@ function tacPool() {
       tacitAddress: () => S.key?.tacit || null,
       toast,
       hold: (btn, fn) => busy(btn, () => fn()),
-      changed: (what) => { if (what === 'bitcoin' && S.key && ctx.T) loadBtc(true, false).catch(() => {}); rerender('tac'); dashSoon(); },
+      changed: (what) => { if (what === 'bitcoin' && S.key && ctx.T) loadBtc(true, { recoverGhosts: false }).catch(() => {}); rerender('tac'); dashSoon(); },
       viewChanged: () => { syncLink(); tcardFoot(); },
       usd: (sats) => hxUsd('sats', sats),
     });

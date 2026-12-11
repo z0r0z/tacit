@@ -27,12 +27,12 @@ test('no ghosts or stale key starts no work', () => {
   const h = harness(); assert.equal(h.recover(null, 'aa'), null);
   assert.equal(h.recover(holding, 'bb'), null); assert.deepEqual(h.counts(), [0, 0]);
 });
-test('in-flight requests coalesce even for a forced refresh', async () => {
+test('in-flight requests coalesce even for a user rescan', async () => {
   const h = harness(); h.fail('wait'); const p = h.recover(holding, 'aa'); await tick();
   assert.equal(h.recover(holding, 'aa', true), p); h.release(); await p;
   assert.deepEqual(h.counts(), [1, 1]);
 });
-for (const failure of ['load', 'refresh', 'zero']) test(`${failure}: cooldown then retry, or explicit refresh`, async () => {
+for (const failure of ['load', 'refresh', 'zero']) test(`${failure}: cooldown then retry, or explicit user rescan`, async () => {
   const h = harness(); h.fail(failure); await h.recover(holding, 'aa');
   assert.equal(h.recover(holding, 'aa'), null);
   h.fail(''); await h.recover(holding, 'aa', true); assert.equal(h.counts()[0], 2);
@@ -89,7 +89,9 @@ test('real panel mount and home read recover after a swallowed outage without a 
   assert.equal(mounted, 1); assert.equal(recoveryCalls, 1, 'mount and refresh share one recovery');
   assert.equal(shown, 0n);
   offline = false;
-  await home.loadBtc(true); await settle();
+  for (let i = 0; i < 3; i++) { await home.loadBtc(true); await settle(); }
+  assert.equal(recoveryCalls, 1, 'routine forced reads respect the recovery cooldown');
+  await home.loadBtc(true, { userRescan: true }); await settle();
   assert.equal(recoveryCalls, 2); assert.equal(shown, 400n, 'notification re-reads and paints the home balance');
   await settle(); assert.equal(recoveryCalls, 2, 'notification cannot start another recovery even with an unresolved ghost');
   dom.window.close();
