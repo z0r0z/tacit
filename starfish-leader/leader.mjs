@@ -59,6 +59,9 @@
 //   POLL_SECS       how often it looks (default 6); LOG_LAG_BLOCKS  logs are read this many blocks behind the head (default 2)
 //   HOLD_FORCED (default on; 0 builds at once for any entry): entries not yet due wait for one that is, or for a block built for spends, so a stranger's cheap entry
 //                   does not make the leader pay a whole landing
+//   FORCED_YIELD_SECS (default 0, never): a second leader sets this to leave due queue entries to the house. With no spend of its own waiting, and not
+//                   leading the slot, it builds for an entry only once nothing has landed for WINDOW + this many seconds (an hour is a sensible value),
+//                   so two leaders do not prove the same block; the chain still never waits on it, because after that time it builds
 //   FORCED_PER_BLOCK (0: every entry whose Forced event has been read, up to MAX_FORCED), FORCED_SOFT_SECS (30)  how the forced queue is taken
 //                   (../tacit-leader/queue.mjs): a number above 0 takes that many a block beyond those due within LAND_MARGIN_SECS. Either way a
 //                   block reaches every entry that could be overdue by the latest it may land, so no entry posted before it is built can make it
@@ -100,7 +103,7 @@ import { archiveEntry, loadArchive } from './archive.mjs';
 import { exitsIn, movesIn, splitKey } from './exits.mjs';
 import { proveBoth, zirenLand, zirenDigest, stopAll, proverEnv } from './provers.mjs';
 import { settle, twoStep, readCalls, zirenVerified, fitsMempool, settlementGas, TX_GAS_CAP } from './ziren.mjs';
-import { feeTerms, quote, blockReady, landCover, payoutGas, worthWei, blockCostWei, blockPays, subsidyLedger, shortfallAccount } from './fees.mjs';
+import { feeTerms, quote, blockReady, landCover, payoutGas, worthWei, blockCostWei, blockPays, subsidyLedger, shortfallAccount, forcedYields } from './fees.mjs';
 import { makeRegistrar } from './registry.mjs';
 import { readLogs, mayGiveUp, allBehind } from './reads.mjs';
 import { followStore } from './follow-store.mjs';
@@ -144,6 +147,7 @@ const POLL = Number(env.POLL_SECS || 6) * 1000;
 const SEATS_WANT = Number(env.LEADER_SEATS || 0);
 const LOG_LAG = Number(env.LOG_LAG_BLOCKS ?? 2);
 const HOLD_FORCED = env.HOLD_FORCED !== '0';
+const FORCED_YIELD = Number(env.FORCED_YIELD_SECS ?? 0);
 const FORCED_PER_BLOCK = Number(env.FORCED_PER_BLOCK ?? 0), FORCED_SOFT = Number(env.FORCED_SOFT_SECS ?? 30);
 const LAND_GAS = BigInt(env.LAND_GAS || (ZIREN_LAND ? (env.ZIREN_PROOF === 'zk' ? 70_000_000 : 45_000_000) : 16_777_216));
 /// What the held block's settlement and landing may still take, for the wallet check.
@@ -717,6 +721,11 @@ async function step() {
   if (!ready && !due) { firstSeen = null; return; }
   firstSeen ??= Date.now();
   if (!blockReady({ waiting: ready, forced: due ? take : 0, firstSeen, now: Date.now(), baseFee, minSpends: MIN_SPENDS, maxWaitMs: MAX_WAIT, batchGwei: BATCH_GWEI, target: BATCH_TARGET, waitMs: BATCH_WAIT })) return;
+  // a leader set to leave due entries to the others waits, when no spend of its own is waiting and it does not lead, until nothing has landed for WINDOW + FORCED_YIELD_SECS
+  if (FORCED_YIELD > 0 && !(Number(ready) > 0)) {
+    const lead = String(await one('turn', [], { contract: 'ITurns', to: TURNS })).toLowerCase();
+    if (forcedYields({ yieldSecs: FORCED_YIELD, waiting: ready, isLead: BigInt(lead) === 0n || lead === me, now, lastLanded, window: WINDOW })) { if (waitingSaid !== 'yield') { waitingSaid = 'yield'; log({ waiting: 'leaving a due queue entry to the other leaders', yieldSecs: FORCED_YIELD }); } return; }
+  }
   // whose turn it is: the seat that leads (anyone where none does), or anyone once WINDOW has passed with no block or the queue is backlogged
   if (now < lastLanded + WINDOW && !late) {
     const lead = String(await one('turn', [], { contract: 'ITurns', to: TURNS })).toLowerCase();

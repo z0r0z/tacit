@@ -165,3 +165,14 @@ tens of GB):
     PROVER_ZIREN='contracts/starfish/e2e/remote-leg.sh root@prover-a /root/starfish/e2e/prove-ziren-leg.sh {input} {out} {publicValues}'
     PROVER_SP1='contracts/starfish/e2e/remote-leg.sh root@prover-b /root/starfish/e2e/prove-sp1-leg.sh {input} {out} {publicValues}'
     ZIREN_LAND=builtin REMOTE_ENV=/root/legs.env node starfish-leader/leader.mjs
+
+## A second leader: what to expect
+
+How a seat holder's leader fits beside the house leader, from reading the code (`TacitBlocksV2.land`, `TacitSeatsV2`, `starfish-leader/leader.mjs`, `dapp/starfish-v2.js`). None of it was run as a two-leader test.
+
+- **Spends reach only the house node for now.** The V2 wallet sends every spend to `https://api.tacit.finance/v2`. It does not read announced endpoints, so a second leader receives no public-wallet spends yet. `announce(url)` only emits an `Endpoint` event; nothing on V2 reads it. A spend names no leader (its tip is shares, and the block's builder picks the address the tips go to), so any leader that holds a spend can include it.
+- **A slot that has no spends costs at most WINDOW.** In a slot, only the seat that leads may land, unless `WINDOW` (600 s) has passed with no block. The house waits in another leader's slot, then lands once the window is over.
+- **Endpoint form.** The v1 front accepts an https origin on a DNS name (no IP, no credentials, a path is dropped, at most 200 characters). The node answers with `Access-Control-Allow-Origin: *` and handles `OPTIONS`.
+- **Forced entries are shared.** Before an entry is `FORCE_DELAY + WINDOW` (4,200 s) old, only the slot's leader may land a block that reaches it. After that, anyone may, and a leader that sees a due entry builds at once, so two leaders can prove the same block: the first to land wins and the other's proof and settlement gas are lost. Leaders cannot see each other's work in progress, so a short delay does not prevent it.
+- **`FORCED_YIELD_SECS` (leader setting, default 0 = off).** A second leader that sets it (an hour is reasonable) leaves due entries to the house: with no spend of its own waiting and not leading, it builds only after nothing has landed for `WINDOW` plus that many seconds. The chain never waits on it, because after that time it builds as before.
+- `SUBSIDY_BUDGET_WEI=0` does not stop a leader building a block for a due forced entry (the budget limits blocks that do not pay for themselves, but a forced one is built regardless, unless the leader is paused or below `MIN_BALANCE_WEI`).

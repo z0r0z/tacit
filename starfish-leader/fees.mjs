@@ -137,6 +137,12 @@ export function subsidyLedger(windowMs = 86_400_000, store = null) {
 /// Whose account a built block's shortfall goes to: 'users' (the daily subsidy that tips are measured against) or 'forced'. A block that carries no spend
 /// and is built only because a queue entry is due is the cost of the chain serving its own rules: anyone may post such an entry for the gas of the
 /// post alone, so it is kept in a ledger of its own and cannot use up the budget that spends are admitted against.
+/// A leader that leaves due queue entries to the others: with `yieldSecs` above 0, a leader that is not the slot's leader and has no spends waiting
+/// holds off a block built only for a forced entry until nothing has landed for `window` + `yieldSecs`, so the leader of the slot, or the house, lands
+/// it first and two leaders do not prove the same block. 0 (the default) never holds off.
+export const forcedYields = ({ yieldSecs = 0, waiting = 0, isLead = false, now, lastLanded, window }) =>
+  Number(yieldSecs) > 0 && !(Number(waiting) > 0) && !isLead && Number(now) < Number(lastLanded) + Number(window) + Number(yieldSecs);
+
 export const shortfallAccount = ({ due, spends }) => (due && !(Number(spends) > 0) ? 'forced' : 'users');
 
 /// Whether the leader builds a block it must pay to land: { ok, why?, shortfall } (wei). `worth` is what the tips of the block's spends are worth to

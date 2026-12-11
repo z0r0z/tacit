@@ -11,7 +11,7 @@ import { sha256, concatBytes } from '../dapp/vendor/tacit-deps.min.js';
 import { ABI, decodeLand, readLand, landCalldata, landRefusal, stuckAt, capsOf, landInputFromTrace, callTraceFromParity, listsMatch, listHash, memoHash, calldata, calldataOf, returned, encode, decode, eventArgs, topic, errorName, hexOf, bytesOf, wordOf } from '../starfish-leader/abi.mjs';
 import { archiveEntry, loadArchive } from '../starfish-leader/archive.mjs';
 import { exitsIn, movesIn, splitKey } from '../starfish-leader/exits.mjs';
-import { feeTerms, quote, blockReady, landCover, payoutGas, worthWei, blockCostWei, blockPays, subsidyLedger, shortfallAccount } from '../starfish-leader/fees.mjs';
+import { feeTerms, quote, blockReady, landCover, payoutGas, worthWei, blockCostWei, blockPays, subsidyLedger, shortfallAccount, forcedYields } from '../starfish-leader/fees.mjs';
 import { fill, proveBoth, zirenLand, zirenDigest, proverEnv } from '../starfish-leader/provers.mjs';
 import { heldToJson, heldFromJson } from '../starfish-leader/held-store.mjs';
 import { settle, twoStep, readCalls, zirenVerified, fitsMempool, settlementGas, MEMPOOL_TX_BYTES, TX_ENVELOPE_BYTES, TX_GAS_CAP } from '../starfish-leader/ziren.mjs';
@@ -631,3 +631,15 @@ assert.equal(shortfallAccount({ due: false, spends: 0 }), 'users', 'nothing due,
   assert.equal(blockPays({ worth: 1000n, cost, spent: users.spent(now), budget: cost * 2n }).ok, true, 'the next small spend is still admitted');
 }
 console.log('starfish leader units: all passed');
+
+// a leader set to leave due queue entries to the others holds off only while it has no spends, does not lead, and a block landed within WINDOW + yield
+{
+  const base = { yieldSecs: 3600, waiting: 0, isLead: false, now: 10_000, lastLanded: 9_000, window: 600 };
+  assert.strictEqual(forcedYields(base), true, 'a recent block: leave the entry to the others');
+  assert.strictEqual(forcedYields({ ...base, yieldSecs: 0 }), false, 'off by default');
+  assert.strictEqual(forcedYields({ ...base, waiting: 3 }), false, 'its own spends are waiting');
+  assert.strictEqual(forcedYields({ ...base, isLead: true }), false, 'it leads the slot');
+  assert.strictEqual(forcedYields({ ...base, now: 9_000 + 600 + 3600 - 1 }), true, 'one second short of the limit');
+  assert.strictEqual(forcedYields({ ...base, now: 9_000 + 600 + 3600 }), false, 'nothing landed for the whole time: it builds');
+}
+
