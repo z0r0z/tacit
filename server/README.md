@@ -21,7 +21,7 @@ CRON_DISABLED=1 node server/index.mjs      # serve only, no chain scanning
 ```
 
 Config defaults come from `worker/wrangler.toml` `[vars]`; any real env var
-overrides them. Secrets (`PINATA_JWT`, `FAUCET_PRIV`, `VERIFY_SERVICE_TOKEN`,
+overrides them. Secrets (`FILEBASE_KEY`/`FILEBASE_SECRET`/`FILEBASE_BUCKET`, `FAUCET_PRIV`, `VERIFY_SERVICE_TOKEN`,
 `DISCORD_*`, …) come from env, same names as the Cloudflare secrets.
 
 Behind Render set `TRUST_PROXY=1` so client IPs derive from Render's

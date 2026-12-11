@@ -74,7 +74,7 @@
 // (~3000 txs each) burn far more subrequests than near-empty signet blocks.
 //
 // Secrets (set via `wrangler secret put`):
-//   PINATA_JWT     — Pinata API JWT for image uploads
+//   FILEBASE_KEY / FILEBASE_SECRET / FILEBASE_BUCKET — Filebase S3 credentials for IPFS pinning
 //   FAUCET_PRIV    — 64-hex signet wallet privkey for the auto-faucet
 //
 // All trust-bearing logic stays in the dApp (rangeproof, kernel sig, recursive
@@ -11116,9 +11116,9 @@ const UPSTREAM_IMMUTABLE_CACHE_TTL = 3600;
 // /wrappers/* queries (rather than at scan time) to amortize cost; results are
 // cached in KV under wrapperMetaKey() with a TTL so subsequent reads hit cache.
 //
-// Gateway list ordered by reliability + cost. The worker is already a Pinata
-// pin-customer so Pinata's gateway is the canonical fetch path; the public
-// fallbacks cover gateway outages without changing wrapper-discovery liveness.
+// Gateway list ordered by reliability + cost. Pinata's gateway still serves
+// content pinned there before pinning moved to Filebase; the other gateways
+// cover outages without changing wrapper-discovery liveness.
 const WRAPPER_IPFS_GATEWAYS = [
   'https://gateway.pinata.cloud/ipfs',
   'https://ipfs.filebase.io/ipfs',
@@ -11336,7 +11336,7 @@ function snarkjsVk(v) {
 }
 
 async function handlePin(req, env, cors) {
-  if (!env.PINATA_JWT && !_filebaseConfigured(env)) {
+  if (!_filebaseConfigured(env)) {
     return jsonResponse({ error: 'server not configured (no pin provider)' }, 500, cors);
   }
   const ip = req.headers.get('CF-Connecting-IP') || 'anon';
@@ -11503,7 +11503,7 @@ async function _ceremonyPubkeyIndexBackfillStep(env, circuitHash) {
 
 // Magic-byte tags at offset 0 in snarkjs file formats. Validated server-side
 // before pinning so a malicious client can't waste contributors' bandwidth
-// (and our Pinata storage) on garbage that the next contributor would only
+// (and our pin storage) on garbage that the next contributor would only
 // detect after a 5-MB download + verifyFromR1cs failure.
 const _CEREMONY_MAGIC = {
   zkey: [0x7a, 0x6b, 0x65, 0x79], // "zkey"
@@ -11685,12 +11685,12 @@ async function _peekCidPrefix(cid, n) {
 }
 
 // Module-level CID validator — accepted by /ceremony/init (pre-pinned
-// artifacts) AND /ceremony/<hash>/contribute (zkey_cid path bypasses
-// the CF→Pinata upload leg). 46-80 chars covers v0 + v1 base32/58.
+// artifacts) AND /ceremony/<hash>/finalize (coordinator zkey_cid path).
+// 46-80 chars covers v0 + v1 base32/58.
 const CID_RE = /^[A-Za-z0-9]{46,80}$/;
 
 // CIDv1 raw sha2-256 helpers (`bafkrei…`). Everything the worker pins sits
-// under Pinata's 256 KiB chunk threshold, so it lands as a single raw block
+// under the 256 KiB chunk threshold, so it lands as a single raw block
 // whose CID is a direct sha-256 of the bytes — cheap to recompute on both
 // sides of the trust boundary: outbound (assert the pin provider returned
 // the CID our bytes hash to, before that CID lands in an on-chain envelope)
@@ -11747,13 +11747,13 @@ async function _expectedRawCid(buf) {
   return 'b' + _b32Encode(cidBytes);
 }
 
-// ============== Filebase (S3 CAR-import) pinning — primary, Pinata fallback ==============
+// ============== Filebase (S3) pinning ==============
 // Filebase's plain S3 upload returns a different (CIDv0 dag-pb) CID, so for a
 // single raw block (<=256 KiB) we wrap the bytes in a one-block CARv1 and PUT
 // it with `x-amz-meta-import: car`: Filebase pins the exact DAG and echoes the
 // root in `x-amz-meta-cid`, which we assert equals the byte-derived CIDv1.
-// Multi-block payloads (>256 KiB) and any Filebase failure fall through to
-// Pinata, so on-chain CIDs stay byte-stable regardless of which provider wins.
+// Multi-block payloads (>256 KiB) go up as a plain S3 object and keep the CID
+// Filebase returns.
 function _filebaseConfigured(env) {
   return !!(env.FILEBASE_KEY && env.FILEBASE_SECRET && env.FILEBASE_BUCKET);
 }
@@ -11815,8 +11815,23 @@ async function _filebaseS3(env, method, key, body, extraHeaders = {}) {
   const auth = `AWS4-HMAC-SHA256 Credential=${env.FILEBASE_KEY}/${scope}, SignedHeaders=${signedHeaders}, Signature=${sig}`;
   return fetch(`https://${host}${path}`, { method, headers: { ...headers, Authorization: auth }, body: method === 'DELETE' ? undefined : body });
 }
+// A Filebase PUT, tried up to three times with backoff when the request throws or Filebase answers 5xx or 429.
+// Each try is signed afresh so its x-amz-date stays current. Any other answer is returned as is.
+async function _filebaseS3Retry(env, method, key, body, extraHeaders = {}) {
+  const tries = 3;
+  for (let i = 1; ; i++) {
+    try {
+      const r = await _filebaseS3(env, method, key, body, extraHeaders);
+      if (i >= tries || !(r.status >= 500 || r.status === 429)) return r;
+      try { await r.body?.cancel(); } catch {}
+    } catch (e) {
+      if (i >= tries) throw e;
+    }
+    await new Promise((res) => setTimeout(res, 300 * 3 ** (i - 1)));
+  }
+}
 // Pin a single raw block (<=256 KiB) to Filebase via CAR import. Returns the
-// asserted CID on success, or null to fall back to Pinata. The object key is
+// asserted CID on success, or null when it did not pin. The object key is
 // the CID itself — content-addressed, so re-pinning the same bytes is
 // idempotent and never collides (the ticker-keyed-overwrite trap, neutralized).
 async function _tryPinFilebase(env, bytes) {
@@ -11827,97 +11842,59 @@ async function _tryPinFilebase(env, bytes) {
     const cidBytes = await _rawCidBytes(bytes);
     const cid = 'b' + _b32Encode(cidBytes);
     const car = _buildRawCarV1(cidBytes, bytes);
-    const r = await _filebaseS3(env, 'PUT', cid, car, { 'x-amz-meta-import': 'car', 'content-type': 'application/vnd.ipld.car' });
+    const r = await _filebaseS3Retry(env, 'PUT', cid, car, { 'x-amz-meta-import': 'car', 'content-type': 'application/vnd.ipld.car' });
     if (!r.ok) { try { console.error(`filebase ${r.status}: ${(await r.text()).slice(0, 200)}`); } catch {} return null; }
     const got = r.headers.get('x-amz-meta-cid');
     if (got !== cid) { console.error(`filebase returned ${got}; expected ${cid}`); return null; }
     return cid;
   } catch (e) { try { console.error('filebase pin failed:', e?.message); } catch {} return null; }
 }
-// Pin bytes to IPFS, CID-stable. Filebase primary (single raw block), Pinata
-// fallback + the multi-block path, with transient-error retry. Returns
-// { cid, size } or throws { status, msg }. For <=256 KiB the returned CID is
-// asserted byte-for-byte against the input.
+// Plain S3 upload of a whole object: Filebase chunks and pins it and returns its CID.
+async function _pinFilebaseObject(env, bytes, key, contentType) {
+  const r = await _filebaseS3Retry(env, 'PUT', key, bytes, { 'content-type': contentType || 'application/octet-stream' });
+  if (!r.ok) {
+    const txt = await r.text().catch(() => '');
+    throw new Error(`filebase ${r.status}: ${txt.slice(0, 240)}`);
+  }
+  const cid = r.headers.get('x-amz-meta-cid');
+  if (!cid) throw new Error('filebase returned no CID');
+  return cid;
+}
+// Pin bytes to IPFS through Filebase. Returns { cid, size } or throws
+// { status, msg }. For <=256 KiB the returned CID is asserted byte-for-byte
+// against the input; larger payloads keep the CID Filebase returns, under an
+// object key derived from the bytes so a re-pin is idempotent.
 async function _pinFileToIpfs(env, bytes, contentType, filenameStem) {
   const len = bytes.byteLength ?? bytes.length;
-  const fb = await _tryPinFilebase(env, bytes);
-  if (fb) return { cid: fb, size: len };
-  if (!env.PINATA_JWT) throw { status: 500, msg: 'no pin provider configured' };
-  const ext = (contentType || '').split('/')[1] || 'bin';
-  const pinFd = new FormData();
-  pinFd.append('file', new Blob([bytes], { type: contentType || 'application/octet-stream' }), `${filenameStem || 'tacit'}-${Date.now()}.${ext}`);
-  pinFd.append('pinataOptions', JSON.stringify({ cidVersion: 1 }));
-  // Retry transient Pinata failures (network blip / 5xx / 429); 4xx is
-  // deterministic (auth / payload) and surfaces immediately.
-  const delays = [0, 500, 1500, 3500];
-  let resp = null, lastErr = '';
-  for (let attempt = 0; attempt < delays.length; attempt++) {
-    if (delays[attempt]) await new Promise((r) => setTimeout(r, delays[attempt]));
-    try {
-      resp = await fetch('https://api.pinata.cloud/pinning/pinFileToIPFS', { method: 'POST', headers: { Authorization: `Bearer ${env.PINATA_JWT}` }, body: pinFd });
-    } catch (e) { lastErr = `pinata unreachable: ${e?.message || ''}`; resp = null; continue; }
-    if (resp.ok) break;
-    if (resp.status >= 400 && resp.status < 500 && resp.status !== 429) {
-      try { console.error(`pinata ${resp.status}: ${(await resp.text()).slice(0, 240)}`); } catch {}
-      throw { status: 502, msg: `pinata error (status ${resp.status})` };
-    }
-    try { lastErr = `pinata ${resp.status}: ${(await resp.text()).slice(0, 240)}`; } catch { lastErr = `pinata ${resp.status}`; }
-    resp = null;
+  if (!_filebaseConfigured(env)) throw { status: 500, msg: 'no pin provider configured' };
+  if (len <= _RAW_BLOCK_MAX) {
+    const fb = await _tryPinFilebase(env, bytes);
+    if (!fb) throw { status: 502, msg: 'pin failed' };
+    return { cid: fb, size: len };
   }
-  if (!resp || !resp.ok) { if (lastErr) try { console.error(lastErr); } catch {} throw { status: 502, msg: lastErr || 'pinata unreachable after retries' }; }
-  const j = await resp.json();
-  if (!j.IpfsHash) throw { status: 502, msg: 'pinata returned no CID' };
-  if (len <= _RAW_BLOCK_MAX && j.IpfsHash !== await _expectedRawCid(bytes)) {
-    throw { status: 502, msg: 'pin provider returned a CID that does not match the uploaded bytes' };
+  try {
+    const key = `blob/${_hexLower(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)))}`;
+    return { cid: await _pinFilebaseObject(env, bytes, key, contentType), size: len };
+  } catch (e) {
+    try { console.error(e?.message || e); } catch {}
+    throw { status: 502, msg: 'pin failed' };
   }
-  return { cid: j.IpfsHash, size: j.PinSize ?? len };
 }
 
 // Pin an arbitrary binary blob to IPFS. Used for zkey files (~5 MB each).
-// MAX_BYTES env var caps total upload size; we want zkeys to fit so we
-// override locally to 16 MB minimum (the env default of 2 MB is for images).
+// The CID is not the byte-derived CIDv1 a local import would give, which is
+// fine here: callers record whatever CID the provider returns, and zkey
+// consumers verify content, not the CID.
 async function pinBinaryToIpfs(env, bytes, filename, contentType = 'application/octet-stream') {
-  if (_filebaseConfigured(env)) {
-    // Plain S3 upload: Filebase chunks and pins the object and returns its CID. The CID is not the
-    // byte-derived CIDv1 a local import would give, which is fine here: callers record whatever CID
-    // the provider returns, and zkey consumers verify content, not the CID.
-    const key = `ceremony/${String(filename).replace(/[^A-Za-z0-9._-]/g, '_')}`;
-    const r = await _filebaseS3(env, 'PUT', key, bytes, { 'content-type': contentType });
-    if (!r.ok) {
-      const txt = await r.text().catch(() => '');
-      throw new Error(`filebase ${r.status}: ${txt.slice(0, 240)}`);
-    }
-    const cid = r.headers.get('x-amz-meta-cid');
-    if (!cid) throw new Error('filebase returned no CID');
-    return cid;
-  }
-  const pinFd = new FormData();
-  pinFd.append('file', new Blob([bytes], { type: contentType }), filename);
-  pinFd.append('pinataOptions', JSON.stringify({ cidVersion: 1 }));
-  const pinResp = await fetch('https://api.pinata.cloud/pinning/pinFileToIPFS', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${env.PINATA_JWT}` },
-    body: pinFd,
-  });
-  if (!pinResp.ok) {
-    const txt = await pinResp.text().catch(() => '');
-    throw new Error(`pinata ${pinResp.status}: ${txt.slice(0, 240)}`);
-  }
-  const j = await pinResp.json();
-  if (!j.IpfsHash) throw new Error('pinata returned no CID');
-  const len = bytes.byteLength ?? bytes.length;
-  if (len <= _RAW_BLOCK_MAX) {
-    const want = await _expectedRawCid(bytes);
-    if (j.IpfsHash !== want) throw new Error(`pin provider returned ${j.IpfsHash}; bytes hash to ${want}`);
-  }
-  return j.IpfsHash;
+  if (!_filebaseConfigured(env)) throw new Error('no pin provider configured');
+  return _pinFilebaseObject(env, bytes, `ceremony/${String(filename).replace(/[^A-Za-z0-9._-]/g, '_')}`, contentType);
 }
 
 // POST /ceremony/init — start a new ceremony. Multipart form with three
 // files (zkey0, r1cs, ptau) + form field circuit_hash (sha256 of r1cs in hex).
 // First-write-wins per circuit_hash.
 async function handleCeremonyInit(req, env, cors) {
-  if (!env.PINATA_JWT && !_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
+  if (!_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
   // Coordinator-only, so only the coordinator can bind the canonical
   // (asset_id, denomination) pair to a ptau.
   if (!ceremonyAuthOk(req, env)) {
@@ -11954,7 +11931,7 @@ async function handleCeremonyInit(req, env, cors) {
   // Per-artifact: coordinator passes ONE of {file, cid}, never both.
   // 100 MB = Cloudflare Workers request body ceiling. AMM swap_batch
   // genesis zkey is ~95 MB so 32 MB (prior cap) rejected the artifact
-  // outright. Operator-side scripts pre-pin via Pinata + pass *_cid
+  // outright. Operator-side scripts pre-pin to IPFS + pass *_cid
   // form fields, but raising the cap here lets the genesis init also
   // accept the file directly when smaller circuits are pinned.
   const MAX_PER_FILE = 100 * 1024 * 1024;
@@ -11991,8 +11968,8 @@ async function handleCeremonyInit(req, env, cors) {
   // paths rests on each contributor's snarkjs.zKey.verifyFromR1cs(r1cs,
   // ptau, head_zkey) — a wrong artifact makes the first verification fail
   // before any contribution lands, and the coordinator's local hash
-  // precheck (see pin-pot18.sh / pin-amm-swap-batch.sh) is the operator-
-  // side guarantee that pinned artifacts match the canonical files.
+  // precheck (see pin-pot18.sh; the swap_batch CIDs are pinned by hand) is
+  // the operator-side guarantee that pinned artifacts match the canonical files.
   let zkeyBytes = null, r1csBytes = null, ptauBytes = null;
   if (haveZkeyFile) {
     zkeyBytes = new Uint8Array(await zkey.arrayBuffer());
@@ -12010,7 +11987,7 @@ async function handleCeremonyInit(req, env, cors) {
   // Pin filenames are derived from circuit_hash short form, not from a
   // circuit-name string the coordinator picks. This keeps the worker
   // circuit-agnostic (mixer, AMM, future ceremonies all use the same
-  // /ceremony/init endpoint) and means the Pinata dashboard distinguishes
+  // /ceremony/init endpoint) and means the pin dashboard distinguishes
   // ceremonies by the short hash an auditor can cross-reference against
   // the r1cs sha256, not by a self-asserted name.
   const shortHash = circuitHash.slice(0, 8);
@@ -12381,72 +12358,6 @@ async function handleCeremonyReserveRelease(req, env, circuitHash, cors) {
   return jsonResponse({ released: true }, 200, cors);
 }
 
-// POST /ceremony/<hash>/upload-token — mint a Pinata v3 presigned upload
-// URL so the contributor can POST zkey bytes directly to Pinata without
-// any Authorization header on the upload (the URL itself is signed).
-// That dodges the CORS preflight that killed the older scoped-JWT
-// approach (browsers won't send Authorization cross-origin without an
-// OPTIONS allowlist Pinata's /pinning/pinFileToIPFS doesn't provide).
-//
-// Security: master PINATA_JWT stays server-side. The signed URL is
-// time-limited (10 min), size-capped (200 MB), and mime-restricted to
-// the snarkjs zkey content-type; it grants one zkey-sized upload and
-// nothing else on the account.
-async function handleCeremonyUploadToken(req, env, circuitHash, cors) {
-  if (!env.PINATA_JWT) return jsonResponse({ error: 'server not configured (PINATA_JWT missing)' }, 500, cors);
-  const ip = req.headers.get('CF-Connecting-IP') || 'anon';
-  const day = new Date().toISOString().slice(0, 10);
-  const rlKey = `ceremony:${day}:${ipBucket(env, ip)}`;
-  const state = await env.REGISTRY_KV.get(ceremonyKey(circuitHash), 'json');
-  if (!state) return jsonResponse({ error: 'ceremony chain not initialized' }, 404, cors);
-  if (state.finalized) return jsonResponse({ error: 'ceremony has been finalized; chain is locked' }, 409, cors);
-  // a contribution needs one token: a client address is given so many a day, counted before the token is asked for
-  const perDay = safeInt(env.CEREMONY_TOKENS_PER_DAY, 20, { min: 1 });
-  const room = await withKvKeyLock(rlKey, async () => {
-    const prior = safeInt(await env.UPLOAD_KV.get(rlKey), 0, { min: 0 });
-    if (prior >= perDay) return false;
-    await env.UPLOAD_KV.put(rlKey, String(prior + 1), { expirationTtl: 90000 });
-    return true;
-  });
-  if (!room) return jsonResponse({ error: `rate limited (${perDay}/day per IP)` }, 429, cors);
-
-  const filename = `ceremony-${circuitHash.slice(0, 8)}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.zkey`;
-  const expiresInSec = 600;
-  let signResp;
-  try {
-    signResp = await fetch('https://uploads.pinata.cloud/v3/files/sign', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${env.PINATA_JWT}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        network: 'public',
-        date: Math.floor(Date.now() / 1000),
-        expires: expiresInSec,
-        filename,
-        max_file_size: 200 * 1024 * 1024,
-      }),
-    });
-  } catch (e) {
-    return jsonResponse({ error: 'pinata sign-url mint failed: ' + (e?.message || e) }, 502, cors);
-  }
-  if (!signResp.ok) {
-    const txt = await signResp.text().catch(() => '');
-    return jsonResponse({ error: `pinata ${signResp.status}: ${txt.slice(0, 240)}` }, 502, cors);
-  }
-  const signJson = await signResp.json().catch(() => null);
-  const signedUrl = signJson?.data;
-  if (!signedUrl || typeof signedUrl !== 'string') {
-    return jsonResponse({ error: 'pinata returned no signed url' }, 502, cors);
-  }
-  return jsonResponse({
-    upload_url: signedUrl,
-    filename,
-    expiresInSec,
-  }, 200, cors);
-}
-
 // POST /ceremony/:circuit_hash/contribute
 // Multipart form: zkey (file), contributor_name (string ≤ 64), prev_cid (string),
 // contribution_hash (string, snarkjs's "Contribution Hash" output, ≤ 256 chars).
@@ -12758,7 +12669,7 @@ async function verifyDiscordGateProof(env, envelopeBytes) {
 }
 
 async function handleCeremonyContribute(req, env, circuitHash, cors, ctx) {
-  if (!env.PINATA_JWT && !_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
+  if (!_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
   if (!/^[0-9a-f]{64}$/.test(circuitHash)) {
     return jsonResponse({ error: 'invalid circuit_hash' }, 400, cors);
   }
@@ -12824,11 +12735,6 @@ async function handleCeremonyContribute(req, env, circuitHash, cors, ctx) {
   try { fd = await req.formData(); }
   catch { return jsonResponse({ error: 'expected multipart form-data' }, 400, cors); }
   const zkey = fd.get('zkey');
-  // zkey_cid alternative: client pre-pinned to Pinata via the scoped-JWT
-  // path (handleCeremonyUploadToken), so worker only needs to validate
-  // + advance chain. Bypasses the CF→Pinata round-trip that exceeds
-  // wall-clock for 91MB swap_batch zkeys.
-  const zkeyCidProvided = String(fd.get('zkey_cid') || '').trim();
   const queueTokenForm = String(fd.get('queue_token') || '').trim().slice(0, 64);
   if (queueTokenForm && queueTokenForm !== headToken) return jsonResponse({ error: 'queue_token mismatch' }, 400, cors);
   const contributorName = String(fd.get('contributor_name') || 'anonymous').slice(0, 64);
@@ -12837,16 +12743,11 @@ async function handleCeremonyContribute(req, env, circuitHash, cors, ctx) {
   const prevCid = String(fd.get('prev_cid') || '');
   const contribHash = String(fd.get('contribution_hash') || '').slice(0, 256);
 
-  const haveZkeyFile = (zkey instanceof File);
-  const haveZkeyCid = zkeyCidProvided && CID_RE.test(zkeyCidProvided);
-  if (!haveZkeyFile && !haveZkeyCid) {
-    return jsonResponse({ error: 'expected form field "zkey" (file) OR "zkey_cid" (string) — neither supplied' }, 400, cors);
+  if (!(zkey instanceof File)) {
+    return jsonResponse({ error: 'expected form field "zkey" (file)' }, 400, cors);
   }
-  if (haveZkeyFile && haveZkeyCid) {
-    return jsonResponse({ error: 'pass zkey OR zkey_cid, not both' }, 400, cors);
-  }
-  if (haveZkeyFile && zkey.size > 100 * 1024 * 1024) {
-    return jsonResponse({ error: 'zkey too large (max 100 MB — Cloudflare Workers body ceiling). Pre-pin to IPFS via /ceremony/<hash>/upload-token and submit zkey_cid instead.' }, 413, cors);
+  if (zkey.size > 100 * 1024 * 1024) {
+    return jsonResponse({ error: 'zkey too large (max 100 MB — Cloudflare Workers body ceiling)' }, 413, cors);
   }
   if (!prevCid || prevCid !== state.head_cid) {
     return jsonResponse({
@@ -12955,90 +12856,28 @@ async function handleCeremonyContribute(req, env, circuitHash, cors, ctx) {
 
   let newCid;
   let newConstHdr = null;  // extracted below; used for header-continuity check after CAS
-  if (haveZkeyFile) {
-    // File path: structural sniff before pinning + pin to Pinata
-    // (original flow; works for circuits <100MB and on networks where
-    // the CF→Pinata leg completes within wall-clock).
-    const zkeyBytes = new Uint8Array(await zkey.arrayBuffer());
-    const shapeErr = _validateZkeyShape(zkeyBytes);
-    if (shapeErr) {
-      await _releaseClaim();
-      return jsonResponse({ error: shapeErr }, 400, cors);
-    }
-    newConstHdr = _extractZkeyConstHeader(zkeyBytes);
-    if (!newConstHdr) {
-      await _releaseClaim();
-      return jsonResponse({ error: 'zkey shape: could not extract sections 1+2 header prefix' }, 400, cors);
-    }
-    try {
-      newCid = await pinBinaryToIpfs(env, zkeyBytes, `circuit_${circuitHash.slice(0,8)}_${String(state.contribution_count + 1).padStart(4, '0')}.zkey`);
-    } catch (e) {
-      await _releaseClaim();
-      return jsonResponse({ error: 'pin failed: ' + (e.message || 'unknown') }, 502, cors);
-    }
-  } else {
-    // CID path: client pinned directly to Pinata. Two-stage validation:
-    //  (1) Confirm the CID is present in our Pinata account via the
-    //      authenticated Files API. Only uploads through our scoped
-    //      signed URL land in the account, so presence here == this
-    //      CID came through our flow.
-    //  (2) Range-fetch a small prefix from a public gateway so the
-    //      shape + Phase 2 header checks (further below) can run.
-    //      Pinata has no auth-content endpoint for raw bytes; public
-    //      gateway propagation can lag for fresh pins, so this peek
-    //      soft-skips on gateway timeout — the existence check above
-    //      remains the load-bearing assurance in that fallback path.
-    const apiUrl = `https://api.pinata.cloud/v3/files/public?cid=${encodeURIComponent(zkeyCidProvided)}&limit=1`;
-    let pinFound = false;
-    let lastErr = '';
-    for (let attempt = 0; attempt < 8 && !pinFound; attempt++) {
-      try {
-        const r = await fetch(apiUrl, {
-          method: 'GET',
-          headers: { 'Authorization': `Bearer ${env.PINATA_JWT}` },
-        });
-        if (!r.ok) {
-          lastErr = `HTTP ${r.status}`;
-        } else {
-          const j = await r.json().catch(() => null);
-          const files = j?.data?.files || j?.files || [];
-          pinFound = files.some(f => (f?.cid || '').toLowerCase() === zkeyCidProvided.toLowerCase());
-          if (!pinFound) lastErr = 'CID not yet visible in account file list';
-        }
-      } catch (e) {
-        lastErr = e?.message || String(e);
-      }
-      if (!pinFound && attempt < 7) await new Promise(r => setTimeout(r, 1000));
-    }
-    if (!pinFound) {
-      await _releaseClaim();
-      return jsonResponse({ error: `zkey_cid not found in account after 8 attempts: ${lastErr}` }, 502, cors);
-    }
-    // Header-only structural peek. The Pinata existence check above proves
-    // the CID came through our scoped upload flow but says nothing about
-    // the bytes themselves; without this peek a /upload-token holder could
-    // submit any CID of any blob in our account and the chain would advance
-    // to it. Pulling 2 KB via a gateway Range request is cheap and lets
-    // _validateZkeyShape parse the container header + first section header
-    // AND lets _extractZkeyConstHeader read sections 1+2's constant prefix
-    // for the continuity check below. Soft-skip if every gateway is
-    // unreachable so a gateway outage doesn't block legit contributions
-    // (the continuity check tolerates a null newConstHdr the same way).
-    const peek = await _peekCidPrefix(zkeyCidProvided, 2048);
-    if (peek) {
-      const shapeErr = _validateZkeyShape(peek, { headerOnly: true });
-      if (shapeErr) {
-        await _releaseClaim();
-        return jsonResponse({ error: shapeErr }, 400, cors);
-      }
-      newConstHdr = _extractZkeyConstHeader(peek);
-    }
-    newCid = zkeyCidProvided;
+  // Structural sniff before pinning.
+  const zkeyBytes = new Uint8Array(await zkey.arrayBuffer());
+  const shapeErr = _validateZkeyShape(zkeyBytes);
+  if (shapeErr) {
+    await _releaseClaim();
+    return jsonResponse({ error: shapeErr }, 400, cors);
+  }
+  newConstHdr = _extractZkeyConstHeader(zkeyBytes);
+  if (!newConstHdr) {
+    await _releaseClaim();
+    return jsonResponse({ error: 'zkey shape: could not extract sections 1+2 header prefix' }, 400, cors);
+  }
+  try {
+    newCid = await pinBinaryToIpfs(env, zkeyBytes, `circuit_${circuitHash.slice(0,8)}_${String(state.contribution_count + 1).padStart(4, '0')}.zkey`);
+  } catch (e) {
+    await _releaseClaim();
+    return jsonResponse({ error: 'pin failed: ' + (e.message || 'unknown') }, 502, cors);
   }
 
   // Re-read state for the CAS — concurrent contributions can race here.
   // If the head moved between our initial check and the pin, reject. We
-  // accept the cost of a wasted Pinata pin in that case (cheap relative to
+  // accept the cost of a wasted pin in that case (cheap relative to
   // the social cost of dropping the contributor's actual entropy).
   const fresh = await env.REGISTRY_KV.get(ceremonyKey(circuitHash), 'json');
   if (!fresh || fresh.head_cid !== prevCid) {
@@ -13568,10 +13407,9 @@ async function handleCeremonyFinalize(req, env, circuitHash, cors, ctx) {
   try { fd = await req.formData(); }
   catch { return jsonResponse({ error: 'expected multipart form-data' }, 400, cors); }
   const zkey = fd.get('zkey');
-  // zkey_cid alternative: coordinator pre-pinned to Pinata directly,
-  // bypassing the CF→Pinata round-trip that exceeds worker resource
-  // limits for 91 MB swap_batch zkeys (CF error 1102). Same pattern
-  // as the contribute handler's zkey_cid path.
+  // zkey_cid alternative: coordinator pre-pinned to IPFS directly,
+  // bypassing the worker upload leg that exceeds worker resource
+  // limits for 91 MB swap_batch zkeys (CF error 1102).
   const zkeyCidProvided = String(fd.get('zkey_cid') || '').trim();
   const beaconHash = String(fd.get('beacon_block_hash') || '').toLowerCase();
   // Tightened range: snarkjs's beacon() rejects values outside [10, 63]
@@ -13615,7 +13453,7 @@ async function handleCeremonyFinalize(req, env, circuitHash, cors, ctx) {
   if (haveZkeyFile && haveZkeyCid) {
     return jsonResponse({ error: 'pass zkey OR zkey_cid, not both' }, 400, cors);
   }
-  if (haveZkeyFile && zkey.size > 100 * 1024 * 1024) return jsonResponse({ error: 'zkey too large (max 100 MB). Pre-pin to Pinata and submit zkey_cid instead.' }, 413, cors);
+  if (haveZkeyFile && zkey.size > 100 * 1024 * 1024) return jsonResponse({ error: 'zkey too large (max 100 MB). Pre-pin to IPFS and submit zkey_cid instead.' }, 413, cors);
   // 64 hex = sha256 / Bitcoin block hash — what snarkjs's beacon stage expects.
   if (!/^[0-9a-f]{64}$/.test(beaconHash)) {
     return jsonResponse({ error: 'beacon_block_hash must be exactly 64 hex chars (Bitcoin block hash)' }, 400, cors);
@@ -13637,7 +13475,7 @@ async function handleCeremonyFinalize(req, env, circuitHash, cors, ctx) {
     }
   }
 
-  // Re-read state for the CAS check — Pinata pins can take seconds and
+  // Re-read state for the CAS check — IPFS pins can take seconds and
   // a contribute landing during that window would advance state.head_cid
   // past what the beacon was applied to. Without this check, finalize
   // would silently overwrite the contribute's chain advance, leaving an
@@ -13702,7 +13540,7 @@ async function handleCeremonyFinalize(req, env, circuitHash, cors, ctx) {
 
 // POST /ceremony/:hash/repair-beacon — idempotently backfill a missing
 // beacon attestation record for an already-finalized ceremony. The file-
-// upload finalize path can hit CF's wall-clock limit during the Pinata
+// upload finalize path can hit CF's wall-clock limit during the IPFS
 // pin, killing the worker after the state KV put but before the contrib
 // KV put lands. The state shows finalized=true but the attestation list
 // has no is_beacon record — breaking the bundle's chain-walk. This
@@ -13774,12 +13612,12 @@ async function handleCeremonyRepairBeacon(req, env, circuitHash, cors, ctx) {
 // (~3-4 KB for our circuit) whose fields don't fit /pin-json's whitelist
 // (protocol, curve, vk_alpha_1, vk_beta_2, IC, etc.). This endpoint accepts
 // snarkjs's exact shape, validates it structurally (protocol == 'groth16',
-// curve == 'bn128'/'bn254'), pins to IPFS via Pinata, and returns the CID.
+// curve == 'bn128'/'bn254'), pins to IPFS, and returns the CID.
 //
 // Same daily-limit + size-cap as /pin-json — there's no privileged path here,
 // just a different field schema.
 async function handlePinMixerVk(req, env, cors) {
-  if (!env.PINATA_JWT && !_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
+  if (!_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
 
   const ip = req.headers.get('CF-Connecting-IP') || 'anon';
   const day = new Date().toISOString().slice(0, 10);
@@ -13852,7 +13690,7 @@ async function handlePinMixerVk(req, env, cors) {
 // Each sub-vk validated by the same shape-check as /pin-mixer-vk so a
 // malformed bundle can't get pinned and shipped as canonical.
 async function handlePinAmmVk(req, env, cors) {
-  if (!env.PINATA_JWT && !_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
+  if (!_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
 
   const ip = req.headers.get('CF-Connecting-IP') || 'anon';
   const day = new Date().toISOString().slice(0, 10);
@@ -13918,7 +13756,7 @@ async function handlePinAmmVk(req, env, cors) {
 // resulting CID goes into the CETCH envelope's image_uri field; renderers
 // dereference it to find { name, description, image, external_url }.
 async function handlePinJson(req, env, cors) {
-  if (!env.PINATA_JWT && !_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
+  if (!_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
 
   const ip = req.headers.get('CF-Connecting-IP') || 'anon';
   const day = new Date().toISOString().slice(0, 10);
@@ -14022,7 +13860,7 @@ function _buildAirdropMerkleRoot(leaves) {
 // pattern as /pin-mixer-vk: dedicated endpoint with a shape validator + a
 // schema-appropriate size cap. Same daily-limit semantics.
 async function handlePinAirdropSnapshot(req, env, cors) {
-  if (!env.PINATA_JWT && !_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
+  if (!_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
 
   const ip = req.headers.get('CF-Connecting-IP') || 'anon';
   const day = new Date().toISOString().slice(0, 10);
@@ -14062,7 +13900,7 @@ async function handlePinAirdropSnapshot(req, env, cors) {
   }
   // Cap row count to match the dapp's localStorage-quota-driven cap. Anything
   // larger would not be storable on a recipient's machine anyway, and burns
-  // Pinata storage for blobs no one can load.
+  // pin storage for blobs no one can load.
   if (body.rows.length > 100_000) {
     return jsonResponse({ error: 'rows length exceeds 100,000 — split into multiple drops' }, 413, cors);
   }
@@ -14207,7 +14045,7 @@ async function handlePinAirdropSnapshot(req, env, cors) {
   const json = JSON.stringify(body);
   // 16 MB cap. 100k recipients × ~110 bytes/row ≈ 11 MB; the extra headroom
   // covers source/blacklist metadata and JSON whitespace from re-pretty-printing.
-  // CF Worker body limits and Pinata both accept well over this.
+  // CF Worker body limits and Filebase both accept well over this.
   if (json.length > 16 * 1024 * 1024) {
     return jsonResponse({ error: 'snapshot exceeds 16 MB' }, 413, cors);
   }
@@ -24621,7 +24459,7 @@ async function handleDropAnnouncePost(req, env, network, cors) {
 
   if (!/^[0-9a-f]{64}$/.test(assetIdHex)) return jsonResponse({ error: 'invalid asset_id' }, 400, cors);
   if (!/^[0-9a-f]{64}$/.test(rootHex)) return jsonResponse({ error: 'invalid merkle_root' }, 400, cors);
-  // Match dApp's `_claimNormaliseCid` regex — same shape Pinata returns.
+  // Match dApp's `_claimNormaliseCid` regex — the CID shapes pin providers return.
   if (!/^(Qm[1-9A-HJ-NP-Za-km-z]{44,}|baf[a-z0-9]{50,})$/.test(cid)) {
     return jsonResponse({ error: 'invalid ipfs_cid' }, 400, cors);
   }
@@ -30455,13 +30293,6 @@ async function _routeFetch(req, env, ctx) {
     {
       const m = url.pathname.match(/^\/ceremony\/([0-9a-f]{64})\/contribute$/i);
       if (m && req.method === 'POST') return handleCeremonyContribute(req, env, m[1].toLowerCase(), cors, ctx);
-    }
-    {
-      // POST /ceremony/<hash>/upload-token — mint a single-use scoped
-      // Pinata JWT for the contributor to upload zkey bytes directly
-      // (bypassing the CF→Pinata leg that times out for large zkeys).
-      const m = url.pathname.match(/^\/ceremony\/([0-9a-f]{64})\/upload-token$/i);
-      if (m && req.method === 'POST') return handleCeremonyUploadToken(req, env, m[1].toLowerCase(), cors);
     }
     {
       // POST/DELETE /ceremony/<hash>/reserve — soft slot reservation so

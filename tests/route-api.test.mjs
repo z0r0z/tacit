@@ -142,6 +142,30 @@ await check('a governance vote and a proposal go through the road, query and all
   assert.equal(direct.length, 0);
 });
 
+await check('a proof-pool wrap request and its result polls, and a bridge\'s Bitcoin step and its reads, go through the road, query and all', async () => {
+  reset(); const claim = 'cd'.repeat(32);
+  await f()('https://api.test/prover/pool/request', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"type":"wrap"}' });
+  await f()('https://api.test/prover/pool/result?ids=j1,j2');
+  await f()('https://api.test/crossout/relay?network=mainnet', { method: 'POST', headers: { 'content-type': 'application/json' }, body: `{"claimId":"0x${claim}"}` });
+  await f()(`https://api.test/crossout/relay?claim=${claim}&network=mainnet`);
+  await f()(`https://api.test/crossout/minted?asset=${claim}&claim=${claim}&network=mainnet`);
+  await f()('https://api.test/reflection/eth-state/covers?block=123&network=mainnet');
+  assert.deepEqual(worker.map((w) => `${w.method} ${w.path}`), ['POST /prover/pool/request', 'GET /prover/pool/result?ids=j1,j2', 'POST /crossout/relay?network=mainnet',
+    `GET /crossout/relay?claim=${claim}&network=mainnet`, `GET /crossout/minted?asset=${claim}&claim=${claim}&network=mainnet`, 'GET /reflection/eth-state/covers?block=123&network=mainnet']);
+  assert.equal(direct.length, 0);
+  // the matching is anchored: a neighbour of a carried path is not carried
+  await f()('https://api.test/crossout/relay/info?network=mainnet');
+  await f()('https://api.test/prover/pool/requests');
+  assert.equal(direct.length, 2); assert.equal(worker.length, 6);
+});
+
+await check('the page routes what the gateway carries, and the gateway carries what the page routes', () => {
+  const src = readFileSync(new URL('../dapp/private-route.js', import.meta.url), 'utf8');
+  const page = (0, eval)(`(${src.match(/const API_PATHS = (\[[\s\S]*?\]\]);/)[1]})`).map(([m, re]) => `${m} ${re.source}`).sort();
+  const gate = API_CARRIED.map(([m, re]) => `${m} ${re.source}`).sort();
+  assert.deepEqual(page, gate);
+});
+
 await check('a gateway that does not carry a path yet is a road that failed: a write asks, it is not sent straight', async () => {
   reset(); const saved = API_CARRIED.splice(API_CARRIED.findIndex(([, re]) => re.test('/governance/proposals')), 1);
   try {
