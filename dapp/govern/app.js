@@ -14,7 +14,7 @@ import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { watchPfps } from '/pfp.js?cb=2d28dd31';
 import { keepOpen, markSeen, openOf } from '/gov-open.js?cb=d0a8b85f';
 import { weiTag, watchWeiNames } from '/wei-names.js?cb=5c01b5fc';
-import '/relay-route.js?cb=fd5ce5bf';   // the relay API's private-route fetch (globalThis.__tacitRelayFetch), for the writes that carry a proof
+import '/relay-route.js?cb=4a8299c7';   // the relay API's private-route fetch (globalThis.__tacitRelayFetch), for the writes that carry a proof
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 watchWeiNames();  // and the .wei names of the proposer, voters and delegates (wei-names.js)
 

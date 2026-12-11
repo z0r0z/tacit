@@ -197,6 +197,23 @@ await check('an already-cancelled request does not use remembered consent', asyn
   forwarderUp = true;
 });
 
+await check('failed writes extend a refusal cooldown, and a quiet minute allows another prompt', async () => {
+  reset(); forwarderUp = false; let prompts = 0;
+  const start = clock, g = f({ ask: () => { prompts++; return false; } });
+  const submit = () => g('https://api.test/confidential/submit', { method: 'POST', body: '{}' });
+  try {
+    for (const seconds of [0, 50, 70, 120]) {
+      clock = start + seconds * 1000;
+      await assert.rejects(submit(), e => e.message === API_DIRECT_NO);
+      assert.equal(prompts, 1, `no repeated prompt at ${seconds}s during continuing failures`);
+    }
+    clock = start + 181_000;
+    await assert.rejects(submit(), e => e.message === API_DIRECT_NO);
+    assert.equal(prompts, 2, 'a quiet minute permits a new decision');
+    assert.equal(direct.length, 0, 'refusal never permits a direct retry');
+  } finally { forwarderUp = true; }
+});
+
 await check('a recovered private route is used after consent was declined', async () => {
   reset(); forwarderUp = false; let prompts = 0;
   const g = f({ ask: () => { prompts++; return false; } });

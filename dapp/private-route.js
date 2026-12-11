@@ -235,7 +235,11 @@ export function apiFetch({ fetchImpl = (u, i) => fetch(u, i), now = () => Date.n
       }
     }
     if (read) return direct();
-    if (!agreed && (now() < declinedUntil || !(await waitForConsent(init.signal)))) throw new Error(API_DIRECT_NO);
+    if (!agreed && (now() < declinedUntil || !(await waitForConsent(init.signal)))) {
+      // Keep a refusal quiet while failed writes continue, as before consent was shared.
+      declinedUntil = Math.max(declinedUntil, skipUntil);
+      throw new Error(API_DIRECT_NO);
+    }
     init.signal?.throwIfAborted();
     return direct();
   };

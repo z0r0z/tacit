@@ -1,4 +1,4 @@
-import '/relay-route.js?cb=fd5ce5bf';
+import '/relay-route.js?cb=4a8299c7';
 import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=c0b1d232';
 import { makeConnect, UserStopped } from '/trade/connect.js?cb=c15e8f94';
 import { makeKeySession, signInSheet, pickWalletSheet, Cancelled } from '/trade/key.js?cb=b5ee5f9a';
