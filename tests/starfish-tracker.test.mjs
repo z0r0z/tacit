@@ -227,18 +227,18 @@ test('statTiles: 0 blocks shows dashes, 1 block shows the proof legs where a gap
   const one = C.statsOf([row(1, 5000, { spends: 3, gas: 1_500_000 })]), t1 = C.statTiles(one, { height: 1, queued: 0, queueDone: 0, lastLanded: 5000 }), o = by(t1);
   assert.ok(clean(t1));
   assert.equal(o.blocks.value, '1'); assert.equal(o.blocks.since, 5000); assert.equal(o.blocks.sub, 'last block ');
-  assert.equal(o.spends.value, '3'); assert.equal(o.spends.sub, 'avg 3, max 3 per block');
+  assert.equal(o.spends.value, '3'); assert.equal(o.spends.sub, '');
   assert.equal(o.legs.value, '2 of 2'); assert.equal(o.proofs.value, '2'); assert.equal(o.proofs.sub, 'two on Ethereum per block'); assert.ok(!o.legs.dim);
-  assert.equal(o.gas.value, '1,500,000'); assert.equal(o.gas.sub, 'max 1,500,000'); assert.equal(o.gasSpend.value, '500,000'); assert.equal(o.gasSpend.sub, 'over 1 landing');
+  assert.equal(o.gas.value, '1,500,000'); assert.equal(o.gas.sub, ''); assert.equal(o.gasSpend.value, '500,000'); assert.equal(o.gasSpend.sub, '');
   const noGas = by(C.statTiles(C.statsOf([row(1, 5000, { gas: null })]), {}));
   assert.equal(noGas.gas.value, 'n/a'); assert.equal(noGas.gasSpend.value, 'n/a'); assert.ok(clean(Object.values(noGas)));
 
   const many = C.statsOf([row(1, 1000, { spends: 1 }), row(2, 1900, { spends: 5, deposits: 2 }), row(3, 3100, { spends: 3, exits: 1 })]);
   const t3 = C.statTiles(many, { height: 3, queued: 9, queueDone: 4, lastLanded: 3100 }), m = by(t3);
   assert.ok(clean(t3));
-  assert.equal(m.blocks.value, '3'); assert.equal(m.spends.value, '9'); assert.equal(m.spends.sub, 'avg 3, max 5 per block');
-  assert.equal(m.deposits.value, '4'); assert.equal(m.deposits.sub, 'avg 1.3 per block'); assert.equal(m.exits.sub, 'avg 0.3 per block');
-  assert.equal(m.gap.value, '17m 30s'); assert.equal(m.gap.sub, 'avg 17m 30s');                 // gaps 900 and 1200
+  assert.equal(m.blocks.value, '3'); assert.equal(m.spends.value, '9'); assert.equal(m.spends.sub, '');
+  assert.equal(m.deposits.value, '4'); assert.equal(m.deposits.sub, ''); assert.equal(m.exits.sub, '');
+  assert.equal(m.gap.value, '17m 30s'); assert.equal(m.gap.sub, ''); assert.equal(m.gap.label, 'median time between blocks');                 // gaps 900 and 1200
   assert.equal(m.proofs.value, '6'); assert.equal(m.proofs.sub, 'two on Ethereum per block');       // two verifiers per landed block
   assert.equal(by(C.statTiles(many, { height: 40 })).blocks.value, '40');                              // the chain's own count when more blocks landed than were read
 });
@@ -358,3 +358,17 @@ test('the hero copy is short and says only what the contracts do', () => {
   assert.ok(desc.startsWith('Tacit Starfish is private, yield-bearing DeFi on Ethereum'));
   assert.ok(!/separate chains/.test(html));
 });
+
+test('the median time between blocks follows the most recent landings, so one long wait ages out (and says so in its label)', () => {
+  const at = (h, t) => ({ height: h, time: t, spends: 1, deposits: 0, exits: 0, forced: 0 });
+  // gaps (minutes): 40, 40, 546, 35, 36, 34, 35 -> the last five are 546, 35, 36, 34, 35
+  const gapsMin = [40, 40, 546, 35, 36, 34, 35]; let t = 0; const rows = [at(1, 0)];
+  gapsMin.forEach((g, i) => { t += g * 60; rows.push(at(i + 2, t)); });
+  const s = C.statsOf(rows);
+  assert.equal(s.gaps, 7); assert.equal(s.gapWindow, C.GAP_WINDOW); assert.equal(s.gapMedian, 35 * 60);          // median of 546, 35, 36, 34, 35 (sorted 34, 35, 35, 36, 546)
+  const g = C.statTiles(s, { height: 8 }).find((x) => x.key === 'gap');
+  assert.equal(g.label, `median time between blocks, last ${C.GAP_WINDOW}`); assert.equal(g.sub, '');
+  const few = C.statTiles(C.statsOf(rows.slice(0, 4)), { height: 4 }).find((x) => x.key === 'gap');       // 3 gaps: all of them are read, so no window is named
+  assert.equal(few.label, 'median time between blocks');
+});
+
