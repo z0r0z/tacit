@@ -6,7 +6,7 @@
 // must not follow.
 import { TACIT_CHAIN } from '/tacit-chain-config.js?cb=74171404';
 import { makeChainClient } from '/tacit-chain-client.js?cb=145520bc';
-import { makePoolClient } from '/btc-pool-client.js?cb=59199aee';
+import { makePoolClient } from '/btc-pool-client.js?cb=bc8472bf';
 
 // priv: the Tacit key (32 bytes); rpc(method, params): the page's Ethereum reads.
 export function openChain({ priv, rpc }) {

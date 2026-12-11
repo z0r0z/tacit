@@ -14,9 +14,18 @@ export const zap = makeBtcPoolZap({ secp, sha256, keccak256: keccak_256 });
 const MAINNET_POOL_API = globalThis.__TACIT_BTC_POOL_API_MAINNET__ || 'https://tacit-btc-pool-mainnet.onrender.com';
 const SIGNET_POOL_RELAY = globalThis.__TACIT_BTC_POOL_RELAY__ || 'https://tacit-btc-pool-relay.onrender.com';
 const MAINNET_POOL_RELAY = globalThis.__TACIT_BTC_POOL_RELAY_MAINNET__ || 'https://tacit-btc-pool-relay-mainnet.onrender.com';
+// The mainnet relayer's calls (its info, a quote, a submission, a status) go through the private route when the page names a gateway for it (dapp/private-route.js btcPoolFetch), so the relayer
+// sees a forwarder and not the person's address with the exit script and the spend. The route loads when first asked for; where it is not named, or cannot load, the call is a plain fetch.
+let btcPoolRoute = null;
+const relayRouted = async (url, init) => {
+  let f = null;
+  try { f = await (btcPoolRoute ||= import('/private-route.js?cb=16f2bd93').then((m) => m.btcPoolFetch())); } catch { btcPoolRoute = null; }   // a module that did not load is asked for again at the next call
+  if (!f && String(init?.method || 'GET').toUpperCase() !== 'GET') throw new Error('the private route did not load, so nothing was sent: try again');
+  return (f || ((u, i) => globalThis.fetch(u, i)))(url, init);
+};
 const poolClients = {
   signet: makePoolClient({ base: '/btc-pool/', relayApi: SIGNET_POOL_RELAY }),
-  mainnet: makePoolClient({ api: MAINNET_POOL_API, base: '/btc-pool/', relayApi: MAINNET_POOL_RELAY }),
+  mainnet: makePoolClient({ api: MAINNET_POOL_API, base: '/btc-pool/', relayApi: MAINNET_POOL_RELAY, relayFetch: relayRouted }),
 };
 export const poolClient = poolClients.signet;
 export const poolClientFor = (network) => poolClients[network] || poolClients.signet;

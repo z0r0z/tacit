@@ -22,7 +22,7 @@ const source = readFileSync(new URL('../dapp/private-route.js', import.meta.url)
   .replace(/(from\s*)'\.\/([\w./-]+\.js)'/g, (m, f, p) => `${f}'${pathToFileURL(new URL(`../dapp/${p}`, import.meta.url).pathname).href}'`);      // (its relative imports, ./evm-pool-relays.js and any later one, are dapp/'s)
 const dir = mkdtempSync(join(tmpdir(), 'route-api-'));
 writeFileSync(join(dir, 'private-route.mjs'), source);
-const { ROUTE, apiFetch, API_DIRECT_NO } = await import(pathToFileURL(join(dir, 'private-route.mjs')).href);
+const { ROUTE, apiFetch, btcPoolFetch, API_DIRECT_NO } = await import(pathToFileURL(join(dir, 'private-route.mjs')).href);
 
 // the API: a real server harness with the gateway in front, and a worker that records what it was asked and who it counted it under
 const apiKey = newGatewayKey(), PUB = Buffer.from(gatewayKeys(apiKey).pub).toString('hex');
@@ -42,6 +42,7 @@ let callerIp = '203.0.113.7', forwarderUp = true, dropReply = false, outageGate 
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
+  if (u === 'https://f1.test/f/b') { blocked++; await outageGate; throw new Error('Bitcoin forwarder unavailable'); }
   if (u === 'https://f1.test/f/a') {
     if (!forwarderUp) { blocked++; if (outageGate) await outageGate; throw new Error('connection refused'); }
     const bytes = Buffer.from(init.body);
@@ -191,6 +192,29 @@ for (const answer of [true, false]) await check(`simultaneous failures share the
     assert.ok(out.every(r => r.status === (answer ? 'fulfilled' : 'rejected')));
     assert.equal(direct.length, answer ? 2 : 0);
   } finally { globalThis.confirm = savedConfirm; outageGate = null; forwarderUp = true; }
+});
+
+await check('Bitcoin quote and submit share a decision independent of API consent', async () => {
+  reset(); forwarderUp = false;
+  const saved = ROUTE.btcPool;
+  ROUTE.btcPool = { url: 'https://other.test', id: 'b', gateway: PUB };
+  try {
+    const api = f({ ask: () => true });
+    const submit = 'https://api.test/confidential/submit';
+    await api(submit, { method: 'POST', body: '{}' });
+    let prompts = 0, release;
+    blocked = 0;
+    outageGate = new Promise(resolve => { release = resolve; });
+    const pool = btcPoolFetch({ now: () => clock, ask: () => { prompts++; return false; } });
+    const pending = Promise.allSettled(['quote', 'submit'].map(path =>
+      pool('https://other.test/btc-pool/relay/' + path, { method: 'POST', body: '{}' })));
+    while (blocked < 2) await new Promise(resolve => setImmediate(resolve));
+    release();
+    const results = await pending;
+    assert.equal(prompts, 1);
+    assert.ok(results.every(r => r.status === 'rejected' && r.reason.message === API_DIRECT_NO));
+    assert.deepEqual(direct, [submit], 'only the API was allowed to go direct');
+  } finally { ROUTE.btcPool = saved; forwarderUp = true; outageGate = null; }
 });
 
 await check('cancelling a consent waiter rejects promptly without cancelling the other request', async () => {
