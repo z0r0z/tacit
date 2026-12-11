@@ -23,6 +23,14 @@
     "maxAmount": "100000000000",
     "feeBps": 30,
     "flatFee": "10000000",
+    "lineageBps": 30,
+    "lineageBpsByClass": {
+        "long": { "bps": 30, "flat": "100000000" },
+      "shielded": { "bps": 30, "flat": "100000000" },
+      "pool": { "bps": 30, "flat": "100000000" },
+      "arrived": { "bps": 30, "flat": "100000000" },
+      "other": null
+    },
     "validSecs": 600,
     "rate": { "num": 1, "den": 1 }
   },
