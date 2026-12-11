@@ -7,7 +7,7 @@ import {
   TOPIC, SIG, ASSETS, callData, word, asNumber, decodeLanded, decodePublished, compact, foldBlocks, totals, capsFrom, balanceFrom,
   fmtUnits, fmtCap, ageText, liveness, legsStatus, demoData, capPct, stageOf, pipsOf, statsOf, statTiles, flowRows, pendingText,
   shownState, BADGE_TEXT, PILL_TEXT, pillState, yieldTiles,
-} from '/starfish/tracker-core.js?cb=1a9d520b';
+} from '/starfish/tracker-core.js?cb=69578fd3';
 // preload-later:begin
 for (const u of ["/private-route.js?cb=9a20546c","/evm-pool-relays.js","/json-rpc.js?cb=03f17406","/eth-nodes.js","/wallet-prompts.js","/deposit-pause.js","/rpc-pace.js","/sealed-request.js?cb=381c7733","/vendor/tacit-deps.min.js"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
@@ -97,8 +97,9 @@ function statsPanel(d, wait) {
     sec.append(lede);
     if (!wait) { const ln = el('p', 'sft-statlinks'); ln.append(chainLinks()); sec.append(ln); }
   }
-  const grid = el('div', 'sft-stats' + (none ? ' idle' : ''));
-  for (const t of statTiles(s, wait ? {} : { height: d.height, queued: d.queued, queueDone: d.queueDone, lastLanded: d.lastLanded })) {
+  const grid = el('div', 'sft-stats sft-stats6' + (none ? ' idle' : ''));
+  // the blocks and median tiles are in the headline row above, and the proof-legs tile is said by the pillars: the grid is the other six, in two even rows
+  for (const t of statTiles(s, wait ? {} : { height: d.height, queued: d.queued, queueDone: d.queueDone, lastLanded: d.lastLanded }).filter((x) => !['blocks', 'gap', 'legs'].includes(x.key))) {
     const c = el('div', 'sft-stat' + (t.dim ? ' dim' : '')); c.dataset.stat = t.key;
     c.append(el('b', null, t.value), el('i', null, t.label));
     if (t.sub || t.since != null) { const sub = el('small', null, t.sub); if (t.since != null) sub.append(ageSpan(t.since, d.now)); c.append(sub); }
@@ -144,8 +145,8 @@ function hero(d, wait) {
   h.append(head);
   const big = el('div', 'sft-big');
   const cell = (k, v, live, since) => { const c = el('div', 'sft-cell'); const b = el('b', null, v); if (live) b.setAttribute('aria-live', 'polite'); else if (since != null) { b.dataset.since = since; b.setAttribute('aria-live', 'off'); } c.append(b, el('i', null, k)); return c; };
-  if (wait) big.append(cell('latest block', '--'), cell('since last landing', '--'), cell('notes in the pool', '0'), cell('spends so far', '0'));
-  else big.append(cell('latest block', d.height ? '#' + d.height : '--', true), cell('since last landing', lv && lv.age != null ? ageText(lv.age) + ' ago' : '--', false, lv && lv.age != null ? d.lastLanded : null), cell('notes in the pool', String(d.totals.notes)), cell('spends so far', String(d.totals.spends)));
+  if (wait) big.append(cell('latest block', '--'), cell('since last landing', '--'), cell('notes in the pool', '0'), cell('median time between blocks', '--'));
+  else big.append(cell('latest block', d.height ? '#' + d.height : '--', true), cell('since last landing', lv && lv.age != null ? ageText(lv.age) + ' ago' : '--', false, lv && lv.age != null ? d.lastLanded : null), cell('notes in the pool', String(d.totals.notes)), (() => { const g = statTiles(statsOf(d.rows), {}).find((x) => x.key === 'gap'); return g ? cell(g.label, g.value) : cell('spends so far', String(d.totals.spends)); })());
   h.append(big);
   return h;
 }

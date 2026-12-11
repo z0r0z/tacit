@@ -228,7 +228,7 @@ test('statTiles: 0 blocks shows dashes, 1 block shows the proof legs where a gap
   assert.ok(clean(t1));
   assert.equal(o.blocks.value, '1'); assert.equal(o.blocks.since, 5000); assert.equal(o.blocks.sub, 'last block ');
   assert.equal(o.spends.value, '3'); assert.equal(o.spends.sub, '');
-  assert.equal(o.legs.value, '2 of 2'); assert.equal(o.proofs.value, '2'); assert.equal(o.proofs.sub, 'two on Ethereum per block'); assert.ok(!o.legs.dim);
+  assert.equal(o.legs.value, '2 of 2'); assert.equal(o.proofs.value, '2'); assert.equal(o.proofs.sub, ''); assert.ok(!o.legs.dim);
   assert.equal(o.gas.value, '1,500,000'); assert.equal(o.gas.sub, ''); assert.equal(o.gasSpend.value, '500,000'); assert.equal(o.gasSpend.sub, '');
   const noGas = by(C.statTiles(C.statsOf([row(1, 5000, { gas: null })]), {}));
   assert.equal(noGas.gas.value, 'n/a'); assert.equal(noGas.gasSpend.value, 'n/a'); assert.ok(clean(Object.values(noGas)));
@@ -239,7 +239,7 @@ test('statTiles: 0 blocks shows dashes, 1 block shows the proof legs where a gap
   assert.equal(m.blocks.value, '3'); assert.equal(m.spends.value, '9'); assert.equal(m.spends.sub, '');
   assert.equal(m.deposits.value, '4'); assert.equal(m.deposits.sub, ''); assert.equal(m.exits.sub, '');
   assert.equal(m.gap.value, '17m 30s'); assert.equal(m.gap.sub, ''); assert.equal(m.gap.label, 'median time between blocks');                 // gaps 900 and 1200
-  assert.equal(m.proofs.value, '6'); assert.equal(m.proofs.sub, 'two on Ethereum per block');       // two verifiers per landed block
+  assert.equal(m.proofs.value, '6'); assert.equal(m.proofs.sub, '');       // two verifiers per landed block
   assert.equal(by(C.statTiles(many, { height: 40 })).blocks.value, '40');                              // the chain's own count when more blocks landed than were read
 });
 
@@ -327,8 +327,8 @@ test('the proof notes keep each claim to its own proof: hash-based core, SP1 as 
   assert.ok(/SP1 proves every block a second time, on a different zkVM, and both proofs must verify on Ethereum before it lands/.test(pillars));
   assert.ok(/A quantum computer that breaks SP1's elliptic-curve proof still faces the hash-based one/.test(pillars));
   assert.ok(/<h2>Regenerative by design<\/h2>/.test(pillars));
-  assert.ok(/A chain can retire to a successor with new cryptography, the way a starfish regrows an arm\. Notes move across in one spend that shows only each asset's total/.test(pillars));
-  assert.ok(/Post an exit straight to Ethereum and every block must take it in order\. If a chain ever stops serving its users, anyone can open the exodus and each note withdraws on its own/.test(pillars));
+  assert.ok(/A chain can retire to a successor with new cryptography, the way a starfish regrows an arm\. Notes move across in one private spend, exits stay open, and history stays on Ethereum/.test(pillars));
+  assert.ok(/Post an exit straight to Ethereum and every block must take it in order\. If a chain ever stops, anyone can open the exodus and each note withdraws on its own/.test(pillars));
   assert.ok(!/exit in and walk out/.test(html));
   assert.ok(!/hash functions alone/.test(html));
   // the notes are static markup, drawn with the first paint, not by the tracker script
@@ -352,7 +352,7 @@ test('the hero copy is short and says only what the contracts do', () => {
   const html = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
   const h1 = html.match(/<h1>(.*?)<\/h1>/)[1].replace(/<[^>]+>/g, ''), root = html.match(/<p class="root">(.*?)<\/p>/)[1];
   assert.equal(h1, 'Tacit Starfish is private, yield-bearing DeFi on Ethereum.');
-  assert.equal(root, 'Quantum-resistant hash-based STARKs, batched to be affordable on mainnet today. Deposit ETH, TAC, DAI or wstETH and earn on every spend. Regenerative by design: when cryptography moves on, notes move to a successor chain privately.');
+  assert.equal(root, 'Hash-based STARK proofs, batched to be affordable on mainnet. Deposit ETH, TAC, DAI or wstETH and earn on every spend.');
   const desc = html.match(/<meta name="description" content="([^"]*)"/)[1], og = html.match(/<meta property="og:description" content="([^"]*)"/)[1];
   assert.equal(desc, og);
   assert.ok(desc.startsWith('Tacit Starfish is private, yield-bearing DeFi on Ethereum'));
