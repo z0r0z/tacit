@@ -3,6 +3,13 @@
 Status: design + tests. No deployed contract, verifying key or ELF changes. Entry for
 `docs/STUCK-TAC-BOUNTY.md` option D.
 
+**How it sits with the other entries.** This is the only entry that supplies the missing proof (the anchor
+under a pool-exit leaf), which every other approach silently needs. The pricing entries (#195, #245, #268,
+#243) decide *whether a provider takes a stuck note at all*; the loop entries (#166, #286, #269) move notes
+it has taken; #213 proposes an alternative provenance shape for ordinary transfers. All of them still hit
+`reflect.rs` step 4's refusal for pool exits with nothing backing the leaf — this entry is the piece they
+consume once merged. Per bounty §5 the entries are complementary, not competing alternatives.
+
 - Code: `contracts/sp1/confidential/provenance-anchor/` (crate `provenance-anchor`, 34 offline tests)
 - Read first: `docs/STUCK-TAC-BOUNTY.md` §1, `contracts/sp1/confidential/DESIGN-btc-shielded-pool.md` §3
 - Fold it changes: `contracts/sp1/confidential/cxfer-core/src/burn_deposit.rs`
@@ -32,7 +39,12 @@ anything. `boundary_opens` is the in-crate check a caller must pass — it runs
 prover itself produced — but nothing in the crate's types forces its use. (3) The
 wire layout is `DESIGN-btc-shielded-pool.md` §3 as read, not as parsed from a real mainnet transaction.
 
-**Numbers.** Out of 4,546 unspent notes, 230 (5.06%) are over the history limit, pool exits not counted.
+**Numbers.** Out of 4,546 unspent notes, 230 (5.06%) are over the history limit, pool exits not counted. The
+case that opened this entry is issue #92: a real withdrawal (`tx ce03b2ef4453fda112a0c952ab1b8d70523677f2093da9c6b0612f7187191b5d`,
+block 977247, 972.07564851 TAC) whose `T_BTC_SPEND` envelope the wallet shows but whose holdings stay at 0 —
+the note is stuck behind the fold's `ncx > 256` refusal and no anchor exists to back it. PR #288 attacks the
+display half of that issue (recovering the opening for the wallet's holdings view); this entry supplies the
+proof half, which is the part the bridge needs.
 At 100 TAC per bridge with no screening, a provider's dead balance is `0.0506 · L` per bridge: 50.6 TAC at
 10 bridges, 506 TAC at 100, 2,530 TAC at 500. This entry can close those **only if** every stuck note is a
 covered class and an anchor is in reach, so the table is a bound (`≤`), not a projection to zero. The 5.06%
