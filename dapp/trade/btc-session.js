@@ -8,7 +8,7 @@
 import { makeEvmAccount } from '/evm-account.js';
 import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyWatch, onTabKey } from '/tab-key.js?cb=18dd5b40';
 
-const TACIT_URL = '/tacit.js?cb=4807525b', KNOWN_URL = '/tacit-wallet-known.js?cb=ec5b5193', EVM_URL = '/evm-wallet.js?cb=f5c85841';
+const TACIT_URL = '/tacit.js?cb=e3056418', KNOWN_URL = '/tacit-wallet-known.js?cb=ec5b5193', EVM_URL = '/evm-wallet.js?cb=f5c85841';
 const DEPS_URL = '/vendor/tacit-deps.min.js', PRF_URL = '/prf-wallet.js';
 const RECORD = 'tacit-trade-id-v1';                                           // how this page last opened a key: public data only
 const KNOWN_IDS = [RECORD, 'tacit-tac-id-v1', 'tacit-pay-hub-id-v1', 'tacit-lite-id-v1', 'tacit-pay-id-v1'];

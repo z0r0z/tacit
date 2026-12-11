@@ -22,6 +22,11 @@ export const API_CARRIED = [
   ['POST', /^\/take-presig$/],          // a pre-signed take (dapp/take-presig.js), posted where the API sees the forwarder, not the poster
   ['GET', /^\/prover\/board$/],          // which prover machine takes sealed work, asked at the moment of a private buy          // a private buy's order (dapp/shop/cards-private.js): the API sees the forwarder, not the buyer
   ['POST', /^\/governance\/(proposal\/[0-9a-f]{64}\/vote|proposals)$/],   // a vote or a proposal that carries a weight proof (note nullifiers, a Tacit key): the API sees the forwarder, not the voter
+  ['POST', /^\/prover\/pool\/request$/],   // a wrap request for a note to come (its deposit id, leaf, owner) and the polls for its result (?ids=)
+  ['GET', /^\/prover\/pool\/result$/],
+  ['GET', /^\/crossout\/(relay|minted)$/],   // a bridge's Bitcoin step (its claim id, the Bitcoin key it pays) and the reads that follow it
+  ['POST', /^\/crossout\/relay$/],
+  ['GET', /^\/reflection\/eth-state\/covers$/],   // read with the block of that bridge's burn
 ];
 const TOKEN = /^[0-9a-f]{12}$/;
 const NOSTR_ROAD = '127.0.0.9';   // what evm-pool-keeper-nostr.js reports as the address of every envelope it carries

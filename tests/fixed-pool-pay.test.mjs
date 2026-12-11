@@ -309,18 +309,19 @@ await test('Ethereum ships the deployed forwarder, used when it answers as the c
   eq(await splitForwarder({ read: fwdNode(), store: kv(), chainId: 8453, tacitPool: TP, pools: NOTE_POOLS }), null, 'no address shipped for Base');
   eq(await splitForwarder({ read: fwdNode({ code: '0x' }), store: kv(), chainId: 1, tacitPool: TP, pools: NOTE_POOLS }), null, 'the shipped one with no code answering is passed over');
 });
-await test('one named in the browser\'s storage is used when it holds code and answers as the contract does', async () => {
-  eq(await splitForwarder({ read: fwdNode(), store: kv({ 'tacit-split-depositor:1': FWD }), chainId: 1, tacitPool: TP, pools: NOTE_POOLS }), FWD);
+await test('off mainnet, one named in the browser\'s storage is used when it holds code and answers as the contract does; on mainnet storage names nothing', async () => {
+  eq(await splitForwarder({ read: fwdNode(), store: kv({ 'tacit-split-depositor:11155111': FWD }), chainId: 11155111, tacitPool: TP, pools: NOTE_POOLS }), FWD);
+  eq(await splitForwarder({ read: fwdNode(), store: kv({ 'tacit-split-depositor:1': FWD }), chainId: 1, tacitPool: TP, pools: NOTE_POOLS }), SPLIT_DEPOSITORS[1], 'mainnet: the shipped one, whatever storage says');
 });
 await test('it is passed over when it has no code, sends to another Tacit pool, or gives another size for a pool: the deposit then goes the old way', async () => {
-  const store = kv({ 'tacit-split-depositor:1': FWD });
-  eq(await splitForwarder({ read: fwdNode({ code: '0x' }), store, chainId: 1, tacitPool: TP, pools: NOTE_POOLS }), null, 'no code');
-  eq(await splitForwarder({ read: fwdNode({ tacit: '0x' + '11'.repeat(20) }), store, chainId: 1, tacitPool: TP, pools: NOTE_POOLS }), null, 'another Tacit pool');
-  eq(await splitForwarder({ read: fwdNode({ sizes: { [NOTE_POOLS[1].address.toLowerCase()]: E } }), store, chainId: 1, tacitPool: TP, pools: NOTE_POOLS }), null, 'another size');
-  eq(await splitForwarder({ read: fwdNode({ sizes: { [NOTE_POOLS[0].address.toLowerCase()]: 0n } }), store, chainId: 1, tacitPool: TP, pools: NOTE_POOLS }), null, 'a pool it does not know (size 0)');
+  const store = kv({ 'tacit-split-depositor:11155111': FWD });
+  eq(await splitForwarder({ read: fwdNode({ code: '0x' }), store, chainId: 11155111, tacitPool: TP, pools: NOTE_POOLS }), null, 'no code');
+  eq(await splitForwarder({ read: fwdNode({ tacit: '0x' + '11'.repeat(20) }), store, chainId: 11155111, tacitPool: TP, pools: NOTE_POOLS }), null, 'another Tacit pool');
+  eq(await splitForwarder({ read: fwdNode({ sizes: { [NOTE_POOLS[1].address.toLowerCase()]: E } }), store, chainId: 11155111, tacitPool: TP, pools: NOTE_POOLS }), null, 'another size');
+  eq(await splitForwarder({ read: fwdNode({ sizes: { [NOTE_POOLS[0].address.toLowerCase()]: 0n } }), store, chainId: 11155111, tacitPool: TP, pools: NOTE_POOLS }), null, 'a pool it does not know (size 0)');
 });
 await test('a stored value that is not an address, or another chain\'s, is not used (the shipped one stands), and a node that fails is an error the caller turns into the old way', async () => {
-  eq(await splitForwarder({ read: fwdNode(), store: kv({ 'tacit-split-depositor:1': 'not an address' }), chainId: 1, tacitPool: TP, pools: NOTE_POOLS }), SPLIT_DEPOSITORS[1], 'junk is ignored');
+  eq(await splitForwarder({ read: fwdNode(), store: kv({ 'tacit-split-depositor:11155111': 'not an address' }), chainId: 11155111, tacitPool: TP, pools: NOTE_POOLS }), null, 'junk is ignored');
   eq(await splitForwarder({ read: fwdNode(), store: kv({ 'tacit-split-depositor:8453': FWD }), chainId: 1, tacitPool: TP, pools: NOTE_POOLS }), SPLIT_DEPOSITORS[1], 'another chain\'s is not this chain\'s');
   eq(await splitForwarder({ read: fwdNode(), store: kv({ 'tacit-split-depositor:8453': FWD }), chainId: 8453, tacitPool: TP, pools: NOTE_POOLS }), FWD, 'but it is that chain\'s own');
   let err = null; try { await splitForwarder({ read: async () => async () => { throw new Error('rpc down'); }, store: kv({ 'tacit-split-depositor:1': FWD }), chainId: 1, tacitPool: TP, pools: NOTE_POOLS }); } catch (e) { err = e; }

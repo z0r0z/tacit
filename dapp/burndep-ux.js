@@ -747,8 +747,11 @@ export function makeBurnDepositUx(deps) {
       if (!burn) {
         const rates = await broadcaster.slipstreamRates();
         const feeRate = burnRateOf(rates);
-        if (maxFeeRate != null && feeRate > Number(maxFeeRate)) {
-          return putRecord({ ...rec, feeWait: { rate: feeRate, max: Number(maxFeeRate), at: now() } });
+        // With no limit named, a background step is held to the return ceiling; an explicit press (go) with no limit named sends at today's rate.
+        const capIn = maxFeeRate ?? (go ? undefined : RETURN_FEE_CEILING);
+        const cap = capIn === undefined ? null : Number(capIn);
+        if (cap === null ? !Number.isFinite(feeRate) : !(feeRate <= cap)) {
+          return putRecord({ ...rec, feeWait: { rate: feeRate, max: cap, at: now() } });
         }
         let fundingUtxo = rec.burn && rec.burn.fundingUtxo ? rec.burn.fundingUtxo : null;
         if (!fundingUtxo) {

@@ -3632,21 +3632,29 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
   // ("relay fee below the current floor"), after a note may already have been combined for it. So its fee is the tETH fee for the same op, in the token at that price with the
   // 20% put back. A transfer stays free (the relay carries a fee-less one), and a token no pool pairs with tETH keeps the 0 it had.
   const TOKEN_FEE_KINDS = new Set(['route', 'unwrap', 'sendunwrap']);
-  const TOKEN_FEE_TIERS = [30, 5, 100, 1];
+  // The relay's own rule (worker _ammUsdPerUnit): the tiers it reads, and only pools whose tETH side holds TOKEN_FEE_MIN_DEPTH_USD (TOKEN_FEE_MIN_DEPTH_WEI when no ETH price
+  // is read). Among those the lowest tETH-per-token reading is taken, as the relay takes it, with no further cap.
+  const TOKEN_FEE_TIERS = [30, 100, 5];
+  const TOKEN_FEE_MIN_DEPTH_USD = 2000;
+  const TOKEN_FEE_MIN_DEPTH_WEI = 10n ** 18n;
   const AMM_HAIRCUT_BPS = 2000n;
   async function tokenMinFee(meta, opKind) {
     const eth = assetByTicker.cETH;
     if (!eth || !meta.assetId || lc(meta.assetId) === lc(eth.assetId)) return 0n;
     const tokLo = BigInt(meta.assetId) <= BigInt(eth.assetId);
-    const [ethFee, reads] = await Promise.all([gasAwareMinFee('cETH', opKind), Promise.all(TOKEN_FEE_TIERS.map((f) => poolReserves(routePoolId(meta.assetId, eth.assetId, f)).catch(() => null)))]);
-    let low = null;                                          // the lowest tETH-per-token reading across the tiers that hold both: the relay takes the lowest too
+    const [ethFee, reads, ethPx] = await Promise.all([gasAwareMinFee('cETH', opKind), Promise.all(TOKEN_FEE_TIERS.map((f) => poolReserves(routePoolId(meta.assetId, eth.assetId, f)).catch(() => null))), ethUsdPrice().catch(() => null)]);
+    const scale = _unitScaleOf('cETH');
+    const deep = (rEth) => (Number.isFinite(ethPx) && ethPx > 0 ? (Number(rEth * scale) / 1e18) * ethPx >= TOKEN_FEE_MIN_DEPTH_USD : rEth * scale >= TOKEN_FEE_MIN_DEPTH_WEI);
+    let low = null;
     for (const r of reads) {
-      if (!r) continue;
+      if (!r || !(r.totalShares > 0n)) continue;
       const rTok = tokLo ? r.reserveA : r.reserveB, rEth = tokLo ? r.reserveB : r.reserveA;
-      if (rTok > 0n && rEth > 0n && (low == null || rEth * low[1] < low[0] * rTok)) low = [rEth, rTok];
+      if (!(rTok > 0n && rEth > 0n) || !deep(rEth)) continue;
+      if (low == null || rEth * low[1] < low[0] * rTok) low = [rEth, rTok];
     }
     if (!low) return 0n;
-    const num = BigInt(ethFee) * low[1] * 10000n, den = low[0] * (10000n - AMM_HAIRCUT_BPS);
+    const [rEth, rTok] = low;
+    const num = BigInt(ethFee) * rTok * 10000n, den = rEth * (10000n - AMM_HAIRCUT_BPS);
     return _ladderFee((num + den - 1n) / den);
   }
   // The floor comes from the gas price, which the ten nodes the page asks do not agree on (the project's own gateway said 0.20 to 0.31 gwei while the public nodes said 0.14 to 0.16, and the

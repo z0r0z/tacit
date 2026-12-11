@@ -29,6 +29,9 @@ export const MEMO_LEN = 65;
 const REFUND_GAP = 20;
 // Refund boxes in a range of their own, from REFUND_BASE, as tacit.wei takes them (its escrows' refunds): watched here too, so a refund it took is found.
 export const REFUND_BASE = 1 << 20;
+// The one receive box a deposit box's refund goes to (intoRefundBox): a fixed index outside both sequential ranges, always watched, so a refund
+// paid to it is found from the key alone however many deposit boxes were made and never refunded.
+export const INTO_REFUND_INDEX = 1 << 21;
 const te = new TextEncoder();
 const TAG_AEAD = te.encode('tacit-evm-pool-aead-v1');
 const TAG_MAC = te.encode('tacit-evm-pool-aead-tag-v1');
@@ -557,6 +560,7 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
     const at = (i) => { for (const q of keys.pq ? [false, true] : [false]) { const k = `${q ? 'q' : 'c'}${i}`; if (boxDone.has(k)) continue; boxDone.add(k); boxIndex.set(topicOf(q ? pqBoxOf(i) : boxOf(i)), { i, q }); } };
     for (let i = 0; i < saved.nextRefund + REFUND_GAP; i++) at(i);
     for (let j = 0; j < (saved.nextRefundR ?? 0) + REFUND_GAP; j++) at(REFUND_BASE + j);
+    at(INTO_REFUND_INDEX);
   };
   // This wallet's receipts among `all`, the Received events of one read (a feed page, or a chain-log read). A box found
   // used moves the next unused one past it, and with it the boxes watched, so they are matched again until that stops:
@@ -566,7 +570,7 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
       boxTopics();
       const mine = all.filter((r) => boxIndex.has(r.box)), idx = mine.map((r) => boxIndex.get(r.box).i);
       const next = idx.filter((i) => i < REFUND_BASE).reduce((a, i) => Math.max(a, i + 1), saved.nextRefund);
-      const nextR = idx.filter((i) => i >= REFUND_BASE).reduce((a, i) => Math.max(a, i - REFUND_BASE + 1), saved.nextRefundR ?? 0);
+      const nextR = idx.filter((i) => i >= REFUND_BASE && i < INTO_REFUND_INDEX).reduce((a, i) => Math.max(a, i - REFUND_BASE + 1), saved.nextRefundR ?? 0);
       if (next === saved.nextRefund && nextR === (saved.nextRefundR ?? 0)) return mine;
       saved.nextRefund = next; saved.nextRefundR = nextR;
     }
@@ -1628,6 +1632,12 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
       const npk = giveKeys(i).npk;
       if (keeper) await keeperPost('/receive', { chainId: chain.chainId, npk: npk.toString(), feeBps: RECEIVE_FEE_BPS }).catch(() => {});
       return giveBox(i);
+    },
+    // The receive box for a deposit box's refund (what the box holds above its floor, paid after the deadline): one fixed index, always
+    // watched, so a wallet restored from its key alone finds such a refund; asks the relayer to watch it. → the box address.
+    async intoRefundBox() {
+      if (keeper) await keeperPost('/receive', { chainId: chain.chainId, npk: giveKeys(INTO_REFUND_INDEX).npk.toString(), feeBps: RECEIVE_FEE_BPS }).catch(() => {});
+      return giveBox(INTO_REFUND_INDEX);
     },
 
     // Withdraws `amount` (wei, or the token pool's base units) into `intent`'s escrow (gateway callIntent) and runs it in the same
