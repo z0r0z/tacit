@@ -4549,8 +4549,23 @@ async function handleProofPool(req, env, url, cors) {
 // public and hold no secret; one leaves the board only when the contract itself says its nonce is used.
 const gasBoard = (env) => {
   const kv = env.CONFIDENTIAL_KV || env.REGISTRY_KV, relay = env.GAS_RELAY_ADDR === 'off' ? null : env.GAS_RELAY_ADDR || GAS_RELAY_ADDR;
-  return relay && kv ? makeGasBoard({ kv, relay, chainId: 1 }) : null;
+  return relay && kv ? makeGasBoard({ kv, relay, chainId: 1, funded: (o) => gasPayerFunded(env, o) }) : null;
 };
+// Whether a gas order's payer holds what it spends: amountIn of tokenIn (plus the fee when the fee is paid in tokenIn) and the fee in feeToken
+// otherwise. null when a balance could not be read. The allowance is not read: a permit in the order itself may grant it.
+async function gasPayerFunded(env, o) {
+  const need = new Map();
+  const add = (t, v) => { const k = String(t).toLowerCase(); need.set(k, (need.get(k) || 0n) + BigInt(v)); };
+  add(o.tokenIn, o.amountIn);
+  if (BigInt(o.fee) !== 0n) add(o.feeToken, o.fee);
+  const who = String(o.payer).slice(2).toLowerCase().padStart(64, '0');
+  for (const [token, amount] of need) {
+    const r = await shopRead(env, 'eth_call', [{ to: token, data: '0x' + SHOP_SEL.balanceOf + who }, 'latest']);
+    if (!r || !/^0x[0-9a-fA-F]{64}$/.test(r)) return null;
+    if (BigInt(r) < amount) return false;
+  }
+  return true;
+}
 async function gasOrderUsed(env, payer, nonce) {
   const data = '0x' + GAS_USED_SEL + payer.slice(2).toLowerCase().padStart(64, '0') + BigInt(nonce).toString(16).padStart(64, '0');
   for (const rpc of [env.CONFIDENTIAL_SIM_RPC, 'https://mainnet.gateway.tenderly.co', ..._TETH_ETH_RPCS.mainnet].filter(Boolean)) {
@@ -4603,8 +4618,19 @@ async function handleGasRelay(req, env, url, cors) {
 // relay fills it (or refunds it) and an order leaves only when the chain shows its box empty. Off until SHOP_ADDR names the deployed shop.
 const shopBoard = (env) => {
   const kv = env.CONFIDENTIAL_KV || env.REGISTRY_KV, shop = /^0x[0-9a-fA-F]{40}$/.test(String(env.SHOP_ADDR || '')) ? env.SHOP_ADDR : null;
-  return shop && kv ? makeShopBoard({ kv, shop, chainId: 1 }) : null;
+  return shop && kv ? makeShopBoard({ kv, shop, chainId: 1, contractSig: (seller, id, sig) => shopSellerContractSig(env, seller, id, sig) }) : null;
 };
+// A seller contract's ERC-1271 answer for a listing id (isValidSignature(bytes32,bytes) returning its own selector): true or false, null when no node answered.
+// A seller with no code answers nothing, which is false here.
+async function shopSellerContractSig(env, seller, id, sig) {
+  const b = String(sig).replace(/^0x/, '').toLowerCase(), w = (n) => n.toString(16).padStart(64, '0');
+  const data = '0x1626ba7e' + id.replace(/^0x/, '') + w(64) + w(b.length / 2) + b.padEnd(Math.ceil(b.length / 64) * 64, '0');
+  const code = await shopRead(env, 'eth_getCode', [seller, 'latest']);
+  if (code == null) return null;
+  if (code === '0x' || code === '0x0') return false;
+  const r = await shopRead(env, 'eth_call', [{ to: seller, data }, 'latest']);
+  return typeof r === 'string' && r.length >= 66 && r.slice(2, 10).toLowerCase() === '1626ba7e';
+}
 const SHOP_SEL = { boxOf: '91c4e808', done: '388a3cf5', balanceOf: '70a08231' };
 const SHOP_TAC = '0xa1313eb9f3a445606d9583bcac3ebeb56a858279';
 async function shopRead(env, method, params) {
@@ -4689,8 +4715,9 @@ async function handleNftHoldings(req, env, url, cors) {
   if (!h) return jsonResponse({ ok: false, error: 'the holdings are still being read; try again in a few minutes' }, 503, nostore);
   // made right against the chain (a wallet that just received a card, or one the index missed, must not look empty): worker/src/nft-reconcile.js
   let out = { ...h, stale: false };
-  try { out = await reconcileHoldings({ rpc: (m, p) => nftRpcAny(env, m, p), sets: NFT_SETS, owner, h }); } catch (e) { out = { ...h, stale: true }; console.log(`nft reconcile ${owner}: ${e.message}`); }
-  if (out.stale) console.log(`nft holdings stale for ${owner}`);
+  // the log names no wallet: a line with an address and the request's time would tie that wallet to the client that asked
+  try { out = await reconcileHoldings({ rpc: (m, p) => nftRpcAny(env, m, p), sets: NFT_SETS, owner, h }); } catch (e) { out = { ...h, stale: true }; console.log(`nft reconcile failed: ${String(e?.message || e).replace(/0x[0-9a-fA-F]{40}/g, '0x…')}`); }
+  if (out.stale) console.log('nft holdings stale');
   return jsonResponse({ ok: true, owner, ...out }, 200, nostore);
 }
 // GET /nft/history?c=&id= -> one card's transfers, oldest first (worker/src/nft-history.js); only the collections the shop supports.
@@ -5129,7 +5156,15 @@ export function queueSender(ip) {
   const a = String(ip || '').trim().toLowerCase().replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/, '');
   if (!a || a === 'anon') return null;
   const v4 = /^(\d+)\.(\d+)\.(\d+)\.\d+$/.exec(a);
-  return (v4 ? `${v4[1]}.${v4[2]}.${v4[3]}.0/24` : a).slice(0, 64);
+  if (v4) return `${v4[1]}.${v4[2]}.${v4[3]}.0/24`;
+  // an IPv6 address (or a /64 the server already made of one) by its first four groups, so every address in one /64 is one sender here too
+  const v6 = a.replace(/\/\d+$/, '').replace(/%.*$/, '');
+  if (v6.includes(':') && /^[0-9a-f:]+$/.test(v6) && (v6.match(/::/g) || []).length <= 1) {
+    const [h, t = ''] = v6.split('::'), head = h ? h.split(':') : [], tail = t ? t.split(':') : [];
+    const full = v6.includes('::') ? [...head, ...Array(Math.max(0, 8 - head.length - tail.length)).fill('0'), ...tail] : head;
+    if (full.length >= 4 && full.slice(0, 4).every((x) => /^[0-9a-f]{1,4}$/.test(x))) return `${full.slice(0, 4).map((x) => x.replace(/^0+(?=.)/, '')).join(':')}::/64`;
+  }
+  return a.slice(0, 64);
 }
 // What a job keeps of its sender: the same grouping, as a keyed hash instead of the network itself (a mint's own key is not an address and stays).
 export const senderKey = (env, s) => (!s || /^armed:/.test(s) ? s : 'n:' + ipBucket(env, s));
@@ -11269,6 +11304,37 @@ function magicMatches(bytes, mime) {
   return false;
 }
 
+// What every client together may pin in a day (PIN_DAILY_GLOBAL pins, PIN_DAILY_GLOBAL_BYTES bytes), beside each client's own DAILY_LIMIT: the pin account
+// is one budget. Taken just before a pin, so a request refused for its own reasons spends none of it. → a 429 response, or null when the pin may go on.
+async function pinGlobalGate(env, cors, bytes) {
+  const m = await globalMeter(env, cors, 'pin-all', 60, 60000);
+  if (m) return m;
+  const key = `pin-all:${new Date().toISOString().slice(0, 10)}`;
+  return withKvKeyLock(key, async () => {
+    let c; try { c = JSON.parse((await env.UPLOAD_KV.get(key)) || 'null'); } catch { c = null; }
+    if (!c || typeof c.n !== 'number' || typeof c.b !== 'number') c = { n: 0, b: 0 };
+    const maxN = safeInt(env.PIN_DAILY_GLOBAL, 500, { min: 0 }), maxB = safeInt(env.PIN_DAILY_GLOBAL_BYTES, 1024 * 1024 * 1024, { min: 0 });
+    if (c.n + 1 > maxN || c.b + bytes > maxB) {
+      if (!c.full) { c.full = true; console.warn(`pin: the day's shared pin budget is spent (${c.n} pins, ${c.b} bytes)`); await env.UPLOAD_KV.put(key, JSON.stringify(c), { expirationTtl: 90000 }); }
+      return jsonResponse({ error: 'daily upload limit reached' }, 429, cors);
+    }
+    c.n += 1; c.b += bytes;
+    await env.UPLOAD_KV.put(key, JSON.stringify(c), { expirationTtl: 90000 });
+    return null;
+  });
+}
+// A snarkjs Groth16 verifying key as snarkjs writes it, rebuilt from its own fields only (in the order they came, so a clean key pins to the same CID):
+// every curve point a list of decimal field elements. null when it is not one.
+const SNARKJS_VK_KEYS = new Set(['protocol', 'curve', 'nPublic', 'vk_alpha_1', 'vk_beta_2', 'vk_gamma_2', 'vk_delta_2', 'vk_alphabeta_12', 'IC']);
+function snarkjsVk(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const nums = (x, depth) => Array.isArray(x) && x.length > 0 && x.length <= 4096 && x.every((y) => (depth > 1 ? nums(y, depth - 1) : typeof y === 'string' && /^\d{1,78}$/.test(y)));
+  const depth = { vk_alpha_1: 1, vk_beta_2: 2, vk_gamma_2: 2, vk_delta_2: 2, vk_alphabeta_12: 3, IC: 2 };
+  for (const [k, d] of Object.entries(depth)) if (v[k] !== undefined && !nums(v[k], d)) return null;
+  if (v.nPublic !== undefined && !(Number.isInteger(v.nPublic) && v.nPublic >= 0 && v.nPublic < 4096)) return null;
+  return Object.fromEntries(Object.entries(v).filter(([k]) => SNARKJS_VK_KEYS.has(k)));
+}
+
 async function handlePin(req, env, cors) {
   if (!env.PINATA_JWT && !_filebaseConfigured(env)) {
     return jsonResponse({ error: 'server not configured (no pin provider)' }, 500, cors);
@@ -11303,6 +11369,7 @@ async function handlePin(req, env, cors) {
     return jsonResponse({ error: 'file content does not match declared mime' }, 415, cors);
   }
 
+  { const g = await pinGlobalGate(env, cors, bytes.length); if (g) return g; }
   let pinned;
   try { pinned = await _pinFileToIpfs(env, bytes, file.type, 'tacit'); }
   catch (e) { return jsonResponse({ error: e.msg || 'pin failed' }, e.status || 502, cors); }
@@ -13744,13 +13811,17 @@ async function handlePinMixerVk(req, env, cors) {
   if (!Array.isArray(body.IC) || body.IC.length < 2) {
     return jsonResponse({ error: 'IC must be array length >= 2' }, 400, cors);
   }
+  // only the verifying key's own fields are pinned
+  const vk = snarkjsVk(body);
+  if (!vk) return jsonResponse({ error: 'not a snarkjs verifying key' }, 400, cors);
 
-  const json = JSON.stringify(body);
+  const json = JSON.stringify(vk);
   if (json.length > 32 * 1024) {
     return jsonResponse({ error: 'vk exceeds 32 KB' }, 413, cors);
   }
 
   const jsonBytes = new TextEncoder().encode(json);
+  { const g = await pinGlobalGate(env, cors, jsonBytes.length); if (g) return g; }
   let pinned;
   try { pinned = await _pinFileToIpfs(env, jsonBytes, 'application/json', 'tacit-mixer-vk'); }
   catch (e) { return jsonResponse({ error: e.msg || 'pin failed' }, e.status || 502, cors); }
@@ -13817,9 +13888,12 @@ async function handlePinAmmVk(req, env, cors) {
     if (!Array.isArray(sub.IC) || sub.IC.length < 2) {
       return jsonResponse({ error: `${key}.IC must be array length >= 2` }, 400, cors);
     }
+    if (!snarkjsVk(sub)) return jsonResponse({ error: `${key} is not a snarkjs verifying key` }, 400, cors);
   }
+  // only the wrapper's own fields and each key's own fields are pinned, in the order they came
+  const wrapper = Object.fromEntries(Object.entries(body).filter(([k]) => ['schema', 'lp_add', 'lp_remove', 'swap_batch'].includes(k)).map(([k, v]) => [k, k === 'schema' ? v : snarkjsVk(v)]));
 
-  const json = JSON.stringify(body);
+  const json = JSON.stringify(wrapper);
   // Three vks of similar size to mixer (~10–30 KB each) plus wrapper —
   // cap at 256 KB to leave headroom but reject anything wildly malformed.
   if (json.length > 256 * 1024) {
@@ -13827,6 +13901,7 @@ async function handlePinAmmVk(req, env, cors) {
   }
 
   const jsonBytes = new TextEncoder().encode(json);
+  { const g = await pinGlobalGate(env, cors, jsonBytes.length); if (g) return g; }
   let pinned;
   try { pinned = await _pinFileToIpfs(env, jsonBytes, 'application/json', 'tacit-amm-vk'); }
   catch (e) { return jsonResponse({ error: e.msg || 'pin failed' }, e.status || 502, cors); }
@@ -13888,6 +13963,7 @@ async function handlePinJson(req, env, cors) {
   }
 
   const jsonBytes = new TextEncoder().encode(json);
+  { const g = await pinGlobalGate(env, cors, jsonBytes.length); if (g) return g; }
   let pinned;
   try { pinned = await _pinFileToIpfs(env, jsonBytes, 'application/json', 'tacit-meta'); }
   catch (e) { return jsonResponse({ error: e.msg || 'pin failed' }, e.status || 502, cors); }
@@ -14137,6 +14213,7 @@ async function handlePinAirdropSnapshot(req, env, cors) {
   }
 
   const jsonBytes = new TextEncoder().encode(json);
+  { const g = await pinGlobalGate(env, cors, jsonBytes.length); if (g) return g; }
   let pinned;
   try { pinned = await _pinFileToIpfs(env, jsonBytes, 'application/json', `tacit-airdrop-${body.merkle_root.slice(0, 12)}`); }
   catch (e) { return jsonResponse({ error: e.msg || 'pin failed' }, e.status || 502, cors); }

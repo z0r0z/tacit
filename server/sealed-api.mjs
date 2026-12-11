@@ -7,7 +7,7 @@
 // senderToken), and the API counts the envelope under an address made from that token: the same network is one sender for a day, nothing in it is an address, and a caller cannot
 // be followed from one day to the next. A token is believed only from a listed forwarder; anyone else is counted under the address they came from.
 //
-// Only what a page asks of the relay is carried: its quote, its status and its list of open jobs, a job's submission and landing, a bridge mint's arming. What the relay's own services call
+// Only what a page asks of the relay is carried: its quote, its status and its list of open jobs, a job's submission, landing and cancelling, a bridge mint's arming, a governance vote or proposal. What the relay's own services call
 // (the job queue, acknowledgements, refresh) is not reachable this way.
 import { randomBytes } from 'node:crypto';
 import { Writable } from 'node:stream';
@@ -16,11 +16,12 @@ import { clientIpFrom } from './harness.mjs';
 
 export const API_CARRIED = [
   ['GET', /^\/confidential\/(status|quote|relay|open|index|armed)$/],
-  ['POST', /^\/confidential\/(submit|landed|arm)$/],
+  ['POST', /^\/confidential\/(submit|landed|arm|cancel)$/],
   ['POST', /^\/prover\/pool\/hold$/],
   ['POST', /^\/shop\/order$/],
   ['POST', /^\/take-presig$/],          // a pre-signed take (dapp/take-presig.js), posted where the API sees the forwarder, not the poster
   ['GET', /^\/prover\/board$/],          // which prover machine takes sealed work, asked at the moment of a private buy          // a private buy's order (dapp/shop/cards-private.js): the API sees the forwarder, not the buyer
+  ['POST', /^\/governance\/(proposal\/[0-9a-f]{64}\/vote|proposals)$/],   // a vote or a proposal that carries a weight proof (note nullifiers, a Tacit key): the API sees the forwarder, not the voter
 ];
 const TOKEN = /^[0-9a-f]{12}$/;
 const NOSTR_ROAD = '127.0.0.9';   // what evm-pool-keeper-nostr.js reports as the address of every envelope it carries
