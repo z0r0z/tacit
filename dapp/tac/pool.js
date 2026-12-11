@@ -230,12 +230,22 @@ export function makeTacPool(ctx) {
     paintBalances();
     ctx.changed?.();
   }
-  async function refreshAll() {
-    if (!unlocked()) return;
-    await loadSecret();
-    paintBalances();
-    await Promise.all([loadPublic(), loadShielded()]);
-    await recoverExits().catch(() => {});
+  let refreshing = null;
+  function refreshAll() {
+    if (!unlocked()) return Promise.resolve();
+    const key = ctx.key().pubHex;
+    if (refreshing?.key === key) return refreshing.promise;
+    const run = { key, promise: null };
+    refreshing = run;
+    run.promise = (async () => {
+      await loadSecret();
+      if (ctx.key()?.pubHex !== key) return;
+      paintBalances();
+      await Promise.all([loadPublic(), loadShielded()]);
+      if (ctx.key()?.pubHex !== key) return;
+      await recoverExits().catch(() => {});
+    })().finally(() => { if (refreshing === run) refreshing = null; });
+    return run.promise;
   }
   async function recoverExits() {
     if (!unlocked() || !wallet() || !shielded.notes) return;
