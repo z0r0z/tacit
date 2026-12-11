@@ -8,6 +8,7 @@
 
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { register } from 'node:module';
 import { secp, sha256, keccak_256, hexToBytes, bytesToHex } from '../../dapp/vendor/tacit-deps.min.js';
 import { makeBtcShieldedPool } from '../../dapp/btc-shielded-pool.js';
 import { HALO2_PROOF_LEN } from '../../dapp/btc-pool-halo2-prover.js';
@@ -49,6 +50,15 @@ const server = createServer(R.r.wrap((req, res) => { res.writeHead(404); res.end
 server.keepAliveTimeout = 0;
 await new Promise((ok) => server.listen(0, ok));
 globalThis.__TACIT_BTC_POOL_RELAY_MAINNET__ = `http://127.0.0.1:${server.address().port}`;
+// Serve the page's root-relative route import from dapp/ in Node. Without it
+// secret.js refuses the quote before it can reach the loopback relayer.
+register('data:text/javascript,' + encodeURIComponent(`
+  const root = ${JSON.stringify(new URL('../../dapp/', import.meta.url).href)};
+  export function resolve(spec, ctx, next) {
+    if (spec.split('?')[0] === '/private-route.js') return next(root + spec.slice(1), ctx);
+    return next(spec, ctx);
+  }
+`));
 const secret = await import('../../dapp/sats/secret.js');
 const { pool } = secret;
 globalThis.setTimeout = (fn, ms, ...a) => realTimeout(fn, 0, ...a);       // the page's polling, at once
