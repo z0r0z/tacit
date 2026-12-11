@@ -212,10 +212,14 @@ if (WORKER_BASE) {
       }
       log('info', 'treasury matches announcement issuer', { issuer_pubkey: announced });
     } else if (annResp.status === 404) {
-      // No announcement yet (private drop, or operator forgot to publish).
-      // The dapp won't surface this in discover, and the signed-DELETE
-      // requires an announcement, so we refuse to start.
-      log('error', 'no announcement found for this root — publish first, then re-start the daemon', {
+      // The record may never have been published, or KV may have expired it.
+      // Paid stamps and signed-DELETE require the issuer record either way.
+      log('error', 'no announcement found for this root — publish or renew it with the original issuer key, then re-start the daemon', {
+        root: drop.merkle_root_hex,
+      });
+      process.exit(1);
+    } else if (annResp.status === 410) {
+      log('error', 'drop announcement expired — renew it with the original issuer key, then re-start the daemon', {
         root: drop.merkle_root_hex,
       });
       process.exit(1);

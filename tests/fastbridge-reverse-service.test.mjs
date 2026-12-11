@@ -23,7 +23,7 @@ const strip = (h) => String(h).replace(/^0x/, '').toLowerCase();
 const SEND = 3000n;                                   // what the user sends; the provider keeps 30 bps and 200 of it: 209, so the user takes 2,791
 
 // The provider (a service over a Bitcoin note of 5,000), a user (private TAC of exactly what it sends), and each side's records.
-function world({ funded = true, maxOpen = 2, maxLocked = null, confs = 1, notes = 1, cfg = {} } = {}) {
+function world({ funded = true, maxOpen = 2, maxLocked = null, confs = 1, notes = 1, cfg = {}, wrap = null } = {}) {
   const clock = makeClock(), btc = makeBitcoinSim(clock), evm = makeEvmSim(clock), kit = tacitKit(tacit);
   const wallet = (name) => makeBtcWallet({ priv: bigintToBytes32(scalar(name + '/btc-wallet')), hrp: 'tb', fetchUtxos: async () => [], broadcastTx: async () => { throw new Error('offline'); }, fetchFeeRate: async () => 3 });
   const uW = wallet('user'), lW = wallet('lp'), uKeys = partyKeys('user'), lKeys = partyKeys('lp');
@@ -54,9 +54,9 @@ function world({ funded = true, maxOpen = 2, maxLocked = null, confs = 1, notes 
   });
   w.service = w.makeService();
   w.call = async (method, path, body, client) => { const r = await w.service.handle({ method, path, body, ...(client ? { client } : {}) }); return { status: r.status, body: r.body }; };
-  w.lp = makeReverseCounter(w.call);
-  w.quoteStore = memStore();
-  w.client = makeReverseClient({ lp: w.lp, btc: uBtc, evm: uElEvm, store: memStore(), quoteStore: w.quoteStore, seed: uKeys.seed, now: clock.now, policy: { startGraceSecs: 6 * 3600 } });
+  w.lp = makeReverseCounter(wrap ? wrap(w.call) : w.call);
+  w.quoteStore = memStore(); w.userStore = memStore();
+  w.client = makeReverseClient({ lp: w.lp, btc: uBtc, evm: uElEvm, store: w.userStore, quoteStore: w.quoteStore, seed: uKeys.seed, now: clock.now, policy: { startGraceSecs: 6 * 3600 } });
   let ticks = 0;
   w.step = async () => { await w.service.tick(); await w.client.pump(); evm.process(); };
   w.run = async (until, max = 2000) => {
@@ -326,6 +326,59 @@ test('a read of its notes that fails is remembered for ten seconds, so a stream 
   await svc2.start();
   assert.equal((await svc2.handle({ method: 'GET', path: '/reverse/info' })).body.available, '5215', 'start() forgets the failure');
   assert.ok(n > afterFail); assert.ok(qa.id);
+});
+
+// A provider's transport whose answer to the user's pool offer is a no, after the real service has read it
+const refusesOffer =(call) => async (method, path, body, client) => {
+  const r = await call(method, path, body, client);
+  return method === 'POST' && /\/evm-offer$/.test(path) ? { status: 200, body: { ok: false, retry: false, why: 'no' } } : r;
+};
+
+test('the user keeps its pool offer before it sends it: a send that ends in a no still leaves it able to read t and take its Bitcoin', async () => {
+  const w = world({ wrap: refusesOffer });
+  const qt = await w.client.quote(SEND);
+  const { swapId } = await w.client.start({ quote: qt });
+  let refused = false;
+  try {
+    await w.run(async () => {
+      const u = (await w.userStore.list())[0];
+      if (u && u.lastError && /did not take the pool offer/.test(u.lastError)) refused = true;
+      const l = await w.lpSwap();
+      return l && l.phase === 'done' && u && u.phase === 'done';
+    });
+  } catch (e) {
+    const u = (await w.userStore.list())[0], l = await w.lpSwap();
+    throw new Error(`${e.message}: the user's swap is ${u && u.phase} (${u && (u.why || u.lastError)}), the provider's is ${l && l.phase}, lock spent: ${w.evm.lockSpent.size}`);
+  }
+  assert.ok(refused, 'the provider did refuse the offer to the user');
+  const user = await w.userSwap();
+  assert.ok(user.takeTxid, 'the user took the Bitcoin lock');
+  assert.ok(await w.btc.resolveNote(user.takeTxid, 0), 'the user\'s Bitcoin note is valid, by the real note validator');
+  assert.equal((await w.lpSwap()).id, swapId);
+  assert.equal(w.evm.lockSpent.size, 1, 'the provider claimed the user\'s lock');
+  const kept = (await w.userStore.list())[0];
+  assert.ok(kept.evmOffer && kept.evmOffer.presign, 'the offer is kept in the record');
+  assert.ok(w.clock.now() < kept.deadline, 'the claim was read before the lock\'s deadline, not after it');
+});
+
+test('a swap stored without its offer is read for t again from the key, and the Bitcoin is taken', async () => {
+  const w = world({ wrap: refusesOffer });
+  const qt = await w.client.quote(SEND);
+  await w.client.start({ quote: qt });
+  // the user's page runs until its lock is in the pool and the offer was refused; then it is closed while the provider claims
+  const refusedOnce = async () => { const u = (await w.userStore.list())[0]; return !!(u && u.lock && u.lastError && /did not take the pool offer/.test(u.lastError)); };
+  await w.run(refusedOnce);
+  for (let i = 0; i < 40 && w.evm.lockSpent.size === 0; i++) { await w.service.tick(); w.evm.process(); w.clock.advance(60); }
+  assert.equal(w.evm.lockSpent.size, 1, 'the provider claimed while the user\'s page was closed');
+  // what an earlier version had stored by then: the lock's deadline passed, no offer kept
+  w.clock.advance(5 * 3600);
+  const rec = (await w.userStore.list())[0];
+  const { evmOffer, ...older } = rec;
+  await w.userStore.put({ ...older, phase: 'offered', noOffer: true });
+  await w.run(async () => { const u = (await w.userStore.list())[0]; return u && u.phase === 'done'; }, 400);
+  const user = await w.userSwap();
+  assert.ok(user.takeTxid, 'the user took the Bitcoin lock');
+  assert.ok(await w.btc.resolveNote(user.takeTxid, 0), 'and the note is valid');
 });
 
 const ONLY = process.env.ONLY ? new RegExp(process.env.ONLY) : null;

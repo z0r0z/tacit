@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Tacit app icon</title>
+  <rect width="64" height="64" rx="16" fill="#0a0a0a"/>
+  <rect x="6" y="6" width="52" height="52" rx="11" fill="none" stroke="#f4efe6" stroke-width="5"/>
+  <g transform="scale(2)" fill="none" stroke="#f7931a" stroke-linecap="round">
+    <path d="M17.5 7L13 22.5Q13 25 18 24" stroke-width="2.8" stroke-linejoin="round"/>
+    <path d="M10 11L21 11" stroke-width="2.4"/>
+  </g>
+</svg>

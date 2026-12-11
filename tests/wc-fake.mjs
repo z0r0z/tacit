@@ -12,7 +12,7 @@
 export const WC_FAKE_BUNDLE = `
 const ACCOUNT = window.__WC_ACCOUNT || '0x1234567890abcdef1234567890abcdef12345678';
 const KEY = 'fake-wc-session';
-export const qrcode = () => ({ addData() {}, make() {}, createSvgTag: () => '<svg viewBox="0 0 8 8"><rect width="8" height="8"/></svg>' });
+export const qrcode = () => ({ addData() {}, make() {}, getModuleCount: () => 73, createSvgTag: () => '<svg viewBox="0 0 8 8"><rect width="8" height="8"/></svg>' });
 export const EthereumProvider = {
   async init(opts) {
     const w = (window.__wcfake ||= { inits: 0, pairs: 0, cancelled: 0, disconnected: 0, requests: [], approve: null, reject: null, chain: 1, peerName: 'Test Phone Wallet', approveChains: null, opts: null });

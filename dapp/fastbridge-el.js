@@ -185,8 +185,23 @@ export function makeEthereumLocker(ctx) {
     return { T, rEvmLock: X.evmLockBlinding({ seed, swapId: sidOf(rec), T }) };
   };
 
+  // The pool offer this swap's lock makes, built from the key and the record: its nonce comes from the lock itself, so it is the same offer whenever it is built
+  async function offerOf(rec) {
+    const { T, rEvmLock } = secretsOf(rec);
+    const refund = await evm.refundKey(rec.id);
+    return X.makeEvmOffer({
+      asset: rec.offer.evm.asset, amount: BigInt(rec.offer.evm.amount), rEvmLock, T, deadline: rec.deadline,
+      recipient: rec.offer.evm.recipient, locker: hx(refund.xonly), rOut: BigInt('0x' + strip(rec.offer.evm.rOut)),
+    });
+  }
+
   async function readLock(rec) {
-    const sTilde = rec.evmOffer ? BigInt('0x' + strip(rec.evmOffer.presign.sTilde)) : null;
+    // (a record with no offer kept has it built again from the key)
+    let kept = rec.evmOffer;
+    if (!kept && rec.lock && rec.deadline != null) {
+      try { const built = await offerOf(rec); if (strip(built.lockLeaf) === strip(rec.lock.lockLeaf)) kept = built; } catch { kept = null; }
+    }
+    const sTilde = kept ? BigInt('0x' + strip(kept.presign.sTilde)) : null;
     const T = secretsOf(rec).T;
     const tOf = (z) => { const t = adaptor.evmKernelExtract(sTilde, BigInt(z)); return t !== 0n && adaptor.adaptorPoint(t).equals(T) ? t : null; };
     // `check`: a kernel read from anything but the pool's own record of the settle is taken only if it opens this swap
@@ -425,14 +440,19 @@ export function makeEthereumLocker(ctx) {
         return rec;
       }
       case 'locked': {
-        const { T, rEvmLock } = secretsOf(rec);
-        const refund = await evm.refundKey(rec.id);
-        const evmOffer = X.makeEvmOffer({
-          asset: rec.offer.evm.asset, amount: BigInt(rec.offer.evm.amount), rEvmLock, T, deadline: rec.deadline,
-          recipient: rec.offer.evm.recipient, locker: hx(refund.xonly), rOut: BigInt('0x' + strip(rec.offer.evm.rOut)),
-        });
+        const evmOffer = await offerOf(rec);
         if (strip(evmOffer.lockLeaf) !== strip(rec.lock.lockLeaf)) return save(rec, { phase: 'aborted', why: 'the offer and the lock disagree' });
-        await counter.publishEvmOffer(rec.id, evmOffer);
+        // kept before it is sent, so the record does not depend on how the send ends
+        if (!rec.evmOffer) await save(rec, { evmOffer });
+        try { await counter.publishEvmOffer(rec.id, evmOffer); } catch (e) {
+          // (a send that did not end well is followed by a look at the lock, so a claim is read when it lands and not once the deadline has passed)
+          if (!waiting(rec)) {
+            let r = null;
+            try { r = await readLock(rec); } catch (q) { if (!(q && q.quorum)) throw q; }
+            if (r && (r.t || r.lost)) return afterRead(rec, r);
+          }
+          throw e;
+        }
         return protect(await save(rec, { phase: 'offered', evmOffer }));
       }
       case 'offered': {

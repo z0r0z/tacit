@@ -53,7 +53,9 @@
 //
 // The prover client and the proving key are built once: the cost of a proof on a warm GPU is the proof, not the start-up.
 
+mod delivery;
 mod helpdesk;
+use delivery::{BeforeClaim, VoucherDelivery};
 mod salt;
 use std::time::{Duration, Instant};
 
@@ -342,13 +344,14 @@ fn main() {
             }
         });
     }
+    let mut delivery = VoucherDelivery::default();
     // A pool lease left from before a restart is proved first: letting it run out would count against this place for the day.
     if pool_on {
         let fresh = std::fs::metadata(&pool_lease_file).ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).map_or(false, |a| a < Duration::from_secs(40 * 60));
         match std::fs::read(&pool_lease_file).ok().and_then(|b| serde_json::from_slice::<PoolLease>(&b).ok()) {
             Some(l) if fresh => {
                 println!("[{name}] pool wrap {} was in hand before the restart: proving it", &l.id[..l.id.len().min(12)]);
-                match pool_prove(&agent, &base, &l, &pool_lease_file, &job_since, |stdin| {
+                match pool_prove(&mut delivery, &agent, &base, &l, &pool_lease_file, &job_since, |stdin| {
                     let p = client.prove(&pk, stdin).groth16().cycle_limit(512_000_000).run().map_err(|e| format!("groth16 proof failed: {e}"))?;
                     Ok((p.public_values.as_slice().to_vec(), p.bytes()))
                 }) {
@@ -364,16 +367,19 @@ fn main() {
         }
     }
     loop {
-        if std::path::Path::new(&pause_flag).exists() {
-            if quiet % 30 == 0 { println!("[{name}] paused ({pause_flag} exists): not taking jobs"); }
-            quiet += 1;
-            std::thread::sleep(Duration::from_secs(2));
-            continue;
-        }
-        if reload_due() {
-            let _ = std::fs::remove_file(&reload_flag);
-            println!("[{name}] reload asked for; exiting between jobs");
-            return;
+        match delivery.before_claim(std::path::Path::new(&pause_flag).exists(), reload_due()) {
+            BeforeClaim::Pause => {
+                if quiet % 30 == 0 { println!("[{name}] paused ({pause_flag} exists): not taking jobs"); }
+                quiet += 1;
+                std::thread::sleep(Duration::from_secs(2));
+                continue;
+            }
+            BeforeClaim::Reload => {
+                let _ = std::fs::remove_file(&reload_flag);
+                println!("[{name}] reload asked for; exiting between jobs");
+                return;
+            }
+            BeforeClaim::Poll => {}
         }
         let eth_claims = eth_on && !matches!(eth_key, Some(Err(_)));
         let btc_claims = btc_on && !matches!(btc_key, Some(Err(_)));
@@ -401,28 +407,29 @@ fn main() {
         let job = match claimed {
             Ok(Claim { job: Some(j) }) => j,
             Ok(Claim { job: None }) => {
-                if std::path::Path::new(&recycle_flag).exists() {
+                if !delivery.pending() && std::path::Path::new(&recycle_flag).exists() {
                     let _ = std::fs::remove_file(&recycle_flag);
                     println!("[{name}] the GPU server's Groth16 step has slowed and nothing is waiting; exiting so the loop starts a fresh worker and GPU server");
                     std::process::exit(4);
                 }
-                if jobs_done >= jobs_per_server {
+                if !delivery.pending() && jobs_done >= jobs_per_server {
                     println!("[{name}] {jobs_done} jobs on this GPU server and nothing waiting; exiting so the loop starts a fresh worker and GPU server");
                     std::process::exit(4);
                 }
                 while pool_hour.front().map_or(false, |t| t.elapsed() >= Duration::from_secs(3600)) { pool_hour.pop_front(); }
                 let today = now_secs() / 86_400;
-                if pool_on && pool_rest_day != Some(today) && board_last.elapsed() >= pool_idle && pool_hour.len() < pool_max_hour && pool_last.map_or(true, |t| t.elapsed() >= pool_every) {
-                    pool_last = Some(Instant::now());
-                    match pool_lease(&agent, &base, &auth, community.as_deref(), pool_min_age_ms) {
+                if pool_on && !delivery.pending() && board_last.elapsed() >= pool_idle && pool_hour.len() < pool_max_hour && pool_last.map_or(true, |t| t.elapsed() >= pool_every) {
+                    let lease = poll_voucher(&mut pool_rest_day, today, !pool_unpaid && community.is_some(), || {
+                        pool_last = Some(Instant::now());
+                        pool_lease(&agent, &base, &auth, community.as_deref(), pool_min_age_ms)
+                    });
+                    match lease {
                         Leased::Job(l) => {
-                            // past the day's paid proofs the pool pays the address nothing: the one leased is proved, then no more today
-                            if community.is_some() && l.points <= 0 && !pool_unpaid {
-                                pool_rest_day = Some(today);
+                            if pool_rest_day == Some(today) {
                                 println!("[{name}] the pool pays this address nothing more today: proving the wrap in hand, then none until 00:00 UTC");
                             }
                             let hold = helpdesk::hold();   // the review model gives the GPU back before the proof starts
-                            let outcome = pool_prove(&agent, &base, &l, &pool_lease_file, &job_since, |stdin| {
+                            let outcome = pool_prove(&mut delivery, &agent, &base, &l, &pool_lease_file, &job_since, |stdin| {
                                 let p = client.prove(&pk, stdin).groth16().cycle_limit(512_000_000).run().map_err(|e| format!("groth16 proof failed: {e}"))?;
                                 Ok((p.public_values.as_slice().to_vec(), p.bytes()))
                             });
@@ -445,7 +452,6 @@ fn main() {
                             continue;
                         }
                         Leased::DoneForToday(why) => {
-                            pool_rest_day = Some(today);
                             println!("[{name}] the pool leases nothing more here today: {why}");
                         }
                         Leased::Nothing => {}
@@ -453,7 +459,7 @@ fn main() {
                 }
                 // nothing to prove for a while: the GPU goes to the help desk's model for a spell (the loop around the worker lets the prover go)
                 if let Some(flag) = review_flag.as_ref() {
-                    if last_proof.elapsed() >= review_after && std::fs::write(flag, b"").is_ok() {
+                    if !delivery.pending() && last_proof.elapsed() >= review_after && std::fs::write(flag, b"").is_ok() {
                         println!("[{name}] no proof for {} min: a review spell on this GPU, back to proofs after it or when the pool has work", review_after.as_secs() / 60);
                         std::process::exit(5);
                     }
@@ -563,7 +569,7 @@ fn main() {
         jobs_done += 1;
         // A Bitcoin-state batch is slow by its nature, not a sign of a slowing server: it leaves the count as it was.
         if !is_btc { slow_in_a_row = if outcome.is_ok() && t.elapsed().as_secs_f64() > slow_secs { slow_in_a_row + 1 } else { 0 }; }
-        if std::path::Path::new(&recycle_flag).exists() {
+        if !delivery.pending() && std::path::Path::new(&recycle_flag).exists() {
             let from = *recycle_from.get_or_insert(jobs_done);
             if jobs_done - from >= recycle_max {
                 let _ = std::fs::remove_file(&recycle_flag);
@@ -571,7 +577,7 @@ fn main() {
                 std::process::exit(4);
             }
         }
-        if jobs_done >= 2 * jobs_per_server || slow_in_a_row >= 2 {
+        if !delivery.pending() && (jobs_done >= 2 * jobs_per_server || slow_in_a_row >= 2) {
             println!("[{name}] {}; exiting so the loop starts a fresh worker and GPU server", if slow_in_a_row >= 2 { format!("two proofs in a row took over {slow_secs} s") } else { format!("{jobs_done} jobs on this GPU server") });
             std::process::exit(4);
         }
@@ -730,6 +736,10 @@ struct PoolLease {
     stdin: String,
     #[serde(default)]
     points: i64,
+    #[serde(default, rename = "dailyCapReached")]
+    daily_cap_reached: bool,
+    #[serde(default, rename = "rewardsDisabled")]
+    rewards_disabled: bool,
 }
 
 enum Leased {
@@ -738,6 +748,29 @@ enum Leased {
     Nothing,
     // this place may lease nothing more today (403: proofs that did not pass, or leases let run out)
     DoneForToday(String),
+}
+
+// The reward on one voucher says nothing about the next one. The pool explicitly
+// signals disabled rewards, an exhausted address cap, or a daily lease denial.
+fn poll_voucher(rest_day: &mut Option<u64>, today: u64, paid_only: bool, request: impl FnOnce() -> Leased) -> Leased {
+    if *rest_day == Some(today) {
+        return Leased::Nothing;
+    }
+    let lease = request();
+    if matches!(&lease, Leased::DoneForToday(_))
+        || matches!(&lease, Leased::Job(job) if paid_only && (job.daily_cap_reached || job.rewards_disabled))
+    {
+        *rest_day = Some(today);
+    }
+    lease
+}
+
+fn pool_forbidden(body: &str) -> Leased {
+    let response = serde_json::from_str::<serde_json::Value>(body).unwrap_or_default();
+    match response["code"].as_str() {
+        Some("struck_out" | "lapsed_out") => Leased::DoneForToday(body.chars().take(200).collect()),
+        _ => Leased::Nothing,
+    }
 }
 
 // A lease from the proof pool: a community worker asks as a miner, in its address's name; Tacit's own box with its token, for a job that
@@ -751,7 +784,7 @@ fn pool_lease(agent: &ureq::Agent, base: &str, auth: &str, miner: Option<&str>, 
     match r {
         Ok(r) if r.status() == 200 => r.into_json::<PoolLease>().map_or(Leased::Nothing, Leased::Job),
         Ok(_) => Leased::Nothing,
-        Err(ureq::Error::Status(403, r)) => Leased::DoneForToday(r.into_string().unwrap_or_default().chars().take(200).collect()),
+        Err(ureq::Error::Status(403, r)) => pool_forbidden(&r.into_string().unwrap_or_default()),
         Err(_) => Leased::Nothing,
     }
 }
@@ -759,6 +792,7 @@ fn pool_lease(agent: &ureq::Agent, base: &str, auth: &str, miner: Option<&str>, 
 // A leased pool job proved with `prove` and its proof (or why it could not be made) sent back, the lease kept in `file` until then.
 // → how long the proof took, or why it failed. The job watchdog sees it as a job.
 fn pool_prove(
+    delivery: &mut VoucherDelivery,
     agent: &ureq::Agent,
     base: &str,
     l: &PoolLease,
@@ -785,22 +819,65 @@ fn pool_prove(
         Ok((pv, proof)) => serde_json::json!({ "id": l.id, "lease": l.lease, "publicValues": format!("0x{}", hex::encode(pv)), "proof": format!("0x{}", hex::encode(proof)) }),
         Err(e) => serde_json::json!({ "id": l.id, "lease": l.lease, "error": e.chars().take(300).collect::<String>() }),
     };
-    // The API asks Ethereum's verifier before it keeps a proof; while no node answers (503), or this place has sent too many just now (429,
-    // after its Retry-After), the lease holds and the proof is sent again.
-    for _ in 0..6 {
-        match agent.post(&format!("{base}/prover/pool/submit")).send_json(body.clone()) {
-            Ok(_) => break,
-            Err(ureq::Error::Status(503, _)) | Err(ureq::Error::Transport(_)) => std::thread::sleep(Duration::from_secs(20)),
-            Err(ureq::Error::Status(429, r)) => {
-                let wait = r.header("Retry-After").and_then(|s| s.trim().parse().ok()).unwrap_or(20u64).clamp(1, 120);
-                std::thread::sleep(Duration::from_secs(wait));
-            }
-            Err(ureq::Error::Status(code, r)) => {
-                println!("pool job {}: not taken ({code}): {}", l.id, r.into_string().unwrap_or_default().chars().take(200).collect::<String>());
-                break;
+    // Keep proving-error reports synchronous before GPU recovery can exit.
+    delivery.submit(agent, base, body, file, outcome.is_ok());
+    outcome.map(|_| t.elapsed().as_secs_f64())
+}
+
+#[cfg(test)]
+mod voucher_tests {
+    use super::*;
+
+    fn job(fields: serde_json::Value) -> Leased {
+        let mut body = serde_json::json!({"id": "job", "lease": "token", "stdin": "", "points": 0});
+        body.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        Leased::Job(serde_json::from_value(body).unwrap())
+    }
+
+    #[test]
+    fn unpaid_voucher_then_paid_voucher_on_the_same_day() {
+        let mut rest = None;
+        let mut offers = [job(serde_json::json!({})), job(serde_json::json!({"points": 20}))].into_iter();
+        for expected in [0, 20] {
+            let lease = poll_voucher(&mut rest, 10, true, || offers.next().unwrap());
+            assert!(matches!(lease, Leased::Job(job) if job.points == expected));
+        }
+    }
+
+    #[test]
+    fn daily_denial_skips_requests_until_the_next_utc_day() {
+        for code in ["struck_out", "lapsed_out"] {
+            let mut rest = None;
+            let denial = serde_json::json!({"code": code}).to_string();
+            assert!(matches!(poll_voucher(&mut rest, 10, false, || pool_forbidden(&denial)), Leased::DoneForToday(_)));
+            assert!(matches!(poll_voucher(&mut rest, 10, false, || panic!("polled while denied")), Leased::Nothing));
+            assert!(matches!(poll_voucher(&mut rest, 11, false, || job(serde_json::json!({}))), Leased::Job(_)));
+        }
+    }
+
+    #[test]
+    fn disabled_rewards_finish_the_current_lease_and_respect_the_unpaid_override() {
+        for paid_only in [true, false] {
+            let mut rest = None;
+            let disabled = || job(serde_json::json!({"rewardsDisabled": true}));
+            assert!(matches!(poll_voucher(&mut rest, 10, paid_only, disabled), Leased::Job(_)));
+            if paid_only {
+                assert!(matches!(poll_voucher(&mut rest, 10, true, || panic!("polled while paused")), Leased::Nothing));
+                assert!(matches!(poll_voucher(&mut rest, 11, true, disabled), Leased::Job(_)));
+            } else {
+                assert!(matches!(poll_voucher(&mut rest, 10, false, disabled), Leased::Job(_)));
             }
         }
     }
-    let _ = std::fs::remove_file(file);
-    outcome.map(|_| t.elapsed().as_secs_f64())
+
+    #[test]
+    fn reward_cap_is_optional_and_an_unrecognized_403_does_not_pause() {
+        for paid_only in [true, false] {
+            let mut rest = None;
+            poll_voucher(&mut rest, 10, paid_only, || pool_forbidden("Forbidden"));
+            let lease = poll_voucher(&mut rest, 10, paid_only, || job(serde_json::json!({"dailyCapReached": true})));
+            assert!(matches!(lease, Leased::Job(_)));
+            assert_eq!(rest, paid_only.then_some(10));
+        }
+    }
 }
