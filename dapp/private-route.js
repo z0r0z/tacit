@@ -17,6 +17,9 @@ export const ROUTE = {
   rpc: { url: 'https://tacit-evm-pool-rpc.onrender.com', id: 'r', gateway: '033b728ecb1b4ff06af1eaf111c0efe54e2cccedcb8febc458842f1f45cd79073a' },
   // the gateway for the relay's API (server/sealed-api.mjs): what a page asks of the relay (its quote, status, a job's submission) goes through a forwarder, so the API sees the forwarder's address
   api: { url: 'https://api.tacit.finance', id: 'a', gateway: '02e3ba0385d0b26d62b00ca895c8ab97ca1daa9cf7bd94b3770d244f72301b398c' },
+  // the gateway for the Bitcoin shielded pool's relayer (worker-relay/src/lib/btc-pool-relay-sealed.js): its quote, submission and status carry an exit script and a spend. With no key named the
+  // page asks the relayer directly, as it did before the route reached it
+  btcPool: { url: 'https://tacit-btc-pool-relay-mainnet.onrender.com', id: 'b', gateway: '0271215c0818ffd9aa1db4a5b50ee38e66088080121198e8a1d2de65b81fdc9348' },
 };
 
 // Always on while the page names a gateway key and a forwarder: there is no setting to turn it off and no direct fallback. A request to the
@@ -68,7 +71,7 @@ export function setRouteEndpoints({ forwarders = [], nostr = [] } = {}) {
   const n = [...new Set([...(nostr || []).filter((u) => /^wss:\/\/[\w.-]+(?::\d{1,5})?$/.test(u) && allowedHere(u)), ...OWN_NOSTR])].slice(0, 8);
   const same = f.join() === ROUTE.forwarders.join() && n.join() === ROUTE.nostr.join();
   if (same) return false;
-  ROUTE.forwarders = f; ROUTE.nostr = n; made = null; community_ = null;
+  ROUTE.forwarders = f; ROUTE.nostr = n; made = null; community_ = null; for (const k of Object.keys(routedMade)) delete routedMade[k];
   return true;
 }
 
@@ -189,25 +192,28 @@ export const API_DIRECT_NO = 'The private route to the relay is not answering, s
 // the gateway's answer for a path it does not carry (worker-relay/src/lib/evm-pool-keeper-sealed.js): the request did not reach the API
 const NOT_CARRIED = 'this request is not carried on the private route';
 const notCarried = async (r) => r.status === 403 && (await r.clone().json().catch(() => null))?.error === NOT_CARRIED;
-let apiMade = null;
-const apiSealed = () => (apiMade ||= Promise.all([
+// The sealed fetch for a service the page reaches through its own gateway (ROUTE[name]: its url, id and key), made when first asked for and kept; a route that is built again after
+// setRouteEndpoints changes the forwarders is made anew.
+const routedMade = {};
+const routedSealed = (name) => (routedMade[name] ||= Promise.all([
   sealedModule(),
   ROUTE.nostr?.length && typeof WebSocket === 'function' ? import('/route-nostr.js?cb=9e86a4e2').catch(() => null) : null,
-]).then(([m, rn]) => m.makeSealedFetch({ keeper: ROUTE.api.url, chainId: ROUTE.api.id, gateway: ROUTE.api.gateway, forwarders: ROUTE.forwarders, nostr: rn ? rn.makeNostrCarrier({ relays: ROUTE.nostr }) : null }))
-  .catch((e) => { apiMade = null; throw e; }));
-export function apiFetch({ fetchImpl = (u, i) => fetch(u, i), now = () => Date.now(), ask = browserAsk } = {}) {
+]).then(([m, rn]) => m.makeSealedFetch({ keeper: ROUTE[name].url, chainId: ROUTE[name].id, gateway: ROUTE[name].gateway, forwarders: ROUTE.forwarders, nostr: rn ? rn.makeNostrCarrier({ relays: ROUTE.nostr }) : null }))
+  .catch((e) => { delete routedMade[name]; throw e; }));
+// fetch for a service's carried paths (`paths`: [method, anchored path pattern]) through its gateway, ROUTE[name]. A request to another host or path is fetched as it was.
+function routedFetch(name, paths, { fetchImpl = (u, i) => fetch(u, i), now = () => Date.now(), ask = browserAsk } = {}) {
   let skipUntil = 0, agreed = false, declinedUntil = 0;
   return async (url, init = {}) => {
     const direct = () => fetchImpl(url, init);
-    const u = String(url), base = ROUTE.api?.url;
-    if (!base || !ROUTE.api.gateway || !enabled() || !u.startsWith(`${base}/`)) return direct();
+    const u = String(url), base = ROUTE[name]?.url;
+    if (!base || !ROUTE[name].gateway || !enabled() || !u.startsWith(`${base}/`)) return direct();
     const method = String(init.method || 'GET').toUpperCase(), path = u.slice(base.length).split('?')[0];
-    if (!API_PATHS.some(([m, re]) => m === method && re.test(path))) return direct();
+    if (!paths.some(([m, re]) => m === method && re.test(path))) return direct();
     const read = method === 'GET';
     if (!read || now() >= skipUntil) {
       try {
         let timer;
-        const go = apiSealed().then((f) => f(u, init));
+        const go = routedSealed(name).then((f) => f(u, init));
         // a read is not waited on for long; a write is, by the caller's own deadline
         const r = read
           ? await Promise.race([go, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('the route did not answer a read of the relay')), RPC_WAIT_MS * 2); })]).finally(() => clearTimeout(timer))
@@ -224,3 +230,9 @@ export function apiFetch({ fetchImpl = (u, i) => fetch(u, i), now = () => Date.n
     return direct();
   };
 }
+export const apiFetch = (opts) => routedFetch('api', API_PATHS, opts);
+
+// What a page asks of the Bitcoin shielded pool's relayer, through the route: the same paths worker-relay/src/lib/btc-pool-relay-sealed.js carries, under the same policy as apiFetch. A
+// quote or a submission holds the exit script and the spend, so a write is asked about before it is ever sent straight. A payload submitted twice is one (its id is a hash of what it holds).
+const BTC_POOL_PATHS = [['GET', /^\/btc-pool\/relay\/info$/], ['POST', /^\/btc-pool\/relay\/(quote|submit)$/], ['GET', /^\/btc-pool\/relay\/status\/[0-9a-f]{32}$/]];
+export const btcPoolFetch = (opts) => routedFetch('btcPool', BTC_POOL_PATHS, opts);
