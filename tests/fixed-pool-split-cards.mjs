@@ -26,7 +26,8 @@ const TYPES = { '.js': 'text/javascript', '.html': 'text/html; charset=utf-8', '
 const sel = (x) => bytesToHex(keccak_256(new TextEncoder().encode(x)).slice(0, 4));
 const POOLS = FIXED_POOLS[1];
 const WALLET = '0x2c7536E3605D9C16a7a3D7b1898e529396a65c23';
-const FWD = '0x' + 'f0'.repeat(20);
+const { SPLIT_DEPOSITORS } = await import('../dapp/fixed-pool-pay.js');
+const FWD = SPLIT_DEPOSITORS[1].toLowerCase();   // on mainnet the shipped forwarder is the only one used: the stand-in answers for it, or (mode 'unknown') does not
 const TACIT = '0x000000c2A20657CE25f2Ba99737933D031AFBEE9';
 const NOTES_KEY = `tacit-fixed-notes:1:${WALLET.toLowerCase()}`;
 
@@ -59,6 +60,7 @@ const read = async () => async (method, params = []) => {
     case 'eth_call': {
       const { to, data } = params[0];
       if (to.toLowerCase() === FWD) {
+        if (window.__fwdMode === 'unknown') return '0x';
         if (data.slice(2, 10) === SEL.tacit) return '0x' + (window.__fwdMode === 'wrongpool' ? '11'.repeat(20) : TACIT.slice(2).toLowerCase()).padStart(64, '0');
         if (data.slice(2, 10) === SEL.denOf) return '0x' + hex(pools.get('0x' + data.slice(34).toLowerCase())?.d ?? 0n, 64);
         throw new Error('forwarder call ' + data.slice(0, 10));
@@ -164,7 +166,7 @@ async function open({ named = true, mode = 'ok', amount }) {
   page.on('console', (m) => { if (m.type() === 'error') problems.push('console ' + m.text()); });
   await page.goto(base + '/__harness.html');
   await page.waitForFunction(() => window.__ready === true);
-  await page.evaluate(([n, m, f]) => { if (n) localStorage.setItem('tacit-split-depositor:1', f); window.__fwdMode = m; }, [named, mode, FWD]);
+  await page.evaluate(([n, m]) => { window.__fwdMode = n ? m : 'unknown'; }, [named, mode]);
   await page.fill('#amt', amount);
   await page.click('#lg-go');   // connect
   await page.waitForFunction(() => /^Deposit /.test(document.querySelector('#lg-go')?.textContent || ''));
@@ -182,7 +184,7 @@ await test('with the forwarder, 2.5 ETH is one call: the rest goes to the page w
   assert.match(await status(page), /\(2 ETH\), and 0\.5 ETH went into your private balance, all in one transaction/);
   assert.deepEqual(await page.evaluate(() => window.__rest), ['500000000000000000']);
   const split = await page.evaluate(() => window.__split);
-  assert.equal(split.forwarder, FWD);
+  assert.equal(split.forwarder.toLowerCase(), FWD);
   assert.equal(split.pools.length, 2); assert.equal(split.commitments.length, 2);
   assert.equal(new Set(split.commitments).size, 2, 'each note has its own commitment');
   assert.ok(split.commitments.every((c) => /^0x[0-9a-f]{64}$/.test(c)));
@@ -232,7 +234,7 @@ await test('notes only: 3 ETH is one transaction to the forwarder carrying exact
   await page.waitForFunction(() => /in one transaction/.test(document.querySelector('#status').textContent), null, { timeout: 60000 });
   const log = await page.evaluate(() => window.__log);
   assert.equal(log.fwd.length, 1, 'one transaction'); assert.equal(log.sends, 0);
-  assert.equal(log.fwd[0].to, FWD); assert.equal(log.fwd[0].value, String(3n * 10n ** 18n));
+  assert.equal(log.fwd[0].to.toLowerCase(), FWD); assert.equal(log.fwd[0].value, String(3n * 10n ** 18n));
   assert.equal(log.fwd[0].pools.length, 3); assert.equal(log.fwd[0].commitments.length, 3);
   assert.deepEqual(await page.evaluate(() => window.__rest), [], 'no Tacit part');
   assert.equal((await kept(page)).length, 3);

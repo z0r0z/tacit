@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Readable } from 'node:stream';
 import { createTacitServer } from '../server/harness.mjs';
-import { makeApiSealed, senderAddress } from '../server/sealed-api.mjs';
+import { makeApiSealed, senderAddress, API_CARRIED } from '../server/sealed-api.mjs';
 import { makeForwarder, senderToken } from '../worker-relay/src/lib/evm-pool-forwarder.js';
 import { newGatewayKey, gatewayKeys } from '../dapp/sealed-request.js';
 
@@ -22,7 +22,7 @@ const source = readFileSync(new URL('../dapp/private-route.js', import.meta.url)
   .replace(/(from\s*)'\.\/([\w./-]+\.js)'/g, (m, f, p) => `${f}'${pathToFileURL(new URL(`../dapp/${p}`, import.meta.url).pathname).href}'`);      // (its relative imports, ./evm-pool-relays.js and any later one, are dapp/'s)
 const dir = mkdtempSync(join(tmpdir(), 'route-api-'));
 writeFileSync(join(dir, 'private-route.mjs'), source);
-const { ROUTE, apiFetch } = await import(pathToFileURL(join(dir, 'private-route.mjs')).href);
+const { ROUTE, apiFetch, API_DIRECT_NO } = await import(pathToFileURL(join(dir, 'private-route.mjs')).href);
 
 // the API: a real server harness with the gateway in front, and a worker that records what it was asked and who it counted it under
 const apiKey = newGatewayKey(), PUB = Buffer.from(gatewayKeys(apiKey).pub).toString('hex');
@@ -55,7 +55,7 @@ Object.assign(ROUTE, { gateway: 'unused-but-set', forwarders: ['https://f1.test'
 ROUTE.gateway = Buffer.from(gatewayKeys(newGatewayKey()).pub).toString('hex');   // the relay key the page also names, so the route counts as available
 
 let clock = 1e12;
-const f = () => apiFetch({ now: () => clock });
+const f = (o = {}) => apiFetch({ now: () => clock, ask: () => { throw new Error('asked'); }, ...o });
 const day = Math.floor(Date.now() / 86_400_000);
 const ipKey64 = (a) => a.replace(/::1$/, '').split(':').map((x) => x.replace(/^0+(?=.)/, '')).join(':') + '::/64';   // as the server counts an IPv6 caller: its /64, leading zeros dropped
 const reset = () => { worker.length = 0; direct.length = 0; clock += 120_000; };
@@ -108,6 +108,71 @@ await check('when no forwarder answers the relay is still reached, and the road 
   assert.equal(direct.length, 3, 'not tried through the road again within the minute');
   forwarderUp = true; clock += 61_000;
   assert.deepEqual(await (await g('https://api.test/confidential/relay')).json(), { ok: true }, 'and tried again after it');
+});
+
+await check('a write is never sent straight on its own: with no forwarder the person is asked, a "no" sends nothing, a "yes" holds for the visit', async () => {
+  reset(); forwarderUp = false;
+  const asked = [];
+  const no = f({ ask: (t) => { asked.push(t); return false; } });
+  const submit = () => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ type: 'swap' }) });
+  await assert.rejects(no('https://api.test/confidential/submit', submit()), (e) => e.message === API_DIRECT_NO);
+  await assert.rejects(no('https://api.test/confidential/submit', submit()), (e) => e.message === API_DIRECT_NO);
+  assert.equal(asked.length, 1, 'not asked again while the road rests'); assert.equal(direct.length, 0, 'nothing went direct');
+  const yes = f({ ask: (t) => { asked.push(t); return true; } });
+  await yes('https://api.test/confidential/submit', submit()); await yes('https://api.test/confidential/submit', submit());
+  assert.equal(asked.length, 2, 'asked once'); assert.equal(direct.length, 2);
+  forwarderUp = true;
+});
+
+await check('a read the road failed does not send the next write straight: the write still tries the road', async () => {
+  reset(); forwarderUp = false; const g = f();
+  await g('https://api.test/confidential/relay');
+  assert.equal(direct.length, 1, 'the read went direct');
+  forwarderUp = true;
+  const r = await g('https://api.test/confidential/submit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"type":"swap"}' });
+  assert.deepEqual(await r.json(), { ok: true }); assert.equal(direct.length, 1, 'the write went through the road within the read\'s pause');
+  assert.equal(worker.at(-1).path, '/confidential/submit');
+});
+
+await check('a governance vote and a proposal go through the road, query and all', async () => {
+  reset(); const id = 'ab'.repeat(32);
+  await f()(`https://api.test/governance/proposal/${id}/vote?network=mainnet`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"kind":"private-chain","choice":0,"proofs":[]}' });
+  await f()('https://api.test/governance/proposals?network=mainnet', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"kind":"public"}' });
+  assert.deepEqual(worker.map((w) => w.path), [`/governance/proposal/${id}/vote?network=mainnet`, '/governance/proposals?network=mainnet']);
+  assert.equal(direct.length, 0);
+});
+
+await check('a proof-pool wrap request and its result polls, and a bridge\'s Bitcoin step and its reads, go through the road, query and all', async () => {
+  reset(); const claim = 'cd'.repeat(32);
+  await f()('https://api.test/prover/pool/request', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"type":"wrap"}' });
+  await f()('https://api.test/prover/pool/result?ids=j1,j2');
+  await f()('https://api.test/crossout/relay?network=mainnet', { method: 'POST', headers: { 'content-type': 'application/json' }, body: `{"claimId":"0x${claim}"}` });
+  await f()(`https://api.test/crossout/relay?claim=${claim}&network=mainnet`);
+  await f()(`https://api.test/crossout/minted?asset=${claim}&claim=${claim}&network=mainnet`);
+  await f()('https://api.test/reflection/eth-state/covers?block=123&network=mainnet');
+  assert.deepEqual(worker.map((w) => `${w.method} ${w.path}`), ['POST /prover/pool/request', 'GET /prover/pool/result?ids=j1,j2', 'POST /crossout/relay?network=mainnet',
+    `GET /crossout/relay?claim=${claim}&network=mainnet`, `GET /crossout/minted?asset=${claim}&claim=${claim}&network=mainnet`, 'GET /reflection/eth-state/covers?block=123&network=mainnet']);
+  assert.equal(direct.length, 0);
+  // the matching is anchored: a neighbour of a carried path is not carried
+  await f()('https://api.test/crossout/relay/info?network=mainnet');
+  await f()('https://api.test/prover/pool/requests');
+  assert.equal(direct.length, 2); assert.equal(worker.length, 6);
+});
+
+await check('the page routes what the gateway carries, and the gateway carries what the page routes', () => {
+  const src = readFileSync(new URL('../dapp/private-route.js', import.meta.url), 'utf8');
+  const page = (0, eval)(`(${src.match(/const API_PATHS = (\[[\s\S]*?\]\]);/)[1]})`).map(([m, re]) => `${m} ${re.source}`).sort();
+  const gate = API_CARRIED.map(([m, re]) => `${m} ${re.source}`).sort();
+  assert.deepEqual(page, gate);
+});
+
+await check('a gateway that does not carry a path yet is a road that failed: a write asks, it is not sent straight', async () => {
+  reset(); const saved = API_CARRIED.splice(API_CARRIED.findIndex(([, re]) => re.test('/governance/proposals')), 1);
+  try {
+    const asked = [];
+    await assert.rejects(f({ ask: (t) => { asked.push(t); return false; } })('https://api.test/governance/proposals?network=mainnet', { method: 'POST', body: '{}' }), (e) => e.message === API_DIRECT_NO);
+    assert.equal(asked.length, 1); assert.equal(direct.length, 0); assert.equal(worker.length, 0);
+  } finally { API_CARRIED.push(...saved); }
 });
 
 await check('with no API gateway named the page is as it was', async () => {

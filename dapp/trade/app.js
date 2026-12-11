@@ -17,7 +17,7 @@ import { tabKeyRead } from '/tab-key.js?cb=18dd5b40';
 import { makeConnect, UserStopped } from '/trade/connect.js?cb=c15e8f94';
 import { takeEarly, hedgedRpc, nodeHealth, shareReads } from '/trade/rpc.js';
 import { mountFarm } from '/trade/farm.js?cb=a9799094';
-import { mountLimit } from '/trade/limit.js?cb=a4f079fd';
+import { mountLimit } from '/trade/limit.js?cb=3d1e1063';
 import { grp, sig, group, satsFmt, day as dayFmt, warm as warmFormatters } from '/trade/fmt.js?cb=172824e5';
 import { makePointsNote } from '/points-note.js?cb=40738db7';
 import { addrFlat } from '/address-view.js?cb=58dd4914';
@@ -832,7 +832,7 @@ function notify(msg, kind = '', ms = 5000) {
 const pageWallet = () => (W.account && W.prov && !W.prov.isWalletConnect ? { uuid: W.uuid, address: W.account } : null);
 let bitcoinP = null;
 function getBitcoin() {
-  return (bitcoinP ||= import('/trade/btc.js?cb=455b2515').then((m) => (bitcoin = m.makeBitcoin({
+  return (bitcoinP ||= import('/trade/btc.js?cb=14b0f6f5').then((m) => (bitcoin = m.makeBitcoin({
     notify, wallet: pageWallet, onChange: () => syncMe(),
     onTraded: (t) => { noteBitcoinTrade(t); loadBitcoin().then(paintAll).catch(() => {}); },
   }))).catch((e) => { bitcoinP = null; throw e; }));
@@ -1429,6 +1429,7 @@ const LIM = mountLimit($('#limit'), {
   busy: () => S.busy, setBusy: (b) => { S.busy = b; lockTicket(); },
   clearAmount: () => { S.amt = ''; $('#amt').value = ''; fitAmt(); keepInHash(); renderBalance(); },
   changed: () => limitChanged(), go: () => $('#go').click(),
+  chainNow: () => chainDeadline(0), chainT: () => (D.chainT ? D.chainT + (now() - D.chainAt) : null),
 });
 function limitChanged() {
   if (S.type === 'limit') { LIM.paint(); renderGo(); }

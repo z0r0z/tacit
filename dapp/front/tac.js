@@ -1,7 +1,7 @@
 import { DEPOSITS_PAUSED } from '/deposit-pause.js';
 
 export default function install(ctx) {
-const { $, $$, xbCompact, ADDR, chainRecvRows, chainRecvCsv, BR, BRM, BR_SEEN, BR_TO_ON, BSW, BTC, BTC_TOKENS, CETH_POOL_ASSET_ID, CHAIN_HOP_WAIT, CHAIN_SWEEP, CSEND, E10, FLASH, HELD, HX, HXWB, MEMPOOL, NOTIFY_KEY, P, PERMIT_WAIT, S, TACB, TACSEND, TAC_BOOK, TAC_BTC_ID, TAC_POOL_ASSET_ID, TK, TPG_FLOOR, TPG_KNOWN, TPG_KNOWN_AT, TPX, XA, acctUsed, actBtc, addressId, ago, assetSendForm, brAct, brBridgeNow, brCheckText, brDiscover, brFail, brFirst, brId, brList, brLineWaiting, brHolds, brLongReason, brMarked, brPaid, brPrepSet, brPrepState, brPrepTick, brPreps, brRecords, brRow, brSplitDone, brSplitFee, brSplitLooking, brTagged, brTk, brTransfers, brTry, brUx, brWhy, bridgeRunAll, bridgeRunMerge, bswHas, bswMod, bswOpen, bswTick, bulkFee, busy, byValue, bytesToHex, calmMotion, chainAhead, chainCap, chainCapLine, chainClient, chainHeld, chainHopRun, chainInRun, chainMark, chainMods, chainNotTo, chainOn, chainOutRun, chainOverCap, chainPayRun, chainQuote, chainRecipient, chainSaid, chainScan, chainSentLine, chainSettle, chainShieldAhead, chainShieldRun, chainSweepFee, chainWarm, chainWayOf, chainWrapWarm, clearField, connect, copy, countAll, dashSoon, decodeTacitAddress, depositCallout, devBal, devOn, errText, ethCall, evm, fastRoute, fmt, freeNotes, gasNow, getDeviceMods, getUx, hexToBytes, html, hxChainEth, hxDevAny, hxLive, hxPreset, hxUsd, hxWalletBal, hxWalletBals, hxWays, keep, keyRow, load, loadBridge, loadBtc, loadHeld, loadTacHoldings, loadTacPrice, loadTacit, mergeSend, mount, multicall, nameAddrM, needKey, onEdit, openAddresses, openSheet, opsCompared, ownNow, parseUnits, payer, payingAccount, plain, planAll, planMerge, planPick, privateOf, qrModule, quoteErr, readPublicTac, render, rerender, resolveTo, resolveToM, satsFmt, say, sayErr, scanPrivate, segSub, setNotify, setPayer, heldParts, shLookingNote, short, shown, shownAs, sig, sleep, spendable, startNote, stepLi, store, strip, syncLink, tacPageOpen, tacPublicNow, tacWrapNow, tacitIsMine, tacitLanes, takeDraft, tcardQuoteSoon, toSelf, toast, tokOutNow, tokenSync, tokenWallet, tpgAct, tpgBusy, tpgPrice, viewAddr, vouchers, walletPriv, warn, wireFinish, wireSub, withKey, xoOn, xoOut, xoShown, your, txLink, chainShieldCost, chainCostPct, chainCostWorth, chainCostBlockLine } = ctx;
+const { $, $$, xbCompact, ADDR, chainRecvRows, chainRecvCsv, BR, BRM, BR_SEEN, BR_TO_ON, BSW, BTC, BTC_TOKENS, CETH_POOL_ASSET_ID, CHAIN_HOP_WAIT, CHAIN_SWEEP, CSEND, E10, FLASH, HELD, HX, HXWB, MEMPOOL, NOTIFY_KEY, P, PERMIT_WAIT, S, TACB, TACSEND, TAC_BOOK, TAC_BTC_ID, TAC_POOL_ASSET_ID, TK, TPG_FLOOR, TPG_KNOWN, TPG_KNOWN_AT, TPX, XA, acctUsed, actBtc, addressId, ago, assetSendForm, brAct, brBridgeNow, brCheckText, brDiscover, brFail, brFirst, brId, brList, brLineWaiting, brHolds, brLongReason, brMarked, brPaid, brPlanSet, brPlans, brPrepSet, brPrepState, brPrepTick, brPreps, brRecords, brRow, brSplitDone, brSplitFee, brSplitLooking, brTagged, brTk, brTransfers, brTry, brUx, brWhy, bridgeRunAll, bridgeRunMerge, bswHas, bswMod, bswOpen, bswTick, bulkFee, busy, byValue, bytesToHex, calmMotion, chainAhead, chainCap, chainCapLine, chainClient, chainHeld, chainHopRun, chainInRun, chainMark, chainMods, chainNotTo, chainOn, chainOutRun, chainOverCap, chainPayRun, chainQuote, chainRecipient, chainSaid, chainScan, chainSentLine, chainSettle, chainShieldAhead, chainShieldRun, chainSweepFee, chainWarm, chainWayOf, chainWrapWarm, clearField, connect, copy, countAll, dashSoon, decodeTacitAddress, depositCallout, devBal, devOn, errText, ethCall, evm, fastRoute, fmt, freeNotes, gasNow, getDeviceMods, getUx, hexToBytes, html, hxChainEth, hxDevAny, hxLive, hxPreset, hxUsd, hxWalletBal, hxWalletBals, hxWays, keep, keyRow, load, loadBridge, loadBtc, loadHeld, loadTacHoldings, loadTacPrice, loadTacit, mergeSend, mount, multicall, nameAddrM, needKey, onEdit, openAddresses, openSheet, opsCompared, ownNow, parseUnits, payer, payingAccount, plain, planAll, planMerge, planPick, privateOf, qrModule, quoteErr, readPublicTac, render, rerender, resolveTo, resolveToM, satsFmt, say, sayErr, scanPrivate, segSub, setNotify, setPayer, heldParts, shLookingNote, short, shown, shownAs, sig, sleep, spendable, startNote, stepLi, store, strip, syncLink, tacPageOpen, tacPublicNow, tacWrapNow, tacitIsMine, tacitLanes, takeDraft, tcardQuoteSoon, toSelf, toast, tokOutNow, tokenSync, tokenWallet, tpgAct, tpgBusy, tpgPrice, viewAddr, vouchers, walletPriv, warn, wireFinish, wireSub, withKey, xoOn, xoOut, xoShown, your, txLink, chainShieldCost, chainCostPct, chainCostWorth, chainCostBlockLine } = ctx;
 const TCD_FILL = { at: 0 };
 function idMark(a, size = 40) {
   const h = addressId(a).replace(/·/g, ''), hue = Math.round((parseInt(h.slice(0, 2), 16) / 256) * 360);
@@ -366,9 +366,12 @@ const brOptsWire = (root) => $$('[data-bropt]', root).forEach((x) => { x.onchang
   const other = { public: 'chain', chain: 'public' }[x.dataset.bropt], o = other && $(`#br-${other}`, root);
   if (x.checked && o?.checked) { o.checked = false; BR.opts[other] = false; }
 }; });
+// the relay's fee floor when making it public was chosen: the later withdrawal holds to about twice the fee it gives
+const brPubFee = () => (BR.pubMin && Date.now() - BR.pubMin.at < 30 * 60e3 ? { publicMinFee: String(BR.pubMin.v) } : {});
 async function brPublicFee(amount) {
   try {
     const t = await getUx(), minFee = BigInt(await t.quoteOpFee('cTAC', 'sendunwrap')), fee = t.quoteUnwrapFee(BigInt(amount), 'cTAC', { minFee }).fee;
+    BR.pubMin = { v: minFee, at: Date.now() };
     const el = $('#br-public'), note = $('#br-pubfee');
     if (!el || !note) return;
     BR.noPublic = fee >= BigInt(amount);
@@ -382,7 +385,7 @@ function brPlanFrom(root, { burnMaxRate = null, autoMaxFee = null } = {}) {
   if (burnMaxRate != null && on('#br-selfburn')) plan.burn = { maxRate: burnMaxRate };
   if (autoMaxFee != null && on('#br-prepauto')) plan.auto = { maxFee: autoMaxFee };
   if (on('#br-chain') && chainOn()) plan.chain = true;
-  else if (on('#br-public') && brPublicTo()) plan.publicTo = brPublicTo();
+  else if (on('#br-public') && brPublicTo()) Object.assign(plan, { publicTo: brPublicTo() }, brPubFee());
   return plan;
 }
 const brNoSats = (e) => (/insufficient sats|no plain-sats/i.test(String(e?.message)) ? new Error('Not enough BTC for this and its Bitcoin fee.') : brFail(e));
@@ -434,7 +437,12 @@ const brMergeSend = (pub, ns, plan) => mergeSend({ withKey: (fn) => withKey(fn, 
   actBtc(r.txid, r.n > 1 ? `Merged ${brNotes(r.n)} (${brTac(r.amount)})` : `Sent ${brTac(r.amount)} to your own address`, undefined, true);
   return r;
 });
-const brStartNote = async (pub, n, publicTo) => startNote(await loadTacit(), { withKey: (fn) => withKey(fn, pub), mem: store, pub, walletPub: hexToBytes(pub), priv: () => walletPriv(), note: n, publicTo, errText });
+const brStartNote = async (pub, n, publicTo, publicMinFee = null) => {
+  const r = await startNote(await loadTacit(), { withKey: (fn) => withKey(fn, pub), mem: store, pub, walletPub: hexToBytes(pub), priv: () => walletPriv(), note: n, publicTo, errText });
+  const p = r?.rec && publicTo && publicMinFee != null ? brPlans(pub)[r.rec.id] : null;
+  if (p?.publicTo) brPlanSet(pub, r.rec.id, { ...p, publicMinFee });
+  return r;
+};
 const brFree = (pub) => withKey(async (t) => {
   const { free, held } = await t.getUtxos(t.wallet.address(), null, { split: true }), coins = await t.pickSafeCommitSats(free);
   const usable = new Set(coins.map((u) => `${u.txid}:${u.vout}`)), hold = { bridge: 0n, lock: 0n, other: 0n, dust: 0n, silent: BTC.pub === pub ? BigInt(BTC.silent || 0n) : 0n };
@@ -489,6 +497,7 @@ function brBulkWire(el, pub, bulk, closeSingle) {
     mount(panel, brBulkPanel(kind, bulk));
     panel.hidden = false;
     brOptsWire(panel);
+    brBulkPubFee(panel);
     const go = $(kind === 'merge' ? '#br-merge-go' : '#br-all-go', panel), ack = $('#br-allack', panel);
     let short = false;
     const gate = () => { go.disabled = short || (!!ack && !ack.checked); };
@@ -508,10 +517,17 @@ function brBulkWire(el, pub, bulk, closeSingle) {
   paint();
   return paint;
 }
+async function brBulkPubFee(panel) {
+  try {
+    const minFee = BigInt(await (await getUx()).quoteOpFee('cTAC', 'sendunwrap')), note = $('#br-pubfee', panel);
+    BR.pubMin = { v: minFee, at: Date.now() };
+    if (note && panel.isConnected) note.textContent = `A relay fee of ${fmt(minFee, 8, 2)} TAC or a little more comes out of each. `;
+  } catch { }
+}
 const brBulkPlan = (panel, quote, kind) => {
   if (kind === 'merge') return brPlanFrom(panel, { autoMaxFee: quote.autoMaxFee });
   const pubBox = $('#br-public', panel), plan = { at: Date.now(), auto: { maxFee: quote.autoMaxFee } };
-  if (pubBox?.checked && !pubBox.disabled && brPublicTo()) plan.publicTo = brPublicTo();
+  if (pubBox?.checked && !pubBox.disabled && brPublicTo()) Object.assign(plan, { publicTo: brPublicTo() }, brPubFee());
   return plan;
 };
 async function brRunMerge(run, pub, bulk, plan) {
@@ -529,7 +545,7 @@ async function brRunAll(run, pub, bulk, plan) {
   const status = $('#br-status'), a = bulk.all;
   BR.starting = true;
   let did, left;
-  try { ({ did, left } = await bridgeRunAll({ all: a, merge: (ns) => brMergeSend(pub, ns, plan), start: (n) => brStartNote(pub, n, plan.publicTo), tryAgain: (fn, sent) => brTry(pub, sent, fn), say: (m) => run.say(status, m), errText, amountText: (n) => brTac(n.amount) })); }
+  try { ({ did, left } = await bridgeRunAll({ all: a, merge: (ns) => brMergeSend(pub, ns, plan), start: (n) => brStartNote(pub, n, plan.publicTo, plan.publicMinFee), tryAgain: (fn, sent) => brTry(pub, sent, fn), say: (m) => run.say(status, m), errText, amountText: (n) => brTac(n.amount) })); }
   finally { BR.starting = false; }
   const parts = [did.burns ? `${brNotes(did.burns)} bridging` : '', did.sends ? `${brNotes(did.sent)} sent to your own address in ${did.sends} send${did.sends === 1 ? '' : 's'}, to be bridged for you once ready` : ''].filter(Boolean);
   if (parts.length) Object.assign(BR, { act: null, allAck: false, pick: null, rv: null, acked: null, at: 0 });
@@ -683,7 +699,7 @@ document.addEventListener('click', (e) => {
   tacMoveGo(b.dataset.tacMove, b);
 });
 function tacPool() {
-  return (ctx.TPOOL.p ||= import('/tac/pool.js?cb=03255b12').then((m) => {
+  return (ctx.TPOOL.p ||= import('/tac/pool.js?cb=dc5289eb').then((m) => {
     const api = m.makeTacPool({
       key: () => (S.key ? { pubHex: S.key.pubHex } : null),
       priv: () => walletPriv(),

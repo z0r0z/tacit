@@ -1,5 +1,5 @@
-import { HISTORICAL_MESSAGES, inspectStorage, decryptPrivkey, signatureResult, addressActivity } from '/recover/core.js?cb=53009598';
-import { createRecoveryUI } from '/recover/ui.js?cb=0018dc94';
+import { HISTORICAL_MESSAGES, inspectStorage, decryptPrivkey, signatureResult, addressActivity } from '/recover/core.js?cb=c942a41b';
+import { createRecoveryUI } from '/recover/ui.js?cb=6ca48901';
 
 const decode = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 async function signAttempt({ provider, message, protocol }) {

@@ -1,10 +1,10 @@
-import '/relay-route.js?cb=c7b6101a';
+import '/relay-route.js?cb=123a45ea';
 import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=c0b1d232';
 import { makeConnect, UserStopped } from '/trade/connect.js?cb=c15e8f94';
 import { makeKeySession, signInSheet, pickWalletSheet, Cancelled } from '/trade/key.js?cb=b5ee5f9a';
 import { readPool, heldHistory, heldBars, rangesFor, barSize, recentMoves, movedSince, readRates, readProgram, poolRows, positionsIn, programEnds, wrapQuote, shown, POOL, WRAP_TIP } from '/teth/read.js?cb=3784b81d';
-import { wrapEth, wrapFirst, settle, readHeld, finish, wrapIssue, relayWords, selfable, selfFinish, settleCost, proveOwn, ownWords, ownable, deviceWords, relayState, relayStopped, forgetUx, getUx } from '/teth/wrap.js?cb=ce5e16c2';
-import { ownPref, setOwnPref, devicePref, setDevicePref, deviceProver, proverFor, readCredit, proofsFor, fundFromWallet, quoteEth, quoteEthFor, fundWithEth, loadSelfProver, tokenBalance } from '/teth/prover.js?cb=f9644c86';
+import { wrapEth, wrapFirst, settle, readHeld, finish, wrapIssue, relayWords, selfable, selfFinish, settleCost, proveOwn, ownWords, ownable, deviceWords, relayState, relayStopped, forgetUx, getUx } from '/teth/wrap.js?cb=d0380b08';
+import { ownPref, setOwnPref, devicePref, setDevicePref, deviceProver, proverFor, readCredit, proofsFor, fundFromWallet, quoteEth, quoteEthFor, fundWithEth, loadSelfProver, tokenBalance } from '/teth/prover.js?cb=e8ad4a3c';
 import { overlay } from '/trade/sheet.js?cb=dc9667e1';
 import { addrFlat } from '/address-view.js?cb=58dd4914';
 import { mountDepth } from '/trade/depth.js?cb=4f87419e';
@@ -183,7 +183,7 @@ function notify(msg, kind = '', ms = 5000) {
 }
 async function openBitcoin(prime = null) {
   try {
-    bitcoin ||= (await import('/trade/btc.js?cb=455b2515')).makeBitcoin({ notify, onTraded: () => loadMarket().then(paintAll).catch(() => {}),
+    bitcoin ||= (await import('/trade/btc.js?cb=14b0f6f5')).makeBitcoin({ notify, onTraded: () => loadMarket().then(paintAll).catch(() => {}),
       asset: { id: BTC_ID, title: 'tETH on Bitcoin', ticker: 'tETH', decimals: 8, bound: true, after: 'tETH reaches Bitcoin through the bridge: <a href="/#private/bitcoin/out">Bridge →</a>' } });
     await bitcoin.open(prime);
   } catch (e) { notify(`Could not open the Bitcoin market: ${e?.message || e}`, 'error', 9000); }
@@ -861,7 +861,7 @@ function openProverSheet() {
   o.body.innerHTML = `<label class="ps-switch" style="margin-top:0"><input type="checkbox" id="ps-dev"><span>Prove on this computer</span></label>
     <p class="note" id="ps-dev-note"></p>
     <h3 class="ps-h">Or with your own credit</h3>
-    <p class="note">Your Tacit account can pay for its own proofs with PROVE credit on Succinct’s prover network. The deposit’s private details go to Succinct’s own prover as a private input, passing through Tacit’s API without being kept. While Succinct’s network is not taking private inputs, they go as a public input instead, which anyone can read, and the steps say so. Your wallet sends the settle and pays its network fee, and the deposit carries no relay tip.</p>
+    <p class="note">Your Tacit account can pay for its own proofs with PROVE credit on Succinct’s prover network. The deposit’s private details go to Succinct’s own prover as a private input, passing through Tacit’s API without being kept. While Succinct’s network is not taking private inputs, nothing is sent to it, and the relay can prove the deposit instead. Your wallet sends the settle and pays its network fee, and the deposit carries no relay tip.</p>
     <div id="ps-acct"></div>
     <label class="ps-switch"><input type="checkbox" id="ps-on"><span>Prove with your own credit</span></label>
     <h3 class="ps-h">Add PROVE</h3>

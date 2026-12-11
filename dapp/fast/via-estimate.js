@@ -4,7 +4,7 @@
 //   sellEstimate({ units, fetchImpl, api, asset }) -> { sats, filledUnits, whole, usd } | { none: true } | null
 //     units   the TAC to sell, in base units (8 places); `whole`: the bids take all of it; `filledUnits`: how much they take; `none`: no bid is waiting
 //     null    the bids could not be read (the card says nothing rather than guess)
-import { buildBook, planSell } from '/btc-book.js?cb=7b5337d9';
+import { buildBook, planSell } from '/btc-book.js?cb=7f6bb8e6';
 
 export const TAC_BTC_ASSET = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
 const API = 'https://api.tacit.finance';

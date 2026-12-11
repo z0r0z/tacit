@@ -10,7 +10,8 @@
 // more takes first, the rest coming from the private balance; and `attachIntake`, the way in from the private balance: whole notes made
 // from it in one private spend, whose call deposits them into the large pools.
 // A note can leave with its gas paid from the note (the pool paymaster, the default) or from the wallet, which sends the withdrawal itself
-// and shows as the sender: the choice is kept (`tacit-fixed-gas`) and shared by every block.
+// and shows as the sender, so a note that wallet deposited is tied to its withdrawal on chain: the choice is shared by every block for the visit and
+// not kept across visits, so each visit starts with the note paying.
 //
 // The page hands in what it owns (`env`): its node, the wallet, the user's deposit address, its busy/status wrapper and
 // the amount field. Notes are never kept: only where a note is (nonce, pool) and what it is called on chain, since its
@@ -21,7 +22,7 @@ import { makeFlow, newSession, parseEther, formatEther } from '/fixed-pool-flow.
 import { workerProver } from '/fixed-pool-prover.js?cb=307cfddc';
 import { PAYMASTERS, MAX_FEE_PERCENT } from '/fixed-pool-paymaster.js?cb=f5e75013';
 export { MAX_FEE_PERCENT };
-import { depositAddressOfName, signBox } from '/fixed-pool-box.js?cb=8abc44f0';
+import { depositAddressOfName, signBox } from '/fixed-pool-box.js?cb=884cf651';
 import { callIntent, call as intentCall } from '/evm-pool-gateway.js';
 import { keccak_256 } from './vendor/tacit-deps.min.js';
 
@@ -185,7 +186,7 @@ export function exitWarning(entries) {
 // together, all of it or none, for every wallet. Ethereum's is deployed (0x0000000000049541f6582aB13C0b3a8dC35165Ae, verified on Etherscan, Sourcify and Blockscout)
 // and has been through a mainnet canary: one wallet transaction put two notes and a Tacit deposit in, and all of it came back out. Where there is none (another
 // chain), or the one named does not answer as it should, the deposit goes as it did (the notes, then the rest). `tacit-split-depositor:<chain>` in the browser's
-// storage names another to test with (the canary sets it).
+// storage names another to test with, off mainnet only: on mainnet the shipped address is the only one used.
 // The check below is a sanity check, not a proof of the code: the address must hold code and answer as this contract does (the Tacit pool it sends to and
 // the size of each pool the notes go to), so a wrong chain or a contract that is not it is passed over, and the deposit goes the old way.
 export const SPLIT_DEPOSITORS = { 1: '0x0000000000049541f6582aB13C0b3a8dC35165Ae' };
@@ -194,7 +195,7 @@ const isAddress = (a) => typeof a === 'string' && /^0x[0-9a-fA-F]{40}$/.test(a);
 const sel4 = (sig) => '0x' + Array.from(keccak_256(new TextEncoder().encode(sig)).slice(0, 4), (b) => b.toString(16).padStart(2, '0')).join('');
 export async function splitForwarder({ read, store, chainId, tacitPool, pools }) {
   let addr = SPLIT_DEPOSITORS[chainId];
-  try { const o = store?.get(SPLIT_KEY(chainId)); if (isAddress(o)) addr = o; } catch { /* the constant stands */ }
+  if (Number(chainId) !== 1) try { const o = store?.get(SPLIT_KEY(chainId)); if (isAddress(o)) addr = o; } catch { /* the constant stands */ }
   if (!isAddress(addr) || !isAddress(tacitPool)) return null;
   const r = await read();
   const code = await r('eth_getCode', [addr, 'latest']);
@@ -208,9 +209,10 @@ export async function splitForwarder({ read, store, chainId, tacitPool, pools })
   return addr;
 }
 const MIN_KEY = (chainId) => `tacit-fixed-min:${chainId}`;
-const GAS_KEY = (chainId) => `tacit-fixed-gas:${chainId}`;
-const readGas = (store, chainId) => { try { return store.get(GAS_KEY(chainId)) === 'wallet' ? 'wallet' : 'note'; } catch { return 'note'; } };
-const saveGas = (store, chainId, v) => { try { store.set(GAS_KEY(chainId), v); } catch { /* a convenience */ } };
+const _gasChoice = new Map();          // per chain, for this visit only
+const readGas = (store, chainId) => (_gasChoice.get(chainId) === 'wallet' ? 'wallet' : 'note');
+const saveGas = (store, chainId, v) => { _gasChoice.set(chainId, v === 'wallet' ? 'wallet' : 'note'); };
+const LINKS = 'For a note this wallet deposited, that links the withdrawal to the deposit on chain: anyone can see the same wallet put it in and took it out.';
 
 // Whole notes for a withdrawal of `amount`: the largest first, each only if it still fits under the amount, so that what the
 // notes pay never passes what was asked. `dens` are the sizes (wei) of the notes held; the picks are indices into it.
@@ -525,7 +527,7 @@ export function attach(env) {
       ${list}
       <div id="lg-ask" hidden></div>
       ${st.notes.length ? `      <div class="lbl"><span>Gas</span><span><label>Paid from <select id="lg-gas" aria-label="Where a note's gas is paid from"><option value="note"${st.gas === 'note' ? ' selected' : ''}>the note</option><option value="wallet"${st.gas === 'wallet' ? ' selected' : ''}>my wallet</option></select></label></span></div>
-      <p class="note">${st.gas === 'wallet' ? 'Your wallet sends the withdrawal and pays its gas, so it shows as the sender.' : `Gas comes out of the note (${MAX_FEE_PERCENT}% at most), so your wallet needs no ETH.`}</p>` : ''}
+      <p class="note">${st.gas === 'wallet' ? `Your wallet sends the withdrawal and pays its gas, so it shows as the sender. ${LINKS}` : `Gas comes out of the note (${MAX_FEE_PERCENT}% at most), so your wallet needs no ETH.`}</p>` : ''}
     </div>`;
     notesHost.querySelector('#lg-find').onclick = () => { closeAsk(); return account ? find(notesHost.querySelector('#lg-find')) : env.connect().then(loadNotes, (e) => env.toast(env.errText(e), true)); };
     notesHost.querySelector('#lg-paste').onclick = askPaste;
@@ -570,7 +572,7 @@ export function attach(env) {
       const what = `<p class="note"><b>${esc(st.what || 'This note')}</b> · ${formatEther(denomination)} ETH</p>`;
       const where = st.target ? `<p class="note">To ${esc(st.target.label)}: <code>${esc(st.target.to)}</code></p>` : '';
       const cost = fee === 0n
-        ? `Your wallet sends this and pays the gas, so it shows as the sender. The address gets the whole ${formatEther(receive)} ETH.`
+        ? `Your wallet sends this and pays the gas, so it shows as the sender. ${LINKS} The address gets the whole ${formatEther(receive)} ETH.`
         : `Gas is paid from the note: up to ${roundWei(fee, 2, true)} ETH (${pct.toFixed(2)}% of it), and what is not used comes back to the address. The address gets at least ${roundWei(receive, 4, false)} ETH.`;
       ask.innerHTML = `${what}${where}<p class="note">${cost}</p>
         <div style="display:flex;gap:8px"><button class="btn" type="button" id="lg-send" style="margin-top:6px">Send</button><button class="btn ghost" type="button" id="lg-cancel" style="margin-top:6px">Cancel</button></div>`;
@@ -680,7 +682,7 @@ export function attachWithdraw(env) {
       ${st.list.length
         ? `<div class="kv"><span>${st.list.length} whole ${st.list.length === 1 ? 'note' : 'notes'}</span><b>${formatEther(total)} ETH</b></div>
            ${(() => { const s = newestSeen(st.list); return s ? `<p class="note mute">${esc(s.text)}</p>` : ''; })()}
-           <p class="note">Withdrawals use these first, then your private balance. ${st.gas === 'wallet' ? 'Your wallet sends each note and pays its gas, so it shows as the sender.' : `Gas comes out of the notes, at most ${MAX_FEE_PERCENT}% of each.`}</p>
+           <p class="note">Withdrawals use these first, then your private balance. ${st.gas === 'wallet' ? `Your wallet sends each note and pays its gas, so it shows as the sender. ${LINKS}` : `Gas comes out of the notes, at most ${MAX_FEE_PERCENT}% of each.`}</p>
            <div class="lbl"><span>Gas</span><span><label>Paid from <select id="lw-gas" aria-label="Where the notes' gas is paid from"><option value="note"${st.gas === 'note' ? ' selected' : ''}>the notes</option><option value="wallet"${st.gas === 'wallet' ? ' selected' : ''}>my wallet</option></select></label></span></div>`
         : '<p class="note">None known in this browser. Look for notes asks your wallet to sign each number it tries.</p>'}
     </div>`;

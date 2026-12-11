@@ -49,7 +49,7 @@ On Cloudflare:
 ```sh
 cd worker
 npx wrangler kv namespace create UPLOAD_KV      # and REGISTRY_KV; put the ids in wrangler.toml
-npx wrangler secret put PINATA_JWT              # plus any other secrets you use
+npx wrangler secret put FILEBASE_SECRET         # and FILEBASE_KEY, FILEBASE_BUCKET; plus any other secrets you use
 npx wrangler deploy
 ```
 

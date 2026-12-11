@@ -82,9 +82,9 @@ export function signatureResult(signature, network) {
   return { priv, pubkey, address: addressFromPub(pubkey, network) };
 }
 
-// mempool.space first; on mainnet blockstream.info answers the same API if it fails.
+// On mainnet Tacit's own gateway first, then mempool.space and blockstream.info, which answer the same API; signet asks mempool.space.
 export async function addressActivity(address, network = 'mainnet', fetcher = fetch) {
-  const bases = network === 'mainnet' ? ['https://mempool.space/api', 'https://tacit-node-gw.onrender.com/btc/api', 'https://blockstream.info/api'] : ['https://mempool.space/signet/api'];
+  const bases = network === 'mainnet' ? ['https://tacit-node-gw.onrender.com/btc/api', 'https://mempool.space/api', 'https://blockstream.info/api'] : ['https://mempool.space/signet/api'];
   let j, err;
   for (const base of bases) {
     try {

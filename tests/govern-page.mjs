@@ -43,7 +43,7 @@ const workerModule = (await import('../worker/src/index.js')).default;
 const driver = createMemDriver();
 const env = buildEnv(driver);
 env.GOV_TAC_ERC20_MAINNET = TAC_TOKEN.toLowerCase();
-env.PINATA_JWT = 'test';
+Object.assign(env, { FILEBASE_KEY: 'k'.repeat(20), FILEBASE_SECRET: 's'.repeat(40), FILEBASE_BUCKET: 'bucket' });
 const api = createTacitServer({ workerModule, env, driver, ctxFactory: createCtxFactory() });
 await new Promise((r) => api.listen(0, r));
 const API = `http://127.0.0.1:${api.address().port}`;
@@ -99,10 +99,16 @@ const realFetch = globalThis.fetch;
 globalThis.fetch = async (url, init = {}) => {             // the worker's own reads
   const u = String(url?.url || url);
   if (/\/blocks\/tip\/height$/.test(u)) return new Response(String(TIP));
-  if (u.startsWith('https://api.pinata.cloud/')) {
-    const file = init.body.get('file'), bytes = new Uint8Array(await file.arrayBuffer());
+  if (u.startsWith('https://s3.filebase.com/')) {             // Filebase: a CAR import of one raw block, or a plain object
+    const body = new Uint8Array(init.body instanceof ArrayBuffer ? init.body : init.body.buffer.slice(init.body.byteOffset, init.body.byteOffset + init.body.byteLength));
+    const car = init.headers?.['x-amz-meta-import'] === 'car';
+    let bytes = body;
+    if (car) {                                                // header varint + header, block varint + 36-byte CID + data
+      const uv = (at) => { let v = 0, s = 0, i = at; for (;;) { const b = body[i++]; v |= (b & 0x7f) << s; if (!(b & 0x80)) return [v, i]; s += 7; } };
+      const [hl, h0] = uv(0); const [, b0] = uv(h0 + hl); bytes = body.slice(b0 + 36);
+    }
     pins.push(JSON.parse(new TextDecoder().decode(bytes)));
-    return new Response(JSON.stringify({ IpfsHash: rawCid(bytes), PinSize: bytes.length }), { headers: { 'content-type': 'application/json' } });
+    return new Response(null, { headers: { 'x-amz-meta-cid': car ? rawCid(bytes) : 'Qm' + 'x'.repeat(44) } });
   }
   if (typeof init.body === 'string' && /"method":"eth_/.test(init.body)) return new Response(ethAnswer(JSON.parse(init.body)), { headers: { 'content-type': 'application/json' } });
   if (/^https?:\/\/(?!127\.0\.0\.1)/.test(u)) throw new Error(`no network in this test: ${u}`);

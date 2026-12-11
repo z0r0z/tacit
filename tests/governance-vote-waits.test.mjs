@@ -32,6 +32,10 @@ globalThis.fetch = async (input, init) => {
   throw new Error('offline: ' + url);
 };
 
+// the relay API's private-route fetch (dapp/private-route.js apiFetch) stands in as a pass-through here: a weight proof is posted through it, never with the plain fetch
+let routed = 0;
+globalThis.__tacitRelayFetch = (u, i) => { routed++; return globalThis.fetch(u, i); };
+
 const { secp, sha256 } = await import('../dapp/vendor/tacit-deps.min.js');
 const T = await import('../dapp/tacit.js');
 T.wallet.priv = sha256(new TextEncoder().encode('governance-vote-waits key'));
@@ -54,6 +58,7 @@ const PREP = [503, { error: 'weight_proof: still reading the history of your not
   const j = await g.votePrivate('ab'.repeat(32), 0, 1000n * E8, { onWait: (n) => waits.push(n) });
   ok(j.ok === true && j.weight === String(1000n * E8), 'a vote the server is still reading the history for goes through once it answers');
   ok(posts.length === 3, `it asked three times (${posts.length})`);
+  ok(routed === posts.length, `each ask went through the private route's fetch (${routed})`);
   ok(JSON.stringify(waits) === '[1,2]', `and said it was waiting each time (${JSON.stringify(waits)})`);
   ok(posts.every((p) => p.body === posts[0].body), 'with the same proof each time: what the server verified for it is what the next ask builds on');
   ok(Date.now() - t0 >= 1900, 'waiting what the server asked between asks');

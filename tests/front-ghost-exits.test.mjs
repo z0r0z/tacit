@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from './_jsdom.mjs';
 import { makeTacPool } from '../dapp/tac/pool.js';
+import { makePoolClient } from '../dapp/btc-pool-client.js';
 const src = readFileSync(new URL('../dapp/front/main.js', import.meta.url), 'utf8');
 const scheduler = src.slice(src.indexOf('const GHOST_RETRY_MS'), src.indexOf('function loadBtc('));
 const reader = src.slice(src.indexOf('function loadBtc('), src.indexOf('\nload.btc ='));
@@ -60,8 +61,16 @@ test('real panel mount and home read recover after a swallowed outage without a 
     utxos: recovered ? [{ ...ghost, amount: 400n }] : [], ghosts: recovered ? [{ utxo: { txid: 'ef'.repeat(32), vout: 1 } }] : [ghost] });
   const T = { wallet: { address: () => 'bc1fixture' }, getUtxos: async () => ({ free: [], held: [] }),
     scanHoldings: async () => new Map([[asset, h()]]), loadSpCredits: () => ({}), invalidateHoldingsCache() {} };
+  // Leave the routed relay info request pending throughout recovery. The note feed
+  // must still use the replay API, and a balance read must never quote or submit.
+  const relayCalls = [], reads = [];
+  const client = makePoolClient({
+    api: 'https://replay.test', relayApi: 'https://relay.test',
+    fetchImpl: async (url) => { reads.push(url); return Response.json({ notes: [] }); },
+    relayFetch: (url, init) => { relayCalls.push([init.method || 'GET', url]); return new Promise(() => {}); },
+  });
   const secret = { TAC_ASSET_MAINNET: asset, pool: {}, poolWalletFor: () => pw,
-    poolNotes: async () => [], poolClientFor: () => ({ relayInfo: async () => ({}) }),
+    poolNotes: () => client.allNotes(), poolClientFor: () => client,
     pendingView: () => ({ live: [], settling: 0n, shields: [], refused: [] }),
     recoverExitOpenings: async () => { recoveryCalls++; if (offline || recovered) return 0; recovered = true; return 1; } };
   const state = { key: { pubHex: pub } }, BTC = { held: [], got: 0 };
@@ -94,5 +103,8 @@ test('real panel mount and home read recover after a swallowed outage without a 
   await home.loadBtc(true, { userRescan: true }); await settle();
   assert.equal(recoveryCalls, 2); assert.equal(shown, 400n, 'notification re-reads and paints the home balance');
   await settle(); assert.equal(recoveryCalls, 2, 'notification cannot start another recovery even with an unresolved ghost');
+  assert.deepEqual(relayCalls, [['GET', 'https://relay.test/btc-pool/relay/info']]);
+  assert.equal(reads.length, 2);
+  assert.ok(reads.every(url => url.startsWith('https://replay.test/btc-pool/notes?')));
   dom.window.close();
 });

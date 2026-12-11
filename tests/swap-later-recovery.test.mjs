@@ -64,7 +64,7 @@ function boxedSetup({ C, skew = 0, signer = {} } = {}) {
   const mem = new Map(), store = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)) };
   const sent = [], clock = { skew };
   const pool = {
-    quote: async () => ({ fee: '1000' }), sync: async () => ({ leaves: 10, balance: 0n, notes: 0 }), notes: () => [], refundBox: async () => REFUND_BOX,
+    quote: async () => ({ fee: '1000' }), sync: async () => ({ leaves: 10, balance: 0n, notes: 0 }), notes: () => [], intoRefundBox: async () => REFUND_BOX,
     depositBox: async (a) => ({ box: BOX, amount: a.amount, value: a.amount - a.fee, deadline: a.deadline, intent: intentOf(a) }),
   };
   const sg = { address: PAYER, send: async (tx) => { sent.push(tx); return SEND; }, receipt: async () => ({ status: '0x1' }), ...signer };

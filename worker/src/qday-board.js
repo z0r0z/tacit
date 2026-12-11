@@ -38,14 +38,14 @@ const BAD = ['nigg', 'fagg', 'retard', 'kike', 'chink', 'tranny', 'hitler', 'kkk
 const TEAM = ['tacit', 'tacitfinance', 'admin', 'administrator', 'moderator', 'support', 'official'];
 export const nameOk = (name) => { const f = fold(name); return f.length > 0 && !BAD.some((b) => f.includes(b)) && (name.includes('.') || !TEAM.includes(f)); };
 
-// Keeps one entry per name, the best score (ties keep the earlier run), sorted best first, at most KEEP long. The address shown is always the most
-// recent post's: it is only a label next to a name, not a score, so a run that does not beat the kept best still moves it to wherever the name's
-// owner is posting from now, and a post with no address kept attached leaves an earlier one alone rather than taking it away.
+// Keeps one entry per name, the best score (ties keep the earlier run), sorted best first, at most KEEP long. The address shown is the one posted with
+// a run that beats or ties the kept best: a name is not an account, so a weaker run cannot move it, and a post with no address leaves an earlier one alone.
 function merged(list, entry) {
   const had = named(list, entry.n);
   if (!had) { list.push(entry); return list.sort((a, b) => b.s - a.s || a.at - b.at).slice(0, KEEP); }
+  const atLeast = entry.s >= had.s;
   if (entry.s > had.s || (entry.s === had.s && entry.at < had.at)) { had.s = entry.s; had.w = entry.w; had.at = entry.at; if ('d' in entry) had.d = entry.d; }
-  if (entry.addr) had.addr = entry.addr;
+  if (entry.addr && atLeast) had.addr = entry.addr;
   list.sort((a, b) => b.s - a.s || a.at - b.at);
   return list.slice(0, KEEP);
 }

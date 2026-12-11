@@ -13,7 +13,7 @@ import { bytesToHex, hexToBytes, concatBytes } from '@noble/hashes/utils';
 import * as secp from '@noble/secp256k1';
 
 // The address that signed `digest`: a 65-byte r, s, v signature, v as 0/1 or 27/28.
-function recoverSigner(digest, sigHex) {
+export function recoverSigner(digest, sigHex) {
   const sig = sigHex.replace(/^0x/, '');
   let v = parseInt(sig.slice(128, 130), 16);
   if (v >= 27) v -= 27;
@@ -90,9 +90,20 @@ export function takeTurns(idx, limit) {
   return out;
 }
 
-export function makeGasBoard({ kv, relay = GAS_RELAY_ADDR, chainId = 1, cfg = GAS_RELAY, now = () => Math.floor(Date.now() / 1000) } = {}) {
+// Read-modify-write of a JSON list key under the store's lock when it has one (server/kv-store.mjs withJsonLock), so two posts at once
+// cannot each write back a list that never saw the other's entry. `fn` gets the list and returns the list to keep.
+export async function updateList(kv, key, fn) {
+  const norm = (v) => (Array.isArray(v) ? v : []);
+  if (typeof kv.withJsonLock === 'function') return kv.withJsonLock(key, [], async (cur) => fn(norm(cur)));
+  let cur; try { cur = JSON.parse((await kv.get(key)) || '[]'); } catch { cur = []; }
+  const out = await fn(norm(cur));
+  await kv.put(key, JSON.stringify(out));
+  return out;
+}
+
+// `funded(order)`, when given, reads whether the payer holds what the order spends (true, false, or null when the chain could not be read).
+export function makeGasBoard({ kv, relay = GAS_RELAY_ADDR, chainId = 1, cfg = GAS_RELAY, now = () => Math.floor(Date.now() / 1000), funded = null } = {}) {
   const readIndex = async () => { const s = await kv.get('gr:index'); try { return JSON.parse(s || '[]') || []; } catch { return []; } };
-  const writeIndex = (list) => kv.put('gr:index', JSON.stringify(list.slice(-cfg.maxOrders)));
   return {
     // `client` is the posting client's keyed tag (never an address); orders posted without one count only under their payer.
     async post(x, { client = null } = {}) {
@@ -100,17 +111,23 @@ export function makeGasBoard({ kv, relay = GAS_RELAY_ADDR, chainId = 1, cfg = GA
       if (why) return { ok: false, error: why };
       const id = '0x' + bytesToHex(orderDigest(x.order, relay, chainId)), until = Number(x.order.deadline), payer = lc(x.order.payer);
       if (await kv.get(`gr:order:${id}`)) return { ok: true, id, existing: true };
-      const idx = (await readIndex()).filter((e) => e.until > now());
-      if (idx.length >= cfg.maxOrders) return { ok: false, error: 'the board is full, try again shortly' };
-      if (idx.filter((e) => e.p === payer).length >= cfg.livePerPayer) return { ok: false, error: 'this payer has as many orders waiting as the board holds for one payer' };
-      if (client && idx.filter((e) => e.c === client).length >= cfg.livePerClient) return { ok: false, error: 'you have as many orders waiting as the board holds for one client, try again shortly' };
       // what the board keeps is the order's own fields, not whatever else the request carried
       const stored = JSON.stringify({ order: x.order, signature: x.signature, data: x.data, inPermit: x.inPermit, feePermit: x.feePermit, p2: x.p2 });
       if (stored.length > 2 * cfg.maxData + 8192) return { ok: false, error: 'the order is too large' };
-      await kv.put(`gr:order:${id}`, stored, { expirationTtl: Math.max(60, until - now() + 60) });
-      idx.push({ id, at: now(), until, c: client || null, p: payer });
-      await writeIndex(idx);
-      return { ok: true, id };
+      // a payer short of what the order spends is not listed; an unreadable chain does not hold a post back (the relay simulates before it sends)
+      if (funded && (await funded(x.order).catch(() => null)) === false) return { ok: false, error: 'the payer does not hold what the order spends' };
+      let res = null;
+      await updateList(kv, 'gr:index', (list) => {
+        const idx = list.filter((e) => e.until > now());
+        if (idx.some((e) => e.id === id)) res = { ok: true, id, existing: true };
+        else if (idx.length >= cfg.maxOrders) res = { ok: false, error: 'the board is full, try again shortly' };
+        else if (idx.filter((e) => e.p === payer).length >= cfg.livePerPayer) res = { ok: false, error: 'this payer has as many orders waiting as the board holds for one payer' };
+        else if (client && idx.filter((e) => e.c === client).length >= cfg.livePerClient) res = { ok: false, error: 'you have as many orders waiting as the board holds for one client, try again shortly' };
+        else { idx.push({ id, at: now(), until, c: client || null, p: payer }); res = { ok: true, id }; }
+        return idx.slice(-cfg.maxOrders);
+      });
+      if (res.ok && !res.existing) await kv.put(`gr:order:${id}`, stored, { expirationTtl: Math.max(60, until - now() + 60) });
+      return res;
     },
     async list(limit = 20) {
       const idx = takeTurns((await readIndex()).filter((e) => e.until > now()), limit), out = [];
@@ -128,7 +145,7 @@ export function makeGasBoard({ kv, relay = GAS_RELAY_ADDR, chainId = 1, cfg = GA
         }
       }
       await kv.delete(`gr:order:${id}`);
-      await writeIndex((await readIndex()).filter((e) => e.id !== id));
+      await updateList(kv, 'gr:index', (list) => list.filter((e) => e.id !== id).slice(-cfg.maxOrders));
       return { ok: true };
     },
   };

@@ -43,7 +43,7 @@ if [ ! -f "$PTAU_CID_FILE" ]; then
     echo "pot18 must be pre-pinned to IPFS before init. Run:" >&2
     echo "  bash ${CIRCUITS_DIR}/pin-pot18.sh" >&2
     echo "" >&2
-    echo "(This is a one-time ~288 MB upload to Pinata; the resulting CID" >&2
+    echo "(This is a one-time ~288 MB pin to IPFS; the resulting CID" >&2
     echo "gets written to $PTAU_CID_FILE and reused for all 3 circuits.)" >&2
     exit 1
 fi
@@ -77,8 +77,9 @@ for c in amm_lp_add amm_lp_remove amm_swap_batch; do
     Z0="${CIRCUITS_DIR}/ceremony-genesis-amm/${c}_0000.zkey"
     CHASH="$(shasum -a 256 "$R1CS" | cut -d' ' -f1)"
     # Per-circuit pre-pinned CID files. swap_batch's zkey (~91 MB) and r1cs
-    # (~34 MB) exceed the worker's 32 MB per-file cap, so we pre-pin them
-    # via pin-amm-swap-batch.sh and pass CIDs. lp_add / lp_remove fit
+    # (~34 MB) exceed the worker's 32 MB per-file cap, so pin them to IPFS
+    # yourself, write each CID into the file below, and init passes the
+    # CIDs. lp_add / lp_remove fit
     # inline and skip this.
     Z0_CID_FILE="${CIRCUITS_DIR}/ceremony-genesis-amm/${c}_zkey0_cid.txt"
     R1CS_CID_FILE="${CIRCUITS_DIR}/ceremony-genesis-amm/${c}_r1cs_cid.txt"
