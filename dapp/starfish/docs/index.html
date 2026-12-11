@@ -5,6 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta name="description" content="A guide to Tacit V2: private notes, batched blocks, quantum-resistant hash-based proofs, and exits that never depend on an operator.">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="tacit">
+<meta property="og:title" content="Tacit V2 docs: Starfish">
+<meta property="og:description" content="A guide to Tacit V2: private notes, batched blocks, quantum-resistant hash-based proofs, and exits that never depend on an operator.">
+<meta property="og:url" content="https://tacit.finance/starfish/docs/">
+<meta property="og:image" content="https://tacit.finance/tacit-card.png">
+<meta name="theme-color" content="#E6E6E4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#131417" media="(prefers-color-scheme: dark)">
 <title>Tacit V2 docs — Starfish</title>
 <link rel="canonical" href="https://tacit.finance/starfish/docs/">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
@@ -14,203 +22,350 @@
 @font-face { font-family: 'Instrument Serif'; font-weight: 400; font-display: swap; src: url('/fonts/instrument-serif-400-latin.woff2') format('woff2'); }
 @font-face { font-family: 'Instrument Serif'; font-weight: 400; font-style: italic; font-display: swap; src: url('/fonts/instrument-serif-400i-latin.woff2') format('woff2'); }
 :root {
-  --paper: #e6e6e4; --card: #f1f1ef; --ink: #17181b; --mute: #5c5d62;
-  --hair: rgba(23,24,27,.12); --hair-strong: rgba(23,24,27,.24);
-  --green: #3f6b5a; --orange: #f7931a; --blue: #426a8d;
+  --paper: #E6E6E4; --card: #F1F1EF; --ink: #17181B; --mute: #55565B;
+  --hair: rgba(23,24,27,.11); --hair-2: rgba(23,24,27,.24); --kem: #3F6B5A; --orange: #f7931a; --clay: #9a5a2a;
+  --tint-1: #eee9df; --tint-2: #e5ebe5; --tint-3: #e8e7ee; --tint-4: #e4eaee; --tint-5: #eee6e6;
   --mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   --serif: 'Instrument Serif', Georgia, serif;
-}
-* { box-sizing: border-box; }
-html { scroll-behavior: smooth; }
-body { margin: 0; min-width: 320px; background: var(--paper); color: var(--ink); font-family: var(--mono); font-size: 15px; line-height: 1.65; }
-a { color: inherit; }
-a:focus-visible { outline: 3px solid var(--orange); outline-offset: 4px; }
-.shell { width: min(1160px, calc(100% - 40px)); margin: 0 auto; }
-.top { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 28px 0 34px; border-bottom: 1px solid var(--hair); }
-.brand { display: inline-flex; align-items: center; gap: 9px; color: var(--ink); text-decoration: none; }
-.brand svg { width: 27px; height: 27px; flex: none; }
-.brand b { font-size: 15px; font-weight: 600; letter-spacing: -.04em; }
-.brand i { color: var(--mute); font-family: var(--serif); font-size: 20px; font-style: italic; }
-.back { color: var(--mute); font-size: 12px; text-decoration-thickness: 1px; text-underline-offset: 5px; }
-.hero { padding: 82px 0 72px; max-width: 900px; }
-.eyebrow, .label { color: var(--green); font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; }
-h1, h2, h3 { margin: 0; font-weight: 400; }
-h1 { max-width: 760px; font-family: var(--serif); font-size: clamp(54px, 8vw, 100px); letter-spacing: -.055em; line-height: .94; }
-.hero-lede { max-width: 690px; margin: 28px 0 0; color: var(--mute); font-family: var(--serif); font-size: clamp(24px, 3vw, 34px); line-height: 1.13; }
-.tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 30px; }
-.tag { padding: 7px 10px; border: 1px solid var(--hair-strong); border-radius: 999px; color: var(--mute); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; }
-.tag.green { border-color: rgba(63,107,90,.4); color: var(--green); }
-.notice { margin-top: 42px; padding: 18px 20px; border-left: 3px solid var(--orange); background: rgba(255,255,255,.33); color: var(--mute); font-size: 13px; }
-.layout { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 70px; align-items: start; padding-bottom: 100px; }
-.toc { position: sticky; top: 24px; }
-.toc p { margin: 0 0 10px; color: var(--mute); font-size: 10px; letter-spacing: .12em; text-transform: uppercase; }
-.toc a { display: block; padding: 5px 0; color: var(--mute); font-size: 12px; text-decoration: none; }
-.toc a:hover { color: var(--ink); }
-.content { min-width: 0; }
-section { scroll-margin-top: 24px; padding: 0 0 76px; }
-section + section { border-top: 1px solid var(--hair); padding-top: 70px; }
-h2 { margin-bottom: 18px; font-family: var(--serif); font-size: clamp(38px, 5vw, 60px); letter-spacing: -.045em; line-height: 1; }
-h3 { margin-bottom: 8px; font-size: 16px; font-weight: 600; letter-spacing: -.02em; }
-p { margin: 0 0 17px; }
-.intro { max-width: 740px; color: var(--mute); }
-.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 30px; }
-.card { min-height: 190px; padding: 23px; border: 1px solid var(--hair); background: var(--card); }
-.card:nth-child(2) { background: #eee9df; }
-.card:nth-child(3) { background: #e5ebe5; }
-.card:nth-child(4) { background: #e8e7ee; }
-.card:nth-child(5) { background: #e4eaee; }
-.card:nth-child(6) { background: #eee6e6; }
-.card p, .card li { color: var(--mute); font-size: 13px; }
-.card p:last-child { margin-bottom: 0; }
-.flow { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1px; margin-top: 32px; border: 1px solid var(--hair); background: var(--hair); }
-.step { min-height: 210px; padding: 18px; background: var(--card); }
-.step-no { display: block; margin-bottom: 28px; color: var(--orange); font-size: 12px; }
-.step p { color: var(--mute); font-size: 12px; line-height: 1.55; }
-.data-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 28px; }
-.data { padding: 20px 22px; border: 1px solid var(--hair); background: var(--card); }
-.data dt { margin-bottom: 8px; color: var(--green); font-size: 11px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; }
-.data dd { margin: 0; color: var(--mute); font-size: 13px; }
-.split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 28px; }
-.panel { padding: 24px; border: 1px solid var(--hair); background: var(--card); }
-.panel.live { border-top: 3px solid var(--green); }
-.panel.pending { border-top: 3px solid var(--orange); }
-ul { margin: 12px 0 0; padding-left: 19px; }
-li { margin: 7px 0; color: var(--mute); font-size: 13px; }
-.links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 24px; margin-top: 25px; }
-.links a { color: var(--green); font-size: 13px; text-underline-offset: 4px; }
-.fine { color: var(--mute); font-size: 12px; }
-footer { display: flex; justify-content: space-between; gap: 20px; padding: 25px 0 40px; border-top: 1px solid var(--hair); color: var(--mute); font-size: 12px; }
-footer a { text-underline-offset: 4px; }
-@media (max-width: 860px) {
-  .layout { grid-template-columns: 1fr; gap: 30px; }
-  .toc { position: static; display: flex; flex-wrap: wrap; gap: 4px 20px; padding: 14px 0; border-top: 1px solid var(--hair); border-bottom: 1px solid var(--hair); }
-  .toc p { width: 100%; margin-bottom: 0; }
-  .toc a { padding: 0; }
-  .flow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .step:last-child { grid-column: 1 / -1; min-height: auto; }
-}
-@media (max-width: 580px) {
-  .shell { width: min(100% - 28px, 1160px); }
-  .top { padding-top: 20px; padding-bottom: 24px; }
-  .hero { padding: 58px 0 56px; }
-  .grid, .data-grid, .split, .links { grid-template-columns: 1fr; }
-  .flow { display: block; }
-  .step { min-height: 0; border-bottom: 1px solid var(--hair); }
-  .step:last-child { border-bottom: 0; }
-  section { padding-bottom: 58px; }
-  section + section { padding-top: 54px; }
-  footer { align-items: flex-start; flex-direction: column; }
+  color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --paper: #131417; --card: #1b1d20; --ink: #eeeDE8; --mute: #a6a7a9; --hair: rgba(238,237,232,.14); --hair-strong: rgba(238,237,232,.3); }
-  .notice { background: rgba(255,255,255,.04); }
-  .card:nth-child(2) { background: #25231f; }
-  .card:nth-child(3) { background: #1d2824; }
-  .card:nth-child(4) { background: #22232b; }
-  .card:nth-child(5) { background: #1c2429; }
-  .card:nth-child(6) { background: #271f1f; }
+  :root { --paper: #131417; --card: #1A1B1F; --ink: #E4E4E1; --mute: #A3A4AA; --hair: rgba(228,228,225,.10); --hair-2: rgba(228,228,225,.24); --kem: #8FC2AC; --clay: #e5a072;
+    --tint-1: #24221e; --tint-2: #1c2723; --tint-3: #21222a; --tint-4: #1b2328; --tint-5: #261f1f; color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body { margin: 0; min-width: 320px; background: var(--paper); color: var(--ink); font: 15px/1.65 var(--mono); letter-spacing: -.01em;
+  background-image: radial-gradient(var(--hair) 1px, transparent 1px); background-size: 32px 32px; }
+a { color: inherit; text-underline-offset: 4px; text-decoration-thickness: 1px; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+code { font: inherit; font-size: .94em; padding: 1px 5px; border-radius: 4px; background: var(--hair); overflow-wrap: anywhere; }
+.skip { position: absolute; left: 12px; top: -48px; padding: 8px 14px; background: var(--ink); color: var(--paper); border-radius: 999px; font-size: 12px; z-index: 2; }
+.skip:focus { top: 12px; }
+.shell { width: min(1180px, calc(100% - 48px)); margin: 0 auto; }
+
+/* header: the same mark and pill as the Starfish page */
+.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 24px 0 0; }
+.brand { display: inline-flex; align-items: center; gap: 11px; text-decoration: none; }
+.brand svg { width: 30px; height: 30px; flex: none; }
+.brand b { font: italic 400 32px/1 var(--serif); }
+.brand i { font-style: normal; font-size: 12px; color: var(--mute); text-transform: uppercase; letter-spacing: .12em; }
+.pill { padding: 5px 12px; font: 500 12px/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--card); background: var(--ink); border-radius: 999px; text-decoration: none; white-space: nowrap; }
+.pill:hover { opacity: .85; }
+
+/* hero */
+.hero { padding: 64px 0 48px; }
+.eyebrow, .label { margin: 0 0 14px; color: var(--kem); font-size: 11px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; }
+h1, h2, h3 { margin: 0; font-weight: 400; }
+h1 { max-width: 16ch; font: 400 clamp(40px, 6.2vw, 80px)/1.02 var(--serif); letter-spacing: -.02em; text-wrap: balance; }
+h1 em { font-style: italic; }
+.lede { max-width: 58ch; margin: 22px 0 0; color: var(--mute); font-size: 15px; line-height: 1.7; }
+.facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 36px 0 0; padding: 0; border-top: 1px solid var(--hair-2); }
+.facts div { padding: 16px 20px 0 0; min-width: 0; }
+.facts div + div { padding-left: 20px; border-left: 1px solid var(--hair); }
+.facts dt { color: var(--mute); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+.facts dd { margin: 4px 0 0; font: 400 clamp(19px, 1.8vw, 24px)/1.2 var(--serif); overflow-wrap: anywhere; }
+.facts dd small { display: block; margin-top: 4px; font: 12px/1.5 var(--mono); color: var(--mute); }
+
+/* layout: a sticky contents list beside the sections */
+.layout { display: grid; grid-template-columns: 196px minmax(0, 1fr); gap: 64px; align-items: start; padding: 28px 0 80px; border-top: 1px solid var(--hair); }
+.toc { position: sticky; top: 24px; padding-top: 6px; }
+.toc p { margin: 0 0 10px; color: var(--mute); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+.toc ol { list-style: none; margin: 0; padding: 0; counter-reset: t; }
+.toc li { counter-increment: t; margin: 0; font-size: inherit; }
+.toc a { display: flex; gap: 10px; padding: 5px 0; color: var(--mute); font-size: 12.5px; text-decoration: none; }
+.toc a::before { content: counter(t, decimal-leading-zero); color: var(--kem); font-size: 11px; padding-top: 1px; }
+.toc a:hover { color: var(--ink); }
+.content { min-width: 0; }
+section { scroll-margin-top: 20px; padding: 40px 0 52px; }
+section + section { border-top: 1px solid var(--hair); }
+h2 { margin-bottom: 14px; font: 400 clamp(32px, 4vw, 50px)/1.05 var(--serif); letter-spacing: -.015em; text-wrap: balance; }
+h3 { margin-bottom: 8px; font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
+p { margin: 0 0 16px; }
+.intro { max-width: 70ch; color: var(--mute); }
+
+/* cards */
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 26px; }
+.card { padding: 22px 24px; border: 1px solid var(--hair); border-radius: 14px; background: var(--card); }
+.card:nth-child(6n + 2) { background: var(--tint-1); } .card:nth-child(6n + 3) { background: var(--tint-2); } .card:nth-child(6n + 4) { background: var(--tint-3); }
+.card:nth-child(6n + 5) { background: var(--tint-4); } .card:nth-child(6n) { background: var(--tint-5); }
+.card p { margin: 0; color: var(--mute); font-size: 13px; }
+
+/* the payment path */
+.flow { list-style: none; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; margin: 26px 0 0; padding: 0; counter-reset: s; border-top: 1px solid var(--hair-2); }
+.flow li { counter-increment: s; margin: 0; padding: 16px 18px 4px 0; min-width: 0; color: var(--ink); font-size: inherit; }
+.flow li + li { padding-left: 18px; border-left: 1px solid var(--hair); }
+.flow li::before { content: counter(s, decimal-leading-zero); display: block; margin-bottom: 12px; color: var(--clay); font-size: 12px; }
+.flow p { margin: 0; color: var(--mute); font-size: 12.5px; line-height: 1.6; }
+
+/* tables: visibility, exits, parameters, contracts */
+.tablewrap { margin-top: 24px; border: 1px solid var(--hair); border-radius: 14px; background: var(--card); overflow: hidden; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+caption { text-align: left; padding: 14px 20px 0; color: var(--mute); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+th, td { padding: 12px 20px; text-align: left; vertical-align: top; border-top: 1px solid var(--hair); }
+thead th { border-top: 0; padding-top: 14px; color: var(--mute); font-size: 11px; font-weight: 400; letter-spacing: .12em; text-transform: uppercase; }
+tbody th { font-weight: 600; white-space: nowrap; }
+td { color: var(--mute); }
+td.v { color: var(--ink); font-variant-numeric: tabular-nums; }
+.addr { font-size: 12.5px; color: var(--ink); overflow-wrap: anywhere; word-break: break-all; }
+.aside { color: var(--mute); }
+
+/* two panels side by side */
+.split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 24px; }
+.panel { padding: 22px 24px; border: 1px solid var(--hair); border-radius: 14px; background: var(--card); }
+.panel.live { box-shadow: inset 0 3px 0 var(--kem); }
+.panel.next { box-shadow: inset 0 3px 0 var(--orange); }
+ul { margin: 10px 0 0; padding-left: 18px; }
+li { margin: 7px 0; color: var(--mute); font-size: 13px; }
+.panel li::marker { color: var(--kem); }
+
+.links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px; margin-top: 22px; border-top: 1px solid var(--hair-2); }
+.links a { display: flex; justify-content: space-between; gap: 12px; padding: 13px 0; border-bottom: 1px solid var(--hair); font-size: 13px; text-decoration: none; }
+.links a::after { content: '\2197'; color: var(--kem); }
+.links a:hover { color: var(--kem); }
+.fine { margin-top: 20px; color: var(--mute); font-size: 12px; }
+footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px 24px; padding: 24px 0 40px; border-top: 1px solid var(--hair); color: var(--mute); font-size: 12px; }
+footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
+
+@media (max-width: 1000px) {
+  .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .facts div:nth-child(3) { padding-left: 0; border-left: 0; }
+  .facts div:nth-child(n + 3) { margin-top: 16px; border-top: 1px solid var(--hair); }
+  .flow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .flow li, .flow li + li { padding: 14px 18px 12px 0; border-left: 0; border-bottom: 1px solid var(--hair); }
+  .flow li:nth-child(even) { padding-left: 18px; border-left: 1px solid var(--hair); }
+}
+@media (max-width: 860px) {
+  .layout { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .toc { position: static; padding: 4px 0 8px; }
+  .toc ol { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; scrollbar-width: thin; }
+  .toc a { white-space: nowrap; padding: 5px 12px; border: 1px solid var(--hair-2); border-radius: 999px; }
+}
+@media (max-width: 640px) {
+  .shell { width: calc(100% - 32px); }
+  .top { padding-top: 16px; }
+  .brand b { font-size: 28px; }
+  .hero { padding: 40px 0 32px; }
+  .grid, .split, .links { grid-template-columns: minmax(0, 1fr); }
+  .flow { grid-template-columns: minmax(0, 1fr); }
+  .flow li, .flow li + li, .flow li:nth-child(even) { display: grid; grid-template-columns: 34px minmax(0, 1fr); column-gap: 8px; padding: 14px 0; border-left: 0; }
+  .flow li::before { grid-row: 1 / 3; margin: 1px 0 0; }
+  section { padding: 32px 0 40px; }
+  .card, .panel { padding: 18px; }
+  th, td { padding: 11px 14px; }
+  tbody th { white-space: normal; }
+  caption { padding: 12px 14px 0; }
+  /* stacked rows: each row of a wide table becomes a small block, its header cell on top */
+  .stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .stack tr { display: block; padding: 10px 14px; border-top: 1px solid var(--hair); }
+  .stack tbody tr:first-child { border-top: 0; }
+  .stack th, .stack td { display: block; padding: 2px 0; border: 0; }
+  .stack td[data-k]::before { content: attr(data-k) ': '; color: var(--mute); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
 }
 </style>
 </head>
 <body>
+<a class="skip" href="#main">Skip to the guide</a>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs><symbol id="tk-tac" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M17.5 7L13 22.5Q13 25 18 24" fill="none" stroke="#f7931a" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 11L21 11" stroke="#f7931a" stroke-width="2.4" stroke-linecap="round"/></symbol></defs></svg>
 <div class="shell">
   <header class="top">
-    <a class="brand" href="/starfish/" aria-label="Back to tacit starfish"><svg aria-hidden="true"><use href="#tk-tac"/></svg><b>tacit</b><i>starfish</i></a>
-    <a class="back" href="/starfish/">Back to Starfish</a>
+    <a class="brand" href="/starfish/" aria-label="tacit starfish, back to the tracker"><svg aria-hidden="true"><use href="#tk-tac"/></svg><b>tacit</b><i>starfish</i></a>
+    <a class="pill" href="/starfish/">Live tracker</a>
   </header>
 
-  <main>
+  <main id="main">
     <div class="hero">
-      <div class="eyebrow">Tacit / Starfish / V2</div>
-      <h1>Private money, with a chain that can regrow.</h1>
-      <p class="hero-lede">A guide to private notes, batched blocks, two independent proof legs, and exits that never depend on an operator.</p>
-      <div class="tags"><span class="tag green">Live on Ethereum mainnet</span><span class="tag green">Two independent proofs</span><span class="tag">Hash-based STARKs</span></div>
-      <p class="notice">Checked against the <code>starfish-spec</code> code and the deployed TacitBlocksV2 contract. The linked documents carry every formula and parameter.</p>
+      <p class="eyebrow">Tacit V2 docs</p>
+      <h1>Private money, with a chain that can <em>regrow</em>.</h1>
+      <p class="lede">How Tacit Starfish works: private notes in four assets, batched blocks proved twice and landed on Ethereum, and exits that never depend on an operator.</p>
+      <dl class="facts">
+        <div><dt>Network</dt><dd>Ethereum mainnet<small>chain contract TacitBlocksV2</small></dd></div>
+        <div><dt>Deployed</dt><dd>10 Dec 2026<small>block 26599069</small></dd></div>
+        <div><dt>First block landed</dt><dd>10 Dec 2026<small>16:41 UTC, Ethereum block 26601064</small></dd></div>
+        <div><dt>Proofs per block</dt><dd>Two, both required<small>Ziren (hash-based) and SP1</small></dd></div>
+      </dl>
     </div>
 
     <div class="layout">
       <nav class="toc" aria-label="On this page">
         <p>On this page</p>
-        <a href="#glance">At a glance</a>
-        <a href="#flow">How a payment moves</a>
-        <a href="#privacy">What is visible</a>
-        <a href="#contract">What the contract enforces</a>
-        <a href="#status">What is live</a>
-        <a href="#source">Read the source</a>
+        <ol>
+          <li><a href="#glance">At a glance</a></li>
+          <li><a href="#flow">How a payment moves</a></li>
+          <li><a href="#leaders">Who lands a block</a></li>
+          <li><a href="#privacy">What is visible</a></li>
+          <li><a href="#exits">Your exits</a></li>
+          <li><a href="#contract">What the contract enforces</a></li>
+          <li><a href="#params">Parameters</a></li>
+          <li><a href="#contracts">Deployed contracts</a></li>
+          <li><a href="#status">What is live</a></li>
+          <li><a href="#source">Read the source</a></li>
+        </ol>
       </nav>
 
       <div class="content">
-        <section id="glance">
-          <div class="label">01 / The shape of it</div>
-          <h2>One vault. Private notes. Two proofs.</h2>
-          <p class="intro">Tacit V2 is a multi-asset private-notes system anchored to Ethereum. Wallets create and spend notes; a leader batches those spends into blocks; the contract accepts a block only when the active proof legs agree on its public state transition.</p>
+        <section id="glance" aria-labelledby="h-glance">
+          <p class="label">01 / The shape of it</p>
+          <h2 id="h-glance">One vault. Private notes. Two proofs.</h2>
+          <p class="intro">Tacit V2 is a private-notes chain anchored to Ethereum. Wallets create and spend notes; a leader batches those spends into blocks; the contract accepts a block only when every active proof leg accepts its public state transition.</p>
           <div class="grid">
-            <article class="card"><h3>Four assets, one yield</h3><p>ETH, TAC, DAI, and wstETH each have their own share pool, backed by the assets deposited, with no lending layer. Spend fees stay in the pool and exits charge 10 bps, which the pool keeps, so each share is worth more after every block.</p></article>
-            <article class="card"><h3>Private notes</h3><p>A spend consumes two notes and creates two more. Commitments and nullifiers stop double-spends without publishing the owner, value, or note linkage. Encrypted memos are 1,152 bytes.</p></article>
+            <article class="card"><h3>Four assets, one yield</h3><p>ETH, TAC, DAI and wstETH each have their own share pool, backed by the assets deposited, with no lending layer. Each spend's base fee stays in the pool and exits charge 10 bps, which the pool keeps, so each share is worth more after every block. A fee above the base is a tip for the leader that lands the block.</p></article>
+            <article class="card"><h3>Private notes</h3><p>A spend has two inputs and two outputs of one asset. Commitments and nullifiers stop double-spends without publishing the owner, the value or which notes are linked. Encrypted memos are 1,152 bytes, the same size whatever they carry.</p></article>
             <article class="card"><h3>Quantum-resistant core</h3><p>Every block carries a hash-based STARK proof: no elliptic curves and no known quantum attack. Memos pair ML-KEM-768 with secp256k1 to resist harvest-now-decrypt-later: reading one takes breaking both.</p></article>
             <article class="card"><h3>Two independent proofs</h3><p>The same block program is proved through the Ziren hash-based route and the SP1 route. The contract needs both while both are active, so a quantum computer that breaks SP1's elliptic-curve proof still faces the hash-based one.</p></article>
             <article class="card"><h3>Regenerative by design</h3><p>A chain can retire once to a successor with new cryptography. Notes move across in one spend that shows only each asset's total, exits stay open, and the history stays on Ethereum.</p></article>
-            <article class="card"><h3>Exits without an operator</h3><p>Forced spends, deposit reclaim, exits, and a freeze / exodus path mean no one depends on a leader. Recovery actions are public by design.</p></article>
+            <article class="card"><h3>Exits without an operator</h3><p>Forced spends, deposit reclaim, ordinary exits and a freeze and exodus path mean no one depends on a leader. Recovery actions are public by design.</p></article>
           </div>
         </section>
 
-        <section id="flow">
-          <div class="label">02 / The payment path</div>
-          <h2>From note to note.</h2>
-          <p class="intro">The normal path keeps private state in the notes while exposing only the words the Ethereum contract needs to update roots, pools, and liveness state.</p>
-          <div class="flow">
-            <article class="step"><span class="step-no">01</span><h3>Deposit</h3><p>Assets enter the relevant pool. The wallet turns the balance into a private note.</p></article>
-            <article class="step"><span class="step-no">02</span><h3>Spend</h3><p>The wallet proves ownership and value, chooses two outputs, and seals recipient memos.</p></article>
-            <article class="step"><span class="step-no">03</span><h3>Batch</h3><p>A leader assembles spends, deposits, forced actions, and exits into one block transition.</p></article>
-            <article class="step"><span class="step-no">04</span><h3>Prove</h3><p>Ziren and SP1 independently prove the same public words and state transition.</p></article>
-            <article class="step"><span class="step-no">05</span><h3>Land</h3><p>The contract checks every non-dropped verifier, then advances the roots and pool shares.</p></article>
-          </div>
+        <section id="flow" aria-labelledby="h-flow">
+          <p class="label">02 / The payment path</p>
+          <h2 id="h-flow">From note to note.</h2>
+          <p class="intro">Private state stays in the notes. Ethereum sees only the words the contract needs to update its roots, pools and queue.</p>
+          <ol class="flow">
+            <li><h3>Deposit</h3><p>Assets enter their pool. The wallet turns the deposit into a private note.</p></li>
+            <li><h3>Spend</h3><p>The wallet proves ownership and value, chooses two outputs and seals the recipients' memos.</p></li>
+            <li><h3>Batch</h3><p>The leader in turn assembles spends, deposits, queued entries and exits into one block.</p></li>
+            <li><h3>Prove</h3><p>Ziren and SP1 each prove the same block program over the same public words.</p></li>
+            <li><h3>Land</h3><p>The contract checks every verifier not dropped, then advances the roots and pool shares.</p></li>
+          </ol>
         </section>
 
-        <section id="privacy">
-          <div class="label">03 / The visibility boundary</div>
-          <h2>Private by default. Explicit at the edge.</h2>
-          <p class="intro">Privacy comes from what the note commitments and proofs do not reveal. Ethereum still sees the state transition, pool accounting, and anything that must touch the public chain.</p>
-          <div class="data-grid">
-            <dl class="data"><dt>Private</dt><dd>Note values, owners, and ordinary input / output linkage. Recipient data is carried in encrypted memos rather than in the block’s public words.</dd></dl>
-            <dl class="data"><dt>Public</dt><dd>Commitments, nullifiers, list hashes, deposits, exits, pool totals, and the public words required to verify a block.</dd></dl>
-            <dl class="data"><dt>Cryptographic split</dt><dd>Poseidon2 handles note commitments; SHA-256 backs the sorted nullifier tree; the two proving legs provide independent verification routes.</dd></dl>
-            <dl class="data"><dt>Cryptography by role</dt><dd>Hash-based proofs and ML-KEM-768 memos carry the privacy. SP1’s Groth16 / BN254 leg, wallet sign-in, exodus payouts, and box signatures use classical curves, and the second proof leg means a quantum computer alone does not forge a block.</dd></dl>
-          </div>
-        </section>
-
-        <section id="contract">
-          <div class="label">04 / The on-chain rules</div>
-          <h2>The contract is intentionally narrow.</h2>
-          <p class="intro">TacitBlocksV2 is a fixed verifier set and a state machine, not an upgradeable protocol with a broad admin surface.</p>
+        <section id="leaders" aria-labelledby="h-leaders">
+          <p class="label">03 / Leaders and seats</p>
+          <h2 id="h-leaders">Who lands a block.</h2>
+          <p class="intro">Leaders take seats in the Seats contract by staking 1,000 TAC a seat, and seats take turns. The leader in turn has the first say after every landing, never the only one.</p>
           <div class="split">
-            <div class="panel"><h3>What it does</h3><ul><li>Maintains four asset pools, note roots, nullifier state, forced-spend queues, and the current block digest.</li><li>Requires every non-dropped verifier to accept each landed block.</li><li>Enforces per-asset caps, share accounting, deposits, exits, and the timing windows for forced entries and reclaim.</li><li>Supports freeze, commit, bind, and exit operations for the exodus path.</li><li>Retires once to a successor: deposits stop, blocks and exits go on, and a spend can move notes across, publishing only each move’s item and the successor’s total per asset.</li></ul></div>
-            <div class="panel"><h3>What governance cannot do</h3><ul><li>There is no owner or general upgrade path in the V2 contract.</li><li>The narrow governance surface covers caps, retirement, scheduled verifier drops, and the one-time TAC switch.</li><li>It cannot add an arbitrary verifier, move pool funds, or rewrite block behavior.</li><li>Forced spends exist for censorship resistance when the leader does not include a user action.</li></ul></div>
+            <div class="panel"><h3>In turn</h3><ul><li>For 10 minutes after each landing (the chain's <code>WINDOW</code>), only the leader in turn may land the next block.</li><li>Tips above the base fee go to the address the block names, which the leader sets.</li><li>A block's time must lie within the hour before it lands, so a block cannot be held back and landed late.</li></ul></div>
+            <div class="panel"><h3>Open to anyone</h3><ul><li>Once 10 minutes pass with no new block, anyone may land one.</li><li>When a queued entry has waited its forced delay plus that window, anyone may land a block that reaches it, during the leader's turn too.</li><li>Every landing, whoever sends it, needs both proofs.</li></ul></div>
           </div>
         </section>
 
-        <section id="status">
-          <div class="label">05 / Current status</div>
-          <h2>Live now. More on the way.</h2>
+        <section id="privacy" aria-labelledby="h-privacy">
+          <p class="label">04 / The visibility boundary</p>
+          <h2 id="h-privacy">Private by default. Explicit at the edge.</h2>
+          <p class="intro">Privacy comes from what the note commitments and proofs do not reveal. Ethereum still sees the state transition, the pool accounting, and anything that must touch the public chain.</p>
+          <div class="tablewrap">
+            <table>
+              <caption>What is seen, and by whom</caption>
+              <thead><tr><th scope="col">Kind</th><th scope="col">What it covers</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Private</th><td>Note values, owners, and the link between a spend's inputs and outputs. Recipient data travels in encrypted memos, not in the block's public words.</td></tr>
+                <tr><th scope="row">Public</th><td>Commitments, nullifiers, list hashes, deposits, exits, pool totals, and the public words needed to verify a block.</td></tr>
+                <tr><th scope="row">The prover</th><td>Whoever proves a block can tell which nullifiers, outputs, deposit and exit came from the same spend; the published lists do not show it.</td></tr>
+                <tr><th scope="row">Forced entries</th><td>A spend posted straight to Ethereum is public as a whole and linked to the address that posts it: the price of not needing a leader.</td></tr>
+                <tr><th scope="row">Hashes</th><td>Poseidon2 for note commitments, nullifiers and the note tree; SHA-256 for the sorted nullifier tree.</td></tr>
+                <tr><th scope="row">By role</th><td>Hash-based proofs and ML-KEM-768 memos carry the privacy. SP1's Groth16 / BN254 leg, wallet sign-in, exodus payouts and box signatures use classical curves, and the second proof leg means a quantum computer alone does not forge a block.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="exits" aria-labelledby="h-exits">
+          <p class="label">05 / Safety valves</p>
+          <h2 id="h-exits">Your exit is yours.</h2>
+          <p class="intro">Every way out, and when it opens. None of them needs the leader's help.</p>
+          <div class="tablewrap">
+            <table class="stack">
+              <caption>Ways out of the chain</caption>
+              <thead><tr><th scope="col">Path</th><th scope="col">When</th><th scope="col">What happens</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Exit</th><td data-k="when">In any block</td><td data-k="what">A spend pays out to any Ethereum address, less 10 bps that stays in the pool.</td></tr>
+                <tr><th scope="row">Forced spend</th><td data-k="when">Due 1 hour after posting</td><td data-k="what">Post the spend to the contract (<code>force</code>). Blocks must take queued entries in order once they are due, and anyone may land a block that reaches one a leader leaves out.</td></tr>
+                <tr><th scope="row">Deposit reclaim</th><td data-k="when">7 days after depositing</td><td data-k="what">A deposit no block has taken in goes back to its refund address (<code>reclaim</code>).</td></tr>
+                <tr><th scope="row">Exodus</th><td data-k="when">30 days overdue</td><td data-k="what">If the oldest queued entry stays unreached and overdue for 30 days, anyone may freeze the chain, and every note withdraws on its own with no proof system (<code>commit</code>, <code>bind</code>, <code>exit</code>).</td></tr>
+                <tr><th scope="row">Move to a successor</th><td data-k="when">After a retirement</td><td data-k="what">Deposits stop; blocks and exits go on. A spend moves notes to the successor, publishing only each move's item and the successor's total per asset.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="contract" aria-labelledby="h-contract">
+          <p class="label">06 / The on-chain rules</p>
+          <h2 id="h-contract">The contract is intentionally narrow.</h2>
+          <p class="intro">TacitBlocksV2 is a fixed verifier set and a state machine, not an upgradeable protocol with a broad admin surface. It holds every deposited token and pays every exit.</p>
           <div class="split">
-            <div class="panel live"><h3>Live on Ethereum</h3><ul><li>The public tracker is configured for Ethereum mainnet from block <code>26599069</code>.</li><li>The tracked TacitBlocksV2 deployment is <code>0x0000000000000c9e1d42cbd694a1dd3715e22d83</code>.</li><li>The two proof legs are named Ziren and SP1, with the deployed contract set linked from the tracker.</li><li>The V2 contract, proof legs, verifiers, and recovery rules are documented in the PR branch.</li></ul></div>
-            <div class="panel pending"><h3>Next up</h3><ul><li>The browser wallet across every flow.</li><li>Multi-shard GPU proving timings.</li><li>Continued review and formal verification: the Lean models live in the repository and the review is public in PR #267.</li></ul></div>
+            <div class="panel"><h3>What it does</h3><ul><li>Keeps four asset pools, the note roots, the nullifier state, the forced queue and the current block digest.</li><li>Requires every verifier not dropped to accept each landed block.</li><li>Enforces per-asset caps, share accounting, deposits, exits, and the timing windows for forced entries and reclaim.</li><li>Runs the freeze, commit, bind and exit steps of the exodus.</li><li>Retires once to a successor: deposits stop, blocks and exits go on.</li></ul></div>
+            <div class="panel"><h3>What governance can and cannot do</h3><ul><li>Governance is the ops multisig. There is no owner and no upgrade path.</li><li>It may set the caps, schedule or cancel a verifier drop (7 days' notice; one leg always stays), retire the chain once, and switch TAC once.</li><li>It can never add a verifier, move funds, or change what a block may do or what an exit pays.</li><li>Caps bound deposits only, never exits, moves or reclaims. After a freeze, none of its powers reach the exodus.</li></ul></div>
           </div>
         </section>
 
-        <section id="source">
-          <div class="label">06 / Go deeper</div>
-          <h2>Read the working documents.</h2>
-          <p class="intro">The linked documents carry the formulas, public-word layout, test status, pins, runbook notes, and implementation details.</p>
+        <section id="params" aria-labelledby="h-params">
+          <p class="label">07 / Numbers</p>
+          <h2 id="h-params">Parameters.</h2>
+          <p class="intro">Fixed in the contract and the block program, except the caps, which governance sets. The tracker reads the live values from the chain.</p>
+          <div class="tablewrap">
+            <table>
+              <caption>TacitBlocksV2 and the block program</caption>
+              <thead><tr><th scope="col">Parameter</th><th scope="col">Value</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Assets</th><td class="v">ETH, TAC, DAI, wstETH</td></tr>
+                <tr><th scope="row">Deposit caps</th><td class="v">10 ETH, 100,000 TAC, 25,000 DAI, 10 wstETH <span class="aside">(launch values)</span></td></tr>
+                <tr><th scope="row">Exit fee</th><td class="v">10 bps, kept by the pool</td></tr>
+                <tr><th scope="row">Base spend fee</th><td class="v">0.00001 ETH, 0.01 TAC, 0.02 DAI, 0.00001 wstETH <span class="aside">(kept by the pool; anything above it is the tip)</span></td></tr>
+                <tr><th scope="row">Spend shape</th><td class="v">2 inputs, 2 outputs, one asset</td></tr>
+                <tr><th scope="row">Memo size</th><td class="v">1,152 bytes</td></tr>
+                <tr><th scope="row">Note tree</th><td class="v">depth 32, up to 2<sup>32</sup> notes</td></tr>
+                <tr><th scope="row">Proof legs</th><td class="v">2 at launch: Ziren (hash-based STARK) and SP1</td></tr>
+                <tr><th scope="row">Leader window</th><td class="v">10 minutes after each landing</td></tr>
+                <tr><th scope="row">Block time</th><td class="v">within the hour before its landing</td></tr>
+                <tr><th scope="row">Forced delay</th><td class="v">1 hour</td></tr>
+                <tr><th scope="row">Deposit reclaim</th><td class="v">after 7 days</td></tr>
+                <tr><th scope="row">Verifier drop notice</th><td class="v">7 days</td></tr>
+                <tr><th scope="row">Exodus</th><td class="v">after 30 days overdue</td></tr>
+                <tr><th scope="row">Seat stake</th><td class="v">1,000 TAC</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="contracts" aria-labelledby="h-contracts">
+          <p class="label">08 / On Ethereum</p>
+          <h2 id="h-contracts">Deployed contracts.</h2>
+          <p class="intro">The Starfish contracts below are source-verified on Sourcify; the <a href="/starfish/">tracker</a> links each one to its code.</p>
+          <div class="tablewrap">
+            <table class="stack">
+              <caption>Ethereum mainnet</caption>
+              <thead><tr><th scope="col">Contract</th><th scope="col">Role</th><th scope="col">Address</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">TacitBlocksV2</th><td data-k="role">The chain: blocks, deposits, exits</td><td><span class="addr">0x0000000000000c9e1d42cbd694a1dd3715e22d83</span></td></tr>
+                <tr><th scope="row">Seats</th><td data-k="role">Leaders' seats and turns</td><td><span class="addr">0x000000000001d9435df37952cec1fa0745303698</span></td></tr>
+                <tr><th scope="row">Boxes</th><td data-k="role">Deposit and exit boxes</td><td><span class="addr">0x000000000000405778dce503380cfc52cd3b4116</span></td></tr>
+                <tr><th scope="row">Zap</th><td data-k="role">One-step deposit</td><td><span class="addr">0x0000000000002b78a4b9cdfc4578cd47576b6d16</span></td></tr>
+                <tr><th scope="row">Ziren leg</th><td data-k="role">Hash-based proof check</td><td><span class="addr">0x000000000001a487b4bf52ac31f5f678f6375644</span></td></tr>
+                <tr><th scope="row">Ziren verifier</th><td data-k="role">Checks the Ziren proof</td><td><span class="addr">0x00000000000142412d89f92d9bb215f96cf8741d</span></td></tr>
+                <tr><th scope="row">SP1 leg</th><td data-k="role">Second proof check</td><td><span class="addr">0x0000000000014948b52365a4bf3456aa6cd4a5a1</span></td></tr>
+                <tr><th scope="row">SP1 verifier</th><td data-k="role">Checks the SP1 proof</td><td><span class="addr">0x0000000000018f42cc24fb231a34e79ab7a88ff4</span></td></tr>
+                <tr><th scope="row">Hasher</th><td data-k="role">Hash the exodus uses</td><td><span class="addr">0x000000000001ff6d6228b14c7120565e801fbc0e</span></td></tr>
+                <tr><th scope="row">Governance</th><td data-k="role">Ops multisig</td><td><span class="addr">0x006CD14F36F65eCbB29b2519cCBe63A0DC8549F2</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="status" aria-labelledby="h-status">
+          <p class="label">09 / Current status</p>
+          <h2 id="h-status">Live now. More on the way.</h2>
+          <div class="split">
+            <div class="panel live"><h3>Live on Ethereum</h3><ul><li>TacitBlocksV2 at <code>0x0000000000000c9e1d42cbd694a1dd3715e22d83</code>, deployed in block <code>26599069</code>.</li><li>Blocks landing since 10 December 2026, each accepted by both the Ziren and SP1 legs.</li><li>Blocks, spends, pools and yield on the <a href="/starfish/">tracker</a>, read straight from the chain.</li></ul></div>
+            <div class="panel next"><h3>Next up</h3><ul><li>The browser wallet across every flow.</li><li>Bigger blocks: more spends per proof on larger proving machines.</li><li>Continued review and formal verification: the Lean models live in the repository and the review is public in PR #267.</li></ul></div>
+          </div>
+        </section>
+
+        <section id="source" aria-labelledby="h-source">
+          <p class="label">10 / Go deeper</p>
+          <h2 id="h-source">Read the working documents.</h2>
+          <p class="intro">The formulas, the public-word layout, test status, pins and implementation details.</p>
           <div class="links">
             <a href="https://github.com/z0r0z/tacit/blob/starfish-spec/docs/V2-README.md">V2 complete guide</a>
             <a href="https://github.com/z0r0z/tacit/blob/starfish-spec/docs/TACITBLOCKS-V2.md">TacitBlocks V2 specification</a>
             <a href="https://github.com/z0r0z/tacit/blob/starfish-spec/docs/V2-AUDIT-GUIDE.md">V2 audit guide</a>
             <a href="https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/src/TacitBlocksV2.sol">TacitBlocksV2.sol</a>
-            <a href="https://github.com/z0r0z/tacit/pull/267">PR #267</a>
+            <a href="https://github.com/z0r0z/tacit/pull/267">PR #267: public review</a>
+            <a href="/starfish/">Live tracker</a>
           </div>
-          <p class="fine" style="margin-top: 28px;">The code and the source documents are the authority for every detail.</p>
+          <p class="fine">The code and the source documents are the authority for every detail.</p>
         </section>
       </div>
     </div>
