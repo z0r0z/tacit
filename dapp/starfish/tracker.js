@@ -7,7 +7,7 @@ import {
   TOPIC, SIG, ASSETS, callData, word, asNumber, decodeLanded, decodePublished, compact, foldBlocks, totals, capsFrom, balanceFrom,
   fmtUnits, fmtCap, ageText, liveness, legsStatus, demoData, capPct, stageOf, pipsOf, statsOf, statTiles, flowRows, pendingText,
   shownState, BADGE_TEXT, PILL_TEXT, pillState, yieldTiles,
-} from '/starfish/tracker-core.js?cb=d3f44e59';
+} from '/starfish/tracker-core.js?cb=1a9d520b';
 // preload-later:begin
 for (const u of ["/private-route.js?cb=9a20546c","/evm-pool-relays.js","/json-rpc.js?cb=03f17406","/eth-nodes.js","/wallet-prompts.js","/deposit-pause.js","/rpc-pace.js","/sealed-request.js?cb=381c7733","/vendor/tacit-deps.min.js"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end

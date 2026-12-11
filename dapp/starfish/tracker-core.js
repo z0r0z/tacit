@@ -149,6 +149,8 @@ export function totals(rows) {
 const fin = (x) => { if (x == null || x === '') return null; const n = Number(x); return Number.isFinite(n) ? n : null; };   // a number, or null for anything missing or not one
 const big = (x) => { try { return BigInt(x); } catch { return 0n; } };
 const sumBig = (a) => a.reduce((t, x) => t + big(x), 0n);
+// The median time between blocks is read over the most recent landings (this many gaps), so the figure follows how the chain runs now.
+export const GAP_WINDOW = 5;
 export function median(xs) {
   const v = xs.filter((x) => Number.isFinite(x)).sort((a, b) => a - b), n = v.length;
   return n === 0 ? null : n % 2 ? v[(n - 1) / 2] : (v[n / 2 - 1] + v[n / 2]) / 2;
@@ -171,7 +173,8 @@ export function statsOf(rows) {
     const g = timed[i].time - timed[i - 1].time;
     if (timed[i].height === timed[i - 1].height + 1 && g >= 0) gaps.push(g);
   }
-  Object.assign(s, { gaps: gaps.length, gapMedian: median(gaps), gapAvg: gaps.length ? gaps.reduce((a, b) => a + b, 0) / gaps.length : null });
+  const recent = gaps.slice(-GAP_WINDOW);
+  Object.assign(s, { gaps: gaps.length, gapWindow: recent.length, gapMedian: median(recent), gapAvg: gaps.length ? gaps.reduce((a, b) => a + b, 0) / gaps.length : null });
   const gassed = read.filter((r) => fin(r.gas) != null && fin(r.gas) > 0), gas = gassed.map((r) => fin(r.gas)), gasSpends = gassed.reduce((t, r) => t + (fin(r.spends) ?? 0), 0);
   Object.assign(s, { gasBlocks: gas.length, gasAvg: gas.length ? gas.reduce((a, b) => a + b, 0) / gas.length : null, gasMax: gas.length ? gas.reduce((a, b) => (b > a ? b : a)) : null, gasPerSpend: gas.length && gasSpends ? gas.reduce((a, b) => a + b, 0) / gasSpends : null });
   const vols = read.filter((r) => r.vol && Array.isArray(r.vol.in) && Array.isArray(r.vol.out));
@@ -200,15 +203,14 @@ export function statTiles(s, ctx = {}) {
   const none = s.blocks === 0, DASH = '--', NA = 'n/a';
   const height = fin(ctx.height) ?? 0, last = fin(ctx.lastLanded) ?? s.lastTime;
   const q = fin(ctx.queued), qd = fin(ctx.queueDone), tile = (key, label, value, sub = '', extra = {}) => ({ key, label, value, sub, dim: value === DASH || value === NA, ...extra });
-  const per = (avg) => (none ? '' : `avg ${fmtMean(avg)} per block`);
   return [
     tile('blocks', 'blocks landed', fmtCount(Math.max(height, s.blocks)), none || last == null ? '' : 'last block ', { since: none || last == null ? null : last }),
-    tile('spends', 'spends', fmtCount(s.spends), none ? '' : `avg ${fmtMean(s.spendsAvg)}, max ${fmtCount(s.spendsMax)} per block`),
-    tile('deposits', 'deposits', fmtCount(s.deposits), per(s.depositsAvg)),
-    tile('exits', 'exits', fmtCount(s.exits), per(s.exitsAvg)),
-    s.gaps ? tile('gap', 'median time between blocks', durText(s.gapMedian), `avg ${durText(s.gapAvg)}`) : tile('legs', 'proof legs', '2 of 2', 'hash-based and SP1'),
-    tile('gas', 'avg gas of the land tx', s.gasBlocks ? fmtCount(s.gasAvg) : none ? DASH : NA, s.gasBlocks ? `max ${fmtCount(s.gasMax)}` : none ? '' : 'receipt not read'),
-    tile('gasSpend', 'avg land-tx gas per spend', s.gasPerSpend != null ? fmtCount(s.gasPerSpend) : none ? DASH : NA, s.gasPerSpend != null ? `over ${plural(s.gasBlocks, 'landing', 'landings')}` : none ? '' : s.gasBlocks ? 'no spends yet' : 'receipt not read'),
+    tile('spends', 'spends', fmtCount(s.spends)),
+    tile('deposits', 'deposits', fmtCount(s.deposits)),
+    tile('exits', 'exits', fmtCount(s.exits)),
+    s.gaps ? tile('gap', s.gaps > GAP_WINDOW ? `median time between blocks, last ${GAP_WINDOW}` : 'median time between blocks', durText(s.gapMedian)) : tile('legs', 'proof legs', '2 of 2', 'hash-based and SP1'),
+    tile('gas', 'avg gas of the land tx', s.gasBlocks ? fmtCount(s.gasAvg) : none ? DASH : NA),
+    tile('gasSpend', 'avg land-tx gas per spend', s.gasPerSpend != null ? fmtCount(s.gasPerSpend) : none ? DASH : NA),
     tile('proofs', 'proofs verified', none ? DASH : fmtCount(s.blocks * 2), 'two on Ethereum per block'),
   ];
 }
