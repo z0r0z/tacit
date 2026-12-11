@@ -30,6 +30,8 @@ import { p2trAddress } from '/crossout-notes.js?cb=63153972';
 import { TETH_ASSET, tethBtcTx, sortNotes, liveReader } from '/fastbridge-teth.js?cb=f20e803c';
 import { secp, sha256, keccak_256, hmac, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { PROVIDER_DEFAULTS } from '/fast/discover.js?cb=6873210f';
+import { feeOf } from '/fastbridge-price.js';
+import { makeLineagePolicyScreen, policyFrom, classifyVerdict } from '/fastbridge-lineage-policy.js';
 import { splitAmount, assignNotes, reachable } from '/fast/sweep.js';   // the same URL ui.js, route.js and ladder.js reach: one instance
 export { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=6873210f';
 
@@ -600,16 +602,48 @@ export async function openProvider({ T, withKey, ux, priv, pubHex, boards = [], 
     return { pool: await evm.available(), address: btc.address, claimPub };
   }
   const screen = lineageScreen(vet);
-  const configOf = (s) => ({
-    claimPub, csvBlocks: 144, alertSecs: 3600, anyTac: s.anyTac !== false,
-    quote: { btcAsset: asset.btcAsset, evmAsset: asset.evmAsset, minAmount: s.minAmount, maxAmount: s.maxAmount, feeBps: s.feeBps, flatFee: s.flatFee, validSecs: 600, ...(s.anyTac === false && Number.isInteger(s.lineageBps) && s.lineageBps > 0 ? { lineageBps: s.lineageBps } : {}) },
-    policy: {
-      minCsv: 72, evmWindowSecs: 4 * 3600, minClaimSecs: 3600, claimSlackSecs: 7200, roundSecs: 600, refundMarginSecs: 600, maxOfferAgeSecs: 3600,
-      minAmount: s.minAmount, maxAmount: s.maxAmount, minConfsFor: confs, ...(s.anyTac === false ? { screen } : {}),
-    },
-  });
+  const configOf = (s) => {
+    // A provider may name a stuck TAC policy (fastbridge-lineage-policy.js) in its settings: the screen then prices each
+    // kind of history the proof cannot carry home, instead of the one `lineageBps` price for all of them, and refuses a
+    // lock whose quote does not cover its kind's fee. No policy named, or one that does not read: the screen as it was.
+    const stuck = s.anyTac === false && s.lineagePolicy ? policyFrom(s.lineagePolicy) : null;
+    // What this provider already holds, for the policy's share caps and utilization slope: its own Bitcoin notes, walked
+    // and classed, with what it can lend from the pool counted in the book's total. Read at most once in five minutes
+    // (the walk is the longest read there is). A read that fails names no holdings: the caps then judge a lock on its
+    // own, as they did before this was wired, and the lock's own notes are still walked and priced by the screen itself.
+    let heldCache = null;
+    const heldOf = async () => {
+      if (heldCache && now() - heldCache.at < 300) return heldCache.value;
+      try {
+        const ns = await withKey((t) => notesOf(t, asset.btcAsset));
+        const verdicts = await vet(ns);
+        const byClass = {}; let total = 0n;
+        for (const n of ns) { const c = classifyVerdict(verdicts.get(noteId(n)), stuck); total += BigInt(n.amount); byClass[c.cls] = (byClass[c.cls] ?? 0n) + BigInt(n.amount); }
+        const pool = await evm.available().catch(() => null);
+        const value = { total: total + (pool ?? 0n), byClass };
+        heldCache = { at: now(), value };
+        return value;
+      } catch { return null; }
+    };
+    const stuckScreen = stuck ? makeLineagePolicyScreen({
+      vet, policy: stuck,
+      priceOf: (_inputs, { quote } = {}) => {
+        if (!quote) return null;
+        try { const a = BigInt(quote.btcValue); return { amount: a, lineageFee: a - BigInt(quote.evmAmount) - feeOf({ feeBps: s.feeBps, flatFee: s.flatFee }, a) }; } catch { return null; }
+      },
+    }) : null;
+    const screenFor = stuckScreen ? async (inputs, opts = {}) => stuckScreen(inputs, { ...opts, held: opts.held ?? (await heldOf()) }) : screen;
+    return {
+      claimPub, csvBlocks: 144, alertSecs: 3600, anyTac: s.anyTac !== false,
+      quote: { btcAsset: asset.btcAsset, evmAsset: asset.evmAsset, minAmount: s.minAmount, maxAmount: s.maxAmount, feeBps: s.feeBps, flatFee: s.flatFee, validSecs: 600, ...(s.anyTac === false && Number.isInteger(s.lineageBps) && s.lineageBps > 0 ? { lineageBps: s.lineageBps } : {}) },
+      policy: {
+        minCsv: 72, evmWindowSecs: 4 * 3600, minClaimSecs: 3600, claimSlackSecs: 7200, roundSecs: 600, refundMarginSecs: 600, maxOfferAgeSecs: 3600,
+        minAmount: s.minAmount, maxAmount: s.maxAmount, minConfsFor: confs, ...(s.anyTac === false ? { screen: screenFor } : {}),
+      },
+    };
+  };
   // Starts the swaps that are open on their way (the takes and the refunds are not to be left), and, when `accept` is set, answers
-  // requests and posts the ad on every board. Settings: { feeBps, flatFee, minAmount, maxAmount } in base units, and `anyTac` (taken unless false: see `screen`).
+  // requests and posts the ad on every board. Settings: { feeBps, flatFee, minAmount, maxAmount } in base units, and `anyTac` (taken unless false: see `screen`), and an optional `lineagePolicy` (see `configOf`).
   async function start({ settings = {}, accept = true } = {}) {
     // a start is not running until it has read the holds it keeps and the Bitcoin lock of each; a second start in that time would step the
     // same swaps twice, so there is one at a time
