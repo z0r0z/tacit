@@ -107,8 +107,10 @@ export function paddedGas(est, pad = 1.25) {
 /// again on a failed read would pay for it twice).
 /// `feeCapMultiple`: the fee cap is this many times the base fee, plus the tip (2): a call that must not be stranded by a rise in the base fee asks
 /// for more; only the base fee itself is ever paid.
+/// `beforeBroadcast({ raw, txHash, nonce, from, to, data, chainId })`: awaited before each broadcast, including replacements.
+/// A persistence error must prevent broadcast; a background tending failure stops that tending task.
 /// `onStall({ nonce, hashes, secs, readError })`: called each `stallEvery` seconds of waiting, so a call that is not mined is not silent.
-export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = null, wait = true, gas = null, everywhere = false, nonce: atNonce = null, baseFee = null, bumpEvery = 60, maxBumps = 4, giveUpWhenNonceTaken = false, keepPolling = false, feeCapMultiple = 2, onStall = null, stallEvery = 90, tend = false, pollMs = 5000 } = {}) {
+export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = null, wait = true, gas = null, everywhere = false, nonce: atNonce = null, baseFee = null, bumpEvery = 60, maxBumps = 4, giveUpWhenNonceTaken = false, keepPolling = false, feeCapMultiple = 2, onStall = null, stallEvery = 90, tend = false, pollMs = 5000, beforeBroadcast = null } = {}) {
   const from = addressOf(priv);
   const [nonce, block, est, suggested] = await Promise.all([
     atNonce ?? rpc.call('eth_getTransactionCount', [from, 'pending']),
@@ -122,6 +124,8 @@ export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = 
   const gasLimit = gas == null ? paddedGas(est, gasPad) : BigInt(gas);
   const sign = (tipNow, maxNow) => evmTx.signEip1559({ chainId, nonce: BigInt(nonce), maxPriorityFeePerGas: tipNow, maxFeePerGas: maxNow, gasLimit, to, value: 0n, data: hexOf(data) }, hexOf(bytesOf(priv)).slice(2));
   const { raw, txHash: signed } = sign(tip, maxFee);
+  const checkpoint = async (tx) => { if (beforeBroadcast) await beforeBroadcast({ ...tx, nonce: String(BigInt(nonce)), from, to, data: hexOf(data), chainId: String(BigInt(chainId)) }); };
+  await checkpoint({ raw, txHash: signed });
   const txHash = everywhere && rpc.ask && rpc.urls.length > 1 ? await sendEverywhere(rpc, raw, signed) : await rpc.call('eth_sendRawTransaction', [raw]);
   // `tend`: a call sent without waiting is still looked after, in the background. While the chain's count for the key has not passed its nonce it is sent
   // again at the SAME nonce with a fee 12.5% higher each `bumpEvery` seconds (at most `maxBumps` times), so a call that a rise of the base fee strands is
@@ -141,7 +145,9 @@ export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = 
         tipNow = tipNow * 1125n / 1000n + 1n;
         maxNow = maxNow * 1125n / 1000n + 1n;
         // (a refusal as already known, or a nonce too low, means an earlier one was mined: the count shows it next)
-        try { await rpc.call('eth_sendRawTransaction', [sign(tipNow, maxNow).raw]); } catch { /* looked at again */ }
+        const again = sign(tipNow, maxNow);
+        await checkpoint(again);
+        try { await rpc.call('eth_sendRawTransaction', [again.raw]); } catch { /* looked at again */ }
       }
     })().catch(() => {});
   }
@@ -176,6 +182,7 @@ export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = 
       tipNow = tipNow * 1125n / 1000n + 1n;
       maxNow = maxNow * 1125n / 1000n + 1n;
       const again = sign(tipNow, maxNow);
+      await checkpoint(again);
       // (a refusal as already known, or a nonce too low, means an earlier one was mined: the receipt shows it next)
       try { await rpc.call('eth_sendRawTransaction', [again.raw]); hashes.push(again.txHash); } catch { /* looked for above */ }
     }
