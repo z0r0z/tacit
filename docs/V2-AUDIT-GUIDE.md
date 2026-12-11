@@ -1,7 +1,14 @@
 # TacitBlocks v2: guide for external auditors
 
 This guide is for auditors new to this codebase. It names what is in scope, what is not, what the system relies on, what is already
-known, and how to build and test it. Paths are relative to the repository root unless stated otherwise.
+known, and how to build and test it. Paths are relative to the repository root unless stated otherwise. Every other V2 document is
+listed in [`V2-START-HERE.md`](V2-START-HERE.md).
+
+**V2 is live on Ethereum mainnet** since 10 December 2026: `TacitBlocksV2` at `0x0000000000000c9e1d42cbd694a1dd3715e22d83`
+(deploy block 26,599,069; first block landed the same day at 16:41 UTC). Every deployed contract and its role is listed at
+[tacit.finance/starfish/docs](https://tacit.finance/starfish/docs/#contracts); the eight Solidity contracts are source-verified on
+Sourcify, and the deployed program pins are in [`contracts/starfish/programs/pins.json`](../contracts/starfish/programs/pins.json).
+The contracts are immutable, so a finding against the deployed code matters most; section 9 says how to report one.
 
 **For reviewers, and for agents you point at the code.** Read in this order: section 1 (what it is), section 4 (what must hold),
 `contracts/starfish/SOUNDNESS.md` (what breaks if one part alone is wrong), then section 2's P0 files. Section 5 lists what is
@@ -28,23 +35,23 @@ owner and no upgrade path. An ops multisig holds four narrow powers: caps, delay
 switch. Censorship is answered by a forced-spend queue, an escape rule for entries the provers cannot read, and an exodus that lets
 every note out with hashes alone once the chain has stalled for 30 days.
 
-**Commit under audit:** the tag v2-audit-1 (set when pushed), branch `starfish-spec` (public PR #267). The sizes below are from
-`9c60f2d42`. After the audit's fixes, the final release build is tagged `v2-freeze-<date>` (see the runbook) and replaces it.
+**Code under review:** branch `starfish-spec` (public PR #267). The deployed contracts are the authority: compare a source file
+with its Sourcify match before relying on it. The sizes below are from `9c60f2d42`.
 
 **Terms used here.**
 - **Leg:** one zkVM's proof check, on chain. The Ziren leg is hash-based. The SP1 leg uses Groth16 on BN254.
 - **Pins:** the recorded SHA-256 of each block program's compiled code and its program key (`contracts/starfish/programs/pins.json`),
   which the deploy script checks.
-- **Release build:** the exact code that ships after the audit's fixes. Its pins are final. (Not to be confused with the exodus
-  `freeze`, which stops the chain.)
-- **Initial launch:** the first mainnet deployment, with low deposit caps (section 8).
+- **Release build:** the exact code that was deployed on 10 December 2026. Its pins are the ones in `pins.json`. (Not to be
+  confused with the exodus `freeze`, which stops the chain.)
+- **Initial launch:** the first mainnet deployment, live since 10 December 2026, with low deposit caps (section 8).
 - **House:** the operator's default leader seats in `TacitSeatsV2`.
 - **Shrink:** the last, small proof of a block that the chain's verifier checks.
 - **Praxis ceremony:** the multi-party trusted setup for the SP1 leg's Groth16 wrapper.
 - **starfish:** the internal codename. Directories and the branch (`starfish-spec`) use it.
 
 Specification: [`docs/TACITBLOCKS-V2.md`](TACITBLOCKS-V2.md). Per-part trust table: [`contracts/starfish/SOUNDNESS.md`](../contracts/starfish/SOUNDNESS.md).
-Public overview with the planned addresses: [`docs/TacitV2.md`](TacitV2.md).
+Public overview: [`docs/TacitV2.md`](TacitV2.md). Deployed addresses: [tacit.finance/starfish/docs](https://tacit.finance/starfish/docs/#contracts).
 
 ## 2. Scope
 
@@ -139,13 +146,14 @@ context. Its key derivation decides which secret each exodus `bind` reveals.
   review package (a separate gist); nothing in it has had outside review, and a written argument that the plain step-4 and step-5
   proofs add nothing to what a simulated wrap shows is not yet written.
 - **The proving script for that route** (`e2e/prove-ziren-rec-leg.sh`) and the leader's hand-off to it are in this repository.
-- **The pins are final only with the release build.** In `contracts/starfish/programs/pins.json` at this commit the Ziren program
+- **The deployed pins.** In `contracts/starfish/programs/pins.json`, which the deployed build matches (the Ziren entry on mainnet,
+  `0x00000000000142412d89f92d9bb215f96cf8741d`, has code hash `0xebdaade5...b864c`), the Ziren program
   key is `0x003476c2...2e91`, `ziren.entry_codehash` is `0xebdaade5...b864c`, `ziren_zk.vk_root` and `ziren.entry_recursion_root` are
   `0x00fa748b...2943`, `code.ziren_kernels_hash` is `0xf245a113...3e6b`, and the fork commit is `df22272f` (`ziren_zk.commit` and the
   `rev` in `ziren-block/host/Cargo.toml`): `d0613bca` plus two commits, a prover-side check that the zero-knowledge prover respects
   its hiding budgets (no verifier change) and a build guard on the zk wrap prover. Checked on one real 1-spend block through the launch
-  route with the patched prover: the final shrink's key and the public values are byte-identical to the unpatched run. `pins.sh ziren`
-  at the new revision and `pins.sh ziren-entry` on the new proof were not re-run. Any change to `block/`, `spend/`, `vendor/`,
+  route with the patched prover: the final shrink's key and the public values are byte-identical to the unpatched run. Before the
+  deployment both legs were rebuilt and matched every pin, and a mainnet-fork rehearsal of the deploy passed. Any change to `block/`, `spend/`, `vendor/`,
   `sp1-block/` or `ziren-block/` changes the program keys.
 - **The Ziren verifier's final WHIR stage is accounted at about 128 bits, under conventions; this is not a quantum security level.**
   The chosen schedule (folds 3,4,4,3,3; rates 2^-6 to 2^-11; `johnson_m` 1; 28-bit grinding; final polynomial 2^4) measures
@@ -321,8 +329,8 @@ larger impact, or a broken assumption.
 - **Nothing on chain ties the Ziren entry to `ziren.program_vkey`, because the entry exposes no key.** The deploy script pins the
   entry's code hash and the hash of its kernels' code. For the release build, the entry's built-in key words are recomputed from
   the program key.
-- **A junk entry before the first block.** Until a first block lands, a single forced entry left unserved lets anyone freeze the
-  chain after 30 days. Mitigation is operational: land the first block within days (`V2-DEPLOY-RUNBOOK.md` step 6).
+- **A junk entry before the first block** (closed). Until a first block lands, a single forced entry left unserved lets anyone
+  freeze the chain after 30 days. The first block landed on 10 December 2026, within hours of the deployment.
 - **The escape and exodus trade-off.** An entry no block can read, if re-posted after each pass within a month, ends the chain in an
   exodus instead of a stall. This is accepted: it is what bounds a censoring prover to three passes.
 - **What `bind` reveals.**
@@ -340,7 +348,7 @@ larger impact, or a broken assumption.
     tree: the spend history of the seed is exposed. The pair is the same on every deployment the seed has notes on, so the
     exposure holds on all of them, even where no exodus happened.
   - The reveal is chain data and cannot be taken back. The spend key is never revealed (see "What `bind` reveals"), so funds are not at risk; privacy is.
-- **Single-operator alpha.** At launch only HOUSE (the house leader, holding the standing seats of `TacitSeatsV2`) can realistically
+- **Single-operator alpha.** Today only HOUSE (the house leader, holding the standing seats of `TacitSeatsV2`) can realistically
   land blocks: the hash leg's prover is run by one party. If it stops, blocks stop (forced entries wait, then are passed over and
   the exodus follows its timers, invariants 4 to 6). Operators monitor the leader's wallet balance and that blocks keep landing, and a second leader (a second seat holder with its own provers) is advisable; the
   contracts allow it and the runbook (`V2-DEPLOY-RUNBOOK.md`) keeps the leader's settings.
@@ -446,8 +454,8 @@ contracts/starfish/programs/pins.sh ziren   # the same for Ziren
 
 Each command rebuilds its leg's guest from scratch at the fixed staging path `/tmp/tacit-v2-guests` (the path is built into the program, so `pins.sh` refuses any other `PINS_ROOT`) and
 compares the ELF's SHA-256 and the program key against `programs/pins.json`. `--write` records new values. To print the code hashes
-the deploy script will check, run `forge script script/DeployTacitBlocksV2.s.sol --sig 'codePins()'`. The pins at this commit are
-not final (section 3).
+the deploy script checks, run `forge script script/DeployTacitBlocksV2.s.sol --sig 'codePins()'`. The recorded pins are the
+deployed ones (section 3).
 
 ### Leader and end to end
 
@@ -465,11 +473,18 @@ toolchains, OPSuccinct and a large CPU or GPU prover.
 
 ## 7. Formal verification
 
-The verification package is [`contracts/starfish/fv/`](../contracts/starfish/fv/). It contains Halmos, Certora, Kontrol, Kani,
+Start with [`fv/OVERVIEW.md`](../contracts/starfish/fv/OVERVIEW.md): what has been checked, how strongly and what is not, in plain
+words. In short: 833 kernel-checked Lean theorems about models of the block program and the contract, which use only Lean's three
+standard axioms, with their limits in [`fv/lean/LIMITATIONS.md`](../contracts/starfish/fv/lean/LIMITATIONS.md) and their premises in
+[`fv/lean/AXIOMS.md`](../contracts/starfish/fv/lean/AXIOMS.md); Halmos 11 of 11; 4,000,000 adversarial fuzz calls on the chain suite;
+44 of 44 contract mutants killed. The Lean models are transcribed from the code and checked against it by differential tests, not by
+a refinement proof, so a mismatch between a model and the code is a finding worth reporting.
+
+The tool package is [`contracts/starfish/fv/`](../contracts/starfish/fv/). It contains Halmos, Certora, Kontrol, Kani,
 cargo-fuzz, Apalache, static analysis and differential entry points, each with a `run.sh`. Its layout and assumptions are in
 [`fv/README.md`](../contracts/starfish/fv/README.md), and the results are in
 [`fv/RESULTS.md`](../contracts/starfish/fv/RESULTS.md). The property ids (C1 to C13, B1 to B6, S1, P1 to P4, W1 to W4) are those of
-[`docs/V2-FV-BRIEF.md`](V2-FV-BRIEF.md) section 4. RESULTS.md says which were proved, which were bounded, which were fuzzed, and
+[`docs/V2-FV-BRIEF.md`](V2-FV-BRIEF.md) section 4 (a historical brief, kept for these ids). RESULTS.md says which were proved, which were bounded, which were fuzzed, and
 which remain open. Spend your effort on what is open or only bounded.
 
 RESULTS.md also covers the Ziren shrink verifier (`fv/ziren/`): on the regenerated verifier (30-round Poseidon2, Q6): a 1,515-case differential against Ziren's native verifier with 47
@@ -481,16 +496,17 @@ statement, trace-fuzz and challenger tests (`crates/recursion/circuit/src/zk_*_t
 
 ## 8. Deployment
 
+- Deployed on 10 December 2026, deploy block 26,599,069, from the CREATE3 salts below.
 - Runbook: [`docs/V2-DEPLOY-RUNBOOK.md`](V2-DEPLOY-RUNBOOK.md) covers the release build, the pins, the Ziren entry, the fork rehearsal, the
   deploy, the leader, and the first block.
 - Leader settings: [`docs/V2-LAUNCH-SETTINGS.md`](V2-LAUNCH-SETTINGS.md).
-- Addresses: the table under "Contracts" in [`docs/TacitV2.md`](TacitV2.md). These are CREATE3 addresses through CreateX, from
-  the salts in `contracts/starfish/script/create3.json`, and are the same on every chain. Nothing is deployed on mainnet yet.
+- Addresses: [tacit.finance/starfish/docs](https://tacit.finance/starfish/docs/#contracts), each with its Etherscan and Sourcify
+  links. These are CREATE3 addresses through CreateX, from the salts in `contracts/starfish/script/create3.json`.
 - Deploy defaults are in `DeployTacitBlocksV2.s.sol`:
   - `WINDOW` 600 s;
   - `FORCE_DELAY` 1 h;
   - `MIN_FORCED_LEN` 65,536 (the script accepts 32,768 to 98,304);
-  - initial-launch caps of 10 ETH, 100,000 TAC, 25,000 DAI and 10 wstETH;
+  - initial-launch caps of 10 ETH, 100,000 TAC, 25,000 DAI and 10 wstETH (the caps in force now);
   - `TacitSeatsV2` with the house (default leader seats): 10 house seats, and the live `TacitSeats`' seat stake and slot length;
   - the ops multisig and TAC read from `contracts/deployments/1.json`.
 - The SP1 leg proves only under the Praxis key: `sp1-block/host`'s `prove_input` refuses to run without `SP1_GROTH16_VK` and
