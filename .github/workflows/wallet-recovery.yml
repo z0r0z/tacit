@@ -1,0 +1,55 @@
+name: Wallet + bridge recovery
+permissions:
+  contents: read
+
+# These suites do not match run-js-suites.mjs's worker/relay source-reference
+# discovery. Keep this small group explicit: it covers existing wallet recovery
+# and bridge-home safeguards, not every wallet or bridge test. Add new recovery
+# suites here once their offline dependencies and runtime have been checked.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'dapp/**'
+      - 'tools/**'
+      - 'tests/**'
+      - '.github/workflows/wallet-recovery.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'dapp/**'
+      - 'tools/**'
+      - 'tests/**'
+      - '.github/workflows/wallet-recovery.yml'
+  workflow_dispatch:
+
+# Supersede old PR runs, but give each commit on main its own verdict.
+concurrency:
+  group: wallet-recovery-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  recovery:
+    name: Wallet + bridge recovery (offline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '20'
+      # Only tests/ dependencies are needed; its jsdom supports Node 20.
+      - name: Install test dependencies
+        run: npm ci --no-audit --no-fund
+        working-directory: tests
+      # Explicit filenames make a removed/renamed suite fail instead of silently
+      # disappearing from discovery. No retries: the first failed run stays red.
+      - name: Run recovery suites
+        run: >-
+          node tools/run-js-suites.mjs --offline --jobs 2 --timeout 120 --retries 0
+          tests/btc-pool-exit-holdings.test.mjs
+          tests/chain-public-tac-refresh.test.mjs
+          tests/fastbridge-lp-inventory-cache.test.mjs
+          tests/bridge-home-cli.test.mjs
