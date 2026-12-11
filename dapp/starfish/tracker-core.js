@@ -211,7 +211,7 @@ export function statTiles(s, ctx = {}) {
     s.gaps ? tile('gap', s.gaps > GAP_WINDOW ? `median time between blocks, last ${GAP_WINDOW}` : 'median time between blocks', durText(s.gapMedian)) : tile('legs', 'proof legs', '2 of 2', 'hash-based and SP1'),
     tile('gas', 'avg gas of the land tx', s.gasBlocks ? fmtCount(s.gasAvg) : none ? DASH : NA),
     tile('gasSpend', 'avg land-tx gas per spend', s.gasPerSpend != null ? fmtCount(s.gasPerSpend) : none ? DASH : NA),
-    tile('proofs', 'proofs verified', none ? DASH : fmtCount(s.blocks * 2), 'two on Ethereum per block'),
+    tile('proofs', 'proofs verified', none ? DASH : fmtCount(s.blocks * 2)),
   ];
 }
 

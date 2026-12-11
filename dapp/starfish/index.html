@@ -119,14 +119,14 @@ footer a:hover { color: var(--ink); }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
 </style>
-<link rel="stylesheet" href="/starfish/tracker.css?cb=9725c721">
+<link rel="stylesheet" href="/starfish/tracker.css?cb=c1614283">
 <link rel="preconnect" href="https://tacit-evm-pool-forwarder.onrender.com" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-forwarder-2.onrender.com" crossorigin>
 <!-- preload-roots: /starfish/tracker.js | /private-route.js /json-rpc.js /sealed-request.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/starfish/tracker.js?cb=70204f11">
+<link rel="modulepreload" href="/starfish/tracker.js?cb=f119736c">
 <link rel="modulepreload" href="/starfish/tracker-config.js?cb=b5fb8233">
-<link rel="modulepreload" href="/starfish/tracker-core.js?cb=1a9d520b">
+<link rel="modulepreload" href="/starfish/tracker-core.js?cb=69578fd3">
 <!-- preload:end -->
 </head>
 <body>
@@ -140,7 +140,7 @@ footer a:hover { color: var(--ink); }
   <div class="hero-copy">
     <p class="state" id="sf-state" data-state="soon"><span class="dot" aria-hidden="true"></span><span class="txt">Soon</span></p>
     <h1><span><em>Tacit Starfish</em> is</span> <span>private, yield-bearing</span> <span>DeFi on Ethereum.</span></h1>
-    <p class="root">Quantum-resistant hash-based STARKs, batched to be affordable on mainnet today. Deposit ETH, TAC, DAI or wstETH and earn on every spend. Regenerative by design: when cryptography moves on, notes move to a successor chain privately.</p>
+    <p class="root">Hash-based STARK proofs, batched to be affordable on mainnet. Deposit ETH, TAC, DAI or wstETH and earn on every spend.</p>
   </div>
   <div class="hero-art">
   <svg class="star" viewBox="0 0 320 320" role="img" aria-label="A starfish regrowing its fifth arm">
@@ -151,8 +151,8 @@ footer a:hover { color: var(--ink); }
 <section class="pillars" aria-label="What Starfish is built on">
   <article><h2>Quantum-resistant core</h2><p>Every block is proved with hash-based STARKs: no elliptic curves and no known quantum attack. Memos pair ML-KEM-768 with secp256k1, so recording one today to decrypt later takes breaking both.</p></article>
   <article><h2>Two independent proofs</h2><p>SP1 proves every block a second time, on a different zkVM, and both proofs must verify on Ethereum before it lands. A quantum computer that breaks SP1's elliptic-curve proof still faces the hash-based one.</p></article>
-  <article><h2>Regenerative by design</h2><p>A chain can retire to a successor with new cryptography, the way a starfish regrows an arm. Notes move across in one spend that shows only each asset's total, exits stay open, and the history stays on Ethereum.</p></article>
-  <article><h2>Your exit is yours</h2><p>Post an exit straight to Ethereum and every block must take it in order. If a chain ever stops serving its users, anyone can open the exodus and each note withdraws on its own.</p></article>
+  <article><h2>Regenerative by design</h2><p>A chain can retire to a successor with new cryptography, the way a starfish regrows an arm. Notes move across in one private spend, exits stay open, and history stays on Ethereum.</p></article>
+  <article><h2>Your exit is yours</h2><p>Post an exit straight to Ethereum and every block must take it in order. If a chain ever stops, anyone can open the exodus and each note withdraws on its own.</p></article>
 </section>
 <section id="sf-tracker" class="sft sft-loading" aria-live="polite" aria-busy="true" aria-label="Loading Starfish tracker">
   <div class="sft-head">
@@ -162,7 +162,7 @@ footer a:hover { color: var(--ink); }
     <div class="sft-cell"><span class="sft-skeleton sft-skeleton-value"></span><i>latest block</i></div>
     <div class="sft-cell"><span class="sft-skeleton sft-skeleton-value short"></span><i>since last landing</i></div>
     <div class="sft-cell"><span class="sft-skeleton sft-skeleton-value short"></span><i>notes in the pool</i></div>
-    <div class="sft-cell"><span class="sft-skeleton sft-skeleton-value short"></span><i>spends so far</i></div>
+    <div class="sft-cell"><span class="sft-skeleton sft-skeleton-value short"></span><i>median time between blocks</i></div>
   </div>
   <div class="sft-sec">
     <h3>recent blocks</h3>
@@ -179,15 +179,13 @@ footer a:hover { color: var(--ink); }
   </div>
   <div class="sft-sec">
     <h3>block stats</h3>
-    <div class="sft-stats sft-loading-stats" aria-hidden="true">
-      <div class="sft-stat"><span class="sft-skeleton sft-skeleton-value"></span><i>blocks landed</i></div>
+    <div class="sft-stats sft-stats6 sft-loading-stats" aria-hidden="true">
       <div class="sft-stat"><span class="sft-skeleton sft-skeleton-value"></span><i>spends</i></div>
       <div class="sft-stat"><span class="sft-skeleton sft-skeleton-value"></span><i>deposits</i></div>
       <div class="sft-stat"><span class="sft-skeleton sft-skeleton-value"></span><i>exits</i></div>
-      <div class="sft-stat"><span class="sft-skeleton sft-skeleton-value"></span><i>time between blocks</i></div>
-      <div class="sft-stat"><span class="sft-skeleton sft-skeleton-value"></span><i>gas per landing</i></div>
-      <div class="sft-stat"><span class="sft-skeleton sft-skeleton-value"></span><i>gas per spend</i></div>
-      <div class="sft-stat"><span class="sft-skeleton sft-skeleton-value"></span><i>queue waiting</i></div>
+      <div class="sft-stat"><span class="sft-skeleton sft-skeleton-value"></span><i>avg gas of the land tx</i></div>
+      <div class="sft-stat"><span class="sft-skeleton sft-skeleton-value"></span><i>avg land-tx gas per spend</i></div>
+      <div class="sft-stat"><span class="sft-skeleton sft-skeleton-value"></span><i>proofs verified</i></div>
     </div>
   </div>
   <div class="sft-cols">
@@ -218,6 +216,6 @@ footer a:hover { color: var(--ink); }
 <footer>
   <a href="/starfish/docs/">V2 docs</a>
 </footer>
-<script type="module" src="/starfish/tracker.js?cb=70204f11"></script>
+<script type="module" src="/starfish/tracker.js?cb=f119736c"></script>
 </body>
 </html>
