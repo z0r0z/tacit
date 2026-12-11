@@ -122,8 +122,21 @@ ul { margin: 10px 0 0; padding-left: 18px; }
 li { margin: 7px 0; color: var(--mute); font-size: 13px; }
 .panel li::marker { color: var(--kem); }
 
-.links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px; margin-top: 22px; border-top: 1px solid var(--hair-2); }
-.links a { display: flex; justify-content: space-between; gap: 12px; padding: 13px 0; border-bottom: 1px solid var(--hair); font-size: 13px; text-decoration: none; }
+.shelf { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 30px 28px; margin-top: 26px; }
+.shelfgroup h3 { margin: 0 0 8px; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--mute); font-weight: 500; }
+.links { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--hair-2); }
+.links a { display: flex; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--hair); font-size: 13px; text-decoration: none; }
+.tally { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 26px 0 6px; padding: 0; border-top: 1px solid var(--hair-2); }
+.tally div { padding: 14px 16px 0 0; min-width: 0; }
+.tally div + div { padding-left: 16px; border-left: 1px solid var(--hair); }
+.tally dt { color: var(--mute); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+.tally dd { margin: 4px 0 0; font: 400 clamp(22px, 2.2vw, 30px)/1.1 var(--serif); font-variant-numeric: tabular-nums; }
+.tally dd small { display: block; margin-top: 6px; font: 11px/1.45 var(--mono); color: var(--mute); }
+td.n { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.more { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 20px 0 0; font-size: 13px; }
+.more a { text-decoration: none; color: var(--kem); }
+.more a::after { content: ' \2197'; }
+.more a:hover { text-decoration: underline; }
 .links a::after { content: '\2197'; color: var(--kem); }
 .links a:hover { color: var(--kem); }
 .fine { margin-top: 20px; color: var(--mute); font-size: 12px; }
@@ -135,6 +148,8 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
   .facts div:nth-child(3) { padding-left: 0; border-left: 0; }
   .facts div:nth-child(n + 3) { margin-top: 16px; border-top: 1px solid var(--hair); }
   .flow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tally { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tally div, .tally div + div { padding: 12px 12px 10px 0; border-left: 0; border-bottom: 1px solid var(--hair); }
   .flow li, .flow li + li { padding: 14px 18px 12px 0; border-left: 0; border-bottom: 1px solid var(--hair); }
   .flow li:nth-child(even) { padding-left: 18px; border-left: 1px solid var(--hair); }
 }
@@ -149,7 +164,8 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
   .top { padding-top: 16px; }
   .brand b { font-size: 28px; }
   .hero { padding: 40px 0 32px; }
-  .grid, .split, .links { grid-template-columns: minmax(0, 1fr); }
+  .grid, .split, .shelf { grid-template-columns: minmax(0, 1fr); }
+  .stack td.n { text-align: left; }
   .flow { grid-template-columns: minmax(0, 1fr); }
   .flow li, .flow li + li, .flow li:nth-child(even) { display: grid; grid-template-columns: 34px minmax(0, 1fr); column-gap: 8px; padding: 14px 0; border-left: 0; }
   .flow li::before { grid-row: 1 / 3; margin: 1px 0 0; }
@@ -201,6 +217,7 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
           <li><a href="#contract">What the contract enforces</a></li>
           <li><a href="#params">Parameters</a></li>
           <li><a href="#contracts">Deployed contracts</a></li>
+          <li><a href="#checked">How it is checked</a></li>
           <li><a href="#status">What is live</a></li>
           <li><a href="#source">Read the source</a></li>
         </ol>
@@ -346,28 +363,78 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
           </div>
         </section>
 
+        <section id="checked" aria-labelledby="h-checked">
+          <p class="label">09 / Assurance</p>
+          <h2 id="h-checked">How it is checked.</h2>
+          <p class="intro">Machine-checked Lean proofs about models of the block program and the contract, symbolic checks and fuzzing on the compiled contract, and mutation runs that show the tests catch planted bugs. Each result holds within the limits its report states.</p>
+          <dl class="tally">
+            <div><dt>Lean theorems</dt><dd>833<small>kernel-checked, no <code>sorry</code></small></dd></div>
+            <div><dt>Axioms</dt><dd>3<small>Lean's standard ones only</small></dd></div>
+            <div><dt>Symbolic checks</dt><dd>11 / 11<small>Halmos, on the compiled contract</small></dd></div>
+            <div><dt>Fuzzed calls</dt><dd>4,000,000<small>attacker picks every proof answer</small></dd></div>
+            <div><dt>Contract mutants</dt><dd>44 / 44<small>planted bugs, all caught</small></dd></div>
+          </dl>
+          <div class="tablewrap">
+            <table class="stack">
+              <caption>What the 833 Lean theorems cover</caption>
+              <thead><tr><th scope="col">Area</th><th scope="col">Theorems</th><th scope="col">What is shown</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Funds and accounting</th><td data-k="theorems" class="n">191</td><td>Deposit cost, refunds, fees, tips and exits add up; every asset stays solvent over any sequence of contract calls; exodus payouts stay within what is held.</td></tr>
+                <tr><th scope="row">What a block may do</th><td data-k="theorems" class="n">108</td><td>Spend order, cap and conflict rejection, queue order, a block's effects and the encoding of its 18 public words.</td></tr>
+                <tr><th scope="row">Landing and liveness</th><td data-k="theorems" class="n">62</td><td>Settlement clears before it advances, rolls back on failure and refuses replays; under stated fairness premises, a block that can land eventually does.</td></tr>
+                <tr><th scope="row">Trees and openings</th><td data-k="theorems" class="n">88</td><td>Note-tree and nullifier-tree updates keep their invariants; an accepted opening is genuine or exhibits a hash collision.</td></tr>
+                <tr><th scope="row">Spend relation and encoding</th><td data-k="theorems" class="n">152</td><td>Value balance and range checks of the spend constraints; byte codecs that round-trip and parse one way only.</td></tr>
+                <tr><th scope="row">Parameter arithmetic</th><td data-k="theorems" class="n">214</td><td>The arithmetic behind the proof systems' parameters: query counts, folding and list-decoding bounds.</td></tr>
+                <tr><th scope="row">Memos and bookkeeping</th><td data-k="theorems" class="n">18</td><td>The memo encoding is unambiguous; query-budget accounting.</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="split">
+            <div class="panel"><h3>How to read a theorem</h3><ul><li>Each Lean model is transcribed from the Rust block program or the Solidity contract, and differential tests run the real code against it: 156,751 pricing comparisons with no mismatch, plus statements, nullifiers, codecs and spend layout.</li><li>Every assumption, such as a hash having no collision, is a named premise of the theorem, listed in one file.</li><li>Source files are pinned by hash, so a changed input shows up.</li></ul></div>
+            <div class="panel"><h3>Where the proofs stop</h3><ul><li>The models are checked against the code by tests, not by a proof that they match it.</li><li>The soundness of Ziren, SP1 and their hashes is relied on, not proven here.</li><li>Privacy and quantum security are argued in the design documents; no theorem states them.</li></ul></div>
+          </div>
+          <p class="more"><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/fv/OVERVIEW.md">The formal verification in plain words</a><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/fv/RESULTS.md">Every tool result</a><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/fv/lean/README.md">Index of all 833 theorems</a></p>
+        </section>
         <section id="status" aria-labelledby="h-status">
-          <p class="label">09 / Current status</p>
+          <p class="label">10 / Current status</p>
           <h2 id="h-status">Live now. More on the way.</h2>
           <div class="split">
             <div class="panel live"><h3>Live on Ethereum</h3><ul><li>TacitBlocksV2 at <code>0x0000000000000c9e1d42cbd694a1dd3715e22d83</code>, deployed in block <code>26599069</code>.</li><li>Blocks landing since 10 December 2026, each accepted by both the Ziren and SP1 legs.</li><li>Blocks, spends, pools and yield on the <a href="/starfish/">tracker</a>, read straight from the chain.</li></ul></div>
-            <div class="panel next"><h3>Next up</h3><ul><li>The browser wallet across every flow.</li><li>Bigger blocks: more spends per proof on larger proving machines.</li><li>Continued review and formal verification: the Lean models live in the repository and the review is public in PR #267.</li></ul></div>
+            <div class="panel next"><h3>Next up</h3><ul><li>The browser wallet across every flow.</li><li>Bigger blocks: more spends per proof on larger proving machines.</li><li>Continued review, in the open in <a href="https://github.com/z0r0z/tacit/pull/267">PR #267</a>, and more of the code covered by proof.</li></ul></div>
           </div>
         </section>
 
         <section id="source" aria-labelledby="h-source">
-          <p class="label">10 / Go deeper</p>
-          <h2 id="h-source">Read the working documents.</h2>
-          <p class="intro">The formulas, the public-word layout, test status, pins and implementation details.</p>
-          <div class="links">
-            <a href="https://github.com/z0r0z/tacit/blob/starfish-spec/docs/V2-README.md">V2 complete guide</a>
-            <a href="https://github.com/z0r0z/tacit/blob/starfish-spec/docs/TACITBLOCKS-V2.md">TacitBlocks V2 specification</a>
-            <a href="https://github.com/z0r0z/tacit/blob/starfish-spec/docs/V2-AUDIT-GUIDE.md">V2 audit guide</a>
-            <a href="https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/src/TacitBlocksV2.sol">TacitBlocksV2.sol</a>
-            <a href="https://github.com/z0r0z/tacit/pull/267">PR #267: public review</a>
-            <a href="/starfish/">Live tracker</a>
+          <p class="label">11 / Go deeper</p>
+          <h2 id="h-source">Read the source.</h2>
+          <p class="intro">Everything below lives on the <code>starfish-spec</code> branch of the public repository. Where this page and the code differ, the code wins.</p>
+          <div class="shelf">
+            <div class="shelfgroup"><h3>Start here</h3><ul class="links">
+              <li><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/docs/V2-START-HERE.md">Map of every V2 document</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/docs/TacitV2.md">Tacit V2 in brief</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/docs/V2-README.md">The complete guide</a></li>
+            </ul></div>
+            <div class="shelfgroup"><h3>Specification and code</h3><ul class="links">
+              <li><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/docs/TACITBLOCKS-V2.md">TacitBlocks V2 specification</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/src/TacitBlocksV2.sol">TacitBlocksV2.sol, the chain contract</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/tree/starfish-spec/contracts/starfish/block">Block program</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/tree/starfish-spec/contracts/starfish/spend">Spend relation</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/tree/starfish-spec/contracts/starfish/wallet">Wallet core</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/programs/pins.json">Deployed program pins</a></li>
+            </ul></div>
+            <div class="shelfgroup"><h3>Security review</h3><ul class="links">
+              <li><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/docs/V2-AUDIT-GUIDE.md">Audit guide</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/SOUNDNESS.md">What breaks if one part fails</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/docs/QUANTUM-STATUS.md">Quantum status</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/pull/267">PR #267, the public review</a></li>
+            </ul></div>
+            <div class="shelfgroup"><h3>Formal verification</h3><ul class="links">
+              <li><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/fv/OVERVIEW.md">Overview in plain words</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/fv/RESULTS.md">Tool results</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/fv/lean/LIMITATIONS.md">What the Lean proofs do not cover</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/fv/lean/README.md">Theorem index</a></li>
+            </ul></div>
           </div>
-          <p class="fine">The code and the source documents are the authority for every detail.</p>
         </section>
       </div>
     </div>
