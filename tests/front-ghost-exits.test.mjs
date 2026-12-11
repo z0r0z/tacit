@@ -1,69 +1,96 @@
-// A Bitcoin-pool exit to the key's own address whose opening this browser does not hold is a ghost (tests/btc-pool-exit-holdings.test.mjs):
-// the scan counts it nowhere, so the home page's TAC balance read 0 for it (#92). Only the pool panel recovered it from the pool seed, and only
-// when it was opened. The home read now asks the panel once per key and set of ghosts. The page's own function is cut out of front/main.js.
-//   node tests/front-ghost-exits.test.mjs
+// Production home recovery scheduler and balance reader, with the real pool panel in a DOM.
+// Wallet/chain responses are synthetic; real seed recovery is covered by btc-pool-exit-holdings.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-
+import { JSDOM } from './_jsdom.mjs';
+import { makeTacPool } from '../dapp/tac/pool.js';
 const src = readFileSync(new URL('../dapp/front/main.js', import.meta.url), 'utf8');
-let pass = 0, fail = 0;
-const ok = (c, m) => { if (c) { pass++; console.log('  ok   ' + m); } else { fail++; console.log('FAIL   ' + m); } };
+const scheduler = src.slice(src.indexOf('const GHOST_RETRY_MS'), src.indexOf('function loadBtc('));
+const reader = src.slice(src.indexOf('function loadBtc('), src.indexOf('\nload.btc ='));
+const ghost = { utxo: { txid: 'cd'.repeat(32), vout: 0 } }, holding = { ghosts: [ghost] };
+const tick = () => new Promise(r => setTimeout(r, 0));
+const settle = async () => { for (let i = 0; i < 15; i++) await tick(); };
+function harness() {
+  let time = 0, calls = 0, refreshes = 0, fail = '', release;
+  const S = { key: { pubHex: 'aa' } };
+  const tacPool = async () => {
+    calls++;
+    if (fail === 'load') throw Error('offline');
+    if (fail === 'wait') await new Promise(r => { release = r; });
+    return { refresh: async () => { refreshes++; if (fail === 'refresh') throw Error('offline'); } };
+  };
+  const recover = new Function('S', 'tacPool', 'Date', scheduler + ';return recoverGhostExits;')(S, tacPool, { now: () => time });
+  return { S, recover, fail: f => { fail = f; }, advance: () => { time += 30001; }, release: () => release(), counts: () => [calls, refreshes] };
+}
+test('no ghosts or stale key starts no work', () => {
+  const h = harness(); assert.equal(h.recover(null, 'aa'), null);
+  assert.equal(h.recover(holding, 'bb'), null); assert.deepEqual(h.counts(), [0, 0]);
+});
+test('in-flight requests coalesce even for a forced refresh', async () => {
+  const h = harness(); h.fail('wait'); const p = h.recover(holding, 'aa'); await tick();
+  assert.equal(h.recover(holding, 'aa', true), p); h.release(); await p;
+  assert.deepEqual(h.counts(), [1, 1]);
+});
+for (const failure of ['load', 'refresh', 'zero']) test(`${failure}: cooldown then retry, or explicit refresh`, async () => {
+  const h = harness(); h.fail(failure); await h.recover(holding, 'aa');
+  assert.equal(h.recover(holding, 'aa'), null);
+  h.fail(''); await h.recover(holding, 'aa', true); assert.equal(h.counts()[0], 2);
+  h.advance(); await h.recover(holding, 'aa'); assert.equal(h.counts()[0], 3);
+});
+test('wallet switch during loading permits recovery when the key returns', async () => {
+  const h = harness(); h.fail('wait'); const p = h.recover(holding, 'aa'); await tick();
+  h.S.key.pubHex = 'bb'; h.release(); await p; assert.deepEqual(h.counts(), [1, 0]);
+  h.S.key.pubHex = 'aa'; h.fail(''); await h.recover(holding, 'aa'); assert.deepEqual(h.counts(), [2, 1]);
+});
+test('a changed ghost set bypasses the cooldown', async () => {
+  const h = harness(); await h.recover(holding, 'aa');
+  await h.recover({ ghosts: [ghost, { utxo: { txid: 'ef'.repeat(32), vout: 1 } }] }, 'aa');
+  assert.deepEqual(h.counts(), [2, 2]);
+});
 
-const at = src.indexOf('const GHOSTS_ASKED'), end = src.indexOf('function loadBtc(', at);
-ok(at > 0 && end > at, 'recoverGhostExits is found before loadBtc');
-
-const log = { pool: 0, refresh: 0 };
-let poolFails = false;
-const S = { key: { pubHex: 'aa' } };
-const api = { refresh: () => { log.refresh++; return Promise.resolve(); } };
-const env = {
-  S,
-  tacPool: () => { log.pool++; return poolFails ? Promise.reject(new Error('offline')) : Promise.resolve(api); },
-};
-const names = Object.keys(env);
-const make = () => new Function(...names, `${src.slice(at, end)}; return recoverGhostExits;`)(...names.map((n) => env[n]));
-const settle = async () => { for (let i = 0; i < 4; i++) await Promise.resolve(); };
-const ghost = (txid, vout = 0) => ({ utxo: { txid, vout }, commitment: new Uint8Array(33) });
-
-let recoverGhostExits = make();
-
-// 1. No TAC holding, or one with no ghosts: the panel is not opened.
-ok(recoverGhostExits(null, 'aa') === null, 'no holding: nothing is asked');
-ok(recoverGhostExits({ ghosts: [] }, 'aa') === null, 'no ghosts: nothing is asked');
-ok(log.pool === 0, 'and the pool panel is not loaded');
-
-// 2. A ghost exit: the pool panel is loaded and refreshed, which runs its recovery from the pool seed.
-await recoverGhostExits({ ghosts: [ghost('cd'.repeat(32))] }, 'aa');
-await settle();
-ok(log.pool === 1 && log.refresh === 1, 'a ghost exit asks the pool panel to refresh (and recover) once');
-
-// 3. The same ghosts again (the next balance read, or the one the recovery itself starts): not asked again, so a ghost the seed cannot
-//    open does not loop.
-ok(recoverGhostExits({ ghosts: [ghost('cd'.repeat(32))] }, 'aa') === null, 'the same ghost is not asked about twice');
-ok(log.refresh === 1, 'the panel is refreshed only once for it');
-
-// 4. A new ghost is a new set: asked once more.
-await recoverGhostExits({ ghosts: [ghost('cd'.repeat(32)), ghost('ce'.repeat(32), 1)] }, 'aa');
-await settle();
-ok(log.refresh === 2, 'a new ghost asks again');
-
-// 5. The key changed while the panel loaded: nothing is refreshed for the old key.
-recoverGhostExits = make();
-const p = recoverGhostExits({ ghosts: [ghost('cf'.repeat(32))] }, 'aa');
-S.key = { pubHex: 'bb' };
-await p; await settle();
-ok(log.refresh === 2, 'a key that changed meanwhile is not refreshed');
-S.key = { pubHex: 'aa' };
-
-// 6. The panel cannot load (offline): the balance read is not broken by it.
-recoverGhostExits = make(); poolFails = true;
-let threw = false;
-try { await recoverGhostExits({ ghosts: [ghost('d0'.repeat(32))] }, 'aa'); } catch { threw = true; }
-ok(!threw, 'a panel that cannot load is swallowed');
-poolFails = false;
-
-// 7. loadBtc asks it with the TAC holding and the key it read for, after the held list is drawn.
-const load = src.slice(src.indexOf('function loadBtc('), src.indexOf('\n}\n', src.indexOf('function loadBtc(')));
-ok(/drawn\(true\);\s*recoverGhostExits\(tacH, pub\);/.test(load), 'loadBtc asks for ghost recovery after drawing the held list');
-
-console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+test('real panel mount and home read recover after a swallowed outage without a refresh loop', async () => {
+  const dom = new JSDOM('', { url: 'https://tacit.finance/' });
+  for (const k of ['window', 'document', 'localStorage', 'Event', 'navigator', 'location'])
+    Object.defineProperty(globalThis, k, { value: dom.window[k], configurable: true });
+  globalThis.fetch = async () => ({ ok: false, json: async () => null });
+  const asset = 'f0'.repeat(32), pub = 'aa', pw = { addressString: 'bp1fixture' };
+  let recovered = false, offline = true, recoveryCalls = 0, mounted = 0, shown = 0n;
+  const h = () => ({ assetIdHex: asset, decimals: 8, ticker: 'TAC', balance: recovered ? 400n : 0n,
+    utxos: recovered ? [{ ...ghost, amount: 400n }] : [], ghosts: recovered ? [{ utxo: { txid: 'ef'.repeat(32), vout: 1 } }] : [ghost] });
+  const T = { wallet: { address: () => 'bc1fixture' }, getUtxos: async () => ({ free: [], held: [] }),
+    scanHoldings: async () => new Map([[asset, h()]]), loadSpCredits: () => ({}), invalidateHoldingsCache() {} };
+  const secret = { TAC_ASSET_MAINNET: asset, pool: {}, poolWalletFor: () => pw,
+    poolNotes: async () => [], poolClientFor: () => ({ relayInfo: async () => ({}) }),
+    pendingView: () => ({ live: [], settling: 0n, shields: [], refused: [] }),
+    recoverExitOpenings: async () => { recoveryCalls++; if (offline || recovered) return 0; recovered = true; return 1; } };
+  const state = { key: { pubHex: pub } }, BTC = { held: [], got: 0 };
+  let api, home;
+  const env = { S: state, BTC, withKey: async fn => fn(T), SATS_DUST: 546n, TAC_BTC_ID: asset,
+    BTC_TOKENS: { [asset]: 'TAC' }, LOOKALIKE: new Set(), XT: { ids: new Set() },
+    SPENT: new Set(), SPENT_LAST: new Map(), UNSPENT_AT: new Map(),
+    assetById: () => ({ dec: 8 }), short: x => x, paintBtcFoot() {}, dashSoon() {},
+    rerender: () => { shown = BTC.held?.find(x => x.id === asset)?.balance || 0n; },
+    tacPool: async () => {
+      if (!api) {
+        // Use the production notification callback, including suppression of recursive recovery.
+        const tac = readFileSync(new URL('../dapp/front/tac.js', import.meta.url), 'utf8');
+        const callback = tac.slice(tac.indexOf('changed: (what) =>') + 'changed: '.length, tac.indexOf('      viewChanged:')).trim().replace(/,$/, '');
+        const changed = new Function('S', 'ctx', 'loadBtc', 'rerender', 'dashSoon', `return (${callback});`)(state, { T }, (...args) => home.loadBtc(...args), env.rerender, env.dashSoon);
+        api = makeTacPool({ key: () => state.key, priv: () => new Uint8Array(32).fill(1),
+          ensureKey: async () => {}, withKey: async fn => fn(T), tacitAddress: () => 'tacit1fixture',
+          toast() {}, changed, viewChanged() {}, usd: () => '', mods: { secret, claim: {} } });
+        mounted++; api.mount(document.createElement('div')); // mounted, never shown/opened
+      }
+      return api;
+    } };
+  home = new Function('env', `with (env) { ${scheduler}\n${reader}\nreturn { loadBtc }; }`)(env);
+  await home.loadBtc(true); await settle();
+  assert.equal(mounted, 1); assert.equal(recoveryCalls, 1, 'mount and refresh share one recovery');
+  assert.equal(shown, 0n);
+  offline = false;
+  await home.loadBtc(true); await settle();
+  assert.equal(recoveryCalls, 2); assert.equal(shown, 400n, 'notification re-reads and paints the home balance');
+  await settle(); assert.equal(recoveryCalls, 2, 'notification cannot start another recovery even with an unresolved ghost');
+  dom.window.close();
+});

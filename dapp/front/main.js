@@ -1842,7 +1842,7 @@ const render = {}, load = {};
 const tacCtx = () => ({ $, $$, xbCompact, ADDR, chainRecvRows, chainRecvCsv, BR, BRM, BR_SEEN, BR_TO_ON, BSW, BTC, BTC_TOKENS, CETH_POOL_ASSET_ID, CHAIN_HOP_WAIT, CHAIN_SWEEP, CSEND, E10, FLASH, HELD, HX, HXWB, MEMPOOL, NOTIFY_KEY, P, PERMIT_WAIT, S, TACB, TACSEND, TAC_BOOK, TAC_BTC_ID, TAC_POOL_ASSET_ID, TK, TPG_FLOOR, TPG_KNOWN, TPG_KNOWN_AT, TPX, XA, acctUsed, actBtc, addressId, ago, assetSendForm, brAct, brBridgeNow, brCheckText, brDiscover, brFail, brFirst, brId, brList, brLineWaiting, brHolds, brLongReason, brMarked, brPaid, brPrepSet, brPrepState, brPrepTick, brPreps, brRecords, brRow, brSplitDone, brSplitFee, brSplitLooking, brTagged, brTk, brTransfers, brTry, brUx, brWhy, bridgeRunAll, bridgeRunMerge, bswHas, bswMod, bswOpen, bswTick, bulkFee, busy, byValue, bytesToHex, calmMotion, chainAhead, chainCap, chainCapLine, chainClient, chainHeld, chainHopRun, chainInRun, chainMark, chainMods, chainNotTo, chainOn, chainOutRun, chainOverCap, chainPayRun, chainQuote, chainRecipient, chainSaid, chainScan, chainSentLine, chainSettle, chainShieldAhead, chainShieldRun, chainSweepFee, chainWarm, chainWayOf, chainWrapWarm, clearField, connect, copy, countAll, dashSoon, decodeTacitAddress, depositCallout, devBal, devOn, errText, ethCall, evm, fastRoute, fmt, freeNotes, gasNow, getDeviceMods, getUx, hexToBytes, html, hxChainEth, hxDevAny, hxLive, hxPreset, hxUsd, hxWalletBal, hxWalletBals, hxWays, keep, keyRow, load, loadBridge, loadBtc, loadHeld, loadTacHoldings, loadTacPrice, loadTacit, mergeSend, mount, multicall, nameAddrM, needKey, onEdit, openAddresses, openSheet, opsCompared, ownNow, parseUnits, payer, payingAccount, plain, planAll, planMerge, planPick, privateOf, qrModule, quoteErr, readPublicTac, render, rerender, resolveTo, resolveToM, satsFmt, say, sayErr, scanPrivate, segSub, setNotify, setPayer, heldParts, shLookingNote, short, shown, shownAs, sig, sleep, spendable, startNote, stepLi, store, strip, syncLink, tacPageOpen, tacPublicNow, tacWrapNow, tacitIsMine, tacitLanes, takeDraft, tcardQuoteSoon, toSelf, toast, tokOutNow, tokenSync, tokenWallet, tpgAct, tpgBusy, tpgPrice, viewAddr, vouchers, walletPriv, warn, wireFinish, wireSub, withKey, xoOn, xoOut, xoShown, your, txLink, chainShieldCost, chainCostPct, chainCostWorth, chainCostBlockLine, get CH() { return CH; }, get T() { return T; }, get TACP() { return TACP; }, get TCARD() { return TCARD; }, get TCO() { return TCO; }, get TPOOL() { return TPOOL; }, get TREQ() { return TREQ; }, get brLooking() { return brLooking; } });
 // front-tac:end
 let TAC_CODE = null;
-const tacReady = lazy(() => import('/front/tac.js?cb=d5b58824').then((m) => { TAC_CODE ||= m.default(tacCtx()); }));
+const tacReady = lazy(() => import('/front/tac.js?cb=394425c7').then((m) => { TAC_CODE ||= m.default(tacCtx()); }));
 const withTac = (f) => (TAC_CODE ? f() : tacReady().then(f, () => {}));
 for (const k of ["tac"]) render[k] = () => { if (!TAC_CODE) withTac(() => rerender(k)); };
 for (const k of ["tac"]) load[k] = () => tacReady().then(() => load[k]());
@@ -6595,22 +6595,30 @@ const BTC = { mode: 'send', asset: 'btc', pub: null, at: 0, loading: null, err: 
 const SPENT = new Set(), SPENT_LAST = new Map(), UNSPENT_AT = new Map();
 const SATS_DUST = 546n, ASSET_SEND_SATS = 3000n, TAC_BTC_ID = CHAIN_ASSETS.tac.id, TETH_BTC_ID = CHAIN_ASSETS.teth.id;
 const BTC_TOKENS = Object.fromEntries(BTC_NOTE_ASSETS.map((a) => [a.id, a.ticker]));
-// A pool exit to the key's own address whose opening this browser does not hold (taken out in another browser, or the site's storage
-// cleared) is a ghost: the scan holds it apart and counts it nowhere, so the home balance reads 0 for it. The pool panel recovers its
-// opening from the pool seed (recoverExitOpenings), but only when the panel is opened. The home read asks it once per key and set of
-// ghosts; a recovered exit reads the balance again through the panel's changed('bitcoin').
-const GHOSTS_ASKED = new Set();
-function recoverGhostExits(tacH, pub) {
+// Recovery may return zero after a transient explorer/pool failure. Deduplicate work in flight,
+// then allow a later balance read to retry; a forced refresh bypasses the cooldown.
+const GHOST_RETRY_MS = 30e3, GHOST_RECOVERY = new Map();
+function recoverGhostExits(tacH, pub, force = false) {
+  if (S.key?.pubHex !== pub) return null;
   const ghosts = (tacH?.ghosts || []).map((g) => `${g.utxo?.txid}:${g.utxo?.vout}`).sort();
   if (!ghosts.length) return null;
-  const k = `${pub}|${ghosts.join(',')}`;
-  if (GHOSTS_ASKED.has(k)) return null;
-  GHOSTS_ASKED.add(k);
-  return tacPool().then((api) => (S.key?.pubHex === pub ? api.refresh() : null)).catch(() => {});
+  const signature = ghosts.join(','), old = GHOST_RECOVERY.get(pub);
+  if (old?.pending) return old.pending;
+  if (!force && old?.signature === signature && Date.now() < old.retryAt) return null;
+  const attempt = { signature, pending: null, retryAt: 0 };
+  GHOST_RECOVERY.set(pub, attempt);
+  attempt.pending = Promise.resolve().then(() => tacPool()).then((api) => (
+    S.key?.pubHex === pub ? api.refresh() : null
+  )).catch(() => {}).finally(() => {
+    attempt.pending = null;
+    if (S.key?.pubHex !== pub) GHOST_RECOVERY.delete(pub);
+    else attempt.retryAt = Date.now() + GHOST_RETRY_MS;
+  });
+  return attempt.pending;
 }
-function loadBtc(force = false) {
+function loadBtc(force = false, recoverGhosts = true) {
   if (!S.key) return Promise.resolve();
-  if (BTC.loading) return force ? BTC.loading.catch(() => {}).then(() => loadBtc(true)) : BTC.loading;
+  if (BTC.loading) return force ? BTC.loading.catch(() => {}).then(() => loadBtc(true, recoverGhosts)) : BTC.loading;
   if (!force && BTC.pub === S.key.pubHex && Date.now() - BTC.at < 60e3) return Promise.resolve();
   const pub = S.key.pubHex, live = () => S.key?.pubHex === pub, drawn = (tac) => { paintBtcFoot(); rerender('btc'); if (tac) rerender('tac'); };
   return (BTC.loading = withKey(async (t) => {
@@ -6638,7 +6646,7 @@ function loadBtc(force = false) {
     if (!live()) return;
     Object.assign(BTC, { held, unread, arriving, got: Math.max(BTC.got, 2) });
     drawn(true);
-    recoverGhostExits(tacH, pub);
+    if (recoverGhosts) recoverGhostExits(tacH, pub, force);
     BTC.reread = unread + arriving > 0 ? (BTC.reread || 0) + 1 : 0;
     if (BTC.reread && BTC.reread <= 3) setTimeout(() => { if (live() && !BTC.loading) loadBtc(true).then(dashSoon, dashSoon); }, 10e3 * 2 ** (BTC.reread - 1));
     const unnamed = held.filter((x) => !x.known && !XT.ids.has(`0x${x.id}`)).map((x) => `0x${x.id}`);

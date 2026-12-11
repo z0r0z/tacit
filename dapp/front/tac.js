@@ -683,7 +683,7 @@ document.addEventListener('click', (e) => {
   tacMoveGo(b.dataset.tacMove, b);
 });
 function tacPool() {
-  return (ctx.TPOOL.p ||= import('/tac/pool.js?cb=b443446a').then((m) => {
+  return (ctx.TPOOL.p ||= import('/tac/pool.js?cb=03255b12').then((m) => {
     const api = m.makeTacPool({
       key: () => (S.key ? { pubHex: S.key.pubHex } : null),
       priv: () => walletPriv(),
@@ -692,7 +692,7 @@ function tacPool() {
       tacitAddress: () => S.key?.tacit || null,
       toast,
       hold: (btn, fn) => busy(btn, () => fn()),
-      changed: (what) => { if (what === 'bitcoin' && S.key && ctx.T) loadBtc(true).catch(() => {}); rerender('tac'); dashSoon(); },
+      changed: (what) => { if (what === 'bitcoin' && S.key && ctx.T) loadBtc(true, false).catch(() => {}); rerender('tac'); dashSoon(); },
       viewChanged: () => { syncLink(); tcardFoot(); },
       usd: (sats) => hxUsd('sats', sats),
     });
