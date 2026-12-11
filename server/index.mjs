@@ -69,6 +69,7 @@ const sealed = process.env.RELAY_API_GATEWAY_KEY
   : null;
 if (sealed) console.log('[tacit-api] the private route for the relay API is on at POST /sealed');
 // The v2 node behind this service (server/v2-node.mjs), off until V2_NODE_URL names it; the node reads the caller from TACIT_NODE_CLIENT_HEADER=x-tacit-v2-client.
+// V2_PEER_NODES (optional, comma apart): other seat holders' nodes, each handed every spend the node accepts.
 const v2 = (await import('./v2-node.mjs')).makeV2NodeProxy({ url: process.env.V2_NODE_URL, env });
 if (v2) console.log('[tacit-api] the v2 node is served under /v2/');
 const server = createTacitServer({ workerModule, env, driver, ctxFactory, sealed, v2 });

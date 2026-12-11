@@ -19,7 +19,19 @@ const BODY_MAX = 1 << 20;   // the node's own limit on a body
 const json = (res, code, body) => { res.writeHead(code, { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
 
 // → (nodeReq, nodeRes) => Promise, for a request under /v2/; null when no node is named.
-export function makeV2NodeProxy({ url, env = {}, fetchImpl = (u, i) => fetch(u, i), timeoutMs = 60_000 }) {
+/// Other seat holders' nodes that a posted spend is also handed to (V2_PEER_NODES, comma apart): https origins on a DNS name only. A spend names no leader,
+/// so a copy in each leader's mempool lets whichever leads the slot land it, and the one that does not drops it when the block lands.
+export function peerBases(list) {
+  const out = [];
+  for (const raw of String(list || '').split(',')) {
+    let u; try { u = new URL(raw.trim()); } catch { continue; }
+    if (u.protocol !== 'https:' || u.username || u.password || !/^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z][a-z0-9-]*$/i.test(u.hostname)) continue;
+    if (!out.includes(u.origin)) out.push(u.origin);
+  }
+  return out;
+}
+
+export function makeV2NodeProxy({ url, env = {}, fetchImpl = (u, i) => fetch(u, i), timeoutMs = 60_000, peers = peerBases(env.V2_PEER_NODES), peerTimeoutMs = 15_000 }) {
   const base = String(url || '').trim().replace(/\/+$/, '');
   if (!base) return null;
   return async (nodeReq, nodeRes) => {
@@ -37,8 +49,14 @@ export function makeV2NodeProxy({ url, env = {}, fetchImpl = (u, i) => fetch(u, 
         method, body, signal: AbortSignal.timeout(timeoutMs),
         headers: { accept: 'application/json', ...(body ? { 'content-type': 'application/json' } : {}), [V2_CLIENT_HEADER]: clientIpFrom(nodeReq, env).replace(/\/64$/, ''), ...(env.TACIT_NODE_PROXY_SECRET ? { 'x-tacit-proxy': env.TACIT_NODE_PROXY_SECRET } : {}) },
       });
+      const answer = Buffer.from(await r.arrayBuffer());
       nodeRes.writeHead(r.status, { 'Access-Control-Allow-Origin': '*', 'Content-Type': r.headers.get('content-type') || 'application/json', 'Cache-Control': 'no-store' });
-      nodeRes.end(Buffer.from(await r.arrayBuffer()));
+      nodeRes.end(answer);
+      // a spend the node took is handed on to the peers, after the caller has its answer; what a peer says changes nothing, and the proxy's secret is never sent to one
+      if (method === 'POST' && path === '/v2/spend' && r.status >= 200 && r.status < 300) {
+        const client = clientIpFrom(nodeReq, env).replace(/\/64$/, '');
+        for (const peer of peers) fetchImpl(`${peer}/spend`, { method: 'POST', body, signal: AbortSignal.timeout(peerTimeoutMs), headers: { accept: 'application/json', 'content-type': 'application/json', [V2_CLIENT_HEADER]: client } }).then((x) => x.arrayBuffer(), () => {}).catch(() => {});
+      }
     } catch {
       json(nodeRes, 502, { error: 'the v2 node did not answer' });
     }
