@@ -1,4 +1,5 @@
-// Opening a note the provider's key holds, from its transaction alone: what tools/fastbridge-lp-inventory.mjs and tools/fastbridge-lp-bridge-home.mjs share.
+// Opening a note the provider's key holds, from its transaction alone: what tools/fastbridge-lp-inventory.mjs, tools/fastbridge-lp-bridge-home.mjs and
+// tools/fastbridge-lp-stuck-sell.mjs share.
 //
 // A transfer to the key (T_CXFER 0x23, T_CXFER_BPP 0x22) and a purchase from the order book (a take of a preauth sale, T_AXFER 0x26 or T_AXFER_BPP 0x3c) are
 // opened the same way: the sender's key is the one named by input 1's witness, the anchor is input 1's outpoint, and openTransferOutput derives the amount's

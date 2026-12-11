@@ -133,7 +133,7 @@ async function ex(path) {
 const { openHeldNote } = await import(REPO + '/fastbridge-lp/lib/note-open.mjs');
 async function openNote(r) {
   const tx = await ex('/tx/' + r.txid);
-  // a transfer to the key, or a purchase of an ask on the order book: fastbridge-lp/lib/note-open.mjs
+  // a transfer to the key, or a purchase of an ask on the order book (tools/fastbridge-lp-stuck-sell.mjs buys those): fastbridge-lp/lib/note-open.mjs
   const o = openHeldNote(T, { priv, pub: T.wallet.pub, tx, vout: r.vout });
   if (o.why) throw new Error(/envelope|second input/.test(o.why) ? 'not a transfer this tool can open' : o.why);
   const status = tx.status || {};
