@@ -1,5 +1,8 @@
 # TacitBlocks v2 formal-verification package
 
+> **New here?** [`OVERVIEW.md`](OVERVIEW.md) explains what the formal verification of Tacit V2 shows, in plain words, with a
+> map of this folder. This file describes the tool package.
+
 This package is the verification boundary for the Solidity freeze at
 `d7ac3a4289a5a7abac3a1d97f44160188cf9e7f9`. It contains harnesses and
 executable models; it does not modify the production contracts, block

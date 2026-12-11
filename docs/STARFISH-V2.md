@@ -2,7 +2,7 @@
 
 > **Superseded draft.** This early spec is kept for history: its proof options (sections 4.3 and 7) are not the design that
 > was built. The current design is [`TACITBLOCKS-V2.md`](TACITBLOCKS-V2.md); auditors start with
-> [`V2-AUDIT-GUIDE.md`](V2-AUDIT-GUIDE.md). Formal verification results: [below](#formal-verification) and
+> [`V2-AUDIT-GUIDE.md`](V2-AUDIT-GUIDE.md); every V2 document is listed in [`V2-START-HERE.md`](V2-START-HERE.md). Formal verification results: [below](#formal-verification) and
 > [`contracts/starfish/fv/RESULTS.md`](../contracts/starfish/fv/RESULTS.md).
 
 Draft for the core team, 2026-12-07. Not published. Facts in section 2 are checked against `origin/main` 629e26239 and mainnet;

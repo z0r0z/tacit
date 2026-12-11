@@ -10,11 +10,13 @@ read the code" pointer. Every concrete number was checked against the code or a 
 a document or a measurement recorded outside it. Where a document and the code disagree, the code wins and the disagreement is
 listed in section 10.
 
-**Last updated 2026-12-09.** Items marked *provisional* may change before launch.
+**Last updated 2026-12-12.** For a map of every V2 document, start at [`V2-START-HERE.md`](V2-START-HERE.md).
 
-**V2 is pre-launch and its parameters are being finalized.** The Poseidon2 hardening, the regenerated recursion key map, the new
-WHIR schedule and the regenerated Ziren verifier are recent changes. The pins, the Ziren program key and the final gas figure are
-not recorded yet. See [section 9](#9-status-and-open-items).
+**V2 is live on Ethereum mainnet.** It was deployed on 10 December 2026 (TacitBlocksV2
+`0x0000000000000c9e1d42cbd694a1dd3715e22d83`, deploy block 26,599,069) and landed its first block that day at 16:41 UTC. The
+deployed pins are in [`contracts/starfish/programs/pins.json`](../contracts/starfish/programs/pins.json); where a pin or figure
+quoted in this guide differs from that file, it describes the build before deployment and the file wins. Live state:
+[tacit.finance/starfish](https://tacit.finance/starfish/).
 
 **How to read the labels.** Passages marked "In plain terms" use an everyday picture, and the exact statement follows each one.
 Statements about how SP1 and Ziren work inside that are not described in this repository's code or documents are marked
@@ -732,9 +734,8 @@ hash-only chain" (`docs/TACITBLOCKS-V2.md`, "The block verifiers" and "Rollout")
   `stuck` (no landing for `skipWait` + 1 day, 8 days on a first stall, with the oldest unreached forced entry overdue throughout).
   A landing cancels a scheduled drop of it. This is a way out for a stalled chain, not a quiet downgrade.
 
-**Which leg is live today.** V2 itself is not deployed: `docs/TacitV2.md` describes the pilot as the next step after the audit and
-the pre-launch freeze of parameters, and this guide could not check mainnet. The leg that is live in production today is V1's, which is SP1 with Groth16.
-Neither V2 leg is live on mainnet, as far as these documents say.
+**Which legs are live.** Both V2 legs, Ziren and SP1, are live on mainnet since 10 December 2026: every V2 block lands only when
+both verify. V1 keeps running beside it on SP1 with Groth16.
 
 **What is not post-quantum until the sidecar is retired.** Because both legs are required, V2 blocks stay forgeable by anyone who
 can break BN254 *and* find a flaw in the Ziren leg. A quantum computer alone does not forge a block, because the Ziren leg still
@@ -822,7 +823,9 @@ records two rebuilds at different paths gave the same output, and that SP1's leg
 on one machine only (`docs/TACITBLOCKS-V2.md`, "The pinned programs"). Any change to `block/`, `spend/`, `vendor/`, `sp1-block/` or
 `ziren-block/` changes the keys.
 
-The pins in the repository today are not final. In `pins.json`, `ziren.entry_codehash` is now recorded (`0xcb04bb9a...6fee06`, 13,338 bytes, one build, not yet rebuilt to confirm it reproduces), the Ziren program key is `0x00c2ea52...fa1e7`, and `code.ziren_kernels_hash` stays `null` until a deployment rehearsal (it hashes the kernels at their deployed addresses).
+The deployed pins are final and recorded in `pins.json`: the Ziren entry code hash is `0xebdaade5...864c`, equal to the code
+deployed on mainnet, the Ziren program key is `0x003476c2...2e91`, and `code.ziren_kernels_hash` hashes the kernels at their
+deployed addresses. Hashes quoted elsewhere in this guide (`0xcb04bb9a...`, `0x00c2ea52...`) belong to the build before deployment.
 
 **Where to read the code:** `contracts/starfish/src/SP1BlockVerifier.sol`, `ZirenBlockVerifier.sol`, `programs/pins.sh`,
 `programs/pins.json`, `e2e/README.md` (what was landed with both real proofs), `e2e/prove-ziren-rec-leg.sh`,
@@ -1242,7 +1245,8 @@ forge script script/DeployTacitBlocksV2.s.sol --sig 'codePins()'
 
 Where a thing is unfinished or unverified, it says so.
 
-**Recorded since the regeneration (verifier results are final for this build; the rest may still change before launch)**
+**Recorded for the 2026-12-09 build, before deployment.** The pins below were superseded at deployment on 2026-12-10 by those in
+[`pins.json`](../contracts/starfish/programs/pins.json); the method and the verifier results carry over.
 - The Poseidon2 30-round change passed an independent check (6.1). Its constants are in the fork, not in this repository.
 - **Pins.** Both legs reproduced on two separate machines from the committed sources with the fork. SP1's ELF SHA-256
   (`efcce84a...ed2842`) and program key (`0x006dcdbb...9f6d`) equal the pins. Ziren's ELF SHA-256 (`afdcbb65...b435`) is unchanged and its
@@ -1391,6 +1395,6 @@ Then, to go deep:
 - `contracts/starfish/wallet/src/keys.rs`, `memo.rs`, `wallet.rs`, `exodus.rs`: keys, memos, scanning, the exodus calls.
 - `contracts/starfish/src/ZirenBlockVerifier.sol`, `SP1BlockVerifier.sol`, `programs/pins.sh`: the verifier set and pins.
 - `contracts/starfish/e2e/README.md` and `prove-ziren-rec-leg.sh`: how real proofs were produced and landed.
-- `contracts/starfish/fv/RESULTS.md` and `fv/ziren/params.py`: what was proven, fuzzed and not run.
+- `contracts/starfish/fv/OVERVIEW.md`, then `fv/RESULTS.md` and `fv/ziren/params.py`: what was proven, fuzzed and not run.
 - `docs/V2-DEPLOY-RUNBOOK.md`: the order of the release.
 - `docs/EVM-POOL.md` and `docs/STEALTH-WITHDRAW.md`: V1's pay pool and stealth exits, background only (not read in detail for this guide).

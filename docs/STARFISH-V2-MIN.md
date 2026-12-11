@@ -1,5 +1,8 @@
 # Starfish staging ground: pay pool v2 for ETH and TAC (scope, draft 2)
 
+> **Historical scope draft (2026-12-07).** V2 is live since 2026-12-10; the current design is [`TACITBLOCKS-V2.md`](TACITBLOCKS-V2.md)
+> and every V2 document is listed in [`V2-START-HERE.md`](V2-START-HERE.md).
+
 Draft for the core team, 2026-12-07. Facts are checked against `origin/main` and mainnet as marked; everything else is proposal.
 Companion to `STARFISH-V2.md`. Code: `contracts/starfish/` (local branch `starfish-spec`).
 

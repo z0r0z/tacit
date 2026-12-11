@@ -1,5 +1,8 @@
 # tacit.finance on TacitBlocks v2: design and UI brief
 
+> **Historical working brief (2026-12-07), kept for the record.** Its "local only" instructions no longer apply; V2 is live at
+> [tacit.finance/starfish](https://tacit.finance/starfish/). Every V2 document is listed in [`V2-START-HERE.md`](V2-START-HERE.md).
+
 For the design and UI team that reworks tacit.finance around the new pool (TacitBlocks v2). Written 2026-12-07 by the v2 lead for z.
 
 **This brief and the work it asks for are local only.** It lives on the local branch `starfish-spec`, which holds the whole v2 stack.

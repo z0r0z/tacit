@@ -1,5 +1,8 @@
 # Tacit V2: round-five delta review and source repin
 
+> **New here?** [`../OVERVIEW.md`](../OVERVIEW.md) summarizes these 833 theorems by area, in plain words, and says what they do
+> not cover. This file is the round-five record and the full theorem index.
+
 **10 December 2026 — 833 kernel-checked theorem declarations. Reviewed source: `8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45`.**
 
 This round reviews the ten changed inputs reported after proof delivery `4d812ae55`, preserves the upstream cost/refund additions, updates the affected models and evidence, and repins `source-lock.json`. All 35 local inputs match the reviewed Git snapshot: ten hashes changed and 25 are unchanged. The 46 external inputs retain their own revisions.

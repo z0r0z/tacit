@@ -1,5 +1,9 @@
 # TacitBlocks v2: formal verification and hardening brief
 
+> **Historical working brief (2026-12-07), kept for the record.** Its "local only" instructions no longer apply. The results are
+> summarized in [`contracts/starfish/fv/OVERVIEW.md`](../contracts/starfish/fv/OVERVIEW.md); every V2 document is listed in
+> [`V2-START-HERE.md`](V2-START-HERE.md).
+
 For the agent team that formally verifies TacitBlocks v2 and hardens it before the external audit. Written 2026-12-07 by the v2 lead
 for z.
 
