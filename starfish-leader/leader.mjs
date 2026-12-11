@@ -59,6 +59,7 @@
 //   POLL_SECS       how often it looks (default 6); LOG_LAG_BLOCKS  logs are read this many blocks behind the head (default 2)
 //   HOLD_FORCED (default on; 0 builds at once for any entry): entries not yet due wait for one that is, or for a block built for spends, so a stranger's cheap entry
 //                   does not make the leader pay a whole landing
+//   PEER_NODES     other seat holders' nodes (https origins on a DNS name, comma apart): each spend waiting in this node is also posted to them (mirror.mjs)
 //   FORCED_YIELD_SECS (default 0, never): a second leader sets this to leave due queue entries to the house. With no spend of its own waiting, and not
 //                   leading the slot, it builds for an entry only once nothing has landed for WINDOW + this many seconds (an hour is a sensible value),
 //                   so two leaders do not prove the same block; the chain still never waits on it, because after that time it builds
@@ -103,6 +104,7 @@ import { archiveEntry, loadArchive } from './archive.mjs';
 import { exitsIn, movesIn, splitKey } from './exits.mjs';
 import { proveBoth, zirenLand, zirenDigest, stopAll, proverEnv } from './provers.mjs';
 import { settle, twoStep, readCalls, zirenVerified, fitsMempool, settlementGas, TX_GAS_CAP } from './ziren.mjs';
+import { peerOrigins, mirrorSpends } from './mirror.mjs';
 import { feeTerms, quote, blockReady, landCover, payoutGas, worthWei, blockCostWei, blockPays, subsidyLedger, shortfallAccount, forcedYields } from './fees.mjs';
 import { makeRegistrar } from './registry.mjs';
 import { readLogs, mayGiveUp, allBehind } from './reads.mjs';
@@ -973,6 +975,21 @@ async function main() {
     allowed: regKey ? async () => !isPaused() && BigInt(await rpc.call('eth_getBalance', [regMe, 'latest'])) >= regMin
       : async () => !isPaused() && (MIN_BALANCE == null || BigInt(await rpc.call('eth_getBalance', [me, 'latest'])) >= MIN_BALANCE) });
   setInterval(() => registrar.tick(), Number(env.REGISTER_SECS || 5) * 1000);
+  // PEER_NODES: the spends waiting in this node are handed on to other leaders' nodes (mirror.mjs), so a seat holder that leads a slot has them to land
+  const PEERS = peerOrigins(env.PEER_NODES), MEMPOOL_FILE = process.env.TACIT_NODE_MEMPOOL;
+  if (PEERS.length && MEMPOOL_FILE) {
+    const seenSpends = new Set();
+    let mirroring = false;
+    log({ mirroringSpendsTo: PEERS });
+    setInterval(async () => {
+      if (mirroring) return;
+      mirroring = true;
+      try {
+        const text = existsSync(MEMPOOL_FILE) ? readFileSync(MEMPOOL_FILE, 'utf8') : '[]';
+        await mirrorSpends({ text, peers: PEERS, seen: seenSpends, post: (peer, spend) => fetch(`${peer}/spend`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(spend), signal: AbortSignal.timeout(15_000) }).then((r) => r.arrayBuffer()) });
+      } catch (e) { log({ mirrorFailed: said(e) }); } finally { mirroring = false; }
+    }, Math.max(POLL, 3000));
+  }
   for (;;) {
     try { await step(); } catch (e) { log({ error: said(e), ...(e?.attempts?.length > 1 ? { endpoints: e.attempts } : {}) }); }
     if (again) { again = false; continue; }
