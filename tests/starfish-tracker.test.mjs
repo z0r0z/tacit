@@ -362,8 +362,10 @@ test('the docs page names the deployed chain and keeps to what the contracts do'
   // every page of the product speaks as the live chain it is: no waiting words, no pre-launch tag
   const page = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
   for (const [name, text] of [['tracker page', page], ['docs page', docs]]) assert.ok(!/stalled|\bslow\b|pre-launch|not finished|Do not treat/i.test(text), name);
-  // the links the docs page offers all point at the public repository or back into the app
-  for (const m of docs.matchAll(/href="([^"#][^"]*)"/g)) assert.ok(/^(\/|https:\/\/(github\.com\/z0r0z\/tacit|tacit\.finance)\/)/.test(m[1]), m[1]);
+  // the links the docs page offers point at the public repository, back into the app, or at a deployed contract on Etherscan or Sourcify
+  for (const m of docs.matchAll(/href="([^"#][^"]*)"/g)) assert.ok(/^(\/|https:\/\/(github\.com\/z0r0z\/tacit|tacit\.finance)\/|https:\/\/etherscan\.io\/address\/0x[0-9a-fA-F]{40}#code$|https:\/\/repo\.sourcify\.dev\/1\/0x[0-9a-fA-F]{40}$)/.test(m[1]), m[1]);
+  // every deployed contract in the docs is the one the tracker names, with both links
+  for (const c of TRACKER.contracts) { assert.ok(docs.includes(`https://etherscan.io/address/${c.addr}#code`), c.name); assert.ok(docs.includes(`https://repo.sourcify.dev/1/${c.addr}`), c.name); }
 });
 
 test('the hero copy is short and says only what the contracts do', () => {

@@ -110,6 +110,8 @@ td { color: var(--mute); }
 td.v { color: var(--ink); font-variant-numeric: tabular-nums; }
 .addr { font-size: 12.5px; color: var(--ink); overflow-wrap: anywhere; word-break: break-all; }
 .aside { color: var(--mute); }
+.xl { display: flex; gap: 14px; margin-top: 4px; font-size: 12px; }
+.xl a { color: var(--kem); }
 
 /* two panels side by side */
 .split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 24px; }
@@ -323,22 +325,22 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
         <section id="contracts" aria-labelledby="h-contracts">
           <p class="label">08 / On Ethereum</p>
           <h2 id="h-contracts">Deployed contracts.</h2>
-          <p class="intro">The Starfish contracts below are source-verified on Sourcify; the <a href="/starfish/">tracker</a> links each one to its code.</p>
+          <p class="intro">Each Starfish contract below is source-verified on Sourcify; every address links to Etherscan, and to its verified source on Sourcify.</p>
           <div class="tablewrap">
             <table class="stack">
               <caption>Ethereum mainnet</caption>
               <thead><tr><th scope="col">Contract</th><th scope="col">Role</th><th scope="col">Address</th></tr></thead>
               <tbody>
-                <tr><th scope="row">TacitBlocksV2</th><td data-k="role">The chain: blocks, deposits, exits</td><td><span class="addr">0x0000000000000c9e1d42cbd694a1dd3715e22d83</span></td></tr>
-                <tr><th scope="row">Seats</th><td data-k="role">Leaders' seats and turns</td><td><span class="addr">0x000000000001d9435df37952cec1fa0745303698</span></td></tr>
-                <tr><th scope="row">Boxes</th><td data-k="role">Deposit and exit boxes</td><td><span class="addr">0x000000000000405778dce503380cfc52cd3b4116</span></td></tr>
-                <tr><th scope="row">Zap</th><td data-k="role">One-step deposit</td><td><span class="addr">0x0000000000002b78a4b9cdfc4578cd47576b6d16</span></td></tr>
-                <tr><th scope="row">Ziren leg</th><td data-k="role">Hash-based proof check</td><td><span class="addr">0x000000000001a487b4bf52ac31f5f678f6375644</span></td></tr>
-                <tr><th scope="row">Ziren verifier</th><td data-k="role">Checks the Ziren proof</td><td><span class="addr">0x00000000000142412d89f92d9bb215f96cf8741d</span></td></tr>
-                <tr><th scope="row">SP1 leg</th><td data-k="role">Second proof check</td><td><span class="addr">0x0000000000014948b52365a4bf3456aa6cd4a5a1</span></td></tr>
-                <tr><th scope="row">SP1 verifier</th><td data-k="role">Checks the SP1 proof</td><td><span class="addr">0x0000000000018f42cc24fb231a34e79ab7a88ff4</span></td></tr>
-                <tr><th scope="row">Hasher</th><td data-k="role">Hash the exodus uses</td><td><span class="addr">0x000000000001ff6d6228b14c7120565e801fbc0e</span></td></tr>
-                <tr><th scope="row">Governance</th><td data-k="role">Ops multisig</td><td><span class="addr">0x006CD14F36F65eCbB29b2519cCBe63A0DC8549F2</span></td></tr>
+                <tr><th scope="row">TacitBlocksV2</th><td data-k="role">The chain: blocks, deposits, exits</td><td><span class="addr">0x0000000000000c9e1d42cbd694a1dd3715e22d83</span><span class="xl"><a href="https://etherscan.io/address/0x0000000000000c9e1d42cbd694a1dd3715e22d83#code" rel="noopener noreferrer" aria-label="TacitBlocksV2 on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x0000000000000c9e1d42cbd694a1dd3715e22d83" rel="noopener noreferrer" aria-label="TacitBlocksV2 source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">Seats</th><td data-k="role">Leaders' seats and turns</td><td><span class="addr">0x000000000001d9435df37952cec1fa0745303698</span><span class="xl"><a href="https://etherscan.io/address/0x000000000001d9435df37952cec1fa0745303698#code" rel="noopener noreferrer" aria-label="Seats on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x000000000001d9435df37952cec1fa0745303698" rel="noopener noreferrer" aria-label="Seats source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">Boxes</th><td data-k="role">Deposit and exit boxes</td><td><span class="addr">0x000000000000405778dce503380cfc52cd3b4116</span><span class="xl"><a href="https://etherscan.io/address/0x000000000000405778dce503380cfc52cd3b4116#code" rel="noopener noreferrer" aria-label="Boxes on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x000000000000405778dce503380cfc52cd3b4116" rel="noopener noreferrer" aria-label="Boxes source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">Zap</th><td data-k="role">One-step deposit</td><td><span class="addr">0x0000000000002b78a4b9cdfc4578cd47576b6d16</span><span class="xl"><a href="https://etherscan.io/address/0x0000000000002b78a4b9cdfc4578cd47576b6d16#code" rel="noopener noreferrer" aria-label="Zap on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x0000000000002b78a4b9cdfc4578cd47576b6d16" rel="noopener noreferrer" aria-label="Zap source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">Ziren leg</th><td data-k="role">Hash-based proof check</td><td><span class="addr">0x000000000001a487b4bf52ac31f5f678f6375644</span><span class="xl"><a href="https://etherscan.io/address/0x000000000001a487b4bf52ac31f5f678f6375644#code" rel="noopener noreferrer" aria-label="Ziren leg on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x000000000001a487b4bf52ac31f5f678f6375644" rel="noopener noreferrer" aria-label="Ziren leg source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">Ziren verifier</th><td data-k="role">Checks the Ziren proof</td><td><span class="addr">0x00000000000142412d89f92d9bb215f96cf8741d</span><span class="xl"><a href="https://etherscan.io/address/0x00000000000142412d89f92d9bb215f96cf8741d#code" rel="noopener noreferrer" aria-label="Ziren verifier on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x00000000000142412d89f92d9bb215f96cf8741d" rel="noopener noreferrer" aria-label="Ziren verifier source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">SP1 leg</th><td data-k="role">Second proof check</td><td><span class="addr">0x0000000000014948b52365a4bf3456aa6cd4a5a1</span><span class="xl"><a href="https://etherscan.io/address/0x0000000000014948b52365a4bf3456aa6cd4a5a1#code" rel="noopener noreferrer" aria-label="SP1 leg on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x0000000000014948b52365a4bf3456aa6cd4a5a1" rel="noopener noreferrer" aria-label="SP1 leg source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">SP1 verifier</th><td data-k="role">Checks the SP1 proof</td><td><span class="addr">0x0000000000018f42cc24fb231a34e79ab7a88ff4</span><span class="xl"><a href="https://etherscan.io/address/0x0000000000018f42cc24fb231a34e79ab7a88ff4#code" rel="noopener noreferrer" aria-label="SP1 verifier on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x0000000000018f42cc24fb231a34e79ab7a88ff4" rel="noopener noreferrer" aria-label="SP1 verifier source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">Hasher</th><td data-k="role">Hash the exodus uses</td><td><span class="addr">0x000000000001ff6d6228b14c7120565e801fbc0e</span><span class="xl"><a href="https://etherscan.io/address/0x000000000001ff6d6228b14c7120565e801fbc0e#code" rel="noopener noreferrer" aria-label="Hasher on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x000000000001ff6d6228b14c7120565e801fbc0e" rel="noopener noreferrer" aria-label="Hasher source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">Governance</th><td data-k="role">Ops multisig</td><td><span class="addr">0x006CD14F36F65eCbB29b2519cCBe63A0DC8549F2</span><span class="xl"><a href="https://etherscan.io/address/0x006CD14F36F65eCbB29b2519cCBe63A0DC8549F2#code" rel="noopener noreferrer" aria-label="Governance on Etherscan">Etherscan</a></span></td></tr>
               </tbody>
             </table>
           </div>
