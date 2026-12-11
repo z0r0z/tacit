@@ -85,6 +85,7 @@ h1 span { display: block; }
 @keyframes sf-new { 0%, 44% { opacity: 0; } 54%, 84% { opacity: 1; } 92%, 100% { opacity: 0; } }
 @keyframes sf-breathe { 0%, 100% { transform: rotate(0) scale(1); } 50% { transform: rotate(3deg) scale(1.015); } }
 @keyframes sf-ripple { 0% { opacity: .45; transform: scale(1); } 100% { opacity: 0; transform: scale(4.4); } }
+.built-label { margin: 0 0 18px; font: 500 11px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--mute); }
 .pillars { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--hair-2); counter-reset: pl; }
 .pillars article { counter-increment: pl; padding: 22px 28px 4px 0; }
 .pillars article + article { padding-left: 28px; border-left: 1px solid var(--hair); }
@@ -120,12 +121,12 @@ footer a:hover { color: var(--ink); }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
 </style>
-<link rel="stylesheet" href="/starfish/tracker.css?cb=4590093a">
+<link rel="stylesheet" href="/starfish/tracker.css?cb=7f2dec6d">
 <link rel="preconnect" href="https://tacit-evm-pool-forwarder.onrender.com" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-forwarder-2.onrender.com" crossorigin>
 <!-- preload-roots: /starfish/tracker.js | /private-route.js /json-rpc.js /sealed-request.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/starfish/tracker.js?cb=acf7326c">
+<link rel="modulepreload" href="/starfish/tracker.js?cb=3d49da93">
 <link rel="modulepreload" href="/starfish/tracker-config.js?cb=b5fb8233">
 <link rel="modulepreload" href="/starfish/tracker-core.js?cb=06a3e37b">
 <!-- preload:end -->
@@ -149,12 +150,6 @@ footer a:hover { color: var(--ink); }
   </svg>
   </div>
 </section>
-<section class="pillars" aria-label="What Starfish is built on">
-  <article><h2>Quantum-resistant core</h2><p>Every block is proved with hash-based STARKs: no elliptic curves and no known quantum attack. Memos pair ML-KEM-768 with secp256k1, so recording one today to decrypt later takes breaking both.</p></article>
-  <article><h2>Two independent proofs</h2><p>SP1 proves every block a second time, on a different zkVM, and both proofs must verify on Ethereum before it lands. A quantum computer that breaks SP1's elliptic-curve proof still faces the hash-based one.</p></article>
-  <article><h2>Regenerative by design</h2><p>A chain can retire to a successor with new cryptography, the way a starfish regrows an arm. Notes move across in one private spend, exits stay open, and history stays on Ethereum.</p></article>
-  <article><h2>Your exit is yours</h2><p>Post an exit straight to Ethereum and every block must take it in order. If a chain ever stops, anyone can open the exodus and each note withdraws on its own.</p></article>
-</section>
 <section id="sf-tracker" class="sft sft-loading" aria-live="polite" aria-busy="true" aria-label="Loading Starfish tracker">
   <div class="sft-head">
     <span class="sft-loading-mark" aria-hidden="true"></span><span class="sft-title">TRACKER</span><span class="sft-badge">LOADING</span>
@@ -175,19 +170,6 @@ footer a:hover { color: var(--ink); }
       <div class="sft-block sft-loading-block"><span class="sft-skeleton line-lg"></span><span class="sft-skeleton line-md"></span><span class="sft-skeleton line-sm"></span></div>
       <div class="sft-block sft-loading-block"><span class="sft-skeleton line-lg"></span><span class="sft-skeleton line-md"></span><span class="sft-skeleton line-sm"></span></div>
     </div>
-    <h3 class="sft-sub">block flow</h3>
-    <ol class="sft-steps sft-loading-steps" aria-hidden="true"><li><span class="sft-skeleton line-md"></span></li><li><span class="sft-skeleton line-md"></span></li><li><span class="sft-skeleton line-md"></span></li><li><span class="sft-skeleton line-md"></span></li></ol>
-  </div>
-  <div class="sft-sec">
-    <h3>block stats</h3>
-    <div class="sft-stats sft-stats6 sft-loading-stats" aria-hidden="true">
-      <div class="sft-stat"><span class="sft-skeleton sft-skeleton-value"></span><i>spends</i></div>
-      <div class="sft-stat"><span class="sft-skeleton sft-skeleton-value"></span><i>deposits</i></div>
-      <div class="sft-stat"><span class="sft-skeleton sft-skeleton-value"></span><i>exits</i></div>
-      <div class="sft-stat"><span class="sft-skeleton sft-skeleton-value"></span><i>avg gas of the land tx</i></div>
-      <div class="sft-stat"><span class="sft-skeleton sft-skeleton-value"></span><i>avg land-tx gas per spend</i></div>
-      <div class="sft-stat"><span class="sft-skeleton sft-skeleton-value"></span><i>proofs verified</i></div>
-    </div>
   </div>
   <div class="sft-sec">
     <h3>assets</h3>
@@ -199,25 +181,44 @@ footer a:hover { color: var(--ink); }
         <div class="sft-arow sft-loading-arow"><span class="sft-skeleton line-label"></span><span class="sft-skeleton line-amt"></span><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-num"></span></div>
     </div>
   </div>
+  <div class="sft-sec">
+    <h3>block stats</h3>
+    <div class="sft-stats sft-stats6 sft-loading-stats" aria-hidden="true">
+      <div class="sft-stat"><span class="sft-skeleton sft-skeleton-value"></span><i>spends</i></div>
+      <div class="sft-stat"><span class="sft-skeleton sft-skeleton-value"></span><i>deposits</i></div>
+      <div class="sft-stat"><span class="sft-skeleton sft-skeleton-value"></span><i>exits</i></div>
+      <div class="sft-stat"><span class="sft-skeleton sft-skeleton-value"></span><i>forced in</i></div>
+      <div class="sft-stat"><span class="sft-skeleton sft-skeleton-value"></span><i>avg gas to land</i></div>
+      <div class="sft-stat"><span class="sft-skeleton sft-skeleton-value"></span><i>proofs verified</i></div>
+    </div>
+  </div>
   <div class="sft-cols">
     <div class="sft-col">
-      <h3>recent activity</h3>
-      <ul class="sft-feed sft-loading-feed" aria-hidden="true">
-        <li class="sft-feed-head"><span>block</span><span>activity</span><span>time</span></li>
-        <li class="sft-loading-row"><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-copy"></span><span class="sft-skeleton line-time"></span></li>
-        <li class="sft-loading-row"><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-copy"></span><span class="sft-skeleton line-time"></span></li>
-        <li class="sft-loading-row"><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-copy"></span><span class="sft-skeleton line-time"></span></li>
-        <li class="sft-loading-row"><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-copy"></span><span class="sft-skeleton line-time"></span></li>
-        <li class="sft-loading-row"><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-copy"></span><span class="sft-skeleton line-time"></span></li>
-      </ul>
+      <h3>block log</h3>
+      <div class="sft-log" aria-hidden="true">
+        <div class="sft-lrow sft-lhead"><span>block</span><span>carried</span><span>gas to land</span><span>landed</span><span>tx</span></div>
+        <div class="sft-lrow sft-loading-row"><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-copy"></span><span></span><span class="sft-skeleton line-time"></span><span></span></div>
+        <div class="sft-lrow sft-loading-row"><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-copy"></span><span></span><span class="sft-skeleton line-time"></span><span></span></div>
+        <div class="sft-lrow sft-loading-row"><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-copy"></span><span></span><span class="sft-skeleton line-time"></span><span></span></div>
+        <div class="sft-lrow sft-loading-row"><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-copy"></span><span></span><span class="sft-skeleton line-time"></span><span></span></div>
+      </div>
     </div>
-    <div class="sft-col"><h3>proof legs</h3></div>
+    <div class="sft-col sft-side"><h3>chain health</h3></div>
   </div>
 </section>
+<div class="built">
+<p class="built-label">How Starfish is built</p>
+<section class="pillars" aria-label="What Starfish is built on">
+  <article><h2>Quantum-resistant core</h2><p>Every block is proved with hash-based STARKs: no elliptic curves and no known quantum attack. Memos pair ML-KEM-768 with secp256k1, so recording one today to decrypt later takes breaking both.</p></article>
+  <article><h2>Two independent proofs</h2><p>SP1 proves every block a second time, on a different zkVM, and both proofs must verify on Ethereum before it lands. A quantum computer that breaks SP1's elliptic-curve proof still faces the hash-based one.</p></article>
+  <article><h2>Regenerative by design</h2><p>A chain can retire to a successor with new cryptography, the way a starfish regrows an arm. Notes move across in one private spend, exits stay open, and history stays on Ethereum.</p></article>
+  <article><h2>Your exit is yours</h2><p>Post an exit straight to Ethereum and every block must take it in order. If a chain ever stops, anyone can open the exodus and each note withdraws on its own.</p></article>
+</section>
+</div>
 </main>
 <footer>
   <a href="/starfish/docs/">V2 docs</a>
 </footer>
-<script type="module" src="/starfish/tracker.js?cb=acf7326c"></script>
+<script type="module" src="/starfish/tracker.js?cb=3d49da93"></script>
 </body>
 </html>
