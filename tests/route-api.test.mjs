@@ -38,15 +38,15 @@ const API_DIRECT = `http://127.0.0.1:${srv.address().port}`;
 // a forwarder in front of it, with the sender key
 const SECRET = 'c'.repeat(64);
 const fwd = makeForwarder({ gateways: { a: `${API_DIRECT}/sealed` }, senderSecret: SECRET, senderIds: ['a'], ratePerMin: 600 });
-let callerIp = '203.0.113.7', forwarderUp = true; const direct = [];
+let callerIp = '203.0.113.7', forwarderUp = true, dropReply = false, outageGate = null, blocked = 0; const direct = [];
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
   if (u === 'https://f1.test/f/a') {
-    if (!forwarderUp) throw new Error('connection refused');
+    if (!forwarderUp) { blocked++; if (outageGate) await outageGate; throw new Error('connection refused'); }
     const bytes = Buffer.from(init.body);
     const req = Readable.from([bytes]); req.method = 'POST'; req.url = '/f/a'; req.headers = { 'content-length': String(bytes.length), 'x-forwarded-for': callerIp, origin: 'https://tacit.finance' }; req.socket = { remoteAddress: callerIp };
-    return new Promise((resolve) => { const chunks = []; let status = 200; fwd(req, { headersSent: false, setHeader() {}, writeHead(c) { status = c; }, write(d) { chunks.push(Buffer.from(d)); }, end(d) { if (d) chunks.push(Buffer.from(d)); resolve(new Response(Buffer.concat(chunks), { status })); } }); });
+    return new Promise((resolve, reject) => { const chunks = []; let status = 200; fwd(req, { headersSent: false, setHeader() {}, writeHead(c) { status = c; }, write(d) { chunks.push(Buffer.from(d)); }, end(d) { if (dropReply) { reject(new Error('response lost after API accepted request')); return; } if (d) chunks.push(Buffer.from(d)); resolve(new Response(Buffer.concat(chunks), { status })); } }); });
   }
   if (u.startsWith('https://api.test') || u.startsWith('https://other.test')) { direct.push(u); return new Response('{"direct":true}', { status: 200, headers: { 'content-type': 'application/json' } }); }
   return realFetch(url, init);
@@ -149,6 +149,71 @@ await check('a gateway that does not carry a path yet is a road that failed: a w
     await assert.rejects(f({ ask: (t) => { asked.push(t); return false; } })('https://api.test/governance/proposals?network=mainnet', { method: 'POST', body: '{}' }), (e) => e.message === API_DIRECT_NO);
     assert.equal(asked.length, 1); assert.equal(direct.length, 0); assert.equal(worker.length, 0);
   } finally { API_CARRIED.push(...saved); }
+});
+
+for (const answer of [true, false]) await check(`simultaneous failures share the default confirmation: answer=${answer}`, async () => {
+  reset(); forwarderUp = false; blocked = 0;
+  let release; outageGate = new Promise(resolve => { release = resolve; });
+  const savedConfirm = globalThis.confirm; let prompts = 0;
+  // Exercise the default synchronous browserAsk adapter; the native dialog itself is not rendered here.
+  globalThis.confirm = () => { prompts++; return answer; };
+  try {
+    const g = apiFetch({ now: () => clock });
+    const results = Promise.allSettled([1, 2].map(i => g('https://api.test/confidential/submit', { method: 'POST', body: JSON.stringify({ i }) })));
+    while (blocked < 2) await new Promise(resolve => setImmediate(resolve));
+    release();
+    const out = await results;
+    assert.equal(prompts, 1, 'one shared consent decision');
+    assert.ok(out.every(r => r.status === (answer ? 'fulfilled' : 'rejected')));
+    assert.equal(direct.length, answer ? 2 : 0);
+  } finally { globalThis.confirm = savedConfirm; outageGate = null; forwarderUp = true; }
+});
+
+await check('cancelling a consent waiter rejects promptly without cancelling the other request', async () => {
+  reset(); forwarderUp = false; blocked = 0;
+  let decide, prompts = 0;
+  const decision = new Promise(resolve => { decide = resolve; });
+  const g = f({ ask: () => { prompts++; return decision; } }), ctl = new AbortController();
+  const a = g('https://api.test/confidential/submit', { method: 'POST', body: '{"id":1}', signal: ctl.signal });
+  const rejected = assert.rejects(a, e => e.name === 'AbortError');
+  const b = g('https://api.test/confidential/submit', { method: 'POST', body: '{"id":2}' });
+  while (blocked < 2 || prompts < 1) await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  ctl.abort();
+  await rejected;
+  assert.equal(direct.length, 0, 'no fallback while decision is pending');
+  decide(true); await b;
+  assert.equal(prompts, 1); assert.equal(direct.length, 1, 'only the live request falls back');
+  forwarderUp = true;
+});
+
+await check('an already-cancelled request does not use remembered consent', async () => {
+  reset(); forwarderUp = false;
+  const g = f({ ask: () => true });
+  await g('https://api.test/confidential/submit', { method: 'POST', body: '{}' });
+  const before = blocked, ctl = new AbortController(); ctl.abort();
+  await assert.rejects(g('https://api.test/confidential/submit', { method: 'POST', body: '{}', signal: ctl.signal }), e => e.name === 'AbortError');
+  assert.equal(direct.length, 1); assert.equal(blocked, before, 'no private attempt either');
+  forwarderUp = true;
+});
+
+await check('a recovered private route is used after consent was declined', async () => {
+  reset(); forwarderUp = false; let prompts = 0;
+  const g = f({ ask: () => { prompts++; return false; } });
+  await assert.rejects(g('https://api.test/confidential/submit', { method: 'POST', body: '{}' }));
+  forwarderUp = true;
+  await g('https://api.test/confidential/submit', { method: 'POST', body: '{}' });
+  assert.equal(worker.length, 1); assert.equal(direct.length, 0); assert.equal(prompts, 1);
+});
+
+await check('an uncertain response does not claim the private request was never sent', async () => {
+  reset(); forwarderUp = true; dropReply = true;
+  try {
+    await assert.rejects(f({ ask: () => false })('https://api.test/confidential/submit', { method: 'POST', body: '{"type":"swap"}' }), e => e.message === API_DIRECT_NO);
+    assert.equal(worker.length, 1, 'the API received the private submission before its response was lost');
+    assert.equal(direct.length, 0, 'refusal prevents a direct retry');
+    assert.doesNotMatch(API_DIRECT_NO, /nothing was sent/, 'we cannot promise no submission took place');
+  } finally { dropReply = false; }
 });
 
 await check('with no API gateway named the page is as it was', async () => {

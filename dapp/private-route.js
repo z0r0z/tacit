@@ -178,13 +178,13 @@ export function poolHistory(chainId, { now = () => Date.now() } = {}) {
 // What a page asks of the relay's API, through the route: the same paths server/sealed-api.mjs carries. A request for one of them goes to a forwarder, sealed to the API's gateway key, and
 // the API answers it as it would a direct one (an answer of its own, an error included, is the answer). A read the road fails to carry (no forwarder answers, or the gateway does not
 // carry the path yet) goes straight to the API, and the road is left alone for a minute: a read names no one. A write (a job's submission, a vote) is never sent straight on its own:
-// the road is tried each time, and when it fails the person is asked (once a visit, by `ask`), as bundlerFetch asks; a "no" sends nothing, fails with "try again", and is not asked
+// the road is tried each time, and when it fails the person is asked (once a visit, by `ask`), as bundlerFetch asks; a "no" prevents a direct retry, reports uncertain delivery, and is not asked
 // again while the road rests. A job submitted twice is one job (its id is a hash of what it holds) and a vote sent twice is one vote, so a write the road dropped after the API had it is
 // safe to send again.
 const API_PATHS = [['GET', /^\/confidential\/(status|quote|relay|open|index|armed)$/], ['POST', /^\/confidential\/(submit|landed|arm|cancel)$/], ['POST', /^\/prover\/pool\/hold$/], ['POST', /^\/shop\/order$/], ['GET', /^\/prover\/board$/], ['POST', /^\/take-presig$/],
   ['POST', /^\/governance\/(proposal\/[0-9a-f]{64}\/vote|proposals)$/]];
 export const API_DIRECT_ASK = 'The private route to the relay is not answering. Send this request to the relay directly? The relay will see your IP address.';
-export const API_DIRECT_NO = 'The private route to the relay is not answering, so nothing was sent. Try again in a minute.';
+export const API_DIRECT_NO = 'No direct request was sent. The private request may still have reached the relay. Check its status before retrying.';
 // the gateway's answer for a path it does not carry (worker-relay/src/lib/evm-pool-keeper-sealed.js): the request did not reach the API
 const NOT_CARRIED = 'this request is not carried on the private route';
 const notCarried = async (r) => r.status === 403 && (await r.clone().json().catch(() => null))?.error === NOT_CARRIED;
@@ -195,8 +195,24 @@ const apiSealed = () => (apiMade ||= Promise.all([
 ]).then(([m, rn]) => m.makeSealedFetch({ keeper: ROUTE.api.url, chainId: ROUTE.api.id, gateway: ROUTE.api.gateway, forwarders: ROUTE.forwarders, nostr: rn ? rn.makeNostrCarrier({ relays: ROUTE.nostr }) : null }))
   .catch((e) => { apiMade = null; throw e; }));
 export function apiFetch({ fetchImpl = (u, i) => fetch(u, i), now = () => Date.now(), ask = browserAsk } = {}) {
-  let skipUntil = 0, agreed = false, declinedUntil = 0;
+  let skipUntil = 0, agreed = false, declinedUntil = 0, asking = null;
+  const consent = () => (asking ||= Promise.resolve().then(() => ask(API_DIRECT_ASK)).then((answer) => {
+    agreed = !!answer;
+    if (!agreed) declinedUntil = now() + RPC_PAUSE_MS;
+    return agreed;
+  }).finally(() => { asking = null; }));
+  const waitForConsent = (signal) => {
+    signal?.throwIfAborted();
+    const decision = consent();
+    if (!signal) return decision;
+    return new Promise((resolve, reject) => {
+      const abort = () => reject(signal.reason);
+      signal.addEventListener('abort', abort, { once: true });
+      decision.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+    });
+  };
   return async (url, init = {}) => {
+    init.signal?.throwIfAborted();
     const direct = () => fetchImpl(url, init);
     const u = String(url), base = ROUTE.api?.url;
     if (!base || !ROUTE.api.gateway || !enabled() || !u.startsWith(`${base}/`)) return direct();
@@ -219,7 +235,8 @@ export function apiFetch({ fetchImpl = (u, i) => fetch(u, i), now = () => Date.n
       }
     }
     if (read) return direct();
-    if (!agreed && (now() < declinedUntil || !(agreed = !!(await ask(API_DIRECT_ASK))))) { declinedUntil = skipUntil; throw new Error(API_DIRECT_NO); }
+    if (!agreed && (now() < declinedUntil || !(await waitForConsent(init.signal)))) throw new Error(API_DIRECT_NO);
+    init.signal?.throwIfAborted();
     return direct();
   };
 }
