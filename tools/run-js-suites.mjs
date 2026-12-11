@@ -98,6 +98,8 @@ const attempt = (rel) => new Promise((done) => {
   const wr = rel.startsWith('worker-relay/');
   // Node 21+ defines a read-only global `navigator`, which the suites' jsdom setup assigns over: the flag turns that off (Node 20, which CI uses, has no such global)
   const args = [...(Number(process.versions.node.split('.')[0]) >= 21 ? ['--no-experimental-global-navigator'] : []), ...(OFFLINE ? ['--require', NOWEB] : []), '--test', wr ? rel.replace('worker-relay/', '') : rel];
+  // Only this suite uses node:test's mock.module(), which requires opt-in on Node 20.
+  if (rel === 'worker-relay/tests/r2-relay-buyback-inflight.test.mjs') args.unshift('--experimental-test-module-mocks');
   const t0 = Date.now();
   const p = spawn(process.execPath, args, { cwd: wr ? join(ROOT, 'worker-relay') : ROOT, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NODE_COMPILE_CACHE: CACHE_DIR } });
   let out = '';
