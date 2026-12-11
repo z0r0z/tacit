@@ -32,6 +32,8 @@
 //!   GET  /receipt/ID             a submission: queued, landed in a block, or refused (with why)
 //!   GET  /mempool?safeUntil=T[&max=N]  the ids of what waits, how many a block that may land up to T could take, and `readyWorth`: what the
 //!                                tips of the N (45) of those worth most are worth to the leader, in wei
+//!   GET  /spends                 the spends waiting, { spends: [ { payload, announce? } ] }: to the leader and to a peer leader that holds TACIT_NODE_PEER_TOKEN,
+//!                                to no one else (the grouping of a spend's keys and notes is the leader's to see)
 //!   POST /spend   { payload, announce? } → { id, status }: a spend as the bytes `TacitBlocksV2.force` takes, the one form a wallet hands
 //!                                over. `announce` { scheme? (1, or 3 for ERC-8441's post-quantum one), ephemeralPublicKey, viewTag }: for an
 //!                                exit to a one-time (stealth) address, the ERC-5564 announcement the leader sends before paying it out
@@ -1185,6 +1187,12 @@ impl<R: Relation> Leader<R> {
     }
 
     /// `route`, with what waits written down after anything that can change it.
+    /// The spends waiting, as POST /spend takes them: { spends: [ { payload, announce? } ] } (what TACIT_NODE_MEMPOOL keeps, in one form).
+    pub fn waiting_spends(&self) -> Value {
+        let rows: Vec<Value> = self.pending.iter().map(|e| match saved_form(e) { Value::String(p) => json!({ "payload": p }), other => other }).collect();
+        json!({ "spends": rows })
+    }
+
     pub fn handle(&mut self, method: &str, url: &str, body: &Value, now: u64, admin: bool, ip: Option<IpAddr>) -> Result<Value, (u16, String)> {
         let r = self.route(method, url, body, now, admin, ip);
         if method == "POST" {
@@ -1198,6 +1206,9 @@ impl<R: Relation> Leader<R> {
 pub struct Settings {
     /// TACIT_NODE_ADMIN: with none (or an empty one), no caller may use the leader's routes.
     pub token: Option<String>,
+    /// TACIT_NODE_PEER_TOKEN: the bearer token another leader polls GET /spends with (none: the route answers no one). It is not the leader's own token,
+    /// which also builds and drops blocks.
+    pub peer_token: Option<String>,
     pub limits: Limits,
 }
 
@@ -1212,6 +1223,7 @@ impl Settings {
         let d = Limits::default();
         Settings {
             token: std::env::var("TACIT_NODE_ADMIN").ok().filter(|t| !t.is_empty()),
+            peer_token: std::env::var("TACIT_NODE_PEER_TOKEN").ok().filter(|t| !t.is_empty()),
             limits: Limits {
                 client,
                 proxy_secret: std::env::var("TACIT_NODE_PROXY_SECRET").ok().filter(|t| !t.is_empty()),
@@ -1251,6 +1263,13 @@ pub fn serve_on<R: Relation>(listener: TcpListener, mut leader: Leader<R>, setti
         let body: Value = if req.body.is_empty() { Value::Null } else { serde_json::from_slice(&req.body).unwrap_or(Value::Null) };
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let admin = settings.token.as_deref().is_some_and(|t| holds_token(req.header("Authorization"), t));
+        // GET /spends: the spends waiting, to another leader that holds the peer token (and to the leader's own); to no one else
+        if req.method == "GET" && req.url.split('?').next() == Some("/spends") {
+            let peer = settings.peer_token.as_deref().is_some_and(|t| holds_token(req.header("Authorization"), t));
+            let (code, payload) = if admin || peer { (200, leader.waiting_spends()) } else { (404, json!({ "error": "not found" })) };
+            let _ = reply.send((code, payload.to_string().into_bytes()));
+            continue;
+        }
         // a request that panics is answered and the node goes on
         let (code, payload) = match catch_unwind(AssertUnwindSafe(|| leader.handle(&req.method, &req.url, &body, now, admin, Some(req.client)))) {
             Ok(Ok(v)) => (200, v),

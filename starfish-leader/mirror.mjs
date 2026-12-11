@@ -42,3 +42,21 @@ export async function mirrorSpends({ text, peers, seen, post, perPass = 50 }) {
   }
   return n;
 }
+
+/// The other direction, for a leader that cannot take a connection in: poll another leader's node (GET /spends, which takes that node's peer token) and
+/// post what it holds to this leader's own node. `spends` is the answer ({ spends: [ { payload, announce? } ] }); `seen` is what was taken already (pruned to what the
+/// other node still holds); `post` hands one to the own node, whose refusal (a spend it holds, or will not take) is no news. → how many were new.
+export async function pullSpends({ spends, seen, post, perPass = 50 }) {
+  const rows = savedSpends(JSON.stringify(Array.isArray(spends?.spends) ? spends.spends : []));
+  const held = new Set(rows.map((r) => r.payload.toLowerCase().replace(/^0x/, '')));
+  for (const k of [...seen]) if (!held.has(k)) seen.delete(k);
+  let n = 0;
+  for (const r of rows) {
+    const k = r.payload.toLowerCase().replace(/^0x/, '');
+    if (seen.has(k)) continue;
+    if (n >= perPass) break;
+    seen.add(k); n++;
+    await Promise.resolve(post(r)).catch(() => {});
+  }
+  return n;
+}

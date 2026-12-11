@@ -1126,10 +1126,14 @@ use std::time::{Duration, Instant};
 
 /// A leader served on a port of its own, from a thread that runs until the tests end.
 fn served(token: Option<&str>, limits: Limits) -> SocketAddr {
+    served_for_peers(token, None, limits)
+}
+
+fn served_for_peers(token: Option<&str>, peer_token: Option<&str>, limits: Limits) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let leader = Leader::<Sham>::with_mempool_file(chain(), UNCAPPED, None);
-    let settings = Settings { token: token.map(String::from), limits };
+    let settings = Settings { token: token.map(String::from), peer_token: peer_token.map(String::from), limits };
     std::thread::spawn(move || serve_on(listener, leader, settings));
     addr
 }
@@ -1174,6 +1178,24 @@ fn the_leaders_routes_need_its_token_and_none_set_means_no_one() {
     assert_eq!(status(&exchange(kept, reset("Authorization: Bearer tok-eN\r\n").as_bytes(), 5 * SECOND)), 403);
     assert_eq!(status(&exchange(kept, reset("Authorization: Bearer tok-en\r\n").as_bytes(), 5 * SECOND)), 200);
     assert!(holds_token(Some("Bearer t"), "t") && !holds_token(Some("Bearer t "), "t") && !holds_token(Some("t"), "t") && !holds_token(None, "t"));
+}
+
+#[test]
+fn the_waiting_spends_go_to_the_leader_and_to_a_peer_that_holds_its_token_and_no_one_else() {
+    let get = |auth: &str| format!("GET /spends HTTP/1.1\r\nHost: n\r\n{auth}Connection: close\r\n\r\n");
+    let none = served_for_peers(Some("lead"), None, Limits::default());
+    assert_eq!(status(&exchange(none, get("").as_bytes(), 5 * SECOND)), 404, "no token, no caller");
+    assert_eq!(status(&exchange(none, get("Authorization: Bearer peer\r\n").as_bytes(), 5 * SECOND)), 404, "no peer token is set");
+    assert_eq!(status(&exchange(none, get("Authorization: Bearer lead\r\n").as_bytes(), 5 * SECOND)), 200, "the leader's own token reads them");
+    let kept = served_for_peers(Some("lead"), Some("peer-tok"), Limits::default());
+    assert_eq!(status(&exchange(kept, get("").as_bytes(), 5 * SECOND)), 404);
+    assert_eq!(status(&exchange(kept, get("Authorization: Bearer peer-toK\r\n").as_bytes(), 5 * SECOND)), 404);
+    let ok = exchange(kept, get("Authorization: Bearer peer-tok\r\n").as_bytes(), 5 * SECOND);
+    assert_eq!(status(&ok), 200);
+    assert!(ok.contains("\"spends\":[]"), "an empty mempool lists none: {ok}");
+    // the peer token is no leader's token: it builds nothing
+    let reset = "POST /reset HTTP/1.1\r\nHost: n\r\nAuthorization: Bearer peer-tok\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+    assert_eq!(status(&exchange(kept, reset.as_bytes(), 5 * SECOND)), 403);
 }
 
 #[test]

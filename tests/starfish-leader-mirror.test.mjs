@@ -1,7 +1,7 @@
 // Handing spends on to other leaders' nodes (starfish-leader/mirror.mjs).
 //   node tests/starfish-leader-mirror.test.mjs
 import assert from 'node:assert';
-import { peerOrigins, savedSpends, mirrorSpends } from '../starfish-leader/mirror.mjs';
+import { peerOrigins, savedSpends, mirrorSpends, pullSpends } from '../starfish-leader/mirror.mjs';
 
 assert.deepStrictEqual(peerOrigins('https://a.example.com, http://b.example.com, https://1.2.3.4, https://u:p@c.example.com, https://a.example.com/x, junk'), ['https://a.example.com']);
 assert.deepStrictEqual(peerOrigins(undefined), []);
@@ -35,5 +35,17 @@ assert.deepStrictEqual(savedSpends('{}'), []);
   assert.strictEqual(await mirrorSpends({ text: JSON.stringify(rows), peers: ['https://p.example.com'], seen, post, perPass: 50 }), 50, 'a pass sends at most perPass');
   assert.strictEqual(await mirrorSpends({ text: JSON.stringify(rows), peers: ['https://p.example.com'], seen, post, perPass: 50 }), 50);
   assert.strictEqual(await mirrorSpends({ text: JSON.stringify(rows), peers: ['https://p.example.com'], seen, post, perPass: 50 }), 20);
+}
+{
+  const got = [], seen = new Set();
+  const post = async (s) => { got.push(s.payload); if (s.payload === 'aa11') throw new Error('refused'); };
+  const answer = { spends: [{ payload: 'aa11' }, { payload: 'bb22', announce: ann }, { payload: 'zz' }] };
+  assert.strictEqual(await pullSpends({ spends: answer, seen, post }), 2, 'two valid spends, one refused by the own node: no news');
+  assert.deepStrictEqual(got, ['aa11', 'bb22']);
+  assert.strictEqual(await pullSpends({ spends: answer, seen, post }), 0, 'taken once');
+  assert.strictEqual(await pullSpends({ spends: { spends: [{ payload: 'bb22' }] }, seen, post }), 0);
+  assert.deepStrictEqual([...seen], ['bb22'], 'what the other node let go is forgotten');
+  assert.strictEqual(await pullSpends({ spends: null, seen, post }), 0, 'an answer that is not a list');
+  assert.strictEqual(await pullSpends({ spends: { error: 'x' }, seen, post }), 0);
 }
 console.log('starfish leader mirror: all passed');

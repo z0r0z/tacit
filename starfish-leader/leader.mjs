@@ -59,6 +59,8 @@
 //   POLL_SECS       how often it looks (default 6); LOG_LAG_BLOCKS  logs are read this many blocks behind the head (default 2)
 //   HOLD_FORCED (default on; 0 builds at once for any entry): entries not yet due wait for one that is, or for a block built for spends, so a stranger's cheap entry
 //                   does not make the leader pay a whole landing
+//   PULL_NODE, PULL_TOKEN  for a leader that takes no connection in: poll another leader's node for its waiting spends (GET /spends, with the peer token that node
+//                   sets as TACIT_NODE_PEER_TOKEN) and give them to this node
 //   PEER_NODES     other seat holders' nodes (https origins on a DNS name, comma apart): each spend waiting in this node is also posted to them (mirror.mjs)
 //   FORCED_YIELD_SECS (default 0, never): a second leader sets this to leave due queue entries to the house. With no spend of its own waiting, and not
 //                   leading the slot, it builds for an entry only once nothing has landed for WINDOW + this many seconds (an hour is a sensible value),
@@ -104,7 +106,7 @@ import { archiveEntry, loadArchive } from './archive.mjs';
 import { exitsIn, movesIn, splitKey } from './exits.mjs';
 import { proveBoth, zirenLand, zirenDigest, stopAll, proverEnv } from './provers.mjs';
 import { settle, twoStep, readCalls, zirenVerified, fitsMempool, settlementGas, TX_GAS_CAP } from './ziren.mjs';
-import { peerOrigins, mirrorSpends } from './mirror.mjs';
+import { peerOrigins, mirrorSpends, pullSpends } from './mirror.mjs';
 import { feeTerms, quote, blockReady, landCover, payoutGas, worthWei, blockCostWei, blockPays, subsidyLedger, shortfallAccount, forcedYields } from './fees.mjs';
 import { makeRegistrar } from './registry.mjs';
 import { readLogs, mayGiveUp, allBehind } from './reads.mjs';
@@ -977,6 +979,23 @@ async function main() {
   setInterval(() => registrar.tick(), Number(env.REGISTER_SECS || 5) * 1000);
   // PEER_NODES: the spends waiting in this node are handed on to other leaders' nodes (mirror.mjs), so a seat holder that leads a slot has them to land
   const PEERS = peerOrigins(env.PEER_NODES), MEMPOOL_FILE = process.env.TACIT_NODE_MEMPOOL;
+  // PULL_NODE + PULL_TOKEN: for a leader that takes no connection in: poll another leader's node (GET /spends, with the peer token that node sets as
+  // TACIT_NODE_PEER_TOKEN) and give what it holds to this node (mirror.mjs)
+  const PULL = peerOrigins(env.PULL_NODE)[0], PULL_TOKEN = env.PULL_TOKEN;
+  if (PULL && PULL_TOKEN) {
+    const pulled = new Set();
+    let pulling = false;
+    log({ pullingSpendsFrom: PULL });
+    setInterval(async () => {
+      if (pulling) return;
+      pulling = true;
+      try {
+        const r = await fetch(`${PULL}/spends`, { headers: { authorization: `Bearer ${PULL_TOKEN}`, accept: 'application/json' }, signal: AbortSignal.timeout(15_000) });
+        if (!r.ok) throw new Error(`the peer node answered ${r.status}`);
+        await pullSpends({ spends: await r.json(), seen: pulled, post: (spend) => node('POST', '/spend', spend) });
+      } catch (e) { log({ pullFailed: said(e) }); } finally { pulling = false; }
+    }, Math.max(POLL, 3000));
+  }
   if (PEERS.length && MEMPOOL_FILE) {
     const seenSpends = new Set();
     let mirroring = false;
