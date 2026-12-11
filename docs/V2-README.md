@@ -1318,7 +1318,7 @@ deploy passed, and `code.ziren_kernels_hash` was recorded. The deployed Ziren en
 - The Ziren leg's pins reproduced on two separate machines (see Pins above), but only with the fork build, not with `pins.sh` as committed.
 
 **Other**
-- Wallet in a browser: the bindings compile to WebAssembly but have not run there (`docs/TACITBLOCKS-V2.md`, "Not yet"). The wallet
+- Wallet in a browser: the bindings compile to WebAssembly but have not run there (`docs/TACITBLOCKS-V2.md`, "Still open"). The wallet
   UI is out of scope.
 - Real multi-shard proving times on a GPU for Ziren are not recorded (it needs Docker).
 - With CPU provers, the leader's 600 s exclusive window never applies (runbook).

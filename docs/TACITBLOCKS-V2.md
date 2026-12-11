@@ -1,13 +1,17 @@
-# TacitBlocks v2: the staging ground as one chain (draft 3)
+# TacitBlocks v2: the specification
 
-Draft for the core team, 2026-12-07. Facts about the live chain are from `contracts/src/TacitBlocks.sol` and
-`contracts/sp1/confidential/tacit-block/common` on `origin/main`; the rest is design. Code: `contracts/starfish/src/TacitBlocksV2.sol`
+The specification of the chain deployed on Ethereum mainnet on 2026-12-10 (`TacitBlocksV2` at
+`0x0000000000000c9e1d42cbd694a1dd3715e22d83`, deploy block 26,599,069), revised from the core team's draft of 2026-12-07. Where it
+and the code differ, the code wins. For a readable walk-through start with [`V2-README.md`](V2-README.md); every V2 document is
+listed in [`V2-START-HERE.md`](V2-START-HERE.md). "The live chain" below is v1's `TacitBlocks` (`contracts/src/TacitBlocks.sol`,
+`contracts/sp1/confidential/tacit-block/common` on `main`). Code: `contracts/starfish/src/TacitBlocksV2.sol`
 (the landing contract), `contracts/starfish/block` (the block program, `tacit-block-v2`), `contracts/starfish/spend` (the spend
 relation, `tacit-spend-v2`) and `contracts/starfish/wallet` (the wallet core, `tacit-wallet-v2`).
 
 ## What it is
 
-Private ETH, TAC, DAI and wstETH notes on Ethereum, spent within the chain or exited, with no BN254 anywhere in the path. Every
+Private ETH, TAC, DAI and wstETH notes on Ethereum, spent within the chain or exited. Every spend proof and every block's first
+proof are hash-based; the second block proof, SP1's Groth16 on BN254, is a check beside it that governance may drop (below). Every
 asset has a share pool, as the live chain's TAC does: a note counts shares of its asset's pool, every spend of notes gives the
 holders a fee worth at least the asset's least, and every exit leaves 10 bps, so holders earn by holding. What a spend's fee is
 worth above the least is a tip for whoever builds its block (the leader, who pays the gas). Users opt in; the live chain stays as
@@ -21,7 +25,7 @@ above it.
 
 ## Kept from the live chain, unchanged in behaviour
 
-Blocks land only on top of the state digest; leader turns (`TacitSeats`) with `WINDOW`, after which anyone may land; the
+Blocks land only on top of the state digest; leader turns (`TacitSeatsV2`, as the live chain's `TacitSeats`) with `WINDOW`, after which anyone may land; the
 forced-spend queue (`force`, `FORCE_DELAY`, `MAX_FORCED`, `backlogged`; when an entry is overdue is under Forced spends); deposits
 that go back to their refund address after `RECLAIM_AFTER`, by anyone's call (at once once stale); exits credit `owed` and
 `withdraw` pays out; every published list checked against a hash in the public words; the state layout, the SHA-256 nullifier
@@ -30,8 +34,8 @@ tree (same genesis root as the live chain), the note tree's frontier, the share 
 ## Changed
 
 1. **Verifiers: a fixed set, all of which must accept.** One to four verifier contracts are fixed at deployment and every one
-   not dropped must accept each block (`proofs[i]` for verifier i). The plan is two: the hash-based leg first (Ziren's compact
-   shrink, Keccak) and the live SP1 path second, so a forged block needs both a BN254 break and a flaw in the new verifier, and
+   not dropped must accept each block (`proofs[i]` for verifier i). The deployed chain has two: the hash-based leg first (Ziren,
+   index 0) and the live SP1 path second (index 1), so a forged block needs both a BN254 break and a flaw in the new verifier, and
    v2 is never weaker than the live chain. The ops multisig may schedule a drop, which takes effect after `DROP_DELAY` (7 days,
    time to leave); scheduling one over another not yet made cancels that one. The first verifier, the hash leg, drops only from a
    chain that is `stuck`: retired, with no block landed for a day past `skipWait` (below; `STUCK_AFTER`, 8 days, on a first
@@ -463,54 +467,48 @@ proof: 10.2M and 10.0M). A block takes at most `MAX_FORCED` (16) queued entries,
 
 **Open:** Plonky3 marks `p3-poseidon2-air` for removal in a future release; the relation pins the revision and would carry its own
 copy of those constraints after that.
-## The block verifiers (open)
+## The block verifiers
 
-The set is two legs, every one of which must accept each block:
+The deployed set is two legs, every one of which must accept each block (`verifierAt(0)`, `verifierAt(1)`):
 
-- **The hash leg, Ziren (`ZirenBlockVerifier`).** Ziren's compact shrink of the block program (`contracts/starfish/ziren-block`):
-  Keccak commitments, no curve anywhere, checked by the Solidity verifier ZKM's OPSuccinct repository generates for one program
-  (`contracts/ziren-shrink-verifier`, which fixes the program's key), against SHA-256 of the eighteen words. `ZirenBlockVerifier`
-  records the entry's code hash and takes only an entry that runs no code but its own (no DELEGATECALL, CALLCODE or SELFDESTRUCT
-  that can run, no EIP-7702 delegation); the deploy script requires the code hash committed in
-  `contracts/starfish/programs/pins.json` and the streaming build (`begin`, `step`, `verify`), which the pinned Ziren needs under
-  the transaction gas cap and the public mempool's size limit. The public pairing that works today is Ziren `d1932fd9` (the commit OPSuccinct's lockfile pins; its
-  branch was merged and deleted, the commit is still fetchable) with OPSuccinct `f7fcb14`; both lock ZKM's Plonky3 fork at
-  `5ccd557f`. **Measured for the block program** on a local Osaka node that enforces the 16,777,216-gas transaction cap: the
-  generated verifier accepts a block's compact shrink in one transaction for **13,773,779 gas** (207 KB packet) or **13,648,933
-  gas** with the zero-run, hash-dictionary transport (182 KB), 82% of the cap; its 49 contracts deploy for **144.5M gas** over 46
-  transactions. The packet is over the 128 KB mempool limit, so the leader sends blocks to builders directly. Proving on CPU (34
-  cores, 2016 Xeon): a 1-spend block's compressed proof 809 s and 48 GB, its compact shrink 720 s; the GPU prover (a Docker image,
-  24 GB of VRAM, compute capability 8.6 or more) is what a leader runs. Ziren's main branch has since merged the suite-configurable
-  compact shrinker (the 2.1 code); ZKM says a generated verifier for it exists, and offered to prioritize zero-knowledge for the
-  shrink (their open PR #586, a hiding WHIR opening): the shrink proof is posted with every block and, without it, opens values of
-  the block program's trace, which holds what the sorted lists hide (which nullifiers and outputs came from one spend, bodies,
-  salts). The SP1 leg ends in Groth16, which is zero-knowledge.
-
-**Landed end to end** (`contracts/starfish/e2e`): on a local Osaka node with the transaction cap, a block proven by both zkVMs landed
-on `TacitBlocksV2` with both verifiers real (the generated Ziren verifier and SP1's v6.1.0 Groth16 verifier) for **14,334,295 gas**
-(raw packet) and moved the contract to the state the block program computes. At 0.1 gwei that is about 0.0014 ETH a block.
+- **The hash leg, Ziren (`ZirenBlockVerifier`).** It calls the Solidity verifier that ZKM's OPSuccinct generator makes for one
+  program (`contracts/ziren-shrink-verifier`), against SHA-256 of the eighteen words. `ZirenBlockVerifier` records the entry's code
+  hash and takes only an entry that runs no code but its own (no DELEGATECALL, CALLCODE or SELFDESTRUCT that can run, no EIP-7702
+  delegation); the deploy script requires the code hash committed in `contracts/starfish/programs/pins.json`. The deployed entry,
+  `0x00000000000142412d89f92d9bb215f96cf8741d`, has that hash (`0xebdaade5...864c`).
+  - **What is proven.** The recursion route (`e2e/prove-ziren-rec-leg.sh`; `V2-README.md` section 5.4): Ziren core and compress
+    prove the block program; a zero-knowledge wrap of that proof (hiding WHIR over Poseidon2-KoalaBear), never posted; a recursion
+    proof of a program that verifies the whole wrap; and a plain compact Keccak shrink of that, the only Ziren proof on chain. Its
+    trace data comes from the wrap, so a block's privacy rests on the wrap's hiding. The recursion code is in our Ziren fork at the
+    commit `pins.json` names (`ziren_zk.commit`). Ziren's compact shrink posted directly would not be zero-knowledge: it would open
+    values of the block program's trace, which holds what the sorted lists hide.
+  - **How it settles.** The streaming build settles a proof over three transactions (`begin`, then two `step` calls), each under
+    the 16,777,216-gas transaction cap and the public mempool's size limit; `land` then reads what they recorded. On mainnet, blocks
+    1, 14 and 15 took 19,956,664 to 20,006,428 gas for the three, and `land` 466,521 to 673,257 over blocks 1 to 15.
 - **The SP1 leg (`SP1BlockVerifier`).** The live chain's path: SP1's on-chain verifier against the block program it pins
-  (`contracts/starfish/sp1-block`), whose key the deploy script takes from `programs/pins.json` and checks the leg pins. It keeps v2
-  no weaker than the live chain while the hash leg is new.
+  (`contracts/starfish/sp1-block`), whose key the deploy script takes from `programs/pins.json`. Its Groth16 wrapper is keyed by the
+  Praxis ceremony. It keeps v2 no weaker than the live chain while the hash leg is new.
+
+**Landed end to end before deployment** (`contracts/starfish/e2e`): on a local Osaka node with the transaction cap, blocks proven
+by both zkVMs landed on `TacitBlocksV2` with both verifiers real and moved the contract to the state the block program computes.
 
 **The pinned programs** (`contracts/starfish/programs/pins.json`): each leg's block program as its ELF's SHA-256 and its key (SP1's
-vkey; Ziren's program vkey, and the code hash of the shrink verifier's entry contract once that verifier is built), so anyone can
-rebuild the programs and check what each verifier pins. `programs/pins.sh sp1|ziren` rebuilds a leg's guests from nothing and
-compares; `--write` records them. The build is the same on any Linux x86-64 machine with the toolchains (SP1 6.10 with rustup's
-nightly-2026-03-04; Ziren's toolchain at main `d991994c` with nightly-2026-09-17) and needs no Docker: the sources are staged at one
-fixed path and the cargo home is reached through a link at another, the dependencies are locked and the toolchains pinned. Two
-rebuilds of each leg from copies at different paths, with different cargo homes, gave the same ELF and key, and so did the SP1
-leg's on a second machine with its own SP1 install (Ziren's toolchain is on one machine only). A leader's host built there
-embeds exactly the pinned program. The deploy script checks the SP1 leg's key and the Ziren entry's and the hasher's code hashes
-against the file; nothing on chain yet ties the Ziren entry to `ziren.program_vkey` (the entry exposes no key), so at the freeze the
-entry's baked key words are recomputed from it and the codehash of every contract is pinned. Any change to `block`,
-`spend`, `vendor` or a leg's directory moves the pins, so they are written last.
+vkey; Ziren's program vkey, and the code hash of the shrink verifier's entry contract), so anyone can rebuild the programs and check
+what each verifier pins. `programs/pins.sh sp1|ziren` rebuilds a leg's guests from nothing and compares; `--write` records them. The
+build is the same on any Linux x86-64 machine with the toolchains (SP1 6.10 with rustup's nightly-2026-03-04; Ziren's guest
+toolchain at `d991994c` with nightly-2026-09-17, the host SDK at our fork's pinned commit) and needs no Docker: the sources are
+staged at one fixed path and the cargo home is reached through a link at another, the dependencies are locked and the toolchains
+pinned. Before the deployment both legs were rebuilt and matched every pin. The deploy script checks the SP1 leg's key and the
+Ziren entry's and the hasher's code hashes against the file; nothing on chain ties the Ziren entry to `ziren.program_vkey` (the
+entry exposes no key), so the entry's baked key words were recomputed from it and the code hash of every contract is pinned. Any
+change to `block`, `spend`, `vendor` or a leg's directory moves the pins.
 
 Rollout:
 
-1. **Pocket change:** a deployment with a cap, so a broken verifier reaches little.
-2. **Full:** a deployment with {Ziren compact shrink, SP1} and no cap, once the hash leg's verifier is checked; users move by
+1. **Pocket change (live since 2026-12-10):** a deployment with a cap, so a broken verifier reaches little.
+2. **Full:** a deployment with {Ziren, SP1} and no cap, once the hash leg's verifier is checked; users move by
    exiting into it. Later, drop SP1 (7 days' notice) for a hash-only chain.
+
 ## Moving in: deposit boxes (`TacitV2Boxes`)
 
 A counterfactual address anything can pay with a plain transfer: an exit from the live chain, a withdrawal from the v1 pool, the pay
@@ -669,6 +667,8 @@ verifiers it adds later; the constructor refuses a verifier that names no hash.
 Real blocks of real spend proofs (`tacit_spend_v2::bench::blocks`: n ETH deposits, then n spends of those notes), each zkVM's output
 checked against the block program run natively, with the relation above:
 
+Measured before the recursion route, on Ziren `d1932fd9`; the block program's own cost is the same on the route.
+
 | Block | SP1 6.10 (instructions) | Ziren `d1932fd9` (cycles) |
 |---|---|---|
 | 1 spend | 11.4M | 12.0M |
@@ -677,9 +677,9 @@ checked against the block program run natively, with the relation above:
 
 About 10M per spend in either, plus 1-2M per block. On the way here: a spend cost 90M in SP1 before the vendored sizing; with
 Keccak commitments Ziren (which has a Keccak sponge but no bare permutation) spent 29M per spend and 75M per block.
-## The leader (to build)
+## The leader (`starfish-leader/`)
 
-What one block takes, as the end-to-end run did it by hand (`contracts/starfish/e2e`):
+What one block takes:
 
 1. **Take spends.** A spend arrives as its public values, proof, data and memos; the leader checks it natively (the relation's
    verify, about 2 ms, and the block program's `effects` against the current state) and holds it.
@@ -689,12 +689,12 @@ What one block takes, as the end-to-end run did it by hand (`contracts/starfish/
    when an entry stops a block (both legs' executors run on the candidate, and one fails or their words differ) and the contract's
    rule allows it at the block's time does the leader pass over the shortest run of the queue's next entries that holds every such
    entry, giving their payload hashes in place of their bytes; the honest entries in that run lose their place.
-3. **Prove both legs from the same bytes.** SP1 to Groth16 (the live chain's GPU prover); Ziren compressed then compact shrink on
-   Ziren's GPU prover (Docker, 24 GB of VRAM, compute capability 8.6 or more), the packet in the zero-run transport. A block's words
-   do not depend on the spend proofs' blinding, so the two provers can run in parallel.
-4. **Land.** `land(words, [ziren packet, sp1 proof], lists)`, the lists naming each deposit's refund address, sent to builders
-   directly (about 200 KB, over the mempool's limit), in the leader's turn (`TacitSeats`, as the live chain) or after the window;
-   rebuild on a state change.
+3. **Prove both legs from the same bytes.** SP1 to Groth16 under the Praxis key; Ziren by the recursion route above, on a GPU
+   prover (`PROVER_SP1`, `PROVER_ZIREN`). A block's words do not depend on the spend proofs' blinding, so the two provers can run in
+   parallel.
+4. **Settle and land.** The three streaming transactions settle the Ziren proof on its entry (`starfish-leader/ziren.mjs`), then
+   `land(words, proofs, lists)`, the lists naming each deposit's refund address, in the leader's turn (`TacitSeatsV2`) or after the
+   window; rebuild on a state change.
 5. **Publish.** The lists and memos are the calldata; indexers and wallets rebuild from it. Nothing else is published.
 6. **Pay out, announcing stealth exits.** The leader pays each landed exit out (`withdraw(asset, to)`).
    - A spend whose exit goes to a one-time address may carry its ERC-5564 announcement (`announce` on `POST /spend`: scheme 1, or
@@ -704,12 +704,11 @@ What one block takes, as the end-to-end run did it by hand (`contracts/starfish/
    - The announcement is not bound to the block. A leader that skips it costs the recipient finding the payment, never the money,
      and anyone holding the fields can announce them.
 
-Measured so far: a spend checks natively in about 2 ms and proves in a wallet in about 1 s (WebAssembly with SIMD); one block costs
-about 14.3M gas whatever its size.
+Measured: a spend checks natively in about 2 ms and proves in a wallet in about 1 s (WebAssembly with SIMD); a block costs 20.5M to
+20.7M gas on mainnet over its four transactions, almost all of it the Ziren settlement, whatever its size.
 
 **Where it runs.** `starfish-leader/Dockerfile` builds one image: the node (`tacit-node-v2`, release build, the real spend relation)
-and the leader that runs it. Its planned home is one Render service, `tacit-v2-node`; its deployment origin is configured when v2
-launches and its URL is published at deploy. Browser calls use the API's sealed `/v2/` proxy. Its archive, mempool and address
+and the leader that runs it, as one Render service since 2026-12-10. Browser calls use the API's sealed `/v2/` proxy. Its archive, mempool and address
 book sit on a persistent disk at `/data`. The provers run on GPU machines:
 `PROVER_SP1` and `PROVER_ZIREN` are the commands the leader runs to reach them (`starfish-leader/provers.mjs`). Registrations are free for the address's owner and capped per hour
 (`REGISTER_PER_HOUR`, 30 by default); the leader logs each one.
@@ -857,10 +856,11 @@ contract; a funded box is found from the seed alone, completes into a deposit it
 block takes it) or is reclaimed, and its signatures name its owner only for the message signed; the box vectors are pinned, and
 `TacitV2BoxesVectorsTest` gets the same values from the contract.
 
-## Not yet
+## Still open
 
-Zero-knowledge for Ziren's shrink: we ship it in our own Ziren fork rather than wait for ZKM's PR #586, and it is in review; real
-proving times and multi-shard blocks on Ziren's GPU prover (it runs in Docker, which the rented box lacks; a two-deposit block did
-not prove on the CPU prover there); the leader's Render service (the image is built, `starfish-leader/Dockerfile`; the service is
-created at deployment); private moves in from the live chain (exit through a box until then); the wallet in a browser (its bindings
-compile for WebAssembly and have not run there); the security parameters.
+- **Outside review of the zero-knowledge wrap.** The recursion route is live; the written hiding argument for the wrap has not had
+  outside review (`V2-AUDIT-GUIDE.md`, section 3).
+- **Private moves in from the live chain.** Until then, exit through a deposit box.
+- **The wallet in a browser across every flow.**
+- **Quantum proof obligations** for the hash leg, listed in [`QUANTUM-STATUS.md`](QUANTUM-STATUS.md). The security parameters
+  themselves are fixed in the deployed build.
