@@ -35170,6 +35170,11 @@ function _govBuildWeightEnvelope({ scopeId, sigDomain, tier, expiryHeight }) {
 // id, which is this proposal, opened. When that runs out the holder is told what is known: that no answer came, and that it
 // may have gone through all the same. Never that nothing was recorded, which the wallet cannot know, and never "Voting…" for good.
 const GOV_HISTORY_WAIT_MS = 40 * 60e3, GOV_POST_TIMEOUT_MS = 60e3, GOV_UNSURE_TRIES = 3, GOV_SNAPSHOT_REMAKES = 6;   // (a history of 1,169 transactions on mainnet took 32 asks of 20 s with nothing read from the network; with it, more)
+// A vote or a proposal that carries a weight proof (and the Tacit key) goes through the relay API's private route (dapp/private-route.js apiFetch), so the API sees a forwarder, not the voter.
+const _govRoutedFetch = async (u, i) => {
+  if (!globalThis.__tacitRelayFetch) await import('./private-route.js').then((m) => { globalThis.__tacitRelayFetch ||= m.apiFetch(); }, () => {});
+  return (globalThis.__tacitRelayFetch || fetch)(u, i);
+};
 async function _govPostWeightProof(url, body, what, { onWait = null, fetchImpl = fetch, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   const until = now() + GOV_HISTORY_WAIT_MS, text = JSON.stringify(body);
   const secs = (j, r) => Math.min(30, Math.max(1, Number(j?.retry_after) || Number(j?.retryAfter) || Number(r?.headers?.get?.('retry-after')) || 2));
@@ -35251,7 +35256,7 @@ function governanceApi() {
         ? _govScanCtacNotesForTier(tier)
         : Promise.reject(new Error('Ethereum shielded TAC (cTAC) is not live yet')));
       const envHex = _govBuildEvmWeightEnvelope({ notes, tier, scopeId: _govVoteScopeId(id, choice) });
-      const r = await fetch(q(`/governance/proposal/${id}/vote`), {
+      const r = await _govRoutedFetch(q(`/governance/proposal/${id}/vote`), {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ kind: 'private-eth', choice, weight_envelope: envHex }),
       });
@@ -35300,7 +35305,7 @@ function governanceApi() {
           tier: GOV_TIERS[2],
           expiryHeight: tip + CER_ELIGIBILITY_EXPIRY_BLOCKS,
         });
-        try { return await _govPostWeightProof(q('/governance/proposals'), { ...c, propose_envelope: envHex }, 'create', { onWait }); }
+        try { return await _govPostWeightProof(q('/governance/proposals'), { ...c, propose_envelope: envHex }, 'create', { onWait, fetchImpl: _govRoutedFetch }); }
         catch (e) { if (made >= GOV_SNAPSHOT_REMAKES || !/snapshot_height must be the current/.test(String(e?.message))) throw e; }
       }
     },
@@ -35312,7 +35317,7 @@ function governanceApi() {
         scopeId: _govVoteScopeId(id, choice), sigDomain: _GOV_VOTE_DOMAIN,
         tier, expiryHeight: tip + CER_ELIGIBILITY_EXPIRY_BLOCKS,
       });
-      return _govPostWeightProof(q(`/governance/proposal/${id}/vote`), { kind: 'private', choice, weight_envelope: envHex }, 'vote', { onWait });
+      return _govPostWeightProof(q(`/governance/proposal/${id}/vote`), { kind: 'private', choice, weight_envelope: envHex }, 'vote', { onWait, fetchImpl: _govRoutedFetch });
     },
 
     async votePublic(id, choice, choiceLabel) {

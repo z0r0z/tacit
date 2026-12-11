@@ -49,7 +49,7 @@ export function makeAssocSession({ pool, net, rpc, tacitPriv, prover, sender, ta
     let deposits, withdrawals, ragequits;
     if (full) {
       const all = await net.allDeposits();
-      if (!all.complete) throw new Error(`the explorer returned ${all.events.length} of the pool’s ${all.expected} deposits: try again`);
+      if (!all.complete) throw new Error(`the chain returned ${all.events.length} of the pool’s ${all.expected} deposits: try again`);
       const mine = pool.scan({ keys: k, scope: target.scope, deposits: all.events });
       deposits = all.events.filter((d) => mine.some((m) => m.label === BigInt(d.label)));
       const from = deposits.length ? Math.min(...deposits.map((d) => d.block)) : null;

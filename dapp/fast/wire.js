@@ -29,9 +29,9 @@ import { makeBtcBind, openBoundNote, fastLaneNote, makePoolRoots } from '/btc-bi
 import { p2trAddress } from '/crossout-notes.js?cb=63153972';
 import { TETH_ASSET, tethBtcTx, sortNotes, liveReader } from '/fastbridge-teth.js?cb=f20e803c';
 import { secp, sha256, keccak_256, hmac, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { PROVIDER_DEFAULTS } from '/fast/discover.js?cb=6873210f';
+import { PROVIDER_DEFAULTS } from '/fast/discover.js?cb=c5f9d05e';
 import { splitAmount, assignNotes, reachable } from '/fast/sweep.js';   // the same URL ui.js, route.js and ladder.js reach: one instance
-export { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=6873210f';
+export { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=c5f9d05e';
 
 export const TAC_ASSET = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
 // four explorers, tried in turn: one busy or rate-limited explorer does not stop a swap (every page that uses this allows all four)

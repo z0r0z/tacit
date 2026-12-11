@@ -35,7 +35,7 @@ export function mountLimit(host, c) {
   // A price as the Limit tab's unit reads it, so the open orders follow the toggle.
   const pxTxt = (p) => (L.unit === 'tac' ? `${Number((1e18 / Number(p)).toPrecision(4)).toLocaleString('en-US', { maximumFractionDigits: 6 })} TAC per ETH` : `${fmtPx(p)} ETH per TAC`);
   const expLabel = () => (EXPIRY_CHOICES.find(([v]) => v === L.exp) || [0, '7 days'])[1];
-  const nowS = () => Math.floor(Date.now() / 1000);
+  const nowS = () => c.chainT?.() ?? Math.floor(Date.now() / 1000);   // the chain's clock once read, else this device's
   const plain = (n) => (n > 0 && Number.isFinite(n) ? Number(n.toPrecision(4)).toFixed(14).replace(/0+$/, '').replace(/\.$/, '') : '');
   const span = (t) => { if (t <= 0) return 'expired'; const d = Math.floor(t / 86400), h = Math.floor((t % 86400) / 3600), m = Math.floor((t % 3600) / 60); return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${Math.max(1, m)}m`; };
   const expired = (o) => o.expiry > 0n && BigInt(nowS()) > o.expiry;
@@ -118,7 +118,8 @@ export function mountLimit(host, c) {
     if (!v || L.busy || c.busy()) return;
     L.busy = true; c.setBusy(true);
     try {
-      const built = buildPlaceOrder({ account: from, side: v.side, sell: v.legs.sell, want: v.legs.want, partial: L.partial, expirySecs: Number(L.exp) });
+      const now = Number(await c.chainNow());   // the deadline and the expiry count from the chain's clock
+      const built = buildPlaceOrder({ account: from, side: v.side, sell: v.legs.sell, want: v.legs.want, partial: L.partial, expirySecs: Number(L.exp), now });
       if (built.approval) {
         const have = BigInt('0x' + (await c.ethCall(built.approval.token, '0xdd62ed3e' + word(BigInt(from)) + word(BigInt(built.approval.spender))) || '0x0').slice(2) || '0');
         if (have < built.approval.amount) {

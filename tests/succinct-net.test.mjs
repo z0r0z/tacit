@@ -590,6 +590,24 @@ test('private only: a network refusing private inputs throws private_off and sen
   assert.deepEqual(off.asked[1].whitelist, []);
 });
 
+test('self-prover: private input by default, so a network refusing private inputs gets no public request', async () => {
+  const { makeSelfProver } = await import('../dapp/self-prover.js');
+  const op = JSON.parse(readFileSync(new URL('./fixtures/sp1-stdin/wrap.op.json', import.meta.url)));
+  const off = privateOffNetwork();
+  const sp = makeSelfProver({ priv: () => KEY, address: addressOf(crypto, KEY), ...crypto, transport: off.transport, fetchImpl: off.fetchImpl, proxyBase: 'https://api.example' });
+  assert.equal(sp.input, 'private');
+  const told = [];
+  for (let i = 0; i < 2; i++) {
+    await assert.rejects(sp.prove({ type: 'wrap', op, memos: ['0x01'], onUpdate: (u) => told.push(u) }), (e) => e.code === 'private_off');
+  }
+  assert.deepEqual(off.asked.map((b) => b.stdinPrivate), [true, true]);
+  assert.ok(off.uploads.every((u) => new URL(u.url).pathname.startsWith('/private-stdins/')));
+  assert.ok(!told.some((u) => u.public));
+  assert.equal(sp.privateOff(), true);
+  assert.equal(sp.goesPublic(), false);
+  assert.throws(() => makeSelfProver({ priv: () => KEY, address: addressOf(crypto, KEY), ...crypto, transport: off.transport, input: 'both' }), /input must be/);
+});
+
 test('a credit too low for the request is final: no lookup for a request that was never made', async () => {
   const short = fakeNetwork({ grpcError: { method: 'RequestProof', status: 8, message: 'insufficient balance 0.0573 PROVE for request cost 0.3941 PROVE' } });
   const net = makeSuccinctNetwork({ ...short, proxyBase: 'https://api.example', ...crypto });
@@ -599,11 +617,11 @@ test('a credit too low for the request is final: no lookup for a request that wa
   assert.ok(Date.now() - t0 < 1500);
 });
 
-test('self-prover: with private inputs refused, the proof goes public, every step after says so, and the result says private: false', async () => {
+test('self-prover (input auto): with private inputs refused, the proof goes public, every step after says so, and the result says private: false', async () => {
   const { makeSelfProver } = await import('../dapp/self-prover.js');
   const op = JSON.parse(readFileSync(new URL('./fixtures/sp1-stdin/wrap.op.json', import.meta.url)));
   const off = privateOffNetwork();
-  const sp = makeSelfProver({ priv: () => KEY, address: addressOf(crypto, KEY), ...crypto, transport: off.transport, fetchImpl: off.fetchImpl, proxyBase: 'https://api.example' });
+  const sp = makeSelfProver({ priv: () => KEY, address: addressOf(crypto, KEY), ...crypto, transport: off.transport, fetchImpl: off.fetchImpl, proxyBase: 'https://api.example', input: 'auto' });
   const steps = [];
   const r = await sp.prove({ type: 'wrap', op, memos: ['0x01'], onUpdate: (u) => steps.push(`${u.stage}${u.public ? ':public' : ''}`) });
   assert.equal(r.private, false);

@@ -21,7 +21,7 @@ import { makeFlow, newSession, parseEther, formatEther } from '/fixed-pool-flow.
 import { workerProver } from '/fixed-pool-prover.js?cb=307cfddc';
 import { PAYMASTERS, MAX_FEE_PERCENT } from '/fixed-pool-paymaster.js?cb=f5e75013';
 export { MAX_FEE_PERCENT };
-import { depositAddressOfName, signBox } from '/fixed-pool-box.js?cb=8abc44f0';
+import { depositAddressOfName, signBox } from '/fixed-pool-box.js?cb=884cf651';
 import { callIntent, call as intentCall } from '/evm-pool-gateway.js';
 import { keccak_256 } from './vendor/tacit-deps.min.js';
 

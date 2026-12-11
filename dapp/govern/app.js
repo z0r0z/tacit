@@ -5,7 +5,7 @@ import { esc } from '/trade/sheet.js?cb=dc9667e1';
 import { API, $, fmtUnits, rpc } from '/trade/util.js?cb=9c8b4133';
 import { TAC as TAC_ERC20 } from '/trade/farm-read.js?cb=fb6ec72f';
 import { makeKeySession, signInSheet } from '/trade/key.js?cb=b5ee5f9a';
-import { openBtcWallet } from '/trade/btc-session.js?cb=ca1d5b6a';
+import { openBtcWallet } from '/trade/btc-session.js?cb=cdd2465d';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { isPasskeyAvailable } from '/prf-wallet.js';
 import { secp, keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
@@ -14,6 +14,7 @@ import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { watchPfps } from '/pfp.js?cb=2d28dd31';
 import { keepOpen, markSeen, openOf } from '/gov-open.js?cb=d0a8b85f';
 import { weiTag, watchWeiNames } from '/wei-names.js?cb=5c01b5fc';
+import '/relay-route.js?cb=53c80d44';   // the relay API's private-route fetch (globalThis.__tacitRelayFetch), for the writes that carry a proof
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 watchWeiNames();  // and the .wei names of the proposer, voters and delegates (wei-names.js)
 
@@ -25,8 +26,8 @@ watchWeiNames();  // and the .wei names of the proposer, voters and delegates (w
 //   is never landed, that the notes held at the proposal's snapshot clear a tier. The amount stays private; the vote itself (choice, tier, the nullifier of each note it used) is public.
 //   Opening a proposal from an Ethereum wallet that holds under the floor takes the same kind of proof for the rest: the API records the tier, not the notes.
 // Each chain's vote is its own, counted in one tally; this page shows the sides apart.
-const TACIT_URL = '/tacit.js?cb=0f02bbff';
-const CHAIN_URL = '/govern/chain.js?cb=13ca6fc8';
+const TACIT_URL = '/tacit.js?cb=4807525b';
+const CHAIN_URL = '/govern/chain.js?cb=50fba1d5';
 const TAC_BASE = 10n ** 8n;
 const q = (p) => `${API}/governance${p}${p.includes('?') ? '&' : '?'}network=${GOV_NETWORK}`;
 const S = {
@@ -66,8 +67,10 @@ keyS.onChange(() => { S.btc = null; S.coins = null; S.btcErr = ''; S.tier = null
 const signIn = () => signInSheet(keyS, { why: 'Open your Tacit wallet to vote with the TAC it holds on Bitcoin or the Tacit chain. Your exact balance stays private.' }).catch(() => {});
 
 // ── data ──
-async function getJson(path, init) {
-  const r = await fetch(q(path), { signal: AbortSignal.timeout(30e3), ...init });
+// a vote or a proposal that carries proofs goes through the private route (dapp/private-route.js apiFetch), so the API sees a forwarder and not the voter
+const routed = (u, i) => (globalThis.__tacitRelayFetch || fetch)(u, i);
+async function getJson(path, init, f = fetch) {
+  const r = await f(q(path), { signal: AbortSignal.timeout(30e3), ...init });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || `The server answered ${r.status}.`), { status: r.status, body: j });
   return j;
@@ -892,7 +895,7 @@ async function castVotes() {
         step('chain', say1(1));
         const proofs = await (await chainOpen()).prove({ proposalId: p.id, choice: c, issued, snapshot: CH.snap, maxTier: cap, onProgress: (o) => { if (o.phase === 'start') step('chain', say1(o.proof)); } });
         step('chain', 'Sending your vote…');
-        const j = await getJson(`/proposal/${p.id}/vote`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'private-chain', choice: c, issued, proofs }) });
+        const j = await getJson(`/proposal/${p.id}/vote`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'private-chain', choice: c, issued, proofs }) }, routed);
         step('chain', `Voted at ${fmtTac(j.weight || 0)} TAC${j.revote ? ' (changed)' : ''}.`, { ok: true });
       } else {
         const read = ownOn(src.btc) ? ownTier(S.own, p, src.btc.most) : { tier: S.tier ?? src.btc.opts[src.btc.opts.length - 1] };
@@ -944,7 +947,7 @@ async function openProposal(from) {
     say(e.userStopped || e.unlockCancelled ? declinedWords(e, 'Nothing was sent.') : plain(e, from === 'eth' ? 'open' : ''), !e.userStopped);
   }
 }
-const postProposal = (body) => getJson('/proposals', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+const postProposal = (body) => getJson('/proposals', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }, routed);
 async function openFromEth(c) {
   const sig = await conn.wallet.signMessage(await proposeMessage(c), W.account);
   say('Opening your proposal…');

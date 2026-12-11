@@ -55,7 +55,7 @@ import { actCsv, ACT_KEY, ACT_MAX, JOB_LABEL, ENDS, ended, listed as listedOf, a
 import { mountActivityPreview } from '/activity-preview.js?cb=7aa373c2';
 import { maskedAvatarSeed, walletAvatarSrc, walletMasked, setWalletMasked } from '/wallet-avatar.js?cb=434041ab';
 import { backdropClose, mountMobilePicker, mountSheet } from '/sheet.js?cb=243e0ad1';
-import('/private-route.js?cb=9a20546c').then((m) => { globalThis.__tacitRelayFetch ||= m.apiFetch(); }, () => {});
+import('/private-route.js?cb=ef11048f').then((m) => { globalThis.__tacitRelayFetch ||= m.apiFetch(); }, () => {});
 if (window.__tacitAway) await new Promise(() => {});
 document.querySelector('link[rel="stylesheet"][href^="/swap/card.css"]')?.setAttribute('media', 'all');
 
@@ -345,7 +345,7 @@ const errText = (e) => {
   if (relayCode(e) === 'prove_reserved') return `This one can’t be proved from your own account right now. Nothing was spent${e?.hint === 'relay' ? ' and what you hold is still in the pool' : ''}. Try again later, or prove it yourself.`;
   if (proveCapped(e)) return e?.class === 'client' ? 'You have used today’s share of proofs the relay pays for. It opens again at midnight UTC; nothing was spent. Prove it yourself to go on now.'
     : 'Today’s relay proofs are taken. Prove it yourself, or try again after midnight UTC; nothing was spent.';
-  if (e?.code === 'prover_credit' || e?.code === 'not_proved' || e?.code === 'prover_load') return spMsg(e);
+  if (e?.code === 'prover_credit' || e?.code === 'not_proved' || e?.code === 'prover_load' || e?.code === 'private_off') return spMsg(e);
   if (relayCode(e) === 'open' || /^settle held: proved/i.test(m)) return proved(e) ? 'It is proved and waiting to be sent: it goes through when a relay sends it, or send it yourself now from Activity.'
     : 'It is proved and waiting for a relay to send it. It goes through when one does; follow it in Activity.';
   if (relayCode(e) === 'relay_paused') return e?.queued ? 'In line. It keeps its place and goes through on its own.' : 'Nothing was spent. Try again in a few minutes.';
@@ -1353,7 +1353,7 @@ document.addEventListener('click', (e) => {
   if (spec) busy(b, (run) => selfDo(run, spec));
 });
 const SP = { prover: null, who: null, mod: null, credit: null, need: null, creditAt: 0, reading: null, ux: null, then: null, note: 0, sealNote: 0, src: 'prove', q: null, more: false };
-const spMod = lazy(() => import('/self-prover.js?cb=b615e1f8').then((m) => (SP.mod = m)));
+const spMod = lazy(() => import('/self-prover.js?cb=106b66a1').then((m) => (SP.mod = m)));
 const SP_PREF = 'tacit-lite-prove-self-v1:';
 const spOn = () => !!S.key && store.get(SP_PREF + S.key.pubHex) === true;
 const DEV_PREF = 'tacit-lite-prove-device-v1:';
@@ -1410,7 +1410,7 @@ async function spProver() {
   const m = await spMod();
   if (S.acct?.address !== a.address) return null;
   const prover = m.makeSelfProver({ priv: () => { if (S.acct?.address !== a.address) throw new Error('Another Tacit wallet was opened, so this stopped.'); return S.acct.priv; },
-    address: a.address, secp, keccak256: keccak_256, proxyBase: API });
+    address: a.address, secp, keccak256: keccak_256, proxyBase: API, input: 'private' });
   Object.assign(SP, { prover, who: a.address, credit: null, creditAt: 0 });
   return prover;
 }
@@ -1507,12 +1507,13 @@ const SP_PUBLIC = 'Succinct’s network isn’t taking private inputs right now,
 const devSaid = (at) => `This computer is proving it: step ${at.step} of 4, ${etaWords(at.left)}…`;
 const spSaid = (stage, status, pub = false, eta = null, st = null) => (pub && stage === 'uploading' && status !== 'proven' ? SP_PUBLIC
   : `${status === 'proven' ? 'Proved.' : devOn() ? (stage === 'device' && devPlace({ ...st, eta: eta ?? st?.eta }) ? devSaid(devPlace({ ...st, eta: eta ?? st?.eta })) : stage === 'device' && eta != null ? `This computer is proving it, ${etaWords(eta)}…` : DEV_STAGE[stage] || DEV_STAGE.device) : SP_STAGE[stage] || 'Succinct’s prover is on it…'}${pub ? ' (public input)' : ''}`);
-const spPublicNow = () => !!SP.prover?.privateOff?.();
+const spPublicNow = () => !!SP.prover?.goesPublic?.();
 const spTell = (w, tell) => ({ ...w, onUpdate: (st) => { w.onUpdate?.(st); if (OWN_JOB.test(st?.jobId || '') || (st && st.jobId === null && st.stage)) tell(spSaid(st.stage, st.status, !!st.inputPublic, st.eta, st)); } });
-const proverSaid = (e) => e?.code === 'prover_credit' || e?.code === 'not_proved' || e?.code === 'prover_load' || e?.code === 'device_prover';
+const proverSaid = (e) => e?.code === 'prover_credit' || e?.code === 'not_proved' || e?.code === 'prover_load' || e?.code === 'device_prover' || e?.code === 'private_off';
 const relayCantProve = (e) => proveCapped(e) || relayCode(e) === 'relay_paused' || relayCode(e) === 'prove_reserved' || /prove failed:|prove timed out/i.test(String(e?.message || ''));
 const spMsg = (e) => (e?.code === 'prover_credit' ? `Your prover credit is ${proveFmt(e.have)} PROVE; this needs ${proveFmt(e.need)} on hand.`
   : e?.code === 'prover_load' ? 'Proving with your credit could not start; nothing was sent. Try again, or let the relay prove this one.'
+  : e?.code === 'private_off' ? 'Succinct’s network isn’t taking private inputs right now, so nothing was sent to it. Let the relay prove this one, or try again later.'
   : e?.code === 'device_prover' ? `The prover on this computer could not prove it (${String(e.message || '').replace(/\.$/, '')}). Nothing was sent. Try again, or let the relay prove this one.`
   : 'Succinct’s prover did not take it in time. Nothing was sent. The network kept its base fee (about 0.39 PROVE). Try again, or let the relay prove this one.');
 function offerProve(spec, e) {
@@ -2170,7 +2171,7 @@ function pqNudge(privHex, pubHex) {
 const CHAIN_HOP_WAIT = 5 * 60e3;
 const chainHopsStuck = () => (chainOn() && S.key && CH.pub === S.key.pubHex ? CH.hops.filter((h) => Date.now() - h.at > CHAIN_HOP_WAIT) : []);
 function chainLaneOf(privHex) { try { return LANE && chainOn() ? LANE.chainLane(privHex) : undefined; } catch { return undefined; } }
-const chainMods = lazy(() => Promise.all([import('/tacit-chain-config.js?cb=74171404'), import('/tacit-chain-client.js?cb=c5903996'), import('/btc-pool-client.js?cb=59199aee'), import('/tacit-chain-route.js?cb=518fd1f3')]));
+const chainMods = lazy(() => Promise.all([import('/tacit-chain-config.js?cb=74171404'), import('/tacit-chain-client.js?cb=145520bc'), import('/btc-pool-client.js?cb=59199aee'), import('/tacit-chain-route.js?cb=518fd1f3')]));
 function chainClient() {
   if (!chainOn() || !S.key) return Promise.reject(Object.assign(new Error('Open your Tacit wallet first.'), { said: true }));
   if (CH.pub !== S.key.pubHex) chainReset(S.key.pubHex);
@@ -2310,7 +2311,7 @@ const chainSaid = (m) => Object.assign(new Error(m), { said: true });
 const CHAIN_PROVE_S = globalThis.crossOriginIsolated ? 8 : 30;
 const chainProveSay = () => (globalThis.crossOriginIsolated ? 'a few seconds' : 'about half a minute');
 
-const TACIT_URL = '/tacit.js?cb=0f02bbff';
+const TACIT_URL = '/tacit.js?cb=4807525b';
 let T = null;
 const TS = makeTacitSession({ url: TACIT_URL, key: () => S.key, secp, bytesToHex, hexToBytes, onLoad: (m) => { T = m; m.setHoldingsAwaitMixer?.(false); try { xtEngines(m); } catch { } } });
 const loadTacit = TS.load, tacitTurn = TS.turn, withKey = TS.withKey, dropTacitKey = TS.drop, tPriv = TS.tPriv;
@@ -6020,7 +6021,7 @@ async function usdtBackRows(t, arrives) {
 const DEV = { chain: DEVICE_CHAINS.find((c) => c.chainId === store.get('tacit-lite-device-chain')) || DEVICE_CHAINS[0], tok: null, mode: DEPOSITS_PAUSED ? 'send' : 'deposit', dest: 'addr', W: null, bal: null, key: null, quote: null, gq: {}, err: null, self: false };
 const getDeviceMods = lazy(async () => {
   const [zkm, wm, pm, pos] = await Promise.all([
-    import('/evm-pool-zk.js'), import('/evm-pool-wallet.js?cb=fed3dd7e'), import('/evm-pool-zk-prover.js?cb=00ff69c2'), import('/vendor/tacit-poseidon.min.js'),
+    import('/evm-pool-zk.js'), import('/evm-pool-wallet.js?cb=581d7296'), import('/evm-pool-zk-prover.js?cb=00ff69c2'), import('/vendor/tacit-poseidon.min.js'),
   ]);
   const PO = { 2: pos.poseidon2, 3: pos.poseidon3, 4: pos.poseidon4, 5: pos.poseidon5, 7: pos.poseidon7 };
   return { zk: zkm.makeEvmPoolZk({ poseidon: (xs) => PO[xs.length](xs) }), ...wm, vkHash: pm.vkHash };
@@ -6098,7 +6099,7 @@ const PSW = { w: null, n: 0, wait: new Map(), q: Promise.resolve() };
 function pswWorker() {
   try {
     if (PSW.w) return PSW.w;
-    const w = PSW.w = new Worker('/evm-pool-sync-worker.js?cb=de71e4f7', { type: 'module' });
+    const w = PSW.w = new Worker('/evm-pool-sync-worker.js?cb=be68a5f0', { type: 'module' });
     w.onmessage = (e) => { const f = PSW.wait.get(e.data?.id); if (f) { if (!e.data.write && e.data.part == null) PSW.wait.delete(e.data.id); f(e.data); } };
     w.onerror = () => { for (const f of PSW.wait.values()) f({ ok: false }); PSW.wait.clear(); PSW.w = null; };
     return w;
@@ -7188,7 +7189,7 @@ const FAST_OFF = 'tacit-fast-route-off-v1';
 try { const q = new URLSearchParams(location.search).get('fast'); if (q === '0') store.set(FAST_OFF, 1); else if (q === '1') store.set(FAST_OFF, null); } catch {}
 const fastOn = () => !store.get(FAST_OFF);
 const FASTR = { route: null, pub: null, fr: null, frP: null, offers: new Map(), slow: null, stop: null, recs: [], open: new Set() };
-const fastMods = lazy(() => Promise.all([import('/fast/route.js?cb=7da579ca'), import('/fast/wire.js?cb=ae905463'), fetch('/fast/lp.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => ({}))]));
+const fastMods = lazy(() => Promise.all([import('/fast/route.js?cb=7da579ca'), import('/fast/wire.js?cb=75b701bb'), fetch('/fast/lp.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => ({}))]));
 const TF = { pub: null, sP: null, at: 0, p: null, offer: null, recs: [], stop: null, starting: false, sure: 0, say: '', open: new Set() };
 const TF_KEPT = (pub) => `tacit-fastbridge-teth-v1:mainnet:${pub}:`;
 function tfForget() { TF.stop?.(); Object.assign(TF, { pub: null, sP: null, at: 0, p: null, offer: null, recs: [], stop: null, starting: false, sure: 0, say: '' }); TF.open.clear(); }
@@ -11359,7 +11360,7 @@ async function hxOutQuote(units) {
       own ? null : feeShareRow(fee + size, units, (v) => `${fmt(v, 8, 6)} tETH`)] };
 }
 function hxSendWalletQuote(units) {
-  const k = HX.send, [, sym] = hxSendOf(k), dec = HX_WDEC[k] ?? 18, raw = HX_WDEC[k] ? units : units * E10, held = hxHeldOf(k)?.[0] ?? null, over = held != null && raw > held;
+  const k = HX.send, [, sym] = hxSendOf(k), dec = HX_WDEC[k] ?? 18, raw = HX_WDEC[k] != null ? units : units * E10, held = hxHeldOf(k)?.[0] ?? null, over = held != null && raw > held;
   const amt = `${fmt(raw, dec, dec === 6 ? 2 : 6)} ${sym}`, dep = hxSendWay()?.k === 'deposit';
   return { warn: over, line: over ? `You hold ${fmt(held, dec, dec === 6 ? 2 : 4)} ${sym} in ${your()}.` : '',
     rc: over ? [] : dep ? [[hxSendMe() ? 'You get' : 'They get', `${amt}, private for payments`], ['Fee', 'the network fee only', '', `Proved on this device and sent from ${your()}`], ...hxSendSees()]
@@ -11657,7 +11658,7 @@ function hxSendGo() {
   if (hxSendBtc(k)) { const a = u ? plain(u, 8) : ''; location.href = `/pay/#${k === 'btc' ? 'btc' : 'tac'}${to || a ? `&to=${encodeURIComponent(to)}&amount=${encodeURIComponent(a)}` : ''}`; return; }
   if (hxSendWallet(k)) {
     const w = hxSendWay()?.k;
-    if (w === 'public') return hxWalletSend(k, to, HX_WDEC[k] ? u : u * E10);
+    if (w === 'public') return hxWalletSend(k, to, HX_WDEC[k] != null ? u : u * E10);
     if (w === 'chainpay') return S.key && u ? hxChainWalletPayGo(u, HX.rcpt) : undefined;
     if (w !== 'deposit') return;
     const dto = hxSendMe() ? '' : HX.rcpt;
@@ -15216,7 +15217,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=79937f1b').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=c733885b').catch((e) => { SWC.p = null; throw e; }));
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
 const LBT = { p: null, at: 0 };
 const lbToday = () => {
@@ -16246,7 +16247,7 @@ async function hxBtcMarket(addr) {
   const r = xtOf(addr), b = r && xtBridge(r);
   if (!b) return;
   try {
-    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=455b2515')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
+    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=a13032f2')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
     await BTC_MKT.get(b.hex).open();
   } catch (e) { toast(`The ${b.name} market on Bitcoin did not open: ${errText(e)}`, true); }
 }

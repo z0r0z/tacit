@@ -25,7 +25,7 @@ export const available = () => !!(ROUTE.gateway && ROUTE.forwarders.length);
 export const enabled = available;
 
 let made = null;
-const sealedModule = () => import('/sealed-request.js?cb=381c7733');
+const sealedModule = () => import('/sealed-request.js?cb=98552ea1');
 // The sealed fetch, with Nostr behind the forwarders when the page names relays and this browser has a WebSocket. The Nostr carrier loads only here, so a
 // page that never needs it never fetches it.
 const sealed = () => (made ||= Promise.all([
@@ -176,36 +176,50 @@ export function poolHistory(chainId, { now = () => Date.now() } = {}) {
 }
 
 // What a page asks of the relay's API, through the route: the same paths server/sealed-api.mjs carries. A request for one of them goes to a forwarder, sealed to the API's gateway key, and
-// the API answers it as it would a direct one (an answer of its own, an error included, is the answer). Only a road that fails (no forwarder answers) sends it straight to the API, as
-// before: the relay is what a person's money moves through, and a page that stopped using it whenever a forwarder did would be of no use. A road that fails is left alone for a minute.
-// A job submitted twice is one job (its id is a hash of what it holds), so a request the road dropped after the API had it is safe to send again.
-const API_PATHS = [['GET', /^\/confidential\/(status|quote|relay|open|index|armed)$/], ['POST', /^\/confidential\/(submit|landed|arm)$/], ['POST', /^\/prover\/pool\/hold$/], ['POST', /^\/shop\/order$/], ['GET', /^\/prover\/board$/], ['POST', /^\/take-presig$/]];
+// the API answers it as it would a direct one (an answer of its own, an error included, is the answer). A read the road fails to carry (no forwarder answers, or the gateway does not
+// carry the path yet) goes straight to the API, and the road is left alone for a minute: a read names no one. A write (a job's submission, a vote) is never sent straight on its own:
+// the road is tried each time, and when it fails the person is asked (once a visit, by `ask`), as bundlerFetch asks; a "no" sends nothing, fails with "try again", and is not asked
+// again while the road rests. A job submitted twice is one job (its id is a hash of what it holds) and a vote sent twice is one vote, so a write the road dropped after the API had it is
+// safe to send again.
+const API_PATHS = [['GET', /^\/confidential\/(status|quote|relay|open|index|armed)$/], ['POST', /^\/confidential\/(submit|landed|arm|cancel)$/], ['POST', /^\/prover\/pool\/hold$/], ['POST', /^\/shop\/order$/], ['GET', /^\/prover\/board$/], ['POST', /^\/take-presig$/],
+  ['POST', /^\/governance\/(proposal\/[0-9a-f]{64}\/vote|proposals)$/]];
+export const API_DIRECT_ASK = 'The private route to the relay is not answering. Send this request to the relay directly? The relay will see your IP address.';
+export const API_DIRECT_NO = 'The private route to the relay is not answering, so nothing was sent. Try again in a minute.';
+// the gateway's answer for a path it does not carry (worker-relay/src/lib/evm-pool-keeper-sealed.js): the request did not reach the API
+const NOT_CARRIED = 'this request is not carried on the private route';
+const notCarried = async (r) => r.status === 403 && (await r.clone().json().catch(() => null))?.error === NOT_CARRIED;
 let apiMade = null;
 const apiSealed = () => (apiMade ||= Promise.all([
   sealedModule(),
   ROUTE.nostr?.length && typeof WebSocket === 'function' ? import('/route-nostr.js?cb=9e86a4e2').catch(() => null) : null,
 ]).then(([m, rn]) => m.makeSealedFetch({ keeper: ROUTE.api.url, chainId: ROUTE.api.id, gateway: ROUTE.api.gateway, forwarders: ROUTE.forwarders, nostr: rn ? rn.makeNostrCarrier({ relays: ROUTE.nostr }) : null }))
   .catch((e) => { apiMade = null; throw e; }));
-export function apiFetch({ fetchImpl = (u, i) => fetch(u, i), now = () => Date.now() } = {}) {
-  let skipUntil = 0;
+export function apiFetch({ fetchImpl = (u, i) => fetch(u, i), now = () => Date.now(), ask = browserAsk } = {}) {
+  let skipUntil = 0, agreed = false, declinedUntil = 0;
   return async (url, init = {}) => {
     const direct = () => fetchImpl(url, init);
     const u = String(url), base = ROUTE.api?.url;
-    if (!base || !ROUTE.api.gateway || !enabled() || !u.startsWith(`${base}/`) || now() < skipUntil) return direct();
+    if (!base || !ROUTE.api.gateway || !enabled() || !u.startsWith(`${base}/`)) return direct();
     const method = String(init.method || 'GET').toUpperCase(), path = u.slice(base.length).split('?')[0];
     if (!API_PATHS.some(([m, re]) => m === method && re.test(path))) return direct();
-    try {
-      let timer;
-      const go = apiSealed().then((f) => f(u, init));
-      // a read is not waited on for long; a submission is, by the caller's own deadline
-      const r = method === 'GET'
-        ? await Promise.race([go, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('the route did not answer a read of the relay')), RPC_WAIT_MS * 2); })]).finally(() => clearTimeout(timer))
-        : await go;
-      return r;
-    } catch (e) {
-      if (init.signal?.aborted) throw e;
-      skipUntil = now() + RPC_PAUSE_MS;
+    const read = method === 'GET';
+    if (!read || now() >= skipUntil) {
+      try {
+        let timer;
+        const go = apiSealed().then((f) => f(u, init));
+        // a read is not waited on for long; a write is, by the caller's own deadline
+        const r = read
+          ? await Promise.race([go, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('the route did not answer a read of the relay')), RPC_WAIT_MS * 2); })]).finally(() => clearTimeout(timer))
+          : await go;
+        if (await notCarried(r)) throw new Error('the route does not carry this request');
+        return r;
+      } catch (e) {
+        if (init.signal?.aborted) throw e;
+        skipUntil = now() + RPC_PAUSE_MS;
+      }
     }
+    if (read) return direct();
+    if (!agreed && (now() < declinedUntil || !(agreed = !!(await ask(API_DIRECT_ASK))))) { declinedUntil = skipUntil; throw new Error(API_DIRECT_NO); }
     return direct();
   };
 }

@@ -37,7 +37,8 @@ const leader = ({ cutAt = Infinity } = {}) => {
     headers.push(o.headers);
     const m = /\/notes\?from=(\d+)&limit=200/.exec(url);
     if (m) { const from = Number(m[1]); asked.push(from); if (from >= cutAt) throw new Error('left the page'); return res(page(from)); }
-    if (url.includes('/spent/')) return res({ spent: false });
+    if (url.includes('/nullifiers?')) return res({ total: 0, nullifiers: [] });
+    if (url.includes('/spent/')) throw new Error('a note asked about on its own');
     return res({ error: 'x' }, 404);
   };
   return { f, asked, headers };
@@ -82,4 +83,19 @@ const whole = await client(leader().f, store());
 await whole.scan();
 assert.equal(whole.balance(), 345n);
 console.log('  ok   the same balance as one unbroken read');
+
+// 4. a leader whose spent list cannot be read: the scan fails to be tried again, and no note's own nullifier is asked about
+{
+  const spentAsked = [], base = leader();
+  const f = async (url, o) => {
+    if (url.includes('/spent/')) { spentAsked.push(url); return res({ spent: false }); }
+    if (url.includes('/nullifiers?')) return res({ error: 'busy' }, 503);
+    return base.f(url, o);
+  };
+  const c = await client(f, store());
+  await assert.rejects(c.scan(), /spent list could not be read/);
+  assert.deepEqual(spentAsked, [], 'no per-note spent read');
+  assert.equal(c.balance(), 0n, 'no balance told from an unchecked read');
+}
+console.log('  ok   an unread spent list fails the scan and asks about no note on its own');
 console.log('chain-scan-resume passed');

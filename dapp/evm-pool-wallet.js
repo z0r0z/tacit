@@ -980,6 +980,7 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
   // The relays this wallet may use: the chain's list and the one `keeper` it has always named (with the address pinned for that one). Each is pinned to
   // the address its quote must name. `current` is the first, which what is not a spend goes to (an intent, a receive box); a spend goes through the relay
   // its quote came from (`q.relay`), for its queue slot, its proof and its send.
+  const ownKeeper = typeof keeper === 'string' ? keeper.replace(/\/+$/, '').toLowerCase() : null;      // the relay this wallet was made with, not one from a list
   const relays = relaysOf({ keeper, keepers: chain.keepers, relayer: wantRelayer, pinned: realOrigin });
   if (!keeper && relays[0]) keeper = relays[0].url;
   let current = relays[0] || null;
@@ -1016,15 +1017,12 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
     if (!r.ok) throw new Error(j.error || `relayer returned ${r.status}`);
     return path.startsWith('/quote') ? vetQuote(j, relay) : j;
   }
-  // History is read from any relay that answers, the one that did last first; it does not move the relay a spend goes through.
-  let feedAt = 0;
+  // History is read only from the relay this wallet was made with; listed relays serve quotes and sends. When that relay does not answer, or there is
+  // none, the read fails and the chain-log scan reads the same blocks.
   async function feedGet(path, tries) {
-    if (relays.length < 2) return keeperGet(path, tries);
-    let first = null;
-    for (const relay of [...relays.slice(feedAt), ...relays.slice(0, feedAt)]) {
-      try { const j = await keeperGet(path, tries, relay); feedAt = relays.indexOf(relay); return j; } catch (e) { first ||= e; }
-    }
-    throw first;
+    const own = ownKeeper && relays.find((e) => e.url.toLowerCase() === ownKeeper);
+    if (!own) throw new Error('no relay of this wallet\'s own serves its history');
+    return keeperGet(path, tries, own);
   }
   async function keeperPost(path, body, relay = current) {
     const r = await keeperFetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }, 4, relay);
