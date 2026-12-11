@@ -869,9 +869,49 @@ function adapter(root) {
     shortAddress: async () => (await use()).shortAddress(),
     // a Move deposit box is kept per asset and handed out again until the user asks for a new one: a second press does not burn another index
     newBox: async (asset, fresh = false) => {
-      const w = await use(), key = `tacit-v2-box:${w.shortAddress()}:${Number(asset)}`, kept = storageGet(key);
-      if (kept && !fresh && /^0x[0-9a-f]{40}$/i.test(kept)) return kept;
-      const b = hex(w.newBox(Number(asset))); saveCounters(w, w.shortAddress()); storageSet(key, b); return b;
+      const w = await use(), id = Number(asset), short = w.shortAddress(), key = `tacit-v2-box:${short}:${id}`;
+      // Do not hand out an address when its recovery record cannot be read, written and read back.
+      let storage;
+      const unavailable = () => new Error('This browser could not save the migration address. No new address was provided. Enable browser storage and try again.');
+      const put = (k, value) => { storage.setItem(k, value); if (storage.getItem(k) !== value) throw unavailable(); };
+      try {
+        storage = globalThis.localStorage;
+        if (!storage?.getItem || !storage?.setItem) throw unavailable();
+        // Recover the shared box counter from every asset record, including a prior interrupted write.
+        const cached = new Map();
+        let nextBox = Number(w.counters()[1]);
+        for (const a of V2_ASSETS) {
+          const raw = storage.getItem(`tacit-v2-box:${short}:${a.id}`);
+          cached.set(a.id, raw);
+          if (!raw || /^0x[0-9a-f]{40}$/i.test(raw)) continue;
+          const r = JSON.parse(raw);
+          if (r?.v !== 1 || r.asset !== a.id || !Number.isSafeInteger(r.index) || r.index < 0
+            || r.index >= 0xffffffff || r.address !== hex(w.boxAt(r.index, a.id))) throw unavailable();
+          nextBox = Math.max(nextBox, r.index + 1);
+        }
+        w.restoreCounters(w.counters()[0], nextBox);
+        const kept = cached.get(id);
+        if (kept && !fresh) {
+          // Preserve old cached addresses; never silently replace an address a user may already have funded.
+          if (/^0x[0-9a-f]{40}$/i.test(kept)) return kept;
+          const record = JSON.parse(kept);
+          if (record?.v !== 1 || record.asset !== id || !Number.isSafeInteger(record.index) || record.index < 0
+            || record.index >= 0xffffffff || record.address !== hex(w.boxAt(record.index, id))) throw unavailable();
+          const c = w.counters();
+          w.restoreCounters(c[0], Math.max(Number(c[1]), record.index + 1));
+          const next = w.counters();
+          put(countersKey(short), JSON.stringify([String(next[0]), String(next[1])]));
+          return record.address;
+        }
+        const index = Number(w.counters()[1]);
+        if (index >= 0xffffffff) throw unavailable();
+        const address = hex(w.newBox(id));
+        // Record first: if interrupted before the counter write, reload can recover the counter from this index.
+        put(key, JSON.stringify({ v: 1, asset: id, index, address }));
+        const c = w.counters();
+        put(countersKey(short), JSON.stringify([String(c[0]), String(c[1])]));
+        return address;
+      } catch { throw unavailable(); }
     },
     balances: async () => balances(await use()),
     notes: async () => json((await use()).notes()),
