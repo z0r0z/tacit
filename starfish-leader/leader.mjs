@@ -105,6 +105,8 @@ import { makeRegistrar } from './registry.mjs';
 import { readLogs, mayGiveUp, allBehind } from './reads.mjs';
 import { followStore } from './follow-store.mjs';
 import { heldStore } from './held-store.mjs';
+import { transactionStore } from './transaction-store.mjs';
+import { sendDurable, recoverTransaction } from './durable-send.mjs';
 import { makeSeatTaker } from './seat.mjs';
 import { makeAnnounceBook, withAnnounce, announceLeft, ANNOUNCER, ETH_ASSET } from './announce.mjs';
 
@@ -150,6 +152,7 @@ const LAND_GAS = BigInt(env.LAND_GAS || (ZIREN_LAND ? (env.ZIREN_PROOF === 'zk' 
 const heldGas = (h) => (env.LAND_GAS || !h.calls ? LAND_GAS : settlementGas(h.calls, h.progress.mined) + BigInt(TX_GAS_CAP));
 const ARCHIVE = env.ARCHIVE_DIR || join(HERE, 'archive');
 const PROVE_DIR = join(ARCHIVE, 'prove');
+const transactions = transactionStore(join(ARCHIVE, 'transaction.json'));
 // what the leader has paid out of its own pocket in the last day outlives a restart (a price change needs one): the budget is not handed back by it
 const SUBSIDY_FILE = join(ARCHIVE, 'subsidy.json');
 const ledger = subsidyLedger(undefined, {
@@ -181,13 +184,13 @@ const latestTime = () => rpc.call('eth_getBlockByNumber', ['latest', false]).the
 
 // one transaction at a time from the leader's key, so a landing's, its landing step's and the payouts' never take the same nonce
 let txLock = Promise.resolve();
-const withTxLock = (fn) => { const r = txLock.then(fn); txLock = r.catch(() => {}); return r; };
+const withTxLock = (fn) => { const r = txLock.then(async () => { await recoverTransaction({ rpc, store: transactions, chainId, from: me }); return fn(); }); txLock = r.catch(() => {}); return r; };
 // (a call not mined is no longer silent: each 90 s it waits, a line names its nonce; and a failed read of its receipt is looked at again, never a reason to sign it twice)
 const stalled = (s) => log({ txStalled: { nonce: s.nonce, secs: s.secs, hashes: s.hashes.length }, ...(s.readError ? { receiptReadError: s.readError } : {}) });
 const send = (to, data) => withTxLock(() => sendTx(rpc, KEY, to, data, { chainId, keepPolling: true, onStall: stalled }));
 // (within the lock: the hash leg's settlement and the landing, one after another with consecutive nonces)
-// (the V1 leader sends from this key too: a call whose nonce it took is signed again at the next one, not waited on)
-const sendNow = (to, data, { gas = null } = {}) => sendTx(rpc, KEY, to, data, { chainId, gas, giveUpWhenNonceTaken: true, keepPolling: true, onStall: stalled });
+// A consumed nonce without a known receipt now requires reconciliation, including when the V1 leader shares this key.
+const sendNow = (to, data, { gas = null, intent } = {}) => sendDurable(rpc, KEY, to, data, { store: transactions, intent, chainId, gas, giveUpWhenNonceTaken: true, keepPolling: true, onStall: stalled });
 
 async function node(method, path, body) {
   const r = await fetch(`http://${NODE_ADDR}${path}`, {
@@ -789,8 +792,17 @@ let held = null;
 const HELD_TRIES = 6;
 /// The held block is on disk while it is held (written when it is proven and as its settlement moves), and gone from it when it is let go or landed.
 function keepHeld(h) { try { heldFile.save(h); } catch (e) { log({ heldNotKept: said(e) }); } }
+// The simulated outputs must also survive restart before their transaction is allowed out.
+function sendHeld(h, to, data, options) {
+  try { heldFile.save(h, { durable: true }); } catch (e) { throw Object.assign(new Error(`held checkpoint: ${said(e)}`), { transactionJournal: true }); }
+  return sendNow(to, data, options);
+}
 function dropHeld(h) { if (held !== h) return; held = null; try { heldFile.clear(); } catch (e) { log({ heldNotCleared: said(e) }); } }
 function heldFailed(h, what, e) {
+  if (e.transactionPending || e.transactionJournal || (what === 'settlement' && h.progress.pending)) {
+    log({ heldPending: h.height, what, error: said(e) });
+    return; // waiting for an unresolved nonce must not exhaust the failed-transaction budget
+  }
   h.failed++;
   log({ heldFailed: h.height, what, failed: h.failed, error: said(e), ...(h.failed >= HELD_TRIES ? { lettingGo: true } : {}) });
   if (h.failed >= HELD_TRIES && held === h) dropHeld(h);
@@ -826,7 +838,7 @@ async function landHeld() {
       try {
         await zirenLand({
           command: ZIREN_LAND, proof: proofs[0], publicValues: pv, verifier: zirenVerifier, dir: PROVE_DIR, height, timeoutMs: ZIREN_LAND_MS, env: PROVER_ENV,
-          builtin: () => settle({ rpc, send: sendNow, from: me, verifier: zirenVerifier, calls: h.calls, log, verified, progress: h.progress, onProgress: () => keepHeld(h) }),
+          builtin: () => settle({ rpc, send: (to, data, options) => sendHeld(h, to, data, { ...options, intent: `settlement:${height}:${pv}:${options.callIndex}` }), from: me, verifier: zirenVerifier, calls: h.calls, log, verified, progress: h.progress, onProgress: () => keepHeld(h) }),
           verified,
         });
       } catch (e) { heldFailed(h, 'settlement', e); throw e; }
@@ -842,7 +854,7 @@ async function landHeld() {
     const data = landCalldata(pv, landProofs, built.lists);
     if (!fitsMempool(data.length)) { log({ landTooLarge: height, bytes: data.length, waiting: 'a landing must be one transaction of the public mempool (LAND_BYTES)' }); return letGo(); }
     try {
-      return await sendNow(BLOCKS, data);
+      return await sendHeld(h, BLOCKS, data, { intent: `land:${height}:${pv}` });
     } catch (e) { log({ landFailed: height, error: said(e) }); heldFailed(h, 'landing', e); return null; }
   });
   if (!receipt) { firstSeen = null; return; }

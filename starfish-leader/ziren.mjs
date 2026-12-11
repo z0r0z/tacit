@@ -63,13 +63,13 @@ function returnedBytes(r) {
   try { return decode(['bytes'], b)[0]; } catch { return b; }
 }
 
-/// The receipt of the first of `hashes` mined within `secs`, if one is (a reverted one throws like a send). A read that fails is looked at again: the
+/// The receipt of the first of `hashes` mined within `secs`, including a reverted one. A read that fails is looked at again: the
 /// calls are in flight, and a throw here would have the settlement sign the same call at the next nonce, to be paid twice.
 async function lateReceipt(rpc, hashes, secs) {
   for (let t = 0; t < secs; t++) {
     for (const h of hashes) {
       const r = await rpc.call('eth_getTransactionReceipt', [h]).catch(() => null);
-      if (r) { if (r.status !== '0x1') throw new Error(`tx ${h} reverted`); return r; }
+      if (r) return r;
     }
     await new Promise((res) => setTimeout(res, 1000));
   }
@@ -85,7 +85,8 @@ async function lateReceipt(rpc, hashes, secs) {
 /// returned: the call after one a copy used up, or the same call when its transaction failed on its own. A call is sent at most `tries` times in
 /// one attempt. `progress` ({ outs, mined }) is the caller's to keep across attempts: `outs[i]` is what call i returned when run (what call i + 1
 /// is given), `mined` how many calls from the first are used up. An attempt given the same `progress` starts from the furthest call that still
-/// runs, so a call once mined is not sent again.
+/// runs, so a call once mined is not sent again. `pending` keeps an unresolved call index and its transaction hashes across attempts.
+/// The caller must retain this progress. The caller may persist it through onProgress.
 export async function settle({ rpc, send, from, verifier, calls, log = () => {}, verified = null, progress = { outs: [], mined: 0 }, onProgress = () => {}, tries = 3, lateSecs = 600 }) {
   // every call's size is known before the first is sent, a streaming step's within the bound on the state it carries
   const fixed = calls.map((c) => (c.data != null ? bytesOf(c.data).length : c.step != null ? 4 + 32 * 5 + bytesOf(c.chunk).length + STATE_BOUND_BYTES : null)).filter((n) => n != null);
@@ -113,26 +114,52 @@ export async function settle({ rpc, send, from, verifier, calls, log = () => {},
     return -1;
   };
   const settled = async () => Boolean(verified) && (await verified());
+  const pendingReceipt = async () => {
+    const p = progress.pending;
+    const r = await lateReceipt(rpc, p.hashes, lateSecs);
+    if (!r) throw new Error(`call ${p.index} of the hash leg's settlement still has an unresolved transaction`);
+    delete progress.pending; // a receipt resolves the nonce, whether successful or reverted
+    if (r.status !== '0x1') { moved(); throw new Error(`tx ${r.transactionHash} reverted`); }
+    return r;
+  };
+  const noteMined = (i, r) => {
+    progress.mined = i + 1;
+    moved();
+    log({ zirenSettled: i + 1, of: calls.length, tx: r.transactionHash, gas: Number(BigInt(r.gasUsed)) });
+  };
+  if (progress.pending) {
+    const index = progress.pending.index;
+    try {
+      const r = await pendingReceipt();
+      noteMined(index, r);
+      if (index + 1 === calls.length) return;
+    } catch (e) {
+      if (progress.pending) throw e; // an unreadable or absent receipt is not a failed transaction
+      if (await settled()) return;
+      // A reverted transaction may have been overtaken by a copy; resume probes the current state below.
+    }
+  }
   const sent = new Array(calls.length).fill(0);
   let i = await resume(outs.length);
   while (i >= 0) {
     if (sent[i]++ >= tries) throw new Error(`call ${i} of the hash leg's settlement failed ${tries} times`);
     try {
       let r;
-      try { r = await send(verifier, dataOf(i), { gas: calls[i].gas ?? null }); } catch (e) {
+      try { r = await send(verifier, dataOf(i), { gas: calls[i].gas ?? null, callIndex: i }); } catch (e) {
         // a call not mined in time (after the price was raised in place: tacit-leader/rpc.mjs) may still be mined: it is waited for, never sent again
         // at a new nonce, where both could be paid for and the second would revert
         if (!(e?.timedOut && e.hashes?.length)) throw e;
-        r = await lateReceipt(rpc, e.hashes, lateSecs);
-        if (!r) throw e;
+        progress.pending = { index: i, hashes: [...e.hashes] };
+        moved();
+        r = await pendingReceipt();
       }
-      progress.mined = i + 1;
-      moved();
-      log({ zirenSettled: i + 1, of: calls.length, tx: r.transactionHash, gas: Number(BigInt(r.gasUsed)) });
+      noteMined(i, r);
       if (i + 1 === calls.length) return;
       i = await resume(i + 1);
     } catch (e) {
+      if (e.transactionPending || e.transactionJournal) throw e;
       log({ zirenSettleFailed: i + 1, of: calls.length, error: String(e?.message || e).slice(0, 200) });
+      if (progress.pending) throw e;
       if (await settled()) return;
       i = await resume(i + 1);
       if (i < 0) throw e;
