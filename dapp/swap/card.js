@@ -757,7 +757,7 @@ const PK = new Proxy({ teth: 'eth', [lc(R.TAC)]: 'tac', [lc(R.CUSD)]: 'cusd', [l
 const POOL_TK = new Proxy({ eth: 'cETH', tac: 'cTAC', cbtc: 'cBTC', cusd: 'cUSD' }, { get: (o, k) => (k in o ? o[k] : ownPool(k)?.ticker) });
 let uxP = null;
 const getUx = () => (H.getUx ? H.getUx() : uxP ||= (async () => {
-  const [{ makeConfidentialPoolUx }, dep, d] = await Promise.all([import('/confidential-pool-ux.js?cb=92e8ccb2'), import('/confidential-deployments.js'), import('/vendor/tacit-deps.min.js')]);
+  const [{ makeConfidentialPoolUx }, dep, d] = await Promise.all([import('/confidential-pool-ux.js?cb=545a3ad6'), import('/confidential-deployments.js'), import('/vendor/tacit-deps.min.js')]);
   dep.setActiveNetwork('mainnet');
   return makeConfidentialPoolUx({ secp: d.secp, keccak256: d.keccak_256, sha256: d.sha256, network: 'mainnet' });
 })().catch((e) => { uxP = null; throw e; }));
@@ -1599,7 +1599,7 @@ function depositSoon(q) {
   clearTimeout(depTimer);
   depTimer = setTimeout(ask, 0);
 }
-const ltLoad = () => (LTP ||= import('/swap/later.js?cb=80196ee7').then((m) => { LT = m.makeLater({ keyHex: async () => (await pvLoad()).keyHex(), signer: pageSigner, ethCall, venues, ux: getUx, sendPrivate: async (o) => (await pvLoad()).sendPrivate(o), gasPrice, now: () => (S.chainT ? (S.chainT + (now() - S.chainAt)) * 1000 : Date.now()) }); LT.mod = m; return LT; }).catch((e) => { LTP = null; throw e; }));
+const ltLoad = () => (LTP ||= import('/swap/later.js?cb=cbee4471').then((m) => { LT = m.makeLater({ keyHex: async () => (await pvLoad()).keyHex(), signer: pageSigner, ethCall, venues, ux: getUx, sendPrivate: async (o) => (await pvLoad()).sendPrivate(o), gasPrice, now: () => (S.chainT ? (S.chainT + (now() - S.chainAt)) * 1000 : Date.now()) }); LT.mod = m; return LT; }).catch((e) => { LTP = null; throw e; }));
 const laterPay = (k) => isEth(k) || k === lc(R.TAC) || (isListed(k) && !tacitKey(k) && k !== lc(R.WETH));
 const laterPair = (kind, pay = S.pay, get = S.get) => laterPay(pay)
   && (isEth(pay) ? kind === 'agg' || (kind === 'tac' && get === lc(R.TAC)) : (kind === 'agg' && get !== lc(R.WETH)) || kind === 'any' || kind === 'out' || kind === 'tac');
@@ -1958,7 +1958,7 @@ function intoRows() {
   return due.filter((x) => intoWorth(x, INTOB[lc(x.box)]?.held)).map((x) => {
     const t = tokenOf(lc(x.token)) || { sym: 'tokens', dec: 18 }, v = INTOB[lc(x.box)].held, b = esc(x.box), sent = !!x.reclaimTx && Date.now() - (x.reclaimAt || 0) < 30 * 60e3;
     return `<section class="plan" aria-label="A deposit box to send back"><header><svg class="tk sm" aria-hidden="true"><use href="#tk-peth"/></svg><b>${esc(tidy(amtFmt(v, t.dec)))} ${esc(t.sym)} left in a deposit box</b><small>from a swap into your private ${esc(t.sym)}</small></header>`
-      + `<div class="cta"><button type="button" class="btn" data-into-reclaim="${b}"${sent ? ' disabled' : ''}>${sent ? 'Being sent back…' : 'Send it back'}</button><small>It goes to ${shortAddrH(String(x.intent.refund))}, this key’s own address: only your key controls it.</small></div></section>`;
+      + `<div class="cta"><button type="button" class="btn" data-into-reclaim="${b}"${sent ? ' disabled' : ''}>${sent ? 'Being sent back…' : 'Send it back'}</button><small>It goes to ${shortAddrH(String(x.intent.refund))}, an address only your key controls.</small></div></section>`;
   }).join('');
 }
 function intoRead(x) {
@@ -1982,7 +1982,7 @@ async function intoReclaim(box) {
     const r = await (await ltLoad()).reclaimIntoBox(rec, { onStep: (s) => say(steps[s] || esc(s)), onSent: (h, held) => keepIntoBox({ ...rec, reclaimTx: h, reclaimAt: Date.now(), reclaimHeld: held }) });
     keepIntoBox({ ...rec, reclaimTx: r.hash, reclaimHeld: r.held, reclaimedAt: Date.now() });
     remember(r.hash, `${tidy(amtFmt(r.held, t.dec))} ${t.sym} sent back from a deposit box`);
-    say(`<span class="ok">Sent back.</span> ${esc(tidy(amtFmt(r.held, t.dec)))} ${esc(t.sym)} went to ${shortAddrH(r.to)}, this key’s address. ${txLink(r.hash)}`, 'ok', true);
+    say(`<span class="ok">Sent back.</span> ${esc(tidy(amtFmt(r.held, t.dec)))} ${esc(t.sym)} went to ${shortAddrH(r.to)}, an address only your key controls. ${txLink(r.hash)}`, 'ok', true);
   } catch (e) { say(e instanceof UserStopped || e?.userStopped ? declinedWords(e, 'Nothing was sent.') : esc(e?.message || String(e)), e instanceof UserStopped || e?.userStopped ? '' : 'err', true); }
   finally { S.busy = false; pageSigner.pin = null; delete INTOB[lc(box)]; paint(); paintSteps(); H.onDone?.(); }
 }
@@ -2280,7 +2280,7 @@ async function exitGo() {
 
 let PVP = null, PV = null;
 const pickWallet = (list) => { const mine = wallet.available().find((w) => w.provider === W.prov)?.info?.uuid; return mine && list.some((x) => x.uuid === mine) ? mine : list[0]?.uuid; };
-const pvLoad = () => (PVP ||= import('/swap/private.js?cb=5a53a6ac').then((m) => {
+const pvLoad = () => (PVP ||= import('/swap/private.js?cb=4d803438').then((m) => {
   PV = m.makePrivate({ getUx, pick: pickWallet, ...H.key, now: () => (S.chainT ? (S.chainT + (now() - S.chainAt)) * 1000 : Date.now()), onKey: (why) => { if (why) say(esc(why), 'err', true); else { PV.read().then(paint, () => {}); if (plans().some((x) => x.state === 'waiting')) ltLoad().then(readBlend, () => {}); } paint(); } });
   PV.mod = m;
   return PV;
@@ -2329,7 +2329,12 @@ async function stageGo() {
     const left = KEEP_SWAP.map((v) => parseUnits(v, 8)).filter((u) => !(pv.stagedSizes?.() || []).includes(u));
     if (n || !left.length) say('Kept ready. Pick a size to swap it in one fast proof.', '', true);
     else say('Nothing to keep ready: no single tETH note holds a size and its fee. Each size is cut from one note, and notes are not joined.', 'err', true);
-  } catch (e) { say(esc(e?.message || String(e)), 'err', true); }
+  } catch (e) {
+    // the recipe stays in STAGES_KEY (confidential-stage.js); its exit line only when the escrow holds the ETH (a settle that failed or timed out left it empty)
+    const held = e?.stuck?.recipe && e.stuck.escrow ? await escrowWei(e.stuck.escrow) : null;
+    if (held != null && held > 0n) { await chainTime(); say(exitLine({ ...stageExit(e.stuck), why: String(e?.message || e).slice(0, 160) }), 'err', true); }
+    else say(esc(e?.message || String(e)), 'err', true);
+  }
   finally { pv?.read(true).then(paint, paint); }
 }
 function keptChips() {
@@ -2376,9 +2381,20 @@ async function openPrivate() {
   paint();
 }
 const EXITS_KEY = 'tacit-swap-exits-v1';
-const readExits = () => { try { return (JSON.parse(localStorage.getItem(EXITS_KEY) || '[]') || []).filter((x) => x?.recipe && /^0x[0-9a-f]{40}$/.test(x.escrow || '')).slice(0, 8); } catch { return []; } };
-const keepExits = (xs) => { try { localStorage.setItem(EXITS_KEY, JSON.stringify(xs.slice(0, 8))); } catch { } };
+// A swap's exits: an entry leaves only when its escrow is read empty (checkExits) or its exit lands (exitAct), never to make room, as it may
+// be the only copy of the recipe activateExit or reclaimExit needs.
+const readExits = () => { try { return (JSON.parse(localStorage.getItem(EXITS_KEY) || '[]') || []).filter((x) => x?.recipe && /^0x[0-9a-f]{40}$/.test(x.escrow || '')); } catch { return []; } };
+const keepExits = (xs) => { try { localStorage.setItem(EXITS_KEY, JSON.stringify(xs)); } catch { } };
 const saveExit = (x) => keepExits([x, ...readExits().filter((y) => y.escrow !== x.escrow)]);
+// A Keep ready stage's recipe, kept by confidential-stage.js (its STAGES_KEY) from before it was sent until its activation was seen. Stages are
+// listed from there, never copied into the exits; a record is let go only once its escrow is read empty a day after it was made.
+const STAGES_KEY = 'tacit-stage-recipes-v1', STAGE_WAIT = 900, STAGE_DROP = 86400;
+const readStages = () => { try { return (JSON.parse(localStorage.getItem(STAGES_KEY) || '[]') || []).filter((x) => x?.recipe && /^0x[0-9a-f]{40}$/.test(x.escrow || '')); } catch { return []; } };
+const keepStages = (xs) => { try { localStorage.setItem(STAGES_KEY, JSON.stringify(xs)); } catch { } };
+const stageWei = (recipe) => { try { return (recipe.calls || []).reduce((a, c) => a + BigInt(c.value || 0), 0n); } catch { return 0n; } };
+const stageExit = (x) => ({ recipe: x.recipe, escrow: x.escrow, jobId: x.jobId || null, kind: 'stage', what: `About ${tidy(amtFmt(stageWei(x.recipe), 18))} ETH`, sym: 'tETH', at: x.at || now() });
+const exitEntry = (escrow) => readExits().find((y) => y.escrow === escrow) || (() => { const st = readStages().find((y) => y.escrow === escrow); return st ? stageExit(st) : null; })();
+const escrowWei = (a) => rpc('eth_getBalance', [a, 'latest']).then(BigInt, () => null);
 const PAYOUTS_KEY = 'tacit-swap-payouts-v1', PAYOUT_KEEP = 7 * 86400, PAYOUT_TRIES = 3;
 const okNum = (v) => v == null || /^\d+$/.test(String(v));
 const payoutOf = (x) => {
@@ -2478,13 +2494,19 @@ async function payoutTick() {
 function exitLine(x) {
   const late = chainNow() > Number(x.recipe.deadline), when = new Date(Number(x.recipe.deadline) * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const to = shortAddr(x.recipe.finalRecipient);
+  if (x.kind === 'stage') {
+    const day = new Date(Number(x.recipe.deadline) * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' });
+    return `${esc(x.what || 'Your ETH')} kept ready is out of the pool, at its escrow ${addrLink(x.escrow)}, but has not gone back in as your ready tETH${x.why ? ` (${esc(String(x.why).slice(0, 120))})` : ''}. `
+      + (late ? `<button type="button" class="link" data-exit-back="${esc(x.escrow)}">Send it to ${esc(to)}, your key’s rescue address, as ETH</button>.`
+        : `<button type="button" class="link" data-exit-run="${esc(x.escrow)}">Put it back in from your wallet</button> (anyone may: the wallet that does is seen doing it), or after ${esc(day)} send it to ${esc(to)}, your key’s rescue address, as ETH.`);
+  }
   return `${esc(x.what || 'Your ETH')} is out of the pool, at its escrow ${addrLink(x.escrow)}, but the swap to ${esc(x.sym || 'the token')} has not run${x.why ? ` (${esc(String(x.why).slice(0, 120))})` : ''}. `
     + (late ? `<button type="button" class="link" data-exit-back="${esc(x.escrow)}">Send it to ${esc(to)} as ETH</button>.`
       : `<button type="button" class="link" data-exit-run="${esc(x.escrow)}">Run the swap from your wallet</button> (anyone may: the wallet that does is seen doing it), or after ${esc(when)} send it to ${esc(to)} as ETH.`);
 }
 const addrLink = (a) => `<a href="https://etherscan.io/address/${esc(a)}" target="_blank" rel="noopener noreferrer">${addrFlat(a, 4, 6)}↗</a>`;
 async function exitAct(escrow, back) {
-  const x = readExits().find((y) => y.escrow === escrow);
+  const x = exitEntry(escrow);
   if (!x || S.busy) return;
   if (!W.account) { await H.connect(); return; }
   S.busy = true; paintQuote();
@@ -2493,26 +2515,43 @@ async function exitAct(escrow, back) {
     if (back !== (chainNow() > Number(x.recipe.deadline))) { say(exitLine(x), 'err', true); return; }
     const calls = await (await pvLoad()).exitCalls(x.recipe), data = back ? calls.reclaim : calls.activate;
     say('Checking it first…');
-    if (!(await venues.simulate({ tx: { to: calls.router, data, value: 0n }, from: W.account })).ok) throw new Error(`${back ? 'It cannot be sent on' : 'The swap cannot run'} right now: the escrow refuses it. Nothing was sent; try again in a moment${back ? '' : ', or send it on as ETH once the deadline has passed'}.`);
+    if (!(await venues.simulate({ tx: { to: calls.router, data, value: 0n }, from: W.account })).ok) throw new Error(`${back ? 'It cannot be sent on' : x.kind === 'stage' ? 'It cannot go back in' : 'The swap cannot run'} right now: the escrow refuses it. Nothing was sent; try again in a moment${back ? '' : ', or send it on as ETH once the deadline has passed'}.`);
     say('Confirm it in your wallet…');
     const h = await wallet.sendTx({ to: calls.router, data, from: W.account, label: back ? 'Send it as ETH' : 'Run the swap' });
     say(`Sent ${txLink(h)}. Waiting for it to land…`);
     if ((await wallet.receipt(h)).status !== '0x1') throw new Error('It did not go through. Nothing was lost but its network fee.');
     keepExits(readExits().filter((y) => y.escrow !== escrow));
+    keepStages(readStages().filter((y) => y.escrow !== escrow));
+    if (x.kind === 'stage') {
+      remember(h, back ? `Sent ${x.what || 'the ETH'} to ${shortAddr(x.recipe.finalRecipient)} as ETH` : `Put ${x.what || 'the ETH'} back in as ready tETH`);
+      say(`<span class="ok">Done.</span> ${back ? `The ETH went to ${shortAddrH(x.recipe.finalRecipient)}.` : 'It is back in the pool as your ready tETH.'} ${txLink(h)}`, 'ok', true);
+      PV?.read(true).then(paint, () => {});
+      return;
+    }
     remember(h, back ? `Sent ${x.what || 'the ETH'} to ${shortAddr(x.recipe.finalRecipient)} as ETH` : `Swapped ${x.what || 'the ETH'} for ${x.sym || 'the token'} to ${shortAddr(x.recipe.finalRecipient)}`);
     say(`<span class="ok">Done.</span> ${back ? 'The ETH went' : 'The swap ran and paid'} to ${shortAddrH(x.recipe.finalRecipient)}. ${txLink(h)}`, 'ok', true);
   } catch (e) { say(esc(e instanceof UserStopped || e?.userStopped ? 'Nothing was sent.' : e?.message || String(e)), 'err', true); }
   finally { S.busy = false; paint(); }
 }
 async function checkExits() {
-  const xs = readExits(), left = [], full = new Set();
-  for (const x of xs) {
-    const bal = await rpc('eth_getBalance', [x.escrow, 'latest']).then(BigInt, () => null);
-    if (bal == null || bal > 0n || now() - (x.at || 0) < 900) left.push(x);
-    if (bal !== 0n) full.add(x);
+  // a stage whose escrow still holds its ETH a while after it was made is shown with the exits; one whose escrow is read empty a day after it
+  // was made was never paid or has been put back in, and is let go (a record whose balance could not be read is kept)
+  const stages = readStages(), keep = [], full = new Set();
+  for (const x of stages) {
+    const bal = await escrowWei(x.escrow), age = now() - (x.at || 0);
+    if (bal === 0n && age >= STAGE_DROP) continue;
+    keep.push(x);
+    if (bal != null && bal > 0n && age >= STAGE_WAIT) full.add(x.escrow);
   }
-  keepExits(left);
-  const w = left.find((x) => full.has(x) && now() - (x.at || 0) >= 120);
+  if (keep.length !== stages.length) keepStages(readStages().filter((y) => keep.some((x) => x.escrow === y.escrow) || !stages.some((x) => x.escrow === y.escrow)));
+  const xs = readExits(), left = [];
+  for (const x of xs) {
+    const bal = await escrowWei(x.escrow);
+    if (bal == null || bal > 0n || now() - (x.at || 0) < 900) left.push(x);
+    if (bal !== 0n && now() - (x.at || 0) >= 120) full.add(x.escrow);
+  }
+  keepExits(readExits().filter((y) => left.some((x) => x.escrow === y.escrow) || !xs.some((x) => x.escrow === y.escrow)));
+  const w = left.find((x) => full.has(x.escrow)) || keep.map(stageExit).find((x) => full.has(x.escrow));
   if (w) await chainTime();
   if (w && !S.busy && !S.note) say(exitLine(w), 'err', true);
 }
@@ -3033,7 +3072,7 @@ let lane = null, laneP = null, POOLASK = false;
 const pageWallet = () => (W.account && W.prov && !W.prov.isWalletConnect ? { uuid: W.uuid, address: W.account } : null);
 async function openLane() {
   try {
-    laneP ||= import('/swap/bitcoin.js?cb=3b4202af').then((mod) => (lane = mod.makeBitcoinLane({ host: $('#btc'), notify: (m) => live(m), wallet: pageWallet, onBridged: paintNudge, onView: changed, market: () => ({ perEth: S.px.perEth ?? null, ethUsd: S.px.ethUsd ?? null }), readMarket: () => readPrices(), from: moving() && S.pay === lc(R.TAC) ? 'tac' : 'teth' })));
+    laneP ||= import('/swap/bitcoin.js?cb=e0080266').then((mod) => (lane = mod.makeBitcoinLane({ host: $('#btc'), notify: (m) => live(m), wallet: pageWallet, onBridged: paintNudge, onView: changed, market: () => ({ perEth: S.px.perEth ?? null, ethUsd: S.px.ethUsd ?? null }), readMarket: () => readPrices(), from: moving() && S.pay === lc(R.TAC) ? 'tac' : 'teth' })));
     await laneP;
     if (POOLASK) { POOLASK = false; lane.view('pool'); }
     if (S.btc) await lane.show();
@@ -3067,7 +3106,7 @@ function paintAtomic() {
 }
 async function openAtomic() {
   try {
-    atomicP ||= Promise.all([import('/swap/atomic.js?cb=c2f7e339'), import('/btc/add-eth.js?cb=989b1293'), import('/btc/payout.js?cb=3b028d52')]).then(([mod, ae, po]) => (atomic = mod.makeAtomicLane({ host: $('#atomic'), notify: (m) => live(m), wallet: pageWallet, provider: () => (W.account && W.prov ? W.prov : null), getUx, onState: () => changed(), dir: ATOM.ask?.dir ,
+    atomicP ||= Promise.all([import('/swap/atomic.js?cb=2327e186'), import('/btc/add-eth.js?cb=5b59bf21'), import('/btc/payout.js?cb=3b028d52')]).then(([mod, ae, po]) => (atomic = mod.makeAtomicLane({ host: $('#atomic'), notify: (m) => live(m), wallet: pageWallet, provider: () => (W.account && W.prov ? W.prov : null), getUx, onState: () => changed(), dir: ATOM.ask?.dir ,
       shield: ae.makeAddEth({ getUx }), payout: po.makePayout({ getUx }),
       onNext: ({ act }) => { if (act === 'send') location.href = '/btc/?dir=e2b#mybtc'; else if (act === 'withdraw') location.href = '/btc/#myeth'; } })));
     await atomicP;

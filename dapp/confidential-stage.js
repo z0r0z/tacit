@@ -47,7 +47,23 @@ export function batchRecipe({ asset, wraps, rescue, deadline, nonce: n = nonce()
   };
 }
 
-export function makeConfidentialStage({ ux: t, now = () => Math.floor(Date.now() / 1000) }) {
+// A stage's recipe is kept in this browser from before it is sent until its activation is seen: the recipe's nonce and deadline cannot be
+// made again, and activateExit or (past the deadline) reclaimExit needs it exactly. The swap card reads this list (swap/card.js) and lets a
+// record go only once its escrow is read empty a day after it was made; nothing here trims it, so no record whose escrow may hold ETH is dropped.
+export const STAGES_KEY = 'tacit-stage-recipes-v1';
+// Where the browser blocks site data, reading localStorage itself throws: no store then, and keepStage refuses to send.
+const siteStore = () => { try { return globalThis.localStorage ?? null; } catch { return null; } };
+
+export function makeConfidentialStage({ ux: t, now = () => Math.floor(Date.now() / 1000), store = siteStore() }) {
+  const readStages = () => { try { return (JSON.parse(store?.getItem(STAGES_KEY) || '[]') || []).filter((x) => x?.recipe && /^0x[0-9a-f]{40}$/.test(x.escrow || '')); } catch { return []; } };
+  const writeStages = (xs) => { try { store.setItem(STAGES_KEY, JSON.stringify(xs)); return true; } catch { return false; } };
+  // Kept before anything is sent: a browser that cannot keep it sends nothing.
+  function keepStage(rec) {
+    const xs = [rec, ...readStages().filter((y) => y.escrow !== rec.escrow)];
+    if (!writeStages(xs) || !readStages().some((y) => y.escrow === rec.escrow)) throw new Error('This browser could not keep the stage’s recipe, so nothing was sent. Free some browser storage and try again.');
+  }
+  const markStage = (escrow, more) => writeStages(readStages().map((y) => (y.escrow === escrow ? { ...y, ...more } : y)));
+  const dropStage = (escrow) => writeStages(readStages().filter((y) => y.escrow !== escrow));
   const escrowOf = async (recipe) => {
     const r = String(await t.ethCall(t.cfg.router, t.router.escrowAddressForCalldata(recipe))).replace(/^0x/, '');
     const a = '0x' + r.slice(-40);
@@ -125,6 +141,8 @@ export function makeConfidentialStage({ ux: t, now = () => Math.floor(Date.now()
     const { spec, recipe, escrow, index, wei, depositId, change } = await buildStage({ note, walletPriv, amountWei, minFee, own });
     const w = { depositId };
     let jobId = null;
+    try { keepStage({ escrow, recipe, jobId: null, deposits: [{ index, wei: String(wei), depositId }], at: now() }); }
+    catch (e) { try { t.releaseWrapIndex?.({ walletPriv, ticker: 'cETH', index }); } catch { } throw e; }
     try {
       if (own) {
         onStep('prove');
@@ -139,11 +157,12 @@ export function makeConfidentialStage({ ux: t, now = () => Math.floor(Date.now()
         const sub = await t.relay.submitOp({ ...spec, exit: recipe }, { ...waitOpts, viaRelay: true });
         jobId = sub.jobId;
       }
+      markStage(escrow, { jobId });
       const st = await t.relay.waitForSettle(jobId, { ...waitOpts, viaRelay: true });
       onStep('activate', st.txHash);
       for (let i = 0; i < 60; i++) {
         const s = await t.relay.status(jobId).catch(() => null);
-        if (s?.activation === 'done' && s.activateTx) return { index, wei, depositId: w.depositId, settleTx: st.txHash || null, activateTx: s.activateTx, own, change };
+        if (s?.activation === 'done' && s.activateTx) { dropStage(escrow); return { index, wei, depositId: w.depositId, settleTx: st.txHash || null, activateTx: s.activateTx, own, change }; }
         if (s?.activation === 'failed') throw new Error(`The relay did not wrap the staged ETH (${s.activateError || 'no reason given'}).`);
         await (waitOpts.sleep || ((ms) => new Promise((r) => setTimeout(r, ms))))(5000);
       }
@@ -169,7 +188,7 @@ export function makeConfidentialStage({ ux: t, now = () => Math.floor(Date.now()
     const eth = lc(t.assetByTicker.cETH.assetId);
     if (notes.some((n) => lc(n.asset) !== eth)) throw new Error('stageNote: only tETH notes are staged');
     const floor = await stageFee('unwrap'), deposits = [];
-    let recipe = null, jobId = null;
+    let recipe = null, escrow = null, jobId = null;
     try {
       for (const note of notes) {
         const units = t.quoteUnwrapFee(BigInt(note.value), 'cETH', { minFee: floor }).net;
@@ -179,7 +198,7 @@ export function makeConfidentialStage({ ux: t, now = () => Math.floor(Date.now()
         deposits.push({ index, wei, depositId: w.depositId, commit: w.commit });
       }
       recipe = batchRecipe({ asset: eth, wraps: deposits, rescue: rescueKey(walletPriv).address, deadline: now() + STAGE_TTL });
-      const escrow = await escrowOf(recipe);
+      escrow = await escrowOf(recipe);
       const items = notes.map((note, i) => {
         const b = t.buildUnwrap({ note, walletPriv, recipient: escrow, feeOpts: { minFee: floor }, ttlSecs: 6 * 3600 });
         if (BigInt(note.value) - BigInt(b.op.fee) !== deposits[i].wei / E10 || lc(b.op.recipient) !== escrow) throw new Error('The stage did not come out as priced, so nothing was sent.');
@@ -188,10 +207,12 @@ export function makeConfidentialStage({ ux: t, now = () => Math.floor(Date.now()
       onStep('prove');
       const p = await prove(items);
       if (!p?.publicValues || !p?.proof) throw new Error('this machine’s prover returned no proof for the batch');
+      keepStage({ escrow, recipe, jobId: null, deposits: deposits.map(({ index, wei, depositId }) => ({ index, wei: String(wei), depositId })), at: now() });
       onStep('settle');
       const posted = await t.relay.postProof({ type: 'unwrap', publicValues: p.publicValues, proof: p.proof, memos: [], exit: recipe });
       if (!posted?.jobId) throw new Error(posted?.error || 'the relay would not take the batch');
       jobId = posted.jobId;
+      markStage(escrow, { jobId });
     } catch (e) {
       if (!jobId) for (const d of deposits) { try { t.releaseWrapIndex?.({ walletPriv, ticker: 'cETH', index: d.index }); } catch { } }
       throw e;
@@ -201,13 +222,13 @@ export function makeConfidentialStage({ ux: t, now = () => Math.floor(Date.now()
     onStep('activate', st.txHash);
     for (let i = 0; i < 60; i++) {
       const s = await t.relay.status(jobId).catch(() => null);
-      if (s?.activation === 'done' && s.activateTx) return { deposits: out, settleTx: st.txHash || null, activateTx: s.activateTx };
+      if (s?.activation === 'done' && s.activateTx) { dropStage(escrow); return { deposits: out, settleTx: st.txHash || null, activateTx: s.activateTx }; }
       if (s?.activation === 'failed' || !s?.activation) break;
       await (waitOpts.sleep || ((ms) => new Promise((r) => setTimeout(r, ms))))(5000);
     }
     // the relay did not run it: the holder's own account may, the recipe being on chain with the settle
-    if (activate) return { deposits: out, settleTx: st.txHash || null, activateTx: await activate(recipe) };
-    throw Object.assign(new Error('The relay has not wrapped the staged ETH yet.'), { stuck: { recipe, jobId, deposits: out } });
+    if (activate) { const activateTx = await activate(recipe); dropStage(escrow); return { deposits: out, settleTx: st.txHash || null, activateTx }; }
+    throw Object.assign(new Error('The relay has not wrapped the staged ETH yet.'), { stuck: { recipe, escrow, jobId, deposits: out } });
   }
 
   // Several whole notes staged with ONE proof and ONE transaction from the holder's own account: every note's unwrap pays one escrow, whose
@@ -305,5 +326,5 @@ export function makeConfidentialStage({ ux: t, now = () => Math.floor(Date.now()
     return part ? part.amount : null;
   }
 
-  return { stageFee, stageNeed, buildStage, stageNote, stageBatch, stageBatchSelf, staged, splitPending, proveSwap, stillFits, pressSwap, rescueKey, stageRecipe };
+  return { stageFee, stageNeed, buildStage, stageNote, stageBatch, stageBatchSelf, staged, splitPending, proveSwap, stillFits, pressSwap, rescueKey, stageRecipe, kept: readStages, forgetStage: dropStage };
 }

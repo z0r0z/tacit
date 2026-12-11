@@ -273,7 +273,7 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
   }
   const prover = { ms: null, ready: false, got: 0, total: 0, busy: false, since: 0 };
   const mods = () => (modsP ||= (async () => {
-    const [zkm, wm, gw, pm, pos] = await Promise.all([import('/evm-pool-zk.js'), import('/evm-pool-wallet.js?cb=581d7296'), import('/evm-pool-gateway.js'), import('/evm-pool-zk-prover.js?cb=00ff69c2'), import('/vendor/tacit-poseidon.min.js')]);
+    const [zkm, wm, gw, pm, pos] = await Promise.all([import('/evm-pool-zk.js'), import('/evm-pool-wallet.js?cb=74b9a785'), import('/evm-pool-gateway.js'), import('/evm-pool-zk-prover.js?cb=00ff69c2'), import('/vendor/tacit-poseidon.min.js')]);
     const PO = { 2: pos.poseidon2, 3: pos.poseidon3, 4: pos.poseidon4, 5: pos.poseidon5, 7: pos.poseidon7 };
     return { zk: zkm.makeEvmPoolZk({ poseidon: (xs) => PO[xs.length](xs) }), wm, gw, vkHash: pm.vkHash };
   })().catch((e) => { modsP = null; throw e; }));
@@ -531,7 +531,7 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
     if (lc(to) === lc(signer.address)) throw new Error('Send it to another address: the wallet that deposits would tie the two together.');
     if (lc(pay.token) === ZERO || lc(pay.token) === lc(token)) throw new Error('Pay with another token than the one it buys.');
     if (!/^0x[0-9a-fA-F]{40}$/.test(String(to || ''))) throw Object.assign(new Error('Add the address it goes to. Nothing was sent.'), { nothingSpent: true });
-    const w = await wallet(), back = lc(refund || (await w.refundBox()));
+    const w = await wallet(), back = lc(refund || (await w.intoRefundBox()));
     const least = depositFeeOf(await w.quote(BOX_GAS).catch(() => null));
     if (least == null) throw Object.assign(new Error('The pool’s keeper could not quote its fee right now. Nothing was sent. Try again in a moment.'), { nothingSpent: true });
     const fee = boxFeeOf(least), amount = BigInt(depositWei) + fee;
@@ -586,13 +586,15 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
   async function adopt({ swapWei, token, sym, dec, to = null, toName = null, hop = null, pay = null, feeWei, into = null }) {
     const swap = BigInt(swapWei), fee = BigInt(feeWei), unit = hop ? pay.sym : 'ETH';
     if (swap <= 0n) throw new Error('enter an amount');
-    if (into) { into = { ...into, refund: into.refund || (await tacitAccount()).acct.address }; to = into.refund; }
-    if (!/^0x[0-9a-fA-F]{40}$/.test(String(to))) throw new Error('Add the address it goes to.');
     if (into?.hop && !(into.hop.state?.pool && into.hop.state?.router)) throw new Error(`The private ${sym} pool is not open yet.`);
     if (into?.hop && into.hop.token && lc(into.hop.token) !== lc(token)) throw new Error(`The private ${sym} pool takes another token than ${sym}. Nothing was sent.`);
+    if (!into && !/^0x[0-9a-fA-F]{40}$/.test(String(to))) throw new Error('Add the address it goes to.');
     if (hop && !(hop.state?.pool && hop.state?.router)) throw new Error(`The private ${unit} pool is not open yet.`);
     const w = await wallet(hop), s = await w.sync();
     if (s.balance < swap + 2n * fee) throw new Error(`Your private ${unit} balance holds less than the swap and the relay’s fee. Nothing was sent.`);
+    // the box's refund: the receive box for deposit-box refunds of the pool it goes into, swept back into a note there (as startBoxed)
+    if (into) { into = { ...into, refund: into.refund || (await (await wallet(into.hop)).intoRefundBox()) }; to = into.refund; }
+    if (!/^0x[0-9a-fA-F]{40}$/.test(String(to))) throw new Error('Add the address it goes to.');
     const plan = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, at: Date.now(), key: await keyIdIfOpen(), held: true, swapWei: String(swap), extraWei: '0', depositWei: String(swap + 2n * fee),
       token: lc(token), sym, dec, to: lc(to), ...(toName ? { toName: String(toName) } : {}), dest: { kind: 'address' }, gasWei: '0',
       ...(hop ? { hop: { token: lc(hop.token), pool: hop.pool, router: hop.router, id: hop.id, from: hop.from || TOKEN_POOLS_FROM, sym: pay.sym, dec: pay.dec } } : {}),
@@ -605,7 +607,7 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
   }
   async function depositBoxFor({ into, floor, refund = null }) {
     if (!into?.hop?.state?.pool || !into.hop.state.router) throw new Error('The private pool is not open yet.');
-    const w = await wallet(into.hop), back = refund || (await tacitAccount()).acct.address;
+    const w = await wallet(into.hop), back = refund || (await w.intoRefundBox());
     const fee = BigInt((await w.quote(Number(HOP_GAS))).fee), amount = (BigInt(floor) * BOX_MARGIN) / 1000n;
     if (amount <= fee * 2n) throw new Error('Too small to go into that pool: its relay\u2019s fee takes too much of it. Nothing was sent.');
     return w.depositBox({ amount, fee, refund: back, deadline: secs() + 2 * DEADLINE_S });
@@ -615,7 +617,7 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
     if (!signer.address) throw new Error('Connect a wallet to swap from.');
     if (!into?.hop?.state?.pool || !into.hop.state.router) throw new Error('The private pool is not open yet.');
     if (into.hop.token && lc(into.hop.token) !== lc(token)) throw new Error('That private pool takes another token than this swap pays. Nothing was sent.');
-    const w = await wallet(into.hop), back = refund || (await tacitAccount()).acct.address;
+    const w = await wallet(into.hop), back = refund || (await w.intoRefundBox());
     onStep('reading the price again');
     const deadline = BigInt(secs() + DEADLINE_S);
     const route = (to) => (lc(token) === TAC ? rt.routeOutTac({ venues, amount: swap, to, slippageBps, deadline, gasPrice: gasNow?.() }) : rt.routeOut({ ethCall, token, amount: swap, to, slippageBps, deadline }));

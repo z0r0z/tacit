@@ -182,7 +182,8 @@ export function poolHistory(chainId, { now = () => Date.now() } = {}) {
 // again while the road rests. A job submitted twice is one job (its id is a hash of what it holds) and a vote sent twice is one vote, so a write the road dropped after the API had it is
 // safe to send again.
 const API_PATHS = [['GET', /^\/confidential\/(status|quote|relay|open|index|armed)$/], ['POST', /^\/confidential\/(submit|landed|arm|cancel)$/], ['POST', /^\/prover\/pool\/hold$/], ['POST', /^\/shop\/order$/], ['GET', /^\/prover\/board$/], ['POST', /^\/take-presig$/],
-  ['POST', /^\/governance\/(proposal\/[0-9a-f]{64}\/vote|proposals)$/]];
+  ['POST', /^\/governance\/(proposal\/[0-9a-f]{64}\/vote|proposals)$/], ['POST', /^\/prover\/pool\/request$/], ['GET', /^\/prover\/pool\/result$/],
+  ['GET', /^\/crossout\/(relay|minted)$/], ['POST', /^\/crossout\/relay$/], ['GET', /^\/reflection\/eth-state\/covers$/]];
 export const API_DIRECT_ASK = 'The private route to the relay is not answering. Send this request to the relay directly? The relay will see your IP address.';
 export const API_DIRECT_NO = 'The private route to the relay is not answering, so nothing was sent. Try again in a minute.';
 // the gateway's answer for a path it does not carry (worker-relay/src/lib/evm-pool-keeper-sealed.js): the request did not reach the API

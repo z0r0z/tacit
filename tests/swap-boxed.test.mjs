@@ -79,7 +79,7 @@ function setup({ fee = 1000n, depositFee: own = null, leaves = 10, found = true,
   const pool = {
     quote: async (gas) => { M.quotes.push(gas); if (M.quoteError) throw new Error('internal error'); return { fee: String(fee), ...(own != null ? { depositFee: String(own) } : {}) }; },
     sync: async () => { M.syncs++; if (M.failSyncAfter != null && M.syncs > M.failSyncAfter) throw new Error('request rejected by the node'); return { leaves: M.leaves, balance: 0n, notes: M.notes.length }; },
-    refundBox: async () => REFUND_BOX,
+    intoRefundBox: async () => REFUND_BOX,
     notes: () => M.notes,
     depositBox: async (a) => { M.boxes.push(a); return { box: BOX, amount: a.amount, value: a.amount - a.fee, deadline: a.deadline, intent: { amount: String(a.amount), refund: a.refund, deadline: String(a.deadline) } }; },
   };
@@ -269,10 +269,10 @@ test('a relayed start pays an address: no address, or a private destination with
   assert.strictEqual(L.plans().length, 0, 'no plan');
 });
 
-test('the refund is a fresh receive box of the key by default, in lower case, and what is given is used as it is', async () => {
+test('the refund is the key\'s receive box for deposit-box refunds by default, in lower case, and what is given is used as it is', async () => {
   const { L, M, complete } = setup();
   await L.startBoxed({ ...base, refund: undefined, pollMs: 5, fund: async () => { complete(base.depositWei); return HASH; } });
-  assert.strictEqual(M.boxes[0].refund, REFUND_BOX.toLowerCase(), 'not a stable address of the key: the intent is public once the box is completed');
+  assert.strictEqual(M.boxes[0].refund, REFUND_BOX.toLowerCase(), 'the fixed refund box a wallet restored from the key alone watches');
   const { L: L2, M: M2, complete: c2 } = setup();
   await L2.startBoxed({ ...base, refund: REFUND, pollMs: 5, fund: async () => { c2(base.depositWei); return HASH; } });
   assert.strictEqual(M2.boxes[0].refund, REFUND);
@@ -312,7 +312,7 @@ test('a deposit that lands after a check found nothing is found by the next one,
 });
 
 test('a plan whose browser cannot keep it stops a relayed start before a box is made or anything is sold', async () => {
-  const M = { boxes: [] }, pool = { quote: async () => ({ fee: '1000' }), sync: async () => ({ leaves: 10 }), refundBox: async () => REFUND_BOX, notes: () => [], depositBox: async (a) => { M.boxes.push(a); return { box: BOX }; } };
+  const M = { boxes: [] }, pool = { quote: async () => ({ fee: '1000' }), sync: async () => ({ leaves: 10 }), intoRefundBox: async () => REFUND_BOX, notes: () => [], depositBox: async (a) => { M.boxes.push(a); return { box: BOX }; } };
   const L = makeLater({ keyHex: async () => { throw new Error('the key is not needed'); }, signer: { address: PAYER }, ethCall: async () => '0x', store: { getItem: () => null, setItem: () => { throw new Error('QuotaExceededError'); } }, walletOf: async () => pool, chain: { chainId: 1, rpc: ['http://127.0.0.1:1'] } });
   let sold = false;
   await assert.rejects(L.startBoxed({ ...base, fund: async () => { sold = true; return HASH; } }), /could not keep the swap’s plan, so nothing was sent/);

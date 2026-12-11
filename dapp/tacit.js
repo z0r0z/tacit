@@ -16362,6 +16362,16 @@ function addBridgedAsset({ assetId, ticker, capRaw, minRaw = 0n, dec = 8 }) {
   }
   return true;
 }
+// The bridge's calls to the relay also run from background ticks (the page's refresh, the confidential pool tab's), so they take a routed fetch that never asks to send
+// direct: a write the road cannot carry fails quietly and is asked again on a later step, or the page sends its own Bitcoin step. The route is awaited before the first call;
+// when its module does not load, a read is a plain fetch, as the page's other reads are then, and a write is not sent.
+let _crossoutQuiet = null;
+const _crossoutFetch = async (u, i = {}) => {
+  const f = await (_crossoutQuiet ||= import('./private-route.js').then((m) => m.apiFetch({ ask: async () => false }), () => { _crossoutQuiet = null; return null; }));
+  if (f) return f(u, i);
+  if (String(i.method || 'GET').toUpperCase() !== 'GET') throw new Error('crossout-ux: the private route did not load, so nothing was sent');
+  return fetch(u, i);
+};
 function _crossoutUxSingleton() {
   const net = NET.name;
   if (_crossoutUx && _crossoutUxNet === net) return _crossoutUx;
@@ -16370,7 +16380,7 @@ function _crossoutUxSingleton() {
   const cEth = poolUx.assetByTicker && poolUx.assetByTicker.cETH;
   const tethId = cEth && cEth.assetId && cEth.bitcoinLink && String(cEth.assetId).toLowerCase() === String(cEth.bitcoinLink).toLowerCase() ? cEth.assetId : null;
   return (_crossoutUx = makeCrossoutUx({
-    network: net, hrp: NET.hrp, workerBase: WORKER_BASE, secp, hmac, sha256,
+    network: net, hrp: NET.hrp, workerBase: WORKER_BASE, fetchImpl: _crossoutFetch, secp, hmac, sha256,
     crossOut: poolUx.crossOut, pool: poolUx.pool, rpc: poolUx.rpc, evmLog: poolUx.evmLog, poolAddress: poolUx.cfg && poolUx.cfg.pool,
     deployBlock: Number((poolUx.cfg && poolUx.cfg.deployBlock) || 0),
     tacAssetId: '0x' + CANONICAL_TAC_ASSET_ID_HEX,
@@ -36099,129 +36109,6 @@ async function ceremonyContributeInBrowser(headZkeyBytes, contributorName, entro
   return { newZkey: newKey.data, contributionHash: contributionHashHex };
 }
 
-async function _ammDirectPinToPinata(circuitHash, bytes, filename, onProgress) {
-  const tokResp = await fetch(`${WORKER_BASE}/ceremony/${circuitHash}/upload-token`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: '{}',
-  });
-  if (!tokResp.ok) {
-    let detail = '';
-    try { detail = (await tokResp.json())?.error || ''; } catch {}
-    throw new Error(`upload-token HTTP ${tokResp.status}${detail ? ': ' + detail : ''}`);
-  }
-  const tok = await tokResp.json();
-  if (!tok?.upload_url) throw new Error('upload-token returned no upload_url');
-  const uploadName = tok.filename || filename;
-  const PINATA_TUS_THRESHOLD = 94_371_840;
-  if (bytes.length > PINATA_TUS_THRESHOLD) {
-    return await _ammPinataTusUpload(tok.upload_url, bytes, uploadName, onProgress);
-  }
-  return await _ammPinataSimpleUpload(tok.upload_url, bytes, uploadName, onProgress);
-}
-
-function _ammPinataSimpleUpload(uploadUrl, bytes, filename, onProgress) {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', uploadUrl);
-    xhr.timeout = 600_000;
-    xhr.upload.onprogress = (ev) => {
-      if (ev.lengthComputable && typeof onProgress === 'function') {
-        try { onProgress(ev.loaded, ev.total); } catch {}
-      }
-    };
-    xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        let parsed = null;
-        try { parsed = JSON.parse(xhr.responseText); } catch {}
-        const cid = parsed?.data?.cid || parsed?.cid || parsed?.IpfsHash;
-        if (cid) resolve(String(cid));
-        else reject(new Error('pinata returned no cid: ' + xhr.responseText.slice(0, 200)));
-      } else {
-        reject(new Error(`pinata HTTP ${xhr.status}: ${xhr.responseText.slice(0, 200)}`));
-      }
-    };
-    xhr.onerror = () => reject(new Error(`pinata upload network error (readyState=${xhr.readyState}, status=${xhr.status || 0})`));
-    xhr.ontimeout = () => reject(new Error('pinata upload timeout (10 min)'));
-    xhr.onabort = () => reject(new Error('pinata upload aborted'));
-    const fd = new FormData();
-    fd.append('file', new Blob([bytes], { type: 'application/octet-stream' }), filename);
-    fd.append('network', 'public');
-    fd.append('name', filename);
-    xhr.send(fd);
-  });
-}
-
-async function _ammPinataTusUpload(uploadUrl, bytes, filename, onProgress) {
-  const _b64 = (s) => {
-    try { return btoa(s); }
-    catch { return btoa(unescape(encodeURIComponent(s))); }
-  };
-  const metadata = [
-    `filename ${_b64(filename)}`,
-    `filetype ${_b64('application/octet-stream')}`,
-    `network ${_b64('public')}`,
-    `name ${_b64(filename)}`,
-  ].join(',');
-  const initResp = await fetch(uploadUrl, {
-    method: 'POST',
-    headers: {
-      'Upload-Length': String(bytes.length),
-      'Upload-Metadata': metadata,
-    },
-  });
-  if (!initResp.ok && initResp.status !== 201) {
-    const txt = await initResp.text().catch(() => '');
-    throw new Error(`pinata tus init HTTP ${initResp.status}: ${txt.slice(0, 200)}`);
-  }
-  const chunkUrl = initResp.headers.get('Location') || initResp.headers.get('location');
-  if (!chunkUrl) throw new Error('pinata tus init returned no Location header');
-  const CHUNK = 50 * 1024 * 1024;
-  let offset = 0;
-  let lastBody = '';
-  let lastCid = '';
-  while (offset < bytes.length) {
-    const end = Math.min(offset + CHUNK, bytes.length);
-    const chunk = bytes.subarray(offset, end);
-    const baseOffset = offset;
-    const resp = await new Promise((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open('PATCH', chunkUrl);
-      xhr.setRequestHeader('Content-Type', 'application/offset+octet-stream');
-      xhr.setRequestHeader('Upload-Offset', String(baseOffset));
-      xhr.timeout = 600_000;
-      xhr.upload.onprogress = (ev) => {
-        if (ev.lengthComputable && typeof onProgress === 'function') {
-          try { onProgress(baseOffset + ev.loaded, bytes.length); } catch {}
-        }
-      };
-      xhr.onload = () => resolve({
-        status: xhr.status,
-        body: xhr.responseText,
-        uploadCid: xhr.getResponseHeader('Upload-Cid') || xhr.getResponseHeader('upload-cid') || '',
-      });
-      xhr.onerror = () => reject(new Error(`pinata tus PATCH network error (readyState=${xhr.readyState}, status=${xhr.status || 0})`));
-      xhr.ontimeout = () => reject(new Error('pinata tus PATCH timeout (10 min)'));
-      xhr.onabort = () => reject(new Error('pinata tus PATCH aborted'));
-      xhr.send(chunk);
-    });
-    if (resp.status < 200 || resp.status >= 300) {
-      throw new Error(`pinata tus PATCH HTTP ${resp.status}: ${resp.body.slice(0, 200)}`);
-    }
-    offset = end;
-    lastBody = resp.body || lastBody;
-    if (resp.uploadCid) lastCid = resp.uploadCid;
-  }
-  let cid = lastCid;
-  if (!cid) {
-    let parsed = null;
-    try { parsed = JSON.parse(lastBody); } catch {}
-    cid = parsed?.data?.cid || parsed?.cid;
-  }
-  if (!cid) throw new Error('pinata tus completed but no Upload-Cid header (and no body cid): ' + lastBody.slice(0, 200));
-  return String(cid);
-}
-
 let _ammQueueToken = '';
 const _CEREMONY_RESERVE_DOMAIN = new TextEncoder().encode('tacit-ceremony-reserve-v1');
 let _ceremonySignerPriv = null;
@@ -36305,7 +36192,6 @@ async function _ammReleaseReservation(circuitHash, _unusedPubkey) {
 async function ceremonyContributeAmm({
   circuitHash, contributorName = 'anonymous', contributorPubkeyHex = null,
   eligibilityProofBytes = null, onProgress = null, expectedPtau = TACIT_AMM_PTAU_SHA256,
-  directPinThreshold = 16 * 1024 * 1024,
 }) {
   if (!/^[0-9a-f]{64}$/.test(String(circuitHash || ''))) {
     throw new Error('circuitHash must be 64 hex chars');
@@ -36426,41 +36312,13 @@ async function ceremonyContributeAmm({
 
   _emitMem('post-mix');
   _emit('upload', { bytes: mixed.newZkey.length });
-  let prePinnedCid = null;
-  if (mixed.newZkey.length > directPinThreshold) {
-    const DIRECT_MAX_ATTEMPTS = 3;
-    for (let dpAttempt = 1; dpAttempt <= DIRECT_MAX_ATTEMPTS && !prePinnedCid; dpAttempt++) {
-      try {
-        _emit('upload-retry', { attempt: 0, wait: 0, reason: dpAttempt === 1
-          ? 'large zkey — uploading directly to Pinata'
-          : `direct-pinata retry ${dpAttempt}/${DIRECT_MAX_ATTEMPTS}` });
-        prePinnedCid = await _ammDirectPinToPinata(
-          circuitHash,
-          mixed.newZkey,
-          `circuit_${circuitHash.slice(0, 8)}_contribution.zkey`,
-          (done, total) => _emit('upload-bytes', { done, total }),
-        );
-      } catch (e) {
-        if (dpAttempt < DIRECT_MAX_ATTEMPTS) {
-          const wait = 1500 * dpAttempt;
-          _emit('upload-retry', { attempt: dpAttempt, wait, reason: 'direct-pinata error (' + (e?.message || e) + ') — retrying' });
-          await new Promise(r => setTimeout(r, wait));
-        } else {
-          _emit('upload-retry', { attempt: 0, wait: 0, reason: 'direct-pinata exhausted (' + (e?.message || e) + ')' });
-        }
-      }
-    }
-    if (!prePinnedCid && mixed.newZkey.length > 100 * 1024 * 1024) {
-      throw new Error('Direct-Pinata upload failed and the file is too large for the worker relay path. Try refreshing and contributing again, or ask in support.');
-    }
+  // The contribution upload carries the zkey in the request body, which tops out at 100 MB.
+  if (mixed.newZkey.length > 100 * 1024 * 1024) {
+    throw new Error('This circuit\'s zkey is over 100 MB, more than a contribution upload can carry. Large uploads are not available for this ceremony.');
   }
   const buildForm = (prevCid) => {
     const fd = new FormData();
-    if (prePinnedCid) {
-      fd.append('zkey_cid', prePinnedCid);
-    } else {
-      fd.append('zkey', new Blob([mixed.newZkey], { type: 'application/octet-stream' }), 'amm_contributed.zkey');
-    }
+    fd.append('zkey', new Blob([mixed.newZkey], { type: 'application/octet-stream' }), 'amm_contributed.zkey');
     fd.append('contributor_name', String(contributorName || 'anonymous').slice(0, 64));
     if (contributorPubkeyHex && /^0[23][0-9a-f]{64}$/.test(contributorPubkeyHex.toLowerCase())) {
       fd.append('contributor_pubkey', contributorPubkeyHex.toLowerCase());
@@ -36478,12 +36336,11 @@ async function ceremonyContributeAmm({
     xhr.open('POST', `${WORKER_BASE}/ceremony/${circuitHash}/contribute${_ammQueueToken ? `?queue_token=${encodeURIComponent(_ammQueueToken)}` : ''}`);
     xhr.timeout = 180_000;
     xhr.upload.onprogress = (ev) => {
-      if (prePinnedCid) return;
       if (ev.lengthComputable) _emit('upload-bytes', { done: ev.loaded, total: ev.total });
     };
     xhr.onload = () => resolve({ status: xhr.status, body: xhr.responseText });
     xhr.onerror = () => reject(new Error(`upload network error (readyState=${xhr.readyState}, status=${xhr.status || 0})`));
-    xhr.ontimeout = () => reject(new Error('upload timeout (180s) — Cloudflare worker likely killed mid-Pinata pin'));
+    xhr.ontimeout = () => reject(new Error('upload timeout (180s) — Cloudflare worker likely killed mid-pin'));
     xhr.onabort = () => reject(new Error('upload aborted'));
     xhr.send(fd);
   });
@@ -37289,7 +37146,7 @@ async function _submitAmmCeremonyContribution() {
     if (isSwapBatch && isNetworkish) {
       const rotateHint = document.createElement('div');
       rotateHint.style.cssText = 'margin-top:10px;padding:10px 12px;border:1px solid var(--ink-faint);background:var(--bg-warm);font-family:var(--serif);font-style:italic;font-size:12px;line-height:1.5;color:var(--ink);';
-      rotateHint.innerHTML = '<strong style="font-style:normal;font-family:var(--mono);font-size:11px;text-transform:uppercase;letter-spacing:0.06em;">tip · try a lighter circuit</strong><br>swap_batch zkey is 91 MB and stresses Cloudflare\'s upload-to-Pinata leg. The lp_add (3 MB) and lp_remove (6 MB) circuits complete in &lt;30 seconds and rarely hit network timeouts. Your entropy still strengthens the ceremony — every circuit needs contributors.';
+      rotateHint.innerHTML = '<strong style="font-style:normal;font-family:var(--mono);font-size:11px;text-transform:uppercase;letter-spacing:0.06em;">tip · try a lighter circuit</strong><br>swap_batch zkey is 91 MB and stresses Cloudflare\'s upload-to-IPFS leg. The lp_add (3 MB) and lp_remove (6 MB) circuits complete in &lt;30 seconds and rarely hit network timeouts. Your entropy still strengthens the ceremony — every circuit needs contributors.';
       const rotateBtn = document.createElement('button');
       rotateBtn.type = 'button';
       rotateBtn.textContent = 'try lp_add (lightest)';
@@ -37913,7 +37770,6 @@ async function _submitEvmPoolCeremonyContributionInner() {
       contributorPubkeyHex,
       eligibilityProofBytes,
       expectedPtau: C.ptauSha256,
-      directPinThreshold: Infinity,
       onProgress: (phase, info) => {
         if (phase === 'refresh') { setPhase('Preparing', 'reading the ceremony state', 2); log('  reading the ceremony state…'); }
         else if (phase === 'reserve-wait') {
@@ -38347,7 +38203,7 @@ async function ceremonyInit() {
   const circuitHash = Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, '0')).join('');
 
   const initiator = (nameEl?.value || 'anonymous').slice(0, 64);
-  if (!confirm(`Initialize ceremony for circuit ${circuitHash.slice(0, 16)}…?\n\nThis pins all three files (~15 MB total) to IPFS via Pinata and registers the ceremony at this hash. First-write-wins per circuit_hash.`)) return;
+  if (!confirm(`Initialize ceremony for circuit ${circuitHash.slice(0, 16)}…?\n\nThis pins all three files (~15 MB total) to IPFS via Filebase and registers the ceremony at this hash. First-write-wins per circuit_hash.`)) return;
 
   initBtn.disabled = true;
   const origText = initBtn.textContent;
@@ -45288,7 +45144,7 @@ async function _pinDropSnapshot() {
     body: JSON.stringify(blob),
   });
   if (resp.status === 404) {
-    throw new Error('worker is out of date — /pin-airdrop-snapshot endpoint missing. Update worker/src/index.js + redeploy, or paste the snapshot JSON manually into Pinata.');
+    throw new Error('worker is out of date — /pin-airdrop-snapshot endpoint missing. Update worker/src/index.js + redeploy, or pin the snapshot JSON to IPFS manually (e.g. on Filebase).');
   }
   if (!resp.ok) throw new Error(`pin-airdrop-snapshot failed: ${resp.status} ${await resp.text().catch(() => '')}`);
   const j = await resp.json();
@@ -46468,7 +46324,7 @@ function setupDropsForm() {
       setStatus(`✓ snapshot built · ${_dropBuilt.commit.count} unique recipients · root ${shorten(bytesToHex(_dropBuilt.commit.root), 12)}`, 'var(--green)');
 
       btn.textContent = '2/3 · pinning to IPFS…';
-      setStatus(`✓ snapshot built · ${_dropBuilt.commit.count} recipients<br>Uploading snapshot to IPFS (Pinata)…`);
+      setStatus(`✓ snapshot built · ${_dropBuilt.commit.count} recipients<br>Uploading snapshot to IPFS…`);
       const cid = await _pinDropSnapshot();
       const bareCid = cid.replace(/^ipfs:\/\//, '');
       const out = $('#drop-save-out');
