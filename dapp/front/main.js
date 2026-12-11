@@ -6595,6 +6595,19 @@ const BTC = { mode: 'send', asset: 'btc', pub: null, at: 0, loading: null, err: 
 const SPENT = new Set(), SPENT_LAST = new Map(), UNSPENT_AT = new Map();
 const SATS_DUST = 546n, ASSET_SEND_SATS = 3000n, TAC_BTC_ID = CHAIN_ASSETS.tac.id, TETH_BTC_ID = CHAIN_ASSETS.teth.id;
 const BTC_TOKENS = Object.fromEntries(BTC_NOTE_ASSETS.map((a) => [a.id, a.ticker]));
+// A pool exit to the key's own address whose opening this browser does not hold (taken out in another browser, or the site's storage
+// cleared) is a ghost: the scan holds it apart and counts it nowhere, so the home balance reads 0 for it. The pool panel recovers its
+// opening from the pool seed (recoverExitOpenings), but only when the panel is opened. The home read asks it once per key and set of
+// ghosts; a recovered exit reads the balance again through the panel's changed('bitcoin').
+const GHOSTS_ASKED = new Set();
+function recoverGhostExits(tacH, pub) {
+  const ghosts = (tacH?.ghosts || []).map((g) => `${g.utxo?.txid}:${g.utxo?.vout}`).sort();
+  if (!ghosts.length) return null;
+  const k = `${pub}|${ghosts.join(',')}`;
+  if (GHOSTS_ASKED.has(k)) return null;
+  GHOSTS_ASKED.add(k);
+  return tacPool().then((api) => (S.key?.pubHex === pub ? api.refresh() : null)).catch(() => {});
+}
 function loadBtc(force = false) {
   if (!S.key) return Promise.resolve();
   if (BTC.loading) return force ? BTC.loading.catch(() => {}).then(() => loadBtc(true)) : BTC.loading;
@@ -6625,6 +6638,7 @@ function loadBtc(force = false) {
     if (!live()) return;
     Object.assign(BTC, { held, unread, arriving, got: Math.max(BTC.got, 2) });
     drawn(true);
+    recoverGhostExits(tacH, pub);
     BTC.reread = unread + arriving > 0 ? (BTC.reread || 0) + 1 : 0;
     if (BTC.reread && BTC.reread <= 3) setTimeout(() => { if (live() && !BTC.loading) loadBtc(true).then(dashSoon, dashSoon); }, 10e3 * 2 ** (BTC.reread - 1));
     const unnamed = held.filter((x) => !x.known && !XT.ids.has(`0x${x.id}`)).map((x) => `0x${x.id}`);
