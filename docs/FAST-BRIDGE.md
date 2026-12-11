@@ -268,7 +268,8 @@ kept on top of its fee. A provider that takes any TAC (`anyTac`) needs none, and
 - **Provider setting.** In the `/fast/` provider panel, with "Take TAC that came out of the shielded pool" switched off, an "Extra fee for them, %" field appears (0.01 to 50, two places; blank keeps refusing). It is kept for the key and sent with the start, and the ad and `/info` then carry `lineageBps`. The LP daemon takes any TAC and has no such switch, so it needs none.
 - **Not done.** The Bridge tab's use of a lineage quote
   (`dapp/fast/route.js` still says "the providers online do not take this note's history"), and what a provider does with the notes it then holds (they can
-  only be traded on Bitcoin: the notes buyer, or its own book).
+  only be traded on Bitcoin: the notes buyer, or its own book; `tools/fastbridge-lp-stuck-sell.mjs` lists them on the book at a floor and buys back
+  TAC the bridge can carry with what they fetch, [docs/STUCK-TAC-SELL.md](STUCK-TAC-SELL.md)).
 
 ## Known limits
 
