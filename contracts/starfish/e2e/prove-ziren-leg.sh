@@ -12,6 +12,8 @@
 # it on the streaming verifier (ziren-calls.py: begin, then each step), which the leader sends itself (ZIREN_LAND=builtin). Nothing is
 # written to <out> or <out>.calls unless every step passed.
 #
+# This is the 2026-12-07 leg, on Ziren main d991994c. The recursion leg V2 launched with is prove-ziren-rec-leg.sh, on the Ziren fork.
+#
 # From the environment:
 #   ZSHRINK          the compact-shrink binary (zshrink-main.rs with zshrink-Cargo.toml, built against Ziren main)
 #   EXPORT_FIXTURE   OPSuccinct's export_fixture, built with `--features machine` from the checkout below

@@ -1,3 +1,5 @@
+# For the 2026-12-07 run on Ziren main (zshrink-main.rs, prove-ziren-leg.sh), so it names ProjectZKM main d991994c. The launch route's shrink
+# binaries come from the Ziren fork instead (zk/build-zk-fork.sh; prove-ziren-rec-leg.sh's ZK_P2_WRAP and ZK_REC_LEG): see README.md.
 [package]
 name = "zshrink"
 version = "0.1.0"

@@ -63,7 +63,11 @@ that enforces the 16,777,216-gas transaction cap:
 2. `setup4.sh` then `sp1-praxis.sh` / `sp1-praxis2.sh` (second box, 64 cores, which reaches IPFS): SP1's v6.1.0 Groth16 files with
    the proving and verifying keys swapped for the Tacit Praxis ceremony's sealed ones (`SP1_GROTH16_CIRCUIT_PATH`), the same block
    proven in 229 s and checked against the Praxis verifying key (`SP1_GROTH16_VK`); the proof names the key's hash, `0x37a97008`.
-   Its public values equal the Ziren run's byte for byte.
+   Its public values equal the Ziren run's byte for byte. The swapped folder must hold the marker file `.complete` (`sp1-praxis.sh`
+   makes it): SP1 6.10 (`sp1-prover`'s `build.rs`, `circuit_artifacts_installed`) reads a circuit folder without it as an unfinished
+   download, fetches Succinct's files and deletes the folder to move them in, so the proof would come out under Succinct's key.
+   `setup4.sh` fetches both file sets by their pinned size and sha256, takes up a dropped transfer where the server allows it, and
+   falls back from `ipfs.filebase.io` to `gateway.pinata.cloud` (`IPFS_GATEWAYS`).
 3. `e2e-v2.sh` (first box): the two-step verifier deployed (37 kernels; 132.2M gas of deployment over many transactions),
    `begin` then `finish` settle the proof, the chain deployed with `SP1_KEY=praxis`, and the block landed with `ZIREN_TWO_STEP=true`.
 
@@ -102,7 +106,35 @@ The 602-mutant suite gives the same verdict through the three transactions as th
 step order (a tampered byte in every state region, a state at another index, reordered or altered chunks, a step skipped, replays,
 a step without `begin`, `begin` with another digest) are refused.
 
+## The launch legs, and the Ziren each one builds against
+
+Three Ziren pins sit in this folder. Only the last is the one V2 launched with (`docs/V2-README.md` section 5.4):
+
+| Files | Ziren | What it is |
+| --- | --- | --- |
+| `ziren-main-cargo.diff`, `ziren-main-port.diff`, `zmain-setup.sh`, `zshrink-main.rs` with `zshrink-Cargo.toml`, `prove-ziren-leg.sh` | ProjectZKM main `d991994c` | the 2026-12-07 run on Ziren main, kept as the record of it (its Poseidon2 is the 30-round `RC_16_30`) |
+| `zk/build-zk-fork.sh`, `prove-ziren-zk-leg.sh` | `z0r0z/Ziren` at `programs/pins.json` `ziren_zk.commit` (`df22272f`) | the direct route, not used at launch |
+| `prove-ziren-rec-leg.sh` | the same fork commit, for `ZK_P2_WRAP`, `ZK_REC_LEG` and `EXPORT_FIXTURE` | the recursion route; the leader's `PROVER_ZIREN` runs it |
+
+The fork's Poseidon2 has 38 rounds (`RC_16_38` in `zkm-primitives`); main has `RC_16_30` and no `RC_16_38`.
+
+**The generator for `prove-ziren-rec-leg.sh`** (`OPSUCCINCT`, and `EXPORT_FIXTURE` built from it) is `z0r0z/OPSuccinct`, branch
+`tune-first-fold`. Its first commit, `874ae63`, is by its own message `f7fcb14` plus the Ziren-main port diffs, so `ziren-main-cargo.diff` and
+`ziren-main-port.diff` are not applied again. Its `Cargo.toml` still names the six `zkm-*` crates at ProjectZKM main `d991994c`, and since `b7cf99d`
+`crates/ziren-shrink-export/src/machine.rs` writes `zkm_primitives::RC_16_38`, which main does not have, so `export_fixture` does not
+compile as checked out. Point the six dependencies at the fork commit first (the pin is `programs/pins.json` `ziren_zk.commit`):
+
+    sed -i 's#https://github.com/ProjectZKM/Ziren.git", rev = "d991994cb289fa335270f2b8f214132ddc1bc5f8"#https://github.com/z0r0z/Ziren.git", rev = "df22272f0501ff5e83c33a3bcafbd308f2cea8c8"#' Cargo.toml
+    cargo build --release -p ziren-shrink-export --features machine --example export_fixture    # toolchain nightly-2026-09-17
+
+Checked on 2026-12-12 from `tune-first-fold` at `49c8fdf9d`, the commit the deployed entry's build record names: with those six lines
+changed it builds in 1 m 47 s (`Cargo.lock` is rewritten for those packages) and `export_fixture` prints its usage; unchanged, the build
+stops with `machine.rs:299: cannot find value RC_16_38 in crate zkm_primitives`. Not checked here: that the machine it exports is the
+deployed verifier's (step 6 of the script checks that on every block).
+
 ## The leader's provers
+
+At launch `PROVER_ZIREN` runs `prove-ziren-rec-leg.sh` (the section above); the Ziren command shown below is the 2026-12-07 plain leg.
 
 The v2 leader (`starfish-leader/`) proves each block with two commands, one a leg, which it runs with `sh -c` and fills in with the
 block's input file (`{input}`, the block program's `BlockIn` bytes), where to answer (`{out}`) and the block's public values
@@ -116,7 +148,7 @@ sends itself before `land` (`ZIREN_LAND=builtin`). On the proving machine:
   build's `native.json`), and `ziren-calls.py` writes the calls: `begin(packet, digest)` and then each `step`, every one of them one
   public-mempool transaction. Its settings (`ZSHRINK`, `EXPORT_FIXTURE`, `OPSUCCINCT`, `ZIREN_BUILD`, `PYTHON`) are in its header.
 - `prove-sp1-leg.sh {input} {out} {publicValues}`: `sp1-block/host`'s `prove_input` proves the block for Ethereum (Groth16) under the
-  Tacit Praxis ceremony's key (`SP1_GROTH16_CIRCUIT_PATH`, made by `setup4.sh`), checks the proof against that key (`SP1_GROTH16_VK`)
+  Tacit Praxis ceremony's key (`SP1_GROTH16_CIRCUIT_PATH`: `setup4.sh` fetches the files and `sp1-praxis.sh` builds the folder, with its `.complete` marker), checks the proof against that key (`SP1_GROTH16_VK`)
   and writes it as the chain's SP1 verifier takes it.
 - `remote-leg.sh <ssh destination> <leg script> {input} {out} {publicValues}` runs either from the leader's machine on a prover over
   SSH (`SSH_PORT`, `SSH_KEY`, and `REMOTE_ENV` for a settings file there to source first), copying the input there and the answer back.

@@ -5,11 +5,17 @@ set -e
 . $HOME/.cargo/env
 export PATH=/usr/local/go/bin:$HOME/.sp1/bin:$PATH
 S=/root/.sp1/circuits/groth16/v6.1.0; P=/root/praxis-circuits/v6.1.0
+# The marker file `.complete`: SP1 6.10 (sp1-prover's build.rs, circuit_artifacts_installed) reads a circuit folder as installed only if it holds
+# one. Without it SP1 fetches Succinct's files (6 GB) and, once they are in, deletes the folder to move them in: the Praxis keys are gone and the
+# proof is under Succinct's key (prove_input stops it as Groth16VkeyHashMismatch, after the download). So $P gets its own marker below, made by
+# name, and not the copy of $S's that the `ls -A` of the loop happens to pick up because of its leading dot.
 if [ ! -f $S/.complete ]; then mkdir -p $S && tar xzf /root/sp1dl/groth16.tar.gz -C $S && touch $S/.complete; fi
 ls $S | head -20
 rm -rf /root/praxis-circuits && mkdir -p $P
-for f in $(ls -A $S); do [ "$f" = groth16_pk.bin ] || [ "$f" = groth16_vk.bin ] || ln $S/$f $P/$f; done
+for f in $(ls -A $S); do [ "$f" = groth16_pk.bin ] || [ "$f" = groth16_vk.bin ] || [ "$f" = .complete ] || ln $S/$f $P/$f; done
 ln /root/praxis-key/groth16_pk.bin $P/groth16_pk.bin && cp /root/praxis_groth16_vk.bin $P/groth16_vk.bin
+touch $P/.complete
+[ -f $P/.complete ] && [ -f $P/groth16_pk.bin ] && [ -f $P/groth16_vk.bin ] || { echo "sp1-praxis: $P is not a finished circuit folder" >&2; exit 1; }
 sha256sum $P/groth16_pk.bin $P/groth16_vk.bin $S/groth16_vk.bin | cut -c1-16
 rm -rf /root/w4 && mkdir -p /root/w4/starfish && tar xzf /root/zmain2.tgz -C /root/w4/starfish && find /root/w4 -type f -exec touch {} +
 mkdir -p /root/w4/probe && cd /root/w4/starfish/sp1-block/host

@@ -16,6 +16,10 @@
 # ZIREN_COMPRESSED, ZIREN_LEG_WORK, KEEP (see prove-ziren-leg.sh and prove-ziren-zk-leg.sh), and ZK_REC_SERVE: the spool of a
 # running `$ZK_REC_LEG --serve <spool>`, which keeps the step-4/5 proving keys across blocks (each costs about a minute to set up);
 # steps 4-5 run there when that server is alive and is $ZK_REC_LEG, and in a fresh process otherwise.
+#
+# EXPORT_FIXTURE and OPSUCCINCT are z0r0z/OPSuccinct (branch tune-first-fold) built against the SAME Ziren fork commit as ZK_P2_WRAP and
+# ZK_REC_LEG (programs/pins.json ziren_zk.commit), not against Ziren main: the branch's Cargo.toml still names main (d991994c), which has no
+# RC_16_38, so its export_fixture does not compile until the six zkm-* dependencies point at the fork (e2e/README.md, "The launch legs").
 set -euo pipefail
 [ $# -eq 3 ] || { echo "usage: prove-ziren-rec-leg.sh <input> <out> <public values>" >&2; exit 2; }
 IN=$1 OUT=$2 PV=$3
