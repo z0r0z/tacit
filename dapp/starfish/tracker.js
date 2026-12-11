@@ -87,7 +87,7 @@ function ageSpan(since, now) { const a = el('span', null, ageText(now - since) +
 const chainLinks = () => {
   const ln = el('span', 'sft-links');
   const a = el('a', 'tx', short(TRACKER.chain)); a.href = `${TRACKER.explorer}/address/${TRACKER.chain}#code`; a.rel = 'noopener noreferrer'; a.target = '_blank'; a.title = TRACKER.chain;
-  const v = el('a', 'tx', 'source'); v.href = `${TRACKER.sourcify}/${TRACKER.chain}`; v.rel = 'noopener noreferrer'; v.target = '_blank';
+  const v = el('a', 'tx', 'Sourcify'); v.href = `${TRACKER.sourcify}/${TRACKER.chain}`; v.rel = 'noopener noreferrer'; v.target = '_blank';
   ln.append('chain contract ', a, ' / ', v); return ln;
 };
 function statsPanel(d, wait) {
@@ -207,10 +207,12 @@ function contractsList() {
   const ul = el('ul', 'sft-contracts'); ul.setAttribute('aria-label', 'live contracts');
   for (const c of TRACKER.contracts || []) {
     const li = el('li'); li.append(el('b', null, c.name), el('span', 'dim', c.note));
+    // the address itself, then where to read it: its verified code on Etherscan and its source on Sourcify
+    const ad = el('span', 'sft-addr', short(c.addr)); ad.title = c.addr;
     const ln = el('span', 'sft-links');
-    const a = el('a', 'tx', short(c.addr)); a.href = `${TRACKER.explorer}/address/${c.addr}#code`; a.rel = 'noopener noreferrer'; a.target = '_blank'; a.title = c.addr;
-    const v = el('a', 'tx', 'source'); v.href = `${TRACKER.sourcify}/${c.addr}`; v.rel = 'noopener noreferrer'; v.target = '_blank';
-    ln.append(a, ' ', v); li.append(ln); ul.append(li);
+    const link = (text, href, label) => { const x = el('a', 'tx', text); x.href = href; x.rel = 'noopener noreferrer'; x.target = '_blank'; x.setAttribute('aria-label', label); return x; };
+    ln.append(link('Etherscan', `${TRACKER.explorer}/address/${c.addr}#code`, `${c.name} on Etherscan`), link('Sourcify', `${TRACKER.sourcify}/${c.addr}`, `${c.name} source on Sourcify`));
+    li.append(ad, ln); ul.append(li);
   }
   return ul;
 }
