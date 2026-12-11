@@ -55,12 +55,23 @@ export function decodePublished(log) {
     deposits: readBytes(d, off(4)), exits: readBytes(d, off(5)), refunds: readWords(d, off(6)),
     migrations: readBytes(d, off(7)), migrationTotals: readBytes(d, off(8)),
   };
-  return { height, publicValues, lists, counts: countsOf(lists), volume: volumeOf(lists), tx: log.transactionHash, block: blockNum(log.blockNumber) };
+  return { height, publicValues, lists, counts: countsOf(lists), volume: volumeOf(lists), outs: exitsOf(lists), tx: log.transactionHash, block: blockNum(log.blockNumber) };
 }
 
 // What a block's lists count, so the lists themselves (memos, openings) can be dropped once read.
 export const countsOf = (lists) => ({ spends: spendsOf(lists), notes: lists.leaves.length / 2 / LEAF_LEN, deposits: lists.deposits.length / 2 / DEPOSIT_LEN, exits: lists.exits.length / 2 / EXIT_LEN });
-export const compact = (p) => ({ height: p.height, publicValues: p.publicValues, counts: p.counts || countsOf(p.lists), volume: p.volume || volumeOf(p.lists), tx: p.tx, block: p.block });
+export const compact = (p) => ({ height: p.height, publicValues: p.publicValues, counts: p.counts || countsOf(p.lists), volume: p.volume || volumeOf(p.lists), outs: p.outs || (p.lists ? exitsOf(p.lists) : null), tx: p.tx, block: p.block });
+
+// A block's exit records, each with its recipient: [{ asset (0..3), amount (value units), to (lowercase address) }]. The leader that lands a block takes its
+// fee as an exit record paid to its own landing address (Landed.by), so blockRow tells those apart from the exits users make.
+export function exitsOf(lists) {
+  const s = strip(lists.exits || ''), out = [];
+  for (let i = 0; (i + 1) * EXIT_LEN * 2 <= s.length; i++) {
+    const at = i * EXIT_LEN * 2, asset = BigInt('0x' + s.slice(at, at + 64)) - 1n;
+    if (asset >= 0n && asset < BigInt(ASSETS.length)) out.push({ asset: Number(asset), amount: BigInt('0x' + s.slice(at + 64, at + 128)), to: '0x' + s.slice(at + 128 + 24, at + 192).toLowerCase() });
+  }
+  return out;
+}
 
 // What a block's deposit records (asset, shares, body, amount: 32 bytes each) and exit records (asset, amount, address) carry, per asset, in value units
 // (bigint, ETH TAC DAI wstETH in ASSETS order). A record that names an asset outside 1..4 is left out, as the chain would not hold it.
@@ -99,10 +110,18 @@ export const spendsOf = (lists) => lists.nullifiers.length;
 export function blockRow(landed, published, prevDone, timestamp, gas = null) {
   const w = publicWords(published.publicValues), c = published.counts || countsOf(published.lists);
   if (!Number.isInteger(c.deposits) || !Number.isInteger(c.exits) || !Number.isInteger(c.notes)) throw new Error('lists are not whole records');
+  const v = published.volume || volumeOf(published.lists), outs = published.outs || (published.lists ? exitsOf(published.lists) : null);
+  // exit records paid to the block's own lander are its fee, not a user's exit; a record of an asset outside 1..4 stays a user exit, as before
+  let exits = c.exits, fees = 0, vol = { in: v.in, out: v.out, fee: ASSETS.map(() => 0n) };
+  if (Array.isArray(outs) && landed.by) {
+    const by = String(landed.by).toLowerCase(), out = ASSETS.map(() => 0n), fee = ASSETS.map(() => 0n);
+    for (const o of outs) { if (o.to === by) { fees++; fee[o.asset] += BigInt(o.amount); } else out[o.asset] += BigInt(o.amount); }
+    exits = c.exits - fees; vol = { in: v.in, out, fee };
+  }
   return {
     height: landed.height, tx: landed.tx, ethBlock: landed.block, time: timestamp, by: landed.by,
-    spends: c.spends, notes: c.notes, deposits: c.deposits, exits: c.exits, forced: Math.max(0, w.done - prevDone), skipped: w.skip,
-    done: w.done, pools: poolsFromWords(w.words), checked: true, gas, vol: published.volume || volumeOf(published.lists),
+    spends: c.spends, notes: c.notes, deposits: c.deposits, exits, fees, forced: Math.max(0, w.done - prevDone), skipped: w.skip,
+    done: w.done, pools: poolsFromWords(w.words), checked: true, gas, vol,
   };
 }
 
@@ -137,10 +156,10 @@ export function foldBlocks(landedList, publishedByHeight, times, sha256hex, gasB
 }
 
 export function totals(rows) {
-  const t = { blocks: rows.length, spends: 0, notes: 0, deposits: 0, exits: 0, forced: 0, unread: 0 };
+  const t = { blocks: rows.length, spends: 0, notes: 0, deposits: 0, exits: 0, fees: 0, forced: 0, unread: 0 };
   for (const r of rows) {
     if (r.missing || r.mismatch) { t.unread++; continue; }
-    t.spends += r.spends; t.notes += r.notes; t.deposits += r.deposits; t.exits += r.exits; t.forced += r.forced;
+    t.spends += r.spends; t.notes += r.notes; t.deposits += r.deposits; t.exits += r.exits; t.fees += r.fees || 0; t.forced += r.forced;
   }
   return t;
 }
@@ -160,11 +179,11 @@ export function median(xs) {
 // per spend is the total gas of the landings that carry it over the total spends of those same blocks. Whatever a statistic needs and the rows lack is null.
 export function statsOf(rows) {
   const all = (rows || []).filter(Boolean), read = all.filter((r) => !r.missing && !r.mismatch), blocks = read.length;
-  const s = { blocks, unread: all.length - blocks, spends: 0, deposits: 0, exits: 0, forced: 0 };
+  const s = { blocks, unread: all.length - blocks, spends: 0, deposits: 0, exits: 0, fees: 0, forced: 0 };
   let spendsMax = null;
   for (const r of read) {
     const sp = fin(r.spends) ?? 0;
-    s.spends += sp; s.deposits += fin(r.deposits) ?? 0; s.exits += fin(r.exits) ?? 0; s.forced += fin(r.forced) ?? 0;
+    s.spends += sp; s.deposits += fin(r.deposits) ?? 0; s.exits += fin(r.exits) ?? 0; s.fees += fin(r.fees) ?? 0; s.forced += fin(r.forced) ?? 0;
     spendsMax = spendsMax == null || sp > spendsMax ? sp : spendsMax;
   }
   Object.assign(s, { spendsAvg: blocks ? s.spends / blocks : null, spendsMax, depositsAvg: blocks ? s.deposits / blocks : null, exitsAvg: blocks ? s.exits / blocks : null });
@@ -178,7 +197,8 @@ export function statsOf(rows) {
   const gassed = read.filter((r) => fin(r.gas) != null && fin(r.gas) > 0), gas = gassed.map((r) => fin(r.gas)), gasSpends = gassed.reduce((t, r) => t + (fin(r.spends) ?? 0), 0);
   Object.assign(s, { gasBlocks: gas.length, gasAvg: gas.length ? gas.reduce((a, b) => a + b, 0) / gas.length : null, gasMax: gas.length ? gas.reduce((a, b) => (b > a ? b : a)) : null, gasPerSpend: gas.length && gasSpends ? gas.reduce((a, b) => a + b, 0) / gasSpends : null });
   const vols = read.filter((r) => r.vol && Array.isArray(r.vol.in) && Array.isArray(r.vol.out));
-  s.volume = vols.length ? { in: ASSETS.map((_, i) => sumBig(vols.map((r) => r.vol.in[i]))), out: ASSETS.map((_, i) => sumBig(vols.map((r) => r.vol.out[i]))) } : blocks === 0 ? { in: ASSETS.map(() => 0n), out: ASSETS.map(() => 0n) } : null;
+  s.volume = vols.length ? { in: ASSETS.map((_, i) => sumBig(vols.map((r) => r.vol.in[i]))), out: ASSETS.map((_, i) => sumBig(vols.map((r) => r.vol.out[i]))), fee: ASSETS.map((_, i) => sumBig(vols.map((r) => (r.vol.fee ? r.vol.fee[i] : 0n)))) }
+    : blocks === 0 ? { in: ASSETS.map(() => 0n), out: ASSETS.map(() => 0n), fee: ASSETS.map(() => 0n) } : null;
   s.lastTime = timed.length ? timed[timed.length - 1].time : null;
   return s;
 }
@@ -224,7 +244,7 @@ export function fmtAmt(units) {      // value units -> a short figure: 4 decimal
 }
 export function flowRows(volume, pending) {
   const u = (x) => (x == null ? '--' : fmtAmt(x));
-  return ASSETS.map((name, i) => ({ name, dep: u(volume ? volume.in[i] : null), out: u(volume ? volume.out[i] : null), wait: u(pending ? pending[i] : null), live: !!volume && (big(volume.in[i]) > 0n || big(volume.out[i]) > 0n) }));
+  return ASSETS.map((name, i) => ({ name, dep: u(volume ? volume.in[i] : null), out: u(volume ? volume.out[i] : null), fee: u(volume ? (volume.fee ? volume.fee[i] : 0n) : null), wait: u(pending ? pending[i] : null), live: !!volume && (big(volume.in[i]) > 0n || big(volume.out[i]) > 0n) }));
 }
 export function pendingText(pending) {      // "1.25 ETH, 12,000 TAC", "none", or null when it was not read
   if (!Array.isArray(pending) || pending.every((x) => x == null)) return null;
@@ -285,7 +305,7 @@ export function liveness({ now, lastLanded, window: win, height }) {
 // a chain that has landed a block reads LIVE (a "slow" liveness is shown as ok), and only a long gap with nothing landing reads as waiting for the next block.
 export const shownState = (s) => (s === 'slow' || s === 'stalled' ? 'ok' : s);
 export const BADGE_TEXT = { ok: 'LIVE', idle: 'FIRST BLOCK INCOMING' };
-export const PILL_TEXT = { soon: 'Soon', ok: 'Live' };
+export const PILL_TEXT = { soon: 'Soon', ok: 'Live on Ethereum' };
 export function pillState(live) {     // the hero pill: soon (nothing landed), ok, or quiet (a long gap)
   if (!live || live.state === 'idle') return 'soon';
   return 'ok';
@@ -332,9 +352,10 @@ export function demoData(now = Math.floor(Date.now() / 1000), blocks = 41) {
     const vol = { in: ASSETS.map(() => 0n), out: ASSETS.map(() => 0n) };
     for (let d = 0; d < deposits; d++) { const a = pick(); vol.in[a] += amount(a); }
     for (let x = 0; x < exits; x++) { const a = pick(); vol.out[a] += amount(a); }
-    rows.push({ height: i, tx: '0x' + i.toString(16).padStart(64, 'd'), time: times[i], spends, notes: 2, deposits, exits, forced: f, skipped: 0, done, checked: true, demo: true, gas: 980000 + spends * 41000 + Math.floor(rnd() * 90000), vol });
+    vol.fee = ASSETS.map(() => 0n); vol.fee[0] = U(0.0001 + rnd() * 0.0002);
+    rows.push({ height: i, tx: '0x' + i.toString(16).padStart(64, 'd'), time: times[i], spends, notes: 2, deposits, exits, fees: 1, forced: f, skipped: 0, done, checked: true, demo: true, gas: 980000 + spends * 41000 + Math.floor(rnd() * 90000), vol });
   }
-  const held = ASSETS.map((_, a) => { const n = rows.reduce((t, r) => t + r.vol.in[a] - r.vol.out[a], 0n); return n > 0n ? n : 0n; });   // what the blocks above left in the pool
+  const held = ASSETS.map((_, a) => { const n = rows.reduce((t, r) => t + r.vol.in[a] - r.vol.out[a] - r.vol.fee[a], 0n); return n > 0n ? n : 0n; });   // what the blocks above left in the pool
   return {
     demo: true, rows, now, height, lastLanded: rows.length ? rows[rows.length - 1].time : 0, window: 3600, queued: done + (height ? 1 : 2), queueDone: done, frozen: false, successor: null,
     disabled: 0, legs: [{ index: 0, address: '0xDEMO', name: 'Ziren', enabled: true }, { index: 1, address: '0xDEMO', name: 'SP1', enabled: true }],

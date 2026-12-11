@@ -48,7 +48,7 @@ test('Published and Landed decode into a row with counts and forced deltas', asy
   assert.equal(rows.length, 2);
   assert.equal(rows[0].height, 1); assert.equal(rows[0].forced, 0);
   assert.equal(rows[1].spends, 5); assert.equal(rows[1].exits, 2); assert.equal(rows[1].forced, 3); assert.equal(rows[1].skipped, 2); assert.equal(rows[1].time, 5600);
-  assert.deepEqual(C.totals(rows), { blocks: 2, spends: 8, notes: 10, deposits: 2, exits: 3, forced: 3, unread: 0 });
+  assert.deepEqual(C.totals(rows), { blocks: 2, spends: 8, notes: 10, deposits: 2, exits: 3, fees: 0, forced: 3, unread: 0 });
 });
 
 test('a log\'s blockNumber, a hex string from a node, is a number in the decoded landing and block', () => {
@@ -148,6 +148,24 @@ test('a decoded block carries its volume into the row, and a landing shares no g
   assert.deepEqual(rows.map((r) => r.gas), [null, null]);
 });
 
+test('an exit record paid to the block\'s own lander is its tip, not a user exit (as every pilot block shows)', async () => {
+  // block 3 of the pilot: one tip to the leader (Landed.by) and one user exit to another address
+  const by = '0x' + w(0xabc).slice(24), other = (asset, amount) => w(asset) + w(amount) + w(0xf24a);
+  const pv = pubWords({ 12: 1000n }), L = { ...lists(1, 0, 2), exits: exitRec(1, 19700) + other(1, 134000) };
+  const p = C.decodePublished(pubLog(1, pv, L));
+  assert.deepEqual(p.outs.map((o) => [o.asset, o.amount, o.to]), [[0, 19700n, by], [0, 134000n, '0x' + w(0xf24a).slice(24)]]);
+  const [r] = await C.foldBlocks([C.decodeLanded(landLog(1, pv))], new Map([[1, C.compact(p)]]), new Map(), sha);
+  assert.equal(r.exits, 1); assert.equal(r.fees, 1);
+  assert.deepEqual(r.vol.out, [134000n, 0n, 0n, 0n]); assert.deepEqual(r.vol.fee, [19700n, 0n, 0n, 0n]);
+  const s = C.statsOf([r]);
+  assert.equal(s.exits, 1); assert.equal(s.fees, 1); assert.deepEqual(s.volume.fee, [19700n, 0n, 0n, 0n]);
+  assert.deepEqual(C.flowRows(s.volume, null).map((x) => [x.out, x.fee]), [['0.0013', '0.0001'], ['0', '0'], ['0', '0'], ['0', '0']]);
+  // a block kept from before this split (no recipients) still reads as it did
+  const old = { ...C.compact(p) }; delete old.outs; old.outs = null;
+  const [r0] = await C.foldBlocks([C.decodeLanded(landLog(1, pv))], new Map([[1, old]]), new Map(), sha);
+  assert.equal(r0.exits, 2); assert.equal(r0.fees, 0);
+});
+
 test('median: odd, even, one, none, and numbers only', () => {
   assert.equal(C.median([5, 1, 3]), 3);
   assert.equal(C.median([4, 1, 3, 10]), 3.5);
@@ -162,7 +180,7 @@ test('statsOf with no blocks gives zero counts and null for everything that need
     assert.equal(s.blocks, 0); assert.equal(s.spends, 0); assert.equal(s.unread, 0);
     for (const k of ['spendsAvg', 'spendsMax', 'depositsAvg', 'exitsAvg', 'gapMedian', 'gapAvg', 'gasAvg', 'gasMax', 'gasPerSpend', 'lastTime']) assert.equal(s[k], null, k);
     assert.equal(s.gaps, 0); assert.equal(s.gasBlocks, 0);
-    assert.deepEqual(s.volume, { in: [0n, 0n, 0n, 0n], out: [0n, 0n, 0n, 0n] });
+    assert.deepEqual(s.volume, { in: [0n, 0n, 0n, 0n], out: [0n, 0n, 0n, 0n], fee: [0n, 0n, 0n, 0n] });
   }
 });
 
