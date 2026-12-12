@@ -8,8 +8,9 @@
 
 import { makeBtcWallet } from '/bitcoin-taproot-wallet.js';
 import { makeAdaptorBtcTx, tacitKit } from '/adaptor-btc-tx.js';
-import { makeEsploraBtcChain } from '/fastbridge-btc.js?cb=a2ae8bc3';
+import { makeEsploraBtcChain } from '/fastbridge-btc.js?cb=48dbdc90';
 import { makeLocalStore } from '/fastbridge-client.js?cb=50dcff07';
+import { esploraBtcRoute } from '/esplora-route.js';
 import { makeBtcSwapHolder, holderDone } from '/btcswap-holder.js?cb=ec8dc7eb';
 import { deskClient } from '/btcswap-desk.js?cb=e511951b';
 import { secp, sha256, keccak_256, hmac, hexToBytes } from '/vendor/tacit-deps.min.js';
@@ -23,7 +24,7 @@ export function openBtcSwap({ T, withKey, ux, priv, pubHex, desk = DESK || 'http
   const { prims } = makeBtcWallet({ priv, hrp, fetchUtxos: async () => [], broadcastTx: async () => { throw new Error('not used'); }, fetchFeeRate: async () => 1 });
   if (prims.wallet.address() !== T.wallet.address()) throw new Error('The Bitcoin address of this key is not the one the wallet reads. Nothing was done.');
   const btc = makeEsploraBtcChain({
-    bases, prims, builder: makeAdaptorBtcTx({ prims, kit: tacitKit(T) }), fetchImpl,
+    bases, prims, builder: makeAdaptorBtcTx({ prims, kit: tacitKit(T) }), fetchImpl, route: hrp === 'bc' ? esploraBtcRoute : null,
     tacit: T, pool: ux.pool, ethGetStorageAt: (to, slot, tag) => ux.rpc('eth_getStorageAt', [to, slot, tag]), poolAddress: ux.cfg.pool, binding: ux.chainBindingHex(), keccak256: keccak_256, secp,
   });
   const api = deskClient({ base: desk, fetchImpl });

@@ -5,6 +5,7 @@
 // plain-sats selection holds back UTXOs the scan left unverified or could not read. Mocked chain; no network.
 //
 // Run (Node 22): node --no-experimental-global-navigator tests/stealth-credit-validation.test.mjs
+import './_no-route.mjs';   // these stand in for the public explorers: a page that names no API gateway (see _no-route.mjs)
 import assert from 'node:assert/strict';
 import { JSDOM } from './_jsdom.mjs';
 import { randomBytes } from 'node:crypto';
@@ -16,6 +17,7 @@ localStorage.setItem('tacit-network-v1', 'mainnet');
 
 const routes = new Map();
 const offline = new Set();   // txids whose fetch fails as a network error would
+const outspendDown = new Set();   // txids whose spend read fails (the transaction itself reads)
 const posted = [];           // bodies of POSTed transactions
 let walletUtxos = [];
 const json = (b) => new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -30,6 +32,7 @@ globalThis.fetch = async (input, init) => {
   if (/\/address\/[^/]+\/txs/.test(url)) return json([]);
   // The wallet's Bitcoin history, read before coin selection to rebuild its cBTC lock reservations: none here.
   if (url.includes('/scripthash/')) return json([]);
+  for (const t of outspendDown) if (url.includes(`/tx/${t}/outspend`)) throw new Error('offline: ' + url);
   for (const t of offline) if (url.includes(`/tx/${t}`)) throw new Error('offline: ' + url);
   for (const [k, f] of routes) if (url.includes(k)) return json(f(url));
   throw new Error('offline: ' + url);
@@ -142,6 +145,19 @@ await test('a note whose check cannot finish is kept, held back, and counted onc
   h = (await scan()).get(late.aid);
   assert.equal(h.balance, 400n);
   assert.ok(has(h.utxos, late));
+});
+
+await test('a credit whose spend could not be read is held back as unverified, kept for the next scan, and counted once it reads as unspent', async () => {
+  const quiet = chain('d1');
+  credit(quiet);
+  outspendDown.add(quiet.X);
+  let h = (await scan()).get(quiet.aid);
+  assert.ok(!h || (h.balance === 0n && !has(h.utxos, quiet)), 'not counted while its spend is unknown');
+  assert.ok(has(h?.unverified, quiet), 'listed as unverified');
+  assert.ok(T.getStealthCredit(quiet.X, 0), 'kept');
+  outspendDown.delete(quiet.X);
+  h = (await scan()).get(quiet.aid);
+  assert.equal(h.balance, 400n); assert.ok(has(h.utxos, quiet));
 });
 
 await test('plain-sats selection holds back UTXOs the scan could not read', () => {

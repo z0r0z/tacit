@@ -17,6 +17,9 @@ const SECP_N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD036414
 // Public esplora fetch deps (rotates mirrors). Returns { fetchUtxos, broadcastTx, fetchFeeRate }.
 // Default set matches worker/src/index.js's networkApis() keyless mirror list. Every request carries
 // its own timeout so one unresponsive host can't stall every attempt.
+// `route`: { read(path, init), broadcast(hex) } for a page that reaches the private route (dapp/esplora-route.js esploraBtcRoute), or none. A read that names the wallet's address or a transaction, and a
+// signed transaction, then go through it and never to `bases` in the open: a road that fails (or a "no" to being asked to send straight) is an error, and the caller keeps what it signed and tries again.
+// Reads that name no one (a fee rate) go to `bases` as before.
 function makeEsplora(bases = [
   'https://mempool.space/api',
   'https://tacit-node-gw.onrender.com/btc/api',
@@ -25,9 +28,29 @@ function makeEsplora(bases = [
   'https://mempool.bitaroo.net/api',
   'https://mempool.ninja/api',
   'https://btcscan.org/api',
-]) {
+], route = null) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const ALREADY = /already[- ]known|already[- ]in[- ](block|mempool)|already in utxo set/i;
+  // one read through the route (null when the path is not one it carries): the answer of the API, which asks the explorers itself; a 429 or a server error is read again a few times, a 404 is two explorers' word
+  async function routed(path) {
+    let err;
+    for (let a = 0; a < 3; a++) {
+      const p = route.read(path, { signal: AbortSignal.timeout(20000) });
+      if (!p) return null;
+      const r = await p;
+      if (r.ok || r.status === 404) return r;
+      const body = (await r.text().catch(() => '')).slice(0, 300);
+      err = Object.assign(new Error(`${r.status} ${body}`.trim()), { status: r.status });
+      if (r.status !== 429 && r.status < 500) throw err;
+      await sleep(500 * (a + 1));
+    }
+    throw err;
+  }
   async function req(path, opts) {
+    if (route && !opts) {
+      const r = await routed(path);
+      if (r) { if (r.status === 404) throw Object.assign(new Error(`404 ${(await r.text().catch(() => '')).slice(0, 300)}`.trim()), { status: 404 }); return r; }
+    }
     let err;
     for (let a = 0; a < 8; a++) {
       const base = bases[a % bases.length];
@@ -50,6 +73,17 @@ function makeEsplora(bases = [
     // the primary result (unchanged error handling for the caller), then fire the identical
     // bytes at every other mirror in the background, best-effort.
     broadcastTx: async (hex) => {
+      const via = route ? route.broadcast(hex) : null;
+      if (via) {
+        // through the route the API sends it to every explorer; nothing goes from here to an explorer. A road that fails, or a "no" to sending it straight, throws and nothing was sent.
+        // The route gives null when the person agreed to send it straight to the explorers: it goes to them below, as it did before the route.
+        const r = await via;
+        if (r) {
+          const body = (await r.text().catch(() => '')).trim();
+          if (r.ok) return body;
+          throw Object.assign(new Error(`${r.status} ${body.slice(0, 300)}`.trim()), { final: ALREADY.test(body) });
+        }
+      }
       const txid = await (await req('/tx', { method: 'POST', body: hex })).text();
       for (const base of bases) {
         fetch(base + '/tx', { method: 'POST', body: hex, signal: AbortSignal.timeout(8000) }).catch(() => {});
@@ -61,6 +95,13 @@ function makeEsplora(bases = [
     // that it does not and none has it; it throws when no mirror answers. The transaction itself is asked for: an explorer answers
     // its /status and /outspend for one it has never seen as it does for one unconfirmed and unspent.
     txKnown: async (txid) => {
+      const via = route ? route.read(`/tx/${txid}`, { signal: AbortSignal.timeout(20000) }) : null;
+      if (via) {   // (the API gives a 404 only when two explorers say so; a road that fails throws, and the caller asks again)
+        const r = await via;
+        if (r.ok) return true;
+        if (r.status === 404) return false;
+        throw new Error(`${r.status}`);
+      }
       let missing = false, err = null;
       for (const base of bases) {
         try {
@@ -122,12 +163,12 @@ function guardFundingUtxos(fetchUtxos, exclude) {
   };
 }
 
-export function makeCbtcLockMint({ priv, pool, cbtcAsset, esploraBases, postHint = null, lockVout = 1, hrp = 'bc', excludeOutpoints = null } = {}) {
+export function makeCbtcLockMint({ priv, pool, cbtcAsset, esploraBases, route = null, postHint = null, lockVout = 1, hrp = 'bc', excludeOutpoints = null } = {}) {
   if (!(priv instanceof Uint8Array) || priv.length !== 32) throw new Error('cbtc-lock-mint: priv must be 32 bytes');
   if (!pool || typeof pool.commitXY !== 'function') throw new Error('cbtc-lock-mint: need pool.commitXY');
   if (!cbtcAsset) throw new Error('cbtc-lock-mint: need cbtcAsset (0x62a20d98… CBTC_ZK_ASSET_ID)');
 
-  const esplora = makeEsplora(esploraBases);
+  const esplora = makeEsplora(esploraBases, hrp === 'bc' ? route : null);
   const { wallet, prims } = makeBtcWallet({
     priv, hrp, ...esplora,
     // One chokepoint: both selectLockFunding and cbtc-lock-broadcast's fee top-up read through prims.getUtxos.

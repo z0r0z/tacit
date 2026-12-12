@@ -235,15 +235,18 @@ function routedFetch(name, paths, { fetchImpl = (u, i) => fetch(u, i), now = () 
     const u = String(url), base = ROUTE[name]?.url;
     if (!base || !ROUTE[name].gateway || !enabled() || !u.startsWith(`${base}/`)) return direct();
     const method = String(init.method || 'GET').toUpperCase(), path = u.slice(base.length).split('?')[0];
-    if (!paths.some(([m, re]) => m === method && re.test(path))) return direct();
-    const read = method === 'GET';
+    const hit = paths.find(([m, re]) => m === method && re.test(path));
+    if (!hit) return direct();
+    // a POST that only reads (an entry marked 'read') is a read: it is waited on, and when the road fails it fails, not asks (its optional fourth member is how long it is waited on)
+    const read = method === 'GET' || hit[2] === 'read';
+    const wait = hit[3] || readWait;
     if (!read || now() >= skipUntil) {
       try {
         let timer;
         const go = routedSealed(name).then((f) => f(u, init));
         // a read is not waited on for long; a write is, by the caller's own deadline
         const r = read
-          ? await Promise.race([go, new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('the route did not answer a read of the relay'), { slow: true })), readWait); })]).finally(() => clearTimeout(timer))
+          ? await Promise.race([go, new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('the route did not answer a read of the relay'), { slow: true })), wait); })]).finally(() => clearTimeout(timer))
           : await go;
         if (await notCarried(r)) throw new Error('the route does not carry this request');
         return r;
@@ -269,9 +272,18 @@ export const apiFetch = (opts) => {
 export const ESPLORA_DOWN = 'Bitcoin history is not available right now. Try again in a minute.';
 // Kept out of API_PATHS, so a plain apiFetch can never fall back direct for these (the same pattern as server/sealed-api.mjs API_CARRIED; tests/route-api.test.mjs checks the two lists together).
 const ESPLORA_PATHS = [
-  ['GET', /^\/chain\/main\/(?:scripthash\/[0-9a-f]{64}\/txs(?:\/chain\/[0-9a-f]{64})?|tx\/[0-9a-f]{64}(?:\/(?:status|hex|outspends|outspend\/\d{1,6}))?|address\/[a-zA-Z0-9]{14,90}(?:\/(?:utxo|txs|txs\/mempool|txs\/chain(?:\/[0-9a-f]{64})?))?)$/]];
+  ['GET', /^\/chain\/main\/(?:scripthash\/[0-9a-f]{64}\/txs(?:\/chain\/[0-9a-f]{64})?|tx\/[0-9a-f]{64}(?:\/(?:status|hex|outspends|outspend\/\d{1,6}))?|address\/[a-zA-Z0-9]{14,90}(?:\/(?:utxo|txs|txs\/mempool|txs\/chain(?:\/[0-9a-f]{64})?))?)$/],
+  // a transaction as two different explorers show it (the API asks both and answers 200 only when they agree): what a page reads before it locks funds on another chain against a Bitcoin lock
+  ['GET', /^\/chain\/main\/lock\/[0-9a-f]{64}$/],
+  // many of those reads in one POST (dapp/esplora-batch.js): a read, so it fails rather than asks when the road does, and waited on for as long as the API gives a batch
+  ['POST', /^\/chain\/main\/batch$/, 'read', 50_000],
+  // a signed transaction to broadcast (the API sends it to the explorers): a write, so when the road fails the person is asked before it goes straight to the API, and a "no" sends nothing
+  ['POST', /^\/chain\/main\/broadcast$/],
+  // what the wallet reads of the API's own index of Tacit transactions for its coins (the same road, so the API sees a forwarder): a note's history in one answer, and the notes an address holds
+  ['POST', /^\/chain\/tac\/ancestry$/, 'read', 40_000],
+  ['GET', /^\/chain\/tac\/notes$/]];
 // whether an esplora path (/tx/<txid>, /address/<addr>/utxo, /scripthash/<hash>/txs ...) is one the road carries: a path that names the person's own script, address or transaction
-export const esploraCarries = (path) => ESPLORA_PATHS.some(([, re]) => re.test(`/chain/main${String(path).split('?')[0]}`));
+export const esploraCarries = (path) => ESPLORA_PATHS.some(([m, re]) => m === 'GET' && re.test(`/chain/main${String(path).split('?')[0]}`));
 // An explorer read may be slow (the relay asks several): it is waited on past the page's own 20 s read limit (dapp/esplora-route.js), and a read that runs long does not leave the road alone, so one slow
 // explorer does not switch off every other read.
 const ESPLORA_WAIT_MS = 25_000;

@@ -1954,7 +1954,7 @@ let TX_READ_SPACING_MS = 150;
 let _txReadNextAt = 0;
 function setTxReadSpacingMs(ms) { TX_READ_SPACING_MS = Math.max(0, Number(ms) || 0); _txReadNextAt = 0; }
 async function _txReadWait() {
-  if (!TX_READ_SPACING_MS) return;
+  if (!TX_READ_SPACING_MS || _chainRouteLive()) return;   // (through the route the reads go many to a request and are paced there, dapp/esplora-batch.js)
   const now = Date.now(), at = Math.max(now, _txReadNextAt);
   _txReadNextAt = at + TX_READ_SPACING_MS;
   if (at > now) await new Promise((r) => setTimeout(r, at - now));
@@ -2238,6 +2238,77 @@ function _rebroadcastToOtherBases(path, opts, acceptedBase, allBases) {
     try { fetch(base + path, opts).catch(() => {}); } catch {}
   }
 }
+// The wallet's own reads of Bitcoin on mainnet (a transaction, a spend, an address's coins and history) name its transactions and addresses, so they go through the private route, many to
+// a request (dapp/esplora-route.js esploraBatchRead, dapp/esplora-batch.js): the explorer sees the API, the API sees a forwarder, and nothing sees both the address and the person. A read the
+// road cannot carry is never sent in the open: it fails ("not available right now"), as every caller already treats a read that failed, and is asked again later. What names no one (the chain
+// tip, fee rates, a block) is read as it was. A page that names no API gateway, a node host that reads through the API itself, and a person's own indexer (Manage wallet) are read as before.
+const _CHAIN_IDENT_READ = /^\/(?:tx\/[0-9a-fA-F]{64}(?:\/|\?|$)|address\/|scripthash\/)/;
+const _CHAIN_ROUTE_DOWN = 'Bitcoin history is not available right now. Try again in a minute.';
+let _esploraRouteMod = null, _esploraRouteLoaded = null;
+const _esploraRoute = () => (_esploraRouteMod ||= import('./esplora-route.js').then((m) => (_esploraRouteLoaded = m), () => { _esploraRouteMod = null; return null; }));
+// whether the wallet's reads go through the route right now, known without waiting for anything (the module is loaded ahead, below)
+const _chainRouteLive = () => !!(_esploraRouteLoaded && _esploraRouteLoaded.esploraRouted() && NET?.name === 'mainnet' && !_CHAIN_VIA_WORKER && !getCustomApiBase());
+try { if (NET?.name === 'mainnet' && !_CHAIN_VIA_WORKER) _esploraRoute(); } catch {}
+let _chainReadsRouted = false;   // set once a read has gone through the route: what falls back on other reads of the same person's (the API's note index) then stays closed too
+// Reads through the route that failed (the road, a rate limit, an explorer's error; not an answer such as a 404). A pass that reads many things and takes an unreadable one for "not there" (a
+// recovery walk that skips a transaction it could not get) compares this before and after, so it ends as "not complete, try again" and never as a finished pass with less found.
+let _chainReadFailures = 0;
+const _CHAIN_PASS_INCOMPLETE = 'Some of your Bitcoin history could not be read just now, so this check is not complete. Try again in a minute.';
+const _chainPassIncomplete = (since) => { if (_chainReadFailures !== since) throw new Error(_CHAIN_PASS_INCOMPLETE); };
+function _chainReadWantsRoute(path, opts) {
+  return typeof path === 'string' && NET?.name === 'mainnet' && !_CHAIN_VIA_WORKER && String(opts.method || 'GET').toUpperCase() === 'GET' && !opts.body
+    && _CHAIN_IDENT_READ.test(path) && !getCustomApiBase();
+}
+// The Response of one routed read, or null when the page reads it as it did (it names no API gateway). Throws the errors a read of the explorers throws: `API <status>: <text>` for an
+// answer, a rate-limit message for a 429, and "not available right now" when the road cannot carry it.
+async function _apiRouted(path, opts) {
+  const m = await _esploraRoute();
+  if (!m) throw new Error(_CHAIN_ROUTE_DOWN);
+  if (!m.esploraRouted()) return null;
+  _chainReadsRouted = true;
+  const p = path.replace(/[0-9a-fA-F]{64}/g, (h) => h.toLowerCase());
+  if (p.includes('?') || !m.esploraCarries(p)) throw new Error(`API 400: ${p.split('?')[0].replace(/[0-9a-f]{64}/g, '<hash>')} is not a read the private route carries`);
+  try {
+    const r = opts.signal ? await m.esploraRead(p, { signal: opts.signal }) : await m.esploraBatchRead(p);
+    if (r.ok) return r;
+    if (r.status === 429) throw new Error(_API_RATE_LIMITED_MSG);
+    throw new Error(`API ${r.status}: ${(await r.text()).slice(0, 240)}`);
+  } catch (e) {
+    if (!/^API 4\d\d/.test(String(e?.message || ''))) _chainReadFailures++;
+    throw e;
+  }
+}
+// A tETH panel's read of its own deposit or burn transaction (its txid names the person's bridge step): through the route on mainnet, the explorer at `base` as before elsewhere. A read that did not
+// answer (the road down, an error status) throws, and the panel reads that as "not known yet", never as "not there".
+async function _bridgeTxRead(base, txid) {
+  const resp = (await _routedChainRead(`/tx/${txid}`)) || await fetch(`${base}api/tx/${txid}`);
+  if (!resp.ok) throw new Error(`explorer ${resp.status}`);
+  return resp;
+}
+// A read of the wallet's own transaction or output for the bridge drivers (dapp/burndep-ux.js, dapp/crossout-ux.js): the Response through the route, null when the page reads it as before (not mainnet, a
+// custom indexer, a node host, a page that names no API gateway, or a path the route does not carry). A road that fails throws: those drivers ask again and never take it for "not there".
+async function _routedChainRead(path, init = {}) {
+  if (!_chainReadWantsRoute(path, {})) return null;
+  const m = await _esploraRoute();
+  if (!m) throw new Error(_CHAIN_ROUTE_DOWN);
+  if (!m.esploraRouted()) return null;
+  return m.esploraRead(String(path).replace(/[0-9a-fA-F]{64}/g, (h) => h.toLowerCase()), init);
+}
+// A signed transaction sent through the route (dapp/esplora-route.js esploraBroadcast): the API sends it to the explorers, so none sees this address with it. The txid text, or null when the page sends
+// as before. A road that fails asks the person once whether to send it straight to the API; a "no" throws and nothing was sent (the caller keeps what it signed and sends it again later). A refusal is
+// thrown as `API <status>: <the explorer's words>`, as the direct path throws it.
+async function _broadcastViaRoute(hex) {
+  if (NET?.name !== 'mainnet' || _CHAIN_VIA_WORKER || getCustomApiBase()) return null;
+  const m = await _esploraRoute();
+  if (!m) throw new Error('The private route did not load, so nothing was sent. Try again in a minute.');
+  if (!m.esploraRouted()) return null;
+  const r = await m.esploraBroadcast(hex);
+  if (!r) return null;   // (the person agreed to send it straight to the explorers: the caller sends it the way it did before the route)
+  const text = (await r.text()).trim();
+  if (r.ok) return text;
+  if (r.status === 429) throw new Error(_API_RATE_LIMITED_MSG);
+  throw new Error(`API ${r.status}: ${text.slice(0, 240)}`);
+}
 async function _apiFetchUncached(path, opts = {}) {
   if (typeof path === 'string') {
     const m = path.match(/^(\/tx\/)([0-9a-f]{64}):(\d+)(.*)$/i);
@@ -2248,6 +2319,10 @@ async function _apiFetchUncached(path, opts = {}) {
       }
       path = `${m[1]}${m[2]}${m[4]}`;
     }
+  }
+  if (_chainReadWantsRoute(path, opts)) {
+    const routed = await _apiRouted(path, opts);
+    if (routed) return routed;
   }
   if (typeof path === 'string' && WORKER_BASE) {
     const isEsplora =
@@ -2623,7 +2698,10 @@ async function _getUtxosViaTxHistory(a, onProgress) {
   try {
     const mempoolTxs = await apiJson(`/address/${a}/txs/mempool`);
     if (Array.isArray(mempoolTxs)) for (const tx of mempoolTxs) ingestTx(tx);
-  } catch { }
+  } catch (e) {
+    // a read the private route could not carry is not "no unconfirmed transactions": the walk fails, and is made again (the coins list is never built from half a history)
+    if (_chainReadsRouted) throw e;
+  }
 
   let lastSeen = '';
   let truncatedByIndexer = false;
@@ -2647,6 +2725,8 @@ async function _getUtxosViaTxHistory(a, onProgress) {
     catch (primaryErr) {
       const is400 = /^API 400/.test(primaryErr?.message || '');
       if (is400) break;
+      // through the private route there is no other explorer to turn to from here (it would be a direct read of the address): the walk fails and is made again, never cut short as if complete
+      if (_chainReadsRouted) throw primaryErr;
       const bases = (typeof _apiBases === 'function') ? _apiBases() : [];
       for (const base of bases) {
         try {
@@ -2841,9 +2921,25 @@ async function _ownLocksReadyForSpend(a = null) {
 // split: { free, held } instead of the free coins alone; held are the coins spoken for, each with `hold`: 'bridge' (a bridge in progress will spend it) or 'lock' (collateral).
 // A coin this page has just spent is in neither.
 // The unspent outputs of `address` that Tacit's own archive and live set hold (worker GET /chain/tac/notes), shaped as an explorer's utxo list; null when that cannot be read.
+// One read of the API's own note index or archive (a url under WORKER_BASE), the way the wallet's other reads of the same person go: through the private route when the page reads its coins through
+// it, and as it did when the page names no gateway. A route that did not load, or one that does not carry this url, fails the read ("not available right now"); it is never sent in the open instead.
+async function _tacRouteFetch(url, init) {
+  if (_chainReadWantsRoute('/tx/' + '0'.repeat(64), {})) {
+    const m = await _esploraRoute();
+    if (!m) throw new Error(_CHAIN_ROUTE_DOWN);
+    if (m.esploraRouted()) {
+      const routed = m.esploraTacRead(url, init);
+      if (!routed) throw new Error(_CHAIN_ROUTE_DOWN);
+      return routed;
+    }
+  }
+  return fetch(url, init);
+}
 async function _tacIndexUtxos(address) {
   if (!WORKER_BASE || !NET?.name) return null;
-  const r = await fetch(`${WORKER_BASE}/chain/tac/notes?network=${encodeURIComponent(NET.name)}&address=${encodeURIComponent(address)}`, { signal: AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined });
+  const url = `${WORKER_BASE}/chain/tac/notes?network=${encodeURIComponent(NET.name)}&address=${encodeURIComponent(address)}`, init = { signal: AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined };
+  // the address goes the way the coins' own reads go (through the private route, never in the open); a page that reads them as before asks as before
+  const r = await _tacRouteFetch(url, init);
   if (!r.ok) return null;
   const j = await r.json();
   if (!j || !Array.isArray(j.notes)) return null;
@@ -2874,7 +2970,7 @@ async function getUtxos(a, onProgress, { forSpend = false, split = false } = {})
       } catch { }
     }
     const utxos = await _getUtxosViaTxHistory(a, onProgress);
-    _populateUtxoCache(a, utxos);
+    if (!utxos._truncated) _populateUtxoCache(a, utxos);   // (a list cut short by the indexer is not kept as the address's coins for the next read)
     return _filterRecent(utxos);
   }
 
@@ -2897,7 +2993,7 @@ async function getUtxos(a, onProgress, { forSpend = false, split = false } = {})
       _heavyAddresses.add(a);
       _saveHeavyAddressesToStorage();
       const utxos = await _getUtxosViaTxHistory(a, onProgress);
-      _populateUtxoCache(a, utxos);
+      if (!utxos._truncated) _populateUtxoCache(a, utxos);
       return _filterRecent(utxos);
     }
     const isRateLimited = /rate limited|429/i.test(msg);
@@ -3253,7 +3349,7 @@ async function _sendSwapHint(txidHex, waits = SWAP_HINT_WAITS_MS) {
 // Every transaction goes out here. What it spends is not offered again for a while: the chain API can still list those coins a moment later, and a
 // swap built from that list right after the cut that spent them was a replacement of the cut's transactions, refused for paying less than they did.
 const broadcast = async (hex) => {
-  const id = await apiText('/tx', { method: 'POST', body: hex });
+  const id = (await _broadcastViaRoute(hex)) ?? await apiText('/tx', { method: 'POST', body: hex });
   try { _markTxInputsSpent({ vin: _rawTxInputs(hex) }); invalidateUtxoCache(); } catch { }
   return id;
 };
@@ -3493,7 +3589,9 @@ const getTx = async (rawId) => {
 let _txArchiveNet = null;
 function _txArchive() {
   const name = NET?.name || 'mainnet';
-  if (!_txArchiveNet || _txArchiveNet.name !== name) _txArchiveNet = { name, a: makeTxArchive({ base: WORKER_BASE, network: name, sha256, ...(Number.isFinite(globalThis.__TACIT_TX_ARCHIVE_BURST__) ? { burst: globalThis.__TACIT_TX_ARCHIVE_BURST__ } : {}) }) };
+  // (the roots it asks for are the wallet's own transactions: on mainnet it asks through the private route, as the wallet's other reads do, and a road that fails rests the archive, which the walk falls back from)
+  const viaRoute = (url, init) => _tacRouteFetch(url, init);
+  if (!_txArchiveNet || _txArchiveNet.name !== name) _txArchiveNet = { name, a: makeTxArchive({ base: WORKER_BASE, network: name, sha256, fetchImpl: viaRoute, ...(Number.isFinite(globalThis.__TACIT_TX_ARCHIVE_BURST__) ? { burst: globalThis.__TACIT_TX_ARCHIVE_BURST__ } : {}) }) };
   return _txArchiveNet.a;
 }
 
@@ -10624,7 +10722,8 @@ async function bridgeWithdrawETH({ provider, burnRecord, onProgress }) {
   const rawTxHex = burnRecord.rawTxHex || burnRecord.rawRevealHex;
   if (!rawTxHex) {
     _p('fetching raw tx from mempool API');
-    const txResp = await fetch(`https://mempool.space/${currentNetworkName() === 'signet' ? 'signet/' : ''}api/tx/${burnRecord.burnTxid}/hex`);
+    // (through the private route on mainnet: this is the key's own burn transaction, not asked of the explorer in the open)
+    const txResp = (await _routedChainRead(`/tx/${burnRecord.burnTxid}/hex`)) || await fetch(`https://mempool.space/${currentNetworkName() === 'signet' ? 'signet/' : ''}api/tx/${burnRecord.burnTxid}/hex`);
     if (!txResp.ok) throw new Error('burn record missing raw tx hex and mempool fetch failed');
     burnRecord.rawTxHex = await txResp.text();
   }
@@ -16313,7 +16412,7 @@ function _burndepUxSingleton() {
   const cEthRow = poolUx.assetByTicker && poolUx.assetByTicker.cETH;
   const tethAsset = cEthRow && cEthRow.assetId && cEthRow.bitcoinLink && String(cEthRow.assetId).toLowerCase() === String(cEthRow.bitcoinLink).toLowerCase() ? cEthRow.assetId : null;
   return (_burndepUx = makeBurnDepositUx({
-    network: net, hrp: NET.hrp, workerBase: WORKER_BASE, secp, sha256, keccak256: keccak_256, hmac,
+    network: net, hrp: NET.hrp, workerBase: WORKER_BASE, chainRead: _routedChainRead, secp, sha256, keccak256: keccak_256, hmac,
     pool: poolUx.pool, bridgeMint: poolUx.bridgeMint, chainBindingHex: poolUx.chainBindingHex,
     tacAssetId: '0x' + CANONICAL_TAC_ASSET_ID_HEX,
     assets: [{ assetId: '0x' + CANONICAL_TAC_ASSET_ID_HEX, ticker: 'TAC', capRaw: NOTE_MAX_RAW },
@@ -16388,7 +16487,7 @@ function _crossoutUxSingleton() {
   const cEth = poolUx.assetByTicker && poolUx.assetByTicker.cETH;
   const tethId = cEth && cEth.assetId && cEth.bitcoinLink && String(cEth.assetId).toLowerCase() === String(cEth.bitcoinLink).toLowerCase() ? cEth.assetId : null;
   return (_crossoutUx = makeCrossoutUx({
-    network: net, hrp: NET.hrp, workerBase: WORKER_BASE, fetchImpl: _crossoutFetch, secp, hmac, sha256,
+    network: net, hrp: NET.hrp, workerBase: WORKER_BASE, fetchImpl: _crossoutFetch, chainRead: _routedChainRead, secp, hmac, sha256,
     crossOut: poolUx.crossOut, pool: poolUx.pool, rpc: poolUx.rpc, evmLog: poolUx.evmLog, poolAddress: poolUx.cfg && poolUx.cfg.pool,
     deployBlock: Number((poolUx.cfg && poolUx.cfg.deployBlock) || 0),
     tacAssetId: '0x' + CANONICAL_TAC_ASSET_ID_HEX,
@@ -16738,12 +16837,20 @@ function _spentValuesOf(walletPriv) {
   entry.p.catch(() => { if (_spentValuesRead === entry) _spentValuesRead = null; });
   return entry.p;
 }
+// The read of whether a mint credited (/crossout/minted names the mint's transaction): through the route, and when the road fails it fails (the note then shows as not yet known) and is never sent to the API
+// in the open. A page that names no API gateway reads it as it did; with the route's module not loaded nothing is read.
+let _crossoutMintedRead = null;
+const _crossoutMintedFetch = async (u, i = {}) => {
+  const f = await (_crossoutMintedRead ||= import('./private-route.js').then((m) => m.apiFetch({ readDirect: false, ask: async () => false }), () => { _crossoutMintedRead = null; return null; }));
+  if (!f) throw new Error('the private route did not load, so nothing was read');
+  return f(u, i);
+};
 function _crossoutNotesSingleton() {
   const net = NET.name;
   if (_crossoutNotes && _crossoutNotesNet === net) return _crossoutNotes;
   const poolUx = _poolUxSingleton();
   _crossoutNotesNet = net;
-  const workerJson = async (path) => { const r = await fetch(`${WORKER_BASE}${path}${path.includes('?') ? '&' : '?'}network=${net}`); if (!r.ok) throw new Error(`worker ${r.status}`); return r.json(); };
+  const workerJson = async (path) => { const r = await _crossoutMintedFetch(`${WORKER_BASE}${path}${path.includes('?') ? '&' : '?'}network=${net}`); if (!r.ok) throw new Error(`worker ${r.status}`); return r.json(); };
   return (_crossoutNotes = makeCrossoutNotes({
     secp, hmac, sha256, pool: poolUx.pool, evmLog: poolUx.evmLog, rpc: poolUx.rpc,
     poolAddress: poolUx.cfg && poolUx.cfg.pool, deployBlock: Number((poolUx.cfg && poolUx.cfg.deployBlock) || 0),
@@ -17851,9 +17958,11 @@ async function _scanHoldingsImpl() {
         if (!txid || !Number.isFinite(vout)) return { k, alive: false, txStatus: null };
         let txStatus = null, tx = null;
         try { tx = await fetchTx(txid); txStatus = tx?.status || null; } catch {}
-        let alive = true;
-        try { const os = await getOutspend(txid, vout); alive = !(os && os.spent === true); } catch {}
-        const valid = alive && await validateOutpoint(txid, vout, validatedSet, fetchTx, 0, metadataOut, null, pmintStatusOut, validatedReasons)
+        // an outspend that could not be read (null, or a throw) is not "unspent": the credit is then listed as unverified, never as a coin that is there
+        let alive = true, unread = false;
+        try { const os = await getOutspend(txid, vout); if (os && typeof os === 'object') alive = os.spent !== true; else unread = true; } catch { unread = true; }
+        if (unread) validatedReasons.set(`${txid}:${vout}`, _REASON_FETCH_FAILED);
+        const valid = alive && !unread && await validateOutpoint(txid, vout, validatedSet, fetchTx, 0, metadataOut, null, pmintStatusOut, validatedReasons)
           .catch(() => { validatedReasons.set(`${txid}:${vout}`, _REASON_FETCH_FAILED); return false; });
         return { k, alive, txStatus, tx, valid };
       });
@@ -20760,6 +20869,7 @@ async function scanSlotsFromPrivkey({ onProgress = null } = {}) {
 
   const anchors = [];
   let lastSeen = '';
+  const readFailures0 = _chainReadFailures;
   for (let page = 0; page < 4000; page++) {
     _progress(`walking history · page ${page + 1}`);
     const path = lastSeen
@@ -20822,6 +20932,7 @@ async function scanSlotsFromPrivkey({ onProgress = null } = {}) {
       if (typeof console !== 'undefined') console.debug?.(`descendant walk failed for ${candidate.leafCommitmentHex.slice(0, 16)}: ${e?.message || e}`);
     }
   }
+  _chainPassIncomplete(readFailures0);
   _progress(`done · ${recovered.length} recovered / ${scanned} anchors`);
   return { scanned, recovered: recovered.length, slots: recovered };
 }
@@ -21126,6 +21237,7 @@ async function mixerScanDeposits({ onProgress = null } = {}) {
 
   const anchors = [];
   let lastSeen = '';
+  const readFailures0 = _chainReadFailures;
   for (let page = 0; page < 4000; page++) {
     _progress(`walking history · page ${page + 1}`);
     const path = lastSeen ? `/address/${address}/txs/chain/${lastSeen}` : `/address/${address}/txs/chain`;
@@ -21168,6 +21280,7 @@ async function mixerScanDeposits({ onProgress = null } = {}) {
       recordActivity({ kind: 'mixer-recovered', ticker: am.ticker || '(pool)', amount: BigInt(rec.denomination), decimals: am.decimals || 0, assetId: rec.assetIdHex, txid: rec.depositTxid });
     } catch {}
   }
+  _chainPassIncomplete(readFailures0);
   _progress(`done · ${recovered.length} recovered / ${scanned} anchors`);
   return { scanned, recovered: recovered.length, deposits: recovered };
 }
@@ -41216,7 +41329,7 @@ function setupBridgeModal() {
     };
     const _pollMintConfirm = async () => {
       try {
-        const resp = await fetch(`${_mempoolBase}api/tx/${note.bridgeDepositTxid}`);
+        const resp = await _bridgeTxRead(_mempoolBase, note.bridgeDepositTxid);
         const txData = await resp.json();
         if (!txData.status?.confirmed) {
           connectBtn.textContent = 'Minted — waiting for block…';
@@ -41436,7 +41549,7 @@ function setupBridgeModal() {
     burnStartBtn.style.opacity = '0.6';
     const _checkConf = async () => {
       try {
-        const resp = await fetch(`${_burnMempoolBase}api/tx/${burn.burnTxid}`);
+        const resp = await _bridgeTxRead(_burnMempoolBase, burn.burnTxid);
         const txData = await resp.json();
         if (!txData.status?.confirmed) {
           burnStatus.innerHTML =
@@ -41509,7 +41622,7 @@ function setupBridgeModal() {
       if (resumeStatus) { resumeStatus.textContent = 'Checking confirmations…'; _bridgeStatusColor(resumeStatus, 'progress'); }
       const _burnMempoolBase = `https://mempool.space/${currentNetworkName() === 'signet' ? 'signet/' : ''}`;
       try {
-        const resp = await fetch(`${_burnMempoolBase}api/tx/${txid}`);
+        const resp = await _bridgeTxRead(_burnMempoolBase, txid);
         const txData = await resp.json();
         if (_isNewBurnRecord) {
           try {
@@ -41879,7 +41992,7 @@ function setupBridgeModal() {
         burnStartBtn.style.opacity = '0.6';
         const _pollConfirmations = async () => {
           try {
-            const resp = await fetch(`${_burnMempoolBase}api/tx/${burnRec.burnTxid}`);
+            const resp = await _bridgeTxRead(_burnMempoolBase, burnRec.burnTxid);
             const txData = await resp.json();
             if (!txData.status?.confirmed) return;
             const burnHeight = txData.status.block_height;
@@ -56006,16 +56119,13 @@ function _startMarketAutoRefresh() {
             try {
               if (wallet?.pub) {
                 const addr = wallet.address();
-                const resp = await fetch(NET.api + '/address/' + addr);
-                if (resp.ok) {
-                  const stats = await resp.json();
-                  const spends = (stats?.chain_stats?.spent_txo_count || 0)
-                               + (stats?.mempool_stats?.spent_txo_count || 0);
-                  if (spends === 0) {
-                    console.warn('[tacit] suppressed false bid-fill toast: worker dropped bid but chain shows no buyer-side spend');
-                    _vanishCandidateBids.delete(bidIdLocal);
-                    return;
-                  }
+                const stats = await apiJson('/address/' + addr);
+                const spends = (stats?.chain_stats?.spent_txo_count || 0)
+                             + (stats?.mempool_stats?.spent_txo_count || 0);
+                if (spends === 0) {
+                  console.warn('[tacit] suppressed false bid-fill toast: worker dropped bid but chain shows no buyer-side spend');
+                  _vanishCandidateBids.delete(bidIdLocal);
+                  return;
                 }
               }
             } catch { }
@@ -57372,7 +57482,8 @@ async function _btcMarketOfferLock(aid, raw) {
   const utxo = it?.asset_utxo || raw?.asset_utxo || null;
   if (!fulfilled || !utxo?.txid) return { fulfilled, spend: false, utxo };
   const sp = await getOutspend(utxo.txid, utxo.vout).catch(() => null);
-  return { fulfilled, spend: sp?.spent !== true, utxo };
+  if (!sp) throw new Error('Could not check whether this offer is already spent. Try again in a minute.');
+  return { fulfilled, spend: sp.spent !== true, utxo };
 }
 
 async function _btcMarketOfferStatus(aid, { intentId, raw }) {
@@ -63282,10 +63393,10 @@ export {
   carveExactAmount,
   scanHoldings, invalidateHoldingsCache, markNotesSpent, _assetNoteJustSpent as noteJustSpent,
   governanceApi,      // TAC governance for pages that load tacit.js under a key (dapp/govern/): Bitcoin votes and proposals
-  _burndepUxSingleton as bridgeUx, _crossoutUxSingleton as crossoutUx, addBridgedAsset, _crossoutNotesSingleton as crossoutNotes, pickSafeCommitSats,
+  _burndepUxSingleton as bridgeUx, _crossoutUxSingleton as crossoutUx, addBridgedAsset, _crossoutNotesSingleton as crossoutNotes, _bridgeTxRead as bridgeTxRead, _crossoutMintedFetch as crossoutMintedFetch, pickSafeCommitSats,
   discoverStealthFromTxid, scanAssetForStealthReceipts,
   recordStealthCredit, getStealthCredit, loadStealthCredits, removeStealthCredit,
-  markStealthTxidSeen, isStealthTxidSeen, _triggerStealthAutoScanInBackground, setTxReadSpacingMs, _stealthNothingFromArchive, _txArchive as _txArchiveForTests,
+  markStealthTxidSeen, isStealthTxidSeen, _triggerStealthAutoScanInBackground, setTxReadSpacingMs, _stealthNothingFromArchive, _txArchive as _txArchiveForTests, _tacIndexUtxos as _tacIndexUtxosForTests, _CHAIN_IDENT_READ as _chainIdentReadForTests,
   markStealthActivityLogged, isStealthActivityLogged,
   classifyStealthInput, aggregateStealthEligibleInputPubkeys,
   deriveStealthEcdhSharedSecret, deriveStealthBlindingFromShared,

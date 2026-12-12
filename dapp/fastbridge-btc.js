@@ -8,6 +8,11 @@
 //     ownBase   one of `bases` that is our own node: a fee estimate asks it alone first, and the others only when it fails, gives nothing usable or is cooling (a provider's
 //               own node needs no second opinion, and the shared explorers rate limit the estimate calls); none for a page, which has no explorer of its own to trust
 //     prims     makeBtcWallet({ priv, hrp }).prims        builder  makeAdaptorBtcTx({ prims, kit })
+//     route     { read(path, init), broadcast(hex) } for a page that names the private route (dapp/esplora-route.js esploraRead and esploraBroadcaster): the reads that name a transaction, an
+//               output or the address (/tx/<txid>…, /address/<addr>/…) go through it, one answer from the API (which asks the explorers, and gives a 404 only when two agree), and never to `bases`
+//               in the open; the lock check reads /lock/<txid>, which the API answers 200 only when two explorers of different operators show it alike; a road that fails is an error to ask again, and not a 404. A signed transaction goes the same way, and is not sent to `bases` either: a road that fails (or a "no"
+//               to being asked to send it straight) is a refusal, and the caller keeps the transaction to send later. What names no one (the tip, a block's time, fee rates) is read from `bases`.
+//               `read` gives null for a path it does not carry and `broadcast` null for a page the route does not reach (or a promise of null when the person agreed to send it straight to the explorers): those are read and sent from `bases` as before. None for the provider process.
 //   The Ethereum locker also reads notes and whether they are spent on Ethereum, which takes the rest:
 //     tacit     the dapp's tacit.js namespace                 pool    the pool wallet's .pool
 //     ethGetStorageAt(to, slot, tag)   poolAddress   binding  chain binding hex   keccak256   secp
@@ -20,7 +25,7 @@ const DUST = 546;
 const ZERO_AUTH = '0x' + '00'.repeat(32);
 const KNOWN = /already (in|known)|txn-already|already in block|already exists|duplicate/i;
 
-export function makeEsploraBtcChain({ bases, tacit, prims, builder, pool, ethGetStorageAt, poolAddress, binding, keccak256, secp, fetchImpl = fetch, timeoutMs = 20000, feeTarget = '3', minFeeRate = 1, retryMs = 1500, feeFreshMs = 60000, feeStaleMs = 2 * 3600000, feeRetryMs = 15000, soloFeeCeiling = 300, ownBase = null, nowMs = Date.now, log = () => {}, boundNotes = false, maxReads = 8, coolMs = 20000, coolMaxMs = 5 * 60000 }) {
+export function makeEsploraBtcChain({ bases, tacit, prims, builder, pool, ethGetStorageAt, poolAddress, binding, keccak256, secp, route = null, fetchImpl = fetch, timeoutMs = 20000, feeTarget = '3', minFeeRate = 1, retryMs = 1500, feeFreshMs = 60000, feeStaleMs = 2 * 3600000, feeRetryMs = 15000, soloFeeCeiling = 300, ownBase = null, nowMs = Date.now, log = () => {}, boundNotes = false, maxReads = 8, coolMs = 20000, coolMaxMs = 5 * 60000 }) {
   const list = bases.map((b) => b.replace(/\/$/, ''));
   const wallet = { pub: prims.wallet.pub, priv: prims.wallet.priv, xonly: prims.wallet.pub.slice(1) };
   const address = prims.wallet.address();
@@ -55,6 +60,14 @@ export function makeEsploraBtcChain({ bases, tacit, prims, builder, pool, ethGet
   // with no other failure end the search: a transaction not out yet is not asked of every explorer on each look), and when none could answer it is an
   // error. One explorer's 404 beside others that failed is not an answer (the one that said 404 may be the one that lags), so it is an error to ask again.
   async function ask(path, init, quick = false) {
+    // a read that names the person's own transaction or address: one read through the private route, never to an explorer in the open (a 404 from it is two explorers' word; any other failure is to be asked again)
+    const routed = route && !init ? route.read(path, { signal: AbortSignal.timeout(timeoutMs) }) : null;
+    if (routed) {
+      const r = await routed;
+      const text = (await r.text()).trim();
+      if (r.ok) return text;
+      throw Object.assign(new Error(`${path} -> ${r.status} ${text.slice(0, 160)}`), { status: r.status });
+    }
     let last = null, notFound = null, notFounds = 0;
     for (const b of askOrder()) {
       try {
@@ -193,6 +206,10 @@ export function makeEsploraBtcChain({ bases, tacit, prims, builder, pool, ethGet
   // that show it differently, is a contradiction: it throws (to be asked again). With one explorer configured, that one is the source.
   async function lockAgreed(txid, vout) {
     need(txid);
+    // through the private route the API asks two explorers of different operators for the lock and answers 200 only when they show it alike (/lock/<txid>; the person's transaction is not asked of each of
+    // them in the open), and the tip is read as ever
+    const first = route ? route.read(`/lock/${txid}`, { signal: AbortSignal.timeout(timeoutMs) }) : null;
+    if (first) return lockViaRoute(txid, vout, first);
     const want = Math.min(2, list.length);
     const one = async (b) => {
       const get = async (p) => {
@@ -225,6 +242,34 @@ export function makeEsploraBtcChain({ bases, tacit, prims, builder, pool, ethGet
     return { confirmations: tipH - best[0].height + 1, height: best[0].height, value: best[0].value, scriptpubkey: best[0].scriptpubkey, spent: best[0].spent, agreed: best.length, ...(thin ? { thin: true } : {}) };
   }
 
+  // The API's answer for the lock (worker/src/index.js handleChainMainLock): 200 when two explorers show it alike (`agreed: 2`), 202 when only one could be asked (`thin`, as with the explorers asked
+  // from here: the caller waits for a second), 404 when both say it is not there, 409 when what they show differs, 502 when none could be asked. Anything but 200 and 202 is asked again, never taken as agreed.
+  async function lockViaRoute(txid, vout, first) {
+    const get = async (p, pending) => {
+      const r = await (pending || route.read(p, { signal: AbortSignal.timeout(timeoutMs) }));
+      if (!r) throw new Error(`${p} is not a read the private route carries`);
+      if (!r.ok) throw Object.assign(new Error(`${p} -> ${r.status}`), { status: r.status });
+      return (await r.text()).trim();
+    };
+    const notThere = (why) => Object.assign(new Error(`the lock is not yet seen by the explorers (${why})`), { transient: true });
+    try {
+      const lr = await first;
+      if (!lr) throw new Error(`/lock/${txid} is not a read the private route carries`);
+      if (lr.status === 404) throw notThere('not there');
+      if (lr.status === 409) throw notThere('the explorers do not show it alike');
+      if (lr.status !== 200 && lr.status !== 202) throw Object.assign(new Error(`/lock/${txid} -> ${lr.status}`), { status: lr.status });
+      const thin = lr.status === 202;
+      const tx = JSON.parse((await lr.text()).trim());
+      if (!tx || tx.txid !== txid || !tx.status || !tx.status.confirmed) throw notThere('not in a block');
+      const out = (tx.vout || [])[vout];
+      if (!out) throw notThere('no such output');
+      const at = height(tx.status.block_height, 'block height for the transaction');
+      const sp = JSON.parse(await get(`/tx/${txid}/outspend/${Number(vout) >>> 0}`));
+      const tipH = await tip();
+      return { confirmations: tipH - at + 1, height: at, value: out.value, scriptpubkey: out.scriptpubkey, spent: !!(sp && sp.spent), agreed: thin ? 1 : 2, ...(thin ? { thin: true } : {}) };
+    } catch (e) { throw e && typeof e === 'object' && e.transient ? e : Object.assign(e instanceof Error ? e : new Error(String(e)), { transient: true }); }
+  }
+
   // plain-sat coins only: a coin of dust size may carry a note
   async function satsCoins() {
     const all = await getJson(`/address/${address}/utxo`);
@@ -252,6 +297,17 @@ export function makeEsploraBtcChain({ bases, tacit, prims, builder, pool, ethGet
   // the same bytes to each explorer in turn until one takes it (or already has it): its node passes it on to the network, and a second copy
   // would only be refused as known (a refusal a page shows as an error, and two explorers send it without the header a page needs to read it)
   async function post(hex) {
+    // through the private route the API sends it to the explorers; the explorers are not asked from here. A road that fails, or a "no" to sending it straight, is a refusal (nothing went out), and the
+    // caller keeps the signed transaction to send again. The route gives null when the person agreed to send it straight to the explorers: it is then sent to `bases` below, as it was before the route.
+    const via = route ? route.broadcast(hex) : null;
+    if (via) {
+      let r = null, said;
+      try { r = await via; if (r) said = (await r.text()).trim(); } catch (e) { throw new Error(`broadcast refused: ${String((e && e.message) || e).slice(0, 160)}`); }
+      if (r) {
+        if (r.ok || KNOWN.test(said)) return;
+        throw new Error(`broadcast refused: ${said.slice(0, 160)}`);
+      }
+    }
     let took = false, last = 'no explorer answered';
     for (const b of list) {
       try {

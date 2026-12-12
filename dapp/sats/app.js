@@ -1,8 +1,8 @@
 import { declinedWords } from '../wallet-prompts.js';
 import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyWatch } from '../tab-key.js';
 
-const TACIT_URL = '/tacit.js?cb=e39d4fa2';
-const SECRET_URL = '/sats/secret.js?cb=745de626';
+const TACIT_URL = '/tacit.js?cb=4b880048';
+const SECRET_URL = '/sats/secret.js?cb=17af8802';
 const ETH_URL = '/sats/eth.js?cb=10eb1231';
 const POOL_STATUS = 'https://tacit-btc-pool-mainnet.onrender.com/btc-pool/status';
 
@@ -1207,6 +1207,15 @@ function withTimeout(signal, ms = FETCH_MS) {
 }
 
 async function getJson(path, signal) {
+  // a transaction or an address of this key goes through the private route on mainnet (dapp/esplora-route.js), and is not asked of an explorer in the open when the road fails
+  if (T.NET.name === 'mainnet') {
+    const routed = (await import('../esplora-route.js')).esploraRead(path, { signal: withTimeout(signal) });
+    if (routed) {
+      const r = await routed;
+      if (r.ok) return r.json();
+      throw new Error(`${r.status} ${path}`);
+    }
+  }
   const bases = [T.NET.api, T.NET.api2].filter(Boolean);
   let last;
   for (let attempt = 0; attempt < 4; attempt++) {

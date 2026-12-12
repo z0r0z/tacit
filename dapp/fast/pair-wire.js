@@ -12,7 +12,8 @@
 
 import { makeBtcWallet } from '/bitcoin-taproot-wallet.js';
 import { makeAdaptorBtcTx, tacitKit } from '/adaptor-btc-tx.js';
-import { makeEsploraBtcChain } from '/fastbridge-btc.js?cb=a2ae8bc3';
+import { makeEsploraBtcChain } from '/fastbridge-btc.js?cb=48dbdc90';
+import { esploraBtcRoute } from '/esplora-route.js';
 import { makeFastBridgeEvm, makeTxTracer, makeOwnLockFinder, makeNodeQuorum, TRACE_NODES } from '/fastbridge-evm.js?cb=f4571cf4';
 import { makeHttpCall } from '/fastbridge-reverse-client.js?cb=ab82771e';
 import { makeMailboxCall } from '/fastbridge-mailbox.js?cb=ac593593';
@@ -26,8 +27,8 @@ import { guardedStorage } from '/safe-storage.js';
 import { bodyType } from '/rpc-body.js';
 import { discoverProviders } from '/fast/discover.js?cb=c5f9d05e';
 import { keptStorage, saveCopy, loadCopy } from '/fast/pair-keep.js?cb=a8287ce3';
-import { walletSettle, counterFor, EXPLORERS } from '/fast/wire.js?cb=75b701bb';
-import { apiFetch } from '/private-route.js?cb=d03048d8';
+import { walletSettle, counterFor, EXPLORERS } from '/fast/wire.js?cb=e180b160';
+import { apiFetch } from '/private-route.js?cb=3ee09fd2';
 import { secp, sha256, keccak_256, hmac, bytesToHex } from '/vendor/tacit-deps.min.js';
 
 const enc = new TextEncoder();
@@ -48,7 +49,7 @@ export async function openPair({ T, ux, priv, pubHex, wallet = null, ask, fetchI
   if (T && prims.wallet.address() !== T.wallet.address()) throw new Error('The Bitcoin address of this key is not the one the wallet reads. Nothing was done.');
   const builder = makeAdaptorBtcTx({ prims, kit: T ? tacitKit(T) : undefined });
   // the lock goes out for the next block or two and not under 2 sat/vB (see fastbridge-btc.js minFeeRate)
-  const btc = makeEsploraBtcChain({ bases, prims, builder, fetchImpl, feeTarget: '1', minFeeRate: 2 });
+  const btc = makeEsploraBtcChain({ bases, prims, builder, fetchImpl, route: hrp === 'bc' ? esploraBtcRoute : null, feeTarget: '1', minFeeRate: 2 });
   const seed = hmac(sha256, priv, enc.encode('tacit-fastbridge-user-pair-seed'));
   const evm = makeFastBridgeEvm({ ux, secp, keccak256: keccak_256, hmacSha256, walletPriv: priv, seed, asset: ETH_ASSET, poolAddress: ux.cfg.pool, selfSettle: wallet ? walletSettle({ ux, wallet, ask }) : null, log, trace: makeTxTracer({ fetchImpl, nodes: TRACE_NODES.filter((u) => !/tatum/.test(u)), pool: ux.cfg.pool }), quorum: makeNodeQuorum({ fetchImpl, nodes: EN.browserAgreeNodes?.() }) });   // (the nodes the page's CSP reaches)
   // an ETH-for-Bitcoin swap is found again from the key by its pool lock's memo (pair.recover)
@@ -121,7 +122,7 @@ export async function openPair({ T, ux, priv, pubHex, wallet = null, ask, fetchI
   // The address's own sats, for a page that sends them (btc/send.js plans and signs): its confirmed plain-sat coins, the coins a swap under way holds, the swap locks
   // never to be paid to, the coins tacit.js finds a note on (its holdings scan, when the page has tacit.js), the explorers' fee estimates for the next block, about
   // three and about six (the same explorers and the same reading of them as the lane's own fee), the key's signer, and a broadcast to every explorer.
-  const tiers = { fast: btc, normal: makeEsploraBtcChain({ bases, prims, builder, fetchImpl, feeTarget: '3', minFeeRate: 1 }), slow: makeEsploraBtcChain({ bases, prims, builder, fetchImpl, feeTarget: '6', minFeeRate: 1 }) };
+  const tiers = { fast: btc, normal: makeEsploraBtcChain({ bases, prims, builder, fetchImpl, route: hrp === 'bc' ? esploraBtcRoute : null, feeTarget: '3', minFeeRate: 1 }), slow: makeEsploraBtcChain({ bases, prims, builder, fetchImpl, route: hrp === 'bc' ? esploraBtcRoute : null, feeTarget: '6', minFeeRate: 1 }) };
   const bitcoin = {
     address: btc.address, prims,
     coins: () => btc.satsCoins(),

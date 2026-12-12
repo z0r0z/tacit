@@ -50,6 +50,9 @@ function deserializeRecord(text) {
 export function makeCrossoutUx(deps) {
   const {
     network = 'mainnet', hrp = 'bc', workerBase, fetchImpl, storage: storageIn = null,
+    // chainRead(path, init) -> Promise<Response> | null: a read of the key's own transaction (/tx/<txid>) through the private route (dapp/esplora-route.js esploraRead), or null for a page the route does not
+    // reach. A route that fails throws, and the state of the transaction is then 'unknown' (asked again), never 'absent'.
+    chainRead = null,
     secp, hmac, sha256, crossOut, pool, rpc, evmLog, tacAssetId, assets: assetsIn = null, chain, postHint = null, feeCeiling = CROSSOUT_MINT_FEE_CEILING, poolAddress = null, deployBlock = 0, nullifierSpent = null,
     // a bridge that arrives ready for Ethereum: Tacit's transfer codec (adaptor-btc-tx.js tacitKit) and the pool's chain binding
     bindKit = null, bindTarget = null,
@@ -522,7 +525,7 @@ export function makeCrossoutUx(deps) {
     const f = fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
     if (!f) return { state: 'unknown' };
     try {
-      const res = await f(`${workerBase}/chain/tx/${stripHex(txid)}?network=${network}`, { signal: AbortSignal.timeout(30e3) });
+      const res = (chainRead && await chainRead(`/tx/${stripHex(txid)}`, { signal: AbortSignal.timeout(30e3) })) || await f(`${workerBase}/chain/tx/${stripHex(txid)}?network=${network}`, { signal: AbortSignal.timeout(30e3) });
       if (res.status === 404) return { state: 'absent' };
       if (!res.ok) return { state: 'unknown' };
       const j = await res.json().catch(() => null);
