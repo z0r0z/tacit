@@ -255,7 +255,21 @@ function progressPanel(label, progress) {
   return `<div class="v2-progress-card"><p class="v2-progress-title">${esc(title)}</p>${bar}<p class="v2-progress-detail">${esc(detail)}${link ? ` <span class="v2-landing-link">${link}</span>` : ''}</p>${force}</div>`;
 }
 
-export function createV2Ui({ confirmSpend = async (i) => (typeof globalThis.confirm === 'function' ? globalThis.confirm(`${i.kind === 'deposit' ? 'Shield' : i.exit ? 'Withdraw to Ethereum' : 'Send privately'} ${formatValue(BigInt(i.amount), 6)} ${i.asset}\nNode fee: ${formatValue(BigInt(i.fee), 6)} ${i.asset}${i.recipient ? `\nTo: ${i.recipient}` : ''}${i.note ? `\n\n${i.note}` : ''}\n\nContinue?`) : true), getWallet = () => null, getAddress = () => null, getEarlierBalances = () => [], connect = () => {}, notify = () => {}, getBinding = () => globalThis.__tacitV2Wallet, resign = null, canResign = () => false, errorText = null } = {}) {
+function confirmV2Spend(i) {
+  if (typeof globalThis.confirm !== 'function') return true;
+  const action = i.kind === 'deposit' ? 'Shield' : i.exit ? 'Withdraw to Ethereum' : 'Send privately';
+  const value = units => `${formatValue(BigInt(units), i.exit ? 8 : 6)} ${i.asset}`;
+  const lines = [`${action} ${value(i.amount)}`];
+  if (i.exit && i.exitProceeds != null) {
+    lines.push(`Estimated exit proceeds: ${value(i.exitProceeds)}`, 'After the 0.1% exit fee and rounding.');
+  }
+  lines.push(i.exit ? `Additional node fee: ${value(i.fee)} (from your private balance)` : `Node fee: ${value(i.fee)}`);
+  if (i.recipient) lines.push(`To: ${i.recipient}`);
+  if (i.note) lines.push('', i.note);
+  return globalThis.confirm([...lines, '', 'Continue?'].join('\n'));
+}
+
+export function createV2Ui({ confirmSpend = confirmV2Spend, getWallet = () => null, getAddress = () => null, getEarlierBalances = () => [], connect = () => {}, notify = () => {}, getBinding = () => globalThis.__tacitV2Wallet, resign = null, canResign = () => false, errorText = null } = {}) {
   const ui = { root: null, accountRoot: null, mode: 'deposit', asset: V2_ASSETS[0], amount: '', recipient: '', wstEthFromEth: false, status: '', busy: false, fee: null, state: null, balances: null, pending: [], incoming: [], progress: null, readAt: 0, old: [], accountOpen: false, readFailed: false, signing: null, noRootKey: null, dropped: new Set() };
   let readPromise = null;
   let progressTimer = null;

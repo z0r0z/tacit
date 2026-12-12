@@ -789,7 +789,13 @@ async function send(wallet, asset, amount, recipient, options = {}) {
   const feeUnits = checkFee(terms, asset, fee, value, options);
   const typed = /^0x[0-9a-f]{40}$/i.test(raw);
   if (typed) checkTypedAddress(raw);
-  await confirmSpend(options, { kind: 'send', asset: tokenName(asset), amount: String(value), fee: String(feeUnits), recipient: typed ? checksumAddress(raw) : raw.length > 80 ? `${raw.slice(0, 24)}…${raw.slice(-12)} (${raw.length} characters)` : raw, exit: typed });
+  await confirmSpend(options, {
+    kind: 'send', asset: tokenName(asset), amount: String(value), fee: String(feeUnits),
+    recipient: typed ? checksumAddress(raw) : raw.length > 80 ? `${raw.slice(0, 24)}…${raw.slice(-12)} (${raw.length} characters)` : raw,
+    exit: typed,
+    // Quote only this exit. The address may also collect an earlier refund.
+    ...(typed ? { exitProceeds: String(terms.paidOut(shares)) } : {}),
+  });
   if (typed) {
     const spent = wallet.exit(terms, bytes(raw, 20), shares, fee);
     saveCounters(wallet, wallet.shortAddress());
