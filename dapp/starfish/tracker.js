@@ -193,6 +193,9 @@ function view(d) {            // d: the whole picture; pure drawing, textContent
   const wait = !!d.notLive;
   if (wait) d.assets = d.assets || ASSETS.map((n) => ({ name: n, inChain: 0n, cap: null }));
   status(d, wait);
+  // the page's live strip and its block clip (glyphs.js) read the headline figures from here
+  Object.assign(root.dataset, { height: wait || !d.height ? '' : d.height, landed: wait || !d.lastLanded ? '' : d.lastLanded, notes: wait || !d.totals ? '' : d.totals.notes });
+  root.dispatchEvent(new Event('sf-view'));
   root.append(hero(d, wait));
   if (d.reconnect || d.error) root.append(el('p', 'sft-note recon', 'reconnecting to Ethereum...'));
   if (d.indexing) root.append(el('p', 'sft-note', `reading history: ${d.indexing}`));
