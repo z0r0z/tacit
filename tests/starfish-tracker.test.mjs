@@ -392,3 +392,57 @@ test('the median time between blocks follows the most recent landings, so one lo
   assert.equal(few.label, 'median time between blocks');
 });
 
+
+test('a block read from its landing receipt gives the same row as its Published log, with the gas and the log time', async () => {
+  const chain = '0x0000000000000C9e1d42cBD694a1dd3715e22D83', pv = pubWords({ 10: 2n, 12: 3000n }), L = lists(4, 1, 2);
+  const land = landLog(7, pv, '0x1962436'), pub = { ...pubLog(7, pv, L, '0x1962436'), address: chain.toLowerCase(), blockTimestamp: '0x6774a1b0' };
+  const other = { ...pubLog(8, pv, L), address: chain.toLowerCase() };          // a second block landed by the same transaction
+  const stranger = { ...pubLog(7, pv, L), address: '0x' + '11'.repeat(20) };   // the same event from another contract is not this chain's
+  const receipt = { gasUsed: '0x72085', logs: [stranger, { ...land, address: chain.toLowerCase() }, other, pub] };
+  const got = C.fromReceipt(receipt, chain, 7);
+  assert.equal(got.gas, 0x72085);
+  assert.equal(got.time, 0x6774a1b0);
+  assert.deepEqual(got.published, C.compact(C.decodePublished(pub)));
+  const fromLog = await C.foldBlocks([C.decodeLanded(land)], new Map([[7, C.compact(C.decodePublished(pub))]]), new Map(), sha);
+  const fromRc = await C.foldBlocks([C.decodeLanded(land)], new Map([[7, got.published]]), new Map(), sha);
+  assert.deepEqual(fromRc, fromLog);
+  assert.equal(fromRc[0].spends, 4); assert.ok(fromRc[0].checked);
+  // the other block of the same transaction is found by its height; a height the receipt does not carry, or no receipt, is null
+  assert.equal(C.fromReceipt(receipt, chain, 8).published.height, 8);
+  assert.equal(C.fromReceipt(receipt, chain, 9), null);
+  assert.equal(C.fromReceipt({ gasUsed: '0x1', logs: [stranger] }, chain, 7), null);
+  assert.equal(C.fromReceipt(null, chain, 7), null);
+  // a node that does not put the block time on its logs: no time, and the page asks the block for it
+  const { blockTimestamp, ...bare } = pub;
+  assert.equal(C.fromReceipt({ gasUsed: '0x1', logs: [bare] }, chain, 7).time, null);
+  assert.equal(C.logTime({ blockTimestamp: '0x10' }), 16);
+  assert.equal(C.logTime({}), null);
+});
+
+test('aggregate3 calls encode as Multicall3 reads them and answers decode back, failures marked', () => {
+  const chain = '0x0000000000000c9e1d42cbd694a1dd3715e22d83';
+  const calls = [{ to: chain, data: C.callData(C.SIG.height) }, { to: chain, data: C.callData(C.SIG.pools, 2) }, { to: chain.toUpperCase().replace('0X', '0x'), data: C.callData(C.SIG.verifierAt, 1) }];
+  const enc = C.encodeAggregate3(calls);
+  assert.ok(enc.startsWith('0x82ad56cb'));
+  const s = enc.slice(10), at = (i) => BigInt('0x' + s.slice(i * 64, i * 64 + 64));
+  assert.equal(at(0), 0x20n); assert.equal(at(1), 3n);
+  // each tuple: target, allowFailure = true, bytes at 0x60, then the call data
+  const t0 = 2 + Number(at(2)) / 32;
+  assert.equal('0x' + s.slice(t0 * 64 + 24, t0 * 64 + 64), chain);
+  assert.equal(at(t0 + 1), 1n); assert.equal(at(t0 + 2), 0x60n); assert.equal(at(t0 + 3), 4n);
+  assert.equal(s.slice((t0 + 4) * 64, (t0 + 4) * 64 + 8), C.SIG.height.slice(2));
+  const t2 = 2 + Number(at(4)) / 32;
+  assert.equal('0x' + s.slice(t2 * 64 + 24, t2 * 64 + 64), chain);
+  assert.equal(at(t2 + 3), 36n);
+  // an answer as Multicall3 returns it: (bool, bytes)[]
+  const answers = [[true, w(64)], [true, w(5) + w(6)], [false, '08c379a0' + w(0x20)]];
+  const tuples = answers.map(([ok, d]) => w(ok ? 1 : 0) + w(0x40) + bytesEnc(d));
+  let off = answers.length * 32; const heads = tuples.map((x) => { const o = w(off); off += x.length / 2; return o; });
+  const out = '0x' + w(0x20) + w(answers.length) + heads.join('') + tuples.join('');
+  const dec = C.decodeAggregate3(out, 3);
+  assert.deepEqual(dec.map((x) => x.ok), [true, true, false]);
+  assert.equal(dec[0].data, '0x' + w(64));
+  assert.equal(dec[1].data, '0x' + w(5) + w(6));
+  assert.throws(() => C.decodeAggregate3(out, 2), /count/);
+  assert.throws(() => C.decodeAggregate3(out.slice(0, out.length - 64), 3));
+});
