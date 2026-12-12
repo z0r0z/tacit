@@ -217,8 +217,10 @@ async function poolDeploy() {
     pool = (await send('pool', '', initCode)).contractAddress;
   }
   console.log('pool', pool);
-  // a node can be a moment behind the receipt
+  // a node can be a moment behind the receipt, and a load-balanced RPC can answer a call with an empty `0x` after
+  // another node already showed the code (both 12-06 deploys failed here after landing)
   for (let i = 0; i < 5 && (await codeAt(pool)) === '0x'; i++) await new Promise((r) => setTimeout(r, 4000));
+  for (let i = 0; i < 10 && (await call(pool, '0x' + SELECTOR.size)) === '0x'; i++) await new Promise((r) => setTimeout(r, 4000));
   const got = [await poolGate(pool), BigInt(await call(pool, '0x' + SELECTOR.size))];
   if (got[0] !== arg('gate').toLowerCase() || got[1] !== size) throw new Error('the pool does not read back as asked: ' + got.join(' '));
   if (open) {
