@@ -55,7 +55,7 @@ import { actCsv, ACT_KEY, ACT_MAX, JOB_LABEL, ENDS, ended, listed as listedOf, a
 import { mountActivityPreview } from '/activity-preview.js?cb=7aa373c2';
 import { maskedAvatarSeed, walletAvatarSrc, walletMasked, setWalletMasked } from '/wallet-avatar.js?cb=434041ab';
 import { backdropClose, mountMobilePicker, mountSheet } from '/sheet.js?cb=243e0ad1';
-import { createV2Ui, v2Enabled } from '/starfish-v2.js?cb=43bd1850';
+import { createV2Ui, v2Enabled } from '/starfish-v2.js?cb=4bd0aece';
 import { configureV2Wallet } from '/starfish-v2-wallet.js?cb=493be9ad';
 import('/private-route.js?cb=9754e5fb').then((m) => { globalThis.__tacitRelayFetch ||= m.apiFetch(); (globalThis.__tacitV2 ||= {}).routeFetch ||= m.v2RouteFetch(); }, () => {});
 if (window.__tacitAway) await new Promise(() => {});

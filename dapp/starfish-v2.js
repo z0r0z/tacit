@@ -257,11 +257,11 @@ function progressPanel(label, progress) {
 
 function confirmV2Spend(i) {
   if (typeof globalThis.confirm !== 'function') return true;
-  const action = i.kind === 'deposit' ? 'Shield' : i.exit ? 'Withdraw to Ethereum' : 'Send privately';
+  const action = i.kind === 'deposit' ? 'Shield' : 'Send privately';
   const value = units => `${formatValue(BigInt(units), i.exit ? 8 : 6)} ${i.asset}`;
-  const lines = [`${action} ${value(i.amount)}`];
+  const lines = [i.exit ? `Withdraw ${value(i.amount)} to Ethereum` : `${action} ${value(i.amount)}`];
   if (i.exit && i.exitProceeds != null) {
-    lines.push(`Estimated exit proceeds: ${value(i.exitProceeds)}`, 'After the 0.1% exit fee and rounding.');
+    lines.push(`Recipient credit at settlement: ${value(i.exitProceeds)}`, 'After the 0.1% exit fee and rounding.');
   }
   lines.push(i.exit ? `Additional node fee: ${value(i.fee)} (from your private balance)` : `Node fee: ${value(i.fee)}`);
   if (i.recipient) lines.push(`To: ${i.recipient}`);

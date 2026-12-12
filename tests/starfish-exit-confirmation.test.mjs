@@ -47,11 +47,11 @@ async function dialog(recipient, amount = '100') {
 }
 
 // W1 pays a fresh address. W2 may collect an existing 3.125 TAC refund
-// alongside the exit. Only the new exit credit belongs in this estimate.
+// alongside the exit. Only the new exit credit belongs in this confirmation.
 for (const recipient of [fresh, owner]) {
   const text = await dialog(recipient);
-  assert.match(text, /Withdraw to Ethereum 100 TAC/);
-  assert.match(text, /Estimated exit proceeds: 99\.89999999 TAC/);
+  assert.match(text, /Withdraw 100 TAC to Ethereum/);
+  assert.match(text, /Recipient credit at settlement: 99\.89999999 TAC/);
   assert.match(text, /0\.1% exit fee and rounding/);
   assert.match(text, /Additional node fee: 0\.00999 TAC/);
   assert(text.includes('To: ' + recipient));
@@ -63,7 +63,7 @@ assert.doesNotMatch(privateSend, /exit|Additional/);
 // A different fee quote must not be deducted again from the exit.
 fee.fee = '2000000';
 const other = await dialog(fresh, '50.00000001');
-assert(other.includes('Withdraw to Ethereum 50.00000001 TAC'));
-assert(other.includes('Estimated exit proceeds: 49.95 TAC'));
+assert(other.includes('Withdraw 50.00000001 TAC to Ethereum'));
+assert(other.includes('Recipient credit at settlement: 49.95 TAC'));
 assert(other.includes('Additional node fee: 0.01998036 TAC'));
 console.log('PASS fresh and refund addresses, private send and cancellation');
