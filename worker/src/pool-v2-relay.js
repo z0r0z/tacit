@@ -52,14 +52,16 @@ export const MAX_DATA = 16_384; // bytes of calldata: a spend with two memos and
 // What each contract kind takes.
 export const KIND_FN = Object.freeze({ pool: 'transact', escrow: 'lock', v2Router: 'run', swapRouter: 'run', adapter: 'redeem' });
 // Gas to price a quote with, before the proof exists: each kind's spend with no notes out, and OUT_GAS more for one or two notes out (one pair
-// inserted in the tree and a memo each). Measured on anvil, section 5.3 of the design: transact 2 in 0 out 0.39M, 2 in 1 out 0.80M, 1 in 2 out
-// 0.91M; a router's swap and shield 1.35M.
-export const DEFAULT_GAS = Object.freeze({ pool: 450_000, escrow: 900_000, v2Router: 900_000, swapRouter: 1_400_000, adapter: 450_000 });
-export const OUT_GAS = Object.freeze([0, 450_000, 550_000]);
+// inserted in the tree and a memo each). A pool spend's table is set by Sepolia, whose new storage slots cost more than mainnet's today: a
+// withdrawal with change measured 1,010,779 there and a two-note send 1,125,985 (on anvil, mainnet's schedule: 2 in 0 out 0.39M, 2 in 1 out
+// 0.80M, 1 in 2 out 0.91M; a router's swap and shield 1.35M; design sections 5.3 and 12.4). A sender's `gas` ({ pool, ..., out: [0, a, b] })
+// replaces any of them for its chain.
+export const DEFAULT_GAS = Object.freeze({ pool: 550_000, escrow: 900_000, v2Router: 900_000, swapRouter: 1_400_000, adapter: 450_000 });
+export const OUT_GAS = Object.freeze([0, 500_000, 600_000]);
 export const LIMIT_BPS = 12_000n; // a spend's gas limit: its gas (the table's, or the sender's estimate) x 1.2
 const BPS = 10_000n;
 /** Gas a spend of `kind` with `outs` notes out is priced at. */
-export const gasOf = (info, kind, outs = 2) => Number(info?.gas?.[kind] ?? DEFAULT_GAS[kind]) + OUT_GAS[outs];
+export const gasOf = (info, kind, outs = 2) => Number(info?.gas?.[kind] ?? DEFAULT_GAS[kind]) + Number((info?.gas?.out ?? OUT_GAS)[outs]);
 /** The gas limit for `gas`. */
 export const limitOf = (gas) => (BigInt(gas) * LIMIT_BPS + BPS - 1n) / BPS;
 /** The three prices per gas (see the top of this file) from a base fee and a tip, in wei. */

@@ -39,9 +39,9 @@ const GWEI = 10n ** 9n;
 export const MAX_TIP_WEI = 2n * GWEI;
 /**
  * The gas limit a quote may price each spend at, at most: above the relayer's own for its largest shape (worker/src/pool-v2-relay.js gasOf x
- * 1.2: a pool spend 1.2M, a swap through the router 2.34M).
+ * 1.2: a pool spend 1.38M, a swap through the router 2.4M).
  */
-export const CEILING_GAS = Object.freeze({ transact: 1_500_000n, other: 2_400_000n });
+export const CEILING_GAS = Object.freeze({ transact: 1_500_000n, other: 2_600_000n });
 /**
  * The most a quote for an ETH spend may ask, in wei, from the wallet's own read of the base fee: `gas` at four times the base fee (the
  * relayer prices at twice it, and it may rise between the two reads) plus MAX_TIP_WEI, with the relayer's quote margin (a quarter).
