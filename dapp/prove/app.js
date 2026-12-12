@@ -9,6 +9,7 @@ import { invaderSvg, gpuSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { watchPfps } from '/pfp.js?cb=2d28dd31';
 import { makeTabMiner, defaultThreads, maxThreads, GPU_LEVELS, dayShare, termsFrom } from '/prove/tabmine.js?cb=0a6eb274';
 import { HELPDESK, FETCH_CMD, cleanDesk, cleanStats, reviewView, pressTurnsOn } from '/prove/review.js?cb=23bfbd4a';
+import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 import { short, cells, opsText, tac, rewardWei, payPoints, payRuleText, ago, took, fresh, blockAgo, kindOf, KINDS, kindText, median, proofSpan, dayWorkText, dayTotals, standing, streak, dayOf, nodesOnline, untilDayEnds, cleanBlock, cleanProof, cleanMiner } from '/prove/chain.js?cb=57b315d8';
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 
@@ -54,9 +55,9 @@ const face = (a, px = 18) => {
   if (!faces.has(k)) faces.set(k, `data:image/svg+xml;base64,${btoa(a ? invaderSvg(a, 64) : gpuSvg(64))}`);
   return `<img class="inv" src="${faces.get(k)}"${a && /^0x[0-9a-fA-F]{40}$/.test(a) ? ` data-pfp="${a}"` : ''} width="${px}" height="${px}" alt="">`;
 };
-const who = (a, you = true) => `<span class="who">${face(a)}${esc(short(a))}${you && a === me() ? ' · you' : ''}</span>`;
+const who = (a, you = true, flat = false) => `<span class="who">${face(a)}${(flat ? addrFlat : addrView)(a, 4)}${you && a === me() ? ' · you' : ''}</span>`;
 const GPU = `<span class="who gpu">${face(null)}Tacit GPU</span>`;
-const byOf = (x, you = true) => (x.house ? GPU : x.prover || x.miner ? who(x.prover || x.miner, you) : null);
+const byOf = (x, you = true, flat = false) => (x.house ? GPU : x.prover || x.miner ? who(x.prover || x.miner, you, flat) : null);
 
 // Chrome asks before a public page reaches a program on this computer, and a "Block" there leaves tacit-prover looking absent. Where the
 // browser names that permission, a denial is told apart from a prover that is not installed.
@@ -177,7 +178,7 @@ const cleanCross = (x) => (x && HEX32B.test(String(x.digest)) && count(x.bitcoin
     house: x.by?.house === true, miner: cleanAddress(x.by?.miner)?.toLowerCase() || null } : null);
 function crossTile(x) {
   const what = `Bitcoin to ${x.bitcoin.toLocaleString('en-US')}${x.slot ? `, Ethereum slot ${x.slot.toLocaleString('en-US')}` : ''}`;
-  const body = `<span class="cube"><span class="glyph" aria-hidden="true">₿</span></span><span class="h num">₿ ${x.bitcoin.toLocaleString('en-US')}</span><span class="o"><span class="k k-xc">Cross-chain</span>${byOf(x) || ''}</span><span class="t" data-eb="${x.ethBlock}">${esc(blockAgo(x.ethBlock, ethHead) || '')}</span>`;
+  const body = `<span class="cube"><span class="glyph" aria-hidden="true">₿</span></span><span class="h num">₿ ${x.bitcoin.toLocaleString('en-US')}</span><span class="o"><span class="k k-xc">Cross-chain</span>${byOf(x, true, true) || ''}</span><span class="t" data-eb="${x.ethBlock}">${esc(blockAgo(x.ethBlock, ethHead) || '')}</span>`;
   return `<li class="blk xc" title="${esc(what)}">${x.tx ? `<a href="https://etherscan.io/tx/${esc(x.tx)}" target="_blank" rel="noopener noreferrer" aria-label="Cross-chain block: ${esc(what)}">${body}</a>` : body}</li>`;
 }
 
@@ -213,7 +214,7 @@ function settleTile(b, landing) {
     const c = cells(b), mineB = b.prover && b.prover === me();
     return `<li class="blk${b.prover ? ' won' : ''}${b.house ? ' gpu' : ''}${mineB ? ' mine' : ''}${landing.has(b.height) ? ' new' : ''}" data-h="${b.height}" aria-current="${picked === b.height}">
       <button type="button" aria-label="Block ${b.height}, ${esc(kindText(b))}, ${esc(opsText(b))}"><span class="cube">${c.cells.map((k) => `<i class="${k}"></i>`).join('')}${b.house || b.prover ? `<span class="badge">${face(b.house ? null : b.prover, 26)}</span>` : ''}</span>
-      <span class="h num">#${b.height.toLocaleString('en-US')}</span><span class="o"><span class="k k-${kindOf(b)}">${esc(kindText(b))}</span>${byOf(b) || ''}</span><span class="t" data-eb="${b.ethBlock}">${esc(blockAgo(b.ethBlock, ethHead) || '')}</span></button></li>`;
+      <span class="h num">#${b.height.toLocaleString('en-US')}</span><span class="o"><span class="k k-${kindOf(b)}">${esc(kindText(b))}</span>${byOf(b, true, true) || ''}</span><span class="t" data-eb="${b.ethBlock}">${esc(blockAgo(b.ethBlock, ethHead) || '')}</span></button></li>`;
   }
 }
 
@@ -236,7 +237,7 @@ function paintDetail() {
     <div class="kv"><span>What it did</span><b>${esc(kindText(b))}<small>${esc(opsText(b))}${KINDS[kindOf(b)].href ? ` · <a href="${KINDS[kindOf(b)].href}">${esc(KINDS[kindOf(b)].act)}</a>` : ''}</small></b></div>
     <div class="kv"><span>Proved by</span><b>${byOf(b) || '—'}</b></div>
     ${b.prover ? `<div class="kv"><span>Won</span><b>${r ? `${tac(r)} TAC` : `${b.points} points`}</b></div>` : ''}
-    <div class="kv"><span>Hash</span><b>${esc(short(b.hash))}</b></div>
+    <div class="kv"><span>Hash</span><b>${addrView(b.hash, 4)}</b></div>
     <div class="kv"><span>Ethereum</span><b><a href="https://etherscan.io/tx/${esc(b.tx)}" target="_blank" rel="noopener noreferrer">block ${b.ethBlock.toLocaleString('en-US')}</a>${blockAgo(b.ethBlock, ethHead) ? `<small>${esc(blockAgo(b.ethBlock, ethHead))}</small>` : ''}</b></div>
   </div>`;
 }
@@ -574,7 +575,7 @@ function paintMe() {
   const a = addr(), o = other(), el = $('#me');
   if (meShown === `${a}|${o}`) return;                             // drawn again only when it changes, so the invader keeps marching
   meShown = `${a}|${o}`;
-  el.innerHTML = o ? `${face(o, 40)}<span>This computer pays ${esc(short(o))}</span>` : a ? `${face(a, 40)}<span>${esc(short(a))}</span>` : '';
+  el.innerHTML = o ? `${face(o, 40)}<span>This computer pays ${addrView(o, 4)}</span>` : a ? `${face(a, 40)}<span>${addrView(a, 4)}</span>` : '';
 }
 
 let remoteTimer = 0, markedFor = null;
@@ -721,7 +722,7 @@ const deployed = new Set();
 // An address's row: its zero bytes picked out, who found it, and a link to the contract if it was spent.
 const saltRow = (b, cls = '') => {
   const z = Math.floor((b.bits || 0) / 4), used = deployed.has(b.address), c = [cls, used ? 'used' : ''].filter(Boolean).join(' ');
-  return `<li${c ? ` class="${c}"` : ''}><code title="${esc(b.address)}"><b>${esc(b.address.slice(0, 2 + z))}</b>${esc(b.address.slice(2 + z, 18))}…</code><small>${used ? `<a class="dep" href="https://etherscan.io/address/${esc(b.address)}" target="_blank" rel="noopener noreferrer">Deployed</a>` : ''}${b.house ? `<span class="who">${face(null)}Tacit GPU</span>` : b.miner ? who(b.miner) : ''}</small></li>`;
+  return `<li${c ? ` class="${c}"` : ''}><code title="${esc(b.address)}"><b>${esc(b.address.slice(0, 2 + z))}</b>${addrView(b.address.slice(2 + z), 0, Math.max(0, 16 - z))}</code><small>${used ? `<a class="dep" href="https://etherscan.io/address/${esc(b.address)}" target="_blank" rel="noopener noreferrer">Deployed</a>` : ''}${b.house ? `<span class="who">${face(null)}Tacit GPU</span>` : b.miner ? who(b.miner) : ''}</small></li>`;
 };
 function paintSalt() {
   const potWei = salts?.pointsPerDay ? rewardWei(salts.pointsPerDay, pointRate()) : null;
@@ -899,7 +900,7 @@ async function copy() {
 // connect again or a relay account (whose settles are sent or seen home from any tab) has it once the page has settled; a wallet connected
 // in another tab loads it here too.
 let opsLoad = null, opsReady = false;
-const loadOps = () => (opsLoad ||= import('/prove/ops.js?cb=60c2b592').then((m) => { opsReady = true; return m; }));
+const loadOps = () => (opsLoad ||= import('/prove/ops.js?cb=177d42ca').then((m) => { opsReady = true; return m; }));
 $('#wallet').title = 'Connect an Ethereum wallet to pay the network fee';
 $('#wallet').addEventListener('click', async (e) => {
   if (opsReady) return;                                            // loaded: ops.js has its own handler on the chip
@@ -1062,7 +1063,7 @@ async function readCheckpoint() {
   const height = count(c?.tacit?.height), btc = count(c?.bitcoin?.reflection?.height) ?? count(c?.bitcoin?.relayTip);
   const slot = count(c?.ethereum?.finalizedSlot);
   if (!CID.test(String(s?.cid)) || height == null || !HEX32.test(String(c?.tacit?.hash))) { el.hidden = true; return; }
-  el.innerHTML = `Block #${height.toLocaleString('en-US')} <code>${esc(c.tacit.hash.slice(0, 10))}…</code>${btc != null ? ` · Bitcoin ${btc.toLocaleString('en-US')}` : ''}${slot != null ? ` · Ethereum slot ${slot.toLocaleString('en-US')}` : ''} · <a href="https://ipfs.filebase.io/ipfs/${esc(s.cid)}" target="_blank" rel="noopener noreferrer">snapshot.tacit.wei</a>`;
+  el.innerHTML = `Block #${height.toLocaleString('en-US')} <code>${addrView(c.tacit.hash, 0, 10)}</code>${btc != null ? ` · Bitcoin ${btc.toLocaleString('en-US')}` : ''}${slot != null ? ` · Ethereum slot ${slot.toLocaleString('en-US')}` : ''} · <a href="https://ipfs.filebase.io/ipfs/${esc(s.cid)}" target="_blank" rel="noopener noreferrer">snapshot.tacit.wei</a>`;
   el.hidden = false;
 }
 loop(readCheckpoint, 300000, 900000);

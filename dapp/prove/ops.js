@@ -5,7 +5,7 @@
 import { makeEvmWallet, declinedWords } from '/evm-wallet.js?cb=f5c85841';
 import { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID } from '/walletconnect.js?cb=ee561a77';
 import { makeHeaderRelayAdvance } from '/header-relay-advance.js?cb=36b781bc';
-import { addrView } from '/address-view.js?cb=58dd4914';
+import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 import { POOL, SEL_ANCESTRY, ATTEST_GAS, SETTLE_GAS, readProof, attestRefusal, encodeAttest, needsAncestry, ancestryCalls, ethText, ethFeeWei, feeWeiOf, readPrices, boardSummary, sendable, pickSettle, readBoard, reportLanded, settleCalldata } from '/community-ops.js';
 import { bodyType } from '/rpc-body.js';
 import { secp, keccak_256, sha256, hmac, concatBytes } from '/vendor/tacit-deps.min.js';
@@ -67,7 +67,7 @@ async function busy(btn, fn) {
 // A send refused because the wallet's last one is still on its way: that one's link goes on the card's status line, under the button.
 function onItsWay(btn, hash) {
   const st = btn.parentElement?.querySelector('.status') || btn.closest('.panel')?.querySelector('.status');
-  if (st) st.innerHTML = `Still on its way: ${txLink(hash, short(hash, 8))}.`;
+  if (st) st.innerHTML = `Still on its way: ${txLink(hash)}.`;
 }
 
 // ── wallet: a bare injected-wallet connection, nothing Tacit-specific — anyone's wallet pays its own gas ──────
@@ -158,7 +158,7 @@ async function waitReceipt(hash) {
   throw new Error('Not confirmed after 5 minutes. It can still land: follow it on Etherscan from the link above.');
 }
 const landed = (r) => r?.status === '0x1' || r?.status === 1;
-const txLink = (hash, label) => `<a href="https://etherscan.io/tx/${esc(hash)}" target="_blank" rel="noopener">${esc(label)} ↗</a>`;
+const txLink = (hash, label) => `<a href="https://etherscan.io/tx/${esc(hash)}" target="_blank" rel="noopener">${label == null ? addrFlat(hash, 8) : esc(label)} ↗</a>`;
 function paintWallet() {
   $('#wallet-dot').classList.toggle('on', !!S.address);
   const label = $('#wallet-label');
@@ -338,10 +338,10 @@ async function doAncestry() {
   let txHash;
   try { txHash = await send({ to: POOL, data: SEL_ANCESTRY, gas: (est * 125n) / 100n }); }
   catch (e) { out.textContent = ''; throw e; }
-  out.innerHTML = `Sent ${txLink(txHash, short(txHash, 8))}. Waiting for it to land…`;
+  out.innerHTML = `Sent ${txLink(txHash)}. Waiting for it to land…`;
   const rcpt = await waitReceipt(txHash);
-  if (!landed(rcpt)) { out.innerHTML = `Reverted: ${txLink(txHash, short(txHash, 8))}.`; refresh().catch(() => {}); throw new Error('The call reverted. Nothing was lost but its network fee.'); }
-  out.innerHTML = `Landed: ${txLink(txHash, short(txHash, 8))}. ${calls > 1 ? `This gap takes ${plural(calls, 'call')}: ${plural(calls - 1, 'more carries', 'more carry')} the walk to the checkpoint.` : 'The checkpoint is set, and the next proof builds on it.'}`;
+  if (!landed(rcpt)) { out.innerHTML = `Reverted: ${txLink(txHash)}.`; refresh().catch(() => {}); throw new Error('The call reverted. Nothing was lost but its network fee.'); }
+  out.innerHTML = `Landed: ${txLink(txHash)}. ${calls > 1 ? `This gap takes ${plural(calls, 'call')}: ${plural(calls - 1, 'more carries', 'more carry')} the walk to the checkpoint.` : 'The checkpoint is set, and the next proof builds on it.'}`;
   toast('advanceReflectionAncestry() landed');
   refresh().catch(() => {});
 }
@@ -384,10 +384,10 @@ async function doSubmitProof() {
   let txHash;
   try { txHash = await send({ to: POOL, data, gas: (est * 125n) / 100n }); }
   catch (e) { out.textContent = ''; throw e; }
-  out.innerHTML = `Sent ${txLink(txHash, short(txHash, 8))}. Waiting for it to land…`;
+  out.innerHTML = `Sent ${txLink(txHash)}. Waiting for it to land…`;
   const rcpt = await waitReceipt(txHash);
-  if (!landed(rcpt)) { out.innerHTML = `Reverted: ${txLink(txHash, short(txHash, 8))}.`; refreshProof().catch(() => {}); throw new Error('The transaction reverted: another wallet may have landed this proof first. Nothing was lost but its network fee.'); }
-  out.innerHTML = `Landed: ${txLink(txHash, short(txHash, 8))}. Bitcoin is proven on Ethereum to block ${esc(int(rec.attestedTo))}; bridge deposits up to there can now mint.`;
+  if (!landed(rcpt)) { out.innerHTML = `Reverted: ${txLink(txHash)}.`; refreshProof().catch(() => {}); throw new Error('The transaction reverted: another wallet may have landed this proof first. Nothing was lost but its network fee.'); }
+  out.innerHTML = `Landed: ${txLink(txHash)}. Bitcoin is proven on Ethereum to block ${esc(int(rec.attestedTo))}; bridge deposits up to there can now mint.`;
   toast('Proof submitted');
   refresh().catch(() => {}); refreshProof().catch(() => {});
 }
@@ -498,12 +498,12 @@ async function doSendOne() {
     let txHash;
     try { txHash = await send({ to: POOL, data, gas: (est * 125n) / 100n }); }
     catch (e) { out.textContent = ''; throw e; }
-    out.innerHTML = `Sent ${txLink(txHash, short(txHash, 8))}. Waiting for it to land…`;
+    out.innerHTML = `Sent ${txLink(txHash)}. Waiting for it to land…`;
     // One still on its way when the wait gives up is not offered again on this page, to either sender: a second one could only revert.
     const rcpt = await waitReceipt(txHash).catch((e) => { passed.add(job.jobId); throw e; });
-    if (!landed(rcpt)) { out.innerHTML = `Reverted: ${txLink(txHash, short(txHash, 8))}.`; passed.add(job.jobId); throw new Error('The settle reverted: another wallet may have sent it first. Nothing was lost but its network fee.'); }
+    if (!landed(rcpt)) { out.innerHTML = `Reverted: ${txLink(txHash)}.`; passed.add(job.jobId); throw new Error('The settle reverted: another wallet may have sent it first. Nothing was lost but its network fee.'); }
     await reportIf(job.jobId, txHash).catch(() => {});
-    out.innerHTML = `Landed: ${txLink(txHash, short(txHash, 8))}.${fee ? ` ${esc(fee)} went to ${esc(short(S.address))}.` : ''}`;
+    out.innerHTML = `Landed: ${txLink(txHash)}.${fee ? ` ${esc(fee)} went to ${addrView(S.address, 4)}.` : ''}`;
     toast('Settle sent');
   } finally { taken.delete(job.jobId); }
   refreshBoard().catch(() => {});
@@ -672,7 +672,7 @@ let payStarted = false;
 export function startPay() {
   if (payStarted) return;
   payStarted = true;
-  Promise.all([import('/prove/pay-relays.js?cb=337f5377'), import('/private-route.js?cb=d03048d8')])
+  Promise.all([import('/prove/pay-relays.js?cb=5e80cd93'), import('/private-route.js?cb=d03048d8')])
     .then(([m, r]) => m.startPayRelays({ $, esc, short, toast, rpc, send, waitReceipt, landed, txLink, S, connect, busy }, { forwarders: r.ROUTE.forwarders }))
     .catch(() => { payStarted = false; });
 }
