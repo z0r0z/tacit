@@ -2,8 +2,9 @@
 //!
 //!   praxis share <export.txt> <statement.json> <seed: 64 hex> <out.lock>
 //!       writes out.lock (the encrypted share) and out.lock.share (its point and signature)
-//!   praxis open [--wait] <export.txt> <proof.json> <a.lock> [<b.lock> ...]
-//!       opens every share with one proof and writes the lock's private key to a.lock.key
+//!   praxis open [--wait | --wait-proof] <export.txt> <proof.json> <a.lock> [<b.lock> ...]
+//!       opens every share with one proof and writes the lock's private key to a.lock.key; --wait-proof reads the
+//!       locks first and then waits for the proof files
 //!   praxis seed <export.txt> <statement.json> <seed: 64 hex> <out.lock>
 //!       a lock that holds a 32-byte seed (for a PQSB P2WSH output, praxis/pqsb/): writes out.lock, out.lock.commit
 //!       (the seed's hash commitment, public) and out.lock.maker.seed (the seed, mode 0600: derive the
@@ -111,10 +112,23 @@ fn open_seed_cmd(args: &[String]) -> Result<()> {
 fn open_all(args: &[String]) -> Result<()> {
     // --wait: encode the proof first and wait for the lock files (each is complete once its .share exists), so an opener
     // can start while the lock is still being made
+    // --wait-proof: read the lock files first, then wait for the proof files (the export last, put in place whole by a
+    // rename), so the read overlaps the proving
     let wait = args.iter().any(|a| a == "--wait");
-    let args: Vec<String> = args.iter().filter(|a| *a != "--wait").cloned().collect();
+    let wait_proof = args.iter().any(|a| a == "--wait-proof");
+    let args: Vec<String> = args.iter().filter(|a| *a != "--wait" && *a != "--wait-proof").cloned().collect();
     let [export, proof_json, locks @ ..] = &args[..] else { return Err("open takes an export file, a proof file and lock files".into()) };
     if locks.is_empty() { return Err("no lock files".into()); }
+    let mut read_first = Vec::new();
+    if wait_proof {
+        for path in locks {
+            read_first.push(Some(stage("read", || read(&mut BufReader::new(std::fs::File::open(path)?)))?));
+        }
+        while !std::path::Path::new(export).exists() || !std::path::Path::new(proof_json).exists() {
+            std::thread::sleep(std::time::Duration::from_secs(10));
+        }
+        std::thread::sleep(std::time::Duration::from_secs(5));
+    }
     let text = std::fs::read_to_string(export)?;
     let (vk, proof) = (vk_from_export(&text), proof_from_export(&text));
     let public = public_from_json(&std::fs::read_to_string(proof_json)?);
@@ -123,13 +137,16 @@ fn open_all(args: &[String]) -> Result<()> {
     stage("encode the proof", || encode(&mut b, &vk, &public, Some(&proof)));
     let (system, values) = b.finish();
     let (mut first, mut shares, mut scalars) = (None, vec![], vec![]);
-    for path in locks {
+    for (i, path) in locks.iter().enumerate() {
         while wait && !std::path::Path::new(&format!("{path}.share")).exists() {
             std::thread::sleep(std::time::Duration::from_secs(10));
         }
         // the .share file is two short lines written in one call: give it a moment to land whole
         if wait { std::thread::sleep(std::time::Duration::from_secs(5)); }
-        let (h, ct) = stage("read", || read(&mut BufReader::new(std::fs::File::open(path)?)))?;
+        let (h, ct) = match read_first.get_mut(i).and_then(Option::take) {
+            Some(done) => done,
+            None => stage("read", || read(&mut BufReader::new(std::fs::File::open(path)?)))?,
+        };
         if *first.get_or_insert_with(|| h.clone()) != h { return Err(format!("{path} belongs to another lock").into()); }
         let text = std::fs::read_to_string(format!("{path}.share"))?;
         let mut lines = text.lines();
