@@ -13,8 +13,8 @@ import (
 //
 // MinRAM is the least memory the tool will start with, RecommendedRAM what it asks for; both in bytes. MinCores is the fewest logical cores.
 var (
-	MinRAM         uint64 = 48 << 30
-	RecommendedRAM uint64 = 64 << 30
+	MinRAM         uint64 = 2 << 30
+	RecommendedRAM uint64 = 4 << 30
 	MinCores              = 2
 )
 
@@ -29,7 +29,7 @@ func CheckMemory(total, available uint64) (warning string, err error) {
 		return "", nil // unknown: do not turn anyone away on a guess
 	}
 	if total < MinRAM {
-		return "", fmt.Errorf("this machine has %s of memory; a contribution holds the whole file (about 5 GB at 2^24) in memory and peaks near 33 GB, so it wants about %s and at least %s. "+
+		return "", fmt.Errorf("this machine has %s of memory; a contribution streams the file (about 5 GB at 2^24) a block at a time and stays near 100 MB, but the system around it wants about %s and at least %s. "+
 			"With less it swaps, runs out the slot before it finishes and holds the line up for everyone. Use a machine with more memory (a cloud server with %s "+
 			"costs a few cents an hour), or pass --skip-machine-check if you know it will fit", gb(total), gb(RecommendedRAM), gb(MinRAM), gb(RecommendedRAM))
 	}
@@ -42,8 +42,8 @@ func CheckMemory(total, available uint64) (warning string, err error) {
 	return "", nil
 }
 
-// CheckCores judges the number of logical cores. A phase-1 contribution at 2^24 runs for hours, mostly on few cores (measured at 2^12 and 2^16 and
-// extrapolated, not run at 2^24), inside a turn of many hours, so the core count is a sanity check, not the limit that memory is.
+// CheckCores judges the number of logical cores. A streamed contribution at 2^24 is about 9 core-hours (25.7 s on 8 cores at 2^16, scaled by
+// 256; not run at 2^24): about 2 hours on 8 cores, 4 to 5 on 2. A turn gives many hours, so one core is too few and two will do.
 func CheckCores(n int) (warning string, err error) {
 	switch {
 	case n < 1:

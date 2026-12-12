@@ -12,14 +12,12 @@ func TestCheckMemory(t *testing.T) {
 		err, warn    bool
 	}{
 		"unknown size lets it go on":        {0, 0, false, false},
-		"4 GB is refused":                   {4 * g, 0, true, false},
+		"1 GB is refused":                   {1 * g, 0, true, false},
 		"just under the minimum is refused": {MinRAM - 1, 0, true, false},
 		"the minimum goes on with a note":   {MinRAM, 0, false, true},
-		"16 GB is refused":                  {16 * g, 12 * g, true, false},
-		"48 GB goes on with a note":         {48 * g, 40 * g, false, true},
-		"64 GB is enough":                   {64 * g, 50 * g, false, false},
-		"64 GB with little free is noted":   {64 * g, 8 * g, false, true},
-		"macOS: free memory is not asked":   {64 * g, 0, false, false},
+		"8 GB is enough":                    {8 * g, 6 * g, false, false},
+		"8 GB with little free is noted":    {8 * g, 512 << 20, false, true},
+		"macOS: free memory is not asked":   {8 * g, 0, false, false},
 	} {
 		warn, err := CheckMemory(tc.total, tc.avail)
 		if (err != nil) != tc.err || (warn != "") != tc.warn {

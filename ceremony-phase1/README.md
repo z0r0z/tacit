@@ -13,8 +13,10 @@ file before it with gnark's own check, and carries the SHA-256 of that file as i
 
 ## Contributing
 
-A contribution needs a computer with **48 GB of memory or more** (the tool holds the file, about 5 GB, in memory, and peaks near 33 GB), about 12 GB of free
-disk, and a few hours. It downloads about 5 GB and uploads about 5 GB. These figures were measured at 2^12 and 2^16 and extrapolated to 2^24, not run at 2^24.
+A contribution streams the file (about 5 GB) a block at a time on every core, so it needs little memory (about 100 MB; the tool asks for 2 GB
+in the machine), about 12 GB of free disk, and roughly 9 core-hours: about 2 hours on 8 cores. It downloads about 5 GB and uploads about 5 GB.
+At 2^16 a streamed contribution took 25.7 s and 57 MB on 8 cores, against 89 s and 128 MB for gnark's in-memory one; the 2^24 figures are scaled
+from that, not yet run. The streamed contribution (stream.go) writes the file gnark's would, and its tests check it with gnark's own verifier.
 
     go run ./cmd/tacit-p1ceremony contribute --coordinator <url> --name '<your name>'
 

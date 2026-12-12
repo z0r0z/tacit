@@ -136,8 +136,12 @@ func FileSHA256(path string) (string, error) {
 }
 
 // Contribute reads the head, adds this machine's contribution (fresh randomness, discarded when the process ends) and
-// writes the result. It returns the contribution hash.
-func Contribute(in, out string) (string, error) {
+// writes the result, streaming the file on every core (stream.go). It returns the contribution hash.
+func Contribute(in, out string) (string, error) { return ContributeStream(in, out, 0) }
+
+// ContributeInMemory is gnark's own Phase1.Contribute on the whole file in memory: the reference the streamed one is tested
+// against.
+func ContributeInMemory(in, out string) (string, error) {
 	p, err := Read(in)
 	if err != nil {
 		return "", err

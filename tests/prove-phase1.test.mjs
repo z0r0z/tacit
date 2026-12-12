@@ -24,5 +24,5 @@ check('an odd hash is dropped, not shown', head({ sha256: 'zz' }).sha256 === nul
   const v = phase1View({ api: API, head: null });
   check('a coordinator that does not answer is said to be unreachable, with no line to run', v.state === 'Not reachable right now' && v.cmd === '');
 }
-check('the memory the page names is the one the tool enforces (48 GB)', MIN_RAM_GB === 48);
+check('the memory the page names is the one the tool enforces (2 GB)', MIN_RAM_GB === 2);
 process.exit(fails ? 1 : 0);
