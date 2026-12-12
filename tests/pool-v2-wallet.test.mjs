@@ -329,4 +329,63 @@ t('abi: the Transaction tuple and exitData layouts', () => {
   n++;
 }
 
+// a quote is checked before anything is proven: the relayer, the chain, the time and the fee against the wallet's own ceiling; then the person
+{
+  const { checkAddress, checkQuote, feeCeilingWei, CEILING_GAS, MAX_TIP_WEI, createPoolV2Wallet } = await import('../dapp/pool-v2/wallet.js');
+  // EIP-55's own examples; one letter's case changed fails; one case throughout has no checksum to check
+  for (const a of ['0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed', '0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359', '0xdbF03B407c01E7cD3CBea99509d93f8DDDC8C6FB', '0xD1220A0cf47c7B9Be7A2E6BA89F429762e7b9aDb']) assert.ok(checkAddress(a), a);
+  assert.ok(!checkAddress('0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD'));
+  assert.ok(checkAddress('0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed') && checkAddress('0x5AAEB6053F3E94C9B9A09F33669435E7EF1BEAED'));
+  assert.ok(!checkAddress('0x' + '00'.repeat(20)) && !checkAddress('0x1234'));
+  const R1 = '0xD086fAf73a018E567a139264d2eaDa2207BE5E85';
+  const q = { relayer: R1.toLowerCase(), fee: '1000', chainId: '11155111', until: 2e12 };
+  assert.equal(checkQuote(q, { chainId: 11155111n, relayers: [R1], maxFee: 1000n, now: 1e12 }), 1000n);
+  assert.throws(() => checkQuote(q, { chainId: 11155111n, relayers: [R1], maxFee: 999n, now: 1e12 }), /more than this wallet will pay/);
+  assert.throws(() => checkQuote({ ...q, relayer: '0x' + '22'.repeat(20) }, { chainId: 11155111n, relayers: [R1], now: 1e12 }), /not a relayer this page knows/);
+  assert.throws(() => checkQuote(q, { chainId: 1n, now: 1e12 }), /another chain/);
+  assert.throws(() => checkQuote(q, { chainId: 11155111n, now: 3e12 }), /run out/);
+  // the ceiling: 1.5M gas at four base fees and a 2 gwei tip, plus a quarter. An honest quote (the relayer's 1.15M gas at twice the base
+  // fee and its tip, capped at 2 gwei, plus its quarter) is under it at any base fee; a tip of 10 gwei at a low base fee is not
+  const honest = (base, tip) => (1_150_000n * (2n * base + tip) * 12_500n) / 10_000n;
+  for (const base of [10n ** 7n, 10n ** 9n, 3n * 10n ** 10n, 5n * 10n ** 11n]) assert.ok(honest(base, MAX_TIP_WEI) < feeCeilingWei(base, CEILING_GAS.transact), String(base));
+  assert.ok(honest(10n ** 8n, 10n * 10n ** 9n) > feeCeilingWei(10n ** 8n, CEILING_GAS.transact));
+
+  // a spend: the quote is checked and the person asked before any proof; a "no" or a bad quote proves nothing and sends nothing
+  const chain = { '0x10': null };
+  const rpc = async (m) => ({ eth_blockNumber: '0x10', eth_getLogs: [], eth_getBlockByNumber: { baseFeePerGas: '0x3b9aca00' } })[m] ?? chain[m];
+  let proved = 0, submitted = 0, quote = { ...q, fee: '400000', until: Date.now() + 60e3 };
+  const relay = { quote: async () => quote, submit: async () => { submitted++; return { id: '0x01', state: 'queued' }; } };
+  const asked = [];
+  let answer = false;
+  const w = createPoolV2Wallet({ root: new Uint8Array(32).fill(3), chainId: 11155111n, pool: '0x' + '77'.repeat(20), rpc, relay, prove: async () => { proved++; throw new Error('not here'); },
+    relayers: [R1], confirm: async (c) => { asked.push(c); return answer; } });
+  await assert.rejects(w.withdraw({ recipient: R1, asset: 1n, units: 5_000_000n }), (e) => e.cancelled === true);
+  assert.equal(asked.length, 1); assert.equal(asked[0].fee, 400000n); assert.equal(asked[0].relayer, R1.toLowerCase()); assert.equal(asked[0].amount, 5_000_000n);
+  // at a 1 gwei base fee the ceiling is 1.5M x 6 gwei x 1.25 = 0.01125 ETH, 1,125,000 units
+  quote = { ...quote, fee: '1125001' };
+  await assert.rejects(w.withdraw({ recipient: R1, asset: 1n, units: 5_000_000n }), /more than this wallet will pay/);
+  quote = { ...quote, fee: '400000', relayer: '0x' + '22'.repeat(20) };
+  await assert.rejects(w.withdraw({ recipient: R1, asset: 1n, units: 5_000_000n }), /not a relayer this page knows/);
+  await assert.rejects(w.withdraw({ recipient: R1, asset: 5n, units: 5_000n }), /maxFee/);
+  assert.throws(() => w.withdraw({ recipient: '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD', asset: 1n, units: 1n }), /checksum/);
+  assert.equal(asked.length, 1); assert.equal(proved, 0); assert.equal(submitted, 0);
+  n++;
+}
+
+// a spend's state is polled with a longer wait while the reads fail (the private route down), and the relay's own refusal ends it
+{
+  const { makeRelay } = await import('../dapp/pool-v2/relay.js');
+  const waits = [];
+  let calls = 0;
+  const answers = [() => { throw new Error('route down'); }, () => { throw new Error('route down'); }, () => ({ id: '0x1', state: 'sent' }), () => ({ id: '0x1', state: 'landed', txHash: '0xab' })];
+  const fetchImpl = async () => { const a = answers[Math.min(calls++, answers.length - 1)](); return new Response(JSON.stringify(a), { status: 200 }); };
+  const relay = makeRelay({ api: 'https://api.test', chainId: 1, fetchImpl, sleep: async (ms) => { waits.push(ms); } });
+  const st = await relay.wait('0x1', { everyMs: 2000 });
+  assert.equal(st.state, 'landed');
+  assert.deepEqual(waits, [4000, 8000, 2000]);
+  const gone = makeRelay({ api: 'https://api.test', chainId: 1, fetchImpl: async () => new Response('{"error":"no such job"}', { status: 404 }), sleep: async () => {} });
+  await assert.rejects(gone.wait('0x1'), (e) => e.status === 404 && e.rejected);
+  n++;
+}
+
 console.log(`pool-v2 wallet: ${n} checks passed`);

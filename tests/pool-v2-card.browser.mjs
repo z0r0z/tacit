@@ -122,6 +122,10 @@ let t0 = Date.now();
 await alice.page.fill('#pv2-to', bobAddress);
 await alice.page.fill('form[data-pv2="send"] input[name="amount"]', '0.02');
 await alice.page.click('form[data-pv2="send"] button');
+// before proving, the card shows the relayer's fee and address, and waits for "Prove and send"
+await alice.page.waitForSelector('[data-pv2="fee-ok"]', { timeout: 60_000 });
+assert.match(await alice.page.locator('[data-pv2="status"]').textContent(), new RegExp(`^Relayer fee [0-9.]+ ETH \\([0-9.]+% of 0\\.02 ETH\\), paid to relayer ${R.relayer}`, 'i'));
+await alice.page.click('[data-pv2="fee-ok"]');
 await waitStatus(alice.page, 'Sent.');
 const aliceLeft = formatUnits(5_000_000n - 2_000_000n - await feeOf(alice.page));
 assert.equal(await balance(alice.page), aliceLeft);
@@ -136,10 +140,20 @@ t0 = Date.now();
 await bob.page.fill('#pv2-wd', payee);
 await bob.page.fill('form[data-pv2="withdraw"] input[name="amount"]', '0.01');
 await bob.page.click('form[data-pv2="withdraw"] button');
+// Bob cancels at the fee first: nothing is proven or sent, and the balance stays
+await bob.page.waitForSelector('[data-pv2="fee-no"]', { timeout: 60_000 });
+await bob.page.click('[data-pv2="fee-no"]');
+await bob.page.waitForFunction(() => document.querySelector('[data-pv2="status"]')?.textContent.startsWith('Cancelled. Nothing was sent.'), null, { timeout: 60_000 });
+assert.equal(await balance(bob.page), '0.02');
+await bob.page.fill('#pv2-wd', payee);
+await bob.page.fill('form[data-pv2="withdraw"] input[name="amount"]', '0.01');
+await bob.page.click('form[data-pv2="withdraw"] button');
+await bob.page.waitForSelector('[data-pv2="fee-ok"]', { timeout: 60_000 });
+await bob.page.click('[data-pv2="fee-ok"]');
 await waitStatus(bob.page, 'Withdrawn.');
 assert.equal(await balance(bob.page), formatUnits(2_000_000n - 1_000_000n - await feeOf(bob.page)));
 assert.equal(await P.balanceOf(payee), 1_000_000n * UNIT);
-ok('Bob clicks Refresh, sees 0.02, clicks Withdraw: 0.01 ETH at the Ethereum address', `${Date.now() - t0} ms`);
+ok('Bob clicks Refresh, sees 0.02, clicks Withdraw, cancels at the fee (nothing sent), then accepts it: 0.01 ETH at the Ethereum address', `${Date.now() - t0} ms`);
 await bob.ctx.close();
 
 // a fresh browser with Alice's root alone finds her change; "Look further for deposits" finds nothing more and keeps it

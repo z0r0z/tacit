@@ -127,10 +127,22 @@ export function mountPoolV2Card(el, host = {}) {
     snarkjs: await snark, wasm: typeof wasm === 'function' ? await wasm() : wasm, zkey: typeof zkey === 'function' ? await zkey() : zkey, singleThread: !!config.singleThread,
   })(input);
   const store = { get: (k) => globalThis.localStorage?.getItem(k), set: (k, v) => globalThis.localStorage?.setItem(k, v) };
+  // before anything is proven: the relayer's fee and address, for the person to accept (the wallet has checked them against its own ceiling)
+  const confirmFee = ({ fee, relayer, amount }) => new Promise((resolve) => {
+    const s = $('status');
+    s.classList.remove('err');
+    const share = amount > 0n ? ` (${(Number((fee * 10_000n) / amount) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 })}% of ${esc(formatUnits(amount))} ETH)` : '';
+    s.innerHTML = `Relayer fee ${esc(formatUnits(fee))} ETH${share}, paid to relayer <code>${esc(relayer)}</code>. <span class="pv2-row"><button type="button" data-pv2="fee-ok">Prove and send</button><button type="button" data-pv2="fee-no">Cancel</button></span>`;
+    const done = (ok) => () => { if (ok) status('Proving on this device…'); resolve(ok); };
+    s.querySelector('[data-pv2="fee-ok"]').addEventListener('click', done(true), { once: true });
+    s.querySelector('[data-pv2="fee-no"]').addEventListener('click', done(false), { once: true });
+    s.querySelector('[data-pv2="fee-ok"]').focus();
+  });
   const w = createPoolV2Wallet({ root, chainId: BigInt(config.chainId), pool: config.pool, deployBlock: BigInt(config.deployBlock ?? 0), rpc,
-    relay: makeRelay({ api: config.api, chainId: Number(config.chainId) }), prove, store, ...(config.logStep ? { logStep: BigInt(config.logStep) } : {}) });
+    relay: makeRelay({ api: config.api, chainId: Number(config.chainId) }), prove, store, relayers: config.relayers ?? null, confirm: host.confirmFee ?? confirmFee,
+    ...(config.logStep ? { logStep: BigInt(config.logStep) } : {}) });
 
-  card.innerHTML = `<h2 id="pv2-h">Private pool v2</h2>
+  card.innerHTML = `<h2 id="pv2-h">Private pool v2</h2>${config.verifier === 'dev' ? `<p>A ${esc(chainName(config.chainId))} preview: its proofs use a test key, so hold nothing of value here.</p>` : ''}
 <div><div class="pv2-bal" data-pv2="balance" aria-live="polite">…</div><div>${Number(config.chainId) === 1 ? '' : `${esc(chainName(config.chainId))} `}ETH in pool v2</div></div>
 <div><label for="pv2-addr">Your pool v2 address</label><textarea id="pv2-addr" readonly data-pv2="address">${esc(w.address)}</textarea>
 <div class="pv2-row"><button type="button" data-pv2="copy">Copy address</button><button type="button" data-pv2="refresh">Refresh</button><button type="button" data-pv2="further" title="A new device finds deposits up to 20 numbers past the last one it found. This looks ${WIDE_GAP} past.">Look further for deposits</button></div></div>
@@ -192,14 +204,15 @@ export function mountPoolV2Card(el, host = {}) {
     const st = await r.settled();
     if (st.state === 'landed') return st.txHash;
     if (st.state === 'refused') throw new Error(`The relayer did not send it (${st.error || 'refused'}). Nothing was spent; try again.`);
+    if (st.state === 'failed' && /reverted on chain/.test(st.error || '')) throw new Error('It did not go through on chain. Nothing was spent, but this relayer will not send those notes again for a week.');
     if (st.state === 'failed') throw new Error(`It did not go through (${st.error || 'failed'}). Nothing was spent; try again.`);
     throw new Error('The relayer has it but it has not landed yet. Refresh in a minute.');
   }
-  $('send').addEventListener('submit', run('Proving on this device…', async (f) => {
+  $('send').addEventListener('submit', run('Asking the relayer for its fee…', async (f) => {
     const r = await w.send({ to: f.to.value.trim(), asset: ETH, units: parseUnits(f.amount.value) });
     return `Sent. Relayer fee ${formatUnits(r.fee)} ETH. Transaction ${await landed(r, f)}`;
   }));
-  $('withdraw').addEventListener('submit', run('Proving on this device…', async (f) => {
+  $('withdraw').addEventListener('submit', run('Asking the relayer for its fee…', async (f) => {
     const r = await w.withdraw({ recipient: f.to.value.trim(), asset: ETH, units: parseUnits(f.amount.value) });
     return `Withdrawn. Relayer fee ${formatUnits(r.fee)} ETH. Transaction ${await landed(r, f)}`;
   }));
