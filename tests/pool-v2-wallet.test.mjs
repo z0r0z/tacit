@@ -440,6 +440,22 @@ t('abi: the Transaction tuple and exitData layouts', () => {
   n++;
 }
 
+// the tree hashed once per batch: the same root and paths as one pair at a time, in one batch or several
+{
+  const { Tree } = await import('../dapp/pool-v2/model.js');
+  const one = new Tree(), batch = new Tree(), parts = new Tree();
+  const pairs = Array.from({ length: 37 }, (_, i) => [BigInt(i * 7 + 1), i % 3 ? BigInt(i * 11 + 2) : 0n]);
+  pairs.forEach(([l, r]) => one.insertPair(l, r));
+  pairs.forEach(([l, r]) => batch.placePair(l, r));
+  pairs.forEach(([l, r], i) => { parts.placePair(l, r); if (i % 5 === 0) parts.settle(); });
+  for (const tr of [batch, parts]) {
+    assert.equal(tr.root(), one.root());
+    for (const i of [0n, 1n, 17n, 40n, 73n]) assert.deepEqual(tr.path(i), one.path(i));
+  }
+  assert.equal(new Tree().root(), (await import('../dapp/pool-v2/model.js')).ZEROS[32]);
+  n++;
+}
+
 // a scan follows the pool, or starts over: a batch that does not follow the tree changes nothing; a chain reorganised under the scan, or a
 // node whose logs give another root than the pool's own, starts a fresh scan, and a second miss is an error before anything is spent
 {
@@ -495,6 +511,77 @@ t('abi: the Transaction tuple and exitData layouts', () => {
   logs = [shieldLog(5n, 0n, 100n, me.depositInner(0)), shieldLog(6n, 4n, 9n, me.depositInner(1))];
   await assert.rejects(sc.sync(rpc, P, 6n), (e) => e.diverged === true);
   assert.equal(sc.tree.next, 0n); assert.equal(sc.balance(1n), 0n); assert.equal(sc.block, DEPLOY - 1n);
+  n++;
+}
+
+// the scan kept between visits: sealed, opened by the same wallet only, goes on from its block, and a copy that does not open or match is dropped
+{
+  const { createPoolV2Wallet } = await import('../dapp/pool-v2/wallet.js');
+  const { Tree } = await import('../dapp/pool-v2/model.js');
+  const P = '0x' + '78'.repeat(20), DEPLOY = 3n, root = new Uint8Array(32).fill(4);
+  const me = poolKeys(root, { chainId: 11155111n, pool: P });
+  const w32 = (x) => BigInt(x).toString(16).padStart(64, '0');
+  const shieldLog = (block, index, units, inner) => ({ block, leaf: leafOf(1n, units, inner),
+    raw: { topics: [TOPIC.Shielded, '0x' + w32(1n), '0x' + '0'.repeat(24) + '44'.repeat(20)], blockNumber: '0x' + block.toString(16), logIndex: '0x0', transactionHash: '0x00',
+      data: '0x' + [leafOf(1n, units, inner), index, units, inner, 160n, 0n].map(w32).join('') } });
+  let logs = [shieldLog(5n, 0n, 100n, me.depositInner(0)), shieldLog(6n, 2n, 7n, B.depositInner(0)), shieldLog(8n, 4n, 40n, me.depositInner(1))], head = 10n;
+  const reads = [];
+  const rpc = async (m, p) => {
+    if (m === 'eth_blockNumber') return '0x' + head.toString(16);
+    if (m === 'eth_getLogs') { reads.push(BigInt(p[0].fromBlock)); return logs.filter((l) => l.block >= BigInt(p[0].fromBlock) && l.block <= BigInt(p[0].toBlock)).map((l) => l.raw); }
+    if (m === 'eth_call') { const tr = new Tree(); for (const l of logs) if (l.block <= BigInt(p[1])) tr.insertPair(l.leaf, 0n); return '0x' + w32(tr.root()); }
+    throw new Error(m);
+  };
+  const disk = new Map();
+  const scanStore = { get: async (k) => disk.get(k) ?? null, set: async (k, v) => { disk.set(k, v); } };
+  const open = (r = root, st = scanStore) => createPoolV2Wallet({ root: r, chainId: 11155111n, pool: P, deployBlock: DEPLOY, rpc, relay: {}, prove: async () => { throw new Error('no'); }, scanStore: st });
+  await open().sync();
+  assert.equal(disk.size, 1);
+  const [[name, sealed]] = [...disk];
+  const text = new TextDecoder('latin1').decode(sealed);
+  assert.ok(!text.includes(logs[0].leaf.toString(16)) && !name.includes(me.short.slice(8, 24)), 'the store holds nothing it can read: no leaf, no address');
+  // the next visit goes on from block 10, and finds a new deposit
+  logs.push(shieldLog(12n, 6n, 3n, me.depositInner(2))); head = 13n; reads.length = 0;
+  const again = open();
+  await again.sync();
+  assert.deepEqual(reads, [11n]);
+  assert.equal(again.balance(1n), 143n); assert.equal(again.nextDeposit(), 3);
+  // another wallet in the same store: a copy of its own, none of the first's
+  reads.length = 0;
+  const other = open(new Uint8Array(32).fill(5));
+  await other.sync();
+  assert.deepEqual(reads, [DEPLOY]); assert.equal(disk.size, 2);
+  // a copy changed on disk does not open: a scan from the deploy block
+  const good = disk.get(name), bad = good.slice(); bad[40] ^= 1; disk.set(name, bad);
+  reads.length = 0;
+  const w3 = open();
+  await w3.sync();
+  assert.deepEqual(reads, [DEPLOY]); assert.equal(w3.balance(1n), 143n);
+  // a kept copy from a chain since reorganised (block 12's deposit is someone else's now): its root is not the pool's, so a fresh scan
+  logs[3] = shieldLog(12n, 6n, 3n, B.depositInner(1)); head = 14n; reads.length = 0;
+  const w4 = open();
+  await w4.sync();
+  assert.deepEqual(reads, [14n, DEPLOY]); assert.equal(w4.balance(1n), 140n);
+  // a kept copy no node can check yet (a chain begun again, or a node behind it): a fresh scan, not the kept notes
+  const was = head; head = 9n; reads.length = 0;
+  const behind = async (m, p) => (m === 'eth_call' && BigInt(p[1]) > head ? Promise.reject(new Error('header not found')) : rpc(m, p));
+  const w6 = createPoolV2Wallet({ root, chainId: 11155111n, pool: P, deployBlock: DEPLOY, rpc: behind, relay: {}, prove: async () => { throw new Error('no'); }, scanStore });
+  await w6.sync();
+  assert.deepEqual(reads, [DEPLOY]); assert.equal(w6.balance(1n), 140n); assert.equal(w6.block, 9n);
+  head = was;
+  // "Look further" scans from the deploy block whatever is kept
+  reads.length = 0;
+  const w5 = open();
+  await w5.rescan({ gap: WIDE_GAP });
+  assert.deepEqual(reads, [DEPLOY]);
+  // and a kept snapshot holds the same tree and notes as the scan it came from
+  const sc = new Scanner(me, { fromBlock: DEPLOY });
+  await sc.sync(rpc, P, 14n);
+  const back = Scanner.restore(me, JSON.parse(JSON.stringify(sc.snapshot())), { fromBlock: DEPLOY });
+  assert.equal(back.tree.root(), sc.tree.root()); assert.equal(back.block, sc.block); assert.equal(back.balance(1n), sc.balance(1n));
+  assert.deepEqual(back.notes.map((x) => x.nf), sc.notes.map((x) => x.nf));
+  const snap = sc.snapshot(); snap.notes[0].leaf = '1';
+  assert.throws(() => Scanner.restore(me, snap), /not in the kept tree/);
   n++;
 }
 

@@ -32,26 +32,40 @@ export class Tree {
   constructor() {
     this.levels = Array.from({ length: DEPTH + 1 }, () => new Map());
     this.next = 0n;
-    this.roots = [this.root()];
+    this.dirty = null; // the first index placed since the levels above were last hashed
   }
   node(level, i) { return this.levels[level].get(i) ?? ZEROS[level]; }
-  root() { return this.node(DEPTH, 0n); }
-  /** Inserts (left, right) at the next even index; returns that index. */
-  insertPair(left, right) {
+  root() { this.settle(); return this.node(DEPTH, 0n); }
+  /**
+   * Places (left, right) at the next even index without hashing above it; `settle` (or any read of a root or path) hashes every level
+   * over all the pairs placed since, each node once: about L + 32 hashes for L leaves, where inserting one pair at a time takes 32 a pair.
+   */
+  placePair(left, right) {
     const index = this.next;
     if (index + 2n > 1n << BigInt(DEPTH)) throw new Error('tree full');
     this.levels[0].set(index, left);
     this.levels[0].set(index + 1n, right);
-    let i = index >> 1n;
-    for (let level = 1; level <= DEPTH; level++, i >>= 1n) {
-      this.levels[level].set(i, h2(TAG.NODE, this.node(level - 1, 2n * i), this.node(level - 1, 2n * i + 1n)));
-    }
     this.next += 2n;
-    this.roots.push(this.root());
+    if (this.dirty === null) this.dirty = index;
+    return index;
+  }
+  settle() {
+    if (this.dirty === null) return;
+    let lo = this.dirty >> 1n, hi = (this.next - 1n) >> 1n;
+    for (let level = 1; level <= DEPTH; level++, lo >>= 1n, hi >>= 1n) {
+      for (let i = lo; i <= hi; i++) this.levels[level].set(i, h2(TAG.NODE, this.node(level - 1, 2n * i), this.node(level - 1, 2n * i + 1n)));
+    }
+    this.dirty = null;
+  }
+  /** Inserts (left, right) at the next even index; returns that index. */
+  insertPair(left, right) {
+    const index = this.placePair(left, right);
+    this.settle();
     return index;
   }
   /** Siblings from the leaf up. */
   path(index) {
+    this.settle();
     index = BigInt(index);
     return Array.from({ length: DEPTH }, (_, level) => this.node(level, (index >> BigInt(level)) ^ 1n));
   }

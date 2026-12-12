@@ -12,6 +12,7 @@
 //   deposit    prf(seed, "tacit-pool-v2-deposit")                one pool's deposit key: at = prf(deposit, "tacit-pool-v2-deposit-at" ‖ chain id
 //                                                                (32 bytes) ‖ pool (20 bytes)); deposit k's rho = prf64(at, "tacit-pool-v2-deposit-rho"
 //                                                                ‖ BE32(k)) mod r
+//   cache      prf(seed, "tacit-pool-v2-cache" ‖ chain id ‖ pool) seals the scan this device keeps for one pool (wallet.js); never leaves it
 //
 // Deposits (`shield`, a box, the adapter, an escrow side) are numbered: the wallet finds its own by matching each Shielded event's `inner`
 // against deposits 0 .. (highest found + GAP), so it recovers them from keys alone and they need no memo. The numbers start at 0 in every
@@ -43,7 +44,7 @@ export function seedFromRoot(root) {
   return prf(root, 'tacit-v2-seed');
 }
 
-const deploymentBytes = ({ chainId, pool } = {}) => {
+export const deploymentBytes = ({ chainId, pool } = {}) => {
   if (!/^0x[0-9a-fA-F]{40}$/.test(String(pool)) || !(BigInt(chainId ?? 0) > 0n)) throw new Error('pool-v2: a deployment is { chainId, pool }');
   return concatBytes(word(chainId), hexToBytes(String(pool).slice(2).toLowerCase()));
 };
@@ -71,6 +72,8 @@ export function poolKeys(root, at = null) {
     nk, npk, scanPriv, scan, ek,
     decaps: (ct) => ml_kem768.decapsulate(ct, dk),
     spend: prf(seed, 'tacit-pool-v2-spend-rand'),
+    /** The key the scan this device keeps for the pool is sealed with (null without `at`). */
+    cache: at ? prf(seed, 'tacit-pool-v2-cache', deploymentBytes(at)) : null,
     /** Deposit k's rho and the inner its note names. */
     depositRho,
     depositInner: (k) => innerOf(npk, depositRho(k)),

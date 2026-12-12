@@ -97,7 +97,7 @@ export class Scanner {
   apply(e) {
     if (e.kind === 'Shielded') {
       if (e.index !== this.tree.next) throw new Error(`pool-v2 scan: a shield at ${e.index}, expected ${this.tree.next}`);
-      this.tree.insertPair(e.leaf, 0n);
+      this.tree.placePair(e.leaf, 0n);
       let rho = null, how = null, deposit;
       const k = this.window.get(e.inner);
       if (k !== undefined) {
@@ -114,7 +114,7 @@ export class Scanner {
       for (const nf of e.nf) { const n = nf && this.byNf.get(nf); if (n) n.spent = true; }
       if (e.out[0] === 0n && e.out[1] === 0n) return;
       if (e.index !== this.tree.next) throw new Error(`pool-v2 scan: outputs at ${e.index}, expected ${this.tree.next}`);
-      this.tree.insertPair(e.out[0], e.out[1]);
+      this.tree.placePair(e.out[0], e.out[1]);
       for (let i = 0; i < 2; i++) {
         if (!e.out[i] || !e.memos[i].length) continue;
         const o = open(this.keys, e.memos[i]);
@@ -153,6 +153,34 @@ export class Scanner {
     }
     this.block = logs.upTo;
     return this;
+  }
+
+  /** What a later visit needs to go on from here (wallet.js keeps it sealed): the block reached, the leaves, the notes, the deposit numbers. */
+  snapshot() {
+    const leaves = [];
+    for (let i = 0n; i < this.tree.next; i++) leaves.push((this.tree.levels[0].get(i) ?? 0n).toString(16));
+    const notes = this.notes.map(({ asset, v, rho, index, leaf, how, deposit, spent }) => ({
+      asset: String(asset), v: String(v), rho: String(rho), index: String(index), leaf: String(leaf), how, ...(deposit !== undefined ? { deposit } : {}), spent,
+    }));
+    return { v: 1, block: String(this.block), gap: this.gap, nextDeposit: this.nextDeposit, leaves, notes };
+  }
+
+  /** A scanner that goes on from a snapshot (its tree hashed once; its notes' nullifiers worked out again from the keys). */
+  static restore(keys, snap, opts = {}) {
+    if (snap?.v !== 1 || !Array.isArray(snap.leaves) || snap.leaves.length % 2 || !Array.isArray(snap.notes)) throw new Error('pool-v2 scan: not a snapshot');
+    const s = new Scanner(keys, { ...opts, gap: snap.gap });
+    for (let i = 0; i < snap.leaves.length; i += 2) s.tree.placePair(BigInt('0x' + snap.leaves[i]), BigInt('0x' + snap.leaves[i + 1]));
+    s.tree.settle();
+    s.nextDeposit = Number(snap.nextDeposit) || 0;
+    s.widen();
+    for (const n of snap.notes) {
+      const note = { asset: BigInt(n.asset), v: BigInt(n.v), rho: BigInt(n.rho), index: BigInt(n.index), leaf: BigInt(n.leaf), how: n.how, ...(n.deposit !== undefined ? { deposit: n.deposit } : {}) };
+      if (note.index >= s.tree.next || s.tree.levels[0].get(note.index) !== note.leaf) throw new Error('pool-v2 scan: a kept note is not in the kept tree');
+      s.add(note);
+      note.spent = !!n.spent;
+    }
+    s.block = BigInt(snap.block);
+    return s;
   }
 
   unspent(asset) { return this.notes.filter((n) => !n.spent && (asset == null || n.asset === BigInt(asset))); }

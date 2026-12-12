@@ -16,6 +16,27 @@ import { WIDE_GAP } from './scan.js';
 import { deploymentConfig } from './deployments.js';
 import { pinnedLoader } from './artifacts.js';
 
+/** A key-value store in IndexedDB (one object store), for bytes. */
+export function idbStore(dbName, storeName) {
+  const open = () => new Promise((ok, no) => {
+    const r = indexedDB.open(dbName, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore(storeName);
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => no(r.error);
+  });
+  const run = async (mode, f) => {
+    const db = await open();
+    try {
+      return await new Promise((ok, no) => {
+        const tx = db.transaction(storeName, mode), req = f(tx.objectStore(storeName));
+        tx.oncomplete = () => ok(req.result);
+        tx.onerror = tx.onabort = () => no(tx.error);
+      });
+    } finally { db.close(); }
+  };
+  return { get: (k) => run('readonly', (s) => s.get(k)).then((v) => (v instanceof Uint8Array ? v : v ? new Uint8Array(v) : null)), set: (k, v) => run('readwrite', (s) => s.put(v, k)) };
+}
+
 export const FLAG = 'tacit-pool-v2';
 const ETH = 1n;
 const DECIMALS = 8; // one unit is 1e10 wei: 8 decimals of ETH
@@ -121,6 +142,8 @@ export function mountPoolV2Card(el, host = {}) {
     snarkjs: await snark, wasm: typeof wasm === 'function' ? await wasm() : wasm, zkey: typeof zkey === 'function' ? await zkey() : zkey, singleThread: !!config.singleThread,
   })(input);
   const store = { get: (k) => globalThis.localStorage?.getItem(k), set: (k, v) => globalThis.localStorage?.setItem(k, v) };
+  // the scan kept between visits (sealed by the wallet: wallet.js), in this browser's IndexedDB
+  const scanStore = host.scanStore ?? (globalThis.indexedDB ? idbStore('tacit-pool-v2', 'scan') : null);
   // before anything is proven: the relayer's fee and address, for the person to accept (the wallet has checked them against its own ceiling)
   const confirmFee = ({ fee, relayer, amount }) => new Promise((resolve) => {
     const s = $('status');
@@ -133,7 +156,7 @@ export function mountPoolV2Card(el, host = {}) {
     s.querySelector('[data-pv2="fee-ok"]').focus();
   });
   const w = createPoolV2Wallet({ root, chainId: BigInt(config.chainId), pool: config.pool, deployBlock: BigInt(config.deployBlock ?? 0), rpc,
-    relay: makeRelay({ api: config.api, chainId: Number(config.chainId) }), prove, store, relayers: config.relayers ?? null, confirm: host.confirmFee ?? confirmFee,
+    relay: makeRelay({ api: config.api, chainId: Number(config.chainId) }), prove, store, scanStore, relayers: config.relayers ?? null, confirm: host.confirmFee ?? confirmFee,
     ...(config.logStep ? { logStep: BigInt(config.logStep) } : {}) });
 
   card.innerHTML = `<h2 id="pv2-h">Private pool v2</h2>${config.verifier === 'dev' ? `<p>A ${esc(chainName(config.chainId))} preview: its proofs use a test key, so hold nothing of value here.</p>` : ''}
