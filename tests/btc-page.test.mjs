@@ -376,7 +376,7 @@ console.log('the page: the marks, the line, the lane');
   await page.waitForFunction(() => !/Sign in to swap/.test(document.querySelector('#a-go').textContent), null, { timeout: 8000 });
   ok(!/Sign in to swap/.test(await text(page, '#a-go')), 'the card reflects the same signed-in state');
   await page.click('#wallet');
-  ok(/^tacit1\w{10}…\w{6}$/.test(await text(page, '#wallet-label')) && /^tacit1/.test(await text(page, '#acct-tacit')) && /^bc1q/.test(await text(page, '#acct-id')) && /lands here/.test(await text(page, '#acct-pop')) && (await page.$$('#acct-pop [data-copy]')).length === 2, 'the chip names the key by its tacit1 address; the menu lists it and the Bitcoin address, each with Copy');
+  ok(/^tacit1\w{30,}$/.test(await text(page, '#wallet-label')) && !!(await page.$('#wallet-label .tv.tv-f')) && /^tacit1/.test(await text(page, '#acct-tacit')) && /^bc1q/.test(await text(page, '#acct-id')) && /lands here/.test(await text(page, '#acct-pop')) && (await page.$$('#acct-pop [data-copy]')).length === 2, 'the chip names the key by its tacit1 address; the menu lists it and the Bitcoin address, each with Copy');
   await SHOT(page, 'chip-open', false);
   await page.click('#acct-pop [data-acct=out]');
   await page.waitForFunction(() => /^Sign in$/.test(document.querySelector('#wallet').textContent) && /Sign in to swap/.test(document.querySelector('#a-go').textContent), null, { timeout: 8000 });
@@ -958,7 +958,7 @@ console.log('One press of BTC: paid in from a Bitcoin wallet and swapped, the ET
   await page.waitForFunction(() => /about 0\.04602297 ETH arrives at 0x/.test(document.querySelector('.bsheet [data-say]').textContent) && !document.querySelector('.bsheet [data-go]').disabled, null, { timeout: 15000 });
   await SHOT(page, 'btc-send-eth-dialog', false);
   await page.click('.bsheet [data-go]');
-  await page.waitForFunction(() => /Sent: about 0\.04602297 ETH to 0x[0-9a-fA-F]{4}…[0-9a-fA-F]{4}\. Etherscan ↗/.test(document.querySelector('.bsheet [data-say]').textContent), null, { timeout: 20000 });
+  await page.waitForFunction(() => /Sent: about 0\.04602297 ETH to 0x[0-9a-fA-F]{40}\. Etherscan ↗/.test(document.querySelector('.bsheet [data-say]').textContent), null, { timeout: 20000 });
   let un = await page.evaluate(() => window.__ux.unwraps);
   ok(un.length === 1 && un[0].value === '4632297' && !un[0].amount, `Max sends the largest private amount whole, to the key's own Ethereum address by default (${JSON.stringify(un)})`);
   ok((await page.$$('.bsheet [data-say] a[href^="https://etherscan.io/tx/0xefef"]')).length === 1, 'and links the withdrawal on Etherscan');
@@ -971,7 +971,7 @@ console.log('One press of BTC: paid in from a Bitcoin wallet and swapped, the ET
   await page.fill('.bsheet [data-addr]', '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD');
   ok(/checksum/.test(await text(page, '.bsheet [data-say]')), 'a mistyped address is refused');
   await page.fill('.bsheet [data-addr]', '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed');
-  await page.waitForFunction(() => /about 0\.0047 ETH arrives at 0x5aAe…eAed/.test(document.querySelector('.bsheet [data-say]').textContent) && !document.querySelector('.bsheet [data-go]').disabled, null, { timeout: 15000 });
+  await page.waitForFunction(() => /about 0\.0047 ETH arrives at 0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed\./.test(document.querySelector('.bsheet [data-say]').textContent) && !document.querySelector('.bsheet [data-go]').disabled, null, { timeout: 15000 });
   await page.click('.bsheet [data-go]');
   await page.waitForFunction(() => /Sent:/.test(document.querySelector('.bsheet [data-say]').textContent), null, { timeout: 20000 });
   un = await page.evaluate(() => window.__ux.unwraps);

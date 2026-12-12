@@ -5,6 +5,7 @@
 // hour), then a review of exactly what will be signed, then the signature and the broadcast. No coin of a swap under way is spent, nor one a note may ride on.
 import { parseAddress, spendable, planSend, signSend, holdingOutpoints, outputScript, scriptHex, DUST, vsizeOf } from '/btc/send.js?cb=990d748a';
 import { esc, fmtUnits, parseUnits, plain } from '/trade/util.js?cb=9c8b4133';
+import { addrFlat } from '/address-view.js?cb=58dd4914';
 
 const SENT_KEY = 'tacit-btc-sent-v1:';
 const EXPLORER = 'https://mempool.space/tx/';
@@ -57,7 +58,7 @@ export function mountSendPanel({ host, lane, notify = () => {} }) {
   const readSent = () => { try { const a = JSON.parse(localStorage.getItem(sentKey()) || '[]'); return Array.isArray(a) ? a.filter((x) => /^[0-9a-f]{64}$/.test(x?.txid || '')) : []; } catch { return []; } };
   const keepSent = () => { try { localStorage.setItem(sentKey(), JSON.stringify(S.sent.slice(0, 10))); } catch { /* a convenience */ } };
   function paintSent() {
-    $('yb-sent').innerHTML = S.sent.map((x) => `<li class="${x.conf ? 'ok' : 'wait'}"><span><i class="dot" aria-hidden="true"></i><b>${x.conf ? 'Confirmed' : 'Waiting for a confirmation'}</b> · ${esc(tidyBtc(x.sats))} to <span class="yb-a">${esc(x.to)}</span></span><a href="${EXPLORER}${esc(x.txid)}" target="_blank" rel="noopener noreferrer">${esc(x.txid.slice(0, 10))}…↗</a></li>`).join('');
+    $('yb-sent').innerHTML = S.sent.map((x) => `<li class="${x.conf ? 'ok' : 'wait'}"><span><i class="dot" aria-hidden="true"></i><b>${x.conf ? 'Confirmed' : 'Waiting for a confirmation'}</b> · ${esc(tidyBtc(x.sats))} to <span class="yb-a">${esc(x.to)}</span></span><a href="${EXPLORER}${esc(x.txid)}" target="_blank" rel="noopener noreferrer">${addrFlat(x.txid, 0, 10)}↗</a></li>`).join('');
   }
   async function readStatus() {
     clearTimeout(S.timer);
