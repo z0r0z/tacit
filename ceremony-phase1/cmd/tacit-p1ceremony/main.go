@@ -18,6 +18,11 @@
 //	tacit-p1ceremony close --dir <dir>                                             close a chain whose coordinator is stopped
 //	tacit-p1ceremony beacon [--signature <hex>] <bitcoin-block-hash> <quicknet-round>   the sealing beacon
 //	tacit-p1ceremony seal [--gnark] <head-file> <beacon-hex> <out>                seal the head with the beacon, check it and write the commons (streamed; --gnark: in memory)
+//
+// Using the sealed commons (every circuit's domain is a prefix of the ceremony's):
+//
+//	tacit-p1ceremony trim <commons> <logM> <out>                                  the commons of the domain 2^logM (gnark, for a gnark circuit's phase 2), checked
+//	tacit-p1ceremony export-ptau <commons> <logM> <out.ptau>                      snarkjs's .ptau of power logM (for a circom circuit; then snarkjs powersoftau prepare phase2)
 package main
 
 import (
@@ -64,7 +69,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) < 1 {
-		return usageErr("contribute|contribute-file|upload|verify|verify-chain|version|init|serve|queue|kick|ban|close|beacon|seal ...")
+		return usageErr("contribute|contribute-file|upload|verify|verify-chain|version|init|serve|queue|kick|ban|close|beacon|seal|trim|export-ptau ...")
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
@@ -136,6 +141,27 @@ func run(args []string) error {
 		return beacon(rest)
 	case "seal":
 		return seal(rest)
+	case "trim", "export-ptau":
+		if len(rest) != 3 {
+			return usageErr(cmd + " <commons> <logM> <out>   (the sealed commons, from seal; logM: the circuit's domain, 2^logM)")
+		}
+		logM, err := strconv.Atoi(rest[1])
+		if err != nil {
+			return fmt.Errorf("logM: %w", err)
+		}
+		start := time.Now()
+		var sum string
+		if cmd == "trim" {
+			sum, err = ceremony.TrimCommons(rest[0], logM, rest[2], 0)
+		} else {
+			sum, err = ceremony.ExportPtau(rest[0], logM, rest[2], 0)
+		}
+		if err != nil {
+			return err
+		}
+		from, _ := ceremony.FileSHA256(rest[0])
+		fmt.Printf("%s sha256 %s: the domain 2^%d of the commons %s (%s, in %s)\n", rest[2], sum, logM, from, map[string]string{"trim": "gnark SrsCommons, checked", "export-ptau": "snarkjs .ptau, BLS12-381"}[cmd], time.Since(start).Round(time.Second))
+		return nil
 	}
 	return fmt.Errorf("unknown command %q", cmd)
 }

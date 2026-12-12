@@ -1,7 +1,6 @@
 package ceremony
 
 import (
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -18,32 +17,25 @@ func CommonsSize(n int64) int64 {
 	return 8 + g2Compressed + (2*n-2)*g1Compressed + (n-1)*g2Compressed + 2*n*g1Compressed
 }
 
-// SealCommons reads, from the sealed phase-1 file, only what gnark's Phase2.Seal uses of the commons: the domain (the length of
-// AlphaTau), [α]₁ = AlphaTau[0], [β]₁ = BetaTau[0] and [β]₂. The rest of AlphaTau is left zero and BetaTau is one point long, so
-// the seal does not hold the 5 GB of commons it never reads.
-func SealCommons(path string) (*mpcsetup.SrsCommons, error) {
+// SealCommons reads, from the sealed phase-1 file, only what gnark's Phase2.Seal uses of the commons of the domain m (the
+// chain's: the file's own or a smaller one, see ReadCommons): the domain (the length of AlphaTau), [α]₁ = AlphaTau[0], [β]₁ =
+// BetaTau[0] and [β]₂, which are the same for every domain. The rest of AlphaTau is left zero and BetaTau is one point long, so
+// the seal does not hold the gigabytes of commons it never reads.
+func SealCommons(path string, m int64) (*mpcsetup.SrsCommons, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	st, err := f.Stat()
+	n, err := commonsDomain(f)
 	if err != nil {
 		return nil, err
 	}
-	var nb [8]byte
-	if _, err := f.ReadAt(nb[:], 0); err != nil {
-		return nil, fmt.Errorf("the commons: %w", err)
-	}
-	n := int64(binary.BigEndian.Uint64(nb[:]))
-	if n < 2 || n&(n-1) != 0 || n > 1<<maxLogN {
-		return nil, errors.New("the commons: the domain is not a power of two in range")
-	}
-	if st.Size() != CommonsSize(n) {
-		return nil, fmt.Errorf("the commons: %d bytes, want %d for the domain %d", st.Size(), CommonsSize(n), n)
+	if m < 2 || m&(m-1) != 0 || m > n {
+		return nil, fmt.Errorf("the commons are of the domain %d; the chain's domain %d is not a power of two up to it", n, m)
 	}
 	c := &mpcsetup.SrsCommons{}
-	c.G1.AlphaTau = make([]curve.G1Affine, n)
+	c.G1.AlphaTau = make([]curve.G1Affine, m)
 	c.G1.BetaTau = make([]curve.G1Affine, 1)
 	betaAt := int64(8+g2Compressed) + (2*n-2)*g1Compressed + (n-1)*g2Compressed
 	if err := pointAt(f, 8, &c.G2.Beta); err != nil {
@@ -66,16 +58,14 @@ func Seal(headPath, evalsPath, commonsPath string, beacon []byte, pkOut, vkOut s
 	if len(beacon) == 0 {
 		return "", "", errors.New("a beacon is needed to seal")
 	}
-	commons, err := SealCommons(commonsPath)
-	if err != nil {
-		return "", "", err
-	}
 	head, err := Read(headPath)
 	if err != nil {
 		return "", "", err
 	}
-	if int64(len(head.Parameters.G1.Z)) != int64(len(commons.G1.AlphaTau))-1 {
-		return "", "", errors.New("the head and the commons are of different domains")
+	// the chain's domain is the head's (Z holds m-1 points); the commons give it, or a larger one that is cut to it
+	commons, err := SealCommons(commonsPath, int64(len(head.Parameters.G1.Z))+1)
+	if err != nil {
+		return "", "", err
 	}
 	evals, err := ReadEvals(evalsPath)
 	if err != nil {

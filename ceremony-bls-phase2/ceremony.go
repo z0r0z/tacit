@@ -10,7 +10,9 @@ package ceremony
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -132,15 +134,72 @@ func Verify(prev, next *mpcsetup.Phase2) error {
 	return prev.Verify(next)
 }
 
-// ReadCommons reads the sealed phase-1 output (gnark's SrsCommons serialization, as ceremony-phase1's seal writes it).
-func ReadCommons(path string) (*mpcsetup.SrsCommons, error) {
+// CircuitDomain is the domain gnark's Groth16 setup gives a circuit: its constraints, rounded up to a power of two.
+func CircuitDomain(r1cs *cs.R1CS) int64 {
+	return int64(ecc.NextPowerOfTwo(uint64(r1cs.GetNbConstraints())))
+}
+
+// commonsDomain reads the domain a commons file declares and checks the file's size against it.
+func commonsDomain(f *os.File) (int64, error) {
+	st, err := f.Stat()
+	if err != nil {
+		return 0, err
+	}
+	var nb [8]byte
+	if _, err := f.ReadAt(nb[:], 0); err != nil {
+		return 0, fmt.Errorf("the commons: %w", err)
+	}
+	n := int64(binary.BigEndian.Uint64(nb[:]))
+	if n < 2 || n&(n-1) != 0 || n > 1<<maxLogN {
+		return 0, errors.New("the commons: the domain is not a power of two in range")
+	}
+	if st.Size() != CommonsSize(n) {
+		return 0, fmt.Errorf("the commons: %d bytes, want %d for the domain %d", st.Size(), CommonsSize(n), n)
+	}
+	return n, nil
+}
+
+// commonsPrefix: gnark's SrsCommons serialization of the domain m, read out of a file of the domain n >= m. The powers of the
+// smaller domain are a prefix of the larger ones (the same τ, α and β): [β]₂, then the first 2m-2 of [τⁱ]₁ (i ≥ 1), the first
+// m-1 of [τⁱ]₂, the first m of [βτⁱ]₁ and of [ατⁱ]₁.
+func commonsPrefix(f *os.File, n, m int64) io.Reader {
+	var hdr [8]byte
+	binary.BigEndian.PutUint64(hdr[:], uint64(m))
+	tau1 := int64(8 + g2Compressed)
+	tau2 := tau1 + (2*n-2)*g1Compressed
+	betaT := tau2 + (n-1)*g2Compressed
+	alphaT := betaT + n*g1Compressed
+	return io.MultiReader(bytes.NewReader(hdr[:]),
+		io.NewSectionReader(f, 8, g2Compressed),
+		io.NewSectionReader(f, tau1, (2*m-2)*g1Compressed),
+		io.NewSectionReader(f, tau2, (m-1)*g2Compressed),
+		io.NewSectionReader(f, betaT, m*g1Compressed),
+		io.NewSectionReader(f, alphaT, m*g1Compressed))
+}
+
+// ReadCommons reads the sealed phase-1 output (gnark's SrsCommons serialization, as ceremony-phase1's seal writes it), cut to
+// the domain m (0: the file's own). The ceremony's phase 1 is one domain for every circuit (2^25), and gnark's Phase2.Initialize
+// and Seal take the domain from the commons they are given, so a circuit's phase 2 reads the prefix of its own domain
+// (CircuitDomain): keys over a larger domain would make every proof pay for it. The prefix goes through gnark's own reader;
+// it is byte for byte what `tacit-p1ceremony trim` writes, so either file gives the same chain.
+func ReadCommons(path string, m int64) (*mpcsetup.SrsCommons, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	n, err := commonsDomain(f)
+	if err != nil {
+		return nil, err
+	}
+	if m == 0 {
+		m = n
+	}
+	if m < 2 || m&(m-1) != 0 || m > n {
+		return nil, fmt.Errorf("the commons are of the domain %d; the domain %d is not a power of two up to it", n, m)
+	}
 	var c mpcsetup.SrsCommons
-	if _, err := c.ReadFrom(bufio.NewReaderSize(f, 1<<22)); err != nil {
+	if _, err := c.ReadFrom(bufio.NewReaderSize(commonsPrefix(f, n, m), 1<<22)); err != nil {
 		return nil, fmt.Errorf("the commons: %w", err)
 	}
 	return &c, nil

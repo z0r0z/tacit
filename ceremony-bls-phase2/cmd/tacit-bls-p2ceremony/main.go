@@ -435,11 +435,11 @@ func verifyChain(args []string) error {
 // checkInit re-runs Initialize from the commons and the circuit and compares the result with the chain's first file and its
 // evaluations, byte for byte (their SHA-256s).
 func checkInit(commonsPath, circuitPath, p2, evals string) error {
-	commons, err := ceremony.ReadCommons(commonsPath)
+	r1cs, err := ceremony.ReadR1CS(circuitPath)
 	if err != nil {
 		return err
 	}
-	r1cs, err := ceremony.ReadR1CS(circuitPath)
+	commons, err := ceremony.ReadCommons(commonsPath, ceremony.CircuitDomain(r1cs))
 	if err != nil {
 		return err
 	}
@@ -492,15 +492,16 @@ func initChain(args []string) error {
 	if err != nil {
 		return err
 	}
-	commons, err := ceremony.ReadCommons(args[1])
-	if err != nil {
-		return err
-	}
 	r1cs, err := ceremony.ReadR1CS(args[2])
 	if err != nil {
 		return err
 	}
-	fmt.Printf("circuit: %d constraints; domain %d\n", r1cs.GetNbConstraints(), len(commons.G1.AlphaTau))
+	// the circuit's own domain, cut from the ceremony's (larger) commons: the keys are those a commons of that domain gives
+	commons, err := ceremony.ReadCommons(args[1], ceremony.CircuitDomain(r1cs))
+	if err != nil {
+		return err
+	}
+	fmt.Printf("circuit: %d constraints; domain %d (the commons' prefix)\n", r1cs.GetNbConstraints(), len(commons.G1.AlphaTau))
 	start := time.Now()
 	initf := ceremony.Initialize
 	if gn {

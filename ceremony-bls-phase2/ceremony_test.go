@@ -118,7 +118,7 @@ func getSuite(t testing.TB, commit bool) *suite {
 	if _, err := writeAtomic(s.r1cs, func(w io.Writer) error { _, err := ccs.WriteTo(w); return err }); err != nil {
 		t.Fatal(err)
 	}
-	commons, err := ReadCommons(s.commons)
+	commons, err := ReadCommons(s.commons, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +344,7 @@ func TestInitializeReproducible(t *testing.T) {
 	for _, commit := range []bool{false, true} {
 		s := getSuite(t, commit)
 		d := t.TempDir()
-		commons, _ := ReadCommons(s.commons)
+		commons, _ := ReadCommons(s.commons, 0)
 		rc, _ := ReadR1CS(s.r1cs)
 		p2, ev, err := Initialize(commons, rc, filepath.Join(d, "p"), filepath.Join(d, "e"))
 		if err != nil {
