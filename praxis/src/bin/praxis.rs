@@ -18,9 +18,9 @@ use ark_bls12_381::Fr;
 use std::io::{BufReader, BufWriter, Write};
 use std::time::Instant;
 use tacit_praxis::enc::Builder;
-use tacit_praxis::file::{read, write};
+use tacit_praxis::file::read;
 use tacit_praxis::g16_bls::{encode, p_big};
-use tacit_praxis::lock::{header, lock_point, lock_secret, make, make_seed, open, open_seed, Share, TABLE4};
+use tacit_praxis::lock::{header, lock_point, lock_secret, make_seed_to, make_to, open, open_seed, Share, TABLE4};
 use tacit_praxis::sp1::{proof_from_export, public_from_json, vk_from_export};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -51,8 +51,8 @@ fn share(args: &[String]) -> Result<()> {
     let (system, _) = b.finish();
     let public: [Fr; 5] = public.try_into().map_err(|_| "five public inputs")?;
     let h = header(&system, &TABLE4, unhex::<32>(seed)?, public);
-    let (share, ct) = stage("encrypt the share", || make(&system, &h));
-    stage("write", || write(&mut BufWriter::new(std::fs::File::create(out)?), &h, &ct))?;
+    // encrypted and written a row at a time (`lock::make_to`): the lock's points are never all in memory
+    let share = stage("encrypt and write the share", || make_to(&system, &h, &mut BufWriter::new(std::fs::File::create(out)?)))?;
     std::fs::write(format!("{out}.share"), format!("{}\n{}\n", hex(&share.point), hex(&share.proof)))?;
     println!("share {}", hex(&share.point));
     Ok(())
@@ -77,8 +77,7 @@ fn seed_lock(args: &[String]) -> Result<()> {
     let (system, _) = b.finish();
     let public: [Fr; 5] = public.try_into().map_err(|_| "five public inputs")?;
     let h = header(&system, &TABLE4, unhex::<32>(seed)?, public);
-    let (secret, commitment, ct) = stage("encrypt the seed", || make_seed(&system, &h));
-    stage("write", || write(&mut BufWriter::new(std::fs::File::create(out)?), &h, &ct))?;
+    let (secret, commitment) = stage("encrypt and write the seed", || make_seed_to(&system, &h, &mut BufWriter::new(std::fs::File::create(out)?)))?;
     write_private(&format!("{out}.maker.seed"), &format!("{}\n", hex(&secret)))?;
     // last: its presence says the lock file is whole (`open-seed --wait`)
     std::fs::write(format!("{out}.commit"), format!("{}\n", hex(&commitment)))?;

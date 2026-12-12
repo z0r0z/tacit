@@ -1,10 +1,10 @@
 //! A lock as a file, so one person can make it and another open it: a header (parameters, the forms seed and the five
 //! public inputs it encrypts to), then every group element, compressed. Points are read without curve-order checks: the
 //! file's maker can only make it fail to open.
-use crate::grid::{Ciphertext, Grid};
+use crate::grid::{Big, Ciphertext, Grid};
 use crate::pairing::{Bls12, G1, G2, GT};
 use ark_bls12_381::{Fr, G1Affine, G1Projective, G2Affine, G2Projective};
-use ark_ec::{pairing::PairingOutput, CurveGroup};
+use ark_ec::{pairing::PairingOutput, scalar_mul::ScalarMul, CurveGroup, PrimeGroup};
 use ark_serialize::{CanonicalDeserialize, CanonicalSerialize, Compress, Validate};
 use std::io::{self, Read, Write};
 
@@ -117,21 +117,63 @@ fn w2(w: &mut impl Write, v: &[G2]) -> io::Result<()> {
     put_points::<G2Projective>(w, v.iter().map(|p| p.0))
 }
 
-pub fn write(w: &mut impl Write, h: &Header, ct: &Ciphertext<Fr, Bls12>) -> io::Result<()> {
+pub fn write<W: Write>(w: &mut W, h: &Header, ct: &Ciphertext<Fr, Bls12>) -> io::Result<()> {
+    write_body(w, h, ct, |w| {
+        put_len(w, ct.f.len())?;
+        for row in &ct.f { for i in 0..2 { put_points::<G1Projective>(w, row.iter().map(|p| p[i].0))?; } }
+        Ok(())
+    }, |w, alpha| {
+        let legs = if alpha { &ct.ah } else { &ct.h };
+        put_len(w, legs.len())?;
+        for row in legs { for i in 0..2 { put_points::<G2Projective>(w, row.iter().map(|p| p[i].0))?; } }
+        Ok(())
+    })
+}
+
+/// The same bytes as `write`, from `grid::encrypt_split`: the f rows and the h and ah legs are encoded a row at a time,
+/// straight to affine points and into `w`, so a lock's points are never all in memory.
+pub fn write_streamed<W: Write>(w: &mut W, h: &Header, ct: &Ciphertext<Fr, Bls12>, big: &Big<Fr>) -> io::Result<()> {
+    let half = |row: &[(Fr, Fr)], i: usize, s: Fr| -> Vec<Fr> { row.iter().map(|p| s * if i == 0 { p.0 } else { p.1 }).collect() };
+    write_body(w, h, ct, |w| {
+        put_len(w, big.rows())?;
+        for k1 in 0..big.rows() {
+            let row = big.f_row(k1);
+            for i in 0..2 { put_affine(w, &G1Projective::generator().batch_mul(&half(&row, i, Fr::from(1u64))))?; }
+        }
+        Ok(())
+    }, |w, alpha| {
+        let s = if alpha { big.alpha } else { Fr::from(1u64) };
+        put_len(w, big.hv.len())?;
+        for row in &big.hv { for i in 0..2 { put_affine(w, &G2Projective::generator().batch_mul(&half(row, i, s)))?; } }
+        Ok(())
+    })
+}
+
+fn put_affine<A: CanonicalSerialize>(w: &mut impl Write, v: &[A]) -> io::Result<()> {
+    put_len(w, v.len())?;
+    for a in v { put(w, a)?; }
+    Ok(())
+}
+
+/// a lock in file order; `f` writes the f rows, `legs` the h legs (false) or the ah legs (true)
+fn write_body<W: Write>(
+    w: &mut W,
+    h: &Header,
+    ct: &Ciphertext<Fr, Bls12>,
+    f: impl Fn(&mut W) -> io::Result<()>,
+    legs: impl Fn(&mut W, bool) -> io::Result<()>,
+) -> io::Result<()> {
     assert!(ct.n == h.unknowns && ct.g == h.g, "header and ciphertext disagree");
     write_header(w, h)?;
 
-    put_len(w, ct.f.len())?;
-    for row in &ct.f { for i in 0..2 { put_points::<G1Projective>(w, row.iter().map(|p| p[i].0))?; } }
+    f(w)?;
     w1(w, &ct.quo)?;
     put_len(w, ct.rem.len())?;
     for (k, _) in &ct.rem { put_len(w, *k)?; }
     put_points::<G1Projective>(w, ct.rem.iter().map(|(_, p)| p.0))?;
     w1(w, &ct.ycol)?;
-    for legs in [&ct.h, &ct.ah] {
-        put_len(w, legs.len())?;
-        for row in legs { for i in 0..2 { put_points::<G2Projective>(w, row.iter().map(|p| p[i].0))?; } }
-    }
+    legs(w, false)?;
+    legs(w, true)?;
     w2(w, &ct.s)?;
     w2(w, &ct.as_)?;
     for cube in [&ct.bquo, &ct.abquo, &ct.brem, &ct.abrem] {

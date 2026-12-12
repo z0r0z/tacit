@@ -114,7 +114,39 @@ pub const I: [(usize, i8); 8] = [(1, 0), (1, 1), (2, -1), (2, 0), (2, 1), (3, -1
 
 fn subst_vec<F: PrimeField>(phi: &(impl Forms<F> + ?Sized), x: F) -> Vec<F> { phi.subst(x) }     // z[x] = sum_e phi_e x^e
 
+/// The lock's two large parts as scalars, a row at a time: the f rows (K1 of them, each N + 1 pairs) and the h legs (3 K2,
+/// each N + 1 pairs; ah is h scaled by alpha). Encoding them a row at a time, straight into the file, keeps a lock's
+/// points out of memory (`file::write_streamed`); `encrypt` encodes them whole, to the same points.
+pub struct Big<F: PrimeField> {
+    pik: Vec<F>,
+    y: Vec<F>,
+    a_t: Vec<F>,
+    om12: F,
+    om22: F,
+    pub hv: Vec<Vec<(F, F)>>,
+    pub alpha: F,
+}
+
+impl<F: PrimeField> Big<F> {
+    pub fn rows(&self) -> usize { self.pik.len() }
+    /// f row k1: the pairs (F_i, F'_i) of [F^{k1}_i Omega]_1
+    pub fn f_row(&self, k1: usize) -> Vec<(F, F)> {
+        let pk = self.pik[k1];
+        self.y.iter().zip(&self.a_t).map(|(y, a)| { let (f0, f1) = (pk * y, pk * a); (f0, f0 * self.om12 + f1 * self.om22) }).collect()
+    }
+}
+
 pub fn encrypt<F: PrimeField, P: Bilinear<F>>(q: &Qap<F>, ext: &Ext<F>, grid: &Grid, phi: &(impl Forms<F> + ?Sized), g: u64, c: &Coins<F>, msg: [u8; 32]) -> Ciphertext<F, P> {
+    let (mut ct, big) = encrypt_split::<F, P>(q, ext, grid, phi, g, c, msg);
+    let fv: Vec<Vec<(F, F)>> = (0..big.rows()).map(|k1| big.f_row(k1)).collect();
+    ct.f = enc_pairs(&fv, F::one());
+    ct.h = enc_pairs(&big.hv, F::one());
+    ct.ah = enc_pairs(&big.hv, big.alpha);
+    ct
+}
+
+/// `encrypt` without its large parts: the ciphertext with `f`, `h` and `ah` empty, and those parts as scalars
+pub fn encrypt_split<F: PrimeField, P: Bilinear<F>>(q: &Qap<F>, ext: &Ext<F>, grid: &Grid, phi: &(impl Forms<F> + ?Sized), g: u64, c: &Coins<F>, msg: [u8; 32]) -> (Ciphertext<F, P>, Big<F>) {
     let n1 = q.n + 1;
     let lag = q.tree.lagrange_at(c.tau);
     let (a_t, b_t) = (at_tau(&q.a, &lag, n1), at_tau(&q.b, &lag, n1));
@@ -139,11 +171,6 @@ pub fn encrypt<F: PrimeField, P: Bilinear<F>>(q: &Qap<F>, ext: &Ext<F>, grid: &G
         }).collect()
     }).collect();
     let inv22 = c.om22.inverse().unwrap();
-    let fv: Vec<Vec<(F, F)>> = pik.iter().map(|pk| (0..n1).map(|i| {
-        let (f0, f1) = (*pk * c.y[i], *pk * a_t[i]);
-        (f0, f0 * c.om12 + f1 * c.om22)
-    }).collect()).collect();
-    let f = enc_pairs::<F, P::G1>(&fv, F::one());
     let hv: Vec<Vec<(F, F)>> = legs.iter().enumerate().map(|(li, _)| (0..n1).map(|j| {
         let (h0, h1) = (sleg[li] * (F::from(c.r[j]) + a_t[j]) + theta[li][j], sleg[li] * (b_t[j] - c.y[j]));
         (h0 - c.om12 * inv22 * h1, h1 * inv22)
@@ -178,12 +205,13 @@ pub fn encrypt<F: PrimeField, P: Bilinear<F>>(q: &Qap<F>, ext: &Ext<F>, grid: &G
     }
     let key = key_of::<F, P::GT>(&P::GT::enc(kappa));
     let mut masked = msg; for (m, k) in masked.iter_mut().zip(key) { *m ^= k; }
-    Ciphertext {
-        n: q.n, g, f, quo, rem, ycol, h: enc_pairs(&hv, F::one()), ah: enc_pairs(&hv, c.alpha),
+    let ct = Ciphertext {
+        n: q.n, g, f: vec![], quo, rem, ycol, h: vec![], ah: vec![],
         s: P::G2::enc_many(&sleg), as_: P::G2::enc_many(&scaled(&sleg, c.alpha)),
         bquo: enc_cube(&bq, F::one()), abquo: enc_cube(&bq, c.alpha), brem: enc_cube(&br, F::one()), abrem: enc_cube(&br, c.alpha),
         btie, abtie, akappa: P::GT::enc(c.alpha * kappa), masked,
-    }
+    };
+    (ct, Big { pik, y: c.y.clone(), a_t, om12: c.om12, om22: c.om22, hv, alpha: c.alpha })
 }
 
 // ── decryption ──

@@ -5,9 +5,9 @@ use num_bigint::BigUint;
 use rand::{rngs::StdRng, SeedableRng};
 use tacit_praxis::enc::{Builder, Lin};
 use tacit_praxis::ext::Ext;
-use tacit_praxis::file::{read, write, Header};
+use tacit_praxis::file::{read, write, write_streamed, Header};
 use tacit_praxis::forms::RingForms;
-use tacit_praxis::grid::{decrypt, encrypt, sample};
+use tacit_praxis::grid::{decrypt, encrypt, encrypt_split, sample};
 use tacit_praxis::opening::Qap;
 use tacit_praxis::pairing::Bls12;
 
@@ -47,4 +47,10 @@ fn a_lock_survives_the_trip_through_a_file() {
     for cut in [4, 100, bytes.len() / 2, bytes.len() - 1] {
         assert!(read(&mut &bytes[..cut]).is_err(), "cut at {cut}");
     }
+
+    // encrypted a row at a time and streamed: the same bytes
+    let (rest, big) = encrypt_split::<Fr, Bls12>(&q, &ext, &grid, &phi, h.g, &coins, msg);
+    let mut streamed = vec![];
+    write_streamed(&mut streamed, &h, &rest, &big).unwrap();
+    assert_eq!(bytes, streamed, "streamed bytes");
 }

@@ -5,7 +5,7 @@
 use crate::ext::Ext;
 use crate::file::{write_header, Header};
 use crate::forms::RingForms;
-use crate::grid::{decrypt, encrypt, sample, Ciphertext};
+use crate::grid::{decrypt, encrypt, encrypt_split, sample, Ciphertext};
 use crate::opening::Qap;
 use crate::pairing::Bls12;
 use crate::system::System;
@@ -100,6 +100,41 @@ pub fn make(system: &System<Fr>, h: &Header) -> (Share, Ciphertext<Fr, Bls12>) {
     let phi = RingForms::<Fr>::from_seed(&h.seed, q.n, h.k, h.d_r);
     let coins = sample(&mut rng, &q, &ext, &grid, h.g);
     (share, encrypt(&q, &ext, &grid, &phi, h.g, &coins, scalar))
+}
+
+/// `make`, written straight to `w` as `file::write` would write it, without the lock's points ever all in memory
+pub fn make_to(system: &System<Fr>, h: &Header, w: &mut impl std::io::Write) -> std::io::Result<Share> {
+    let mut rng = StdRng::from_entropy();
+    let secret = SecretKey::random(&mut rng);
+    let scalar: [u8; 32] = secret.to_bytes().into();
+    let share = sign_share(h, &secret, &rng.gen());
+
+    let q = Qap::setup_cosets(system);
+    let ext = Ext::new(h.n, Fr::from(EXT_C0));
+    let grid = h.grid();
+    let phi = RingForms::<Fr>::from_seed(&h.seed, q.n, h.k, h.d_r);
+    let coins = sample(&mut rng, &q, &ext, &grid, h.g);
+    let (ct, big) = encrypt_split(&q, &ext, &grid, &phi, h.g, &coins, scalar);
+    drop(coins);
+    crate::file::write_streamed(w, h, &ct, &big)?;
+    w.flush()?;
+    Ok(share)
+}
+
+/// `make_seed`, written straight to `w`: the seed and its commitment
+pub fn make_seed_to(system: &System<Fr>, h: &Header, w: &mut impl std::io::Write) -> std::io::Result<([u8; 32], [u8; 32])> {
+    let mut rng = StdRng::from_entropy();
+    let seed: [u8; 32] = rng.gen();
+    let q = Qap::setup_cosets(system);
+    let ext = Ext::new(h.n, Fr::from(EXT_C0));
+    let grid = h.grid();
+    let phi = RingForms::<Fr>::from_seed(&h.seed, q.n, h.k, h.d_r);
+    let coins = sample(&mut rng, &q, &ext, &grid, h.g);
+    let (ct, big) = encrypt_split(&q, &ext, &grid, &phi, h.g, &coins, seed);
+    drop(coins);
+    crate::file::write_streamed(w, h, &ct, &big)?;
+    w.flush()?;
+    Ok((seed, seed_commitment(h, &seed)))
 }
 
 /// the share's scalar, if the witness opens the file and the result matches the published point
