@@ -2,7 +2,7 @@
 //!
 //!   praxis share <export.txt> <statement.json> <seed: 64 hex> <out.lock>
 //!       writes out.lock (the encrypted share) and out.lock.share (its point and signature)
-//!   praxis open <export.txt> <proof.json> <a.lock> [<b.lock> ...]
+//!   praxis open [--wait] <export.txt> <proof.json> <a.lock> [<b.lock> ...]
 //!       opens every share with one proof and writes the lock's private key to a.lock.key
 //!
 //! export.txt is the gnark BLS12-381 key (and, for open, the proof) as sp1's `export` tool prints it; statement.json needs
@@ -52,7 +52,11 @@ fn share(args: &[String]) -> Result<()> {
 }
 
 fn open_all(args: &[String]) -> Result<()> {
-    let [export, proof_json, locks @ ..] = args else { return Err("open takes an export file, a proof file and lock files".into()) };
+    // --wait: encode the proof first and wait for the lock files (each is complete once its .share exists), so an opener
+    // can start while the lock is still being made
+    let wait = args.iter().any(|a| a == "--wait");
+    let args: Vec<String> = args.iter().filter(|a| *a != "--wait").cloned().collect();
+    let [export, proof_json, locks @ ..] = &args[..] else { return Err("open takes an export file, a proof file and lock files".into()) };
     if locks.is_empty() { return Err("no lock files".into()); }
     let text = std::fs::read_to_string(export)?;
     let (vk, proof) = (vk_from_export(&text), proof_from_export(&text));
@@ -63,6 +67,11 @@ fn open_all(args: &[String]) -> Result<()> {
     let (system, values) = b.finish();
     let (mut first, mut shares, mut scalars) = (None, vec![], vec![]);
     for path in locks {
+        while wait && !std::path::Path::new(&format!("{path}.share")).exists() {
+            std::thread::sleep(std::time::Duration::from_secs(10));
+        }
+        // the .share file is two short lines written in one call: give it a moment to land whole
+        if wait { std::thread::sleep(std::time::Duration::from_secs(5)); }
         let (h, ct) = stage("read", || read(&mut BufReader::new(std::fs::File::open(path)?)))?;
         if *first.get_or_insert_with(|| h.clone()) != h { return Err(format!("{path} belongs to another lock").into()); }
         let text = std::fs::read_to_string(format!("{path}.share"))?;
