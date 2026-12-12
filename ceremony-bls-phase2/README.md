@@ -80,11 +80,17 @@ Expect about 100 MB for a streamed contribution at 2^24, and about 3.2 GB of dis
 **Time.** The work is about 330 µs of CPU per point for both the streamed and gnark's contribution, measured at 2^16 and 2^18 on
 an M2 that was heavily loaded (load average 15 to 35 from other jobs; a single G1 decompress-and-check took 140 µs and a scalar
 multiplication 185 µs then, which is 2 to 3 times what an idle core does). At 2^24 that is about 3 core-hours: about 25 minutes on
-8 free cores, and probably well under that on an idle machine. Not run at 2^24. The streamed check costs the same per point.
+8 free cores, and probably well under that on an idle machine. The streamed check costs the same per point.
+
+**Measured at 2^24** (the frozen wrap circuit: 15,766,586 private-wire keys, 32,543,801 points, files of 1,562,102,747 bytes; AMD
+EPYC 7B13): a streamed contribution pinned to 8 cores (16 threads) took 8 min 55 s, 8,501 CPU-s (261 µs a point), peak 129 MB;
+on all 128 threads `contribute` over HTTP took 200 s end to end (100 s contributing, 97 s for the upload and the coordinator's
+streamed check), client peak 729 MB; the offline `verify` of that link 97 s, 1.3 GB peak. Each contribution adds 32 bytes.
 
 **Initialize and seal** run once, on the coordinator, in memory. Initialize holds the commons (about 9.7 GB as affine points at
 2^24), its Lagrange forms (about 8 GB), six per-wire vectors (about 11 GB at 16 million wires), Z and PKK, and the circuit: plan on
-64 GB. `init` runs it on every core (initialize.go, lagrange.go) and writes byte for byte what gnark's own Phase2.Initialize writes
+80 GB (measured on the wrap circuit at 2^24: peak 65.0 GB, 37 minutes on 112 threads, 66 core-hours; `evals` 3,027,186,008 bytes;
+the seal then took 3 minutes and 27.4 GB). `init` runs it on every core (initialize.go, lagrange.go) and writes byte for byte what gnark's own Phase2.Initialize writes
 (`TestInitializeParallelMatchesGnark`: 1 to 64 workers, with and without a commitment, with a split wire); `init --gnark` runs
 gnark's as a second opinion. What changed:
 
