@@ -9,7 +9,7 @@ import { invaderSvg, gpuSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { watchPfps } from '/pfp.js?cb=2d28dd31';
 import { makeTabMiner, defaultThreads, maxThreads, GPU_LEVELS, dayShare, termsFrom } from '/prove/tabmine.js?cb=0a6eb274';
 import { HELPDESK, FETCH_CMD, cleanDesk, cleanStats, reviewView, pressTurnsOn } from '/prove/review.js?cb=23bfbd4a';
-import { PHASE1_API, PHASE1_KEY, cleanHead, phase1View, cleanLocal, localView } from '/prove/phase1.js?cb=c1ce31f1';
+import { PHASE1_API, PHASE1_KEY, cleanHead, phase1View, cleanLocal, localView, platformGuess, platformHint, payView } from '/prove/phase1.js?cb=1ef036d0';
 import { short, cells, opsText, tac, rewardWei, payPoints, payRuleText, ago, took, fresh, blockAgo, kindOf, KINDS, kindText, median, proofSpan, dayWorkText, dayTotals, standing, streak, dayOf, nodesOnline, untilDayEnds, cleanBlock, cleanProof, cleanMiner } from '/prove/chain.js?cb=57b315d8';
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 
@@ -588,6 +588,7 @@ function addressChanged() {
   if (a) { try { localStorage.setItem(SAVED_ADDR, a); } catch {} if (!proverMining) tab.setMiner(a); }   // the tab's shares follow the address in the field (beside the prover, the prover's)
   misses = 0;
   paint();
+  paintPhase1();   // the ceremony's line carries the address as its --handle
   // The strip, the feed, the crowd and the GPU card mark this address: drawn again when it is another one, not on every keystroke; the
   // points service is asked once the typing pauses.
   if (markedFor !== me()) { markedFor = me(); if (blocks.length) paintChain(new Set()); paintFeed(); paintCrowd(); paintGpu(); }
@@ -688,9 +689,12 @@ $('#review-copy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(FETCH_CMD); $('#review-copy').textContent = 'Copied'; setTimeout(() => { $('#review-copy').textContent = 'Copy'; }, 1500); } catch {}
 });
 // The phase-1 setup card (phase1.js): the ceremony's head, and the line that contributes. Out of sight until PHASE1_API names a coordinator.
-let phase1Head = null, phase1Cmd = '', phase1Local = null, phase1Busy = false;
+// The line is for the visitor's kind of computer (guessed from the browser, refined where it tells the architecture), until the switch picks another.
+let phase1Head = null, phase1Cmd = '', phase1Local = null, phase1Busy = false, phase1Pay = null, phase1Copied = false;
+let phase1Plat = platformGuess(navigator.userAgent, navigator.platform), phase1Picked = false;
+navigator.userAgentData?.getHighEntropyValues?.(['architecture']).then((u) => { if (!phase1Picked) { phase1Plat = platformGuess(navigator.userAgent, navigator.platform, u.architecture); paintPhase1(); } }).catch(() => {});
 function paintPhase1() {
-  const v = phase1View({ api: PHASE1_API, head: phase1Head });
+  const v = phase1View({ api: PHASE1_API, head: phase1Head, plat: phase1Plat, handle: addr() || '' });
   $('#phase1').hidden = !v;
   if (!v) return;
   const l = localView({ proverUp: !!health?.ok, local: phase1Local });
@@ -698,11 +702,19 @@ function paintPhase1() {
   const go = $('#phase1-go'); go.hidden = !l.button; if (l.button) go.textContent = phase1Busy ? '…' : l.button; go.disabled = phase1Busy;
   $('#phase1-state').textContent = v.state; $('#phase1-queue').textContent = v.queue;
   phase1Cmd = v.cmd; $('#phase1-get').hidden = !v.cmd; $('#phase1-cmd').textContent = v.cmd;
+  $('#phase1').dataset.p1 = phase1Plat;
+  for (const b of $('#phase1-os').querySelectorAll('[data-p1]')) b.setAttribute('aria-pressed', String(b.dataset.p1 === phase1Plat));
+  $('#phase1-hint').textContent = platformHint(phase1Plat);
+  // with no address in the field, the button asks for it first (the ceremony's points go to the address after --handle), as the GPU card's does
+  $('#phase1-copy').textContent = phase1Copied ? 'Copied' : addr() || $('#desk').hidden ? 'Copy' : 'Add address';
+  $('#phase1-pay-row').hidden = !phase1Pay;
+  if (phase1Pay) $('#phase1-pay').textContent = `Up to ${tac(phase1Pay.eachWei)} TAC, once per address`;
 }
 async function readPhase1() {
-  const [h, l] = await Promise.all([get(`${PHASE1_API}/api/head`, 8000), health?.ok ? get(`${LOCAL}/ceremony`, 2500) : null]);
-  phase1Head = cleanHead(h); phase1Local = cleanLocal(l); paintPhase1();
+  const [h, l, p] = await Promise.all([get(`${PHASE1_API}/api/head`, 8000), health?.ok ? get(`${LOCAL}/ceremony`, 2500) : null, get(`${POINTS}/ceremony`, 8000)]);
+  phase1Head = cleanHead(h); phase1Local = cleanLocal(l); phase1Pay = payView(p); paintPhase1();
 }
+for (const b of $('#phase1-os').querySelectorAll('[data-p1]')) b.addEventListener('click', () => { phase1Plat = b.dataset.p1; phase1Picked = true; paintPhase1(); });
 function phase1Say(t) { const el = $('#phase1-say'); el.textContent = t || ''; el.hidden = !t; }
 // The button switches this computer's turn on or off (tacit-prover's POST /ceremony); it takes its turn while mining.
 $('#phase1-go').addEventListener('click', async () => {
@@ -717,7 +729,8 @@ $('#phase1-go').addEventListener('click', async () => {
   phase1Busy = false; paintPhase1();
 });
 $('#phase1-copy').addEventListener('click', async () => {
-  try { await navigator.clipboard.writeText(phase1Cmd); $('#phase1-copy').textContent = 'Copied'; setTimeout(() => { $('#phase1-copy').textContent = 'Copy'; }, 1500); } catch {}
+  if (!addr() && !$('#desk').hidden) { askAddress(); return; }
+  try { await navigator.clipboard.writeText(phase1Cmd); phase1Copied = true; paintPhase1(); setTimeout(() => { phase1Copied = false; paintPhase1(); }, 1500); } catch {}
 });
 $('#review-go').addEventListener('click', toggleReview);
 // A copy button with no address to put in its line takes the reader to the field.
