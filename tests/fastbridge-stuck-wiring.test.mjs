@@ -10,6 +10,8 @@ import {
   STUCK_QUOTE_VERSION, classOfQuoteVersion, screenPricedLock, screenVerdicts, priceLock,
 } from '../dapp/fastbridge-stuck.js';
 
+import { feeOf, offersStuck } from '../dapp/fastbridge-price.js';
+
 const TAC = 100_000_000n;
 const clean = { state: 'traced', hops: 3 }, long = { state: 'long', hops: 999 },
   exit = { state: 'unprovable', through: 'shielded' }, other = { state: 'unprovable', through: 'pool' };
@@ -90,5 +92,18 @@ assert.deepEqual(held, { long: 150n * TAC, 'pool-exit': 20n * TAC });
 // and the cap reads those holdings whole: 150 held of a 250 cap leaves room for 100, not 101
 assert.equal(overCap(capped, 'long', 100n * TAC, held), false);
 assert.equal(overCap(capped, 'long', 101n * TAC, held), true);
+
+// ── the holder's side reads the same price: a class quote is judged against its class's terms ──
+// (fastbridge-client.js quoteAll asks only providers that offer the class, and `aboveTerms` is
+// fee > feeOf(terms, amount, { stuckClass }): at the advertised price that is false, above it true)
+const terms = { feeBps: 30, flatFee: 10_000_000n, ...stuckTerms(DEFAULT_STUCK_POLICY) };
+assert.equal(offersStuck(terms, 'long'), true);
+assert.equal(offersStuck({ feeBps: 30, flatFee: 0n, ...stuckTerms(noOther) }, 'other'), false);
+assert.equal(offersStuck({ feeBps: 30, flatFee: 0n }, 'long'), false);   // no stuck terms: never asked for a class
+assert.equal(feeOf(terms, amount, { stuckClass: 'long' }), 540_000_000n);
+assert.equal(feeOf(terms, amount, { stuckClass: 'pool-exit' }), 1_040_000_000n);
+assert.equal(feeOf(terms, amount), 40_000_000n);                          // a plain quote is judged as before
+assert.ok(!(540_000_000n > feeOf(terms, amount, { stuckClass: 'long' })));        // at its price: not above terms
+assert.ok(540_000_001n > feeOf(terms, amount, { stuckClass: 'long' }));           // a unit over: above terms
 
 console.log('fastbridge-stuck wiring+cap: all tests passed');
