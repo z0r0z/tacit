@@ -289,4 +289,61 @@ assert.equal(feeShown(feeBody.assets[0], 'send'), 18168n, 'a spend of notes pays
   n.end();
 }
 
+
+
+// Distinguish a match on published effects from a direct receipt. A refusal
+// from this node cannot establish whether the peer already included the spend.
+for (const receipt of [
+  { status: 'refused', error: 'a note it spends, or its deposit, is spent' },
+  { status: 'landed', matched: 'effects', height: 6 },
+]) {
+  const m = mount({ getWallet: () => ({ v2Root: new Uint8Array(32) }),
+    getBinding: () => ({ deposit: async () => ({ receipt, id: 'ab' }) }) });
+  m.ui.state.amount = '1';
+  m.press('data-v2-go');
+  await tick(20);
+  assert.doesNotMatch(m.html() + m.ui.state.status, /Nothing has landed|Your notes are not spent|Final on Ethereum/);
+  assert.match(m.html(), receipt.matched ? /could not confirm the exact submission/ : /Check your wallet history/);
+  m.end();
+}
+
+// A spent refusal can come from admission or from pruning. Keep the separate
+// reclaim option, and guard the click handler against a stale force button.
+for (const [error, spent] of [
+  ['a note it spends, or its deposit, is spent', true],
+  ['no longer takeable: a note or deposit it spends is spent', true],
+  ['nullifier already spent', true],
+  ['its deposit was not made on Ethereum in time', false],
+]) {
+  let calls = 0;
+  const binding = {
+    deposit: async () => ({ id: 'ab', payload: '0x1234', pending: { kind: 'deposit', reclaim: {} },
+      receipt: { status: 'refused', error } }),
+    force: async (_, options) => {
+      calls++;
+      assert.equal(options.refusal, error);
+      if (!options.confirmAnyway(error)) throw new Error('Cancelled');
+      return {};
+    },
+  };
+  const prompts = [];
+  const m = mount({ confirmAnyway: why => { prompts.push(why); return false; }, getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => binding });
+  m.ui.state.amount = '1';
+  m.press('data-v2-go');
+  await tick(20);
+  assert.equal(m.html().includes('data-v2-force'), !spent, error);
+  assert.equal(m.html().includes('data-v2-review-force'), spent);
+  assert.match(m.html(), /data-v2-reclaim/);
+  assert.match(m.html(), /unclaimed deposit/i);
+  m.press('data-v2-force');
+  await tick(10);
+  assert.equal(calls, spent ? 0 : 1);
+  if (spent) {
+    m.press('data-v2-review-force');
+    await tick(10);
+  }
+  assert.deepEqual(prompts, [error]);
+  assert.match(m.html(), /Cancelled/);
+  m.end();
+}
 console.log('starfish UI: all passed');

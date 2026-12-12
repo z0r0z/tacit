@@ -82,6 +82,9 @@ export async function v2Fetch(path, init = {}) {
   if (!res?.ok) {
     const error = new Error(`The v2 node returned ${res?.status || 'an error'}.`);
     error.status = Number(res?.status || 0);
+    if (path === '/forced' && error.status === 400) {
+      try { error.nodeReason = (await res.json())?.error; } catch { /* still require confirmation */ }
+    }
     throw error;
   }
   return res.json();
@@ -215,12 +218,21 @@ function txLink(hash) {
   return `<a href="${esc(explorer)}/tx/${esc(hash)}" target="_blank" rel="noopener">${esc(hash.slice(0, 10))}… ↗</a>`;
 }
 
-// "Send it yourself" posts the spend on Ethereum without the node, whenever the page holds its bytes; a deposit also offers its reclaim.
+// Admission and live pruning use different wording. A pending conflict
+// ("is being spent") does not establish that the inputs are already spent.
+function spentRefusal(progress) {
+  return progress?.stage === 'refused' && /\b(?:(?:is|are) spent|already spent)\b/i.test(progress.receipt?.error || progress.error || '');
+}
+
 function forceButtons(progress) {
   if (!progress?.payload) return '';
   const reclaim = progress.kind === 'deposit' && progress.reclaim ? '<button type="button" class="v2-link v2-reclaim" data-v2-reclaim>Reclaim my deposit</button>' : '';
-  return `<button type="button" class="v2-link v2-force" data-v2-force>Send it yourself</button>${reclaim}<small class="v2-force-copy">Only time was lost. Posting it yourself costs Ethereum gas.</small>`;
+  if (spentRefusal(progress)) return `<button type="button" class="v2-link v2-force" data-v2-review-force>Review direct submission</button>${reclaim}`;
+  return `<button type="button" class="v2-link v2-force" data-v2-force>Send it yourself</button>${reclaim}<small class="v2-force-copy">Posting it yourself costs Ethereum gas.</small>`;
 }
+
+const REFUSAL = 'The node refused this submission. Check your wallet history before sending again.';
+const EFFECTS = 'The node found matching activity on Ethereum. It could not confirm the exact submission.';
 
 function progressPanel(label, progress) {
   if (!progress) return '';
@@ -237,25 +249,35 @@ function progressPanel(label, progress) {
     const forceReady = progress.forceReady || Date.now() >= Number(progress.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000;
     if (forceReady || progress.payload) force = forceButtons(progress);
   } else if (progress.stage === 'refused') {
-    title = 'The node refused this spend';
-    detail = `${progress.receipt?.error || progress.error || 'The node did not take it.'} Nothing has landed. Your notes are not spent${progress.kind === 'deposit' ? '; the deposit stays in the contract until it lands or you reclaim it' : ''}.`;
+    title = 'Submission refused';
+    detail = [progress.receipt?.error || progress.error, REFUSAL].filter(Boolean).join(' ');
+    if (progress.kind === 'deposit' && progress.reclaim) detail += ' If you still have an unclaimed deposit, you can reclaim it once the waiting period ends.';
     force = forceButtons(progress);
   } else if (progress.stage === 'retrying') {
     title = 'Sending again';
-    detail = 'The leader did not take it. Your wallet is sending it again; only time was lost.';
+    detail = 'Your wallet is checking the same signed spend again.';
   } else if (progress.stage === 'forced') {
     title = 'Sent it yourself';
-    detail = 'The forced spend is on Ethereum. Only time was lost; it will land in the queue.';
+    detail = 'Submitted to the forced queue. Inclusion is not yet confirmed.';
   } else if (progress.stage === 'landed') {
-    title = 'Landed';
-    detail = `Final on Ethereum${progress.height != null ? ` in block ${progress.height}` : ''}.`;
+    if (progress.receipt?.matched === 'effects') {
+      title = 'Matching activity found';
+      detail = EFFECTS;
+    } else {
+      title = 'Landed';
+      detail = `Final on Ethereum${progress.height != null ? ` in block ${progress.height}` : ''}.`;
+    }
   }
   const link = progress.stage === 'landed' ? txLink(progress.txHash) : progress.stage === 'forced' ? txLink(progress.txHash) : '';
   const bar = `<div class="v2-progress-track" role="progressbar" aria-label="${esc(label)} progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div>`;
   return `<div class="v2-progress-card"><p class="v2-progress-title">${esc(title)}</p>${bar}<p class="v2-progress-detail">${esc(detail)}${link ? ` <span class="v2-landing-link">${link}</span>` : ''}</p>${force}</div>`;
 }
 
-export function createV2Ui({ confirmSpend = async (i) => (typeof globalThis.confirm === 'function' ? globalThis.confirm(`${i.kind === 'deposit' ? 'Shield' : i.exit ? 'Withdraw to Ethereum' : 'Send privately'} ${formatValue(BigInt(i.amount), 6)} ${i.asset}\nNode fee: ${formatValue(BigInt(i.fee), 6)} ${i.asset}${i.recipient ? `\nTo: ${i.recipient}` : ''}${i.note ? `\n\n${i.note}` : ''}\n\nContinue?`) : true), getWallet = () => null, getAddress = () => null, getEarlierBalances = () => [], connect = () => {}, notify = () => {}, getBinding = () => globalThis.__tacitV2Wallet, resign = null, canResign = () => false, errorText = null } = {}) {
+function confirmForce(reason) {
+  return globalThis.confirm?.(`Node response: “${reason}”\n\nThe wallet could not verify that the inputs were spent. Posting directly costs Ethereum gas even if the spend cannot land.\n\nSend anyway?`) === true;
+}
+
+export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = async (i) => (typeof globalThis.confirm === 'function' ? globalThis.confirm(`${i.kind === 'deposit' ? 'Shield' : i.exit ? 'Withdraw to Ethereum' : 'Send privately'} ${formatValue(BigInt(i.amount), 6)} ${i.asset}\nNode fee: ${formatValue(BigInt(i.fee), 6)} ${i.asset}${i.recipient ? `\nTo: ${i.recipient}` : ''}${i.note ? `\n\n${i.note}` : ''}\n\nContinue?`) : true), getWallet = () => null, getAddress = () => null, getEarlierBalances = () => [], connect = () => {}, notify = () => {}, getBinding = () => globalThis.__tacitV2Wallet, resign = null, canResign = () => false, errorText = null } = {}) {
   const ui = { root: null, accountRoot: null, mode: 'deposit', asset: V2_ASSETS[0], amount: '', recipient: '', wstEthFromEth: false, status: '', busy: false, fee: null, state: null, balances: null, pending: [], incoming: [], progress: null, readAt: 0, old: [], accountOpen: false, readFailed: false, signing: null, noRootKey: null, dropped: new Set() };
   let readPromise = null;
   let progressTimer = null;
@@ -306,7 +328,7 @@ export function createV2Ui({ confirmSpend = async (i) => (typeof globalThis.conf
         const next = current || (!ui.busy && ui.pending[0]);
         if (next && (!ui.progress || ui.progress.stage !== 'sending')) {
           ui.progress = { ...next, stage: next.status === 'landed' ? 'landed' : next.status === 'retrying' ? 'retrying' : next.status === 'refused' ? 'refused' : 'accepted', estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, next) };
-          ui.status = ui.progress.stage === 'refused' ? 'error:The node refused this spend. Nothing has landed.' : `info:${ui.progress.stage === 'landed' ? 'Landed.' : `Accepted, landing in ~${minutesFor(ui.progress.estimateSeconds)} min.`}`;
+          ui.status = ui.progress.stage === 'refused' ? 'error:' + REFUSAL : `info:${ui.progress.stage === 'landed' ? (next.receipt?.matched === 'effects' ? EFFECTS : 'Landed.') : `Accepted, landing in ~${minutesFor(ui.progress.estimateSeconds)} min.`}`;
         }
       }
       if (incoming.status === 'fulfilled' && Array.isArray(incoming.value)) ui.incoming = incoming.value;
@@ -450,13 +472,13 @@ export function createV2Ui({ confirmSpend = async (i) => (typeof globalThis.conf
         if (kind === 'deposit') ui.busy = false;
       } else if (stage === 'retrying') {
         ui.progress = { ...base, stage };
-        ui.status = 'info:The leader did not take it. Sending it again — only time was lost.';
+        ui.status = 'info:Checking the same signed spend again.';
       } else if (stage === 'landed') {
-        ui.progress = { ...base, stage, txHash: txHashOf(info.receipt || info), height: info.receipt?.height ?? info.height };
-        ui.status = 'info:Landed on Ethereum.';
+        ui.progress = { ...base, stage, receipt: info.receipt || info, txHash: txHashOf(info.receipt || info), height: info.receipt?.height ?? info.height };
+        ui.status = ui.progress.receipt.matched === 'effects' ? 'info:' + EFFECTS : 'info:Landed on Ethereum.';
       } else if (stage === 'forced') {
         ui.progress = { ...base, stage, txHash: txHashOf(info.result || info) };
-        ui.status = 'info:Sent it yourself. Only time was lost; the forced spend will land in the queue.';
+        ui.status = 'info:Submitted to the forced queue. Inclusion is not yet confirmed.';
       }
       render();
     };
@@ -469,13 +491,13 @@ export function createV2Ui({ confirmSpend = async (i) => (typeof globalThis.conf
       if (result.receipt?.status === 'landed') onStage('landed', result.receipt);
       else if (result.receipt?.status === 'refused') {
         ui.progress = { ...(ui.progress || {}), ...(result.pending || {}), payload: result.payload, stage: 'refused', receipt: result.receipt };
-        ui.status = `error:The node refused this spend: ${result.receipt.error || 'no reason given'}. Nothing has landed.`;
+        ui.status = 'error:' + REFUSAL;
         notify?.('The v2 node refused your spend.');
         return;
       }
       else if (result.id) onStage('accepted', { ...result, receipt: result.receipt });
       else { ui.progress = null; ui.status = 'info:Built locally. The next wallet step will send it to the v2 node.'; }
-      notify?.(result.id ? 'Your v2 spend is accepted.' : 'Your v2 action is ready.');
+      notify?.(result.receipt?.matched === 'effects' ? EFFECTS : result.id ? 'Your v2 spend is accepted.' : 'Your v2 action is ready.');
     } catch (e) {
       if (!live()) return;
       // a send that failed left nothing waiting: the card of it goes, and so does its record (a read that began earlier must not bring it back)
@@ -484,12 +506,17 @@ export function createV2Ui({ confirmSpend = async (i) => (typeof globalThis.conf
       ui.status = `error:${explain(e, 'The v2 action stopped before anything was sent.')}`;
     } finally { if (live()) { ui.busy = false; render(); } }
   };
-  const forcePending = async () => {
+  const forcePending = async (review = false) => {
+    if (ui.busy) return;
     const p = ui.progress, w = binding();
     if (!p?.payload || !w?.force) return setStatus('The accepted spend is still being prepared on this device.', true);
+    if (spentRefusal(p) !== review) return setStatus(REFUSAL, true);
     if (p.stage !== 'refused' && Date.now() < Number(p.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000) return setStatus('The node still has time to land this spend. Your notes remain locked safely.', false);
     ui.busy = true; ui.status = 'info:Posting the forced spend on Ethereum…'; render();
-    try { const result = await w.force(p.payload); ui.progress = { ...p, stage: 'forced', txHash: txHashOf(result), forceReady: true }; ui.status = 'info:Sent it yourself. Only time was lost; the forced spend will land in the queue.'; render(); }
+    try {
+      const refusal = p.stage === 'refused' ? p.receipt?.error || p.error || REFUSAL : undefined;
+      const result = await w.force(p.payload, { confirmAnyway, refusal });
+      ui.progress = { ...p, stage: 'forced', txHash: txHashOf(result), forceReady: true }; ui.status = 'info:Submitted to the forced queue. Inclusion is not yet confirmed.'; render(); }
     catch (e) { ui.status = `error:${e?.message || 'Ethereum did not accept the forced spend.'}`; }
     finally { ui.busy = false; render(); }
   };
@@ -508,6 +535,7 @@ export function createV2Ui({ confirmSpend = async (i) => (typeof globalThis.conf
     if (e.target.closest?.('[data-v2-go]')) { go(); return; }
     if (e.target.closest?.('[data-v2-resign]')) { signAgain(); return; }
     if (e.target.closest?.('[data-v2-cancel]')) { ui.signing?.abort(); return; }
+    if (e.target.closest?.('[data-v2-review-force]')) { forcePending(true); return; }
     if (e.target.closest?.('[data-v2-force]')) { forcePending(); return; }
     const moveButton = e.target.closest?.('[data-v2-move]');
     if (moveButton) { move(moveButton.dataset.v2Move); return; }
