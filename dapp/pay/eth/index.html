@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- One page, one inline module. The module's sha256 is pinned in script-src (build/build.mjs recomputes it and
      the ?cb= tokens on every build), so nothing else can run on this origin from here. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-zEysD7tM3hR/VgEEnV++DP6LamevNAZnmmye6xVfEfA=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' http://*.onion https://api.0xbow.io https://fastrelay.xyz https://v1.privacypools.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://aggregator-api.kyberswap.com https://tacit-points.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://ethereum-rpc.publicnode.com https://mainnet.gateway.tenderly.co https://eth.drpc.org https://1rpc.io https://rpc.flashbots.net https://mainnet.base.org https://base-rpc.publicnode.com https://base-mainnet.public.blastapi.io https://base.drpc.org https://rpc.mainnet.chain.robinhood.com https://robinhood.drpc.org https://robinhood-rpc.publicnode.com https://tacit-evm-pool-keepers.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://public.pimlico.io https://api.candide.dev https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-ggUaHpNCpOKaI8WjyiAj4++Wr83bcnDg1uJgEv8Vrak=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' http://*.onion https://api.0xbow.io https://fastrelay.xyz https://v1.privacypools.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://aggregator-api.kyberswap.com https://tacit-points.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://ethereum-rpc.publicnode.com https://mainnet.gateway.tenderly.co https://eth.drpc.org https://1rpc.io https://rpc.flashbots.net https://mainnet.base.org https://base-rpc.publicnode.com https://base-mainnet.public.blastapi.io https://base.drpc.org https://rpc.mainnet.chain.robinhood.com https://robinhood.drpc.org https://robinhood-rpc.publicnode.com https://tacit-evm-pool-keepers.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://public.pimlico.io https://api.candide.dev https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
@@ -999,7 +999,7 @@ import { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID } from '/wal
 import { makeTacitAddress, poolKeysOf } from '/tacit-address.js';
 import { bip352TaggedHash } from '/bip352.js';
 import { addressId } from '/address-id.js?cb=01f14d36';
-import { addrView } from '/address-view.js?cb=58dd4914';
+import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 import { qrSvg as qrMarkup } from '/qr.js?cb=7ca24213';
 import { keeperIdOf, KEEPERS as POOL_KEEPERS } from '/evm-pool-tokens.js?cb=16e0e196';
 import { keeperFetch, rpcFetch, walletRpcFetch, bundlerFetch, poolHistory, available as routeAvailable, enabled as routeOn, listRelays, setRouteEndpoints, namesNote, namesNoteOrTx } from '/private-route.js?cb=d03048d8';
@@ -1047,7 +1047,7 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const strip = (h) => String(h).replace(/^0x/, '');
 const lc = (s) => String(s || '').toLowerCase();
 const short = (a, n = 4) => { if (!a) return ''; const head = /^tacit1/.test(a) ? 10 + n : n + 2; return a.length > head + n + 2 ? `${a.slice(0, head)}…${a.slice(-n)}` : a; };
-const chipView = (a) => (/^tacit1/.test(a || '') && a.length > 30 ? html`<span class="wide">${short(a, 6)}</span><span class="narrow">tacit1…${a.slice(10, 16)}</span>` : html`${short(a, 6)}`);
+const chipView = (a) => (/^tacit1/.test(a || '') && a.length > 30 ? html`<span class="wide">${flatAddr(a, 6)}</span><span class="narrow">tacit1…${a.slice(10, 16)}</span>` : html`${flatAddr(a, 6)}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const idle = (() => { const q = [], ch = new MessageChannel(); ch.port1.onmessage = () => q.shift()?.(); return () => new Promise((r) => { q.push(r); ch.port2.postMessage(0); }); })();
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), summary, select, textarea';
@@ -1076,6 +1076,7 @@ const escMap = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#
 class Raw { constructor(s) { this.s = s; } }
 const part = (v) => v instanceof Raw ? v.s : Array.isArray(v) ? v.map(part).join('') : v == null || v === false ? '' : String(v).replace(/[&<>"']/g, (c) => escMap[c]);
 const html = (strs, ...vals) => new Raw(strs.reduce((a, s, i) => a + part(vals[i - 1]) + s));
+const flatAddr = (a, n = 4) => new Raw(addrFlat(a, n, /^tacit1/.test(a) ? 10 + n : n + 2));
 const mount = (el, view) => { if (el) el.innerHTML = view.s; };
 const mountOnce = (el, view) => { if (el && el._drawn !== view.s) { el._drawn = view.s; el.innerHTML = view.s; } };
 const qrSvg = (...a) => new Raw(qrMarkup(...a));
@@ -1478,7 +1479,7 @@ const chainKeeper = (c) => c.keeper || null;
 const KNOWN_IDS = [PAY_ID, 'tacit-pay-hub-id-v1', 'tacit-lite-id-v1', 'tacit-tac-id-v1'];
 function knownWallet() { return knownWallets(KNOWN_IDS).primary; }
 function otherWallet() { return knownWallets(KNOWN_IDS).other; }
-const viaText = (k) => ({ eth: `Ethereum ${short(k.address || '')}`, btc: `Bitcoin ${short(k.address || '', 6)}`, ext: `a key funded by ${short(k.address || '', 6)}`,
+const viaText = (k) => ({ eth: html`Ethereum ${flatAddr(k.address || '')}`, btc: html`Bitcoin ${flatAddr(k.address || '', 6)}`, ext: html`a key funded by ${flatAddr(k.address || '', 6)}`,
   passkey: `passkey “${k.label || 'Tacit'}”`, local: 'the key saved in this browser', key: 'a pasted key' })[k.mode] || 'your wallet';
 
 const TACIT_URL = '/tacit.js?cb=e3056418';
@@ -1652,7 +1653,6 @@ const viaMark = (k) => html`<svg class="tk" aria-hidden="true"><use href="#${k.m
 const openerOn = (k) => !!(k?.mode === 'eth' && S.wallet && S.provider && String(k.address || '').toLowerCase() === S.wallet.toLowerCase());
 // The Tacit address of each key the front page opened, by its public key (public data), so a remembered wallet is named by it
 const seenAddr = (w) => w?.tacit || readJson('tacit-lite-addr-v1')?.[String(w?.pubHex || '').toLowerCase()] || null;
-const tacitShort = (a) => `${a.slice(0, 16)}…${a.slice(-6)}`;
 // The ways into a Tacit wallet, as the front page draws them (signIn() in index.html)
 function signIn(id, first = 'eth') {
   const known = knownWallet(), other = otherWallet(), pk = isPasskeyAvailable();
@@ -1665,7 +1665,7 @@ function signIn(id, first = 'eth') {
     // A returning visitor: each Tacit wallet this browser opened, by its address and what opens it (they are different keys, each with its own balances), then the other ways in, smaller
     const mine = (k, w, main) => {
       const t = seenAddr(w);
-      return opt(k, html`<svg class="tk sm" aria-hidden="true"><use href="#tk-tac"/></svg>${t ? html`<span class="num">${tacitShort(t)}</span>` : html`<b>Tacit wallet</b>`}`,
+      return opt(k, html`<svg class="tk sm" aria-hidden="true"><use href="#tk-tac"/></svg>${t ? html`<span class="num">${new Raw(addrFlat(t, 6, 16))}</span>` : html`<b>Tacit wallet</b>`}`,
         html`${viaMark(w)}<span>Opens with ${viaText(w)}</span>${openerOn(w) ? html`<span class="wl-on">connected</span>` : ''}`, `mine${main ? ' main' : ''}`);
     };
     // the wallet opened with the Ethereum wallet that is connected now goes first (this is the ETH page and it is one signature away); the other stays in view, by its address
@@ -1687,7 +1687,7 @@ function signIn(id, first = 'eth') {
     </div>`;
   }
   const sole = evm.soleWallet(), on = !!(S.wallet && S.provider);
-  const ethSub = on ? html`<span class="nw">${short(S.wallet)}</span> is connected. Sign to open its Tacit wallet.` : sole ? `Continue with ${sole.named ? sole.name : 'your browser wallet'}.` : 'MetaMask, Rabby, Rainbow, or WalletConnect.';
+  const ethSub = on ? html`<span class="nw">${flatAddr(S.wallet)}</span> is connected. Sign to open its Tacit wallet.` : sole ? `Continue with ${sole.named ? sole.name : 'your browser wallet'}.` : 'MetaMask, Rabby, Rainbow, or WalletConnect.';
   const walletEth = opt('eth', html`<svg class="tk sm" aria-hidden="true"><use href="#tk-eth"/></svg>Connect wallet`, ethSub, (on || sole) && first !== 'btc' ? 'main' : '');
   const walletBtc = opt('btc', html`<svg class="tk sm" aria-hidden="true"><use href="#tk-btc"/></svg>Bitcoin wallet`, 'Xverse, Leather or UniSat.');
   return html`<div class="opts" id="${id}-in">
@@ -2870,7 +2870,7 @@ const ethIcon = html`<svg class="tk sm" aria-hidden="true"><use href="#tk-eth"/>
 function paintWallet() {
   document.body.classList.toggle('in', !!S.key);
   $('#wallet-dot').className = 'dot' + (S.key ? ' on' : S.wallet ? ' live' : '');
-  mount($('#wallet-label'), S.key ? chipView(UNIFIED_LIVE ? shownAddress() : S.key.bp) : KEPT.on ? html`Opening…` : html`${S.wallet ? short(S.wallet) : knownWallet() ? 'Open wallet' : 'Sign in'}`);
+  mount($('#wallet-label'), S.key ? chipView(UNIFIED_LIVE ? shownAddress() : S.key.bp) : KEPT.on ? html`Opening…` : html`${S.wallet ? flatAddr(S.wallet) : knownWallet() ? 'Open wallet' : 'Sign in'}`);
   if ($('#sheet-wallet').open) renderWalletSheet();
 }
 const PUB = {};
@@ -3113,7 +3113,7 @@ function receipt(rc) {
   let next = null;
   return { set: (v) => { next = v; }, done: () => { keepFocus(rc, () => mountOnce(rc, next || html``)); rc.hidden = !next; next = null; } };
 }
-const txLink = (c, h) => html`<a href="${c.explorer}/tx/${h}" target="_blank" rel="noopener">${short(h, 6)} ↗</a>`;
+const txLink = (c, h) => html`<a href="${c.explorer}/tx/${h}" target="_blank" rel="noopener">${flatAddr(h, 6)} ↗</a>`;
 const routeSeg = (tab, fee) => html`<p class="route">${routeOf(tab) === 'wallet'
   ? html`Sent from your wallet${S.wallet ? html` <span class="nw">${viewAddr(S.wallet)}</span>` : ''}: you pay the network fee, no relay fee${chainKeeper(S.chain) ? html` · <button class="link" type="button" data-route="relay">use the relay</button>` : ''}`
   : relayUp()
@@ -4255,7 +4255,7 @@ function formWithdraw(f) {
     const cap = atCap(fee), plan = spendPlan(a, cap), self = routeOf(tab) === 'wallet';
     if (bal != null && !plan) return bad(tooSpread(a, cap) ? spreadText(c, cur(), maxSpend(cap, 0n), 'Withdraw up to') : 'More than your private balance covers with the fee.');
     const change = bal != null && plan ? bal - plan.total : null, name = wtoName(to) || nameFor(raw);
-    R.set(html`${kvRow('To', says.ok === 'meta' ? html`<span class="mono">${OT.metaShort(raw)}</span>` : html`${name ? html`${name} ` : ''}<span class="mute">${short(raw)}</span>`)}
+    R.set(html`${kvRow('To', says.ok === 'meta' ? html`<span class="mono">${new Raw(addrView(`st:eth:${String(raw).trim().replace(/^st:eth:/i, '')}`, 6, 17))}</span>` : html`${name ? html`${name} ` : ''}<span class="mute">${viewAddr(raw)}</span>`)}
       ${kvRow('They get', html`${fmt(a, 18, 6)} ETH at a fresh one-time address`)}
       ${feeRow(fee, self)}
       ${mergeRow(fee, plan?.merges, self)}
@@ -4344,7 +4344,7 @@ function formWithdraw(f) {
       const capT = atCap(wq.fee), planT = spendPlan(a, capT);
       if (bal != null && !planT) return bad(tooSpread(a, capT) ? spreadText(c, cur(), maxSpend(capT, 0n), 'Withdraw up to') : 'More than your private balance covers with the fee.');
       const changeT = bal != null && planT ? bal - planT.total : null, r = wq.q.r;
-      R.set(html`${wtoName(to) ? kvRow('To', html`${wtoName(to)} <span class="mute">${short(raw)}</span>`) : ''}${kvRow('Arrives', html`at least ${fmt(r.min, t.d, 6)} ${t.s} <span class="mute">about ${fmt(r.out, t.d, 6)}</span>`)}
+      R.set(html`${wtoName(to) ? kvRow('To', html`${wtoName(to)} <span class="mute">${viewAddr(raw)}</span>`) : ''}${kvRow('Arrives', html`at least ${fmt(r.min, t.d, 6)} ${t.s} <span class="mute">about ${fmt(r.out, t.d, 6)}</span>`)}
         ${kvRow('Swapped through', r.name || 'an onchain pool')}
         ${kvRow('From your private balance', `${fmt(a, 18, 6)} ETH`)}
         ${feeRow(wq.fee, selfT)}
@@ -4388,7 +4388,7 @@ function formWithdraw(f) {
     if (bal != null && !plan) return bad(tooSpread(a + prepay(), cap) ? spreadText(c, cur(), maxSpend(cap, prepay()), l2 ? 'Move up to' : 'Withdraw up to') : 'More than your private balance covers with the fee.');
     const change = bal != null && plan ? bal - plan.total : null;
     const whole = !l2 && !self && fee > 0n && maxed(amt);
-    R.set(html`${!l2 && wtoName(to) ? kvRow('To', html`${wtoName(to)} <span class="mute">${short(raw)}</span>`) : ''}${kvRow(l2 ? html`Arrives on ${cname(l2)}` : 'Arrives', html`${whole ? 'at least ' : ''}${fmt(a, 18, 6)} ETH${l2 ? ', less its sweep fee there' : html` on ${cname(c)}`}`)}
+    R.set(html`${!l2 && wtoName(to) ? kvRow('To', html`${wtoName(to)} <span class="mute">${viewAddr(raw)}</span>`) : ''}${kvRow(l2 ? html`Arrives on ${cname(l2)}` : 'Arrives', html`${whole ? 'at least ' : ''}${fmt(a, 18, 6)} ETH${l2 ? ', less its sweep fee there' : html` on ${cname(c)}`}`)}
       ${feeRow(fee, self)}
       ${prepay() ? kvRow('Bridge network fee prepaid, up to', `${fmt(prepay(), 18, 6)} ETH, the unused part joins your balance there`) : ''}
       ${mergeRow(fee, plan?.merges, self)}
@@ -4644,9 +4644,9 @@ function formReceive(f) {
     const reg = $('#f-streg'), who = S.wallet;
     if (reg && who) rpcOn(CHAINS[0]).then((rpc) => SR.registration(who, st, rpc)).then((r) => {
       if (!reg.isConnected || S.wallet !== who) return;
-      mount(reg, r === 'same' ? html`<span class="ok">Registered to ${short(who)}</span>: a payer can type that address instead.`
-        : r === 'other' ? html`${short(who)} has registered a different one-time address. <a href="/#private-receive">Register this one</a> so payments to that address reach this wallet.`
-        : html`Not registered yet. <a href="/#private-receive">Register it</a> so a payer needs only ${short(who)}.`);
+      mount(reg, r === 'same' ? html`<span class="ok">Registered to ${viewAddr(who)}</span>: a payer can type that address instead.`
+        : r === 'other' ? html`${viewAddr(who)} has registered a different one-time address. <a href="/#private-receive">Register this one</a> so payments to that address reach this wallet.`
+        : html`Not registered yet. <a href="/#private-receive">Register it</a> so a payer needs only ${viewAddr(who)}.`);
       reg.hidden = false;
     }).catch(() => {});
   }).catch(() => { const el = $('#f-st'); if (el) el.hidden = true; });
@@ -5141,7 +5141,7 @@ function renderWalletSheet() {
   }
   const k = S.key, kept = k.mode === 'ext' || k.mode === 'local';
   mount(el, html`
-    <div class="who"><div class="a num">${short(UNIFIED_LIVE ? shownAddress() : k.bp, 14)}</div><div class="u">${UNIFIED_LIVE ? 'Your Tacit address' : 'Your pool address'} · opened with ${viaText(k)}</div>
+    <div class="who"><div class="a num">${viewAddr(UNIFIED_LIVE ? shownAddress() : k.bp, 14)}</div><div class="u">${UNIFIED_LIVE ? 'Your Tacit address' : 'Your pool address'} · opened with ${viaText(k)}</div>
       <div class="u">ID <b class="num nw">${addressId(UNIFIED_LIVE ? shownAddress() : k.bp)}</b> · a payer sees the same ID</div>
       <div class="row2"><button class="btn ghost" type="button" id="w-copy">Copy address</button><button class="btn ghost" type="button" id="w-lock">Lock</button></div></div>
     <div class="kv"><span>Pays the network fee when you send it yourself</span>${S.wallet ? html`<b>${viewAddr(S.wallet, 6)} <button class="link" type="button" id="w-wc-change">Change account</button> <button class="link" type="button" id="w-wc-off">Disconnect</button></b>` : html`<button class="link" type="button" id="w-conn">Connect wallet</button>`}</div>
@@ -5473,7 +5473,7 @@ async function checkProof(raw) {
       paid = m.verifyPayment(m.zk, await spareKeys(), { to: r.bp, e: p.e, memo: d.memo[p.k], leaf: d.outLeaf[p.k], asset });
       if (paid != null) break;
     }
-    const who = r.label || short(r.bp, 8);
+    const who = r.label || viewAddr(r.bp, 8);
     PROOF.res = paid != null ? html`<span class="ok">✓ This transaction paid ${fmt(paid, 18, 6)} ETH privately to ${who}.</span>` : html`<span class="err">This payment was not to ${who}.</span>`;
   } catch (e) { PROOF.res = html`<span class="err">${errText(e)}</span>`; }
   PROOF.busy = false;
