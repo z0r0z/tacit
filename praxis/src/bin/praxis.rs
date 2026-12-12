@@ -4,6 +4,12 @@
 //!       writes out.lock (the encrypted share) and out.lock.share (its point and signature)
 //!   praxis open [--wait] <export.txt> <proof.json> <a.lock> [<b.lock> ...]
 //!       opens every share with one proof and writes the lock's private key to a.lock.key
+//!   praxis seed <export.txt> <statement.json> <seed: 64 hex> <out.lock>
+//!       a lock that holds a 32-byte seed (for a PQSB P2WSH output, praxis/pqsb/): writes out.lock, out.lock.commit
+//!       (the seed's hash commitment, public) and out.lock.maker.seed (the seed, mode 0600: derive the
+//!       output from it, then delete it)
+//!   praxis open-seed [--wait] <export.txt> <proof.json> <a.lock>
+//!       opens a seed lock and writes its seed to a.lock.seed (mode 0600)
 //!
 //! export.txt is the gnark BLS12-381 key (and, for open, the proof) as sp1's `export` tool prints it; statement.json needs
 //! only "public_inputs"; every maker of a lock uses the same statement and seed.
@@ -13,7 +19,7 @@ use std::time::Instant;
 use tacit_praxis::enc::Builder;
 use tacit_praxis::file::{read, write};
 use tacit_praxis::g16_bls::{encode, p_big};
-use tacit_praxis::lock::{header, lock_point, lock_secret, make, open, Share, TABLE4};
+use tacit_praxis::lock::{header, lock_point, lock_secret, make, make_seed, open, open_seed, Share, TABLE4};
 use tacit_praxis::sp1::{proof_from_export, public_from_json, vk_from_export};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -48,6 +54,57 @@ fn share(args: &[String]) -> Result<()> {
     stage("write", || write(&mut BufWriter::new(std::fs::File::create(out)?), &h, &ct))?;
     std::fs::write(format!("{out}.share"), format!("{}\n{}\n", hex(&share.point), hex(&share.proof)))?;
     println!("share {}", hex(&share.point));
+    Ok(())
+}
+
+/// a file only its owner reads, never overwritten
+fn write_private(path: &str, text: &str) -> Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)?.write_all(text.as_bytes())?;
+    Ok(())
+}
+
+fn seed_lock(args: &[String]) -> Result<()> {
+    let [export, statement, seed, out] = args else { return Err("seed takes four arguments".into()) };
+    let vk = vk_from_export(&std::fs::read_to_string(export)?);
+    let public = public_from_json(&std::fs::read_to_string(statement)?);
+    let mut b = Builder::<Fr>::new(p_big(), 8);
+    stage("encode the statement", || encode(&mut b, &vk, &public, None));
+    let (system, _) = b.finish();
+    let public: [Fr; 5] = public.try_into().map_err(|_| "five public inputs")?;
+    let h = header(&system, &TABLE4, unhex::<32>(seed)?, public);
+    let (secret, commitment, ct) = stage("encrypt the seed", || make_seed(&system, &h));
+    stage("write", || write(&mut BufWriter::new(std::fs::File::create(out)?), &h, &ct))?;
+    write_private(&format!("{out}.maker.seed"), &format!("{}\n", hex(&secret)))?;
+    // last: its presence says the lock file is whole (`open-seed --wait`)
+    std::fs::write(format!("{out}.commit"), format!("{}\n", hex(&commitment)))?;
+    println!("commitment {}", hex(&commitment));
+    Ok(())
+}
+
+fn open_seed_cmd(args: &[String]) -> Result<()> {
+    let wait = args.iter().any(|a| a == "--wait");
+    let args: Vec<String> = args.iter().filter(|a| *a != "--wait").cloned().collect();
+    let [export, proof_json, lock] = &args[..] else { return Err("open-seed takes an export file, a proof file and a lock file".into()) };
+    let text = std::fs::read_to_string(export)?;
+    let (vk, proof) = (vk_from_export(&text), proof_from_export(&text));
+    let public = public_from_json(&std::fs::read_to_string(proof_json)?);
+    if !vk.verify(&public, &proof) { return Err("the proof does not verify".into()); }
+    let mut b = Builder::<Fr>::new(p_big(), 8);
+    stage("encode the proof", || encode(&mut b, &vk, &public, Some(&proof)));
+    let (system, values) = b.finish();
+    while wait && !std::path::Path::new(&format!("{lock}.commit")).exists() {
+        std::thread::sleep(std::time::Duration::from_secs(10));
+    }
+    if wait { std::thread::sleep(std::time::Duration::from_secs(5)); }
+    let commitment = unhex::<32>(&std::fs::read_to_string(format!("{lock}.commit"))?)?;
+    let (h, ct) = stage("read", || read(&mut BufReader::new(std::fs::File::open(lock)?)))?;
+    let seed = stage("open", || open_seed(&system, &values, &h, &commitment, &ct))?;
+    write_private(&format!("{lock}.seed"), &format!("{}\n", hex(&seed)))?;
+    println!("opened the seed lock {}: seed written to {lock}.seed", hex(&commitment));
     Ok(())
 }
 
@@ -96,7 +153,9 @@ fn main() {
     let result = match args.first().map(String::as_str) {
         Some("share") => share(&args[1..]),
         Some("open") => open_all(&args[1..]),
-        _ => Err("usage: praxis share|open (see the top of src/bin/praxis.rs)".into()),
+        Some("seed") => seed_lock(&args[1..]),
+        Some("open-seed") => open_seed_cmd(&args[1..]),
+        _ => Err("usage: praxis share|open|seed|open-seed (see the top of src/bin/praxis.rs)".into()),
     };
     if let Err(e) = result {
         eprintln!("{e}");

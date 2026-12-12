@@ -5,7 +5,7 @@ use k256::elliptic_curve::sec1::ToEncodedPoint;
 use num_bigint::BigUint;
 use tacit_praxis::enc::{Builder, Lin};
 use tacit_praxis::file::{read, write};
-use tacit_praxis::lock::{header, lock_point, lock_secret, make, open, TOY};
+use tacit_praxis::lock::{header, lock_point, lock_secret, make, make_seed, open, open_seed, seed_commitment, TOY};
 use tacit_praxis::system::System;
 
 /// the same system for makers (no solution known) and the opener
@@ -51,4 +51,22 @@ fn two_makers_one_lock() {
     forged.point = shares[1].point;
     assert!(!forged.verify(&h));
     assert!(lock_point(&h, &[forged]).is_none());
+}
+
+#[test]
+fn a_seed_lock_opens_to_its_seed() {
+    let (blank, _) = statement(false);
+    let h = header(&blank, &TOY, [9u8; 32], [1u64, 2, 3, 4, 5].map(Fr::from));
+    let (seed, commitment, ct) = make_seed(&blank, &h);
+    assert_eq!(seed_commitment(&h, &seed), commitment);
+    let mut file = vec![];
+    write(&mut file, &h, &ct).unwrap();
+
+    let (system, values) = statement(true);
+    let (h2, ct) = read(&mut &file[..]).unwrap();
+    assert_eq!(open_seed(&system, &values, &h2, &commitment, &ct).expect("opens"), seed);
+    // another commitment is refused, and so are values that do not satisfy the statement
+    assert!(open_seed(&system, &values, &h2, &[0u8; 32], &ct).is_err());
+    let (_, wrong) = statement(false);
+    assert!(open_seed(&system, &wrong, &h2, &commitment, &ct).is_err());
 }

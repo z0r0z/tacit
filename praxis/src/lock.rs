@@ -110,6 +110,41 @@ pub fn open(system: &System<Fr>, values: &[Fr], h: &Header, share: &Share, ct: &
     Ok(scalar)
 }
 
+/// A lock that holds a 32-byte seed instead of a secp256k1 scalar, for a Bitcoin output with no elliptic-curve key in
+/// it (a PQSB P2WSH lock, `praxis/pqsb/`): the seed derives the output's one-time keys. Nothing public names a curve
+/// point, so a quantum computer cannot take the seed from the chain; what the maker publishes is a hash commitment.
+/// One maker per lock: a seed cannot be summed from shares the way points are.
+pub fn seed_commitment(h: &Header, seed: &[u8; 32]) -> [u8; 32] {
+    let mut bytes = b"tacit-praxis/pqsb-seed/v1".to_vec();
+    write_header(&mut bytes, h).expect("a vector takes every write");
+    bytes.extend_from_slice(seed);
+    Sha256::digest(&bytes).into()
+}
+
+/// draw a seed and encrypt it; returns the seed (the maker derives the output from it, then forgets it), its
+/// commitment and the ciphertext
+pub fn make_seed(system: &System<Fr>, h: &Header) -> ([u8; 32], [u8; 32], Ciphertext<Fr, Bls12>) {
+    let mut rng = StdRng::from_entropy();
+    let seed: [u8; 32] = rng.gen();
+    let q = Qap::setup_cosets(system);
+    let ext = Ext::new(h.n, Fr::from(EXT_C0));
+    let grid = h.grid();
+    let phi = RingForms::<Fr>::from_seed(&h.seed, q.n, h.k, h.d_r);
+    let coins = sample(&mut rng, &q, &ext, &grid, h.g);
+    (seed, seed_commitment(h, &seed), encrypt(&q, &ext, &grid, &phi, h.g, &coins, seed))
+}
+
+/// the seed, if the witness opens the file and the result matches the commitment
+pub fn open_seed(system: &System<Fr>, values: &[Fr], h: &Header, commitment: &[u8; 32], ct: &Ciphertext<Fr, Bls12>) -> Result<[u8; 32], &'static str> {
+    let witness: Vec<bool> = values.iter().map(|v| *v == Fr::ONE).collect();
+    let q = Qap::setup_cosets(system);
+    let ext = Ext::new(h.n, Fr::from(EXT_C0));
+    let phi = RingForms::<Fr>::from_seed(&h.seed, q.n, h.k, h.d_r);
+    let (seed, _) = decrypt(&q, &ext, &h.grid(), &phi, ct, &witness).ok_or("this proof does not open the seed")?;
+    if &seed_commitment(h, &seed) != commitment { return Err("the seed was encrypted wrongly: it does not match its commitment"); }
+    Ok(seed)
+}
+
 /// the lock's public point: the sum of the shares' points (None if a share does not verify)
 pub fn lock_point(h: &Header, shares: &[Share]) -> Option<[u8; 33]> {
     let mut sum = ProjectivePoint::IDENTITY;
