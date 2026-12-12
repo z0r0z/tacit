@@ -459,3 +459,6 @@ for multiple wallets. No transaction is signed or sent by the inventory tool.
 The daemon takes any TAC the note validator accepts, a note made by an exit from the Bitcoin shielded pool included, and says so in its terms
 and ad (`anyTac: true`), so bridgers send it such notes. That TAC cannot be bridged home afterwards, only traded on Bitcoin. The daemon has no
 option to refuse it; a provider run from the page's "Provide liquidity" panel has one.
+
+Operators selling stuck TAC through preauth orders can reconcile confirmed sale payouts after a restart with the
+[stuck TAC sale receipt report](../docs/STUCK-TAC-SALE-RECEIPTS.md).
