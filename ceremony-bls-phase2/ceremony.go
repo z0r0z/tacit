@@ -164,23 +164,40 @@ func ReadR1CS(path string) (*cs.R1CS, error) {
 	return r, nil
 }
 
-// Initialize is gnark's Phase2.Initialize: from the commons and the circuit, the chain's first file (no randomness: anyone can
-// re-run it and compare) and the evaluations (the parts of the keys no contribution touches), which the seal needs. It
-// writes both and returns their SHA-256s. It holds the commons, the circuit and the evaluations in memory (see the README for
-// the size at 2^24).
+// Initialize is gnark's Phase2.Initialize, on every core (initialize.go): from the commons and the circuit, the chain's first
+// file (no randomness: anyone can re-run it and compare) and the evaluations (the parts of the keys no contribution touches),
+// which the seal needs. It writes both and returns their SHA-256s; the bytes are those gnark's own Initialize gives. It holds
+// the commons, the circuit and the evaluations in memory (see the README for the size at 2^24).
 func Initialize(commons *mpcsetup.SrsCommons, r1cs *cs.R1CS, phase2Out, evalsOut string) (p2SHA, evalsSHA string, err error) {
+	return initialize(commons, r1cs, phase2Out, evalsOut, false)
+}
+
+// InitializeGnark is Initialize with gnark's own Phase2.Initialize (one core for most of it): the reference the parallel one
+// is tested against, and init --gnark's second opinion.
+func InitializeGnark(commons *mpcsetup.SrsCommons, r1cs *cs.R1CS, phase2Out, evalsOut string) (p2SHA, evalsSHA string, err error) {
+	return initialize(commons, r1cs, phase2Out, evalsOut, true)
+}
+
+func initialize(commons *mpcsetup.SrsCommons, r1cs *cs.R1CS, phase2Out, evalsOut string, gnark bool) (p2SHA, evalsSHA string, err error) {
 	if n := len(commons.G1.AlphaTau); n < r1cs.GetNbConstraints() {
 		return "", "", fmt.Errorf("the circuit has %d constraints, more than the commons' domain of %d", r1cs.GetNbConstraints(), n)
 	}
 	if len(r1cs.CommitmentInfo.(constraint.Groth16Commitments)) > maxCommitments {
 		return "", "", errors.New("too many commitments")
 	}
-	var p mpcsetup.Phase2
-	evals := p.Initialize(r1cs, commons)
-	if p2SHA, err = Write(&p, phase2Out); err != nil {
+	var p *mpcsetup.Phase2
+	var evals *mpcsetup.Phase2Evaluations
+	if gnark {
+		p = new(mpcsetup.Phase2)
+		e := p.Initialize(r1cs, commons)
+		evals = &e
+	} else if p, evals, err = initializeParallel(r1cs, commons, 0); err != nil {
 		return "", "", err
 	}
-	if evalsSHA, err = WriteEvals(&evals, evalsOut); err != nil {
+	if p2SHA, err = Write(p, phase2Out); err != nil {
+		return "", "", err
+	}
+	if evalsSHA, err = WriteEvals(evals, evalsOut); err != nil {
 		return "", "", err
 	}
 	return p2SHA, evalsSHA, nil

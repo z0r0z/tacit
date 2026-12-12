@@ -150,7 +150,7 @@ func (c *mixCircuit) Define(api frontend.API) error {
 	return nil
 }
 
-// P2_INIT_BENCH=<rounds> times gnark's Initialize on the Poseidon-like circuit (about 9 constraints a round) and prints the peak
+// P2_INIT_BENCH=<rounds> [P2_INIT_MODE=gnark] times Initialize (the parallel one, or gnark's) on the Poseidon-like circuit (about 9 constraints a round) and prints the peak
 // memory of this process, to scale to the wrap circuit.
 func TestInitBench(t *testing.T) {
 	r, _ := strconv.Atoi(os.Getenv("P2_INIT_BENCH"))
@@ -170,13 +170,19 @@ func TestInitBench(t *testing.T) {
 	cpu0 := cpuTime()
 	start := time.Now()
 	d := t.TempDir()
-	if _, _, err := Initialize(&commons, ccs.(*cs.R1CS), filepath.Join(d, "p"), filepath.Join(d, "e")); err != nil {
+	initf := Initialize
+	if os.Getenv("P2_INIT_MODE") == "gnark" {
+		initf = InitializeGnark
+	}
+	sum, _, err := initf(&commons, ccs.(*cs.R1CS), filepath.Join(d, "p"), filepath.Join(d, "e"))
+	if err != nil {
 		t.Fatal(err)
 	}
 	el, cpu := time.Since(start), cpuTime()-cpu0
 	sh, size, _ := ReadShape(filepath.Join(d, "p"))
 	nb := ccs.GetNbConstraints()
 	_, sec, pub := ccs.GetNbVariables()
+	fmt.Printf("INIT %s phase2-0 sha256 %s\n", os.Getenv("P2_INIT_MODE"), sum)
 	fmt.Printf("INIT constraints=%d domain=%d wires=%d (secret %d public %d) pkk=%d phase2=%dB time=%s cpu=%s per-constraint=%s cpu-per-constraint=%s peakRSS=%.0fMB (before %.0fMB)\n",
 		nb, n, ccs.GetNbInternalVariables()+sec+pub, sec, pub, sh.PKK, size, el.Round(time.Millisecond), cpu.Round(time.Millisecond),
 		(el / time.Duration(nb)).Round(time.Nanosecond), (cpu / time.Duration(nb)).Round(time.Nanosecond), float64(maxRSS())/1e6, float64(before)/1e6)

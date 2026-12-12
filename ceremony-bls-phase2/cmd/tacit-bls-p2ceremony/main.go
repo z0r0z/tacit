@@ -12,7 +12,7 @@
 //
 // Coordinator:
 //
-//	tacit-bls-p2ceremony init <dir> <commons> <circuit.r1cs> <label>                  Initialize from the sealed phase 1 and the circuit: phase2-0 and evals
+//	tacit-bls-p2ceremony init [--gnark] <dir> <commons> <circuit.r1cs> <label>        Initialize from the sealed phase 1 and the circuit: phase2-0 and evals
 //	tacit-bls-p2ceremony serve [flags] <dir> <addr>                                    run the queue and API
 //	tacit-bls-p2ceremony queue|kick|close --admin <url> ...                            the operator's view, drop a place, close
 //	tacit-bls-p2ceremony ban <prefix | address>                                        refuse new places from a prefix
@@ -469,8 +469,12 @@ func checkInit(commonsPath, circuitPath, p2, evals string) error {
 
 // initChain: Initialize from the sealed phase 1 and the circuit, then start the chain on the file it writes.
 func initChain(args []string) error {
+	gn := len(args) == 5 && args[0] == "--gnark"
+	if gn {
+		args = args[1:]
+	}
 	if len(args) != 4 {
-		return usageErr("init <dir> <commons> <circuit.r1cs> <label>")
+		return usageErr("init [--gnark] <dir> <commons> <circuit.r1cs> <label>   (--gnark: gnark's own Initialize, mostly on one core, as a second opinion)")
 	}
 	dir := args[0]
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -498,7 +502,11 @@ func initChain(args []string) error {
 	}
 	fmt.Printf("circuit: %d constraints; domain %d\n", r1cs.GetNbConstraints(), len(commons.G1.AlphaTau))
 	start := time.Now()
-	p2, ev, err := ceremony.Initialize(commons, r1cs, g, filepath.Join(dir, "evals"))
+	initf := ceremony.Initialize
+	if gn {
+		initf = ceremony.InitializeGnark
+	}
+	p2, ev, err := initf(commons, r1cs, g, filepath.Join(dir, "evals"))
 	if err != nil {
 		return err
 	}
