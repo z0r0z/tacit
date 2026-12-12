@@ -12,6 +12,9 @@ export const SELECTOR = {
   share: '8f765dbe', listSeed: 'eb8f70fb', header: '24e3047b', gateValues: '0bacc524', gateDigest: 'ef43d3b5', proofNonce: '003caae5',
   redeemKeyOf: '6fb0e625', seedOf: '6deec857', shareCount: 'e1cbca69', makers: '33f02fa2', makerCount: '471e2414', gateVkey: 'a3d4d7d1',
   outputKeyOf: '256ce221',
+  // depth and wait fixed at deploy on PraxisLocks (praxis/sol/src/PraxisLocks.sol), and the pool's booking window and dates
+  confirmations: '0438b0a4', delay: '69b41170', reserver: '06198f6a', seenAt: '8a6acff3', note: '4bc007c3', advance: '8227531f',
+  bookedAt: '1d3b7b0f', listClose: '68562c50', redeemClose: '87a7bcfa', perDay: '959cf2ac',
   // the pool's canonical token
   token: 'fc0c546a', minter: 'fe6d8124', decimals: '313ce567',
 };

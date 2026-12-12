@@ -3,10 +3,13 @@
 // Calls and claim data come from dapp/praxis/signet/gate.js, the same module the page uses.
 //
 //   deploy  --relay-artifact <forge json> --locks-artifact <forge json> [--anchor <height>] [--salt <32 bytes>] [--dry-run]
+//           [--confirmations <blocks on the payment's, 1>] [--delay <Ethereum blocks the confirming header waits, 0>]
+//           [--reserver 0x.. the one account that may reserve; a pool's locks are made by pool-deploy --new-locks]
 //           [--relay 0x..] takes up a run that stopped after its relay was anchored at --anchor
 //           with --salt the claims contract goes through CreateX CREATE3; a salt that starts with the signer's address and
 //           a zero byte can be used by that signer alone. --dry-run checks the anchor and the address and sends nothing.
-//   advance --gate 0x..   bring the relay up to signet's tip (anyone may)
+//   advance --gate 0x..   bring the relay up to signet's tip (anyone may); through the locks contract when it has a
+//           DELAY, so that the headers are noted and their wait starts
 //   publish --gate 0x.. --output-key <32 bytes> --header <hex> --shares <hex> --uri <text>
 //   reserve --gate 0x.. --output-key <32 bytes>
 //   claim   --gate 0x.. --output-key <32 bytes> --txid <signet txid> [--wsh: a P2WSH lock, the key its script's hash]
@@ -19,12 +22,16 @@
 //                or --curator 0x..                                       (a pool from before open listing)
 //                [--size <sats, 10000>] [--salt <32 bytes>] [--etch-first <the pool's token symbol>: a canonical
 //                factory's token in a transaction of its own first, as a pool and that token pass the per-transaction gas cap]
+//                --list-close <unix time> --horizon <unix time> --per-day <deposits>: the open pool's dates and cap
+//                --new-locks --relay 0x.. --locks-artifact <forge json> [--confirmations n] [--delay blocks]: first make
+//                the pool its own locks contract, on which only the pool reserves (--gate is then not given)
 //   pool-header  --pool 0x.. --seed <32 bytes>       the header every maker of that seed encrypts to, and its five inputs
 //   pool-share   --pool 0x.. --seed <32 bytes> --point <33 bytes> --proof <64 bytes> --uri <text> [--output-key <32 bytes>]
 //                (a maker; the last maker's share lists the lock when it names the key)
 //   pool-list    --pool 0x.. --seed <32 bytes> --output-key <32 bytes>  (anyone, once every maker shared)
 //                without --seed: the curator's list on a pool from before open listing
-//   pool-book    --pool 0x.. --output-key <32 bytes>                     (the depositor, before paying)
+//   pool-book    --pool 0x.. --output-key <32 bytes>                     (the depositor, before paying; run advance
+//                first: the booking's payment window starts at the relay's tip)
 //   pool-deposit --pool 0x.. --output-key <32 bytes> --txid <signet txid>  (anyone; mints to the account that booked)
 //                (claim, pool-deposit, pool-list and pool-redeem take --wsh for a P2WSH lock: PraxisSeedPool)
 //   pool-redeem  --pool 0x.. --output-key <32 bytes> --redeem <32 bytes>
@@ -159,7 +166,7 @@ async function deploy() {
       ['uint', epochStart], ['uint', target], ['uint', startBlock.timestamp], ['bytes32', reverseHex(anchorHash)], ['uint', anchor], ['uint', 1],
     ]));
   }
-  const initCode = locksCode + relay.slice(2).padStart(64, '0');
+  const initCode = locksCode + locksArgs(relay, arg('reserver', '0x' + '0'.repeat(40)));
   let gate = salted;
   if (salt) {
     await send('locks', CREATEX, encodeCall('9c36a286', [['bytes32', salt], ['bytes', initCode]]));
@@ -170,14 +177,46 @@ async function deploy() {
   console.log(JSON.stringify({ relay, gate, anchor, anchorHash }));
 }
 
+/** PraxisLocks' constructor words: relay, confirmations, delay, reserver */
+function locksArgs(relay, reserver) {
+  const word = (v) => BigInt(v).toString(16).padStart(64, '0');
+  const confirmations = BigInt(arg('confirmations', '1')), delay = BigInt(arg('delay', '0'));
+  if (confirmations < 1n) throw new Error('--confirmations is at least 1');
+  return word(relay) + word(confirmations) + word(delay) + word(reserver);
+}
+
+/** a locks contract's depth and wait; one from before they were fixed at deploy has one confirmation and no wait */
+async function depthOf(gate) {
+  const read = (selector) => call(gate, '0x' + selector).then(BigInt, () => null);
+  const [confirmations, delay] = await Promise.all([read(SELECTOR.confirmations), read(SELECTOR.delay)]);
+  return confirmations === null ? { confirmations: 1, delay: 0n } : { confirmations: Number(confirmations), delay };
+}
+
 /** bring the relay far enough, then show the payment to `to` with the call data `data` makes */
 async function show(label, to, data, gate) {
   const relay = await relayOf(gate);
-  const plan = await claimPlan({ chain, relay: relayView(relay), txid: arg('txid'), outputKey: arg('output-key'), prefix: PREFIX });
+  const { confirmations, delay } = await depthOf(gate);
+  const plan = await claimPlan({ chain, relay: relayView(relay), txid: arg('txid'), outputKey: arg('output-key'), prefix: PREFIX, confirmations });
   if (plan.wait) { console.log(`the payment needs ${plan.wait} more block(s)`); process.exitCode = 2; return; }
-  for (const headers of plan.advances) await send('headers', relay, advanceData(headers));
+  // with a wait, every header goes in ahead of the claim, noted: headers the claim brings along would not count yet
+  const batches = delay ? [...plan.advances, plan.claim.newHeaders].filter(Boolean) : plan.advances;
+  if (delay) plan.claim.newHeaders = '';
+  for (const headers of batches) await send('headers', delay ? gate : relay, delay ? noteData('advance', headers) : advanceData(headers));
+  if (delay) {
+    // the confirming header, the `confirmations`-th on the payment's, must have been noted `delay` blocks before
+    const confirming = plan.claim.headers.replace(/^0x/, '').slice(160 * confirmations, 160 * (confirmations + 1));
+    const hash = bytesToHex(sha256(sha256(hexToBytes(confirming))));
+    let seen = BigInt(await call(gate, encodeCall(SELECTOR.seenAt, [['bytes32', hash]])));
+    if (!seen) {
+      await send('note', gate, noteData('note', plan.claim.headers));
+      seen = BigInt(await call(gate, encodeCall(SELECTOR.seenAt, [['bytes32', hash]])));
+    }
+    const now = BigInt(await rpc('eth_blockNumber'));
+    if (now < seen + delay) { console.log(`the payment's confirmations were noted at block ${seen}: send again after block ${seen + delay}`); process.exitCode = 2; return; }
+  }
   await send(label, to, data(plan.claim));
 }
+const noteData = (which, headers) => encodeCall(which === 'note' ? SELECTOR.note : SELECTOR.advance, [['bytes', headers]]);
 const claim = () => show('claim', arg('gate'), claimData, arg('gate'));
 
 const lastAddress = (word) => '0x' + word.slice(-40);
@@ -214,12 +253,19 @@ async function poolDeploy() {
     vkey = BigInt(arg('gate-vkey'));
     words = arg('words').split(',').map((w) => BigInt(w.trim()));
     if (words.length !== 9 || words.some((w) => w < 0n || w >= 1n << 64n)) throw new Error('--words is nine u64 numbers');
-    // (factory, locks, size, makers offset, gateVkey, uint64[9]) then the makers array
-    initCode = code + word(factory) + word(arg('gate')) + word(size) + word(32 * 14) + word(vkey) + words.map(word).join('')
-      + word(makers.length) + makers.map(word).join('');
+    // (factory, locks, size, makers offset, gateVkey, uint64[9], listClose, horizon, perDay) then the makers array;
+    // the locks word is filled in below, once the locks contract's address is known
+    const dates = [BigInt(arg('list-close')), BigInt(arg('horizon')), BigInt(arg('per-day'))];
+    if (dates[0] * 1000n <= BigInt(Date.now()) || dates[1] <= dates[0] || dates[2] < 1n) throw new Error('--list-close, --horizon and --per-day do not fit');
+    initCode = code + word(factory) + 'LOCKS' + word(size) + word(32 * 17) + word(vkey) + words.map(word).join('')
+      + dates.map(word).join('') + word(makers.length) + makers.map(word).join('');
   } else {
-    initCode = code + word(factory) + word(arg('gate')) + word(size) + word(curator);
+    initCode = code + word(factory) + 'LOCKS' + word(size) + word(curator);
   }
+  // --new-locks: the pool's own locks contract, on which only the pool reserves, made first at the signer's next nonce
+  const newLocks = has('new-locks');
+  if (newLocks && (has('gate') || has('salt'))) throw new Error('--new-locks makes the locks contract: give neither --gate nor --salt');
+  let gate = newLocks ? '' : arg('gate');
   const salt = arg('salt', '');
   // --etch-first <symbol>: the factory issues the pool's token in a transaction of its own, before the pool, which then
   // takes it up. A canonical factory's token and the pool do not fit one transaction under Sepolia's 16,777,216 gas cap.
@@ -235,13 +281,20 @@ async function poolDeploy() {
     pool = await saltedAddress(account().address, salt);
     if ((await codeAt(pool)) !== '0x') throw new Error(`${pool} already holds code: that salt is spent here`);
     await etchFor(pool);
-    await send('pool', CREATEX, encodeCall('9c36a286', [['bytes32', salt], ['bytes', initCode]]));
+    await send('pool', CREATEX, encodeCall('9c36a286', [['bytes32', salt], ['bytes', initCode.replace('LOCKS', word(gate))]]));
   } else {
-    // the pool is the signer's next contract after the etch: CREATE at nonce + 1
-    const nonce = BigInt(await rpc('eth_getTransactionCount', [account().address, 'pending'])) + (etch ? 1n : 0n);
+    // the pool is the signer's next contract after the locks contract and the etch: CREATE at nonce + 1 for each
+    const nonce = BigInt(await rpc('eth_getTransactionCount', [account().address, 'pending'])) + (etch ? 1n : 0n) + (newLocks ? 1n : 0n);
     const expected = createAddress(account().address, nonce);
+    if (newLocks) {
+      const relay = arg('relay');
+      if ((await codeAt(relay)) === '0x') throw new Error('there is no relay at --relay');
+      const locksCode = JSON.parse(readFileSync(arg('locks-artifact'), 'utf8')).bytecode.object;
+      gate = (await send('locks', '', locksCode + locksArgs(relay, expected))).contractAddress;
+      console.log('locks', gate, 'for the pool at', expected);
+    }
     await etchFor(expected);
-    pool = (await send('pool', '', initCode)).contractAddress;
+    pool = (await send('pool', '', initCode.replace('LOCKS', word(gate)))).contractAddress;
     if (pool.toLowerCase() !== expected) throw new Error(`the pool landed at ${pool}, not ${expected}: its token is not the etched one`);
   }
   console.log('pool', pool);
@@ -250,7 +303,7 @@ async function poolDeploy() {
   for (let i = 0; i < 5 && (await codeAt(pool)) === '0x'; i++) await new Promise((r) => setTimeout(r, 4000));
   for (let i = 0; i < 10 && (await call(pool, '0x' + SELECTOR.size)) === '0x'; i++) await new Promise((r) => setTimeout(r, 4000));
   const got = [await poolGate(pool), BigInt(await call(pool, '0x' + SELECTOR.size))];
-  if (got[0] !== arg('gate').toLowerCase() || got[1] !== size) throw new Error('the pool does not read back as asked: ' + got.join(' '));
+  if (got[0] !== gate.toLowerCase() || got[1] !== size) throw new Error('the pool does not read back as asked: ' + got.join(' '));
   if (open) {
     const set = [];
     for (let i = 0; i < makers.length; i++) set.push(lastAddress(await call(pool, encodeCall(SELECTOR.makers, [['uint', i]]))));
@@ -353,11 +406,16 @@ function redeemKey() {
 }
 
 async function advance() {
-  const relay = await relayOf(arg('gate'));
+  const gate = arg('gate');
+  const relay = await relayOf(gate);
   const view = relayView(relay);
   const tip = await chain.tipHeight();
   const above = await sharedHeight({ chain, relay: view, from: Math.min(await view.tipHeight(), tip) });
-  for (const headers of await headerBatches({ chain, above, to: tip })) await send('headers', relay, advanceData(headers));
+  // a locks contract with a wait notes the headers as it extends the relay
+  const { delay } = await depthOf(gate);
+  for (const headers of await headerBatches({ chain, above, to: tip })) {
+    await send('headers', delay ? gate : relay, delay ? noteData('advance', headers) : advanceData(headers));
+  }
   console.log(`relay at ${await view.tipHeight()}, signet at ${tip}`);
 }
 
