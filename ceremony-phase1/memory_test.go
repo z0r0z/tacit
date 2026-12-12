@@ -34,12 +34,14 @@ func TestCheckCores(t *testing.T) {
 		n         int
 		err, warn bool
 	}{
-		"unknown goes on":        {0, false, false},
-		"one core is refused":    {1, true, false},
-		"two cores go on, noted": {2, false, true},
-		"three cores are noted":  {3, false, true},
-		"four cores are fine":    {4, false, false},
-		"sixteen cores are fine": {16, false, false},
+		"unknown goes on":           {0, false, false},
+		"one core is refused":       {1, true, false},
+		"two cores are refused":     {2, true, false},
+		"three cores are refused":   {3, true, false},
+		"four cores go on, noted":   {4, false, true},
+		"seven cores go on, noted":  {7, false, true},
+		"eight cores are fine":      {8, false, false},
+		"sixty-four cores are fine": {64, false, false},
 	} {
 		warn, err := CheckCores(tc.n)
 		if (err != nil) != tc.err || (warn != "") != tc.warn {

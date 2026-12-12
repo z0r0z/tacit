@@ -11,23 +11,34 @@ differ), with the files named `phase2-<n>`.
 
 ## The steps
 
-    tacit-bls-p2ceremony init [--gnark] <dir> <commons> <circuit.r1cs> "<label>"   Phase2.Initialize (on every core): phase2-0, evals, init.json, key
+    tacit-bls-p2ceremony init [--gnark] [--commons-sha256 <hex>] <dir> <commons> <circuit.r1cs> "<label>"   Initialize (every core)
     tacit-bls-p2ceremony serve <dir> <addr>                                the queue and API (behind HTTPS)
     tacit-bls-p2ceremony contribute --coordinator <url> --coordinator-key <key> --name '<name>'
     tacit-bls-p2ceremony verify [--gnark] <prev> <next>                    one link
-    tacit-bls-p2ceremony verify-chain [--gnark] [--commons <f> --circuit <f>] <dir> <from> <to>
+    tacit-bls-p2ceremony verify-chain [--gnark] --commons <f> --circuit <f> [--commons-sha256 <hex>] <dir> [<from> <to>]
+    tacit-bls-p2ceremony beacon-plan <bitcoin-height> <quicknet-round>     while open: the seal's Bitcoin block and drand round
+    tacit-bls-p2ceremony close                                             fixes the closed head (needs the plan and a contribution)
+    tacit-bls-p2ceremony seal [--compressed-pk] [--commons-sha256 <hex>] <dir> <commons> <bitcoin-block-hash> <pk-out> <vk-out>
     tacit-bls-p2ceremony beacon <bitcoin-block-hash> <quicknet-round>      SHA-256("tacit-praxis-bls12-381-phase2-beacon-v1" || block || drand)
-    tacit-bls-p2ceremony seal [--compressed-pk] <head> <evals> <commons> <beacon-hex> <pk-out> <vk-out>
 
-- `<commons>` is the file `tacit-p1ceremony seal` writes (gnark's `SrsCommons`); `<circuit.r1cs>` is gnark's R1CS serialization
-  (`ConstraintSystem.WriteTo`, the `groth16_circuit.bin` of SP1's gnark-ffi build).
+- `<commons>` is the file `tacit-p1ceremony seal` writes from the closed phase-1 chain (gnark's `SrsCommons`, 2^25). Its SHA-256 is
+  pinned (`PinnedCommonsSHA256` in seal.go, once phase 1 is sealed; `--commons-sha256` until then, with no default): `init`,
+  `verify-chain` and `seal` refuse any other file, and `seal` also requires the commons and evals `init.json` names. A larger
+  commons is cut to the circuit's domain (the next power of two above its constraints): the prefix of every vector, as
+  `tacit-p1ceremony trim` writes it, and the same keys as a phase 1 of that domain would give.
+- `<circuit.r1cs>` is gnark's R1CS serialization (`ConstraintSystem.WriteTo`, the `groth16_circuit.bin` of SP1's gnark-ffi build).
 - `init` runs no randomness: anyone re-runs it from the same two files and gets the same `phase2-0` and `evals` byte for byte.
-  `verify-chain --commons --circuit <dir> 0 <n>` does that and then checks every link.
+  `verify-chain --commons --circuit <dir>` does that and then checks every link to the closed head, with every receipt.
 - `evals` (Phase2Evaluations: the A, B and public-input parts of the keys, which no contribution touches) has no gnark
   serialization; it is gnark-crypto's encoder over its fields (`ceremony.go`).
-- `seal` is gnark's `Phase2.Seal` (the beacon-derived last update, then the keys). It reads only [α]₁, [β]₁, [β]₂ and the domain
-  from the commons. The proving key is written with `WriteDump` (raw, what SP1's gnark-ffi loads) or `WriteTo` with
-  `--compressed-pk`; the verifying key with `WriteTo`.
+- `seal` takes a closed chain: its closed head and the beacon plan fixed before the close (both signed into state.json), the
+  Bitcoin block at the planned height (6 confirmations) and the planned drand round. It is gnark's `Phase2.Seal` (the
+  beacon-derived last update, then the keys), reading only [α]₁, [β]₁, [β]₂ and the domain from the commons. The proving key is
+  written with `WriteDump` (raw, what SP1's gnark-ffi loads) or `WriteTo` with `--compressed-pk`; the verifying key with `WriteTo`;
+  `<vk-out>.seal.json` records the inputs. The chain's base (no contribution) is never sealed; `rehearse-seal` seals any head with
+  any beacon, for size rehearsals only.
+- `verify-ceremony.sh` re-derives the keys from both published transcripts (phase-1 chain, phase-1 seal against the pin, phase-2
+  chain from Initialize, phase-2 seal) and compares them with the published ones.
 
 ## Streaming
 
@@ -83,8 +94,10 @@ The seal (gnark's) holds the head, the evaluations and gnark's copies of them fo
 
 Built and tested at small sizes only (`go test ./...`: synthetic circuits with and without a gnark commitment; three contributors
 through the HTTP coordinator; gnark's `VerifyPhase2` over the transcript gives byte-identical keys to `seal`, and a proof made
-with them verifies; tampered links refused by both checks). `fullsize.sh` is the full-size rehearsal for a large box; it has
-not been run.
+with them verifies; tampered links refused by both checks; a phase 1 of four times the circuit's domain cut to it gives gnark's
+own keys), and end to end on a box through both HTTP coordinators: a phase 1 at 2^10, closed under a beacon plan and sealed, then a
+302-constraint circuit's phase 2 on its pinned output, closed and sealed, and `verify-ceremony.sh` re-deriving the keys.
+`fullsize.sh` is the full-size rehearsal for a large box; it has not been run.
 
 Benchmarks: `P2_BENCH=gen,<logN>,<pkk>,<dir>` then `P2_BENCH=<stream|gnark|vstream|gverify>,<logN>,<pkk>,<dir> go test -run TestBench`,
 each mode in its own process; `P2_INIT_BENCH=<rounds> go test -run TestInitBench`.

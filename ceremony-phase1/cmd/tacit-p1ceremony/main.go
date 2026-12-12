@@ -335,8 +335,8 @@ next: post your attestation somewhere public, e.g. as a gist or a post:
 `, r.Index, r.ContributionHash, r.PrevFileSHA256, version())
 }
 
-// checkMachine: before a place in the line is taken, is this machine able to make a turn? Its memory (a streamed contribution stays near 100 MB) and its
-// cores (about 9 core-hours at 2^24, inside a turn of many hours). A check that cannot be made lets the contribution go on.
+// checkMachine: before a place in the line is taken, is this machine able to make a turn? Its memory (a streamed contribution stays under 1 GB) and its
+// cores (about 10 core-hours at 2^25, inside a turn of many hours). A check that cannot be made lets the contribution go on.
 func checkMachine() error {
 	if total, avail, err := ceremony.MemoryInfo(); err != nil {
 		fmt.Println("could not read this machine's memory size; going on")
@@ -440,12 +440,26 @@ func verifyLink(prev, next string, gn bool) error {
 }
 
 func verifyChain(args []string) error {
-	gn := len(args) == 4 && args[0] == "--gnark"
+	gn := len(args) > 1 && args[0] == "--gnark"
 	if gn {
 		args = args[1:]
 	}
+	var closed *ceremony.State
+	if len(args) == 1 { // a closed chain: from its start to the closed head, with the coordinator's signatures
+		s, _, err := ceremony.ClosedChain(args[0])
+		if err != nil {
+			return err
+		}
+		for _, r := range s.Receipts {
+			if !ceremony.VerifyReceipt(r, s.CoordPubKey) {
+				return fmt.Errorf("the receipt for phase1-%d is not signed by the coordinator key", r.Index)
+			}
+		}
+		closed = &s
+		args = []string{args[0], strconv.Itoa(s.BaseIndex), strconv.Itoa(s.Closing.HeadIndex)}
+	}
 	if len(args) != 3 {
-		return usageErr("verify-chain [--gnark] <dir> <from> <to>")
+		return usageErr("verify-chain [--gnark] <dir> [<from> <to>]   (no range: a closed chain, from its start to the closed head)")
 	}
 	from, err1 := strconv.Atoi(args[1])
 	to, err2 := strconv.Atoi(args[2])
@@ -458,6 +472,9 @@ func verifyChain(args []string) error {
 		if err != nil {
 			return err
 		}
+		if closed != nil && h != closed.BaseSHA256 {
+			return fmt.Errorf("phase1-%d is %s, not the base the state names (%s)", from, h, closed.BaseSHA256)
+		}
 		fmt.Printf("ok phase1-%d %s (the all-generators accumulator, rebuilt here and compared)\n", from, h)
 	} else {
 		fmt.Printf("partial range: phase1-%d is not checked to be the start; only the links from it are\n", from)
@@ -469,10 +486,17 @@ func verifyChain(args []string) error {
 			return fmt.Errorf("phase1-%d does not verify: %w", i, err)
 		}
 		h, _ := ceremony.FileSHA256(next)
+		if closed != nil && (i-1 >= len(closed.Receipts) || closed.Receipts[i-1].Index != i || closed.Receipts[i-1].FileSHA256 != h) {
+			return fmt.Errorf("phase1-%d is %s, not the file its receipt names", i, h)
+		}
 		fmt.Printf("ok phase1-%d %s\n", i, h)
 		prev = next
 	}
-	if from == ceremony.BaseIndex {
+	if closed != nil {
+		k := closed.Closing
+		fmt.Printf("the closed chain verifies, from the all-generators start to phase1-%d %s (%d contributions, each with its signed receipt); "+
+			"the seal takes Bitcoin block %d and quicknet round %d\n", k.HeadIndex, k.HeadSHA256, len(closed.Receipts), k.BitcoinHeight, k.QuicknetRound)
+	} else if from == ceremony.BaseIndex {
 		fmt.Println("the chain verifies, from the all-generators start")
 	} else {
 		fmt.Println("the links verify (a partial range)")

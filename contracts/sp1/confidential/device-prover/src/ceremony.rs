@@ -4,11 +4,10 @@
 // While mining is on and the ceremony is open, the prover takes one turn away from the proof pool: it finishes the pool job it has,
 // leases no other, and runs the ceremony's own tool (tacit-p1ceremony contribute, in the pool lane, so it waits behind every person
 // in the ceremony's queue), with the mining address as its handle. The tool streams the head down (about 10 GB), adds fresh randomness
-// that is dropped when it exits (a block of points at a time on every core: about 400 MB of memory, roughly 24 core-hours: 3 hours on
-// 8 cores), uploads the
-// result and checks the coordinator's signed receipt; then mining carries on as before. A proof of the owner's own comes first: one that
+// that is dropped when it exits (a block of points at a time on every core: under 1 GB of memory, about 10 core-hours: about 70
+// minutes on 8 server cores), uploads the result and checks the coordinator's signed receipt; then mining carries on as before. A proof of the owner's own comes first: one that
 // starts or waits stops the contribution (the tool gives up its place cleanly), and it is tried again later. It needs about 4 GB of
-// memory and 22 GB of free disk, and is skipped on battery.
+// memory, 4 or more cores and 22 GB of free disk, and is skipped on battery.
 //
 // The tool is fetched from the ceremony's release and checked against the SHA-256 pinned here; the coordinator's key is pinned too
 // (the tool checks the receipt against it). Only the coordinator's address is read at run time, from the ceremony's HTTPS window
@@ -34,6 +33,7 @@ const RELEASE: &str = "https://github.com/z0r0z/tacit/releases/download/ceremony
 const TOOLS: &[(&str, &str, &str)] = &[];
 const MIN_RAM: u64 = (4 << 30) - (512 << 20); // a 4 GB machine reports a little under 4 GiB
 const MIN_DISK: u64 = 22 << 30; // the head and the new file, about 9.7 GB each at 2^25, and room to spare
+const MIN_CORES: usize = 4; // the tool's own floor (ceremony-phase1 CheckCores): the upload must start within 10 hours of the claim
 const RETRY: Duration = Duration::from_secs(3600);
 
 pub struct Ctx {
@@ -81,10 +81,11 @@ fn disk_free(dir: &Path) -> Option<u64> {
 }
 
 // Why the machine should not take its turn now, or None.
-pub fn blocked(enabled: bool, done: bool, miner: bool, ram: Option<u64>, disk: Option<u64>, battery: bool) -> Option<&'static str> {
+pub fn blocked(enabled: bool, done: bool, miner: bool, cores: usize, ram: Option<u64>, disk: Option<u64>, battery: bool) -> Option<&'static str> {
     if !enabled { return Some("switched off") }
     if done { return Some("already contributed") }
     if !miner { return Some("mining is off") }
+    if cores != 0 && cores < MIN_CORES { return Some("needs 4 or more cores") }
     if ram.map_or(true, |r| r < MIN_RAM) { return Some("needs about 4 GB of memory") }
     if disk.map_or(true, |d| d < MIN_DISK) { return Some("needs about 22 GB of free disk") }
     if battery { return Some("on battery") }
@@ -185,7 +186,8 @@ pub fn start(ctx: Ctx) {
         loop {
             std::thread::sleep(Duration::from_secs(5));
             let miner = (ctx.miner)();
-            let why = blocked(enabled(&ctx.dir), done(&ctx.dir).is_some(), miner.is_some(), ctx.ram, disk_free(&ctx.dir), crate::gentle::on_battery());
+            let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0);
+            let why = blocked(enabled(&ctx.dir), done(&ctx.dir).is_some(), miner.is_some(), cores, ctx.ram, disk_free(&ctx.dir), crate::gentle::on_battery());
             if let Some(w) = why {
                 WANTS.store(false, Ordering::Relaxed);
                 set_state("idle", Some(w.into()));
@@ -221,15 +223,18 @@ mod tests {
     #[test]
     fn eligibility() {
         let gb = |n: u64| Some(n << 30);
-        assert_eq!(blocked(true, false, true, gb(8), gb(30), false), None);
-        assert_eq!(blocked(false, false, true, gb(8), gb(30), false), Some("switched off"));
-        assert_eq!(blocked(true, true, true, gb(8), gb(30), false), Some("already contributed"));
-        assert_eq!(blocked(true, false, false, gb(8), gb(30), false), Some("mining is off"));
-        assert_eq!(blocked(true, false, true, gb(2), gb(30), false), Some("needs about 4 GB of memory"));
-        assert_eq!(blocked(true, false, true, Some((4 << 30) - (300 << 20)), gb(30), false), None, "a 4 GB machine qualifies");
-        assert_eq!(blocked(true, false, true, gb(8), gb(20), false), Some("needs about 22 GB of free disk"));
-        assert_eq!(blocked(true, false, true, gb(8), gb(30), true), Some("on battery"));
-        assert_eq!(blocked(true, false, true, None, gb(30), false), Some("needs about 4 GB of memory"));
+        assert_eq!(blocked(true, false, true, 8, gb(8), gb(30), false), None);
+        assert_eq!(blocked(false, false, true, 8, gb(8), gb(30), false), Some("switched off"));
+        assert_eq!(blocked(true, true, true, 8, gb(8), gb(30), false), Some("already contributed"));
+        assert_eq!(blocked(true, false, false, 8, gb(8), gb(30), false), Some("mining is off"));
+        assert_eq!(blocked(true, false, true, 8, gb(2), gb(30), false), Some("needs about 4 GB of memory"));
+        assert_eq!(blocked(true, false, true, 8, Some((4 << 30) - (300 << 20)), gb(30), false), None, "a 4 GB machine qualifies");
+        assert_eq!(blocked(true, false, true, 8, gb(8), gb(20), false), Some("needs about 22 GB of free disk"));
+        assert_eq!(blocked(true, false, true, 8, gb(8), gb(30), true), Some("on battery"));
+        assert_eq!(blocked(true, false, true, 8, None, gb(30), false), Some("needs about 4 GB of memory"));
+        assert_eq!(blocked(true, false, true, 2, gb(8), gb(30), false), Some("needs 4 or more cores"));
+        assert_eq!(blocked(true, false, true, 4, gb(8), gb(30), false), None, "four cores qualify");
+        assert_eq!(blocked(true, false, true, 0, gb(8), gb(30), false), None, "an unknown count goes on, as the tool's own check does");
     }
     #[test]
     fn closed_until_configured() {

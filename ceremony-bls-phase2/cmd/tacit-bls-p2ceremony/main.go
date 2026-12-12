@@ -401,8 +401,25 @@ func verifyChain(args []string) error {
 		return err
 	}
 	args = fs.Args()
+	var closed *ceremony.State
+	if len(args) == 1 { // a closed chain: from its start to the closed head, with the coordinator's signatures
+		if *commons == "" || *circuit == "" {
+			return usageErr("verify-chain --commons <f> --circuit <f> [--commons-sha256 <hex>] <dir>   (a closed chain, from the start re-derived)")
+		}
+		s, _, err := ceremony.ClosedChain(args[0])
+		if err != nil {
+			return err
+		}
+		for _, r := range s.Receipts {
+			if !ceremony.VerifyReceipt(r, s.CoordPubKey) {
+				return fmt.Errorf("the receipt for phase2-%d is not signed by the coordinator key", r.Index)
+			}
+		}
+		closed = &s
+		args = []string{args[0], strconv.Itoa(s.BaseIndex), strconv.Itoa(s.Closing.HeadIndex)}
+	}
 	if len(args) != 3 {
-		return usageErr("verify-chain [--gnark] [--commons <f> --circuit <f> [--commons-sha256 <hex>]] <dir> <from> <to>")
+		return usageErr("verify-chain [--gnark] [--commons <f> --circuit <f> [--commons-sha256 <hex>]] <dir> [<from> <to>]   (no range: a closed chain, start to closed head)")
 	}
 	from, err1 := strconv.Atoi(args[1])
 	to, err2 := strconv.Atoi(args[2])
@@ -418,6 +435,11 @@ func verifyChain(args []string) error {
 		if err := checkInit(*commons, *circuit, start, filepath.Join(args[0], "evals")); err != nil {
 			return err
 		}
+		if closed != nil {
+			if h, _ := ceremony.FileSHA256(start); h != closed.BaseSHA256 {
+				return fmt.Errorf("phase2-%d is %s, not the base the state names (%s)", from, h, closed.BaseSHA256)
+			}
+		}
 		checkedStart = true
 	} else {
 		fmt.Printf("phase2-%d is not checked to be the start (give --commons and --circuit from 0); only the links from it are\n", from)
@@ -429,10 +451,17 @@ func verifyChain(args []string) error {
 			return fmt.Errorf("phase2-%d does not verify: %w", i, err)
 		}
 		h, _ := ceremony.FileSHA256(next)
+		if closed != nil && (i-1 >= len(closed.Receipts) || closed.Receipts[i-1].Index != i || closed.Receipts[i-1].FileSHA256 != h) {
+			return fmt.Errorf("phase2-%d is %s, not the file its receipt names", i, h)
+		}
 		fmt.Printf("ok phase2-%d %s\n", i, h)
 		prev = next
 	}
-	if checkedStart {
+	if closed != nil {
+		k := closed.Closing
+		fmt.Printf("the closed chain verifies, from the start re-derived from the phase-1 output (sha256 %s) and the circuit to phase2-%d %s (%d contributions, each with its signed receipt); "+
+			"the seal takes Bitcoin block %d and quicknet round %d\n", *pin, k.HeadIndex, k.HeadSHA256, len(closed.Receipts), k.BitcoinHeight, k.QuicknetRound)
+	} else if checkedStart {
 		fmt.Println("the chain verifies, from the start re-derived from the phase-1 output (sha256 " + *pin + ") and the circuit")
 	} else {
 		fmt.Println("the links verify")

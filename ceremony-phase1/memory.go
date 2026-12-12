@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// A contribution streams the file (about 5 GB at 2^24) in blocks on every core, near 100 MB of memory, and is limited by the machine's cores. A
+// A contribution streams the file (about 10 GB at 2^25) in blocks on every core, under 1 GB of memory, and is limited by the machine's cores. A
 // machine that cannot do it does not fail quickly: it swaps, or computes for an hour, while the client keeps polling, and the line behind it waits for a turn
 // that never finishes. So the tool checks the machine before it takes a place in the line.
 //
@@ -15,7 +15,7 @@ import (
 var (
 	MinRAM         uint64 = 2 << 30
 	RecommendedRAM uint64 = 4 << 30
-	MinCores              = 2
+	MinCores              = 4
 )
 
 const gib = 1 << 30
@@ -29,7 +29,7 @@ func CheckMemory(total, available uint64) (warning string, err error) {
 		return "", nil // unknown: do not turn anyone away on a guess
 	}
 	if total < MinRAM {
-		return "", fmt.Errorf("this machine has %s of memory; a contribution streams the file (about 5 GB at 2^24) a block at a time and stays near 100 MB, but the system around it wants about %s and at least %s. "+
+		return "", fmt.Errorf("this machine has %s of memory; a contribution streams the file (about 10 GB at 2^25) a block at a time and stays under 1 GB, but the system around it wants about %s and at least %s. "+
 			"With less it swaps, runs out the slot before it finishes and holds the line up for everyone. Use a machine with more memory (a cloud server with %s "+
 			"costs a few cents an hour), or pass --skip-machine-check if you know it will fit", gb(total), gb(RecommendedRAM), gb(MinRAM), gb(RecommendedRAM))
 	}
@@ -42,16 +42,18 @@ func CheckMemory(total, available uint64) (warning string, err error) {
 	return "", nil
 }
 
-// CheckCores judges the number of logical cores. A streamed contribution at 2^24 is about 9 core-hours (25.7 s on 8 cores at 2^16, scaled by
-// 256; not run at 2^24): about 2 hours on 8 cores, 4 to 5 on 2. A turn gives many hours, so one core is too few and two will do.
+// CheckCores judges the number of logical cores. A streamed contribution at 2^25 measured 833 s on 46 cores of an AMD EPYC 7K62 server
+// (10.6 core-hours, 712 MB), and it scales with the cores (at 2^22: 525 s on 8, 261 s on 16): about 70 minutes on 8 such cores, two
+// and a half hours on 4. The upload must start within 10 hours of the claim, after a 10 GB download, so two cores (often one physical
+// core) are too few and four will do.
 func CheckCores(n int) (warning string, err error) {
 	switch {
 	case n < 1:
 		return "", nil // unknown
 	case n < MinCores:
-		return "", fmt.Errorf("this machine has %d processor core; a contribution runs for hours and the turn is bounded, so a single core is too little. "+
-			"Use a machine with 2 or more cores, or pass --skip-machine-check if you know it will fit", n)
-	case n < 4:
+		return "", fmt.Errorf("this machine has %d processor cores; a contribution is about 10 core-hours and the turn is bounded, so it is too little. "+
+			"Use a machine with %d or more cores (a cloud server with 8 costs well under a dollar for the turn), or pass --skip-machine-check if you know it will fit", n, MinCores)
+	case n < 8:
 		return fmt.Sprintf("note: this machine has %d cores; a contribution runs for hours on it: keep it plugged in and awake and close other programs", n), nil
 	}
 	return "", nil
