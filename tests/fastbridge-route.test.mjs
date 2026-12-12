@@ -194,7 +194,7 @@ test('every provider screens the note out but one names a price for it: the offe
   assert.equal(f.ok, true); assert.equal(f.lineage, true); assert.equal(f.provider.name, 'Priced');
   assert.deepEqual(s.calls.lineageAsks, [['Priced']], 'only a provider that names a price is asked for it');
   assert.equal(f.quote.lineage, true); assert.equal(f.quote.fee, (100n * TAC * 70n) / 10000n + TAC + 2n * TAC, 'its fee and the price on top');
-  assert.deepEqual(shown(f).rc.find((r) => r[0] === 'Why more').slice(0, 2), ['Why more', 'this TAC came out of the shielded pool: the provider takes it for a higher fee']);
+  assert.deepEqual(shown(f).rc.find((r) => r[0] === 'Why more').slice(0, 2), ['Why more', 'this TAC has history the provider takes for a higher fee']);
   assert.equal(shown(o).rc.some((r) => r[0] === 'Why more'), false, 'a plain quote says nothing of it');
   await fr.start(f, note);
   assert.equal(s.calls.starts[0].quotes[0].quote.lineage, true, 'and the bridge starts on the lineage quote');

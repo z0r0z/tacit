@@ -391,4 +391,3 @@ test('the median time between blocks follows the most recent landings, so one lo
   const few = C.statTiles(C.statsOf(rows.slice(0, 4)), { height: 4 }).find((x) => x.key === 'gap');       // 3 gaps: all of them are read, so no window is named
   assert.equal(few.label, 'median time between blocks');
 });
-

@@ -149,13 +149,15 @@ test('followed: a note the bridge\'s proof cannot follow is left out and the pic
 
   // all that is left cannot cover it: the error says what was left out, and what else the key holds
   const err = await followed([[exit, small]], picker(2000n), vet).catch((e) => e);
-  assert.equal(err.code, 'lineage');
+  assert.equal(err.code, 'pool');
   assert.deepEqual(err.refused.map((r) => [r.txid[0], r.through, r.amount]), [['a', 'shielded', 5000n]]);
   assert.equal(err.left, 800n);
 
-  // everything followed: the set comes back as it was, and a history too long for the proof is not refused
+  // long history is refused by a normal quote, but accepted when separately priced
   const same = [small, big, n('d', 1n)];
-  assert.deepEqual(await followed([same], picker(10n), verdicts({ b: { state: 'traced' }, c: { state: 'long', hops: 300, max: 255 }, d: { state: 'tracked' } })), same);
+  const longVet = verdicts({ b: { state: 'traced' }, c: { state: 'long', hops: 300, max: 255 }, d: { state: 'tracked' } });
+  assert.deepEqual(await followed([same], picker(10n), longVet, { long: true }), same);
+  assert.deepEqual(await followed([same], picker(10n), longVet), [small, n('d', 1n)], 'a normal quote leaves long history out when the remaining notes cover it');
 });
 
 test('followed: a note whose history could not be read stops the lock; one that is refused is dealt with first', async () => {
@@ -167,8 +169,8 @@ test('followed: a note whose history could not be read stops the lock; one that 
   assert.deepEqual(err.unread, [`${unread.txid}:0`]);
   // the exit is refused and the pick made again, which no longer holds the note that could not be read
   const again = async (set) => (set.some((x) => x === exit) ? [exit, unread] : [ok]);
-  const set = await followed([[exit, unread, ok]], again, verdicts({ a: { state: 'unprovable', through: 'other' }, b: { state: 'tracked' } }));
-  assert.deepEqual(set, [unread, ok], 'the lock then picks the same notes');
+  const retry = await followed([[exit, unread, ok]], again, verdicts({ a: { state: 'unprovable', through: 'other' }, b: { state: 'tracked' } })).catch((e) => e);
+  assert.equal(retry.code, 'lineage_unread', 'an unread note is never silently spent');
 });
 
 test('a lock is not built on a note out of the shielded pool: the lock looks at the notes it would spend, and takes the others', async () => {
@@ -191,13 +193,13 @@ test('a lock is not built on a note out of the shielded pool: the lock looks at 
   for (const [q, only] of [[100n, [{ txid: utxo(1).txid, vout: 0 }]], [3000n, undefined]]) {
     got = null;
     const e = await s.start({ quotes: quotes(q), ...(only ? { only } : {}) }).catch((x) => x);
-    assert.equal(e.code, 'lineage', `${q}`);
+    assert.equal(e.code, 'pool', `${q}`);
     assert.equal(got, null, 'no lock was begun');
     assert.equal(e.refused[0].through, 'shielded');
   }
   // the cost of the lock is read from the same notes: the exit fails it the same way, before any lock is built
   const e = await s.cost({ quote: { btcValue: 100n }, provider, only: [{ txid: utxo(1).txid, vout: 0 }] }).catch((x) => x);
-  assert.equal(e.code, 'lineage');
+  assert.equal(e.code, 'pool');
   // a history that could not be read stops the lock (it is not guessed at)
   const down = await open(verdicts({}));
   down.market.start = async () => { throw new Error('built a lock on a guess'); };
@@ -226,7 +228,7 @@ test('the lock goes to the best provider that takes what it must spend: a provid
   assert.deepEqual(started[0].notes.map((n) => n.amount), [5000n, 900n], 'with the notes that cover the amount, the exit among them');
   // only providers that screen: nothing is built, and it says why
   const e = await s.start({ quotes: [q(cheap, 3990n), q(screen2, 3980n)] }).catch((x) => x);
-  assert.equal(e.code, 'lineage'); assert.equal(started.length, 1, 'no lock was begun');
+  assert.equal(e.code, 'pool'); assert.equal(started.length, 1, 'no lock was begun');
   // an amount the followed TAC covers needs no such provider: the best quote is used, with notes the bridge follows
   const small = (provider, evm) => ({ provider, quote: { btcValue: 800n, evmAmount: evm } });
   await s.start({ quotes: [small(cheap, 790n), small(open, 780n)] });
@@ -237,7 +239,7 @@ test('the lock goes to the best provider that takes what it must spend: a provid
   await s.cost({ quote: { btcValue: 4000n }, provider: open }).catch(() => {});
   assert.deepEqual(asked, [], 'no look at the history');
   const refused = await s.cost({ quote: { btcValue: 4000n }, provider: cheap }).catch((x) => x);
-  assert.equal(refused.code, 'lineage');
+  assert.equal(refused.code, 'pool');
   T._testSetScanHoldingsOverride(null);
 });
 
@@ -259,7 +261,7 @@ test('reach: whether a lock for an amount can be built from notes the bridge\'s 
   seen.length = 0;
   const prov = { name: 'Cheap', ref: { kind: 'http', claimPub: '02' + 'cc'.repeat(32) }, terms: { anyTac: false } };
   const e = await s.cost({ quote: { btcValue: 4000n }, provider: prov, onProgress }).catch((x) => x);
-  assert.equal(e.code, 'lineage'); assert.ok(seen.length && seen.every((o) => o && o.onProgress === onProgress), 'each look reports to the page');
+  assert.equal(e.code, 'pool'); assert.ok(seen.length && seen.every((o) => o && o.onProgress === onProgress), 'each look reports to the page');
   T._testSetScanHoldingsOverride(null);
 });
 
@@ -285,9 +287,11 @@ test('a provider switched not to take TAC out of the shielded pool does not say 
 test('the provider\'s screen: a note the bridge\'s proof cannot follow refuses the lock, one that could not be read asks again, notes that are followed go on', async () => {
   const n = (c) => ({ txid: c.repeat(64), vout: 0 });
   const screen = (table) => lineageScreen(verdicts(table));
-  assert.equal(await screen({ 1: { state: 'tracked' }, 2: { state: 'traced', hops: 3 }, 3: { state: 'long', hops: 300, max: 255 } })([n('1'), n('2'), n('3')]), null, 'followed notes, and a history too long for the proof, go on');
+  const longScreen = screen({ 1: { state: 'tracked' }, 2: { state: 'traced', hops: 3 }, 3: { state: 'long', hops: 300, max: 255 } });
+  assert.ok((await longScreen([n('1'), n('2'), n('3')])).why, 'long history is refused without a long quote');
+  assert.equal(await longScreen([n('1'), n('2'), n('3')], { long: true }), null, 'a long quote accepts long history');
   const refused = await screen({ 1: { state: 'tracked' }, 2: { state: 'unprovable', through: 'shielded' } })([n('1'), n('2')]);
-  assert.match(refused.why, /history the bridge's proof does not follow/); assert.ok(!refused.retry);
+  assert.match(refused.why, /history this quote does not take/); assert.ok(!refused.retry);
   const unread = await screen({ 1: { state: 'tracked' } })([n('1'), n('2')]);
   assert.equal(unread.retry, true, 'a note with no verdict is asked about again');
   assert.ok(!(await screen({ 1: { state: 'unprovable' }, 2: { state: 'unread' } })([n('1'), n('2')])).retry, 'a note that cannot be followed ends it whatever else is unread');
