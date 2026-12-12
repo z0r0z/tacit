@@ -9,6 +9,8 @@
 // On chain: a pool exit to a new key, then that key's sale to the payout address. The listing shows the amount and
 // the price, as every listing does. The price defaults to the worker's mark price for TAC, computed from real trades.
 
+import { addrView, addrFlat } from '../address-view.js';
+
 const WORKER = 'https://api.tacit.finance';
 const ASSET = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
 const DAY = 86400;
@@ -24,7 +26,9 @@ const el = (tag, attrs = {}, ...kids) => {
   n.append(...kids.filter((x) => x != null).map((x) => (typeof x === 'string' ? document.createTextNode(x) : x)));
   return n;
 };
-const addrLink = (a) => el('a', { href: `https://mempool.space/address/${a}`, target: '_blank', rel: 'noopener noreferrer' }, `${a.slice(0, 12)}…${a.slice(-6)}`);
+// an address or id drawn as a node: every character stays in the page (find, copy); a tap opens it (flat: inside a link, with no tap of its own)
+const addrNode = (a, n, head, flat = false) => { const t = document.createElement('template'); t.innerHTML = (flat ? addrFlat : addrView)(a, n, head); return t.content; };
+const addrLink = (a) => el('a', { href: `https://mempool.space/address/${a}`, target: '_blank', rel: 'noopener noreferrer' }, addrNode(a, 6, 12, true));
 
 async function markPriceSats() {
   const r = await fetch(`${WORKER}/assets/${ASSET}?network=mainnet`, { cache: 'no-store' });
@@ -218,8 +222,8 @@ export function mount(host, ctx) {
       payoutScript: script,
       onProgress: (m) => say('st-sats-2', String(m)),
     });
-    say('st-sats-2', `Listed ${fmt(n.value)} TAC for ${sats.toLocaleString('en-US')} sats, for ${days === 1 ? 'a day' : `${days} days`}. A buyer settles it and pays ${dest.slice(0, 12)}… directly. Nothing more to do.`,
-      rec?.sale_id ? el('div', { class: 'note' }, `Sale ${String(rec.sale_id).slice(0, 12)}…`) : null);
+    say('st-sats-2', `Listed ${fmt(n.value)} TAC for ${sats.toLocaleString('en-US')} sats, for ${days === 1 ? 'a day' : `${days} days`}. A buyer settles it and pays `, addrNode(dest, 0, 12), ' directly. Nothing more to do.',
+      rec?.sale_id ? el('div', { class: 'note' }, 'Sale ', addrNode(String(rec.sale_id), 0, 12)) : null);
     pick = null;
     book = (await openSales()) || book;
     render();
@@ -275,7 +279,7 @@ export function mount(host, ctx) {
       lead ? el('p', { class: 'eyebrow', style: 'margin-top:0' }, 'Taken out for sale') : null,
       readErr ? el('p', { class: 'note', style: 'margin-top:0' }, 'Could not read what you have taken out. Nothing is lost: it stays at its own key. ',
         el('button', { class: 'link', type: 'button', onclick: retry }, 'Retry')) : null,
-      miss.length ? el('p', { class: 'note', style: 'margin-top:0' }, `Could not read ${miss.length === 1 ? 'one output' : `${miss.length} outputs`} at your sale keys: ${miss.map((u) => `${u.txid.slice(0, 8)}…:${u.vout}`).join(', ')}. `,
+      miss.length ? el('p', { class: 'note', style: 'margin-top:0' }, `Could not read ${miss.length === 1 ? 'one output' : `${miss.length} outputs`} at your sale keys: `, ...miss.flatMap((u, i) => [i ? ', ' : '', addrNode(u.txid, 0, 8), `:${u.vout}`]), '. ',
         el('button', { class: 'link', type: 'button', onclick: retry }, 'Retry')) : null,
       ...rows.map(heldRow),
       rows.length ? el('p', { class: 'note' }, 'Put back returns it to your shielded balance. To list it, set the price and address below, then press List for sats in Step 2.') : null,

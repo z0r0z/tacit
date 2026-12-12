@@ -151,11 +151,11 @@ const wayTo = (pub) => {
   const w = [knownWallet(), otherWallet()].find((x) => x && pub && String(x.pubHex || '').toLowerCase() === pub);
   return w ? html`Lock this one and sign in with ${viaText(w)}.` : html`Lock this one and sign in the way you did then, or paste its key.`;
 };
-const otherNote = (it) => { const a = btcAddressOf(it.pub); return html`<div class="actr-f">Made in another Tacit wallet${a ? html` (<span class="num">${short(a, 8)}</span>)` : ''}, not the one open now. ${wayTo(pubHexOf(it.pub))}</div>`; };
+const otherNote = (it) => { const a = btcAddressOf(it.pub); return html`<div class="actr-f">Made in another Tacit wallet${a ? html` (<span class="num">${viewAddr(a, 8)}</span>)` : ''}, not the one open now. ${wayTo(pubHexOf(it.pub))}</div>`; };
 const elseWallets = () => {
   const o = elsewhere(ACT.items.filter((x) => !x.in), S.key.pubHex);
   if (!o.length) return '';
-  const w = o[0], at = html`<span class="num">${short(w.addr, 8)}</span>`;
+  const w = o[0], at = html`<span class="num">${viewAddr(w.addr, 8)}</span>`;
   return html`<p class="note" id="w-else">${o.length === 1 ? html`Activity lists ${w.n === 1 ? 'a move' : `${w.n} moves`} made in another Tacit wallet (${at}).` : html`Activity lists moves made in ${o.length} other Tacit wallets, the latest ${at}.`} ${o.length === 1 ? 'Its TAC and balances are in that wallet' : 'Their TAC and balances are in those wallets'}, not in this one. ${wayTo(w.pub)}</p>`;
 };
 const actRow = (it) => {
@@ -350,7 +350,7 @@ render.wallet = () => {
   mount(el, html`
     <div class="who keyrow" id="w-tacit">
       <div class="kv"><span>Your Tacit address</span><span class="keyacts"><button class="link" type="button" id="w-copy" ${k.tacit ? '' : 'disabled'}>Copy</button><button class="link" type="button" data-fold aria-expanded="false" ${k.tacit ? '' : 'disabled'}>Show all</button></span></div>
-      ${k.tacit ? html`<div class="addr num ends">${short(k.tacit, 12)}</div><div class="full"><code>${k.tacit}</code></div>` : html`<div class="addr num">…</div>`}
+      ${k.tacit ? html`<div class="addr num ends">${viewAddr(k.tacit, 12)}</div><div class="full"><code>${k.tacit}</code></div>` : html`<div class="addr num">…</div>`}
       <div class="u">Paid privately on ${chainMarks(['btc', 1])}</div>
       ${k.tacit ? html`<div class="u">ID <b class="num">${addressId(k.tacit)}</b> · a payer sees it too</div>` : ''}
       <div class="u by">Opened with ${viaText(k)} · <button class="link" type="button" id="w-lock">Lock</button></div></div>
@@ -373,7 +373,7 @@ render.wallet = () => {
     <div class="kv"><span>Private receive</span><b><span class="st-new" data-st-new${S.stNew ? '' : html` hidden`}>${S.stNew ? `${S.stNew} new` : ''}</span></b><a class="link" href="#private-receive">open</a></div>
     <div class="lbl sep" id="pay-h"><span>Public ETH comes from</span></div>
     <div class="opts" role="radiogroup" aria-labelledby="pay-h">
-      <button class="opt${pays === 'wallet' ? ' main' : ''}" type="button" role="radio" aria-checked="${String(pays === 'wallet')}" data-pay="wallet"><span class="opt-t">${eth}Your wallet${pays === 'wallet' ? html`<span class="tag">pays</span>` : ''}<span class="num w-bal" id="ac-wbal">${S.wallet ? html`<span class="sk" style="--w:5ch"></span>` : ''}</span></span><span class="opt-m">${S.wallet ? short(S.wallet, 8) : evm.available() ? 'Connects when you press' : 'Connect one to pay from it'}</span></button>
+      <button class="opt${pays === 'wallet' ? ' main' : ''}" type="button" role="radio" aria-checked="${String(pays === 'wallet')}" data-pay="wallet"><span class="opt-t">${eth}Your wallet${pays === 'wallet' ? html`<span class="tag">pays</span>` : ''}<span class="num w-bal" id="ac-wbal">${S.wallet ? html`<span class="sk" style="--w:5ch"></span>` : ''}</span></span><span class="opt-m">${S.wallet ? flatAddr(S.wallet, 8) : evm.available() ? 'Connects when you press' : 'Connect one to pay from it'}</span></button>
       <button class="opt${pays === 'tacit' ? ' main' : ''}" type="button" role="radio" aria-checked="${String(pays === 'tacit')}" data-pay="tacit"><span class="opt-t">${eth}This key’s address${pays === 'tacit' ? html`<span class="tag">pays</span>` : ''}<span class="num w-bal" id="ac-abal"><span class="sk" style="--w:5ch"></span></span></span><span class="opt-m">No popups: send ETH to it first</span></button>
     </div>
     <p class="note" id="ac-l2" hidden></p>
@@ -1596,7 +1596,7 @@ function renderDevice(el) {
     const min = DEV.quote?.receiveMin ? BigInt(DEV.quote.receiveMin) : null;
     const uni = ctx.UNI && S.key.tacit;
     mount(f, W ? html`
-      ${uni ? html`<div class="blk"><div class="kv"><span>Your Tacit address</span><b class="mono">${tacitShort(S.key.tacit)}</b><button class="link" type="button" data-copy="${S.key.tacit}">copy</button></div>
+      ${uni ? html`<div class="blk"><div class="kv"><span>Your Tacit address</span><b class="mono">${viewAddr(S.key.tacit, 6, 16)}</b><button class="link" type="button" data-copy="${S.key.tacit}">copy</button></div>
         ${idRow(S.key.tacit)}
         <p class="note">Paid at your tacit1 address, it lands in your private balance on any chain. Anyone using Tacit can pay you privately with it, in any pool, and it never appears on chain.</p></div>` : ''}
       <div class="blk"><div class="kv"><span>Pool address</span><b class="mono">${viewAddr(W.address, 10)}</b><button class="link" type="button" data-copy="${W.address}">copy</button></div>
@@ -1856,7 +1856,7 @@ function renderTokenPool(el) {
   } else {
     const uni = ctx.UNI && S.key.tacit;
     mount(f, W ? html`
-      ${uni ? html`<div class="blk"><div class="kv"><span>Your Tacit address</span><b class="mono">${tacitShort(S.key.tacit)}</b><button class="link" type="button" data-copy="${S.key.tacit}">copy</button></div>
+      ${uni ? html`<div class="blk"><div class="kv"><span>Your Tacit address</span><b class="mono">${viewAddr(S.key.tacit, 6, 16)}</b><button class="link" type="button" data-copy="${S.key.tacit}">copy</button></div>
         ${idRow(S.key.tacit)}
         <p class="note">A private ${t.sym} send from another person’s ${t.sym} pool to this address lands in your balance here once this page reads the pool. ${t.sym} sent from the Tacit pool arrives in the Tacit pool instead.</p></div>` : ''}
       <div class="blk"><div class="kv"><span>Pool address</span><b class="mono">${viewAddr(W.address, 10)}</b><button class="link" type="button" data-copy="${W.address}">copy</button></div>
@@ -1974,7 +1974,7 @@ function btcSendForm(f, status, b) {
       clearField(amt);
       toast(`Sent ${fmt(v, dec, 8)} ${unit}`);
       await Promise.all([loadBtc(true).catch(() => {}), token?.id === TAC_BTC_ID ? loadBridged(true, XA.tac).catch(() => {}) : null]);
-      rerender('btc'); say($('#btc-status'), html`<span class="ok">Sent.</span> <a href="${MEMPOOL}/tx/${txid}" target="_blank" rel="noopener">${short(txid, 6)} ↗</a>`);
+      rerender('btc'); say($('#btc-status'), html`<span class="ok">Sent.</span> <a href="${MEMPOOL}/tx/${txid}" target="_blank" rel="noopener">${flatAddr(txid, 6)} ↗</a>`);
     } catch (e) { sayErr(status, /insufficient sats|no plain-sats/i.test(e?.message || '') ? new Error('Not enough BTC for this and its Bitcoin fee.') : e); }
   });
 }
@@ -2010,7 +2010,7 @@ function btcNotes(f, status, b) {
   const strand = mine && BNOTES.stranded?.total - BNOTES.stranded?.fee > 546 ? BNOTES.stranded : null;
   const bnMark = (id) => { const x = assetById(id); return x?.runtime ? x.icon : ({ TAC: 'tk-tac', tETH: 'tk-teth', cBTC: 'tk-cbtc', cUSD: 'tk-cusd', cUSDT: 'tk-usdt' })[x?.ticker] || null; };
   const bnIco = (id) => { const m = bnMark(id); return m ? html`<svg class="tk" aria-hidden="true"><use href="#${m}"/></svg>` : ''; };
-  const noteLi = (a, n) => html`<label class="pick"><input type="radio" name="bn-${a.id.slice(0, 8)}" value="${noteKey(n)}" data-bnpick="${a.id}" ${BNOTES.pick[a.id] === noteKey(n) ? 'checked' : ''}><span><b class="num">${fmt(n.amount, a.decimals, 8)} ${a.ticker}</b> · <a href="${MEMPOOL}/tx/${n.txid}" target="_blank" rel="noopener">${short(n.txid, 6)} ↗</a>${n.confirmed ? '' : ' · waiting for its confirmation'}</span></label>`;
+  const noteLi = (a, n) => html`<label class="pick"><input type="radio" name="bn-${a.id.slice(0, 8)}" value="${noteKey(n)}" data-bnpick="${a.id}" ${BNOTES.pick[a.id] === noteKey(n) ? 'checked' : ''}><span><b class="num">${fmt(n.amount, a.decimals, 8)} ${a.ticker}</b> · <a href="${MEMPOOL}/tx/${n.txid}" target="_blank" rel="noopener">${flatAddr(n.txid, 6)} ↗</a>${n.confirmed ? '' : ' · waiting for its confirmation'}</span></label>`;
   mount(f, html`
     ${toks.length ? toks.map((a) => {
       const ready = a.notes.filter((n) => n.confirmed), pick = a.notes.find((n) => noteKey(n) === BNOTES.pick[a.id]);
@@ -2041,7 +2041,7 @@ function btcNotes(f, status, b) {
   const self = (a, ns, amount, label) => { say(status, `${label}…`); return toSelf(pub, a.id, ns, amount).then((r) => r.txid); };
   const done = async (txid, label) => {
     actBtc(txid, label, undefined, true); BNOTES.pick = {};
-    say(status, html`<span class="ok">✓ ${label}.</span> ${txid ? html`<a href="${MEMPOOL}/tx/${txid}" target="_blank" rel="noopener">${short(txid, 6)} ↗</a> ` : ''}It shows here once Bitcoin confirms it.`);
+    say(status, html`<span class="ok">✓ ${label}.</span> ${txid ? html`<a href="${MEMPOOL}/tx/${txid}" target="_blank" rel="noopener">${flatAddr(txid, 6)} ↗</a> ` : ''}It shows here once Bitcoin confirms it.`);
     await loadBtc(true).catch(() => {}); rerender('btc');
   };
   const fail = (e) => sayErr(status, satsShort(e) ? new Error('Not enough BTC at your Bitcoin address for this and its fee. Add some from Receive.') : e);
@@ -3313,7 +3313,7 @@ function redeemPanel() {
   const l = bondsNow()?.locks.find((x) => x.op === REDEEM.op);
   if (!l) return '';
   const N = fmt(BigInt(l.vBtc), 8, 8), R = REDEEM.plan, r = R?.plan, step = redeemStep(r), sent = redeemSent(l), b = REDEEM.built;
-  const link = (h) => html`<a href="${MEMPOOL}/tx/${h}" target="_blank" rel="noopener">${short(h, 6)} ↗</a>`;
+  const link = (h) => html`<a href="${MEMPOOL}/tx/${h}" target="_blank" rel="noopener">${flatAddr(h, 6)} ↗</a>`;
   const c = (v) => `${fmt(BigInt(v), 8, 8)} cBTC`;
   const body = REDEEM.err ? html`<p class="note err">${errText(REDEEM.err)}</p><button class="btn ghost" type="button" id="bw-redeem-again">Try again</button>`
     : !r ? html`<p class="note">Reading the lock and your cBTC on Bitcoin…</p>`
@@ -3360,7 +3360,7 @@ function bondsBlock() {
   const locks = (bondsNow()?.locks || []).filter((l) => l.total > 0n || l.bonds.length);
   if (!locks.length) return '';
   const what = { pending: 'not minted yet, can come back', backing: 'backs your cBTC until you redeem', free: 'can come back', forfeit: 'forfeit', slashed: 'in the insurance reserve' };
-  const link = (l) => (l.txid ? html`<a href="${MEMPOOL}/tx/${l.txid}" target="_blank" rel="noopener">${short(l.txid, 6)} ↗</a>` : html`<span class="mono">${short(l.op, 6)}</span>`);
+  const link = (l) => (l.txid ? html`<a href="${MEMPOOL}/tx/${l.txid}" target="_blank" rel="noopener">${flatAddr(l.txid, 6)} ↗</a>` : html`<span class="mono">${viewAddr(l.op, 6)}</span>`);
   const everyday = locks.filter((l) => l.everyday).length;
   const sentOf = (l) => (l.state === 'backing' && redeemOn() ? redeemSent(l) : null);
   return html`<div class="blk" id="bw-bonds">
@@ -3511,7 +3511,7 @@ render.borrow = () => {
         <span class="n">${s1 ? '✓' : '1'}</span>
         <div>
           <h3>Lock BTC</h3>
-          ${s1 ? html`<div class="d">${fmt(BigInt(rec.vBtc), 8, 8)} BTC in your own output · <a href="${MEMPOOL}/tx/${rec.lockTxid}" target="_blank" rel="noopener">${short(rec.lockTxid, 6)} ↗</a></div>
+          ${s1 ? html`<div class="d">${fmt(BigInt(rec.vBtc), 8, 8)} BTC in your own output · <a href="${MEMPOOL}/tx/${rec.lockTxid}" target="_blank" rel="noopener">${flatAddr(rec.lockTxid, 6)} ↗</a></div>
             <details class="lockmore"><summary>Lock more BTC</summary>${form}</details>` : form}
         </div>
       </li>
@@ -3563,7 +3563,7 @@ render.borrow = () => {
     </ol>${holdOn ? new Raw('</details>') : ''}
     ${LOCK.list.length > 1 ? html`<div class="blk">
       <div class="lbl"><span>Your locks</span></div>
-      ${LOCK.list.map((l) => html`<div class="kv"><span>${fmt(BigInt(l.vBtc), 8, 8)} BTC · <a href="${MEMPOOL}/tx/${l.lockTxid}" target="_blank" rel="noopener">${short(l.lockTxid, 6)} ↗</a></span>
+      ${LOCK.list.map((l) => html`<div class="kv"><span>${fmt(BigInt(l.vBtc), 8, 8)} BTC · <a href="${MEMPOOL}/tx/${l.lockTxid}" target="_blank" rel="noopener">${flatAddr(l.lockTxid, 6)} ↗</a></span>
         <b>${rec && lockId(l) === lockId(rec) ? html`${lockNext(l)} · shown above` : html`${lockNext(l)} <button class="link" type="button" data-pick="${lockId(l)}">Show</button>`}</b></div>`)}
     </div>` : ''}
     ${bondsBlock()}

@@ -90,7 +90,8 @@ assert.match(text, /2,500 TAC\s*ready to list/, 'the note at the sale key shows,
   const a = where.querySelector('a[href]');
   assert.equal(a.getAttribute('href'), `https://mempool.space/address/${saleKey.address}`, 'the sale key’s address links to an explorer');
   assert.equal(a.getAttribute('rel'), 'noopener noreferrer');
-  assert.equal(a.textContent, `${saleKey.address.slice(0, 12)}…${saleKey.address.slice(-6)}`);
+  assert.equal(a.textContent, saleKey.address, 'every character of the address stays in the page (find, copy): the cut is drawn by CSS');
+  assert.equal(a.querySelector('.tv.tv-f')?.getAttribute('title'), saleKey.address, 'flat inside its link, with the whole address as its title');
   assert.equal(where.textContent, `at ${a.textContent}, taken out in ${NOTE.txid.slice(0, 10)}`, 'and the take-out, through the page’s transaction link');
 }
 {
@@ -275,7 +276,7 @@ assert.match(said['st-sats-1'], /on its way to a new key, posted by the relay in
   const S5 = { ...S, saleKeys: async () => { calls++; return calls === 1 ? { keys: [{ ...saleKey, notes: [] }], free: 0, unread: [miss] } : { keys: [{ ...saleKey, notes: [NOTE] }], free: 0, unread: [] }; } };
   mount(hu, { ...ctx, S: S5, held: (s) => reports.push(s) });
   await settle();
-  assert.match(hu.textContent, /Could not read one output at your sale keys: abababab…:0\./);
+  assert.match(hu.textContent, /Could not read one output at your sale keys: (ab){32}:0\./);
   assert.doesNotMatch(hu.textContent, /Found no TAC/, 'an output it could not open is not "nothing"');
   assert.deepEqual(reports[reports.length - 1], { units: 0n, count: 0, unread: 1 });
   [...hu.querySelectorAll('button.link')].find((b) => b.textContent === 'Retry').click();

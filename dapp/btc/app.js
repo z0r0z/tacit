@@ -2,15 +2,18 @@
 // pair with what each takes and holds (swap/atomic-market.js, read with no wallet open), the visitor's own swaps with a copy of them to keep, and how to become a provider.
 //
 // A link names the way and the amount: /btc/?dir=e2b&amt=0.05 (or ?from=ETH&to=BTC&amt=0.05, as the front page's card writes it); the address follows the lane.
-import { makeAtomicLane, fmt, fmtMost } from '/swap/atomic.js?cb=de12a4cb';
+import { makeAtomicLane, fmt, fmtMost } from '/swap/atomic.js?cb=8f81d457';
 import { getUx as loadUx } from '/trade/poolux.js?cb=59d125e5';
 import { connectedInjected } from '/eth-nodes.js';
 import { esc } from '/trade/util.js?cb=9c8b4133';
-import { makeAddEth } from '/btc/add-eth.js?cb=5b59bf21';
-import { mountSendPanel } from '/btc/panel.js?cb=4e01aedd';
+import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
+import { makeAddEth } from '/btc/add-eth.js?cb=7ce3a9f6';
+import { mountSendPanel } from '/btc/panel.js?cb=d360a596';
 import { makePayout } from '/btc/payout.js?cb=3b028d52';
 
 const $ = (id) => document.getElementById(id);
+// an address drawn as a node: every character stays in the page (find, copy), and a tap opens it
+const addrNode = (a, n, head) => { const t = document.createElement('template'); t.innerHTML = addrView(a, n, head); return t.content; };
 const MARKET_MS = 60000;
 // Tacit's own provider of the pair: its /info carries what its fees came to and where they go (fastbridge-lp README, "Upkeep")
 const HOUSE = 'https://tacit-fastbridge-pair-lp.onrender.com', FUND_MS = 300000;
@@ -101,7 +104,7 @@ function paintProviders(m) {
   cap.innerHTML = !ps.length && m.unreached ? 'The providers could not be reached just now. Check your connection; this page tries again by itself.'
     : !ps.length ? 'No provider is online. Swaps wait for one. Run one below.'
     : `Now, in one swap: ${nowB ? `up to <b class="num">${esc(nowB)}</b> for ETH` : 'no BTC for ETH'}, and ${nowE ? `up to <b class="num">${esc(nowE)}</b> for BTC` : 'no ETH for BTC'}.`;
-  list.innerHTML = ps.length ? ps.map((p) => `<li data-pv="${esc(p.id)}"><span class="nm"><b>${esc(p.name)}</b><span class="num">${esc(String(p.id).slice(0, 10))}…</span></span>${side(p.b2e, 'b2e')}${side(p.e2b, 'e2b')}</li>`).join('') : '';
+  list.innerHTML = ps.length ? ps.map((p) => `<li data-pv="${esc(p.id)}"><span class="nm"><b>${esc(p.name)}</b><span class="num">${addrView(String(p.id), 0, 10)}</span></span>${side(p.b2e, 'b2e')}${side(p.e2b, 'e2b')}</li>`).join('') : '';
   // the line at the top: each part kept whole (the line breaks between them), and what can be swapped now to two figures, rounded down
   const bits = [];
   if (m.rate) bits.push(`<b class="num">1 BTC = ${esc(m.rate.toLocaleString('en-US', { maximumFractionDigits: m.rate >= 100 ? 1 : 3 }))} ETH</b>${m.rateAt ? ` <span class="mute">(price from ${Math.max(1, Math.round((Date.now() / 1000 - m.rateAt) / 60))} min ago)</span>` : ''}`);
@@ -258,8 +261,8 @@ function paintChip() {
   $('acct-id').textContent = a || '';
   // the chip names the key by its tacit1 address, as the front page does (its first 16 characters and last 6)
   if (!on) { $('acct-tacit').textContent = ''; tacitOf = null; tacitAsked = false; }
-  else if (!tacitAsked) { tacitAsked = true; Promise.resolve(lane.tacitAddress?.()).then((t) => { if (!lane.unlocked || lane.address !== a) return; tacitOf = t; if (t) { $('acct-tacit').textContent = t; $('wallet-label').textContent = `${t.slice(0, 16)}…${t.slice(-6)}`; } }, () => {}); }
-  $('wallet-label').textContent = on ? (tacitOf ? `${tacitOf.slice(0, 16)}…${tacitOf.slice(-6)}` : a ? `${a.slice(0, 6)}…${a.slice(-4)}` : 'Signed in') : 'Sign in';
+  else if (!tacitAsked) { tacitAsked = true; Promise.resolve(lane.tacitAddress?.()).then((t) => { if (!lane.unlocked || lane.address !== a) return; tacitOf = t; if (t) { $('acct-tacit').textContent = t; $('wallet-label').innerHTML = addrFlat(t, 6, 16); } }, () => {}); }
+  $('wallet-label').innerHTML = on ? (tacitOf ? addrFlat(tacitOf, 6, 16) : a ? addrFlat(a, 4) : 'Signed in') : 'Sign in';
   if (!on) { $('acct-pop').hidden = true; $('wallet').setAttribute('aria-expanded', 'false'); }
 }
 $('wallet').addEventListener('click', () => {
@@ -288,7 +291,7 @@ async function withdraw({ id = null, units = null } = {}) {
   o.body.innerHTML = `<p style="margin:0 0 12px">${fixed ? `${esc(fmt(units))} ETH from this swap` : 'ETH'} sent from your private balance to an Ethereum address. A small fee comes out of it.</p>
     ${fixed ? '' : `<div style="display:flex;gap:8px;align-items:center;margin:0 0 12px"><input data-amt inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label="Amount of ETH" style="${field};flex:1;min-width:0"><span>ETH</span><button class="btn ghost" type="button" data-max disabled>Max</button></div>`}
     <div class="pt" style="display:grid;gap:8px">
-      ${own ? `<label style="display:flex;gap:8px;align-items:baseline"><input type="radio" name="wd-to" value="own" checked><span>Your Tacit Ethereum address <code>${esc(own.slice(0, 6))}…${esc(own.slice(-4))}</code></span></label>` : ''}
+      ${own ? `<label style="display:flex;gap:8px;align-items:baseline"><input type="radio" name="wd-to" value="own" checked><span>Your Tacit Ethereum address <code>${addrFlat(own, 4)}</code></span></label>` : ''}
       <label style="display:flex;gap:8px;align-items:baseline"><input type="radio" name="wd-to" value="other"${own ? '' : ' checked'}><span>Another address</span></label>
       <input data-addr placeholder="0x…" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Ethereum address" style="${field}"${own ? ' hidden' : ''}>
     </div>
@@ -306,11 +309,11 @@ async function withdraw({ id = null, units = null } = {}) {
     if (v && v !== feeFor) { const my = ++seq; feeFor = v; fee = null; payout.quote(v).then((f) => { if (my === seq) { fee = f; paint(); } }, () => { if (my === seq) { feeFor = null; say.textContent = 'The fee could not be read just now. Trying again.'; setTimeout(() => { if (my === seq && !busy && o.body.isConnected) paint(); }, 8000); } }); }
     const tooMuch = !fixed && v && max != null && v > max, tooLittle = v && fee && fee.net <= 0n;
     go.disabled = !t || !v || !fee || feeFor !== v || tooMuch || tooLittle;
-    say.textContent = other && addr.value.trim() && !chk.ok ? chk.why
+    say.replaceChildren(...[other && addr.value.trim() && !chk.ok ? chk.why
       : !fixed && !v ? (max == null ? 'Reading your private ETH…' : max > 0n ? `Up to ${fmt(max)} ETH goes in one send.` : 'Your private balance holds no ETH to send.')
         : tooMuch ? `At most ${fmt(max)} ETH goes in one send: your private ETH is held in more than one amount. Send that, then the rest.`
           : tooLittle ? 'That is less than the relay’s fee.'
-            : fee && feeFor === v ? `The relay’s fee is about ${fmt(fee.fee)} ETH: about ${fmt(fee.net)} ETH arrives${t ? ` at ${t.slice(0, 6)}…${t.slice(-4)}` : ''}.` : 'Reading the relay’s fee…';
+            : fee && feeFor === v ? [`The relay’s fee is about ${fmt(fee.fee)} ETH: about ${fmt(fee.net)} ETH arrives${t ? ' at ' : ''}`, t ? addrNode(t, 4) : '', '.'] : 'Reading the relay’s fee…'].flat().filter((x) => x != null));
   };
   o.body.addEventListener('change', paint); addr.addEventListener('input', paint); amt?.addEventListener('input', paint);
   q('[data-max]')?.addEventListener('click', () => { if (max > 0n) { amt.value = fmt(max); paint(); } });
@@ -323,7 +326,7 @@ async function withdraw({ id = null, units = null } = {}) {
     say.textContent = 'Sending… this takes a few minutes. You can close this.';
     try {
       const r = await lane.sendEth({ units: v, to: t });
-      say.innerHTML = `Sent: about ${esc(fmt(r.net || v))} ETH to ${esc(t.slice(0, 6))}…${esc(t.slice(-4))}.${/^0x[0-9a-f]{64}$/i.test(r.txHash || '') ? ` <a href="https://etherscan.io/tx/${esc(r.txHash)}" target="_blank" rel="noopener noreferrer">Etherscan ↗</a>` : ''}`;
+      say.innerHTML = `Sent: about ${esc(fmt(r.net || v))} ETH to ${addrView(t, 4)}.${/^0x[0-9a-f]{64}$/i.test(r.txHash || '') ? ` <a href="https://etherscan.io/tx/${esc(r.txHash)}" target="_blank" rel="noopener noreferrer">Etherscan ↗</a>` : ''}`;
       notify('ETH sent to your address'); ddOpen('myeth');
     } catch (e) { busy = false; say.textContent = `Couldn’t send: ${String(e?.message || 'try again in a moment').replace(/^./, (c) => c.toUpperCase()).replace(/([^.])$/, '$1.')}`; go.disabled = false; }
   };

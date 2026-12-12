@@ -11,6 +11,7 @@ import { guardProvider, declinedWords } from '../wallet-prompts.js';
 import { announceWalletConnect, wcSheets, overlayHost, WC_PROJECT_ID } from '/walletconnect.js?cb=ee561a77';
 import { ETH_NODES } from '/eth-nodes.js';
 import { ensureWeiNames, weiName } from '/wei-names.js?cb=5c01b5fc';
+import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 
 const WORDS_SHA256 = '2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda';
 const C = makePqCore({ ml_dsa44, keccak_256, sha256, words: WORDS });
@@ -21,7 +22,8 @@ const SCHEMES = { 0xd1: 'ML-DSA-44', 0xfa: 'Falcon-512', 0xfb: 'Falcon-512 (Kecc
 
 const $ = (s, el = document) => el.querySelector(s);
 const lc = (a) => String(a || '').toLowerCase();
-const short = (a, k = 6) => `${a.slice(0, 2 + k)}…${a.slice(-4)}`;
+// an address or hash, short, with every character still in the page (find, copy); flat inside a link or button
+const addrNode = (a, k = 6, flat = false) => { const t = document.createElement('template'); t.innerHTML = (flat ? addrFlat : addrView)(a, 4, 2 + k); return t.content; };
 function h(tag, attrs = {}, ...kids) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -397,7 +399,7 @@ function entryView(a, e) {
     kv('Made by', e.keyAuthorized ? 'the account’s key' : 'contract code'),
     kv('Disputed', e.contestedAt ? h('span', { class: 'err' }, day(e.contestedAt)) : 'no'),
     kv('Key changes', e.permanent ? 'none (permanent)' : String(e.nonce)),
-    kv('Commitment', h('span', { class: 'mono-wrap', title: e.commitment }, short(e.commitment, 10))),
+    kv('Commitment', h('span', { class: 'mono-wrap', title: e.commitment }, addrNode(e.commitment, 10))),
   );
 }
 function checkPhrase() {
@@ -450,7 +452,7 @@ function paint() {
   document.documentElement.dataset.quiet = S.words || rotating() ? '1' : '';
   const chip = $('#wallet-chip');
   chip.hidden = false;
-  $('#wallet-label').textContent = S.account ? short(S.account, 4) : 'Connect';
+  if (S.account) $('#wallet-label').replaceChildren(addrNode(S.account, 4, true)); else $('#wallet-label').textContent = 'Connect';
   $('#wallet-dot').className = S.account ? 'dot on' : 'dot';
   mount($('#p-make'), ...makePanel());
 }
@@ -471,7 +473,7 @@ function askPanel(id, label, onclick) {
   return [h('div', { class: 'asks' }, inputs), h('button', { id, class: 'btn', type: 'button', onclick, disabled: true, 'aria-busy': S.busy ? 'true' : null }, label)];
 }
 function makePanel() {
-  const head = h('div', { class: 'eyebrow' }, 'Your account', S.account ? h('span', {}, scan(`address/${S.account}`, short(S.account)),
+  const head = h('div', { class: 'eyebrow' }, 'Your account', S.account ? h('span', {}, scan(`address/${S.account}`, addrNode(S.account, 6, true)),
     chosen === WC.provider ? [' · ', h('button', { class: 'linkbtn inl', type: 'button', onclick: () => WC.disconnect() }, 'disconnect')] : null) : null);
   if (!S.account) {
     return [flow(),
@@ -491,7 +493,7 @@ function makePanel() {
         kv('Made by', e.keyAuthorized ? 'your key' : 'contract code'),
         e.nonce ? kv('Key changes', String(e.nonce)) : null,
         e.contestedAt ? kv('Disputed', h('span', { class: 'err' }, day(e.contestedAt))) : null,
-        S.tx ? kv('Transaction', scan(`tx/${S.tx}`, short(S.tx, 8))) : null),
+        S.tx ? kv('Transaction', scan(`tx/${S.tx}`, addrNode(S.tx, 8, true))) : null),
       S.phase === 'done' ? h('div', { class: 'callout good' }, h('b', {}, 'Keep your 24 words safe. '), S.source === 'pqid' ? 'Your PQ ID phrase opens this backup too.' : 'They are the only way to use or change this backup.') : null,
       S.phase === 'done' ? h('button', { class: 'btn ghost', type: 'button', onclick: playQDay }, 'Play Q-Day') : null,
       e.permanent ? null : h('button', { class: 'linkbtn', type: 'button', onclick: rotStart }, 'Change the backup key'),
@@ -583,7 +585,7 @@ function boot() {
     mount($('#p-make'), h('p', { class: 'err' }, 'The word list did not load correctly. Reload the page.'));
     return;
   }
-  $('#reg-addr').append(scan(`address/${REGISTRY}#code`, short(REGISTRY, 16)));
+  $('#reg-addr').append(scan(`address/${REGISTRY}#code`, addrNode(REGISTRY, 16, true)));
   for (const a of document.querySelectorAll('[data-scan]')) a.href = a.dataset.scan + REGISTRY;
   $('#erc-link').href = ERC; $('#thread-link').href = THREAD; $('#offline-link').href = OFFLINE;
   $('#p-look-status').append(OUT.look);

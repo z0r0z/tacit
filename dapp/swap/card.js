@@ -97,7 +97,7 @@ const routeCell = (text, r) => (r?.legs && text.includes(BOTH) ? htmlVal(esc(tex
 const TAC_MARK = '<svg class="tk xs" aria-hidden="true"><use href="#tk-tac"/></svg>';
 const ptsTag = (p, word = true) => (p ? `<span class="pt">${TAC_MARK}${ptsSaid(p, word)}</span>` : '');
 const reward = (p) => { if (p?.pts >= 1) rewardPop($('#go'), { pts: p.pts }); return true; };
-const txLink = (h) => `<a href="https://etherscan.io/tx/${esc(h)}" target="_blank" rel="noopener noreferrer">${esc(h.slice(0, 10))}…↗</a>`;
+const txLink = (h) => `<a href="https://etherscan.io/tx/${esc(h)}" target="_blank" rel="noopener noreferrer">${addrFlat(h, 0, 10)}↗</a>`;
 
 const TETH = { sym: 'tETH', name: 'Ether, private', addr: 'teth', dec: 18, icon: 'teth', priv: true };
 const CUSTOM_KEY = 'tacit-swap-tokens-v1';
@@ -219,6 +219,7 @@ const shortAddr = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 const who = (a) => (a && S.toName && S.toName.addr === lc(a) ? S.toName.name : shortAddr(a));
 const shortAddrH = (a) => addrView(a, 4, 6);
 const whoH = (a) => (a && S.toName && S.toName.addr === lc(a) ? esc(S.toName.name) : shortAddrH(a));
+const whoF = (a) => (a && S.toName && S.toName.addr === lc(a) ? esc(S.toName.name) : addrFlat(a, 4, 6));
 const htmlVal = (html) => ({ html });
 const cell = (v) => (v && v.html != null ? v.html : esc(v));
 const isName = (t) => /^[^\s/@]+\.(eth|wei|gwei)$/i.test(t);
@@ -877,7 +878,7 @@ function paintSides() {
   }
   const to = S.inP ? outTo() : recipient(), gw = $('#get-where');
   const pool = laterPool();
-  gw.className = `where${inPriv || (pool && !S.to) ? ' priv' : ''}`; gw.textContent = inPriv || (pool && !S.to) ? (S.toTacit ? `to ${tacitName(S.toTacit)}` : 'to your private balance') : S.to && to ? `to ${who(to)}` : (out && !W.account) || laterOn(kindOf(S.pay, S.get)) ? 'to an address' : 'to your wallet';
+  gw.className = `where${inPriv || (pool && !S.to) ? ' priv' : ''}`; gw.innerHTML = inPriv || (pool && !S.to) ? (S.toTacit ? `to ${esc(tacitName(S.toTacit))}` : 'to your private balance') : S.to && to ? `to ${whoF(to)}` : (out && !W.account) || laterOn(kindOf(S.pay, S.get)) ? 'to an address' : 'to your wallet';
   gw.disabled = false; gw.setAttribute('aria-expanded', String(S.toOpen)); gw.hidden = placed() && (!exiting() || intoPool());
   $('#to').hidden = !S.toOpen || (placed() && (!exiting() || intoPool())); $('#to-in').setAttribute('aria-invalid', String(inPriv ? !!S.toTacitBad : !!S.toBad));
   $('#to-in').placeholder = inPriv ? 'Send to a Tacit address: tacit1… or name.wei' : pool ? 'Your private balance, or tacit1…, name.wei or 0x…' : exiting() && W.account ? 'Your wallet, or a new address: 0x… or name.eth' : LATER.on ? 'Address it goes to: a new 0x… or name.eth' : (out && !W.account) ? 'Address it goes to: 0x… or name.eth' : 'Send to another address: 0x… or name.eth';
@@ -1901,7 +1902,7 @@ function paintSteps() {
   for (const p of ps) if (p.state === 'stopped' && p.boxed && p.box && p.boxIntent && !p.reclaimedAt && !BOXES[p.id]?.busy && Date.now() - (BOXES[p.id]?.at || 0) > 60e3) readBox(p);
   const html = ps.map((p) => {
     const b = BLEND[p.id], o = LATER.offers[p.id], id = esc(p.id), hd = p.hop ? Number(p.hop.dec) : 18, unit = p.hop ? p.hop.sym : 'ETH', amt = tidy(amtFmt(BigInt(p.swapWei), hd));
-    const link = (h) => `<a href="https://etherscan.io/tx/${esc(h)}" target="_blank" rel="noopener noreferrer" aria-label="Transaction ${esc(h.slice(0, 10))}">${esc(h.slice(0, 8))}…↗</a>`;
+    const link = (h) => `<a href="https://etherscan.io/tx/${esc(h)}" target="_blank" rel="noopener noreferrer" aria-label="Transaction ${esc(h.slice(0, 10))}">${addrFlat(h, 0, 8)}↗</a>`;
     const pool = !!p.dest && p.dest.kind !== 'address', shielding = p.state === 'shielding', held = p.state === 'held';
     const deposited = !!p.depositedAt, done = p.state === 'done', swapping = p.state === 'swapping', stopped = p.state === 'stopped', waiting = p.state === 'waiting', swapped = done || shielding || held;
     const depDoubt = !deposited && !stopped && (p.state === 'unsure' || Date.now() - p.at > (p.boxed ? 20 : 3) * 60e3);
@@ -2280,7 +2281,7 @@ async function exitGo() {
 
 let PVP = null, PV = null;
 const pickWallet = (list) => { const mine = wallet.available().find((w) => w.provider === W.prov)?.info?.uuid; return mine && list.some((x) => x.uuid === mine) ? mine : list[0]?.uuid; };
-const pvLoad = () => (PVP ||= import('/swap/private.js?cb=4d803438').then((m) => {
+const pvLoad = () => (PVP ||= import('/swap/private.js?cb=a3c3a5d5').then((m) => {
   PV = m.makePrivate({ getUx, pick: pickWallet, ...H.key, now: () => (S.chainT ? (S.chainT + (now() - S.chainAt)) * 1000 : Date.now()), onKey: (why) => { if (why) say(esc(why), 'err', true); else { PV.read().then(paint, () => {}); if (plans().some((x) => x.state === 'waiting')) ltLoad().then(readBlend, () => {}); } paint(); } });
   PV.mod = m;
   return PV;
@@ -2415,7 +2416,7 @@ const payoutAmt = (x) => (x.value ? tidy(plain(BigInt(x.value), 8)) : '');
 const payoutAuto = (x) => !!x.pub && x.tries < PAYOUT_TRIES && (x.get === lc(R.ZERO) || (x.outMin != null && x.outWei != null && Number.isInteger(x.slip)));
 function payoutLine(x) {
   const what = x.value ? `${esc(payoutAmt(x))} tETH from your swap` : 'The tETH from your swap';
-  return `${what} is in your private balance, not lost, but it was not sent to ${esc(shortAddr(x.to))} yet`
+  return `${what} is in your private balance, not lost, but it was not sent to ${shortAddrH(x.to)} yet`
     + `${payoutAuto(x) ? '. It goes on by itself once your key is open on this page. ' : x.why ? ` (${esc(x.why)}). ` : '. '}`
     + `<button type="button" class="link" data-payout-run="${esc(x.id)}">Set it up to send</button> · <button type="button" class="link" data-payout-drop="${esc(x.id)}">Dismiss</button>`;
 }
@@ -2427,7 +2428,7 @@ function payoutRun(id) {
   if (!kindOf(S.pay, S.get)) fit('pay');
   S.toOpen = true; $('#to-in').value = x.to; $('#to-in').dispatchEvent(new Event('input', { bubbles: true }));
   changed(); paint(); privUp(); requote(true);
-  say(`Ready to send it to ${esc(shortAddr(x.to))}. Check it, then press Swap privately.`, '', true);
+  say(`Ready to send it to ${shortAddrH(x.to)}. Check it, then press Swap privately.`, '', true);
 }
 const PAYOUT_WAIT = [45e3, 120e3, 300e3], PAYOUT_POLL = 15e3, PAYOUT_FLIGHT = 20 * 60;
 let payoutT = 0, payoutBusy = false;
@@ -2468,7 +2469,7 @@ async function payoutTick() {
         quote: (wei) => buyQuote({ to: x.to, tokenOut: x.get, amount: wei, slippageBps: x.slip, deadline: chainDeadline(1800) }) } };
     putPayout(x.id, { leaf, value, tries: x.tries + 1, run: now() });
     S.busy = true; mine = true; paintQuote();
-    say(`Finishing your swap: sending ${esc(tidy(plain(units, 8)))} tETH on to ${esc(shortAddr(x.to))}…`);
+    say(`Finishing your swap: sending ${esc(tidy(plain(units, 8)))} tETH on to ${shortAddrH(x.to)}…`);
     let res;
     try { res = await pv.swapOut(plan, { say: (k, h) => say(PAYOUT_SAY[k]?.(h) || '') }); }
     catch (e) {
@@ -2493,16 +2494,16 @@ async function payoutTick() {
 }
 function exitLine(x) {
   const late = chainNow() > Number(x.recipe.deadline), when = new Date(Number(x.recipe.deadline) * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  const to = shortAddr(x.recipe.finalRecipient);
+  const to = x.recipe.finalRecipient;
   if (x.kind === 'stage') {
     const day = new Date(Number(x.recipe.deadline) * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' });
     return `${esc(x.what || 'Your ETH')} kept ready is out of the pool, at its escrow ${addrLink(x.escrow)}, but has not gone back in as your ready tETH${x.why ? ` (${esc(String(x.why).slice(0, 120))})` : ''}. `
-      + (late ? `<button type="button" class="link" data-exit-back="${esc(x.escrow)}">Send it to ${esc(to)}, your key’s rescue address, as ETH</button>.`
-        : `<button type="button" class="link" data-exit-run="${esc(x.escrow)}">Put it back in from your wallet</button> (anyone may: the wallet that does is seen doing it), or after ${esc(day)} send it to ${esc(to)}, your key’s rescue address, as ETH.`);
+      + (late ? `<button type="button" class="link" data-exit-back="${esc(x.escrow)}">Send it to ${addrFlat(to, 4, 6)}, your key’s rescue address, as ETH</button>.`
+        : `<button type="button" class="link" data-exit-run="${esc(x.escrow)}">Put it back in from your wallet</button> (anyone may: the wallet that does is seen doing it), or after ${esc(day)} send it to ${shortAddrH(to)}, your key’s rescue address, as ETH.`);
   }
   return `${esc(x.what || 'Your ETH')} is out of the pool, at its escrow ${addrLink(x.escrow)}, but the swap to ${esc(x.sym || 'the token')} has not run${x.why ? ` (${esc(String(x.why).slice(0, 120))})` : ''}. `
-    + (late ? `<button type="button" class="link" data-exit-back="${esc(x.escrow)}">Send it to ${esc(to)} as ETH</button>.`
-      : `<button type="button" class="link" data-exit-run="${esc(x.escrow)}">Run the swap from your wallet</button> (anyone may: the wallet that does is seen doing it), or after ${esc(when)} send it to ${esc(to)} as ETH.`);
+    + (late ? `<button type="button" class="link" data-exit-back="${esc(x.escrow)}">Send it to ${addrFlat(to, 4, 6)} as ETH</button>.`
+      : `<button type="button" class="link" data-exit-run="${esc(x.escrow)}">Run the swap from your wallet</button> (anyone may: the wallet that does is seen doing it), or after ${esc(when)} send it to ${shortAddrH(to)} as ETH.`);
 }
 const addrLink = (a) => `<a href="https://etherscan.io/address/${esc(a)}" target="_blank" rel="noopener noreferrer">${addrFlat(a, 4, 6)}↗</a>`;
 async function exitAct(escrow, back) {
@@ -2766,7 +2767,7 @@ function openPicker(side, again = false, trigger = null, animate = false) {
     const twin = moving() && (k === 'teth' || k === lc(R.TAC) || isEth(k));
     const sub = a === 'defi' ? `${esc(SUB[k] || '')}${twin ? `<span class="pk-tw">${SUB[k] ? ' · ' : ''}swap, farm, borrow</span>` : ''}`
       : a === 'pay' ? `${isEth(k) ? 'private ETH' : k === USDC_K || k === USDT_K ? 'a private dollar' : 'private TAC'} · pay anyone on ${isEth(k) && chains > 1 ? chainMarks(cs) : 'Ethereum'}`
-      : a === 'chain' ? 'private TAC · on the Tacit chain' : a === 'btc' ? 'at your Bitcoin address' : esc((t.custom ? `${t.addr.slice(0, 8)}…${t.addr.slice(-6)}` : t.name) || '');
+      : a === 'chain' ? 'private TAC · on the Tacit chain' : a === 'btc' ? 'at your Bitcoin address' : (t.custom ? addrFlat(t.addr, 6, 8) : esc(t.name || ''));
     return { ok, at: a, html: `<button type="button" class="pk-r${ok ? '' : ' off'}"${ok ? '' : ' aria-disabled="true"'} data-k="${esc(key)}" data-kind="${KIND[a]}"${KIND[a] === kind ? '' : ' hidden'}${moving() && a !== 'wallet' ? ` title="${esc(PLACE_TIP[a] || '')}"` : ''} aria-current="${a === at && k === cur}">${coin(t, '', a === 'wallet')}<span><b>${esc(t.sym)}<i class="pk-t pk-t-${a}" data-t="${PLACE_TAG[a]}"></i></b><small>${sub}</small></span><em>${rowBal(side, key)}</em></button>` };
   };
   warmPrivate(); H.moves?.warm?.();
@@ -3072,7 +3073,7 @@ let lane = null, laneP = null, POOLASK = false;
 const pageWallet = () => (W.account && W.prov && !W.prov.isWalletConnect ? { uuid: W.uuid, address: W.account } : null);
 async function openLane() {
   try {
-    laneP ||= import('/swap/bitcoin.js?cb=f46a0bc5').then((mod) => (lane = mod.makeBitcoinLane({ host: $('#btc'), notify: (m) => live(m), wallet: pageWallet, onBridged: paintNudge, onView: changed, market: () => ({ perEth: S.px.perEth ?? null, ethUsd: S.px.ethUsd ?? null }), readMarket: () => readPrices(), from: moving() && S.pay === lc(R.TAC) ? 'tac' : 'teth' })));
+    laneP ||= import('/swap/bitcoin.js?cb=c5134327').then((mod) => (lane = mod.makeBitcoinLane({ host: $('#btc'), notify: (m) => live(m), wallet: pageWallet, onBridged: paintNudge, onView: changed, market: () => ({ perEth: S.px.perEth ?? null, ethUsd: S.px.ethUsd ?? null }), readMarket: () => readPrices(), from: moving() && S.pay === lc(R.TAC) ? 'tac' : 'teth' })));
     await laneP;
     if (POOLASK) { POOLASK = false; lane.view('pool'); }
     if (S.btc) await lane.show();
@@ -3106,7 +3107,7 @@ function paintAtomic() {
 }
 async function openAtomic() {
   try {
-    atomicP ||= Promise.all([import('/swap/atomic.js?cb=de12a4cb'), import('/btc/add-eth.js?cb=5b59bf21'), import('/btc/payout.js?cb=3b028d52')]).then(([mod, ae, po]) => (atomic = mod.makeAtomicLane({ host: $('#atomic'), notify: (m) => live(m), wallet: pageWallet, provider: () => (W.account && W.prov ? W.prov : null), getUx, onState: () => changed(), dir: ATOM.ask?.dir ,
+    atomicP ||= Promise.all([import('/swap/atomic.js?cb=8f81d457'), import('/btc/add-eth.js?cb=7ce3a9f6'), import('/btc/payout.js?cb=3b028d52')]).then(([mod, ae, po]) => (atomic = mod.makeAtomicLane({ host: $('#atomic'), notify: (m) => live(m), wallet: pageWallet, provider: () => (W.account && W.prov ? W.prov : null), getUx, onState: () => changed(), dir: ATOM.ask?.dir ,
       shield: ae.makeAddEth({ getUx }), payout: po.makePayout({ getUx }),
       onNext: ({ act }) => { if (act === 'send') location.href = '/btc/?dir=e2b#mybtc'; else if (act === 'withdraw') location.href = '/btc/#myeth'; } })));
     await atomicP;

@@ -1,6 +1,7 @@
 // The mint panel on the Praxis signet page. It draws the four steps in the page's own list style and leaves exactly
 // one thing to do at a time. Every dependency is given to it, so tests drive it without a wallet.
 import { SEPOLIA, poolView, pickLock, bookCall, mintCalls } from '/praxis/signet/mint.js?cb=3cf66293';
+import { addrView } from '/address-view.js?cb=58dd4914';
 
 const SIGNET = 'https://mempool.space/signet';
 const STEPS = [
@@ -20,7 +21,6 @@ const el = (tag, attrs = {}, ...kids) => {
 };
 const out = (href, label) => el('a', { href, target: '_blank', rel: 'noopener noreferrer' }, label);
 const num = (n) => Number(n).toLocaleString('en-US');
-const shortAddress = (a) => a.slice(0, 6) + '…' + a.slice(-4);
 /** `size` satoshis as the token's own amount, which is 1e10 units to a satoshi over 18 decimals */
 const asToken = (sats) => (Number(sats) / 1e8).toFixed(8).replace(/0+$/, '').replace(/\.$/, '');
 
@@ -86,7 +86,7 @@ export function mintPanel({ doc, world, wallet, every = 20_000, timer = setTimeo
   function facts() {
     const rows = [];
     const { lock, size } = at;
-    if (at.account) rows.push(['Wallet', shortAddress(at.account)]);
+    if (at.account) { const t = doc.createElement('template'); t.innerHTML = addrView(at.account, 4); rows.push(['Wallet', t.content]); }
     if (lock) rows.push(['Lock', out(`${SIGNET}/address/${lock.address}`, lock.address)]);
     if (lock && ['pay', 'seen'].includes(lock.step)) rows.push(['Send', `${num(size)} sats, exactly`]);
     if (lock?.paid) rows.push(['Payment', out(`${SIGNET}/tx/${lock.paid.txid}`, lock.paid.txid)]);

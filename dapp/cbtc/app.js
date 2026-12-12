@@ -5,9 +5,9 @@
 // transactions, and it is done on tacit.finance's Borrow sheet, which each button here opens; this page sizes the bond for an amount before it does.
 import { sha256 } from '/vendor/tacit-deps.min.js';
 import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=c0b1d232';
-import { makeConnect } from '/trade/connect.js?cb=c15e8f94';
-import { addrFlat } from '/address-view.js?cb=58dd4914';
-import { makeKeySession, signInSheet, pickWalletSheet } from '/trade/key.js?cb=b5ee5f9a';
+import { makeConnect } from '/trade/connect.js?cb=62a73e79';
+import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
+import { makeKeySession, signInSheet, pickWalletSheet } from '/trade/key.js?cb=88135d7a';
 import { btcWay, btcSeen } from '/trade/btc-way.js?cb=ad802575';
 import { getUx, forgetUx } from '/trade/poolux.js?cb=59d125e5';
 import { readRates, readProgram, heldBars, rangesFor, barSize } from '/teth/read.js?cb=3784b81d';
@@ -160,7 +160,7 @@ function renderRoute() {
 
 // ── the key: sign in for the locks, the cBTC, the loans and the farm positions it holds ──
 const key = makeKeySession({ moved: () => lockKey(), ways: { btc: btcWay(), btcSeen } });
-const connect = makeConnect({ describe: 'Track cBTC', rows: () => (key.unlocked ? `<div class="kv"><span>Tacit wallet</span><b class="addr-s">${esc(key.key.address ? short(key.key.address, 6) : key.key.label || short(key.key.pubHex, 6))} <button class="linkbtn" type="button" id="sheet-lock">Lock</button></b></div>` : ''), onChange: () => {} });
+const connect = makeConnect({ describe: 'Track cBTC', rows: () => (key.unlocked ? `<div class="kv"><span>Tacit wallet</span><b class="addr-s">${key.key.address ? addrView(key.key.address, 6) : key.key.label ? esc(key.key.label) : addrView(key.key.pubHex, 6)} <button class="linkbtn" type="button" id="sheet-lock">Lock</button></b></div>` : ''), onChange: () => {} });
 const { wallet, W } = connect;
 function pickProvider(list) { const mine = wallet.available().find((w) => w.provider === W.prov)?.info?.uuid; return mine && list.some((x) => x.uuid === mine) ? mine : pickWalletSheet(list); }
 const signIn = () => signInSheet(key, { pick: pickProvider, first: btcSeen() ? 'btc' : 'eth', why: 'Sign in to see your locks, cBTC and loans. Nothing is stored or sent.' });
@@ -204,7 +204,7 @@ function renderLocks() {
   else if (!m.locks?.length) h = '<p class="note">No locks yet. <a href="/vault/#btc">Lock BTC →</a></p>';
   else h = `<table class="table lk"><thead><tr><th>Your lock</th><th class="r">Bitcoin</th><th>Next</th><th></th></tr></thead><tbody>${m.locks.map((l) => {
     const step = lockStep(l);
-    return `<tr><td>${esc(short(l.lockTxid, 6))}:${l.lockVout}</td><td class="r num">${esc(btcTxt(l.sats))} BTC${px != null ? `<small>${compact(Number(l.sats) / 1e8 * px)}</small>` : ''}</td><td class="st ${l.minted ? 'ok' : 'wait'}">${esc(step)}</td><td class="go"><a href="${MEMPOOL}tx/${esc(l.lockTxid)}" target="_blank" rel="noopener noreferrer" aria-label="Open the lock’s transaction">↗</a></td></tr>`;
+    return `<tr><td>${addrView(l.lockTxid, 6)}:${l.lockVout}</td><td class="r num">${esc(btcTxt(l.sats))} BTC${px != null ? `<small>${compact(Number(l.sats) / 1e8 * px)}</small>` : ''}</td><td class="st ${l.minted ? 'ok' : 'wait'}">${esc(step)}</td><td class="go"><a href="${MEMPOOL}tx/${esc(l.lockTxid)}" target="_blank" rel="noopener noreferrer" aria-label="Open the lock’s transaction">↗</a></td></tr>`;
   }).join('')}</tbody></table><p class="note"><a href="/vault/#btc">Manage your locks on the Borrow page →</a></p>`;
   if (box.__h !== h) { box.__h = h; box.innerHTML = h; }
 }
@@ -258,7 +258,7 @@ function renderAbout() {
     [`${chainMark('eth')}Ethereum`, `The collateral engine ${link(ENGINE)} prices BTC, holds the bonds as ${link(WSTETH, 'wstETH')} and lends cUSD.`],
     ['Cost', 'A Bitcoin fee to lock. Minting is free. The bond keeps earning and comes back when you redeem.'],
   ];
-  const more = [['The engine', `${link(ENGINE)} · prices BTC, holds bonds, lends cUSD`], ['The pool', `${link('0x000000000Ed1eabD231Be41d93b719056F7febFC')} · cBTC is asset <code>${CBTC_ID.slice(0, 10)}…${CBTC_ID.slice(-6)}</code>`],
+  const more = [['The engine', `${link(ENGINE)} · prices BTC, holds bonds, lends cUSD`], ['The pool', `${link('0x000000000Ed1eabD231Be41d93b719056F7febFC')} · cBTC is asset <code>${addrView(CBTC_ID, 6, 10)}</code>`],
     ['More', '<a href="/vault/#btc">Borrow →</a> · <a href="/rewards/#farms">Farms →</a> · <a href="/teth/">tETH →</a> · <a href="/weld/stats/">Stats →</a>']];
   const li = ([k, v]) => `<li><b>${k}</b><span>${v}</span></li>`;
   $('#facts').innerHTML = main.map(li).join('');

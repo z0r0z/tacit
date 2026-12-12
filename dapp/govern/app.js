@@ -1,10 +1,10 @@
-import { makeConnect } from '/trade/connect.js?cb=c15e8f94';
+import { makeConnect } from '/trade/connect.js?cb=62a73e79';
 import { declinedWords } from '/wallet-prompts.js';
 import { addrView } from '/address-view.js?cb=58dd4914';
 import { esc } from '/trade/sheet.js?cb=dc9667e1';
 import { API, $, fmtUnits, rpc } from '/trade/util.js?cb=9c8b4133';
 import { TAC as TAC_ERC20 } from '/trade/farm-read.js?cb=fb6ec72f';
-import { makeKeySession, signInSheet } from '/trade/key.js?cb=b5ee5f9a';
+import { makeKeySession, signInSheet } from '/trade/key.js?cb=88135d7a';
 import { openBtcWallet } from '/trade/btc-session.js?cb=59740d65';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { isPasskeyAvailable } from '/prf-wallet.js';
@@ -316,7 +316,7 @@ function face(key, px = 28) {
   const src = faces.get(k);
   return src ? `<img class="inv" src="${src}"${isAddr(key) ? ` data-pfp="${k}"` : ''} width="${px}" height="${px}" alt="">` : '';
 }
-const keyLabel = (hex) => `key ${esc(String(hex || '').slice(0, 8))}…`;
+const keyLabel = (hex) => `key ${addrView(String(hex || ''), 0, 8)}`;
 const proposer = (p) => `<span class="who-f">${face(p.proposer_pubkey, 22)}${isAddr(p.proposer_pubkey) ? weiTag(p.proposer_pubkey, addrView(p.proposer_pubkey, 4), { both: true }) : `Bitcoin ${keyLabel(p.proposer_pubkey)}`}</span>`;
 // per choice, the TAC from each chain, from the proposal's vote list (a Bitcoin vote counts its proven tier)
 function lanes(p) {
@@ -339,7 +339,7 @@ function myChain(p) {
   if (!mine.size || CH.snapId !== p.id) return null;
   return (p.votes || []).find((v) => isChain(v) && (v.nfs || []).some((x) => mine.has(String(x).toLowerCase()))) || null;
 }
-const noteLabel = (voter) => `note ${esc(String(voter || '').replace(/^note-/, '').slice(0, 8))}…`;
+const noteLabel = (voter) => `note ${addrView(String(voter || '').replace(/^note-/, ''), 0, 8)}`;
 const noteFace = (voter) => face(`0x${(String(voter || '').replace(/^note-/, '') + '0'.repeat(40)).slice(0, 40)}`, 32);
 
 // ── views ──

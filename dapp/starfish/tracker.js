@@ -8,6 +8,7 @@ import {
   fmtUnits, fmtCap, ageText, liveness, legsStatus, demoData, capPct, pipsOf, statsOf, statTiles, flowRows, pendingText,
   shownState, BADGE_TEXT, PILL_TEXT, pillState, yieldTiles, fmtAmt,
 } from '/starfish/tracker-core.js?cb=06a3e37b';
+import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 // preload-later:begin
 for (const u of ["/private-route.js?cb=d03048d8","/evm-pool-relays.js","/json-rpc.js?cb=03f17406","/eth-nodes.js","/wallet-prompts.js","/deposit-pause.js","/rpc-pace.js","/sealed-request.js?cb=98552ea1","/vendor/tacit-deps.min.js"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
@@ -15,11 +16,12 @@ for (const u of ["/private-route.js?cb=d03048d8","/evm-pool-relays.js","/json-rp
 const root = document.getElementById('sf-tracker');
 const qs = new URLSearchParams(location.search);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-const short = (h) => (h ? h.slice(0, 6) + '..' + h.slice(-4) : '');
+// an address or hash, short, with every character still in the page (find, copy); flat inside a link
+const addrNode = (h, flat = false) => { const t = document.createElement('template'); t.innerHTML = (flat ? addrFlat : addrView)(h || '', 4); return t.content; };
 const hex = (n) => '0x' + n.toString(16);
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const sha256hex = async (h) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', Uint8Array.from(h.match(/../g) || [], (b) => parseInt(b, 16))))).map((b) => b.toString(16).padStart(2, '0')).join('');
-const txLink = (tx) => { const a = el('a', 'tx', short(tx)); a.href = `${TRACKER.explorer}/tx/${tx}`; a.rel = 'noopener noreferrer'; a.target = '_blank'; return a; };
+const txLink = (tx) => { const a = el('a', 'tx'); a.append(addrNode(tx, true)); a.href = `${TRACKER.explorer}/tx/${tx}`; a.rel = 'noopener noreferrer'; a.target = '_blank'; return a; };
 const addrLink = (ad) => { const a = el('a', 'tx', ad); a.href = `${TRACKER.explorer}/address/${ad}`; a.rel = 'noopener noreferrer'; a.target = '_blank'; return a; };
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -89,7 +91,7 @@ function stripOf(d, rows, ghost) {
 function ageSpan(since, now) { const a = el('span', null, ageText(now - since) + ' ago'); a.dataset.since = since; a.setAttribute('aria-live', 'off'); return a; }
 const chainLinks = () => {
   const ln = el('span', 'sft-links');
-  const a = el('a', 'tx', short(TRACKER.chain)); a.href = `${TRACKER.explorer}/address/${TRACKER.chain}#code`; a.rel = 'noopener noreferrer'; a.target = '_blank'; a.title = TRACKER.chain;
+  const a = el('a', 'tx'); a.append(addrNode(TRACKER.chain, true)); a.href = `${TRACKER.explorer}/address/${TRACKER.chain}#code`; a.rel = 'noopener noreferrer'; a.target = '_blank'; a.title = TRACKER.chain;
   const v = el('a', 'tx', 'Sourcify'); v.href = `${TRACKER.sourcify}/${TRACKER.chain}`; v.rel = 'noopener noreferrer'; v.target = '_blank';
   ln.append('chain contract ', a, ' / ', v); return ln;
 };
@@ -173,7 +175,7 @@ function health(d, wait) {
   item('exits', d.frozen ? 'exodus open' : 'open in every block', d.frozen ? 'mg' : 'on');
   if (d.window) item('who may land', `leader in turn for ${Math.round(d.window / 60)} min after each block, then anyone`);
   const lastRow = (d.rows || []).filter((r) => !r.missing && r.by).slice(-1)[0];
-  if (lastRow) { const a = el('a', 'tx', short(lastRow.by)); a.href = `${TRACKER.explorer}/address/${lastRow.by}`; a.rel = 'noopener noreferrer'; a.target = '_blank'; a.title = lastRow.by; item('last landed by', a); }
+  if (lastRow) { const a = el('a', 'tx'); a.append(addrNode(lastRow.by, true)); a.href = `${TRACKER.explorer}/address/${lastRow.by}`; a.rel = 'noopener noreferrer'; a.target = '_blank'; a.title = lastRow.by; item('last landed by', a); }
   return dl;
 }
 
@@ -216,7 +218,7 @@ function contractsList() {
   for (const c of TRACKER.contracts || []) {
     const li = el('li'); li.append(el('b', null, c.name), el('span', 'dim', c.note));
     // the address itself, then where to read it: its verified code on Etherscan and its source on Sourcify
-    const ad = el('span', 'sft-addr', short(c.addr)); ad.title = c.addr;
+    const ad = el('span', 'sft-addr'); ad.append(addrNode(c.addr)); ad.title = c.addr;
     const ln = el('span', 'sft-links');
     const link = (text, href, label) => { const x = el('a', 'tx', text); x.href = href; x.rel = 'noopener noreferrer'; x.target = '_blank'; x.setAttribute('aria-label', label); return x; };
     ln.append(link('Etherscan', `${TRACKER.explorer}/address/${c.addr}#code`, `${c.name} on Etherscan`), link('Sourcify', `${TRACKER.sourcify}/${c.addr}`, `${c.name} source on Sourcify`));

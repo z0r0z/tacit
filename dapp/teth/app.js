@@ -1,12 +1,12 @@
 import '/relay-route.js?cb=3071b487';
 import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=c0b1d232';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=c15e8f94';
-import { makeKeySession, signInSheet, pickWalletSheet, Cancelled } from '/trade/key.js?cb=b5ee5f9a';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=62a73e79';
+import { makeKeySession, signInSheet, pickWalletSheet, Cancelled } from '/trade/key.js?cb=88135d7a';
 import { readPool, heldHistory, heldBars, rangesFor, barSize, recentMoves, movedSince, readRates, readProgram, poolRows, positionsIn, programEnds, wrapQuote, shown, POOL, WRAP_TIP } from '/teth/read.js?cb=3784b81d';
 import { wrapEth, wrapFirst, settle, readHeld, finish, wrapIssue, relayWords, selfable, selfFinish, settleCost, proveOwn, ownWords, ownable, deviceWords, relayState, relayStopped, forgetUx, getUx } from '/teth/wrap.js?cb=d0380b08';
 import { ownPref, setOwnPref, devicePref, setDevicePref, deviceProver, proverFor, readCredit, proofsFor, fundFromWallet, quoteEth, quoteEthFor, fundWithEth, loadSelfProver, tokenBalance } from '/teth/prover.js?cb=e8ad4a3c';
 import { overlay } from '/trade/sheet.js?cb=dc9667e1';
-import { addrFlat } from '/address-view.js?cb=58dd4914';
+import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 import { mountDepth } from '/trade/depth.js?cb=4f87419e';
 import { candlesFromTrades, closeAt } from '/trade/tape.js?cb=337da1f0';
 import { readMarket, isActive, bookState, refSats, premium, vsEth, satsTxt, ladders, bookPrime, summary, fillBars, BTC_ID } from '/teth/market.js?cb=9f101281';
@@ -27,7 +27,7 @@ const ethUsd = () => D.rates.ethUsd, btcUsd = () => D.rates.btcUsd;
 const toEth = (wei) => Number(wei) / 1e18;
 const ethTxt = (wei) => { const x = Math.abs(toEth(wei)); return grp(toEth(wei), x >= 10 ? 1 : x >= 1 ? 2 : x >= 0.1 ? 3 : 4); };
 const aprTxt = (a) => (a == null ? '—' : a >= 10000 ? '10,000%+' : `${Math.round(a).toLocaleString('en-US')}%`);
-const txLink = (h) => `<a href="${SCAN}tx/${esc(h)}" target="_blank" rel="noopener noreferrer">${esc(h.slice(0, 10))}…↗</a>`;
+const txLink = (h) => `<a href="${SCAN}tx/${esc(h)}" target="_blank" rel="noopener noreferrer">${addrFlat(h, 0, 10)}↗</a>`;
 const chainMark = (id, name) => `<span title="${name}"><svg class="tk xs inl" role="img" aria-label="${name}"><use href="#c-${id}"/></svg></span>`;
 const say = (t, err = false) => { const s = $('#status'); s.innerHTML = err ? `<span class="err">${t}</span>` : t; };
 
@@ -183,7 +183,7 @@ function notify(msg, kind = '', ms = 5000) {
 }
 async function openBitcoin(prime = null) {
   try {
-    bitcoin ||= (await import('/trade/btc.js?cb=41d379b9')).makeBitcoin({ notify, onTraded: () => loadMarket().then(paintAll).catch(() => {}),
+    bitcoin ||= (await import('/trade/btc.js?cb=9d948bd4')).makeBitcoin({ notify, onTraded: () => loadMarket().then(paintAll).catch(() => {}),
       asset: { id: BTC_ID, title: 'tETH on Bitcoin', ticker: 'tETH', decimals: 8, bound: true, after: 'tETH reaches Bitcoin through the bridge: <a href="/#private/bitcoin/out">Bridge →</a>' } });
     await bitcoin.open(prime);
   } catch (e) { notify(`Could not open the Bitcoin market: ${e?.message || e}`, 'error', 9000); }
@@ -248,19 +248,19 @@ function renderQuote() {
   if (q.own || q.device) {
     box.innerHTML = `<div class="kv"><span>Relay tip</span><b>none: ${q.device ? 'this computer proves it' : 'you prove it yourself'}</b></div>
     <div class="kv"><span>Your wallet sends</span><b>${esc(fmtUnits(q.wei, 18, 6))} ETH in one transaction<span class="mute self-cost-fee">${S.cost ? ` · network fee about ${esc(fmtUnits(S.cost, 18, 5))} ETH` : ''}</span></b></div>
-    <div class="kv"><span>Private to</span><b>${esc(ownerText())}</b></div>`;
+    <div class="kv"><span>Private to</span><b>${ownerText()}</b></div>`;
     $('#tk-note').innerHTML = noteHtml();
     return;
   }
   const total = q.wei + q.tip, share = q.wei > 0n ? Number(q.tip) / Number(q.wei) : 0;
   box.innerHTML = `<div class="kv"><span title="Paid to Tacit’s relay, ${esc(short(q.to, 4))}, in the same transaction">Relay tip</span><b>${esc(fmtUnits(q.tip, 18, 6))} ETH${ethUsd() ? ` <span class="mute">· ${usd(toEth(q.tip) * ethUsd())}${share >= 0.0005 ? `, ${(share * 100).toFixed(share < 0.01 ? 2 : 1)}%` : ''}</span>` : ''}</b></div>
     <div class="kv"><span>Your wallet sends</span><b>${esc(fmtUnits(total, 18, 6))} ETH${q.held ? heldTx() : ''}</b></div>
-    <div class="kv"><span>Private to</span><b>${esc(ownerText())}</b></div>
+    <div class="kv"><span>Private to</span><b>${ownerText()}</b></div>
     ${q.held && firstOff() ? '<p class="note">The relay can’t send this one right now, so your wallet sends the settle and pays its network fee.</p>' : ''}
     ${q.floor && q.wei < 3n * q.floor ? `<p class="note">Sending or taking out an amount this small later costs about ${esc(fmtUnits(q.floor, 18, 6))} ETH in relay fees.</p>` : ''}`;
   $('#tk-note').innerHTML = noteHtml();
 }
-const ownerText = () => (key.unlocked ? (key.key.address ? `the Tacit wallet of ${short(key.key.address, 4)}` : key.key.label ? `your passkey “${key.key.label}”` : `the Tacit wallet ${short(key.key.pubHex, 4)}`) : 'the Tacit wallet you open next');
+const ownerText = () => (key.unlocked ? (key.key.address ? `the Tacit wallet of ${addrView(key.key.address, 4)}` : key.key.label ? `your passkey “${esc(key.key.label)}”` : `the Tacit wallet ${addrView(key.key.pubHex, 4)}`) : 'the Tacit wallet you open next');
 const noteHtml = () => (S.quote?.device || S.quote?.own
   ? `${S.quote.device ? 'This computer proves your note' : 'Your PROVE credit pays Succinct’s prover for your note'} before any ETH moves, then one transaction deposits and settles it. Deposits count toward <a href="/rewards/">TAC points</a>.`
   : 'One transaction pays the deposit and a small tip to Tacit’s relay. Deposits count toward <a href="/rewards/">TAC points</a>.');
@@ -300,7 +300,7 @@ function paintSteps(now_ = null, { failed = false, all = false } = {}) {
 const key = makeKeySession({ moved: (why) => { lockKey(); say(why, true); }, busy: () => !!S.busy });
 const connect = makeConnect({
   describe: 'Make ETH private',
-  rows: () => `${D.bal?.eth != null ? `<div class="kv"><span>ETH</span><b class="num">${esc(fmtUnits(D.bal.eth, 18, 4))}</b></div>` : ''}${key.unlocked ? `<div class="kv"><span>Tacit wallet</span><b class="addr-s">${esc(key.key.address ? short(key.key.address, 6) : key.key.label || short(key.key.pubHex, 6))} <button class="linkbtn" type="button" id="sheet-lock">Lock</button></b></div>` : ''}`,
+  rows: () => `${D.bal?.eth != null ? `<div class="kv"><span>ETH</span><b class="num">${esc(fmtUnits(D.bal.eth, 18, 4))}</b></div>` : ''}${key.unlocked ? `<div class="kv"><span>Tacit wallet</span><b class="addr-s">${key.key.address ? addrView(key.key.address, 6) : key.key.label ? esc(key.key.label) : addrView(key.key.pubHex, 6)} <button class="linkbtn" type="button" id="sheet-lock">Lock</button></b></div>` : ''}`,
   busy: () => S.busy,
   say,
   onChange: () => { renderBalanceAfter(); if (O.sheet && !O.sheet.closed) { O.f.wprove = null; renderSheet(); readWalletProve(); } },      // the prove sheet's wallet balance is the account's now
@@ -950,7 +950,7 @@ function renderSheet() {
     const n = mine ? proofsFor(sp, O.credit, O.need) : null;
     const credit = !mine || (O.credit == null && O.loading) ? '<span class="mute">reading…</span>' : O.credit == null ? `<span class="err">${esc(O.err || 'could not be read')}</span>`
       : `${esc(fmtP(O.credit))} PROVE · enough for about ${grp(n, 0)} proof${n === 1 ? '' : 's'}`;
-    $s('#ps-acct').innerHTML = (mine && O.prover ? kv('Prover account', `<a class="addr-s" href="${SCAN}address/${esc(O.prover.address)}" target="_blank" rel="noopener noreferrer">${esc(short(O.prover.address, 6))}↗</a> <span class="mute">your Tacit account</span>`) : kv('Prover account', '<span class="mute">reading…</span>'))
+    $s('#ps-acct').innerHTML = (mine && O.prover ? kv('Prover account', `<a class="addr-s" href="${SCAN}address/${esc(O.prover.address)}" target="_blank" rel="noopener noreferrer">${addrFlat(O.prover.address, 6)}↗</a> <span class="mute">your Tacit account</span>`) : kv('Prover account', '<span class="mute">reading…</span>'))
       + kv('Credit', credit)
       + (mine && O.held > 0n ? kv('In the account, not yet credit', `${esc(fmtP(O.held))} PROVE`) : '')
       + (O.waiting ? '<p class="note">New credit shows on the network within about 5 minutes of its deposit. This reads it again until it does.</p>' : '')

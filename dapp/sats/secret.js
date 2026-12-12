@@ -4,7 +4,7 @@ import { makeBtcShieldedPool } from '../btc-shielded-pool.js';
 import { makeBtcPoolZap } from '../btc-pool-zap.js';
 import { makePoolClient } from '../btc-pool-client.js';
 import { poolRecipient } from '../pool-recipient.js';
-import { addrView } from '../address-view.js';
+import { addrView, addrFlat } from '../address-view.js';
 
 export const FAUCET_URL = (globalThis.__SATS_FAUCET_URL__ || 'https://tacit-sats-faucet.onrender.com').replace(/\/$/, '');
 export const WORKER_BASE = (globalThis.__TACIT_WORKER_BASE__ || 'https://api.tacit.finance').replace(/\/$/, '');
@@ -1230,8 +1230,8 @@ const STAGE = {
 
 const FEE_ALLOWANCE = 2500;
 
-// an address drawn as a node: all its characters stay in the page (find, copy), and a tap opens it
-const addrNode = (a, n, head) => { const t = document.createElement('template'); t.innerHTML = addrView(a, n, head); return t.content; };
+// an address drawn as a node: all its characters stay in the page (find, copy), and a tap opens it (flat: inside a link, with no tap of its own)
+const addrNode = (a, n, head, flat = false) => { const t = document.createElement('template'); t.innerHTML = (flat ? addrFlat : addrView)(a, n, head); return t.content; };
 function el(tag, attrs = {}, ...kids) {
   const n = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) { if (k === 'class') n.className = v; else if (k.startsWith('on')) n.addEventListener(k.slice(2), v); else n.setAttribute(k, v); }
@@ -1268,7 +1268,7 @@ export function mount(root, ctx) {
   const network = ctx.network || tacit.NET?.name || 'signet';
   const log = ctx.log || (() => {});
   const explorer = tacit.NET?.explorer || 'https://mempool.space/signet';
-  const txLink = (txid, label) => el('a', { href: `${explorer}/tx/${txid}`, target: '_blank', rel: 'noopener noreferrer' }, label || `${txid.slice(0, 10)}…`);
+  const txLink = (txid, label) => el('a', { href: `${explorer}/tx/${txid}`, target: '_blank', rel: 'noopener noreferrer' }, label || addrNode(txid, 0, 10, true));
   const poolWallet = poolWalletHolder(ctx, () => network);
   const n = (x) => Number(x).toLocaleString('en-US');
 
@@ -1428,7 +1428,7 @@ export function mount(root, ctx) {
 
   function shieldedLine() {
     const pw = poolWallet();
-    return el('div', {}, `${fmt(state.poolNote.value)} ${ticker()} shielded in `, txLink(state.shield.revealTxid), pw ? ` to your pool address ${pw.addressString.slice(0, 16)}…` : '', '. The pool picks it up after a few confirmations.');
+    return el('div', {}, `${fmt(state.poolNote.value)} ${ticker()} shielded in `, txLink(state.shield.revealTxid), pw ? ' to your pool address ' : '', pw ? addrNode(pw.addressString, 0, 16) : null, '. The pool picks it up after a few confirmations.');
   }
 
   function renderShield(ph) {
@@ -1690,7 +1690,7 @@ export function mountMainnet(root, ctx) {
   const { tacit } = ctx;
   const log = ctx.log || (() => {});
   const explorer = tacit.NET?.explorer || 'https://mempool.space';
-  const txLink = (txid, label) => el('a', { href: `${explorer}/tx/${txid}`, target: '_blank', rel: 'noopener noreferrer' }, label || `${txid.slice(0, 10)}…`);
+  const txLink = (txid, label) => el('a', { href: `${explorer}/tx/${txid}`, target: '_blank', rel: 'noopener noreferrer' }, label || addrNode(txid, 0, 10, true));
   const poolWallet = poolWalletHolder(ctx, () => 'mainnet');
   let sel = livePoolAssets()[0] || MAINNET_POOL_ASSETS[0];
   const asset = () => sel.id;
@@ -1813,7 +1813,7 @@ export function mountMainnet(root, ctx) {
         throw new Error(`The relay’s fee is ${fmt(e.feeMoved)} ${sel.ticker}. Nothing was sent. Press again to pay with it.`);
       });
     if (r.wait) { pending.pay = { ...r }; return; }
-    lastPay = { txid: r.revealTxid, to: to.slice(0, 16) + '…', value: value.toString(), relayed: r.relayed };
+    lastPay = { txid: r.revealTxid, to, value: value.toString(), relayed: r.relayed };
     toField.value = ''; payAmtField.value = '';
     ctx.track?.(r.revealTxid, `Paid ${fmt(value)} private ${sel.ticker}`);
     log(`Paid ${fmt(value)} ${sel.ticker} privately.`);
@@ -1894,7 +1894,7 @@ export function mountMainnet(root, ctx) {
     items.push(errLine('shield'));
 
     items.push(el('p', { class: 'eyebrow sub-h' }, 'Pay privately'));
-    if (lastPay) items.push(el('div', {}, `Paid ${fmt(lastPay.value)} ${sel.ticker} to ${lastPay.to} in `, txLink(lastPay.txid), lastPay.relayed ? ' (relayed).' : ' (self-funded).'));
+    if (lastPay) items.push(el('div', {}, `Paid ${fmt(lastPay.value)} ${sel.ticker} to `, addrNode(lastPay.to, 0, 16), ' in ', txLink(lastPay.txid), lastPay.relayed ? ' (relayed).' : ' (self-funded).'));
     if (pending.pay) items.push(waitBoxFor('pay', pending.pay, doPay));
     else items.push(
       el('div', { class: 'field' }, el('label', { for: 'mn-pay-to' }, 'To: a Tacit address (tacit1…) or pool address (bp1…)'), toField),

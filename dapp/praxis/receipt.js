@@ -178,7 +178,8 @@ export const label = (s) => (isAddress(s) ? `${String(s).slice(0, 6)}…${String
 // a name wrapped in <> is the command's placeholder left unchanged, which is no name at all
 export const isPlaceholder = (s) => /^<[^>]*>$/.test(String(s ?? '').trim());
 export const hasName = (r) => { const n = String(r?.name ?? '').trim(); return n !== '' && !isPlaceholder(n); };
-export const nameOf = (r) => label(isProver(r) && isAddress(r.handle) ? r.handle : hasName(r) ? r.name : isAddress(r?.handle) ? r.handle : 'Anonymous');
+export const nameValue = (r) => (isProver(r) && isAddress(r.handle) ? r.handle : hasName(r) ? r.name : isAddress(r?.handle) ? r.handle : 'Anonymous');
+export const nameOf = (r) => label(nameValue(r));
 
 export function ago(at, now = Date.now()) {
   const t = new Date(at).getTime();

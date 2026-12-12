@@ -4,6 +4,7 @@ import { bodyType } from '/rpc-body.js';
 import { esploraGet } from '/esplora-route.js';
 import { isAddr, norm, shortAddr, tokenHash, parseTokenHash, readToken, tokenRoute, safeSymbol } from '/bridge/token-pick.js?cb=72a4ae9a';
 import { floorFromBlocks, priorityRate } from '/fee-floor.js?cb=5d6104ed';
+import { addrFlat } from '/address-view.js?cb=58dd4914';
 { const fq = document.getElementById('fq-lim'); if (fq) fq.textContent = limitsSaid(); }
 // The tile's picker is the assets this page explains. A token the front page met and kept (dapp/bridge/runtime.js) is not one of them, but a crossing
 // of it reads by its name, in its mark, with its steps and the limit it started under, not as TAC (the tracker's fallback).
@@ -290,7 +291,7 @@ function wireTokenPicker() {
         tokenSprite(tk);
         const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'), u = document.createElementNS(ns, 'use');
         svg.setAttribute('class', 'tk'); svg.setAttribute('aria-hidden', 'true'); u.setAttribute('href', `#${runtimeIcon(addr)}`); svg.append(u);
-        const small = document.createElement('small'); small.textContent = shortAddr(addr);
+        const small = document.createElement('small'); small.innerHTML = addrFlat(addr);
         b.append(svg, document.createTextNode(`${tk.ticker} `), small);
         b.addEventListener('click', () => { input.value = addr; use(tk); });
         li.append(b); mine.append(li);
@@ -439,7 +440,7 @@ function mineSay(text, front = false) {
   el.hidden = !text;
   el.innerHTML = text ? `${esc(text)}${front ? ` <a href="${esc(typeof front === 'string' ? front : '/#bridge')}">Do it on the front page →</a>` : ''}` : '';
 }
-const loadMover = () => (MVP ||= import('/bridge/mover.js?cb=ea96acc3').then((m) => {
+const loadMover = () => (MVP ||= import('/bridge/mover.js?cb=503e66b4').then((m) => {
   const b = $('#mine-mv');
   MV = m.mountMover({ repaint: () => { readMine.sig = null; readMine(); }, say: mineSay,
     onState: (on) => { if (b) { b.setAttribute('aria-pressed', String(on)); b.textContent = on ? 'Moving them on here' : 'Move them on here'; } } });

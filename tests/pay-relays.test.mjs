@@ -23,6 +23,8 @@ const E18 = 10n ** 18n;
 const word = (x) => BigInt(x).toString(16).padStart(64, '0');
 const ME = '0x' + 'ab'.repeat(20), OTHER = '0x' + 'cd'.repeat(20);
 const RELAY1 = '0x' + '11'.repeat(20), RELAY2 = '0x' + '22'.repeat(20), RELAY3 = '0x' + '33'.repeat(20);
+// the text a reader finds in the page: an address is short on screen (address-view.js) but whole in the markup
+const plain = (h) => h.replace(/<[^>]*>/g, '');
 const encodeRelay = (e) => '0x' + word(BigInt(e.relayer)) + word(e.chainId ?? 1) + word(e.pos ?? 0) + word(BigInt(e.owner)) + word(e.exitAt ?? 0) + word(e.stake);
 const encodeString = (s) => { const b = Buffer.from(s).toString('hex'); return '0x' + word(32) + word(b.length / 2) + b.padEnd(Math.ceil(b.length / 64) * 64, '0'); };
 
@@ -82,8 +84,9 @@ const base = (over = {}) => [
 await check('the roster: each listed relay with its host, stake and state, and what it takes to list one', async () => {
   const p = await page({ entries: base({ exitAt: 2_000_000_000 + 3600 }) });
   const t = p.els['#pay-box'].innerHTML;
-  assert.match(t, /0x1111…1111/); assert.match(t, /1,000 TAC · leaving, ready/); assert.match(t, /0x2222…2222/); assert.match(t, /5,000 TAC · listed/);
-  assert.match(t, /0x3333…3333[\s\S]*500 TAC · under the minimum: not shown to wallets/);
+  assert.match(plain(t), new RegExp(RELAY1)); assert.match(t, /1,000 TAC · leaving, ready/); assert.match(plain(t), new RegExp(RELAY2)); assert.match(t, /5,000 TAC · listed/);
+  assert.match(plain(t), new RegExp(`${RELAY3}[\\s\\S]*500 TAC · under the minimum: not shown to wallets`));
+  assert.equal((t.match(/<span class="tv" tabindex="0">/g) || []).length, 3, 'each address is shown short and whole in the page');
   assert.equal((t.match(/<img class="inv" src="data:image\/svg\+xml;base64,/g) || []).length, 3, 'each relay is drawn by its mark');
   assert.doesNotMatch(t, /example|https?:|onrender|\.com/, 'no host is shown');
   assert.match(t, /1,000 TAC, 7-day wait to leave/);
@@ -97,8 +100,8 @@ await check('a relay whose private route key a forwarder shows, signed by it, is
   const p = await page({ entries, forwarders: ['https://f1.test'], docs: { [addr.toLowerCase()]: doc } });
   await new Promise((r) => setTimeout(r, 30));
   const t = p.els['#pay-box'].innerHTML;
-  assert.match(t, new RegExp(`${addr.slice(0, 6)}…${addr.slice(-4)}[\\s\\S]*reached through the private route`));
-  assert.match(t, /0x2222…2222[\s\S]*no private route key: wallets cannot use it/);
+  assert.match(plain(t), new RegExp(`${addr}[\\s\\S]*reached through the private route`));
+  assert.match(plain(t), new RegExp(`${RELAY2}[\\s\\S]*no private route key: wallets cannot use it`));
 });
 await check('no wallet: a button to connect; connected, only the relays that wallet owns, each with its controls', async () => {
   const p = await page({ entries: base(), account: null });
@@ -111,7 +114,7 @@ await check('no wallet: a button to connect; connected, only the relays that wal
   assert.match(m, /data-id="1"/); assert.doesNotMatch(m, /data-id="2"/); assert.doesNotMatch(m, /data-id="3"/);
   for (const a of ['topup', 'url', 'exit']) assert.ok(m.includes(`data-act="${a}"`), a);
   p.S.address = '0x' + 'ee'.repeat(20); p.card.paint();
-  assert.match(p.els['#pay-mine'].innerHTML, /No relay is listed with 0xeeee…eeee as its owner/);
+  assert.match(plain(p.els['#pay-mine'].innerHTML), /No relay is listed with 0x(ee){20} as its owner/);
 });
 await check('adding stake approves the amount first when the allowance is short, then tops up: two sends, exactly these calls and gas', async () => {
   const p = await page({ entries: base() });
