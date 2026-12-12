@@ -2,7 +2,7 @@
 import { makeBitcoinLocker } from './fastbridge-bl.js';
 import { makeHttpCounter } from './fastbridge-http.js';
 import * as X from './adaptor-xswap.js';
-import { feeOf, noWorse, offersLineage } from './fastbridge-price.js';
+import { feeOf, noWorse, offersLineage, offersStuck } from './fastbridge-price.js';
 
 export { noWorse };
 import { bytesToHex, hexToBytes } from './vendor/tacit-deps.min.js';
@@ -236,14 +236,17 @@ export function makeFastBridgeMarket({ btc, evm, store, seed, pins = {}, policy,
   // it will pay (`maxFeeBps`, a kept want's price: `aboveWant`). Quotes are ranked by what they cost the holder: one with a take above fair or a fee
   // above its word comes after every one without, then the most paid out first.
   // `lineage`: the price a provider that screens by history asks for a note the bridge's proof cannot follow (its `lineageBps`): only such providers are asked
-  async function quoteAll(providers, amount, { timeoutMs = QUOTE_WAIT_MS, maxFeeBps = null, lineage = false } = {}) {
-    if (lineage) providers = providers.filter((p) => offersLineage(p.terms));
+  // `stuckClass`: the same, by class (its `stuckBps`, fastbridge-stuck.js): only providers that name a price for that class are asked, and the quote is
+  // judged against that class's price, so a class-priced quote is not read as keeping more than its terms say
+  async function quoteAll(providers, amount, { timeoutMs = QUOTE_WAIT_MS, maxFeeBps = null, lineage = false, stuckClass = null } = {}) {
+    if (stuckClass) providers = providers.filter((p) => offersStuck(p.terms, stuckClass));
+    else if (lineage) providers = providers.filter((p) => offersLineage(p.terms));
     const got = await Promise.all(providers.map(async (provider) => {
       try {
-        const q = await withTimeout(clientFor(provider.ref).quote(amount, lineage ? { lineage: true } : {}), timeoutMs);
+        const q = await withTimeout(clientFor(provider.ref).quote(amount, stuckClass ? { stuckClass } : lineage ? { lineage: true } : {}), timeoutMs);
         let aboveTerms = false;
         // (for one asset on both sides the fee is what is not paid out; a provider that lists no terms is judged as before)
-        try { aboveTerms = !!provider.terms && q.btcAsset === q.evmAsset && q.fee > feeOf(provider.terms, q.btcValue, { lineage: q.lineage === true }); } catch { }
+        try { aboveTerms = !!provider.terms && q.btcAsset === q.evmAsset && q.fee > feeOf(provider.terms, q.btcValue, { lineage: q.lineage === true, stuckClass: q.stuckClass || null }); } catch { }
         const aboveWant = Number.isInteger(maxFeeBps) && maxFeeBps >= 0 && q.fee * 10000n > q.btcValue * BigInt(maxFeeBps);
         return { provider, quote: { ...q, aboveTerms, aboveWant } };
       } catch (error) { return { provider, error }; }
