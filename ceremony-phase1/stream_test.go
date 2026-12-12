@@ -1,6 +1,7 @@
 package ceremony
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -94,5 +95,23 @@ func TestStreamSecretsAreFresh(t *testing.T) {
 	hb, _ := ContributeStream(f.base, b, 2)
 	if ha == hb || ha == "" {
 		t.Fatal("two contributions must differ")
+	}
+}
+
+// The streamed genesis is byte for byte gnark's NewPhase1(N).WriteTo.
+func TestGenesisIsGnarks(t *testing.T) {
+	for _, logN := range []int{1, 3, 9} {
+		p := filepath.Join(t.TempDir(), "g")
+		if err := Genesis(logN, p); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := os.ReadFile(p)
+		var want bytes.Buffer
+		if _, err := mpcsetup.NewPhase1(uint64(1) << logN).WriteTo(&want); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, want.Bytes()) {
+			t.Fatalf("2^%d: the streamed genesis differs from gnark's", logN)
+		}
 	}
 }

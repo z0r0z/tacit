@@ -218,7 +218,7 @@ func Init(dir, base string, baseIndex int, label string) (*Coordinator, error) {
 	if _, err := os.Stat(filepath.Join(dir, "state.json")); err == nil {
 		return nil, errors.New("a chain already lives in this directory")
 	}
-	if _, err := Read(base); err != nil {
+	if _, err := CheckShape(base); err != nil { // its points are checked link by link: the first upload is checked against it
 		return nil, fmt.Errorf("the base file does not read as a phase-1 accumulator: %w", err)
 	}
 	c := &Coordinator{Dir: dir}

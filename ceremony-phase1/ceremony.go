@@ -9,13 +9,16 @@ package ceremony
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 
+	curve "github.com/consensys/gnark-crypto/ecc/bls12-381"
 	mpcsetup "github.com/consensys/gnark/backend/groth16/bls12-381/mpcsetup"
 )
 
@@ -70,12 +73,83 @@ func Write(p *mpcsetup.Phase1, path string) error {
 	return os.Rename(tmp, path)
 }
 
-// Genesis writes the all-generators accumulator of the domain 2^logN, the file the first contributor builds on.
+// Genesis writes the all-generators accumulator of the domain 2^logN, the file the first contributor builds on. It is
+// written as a stream (writeGenesis): the bytes gnark's NewPhase1(N).WriteTo gives, without holding the accumulator.
 func Genesis(logN int, path string) error {
-	if logN < 1 || logN > 27 {
-		return fmt.Errorf("the domain 2^%d is out of range (1 to 27)", logN)
+	if logN < 1 || logN > maxLogN {
+		return fmt.Errorf("the domain 2^%d is out of range (1 to %d)", logN, maxLogN)
 	}
-	return Write(mpcsetup.NewPhase1(uint64(1)<<logN), path)
+	tmp := path + ".tmp"
+	f, err := os.Create(tmp)
+	if err != nil {
+		return err
+	}
+	w := bufio.NewWriterSize(f, 1<<22)
+	if err := writeGenesis(w, uint64(1)<<logN); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := w.Flush(); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// writeGenesis writes NewPhase1(n)'s serialization: three empty proofs (the point at infinity in G1 and in G2), n, [β]₂ = the G2
+// generator, then the G1 generator for every [τⁱ]₁ (i ≥ 1), [βτⁱ]₁ and [ατⁱ]₁ and the G2 generator for every [τⁱ]₂ (i ≥ 1), and no
+// challenge.
+func writeGenesis(w io.Writer, n uint64) error {
+	var inf1 curve.G1Affine
+	var inf2 curve.G2Affine
+	i1, i2 := inf1.Bytes(), inf2.Bytes()
+	_, _, g1, g2 := curve.Generators()
+	b1, b2 := g1.Bytes(), g2.Bytes()
+	for i := 0; i < 3; i++ {
+		if _, err := w.Write(i1[:]); err != nil {
+			return err
+		}
+		if _, err := w.Write(i2[:]); err != nil {
+			return err
+		}
+	}
+	var nb [8]byte
+	binary.BigEndian.PutUint64(nb[:], n)
+	w.Write(nb[:])
+	w.Write(b2[:])
+	rep := func(b []byte, k uint64) error {
+		blk := bytes.Repeat(b, 4096)
+		for k > 0 {
+			m := min(k, 4096)
+			if _, err := w.Write(blk[:int(m)*len(b)]); err != nil {
+				return err
+			}
+			k -= m
+		}
+		return nil
+	}
+	if err := rep(b1[:], 2*n-2); err != nil {
+		return err
+	}
+	if err := rep(b2[:], n-1); err != nil {
+		return err
+	}
+	if err := rep(b1[:], 2*n); err != nil {
+		return err
+	}
+	_, err := w.Write([]byte{0})
+	return err
 }
 
 // CheckGenesis rebuilds the all-generators accumulator of the file's own domain and reports an error unless the file is
@@ -85,10 +159,11 @@ func CheckGenesis(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	want, err := Hash(mpcsetup.NewPhase1(n))
-	if err != nil {
+	h := sha256.New()
+	if err := writeGenesis(h, n); err != nil {
 		return "", err
 	}
+	want := hex.EncodeToString(h.Sum(nil))
 	got, err := FileSHA256(path)
 	if err != nil {
 		return "", err
