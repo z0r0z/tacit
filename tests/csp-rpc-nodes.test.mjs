@@ -30,4 +30,12 @@ for (const page of PAGES) {
   assert.deepEqual(missing, [], `btc/index.html leaves out ${missing.join(', ')}`);
   console.log('  ok - btc/index.html: every Ethereum node host'); n++;
 }
+// the STARFISH tracker reads Ethereum through the shared list (dapp/starfish/tracker.js): every node of ETH_NODES, or the browser blocks the read of that node
+{
+  const html = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
+  const connect = (html.match(/Content-Security-Policy" content="[^"]*?connect-src([^;]*)/)?.[1] || '').split(/\s+/).filter(Boolean);
+  const missing = [...new Set(ETH_NODES.map(origin))].filter((o) => !connect.includes(o));
+  assert.deepEqual(missing, [], `starfish/index.html leaves out ${missing.join(', ')}`);
+  console.log('  ok - starfish/index.html: every Ethereum node host'); n++;
+}
 console.log(`csp-rpc-nodes: ${n} pages ok`);
