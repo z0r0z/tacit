@@ -3,7 +3,8 @@
 // PROVE with the prover account as the recipient, in one transaction. Only the visitor's own balances are read; never the prover account's.
 import { PROVER, PROVE, ZROUTER, PROVE_PER_PROOF, SLIPPAGE_BPS, transferData, balanceOfData, quoteEthToProve } from '/relay/abi.js?cb=190ea12d';
 import { UserStopped } from '/trade/wallet.js?cb=497e124b';
-import { rpc, esc, fmtUnits, parseUnits, plain, grp, short } from '/trade/util.js?cb=9c8b4133';
+import { rpc, esc, fmtUnits, parseUnits, plain, grp } from '/trade/util.js?cb=9c8b4133';
+import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 
 const SCAN = 'https://etherscan.io/';
 const QUOTE_TTL = 60e3;                                                            // a quote older than this is read again before it is sent
@@ -17,7 +18,7 @@ async function chainNow() {
   return Math.floor((Date.now() + (clock ? clock.skew : 0)) / 1000);
 }
 const proofs = (wei) => Math.floor(Number(wei) / 1e18 / PROVE_PER_PROOF);
-const link = (h) => `<a href="${SCAN}tx/${esc(h)}" target="_blank" rel="noopener noreferrer">${esc(h.slice(0, 10))}… ↗</a>`;
+const link = (h) => `<a href="${SCAN}tx/${esc(h)}" target="_blank" rel="noopener noreferrer">${addrFlat(h, 0, 10)} ↗</a>`;
 const kv = (k, v) => `<div class="kv"><span>${k}</span><b class="num">${v}</b></div>`;
 
 export function mountProve({ el, wallet, W, connect, say }) {
@@ -63,12 +64,12 @@ export function mountProve({ el, wallet, W, connect, say }) {
     $('#pv-bal').textContent = have != null ? `Balance ${fmtUnits(have, 18, 4)} ${P.mode === 'eth' ? 'ETH' : 'PROVE'}` : '';
     $('#pv-max').hidden = !(P.mode === 'prove' && b?.prove);
     const box = $('#pv-quote');
-    if (P.mode === 'prove') box.innerHTML = wei ? kv('Pays for', `about ${grp(proofs(wei), 0)} proof${proofs(wei) === 1 ? '' : 's'}`) + kv('Sent to', `the prover account, ${esc(short(PROVER, 4))}`) : '';
+    if (P.mode === 'prove') box.innerHTML = wei ? kv('Pays for', `about ${grp(proofs(wei), 0)} proof${proofs(wei) === 1 ? '' : 's'}`) + kv('Sent to', `the prover account, ${addrView(PROVER, 4)}`) : '';
     else if (!wei) box.innerHTML = '';
     else if (!q || q.loading || q.wei !== wei) box.innerHTML = kv('You get', '<span class="mute">loading…</span>');
     else if (q.err) box.innerHTML = `<p class="hint err">${esc(q.err)}</p>`;
     else box.innerHTML = kv('You get about', `${esc(fmtUnits(q.amountOut, 18, 2))} PROVE`) + kv('At least', `${esc(fmtUnits(q.amountLimit, 18, 2))} PROVE · ${Number(SLIPPAGE_BPS) / 100}% slippage guard`)
-      + kv('Pays for', `about ${grp(proofs(q.amountOut), 0)} proof${proofs(q.amountOut) === 1 ? '' : 's'}`) + kv('Sent to', `the prover account, ${esc(short(PROVER, 4))}, through zRouter`);
+      + kv('Pays for', `about ${grp(proofs(q.amountOut), 0)} proof${proofs(q.amountOut) === 1 ? '' : 's'}`) + kv('Sent to', `the prover account, ${addrView(PROVER, 4)}, through zRouter`);
     const go = $('#pv-go');
     go.disabled = false;
     if (!W.account) { go.textContent = 'Connect wallet'; return; }
