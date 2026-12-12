@@ -56,8 +56,12 @@ func TestStreamContributionVerifiesWithGnark(t *testing.T) {
 			t.Fatalf("2^%d: VerifyPhase1: %v", logN, err)
 		}
 		last, _ := Read(prevPath)
-		if _, err := Seal(last, []byte("b"), filepath.Join(dir, "srs")); err != nil {
+		sum, err := SealStream(prevPath, []byte("b"), filepath.Join(dir, "srs"), 0)
+		if err != nil {
 			t.Fatalf("2^%d: seal: %v", logN, err)
+		}
+		if gsum, err := SealInMemory(last, []byte("b"), filepath.Join(dir, "srs-gnark")); err != nil || gsum != sum {
+			t.Fatalf("2^%d: gnark's seal: %v, %s against %s", logN, err, gsum, sum)
 		}
 	}
 }

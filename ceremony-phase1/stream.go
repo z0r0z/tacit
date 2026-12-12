@@ -33,7 +33,7 @@ import (
 	mpcsetup "github.com/consensys/gnark/backend/groth16/bls12-381/mpcsetup"
 )
 
-const streamChunk = 1 << 14 // points per block of work: 768 KB of G1, 1.5 MB of G2
+var streamChunk int64 = 1 << 14 // points per block of work: 768 KB of G1, 1.5 MB of G2 (a variable for the tests)
 
 // a run of points in the file that are all scaled the same way: point k (from 0) by factor·τ'^(first+k)
 type section struct {
@@ -112,47 +112,12 @@ func ContributeStream(in, out string, workers int) (string, error) {
 			return "", err
 		}
 	}
-	var nb [8]byte
-	if _, err := io.ReadFull(r, nb[:]); err != nil || binary.BigEndian.Uint64(nb[:]) != n {
-		return "", fmt.Errorf("%w: the domain", ErrNotAccumulator)
-	}
-	w.Write(nb[:])
-	// [β]₂ is scaled by β'
-	var b2 [g2Compressed]byte
-	if _, err := io.ReadFull(r, b2[:]); err != nil {
-		return "", err
-	}
-	var beta2 curve.G2Affine
-	if err := decodeExact(b2[:], &beta2); err != nil {
-		return "", fmt.Errorf("%w: [β]₂: %v", ErrNotAccumulator, err)
-	}
-	var bb big.Int
-	beta.BigInt(&bb)
-	beta2.ScalarMultiplication(&beta2, &bb)
-	be := beta2.Bytes()
-	w.Write(be[:])
-
-	N := int64(n)
-	sections := []section{
-		{g2: false, count: 2*N - 2, first: 1},           // [τⁱ]₁, 1 ≤ i ≤ 2N-2
-		{g2: true, count: N - 1, first: 1},              // [τⁱ]₂, 1 ≤ i ≤ N-1
-		{g2: false, count: N, first: 0, factor: &beta},  // [βτⁱ]₁, 0 ≤ i ≤ N-1
-		{g2: false, count: N, first: 0, factor: &alpha}, // [ατⁱ]₁, 0 ≤ i ≤ N-1
-	}
-	if err := scaleSections(r, w, sections, &tau, workers); err != nil {
+	if err := scaleParameters(r, w, n, &tau, &alpha, &beta, workers); err != nil {
 		return "", err
 	}
 
-	// the input's challenge field (none, or the 32 bytes it carried), then the end of the file
-	l, err := r.ReadByte()
-	if err != nil || (l != 0 && l != sha256.Size) {
-		return "", fmt.Errorf("%w: the challenge field", ErrNotAccumulator)
-	}
-	if _, err := io.CopyN(io.Discard, r, int64(l)); err != nil {
-		return "", fmt.Errorf("%w: the challenge field", ErrNotAccumulator)
-	}
-	if _, err := r.ReadByte(); err != io.EOF {
-		return "", fmt.Errorf("%w: bytes after the end", ErrNotAccumulator)
+	if err := readChallengeTail(r); err != nil {
+		return "", err
 	}
 	w.WriteByte(sha256.Size)
 	w.Write(chal)
@@ -170,6 +135,61 @@ func ContributeStream(in, out string, workers int) (string, error) {
 	}
 	ok = true
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// scaleParameters reads, from r at the domain field, the commons part of a Phase1 file (u64 N, [β]₂, then [τⁱ]₁ for
+// 1 ≤ i ≤ 2N-2, [τⁱ]₂ for 1 ≤ i ≤ N-1, [βτⁱ]₁ and [ατⁱ]₁ for 0 ≤ i ≤ N-1) and writes it to w updated by τ', α', β': the update
+// of gnark's SrsCommons.update, a block of points at a time on workers goroutines. That part of a Phase1 file is laid out
+// exactly as gnark's SrsCommons serialization, so the same code serves a contribution and the seal.
+func scaleParameters(r io.Reader, w io.Writer, n uint64, tau, alpha, beta *fr.Element, workers int) error {
+	var nb [8]byte
+	if _, err := io.ReadFull(r, nb[:]); err != nil || binary.BigEndian.Uint64(nb[:]) != n {
+		return fmt.Errorf("%w: the domain", ErrNotAccumulator)
+	}
+	if _, err := w.Write(nb[:]); err != nil {
+		return err
+	}
+	// [β]₂ is scaled by β'
+	var b2 [g2Compressed]byte
+	if _, err := io.ReadFull(r, b2[:]); err != nil {
+		return fmt.Errorf("%w: the file ends early", ErrNotAccumulator)
+	}
+	var beta2 curve.G2Affine
+	if err := decodeExact(b2[:], &beta2); err != nil {
+		return fmt.Errorf("%w: [β]₂: %v", ErrNotAccumulator, err)
+	}
+	var bb big.Int
+	beta.BigInt(&bb)
+	beta2.ScalarMultiplication(&beta2, &bb)
+	bb.SetInt64(0)
+	be := beta2.Bytes()
+	if _, err := w.Write(be[:]); err != nil {
+		return err
+	}
+
+	N := int64(n)
+	sections := []section{
+		{g2: false, count: 2*N - 2, first: 1},          // [τⁱ]₁, 1 ≤ i ≤ 2N-2
+		{g2: true, count: N - 1, first: 1},             // [τⁱ]₂, 1 ≤ i ≤ N-1
+		{g2: false, count: N, first: 0, factor: beta},  // [βτⁱ]₁, 0 ≤ i ≤ N-1
+		{g2: false, count: N, first: 0, factor: alpha}, // [ατⁱ]₁, 0 ≤ i ≤ N-1
+	}
+	return scaleSections(r, w, sections, tau, workers)
+}
+
+// readChallengeTail reads a Phase1 file's challenge field (none, or the 32 bytes it carried) and requires the end of the file.
+func readChallengeTail(r *bufio.Reader) error {
+	l, err := r.ReadByte()
+	if err != nil || (l != 0 && l != sha256.Size) {
+		return fmt.Errorf("%w: the challenge field", ErrNotAccumulator)
+	}
+	if _, err := io.CopyN(io.Discard, r, int64(l)); err != nil {
+		return fmt.Errorf("%w: the challenge field", ErrNotAccumulator)
+	}
+	if _, err := r.ReadByte(); err != io.EOF {
+		return fmt.Errorf("%w: bytes after the end", ErrNotAccumulator)
+	}
+	return nil
 }
 
 // canonical decodes an UpdateProof from r and checks it re-encodes to the bytes read.

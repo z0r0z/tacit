@@ -17,7 +17,7 @@
 //	tacit-p1ceremony ban <prefix | address>                                        refuse new places from a prefix
 //	tacit-p1ceremony close --dir <dir>                                             close a chain whose coordinator is stopped
 //	tacit-p1ceremony beacon [--signature <hex>] <bitcoin-block-hash> <quicknet-round>   the sealing beacon
-//	tacit-p1ceremony seal <head-file> <beacon-hex> <out>                          seal the head with the beacon, check it and write the commons
+//	tacit-p1ceremony seal [--gnark] <head-file> <beacon-hex> <out>                seal the head with the beacon, check it and write the commons (streamed; --gnark: in memory)
 package main
 
 import (
@@ -624,21 +624,31 @@ func beacon(args []string) error {
 }
 
 func seal(args []string) error {
+	gn := len(args) == 4 && args[0] == "--gnark"
+	if gn {
+		args = args[1:]
+	}
 	if len(args) != 3 {
-		return usageErr("seal <head-file> <beacon-hex> <out>   (the beacon is from tacit-p1ceremony beacon)")
+		return usageErr("seal [--gnark] <head-file> <beacon-hex> <out>   (the beacon is from tacit-p1ceremony beacon; --gnark: gnark's own Seal and check, the head in memory, as a second opinion)")
 	}
 	b, err := hex.DecodeString(args[1])
 	if err != nil || len(b) != 32 {
 		return errors.New("the beacon is 32 bytes of hex (from tacit-p1ceremony beacon)")
 	}
-	head, err := ceremony.Read(args[0])
-	if err != nil {
+	start := time.Now()
+	var sum string
+	if gn {
+		head, err := ceremony.Read(args[0])
+		if err != nil {
+			return err
+		}
+		sum, err = ceremony.SealInMemory(head, b, args[2])
+		if err != nil {
+			return err
+		}
+	} else if sum, err = ceremony.SealStream(args[0], b, args[2], 0); err != nil {
 		return err
 	}
-	sum, err := ceremony.Seal(head, b, args[2])
-	if err != nil {
-		return err
-	}
-	fmt.Printf("%s sha256 %s\n", args[2], sum)
+	fmt.Printf("%s sha256 %s (sealed and checked in %s)\n", args[2], sum, time.Since(start).Round(time.Second))
 	return nil
 }

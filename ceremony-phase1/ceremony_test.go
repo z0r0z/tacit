@@ -142,14 +142,22 @@ func TestCeremonyEndToEnd(t *testing.T) {
 
 	// seal with a beacon: the commons check out, and the file is written once
 	out := filepath.Join(dir, "srs")
-	sum, err := Seal(prev, []byte("tacit beacon"), out)
+	headPath := filepath.Join(dir, "chain", "phase1-4")
+	sum, err := SealStream(headPath, []byte("tacit beacon"), out, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := FileSHA256(out); got != sum {
 		t.Fatalf("the seal's sha256 %s is not the file's %s", sum, got)
 	}
-	if _, err := Seal(prev, nil, filepath.Join(dir, "none")); err == nil {
+	// gnark's own Seal (in memory, seal --gnark) writes the same file
+	if gsum, err := SealInMemory(prev, []byte("tacit beacon"), filepath.Join(dir, "srs-gnark")); err != nil || gsum != sum {
+		t.Fatalf("gnark's seal: %v, %s against %s", err, gsum, sum)
+	}
+	if _, err := SealStream(headPath, nil, filepath.Join(dir, "none"), 0); err == nil {
+		t.Fatal("a seal without a beacon must be refused")
+	}
+	if _, err := SealInMemory(prev, nil, filepath.Join(dir, "none")); err == nil {
 		t.Fatal("a seal without a beacon must be refused")
 	}
 }
