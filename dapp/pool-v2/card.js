@@ -43,6 +43,18 @@ export function parseUnits(text) {
   if (u <= 0n) throw new Error('Enter an amount above zero');
   return u;
 }
+const CHAIN_NAMES = { 1: 'Ethereum', 11155111: 'Sepolia' };
+export const chainName = (id) => CHAIN_NAMES[Number(id)] ?? `chain ${id}`;
+/** Puts the wallet on pool v2's chain before it sends: asks it to switch when it is on another, and refuses when it stays there. The pool's
+ *  address on another chain is an empty address (CREATE3 gives the same address on every chain, landed or not), so ETH sent there would be
+ *  taken and never shielded. */
+export async function onPoolChain(eth, chainId) {
+  const want = BigInt(chainId);
+  const on = async () => BigInt(await eth.request({ method: 'eth_chainId' }));
+  if ((await on()) === want) return;
+  try { await eth.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x' + want.toString(16) }] }); } catch {}
+  if ((await on()) !== want) throw new Error(`Switch your wallet to ${chainName(want)}: pool v2 is on ${chainName(want)}`);
+}
 /** A chain read that would name the person's own note or transaction (the pool's `spent(nf)`, a receipt): held, never sent in the open. */
 export function namesOwn(body) {
   try {
@@ -119,7 +131,7 @@ export function mountPoolV2Card(el, host = {}) {
     relay: makeRelay({ api: config.api, chainId: Number(config.chainId) }), prove, store, ...(config.logStep ? { logStep: BigInt(config.logStep) } : {}) });
 
   card.innerHTML = `<h2 id="pv2-h">Private pool v2</h2>
-<div><div class="pv2-bal" data-pv2="balance" aria-live="polite">…</div><div>ETH in pool v2</div></div>
+<div><div class="pv2-bal" data-pv2="balance" aria-live="polite">…</div><div>${Number(config.chainId) === 1 ? '' : `${esc(chainName(config.chainId))} `}ETH in pool v2</div></div>
 <div><label for="pv2-addr">Your pool v2 address</label><textarea id="pv2-addr" readonly data-pv2="address">${esc(w.address)}</textarea>
 <div class="pv2-row"><button type="button" data-pv2="copy">Copy address</button><button type="button" data-pv2="refresh">Refresh</button><button type="button" data-pv2="further" title="A new device finds deposits up to 20 numbers past the last one it found. This looks ${WIDE_GAP} past.">Look further for deposits</button></div></div>
 <form data-pv2="shield"><label for="pv2-sa">Shield ETH from your Ethereum wallet</label><div class="pv2-row"><input id="pv2-sa" name="amount" inputmode="decimal" placeholder="0.01" autocomplete="off"><button>Shield</button></div></form>
@@ -163,8 +175,11 @@ export function mountPoolV2Card(el, host = {}) {
     const eth = host.getProvider?.();
     if (!eth) throw new Error('Connect an Ethereum wallet first');
     const [from] = await eth.request({ method: 'eth_requestAccounts' });
+    await onPoolChain(eth, config.chainId);
     const c = w.shieldCall(ETH, units, ETH_UNIT);
-    const hash = await eth.request({ method: 'eth_sendTransaction', params: [{ from, to: c.to, data: c.data, value: '0x' + c.value.toString(16) }] });
+    // the chain id again in the transaction: a wallet that checks it refuses to send if the chain changed after the check above
+    const chainId = '0x' + BigInt(config.chainId).toString(16);
+    const hash = await eth.request({ method: 'eth_sendTransaction', params: [{ from, to: c.to, data: c.data, value: '0x' + c.value.toString(16), chainId }] });
     status('Shielding…');
     await waitOwnReceipt(eth, hash);
     f.reset();
