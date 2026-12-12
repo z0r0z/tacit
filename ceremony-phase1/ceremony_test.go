@@ -82,9 +82,16 @@ func TestCeremonyEndToEnd(t *testing.T) {
 	}
 
 	// a client that pins another coordinator key does not accept the receipt
-	cl := NewClient(ClientOptions{Coordinator: srv.URL, CoordinatorKey: PinnedCoordinatorKey, Name: "dave", Workdir: t.TempDir(), Poll: 10 * time.Millisecond})
+	other := strings.Repeat("ab", 32)
+	cl := NewClient(ClientOptions{Coordinator: srv.URL, CoordinatorKey: other, Name: "dave", Workdir: t.TempDir(), Poll: 10 * time.Millisecond})
 	if _, _, err := cl.Contribute(context.Background()); err == nil || !strings.Contains(err.Error(), "not signed by the coordinator key") {
 		t.Fatalf("a receipt under another key must be refused by the client: %v", err)
+	}
+	cl.Cleanup()
+	// and a client with no key at all does not start
+	cl = NewClient(ClientOptions{Coordinator: srv.URL, Name: "erin", Workdir: t.TempDir(), Poll: 10 * time.Millisecond})
+	if _, _, err := cl.Contribute(context.Background()); err == nil || !strings.Contains(err.Error(), "no coordinator key") {
+		t.Fatalf("a client without the coordinator key must not start: %v", err)
 	}
 	cl.Cleanup()
 

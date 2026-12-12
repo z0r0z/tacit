@@ -25,6 +25,7 @@ import (
 	"os"
 	"runtime"
 	"sync"
+	"sync/atomic"
 
 	curve "github.com/consensys/gnark-crypto/ecc/bls12-381"
 	"github.com/consensys/gnark-crypto/ecc/bls12-381/fr"
@@ -221,16 +222,21 @@ type block struct {
 }
 
 // scaleSections reads each section from r a block at a time, scales the blocks on workers goroutines and writes them to w in
-// order. At most 2·workers blocks are in memory at once.
+// order. About 2·workers blocks are in memory at once.
 func scaleSections(r io.Reader, w io.Writer, secs []section, tau *fr.Element, workers int) error {
 	jobs := make(chan *block, workers)
 	order := make(chan *block, 2*workers)
+	var stop atomic.Bool // set at the first bad block: the reader stops reading and the workers stop scaling
 	var wg sync.WaitGroup
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for b := range jobs {
+				if stop.Load() {
+					b.done <- errStopped
+					continue
+				}
 				b.done <- scaleBlock(b, tau)
 			}
 		}()
@@ -241,6 +247,10 @@ func scaleSections(r io.Reader, w io.Writer, secs []section, tau *fr.Element, wo
 		defer close(jobs)
 		for _, s := range secs {
 			for start := int64(0); start < s.count; start += streamChunk {
+				if stop.Load() {
+					readErr <- nil
+					return
+				}
 				k := min(int64(streamChunk), s.count-start)
 				b := &block{sec: s, start: start, data: make([]byte, k*s.size()), done: make(chan error, 1)}
 				if _, err := io.ReadFull(r, b.data); err != nil {
@@ -257,6 +267,7 @@ func scaleSections(r io.Reader, w io.Writer, secs []section, tau *fr.Element, wo
 	for b := range order {
 		if err := <-b.done; err != nil && first == nil {
 			first = err
+			stop.Store(true)
 		}
 		if first == nil {
 			if _, err := w.Write(b.data); err != nil {
@@ -265,11 +276,13 @@ func scaleSections(r io.Reader, w io.Writer, secs []section, tau *fr.Element, wo
 		}
 	}
 	wg.Wait()
-	if err := <-readErr; err != nil {
+	if err := <-readErr; err != nil && first == nil {
 		return err
 	}
 	return first
 }
+
+var errStopped = errors.New("stopped after an earlier error")
 
 // scaleBlock scales the block's points in place: point k of the section by factor·τ'^(first+k).
 func scaleBlock(b *block, tau *fr.Element) error {

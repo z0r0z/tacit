@@ -18,15 +18,15 @@ in the machine), about 12 GB of free disk, and roughly 9 core-hours: about 2 hou
 At 2^16 a streamed contribution took 25.7 s and 57 MB on 8 cores, against 89 s and 128 MB for gnark's in-memory one; the 2^24 figures are scaled
 from that, not yet run. The streamed contribution (stream.go) writes the file gnark's would, and its tests check it with gnark's own verifier.
 
-    go run ./cmd/tacit-p1ceremony contribute --coordinator <url> --name '<your name>'
+    go run ./cmd/tacit-p1ceremony contribute --coordinator <url> --coordinator-key <key> --name '<your name>'
 
 It joins the queue, waits for its turn, downloads the head, adds fresh randomness (kept only in memory, gone when the program ends), uploads, and checks the
 coordinator's signed receipt. Save the receipt and post your contribution hash somewhere public.
 
 ## Checking
 
-    tacit-p1ceremony verify-chain <dir> <from> <to>     link by link, from the all-generators start when <from> is 0
-    tacit-p1ceremony verify <prev> <next>               one link
+    tacit-p1ceremony verify-chain [--gnark] <dir> <from> <to>   link by link, from the all-generators start when <from> is 0
+    tacit-p1ceremony verify [--gnark] <prev> <next>             one link (--gnark: gnark's own check, in memory)
 
 `verify-chain` from 0 rebuilds the all-generators accumulator and compares it with `phase1-0`, then checks every link.
 
@@ -35,7 +35,9 @@ coordinator's signed receipt. Save the receipt and post your contribution hash s
     tacit-p1ceremony init <dir> 24 "<label>"            writes phase1-0 and the coordinator's key
     tacit-p1ceremony serve <dir> <addr>                 the queue and API (put it behind HTTPS)
 
-The coordinator checks each upload against the head, so it needs about 20 GB of memory and disk for two files and the uploads.
+The coordinator checks each upload against the head streamed (vstream.go: gnark's checks, a block at a time on every core), so it needs
+little memory, and disk for the chain (about 5 GB a contribution). `verify-chain --gnark` is gnark's own check, both files in memory:
+about 30 GB at 2^24; run it on the whole chain before sealing.
 The timings default to hours (slot cap 14 h, download within 3 h, upload to start within 10 h) and are in `Config`.
 
 ## Sealing

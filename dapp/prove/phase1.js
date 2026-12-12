@@ -4,6 +4,7 @@
 // takes hours of CPU, which a browser tab cannot hold; this page says where the ceremony stands and gives the line to run.
 
 export const PHASE1_API = '';   // the coordinator's https:// address, no trailing slash
+export const PHASE1_KEY = '';   // its ed25519 public key (64 hex digits): the tool checks the receipt against it
 export const SOURCE = 'https://github.com/src-company/tacit/tree/main/ceremony-phase1';
 export const MIN_RAM_GB = 2;
 
@@ -18,15 +19,15 @@ export function cleanHead(h) {
 }
 
 // the line a contributor runs: from a checkout of the repo, so the tool is the one in the repo and not a download
-export const contributeCmd = (api) => `git clone https://github.com/src-company/tacit && cd tacit/ceremony-phase1 && go run ./cmd/tacit-p1ceremony contribute --coordinator ${api} --name '<your name>'`;
+export const contributeCmd = (api, key) => `git clone https://github.com/src-company/tacit && cd tacit/ceremony-phase1 && go run ./cmd/tacit-p1ceremony contribute --coordinator ${api} --coordinator-key ${key} --name '<your name>'`;
 
 // -> null (no coordinator yet: the card is not shown), or { state, queue, cmd (the line to run, '' when the ceremony is closed), head }
-export function phase1View({ api, head }) {
-  if (!/^https:\/\/[^/\s]+$/.test(String(api || ''))) return null;
+export function phase1View({ api, key = PHASE1_KEY, head }) {
+  if (!/^https:\/\/[^/\s]+$/.test(String(api || '')) || !/^[0-9a-f]{64}$/.test(String(key || ''))) return null;
   if (!head) return { state: 'Not reachable right now', queue: '—', cmd: '', head: null };
   const n = `${head.contributions} contribution${head.contributions === 1 ? '' : 's'}`;
   if (head.closed) return { state: `Closed · ${n}`, queue: '—', cmd: '', head: head.sha256 };
-  return { state: `Open · ${n}`, queue: String(head.queue), cmd: contributeCmd(api), head: head.sha256 };
+  return { state: `Open · ${n}`, queue: String(head.queue), cmd: contributeCmd(api, key), head: head.sha256 };
 }
 
 // tacit-prover's GET /ceremony (device-prover/src/ceremony.rs), reduced to what the card uses: an older prover answers nothing (null)

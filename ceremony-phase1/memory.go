@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// A contribution works on the whole 1 GB file in memory (measured: a peak of 3.97 GiB, 6 minutes on 56 cores) and is limited by the machine's cores. A
+// A contribution streams the file (about 5 GB at 2^24) in blocks on every core, near 100 MB of memory, and is limited by the machine's cores. A
 // machine that cannot do it does not fail quickly: it swaps, or computes for an hour, while the client keeps polling, and the line behind it waits for a turn
 // that never finishes. So the tool checks the machine before it takes a place in the line.
 //

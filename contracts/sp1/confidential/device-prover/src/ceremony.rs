@@ -92,7 +92,7 @@ pub fn blocked(enabled: bool, done: bool, miner: bool, ram: Option<u64>, disk: O
 
 fn info() -> Result<(String, u64), String> {
     let url = std::env::var("TACIT_CEREMONY_INFO").ok().filter(|u| u.starts_with("https://")).unwrap_or_else(|| INFO.into());
-    if url.is_empty() || KEY.len() != 64 { return Err("the ceremony is not open".into()) }
+    if url.is_empty() || KEY.len() != 64 || TOOLS.is_empty() { return Err("the ceremony is not open".into()) }
     let v: Value = reqwest::blocking::Client::builder().timeout(Duration::from_secs(30)).build().map_err(|e| e.to_string())?
         .get(url).send().map_err(|e| e.to_string())?.json().map_err(|e| e.to_string())?;
     if v["open"].as_bool() != Some(true) { return Err("the ceremony is not open".into()) }
@@ -133,6 +133,11 @@ fn terminate(pid: u32) {
 fn contribute(ctx: &Ctx, miner: &str, coordinator: &str) -> Result<Value, String> {
     let dir = ctx.dir.join("ceremony1");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    // a run that tacit-prover could not finish (a crash, a kill) leaves the tool's work directory with up to two 5 GB files:
+    // cleared before each run, or the disk check would fail for good
+    for e in std::fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten() {
+        if e.file_name().to_string_lossy().starts_with("tacit-p1ceremony-") && e.path().is_dir() { let _ = std::fs::remove_dir_all(e.path()); }
+    }
     set_state("fetching", None);
     let exe = tool(&dir)?;
     let log = std::fs::File::create(dir.join("log")).map_err(|e| e.to_string())?;
@@ -220,7 +225,7 @@ mod tests {
     #[test]
     fn closed_until_configured() {
         // with no window, key or release pinned yet the job never reaches a network
-        if INFO.is_empty() || KEY.is_empty() { assert_eq!(info().unwrap_err(), "the ceremony is not open"); }
+        if INFO.is_empty() || KEY.is_empty() || TOOLS.is_empty() { assert_eq!(info().unwrap_err(), "the ceremony is not open"); }
     }
     #[test]
     fn tools_pinned_per_platform() {

@@ -9,7 +9,7 @@ import { invaderSvg, gpuSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { watchPfps } from '/pfp.js?cb=2d28dd31';
 import { makeTabMiner, defaultThreads, maxThreads, GPU_LEVELS, dayShare, termsFrom } from '/prove/tabmine.js?cb=0a6eb274';
 import { HELPDESK, FETCH_CMD, cleanDesk, cleanStats, reviewView, pressTurnsOn } from '/prove/review.js?cb=23bfbd4a';
-import { PHASE1_API, cleanHead, phase1View, cleanLocal, localView } from '/prove/phase1.js?cb=ae2e5af7';
+import { PHASE1_API, PHASE1_KEY, cleanHead, phase1View, cleanLocal, localView } from '/prove/phase1.js?cb=2c2ef341';
 import { short, cells, opsText, tac, rewardWei, payPoints, payRuleText, ago, took, fresh, blockAgo, kindOf, KINDS, kindText, median, proofSpan, dayWorkText, dayTotals, standing, streak, dayOf, nodesOnline, untilDayEnds, cleanBlock, cleanProof, cleanMiner } from '/prove/chain.js?cb=57b315d8';
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 
@@ -1086,7 +1086,7 @@ loop(readSalts, 30000, 120000, () => tab.state().on);              // a miner in
     io.observe($('#review'));
   } else start();
 }
-if (PHASE1_API) loop(readPhase1, 60000, 300000);   // the setup card's head: a minute, five when the page is in the background
+if (PHASE1_API && PHASE1_KEY) loop(readPhase1, 60000, 300000);   // the setup card's head: a minute, five when the page is in the background
 // The day's checkpoint (worker/src/pool-snapshot-job.js): the tacit block, Bitcoin's height as the pool sees it, and the manifest on IPFS
 // that holds them, named on Ethereum by snapshot.tacit.wei. Anyone can rebuild every part of it from Ethereum.
 const HEX32 = /^0x[0-9a-f]{64}$/i, CID = /^b[a-z2-7]{58}$/;

@@ -17,7 +17,7 @@ import (
 
 // DefaultCommunityProxy serves the community-lane routes (a challenge to sign, and the check of the signature). The coordinator itself
 // only takes the upgrade from the proxy, with a private key, so a contributor reaches this lane through the proxy and never the coordinator.
-const DefaultCommunityProxy = "https://tacit-praxis-ceremony.onrender.com"
+const DefaultCommunityProxy = "" // none yet for phase 1: the community lane is off until a proxy serves it
 
 var (
 	communityAddressRE = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
@@ -113,6 +113,9 @@ func (c *Client) ProveCommunity(ctx context.Context) (*CommunityProof, error) {
 	proxy := strings.TrimRight(o.Proxy, "/")
 	if proxy == "" {
 		proxy = DefaultCommunityProxy
+	}
+	if proxy == "" {
+		return nil, errors.New("this ceremony has no community lane yet: leave out --community-address")
 	}
 	c.mu.Lock()
 	token := c.token

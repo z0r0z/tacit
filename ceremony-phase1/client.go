@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -20,8 +21,20 @@ import (
 	curve "github.com/consensys/gnark-crypto/ecc/bls12-381"
 )
 
-// PinnedCoordinatorKey is the live coordinator's ed25519 public key; receipts are checked against it.
-const PinnedCoordinatorKey = "c22b59ae8acf7a1c2b78c4da8cfd2a3e7a21f2d2809a4d35e3a71e0fd2052eb7"
+// PinnedCoordinatorKey is the phase-1 coordinator's ed25519 public key; receipts are checked against it. Empty until the
+// coordinator is set up: until then a contribution needs --coordinator-key (the /prove page's line carries it).
+const PinnedCoordinatorKey = ""
+
+var hexKeyRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// keyErr: a contribution is not started without the coordinator's key to check its receipt against (hours of work would end
+// in a receipt that cannot be checked).
+func keyErr(k string) error {
+	if !hexKeyRE.MatchString(k) {
+		return errors.New("no coordinator key to check the receipt against: pass --coordinator-key <64 hex digits>, as the ceremony page gives it")
+	}
+	return nil
+}
 
 // ClientOptions for a contributor.
 type ClientOptions struct {
@@ -335,6 +348,9 @@ func (c *Client) finished() {
 // Contribute: join, wait for the slot, claim it, download the head and check it, contribute with fresh randomness,
 // upload, and check the receipt. It returns the receipt and this contribution's hash.
 func (c *Client) Contribute(ctx context.Context) (*Receipt, string, error) {
+	if err := keyErr(c.o.CoordinatorKey); err != nil {
+		return nil, "", err
+	}
 	h, err := c.head(ctx)
 	if err != nil {
 		return nil, "", err
@@ -390,6 +406,9 @@ func (c *Client) Contribute(ctx context.Context) (*Receipt, string, error) {
 // UploadFile is the offline path: in is the head the contribution was made on (with contribute-file), out the
 // contribution. It joins the queue, waits for the slot, checks the head is still in, uploads out and checks the receipt.
 func (c *Client) UploadFile(ctx context.Context, in, out string) (*Receipt, error) {
+	if err := keyErr(c.o.CoordinatorKey); err != nil {
+		return nil, err
+	}
 	inSHA, err := FileSHA256(in)
 	if err != nil {
 		return nil, err
@@ -488,7 +507,7 @@ func (c *Client) upload(ctx context.Context, out, hash string, slot Slot) (*Rece
 	}
 	expires, err := time.Parse(time.RFC3339, slot.Expires)
 	if err != nil {
-		expires = time.Now().Add(2 * time.Hour)
+		expires = time.Now().Add(14 * time.Hour)
 	}
 	for attempt := 0; ; attempt++ {
 		r, again, err := c.uploadOnce(ctx, out, slot, expires)

@@ -25,6 +25,7 @@ import (
 	"os"
 	"runtime"
 	"sync"
+	"sync/atomic"
 
 	"github.com/consensys/gnark-crypto/ecc"
 	curve "github.com/consensys/gnark-crypto/ecc/bls12-381"
@@ -105,11 +106,14 @@ func VerifyStream(prev, next string, workers int) error {
 		return err
 	}
 	defer nf.Close()
-	got, err := readAt(nf, size-sha256.Size, sha256.Size)
+	got, err := readAt(nf, size-sha256.Size-1, sha256.Size+1)
 	if err != nil {
 		return err
 	}
-	if !bytes.Equal(got, challenge) {
+	if got[0] != sha256.Size {
+		return fmt.Errorf("%w: the challenge field's length is %d, not %d", ErrNotAccumulator, got[0], sha256.Size)
+	}
+	if !bytes.Equal(got[1:], challenge) {
 		return errors.New("the challenge does not match the previous contribution's hash")
 	}
 
@@ -174,15 +178,19 @@ func sameRatioStream(r io.Reader, n uint64, workers int) error {
 	alpha := rvec{g2: false, global: 2*N - 1, length: N}
 	beta := rvec{g2: false, global: 3*N - 1, length: N}
 	tau2 := rvec{g2: true, global: 0, length: N, skip: 1}
-	var x fr.Element
-	if _, err := x.SetRandom(); err != nil {
-		return err
+	// one random scalar per group, drawn independently, as gnark-crypto's SameRatioMany draws its r1 and r2: with a single
+	// scalar for both, the check collapses to a one-variable identity that vectors which are not powers of τ can satisfy
+	var x [2]fr.Element // [0] G1, [1] G2
+	for i := range x {
+		if _, err := x[i].SetRandom(); err != nil {
+			return err
+		}
 	}
 	acc := newAccum()
 	// the generators the file leaves out (element 0 of τ in each group)
 	_, _, g1, g2 := curve.Generators()
-	acc.add(false, []curve.G1Affine{g1}, nil, tau1, 0, &x)
-	acc.add(true, nil, []curve.G2Affine{g2}, tau2, 0, &x)
+	acc.add(false, []curve.G1Affine{g1}, nil, tau1, 0, &x[0])
+	acc.add(true, nil, []curve.G2Affine{g2}, tau2, 0, &x[1])
 
 	// the file's order: [τⁱ]₁ (i ≥ 1), [τⁱ]₂ (i ≥ 1), [βτⁱ]₁, [ατⁱ]₁
 	order := []rvec{tau1, tau2, beta, alpha}
@@ -190,18 +198,23 @@ func sameRatioStream(r io.Reader, n uint64, workers int) error {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var first error
+	var stop atomic.Bool // set at the first bad block: the reader stops reading and the workers stop summing
 	fail := func(err error) {
 		mu.Lock()
 		if first == nil {
 			first = err
 		}
 		mu.Unlock()
+		stop.Store(true)
 	}
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for b := range jobs {
+				if stop.Load() {
+					continue
+				}
 				if err := b.run(acc, &x); err != nil {
 					fail(err)
 				}
@@ -214,6 +227,9 @@ read:
 		in := v.length - v.skip
 		sz := int64(pointSize(v.g2))
 		for start := int64(0); start < in; start += streamChunk {
+			if stop.Load() {
+				break read
+			}
 			k := min(int64(streamChunk), in-start)
 			b := &vblock{v: v, start: v.skip + start, data: make([]byte, k*sz)}
 			if _, err := io.ReadFull(r, b.data); err != nil {
@@ -225,11 +241,11 @@ read:
 	}
 	close(jobs)
 	wg.Wait()
-	if readErr != nil {
-		return readErr
-	}
 	if first != nil {
 		return first
+	}
+	if readErr != nil {
+		return readErr
 	}
 	t1, s1, t2, s2 := acc.result()
 	if t1.IsInfinity() && s1.IsInfinity() {
@@ -253,7 +269,7 @@ type vblock struct {
 	data  []byte
 }
 
-func (b *vblock) run(acc *accum, x *fr.Element) error {
+func (b *vblock) run(acc *accum, x *[2]fr.Element) error {
 	sz := pointSize(b.v.g2)
 	cnt := len(b.data) / sz
 	if b.v.g2 {
@@ -263,7 +279,7 @@ func (b *vblock) run(acc *accum, x *fr.Element) error {
 				return fmt.Errorf("%w: a G2 point: %v", ErrNotAccumulator, err)
 			}
 		}
-		acc.add(true, nil, pts, b.v, b.start, x)
+		acc.add(true, nil, pts, b.v, b.start, &x[1])
 		return nil
 	}
 	pts := make([]curve.G1Affine, cnt)
@@ -272,7 +288,7 @@ func (b *vblock) run(acc *accum, x *fr.Element) error {
 			return fmt.Errorf("%w: a G1 point: %v", ErrNotAccumulator, err)
 		}
 	}
-	acc.add(false, pts, nil, b.v, b.start, x)
+	acc.add(false, pts, nil, b.v, b.start, &x[0])
 	return nil
 }
 

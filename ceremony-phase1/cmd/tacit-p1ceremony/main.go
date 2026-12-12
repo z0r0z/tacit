@@ -141,7 +141,7 @@ func run(args []string) error {
 }
 
 func version() string {
-	v := "tacit-ceremony"
+	v := "tacit-p1ceremony"
 	bi, ok := debug.ReadBuildInfo()
 	if !ok {
 		return v
@@ -291,11 +291,11 @@ func saveReceipt(dir string, r *ceremony.Receipt) (string, error) {
 
 func printReceipt(r *ceremony.Receipt, path, key string) {
 	b, _ := json.MarshalIndent(r, "", "  ")
-	fmt.Printf("\nYour contribution is in the Tacit Praxis ceremony as phase1-%d. The receipt is signed by the coordinator key %s\nand was checked against your own contribution hash and the head you built on. Saved to %s:\n%s\n", r.Index, key, path, b)
+	fmt.Printf("\nYour contribution is in the Tacit Praxis phase-1 ceremony as phase1-%d. The receipt is signed by the coordinator key %s\nand was checked against your own contribution hash and the head you built on. Saved to %s:\n%s\n", r.Index, key, path, b)
 	fmt.Printf(`
-next: post your attestation, e.g. as a gist or a post, and add it to ceremony-phase2/attestations/ by pull request:
+next: post your attestation somewhere public, e.g. as a gist or a post:
 
-  Tacit Praxis ceremony, contribution #%d
+  Tacit Praxis phase-1 ceremony, contribution #%d
   contribution hash: %s
   built on: %s
   tool: %s
@@ -305,8 +305,8 @@ next: post your attestation, e.g. as a gist or a post, and add it to ceremony-ph
 `, r.Index, r.ContributionHash, r.PrevFileSHA256, version())
 }
 
-// checkMachine: before a place in the line is taken, is this machine able to make a turn? Its memory (a contribution peaks near 4 GB) and its cores (a turn gives
-// 40 minutes from the claim to the start of the upload). A check that cannot be made lets the contribution go on.
+// checkMachine: before a place in the line is taken, is this machine able to make a turn? Its memory (a streamed contribution stays near 100 MB) and its
+// cores (about 9 core-hours at 2^24, inside a turn of many hours). A check that cannot be made lets the contribution go on.
 func checkMachine() error {
 	if total, avail, err := ceremony.MemoryInfo(); err != nil {
 		fmt.Println("could not read this machine's memory size; going on")
@@ -343,7 +343,7 @@ func contribute(args []string) error {
 	if err := cf.apply(o); err != nil {
 		return err
 	}
-	wd, err := os.MkdirTemp(*work, "tacit-ceremony-")
+	wd, err := os.MkdirTemp(*work, "tacit-p1ceremony-")
 	if err != nil {
 		return err
 	}
@@ -455,7 +455,7 @@ func serve(args []string) error {
 	var cfg ceremony.Config
 	fs.DurationVar(&cfg.Heartbeat, "heartbeat", 60*time.Second, "drop a place whose client has not polled for this long")
 	fs.DurationVar(&cfg.ClaimWindow, "claim-window", 3*time.Minute, "time the head of the queue has to claim its slot")
-	fs.DurationVar(&cfg.SlotCap, "slot-cap", 2*time.Hour, "time a claimed slot may last")
+	fs.DurationVar(&cfg.SlotCap, "slot-cap", 0, "time a claimed slot may last (0: 14h)")
 	fs.IntVar(&cfg.QueueCap, "queue-cap", 100, "places in the queue")
 	fs.IntVar(&cfg.PerIP, "per-ip", 1, "places one client address (an IPv6 /48) may hold; -1 for no limit")
 	fs.IntVar(&cfg.PerNet24, "per-24", 0, "places one network (an IPv4 /24, an IPv6 /40) may hold at once (0: no limit)")
@@ -467,9 +467,9 @@ func serve(args []string) error {
 	fs.IntVar(&cfg.CommunityEvery, "community-every", 0, "reserve every Nth newly available turn for a verified community ticket (0: disabled)")
 	fs.StringVar(&cfg.PrioritySecret, "priority-secret", "", "shared secret for the proxy's private community-verification route")
 	prioritySecretFile := fs.String("priority-secret-file", "", "read the proxy's private community-verification secret from this file")
-	fs.DurationVar(&cfg.DownloadStart, "download-start", 10*time.Minute, "from the claim, time for the head's download to start (or an offline upload)")
-	fs.DurationVar(&cfg.DownloadBy, "download-by", 75*time.Minute, "from the claim, time for the head's download to complete")
-	fs.DurationVar(&cfg.UploadStart, "upload-start", 105*time.Minute, "from the claim, time for the upload to start")
+	fs.DurationVar(&cfg.DownloadStart, "download-start", 0, "from the claim, time for the head's download to start (or an offline upload) (0: 20m)")
+	fs.DurationVar(&cfg.DownloadBy, "download-by", 0, "from the claim, time for the head's download to complete (0: 3h)")
+	fs.DurationVar(&cfg.UploadStart, "upload-start", 0, "from the claim, time for the upload to start (0: 10h)")
 	fs.IntVar(&cfg.MaxRefused, "max-refused", 2, "uploads refused as contributions before the slot passes on")
 	fs.IntVar(&cfg.FilesPerIP, "files-per-ip", 2, "concurrent file downloads per client address (the slot holder's are not limited)")
 	fs.IntVar(&cfg.FilesTotal, "files-total", 24, "concurrent file downloads in all")
@@ -480,7 +480,7 @@ func serve(args []string) error {
 		return err
 	}
 	if fs.NArg() != 2 {
-		return usageErr("serve [--heartbeat 60s] [--claim-window 3m] [--slot-cap 2h] [--queue-cap 100] [--per-ip 1] [--client-ip-header H --trusted-proxies CIDR,...] [--admin 127.0.0.1:8081] <dir> <addr>")
+		return usageErr("serve [--heartbeat 60s] [--claim-window 3m] [--slot-cap 14h] [--queue-cap 100] [--per-ip 1] [--client-ip-header H --trusted-proxies CIDR,...] [--admin 127.0.0.1:8081] <dir> <addr>")
 	}
 	if *prioritySecretFile != "" {
 		b, err := os.ReadFile(*prioritySecretFile)
