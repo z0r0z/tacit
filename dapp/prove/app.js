@@ -588,7 +588,7 @@ function addressChanged() {
   if (a) { try { localStorage.setItem(SAVED_ADDR, a); } catch {} if (!proverMining) tab.setMiner(a); }   // the tab's shares follow the address in the field (beside the prover, the prover's)
   misses = 0;
   paint();
-  paintPhase1();   // the ceremony's line carries the address as its --handle
+  if (phase1Read) paintPhase1();   // the ceremony's line carries the address as its --handle (once the head is read: before, the card stays out of sight)
   // The strip, the feed, the crowd and the GPU card mark this address: drawn again when it is another one, not on every keystroke; the
   // points service is asked once the typing pauses.
   if (markedFor !== me()) { markedFor = me(); if (blocks.length) paintChain(new Set()); paintFeed(); paintCrowd(); paintGpu(); }
@@ -690,9 +690,9 @@ $('#review-copy').addEventListener('click', async () => {
 });
 // The phase-1 setup card (phase1.js): the ceremony's head, and the line that contributes. Out of sight until PHASE1_API names a coordinator.
 // The line is for the visitor's kind of computer (guessed from the browser, refined where it tells the architecture), until the switch picks another.
-let phase1Head = null, phase1Cmd = '', phase1Local = null, phase1Busy = false, phase1Pay = null, phase1Copied = false;
+let phase1Head = null, phase1Cmd = '', phase1Local = null, phase1Busy = false, phase1Pay = null, phase1Copied = false, phase1Read = false;
 let phase1Plat = platformGuess(navigator.userAgent, navigator.platform), phase1Picked = false;
-navigator.userAgentData?.getHighEntropyValues?.(['architecture']).then((u) => { if (!phase1Picked) { phase1Plat = platformGuess(navigator.userAgent, navigator.platform, u.architecture); paintPhase1(); } }).catch(() => {});
+navigator.userAgentData?.getHighEntropyValues?.(['architecture']).then((u) => { if (!phase1Picked) { phase1Plat = platformGuess(navigator.userAgent, navigator.platform, u.architecture); if (phase1Read) paintPhase1(); } }).catch(() => {});
 function paintPhase1() {
   const v = phase1View({ api: PHASE1_API, head: phase1Head, plat: phase1Plat, handle: addr() || '' });
   $('#phase1').hidden = !v;
@@ -712,7 +712,7 @@ function paintPhase1() {
 }
 async function readPhase1() {
   const [h, l, p] = await Promise.all([get(`${PHASE1_API}/api/head`, 8000), health?.ok ? get(`${LOCAL}/ceremony`, 2500) : null, get(`${POINTS}/ceremony`, 8000)]);
-  phase1Head = cleanHead(h); phase1Local = cleanLocal(l); phase1Pay = payView(p); paintPhase1();
+  phase1Head = cleanHead(h); phase1Local = cleanLocal(l); phase1Pay = payView(p); phase1Read = true; paintPhase1();
 }
 for (const b of $('#phase1-os').querySelectorAll('[data-p1]')) b.addEventListener('click', () => { phase1Plat = b.dataset.p1; phase1Picked = true; paintPhase1(); });
 function phase1Say(t) { const el = $('#phase1-say'); el.textContent = t || ''; el.hidden = !t; }
