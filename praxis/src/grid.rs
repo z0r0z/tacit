@@ -268,18 +268,18 @@ pub fn combine<F: PrimeField, P: Bilinear<F>>(q: &Qap<F>, ext: &Ext<F>, grid: &G
     let x = cancellation(ext, grid, phi, &wf, &u, &v)?;
     let legs = grid.legs();
     let xi_cell = |k1: usize, leg: &Leg| match grid.cell(k1, leg).0 { CopyId::U(k) => u[k], CopyId::V(j) => v[2 * j] };
-    // sums in G1
-    let fk: Vec<[P::G1; 2]> = ct.f.iter().map(|row| {
-        let mut acc = [P::G1::zero(), P::G1::zero()];
-        for (i, e) in row.iter().enumerate() { if w[i] { acc[0] = acc[0].add(e[0]); acc[1] = acc[1].add(e[1]); } }
-        acc
-    }).collect();
+    // sums in G1, a row to a thread
+    let fk: Vec<[P::G1; 2]> = par_map(&ct.f, |row| subset_sum(row, w));
     let (fk0, fk1): (Vec<P::G1>, Vec<P::G1>) = fk.iter().map(|e| (e[0], e[1])).unzip();
     let fleg: Vec<[P::G1; 2]> = legs.iter().map(|l| {
         let xi: Vec<F> = (0..grid.k1).map(|k1| xi_cell(k1, l)).collect();
         [P::G1::msm(&fk0, &xi), P::G1::msm(&fk1, &xi)]
     }).collect();
-    let yw = ct.ycol.iter().zip(w).filter(|(_, b)| **b).fold(P::G1::zero(), |a, (e, _)| a.add(*e));
+    let per = ct.ycol.len().div_ceil(threads()).max(1);
+    let parts: Vec<(usize, &[P::G1])> = ct.ycol.chunks(per).enumerate().collect();
+    let yw = par_map(&parts, |&(c, part)| {
+        part.iter().enumerate().filter(|(i, _)| w[c * per + i]).fold(P::G1::zero(), |a, (_, e)| a.add(*e))
+    }).into_iter().fold(P::G1::zero(), |a, e| a.add(e));
     let (dq, dr) = grid.deltas(q);
     // chunk j of a polynomial: its coefficients of X^{j Delta} to X^{(j+1) Delta - 1}, summed against the powers k < Delta
     let chunk_msm = |coeffs: &[F], j: usize| {
@@ -299,9 +299,9 @@ pub fn combine<F: PrimeField, P: Bilinear<F>>(q: &Qap<F>, ext: &Ext<F>, grid: &G
     let cells: Vec<(usize, usize, F)> = (0..grid.k1).flat_map(|k1| legs.iter().enumerate().map(move |(li, l)| (k1, li, l))).map(|(k1, li, l)| (k1, li, xi_cell(k1, l))).collect();
     let comb = |h: &Vec<Vec<[P::G2; 2]>>, bquo: &Vec<Vec<Vec<P::G2>>>, brem: &Vec<Vec<Vec<P::G2>>>, btie: &Vec<(usize, i8, Vec<P::G2>)>, s: &Vec<P::G2>| -> (P::GT, P::GT) {
         let (mut pa, mut pb): (Vec<P::G1>, Vec<P::G2>) = (vec![], vec![]);
-        for (li, _) in legs.iter().enumerate() {
-            let mut hw = [P::G2::zero(), P::G2::zero()];
-            for (j, e) in h[li].iter().enumerate() { if w[j] { hw[0] = hw[0].add(e[0]); hw[1] = hw[1].add(e[1]); } }
+        // a leg to a thread
+        let hws: Vec<[P::G2; 2]> = par_map(&h[..legs.len()], |row| subset_sum(row, w));
+        for (li, hw) in hws.into_iter().enumerate() {
             pa.push(fleg[li][0]); pb.push(hw[0]); pa.push(fleg[li][1]); pb.push(hw[1]);
         }
         let oth: Vec<P::G2> = (0..grid.jq).map(|j| {
@@ -328,3 +328,25 @@ pub fn combine<F: PrimeField, P: Bilinear<F>>(q: &Qap<F>, ext: &Ext<F>, grid: &G
     Some(Combined { lam, psi, alam, apsi, xi_key })
 }
 #[allow(unused)] fn _u<F: PrimeField>(p: &Poly<F>) -> usize { p.coeffs().len() }
+
+fn threads() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get())
+}
+
+/// `f` over `items` on every core, in order
+fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    if items.is_empty() { return Vec::new(); }
+    let per = items.len().div_ceil(threads());
+    let f = &f;
+    std::thread::scope(|s| {
+        let hs: Vec<_> = items.chunks(per).map(|c| s.spawn(move || c.iter().map(f).collect::<Vec<R>>())).collect();
+        hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
+    })
+}
+
+/// the sums of a row's pairs over the unknowns the witness sets
+fn subset_sum<F: PrimeField, G: Encoding<F>>(row: &[[G; 2]], w: &[bool]) -> [G; 2] {
+    let mut acc = [G::zero(), G::zero()];
+    for (i, e) in row.iter().enumerate() { if w[i] { acc[0] = acc[0].add(e[0]); acc[1] = acc[1].add(e[1]); } }
+    acc
+}

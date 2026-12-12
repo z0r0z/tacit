@@ -57,6 +57,42 @@ pub fn baby_steps(n: usize, g: u64) -> u64 {
 #[repr(C, packed)]
 struct Entry { fp: u64, j: u32 }
 
+/// Sorted runs into one table sorted by fingerprint, merged in parallel: thread t takes the fingerprints in the t-th slice
+/// of the u64 range from every run and sorts them, and the slices are laid end to end. Also an index of where each value
+/// of the top `bits` bits starts (about one entry a bucket, at most 2^24 buckets: 64 MB at Table 4), so a lookup searches
+/// a bucket and not the whole table. Returns the table, the index (one more than the buckets) and the shift to a bucket.
+fn merge_runs(runs: Vec<Vec<Entry>>, threads: usize, m: u64) -> (Vec<Entry>, Vec<u32>, u32) {
+    let bound = |t: usize| -> Option<u64> { if t >= threads { None } else { Some(((t as u128) << 64).div_euclid(threads as u128) as u64) } };
+    let cut = |r: &[Entry], b: Option<u64>| b.map_or(r.len(), |b| r.partition_point(|e| { let f = e.fp; f < b }));
+    let runs = &runs;
+    let slices: Vec<Vec<Entry>> = std::thread::scope(|sc| {
+        let hs: Vec<_> = (0..threads).map(|t| sc.spawn(move || {
+            let mut v: Vec<Entry> = Vec::new();
+            for r in runs { v.extend_from_slice(&r[cut(r, bound(t))..cut(r, bound(t + 1))]); }
+            v.sort_unstable_by_key(|e| { let fp = e.fp; fp });
+            v
+        })).collect();
+        hs.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let total: usize = slices.iter().map(Vec::len).sum();
+    let mut table = Vec::with_capacity(total);
+    for v in slices { table.extend_from_slice(&v); }
+    let bits = (63 - m.max(2).leading_zeros()).clamp(1, 24);
+    let shift = 64 - bits;
+    let buckets = 1usize << bits;
+    let per = buckets.div_ceil(threads);
+    let t = &table;
+    let mut index: Vec<u32> = std::thread::scope(|sc| {
+        let hs: Vec<_> = (0..threads).map(|k| sc.spawn(move || {
+            ((k * per).min(buckets)..((k + 1) * per).min(buckets))
+                .map(|b| t.partition_point(|e| { let f = e.fp; (f >> shift) < b as u64 }) as u32).collect::<Vec<u32>>()
+        })).collect();
+        hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
+    });
+    index.push(total as u32);
+    (table, index, shift)
+}
+
 /// The scalable search: a sorted table of (class fingerprint, j) for j < m (12 bytes an entry), and giant steps in blocks of
 /// growing |i| split across `threads`; each thread reaches its first point with one scalar multiplication and then steps by
 /// adding. A fingerprint match yields the candidates +-j, each confirmed in full, so a false match costs one check.
@@ -68,9 +104,9 @@ pub fn bsgs_par<F: PrimeField, G: Encoding<F> + Send + Sync>(base: G, target: G,
     let threads = threads.max(1);
     let m = m.unwrap_or_else(|| ((bound as f64).sqrt() as u64).max(1) + 1).min(u32::MAX as u64);
     let m = (m as u128).min(bound + 1) as u64;
-    // baby steps j * base, j < m, built in parallel slices
+    // baby steps j * base, j < m, built and sorted in parallel slices
     let per = m.div_ceil(threads as u64);
-    let mut table: Vec<Entry> = std::thread::scope(|sc| {
+    let runs: Vec<Vec<Entry>> = std::thread::scope(|sc| {
         let hs: Vec<_> = (0..threads as u64).map(|k| sc.spawn(move || {
             let (lo, hi) = (k * per, ((k + 1) * per).min(m));
             let mut v = Vec::with_capacity(hi.saturating_sub(lo) as usize);
@@ -78,20 +114,24 @@ pub fn bsgs_par<F: PrimeField, G: Encoding<F> + Send + Sync>(base: G, target: G,
             let mut cur = base.mul(F::from(lo));
             for j in lo..hi { v.push(Entry { fp: cur.class_fp(), j: j as u32 }); cur = cur.add(base); }
             steps.fetch_add(hi - lo, Ordering::Relaxed);
+            v.sort_unstable_by_key(|e| { let fp = e.fp; fp });
             v
         })).collect();
-        hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
+        hs.into_iter().map(|h| h.join().unwrap()).collect()
     });
-    table.sort_unstable_by_key(|e| { let fp = e.fp; fp });
-    let table = &table;
+    let (table, index, shift) = merge_runs(runs, threads, m);
+    let (table, index) = (&table, &index);
     let stride = 2 * m - 1;
     let giant = base.mul(F::from(stride));
     let imax = (bound / stride as u128 + 1).min(u64::MAX as u128 - 1) as u64;
     let check = |t: i128| t.unsigned_abs() <= bound && base.mul(fx(t)) == target;
+    // the entries of one fingerprint: its bucket by the top bits, then a search within it
     let lookup = |fp: u64| -> &[Entry] {
-        let a = table.partition_point(|e| { let f = e.fp; f < fp });
-        let b = a + table[a..].partition_point(|e| { let f = e.fp; f == fp });
-        &table[a..b]
+        let k = (fp >> shift) as usize;
+        let s = &table[index[k] as usize..index[k + 1] as usize];
+        let a = s.partition_point(|e| { let f = e.fp; f < fp });
+        let b = a + s[a..].partition_point(|e| { let f = e.fp; f == fp });
+        &s[a..b]
     };
     let mut lo = 0u64;
     let mut block = (threads as u64) * 4096;

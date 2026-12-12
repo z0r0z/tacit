@@ -5,8 +5,8 @@ use ark_ec::{pairing::{Pairing, PairingOutput}, scalar_mul::{variable_base::Vari
 use ark_ff::{PrimeField, Zero};
 
 pub trait Bilinear<F: PrimeField> {
-    type G1: Encoding<F>;
-    type G2: Encoding<F>;
+    type G1: Encoding<F> + Send + Sync;
+    type G2: Encoding<F> + Send + Sync;
     type GT: Encoding<F> + Send + Sync;
     fn pair(a: Self::G1, b: Self::G2) -> Self::GT;
     /// sum_i e(a_i, b_i) (a group overrides this with one shared final exponentiation)
