@@ -1,5 +1,19 @@
 # Fast bridge liquidity provider
 
+## Stuck TAC loop
+
+`FB_LP_STUCK_LOOP=off|dry|on` controls the optional Bitcoin order-book recovery loop. It is off when unset. Enabling it requires a positive `stuckLoop.floorUnit` and `stuckLoop.maxBuyUnit` (each set explicitly) plus an HTTPS `bookBase`; invalid settings stop startup. Begin with `dry`, which classifies and reports actions but neither signs nor sends. `on` uses the dapp's existing signed preauth-sale, bid-fulfilment, preauth-take and bridge-home paths; a missing path or uncertain send halts rather than guessing. A stale listing is cancelled hard (its note spent to the provider's own key, then the book record deleted), and a halt is cleared with `node tools/stuck-loop-reset.mjs <data dir> --yes`; see `docs/STUCK-TAC-LOOP.md`.
+
+The loop never sells a clean or unread note and never sells or lists below `floorUnit`. Long-lineage and shielded-pool-exit notes may be sold whole, subject to recovery, per-tick, daily and open-listing caps. Listings expire after `listingTtlSecs`. Proceeds are held for a qualifying clean-TAC ask at or below `maxBuyUnit`; while proceeds are held no second stuck note is sold. A bought note is classified again and quarantined if still stuck.
+
+The loop recovers TAC, so it is bound to an explicit TAC asset: a standard provider's `btcAsset`, started by the daemon itself; a pair provider's `btcAsset` is sats, so it must name `stuckLoop.tacAsset` (startup stops without it, and never falls back to sats). A standard provider cannot run the loop together with the reverse side (they share the process wallet). A bridge-home that has not finished is kept in the loop's own state and serviced every look, also after a restart, whether or not its source note is still unspent. Each sale receipt is added to the buyback budget once.
+
+A call that does not answer ends the look (a read) or halts the loop as an uncertain send (a send) after `withDeadlines` in `lib/stuck-wire.mjs`; a sale waiting for its payment does not stop bridging or cancelling, is reported after `listingTtlSecs`, and stops holding new sells after `saleTimeoutSecs` (it is still booked if paid later). A listing is priced rounded up, so a sale at its price is never under the floor.
+
+Clean Bitcoin TAC is not counted as Ethereum inventory. It becomes lendable only after the existing bridge-home routine reports a successful pool mint. Every external action is journalled before it is sent, and an uncertain reply or under-floor fill halts the loop for operator review.
+
+After posting a watchtower-bid fulfilment or preauth listing, the daemon waits until the note outpoint is spent and a confirmed payout of exactly the planned sats reaches its own script. Only then may those proceeds fund a buyback. Set `bookBase` to the same Tacit service the trade page uses; no private key is sent to it. Which of its own notes are stuck is what the regular bridge's own preflight (the one bridge-home runs, `dapp/bridge-in.js` `checkNote`) says about each: the loop has no trace of its own, and it never looks at an incoming lock's note, so the provider's `anyTac` ad is unchanged.
+
 One process that sells TAC in the pool for TAC on Bitcoin, one swap at a time, without holding anyone's funds: it answers
 quotes, checks each user's Bitcoin lock against the chain, locks a pool note of the same amount under the user's claim,
 and takes the Bitcoin once the user's claim shows it the secret. The protocol is in [docs/FAST-BRIDGE.md](../docs/FAST-BRIDGE.md).
@@ -458,4 +472,5 @@ for multiple wallets. No transaction is signed or sent by the inventory tool.
 
 The daemon takes any TAC the note validator accepts, a note made by an exit from the Bitcoin shielded pool included, and says so in its terms
 and ad (`anyTac: true`), so bridgers send it such notes. That TAC cannot be bridged home afterwards, only traded on Bitcoin. The daemon has no
-option to refuse it; a provider run from the page's "Provide liquidity" panel has one.
+option to refuse it; a provider run from the page's "Provide liquidity" panel has one. The optional stuck loop (`FB_LP_STUCK_LOOP`) does not change this: it
+looks only at notes the provider already holds, after it has taken them, and sells for sats the ones the regular bridge will not take home.
