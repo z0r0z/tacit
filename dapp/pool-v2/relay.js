@@ -4,7 +4,7 @@
 // so the relayer sees a forwarder, not the person. With no route loaded nothing is sent.
 //
 //   GET  /pool-v2/relay/info?chain=<id>                 -> { relayer, pools: [...] }
-//   POST /pool-v2/relay/quote  { chainId, to, asset }   -> { relayer, fee, until }        fee in the asset's units
+//   POST /pool-v2/relay/quote  { chainId, to, asset }   -> { relayer, fee, fees, until }  fee in the asset's units; fees by notes out (0, 1, 2)
 //   POST /pool-v2/relay/submit { chainId, to, data }    -> { id, state }                  data: the call (transact / run / lock / redeem)
 //   GET  /pool-v2/relay/status?chain=<id>&id=<id>       -> { id, state, txHash?, error? }   state: queued, signed, sent, landed, failed, refused
 // The server side: worker/src/pool-v2-relay.js (checks, shared), worker/src/index.js (takes spends), fulfiller/pool-v2-relay.mjs (sends).

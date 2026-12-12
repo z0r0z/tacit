@@ -14,6 +14,7 @@ import { createPoolV2Wallet } from '../dapp/pool-v2/wallet.js';
 import { makeRelay } from '../dapp/pool-v2/relay.js';
 import { makeProver } from '../dapp/pool-v2/spend.js';
 import { startPool, startRelay, missing, WASM, ZKEY, UNIT } from './pool-v2-anvil.mjs';
+import { gasOf, limitOf } from '../worker/src/pool-v2-relay.js';
 
 if (missing().length) { console.log(`skip: ${missing().join(', ')} missing (see the header for the build steps)`); process.exit(0); }
 const ETH = 1n;
@@ -46,6 +47,7 @@ const relayerStart = await balanceOf(R.relayer);
 let paidGas = 0n, earned = 0n;
 async function account(st, fee) {
   const r = await receipt(st.txHash);
+  assert.ok(BigInt(r.gasUsed) * BigInt(r.effectiveGasPrice) <= fee * UNIT, 'a spend\'s gas never costs the relayer more than its fee');
   paidGas += BigInt(r.gasUsed) * BigInt(r.effectiveGasPrice);
   earned += fee * UNIT;
   return r;
@@ -59,7 +61,9 @@ async function account(st, fee) {
   const [qs, q] = await call('POST', '/pool-v2/relay/quote', { chainId: chain, to: pool, asset: '1' });
   assert.equal(qs, 200); assert.equal(q.relayer, R.relayer); assert.ok(BigInt(q.fee) > 0n);
   const terms = R.sender.terms();
-  assert.equal(BigInt(q.fee), (1_150_000n * BigInt(terms.gasPriceWei) * 12_500n + UNIT * 10_000n - 1n) / (UNIT * 10_000n), 'the fee is the pool gas at the quoted price, with 25% margin, rounded up');
+  const want = (k) => (limitOf(gasOf(terms, 'pool', k)) * BigInt(terms.gasPriceWei) * 12_500n + UNIT * 10_000n - 1n) / (UNIT * 10_000n);
+  assert.equal(BigInt(q.fee), want(2), 'the fee is a two-note pool spend\'s gas limit at the quoted price, with 25% margin, rounded up');
+  assert.deepEqual(q.fees, [0, 1, 2].map((k) => String(want(k))), 'and one for each shape');
   assert.equal((await call('POST', '/pool-v2/relay/quote', { chainId: chain, to: accounts[5], asset: '1' }))[0], 400);
   assert.equal((await call('POST', '/pool-v2/relay/quote', { chainId: chain, to: pool, asset: '2' }))[0], 400);
   assert.equal((await call('POST', '/pool-v2/relay/submit', { chainId: '1', to: pool, data: '0x00' }))[0], 503, 'no relayer on mainnet here');

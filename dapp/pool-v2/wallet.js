@@ -13,7 +13,8 @@
 //
 // A quote is checked before anything is proven: the relayer it names (one of `relayers`, when the page pins them), its chain and time, and its
 // fee, which may not pass a ceiling the wallet works out from its own read of the chain (feeCeilingWei; for another asset, `maxFee` must be
-// given). Then `confirm({ fee, relayer, asset, amount, fn })`, when given, shows them to the person, and a "no" sends nothing.
+// given). The fee is the quote's for the spend's shape (`fees`, by notes out: a spend that makes no change note pays less). Then
+// `confirm({ fee, relayer, asset, amount, fn })`, when given, shows them to the person, and a "no" sends nothing.
 //
 // Every sync is checked: logs that do not follow the tree (scan.js `diverged`: a chain reorganised under the scan, a node that skipped blocks),
 // or a rebuilt root that is not the pool's own `root()` at the block the scan reached (the same with as many insertions, or a node that left
@@ -21,7 +22,7 @@
 // that names nothing of the wallet's. A node that cannot answer it for that block (one a block behind) leaves the check to the next sync.
 import { poolKeys, decodeAddress } from './keys.js';
 import { Scanner } from './scan.js';
-import { buildSpend } from './spend.js';
+import { buildSpend, shapeOf } from './spend.js';
 import { txCall, shieldCall, SEL } from './abi.js';
 import { ASSET, ETH_UNIT } from './model.js';
 import { keccak_256, bytesToHex } from '../vendor/tacit-deps.min.js';
@@ -29,8 +30,11 @@ import { keccak_256, bytesToHex } from '../vendor/tacit-deps.min.js';
 const GWEI = 10n ** 9n;
 /** The tip a relayer's quote may price gas with, at most (fulfiller/pool-v2-relay.mjs caps its own at this). */
 export const MAX_TIP_WEI = 2n * GWEI;
-/** Gas a quote may price each spend at, at most: above the relayer's own table (worker/src/pool-v2-relay.js DEFAULT_GAS). */
-export const CEILING_GAS = Object.freeze({ transact: 1_500_000n, other: 1_800_000n });
+/**
+ * The gas limit a quote may price each spend at, at most: above the relayer's own for its largest shape (worker/src/pool-v2-relay.js gasOf x
+ * 1.2: a pool spend 1.2M, a swap through the router 2.34M).
+ */
+export const CEILING_GAS = Object.freeze({ transact: 1_500_000n, other: 2_400_000n });
 /**
  * The most a quote for an ETH spend may ask, in wei, from the wallet's own read of the base fee: `gas` at four times the base fee (the
  * relayer prices at twice it, and it may rise between the two reads) plus MAX_TIP_WEI, with the relayer's quote margin (a quarter).
@@ -45,6 +49,14 @@ export function checkAddress(a) {
   if (h === h.toLowerCase() || h === h.toUpperCase()) return true;
   const k = bytesToHex(keccak_256(new TextEncoder().encode(h.toLowerCase())));
   return [...h].every((c, i) => (parseInt(k[i], 16) >= 8 ? c === c.toUpperCase() : c === c.toLowerCase()));
+}
+
+/** A quote's fees by notes out (0, 1, 2) as bigints; a quote without them asks its one fee for every shape. */
+export function quoteFees(q) {
+  const ok = (x) => /^\d{1,20}$/.test(String(x));
+  if (Array.isArray(q?.fees) && q.fees.length === 3 && q.fees.every(ok)) return q.fees.map(BigInt);
+  if (!ok(q?.fee)) throw new Error('The relayer\'s quote has no fee');
+  return [0, 1, 2].map(() => BigInt(q.fee));
 }
 
 /** A quote's fee, once the quote is checked (throws when it names another chain or relayer, has run out, or asks more than `maxFee`). */
@@ -106,7 +118,8 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
   async function spend({ asset, pay = [], exit = 0n, recipient, to = pool, fn = 'transact', caller, exitData, maxFee = null }) {
     await synced();
     const q = await relay.quote({ to, asset });
-    const fee = checkQuote(q, { chainId, relayers, maxFee: await ceiling(asset, fn, maxFee) });
+    const { fee: shaped } = shapeOf({ scanner, asset: BigInt(asset), pay, exit, fees: quoteFees(q), exclude: pending });
+    const fee = checkQuote({ ...q, fee: String(shaped) }, { chainId, relayers, maxFee: await ceiling(asset, fn, maxFee) });
     const amount = pay.reduce((a, p) => a + BigInt(p.v), 0n) + BigInt(exit);
     if (confirm && !(await confirm({ fee, relayer: q.relayer, asset: BigInt(asset), amount, fn }))) throw Object.assign(new Error('Cancelled. Nothing was sent.'), { cancelled: true });
     const { tx, inputs } = await buildSpend({

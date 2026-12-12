@@ -7,7 +7,7 @@ import { ml_kem768 } from '../dapp/vendor/tacit-pq.min.js';
 import { seal, open, prf, prf64, scalar, rhoOf, MEMO_LEN } from '../dapp/pool-v2/memo.js';
 import { poolKeys, seedFromRoot, decodeAddress, matchesShort, ADDRESS_LEN } from '../dapp/pool-v2/keys.js';
 import { Scanner, GAP, WIDE_GAP, LOG_STEP, readLogs } from '../dapp/pool-v2/scan.js';
-import { pickInputs, memoEntropy } from '../dapp/pool-v2/spend.js';
+import { pickInputs, memoEntropy, shapeOf } from '../dapp/pool-v2/spend.js';
 import {
   escrowLockExit, claimAllowed, pointAddress, MIN_CLAIM_SECS, CLAIM_SLACK_SECS, MIN_CSV, SLOW_BLOCK_SECS, LOCK_WITHIN_BLOCKS,
   ETH_FIRST_ANSWER_SECS, ETH_FIRST_MIN_SECS, ETH_FIRST_MAX_SECS, ethFirstLockExit, btcLockReasons, claimSignReasons, btcClaimReasons, btcClaimAllowed, btcRefundMinableBy,
@@ -191,6 +191,18 @@ t('scan: a deposit past the gap is found only by the wider look', () => {
   await assert.rejects(readLogs(async () => { throw new Error('rate limited'); }, P0, 1n, 10n), /rate limited/);
   n++;
 }
+
+t('fee by shape: no change note when the notes cover the spend and that fee exactly; else one more note out', () => {
+  const sc = new Scanner(A);
+  sc.apply({ kind: 'Shielded', asset: 1n, leaf: leafOf(1n, 1000n, A.depositInner(0)), index: 0n, units: 1000n, inner: A.depositInner(0), memo: empty });
+  const fees = [100n, 300n, 400n];
+  assert.deepEqual(shapeOf({ scanner: sc, asset: 1n, exit: 900n, fees }), { outs: 0, fee: 100n }, 'a withdrawal of everything');
+  assert.deepEqual(shapeOf({ scanner: sc, asset: 1n, exit: 800n, fees }), { outs: 1, fee: 300n }, 'change');
+  assert.deepEqual(shapeOf({ scanner: sc, asset: 1n, pay: [{ v: 700n }], fees }), { outs: 1, fee: 300n }, 'a payment of everything');
+  assert.deepEqual(shapeOf({ scanner: sc, asset: 1n, pay: [{ v: 600n }], fees }), { outs: 2, fee: 400n });
+  assert.deepEqual(shapeOf({ scanner: sc, asset: 1n, pay: [{ v: 1n }, { v: 1n }], fees }), { outs: 2, fee: 400n });
+  assert.deepEqual(shapeOf({ scanner: sc, asset: 1n, exit: 900n, fees, exclude: new Set([sc.notes[0].nf]) }), { outs: 1, fee: 300n }, 'a held note is not counted');
+});
 
 t('memo entropy: the same spend gives the same bytes; any change to the spend gives fresh ones', () => {
   const base = {
@@ -378,7 +390,8 @@ t('abi: the Transaction tuple and exitData layouts', () => {
 
 // a quote is checked before anything is proven: the relayer, the chain, the time and the fee against the wallet's own ceiling; then the person
 {
-  const { checkAddress, checkQuote, feeCeilingWei, CEILING_GAS, MAX_TIP_WEI, createPoolV2Wallet } = await import('../dapp/pool-v2/wallet.js');
+  const { checkAddress, checkQuote, quoteFees, feeCeilingWei, CEILING_GAS, MAX_TIP_WEI, createPoolV2Wallet } = await import('../dapp/pool-v2/wallet.js');
+  const { gasOf, limitOf, pricesOf } = await import('../worker/src/pool-v2-relay.js');
   // EIP-55's own examples; one letter's case changed fails; one case throughout has no checksum to check
   for (const a of ['0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed', '0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359', '0xdbF03B407c01E7cD3CBea99509d93f8DDDC8C6FB', '0xD1220A0cf47c7B9Be7A2E6BA89F429762e7b9aDb']) assert.ok(checkAddress(a), a);
   assert.ok(!checkAddress('0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD'));
@@ -391,11 +404,19 @@ t('abi: the Transaction tuple and exitData layouts', () => {
   assert.throws(() => checkQuote({ ...q, relayer: '0x' + '22'.repeat(20) }, { chainId: 11155111n, relayers: [R1], now: 1e12 }), /not a relayer this page knows/);
   assert.throws(() => checkQuote(q, { chainId: 1n, now: 1e12 }), /another chain/);
   assert.throws(() => checkQuote(q, { chainId: 11155111n, now: 3e12 }), /run out/);
-  // the ceiling: 1.5M gas at four base fees and a 2 gwei tip, plus a quarter. An honest quote (the relayer's 1.15M gas at twice the base
-  // fee and its tip, capped at 2 gwei, plus its quarter) is under it at any base fee; a tip of 10 gwei at a low base fee is not
-  const honest = (base, tip) => (1_150_000n * (2n * base + tip) * 12_500n) / 10_000n;
-  for (const base of [10n ** 7n, 10n ** 9n, 3n * 10n ** 10n, 5n * 10n ** 11n]) assert.ok(honest(base, MAX_TIP_WEI) < feeCeilingWei(base, CEILING_GAS.transact), String(base));
-  assert.ok(honest(10n ** 8n, 10n * 10n ** 9n) > feeCeilingWei(10n ** 8n, CEILING_GAS.transact));
+  // the ceiling: 1.5M gas (2.4M through a router) at four base fees and a 2 gwei tip, plus a quarter. An honest quote (the relayer's gas
+  // limit for the largest shape at its quote price, b x 1.125^3 + its tip capped at 2 gwei, plus its quarter) is under it at any base fee;
+  // a tip of 10 gwei at a low base fee is not
+  const honest = (kind, base, tip) => (limitOf(gasOf(null, kind, 2)) * pricesOf(base, tip).gasPriceWei * 12_500n) / 10_000n;
+  for (const base of [0n, 10n ** 7n, 10n ** 9n, 3n * 10n ** 10n, 5n * 10n ** 11n]) {
+    assert.ok(honest('pool', base, MAX_TIP_WEI) < feeCeilingWei(base, CEILING_GAS.transact), String(base));
+    for (const kind of ['escrow', 'v2Router', 'swapRouter', 'adapter']) assert.ok(honest(kind, base, MAX_TIP_WEI) < feeCeilingWei(base, CEILING_GAS.other), `${kind} ${base}`);
+  }
+  assert.ok(honest('pool', 10n ** 8n, 10n * 10n ** 9n) > feeCeilingWei(10n ** 8n, CEILING_GAS.transact));
+  // a quote's fees by shape, or its one fee for every shape
+  assert.deepEqual(quoteFees({ fee: '9', fees: ['3', '7', '9'] }), [3n, 7n, 9n]);
+  assert.deepEqual(quoteFees({ fee: '9' }), [9n, 9n, 9n]);
+  assert.deepEqual(quoteFees({ fee: '9', fees: ['3', 'x', '9'] }), [9n, 9n, 9n]);
 
   // a spend: the quote is checked and the person asked before any proof; a "no" or a bad quote proves nothing and sends nothing
   const chain = { '0x10': null };

@@ -30,6 +30,20 @@ export function pickInputs(notes, need) {
   return best ? best.pair : null;
 }
 
+/**
+ * The relayer's fee for this spend's shape, from a quote's `fees` (by notes out: 0, 1, 2): the notes it pays, and one more for change
+ * unless the notes it would spend cover the payments, the exit and that fee exactly. -> { outs, fee }.
+ */
+export function shapeOf({ scanner, asset, pay = [], exit = 0n, fees, exclude = new Set() }) {
+  const k = pay.length, sum = pay.reduce((a, p) => a + BigInt(p.v), 0n) + BigInt(exit);
+  if (k < 2) {
+    const exact = pickInputs(scanner.unspent(asset).filter((n) => !exclude.has(n.nf)), sum + fees[k]);
+    if (exact && exact.reduce((a, n) => a + n.v, 0n) === sum + fees[k]) return { outs: k, fee: fees[k] };
+  }
+  const outs = Math.min(2, k + 1);
+  return { outs, fee: fees[outs] };
+}
+
 /** One output's memo entropy (see the top of this file). `to` is the output's recipient ({ npk, scan, ek }); `exitData` bytes. */
 export const memoEntropy = (keys, { nf, slot, asset, v, to, chainId, pool, exit, fee, recipient, relayer, caller, exitData }) => prf(
   keys.spend, 'tacit-pool-v2-memo', word32(nf[0]), word32(nf[1]), Uint8Array.of(slot), word32(asset), word32(v),

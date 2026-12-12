@@ -18711,14 +18711,14 @@ async function handlePoolV2RelayInfo(url, env, cors) {
   const info = poolV2Relay.publicInfo(await poolV2Info(env, chainId));
   return jsonResponse({ chainId, enabled: poolV2RelayOn(env), ...(info || { ready: false }) }, 200, { ...cors, 'Cache-Control': 'no-store' });
 }
-// POST /pool-v2/relay/quote { chainId, to, asset }: from the sender's terms only (no chain read).
+// POST /pool-v2/relay/quote { chainId, to, asset, outs? }: from the sender's terms only (no chain read).
 async function handlePoolV2RelayQuote(req, env, cors) {
   try {
     if (!poolV2RelayOn(env)) throw new poolV2Relay.RelayError(410, 'the pool v2 relayer is off');
     const b = await poolV2Body(req, 4096);
     const info = await poolV2Info(env, poolV2Chain(b?.chainId));
     if (!info || !poolV2Relay.publicInfo(info).ready) throw new poolV2Relay.RelayError(503, 'the pool v2 relayer is not ready on that chain');
-    if (!/^0x[0-9a-fA-F]{40}$/.test(String(b.to)) || !/^\d{1,77}$/.test(String(b.asset))) throw new poolV2Relay.RelayError(400, 'a quote is { chainId, to, asset }');
+    if (!/^0x[0-9a-fA-F]{40}$/.test(String(b.to)) || !/^\d{1,77}$/.test(String(b.asset))) throw new poolV2Relay.RelayError(400, 'a quote is { chainId, to, asset, outs? }');
     return jsonResponse(poolV2Relay.quoteOf(info, b), 200, { ...cors, 'Cache-Control': 'no-store' });
   } catch (e) { return poolV2Err(e, cors); }
 }
@@ -18754,7 +18754,7 @@ async function handlePoolV2RelaySubmit(req, env, cors) {
       for (const a of job.plain) {
         if (poolV2Relay.hasCode(await poolV2Rpc(env, chainId, 'eth_getCode', [a, 'latest']))) throw new poolV2Relay.RelayError(400, 'this relayer pays ETH out only to an account without code');
       }
-      await poolV2Rpc(env, chainId, 'eth_call', [poolV2Relay.simCall(info, job, poolV2Relay.simGas(info, job.kind)), 'latest']);
+      await poolV2Rpc(env, chainId, 'eth_call', [poolV2Relay.simCall(info, job, poolV2Relay.simGas(info, job.kind, job.outs)), 'latest']);
     } catch (e) {
       if (e instanceof poolV2Relay.RelayError) { await poolV2Failed(req, env); throw e; }
       if (e.revert) { await poolV2Failed(req, env); throw new poolV2Relay.RelayError(400, `the spend would fail: ${poolV2Relay.revertReason(e)}`); }

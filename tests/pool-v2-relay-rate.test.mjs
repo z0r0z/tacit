@@ -56,16 +56,19 @@ await t('agreeing, fresh sources: txBTC fees quoted in sats at the feed\'s rate'
   // 0.03 BTC per ETH: 33.33333333 ETH per BTC, so a sat is 3,333,333,333 pool units / 1e8 = 333,333,333,300 wei
   assert.equal(info.assets['5'].weiPerUnit, '333333333300');
   assert.equal(weiPerUnitOf({ num: 3_333_333_333n, den: 100_000_000n }), 333_333_333_300n);
-  assert.equal(info.gasPriceWei, String(3n * GWEI)); // base fee doubled plus the tip
-  // 1,150,000 gas at 3 gwei with the 25 % quote margin, in sats, rounded up: 4.3125e15 wei / 333,333,333,300 wei = 12,937.5…
+  assert.equal(info.maxFeeWei, String(3n * GWEI)); // the most it signs with: the base fee doubled plus the tip
+  assert.equal(info.gasPriceWei, String((GWEI * 729n + 511n) / 512n + GWEI)); // a quote's price: three full blocks of rise, plus the tip
+  // a two-note spend: 1,000,000 gas, a 1,200,000 gas limit, at 2.423828125 gwei with the 25 % quote margin, in sats, rounded up:
+  // 3.6357421875e15 wei / 333,333,333,300 wei = 10,907.2…
   const q = quote(info, 5);
-  assert.equal(q.fee, String((1_150_000n * 3n * GWEI * 12_500n + 333_333_333_300n * 10_000n - 1n) / (333_333_333_300n * 10_000n)));
-  assert.equal(q.fee, '12938');
-  assert.equal(quote(info, 1).fee, String((1_150_000n * 3n * GWEI * 12_500n) / (10n ** 10n * 10_000n))); // ETH as before (exact here)
+  assert.equal(q.fee, String((1_200_000n * BigInt(info.gasPriceWei) * 12_500n + 333_333_333_300n * 10_000n - 1n) / (333_333_333_300n * 10_000n)));
+  assert.equal(q.fee, '10908');
+  assert.equal(quote(info, 1).fee, String((1_200_000n * BigInt(info.gasPriceWei) * 12_500n + 10n ** 14n - 1n) / (10n ** 10n * 10_000n)));
   // the API and the sender take a spend whose fee covers the gas at the rate, and refuse one under it
-  assert.equal(checkSubmit(info, { chainId: '1', to: POOL, data: spend(12_938n) }).asset, '5');
+  assert.equal(checkSubmit(info, { chainId: '1', to: POOL, data: spend(10_908n) }).asset, '5');
   const low = refusal(() => checkSubmit(info, { chainId: '1', to: POOL, data: spend(8_000n) }));
-  assert.equal(low.status, 402); assert.equal(low.needFee, '10351'); // 3.45e15 wei at cost, rounded up
+  // the gas limit at the price a fee must pay when sent (b x 1.125^2 + t = 2.265625 gwei): 2.71875e15 wei, rounded up
+  assert.equal(low.status, 402); assert.equal(low.needFee, '8157');
 });
 
 await t('one source off by more than 1 %: dropped as an outlier while the other two agree', async () => {

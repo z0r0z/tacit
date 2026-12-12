@@ -6,7 +6,8 @@
 // writes what it has (its address, contracts, gas price and fee terms) for the API to quote from. The API holds no key.
 //
 //   GET  /pool-v2/relay/info?chain=<id>                -> the sender's terms, and whether it is ready
-//   POST /pool-v2/relay/quote  { chainId, to, asset }  -> { relayer, fee, until, gas }      fee in the asset's units, for a proof made now
+//   POST /pool-v2/relay/quote  { chainId, to, asset, outs? } -> { relayer, fee, fees, until, gas }  fee in the asset's units, for a proof
+//                                                       made now with `outs` (0-2, default 2) notes out; `fees[k]` for k notes out
 //   POST /pool-v2/relay/submit { chainId, to, data }   -> { id, state }                    data: transact / run / lock / redeem calldata
 //   GET  /pool-v2/relay/status?chain=<id>&id=<id>      -> { id, state, txHash?, error? }
 //
@@ -15,6 +16,13 @@
 // the fee its gas costs now, that an ETH exit goes to an account without code, and an eth_call from the relayer's address at the fees it
 // signs with (a spend that would revert is refused, not queued). Its nullifiers are held while it is open, so a second spend of the same note
 // is refused until the first is settled; a note whose spend reverted on chain is refused for HELD_S after.
+//
+// Fees. A spend's gas is priced by its shape (the contract kind, and how many notes it makes: gasOf), with a gas limit LIMIT_BPS over it.
+// The sender's terms carry three prices per gas from the base fee b and its tip t: the quote's, b x 1.125^3 + t (three full blocks of rise);
+// the least a fee must pay per gas of its limit when the spend is checked and sent, b x 1.125^2 + t (needPriceWei); and the most it signs
+// with, 2b + t (maxFeeWei). A spend is signed with maxFeePerGas = min(maxFeeWei, its fee in wei / its gas limit) (budgetWei), so what the
+// chain takes for it, gas used x a price at most maxFeePerGas, is never more than its fee: gas used <= gas limit. A replacement at the same
+// nonce stays within the same budget; a cancel (21,000 gas) is the one cost a fee does not pay (fulfiller/pool-v2-relay.mjs).
 //
 // Shared by the API and the sender, so both check a spend the same way.
 import { keccak_256, bytesToHex } from '../../dapp/vendor/tacit-deps.min.js';
@@ -43,8 +51,27 @@ export const MAX_DATA = 16_384; // bytes of calldata: a spend with two memos and
 
 // What each contract kind takes.
 export const KIND_FN = Object.freeze({ pool: 'transact', escrow: 'lock', v2Router: 'run', swapRouter: 'run', adapter: 'redeem' });
-// Gas to price a quote with, before the proof exists (measured on anvil, section 5.3 of the design: transact 2 out 0.91M; router 1.35M).
-export const DEFAULT_GAS = Object.freeze({ pool: 1_150_000, escrow: 900_000, v2Router: 900_000, swapRouter: 1_400_000, adapter: 450_000 });
+// Gas to price a quote with, before the proof exists: each kind's spend with no notes out, and OUT_GAS more for one or two notes out (one pair
+// inserted in the tree and a memo each). Measured on anvil, section 5.3 of the design: transact 2 in 0 out 0.39M, 2 in 1 out 0.80M, 1 in 2 out
+// 0.91M; a router's swap and shield 1.35M.
+export const DEFAULT_GAS = Object.freeze({ pool: 450_000, escrow: 900_000, v2Router: 900_000, swapRouter: 1_400_000, adapter: 450_000 });
+export const OUT_GAS = Object.freeze([0, 450_000, 550_000]);
+export const LIMIT_BPS = 12_000n; // a spend's gas limit: its gas (the table's, or the sender's estimate) x 1.2
+const BPS = 10_000n;
+/** Gas a spend of `kind` with `outs` notes out is priced at. */
+export const gasOf = (info, kind, outs = 2) => Number(info?.gas?.[kind] ?? DEFAULT_GAS[kind]) + OUT_GAS[outs];
+/** The gas limit for `gas`. */
+export const limitOf = (gas) => (BigInt(gas) * LIMIT_BPS + BPS - 1n) / BPS;
+/** The three prices per gas (see the top of this file) from a base fee and a tip, in wei. */
+export const pricesOf = (baseFee, tip) => {
+  const b = BigInt(baseFee), t = BigInt(tip);
+  return { gasPriceWei: (b * 729n + 511n) / 512n + t, needPriceWei: (b * 81n + 63n) / 64n + t, maxFeeWei: 2n * b + t };
+};
+const outsOf = (v) => {
+  if (v == null) return 2;
+  if (!/^[012]$/.test(String(v))) throw new RelayError(400, 'outs is 0, 1 or 2');
+  return Number(v);
+};
 
 export class RelayError extends Error {
   constructor(status, message, extra = {}) { super(message); this.status = status; Object.assign(this, extra); }
@@ -59,30 +86,66 @@ export function kindOf(info, to) {
   return null;
 }
 
-/** Units of `asset` that `gas` costs at the sender's gas price, times `bps`/10,000, rounded up. Null for an asset it takes no fee in. */
-export function feeFor(info, asset, gas, bps) {
+/** Wei per unit of `asset` for this sender, or null for an asset it takes no fee in. */
+export function weiPerUnit(info, asset) {
   const a = info?.assets?.[String(BigInt(asset))];
-  if (!a || !(BigInt(a.weiPerUnit || 0) > 0n)) return null;
-  const wei = BigInt(gas) * BigInt(info.gasPriceWei) * BigInt(bps);
-  const per = BigInt(a.weiPerUnit) * 10_000n;
-  return (wei + per - 1n) / per;
+  return a && BigInt(a.weiPerUnit || 0) > 0n ? BigInt(a.weiPerUnit) : null;
+}
+/** Units of `asset` that `gasLimit` gas costs at `priceWei` per gas, times `bps`/10,000, rounded up. Null for an asset it takes no fee in. */
+export function feeFor(info, asset, gasLimit, bps, priceWei) {
+  const per = weiPerUnit(info, asset);
+  if (per === null) return null;
+  const wei = BigInt(gasLimit) * BigInt(priceWei) * BigInt(bps);
+  return (wei + per * BPS - 1n) / (per * BPS);
+}
+// an older sender's terms carry one price, 2b + t, for all three
+const needPrice = (info) => info.needPriceWei ?? info.gasPriceWei;
+export const maxFeeOf = (info) => info.maxFeeWei ?? info.gasPriceWei;
+
+/** The fees a spend is first signed with: maxFeePerGas = min(2b + t, budgetWei), the tip no more than that. */
+export function signFees(info, budgetWei) {
+  const cap = BigInt(maxFeeOf(info)), budget = BigInt(budgetWei), tip = BigInt(info.tip ?? 0);
+  const maxFeePerGas = cap < budget ? cap : budget;
+  return { maxFeePerGas, maxPriorityFeePerGas: tip < maxFeePerGas ? tip : maxFeePerGas };
 }
 
-/** A quote for a spend sent to `to` paying in `asset`: what the wallet binds into its proof. */
-export function quoteOf(info, { to, asset }, now = Date.now()) {
+const up8 = (x) => (BigInt(x) * 9n + 7n) / 8n; // an eighth more, rounded up (nodes take a replacement at a tenth more)
+/**
+ * What to do with a sent spend that has waited, from its last version's fees (maxFee, lastTip), the base fee and tip now, and its budget:
+ *   null                               its price still gets it in (its tip over the base fee is at least the tip now): it waits
+ *   { replace: { maxFeePerGas, maxPriorityFeePerGas } }  both an eighth or more over the last, the fee at most the budget
+ *   { cancel: { maxFeePerGas, maxPriorityFeePerGas } }   no replacement fits the budget: a 21,000-gas transfer to itself takes the nonce
+ */
+export function bumpFees({ maxFee, lastTip, baseFee, tip, budget }) {
+  const old = BigInt(maxFee), oldTip = BigInt(lastTip), b = BigInt(baseFee), t = BigInt(tip);
+  const eff = old - b < oldTip ? old - b : oldTip;
+  if (eff > 0n && eff >= t) return null;
+  const needFee = up8(old), needTip = up8(oldTip), newTip = t > needTip ? t : needTip;
+  const want = 2n * b + newTip > needFee ? 2n * b + newTip : needFee;
+  const cancel = { maxFeePerGas: want, maxPriorityFeePerGas: newTip };
+  const fee = want < BigInt(budget) ? want : BigInt(budget);
+  return fee >= needFee && fee >= newTip && fee > b ? { replace: { maxFeePerGas: fee, maxPriorityFeePerGas: newTip } } : { cancel };
+}
+
+/** A quote for a spend sent to `to` paying in `asset` with `outs` notes out: what the wallet binds into its proof. */
+export function quoteOf(info, { to, asset, outs }, now = Date.now()) {
   const kind = kindOf(info, to);
   if (!kind) throw new RelayError(400, 'not a pool v2 contract this relayer sends to');
-  const gas = Number(info.gas?.[kind] ?? DEFAULT_GAS[kind]);
-  const fee = feeFor(info, asset, gas, info.quoteMarginBps ?? 12_500);
-  if (fee === null) throw new RelayError(400, 'this relayer takes no fee in that asset');
-  return { relayer: info.address, fee: String(fee), gas, until: now + Number(info.quoteTtlMs ?? 10 * 60e3), chainId: info.chainId };
+  const k = outsOf(outs);
+  const fees = [0, 1, 2].map((o) => feeFor(info, asset, limitOf(gasOf(info, kind, o)), info.quoteMarginBps ?? 12_500, info.gasPriceWei));
+  if (fees[0] === null) throw new RelayError(400, 'this relayer takes no fee in that asset');
+  return {
+    relayer: info.address, fee: String(fees[k]), fees: fees.map(String), outs: k, gas: gasOf(info, kind, k),
+    until: now + Number(info.quoteTtlMs ?? 10 * 60e3), chainId: info.chainId,
+  };
 }
 
 /**
  * The checks the API makes before it keeps a submission (and the sender makes again before it signs): returns { id, kind, to, data, tx,
- * nfs, fee, asset }, or throws RelayError. `gas`, when given, is the estimate for this very spend (the sender's), else the quote's table.
+ * nfs, fee, asset, outs, gasLimit, budgetWei, plain }, or throws RelayError. `gasLimit`, when given, is this very spend's (the sender's
+ * estimate, x 1.2), else the table's for its shape. budgetWei: its fee in wei over its gas limit, the most it is ever signed with per gas.
  */
-export function checkSubmit(info, body, { gas = null } = {}) {
+export function checkSubmit(info, body, { gasLimit = null } = {}) {
   if (!body || typeof body !== 'object') throw new RelayError(400, 'a body is { chainId, to, data }');
   if (String(body.chainId) !== String(info.chainId)) throw new RelayError(400, 'not the chain this relayer sends on');
   const data = String(body.data || '');
@@ -105,13 +168,19 @@ export function checkSubmit(info, body, { gas = null } = {}) {
     if (!venue) throw new RelayError(400, 'a swap names its venue in the canonical encoding');
     if (!(info.venues || []).some((v) => lower(v) === venue)) throw new RelayError(400, 'this relayer sends swaps only to the venues it lists');
   }
-  const need = feeFor(info, tx.asset, gas ?? Number(info.gas?.[kind] ?? DEFAULT_GAS[kind]), info.acceptMarginBps ?? 10_000);
+  const outs = tx.out.filter((x) => x !== 0n).length;
+  const limit = BigInt(gasLimit ?? limitOf(gasOf(info, kind, outs)));
+  const need = feeFor(info, tx.asset, limit, info.acceptMarginBps ?? 10_000, needPrice(info));
   if (need === null) throw new RelayError(400, 'this relayer takes no fee in that asset');
   if (tx.fee < need) throw new RelayError(402, 'the fee no longer covers the gas: quote again and prove again', { needFee: String(need) });
+  const budgetWei = (BigInt(tx.fee) * weiPerUnit(info, tx.asset)) / limit;
   // an ETH exit from the pool to an account with code (a contract, or an account delegating to one) could take the payment in a simulation
   // and refuse it on chain, so the relayer pays ETH out only to accounts without code, or to its own contracts; asked of the chain by the caller
   const plain = kind === 'pool' && String(tx.asset) === ETH_ASSET && tx.exit > 0n && !kindOf(info, tx.recipient) ? [lower(tx.recipient)] : [];
-  return { id: jobIdOf(data), kind, to, data: data.toLowerCase(), tx, nfs: tx.nf.filter((x) => x !== 0n).map(String), fee: String(tx.fee), asset: String(tx.asset), plain };
+  return {
+    id: jobIdOf(data), kind, to, data: data.toLowerCase(), tx, nfs: tx.nf.filter((x) => x !== 0n).map(String), fee: String(tx.fee), asset: String(tx.asset), plain,
+    outs, gasLimit: limit, budgetWei,
+  };
 }
 
 /** A swap's venue (SwapShieldRouter exitData: abi.encode(uint8 kind, Swap(venue, venueCall, ...)), canonical), lowercase, or null. */
@@ -125,13 +194,13 @@ export function venueOf(exitData) {
 }
 
 const q = (n) => '0x' + BigInt(n).toString(16);
-/** Gas a spend is simulated with before the relayer's own estimate exists: the table's gas for its kind, and half again. */
-export const simGas = (info, kind) => Math.ceil(Number(info.gas?.[kind] ?? DEFAULT_GAS[kind]) * 1.5);
+/** Gas a spend is simulated with before the relayer's own estimate exists: the table's gas for its shape, and half again. */
+export const simGas = (info, kind, outs = 2) => Math.ceil(gasOf(info, kind, outs) * 1.5);
 /**
  * The call a spend is simulated with (eth_call, eth_estimateGas): from the relayer, at the fees it signs with, so the code sees the gas price
  * it will see on chain (a call with no fee fields runs at a gas price of 0). `gas`: the gas limit (left out for an estimate).
  */
-export const simCall = (info, { to, data }, gas = null, { maxFeePerGas = info.gasPriceWei, maxPriorityFeePerGas = info.tip } = {}) => ({
+export const simCall = (info, { to, data }, gas = null, { maxFeePerGas = maxFeeOf(info), maxPriorityFeePerGas = info.tip } = {}) => ({
   from: info.address, to, data, ...(gas != null ? { gas: q(gas) } : {}), maxFeePerGas: q(maxFeePerGas), maxPriorityFeePerGas: q(maxPriorityFeePerGas ?? 0),
 });
 /** Whether eth_getCode's answer is an account with code. */
