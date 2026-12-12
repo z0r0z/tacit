@@ -1,4 +1,4 @@
-import { mountNodes } from '/nodes/ui.js?cb=da52be15';
+import { mountNodes } from '/nodes/ui.js?cb=b4fc6cf3';
 import { NODES_API, PROBER_PUBS, checkDoc } from '/nodes-list.js?cb=16e824fe';
 import { nodesOnly } from '/community-nodes.js';
 
