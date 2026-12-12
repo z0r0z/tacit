@@ -426,6 +426,11 @@ The same swap in the log: `swap` lines show each phase change (`accepted`, `lock
   from the chain and asks the bridge's trace about each, so you can see how much of the Bitcoin TAC could come home and how much cannot.
   `tools/fastbridge-lp-bridge-home.mjs` then brings the notes the bridge can carry home over the regular bridge, note by note (`plan` checks and prices
   them and sends nothing; `start --send` begins them; `tick` moves them on until each is minted into the pool).
+  The notes it cannot carry (out of the shielded pool, or a history longer than the proof folds) can be put back to work with
+  `tools/fastbridge-lp-stuck-sell.mjs`: it lists them on the Bitcoin order book at a price never under the floor in its config
+  (`config.stuck-sell.example.json`), lowers it a step at a time, and spends what they fetch, and only that, on TAC from the same book that the
+  bridge's trace says it can carry, which it adds to the inventory for the bridge-home tool. Nothing is signed without `tick --send`. See
+  [docs/STUCK-TAC-SELL.md](../docs/STUCK-TAC-SELL.md).
 - **The claimer's prover** is the one remaining trust assumption (see the design doc): the process never proves the user's
   claim, and the user chooses who does.
 
@@ -439,6 +444,9 @@ node tests/fastbridge-lp-reverse.test.mjs      # what the process puts around it
 node tests/fastbridge-lp-upkeep.test.mjs       # a pair provider's upkeep: coin moves, accounting, the lean, note merges, buybacks
 node tests/fastbridge-lp-rebalance.test.mjs    # the rebalancing: when it swaps, which venue, and that nothing goes to an address the nodes do not agree on
 node tests/fastbridge-lp-wire.test.mjs         # the upkeep wired together starts (rebalancing, fresh addresses, auto-shield) with its dependencies stood in for
+node tests/fastbridge-lp-stuck-sell.test.mjs   # the stuck TAC seller: its prices, caps, takes and buys, and its loop against a stood-in book
+node tests/fastbridge-lp-stuck-sell-sign.test.mjs  # the listing it signs binds the planned price to its own script (BIP143 checked here)
+node tests/fastbridge-lp-note-open.test.mjs    # the key's notes opened from the chain (inventory, bridge-home): transfers, and purchases on the order book
 node tests/fastbridge-fork.mjs          # the Ethereum side against the live pool on a mainnet fork (needs anvil, FORK, EXEC)
 ```
 
