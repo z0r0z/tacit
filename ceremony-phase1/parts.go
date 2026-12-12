@@ -30,9 +30,19 @@ var (
 	floorBytes  int64 = 64 << 20
 )
 
-// downloadFloorAfter: a slot that has not downloaded a quarter of the head this long after its claim cannot finish in time at that pace, and a
-// download throttled to a trickle to hold the slot does not keep it for the whole download window.
+// downloadFloorAfter: a slot that has downloaded less than half of what the pace that finishes the head within DownloadBy would have brought
+// this long after its claim is a trickle: throttled to hold the slot, or too slow to finish in time; it does not keep the slot for the whole
+// download window (DownloadBy judges the rest). The floor scales with the head: at 2^25 (9.7 GB) and the default 3 hours, 270 MB in the first
+// ten minutes, about 3.6 Mbit/s (a quarter of the head, the rule before, asked 32 Mbit/s of every contributor at 2^25).
 var downloadFloorAfter = 10 * time.Minute
+
+// downloadTooSlow: served bytes of a head of size, in after the claim, are under the floor (see downloadFloorAfter).
+func downloadTooSlow(size, served int64, in, by time.Duration) bool {
+	if in <= downloadFloorAfter || by <= 0 {
+		return false
+	}
+	return float64(served) < float64(size)*float64(downloadFloorAfter)/float64(by)/2
+}
 
 // paceWindow: how long a chunked upload runs before its pace is judged (see cannotFinishL).
 var paceWindow = 15 * time.Minute

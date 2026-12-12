@@ -1014,3 +1014,22 @@ func TestUploadRefusedWhenDiskShort(t *testing.T) {
 		t.Fatal("the slot is kept")
 	}
 }
+
+// The download floor scales with the head: at 2^25 (9.7 GB) and the default 3 hours, a link that finishes in time is never cut at the
+// floor (20 Mbit/s finishes in about 65 minutes), and a trickle is.
+func TestDownloadFloorScalesWithTheHead(t *testing.T) {
+	size, by := ShapeSize(1<<25, 32), 3*time.Hour
+	mbit := func(m float64, d time.Duration) int64 { return int64(m * 1e6 / 8 * d.Seconds()) }
+	for _, tc := range []struct {
+		mbit float64
+		cut  bool
+	}{{1000, false}, {20, false}, {8, false}, {1, true}, {0, true}} {
+		in := downloadFloorAfter + time.Minute
+		if got := downloadTooSlow(size, mbit(tc.mbit, in), in, by); got != tc.cut {
+			t.Fatalf("%v Mbit/s at %s: cut %v, want %v", tc.mbit, in, got, tc.cut)
+		}
+	}
+	if downloadTooSlow(size, 0, downloadFloorAfter, by) {
+		t.Fatal("judged before the floor")
+	}
+}
