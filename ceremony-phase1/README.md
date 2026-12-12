@@ -45,8 +45,26 @@ The timings default to hours (slot cap 14 h, download within 3 h, upload to star
 After the last contribution, a public beacon is mixed in so that no contributor could have chosen the final randomness:
 
     tacit-p1ceremony beacon <bitcoin-block-hash> <quicknet-round>       SHA-256 of the block hash and the drand quicknet randomness
-    tacit-p1ceremony seal <head-file> <beacon-hex> <out>                the sealed commons, checked (generators at index 0, one tau
+    tacit-p1ceremony seal [--gnark] <head-file> <beacon-hex> <out>      the sealed commons, checked (generators at index 0, one tau
                                                                          across the four vectors, [beta]_1 against [beta]_2)
+
+The seal is streamed (seal.go): the beacon's τ', α', β' are derived as gnark's Phase1.Seal derives them (BeaconContributions over
+the head's SHA-256, gnark's domain separator and the beacon), applied a block of points at a time on every core with the code a
+contribution uses, and written as gnark's SrsCommons serialization; the file is then checked streamed (CheckSRSFile: one SameRatio
+pass with an independent random scalar per group, then [β]₁ against [β]₂) before it takes its name. Its bytes are gnark's Seal
+followed by SrsCommons.WriteTo (tested at 2^1, 2^4 and 2^10). `seal --gnark` is gnark's own Seal and check, the head in memory and
+the update on one core, as a second opinion: compare the two files' SHA-256s.
+
+Measured on the 8-core M2 laptop, under load from other jobs, the same head sealed both ways (the files identical):
+
+| domain | streamed seal + check | `seal --gnark` |
+|---|---|---|
+| 2^16 | 36.8 s, 197 CPU-s, 123 MB | 137.9 s, 137 CPU-s, 249 MB |
+| 2^18 | 254 s, 780 CPU-s, 129 MB (load average 44 to 69) | 610 s, 553 CPU-s, 565 MB |
+
+The streamed seal does about 1.4 times gnark's work (its check decodes the written file again) and spreads it over every core;
+gnark's stays on one. Scaled from 2^16 (×256), the streamed seal at 2^24 is about 14 core-hours, about 25 minutes on 36 cores,
+in about 130 MB; gnark's is about 10 hours on its one core.
 
 ## Status
 
