@@ -23,7 +23,7 @@ import (
 
 // PinnedCoordinatorKey is the phase-1 coordinator's ed25519 public key; receipts are checked against it. Empty until the
 // coordinator is set up: until then a contribution needs --coordinator-key (the /prove page's line carries it).
-const PinnedCoordinatorKey = ""
+const PinnedCoordinatorKey = "109b804e1e20c7800965130016dcb1550e0de087f6e032057ad822588ee621ab"
 
 var hexKeyRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 

@@ -26,11 +26,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const INFO: &str = ""; // the phase-1 ceremony's https window, once it runs
-const KEY: &str = "";  // the phase-1 coordinator's ed25519 key (hex), once it is set up
+const INFO: &str = "https://tacit.finance/ceremony1/info.json"; // the phase-1 ceremony's https window, once it runs
+const KEY: &str = "109b804e1e20c7800965130016dcb1550e0de087f6e032057ad822588ee621ab";// the phase-1 coordinator's ed25519 key (hex), once it is set up
 const RELEASE: &str = "https://github.com/z0r0z/tacit/releases/download/ceremony1-v1.0.0";
 // SHA256SUMS of the release (built reproducibly by ceremony-phase1/release.sh); empty until it is released
-const TOOLS: &[(&str, &str, &str)] = &[];
+const TOOLS: &[(&str, &str, &str)] = &[
+    ("macos", "aarch64", "218adede703438f1114d2a0f56db140011b3000898d150c5f9470571ad95a09a"),
+    ("macos", "x86_64", "d46eda01655618ee24e48899db056a350d6af41a573d9c2490c75f941608e065"),
+    ("linux", "x86_64", "3f4f38ed1dc4eee692ccd0d5197afd37228273c487166686ce171797ce9b5d05"),
+    ("linux", "aarch64", "5ef14ee49996541de542f649732629981dbfe4622624e478e534745898f0d6be"),
+];
 const MIN_RAM: u64 = (4 << 30) - (512 << 20); // a 4 GB machine reports a little under 4 GiB
 const MIN_DISK: u64 = 22 << 30; // the head and the new file, about 9.7 GB each at 2^25, and room to spare
 const MIN_CORES: usize = 4; // the tool's own floor (ceremony-phase1 CheckCores): the upload must start within 10 hours of the claim
