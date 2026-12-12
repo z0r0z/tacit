@@ -1,6 +1,8 @@
 
+import { addrView, addrFlat } from '../address-view.js';
+
 const SECRET_URL = '/sats/secret.js?cb=1d275a69';
-const SATS_URL = '/tac/sats.js?cb=5d2cfd0c';
+const SATS_URL = '/tac/sats.js?cb=93f63035';
 const CLAIM_URL = '/tac/claim.js?cb=3191f575';
 const WORKER = 'https://api.tacit.finance';
 const ASSET = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
@@ -44,7 +46,7 @@ const txLink = (txid) => {
   if (!txid) return document.createTextNode('the relay’s batch');
   const a = document.createElement('a');
   a.href = `https://mempool.space/tx/${txid}`; a.target = '_blank'; a.rel = 'noopener noreferrer';
-  a.textContent = `${txid.slice(0, 10)}…`;
+  a.innerHTML = addrFlat(txid, 0, 10);
   const x = document.createElement('a');   // the same transaction on tacitscan, an independent reader of Tacit assets
   x.href = `https://tacitscan.io/tx/${txid}`; x.target = '_blank'; x.rel = 'noopener noreferrer';
   x.className = 'xs'; x.textContent = 'tacitscan ↗';
@@ -328,17 +330,19 @@ export function makeTacPool(ctx) {
     paintHist();
   }
   const HIST_SHOWN = 30;
-  const shortAddr = (a) => (a ? `${a.slice(0, 12)}…${a.slice(-6)}` : 'an address');
+  // the address a withdrawal went to: every character in the page (find, copy), a tap opens it
+  const toNode = (a) => { if (!a) return document.createTextNode('an address'); const t = document.createElement('template'); t.innerHTML = addrView(a, 6, 12); return t.content; };
+  const histTo = { withdrawn: 'Withdrawn to ', 'for-sale': 'Taken out for sale, to ' };
   const histLabel = (r) => ({
     shielded: 'Shielded', received: 'Received', sent: 'Sent', combined: 'Notes combined', 'withdrawn-home': 'Withdrawn to your Bitcoin address',
-    withdrawn: `Withdrawn to ${shortAddr(r.to)}`, 'for-sale': `Taken out for sale, to ${shortAddr(r.to)}`, unread: 'A spend this page could not read',
+    unread: 'A spend this page could not read',
   })[r.kind] || 'In the pool';
   function histRow(r) {
     const at = r.time ? new Date(r.time * 1000) : null;
     const when = at ? at.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(at.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) }) : 'pending';
     const row = Object.assign(document.createElement('div'), { className: 'kv' });
     const left = document.createElement('span'), right = document.createElement('b');
-    left.textContent = `${when} · ${histLabel(r)}`;
+    if (histTo[r.kind]) left.append(`${when} · ${histTo[r.kind]}`, toNode(r.to)); else left.textContent = `${when} · ${histLabel(r)}`;
     if (r.delta != null) right.append(`${r.delta < 0n ? '−' : r.delta > 0n ? '+' : ''}${fmt(r.delta < 0n ? -r.delta : r.delta)} TAC`, document.createElement('br'));
     right.append(txLink(r.txid));
     row.append(left, right);
