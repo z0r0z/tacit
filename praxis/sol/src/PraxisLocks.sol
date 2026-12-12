@@ -147,7 +147,13 @@ contract PraxisLocks {
         return node;
     }
 
-    /// The value of output `vout` of `t`, which must pay `OP_1 <outputKey>`. A read past the end of `t` reverts.
+    /// The two bytes before a lock's 32-byte name in the script it is paid to: `OP_1 PUSH32`, a taproot output whose
+    /// key is the name. `PraxisWshLocks` names a lock by its witness script's hash instead (`OP_0 PUSH32`, P2WSH).
+    function _scriptPrefix() internal pure virtual returns (bytes2) {
+        return 0x5120;
+    }
+
+    /// The value of output `vout` of `t`, which must pay `_scriptPrefix() <outputKey>`. A read past the end of `t` reverts.
     function _paid(bytes calldata t, uint256 vout, bytes32 outputKey) private pure returns (uint64) {
         // after the 4 byte version: the inputs, each an outpoint (36 bytes), a script and a sequence (4)
         (uint256 inputs, uint256 p) = _varint(t, 4);
@@ -163,7 +169,7 @@ contract PraxisLocks {
             o = q + len;
         }
         (uint256 n, uint256 s) = _varint(t, o + 8);
-        if (n != 34 || bytes2(t[s:s + 2]) != 0x5120 || bytes32(t[s + 2:s + 34]) != outputKey) revert NotPaid();
+        if (n != 34 || bytes2(t[s:s + 2]) != _scriptPrefix() || bytes32(t[s + 2:s + 34]) != outputKey) revert NotPaid();
         return uint64(_little(t, o, 8));
     }
 
