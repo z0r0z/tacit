@@ -6,7 +6,7 @@ use std::time::Instant;
 use tacit_praxis::group::Encoding;
 use tacit_praxis::pairing::GT;
 use tacit_praxis::search::bsgs_par;
-type Fr = ark_bn254::Fr;
+type Fr = ark_bls12_381::Fr;
 fn main() {
     let threads: usize = std::env::var("THREADS").ok().and_then(|s| s.parse().ok()).unwrap_or(4);
     let k: u32 = std::env::var("K").ok().and_then(|s| s.parse().ok()).unwrap_or(16);

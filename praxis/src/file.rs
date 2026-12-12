@@ -2,8 +2,8 @@
 //! public inputs it encrypts to), then every group element, compressed. Points are read without curve-order checks: the
 //! file's maker can only make it fail to open.
 use crate::grid::{Ciphertext, Grid};
-use crate::pairing::{Bn254, G1, G2, GT};
-use ark_bn254::{Fr, G1Affine, G1Projective, G2Affine, G2Projective};
+use crate::pairing::{Bls12, G1, G2, GT};
+use ark_bls12_381::{Fr, G1Affine, G1Projective, G2Affine, G2Projective};
 use ark_ec::{pairing::PairingOutput, CurveGroup};
 use ark_serialize::{CanonicalDeserialize, CanonicalSerialize, Compress, Validate};
 use std::io::{self, Read, Write};
@@ -117,7 +117,7 @@ fn w2(w: &mut impl Write, v: &[G2]) -> io::Result<()> {
     put_points::<G2Projective>(w, v.iter().map(|p| p.0))
 }
 
-pub fn write(w: &mut impl Write, h: &Header, ct: &Ciphertext<Fr, Bn254>) -> io::Result<()> {
+pub fn write(w: &mut impl Write, h: &Header, ct: &Ciphertext<Fr, Bls12>) -> io::Result<()> {
     assert!(ct.n == h.unknowns && ct.g == h.g, "header and ciphertext disagree");
     write_header(w, h)?;
 
@@ -162,7 +162,7 @@ pub fn write_header(w: &mut impl Write, h: &Header) -> io::Result<()> {
     Ok(())
 }
 
-/// `ceremony-phase2/STATEMENT.md`'s ciphertext id: SHA-256 of the header without its public inputs (the magic, the nine
+/// `praxis/STATEMENT-v2.md`'s ciphertext id: SHA-256 of the header without its public inputs (the magic, the nine
 /// words and the seed), all fixed before any share is made
 pub fn ciphertext_id(h: &Header) -> [u8; 32] {
     use sha2::{Digest, Sha256};
@@ -176,11 +176,11 @@ pub fn ciphertext_id(h: &Header) -> [u8; 32] {
 /// SP1's field (KoalaBear): a nonce word at or above it is reduced by a release build and panics a debug one
 pub const KOALABEAR: u32 = (1 << 31) - (1 << 24) + 1;
 
-/// STATEMENT.md's proof nonce: the first 16 bytes of SHA-256("tacit-praxis-nonce-v1" ‖ ciphertext id) as four u32 words,
+/// `praxis/STATEMENT-v2.md`'s proof nonce: the first 16 bytes of SHA-256("tacit-praxis-nonce-v2" ‖ ciphertext id) as four u32 words,
 /// each read big-endian, then reduced into SP1's field: the words a decryptor hands SP1 (`with_proof_nonce`)
 pub fn proof_nonce(h: &Header) -> [u32; 4] {
     use sha2::{Digest, Sha256};
-    let d: [u8; 32] = Sha256::new().chain_update(b"tacit-praxis-nonce-v1").chain_update(ciphertext_id(h)).finalize().into();
+    let d: [u8; 32] = Sha256::new().chain_update(b"tacit-praxis-nonce-v2").chain_update(ciphertext_id(h)).finalize().into();
     std::array::from_fn(|i| u32::from_be_bytes(d[4 * i..4 * i + 4].try_into().unwrap()) % KOALABEAR)
 }
 
@@ -210,7 +210,7 @@ pub fn read_header(r: &mut impl Read) -> io::Result<Header> {
     Ok(Header { unknowns: u(0), n: u(1), k1: u(2), k2: u(3), jq: u(4), jr: u(5), k: u(6), d_r: u(7), g: x[8], seed, public })
 }
 
-pub fn read(r: &mut impl Read) -> io::Result<(Header, Ciphertext<Fr, Bn254>)> {
+pub fn read(r: &mut impl Read) -> io::Result<(Header, Ciphertext<Fr, Bls12>)> {
     let h = read_header(r)?;
     let pairs1 = |r: &mut _| -> io::Result<Vec<Vec<[G1; 2]>>> {
         (0..get_len(r)?).map(|_| {

@@ -6,7 +6,7 @@ use tacit_praxis::opening::Qap;
 use tacit_praxis::pairing::MockPairing;
 use tacit_praxis::system::{dot, Constraint, System};
 use tacit_praxis::weights2::forms;
-type Fr = ark_bn254::Fr;
+type Fr = ark_bls12_381::Fr;
 
 fn planted(rng: &mut StdRng, n: usize, m: usize) -> (System<Fr>, Vec<bool>) {
     let w: Vec<bool> = (0..=n).map(|i| i == 0 || rng.gen_bool(0.5)).collect();

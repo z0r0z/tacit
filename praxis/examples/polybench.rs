@@ -4,7 +4,7 @@ use rand::{rngs::StdRng, Rng, SeedableRng};
 use std::time::Instant;
 use tacit_praxis::opening::Qap;
 use tacit_praxis::system::{dot, Constraint, System};
-type Fr = ark_bn254::Fr;
+type Fr = ark_bls12_381::Fr;
 
 fn main() {
     let mut rng = StdRng::seed_from_u64(3);

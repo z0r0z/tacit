@@ -1,6 +1,6 @@
 //! The Praxis gate program, kind 1: "a burn in an Ethereum pool" (`praxis/DESIGN-gate.md`).
 //!
-//! Commits exactly the statement bytes `S` of `ceremony-phase2/STATEMENT.md` v1, and only when, from private inputs:
+//! Commits exactly the statement bytes `S` of `praxis/STATEMENT-v2.md`, and only when, from private inputs:
 //!
 //! 1. a light-client bootstrap is the checkpoint pinned below (`verify_bootstrap`), so its sync committee is the
 //!    pinned anchor's; sync-committee updates walk from it, and a finality update signed by the committee they reach

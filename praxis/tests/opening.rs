@@ -2,10 +2,10 @@ use ark_ff::{One, UniformRand, Zero};
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use tacit_praxis::group::Mock;
 use tacit_praxis::opening::*;
-use tacit_praxis::pairing::{Bn254, MockPairing};
+use tacit_praxis::pairing::{Bls12, MockPairing};
 use tacit_praxis::system::{dot, Constraint, System};
 
-type Fr = ark_bn254::Fr;
+type Fr = ark_bls12_381::Fr;
 
 fn planted(rng: &mut StdRng, n: usize, m: usize) -> (System<Fr>, Vec<bool>) {
     let w: Vec<bool> = (0..=n).map(|i| i == 0 || rng.gen_bool(0.5)).collect();
@@ -69,7 +69,7 @@ fn real_bn254_pairings_decrypt() {
     let g = 1u64 << 6;
     let c = Coins::sample(&mut rng, &q, g);
     let msg: [u8; 32] = rng.gen();
-    let ct: Ciphertext<Fr, Bn254> = encrypt(&q, g, &c, msg);
+    let ct: Ciphertext<Fr, Bls12> = encrypt(&q, g, &c, msg);
     let (m, _) = decrypt(&q, &ct, &w).expect("a witness decrypts over BN254");
     assert_eq!(m, msg);
     let w2 = non_witnesses(&s, &w).into_iter().next().unwrap();
@@ -124,6 +124,6 @@ fn coset_layer_decrypts_mock_and_bn254() {
     let q = Qap::setup_cosets(&s);
     let c = Coins::sample(&mut rng, &q, 64);
     let msg: [u8; 32] = rng.gen();
-    let ct: Ciphertext<Fr, Bn254> = encrypt(&q, 64, &c, msg);
+    let ct: Ciphertext<Fr, Bls12> = encrypt(&q, 64, &c, msg);
     assert_eq!(decrypt(&q, &ct, &w).expect("over BN254").0, msg);
 }

@@ -1,6 +1,6 @@
 //! the encoder joined to the encryptor: lock a message to an equation over the BN254 base field and open it with the
 //! values that satisfy it (toy parameters)
-use ark_bn254::{Fq, Fr};
+use ark_bls12_381::{Fq, Fr};
 use ark_ff::{BigInteger, Field, PrimeField};
 use num_bigint::BigUint;
 use rand::{rngs::StdRng, Rng, SeedableRng};
@@ -8,7 +8,7 @@ use tacit_praxis::enc::{Builder, Lin};
 use tacit_praxis::ext::Ext;
 use tacit_praxis::grid::*;
 use tacit_praxis::opening::Qap;
-use tacit_praxis::pairing::Bn254;
+use tacit_praxis::pairing::Bls12;
 use tacit_praxis::weights2::forms;
 
 fn big<T: PrimeField>(x: T) -> BigUint {
@@ -40,7 +40,7 @@ fn lock_to_an_encoded_equation_and_open_it() {
     let phi = forms::<Fr, _>(&mut rng, s.n + 1, 4);
     let c = sample(&mut rng, &q, &ext, &grid, 64);
     let msg: [u8; 32] = rng.gen();
-    let ct: Ciphertext<Fr, Bn254> = encrypt(&q, &ext, &grid, &phi, 64, &c, msg);
+    let ct: Ciphertext<Fr, Bls12> = encrypt(&q, &ext, &grid, &phi, 64, &c, msg);
 
     assert_eq!(decrypt(&q, &ext, &grid, &phi, &ct, &w).expect("the values open it").0, msg);
     assert!(decrypt(&q, &ext, &grid, &phi, &ct, &wrong).is_none(), "wrong values must not");

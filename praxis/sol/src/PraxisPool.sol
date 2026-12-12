@@ -42,8 +42,8 @@ interface ICanonicalToken {
 ///
 /// What the pool checks before it lists a lock:
 /// - every share is for this pool's own statement: the header is built here from the pinned encoder words, the lock's
-///   seed and SP1's five public inputs for `gateVkey` over `gateDigest(seed)` (ceremony-phase2/STATEMENT.md v1), which
-///   names this chain, this pool and the seed, with the proof nonce STATEMENT.md derives from the header;
+///   seed and SP1's five public inputs for `gateVkey` over `gateDigest(seed)` (praxis/STATEMENT-v2.md: BLS12-381), which
+///   names this chain, this pool and the seed, with the proof nonce that file derives from the header;
 /// - every share carries a BIP-340 proof of possession over that header and its point, so no maker can cancel another;
 /// - every maker put in a share, and the shares' points add up to the lock's taproot key (no script tree);
 /// - the seed was never listed, and the key was never reserved.
@@ -65,7 +65,8 @@ interface ICanonicalToken {
 ///   signed by that key.
 /// - The header relay, with one block on top of the payment's. Signet's relay checks proof of work and not signet's
 ///   block signature. It is for testing.
-/// - The encryption, which is new, and the ceremony behind its statement.
+/// - The encryption, which is new, and the Groth16 key behind its statement: a single-party DEV key on BLS12-381 until
+///   the BLS12-381 ceremony seals (praxis/STATEMENT-v2.md). Whoever made a dev key can open every lock made for it.
 contract PraxisPool {
     string private constant SYMBOL = "txBTC";
     /// token units to a satoshi: 8 decimals on Bitcoin, 18 here
@@ -165,12 +166,12 @@ contract PraxisPool {
         return makers.length;
     }
 
-    /// The statement bytes S of ceremony-phase2/STATEMENT.md (v1), the gate's only public value:
-    /// "tacit-praxis-statement-v1" ‖ u32 kind ‖ u32 len ‖ params, integers little-endian. This kind's params are
+    /// The statement bytes S of praxis/STATEMENT-v2.md, the gate's only public value:
+    /// "tacit-praxis-statement-v2" ‖ u32 kind ‖ u32 len ‖ params, integers little-endian. This kind's params are
     /// u64 chainid ‖ pool (20 bytes) ‖ seed (32 bytes).
     function gateValues(bytes32 seed) public view returns (bytes memory) {
         return abi.encodePacked(
-            "tacit-praxis-statement-v1", _le32(KIND_ETH_BURN), _le32(60), _le64(uint64(block.chainid)), address(this), seed
+            "tacit-praxis-statement-v2", _le32(KIND_ETH_BURN), _le32(60), _le64(uint64(block.chainid)), address(this), seed
         );
     }
 
@@ -185,11 +186,11 @@ contract PraxisPool {
         return sha256(abi.encodePacked(headerPrefix, seed));
     }
 
-    /// The proof nonce (STATEMENT.md): the first 16 bytes of sha256("tacit-praxis-nonce-v1" ‖ id) as four u32 words,
+    /// The proof nonce (praxis/STATEMENT-v2.md): the first 16 bytes of sha256("tacit-praxis-nonce-v2" ‖ id) as four u32 words,
     /// each read big-endian, as SP1 packs them into one input: each word reduced into SP1's field (KoalaBear, as
     /// `from_canonical_u32` does in a release build), then Σ word · 2^(31·(3−i)). A decryptor passes the reduced words.
     function proofNonce(bytes32 seed) public view returns (uint256 n) {
-        bytes32 h = sha256(abi.encodePacked("tacit-praxis-nonce-v1", ciphertextId(seed)));
+        bytes32 h = sha256(abi.encodePacked("tacit-praxis-nonce-v2", ciphertextId(seed)));
         for (uint256 i; i < 4; ++i) {
             uint256 w = uint32(bytes4(h << (32 * i))) % KOALABEAR;
             n = (n << 31) | w;

@@ -1,5 +1,5 @@
 //! A lock written to bytes and read back opens with the right values, and a cut-off file is refused
-use ark_bn254::{Fq, Fr};
+use ark_bls12_381::{Fq, Fr};
 use ark_ff::{BigInteger, Field, PrimeField};
 use num_bigint::BigUint;
 use rand::{rngs::StdRng, SeedableRng};
@@ -9,7 +9,7 @@ use tacit_praxis::file::{read, write, Header};
 use tacit_praxis::forms::RingForms;
 use tacit_praxis::grid::{decrypt, encrypt, sample};
 use tacit_praxis::opening::Qap;
-use tacit_praxis::pairing::Bn254;
+use tacit_praxis::pairing::Bls12;
 
 #[test]
 fn a_lock_survives_the_trip_through_a_file() {
@@ -33,7 +33,7 @@ fn a_lock_survives_the_trip_through_a_file() {
     let mut rng = StdRng::seed_from_u64(9);
     let coins = sample(&mut rng, &q, &ext, &grid, h.g);
     let msg = [42u8; 32];
-    let ct = encrypt::<Fr, Bn254>(&q, &ext, &grid, &phi, h.g, &coins, msg);
+    let ct = encrypt::<Fr, Bls12>(&q, &ext, &grid, &phi, h.g, &coins, msg);
 
     let mut bytes = vec![];
     write(&mut bytes, &h, &ct).unwrap();

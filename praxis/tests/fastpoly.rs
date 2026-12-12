@@ -4,7 +4,7 @@ use rand::{rngs::StdRng, SeedableRng};
 use tacit_praxis::fastpoly::{divmod, exact_div, inv_mod_xk, mul, Poly, Tree};
 use tacit_praxis::poly;
 
-type Fr = ark_bn254::Fr;
+type Fr = ark_bls12_381::Fr;
 
 fn rand_poly(rng: &mut StdRng, n: usize) -> Poly<Fr> { Poly::from_coefficients_vec((0..n).map(|_| Fr::rand(rng)).collect()) }
 

@@ -1,5 +1,5 @@
 //! Two makers, one lock: each share opens with the right values, and the two scalars add up to the lock's key
-use ark_bn254::{Fq, Fr};
+use ark_bls12_381::{Fq, Fr};
 use ark_ff::{BigInteger, Field, PrimeField};
 use k256::elliptic_curve::sec1::ToEncodedPoint;
 use num_bigint::BigUint;

@@ -15,6 +15,7 @@ pub mod file;
 pub mod fastpoly;
 pub mod forms;
 pub mod g16;
+pub mod g16_bls;
 pub mod grid;
 pub mod group;
 pub mod lock;

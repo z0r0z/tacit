@@ -2,7 +2,7 @@
 //! crate's maker over it. `sol/test/PraxisPool.t.sol` (`test_a_share_made_in_rust`) puts the same share into the pool,
 //! which must take it. The bytes below are the pool's, printed by `forge test --mt test_rust_header -vvvv` with the
 //! test's deploy (chain 31337, the pool at 0x5991…76A9, the test's gate vkey and TOY-sized words).
-use ark_bn254::Fr;
+use ark_bls12_381::Fr;
 use ark_ff::{BigInteger, PrimeField};
 use k256::SecretKey;
 use sha2::{Digest, Sha256};
@@ -44,7 +44,7 @@ fn the_pool_header_reads_and_writes_back_byte_for_byte() {
 fn the_pool_header_names_the_statement() {
     let h = read_header(&mut &hex(POOL_HEADER)[..]).unwrap();
     // STATEMENT.md v1: S = tag ‖ u32le kind ‖ u32le len ‖ params; kind 1's params u64le chainid ‖ pool ‖ seed
-    let mut s = b"tacit-praxis-statement-v1".to_vec();
+    let mut s = b"tacit-praxis-statement-v2".to_vec();
     s.extend_from_slice(&1u32.to_le_bytes());
     s.extend_from_slice(&60u32.to_le_bytes());
     s.extend_from_slice(&CHAIN.to_le_bytes());
@@ -65,7 +65,7 @@ fn the_nonce_follows_statement_md() {
     let h = read_header(&mut &hex(POOL_HEADER)[..]).unwrap();
     let mut prefix = hex(POOL_HEADER)[..112].to_vec();
     assert_eq!(ciphertext_id(&h), <[u8; 32]>::from(Sha256::digest(&prefix)));
-    prefix = [b"tacit-praxis-nonce-v1".to_vec(), ciphertext_id(&h).to_vec()].concat();
+    prefix = [b"tacit-praxis-nonce-v2".to_vec(), ciphertext_id(&h).to_vec()].concat();
     let d = Sha256::digest(&prefix);
     let words = proof_nonce(&h);
     for i in 0..4 {

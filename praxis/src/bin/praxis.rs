@@ -1,19 +1,20 @@
 //! Make a share of a lock, or open a lock. Both need a large machine at full size (hundreds of GB of memory).
 //!
-//!   praxis share <Groth16Verifier.sol> <statement.json> <seed: 64 hex> <out.lock>
+//!   praxis share <export.txt> <statement.json> <seed: 64 hex> <out.lock>
 //!       writes out.lock (the encrypted share) and out.lock.share (its point and signature)
-//!   praxis open <Groth16Verifier.sol> <proof.json> <a.lock> [<b.lock> ...]
+//!   praxis open <export.txt> <proof.json> <a.lock> [<b.lock> ...]
 //!       opens every share with one proof and writes the lock's private key to a.lock.key
 //!
-//! statement.json needs only "public_inputs"; every maker of a lock uses the same statement and seed.
-use ark_bn254::Fr;
+//! export.txt is the gnark BLS12-381 key (and, for open, the proof) as sp1's `export` tool prints it; statement.json needs
+//! only "public_inputs"; every maker of a lock uses the same statement and seed.
+use ark_bls12_381::Fr;
 use std::io::{BufReader, BufWriter, Write};
 use std::time::Instant;
 use tacit_praxis::enc::Builder;
 use tacit_praxis::file::{read, write};
-use tacit_praxis::g16::{encode, p_big};
+use tacit_praxis::g16_bls::{encode, p_big};
 use tacit_praxis::lock::{header, lock_point, lock_secret, make, open, Share, TABLE4};
-use tacit_praxis::sp1::{proof_from_json, public_from_json, vk_from_solidity};
+use tacit_praxis::sp1::{proof_from_export, public_from_json, vk_from_export};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -35,8 +36,8 @@ fn stage<T>(name: &str, f: impl FnOnce() -> T) -> T {
 }
 
 fn share(args: &[String]) -> Result<()> {
-    let [sol, statement, seed, out] = args else { return Err("share takes four arguments".into()) };
-    let vk = vk_from_solidity(&std::fs::read_to_string(sol)?);
+    let [export, statement, seed, out] = args else { return Err("share takes four arguments".into()) };
+    let vk = vk_from_export(&std::fs::read_to_string(export)?);
     let public = public_from_json(&std::fs::read_to_string(statement)?);
     let mut b = Builder::<Fr>::new(p_big(), 8);
     stage("encode the statement", || encode(&mut b, &vk, &public, None));
@@ -51,10 +52,11 @@ fn share(args: &[String]) -> Result<()> {
 }
 
 fn open_all(args: &[String]) -> Result<()> {
-    let [sol, proof, locks @ ..] = args else { return Err("open takes a verifier, a proof and lock files".into()) };
+    let [export, proof_json, locks @ ..] = args else { return Err("open takes an export file, a proof file and lock files".into()) };
     if locks.is_empty() { return Err("no lock files".into()); }
-    let vk = vk_from_solidity(&std::fs::read_to_string(sol)?);
-    let (public, proof) = proof_from_json(&std::fs::read_to_string(proof)?);
+    let text = std::fs::read_to_string(export)?;
+    let (vk, proof) = (vk_from_export(&text), proof_from_export(&text));
+    let public = public_from_json(&std::fs::read_to_string(proof_json)?);
     if !vk.verify(&public, &proof) { return Err("the proof does not verify".into()); }
     let mut b = Builder::<Fr>::new(p_big(), 8);
     stage("encode the proof", || encode(&mut b, &vk, &public, Some(&proof)));

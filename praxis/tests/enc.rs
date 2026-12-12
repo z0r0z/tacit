@@ -1,4 +1,4 @@
-use ark_bn254::{Fq, Fr};
+use ark_bls12_381::{Fq, Fr};
 use ark_ff::{BigInteger, Field, PrimeField, Zero};
 use num_bigint::BigUint;
 use rand::{rngs::StdRng, Rng, SeedableRng};

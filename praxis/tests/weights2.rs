@@ -6,7 +6,7 @@ use tacit_praxis::system::{dot, Constraint, System};
 use tacit_praxis::weights::{combine_stack, decrypt_xi, encrypt_tables, stack_of, Ciphertext};
 use tacit_praxis::weights2::*;
 
-type Fr = ark_bn254::Fr;
+type Fr = ark_bls12_381::Fr;
 type G = Mock<Fr>;
 
 fn planted(rng: &mut StdRng, n: usize, m: usize) -> (System<Fr>, Vec<bool>) {

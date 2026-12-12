@@ -76,7 +76,7 @@ fn the_statement_is_the_pools() {
     // `test_the_header_bytes` checks; here only the layout: tag, kind 1, 60 bytes, chain, pool, seed
     let pool = Address::from_str("0x5991A2dF15A8F6A256D3Ec51E99254Cd3fb576A9").unwrap();
     let s = statement(31337, pool, B256::repeat_byte(0xab));
-    assert_eq!(&s[..25], b"tacit-praxis-statement-v1");
+    assert_eq!(&s[..25], b"tacit-praxis-statement-v2");
     assert_eq!(&s[33..41], &31337u64.to_le_bytes());
     assert_eq!(&s[41..61], pool.as_slice());
     assert_eq!(&s[61..], &[0xab; 32]);

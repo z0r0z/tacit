@@ -7,9 +7,9 @@ use crate::file::{write_header, Header};
 use crate::forms::RingForms;
 use crate::grid::{decrypt, encrypt, sample, Ciphertext};
 use crate::opening::Qap;
-use crate::pairing::Bn254;
+use crate::pairing::Bls12;
 use crate::system::System;
-use ark_bn254::Fr;
+use ark_bls12_381::Fr;
 use ark_ff::Field;
 use k256::elliptic_curve::{sec1::ToEncodedPoint, PrimeField as _};
 use k256::schnorr::{signature::hazmat::PrehashVerifier, Signature, SigningKey, VerifyingKey};
@@ -29,8 +29,11 @@ pub struct Params {
     pub jq: usize,
 }
 
-/// the paper's Table 4, chosen for its own system size and not re-derived for this one
-pub const TABLE4: Params = Params { n: 4608, k1: 192, k2: 12, k: 71, d_r: 64, g: 1_736_375_024_658_487, jq: 11 };
+/// T^n - EXT_C0 is irreducible over BLS12-381's scalar field (7 generates its multiplicative group)
+pub const EXT_C0: u64 = 7;
+/// the paper's Table 4 moved to the nearest degree that divides q - 1 on BLS12-381 (4608 = 2^9 3^2 does not: q - 1 has one
+/// factor of 3), n = 4224 = 2^7 3 11 with K1 K2 = n/2, K1 kept and K = n/d_R - 1 = 65; the other values are the paper's and not re-derived
+pub const TABLE4: Params = Params { n: 4224, k1: 192, k2: 11, k: 65, d_r: 64, g: 1_736_375_024_658_487, jq: 11 };
 /// small values for tests; they hide nothing
 pub const TOY: Params = Params { n: 128, k1: 8, k2: 8, k: 1, d_r: 64, g: 64, jq: 3 };
 
@@ -77,7 +80,7 @@ pub fn sign_share(h: &Header, secret: &SecretKey, aux: &[u8; 32]) -> Share {
 }
 
 /// draw a share and encrypt it; the scalar and the encryption coins do not leave this function
-pub fn make(system: &System<Fr>, h: &Header) -> (Share, Ciphertext<Fr, Bn254>) {
+pub fn make(system: &System<Fr>, h: &Header) -> (Share, Ciphertext<Fr, Bls12>) {
     // from the operating system: whoever can guess these can open the lock
     let mut rng = StdRng::from_entropy();
     let secret = SecretKey::random(&mut rng);
@@ -85,7 +88,7 @@ pub fn make(system: &System<Fr>, h: &Header) -> (Share, Ciphertext<Fr, Bn254>) {
     let share = sign_share(h, &secret, &rng.gen());
 
     let q = Qap::setup_cosets(system);
-    let ext = Ext::new(h.n, Fr::from(5u64));
+    let ext = Ext::new(h.n, Fr::from(EXT_C0));
     let grid = h.grid();
     let phi = RingForms::<Fr>::from_seed(&h.seed, q.n, h.k, h.d_r);
     let coins = sample(&mut rng, &q, &ext, &grid, h.g);
@@ -93,11 +96,11 @@ pub fn make(system: &System<Fr>, h: &Header) -> (Share, Ciphertext<Fr, Bn254>) {
 }
 
 /// the share's scalar, if the witness opens the file and the result matches the published point
-pub fn open(system: &System<Fr>, values: &[Fr], h: &Header, share: &Share, ct: &Ciphertext<Fr, Bn254>) -> Result<Scalar, &'static str> {
+pub fn open(system: &System<Fr>, values: &[Fr], h: &Header, share: &Share, ct: &Ciphertext<Fr, Bls12>) -> Result<Scalar, &'static str> {
     if !share.verify(h) { return Err("the share's signature is wrong"); }
     let witness: Vec<bool> = values.iter().map(|v| *v == Fr::ONE).collect();
     let q = Qap::setup_cosets(system);
-    let ext = Ext::new(h.n, Fr::from(5u64));
+    let ext = Ext::new(h.n, Fr::from(EXT_C0));
     let phi = RingForms::<Fr>::from_seed(&h.seed, q.n, h.k, h.d_r);
     let (bytes, _) = decrypt(&q, &ext, &h.grid(), &phi, ct, &witness).ok_or("this proof does not open the share")?;
     let scalar = Option::<Scalar>::from(Scalar::from_repr(bytes.into())).ok_or("the share holds no scalar")?;

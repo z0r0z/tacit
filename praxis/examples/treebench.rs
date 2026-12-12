@@ -3,7 +3,7 @@ use ark_poly::DenseUVPolynomial;
 use rand::{rngs::StdRng, SeedableRng};
 use std::time::Instant;
 use tacit_praxis::fastpoly::{mul, Poly, Tree, Divisor};
-type Fr = ark_bn254::Fr;
+type Fr = ark_bls12_381::Fr;
 fn main() {
     let mut rng = StdRng::seed_from_u64(4);
     for n in [1usize << 12, 1 << 13, 1 << 14] {

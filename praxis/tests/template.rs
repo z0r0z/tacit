@@ -81,7 +81,7 @@ fn example_2_3_cheat() {
 }
 
 // ── random systems with a planted witness, over the BN254 scalar field ──
-type Fr = ark_bn254::Fr;
+type Fr = ark_bls12_381::Fr;
 type Gr = Mock<Fr>;
 
 fn planted(rng: &mut StdRng, n: usize, m: usize, products: usize) -> (System<Fr>, Vec<bool>) {

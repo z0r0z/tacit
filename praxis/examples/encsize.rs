@@ -1,5 +1,5 @@
 //! what one equation of the encoder costs, per limb width
-use ark_bn254::{Fq, Fr};
+use ark_bls12_381::{Fq, Fr};
 use ark_ff::{BigInteger, PrimeField};
 use num_bigint::BigUint;
 use tacit_praxis::enc::{Builder, Lin};

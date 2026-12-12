@@ -3,11 +3,11 @@ use rand::{rngs::StdRng, Rng, SeedableRng};
 use tacit_praxis::ext::Ext;
 use tacit_praxis::grid::*;
 use tacit_praxis::opening::Qap;
-use tacit_praxis::pairing::{Bn254, MockPairing};
+use tacit_praxis::pairing::{Bls12, MockPairing};
 use tacit_praxis::system::{dot, Constraint, System};
 use tacit_praxis::weights2::forms;
 
-type Fr = ark_bn254::Fr;
+type Fr = ark_bls12_381::Fr;
 
 fn planted(rng: &mut StdRng, n: usize, m: usize, fmax: usize) -> (System<Fr>, Vec<bool>) {
     let w: Vec<bool> = (0..=n).map(|i| i == 0 || rng.gen_bool(0.5)).collect();
@@ -76,7 +76,7 @@ fn grid_decrypts_over_bn254() {
     let phi = forms::<Fr, _>(&mut rng, s.n + 1, n);
     let c = sample(&mut rng, &q, &ext, &grid, 64);
     let msg: [u8; 32] = rng.gen();
-    let ct: Ciphertext<Fr, Bn254> = encrypt(&q, &ext, &grid, &phi, 64, &c, msg);
+    let ct: Ciphertext<Fr, Bls12> = encrypt(&q, &ext, &grid, &phi, 64, &c, msg);
     assert_eq!(decrypt(&q, &ext, &grid, &phi, &ct, &w).expect("over BN254").0, msg);
 }
 
@@ -124,7 +124,7 @@ fn centered_sampler_and_center() {
 /// not in -4 F_q^4), and a reducible choice is refused.
 #[test]
 fn table4_extension_is_a_field() {
-    use ark_bn254::Fr;
+    use ark_bls12_381::Fr;
     let _ = tacit_praxis::ext::Ext::new(4608, Fr::from(5u64));
     let r = std::panic::catch_unwind(|| tacit_praxis::ext::Ext::new(4, Fr::from(25u64)));
     assert!(r.is_err(), "25 is a square: T^4 - 25 is reducible");

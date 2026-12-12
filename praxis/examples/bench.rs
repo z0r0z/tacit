@@ -7,11 +7,11 @@ use tacit_praxis::ext::Ext;
 use tacit_praxis::grid::*;
 use tacit_praxis::group::Encoding;
 use tacit_praxis::opening::Qap;
-use tacit_praxis::pairing::{Bilinear, Bn254, G1, G2};
+use tacit_praxis::pairing::{Bilinear, Bls12, G1, G2};
 use tacit_praxis::system::{dot, Constraint, System};
 use tacit_praxis::weights2::forms;
 
-type Fr = ark_bn254::Fr;
+type Fr = ark_bls12_381::Fr;
 
 fn per<T>(label: &str, n: usize, f: impl FnOnce() -> T) -> f64 {
     let t = Instant::now(); let _ = std::hint::black_box(f()); let s = t.elapsed().as_secs_f64();
@@ -48,8 +48,8 @@ fn main() {
     let b1 = G1::enc_many(&v); let b2 = G2::enc_many(&v);
     let msm1 = per("G1 msm, per base", m, || G1::msm(&b1, &v));
     let msm2 = per("G2 msm, per base", m, || G2::msm(&b2, &v));
-    let pr = per("pairing, one at a time", 32, || (0..32).map(|i| Bn254::pair(b1[i], b2[i])).collect::<Vec<_>>());
-    let mp = per("multi_pair, per pair", 256, || Bn254::multi_pair(&b1[..256], &b2[..256]));
+    let pr = per("pairing, one at a time", 32, || (0..32).map(|i| Bls12::pair(b1[i], b2[i])).collect::<Vec<_>>());
+    let mp = per("multi_pair, per pair", 256, || Bls12::multi_pair(&b1[..256], &b2[..256]));
     println!("speedups: G1 enc x{:.1}, G2 enc x{:.1}, pairing x{:.1}", g1_one / g1_b, g2_one / g2_b, pr / mp);
 
     // full parameters (Table 4, Prop 5.7): 151,468,429 G1 and 56.83M G2 (both alpha copies) in the ciphertext
@@ -72,7 +72,7 @@ fn main() {
         let c = sample(&mut rng, &q, &ext, &grid, 1 << 16);
         let msg: [u8; 32] = rng.gen();
         let t = Instant::now();
-        let ct: Ciphertext<Fr, Bn254> = encrypt(&q, &ext, &grid, &phi, 1 << 16, &c, msg);
+        let ct: Ciphertext<Fr, Bls12> = encrypt(&q, &ext, &grid, &phi, 1 << 16, &c, msg);
         let te = t.elapsed().as_secs_f64();
         let g1n = ct.f.iter().map(|r| 2 * r.len()).sum::<usize>() + ct.quo.len() + ct.rem.len() + ct.ycol.len();
         let g2n = 2 * (ct.h.iter().map(|r| 2 * r.len()).sum::<usize>() + ct.s.len()

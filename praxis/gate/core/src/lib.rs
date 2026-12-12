@@ -5,15 +5,15 @@
 //! 2. its storage slot `redeemKeyOf[seed]` holds a nonzero key `K` (storage proof);
 //! 3. `K` signed `sha256("tacit-praxis/open/v1" ‖ S)` (BIP-340).
 //!
-//! On success the program commits exactly the statement bytes `S` of `ceremony-phase2/STATEMENT.md` v1, and nothing else.
+//! On success the program commits exactly the statement bytes `S` of `praxis/STATEMENT-v2.md`, and nothing else.
 //! Everything here also runs natively, so the checks are tested against real proofs from a node.
 use alloy_primitives::{keccak256, Address, Bytes, B256, U256};
 use alloy_trie::{proof::verify_proof, Nibbles, TrieAccount};
 use k256::schnorr::{signature::hazmat::PrehashVerifier, Signature, VerifyingKey};
 use sha2::{Digest, Sha256};
 
-/// STATEMENT.md's tag of every statement
-pub const STATEMENT_TAG: &[u8] = b"tacit-praxis-statement-v1";
+/// the tag of every v2 statement (`praxis/STATEMENT-v2.md`: the BLS12-381 key; v1 was the BN254 ceremony's)
+pub const STATEMENT_TAG: &[u8] = b"tacit-praxis-statement-v2";
 /// the kind this gate opens: a burn in an Ethereum pool (provisional until `praxis-gate` is published)
 pub const KIND_ETH_BURN: u32 = 1;
 /// the storage position of `PraxisPool.redeemKeyOf` (pinned by the pool's `test_the_gate_slot`)

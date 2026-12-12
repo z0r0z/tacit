@@ -1,15 +1,16 @@
-//! encode the verifier of a gnark Solidity key and check a real SP1 proof against the equations
-//!   cargo run --release --example sp1proof -- Groth16Verifier.sol sample-proof.json
-use ark_bn254::Fr;
+//! encode the verifier of an SP1 BLS12-381 key and check a real SP1 proof against the equations
+//!   cargo run --release --example sp1proof -- export.txt sp1proof.json
+use ark_bls12_381::Fr;
 use tacit_praxis::enc::Builder;
-use tacit_praxis::g16::{encode, p_big};
-use tacit_praxis::sp1::{proof_from_json, vk_from_solidity};
+use tacit_praxis::g16_bls::{encode, p_big};
+use tacit_praxis::sp1::{proof_from_export, public_from_json, vk_from_export};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    assert_eq!(args.len(), 2, "usage: sp1proof Groth16Verifier.sol sample-proof.json");
-    let vk = vk_from_solidity(&std::fs::read_to_string(&args[0]).unwrap());
-    let (public, proof) = proof_from_json(&std::fs::read_to_string(&args[1]).unwrap());
+    assert_eq!(args.len(), 2, "usage: sp1proof export.txt sp1proof.json");
+    let text = std::fs::read_to_string(&args[0]).unwrap();
+    let (vk, proof) = (vk_from_export(&text), proof_from_export(&text));
+    let public = public_from_json(&std::fs::read_to_string(&args[1]).unwrap());
     assert!(vk.verify(&public, &proof), "the proof does not verify natively");
     println!("native verification: ok");
 

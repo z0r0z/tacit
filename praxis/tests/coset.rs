@@ -6,7 +6,7 @@ use tacit_praxis::coset::{consecutive_weights, Cosets, PointSet, Split};
 use tacit_praxis::fastpoly::{derivative, Poly, Tree};
 use std::sync::Arc;
 
-type Fr = ark_bn254::Fr;
+type Fr = ark_bls12_381::Fr;
 
 fn rand_poly(rng: &mut StdRng, n: usize) -> Poly<Fr> { Poly::from_coefficients_vec((0..n).map(|_| Fr::rand(rng)).collect()) }
 
@@ -61,7 +61,7 @@ fn cosets_with_other_points_match_the_tree() {
 /// the tables `setup_cosets` builds agree with the general method on its own point list
 #[test]
 fn the_setup_matches_the_tree() {
-    use ark_bn254::Fq;
+    use ark_bls12_381::Fq;
     use ark_ff::{BigInteger, PrimeField};
     use num_bigint::BigUint;
     use tacit_praxis::enc::{Builder, Lin};

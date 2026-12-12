@@ -3,7 +3,7 @@ use rand::{rngs::StdRng, Rng, SeedableRng};
 use tacit_praxis::group::{Encoding, Mock};
 use tacit_praxis::pairing::GT;
 use tacit_praxis::search::bsgs;
-type Fr = ark_bn254::Fr;
+type Fr = ark_bls12_381::Fr;
 
 fn fx128(t: i128) -> Fr { if t >= 0 { Fr::from(t as u128) } else { -Fr::from((-t) as u128) } }
 fn fx(t: i64) -> Fr { if t >= 0 { Fr::from(t as u64) } else { -Fr::from((-t) as u64) } }
