@@ -209,6 +209,8 @@ function safeInt(value, fallback, { min = -Infinity, max = Infinity } = {}) {
 }
 const HRP_BY_NETWORK = { signet: 'tb', mainnet: 'bc' };
 const DUST = 546;
+// How many KV.list calls one read of an issuer's wrapper attestations may make: 20 000 attestations, a daily one for 55 years.
+const WRAPPER_ATTEST_MAX_PAGES = 20;
 const ENVELOPE_MAGIC = new TextEncoder().encode('TACIT');
 const T_CETCH    = 0x21;
 const T_CXFER_BPP = 0x22; // BP+ variant of T_CXFER, identical wire shape
@@ -16627,17 +16629,20 @@ async function loadWrapperVariants(env, network, chain, asset) {
   return Array.isArray(rec?.variants) ? rec.variants : [];
 }
 
+// The newest attestation the issuer posted for the asset. Its keys are in height order, oldest first (the height is the last, zero-padded segment), and nothing
+// expires them, so the newest is the LAST key of the walk: a read that stopped at the first page would answer with an old attestation once there are many.
+// Only the issuer's own keys are walked (they follow the asset's prefix): another key's attestations of the same asset are not the issuer's and must not crowd its out.
 async function loadLatestWrapperAttestation(env, network, assetIdHex, issuerPubHex) {
-  const prefix = wrapperAttestPrefix(network, assetIdHex);
-  const list = await env.REGISTRY_KV.list({ prefix, limit: 100 });
-  if (list.keys.length === 0) return null;
-  // KV keys end with a zero-padded as_of_height; descending sort yields newest first.
-  const filtered = issuerPubHex
-    ? list.keys.filter(k => k.name.includes(`:${issuerPubHex}:`))
-    : list.keys;
-  if (filtered.length === 0) return null;
-  filtered.sort((a, b) => b.name.localeCompare(a.name));
-  return env.REGISTRY_KV.get(filtered[0].name, 'json');
+  const base = wrapperAttestPrefix(network, assetIdHex);
+  const prefix = issuerPubHex ? `${base}${issuerPubHex}:` : base;
+  let last = null, cursor;
+  for (let pages = 0; pages < WRAPPER_ATTEST_MAX_PAGES; pages++) {
+    const list = await env.REGISTRY_KV.list({ prefix, limit: 1000, cursor });
+    if (list.keys.length) last = list.keys[list.keys.length - 1].name;
+    if (list.list_complete || !list.cursor) break;
+    cursor = list.cursor;
+  }
+  return last ? env.REGISTRY_KV.get(last, 'json') : null;
 }
 
 async function loadBurnsForAsset(env, network, assetIdHex) {
