@@ -80,7 +80,7 @@ globalThis.fetch = async (url, init = {}) => {
   return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
 };
 
-const { ROUTE } = await import('../dapp/private-route.js');
+const { ROUTE, API_DIRECT_NO } = await import('../dapp/private-route.js');
 Object.assign(ROUTE, { gateway: 'unused-but-set', forwarders: ['https://f1.test'], nostr: [], api: { url: 'https://api.tacit.finance', id: 'a', gateway: PUB } });
 
 const T = await import('../dapp/tacit.js');
@@ -185,11 +185,11 @@ await check('a transaction is broadcast through the route: the API sends it to t
   assert.deepEqual(direct.filter((u) => isExplorerHost(u)), []);
 });
 
-await check('when the road is down a broadcast sends nothing (the person is asked, and with nobody to ask it is a "no"), and goes through once the road is back', async () => {
+await check('when the road is down a broadcast makes no direct retry (the person is asked, and with nobody to ask it is a "no"), and goes through once the road is back', async () => {
   reset();
   const { hex: HEX, txid: TXID2 } = rawTx(4);
   forwarderUp = false;
-  await assert.rejects(T.broadcastWithRetry(HEX), (e) => /nothing was sent/.test(e.message));
+  await assert.rejects(T.broadcastWithRetry(HEX), (e) => e.message === API_DIRECT_NO);
   assert.deepEqual(direct.filter((u) => isExplorerHost(u) || /\/tx$/.test(u)), [], 'not to an explorer, not to the API in the open');
   assert.equal(atWorker.length, 0);
   forwarderUp = true; skew += 61_000;
