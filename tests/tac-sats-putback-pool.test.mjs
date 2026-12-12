@@ -9,6 +9,7 @@
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import './_no-route.mjs';   // the Bitcoin network is stubbed with a fetch: a page that names no API gateway (see _no-route.mjs)
 import { JSDOM } from './_jsdom.mjs';
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
