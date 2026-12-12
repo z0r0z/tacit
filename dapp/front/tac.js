@@ -1,7 +1,7 @@
 import { DEPOSITS_PAUSED } from '/deposit-pause.js';
 
 export default function install(ctx) {
-const { $, $$, xbCompact, ADDR, chainRecvRows, chainRecvCsv, BR, BRM, BR_SEEN, BR_TO_ON, BSW, BTC, BTC_TOKENS, CETH_POOL_ASSET_ID, CHAIN_HOP_WAIT, CHAIN_SWEEP, CSEND, E10, FLASH, HELD, HX, HXWB, MEMPOOL, NOTIFY_KEY, P, PERMIT_WAIT, S, TACB, TACSEND, TAC_BOOK, TAC_BTC_ID, TAC_POOL_ASSET_ID, TK, TPG_FLOOR, TPG_KNOWN, TPG_KNOWN_AT, TPX, XA, acctUsed, actBtc, addressId, ago, assetSendForm, brAct, brBridgeNow, brCheckText, brDiscover, brFail, brFirst, brId, brList, brLineWaiting, brHolds, brLongReason, brMarked, brPaid, brPlanSet, brPlans, brPrepSet, brPrepState, brPrepTick, brPreps, brRecords, brRow, brSplitDone, brSplitFee, brSplitLooking, brTagged, brTk, brTransfers, brTry, brUx, brWhy, bridgeRunAll, bridgeRunMerge, bswHas, bswMod, bswOpen, bswTick, bulkFee, busy, byValue, bytesToHex, calmMotion, chainAhead, chainCap, chainCapLine, chainClient, chainHeld, chainHopRun, chainInRun, chainMark, chainMods, chainNotTo, chainOn, chainOutRun, chainOverCap, chainPayRun, chainQuote, chainRecipient, chainSaid, chainScan, chainSentLine, chainSettle, chainShieldAhead, chainShieldRun, chainSweepFee, chainWarm, chainWayOf, chainWrapWarm, clearField, connect, copy, countAll, dashSoon, decodeTacitAddress, depositCallout, devBal, devOn, errText, ethCall, evm, fastRoute, fmt, freeNotes, gasNow, getDeviceMods, getUx, hexToBytes, html, hxChainEth, hxDevAny, hxLive, hxPreset, hxUsd, hxWalletBal, hxWalletBals, hxWays, keep, keyRow, load, loadBridge, loadBtc, loadHeld, loadTacHoldings, loadTacPrice, loadTacit, mergeSend, mount, multicall, nameAddrM, needKey, onEdit, openAddresses, openSheet, opsCompared, ownNow, parseUnits, payer, payingAccount, plain, planAll, planMerge, planPick, privateOf, qrModule, quoteErr, readPublicTac, render, rerender, resolveTo, resolveToM, satsFmt, say, sayErr, scanPrivate, segSub, setNotify, setPayer, heldParts, shLookingNote, short, shown, shownAs, sig, sleep, spendable, startNote, stepLi, store, strip, syncLink, tacPageOpen, tacPublicNow, tacWrapNow, tacitIsMine, tacitLanes, takeDraft, tcardQuoteSoon, toSelf, toast, tokOutNow, tokenSync, tokenWallet, tpgAct, tpgBusy, tpgPrice, viewAddr, vouchers, walletPriv, warn, wireFinish, wireSub, withKey, xoOn, xoOut, xoShown, your, txLink, chainShieldCost, chainCostPct, chainCostWorth, chainCostBlockLine } = ctx;
+const { $, $$, xbCompact, ADDR, chainRecvRows, chainRecvCsv, BR, BRM, BR_SEEN, BR_TO_ON, BSW, BTC, BTC_TOKENS, CETH_POOL_ASSET_ID, CHAIN_HOP_WAIT, CHAIN_SWEEP, CSEND, E10, FLASH, HELD, HX, HXWB, MEMPOOL, NOTIFY_KEY, P, PERMIT_WAIT, S, TACB, TACSEND, TAC_BOOK, TAC_BTC_ID, TAC_POOL_ASSET_ID, TK, TPG_FLOOR, TPG_KNOWN, TPG_KNOWN_AT, TPX, XA, acctUsed, actBtc, addressId, ago, assetSendForm, brAct, brBridgeNow, brCheckText, brDiscover, brFail, brFirst, brId, brList, brLineWaiting, brHolds, brLongReason, brMarked, brPaid, brPaidView, brPlanSet, brPlans, brPrepSet, brPrepState, brPrepTick, brPreps, brRecords, brRow, brSplitDone, brSplitFee, brSplitLooking, brTagged, brTk, brTransfers, brTry, brUx, brWhy, bridgeRunAll, bridgeRunMerge, bswHas, bswMod, bswOpen, bswTick, bulkFee, busy, byValue, bytesToHex, calmMotion, chainAhead, chainCap, chainCapLine, chainClient, chainHeld, chainHopRun, chainInRun, chainMark, chainMods, chainNotTo, chainOn, chainOutRun, chainOverCap, chainPayRun, chainQuote, chainRecipient, chainSaid, chainScan, chainSentLine, chainSettle, chainShieldAhead, chainShieldRun, chainSweepFee, chainWarm, chainWayOf, chainWrapWarm, clearField, connect, copy, countAll, dashSoon, decodeTacitAddress, depositCallout, devBal, devOn, errText, ethCall, evm, fastRoute, fmt, freeNotes, gasNow, getDeviceMods, getUx, hexToBytes, html, hxChainEth, hxDevAny, hxLive, hxPreset, hxUsd, hxWalletBal, hxWalletBals, hxWays, keep, keyRow, load, loadBridge, loadBtc, loadHeld, loadTacHoldings, loadTacPrice, loadTacit, mergeSend, mount, multicall, nameAddrM, needKey, onEdit, openAddresses, openSheet, opsCompared, ownNow, parseUnits, payer, payingAccount, plain, planAll, planMerge, planPick, privateOf, qrModule, quoteErr, readPublicTac, render, rerender, resolveTo, resolveToM, satsFmt, say, sayErr, scanPrivate, segSub, setNotify, setPayer, heldParts, shLookingNote, short, shown, shownAs, sig, sleep, spendable, startNote, stepLi, store, strip, syncLink, tacPageOpen, tacPublicNow, tacWrapNow, tacitIsMine, tacitLanes, takeDraft, tcardQuoteSoon, toSelf, toast, tokOutNow, tokenSync, tokenWallet, tpgAct, tpgBusy, tpgPrice, viewAddr, flatAddr, vouchers, walletPriv, warn, wireFinish, wireSub, withKey, xoOn, xoOut, xoShown, your, txLink, chainShieldCost, chainCostPct, chainCostWorth, chainCostBlockLine } = ctx;
 const TCD_FILL = { at: 0 };
 function idMark(a, size = 40) {
   const h = addressId(a).replace(/·/g, ''), hue = Math.round((parseInt(h.slice(0, 2), 16) / 256) * 360);
@@ -127,7 +127,7 @@ function brPrepRow(p) {
     <div class="actr-h"><b class="num">${amt}</b><span>${due ? html`<b class="brdue">Your turn</b> · ` : ''}${verb} ${ago(p.at)}</span></div>
     <ol class="stp">${[verb, 'Confirmed', 'Ready'].map((l, i) => stepLi(l, i < at ? 'done' : i === at ? 'now' : ''))}</ol>
     <div class="actr-f">${text}</div>
-    <div class="actr-f brl"><a href="${MEMPOOL}/tx/${p.txid}" target="_blank" rel="noopener">${chainMark('btc')}${short(p.txid, 6)} ↗</a></div>
+    <div class="actr-f brl"><a href="${MEMPOOL}/tx/${p.txid}" target="_blank" rel="noopener">${chainMark('btc')}${flatAddr(p.txid, 6)} ↗</a></div>
     ${st === 'ready' ? html`<div class="brr-a"><button class="btn" type="button" data-brprep="${p.txid}">${two ? 'Bridge one' : 'Bridge it'}</button></div>` : ''}
   </li>`;
 }
@@ -346,7 +346,7 @@ function renderBridgeIn(el) {
       const found = await (await brUx()).recoverFromTxid(id, walletPriv(), { ...(raw > 0n ? { amount: raw } : {}), ...(recipient ? { recipient } : {}) });
       clearField(txid); clearField(ramt); if (fto) clearField(fto); amtRow.hidden = true;
       if (brTk(found) !== 'TAC') say(fst, html`<span class="ok">That is a ${brTk(found)} return, not a TAC bridge: it shows on the tETH sheet’s Bitcoin tab, under Back to Ethereum.</span>`);
-      else say(fst, html`<span class="ok">${found?.stage === 'minted' ? (found.stealth ? `That bridge has gone through: it was sent to ${brPaid(found)}.` : 'That bridge has arrived: its TAC is in your private TAC.') : '✓ Found it. It shows under On the way.'}</span>`);
+      else say(fst, html`<span class="ok">${found?.stage === 'minted' ? (found.stealth ? html`That bridge has gone through: it was sent to ${brPaidView(found)}.` : 'That bridge has arrived: its TAC is in your private TAC.') : '✓ Found it. It shows under On the way.'}</span>`);
       if (found?.stage === 'minted') scanPrivate(true).catch(() => {});
       BR.at = 0; rerender('tac');
     } catch (e) {
@@ -398,7 +398,7 @@ async function brSend(run, n, plan = null) {
     actBtc(txid, `Send ${amt} to your own address`, undefined, true);
     brPrepAdd(pub, { txid, amount: String(n.amount), at: Date.now(), ...(plan && (plan.auto || plan.publicTo || plan.chain) ? { plan } : {}) });
     BR.pick = null; BR.rv = null; BR.at = 0;
-    say(status, html`<span class="ok">✓ ${amt} sent to your own address</span> <a href="${MEMPOOL}/tx/${txid}" target="_blank" rel="noopener">${short(txid, 6)} ↗</a>. ${plan?.auto ? 'It is bridged for you' : 'It can be bridged from here'} once it confirms and Bitcoin’s proof on Ethereum has seen it, usually within a few hours${plan?.auto ? ', while this page is open with your wallet' : ''}. It is listed under Getting ready, which says when it can go.`);
+    say(status, html`<span class="ok">✓ ${amt} sent to your own address</span> <a href="${MEMPOOL}/tx/${txid}" target="_blank" rel="noopener">${flatAddr(txid, 6)} ↗</a>. ${plan?.auto ? 'It is bridged for you' : 'It can be bridged from here'} once it confirms and Bitcoin’s proof on Ethereum has seen it, usually within a few hours${plan?.auto ? ', while this page is open with your wallet' : ''}. It is listed under Getting ready, which says when it can go.`);
     dashSoon();
     Promise.allSettled([loadBridge(true), loadBtc(true)]).then(() => rerender('tac'));
   } catch (e) { run.fail(status, brNoSats(e)); }
@@ -422,7 +422,7 @@ async function brCombineGo(run, pub, plan, need, again) {
     const r = await withKey((t) => t.buildAndBroadcastSatsSend({ sweep: { minOut: need }, maxFee: plan.fee }), pub);
     actBtc(r.txid, plan.n === 1 ? 'Moved to your Bitcoin address' : `Combined ${plan.n} coins into one`);
     BR.pick = null; BR.rv = null; BR.at = 0;
-    say(status, html`<span class="ok">✓ One coin of ${fmt(BigInt(r.recipientValue), 8, 8)} BTC at your Bitcoin address</span> <a href="${MEMPOOL}/tx/${r.txid}" target="_blank" rel="noopener">${short(r.txid, 6)} ↗</a>. Pick the note again to bridge it.`);
+    say(status, html`<span class="ok">✓ One coin of ${fmt(BigInt(r.recipientValue), 8, 8)} BTC at your Bitcoin address</span> <a href="${MEMPOOL}/tx/${r.txid}" target="_blank" rel="noopener">${flatAddr(r.txid, 6)} ↗</a>. Pick the note again to bridge it.`);
     dashSoon();
     Promise.allSettled([loadBridge(true), loadBtc(true)]).then(() => rerender('tac'));
   } catch (e) {
@@ -689,7 +689,7 @@ async function tacBtcChain() {
   if (!api) return;
   const txid = await api.exitAll();
   if (!txid) return;
-  toast(html`Out of the pool, to your Bitcoin address: <a href="${MEMPOOL}/tx/${txid}" target="_blank" rel="noopener">${short(txid, 6)} ↗</a>. Bridge it to Ethereum here; once it lands, move it to the Tacit chain.`, false, 20000);
+  toast(html`Out of the pool, to your Bitcoin address: <a href="${MEMPOOL}/tx/${txid}" target="_blank" rel="noopener">${flatAddr(txid, 6)} ↗</a>. Bridge it to Ethereum here; once it lands, move it to the Tacit chain.`, false, 20000);
   tacPlaceGo('bridge:in');
 }
 document.addEventListener('click', (e) => {
@@ -1116,7 +1116,7 @@ async function tcoPress(go) {
   const l = ctx.TCARD.link, units = tcoUnits(), rc = ctx.TCO.rc;
   if (act !== 'pay' || !l || !units || !rc || rc.bad || rc.pre) return;
   delete st.dataset.hint; say(st, '');
-  const t0 = performance.now(), who = tcoName() || short(rc.to, 8);
+  const t0 = performance.now(), who = tcoName() || viewAddr(rc.to, 8);
   const opts = { after: tcoAfter, sent: (s, lead, landing) => { say(s, ''); tcoPaid(units, who, rc.to, landing, t0); } };
   if (tcoName()) {
     return busy(go, async (run) => {
@@ -1133,7 +1133,7 @@ async function tcoWalletPay(go) {
   const l = ctx.TCARD.link, units = tcoUnits(), rc = ctx.TCO.rc, sh = ctx.TCO.sh, st = $('#tco-st'), from = S.address;
   if (!l || !units || !rc || rc.bad || rc.pre || !sh || !from) return;
   delete st.dataset.hint; say(st, '');
-  const t0 = performance.now(), who = tcoName() || short(rc.to, 8), flow = ctx.TCO.flow = { step: 1, via: payer(), way: tcardWay() };
+  const t0 = performance.now(), who = tcoName() || viewAddr(rc.to, 8), flow = ctx.TCO.flow = { step: 1, via: payer(), way: tcardWay() };
   tcoFlowPaint();
   const stop = () => { if (ctx.TCO.flow === flow) ctx.TCO.flow = null; tcoFlowPaint(); };
   return busy(go, async (run) => {
@@ -1172,7 +1172,7 @@ async function tcoMovePay(go) {
   const l = ctx.TCARD.link, units = tcoUnits(), rc = ctx.TCO.rc, st = $('#tco-st');
   if (!l || !units || !rc || rc.bad || rc.pre) return;
   delete st.dataset.hint; say(st, '');
-  const t0 = performance.now(), who = tcoName() || short(rc.to, 8), flow = ctx.TCO.flow = { step: 1, kind: 'move' };
+  const t0 = performance.now(), who = tcoName() || viewAddr(rc.to, 8), flow = ctx.TCO.flow = { step: 1, kind: 'move' };
   tcoFlowPaint();
   const stop = () => { if (ctx.TCO.flow === flow) ctx.TCO.flow = null; tcoFlowPaint(); };
   return busy(go, async (run) => {
@@ -2229,7 +2229,7 @@ async function tnConfirm(list, picked) {
         actBtc(txid, `Merged ${brNotes(count)} (${brTac(plan.total)})`, undefined, true);
         if (!stays) brPrepAdd(pub, { txid, amount: String(plan.total), merged: count, at: Date.now(), ...(auto ? { plan: { at: Date.now(), auto: { maxFee: quote?.autoMaxFee || 6000 } } } : {}) });
         toast(`${brNotes(count)} merged`);
-        done(html`<span class="ok">✓ Merged into one note of ${brTac(plan.total)}</span> <a href="${MEMPOOL}/tx/${txid}" target="_blank" rel="noopener">${short(txid, 6)} ↗</a>. ${stays ? 'The regular bridge will not take it.' : auto ? 'Bridged for you once ready.' : 'Bridge it from here once ready.'}`);
+        done(html`<span class="ok">✓ Merged into one note of ${brTac(plan.total)}</span> <a href="${MEMPOOL}/tx/${txid}" target="_blank" rel="noopener">${flatAddr(txid, 6)} ↗</a>. ${stays ? 'The regular bridge will not take it.' : auto ? 'Bridged for you once ready.' : 'Bridge it from here once ready.'}`);
       } catch (err) { run.fail(st, brNoSats(err)); }
     });
   } else if (kind === 'split') {
@@ -2255,7 +2255,7 @@ async function tnConfirm(list, picked) {
         run.say(st, `Splitting ${brTac(v)} off…`);
         const { txid } = await toSelf(pub, TAC_BTC_ID, [n], v);
         actBtc(txid, `Split off ${brTac(v)}`, undefined, true);
-        if (tnStays(n)) { toast(`Split off ${brTac(v)}`); done(html`<span class="ok">✓ Split into ${brTac(v)} and ${brTac(amt - v)}</span> <a href="${MEMPOOL}/tx/${txid}" target="_blank" rel="noopener">${short(txid, 6)} ↗</a>. The regular bridge will not take either note.`); return; }
+        if (tnStays(n)) { toast(`Split off ${brTac(v)}`); done(html`<span class="ok">✓ Split into ${brTac(v)} and ${brTac(amt - v)}</span> <a href="${MEMPOOL}/tx/${txid}" target="_blank" rel="noopener">${flatAddr(txid, 6)} ↗</a>. The regular bridge will not take either note.`); return; }
         TN.picks = []; TN.step = null;
         brSplitDone({ pub, txid, sent: v, rest: amt - v, said: (m) => say(st, m), after: () => { rerender('tac'); tnPaint(); } });
         tnPaint(); dashSoon();
