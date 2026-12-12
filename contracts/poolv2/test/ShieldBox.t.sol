@@ -31,6 +31,13 @@ contract ReenteringKeeper {
     }
 }
 
+/// A payer that forwards only Solidity's 2300-gas stipend.
+contract StipendPayer {
+    function pay(address payable to, uint256 value) external {
+        to.transfer(value);
+    }
+}
+
 contract ShieldBoxTest is Test {
     uint256 constant ETH = 1;
     uint256 constant TXBTC = 5;
@@ -104,6 +111,48 @@ contract ShieldBoxTest is Test {
         (index, got) = boxes.complete(i, _memo());
         assertEq(index, 2);
         assertEq(pool.held(ETH), units + got);
+    }
+
+    /// A deployed box takes a plain payment without running its proxy: a payer forwarding 2300 gas (`transfer`) pays it
+    /// after its first complete, again and again, and a cold call to the box's code (2600 gas alone) never happens.
+    function test_deployedBoxTakesAStipendPayment() public {
+        ShieldBoxes.Intent memory i = _intent(ETH, 0);
+        address box = boxes.boxOf(i);
+        _pay(box, 1 ether);
+        boxes.complete(i, _memo());
+        assertTrue(box.code.length != 0);
+        StipendPayer p = new StipendPayer();
+        vm.deal(address(p), 10 ether);
+        for (uint256 k = 0; k < 3; k++) {
+            // as in a transaction of its own: the box's code not yet touched (a proxy call to it would cost 2600 gas)
+            vm.cool(boxes.boxCode());
+            vm.cool(box);
+            uint256 before = box.balance;
+            p.pay(payable(box), 1 ether);
+            assertEq(box.balance, before + 1 ether);
+            boxes.complete(i, _memo());
+        }
+        assertEq(pool.held(ETH), 4 ether / UNIT);
+        // the stipend alone (a call with value and no gas of its own) is enough
+        vm.cool(boxes.boxCode());
+        (bool ok,) = box.call{value: 1, gas: 0}("");
+        assertTrue(ok);
+    }
+
+    function test_boxCodeIsTheProxyBehindThePaymentCheck() public {
+        ShieldBoxes.Intent memory i = _intent(ETH, 0);
+        address box = boxes.boxOf(i);
+        assertEq(keccak256(boxes.boxInitCode()), boxes.boxInitCodeHash());
+        _pay(box, 1 ether);
+        boxes.complete(i, _memo());
+        assertEq(
+            box.code,
+            abi.encodePacked(hex"36600557005b", hex"3d3d3d3d363d3d37363d73", boxes.boxCode(), hex"5af43d3d93803e603057fd5bf3")
+        );
+        // a call with calldata runs ShieldBox's code: the factory it names, and its refusal of anyone else's `move`
+        assertEq(ShieldBox(payable(box)).factory(), address(boxes));
+        vm.expectRevert(ShieldBox.NotFactory.selector);
+        ShieldBox(payable(box)).move(address(0), stranger, 1);
     }
 
     function test_tokenBoxCompletes() public {
