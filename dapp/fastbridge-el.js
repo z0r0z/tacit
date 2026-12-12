@@ -153,7 +153,7 @@ export function makeEthereumLocker(ctx) {
     const note = sats ? null : await btc.resolveNote(offer.btc.txid, offer.btc.vout);
     if (policy.screen && !sats) {
       let s;
-      try { s = await policy.screen(tx.vin.slice(1).map((i) => ({ txid: i.txid, vout: i.vout })), { lineage: quote.lineage === true, tx, vout: offer.btc.vout }); } catch { return reject('the history of the notes could not be read just now', true); }
+      try { s = await policy.screen(tx.vin.slice(1).map((i) => ({ txid: i.txid, vout: i.vout })), { lineage: quote.lineage === true, stuckClass: quote.stuckClass || null, amount: out.value, tx, vout: offer.btc.vout }); } catch { return reject('the history of the notes could not be read just now', true); }
       if (s) return reject(s.why, s.retry === true);
     }
     const chain = {
@@ -169,7 +169,7 @@ export function makeEthereumLocker(ctx) {
     const consumed = sats ? null : await btc.crossLaneBlocked(tx);
     if (consumed) return reject('a spent note is already consumed on Ethereum: ' + consumed);
     const rec = {
-      v: 1, role: 'el', id, phase: 'accepted', created: ctx.now(), updated: ctx.now(), quoteId, offer,
+      v: 1, role: 'el', id, phase: 'accepted', created: ctx.now(), updated: ctx.now(), quoteId, offer, ...(quote.stuckClass ? { stuckClass: quote.stuckClass } : {}),
       lockTxid: offer.btc.txid, lockVout: offer.btc.vout, lockValue: out.value, lockSpk: strip(out.scriptpubkey), csvBlocks: offer.btc.csvBlocks,
       ...(sats && lockTotalOf(tx) > out.value ? { lockTotal: lockTotalOf(tx) } : {}),
       ...(takeSats > 0 && !paidDirect ? { takeVout: lockedAt, takeValue: tx.vout[lockedAt].value } : {}),
