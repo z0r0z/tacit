@@ -17,7 +17,8 @@
 //   pool-deploy  --pool-artifact <forge json> --factory <CanonicalAssetFactory> --gate 0x..
 //                --makers 0x..,0x.. --gate-vkey <32 bytes> --words <9 numbers, comma-separated>   (open listing)
 //                or --curator 0x..                                       (a pool from before open listing)
-//                [--size <sats, 10000>] [--salt <32 bytes>]
+//                [--size <sats, 10000>] [--salt <32 bytes>] [--etch-first <the pool's token symbol>: a canonical
+//                factory's token in a transaction of its own first, as a pool and that token pass the per-transaction gas cap]
 //   pool-header  --pool 0x.. --seed <32 bytes>       the header every maker of that seed encrypts to, and its five inputs
 //   pool-share   --pool 0x.. --seed <32 bytes> --point <33 bytes> --proof <64 bytes> --uri <text> [--output-key <32 bytes>]
 //                (a maker; the last maker's share lists the lock when it names the key)
@@ -183,6 +184,17 @@ const lastAddress = (word) => '0x' + word.slice(-40);
 const poolGate = async (pool) => lastAddress(await call(pool, '0x' + SELECTOR.poolLocks));
 const poolToken = async (pool) => lastAddress(await call(pool, '0x' + SELECTOR.token));
 
+/** the address CREATE gives `from` at `nonce`: keccak(rlp([from, nonce])) */
+function createAddress(from, nonce) {
+  const n = nonce === 0n ? '80' : nonce < 128n ? nonce.toString(16).padStart(2, '0') : (() => {
+    const h = nonce.toString(16).padStart(nonce.toString(16).length + (nonce.toString(16).length % 2), '0');
+    return (0x80 + h.length / 2).toString(16) + h;
+  })();
+  const body = '94' + from.slice(2).toLowerCase() + n;
+  const list = (0xc0 + body.length / 2).toString(16) + body;
+  return '0x' + bytesToHex(keccak_256(hexToBytes(list))).slice(-40);
+}
+
 async function poolDeploy() {
   const code = JSON.parse(readFileSync(arg('pool-artifact'), 'utf8')).bytecode.object;
   const size = BigInt(arg('size', '10000'));
@@ -209,13 +221,28 @@ async function poolDeploy() {
     initCode = code + word(factory) + word(arg('gate')) + word(size) + word(curator);
   }
   const salt = arg('salt', '');
+  // --etch-first <symbol>: the factory issues the pool's token in a transaction of its own, before the pool, which then
+  // takes it up. A canonical factory's token and the pool do not fit one transaction under Sepolia's 16,777,216 gas cap.
+  // The symbol must be the pool's own (PraxisPool's SYMBOL), or the pool etches another token after all.
+  const etch = arg('etch-first', '');
+  const etchFor = async (at) => {
+    if (!etch) return;
+    // etchCanonical(address etcher, bytes32 salt, address minter, string symbol, uint8 decimals, bytes32 cid)
+    await send('etch', factory, encodeCall('346e1d83', [['address', at], ['bytes32', '0'.repeat(64)], ['address', at], ['string', etch], ['uint', 18], ['bytes32', '0'.repeat(64)]]));
+  };
   let pool;
   if (salt) {
     pool = await saltedAddress(account().address, salt);
     if ((await codeAt(pool)) !== '0x') throw new Error(`${pool} already holds code: that salt is spent here`);
+    await etchFor(pool);
     await send('pool', CREATEX, encodeCall('9c36a286', [['bytes32', salt], ['bytes', initCode]]));
   } else {
+    // the pool is the signer's next contract after the etch: CREATE at nonce + 1
+    const nonce = BigInt(await rpc('eth_getTransactionCount', [account().address, 'pending'])) + (etch ? 1n : 0n);
+    const expected = createAddress(account().address, nonce);
+    await etchFor(expected);
     pool = (await send('pool', '', initCode)).contractAddress;
+    if (pool.toLowerCase() !== expected) throw new Error(`the pool landed at ${pool}, not ${expected}: its token is not the etched one`);
   }
   console.log('pool', pool);
   // a node can be a moment behind the receipt, and a load-balanced RPC can answer a call with an empty `0x` after
